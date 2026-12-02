@@ -29,6 +29,12 @@ build() {
   CPUS=$CPUS timeout 3000 "$HERE/tools/hbm3/build.sh" "$1" "$d" "${COMMON[@]}" "${@:2}" > "$d.build.log" 2>&1
 }
 
+build_lb() {
+  local d=$1; shift
+  if [ -x "$d/obj/Vtb" ]; then return 0; fi
+  CPUS=$CPUS timeout 3000 "$HERE/tools/hbm3/build.sh" "${LBRATE:-64}" "$d" -T rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv "$@" > "$d.build.log" 2>&1
+}
+
 run_pass() {
   local label=$1 d=$2 pass viol det exp
   timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$d/obj/Vtb" ${3:-} > "$d.run.log" 2>&1
@@ -83,6 +89,12 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     if build "$d" 64 -G PORT=3 -G INIT3_PS=300000000; then run_pass "6.4 Gb/s IEEE 1500: all test instructions" "$d"; else echo "port3: BUILD FAILED (see $d.build.log)"; fail=1; fi
     d=$S/r64_port4
     if build "$d" 64 -G PORT=4 -G INIT3_PS=80000000; then run_pass "6.4 Gb/s IEEE 1500: CHANNEL_DISABLE" "$d"; else echo "port4: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    # the loopback test modes (JESD238B.01 6.8) with their own testbench (rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv, no random traffic): DWORD preset / register / MISR / LFSR / LFSR compare / sticky read in
+    # power-down, the AWORD MISR / register / compare modes with CK stopped, and the IEEE 1500 instructions DWORD_MISR, AWORD_MISR, READ_LFSR_COMPARE_STICKY (one run with write parity at PL 2)
+    d=$S/lb
+    if build_lb "$d" -f "--wdbi --rdbi"; then run_pass "6.4 Gb/s loopback modes (MR7, AWORD_MISR_CONFIG, DWORD_MISR, AWORD_MISR, sticky)" "$d"; else echo "lb: BUILD FAILED (see $d.build.log)"; fail=1; fi
+    d=$S/lb_par
+    if build_lb "$d" -f "--wdbi --rdbi --wpar --rpar --pl 2 --md"; then run_pass "6.4 Gb/s loopback modes + write parity (PL 2, one injected error)" "$d"; else echo "lb_par: BUILD FAILED (see $d.build.log)"; fail=1; fi
     # parity latency 0 / 1 / 3 and a different write latency
     d=$S/r72_pl
     if build "$d" 72 -f "--wpar --rpar --pl 1 --wl 8 --rl 22"; then run_pass "7.2 Gb/s PL 1, WL 8, RL 22" "$d"; else echo "pl: BUILD FAILED (see $d.build.log)"; fail=1; fi
@@ -100,5 +112,13 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   else echo "negative port runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
   d=$S/r64_port4
   if build "$d" 64 -G PORT=4 -G INIT3_PS=80000000; then run_neg "port" "$d" 208 "WSP(protocol)"; else echo "negative port4 run: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  # the loopback negatives (ids 301-306 are driven by tb_hbm3_lb.sv): one deliberate one-step violation each
+  d=$S/lb
+  if build_lb "$d" -f "--wdbi --rdbi"; then
+    for r in 301:LB\(command\) 302:LB\(command\) 303:LB\(both\) 304:AWORD\(entry\) 305:tSMISR 306:tCMISR 308:tDCMM 309:DCM\(mode\); do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "loopback" "$d" "$n" "$rule"; done
+  else echo "negative loopback runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+  # a DCA code at a clock below fCKDCA = 1200 MHz: the 4.8 Gb/s bin (tCK 836 ps)
+  d=$S/lb48
+  if LBRATE=48 build_lb "$d" -f "--wdbi --rdbi"; then run_neg "dca" "$d" 310 fCKDCA; else echo "negative dca run: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 exit $fail

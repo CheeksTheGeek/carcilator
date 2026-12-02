@@ -42,4 +42,4 @@ variant HBM2 with `Grade` 1.0G..3.6G.
 - The 1.0 Gbps tDQSCK cell is blank in Table 67; the other bins' 0.6-3.5 ns is used.
 - The Table 5 bank-group assignment text extraction is ambiguous for 8 banks (groups of two) and 16/32/48 (groups of four); pinout.md records the reading.
 - Table 36 / 37 (parity) print the polarity as "even number of H + PAR L = no error"; PAR is the XOR of the covered inputs.
-- The loopback (MISR) bit order tables 94/95 and the boundary-scan chain order (Table 86) are used only as far as the model implements them (features.md).
+- The loopback (MISR) bit order tables 94/95 and the boundary-scan chain order (Table 86) are implemented (features.md, "Loopback"); the boundary-scan chain order (Table 86) as far as the model implements it.

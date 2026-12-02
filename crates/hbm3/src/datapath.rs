@@ -19,6 +19,8 @@ pub struct OutUi {
     pub eccx: u8,
     pub dpar: bool,
     pub dparx: bool,
+    /// SEV[1:0] of this UI (DWORD loopback reads only).
+    pub sev: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +65,9 @@ pub struct Burst {
     pub md: bool,
     pub wdbi: bool,
     pub rdbi: bool,
+    /// A DWORD loopback burst (§6.8): the data go to / come from the MISR registers; SEV is an input on writes.
+    pub lb: bool,
+    pub sevin: [u8; 8],
 }
 
 impl Burst {

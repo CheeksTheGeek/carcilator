@@ -22,6 +22,9 @@ fn irq_entry(h: &mut Host) -> Fut<'_> {
 fn regs_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(xdma_regs(h))
 }
+fn uart_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(crate::oss_xdma_uart::xdma_uart(h))
+}
 fn poll_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(xdma_poll(h))
 }
@@ -63,12 +66,13 @@ pub fn register_all() {
         ("xdma_perf", perf_entry),
         ("xdma_noninc", noninc_entry),
         ("xdma_mgmt", mgmt_entry),
+        ("xdma_uart", uart_entry),
     ] {
         register(n, f);
     }
 }
 
-pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge", "xdma_multi", "xdma_perf", "xdma_mgmt", "xdma_noninc"];
+pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge", "xdma_multi", "xdma_perf", "xdma_mgmt", "xdma_noninc", "xdma_uart"];
 
 pub(crate) const H2C: u32 = 0x0000;
 pub(crate) const C2H: u32 = 0x1000;

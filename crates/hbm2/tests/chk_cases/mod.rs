@@ -5,11 +5,13 @@ use crate::Case;
 use crate::common::*;
 use hbm2::{Mode, Options, Rule, Variant};
 
+mod lb;
 mod pin;
 mod power;
 mod protocol;
 mod timing;
 
+pub use lb::lb_cases;
 pub use pin::pin_cases;
 pub use power::power_cases;
 pub use protocol::protocol_cases;

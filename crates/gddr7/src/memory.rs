@@ -50,6 +50,10 @@ impl Memory {
             Uninit::Pattern(p) => Cell { data: [p; 8], x: false, psn: false, flips: 0 },
         }
     }
+    /// Has the burst been written (or loaded) at least once?
+    pub fn has(&self, bank: u8, row: u32, col: u8) -> bool {
+        self.map.contains_key(&key(bank, row, col))
+    }
     pub fn get(&self, bank: u8, row: u32, col: u8) -> Cell {
         self.map.get(&key(bank, row, col)).copied().unwrap_or_else(|| self.blank())
     }

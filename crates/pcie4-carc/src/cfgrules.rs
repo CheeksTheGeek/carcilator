@@ -132,7 +132,7 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     let mut at = ptr;
     let (mut has_pcie, mut ok_list) = (false, true);
     while at != 0 {
-        if at < 0x40 || at > 0xfc || at & 3 != 0 || seen.contains(&at) {
+        if !(0x40..=0xfc).contains(&at) || at & 3 != 0 || seen.contains(&at) {
             ok_list = false;
             break;
         }
@@ -159,13 +159,15 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
         let mmc = ctl >> 1 & 7;
         o.bad("CS-MSI-01", ctl & 0x80 != 0 && mmc <= 5 && rw == 0x71 && i.ro(MSI_CAP + 4) & 3 == 3 && i.ro(MSI_CAP + 12) >> 16 == 0xffff, || format!("MSI control {ctl:#x} writable {rw:#x} addr mask {:#x} data mask {:#x}", i.ro(MSI_CAP + 4), i.ro(MSI_CAP + 12)));
     }
-    // --- PCI Express capability
-    let pc = i.v(PCIE_CAP);
+    // --- PCI Express capability (a VF's configuration space always has the default layout; a PF's is the core's `caps`)
+    let caps = if vf { crate::cfg::CapMap::LEGACY } else { c.caps };
+    let (pcie_cap, msix_cap, dev_ctl, link_ctl, link_ctl2) = (caps.pcie, caps.msix, caps.dev_ctl(), caps.link_ctl(), caps.link_ctl2());
+    let pc = i.v(pcie_cap);
     let (ver, ty) = (pc >> 16 & 0xf, pc >> 20 & 0xf);
-    let dcap = i.v(PCIE_CAP + 4);
+    let dcap = i.v(pcie_cap + 4);
     o.bad("CS-PCIE-01", ver == 2 && ty == 0 && dcap & 7 <= 5, || format!("PCI Express capabilities {:#x}, Device Capabilities {dcap:#x}", pc >> 16));
-    let dctl = i.v(DEV_CTL) & 0xffff;
-    let drw = i.rw(DEV_CTL) & 0xffff;
+    let dctl = i.v(dev_ctl) & 0xffff;
+    let drw = i.rw(dev_ctl) & 0xffff;
     o.bad("CS-PCIE-02", dctl == if vf { 0 } else { 0x2810 }, || format!("Device Control reset {dctl:#x}"));
     let flr_cap = dcap >> 28 & 1 == 1;
     let phantom = dcap >> 3 & 3 != 0;
@@ -184,31 +186,31 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     };
     o.bad("CS-PCIE-03", drw == want_rw, || format!("Device Control writable {drw:#x}, want {want_rw:#x} (FLR cap {flr_cap}, ext tag {ext_cap})"));
     if !vf {
-        let (lc, lw) = (i.v(PCIE_CAP + 0x0c), (i.v(PCIE_CAP + 0x0c) >> 4) & 0x3f);
+        let (lc, lw) = (i.v(pcie_cap + 0x0c), (i.v(pcie_cap + 0x0c) >> 4) & 0x3f);
         let spd = lc & 0xf;
-        o.bad("CS-PCIE-04", (1..=8).contains(&spd) && [1, 2, 4, 8, 16].contains(&lw) && lc & LNKCAP_ASPM_OPT != 0 && lc & 1 << 20 == 0 && i.ro(PCIE_CAP + 0x0c) == !0, || format!("Link Capabilities {lc:#x}"));
-        let vec = i.v(PCIE_CAP + 0x2c) & 0xff;
+        o.bad("CS-PCIE-04", (1..=8).contains(&spd) && [1, 2, 4, 8, 16].contains(&lw) && lc & LNKCAP_ASPM_OPT != 0 && lc & 1 << 20 == 0 && i.ro(pcie_cap + 0x0c) == !0, || format!("Link Capabilities {lc:#x}"));
+        let vec = i.v(pcie_cap + 0x2c) & 0xff;
         let top = 31u32.saturating_sub(vec.leading_zeros());
         o.bad("CS-PCIE-05", vec & 1 == 0 && vec != 0 && ((vec >> 1) + 1).is_power_of_two() && top == spd.min(7), || format!("Supported Link Speeds Vector {vec:#x}, Maximum Link Speed {spd}"));
-        let lsw = i.v(LINK_CTL) >> 16;
+        let lsw = i.v(link_ctl) >> 16;
         let (cs, cw) = (lsw & 0xf, lsw >> 4 & 0x3f);
-        let lrw = i.rw(LINK_CTL) >> 16;
+        let lrw = i.rw(link_ctl) >> 16;
         o.bad("CS-PCIE-06", lrw == LNKSTA_LBMS | LNKSTA_LABS && (1..=spd).contains(&cs) && cw >= 1 && cw <= lw, || format!("Link Status {lsw:#x} writable {lrw:#x}"));
-        let (tgt, l2rw) = (i.v(LINK_CTL2) & 0xf, i.rw(LINK_CTL2));
-        o.bad("CS-PCIE-07", tgt >= 1 && tgt <= spd && l2rw & LINKCTL2_HASD != 0 && l2rw >> 16 == 0, || format!("Link Control 2 {:#x} writable {l2rw:#x}", i.v(LINK_CTL2)));
-        let d2rw = i.rw(PCIE_CAP + 0x28);
-        let d2cap = i.v(PCIE_CAP + 0x24);
+        let (tgt, l2rw) = (i.v(link_ctl2) & 0xf, i.rw(link_ctl2));
+        o.bad("CS-PCIE-07", tgt >= 1 && tgt <= spd && l2rw & LINKCTL2_HASD != 0 && l2rw >> 16 == 0, || format!("Link Control 2 {:#x} writable {l2rw:#x}", i.v(link_ctl2)));
+        let d2rw = i.rw(pcie_cap + 0x28);
+        let d2cap = i.v(pcie_cap + 0x24);
         let allowed = DEVCTL2_RW | if d2cap & DEVCAP2_TAG10_REQ != 0 { DEVCTL2_TAG10_EN } else { 0 };
         o.bad("CS-PCIE-08", d2cap & !DEVCAP2_TAG10_REQ != 0 || d2rw & !allowed == 0, || format!("Device Control 2 writable {d2rw:#x} with Device Capabilities 2 {d2cap:#x}"));
     }
     // --- MSI-X
-    if i.has(MSIX_CAP) {
-        let m = i.v(MSIX_CAP);
-        let (tb, pb) = (i.v(MSIX_CAP + 4), i.v(MSIX_CAP + 8));
+    if i.has(msix_cap) {
+        let m = i.v(msix_cap);
+        let (tb, pb) = (i.v(msix_cap + 4), i.v(msix_cap + 8));
         let bars = if vf { c.multi.as_ref().map(|m| m.vf_bars) } else { Some(c.bars) };
         let impl_bar = |bir: u32| bars.is_some_and(|b| b.get(bir as usize).is_some_and(|x| x.size != 0));
-        let ok = m & 0xff == 0x11 && m >> 16 & 0x7ff < 2048 && i.rw(MSIX_CAP) >> 16 == 0xc000 && (i.ro(MSIX_CAP + 4), i.ro(MSIX_CAP + 8)) == (!0, !0) && impl_bar(tb & 7) && impl_bar(pb & 7) && tb & 7 <= 5 && pb & 7 <= 5;
-        o.bad("CS-MSIX-01", ok, || format!("MSI-X {m:#x} table {tb:#x} PBA {pb:#x} writable {:#x}", i.rw(MSIX_CAP)));
+        let ok = m & 0xff == 0x11 && i.rw(msix_cap) >> 16 == 0xc000 && (i.ro(msix_cap + 4), i.ro(msix_cap + 8)) == (!0, !0) && impl_bar(tb & 7) && impl_bar(pb & 7) && tb & 7 <= 5 && pb & 7 <= 5;
+        o.bad("CS-MSIX-01", ok, || format!("MSI-X {m:#x} table {tb:#x} PBA {pb:#x} writable {:#x}", i.rw(msix_cap)));
     }
     // --- extended capabilities
     if vf {
@@ -221,7 +223,7 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     let mut first = true;
     while at != 0 {
         let h = i.v(at);
-        if (at < 0x100 || at > 0xffc || at & 3 != 0 || caps.iter().any(|c| c.0 == at) || (h == 0 && !first) || i.ro(at) != !0 || h >> 16 & 0xf != 1) && !(first && h == 0) {
+        if (!(0x100..=0xffc).contains(&at) || at & 3 != 0 || caps.iter().any(|c| c.0 == at) || (h == 0 && !first) || i.ro(at) != !0 || h >> 16 & 0xf != 1) && !(first && h == 0) {
             ok = false;
             break;
         }
@@ -348,7 +350,7 @@ mod tests {
 
     #[test]
     fn the_seeded_images_conform() {
-        for (name, c) in [("single", single()), ("multi", multi()), ("no-msi-msix-dsn", CoreCfg { msi_enabled: false, ..Default::default() }), ("tag10", CoreCfg { tag10_req: true, ..single() }), ("tag10-multi", CoreCfg { tag10_req: true, ..multi() })] {
+        for (name, c) in [("single", single()), ("multi", multi()), ("no-msi-msix-dsn", CoreCfg { msi_enabled: false, ..Default::default() }), ("tag10", CoreCfg { tag10_req: true, ..single() }), ("tag10-multi", CoreCfg { tag10_req: true, ..multi() }), ("pg213-layout", CoreCfg { caps: crate::cfg::CapMap::PG213, ..single() }), ("pg213-layout-no-msix", CoreCfg { caps: crate::cfg::CapMap::PG213, msix_enabled: false, ..single() })] {
             let n = c.multi.as_ref().map_or(1, |m| m.pfs as usize);
             for pf in 0..n {
                 let v = check(&image_pf(&c, pf), FnKind::Pf(pf), &c);
@@ -380,7 +382,7 @@ mod tests {
             ("CS-HDR-03", check(&mutate(&base, 0x04, |v, _| (v, 0)), FnKind::Pf(0), &c)),
             ("CS-HDR-03", check(&mutate(&vf, 0x04, |v, _| (v, !0x0404)), FnKind::Vf, &m)),
             ("CS-HDR-04", check(&mutate(&base, 0x04, |v, r| (v & !(1 << 20), r)), FnKind::Pf(0), &c)),
-            ("CS-HDR-04", check(&mutate(&base, 0x04, |v, _| (v, 0xffff_0000 & !STATUS_INTX | 0x0547 ^ 0x0547)), FnKind::Pf(0), &c)),
+            ("CS-HDR-04", check(&mutate(&base, 0x04, |v, _| (v, 0xffff_0000 & !STATUS_INTX)), FnKind::Pf(0), &c)),
             ("CS-HDR-05", check(&mutate(&base, 0x10, |v, r| (v | 2, r)), FnKind::Pf(0), &c)),
             ("CS-HDR-05", check(&mutate(&base, 0x10, |v, _| (v, 0x0000_fff0)), FnKind::Pf(0), &c)),
             ("CS-HDR-06", check(&mutate(&base, 0x3c, |v, r| (v | 5 << 8, r)), FnKind::Pf(0), &c)),

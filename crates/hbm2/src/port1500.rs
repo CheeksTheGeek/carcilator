@@ -186,6 +186,7 @@ impl Channel {
                 if !w {
                     self.wsp.wrst_fall_ps = Some(now);
                     self.wsp.reset();
+                    self.lb_wrst();
                 } else {
                     if let Some(f) = self.wsp.wrst_fall_ps {
                         let width = now as i64 - f as i64;
@@ -330,6 +331,10 @@ impl Channel {
     }
 
     fn wdr_capture(&mut self, instr: u8, p: &PinsIn) {
+        if self.lb_active() && self.lb_len(instr).is_some() {
+            self.wsp.wdr = Wdr { bits: self.lb_capture(instr) };
+            return;
+        }
         let len = self.wsp.wdr_len(instr);
         if let Some(b) = self.capture_ext(instr, p) {
             self.wsp.wdr = Wdr { bits: b };
@@ -393,7 +398,17 @@ impl Channel {
             }
             op::HARD_LANE_REPAIR => self.apply_action(Action::HardLane(LaneRepair::from_wdr(v))),
             op::MISR_MASK => self.wsp.misr_mask = v & (u128::MAX >> (128 - 72)),
-            op::AWORD_MISR_CONFIG => self.wsp.aword_cfg = v as u8,
+            op::AWORD_MISR_CONFIG => {
+                self.wsp.aword_cfg = v as u8;
+                if self.lb_active() {
+                    let bits = self.wsp.wdr.bits.clone();
+                    self.lb_update(instr, &bits);
+                }
+            }
+            op::DWORD_MISR if self.lb_active() => {
+                let bits = self.wsp.wdr.bits.clone();
+                self.lb_update(instr, &bits);
+            }
             op::CHANNEL_ID => {
                 self.wsp.channel_id_on = v & 1 == 1;
                 self.update_ext(instr);

@@ -99,6 +99,9 @@ impl Channel {
         if self.mr.wdqs2ck() && !matches!(name, "REFab" | "REFpb" | "RFMab" | "RFMpb" | "MRS") {
             self.report(Rule::wdqs2ck_mode, Some(name), None, format!("{name} in WDQS-to-CK alignment training"));
         }
+        if self.mr.dcm() && !matches!(name, "REFab" | "REFpb" | "RFMab" | "RFMpb" | "MRS") {
+            self.report(Rule::dcm_mode, Some(name), None, format!("{name} while the duty cycle monitor is on"));
+        }
         if self.mr.ecctm() && !matches!(name, "WR" | "RD" | "MRS") {
             self.report(Rule::ecctm_mode, Some(name), None, format!("{name} in ECC engine test mode"));
         }
@@ -676,7 +679,7 @@ impl Channel {
     }
 
     // ------------------------------------------------------------------------------------------------------ MRS
-    fn exec_mrs(&mut self, ma: u8, op: u8, hc: u64, t: u64) {
+    pub(crate) fn exec_mrs(&mut self, ma: u8, op: u8, hc: u64, t: u64) {
         let name = "MRS";
         self.gate_t(name, Gate::Mrs, hc, t);
         self.settle_to(hc);
@@ -729,8 +732,15 @@ impl Channel {
             self.ecc.reset_log();
             val &= !0x80;
         }
+        let old_v = self.mr.r[ma as usize];
         self.mr.r[ma as usize] = val;
         self.mr.written |= 1 << ma;
+        if ma == 7 {
+            self.lb_mr7_written();
+        }
+        if matches!(ma, 8 | 11) {
+            self.dcm_mrs(ma, old_v, t);
+        }
         if ma == 1 || ma == 2 {
             let wl = self.mr.wl();
             let rl = self.mr.rl();

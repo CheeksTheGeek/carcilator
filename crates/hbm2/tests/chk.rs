@@ -35,6 +35,7 @@ fn all_cases() -> Vec<Case> {
     v.extend(chk_cases::protocol_cases());
     v.extend(chk_cases::power_cases());
     v.extend(chk_cases::pin_cases());
+    v.extend(chk_cases::lb_cases());
     v
 }
 

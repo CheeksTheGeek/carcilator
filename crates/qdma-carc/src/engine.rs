@@ -240,23 +240,85 @@ impl Qdma {
         self.dirty.insert((c2h, q));
     }
 
+    /// A rule of the user-logic interface the user logic broke: logged under its id and reported to the shell, which stops the
+    /// simulation with it (`PCIE4: FAIL`): a design that breaks a descriptor-bypass rule is not a design the IP would run.
+    pub(crate) fn rule(&mut self, id: &str, msg: String) {
+        let line = format!("qdma: {id}: {msg}");
+        self.log.push(line.clone());
+        self.violations.push(line);
+    }
+
+    /// PG302 Tables 71-74: a descriptor comes back on the bypass-in interface of a queue that is in bypass mode (`sw.byp`) and enabled.
+    /// A descriptor for any other queue has nobody to execute it: rule BYP-Q, the descriptor is dropped.
+    fn byp_in_queue_ok(&mut self, port: &str, c2h: bool, qid: u16, mm: bool) -> bool {
+        let ok = (qid as usize) < self.sw[usize::from(c2h)].len() && {
+            let s = self.sw[usize::from(c2h)][qid as usize];
+            s.flag(sw::QEN) && s.flag(sw::BYPASS) && s.flag(sw::IS_MM) == mm
+        };
+        if !ok {
+            self.rule(
+                "BYP-Q",
+                format!(
+                    "{port} descriptor for queue {qid}: not an enabled {} {} queue in bypass mode, dropped",
+                    if c2h { "C2H" } else { "H2C" },
+                    if mm { "MM" } else { "stream" }
+                ),
+            );
+        }
+        ok
+    }
+
     pub fn h2c_byp_in_mm(&mut self, b: BypInMm) {
+        if !self.byp_in_queue_ok("h2c_byp_in_mm", false, b.qid, true) {
+            return;
+        }
         self.qstate(false, b.qid).byp_mm.push_back(b.clone());
         self.dirty.insert((false, b.qid));
     }
 
     pub fn c2h_byp_in_mm(&mut self, b: BypInMm) {
+        if !self.byp_in_queue_ok("c2h_byp_in_mm", true, b.qid, true) {
+            return;
+        }
         self.qstate(true, b.qid).byp_mm.push_back(b.clone());
         self.dirty.insert((true, b.qid));
     }
 
+    /// `h2c_byp_in_st_*` (Table 71). Rules the table states: SOP is set on the first descriptor of a packet and only there, EOP on the
+    /// last (BYP-ST-SOP); `sdi` and `mrkr_req` only on an EOP descriptor (BYP-ST-EOP-ONLY); a `no_dma` descriptor has SOP and EOP both set
+    /// (BYP-ST-NODMA). A violating descriptor is logged and still processed as given.
     pub fn h2c_byp_in_st(&mut self, b: BypInSt) {
+        if !self.byp_in_queue_ok("h2c_byp_in_st", false, b.qid, false) {
+            return;
+        }
+        let open = self.qstate(false, b.qid).pkt_open;
+        if b.sop == open {
+            self.rule(
+                "BYP-ST-SOP",
+                format!(
+                    "h2c_byp_in_st on queue {}: sop={} while {}",
+                    b.qid,
+                    u8::from(b.sop),
+                    if open { "a packet is open (the previous descriptor was not EOP)" } else { "no packet is open (the first descriptor needs SOP)" }
+                ),
+            );
+        }
+        if (b.sdi || b.mrkr_req) && !b.eop {
+            self.rule("BYP-ST-EOP-ONLY", format!("h2c_byp_in_st on queue {}: sdi / mrkr_req on a descriptor without EOP", b.qid));
+        }
+        if b.no_dma && !(b.sop && b.eop) {
+            self.rule("BYP-ST-NODMA", format!("h2c_byp_in_st on queue {}: no_dma needs both sop and eop", b.qid));
+        }
+        self.qstate(false, b.qid).pkt_open = !b.eop;
         self.qstate(false, b.qid).byp_st.push_back(b.clone());
         self.dirty.insert((false, b.qid));
     }
 
-    /// `c2h_byp_in_st_csh_*`: a buffer address for a C2H stream queue in bypass mode (cache or simple).
+    /// `c2h_byp_in_st_csh_*`: a buffer address for a C2H stream queue in bypass mode (cache or simple, Table 73).
     pub fn c2h_byp_in_st(&mut self, b: BypInC2hSt) {
+        if !self.byp_in_queue_ok("c2h_byp_in_st_csh", true, b.qid, false) {
+            return;
+        }
         self.qstate(true, b.qid).byp_c2h.push_back((b.addr, b.error));
     }
 

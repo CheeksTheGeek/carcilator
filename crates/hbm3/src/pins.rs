@@ -66,6 +66,8 @@ pub struct PinsIn {
     pub ecc: Bits,
     /// DPAR[1:0] per DWORD.
     pub dpar: Bits,
+    /// SEV[3:0]: driven only by the device, except that the pins are bidirectional in the DWORD loopback modes (§6.8.2 f): PC0 = [1:0], PC1 = [3:2].
+    pub sev: Bits,
     /// WDQS0/WDQS1 (bit per DWORD).
     pub wdqs_t: Bits,
     pub wdqs_c: Bits,
@@ -97,6 +99,7 @@ impl Default for PinsIn {
             dbi: Bits::x(8),
             ecc: Bits::x(4),
             dpar: Bits::x(2),
+            sev: Bits::x(4),
             wdqs_t: Bits::known(0),
             wdqs_c: Bits::known(3),
             ra: Bits::x(1),

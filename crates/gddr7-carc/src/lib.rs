@@ -116,6 +116,9 @@ impl Foreign for Gddr7Channel {
                 h => Uninit::Pattern(u32::from_str_radix(h.trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("gddr7: {inst}: +GDDR7_UNINIT=x|zero|<hex>, got `{u}`"))),
             };
         }
+        if let Some(s) = init.plusarg("GDDR7_FEAT=") {
+            cfg.options.feat = gddr7::mgmt::Feat::parse(s).unwrap_or_else(|e| panic!("gddr7: {inst}: +GDDR7_FEAT: {e}"));
+        }
         if let Some(d) = init.plusarg("GDDR7_RCK_DEFECT=").and_then(|v| v.trim().parse::<u32>().ok()).and_then(gddr7::rck::RckDefect::from_index) {
             // under Carcilator the pins are evaluated at input events, so "one step" is one nCK4 (4 WCK edges / tCK4 picoseconds): visible on the pins
             let scale = if d.in_ps() { 4 * cfg.twck_ps as i64 } else { 4 };
@@ -167,7 +170,7 @@ impl Foreign for Gddr7Channel {
         let vs = self.dev.take_violations();
         for e in self.dev.take_events() {
             match e {
-                Event::WriteCrc => self.det_crc += 1,
+                Event::WriteCrc | Event::DppParity => self.det_crc += 1,
                 Event::CaParity => self.det_par += 1,
                 Event::EccCorrected => self.ecc_corr += 1,
                 Event::EccUncorrectable => self.ecc_ue += 1,
@@ -175,7 +178,7 @@ impl Foreign for Gddr7Channel {
         }
         for v in &vs {
             // errors the device is meant to detect when a test injects them are counted apart
-            if matches!(v.rule, Rule::crc_error | Rule::capar_error) {
+            if matches!(v.rule, Rule::crc_error | Rule::capar_error | Rule::dpp_error) {
                 continue;
             }
             self.violations += 1;
@@ -189,7 +192,7 @@ impl Foreign for Gddr7Channel {
         }
         if self.strict
             && let Some(v) = self.dev.fatal()
-            && !matches!(v.rule, Rule::crc_error | Rule::capar_error)
+            && !matches!(v.rule, Rule::crc_error | Rule::capar_error | Rule::dpp_error)
         {
             io.fatal(&format!("GDDR7 FATAL [{}] (+GDDR7_STRICT) {}", self.name, v));
         }
@@ -248,6 +251,7 @@ struct CodecPorts {
     enc_d: usize,
     enc_md: usize,
     enc_crc: usize,
+    enc_dpp: usize,
     enc_w: usize,
     dec_w: usize,
     dec_d: usize,
@@ -279,11 +283,11 @@ fn row_of(kind: u64, a0: u64, a1: u64) -> RowCmd {
         1 => RowCmd::Act { bank: a0 as u8 & 15, row: a1 as u32 },
         2 => RowCmd::Mrs { mr: a0 as u8 & 63, op: a1 as u16 & 0xfff },
         3 => RowCmd::Ldff { b: a0 as u8 & 31, d: a1 as u16 & 0x7ff },
-        4 => RowCmd::Prepb { bank: a0 as u8 & 15, drfm: false },
+        4 => RowCmd::Prepb { bank: a0 as u8 & 15, drfm: a1 & 1 != 0 },
         5 => RowCmd::Preab,
         6 => RowCmd::Refpb { bank: a0 as u8 & 15 },
         7 => RowCmd::Refab { tr: a0 & 1 != 0 },
-        8 => RowCmd::Rfmpb { bank: a0 as u8 & 15, drfm: false },
+        8 => RowCmd::Rfmpb { bank: a0 as u8 & 15, drfm: a1 & 1 != 0 },
         9 => RowCmd::Rfmab,
         10 => RowCmd::Pde,
         11 => RowCmd::Sle,
@@ -318,6 +322,7 @@ impl Foreign for Gddr7Codec {
                 enc_d: idx_in(init, "enc_d"),
                 enc_md: idx_in(init, "enc_md"),
                 enc_crc: idx_in(init, "enc_crc"),
+                enc_dpp: idx_in(init, "enc_dpp"),
                 enc_w: idx_out(init, "enc_w"),
                 dec_w: idx_in(init, "dec_w"),
                 dec_d: idx_out(init, "dec_d"),
@@ -349,7 +354,15 @@ impl Foreign for Gddr7Codec {
             d[l] = (dw[l / 2] >> (32 * (l % 2))) as u32;
         }
         let md = plane(io, p.enc_md).0;
-        let w = encode_pam3(&d, Md { sev: md & 1 != 0, psn: md & 2 != 0 }, plane(io, p.enc_crc).0 & 1 != 0);
+        // enc_dpp[0]: Data Path Protection coding (§7.8), enc_dpp[1]: invert the DPP parity bit (error injection)
+        let dpp = plane(io, p.enc_dpp).0;
+        let (dpp_on, dpp_bad) = (dpp & 1 != 0, dpp & 2 != 0);
+        let w = if dpp_on {
+            let par = dpp_parity(&d, md & 2 != 0, true) ^ dpp_bad;
+            encode_pam3_dpp(&d, md & 1 != 0, md & 2 != 0, Some(par), plane(io, p.enc_crc).0 & 1 != 0)
+        } else {
+            encode_pam3(&d, Md { sev: md & 1 != 0, psn: md & 2 != 0 }, plane(io, p.enc_crc).0 & 1 != 0)
+        };
         let mut out = [0u64; 6];
         for pin in 0..11 {
             for u in 0..16 {
@@ -371,7 +384,17 @@ impl Foreign for Gddr7Codec {
                 wire[pin][u] = Level::from_planes(v, uk);
             }
         }
-        let rx = decode_pam3(&wire);
+        // dec_f bit 6 / 7 in DPP mode: the received parity bit / it matches the parity of the decoded data
+        let (rx, mut dpp_f) = if dpp_on {
+            let r = decode_pam3_dpp(&wire);
+            let calc = dpp_parity(&r.rx.data, r.psn, true);
+            let f = (r.parity.unwrap_or(false) as u64) << 6 | ((r.parity == Some(calc)) as u64) << 7;
+            let mut rx = r.rx.clone();
+            rx.md = r.sev.map(|s| Md { sev: s, psn: r.psn });
+            (rx, f)
+        } else {
+            (decode_pam3(&wire), 0)
+        };
         let mut dd = [0u64; 4];
         for l in 0..8 {
             dd[l / 2] |= (rx.data[l] as u64) << (32 * (l % 2));
@@ -383,11 +406,19 @@ impl Foreign for Gddr7Codec {
             | (rx.crc_rx.is_some() as u64) << 2
             | (md.map(|m| m.sev).unwrap_or(false) as u64) << 3
             | (md.map(|m| m.psn).unwrap_or(false) as u64) << 4
-            | (md.is_some() as u64) << 5;
+            | (md.is_some() as u64) << 5
+            | dpp_f;
+        dpp_f = 0;
+        let _ = dpp_f;
         io.set_output(p.dec_f, f);
         // NRZ burst encoder / decoder (DQ0..DQ7 = pins 0..7, DQE = pin 8; pin p beat u = bits [2(32p+u)+1:2(32p+u)], H = 11, L = 00)
         let emd = plane(io, p.enc_md).0;
-        let nw = encode_nrz(&d, Md { sev: emd & 1 != 0, psn: emd & 2 != 0 }, plane(io, p.enc_crc).0 & 1 != 0);
+        let nw = if dpp_on {
+            let par = dpp_parity(&d, emd & 2 != 0, false) ^ dpp_bad;
+            encode_nrz_dpp(&d, emd & 1 != 0, emd & 2 != 0, Some(par), plane(io, p.enc_crc).0 & 1 != 0)
+        } else {
+            encode_nrz(&d, Md { sev: emd & 1 != 0, psn: emd & 2 != 0 }, plane(io, p.enc_crc).0 & 1 != 0)
+        };
         let mut nout = [0u64; 9];
         for pin in 0..9 {
             for u in 0..32 {
@@ -413,7 +444,16 @@ impl Foreign for Gddr7Codec {
                 }
             }
         }
-        let nrx = decode_nrz(&nwire);
+        let (nrx, ndpp_f) = if dpp_on {
+            let r = decode_nrz_dpp(&nwire);
+            let calc = dpp_parity(&r.rx.data, r.psn == Some(true), false);
+            let f = ((r.parity == Some(true)) as u64) << 6 | ((r.parity.is_some() && r.parity == Some(calc)) as u64) << 7;
+            let mut rx = r.rx.clone();
+            rx.md = r.sev.map(|s| Md { sev: s, psn: r.psn == Some(true) });
+            (rx, f)
+        } else {
+            (decode_nrz(&nwire), 0)
+        };
         let mut ndd = [0u64; 4];
         for l in 0..8 {
             ndd[l / 2] |= (nrx.data[l] as u64) << (32 * (l % 2));
@@ -425,7 +465,8 @@ impl Foreign for Gddr7Codec {
             | (nrx.crc_rx.is_some() as u64) << 2
             | (nmd.map(|m| m.sev).unwrap_or(false) as u64) << 3
             | (nmd.map(|m| m.psn).unwrap_or(false) as u64) << 4
-            | (nmd.is_some() as u64) << 5;
+            | (nmd.is_some() as u64) << 5
+            | ndpp_f;
         io.set_output(p.dec_nf, nf);
         // frames
         let row = row_of(plane(io, p.row_kind).0, plane(io, p.row_a0).0, plane(io, p.row_a1).0);

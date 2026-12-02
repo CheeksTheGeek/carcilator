@@ -3,6 +3,7 @@
 # Build the E2E-HBM3 testbench under Carcilator: generate the channel shell (gen_shell.py) and the controller's parameter include
 # (hbm3_params), then compile rtl/hbm3_ref_ctrl + the shell with crates/hbm3-carc as the foreign device model.
 # Usage: tools/hbm3/build.sh <rate x10: 48 52 56 60 64 68 72 76 80> <out dir> [-t <tCK ps>] [-d <die Gb>] [-s <stack high>] [-f "<hbm3_params flags>"]
+#                            [-T <standalone testbench, e.g. rtl/hbm3_ref_ctrl/tb_hbm3_lb.sv: built without the reference controller>]
 #                            [-G NAME=VAL ...] [-- extra carcilator args]
 # Run:   <out dir>/obj/Vtb [+NEG=<n>] ...    (under `timeout`)
 # -G sets a testbench parameter at build time (NTXN, SEED, NEG, PD_EVERY, SR_EVERY, MRS_EVERY, RESET_PS, INIT3_PS, REF_EVERY_PS).
@@ -13,7 +14,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 RATE=$1; OUT=$2; shift 2
-TCK=""; DIE=16; HIGH=8; FLAGS=""; GARGS=()
+TCK=""; DIE=16; HIGH=8; FLAGS=""; GARGS=(); TBF=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -t) TCK=$2; shift 2 ;;
@@ -21,6 +22,7 @@ while [ $# -gt 0 ]; do
     -s) HIGH=$2; shift 2 ;;
     -f) FLAGS=$2; shift 2 ;;
     -G) GARGS+=("-G$2"); shift 2 ;;
+    -T) TBF=$2; shift 2 ;;
     --) shift; break ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
@@ -48,6 +50,7 @@ unset CARGO_TARGET_DIR
 export CARCILATOR_CODEGEN=native
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/${CARC_TAG:-hbm3}-$(basename "$OUT")}
 cd "$OUT"
+if [ -n "$TBF" ]; then SRCS=("$OUT/shell.sv" "$HERE/$TBF"); else SRCS=("$OUT/shell.sv" "$HERE/rtl/hbm3_ref_ctrl/hbm3_ref_ctrl.sv" "$HERE/rtl/hbm3_ref_ctrl/tb_hbm3.sv"); fi
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal -I"$OUT" -I"$HERE/rtl/hbm3_ref_ctrl" "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$HERE/rtl/hbm3_ref_ctrl/hbm3_ref_ctrl.sv" "$HERE/rtl/hbm3_ref_ctrl/tb_hbm3.sv" \
+  "${SRCS[@]}" \
   --rust-dep hbm3-carc="$HERE/crates/hbm3-carc"

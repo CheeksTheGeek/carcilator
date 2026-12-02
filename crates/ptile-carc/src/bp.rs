@@ -376,16 +376,16 @@ impl LiteCfg {
     /// One byte for a `hip_reconfig` byte address (anything else, a PF other than 0 or a VF included, reads 0).
     pub fn read(&self, addr: u32) -> u8 {
         let word = |base: u32, v: u32| (v >> (8 * (addr - base))) as u8;
-        if addr >= PM_CAP && addr < PM_CAP + 4 {
+        if (PM_CAP..PM_CAP + 4).contains(&addr) {
             return word(PM_CAP, 0x0003_0001); // ID 0x01, next pointer 0 (the application links its own capabilities), PMC 0x0003 (version 3)
         }
-        if addr >= PM_CAP + 4 && addr < PM_CAP + 8 {
+        if (PM_CAP + 4..PM_CAP + 8).contains(&addr) {
             return word(PM_CAP + 4, u32::from(self.pmcsr));
         }
-        if addr >= self.st_addr && addr < self.st_addr + 4 {
+        if (self.st_addr..self.st_addr + 4).contains(&addr) {
             return word(self.st_addr, self.err_st);
         }
-        if addr >= self.en_addr && addr < self.en_addr + 4 {
+        if (self.en_addr..self.en_addr + 4).contains(&addr) {
             return word(self.en_addr, self.err_en);
         }
         0
@@ -395,9 +395,9 @@ impl LiteCfg {
     pub fn write(&mut self, addr: u32, b: u8) {
         if addr == PM_CAP + 4 {
             self.pmcsr = (self.pmcsr & !3) | u16::from(b & 3); // Power State (a D1 / D2 write is the application's business: the guide has no D1 / D2)
-        } else if addr >= self.st_addr && addr < self.st_addr + 4 {
+        } else if (self.st_addr..self.st_addr + 4).contains(&addr) {
             self.err_st &= !((u32::from(b) << (8 * (addr - self.st_addr))) & ERR_MASK); // write 1 to clear
-        } else if addr >= self.en_addr && addr < self.en_addr + 4 {
+        } else if (self.en_addr..self.en_addr + 4).contains(&addr) {
             let sh = 8 * (addr - self.en_addr);
             self.err_en = (self.err_en & !(0xff << sh)) | (u32::from(b) << sh & ERR_MASK);
         }

@@ -20,6 +20,7 @@ impl Channel {
         self.pcs = (0..self.cfg.pcs()).map(|_| PcState::new_pub(banks)).collect();
         self.rd.clear();
         self.wr.clear();
+        self.lb = crate::loopback::Loopback::default();
         self.act_pend = None;
         self.trr = None;
         self.aerr.clear();
@@ -131,7 +132,9 @@ impl Channel {
         }
         let now = self.now;
         self.cke_prev_level = l;
+        // CKE is a data signal while the AWORD MISR modes are on (§6.9.2 d, e)
         if self.life != Life::Reset
+            && !self.lb.aw_en
             && let Some(prev) = self.cke_change_ps
         {
             let lim = self.c.tcke_ps;

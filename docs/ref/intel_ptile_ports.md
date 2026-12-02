@@ -183,14 +183,6 @@ even when a parity error is detected"). The parity function (odd or even) is not
 
 | port | dir | x16 | x8 | source | note |
 |---|---|---|---|---|---|
-| `p0_rx_st_data_par_o` | output | 64 | 32 | 683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports) | only with Enable Byte Parity Ports on Avalon-ST Interface (`parity_enabled`): one bit per byte of rx_st_data_o; x4: [15:0] |
-| `p0_rx_st_hdr_par_o` | output | 32 | 16 | 683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports) | parity option: one bit per byte of rx_st_hdr_o |
-| `p0_rx_st_tlp_prfx_par_o` | output | 8 | 4 | 683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports) | parity option: one bit per byte of rx_st_tlp_prfx_o |
-| `p0_rx_par_err_o` | output | 1 | 1 | 683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports) | parity option: one cycle when a parity error was detected at the input of the RX buffer |
-| `p0_tx_st_data_par_i` | input | 64 | 32 | 683059 v26.1.1 4.4.5 Tbl 56 | parity option: the application provides the parity of every byte of tx_st_data_i |
-| `p0_tx_st_hdr_par_i` | input | 32 | 16 | 683059 v26.1.1 4.4.5 Tbl 56 | parity option |
-| `p0_tx_st_tlp_prfx_par_i` | input | 8 | 4 | 683059 v26.1.1 4.4.5 Tbl 56 | parity option |
-| `p0_tx_par_err_o` | output | 1 | 1 | 683059 v26.1.1 4.4.5 Tbl 56 | parity option: a parity error during TX TLP transmission (the IP transmits the TLP anyway) |
 
 ## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
 
@@ -228,7 +220,7 @@ VF request path); the application may still use `p0_flr_*_vf*` (always present),
 | `user_vfnonfatalmsg_vfnum_s0_i` | input | 11 | 11 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its VF number |
 | `user_vfnonfatalmsg_func_num_s0_i` | input | 3 | 3 | 683059 v26.1.1 3.2.1.2.1 Tbl 14 | SR-IOV only: its PF number |
 
-## Optional interfaces (documented, not generated)
+## Optional interfaces (documented; the `abort` and `parity` groups are generated on request)
 
 Present only when the corresponding GUI option is enabled; the shell does not instantiate them (a design that enables one needs
 that group added to the shell: gap).
@@ -236,6 +228,14 @@ that group added to the shell: gap).
 | port | dir | width | source |
 |---|---|---|---|
 | `p0_rx_st_tlp_abort_o` | output | 2 (x8: 1) | 683059 v26.1.1 4.4.2 Tbl 52 |
+| `p0_rx_st_data_par_o` | output | 64 (x8: 32) | 683059 v26.1.1 4.4.2 Tbl 52 |
+| `p0_rx_st_hdr_par_o` | output | 32 (x8: 16) | 683059 v26.1.1 4.4.2 Tbl 52 |
+| `p0_rx_st_tlp_prfx_par_o` | output | 8 (x8: 4) | 683059 v26.1.1 4.4.2 Tbl 52 |
+| `p0_rx_par_err_o` | output | 1 | 683059 v26.1.1 4.4.2 Tbl 52 |
+| `p0_tx_st_data_par_i` | input | 64 (x8: 32) | 683059 v26.1.1 4.4.5 Tbl 56 |
+| `p0_tx_st_hdr_par_i` | input | 32 (x8: 16) | 683059 v26.1.1 4.4.5 Tbl 56 |
+| `p0_tx_st_tlp_prfx_par_i` | input | 8 (x8: 4) | 683059 v26.1.1 4.4.5 Tbl 56 |
+| `p0_tx_par_err_o` | output | 1 | 683059 v26.1.1 4.4.5 Tbl 56 |
 | `p0_cii_req_o` | output | 1 | 683059 v26.1.1 4.11 Tbl 76 |
 | `p0_cii_hdr_poisoned_o` | output | 1 | 683059 v26.1.1 4.11 Tbl 76 |
 | `p0_cii_hdr_first_be_o` | output | 4 | 683059 v26.1.1 4.11 Tbl 76 |

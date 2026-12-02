@@ -836,7 +836,7 @@ impl Core {
         if !(1..=8).contains(&to) {
             return Err(format!("pcie4: rate change to generation {to}: not 1..8"));
         }
-        if self.cfg_word(cfgspace::LINK_CTL2) & cfgspace::LINKCTL2_HASD != 0 {
+        if self.cfg_word(self.cfg.caps.link_ctl2()) & cfgspace::LINKCTL2_HASD != 0 {
             return Err("pcie4: Hardware Autonomous Speed Disable is set: the endpoint does not change speed on its own".into());
         }
         let now = self.ep.borrow().obs.as_ref().map_or(1, |o| gen_of_ts_rate(o.rate.get()));
@@ -859,8 +859,8 @@ impl Core {
             return Err("pcie4: an autonomous width change needs CoreCfg::autonomous and negotiate_width".into());
         }
         // Hardware Autonomous Width Disable forbids a width *reduction* for non-reliability reasons only (PCIe Base 6.0 4.2.7.5)
-        let current = (self.cfg_word(cfgspace::LINK_CTL) >> 20) & 0x3f; // Link Status, Negotiated Link Width
-        if self.cfg_word(cfgspace::LINK_CTL) & cfgspace::LINKCTL_HAWD != 0 && lanes < current {
+        let current = (self.cfg_word(self.cfg.caps.link_ctl()) >> 20) & 0x3f; // Link Status, Negotiated Link Width
+        if self.cfg_word(self.cfg.caps.link_ctl()) & cfgspace::LINKCTL_HAWD != 0 && lanes < current {
             return Err("pcie4: Hardware Autonomous Width Disable is set: the endpoint does not narrow the link on its own".into());
         }
         self.ep.borrow_mut().auto_width_req = Some(lanes as i32);
@@ -1190,7 +1190,7 @@ impl Core {
             self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload: vec![], kind: TxKind::Cc });
         }
         self.ptm_req_prev = i.ptm_req;
-        let devctl = self.cfg_word(cfgspace::DEV_CTL);
+        let devctl = self.cfg_word(self.cfg.caps.dev_ctl());
         // function-level reset (PG213 `cfg_flr_in_process` / `cfg_flr_done`): Device Control bit 15 written 1 starts it; the
         // application resets its function and pulses `cfg_flr_done`; the engine then writes the seeded configuration space
         // back (which also clears the bit) and the in-process output falls
@@ -1349,14 +1349,14 @@ impl Core {
         let cmd = self.cfg_word(0x04);
         o.function_status = (cmd & 1 | (cmd >> 1 & 1) << 1 | (cmd >> 2 & 1) << 2 | (cmd >> 10 & 1) << 3) as u16;
         o.bus_number = (self.cpl_id() >> 8) as u8;
-        o.rcb_status = (self.cfg_word(cfgspace::LINK_CTL) >> 3 & 1) as u8;
+        o.rcb_status = (self.cfg_word(self.cfg.caps.link_ctl()) >> 3 & 1) as u8;
         if self.cfg.msi_enabled {
             let mc = self.cfg_word(cfgspace::MSI_CAP) >> 16;
             o.msi_enable = mc & 1 != 0;
             o.msi_mmenable = ((mc >> 4) & 7) as u8;
         }
         if self.cfg.msix_enabled {
-            let mc = self.cfg_word(cfgspace::MSIX_CAP) >> 16;
+            let mc = self.cfg_word(self.cfg.caps.msix) >> 16;
             o.msix_enable = mc >> 15 & 1 != 0;
             o.msix_mask = mc >> 14 & 1 != 0;
         }
@@ -1762,7 +1762,7 @@ impl Core {
         // ARI routing ID as the requester
         let (enabled, rid) = match (&self.multi, func) {
             (Some(m), f) if f != 0 => (m.borrow().state(usize::from(f)).msix_enable, pcie4_axis::routing::routing_id(self.cpl_id() & 0xff00, f)),
-            _ => (self.cfg_word(cfgspace::MSIX_CAP) >> 31 != 0, self.cpl_id()),
+            _ => (self.cfg_word(self.cfg.caps.msix) >> 31 != 0, self.cpl_id()),
         };
         if !self.cfg.msix_enabled || !enabled {
             return None;

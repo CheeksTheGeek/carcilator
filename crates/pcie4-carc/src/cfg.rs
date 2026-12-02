@@ -107,6 +107,9 @@ pub struct CoreCfg {
     /// FLR guard (`+PCIE4_FLR_TIMEOUT=<cycles>`, `FLR_TIMEOUT`): `user_clk` cycles the application may keep `cfg_flr_in_process`
     /// high without pulsing `cfg_flr_done` before the run fails with the reason; 0 = unbounded. Default [`DEFAULT_FLR_TIMEOUT`].
     pub flr_timeout: u64,
+    /// Where the capabilities of the type-0 configuration space sit ([`CapMap`]; the `PCIE_CAP_OFFSET` parameter). Default: the layout
+    /// every trace of this crate was recorded with ([`CapMap::LEGACY`]).
+    pub caps: CapMap,
     /// Several physical functions and / or SR-IOV virtual functions (ARI numbering): `None` = the single function of every other
     /// configuration, whose behaviour is unchanged.
     pub multi: Option<MultiCfg>,
@@ -244,8 +247,49 @@ impl Default for CoreCfg {
             ext_tag: true,
             straddle: 0,
             flr_timeout: DEFAULT_FLR_TIMEOUT,
+            caps: CapMap::LEGACY,
             multi: None,
         }
+    }
+}
+
+/// Byte offsets of the PCI Express and MSI-X capabilities in the type-0 configuration space (the other capabilities are fixed: PM at
+/// 0x40, MSI at 0x48).
+///
+/// * [`CapMap::LEGACY`] (default, `PCIE_CAP_OFFSET` 0x60): PM 0x40 -> MSI 0x48 -> PCI Express 0x60..0x9C -> MSI-X 0xA0.
+/// * [`CapMap::PG213`] (`PCIE_CAP_OFFSET` 0x70): the layout of the UltraScale+ integrated block, PG213 (v1.3) "Configuration Space"
+///   Table 2: PM 0x40, MSI 0x48..0x5C, MSI-X 0x60..0x68, PCI Express 0x70..0xA4 (Device Control at 0x78, Link Control at 0x80, Link
+///   Control 2 at 0xA0), the PCI Express capability last in the list. Designs with a hard-coded offset (verilog-pcie's `pcie_us_cfg`
+///   reads Device Control at `PCIE_CAP_OFFSET` 12'h070 + 8) read the right word only in this layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CapMap {
+    pub pcie: u32,
+    pub msix: u32,
+}
+
+impl CapMap {
+    pub const LEGACY: CapMap = CapMap { pcie: 0x60, msix: 0xa0 };
+    pub const PG213: CapMap = CapMap { pcie: 0x70, msix: 0x60 };
+    /// The layout of a `PCIE_CAP_OFFSET` value (0x60 or 0x70).
+    pub fn from_pcie_offset(o: u32) -> Option<CapMap> {
+        [CapMap::LEGACY, CapMap::PG213].into_iter().find(|m| m.pcie == o)
+    }
+    pub fn dev_ctl(self) -> u32 {
+        self.pcie + 0x08
+    }
+    pub fn link_ctl(self) -> u32 {
+        self.pcie + 0x10
+    }
+    pub fn link_ctl2(self) -> u32 {
+        self.pcie + 0x30
+    }
+    /// The capability that follows the PCI Express capability in the linked list (0 = the end).
+    pub fn pcie_next(self, msix_enabled: bool) -> u32 {
+        if self == CapMap::LEGACY && msix_enabled { self.msix } else { 0 }
+    }
+    /// The capability that follows MSI in the linked list.
+    pub fn msi_next(self, msix_enabled: bool) -> u32 {
+        if self == CapMap::PG213 && msix_enabled { self.msix } else { self.pcie }
     }
 }
 
@@ -323,6 +367,8 @@ pub mod param {
     pub const RQ_ALIGN_ADDR: &str = "RQ_ALIGN_ADDR";
     pub const STRADDLE: &str = "STRADDLE";
     pub const FLR_TIMEOUT: &str = "FLR_TIMEOUT";
+    /// Offset of the PCI Express capability: 0x60 (default) or 0x70 (the layout of PG213, `CapMap::PG213`).
+    pub const PCIE_CAP_OFFSET: &str = "PCIE_CAP_OFFSET";
     /// Multi-function (`FUNCS` > 1 or any `VF_COUNT_<p>` > 0): physical functions, per-PF SR-IOV VF counts, the VFs' device ID and
     /// `VF_BAR<n>_SIZE` / `VF_BAR<n>_FLAGS` (flags as `BAR<n>_FLAGS`).
     pub const FUNCS: &str = "FUNCS";
@@ -438,6 +484,8 @@ impl CoreCfg {
             ext_tag: g(param::EXT_TAG, 1) != 0,
             straddle: g(param::STRADDLE, 0) as u8,
             flr_timeout: g(param::FLR_TIMEOUT, DEFAULT_FLR_TIMEOUT as i64) as u64,
+            caps: CapMap::from_pcie_offset(g(param::PCIE_CAP_OFFSET, 0x60) as u32)
+                .ok_or_else(|| CfgError(format!("PCIE_CAP_OFFSET {:#x} is not 0x60 or 0x70", g(param::PCIE_CAP_OFFSET, 0x60))))?,
             multi: None,
         };
         let mut c = c;
@@ -489,6 +537,9 @@ impl CoreCfg {
         }
         if self.speed_fail_rate != 0 && !(self.speed_ei && (1..=8).contains(&self.speed_fail_rate)) {
             return e(format!("SPEED_FAIL_RATE {} needs SPEED_EI and a generation 1..8", self.speed_fail_rate));
+        }
+        if self.caps != CapMap::LEGACY && self.multi.is_some() {
+            return e("PCIE_CAP_OFFSET 0x70 (the PG213 capability layout) is not modelled for a multi-function core (its virtual functions' configuration spaces use the default layout)".into());
         }
         if !self.negotiate_width && (self.rc_link_width != 0 || self.lane_fail != 0) {
             return e("RC_LINK_WIDTH and LANE_FAIL need NEGOTIATE_WIDTH".into());

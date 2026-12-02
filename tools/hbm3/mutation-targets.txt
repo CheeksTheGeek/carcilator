@@ -45,10 +45,21 @@ tRDSRE|min|rule:tRDSRE
 tXS|min|rule:tXS
 tXSMRS|min|rule:tXSMRS
 tXSMRSF|min|rule:tXSMRSF
+lit dcm_threshold_x10|min|lit:dcm_threshold_x10
 lit dipw_ps|min|lit:dipw_ps
 lit divw_half_ps|min|lit:divw_half_ps
+lit fCKDCA_tck_ps|min|lit:fCKDCA_tck_ps
 lit refi_burst_n|min|lit:refi_burst_n
 lit refresh_max_ps|min|lit:refresh_max_ps
+lit tCKTP|min|lit:tCKTP
+lit tCKTPH|min|lit:tCKTPH
+lit tCKTPL|min|lit:tCKTPL
+lit tCMISR|min|lit:tCMISR
+lit tDCMM|min|lit:tDCMM
+lit tSLREP|min|lit:tSLREP
+lit tSMISR|min|lit:tSMISR
+lit tWINIT1|min|lit:tWINIT1
+lit tWRSTL|min|lit:tWRSTL
 lit tch_hi_pct|min|lit:tch_hi_pct
 lit tch_lo_pct|min|lit:tch_lo_pct
 lit tcipw_ps|min|lit:tcipw_ps
@@ -70,9 +81,3 @@ lit tras_max_ps|min|lit:tras_max_ps
 lit wdqs_min_ps|min|lit:wdqs_min_ps
 lit wqs_hi_pct|min|lit:wqs_hi_pct
 lit wqs_lo_pct|min|lit:wqs_lo_pct
-lit tCKTP|min|lit:tCKTP
-lit tCKTPH|min|lit:tCKTPH
-lit tCKTPL|min|lit:tCKTPL
-lit tWRSTL|min|lit:tWRSTL
-lit tWINIT1|min|lit:tWINIT1
-lit tSLREP|min|lit:tSLREP

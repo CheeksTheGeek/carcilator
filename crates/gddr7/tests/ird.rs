@@ -66,8 +66,8 @@ fn every_ira_decodes_per_tables_76_to_87() {
     assert_eq!(get(2), 0b1101_0010, "ERR offset 1, CTLE 1, DQE_HZ 0, DCC 1, 32-bit scramble 0, ECC_ENG_CE 0, DFE 1, SEV2ERR 0");
     // Vendor ID4: DPP 1, TS range 1, half-CK4 ERR training not implemented 1, ECC_ENG_2CH 1, explicit CAPARBLK_LAT 10B, CSP feedback 0, BRC 2/3/4 1
     assert_eq!(get(3), 0b1111_1001);
-    // refresh management: ARFM not supported, RFM not required
-    assert_eq!(get(4), 0);
+    // refresh management: ARFM not supported, RFM required, RAADEC 1.0 x, RAAMMT 6 x, RAAIMT 16 (the generic device, defined here)
+    assert_eq!(get(4), 0x40);
     for ira in 5..=7 {
         assert_eq!(get(ira), 0b1100_0000, "IRA {ira}: RFU[7:6] = 11B");
     }
@@ -80,8 +80,8 @@ fn every_ira_decodes_per_tables_76_to_87() {
     for ira in 18..=22 {
         assert_eq!(get(ira), 0, "IRA {ira}: nothing logged");
     }
-    assert_eq!(get(23), 0x80);
-    assert_eq!(get(24), 0x10);
+    assert_eq!(get(23), 0xff, "UE column address not supported: 11111111B");
+    assert_eq!(get(24), 0x1f, "no flags, RFU 1, UE count not supported: 1111B");
     assert_eq!(get(25), 0);
     assert_eq!(get(26), 0);
     for ira in 27..=31 {

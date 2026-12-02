@@ -4,7 +4,7 @@
 //! vendor profile.
 use hbm3::Rule;
 
-const SRC: [&str; 3] = [include_str!("chk_a.rs"), include_str!("chk_b.rs"), include_str!("chk_port.rs")];
+const SRC: [&str; 5] = [include_str!("chk_a.rs"), include_str!("chk_b.rs"), include_str!("chk_port.rs"), include_str!("chk_lb.rs"), include_str!("chk_dcm.rs")];
 const VENDOR_PROFILE: &str = include_str!("../../../docs/ref/hbm3/vendor_profile.toml");
 
 /// Rules without a negative test: the half-cycle lattice cannot undershoot them (PDE starts on a rising edge and the limit is the
@@ -62,7 +62,7 @@ fn vendor_rules_match_the_vendor_profile() {
 
 #[test]
 fn rule_count() {
-    assert_eq!(Rule::ALL.len(), 105);
+    assert_eq!(Rule::ALL.len(), 113);
     let detect = Rule::ALL.iter().filter(|r| r.owner() == hbm3::Owner::Detect).count();
     assert_eq!(detect, 2);
 }

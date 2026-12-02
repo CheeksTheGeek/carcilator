@@ -9,6 +9,7 @@
 # every configuration the rule exists in. A bogus id must be rejected by the gate (negs.py check) and a negative run with a rule that does not
 # occur must FAIL the comparison (both are run and must fail).
 # Usage: tools/hbm2/run_all.sh <scratch dir>
+# The loopback testbench (rtl/hbm2_ref_ctrl/tb_hbm2_lb.sv: DWORD / AWORD loopback modes, MISR_MASK, the IEEE 1500 instructions; NEG 301-306) is built as the `pc20_lb` and `pc20_lbpl` configurations.
 # Env: NTXN (1500), NEG_NTXN (100), RUN_TIMEOUT (s, 900), SKIP_NEG=1, SKIP_PASS=1, ONLY=<config name list>, CPUS.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -36,6 +37,8 @@ CONFIGS=(
   "pc20_faw|20|-m pc -o tRC=56000;tRRDS=2000;tRRDL=3000|faw"
   "pc20_port|20|-m pc -f --dbi-w_0_--dbi-r_0 -G PORT=1 -G HP=12000 -G INIT3_PS=120000000|port"
   "pc20_port3|20|-m pc -f --dbi-w_0_--dbi-r_0 -G PORT=3 -G HP=12000 -G INIT3_PS=150000000|"
+  "pc20_lb|20|-m pc -T rtl/hbm2_ref_ctrl/tb_hbm2_lb.sv|lb"
+  "pc20_lbpl|20|-m pc -f --dqpar-w_--pl_2 -T rtl/hbm2_ref_ctrl/tb_hbm2_lb.sv|lblp"
 )
 
 build() {
@@ -51,7 +54,10 @@ build() {
       *) a+=("$1"); shift ;;
     esac
   done
-  CPUS=$CPUS timeout 3000 "$HERE/tools/hbm2/build.sh" "$grade" "$d" "${a[@]}" -o "$o" "${COMMON[@]}" > "$d.build.log" 2>&1
+  # the loopback testbench (-T) has no random traffic parameters
+  local common=("${COMMON[@]}")
+  [[ " ${a[*]} " == *" -T "* ]] && common=()
+  CPUS=$CPUS timeout 3000 "$HERE/tools/hbm2/build.sh" "$grade" "$d" "${a[@]}" -o "$o" "${common[@]}" > "$d.build.log" 2>&1
 }
 
 run_pass() {
@@ -90,6 +96,8 @@ if [ "${SKIP_PASS:-0}" != 1 ]; then
   for cfg in "${CONFIGS[@]}"; do
     IFS='|' read -r name grade args cls <<< "$cfg"
     if [ -n "${ONLY:-}" ] && [[ " $ONLY " != *" $name "* ]]; then continue; fi
+    # pc20_lbpl exists only for the LB(PL) negative (its passing scenarios use Register mode, which PL 2 forbids)
+    [ "$name" = pc20_lbpl ] && continue
     if ! build "$name" "$grade" "$args"; then echo "$name: BUILD FAILED (see $S/$name.build.log)"; fail=1; continue; fi
     run_pass "$name (grade $grade, $args)" "$S/$name"
   done

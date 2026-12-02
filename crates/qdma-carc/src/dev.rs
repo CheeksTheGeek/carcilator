@@ -111,6 +111,8 @@ pub struct QState {
     /// H2C ST: the packet being assembled from bypass descriptors.
     pub pkt: Vec<u8>,
     pub pkt_err: bool,
+    /// H2C ST bypass-in: a packet has seen its SOP descriptor and not yet its EOP one.
+    pub pkt_open: bool,
     /// Descriptors fetched and not yet consumed (C2H ST internal mode keeps them for packets): (addr).
     pub c2h_fetched: VecDeque<u64>,
 }
@@ -153,6 +155,8 @@ pub struct Qdma {
     pub(crate) pfch_tags: Vec<u16>,
     /// Log of dropped accesses and errors (for tests and the shell's run log).
     pub log: Vec<String>,
+    /// Rules the user logic broke (see `rule`); the shell turns the first into a fatal error.
+    pub violations: Vec<String>,
     pub stats: Stats,
 }
 
@@ -207,6 +211,7 @@ impl Qdma {
             timers: HashMap::new(),
             pfch_tags: Vec::new(),
             log: Vec::new(),
+            violations: Vec::new(),
             stats: Stats::default(),
             cfg,
         };

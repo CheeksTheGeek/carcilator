@@ -113,6 +113,18 @@ impl ModeRegs {
         self.field(5, 8, 7) == 0
     }
     // ---- MR8
+    /// MR8 OP[1:0]: the ARFM level (0 = default, 1 - 3 = A - C).
+    pub fn arfm_level(&self) -> u8 {
+        self.field(8, 1, 0) as u8
+    }
+    /// MR8 OP8: data path protection (§7.8).
+    pub fn dpp(&self) -> bool {
+        self.field(8, 8, 8) != 0
+    }
+    /// MR5 OP11: DPP test mode (§7.8.3): a read returns the DPP parity bit inverted.
+    pub fn dpp_tm(&self) -> bool {
+        self.field(5, 11, 11) != 0
+    }
     pub fn drfm(&self) -> bool {
         self.field(8, 2, 2) != 0
     }
@@ -171,8 +183,22 @@ impl ModeRegs {
     pub fn ecs_on(&self) -> bool {
         self.field(22, 11, 11) != 0
     }
+    /// MR30 OP0: ECC engine test mode; OP1: error vector pattern (0 = CW0, 1 = CW1); OP[7:2]: ECC parity bit error injection (§7.3 Table 114).
+    pub fn ecc_tm(&self) -> bool {
+        self.field(30, 0, 0) != 0
+    }
+    pub fn ecc_cw1(&self) -> bool {
+        self.field(30, 1, 1) != 0
+    }
+    pub fn ecc_par_sel(&self) -> u8 {
+        self.field(30, 7, 2) as u8
+    }
     pub fn dt_lfsr(&self) -> bool {
         self.field(23, 0, 0) != 0
+    }
+    /// MR23 OP6: start (1B) / stop (0B) the CA interval oscillator (§5.5.2 Table 69).
+    pub fn caosc(&self) -> bool {
+        self.field(23, 6, 6) != 0
     }
     pub fn lfsr_prbs11(&self) -> bool {
         self.field(23, 1, 1) != 0
@@ -246,6 +272,9 @@ pub fn check_reserved(mr: u8, op: u16) -> Option<String> {
         }
     }
     match mr {
+        30 if m.ecc_par_sel() >> 4 == 0b10 => {
+            return Some(format!("MR30 OP[7:2] = {:#04x}: ECC_PAR_SEL 10 XXXXB is RFU (Table 114)", m.ecc_par_sel()));
+        }
         1 => {
             let rl = m.rl();
             if !(10..=47).contains(&rl) {

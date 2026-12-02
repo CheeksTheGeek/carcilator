@@ -216,6 +216,14 @@ fn c_sphbm4(c: &mut Ctx, bad: bool) {
     c.finish(100);
 }
 
+/// A DCA code (MR11) at 4800 Mb/s with tCK 833.336 ps (below fCKDCA = 1200 MHz) against 833.332 ps (at the limit, the grid of the clock is 4 fs).
+fn c_fckdca(c: &mut Ctx, bad: bool) {
+    let tck = if bad { 833_336 } else { 833_332 };
+    *c = ctx_cfg(hbm4::Config::with_options(hbm4::Stack::G24H8, 4800, tck, Variant::Hbm4, hbm4::Options { fast_init: Some((200_000_000, 2_000_000_000)), ..hbm4::Options::default() }).unwrap(), WL, RL, 0, 0);
+    c.mrs(2, 11, 0x01);
+    c.finish(100);
+}
+
 fn c_twrmrs(c: &mut Ctx, _bad: bool) {
     c.act(2, 0, 3);
     let w = even(2 + c.t.tras);
@@ -247,6 +255,7 @@ pub fn cases() -> Vec<Case> {
         (Rule::mode_cmd, &[], c_mode_cmd),
         (Rule::tOSCAL, &[], c_toscal),
         (Rule::tDCMM, &[], c_tdcmm),
+        (Rule::fCKDCA, &[], c_fckdca),
         (Rule::ecs_order, &[], c_ecs),
         (Rule::sphbm4_pins, &[], c_sphbm4),
     ]

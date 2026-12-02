@@ -29,7 +29,10 @@ struct P {
 impl P {
     fn new() -> P {
         let o = hbm4::Options { fast_init: Some((1_000_000, 1_000_000)), ..hbm4::Options::default() };
-        P { ch: Device::new(Config::with_options(Stack::G24H8, 6400, 624_000, hbm4::Variant::Hbm4, o).unwrap()), pins: PinsIn::default(), rules: Vec::new() }
+        P::with(Config::with_options(Stack::G24H8, 6400, 624_000, hbm4::Variant::Hbm4, o).unwrap())
+    }
+    fn with(cfg: Config) -> P {
+        P { ch: Device::new(cfg), pins: PinsIn::default(), rules: Vec::new() }
     }
     fn at(&mut self, t: u64, f: impl FnOnce(&mut PinsIn)) -> PinsOut {
         f(&mut self.pins);
@@ -72,7 +75,9 @@ struct D {
 
 impl D {
     fn new() -> D {
-        let mut p = P::new();
+        D::from(P::new())
+    }
+    fn from(mut p: P) -> D {
         p.release_wrst(1_000_000);
         D { p, t: 1_200_000 }
     }
@@ -521,4 +526,98 @@ fn channel_disable_sequence() {
     d.read(op::TEMPERATURE, 9);
     d.write(op::CHANNEL_DISABLE, 1, 1);
     assert_eq!(d.p.rules, vec![Rule::wsp_protocol]);
+}
+
+/// DEVICE_ID (Table 132): every field against a layout written field by field from the MSB (independent of the positions the model uses).
+fn cat(fields: &[(u32, u128)]) -> Vec<bool> {
+    let mut msb_first = Vec::new();
+    for (w, v) in fields {
+        for i in (0..*w).rev() {
+            msb_first.push(v >> i & 1 == 1);
+        }
+    }
+    msb_first.reverse();
+    msb_first
+}
+
+fn read_bits(d: &mut D, len: usize) -> Vec<bool> {
+    let mut v = vec![d.cyc(false, true, false, false, false)];
+    for _ in 1..len {
+        v.push(d.cyc(false, false, true, false, false));
+    }
+    v
+}
+
+#[test]
+fn device_id_follows_table_132() {
+    let id = hbm4::DeviceId {
+        rfm: true,
+        arfm: false,
+        raaimt: 3,
+        raammt: 2,
+        raadec: 1,
+        level: [(1, 3, 0), (5, 1, 1), (6, 0, 1)],
+        drfm_brc: 1,
+        sre_ecs_flag: false,
+        prog_rdqs_pst: true,
+        rxoffc: false,
+        read_dca: true,
+        per_pc_vrefd: false,
+        extended_mr: true,
+        low_temp: true,
+        opt_features: 0b101,
+        shared_rep_res: true,
+        ppr_rsvd: false,
+        ppr_ra: 0x2a55,
+        year: 6,
+        week: 0x1f,
+        serial: 0x0123_4567_89ab_cdef,
+        manufacturer: 0x6,
+        part: 0x3c,
+        channels: 0xdead_beef,
+    };
+    let o = hbm4::Options { fast_init: Some((1_000_000, 1_000_000)), dev_id: id, ..hbm4::Options::default() };
+    // 32 Gb dies, 12-high: density 0101b
+    let mut d = D::from(P::with(Config::with_options(Stack::G32H12, 6400, 624_000, hbm4::Variant::Hbm4, o).unwrap()));
+    d.wir(ALL | op::DEVICE_ID as u16);
+    let got = read_bits(&mut d, 182);
+    let want = cat(&[
+        (1, 1),                        // [181] PROG_RDQS_PST
+        (1, 0),                        // [180] SRE_ECS_FLAG
+        (1, 1),                        // [179] EXTENDED_MR
+        (1, 1),                        // [178] READ_DCA
+        (1, 0),                        // [177] RXoffC
+        (1, 1),                        // [176] LOW_TEMP
+        (3, 0b101),                    // [175:173] OPT_FEATURES
+        (1, 0),                        // [172] PER_PC_VREFD
+        (1, 1),                        // [171] SHARED_REP_RES
+        (1, 0),                        // [170] PPR_RSVD
+        (14, 0x2a55),                  // [169:156] PPR_RA
+        (1, 1), (2, 0), (3, 6),        // [155:150] level C: RAADEC, RAAMMT, RAAIMT
+        (1, 1), (2, 1), (3, 5),        // [149:144] level B
+        (1, 0), (2, 3), (3, 1),        // [143:138] level A
+        (1, 1), (2, 2), (3, 3),        // [137:132] default
+        (2, 1),                        // [131:130] DRFM_BRC
+        (1, 0),                        // [129] ARFM
+        (1, 1),                        // [128] RFM
+        (8, 6),                        // [127:120] year
+        (8, 0x1f),                     // [119:112] week
+        (64, 0x0123_4567_89ab_cdef),   // [111:48] serial
+        (4, 6),                        // [47:44] manufacturer
+        (4, 0b0101),                   // [43:40] density: 32 Gb 12-high
+        (32, 0xdead_beef),             // [39:8] channel available
+        (8, 0x3c),                     // [7:0] part
+    ]);
+    assert_eq!(got, want);
+}
+
+#[test]
+fn device_id_density_codes() {
+    for (st, code) in [(Stack::G24H4, 0u128), (Stack::G24H8, 2), (Stack::G24H12, 4), (Stack::G24H16, 6), (Stack::G32H4, 1), (Stack::G32H8, 3), (Stack::G32H12, 5), (Stack::G32H16, 7)] {
+        let o = hbm4::Options { fast_init: Some((1_000_000, 1_000_000)), ..hbm4::Options::default() };
+        let mut d = D::from(P::with(Config::with_options(st, 6400, 624_000, hbm4::Variant::Hbm4, o).unwrap()));
+        d.wir(ALL | op::DEVICE_ID as u16);
+        let got = read_bits(&mut d, 182);
+        assert_eq!(got[40..44].iter().enumerate().fold(0u128, |a, (i, x)| a | (*x as u128) << i), code, "{st:?}");
+    }
 }

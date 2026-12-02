@@ -534,3 +534,136 @@ pub fn decode_nrz(w: &NrzWire) -> RxNrz {
     }
     RxNrz { data, data_ok: ok, md, crc_calc, crc_rx }
 }
+
+// ---------------------------------------------------------------------------------------------------------------- Data Path Protection (§7.8)
+
+/// 2b1S encoder of a DPP transfer (Table 130): the severity prevails over the parity bit; parity 1 -> 0, parity 0 -> +1.
+pub fn enc2b1s_dpp(sev: bool, parity: bool) -> Level {
+    if sev {
+        Level::M1
+    } else if parity {
+        Level::Z0
+    } else {
+        Level::P1
+    }
+}
+
+/// Decode the DPP 2b1S symbol: (severity, parity bit); None for an unknown level. With the severity set the parity is not valid.
+pub fn dec2b1s_dpp(l: Level) -> Option<(bool, bool)> {
+    match l {
+        Level::M1 => Some((true, false)),
+        Level::Z0 => Some((false, true)),
+        Level::P1 => Some((false, false)),
+        Level::X => None,
+    }
+}
+
+/// The three data bits of the remainder encoder (the poison transfer replaces them by 000B in the parity, Table 131 note 2).
+fn zero_remainder(d: &mut [u32; 8]) {
+    scatter(d, R, 0);
+}
+
+/// The DPP parity bit of a burst: the XOR of the 256 data bits and the poison bit; on a PAM3 poison transfer the 3 remainder bits are 000B (Table 131 note 2).
+pub fn dpp_parity(data: &[u32; 8], psn: bool, pam3: bool) -> bool {
+    let mut d = *data;
+    if psn && pam3 {
+        zero_remainder(&mut d);
+    }
+    (d.iter().map(|x| x.count_ones()).sum::<u32>() + psn as u32) & 1 != 0
+}
+
+/// Encode a DPP burst for the PAM3 wire (§7.8.1): the metadata symbol carries severity / the parity bit (Table 130), poison is the unused 3b2S pair of the remainder
+/// encoder (Table 131). `parity` None = the correct parity.
+pub fn encode_pam3_dpp(data: &[u32; 8], sev: bool, psn: bool, parity: Option<bool>, crc_en: bool) -> Pam3Wire {
+    let mut d = *data;
+    if psn {
+        zero_remainder(&mut d);
+    }
+    let mut w = encode_pam3(&d, Md::default(), false);
+    if psn {
+        for (s, &(p, u)) in layout().syms[R as usize][..2].iter().enumerate() {
+            let _ = s;
+            w[p as usize][u as usize] = Level::Z0;
+        }
+    }
+    let par = parity.unwrap_or_else(|| dpp_parity(data, psn, true));
+    w[PIN_DQE][0] = enc2b1s_dpp(sev, par);
+    let cs = if crc_en {
+        let (e, o) = streams_pam3(&w).unwrap();
+        crc_symbols(crc9(&e), crc9(&o))
+    } else {
+        [Level::P1; 12]
+    };
+    for (i, &l) in cs.iter().enumerate() {
+        w[PIN_DQE][4 + i] = l;
+    }
+    w
+}
+
+/// A decoded DPP PAM3 burst.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RxDpp {
+    pub rx: Rx,
+    /// Poison (the remainder pair is the invalid state), the severity, the received parity bit (None: unknown metadata symbol).
+    pub psn: bool,
+    pub sev: Option<bool>,
+    pub parity: Option<bool>,
+}
+
+pub fn decode_pam3_dpp(w: &Pam3Wire) -> RxDpp {
+    let mut x = *w;
+    let rs = layout().syms[R as usize][..2].to_vec();
+    let psn = rs.iter().all(|&(p, u)| w[p as usize][u as usize] == Level::Z0);
+    if psn {
+        let two = enc3b2s(0);
+        for (s, &(p, u)) in rs.iter().enumerate() {
+            x[p as usize][u as usize] = two[s];
+        }
+    }
+    let mut rx = decode_pam3(&x);
+    if psn {
+        // the CRC covers the symbols as transmitted
+        rx.crc_calc = streams_pam3(w).map(|(e, o)| (crc9(&e), crc9(&o)));
+    }
+    let md = dec2b1s_dpp(w[PIN_DQE][0]);
+    RxDpp { rx, psn, sev: md.map(|m| m.0), parity: md.map(|m| m.1) }
+}
+
+/// Encode a DPP burst for the NRZ wire (§7.8.2): DQE beat 0 = SEV (L = error), beat 1 = DPP parity (L = 1), beat 2 = PSN (L = poison); beats 3 - 7 stay +1.
+pub fn encode_nrz_dpp(data: &[u32; 8], sev: bool, psn: bool, parity: Option<bool>, crc_en: bool) -> NrzWire {
+    let mut w = encode_nrz(data, Md::default(), false);
+    let par = parity.unwrap_or_else(|| dpp_parity(data, psn, false));
+    w.dqe[0] = Level::from_bit(!sev);
+    w.dqe[1] = Level::from_bit(!par);
+    w.dqe[2] = Level::from_bit(!psn);
+    if crc_en {
+        let (e, o) = streams_nrz_dpp(&w.dq, &w.dqe).unwrap();
+        let (we, wo) = crc_nrz_words(crc9(&e), crc9(&o));
+        for i in 0..12 {
+            w.dqe[8 + i] = Level::from_bit((we >> i) & 1 != 0);
+            w.dqe[20 + i] = Level::from_bit((wo >> i) & 1 != 0);
+        }
+    }
+    w
+}
+
+/// The CRC input streams of a DPP NRZ burst: as in normal NRZ plus the PSN beat as input 161 (Figure 159); beats 3 - 7 are fixed ones.
+fn streams_nrz_dpp(dq: &[[Level; NRZ_BEATS]; 8], dqe: &[Level; NRZ_BEATS]) -> Option<([bool; 164], [bool; 164])> {
+    let (mut e, o) = streams_nrz(dq, dqe)?;
+    e[161] = dqe[2].bit()?;
+    Some((e, o))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RxNrzDpp {
+    pub rx: RxNrz,
+    pub sev: Option<bool>,
+    pub parity: Option<bool>,
+    pub psn: Option<bool>,
+}
+
+pub fn decode_nrz_dpp(w: &NrzWire) -> RxNrzDpp {
+    let mut rx = decode_nrz(w);
+    rx.crc_calc = streams_nrz_dpp(&w.dq, &w.dqe).map(|(e, o)| (crc9(&e), crc9(&o)));
+    RxNrzDpp { rx, sev: w.dqe[0].bit().map(|b| !b), parity: w.dqe[1].bit().map(|b| !b), psn: w.dqe[2].bit().map(|b| !b) }
+}

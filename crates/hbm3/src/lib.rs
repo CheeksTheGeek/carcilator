@@ -8,8 +8,10 @@ pub mod datapath;
 pub mod device;
 pub mod ecc;
 pub mod data;
+pub mod dcm;
 #[rustfmt::skip]
 pub mod generated;
+pub mod loopback;
 pub mod memory;
 pub mod mr;
 #[cfg(feature = "mutation")]
@@ -23,7 +25,7 @@ pub mod rules;
 pub mod testregs;
 pub mod timing;
 
-pub use config::{CheckMode, Config, ConfigError, Options, Uninit, Vendor};
+pub use config::{CheckMode, Config, ConfigError, IdOpts, Options, Uninit, Vendor};
 pub use device::{Bank, BankState, Channel, Mode};
 pub use pins::{Bits, PinsIn, PinsOut};
 pub use rules::{Owner, Rule, Violation};

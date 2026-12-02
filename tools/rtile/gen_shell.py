@@ -201,7 +201,7 @@ def generate(cfg_path, out_path):
     for k, cls in enumerate(P.BIF[mode]):
         role = roles[k]
         cin = CORE_IN_RP if role == 'rp' else CORE_IN_BP + (['p0_app_init_rst_i'] if role == 'dn' else []) if role in P.BP_ROLES else CORE_IN_T
-        cout = CORE_OUT_RP if role == 'rp' else CORE_OUT_BP + (['p0_msi_pnd_ready_o'] if role == 'up' and k < P.MSI_PORTS else []) if role in P.BP_ROLES else CORE_OUT_T
+        cout = CORE_OUT_RP if role == 'rp' else CORE_OUT_BP + (['p0_msi_pnd_ready_o'] if role == 'up' else []) if role in P.BP_ROLES else CORE_OUT_T
         base_in.append(cin + (CII_IN if cii else []) + (HP_IN if hp else []) + (PAR_IN if par else []) + (PTM_IN if ptm else []))
         base_out.append(cout + (CII_OUT if cii else []) + (PAR_OUT if par else []) + (PTM_OUT if ptm else []))
     # the foreign modules of all ports share one signature (one Rust type): in an IP whose ports have different roles every port's module has the union of the ports of the roles,

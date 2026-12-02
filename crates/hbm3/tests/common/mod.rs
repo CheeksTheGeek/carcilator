@@ -9,6 +9,7 @@ use hbm3::{Bits, Channel, Config, PinsIn, PinsOut, Rule, Violation};
 use std::collections::BTreeMap;
 
 mod chk;
+pub mod lbh;
 #[allow(unused_imports)]
 pub use chk::*;
 
@@ -39,6 +40,8 @@ pub struct Bench {
     pub hi: Option<u64>,
     pub lo: Option<u64>,
     pub bad_apar: std::collections::BTreeSet<u64>,
+    /// Half cycles at which ARFU is driven HIGH (default LOW).
+    pub arfu_hi: std::collections::BTreeSet<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -93,6 +96,7 @@ impl Bench {
             hi: None,
             lo: None,
             bad_apar: Default::default(),
+            arfu_hi: Default::default(),
         }
     }
 
@@ -200,11 +204,12 @@ impl Bench {
             let r = self.rows.get(&hc).copied().unwrap_or(0b1111);
             let c = self.cols.get(&hc).copied().unwrap_or(0b111);
             let q = self.q;
-            let apar = apar_for(r, c, false) ^ self.bad_apar.contains(&hc);
+            let arfu = self.arfu_hi.contains(&hc);
+            let apar = apar_for(r, c, arfu) ^ self.bad_apar.contains(&hc);
             self.at(te - q, move |p| {
                 p.r = Bits::known(r as u64);
                 p.c = Bits::known(c as u64);
-                p.arfu = Bits::known(0);
+                p.arfu = Bits::known(arfu as u64);
                 p.apar = Bits::known(apar as u64);
             });
             let hi = hc % 2 == 1;
@@ -431,6 +436,10 @@ impl Bench {
             let t = (anchor + (4 + k as i64) * ui - ui / 2 + w.data_shift) as u64;
             let (dq, dbi, ecc) = (w.dq[k], w.dbi[k], w.ecc[k]);
             let (dqx, dbix, eccx) = (w.dqx[k], 0u8, 0u8);
+            if let Some(s) = w.sev {
+                let sv = s[k] as u64 & 3;
+                self.at(t, move |p| p.sev = Bits::new((p.sev.val & !(3 << (2 * pc))) | sv << (2 * pc), p.sev.unk & !(3 << (2 * pc))));
+            }
             self.at(t, move |p| {
                 p.dq = Bits::new((p.dq.val & !(0xffff_ffffu64 << (32 * pc))) | (dq as u64) << (32 * pc), (p.dq.unk & !(0xffff_ffffu64 << (32 * pc))) | (dqx as u64) << (32 * pc));
                 p.dbi = Bits::new((p.dbi.val & !(0xf << (4 * pc))) | (dbi as u64 & 0xf) << (4 * pc), (p.dbi.unk & !(0xf << (4 * pc))) | (dbix as u64) << (4 * pc));
@@ -448,6 +457,9 @@ impl Bench {
         }
         // release the data pins after the last UI
         let tend = (anchor + 12 * ui - ui / 2) as u64;
+        if w.sev.is_some() {
+            self.at(tend, move |p| p.sev = Bits::new(p.sev.val, p.sev.unk | (3 << (2 * pc))));
+        }
         self.at(tend, move |p| {
             p.dq = Bits::new(p.dq.val, p.dq.unk | (0xffff_ffffu64 << (32 * pc)));
             p.dbi = Bits::new(p.dbi.val, p.dbi.unk | (0xf << (4 * pc)));
@@ -531,6 +543,8 @@ pub struct WData {
     pub dqx: [u32; 8],
     pub dbi: [u8; 8],
     pub ecc: [u8; 8],
+    /// SEV[1:0] per UI, driven by the controller in the DWORD loopback modes (None = not driven).
+    pub sev: Option<[u8; 8]>,
     pub off: i64,
     pub data_shift: i64,
     pub drop: Vec<usize>,
@@ -555,7 +569,7 @@ impl WData {
         for (k, d) in dq.iter_mut().enumerate() {
             *d = seed.wrapping_mul(0x9e37_79b9).rotate_left(k as u32 * 5) ^ (k as u32 * 0x0101_0101);
         }
-        WData { dq, dqx: [0; 8], dbi: [0; 8], ecc: [0; 8], off: 0, data_shift: 0, drop: vec![], extra: vec![], parity: None, wdbi: false, md: false, pitch: None, fall_delay: 0, wiggle: 0, glitch: None }
+        WData { dq, dqx: [0; 8], dbi: [0; 8], ecc: [0; 8], sev: None, off: 0, data_shift: 0, drop: vec![], extra: vec![], parity: None, wdbi: false, md: false, pitch: None, fall_delay: 0, wiggle: 0, glitch: None }
     }
 }
 

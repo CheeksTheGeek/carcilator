@@ -307,7 +307,14 @@ impl Channel {
         self.settle();
         match self.mode {
             Mode::Normal => self.sample_beat(t, rising, p),
-            Mode::PowerDown | Mode::SelfRefresh | Mode::PdInit => self.power_beat(t, rising, p),
+            // the AWORD MISR modes turn the command decode off (§6.8.2 d); the DWORD loopback reads the column bus in these states (§6.8.2 c)
+            Mode::PowerDown | Mode::SelfRefresh | Mode::PdInit if self.lb.aw_en => self.lb_aword_edge(t, rising, p),
+            Mode::PowerDown | Mode::SelfRefresh | Mode::PdInit => {
+                self.power_beat(t, rising, p);
+                if self.lb_dword() && self.mode != Mode::Normal {
+                    self.lb_col_beat(t, rising, p);
+                }
+            }
             Mode::Reset => {}
         }
         self.derr_training(rising);

@@ -101,6 +101,7 @@ def config(c):
         st = False
     lite, slave, byp = truthy(c.get('axilite_master_en', False)), truthy(c.get('xdma_axilite_slave', False)), truthy(c.get('axist_bypass_en', False))
     msix = truthy(c.get('pf0_msix_enabled', False))
+    cfg_mgmt = truthy(c.get('cfg_mgmt_if', True))  # PG195 "Enable cfg_mgmt interface": without it the cfg_mgmt_* ports do not exist
     # descriptor bypass: Vivado dsc_bypass_rd (H2C channels) / dsc_bypass_wr (C2H), a 4-digit binary mask, LSB = channel 0
     dsc_rd, dsc_wr = (int(str(c.get(k, '0000')), 2) for k in ('dsc_bypass_rd', 'dsc_bypass_wr'))
     if dsc_rd >> h2c or dsc_wr >> c2h:
@@ -162,7 +163,7 @@ def config(c):
     if not 1 <= nirq <= 16:
         errs.append(f'xdma_num_usr_irq {nirq}')
     return dict(name=str(name), bits=bits, st=st, lw=lw, half=int(round(half_ps)), p=p, h2c=h2c, c2h=c2h, nirq=nirq,
-                dsc_rd=dsc_rd, dsc_wr=dsc_wr, lite=lite, slave=slave, byp=byp, msix=msix, bridge=bridge, freq=freq, gen=gen, bars=bars), errs
+                dsc_rd=dsc_rd, dsc_wr=dsc_wr, lite=lite, slave=slave, byp=byp, msix=msix, cfg_mgmt=cfg_mgmt, bridge=bridge, freq=freq, gen=gen, bars=bars), errs
 
 
 def variant_for(cf, variants):
@@ -197,6 +198,8 @@ def ports_for(cf, variants, order, rows):
         d = rows[n][0]
         wd = w(n, base)
         if n.startswith('m_axil_') and not cf['lite']:
+            continue
+        if n.startswith('cfg_mgmt_') and not cf['cfg_mgmt']:
             continue
         if n.startswith('s_axil_') and not cf['slave']:
             continue

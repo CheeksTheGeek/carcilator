@@ -65,6 +65,12 @@ if [ "${NEG_ONLY:-0}" != 1 ]; then
     if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=3 -G INIT3_US=400; then run_pass "24Gb 8-High 6400 Mbps IEEE 1500: all test instructions" "$d"; else echo "port3: BUILD FAILED"; fail=1; fi
     d=$S/port4_6400
     if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=4 -G INIT3_US=40; then run_pass "24Gb 8-High 6400 Mbps IEEE 1500: CHANNEL_DISABLE" "$d"; else echo "port4: BUILD FAILED"; fail=1; fi
+    # the loopback test modes (JESD270-4A 6.8) with their own testbench (rtl/hbm4_ref_ctrl/tb_hbm4_lb.sv): DWORD preset / register / MISR / LFSR / LFSR compare / sticky read in power-down, the AWORD modes
+    # with CK stopped and the instructions DWORD_MISR, AWORD_MISR, READ_LFSR_COMPARE_STICKY (a second build with write parity at PL 2 and one injected error)
+    d=$S/lb_6400
+    if build "$d" 24 8 6400 -T tb_hbm4_lb.sv; then run_pass "24Gb 8-High 6400 Mbps loopback modes (MR7, AWORD_MISR_CONFIG, DWORD_MISR, AWORD_MISR, sticky)" "$d"; else echo "lb: BUILD FAILED"; fail=1; fi
+    d=$S/lbp_6400
+    if build "$d" 24 8 6400 -T tb_hbm4_lb.sv -G WPAR=1 -G MD=1 -G PL=2; then run_pass "24Gb 8-High 6400 Mbps loopback modes + write parity (PL 2, one injected error)" "$d"; else echo "lbp: BUILD FAILED"; fail=1; fi
     d=$S/sphbm4_6400
     if build "$d" 24 8 6400 -s "${COMMON[@]}"; then run_pass "SPHBM4 internal channel 6400 Mbps (no DBI / DPAR pins)" "$d"; else echo "sphbm4: BUILD FAILED"; fail=1; fi
   fi
@@ -80,6 +86,18 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
     else echo "negative port runs: BUILD FAILED"; fail=1; fi
     d=$S/port4_6400
     if build "$d" 24 8 6400 "${COMMON[@]}" -G PORT=4 -G INIT3_US=40; then run_neg "$d" 208 "WSP(protocol)"; else echo "negative port4 run: BUILD FAILED"; fail=1; fi
+    # the loopback negatives (ids 301-307 are driven by tb_hbm4_lb.sv): one deliberate one-step violation each; 307 needs write parity without WDBI / ECC
+    d=$S/lb_6400
+    if build "$d" 24 8 6400 -T tb_hbm4_lb.sv; then
+      for r in 301:LB\(command\) 302:LB\(command\) 303:LB\(both\) 304:AWORD\(entry\) 305:tSMISR 306:tCMISR 308:tDCMM 309:MODE\(command\); do n=${r%%:*}; rule=$(echo "${r##*:}" | tr -d '\\'); run_neg "$d" "$n" "$rule"; done
+      timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=399 > "$d.neg399.log" 2>&1
+      if grep -q 'HBM4: FAIL (unknown NEG id 399' "$d.neg399.log" && ! grep -q '^HBM4: PASS' "$d.neg399.log"; then echo "negative NEG=399 (bogus id, loopback testbench): rejected"; else echo "negative NEG=399: NOT rejected (see $d.neg399.log)"; fail=1; fi
+    else echo "negative loopback runs: BUILD FAILED"; fail=1; fi
+    # a DCA code at a clock below fCKDCA = 1200 MHz: 4800 Mb/s with tCK 833.336 ps
+    d=$S/lb4800
+    if build "$d" 24 8 4800 -T tb_hbm4_lb.sv -t 833336; then run_neg "$d" 310 fCKDCA; else echo "negative lb4800 run: BUILD FAILED"; fail=1; fi
+    d=$S/lb7_6400
+    if build "$d" 24 8 6400 -T tb_hbm4_lb.sv -G WPAR=1 -G WDBI=0 -G MD=0; then run_neg "$d" 307 "LB(parity)"; else echo "negative lb7 run: BUILD FAILED"; fail=1; fi
     d=$S/g24_h8_6400
     # the gate must reject an id the controller does not define: no PASS line, an explicit FAIL, never a silent clean run
     timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NTXN=50 +NEG=99 > "$d.neg99.log" 2>&1

@@ -46,6 +46,15 @@ NOT_BP = {'p0_app_err_valid_i', 'p0_app_err_hdr_i', 'p0_app_err_info_i', 'p0_app
 # 'opt' = optional interface not in the shell's default port set (documented, not generated)
 R = []
 
+# Optional interface groups the shell can generate (`gen_shell.py` options `rx_abort_ports`, `byte_parity_ports`): the rows of each group
+OPT_GROUPS = {
+    'abort': ('p0_rx_st_tlp_abort_o',),
+    'parity': ('p0_rx_st_data_par_o', 'p0_rx_st_hdr_par_o', 'p0_rx_st_tlp_prfx_par_o', 'p0_rx_par_err_o',
+               'p0_tx_st_data_par_i', 'p0_tx_st_hdr_par_i', 'p0_tx_st_tlp_prfx_par_i', 'p0_tx_par_err_o'),
+}
+# a byte-parity output and the bus it is the parity of (one bit per byte)
+PARITY_OF = {'p0_rx_st_data_par_o': 'p0_rx_st_data_o', 'p0_rx_st_hdr_par_o': 'p0_rx_st_hdr_o', 'p0_rx_st_tlp_prfx_par_o': 'p0_rx_st_tlp_prfx_o'}
+
 
 def row(name, d, w, grp, src, flag='', note=''):
     w = (w, w) if isinstance(w, int) else w
@@ -82,12 +91,11 @@ row('p0_rx_st_bar_range_o', 'output', (6, 3), 'rx', S, '', 'EP; 000..101 mem BAR
 row('p0_rx_st_func_num_o', 'output', (6, 3), 'rx', S, '', 'EP; target PF number, with sop')
 row('p0_rx_st_vf_active_o', 'output', (2, 1), 'rx', S, '', 'EP; targets a VF; with sop')
 row('p0_rx_st_vf_num_o', 'output', (22, 11), 'rx', S, '', 'EP; with vf_active & sop')
-row('p0_rx_st_tlp_abort_o', 'output', (2, 1), 'rx', S, 'opt', 'bypass mode only (ECRC error); not in the shell')
-S = f'{G} 4.4.2 Tbl 52 (byte parity ports)'
-row('p0_rx_st_data_par_o', 'output', (64, 32), 'rx', S, 'par', 'only with Enable Byte Parity Ports on Avalon-ST Interface (`parity_enabled`): one bit per byte of rx_st_data_o; x4: [15:0]')
-row('p0_rx_st_hdr_par_o', 'output', (32, 16), 'rx', S, 'par', 'parity option: one bit per byte of rx_st_hdr_o')
-row('p0_rx_st_tlp_prfx_par_o', 'output', (8, 4), 'rx', S, 'par', 'parity option: one bit per byte of rx_st_tlp_prfx_o')
-row('p0_rx_par_err_o', 'output', 1, 'rx', S, 'par', 'parity option: one cycle when a parity error was detected at the input of the RX buffer')
+row('p0_rx_st_tlp_abort_o', 'output', (2, 1), 'rx', S, 'opt', 'bypass mode only (ECRC error); optional group `abort`')
+row('p0_rx_st_data_par_o', 'output', (64, 32), 'rx', S, 'opt', 'only with Enable Byte Parity Ports; optional group `parity`')
+row('p0_rx_st_hdr_par_o', 'output', (32, 16), 'rx', S, 'opt', 'parity option')
+row('p0_rx_st_tlp_prfx_par_o', 'output', (8, 4), 'rx', S, 'opt', 'parity option')
+row('p0_rx_par_err_o', 'output', 1, 'rx', S, 'opt', 'parity option')
 # ---- RX flow control (4.4.4 Tbl 55)
 S = f'{G} 4.4.4 Tbl 55'
 row('p0_rx_buffer_limit_i', 'input', 12, 'credit', S, '', 'optional interface (disabled by default: infinite application RX buffer); in TLPs')
@@ -102,10 +110,10 @@ row('p0_tx_st_eop_i', 'input', (2, 1), 'tx', S)
 row('p0_tx_st_valid_i', 'input', (2, 1), 'tx', S)
 row('p0_tx_st_ready_o', 'output', 1, 'tx', S, '', 'readyLatency = readyAllowance = 3 (4.4.5, 4.4.6)')
 row('p0_tx_st_err_i', 'input', (2, 1), 'tx', S, '', 'with eop: nullify the packet')
-row('p0_tx_st_data_par_i', 'input', (64, 32), 'tx', S, 'par', 'parity option: the application provides the parity of every byte of tx_st_data_i')
-row('p0_tx_st_hdr_par_i', 'input', (32, 16), 'tx', S, 'par', 'parity option')
-row('p0_tx_st_tlp_prfx_par_i', 'input', (8, 4), 'tx', S, 'par', 'parity option')
-row('p0_tx_par_err_o', 'output', 1, 'tx', S, 'par', 'parity option: a parity error during TX TLP transmission (the IP transmits the TLP anyway)')
+row('p0_tx_st_data_par_i', 'input', (64, 32), 'tx', S, 'opt', 'parity option (group `parity`): the application provides the parity of every byte of tx_st_data_i')
+row('p0_tx_st_hdr_par_i', 'input', (32, 16), 'tx', S, 'opt', 'parity option')
+row('p0_tx_st_tlp_prfx_par_i', 'input', (8, 4), 'tx', S, 'opt', 'parity option')
+row('p0_tx_par_err_o', 'output', 1, 'tx', S, 'opt', 'parity option: a parity error during TX TLP transmission (the IP transmits the TLP anyway)')
 # ---- TX flow control (4.4.7 Tbl 57)
 S = f'{G} 4.4.7 Tbl 57'
 row('p0_tx_cdts_limit_o', 'output', 16, 'credit', S, '', 'cumulative link-partner credit limit, rolls over; header types use the low 12 bits')
@@ -220,10 +228,14 @@ def _width(r, cls, mode):
     return r['w'][0 if cls == 'x16' else 1]
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, par=False, roles=None):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, par=False, roles=None, opt=()):
     """[(name, dir, width, row)] for `mode`: the shared ports (clock, reference clocks, PERST, serial lanes) then every port's own group `p<k>_...`. The VF error
-    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt. `roles`: the role of each
+    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt (all of them) or in a group of
+    `opt` (names of OPT_GROUPS: the groups the configuration enables; `par` = the byte parity group driven by the shell core, see gen_shell.py). `roles`: the role of each
     port (`ep` `rp` `up` `dn`, TLP Bypass Upstream / Downstream): a TLP Bypass port has neither the EP-only, the Root Port-only nor the EP/RP rows (`app_init_rst_i` only Downstream)."""
+    enabled = {n for g in opt for n in OPT_GROUPS[g]}
+    if par:
+        enabled |= set(OPT_GROUPS['parity'])
     classes = BIF[mode]
     if rp is None:
         rp = ROLE[mode] == 'rp'
@@ -238,10 +250,8 @@ def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, pa
                 return include_opt
             if f == 'rp':
                 return include_opt or (role == 'dn' and r['name'] == 'p0_app_init_rst_i')
-            if f == 'par':
-                return par or include_opt
             if f == 'opt':
-                return include_opt or r['name'] == 'p0_rx_st_tlp_abort_o'
+                return include_opt or r['name'] in enabled or r['name'] == 'p0_rx_st_tlp_abort_o'
             return True
         rp = role == 'rp'
         if rp and r['name'] in EP_ONLY:
@@ -251,11 +261,9 @@ def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, pa
         if rp and f in ('sr', 'cii'):
             return include_opt   # no SR-IOV, no CII on a Root Port
         if f == 'opt':
-            return include_opt
+            return include_opt or r['name'] in enabled
         if f == 'hp':
             return (rp and hp) or include_opt
-        if f == 'par':
-            return par or include_opt
         if f == 'cii':
             return cii or include_opt
         if f == 'sr':
@@ -356,7 +364,7 @@ def gen_ports_md():
     for r in R:
         if r['flag'] == 'sr':
             L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['src']} | {r['note']} |")
-    L += ['', '## Optional interfaces (documented, not generated)', '',
+    L += ['', '## Optional interfaces (documented; the `abort` and `parity` groups are generated on request)', '',
           'Present only when the corresponding GUI option is enabled; the shell does not instantiate them (a design that enables one needs',
           'that group added to the shell: gap).', '', '| port | dir | width | source |', '|---|---|---|---|']
     for r in R:

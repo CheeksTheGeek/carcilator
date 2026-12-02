@@ -215,6 +215,13 @@ def params(c, port=0):
     return c.get('Component_Name', 'ptile_pcie_0'), mode, int(round(half)), mhz, p
 
 
+def opt_groups(c):
+    """The optional interface groups the configuration enables: `rx_abort_ports` (the RX TLP abort output, guide 4.4.2 Tbl 52) and
+    `byte_parity_ports` ("Enable Byte Parity Ports on Avalon-ST Interface", guide 5.1: rx_st_{data,hdr,tlp_prfx}_par_o, rx_par_err_o,
+    tx_st_{data,hdr,tlp_prfx}_par_i, tx_par_err_o)."""
+    return tuple(g for g, k in (('abort', 'rx_abort_ports'), ('parity', 'byte_parity_ports')) if truthy(c.get(k, 'false')))
+
+
 def is_cii(p):
     return p.get('CII', 0) != 0
 
@@ -251,7 +258,11 @@ def generate(cfg_path, out_path):
     for k, p in enumerate(plist):
         if roles[k] == 'rp':
             p['RP'] = 1
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par, roles)]
+    opt = tuple(dict.fromkeys(opt_groups(c) + (('parity',) if par else ())))
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par, roles, opt)]
+    par_gen = {}   # the byte parity of the RX buses generated in the shell (the parity group without the core's own parity: main's behaviour)
+    if 'parity' in opt and not par:
+        par_gen = dict(P.PARITY_OF)
     role_tied = lambda role: dict(TIED_BP) if role in P.BP_ROLES else dict(TIED_RP) if role == 'rp' else dict(TIED)
     role_unread = lambda role: {n: v for n, v in UNREAD_BP.items() if n != 'p0_app_init_rst_i'} if role in P.BP_ROLES else dict(UNREAD_RP) if role == 'rp' else dict(UNREAD)
     # the per-port lists of a bifurcated IP: the same ports under the prefix of each port; in an IP whose ports have different roles every port's foreign module has the union
@@ -274,6 +285,16 @@ def generate(cfg_path, out_path):
     t_all, u_all = {}, {}
     for k in range(nports):
         tied, unread = role_tied(roles[k]), role_unread(roles[k])
+        # optional groups (tools/ptile/ports.py OPT_GROUPS): the abort output and, without the core's own parity logic, the parity error outputs are tied 0 (an abort happens in TLP
+        # Bypass mode only, the model has no parity error); the TX byte parity inputs are not read ("By default, the PCIe Hard IP generates the parity for the TX ...: any parity bytes
+        # provided on these signals will not be used", Tbl 56); with the core's parity logic (`parity_enabled`) tx_par_err_o / rx_par_err_o are driven by it (PT-PA-01 / PT-PA-02)
+        if 'abort' in opt:
+            tied['p0_rx_st_tlp_abort_o'] = 'TLP Bypass mode only (an ECRC error aborts a TLP there); never asserted'
+        if 'parity' in opt and not par:
+            tied['p0_rx_par_err_o'] = 'the model has no parity error'
+            tied['p0_tx_par_err_o'] = 'the model has no parity error'
+            for n in ('p0_tx_st_data_par_i', 'p0_tx_st_hdr_par_i', 'p0_tx_st_tlp_prfx_par_i'):
+                unread[n] = 'the IP generates the TX parity itself (Tbl 56)'
         if sriov:
             for r in P.R:
                 if r['flag'] == 'sr':
@@ -283,6 +304,9 @@ def generate(cfg_path, out_path):
         for n, v in unread.items():
             u_all[pk(n, k) if (k == 0 or n.startswith('p0_')) else n] = v
     sv_out = {'coreclkout_hip': 'free-running at coreclkout_mhz'}
+    for k in range(nports):
+        for n in par_gen:
+            sv_out[pk(n, k)] = 'byte parity of the RX bus, generated in the shell'
     for k in range(nports):
         sv_out[f'p{k}_pin_perst_n'] = 'the pin_perst_n input, passed through'
     width = {n: w for n, _, w in rows}
@@ -358,6 +382,12 @@ def generate(cfg_path, out_path):
         L += ['  );', '']
     for n in [r[0] for r in rows if r[0] in t_all]:
         L.append(f'  assign {n} = {width[n]}\'d0;')
+    # RX byte parity (guide 4.4.2 Tbl 52): bit i is the parity of byte i of the bus (the guide does not give the polarity: [I] even, the XOR of the byte)
+    for k in range(nports):
+        for par, bus in par_gen.items():
+            L.append(f'  generate for (genvar i = 0; i < {width[pk(par, k)]}; i = i + 1) begin : g_{pk(par, k)}')
+            L.append(f'    assign {pk(par, k)}[i] = ^{pk(bus, k)}[8*i +: 8];')
+            L.append('  end endgenerate')
     L.append('endmodule')
     open(out_path, 'w').write('\n'.join(L) + '\n')
     return name, mode

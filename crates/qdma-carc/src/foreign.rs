@@ -414,12 +414,8 @@ impl QdmaCore {
                     p.set(io, &format!("{pre}_vld"), 1);
                     p.set_bytes(io, &format!("{pre}_dsc"), &b.dsc);
                     p.set(io, &format!("{pre}_st_mm"), u64::from(b.mm));
-                    p.set(io, &format!("{pre}_dsc_sz"), match b.dsc.len() {
-                        8 => 0,
-                        16 => 1,
-                        32 => 2,
-                        _ => 3,
-                    });
+                    p.set(io, &format!("{pre}_dsc_sz"), if b.sz64 { 3 } else { match b.dsc.len() { 8 => 0, 16 => 1, _ => 2 } });
+                    p.set(io, &format!("{pre}_fmt"), 0); // 0x0: standard descriptor (Tables 75-76)
                     p.set(io, &format!("{pre}_qid"), u64::from(b.qid));
                     p.set(io, &format!("{pre}_error"), u64::from(b.error));
                     p.set(io, &format!("{pre}_func"), u64::from(b.func));

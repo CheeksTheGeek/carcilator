@@ -47,6 +47,8 @@ module tb;
   logic [255:0] enc_d = '0;
   logic [1:0] enc_md = '0;
   logic enc_crc = 0;
+  logic [1:0] enc_md_user = 2'b00;      // severity / poison the codec encodes into write bursts (the DPP scenario)
+  logic [1:0] enc_dpp = 2'b00;          // DPP coding of the codec (bit 0) and the parity inversion (bit 1)
   wire [351:0] enc_w;
   logic [351:0] dec_w = '0;
   wire [255:0] dec_d;
@@ -60,7 +62,7 @@ module tb;
   logic fr_cabi = 1, fr_par = 0;
   wire [39:0] fr_out;
   wire [1:0] fr_n;
-  gddr7_codec_core cdc (.enc_d(enc_d), .enc_md(enc_md), .enc_crc(enc_crc), .enc_w(enc_w), .dec_w(dec_w), .dec_d(dec_d), .dec_f(dec_f), .enc_nw(enc_nw), .dec_nw(dec_nw), .dec_nd(dec_nd), .dec_nf(dec_nf),
+  gddr7_codec_core cdc (.enc_d(enc_d), .enc_md(enc_md), .enc_crc(enc_crc), .enc_dpp(enc_dpp), .enc_w(enc_w), .dec_w(dec_w), .dec_d(dec_d), .dec_f(dec_f), .enc_nw(enc_nw), .dec_nw(dec_nw), .dec_nd(dec_nd), .dec_nf(dec_nf),
     .fr_row_kind(fr_row_kind), .fr_row_a0(fr_row_a0), .fr_row_a1(fr_row_a1), .fr_col_kind(fr_col_kind), .fr_col_a0(fr_col_a0), .fr_col_a1(fr_col_a1),
     .fr_cabi(fr_cabi), .fr_par(fr_par), .fr_out(fr_out), .fr_n(fr_n));
 
@@ -78,6 +80,7 @@ module tb;
   logic [21:0] log_v [RING];
   logic [1:0] err_v [RING];
   int viol_expect = 0;
+  bit hppr_done = 0;
   int n_fail = 0;
 
   task automatic say(input string s);
@@ -189,7 +192,7 @@ module tb;
 
   // ------------------------------------------------------------------------------------------------------------------ data
   task automatic encode(input logic [255:0] d);
-    enc_d = d; enc_md = 0; enc_crc = 1;
+    enc_d = d; enc_md = enc_md_user; enc_crc = 1;
     #1;
   endtask
 
@@ -290,6 +293,13 @@ module tb;
     // MR0: PAM3 (OP8, not in the NRZ build), RDCRC (OP3), WRCRC (OP4)
     mrs_at(cyc_no + 1, 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4));
     repeat (T_MOD + 2) frame(nopf);
+    if ($test$plusargs("HPPR") && !hppr_done) begin
+      // hPPR needs WCK within 200 - 2000 MHz: run it now (at the initialisation rate), then RESET_n and a new power-up (the e-fuse stays used)
+      hppr_done = 1;
+      hppr_sequences();
+      power_up();
+      return;
+    end
     tw = P_TWCK_PS;
     repeat (4) frame(nopf);
     say("initialised");
@@ -583,17 +593,19 @@ module tb;
   task automatic ird_check();
     quiet(40);
     ird_expect(0, 8'h00);                                  // revision 0, manufacturer 0 (generic)
-    ird_expect(1, 8'h18 | ird_density());                  // PAM3 FIFO depth 8, NRZ same, ECS UE count / column not supported, density (4 channels)
+    ird_expect(1, ($test$plusargs("ECS") ? 8'h00 : 8'h18) | ird_density());                  // PAM3 FIFO depth 8, NRZ same, ECS UE count / column not supported, density (4 channels)
     ird_expect(2, 8'b1101_0010);                           // ERR offset / CTLE / DCC / DFE not supported, DQE_HZ, 32-bit scramble, ECC_ENG_CE, SEV2ERR supported
-    ird_expect(3, 8'b1111_1101);                           // DPP, TS range 1, half-CK4 ERR training, 2-channel ECC test not supported; implicit CAPARBLK_LAT; CSP feedback; BRC 2/3/4
-    ird_expect(4, 8'h00);                                  // no ARFM, RFM not required
+    ird_expect(3, $test$plusargs("DPP") ? 8'b0111_1101 : 8'b1111_1101);                           // DPP, TS range 1, half-CK4 ERR training, 2-channel ECC test not supported; implicit CAPARBLK_LAT; CSP feedback; BRC 2/3/4
+    ird_expect(4, $test$plusargs("RFM") ? 8'hc0 : 8'h40);   // RFM required (RAAIMT 16, RAAMMT 6 x, RAADEC 1.0 x), ARFM only in the +RFM run
     ird_expect(5, 8'hc0);
-    ird_expect(7, 8'hc0);
+    ird_expect(7, $test$plusargs("RFM") ? 8'hde : 8'hc0);  // ARFM level C of the +RFM run: RAAIMT 40, RAAMMT 12 x, RAADEC 1.0 x
     ird_expect(8, 8'hff);                                  // RFU reads 1
     ird_expect(15, 8'h7f);
     ird_expect(16, 8'd40);                                 // 40 C: code (40 + 40) / 2
     ird_expect(17, 8'h80 | 8'd40);                         // maximum temperature log (RFU bit 7 = 1), reset by the readout
-    ird_expect(24, 8'h10);
+    ird_expect(23, $test$plusargs("ECS") ? 8'h80 : 8'hff);      // UE column address (not supported: 11111111B; the ECS run logs it: nothing logged yet)
+    ird_expect(24, $test$plusargs("ECS") ? 8'h10 : 8'h1f);      // no ECS flags, RFU 1, UE count (not supported: 1111B; the ECS run logs it: 0)
+    if ($test$plusargs("HPPR")) begin ird_expect(25, 8'hdf); ird_expect(26, 8'hfd); end   // hPPR resources (mask fdff): bank 5 used by the repair, bank 9 never had one
     ird_expect(32, 8'h00);                                 // serial ID (vendor specific)
     ird_expect(43, 8'b1111_1110);                          // extended coding off, sleep during refresh not supported
     ird_expect(96, 8'h00);
@@ -1262,6 +1274,571 @@ module tb;
     close_all();
   endtask
 
+  // ------------------------------------------------------------------------------------------------------------------ hPPR (7.7), run with +HPPR
+  // Run at the initialisation rate (WCK 1 GHz, inside fWCKPGM = 200 - 2000 MHz) right after the mode register programming of power_up; the device is started with
+  // +GDDR7_FEAT=hppr=<mask>,hppr_tpgm=<ps> (the tPGM of 2 s scaled to 10 us for the simulation) and the testbench with +HPPR +HPPR_TPGM_PS=<ps>. Guard key (Table 126), ACT with the
+  // failing address (bank 5, row 0x123), tPGM, PREab, tPGM_Exit, MR31 OP11 = 0, tPGMPST, a further guard key, then RESET_n and a new power-up: IRA 25 shows the used resource.
+  // NEG 46 tPGM, 47 tPGM_Exit, 48 tPGMPST, 49 hPPR(guard), 50 hPPR(seq), 51 hPPR(state), 52 hPPR(resource), 53 hPPR(reset), 54 fWCKPGM.
+  int hppr_tpgm_ps = 10000000;
+  task automatic hppr_sequences();
+    int m, bank;
+    int tw_save;
+    tw_save = tw;
+    if (!$value$plusargs("HPPR_TPGM_PS=%d", hppr_tpgm_ps)) hppr_tpgm_ps = 10000000;
+    bank = (neg_i == 52) ? 9 : 5;
+    if (neg_i == 54) tw = 400;                                  // 2.5 GHz: above fWCKPGM
+    quiet(20);
+    if (neg_i == 51) begin rck_set(3, RCKEN_N); quiet(T_MODRCK + 2); end             // RCK running at the entry
+    mrs_at(cyc_no + 1, 31, 12'h8cf);
+    if (neg_i == 49) begin row_at(last_c + T_MOD, 7, 0, 0); quiet(T_RFCAB + 2); mrs_at(cyc_no + 1, 31, 12'h873); return; end
+    mrs_at(last_c + T_MRD, 31, 12'h873);
+    mrs_at(last_c + T_MRD, 31, 12'h8bb);
+    mrs_at(last_c + T_MRD, 31, 12'h83b);
+    if (neg_i == 50) begin row_at(last_c + T_MOD, 7, 0, 0); quiet(T_RFCAB + 2); return; end   // a REFab after the guard key
+    row_at(last_c + T_MOD, 1, bank, 12'h123);
+    m = hppr_tpgm_ps / (4 * tw) + ((neg_i == 46) ? -1 : 0);
+    row_at(last_c + m, 5, 0, 0);
+    mrs_at(last_c + (T_RP_PS + 4 * tw - 1) / (4 * tw) + ((neg_i == 47) ? -1 : 0), 31, 12'h000);   // tPGM_Exit = tRP in time (the frames here are 4 ns)
+    m = 500000000 / (4 * tw) + ((neg_i == 48) ? -1 : 0);
+    if (neg_i == 53) row_at(last_c + m, 1, 3, 4);               // an ACT after the exit without RESET_n
+    else mrs_at(last_c + m, 31, 12'h8cf);                       // a further guard key is legal
+    quiet(8);
+    tw = tw_save;
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ Refresh management (6.13), run with +RFM
+  // The device is started with +GDDR7_FEAT=arfm=0:0:0+3:1:1+6:3:0 (adaptive levels A - C; the default level is the generic RFM-required device: RAAIMT 16, RAAMMT 6 x 16 = 96,
+  // RAADEC 1.0 x). The sequences bring the RAA count of bank 3 to RAAMMT and back with RFMpb / RFMab / REFab, change the ARFM level with the counts at 0, sample a row with PREpb (DRFM bit 0B)
+  // and service it with a DRFMpb (tDRFM), issue 1024 DRFMpb to one bank / row, and keep REFab away for just under tABREF = 1 ms.
+  // NEG 61 RAAMMT, 62 RAA(arfm), 63 tDRFM, 64 DRFM(rate), 65 tABREF.
+  longint t_last_refab = 0;
+  task automatic rfm_act_pre(input int b, input int row, input bit drfm_bit);
+    t_act(b, row);
+    row_at(mx(bus_c(1), e_pre[b]), 4, b, drfm_bit);          // PREpb: a1 = 1 (DRFM bit 1B, a normal PRE) / 0 (DRFM bit 0B: sample the row when DRFM is enabled)
+    open_row[b] = -1; e_act[b] = mx(e_act[b], last_c + T_RP); last_pre_c = last_c;
+  endtask
+
+  // a refresh / RFM command (row kind 6 REFpb, 7 REFab, 8 RFMpb, 9 RFMab) on idle banks; `a1` = the DRFM bit of an RFMpb (1 = plain RFMpb, 0 = DRFMpb); `wait_c` the busy time
+  task automatic rfm_cmd(input int kind, input int bank, input int a1, input int wait_c);
+    int c;
+    close_all();
+    c = bus_c(1);
+    for (int b = 0; b < 16; b++) c = mx(c, mx(e_act[b], e_pre[b]));
+    c = mx(mx(c, last_pre_c + T_RP), all_idle_c());
+    if (kind == 7) begin row_at(c, 7, 1, 0); t_last_refab = $time; end        // REFab with TR = H: refresh and calibration, no ECS
+    else row_at(c, kind, bank, a1);
+    for (int b = 0; b < 16; b++) e_act[b] = mx(e_act[b], last_c + wait_c);
+    e_all = mx(e_all, last_c + wait_c);
+    e_any_act = mx(e_any_act, last_c + 2);
+  endtask
+
+  task automatic rfm_acts(input int n, input int bank, input int row0);
+    for (int i = 0; i < n; i++) rfm_act_pre(bank, row0 + i, 1);
+  endtask
+
+  task automatic rfm_sequences();
+    int i, up;
+    fresh();
+    t_last_refab = $time;
+    ird_expect(4, 8'hc0);                                  // ARFM supported, RFM required, level 0 codes 0 (RAAIMT 16, RAAMMT 6 x, RAADEC 1.0 x)
+    ird_expect(5, 8'hc0);                                  // level A: 0, 0, 0
+    ird_expect(6, 8'hc0 | 8'h20 | 8'h08 | 8'd3);           // level B: RAAIMT 28, RAAMMT 8 x, RAADEC 0.5 x
+    ird_expect(7, 8'hc0 | 8'h18 | 8'd6);                   // level C: RAAIMT 40, RAAMMT 12 x
+    // bank 3: 96 ACTs reach RAAMMT, RFMpb (-16) allows 16 more, REFab (-16) 16 more, RFMab (-16)
+    rfm_acts(96, 3, 0);
+    rfm_cmd(8, 3, 1, T_RFMPB);
+    rfm_acts(16, 3, 100);
+    rfm_cmd(7, 0, 0, T_RFCAB);
+    rfm_acts(16, 3, 200);
+    rfm_cmd(9, 0, 0, T_RFMAB);
+    rfm_acts(16, 3, 300);
+    if (neg_i == 61) rfm_acts(1, 3, 400);                  // the 97th ACT
+    // ARFM level B needs all RAA counts at 0: 6 RFMab (96 -> 0), NEG 62 changes the level while the count is 96
+    if (neg_i == 62) begin
+      mrs_at(bus_c(1), 8, 12'h002); quiet(T_MOD + 2);
+      mrs_at(cyc_no + 1, 8, 12'h000); quiet(T_MOD + 2);
+    end else begin
+      for (i = 0; i < 6; i++) rfm_cmd(9, 0, 0, T_RFMAB);
+      mrs_at(bus_c(1), 8, 12'h002); quiet(T_MOD + 2);    // level B: RAAIMT 28, RAAMMT 224
+      mrs_at(cyc_no + 1, 8, 12'h000); quiet(T_MOD + 2);
+    end
+    quiet(T_RFMAB + 2);
+    fresh();
+    // DRFM (MR8 OP2): PREpb with the DRFM bit 0B samples the row, the DRFMpb (RFMpb with DRFM bit 0B) services it and runs tDRFM = 2 x BRC x tRRF
+    mrs_at(cyc_no + 1, 8, 12'h004); quiet(T_MOD + 2);
+    rfm_act_pre(6, 12'h042, 0);
+    rfm_cmd(8, 6, 0, T_DRFM);
+    row_at(last_c + T_DRFM + ((neg_i == 63) ? -1 : 0), 1, 1, 5);                // ACT to another bank at tDRFM (NEG 63: one nCK4 early)
+    row_at(last_c + T_RASMIN + 2, 4, 1, 1);
+    trk_reset(); e_all = cyc_no;
+    // 1024 DRFMpb to one bank / row (NEG 64: 1025 in all with the first one); every 8th a plain RFMpb keeps the RAA count of the bank below RAAMMT
+    for (i = 0; i < ((neg_i == 64) ? 1024 : 1023); i++) begin
+      rfm_act_pre(6, 12'h042, 0);
+      rfm_cmd(8, 6, 0, T_DRFM);
+      if (i % 8 == 7) rfm_cmd(8, 6, 1, T_RFMPB);
+      if (i % 16 == 15) rfm_cmd(7, 0, 0, T_RFCAB);               // keeps tREFI
+    end
+    mrs_at(bus_c(1), 8, 12'h000); quiet(T_MOD + 2);
+    // tABREF: REFpb sets only (they keep tREFI) for just under 1 ms after the last REFab, then a REFab (NEG 65: 2 frames later than 1 ms)
+    while ($time - t_last_refab < ((neg_i == 65) ? 1000000000 + 8 * tw : 1000000000 - 50000000)) begin
+      for (i = 0; i < 16; i++) begin
+        rfm_cmd(6, i, 0, T_RFCPB);
+      end
+      repeat (T_REFI / 2) frame(nopf);
+    end
+    rfm_cmd(7, 0, 0, T_RFCAB);
+    quiet(T_RFCAB + 2);
+    fresh();
+    say("refresh management done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ SEV2ERR / DQE_HZ (2.11, MR5 notes 5 and 7) and CSP feedback (7.6)
+  // +SEV2ERR (NRZ build, device +GDDR7_FEAT=inject=7:48:2:2): a code word with an uncorrectable error is read with SEV2ERR + DQE_HZ on: ERR shows 0 (trit 0) at tSEV2ERR = RL after the read, DQE is
+  // High-Z; a clean code word gives +1. NEG 71 SEV2ERR with CRC on, NEG 72 DQE_HZ with Severity on and SEV2ERR off (both MR(combination)).
+  // +CSPFB (PAM3 build): MR15 OP2, a sleep exit waiting for the CSP: ERR = 0 from tCSP_ACK_PRE after the exit until tCSP_ACK_POST after the CSP; a CSP with a CA parity error is not recognised
+  // (ERR -1 after CAPAR2ERR) and may be retried after max(CAPAR2ERR + 1 tCK4, tCSP_ACK_POST) (NEG 73 retries one frame later: CSP(retry)).
+  longint err_t0 = 0, err_t1 = 0;
+  bit err_mon = 0;
+  always @(ERR_LV) begin
+    if (err_mon) begin
+      if (ERR_LV === 2'b01 && err_t0 == 0) err_t0 = $time;
+      else if (ERR_LV === 2'b11 && err_t0 != 0 && err_t1 == 0) err_t1 = $time;
+    end
+  end
+
+  task automatic sev2err_sequences();
+    logic [255:0] d;
+    int cs, c;
+    fresh();
+    d = rnd_data(55);
+    t_act(7, 12'h30); t_wr(7, 2, d, 0, 0); t_wr(7, 5, d, 0, 0); close_all();
+    quiet(T_WRNS + 4);
+    if (neg_i != 71) begin mrs_at(bus_c(1), 0, 12'h200); quiet(T_MOD + 2); end          // NRZ: Severity only (no RDCRC / WRCRC / Poison)
+    mrs_at(bus_c(1), 5, (neg_i == 72) ? 12'h400 : 12'h600); quiet(T_MOD + 2);          // SEV2ERR + DQE_HZ (72: DQE_HZ alone)
+    if (neg_i == 71 || neg_i == 72) begin
+      mrs_at(bus_c(1), 5, 12'h000); quiet(T_MOD + 2);
+      mrs_at(bus_c(1), 0, (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+      return;
+    end
+    t_act(7, 12'h30);
+    c = mx(bus_c(2), e_rd[7]); col_at(c, 7, 7, 2); cs = last_c;
+    idle_to(cs + P_RL + P_DQERL + 4);
+    chk(errv(8 * (cs + P_RL) + 2) == 2'b01, "SEV2ERR: ERR shows 0 (severity) at tSEV2ERR = RL after the read");
+    chk(logv(8 * (cs + P_RL + P_DQERL) + 2) === 22'bzzzzzzzzzzzzzzzzzzzzzz || logv(8 * (cs + P_RL + P_DQERL) + 2)[21:20] === 2'bzz, "DQE_HZ: DQE is High-Z during the read burst");
+    quiet(BL8 + 8);
+    c = mx(bus_c(2), mx(e_rd[7], e_rd_any)); col_at(c, 7, 7, 5); cs = last_c;
+    idle_to(cs + P_RL + P_DQERL + 4);
+    chk(errv(8 * (cs + P_RL) + 2) == 2'b11, "SEV2ERR: no severity pulse for a clean code word");
+    close_all();
+    mrs_at(bus_c(1), 5, 12'h000); quiet(T_MOD + 2);
+    mrs_at(bus_c(1), 0, (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    say("SEV2ERR done");
+  endtask
+
+  task automatic cspfb_sequences();
+    longint t_exit, t_csp, t_fail;
+    fresh();
+    mrs_at(cyc_no + 1, 15, 1 | (1 << 2) | (3 << 8)); quiet(2 * T_MOD + 2);                 // CAPAR + CSP feedback
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 5)); quiet(T_MOD + 2);   // SLX2CAT = 1: wait for the CSP after the sleep exit
+    row_at(cyc_no + 2, 11, 0, 0);
+    repeat (12) frame(nopf);
+    #(T_SLEEP * 4 * tw + 4 * tw);
+    ca[0] = 0;
+    #(T_SLX * 4 * tw + 4 * tw);
+    ca[0] = 1;
+    t_exit = $time;
+    err_t0 = 0; err_t1 = 0; err_mon = 1;
+    #(T_CSP_PRE * 4 * tw);
+    while (n % 4 != 0) wcyc(5'b11111);
+    // a NOP2 frame with a CA parity error while waiting for the CSP (ERR -1 after CAPAR2ERR): the CSP is recognised for sure CAPAR2ERR + 2 tCK4 later (tCAPAR2CSP; NEG 74 sends it at once)
+    wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b01111);
+    n_par_inj++;
+    if (neg_i != 74) repeat (6 * 4) wcyc(5'b11111);
+    // the first CSP carries a CA parity error (CA4 low in the last cycle): not recognised, ERR -1 after CAPAR2ERR
+    t_fail = $time + tw / 4;
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b01111);
+    n_par_inj++;
+    // the retry: after max(CAPAR2ERR + 1 tCK4, tCSP_ACK_POST) (NEG 73: one frame after the failed CSP)
+    if (neg_i == 73) begin
+      repeat (0) wcyc(5'b11111);
+    end else begin
+      repeat ((T_CSP_ACK_POST_PS + 4 * tw - 1) / tw + 4) wcyc(5'b11111);
+    end
+    while (n % 4 != 0) wcyc(5'b11111);
+    t_csp = $time + tw / 4;
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+    cyc_no = n / 4;
+    repeat (T_CSP_POST + 2) frame(nopf);
+    quiet((T_CSP_ACK_POST_PS / (4 * tw)) + 8);
+    err_mon = 0;
+    chk(err_t0 >= t_exit + T_CSP_ACK_PRE_PS && err_t0 <= t_exit + T_CSP_ACK_PRE_PS + 4 * tw + T_CSP_PRE * 4 * tw, "CSP feedback: ERR goes to 0 tCSP_ACK_PRE after the sleep exit");
+    chk(err_t1 >= t_csp + T_CSP_ACK_POST_PS && err_t1 <= t_csp + T_CSP_ACK_POST_PS + 4 * tw, "CSP feedback: ERR returns to +1 tCSP_ACK_POST after the acknowledged CSP");
+    trk_reset();
+    e_all = cyc_no;
+    mrs_at(cyc_no + 1, 15, 1 | (3 << 8)); quiet(2 * T_MOD + 2);
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    say("CSP feedback done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ ECC engine test mode (7.3), run with +ECCTM
+  // MR30 OP0 enters the mode (Severity on, Poison and DPP off), a WR is an error vector (CW0: 1 = error bit, CW1: 0 = error bit; OP[7:2] injects one parity bit error) and the RD
+  // of the same address returns the engine outcome: the code word and NE / CE / UE severity (CE = trit 0 = the 2b1S "poison" symbol, Table 115). NEG 81 ECC_TM(cmd) (an ACT),
+  // 82 ECC_TM(seq) (a RD without a WR), 83 ECC_TM(addr) (the RD of another column).
+  task automatic ecctm_pair(input int b, input int wcol, input int rcol, input logic [255:0] vec, output logic [255:0] dout, output logic [7:0] f);
+    int cs, cr;
+    col_at(bus_c(2) + 2, 9, b, wcol); cs = last_c;
+    plan_burst(cs + P_WL, vec, 0);
+    col_at(cs + P_WL + BL8 + T_WTRSB + 4, 7, b, rcol); cr = last_c;
+    idle_to(cr + P_RL + P_DQERL + 4);
+    capture(cr + P_RL, dout, f);
+    quiet(BL8 + 6);
+  endtask
+
+  task automatic ecctm_check(input string what, input logic [255:0] vec, input logic [255:0] want, input bit sev, input bit psn, input int rcol);
+    logic [255:0] dout;
+    logic [7:0] f;
+    ecctm_pair(2, 3, rcol, vec, dout, f);
+    chk(dout === want, {"ECC engine test: ", what, ": the read data is the corrected code word / the input pattern"});
+    chk(f[3] === sev && f[4] === psn, {"ECC engine test: ", what, ": severity (UE = -1, CE = 0, NE = +1)"});
+  endtask
+
+  task automatic ecctm_sequences();
+    logic [255:0] z, o, v;
+    logic [255:0] dout;
+    logic [7:0] f;
+    z = '0; o = '1;
+    fresh();
+    mrs_at(bus_c(1), 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 9)); quiet(T_MOD + 2);     // Severity on
+    mrs_at(bus_c(1), 30, 12'h001); quiet(T_MOD + 2);                                      // enter, CW0
+    if (neg_i == 81) begin row_at(bus_c(2), 1, 1, 1); row_at(last_c + T_RASMIN, 4, 1, 1); quiet(T_RP + 4); end   // an ACT in the mode (and its PRE)
+    else if (neg_i == 82) begin col_at(bus_c(2) + 2, 7, 2, 3); idle_to(last_c + P_RL + P_DQERL + 6); end   // a RD without a WR
+    else if (neg_i == 83) ecctm_pair(2, 3, 4, z, dout, f);                                // the RD of another column
+    if (neg_i >= 81) begin
+      mrs_at(bus_c(1), 30, 12'h000); quiet(T_MOD + 2);
+      mrs_at(bus_c(1), 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+      return;
+    end
+    ecctm_check("NE", z, z, 0, 0, 3);
+    v = z; v[77] = 1;
+    ecctm_check("one data bit error: CE", v, z, 0, 1, 3);
+    v = z; v[0] = 1; v[3 * 32 + 2] = 1;
+    ecctm_check("two data bit errors: UE", v, v, 1, 0, 3);
+    mrs_at(bus_c(1), 30, 12'h001 | (6'b010101 << 2)); quiet(T_MOD + 2);                  // parity bit 5 error injection
+    ecctm_check("parity bit error only: CE", z, z, 0, 1, 3);
+    v = z; v[255] = 1;
+    ecctm_check("parity bit error and a data bit error: UE", v, v, 1, 0, 3);
+    mrs_at(bus_c(1), 30, 12'h003); quiet(T_MOD + 2);                                      // CW1
+    ecctm_check("CW1 NE", o, o, 0, 0, 3);
+    v = o; v[130] = 0;
+    ecctm_check("CW1 one error bit: CE", v, o, 0, 1, 3);
+    v = o; v[1] = 0; v[255] = 0;
+    ecctm_check("CW1 two error bits: UE", v, v, 1, 0, 3);
+    mrs_at(bus_c(1), 30, 12'h000); quiet(T_MOD + 2);
+    mrs_at(bus_c(1), 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    say("ECC engine test mode done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ CA interval oscillator (5.5.2), run with +CAOSC
+  // MR23 OP6 starts / stops the oscillator; the count (elapsed time / the oscillator period, vendor specific: defined here) is read through IRA 40 - 42 (IRA 42 DQ7 = valid) at
+  // tCAOSCO = MAX(40 ns, 8 nCK4) after the stop; a new start needs tCAOSCINT (the same time) after the stop. NEG 91 tCAOSCO (the IRD one nCK4 early), 92 tCAOSCINT.
+  task automatic caosc_sequences();
+    int c_start, c_stop, c;
+    longint cnt;
+    logic [7:0] v;
+    fresh();
+    ird_expect(40, 8'h00); ird_expect(41, 8'h00); ird_expect(42, 8'h00);              // no run yet: not valid
+    mrs_at(bus_c(1), 23, 12'h040); c_start = last_c;
+    quiet(1500);
+    mrs_at(bus_c(1), 23, 12'h000); c_stop = last_c;
+    // the device times the commands at the rising WCK edge of their last cycle
+    cnt = (rise_ps[(4 * c_stop + 3) % 16384] - rise_ps[(4 * c_start + 3) % 16384]) / P_CAOSC_PERIOD_PS;
+    if (neg_i == 92) begin
+      mrs_at(last_c + T_CAOSC - 1, 23, 12'h040);
+      quiet(40);
+      mrs_at(bus_c(1), 23, 12'h000); quiet(T_CAOSC + 4);
+      return;
+    end
+    if (neg_i == 91) begin
+      col_at(last_c + T_CAOSC - 1, 1, 40, 0);
+      quiet(P_RL + P_DQERL + BL8 + 10);
+      return;
+    end
+    quiet(T_CAOSC);
+    ird_expect(40, cnt[7:0]);
+    ird_expect(41, cnt[15:8]);
+    ird_expect(42, 8'h80 | cnt[22:16]);
+    // restart: the count is not valid while the oscillator runs
+    mrs_at(bus_c(1), 23, 12'h040); c_start = last_c;
+    quiet(40);
+    ird_expect(42, 8'h00);
+    mrs_at(bus_c(1), 23, 12'h000); quiet(T_CAOSC + 4);
+    say("CAOSC done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ Hibernate, sleep exit refinements, DVS, frequency change (6.15, 6.18), run with +SLEEPX
+  // A Self Refresh Sleep with the exit "wait for the CSP" (MR0 OP6 = 1): plain (tSRFSLP), as Hibernate Self Refresh Sleep (MR8 OP11: tHSLEEP, the exit pulse of tXHP, tXSH, the Self Refresh
+  // Sleep exit pulse of tSLX), with a WCK frequency change (MR12 OP[8:4]: tSLXFC, the device retunes to the new clock) and with a supply range change (MR12 OP[3:0]: tVS).
+  // NEG 101 tHSLEEP, 102 tXHP, 103 tXSH, 104 tSRFSLP, 105 tSLXFC, 106 tVS (each shortens that one wait by one step).
+  task automatic sleepx_csp(input longint t_pre_wait);
+    #(t_pre_wait);
+    while (n % 4 != 0) wcyc(5'b11111);
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+    cyc_no = n / 4;
+    repeat (T_CSP_POST + 2) frame(nopf);
+    trk_reset();
+    e_all = cyc_no;
+  endtask
+
+  // one sleep: hib = 1 Hibernate; fc = 1 change the WCK frequency to P_ALT_TWCK_PS; vs = 1 change the VDD range
+  task automatic sleepx_one(input bit hib, input bit fc, input bit vs, input bit dvs, input int neg_here);
+    longint t_enter, hs, srf, tvs;
+    int tw_old;
+    tw_old = tw;
+    fresh();
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 6)); quiet(T_MOD + 2);        // SRSLX2CAT = 1: wait for the CSP
+    if (fc) begin mrs_at(cyc_no + 1, 12, P_ALT_MR12_OP); quiet(T_MOD + 2); end
+    if (vs) begin mrs_at(cyc_no + 1, 12, (fc ? P_ALT_MR12_OP : MR12_OP) | 1); quiet(T_MOD + 2); end      // VDD range 01B (the supply changes in the sleep)
+    if (hib) begin mrs_at(cyc_no + 1, 8, 12'h800); quiet(T_MOD + 2); end
+    row_at(cyc_no + 2, 13, 0, 0);                                                              // SRSE
+    t_enter = rise_ps[(4 * last_c + 3) % 16384];
+    repeat (12) frame(nopf);
+    if (fc) tw = P_ALT_TWCK_PS;
+    if (hib) begin
+      hs = T_THSLEEP_PS + ((neg_here == 101) ? -4 * tw_old : 0);
+      #(t_enter + hs - $time);
+      ca[0] = 0;
+      #(T_TXHP_PS + ((neg_here == 102) ? -1000 : 0));
+      ca[0] = 1;
+      #(T_TXSH_PS + ((neg_here == 103) ? -4000 : 0));
+    end else begin
+      srf = T_TSRFSLP_PS + ((neg_here == 104) ? -4 * tw_old : 0);
+      tvs = dvs ? (T_TCPDED_PS + T_TVS_PS + ((neg_here == 106) ? -4 * tw_old : 0)) : 0;
+      #(t_enter + (srf > tvs ? srf : tvs) - $time);
+    end
+    ca[0] = 0;
+    #(T_SLX * 4 * tw_old + 4 * tw_old);
+    ca[0] = 1;
+    sleepx_csp(T_CSP_PRE * 4 * tw_old + ((fc && neg_here != 105) ? T_TSLXFC_PS + 4 * tw : 0));
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+  endtask
+
+  task automatic sleepx_sequences();
+    logic [7:0] v;
+    if (neg_i == 104) begin sleepx_one(0, 0, 0, 0, 104); return; end
+    if (neg_i == 106) begin sleepx_one(0, 0, 1, 1, 106); return; end
+    if (neg_i >= 101 && neg_i <= 103) begin sleepx_one(1, 0, 0, 0, neg_i); return; end
+    if (neg_i == 105) begin sleepx_one(0, 1, 0, 0, 105); return; end
+    sleepx_one(0, 0, 0, 0, 0);                                 // plain Self Refresh Sleep
+    sleepx_one(1, 0, 0, 0, 0);                                 // Hibernate Self Refresh Sleep
+    sleepx_one(0, 0, 1, 1, 0);                                 // DVS: the VDD range changes (MR12 OP[1:0] = 01B), tVS in the sleep
+    sleepx_one(0, 1, 0, 1, 0);                                 // the supply returns (range 00B) and the WCK frequency changes: the device retunes to the new clock
+    ird_expect(1, ird_density() | (($test$plusargs("ECS")) ? 8'h00 : 8'h18));
+    ird_expect(4, 8'h40);
+    // back to the build rate through another sleep with the frequency change
+    begin
+      int tw_alt;
+      tw_alt = tw;
+      fresh();
+      mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 6)); quiet(T_MOD + 2);
+      mrs_at(cyc_no + 1, 12, MR12_OP); quiet(T_MOD + 2);
+      row_at(cyc_no + 2, 13, 0, 0);
+      repeat (12) frame(nopf);
+      tw = P_TWCK_PS;
+      #(T_TSRFSLP_PS + 8 * tw_alt);
+      ca[0] = 0;
+      #(T_SLX * 4 * tw + 4 * tw);
+      ca[0] = 1;
+      sleepx_csp(T_CSP_PRE * 4 * tw + T_TSLXFC_PS + 4 * tw);
+      mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    end
+    ird_expect(1, ird_density() | (($test$plusargs("ECS")) ? 8'h00 : 8'h18));
+    say("sleep refinements done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ Data Path Protection (7.8), run with +DPP (device +GDDR7_FEAT=dpp=1; PAM3 build and NRZ build)
+  // MR8 OP8 on, with Severity and Poison: the codec adds the DPP parity bit to every write (enc_dpp[0]) and the read decode returns the received parity bit and whether it
+  // matches the data (dec_f[7:6]). A write with the parity bit inverted (enc_dpp[1]) is reported on ERR (0 after WRCRC2ERR) and flagged in IRA 15 DQ7, DPP test mode (MR5 OP11)
+  // returns the read parity inverted. NEG 111 DPP test mode without DPP, NEG 112 DPP on a device without it (run without dpp=1): MR(combination).
+  task automatic dpp_pair(input logic [255:0] vec, input bit rd_only, output logic [255:0] dout, output logic [7:0] f);
+    int cs, cr;
+    if (!rd_only) begin
+      col_at(mx(bus_c(2) + 2, act_c[3] + T_RCDWR + 2), 9, 3, 5); cs = last_c;
+      plan_burst(cs + P_WL, vec, 0);
+      col_at(cs + P_WL + BL8 + T_WTRSB + 4, 7, 3, 5);
+    end else col_at(mx(bus_c(2) + 2, act_c[3] + T_RCDRD + 2), 7, 3, 5);
+    cr = last_c;
+    idle_to(cr + P_RL + P_DQERL + 4);
+    capture(cr + P_RL, dout, f);
+    quiet(BL8 + 6);
+  endtask
+
+  task automatic dpp_sequences();
+    logic [255:0] v, dout;
+    logic [7:0] f;
+    int cs;
+    v = rnd_data(77);
+    fresh();
+    if (neg_i == 111) begin
+      mrs_at(bus_c(1), 5, 12'h800); quiet(T_MOD + 2);
+      mrs_at(bus_c(1), 5, 12'h000); quiet(T_MOD + 2);
+      return;
+    end
+    mrs_at(bus_c(1), 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4) | (1 << 9) | (1 << 10)); quiet(T_MOD + 2);     // Severity and Poison on
+    mrs_at(bus_c(1), 8, 12'h100); quiet(T_MOD + 2);                                                            // DPP
+    if (neg_i == 112) begin
+      mrs_at(bus_c(1), 8, 12'h000); quiet(T_MOD + 2);
+      mrs_at(bus_c(1), 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+      return;
+    end
+    enc_dpp = 2'b01;
+    t_act(3, 12'h20);
+    enc_md_user = 2'b00;
+    dpp_pair(v, 0, dout, f);
+    chk(dout === v && f[7], "DPP: a write with the parity bit reads back with a matching parity bit");
+    chk(errv(8 * (last_c - 8) + 2) !== 2'b01, "DPP: no ERR report for a correct parity bit");
+    enc_md_user = 2'b10;                                                                                        // poison
+    dpp_pair(v, 0, dout, f);
+    chk(f[4] === 1'b1 && f[7], "DPP: poison is transmitted (remainder pair / DQE beat 2) and covered by the parity bit");
+    enc_md_user = 2'b00;
+    enc_dpp = 2'b11;                                                                                            // inverted parity bit
+    col_at(bus_c(2) + 2, 9, 3, 7); cs = last_c;
+    plan_burst(cs + P_WL, v, 0);
+    idle_to(cs + P_WRCRC2ERR + 4);
+    chk(errv(8 * (cs + P_WRCRC2ERR) + 2) == 2'b01, "DPP: ERR shows 0 for a write DPP parity error at WRCRC2ERR");
+    n_crc_inj++;                                                                                                // the device counts it with the write CRC errors
+    enc_dpp = 2'b01;
+    ird_expect(15, 8'hff);                                                                                      // Write DPP Parity Error Flag
+    ird_expect(15, 8'h7f);                                                                                      // cleared by the read-out
+    mrs_at(bus_c(1), 5, 12'h800); quiet(T_MOD + 2);                                                            // DPP test mode: the parity bit is read inverted
+    dpp_pair(v, 1, dout, f);
+    chk(!f[7], "DPP test mode: the read returns the parity bit inverted");
+    mrs_at(bus_c(1), 5, 12'h000); quiet(T_MOD + 2);
+    dpp_pair(v, 1, dout, f);
+    chk(f[7], "DPP: the parity bit is correct again after the test mode");
+    close_all();
+    mrs_at(bus_c(1), 8, 12'h000); quiet(T_MOD + 2);
+    mrs_at(bus_c(1), 0, (NRZ ? 0 : (1 << 8)) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+    enc_dpp = 2'b00;
+    say("DPP done");
+  endtask
+
+  // ------------------------------------------------------------------------------------------------------------------ Auto ECS (7.2.6), run with +ECS
+  // The device is started with +GDDR7_FEAT=ecs_ue_count=1,ecs_ue_col=1,ecs_scan=6x4,ecs_interval=<ps>,inject=5:0:0:1+...+5:0:8:1+5:1:5:2+5:2:9:2 and the testbench with
+  // +ECS +ECS_INT_PS=<ps> (tools/gddr7/run_all.sh): the scrub covers banks 0-5, rows 0-3 (one tECS period = 6 x 4 x 64 code words); in bank 5 row 0 holds 9 code words with one
+  // bit error (CEAL: more than 8), rows 1 and 2 one code word with two bit errors each (UEAL / UECL). The scenario enables ECS, shows that REFab with TR = H gives no ECS
+  // credit and TR = L does (tECSint), the power-down entry after REFab TR = L (tREF_ECS_PDE), lets a self refresh run 3 operations, completes the period with REFab TR = L,
+  // reads the logs back through IRA 16 / 18-24 and runs a self refresh sleep exit with the CSP at tSLX_ECS and the log read-out at tCSP2IRD_ECS.
+  // NEG 41 tECSint, 42 ECS(mr), 43 tSLX_ECS, 44 tCSP2IRD_ECS, 45 tREFPDE (tREF_ECS_PDE).
+  int ecs_int_ps = 20000000;
+  task automatic ecs_refab(input bit tr);
+    int c;
+    close_all();
+    c = mx(bus_c(1), 0);
+    for (int b = 0; b < 16; b++) c = mx(c, e_pre[b]);
+    row_at(mx(mx(c, last_pre_c + T_RP), all_idle_c()), 7, tr, 0);
+    for (int b = 0; b < 16; b++) e_act[b] = mx(e_act[b], last_c + T_RFCAB);
+    e_all = mx(e_all, last_c + T_RFCAB);
+    last_ref_c = cyc_no;
+  endtask
+
+  task automatic ecs_write_cells();
+    logic [255:0] d;
+    for (int k = 0; k < 3; k++) begin
+      t_act(5, k);
+      if (k == 0) begin
+        for (int c = 0; c < 9; c++) begin d = rnd_data(100 + c); t_wr(5, c, d, 0, 0); end
+      end else begin
+        d = rnd_data(200 + k); t_wr(5, k == 1 ? 5 : 9, d, 0, 0);
+      end
+      t_pre(5);
+    end
+    close_all();
+  endtask
+
+  // REFab with TR = H every 3/4 tREFI (keeps tREFI, gives no ECS credit) until `ps` after `t0`
+  task automatic ecs_hold(input longint t0, input longint ps);
+    while ($time - t0 < ps) begin
+      ecs_refab(1);
+      repeat (T_REFI * 3 / 4) frame(nopf);
+    end
+  endtask
+
+  task automatic ecs_sleep(input int mode);   // 0 legal, 1 CSP one nCK4 before tSLX_ECS (NEG 43), 2 IRD one frame before tCSP2IRD_ECS (NEG 44)
+    longint t_low, target, goal, t_csp, guard;
+    int k;
+    logic [7:0] v;
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4) | (1 << 6)); quiet(T_MOD + 2);    // SRSLX2CAT = 1: wait for the CSP
+    row_at(cyc_no + 2, 13, 0, 0);                                                             // SRSE
+    repeat (12) frame(nopf);
+    #(T_TSRFSLP_PS + 4 * tw);
+    ca[0] = 0; t_low = $time;
+    #(T_SLX * 4 * tw + 4 * tw);
+    ca[0] = 1;
+    target = t_low + T_SLX_ECS_PS;
+    goal = (mode == 1) ? target - 4 * tw : target;
+    #(goal - 8 * tw - $time);
+    while (!(n % 4 == 0 && $time + tw / 4 >= goal)) wcyc(5'b11111);
+    t_csp = $time + tw / 4;
+    wcyc(5'b10101); wcyc(5'b11111); wcyc(5'b11111); wcyc(5'b11111);
+    cyc_no = n / 4;
+    repeat (T_CSP_POST + 2) frame(nopf);
+    trk_reset();
+    e_all = cyc_no;
+    guard = t_csp + T_CSP2IRD_ECS_PS;
+    // the IRD command is processed 4 frames after the idle_to target (its own 2 frames + the 2 frame gap of ird_read): margin of 2 frames on either side of the guard
+    k = (guard - $time) / (4 * tw) + ((mode == 2) ? -6 : 3);
+    if (k > 4) idle_to(cyc_no + k - 4);
+    ird_read(24, v);
+    quiet(8);
+    mrs_at(cyc_no + 1, 0, (1 << 8) | (1 << 3) | (1 << 4)); quiet(T_MOD + 2);
+  endtask
+
+  task automatic ecs_sequences();
+    longint t_on;
+    logic [7:0] v;
+    fresh();
+    ecs_write_cells();
+    fresh();
+    if (!$value$plusargs("ECS_INT_PS=%d", ecs_int_ps)) ecs_int_ps = 20000000;
+    mrs_at(cyc_no + 1, 22, 12'h800); t_on = $time; quiet(T_MOD + 2);    // Auto ECS on (MR22 OP11)
+    e_all = cyc_no;
+    if (neg_i == 41) begin
+      ecs_hold(t_on, 9 * ecs_int_ps + 2 * 4 * tw * T_REFI);
+      mrs_at(cyc_no + 1, 22, 12'h400); quiet(T_MOD + 2);
+      return;
+    end
+    ecs_hold(t_on, 8 * ecs_int_ps);
+    ecs_refab(0);                                           // ECS operation 1; the credit restarts the window
+    // power-down entry T_REF_ECS_PDE after the REFab with TR = L (NEG 45: one nCK4 early)
+    row_at(last_c + T_REF_ECS_PDE + ((neg_i == 45) ? -1 : 0), 10, 0, 0);
+    repeat (6) frame(nopf);
+    row_at(cyc_no + 1, 14, 0, 0);
+    e_all = mx(e_all, last_c + T_XP);
+    // self refresh with TR = L for 3.5 tECSint: 3 operations (2 - 4)
+    close_all();
+    row_at(mx(mx(bus_c(1), last_pre_c + T_RP), all_idle_c()), 12, 0, 0);
+    repeat ((7 * ecs_int_ps / 2) / (4 * tw)) frame(nopf);
+    row_at(cyc_no + 1, 14, 0, 0);
+    e_all = mx(e_all, last_c + T_RFCAB);
+    for (int b = 0; b < 16; b++) e_act[b] = mx(e_act[b], e_all);
+    // the other operations of the period (6 x 256 = 1536 in all)
+    repeat (1536 - 4) ecs_refab(0);
+    quiet(T_RFCAB + 4);
+    ird_expect(16, 8'h80 | 8'd40);                          // ECS error flag, 40 C
+    ird_expect(18, 8'h55);                                  // CE row bank 5, UE bank 5
+    ird_expect(19, 8'h00); ird_expect(20, 8'h00);           // CE row 0
+    ird_expect(21, 8'h00); ird_expect(22, 8'h01);           // UE row 1 (maintain: the first uncorrected error)
+    ird_expect(23, 8'h85);                                  // UE column 5
+    ird_expect(24, 8'hf2);                                  // CE, UE, UE count flags, RFU, 2 rows with an uncorrected error
+    ird_expect(24, 8'h12);                                  // the read-out cleared the flags, the count stays
+    ird_expect(16, 8'd40);
+    ecs_sleep((neg_i == 43) ? 1 : (neg_i == 44) ? 2 : 0);
+    fresh();
+    mrs_at(cyc_no + 1, 22, (neg_i == 42) ? 12'h000 : 12'h400); quiet(T_MOD + 2);    // ECS off: only legal with the ECS reset (NEG 42 without it)
+    fresh();
+    say("Auto ECS done");
+  endtask
+
   // ------------------------------------------------------------------------------------------------------------------ main
   initial begin
     if (!$value$plusargs("NEG=%d", neg_i)) neg_i = NEG;
@@ -1284,6 +1861,14 @@ module tb;
     ird_check();
     lfsr_training();
     if (!NRZ) limit_sequences();
+    if ($test$plusargs("ECS")) ecs_sequences();
+    if ($test$plusargs("RFM")) rfm_sequences();
+    if ($test$plusargs("SEV2ERR")) sev2err_sequences();
+    if ($test$plusargs("ECCTM")) ecctm_sequences();
+    if ($test$plusargs("CAOSC")) caosc_sequences();
+    if ($test$plusargs("SLEEPX")) sleepx_sequences();
+    if ($test$plusargs("DPP")) dpp_sequences();
+    if ($test$plusargs("CSPFB")) cspfb_sequences();
     if (neg_i == 0) begin
       trk_reset();
       e_all = cyc_no;

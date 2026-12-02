@@ -506,6 +506,7 @@ impl QdmaDev {
         for l in self.eng.log.drain(..) {
             self.last_log.push(l);
         }
+        self.violations.append(&mut self.eng.violations);
         self.timers = self.eng.timers_active();
         self.stats = (self.eng.stats.h2c_bytes, self.eng.stats.c2h_bytes);
         let mut flr_auto = Vec::new();
@@ -530,7 +531,7 @@ impl QdmaDev {
             self.eng.usr_flr_done(f);
         }
         for b in self.eng.byp_out.drain(..) {
-            self.byp_q[usize::from(b.c2h)].push_back(b);
+            self.byp_q[usize::from(b.c2h)].extend(b.beats());
         }
     }
 

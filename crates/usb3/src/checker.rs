@@ -10,6 +10,7 @@ use crate::hdr::*;
 use crate::lanes::LaneEv;
 use crate::mac::{G2_TICK_PS, Item, RxAny, TICK_PS, ms, us};
 use crate::neg::*;
+use crate::rev::Ecn;
 use crate::rules::Rule;
 use crate::sym::*;
 use periph::Violation;
@@ -143,13 +144,15 @@ pub struct CheckCfg {
     pub payload_errors: u32,
     /// Header packet CRC-16 errors the harness injected and declares (README 7.48): each is not reported as `U3-K1`.
     pub header_errors: u32,
+    /// The revision of the specification the link is held to (`usb3::rev`): R1.0, R1.1 as printed, or the latest (default); copied across a line-rate change.
+    pub rev: crate::rev::Rev,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST }
     }
 }
 
@@ -182,6 +185,14 @@ impl CheckCfg {
     }
 
     /// A checker that infers Gen 1 vs Gen 2 from the SCD / LBPM it observes. `gen1` and `gen2` carry the run's scaled limits of each rate.
+    /// The same configuration held to another revision of the specification (the other rate's configuration of an `auto` pair too).
+    pub fn with_rev(mut self, rev: crate::rev::Rev) -> CheckCfg {
+        self.rev = rev;
+        if let Some(a) = self.alt.take() {
+            self.alt = Some(Box::new(a.with_rev(rev)));
+        }
+        self
+    }
     pub fn auto(gen1: CheckCfg, gen2: CheckCfg) -> CheckCfg {
         CheckCfg { gen2: false, auto: true, alt: Some(Box::new(CheckCfg { gen2: true, auto: true, alt: None, ..gen2 })), ..gen1 }
     }
@@ -189,7 +200,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST }
     }
 }
 
@@ -279,6 +290,8 @@ struct Dir {
     ts_since_sync: u32,
     tseq_since_sync: u32,
     tseq_since_skp: u32,
+    /// TSEQ ordered sets since the last SKP OS of Polling.RxEQ or since the phase began (the R1.0 text: a SKP OS once every 128 of them).
+    skp_due: u32,
     after_sds: bool,
     saw_sds: bool,
     reset_run: u32,
@@ -341,6 +354,7 @@ impl Dir {
             ts_since_sync: 0,
             tseq_since_sync: 0,
             tseq_since_skp: 0,
+            skp_due: 0,
             after_sds: false,
             saw_sds: false,
             reset_run: 0,
@@ -2027,9 +2041,17 @@ impl Checker {
                     d.tseq_n = 0;
                     d.tseq_seen = true;
                     d.tseq_since_skp = 128;
+                    d.skp_due = 0;
                 }
                 d.tseq_n += 1;
                 d.tseq_since_skp += 1;
+                d.skp_due += 1;
+                if g2 && d.skp_due > 128 && !self.cfg.rev.has(Ecn::Gen2SkpRxEq) {
+                    // R1.0 (6.8.1): "A port shall transmit a SKP OS once every 128 TSEQ OS"; a SYNC OS delays the SKP OS but is no TSEQ OS, so the count is exact
+                    d.skp_due = 0;
+                    self.flag(Rule::SkpRxEq, t0, "no SKP ordered set within 128 TSEQ ordered sets (R1.0: once every 128)".into());
+                }
+                let d = &mut self.d[dir];
                 if g2 {
                     d.tseq_since_sync += 1;
                     if d.tseq_since_sync > 16384 {
@@ -2049,8 +2071,10 @@ impl Checker {
                 if self.cfg.gen2 {
                     // ECN "Gen 2 SKP OS Insertion in Polling.RxEQ": a SKP ordered set no more often than once every 128 TSEQ ordered sets
                     if d.phase == Ph::Tseq {
-                        let n = d.tseq_since_skp;
+                        // R1.0: exactly every 128, counted from the start of the phase; from the ECN on, no more often than every 128 (the first one may come at any time)
+                        let n = if self.cfg.rev.has(Ecn::Gen2SkpRxEq) { d.tseq_since_skp } else { d.skp_due };
                         d.tseq_since_skp = 0;
+                        d.skp_due = 0;
                         if n < 128 {
                             self.flag(Rule::SkpRxEq, t0, format!("SKP ordered set {n} TSEQ ordered sets after the previous one"));
                         }
@@ -2341,7 +2365,7 @@ impl Checker {
             self.flag(Rule::DppFollowsDph, t0, "data packet payload without a header".into());
             return;
         };
-        if self.cfg.gen2 && abort && crc_ok && data.len() == dph.len as usize {
+        if self.cfg.gen2 && abort && crc_ok && data.len() == dph.len as usize && self.cfg.rev.has(Ecn::SspNullDpp) {
             // partially nullified DPP: the CRC-32 field shall be invalidated (ECN "SSP partially nullified DPP CRC-32", 7.2.1.2.2)
             self.flag(Rule::NullCrc, t0, "partially nullified data packet payload with a valid CRC-32".into());
         }
@@ -2650,7 +2674,7 @@ impl Checker {
                         _ => {}
                     }
                 }
-                if dir == 0 && t.sub == SUB_ACK && t.dir_in && t.rty && self.in_fc[e] {
+                if dir == 0 && t.sub == SUB_ACK && t.dir_in && t.rty && self.in_fc[e] && self.cfg.rev.has(Ecn::NrdyErdy) {
                     self.flag(Rule::RetryAfterNrdy, t0, format!("ACK TP with Retry to IN endpoint {e} after its NRDY"));
                 }
                 if dir == 0 && t.sub == SUB_STATUS && t.ep == 0 {
@@ -3311,6 +3335,11 @@ impl Checker {
         self.cfg.gen2
     }
 
+    /// The revision of the specification the link is held to.
+    pub fn cfg_rev(&self) -> crate::rev::Rev {
+        self.cfg.rev
+    }
+
     /// Change the believed line rate at `t_ps`: the configuration of the other rate (`CheckCfg::alt`) is adopted whole, so scaled limits of a run survive and nothing is
     /// converted. Both directions' state restarts (the ports leave the LFPS-only phase together, README 8.11); violations and counters are kept.
     pub fn set_gen2(&mut self, gen2: bool, t_ps: u64) {
@@ -3318,9 +3347,15 @@ impl Checker {
             return;
         }
         let old_tick = self.tick_ps();
+        let rev = self.cfg.rev;
         let Some(mut next) = self.cfg.alt.take() else { return };
         next.alt = Some(Box::new(std::mem::take(&mut self.cfg)));
         self.cfg = *next;
+        // the revision the link is held to survives the rate change
+        self.cfg.rev = rev;
+        if let Some(a) = self.cfg.alt.as_mut() {
+            a.rev = rev;
+        }
         self.cfg.gen2 = gen2;
         // Compliance Mode keeps its last Ping.LFPS time across the rate change of CP8 -> CP9 and CP16 -> CP0, in ticks of the new rate
         self.comp.ping_end = self.comp.ping_end * old_tick / self.tick_ps();

@@ -34,6 +34,12 @@ pub struct W {
 pub const TSEQ_SETS: u32 = 3;
 
 impl W {
+    /// A writer whose checker holds the link to this revision of the specification (`usb3::rev`).
+    pub fn with_rev(rev: usb3::rev::Rev) -> W {
+        let mut w = W::new();
+        w.c = Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, rev, ..Default::default() });
+        w
+    }
     pub fn new() -> W {
         W {
             c: Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, ..Default::default() }),

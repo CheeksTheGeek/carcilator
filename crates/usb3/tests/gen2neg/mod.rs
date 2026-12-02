@@ -35,6 +35,12 @@ pub struct W2 {
 }
 
 impl W2 {
+    /// A writer whose checker holds the link to this revision of the specification (`usb3::rev`).
+    pub fn with_rev(rev: usb3::rev::Rev) -> W2 {
+        let mut w = W2::new();
+        w.c = Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, rev, ..CheckCfg::gen2() });
+        w
+    }
     pub fn new() -> W2 {
         W2 {
             c: Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, ..CheckCfg::gen2() }),

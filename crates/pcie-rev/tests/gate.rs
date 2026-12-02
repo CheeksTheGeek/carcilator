@@ -145,6 +145,12 @@ fn rules_that_exist_only_from_a_revision_are_off_before_it() {
         ("PIPE-REG-13", SpecRev::V4_0),
         ("CS-PCIE-05", SpecRev::V3_0),
         ("CS-SRIOV-01", SpecRev::V4_0),
+        ("TL-11", SpecRev::V2_0),
+        ("CHK-TL:BeNotContiguous", SpecRev::V2_0),
+        ("CHK-TL:CplNoDataFields", SpecRev::V2_0),
+        ("CHK-TL:RxTooLarge", SpecRev::V2_0),
+        ("PT-RX-04", SpecRev::V2_0),
+        ("CS-PM-01", SpecRev::V2_0),
     ] {
         let h = pcie_rev::history(id).unwrap_or_else(|| panic!("{id}"));
         assert_eq!(h.intro, first, "{id}");
@@ -200,5 +206,55 @@ fn message_codes_follow_the_cited_tables() {
     }
     for (i, r) in SpecRev::ALL.iter().enumerate() {
         assert!(!pcie_rev::msg_defined(0x77, *r), "an undefined code at {r} ({i})");
+    }
+}
+
+/// Per-rule evidence: every rule that has Base text is anchored to its own sentence (`anchor`, one regex of tools/pcie-rev/anchors.py);
+/// two rules share a sentence only when both list each other in `shared` (the specification sentence genuinely covers both); a PIPE rule
+/// has an anchor only where Base defines the behaviour, else at most `feature` evidence of the Base feature it needs; an interface-guide rule has none; every change entry has its own anchor.
+#[test]
+fn every_rule_with_base_text_has_its_own_anchor() {
+    use pcie_rev::Kind;
+    use std::collections::BTreeMap;
+    let mut anchored = 0;
+    let mut by_quote: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    for h in HISTORY {
+        match h.kind {
+            Kind::Base | Kind::Model => {
+                assert!(!h.anchor.is_empty() && !h.quote.is_empty(), "{}: a Base rule without its own anchor", h.id);
+                assert!(h.feature.is_empty(), "{}: a Base rule carries feature evidence", h.id);
+                anchored += 1;
+            }
+            // a PIPE rule has its own Base sentence only where Base defines the behaviour at the pins, else `feature` evidence or nothing
+            Kind::Pipe => {
+                assert_eq!(h.anchor.is_empty(), h.quote.is_empty(), "{}: anchor and quote disagree", h.id);
+                assert!(h.feature.is_empty() || h.anchor.is_empty(), "{}: both an own sentence and feature evidence", h.id);
+            }
+            Kind::Vendor => {
+                assert!(h.anchor.is_empty() && h.quote.is_empty(), "{}: an interface-guide rule claims a Base sentence of its own", h.id);
+            }
+        }
+        if !h.anchor.is_empty() {
+            let key = h.quote.split_once(": ").filter(|(a, _)| a.len() == 3).map_or(h.quote, |(_, b)| b);
+            by_quote.entry((h.anchor, key)).or_default().push(h.id);
+        }
+        for c in h.changes {
+            assert!(!c.anchor.is_empty(), "{}: a change in {} without its regex", h.id, c.rev);
+        }
+        for o in h.shared {
+            let other = pcie_rev::history(o).unwrap_or_else(|| panic!("{}: shared with unknown {o}", h.id));
+            assert!(other.shared.contains(&h.id), "{}: lists {o} as sharing its sentence, {o} does not list it back", h.id);
+            assert_eq!(other.anchor, h.anchor, "{} and {o} are declared as sharing a sentence but have different anchors", h.id);
+        }
+    }
+    assert!(anchored >= 300, "only {anchored} anchored rules");
+    // one anchor, one rule: two rules on one anchor (and quote) must be declared as sharing it
+    for ((_, q), ids) in &by_quote {
+        for i in ids {
+            let h = pcie_rev::history(i).unwrap();
+            for j in ids {
+                assert!(i == j || h.shared.contains(j), "{i} and {j} share the sentence \"{q}\" without declaring it");
+            }
+        }
     }
 }

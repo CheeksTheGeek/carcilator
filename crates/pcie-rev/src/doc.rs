@@ -30,6 +30,9 @@ fn row(out: &mut String, h: &Hist) {
     for c in h.changes {
         let _ = write!(chg, "{}: {} (\"{}\"); ", c.rev, c.what, c.quote.replace('|', "/"));
     }
+    if !h.shared.is_empty() {
+        let _ = write!(chg, "shares its sentence with {}; ", h.shared.join(", "));
+    }
     if !h.note.is_empty() {
         let _ = write!(chg, "note: {}", h.note);
     }
@@ -38,7 +41,13 @@ fn row(out: &mut String, h: &Hist) {
         (None, true) => format!(" (applied from {})", h.eff),
         _ => String::new(),
     };
-    let quote = if h.quote.is_empty() { String::new() } else { format!("\"{}\"", h.quote.replace('|', "/")) };
+    let quote = if !h.quote.is_empty() {
+        format!("\"{}\"", h.quote.replace('|', "/"))
+    } else if !h.feature.is_empty() {
+        format!("(feature, not the rule's own text) \"{}\"", h.feature.replace('|', "/"))
+    } else {
+        String::new()
+    };
     let _ = writeln!(
         out,
         "| {} | {} | {}{} | {} | {} | {} | {} | {} | {} | {} | {} |",
@@ -70,7 +79,7 @@ pub fn render() -> String {
         "Every rule ID of the PCIe catalogues (lane, Retimer, Flit, PIPE, TL, P-tile, R-tile, configuration space) has an entry below: the Base revision that introduced it,\nits clause in each revision, and the later revisions that changed its text, limit or applicability. The checkers take a `spec_rev` setting (`pcie_rev::SpecRev`, default 6.0,\nbehaviour at the default identical to before): a rule that did not exist at the chosen revision is off, a limit that changed takes the revision's value.\n"
     );
     let _ = writeln!(o, "Revisions read: Base 1.0, 2.0, 3.0, 4.0, 5.0 (full text extracts in `/mnt/ssd/carc-models-specs/pcie-base/versions/`) and 6.0 (`.../tl/pcie6.txt`). Base 1.1 and the 2.1 / 3.1 / 4.0a-type point releases are not in the text set: `spec_rev 1.1` is rejected, a Gen1 core built to 1.1 is checked at 1.0 and the gap is a decision below; an ECN that a later full revision contains (AtomicOp, TLP Prefix, LTR, OBFF: ECNs to 2.1, in 3.0) is dated at the revision that contains it.\n");
-    let _ = writeln!(o, "Evidence: `tools/pcie-rev/gen.py` looks the rule's section up by heading title in the text of each revision (the clause columns), checks one characteristic sentence of the rule (`anchor`) against every revision (the quote column is the first match in the introducing revision; the generator fails if the anchor is absent there or present earlier, unless the rule is marked as having its text in a figure the extract does not carry) and checks the text of every change entry in the revision it names (a removal: present in the previous revision, absent in this one). `tools/pcie-rev/sect.py` is the manual probe.\n");
+    let _ = writeln!(o, "Evidence: `tools/pcie-rev/gen.py` looks the rule's section up by heading title in the text of each revision (the clause columns), checks the rule's OWN normative sentence (`anchor`, one regex per rule in `tools/pcie-rev/anchors.py`) against every revision (the quote column is the first match in the introducing revision; the generator fails if the anchor is absent there or present earlier, unless the rule is marked as having its text in a later wording, a table or a figure; it also fails when two rules end on the same sentence unless the specification sentence genuinely covers both and they are declared as sharing it: the changes column then says `shares its sentence with ...`). A PIPE or interface-guide rule has no Base sentence of its own: where Base defines the behaviour at the pins (Detect.Quiet, Beacon, equalization coefficients, L1 substates, Lane Margining) it is anchored like a Base rule, otherwise the quote column shows `feature` evidence, the Base text that first mentions the feature the rule needs (it dates `from`, it is not the rule's text) and checks the text of every change entry in the revision it names (a removal: present in the previous revision, absent in this one). `tools/pcie-rev/sect.py` is the manual probe.\n");
     let _ = writeln!(o, "Notation: `-` = the rule does not exist in that revision. `kind`: **base** = a rule of the Base Specification; **pipe** = a rule of the PIPE interface specification (Rev 7.1), only the Base revision that first needs the feature is recorded; **vendor** = a rule of an interface guide (Xilinx PG213, Intel Avalon-ST), the revision of the underlying feature, 1.0 where the rule has no Base text; pipe and vendor rules are never switched by `spec_rev` (their `from` is informational); **model** = defined by this model.\n");
 
     // summary

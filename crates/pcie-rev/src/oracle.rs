@@ -39,7 +39,9 @@ pub fn first_rev(id: &str) -> SpecRev {
     for p in ["TL-", "PL-", "DL-", "FC-", "LP-", "NG-"] {
         if let Some(k) = num(p) {
             return match (p, k) {
-                ("TL-", 8..=11 | 26 | 27) => V1_0,
+                ("TL-", 8..=10 | 26 | 27) => V1_0,
+                // the contiguous Byte Enables rule is first written in Base 2.0
+                ("TL-", 11) => V2_0,
                 ("NG-", 2) => V6_0,
                 ("NG-", _) => V4_0,
                 _ => V6_0,
@@ -54,6 +56,8 @@ pub fn first_rev(id: &str) -> SpecRev {
     if let Some(r) = id.strip_prefix("CHK-TL:") {
         return match r {
             "IoCfgLength" | "IoCfgTcAttr" => V2_0,
+            // contiguous Byte Enables, the Lower Address / Byte Count of Completions without data, the Receiver's Max_Payload_Size check: first written in 2.0
+            "BeNotContiguous" | "CplNoDataFields" | "RxTooLarge" => V2_0,
             "AtomicLength" | "AtomicAlign" => V3_0,
             _ => V1_0,
         };
@@ -61,7 +65,7 @@ pub fn first_rev(id: &str) -> SpecRev {
     // ---- Avalon-ST checkers
     if id.starts_with("PT-") || id.starts_with("RT-") {
         return match id {
-            "PT-TL-03" | "RT-TL-03" | "PT-FL-01" | "RT-FL-01" => V2_0,
+            "PT-TL-03" | "RT-TL-03" | "PT-FL-01" | "RT-FL-01" | "PT-RX-04" => V2_0,
             // AtomicOp and TLP Prefix are 3.0; SR-IOV is a companion specification applied from 3.0 (the Base text of 4.0)
             "PT-TL-04" | "RT-TL-04" | "PT-FR-08" | "RT-FR-05" | "PT-FL-06" | "RT-FL-06" | "PT-VF-01" | "PT-VF-02" | "PT-VF-03" | "PT-VF-04" | "RT-VF-01"
             | "RT-VF-02" | "RT-VF-03" | "RT-VF-04" => V3_0,
@@ -71,7 +75,7 @@ pub fn first_rev(id: &str) -> SpecRev {
     }
     // ---- configuration space
     match id {
-        "CS-MSI-01" | "CS-MSIX-01" | "CS-PCIE-07" | "CS-PCIE-08" | "CS-FLR-01" => V2_0,
+        "CS-MSI-01" | "CS-PM-01" | "CS-MSIX-01" | "CS-PCIE-07" | "CS-PCIE-08" | "CS-FLR-01" => V2_0,
         "CS-PCIE-05" | "CS-EXT-03" | "CS-SRIOV-01" | "CS-SRIOV-02" | "CS-SRIOV-03" => V3_0,
         _ => V1_0,
     }

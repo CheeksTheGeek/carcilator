@@ -39,7 +39,7 @@ MARGIN = re.compile(r"^\s*(?:5|10|15|20|25|30|35|40|45|50|55|60)(?=\s{2,}\S)")
 
 _cache = {}
 # id prefixes whose rules still take the group anchor of spec.py (the per-rule conversion in progress); empty when every rule has its own anchor
-LEGACY = {"TL", "PL", "DL", "FC", "LP", "NG", "PIPE", "CHK-TL", "PT", "RT", "CS"}
+LEGACY = set()
 
 
 def load(rev):
@@ -69,21 +69,21 @@ def clause(topic_rx, rev, explicit=None):
     return ""
 
 
-def find(rx, rev):
+def find(rx, rev, nth=0, pos=False):
     """(count, first match text) of regex in the revision's normalised text."""
     _, joined = load(rev)
     ms = list(re.finditer(rx, joined, re.I))
     if not ms:
-        return 0, ""
-    m = ms[0]
+        return (0, "", -1) if pos else (0, "")
+    m = ms[min(nth, len(ms) - 1)]
     # a sentence ends at ". " and a bullet of a list (the normative unit of the lists) at the next bullet mark
     lo = max(0, m.start() - 150)
-    ends = [x.end() for x in re.finditer(r"\. |[\u2022\u25e6\u25aa\u2666\u25a0\u25ba] ", joined[lo:m.start()])]
+    ends = [x.end() for x in re.finditer(r"\. |[\u2022\u25e6\u25aa\u2666\u25a0\u25ba\uf000-\uf0ff] | o (?=[A-Z])", joined[lo:m.start()])]
     a = lo + ends[-1] if ends else max(0, m.start() - 60)
-    nx = re.search(r"\. |(?<= )[\u2022\u25e6\u25aa\u2666\u25a0\u25ba](?= )", joined[m.end():m.end() + 150])
+    nx = re.search(r"\. |(?<= )[\u2022\u25e6\u25aa\u2666\u25a0\u25ba\uf000-\uf0ff](?= )| o (?=[A-Z])", joined[m.end():m.end() + 150])
     b = m.end() + nx.start() + (1 if nx.group().startswith(".") else 0) if nx else min(len(joined), m.end() + 60)
     t = joined[a:b].strip()
-    return len(ms), t
+    return (len(ms), t, lo + (ends[-1] if ends else 0)) if pos else (len(ms), t)
 
 
 def load_cites():
@@ -177,27 +177,32 @@ def main():
             quote = ""
             counts = []
             own = ov.get("rx")
+            feat = ov.get("feature")
             legacy = ru.get("anchor")
-            anchor = own or (legacy if cat(i) in LEGACY else None)
-            if legacy and not own and cat(i) not in LEGACY:
+            anchor = own or feat or (legacy if cat(i) in LEGACY else None)
+            if legacy and not own and not feat and cat(i) not in LEGACY:
                 errs.append("%s: group anchor only, no per-rule anchor (tools/pcie-rev/anchors.py)" % i)
             late_ok = ov.get("late_ok", ru.get("anchor_late_ok"))
             if anchor:
+                qpos = None
                 for r in REVS:
-                    n, q = find(anchor, r)
+                    n, q, ps = find(anchor, r, ov.get("nth", 0), True)
                     counts.append(n)
                     if r == intro:
                         quote = q
+                        qpos = (r, ps)
                 first = next((r for r, n in zip(REVS, counts) if n), None)
                 if not quote and first:
-                    quote = LABEL[first] + ": " + find(anchor, first)[1]
+                    _, q, ps = find(anchor, first, ov.get("nth", 0), True)
+                    quote = LABEL[first] + ": " + q
+                    qpos = (first, ps)
                 if first != intro and not late_ok:
                     msg = "anchor of %s first matches in %s, intro says %s (%s)" % (i, LABEL.get(first, "never"), LABEL[intro], counts)
                     (errs if strict else evid).append(msg)
                 evid.append("%-34s %s %s" % (i[:34], " ".join("%4d" % n for n in counts), ru["topic"]))
                 if own:
-                    anch_of.setdefault(own, []).append(i)
-                    sent_of.setdefault(("intro", re.sub(r"^\d\.\d: ", "", quote)), []).append(i)
+                    anch_of.setdefault((own, ov.get("nth", 0)), []).append(i)
+                    sent_of.setdefault(("intro", qpos, re.sub(r"^\d\.\d: ", "", quote)), []).append(i)
             chg = []
             for c in ov["chg"] if "chg" in ov else ru.get("chg", []):
                 r = int(c[0].replace(".", ""))
@@ -217,12 +222,14 @@ def main():
                 chg.append((r, c[1], q[:150], c[2]))
             if cl[5] and cats.get(i) in ("specphy", "l0plink", "retltssm", "retfwd", "flit", "cfg") and not clause_ok(cl[5], cites.get(i, "")) and not ru.get("clause_waive") and not ov.get("clause_waive"):
                 errs.append("6.0 clause %s of %s is not among the cited sections: %s" % (cl[5], i, cites.get(i, "")))
-            out.append((i, ru.get("kind", "base"), intro, gone, eff, t["key"], cl, ov.get("note", ru.get("note", "")), quote[:150], chg, own or ""))
+            if feat:
+                assert ru.get("kind", "base") in ("pipe", "vendor"), "%s: feature evidence is for PIPE / interface-guide rules only" % i
+            out.append((i, ru.get("kind", "base"), intro, gone, eff, t["key"], cl, ov.get("note", ru.get("note", "")), "" if feat else quote[:150], chg, own or "", quote[:150] if feat else ""))
     # one rule, one sentence: a sentence (or an anchor) shared by two rules must be declared (anchors.SHARED) with the reason
     declared = [set(g[0]) for g in anchors.SHARED]
     for k, v in list(sent_of.items()) + [(("anchor", a), v) for a, v in anch_of.items()]:
         if len(v) > 1 and not any(set(v) <= g for g in declared):
-            errs.append("rules %s share one %s (%s): anchor each to its own sentence or declare them in anchors.SHARED" % (", ".join(v), k[0], k[1][:70]))
+            errs.append("rules %s share one %s (%s): anchor each to its own sentence or declare them in anchors.SHARED" % (", ".join(v), k[0], str(k[-1])[:70]))
     for g in anchors.SHARED:
         for i in g[0]:
             if i not in anchors.A:
@@ -246,7 +253,7 @@ def main():
     o.append("")
     o.append("pub const HISTORY: &[Hist] = &[")
     shared_of = {i: sorted(set(g[0]) - {i}) for g in anchors.SHARED for i in g[0]}
-    for (i, kind, intro, gone, eff, tkey, cl, note, quote, chg, anchor) in sorted(out, key=lambda x: x[0]):
+    for (i, kind, intro, gone, eff, tkey, cl, note, quote, chg, anchor, featq) in sorted(out, key=lambda x: x[0]):
         o.append("    Hist {")
         o.append("        id: %s," % rs(i))
         o.append("        kind: Kind::%s," % kind.capitalize())
@@ -258,6 +265,7 @@ def main():
         o.append("        note: %s," % rs(note))
         o.append("        quote: %s," % rs(quote))
         o.append("        anchor: %s," % rs(anchor))
+        o.append("        feature: %s," % rs(featq))
         o.append("        shared: &[%s]," % ", ".join(rs(x) for x in shared_of.get(i, [])))
         if chg:
             o.append("        changes: &[")

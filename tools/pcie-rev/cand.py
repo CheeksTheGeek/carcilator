@@ -16,7 +16,7 @@ STOP = set("the and for with that this from are not shall must when only each th
 
 def sents(rev):
     _, j = gen.load(rev)
-    out = re.split(r"(?<=[.;:])\s+(?=[A-Z(])", j)
+    out = re.split(r"(?<=[.;:])\s+(?=[A-Z(])|\s[\u2022\u25e6\u25aa\u2666\u25a0\u25ba\uf000-\uf0ff]\s|\so\s(?=[A-Z])", j)
     return [s for s in out if 30 < len(s) < 900]
 
 

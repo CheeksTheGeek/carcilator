@@ -107,3 +107,38 @@ fn acm_descriptor_lengths() {
     assert_eq!(cfg_ids(&v), vec!["CDC-1"]);
     let _ = creq::SEND_BREAK;
 }
+
+#[test]
+fn hid_parser_is_bounded() {
+    use usbclass::hid::{Issue, MAX_REPORT_BITS, MAX_USAGES, parse_report};
+    let base = |size: &[u8], count: &[u8]| {
+        let mut d = vec![0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x15, 0x00, 0x25, 0x01];
+        d.extend_from_slice(size);
+        d.extend_from_slice(count);
+        d.extend_from_slice(&[0x81, 0x02, 0xC0]);
+        d
+    };
+    // Report Size 0 and 33, a huge Report Count: an Issue and no field kept
+    for (s, c) in [(&[0x75u8, 0x00][..], &[0x95u8, 0x08][..]), (&[0x75, 33][..], &[0x95, 1][..]), (&[0x75, 0x08][..], &[0x97, 0xFF, 0xFF, 0xFF, 0xFF][..])] {
+        let p = parse_report(&base(s, c));
+        assert!(p.issues.iter().any(|i| matches!(i, Issue::Globals(_))), "{s:?} {c:?}");
+        assert!(p.fields.is_empty());
+    }
+    // an overlong report
+    let p = parse_report(&base(&[0x75, 0x20], &[0x96, 0xFF, 0x7F]));
+    assert!(p.issues.iter().any(|i| matches!(i, Issue::Globals(_))));
+    assert!(p.bits.values().all(|b| u64::from(*b) <= MAX_REPORT_BITS));
+    // a usage range 0..0xFFFFFFFF repeated by many fields keeps at most MAX_USAGES usages
+    let mut d = vec![0x05, 0x01, 0xA1, 0x01, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01];
+    for _ in 0..64 {
+        d.extend_from_slice(&[0x19, 0x00, 0x2A, 0xFF, 0xFF, 0xFF, 0xFF, 0x81, 0x02]);
+    }
+    d.push(0xC0);
+    let p = parse_report(&d);
+    assert!(p.fields.iter().map(|f| f.usages.len()).sum::<usize>() <= MAX_USAGES);
+    // random bytes never panic
+    let mut r = usbclass::bytes::Prng::new(9);
+    for n in 0..300 {
+        let _ = parse_report(&r.bytes(n));
+    }
+}

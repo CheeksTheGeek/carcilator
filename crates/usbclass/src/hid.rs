@@ -63,6 +63,10 @@ impl Field {
     }
 }
 
+/// Bounds on what a device can make the parser keep: a report of at most 64 KiB, 4096 usages over the whole descriptor.
+pub const MAX_REPORT_BITS: u64 = 64 * 1024 * 8;
+pub const MAX_USAGES: usize = 4096;
+
 /// What is wrong with a report descriptor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Issue {
@@ -126,6 +130,7 @@ pub fn parse_report(d: &[u8]) -> Parsed {
     let (mut umin, mut umax): (Option<u32>, Option<u32>) = (None, None);
     let mut depth = 0i32;
     let mut off: BTreeMap<(Kind, u8), u32> = BTreeMap::new();
+    let mut used = 0usize;
     let mut ids_seen = false;
     let mut data_before_id = false;
     let mut i = 0;
@@ -174,8 +179,15 @@ pub fn parse_report(d: &[u8]) -> Parsed {
                 {
                     p.issues.push(Issue::Globals(format!("Logical Minimum {a} above Logical Maximum {z}")));
                 }
-                if sz == 0 || ct == 0 {
+                let bad_size = sz == 0 || sz > 32 || ct == 0;
+                if bad_size {
                     p.issues.push(Issue::Globals(format!("main item at {} with Report Size {sz} Report Count {ct}", i - 1 - size)));
+                }
+                let cur = u64::from(*off.get(&(kind, g.id)).unwrap_or(&0));
+                let end = cur + u64::from(sz) * u64::from(ct);
+                let too_long = end > MAX_REPORT_BITS;
+                if too_long {
+                    p.issues.push(Issue::Globals(format!("report {kind:?}/{} longer than {MAX_REPORT_BITS} bits", g.id)));
                 }
                 if g.id == 0 && ids_seen {
                     p.issues.push(Issue::ReportId("a report without Report ID although others have one".into()));
@@ -183,13 +195,18 @@ pub fn parse_report(d: &[u8]) -> Parsed {
                 if g.id == 0 && !ids_seen {
                     data_before_id = true;
                 }
-                let o = off.entry((kind, g.id)).or_insert(0);
-                let mut us = usages.clone();
-                if let (Some(a), Some(z)) = (umin, umax) {
-                    us = (a..=z.min(a + 0xFFFF)).collect();
+                if !bad_size && !too_long {
+                    let room = MAX_USAGES.saturating_sub(used);
+                    let mut us: Vec<u32> = usages.iter().copied().take(room).collect();
+                    if let (Some(a), Some(z)) = (umin, umax) {
+                        let hi = z.min(a.saturating_add(0xFFFF));
+                        us = (a..=hi).take(room).collect();
+                    }
+                    used += us.len();
+                    let o = off.entry((kind, g.id)).or_insert(0);
+                    p.fields.push(Field { kind, id: g.id, bit: *o, size: sz, count: ct, flags: raw, lmin: lmin.unwrap_or(0), lmax: lmax.unwrap_or(0), usage_page: g.page, usages: us });
+                    *o = end as u32;
                 }
-                p.fields.push(Field { kind, id: g.id, bit: *o, size: sz, count: ct, flags: raw, lmin: lmin.unwrap_or(0), lmax: lmax.unwrap_or(0), usage_page: g.page, usages: us });
-                *o += sz.saturating_mul(ct);
                 usages.clear();
                 umin = None;
                 umax = None;
@@ -234,7 +251,11 @@ pub fn parse_report(d: &[u8]) -> Parsed {
                 None => p.issues.push(Issue::PushPop("Pop without Push".into())),
             },
             // local items
-            (2, 0) => usages.push(raw),
+            (2, 0) => {
+                if usages.len() < MAX_USAGES {
+                    usages.push(raw);
+                }
+            }
             (2, 1) => umin = Some(raw),
             (2, 2) => umax = Some(raw),
             _ => {}
@@ -562,7 +583,11 @@ impl HidCheck {
         let _ = hdr;
         for f in p.fields.iter().filter(|f| f.kind == Kind::Input && f.id == id) {
             for k in 0..f.count {
-                let v = extract(body, f.bit + k * f.size, f.size, f.lmin < 0);
+                let bit = u64::from(f.bit) + u64::from(k) * u64::from(f.size);
+                if bit + u64::from(f.size) > body.len() as u64 * 8 {
+                    break;
+                }
+                let v = extract(body, bit as u32, f.size, f.lmin < 0);
                 if f.constant() {
                     if v != Some(0) {
                         self.vs.viol(Rule::HidInValue, format!("constant field at bit {} is {v:?}", f.bit));

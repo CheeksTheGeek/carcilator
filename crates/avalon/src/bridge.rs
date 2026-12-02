@@ -357,7 +357,7 @@ impl AxiToAvm {
                 let beats: Vec<WBeat> = (0..n).map(|_| self.wq.pop_front().expect("w beat")).collect();
                 let words: Vec<u64> = beat_addrs(a.addr, a.size, a.beats(), a.burst).iter().map(|x| x / nb).collect();
                 // a beat whose strobes are not adjacent (Avalon requires adjacent byteenable lanes) is written as one Avalon write per run
-                let single: Vec<bool> = beats.iter().map(|b| b.strb != 0 && ((b.strb >> b.strb.trailing_zeros()) & ((b.strb >> b.strb.trailing_zeros()) + 1)) != 0).collect();
+                let single: Vec<bool> = beats.iter().map(|b| ((b.strb >> b.strb.trailing_zeros()) & ((b.strb >> b.strb.trailing_zeros()) + 1)) != 0).collect();
                 let mut chunks = 0;
                 for (i, len) in plan_runs(&words, &single, max, &c, a.burst == WRAP && a.bytes_per_beat() == nb) {
                     if single[i] {

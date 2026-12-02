@@ -603,7 +603,7 @@ fn axi_linewrap_interface_cuts_incr_runs_at_aligned_power_of_two_lines() {
     // the line-aligned cut never exceeds the longest burst (burst_bits 3: 4 words)
     let mut c4 = cfg(4, 3);
     c4.linewrap = true;
-    for (start, n, want) in [(0u64, 8usize, vec![(0u64, 4u32), (4, 4)]), (0, 12, vec![(0, 4), (4, 4), (8, 4)]), (2, 8, vec![(2, 2), (4, 2), (6, 2), (8, 2)]), (0, 5, vec![(0, 4), (4, 1)])] {
+    for (start, n, want) in [(0u64, 8usize, vec![(0u64, 4u32), (4, 4)]), (0, 12, vec![(0, 4), (4, 4), (8, 4)]), (2, 8, vec![(2, 2), (4, 2), (6, 2), (8, 2)]), (0, 5, vec![(0, 4), (4, 1)]), (0, 2, vec![(0, 2)]), (2, 2, vec![(2, 2)]), (4, 2, vec![(4, 2)]), (0, 6, vec![(0, 4), (4, 2)])] {
         let mut r = RigB::new(c4.clone(), Vec::new());
         r.write(&req(0, start * 4, n as u8 - 1, 2, INCR), &wbeats(4, n), 0);
         assert_eq!(summary(&r.cmds), want.iter().map(|&(a, k)| (true, a, k)).collect::<Vec<_>>(), "start {start} n {n}");

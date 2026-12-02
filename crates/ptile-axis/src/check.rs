@@ -649,7 +649,7 @@ impl Checker {
     fn rx_sop(&mut self, t: &Tlp) {
         let dw0 = t.hdr[0];
         let (f, ty) = (tlp::fmt(dw0), tlp::typ(dw0));
-        if ty == 0b00100 {
+        if ty == 0b00100 && !self.cfg.bp {
             self.v("PT-RX-03", format!("a configuration request {:08x?} was delivered on the RX interface", t.hdr));
         }
         if ty == 0b00000 || ty == 0b00001 || ty == 0b00010 || (0b01100..=0b01110).contains(&ty) {

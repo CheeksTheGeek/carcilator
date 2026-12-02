@@ -143,12 +143,12 @@ def main():
             # rtl/ptile_up_ref (the Transaction Layer of an upstream port); the x16 core's two-segment wrapper takes both through BP / UP
             bpd, upv = (1 if roles[port] == 'dn' else 0), (1 if roles[port] == 'up' else 0)
             if cls == 'x16':
-                L.append(f"  ptile_rp_ref_x16 #(.NSEG(2), .SDW(8), .PORTID({port}), .CRED(1), .BP({bpd}), .UP({upv})) {inst} (")
+                L.append(f"  ptile_rp_ref_x16 #(.NSEG(2), .SDW(8), .PORTID({port}), .CRED(1), .BP({bpd}), .UP({upv}), .LITE_ST(21'h104190)) {inst} (")
             elif upv:
                 up_only = True
-                L.append(f"  ptile_up_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port})) {inst} (")
+                L.append(f"  ptile_up_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port}), .LITE_ST(21'h104190)) {inst} (")
             else:
-                L.append(f"  ptile_rp_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port}), .TLCFG(0), .CRED(1), .BP(1)) {inst} (")
+                L.append(f"  ptile_rp_ref #(.SDW({4 if cls == 'x4' else 8}), .PORTID({port}), .TLCFG(0), .CRED(1), .BP(1), .LITE_ST(21'h104190)) {inst} (")
         elif app == 'rp':
             hpp = 1 if hp else 0
             if cls == 'x16':

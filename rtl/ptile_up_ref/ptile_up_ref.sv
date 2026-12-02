@@ -22,7 +22,8 @@
 
 module ptile_up_ref #(
   parameter integer SDW = 8,                 // data DWs per slot: 8 (256-bit), 4 (the x4 ports' 128-bit bus)
-  parameter integer PORTID = 0
+  parameter integer PORTID = 0,
+  parameter [20:0] LITE_ST = 21'h1310   // TLPBYPASS_ERR_STATUS (R-tile 0x1310; P-tile 0x104190), _EN four bytes above
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -181,18 +182,18 @@ module ptile_up_ref #(
   endfunction
 
   // ---------------------------------------------------------------- Hard IP reconfiguration (Lite PCIe configuration space)
-  task automatic rc_write(input [15:0] a, input [7:0] d);
+  task automatic rc_write(input [20:0] a, input [7:0] d);
     begin
-      hip_address = {5'h0, a}; hip_writedata = d; hip_write = 1'b1;
+      hip_address = a; hip_writedata = d; hip_write = 1'b1;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
       hip_write = 1'b0;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
     end
   endtask
-  task automatic rc_read(input [15:0] a, output [7:0] d);
+  task automatic rc_read(input [20:0] a, output [7:0] d);
     integer to;
     begin
-      hip_address = {5'h0, a}; hip_read = 1'b1;
+      hip_address = a; hip_read = 1'b1;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
       hip_read = 1'b0;
       to = 0;
@@ -207,17 +208,17 @@ module ptile_up_ref #(
     hip_read = 1'b0; hip_write = 1'b0; hip_address = 21'h0; hip_writedata = 8'h0;
     wait (!rst);
     wait_clk(60);
-    rc_read(16'h0040, b8); hchk(b8 == 8'h01, "Lite space: Power Management capability ID is 01h");
-    rc_read(16'h0042, b8); hchk(b8 == 8'h03, "Lite space: PM Capabilities version 3");
-    rc_write(16'h0044, 8'h00); rc_read(16'h0044, b8); hchk(b8 == 8'h00, "Lite space: Power State D0 reads back");
-    rc_read(16'h1314, b8); hchk(b8 == 8'h01, "TLPBYPASS_ERR_EN [7:0] resets to 01h (Tbl 43)");
-    rc_read(16'h1315, b8); hchk(b8 == 8'hff, "TLPBYPASS_ERR_EN [15:8] resets to ffh");
-    rc_read(16'h1316, b8); hchk(b8 == 8'h0f, "TLPBYPASS_ERR_EN [23:16] resets to 0fh");
-    rc_read(16'h1310, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");
-    rc_read(16'h1311, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [15:8] resets to 0");
-    rc_write(16'h1310, 8'hff); rc_read(16'h1310, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS write 1 to clear leaves 0");
-    rc_write(16'h1314, 8'h00); rc_read(16'h1314, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_EN is writable");
-    rc_write(16'h1314, 8'h01); rc_read(16'h1314, b8); hchk(b8 == 8'h01, "TLPBYPASS_ERR_EN is writable (restored)");
+    rc_read(21'h0040, b8); hchk(b8 == 8'h01, "Lite space: Power Management capability ID is 01h");
+    rc_read(21'h0042, b8); hchk(b8 == 8'h03, "Lite space: PM Capabilities version 3");
+    rc_write(21'h0044, 8'h00); rc_read(21'h0044, b8); hchk(b8 == 8'h00, "Lite space: Power State D0 reads back");
+    rc_read(LITE_ST + 21'd4, b8); hchk(b8 == 8'h01, "TLPBYPASS_ERR_EN [7:0] resets to 01h (Tbl 43)");
+    rc_read(LITE_ST + 21'd5, b8); hchk(b8 == 8'hff, "TLPBYPASS_ERR_EN [15:8] resets to ffh");
+    rc_read(LITE_ST + 21'd6, b8); hchk(b8 == 8'h0f, "TLPBYPASS_ERR_EN [23:16] resets to 0fh");
+    rc_read(LITE_ST, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");
+    rc_read(LITE_ST + 21'd1, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [15:8] resets to 0");
+    rc_write(LITE_ST, 8'hff); rc_read(LITE_ST, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS write 1 to clear leaves 0");
+    rc_write(LITE_ST + 21'd4, 8'h00); rc_read(LITE_ST + 21'd4, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_EN is writable");
+    rc_write(LITE_ST + 21'd4, 8'h01); rc_read(LITE_ST + 21'd4, b8); hchk(b8 == 8'h01, "TLPBYPASS_ERR_EN is writable (restored)");
   end
 
   // ---------------------------------------------------------------- the device

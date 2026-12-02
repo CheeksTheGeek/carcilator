@@ -34,6 +34,7 @@ module ptile_rp_ref #(
   parameter integer SLOT = 0,                // 1 (with HP): Slot Control indicator / power controller commands and their completion (R-tile Root Port)
   parameter integer UEC = 0,                 // 1: the Root Port's own uncorrectable / correctable errors (poisoned TLP, unexpected completion, advisory non-fatal)
   parameter integer PM = 0,                  // 1: PME_Turn_Off and a hot reset (apps_pm_xmt_turnoff_i, app_init_rst_i)               // 1: the P-tile's hot plug inputs have the *_chged_i events (Tbl 70): the application pulses them with the state changes
+  parameter [20:0] LITE_ST = 21'h1310,
   parameter integer BP = 0,                  // 1: TL Bypass Downstream (R-tile guide 3.3): the application is the Transaction Layer of a downstream port, its requester ID is its own (not 0: the IP
                                              // translates nothing), its own configuration registers are not programmed through hip_reconfig (they are the application's); the Lite space is checked
   parameter integer RID = -1                 // >= 0: the requester ID every completion the root port receives must carry (the R-tile IP's 00:0<port>.0 translation, 8 * port)
@@ -378,18 +379,18 @@ module ptile_rp_ref #(
   task automatic bar_write(input [15:0] off, input [31:0] v);
     begin txd[0] = v; post(mwr_hdr(BAR + off, 1), 1); end
   endtask
-  task automatic rc_write(input [15:0] a, input [7:0] d);
+  task automatic rc_write(input [20:0] a, input [7:0] d);
     begin
-      hip_address = {5'h0, a}; hip_writedata = d; hip_write = 1'b1;
+      hip_address = a; hip_writedata = d; hip_write = 1'b1;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
       hip_write = 1'b0;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
     end
   endtask
-  task automatic rc_read(input [15:0] a, output [7:0] d);
+  task automatic rc_read(input [20:0] a, output [7:0] d);
     integer to;
     begin
-      hip_address = {5'h0, a}; hip_read = 1'b1;
+      hip_address = a; hip_read = 1'b1;
       @(posedge clk); while (hip_waitrequest) @(posedge clk);
       hip_read = 1'b0;
       to = 0;
@@ -433,11 +434,11 @@ module ptile_rp_ref #(
     wait_clk(40);
     // ---- 1. the Root Port's own configuration space (TL Bypass: the application's own, not the IP's: the Lite PCIe configuration space is checked instead, Tbl 43 / 44 / 45)
     if (BP != 0) begin
-      rc_read(16'h0040, b8); chk(b8 == 8'h01, "Lite space: Power Management capability ID is 01h");
-      rc_read(16'h1314, b8); chk(b8 == 8'h01, "TLPBYPASS_ERR_EN [7:0] resets to 01h (Tbl 43)");
-      rc_read(16'h1310, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");
-      rc_write(16'h1314, 8'h00); rc_read(16'h1314, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_EN is writable");
-      rc_write(16'h1314, 8'h01);
+      rc_read(21'h0040, b8); chk(b8 == 8'h01, "Lite space: Power Management capability ID is 01h");
+      rc_read(LITE_ST + 21'd4, b8); chk(b8 == 8'h01, "TLPBYPASS_ERR_EN [7:0] resets to 01h (Tbl 43)");
+      rc_read(LITE_ST, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");
+      rc_write(LITE_ST + 21'd4, 8'h00); rc_read(LITE_ST + 21'd4, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_EN is writable");
+      rc_write(LITE_ST + 21'd4, 8'h01);
       wait_clk(80);
     end else begin
     rc_write(12'h18, 8'h00); rc_write(12'h19, 8'h01); rc_write(12'h1a, 8'h01);   // primary 0, secondary 1, subordinate 1

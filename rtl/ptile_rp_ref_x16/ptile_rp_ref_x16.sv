@@ -24,7 +24,8 @@ module ptile_rp_ref_x16 #(
   parameter integer HPCHG = 0,
   parameter integer CRED = 1,
   parameter integer BP = 0,                  // 1: TLP Bypass Downstream (rtl/ptile_rp_ref BP = 1)
-  parameter integer UP = 0                   // 1: TLP Bypass Upstream: the Transaction Layer of an upstream port (rtl/ptile_up_ref)
+  parameter integer UP = 0,
+  parameter [20:0] LITE_ST = 21'h1310                   // 1: TLP Bypass Upstream: the Transaction Layer of an upstream port (rtl/ptile_up_ref)
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -91,7 +92,7 @@ module ptile_rp_ref_x16 #(
 
   generate
     if (UP != 0) begin : g_up
-      ptile_up_ref #(.SDW(SDW), .PORTID(PORTID)) rp (
+      ptile_up_ref #(.SDW(SDW), .PORTID(PORTID), .LITE_ST(LITE_ST)) rp (
         .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
         .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
         .rx_st_ready(u_rx_ready),
@@ -103,7 +104,7 @@ module ptile_rp_ref_x16 #(
       assign sys_atten = 1'b0; assign sys_pwrfault = 1'b0; assign sys_cmdcpl = 1'b0; assign sys_predet = 1'b0; assign sys_mrl = 1'b0; assign sys_emi = 1'b0;
       assign sys_mrlchg = 1'b0; assign sys_predchg = 1'b0; assign pm_turnoff = 1'b0; assign init_rst = 1'b0;
     end else begin : g_rp
-      ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG((BP != 0) ? 0 : 1), .AER(AER), .HP(HP), .HPCHG(HPCHG), .CRED(CRED), .BP(BP)) rp (
+      ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG((BP != 0) ? 0 : 1), .AER(AER), .HP(HP), .HPCHG(HPCHG), .CRED(CRED), .BP(BP), .LITE_ST(LITE_ST)) rp (
         .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
         .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
         .rx_st_ready(u_rx_ready),

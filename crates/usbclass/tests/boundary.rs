@@ -110,7 +110,7 @@ fn acm_descriptor_lengths() {
 
 #[test]
 fn ncm_device_numbers_cannot_hang_or_overflow() {
-    use usbclass::dev::{Function, Out};
+    use usbclass::dev::Function;
     use usbclass::net::{NetFn, NtbParams, build_ntb, parse_ntb};
     // remainder >= divisor: the builder terminates, the parameters are a violation
     let t = build_ntb(false, 0, &[vec![0; 60]], 4, 9, 4, false);

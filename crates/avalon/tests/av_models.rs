@@ -512,3 +512,19 @@ fn reset_in_flight_axi2avm() {
     }
     amba::trace::check(0x923547fa6ed85d90);
 }
+
+#[test]
+fn sweep_axi2avm() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    for seed in 1..=4u64 {
+        for bytes in [2usize, 4, 8] {
+            for bb in [1u32, 3, 5] {
+                for (all, lw) in [(false, false), (true, false), (true, true)] {
+                    quiet(|| axi2avm_run(&[(bytes, bb, 100 + seed)], all, lw));
+                }
+            }
+        }
+    }
+    amba::trace::check(0xd3ec786946d12b66);
+}

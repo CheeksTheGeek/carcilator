@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::fmt::{Debug, Write};
 
 thread_local! {
+    static CAP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static RST: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     static D: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
 }
@@ -58,7 +59,13 @@ pub fn br_rst(cyc: u64, rn: bool) -> bool {
 
 /// The cycle limit of a driver: its own, or the end of a reset-in-flight run.
 pub fn limit(n: u64) -> u64 {
-    RST.with(|r| r.get()).map_or(n, |a| a + 600)
+    let n = CAP.with(|c| c.get()).map_or(n, |c| n.min(c));
+    RST.with(|r| r.get()).map_or(n, |a| n.min(a + 600))
+}
+
+/// Sweep tests: every driver stops after `n` cycles (the pins of those cycles are pinned, whether the run would have finished or not).
+pub fn cap_cycles(n: u64) {
+    CAP.with(|c| c.set(Some(n)));
 }
 
 /// The same for a bridge whose reset input is active high.

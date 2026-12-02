@@ -304,3 +304,29 @@ fn reset_in_flight_ahb_apb_and_axi_ahb() {
     }
     amba::trace::check(0xd784f911caeb00dc);
 }
+
+/// A sweep over the AHB -> APB (versions, bus widths, errors) and AXI -> AHB (widths, errors) configurations with a cycle cap: the pins of every run are pinned.
+#[test]
+fn sweep_ahb_bridges() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    for seed in 1..=6u64 {
+        for ver in [Version::Apb2, Version::Apb3, Version::Apb4] {
+            for bus in [4usize, 8] {
+                for err in [false, true] {
+                    quiet(|| {
+                        run_ahb_apb(seed, ver, bus, err);
+                    });
+                }
+            }
+        }
+        for bytes in [4usize, 8] {
+            for err in [false, true] {
+                quiet(|| {
+                    axi_ahb(seed, bytes, err);
+                });
+            }
+        }
+    }
+    amba::trace::check(0x9e5edb3619dd39b4);
+}

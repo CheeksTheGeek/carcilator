@@ -214,3 +214,19 @@ fn reset_in_flight_tl_bridges() {
     }
     amba::trace::check(0x53eac67572570a22);
 }
+
+#[test]
+fn sweep_tl_bridges() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    for seed in 1..=4u64 {
+        for w in [4usize, 8, 16] {
+            quiet(|| tl_to_axi(Level::Uh, w, false, seed));
+            quiet(|| axi_to_tl_kinds(Level::Uh, w, false, seed, true));
+            quiet(|| axi_to_tl_kinds(Level::Uh, w, false, seed, false));
+            quiet(|| tl_to_axi(Level::Ul, w, true, seed));
+            quiet(|| axi_to_tl_kinds(Level::Ul, w, true, seed, false));
+        }
+    }
+    amba::trace::check(0x705e276ad54bbb4d);
+}

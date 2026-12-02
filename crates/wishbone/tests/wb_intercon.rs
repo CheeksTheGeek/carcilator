@@ -169,3 +169,21 @@ fn reset_in_flight_intercon() {
     }
     amba::trace::check(0x15487783e2505341);
 }
+
+#[test]
+fn sweep_intercon() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    for seed in 1..=4u64 {
+        for shared in [false, true] {
+            for rr in [false, true] {
+                for (slice, lock) in [(0u32, 0u32), (1, 50), (3, 100)] {
+                    quiet(|| {
+                        run(shared, rr, slice, IcFault::None, seed, lock);
+                    });
+                }
+            }
+        }
+    }
+    amba::trace::check(0xa560a919002c9875);
+}

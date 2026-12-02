@@ -38,7 +38,7 @@ PKG = {
 # files whose mutants need fewer test binaries than the package default (the others never link the module)
 FILE_FAST = {
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_models --test tl_rules",
-    "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_models --test tl_rules",
+    "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }
 FILES = {
     "crates/amba/src/bridge.rs": "amba",

@@ -341,3 +341,21 @@ fn reset_in_flight_axi2wb() {
     }
     amba::trace::check(0x6dba6d1e9d3b3060);
 }
+
+#[test]
+fn sweep_axi2wb() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    for seed in 1..=6u64 {
+        for pipelined in [false, true] {
+            for cti in [false, true] {
+                for all in [false, true] {
+                    quiet(|| {
+                        run_axi2wb(pipelined, cti, seed, all);
+                    });
+                }
+            }
+        }
+    }
+    amba::trace::check(0xc0332053f33d8628);
+}

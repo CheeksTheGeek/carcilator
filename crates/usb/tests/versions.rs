@@ -157,7 +157,19 @@ fn bcd_usb_follows_the_errata_lpm_and_double_iso() {
         assert_eq!(run(Speed::Hs, Rev::LATEST, bad, false), vec![Rule::BcdUsb], "{bad:#06x} high speed");
         assert_eq!(run(Speed::Hs, Rev::BASE, bad, false), vec![Rule::BcdUsb], "{bad:#06x} high speed, base");
     }
-    assert_eq!(run(Speed::Fs, Rev::BASE, 0x011A, false), vec![Rule::BcdUsb], "non-BCD at every revision");
+    for nonbcd in [0xA110, 0x0A10, 0x01A0, 0x011A] {
+        assert_eq!(run(Speed::Fs, Rev::BASE, nonbcd, false), vec![Rule::BcdUsb], "non-BCD at every revision: {nonbcd:#06x}");
+    }
+    assert!(run(Speed::Fs, Rev::BASE, 0x0199, false).is_empty(), "digit 9 is BCD");
+    // BCD but not defined: the base text does not say, from the errata on only the 1.x and 2.x values count; 0201H / 0210H come with the LPM ECN
+    assert!(run(Speed::Fs, Rev::BASE, 0x0300, false).is_empty());
+    for bcd in [0x0201, 0x0210] {
+        assert_eq!(run(Speed::Fs, Rev::BASE.with(Ecn::Errata2002), bcd, false), vec![Rule::BcdUsb], "{bcd:#06x} before the LPM ECN");
+        assert!(run(Speed::Fs, Rev::BASE.with(Ecn::Errata2002).with(Ecn::Lpm), bcd, false).is_empty(), "{bcd:#06x} with the LPM ECN");
+        assert_eq!(run(Speed::Hs, Rev::BASE.with(Ecn::Errata2002), bcd, false), vec![Rule::BcdUsb], "{bcd:#06x} on high speed before the LPM ECN");
+    }
+    assert_eq!(run(Speed::Fs, Rev::LATEST, 0x0220, false), vec![Rule::BcdUsb]);
+    assert!(run(Speed::Fs, Rev::LATEST, 0x0220, true).is_empty());
     assert_eq!(run(Speed::Hs, Rev::BASE, 0x0201, false), vec![Rule::BcdUsb]);
     assert!(run(Speed::Hs, Rev::LATEST, 0x0201, false).is_empty());
     assert!(run(Speed::Hs, Rev::LATEST, 0x0200, false).is_empty());
@@ -185,6 +197,13 @@ fn a_device_below_2_0_does_not_answer_device_qualifier_or_other_speed() {
     assert_eq!(run(latest, 0x0110, 7, &[9u8, 7, 9, 0, 1, 1, 0, 0x80, 50]), vec![Rule::BcdUsb], "other_speed");
     assert_eq!(run(latest, 0x0200, 6, &qual(1)), vec![Rule::BcdUsb], "qualifier bcdUSB 01xxH");
     assert_eq!(run(latest, 0x0200, 6, &qual(0)), vec![Rule::BcdUsb], "qualifier bcdUSB 00xxH");
+    // an other_speed configuration of a 2.0 device is a configuration descriptor: its byte 3 is not a bcdUSB
+    assert!(run(latest, 0x0200, 7, &[9u8, 7, 9, 0, 1, 1, 0, 0x80, 50]).is_empty());
+    // the first four bytes are enough to judge, three are not (no bcdUSB high byte yet)
+    assert_eq!(run(latest, 0x0110, 6, &qual(2)[..4]), vec![Rule::BcdUsb]);
+    assert_eq!(run(latest, 0x0200, 6, &qual(1)[..4]), vec![Rule::BcdUsb]);
+    assert!(run(latest, 0x0110, 6, &qual(2)[..3]).is_empty());
+    assert!(run(latest, 0x0200, 6, &qual(1)[..3]).is_empty());
     // before the errata the text does not say it
     assert!(run(Rev::BASE, 0x0110, 6, &qual(2)).is_empty());
 }

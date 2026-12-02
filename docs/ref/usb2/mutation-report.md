@@ -74,3 +74,17 @@ sites of `checker.rs` (USB-X11, USB-D6 - D8; the whole file was rerun because th
 
 Run: `tools/mutate/mutate.py --workers 6 --pkg usb --cargo-args=--release --files crates/usb/src/{lpm,tm,hsic,bc,connect,otg,eusb2}.rs --out out.tsv`.
 The mechanical `cargo clippy --fix` (collapsed `if let` chains) was applied between the first and the second run; it does not change behaviour.
+
+## USB-D6 rewrite (2026-12-02)
+
+The bcdUSB rule was rewritten (BCD, high-speed 0200H, full-/low-speed 1.x values accepted, device_qualifier / other_speed answered only by a 2.0 device, BOS needs 0201H).
+`tools/mutate/mutate.py` with `--filter 'checker.rs:(9[4-7][0-9]|10[0-3][0-9]):'` (63 mutants around the rule code): the first run left three survivors in the new arm
+(`d.len() >= 4`: `>=` -> `>`, `4` -> `3` / `5`), killed by the three- and four-byte device_qualifier reads in `tests/versions.rs`. `mutate.py` mutates only the statements that
+report a rule, not the `check_bcd` predicate that decides them, so that predicate was mutated by hand (30 mutants: every nibble / literal / revision gate / speed test / list entry of
+`check_bcd` and the guards of the qualifier arm; script kept out of tree). Survivors of the hand run: `<= 9` -> `<= 8` (no test used the digit 9: killed by bcdUSB 0199H) and
+`ty == DEVICE_QUALIFIER &&` removed (killed by an other_speed answer of a 2.0 device); one equivalent: `b < 0x0200` -> `b < 0x01FF`, because the only value between is 01FFH, which
+the device-descriptor read already reported as non-BCD (the rule set is identical).
+
+Survivors left by the line filter that are not new code (all equivalent, same reasons as the table above): `checker.rs:1000` `d.len() >= 2` -> `> 2` / `3` (a string descriptor of
+2 bytes has no code unit to judge, so the arm reports nothing either way) and `checker.rs:1034` `d.len() >= 8` / `0x80` -> `129` (the arm guard is `d.len() >= 9`; a value with
+bit 0 set is reported by the `D4..0 clear` conjunct anyway). Unexplained: 0.

@@ -56,6 +56,7 @@ module ptile_up_ref #(
   localparam [15:0] VID = 16'h1172;
   localparam [15:0] DID = 16'he0b0 + PORTID;
   localparam integer RAMDW = 4096;            // 16 KiB at BAR0 + 0
+  localparam integer WINDOW = 800;            // cycles TLPBYPASS_ERR_EN[15] / [0] stay clear for the probes
 
   integer FAULT, FPORT;
   initial begin
@@ -217,7 +218,13 @@ module ptile_up_ref #(
     rc_read(LITE_ST, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");
     rc_read(LITE_ST + 21'd1, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [15:8] resets to 0");
     rc_write(LITE_ST, 8'hff); rc_read(LITE_ST, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS write 1 to clear leaves 0");
+    // the windows of the receive filter's probes (crates/ptile-carc/src/bpf.rs): the application clears TLPBYPASS_ERR_EN[15] (malformed TLP), then [0] (ECRC error), each for WINDOW cycles, in which
+    // the link partner sends a malformed TLP / an ECRC error: neither TLPBYPASS_ERR_STATUS nor serr_out_o may report it
+    rc_write(LITE_ST + 21'd5, 8'h7f); rc_read(LITE_ST + 21'd5, b8); hchk(b8 == 8'h7f, "TLPBYPASS_ERR_EN[15] is writable");
+    wait_clk(WINDOW);
+    rc_write(LITE_ST + 21'd5, 8'hff); rc_read(LITE_ST + 21'd5, b8); hchk(b8 == 8'hff, "TLPBYPASS_ERR_EN[15] is writable (restored)");
     rc_write(LITE_ST + 21'd4, 8'h00); rc_read(LITE_ST + 21'd4, b8); hchk(b8 == 8'h00, "TLPBYPASS_ERR_EN is writable");
+    wait_clk(WINDOW);
     rc_write(LITE_ST + 21'd4, 8'h01); rc_read(LITE_ST + 21'd4, b8); hchk(b8 == 8'h01, "TLPBYPASS_ERR_EN is writable (restored)");
   end
 

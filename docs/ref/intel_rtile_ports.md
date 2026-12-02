@@ -89,6 +89,7 @@ bifurcated modes `2x8` and `4x4` (section "Port bifurcation" below) repeat every
 | `p0_hip_reconfig_write_i` | input | 1 | 1 | 1 | reconfig | 683501 v26.1.1 4.3.5 Tbl 69 | **I** Endpoint: writes are accepted and ignored by the shell; Root Port: the write programs the Root Port's own configuration space |
 | `p0_hip_reconfig_writedata_i` | input | 8 | 8 | 8 | reconfig | 683501 v26.1.1 4.3.5 Tbl 69 |  |
 | `p0_hip_reconfig_waitrequest_o` | output | 1 | 1 | 1 | reconfig | 683501 v26.1.1 4.3.5 Tbl 69 |  |
+| `p0_serr_out_o` | output | 1 | 1 | 1 | error | 683501 v26.1.1 4.3.6 Tbl 70 | slow_clk; EP: asserted when the IP sends an error message; RP: a pulse for an ERR_COR / ERR_NONFATAL / ERR_FATAL (not modelled: tied 0); BP: the Transaction Layer / Data Link Layer errors detected by the IP (a malformed TLP, an ECRC error with Strip ECRC) enabled in TLPBYPASS_ERR_EN |
 | `p0_link_up_o` | output | 1 | 1 | 1 | status | 683501 v26.1.1 4.3.10 Tbl 76 |  |
 | `p0_dl_up_o` | output | 1 | 1 | 1 | status | 683501 v26.1.1 4.3.10 Tbl 76 |  |
 | `p0_ltssm_state_delay_o` | output | 6 | 6 | 6 | status | 683501 v26.1.1 4.3.10 Tbl 76 | slow_clk; delayed LTSSM state (6'h11 = S_L0) |
@@ -113,13 +114,13 @@ warm resets (`p<n>_cold_perst_n_i`, `p<n>_warm_perst_n_i`) are accepted and igno
 
 | mode | ports | width classes | serial lanes | ports in the generated shell |
 |---|---|---|---|---|
-| `x8` | 1 | x8 | 8 | 79 |
-| `x16` | 1 | x16 | 16 | 99 |
-| `x16w` | 1 | x16w | 16 | 140 |
-| `2x8` | 2 | x8, x8 | 16 | 147 |
-| `4x4` | 4 | x4, x4, x4, x4 | 16 | 275 |
-| `2x8w` | 2 | x8w, x8w | 16 | 189 |
-| `4x4w` | 4 | x4w, x4w, x4w, x4w | 16 | 359 |
+| `x8` | 1 | x8 | 8 | 80 |
+| `x16` | 1 | x16 | 16 | 100 |
+| `x16w` | 1 | x16w | 16 | 141 |
+| `2x8` | 2 | x8, x8 | 16 | 149 |
+| `4x4` | 4 | x4, x4, x4, x4 | 16 | 279 |
+| `2x8w` | 2 | x8w, x8w | 16 | 191 |
+| `4x4w` | 4 | x4w, x4w, x4w, x4w | 16 | 363 |
 
 ## Root Port mode (`"rtile_port_mode": "root_port"`; guide 3.1 Tbl 2: every topology is EP / RP / BP)
 
@@ -135,7 +136,7 @@ translates it to the port's B:D.F (00:00.0 .. 00:03.0, 4.3.1.4). Hot plug (`sys_
 | `p0_apps_pm_xmt_turnoff_i` | input | 1 | 683501 v26.1.1 4.3.9 Tbl 75 | slow_clk; RP only: pulse requesting a PM_Turn_Off message |
 | `p0_app_init_rst_i` | input | 1 | 683501 v26.1.1 4.3.9 Tbl 75 | asynchronous; RP / TL Bypass: pulse requesting a hot reset of the downstream device |
 
-68 ports in x8 Root Port mode, 88 ports in x16 Root Port mode, 129 ports in x16w Root Port mode, 125 ports in 2x8 Root Port mode, 239 ports in 4x4 Root Port mode, 167 ports in 2x8w Root Port mode, 323 ports in 4x4w Root Port mode.
+69 ports in x8 Root Port mode, 89 ports in x16 Root Port mode, 130 ports in x16w Root Port mode, 127 ports in 2x8 Root Port mode, 243 ports in 4x4 Root Port mode, 169 ports in 2x8w Root Port mode, 327 ports in 4x4w Root Port mode.
 
 ## TL Bypass (`"rtile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 42, Appendix D)
 
@@ -151,14 +152,14 @@ capability registers back into the Lite space, Tbl 45).
 
 | mode | Upstream port | Downstream port |
 |---|---|---|
-| `x16` | 89 ports | 86 ports |
-| `x16w` | 130 ports | 127 ports |
-| `2x8` | 127 ports | 121 ports |
-| `2x8w` | 169 ports | 163 ports |
-| `4x4` | 235 ports | 231 ports |
-| `4x4w` | 319 ports | 315 ports |
+| `x16` | 90 ports | 87 ports |
+| `x16w` | 131 ports | 128 ports |
+| `2x8` | 129 ports | 123 ports |
+| `2x8w` | 171 ports | 165 ports |
+| `4x4` | 239 ports | 235 ports |
+| `4x4w` | 323 ports | 319 ports |
 
-x8/x8 mixed (`2x8`): UP/DN 124 ports, DN/UP 124 ports.
+x8/x8 mixed (`2x8`): UP/DN 126 ports, DN/UP 126 ports.
 
 
 ## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
@@ -221,7 +222,7 @@ The Configuration Intercept Interface (`cii_enabled`) is generated; the others a
 | `p0_app_err_hdr_i` | input | 32 | 683501 v26.1.1 4.3.6 / 4.3.9 | no |
 | `p0_app_err_func_num_i` | input | 3 | 683501 v26.1.1 4.3.6 / 4.3.9 | no |
 
-79 default ports in x8 mode, 99 default ports in x16 mode, 140 default ports in x16w mode, 147 default ports in 2x8 mode, 275 default ports in 4x4 mode, 189 default ports in 2x8w mode, 359 default ports in 4x4w mode; SR-IOV adds 10, the CII 12 per port.
+80 default ports in x8 mode, 100 default ports in x16 mode, 141 default ports in x16w mode, 149 default ports in 2x8 mode, 279 default ports in 4x4 mode, 191 default ports in 2x8w mode, 363 default ports in 4x4w mode; SR-IOV adds 10, the CII 12 per port.
 
 ## Formats and handshakes (guide 4.3.1)
 

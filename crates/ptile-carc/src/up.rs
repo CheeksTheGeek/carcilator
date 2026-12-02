@@ -7,6 +7,8 @@
 //! with `bp` (PT-BP-01).
 
 use crate::bp::{LiteCfg, RcModel, P_ERR_EN, P_ERR_STATUS};
+use crate::bpf::{BpCfg, BpRx, Probes};
+use pcie4_axis::bypass::{Corr, Role};
 use crate::core::{PtileCfg, PtileIn, PtileOut};
 use crate::rp::{partner_credits, CREDIT_RTT};
 use ptile_axis::check::{CheckCfg, Checker, Sample};
@@ -33,6 +35,9 @@ pub struct PtileUpCore {
     rx_hist: VecDeque<bool>,
     rc: RcModel,
     lite: LiteCfg,
+    /// The receive filter of Appendix D (the link partner's TLPs go through it) and the link partner's probes of it.
+    bpx: BpRx,
+    probes: Probes,
     last: PtileOut,
     release: Option<u64>,
     cyc: u64,
@@ -53,6 +58,8 @@ impl PtileUpCore {
         ck.lanes = cfg.core.link_width as u8;
         ck.rp = true;
         ck.bp = true;
+        ck.bp_role = Some(Role::Up);
+        ck.bp_strip = cfg.strip_ecrc;
         ck.port = cfg.port;
         PtileUpCore {
             check: cfg.check.then(|| Checker::new(ck)),
@@ -65,6 +72,8 @@ impl PtileUpCore {
             rx_hist: VecDeque::new(),
             rc: RcModel::new(cfg.port),
             lite: LiteCfg::new(P_ERR_STATUS, P_ERR_EN),
+            bpx: BpRx::new(BpCfg { role: Role::Up, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 1 }),
+            probes: Probes::new(Role::Up, cfg.strip_ecrc),
             last: PtileOut::idle(cfg.mode),
             release: None,
             cyc: 0,
@@ -110,6 +119,10 @@ impl PtileUpCore {
             s.rc_wait = l.rc_wait;
             s.tx_par_bad = i.tx_par_bad && l.link_up;
             s.rx_par_err = i.rx_par_err;
+            s.bp_arrivals = self.bpx.take_arrivals();
+            s.serr = l.serr;
+            s.bp_status = l.bp_status;
+            s.rc_wr = (i.rc_write && !l.rc_wait).then_some((i.rc_addr, i.rc_wdata));
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
             for v in ck.take() {
@@ -149,14 +162,25 @@ impl PtileUpCore {
         let reset_status_n = self.release.is_some_and(|r| self.cyc - r >= 8);
         let lnk_up = self.release.is_some_and(|r| self.cyc - r >= LINK_UP_CYCLES);
         // ---- the root complex
-        self.rc.step(self.cyc, lnk_up);
+        // the probes of the receive filter run first (the application's configuration space is enumerated behind them), every TLP goes through the filter of Appendix D
+        let probing = self.cfg.bp_probes && !self.probes.done();
+        if let Some(p) = if self.cfg.bp_probes { self.probes.step(self.cyc, lnk_up, self.lite.err_en()) } else { None } {
+            if let Some(t) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism) {
+                self.rx_tlps += 1;
+                self.packer.push(&t);
+            }
+        }
+        self.rc.step(self.cyc, lnk_up && !probing);
         if let Some(t) = self.rc.out.pop_front() {
             if matches!(t.hdr[0] >> 24 & 0x1f, 0b00100 | 0b00101) {
                 self.cfg_forwarded += 1;
             }
-            self.rx_tlps += 1;
-            self.packer.push(&t);
+            if let Some(t) = self.bpx.accept(&mut self.lite, t.hdr, t.data, Corr::None) {
+                self.rx_tlps += 1;
+                self.packer.push(&t);
+            }
         }
+        self.lite.set_link(4, self.cfg.core.link_width as u8, lnk_up);
         log.append(&mut self.rc.log);
         while self.tx_back.front().is_some_and(|b| b.0 <= self.cyc) {
             let (_, c, h, d) = self.tx_back.pop_front().expect("front");
@@ -219,6 +243,8 @@ impl PtileUpCore {
             rc_data,
             rc_valid,
             rc_wait,
+            serr: self.bpx.serr_level(),
+            bp_status: self.lite.status(),
             log,
             done,
             fatal,
@@ -242,6 +268,11 @@ impl PtileUpCore {
                     r.msi
                 ));
                 res.log.push(format!("PTILE: TLP Bypass Upstream: {} Configuration request(s) forwarded to the application, {} TLP(s) from it, {} to it", self.cfg_forwarded, self.tx_tlps, self.rx_tlps));
+                res.log.push(self.bpx.summary("PTILE"));
+                res.log.push(format!(
+                    "PTILE: TLP Bypass probes (Up port): {} of {} sent, {} completion(s) of the application, TLPBYPASS_ERR_EN windows: malformed {} ECRC {}, hip_reconfig writes {}",
+                    self.probes.sent, self.probes.total, r.probe_cpl, self.probes.windows[0], self.probes.windows[1], self.lite.writes
+                ));
                 if let Some(ck) = self.check.as_mut() {
                     ck.finish();
                     let vs = ck.take();

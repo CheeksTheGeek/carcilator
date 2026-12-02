@@ -812,6 +812,12 @@ pub struct RpCore {
     pub rpcfg: RpCfg,
     /// TLP Bypass Downstream (`cfg.bp == 2`): the Lite PCIe configuration space behind `hip_reconfig` instead of the Root Port's own configuration space.
     lite: crate::bp::LiteCfg,
+    /// TLP Bypass Downstream: the receive filter of Appendix D (the TLPs of the device and the probes go through it); Retrain Link / Link Disable of the Lite space act on the link.
+    bpx: crate::bpf::BpRx,
+    probes: crate::bpf::Probes,
+    retrain_left: u32,
+    /// The cycle the probes were all delivered (the run ends a few cycles later).
+    probes_end: Option<u64>,
     check: Option<Checker>,
     tx_unpack: ptile_axis::Unpacker,
     packer: Packer,
@@ -849,6 +855,10 @@ impl RpCore {
         ck.lanes = c.link_width as u8;
         ck.rp = true;
         ck.bp = cfg.bp == 2;
+        if cfg.bp == 2 {
+            ck.bp_role = Some(pcie4_axis::bypass::Role::Dn);
+            ck.bp_strip = cfg.strip_ecrc;
+        }
         ck.cpl_hdr_depth = match cfg.mode {
             ptile_axis::Mode::X16 => 1144,
             ptile_axis::Mode::X8 => 572,
@@ -867,7 +877,11 @@ impl RpCore {
             mail,
             dev: RpDevice::new(cfg.port),
             rpcfg,
-            lite: crate::bp::LiteCfg::new(crate::bp::P_ERR_STATUS, crate::bp::P_ERR_EN),
+            lite: crate::bp::LiteCfg::new(crate::bp::P_ERR_STATUS, crate::bp::P_ERR_EN).downstream(),
+            bpx: crate::bpf::BpRx::new(crate::bpf::BpCfg { role: pcie4_axis::bypass::Role::Dn, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 1 }),
+            probes: crate::bpf::Probes::new(pcie4_axis::bypass::Role::Dn, cfg.strip_ecrc),
+            retrain_left: 0,
+            probes_end: None,
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: ptile_axis::Unpacker::for_mode(cfg.mode, true),
             packer: Packer::new(cfg.mode),
@@ -965,6 +979,10 @@ impl RpCore {
             s.rc_wait = l.rc_wait;
             s.tx_par_bad = i.tx_par_bad && l.link_up;
             s.rx_par_err = i.rx_par_err;
+            s.bp_arrivals = self.bpx.take_arrivals();
+            s.serr = l.serr;
+            s.bp_status = l.bp_status;
+            s.rc_wr = (i.rc_write && !l.rc_wait).then_some((i.rc_addr, i.rc_wdata));
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
             for v in ck.take() {
@@ -1011,13 +1029,36 @@ impl RpCore {
             if self.cfg.bp == 0 && !self.rpcfg.on_arrival(&h) {
                 continue; // error messages, INTx, PME_TO_Ack and unexpected completions terminate in the Root Port (logged in its AER / interrupt registers)
             }
+            if self.cfg.bp == 2 {
+                // TLP Bypass: every TLP of the link goes through the receive filter of Appendix D
+                if let Some(tl) = self.bpx.accept(&mut self.lite, h, swap(&p), pcie4_axis::bypass::Corr::None) {
+                    self.rx_tlps += 1;
+                    self.packer.push(&tl);
+                }
+                continue;
+            }
             self.rx_tlps += 1;
             let tl = Tlp { hdr: h, data: swap(&p), ..Default::default() };
             self.packer.push(&tl);
         }
+        if self.cfg.bp == 2 && self.cfg.bp_probes {
+            if let Some(p) = self.probes.step(self.cyc, self.last.link_up, self.lite.err_en()) {
+                if let Some(tl) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism) {
+                    self.rx_tlps += 1;
+                    self.packer.push(&tl);
+                }
+            }
+        }
         // ---- the device behind the link
         let st = self.br.step_ex(i.sys_reset_n, false, Default::default(), 0, &mut log, &mut fatal);
-        let o = st.out;
+        let mut o = st.out;
+        if self.cfg.bp == 2 && self.lite.take_retrain() {
+            self.retrain_left = crate::lite::RETRAIN_CYCLES; // Retrain Link written back into Link Control: the link retrains
+        }
+        self.retrain_left = self.retrain_left.saturating_sub(1);
+        self.lite.set_training(self.retrain_left);
+        o.lnk_up = o.lnk_up && self.retrain_left == 0 && !self.lite.link_disabled();
+        self.lite.set_link(o.speed.min(4), o.neg_width, o.lnk_up);
         let mut cpl = Vec::new();
         for tl in st.rx {
             self.dev.on_tlp(&tl, &mut cpl);
@@ -1106,7 +1147,12 @@ impl RpCore {
             self.release = None;
         }
         let reset_status_n = self.release.is_some_and(|r| self.cyc - r >= 8);
-        let done = self.dev.done.map(|(e, _)| e == 0);
+        // TL Bypass Downstream: the run ends once the probes of the receive filter are all sent (they take longer than the application's own test)
+        if self.cfg.bp == 2 && self.cfg.bp_probes && self.probes.done() && self.packer.is_empty() {
+            self.probes_end.get_or_insert(self.cyc);
+        }
+        let probes_over = !(self.cfg.bp == 2 && self.cfg.bp_probes) || self.probes_end.is_some_and(|c| self.cyc >= c + 16);
+        let done = if !probes_over { None } else { self.dev.done.map(|(e, _)| e == 0) };
         let mut res = PtileOut {
             rx,
             tx_ready,
@@ -1126,6 +1172,8 @@ impl RpCore {
             rc_valid,
             rc_wait,
             int_status: irq.any(),
+            serr: self.bpx.serr_level(),
+            bp_status: self.lite.status(),
             log,
             done,
             fatal,
@@ -1141,6 +1189,11 @@ impl RpCore {
                         self.tx_tlps,
                         self.rx_tlps,
                         if self.cfg.parity { "on" } else { "off" }
+                    ));
+                    res.log.push(self.bpx.summary("PTILE"));
+                    res.log.push(format!(
+                        "PTILE: TLP Bypass probes (Dn port): {} of {} sent, TLPBYPASS_ERR_EN windows: malformed {} ECRC {}, hip_reconfig writes {}",
+                        self.probes.sent, self.probes.total, self.probes.windows[0], self.probes.windows[1], self.lite.writes
                     ));
                 } else {
                 res.log.push(format!(

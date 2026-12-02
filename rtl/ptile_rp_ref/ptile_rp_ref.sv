@@ -165,6 +165,8 @@ module ptile_rp_ref #(
         c_low = rx_st_hdr[33:32];
         c_hd = h_fmt[1];
         c_kind = (h_typ == 5'b00000 && h_fmt[1]) ? K_MWR : (h_typ == 5'b00000) ? K_MRD : (h_typ == 5'b01010) ? K_CPL : K_IGN;
+        // TL Bypass: the probes of the receive filter (crates/ptile-carc/src/bpf.rs: memory requests at 0xE00xxxxx, completions with a tag of 0xF0 and above) are not the application's traffic
+        if (BP != 0 && ((c_kind == K_MWR || c_kind == K_MRD) && c_addr[31:20] == 12'hE00 || c_kind == K_CPL && rx_st_hdr[47:40] >= 8'hF0)) c_kind = K_IGN;
         g0 = 11'd0;
         i0 = c_addr[15:2];
         r_hd <= c_hd; r_kind <= c_kind; r_addr <= c_addr; r_len <= c_len; r_bc <= c_bc; r_low <= c_low; r_idx <= i0;
@@ -437,7 +439,12 @@ module ptile_rp_ref #(
       rc_read(21'h0040, b8); chk(b8 == 8'h01, "Lite space: Power Management capability ID is 01h");
       rc_read(LITE_ST + 21'd4, b8); chk(b8 == 8'h01, "TLPBYPASS_ERR_EN [7:0] resets to 01h (Tbl 43)");
       rc_read(LITE_ST, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_STATUS [7:0] resets to 0 (Tbl 44)");
+      // the windows of the receive filter's probes (crates/ptile-carc/src/bpf.rs): TLPBYPASS_ERR_EN[15] (malformed TLP), then [0] (ECRC error) clear for 800 cycles each
+      rc_write(LITE_ST + 21'd5, 8'h7f); rc_read(LITE_ST + 21'd5, b8); chk(b8 == 8'h7f, "TLPBYPASS_ERR_EN[15] is writable");
+      wait_clk(800);
+      rc_write(LITE_ST + 21'd5, 8'hff);
       rc_write(LITE_ST + 21'd4, 8'h00); rc_read(LITE_ST + 21'd4, b8); chk(b8 == 8'h00, "TLPBYPASS_ERR_EN is writable");
+      wait_clk(800);
       rc_write(LITE_ST + 21'd4, 8'h01);
       wait_clk(80);
     end else begin

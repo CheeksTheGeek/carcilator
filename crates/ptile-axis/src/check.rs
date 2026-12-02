@@ -6,6 +6,7 @@
 
 use crate::credit::{self, AppCredits};
 use crate::{bus_to_hdr, has_data, tlp, Cycle, Mode, Seg, Tlp};
+use pcie4_axis::bypass::{self, Arrival, BpTrack, Role as BpRole};
 use pcie4_axis::tlprules::{self, Class, CplTracker};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -29,7 +30,13 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-TL-07", "AM"), ("PT-TL-08", "AM"),
     ("PT-RP-01", "A"), ("PT-RP-02", "A"), ("PT-RP-03", "A"),
     ("PT-HP-01", "A"), ("PT-AE-01", "A"), ("PT-PA-01", "A"), ("PT-PA-02", "M"), ("PT-BP-01", "A"),
+    ("PT-BP-02", "M"), ("PT-BP-03", "M"), ("PT-BP-04", "M"), ("PT-BP-05", "M"), ("PT-BP-06", "M"), ("PT-BP-07", "M"), ("PT-BP-08", "A"), ("PT-BP-09", "A"),
 ];
+
+/// The PT-BP rule of a finding of the Bypass receive judge (`pcie4_axis::bypass::BpTrack`): its number within the family.
+fn bp_rule(n: u8) -> &'static str {
+    ["PT-BP-02", "PT-BP-03", "PT-BP-04", "PT-BP-05", "PT-BP-06", "PT-BP-07"][usize::from(n - 2)]
+}
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
 /// falls only once `cii_halt_i` has been low for `CII_LAT` consecutive cycles, and two requests are separated by `CII_GAP` cycles with it low.
@@ -52,7 +59,7 @@ fn tl_rule(c: Class) -> &'static str {
 }
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03", "PT-HP-01", "PT-AE-01", "PT-BP-01"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03", "PT-HP-01", "PT-AE-01", "PT-BP-01", "PT-BP-04", "PT-BP-08", "PT-BP-09"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -128,6 +135,12 @@ pub struct Sample {
     pub irq_src: u8,
     pub rc_write: bool,
     pub rc_wait: bool,
+    /// TLP Bypass: the TLPs that arrived from the link since the last edge (as the link partner put them on the wire), `serr_out_o`, `TLPBYPASS_ERR_STATUS` (PT-BP-02 .. 07), and the
+    /// `hip_reconfig` write accepted at this edge: (address, data) (PT-BP-08 / 09).
+    pub bp_arrivals: Vec<Arrival>,
+    pub serr: bool,
+    pub bp_status: u32,
+    pub rc_wr: Option<(u32, u8)>,
     /// A TX parity bit the application drove (byte parity ports enabled) differs from the parity of its byte: PT-PA-01.
     pub tx_par_bad: bool,
     /// `rx_par_err_o` was asserted on the previous cycle (the IP found a parity error at the input of its RX buffer): PT-PA-02.
@@ -185,6 +198,10 @@ impl Sample {
             irq_src: 0,
             rc_write: false,
             rc_wait: false,
+            bp_arrivals: Vec::new(),
+            serr: false,
+            bp_status: 0,
+            rc_wr: None,
             tx_par_bad: false,
             rx_par_err: false,
         }
@@ -208,6 +225,12 @@ pub struct CheckCfg {
     /// PT-BP-01 `[I]`: a Configuration request forwarded to the application is completed within `cfg_limit` cycles.
     pub bp: bool,
     pub cfg_limit: u64,
+    /// TLP Bypass role (`Some`: the receive filter of Appendix D is checked, PT-BP-02 .. 09) and the Strip ECRC option; PT-BP-08 `[I]`: cycles a write-back of a Configuration write may take.
+    pub bp_role: Option<BpRole>,
+    pub bp_strip: bool,
+    pub wb_limit: u64,
+    /// Cycles a forwarded TLP may take to reach the application / an error may take to be reported (`pcie4_axis::bypass::FORWARD_WINDOW`, `REPORT_WINDOW`).
+    pub bp_windows: (u64, u64),
     /// Which port of a bifurcated IP this is (0..3); ports 1..3 are the x8 / x4 controllers.
     pub port: u8,
     /// Lanes of this port (0 = not checked).
@@ -256,6 +279,10 @@ impl CheckCfg {
             rp: false,
             bp: false,
             cfg_limit: 20_000,
+            bp_role: None,
+            bp_strip: false,
+            wb_limit: 5000,
+            bp_windows: (bypass::FORWARD_WINDOW, bypass::REPORT_WINDOW),
             port: 0,
             lanes: 0,
             vfs: [0; 8],
@@ -290,6 +317,11 @@ pub struct Checker {
     cycle: u64,
     /// TLP Bypass: Configuration requests forwarded to the application and not completed yet: (requester ID, tag, cycle) (PT-BP-01).
     cfg_pend: Vec<(u16, u8, u64)>,
+    /// TLP Bypass Upstream: the Lite-space bytes (address, masked value, cycle) a forwarded Configuration write obliges the application to write back (PT-BP-08), and the Configuration
+    /// writes to the Power Management Control register not yet completed (requester ID, tag: PT-BP-09).
+    wb_pend: Vec<(u32, u8, u64)>,
+    pm_pend: Vec<(u16, u8)>,
+    bp_track: Option<BpTrack>,
     out: Vec<Violation>,
     rx: Dir,
     tx: Dir,
@@ -378,10 +410,14 @@ fn supported(dw0: u32) -> bool {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Self {
         let rcb = cfg.rcb;
+        let bp_track = cfg.bp_role.map(|r| BpTrack::new(r, cfg.bp_strip).windows(cfg.bp_windows.0, cfg.bp_windows.1));
         Checker {
             cfg,
             cycle: 0,
             cfg_pend: Vec::new(),
+            wb_pend: Vec::new(),
+            pm_pend: Vec::new(),
+            bp_track,
             out: Vec::new(),
             rx: Dir::default(),
             tx: Dir::default(),
@@ -480,8 +516,12 @@ impl Checker {
         if s.x_tx_ctl || s.x_rx_ctl {
             self.v("PT-FR-12", "X/Z on a valid/sop/eop/ready or header bit while qualified".into());
         }
+        if let Some(t) = self.bp_track.as_mut() {
+            t.arrive(&s.bp_arrivals);
+        }
         self.direction(s, false, tx_ready_cycle);
         self.direction(s, true, tx_ready_cycle);
+        self.bp_edge(s);
         self.status(s);
         self.credits(s);
         if !self.cfg.bp {
@@ -608,17 +648,24 @@ impl Checker {
             }
             let t = state.open.as_mut().expect("open TLP");
             state.slots += 1;
-            let hd = has_data(t.hdr[0]);
-            let want = usize::from(tlp::length_dw(t.hdr[0]));
+            // TLP Bypass without Strip ECRC: the digest of a TLP with TD stays on the RX interface as one more data DW ("the PCIe Hard IP ... will not remove it if the received TLP has the ECRC")
+            // (with Strip ECRC the digest is gone; whether it is there is PT-BP-06 / 07's business: the framing accepts a TLP with TD with one DW more or less)
+            let td_rx = rx && self.cfg.bp_role.is_some() && tlp::td(t.hdr[0]);
+            let dg = td_rx && !self.cfg.bp_strip;
+            let hd = has_data(t.hdr[0]) || dg;
+            let base = if has_data(t.hdr[0]) { usize::from(tlp::length_dw(t.hdr[0])) } else { 0 };
+            let want = base + usize::from(td_rx);
+            let want_min = base;
             if hd {
                 // RX: `empty` says how many DWs of the last data cycle are valid; TX has no `empty` (Tbl 56): the Length field does
                 let rem = want.saturating_sub(t.data.len());
+                let rem_min = want_min.saturating_sub(t.data.len());
                 if !rx && rem == 0 && !sg.sop {
                     self.v("PT-FR-07", format!("{pfx}: a data cycle beyond the Length field ({want} DW)"));
                 }
                 let dws = self.cfg.mode.seg_dws();
                 let take = if rx && sg.eop { dws - usize::from(sg.empty & 7).min(dws) } else { rem.min(dws).max(if rx { dws } else { 0 }) };
-                if rx && sg.eop && (1..=dws).contains(&rem) && rem != take {
+                if rx && sg.eop && (1..=dws).contains(&rem) && !(rem_min..=rem).contains(&take) {
                     self.v("PT-FR-06", format!("{pfx}: empty {} leaves {take} valid DW(s) in the last data cycle, the Length field leaves {rem}", sg.empty));
                 }
                 t.data.extend_from_slice(&sg.data[..take.min(dws)]);
@@ -627,12 +674,15 @@ impl Checker {
             }
             if sg.eop {
                 let t = state.open.take().expect("open TLP");
-                let want = if hd { usize::from(tlp::length_dw(t.hdr[0])) } else { 0 };
-                if t.data.len() != want {
+                let base = if has_data(t.hdr[0]) { usize::from(tlp::length_dw(t.hdr[0])) } else { 0 };
+                let want = base + usize::from(td_rx);
+                let want_min = base;
+                if !(want_min..=want).contains(&t.data.len()) {
                     self.v("PT-FR-07", format!("{pfx}: TLP {:08x?} has {} data DW(s), its Length field says {want}", t.hdr, t.data.len()));
                 }
                 if rx {
                     self.rx_done.push(t.clone());
+                    self.bp_rx(&t);
                     self.rx_eop(&t);
                 } else {
                     self.tx_eop(&t, sg);
@@ -644,6 +694,59 @@ impl Checker {
             }
         }
         *(if rx { &mut self.rx } else { &mut self.tx }) = state;
+    }
+
+    /// PT-BP-02 .. 07: the Bypass receive filter against Appendix D, for a TLP that just completed on the RX interface (before the TLP rules look at it).
+    fn bp_rx(&mut self, t: &Tlp) {
+        let Some(tr) = self.bp_track.as_mut() else { return };
+        for (n, msg) in tr.rx_tlp(&t.hdr, &t.data) {
+            self.v(bp_rule(n), msg);
+        }
+    }
+
+    /// The end of an edge in TLP Bypass: `serr_out_o`, the status register, the write-back flow (PT-BP-04, 05, 08, 09).
+    fn bp_edge(&mut self, s: &Sample) {
+        if let Some(tr) = self.bp_track.as_mut() {
+            for (n, msg) in tr.tick(s.serr, s.bp_status) {
+                self.v(bp_rule(n), msg);
+            }
+        }
+        if self.cfg.bp_role != Some(BpRole::Up) {
+            return;
+        }
+        if let Some((a, d)) = s.rc_wr {
+            let a = a & 0xffff;
+            // the application's write-back byte: it settles the oldest obligation for that byte whose value it carries
+            let m = bypass::lite::WRITE_BACK.iter().find(|&&(b, n, _)| (b..b + n).contains(&a)).map_or(0, |&(b, _, _)| bypass::lite::mask_byte(b, a - b));
+            if let Some(i) = self.wb_pend.iter().position(|q| q.0 == a && q.1 == d & m) {
+                self.wb_pend.remove(i);
+            }
+            if a == bypass::lite::PM_CAP + 4 && d & 3 != 0 && !self.pm_pend.is_empty() {
+                self.v("PT-BP-09", format!("the Power State of the Power Management Control register was written back as D{} through the User Avalon-MM interface while the Completion of the Configuration write to it ({:?}) had not been sent: \"The application needs to prevent link programming side effects such as writing into low-power states before sending the Completion\"", d & 3, self.pm_pend));
+            }
+        }
+        let (now, lim) = (self.cycle, self.cfg.wb_limit);
+        let late: Vec<(u32, u8, u64)> = self.wb_pend.iter().copied().filter(|q| now - q.2 > lim).collect();
+        self.wb_pend.retain(|q| now - q.2 <= lim);
+        for q in late {
+            self.v("PT-BP-08", format!("the byte {:#06x} of the Lite configuration space was written by a forwarded Configuration request at cycle {} and not written back through the User Avalon-MM interface (value {:#04x}) within {lim} cycles", q.0, q.2, q.1));
+        }
+    }
+
+    /// PT-BP-08 / 09: a Configuration write forwarded to the application that targets a register of the Lite space obliges it to write the bytes back (Tbl 45 of the R-tile guide; the P-tile's
+    /// Lite space is the same set of registers `[I]`).
+    fn cfg_write_back(&mut self, t: &Tlp) {
+        if self.cfg.bp_role != Some(BpRole::Up) || tlp::typ(t.hdr[0]) != 0b00100 || !has_data(t.hdr[0]) {
+            return;
+        }
+        let off = ((t.hdr[2] >> 8 & 0xf) << 8) | ((t.hdr[2] >> 2 & 0x3f) << 2);
+        let be = (t.hdr[1] & 0xf) as u8;
+        let wb = bypass::lite::write_back_bytes(off, be, t.data.first().copied().unwrap_or(0));
+        if wb.iter().any(|&(a, _)| a == bypass::lite::PM_CAP + 4) {
+            self.pm_pend.push(((t.hdr[1] >> 16) as u16, (t.hdr[1] >> 8 & 0xff) as u8));
+        }
+        let now = self.cycle;
+        self.wb_pend.extend(wb.into_iter().map(|(a, v)| (a, v, now)));
     }
 
     fn rx_sop(&mut self, t: &Tlp) {
@@ -681,8 +784,9 @@ impl Checker {
         if self.cfg.bp {
             // TLP Bypass: every TLP reaches the application, Configuration requests included: it must complete them (3.3.4.1: "Application logic has the responsibility to respond with a
             // Completion TLP with a Completion code of Successful Completion (SC), Unsupported Request (UR), Configuration Request Retry Status (CRS), or Completer Abort (CA)")
-            if matches!(tlp::typ(t.hdr[0]), 0b00100 | 0b00101) && t.hdr.len() >= 3 {
+            if matches!(tlp::typ(t.hdr[0]), 0b00100 | 0b00101) && t.hdr.len() >= 3 && self.cfg.bp_role != Some(BpRole::Dn) {
                 self.cfg_pend.push(((t.hdr[1] >> 16) as u16, (t.hdr[1] >> 8 & 0xff) as u8, self.cycle));
+                self.cfg_write_back(t);
             }
             return;
         }
@@ -795,6 +899,7 @@ impl Checker {
                 if let Some(p) = self.cfg_pend.iter().position(|q| q.0 == rid && q.1 == tag) {
                     self.cfg_pend.remove(p);
                 }
+                self.pm_pend.retain(|q| !(q.0 == rid && q.1 == tag));
             }
             return;
         }

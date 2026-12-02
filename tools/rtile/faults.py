@@ -102,6 +102,22 @@ FAULTS['bp-mixed-port0-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_F
 FAULTS['bp-4x4-port3-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_FAULT_PORT=3', 'up', 'bp4x4up', 3, 'RTILE_FAULT')
 FAULTS['bp-mixed-port1-dn-tx-without-credits'] = (28, 'RT-CR-10', '+RTILE_FAULT_PORT=1 +RTILE_PARTNER_CREDITS=small', 'rp', 'bp2x8ud', 1, 'RTILE_FAULT')
 
+# the receive filter of TL Bypass (Appendix D, serr_out_o, Strip ECRC: crates/ptile-carc/src/bpf.rs `FAULTS`): the shell's filter deviates in one way (+RTILE_BP_FAULT=<n>, of port <k> with
+# +RTILE_BP_FAULT_PORT=<k>) and the checker, which recomputes the decision from what arrived, names the rule. The Strip ECRC faults (5, 7) run on the samples with strip_ecrc (the `...s` tags),
+# fault 6 (the digest removed although Strip ECRC is off) and the others on the samples without.
+BPF = {1: ('undefined-type-forwarded', 'RT-BP-02', False), 2: ('poisoned-dropped', 'RT-BP-03', False), 3: ('malformed-unreported', 'RT-BP-04', False), 4: ('enable-ignored', 'RT-BP-05', False),
+       5: ('digest-kept', 'RT-BP-06', True), 6: ('digest-removed', 'RT-BP-07', False), 7: ('ecrc-unreported', 'RT-BP-04', True), 8: ('spurious-serr', 'RT-BP-05', False)}
+for _n, (_name, _rule, _strip) in BPF.items():
+    FAULTS[f'bpf-up-{_name}'] = (0, _rule, f'+RTILE_BP_FAULT={_n}', 'up', 'bpup16s' if _strip else 'bpup16', 0)
+    FAULTS[f'bpf-dn-{_name}'] = (0, _rule, f'+RTILE_BP_FAULT={_n}', 'rp', 'bpdn16ws' if _strip else 'bpdn16w', 0)
+# in every port of the bifurcated IPs: (tag, host, ports -> fault numbers)
+for _tag, _host, _tag_s, _plan in (('bp4x4up', 'up', 'bp4x4ups', {0: 1, 1: 2, 2: 3, 3: 6}), ('bp4x4dn', 'rp', 'bp4x4dns', {0: 4, 1: 8, 2: 1, 3: 2}), ('bp2x8ud', 'rp', 'bp2x8uds', {0: 1, 1: 2})):
+    for _k, _n in _plan.items():
+        FAULTS[f'bpf-{_tag}-port{_k}-{BPF[_n][0]}'] = (0, BPF[_n][1], f'+RTILE_BP_FAULT={_n} +RTILE_BP_FAULT_PORT={_k}', _host, _tag, _k)
+for _tag, _host, _plan in (('bp4x4ups', 'up', {0: 5, 1: 7}), ('bp4x4dns', 'rp', {2: 5, 3: 7}), ('bp2x8uds', 'rp', {0: 7, 1: 5})):
+    for _k, _n in _plan.items():
+        FAULTS[f'bpf-{_tag}-port{_k}-{BPF[_n][0]}'] = (0, BPF[_n][1], f'+RTILE_BP_FAULT={_n} +RTILE_BP_FAULT_PORT={_k}', _host, _tag, _k)
+
 # the four Root Ports of samples/rtile_4x4_rp_hp.json (hot plug interface + parity ports on every port): every hot plug / AER fault in every port; the run ends in the checker of THAT port
 for _k in range(4):
     FAULTS[f'rp4-port{_k}-hotplug-not-serviced'] = (45, 'RT-HP-01', f'+PTILE_FAULT_PORT={_k}', 'rp', 'mprphp4x4', _k, 'PTILE_FAULT')

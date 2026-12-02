@@ -34,7 +34,7 @@ CORE_IN_T = (['p0_rx_st_ready_i'] + [f'p0_tx_st<N>_{s}_i' for s in ('data', 'hdr
 CORE_OUT_T = ([f'p0_rx_st<N>_{s}_o' for s in ('data', 'hdr', 'prefix', 'sop', 'eop', 'dvalid', 'hvalid', 'pvalid', 'empty', 'bar', 'pfnum', 'vfnum', 'vfactive')]
               + ['p0_tx_st_ready_o'] + [f'p0_rx_st_{k}crdt_init_ack_o' for k in 'hd'] + [f'p0_tx_st_{k}crdt_{s}_o' for k in 'hd' for s in ('update', 'update_cnt', 'init')]
               + ['p0_app_int_ready_o', 'p0_msi_pnd_ready_o', 'p0_hip_reconfig_readdata_o', 'p0_hip_reconfig_readdatavalid_o', 'p0_hip_reconfig_waitrequest_o',
-                 'p0_link_up_o', 'p0_dl_up_o', 'p0_ltssm_state_delay_o', 'p0_reset_status_n_o', 'p0_slow_reset_status_n_o', 'p0_ip_rst_n_o', 'p0_flr_rcvd_pf_o',
+                 'p0_serr_out_o', 'p0_link_up_o', 'p0_dl_up_o', 'p0_ltssm_state_delay_o', 'p0_reset_status_n_o', 'p0_slow_reset_status_n_o', 'p0_ip_rst_n_o', 'p0_flr_rcvd_pf_o',
                  'p0_flr_rcvd_vf_o', 'p0_flr_rcvd_pf_num_o', 'p0_flr_rcvd_vf_num_o'])
 CII_IN = ['p0_cii_override_en_i', 'p0_cii_override_din_i', 'p0_cii_halt_i']
 CII_OUT = ['p0_cii_req_o', 'p0_cii_hdr_poisoned_o', 'p0_cii_hdr_first_be_o', 'p0_cii_func_num_o', 'p0_cii_wr_vf_active_o', 'p0_cii_vf_num_o',
@@ -148,8 +148,12 @@ def params(c, port=0):
         if GP.truthy(c.get('hot_plug_enabled', 'false')):
             raise SystemExit('gen_shell: TL Bypass: no hot plug interface (the guide has it in Root Port mode only, Tbl 64: "RP"): the application implements the Slot registers')
         p['BP'] = 1 if role == 'up' else 2
+        if GP.truthy(c.get('strip_ecrc', 'false')):
+            p['STRIP_ECRC'] = 1   # "Strip ECRC ... this option is only available in this tab when the IP is put in TL Bypass mode" (3.3.4.5)
     if GP.truthy(c.get('parity_enabled', 'false')):
         p['PARITY'] = 1
+    if role not in P.BP_ROLES and GP.truthy(c.get('strip_ecrc', 'false')):
+        raise SystemExit('gen_shell: strip_ecrc: "this option is only available in this tab when the IP is put in TL Bypass mode" (683501 3.3.4.5)')
     if GP.truthy(c.get('ptm_enabled', 'false')):
         if role != 'ep':
             raise SystemExit('gen_shell: ptm_enabled: PTM is Endpoint only (guide 4.3.2)')

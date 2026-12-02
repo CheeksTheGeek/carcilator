@@ -17,6 +17,8 @@ use crate::core::{RtileCfg, RtileIn, RtileOut, RC_LATENCY, RC_WAIT};
 use crate::lite::LiteCfg;
 use pcie4_carc::core::Core;
 use pcie4_carc::host::HostMail;
+use pcie4_axis::bypass::{Corr, Role};
+use ptile_carc::bpf::{BpCfg, BpRx, Probes};
 use ptile_carc::bridge::{trace_line, Bridge, FlrIn};
 use ptile_carc::rp::{RpCfg, RpDevice};
 use rtile_axis::check::{CfgSnap, CheckCfg, Checker, Sample};
@@ -72,6 +74,12 @@ pub struct RtileRpCore {
     rpcfg: RpCfg,
     /// TL Bypass Downstream (`cfg.bp == 2`): the Lite PCIe configuration space behind `hip_reconfig` instead of the Root Port's own configuration space.
     lite: LiteCfg,
+    /// TL Bypass Downstream: the receive filter of Appendix D (the TLPs of the device and the probes go through it), Retrain Link / Link Disable of the Lite space act on the link.
+    bpx: BpRx,
+    probes: Probes,
+    retrain_left: u32,
+    /// The cycle the probes were all delivered (the run ends a few cycles later).
+    probes_end: Option<u64>,
     check: Option<Checker>,
     tx_unpack: Unpacker,
     packer: RxPacker,
@@ -117,6 +125,10 @@ impl RtileRpCore {
         ck.lanes = c.link_width as u8;
         ck.rp = true;
         ck.bp = cfg.bp == 2;
+        if cfg.bp == 2 {
+            ck.bp_role = Some(Role::Dn);
+            ck.bp_strip = cfg.strip_ecrc;
+        }
         let mail = core.host_mail().clone();
         let mut p = RtileRpCore {
             br: Bridge::new(c, core)?,
@@ -129,7 +141,11 @@ impl RtileRpCore {
                 }
                 c
             },
-            lite: LiteCfg::new(crate::lite::ERR_STATUS, crate::lite::ERR_EN),
+            lite: LiteCfg::new(crate::lite::ERR_STATUS, crate::lite::ERR_EN).downstream(),
+            bpx: BpRx::new(BpCfg { role: Role::Dn, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 2 }),
+            probes: Probes::new(Role::Dn, cfg.strip_ecrc),
+            retrain_left: 0,
+            probes_end: None,
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: Unpacker::for_mode(cfg.mode, true),
             packer: RxPacker::new(cfg.mode),
@@ -223,6 +239,10 @@ impl RtileRpCore {
                 hot_reset: self.hot_rst_left > 0,
                 tx_par_bad: i.tx_par_bad && l.link_up,
                 par_st: i.par_status,
+                bp_arrivals: self.bpx.take_arrivals(),
+                serr: l.serr,
+                bp_status: l.bp_status,
+                rc_wr: (i.rc_write && !l.rc_wait).then_some((i.rc_addr, i.rc_wdata)),
                 cfg: self.cfg_snap(),
                 ..Sample::idle(mode)
             };
@@ -260,8 +280,24 @@ impl RtileRpCore {
             if self.cfg.bp == 0 && !self.rpcfg.on_arrival(&h) {
                 continue; // error messages, INTx, PME_TO_Ack and unexpected completions terminate in the Root Port (logged in its AER / interrupt registers)
             }
+            if self.cfg.bp == 2 {
+                // TL Bypass: every TLP of the link goes through the receive filter of Appendix D
+                if let Some(t) = self.bpx.accept(&mut self.lite, h, swap(&p), Corr::None) {
+                    self.rx_tlps += 1;
+                    self.packer.push(t);
+                }
+                continue;
+            }
             self.rx_tlps += 1;
             self.packer.push(Tlp { hdr: h, data: swap(&p), ..Default::default() });
+        }
+        if self.cfg.bp == 2 && self.cfg.bp_probes {
+            if let Some(p) = self.probes.step(self.cyc, self.last.link_up, self.lite.err_en()) {
+                if let Some(t) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism) {
+                    self.rx_tlps += 1;
+                    self.packer.push(t);
+                }
+            }
         }
         // ---- hot reset: `app_init_rst_i` (a pulse) takes the link down for `HOT_RESET_CYCLES`; the device is reset, what was queued is lost, the credits start over
         if i.init_rst && !self.rst_prev && self.hot_rst_left == 0 {
@@ -295,7 +331,13 @@ impl RtileRpCore {
         // ---- the device behind the link
         let st = self.br.step_ex(sys_reset_n, false, FlrIn::default(), 0, &mut log, &mut fatal);
         let mut o = st.out;
-        o.lnk_up = o.lnk_up && self.hot_rst_left == 0;
+        if self.cfg.bp == 2 && self.lite.take_retrain() {
+            self.retrain_left = ptile_carc::lite::RETRAIN_CYCLES; // Retrain Link written back into Link Control: the link retrains
+        }
+        self.retrain_left = self.retrain_left.saturating_sub(1);
+        self.lite.set_training(self.retrain_left);
+        o.lnk_up = o.lnk_up && self.hot_rst_left == 0 && self.retrain_left == 0 && !self.lite.link_disabled();
+        self.lite.set_link(o.speed.min(4), o.neg_width, o.lnk_up);
         self.neg_w = o.neg_width;
         let mut cpl = Vec::new();
         for tl in st.rx {
@@ -336,7 +378,8 @@ impl RtileRpCore {
         let rx_ack = self.grant.step(i.rx_init, i.rx_update, i.rx_cnt);
         let rx = if o.lnk_up {
             let grant = &mut self.grant;
-            self.packer.pop(&mut |t: &Tlp| grant.take(t.hdr[0], t.data.len()))
+            // the credits of a TLP: header and payload (a digest the IP leaves in the payload is covered by the header credit)
+            self.packer.pop(&mut |t: &Tlp| grant.take(t.hdr[0], if rtile_axis::has_data(t.hdr[0]) { t.data.len().min(usize::from(rtile_axis::tlp::length_dw(t.hdr[0]))) } else { 0 }))
         } else {
             Cycle::idle(mode)
         };
@@ -390,7 +433,12 @@ impl RtileRpCore {
             self.release = None;
         }
         let reset_status_n = self.release.is_some_and(|r| self.cyc - r >= 8);
-        let done = self.dev.done.map(|(e, _)| e == 0);
+        // TL Bypass Downstream: the run ends once the probes of the receive filter are all sent (they take longer than the application's own test)
+        if self.cfg.bp == 2 && self.cfg.bp_probes && self.probes.done() && self.packer.is_empty() {
+            self.probes_end.get_or_insert(self.cyc);
+        }
+        let probes_over = !(self.cfg.bp == 2 && self.cfg.bp_probes) || self.probes_end.is_some_and(|c| self.cyc >= c + 16);
+        let done = if !probes_over { None } else { self.dev.done.map(|(e, _)| e == 0) };
         let mut res = RtileOut {
             rx,
             tx_ready,
@@ -405,6 +453,8 @@ impl RtileRpCore {
             rc_wait,
             rc_valid,
             rc_data,
+            serr: self.bpx.serr_level(),
+            bp_status: self.lite.status(),
             irq_status: irq.any(),
             irq_src: u8::from(irq.hot_plug) | u8::from(irq.aer) << 1 | u8::from(irq.intx) << 2,
             log,
@@ -429,6 +479,11 @@ impl RtileRpCore {
                     res.log.push(format!(
                         "RTILE: TL Bypass Downstream: {} write(s) through hip_reconfig (Lite configuration space), {} TLP(s) from the application sent as they are, {} to it, hot resets {}",
                         self.rc_writes, self.tx_tlps, self.rx_tlps, self.hot_resets
+                    ));
+                    res.log.push(self.bpx.summary("RTILE"));
+                    res.log.push(format!(
+                        "RTILE: TL Bypass probes (Dn port): {} of {} sent, TLPBYPASS_ERR_EN windows: malformed {} ECRC {}, hip_reconfig writes {}",
+                        self.probes.sent, self.probes.total, self.probes.windows[0], self.probes.windows[1], self.lite.writes
                     ));
                 } else {
                     res.log.push(format!("RTILE: Root Port: {} configuration write(s) through hip_reconfig, requester ID on the link {:#06x}", self.rc_writes, link_id(self.cfg.port)));

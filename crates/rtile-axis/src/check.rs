@@ -6,6 +6,7 @@
 
 use crate::credit::{self, AppCredits, INIT_GAP};
 use crate::{has_data, tlp, Cycle, Mode, Tlp};
+use pcie4_axis::bypass::{self, Arrival, BpTrack, Role as BpRole};
 use pcie4_axis::tlprules::{self, Class, CplTracker};
 use std::collections::{HashMap, HashSet};
 
@@ -32,7 +33,13 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-HP-01", "A"), ("RT-AE-01", "A"), ("RT-PA-01", "A"), ("RT-PT-01", "A"),
     ("RT-HP-02", "A"), ("RT-PM-01", "A"), ("RT-PM-02", "A"), ("RT-RS-01", "A"), ("RT-RS-02", "A"), ("RT-PT-02", "A"), ("RT-PT-03", "M"), ("RT-PT-04", "M"),
     ("RT-PA-02", "M"), ("RT-PA-03", "M"), ("RT-BP-01", "A"),
+    ("RT-BP-02", "M"), ("RT-BP-03", "M"), ("RT-BP-04", "M"), ("RT-BP-05", "M"), ("RT-BP-06", "M"), ("RT-BP-07", "M"), ("RT-BP-08", "A"), ("RT-BP-09", "A"),
 ];
+
+/// The RT-BP rule of a finding of the Bypass receive judge (`pcie4_axis::bypass::BpTrack`): its number within the family.
+fn bp_rule(n: u8) -> &'static str {
+    ["RT-BP-02", "RT-BP-03", "RT-BP-04", "RT-BP-05", "RT-BP-06", "RT-BP-07"][usize::from(n - 2)]
+}
 
 /// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
 fn tl_rule(c: Class) -> &'static str {
@@ -65,7 +72,7 @@ pub fn fn_of_id(id: u32) -> (u8, bool, u16) {
 /// Rules whose statement rests on an `[I]` in the document.
 pub const INFERRED: &[&str] = &[
     "RT-FR-03", "RT-FR-10", "RT-CR-03", "RT-CR-04", "RT-CR-08", "RT-RD-02", "RT-FL-02", "RT-FL-03", "RT-FL-04", "RT-ID-04", "RT-VF-02", "RT-VF-03", "RT-FL-05", "RT-FL-07",
-    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06", "RT-RP-02", "RT-RP-03", "RT-HP-02", "RT-PM-02", "RT-BP-01",
+    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06", "RT-RP-02", "RT-RP-03", "RT-HP-02", "RT-PM-02", "RT-BP-01", "RT-BP-04", "RT-BP-08", "RT-BP-09",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +150,12 @@ pub struct Sample {
     pub rc_write: bool,
     pub rc_wait: bool,
     pub rc_valid: bool,
+    /// TL Bypass: the TLPs that arrived from the link since the last edge (as the link partner put them on the wire), `serr_out_o`, `TLPBYPASS_ERR_STATUS` (RT-BP-02 .. 07), and the
+    /// `hip_reconfig` write accepted at this edge: (address, data) (RT-BP-08 / 09).
+    pub bp_arrivals: Vec<Arrival>,
+    pub serr: bool,
+    pub bp_status: u32,
+    pub rc_wr: Option<(u32, u8)>,
     pub flr_rcvd: u8,
     pub flr_completed: u8,
     /// VFs enabled now per PF (VF Enable set, below NumVFs).
@@ -209,6 +222,10 @@ impl Sample {
             rc_write: false,
             rc_wait: false,
             rc_valid: false,
+            bp_arrivals: Vec::new(),
+            serr: false,
+            bp_status: 0,
+            rc_wr: None,
             flr_rcvd: 0,
             flr_completed: 0,
             vf_enabled: [0; 8],
@@ -272,6 +289,12 @@ pub struct CheckCfg {
     /// application sends; the framing, ready and credit rules do. RT-BP-01 `[I]`: a Configuration request forwarded to the application is completed within `cfg_limit` cycles.
     pub bp: bool,
     pub cfg_limit: u64,
+    /// TL Bypass role (`Some`: the receive filter of Appendix D is checked, RT-BP-02 .. 09) and the Strip ECRC option; RT-BP-08 `[I]`: cycles a write-back of a Configuration write may take.
+    pub bp_role: Option<BpRole>,
+    pub bp_strip: bool,
+    pub wb_limit: u64,
+    /// Cycles a forwarded TLP may take to reach the application / an error may take to be reported (`pcie4_axis::bypass::FORWARD_WINDOW`, `REPORT_WINDOW`).
+    pub bp_windows: (u64, u64),
     /// RT-HP-01 / RT-AE-01 `[I]`: `coreclkout_hip` cycles `irq_status_o` may stay high for a hot plug / AER cause before the application writes the register that clears it.
     pub irq_limit: u64,
     /// RT-HP-02 `[I]`: cycles a hot plug command (Slot Control write) may wait for `sys_cmd_cpled_int_i`.
@@ -285,7 +308,7 @@ pub struct CheckCfg {
 impl CheckCfg {
     pub fn new(mode: Mode) -> Self {
         CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64,
-            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, bp: false, cfg_limit: 20_000, rcb: 64, irq_limit: 5000, cmd_limit: 5000, ptm_accuracy: 50, ptm: false,
+            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, bp: false, cfg_limit: 20_000, bp_role: None, bp_strip: false, wb_limit: 5000, bp_windows: (bypass::FORWARD_WINDOW, bypass::REPORT_WINDOW), rcb: 64, irq_limit: 5000, cmd_limit: 5000, ptm_accuracy: 50, ptm: false,
         }
     }
 }
@@ -335,6 +358,11 @@ pub struct Checker {
     ptm_prev: bool,
     /// TL Bypass: Configuration requests forwarded to the application and not completed yet: (requester ID, tag, cycle) (RT-BP-01).
     cfg_pend: Vec<(u16, u8, u64)>,
+    /// TL Bypass Upstream: the Lite-space bytes (address, masked value, cycle) a forwarded Configuration write obliges the application to write back (RT-BP-08), and the Configuration
+    /// writes to the Power Management Control register not yet completed (requester ID, tag: RT-BP-09).
+    wb_pend: Vec<(u32, u8, u64)>,
+    pm_pend: Vec<(u16, u8)>,
+    bp_track: Option<BpTrack>,
     par_prev: u8,
     cmd_cnt: u64,
     pm_prev: bool,
@@ -388,6 +416,7 @@ fn bit(v: u32, i: u32) -> bool {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let rcb = cfg.rcb;
+        let bp_track = cfg.bp_role.map(|r| BpTrack::new(r, cfg.bp_strip).windows(cfg.bp_windows.0, cfg.bp_windows.1));
         Checker {
             cfg,
             cycle: 0,
@@ -420,6 +449,9 @@ impl Checker {
             irq_aer_cnt: 0,
             ptm_prev: false,
             cfg_pend: Vec::new(),
+            wb_pend: Vec::new(),
+            pm_pend: Vec::new(),
+            bp_track,
             par_prev: 0,
             cmd_cnt: 0,
             pm_prev: false,
@@ -485,8 +517,12 @@ impl Checker {
             self.v("RT-FR-08", "X/Z on a valid/sop/eop or (with sop) header bit of the TX interface".into());
         }
         self.ready(s);
+        if let Some(t) = self.bp_track.as_mut() {
+            t.arrive(&s.bp_arrivals);
+        }
         self.direction(s, false);
         self.direction(s, true);
+        self.bp_edge(s);
         self.rx_credits(s);
         self.tx_credits(s);
         self.irq(s);
@@ -590,13 +626,18 @@ impl Checker {
                 self.v("RT-FR-10", format!("tx_st{k} carries the next slot of the TLP in progress; segment {} was expected (a segment was skipped inside the TLP)", st.next_seg));
             }
             let Some(t) = st.open.as_mut() else { continue };
-            let hd = has_data(t.hdr[0]);
-            let len = usize::from(tlp::length_dw(t.hdr[0]));
+            // TL Bypass: the digest of a TLP with TD stays on the RX interface as one more data DW without Strip ECRC ("the PCIe Hard IP ... will not remove it if the received TLP has the ECRC"),
+            // and is gone with it. Whether it is there is RT-BP-06 / 07's business (they name the rule); the framing accepts both, `len_min` .. `len` DWs.
+            let dg = rx && self.cfg.bp_role.is_some() && tlp::td(t.hdr[0]);
+            let hd = has_data(t.hdr[0]) || dg;
+            let base = if has_data(t.hdr[0]) { usize::from(tlp::length_dw(t.hdr[0])) } else { 0 };
+            let len = base + usize::from(dg);
+            let len_min = base;
             // RT-FR-06: dvalid only for a TLP with data, never beyond Length
             if sg.dvalid && !hd {
                 self.v("RT-FR-06", format!("{pfx}_st{k}_dvalid for a TLP without data {:08x?}", t.hdr));
             }
-            if hd && sg.sop && !sg.dvalid {
+            if len_min > 0 && sg.sop && !sg.dvalid {
                 self.v("RT-FR-06", format!("{pfx}_st{k}: the sop slot of a TLP with data has no dvalid"));
             }
             if sg.dvalid && hd {
@@ -609,14 +650,16 @@ impl Checker {
             }
             st.next_seg = (k + 1) % n;
             if sg.eop {
-                if hd && st.got != len {
+                if hd && !(len_min..=len).contains(&st.got) {
                     self.v("RT-FR-06", format!("{pfx}: TLP {:08x?} ended with {} of {len} data DWs", t.hdr, st.got));
                 }
-                if rx && sg.dvalid && hd && usize::from(sg.empty) + (len - (len.div_ceil(sdw) - 1) * sdw) != sdw {
+                let tail = |n: usize| if n == 0 { sdw } else { n - (n.div_ceil(sdw) - 1) * sdw };
+                if rx && sg.dvalid && hd && usize::from(sg.empty) + tail(len) != sdw && usize::from(sg.empty) + tail(len_min) != sdw {
                     self.v("RT-FR-07", format!("rx_st{k}_empty {} does not match the last slot of a Length-{len} TLP", sg.empty));
                 }
                 let t = st.open.take().expect("open");
                 if rx {
+                    self.bp_rx(&t);
                     self.rx_eop(&t);
                     self.rx_done.push(t);
                 } else {
@@ -635,6 +678,58 @@ impl Checker {
             self.v("RT-FR-10", "tx: no valid segment between sop and eop in a cycle with tx_st_ready_o high".into());
         }
         *(if rx { &mut self.rx } else { &mut self.tx }) = st;
+    }
+
+    /// RT-BP-02 .. 07: the Bypass receive filter against Appendix D, for a TLP that just completed on the RX interface (before the TLP rules look at it).
+    fn bp_rx(&mut self, t: &Tlp) {
+        let Some(tr) = self.bp_track.as_mut() else { return };
+        for (n, msg) in tr.rx_tlp(&t.hdr, &t.data) {
+            self.v(bp_rule(n), msg);
+        }
+    }
+
+    /// The end of an edge in TL Bypass: `serr_out_o`, the status register, the write-back flow (RT-BP-04, 05, 08, 09).
+    fn bp_edge(&mut self, s: &Sample) {
+        if let Some(tr) = self.bp_track.as_mut() {
+            for (n, msg) in tr.tick(s.serr, s.bp_status) {
+                self.v(bp_rule(n), msg);
+            }
+        }
+        if self.cfg.bp_role != Some(BpRole::Up) {
+            return;
+        }
+        if let Some((a, d)) = s.rc_wr {
+            let a = a & 0xffff;
+            // the application's write-back byte: it settles the oldest obligation for that byte whose value it carries
+            let m = bypass::lite::WRITE_BACK.iter().find(|&&(b, n, _)| (b..b + n).contains(&a)).map_or(0, |&(b, _, _)| bypass::lite::mask_byte(b, a - b));
+            if let Some(i) = self.wb_pend.iter().position(|q| q.0 == a && q.1 == d & m) {
+                self.wb_pend.remove(i);
+            }
+            if a == bypass::lite::PM_CAP + 4 && d & 3 != 0 && !self.pm_pend.is_empty() {
+                self.v("RT-BP-09", format!("the Power State of the Power Management Control register was written back as D{} through hip_reconfig while the Completion of the Configuration write to it ({:?}) had not been sent: \"The application logic needs to prevent link programming side effects such as writing into low-power states before sending the Completion\"", d & 3, self.pm_pend));
+            }
+        }
+        let (now, lim) = (self.cycle, self.cfg.wb_limit);
+        let late: Vec<(u32, u8, u64)> = self.wb_pend.iter().copied().filter(|q| now - q.2 > lim).collect();
+        self.wb_pend.retain(|q| now - q.2 <= lim);
+        for q in late {
+            self.v("RT-BP-08", format!("the byte {:#06x} of the Lite configuration space was written by a forwarded Configuration request at cycle {} and not written back through hip_reconfig (value {:#04x}) within {lim} cycles", q.0, q.2, q.1));
+        }
+    }
+
+    /// RT-BP-08 / 09: a Configuration write forwarded to the application that targets a register of the Lite space obliges it to write the bytes back through `hip_reconfig` (Tbl 45).
+    fn cfg_write_back(&mut self, t: &Tlp) {
+        if self.cfg.bp_role != Some(BpRole::Up) || tlp::typ(t.hdr[0]) != 0b00100 || !has_data(t.hdr[0]) {
+            return;
+        }
+        let off = ((t.hdr[2] >> 8 & 0xf) << 8) | ((t.hdr[2] >> 2 & 0x3f) << 2);
+        let be = (t.hdr[1] & 0xf) as u8;
+        let wb = bypass::lite::write_back_bytes(off, be, t.data.first().copied().unwrap_or(0));
+        if wb.iter().any(|&(a, _)| a == bypass::lite::PM_CAP + 4) {
+            self.pm_pend.push(((t.hdr[1] >> 16) as u16, (t.hdr[1] >> 8 & 0xff) as u8));
+        }
+        let now = self.cycle;
+        self.wb_pend.extend(wb.into_iter().map(|(a, v)| (a, v, now)));
     }
 
     fn rx_sop(&mut self, t: &Tlp) {
@@ -670,8 +765,9 @@ impl Checker {
         if self.cfg.bp {
             // TL Bypass: every TLP reaches the application, Configuration requests included: it must complete them (3.3.4.1: "Application logic has the responsibility to respond
             // with a Completion TLP with a Completion code of Successful Completion (SC), Unsupported Request (UR), Configuration Request Retry Status (CRS), or Completer Abort (CA)")
-            if matches!(tlp::typ(t.hdr[0]), 0b00100 | 0b00101) && t.hdr.len() >= 3 {
+            if matches!(tlp::typ(t.hdr[0]), 0b00100 | 0b00101) && t.hdr.len() >= 3 && self.cfg.bp_role != Some(BpRole::Dn) {
                 self.cfg_pend.push(((t.hdr[1] >> 16) as u16, (t.hdr[1] >> 8 & 0xff) as u8, self.cycle));
+                self.cfg_write_back(t);
             }
             return;
         }
@@ -761,6 +857,7 @@ impl Checker {
                 if let Some(p) = self.cfg_pend.iter().position(|q| q.0 == rid && q.1 == tag) {
                     self.cfg_pend.remove(p);
                 }
+                self.pm_pend.retain(|q| !(q.0 == rid && q.1 == tag));
             }
             if !self.app.consume(dw0, t.data.len()) {
                 let over: Vec<usize> = (0..6).filter(|&k| !self.app.infinite[k] && self.app.consumed[k] > self.app.granted[k] + self.cfg.credit_slack[usize::from(k >= credit::PD)]).collect();

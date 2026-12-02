@@ -72,9 +72,9 @@ PAR_OUT = ['p0_rx_st_data_par_o', 'p0_rx_st_hdr_par_o', 'p0_rx_st_tlp_prfx_par_o
 # TLP Bypass (guide 3.3): no EP-only rows, no Root Port rows, no EP/RP rows (P.NOT_BP); the Hard IP reconfiguration interface is the Lite configuration space ("User Avalon-MM interface"),
 # `rx_st_tlp_abort_o` ("bypass mode only") is tied 0, `tl_cfg_*` ("not valid in that mode") too; Downstream has `app_init_rst_i`
 CORE_IN_BP = [n for n in CORE_IN if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_IN
-CORE_OUT_BP = [n for n in CORE_OUT if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_OUT
+CORE_OUT_BP = [n for n in CORE_OUT if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_OUT + ['p0_serr_out_o']   # (`serr_out_o`: "BP mode: the transaction layer or data link layer errors detected by the Hard IP core trigger this signal", Tbl 67)
 TIED_RP = {n: v for n, v in TIED.items() if n not in RP_HIP_OUT}
-TIED_BP = dict(TIED_RP)
+TIED_BP = {n: v for n, v in TIED_RP.items() if n != 'p0_serr_out_o'}
 TIED_BP['p0_rx_st_tlp_abort_o'] = 'no ECRC check in TLP Bypass (guide 3.3.4.5)'
 UNREAD_BP = {}
 UNREAD_RP = {n: v for n, v in UNREAD.items() if n not in RP_HIP_IN}
@@ -208,10 +208,14 @@ def params(c, port=0):
         p['HOT_PLUG'] = 1
     if role in P.BP_ROLES:
         p['BP'] = 1 if role == 'up' else 2
+        if truthy(c.get('strip_ecrc', 'false')):
+            p['STRIP_ECRC'] = 1   # "Strip ECRC: Strip off the ECRC field from the TLP payload when the TD bit is set. Note that this option is only available in the TLP-Bypass mode" (Tbl of the Configuration, Debug and Extension parameters)
         if p.get('FUNCS', 1) > 1 or sum(p.get(f'VF_COUNT_{k}', 0) for k in range(8)) or p.get('CII', 0):
             raise SystemExit('gen_shell: TLP Bypass: no SR-IOV and no CII (the application implements the configuration space; those are Endpoint interfaces)')
     if 'rtile_mode' not in c and truthy(c.get('parity_enabled', 'false')):
         p['PARITY'] = 1
+    if 'rtile_mode' not in c and role not in P.BP_ROLES and truthy(c.get('strip_ecrc', 'false')):
+        raise SystemExit('gen_shell: strip_ecrc: "this option is only available in the TLP-Bypass mode"')
     return c.get('Component_Name', 'ptile_pcie_0'), mode, int(round(half)), mhz, p
 
 

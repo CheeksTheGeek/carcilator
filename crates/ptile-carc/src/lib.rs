@@ -9,6 +9,8 @@
 
 pub mod conv;
 pub mod bp;
+pub mod bpf;
+pub mod lite;
 pub mod bridge;
 pub mod cii;
 pub mod core;
@@ -102,6 +104,8 @@ struct Ports {
     rc: Option<RcPorts>,
     /// `int_status_o` (Root Port mode).
     int_status: Option<usize>,
+    /// `serr_out_o` (Tbl 67: EP / RP / BP; driven in TLP Bypass mode by the receive filter, tied 0 otherwise).
+    serr: Option<usize>,
     /// The hot plug inputs (Root Port, `HOT_PLUG`): attention button, power fault, MRL changed, presence changed, command completed, presence state, MRL state, interlock.
     hp: Option<[usize; 8]>,
     /// Byte parity (`PARITY`): inputs `tx_st_{data,hdr,tlp_prfx}_par_i`; outputs `rx_st_{data,hdr,tlp_prfx}_par_o`, `rx_par_err_o`, `tx_par_err_o`.
@@ -332,6 +336,9 @@ impl PtileCore {
         if let Some(i) = p.int_status {
             io.set_output(i, u64::from(o.int_status));
         }
+        if let Some(i) = p.serr {
+            io.set_output(i, u64::from(o.serr));
+        }
         if let Some(q) = &p.par_out {
             io.set_output_planes(q[0], &byte_parity(&d, segs * self.mode.seg_dws() * 32), &[]);
             io.set_output_planes(q[1], &byte_parity(&h, segs * SH), &[]);
@@ -408,6 +415,10 @@ impl Foreign for PtileCore {
         cfg.hot_plug = cfg_hot_plug;
         cfg.parity = cfg_par;
         cfg.small_credits = pa("PTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
+        // TLP Bypass: the Strip ECRC option, the fault of the receive filter (of port k with `+PTILE_BP_FAULT_PORT=<k>`), the probes switch
+        cfg.strip_ecrc = init.param_int("STRIP_ECRC").unwrap_or(0) != 0;
+        cfg.bp_fault = pa("PTILE_BP_FAULT=").and_then(|v| v.parse::<u8>().ok()).filter(|_| pa("PTILE_BP_FAULT_PORT=").is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port))).unwrap_or(0);
+        cfg.bp_probes = pa("PTILE_BP_PROBES=").is_none_or(|v| v != "0");
         let shell = if bp == 1 {
             Shell::Up(Box::new(PtileUpCore::new(cfg)))
         } else if tunnel {
@@ -470,6 +481,7 @@ impl Foreign for PtileCore {
             flr_completed_pf_num: ipe("flr_completed_pf_num_i"),
             flr_completed_vf_num: ipe("flr_completed_vf_num_i"),
             int_status: rp.then(|| op("int_status_o")),
+            serr: (bp != 0).then(|| op("serr_out_o")),
             hp: (rp && cfg_hot_plug).then(|| {
                 ["sys_atten_button_pressed_i", "sys_pwr_fault_det_i", "sys_mrl_sensor_chged_i", "sys_pre_det_chged_i", "sys_cmd_cpled_int_i", "sys_pre_det_state_i", "sys_mrl_sensor_state_i", "sys_eml_interlock_engaged_i"].map(ip)
             }),

@@ -53,6 +53,9 @@ expect_bp() {  # label ups dns: the TLP Bypass shell lines: <ups> Upstream ports
   local log=$S/$1.run.log
   [ "$(grep -ac '^PTILE: TLP Bypass Upstream: 8 Configuration request(s) forwarded to the application' "$log")" = "$2" ] && [ "$(grep -ac '^PTILE: TLP Bypass Downstream: ' "$log")" = "$3" ] || { echo "    (expected $2 Upstream and $3 Downstream TLP Bypass port(s): NOT seen)"; fail=1; }
 }
+expect_filter() {  # label up|dn strip(0|1) ports: the receive filter of TLP Bypass (Appendix D, serr_out_o, Strip ECRC) saw every probe and did what the guide says (tools/bypass/check_summary.py)
+  python3 -I "$HERE/tools/bypass/check_summary.py" "$S/$1.run.log" PTILE "$2" "$3" "$4" || fail=1
+}
 expect_fail() {  # label rule-regex [port]
   # single port: the run fails naming the rule and prints no PASS verdict. With a port (a bifurcated IP): the other ports may well have printed their PASS verdicts before the
   # late failure of this one, so the expectation is per port: exactly one FAIL line, naming the rule and the instance of port <port>, and no PASS verdict of that port.
@@ -133,26 +136,38 @@ fi
 # Port runs; x16 UP and DN, x8x8 UP/DN (the Endpoint next to a Bypass port, EP*/UP and UP/EP*, is not modelled), x4x4x4x4 all UP and all DN
 if [[ " $MODES " == *" x16 "* ]]; then
   build bpx16u "$HERE/tools/ptile/samples/ptile_x16_bp_up.json" && for path in composed fast; do
-    l="bpx16u-$path"; run "$l" bpx16u up +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 1 0
-    l="bpx16u-$path-stall"; run "$l" bpx16u up +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass "$l"; expect_bp "$l" 1 0
+    l="bpx16u-$path"; run "$l" bpx16u up +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
+    l="bpx16u-$path-stall"; run "$l" bpx16u up +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass "$l"; expect_bp "$l" 1 0; expect_filter "$l" up 0 1
+  done
+  # Strip ECRC on ("Strip ECRC: Strip off the ECRC field from the TLP payload when the TD bit is set", only in TLP Bypass mode): the digests are removed and checked, ECRC errors are reported
+  build bpx16us "$HERE/tools/ptile/samples/ptile_x16_bp_up_strip.json" && for path in composed fast; do
+    l="bpx16us-$path"; run "$l" bpx16us up +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 1 0; expect_filter "$l" up 1 1
   done
   build bpx16d "$HERE/tools/ptile/samples/ptile_x16_bp_dn.json" && for path in composed fast; do
-    l="bpx16d-$path"; run "$l" bpx16d rp +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 0 1
-    l="bpx16d-$path-small-credits"; run "$l" bpx16d rp +PCIE4_PATH=$path +PTILE_PARTNER_CREDITS=small; expect_pass "$l"
+    l="bpx16d-$path"; run "$l" bpx16d rp +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 0 1; expect_filter "$l" dn 0 1
+    l="bpx16d-$path-small-credits"; run "$l" bpx16d rp +PCIE4_PATH=$path +PTILE_PARTNER_CREDITS=small; expect_pass "$l"; expect_filter "$l" dn 0 1
+  done
+  build bpx16ds "$HERE/tools/ptile/samples/ptile_x16_bp_dn_strip.json" && for path in composed fast; do
+    l="bpx16ds-$path"; run "$l" bpx16ds rp +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 0 1; expect_filter "$l" dn 1 1
   done
 fi
 if [[ " $MODES " == *" x8 "* ]]; then
   build bp2x8ud "$HERE/tools/ptile/samples/ptile_2x8_bp_ud.json" && for path in composed fast; do
-    l="bp2x8ud-$path"; run "$l" bp2x8ud rp +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 1
-    l="bp2x8ud-$path-stall"; run "$l" bp2x8ud rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 1
+    l="bp2x8ud-$path"; run "$l" bp2x8ud rp +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 1; expect_filter "$l" up 0 1; expect_filter "$l" dn 0 1
+    l="bp2x8ud-$path-stall"; run "$l" bp2x8ud rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 1; expect_filter "$l" up 0 1; expect_filter "$l" dn 0 1
+  done
+  build bp2x8uds "$HERE/tools/ptile/samples/ptile_2x8_bp_ud_strip.json" && for path in composed fast; do
+    l="bp2x8uds-$path"; run "$l" bp2x8uds rp +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 1; expect_filter "$l" up 1 1; expect_filter "$l" dn 1 1
   done
   build bp4x4up "$HERE/tools/ptile/samples/ptile_4x4_bp_up.json" && for path in composed fast; do
-    l="bp4x4up-$path"; run "$l" bp4x4up up +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 4 0
+    l="bp4x4up-$path"; run "$l" bp4x4up up +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 4 0; expect_filter "$l" up 0 4
   done
+  build bp4x4ups "$HERE/tools/ptile/samples/ptile_4x4_bp_up_strip.json" && { l="bp4x4ups-composed"; run "$l" bp4x4ups up +PCIE4_PATH=composed; expect_pass_n "$l" 4; expect_bp "$l" 4 0; expect_filter "$l" up 1 4; }
   build bp4x4dn "$HERE/tools/ptile/samples/ptile_4x4_bp_dn.json" && for path in composed fast; do
-    l="bp4x4dn-$path"; run "$l" bp4x4dn rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 0 4
-    l="bp4x4dn-$path-stall"; run "$l" bp4x4dn rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 4; expect_bp "$l" 0 4
+    l="bp4x4dn-$path"; run "$l" bp4x4dn rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 0 4; expect_filter "$l" dn 0 4
+    l="bp4x4dn-$path-stall"; run "$l" bp4x4dn rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 4; expect_bp "$l" 0 4; expect_filter "$l" dn 0 4
   done
+  build bp4x4dns "$HERE/tools/ptile/samples/ptile_4x4_bp_dn_strip.json" && { l="bp4x4dns-composed"; run "$l" bp4x4dns rp +PCIE4_PATH=composed; expect_pass_n "$l" 4; expect_bp "$l" 0 4; expect_filter "$l" dn 1 4; }
 fi
 # configuration intercept interface (rtl/ptile_ref_sr with CII = 1): bus master followed through the CII, VSEC window, overrides, halt
 if [[ " $MODES " == *" x8 "* ]]; then

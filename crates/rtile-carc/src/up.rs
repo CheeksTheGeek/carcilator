@@ -16,7 +16,9 @@ use crate::core::{RtileCfg, RtileIn, RtileOut, PAR_STATUS_ADDR, RC_LATENCY, RC_W
 use crate::rp::{partner_credits, CREDIT_RTT};
 use rtile_axis::check::{CfgSnap, CheckCfg, Checker, Sample};
 use rtile_axis::credit::{cost, RxGrant, TxGen};
+use pcie4_axis::bypass::{Corr, Role};
 use ptile_carc::bp::{LiteCfg, RcModel};
+use ptile_carc::bpf::{BpCfg, BpRx, Probes};
 use rtile_axis::{Cycle, RxPacker, Tlp, Unpacker};
 use std::collections::VecDeque;
 
@@ -34,6 +36,9 @@ pub struct RtileUpCore {
     tx_back: VecDeque<(u64, usize, u32, u32)>,
     rc: RcModel,
     lite: LiteCfg,
+    /// The receive filter of Appendix D (the link partner's TLPs go through it) and the link partner's probes of it.
+    bpx: BpRx,
+    probes: Probes,
     last: RtileOut,
     release: Option<u64>,
     cyc: u64,
@@ -54,6 +59,8 @@ impl RtileUpCore {
         ck.lanes = cfg.core.link_width as u8;
         ck.rp = true;
         ck.bp = true;
+        ck.bp_role = Some(Role::Up);
+        ck.bp_strip = cfg.strip_ecrc;
         let tx_lim = partner_credits(cfg.port, cfg.small_credits);
         RtileUpCore {
             check: cfg.check.then(|| Checker::new(ck)),
@@ -65,6 +72,8 @@ impl RtileUpCore {
             tx_back: VecDeque::new(),
             rc: RcModel::new(cfg.port),
             lite: LiteCfg::new(crate::lite::ERR_STATUS, crate::lite::ERR_EN),
+            bpx: BpRx::new(BpCfg { role: Role::Up, strip: cfg.strip_ecrc, fault: cfg.bp_fault, serr_cycles: 2 }),
+            probes: Probes::new(Role::Up, cfg.strip_ecrc),
             last: RtileOut::idle(cfg.mode),
             release: None,
             cyc: 0,
@@ -115,6 +124,10 @@ impl RtileUpCore {
                 rc_valid: l.rc_valid,
                 tx_par_bad: i.tx_par_bad && l.link_up,
                 par_st: i.par_status,
+                bp_arrivals: self.bpx.take_arrivals(),
+                serr: l.serr,
+                bp_status: l.bp_status,
+                rc_wr: (i.rc_write && !l.rc_wait).then_some((i.rc_addr, i.rc_wdata)),
                 cfg: CfgSnap { mps: 256, mrrs: 512, neg_width: lanes, ..Default::default() },
                 ..Sample::idle(mode)
             };
@@ -146,14 +159,25 @@ impl RtileUpCore {
         let reset_status_n = self.release.is_some_and(|r| self.cyc - r >= 8);
         let lnk_up = self.release.is_some_and(|r| self.cyc - r >= LINK_UP_CYCLES);
         // ---- the root complex
-        self.rc.step(self.cyc, lnk_up);
+        // the probes of the receive filter run first (the application's configuration space is enumerated behind them), every TLP goes through the filter of Appendix D
+        let probing = self.cfg.bp_probes && !self.probes.done();
+        if let Some(p) = if self.cfg.bp_probes { self.probes.step(self.cyc, lnk_up, self.lite.err_en()) } else { None } {
+            if let Some(t) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism) {
+                self.rx_tlps += 1;
+                self.packer.push(t);
+            }
+        }
+        self.rc.step(self.cyc, lnk_up && !probing);
         if let Some(t) = self.rc.out.pop_front() {
             if matches!(t.hdr[0] >> 24 & 0x1f, 0b00100 | 0b00101) {
                 self.cfg_forwarded += 1;
             }
-            self.rx_tlps += 1;
-            self.packer.push(t);
+            if let Some(t) = self.bpx.accept(&mut self.lite, t.hdr, t.data, Corr::None) {
+                self.rx_tlps += 1;
+                self.packer.push(t);
+            }
         }
+        self.lite.set_link(4, self.cfg.core.link_width as u8, lnk_up);
         log.append(&mut self.rc.log);
         while self.tx_back.front().is_some_and(|b| b.0 <= self.cyc) {
             let (_, c, h, d) = self.tx_back.pop_front().expect("front");
@@ -168,7 +192,8 @@ impl RtileUpCore {
         let rx_ack = self.grant.step(i.rx_init, i.rx_update, i.rx_cnt);
         let rx = if lnk_up {
             let grant = &mut self.grant;
-            self.packer.pop(&mut |t: &Tlp| grant.take(t.hdr[0], t.data.len()))
+            // the credits of a TLP: header and payload (a digest the IP leaves in the payload is covered by the header credit: "One header credit includes the TLP Header, 1DW prefix (if present) and the digest")
+            self.packer.pop(&mut |t: &Tlp| grant.take(t.hdr[0], if rtile_axis::has_data(t.hdr[0]) { t.data.len().min(usize::from(rtile_axis::tlp::length_dw(t.hdr[0]))) } else { 0 }))
         } else {
             Cycle::idle(mode)
         };
@@ -217,6 +242,8 @@ impl RtileUpCore {
             rc_wait,
             rc_valid,
             rc_data,
+            serr: self.bpx.serr_level(),
+            bp_status: self.lite.status(),
             log,
             done,
             fatal,
@@ -240,6 +267,11 @@ impl RtileUpCore {
                     r.msi
                 ));
                 res.log.push(format!("RTILE: TL Bypass Upstream: {} Configuration request(s) forwarded to the application, {} TLP(s) from it, {} to it", self.cfg_forwarded, self.tx_tlps, self.rx_tlps));
+                res.log.push(self.bpx.summary("RTILE"));
+                res.log.push(format!(
+                    "RTILE: TL Bypass probes (Up port): {} of {} sent, {} completion(s) of the application, TLPBYPASS_ERR_EN windows: malformed {} ECRC {}, hip_reconfig writes {}",
+                    self.probes.sent, self.probes.total, r.probe_cpl, self.probes.windows[0], self.probes.windows[1], self.lite.writes
+                ));
                 if let Some(ck) = self.check.as_mut() {
                     ck.finish();
                     let vs = ck.take();

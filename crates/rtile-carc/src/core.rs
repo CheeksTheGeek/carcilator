@@ -69,6 +69,10 @@ pub struct RtileCfg {
     pub small_credits: bool,
     /// TL Bypass (guide 3.3): 0 off, 1 Upstream, 2 Downstream.
     pub bp: u8,
+    /// TL Bypass: the Strip ECRC option (`STRIP_ECRC` parameter, 3.3.4.5), the fault of the receive filter (`+RTILE_BP_FAULT`, `bpf::FAULTS`) and the probes switch (`+RTILE_BP_PROBES=0` off).
+    pub strip_ecrc: bool,
+    pub bp_fault: u8,
+    pub bp_probes: bool,
 }
 
 impl RtileCfg {
@@ -83,7 +87,7 @@ impl RtileCfg {
         core.straddle = 0;
         core.client_tag = true;
         core.tag10_req = true; // RT-ID-04: 10-bit tags are requested with Device Control 2 bit 12
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500, small_credits: false, bp: 0 }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500, small_credits: false, bp: 0, strip_ecrc: false, bp_fault: 0, bp_probes: true }
     }
 }
 
@@ -185,6 +189,9 @@ pub struct RtileOut {
     /// `irq_status_o` (Root Port mode) and its causes (bit 0 hot plug, bit 1 AER, bit 2 legacy interrupt).
     pub irq_status: bool,
     pub irq_src: u8,
+    /// TL Bypass: `serr_out_o` and the `TLPBYPASS_ERR_STATUS` register.
+    pub serr: bool,
+    pub bp_status: u32,
     /// PTM: `ptm_context_valid_o`, the `clk_updated_o` pulse and `ptm_local_clock_o` (ns).
     pub ptm_valid: bool,
     pub ptm_updated: bool,
@@ -218,6 +225,8 @@ impl RtileOut {
             cii: CiiOut::default(),
             irq_status: false,
             irq_src: 0,
+            serr: false,
+            bp_status: 0,
             ptm_valid: false,
             ptm_updated: false,
             ptm_clock: 0,
@@ -481,6 +490,10 @@ impl RtileCore {
                 rc_write: i.rc_write,
                 rc_wait: l.rc_wait,
                 rc_valid: l.rc_valid,
+                bp_arrivals: Vec::new(),
+                serr: false,
+                bp_status: 0,
+                rc_wr: None,
                 flr_rcvd: l.flr_rcvd_pf,
                 flr_completed: i.flr_completed_pf,
                 vf_enabled: self.vf_enabled(),
@@ -737,6 +750,8 @@ impl RtileCore {
             app_int_ready,
             irq_status: false,
             irq_src: 0,
+            serr: false,
+            bp_status: 0,
             ptm_valid: self.ptm_valid,
             ptm_updated: self.ptm_updated,
             ptm_clock: self.ptm_clock,

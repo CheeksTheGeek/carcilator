@@ -103,6 +103,8 @@ struct Ports {
     rc_write: Option<(usize, usize)>,
     /// Root Port: `irq_status_o`, and the hot plug inputs (atten button, power fault, command completed, presence, MRL, interlock) when the interface is generated.
     irq_status: Option<usize>,
+    /// `serr_out_o` (Tbl 70: EP / RP / BP; driven in TL Bypass mode by the receive filter, tied 0 otherwise).
+    serr: Option<usize>,
     hp: Option<[usize; 6]>,
     /// Root Port: `apps_pm_xmt_turnoff_i`; Root Port and TL Bypass Downstream: `app_init_rst_i`; TL Bypass Upstream, Ports 0 and 1: `msi_pnd_ready_o` (driven high).
     pm_turnoff: Option<usize>,
@@ -317,6 +319,9 @@ impl RtileCore {
         if let Some(i) = p.irq_status {
             io.set_output(i, u64::from(o.irq_status));
         }
+        if let Some(i) = p.serr {
+            io.set_output(i, u64::from(o.serr));
+        }
         if let Some(i) = p.msi_ready {
             io.set_output(i, 1);
         }
@@ -364,6 +369,10 @@ impl Foreign for RtileCore {
         let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
         cfg.port = port as u8;
         cfg.small_credits = pa("RTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
+        // TL Bypass: the Strip ECRC option, the fault of the receive filter (of port k with `+RTILE_BP_FAULT_PORT=<k>`), the probes switch
+        cfg.strip_ecrc = init.param_int("STRIP_ECRC").unwrap_or(0) != 0;
+        cfg.bp_fault = pa("RTILE_BP_FAULT=").and_then(|v| v.parse::<u8>().ok()).filter(|_| pa("RTILE_BP_FAULT_PORT=").is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port))).unwrap_or(0);
+        cfg.bp_probes = pa("RTILE_BP_PROBES=").is_none_or(|v| v != "0");
         let fault_port = |n: &str| pa(n).is_some() && pa(&format!("{n}_PORT=")).is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port));
         let rp = init.param_int("RP").unwrap_or(0) != 0;
         // TL Bypass (guide 3.3): `BP` 1 = Upstream, 2 = Downstream
@@ -476,6 +485,7 @@ impl Foreign for RtileCore {
             rc_valid: o("hip_reconfig_readdatavalid_o"),
             rc_wait: o("hip_reconfig_waitrequest_o"),
             irq_status: rp.then(|| o("irq_status_o")),
+            serr: init.output_index(&format!("p{port}_serr_out_o")).or_else(|| init.output_index("p0_serr_out_o")),
             pm_turnoff: rp.then(|| ip("apps_pm_xmt_turnoff_i")),
             init_rst: (rp || bp == 2).then(|| ip("app_init_rst_i")),
             msi_ready: (bp == 1 && port < 2).then(|| o("msi_pnd_ready_o")),

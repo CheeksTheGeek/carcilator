@@ -4,12 +4,55 @@
 
 mod common;
 use common::*;
+use pcie4_axis::bypass::{self, Arrival, Corr, Role};
 use ptile_axis::check::{CheckCfg, Checker, Sample, INFERRED, RULES};
 use ptile_axis::{Mode, Seg, Tlp};
 use std::collections::BTreeSet;
 
 type Neg = fn(&mut Vec<Sample>, &mut CheckCfg);
 const M: Mode = Mode::X16;
+
+/// The RX TLPs of the baseline scenario (common::baseline) and the cycle they start at.
+const BASELINE_RX_AT: usize = 80;
+const BASELINE_RX: [fn() -> Tlp; 3] = [|| cpld(5, 16), || mwr(0xA000, 3), || mwr(0xB000, 4)];
+
+// ---- TLP Bypass receive filter (Appendix D): the link partner's arrivals next to what the checker sees on the RX interface
+fn arr(t: &Tlp, mism: Corr) -> Arrival {
+    Arrival { hdr: t.hdr.clone(), body: t.data.clone(), mism, en: 0x000f_ff01 }
+}
+
+/// A TLP Bypass Upstream port (Strip ECRC per `strip`) whose baseline RX TLPs arrived from the link one cycle before they appear.
+fn bp_up(s: &mut [Sample], c: &mut CheckCfg, strip: bool) {
+    c.bp = true;
+    c.rp = true;
+    c.bp_role = Some(Role::Up);
+    c.bp_strip = strip;
+    c.bp_windows = (60, 120);
+    c.wb_limit = 50;
+    for t in BASELINE_RX {
+        s[BASELINE_RX_AT - 1].bp_arrivals.push(arr(&t(), Corr::None));
+    }
+}
+
+/// A malformed TLP: TD set, no digest.
+fn malformed_mwr() -> Tlp {
+    let mut t = mwr(0x9000, 1);
+    t.hdr[0] |= 1 << 15;
+    t
+}
+
+/// A TLP with a digest (good unless `bad`).
+fn with_digest(mut t: Tlp, bad: bool) -> Tlp {
+    t.hdr[0] |= 1 << 15;
+    let d = bypass::ecrc(&t.hdr, &t.data) ^ u32::from(bad);
+    t.data.push(d);
+    t
+}
+
+/// A Type 0 Configuration write of 0x0003 to the Power Management Control register (PMCSR, 0x44: Power State D3hot), first byte enables 0011.
+fn cfg_wr_pmcsr() -> Tlp {
+    Tlp { hdr: vec![dw0(2, 0b00100, 1), 0x0200_0000 | 0x07 << 8 | 0x3, 1 << 24 | 0x44], data: vec![0x0000_0003], ..Default::default() }
+}
 
 fn seg_of(t: &Tlp, eop: bool, empty: u8) -> Seg {
     let mut s = ptile_axis::tlp_slots(t).remove(0);
@@ -432,6 +475,58 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             // a Type 0 configuration read forwarded to the application (requester ID 0, tag 7) that nobody completes
             let t = Tlp { hdr: vec![0x0400_0001, 0x0000_070f, 0x0100_0000], ..Default::default() };
             place(s, 100, true, &[t], M);
+        }),
+        // the receive filter of Appendix D (see the R-tile's RT-BP-02 .. 09)
+        ("PT-BP-02", |s, c| {
+            bp_up(s, c, false);
+            let u = Tlp { hdr: vec![0x0300_0000, 0, 0], ..Default::default() };
+            s[250].bp_arrivals.push(arr(&u, Corr::None));
+            place(s, 252, true, &[u], M);
+        }),
+        ("PT-BP-03", |s, c| {
+            bp_up(s, c, false);
+            s[250].bp_arrivals.push(arr(&mwr(0x9000, 1), Corr::None));
+            s[251].bp_arrivals.push(arr(&mwr(0x9100, 1), Corr::None));
+            let mut w = mwr(0x9100, 1);
+            w.bar = 0;
+            place(s, 255, true, &[w], M);
+        }),
+        ("PT-BP-04", |s, c| {
+            bp_up(s, c, false);
+            s[150].bp_arrivals.push(arr(&malformed_mwr(), Corr::None));
+        }),
+        ("PT-BP-05", |s, c| {
+            bp_up(s, c, false);
+            s[250].serr = true;
+        }),
+        ("PT-BP-06", |s, c| {
+            bp_up(s, c, true);
+            let mut t = with_digest(mwr(0xa000, 2), false);
+            s[250].bp_arrivals.push(arr(&t, Corr::None));
+            t.bar = 0;
+            place(s, 252, true, &[t], M); // the digest is still in the payload
+        }),
+        ("PT-BP-07", |s, c| {
+            bp_up(s, c, false);
+            let t = with_digest(mwr(0xa000, 2), false);
+            s[250].bp_arrivals.push(arr(&t, Corr::None));
+            let mut gone = t.clone();
+            gone.data.pop();
+            gone.bar = 0;
+            place(s, 252, true, &[gone], M); // the digest was removed although Strip ECRC is off
+        }),
+        ("PT-BP-08", |s, c| {
+            bp_up(s, c, false);
+            let t = cfg_wr_pmcsr();
+            s[250].bp_arrivals.push(arr(&t, Corr::None));
+            place(s, 252, true, &[t], M);
+        }),
+        ("PT-BP-09", |s, c| {
+            bp_up(s, c, false);
+            let t = cfg_wr_pmcsr();
+            s[250].bp_arrivals.push(arr(&t, Corr::None));
+            place(s, 252, true, &[t], M);
+            s[300].rc_wr = Some((0x44, 3));
         }),
         ("PT-RP-03", |s, c| {
             c.rp = true;

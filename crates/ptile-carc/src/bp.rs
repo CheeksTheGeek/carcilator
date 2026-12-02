@@ -82,6 +82,8 @@ pub struct RcModel {
     pub dma_rd_dw: u32,
     pub dma_wr_dw: u32,
     pub msi: u32,
+    /// Completions the application sent to the probes of the receive filter.
+    pub probe_cpl: u32,
     msi_data: Option<u32>,
     pub done: Option<bool>,
 }
@@ -144,6 +146,7 @@ impl RcModel {
             dma_rd_dw: 0,
             dma_wr_dw: 0,
             msi: 0,
+            probe_cpl: 0,
             msi_data: None,
             done: None,
         }
@@ -182,6 +185,8 @@ impl RcModel {
                         p.status = status;
                         p.cpl = true;
                     }
+                    // the completions of the application to the probes of the receive filter (`bpf::Probes`: tags 0xF0..) are not the script's business
+                    _ if u32::from(rtag) >= crate::bpf::PROBE_TAG => self.probe_cpl += 1,
                     _ => self.chk(false, &format!("a completion with tag {rtag} nobody asked for")),
                 }
             }
@@ -342,116 +347,5 @@ impl RcModel {
 }
 
 
-/// The Power Management capability.
-pub const PM_CAP: u32 = 0x40;
-/// `TLPBYPASS_ERR_STATUS` and `TLPBYPASS_ERR_EN` (R-tile Tbl 44 / 43: 0x1310 / 0x1314; P-tile Tbl 43 / 42: 0x104190 / 0x104194).
-pub const ERR_STATUS: u32 = 0x1310;
-pub const ERR_EN: u32 = 0x1314;
-pub const P_ERR_STATUS: u32 = 0x10_4190;
-pub const P_ERR_EN: u32 = 0x10_4194;
-/// The implemented bits of both registers: `[19:8]` and `[0]` (the guide lists them; `[31:20]` and `[7:1]` are reserved read-only 0).
-pub const ERR_MASK: u32 = 0x000f_ff01;
-
-#[derive(Clone, Debug)]
-pub struct LiteCfg {
-    pmcsr: u16,
-    err_en: u32,
-    err_st: u32,
-    /// The byte addresses of `TLPBYPASS_ERR_STATUS` and `TLPBYPASS_ERR_EN` (the tile's).
-    st_addr: u32,
-    en_addr: u32,
-}
-
-impl Default for LiteCfg {
-    fn default() -> Self {
-        LiteCfg::new(ERR_STATUS, ERR_EN)
-    }
-}
-
-impl LiteCfg {
-    pub fn new(st_addr: u32, en_addr: u32) -> LiteCfg {
-        LiteCfg { pmcsr: 0, err_en: ERR_MASK, err_st: 0, st_addr, en_addr }
-    }
-
-    /// One byte for a `hip_reconfig` byte address (anything else, a PF other than 0 or a VF included, reads 0).
-    pub fn read(&self, addr: u32) -> u8 {
-        let word = |base: u32, v: u32| (v >> (8 * (addr - base))) as u8;
-        if (PM_CAP..PM_CAP + 4).contains(&addr) {
-            return word(PM_CAP, 0x0003_0001); // ID 0x01, next pointer 0 (the application links its own capabilities), PMC 0x0003 (version 3)
-        }
-        if (PM_CAP + 4..PM_CAP + 8).contains(&addr) {
-            return word(PM_CAP + 4, u32::from(self.pmcsr));
-        }
-        if (self.st_addr..self.st_addr + 4).contains(&addr) {
-            return word(self.st_addr, self.err_st);
-        }
-        if (self.en_addr..self.en_addr + 4).contains(&addr) {
-            return word(self.en_addr, self.err_en);
-        }
-        0
-    }
-
-    /// A byte written through the interface.
-    pub fn write(&mut self, addr: u32, b: u8) {
-        if addr == PM_CAP + 4 {
-            self.pmcsr = (self.pmcsr & !3) | u16::from(b & 3); // Power State (a D1 / D2 write is the application's business: the guide has no D1 / D2)
-        } else if (self.st_addr..self.st_addr + 4).contains(&addr) {
-            self.err_st &= !((u32::from(b) << (8 * (addr - self.st_addr))) & ERR_MASK); // write 1 to clear
-        } else if (self.en_addr..self.en_addr + 4).contains(&addr) {
-            let sh = 8 * (addr - self.en_addr);
-            self.err_en = (self.err_en & !(0xff << sh)) | (u32::from(b) << sh & ERR_MASK);
-        }
-    }
-
-    /// An error of the Physical / Link Layer is detected: its `TLPBYPASS_ERR_STATUS` bit is set only when the enable bit is.
-    pub fn error(&mut self, bit: u32) {
-        let m = (1u32 << bit) & ERR_MASK;
-        if self.err_en & m != 0 {
-            self.err_st |= m;
-        }
-    }
-
-    pub fn status(&self) -> u32 {
-        self.err_st
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rd32(l: &LiteCfg, a: u32) -> u32 {
-        (0..4).fold(0u32, |v, k| v | u32::from(l.read(a + k)) << (8 * k))
-    }
-
-    #[test]
-    fn reset_values_and_write_one_to_clear() {
-        let mut l = LiteCfg::default();
-        assert_eq!(rd32(&l, ERR_EN), 0x000f_ff01, "every implemented enable bit resets to 1 (Tbl 43)");
-        assert_eq!(rd32(&l, ERR_STATUS), 0);
-        l.error(15); // cfg_mlf_tlp_err_sts
-        l.error(0);
-        assert_eq!(rd32(&l, ERR_STATUS), 0x8001);
-        l.write(ERR_STATUS + 1, 0x80); // W1C of bit 15
-        assert_eq!(rd32(&l, ERR_STATUS), 0x0001);
-        l.write(ERR_EN, 0x00); // disable the ECRC error: its status bit is not set any more
-        l.write(ERR_STATUS, 0x01);
-        l.error(0);
-        assert_eq!(rd32(&l, ERR_STATUS), 0);
-        l.write(ERR_EN + 3, 0xff);
-        assert_eq!(rd32(&l, ERR_EN), 0x000f_ff00, "[31:20] are reserved read-only");
-    }
-
-    #[test]
-    fn the_pm_capability() {
-        let mut l = LiteCfg::default();
-        assert_eq!(rd32(&l, PM_CAP), 0x0003_0001);
-        l.write(PM_CAP + 4, 0xff);
-        assert_eq!(rd32(&l, PM_CAP + 4), 3, "only the Power State field is writable");
-        assert_eq!(l.read(0x0004_0040), 0, "no other function");
-        let p = LiteCfg::new(P_ERR_STATUS, P_ERR_EN);
-        assert_eq!(rd32(&p, P_ERR_EN), 0x000f_ff01, "the P-tile's registers at 0x104194 / 0x104190 have the same layout");
-        assert_eq!(rd32(&p, ERR_EN), 0);
-    }
-}
-
+// the Lite PCIe configuration space moved to `crate::lite` (it grew the PCI Express and AER capabilities); the names stay where the shells import them from
+pub use crate::lite::*;

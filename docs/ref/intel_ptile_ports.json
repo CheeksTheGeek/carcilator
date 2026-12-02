@@ -224,32 +224,32 @@
     "dir": "output",
     "width": 64,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_hdr_par_o",
     "dir": "output",
     "width": 32,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 8,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_buffer_limit_i",
@@ -337,7 +337,7 @@
     "width": 64,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_hdr_par_i",
@@ -345,7 +345,7 @@
     "width": 32,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_tlp_prfx_par_i",
@@ -353,7 +353,7 @@
     "width": 8,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_par_err_o",
@@ -361,7 +361,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_cdts_limit_o",
@@ -1410,32 +1410,32 @@
     "dir": "output",
     "width": 32,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_hdr_par_o",
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 4,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_buffer_limit_i",
@@ -1523,7 +1523,7 @@
     "width": 32,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_hdr_par_i",
@@ -1531,7 +1531,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_tlp_prfx_par_i",
@@ -1539,7 +1539,7 @@
     "width": 4,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_par_err_o",
@@ -1547,7 +1547,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_cdts_limit_o",
@@ -2596,32 +2596,32 @@
     "dir": "output",
     "width": 32,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_hdr_par_o",
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 4,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_buffer_limit_i",
@@ -2709,7 +2709,7 @@
     "width": 32,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_hdr_par_i",
@@ -2717,7 +2717,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_tlp_prfx_par_i",
@@ -2725,7 +2725,7 @@
     "width": 4,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_par_err_o",
@@ -2733,7 +2733,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_cdts_limit_o",
@@ -3684,32 +3684,32 @@
     "dir": "output",
     "width": 32,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_st_hdr_par_o",
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 4,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_buffer_limit_i",
@@ -3797,7 +3797,7 @@
     "width": 32,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_st_hdr_par_i",
@@ -3805,7 +3805,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_st_tlp_prfx_par_i",
@@ -3813,7 +3813,7 @@
     "width": 4,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_par_err_o",
@@ -3821,7 +3821,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_cdts_limit_o",
@@ -4670,32 +4670,32 @@
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_hdr_par_o",
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 4,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p0_rx_buffer_limit_i",
@@ -4783,7 +4783,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_hdr_par_i",
@@ -4791,7 +4791,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_st_tlp_prfx_par_i",
@@ -4799,7 +4799,7 @@
     "width": 4,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_par_err_o",
@@ -4807,7 +4807,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p0_tx_cdts_limit_o",
@@ -5758,32 +5758,32 @@
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_st_hdr_par_o",
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 4,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p1_rx_buffer_limit_i",
@@ -5871,7 +5871,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_st_hdr_par_i",
@@ -5879,7 +5879,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_st_tlp_prfx_par_i",
@@ -5887,7 +5887,7 @@
     "width": 4,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_par_err_o",
@@ -5895,7 +5895,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p1_tx_cdts_limit_o",
@@ -6838,32 +6838,32 @@
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p2_rx_st_hdr_par_o",
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p2_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 4,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p2_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p2_rx_buffer_limit_i",
@@ -6951,7 +6951,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p2_tx_st_hdr_par_i",
@@ -6959,7 +6959,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p2_tx_st_tlp_prfx_par_i",
@@ -6967,7 +6967,7 @@
     "width": 4,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p2_tx_par_err_o",
@@ -6975,7 +6975,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p2_tx_cdts_limit_o",
@@ -7918,32 +7918,32 @@
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p3_rx_st_hdr_par_o",
     "dir": "output",
     "width": 16,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p3_rx_st_tlp_prfx_par_o",
     "dir": "output",
     "width": 4,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p3_rx_par_err_o",
     "dir": "output",
     "width": 1,
     "group": "rx",
-    "src": "683059 v26.1.1 4.4.2 Tbl 52 (byte parity ports)",
-    "flag": "par"
+    "src": "683059 v26.1.1 4.4.2 Tbl 52",
+    "flag": "opt"
    },
    {
     "name": "p3_rx_buffer_limit_i",
@@ -8031,7 +8031,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p3_tx_st_hdr_par_i",
@@ -8039,7 +8039,7 @@
     "width": 16,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p3_tx_st_tlp_prfx_par_i",
@@ -8047,7 +8047,7 @@
     "width": 4,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p3_tx_par_err_o",
@@ -8055,7 +8055,7 @@
     "width": 1,
     "group": "tx",
     "src": "683059 v26.1.1 4.4.5 Tbl 56",
-    "flag": "par"
+    "flag": "opt"
    },
    {
     "name": "p3_tx_cdts_limit_o",

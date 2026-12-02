@@ -126,6 +126,9 @@ row('p0_hip_reconfig_readdatavalid_o', 'output', 1, 'reconfig', S)
 row('p0_hip_reconfig_write_i', 'input', 1, 'reconfig', S, 'I', 'Endpoint: writes are accepted and ignored by the shell; Root Port: the write programs the Root Port\'s own configuration space')
 row('p0_hip_reconfig_writedata_i', 'input', 8, 'reconfig', S)
 row('p0_hip_reconfig_waitrequest_o', 'output', 1, 'reconfig', S)
+# ---- error interface (4.3.6 Tbl 70): `serr_out_o` is EP / RP / BP; the application-driven `app_err_*` are EP / RP (the 'misc' rows below)
+S = f'{G} 4.3.6 Tbl 70'
+row('p0_serr_out_o', 'output', 1, 'error', S, '', 'slow_clk; EP: asserted when the IP sends an error message; RP: a pulse for an ERR_COR / ERR_NONFATAL / ERR_FATAL (not modelled: tied 0); BP: the Transaction Layer / Data Link Layer errors detected by the IP (a malformed TLP, an ECRC error with Strip ECRC) enabled in TLPBYPASS_ERR_EN')
 # ---- status (4.3.10 Tbl 76), FLR (4.3.12 Tbl 78)
 S = f'{G} 4.3.9 Tbl 75'
 row('p0_apps_pm_xmt_turnoff_i', 'input', 1, 'pm', S, 'rp', 'slow_clk; RP only: pulse requesting a PM_Turn_Off message')

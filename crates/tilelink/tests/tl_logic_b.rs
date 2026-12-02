@@ -230,12 +230,12 @@ fn responses_return_to_the_master_named_by_the_source_prefix_with_the_slave_in_t
     b.run(1);
     b.ss[0].d = Out { valid: true, beat: Beat { opcode: D_ACCESS_ACK_DATA, size: 2, source: (1 << 4) | 3, data: vec![9; 4], ..Default::default() } };
     b.run(1);
-    b.ss[1].b = Out { valid: true, beat: Beat { opcode: B_PROBE_BLOCK, size: 6, source: 0 << 4 | 2, address: 0x1040, mask: 0xf, ..Default::default() } };
+    b.ss[1].b = Out { valid: true, beat: Beat { opcode: B_PROBE_BLOCK, size: 6, source: (1 << 4) | 2, address: 0x1040, mask: 0xf, ..Default::default() } };
     b.run(12);
     let mut d: Vec<(usize, u8, u32, u32)> = b.id.iter().map(|(i, x)| (*i, x.opcode, x.source, x.sink)).collect();
     d.sort();
     assert_eq!(d, vec![(1, D_ACCESS_ACK_DATA, 3, 0), (2, D_GRANT, 7, (1 << 3) | 5)]);
-    assert_eq!(b.ib.iter().map(|(i, x)| (*i, x.source, x.address)).collect::<Vec<_>>(), vec![(0, 2, 0x1040)]);
+    assert_eq!(b.ib.iter().map(|(i, x)| (*i, x.source, x.address)).collect::<Vec<_>>(), vec![(1, 2, 0x1040)]);
     assert_eq!((b.x.stats.routed[3], b.x.stats.routed[1]), (2, 1));
 }
 
@@ -465,6 +465,32 @@ fn the_defects_change_what_they_say_they_change() {
     b.ss[1].d = Out { valid: true, beat: Beat { opcode: D_GRANT, size: 6, source: 2, sink: 5, ..Default::default() } };
     b.run(8);
     assert_eq!(b.id.iter().map(|(_, x)| x.sink).collect::<Vec<_>>(), vec![5]);
+}
+
+#[test]
+fn idle_sees_every_queue_even_when_nothing_is_registered_yet() {
+    // valid_pct 0: accepted beats stay in their queue and never reach an output register
+    for part in 0..5 {
+        let mut c = cfg(2, 2);
+        c.valid_pct = 0;
+        let mut b = Bench::new(c);
+        assert!(b.x.idle());
+        match part {
+            0 => b.send_a(0, a_get(0x100, 2, 1)),
+            1 => b.send_c(0, Beat { opcode: C_PROBE_ACK, param: REPORT_TTOT, size: 6, source: 1, address: 0x40, ..Default::default() }),
+            2 => b.send_e(0, Beat { opcode: 0, sink: 1, ..Default::default() }),
+            3 => {
+                b.ss[0].d = Out { valid: true, beat: Beat { opcode: D_ACCESS_ACK, size: 2, source: 1, ..Default::default() } };
+                b.run(3);
+            }
+            _ => {
+                b.ss[0].b = Out { valid: true, beat: Beat { opcode: B_PROBE_BLOCK, size: 6, source: 1, address: 0x40, mask: 0xf, ..Default::default() } };
+                b.run(3);
+            }
+        }
+        assert!(!b.x.idle(), "part {part}");
+        assert!(b.x.ins.iter().all(|s| !s.d.valid && !s.b.valid) && b.x.outs.iter().all(|m| !m.a.valid && !m.c.valid && !m.e.valid), "part {part}: nothing registered");
+    }
 }
 
 #[test]

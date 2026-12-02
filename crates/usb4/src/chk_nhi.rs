@@ -137,16 +137,20 @@ impl NhiChk {
             Reg::HiCtrl => self.no_autoclear = v & regs::HICTRL_NO_AUTOCLEAR != 0,
             Reg::TxBaseLo(r) | Reg::TxBaseHi(r) => {
                 self.zero.insert((false, r), false);
+                self.shadow.remove(&(regs::TX_BASE + 0x10 * r as u32 + 8));
             }
             Reg::RxBaseLo(r) | Reg::RxBaseHi(r) => {
                 self.zero.insert((true, r), false);
+                self.shadow.remove(&(regs::RX_BASE + 0x10 * r as u32 + 8));
             }
             Reg::TxSize(r) => {
                 self.zero.insert((false, r), false);
+                self.shadow.remove(&(regs::TX_BASE + 0x10 * r as u32 + 8));
                 self.ring_size.insert((false, r), v & 0xffff);
             }
             Reg::RxSize(r) => {
                 self.zero.insert((true, r), false);
+                self.shadow.remove(&(regs::RX_BASE + 0x10 * r as u32 + 8));
                 self.ring_size.insert((true, r), v & 0xffff);
             }
             Reg::TxPc(r) => {
@@ -333,7 +337,7 @@ impl NhiChk {
                         break;
                     }
                     if let Some((unused, tr)) = self.unused.get(&r).copied()
-                        && t <= tr + VACANCY_WINDOW
+                        && t <= tr + limu("I_vac", VACANCY_WINDOW)
                     {
                         let j = (self.rrvc[r / 8] >> (4 * (r % 8))) & 0xf;
                         let want = unused <= regs::vacancy_threshold(j);
@@ -359,7 +363,7 @@ impl NhiChk {
             f.push((Rule::NhiIrq, format!("interrupt vector {vector} with no unmasked pending cause for it")));
         }
         if let Some((tp, iv)) = self.last_irq[vector]
-            && t < tp + iv as Ps * regs::ITR_UNIT
+            && t < tp + iv as Ps * limu("I_itr", regs::ITR_UNIT)
         {
             f.push((Rule::NhiThrottle, format!("interrupt vector {vector} {} ns after the previous one (Interval {iv} x 256 ns)", (t - tp) / 1000)));
         }
@@ -381,7 +385,7 @@ impl NhiChk {
             }
             let v = self.vector_of(*c);
             let ready = match self.last_irq[v] {
-                Some((tp, iv)) => (tp + iv as Ps * regs::ITR_UNIT).max(*s),
+                Some((tp, iv)) => (tp + iv as Ps * limu("I_itr", regs::ITR_UNIT)).max(*s),
                 None => *s,
             };
             if t > ready + lat {

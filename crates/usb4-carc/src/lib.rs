@@ -22,12 +22,15 @@ use usb4::chk::{Checker, Proto};
 use usb4::cm::{Cm, CmIo};
 use usb4::ctrl::{Body, Ctrl};
 use usb4::net::Dir;
-use usb4::nhi::{Nhi, RxDesc, RxRing, TxDesc, TxRing};
+use usb4::nhi::{RxDesc, TxDesc};
 use usb4::pcie;
 use usb4::router::{MS, Ps, US};
 use usb4::tlp::Tlp;
 
+pub mod hostif;
 pub mod traffic;
+
+use hostif::HostIf;
 
 use traffic::{Plan, Traffic};
 
@@ -362,7 +365,7 @@ impl In {
 }
 
 pub struct Usb4Env {
-    nhi: Nhi,
+    hif: HostIf,
     nhi_n: u64,
     name: String,
     p_hi_rx: usize,
@@ -456,14 +459,10 @@ impl Foreign for Usb4Env {
         let mut chk = Checker::new();
         chk.dut_is_router = router_mode;
         chk.strict_paths = true;
-        let mut nhi = Nhi::new(1);
-        nhi.tx[0] = TxRing { enabled: true, raw: true, hop: 0, base: 0x1000, size: 16, max_payload: 256, ..Default::default() };
-        nhi.rx[0] = RxRing { enabled: true, raw: true, hop: 0, base: 0x2000, size: 64, buf_size: 256, ..Default::default() };
-        for i in 0..63u64 {
-            nhi.post_rx(0, RxDesc::posted(0x30000 + i * 0x100, 0));
-        }
+        // the driver programs the Host Interface through its Memory BAR (hostif.rs); the Connection Manager's Control Packets use ring 0
+        let hif = HostIf::new(num("USB4_NFAULT=", 0) as u32, &mut chk);
         Usb4Env {
-            nhi,
+            hif,
             nhi_n: 0,
             name: init.instance.to_string(),
             p_hi_rx: idx_out(init, "hi_rx"),
@@ -515,16 +514,16 @@ impl Foreign for Usb4Env {
         if let Some(d) = self.hi_in.push(rd(io, self.p_hi_tx)) {
             self.chk.hi(t, Dir::Up, &d);
             if let Ok((p, _)) = Tlp::from_dws(&d)
-                && self.nhi.rx_packet(&p)
+                && self.hif.rx_packet(t, &mut self.chk, &p)
             {
                 // Receive Ring 0 (Raw Mode): the Host reads the Data Buffer of the descriptor that was completed and gives the descriptor back
-                let ring = &self.nhi.rx[0];
+                let ring = &self.hif.hi.nhi.rx[0];
                 let idx = (ring.cons + ring.size - 1) % ring.size;
                 let a = ring.base + 16 * idx as u64;
-                let (lo, hi, w2) = (self.nhi.mem.read_dw(a), self.nhi.mem.read_dw(a + 4), self.nhi.mem.read_dw(a + 8));
+                let (lo, hi, w2) = (self.hif.hi.nhi.mem.read_dw(a), self.hif.hi.nhi.mem.read_dw(a + 4), self.hif.hi.nhi.mem.read_dw(a + 8));
                 let (addr, len, pdf) = (lo as u64 | ((hi as u64) << 32), if w2 & 0xfff == 0 { 4096 } else { (w2 & 0xfff) as usize }, ((w2 >> 12) & 0xf) as u8);
-                let data = self.nhi.mem.read(addr, len);
-                self.nhi.post_rx(0, RxDesc::posted(addr, 0));
+                let data = self.hif.hi.nhi.mem.read(addr, len);
+                self.hif.host_post_rx(t, &mut self.chk, 0, RxDesc::posted(addr, 0));
                 let dec = usb4::ctrl::decode(&Tlp::tunneled(pdf, 0, &data));
                 if let (true, Some(c)) = (dec.crc_ok, dec.ctrl) {
                     let _ = self.to_cm.send(ToCm::Pkt(c));
@@ -562,6 +561,7 @@ impl Foreign for Usb4Env {
             let _ = self.to_cm.send(ToCm::TrafficDone(id));
             self.cm_pending = true;
         }
+        self.hif.tick(t, &mut self.chk);
         self.chk.advance(t);
         // ---- drive
         // an input that is X (before the Router's first clock) is read as ready
@@ -592,9 +592,9 @@ impl Usb4Env {
                     // Transmit Ring 0 (Raw Mode): the Connection Manager writes the Control Packet into a Data Buffer and posts a descriptor with the PDF of the packet
                     let buf = 0x10000 + (self.nhi_n % 16) * 0x100;
                     self.nhi_n += 1;
-                    self.nhi.mem.write(buf, &tlp.payload);
-                    self.nhi.post_tx(0, TxDesc { addr: buf, len: tlp.payload.len() as u16, eof_pdf: tlp.pdf, rs: true, ie: true, ..Default::default() });
-                    for p in self.nhi.tx_run(0) {
+                    self.hif.hi.nhi.mem.write(buf, &tlp.payload);
+                    self.hif.host_post_tx(t, &mut self.chk, 0, TxDesc { addr: buf, len: tlp.payload.len() as u16, eof_pdf: tlp.pdf, rs: true, ie: true, ..Default::default() });
+                    for p in self.hif.tx_run(t, &mut self.chk, 0) {
                         self.hi_out.push_packet(&p.to_dws());
                     }
                 }
@@ -673,7 +673,7 @@ impl Usb4Env {
                     let s = self.summary.clone().unwrap().unwrap();
                     let st = &self.chk.stats;
                     io.print(&format!(
-                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} bw_nego={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} itps={} max_inflight={}\n",
+                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} bw_nego={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} itps={} nhi_bar={} nhi_irqs={} max_inflight={}\n",
                         self.name,
                         s.routers,
                         s.drom_ok,
@@ -689,6 +689,8 @@ impl Usb4Env {
                         st.tunneled,
                         st.followups,
                         self.chk.proto.itps,
+                        self.chk.nhi.accesses,
+                        self.chk.nhi.irqs,
                         self.traffic.max_inflight
                     ));
                 }

@@ -2,12 +2,15 @@
 //! Rules of the checker that follow register state the Connection Manager writes and the Routers answer (the Control Packets at the Connection Manager boundary): USB3 bandwidth
 //! negotiation. The functions return the rules found; `chk.rs` records them (so that the mutation hook sees them). Every numeric limit goes through `mutation::limu`.
 
-use crate::cfg::{Kind, adp, usb3};
+use crate::cfg::{Kind, adp, rtr, tmur, usb3};
 use crate::chk::SKEW;
 use crate::cm::decode_kind;
 use crate::ctrl::Cs;
 use crate::mutation::limu;
-use crate::router::{MS, Ps};
+use crate::net::Dir;
+use crate::ptm;
+use crate::router::{MS, Ps, US};
+use crate::tlp::Tlp;
 use crate::rules::Rule;
 use std::collections::BTreeMap;
 
@@ -15,10 +18,14 @@ pub type Found = Vec<(Rule, String)>;
 
 /// tSetHCA (Table 9-6): the time from the Connection Manager Request bit to the Host Controller Ack bit.
 pub const T_SET_HCA: Ps = 100 * MS;
+/// The time a Router may take to apply Time Posting after the Host Router Time reached the Post Time: the 2 s of CTS TD 7.030 (Time Posting #3 step 5: timeout after 12 s for a Post Time 10 s ahead).
+pub const T_POST_LATE: Ps = 2_000 * MS;
+/// How far the LocalTime of a Router may be ahead of Post Local Time + time since the activation: CTS Time Posting #5 ("within 100 msec").
+pub const POST_VALUE_SLACK_NS: u64 = 100_000_000;
 
 /// Rules that judge the Connection Manager (not reported when the Connection Manager side is a Router test stimulus).
 pub fn is_cm_rule(r: Rule) -> bool {
-    matches!(r, Rule::BwCmAccess)
+    matches!(r, Rule::BwCmAccess | Rule::PostNeedsTd)
 }
 
 /// How many Router levels a TopologyID has (0: the Host Router).
@@ -40,10 +47,41 @@ struct Bw {
     max_rate: Option<u8>,
 }
 
+/// Time Posting state of one Router (TMU Router Configuration Capability).
+#[derive(Clone, Debug, Default)]
+struct Post {
+    td: bool,
+    /// Post Local Time (TMU_RTR_CS_22, 23) and Post Time (24, 25) as the Connection Manager last wrote them.
+    local: u64,
+    pt_lo: u32,
+    pt_hi: u32,
+    /// Time Posting was activated at this time (the write of Post Time High) with this Host Router Time (ns, when known) and has not been seen applied.
+    armed: Option<(Ps, Option<u64>)>,
+    /// The last activation and whether the application was seen (Post Time read as 0): the LocalTime read after it is judged once.
+    act_t: Ps,
+    applied: bool,
+}
+
+/// What a Path of PTM ResponseD messages is, as the harness declares it (the PTM function of the Router that sends on it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PtmRole {
+    /// A Parameter Generator in Router `router` (TopologyID): a Host Router with PTM enabled, or a Device Router with Root Select.
+    Generator { router: u64 },
+    /// A Parameter Consumer in Router `router`: its ResponseD through this Path echo the Parameters received on `from`.
+    Consumer { router: u64, from: (usize, Dir, u8) },
+}
+
 #[derive(Default)]
 pub struct Ext {
+    ptm: BTreeMap<(usize, Dir, u8), PtmRole>,
+    ptm_last: BTreeMap<(usize, Dir, u8), ptm::Params>,
+    /// Consumers that received Parameters since their Time Disruption bit was last set (by Router).
+    ptm_got: BTreeMap<u64, bool>,
     kinds: BTreeMap<(u64, u8), Kind>,
     bw: BTreeMap<(u64, u8), Bw>,
+    post: BTreeMap<u64, Post>,
+    /// The latest read of the Host Router's LocalTime: (time of the Response, Nanoseconds field).
+    hr_ref: Option<(Ps, u64)>,
 }
 
 impl Ext {
@@ -54,6 +92,10 @@ impl Ext {
     /// The Connection Manager wrote `data` at `addr` of a Configuration Space (Write Request seen at the Connection Manager boundary at time `t`).
     pub fn cfg_write(&mut self, t: Ps, topo: u64, cs: Cs, adp_n: u8, addr: u16, data: &[u32]) -> Found {
         let mut f = vec![];
+        if cs == Cs::Router {
+            self.router_write(t, topo, addr, data, &mut f);
+            return f;
+        }
         if cs != Cs::Adapter || !self.gx_adapter(topo, adp_n) {
             return f;
         }
@@ -105,6 +147,10 @@ impl Ext {
     /// A Read Response of `data` from `addr` of a Configuration Space of Router `topo` (adapter `adp_n`) at time `t`.
     pub fn cfg_read(&mut self, t: Ps, topo: u64, cs: Cs, adp_n: u8, addr: u16, data: &[u32]) -> Found {
         let mut f = vec![];
+        if cs == Cs::Router {
+            self.router_read(t, topo, addr, data, &mut f);
+            return f;
+        }
         if cs != Cs::Adapter {
             return f;
         }
@@ -162,6 +208,157 @@ impl Ext {
             }
         }
         f
+    }
+
+    /// The Host Router Time (ns) at `t` as the latest read of its LocalTime says.
+    fn hr_now(&self, t: Ps) -> Option<u64> {
+        self.hr_ref.map(|(tr, ns)| if t >= tr { ns + (t - tr) / 1000 } else { ns.saturating_sub((tr - t) / 1000) })
+    }
+
+    /// The harness declares a Path of the PTM ResponseD messages of a Router's PTM function.
+    pub fn ptm_declare(&mut self, link: usize, dir: Dir, hop: u8, role: PtmRole) {
+        self.ptm.insert((link, dir, hop), role);
+    }
+
+    /// A PCIe Tunneled Packet on (link, dir): the PTM rules (11.2.4).
+    pub fn ptm_pkt(&mut self, link: usize, dir: Dir, p: &Tlp) -> Found {
+        let mut f = vec![];
+        if p.pdf != crate::pcie::PDF_TLP_DLLP {
+            return f;
+        }
+        let key = (link, dir, p.hop);
+        match ptm::classify(&p.payload) {
+            None => {}
+            Some(Err(ptm::Bad::ParamA)) => f.push((Rule::PtmParams, format!("link {link} {dir:?} HopID {}: PTM ResponseD with TMU_to_PTM_A = 0", p.hop))),
+            Some(Err(e)) => f.push((Rule::PtmFormat, format!("link {link} {dir:?} HopID {}: PTM message: {e:?}", p.hop))),
+            Some(Ok(ptm::Msg::Request { .. })) => {}
+            Some(Ok(ptm::Msg::ResponseD { params, .. })) => {
+                if let Some(role) = self.ptm.get(&key).copied() {
+                    let (router, from) = match role {
+                        PtmRole::Generator { router } => (router, None),
+                        PtmRole::Consumer { router, from } => (router, Some(from)),
+                    };
+                    let td = self.post.get(&router).is_some_and(|p| p.td);
+                    if !ptm::generator_may_answer(td) {
+                        f.push((Rule::PtmSilent, format!("Router {router:x}: PTM ResponseD while the Time Disruption bit is 1")));
+                    } else if let Some(from) = from {
+                        let got = self.ptm_got.get(&router).copied().unwrap_or(false);
+                        if !ptm::consumer_may_answer(td, got) {
+                            f.push((Rule::PtmSilent, format!("Router {router:x}: PTM ResponseD before TMU_to_PTM Parameters were received")));
+                        }
+                        if let Some(last) = self.ptm_last.get(&from)
+                            && *last != params
+                        {
+                            f.push((Rule::PtmEcho, format!("Router {router:x}: ResponseD parameters {params:?}, received {last:?}")));
+                        }
+                    }
+                }
+                self.ptm_last.insert(key, params);
+                // a Consumer whose Upstream PCIe Adapter receives these Parameters has them now
+                let consumers: Vec<u64> = self.ptm.values().filter_map(|r| match r {
+                    PtmRole::Consumer { router, from } if *from == key => Some(*router),
+                    _ => None,
+                }).collect();
+                for c in consumers {
+                    self.ptm_got.insert(c, true);
+                }
+            }
+        }
+        f
+    }
+
+    fn router_write(&mut self, t: Ps, topo: u64, addr: u16, data: &[u32], f: &mut Found) {
+        let covers = |dw: usize| (addr as usize) <= dw && dw < addr as usize + data.len();
+        let at = |dw: usize| data[dw - addr as usize];
+        let base = rtr::TMU_CAP;
+        let hr_at = self.hr_now(t);
+        let p = self.post.entry(topo).or_default();
+        if covers(base + tmur::CS_0) {
+            p.td = at(base + tmur::CS_0) & tmur::TD != 0;
+            if p.td {
+                self.ptm_got.insert(topo, false);
+            }
+        }
+        if covers(base + tmur::POST_LOCAL_LOW) {
+            p.local = (p.local & !0xffff_ffff) | at(base + tmur::POST_LOCAL_LOW) as u64;
+        }
+        if covers(base + tmur::POST_LOCAL_LOW + 1) {
+            p.local = (p.local & 0xffff_ffff) | ((at(base + tmur::POST_LOCAL_LOW + 1) as u64) << 32);
+        }
+        if covers(base + tmur::POST_TIME_LOW) {
+            p.pt_lo = at(base + tmur::POST_TIME_LOW);
+        }
+        if covers(base + tmur::POST_TIME_LOW + 1) {
+            p.pt_hi = at(base + tmur::POST_TIME_LOW + 1);
+            // Time Posting is activated by the write of Post Time High (7.6.3)
+            if !p.td {
+                f.push((Rule::PostNeedsTd, format!("Router {topo:x}: Time Posting activated while the Time Disruption bit is 0")));
+            }
+            p.armed = Some((t, hr_at));
+            p.act_t = t;
+            p.applied = false;
+            if topo == 0 {
+                self.hr_ref = None;
+            }
+        }
+    }
+
+    fn router_read(&mut self, t: Ps, topo: u64, addr: u16, data: &[u32], f: &mut Found) {
+        let covers = |dw: usize| (addr as usize) <= dw && dw < addr as usize + data.len();
+        let at = |dw: usize| data[dw - addr as usize];
+        let base = rtr::TMU_CAP;
+        let hr_at = self.hr_now(t);
+        let (l, m, h) = (base + tmur::LOCAL_LOW, base + tmur::LOCAL_MID, base + tmur::LOCAL_HIGH_TSPI);
+        if covers(l) && covers(m) && covers(h) {
+            // LocalTime: 80 bits, nanoseconds in bits 79:16 (Figure 7-2)
+            let ns = (((at(h) & 0xffff) as u64) << 48) | ((at(m) as u64) << 16) | (at(l) >> 16) as u64;
+            if topo == 0 {
+                self.hr_ref = Some((t, ns));
+            }
+            let p = self.post.entry(topo).or_default();
+            if p.applied {
+                p.applied = false;
+                let hi = p.local.saturating_add((t.saturating_sub(p.act_t)) / 1000).saturating_add(limu("T_postv", POST_VALUE_SLACK_NS));
+                if ns < p.local || ns > hi {
+                    f.push((Rule::PostValue, format!("Router {topo:x}: LocalTime {ns} ns after Time Posting of {} ns (activated {} us ago)", p.local, (t - p.act_t) / US)));
+                }
+            }
+        }
+        let (pl, ph) = (base + tmur::POST_TIME_LOW, base + tmur::POST_TIME_LOW + 1);
+        if covers(pl) && covers(ph) {
+            let (lo, hi) = (at(pl), at(ph));
+            let p = self.post.entry(topo).or_default();
+            let pt = ((p.pt_hi as u64) << 32) | p.pt_lo as u64;
+            if lo == 0 && hi == 0 {
+                match p.armed.take() {
+                    Some((ta, hr_arm)) => {
+                        // the Router applied Time Posting: not before the Host Router Time reached the Post Time
+                        if let Some(hr) = hr_at
+                            && pt > 0
+                            && hr + SKEW / 1000 < pt
+                        {
+                            f.push((Rule::PostArm, format!("Router {topo:x}: Time Posting applied with the Host Router Time {hr} ns below the Post Time {pt} ns")));
+                        }
+                        let _ = (ta, hr_arm);
+                        p.applied = true;
+                    }
+                    None => {
+                        if pt != 0 {
+                            f.push((Rule::PostArm, format!("Router {topo:x}: Post Time cleared without Time Posting being activated (Post Time {pt})")));
+                        }
+                    }
+                }
+            } else if let Some((ta, hr_arm)) = p.armed
+                && let Some(hr0) = hr_arm
+            {
+                // still pending: due when the Host Router Time reaches the Post Time (at once when it already had), plus the time the Router may take
+                let due = ta + pt.saturating_sub(hr0) * 1000 + limu("T_post_late", T_POST_LATE);
+                if t > due + SKEW {
+                    f.push((Rule::PostLate, format!("Router {topo:x}: Post Time {pt} still set {} ms after the activation", (t - ta) / MS)));
+                    p.armed = None;
+                }
+            }
+        }
     }
 
     /// Time passes (nothing waits on a timer yet).

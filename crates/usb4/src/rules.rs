@@ -86,6 +86,10 @@ rule_enum! {
         TmuResponseTime => ("U4-T5", "USB4 7.3.1.1, Table 7-2", "a Delay Response follows its Delay Request within RespTimeout (1 us, recommended value of Tables 7-2, 7-5)"),
         TmuFollowUpTime => ("U4-T6", "USB4 7.3.1, Tables 7-2, 7-4", "the Downstream Facing Port sends the Follow-Up Packet within SendTimeout (8 us, recommended value) of its Delay Response or of the Delay Response it received"),
         TmuUnsupported => ("U4-T7", "ECN-V2 Configuration and Behavior When TMU is Disabled, USB4 7 CM note", "the Connection Manager does not enable time synchronization on a Downstream Facing Port whose Router reports Time Synchronization Protocol Not Supported"),
+        PostArm => ("U4-T8", "USB4 7.6.3, 8.2.1.2", "Time Posting is activated only by a write of Post Time High, and a Router clears Post Time Low / High (updates its Local Time) only when the Host Router Time Nanoseconds field has reached the Post Time"),
+        PostValue => ("U4-T9", "USB4 7.6.3, CTS TMU Time Posting #1..#5", "after Time Posting the LocalTime counter reads at least the Post Local Time and at most the Post Local Time plus the time since the activation plus 100 ms"),
+        PostLate => ("U4-T10", "USB4 7.6.3, CTS TD 7.030 Time Posting #3 step 5", "a Router clears Post Time Low / High within 2 s of the Host Router Time reaching it (activation time for an immediate post)"),
+        PostNeedsTd => ("U4-T11", "USB4 7.6.4 CM note", "the Connection Manager sets the Time Disruption bit before it activates Time Posting"),
         // ---- D: DROM ----------------------------------------------------------------------------------------------------------------
         DromHeader => ("U4-D1", "DROM 5, Table 5-1", "the DROM header has zero reserved bytes, Version 3, a Length that fits the image and zero reserved Length bits"),
         DromCrc => ("U4-D2", "DROM 5, Table 5-1", "the CRC32 (CRC-32C) covers the DROM from the Version field for Length bytes"),
@@ -96,6 +100,10 @@ rule_enum! {
         PcieSegments => ("U4-X2", "USB4 11.1.1.1.3", "a TLP larger than 252 bytes with its DLLPs is sent as one PDF 3 packet of 252 payload bytes followed by PDF 4 packets of 252 bytes and a last one of up to 252 bytes; a PDF 4 packet does not follow a complete TLP"),
         PcieAggregation => ("U4-X3", "USB4 11.1.1.1.3", "a Tunneled Packet carries at most 2 DLLPs (3 with Extended Encapsulation), or at most 1 DLLP (2) followed by one TLP"),
         PcieNullified => ("U4-X4", "USB4 11.1.1.1.3, Table 11-1", "a nullified TLP is ended by a PDF 7 (EDB) packet after the pieces of the TLP, never sent as a complete PDF 3 packet"),
+        PtmFormat => ("U4-X5", "USB4 11.2.4.1, Figure 11-8", "a PTM ResponseD Tunneled Packet is one PDF 3 packet of 28 bytes: the TLP Pre-Header, TLP header byte 0 = 74h and byte 3 = 01h, message code 53h, TMU_to_PTM_B, TMU_to_PTM_A and a valid LCRC; a PTM Request is the message code 52h with header byte 0 = 34h"),
+        PtmParams => ("U4-X6", "USB4 11.2.4.3", "TMU_to_PTM_A of a PTM ResponseD is not 0 (a 32 bit fixed-point slope of 0 < A < 2, binary point between bit 31 and bit 30)"),
+        PtmEcho => ("U4-X7", "USB4 11.2.4.2", "the TMU_to_PTM Parameters a Parameter Consumer sends in a PTM ResponseD through a Downstream PCIe Adapter equal the last ones received on its Upstream PCIe Adapter"),
+        PtmSilent => ("U4-X8", "USB4 11.2.4.1, 11.2.4.2", "a Parameter Generator sends no PTM ResponseD while the Time Disruption bit of its Router is 1b, and a Parameter Consumer none while it is 1b or before it received TMU_to_PTM Parameters after the bit was cleared"),
         // ---- U: USB3 tunneling ------------------------------------------------------------------------------------------------------
         Usb3Pdf => ("U4-U1", "USB4 9.1.1, Table 9-2", "a USB3 Tunneled Packet has a PDF defined for its Adapter (Gen X: 0..7, Gen T: 0, 2..7 and Eh)"),
         Usb3LinkCommand => ("U4-U2", "USB4 9.1.1.3, Figures 9-3, 9-4", "a Gen X Link Command packet is 2 DWs: SLC SLC SLC EPF and the Link Command Word twice with a valid CRC-5; a Gen T coalesced Link Command is 1 or 2 DWs"),

@@ -363,6 +363,10 @@ impl Checker {
                 self.v(Rule::PmFormat, format!("PM Packet payload {:02x?}", p.payload));
             }
         }
+        if self.declared.get(&(link, dir, p.hop)) == Some(&Proto::Pcie) {
+            let f = self.ext.ptm_pkt(link, dir, p);
+            self.put_ext(f);
+        }
         if let Some(pr) = self.declared.get(&(link, dir, p.hop)).copied() {
             let t = self.t;
             for (r, m) in self.proto.tunneled(t, link, dir, pr, p) {
@@ -491,6 +495,11 @@ impl Checker {
     }
 
     // ---- time -------------------------------------------------------------------------------------------------------------------
+
+    /// The harness declares a Path that carries the PTM ResponseD messages of the PTM function of a Router.
+    pub fn ptm_declare(&mut self, link: usize, dir: Dir, hop: u8, role: crate::chk_ext::PtmRole) {
+        self.ext.ptm_declare(link, dir, hop, role);
+    }
 
     /// The harness declares the Host Interface under test: the number of rings (Total Paths) and the interrupt mode (MSI-X or MSI).
     pub fn nhi_declare(&mut self, n: usize, msix: bool) {

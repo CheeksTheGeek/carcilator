@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use usb4::Rule;
-use usb4::cfg::{Kind, PathEntry, adp, rtr};
+use usb4::cfg::{Kind, PathEntry, adp, rtr, tmur};
 use usb4::cfg::usb3 as usb3c;
 use usb4::chk::Proto;
 use usb4::chk_proto::TsKind;
@@ -423,6 +423,63 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             b[12] = 1;
             w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &b));
         }
+        PtmFormat | PtmParams | PtmEcho | PtmSilent => {
+            use usb4::chk_ext::PtmRole;
+            use usb4::ptm::{self, Params};
+            let good = Params { a: 0x801a_f55d, b: -1_234_567_890_123 };
+            w.c.declare_path(0, Dir::Down, 9, Proto::Pcie);
+            match r {
+                PtmFormat => {
+                    let mut p = ptm::response_d(9, 0x1b, 0x5620, 0, &good);
+                    p.payload[25] ^= 1;
+                    w.pkt(Dir::Down, &p);
+                }
+                PtmParams => w.pkt(Dir::Down, &ptm::response_d(9, 0x1b, 0x5620, 0, &Params { a: 0, b: 5 })),
+                PtmEcho => {
+                    w.c.declare_path(0, Dir::Down, 12, Proto::Pcie);
+                    w.c.ptm_declare(0, Dir::Down, 9, PtmRole::Consumer { router: 1, from: (0, Dir::Down, 12) });
+                    w.pkt(Dir::Down, &ptm::response_d(12, 1, 0x5620, 0, &good));
+                    w.pkt(Dir::Down, &ptm::response_d(9, 2, 0x5620, 0, &Params { a: good.a + 1, b: good.b }));
+                }
+                _ => {
+                    w.enumerate(&[], 9, 12);
+                    w.c.ptm_declare(0, Dir::Down, 9, PtmRole::Generator { router: 0 });
+                    w.write_router(&[], (rtr::TMU_CAP + tmur::CS_0) as u16, vec![tmur::TD], 5);
+                    w.pkt(Dir::Down, &ptm::response_d(9, 3, 0x5620, 0, &good));
+                }
+            }
+        }
+        PostNeedsTd => {
+            w.enumerate(&[], 9, 12);
+            w.write_router(&[], (rtr::TMU_CAP + tmur::POST_TIME_LOW + 1) as u16, vec![0], 5);
+        }
+        PostArm => {
+            w.enumerate(&[], 9, 12);
+            w.write_router(&[], (rtr::TMU_CAP + tmur::POST_TIME_LOW) as u16, vec![5], 5);
+            w.router_read(&[], (rtr::TMU_CAP + tmur::POST_TIME_LOW) as u16, vec![0, 0], 6);
+        }
+        PostValue => {
+            w.enumerate(&[], 9, 12);
+            let b = rtr::TMU_CAP;
+            w.write_router(&[], (b + tmur::CS_0) as u16, vec![tmur::TD | 0x0320_0000], 5);
+            w.write_router(&[], (b + tmur::POST_LOCAL_LOW) as u16, vec![1_000_000, 0], 6);
+            w.write_router(&[], (b + tmur::POST_TIME_LOW) as u16, vec![1, 0], 7);
+            w.router_read(&[], (b + tmur::POST_TIME_LOW) as u16, vec![0, 0], 8);
+            w.router_read(&[], (b + tmur::LOCAL_LOW) as u16, vec![500 << 16, 0, 0], 9);
+        }
+        PostLate => {
+            w.enumerate(&[], 9, 12);
+            w.unlock(&[], 1);
+            w.enumerate(&[1], 9, 12);
+            let b = rtr::TMU_CAP;
+            // the Host Router Time is read, then Time Posting of the Device Router 1 ns ahead is activated and never completes
+            w.router_read(&[], (b + tmur::LOCAL_LOW) as u16, vec![10_000_000 << 16, (10_000_000u64 >> 16) as u32, 0], 5);
+            w.write_router(&[1], (b + tmur::CS_0) as u16, vec![tmur::TD | 0x0320_0000], 6);
+            w.write_router(&[1], (b + tmur::POST_LOCAL_LOW) as u16, vec![1_000_000, 0], 7);
+            w.write_router(&[1], (b + tmur::POST_TIME_LOW) as u16, vec![10_000_001, 0], 8);
+            w.step(3_000_000);
+            w.router_read(&[1], (b + tmur::POST_TIME_LOW) as u16, vec![10_000_001, 0], 9);
+        }
         HcaTime => {
             w.adp_kind(&[], 5, Kind::Usb3GxDown, 1);
             w.adp_write(&[], 5, (adp::CAPS + usb3c::CS_2) as u16, vec![usb3c::CMR], 2);
@@ -529,7 +586,6 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
                 NhiStatus => {
                     w.nhi_wr(&mut h, nr::ISS, 1);
                     w.nhi_rd(&mut h, nr::ISR);
-                    w.nhi_rd(&mut h, nr::ISR);
                 }
                 NhiIrq => {
                     w.nhi_wr(&mut h, nr::ISS, 1);
@@ -544,6 +600,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
                 }
                 NhiVacancy => {
                     w.nhi_wr(&mut h, nr::RX_BASE + 12, 16);
+                    w.nhi_wr(&mut h, nr::RX_CTRL, nr::RC_VALID | nr::RC_RAW);
                     w.nhi_wr(&mut h, nr::RX_BASE + 8, 8);
                     w.nhi_wr(&mut h, nr::RRVC, 4);
                     w.nhi_rd(&mut h, nr::RX_BASE + 8);

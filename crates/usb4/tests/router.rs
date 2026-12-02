@@ -62,6 +62,42 @@ fn usb3_bandwidth_negotiation_follows_figures_9_12_and_9_13() {
 }
 
 #[test]
+fn time_posting_updates_the_local_time_immediately_or_when_the_host_router_time_arrives() {
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    let day15: u64 = 15 * 24 * 3600 * 1_000_000_000;
+    // CTS Time Posting #1: Post Time 1 posts at once
+    let lt = cm.post_time(1, day15, 1, 50 * MS).unwrap();
+    assert!(lt >= day15 && lt < day15 + 1_000_000, "LocalTime {lt}");
+    // CTS Time Posting #3 scaled: 3 ms ahead of the Host Router Time
+    let hr = cm.read_local_time(0).unwrap();
+    let t0 = cm.io.now;
+    let lt = cm.post_time(1, 7 * day15, hr + 3_000_000, 50 * MS).unwrap();
+    let took = cm.io.now - t0;
+    assert!(took >= 2_900_000_000, "posting came {} ns after the request, before the Post Time", took / 1000);
+    assert!(lt >= 7 * day15 && lt < 7 * day15 + 1_000_000, "LocalTime {lt}");
+    // the Host Router itself can be posted
+    let lt0 = cm.post_time(0, 3 * day15, 1, 50 * MS).unwrap();
+    assert!(lt0 >= 3 * day15);
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    assert!(c.viol.is_empty(), "{:?}", c.viol.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+    assert!(!c.rules().contains(&usb4::Rule::PostLate));
+}
+
+#[test]
+fn a_router_that_applies_time_posting_at_once_is_early() {
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    cm.io.routers[1].post_early = true;
+    let hr = cm.read_local_time(0).unwrap();
+    cm.post_time(1, 1_000_000, hr + 200_000_000, 50 * MS).unwrap();
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    assert_eq!(c.rules().into_iter().collect::<Vec<_>>(), vec![usb4::Rule::PostArm]);
+}
+
+#[test]
 fn path_zero_only_takes_counter_fields() {
     let mut ps = usb4::cfg::PathSpace::new(usb4::cfg::Kind::Lane { upstream: true, lane1: false }, 31);
     let before = ps.read(0).unwrap();

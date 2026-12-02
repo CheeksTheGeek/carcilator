@@ -8,7 +8,7 @@ use crate::ctrl::{self, Body, Cs, Ctrl, Route, ev};
 use crate::drom;
 use crate::net::{CM_TIMEOUT, Domain};
 use crate::ops;
-use crate::router::{MS, Ps};
+use crate::router::{MS, Ps, US};
 use crate::tlp::Tlp;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -650,6 +650,40 @@ impl<I: CmIo> Cm<I> {
         let dfp = *cpath.last().unwrap();
         self.write(&parent_path, Cs::Adapter, dfp, off, &data)?;
         Ok(true)
+    }
+
+    /// The Nanoseconds field of the LocalTime of router `r` (TMU_RTR_CS_1..3, read together: Register Locking Mechanism, 8.2.1.2.1).
+    pub fn read_local_time(&mut self, r: usize) -> Res<u64> {
+        let path = self.routers[r].path.clone();
+        let d = self.read(&path, Cs::Router, 0, (rtr::TMU_CAP + tmur::LOCAL_LOW) as u16, 3)?;
+        Ok((((d[2] & 0xffff) as u64) << 48) | ((d[1] as u64) << 16) | (d[0] >> 16) as u64)
+    }
+
+    /// The Post Time Mechanism (7.6.3, CTS Time Posting #1 / #3): set the Time Disruption bit, write the Post Local Time, activate with Post Time High = FFFFFFFFh, write Post Time Low
+    /// and High (1 for an immediate post), poll Post Time until the Router clears it (at most `wait`), read the LocalTime, clear the Time Disruption bit. Returns the LocalTime (ns).
+    pub fn post_time(&mut self, r: usize, local_ns: u64, post_ns: u64, wait: Ps) -> Res<u64> {
+        let path = self.routers[r].path.clone();
+        let b = rtr::TMU_CAP;
+        let cs0 = self.read(&path, Cs::Router, 0, (b + tmur::CS_0) as u16, 1)?[0];
+        self.write(&path, Cs::Router, 0, (b + tmur::CS_0) as u16, &[cs0 | tmur::TD])?;
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_LOCAL_LOW) as u16, &[local_ns as u32, (local_ns >> 32) as u32])?;
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16 + 1, &[u32::MAX])?;
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16, &[post_ns as u32])?;
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16 + 1, &[(post_ns >> 32) as u32])?;
+        let start = self.io.now();
+        loop {
+            let d = self.read(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16, 2)?;
+            if d[0] == 0 && d[1] == 0 {
+                break;
+            }
+            if self.io.now() - start > wait {
+                return Err(CmErr::Other(format!("Time Posting of router {r} did not complete within {} us", wait / US)));
+            }
+            self.io.wait(100 * US);
+        }
+        let lt = self.read_local_time(r)?;
+        self.write(&path, Cs::Router, 0, (b + tmur::CS_0) as u16, &[cs0 & !tmur::TD])?;
+        Ok(lt)
     }
 
     /// USB3 bandwidth negotiation with the Internal USB3 Host Controller of the Host Router (USB4 9.1.2, Figure 9-13): wait for Ack = 0, set Request, wait for Ack = 1, read the Consumed

@@ -155,6 +155,14 @@ impl W {
         self.c.advance(self.t);
     }
 
+    /// A Read Request of the Router Configuration Space answered with `data`.
+    pub fn router_read(&mut self, path: &[u8], addr: u16, data: Vec<u32>, sn: u8) {
+        let route = Route::to_router(path);
+        let size = data.len() as u8;
+        self.hi(Dir::Down, &Ctrl { route, body: Body::ReadReq { addr, size, adp: 0, cs: Cs::Router, sn } });
+        self.hi(Dir::Up, &Ctrl { route: route.response(), body: Body::ReadResp { addr, size, adp: 1, cs: Cs::Router, sn, data } });
+    }
+
     /// A Write Request of the Adapter Configuration Space and its Write Response.
     pub fn adp_write(&mut self, path: &[u8], a: u8, addr: u16, data: Vec<u32>, sn: u8) {
         let route = Route::to_router(path);

@@ -148,6 +148,11 @@ pub struct Router {
     hca_req: Vec<Option<Ps>>,
     /// What the Internal USB3 Host Controller would consume (upstream, downstream) in units of the bandwidth fields.
     pub usb3_demand: (u32, u32),
+    /// Time Posting (7.6.3): the LocalTime counter is the Router's time plus this offset in ns; `post_armed` after the write of Post Time High. Defect `post_early`: the Post Time is
+    /// applied at once, whatever the Host Router Time.
+    pub lt_off: i64,
+    post_armed: bool,
+    pub post_early: bool,
     pub stats: Stats,
 }
 
@@ -312,6 +317,9 @@ impl Router {
             hca_delay: 20 * US,
             hca_req: vec![None; n_adp],
             usb3_demand: (300, 500),
+            lt_off: 0,
+            post_armed: false,
+            post_early: false,
             stats: Stats::default(),
         };
         r.reset_cs_defaults();
@@ -863,9 +871,29 @@ impl Router {
         }
     }
 
+    /// LocalTime in ns with a 16 bit fraction (80 bits): the Router's clock is simulation time, shifted by Time Posting.
+    fn local_time(&self) -> u128 {
+        (((self.now as u128 * 65536) / 1000) as i128 + ((self.lt_off as i128) << 16)) as u128 & ((1u128 << 80) - 1)
+    }
+
+    /// The Host Router Time in ns: the Host Router's own LocalTime; a Device Router follows the Host Router's clock.
+    fn hr_time_ns(&self) -> u64 {
+        if self.spec.host { (self.local_time() >> 16) as u64 } else { self.now / 1000 }
+    }
+
     pub fn read_space(&mut self, cs: Cs, adp_num: u8, dw: usize) -> u32 {
         match cs {
-            Cs::Router => self.cs.read(dw).unwrap_or(0),
+            Cs::Router => {
+                if dw == rtr::TMU_CAP + tmur::LOCAL_LOW {
+                    // Register Locking Mechanism (8.2.1.2.1): reading the Low DW latches the three DWs of the counter
+                    let lt = self.local_time();
+                    let h = rtr::TMU_CAP + tmur::LOCAL_HIGH_TSPI;
+                    self.cs.regs[rtr::TMU_CAP + tmur::LOCAL_LOW] = lt as u32;
+                    self.cs.regs[rtr::TMU_CAP + tmur::LOCAL_MID] = (lt >> 32) as u32;
+                    self.cs.regs[h] = (self.cs.regs[h] & 0xffff_0000) | ((lt >> 64) as u32 & 0xffff);
+                }
+                self.cs.read(dw).unwrap_or(0)
+            }
             Cs::Adapter => self.adapters[adp_num as usize].cs.read(dw).unwrap_or(0),
             Cs::Path => self.adapters[adp_num as usize].paths.read(dw).unwrap_or(0),
             Cs::Counters => self.adapters[adp_num as usize].counters.read(dw).unwrap_or(0),
@@ -921,6 +949,7 @@ impl Router {
                     self.exec_op();
                 }
             }
+            d if d == rtr::TMU_CAP + tmur::POST_TIME_LOW + 1 => self.post_armed = true,
             _ => {}
         }
     }
@@ -1081,6 +1110,18 @@ impl Router {
     /// Time-driven work: retransmission, credit grants, credit sync. Call regularly (the model is correct for any call rate up to the periods used).
     pub fn tick(&mut self, now: Ps) {
         self.now = now;
+        if self.post_armed {
+            // Time Posting (7.6.3): when Post Time > 0 and <= the Nanoseconds field of the Host Router Time, LocalTime takes the Post Local Time and Post Time clears
+            let c = rtr::TMU_CAP + tmur::POST_TIME_LOW;
+            let pt = ((self.cs.regs[c + 1] as u64) << 32) | self.cs.regs[c] as u64;
+            if pt > 0 && (pt <= self.hr_time_ns() || self.post_early) {
+                let local = (((self.cs.regs[rtr::TMU_CAP + tmur::POST_LOCAL_LOW + 1] as u64) << 32) | self.cs.regs[rtr::TMU_CAP + tmur::POST_LOCAL_LOW] as u64) as i64;
+                self.lt_off = local.wrapping_sub((now / 1000) as i64);
+                self.cs.regs[c] = 0;
+                self.cs.regs[c + 1] = 0;
+                self.post_armed = false;
+            }
+        }
         if self.spec.host {
             for n in 1..self.adapters.len() {
                 if !matches!(self.adapters[n].kind, Kind::Usb3GxDown) {

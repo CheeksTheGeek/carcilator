@@ -185,6 +185,8 @@ pub struct NhiRegs {
     /// MSI-X (up to 16 vectors) or MSI (one vector).
     pub msix: bool,
     isr: Vec<u32>,
+    /// Causes raised through Interrupt Status Set (defect 3 hides them in the Interrupt Status register).
+    iss_set: Vec<u32>,
     imr: Vec<u32>,
     ivar: Vec<u32>,
     rrvc: Vec<u32>,
@@ -217,6 +219,7 @@ impl NhiRegs {
             n,
             msix,
             isr: vec![],
+            iss_set: vec![],
             imr: vec![],
             ivar: vec![],
             rrvc: vec![],
@@ -246,7 +249,13 @@ impl NhiRegs {
     fn reset_regs(&mut self) {
         let n = self.n;
         self.nhi = Nhi::new(n);
+        // Descriptor Ring n carries the Tunneled Packets of HopID n (12)
+        for r in 0..n {
+            self.nhi.tx[r].hop = r as u8;
+            self.nhi.rx[r].hop = r as u8;
+        }
         self.isr = vec![0; words(3 * n)];
+        self.iss_set = vec![0; words(3 * n)];
         self.imr = vec![0; words(3 * n)];
         self.ivar = vec![0; (3 * n).div_ceil(8)];
         self.rrvc = vec![0; n.div_ceil(8)];
@@ -309,6 +318,10 @@ impl NhiRegs {
 
     /// Receive Ring Vacancy (12.5.1): the status bit of ring `r` follows "unused descriptors <= threshold".
     fn update_vacancy(&mut self, now: Ps, r: usize) {
+        if !self.nhi.rx[r].enabled {
+            self.vacant[r] = false;
+            return;
+        }
         let ring = &self.nhi.rx[r];
         let size = ring.size as u32;
         let unused = if size == 0 { 0 } else { (ring.prod as u32 + size - ring.cons as u32) % size };
@@ -410,11 +423,12 @@ impl NhiRegs {
             Reg::RxCtrl(r) => self.rx_ctrl[r],
             Reg::RxPdf(r) => ((self.nhi.rx[r].sof_mask as u32) << 16) | self.nhi.rx[r].eof_mask as u32,
             Reg::Isr(w) => {
-                let v = self.isr[w];
-                if self.hi_ctrl & HICTRL_NO_AUTOCLEAR == 0 && self.fault != 3 {
+                let shown = if self.fault == 3 { self.isr[w] & !self.iss_set[w] } else { self.isr[w] };
+                if self.hi_ctrl & HICTRL_NO_AUTOCLEAR == 0 {
                     self.isr[w] = 0;
+                    self.iss_set[w] = 0;
                 }
-                v
+                shown
             }
             Reg::Isc(_) | Reg::Iss(_) | Reg::Imc(_) | Reg::Ims(_) => 0,
             Reg::Imr(w) => self.imr[w],
@@ -519,6 +533,7 @@ impl NhiRegs {
                 x.tx_e2e_hop = ((v >> 12) & 0x7f) as u8;
                 x.enabled = v & RC_VALID != 0 && x.size != 0;
                 self.rx_ns[r] = v & RC_NS != 0;
+                self.update_vacancy(now, r);
             }
             Reg::RxPdf(r) => {
                 // bits 0, 15, 16 and 31 are always 0 (Table 12-27)
@@ -528,6 +543,7 @@ impl NhiRegs {
             Reg::Isc(w) => self.isr[w] &= !v,
             Reg::Iss(w) => {
                 let m = v & self.valid_mask(w);
+                self.iss_set[w] |= m;
                 for b in 0..32 {
                     if m >> b & 1 == 1 {
                         self.raise(now, w * 32 + b);

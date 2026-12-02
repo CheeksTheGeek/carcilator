@@ -19,7 +19,8 @@ pub const FMT_TYPE_MSG: u8 = 0x34;
 /// Payload length of a PTM ResponseD Tunneled Packet (Figure 11-8: Length = 1Ch).
 pub const RESPONSE_D_LEN: usize = 28;
 
-/// The TMU_to_PTM Parameters (11.2.4.3): `a` is a 32 bit fixed-point value with the binary point between bit 31 and bit 30 (value `a / 2^30`, 0 < value < 2), `b` the PTM Master Time
+/// The TMU_to_PTM Parameters (11.2.4.3): `a` is a 32 bit fixed-point value with the binary point between bit 31 and bit 30 (value `a / 2^31`, 0 < value < 2: 0.5 is 4000_0000h, 1.5 is
+/// C000_0000h), `b` the PTM Master Time
 /// intercept in nanoseconds, two's complement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Params {
@@ -30,7 +31,7 @@ pub struct Params {
 impl Params {
     /// The slope as a real number.
     pub fn slope(&self) -> f64 {
-        self.a as f64 / (1u64 << 30) as f64
+        self.a as f64 / (1u64 << 31) as f64
     }
 
     /// 11.2.4.3: A is valid when it lies in (0, 1) (bit 31 clear, not 0) or in [1, 2) (bit 31 set).
@@ -39,24 +40,24 @@ impl Params {
     }
 }
 
-/// `(a * tmu) >> 30` with the 64 bit result of the multiplication kept whole (the product of a 32 bit and a 64 bit value needs 96 bits).
+/// `(a * tmu) >> 31` with the 64 bit result of the multiplication kept whole (the product of a 32 bit and a 64 bit value needs 96 bits).
 fn mul_a(a: u32, tmu: u64) -> i128 {
-    (a as i128 * tmu as i128) >> 30
+    (a as i128 * tmu as i128) >> 31
 }
 
 /// 11.2.4.3.1: the TMU_to_PTM Parameters from two samples `(tmu0, ptm0)`, `(tmu1, ptm1)` of the Nanosecond field of the TMU Host Router Time and the PTM Master Time:
-/// A_ideal[63:0] = (ptm1 - ptm0) / (tmu1 - tmu0) with the binary point between bit 63 and bit 62, B_ideal = ptm1 - A_ideal * tmu1, ptm_error = ptm1 - (A_ideal[63:32] * tmu1 + B_ideal),
+/// A_ideal[63:0] = (ptm1 - ptm0) / (tmu1 - tmu0) with the binary point between bit 63 and bit 62 (value / 2^63), B_ideal = ptm1 - A_ideal * tmu1, ptm_error = ptm1 - (A_ideal[63:32] * tmu1 + B_ideal),
 /// TMU_to_PTM_A = A_ideal[63:32], TMU_to_PTM_B = B_ideal + ptm_error. `None` when the samples have the same TMU time or PTM time runs backwards.
 pub fn params(tmu0: u64, ptm0: u64, tmu1: u64, ptm1: u64) -> Option<Params> {
     if tmu1 <= tmu0 || ptm1 <= ptm0 {
         return None;
     }
-    let a_ideal: u128 = (((ptm1 - ptm0) as u128) << 62) / (tmu1 - tmu0) as u128;
+    let a_ideal: u128 = (((ptm1 - ptm0) as u128) << 63) / (tmu1 - tmu0) as u128;
     if a_ideal >> 64 != 0 {
         return None;
     }
     let a32 = (a_ideal >> 32) as u32;
-    let b_ideal: i128 = ptm1 as i128 - ((a_ideal as i128 * tmu1 as i128) >> 62);
+    let b_ideal: i128 = ptm1 as i128 - ((a_ideal as i128 * tmu1 as i128) >> 63);
     let ptm_error: i128 = ptm1 as i128 - (mul_a(a32, tmu1) + b_ideal);
     Some(Params { a: a32, b: (b_ideal + ptm_error) as i64 })
 }

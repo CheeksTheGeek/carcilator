@@ -65,6 +65,11 @@ RUNS=(
   "hs16|FAIL:USB-P9|+FAULT=1"
   "hs16|FAIL:USB-L8|+FAULT=5"
   "hs16|FAIL:UTMI-U1|+FAULT=6"
+  "fs8|PASS|+USB_ZLP|$FEAT,zlp"
+  "fs8|FAIL:USB-X12|+USB_ZLP +USB_HFAULT=4"
+  "fs16|PASS|+USB_ZLP|$FEAT,zlp"
+  "hs8|PASS|+USB_ZLP|$HSFEAT,zlp"
+  "hs8|FAIL:USB-X12|+USB_ZLP +USB_HFAULT=4"
 )
 
 want=("$@")

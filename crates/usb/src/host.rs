@@ -5,7 +5,8 @@
 
 use crate::Ps;
 use crate::bus::{Bus, RxMsg, TxReq};
-use crate::desc::{EpDesc, EpType, Setup, dtype, parse_endpoints};
+use crate::desc::{EpDesc, EpType, Setup, dtype, parse_endpoints, parse_interfaces};
+use crate::xfer::{PktEnd, PktRec, XferRec};
 use crate::line::{Line, Speed, TxOpts};
 use crate::pkt::{Packet, Parsed, Pid};
 use std::collections::HashMap;
@@ -51,11 +52,14 @@ pub struct HostCfg {
     /// After a selective suspend the SOFs continue on the frame grid they had before (Phase-locked SOFs ECN, 7.1.7.7 / 10.2.3); false
     /// restarts the grid at the end of resume (a defect, for the negative run of rule USB-L10).
     pub sof_lock: bool,
+    /// Defect for the negative run of rule USB-X12: `bulk_out_term` leaves out the zero-length packet that ends a transfer whose length
+    /// is a multiple of wMaxPacketSize (the gap the usbclass bridge used to count).
+    pub zlp_omit: bool,
 }
 
 impl Default for HostCfg {
     fn default() -> HostCfg {
-        HostCfg { retries: 3, nak_limit: 400, hs_capable: true, sof: true, gap_fs: 4.0, gap_hs: 100.0, resp_fs: 4.0, resp_hs: 24.0, reset_ps: 10 * MS, resume_ps: 22 * MS, resume_recovery_ps: 10 * MS + 100 * US, takeover_ps: 2 * MS, sof_lock: true }
+        HostCfg { retries: 3, nak_limit: 400, hs_capable: true, sof: true, gap_fs: 4.0, gap_hs: 100.0, resp_fs: 4.0, resp_hs: 24.0, reset_ps: 10 * MS, resume_ps: 22 * MS, resume_recovery_ps: 10 * MS + 100 * US, takeover_ps: 2 * MS, sof_lock: true, zlp_omit: false }
     }
 }
 
@@ -76,6 +80,13 @@ pub struct Host<B: Bus> {
     pub cfg_desc: Vec<u8>,
     pub endpoints: Vec<EpDesc>,
     tog: HashMap<(u8, bool), bool>,
+    /// The active alternate setting of every interface (SET_INTERFACE, USB 2.0 9.4.10); absent: setting 0.
+    pub alts: HashMap<u8, u8>,
+    /// Every bulk transfer ended by a short packet, for rule USB-X12 (`usb::xfer::check`).
+    pub xfer_log: Vec<XferRec>,
+    /// Record every data packet of a non-SETUP transaction in `pkt_log` (off by default).
+    pub log_pkts: bool,
+    pub pkt_log: Vec<PktRec>,
     sof_t0: Option<Ps>,
     sof_n: u64,
     /// Statistics: transactions, retries (timeouts + corrupted), NAKs, PINGs.
@@ -110,6 +121,10 @@ impl<B: Bus> Host<B> {
             cfg_desc: Vec::new(),
             endpoints: Vec::new(),
             tog: HashMap::new(),
+            alts: HashMap::new(),
+            xfer_log: Vec::new(),
+            log_pkts: false,
+            pkt_log: Vec::new(),
             sof_t0: None,
             sof_n: 0,
             stat_txn: 0,
@@ -157,6 +172,7 @@ impl<B: Bus> Host<B> {
         self.sof_t0 = None;
         self.addr = 0;
         self.tog.clear();
+        self.alts.clear();
         self.bus.drive(Line::Se0).await;
         let mut chirp = false;
         if self.cfg.hs_capable {
@@ -374,8 +390,30 @@ impl<B: Bus> Host<B> {
         }
     }
 
+    fn log_pkt(&mut self, ep: u8, dir_in: bool, len: usize, r: Result<(), &XferError>, naks: u32) {
+        if !self.log_pkts {
+            return;
+        }
+        let end = match r {
+            Ok(()) => PktEnd::Data,
+            Err(XferError::Nak) => PktEnd::Nak,
+            Err(XferError::Stall) => PktEnd::Stall,
+            Err(_) => PktEnd::Timeout,
+        };
+        let t = self.bus.now();
+        self.pkt_log.push(PktRec { ep, dir_in, len, end, naks, t });
+    }
+
     /// One OUT transfer packet on a bulk / control / interrupt endpoint with toggle, retry, NAK and PING handling.
     async fn out_packet(&mut self, ep: u8, data: &[u8]) -> Result<(), XferError> {
+        let n0 = self.stat_nak;
+        let r = self.out_packet_inner(ep, data).await;
+        let naks = (self.stat_nak - n0) as u32;
+        self.log_pkt(ep, false, data.len(), r.as_ref().map(|_| ()), naks);
+        r
+    }
+
+    async fn out_packet_inner(&mut self, ep: u8, data: &[u8]) -> Result<(), XferError> {
         let mut naks = 0;
         let mut tries = 0;
         let mut ping_first = self.tog.remove(&(ep | 0x40, false)).unwrap_or(false);
@@ -430,6 +468,14 @@ impl<B: Bus> Host<B> {
 
     /// One IN transfer packet: returns the data of the packet.
     async fn in_packet(&mut self, ep: u8, max: usize) -> Result<Vec<u8>, XferError> {
+        let n0 = self.stat_nak;
+        let r = self.in_packet_inner(ep, max).await;
+        let naks = (self.stat_nak - n0) as u32;
+        self.log_pkt(ep, true, r.as_ref().map_or(0, Vec::len), r.as_ref().map(|_| ()), naks);
+        r
+    }
+
+    async fn in_packet_inner(&mut self, ep: u8, max: usize) -> Result<Vec<u8>, XferError> {
         let mut naks = 0;
         let mut tries = 0;
         loop {
@@ -544,6 +590,48 @@ impl<B: Bus> Host<B> {
         Ok(got)
     }
 
+    /// Write `data` to bulk OUT endpoint `ep` as one transfer that is ended by a short packet: when its length is a multiple of the
+    /// endpoint's wMaxPacketSize (zero included) a zero-length packet follows the last full one (USB 2.0 5.8.3).
+    pub async fn bulk_out_term(&mut self, ep: u8, data: &[u8]) -> Result<(), XferError> {
+        let mps = self.ep(ep, false).map(|e| usize::from(e.max_packet)).filter(|&m| m > 0).ok_or(XferError::Protocol("no such endpoint".into()))?;
+        let mut pkts = Vec::new();
+        for c in data.chunks(mps) {
+            self.out_packet(ep, c).await?;
+            pkts.push(c.len());
+        }
+        if data.len().is_multiple_of(mps) && !self.cfg.zlp_omit {
+            self.out_packet(ep, &[]).await?;
+            pkts.push(0);
+        }
+        let t = self.bus.now();
+        self.xfer_log.push(XferRec { ep, dir_in: false, mps, pkts, delimited: false, t });
+        Ok(())
+    }
+
+    /// Read one transfer ended by a short packet from bulk IN endpoint `ep`: packets until one is shorter than wMaxPacketSize (a
+    /// zero-length packet included). More than `max` bytes (plus one packet) is a protocol error: the loop is bounded.
+    pub async fn bulk_in_term(&mut self, ep: u8, max: usize) -> Result<Vec<u8>, XferError> {
+        let mps = self.ep(ep, true).map(|e| usize::from(e.max_packet)).filter(|&m| m > 0).ok_or(XferError::Protocol("no such endpoint".into()))?;
+        let limit = max / mps + 2;
+        let mut got = Vec::new();
+        let mut pkts = Vec::new();
+        loop {
+            if pkts.len() >= limit {
+                return Err(XferError::Protocol(format!("a transfer of more than {max} bytes")));
+            }
+            let d = self.in_packet(ep, mps).await?;
+            pkts.push(d.len());
+            let short = d.len() < mps;
+            got.extend_from_slice(&d);
+            if short {
+                break;
+            }
+        }
+        let t = self.bus.now();
+        self.xfer_log.push(XferRec { ep, dir_in: true, mps, pkts, delimited: false, t });
+        Ok(got)
+    }
+
     /// One interrupt IN poll.
     pub async fn interrupt_in(&mut self, ep: u8) -> Result<Vec<u8>, XferError> {
         let e = self.ep(ep, true).ok_or(XferError::Protocol("no such endpoint".into()))?;
@@ -614,9 +702,33 @@ impl<B: Bus> Host<B> {
 
     /// SET_INTERFACE(0, alt): the data toggles of the interface's endpoints are initialised (9.1.1.5).
     pub async fn set_interface(&mut self, alt: u8) -> Result<(), XferError> {
-        self.control(Setup::new(0x01, 11, u16::from(alt), 0, 0), &[]).await?;
-        self.tog.retain(|(ep, _), _| *ep & 0x3F == 0);
+        self.set_interface_n(0, alt).await
+    }
+
+    /// SET_INTERFACE(`iface`, `alt`) (9.4.10): the data toggles of the endpoints of that interface setting are initialised on the host
+    /// side (9.1.1.5), those of the other interfaces continue, and the endpoint table follows the active alternate settings.
+    pub async fn set_interface_n(&mut self, iface: u8, alt: u8) -> Result<(), XferError> {
+        self.control(Setup::new(0x01, 11, u16::from(alt), u16::from(iface), 0), &[]).await?;
+        let settings = parse_interfaces(&self.cfg_desc).unwrap_or_default();
+        if let Some((_, _, eps)) = settings.iter().find(|(i, a, _)| *i == iface && *a == alt) {
+            for e in eps {
+                self.clear_toggle(e.address);
+            }
+        } else {
+            self.tog.retain(|(ep, _), _| *ep & 0x3F == 0);
+        }
+        self.alts.insert(iface, alt);
+        self.refresh_endpoints(&settings);
         Ok(())
+    }
+
+    /// The endpoint table: the endpoints of the active alternate setting of every interface.
+    fn refresh_endpoints(&mut self, settings: &[crate::desc::IfSetting]) {
+        let alts = &self.alts;
+        let eps: Vec<EpDesc> = settings.iter().filter(|(i, a, _)| alts.get(i).copied().unwrap_or(0) == *a).flat_map(|(_, _, e)| e.iter().copied()).collect();
+        if !eps.is_empty() {
+            self.endpoints = eps;
+        }
     }
 
     /// Write `data` to the device's vendor register file (control OUT data stage, vendor request 0x10).
@@ -635,6 +747,10 @@ impl<B: Bus> Host<B> {
         let d = Packet::data(Pid::Data0, data);
         self.send_pkt(&d, self.gap()).await;
         self.stat_iso_out += 1;
+        if self.log_pkts {
+            let t = self.bus.now();
+            self.pkt_log.push(PktRec { ep, dir_in: false, len: data.len(), end: PktEnd::Iso, naks: 0, t });
+        }
     }
 
     /// An isochronous IN transaction: the data (None if the endpoint did not answer or the packet was corrupted).
@@ -644,6 +760,10 @@ impl<B: Bus> Host<B> {
         match self.get_resp().await {
             Resp::Data { data, .. } => {
                 self.stat_iso_in += 1;
+                if self.log_pkts {
+                    let t = self.bus.now();
+                    self.pkt_log.push(PktRec { ep, dir_in: true, len: data.len(), end: PktEnd::Iso, naks: 0, t });
+                }
                 Some(data)
             }
             _ => None,
@@ -730,6 +850,9 @@ impl<B: Bus> Host<B> {
         let total = u16::from(c9[2]) | (u16::from(c9[3]) << 8);
         self.cfg_desc = self.control(Setup::get_descriptor(dtype::CONFIGURATION, 0, total), &[]).await?;
         self.endpoints = parse_endpoints(&self.cfg_desc).ok_or(XferError::Protocol("bad configuration descriptor".into()))?;
+        self.alts.clear();
+        let settings = parse_interfaces(&self.cfg_desc).unwrap_or_default();
+        self.refresh_endpoints(&settings);
         self.control(Setup::set_configuration(1), &[]).await?;
         self.tog.clear();
         Ok(speed)

@@ -37,6 +37,7 @@ pub mod tm;
 pub mod utmi;
 pub mod utmi_rules;
 pub mod wire;
+pub mod xfer;
 
 pub use periph::{Ps, Violation};
 pub use rules::Rule;

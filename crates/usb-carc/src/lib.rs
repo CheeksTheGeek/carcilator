@@ -83,6 +83,7 @@ impl Foreign for UtmiHost {
             extra_control: init.param_int("EXTRA").unwrap_or(1) != 0,
             features: !init.test_plusarg("USB_NOFEAT"),
             suspend: init.test_plusarg("USB_SUSPEND"),
+            zlp: init.test_plusarg("USB_ZLP"),
             hfault: init.plusarg("USB_HFAULT=").and_then(|v| v.parse().ok()).unwrap_or(0),
             ..Default::default()
         };

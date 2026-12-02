@@ -289,11 +289,36 @@ pub struct UacFn {
     pub rx_bytes: u64,
     pub packets: u64,
     pub rates: Vec<u32>,
+    /// The class-specific data endpoint descriptor has bmAttributes D7 (MaxPacketsOnly) set (rule PKT-4).
+    pub max_only: bool,
+    /// At high speed the data endpoint has bInterval 1: a packet every microframe (rule PKT-5).
+    pub uframe: bool,
 }
 
 impl UacFn {
     pub fn new(ver: Ver) -> UacFn {
-        UacFn { ver, fault: UacFault::None, rate_hz: 48_000, alt: 0, hs: false, rx_bytes: 0, packets: 0, rates: vec![44_100, 48_000, 96_000] }
+        UacFn { ver, fault: UacFault::None, rate_hz: 48_000, alt: 0, hs: false, rx_bytes: 0, packets: 0, rates: vec![44_100, 48_000, 96_000], max_only: false, uframe: false }
+    }
+
+    /// The configuration body with the variants of the function applied (MaxPacketsOnly, per-microframe service interval).
+    fn body_variant(&self, rate: Rate) -> Vec<u8> {
+        let mut v = UacFn::body_for(self.ver, rate, &self.rates);
+        let hs = matches!(rate, Rate::Hs | Rate::Ss);
+        let mut i = 0usize;
+        while i + 2 <= v.len() {
+            let l = usize::from(B(&v).u8(i));
+            if l < 2 {
+                break;
+            }
+            if B(&v).u8(i + 1) == 5 && B(&v).u8(i + 2) == 0x01 && self.uframe && hs && let Some(b) = v.get_mut(i + 6) {
+                *b = 1;
+            }
+            if B(&v).u8(i + 1) == T_CS_ENDPOINT && B(&v).u8(i + 2) == 1 && self.max_only && let Some(b) = v.get_mut(i + 3) {
+                *b |= 0x80;
+            }
+            i += l;
+        }
+        v
     }
 
     /// Bytes of one audio frame (2 channels, 16 bit).
@@ -322,7 +347,7 @@ impl UacFn {
                 v.extend(cs(2, &ft));
                 v.extend(vec![9, 5, 0x01, 0x05, mps_data as u8, (mps_data >> 8) as u8, 1, 0, 0x82]);
                 v.extend(cs(1, &[0, 0, 0, 0]).into_iter().enumerate().map(|(i, b)| if i == 1 { T_CS_ENDPOINT } else { b }));
-                v.extend(vec![9, 5, 0x82, 0x11, 3, 0, 1, if hs { 4 } else { 2 }, 0]);
+                v.extend(vec![9, 5, 0x82, 0x11, if hs { 4 } else { 3 }, 0, 1, if hs { 4 } else { 2 }, 0]);
             }
             Ver::V2 => {
                 ac_body.extend(cs(ac::CLOCK_SOURCE_V2, &[4, 0x01, 0x03, 0, 0]));
@@ -401,7 +426,7 @@ impl Function for UacFn {
         DevInfo::new(0, 0, 0)
     }
     fn body(&self, rate: Rate) -> (Vec<u8>, u8) {
-        (UacFn::body_for(self.ver, rate, &self.rates), 2)
+        (self.body_variant(rate), 2)
     }
     fn class_ctl(&mut self, s: &Setup, out: &[u8]) -> Ctl {
         let entity = (s.w_index >> 8) as u8;
@@ -644,7 +669,9 @@ impl ClassCheck for UacCheck {
 pub struct UacRun {
     pub seed: u64,
     /// Host defect: 1 an isochronous packet that is not a whole number of frames (UAC-9), 2 a packet longer than wMaxPacketSize (UAC-9),
-    /// 3 SET_CUR of the clock frequency with 3 data bytes (UAC-6), 4 SET_CUR of a rate outside the GET_RANGE (UAC-7 when the device accepts it).
+    /// 3 SET_CUR of the clock frequency with 3 data bytes (UAC-6), 4 SET_CUR of a rate outside the GET_RANGE (UAC-7 when the device accepts it),
+    /// 5 a packet that is not padded to wMaxPacketSize on a MaxPacketsOnly endpoint (PKT-4), 6 a packet two frames too long for the
+    /// service interval (PKT-5).
     pub hfault: u32,
 }
 
@@ -681,11 +708,22 @@ pub async fn uac_session<P: Pipe>(p: &mut P, o: &UacRun) -> Result<String, Strin
     }
     p.set_interface(a.num, a.alt).await.map_err(|e| format!("SET_INTERFACE: {e:?}"))?;
     let (mut acc, mut sent, mut fbs) = (0u64, 0u64, 0u32);
+    // packets per second: one per 2^(bInterval-1) (micro)frames
+    let per_s: u64 = (if matches!(p.rate(), Rate::Hs | Rate::Ss) { 8000u64 } else { 1000 }) >> (u32::from(ep.interval.clamp(1, 16)) - 1).min(20);
+    let per_s = per_s.max(1);
+    let max_only = ep.extra_of(T_CS_ENDPOINT).next().is_some_and(|d| B(d).u8(3) & 0x80 != 0);
     for k in 0..24u32 {
         acc += u64::from(rate);
-        let n = (acc / 1000) as usize;
-        acc %= 1000;
-        let mut len = (n * UacFn::FRAME).min(mps / UacFn::FRAME * UacFn::FRAME);
+        let n = (acc / per_s) as usize;
+        acc %= per_s;
+        let cap = mps / UacFn::FRAME * UacFn::FRAME;
+        let mut len = (n * UacFn::FRAME).min(cap);
+        if max_only && o.hfault != 5 {
+            len = cap;
+        }
+        if k == 5 && o.hfault == 6 {
+            len = ((n + 2) * UacFn::FRAME).min(cap);
+        }
         if k == 5 && o.hfault == 1 {
             len -= 1;
         }

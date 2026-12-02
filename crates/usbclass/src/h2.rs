@@ -2,15 +2,14 @@
 //! [`Pipe`] on the USB 2.0 host controller model of the `usb` crate (any [`Bus`]: the model-to-model line, the UTMI PHY of the
 //! Carcilator foreign module).
 //!
-//! Gaps of the host model bridged here, without changing it: it keeps the endpoints of one interface table (`Host::endpoints`, found by
-//! number and direction), so after every SET_INTERFACE the table is rewritten with the endpoints of the active alternate settings; its
-//! `set_interface` always addresses interface 0, so SET_INTERFACE goes through `control` and the data toggles of the interface's
-//! bulk / interrupt endpoints are resynchronised with CLEAR_FEATURE(ENDPOINT_HALT) (USB 2.0 9.4.5: it resets the toggle to DATA0 on
-//! both sides); it cannot send a zero-length packet to end a bulk transfer, which [`H2::zlp_skipped`] counts.
+//! The host model of the `usb` crate does what the class sessions need: SET_INTERFACE of any interface
+//! ([`usb::host::Host::set_interface_n`], 9.4.10; the data toggles of that interface's endpoints restart at DATA0 on both sides, 9.1.1.5)
+//! and bulk transfers ended by a zero-length packet ([`usb::host::Host::bulk_out_term`], 5.8.3). The endpoint table of the host follows the
+//! active alternate settings of the whole configuration. It also records every data packet ([`Pipe::take_pkts`]) for the packet-level rules.
 
 use crate::Ps;
 use crate::walk::Cfg;
-use crate::xfer::{Pipe, R, Rate, XErr};
+use crate::xfer::{Pipe, PktRec, R, Rate, XErr};
 use usb::bus::Bus;
 use usb::desc::Setup;
 use usb::host::{Host, XferError};
@@ -29,13 +28,15 @@ pub struct H2<B: Bus> {
     pub host: Host<B>,
     pub cfg: Vec<u8>,
     pub alts: Vec<(u8, u8)>,
-    /// Bulk transfers whose zero-length terminating packet the host model could not send.
-    pub zlp_skipped: u64,
+    /// Bulk transfers that ended with a zero-length packet.
+    pub zlp_sent: u64,
 }
 
 impl<B: Bus> H2<B> {
     pub fn new(host: Host<B>) -> H2<B> {
-        H2 { host, cfg: Vec::new(), alts: Vec::new(), zlp_skipped: 0 }
+        let mut host = host;
+        host.log_pkts = true;
+        H2 { host, cfg: Vec::new(), alts: Vec::new(), zlp_sent: 0 }
     }
 
     /// Enumerate (reset, descriptors, SET_ADDRESS, SET_CONFIGURATION 1) and take the configuration.
@@ -81,11 +82,12 @@ impl<B: Bus> Pipe for H2<B> {
         if self.host.endpoints.iter().any(|e| e.number() == ep & 0xF && !e.is_in() && e.max_packet == 0) {
             return Err(XErr::Proto("endpoint with wMaxPacketSize 0".into()));
         }
-        if zlp && !data.is_empty() {
-            let mps = self.host.endpoints.iter().find(|e| e.number() == ep & 0xF && !e.is_in()).map_or(64, |e| usize::from(e.max_packet));
+        if zlp {
+            let mps = self.host.endpoints.iter().find(|e| e.number() == ep & 0xF && !e.is_in()).map_or(64, |e| usize::from(e.max_packet)).max(1);
             if data.len().is_multiple_of(mps) {
-                self.zlp_skipped += 1;
+                self.zlp_sent += 1;
             }
+            return self.host.bulk_out_term(ep & 0xF, data).await.map_err(map_err);
         }
         self.host.bulk_out(ep & 0xF, data).await.map_err(map_err)
     }
@@ -112,18 +114,13 @@ impl<B: Bus> Pipe for H2<B> {
         Ok(self.host.iso_in(ep & 0xF).await)
     }
     async fn set_interface(&mut self, iface: u8, alt: u8) -> R<()> {
-        self.host.control(Setup::new(0x01, 11, u16::from(alt), u16::from(iface), 0), &[]).await.map_err(map_err)?;
+        self.host.set_interface_n(iface, alt).await.map_err(map_err)?;
         let c = Cfg::parse(&self.cfg);
         match self.alts.iter_mut().find(|a| a.0 == iface) {
             Some(a) => a.1 = alt,
             None => self.alts.push((iface, alt)),
         }
         self.refresh(&c);
-        // data toggles of the interface's non-isochronous endpoints restart at DATA0 on the device (9.1.1.5): the host follows
-        let eps: Vec<u8> = c.iface(iface, alt).map(|f| f.eps.iter().filter(|e| e.ty() >= 2).map(|e| e.addr).collect()).unwrap_or_default();
-        for a in eps {
-            self.host.clear_halt(a).await.map_err(map_err)?;
-        }
         Ok(())
     }
     async fn clear_halt(&mut self, ep: u8) -> R<()> {
@@ -131,5 +128,8 @@ impl<B: Bus> Pipe for H2<B> {
     }
     async fn wait(&mut self, ps: Ps) {
         self.host.run(ps).await;
+    }
+    fn take_pkts(&mut self) -> Vec<PktRec> {
+        std::mem::take(&mut self.host.pkt_log)
     }
 }

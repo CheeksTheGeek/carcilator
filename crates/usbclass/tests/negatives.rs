@@ -56,6 +56,45 @@ fn gen_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+/// The packetisation rules: a packet-level device with the defect, behind the checked line.
+fn pkt_r(r: Rule) -> Vec<&'static str> {
+    use usb::link::block_on;
+    use usbclass::inst::{TmcFn, tmc_dev_dep_out, tmc_header};
+    use usbclass::pdev::{PktFault, PktRig};
+    use usbclass::prog::{Cls, RunOpts, run};
+    use usbclass::xfer::Pipe;
+    let audio = |max_only: bool, hfault: u32| {
+        let mut f = UacFn::new(UacVer::V2);
+        f.max_only = max_only;
+        let mut rig = PktRig::new(f, PktFault::None, false).expect("enumeration");
+        let _ = block_on(run(Cls::Uac2, &mut rig.ck, &RunOpts { seed: 3, flags: 0, hfault }));
+        rig.ids().0
+    };
+    match r {
+        Rule::PktCtlShort => {
+            let mut rig = PktRig::new(Blob, PktFault::NoCtlZlp, false).expect("enumeration");
+            let _ = block_on(rig.ck.control(Setup::new(0xC0, 1, 0, 0, 128), &[]));
+            rig.ids().0
+        }
+        Rule::PktTmcShort => {
+            let mut rig = PktRig::new(TmcFn::new(), PktFault::NoZlp, false).expect("enumeration");
+            let msg = vec![b'x'; 52];
+            block_on(rig.ck.bulk_out(1, 0, &tmc_dev_dep_out(1, &msg, true), true)).expect("DEV_DEP_MSG_OUT");
+            block_on(rig.ck.bulk_out(1, 0, &tmc_header(2, 2, 256, 0, 0), true)).expect("REQUEST_DEV_DEP_MSG_IN");
+            let _ = block_on(rig.ck.bulk_in(1, 0, 512));
+            rig.ids().0
+        }
+        Rule::PktTmcNak => {
+            let mut rig = PktRig::new(TmcFn::new(), PktFault::DataWithoutRequest, false).expect("enumeration");
+            let _ = block_on(rig.ck.bulk_in(1, 0, 64));
+            rig.ids().0
+        }
+        Rule::PktUacMax => audio(true, 5),
+        Rule::PktUacSize => audio(false, 6),
+        _ => unreachable!(),
+    }
+}
+
 fn cdc(r: Rule) -> Vec<&'static str> {
     let c = acm();
     let ep = |v: u8| -> u8 { v };
@@ -600,6 +639,7 @@ fn neg(r: Rule) -> Vec<&'static str> {
         | Rule::ScsiSenseKey
         | Rule::ScsiData
         | Rule::ScsiCdbLength => msc_r(r),
+        Rule::PktCtlShort | Rule::PktTmcShort | Rule::PktTmcNak | Rule::PktUacMax | Rule::PktUacSize => pkt_r(r),
         Rule::CfgWalk | Rule::IadOrder | Rule::IfaceCount => gen_r(r),
         Rule::CdcHeader | Rule::CdcUnion | Rule::CdcDataIface | Rule::CdcDevClass | Rule::CdcNotif | Rule::CdcStall => cdc(r),
         Rule::AcmDesc | Rule::AcmIface | Rule::AcmLcLen | Rule::AcmLcValue | Rule::AcmLcReadback | Rule::AcmCtrlLine | Rule::AcmSerialState | Rule::AcmRequestSupport => acm_r(r),

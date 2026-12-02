@@ -207,6 +207,8 @@ struct Shared {
     last_activity: Ps,
     rx_msgs: VecDeque<RxMsg>,
     dev_sop: Option<Ps>,
+    /// Violations the host program found outside the bus (transfer log), merged into the checker at the end.
+    reported: Vec<Violation<crate::Rule>>,
 }
 
 /// The host's [`Bus`] on the UTMI PHY: every call is a future that pends until the simulated clock has advanced far enough.
@@ -215,6 +217,10 @@ pub struct PhyBus {
 }
 
 impl Bus for PhyBus {
+    fn report(&mut self, v: Vec<Violation<crate::Rule>>) {
+        self.sh.lock().unwrap().reported.extend(v);
+    }
+
     fn now(&self) -> Ps {
         self.sh.lock().unwrap().now
     }
@@ -766,6 +772,7 @@ impl UtmiBench {
             last_activity: 0,
             rx_msgs: VecDeque::new(),
             dev_sop: None,
+            reported: Vec::new(),
         }));
         let program = make(PhyBus { sh: sh.clone() });
         UtmiBench { phy: Phy::new(cfg, sh.clone(), Checker::new(chk_cfg)), sh, program: Some(program), result: None }
@@ -825,7 +832,11 @@ impl UtmiBench {
     }
 
     pub fn finish(&mut self) {
-        let t = self.sh.lock().unwrap().now;
+        let (t, rep) = {
+            let mut s = self.sh.lock().unwrap();
+            (s.now, std::mem::take(&mut s.reported))
+        };
+        self.phy.chk.extend_violations(rep);
         self.phy.chk.finish(t);
     }
 }

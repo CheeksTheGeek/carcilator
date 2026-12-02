@@ -88,6 +88,21 @@ pub trait Function {
     }
     /// Time passed (ps).
     fn tick(&mut self, _ps: Ps) {}
+    /// The transfers of bulk IN endpoint `ep` end with a short packet (a zero-length packet when the length is a multiple of the
+    /// packet size): the packet-level model ([`crate::pdev`]) appends the zero-length packet. `false`: the host knows the length.
+    fn in_term(&self, _ep: u8) -> bool {
+        false
+    }
+    /// The size the next bulk IN transfer is limited to by the protocol (the host's request), when the function knows it: the
+    /// packet-level model asks the function for that many bytes.
+    fn in_max_hint(&self, _ep: u8) -> Option<usize> {
+        None
+    }
+    /// The bytes the current bulk OUT transfer still expects, when the function knows (the data stage of a command): the packet-level
+    /// model delivers the transfer to the function when that many bytes arrived, not only at a short packet.
+    fn out_len_hint(&self, _ep: u8) -> Option<usize> {
+        None
+    }
     /// Bus reset / SET_CONFIGURATION(0): back to the unconfigured state.
     fn reset(&mut self) {}
     /// A class-specific clear of the halt of endpoint `ep` (the standard CLEAR_FEATURE has been applied).

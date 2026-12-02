@@ -331,6 +331,9 @@ impl Function for TmcFn {
         }
         Out::Ack
     }
+    fn in_term(&self, _ep: u8) -> bool {
+        true
+    }
     fn bulk_in(&mut self, ep: u8, _sid: u16, _max: usize) -> In {
         if ep & 0xF != 1 {
             return In::Stall;
@@ -559,7 +562,8 @@ impl Function for SicFn {
         let mut v = iface_desc(0, 0, 3, CLS_IMAGE, 1, 1);
         v.extend(ep_desc(0x81, 2, m, 0));
         v.extend(ep_desc(0x01, 2, m, 0));
-        v.extend(ep_desc(0x82, 3, 8, 8));
+        // an event container is 12 to 24 bytes: one interrupt packet carries it (defined here)
+        v.extend(ep_desc(0x82, 3, 24, 8));
         (v, 1)
     }
     fn class_ctl(&mut self, s: &Setup, _out: &[u8]) -> Ctl {

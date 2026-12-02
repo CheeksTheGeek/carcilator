@@ -7,6 +7,7 @@
 
 use crate::Ps;
 use usb::desc::Setup;
+pub use usb::xfer::{PktEnd, PktRec};
 
 /// Bus speed as the class layer sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +61,10 @@ pub trait Pipe {
     async fn clear_halt(&mut self, ep: u8) -> R<()>;
     /// Let `ps` pass (SOFs and idle on a bus; time advances in a device model).
     async fn wait(&mut self, ps: Ps);
+    /// The data packets of the transactions since the last call (a pipe on a bus that sees packets; the in-memory pipe has none).
+    fn take_pkts(&mut self) -> Vec<PktRec> {
+        Vec::new()
+    }
 }
 
 /// What a checker observes of one transfer: the request and what actually happened.
@@ -81,6 +86,9 @@ pub enum Ev {
     ClearHalt { ep: u8, res: R<()> },
     /// Idle time passed (class timeouts).
     Wait { ps: Ps },
+    /// The data packets of the transfer that was just recorded (packet level: short packets, zero-length packets, NAKs, sizes per
+    /// (micro)frame).
+    Pkts(Vec<PktRec>),
 }
 
 /// Setup builders for the class requests (bmRequestType: bit 7 direction, bits 6..5 type = class, bits 4..0 recipient).

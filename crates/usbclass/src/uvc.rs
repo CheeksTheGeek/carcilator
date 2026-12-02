@@ -638,6 +638,9 @@ impl Function for UvcFn {
     fn iso_in(&mut self, ep: u8) -> Option<Vec<u8>> {
         (!self.bulk && ep & 0xF == 1 && self.alt != 0 && self.committed).then(|| self.next_payload())
     }
+    fn in_term(&self, _ep: u8) -> bool {
+        true
+    }
     fn bulk_in(&mut self, ep: u8, _sid: u16, _max: usize) -> In {
         if !self.bulk || ep & 0xF != 1 {
             return In::Stall;

@@ -36,7 +36,7 @@ struct Out {
     viol: Vec<String>,
     ids: Vec<&'static str>,
     events: u64,
-    zlp_skipped: u64,
+    zlp_sent: u64,
 }
 
 fn program(bus: PhyBus, cls: Cls, hs: bool, addr: u8, o: RunOpts, shared: Arc<Mutex<Out>>) -> HostProgram {
@@ -54,7 +54,7 @@ fn program(bus: PhyBus, cls: Cls, hs: bool, addr: u8, o: RunOpts, shared: Arc<Mu
             s.viol = ck.ck.violations().iter().map(|v| v.to_string()).collect();
             s.ids = ck.ck.ids();
             s.events = ck.ck.events;
-            s.zlp_skipped = ck.p.zlp_skipped;
+            s.zlp_sent = ck.p.zlp_sent;
         }
         r
     })
@@ -225,7 +225,7 @@ impl UtmiClassHost {
         }
         let (class_viol, class_ids, events, zlp) = {
             let s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-            (s.viol.clone(), s.ids.clone(), s.events, s.zlp_skipped)
+            (s.viol.clone(), s.ids.clone(), s.events, s.zlp_sent)
         };
         for (n, v) in class_viol.iter().enumerate() {
             if !self.quiet && n < PRINT_LIMIT {
@@ -237,7 +237,7 @@ impl UtmiClassHost {
         ids.sort_unstable();
         ids.dedup();
         match self.bench.result.clone() {
-            Some(Ok(s)) if np == 0 && nu == 0 && nc == 0 => io.print(&format!("UCLS E2E PASS [{}] {s} events={events} zlp_skipped={zlp} cycles={} usb_violations=0 utmi_violations=0 class_violations=0\n", self.name, self.bench.cycles())),
+            Some(Ok(s)) if np == 0 && nu == 0 && nc == 0 => io.print(&format!("UCLS E2E PASS [{}] {s} events={events} zlp_sent={zlp} cycles={} usb_violations=0 utmi_violations=0 class_violations=0\n", self.name, self.bench.cycles())),
             Some(Ok(s)) => io.print(&format!("UCLS E2E FAIL [{}]: the host program passed ({s}) but the checkers reported {np} usb, {nu} utmi and {nc} class violations\n", self.name)),
             Some(Err(e)) => io.print(&format!("UCLS E2E FAIL [{}]: {e} (usb violations {np}, utmi violations {nu}, class violations {nc})\n", self.name)),
             None => {}

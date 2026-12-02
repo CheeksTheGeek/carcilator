@@ -29,11 +29,14 @@ pub struct E2eOpts {
     /// Host-side defect for the suspend phase (negative runs): 1 resume K of 15 ms (USB-L17), 2 the host addresses the device 2 ms
     /// after the end of resume (USB-L20), 3 the SOFs restart on a new frame grid after the resume (USB-L10, Phase-locked SOFs ECN).
     pub hfault: u8,
+    /// Run [`zlp_phase`] after the loopback transfers (zero-length packet termination, rule USB-X12). With `hfault` 4 the host leaves
+    /// the zero-length packet out (the negative run of USB-X12).
+    pub zlp: bool,
 }
 
 impl Default for E2eOpts {
     fn default() -> E2eOpts {
-        E2eOpts { hs: false, addr: 5, seed: 1, sizes: vec![1, 9, 64, 67, 300, 700], extra_control: true, features: true, suspend: false, hfault: 0 }
+        E2eOpts { hs: false, addr: 5, seed: 1, sizes: vec![1, 9, 64, 67, 300, 700], extra_control: true, features: true, suspend: false, hfault: 0, zlp: false }
     }
 }
 
@@ -146,6 +149,26 @@ pub async fn feature_phase<B: Bus>(host: &mut Host<B>) -> Result<(), String> {
     Ok(())
 }
 
+/// Bulk transfers ended by a short packet (USB 2.0 5.8.3): sizes around the packet size with and without the zero-length packet,
+/// written to OUT 1 and read back from IN 1 until the short packet. Returns the number of transfers that ended with a
+/// zero-length packet.
+pub async fn zlp_phase<B: Bus>(host: &mut Host<B>) -> Result<usize, String> {
+    let mps = host.endpoints.iter().find(|e| e.number() == 1 && !e.is_in()).map(|e| usize::from(e.max_packet)).ok_or("no bulk OUT 1")?;
+    // the loopback FIFO of the device models holds 1024 bytes: two full high-speed packets would fill it
+    let sizes: Vec<usize> = if mps > 64 { vec![0, 1, mps - 1, mps, mps + 1] } else { vec![0, 1, mps - 1, mps, mps + 1, 2 * mps, 3 * mps + 7] };
+    let mut zl = 0;
+    for (k, &n) in sizes.iter().enumerate() {
+        let d = pattern(n, 40 + k as u8);
+        host.bulk_out_term(1, &d).await.map_err(|e| format!("bulk OUT of {n} bytes with termination: {e:?}"))?;
+        let b = host.bulk_in_term(1, n + 2 * mps).await.map_err(|e| format!("bulk IN of {n} bytes until a short packet: {e:?}"))?;
+        if b != d {
+            return Err(format!("the terminated transfer of {n} bytes came back as {} bytes", b.len()));
+        }
+        zl += usize::from(n.is_multiple_of(mps));
+    }
+    Ok(zl)
+}
+
 /// Suspend and resume (7.1.7.6, 7.1.7.7): the device keeps its state across a host-driven suspend / resume; a device with remote
 /// wakeup enabled wakes the suspended bus; a bus reset from the high-speed state is followed by a new chirp handshake and enumeration.
 pub async fn suspend_phase<B: Bus>(host: &mut Host<B>, addr: u8, hs: bool) -> Result<String, String> {
@@ -202,6 +225,7 @@ pub fn e2e_program(o: E2eOpts) -> impl FnOnce(PhyBus) -> HostProgram {
                 1 => cfg.resume_ps = 15 * MS,
                 2 => cfg.resume_recovery_ps = 2 * MS,
                 3 => cfg.sof_lock = false,
+                4 => cfg.zlp_omit = true,
                 _ => {}
             }
             let mut host = Host::new(bus, cfg);
@@ -245,8 +269,14 @@ pub fn e2e_program(o: E2eOpts) -> impl FnOnce(PhyBus) -> HostProgram {
                 feature_phase(&mut host).await?;
             }
             let mut extra = String::new();
+            if o.zlp {
+                let r = zlp_phase(&mut host).await;
+                let v = crate::xfer::check(&host.xfer_log);
+                host.bus.report(v);
+                extra = format!("zlp={} ", r?);
+            }
             if o.suspend {
-                extra = suspend_phase(&mut host, o.addr, o.hs).await?;
+                extra.push_str(&suspend_phase(&mut host, o.addr, o.hs).await?);
             }
             host.run(MS).await;
             Ok(format!(

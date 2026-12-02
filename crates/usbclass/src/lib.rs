@@ -19,6 +19,8 @@ pub mod msc;
 pub mod msc_dev;
 pub mod msc_host;
 pub mod net;
+pub mod pdev;
+pub mod pkt;
 pub mod prog;
 pub mod scsi;
 pub mod rules;
@@ -62,6 +64,7 @@ pub fn validate_device(d: &[u8], vs: &mut Vs) {
 /// The class checkers a configuration needs.
 pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
     let mut v: Vec<Box<dyn ClassCheck>> = Vec::new();
+    v.push(Box::new(pkt::PktCheck::new(cfg, cx)));
     if let Some(f) = uac::uac_ifaces(cfg).into_iter().find(|f| f.sub == uac::SUB_AS && f.alt == 1)
         && let Some(ver) = uac::Ver::from_proto(f.proto)
     {

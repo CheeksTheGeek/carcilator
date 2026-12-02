@@ -88,11 +88,13 @@ pub struct BotFn {
     after_reset: bool,
     pub cmds: u64,
     pub phase_errors: u64,
+    /// dCBWDataTransferLength of the command in progress (the host's request, for the packet-level model).
+    dtl: u32,
 }
 
 impl BotFn {
     pub fn new(salt: u64) -> BotFn {
-        BotFn { disk: Disk::new(salt), fault: BotFault::None, max_lun: 0, st: St::Idle, stall_in_next: false, after_reset: false, cmds: 0, phase_errors: 0 }
+        BotFn { disk: Disk::new(salt), fault: BotFault::None, max_lun: 0, st: St::Idle, stall_in_next: false, after_reset: false, cmds: 0, phase_errors: 0, dtl: 0 }
     }
 
     /// The configuration body: one interface, bulk OUT 1, bulk IN 1, SCSI transparent command set, Bulk-Only protocol.
@@ -282,6 +284,7 @@ impl Function for BotFn {
                 }
                 Some(cbw) => {
                     self.after_reset = false;
+                    self.dtl = cbw.dtl;
                     self.accept(cbw);
                     Out::Ack
                 }
@@ -341,5 +344,14 @@ impl Function for BotFn {
     }
     fn reset(&mut self) {
         self.st = St::Idle;
+    }
+    fn in_max_hint(&self, _ep: u8) -> Option<usize> {
+        matches!(self.st, St::DataIn { .. }).then_some(self.dtl as usize)
+    }
+    fn out_len_hint(&self, _ep: u8) -> Option<usize> {
+        match &self.st {
+            St::DataOut { cbw, got, .. } => Some((cbw.dtl as usize).saturating_sub(got.len())),
+            _ => None,
+        }
     }
 }

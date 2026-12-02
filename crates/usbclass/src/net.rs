@@ -640,6 +640,9 @@ impl Function for NetFn {
         }
         Out::Ack
     }
+    fn in_term(&self, _ep: u8) -> bool {
+        true
+    }
     fn bulk_in(&mut self, ep: u8, _sid: u16, max: usize) -> In {
         if ep & 0xF != 2 || self.alt == 0 {
             return In::Stall;

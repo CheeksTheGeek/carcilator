@@ -64,3 +64,22 @@ pub fn ev_ids(cfg: &[u8], evs: &[Ev]) -> Vec<&'static str> {
 }
 
 pub mod sweep;
+
+/// A function with one vendor request (IN, bRequest 1) that answers 64 bytes: an exact multiple of the control packet size.
+pub struct Blob;
+
+impl usbclass::dev::Function for Blob {
+    fn info(&self) -> usbclass::dev::DevInfo {
+        usbclass::dev::DevInfo::new(0, 0, 0)
+    }
+    fn body(&self, _rate: Rate) -> (Vec<u8>, u8) {
+        (vec![9, 4, 0, 0, 1, 0xFF, 0, 0, 0, 7, 5, 0x81, 2, 64, 0, 0], 1)
+    }
+    fn class_ctl(&mut self, s: &usb::desc::Setup, _out: &[u8]) -> usbclass::dev::Ctl {
+        if s.bm_request_type == 0xC0 && s.b_request == 1 {
+            usbclass::dev::Ctl::Data((0..64).map(|i| i as u8).collect())
+        } else {
+            usbclass::dev::Ctl::Stall
+        }
+    }
+}

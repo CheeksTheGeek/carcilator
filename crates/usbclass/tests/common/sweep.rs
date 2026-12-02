@@ -307,6 +307,20 @@ pub fn ev_variants(e: &Ev) -> Vec<(String, Ev)> {
             v.push(("ps*10".into(), Ev::Wait { ps: ps.saturating_mul(10) }));
             v.push(("ps*1000".into(), Ev::Wait { ps: ps.saturating_mul(1000) }));
         }
+        Ev::Pkts(recs) => {
+            for (i, r) in recs.iter().enumerate().take(8) {
+                for len in [0usize, 1, r.len.saturating_sub(1), r.len + 1, 2 * r.len, 4096] {
+                    let mut x = recs.clone();
+                    x[i].len = len;
+                    v.push((format!("pkt{i} len={len}"), Ev::Pkts(x)));
+                }
+                for end in [usb::xfer::PktEnd::Data, usb::xfer::PktEnd::Nak, usb::xfer::PktEnd::Stall, usb::xfer::PktEnd::Timeout, usb::xfer::PktEnd::Iso] {
+                    let mut x = recs.clone();
+                    x[i].end = end;
+                    v.push((format!("pkt{i} end={end:?}"), Ev::Pkts(x)));
+                }
+            }
+        }
         Ev::Config(_) | Ev::Device(_) | Ev::Rate(_) => {}
     }
     v

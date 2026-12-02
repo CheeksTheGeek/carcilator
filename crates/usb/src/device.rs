@@ -27,6 +27,21 @@ pub struct DevFaults {
     pub extra_descriptor_bytes: usize,
     /// The status stage of control writes is a one-byte DATA1 packet instead of a zero-length one (USB-X10).
     pub bad_status_stage: bool,
+    /// SET_INTERFACE does not initialise the data toggles of the interface's endpoints (9.1.1.5): the next IN data of a toggled
+    /// endpoint keeps its PID (USB-X4 on the checker, whose sequence was reset).
+    pub keep_toggles_on_set_if: bool,
+    /// SET_INTERFACE initialises the toggles of every interface's endpoints, not only the addressed one (USB-X4: the other interface's
+    /// sequence continues on the bus).
+    pub reset_all_toggles_on_set_if: bool,
+}
+
+/// A packet-level device behind the [`Device`] shell: every packet the shell receives is handed to it (the class device models of the
+/// `usbclass` crate run behind a [`crate::link::LineBus`] this way).
+pub trait DevExt {
+    /// A packet arrived at bus time `now` (ps); the response.
+    fn rx(&mut self, p: &Parsed, now: crate::Ps) -> Option<Reply>;
+    /// Bus reset at the given speed.
+    fn bus_reset(&mut self, speed: Speed);
 }
 
 /// One response of the device.
@@ -104,6 +119,15 @@ pub struct Device {
     pub wake_armed: bool,
     /// The vendor register file of the control write test (OUT request 0x10 writes it, IN request 0x11 reads it back).
     pub vendor: Vec<u8>,
+    /// Alternate setting of interface 1 (descriptors with `two_if`).
+    pub alt_if1: u8,
+    /// Zero-length packets received on bulk OUT 1 that the IN side has not echoed yet (a message boundary: the loopback returns a
+    /// zero-length packet after the bytes of a message that ended with one, 5.8.3).
+    zlp_pend: u32,
+    /// The packet-level device behind this shell, if any.
+    pub ext: Option<Box<dyn DevExt>>,
+    /// Bus time of the packet being received (the model-to-model line sets it; a packet-level device behind `ext` uses it).
+    pub now: crate::Ps,
     /// Statistics.
     pub stat_out_bytes: u64,
     pub stat_in_bytes: u64,
@@ -116,8 +140,12 @@ impl Device {
         let mps = desc.endpoints.first().map(|e| e.max_packet).unwrap_or(64);
         desc.endpoints.push(EpDesc { address: 0x82, ty: EpType::Interrupt, max_packet: 8, interval: 4 });
         // isochronous endpoints with a payload are not part of the default interface setting (5.6.3): alternate setting 1
-        desc.alt1.push(EpDesc { address: 0x03, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
-        desc.alt1.push(EpDesc { address: 0x83, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 });
+        let iso = [EpDesc { address: 0x03, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 }, EpDesc { address: 0x83, ty: EpType::Isochronous, max_packet: mps.min(64), interval: 1 }];
+        if desc.two_if {
+            desc.if1_alt1.extend(iso);
+        } else {
+            desc.alt1.extend(iso);
+        }
         Device {
             desc,
             speed: Speed::Fs,
@@ -138,6 +166,10 @@ impl Device {
             remote_wakeup: false,
             wake_armed: false,
             vendor: Vec::new(),
+            alt_if1: 0,
+            zlp_pend: 0,
+            ext: None,
+            now: 0,
             stat_out_bytes: 0,
             stat_in_bytes: 0,
         }
@@ -150,7 +182,12 @@ impl Device {
 
     /// Bus reset: default state, address 0, unconfigured (9.1.1).
     pub fn bus_reset(&mut self, speed: Speed) {
+        if let Some(x) = self.ext.as_mut() {
+            x.bus_reset(speed);
+        }
         self.speed = speed;
+        self.alt_if1 = 0;
+        self.zlp_pend = 0;
         self.addr = 0;
         self.config = 0;
         self.eps = Default::default();
@@ -164,7 +201,7 @@ impl Device {
     }
 
     fn ep_desc(&self, ep: u8, in_dir: bool) -> Option<EpDesc> {
-        self.desc.endpoints.iter().chain(&self.desc.alt1).copied().find(|e| e.number() == ep && e.is_in() == in_dir)
+        self.desc.endpoints.iter().chain(&self.desc.alt1).chain(&self.desc.if1_alt1).copied().find(|e| e.number() == ep && e.is_in() == in_dir)
     }
 
     fn mps(&self, ep: u8, in_dir: bool) -> usize {
@@ -172,6 +209,11 @@ impl Device {
             return usize::from(self.desc.max_packet0);
         }
         self.ep_desc(ep, in_dir).map(|e| usize::from(e.max_packet)).unwrap_or(64)
+    }
+
+    /// The isochronous endpoints are in force: alternate setting 1 of interface 0, or of interface 1 with `two_if`.
+    fn iso_active(&self) -> bool {
+        if self.desc.two_if { self.alt_if1 == 1 } else { self.alt == 1 }
     }
 
     fn delay(&self) -> f64 {
@@ -189,6 +231,9 @@ impl Device {
 
     /// A packet arrived (already decoded: a corrupted packet is `Parsed::*`, which the device ignores, 8.7.1). Returns the response.
     pub fn rx(&mut self, p: &Parsed) -> Option<Reply> {
+        if let Some(x) = self.ext.as_mut() {
+            return x.rx(p, self.now);
+        }
         let Parsed::Ok(pkt) = p else {
             // a corrupted packet is ignored, and so is the rest of its transaction
             self.tok = Tok::None;
@@ -357,15 +402,35 @@ impl Device {
                 c.data = vec![b0, 0];
                 c.data.truncate(usize::from(s.w_length));
             }
-            (req::GET_INTERFACE, 1) if s.dir_in() => c.data = vec![self.alt],
+            (req::GET_INTERFACE, 1) if s.dir_in() && s.w_index == 1 && self.desc.two_if => c.data = vec![self.alt_if1],
+            (req::GET_INTERFACE, 1) if s.dir_in() && s.w_index == 0 => c.data = vec![self.alt],
             (req::SET_INTERFACE, 1) => {
-                // 9.4.10: alternate setting 0 or 1; the data toggle of the interface's endpoints is initialised (9.1.1.5)
-                if s.w_value > 1 || (s.w_value == 1 && self.desc.alt1.is_empty()) || s.w_index != 0 {
+                // 9.4.10: alternate setting 0 or 1 of the addressed interface; the data toggles of that interface's endpoints are
+                // initialised (9.1.1.5), the Halt feature too (9.4.5)
+                let iface = s.w_index;
+                let (has_alt1, endpoints): (bool, &[usize]) = match (iface, self.desc.two_if) {
+                    (0, false) => (!self.desc.alt1.is_empty(), &[1, 2, 3]),
+                    (0, true) => (false, &[1, 2]),
+                    (1, true) => (!self.desc.if1_alt1.is_empty(), &[3]),
+                    _ => (false, &[]),
+                };
+                if s.w_value > 1 || (s.w_value == 1 && !has_alt1) || (iface != 0 && !(iface == 1 && self.desc.two_if)) {
                     c.stall = true;
                 } else {
-                    self.alt = s.w_value as u8;
-                    for e in self.eps.iter_mut().skip(1) {
-                        *e = Ep::default();
+                    if iface == 1 {
+                        self.alt_if1 = s.w_value as u8;
+                    } else {
+                        self.alt = s.w_value as u8;
+                    }
+                    if !self.faults.keep_toggles_on_set_if {
+                        for &n in endpoints {
+                            self.eps[n] = Ep::default();
+                        }
+                        if self.faults.reset_all_toggles_on_set_if {
+                            for e in self.eps.iter_mut().skip(1) {
+                                *e = Ep::default();
+                            }
+                        }
                     }
                 }
             }
@@ -423,7 +488,7 @@ impl Device {
         }
         match self.ep_desc(ep, false).map(|e| e.ty) {
             None => None,
-            Some(EpType::Isochronous) if self.alt != 1 => None,
+            Some(EpType::Isochronous) if !self.iso_active() => None,
             Some(EpType::Isochronous) => {
                 self.iso_buf = data.to_vec();
                 None
@@ -442,6 +507,9 @@ impl Device {
                     return self.reply(Packet::Handshake(Pid::Nak));
                 }
                 self.fifo.extend(data.iter().copied());
+                if data.is_empty() && ep == 1 {
+                    self.zlp_pend += 1;
+                }
                 self.stat_out_bytes += data.len() as u64;
                 self.eps[epu].rx_toggle = !self.eps[epu].rx_toggle;
                 let full = self.fifo_cap - self.fifo.len() < self.mps(1, false);
@@ -473,7 +541,7 @@ impl Device {
             return r;
         }
         let ty = self.ep_desc(ep, true)?.ty;
-        if ty == EpType::Isochronous && self.alt != 1 {
+        if ty == EpType::Isochronous && !self.iso_active() {
             return None;
         }
         let mps = self.mps(ep, true);
@@ -483,9 +551,15 @@ impl Device {
         match (ep, ty) {
             (1, _) => {
                 if self.fifo.is_empty() {
+                    if self.zlp_pend > 0 {
+                        // the message ended with a zero-length packet: so does its echo (5.8.3)
+                        self.eps[epu].inflight = Some(0);
+                        self.last_in_ep = Some(ep);
+                        return self.data_reply(epu, Vec::new());
+                    }
                     return self.reply(Packet::Handshake(Pid::Nak));
                 }
-                let n = self.eps[epu].inflight.unwrap_or_else(|| self.fifo.len().min(mps));
+                let n = self.eps[epu].inflight.filter(|&n| n > 0).unwrap_or_else(|| self.fifo.len().min(mps));
                 self.eps[epu].inflight = Some(n);
                 self.last_in_ep = Some(ep);
                 let d: Vec<u8> = self.fifo.iter().take(n).copied().collect();
@@ -554,6 +628,9 @@ impl Device {
             1 => {
                 for _ in 0..n {
                     self.fifo.pop_front();
+                }
+                if n == 0 {
+                    self.zlp_pend = self.zlp_pend.saturating_sub(1);
                 }
             }
             2 => self.int_seq = self.int_seq.wrapping_add(1),

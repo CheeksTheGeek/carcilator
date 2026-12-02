@@ -110,6 +110,8 @@ pub struct Ctx {
     pub rate: Option<Rate>,
     /// iSerialNumber of the device descriptor (None: no device descriptor seen).
     pub serial: Option<u8>,
+    /// bMaxPacketSize0 of the device descriptor (0: none seen).
+    pub mps0: u8,
 }
 
 /// The mass storage interfaces of a configuration (alternate setting 0).

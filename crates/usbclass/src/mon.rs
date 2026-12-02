@@ -6,7 +6,7 @@
 use crate::Ps;
 use crate::rules::{Rule, Vs};
 use crate::walk::Cfg;
-use crate::xfer::{Ev, Pipe, R, Rate};
+use crate::xfer::{Ev, Pipe, PktRec, R, Rate};
 use periph::Violation;
 use usb::desc::Setup;
 
@@ -72,6 +72,7 @@ impl Checker {
         }
         if let Ev::Device(d) = e {
             self.cx.serial = Some(crate::bytes::B(d).u8(16));
+            self.cx.mps0 = crate::bytes::B(d).u8(7);
             crate::validate_device(d, &mut self.vs);
         }
         if let Ev::Config(raw) = e {
@@ -127,6 +128,9 @@ pub struct Checked<P: Pipe> {
 
 impl<P: Pipe> Checked<P> {
     pub fn new(p: P) -> Checked<P> {
+        let mut p = p;
+        // the packets of the enumeration before the checker existed are not part of any transfer it judges
+        let _ = p.take_pkts();
         let mut ck = Checker::new();
         ck.ev(p.now(), &Ev::Rate(p.rate()));
         ck.ev(p.now(), &Ev::Device(p.device()));
@@ -143,6 +147,10 @@ impl<P: Pipe> Checked<P> {
     fn rec(&mut self, e: Ev) {
         let t = self.p.now();
         self.ck.ev(t, &e);
+        let pk = self.p.take_pkts();
+        if !pk.is_empty() {
+            self.ck.ev(t, &Ev::Pkts(pk));
+        }
     }
 }
 
@@ -204,5 +212,8 @@ impl<P: Pipe> Pipe for Checked<P> {
     async fn wait(&mut self, ps: Ps) {
         self.p.wait(ps).await;
         self.rec(Ev::Wait { ps });
+    }
+    fn take_pkts(&mut self) -> Vec<PktRec> {
+        self.p.take_pkts()
     }
 }

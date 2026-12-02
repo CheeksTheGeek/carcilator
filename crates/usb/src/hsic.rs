@@ -283,11 +283,10 @@ impl HsicChecker {
                 }
                 self.keeper = on;
                 self.keepers_active |= on;
-                if let Some((_, want)) = self.keeper_deadline {
-                    if want == on {
+                if let Some((_, want)) = self.keeper_deadline
+                    && want == on {
                         self.keeper_deadline = None;
                     }
-                }
                 self.update_bus(t);
             }
             HsicEv::Aux { t, side, level } => self.aux_ev(t, side, level),
@@ -303,20 +302,17 @@ impl HsicChecker {
 
     /// Deadlines that expire as time advances to `t`.
     fn deadlines(&mut self, t: Ps) {
-        if let Some((dl, want)) = self.keeper_deadline {
-            if t > dl {
+        if let Some((dl, want)) = self.keeper_deadline
+            && t > dl {
                 self.viol(HsicRule::Keepers, dl, format!("keepers still {} after the bus {}", if want { "disabled" } else { "enabled" }, if want { "returned to IDLE" } else { "left IDLE" }));
                 self.keeper_deadline = None;
             }
-        }
-        if self.reconnect && !self.aux_reported {
-            if let Some(c) = self.reconnect_connect {
-                if t > c + T_DEASSERT && (self.aux[0] || self.aux[1]) {
+        if self.reconnect && !self.aux_reported
+            && let Some(c) = self.reconnect_connect
+                && t > c + T_DEASSERT && (self.aux[0] || self.aux[1]) {
                     self.aux_reported = true;
                     self.viol(HsicRule::AuxDeassert, c + T_DEASSERT, format!("AUX still asserted {} ps after CONNECT (3 ms)", t - c));
                 }
-            }
-        }
     }
 
     fn aux_ev(&mut self, t: Ps, side: Side, level: bool) {
@@ -395,15 +391,8 @@ impl HsicChecker {
             (Some(Bus::Idle), Bus::High) if !self.in_packet => {
                 self.viol(HsicRule::DataStart, t, "DATA rose while STROBE was high in IDLE".to_string());
             }
-            (_, Bus::Kish) if !self.connected && !self.in_packet && !self.reconnect_pending() => {
-                if !idle_steady {
-                    self.viol(HsicRule::ConnectAfterIdle, t, "CONNECT without a preceding IDLE of one strobe period".to_string());
-                }
-            }
-            (_, Bus::Kish) if !self.connected && !self.in_packet => {
-                if !idle_steady {
-                    self.viol(HsicRule::ConnectAfterIdle, t, "CONNECT without a preceding IDLE of one strobe period".to_string());
-                }
+            (_, Bus::Kish) if !self.connected && !self.in_packet && !idle_steady => {
+                self.viol(HsicRule::ConnectAfterIdle, t, "CONNECT without a preceding IDLE of one strobe period".to_string());
             }
             _ => {}
         }
@@ -426,10 +415,6 @@ impl HsicChecker {
         self.since = t;
         self.last_s = s;
         self.last_d = d;
-    }
-
-    fn reconnect_pending(&self) -> bool {
-        false
     }
 
     fn end_segment(&mut self, state: Bus, t0: Ps, t1: Ps) {
@@ -469,13 +454,11 @@ impl HsicChecker {
                 if self.host_drove_low && dur < T_RESET {
                     self.viol(HsicRule::ResetWidth, t0, format!("RESET lasts {dur} ps (10 ms)"));
                 }
-                if self.rev.has(Ecn::HsicDisconnect) {
-                    if let Some(a) = self.reset_gate.take() {
-                        if t0 < a + T_DISCONNECT_TO_RESET {
+                if self.rev.has(Ecn::HsicDisconnect)
+                    && let Some(a) = self.reset_gate.take()
+                        && t0 < a + T_DISCONNECT_TO_RESET {
                             self.viol(HsicRule::ResetAfterAux, t0, format!("RESET {} ps after AUX was deasserted (1 ms)", t0 - a));
                         }
-                    }
-                }
                 self.host_drove_low = false;
             }
             _ => {}
@@ -527,18 +510,16 @@ impl HsicChecker {
             let td = e.0;
             let prev = strobe.iter().rev().find(|&&s| s <= td).copied();
             let next = strobe.iter().find(|&&s| s > td).copied();
-            if let Some(p) = prev {
-                if td - p < hold {
+            if let Some(p) = prev
+                && td - p < hold {
                     self.viol(HsicRule::DataTiming, td, format!("DATA changes {} ps after a STROBE edge (hold {hold} ps)", td - p));
                     break;
                 }
-            }
-            if let Some(nx) = next {
-                if nx - td < setup {
+            if let Some(nx) = next
+                && nx - td < setup {
                     self.viol(HsicRule::DataTiming, td, format!("DATA changes {} ps before a STROBE edge (setup {setup} ps)", nx - td));
                     break;
                 }
-            }
         }
     }
 

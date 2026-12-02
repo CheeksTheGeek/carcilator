@@ -41,5 +41,5 @@ Each row has a test that runs the same bus under the revision that accepts it an
 | LPM-2 | base: n/a (no LPM); LPM-ECN: no constraint on the ENDP of the EXT token; LPM-errata-2011-09-28: ENDP of the EXT token is zero |
 | LPM-14 | base: n/a (no LPM); LPM-ECN: TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1); LPM-errata-2011-09-28: TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us) |
 | LPM-19 | base: n/a (no LPM); LPM-ECN: no service-latency bound (the field is HIRD, the resume duration); LPM-errata-2011-09-28: BESL: transactions resume within BESL plus two microframes |
-| LPM-21 | base: n/a (no LPM); LPM-ECN: USB 2.0 Extension descriptor: only the LPM bit; LPM-errata-2011-09-28: BESL / baseline / deep bits (Table 3-1) |
+| LPM-21 | base: n/a (no LPM); LPM-ECN: USB 2.0 Extension descriptor: only the LPM bit; LPM-errata-2011-09-28: BESL / baseline / deep bits (Table 3-1); eUSB2-repeater-ECN: bit 16: the device includes an eUSB2 repeater (diagnostics, optional) |
 | LPM-20 | base: n/a (no LPM); Phase-locked-SOFs-ECN: the SOFs after L1 stay in phase with those before |

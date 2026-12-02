@@ -395,3 +395,30 @@ fn a_seed_sweep_never_raises_a_rule() {
         assert!(ids.is_empty(), "ehset seed {seed}: {ids:?} {out:?}");
     }
 }
+
+#[test]
+fn se0_nak_answer_window_and_wrong_answers() {
+    let tok = token(5, 1, true);
+    let tok_end = 2 * MS + pkt_end(0, &tok);
+    let mk = |t0: Ps, ans: Vec<u8>| {
+        let mut c = TmChecker::new(LATEST, Port::Upstream, 5, 3);
+        run(&mut c, &[req(0, 3, true), TmEv::Mode { t: MS, mode: TestMode::Se0Nak }, pkt(2 * MS, tok.clone(), true), pkt(t0, ans, false)]);
+        c
+    };
+    for (g, ok) in [(bit(8.0), true), (bit(8.0) - 1, false), (bit(192.0), true), (bit(192.0) + 1, false)] {
+        let c = mk(tok_end + g, nak());
+        assert_eq!(c.violations().is_empty(), ok, "NAK {g} ps after the token: {}", fmt(&c));
+        if !ok {
+            assert!(fmt(&c).contains("after the IN token (NAK 8 - 192 bit times)"));
+        }
+    }
+    // an ACK is the wrong answer
+    let c = mk(tok_end + bit(50.0), Packet::Handshake(Pid::Ack).to_bytes());
+    assert!(fmt(&c).contains("after the IN token (NAK 8 - 192 bit times)"), "{}", fmt(&c));
+    // an answer to a token nobody asked to answer (a bad CRC)
+    let mut c = TmChecker::new(LATEST, Port::Upstream, 5, 3);
+    let bad = token(5, 1, false);
+    let bad_end = 2 * MS + pkt_end(0, &bad);
+    run(&mut c, &[req(0, 3, true), TmEv::Mode { t: MS, mode: TestMode::Se0Nak }, pkt(2 * MS, bad, true), pkt(bad_end + bit(50.0), nak(), false)]);
+    assert!(fmt(&c).contains("must not answer"), "{}", fmt(&c));
+}

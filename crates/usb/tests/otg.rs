@@ -373,3 +373,53 @@ fn a_seed_sweep_never_raises_a_rule() {
         assert!(ids.is_empty(), "seed {seed}: {ids:?} {out:?}");
     }
 }
+
+#[test]
+fn an_hnp_request_needs_the_enable_and_a_suspended_bus() {
+    let mk = |enable: bool, idle: bool, active_again: bool| {
+        one(
+            |c| {
+                c.ev(&OtgEv::BAbsent { t: 0 });
+                c.ev(&OtgEv::Vbus { t: SEC, above: true });
+                c.ev(&OtgEv::BPullup { t: SEC + 5 * MS, on: true });
+                if enable {
+                    c.ev(&OtgEv::HnpEnabled { t: 2 * SEC });
+                }
+                if idle {
+                    c.ev(&OtgEv::Idle { t: 3 * SEC, idle: true });
+                }
+                if active_again {
+                    c.ev(&OtgEv::Idle { t: 3 * SEC + MS, idle: false });
+                }
+                c.ev(&OtgEv::BPullup { t: 3 * SEC + 10 * MS, on: false });
+            },
+            10 * SEC,
+        )
+    };
+    // the pull-up off is not an HNP request without b_hnp_enable, nor without a suspended bus
+    for (e, i) in [(false, true), (true, false), (false, false)] {
+        let c = mk(e, i, false);
+        assert!(c.violations().is_empty(), "enable {e} idle {i}: {}", fmt(&c));
+        assert_eq!(c.hnps, 0);
+    }
+    // enabled, the bus was suspended but is active again: a request without a suspended bus
+    let c = mk(true, true, true);
+    assert!(fmt(&c).contains("without a suspended bus"), "{}", fmt(&c));
+    let c = mk(true, true, false);
+    assert!(c.violations().is_empty(), "{}", fmt(&c));
+    assert_eq!(c.hnps, 1);
+}
+
+#[test]
+fn an_ignored_adp_change_must_not_start_a_session() {
+    let c = one(
+        |c| {
+            c.ev(&OtgEv::AdpProbe { t: SEC, side: Side::A, cap_nf: 5_000 });
+            c.ev(&OtgEv::AdpProbe { t: SEC + 1_500 * MS, side: Side::A, cap_nf: 5_000 });
+            c.ev(&OtgEv::AdpProbe { t: SEC + 3_000 * MS, side: Side::A, cap_nf: 5_100 });
+            c.ev(&OtgEv::AVbusOn { t: SEC + 3_100 * MS });
+        },
+        30 * SEC,
+    );
+    assert!(fmt(&c).contains("below 200 nF"), "{}", fmt(&c));
+}

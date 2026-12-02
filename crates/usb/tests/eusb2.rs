@@ -722,3 +722,364 @@ fn hs_entry_and_disconnect() {
     c.ev(&EuEv::HsDisconnect { sof_end: 0, start: hs_up(32), end: hs_up(32) + hs_up(50) - 1 });
     assert_eq!(ids(&c), vec!["EUSB-17"]);
 }
+
+// --------------------------------------------------------------------------------------------------------------------------
+// the sub-checks of the rules, one by one (the mutation analysis: each statement must be reachable on its own)
+// --------------------------------------------------------------------------------------------------------------------------
+
+fn has(c: &EusbChecker, s: &str) -> bool {
+    fmt(c).contains(s)
+}
+
+/// A control message with a clock period / high time per cycle (`per[k]`, `high[k]`), the data change `td` after each rising edge.
+fn wave_var(t0: Ps, scm: Ps, gap: Ps, per: &[Ps], high: &[Ps], td: Ps, bits: &[bool]) -> Vec<EuEv> {
+    let mut ev = vec![EuEv::Pin { t: t0, dp: true, dm: true }, EuEv::Pin { t: t0 + scm, dp: false, dm: false }];
+    let mut dm = false;
+    let mut r = t0 + scm + gap;
+    for (k, b) in bits.iter().enumerate() {
+        ev.push(EuEv::Pin { t: r, dp: true, dm });
+        if *b != dm {
+            dm = *b;
+            ev.push(EuEv::Pin { t: r + td, dp: true, dm });
+        }
+        ev.push(EuEv::Pin { t: r + high[k], dp: false, dm });
+        r += per[k];
+    }
+    ev
+}
+
+fn run_ev(ev: &[EuEv]) -> EusbChecker {
+    let mut c = EusbChecker::new(rep());
+    for e in ev {
+        c.ev(e);
+    }
+    c.finish(0);
+    c
+}
+
+#[test]
+fn every_clock_is_judged_not_only_the_first() {
+    let w = CmWf::nominal();
+    let bits = cm_bits(1, None, true);
+    for k in 0..9 {
+        let mut per = vec![w.period; 10];
+        let mut hi = vec![w.high; 10];
+        per[k] = fs_up(3) + 100;
+        hi[k] = per[k] / 2;
+        let c = run_ev(&wave_var(10 * US, w.scm, w.gap, &per, &hi, w.td, &bits));
+        assert!(has(&c, &format!("clock {k}: period")), "clock {k}: {}", fmt(&c));
+        // a duty of 60 percent on one clock
+        let per2 = vec![w.period; 10];
+        let mut hi2 = vec![w.high; 10];
+        hi2[k] = w.period * 6 / 10;
+        let c = run_ev(&wave_var(10 * US, w.scm, w.gap, &per2, &hi2, w.td, &bits));
+        assert!(has(&c, &format!("clock {k}: high")), "clock {k}: {}", fmt(&c));
+    }
+}
+
+#[test]
+fn duty_cycle_limits_to_the_ps() {
+    let w = CmWf::nominal();
+    let per = w.period;
+    let lo = (per * 9).div_ceil(20);
+    let hi = per * 11 / 20;
+    assert!(with_wf(CmWf { high: lo, ..w }).violations().is_empty());
+    assert!(has(&with_wf(CmWf { high: lo - 1, ..w }), "percent"));
+    assert!(with_wf(CmWf { high: hi, ..w }).violations().is_empty());
+    assert!(has(&with_wf(CmWf { high: hi + 1, ..w }), "percent"));
+}
+
+#[test]
+fn data_setup_and_hold_are_25_ns_each_to_the_ps() {
+    let w = CmWf::nominal();
+    // the first data bit of CM.L2 (1) changes at td after the first rising edge; the sample is at the falling edge
+    let c = |td: Ps| {
+        let mut s = Sc::new().wf(CmWf { td, ..w });
+        s.cm(1, true);
+        s.run(rep())
+    };
+    // setup: the change TSETUP before the falling edge is on the limit, one ps later is too late (TD fires as well)
+    assert!(!has(&c(w.high - T_CM_SETUP), "TSETUP"), "{}", fmt(&c(w.high - T_CM_SETUP)));
+    assert!(has(&c(w.high - T_CM_SETUP + 1), "TSETUP"));
+    assert!(has(&c(w.high - T_CM_SETUP), "TD 25 ns"));
+    // hold: the change THOLD after the falling edge is on the limit, one ps earlier is too early
+    assert!(!has(&c(w.high + T_CM_HOLD), "THOLD"), "{}", fmt(&c(w.high + T_CM_HOLD)));
+    assert!(has(&c(w.high + T_CM_HOLD - 1), "THOLD"));
+    // the TD of 25 ns itself
+    assert!(!has(&c(T_CM_TD), "TD 25 ns"));
+    assert!(has(&c(T_CM_TD + 1), "TD 25 ns"));
+}
+
+#[test]
+fn data_before_the_first_clock_and_clock_counts() {
+    let w = CmWf::nominal();
+    // eD- high in the eSE0 interval
+    let (mut ev, _) = cm_wave(10 * US, &w, &cm_bits(1, None, true));
+    ev.insert(2, EuEv::Pin { t: 10 * US + w.scm + 1000, dp: false, dm: true });
+    ev.insert(3, EuEv::Pin { t: 10 * US + w.scm + 2000, dp: false, dm: false });
+    assert!(has(&run_ev(&ev), "before the first clock"));
+    // nine clocks, ten, eleven
+    let mut s = Sc::new();
+    s.bits(&cm_bits(1, None, true)[..9]);
+    let c = s.run(rep());
+    assert!(has(&c, "9 clocks"), "{}", fmt(&c));
+    let mut b = cm_bits(1, None, true);
+    b.push(false);
+    let mut s = Sc::new();
+    s.bits(&b);
+    let c = s.run(rep());
+    assert!(has(&c, "11 clocks"), "{}", fmt(&c));
+    assert!(!has(&nominal_cm(), "clocks"));
+    // the acknowledge frame: eD- is 1 in a clock that must be 0
+    for k in [5usize, 6, 8, 9] {
+        let mut b = cm_bits(1, None, true);
+        b[k] = true;
+        let mut s = Sc::new();
+        s.bits(&b);
+        let c = s.run(rep());
+        assert!(has(&c, &format!("clock {k} of the acknowledge frame")), "{k}: {}", fmt(&c));
+    }
+}
+
+#[test]
+fn scm_widths_of_the_eight_x_message_to_the_ps() {
+    let ok = |scm: Ps, cm: u8| {
+        let mut s = Sc::new().wf(CmWf { scm, ..CmWf::nominal() });
+        s.cm(cm, true);
+        s.run(rep()).violations().is_empty()
+    };
+    assert!(ok(fs_up(32), 7));
+    assert!(ok(fs_down(48), 7));
+    assert!(!ok(fs_up(32) - 1, 7));
+    assert!(!ok(fs_down(48) + 1, 7));
+    // the 1X width of every other CM: 4 - 6 UI
+    for cm in [0u8, 1, 15] {
+        let mut s = Sc::new().wf(CmWf { scm: fs_down(6) + 1, ..CmWf::nominal() });
+        s.cm(cm, true);
+        let c = s.run(rep());
+        assert!(has(&c, "start of control message") || has(&c, "neither a control message"), "{cm}: {}", fmt(&c));
+    }
+}
+
+#[test]
+fn an_extended_ese1_of_exactly_450_us_is_xese1() {
+    let c = one(|s| s.xese1(T_XESE1_RX));
+    assert_eq!(ids(&c), vec!["EUSB-9"], "{}", fmt(&c));
+    let c = one(|s| s.xese1(T_XESE1_RX - 1));
+    assert!(ids(&c).contains(&"EUSB-1"), "{}", fmt(&c));
+    assert!(!ids(&c).contains(&"EUSB-9"));
+}
+
+#[test]
+fn an_unreleased_se0_drive_is_reported_at_the_end() {
+    let mut c = EusbChecker::new(rep());
+    c.ev(&EuEv::Se0Drive { t: 10, on: true, hs: false });
+    c.finish(1000);
+    assert!(has(&c, "never released"));
+}
+
+#[test]
+fn rap_framing_is_checked_clock_by_clock() {
+    let full = |op: u8, turn: usize| {
+        let mut b = cm_bits(15, None, true);
+        b.extend(rap_bits(op, 12, 0x5A, turn));
+        b
+    };
+    let msg = |b: &[bool]| {
+        let mut s = Sc::new();
+        s.bits(b);
+        fmt(&s.run(rep()))
+    };
+    // truncated
+    let w = full(0, 0);
+    assert!(msg(&w[..17]).contains("truncated after 17 clocks"));
+    assert!(msg(&w[..18]).contains("data truncated"));
+    assert!(!msg(&w[..18]).contains("truncated after"));
+    assert!(msg(&w[..27]).contains("write ends after 27 clocks"));
+    // trailer of a write
+    let mut t = w.clone();
+    t[26] = true;
+    assert!(msg(&t).contains("not 0 for two clocks"));
+    let mut t = w.clone();
+    t[27] = true;
+    assert!(msg(&t).contains("not 0 for two clocks"));
+    let mut t = w.clone();
+    t.push(false);
+    assert!(msg(&t).contains("1 clocks after the end of the RAP write"));
+    assert!(msg(&w).is_empty(), "{}", msg(&w));
+    // read: turnaround
+    let r = full(1, 4);
+    assert!(msg(&r).is_empty(), "{}", msg(&r));
+    for n in [3usize, 64] {
+        assert!(msg(&full(1, n)).is_empty(), "turnaround {n}: {}", msg(&full(1, n)));
+    }
+    for n in [2usize, 65] {
+        assert!(msg(&full(1, n)).contains(&format!("turnaround of {n} clocks")), "turnaround {n}");
+    }
+    // no start bit: 10 zeros, then the end; more than 64 zeros
+    let mut z = cm_bits(15, None, true);
+    z.extend(rap_bits(1, 12, 0, 0)[..8].iter());
+    z.extend(std::iter::repeat_n(false, 10));
+    assert!(msg(&z).contains("no start bit after 10 turnaround clocks"));
+    let mut z = cm_bits(15, None, true);
+    z.extend(rap_bits(1, 12, 0, 0)[..8].iter());
+    z.extend(std::iter::repeat_n(false, 70));
+    assert!(msg(&z).contains("more than 64"));
+    // read data truncated, read ends early, trailer of a read, clocks after the end
+    let n = 18 + 4;
+    assert!(msg(&r[..n + 1 + 4]).contains("read data truncated"));
+    assert!(msg(&r[..n + 1 + 8 + 1]).contains("read ends after"));
+    let l = r.len();
+    let mut t = r.clone();
+    t[l - 1] = true;
+    assert!(msg(&t).contains("not 0 after the last read data bit"));
+    let mut t = r.clone();
+    t[l - 2] = true;
+    assert!(msg(&t).contains("not 0 after the last read data bit"));
+    let mut t = r.clone();
+    t.push(false);
+    assert!(msg(&t).contains("1 clocks after the end of the RAP read"));
+}
+
+#[test]
+fn hsx_packet_lengths_and_the_stuffed_zero() {
+    let chk = |syms: Vec<Sym>, plain: &[u8]| {
+        let mut c = EusbChecker::new(EuCfg::repeater(Rev::LATEST));
+        c.ev(&EuEv::HsxPacket { t: 0, syms, plain: plain.to_vec() });
+        c
+    };
+    let rules = |c: &EusbChecker| c.rules().iter().map(|r| r.id()).collect::<Vec<_>>();
+    let full = hsx_symbols(0xE1, &[]);
+    assert_eq!(full.len(), 48);
+    assert!(chk(full.clone(), &[]).violations().is_empty());
+    assert_eq!(rules(&chk(full[..47].to_vec(), &[])), vec!["EUSB-28"]);
+    assert_eq!(rules(&chk(full[..40].to_vec(), &[])), vec!["EUSB-28"]);
+    assert_eq!(rules(&chk(full[..39].to_vec(), &[])), vec!["EUSB-27"]);
+    assert_eq!(rules(&chk(full[..41].to_vec(), &[])), vec!["EUSB-28"]);
+    // a payload whose scrambled byte ends in six 1s (0x03 scrambles to FCH: the bits 2 - 7 are 1): the stuffed 0 follows
+    let syms = hsx_symbols(0x00, &[0x03]);
+    assert!(chk(syms.clone(), &[0x03]).violations().is_empty());
+    // the stuff symbol cut off at the end of the packet is not an error of the payload
+    let mut cut = syms.clone();
+    cut.pop();
+    assert!(chk(cut, &[0x03]).violations().is_empty());
+    // a missing stuffed 0: the symbol repeats instead of toggling
+    let mut bad = syms.clone();
+    let l = bad.len();
+    bad[l - 1] = bad[l - 2];
+    assert!(has(&chk(bad, &[0x03]), "no stuffed 0"));
+}
+
+#[test]
+fn hs_forwarding_edges_to_the_symbol() {
+    let hyb = |first_dur: Ps, sync_ui: u32| {
+        let mut c = EusbChecker::new(EuCfg { hybrid: true, ..EuCfg::repeater(Rev::LATEST) });
+        c.ev(&EuEv::HsPacket { t: 0, first: Sym::K, first_dur, sync_ui, dribble: vec![] });
+        c
+    };
+    // a hybrid repeater may consume 8: 24 whole bits are the least
+    assert!(hyb(hs_up(1), 23).violations().is_empty());
+    assert!(!hyb(hs_up(1), 22).violations().is_empty());
+    assert!(hyb(1, 24).violations().is_empty());
+    assert!(!hyb(1, 23).violations().is_empty());
+    // a partial first bit is not counted as forwarded
+    assert!(hs(Sym::K, hs_up(1) - 1, 28, vec![], Rev::LATEST).violations().is_empty());
+    assert!(!hs(Sym::K, hs_up(1) - 1, 27, vec![], Rev::LATEST).violations().is_empty());
+    assert!(hs(Sym::K, hs_up(1), 27, vec![], Rev::LATEST).violations().is_empty());
+    // before the repeater effects ECN a dribble toggle has a whole UI
+    assert!(hs(Sym::K, hs_up(1), 28, vec![(Sym::J, hs_up(1))], Rev::BASE).violations().is_empty());
+    assert!(!hs(Sym::K, hs_up(1), 28, vec![(Sym::J, hs_up(1) - 1)], Rev::BASE).violations().is_empty());
+}
+
+#[test]
+fn double_iso_in_counts_outside_one_to_six() {
+    let mk = |pids: Vec<u8>| {
+        let n = pids.len();
+        let mut sizes = vec![1024u16; n];
+        if n > 0 {
+            sizes[n - 1] = 1;
+        }
+        let mut c = EusbChecker::new(rep());
+        c.ev(&EuEv::IsoIn { t: 0, bcd: 0x0220, pids, sizes });
+        c
+    };
+    assert!(has(&mk(vec![]), "0 transactions"));
+    assert!(has(&mk(vec![2, 1, 0, 2, 1, 0, 0]), "7 transactions"));
+    assert!(!has(&mk(vec![2, 1, 0, 2, 1, 0]), "transactions"));
+}
+
+#[test]
+fn duty_and_setup_boundaries_with_exact_ratios() {
+    // a 200 000 ps period: 45 percent is 90 000 ps and 55 percent 110 000 ps exactly
+    let w = CmWf::nominal();
+    let p = 200_000;
+    assert!(with_wf(CmWf { period: p, high: 90_000, ..w }).violations().is_empty());
+    assert!(with_wf(CmWf { period: p, high: 110_000, ..w }).violations().is_empty());
+    assert!(has(&with_wf(CmWf { period: p, high: 89_999, ..w }), "percent"));
+    assert!(has(&with_wf(CmWf { period: p, high: 110_001, ..w }), "percent"));
+    // a data change exactly at the falling edge is a setup violation (not a hold violation)
+    let c = {
+        let mut s = Sc::new().wf(CmWf { td: w.high, ..w });
+        s.cm(1, true);
+        s.run(rep())
+    };
+    assert!(has(&c, "TSETUP") && !has(&c, "THOLD"), "{}", fmt(&c));
+    // a change at the very first rising edge with a high time under 25 ns: setup is violated from the first edge on
+    let c = {
+        let mut s = Sc::new().wf(CmWf { td: 0, high: 10 * NS, ..w });
+        s.cm(1, true);
+        s.run(rep())
+    };
+    // all four data edges of CM.L2 (the 0 to 1 at the first rising edge, the 1 to 0 at the second, the ACK) are judged
+    assert_eq!(c.violations().iter().filter(|v| v.to_string().contains("TSETUP")).count(), 4, "{}", fmt(&c));
+}
+
+#[test]
+fn the_end_of_a_rap_message_sets_the_back_to_back_gap() {
+    // a write RAP, then a CM exactly 2 clock periods after its last falling edge, and one ps earlier
+    let mk = |extra: i64| {
+        let mut s = Sc::new();
+        let mut b = cm_bits(15, None, true);
+        b.extend(rap_bits(0, 12, 0x5A, 0));
+        let end = s.bits(&b);
+        s.t = (end as i64 + 2 * s.wf.period as i64 + extra) as Ps;
+        s.cm(1, true);
+        s.run(rep())
+    };
+    assert!(mk(0).violations().is_empty(), "{}", fmt(&mk(0)));
+    assert_eq!(ids(&mk(-1)), vec!["EUSB-7"]);
+    // the same after a malformed (truncated) RAP: the message ends at its last clock
+    let mk = |extra: i64| {
+        let mut s = Sc::new();
+        let mut b = cm_bits(15, None, true);
+        b.extend(rap_bits(0, 12, 0x5A, 0)[..8].iter());
+        let end = s.bits(&b);
+        s.t = (end as i64 + 2 * s.wf.period as i64 + extra) as Ps;
+        s.cm(1, true);
+        s.run(rep())
+    };
+    assert!(!ids(&mk(0)).contains(&"EUSB-7"), "{}", fmt(&mk(0)));
+    assert!(ids(&mk(-1)).contains(&"EUSB-7"), "{}", fmt(&mk(-1)));
+}
+
+#[test]
+fn a_read_that_ends_at_the_start_bit_and_the_turnaround_limits() {
+    let msg = |b: &[bool]| {
+        let mut s = Sc::new();
+        s.bits(b);
+        fmt(&s.run(rep()))
+    };
+    let head = |zeros: usize| {
+        let mut z = cm_bits(15, None, true);
+        z.extend(rap_bits(1, 12, 0, 0)[..8].iter());
+        z.extend(std::iter::repeat_n(false, zeros));
+        z
+    };
+    // S is the last clock: the data is truncated, there is a start bit
+    let mut z = head(4);
+    z.push(true);
+    assert!(msg(&z).contains("read data truncated"), "{}", msg(&z));
+    // 64 zeros and no start bit: no start bit after 64 (not yet more than 64); 65: more than 64
+    assert!(msg(&head(64)).contains("no start bit after 64 turnaround clocks"), "{}", msg(&head(64)));
+    assert!(msg(&head(65)).contains("more than 64 clocks (65)"), "{}", msg(&head(65)));
+}

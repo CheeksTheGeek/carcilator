@@ -199,6 +199,9 @@ struct Msg {
     scm_start: Ps,
     scm_end: Ps,
     scm_w: Ps,
+    /// the start of control message is 4 - 6 / 32 - 48 FS UI
+    one: bool,
+    eight: bool,
     edges: Vec<(Ps, bool, bool)>,
     last_dp: Ps,
     line_error: bool,
@@ -314,13 +317,11 @@ impl EusbChecker {
             EuEv::RemoteWake { t } => self.wake_t = Some(*t),
             EuEv::ResumeStart { t, response } => {
                 self.resumes += 1;
-                if *response && self.cfg.rev.has(Ecn::EusbAutoResume) {
-                    if let Some(w) = self.wake_t {
-                        if t.saturating_sub(w) > T_URSM {
+                if *response && self.cfg.rev.has(Ecn::EusbAutoResume)
+                    && let Some(w) = self.wake_t
+                        && t.saturating_sub(w) > T_URSM {
                             self.viol(EusbRule::AutoResume, *t, format!("Resume K {} ps after the Remote Wake (TURSM 1 ms); the host shall have stayed in L2", t - w));
                         }
-                    }
-                }
                 self.wake_t = None;
                 self.l2_sent = false;
             }
@@ -532,13 +533,11 @@ impl EusbChecker {
             self.se1_t = t;
         }
         // activity out of idle: TCONFIG_IDLE
-        if (pdp, pdm) == (false, false) {
-            if let Some(q) = self.quiet_until.take() {
-                if t < q {
+        if (pdp, pdm) == (false, false)
+            && let Some(q) = self.quiet_until.take()
+                && t < q {
                     self.viol(EusbRule::ConfigIdle, t, format!("signalling {} ps after XeSE1 / Configuration (1 LS UI = {} ps)", t - (q - ls_up(1)), ls_up(1)));
                 }
-            }
-        }
         if let Some(m) = &mut self.msg {
             m.edges.push((t, dp, dm));
             if dp != pdp {
@@ -562,11 +561,10 @@ impl EusbChecker {
             ((false, false), (true, false)) => self.dp_rise(t, false),
             ((false, false), (false, true)) => self.dp_rise(t, true),
             ((true, false), (true, true)) | ((false, true), (true, true)) => {
-                if let Cfg::Pulse(_, line) = self.cfgst {
-                    if (pdp && !line) || (pdm && line) {
+                if let Cfg::Pulse(_, line) = self.cfgst
+                    && ((pdp && !line) || (pdm && line)) {
                         self.cfgst = Cfg::Acked(t, line);
                     }
-                }
             }
             ((true, false), (false, false)) => self.pulse_end(t, false),
             ((false, true), (false, false)) => self.pulse_end(t, true),
@@ -583,15 +581,14 @@ impl EusbChecker {
                 self.cfgst = Cfg::Dropped(t);
             }
         }
-        if let Cfg::Dropped(_) = self.cfgst {
-            if !dp && !dm {
+        if let Cfg::Dropped(_) = self.cfgst
+            && !dp && !dm {
                 self.cfgst = Cfg::Idle;
                 self.configured = true;
                 self.enabled = true;
                 self.configs += 1;
                 self.quiet_until = Some(t + ls_up(1));
             }
-        }
         self.pin = (dp, dm);
     }
 
@@ -667,12 +664,11 @@ impl EusbChecker {
             }
             self.nack = Some((end, cm, fails));
         }
-        if let Some((end, per)) = self.prev_end {
-            if start - end < 2 * per {
+        if let Some((end, per)) = self.prev_end
+            && start - end < 2 * per {
                 self.viol(EusbRule::CmB2B, start, format!("CM {} ps after the previous one (2 CM clocks = {} ps)", start - end, 2 * per));
             }
-        }
-        self.msg = Some(Msg { scm_start: start, scm_end: t, scm_w: w, edges: vec![(t, false, false)], last_dp: t, line_error: std::mem::take(&mut self.line_error) });
+        self.msg = Some(Msg { scm_start: start, scm_end: t, scm_w: w, one, eight, edges: vec![(t, false, false)], last_dp: t, line_error: std::mem::take(&mut self.line_error) });
     }
 
     /// A message ends when no clock edge came for more than 3 CM clock periods.
@@ -734,7 +730,7 @@ impl EusbChecker {
             self.prev_end = fall.last().map(|f| (*f, fs_up(2)));
             return;
         }
-        let dm_at = |t: Ps| -> bool { m.edges.iter().rev().find(|e| e.0 <= t).map_or(false, |e| e.2) };
+        let dm_at = |t: Ps| -> bool { m.edges.iter().rev().find(|e| e.0 <= t).is_some_and(|e| e.2) };
         // clock and data timing
         let mut period_max = 0;
         for k in 0..nclk {
@@ -763,14 +759,13 @@ impl EusbChecker {
             if *e > fall[nclk - 1] + T_CM_HOLD {
                 continue;
             }
-            let k = rise.iter().rposition(|r| *r <= *e).unwrap_or(0);
+            let k = rise.iter().rposition(|r| *r <= *e).unwrap_or_default();
             if *e - rise[k] > T_CM_TD {
                 self.viol(EusbRule::CmClock, *e, format!("eD- changed {} ps after the clock edge (TD 25 ns)", *e - rise[k]));
             }
         }
         let mut samples = Vec::new();
-        for k in 0..nclk {
-            let f = fall[k];
+        for (k, &f) in fall.iter().enumerate().take(nclk) {
             samples.push(dm_at(f));
             // setup: no change within 25 ns before; hold: none within 25 ns after
             for (e, _) in &data_edges {
@@ -797,18 +792,15 @@ impl EusbChecker {
             self.viol(EusbRule::CmEncoding, t0, format!("CM {cm} is reserved"));
         }
         // width of the start of control message
-        let eight = in_ui(m.scm_w, 32, 48, FS_UI_X3);
-        let one = in_ui(m.scm_w, 4, 6, FS_UI_X3);
+        let (one, eight) = (m.one, m.eight);
         let want8 = match cm {
             7 => true,
             2 => self.l2_sent,
             _ => false,
         };
-        if (want8 && !eight) || (!want8 && !one && (one || eight)) {
-            if !m.line_error {
+        if ((want8 && !eight) || (!want8 && !one)) && !m.line_error {
                 self.viol(EusbRule::ScmWidth, t0, format!("CM {cm}: start of control message {} ps ({})", m.scm_w, if want8 { "32 - 48 FS UI" } else { "4 - 6 FS UI" }));
             }
-        }
         if self.cfg.native && cm != 15 && !m.line_error {
             self.viol(EusbRule::NativeCm, t0, format!("CM {cm} in native mode (only CM.RAP)"));
         }
@@ -878,7 +870,7 @@ impl EusbChecker {
             Some(d)
         };
         let v2 = self.cfg.rev.has(Ecn::Eusb2V2);
-        let mut last = nclk - 1;
+        let mut used = nclk;
         if op != 1 {
             // write (0), clear (2), set (3)
             match val(18) {
@@ -894,7 +886,7 @@ impl EusbChecker {
                             self.viol(EusbRule::RapFormat, t0, format!("{} clocks after the end of the RAP write", nclk - 28));
                         }
                     }
-                    last = nclk.min(28) - 1;
+                    used = nclk.min(28);
                     let a = usize::from(addr);
                     if v2 && matches!(op, 0) {
                         self.reg_value(t0, addr, d);
@@ -947,12 +939,12 @@ impl EusbChecker {
                             Some(_) => {}
                             None => self.regs[a] = Some(d),
                         }
-                        last = nclk.min(tail + 2) - 1;
+                        used = nclk.min(tail + 2);
                     }
                 }
             }
         }
-        fall.get(last).copied().unwrap_or(end)
+        fall[..used].last().copied().unwrap_or(end)
     }
 
     fn reg_value(&mut self, t0: Ps, addr: u8, d: u8) {
@@ -1055,7 +1047,7 @@ impl CmWf {
 
 /// The 10 cycle data of a CM: `cm`, its parity bit (None: the correct one) and the acknowledge (`Some(true)` ACK, `Some(false)` none).
 pub fn cm_bits(cm: u8, parity: Option<bool>, ack: bool) -> Vec<bool> {
-    let p = parity.unwrap_or(cm.count_ones() % 2 == 0);
+    let p = parity.unwrap_or(cm.count_ones().is_multiple_of(2));
     vec![cm & 1 != 0, cm & 2 != 0, cm & 4 != 0, cm & 8 != 0, p, false, false, ack, false, false]
 }
 
@@ -1066,7 +1058,7 @@ pub fn rap_bits(op: u8, addr: u8, data: u8, turn: usize) -> Vec<bool> {
         v.push((addr >> q) & 1 != 0);
     }
     if op == 1 {
-        v.extend(std::iter::repeat(false).take(turn));
+        v.extend(std::iter::repeat_n(false, turn));
         v.push(true);
         for q in 0..8 {
             v.push((data >> q) & 1 != 0);
@@ -1091,14 +1083,21 @@ pub fn cm_wave(t0: Ps, wf: &CmWf, bits: &[bool]) -> (Vec<EuEv>, Ps) {
     let mut end = r;
     for b in bits {
         ev.push(EuEv::Pin { t: r, dp: true, dm });
+        let old = dm;
         if *b != dm {
             dm = *b;
-            ev.push(EuEv::Pin { t: r + wf.td, dp: true, dm });
+            ev.push(EuEv::Pin { t: r + wf.td, dp: wf.td < wf.high, dm });
         }
         end = r + wf.high;
-        ev.push(EuEv::Pin { t: end, dp: false, dm });
+        // a data change later than the falling edge (a defective transmitter) is not yet there at the edge
+        ev.push(EuEv::Pin { t: end, dp: false, dm: if wf.td < wf.high { dm } else { old } });
         r += wf.period;
     }
     ev.push(EuEv::Pin { t: end + wf.td.max(1), dp: false, dm: false });
+    // a data edge later than the falling edge (a defective transmitter) is emitted after it
+    ev.sort_by_key(|e| match e {
+        EuEv::Pin { t, .. } => *t,
+        _ => 0,
+    });
     (ev, end)
 }

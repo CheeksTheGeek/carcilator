@@ -287,14 +287,9 @@ impl ConnChecker {
 
     fn check_draw_now(&mut self, t: Ps) {
         // pre-connect draw: IUNIT is the ceiling, and the unit load is allowed from VBUS valid only for a dead / weak battery
-        if self.cfg.rev.has(Ecn::ConnectTiming) && self.connect_t.is_none() && self.vbus_t.is_some() {
-            let over_unit = self.draw > I_UNIT_UA;
-            let unit_ok = self.cfg.battery == Battery::DeadOrWeak && self.draw <= I_UNIT_UA;
-            if over_unit {
-                self.viol(ConnRule::UnitBeforeConnect, t, format!("{} uA drawn before the connect (IUNIT 100 mA)", self.draw));
-            } else if self.draw > I_SUSP_UA && !unit_ok {
-                // a good battery device may draw a unit load for the last TUNIT_CON before connecting: judged at the connect
-            }
+        // (a good battery device may draw a unit load for the last TUNIT_CON before connecting: judged at the connect)
+        if self.cfg.rev.has(Ecn::ConnectTiming) && self.connect_t.is_none() && self.vbus_t.is_some() && self.draw > I_UNIT_UA {
+            self.viol(ConnRule::UnitBeforeConnect, t, format!("{} uA drawn before the connect (IUNIT 100 mA)", self.draw));
         }
     }
 

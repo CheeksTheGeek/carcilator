@@ -573,3 +573,129 @@ fn a_seed_sweep_never_raises_a_rule() {
         assert!(ids.is_empty(), "ns seed {seed}: {ids:?} {out:?}");
     }
 }
+
+// --------------------------------------------------------------------------------------------------------------------------
+// the sub-checks of the rules one by one (the mutation analysis)
+// --------------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn idle_hold_applies_to_every_kind_of_change() {
+    // 1.5 strobe periods of IDLE from the host, then the host releases, changes STROBE or changes DATA
+    let mk = |oe: bool, s: bool, d: bool| {
+        let mut b = linked();
+        b.drive(Host, true, true, false);
+        b.wait(period(3) / 2);
+        b.drive(Host, oe, s, d);
+        b.wait(period(4));
+        fmt(&run(LATEST, false, &b, b.t + MS))
+    };
+    assert!(mk(false, true, false).contains("drove IDLE"), "release");
+    assert!(mk(true, false, false).contains("drove IDLE"), "strobe change");
+    assert!(mk(true, true, true).contains("drove IDLE"), "data change");
+    assert!(!mk(true, true, false).contains("drove IDLE"), "no change");
+}
+
+#[test]
+fn keepers_off_is_an_error_where_they_are_always_enabled() {
+    let mut b = linked();
+    b.keeper(false);
+    assert!(fmt(&run(LATEST, false, &b, b.t + MS)).contains("keepers disabled by an implementation"));
+    assert!(!fmt(&run(LATEST, true, &b, b.t + MS)).contains("keepers disabled by an implementation"));
+}
+
+#[test]
+fn suspend_and_remote_wake_idle_times_to_the_ps() {
+    // the IDLE of `linked()` began period(2) + period(6) before its end
+    let off = period(2) + period(6);
+    let susp = |d: Ps| {
+        let mut b = linked();
+        b.wait(d);
+        b.ev.push(HsicEv::Suspend { t: b.t });
+        fmt(&run(LATEST, false, &b, b.t + MS))
+    };
+    assert!(!susp(3 * MS - off).contains("suspend after"));
+    assert!(susp(3 * MS - off - 1).contains("suspend after"));
+    let wake = |idle: Ps, after: Ps| {
+        let mut b = linked();
+        dev_resume(&mut b, idle, 10 * MS, after);
+        fmt(&run(LATEST, false, &b, b.t + MS))
+    };
+    assert!(!wake(5 * MS - off, 2 * MS).contains("remote wake after"));
+    assert!(wake(5 * MS - off - 1, 2 * MS).contains("remote wake after"));
+    // the host drives RESUME from the same instant: it is still the device that woke the bus
+    assert!(wake(4 * MS - off, 0).contains("remote wake after"));
+}
+
+/// A packet of exactly `m` strobe cycles... the STROBE edges 0 and `2 * cycles` are `dt` ps apart.
+fn freq_run(cycles: u64, dt: Ps, edges: u64) -> HsicChecker {
+    let mut b = linked();
+    let t0 = b.t;
+    b.drive(Host, true, false, false);
+    let mut s = false;
+    for j in 1..edges {
+        b.at(t0 + dt * j / (edges - 1));
+        s = !s;
+        b.drive(Host, true, s, false);
+    }
+    let _ = cycles;
+    b.wait(ui() / 2);
+    b.drive(Host, true, true, false);
+    b.wait(period(2));
+    b.drive(Host, false, true, false);
+    b.wait(period(4));
+    run(LATEST, false, &b, b.t + MS)
+}
+
+#[test]
+fn strobe_frequency_limits_to_the_ps_and_the_length_threshold() {
+    // the packet has m = 2 c strobe intervals: the limits of the ECN (239.88 / 240.12 MHz) are met exactly at c = 5997 / 6003 cycles
+    // in 25 us (5997e12 / 239.88e6 = 6003e12 / 240.12e6 = 25 000 000 ps)
+    let bad = |c: &HsicChecker| fmt(c).contains("strobe cycles");
+    assert!(!bad(&freq_run(5997, 25_000_000, 2 * 5997 + 1)));
+    assert!(bad(&freq_run(5997, 25_000_001, 2 * 5997 + 1)));
+    assert!(!bad(&freq_run(6003, 25_000_000, 2 * 6003 + 1)));
+    assert!(bad(&freq_run(6003, 24_999_999, 2 * 6003 + 1)));
+    // a packet of 16 strobe edges is too short to be measured (17 are needed), whatever its frequency
+    assert!(!bad(&freq_run(7, 45_000, 16)));
+    assert!(bad(&freq_run(8, 51_000, 18)));
+}
+
+#[test]
+fn a_low_that_lasts_a_period_is_a_reset() {
+    let mut b = linked();
+    b.drive(Host, true, false, false);
+    b.wait(period(3) / 2);
+    b.drive(Host, true, true, false);
+    b.wait(period(4));
+    b.drive(Host, false, true, false);
+    let c = run(LATEST, false, &b, b.t + MS);
+    assert!(fmt(&c).contains("RESET lasts"), "{}", fmt(&c));
+}
+
+#[test]
+fn aux_edges_are_judged_on_the_edge_only() {
+    // a deasserting event with AUX already low is nothing
+    let mut b = B::new();
+    b.aux(Host, false);
+    assert!(!fmt(&run(LATEST, false, &b, b.t + MS)).contains("AUX asserted before any CONNECT"));
+    // a repeated low after a short pulse does not judge the pulse twice
+    let mut b = linked();
+    b.aux(Host, true).wait(MS / 2).aux(Host, false).wait(US).aux(Host, false);
+    let c = run(LATEST, false, &b, b.t + MS);
+    assert_eq!(c.violations().iter().filter(|v| v.to_string().contains("AUX asserted")).count(), 1, "{}", fmt(&c));
+    // after a good reconnect a later disconnect pulse is not a late deassert of the old CONNECT
+    let mut b = reconnect(6 * MS, MS);
+    b.wait(10 * MS);
+    b.aux(Host, true).wait(2 * MS).aux(Host, false);
+    let c = run(LATEST, false, &b, b.t + MS);
+    assert!(!fmt(&c).contains("AUX still asserted"), "{}", fmt(&c));
+}
+
+#[test]
+fn a_second_aux_side_asserting_is_not_an_edge() {
+    // the host asserts AUX, the device asserts it too 0.3 ms later, the host drops, the device drops: one pulse of 2.5 ms
+    let mut b = linked();
+    b.aux(Host, true).wait(MS / 3).aux(Dev, true).wait(2 * MS - MS / 3).aux(Host, false).wait(MS / 2).aux(Dev, false);
+    let c = run(LATEST, false, &b, b.t + MS);
+    assert!(!fmt(&c).contains("AUX asserted"), "{}", fmt(&c));
+}

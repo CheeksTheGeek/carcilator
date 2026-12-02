@@ -199,8 +199,8 @@ pub const AUDIT: &[Audit] = &[
         ["EUSB-26"],
         "up to six transactions per microframe on a high-bandwidth isochronous IN endpoint of a directly connected inbox native eUSB2 device; DATA2 / DATA1 / DATA0 sequence repeating; bcdUSB 0220H"),
     row!("USB_2.0_eUSB2_Repeater_ECN", "eUSB2 repeater effects update", A, Some(Ecn::EusbRepeater),
-        ["EUSB-24", "EUSB-25"],
-        "first repeated HS SYNC bit may be a partial K or a full-UI J (a partial J is tolerated, not allowed); EOP dribble up to 4 UI with partial-UI toggles; repeater-aware hub tier limits are host software (no pin-level rule)"),
+        ["EUSB-24", "EUSB-25", "LPM-21"],
+        "first repeated HS SYNC bit may be a partial K or a full-UI J (a partial J is tolerated, not allowed); EOP dribble up to 4 UI with partial-UI toggles; bit 16 of the USB 2.0 Extension descriptor reports a repeater (LPM-21); repeater-aware hub tier limits are host software (no pin-level rule)"),
     row!("Device_Capacitance_ECN", "Device capacitance (CRPB)", A, Some(Ecn::DeviceCapacitance),
         ["OTG-17"],
         "a device exposes 1.0 - 10.0 uF on VBUS (unpowered too), which is what ADP measures; carried as the capacitance of the ADP attach event (nF)"),
@@ -288,7 +288,7 @@ pub const HISTORY: &[History] = &[
     History { id: "LPM-2", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "no constraint on the ENDP of the EXT token"), (Ecn::LpmErrata, "ENDP of the EXT token is zero")] },
     History { id: "LPM-14", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "TL1HubDrvResume1 50 - 1200 us, HIRD = 50 + 75 n us (4.1)"), (Ecn::LpmErrata, "TL1HubDrvResume1 75 - 9960 us, HIRD per Table X-X1 (75 - 9950 us)")] },
     History { id: "LPM-19", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "no service-latency bound (the field is HIRD, the resume duration)"), (Ecn::LpmErrata, "BESL: transactions resume within BESL plus two microframes")] },
-    History { id: "LPM-21", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "USB 2.0 Extension descriptor: only the LPM bit"), (Ecn::LpmErrata, "BESL / baseline / deep bits (Table 3-1)")] },
+    History { id: "LPM-21", base: "n/a (no LPM)", changes: &[(Ecn::Lpm, "USB 2.0 Extension descriptor: only the LPM bit"), (Ecn::LpmErrata, "BESL / baseline / deep bits (Table 3-1)"), (Ecn::EusbRepeater, "bit 16: the device includes an eUSB2 repeater (diagnostics, optional)")] },
     History { id: "LPM-20", base: "n/a (no LPM)", changes: &[(Ecn::PhaseLockedSof, "the SOFs after L1 stay in phase with those before")] },
 ];
 

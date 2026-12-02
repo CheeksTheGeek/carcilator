@@ -325,8 +325,8 @@ impl TickBench for TmBench {
                 let since = now.saturating_sub(self.mode_t);
                 let m = self.last_out.mode;
                 // deliver a token to the controller in the first tick at or after its end
-                if let Some((t1, ok, ep, addr)) = self.tok_due {
-                    if now >= t1 {
+                if let Some((t1, ok, ep, addr)) = self.tok_due
+                    && now >= t1 {
                         inp.tok_v = true;
                         inp.tok_in = true;
                         inp.tok_addr = addr;
@@ -334,7 +334,6 @@ impl TickBench for TmBench {
                         inp.tok_crc_ok = ok;
                         self.tok_due = None;
                     }
-                }
                 if self.next_tok < self.tokens.len() && m == 3 && since >= self.tokens[self.next_tok].0 && self.tok_due.is_none() {
                     let (_, b, ok, ep, _) = self.tokens[self.next_tok];
                     let bytes = b.to_vec();
@@ -726,6 +725,7 @@ impl HsicBench {
     }
 
     /// Events for a side's pin change: DATA moves half a bit before the STROBE edge (centred), both at once otherwise.
+    #[allow(clippy::too_many_arguments)]
     fn drive_ev(&mut self, side: Side, old: (bool, bool, bool), new: (bool, bool, bool), t: Ps, setup: Ps, stretch_ppm: i64, t0: Ps) {
         if old == new {
             return;
@@ -785,20 +785,18 @@ impl TickBench for HsicBench {
         }
         self.prev_rx = out.rx_active;
         // keepers (ns): off one bit after the bus left IDLE, on three bits after it returned (a host that cannot do this keeps them on)
-        if let Some(t) = self.off_at {
-            if n >= t && self.keeper {
+        if let Some(t) = self.off_at
+            && n >= t && self.keeper {
                 self.keeper = false;
                 self.off_at = None;
                 self.push(t_now, HsicEv::Keeper { t: t_now, on: false });
             }
-        }
-        if let Some(t) = self.on_at {
-            if n >= t && !self.keeper {
+        if let Some(t) = self.on_at
+            && n >= t && !self.keeper {
                 self.keeper = true;
                 self.on_at = None;
                 self.push(t_now, HsicEv::Keeper { t: t_now, on: true });
             }
-        }
         self.script(n, t_now, out, dev_t);
         // the resolved bus the controller sees (host drive, else device drive, else the keepers)
         let hd = self.host;
@@ -823,8 +821,8 @@ impl TickBench for HsicBench {
         // flush: nothing can still be produced earlier than t_now - 1 tick - half
         let horizon = t_now.saturating_sub(self.tick + 4_000);
         self.flush(horizon);
-        let hw = u32::from(self.host.0) | (u32::from(self.host.1) << 1) | (u32::from(self.host.2) << 2) | (u32::from(self.aux_h) << 3) | (u32::from(self.keeper) << 4) | (u32::from(self.bus.0) << 8) | (u32::from(self.bus.1) << 9) | (1 << 10) | (u32::from(self.aux_h) << 11) | (u32::from(self.wake) << 12);
-        hw
+        
+        u32::from(self.host.0) | (u32::from(self.host.1) << 1) | (u32::from(self.host.2) << 2) | (u32::from(self.aux_h) << 3) | (u32::from(self.keeper) << 4) | (u32::from(self.bus.0) << 8) | (u32::from(self.bus.1) << 9) | (1 << 10) | (u32::from(self.aux_h) << 11) | (u32::from(self.wake) << 12)
     }
     fn done(&self) -> bool {
         self.ph == Hp::Done
@@ -1304,13 +1302,12 @@ impl TickBench for BcBench {
                 self.cdp_vdm = false;
                 self.bc.ev(&BcEv::PortVdm { t: now, on: false });
             }
-            if let Some(t) = self.sink_off_at {
-                if n >= t && self.sink_on {
+            if let Some(t) = self.sink_off_at
+                && n >= t && self.sink_on {
                     self.sink_on = false;
                     self.sink_off_at = None;
                     self.bc.ev(&BcEv::PortIdpSink { t: now, on: false });
                 }
-            }
         }
         // the host's side after the connect: debounce, reset, configure, idle
         if let Some(c) = self.connect_n {
@@ -1710,7 +1707,7 @@ impl OtgBench {
                 }
                 if self.a_adp_start_n != 0 && n >= self.a_adp_start_n {
                     let period = if self.hf == 8 { 12_000 } else { self.a_period };
-                    if (n - self.a_adp_start_n) % period == 0 && n > self.a_adp_start_n {
+                    if (n - self.a_adp_start_n).is_multiple_of(period) && n > self.a_adp_start_n {
                         self.a_probes += 1;
                         let cap = if self.a_probes >= 4 { 9_000 } else { 5_000 };
                         self.chk.ev(&OtgEv::AdpProbe { t: now, side: OSide::A, cap_nf: cap });

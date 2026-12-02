@@ -197,7 +197,7 @@ fn ps_exact_limits() {
     clean(&F { contact: None, dcd_len: 900 * MS, ..sdp.clone() });
     only(&F { contact: None, dcd_len: 900 * MS + 1, ..sdp.clone() }, "BC-2");
     // a contact that is too short but TDCD_TIMEOUT has run out: allowed
-    clean(&F { contact: Some(500 * MS), dcd_len: 1 * MS, ..sdp.clone() });
+    clean(&F { contact: Some(500 * MS), dcd_len: MS, ..sdp.clone() });
     // primary / secondary: 40 ms
     clean(&F { prim_sample: 40 * MS, ..sdp.clone() });
     only(&F { prim_sample: 40 * MS - 1, ..sdp.clone() }, "BC-3");
@@ -344,4 +344,42 @@ fn a_seed_sweep_never_raises_a_rule() {
         let (ids, out) = bench_run(&format!("+SEED={seed}"));
         assert!(ids.is_empty(), "seed {seed}: {ids:?} {out:?}");
     }
+}
+
+#[test]
+fn bc_edges_to_the_ps() {
+    let sdp = F::new(PortKind::Sdp);
+    let cdp = F::new(PortKind::Cdp);
+    // data contact seen but not debounced: Primary Detection may start only after TDCD_TIMEOUT (300 ms) from VBUS valid
+    // (VBUS at 5 ms, the DCD 1 ms later, the contact `contact` after it, 5 ms of D+ low before Primary Detection)
+    clean(&F { contact: Some(294 * MS), dcd_len: 5 * MS, ..sdp.clone() });
+    only(&F { contact: Some(294 * MS - 1), dcd_len: 5 * MS, ..sdp.clone() }, "BC-1");
+    // IDP_SINK is removed within 10 ms of the connect
+    clean(&F { sink_off: 10 * MS, ..cdp.clone() });
+    only(&F { sink_off: 10 * MS + 1, ..cdp.clone() }, "BC-7");
+    // VDP_SRC while VDM_SRC is still on (the other order of rule BC-8)
+    let mut c = BcChecker::new();
+    c.ev(&BcEv::Vbus { t: 0, valid: true });
+    c.ev(&BcEv::Vdm { t: MS, on: true });
+    c.ev(&BcEv::Vdp { t: 2 * MS, on: true });
+    assert!(c.violations().iter().any(|v| v.to_string().contains("VDP_SRC enabled while VDM_SRC")), "{}", fmt(&c));
+    // a CDP that never removes IDP_SINK is judged at the end of the run, 10 ms after the connect
+    let fin = |t: Ps| {
+        let mut c = BcChecker::new();
+        c.ev(&BcEv::PortIdpSink { t: MS, on: true });
+        c.ev(&BcEv::Pullup { t: 2 * MS, on: true });
+        c.finish(t);
+        c
+    };
+    assert!(fin(2 * MS + 10 * MS).violations().is_empty());
+    assert!(fmt(&fin(2 * MS + 10 * MS + 1)).contains("never disabled IDP_SINK"));
+    // a DCP whose D+ falls (the gap starts) at the very end of the run has no gap yet
+    let gap = |t: Ps| {
+        let mut c = BcChecker::new();
+        c.ev(&BcEv::SampleDp { t: 5 * MS, hi: true });
+        c.finish(t);
+        c
+    };
+    assert!(gap(5 * MS).violations().is_empty());
+    assert!(fmt(&gap(5 * MS + 1)).contains("D+ not held"));
 }

@@ -960,7 +960,7 @@ impl Checker {
             dtype::STRING if d.len() >= 2 && d.len() == usize::from(d[0]) && self.cfg.rev.has(Ecn::Unicode) => {
                 // UTF-16LE (Unicode ECN): bLength = 2 + 2n and well-formed surrogate pairs
                 let units: Vec<u16> = d[2..].chunks(2).map(|c| u16::from(c[0]) | (u16::from(*c.get(1).unwrap_or(&0)) << 8)).collect();
-                let odd = d.len() % 2 != 0;
+                let odd = !d.len().is_multiple_of(2);
                 let bad_ty = d[1] != dtype::STRING;
                 let bad_sur = char::decode_utf16(units.iter().copied()).any(|r| r.is_err());
                 if odd || bad_ty || bad_sur {

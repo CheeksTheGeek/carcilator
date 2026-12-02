@@ -190,7 +190,7 @@ fn scenario(rule: LpmRule) -> (LpmChecker, LpmChecker) {
         ExitRecovery => (clean_h, pair(&LpmScenario { txn_after: 5 * US, ..h }, none)),
         ExitLatency => (clean_d, pair(&LpmScenario { reflect: 40 * US, reflect_k: 980 * US, ..w }, none)),
         BeslService => (clean_h, pair(&LpmScenario { txn_after: 600 * US, ..h }, none)),
-        SofPhase => (clean_h, pair(&LpmScenario { sof_slip: 1 * US, ..h }, none)),
+        SofPhase => (clean_h, pair(&LpmScenario { sof_slip: US, ..h }, none)),
         ExtDescriptor => {
             let mut good = vec![7u8, 0x10, 2];
             good.extend_from_slice(&0x0000_0006u32.to_le_bytes()); // LPM + BESL
@@ -385,7 +385,12 @@ fn extension_descriptor_bits() {
     assert_eq!(check_ext_descriptor(&mk(0b100), ERR, 0).len(), 1);
     // reserved bit 0 and bits 31:16
     assert_eq!(check_ext_descriptor(&mk(0b11), ERR, 0).len(), 1);
-    assert_eq!(check_ext_descriptor(&mk(0b10 | (1 << 16)), ERR, 0).len(), 1);
+    assert_eq!(check_ext_descriptor(&mk(0b10 | (1 << 17)), ERR, 0).len(), 1);
+    // bit 16 (includes an eUSB2 repeater) exists only with the eUSB2 repeater effects ECN
+    assert!(check_ext_descriptor(&mk(0b10 | (1 << 16)), ERR, 0).is_empty());
+    assert_eq!(check_ext_descriptor(&mk(0b10 | (1 << 16)), Rev::BASE.with(Ecn::Lpm).with(Ecn::LpmErrata), 0).len(), 1);
+    assert!(check_ext_descriptor(&mk(0b10 | (1 << 16)), Rev::BASE.with(Ecn::Lpm).with(Ecn::EusbRepeater), 0).is_empty());
+    assert_eq!(check_ext_descriptor(&mk(0b10 | (1 << 16) | 4), Rev::BASE.with(Ecn::Lpm).with(Ecn::EusbRepeater), 0).len(), 1);
     // before the errata only the LPM bit exists
     assert!(check_ext_descriptor(&mk(0b10), ECN, 0).is_empty());
     assert_eq!(check_ext_descriptor(&mk(0b110), ECN, 0).len(), 1);
@@ -437,4 +442,40 @@ fn a_seed_sweep_inside_the_limits_never_raises_a_rule() {
             }
         }
     }
+}
+
+#[test]
+fn the_ext_endp_field_is_bits_10_to_7() {
+    for endp in [1u8, 2, 3, 4, 8, 15] {
+        let c = Ep { endp, ..Ep::host(ERR) }.run();
+        assert!(fmt(&c).contains(&format!("EXT token ENDP {endp}")), "{endp}: {}", fmt(&c));
+    }
+    // addresses with every bit set, and with the bit above them, do not leak into ENDP
+    let c = Ep { endp: 0, ..Ep::host(ERR) }.run();
+    assert!(c.violations().is_empty(), "{}", fmt(&c));
+}
+
+#[test]
+fn the_sof_grid_is_the_nearest_whole_microframe() {
+    assert_eq!(sof_grid(UFRAME), (1, 0));
+    assert_eq!(sof_grid(UFRAME / 10), (1, UFRAME - UFRAME / 10));
+    assert_eq!(sof_grid(3 * UFRAME + 10), (3, 10));
+    assert_eq!(sof_grid(2 * UFRAME - 10), (2, 10));
+    // the half way point rounds up; just below it rounds down
+    assert_eq!(sof_grid(UFRAME + UFRAME / 2).0, 2);
+    assert_eq!(sof_grid(UFRAME + UFRAME / 2 - 1).0, 1);
+    assert_eq!(sof_grid(0), (1, UFRAME));
+}
+
+#[test]
+fn a_second_device_k_before_the_host_reflects_is_not_a_reflection() {
+    let mut e = Ep::dev(ERR).events();
+    let i = e.iter().position(|x| matches!(x, LpmEv::K { src: Src::Device, .. })).unwrap();
+    let t0 = match &e[i] {
+        LpmEv::K { t0, .. } => *t0,
+        _ => unreachable!(),
+    };
+    e.insert(i + 1, LpmEv::K { src: Src::Device, t0: t0 + 2 * US, t1: t0 + 7 * US, eop_end: None });
+    let c = check(ERR, &e);
+    assert!(c.violations().is_empty(), "{}", fmt(&c));
 }

@@ -108,7 +108,7 @@ fn control_read(w: &mut Wire, setup: Setup, bytes: &[u8], mps: usize, hs: bool) 
     w.send(D, &Packet::Handshake(Pid::Ack), rg);
     let mut bit = true;
     let mut chunks: Vec<&[u8]> = bytes.chunks(mps).collect();
-    if bytes.len() % mps == 0 {
+    if bytes.len().is_multiple_of(mps) {
         chunks.push(&[]);
     }
     for c in chunks {

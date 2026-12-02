@@ -410,7 +410,7 @@ impl TmChecker {
                     if !ok {
                         self.viol(TmRule::Se0NakIn, t0, format!("answer {parsed:?} {g} ps after the IN token (NAK 8 - 192 bit times)"));
                     }
-                } else if parsed == Parsed::Ok(Packet::Handshake(Pid::Nak)) || matches!(parsed, Parsed::Ok(_)) {
+                } else if matches!(parsed, Parsed::Ok(_)) {
                     // an answer nobody asked for: a token with a bad CRC or to another device must not be answered (errata)
                     self.viol(TmRule::Se0NakIn, t0, "the port answered a token it must not answer (bad CRC or not addressed to it)".to_string());
                 }
@@ -424,11 +424,10 @@ impl TmChecker {
         if let Some(tok_end) = self.pending_in.take() {
             self.viol(TmRule::Se0NakIn, t, format!("no NAK to the IN token that ended at {tok_end} ps"));
         }
-        if let Some((pid, false)) = self.fixture.take() {
-            if let Some(EhsetMode::Test(m)) = ehset_mode(pid) {
+        if let Some((pid, false)) = self.fixture.take()
+            && let Some(EhsetMode::Test(m)) = ehset_mode(pid) {
                 self.viol(TmRule::EhsetMap, t, format!("no mode entered after the enumeration of PID {pid:#06x}: the map says {m:?}"));
             }
-        }
     }
 }
 

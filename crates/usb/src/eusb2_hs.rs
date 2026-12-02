@@ -189,7 +189,7 @@ impl HsDev {
                     if self.cnt < d {
                         o.sym = if f == 4 && self.cnt < 2 {
                             3
-                        } else if (self.cnt / 2) % 2 == 0 {
+                        } else if (self.cnt / 2).is_multiple_of(2) {
                             1
                         } else {
                             2

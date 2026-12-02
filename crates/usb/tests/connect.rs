@@ -60,7 +60,7 @@ impl Tl {
         let idle = c + self.idle_after;
         e.push(ConnEv::BusIdle { t: idle });
         e.push(ConnEv::Draw { t: idle + self.idle_draw_after, ua: self.idle_draw });
-        e.sort_by_key(|x| ev_t(x));
+        e.sort_by_key(ev_t);
         (e, c + self.end_after)
     }
     fn run(&self) -> ConnChecker {
@@ -174,8 +174,8 @@ fn post_connect_current_and_the_one_second_window() {
     // a dead / weak battery device may draw five unit loads for TCON_ISUSP only with the Update
     let weak = |rev: Rev, draw: u32| Tl {
         cfg: ConnCfg::new(rev, Battery::DeadOrWeak),
-        connect_after_vbus: 1 * SEC,
-        unit_before_connect: 1 * SEC,
+        connect_after_vbus: SEC,
+        unit_before_connect: SEC,
         post_draw: draw,
         configured_after: None,
         idle_after: 10 * SEC,
@@ -263,4 +263,25 @@ fn the_suspend_rules_wait_for_tcon_isusp_after_the_connect() {
     assert!(run_cfg(LATEST, 10 * MS + T_CON_ISUSP).violations().is_empty());
     assert_eq!(ids(&run_cfg(LATEST, 10 * MS + T_CON_ISUSP + 1)), vec!["USB-C6"]);
     assert_eq!(ids(&run_cfg(Rev::BASE.with(Ecn::SuspendCurrent), 110 * MS + T_2SUSP + 1)), vec!["USB-C6"]);
+}
+
+#[test]
+fn a_draw_that_rises_this_instant_is_not_yet_a_violation() {
+    // the device draws 50 mA (above ISUSP, inside the unit load) from `a`, after connect + TCON_ISUSP; two events at `a` judge nothing,
+    // the first later instant does
+    let run = |end_after: Ps| {
+        let mut c = ConnChecker::new(ConnCfg::new(LATEST, Battery::Good));
+        let con = 100 * MS;
+        let a = con + 2 * SEC;
+        c.ev(&ConnEv::Vbus { t: 0, valid: true });
+        c.ev(&ConnEv::Draw { t: 0, ua: 500 });
+        c.ev(&ConnEv::Connect { t: con });
+        c.ev(&ConnEv::Draw { t: con, ua: 500 });
+        c.ev(&ConnEv::Draw { t: a, ua: 50_000 });
+        c.ev(&ConnEv::Draw { t: a, ua: 50_000 });
+        c.finish(a + end_after);
+        c
+    };
+    assert!(run(0).violations().is_empty(), "{}", run(0).violations().iter().map(|v| v.to_string()).collect::<String>());
+    assert!(!run(1).violations().is_empty());
 }

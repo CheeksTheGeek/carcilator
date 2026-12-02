@@ -249,20 +249,18 @@ impl BcChecker {
                 }
             }
             BcEv::SampleDm { t, hi } => {
-                if let Some(s) = self.vdp_t {
-                    if t - s < T_VDPSRC_ON {
+                if let Some(s) = self.vdp_t
+                    && t - s < T_VDPSRC_ON {
                         self.viol(BcRule::PrimaryOn, t, format!("D- checked {} ps after VDP_SRC was enabled (40 ms)", t - s));
                     }
-                }
                 self.primary_hi = Some(hi);
                 self.primary_seen = true;
             }
             BcEv::SampleDp { t, hi } => {
-                if let Some(s) = self.vdm_t {
-                    if t - s < T_VDMSRC_ON {
+                if let Some(s) = self.vdm_t
+                    && t - s < T_VDMSRC_ON {
                         self.viol(BcRule::SecondaryOn, t, format!("D+ checked {} ps after VDM_SRC was enabled (40 ms)", t - s));
                     }
-                }
                 self.secondary_hi = Some(hi);
                 if hi {
                     self.dcp_found = true;
@@ -306,32 +304,28 @@ impl BcChecker {
             }
             BcEv::PortVdm { t, on } => {
                 if on {
-                    if let Some(a) = self.dp_above_t {
-                        if t - a > T_VDMSRC_EN {
+                    if let Some(a) = self.dp_above_t
+                        && t - a > T_VDMSRC_EN {
                             self.viol(BcRule::CdpEnable, t, format!("CDP VDM_SRC {} ps after D+ went above VDAT_REF (20 ms)", t - a));
                         }
-                    }
                     self.port_vdm_on = true;
                     self.dp_above_t = None;
                 } else {
-                    if let Some(b) = self.dp_below_t {
-                        if t - b > T_VDMSRC_DIS {
+                    if let Some(b) = self.dp_below_t
+                        && t - b > T_VDMSRC_DIS {
                             self.viol(BcRule::CdpDisable, t, format!("CDP VDM_SRC removed {} ps after D+ went below VDAT_REF (20 ms)", t - b));
                         }
-                    }
                     self.port_vdm_on = false;
                     self.dp_below_t = None;
                 }
             }
             BcEv::PortIdpSink { t, on } => {
                 self.sink_on = on;
-                if !on {
-                    if let Some(c) = self.connect_t {
-                        if t > c && t - c > T_CON_IDPSNK_DIS {
+                if !on
+                    && let Some(c) = self.connect_t
+                        && t.saturating_sub(c) > T_CON_IDPSNK_DIS {
                             self.viol(BcRule::SinkDisable, t, format!("CDP IDP_SINK removed {} ps after the connect (10 ms)", t - c));
                         }
-                    }
-                }
             }
         }
     }
@@ -344,32 +338,23 @@ impl BcChecker {
         let held = self.vdp_on || self.vdm_on || self.pull_on;
         if !held && self.gap_start.is_none() {
             self.gap_start = Some(t);
-        } else if held {
-            if let Some(g) = self.gap_start.take() {
-                if t > g {
+        } else if held
+            && let Some(g) = self.gap_start.take()
+                && t > g {
                     self.viol(BcRule::DcpKeepsDp, g, format!("D+ not held above VDAT_REF for {} ps after a DCP was found", t - g));
                 }
-            }
-        }
     }
 
     /// End of the run.
     pub fn finish(&mut self, t: Ps) {
-        if let Some(g) = self.gap_start.take() {
-            if t > g {
+        if let Some(g) = self.gap_start.take()
+            && t > g {
                 self.viol(BcRule::DcpKeepsDp, g, format!("D+ not held above VDAT_REF for {} ps after a DCP was found", t - g));
             }
-        }
-        if let (Some(c), true) = (self.connect_t, self.sink_on) {
-            if t > c + T_CON_IDPSNK_DIS {
+        if let (Some(c), true) = (self.connect_t, self.sink_on)
+            && t > c + T_CON_IDPSNK_DIS {
                 self.viol(BcRule::SinkDisable, c + T_CON_IDPSNK_DIS, "the CDP never disabled IDP_SINK after the connect".to_string());
             }
-        }
-        if let Some(a) = self.dp_above_t {
-            if t > a + T_VDMSRC_EN && self.declared.is_none() {
-                // a CDP that never answered is judged by the PD's classification
-            }
-        }
     }
 }
 

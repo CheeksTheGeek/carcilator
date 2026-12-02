@@ -447,7 +447,7 @@ impl EusbBench {
 
 /// The parity bit that makes CM `cm` wrong (the correct one flipped).
 fn cm_parity_wrong(cm: u8) -> bool {
-    cm.count_ones() % 2 != 0
+    !cm.count_ones().is_multiple_of(2)
 }
 
 impl crate::bench::TickBench for EusbBench {

@@ -112,7 +112,7 @@ impl HsicDevice {
 
     /// DATA of bit `j` of the reply.
     pub fn pattern(j: u64) -> bool {
-        (j / 3) % 2 == 1 || j % 2 == 0
+        (j / 3) % 2 == 1 || j.is_multiple_of(2)
     }
 
     pub fn tick(&mut self, i: &HsIn) -> HsOut {

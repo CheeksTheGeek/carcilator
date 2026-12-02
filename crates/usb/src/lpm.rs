@@ -164,7 +164,7 @@ pub struct LpmChecker {
     v: Vec<Violation<LpmRule>>,
     st: St,
     /// EXT token waiting for its extended token: (end, addr).
-    ext: Option<(Ps, u8)>,
+    ext: Option<Ps>,
     /// The extended token waiting for its handshake: (end, bLinkState, hird/besl, bRemoteWake).
     tok: Option<(Ps, u8, u8, bool)>,
     ack_end: Ps,
@@ -249,14 +249,13 @@ impl LpmChecker {
                     }
                     self.recov_until = None;
                 }
-                if let Some(dl) = self.besl_deadline.take() {
-                    if sop > dl {
+                if let Some(dl) = self.besl_deadline.take()
+                    && sop > dl {
                         self.viol(LpmRule::BeslService, sop, format!("first transaction at {sop} ps, BESL service deadline {dl} ps"));
                     }
-                }
                 if pid == Some(Pid::Ext.nibble()) {
                     self.host_ext(sop, end, b);
-                } else if let Some((ext_end, _)) = self.ext {
+                } else if let Some(ext_end) = self.ext {
                     // the packet after an EXT token is the extended token
                     self.ext = None;
                     self.host_ext_token(ext_end, sop, end, b);
@@ -270,11 +269,12 @@ impl LpmChecker {
         match parse_token_like(b) {
             Err(m) => self.viol(LpmRule::TokenFormat, end, format!("EXT token: {m}")),
             Ok((_, v)) => {
-                let (addr, endp) = ((v & 0x7F) as u8, ((v >> 7) & 0xF) as u8);
+                // the address is any device's; only the ENDP field is constrained
+                let endp = ((v >> 7) & 0xF) as u8;
                 if endp != 0 && self.rev.has(Ecn::LpmErrata) {
                     self.viol(LpmRule::ExtEndp, end, format!("EXT token ENDP {endp}"));
                 }
-                self.ext = Some((end, addr));
+                self.ext = Some(end);
             }
         }
     }
@@ -345,9 +345,7 @@ impl LpmChecker {
             self.sof_after_resume_pending = false;
             if let Some(b) = self.sof_before_l1 {
                 // whole microframes, each interval allowed 62.5 ns (USB 2.0 7.1.12)
-                let gap = sop.saturating_sub(b);
-                let n = ((gap + UFRAME / 2) / UFRAME).max(1);
-                let dev = gap.abs_diff(n * UFRAME);
+                let (n, dev) = sof_grid(sop.saturating_sub(b));
                 if dev > n * 62_500 {
                     self.viol(LpmRule::SofPhase, sop, format!("first SOF after L1 is {dev} ps off the grid of the SOFs before it ({n} microframes)"));
                 }
@@ -431,6 +429,12 @@ impl LpmChecker {
     pub fn finish(&mut self) {}
 }
 
+/// The number of whole microframes (at least 1) a gap between two SOFs is nearest to, and the distance of the gap from that grid (ps).
+pub fn sof_grid(gap: Ps) -> (u64, Ps) {
+    let n = ((gap + UFRAME / 2) / UFRAME).max(1);
+    (n, gap.abs_diff(n * UFRAME))
+}
+
 /// Check the USB 2.0 Extension device capability descriptor (LPM ECN Table 3-1, errata Table 3-1) and return the violations.
 pub fn check_ext_descriptor(d: &[u8], rev: Rev, t: Ps) -> Vec<Violation<LpmRule>> {
     let mut v = Vec::new();
@@ -443,8 +447,10 @@ pub fn check_ext_descriptor(d: &[u8], rev: Rev, t: Ps) -> Vec<Violation<LpmRule>
     if a & 1 != 0 {
         bad("bmAttributes bit 0 is reserved".to_string());
     }
-    if a >> 16 != 0 {
-        bad(format!("bmAttributes reserved bits 31:16 are {:#x}", a >> 16));
+    // bit 16 "includes an eUSB2 repeater" exists with the eUSB2 repeater effects ECN (diagnostics only, reporting optional)
+    let rep: u32 = if rev.has(Ecn::EusbRepeater) { 1 << 16 } else { 0 };
+    if (a & !rep) >> 16 != 0 {
+        bad(format!("bmAttributes reserved bits {}:16 are {:#x}", 31, (a & !rep) >> 16));
     }
     if rev.has(Ecn::LpmErrata) {
         if a & 4 != 0 && a & 2 == 0 {
@@ -454,7 +460,7 @@ pub fn check_ext_descriptor(d: &[u8], rev: Rev, t: Ps) -> Vec<Violation<LpmRule>
         if a & 0x18 == 0x18 && base >= deep {
             bad(format!("baseline BESL {base} is not below deep BESL {deep}"));
         }
-    } else if a & !2 != 0 {
+    } else if a & !(2 | rep) != 0 {
         bad(format!("bmAttributes {a:#x}: only bit 1 (LPM) is defined before the errata"));
     }
     v

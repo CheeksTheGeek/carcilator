@@ -221,11 +221,10 @@ impl OtgChecker {
                     self.vbus_above = true;
                     self.below_since = None;
                     self.vbus_up_t = Some(t);
-                    if let Some(a) = self.avbus_on_t.take() {
-                        if t - a > T_A_VBUS_RISE {
+                    if let Some(a) = self.avbus_on_t.take()
+                        && t - a > T_A_VBUS_RISE {
                             self.viol(OtgRule::VbusRise, t, format!("VBUS reached VOTG_SESS_VLD {} ps after the A-device drove it (100 ms)", t - a));
                         }
-                    }
                     if !self.b_pull && !self.b_absent {
                         self.svld_deadline = Some(t + T_B_SVLD_BCON);
                     }
@@ -242,11 +241,10 @@ impl OtgChecker {
             }
             OtgEv::AVbusOn { t } => {
                 self.avbus_on_t = Some(t);
-                if let Some(s) = self.srp_t.take() {
-                    if t - s > T_A_SRP_RSPNS {
+                if let Some(s) = self.srp_t.take()
+                    && t - s > T_A_SRP_RSPNS {
                         self.viol(OtgRule::SrpResponse, t, format!("VBUS on {} ps after the SRP pulse (4.9 s)", t - s));
                     }
-                }
                 self.check_change_deadline(Side::A, t);
             }
             OtgEv::Se0 { t, on } => {
@@ -264,8 +262,8 @@ impl OtgChecker {
                         // an SRP data-line pulse
                         self.srp_pulse = Some(t);
                         self.srp_pulses += 1;
-                        let below = self.below_since.map_or(0, |b| t.saturating_sub(b));
-                        let se0 = self.se0_since.map_or(0, |s| t.saturating_sub(s));
+                        let below = self.below_since.map_or_else(Ps::default, |b| t.saturating_sub(b));
+                        let se0 = self.se0_since.map_or_else(Ps::default, |s| t.saturating_sub(s));
                         if below < T_B_SSEND_SRP || se0 < T_B_SE0_SRP {
                             self.viol(OtgRule::SrpInitial, t, format!("SRP with VBUS low for {below} ps (1.5 s) and SE0 for {se0} ps (1 s)"));
                         }
@@ -306,31 +304,27 @@ impl OtgChecker {
             }
             OtgEv::HnpEnabled { .. } => self.hnp_enabled = true,
             OtgEv::AResume { t } | OtgEv::AEndSession { t } => {
-                if let (true, Some(s)) = (self.hnp_enabled, self.suspend_t) {
-                    if t - s < T_A_AIDL_BDIS {
+                if let (true, Some(s)) = (self.hnp_enabled, self.suspend_t)
+                    && t - s < T_A_AIDL_BDIS {
                         self.viol(OtgRule::AIdleBdis, t, format!("A-device resumed / ended the session {} ps after it suspended the bus (200 ms)", t - s));
                     }
-                }
-                if matches!(e, OtgEv::AEndSession { .. }) {
-                    if let Some(w) = self.wait_bcon_t.take() {
-                        if self.b_connected_t.is_none() {
+                if matches!(e, OtgEv::AEndSession { .. })
+                    && let Some(w) = self.wait_bcon_t.take()
+                        && self.b_connected_t.is_none() {
                             let d = t - w;
                             if !(T_A_WAIT_BCON_MIN..=T_A_WAIT_BCON_MAX).contains(&d) {
                                 self.viol(OtgRule::WaitBcon, t, format!("A-device ended the session {d} ps after VBUS valid without a B-connect (1.1 - 30 s)"));
                             }
                         }
-                    }
-                }
             }
             OtgEv::APullup { t, on } => {
                 self.a_pull = on;
                 if on {
                     self.a_pull_on_t = Some(t);
-                    if let Some(s) = self.b_pull_off_t.take() {
-                        if t - s > T_A_BDIS_ACON {
+                    if let Some(s) = self.b_pull_off_t.take()
+                        && t - s > T_A_BDIS_ACON {
                             self.viol(OtgRule::BdisAcon, t, format!("A-device pull-up {} ps after the SE0 of the HNP request (150 ms)", t - s));
                         }
-                    }
                     self.b_reset_pending = Some(t);
                 } else if let Some(j) = self.j_idle_since.take() {
                     let d = t - j;
@@ -350,11 +344,10 @@ impl OtgChecker {
             }
             OtgEv::Sample { t, side } => {
                 let _ = side;
-                if let Some(o) = self.b_pull_off_t {
-                    if t.saturating_sub(o) < T_LDIS_DSCHG {
+                if let Some(o) = self.b_pull_off_t
+                    && t.saturating_sub(o) < T_LDIS_DSCHG {
                         self.viol(OtgRule::LdisDschg, t, format!("data line checked {} ps after the pull-up went off (25 us)", t.saturating_sub(o)));
                     }
-                }
             }
             OtgEv::SrpFailed { t } => {
                 if let Some(s) = self.srp_t.take() {
@@ -378,11 +371,10 @@ impl OtgChecker {
                 self.wait_bcon_t = None;
             }
             OtgEv::AdpStart { t } => {
-                if let Some(e) = self.session_end_t.take() {
-                    if t - e > T_A_SSEND_PRB {
+                if let Some(e) = self.session_end_t.take()
+                    && t - e > T_A_SSEND_PRB {
                         self.viol(OtgRule::SsendPrb, t, format!("ADP probing started {} ps after the session ended (100 ms)", t - e));
                     }
-                }
             }
             OtgEv::AdpProbe { t, side, cap_nf } => {
                 self.probes += 1;
@@ -421,32 +413,29 @@ impl OtgChecker {
         }
     }
 
-    /// A session start (A: VBUS on, B: SRP) while an ADP change deadline of `side` is armed.
+    /// A session start (A: VBUS on, B: SRP) while an ADP change deadline of `side` is armed: a deadline of an ignored change (below
+    /// CADP_THR min) must not be followed by one (a start after the deadline of a real change was already reported by `deadlines`).
     fn check_change_deadline(&mut self, side: Side, t: Ps) {
         let i = usize::from(side == Side::B);
-        if let Some((dl, must)) = self.change_deadline[i].take() {
-            if !must {
-                self.viol(OtgRule::AdpChange, t, format!("{side:?}-device started a session on an ADP capacitance change below 200 nF"));
-            } else if t > dl {
-                self.viol(OtgRule::AdpChange, t, format!("{side:?}-device started its session {} ps past the ADP change deadline", t - dl));
-            }
+        if let Some((_, must)) = self.change_deadline[i].take()
+            && !must
+        {
+            self.viol(OtgRule::AdpChange, t, format!("{side:?}-device started a session on an ADP capacitance change below 200 nF"));
         }
     }
 
     fn deadlines(&mut self, t: Ps) {
-        if let Some(dl) = self.svld_deadline {
-            if t > dl {
+        if let Some(dl) = self.svld_deadline
+            && t > dl {
                 self.svld_deadline = None;
                 self.viol(OtgRule::SvldBcon, dl, "no D+ / D- assertion within 1 s of VBUS valid".to_string());
             }
-        }
         for i in 0..2 {
-            if let Some((dl, true)) = self.change_deadline[i] {
-                if t > dl {
+            if let Some((dl, true)) = self.change_deadline[i]
+                && t > dl {
                     self.change_deadline[i] = None;
                     self.viol(OtgRule::AdpChange, dl, format!("{}-device did not start a session within the ADP change deadline", if i == 0 { "A" } else { "B" }));
                 }
-            }
         }
     }
 

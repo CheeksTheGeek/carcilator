@@ -888,10 +888,10 @@ fn axi_reset_in_every_state_discards_everything_including_the_master_state() {
         assert!(!r.br.axi.rvalid && !r.br.axi.bvalid, "stage {stage}");
         // a fresh read works and issues exactly its own operation
         let before = r.ops.len();
-        let got = r.read(&req(7, 0x200, 0, 3, INCR), 0);
+        let got = r.read(&req(7, 0x208, 0, 3, INCR), 0);
         assert_eq!(got.len(), 1, "stage {stage}");
-        assert_eq!(got[0].data, (0..8u64).map(|l| ((0x200 + l) as u8) ^ 0x35).collect::<Vec<_>>(), "stage {stage}");
-        assert_eq!(shape(&r)[before..], [(A_GET, 3, 0x200)], "stage {stage}");
+        assert_eq!(got[0].data, (0..8u64).map(|l| ((0x208 + l) as u8) ^ 0x35).collect::<Vec<_>>(), "stage {stage}");
+        assert_eq!(shape(&r)[before..], [(A_GET, 3, 0x208)], "stage {stage}");
     }
 }
 
@@ -937,4 +937,12 @@ fn script_master_reports_results_flags_and_idle() {
     m.clock(false, &ready);
     m.clock(true, &ready);
     assert!(m.idle() && !m.out.a.valid && m.out.d_ready && m.out.b_ready);
+    // an unread result does not survive a reset
+    m.push(ScriptOp { beats: vec![beat(0x40)], n_resp: 1 });
+    m.clock(false, &ready);
+    m.clock(false, &ready);
+    m.clock(false, &d(4, false, false));
+    assert_eq!(m.results.len(), 1);
+    m.clock(true, &ready);
+    assert!(m.results.is_empty());
 }

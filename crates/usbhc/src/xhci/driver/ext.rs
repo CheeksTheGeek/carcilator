@@ -367,7 +367,9 @@ impl<H: HostIf> XhciDriver<H> {
                 if back != v {
                     return Err(format!("stream {sid} loopback differs"));
                 }
-                // a driver reads the Stream Context back (6.2.4): the dequeue pointer has moved on
+                // the xHC saves a stream's dequeue pointer in its Stream Context when the endpoint is stopped (4.6.9): read it back then
+                self.stop_endpoint(slot, 2).await?;
+                self.stop_endpoint(slot, 3).await?;
                 let after = self.read_stream_ctx(slot, 2, sid).await?;
                 let _ = self.read_stream_ctx(slot, 3, sid).await?;
                 if after == before {

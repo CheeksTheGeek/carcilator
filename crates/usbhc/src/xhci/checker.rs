@@ -79,7 +79,7 @@ rule_enum! {
         StreamsMax => ("XHCI-S2", "xHCI 2.0 6.2.3 (Max Primary Streams, LSA), 5.3.6 (MaxPSASize)", "Max Primary Streams is at most HCCPARAMS1.MaxPSASize, and at most 7 when the Linear Stream Array flag is 0"),
         StreamDoorbell => ("XHCI-S3", "xHCI 2.0 5.6 (DB Stream ID), 4.12", "a doorbell of a streams endpoint carries a Stream ID that is not 0, 65534 (Prime) or 65535 (No Stream) and that its Primary Stream Array can address; a doorbell of an endpoint without streams carries 0"),
         StreamContext => ("XHCI-S4", "xHCI 2.0 6.2.4 (Stream Context Type), 4.12.2", "the Stream Context a doorbell selects has a Stream Context Type its array allows: Primary Transfer Ring (1) in a linear array, Primary Transfer Ring or a Secondary Stream Array of 8 .. 256 entries (2 .. 7) otherwise, Secondary Transfer Ring (0) in a Secondary Stream Array"),
-        StreamDeq => ("XHCI-V12", "xHCI 2.0 4.12.1, 6.2.4 (Stream Context, TR Dequeue Pointer)", "after the Transfer Event of a TD of a stream, the TR Dequeue Pointer of the stream's Stream Context has moved past the TD"),
+        StreamDeq => ("XHCI-V12", "xHCI 2.0 4.6.9 (Stop Endpoint), 4.12.1, 6.2.4 (Stream Context, TR Dequeue Pointer)", "once an endpoint is stopped (Stop Endpoint) after a TD of a stream completed, the TR Dequeue Pointer of the stream's Stream Context has moved past the TD"),
         // ---- H: hubs ---------------------------------------------------------------------------------------------------
         RouteString => ("XHCI-H1", "xHCI 2.0 6.2.2 (Route String), 4.3.3", "a Route String is a path of hub ports from the root: nibbles from the lowest up are nonzero until the path ends, with no nonzero nibble above a zero one"),
         HubPorts => ("XHCI-H2", "xHCI 2.0 6.2.2 (Hub, Number of Ports), 4.6.6", "a Slot Context that sets Hub = 1 has Number of Ports of at least 1"),
@@ -370,6 +370,8 @@ pub struct Checker {
     pls_expect: HashMap<u8, (u32, Ps)>,
     /// Stream Contexts the driver is expected to read back: (address, dequeue pointer before the TD).
     stream_expect: Vec<(u64, u64)>,
+    /// The same, until the endpoint is stopped: (slot, DCI, address, pointer before).
+    stream_wait: Vec<(u8, u8, u64, u64)>,
     /// The last Transfer Event came from a TRB with BEI: IMAN.IP must not be set by it.
     bei_block: bool,
     /// Event Data TRBs queued with IOC whose event has not been seen (their Event Data value).
@@ -428,6 +430,7 @@ impl Checker {
             sw_l1: std::collections::HashSet::new(),
             pls_expect: HashMap::new(),
             stream_expect: Vec::new(),
+            stream_wait: Vec::new(),
             bei_block: false,
             ed_expect: std::collections::HashSet::new(),
             clk_ps: 4000,
@@ -1486,6 +1489,16 @@ impl Checker {
                     owed = e.open > 0 && !e.stopped_ev;
                     e.open = 0;
                 }
+                let d = cmd.ep_id();
+                let mut k = 0;
+                while k < self.stream_wait.len() {
+                    if self.stream_wait[k].0 == slot && self.stream_wait[k].1 == d {
+                        let w = self.stream_wait.remove(k);
+                        self.stream_expect.push((w.2, w.3));
+                    } else {
+                        k += 1;
+                    }
+                }
                 if owed {
                     self.v(Rule::StoppedEvent, format!("Stop Endpoint for slot {slot} DCI {} completed with a TD in progress and no Stopped Transfer Event", cmd.ep_id()));
                 }
@@ -1564,7 +1577,7 @@ impl Checker {
             self.v(Rule::ServiceInterval, format!("two Transfer Events of slot {slot} DCI {d} {got} ps apart, the service interval is {need} ps"));
         }
         if let (Some((_, ctx_addr, before)), true) = (stream_hit, matches!(code, cc::SUCCESS | cc::SHORT_PACKET)) {
-            self.stream_expect.push((ctx_addr, before));
+            self.stream_wait.push((slot, d, ctx_addr, before));
         }
         if code == cc::TRB_ERROR {
             if let Some(e) = self.slots.get_mut(&slot).and_then(|s| s.eps.get_mut(&d)) {

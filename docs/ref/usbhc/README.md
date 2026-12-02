@@ -100,7 +100,10 @@ isochronous transaction) to a mailbox, and the foreign module that owns the pins
   here): every UTMI timing is counted in UTMI clocks, nominally 60 MHz, so the clock only sets how fast they pass against the 250 MHz controller clock.
 * **PIPE** (`PipeLink`, SuperSpeed): `usb3-pipe-carc`'s `Usb3PipeHost` in external mode (`EXT` = 1: no scripted program; the owner pushes the host's jobs) with the link and PIPE checkers, in
   front of the RTL device controller `rtl/usb3_ref/usb3_dev_pipe.sv` (link training scaled as the `quick` configuration: 64 TSEQ sets, 100 cycles of Rx.Detect.Quiet).
-* The rule IDs the checkers on the pins report join the run's `USBHC RULES` line; an RTL defect (`+FAULT=n`) ends with exactly its own rule.
+* The rule IDs the checkers on the pins report join the run's `USBHC RULES` line; an RTL defect (`+FAULT=n`) ends with exactly its own rule. The run table keeps the defects of
+  `usb_dev_utmi.sv` (1-6) and, for PIPE, 2, 3, 5, 52, 53, 54 and 57 of `usb3_dev_pipe.sv`; `+FAULT=1` (CRC-16, also makes the device late for the xHC's retry:
+  `U3-X6` as well), `4` (short LFPS exit: the model's U1 / U2 entry is a PORTSC state, the pins carry no LFPS exit) and `51` (the xHC driver reads the whole
+  configuration descriptor at once, so `U3-D3` sees the defect before `U3-D1`) do not end with exactly their own rule behind the xHC and are not in the table.
 
 ## Running
 

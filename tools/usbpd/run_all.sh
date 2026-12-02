@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every USB Type-C / USB PD end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/usbpd/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usbpd/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1,
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usbpd/out), SWEEP_RE (the PASS runs the seed sweep repeats: an extended regular expression on the plusargs), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1,
 #      SEEDS (a list of seeds for the seed sweep, e.g. "1 2 3"; the sweep runs the PASS runs of the configs with +SEED variation: the partner's seed picks its Type-C timers inside
 #      their windows and its policy timers inside theirs).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
@@ -266,7 +266,7 @@ for c in "${CONFIGS[@]}"; do
     IFS='|' read -r rc expect pargs need <<< "$r"
     [ "$rc" = "$name" ] || continue
     if [ -n "$SEEDS" ] && [ "$expect" != PASS ]; then continue; fi
-    if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft }"; then continue; fi
+    if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft |SCEN=prs |RACT=10 |RACT=11 |SCEN=frs |SCEN=dreset |RACT=13 \+RUN|SCEN=vcdr|SCEN=alt |SCEN=altsvc|RACT=15 \+RUN|PPS=1( \+AVS=1)? \+RUN_MS=1500|EPRMODE=1 \+(RACT=14|SCEN=epr) \+RUN_MS=3000}"; then continue; fi
     for seed in ${SEEDS:-""}; do
       sa=""; [ -n "$seed" ] && sa="+SEED=$seed"
       log="$OUT_ROOT/$name.$(echo "$pargs $sa" | tr -c 'A-Za-z0-9=\n' '_').log"

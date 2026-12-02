@@ -39,10 +39,10 @@ impl Checker {
                     Some(0) => true,
                     Some(i) => svids[i..].iter().any(|&s| s != 0),
                     // no terminator: the message has to be full (12 SVIDs)
-                    None => svids.len() != 12,
+                    None => svids.len() != limu("nSvidsPerMessage", 12) as usize,
                 };
                 if bad || objs.is_empty() {
-                    self.flag(Rule::AltSvidList, f.start, format!("Discover SVIDs ACK with {} VDOs is not a list ending in 0000h or a full list of {} SVIDs", objs.len(), limu("nSvidsPerMessage", 12)));
+                    self.flag(Rule::AltSvidList, f.start, format!("Discover SVIDs ACK with {} VDOs is not a list ending in 0000h or a full list of 12 SVIDs", objs.len()));
                 }
             }
             svdm::DISCOVER_MODES if h.ctype == svdm::ACK => {

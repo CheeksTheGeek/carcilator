@@ -410,6 +410,7 @@ impl CtChecker {
                     self.pass_at = None;
                 }
                 self.pass = on;
+                self.update_open(t);
             }
         }
     }

@@ -447,7 +447,7 @@ impl UsbpdLp {
             io.print(&format!("USBPD E2E FAIL [{}]: {}\n", self.name, missing.join(", ")));
         } else {
             io.print(&format!(
-                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={} pps={} avs={} datareset={} keepalive={} altmodes={}\n",
+                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={} pps={} avs={} datareset={} keepalive={} altmodes={} lp_src0={}\n",
                 self.name,
                 self.chk.frames.len(),
                 self.chk.log.len(),
@@ -462,7 +462,8 @@ impl UsbpdLp {
                 u8::from(self.saw_avs),
                 self.node.dr_done,
                 self.chk.log.iter().filter(|e| e.msg.hdr.ext && e.msg.hdr.mtype == usbpd::msg::ext::EXTENDED_CONTROL && e.msg.bytes.first() == Some(&usbpd::msg::ectl::EPR_KEEP_ALIVE)).count(),
-                self.chk.log.iter().filter(|e| e.msg.hdr.is_data() && e.msg.hdr.mtype == usbpd::msg::dat::VENDOR_DEFINED && matches!(usbpd::msg::svdm_parse(e.msg.objs[0]), usbpd::msg::Svdm { structured: true, ctype: usbpd::msg::svdm::ACK, cmd: usbpd::msg::svdm::ENTER_MODE, .. })).count()
+                self.chk.log.iter().filter(|e| e.msg.hdr.is_data() && e.msg.hdr.mtype == usbpd::msg::dat::VENDOR_DEFINED && matches!(usbpd::msg::svdm_parse(e.msg.objs[0]), usbpd::msg::Svdm { structured: true, ctype: usbpd::msg::svdm::ACK, cmd: usbpd::msg::svdm::ENTER_MODE, .. })).count(),
+                u8::from(self.pr0)
             ));
         }
         let _ = (self.fed, self.trace, self.vconn0, self.saw_vconn_swap, self.seen_no_contract_after);

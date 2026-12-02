@@ -26,6 +26,8 @@ struct RigT {
     ws: Vec<WBeat>,
     bs: usize,
     rs: usize,
+    /// the A beats of a multi-beat operation are being collected
+    collecting: bool,
 }
 
 impl RigT {
@@ -39,7 +41,7 @@ impl RigT {
         let mut sc = SubCfg::new(ac);
         sc.err = err;
         let br = TlToAxi::new(cfg.clone(), lite).with_axi5_atomics(atom == Some(true));
-        let mut r = RigT { br, sub: Subordinate::new(sc), w, cfg, aws: Vec::new(), ars: Vec::new(), ws: Vec::new(), bs: 0, rs: 0 };
+        let mut r = RigT { br, sub: Subordinate::new(sc), w, cfg, aws: Vec::new(), ars: Vec::new(), ws: Vec::new(), bs: 0, rs: 0, collecting: false };
         r.clock(true, &MOut::default());
         r.clock(false, &MOut { d_ready: true, ..Default::default() });
         r
@@ -66,6 +68,13 @@ impl RigT {
         }
         self.br.clock(rst, m, &b);
         self.sub.clock(!rst, &a);
+        if !rst {
+            // idle() is false while an AXI transfer, a response or a half-collected request is outstanding
+            let x = &self.br.axi;
+            if x.awvalid || x.wvalid || x.arvalid || x.bready || x.rready || self.br.out.d.valid || self.collecting {
+                assert!(!self.br.idle(), "idle() with an operation outstanding");
+            }
+        }
     }
 
     /// One TileLink operation: its A beats, then D beats are collected (D_READY LOW for `d_stall` cycles after each shows).
@@ -90,10 +99,12 @@ impl RigT {
             if acc {
                 i += 1;
             }
+            self.collecting = i > 0 && i < beats.len();
             if let Some(b) = got {
                 out.push(b);
                 stall = d_stall;
                 if out.len() == n_resp {
+                    self.collecting = false;
                     for _ in 0..8 {
                         self.clock(false, &MOut { d_ready: true, ..Default::default() });
                     }
@@ -317,6 +328,17 @@ fn tl_atomics_as_axi5_atomics_and_as_read_modify_write() {
 }
 
 #[test]
+fn tl_atomic_strobes_are_the_mask_restricted_to_the_active_lanes() {
+    for axi5 in [true, false] {
+        let mut r = RigT::new(Level::Uh, 8, false, Some(axi5), Vec::new());
+        // a 2-byte atomic at offset 2 whose mask names every lane: only lanes 2 and 3 go out as strobes
+        let beat = Beat { opcode: A_ARITH, param: ARITH_ADD, size: 1, address: 0x4002, mask: 0xff, data: vec![0, 0, 5, 0, 0, 0, 0, 0], ..Default::default() };
+        r.op(&[beat], 0, 1);
+        assert_eq!(r.ws.last().unwrap().strb, 0b0000_1100, "axi5 {axi5}");
+    }
+}
+
+#[test]
 fn tl_atomics_that_cannot_be_carried_out_are_denied_without_axi_traffic() {
     // lite, wider than the bus, wider than 8 bytes
     for (level, w, lite, size) in [(Level::Uh, 4usize, true, 2u8), (Level::Uh, 4, false, 3), (Level::Uh, 16, false, 4), (Level::Uh, 8, true, 3)] {
@@ -351,6 +373,7 @@ fn tl_atomic_errors() {
             assert_eq!(r.aws.len(), 0, "a failed read issues no write");
             assert_eq!(r.sub.mem.read(0x5000, 8), before);
         }
+        assert_eq!((r.br.transfers, r.br.atomics), (1, 1), "a failed atomic counts as one finished transfer (axi5 {axi5})");
         // the next atomic on good memory works: nothing leaked
         let ok = Beat { address: 0x5100, ..beat.clone() };
         let d = r.op(&[ok], 0, 1);
@@ -476,6 +499,8 @@ struct RigX {
     sl: Slave,
     ops: Vec<Op>,
     cfg: TlCfg,
+    /// AXI transactions accepted and not yet answered
+    outstanding: i32,
 }
 
 impl RigX {
@@ -487,7 +512,7 @@ impl RigX {
         sc.reorder = false;
         sc.gap_pct = 0;
         sc.denied = denied;
-        let mut r = RigX { br: AxiToTl::new(cfg.clone(), lite), sl: Slave::new(sc), ops: Vec::new(), cfg };
+        let mut r = RigX { br: AxiToTl::new(cfg.clone(), lite), sl: Slave::new(sc), ops: Vec::new(), cfg, outstanding: 0 };
         r.clock(true, &MgrSig::default());
         r.clock(false, &MgrSig::default());
         r
@@ -507,8 +532,16 @@ impl RigX {
                 self.ops.last_mut().unwrap().data.push(Vec::new());
             }
         }
+        let (aw, ar, b, rl) = (m.awvalid && self.br.axi.awready, m.arvalid && self.br.axi.arready, m.bready && self.br.axi.bvalid, m.rready && self.br.axi.rvalid && self.br.axi.r.last);
         self.br.clock(rst, m, &s);
         self.sl.clock(rst, &om);
+        if rst {
+            self.outstanding = 0;
+        } else {
+            // idle() is exactly "no accepted AXI transaction is unanswered"
+            self.outstanding += i32::from(aw) + i32::from(ar) - i32::from(b) - i32::from(rl);
+            assert_eq!(self.br.idle(), self.outstanding == 0, "idle() against {} outstanding", self.outstanding);
+        }
     }
 
     fn write(&mut self, rq: &Req, data: &[(Vec<u8>, u128)], b_stall: u32) -> (u32, u8) {
@@ -809,4 +842,48 @@ fn axi_reset_in_every_state_discards_everything_including_the_master_state() {
         assert_eq!(got[0].data, (0..8u64).map(|l| ((0x200 + l) as u8) ^ 0x35).collect::<Vec<_>>(), "stage {stage}");
         assert_eq!(shape(&r)[before..], [(A_GET, 3, 0x200)], "stage {stage}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the scripted TileLink master
+
+#[test]
+fn script_master_reports_results_flags_and_idle() {
+    use tilelink::bridge::{ScriptMaster, ScriptOp};
+    let beat = |a: u64| Beat { opcode: A_GET, size: 2, address: a, mask: 0xf, data: vec![0; 4], ..Default::default() };
+    let mut m = ScriptMaster::new();
+    assert!(m.idle());
+    assert!(m.out.d_ready && m.out.b_ready);
+    m.push(ScriptOp { beats: vec![beat(0x10)], n_resp: 2 });
+    assert!(!m.idle(), "an operation is queued");
+    let ready = SOut { a_ready: true, ..Default::default() };
+    m.clock(false, &ready);
+    assert!(m.out.a.valid && m.out.a.beat.address == 0x10 && !m.idle());
+    // the A beat is taken: the master now waits for its two responses with nothing queued and nothing on A
+    m.clock(false, &ready);
+    assert!(!m.out.a.valid);
+    assert!(!m.idle(), "two responses are still expected");
+    let d = |data: u8, denied: bool, corrupt: bool| SOut { d: Out { valid: true, beat: Beat { opcode: D_ACCESS_ACK_DATA, size: 2, data: vec![data; 4], denied, corrupt, ..Default::default() } }, a_ready: true, ..Default::default() };
+    m.clock(false, &d(1, false, false));
+    assert!(!m.idle() && m.results.is_empty(), "one response of two");
+    m.clock(false, &d(2, true, false));
+    assert!(m.idle());
+    let r = m.results.pop_front().expect("a result");
+    assert_eq!((r.denied, r.corrupt, r.data.clone()), (true, false, vec![vec![1; 4], vec![2; 4]]));
+    assert!(m.out.d_ready && m.out.b_ready);
+    // a corrupt flag alone
+    m.push(ScriptOp { beats: vec![beat(0x20)], n_resp: 1 });
+    m.clock(false, &ready);
+    m.clock(false, &ready);
+    m.clock(false, &d(3, false, true));
+    let r = m.results.pop_front().expect("a result");
+    assert_eq!((r.denied, r.corrupt), (false, true));
+    // a response nobody waits for is dropped
+    m.clock(false, &d(9, true, true));
+    assert!(m.results.is_empty() && m.idle());
+    // the ready flags are reset-HIGH too, and a reset clears a half-done operation
+    m.push(ScriptOp { beats: vec![beat(0x30), beat(0x31)], n_resp: 1 });
+    m.clock(false, &ready);
+    m.clock(true, &ready);
+    assert!(m.idle() && !m.out.a.valid && m.out.d_ready && m.out.b_ready);
 }

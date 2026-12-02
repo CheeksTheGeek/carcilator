@@ -308,7 +308,7 @@ impl TlToAxi {
                     self.b_done = true;
                 }
                 if self.st == T2A::Axi && self.b_done && (self.r_done || !self.axi5) {
-                    self.b_done = false;
+                    // (`b_done` / `r_done` are cleared when the next atomic starts)
                     self.transfers += 1;
                     self.respond();
                 }
@@ -439,8 +439,7 @@ impl ScriptMaster {
             Some((op, i)) => Out { valid: true, beat: op.beats[*i].clone() },
             None => Out::default(),
         };
-        self.out.d_ready = true;
-        self.out.b_ready = true;
+        // D_READY and B_READY stay HIGH: the master takes every beat the cycle it is shown
     }
 }
 

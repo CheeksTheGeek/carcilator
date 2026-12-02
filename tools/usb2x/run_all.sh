@@ -32,6 +32,7 @@ CONFIGS=(
   "eusb2hs|8|1042|eusb2_hs|eusb2_hs.sv"
   "otga|12|1000000|otg_a|otg_a.sv"
   "eusb2rep|9|62500|eusb2_rep|eusb2_rep.sv"
+  "eusb2l0|10|6944|eusb2_l0|eusb2_l0.sv"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated key names; empty: none)
@@ -206,6 +207,22 @@ RUNS=(
   "eusb2rep|FAIL:EUSB-37|+RSM_SCEN=1 +FAULT=9|"
   "eusb2rep|FAIL:EUSB-37|+RSM_SCEN=1 +FAULT=10|"
   "eusb2rep|FAIL:EUSB-37|+RSM_SCEN=1 +FAULT=11|"
+  "eusb2l0|PASS|+L0_SCEN=1|"
+  "eusb2l0|PASS|+L0_SCEN=2|"
+  "eusb2l0|PASS|+L0_SCEN=3|"
+  "eusb2l0|PASS|+L0_SCEN=4|repeater_eops"
+  "eusb2l0|PASS|+L0_SCEN=5|bits"
+  "eusb2l0|FAIL:EUSB-38|+L0_SCEN=1 +FAULT=1|"
+  "eusb2l0|FAIL:EUSB-38|+L0_SCEN=1 +FAULT=2|"
+  "eusb2l0|FAIL:EUSB-39|+L0_SCEN=1 +FAULT=3|"
+  "eusb2l0|FAIL:EUSB-39|+L0_SCEN=1 +FAULT=4|"
+  "eusb2l0|FAIL:EUSB-40|+L0_SCEN=1 +FAULT=5|"
+  "eusb2l0|FAIL:EUSB-41|+L0_SCEN=2 +HFAULT=1|"
+  "eusb2l0|FAIL:EUSB-42|+L0_SCEN=4 +FAULT=6|"
+  "eusb2l0|FAIL:EUSB-42|+L0_SCEN=4 +FAULT=7|"
+  "eusb2l0|FAIL:EUSB-43|+L0_SCEN=5 +FAULT=8|"
+  "eusb2l0|FAIL:EUSB-44|+L0_SCEN=5 +FAULT=9|"
+  "eusb2l0|FAIL:EUSB-44|+L0_SCEN=5 +FAULT=10|"
   "eusb2|PASS|+EU_SCEN=1|cms,raps,configs,wakes,resumes"
   "eusb2|PASS|+EU_SCEN=2|raps,configs,wakes"
   "eusb2hs|PASS|+EU_SCEN=1|packets"
@@ -273,6 +290,7 @@ for ((i=1; i<=SEEDS; i++)); do
   RUNS+=("eusb2hs|PASS|+SEED=$i|")
   RUNS+=("otga|PASS|+OTGA_SCEN=$(( 1 + i % 5 )) +SEED=$i|transitions")
   RUNS+=("eusb2rep|PASS|+SEED=$i|events")
+  RUNS+=("eusb2l0|PASS|+SEED=$i|")
 done
 
 want=("$@")

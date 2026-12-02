@@ -27,6 +27,8 @@ pub mod lpm_sim;
 pub mod eusb2;
 pub mod eusb2_bench;
 pub mod eusb2_hs;
+pub mod eusb2_l0;
+pub mod eusb2_l0_bench;
 pub mod eusb2_rsm;
 pub mod eusb2_sim;
 pub mod eusb2x_bench;

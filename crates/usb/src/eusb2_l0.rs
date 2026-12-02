@@ -32,7 +32,7 @@ rule_enum! {
         PingEnd => ("EUSB-39", "eUSB2 1.2 4.2.3.1, 4.2.3.2, Figure 4-2", "the digital ping ends after the second rising edge of the EOP and before its last falling edge"),
         PingPresent => ("EUSB-40", "eUSB2 1.2 4.2.3.1, 4.2.3.2 (\"eUSPn shall transmit a digital ping within the window of EOP\"), Figure 4-3 (no ping needed after its own packet)", "an attached eUSPn answers the EOP of every packet and of every Resume / Reset from eDSPn with a digital ping, and does not need one after its own packet"),
         DisconnectDeclare => ("EUSB-41", "eUSB2 1.2 4.2.3.1 (\"eDSPn shall declare device disconnect upon detecting missing of the digital ping\"), Figure 4-3", "eDSPn declares the device disconnected when the ping is missing, before it sends another packet"),
-        EopPulse => ("EUSB-42", "eUSB2 1.2 3.2.1, 3.3.1, 3.3.3, Table 3-1, Figures 3-4 to 3-7", "every pulse on the EOP line of an eUSB2 port in L0 is a crossover glitch of at most TFST (TLST) or a unit interval of the EOP form (1 - 2 UI); nothing in between and nothing longer"),
+        EopPulse => ("EUSB-42", "eUSB2 1.2 3.2.1, 3.3.1, 3.3.3, Table 3-1, Figures 3-4 to 3-7", "every pulse on the EOP line of an eUSB2 port in L0 is a crossover glitch of at most TFST (TLST) or a unit interval of the EOP form (1 - 2 UI; the EOResume of an FS link has LS EOP timing, 3.3.6.1); nothing in between and nothing longer"),
         EopFilter => ("EUSB-43", "eUSB2 1.2 3.3.3 (\"timing the SE0 duration for more than TFST or TLST\", glitch filtering as per USB 2.0 on eD+ (FS) / eD- (LS))", "a receiver does not declare an EOP for a pulse of at most TFST (14 ns FS, 210 ns LS) on the EOP line and does not declare it before the pulse has lasted longer"),
         EopDeclare => ("EUSB-44", "eUSB2 1.2 3.3.3 (\"shall declare the EOP reception ... within 3 UIs upon detecting the start of the EOP\", \"ignore any toggling at eD- (FS) within the EOP window\")", "a receiver declares an EOP within 3 UI of the start of a pulse longer than TFST and reports no data bit from the toggling of the data line inside that EOP window"),
     }
@@ -62,11 +62,13 @@ pub struct L0Cfg {
     pub native: bool,
     /// the pulse widths are judged (every pulse on the EOP line)
     pub judge_pulses: bool,
+    /// a receiver under test reports its EOP declarations and data bits (EUSB-43 and EUSB-44)
+    pub receiver: bool,
 }
 
 impl L0Cfg {
     pub fn fs_native() -> L0Cfg {
-        L0Cfg { ls: false, native: true, judge_pulses: true }
+        L0Cfg { ls: false, native: true, judge_pulses: true, receiver: false }
     }
 }
 
@@ -92,7 +94,6 @@ struct Grp {
     owed: bool,
     /// ping pulse seen: start, end (None while high)
     ping: Option<(Ps, Option<Ps>)>,
-    judged: bool,
 }
 
 pub struct L0Checker {
@@ -102,14 +103,15 @@ pub struct L0Checker {
     tx_host: Option<bool>,
     device: bool,
     grp: Option<Grp>,
-    last_fall: Option<Ps>,
-    /// the EOP-line pulse in progress (receiver): start
+    /// the EOP-line pulse in progress (start) and the last one that ended (start, end)
     pulse: Option<Ps>,
+    last_pulse: Option<(Ps, Ps)>,
     declared_for: Option<Ps>,
-    /// a ping is missing and not yet declared (the time of the EOP)
+    /// a pulse that was longer than the glitch width and has not been declared yet (its start)
+    owed_eop: Option<Ps>,
+    /// a missing ping is not yet declared (the time of the EOP)
     owed_declare: Option<Ps>,
-    /// the data line is high since
-    data_since: Option<Ps>,
+    rx_bits: Vec<Ps>,
     rx_window: Option<(Ps, Ps)>,
     pub eops: u32,
     pub pings: u32,
@@ -127,11 +129,12 @@ impl L0Checker {
             tx_host: None,
             device: true,
             grp: None,
-            last_fall: None,
             pulse: None,
+            last_pulse: None,
             declared_for: None,
+            owed_eop: None,
             owed_declare: None,
-            data_since: None,
+            rx_bits: Vec::new(),
             rx_window: None,
             eops: 0,
             pings: 0,
@@ -158,9 +161,9 @@ impl L0Checker {
         }
     }
 
-    fn lines(&self, dp: bool, dm: bool) -> (bool, bool) {
+    fn lines(&self, p: (bool, bool)) -> (bool, bool) {
         // (EOP line, data line)
-        if self.cfg.ls { (dm, dp) } else { (dp, dm) }
+        if self.cfg.ls { (p.1, p.0) } else { p }
     }
 
     fn ui(&self, n: u64) -> Ps {
@@ -175,20 +178,19 @@ impl L0Checker {
         match *e {
             L0Ev::Tx { t, host } => {
                 self.settle(t);
-                if host {
-                    // another packet from the host while a missing ping was not declared
-                    if let Some(at) = self.owed_declare.take() {
-                        self.viol(L0Rule::DisconnectDeclare, t, format!("eDSPn sent a packet without declaring the device disconnect (no ping after the EOP at {at} ps)"));
-                    }
+                self.close_group(t);
+                if host && let Some(at) = self.owed_declare.take() {
+                    self.viol(L0Rule::DisconnectDeclare, t, format!("eDSPn sent a packet without declaring the device disconnected (no ping after the EOP at {at} ps)"));
                 }
                 self.tx_host = Some(host);
             }
-            L0Ev::Device { present, t } => {
+            L0Ev::Device { t, present } => {
                 self.settle(t);
                 self.device = present;
             }
             L0Ev::Declared { t } => {
                 self.settle(t);
+                self.close_group(t);
                 self.declares += 1;
                 self.owed_declare = None;
             }
@@ -196,27 +198,35 @@ impl L0Checker {
             L0Ev::EopDeclared { t } => {
                 self.settle(t);
                 self.eop_declared += 1;
-                match self.pulse {
+                let (s, ended) = match (self.pulse, self.last_pulse) {
+                    (Some(s), _) => (Some(s), None),
+                    (None, Some((s, e))) => (Some(s), Some(e)),
+                    _ => (None, None),
+                };
+                match s {
+                    None => self.viol(L0Rule::EopFilter, t, "EOP declared with no pulse on the EOP line".to_string()),
                     Some(s) => {
-                        if t - s <= self.glitch_max() {
-                            self.viol(L0Rule::EopFilter, t, format!("EOP declared {} ps into a pulse on the EOP line (it must last longer than {} ps)", t - s, self.glitch_max()));
+                        let glitch = ended.is_some_and(|e| e - s <= self.glitch_max());
+                        if t - s <= self.glitch_max() || glitch {
+                            self.viol(L0Rule::EopFilter, t, format!("EOP declared {} ps into a pulse on the EOP line that lasts at most {} ps", t - s, self.glitch_max()));
                         } else if t - s > self.ui(3) {
                             self.viol(L0Rule::EopDeclare, t, format!("EOP declared {} ps after the start of the pulse (3 UI = {} ps)", t - s, self.ui(3)));
                         }
                         self.declared_for = Some(s);
-                    }
-                    None => {
-                        // after the pulse ended: allowed within 3 UI of its start if it was longer than TFST
-                        match self.last_fall {
-                            Some(_) => {}
-                            None => self.viol(L0Rule::EopFilter, t, "EOP declared with no pulse on the EOP line".to_string()),
+                        if self.owed_eop == Some(s) {
+                            self.owed_eop = None;
                         }
                     }
                 }
             }
             L0Ev::RxBit { t } => {
                 self.settle(t);
-                if let Some((s, e)) = self.rx_window
+                self.rx_bits.push(t);
+                if let Some(s) = self.pulse
+                    && t > s + self.glitch_max()
+                {
+                    self.viol(L0Rule::EopDeclare, t, format!("a data bit reported {} ps into an EOP pulse (longer than the glitch width)", t - s));
+                } else if let Some((s, e)) = self.rx_window
                     && t >= s
                     && t <= e
                 {
@@ -228,38 +238,41 @@ impl L0Checker {
 
     fn pin_ev(&mut self, t: Ps, dp: bool, dm: bool) {
         self.settle(t);
-        let (eop, data) = self.lines(dp, dm);
-        let (peop, pdata) = self.lines(self.pin.0, self.pin.1);
+        let (eop, data) = self.lines((dp, dm));
+        let (peop, pdata) = self.lines(self.pin);
         self.pin = (dp, dm);
         if eop && !peop {
-            // rising edge of the EOP line
             self.pulse = Some(t);
-            self.declared_for = None;
-            match &mut self.grp {
-                Some(g) if g.t0.is_some() && g.t1.is_none() && t - g.t0.unwrap_or(t) <= self.ui_for(2) => g.t1 = Some(t),
-                _ => {
-                    let owed = self.cfg.native && self.tx_host == Some(true);
-                    self.finish_group(t);
-                    self.grp = Some(Grp { e: t, t0: None, t1: None, t2: None, owed, ping: None, judged: false });
+            // the phases of a native EOP are one UI (the EOResume of an FS link: one LS UI)
+            let lim = if self.cfg.native { (2 * LS_UI_X3).div_ceil(3) + (2 * LS_UI_X3).div_ceil(3) / 100 } else { self.ui(2) + self.ui(2) / 100 };
+            let second = self.grp.as_ref().is_some_and(|g| g.t0.is_some() && g.t1.is_none() && t.saturating_sub(g.t0.unwrap_or(t)) <= lim);
+            if second {
+                if let Some(g) = self.grp.as_mut() {
+                    g.t1 = Some(t);
                 }
+            } else {
+                let owed = self.cfg.native && self.tx_host == Some(true);
+                self.finish_group(t);
+                self.grp = Some(Grp { e: t, t0: None, t1: None, t2: None, owed, ping: None });
             }
         } else if !eop && peop {
-            // falling edge
-            let s = self.pulse.take();
-            self.last_fall = Some(t);
-            if let Some(s) = s {
+            if let Some(s) = self.pulse.take() {
                 let w = t - s;
-                if self.cfg.judge_pulses && w > self.glitch_max() && !in_ui_tol(w, 1, 2, self.cfg.ls) {
+                self.last_pulse = Some((s, t));
+                if self.cfg.judge_pulses && w > self.glitch_max() && !in_ui_tol(w, 1, 2, self.cfg.ls) && !(!self.cfg.ls && in_ui_tol(w, 1, 2, true)) {
                     self.viol(L0Rule::EopPulse, s, format!("pulse of {w} ps on the EOP line (at most {} ps or 1 - 2 UI)", self.glitch_max()));
                 }
                 if w <= self.glitch_max() {
                     self.glitches += 1;
                 } else {
                     self.eops += 1;
-                    // the EOP window of the receiver: from the start of the pulse to 3 UI after it
-                    self.rx_window = Some((s, s + self.ui(3)));
-                    if self.declared_for != Some(s) {
-                        // the declaration may still come (within 3 UI of s): judged when time passes
+                    let win = s + self.ui(3);
+                    let early: Vec<Ps> = self.rx_bits.iter().copied().filter(|b| *b >= s && *b <= win).collect();
+                    for b in early {
+                        self.viol(L0Rule::EopDeclare, b, format!("a data bit reported inside the EOP window that started at {s} ps"));
+                    }
+                    self.rx_window = Some((s, win));
+                    if self.cfg.receiver && self.declared_for != Some(s) {
                         self.owed_eop = Some(s);
                     }
                 }
@@ -272,28 +285,25 @@ impl L0Checker {
                 }
             }
         }
-        // the data line: ping pulses
         if data && !pdata {
-            self.data_since = Some(t);
+            let win = self.ui(2);
             if let Some(g) = &mut self.grp
                 && g.ping.is_none()
-                && (g.t2.is_none() || t <= g.t2.unwrap_or(0) + 3 * ui_x3(false) / 3)
-                && (g.t0.is_some() || t >= g.e)
+                && t >= g.e
+                && g.t2.is_none_or(|t2| t <= t2 + win)
             {
                 g.ping = Some((t, None));
             }
-        } else if !data && pdata {
-            if let Some(g) = &mut self.grp
-                && let Some((s, None)) = g.ping
-            {
-                g.ping = Some((s, Some(t)));
-            }
-            self.data_since = None;
+        } else if !data
+            && pdata
+            && let Some(g) = &mut self.grp
+            && let Some((s, None)) = g.ping
+        {
+            g.ping = Some((s, Some(t)));
         }
-    }
-
-    fn ui_for(&self, n: u64) -> Ps {
-        self.ui(n) + self.ui(n) / 100
+        if self.rx_bits.len() > 4096 {
+            self.rx_bits.drain(..2048);
+        }
     }
 
     /// Judge what the time `t` settles: a group whose window is over, an EOP declaration that did not come.
@@ -302,7 +312,7 @@ impl L0Checker {
             && t > s + self.ui(3)
         {
             self.owed_eop = None;
-            self.viol(L0Rule::EopDeclare, s + self.ui(3), format!("no EOP declared within 3 UI of the pulse of {} ps start", s));
+            self.viol(L0Rule::EopDeclare, s + self.ui(3), format!("no EOP declared within 3 UI of the pulse that started at {s} ps"));
         }
         if let Some(g) = self.grp
             && let Some(t2) = g.t2
@@ -312,17 +322,18 @@ impl L0Checker {
         }
     }
 
+    /// A group whose last falling edge is behind us is final (a ping after it is judged as the end of the group's window).
+    fn close_group(&mut self, t: Ps) {
+        if self.grp.is_some_and(|g| g.t2.is_some_and(|t2| t > t2)) {
+            self.finish_group(t);
+        }
+    }
+
     fn finish_group(&mut self, now: Ps) {
         let Some(g) = self.grp.take() else { return };
-        if g.judged {
-            return;
-        }
         // a group that never reached its last falling edge is a single-pulse (repeater) EOP: no ping judged
         let (Some(t0), Some(t1), Some(t2)) = (g.t0, g.t1, g.t2) else { return };
         if !g.owed {
-            if g.ping.is_some() {
-                // a ping after its own packet is allowed (nothing owed, nothing forbidden)
-            }
             return;
         }
         match g.ping {
@@ -335,9 +346,6 @@ impl L0Checker {
             }
             Some((s, e)) => {
                 self.pings += 1;
-                if !self.device {
-                    // a ping from a device that is gone cannot be: nothing to judge
-                }
                 if s < t0 {
                     self.viol(L0Rule::PingStart, s, format!("digital ping starts {} ps before the first falling edge of the EOP", t0 - s));
                 } else if s + T_DPING_SU > t1 {

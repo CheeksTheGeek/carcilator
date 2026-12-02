@@ -37,7 +37,7 @@ pub fn next_addr(addr: u64, hsize: u8, hburst: u8) -> u64 {
     let sz = size_bytes(hsize);
     let n = addr.wrapping_add(sz);
     if is_wrap(hburst) {
-        let boundary = beats(hburst).unwrap_or(1) as u64 * sz;
+        let boundary = beats(hburst).expect("a WRAP burst has a fixed length") as u64 * sz;
         let base = addr & !(boundary - 1);
         base + (n & (boundary - 1))
     } else {
@@ -59,7 +59,7 @@ pub fn burst_addrs(start: u64, hsize: u8, hburst: u8, n: u32) -> Vec<u64> {
 /// Closed form of the WRAP address of beat `i` (cross-check of the iteration): `base + ((start + i x size) mod (beats x size))`.
 pub fn wrap_addr_closed(start: u64, hsize: u8, hburst: u8, i: u32) -> u64 {
     let sz = size_bytes(hsize);
-    let boundary = beats(hburst).unwrap_or(1) as u64 * sz;
+    let boundary = beats(hburst).expect("a WRAP burst has a fixed length") as u64 * sz;
     let base = start & !(boundary - 1);
     base + ((start + u64::from(i) * sz) & (boundary - 1))
 }
@@ -90,7 +90,7 @@ pub fn lanes(addr: u64, hsize: u8, bus: usize, e: Endian) -> (usize, usize) {
     let sz = size_bytes(hsize).min(bus as u64);
     let lo = addr & !(sz - 1);
     let ls: Vec<usize> = (0..sz).map(|i| lane_of_byte(lo + i, bus, e)).collect();
-    (*ls.iter().min().unwrap_or(&0), *ls.iter().max().unwrap_or(&0))
+    (*ls.iter().min().expect("a transfer covers at least one byte"), *ls.iter().max().expect("a transfer covers at least one byte"))
 }
 
 /// Bit mask of the active lanes.

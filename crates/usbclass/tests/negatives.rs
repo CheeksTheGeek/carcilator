@@ -450,6 +450,7 @@ fn uvc_r(r: Rule) -> Vec<&'static str> {
         Rule::UvcPayloadHeader => uvc_run(UvcFault::BadHeaderLength, 0),
         Rule::UvcFrame => uvc_run(UvcFault::FidStuck, 0),
         Rule::UvcPayloadSize => uvc_run(UvcFault::OversizePayload, 0),
+        Rule::UvcScr => uvc_run(UvcFault::ScrReserved, 0),
         _ => unreachable!(),
     }
 }
@@ -574,6 +575,7 @@ fn neg(r: Rule) -> Vec<&'static str> {
         | Rule::UvcCommit
         | Rule::UvcPayloadHeader
         | Rule::UvcFrame
+        | Rule::UvcScr
         | Rule::UvcPayloadSize => uvc_r(r),
         Rule::UacHeader
         | Rule::UacEntity

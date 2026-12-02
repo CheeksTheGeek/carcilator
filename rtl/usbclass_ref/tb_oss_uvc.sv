@@ -93,6 +93,20 @@ module tb;
       $display("DBG t=%0t EP0 TX data=%h strb=%b last=%b", $time, dut.ep0_tx_data_w, dut.ep0_tx_data_strb_w, dut.ep0_tx_data_last_w);
   end
 
+  // +HDRTRACE (frame 2 diagnosis, docs/ref/usbclass/oss-search.md): every cycle in which the SIE is stalled (TXValid high, TXReady low),
+  // with the core's payload byte counter and header flag, and the byte on DataIn one cycle later
+  logic hdr_on = 1'b0;
+  initial hdr_on = $test$plusargs("HDRTRACE");
+  logic [7:0] di_q;
+  logic       stall_q = 1'b0;
+  always @(posedge clk) begin
+    di_q    <= data_in[7:0];
+    stall_q <= tx_valid && !tx_ready;
+    if (hdr_on && stall_q)
+      $display("HDRTRACE t=%0t after a stall cycle: DataIn %h -> %h cnt=%0d pkt_head=%b txready=%b c_pos=%0d rd=%0d", $time, di_q, data_in[7:0],
+               dut.inport_cnt_q, dut.pkt_head, tx_ready, c_pos, rd);
+  end
+
   initial begin
     #(WATCH_US * 1000000);
     $display("UCLS E2E FAIL: watchdog (%0d us) without the host program ending", WATCH_US);

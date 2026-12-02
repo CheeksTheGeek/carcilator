@@ -37,6 +37,7 @@ fn faults() {
         (UvcFault::ShortFrame, "UVC-9"),
         (UvcFault::BadHeaderLength, "UVC-8"),
         (UvcFault::OversizePayload, "UVC-10"),
+        (UvcFault::ScrReserved, "UVC-11"),
     ] {
         for bulk in [false, true] {
             let (_r, ids) = run(bulk, f, Rate::Hs, 3, 0);

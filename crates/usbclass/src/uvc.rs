@@ -391,6 +391,9 @@ impl UvcCheck {
             self.vs.viol(Rule::UvcPayloadHeader, format!("payload header length {hl} for flags {info:#04x} in a payload of {} bytes", d.len()));
             return;
         }
+        if info & 0x08 != 0 && b.u8(hl - 1) & 0xF8 != 0 {
+            self.vs.viol(Rule::UvcScr, format!("SCR byte 5 is {:#04x}: reserved bits D47..D43 are not zero", b.u8(hl - 1)));
+        }
         if let Some(c) = &self.committed
             && d.len() > c.max_payload as usize
         {
@@ -476,6 +479,8 @@ pub enum UvcFault {
     BadHeaderLength,
     /// Payloads larger than dwMaxPayloadTransferSize (UVC-10).
     OversizePayload,
+    /// Payload headers with an SCR whose reserved bits D47..D43 are set (UVC-11).
+    ScrReserved,
 }
 
 pub struct UvcFn {
@@ -562,12 +567,21 @@ impl UvcFn {
         let fb = self.frame_bytes() - usize::from(self.fault == UvcFault::ShortFrame);
         let pl = if self.fault == UvcFault::OversizePayload { 300 } else { UvcFn::MAX_PAYLOAD as usize };
         let first = self.pos == 0;
-        let hdr_len = 6;
+        let scr = self.fault == UvcFault::ScrReserved;
+        let hdr_len = if scr { 12 } else { 6 };
         let n = (pl - hdr_len).min(fb - self.pos);
         let last = self.pos + n >= fb;
         let fid = self.fault != UvcFault::FidStuck && self.frame_no % 2 == 1;
-        let mut d = vec![if self.fault == UvcFault::BadHeaderLength { 7 } else { hdr_len as u8 }, 0x80 | 0x04 | u8::from(fid) | (u8::from(last) << 1)];
+        let mut d = vec![
+            if self.fault == UvcFault::BadHeaderLength { 7 } else { hdr_len as u8 },
+            0x80 | 0x04 | (u8::from(scr) << 3) | u8::from(fid) | (u8::from(last) << 1),
+        ];
         d.extend_from_slice(&(self.frame_no * 1000 + (self.pos as u32)).to_le_bytes());
+        if scr {
+            // scrSourceClock: STC (4 bytes), SOF counter D42..D32, reserved D47..D43 (set here, UVC-11)
+            d.extend_from_slice(&(self.frame_no * 1000 + (self.pos as u32)).to_le_bytes());
+            d.extend_from_slice(&[0x01, 0xF8]);
+        }
         let _ = first;
         d.extend((self.pos..self.pos + n).map(|i| UvcFn::pixel(self.frame_no, i)));
         self.pos += n;
@@ -732,8 +746,28 @@ pub async fn uvc_session<P: Pipe>(p: &mut P, o: &UvcRun) -> Result<String, Strin
         cur.extend_from_slice(d.get(hl..).unwrap_or(&[]));
         if info & 2 != 0 {
             let n = frames;
-            if o.hfault == 0 && cur.iter().enumerate().any(|(i, b)| *b != UvcFn::pixel(n, i)) {
-                return Err(format!("frame {n} has wrong pixels ({} bytes)", cur.len()));
+            if o.hfault == 0 {
+                if let Some((i, b)) = cur.iter().enumerate().find(|(i, b)| **b != UvcFn::pixel(n, *i)) {
+                    let bad = cur.iter().enumerate().filter(|(i, b)| **b != UvcFn::pixel(n, *i)).count();
+                    // the first runs of consecutive wrong bytes: (start, length, got - want of the first byte)
+                    let mut runs: Vec<(usize, usize, u8)> = Vec::new();
+                    for (j, c) in cur.iter().enumerate() {
+                        let want = UvcFn::pixel(n, j);
+                        if *c == want {
+                            continue;
+                        }
+                        if let Some(r) = runs.last_mut().filter(|r| r.0 + r.1 == j) {
+                            r.1 += 1;
+                        } else if runs.len() < 8 {
+                            runs.push((j, 1, c.wrapping_sub(want)));
+                        }
+                    }
+                    return Err(format!(
+                        "frame {n} has wrong pixels ({} bytes, {bad} wrong, first at byte {i}: got {b:#04x}, want {:#04x}; runs (start, len, diff) {runs:?})",
+                        cur.len(),
+                        UvcFn::pixel(n, i)
+                    ));
+                }
             }
             cur.clear();
             frames += 1;

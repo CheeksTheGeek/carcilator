@@ -47,5 +47,20 @@ Result (`tools/usbclass/run_all.sh oss_uvc`, expected set `UTMI-U1 UVC-6 UVC-7`)
   the 34 bytes of its ROM, with the IN token 100 bit times behind the SETUP handshake (the high-speed host gap of this model, USB 2.0 7.1.18.2); this is
   reproduced with the host IN token as early as the model sends it, so it is reported as the core's, not diagnosed further (rule UVC-6);
 * the core changes DataIn while TXReady is low (UTMI-U1, 13 occurrences);
-* the second frame has wrong pixels: **not diagnosed** (testbench stream source or core: the payload boundary at the end of a frame is where the
-  two differ); the session ends with "frame 1 has wrong pixels".
+* the second frame has wrong pixels: **the core's defect, not the testbench's** (diagnosed 2026-12-02; `+HDRTRACE` of `tb_oss_uvc.sv` prints every cycle
+  after a TXReady stall with the core's byte counter). The core builds the 12-byte payload header from a flag `pkt_head` that the SOF sets and
+  `if (inport_cnt_q == HERADER_LEN-1) pkt_head <= 0` clears **without waiting for the SIE to accept byte 11**. When the PHY holds TXReady low
+  in exactly the cycle in which header byte 11 (`{5'd0, sofCounts[10:8]}`, the high byte of the SCR) is presented, `pkt_head` falls anyway: DataIn
+  switches from 0x00 to the first pixel of the payload while TXReady is low (UTMI-U1), the host receives that pixel as header byte 11 and the
+  pixel stream of that payload starts one byte late. 7 of the 686 payloads of the run (payloads 50 .. 53 and 55 .. 57 of frame 1) were hit; the
+  receiver sees 4044 + 3033 = 7077 wrong bytes in two runs, every byte of every hit payload off by one pixel (got = want + 3) and the frame still
+  has its 346,560 bytes (the length of a payload is fixed by `inport_len_i`), so no size rule sees it. The testbench stream source is not involved: with `HDRTRACE` the pixel
+  at `rd = 0` is on DataIn while the core has `cnt = 11`, `pkt_head = 0`, TXReady = 1 only after the stalled cycle, in all 7 occurrences, and
+  frame 0 had no stall at that byte. The six other UTMI-U1 reports (`DataIn 48 -> 49`, `00 -> 01`, `25 -> 26`, `8c -> 8d`, `f2 -> f3`, `dd -> de`)
+  are the same design flaw without data loss: the PTS / SCR header bytes are taken combinationally from the free-running `pts_i` counter
+  (cnt 3 and 7, the second byte of the PTS), which carries into the next byte while the SIE is stalled. A PHY may hold TXReady low at any
+  byte (UTMI 1.05 4.4), so a camera built on this core is exposed to both whenever its PHY stalls.
+  Rule: the pixel that replaced header byte 11 breaks UVC 1.1 2.4.3.3, "The most-significant 5 bits (D47..D43) are reserved, and must be
+  set to zero" of the SCR (the replaced byte is the last one of the SCR): rule **UVC-11** (new, `UvcScr`) reports it in each of the 7 payloads; the
+  host driver's pixel comparison now names the first wrong byte and the runs (`first at byte 50550: got 0x76, want 0x73`). Expected set of the run:
+  `UTMI-U1 UVC-11 UVC-6 UVC-7`.

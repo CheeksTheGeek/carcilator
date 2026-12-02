@@ -58,7 +58,7 @@ case "$NAME" in
 esac
 export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=4 CARCILATOR_CODEGEN=native CARGO_PROFILE_RELEASE_DEBUG=0
 # one target dir per config: a dir shared by different designs handed back another design's binary (the pcie4 lesson)
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${UC_TARGET_ROOT:-/mnt/bulk/carc-target}/usbclass-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${UC_TARGET_ROOT:-/mnt/bulk/carc-target}/${UC_TARGET_PREFIX:-usbclass}-$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usbclass/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"

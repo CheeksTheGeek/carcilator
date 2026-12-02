@@ -483,12 +483,17 @@ impl Port {
                         } else {
                             self.goto(St::AttachedSrc, t);
                             self.vbus_on_at = Some(t + tm.vbus_on);
+                            // vSafe0V was required to attach: a VBUS removal still pending from the previous attachment is over
+                            self.vbus_applied = false;
+                            self.vbus_off_at = None;
                         }
                     }
                 } else if n_rd == 2 && vsafe0 && self.cfg.debug_acc {
                     if self.held(t, 3, tm.cc_debounce) {
                         self.goto(St::UnorientedDebugSrc, t);
                         self.vbus_on_at = Some(t + tm.vbus_on);
+                        self.vbus_applied = false;
+                        self.vbus_off_at = None;
                     }
                 } else {
                     // Ra on both pins (the deprecated Audio Adapter Accessory Mode), Rd with VBUS not yet at vSafe0V: wait without attaching

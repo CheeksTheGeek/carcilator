@@ -789,6 +789,7 @@ impl Node {
         match to {
             St::AttachedSrc | St::AttachedSnk if !matches!(from, St::AttachedSrc | St::AttachedSnk) => {
                 self.attached_at = Some(t);
+                self.dr = None;
                 self.frs_hit = false;
                 self.lo_since = None;
                 self.reset_link();
@@ -814,6 +815,7 @@ impl Node {
             }
             _ if matches!(from, St::AttachedSrc | St::AttachedSnk) && !matches!(to, St::AttachedSrc | St::AttachedSnk) => {
                 self.note(t, format!("detached ({:?})", to));
+                self.dr = None;
                 self.s = S::Idle;
                 self.txq.clear();
                 self.infl = None;

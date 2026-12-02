@@ -150,3 +150,31 @@ fn a_device_that_answers_a_request_that_is_not_well_formed_is_flagged() {
     assert_eq!(fw_hits([0x80, 0x1a, 0, 0, 0, 0, 1, 0], &[2], Rev::LATEST), 1);
     assert_eq!(fw_hits([0x80, 0x1a, 1, 0, 0, 0, 32, 0], &[7; 31], Rev::LATEST), 1);
 }
+
+// ---- U3-C7: a group of SKP ordered sets is at most four times the multiple (the transmitter buffers up to four, 6.4.3) ----
+
+/// A Gen 1x2 run whose ports schedule a SKP ordered set every `interval` symbols (a shorter interval gives larger groups after a long packet): is U3-C7 reported?
+fn c7_groups(interval: u32, sender_retimers: u8, checker_retimers: u8) -> bool {
+    let t = usb3::mac::Timing { x2: true, rxdetect_quiet: 50, tseq_sets: 40, skp_interval: interval, retimers: sender_retimers, ..usb3::mac::Timing::default() };
+    let mut b = usb3::bench::Bench::new(t.clone(), t);
+    b.host.enumerate_and_loopback(&[1, 1024, 3000, 0], 5, 7);
+    assert!(b.run_to_done(8_000_000), "host program did not finish at interval {interval}");
+    let mut c = usb3::checker::Checker::new(usb3::checker::CheckCfg { tseq_sets: 40, retimers: [checker_retimers; 2], ..usb3::checker::CheckCfg::gen1x2() });
+    c.feed_taps(&b.down, &b.up, b.t);
+    c.v.iter().any(|x| x.rule == Rule::SkpCountX2)
+}
+
+#[test]
+fn c7_group_size_limit_is_four_times_the_multiple() {
+    // no re-timers: groups of up to four SKP ordered sets are right, five are not; the first interval (largest, scanning down) that makes a group of five
+    for i in [354u32, 250, 160, 140] {
+        assert!(!c7_groups(i, 0, 0), "interval {i}");
+    }
+    let first = (100u32..=140).rev().find(|&i| c7_groups(i, 0, 0));
+    eprintln!("c7 first flagged interval: {first:?}");
+    assert_eq!(first, Some(C7_FIRST_INTERVAL));
+    // with one re-timer the multiple is two: sender and checker agree
+    assert!(!c7_groups(354, 1, 1));
+}
+
+const C7_FIRST_INTERVAL: u32 = 131;

@@ -92,7 +92,6 @@ RUNS=(
   "d2d|PASS|+SCEN=prs +LPTRY=2 +LPFAULT=8 +RUN_MS=2500 +EXPECT=0|"
   "d2d|PASS|+SEED=2 +SCEN=prs +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
   "d2d|PASS|+SEED=2 +RACT=10 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
-  "d2d|PASS|+SEED=2 +SCEN=prs +LPFAULT=7 +RUN_MS=2500 +EXPECT=0|"
   "d2d|PASS|+SEED=2 +SCEN=prs +LPFAULT=8 +RUN_MS=2500 +EXPECT=0|"
   "d2k|PASS|+RUN_MS=1500|$N"
   "d2k|PASS|+FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"

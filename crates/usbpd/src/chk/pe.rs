@@ -123,6 +123,7 @@ pub(crate) struct PeSt {
     swap_pending: [Option<(u8, usize)>; 2],
     prs_caps_gc: Option<Ps>,
     ext_buf: Vec<u8>,
+    ext_buf_dut: Vec<u8>,
     norm_zero: bool,
     vconn_holder: Option<Side>,
     /// The VCONN Source at the time of a VCONN_Swap request, watched for make before break until the time.
@@ -957,6 +958,17 @@ impl Checker {
             }
         } else {
             // the DUT's message was acknowledged by the LP
+            if let (Some(eh), true) = (m.ext, ty == ext::EPR_SOURCE_CAP) {
+                // the EPR_Source_Capabilities of the DUT (a Source): the PDOs of the chunks
+                if eh.chunk_no == 0 {
+                    self.pe.ext_buf_dut.clear();
+                }
+                let take = (eh.data_size as usize).saturating_sub(self.pe.ext_buf_dut.len()).min(msg::MAX_CHUNK_LEN).min(m.bytes.len());
+                self.pe.ext_buf_dut.extend_from_slice(&m.bytes[..take]);
+                if self.pe.ext_buf_dut.len() >= eh.data_size as usize {
+                    self.pe.caps_epr = self.pe.ext_buf_dut.chunks_exact(4).map(|c| Pdo::from_u32(u32::from_le_bytes([c[0], c[1], c[2], c[3]]))).collect();
+                }
+            }
             if m.hdr.is_data() && ty == dat::SOURCE_CAP {
                 self.pe.last_dut_unacked_caps = None;
                 self.pe.caps_from = Some(Side::Dut);
@@ -995,8 +1007,8 @@ impl Checker {
         let rdo_w = m.objs[0];
         let pos = (rdo_w >> 28) as usize;
         let epr = m.hdr.mtype == dat::EPR_REQUEST;
-        let _ = epr;
-        let caps = self.pe.caps.clone();
+        // positions of an EPR_Request refer to the EPR_Source_Capabilities (seven SPR positions, then the EPR PDOs)
+        let caps = if epr && !self.pe.caps_epr.is_empty() { self.pe.caps_epr.clone() } else { self.pe.caps.clone() };
         let mut valid = false;
         let mut mv = 0;
         if let Some(p) = pos.checked_sub(1).and_then(|i| caps.get(i)) {

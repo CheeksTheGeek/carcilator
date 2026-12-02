@@ -22,5 +22,9 @@ Parameters (`-G`, testbench `tb`): `ROLE` (the DUT: 0 Source, 1 Sink, 2 DRP), `L
 `USBPD RULES [..] <sorted ids>`, then `$finish`.
 
 Configurations of `run_all.sh`: `s2k` / `k2s` / `d2d` (Source / Sink / DRP DUT against a Sink / Source / DRP partner), `s2kf` / `k2sf` (reversed cable orientation, `k2sf` also without the plug's Ra), `s2d` (Source DUT, DRP partner).
+Further plusargs of the port testbench: `+LPTRY=1|2` (the DRP partner tries to be the Source / the Sink), `+FRS=1` (Fast Role Swap enabled on both ends), `+PPS=1 [+AVS=1]` (the Source offers the AVS and PPS APDOs, the Sink asks for the PPS / AVS APDO),
+`+EPRMODE=1` (EPR Mode), `+BUSY=1` (the first Enter Mode is answered BUSY). Further configurations: `d2k` / `d2s` (a DRP DUT against a Sink / Source partner: Fast Role Swap in both roles), and two more testbenches with their own
+foreign modules: `tcpm` (`src/tcpc.rs`: the TCPCI model behind an I2C target with a port partner and the checker, driven by the RTL TCPM `tcpm_ref.sv`) and `ctvpd` (`src/ctvpd.rs`: the Charge-Through Source and the host around the RTL CTVPD
+`ctvpd_ref.sv`, with `usbpd::ctvpd::CtChecker`). `tools/usbpd/build.sh` selects the testbench by the name of the configuration (`tcpm*`, `ctvpd*`).
 
 Not modelled here: README section 12 of `docs/ref/usbpd`.

@@ -533,7 +533,7 @@ module usbpd_port #(
       P_PRS_NEW_WAIT: if (now >= pe_due && !rm_p) enter_er;
       P_PRS_NEW_VBUS: begin
         // new Source: the old Source's PS_RDY is in; wait for VBUS to be gone, assert Rp, supply vSafe5V, then PS_RDY
-        if (!prs_a && bus <= 800 && now >= prs_rx_at + ((fault == 8'd53) ? 300000 : 0)) begin
+        if (!prs_a && bus <= 800 && !gc_pend && !tx_busy && !tx_oe && now >= prs_rx_at + ((fault == 8'd53) ? 300000 : 0)) begin
           prs_a = 1; tc_st = T_ASRC; att_src = 1; rp_lvl = 3; vbus_on = 1; pe_vbus_ovr = 0;
         end
         if (prs_a && bus >= 4750 && !pl_req && !pl_sent) begin

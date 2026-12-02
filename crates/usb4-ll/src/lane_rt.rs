@@ -70,6 +70,24 @@ pub struct LaneRt {
     /// The one-direction exit (CL0s exit, new lane of an asymmetric transition).
     one: RtOne,
     cl_state: [u8; 2],
+    /// Asymmetric transition (4.4.1): per direction the Lane 1 / 2 receivers' decoders, the lane shutdown state, and the transition.
+    lrx: [[LaneRx4; 2]; 2],
+    lpend: [[Option<u64>; 3]; 2],
+    loff: [[Option<u64>; 3]; 2],
+    larmed: [[bool; 3]; 2],
+    asym: AsymRt,
+    tscale: u64,
+}
+
+/// The Re-timer's view of an asymmetric transition: UNBOND seen in direction `d`, the lane `k` of that direction went off on its CL_OFF, the LT_SwitchRx2Tx / LT_SwitchAck Transactions
+/// went by (the Port logs give the Re-timer the sideband it forwards, `on_lt`), and the new lane `3 - k` of the other direction carries LFPS.
+#[derive(Clone, Debug, Default)]
+pub struct AsymRt {
+    unbond: Option<usize>,
+    off_lane: Option<(usize, usize)>,
+    sw_t: Option<u64>,
+    ack_t: Option<u64>,
+    exiting: bool,
 }
 
 impl LaneRt {
@@ -80,7 +98,7 @@ impl LaneRt {
         let lat = if fault == rtfault::LATENCY_HIGH { 2 * max } else { max - tick.min(max / 2) };
         let ticks = (lat / tick) as usize;
         let lat_ps = ticks as u64 * tick;
-        LaneRt { spd, n_rt, k, dly: [SkewLine::new([ticks; 3]), SkewLine::new([ticks; 3])], rx: [LaneRx4::new(0), LaneRx4::new(0)], lanes, pend_off: [None; 2], off: [None; 2], armed: [false; 2], fault, rxc_state: 0, forwarding: false, modified: false, lat_ps, xit: RtExit::new(lanes.min(3), tick, fault), one: RtOne::new(lanes.min(3), tick, fault), cl_state: [0; 2] }
+        LaneRt { spd, n_rt, k, dly: [SkewLine::new([ticks; 3]), SkewLine::new([ticks; 3])], rx: [LaneRx4::new(0), LaneRx4::new(0)], lanes, pend_off: [None; 2], off: [None; 2], armed: [false; 2], fault, rxc_state: 0, forwarding: false, modified: false, lat_ps, xit: RtExit::new(lanes.min(2), tick, fault), one: RtOne::new(lanes.min(3), tick, fault), cl_state: [0; 2], lrx: [[LaneRx4::new(1), LaneRx4::new(2)], [LaneRx4::new(1), LaneRx4::new(2)]], lpend: [[None; 3]; 2], loff: [[None; 3]; 2], larmed: [[false; 3]; 2], asym: AsymRt::default(), tscale: 1 }
     }
 
     /// The Index the Routers gave to this Re-timer for the direction `d` (0: A to B).
@@ -114,6 +132,29 @@ impl LaneRt {
         self.forwarding
     }
 
+    /// The time scale of the timers of 1 ms and above (`Cfg::tscale`), needed for tActivateNewTx.
+    pub fn set_tscale(&mut self, tscale: u64) {
+        self.tscale = tscale.max(1);
+    }
+
+    /// An LT_SwitchRx2Tx (4) or LT_SwitchAck (7) Transaction went by on the sideband at time `t` (the Re-timer forwards them, 4.4.1 steps 4 and 5).
+    pub fn on_lt(&mut self, t: u64, kind: u8) {
+        match kind {
+            4 => {
+                self.asym.sw_t.get_or_insert(t);
+            }
+            7 => {
+                self.asym.ack_t.get_or_insert(t);
+            }
+            _ => {}
+        }
+    }
+
+    /// Lane `l` of direction `d` is shut down (an asymmetric transition took it off).
+    pub fn lane_is_off(&self, d: usize, l: usize) -> bool {
+        self.loff[d][l].is_some() || self.lpend[d][l].is_some()
+    }
+
     pub fn latency_ps(&self) -> u64 {
         self.lat_ps
     }
@@ -141,6 +182,7 @@ impl LaneRt {
                         }
                         Rx4::ClOff { index, .. } if index < self.index(d) => self.armed[d] = true,
                         Rx4::FirstOs(Ctl::Cl0sExit(p)) if self.one.active && d == 1 - self.one.i => self.one.phase(p),
+                        Rx4::FirstOs(Ctl::Unbond) if self.lanes >= 3 && self.asym.unbond.is_none() => self.asym.unbond = Some(d),
                         _ => {}
                     }
                 }
@@ -150,11 +192,48 @@ impl LaneRt {
                 }
             }
         }
+        if self.spd == Gen::G4 && self.lanes >= 3 {
+            // asymmetric transition: the CL_OFF Ordered Sets with this Re-timer's Index on Lane 1 / 2 shut that lane down (4.4.1 step 1)
+            for l in 1..3 {
+                if self.loff[d][l].is_some() || self.lpend[d][l].is_some() {
+                    continue;
+                }
+                match self.lrx[d][l - 1].push(&inp.lane[l]) {
+                    Some(Rx4::Ts { kind: TsKind::Ts4, value: 15, .. }) => self.lrx[d][l - 1].activate(self.lanes),
+                    Some(Rx4::ClOff { index, .. }) if self.asym.unbond == Some(d) && index == self.index(d) => {
+                        let tx_off = match self.fault {
+                            rtfault::TX_OFF_LATE => 300 * NS,
+                            rtfault::TX_OFF_EARLY => 10 * NS,
+                            _ => T_RT_TX_OFF_USED,
+                        };
+                        self.lpend[d][l] = Some(t + self.lat_ps + tx_off);
+                    }
+                    Some(Rx4::ClOff { index, .. }) if self.asym.unbond == Some(d) && index < self.index(d) => self.larmed[d][l] = true,
+                    _ => {}
+                }
+                if self.larmed[d][l] && inp.lane[l].kind == Kind::Ei {
+                    self.larmed[d][l] = false;
+                    self.lpend[d][l] = Some(t + self.lat_ps);
+                }
+            }
+        }
         let mut out = self.dly[d].push(inp);
         if let Some(at) = self.pend_off[d] {
             if t >= at {
                 self.off[d] = Some(t);
                 self.pend_off[d] = None;
+            }
+        }
+        for l in 1..3 {
+            if let Some(at) = self.lpend[d][l] {
+                if t >= at {
+                    self.loff[d][l] = Some(t);
+                    self.lpend[d][l] = None;
+                    self.asym.off_lane = Some((d, l));
+                }
+            }
+            if self.loff[d][l].is_some() {
+                out.lane[l] = Word::EI;
             }
         }
         if self.spd == Gen::G4 {
@@ -170,9 +249,24 @@ impl LaneRt {
                     self.rx[e].deactivate();
                 }
             }
+            // asymmetric transition: LFPS on the new lane (4.4.1 steps 6 and 7)
+            if let (Some((dcl, k)), Some(ack)) = (self.asym.off_lane, self.asym.ack_t) {
+                let j = 3 - k;
+                if !self.asym.exiting && d == 1 - dcl && (inp.lane[j].kind == Kind::Lfps || self.fault == crate::rt_one::ofault::LFPS_EARLY) && !self.one.active && !self.xit.active {
+                    let act = if T_ACTIVATE_NEW_TX_MIN >= MS { T_ACTIVATE_NEW_TX_MIN / self.tscale } else { T_ACTIVATE_NEW_TX_MIN };
+                    self.one.start(t, d, 1u8 << j, j, ack + act);
+                    self.loff[d][j] = None;
+                    self.lpend[d][j] = None;
+                    self.larmed[d][j] = false;
+                    self.asym.exiting = true;
+                }
+            }
+            if self.asym.exiting && !self.one.active {
+                self.asym = AsymRt::default();
+            }
             // CL0s exit: one direction is off and LFPS arrives on its Lane 0 receiver: the Re-timer runs its own handshake on that Port's transmitters (rt_one.rs)
             if !self.xit.active && !self.one.active && inp.lane[0].kind == Kind::Lfps && self.off[d].is_some() && self.off[1 - d].is_none() && self.pend_off[1 - d].is_none() {
-                self.one.start(t, d, (1u8 << self.lanes) - 1, 0, 0);
+                self.one.start(t, d, (1u8 << self.lanes.min(2)) - 1, 0, 0);
                 self.off[d] = None;
                 self.pend_off[d] = None;
                 self.armed[d] = false;
@@ -227,6 +321,16 @@ pub struct LaneRtChk {
     xo1: OneObs,
     lat_ps: u64,
     pdec: [LaneRx4; 2],
+    lrx_out: [[LaneRx4; 2]; 2],
+    lt_fwd: [[Option<u64>; 3]; 2],
+    lshut: [[bool; 3]; 2],
+    larm: [[bool; 3]; 2],
+    lprev: [[bool; 3]; 2],
+    o_unbond: Option<usize>,
+    o_off: Option<(usize, usize)>,
+    o_ack: Option<u64>,
+    o_exiting: bool,
+    tscale: u64,
     shut_t: [u64; 2],
     cl_state: [u8; 2],
     armed: [bool; 2],
@@ -234,11 +338,23 @@ pub struct LaneRtChk {
 
 impl LaneRtChk {
     pub fn new(spd: Gen, rt: &LaneRt, lanes: usize) -> LaneRtChk {
-        LaneRtChk { spd, idx: [rt.index(0), rt.index(1)], lanes, fifo: Default::default(), rx_out: [LaneRx4::new(0), LaneRx4::new(0)], t_fwd: [None; 2], shut: [false; 2], prev_out_active: [false; 2], hits: Vec::new(), tol: spd.tick_ps(), xo: ExitObs::new(lanes.min(3), spd.tick_ps()), xo1: OneObs::new(lanes.min(3), spd.tick_ps()), lat_ps: rt.latency_ps(), pdec: [LaneRx4::new(0), LaneRx4::new(0)], shut_t: [0; 2], cl_state: [0; 2], armed: [false; 2] }
+        LaneRtChk { spd, idx: [rt.index(0), rt.index(1)], lanes, fifo: Default::default(), rx_out: [LaneRx4::new(0), LaneRx4::new(0)], t_fwd: [None; 2], shut: [false; 2], prev_out_active: [false; 2], hits: Vec::new(), tol: spd.tick_ps(), xo: ExitObs::new(lanes.min(3), spd.tick_ps()), xo1: OneObs::new(lanes.min(3), spd.tick_ps()), lat_ps: rt.latency_ps(), pdec: [LaneRx4::new(0), LaneRx4::new(0)], lrx_out: [[LaneRx4::new(1), LaneRx4::new(2)], [LaneRx4::new(1), LaneRx4::new(2)]], lt_fwd: [[None; 3]; 2], lshut: [[false; 3]; 2], larm: [[false; 3]; 2], lprev: [[false; 3]; 2], o_unbond: None, o_off: None, o_ack: None, o_exiting: false, tscale: 1, shut_t: [0; 2], cl_state: [0; 2], armed: [false; 2] }
     }
 
     pub fn rule_ids(&self) -> std::collections::BTreeSet<&'static str> {
         self.hits.iter().map(|h| h.0.id()).collect()
+    }
+
+    /// The time scale of the timers of 1 ms and above (tActivateNewTx).
+    pub fn set_tscale(&mut self, tscale: u64) {
+        self.tscale = tscale.max(1);
+    }
+
+    /// An LT_SwitchAck (7) went by on the sideband at `t` (see `LaneRt::on_lt`).
+    pub fn on_lt(&mut self, t: u64, kind: u8) {
+        if kind == 7 {
+            self.o_ack.get_or_insert(t);
+        }
     }
 
     pub fn hits(&self) -> &[(Rule, u64, String)] {
@@ -291,11 +407,62 @@ impl LaneRtChk {
                 match ev {
                     Rx4::Ts { kind: TsKind::Ts4, value: 15, .. } => self.pdec[d].activate(self.lanes),
                     Rx4::FirstOs(Ctl::Cl0sExit(p)) if self.xo1.active && d == 1 - self.xo1.initiator() => self.xo1.phase(p),
+                    Rx4::FirstOs(Ctl::Unbond) if self.lanes >= 3 && self.o_unbond.is_none() => self.o_unbond = Some(d),
                     _ => {}
                 }
             }
+            // asymmetric transition: the new lane carries LFPS (4.4.1 steps 6 and 7)
+            if let (Some((dcl, k)), Some(ack)) = (self.o_off, self.o_ack) {
+                let j = 3 - k;
+                if !self.o_exiting && !self.xo.active && !self.xo1.active && d == 1 - dcl && (inp.lane[j].kind == Kind::Lfps || out.lane[j].kind == Kind::Lfps) {
+                    let act = if T_ACTIVATE_NEW_TX_MIN >= MS { T_ACTIVATE_NEW_TX_MIN / self.tscale } else { T_ACTIVATE_NEW_TX_MIN };
+                    self.xo1.start(d, 1u8 << j, j, ack + act);
+                    self.lshut[d][j] = false;
+                    self.lt_fwd[d][j] = None;
+                    self.larm[d][j] = false;
+                    self.o_exiting = true;
+                }
+            }
+            if self.o_exiting && !self.xo1.active {
+                self.o_off = None;
+                self.o_ack = None;
+                self.o_unbond = None;
+                self.o_exiting = false;
+            }
+            // asymmetric transition: the lane that shuts down on the CL_OFF with this Re-timer's Index (X5 on Lane 1 / 2)
+            if self.lanes >= 3 {
+                for l in 1..3 {
+                    if self.lshut[d][l] {
+                        continue;
+                    }
+                    if let Some(ev) = self.lrx_out[d][l - 1].push(&out.lane[l]) {
+                        match ev {
+                            Rx4::Ts { kind: TsKind::Ts4, value: 15, .. } => self.lrx_out[d][l - 1].activate(self.lanes),
+                            Rx4::ClOff { index, .. } if self.o_unbond == Some(d) && index == self.idx[d] && self.lt_fwd[d][l].is_none() => self.lt_fwd[d][l] = Some(t),
+                            Rx4::ClOff { index, .. } if self.o_unbond == Some(d) && index < self.idx[d] => self.larm[d][l] = true,
+                            _ => {}
+                        }
+                    }
+                    let active = out.lane[l].kind != Kind::Ei;
+                    let was = self.lprev[d][l];
+                    self.lprev[d][l] = active;
+                    if !active && was {
+                        if let Some(tf) = self.lt_fwd[d][l] {
+                            let dt = t - tf;
+                            if dt + self.tol < T_RT_TX_OFF_MIN_G4 || dt > T_RT_TX_OFF_MAX_G4 + self.tol {
+                                self.flag(Rule::RtLaneTxOff, t, format!("dir {d} lane {l}: transmitter off {dt} ps after the first trit of the CL_OFF with Index {} (tRtTxOff {} .. {} ps)", self.idx[d], T_RT_TX_OFF_MIN_G4, T_RT_TX_OFF_MAX_G4));
+                            }
+                        } else if !self.larm[d][l] {
+                            continue;
+                        }
+                        self.lshut[d][l] = true;
+                        self.o_off = Some((d, l));
+                        self.fifo[d][l].clear();
+                    }
+                }
+            }
             if !self.xo.active && !self.xo1.active && inp.lane[0].kind == Kind::Lfps && self.shut[d] && !self.shut[1 - d] {
-                self.xo1.start(d, (1u8 << self.lanes) - 1, 0, 0);
+                self.xo1.start(d, (1u8 << self.lanes.min(2)) - 1, 0, 0);
                 self.shut[d] = false;
                 self.armed[d] = false;
                 self.t_fwd[d] = None;
@@ -351,7 +518,7 @@ impl LaneRtChk {
         }
         for l in 0..3 {
             // a shut Re-timer drops everything but LFPS on Lane 0 (the Index whose CL_OFF it forwarded closed the Channel)
-            let keep = !self.shut[d] || (l == 0 && inp.lane[0].kind == Kind::Lfps);
+            let keep = (!self.shut[d] || (l == 0 && inp.lane[0].kind == Kind::Lfps)) && !self.lshut[d][l];
             if inp.lane[l].kind != Kind::Ei && keep {
                 self.fifo[d][l].push_back((t, inp.lane[l]));
             }

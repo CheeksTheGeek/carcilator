@@ -479,6 +479,8 @@ impl OneObs {
                 self.tx_first = t;
                 if self.earliest != 0 && t + tol < self.earliest {
                     self.flag(Rule::RtAsymLfps, t, format!("LFPS on the new transmitter {} ps before tActivateNewTx after the LT_SwitchAck elapsed", self.earliest - t));
+                } else if self.earliest != 0 && self.rx_first == 0 {
+                    self.flag(Rule::RtAsymLfps, t, "LFPS on the new transmitter before the new receiver detected LFPS".into());
                 }
             }
             if lvl && !self.tx_lit {

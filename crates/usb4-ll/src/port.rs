@@ -532,6 +532,8 @@ pub struct Port {
     asym_to: u8,
     asym_t0: u64,
     pub asym_done: u32,
+    /// The LT_SwitchRx2Tx (4) and LT_SwitchAck (7) Transactions this Port sent or received, with the time: what a Re-timer on the Link learns from the sideband it forwards (README 18).
+    pub lt_log: Vec<(u64, u8)>,
     x0s_os: Option<u8>,
     x0s_os_from: u64,
     g4_lfps_hold: u64,
@@ -663,6 +665,7 @@ impl Port {
             asym_to: 0,
             asym_t0: 0,
             asym_done: 0,
+            lt_log: Vec::new(),
             x0s_os: None,
             x0s_os_from: 0,
             g4_lfps_hold: 0,
@@ -796,8 +799,14 @@ impl Port {
                 }
             }
             Some(LtKind::LrOff) => self.note("LT_LRoff rx"),
-            Some(LtKind::SwitchRx2Tx) => self.asym_on_switch(),
-            Some(LtKind::SwitchAck) => self.asym_on_ack(),
+            Some(LtKind::SwitchRx2Tx) => {
+                self.lt_log.push((self.t_now, 4));
+                self.asym_on_switch()
+            }
+            Some(LtKind::SwitchAck) => {
+                self.lt_log.push((self.t_now, 7));
+                self.asym_on_ack()
+            }
             None => {}
         }
     }

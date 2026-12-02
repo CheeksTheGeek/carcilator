@@ -45,7 +45,11 @@ impl Pair {
     pub fn with_retimers(mut self, spd: Gen, n: usize, lanes: usize, faults: &[u32]) -> Pair {
         for k in 1..=n {
             let rt = LaneRt::new(spd, k, n, lanes, faults.get(k - 1).copied().unwrap_or(0));
-            self.rtchk.push(LaneRtChk::new(spd, &rt, lanes));
+            let mut chk = LaneRtChk::new(spd, &rt, lanes);
+            let mut rt = rt;
+            rt.set_tscale(self.a.cfg.tscale);
+            chk.set_tscale(self.a.cfg.tscale);
+            self.rtchk.push(chk);
             self.rts.push(rt);
         }
         self.a.cfg.retimers = n as u8;
@@ -65,6 +69,15 @@ impl Pair {
     }
 
     pub fn step(&mut self) {
+        // the sideband Transactions an asymmetric transition forwards through the Re-timers (LT_SwitchRx2Tx, LT_SwitchAck)
+        for lt in [std::mem::take(&mut self.a.lt_log), std::mem::take(&mut self.b.lt_log)].concat() {
+            for rt in self.rts.iter_mut() {
+                rt.on_lt(lt.0, lt.1);
+            }
+            for c in self.rtchk.iter_mut() {
+                c.on_lt(lt.0, lt.1);
+            }
+        }
         let (pa_prev, pb_prev) = (self.pa, self.pb);
         let mut na = self.a.step(self.t, &pb_prev);
         let mut nb = self.b.step(self.t, &pa_prev);

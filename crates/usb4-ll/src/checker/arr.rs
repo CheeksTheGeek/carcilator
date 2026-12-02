@@ -22,6 +22,12 @@ pub(super) struct Arr {
     /// Time the Training Sequences TS1 (2h), TS2 (4h), TS3 (5h) completed at this Port (0: none yet since the handshake began): the events the CL0s_EXIT phases 01t, 02t and 10t answer.
     pub(super) ts_t: [u64; 3],
     dec: Option<LaneRx4>,
+    /// Start times of the LFPS bursts on Lane 1 and Lane 2 (the new lane of an asymmetric transition carries its own LFPS handshake).
+    pub(super) xb: Vec<u64>,
+    xlit: [bool; 2],
+    /// TS1 (2h), TS2 (4h), TS3 (5h) completion times on Lane 1 / 2 since the last LFPS burst there.
+    pub(super) xts: [[u64; 3]; 2],
+    xdec: [Option<LaneRx4>; 2],
 }
 
 /// Electrical idle this long after the last LFPS ends the handshake: the next LFPS is a new one (defined here).
@@ -32,6 +38,29 @@ impl Checker {
     pub fn feed_arrival(&mut self, t: u64, at_a: &Pins, at_b: &Pins) {
         for (p, pins) in [(0usize, at_a), (1usize, at_b)] {
             self.arr_unit(p, t, &pins.lane[0]);
+            for l in 1..3 {
+                let lfps = pins.lane[l].kind == Kind::Lfps;
+                let a = &mut self.ext.arr[p];
+                if lfps && !a.xlit[l - 1] && a.xb.len() < 64 {
+                    a.xb.push(t);
+                    a.xts[l - 1] = [0; 3];
+                    a.xdec[l - 1] = Some(LaneRx4::new(l));
+                }
+                a.xlit[l - 1] = lfps;
+                if pins.lane[l].kind == Kind::Set {
+                    if let Some(Rx4::Ts { kind, value, body_ok: true }) = a.xdec[l - 1].get_or_insert_with(|| LaneRx4::new(l)).push(&pins.lane[l]) {
+                        let k = match (kind, value) {
+                            (TsKind::Ts1, 2) => 0,
+                            (TsKind::Ts2, 4) => 1,
+                            (TsKind::Ts3, 5) => 2,
+                            _ => continue,
+                        };
+                        if a.xts[l - 1][k] == 0 {
+                            a.xts[l - 1][k] = t;
+                        }
+                    }
+                }
+            }
         }
     }
 

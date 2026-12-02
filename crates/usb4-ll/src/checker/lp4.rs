@@ -290,9 +290,16 @@ impl Checker {
     /// The event the CL0s_EXIT of Phase `p` answers: Phase 00t answers the first LFPS cycle that arrived at the responder (with Re-timers the Re-timer's forwarded LFPS, not the initiator's
     /// own), the others the Training Sequences the initiator completed.
     fn trig_of(&self, ex: &Exit, p: usize) -> u64 {
-        if p == 0 && self.cfg.retimers > 0 {
+        if p == 0 && self.cfg.retimers > 0 && ex.asym {
+            // the new lane of an asymmetric transition: the first LFPS burst on Lane 1 / 2 that arrived at the responder after the initiator began
+            self.ext.arr[1 - ex.init].xb.iter().copied().find(|&b| b >= ex.t0).unwrap_or(0)
+        } else if p == 0 && self.cfg.retimers > 0 {
             let a = self.partner_lfps(1 - ex.init).1;
             if a >= ex.t0 { a } else { 0 }
+        } else if (1..=3).contains(&p) && self.cfg.retimers > 0 && ex.asym {
+            // the new lane of an asymmetric transition: the Training Sequence on Lane 1 / 2
+            let x = &self.ext.arr[1 - ex.init].xts;
+            x.iter().map(|l| l[p - 1]).filter(|&v| v >= ex.t0 && v != 0).min().unwrap_or(0)
         } else if (1..=3).contains(&p) && self.cfg.retimers > 0 {
             let a = self.ext.arr[1 - ex.init].ts_t[p - 1];
             if a >= ex.t0 { a } else { 0 }

@@ -87,6 +87,7 @@ impl Port {
                     self.lane[k].st = AdapterState::Cl0s;
                     self.regs.set_map14(if self.asym_to == 2 { Map14::ThreeRx } else { Map14::Symmetric });
                     self.sb.send(&Txn::lt(LtKind::SwitchRx2Tx, 1));
+                    self.lt_log.push((now, 4));
                     self.asym_st = AsymSt::IWaitAck;
                     self.note("asymmetric transition: LT_SwitchRx2Tx sent");
                 }
@@ -102,6 +103,7 @@ impl Port {
             }
             AsymSt::RAck { until } if now >= until => {
                 self.sb.send(&Txn::lt(LtKind::SwitchAck, 1));
+                self.lt_log.push((now, 7));
                 self.asym_st = AsymSt::RAckSent;
                 self.note("asymmetric transition: LT_SwitchAck sent");
             }

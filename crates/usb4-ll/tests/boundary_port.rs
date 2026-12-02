@@ -1,0 +1,185 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+//! Pins on the Port's timer and state code (`port/train.rs`, `asym.rs`, `rxc.rs`, `rec.rs`, `clx4.rs`) that no rule test reaches by itself: the conditions that gate a flow
+//! (a flow does not start when the Link is in the wrong state), the magnitude of every injected defect (a fault run is caught by its rule for any magnitude beyond the limit, so
+//! the magnitude is pinned here), and the exact instants of the Port's own timers. They were written for the survivors of `tools/usb4-ll/mutate_port.py`
+//! (docs/ref/usb4-ll/mutation-report.md).
+mod common;
+use common::Pair;
+use usb4_ll::line::*;
+use usb4_ll::port::fault;
+use usb4_ll::skew::SkewLine;
+use usb4_ll::t::*;
+
+fn g4_cfgs(tscale: u64) -> (usb4_ll::port::Cfg, usb4_ll::port::Cfg) {
+    let (mut a, mut b) = Pair::default_cfgs(tscale);
+    for c in [&mut a, &mut b] {
+        c.gen4 = true;
+        c.cable_gen4 = true;
+        c.cable_gen3 = true;
+        c.cable_asym = true;
+        c.asym3tx = true;
+        c.asym3rx = true;
+        c.lanes = 2;
+    }
+    (a, b)
+}
+
+fn g3_cfgs(tscale: u64) -> (usb4_ll::port::Cfg, usb4_ll::port::Cfg) {
+    let (mut a, mut b) = Pair::default_cfgs(tscale);
+    for c in [&mut a, &mut b] {
+        c.lanes = 2;
+        c.rsfec3 = true;
+        c.rsfec2 = true;
+    }
+    a.ll.lane_bonding = true;
+    (a, b)
+}
+
+fn up(p: &Pair) -> bool {
+    let n = p.a.n_lanes();
+    n > 0 && (0..n).all(|l| p.a.lane[l].st == AdapterState::Cl0 && p.b.lane[l].st == AdapterState::Cl0)
+}
+
+// ---- asymmetric transitions start only on a Gen 4 Link that is in CL0 and not in a recovery ------------------------------------------------------------------
+
+#[test]
+fn a_gen_3_link_never_starts_an_asymmetric_transition() {
+    let (mut a, b) = g3_cfgs(20);
+    a.asym3tx = true;
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.a.cfg.ll.target_asym = 2;
+    p.a.cfg.ll.start_asym_flow = true;
+    p.run_until(|_| false, 200 * US);
+    assert_eq!(p.a.asym_st, usb4_ll::port::AsymSt::None);
+    assert_eq!(p.a.asym_done, 0);
+    assert!(p.a.cfg.ll.start_asym_flow, "the request stays pending");
+}
+
+#[test]
+fn a_gen_4_link_does_not_start_an_asymmetric_transition_during_a_link_recovery() {
+    let (a, b) = g4_cfgs(5);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.run_until(|_| false, 100 * US);
+    p.a.initiate_recovery();
+    assert!(p.a.rec.is_some());
+    p.a.cfg.ll.target_asym = 2;
+    p.a.cfg.ll.start_asym_flow = true;
+    p.run_until(|_| false, 3 * US);
+    assert_eq!(p.a.asym_st, usb4_ll::port::AsymSt::None, "no transition while the recovery runs");
+}
+
+// ---- Link Recovery: the conditions of `initiate_recovery` ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_recovery_is_not_started_at_gen_3_and_not_twice() {
+    let (a, b) = g3_cfgs(20);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.run_until(|_| false, 50 * US);
+    p.a.initiate_recovery();
+    p.run_until(|_| false, 100 * US);
+    assert!(p.a.rec.is_none(), "Link Recovery is a Gen 4 flow");
+    p.chk.finish(p.t);
+    assert!(p.chk.violations().is_empty(), "no ELT_Recovery at Gen 3 (U4L-R3)\n{}", p.violations());
+    // Gen 4: a second request while the recovery runs sends no second ELT_Recovery
+    let (a, b) = g4_cfgs(5);
+    let mut q = Pair::new(a, b);
+    assert!(q.run_until(up, 100 * MS), "{}", q.dump());
+    q.run_until(|_| false, 100 * US);
+    let sent = q.a.sb.sent;
+    q.a.initiate_recovery();
+    q.a.initiate_recovery();
+    q.run_until(|_| false, 60 * US);
+    assert_eq!(q.a.sb.sent - sent, 1, "one ELT_Recovery");
+}
+
+// ---- Gen 4 has no tTrainingAbort of its own (the timers of 4.2.1.3.3 run at Gen 2 / Gen 3, defined here) ---------------------------------------------------------
+
+#[test]
+fn a_gen_4_port_whose_partner_never_sends_lanes_does_not_disconnect_at_ttrainingabort() {
+    let (a, b) = g4_cfgs(20);
+    let mut p = Pair::new(a, b);
+    // the partner's lanes stay in electrical idle: Port A waits in Training
+    p.tap = Some(Box::new(|_, d, pins| {
+        if d == 1 {
+            for l in 0..3 {
+                pins.lane[l] = Word::EI;
+            }
+        }
+    }));
+    // tTrainingAbort1 (1 s) is 50 ms at time scale 20
+    p.run_until(|_| false, 70 * MS);
+    assert_eq!(p.a.disconnects, 0, "{}", p.dump());
+    assert_eq!(p.a.lane[0].st, AdapterState::Training);
+}
+
+// ---- the magnitude of the injected transmit skew and the small de-skew buffer ------------------------------------------------------------------------------
+
+#[test]
+fn the_transmit_skew_fault_delays_lanes_1_and_2_by_33_ns_rounded_up_to_the_line_unit() {
+    for (g4, tick) in [(true, 1094u64), (false, 6600)] {
+        let (mut a, mut b) = if g4 { g4_cfgs(20) } else { g3_cfgs(20) };
+        a.fault = fault::TX_SKEW;
+        b.fault = 0;
+        let mut p = Pair::new(a, b);
+        assert!(p.run_until(up, 100 * MS), "g4 {g4}\n{}", p.dump());
+        p.run_until(|_| false, 100 * US);
+        assert_eq!(p.b.max_skew_ps, (33 * NS).div_ceil(tick) * tick, "g4 {g4}");
+    }
+}
+
+#[test]
+fn the_small_deskew_buffer_fault_is_20_ns() {
+    // Gen 4 line unit 1094 ps: 18 units are 19.7 ns (inside 20 ns), 19 units are 20.8 ns (beyond it)
+    for (units, dbe) in [(18usize, false), (19, true)] {
+        let (a, mut b) = g4_cfgs(5);
+        b.fault = fault::DESKEW_SMALL;
+        let mut p = Pair::new(a, b);
+        p.skew[0] = SkewLine::new([0, units, units]);
+        p.run_until(|p| p.b.dbe_count > 0 || up(p), 20 * MS);
+        p.run_until(|_| false, 200 * US);
+        assert_eq!(p.b.dbe_count > 0, dbe, "{units} units of skew\n{}", p.dump());
+    }
+}
+
+// ---- Link Recovery timers: the injected error delay and the response / transmitter-off times -------------------------------------------------------------------
+
+fn log_time(p: &usb4_ll::port::Port, what: &str) -> Option<u64> {
+    p.log.iter().find(|(_, m)| m.contains(what)).map(|(t, _)| *t)
+}
+
+#[test]
+fn a_slow_error_reaction_starts_the_recovery_200_us_after_the_error() {
+    let (mut a, b) = g4_cfgs(5);
+    a.fault = fault::REC_ERR_SLOW;
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.run_until(|_| false, 100 * US);
+    let t0 = p.t;
+    p.a.rx_inject = true;
+    p.run_until(|p| p.a.rec.is_some(), 2 * MS);
+    let t1 = log_time(&p.a, "Link Recovery initiated").expect("recovery started");
+    let dt = t1 - t0;
+    assert!(dt >= 200 * US && dt < 200 * US + 600 * NS, "{dt} ps");
+}
+
+#[test]
+fn the_recovery_responder_answers_after_10_us_and_turns_off_20_us_after_the_partners_elt() {
+    let (a, b) = g4_cfgs(5);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.run_until(|_| false, 100 * US);
+    p.a.initiate_recovery();
+    p.run_until(|p| log_time(&p.b, "transmitters off").is_some() && log_time(&p.a, "transmitters off").is_some(), 2 * MS);
+    let rx = log_time(&p.b, "ELT_Recovery rx").expect("B received the ELT_Recovery");
+    let off_b = log_time(&p.b, "transmitters off").unwrap();
+    assert!(off_b - rx >= 20 * US && off_b - rx < 20 * US + 2 * NS, "tRecoveryTxOff of the responder: {} ps", off_b - rx);
+    let off_a = log_time(&p.a, "transmitters off").unwrap();
+    // A's transmitters go off 20 us after B's ELT_Recovery arrived; B sent it 10 us after it received A's
+    let elt = off_a - 20 * US - rx - 10 * US;
+    assert!(elt > 0 && elt < 200 * US, "{elt}");
+    assert!(off_a > off_b, "A (the initiator) turns off after B");
+}

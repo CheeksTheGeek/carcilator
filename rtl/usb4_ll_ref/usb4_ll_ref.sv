@@ -308,7 +308,7 @@ module usb4_ll_ref #(
   reg [7:0]  reg14 [0:3];
   reg [7:0]  g4_out [0:3];
   reg [1:0]  f_req, f_done, f_complete;
-  reg        g4_write_due;
+  reg        g4_write_due, at_wait;   // one AT Command at a time: the next waits for the Response (4.1.1.2.6)
   reg        g4_start;
   reg [7:0]  r14req, r14st, r14out;
   integer    g4l;
@@ -360,7 +360,7 @@ module usb4_ll_ref #(
         else if (f_req[g4l] && !f_done[g4l] && r14st[6] && r14st[5:0] == 6'd7) begin f_done[g4l] = 1'b1; g4_out[g4l] = 8'h07; changed = 1'b1; end
         else if (f_req[g4l] && f_done[g4l] && !r14st[6] && !f_complete[g4l]) begin f_complete[g4l] = 1'b1; reg14[2 + g4l] = {2'b00, r14st[5:0]}; end
       end
-      if (changed) g4_write;
+      if (changed) g4_write_due = 1'b1;
     end
   endtask
 
@@ -386,13 +386,14 @@ module usb4_ll_ref #(
           reg14[0] = (reg14[0] & 8'h40) | (t_data[2] & 8'hBF); reg14[1] = (reg14[1] & 8'h40) | (t_data[3] & 8'hBF);
           reg14[2] = t_data[4]; reg14[3] = t_data[5];
           q_txn_begin(8'h04); q_txn_data(r); q_txn_data(8'h84); q_txn_data(8'h00); q_txn_end;
-          g4_react;
+          if (phase >= 5) g4_react;   // before the transmitters start (Phase 4) the flows wait: the Broadcast RT cadence of tLaneParams stays free
         end else begin
           // writes are not supported by this partner: result code 01h, LEN 0 (Table 4-17)
           q_txn_begin(8'h04); q_txn_data(r); q_txn_data(8'h80); q_txn_data(8'h01); q_txn_end;
         end
       end else if (t_stx == 8'h04) begin
         // AT Response to our read
+        at_wait = 1'b0;
         if (t_data[0] == 8'd12 && t_data[1] == 8'd3 && read12_pending) begin
           read12_pending = 1'b0;
           gen_sel = (t_data[3][5] == 1'b1) ? 3 : 2;   // Gen 3 Support of the partner (register 12 bit 13)
@@ -613,7 +614,7 @@ module usb4_ll_ref #(
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       phase <= 0; reg12 = 24'h010000 | 24'h002100 | ((GEN4 != 0) ? 24'h040200 : 24'h000000);
-      g4_start = 1'b0; g4_write_due = 1'b0; f_req = 2'b00; f_done = 2'b00; f_complete = 2'b00;
+      g4_start = 1'b0; g4_write_due = 1'b0; at_wait = 1'b0; f_req = 2'b00; f_done = 2'b00; f_complete = 2'b00;
       for (g4l = 0; g4l < 4; g4l = g4l + 1) begin reg14[g4l] = 8'd0; g4_out[g4l] = 8'd0; end reg13 = 32'd0; hi_sent = 1'b0; sb_idle_level <= 1'b0; sb_force_low <= 1'b0;
       bc_tx = 0; bc_rx = 0; read12_pending = 1'b0; read13_pending = 1'b0; lanes_on = 1'b0; rx_locked = 1'b0; resume_sent = 1'b0; gen_sel = 3; poll_due = 1'b0;
       t_p2 = 64'd0; t_bc_last = 64'd0; t_p3_at = 64'd0; t_hi = 64'd0; tx_st = 0; slos_n = 0; tx_slos1_full = 0; tx_slos2_full = 0; tx_ts1 = 0; tx_ts2 = 0;
@@ -642,7 +643,7 @@ module usb4_ll_ref #(
           lanes_on = 1'b1; phase = 5;
           if (gen_sel == 4) begin
             // Gen 4: Start TxFFE in the partner's Tx Status bytes of both lanes (4.1.2.4 step 4a), no LT_Resume, the lane engine starts the LFPS handshake
-            g4_out[2] = 8'h80; g4_out[3] = 8'h80; g4_write; g4_start = 1'b1;
+            g4_out[2] = 8'h80; g4_out[3] = 8'h80; g4_write_due = 1'b1; g4_react; g4_start = 1'b1;
           end else begin
             tx_st = 1; slos_n = 0; tx_slos1_full = 0; reg13[23:16] = 8'h80; g2 = (gen_sel == 2);
             if (fault != 4) begin q_lt(8'h80 | 8'h02); end
@@ -651,6 +652,7 @@ module usb4_ll_ref #(
           end
         end
       end
+      if (g4_write_due && !at_wait) begin g4_write; at_wait = 1'b1; g4_write_due = 1'b0; end
       if (poll_due && now >= t_poll && !read13_pending) begin
         poll_due = 1'b0; read13_pending = 1'b1; q_txn_begin(8'h05); q_txn_data(8'd13); q_txn_data(8'd4); q_txn_end;
       end

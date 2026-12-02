@@ -29,9 +29,10 @@ STAGE1 = {
     "port/rec.rs": ["neg_rec", "neg_rec2"],
     "port/clx4.rs": ["clx4_lp", "neg_clx4b", "neg_clx4"],
 }
-# Stage 2 runs every test binary that instantiates a Port (the codec known answers and the synthetic checker boundary tests cannot see a Port timer); `--full` runs the whole suite.
+# Stage 2 runs every test binary that instantiates a Port, without the Re-timer suites (the codec known answers, the synthetic checker boundary tests and the Re-timer
+# suites cannot see a Port timer that no other test sees); `--full` runs the whole suite.
 STAGE2 = ["init", "gen4_init", "clean", "clx23", "iface", "clx4_lp", "asym", "skew_rx", "neg", "neg_clx", "neg_clx4", "neg_clx4b", "neg_rec", "neg_rec2", "neg_comp",
-          "neg_train", "neg_asym", "neg_rxc", "boundary_train", "neg_rtlane", "neg_rtasym"]
+          "neg_train", "neg_asym", "neg_rxc", "boundary_train", "boundary_port"]
 CMP = re.compile(r"(<=|>=|==|!=| < | > )")
 TWIN = {"<=": "<", ">=": ">", "==": "!=", "!=": "==", " < ": " <= ", " > ": " >= "}
 LOGIC = re.compile(r"(&&|\|\|)")
@@ -115,6 +116,7 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--timeout", type=int, default=2400)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--skip-baseline", action="store_true", help="do not run the unmutated suite first (a rerun of a tree whose baseline passed)")
     ap.add_argument("--full", action="store_true", help="stage 2 runs the whole suite (default: every test binary that instantiates a Port)")
     ap.add_argument("--resume", help="a previous out.tsv: skip its KILLED / CFAIL rows (rerun the rest: SURVIVED, TIMEOUT and never run)")
     ap.add_argument("--new-only", help="a previous out.tsv: skip every mutant that has a row in it (run only what it never ran)")
@@ -152,7 +154,7 @@ def main():
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
         base = ["taskset", "-c", core, "cargo", "test", "--release", "-j2", "-p", PKG]
-        rc, out, _ = run(base, d, env, 3600)
+        rc, out, _ = run(base + ["--no-run"] if a.skip_baseline else base, d, env, 3600)
         if rc != 0:
             print(f"worker {w}: baseline FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:

@@ -260,7 +260,9 @@ module usb4_ll_g4 (
   reg [37:0] rc19 [0:1];      // descrambler (receive)
   reg [10:0] rcb [0:1];
   reg [1:0]  rpl [0:1];
-  reg        scr_on, rscr_on;
+  reg        scr_on;
+  reg [1:0]  rscr_l;                     // per lane: the receive descrambler runs
+  integer    pend_act [0:1];             // Sets of a TS4 with Counter Fh still to come on that lane
 
   // transmit
   integer st;                 // 0 idle, 1 LFPS, 2 tPreData, 3 TS, 4 CL0
@@ -367,10 +369,9 @@ module usb4_ll_g4 (
       for (q = 0; q < 2; q = q + 1) begin sc19[q] = load19(q); scb[q] = prbs_seed(q); pcl[q] = 2'd0; end
     end
   endtask
-  task automatic start_rscr;
+  task automatic start_rscr_lane(input integer lane);
     begin
-      for (q = 0; q < 2; q = q + 1) begin rc19[q] = load19(q); rcb[q] = prbs_seed(q); rpl[q] = 2'd0; end
-      rscr_on = 1'b1;
+      rc19[lane] = load19(lane); rcb[lane] = prbs_seed(lane); rpl[lane] = 2'd0; rscr_l[lane] = 1'b1;
     end
   endtask
   task automatic clr_seen;
@@ -394,11 +395,15 @@ module usb4_ll_g4 (
   integer rk, rv;
   task automatic rx_set(input integer lane, input [127:0] d, input fl);
     begin
-      if (rscr_on) begin
+      if (pend_act[lane] > 0) begin
+        // the rest of the TS4 with Counter Fh: the descrambler starts with the first Set after it (4.2.1.3.2.2)
+        pend_act[lane] = pend_act[lane] - 1;
+        if (pend_act[lane] == 0) start_rscr_lane(lane);
+      end else if (rscr_l[lane]) begin
         dscr_set(lane, d[55:0], dw);
         if (lane == 0 && (dw == cloff1 || dw == cloff2) && !rx_off) begin
           // CL_OFF with Index 0t on Lane 0: this Port's receivers go off (CL0s (RX) or CL1 / CL2 entry by the partner)
-          rx_off = 1'b1; rscr_on = 1'b0; cl_off_seen = cl_off_seen + 1;
+          rx_off = 1'b1; rscr_l = 2'b00; cl_off_seen = cl_off_seen + 1;
         end
         if (lane == 0 && fl) n_blocks = n_blocks + 1;
       end else if (rx_on && fl) begin
@@ -408,7 +413,7 @@ module usb4_ll_g4 (
           if (rk == 0 && rv == 2) s_ts1_2[lane] = 1'b1;
           if (rk == 1) begin s_ts2[lane] = 1'b1; if (rv == 4) s_ts2_4[lane] = 1'b1; end
           if (rk == 2) begin s_ts3[lane] = 1'b1; if (rv == 6) s_ts3_6[lane] = 1'b1; if (rv == 5) s_ts3_6[lane] = s_ts3_6[lane]; end
-          if (rk == 3) begin s_ts4[lane] = 1'b1; if (rv == 15) s_ts4_15[lane] = 1'b1; end
+          if (rk == 3) begin s_ts4[lane] = 1'b1; if (rv == 15) begin s_ts4_15[lane] = 1'b1; pend_act[lane] = 15; end end
         end
       end
     end
@@ -426,11 +431,26 @@ module usb4_ll_g4 (
   // ------------------------------------------------------------------------------------------------------------------------------------------------------------
   integer det_tx, ssc_i, bsel, ind_new, adv;
   reg     sub_done;
+  // one line unit of CL0: Set `set_n` of the block in force on both lanes, scrambled and pre-coded
+  task automatic cl0_step;
+    begin
+      if (set_n == 0) begin
+        if (os_pend) begin bsel = (fault == 8'd18 && os_ph == 0 && n_exits == 0) ? 7 : 2 + os_ph; os_pend = 0; end
+        else bsel = (bsel == 1) ? 1 : ((fault == 8'd17 && n_blocks > 20) ? 6 : 0);
+      end
+      for (l = 0; l < 2; l = l + 1) begin
+        scr_set(l, tbl[bsel * 126 + 2 * set_n + l], scr_on, w);
+        put_set(l, w, set_n == 0);
+      end
+      if (set_n == 62) begin set_n = 0; if (bsel == 1) bsel = 0; end else set_n = set_n + 1;
+    end
+  endtask
+
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       if (!tbl_ready) build_tables;
       st = 0; sub = 0; ind = 0; sent_ind = 0; tk = 0; ts_ctr = 0; ts4_started = 0; t_ts4 = 64'd0; t_ssc = 64'd0; t_pre = 64'd0; lfps_ticks = 0; lfps_tx = 0; lfps_rx = 0;
-      det_tx = 0; lfps_prev = 1'b0; set_n = 0; blk_kind = 0; os_pend = 0; os_ph = 0; scr_on = 1'b0; rscr_on = 1'b0; rx_on = 1'b0; rx_off = 1'b0; x0s = 0; ssc_i = 0;
+      det_tx = 0; lfps_prev = 1'b0; set_n = 0; blk_kind = 0; os_pend = 0; os_ph = 0; scr_on = 1'b0; rscr_l = 2'b00; pend_act[0] = 0; pend_act[1] = 0; rx_on = 1'b0; rx_off = 1'b0; x0s = 0; ssc_i = 0;
       cl0 <= 1'b0; running <= 1'b0; g_ssc <= 1'b0; n_exits = 0; n_blocks = 0; cl_off_seen = 0; ts_last = 1'b0; bsel = 0;
       t_x0s_lfps = 64'd0; t_x0s_on = 64'd0; s_ts3_5 = 2'b00; dw = 56'd0;
       clr_seen;
@@ -445,7 +465,7 @@ module usb4_ll_g4 (
       if (a_k0 == 3'd4) rx_set(0, a_d0, a_f0);
       if (a_k1 == 3'd4) rx_set(1, a_d1, a_f1);
       // TS3 with Indication 5h (the CL0s exit): rx_set keeps TS3 of any Indication in s_ts3
-      if (rx_on && !rscr_on) begin
+      if (rx_on && !rscr_l[0]) begin
         if (a_k0 == 3'd4 && a_f0) begin hdr_decode(a_d0[55:0], rk, rv); if (rk == 2 && rv == 5) s_ts3_5[0] = 1'b1; end
         if (a_k1 == 3'd4 && a_f1) begin hdr_decode(a_d1[55:0], rk, rv); if (rk == 2 && rv == 5) s_ts3_5[1] = 1'b1; end
       end
@@ -461,7 +481,7 @@ module usb4_ll_g4 (
         else if (os_ph == 1 && !os_pend && s_ts2_4 == 2'b11) begin os_ph = 2; os_pend = 1; end
         else if (os_ph == 2 && !os_pend && s_ts3_5 == 2'b11) begin os_ph = 3; os_pend = 1; end
         else if (os_ph == 3 && !os_pend && s_ts4_15 == 2'b11) begin
-          start_rscr; rx_off = 1'b0; x0s = 0; rx_on = 1'b0; n_exits = n_exits + 1;
+          rx_off = 1'b0; x0s = 0; rx_on = 1'b0; n_exits = n_exits + 1;
         end
       end
       // ---------------- transmit ----------------
@@ -514,7 +534,8 @@ module usb4_ll_g4 (
                  // TS4 with Counter Fh was sent: CL0 with the scrambler and the pre-coder from the next Set on (4.2.1.3.2.2)
                  st = 4; set_n = 0; bsel = (fault == 8'd14) ? 0 : 1;
                  if (fault != 8'd13) begin start_scr; scr_on = 1'b1; end
-                 start_rscr; rx_on = 1'b0; cl0 <= 1'b1;
+                 cl0 <= 1'b1;
+                 cl0_step;
                end
              end
              if (st == 3) begin
@@ -533,17 +554,7 @@ module usb4_ll_g4 (
                if (sub == 3 && ts4_started && !ssc_i && now >= t_ts4 + 64'd2000000) begin ssc_i = 1; g_ssc <= 1'b1; t_ssc = now; end
              end
            end
-        4: begin   // CL0
-             if (set_n == 0) begin
-               if (os_pend) begin bsel = (fault == 8'd18 && os_ph == 0 && n_exits == 0) ? 7 : 2 + os_ph; os_pend = 0; end
-               else bsel = (bsel == 1) ? 1 : ((fault == 8'd17 && n_blocks > 20) ? 6 : 0);
-             end
-             for (l = 0; l < 2; l = l + 1) begin
-               scr_set(l, tbl[bsel * 126 + 2 * set_n + l], scr_on, w);
-               put_set(l, w, set_n == 0);
-             end
-             if (set_n == 62) begin set_n = 0; if (bsel == 1) bsel = 0; end else set_n = set_n + 1;
-           end
+        4: cl0_step;
         default: begin put_ei(0); put_ei(1); end
       endcase
     end

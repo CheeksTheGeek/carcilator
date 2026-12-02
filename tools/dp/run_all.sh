@@ -89,6 +89,11 @@ CONFIGS=(
   "pwl5|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G LTTPR=1 -G LTTPR_US=340 -G PWR=2"
   "mst3|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G MST=1 -G FRAMES=0 -G TPS4=0 -G TPS3=0"
   "dm|-T dm"
+  "dpp|-T dpp"
+  "dpp148|-T dpp -G TMDS_HZ=148500000"
+  "dpp297|-T dpp -G TMDS_HZ=297000000"
+  "dpd|-T dpp -G MODE=2 -G AVI_REQ=0 -G FS=0"
+  "dpd297|-T dpp -G TMDS_HZ=297000000 -G MODE=2 -G AVI_REQ=0 -G FS=0"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -430,6 +435,26 @@ RUNS=(
   "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=12"
   "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0 +FAULT=13"
   "dm|FAIL:DP-A2|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=14"
+  "dpp|PASS||id_reads,id_ok,edid_ok,reg_reads,tmds_started,tmds_khz>=25000,tmds_judged,mode_hdmi"
+  "dpp|PASS|+DP_ADAPTYPE=2|id_reads,id_ok,edid_ok,reg_reads>=2,tmds_started,tmds_khz>=25000,tmds_judged,mode_hdmi"
+  "dpp|FAIL:HDMI-K3|+HFAULT=3"
+  "dpp|FAIL:HDMI-K5|+HFAULT=4"
+  "dpp|FAIL:HDMI-F1|+HFAULT=13"
+  "dpp|FAIL:HDMI-A3|+HFAULT=7"
+  "dpp148|PASS||reg_reads,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=30|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=29|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp148|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=29 +FAULT=15"
+  "dpp297|PASS|+DP_ADAPTYPE=2|reg_reads>=2,tmds_started,tmds_khz>=290000,tmds_judged,mode_hdmi"
+  "dpp297|PASS||reg_reads,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+FAULT=15"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=59|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=59 +FAULT=15"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=0|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpd|PASS|+DP_ADAPTOR=2|id_reads,edid_ok,tmds_started,tmds_khz>=25000,tmds_judged,mode_dvi"
+  "dpd297|PASS|+DP_ADAPTOR=2|id_reads,tmds_refused,mode_dvi"
+  "dpd297|FAIL:DP-E8|+DP_ADAPTOR=2 +FAULT=15"
 )
 
 want=("$@")
@@ -447,9 +472,16 @@ do_run() {
   local rules pass fail dog res
   rules=$(grep -m1 '^DP RULES' "$log" | sed 's/^DP RULES \[[^]]*\] *//')
   pass=$(grep -c '^DP E2E PASS' "$log"); fail=$(grep -c '^DP E2E FAIL' "$log"); dog=$(grep -c 'watchdog\|gave up' "$log")
+  # a run with a TMDS stream (the DP++ configs dpp*, dpd*) has the HDMI sink's verdict too: its rule ids join the DP ones, its FAIL counts as a failure
+  local hrules hpass hfail tm
+  hrules=$(grep -m1 '^HDMI RULES' "$log" | sed 's/^HDMI RULES \[[^]]*\] *//')
+  hpass=$(grep -c '^HDMI E2E PASS' "$log"); hfail=$(grep -c '^HDMI E2E FAIL' "$log")
+  tm=$(grep -m1 '^DP E2E PASS' "$log" | grep -c ' tmds_started=1 ')
+  rules=$(echo "$rules $hrules" | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ' | sed 's/ $//')
+  fail=$((fail + hfail))
   case "$expect" in
     PASS)
-      if [ "$pass" = 1 ] && [ "$fail" = 0 ] && ! grep -q 'VIOLATION' "$log"; then
+      if [ "$pass" = 1 ] && [ "$fail" = 0 ] && [ "$hpass" = "$tm" ] && ! grep -q 'VIOLATION' "$log"; then
         res="match"
         local k min v
         for k in $(echo "$need" | tr ',' ' '); do
@@ -461,9 +493,9 @@ do_run() {
       else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
     FAIL:*)
       local ids=${expect#FAIL:}; ids=$(echo "$ids" | tr ',' ' ')
-      if [ "$fail" = 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
+      if [ "$fail" -ge 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
   esac
-  { echo "$name $pargs -> expect $expect: $res"; grep -m2 -E '^DP E2E (PASS|FAIL)' "$log" | sed 's/^/    /'; } > "$log.res"
+  { echo "$name $pargs -> expect $expect: $res"; grep -m3 -E '^(DP|HDMI) E2E (PASS|FAIL)' "$log" | sed 's/^/    /'; } > "$log.res"
 }
 
 n_ok=0; n_bad=0

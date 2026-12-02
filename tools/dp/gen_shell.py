@@ -29,7 +29,7 @@ DM_PARAMS = {'ROLE': 0, 'ADAPTOR': 1}
 DM_PORTS = [
     ('input', 'clk', 1), ('input', 'scl_lo', 1), ('input', 'sda_lo', 1), ('input', 'ddc_en', 1), ('input', 'aux_en', 1), ('input', 'mode', 2), ('input', 'mode_v', 1),
     ('input', 'pwr_mv', 16), ('input', 'pull_mv', 16), ('input', 'term_mv', 16), ('input', 'cap_pf', 8), ('input', 'lane_map', 8), ('input', 'aux_map', 4), ('input', 'hpd', 1),
-    ('input', 'pwr_en', 1), ('input', 'pwr_v', 1), ('input', 'done', 1), ('input', 'auxs_o', 1), ('input', 'auxs_oe', 1),
+    ('input', 'pwr_en', 1), ('input', 'pwr_v', 1), ('input', 'done', 1), ('input', 'auxs_o', 1), ('input', 'auxs_oe', 1), ('input', 'tmds_en', 1), ('input', 'tmds_ref', 1), ('input', 'tmds_khz', 32),
     ('output', 'ca_det_mv', 16), ('output', 'scl_i', 1), ('output', 'sda_i', 1), ('output', 'pin13', 1), ('output', 'pin14', 1), ('output', 'aux_i', 1), ('output', 'aux_ie', 1),
 ]
 

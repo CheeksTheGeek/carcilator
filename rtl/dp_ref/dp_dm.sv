@@ -11,12 +11,16 @@
 //   and waits 1 s for the upstream device to write 1 to the bit over the AUX_CH. Faults: 10 (HPD falls although the request was cleared in time), 11 (HPD stays asserted after the 1 s), 12 (the clear
 //   is acknowledged but the bit stays set), 13 (HPD de-asserted after 0.5 s, before the upstream device's 1 s ended), 14 (the AUX replies have 20 preamble zeros).
 // The clock is 0.5 us (CPU = 2 clocks per us): one Manchester half bit of the AUX_CH per clock.
+// DVI / HDMI mode (README section 37): after the ID and the EDID the source reads the adaptor type (register 10h) and, from a type 2 adaptor, the maximum TMDS clock (1Dh, units of 5 MHz), compares
+//   TMDS_KHZ with the limit (type 1: 165 MHz; type 2: the register times 5 MHz, at most 340 MHz), enables the adaptor's TMDS outputs (register 20h = 0) and starts the TMDS output, or keeps it off.
+//   fault 15: the source ignores the limit.
 // fault (sink):   6 HPD before the discovery; 7 DMSINK_TERM 3.0 V in DVI / HDMI mode; 8 DDC capacitance 35 pF; 9 DP_PWR output decision inverted.
 `timescale 1ps/1ps
 
 module dp_dm #(
   parameter integer Q    = 8,         // clocks per quarter of an I2C bit cel (clk 0.5 us: 62.5 kHz)
-  parameter integer CPU  = 2          // clocks per microsecond
+  parameter integer CPU  = 2,         // clocks per microsecond
+  parameter integer TMDS_KHZ = 25200  // the TMDS clock the source wants to drive in DVI / HDMI mode (kHz)
 ) (
   input  wire        clk,
   input  wire [1:0]  role,              // 0: dual-mode source, 1: dual-mode sink, 2: CONNECTED_OFF entry request of a sink
@@ -45,13 +49,15 @@ module dp_dm #(
   output reg         pwr_v,
   output wire        auxs_o,          // the sink's drive of the AUX_CH
   output wire        auxs_oe,
+  output reg         tmds_en,         // role 0: the source starts its TMDS output (DVI / HDMI mode)
+  output reg         tmds_ref,        // role 0: the source does not start it: the adaptor cannot pass the clock
   output reg         done
 );
   localparam [127:0] ID = 128'h44502d48444d492041444150544f5204;   // "DP-HDMI ADAPTOR" 04h, byte 0 first
 
   // ---- top-level sequence -------------------------------------------------------------------------------------------------
   localparam integer S1 = 1000000 * CPU;   // 1 s in clocks
-  localparam [3:0] T_WAIT = 4'd0, T_DISC = 4'd1, T_ID = 4'd2, T_IDW = 4'd3, T_EDID = 4'd4, T_EDW = 4'd5, T_MODE = 4'd6, T_END = 4'd7, T_PWR = 4'd8, T_CO = 4'd9;
+  localparam [3:0] T_WAIT = 4'd0, T_DISC = 4'd1, T_ID = 4'd2, T_IDW = 4'd3, T_EDID = 4'd4, T_EDW = 4'd5, T_MODE = 4'd6, T_END = 4'd7, T_PWR = 4'd8, T_CO = 4'd9, T_TYPE = 4'd10, T_TYPEW = 4'd11, T_MAXC = 4'd12, T_MAXW = 4'd13, T_LIM = 4'd14, T_LIMW = 4'd15;
   reg [31:0] tc;          // CONNECTED_OFF: clocks since the start of the state
   reg [31:0] tq;          // clocks since the start of the IRQ_HPD pulse
   reg        co_irq;      // the IRQ_HPD pulse started
@@ -67,7 +73,9 @@ module dp_dm #(
   // ---- I2C master engine ---------------------------------------------------------------------------------------------------
   localparam [2:0] O_START = 3'd0, O_RSTART = 3'd1, O_WRB = 3'd2, O_RDB = 3'd3, O_STOP = 3'd4, O_END = 3'd5;
   reg        run;          // sequence running
-  reg        seq_edid;     // 0: ID read, 1: EDID read
+  reg [1:0]  seq;          // 0: ID read, 1: EDID read, 2: register read (offset ro, 1 byte into rdv), 3: register write (offset ro, data wd)
+  reg [7:0]  ro, wd, rdv, maxreg;
+  reg        type2;
   reg [5:0]  pc;           // index in the sequence
   reg [3:0]  cel;         // 0..7 data bit, 8 acknowledge cel (data ops); 0 for START / RSTART / STOP
   reg [1:0]  qn;
@@ -82,20 +90,39 @@ module dp_dm #(
   reg        lastb;
   always @* begin
     op = O_END; val = 8'h00; lastb = 1'b0;
-    if (!seq_edid) begin
-      if (pc == 0) op = O_START;
-      else if (pc == 1) begin op = O_WRB; val = 8'h81; end
-      else if (pc <= 17) begin op = O_RDB; lastb = (pc == 17); end
-      else if (pc == 18) op = O_STOP;
-    end else begin
-      if (pc == 0) op = O_START;
-      else if (pc == 1) begin op = O_WRB; val = 8'ha0; end
-      else if (pc == 2) begin op = O_WRB; val = 8'h08; end
-      else if (pc == 3) op = O_RSTART;
-      else if (pc == 4) begin op = O_WRB; val = 8'ha1; end
-      else if (pc <= 8) begin op = O_RDB; lastb = (pc == 8); end
-      else if (pc == 9) op = O_STOP;
-    end
+    case (seq)
+      2'd0: begin
+        if (pc == 0) op = O_START;
+        else if (pc == 1) begin op = O_WRB; val = 8'h81; end
+        else if (pc <= 17) begin op = O_RDB; lastb = (pc == 17); end
+        else if (pc == 18) op = O_STOP;
+      end
+      2'd1: begin
+        if (pc == 0) op = O_START;
+        else if (pc == 1) begin op = O_WRB; val = 8'ha0; end
+        else if (pc == 2) begin op = O_WRB; val = 8'h08; end
+        else if (pc == 3) op = O_RSTART;
+        else if (pc == 4) begin op = O_WRB; val = 8'ha1; end
+        else if (pc <= 8) begin op = O_RDB; lastb = (pc == 8); end
+        else if (pc == 9) op = O_STOP;
+      end
+      2'd2: begin
+        if (pc == 0) op = O_START;
+        else if (pc == 1) begin op = O_WRB; val = 8'h80; end
+        else if (pc == 2) begin op = O_WRB; val = ro; end
+        else if (pc == 3) op = O_RSTART;
+        else if (pc == 4) begin op = O_WRB; val = 8'h81; end
+        else if (pc == 5) begin op = O_RDB; lastb = 1'b1; end
+        else if (pc == 6) op = O_STOP;
+      end
+      default: begin
+        if (pc == 0) op = O_START;
+        else if (pc == 1) begin op = O_WRB; val = 8'h80; end
+        else if (pc == 2) begin op = O_WRB; val = ro; end
+        else if (pc == 3) begin op = O_WRB; val = wd; end
+        else if (pc == 4) op = O_STOP;
+      end
+    endcase
   end
 
   // bus levels (1 = released) for the current op / cel / quarter
@@ -121,11 +148,15 @@ module dp_dm #(
 
   reg done_seq;            // the sequence ended (STOP sent or aborted)
 
+  // the TMDS clock limit of the adaptor behind the source (kHz): a DVI cable adaptor and a type 1 adaptor 165 MHz, a type 2 adaptor the register times 5 MHz (a zero register: 165 MHz), at most 340 MHz
+  wire [19:0] reg_khz = {12'd0, maxreg} * 20'd5000;
+  wire [19:0] lim_khz = (type2 && maxreg != 8'd0) ? ((reg_khz > 20'd340000) ? 20'd340000 : reg_khz) : 20'd165000;
+
   // ---- sequencer ----------------------------------------------------------------------------------------------------------
   initial begin
     scl_lo = 0; sda_lo = 0; ddc_en = 0; aux_en = 0; mode = 0; mode_v = 0; pwr_mv = 16'd3300; pull_mv = 16'd3300; term_mv = 16'd0; cap_pf = 8'd0;
-    lane_map = 8'h00; aux_map = 4'h0; hpd = 0; pwr_en = 0; pwr_v = 0; done = 0; tc = 0; tq = 0; co_irq = 0; co_in = 0; esi_set = 0; esi_clr = 0;
-    top = T_WAIT; cnt = 0; plugged = 0; hdmi_id = 0; run = 0; seq_edid = 0; pc = 0; cel = 0; qn = 0; qc = 0; sh = 0; nack = 0; idbuf = 0; nrd = 0; done_seq = 0;
+    lane_map = 8'h00; aux_map = 4'h0; hpd = 0; pwr_en = 0; pwr_v = 0; done = 0; tmds_en = 0; tmds_ref = 0; ro = 0; wd = 0; rdv = 0; maxreg = 0; type2 = 0; tc = 0; tq = 0; co_irq = 0; co_in = 0; esi_set = 0; esi_clr = 0;
+    top = T_WAIT; cnt = 0; plugged = 0; hdmi_id = 0; run = 0; seq = 0; pc = 0; cel = 0; qn = 0; qc = 0; sh = 0; nack = 0; idbuf = 0; nrd = 0; done_seq = 0;
   end
 
   always @(posedge clk) begin
@@ -153,7 +184,8 @@ module dp_dm #(
       if (cel_end) begin
         // end of a cel
         if (op == O_RDB && cel == 4'd7) begin
-          if (!seq_edid) idbuf <= {idbuf[119:0], sh};
+          if (seq == 2'd0) idbuf <= {idbuf[119:0], sh};
+          if (seq == 2'd2) rdv <= sh;
           nrd <= nrd + 5'd1;
         end
         if (!op_end) cel <= cel + 4'd1;
@@ -164,7 +196,7 @@ module dp_dm #(
           run <= 1'b0; done_seq <= 1'b1; pc <= 6'd0;
         end else if (op == O_WRB && cel == 4'd8 && nack) begin
           // the address was not acknowledged: jump to the STOP of the sequence
-          pc <= seq_edid ? 6'd9 : 6'd18;
+          pc <= (seq == 2'd0) ? 6'd18 : (seq == 2'd1) ? 6'd9 : (seq == 2'd2) ? 6'd6 : 6'd4;
         end else pc <= pc + 6'd1;
       end
     end
@@ -194,14 +226,23 @@ module dp_dm #(
         end
         cnt <= 16'd0;
       end
-      T_ID: begin seq_edid <= 1'b0; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_IDW; end
+      T_ID: begin seq <= 2'd0; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_IDW; end
       T_IDW: if (done_seq) begin
         hdmi_id <= !nack && (idbuf == ID);
         done_seq <= 1'b0;
         top <= T_EDID;
       end
-      T_EDID: begin seq_edid <= 1'b1; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_EDW; end
-      T_EDW: if (done_seq) begin done_seq <= 1'b0; top <= T_MODE; cnt <= 16'd0; end
+      T_EDID: begin seq <= 2'd1; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_EDW; end
+      T_EDW: if (done_seq) begin done_seq <= 1'b0; top <= hdmi_id ? T_TYPE : T_MODE; cnt <= 16'd0; end
+      // the adaptor type (register 10h), and of a type 2 adaptor the maximum TMDS clock (register 1Dh)
+      T_TYPE: begin seq <= 2'd2; ro <= 8'h10; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_TYPEW; end
+      T_TYPEW: if (done_seq) begin
+        done_seq <= 1'b0;
+        type2 <= (rdv == 8'ha0);
+        top <= (rdv == 8'ha0) ? T_MAXC : T_MODE;
+      end
+      T_MAXC: begin seq <= 2'd2; ro <= 8'h1d; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_MAXW; end
+      T_MAXW: if (done_seq) begin done_seq <= 1'b0; maxreg <= rdv; top <= T_MODE; end
       T_MODE: begin
         if (role == 0) begin
           mode <= !plugged ? 2'd1 : (hdmi_id ? 2'd3 : 2'd2);
@@ -215,9 +256,18 @@ module dp_dm #(
           cap_pf <= (fault == 8'd8) ? 8'd35 : 8'd25;
         end
         mode_v <= 1'b1;
-        top <= (role == 0) ? T_END : T_PWR;
+        top <= (role == 0) ? ((plugged && TMDS_KHZ != 0) ? T_LIM : T_END) : T_PWR;
         cnt <= 16'd0;
       end
+      // DVI / HDMI mode: the TMDS clock against the limit of the adaptor; the TMDS outputs of an HDMI adaptor are enabled (register 20h = 0) before the stream starts
+      T_LIM: begin
+        if ((TMDS_KHZ <= lim_khz) || fault == 8'd15) begin
+          if (hdmi_id) begin seq <= 2'd3; ro <= 8'h20; wd <= 8'h00; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_LIMW; end
+          else begin tmds_en <= 1'b1; top <= T_END; end
+        end else begin tmds_ref <= 1'b1; top <= T_END; end
+        cnt <= 16'd0;
+      end
+      T_LIMW: if (done_seq) begin done_seq <= 1'b0; tmds_en <= 1'b1; top <= T_END; cnt <= 16'd0; end
       T_CO: begin
         tc <= tc + 32'd1;
         if (!co_irq && tc == 5000 * CPU) begin

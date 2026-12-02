@@ -66,7 +66,7 @@ CTS-LL	6.2.2.1	mapped	DP-A8		branch DUT retry on no reply after a hot plug (as 4
 CTS-LL	6.2.2.2	mapped	DP-A8		retry on an invalid reply (as 4.2.1.2)
 CTS-LL	6.2.3.1	reason	DP-X9		EDID read upon a hot plug by a branch: transport only (E-EDID not in hand)
 CTS-LL	6.2.3.2	mapped	DP-H3	l4h:FAIL:DP-H3	capability read upon a hot plug
-CTS-LL	6.3.1	reason			legacy-to-DisplayPort converter link training: a DP 1.0 protocol converter is not modelled (the dual-mode / DP++ cable adaptors are section 38)
+CTS-LL	6.3.1	reason			legacy-to-DisplayPort converter link training: a DP 1.0 protocol converter is not modelled (the dual-mode / DP++ cable adaptors are section 37)
 CTS-LL	6.3.2	reason			DisplayPort-to-legacy converter link training: not modelled
 CTS-LL	6.3.3.1	reason	DP-L1		"repeater" link training in DP 1.0 is an SST branch device training its downstream link on its own: the rules are those of every DPTX (L1 .. L16, section 5); an LTTPR is a DP 1.4 device (rules R1 .. R12, sections 16, 21)
 CTS-LL	6.3.3.2	reason	DP-L6		as 6.3.3.1

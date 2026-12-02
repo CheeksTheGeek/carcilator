@@ -8,7 +8,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use dp::aux::{self, Burst, Rep, Req, Rx, Side, Tx, UI_PS};
 use dp::chk::Checker;
 use dp::connoff::{ConnOff, ENTRY_REQUESTED, ESI0};
-use dp::dual::{Adaptor, AdaptorDdc, DmChk, ID, ID_ADDR7, Mode, Supply, ca_det_mv};
+use dp::dual::{Adaptor, AdaptorDdc, AdaptorType, DmChk, ID, ID_ADDR7, Mode, Supply, ca_det_mv};
 use periph::i2c::controller::Bus;
 use std::collections::VecDeque;
 
@@ -151,6 +151,14 @@ pub struct DmPort {
     reported: bool,
     done_at: Option<u64>,
     ca_judged: bool,
+    /// The TMDS side (README section 37): the source's TMDS enable, its refusal, the clock the link receiver measured on the wire, and what was seen.
+    i_tmds_en: usize,
+    i_tmds_ref: usize,
+    i_tmds_khz: usize,
+    tmds_seen: bool,
+    tmds_refused: bool,
+    tmds_khz: u64,
+    reg_reads: u64,
 }
 
 fn adaptor_of(v: i64) -> Option<Adaptor> {
@@ -173,7 +181,13 @@ impl Foreign for DmPort {
         let edid: Vec<u8> = (0..EDID_LEN as u32).map(|i| (i * 3) as u8).collect();
         let ad_fault = init.plusarg("DP_ADFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) != 0;
         // an adaptor that is not plugged still needs a device object: a DVI one (it never answers at 80h)
-        let dev = AdaptorDdc::new(adaptor.unwrap_or(Adaptor::Dvi), ad_fault && adaptor.is_some(), &edid);
+        let mut dev = AdaptorDdc::new(adaptor.unwrap_or(Adaptor::Dvi), ad_fault && adaptor.is_some(), &edid);
+        // `+DP_ADAPTYPE=2`: a type 2 adaptor reporting `+DP_MAXCLK=n` (units of 5 MHz, default 60 = 300 MHz) in register 1Dh
+        let ty2 = pa("DP_ADAPTYPE=", 1) == 2;
+        let maxclk = pa("DP_MAXCLK=", 60) as u8;
+        if ty2 {
+            dev = dev.type2(maxclk);
+        }
         let pin = |n: &str, d: u32| init.plusarg(n).and_then(|v| v.parse::<u32>().ok()).unwrap_or(d) != 0;
         DmPort {
             name: init.instance.to_string(),
@@ -197,7 +211,7 @@ impl Foreign for DmPort {
             adaptor,
             dev,
             edid,
-            chk: DmChk::new(adaptor),
+            chk: if ty2 { DmChk::new(adaptor).with_type(AdaptorType::Type2, maxclk) } else { DmChk::new(adaptor) },
             dec: Decoder::default(),
             pin13_h: pin("DP_PIN13=", 0),
             pin14_h: pin("DP_PIN14=", 0),
@@ -235,6 +249,13 @@ impl Foreign for DmPort {
             reported: false,
             done_at: None,
             ca_judged: false,
+            i_tmds_en: idx_in(init, "tmds_en"),
+            i_tmds_ref: idx_in(init, "tmds_ref"),
+            i_tmds_khz: idx_in(init, "tmds_khz"),
+            tmds_seen: false,
+            tmds_refused: false,
+            tmds_khz: 0,
+            reg_reads: 0,
         }
     }
 
@@ -291,6 +312,20 @@ impl Foreign for DmPort {
             }
         }
         self.mode_v = mode_v;
+        // the TMDS stream of a source in DVI / HDMI mode: started (or refused), and the clock the link receiver measured on the wire judged against the adaptor's limit
+        if u(self.i_tmds_en) & 1 != 0 {
+            self.tmds_seen = true;
+        }
+        if u(self.i_tmds_ref) & 1 != 0 {
+            self.tmds_refused = true;
+        }
+        let khz = u(self.i_tmds_khz);
+        if self.tmds_seen && khz != 0 && khz != self.tmds_khz && self.chk.tmds_judged < 3 {
+            self.chk.tmds_clock(t, khz);
+        }
+        if khz != 0 {
+            self.tmds_khz = khz;
+        }
         if hpd != self.hpd {
             self.hpd = hpd;
             if self.sink_role {
@@ -393,7 +428,10 @@ impl DmPort {
     }
 
     fn on_txn(&mut self, t: u64, tx: Txn) {
-        if tx.addr == (ID_ADDR7 << 1) | 1 {
+        if tx.addr == (ID_ADDR7 << 1) | 1 && tx.acked && tx.data.len() == 1 {
+            // a one byte read at 81h: a register of the adaptor behind the ID (type, maximum TMDS clock)
+            self.reg_reads += 1;
+        } else if tx.addr == (ID_ADDR7 << 1) | 1 {
             // a read of the 16 byte ID at 81h
             self.chk.id_read(t, tx.acked, &tx.data);
             if tx.acked && tx.data == ID {
@@ -427,7 +465,7 @@ impl DmPort {
             io.print(&format!("DP E2E FAIL [{}]: dual-mode violations {nl}\n", self.name));
         } else {
             io.print(&format!(
-                "DP E2E PASS [{}] id_reads={} id_ok={} edid_ok={} modes={} mode_dp={} mode_dvi={} mode_hdmi={} co_entered={} co_timed_out={} aux_txns={} co_bit_reads={} co_clears={} link_violations=0\n",
+                "DP E2E PASS [{}] id_reads={} id_ok={} edid_ok={} modes={} mode_dp={} mode_dvi={} mode_hdmi={} co_entered={} co_timed_out={} aux_txns={} co_bit_reads={} co_clears={} reg_reads={} tmds_started={} tmds_refused={} tmds_khz={} tmds_judged={} link_violations=0\n",
                 self.name,
                 self.chk.id_reads,
                 self.id_ok,
@@ -440,10 +478,18 @@ impl DmPort {
                 self.co.timed_out,
                 self.aux_txns,
                 self.co.bit_reads,
-                self.co.clears
+                self.co.clears,
+                self.reg_reads,
+                u64::from(self.tmds_seen),
+                u64::from(self.tmds_refused),
+                self.tmds_khz,
+                self.chk.tmds_judged
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));
-        io.finish();
+        // with a TMDS stream running the link receiver (the HDMI sink, which checks the frames and the InfoFrames) ends the run
+        if !self.tmds_seen {
+            io.finish();
+        }
     }
 }

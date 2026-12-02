@@ -30,17 +30,17 @@ module tb;
   wire [7:0] cap_pf, lane_map;
   wire [3:0] aux_map;
   wire [1:0] mode;
-  wire scl_i, sda_i, pin13, pin14, scl_lo, sda_lo, ddc_en, aux_en, mode_v, hpd, pwr_en, pwr_v, done, aux_i, aux_ie, auxs_o, auxs_oe;
+  wire scl_i, sda_i, pin13, pin14, scl_lo, sda_lo, ddc_en, aux_en, mode_v, hpd, pwr_en, pwr_v, done, aux_i, aux_ie, auxs_o, auxs_oe, tmds_en, tmds_ref;
 
   dm_port #(.ROLE(ROLE), .ADAPTOR(ADAPTOR)) port (
     .clk(clk), .scl_lo(scl_lo), .sda_lo(sda_lo), .ddc_en(ddc_en), .aux_en(aux_en), .mode(mode), .mode_v(mode_v), .pwr_mv(pwr_mv), .pull_mv(pull_mv), .term_mv(term_mv),
-    .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en), .pwr_v(pwr_v), .done(done), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .aux_i(aux_i), .aux_ie(aux_ie),
+    .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en), .pwr_v(pwr_v), .done(done), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .tmds_en(tmds_en), .tmds_ref(tmds_ref), .tmds_khz(32'd0), .aux_i(aux_i), .aux_ie(aux_ie),
     .ca_det_mv(ca_det_mv), .scl_i(scl_i), .sda_i(sda_i), .pin13(pin13), .pin14(pin14));
 
   dp_dm dut (
     .clk(clk), .role(role), .fault(fault), .ca_det_mv(ca_det_mv), .scl_i(scl_i), .sda_i(sda_i), .pin13(pin13), .pin14(pin14), .aux_i(aux_i), .aux_ie(aux_ie), .scl_lo(scl_lo), .sda_lo(sda_lo), .ddc_en(ddc_en), .aux_en(aux_en),
     .mode(mode), .mode_v(mode_v), .pwr_mv(pwr_mv), .pull_mv(pull_mv), .term_mv(term_mv), .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en),
-    .pwr_v(pwr_v), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .done(done));
+    .pwr_v(pwr_v), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .tmds_en(tmds_en), .tmds_ref(tmds_ref), .done(done));
 
   longint cycles = 0;
   always @(posedge clk) begin

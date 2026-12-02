@@ -101,6 +101,7 @@ FAULTS['bp-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '', 'up', 'bpup16', 0
 FAULTS['bp-mixed-port0-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_FAULT_PORT=0', 'up', 'bp2x8ud', 0, 'RTILE_FAULT')
 FAULTS['bp-4x4-port3-up-cfg-write-not-completed'] = (60, 'RT-BP-01', '+RTILE_FAULT_PORT=3', 'up', 'bp4x4up', 3, 'RTILE_FAULT')
 FAULTS['bp-mixed-port1-dn-tx-without-credits'] = (28, 'RT-CR-10', '+RTILE_FAULT_PORT=1 +RTILE_PARTNER_CREDITS=small', 'rp', 'bp2x8ud', 1, 'RTILE_FAULT')
+FAULTS['bp-dn16-tx-without-credits'] = (28, 'RT-CR-10', '+RTILE_PARTNER_CREDITS=small', 'rp', 'bpdn16w', 0, 'RTILE_FAULT')
 
 # the write-back flow of the Upstream application (rtl/ptile_up_ref, Tbl 45): the first write to the Power Management Control register is never written back (61: RT-BP-08, with the
 # checker's bound shortened to 400 cycles: the run is not long enough for the default 5000), the Power State is written back before the Completion of the write that set it (62: RT-BP-09)

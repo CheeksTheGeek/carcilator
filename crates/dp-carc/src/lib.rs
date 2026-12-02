@@ -919,7 +919,11 @@ impl DpSink {
             return;
         }
         self.reported = true;
-        self.chk.end(t);
+        if settled && !done {
+            self.chk.end_cut(t);
+        } else {
+            self.chk.end(t);
+        }
         let nl = self.chk.viol.len();
         for v in &self.chk.viol[self.printed.min(nl)..] {
             io.print(&format!("DP VIOLATION [{}] {v}\n", self.name));

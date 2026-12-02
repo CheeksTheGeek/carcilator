@@ -1313,6 +1313,13 @@ impl Checker {
         }
     }
 
+    /// End of a run that was cut short at `t` (a fault run that stopped after its settle time): as `end`, but a sideband message that was read and whose ready bit the DPTX had not
+    /// cleared yet is not reported (DP-B12 judges a run that completed).
+    pub fn end_cut(&mut self, t: u64) {
+        self.sb.cut = true;
+        self.end(t);
+    }
+
     /// End of the run (time `t`).
     pub fn end(&mut self, t: u64) {
         self.t = t;

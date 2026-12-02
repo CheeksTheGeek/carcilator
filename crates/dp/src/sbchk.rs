@@ -100,6 +100,9 @@ pub struct SbChk {
     pend: Vec<Pend>,
     /// A message was read completely and its ready bit is not cleared yet: [DOWN_REP, UP_REQ].
     need_clear: [bool; 2],
+    /// The run was cut short (a fault run that ended after its settle time, not when its program was complete): a message read but not yet acknowledged by the end is
+    /// then not a missing ready-bit clear, the DPTX had not got to it.
+    pub cut: bool,
     /// Statistics.
     pub requests: u64,
     pub replies: u64,
@@ -194,7 +197,7 @@ impl SbChk {
     /// The end of the run (or of a scenario) at `t`: a message read but never acknowledged with a ready-bit clear, and the requests that got no reply within the 4 s timeout.
     pub fn end(&mut self, t: u64) {
         for i in 0..2 {
-            if self.need_clear[i] {
+            if self.need_clear[i] && !self.cut {
                 self.need_clear[i] = false;
                 self.v(Rule::SbReadyClear, format!("the message ready bit of {} was never cleared after the message was read", if i == 0 { "DOWN_REP_MSG_RDY" } else { "UP_REQ_MSG_RDY" }));
             }

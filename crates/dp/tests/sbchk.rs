@@ -213,6 +213,13 @@ fn the_ready_bit_is_cleared_after_every_message() {
     c.write(2, IRQ_VECTOR_ESI0, &[0x20]);
     c.end(3);
     assert_eq!(ids(&c), ["DP-B12"]);
+    // a run cut short (a fault run that stopped after its settle time) does not judge the clear that had not come yet; the same sequence at the end of a complete run does
+    let mut c = SbChk::new();
+    c.write(0, DOWN_REQ, &pkt_of(&M::EnumPath { port: 1 }, false));
+    c.read(1, DOWN_REP, &reply);
+    c.cut = true;
+    c.end(3);
+    assert!(c.viol.is_empty(), "{:?}", c.viol);
     // an up request is read from UP_REQ and cleared with bit 5
     let up = packets(&SbHeader { lct: 1, lcr: 6, rad: vec![], broadcast: true, path: false, smt: true, emt: true, msn: false }, &M::SinkEvent { port: 1, guid: [0; 16], event: 1 }.encode()).remove(0);
     let mut c = SbChk::new();

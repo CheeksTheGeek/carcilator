@@ -108,3 +108,114 @@ fn the_instant_of_polling_rxeq_is_the_one_of_the_text_and_the_revisions_differ()
         assert_eq!(c.rule_set(), vec!["U3-R1"], "{f:?}");
     }
 }
+
+// ---- the pieces of the model, limit by limit (mutation round of the re-timer region) ----
+
+use usb3::retimer::{Burst, BurstDet};
+
+const TICK: u64 = 2000;
+
+fn burst(det: &mut BurstDet, start_tick: u64, len_ticks: u64) -> Option<Burst> {
+    for n in start_tick..start_tick + len_ticks {
+        assert!(det.step(n * TICK, true).is_none());
+    }
+    det.step((start_tick + len_ticks) * TICK, false)
+}
+
+#[test]
+fn a_burst_is_polling_lfps_from_0_5_to_1_5_us_and_consecutive_within_15_us() {
+    // length: 249 ticks (498 ns) is too short, 250 (500 ns) and 750 (1.5 us) are right, 751 is too long
+    for (len, ok) in [(249, false), (250, true), (750, true), (751, false)] {
+        let mut d = BurstDet::default();
+        assert_eq!(burst(&mut d, 10, len).is_some(), ok, "{len} ticks");
+    }
+    // consecutive: 7500 ticks (15 us) between the starts is, 7501 is not; the count goes 1, 2, 3
+    let mut d = BurstDet::default();
+    assert_eq!(burst(&mut d, 0, 500).map(|b| b.consec), Some(1));
+    assert_eq!(burst(&mut d, 7500, 500).map(|b| b.consec), Some(2));
+    assert_eq!(burst(&mut d, 15000, 500).map(|b| b.consec), Some(3));
+    assert_eq!(burst(&mut d, 15000 + 7501, 500).map(|b| b.consec), Some(1));
+    // a burst of the wrong length ends the run of consecutive bursts
+    let mut d = BurstDet::default();
+    assert_eq!(burst(&mut d, 0, 500).map(|b| b.consec), Some(1));
+    assert_eq!(burst(&mut d, 2000, 100), None);
+    assert_eq!(burst(&mut d, 4000, 500).map(|b| b.consec), Some(1));
+    // the burst carries its start and end
+    let mut d = BurstDet::default();
+    assert_eq!(burst(&mut d, 3, 500), Some(Burst { start: 3 * TICK, end: 503 * TICK, consec: 1 }));
+}
+
+/// Feed bursts per port (start ticks, 500 ticks long) to a re-timer and an observer; returns the observer, the re-timer and its output items.
+fn feed(mode: RtMode, fault: RtFault, starts: [&[u64]; 2], ticks: u64) -> (Observer, ReTimer, Vec<[LineItem; 2]>) {
+    let mut rt = ReTimer::new(mode, fault, 2);
+    let mut obs = Observer::default();
+    let mut outs = Vec::new();
+    for n in 0..ticks {
+        let rx = [0, 1].map(|p| if starts[p].iter().any(|&s| n >= s && n < s + 500) { LineItem::Lfps } else { LineItem::Idle });
+        let tx = rt.step(n * TICK, rx);
+        obs.step(n * TICK, rx, tx);
+        outs.push(tx);
+    }
+    (obs, rt, outs)
+}
+
+#[test]
+fn the_observer_logs_the_handshake_at_the_second_burst_and_the_four_bursts_after_the_first() {
+    let b0: Vec<u64> = (0..6).map(|i| 100 + i * 5000).collect();
+    let b1: Vec<u64> = (0..6).map(|i| 1100 + i * 5000).collect();
+    let mut o = Observer::default();
+    for n in 0..40_000u64 {
+        let rx = [0, 1].map(|p| if [&b0, &b1][p].iter().any(|&s| n >= s && n < s + 500) { LineItem::Lfps } else { LineItem::Idle });
+        // what a re-timer would transmit: each port sends what the other receives
+        let tx = [rx[1], rx[0]];
+        o.step(n * TICK, rx, tx);
+    }
+    // the handshake is complete at the end of the second burst of each receiver
+    assert_eq!(o.log.hs, [Some((100 + 5000 + 500) * TICK), Some((1100 + 5000 + 500) * TICK)]);
+    // four consecutive bursts transmitted after receiving one: port 0 transmits port 1's bursts, the fourth ends at 1100 + 3 * 5000 + 500
+    assert_eq!(o.log.bursts, [Some((1100 + 15000 + 500) * TICK), Some((100 + 15000 + 500) * TICK)]);
+    // a transmitter that sent its four bursts before the receiver saw the first one has not "transmitted after receiving one": the fourth burst starts exactly where the first reception does
+    let mut o = Observer::default();
+    for n in 0..30_000u64 {
+        let tx0 = if (0..4).any(|i| n >= i * 5000 && n < i * 5000 + 500) { LineItem::Lfps } else { LineItem::Idle };
+        let rx0 = if (15_000..15_500).contains(&n) { LineItem::Lfps } else { LineItem::Idle };
+        o.step(n * TICK, [rx0, LineItem::Idle], [tx0, LineItem::Idle]);
+    }
+    assert_eq!(o.log.bursts[0], None);
+    // the first non-LFPS symbol on a transmitter is the start of Polling.RxEQ
+    let mut o = Observer::default();
+    o.step(0, [LineItem::Idle; 2], [LineItem::Lfps, LineItem::Idle]);
+    assert_eq!(o.rx_eq, None);
+    o.step(2000, [LineItem::Idle; 2], [LineItem::Idle, LineItem::Code(0x12)]);
+    assert_eq!(o.rx_eq, Some(2000));
+}
+
+#[test]
+fn the_exit_is_due_to_the_tick_and_the_tseq_ordered_sets_follow() {
+    // the host's bursts start 600 ticks (1.2 us) after the device's: the handshakes complete at different instants
+    let b0: Vec<u64> = (0..12).map(|i| 600 + i * 5000).collect();
+    let b1: Vec<u64> = (0..12).map(|i| i * 5000).collect();
+    for (mode, fault, t_ps, pick_max) in [
+        (RtMode::PerPort, RtFault::None, 60_000_000u64, false),
+        (RtMode::Single, RtFault::None, 60_000_000, true),
+        (RtMode::PerPort, RtFault::Early, 30_000_000, false),
+        (RtMode::PerPort, RtFault::Late, 75_000_000, false),
+    ] {
+        let (obs, rt, _) = feed(mode, fault, [&b0, &b1], 60_000);
+        let hs = [obs.log.hs[0].unwrap(), obs.log.hs[1].unwrap()];
+        assert_ne!(hs[0], hs[1]);
+        let hs = if pick_max { hs[0].max(hs[1]) } else { hs[0].min(hs[1]) };
+        assert_eq!(rt.open_at(), Some(hs + t_ps), "{mode:?} {fault:?}");
+    }
+    // the TSEQ ordered sets: `tseq_sets` x 32 symbols, K28.5 first, D10.2 last, on both transmitters, then the line is forwarded
+    let (_, rt, outs) = feed(RtMode::PerPort, RtFault::None, [&b0, &b1], 60_000);
+    let open = (rt.open_at().unwrap() / TICK) as usize;
+    let mut dec = Dec1 { rd: Rd::Minus, free: true };
+    let syms: Vec<Item> = outs[open..open + 70].iter().map(|o| dec.item(o[0])).collect();
+    let n_code = outs[open..].iter().take_while(|o| matches!(o[0], LineItem::Code(_))).count();
+    assert_eq!(n_code, 2 * 32, "two TSEQ ordered sets of 32 symbols");
+    assert_eq!(syms[0], Item::Sym(Sym { d: 0xbc, k: true }));
+    assert_eq!(syms[31], Item::Sym(Sym { d: 0x4a, k: false }));
+    assert_eq!(syms[32], Item::Sym(Sym { d: 0xbc, k: true }));
+    assert!(matches!(outs[open + 40][1], LineItem::Code(_)), "both transmitters");
+}

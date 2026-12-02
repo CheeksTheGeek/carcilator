@@ -55,6 +55,10 @@ module tb;
   parameter integer LDM_MAX   = 3;
   parameter integer LOOP_LATE = 0;         // RTL: a loopback slave that stays in Polling.Idle this many cycles longer (the race the master's entry handshake covers)
   parameter integer HNEG      = -1;        // host: SuperSpeedPlus negotiation (-1: as NEG; 0 with NEG = 1: a plain SuperSpeed host, the RTL falls back to Gen 1)
+  parameter integer OTG       = 0;        // RTL: an RSP capable SS-OTG B-device (README 7.52)
+  parameter integer FWS       = 0;        // RTL: GET_FW_STATUS / SET_FW_STATUS and the FWStatus capability (README 7.50)
+  parameter integer ESS       = 0;        // RTL: the device starts in eSS.Disabled and leaves it on the sideband events +SBT<i> / +SBC<i> (README 7.49)
+  parameter integer ESSK      = 0;        // ESS: 1 the exit table of a hub's upstream port
   parameter longint WATCH_CYC = 400000000; // watchdog, PCLK cycles
 
   logic pclk = 1'b0;
@@ -117,7 +121,7 @@ module tb;
   wire [NL-1:0]   vz_sb, vz_dv, vz_oz;
   wire [4*NL-1:0] vz_sh;
 
-  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM), .ISO(ISO), .NEG((HNEG < 0) ? NEG : HNEG), .HCAP2(HCAP2), .HX2(HX2), .FB(FB), .LANES(LANES), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO), .LOOP(LOOP), .LOOPM(LOOPM), .SINB(SINB), .HUBR(HUBR), .NDP(NDP), .DEV2(DEV2), .HUBUX(HUBUX), .HUBT(HUBT), .BHASSOC(BHASSOC), .HUB(HUB)) host (
+  usb3_pipe_host #(.ADDR(5), .SEED(1), .TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .UX(UX), .PM(PM), .WARM(WARM), .ISO(ISO), .NEG((HNEG < 0) ? NEG : HNEG), .HCAP2(HCAP2), .HX2(HX2), .FB(FB), .LANES(LANES), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO), .LOOP(LOOP), .LOOPM(LOOPM), .SINB(SINB), .HUBR(HUBR), .NDP(NDP), .DEV2(DEV2), .HUBUX(HUBUX), .HUBT(HUBT), .BHASSOC(BHASSOC), .HUB(HUB), .ESS(ESS), .ESSK(ESSK)) host (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .rate(rate), .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header), .tx_data_valid(tx_data_valid), .tx_ones_zeros(tx_ones_zeros),
@@ -187,7 +191,7 @@ module tb;
   end endgenerate
 
   generate if (HUBR == 0) begin : g_dev
-    usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .DEV_PM_IDLE(DEV_PM_IDLE), .DEV_PM_UX(DEV_PM_UX), .ECHO_DELAY(ECHO_DELAY), .DEV_WAKE(DEV_WAKE), .U3_WAKE(U3_WAKE), .WARM_DET(WARM_DET), .NEG(NEG), .CAP2(CAP2), .X2(X2), .FB(FB), .NOTIFY_BURST(NOTIFY_BURST), .ISO_PKTS(ISO_PKTS), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO), .LOOP_LATE(LOOP_LATE), .LOOP_SKP(LOOP_SKP), .LOOP_M(LOOPM), .BH_ASSOC(BHASSOC), .LDM(LDM), .LDM_GAP(LDM_GAP), .LDM_MAX(LDM_MAX)) dut (
+    usb3_dev_pipe #(.TSEQ_SETS(TSEQ_SETS), .QUIET(QUIET), .DEV_PM_IDLE(DEV_PM_IDLE), .DEV_PM_UX(DEV_PM_UX), .ECHO_DELAY(ECHO_DELAY), .DEV_WAKE(DEV_WAKE), .U3_WAKE(U3_WAKE), .WARM_DET(WARM_DET), .NEG(NEG), .CAP2(CAP2), .X2(X2), .FB(FB), .NOTIFY_BURST(NOTIFY_BURST), .ISO_PKTS(ISO_PKTS), .POLL_TO(POLL_TO), .ACT_TO(ACT_TO), .LOOP_LATE(LOOP_LATE), .LOOP_SKP(LOOP_SKP), .LOOP_M(LOOPM), .BH_ASSOC(BHASSOC), .LDM(LDM), .LDM_GAP(LDM_GAP), .LDM_MAX(LDM_MAX), .ESS(ESS), .ESSK(ESSK), .FWS(FWS), .OTG(OTG)) dut (
     .pclk(pclk), .reset_n(reset_n), .power_down(power_down), .tx_data(tx_data), .tx_data_k(tx_data_k), .tx_elec_idle(tx_elec_idle),
     .tx_detect_rx(tx_detect_rx), .rx_termination(rx_termination), .rx_polarity(rx_polarity),
     .rate(rate), .tx_start_block(tx_start_block), .tx_sync_header(tx_sync_header), .tx_data_valid(tx_data_valid), .tx_ones_zeros(tx_ones_zeros),

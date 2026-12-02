@@ -124,8 +124,8 @@ fn render_sections() -> String {
     let mut s = String::from(
         "<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->\n# OTG and Embedded Host supplement 3.0 (revision 1.1): what is modelled\n\nGenerated from `usb3::otg3::SECTIONS` by `crates/usb3/tests/otg3.rs` (`USB3_WRITE_CATALOGUE=1`); the test checks that every numbered heading of the supplement \
 (`usb_otg_and_eh_3-0_release_1_1_10may2012.txt`) has a row. The supplement adds to a USB 3.x link: the OTG descriptor with an RSP bit and the release number, the two feature selectors NTF_HOST_REL (51) and B3_RSP_ENABLE (52), the HOST_ROLE_REQUEST device notification and \
-the Role Swap Protocol (RSP) with its timers (Table 5-4). These are modelled at the event level (`RspChecker`, `check_otg_descriptor`; rules in `otg3_rules.md`), at the Rust level only: the RTL device of the Carcilator testbench is a peripheral without OTG roles, \
-and the main link checker does not decode SET_FEATURE selectors 51 / 52 (it knows U1 / U2 enable and FUNCTION_SUSPEND), so the events are given to the checker. HNP, SRP and ADP are the OTG 2.0 protocols of `crates/usb` (rules `OTG-n`); \
+the Role Swap Protocol (RSP) with its timers (Table 5-4). These are modelled at the event level (`RspChecker`, `check_otg_descriptor`; rules in `otg3_rules.md`), at the Rust level and in Carcilator (`fwotg`: the RTL device is an RSP capable B-device, `OTG=1`, the Rust host runs the role swap with marks that become the events of the checker, the Table 5-4 times divided by `+USB3_OTG_SCALE`, **defined here**); \
+the main link checker does not decode SET_FEATURE selectors 51 / 52 (it knows U1 / U2 enable and FUNCTION_SUSPEND), so the events come from the host program. HNP, SRP and ADP are the OTG 2.0 protocols of `crates/usb` (rules `OTG-n`); \
 the connector, cable and electrical chapters and the A- and B-device state diagrams (internal controller states) are not link behaviour.\n\n\
 Classes: **modelled**, **reused** (an existing model or rule), **gap** (digital and specified, not modelled: the note says why), **phys** (connectors, electrical), **info**.\n\n| Section | Title | Class | Rules | Note |\n|---|---|---|---|---|\n",
     );
@@ -190,4 +190,39 @@ fn the_rsp_error_bounds_of_the_checker_are_pinned() {
     let end = 1550 * MS + 200 * MS;
     assert!(!flagged(&pre, end));
     assert!(flagged(&pre, end + 1));
+}
+
+/// The scaled Carcilator runs divide the Table 5-4 times and the error timers by one factor; with the factor 1000 a step 3 ms after its trigger is late and one 1 ms after is not.
+#[test]
+fn a_scaled_checker_divides_every_timer() {
+    let ev = |scale: u64, evs: &[(u64, Ev)], end: u64| {
+        let mut c = RspChecker::with_scale(scale);
+        for (t, e) in evs {
+            c.ev(*t, *e);
+        }
+        c.advance(end);
+        c.rule_set()
+    };
+    let us = 1_000_000u64;
+    let none = Vec::<&str>::new();
+    let timing = vec![OtgRule::RspTiming.id()];
+    let en = |t: u64| (t, Ev::SetB3RspEnable { ok: true, device_rsp_capable: true });
+    // TRSP_ENABLE 2 s / 1000 = 2 ms
+    assert_eq!(ev(1000, &[(0, Ev::Configured), en(1900 * us)], 1900 * us), none);
+    assert_eq!(ev(1000, &[(0, Ev::Configured), en(2100 * us)], 2100 * us), timing);
+    // TRSP_ACK 2 s / 1000, TRSP_CNF 100 ms / 1000 = 100 us, TRSP_WRST 100 us, and the error timers (3 s, 200 ms, 200 ms)
+    let hrr = |p: u8| Ev::HostRoleRequest { ntype: 4, phase: p, reserved_zero: true };
+    let swap = |ack: u64, cnf: u64, wrst: u64| [en(0), (10, hrr(1)), (10 + ack, Ev::SetNtfHostRel), (10 + ack + cnf, hrr(2)), (10 + ack + cnf + wrst, Ev::WarmReset)];
+    assert_eq!(ev(1000, &swap(1900 * us, 90 * us, 90 * us), 3_000 * us), none);
+    assert_eq!(ev(1000, &swap(2100 * us, 90 * us, 90 * us), 3_000 * us), timing);
+    assert_eq!(ev(1000, &swap(1900 * us, 110 * us, 90 * us), 3_000 * us), timing);
+    assert_eq!(ev(1000, &swap(1900 * us, 90 * us, 110 * us), 3_000 * us), timing);
+    assert_eq!(ev(1000, &[en(0), (10, hrr(1))], 2_900 * us), none);
+    assert_eq!(ev(1000, &[en(0), (10, hrr(1))], 3_100 * us), timing);
+    assert_eq!(ev(1000, &[en(0), (10, hrr(1)), (20, Ev::SetNtfHostRel)], 150 * us), none);
+    assert_eq!(ev(1000, &[en(0), (10, hrr(1)), (20, Ev::SetNtfHostRel)], 250 * us), timing);
+    assert_eq!(ev(1000, &[en(0), (10, hrr(1)), (20, Ev::SetNtfHostRel), (30, hrr(2))], 150 * us), none);
+    assert_eq!(ev(1000, &[en(0), (10, hrr(1)), (20, Ev::SetNtfHostRel), (30, hrr(2))], 250 * us), timing);
+    // scale 0 is scale 1
+    assert_eq!(ev(0, &[(0, Ev::Configured), en(1900 * us)], 1900 * us), none);
 }

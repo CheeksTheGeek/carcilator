@@ -108,6 +108,10 @@ module usb3_dev_pipe #(
   parameter integer LDM_GAP  = 3000,
   parameter integer LDM_MAX  = 3,
   parameter integer LDM_CAL  = 0,          // HUB: the PIPE and port pipeline of the requester in cycles, subtracted from the measured round trip (the timestamp planes of Figure 8-16, README 7.48)
+  parameter integer OTG      = 0,          // README 7.52: an RSP capable SS-OTG B-device (OTG and EH supplement 3.0): GET_DESCRIPTOR(OTG), SET_FEATURE(B3_RSP_ENABLE / NTF_HOST_REL), the HOST_ROLE_REQUEST device notifications; +OTGFAULT=n: 1 a reserved bit in the OTG descriptor (OTG3-1), 2 a reserved field in the notification (OTG3-2), 3 INITIATE before RSP is enabled (OTG3-3), 4 CONFIRM without NTF_HOST_REL (OTG3-4), 5 CONFIRM 15 us after it (OTG3-5)
+  parameter integer FWS      = 0,          // README 7.50: the FWStatus capability of the BOS descriptor, GET_FW_STATUS and SET_FW_STATUS (ECN USB FW Update, rule U3-X11); faults 125 (update state 02H), 126 (a reserved bit in the capability)
+  parameter integer ESS      = 0,          // README 7.49: the port starts in eSS.Disabled (7.5.1) and leaves it on the sideband events SBT<i> / SBC<i> (+SBT0=cycle +SBC0=code, i = 0..7; codes 1 VBUS valid, 2 VBUS invalid, 3 USB 2.0 bus reset, 4 directed, 5 directed into eSS.Disabled)
+  parameter integer ESSK     = 0,          // ESS: 0 the exit table of a peripheral's upstream port (7.5.1.2, with tDisabledCount), 1 that of a hub's upstream port (7.5.1.1.2 as the ECN UFP Exit Condition Clarification has it)
   parameter integer FB       = 0           // with NEG: a Polling.Active / Configuration / Idle timeout of a Gen 2x2 port goes to Polling.PortMatch with the next capability of Table 7-15 (Gen 2x1)
 ) (
   input  logic        pclk,
@@ -223,7 +227,7 @@ module usb3_dev_pipe #(
   localparam [7:0] K_COM = 8'hBC, K_SKP = 8'h3C, K_SDP = 8'h5C, K_EDB = 8'h7C, K_SHP = 8'hFB, K_END = 8'hFD, K_SLC = 8'hFE, K_EPF = 8'hF7;
   localparam integer S_RST = 0, S_RXD_Q = 1, S_RXD_A = 2, S_POLL_LFPS = 4, S_POLL_EQ = 5, S_POLL_ACT = 6, S_POLL_CFG = 7, S_POLL_IDLE = 8, S_U0 = 9,
                      S_UX = 10, S_REC_ACT = 11, S_REC_CFG = 12, S_REC_IDLE = 13, S_INACT = 14, S_UX_ENTER = 15, S_UX_EXIT = 17,
-                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21, S_TO = 22, S_COMP = 23, S_LOOP = 24, S_LOOP_X = 25, S_LOOPM = 26;
+                     S_HOT_ACT = 18, S_HOT_EXIT = 19, S_WARM = 20, S_PNEG = 21, S_TO = 22, S_COMP = 23, S_LOOP = 24, S_LOOP_X = 25, S_LOOPM = 26, S_DIS = 27;
   localparam integer LOOPM_BLK = 920;   // Gen 1x2 loopback master: test blocks per lane (900 and 20 fillers that wait for the echoes)
   localparam integer U_NONE = 0, U_IDLE = 1, U_TS1 = 2, U_TS2 = 3, U_TSEQ = 4, U_SKP = 5, U_LC = 6, U_HP = 7, U_DPP = 8,
                      U_SYNC = 9, U_SDS = 10, U_PAD = 11, U_DPH = 12;   // Gen 2 units
@@ -239,6 +243,13 @@ module usb3_dev_pipe #(
 
   // ---- state (all declared before use) ----
   integer st, cyc, t_st;
+  // eSS.Disabled (README 7.49): the sideband script, VBUS, tDisabledCount, the sub-phase (0 entering P3, 1 waiting for PhyStatus, 2 disabled, 3 leaving to P2), pending entry, qualified exit, exit delay
+  integer sb_t [0:7];
+  integer sb_c [0:7];
+  logic   fw_allowed, otg_en, otg_sent;
+  integer otg_f, otg_st, otg_pend, otg_t, otg_cfg_t, otg_v;
+  integer sb_i, sb_v, dis_cnt, dis_ph, ess_dly, ess_exits, ess_evs;
+  logic   ess_vbus, ess_pend, ess_go;
   logic   pd_wait;
   integer det_state;
   integer lf_ph, lf_tx_n, lf_rx_n, lf_rx_len, lf_sent_at_first;
@@ -561,7 +572,23 @@ module usb3_dev_pipe #(
     logic [15:0] st16, ch16;
     begin
       desc_byte = 8'h00;
-      if (which == 5) begin
+      if (which == 23) begin
+        // OTG descriptor (OTG supplement 3.0 Table 5-1): bLength 5, type 9, bmAttributes (D3 RSP capable; fault 1: D4 set), bcdOTG 0300H
+        case (i)
+          0: desc_byte = 5; 1: desc_byte = 9; 2: desc_byte = (otg_f == 1) ? 8'h18 : 8'h08; 4: desc_byte = 8'h03;
+          default: desc_byte = 0;
+        endcase
+      end else if (which == 20) begin
+        // BOS descriptor with the FWStatus capability (9.6.2.8, Table 9-22): 5 + 8 bytes; bmAttributes bit 0 hash supported, bit 1 firmware update disallow supported (fault 126: bit 2 set too)
+        case (i)
+          0: desc_byte = 5; 1: desc_byte = 8'h0f; 2: desc_byte = 13; 4: desc_byte = 1; 5: desc_byte = 8; 6: desc_byte = 8'h10; 7: desc_byte = 8'h11; 8: desc_byte = 1; 9: desc_byte = (fault == 7'd126) ? 8'h07 : 8'h03;
+          default: desc_byte = 0;
+        endcase
+      end else if (which == 21) begin
+        desc_byte = (i == 0) ? ((fault == 7'd125) ? 8'h02 : {7'd0, fw_allowed}) : 8'h00;   // GET_FW_STATUS wValue 0: the update state (00H disallowed, 01H allowed)
+      end else if (which == 22) begin
+        desc_byte = (i * 7 + 3) & 255;   // GET_FW_STATUS wValue 1: the image hash, 32 bytes (a fixed pattern, as crates/usb3/src/proto.rs)
+      end else if (which == 5) begin
         // the hub's device descriptor (class 9, protocol 3, MaxPacketSize0 2^9; crates/usb3/src/hub.rs `hub_device_descriptor`)
         case (i)
           0: desc_byte = 18;  1: desc_byte = 1;  3: desc_byte = 8'h03; 4: desc_byte = 9; 6: desc_byte = 3; 7: desc_byte = 9; 8: desc_byte = 8'h34; 9: desc_byte = 8'h12;
@@ -1737,8 +1764,16 @@ module usb3_dev_pipe #(
             end else if (rx_dpp[0] == 8'h80 && req == 8'd6) begin
               if (wval[15:8] == 8'd1) begin ctl_which = (HUB != 0) ? 5 : 1; ctl_len = 18; end
               else if (wval[15:8] == 8'd2) begin ctl_which = 2; ctl_len = CFG_TOTAL; end
+              else if (FWS != 0 && wval[15:8] == 8'd15) begin ctl_which = 20; ctl_len = 13; end   // BOS
+              else if (OTG != 0 && wval[15:8] == 8'd9) begin ctl_which = 23; ctl_len = 5; end   // OTG descriptor
               else ok = 0;
               if (ctl_len > wlen) ctl_len = wlen;
+            end else if (FWS != 0 && rx_dpp[0] == 8'h80 && req == 8'h1a && widx == 16'd0 && ((wval == 16'd0 && wlen == 16'd1) || (wval == 16'd1 && wlen == 16'd32))) begin
+              // GET_FW_STATUS (9.4.15): wValue 0 the update state in one byte, wValue 1 the image hash in 32 bytes
+              ctl_which = (wval == 16'd0) ? 21 : 22; ctl_len = wlen;
+            end else if (FWS != 0 && rx_dpp[0] == 8'h00 && req == 8'h1b && widx == 16'd0 && wlen == 16'd0 && wval <= 16'd1) begin
+              // SET_FW_STATUS (9.4.14): wValue 0 disallows, 1 allows further firmware updates
+              fw_allowed = wval[0];
             end else if (rx_dpp[0] == 8'hc0 && req == 8'h52) begin
               // vendor request C0h 52h (defined here): the isochronous OUT report
               ctl_which = 3; ctl_len = 8;
@@ -1759,9 +1794,15 @@ module usb3_dev_pipe #(
             end else if (rx_dpp[0] == 8'h00 && req == 8'd5) begin
               addr_pending = 1; new_addr = wval[6:0];
             end else if (rx_dpp[0] == 8'h00 && req == 8'd9) begin
-              configured = (wval[7:0] != 0); so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; iso_left = 0; iso_nseq = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
+              configured = (wval[7:0] != 0); otg_cfg_t = cyc; so_state = 0; so_seq = 0; so_pk = 0; so_sum = 0; so_erdy_due = 0; sp_state = 0; sp_seq = 0; iso_n = 0; sp_erdy_due = 0; iso_more = 0; iso_left = 0; iso_nseq = 0; io_expect = 0; io_skip = 0; io_pk = 0; io_sum = 0;
               out_expect = 0; in_next = 0; in_inflight = 0; lb_cnt = 0; lb_rd = 0; lb_wr = 0; lb_wptr = 0; lb_rptr = 0; out_nrdy = 0; in_nrdy = 0;
             end else if (rx_dpp[0] == 8'h00 && (req == 8'h30 || req == 8'h31)) begin
+            end else if (OTG != 0 && rx_dpp[0] == 8'h00 && req == 8'd3 && wval == 16'd52) begin
+              // SET_FEATURE(B3_RSP_ENABLE) (OTG3 5.2.2): the A-device enables RSP; INITIATE follows 3000 cycles later
+              otg_en = 1; otg_t = cyc;
+            end else if (OTG != 0 && rx_dpp[0] == 8'h00 && req == 8'd3 && wval == 16'd51) begin
+              // SET_FEATURE(NTF_HOST_REL) (OTG3 5.2.1, 5.4.1 step 2): the A-device releases the host role; CONFIRM follows 2500 cycles later (fault 5: 7500, past TRSP_CNF of the scaled run)
+              if (otg_st == 1 && otg_f != 4) begin otg_pend = 2; otg_t = cyc; end
             end else if (rx_dpp[0] == 8'h00 && req == 8'd3 && (wval == 16'd48 || wval == 16'd49)) begin
               // SET_FEATURE(U1_ENABLE / U2_ENABLE): the device may initiate U1 / U2 entry (9.4.9)
               if (wval == 16'd48) u1_en = 1; else u2_en = 1;
@@ -1920,6 +1961,10 @@ module usb3_dev_pipe #(
         end
         l_berc_i = l_berc_i + 2'd1;
         if (l_berc_i == 0) l_bcnt = l_bcnt + 1;
+      end else if (k && d == 8'h9C && l_bert) begin
+        // an invalid code group the PHY replaced by K28.4 (the 8b domain of E.3.12.1 / 7.5.11.3.1, ECN Gen 1 Pass-through Loopback): a BDAT symbol that cannot be right, counted as an error and sent on as K28.4
+        l_pend_com = 0; l_lfsr = lfsr_adv(l_lfsr); l_bdat = l_bdat + 1;
+        if (l_ec != 8'hff) l_ec = l_ec + 8'd1;
       end else if (!k && l_bert) begin
         l_pend_com = 0;
         want = lfsr_mask(l_lfsr); l_lfsr = lfsr_adv(l_lfsr);
@@ -2971,6 +3016,51 @@ module usb3_dev_pipe #(
     end
   endtask
 
+  // eSS.Disabled sideband (README 7.49): the events of the script at their cycles. An exit that qualifies (the table of 7.5.1.1.2 / 7.5.1.2.3 with the ECN UFP Exit Condition Clarification) sets ess_go,
+  // the port in eSS.Disabled leaves it for Rx.Detect; an entry (invalid VBUS, or directed into eSS.Disabled) is taken in Rx.Detect.Quiet. Faults: 121 the port leaves with no event, 122 it leaves 3 us
+  // after the event, 123 it leaves on a USB 2.0 bus reset although tDisabledCount is 3 (eSS.Disabled.Error), 124 it does not leave when directed (the text of R1.0).
+  task automatic ess_ev();
+    integer ev;
+    logic err;
+    begin
+      ev = 0;
+      err = (ESSK == 0 && dis_cnt >= 3);
+      if (sb_i < 8 && sb_t[sb_i] >= 0 && cyc >= sb_t[sb_i]) begin ev = sb_c[sb_i]; sb_i = sb_i + 1; ess_evs = ess_evs + 1; end
+      if (ev == 1) ess_vbus = 1;
+      if (ev == 2) begin
+        ess_vbus = 0; dis_cnt = 0;
+        if (st == S_DIS) dis_cnt = 1; else ess_pend = 1;
+      end
+      if (ev == 5 && st != S_DIS) ess_pend = 1;
+      if (st == S_DIS) begin
+        if (ev == 1 && !err) ess_go = 1;
+        if (ev == 3 && ESSK == 0 && (dis_cnt < 3 || fault == 7'd123)) ess_go = 1;
+        if (ev == 4 && !err && fault != 7'd124) ess_go = 1;
+        if (ev == 2) ess_go = 0;
+      end
+      if (ess_pend && st == S_RXD_Q) begin
+        ess_pend = 0; ess_go = 0;
+        dis_cnt = (dis_cnt >= 3) ? 3 : dis_cnt + 1;
+        st = S_DIS; dis_ph = 0; t_st = cyc;
+      end
+    end
+  endtask
+
+  initial begin
+    fw_allowed = 1; otg_en = 0; otg_sent = 0; otg_st = 0; otg_pend = 0; otg_t = 0; otg_cfg_t = 0; otg_f = 0; otg_v = 0;
+    if ($value$plusargs("OTGFAULT=%d", otg_v)) otg_f = otg_v;
+    sb_i = 0; sb_v = 0; dis_cnt = 0; dis_ph = 0; ess_dly = 0; ess_exits = 0; ess_evs = 0; ess_vbus = 0; ess_pend = 0; ess_go = 0;
+    sb_t[0] = -1; sb_c[0] = 0; sb_t[1] = -1; sb_c[1] = 0; sb_t[2] = -1; sb_c[2] = 0; sb_t[3] = -1; sb_c[3] = 0; sb_t[4] = -1; sb_c[4] = 0; sb_t[5] = -1; sb_c[5] = 0; sb_t[6] = -1; sb_c[6] = 0; sb_t[7] = -1; sb_c[7] = 0;
+    if ($value$plusargs("SBT0=%d", sb_v)) sb_t[0] = sb_v; if ($value$plusargs("SBC0=%d", sb_v)) sb_c[0] = sb_v;
+    if ($value$plusargs("SBT1=%d", sb_v)) sb_t[1] = sb_v; if ($value$plusargs("SBC1=%d", sb_v)) sb_c[1] = sb_v;
+    if ($value$plusargs("SBT2=%d", sb_v)) sb_t[2] = sb_v; if ($value$plusargs("SBC2=%d", sb_v)) sb_c[2] = sb_v;
+    if ($value$plusargs("SBT3=%d", sb_v)) sb_t[3] = sb_v; if ($value$plusargs("SBC3=%d", sb_v)) sb_c[3] = sb_v;
+    if ($value$plusargs("SBT4=%d", sb_v)) sb_t[4] = sb_v; if ($value$plusargs("SBC4=%d", sb_v)) sb_c[4] = sb_v;
+    if ($value$plusargs("SBT5=%d", sb_v)) sb_t[5] = sb_v; if ($value$plusargs("SBC5=%d", sb_v)) sb_c[5] = sb_v;
+    if ($value$plusargs("SBT6=%d", sb_v)) sb_t[6] = sb_v; if ($value$plusargs("SBC6=%d", sb_v)) sb_c[6] = sb_v;
+    if ($value$plusargs("SBT7=%d", sb_v)) sb_t[7] = sb_v; if ($value$plusargs("SBC7=%d", sb_v)) sb_c[7] = sb_v;
+  end
+
   // ---- reset values ----
   initial begin
     reset_n = 1'b0; power_down = 4'd2; tx_data = 8'h00; tx_data_k = 1'b0; tx_elec_idle = 1'b1; tx_detect_rx = 1'b0; rx_termination = 1'b0; rx_polarity = 1'b0;
@@ -3146,11 +3236,31 @@ module usb3_dev_pipe #(
     tx_start_block <= 1'b0;
     tx_sync_header <= 4'b0011;
     tx_data_valid <= 1'b1;
+    if (ESS != 0) ess_ev();
     case (st)
       S_RST: begin
         o_rst = (cyc >= 16);
         o_pd = 4'd2; o_txei = 1; o_txdet = 0; o_term = 1;
-        if (cyc >= 40 && (DSP == 0 || hub_pen[0])) begin st = S_RXD_A; t_st = cyc; det_state = 0; end
+        if (cyc >= 40 && (DSP == 0 || hub_pen[0])) begin
+          if (ESS != 0) begin st = S_DIS; t_st = cyc; dis_cnt = 1; dis_ph = 0; end   // power-on with VBUS not valid: eSS.Disabled (tDisabledCount 1)
+          else begin st = S_RXD_A; t_st = cyc; det_state = 0; end
+        end
+      end
+      S_DIS: begin
+        // eSS.Disabled (7.5.1): receiver termination removed, PowerDown P3 (defined here: the PHY is off), no LFPS, no detection; Rx.Detect starts when PowerDown leaves P3
+        o_txei = 1; o_txdet = 0;
+        case (dis_ph)
+          0: begin o_term = 0; o_pd = 4'd3; dis_ph = 1; end
+          1: if (phy_status) dis_ph = 2;
+          2: begin
+            if (fault == 7'd121 && cyc - t_st > 4000) ess_go = 1;
+            if (ess_go) begin
+              if (fault == 7'd122 && ess_dly < 1500) ess_dly = ess_dly + 1;
+              else begin ess_go = 0; ess_dly = 0; o_term = 1; o_pd = 4'd2; dis_ph = 3; end
+            end
+          end
+          default: if (phy_status) begin dis_ph = 0; ess_exits = ess_exits + 1; st = S_RXD_Q; t_st = cyc; end
+        endcase
       end
       S_RXD_Q: begin
         x2_on = 0; x2_pwr = 0; pol0 = 0; pol1 = 0;
@@ -3463,6 +3573,16 @@ module usb3_dev_pipe #(
               out_dw2 = 32'h0;
               out_has_dpp = 0;
               tx_pend = 1;
+            end else if (OTG != 0 && !otg_sent && configured && ((otg_en && cyc - otg_t >= 3000) || (otg_f == 3 && cyc - otg_cfg_t >= 100)) && got_adv && got_cred && !tx_pend && !out_valid && q_n == 0 && pm_state == 0) begin
+              // HOST_ROLE_REQUEST, RSP Phase INITIATE (OTG3 5.5, Table 5-5: Notification Type 4 at 1:4, RSP Phase at 1:8, the rest reserved); fault 4 follows it with CONFIRM at once
+              otg_sent = 1; otg_st = 1;
+              out_dw0 = {dev_addr, 20'h0, 5'b00100}; out_dw1 = 32'h0; out_dw1[3:0] = 4'd6; out_dw1[7:4] = 4'd4; out_dw1[9:8] = 2'b01; if (otg_f == 2) out_dw1[12] = 1'b1;
+              out_dw2 = 32'h0; out_has_dpp = 0; tx_pend = 1;
+              if (otg_f == 4) begin otg_pend = 2; otg_t = cyc; end
+            end else if (OTG != 0 && otg_pend == 2 && cyc - otg_t >= ((otg_f == 5) ? 7500 : (otg_f == 4) ? 100 : 2500) && got_adv && got_cred && !tx_pend && !out_valid && q_n == 0 && pm_state == 0) begin
+              otg_pend = 0; otg_st = 2;
+              out_dw0 = {dev_addr, 20'h0, 5'b00100}; out_dw1 = 32'h0; out_dw1[3:0] = 4'd6; out_dw1[7:4] = 4'd4; out_dw1[9:8] = 2'b10;
+              out_dw2 = 32'h0; out_has_dpp = 0; tx_pend = 1;
             end else if (DSP != 0 && u2lmp_pend && !tx_pend && !out_valid && got_adv && got_cred && lcq_n == 0 && pm_state == 0) begin
               // PORT_U2_TIMEOUT: the port's link sends a U2 Inactivity Timeout LMP (8.4.3, subtype 2, the value in DW0 bits 9..16) to its link partner (10.16.2.10)
               u2lmp_pend = 0;

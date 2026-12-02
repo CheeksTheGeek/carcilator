@@ -106,3 +106,17 @@ The one equivalent mutant: `rev.rs` `fold_all`, `let mut m = 0u32` -> `1`: bit 0
 
 Not mutated: the Mac glue (`go_disabled`, `ess_event`, `skp_factor`), the Rust device's FWStatus requests, `SymTx2::odd_dc` and the loopback slave's K28.4 count (each is exercised by a version test that fails without it, not by a rule
 emission site), and `tools/usb3/run_all.sh` (its runs are the gate: a fault run counts only through its own rule ID).
+
+## Second revision item: the re-timer model, OTG 3.0 timer scaling (README 7.49 .. 7.54)
+
+Same tool and method (`tools/mutate/mutate.py`, one release build and the targeted test binaries `otg3`, `retimer_line`, `versions`, `boundary_ecn`, `catalogue` per mutant, three workers, every process under `prlimit --as=8589934592`, mutant timeout 2400 s; a kill is a failing test). Scope: the rule code the item changed or added: every emission site of
+`otg3.rs` (the checker's times are now divided by a scale factor) and `retimer.rs` (`RetimerChecker` and, as token mutants over lines 90 .. 290, the new model code: `BurstDet`, `Observer`, `ReTimer`). `ssic.rs` and `ess.rs` rule code is unchanged (a packet layout test and an accessor were added). Per-mutant status: `mutation-results/ecn2-final.tsv`.
+
+| file | mutants | not compiled | killed | equivalent | unexplained |
+|---|---|---|---|---|---|
+| `usb3/src/otg3.rs` | 44 | 0 | 44 | 0 | **0** |
+| `usb3/src/retimer.rs` (checker and model region) | 61 | 17 | 35 | 9 | **0** |
+
+The first round left 31 survivors in the model region (the burst length and repeat limits, the 30 / 75 us fault timers, the handshake and burst counts of the observer, the exit comparison, the TSEQ count and the disparity retry of the forwarder); the tests `a_burst_is_polling_lfps_from_0_5_to_1_5_us_and_consecutive_within_15_us`,
+`the_observer_logs_the_handshake_at_the_second_burst_and_the_four_bursts_after_the_first` and `the_exit_is_due_to_the_tick_and_the_tseq_ordered_sets_follow` (`tests/retimer_line.rs`) pin them; the disparity retry (a group in the wrong column still gives its symbol, so the retry changed nothing) was dead code and was removed. The nine that remain are equivalent:
+`BURST_MIN_PS` 500_000 -> 499_999, `BURST_MAX_PS` 1_500_000 -> 1_500_001 and `REPEAT_MAX_PS` 15_000_000 -> 15_000_001 (inclusive bounds moved outward by 1 ps: every burst start and end is a multiple of the 2000 ps tick, so no comparison changes; the inward moves are killed), the 30_000_000 -> 29_999_999 and 75_000_000 -> 74_999_999 timers (`t >= hs + T - 1 ps` is first true at the same tick as `t >= hs + T`; the +1 ps moves are killed by the exact open instant), `self.consec = 0` -> 1 in the rejected-burst branch (redundant: `prev_start = None` makes the next burst restart the count at 1), and the three array lengths of `Observer` (`[BurstDet; 2]` -> 3: only indices 0 and 1 are used).

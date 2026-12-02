@@ -26,6 +26,9 @@ use usb3::hdr::NOTIF_FUNCTION_WAKE;
 use usb3::hub::{BH_PORT_RESET, C_BH_PORT_RESET, PC_BH_RESET, PORT_U1_TIMEOUT, PORT_U2_TIMEOUT, C_PORT_CONNECTION, C_PORT_LINK_STATE, C_PORT_RESET, Hub, PC_CONNECTION, PC_LINK_STATE, PC_RESET, PORT_LINK_STATE, PORT_POWER, PORT_RESET, PS_CONNECTION, PS_ENABLE, PS_POWER, hub_descriptor, hub_device_descriptor};
 use usb3::mac::{Fault, G2_TICK_PS, Item, L, LbCmd, TICK_PS, Timing, Ux};
 use usb3::proto::{EP_ISO, EP_ISO_OUT, EP_STREAM, EP_STREAM_OUT, Host, ISO_MPS, Job};
+use usb3::ess::{EssChecker, Ev as EssEv, Kind as EssKind};
+use usb3::otg3::{Ev as OtgEv, OtgRule, RspChecker, check_otg_descriptor};
+use usb3::retimer::{Observer, ReTimer, RetimerChecker, RtFault, RtMode};
 use usb3::sym::Sym;
 use usb3_pipe::checker::PipeChecker;
 use usb3::hubchk::{HubCfg, HubChecker, HubEv};
@@ -43,6 +46,9 @@ const HUB_RESP_EXTRA_NS: u64 = 2 * 400 + 40;
 const NLINKS: usize = 6;
 
 const PRINT_LIMIT: usize = 40;
+
+mod ssic_mon;
+pub use ssic_mon::SsicMon;
 
 /// A PIPE checker; `assoc`: the MAC associates BH0 and BH1 (README 7.44).
 fn pipe_chk(assoc: bool) -> PipeChecker {
@@ -133,11 +139,11 @@ struct DownRig {
     ov: PhySigs,
 }
 
-fn idx_in(init: &Init<'_>, n: &str) -> usize {
+pub(crate) fn idx_in(init: &Init<'_>, n: &str) -> usize {
     init.input_index(n).unwrap_or_else(|| panic!("usb3-pipe-carc: instance {} has no input port `{n}`", init.instance))
 }
 
-fn idx_out(init: &Init<'_>, n: &str) -> usize {
+pub(crate) fn idx_out(init: &Init<'_>, n: &str) -> usize {
     init.output_index(n).unwrap_or_else(|| panic!("usb3-pipe-carc: instance {} has no output port `{n}`", init.instance))
 }
 
@@ -399,12 +405,56 @@ pub struct Usb3PipeHost {
     down: Vec<DownRig>,
     sp: Vec<[SidePorts; 2]>,
     printed_h: usize,
+    /// `+USB3_RETIMER`: a re-timer in the line (README 13, `usb3::retimer`).
+    rt: Option<RtRig>,
+    ess: Option<EssRig>,
+    otg: Option<OtgRig>,
+    /// Violations of the rule sets that are not `usb3::rules::Rule` (OTG3-n, SSIC-n): (rule ID, message); they end the run like a link violation.
+    ext_v: Vec<(&'static str, String)>,
+    ext_printed: usize,
+    /// `+USB3_LINEERR=n`: the line corrupts the nth 10-bit group the loopback master sends in Loopback.Active (an all-zero group, invalid in 8b/10b) on its way to the slave's PHY; the link checker taps the
+    /// line before it (the master's logical stream), so what the slave sends back for it is visible there (README 7.51, rule `U3-B8`).
+    line_err: u32,
+    line_err_n: u32,
+    /// Counters of the features of this file appended to the PASS line.
+    extra_cnt: Vec<(&'static str, u64)>,
     /// One hub checker per RTL hub (README 7.47): fed with the events of the link checkers above and below it.
     hubchk: Vec<HubChecker>,
     n_hub_ports: usize,
 }
 
 /// The hub in front of the device (Gen 1 only): the host model talks to its upstream port over a wire of its own (checked by `chk`), its downstream port 1 is the PHY's partner.
+/// A re-timer between the host's line and the PHY of the RTL (`+USB3_RETIMER[=r1.0]`, `+USB3_RTFAULT=1 / 2`): the host's line `h2d` ends at its port 0, its port 1 puts the line of the PHY, the
+/// PHY's output goes to its port 1 and port 0 puts `d2h`. `mon` and `chk` are the observer and rule `U3-R1` over the line items at its ports.
+struct RtRig {
+    rt: ReTimer,
+    to_phy: LWire,
+    from_phy: LWire,
+    mon: Observer,
+    chk: RetimerChecker,
+    dbg: (usb3::retimer::SpeedDetect, Option<u64>),
+}
+
+/// eSS.Disabled of the RTL (README 7.49, `ESS`): the sideband script (cycle, code) the testbench gives the RTL as `+SBT<i>` / `+SBC<i>` is the log of the events the checker is told; the instant the port
+/// starts Rx.Detect is the PowerDown pins leaving P3 (defined here: eSS.Disabled = P3, receiver termination removed) or a receiver detection request.
+struct EssRig {
+    chk: EssChecker,
+    evs: Vec<(u64, u8)>,
+    next: usize,
+    prev_pd: u8,
+    prev_det: bool,
+    exits: u64,
+}
+
+/// The role swap protocol over the USB 3 bench (README 7.52, `+USB3_OTGPROG`): the host program leaves marks (`Job::Mark`) at the steps of the protocol and this turns each into an event of the checker
+/// of `usb3::otg3` at the cycle it appears; the Table 5-4 times are divided by `+USB3_OTG_SCALE` (default 10000).
+struct OtgRig {
+    chk: RspChecker,
+    seen: usize,
+    nseen: usize,
+    events: u64,
+}
+
 struct HubRig {
     hub: Hub,
     h2u: usb3::sim::Wire,
@@ -841,6 +891,41 @@ impl Foreign for Usb3PipeHost {
                 host.jobs.push_back(Job::BulkIn { expect: data });
             }
         }
+        // +USB3_FWPROG (the RTL needs FWS, README 7.50): the firmware status ECN's requests: GET_DESCRIPTOR(BOS), GET_FW_STATUS (state, hash), SET_FW_STATUS (disallow), GET_FW_STATUS, SET_FW_STATUS (allow)
+        if init.test_plusarg("USB3_FWPROG") {
+            let ctl = |s: [u8; 8]| Job::Control { setup: s, out: Vec::new() };
+            host.jobs.push_back(ctl([0x80, 6, 0, 0x0f, 0, 0, 0xff, 0]));
+            host.jobs.push_back(Job::ExpectIn(vec![5, 0x0f, 13, 0, 1, 8, 0x10, 0x11, 1, 3, 0, 0, 0]));
+            host.jobs.push_back(ctl([0x80, 0x1a, 0, 0, 0, 0, 1, 0]));
+            host.jobs.push_back(Job::ExpectIn(vec![1]));
+            host.jobs.push_back(ctl([0x80, 0x1a, 1, 0, 0, 0, 32, 0]));
+            host.jobs.push_back(Job::ExpectIn((0..32u8).map(|i| i.wrapping_mul(7).wrapping_add(3)).collect()));
+            host.jobs.push_back(ctl([0x00, 0x1b, 0, 0, 0, 0, 0, 0]));
+            host.jobs.push_back(ctl([0x80, 0x1a, 0, 0, 0, 0, 1, 0]));
+            host.jobs.push_back(Job::ExpectIn(vec![0]));
+            host.jobs.push_back(ctl([0x00, 0x1b, 1, 0, 0, 0, 0, 0]));
+            host.jobs.push_back(ctl([0x80, 0x1a, 0, 0, 0, 0, 1, 0]));
+            host.jobs.push_back(Job::ExpectIn(vec![1]));
+        }
+        // +USB3_OTGPROG (the RTL needs OTG, README 7.52): the role swap of OTG supplement 3.0 5.4.1: the OTG descriptor, SET_FEATURE(B3_RSP_ENABLE), the device's INITIATE notification,
+        // SET_FEATURE(NTF_HOST_REL) (+USB3_OTG_HOSTLATE=ticks later), the device's CONFIRM, a Warm Reset
+        if init.test_plusarg("USB3_OTGPROG") {
+            let ctl = |s: [u8; 8]| Job::Control { setup: s, out: Vec::new() };
+            host.jobs.push_back(Job::Mark(1));
+            host.jobs.push_back(ctl([0x80, 6, 0, 9, 0, 0, 5, 0]));
+            host.jobs.push_back(Job::Mark(2));
+            host.jobs.push_back(ctl([0x00, 3, 52, 0, 0, 0, 0, 0]));
+            host.jobs.push_back(Job::Mark(3));
+            host.jobs.push_back(Job::WaitNotification(4));
+            host.jobs.push_back(Job::Mark(4));
+            host.jobs.push_back(Job::Delay(init.plusarg("USB3_OTG_HOSTLATE=").and_then(|v| v.parse().ok()).unwrap_or(10)));
+            host.jobs.push_back(ctl([0x00, 3, 51, 0, 0, 0, 0, 0]));
+            host.jobs.push_back(Job::Mark(5));
+            host.jobs.push_back(Job::WaitNotification(4));
+            host.jobs.push_back(Job::Mark(6));
+            host.jobs.push_back(Job::Mark(7));
+            host.jobs.push_back(Job::WarmReset);
+        }
         // +USB3_LANESKEW=n (two-lane runs): the host's lane 1 trails lane 0 by n lane ticks of 2000 ps; 3 is within Table 6-34 (the RTL de-skews), 4 is not (U3-W1)
         if let Some(n) = init.plusarg("USB3_LANESKEW=").and_then(|v| v.parse::<u32>().ok()) {
             host.mac.fault = usb3::mac::Fault::LaneSkew(n);
@@ -1096,6 +1181,34 @@ impl Foreign for Usb3PipeHost {
             }).collect() },
             sp: (0..NLINKS).map(|i| [SidePorts::new(init, &format!("d{i}_")), SidePorts::new(init, &format!("v{i}_"))]).collect(),
             printed_h: 0,
+            rt: init.test_plusarg("USB3_RETIMER").then(|| RtRig {
+                // +USB3_RETIMER: a re-timer implementing the ECNs (a timer per port); +USB3_RETIMER=r1.0 the single timer of R1.0; +USB3_RTFAULT=1 / 2 its exit 30 us / 75 us after the handshake
+                rt: ReTimer::new(
+                    if init.plusarg("USB3_RETIMER=").is_some_and(|v| v == "r1.0") { RtMode::Single } else { RtMode::PerPort },
+                    match init.plusarg("USB3_RTFAULT=").and_then(|v| v.parse::<u8>().ok()) { Some(1) => RtFault::Early, Some(2) => RtFault::Late, _ => RtFault::None },
+                    tseq,
+                ),
+                to_phy: LWire::default(),
+                from_phy: LWire::default(),
+                mon: Observer::default(),
+                chk: RetimerChecker::new(rev),
+                dbg: Default::default(),
+            }),
+            extra_cnt: Vec::new(),
+            ext_v: Vec::new(),
+            ext_printed: 0,
+            otg: init.test_plusarg("USB3_OTGPROG").then(|| OtgRig { chk: RspChecker::with_scale(init.plusarg("USB3_OTG_SCALE=").and_then(|v| v.parse().ok()).unwrap_or(10000)), seen: 0, nseen: 0, events: 0 }),
+            line_err: init.plusarg("USB3_LINEERR=").and_then(|v| v.parse().ok()).unwrap_or(0),
+            line_err_n: 0,
+            ess: (init.param_int("ESS").unwrap_or(0) != 0).then(|| {
+                let mut evs: Vec<(u64, u8)> = (0..8)
+                    .filter_map(|i| Some((init.plusarg(&format!("SBT{i}="))?.parse::<u64>().ok()?, init.plusarg(&format!("SBC{i}="))?.parse::<u8>().ok()?)))
+                    .collect();
+                evs.sort();
+                let mut chk = EssChecker::new(if init.param_int("ESSK").unwrap_or(0) != 0 { EssKind::HubUfp } else { EssKind::PeriphUfp }, rev);
+                chk.enter(0);
+                EssRig { chk, evs, next: 0, prev_pd: 2, prev_det: false, exits: 0 }
+            }),
             hubchk: (0..hubs).map(|h| HubChecker::new(HubCfg { depth: h as u8, nports: ndp, w_hub_delay_ns: u64::from(RTL_HUB_DELAY_NS), link_delay_units: 0, ldm_flight_ps: wire_ps, q_probe: if init.param_int("HUBT").unwrap_or(0) & 32 != 0 { 8 } else { 0 }, port_mbps: Vec::new(), warm_ps: if warm != 0 { warm * TICK_PS * 12 / 10 } else { 120_000_000_000 } })).collect(),
             n_hub_ports: ndp,
             comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false, npat: if neg && hcap2 { 17 } else { 9 }, ping_lane: init.plusarg("USB3_PINGLANE=").and_then(|v| v.parse().ok()).unwrap_or(0) }),
@@ -1127,6 +1240,63 @@ impl Foreign for Usb3PipeHost {
             rx_eidetect_disable: false,
         };
         let _ = x;
+        let t_now = io.time();
+        if let Some(o) = self.otg.as_mut() {
+            // a HOST_ROLE_REQUEST device notification (Notification Type 4) at the cycle it arrives
+            while o.nseen < self.host.stats.notifications.len() {
+                let (ntype, dnp) = self.host.stats.notifications[o.nseen];
+                o.nseen += 1;
+                if ntype == 4 {
+                    o.chk.ev(t_now, OtgEv::HostRoleRequest { ntype, phase: (dnp & 3) as u8, reserved_zero: dnp >> 2 == 0 });
+                }
+            }
+            while o.seen < self.host.stats.marks.len() {
+                let (code, desc, _) = self.host.stats.marks[o.seen].clone();
+                o.seen += 1;
+                o.events += 1;
+                match code {
+                    1 => o.chk.ev(t_now, OtgEv::Configured),
+                    2 => {
+                        if let Some(m) = check_otg_descriptor(&desc, true) {
+                            self.ext_v.push((OtgRule::Descriptor.id(), m));
+                        }
+                    }
+                    3 => o.chk.ev(t_now, OtgEv::SetB3RspEnable { ok: true, device_rsp_capable: true }),
+                    5 => o.chk.ev(t_now, OtgEv::SetNtfHostRel),
+                    7 => o.chk.ev(t_now, OtgEv::WarmReset),
+                    _ => {}
+                }
+            }
+            o.chk.advance(t_now);
+            let v = std::mem::take(&mut o.chk.v);
+            self.ext_v.extend(v.into_iter().map(|x| (x.rule.id(), x.msg)));
+        }
+        if let Some(e) = self.ess.as_mut() {
+            while e.next < e.evs.len() && self.cyc >= e.evs[e.next].0 {
+                let c = e.evs[e.next].1;
+                e.next += 1;
+                match c {
+                    1 => e.chk.ev(t_now, EssEv::VbusValid),
+                    2 => {
+                        e.chk.ev(t_now, EssEv::VbusInvalid);
+                        e.chk.enter(t_now);
+                    }
+                    3 => e.chk.ev(t_now, EssEv::Usb2BusReset),
+                    4 => e.chk.ev(t_now, EssEv::Directed),
+                    5 => e.chk.enter(t_now),
+                    _ => {}
+                }
+            }
+            if (e.prev_pd == 3 && m.power_down != 3) || (m.tx_detect_rx && !e.prev_det) {
+                e.exits += u64::from(e.chk.disabled());
+                e.chk.rx_detect(t_now);
+            }
+            e.chk.advance(t_now);
+            let v = std::mem::take(&mut e.chk.v);
+            self.ext_v.extend(v.into_iter().map(|x| (x.rule.id(), x.msg)));
+            e.prev_pd = m.power_down;
+            e.prev_det = m.tx_detect_rx;
+        }
         let m1 = MacSigs {
             power_down: if io.input_has_x(p.power_down1) { 2 } else { (io.input_u64(p.power_down1) & 3) as u8 },
             tx_data: (io.input_u64(p.tx_data1) & 0xff) as u8,
@@ -1152,7 +1322,36 @@ impl Foreign for Usb3PipeHost {
             self.host_step();
         }
         // the PHY samples the host's line at this edge before a host tick at this very instant puts its output (a receiver sees what was put strictly before its instant)
-        let line_in = self.h2d.sample(t);
+        let mut rt_tx0: Option<LineItem> = None;
+        let rt_per = if self.rate() == 1 { G2_TICK_PS } else { TICK_PS };
+        let line_in = if let Some(r) = self.rt.as_mut() {
+            let per = rt_per;
+            let rx0 = self.h2d.sample(t);
+            let rx1 = r.from_phy.sample(t);
+            // what the re-timer put at an earlier tick reaches the PHY now (a receiver sees what was put strictly before its instant)
+            let to_phy = r.to_phy.sample(t);
+            let tx = r.rt.step(t, [rx0, rx1]);
+            r.mon.step(t, [rx0, rx1], tx);
+            if self.trace {
+                let l = r.rt.log();
+                if r.dbg != (l, r.rt.open_at()) {
+                    r.dbg = (l, r.rt.open_at());
+                    self.trace_log.push(format!("RETIMER t={t} hs={:?} bursts={:?} open={:?}", l.hs, l.bursts, r.rt.open_at()));
+                }
+            }
+            r.to_phy.put(tx[1], t, per);
+            rt_tx0 = Some(tx[0]);
+            to_phy
+        } else {
+            self.h2d.sample(t)
+        };
+        let line_in = match line_in {
+            LineItem::Code(_) if self.line_err > 0 && self.host.mac.st == L::LoopActive => {
+                self.line_err_n += 1;
+                if self.line_err_n == self.line_err { LineItem::Code(0) } else { line_in }
+            }
+            other => other,
+        };
         // the compliance tester puts its output after the PHY sampled this edge (as a host tick at the same instant does)
         if self.comp.is_some() {
             self.comp_step(t);
@@ -1197,7 +1396,16 @@ impl Foreign for Usb3PipeHost {
             (ph, line_out)
         };
         self.lchk.feed_ps(1, t, line_out);
-        self.d2h.put(line_out, t, if self.rate() == 1 { G2_TICK_PS } else { TICK_PS });
+        let per_out = if self.rate() == 1 { G2_TICK_PS } else { TICK_PS };
+        if let Some(x) = rt_tx0 {
+            // the re-timer's output towards the host goes on the line after the host's ticks of this instant (as the PHY's output does)
+            self.d2h.put(x, t, per_out);
+        }
+        if let Some(r) = self.rt.as_mut() {
+            r.from_phy.put(line_out, t, per_out);
+        } else {
+            self.d2h.put(line_out, t, per_out);
+        }
         for (li, d) in self.down.iter_mut().enumerate() {
             // a link below an RTL hub: the hub's downstream port and the device (or the next hub), each behind a PHY, the PHYs facing each other (one symbol time of wire)
             let md = self.sp[li][0].mac(io);
@@ -1448,6 +1656,13 @@ impl Usb3PipeHost {
                 self.first_violation.get_or_insert(self.cyc);
             }
         }
+        while self.ext_printed < self.ext_v.len() {
+            if !self.quiet && self.ext_printed < PRINT_LIMIT {
+                io.print(&format!("USB3 VIOLATION [{}] {}: {}\n", self.name, self.ext_v[self.ext_printed].0, self.ext_v[self.ext_printed].1));
+            }
+            self.ext_printed += 1;
+            self.first_violation.get_or_insert(self.cyc);
+        }
         let pv = &self.pchk.v;
         while self.printed_p < pv.len() {
             if !self.quiet && self.printed_p < PRINT_LIMIT {
@@ -1517,13 +1732,33 @@ impl Usb3PipeHost {
             let v = std::mem::take(&mut rig.chk.v);
             self.lchk.v.extend(v);
         }
-        let (nl, np) = (self.lchk.v.len(), self.pchk.v.len());
+        if let Some(o) = self.otg.as_ref() {
+            self.extra_cnt.push(("otg_marks", o.events));
+        }
+        if let Some(e) = self.ess.as_mut() {
+            e.chk.advance(self.now_ps);
+            let v = std::mem::take(&mut e.chk.v);
+            self.ext_v.extend(v.into_iter().map(|x| (x.rule.id(), x.msg)));
+            self.extra_cnt.push(("ess_exits", e.exits));
+            self.extra_cnt.push(("ess_events", e.next as u64));
+        }
+        if let Some(r) = self.rt.as_mut() {
+            r.chk.observe(&r.mon.log, r.mon.rx_eq, self.now_ps);
+            let v = std::mem::take(&mut r.chk.v);
+            self.lchk.v.extend(v);
+            self.extra_cnt.push(("rt", u64::from(r.mon.rx_eq.is_some())));
+            self.extra_cnt.push(("rt_skew_ns", r.mon.log.hs[0].zip(r.mon.log.hs[1]).map_or(0, |(a, b)| a.abs_diff(b) / 1000)));
+        }
+        // the re-timer and eSS.Disabled checks above add violations at the end of the run
+        let violated = violated || !self.lchk.v.is_empty() || !self.ext_v.is_empty();
+        let (nl, np) = (self.lchk.v.len() + self.ext_v.len(), self.pchk.v.len());
         for v in &self.lchk.v[self.printed_l.min(nl)..] {
             io.print(&format!("USB3 VIOLATION [{}] {v}\n", self.name));
         }
-        let mut ids: Vec<&str> = self.lchk.v.iter().map(|v| v.rule.id()).chain(self.pchk.v.iter().map(|v| v.rule.id())).collect();
+        let mut ids: Vec<&str> = self.lchk.v.iter().map(|v| v.rule.id()).chain(self.pchk.v.iter().map(|v| v.rule.id())).chain(self.ext_v.iter().map(|v| v.0)).collect();
         ids.sort_unstable();
         ids.dedup();
+        let extra: String = self.extra_cnt.iter().map(|(k, v)| format!(" {k}={v}")).collect();
         let s = &self.host.stats;
         let m = &self.host.mac.stats;
         if violated || s.failed.is_some() {
@@ -1540,9 +1775,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}{hub}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} sin_streams={} sin_pkts={} sin_bursts={} sin_retries={} sin_deferred={} sl_bcnt={} sl_bdat={} sl_brst={} hub_fwd={} hub_def={} hub_itp={} hub_rst={} hub_abt={} hub_ns={} hub_pm={} hub_prop={} hub_map={} hub_arb={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} sin_streams={} sin_pkts={} sin_bursts={} sin_retries={} sin_deferred={} sl_bcnt={} sl_bdat={} sl_brst={} hub_fwd={} hub_def={} hub_itp={} hub_rst={} hub_abt={} hub_ns={} hub_pm={} hub_prop={} hub_map={} hub_arb={} cycles={}{} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, s.sin_streams, s.sin_pkts, s.sin_bursts, s.sin_retries, s.sin_deferred, self.host.mac.loopback().bcnt_tx, self.host.mac.loopback().bdat_rx, self.host.mac.loopback().brst_rx, self.hubchk.iter().map(|h| h.forwarded).sum::<u64>(), self.hubchk.iter().map(|h| h.deferred).sum::<u64>(), self.hubchk.iter().map(|h| h.itps).sum::<u64>(), self.hubchk.iter().map(|h| h.resets).sum::<u64>(), self.hubchk.iter().map(|h| h.aborted).sum::<u64>(), self.hubchk.iter().map(|h| h.max_delay_ps).max().unwrap_or(0) / 1000, self.hubchk.iter().map(|h| h.pm_entries).sum::<u64>(), self.hubchk.iter().map(|h| h.props).sum::<u64>(), self.hubchk.iter().map(|h| h.status_maps).sum::<u64>(), self.hubchk.iter().map(|h| h.arbitrations).sum::<u64>(), self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, s.sin_streams, s.sin_pkts, s.sin_bursts, s.sin_retries, s.sin_deferred, self.host.mac.loopback().bcnt_tx, self.host.mac.loopback().bdat_rx, self.host.mac.loopback().brst_rx, self.hubchk.iter().map(|h| h.forwarded).sum::<u64>(), self.hubchk.iter().map(|h| h.deferred).sum::<u64>(), self.hubchk.iter().map(|h| h.itps).sum::<u64>(), self.hubchk.iter().map(|h| h.resets).sum::<u64>(), self.hubchk.iter().map(|h| h.aborted).sum::<u64>(), self.hubchk.iter().map(|h| h.max_delay_ps).max().unwrap_or(0) / 1000, self.hubchk.iter().map(|h| h.pm_entries).sum::<u64>(), self.hubchk.iter().map(|h| h.props).sum::<u64>(), self.hubchk.iter().map(|h| h.status_maps).sum::<u64>(), self.hubchk.iter().map(|h| h.arbitrations).sum::<u64>(), self.cyc, extra
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

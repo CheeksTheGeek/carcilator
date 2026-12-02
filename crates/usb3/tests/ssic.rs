@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! SuperSpeed Inter-Chip supplement 1.02 (`usb3::ssic`): the RRAP codec and checker (`SSIC-1 .. SSIC-6`), the Table 3-2 link timers on the Gen 1 models, and the section table
 //! (`docs/ref/usb3/ssic.md`, generated and gated against the supplement's headings). Rust level only: the SSIC physical layer is the M-PHY, which the PIPE based Carcilator
-//! testbench does not have, so there is no Carcilator run (stated in `ssic.md`).
+//! testbench does not have; the RRAP packets themselves run over a defined-here serial interface in the Carcilator testbench `tb_ssic.sv` (README 7.53).
 
 use std::collections::BTreeSet;
 use usb3::ssic::*;
@@ -209,8 +209,8 @@ fn render_sections() -> String {
         "<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->\n# SuperSpeed Inter-Chip (SSIC) supplement 1.02: what is modelled\n\nGenerated from `usb3::ssic::SECTIONS` by `crates/usb3/tests/ssic.rs` (`USB3_WRITE_CATALOGUE=1`); the test checks that every numbered heading of the supplement \
 (`superspeed_inter-chip_supplement_1_02_19may2014.txt`) has a row. SSIC is USB 3.0 over the MIPI M-PHY: the M-PHY (electrical layer, LS-MODE / HS-BURST / STALL / HIBERN8 state machine, attribute tables) and the PHY Adapter's symbol mapping are not USB link behaviour and \
 are not modelled. What the supplement specifies as a digital protocol of its own is the Remote Register Access Protocol (RRAP, 2.5.2): packet codec, a Target, the checker with rules `SSIC-1 .. SSIC-6` (`ssic_rules.md`), and the \
-Table 3-2 timers as a Gen 1 timing profile. They run at the Rust level (negatives in `tests/ssic.rs`); there is **no Carcilator run**: the testbench's DUT is an RTL USB 3 device controller behind PIPE, which has no M-PHY, no PWM-BURST and no RRAP pins. The \
-packet layout of Figure 2-1 is read from the text of the extract (fields in byte columns; the bit extents inside a byte are inferred).\n\n\
+Table 3-2 timers as a Gen 1 timing profile. They run at the Rust level (negatives in `tests/ssic.rs`) and in Carcilator (`tb_ssic.sv`: an SV RRAP Master and Target over a serial interface that is **defined here**, one bit per 1 MHz clock, byte 0 first, bit 0 first, watched by the checker, with fault runs for \
+SSIC-1 .. SSIC-6; the PIPE testbench itself has no M-PHY). The packet layout of Figure 2-1 was **verified against the rendered figure** (page 23 of the PDF: P = byte 3 bit 7, Rsvd, Data = byte 2, LowerAddr = byte 1, UpperAddr = byte 0 bits 7..4, Rsvd bits 3..2, type bits 1..0), `the_packet_bit_layout_is_the_one_of_figure_2_1`.\n\n\
 Classes: **modelled** (here), **reused** (the USB 3.x model or rule applies unchanged), **gap** (digital and specified, not modelled: the note says why), **M-PHY** (physical layer / M-PHY, nothing for a USB link model), **info**.\n\n| Section | Title | Class | Rules | Note |\n|---|---|---|---|---|\n",
     );
     for x in SECTIONS {
@@ -282,4 +282,32 @@ fn the_ssic_time_limits_and_reserved_bits_of_the_target_are_pinned() {
     c.master(0, cmd_w(1, 2, 0) ^ 1 << 31);
     c.advance(500 * MS);
     assert_eq!(c.rule_set(), vec![SsicRule::Parity.id()]);
+}
+
+/// Figure 2-1 (page 23 of the supplement, read from the rendered figure): the bit extents of every packet type, field by field.
+#[test]
+fn the_packet_bit_layout_is_the_one_of_figure_2_1() {
+    // Write Command: byte 3 = P (bit 7) + Rsvd (6..0); byte 2 = Data; byte 1 = LowerAddr; byte 0 = UpperAddr (7..4), Rsvd (3..2), type 00 (1..0)
+    let w = Packet { kind: Kind::WriteCmd, data: 0xa5, lower: 0x3c, upper: 0x9 }.encode();
+    assert_eq!(w & 3, 0b00);
+    assert_eq!((w >> 2) & 3, 0, "Rsvd 3..2");
+    assert_eq!((w >> 4) & 15, 0x9, "UpperAddr 7..4 of byte 0");
+    assert_eq!((w >> 8) & 0xff, 0x3c, "LowerAddr = byte 1");
+    assert_eq!((w >> 16) & 0xff, 0xa5, "Data = byte 2");
+    assert_eq!((w >> 24) & 0x7f, 0, "Rsvd 6..0 of byte 3");
+    assert_eq!(w.count_ones() & 1, 1, "P (bit 31) makes the parity of the 32 bits odd");
+    // Write Response: P, Rsvd (all the rest), type 01
+    let w = Packet { kind: Kind::WriteRsp, data: 0xff, lower: 0xff, upper: 0xf }.encode();
+    assert_eq!(w & 0x7fff_ffff, 0b01, "a Write Response is the type and P only");
+    // Read Command: Rsvd over byte 3 (6..0) and byte 2, LowerAddr, UpperAddr, Rsvd 3..2, type 10
+    let w = Packet { kind: Kind::ReadCmd, data: 0xff, lower: 0x81, upper: 0x6 }.encode();
+    assert_eq!(w & 0x7fff_ffff, 0b10 | (0x6 << 4) | (0x81 << 8), "a Read Command has no Data");
+    // Read Response: P, Rsvd, Data = byte 2, Rsvd over bytes 1 and 0 (7..2), type 11
+    let w = Packet { kind: Kind::ReadRsp, data: 0x5a, lower: 0xff, upper: 0xf }.encode();
+    assert_eq!(w & 0x7fff_ffff, 0b11 | (0x5a << 16), "a Read Response is Data and the type");
+    // decode is the inverse and sees every reserved bit
+    for bit in (2..4).chain(8..16).chain(24..31) {
+        let (_, parity_ok, rsvd_ok) = Packet::decode(Packet { kind: Kind::WriteRsp, data: 0, lower: 0, upper: 0 }.encode() ^ (1 << bit));
+        assert!(!parity_ok && !rsvd_ok, "bit {bit}");
+    }
 }

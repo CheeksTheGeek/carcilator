@@ -67,6 +67,8 @@ pub struct RspChecker {
     step: Step,
     configured: Option<u64>,
     enabled: bool,
+    /// The Table 5-4 times are divided by this (scaled Carcilator runs, `+USB3_OTG_SCALE`: **defined here**, as the `quick` configuration scales Rx.Detect.Quiet).
+    scale: u64,
 }
 
 impl Default for RspChecker {
@@ -77,7 +79,11 @@ impl Default for RspChecker {
 
 impl RspChecker {
     pub fn new() -> RspChecker {
-        RspChecker { v: Vec::new(), step: Step::Idle, configured: None, enabled: false }
+        RspChecker { v: Vec::new(), step: Step::Idle, configured: None, enabled: false, scale: 1 }
+    }
+    /// A checker whose Table 5-4 and error timer times are divided by `scale`.
+    pub fn with_scale(scale: u64) -> RspChecker {
+        RspChecker { scale: scale.max(1), ..RspChecker::new() }
     }
     pub fn rule_set(&self) -> Vec<&'static str> {
         let mut s: Vec<&'static str> = self.v.iter().map(|v| v.rule.id()).collect();
@@ -93,7 +99,7 @@ impl RspChecker {
             Ev::Configured => self.configured = Some(t),
             Ev::SetB3RspEnable { ok, device_rsp_capable } => {
                 if let Some(c) = self.configured {
-                    if t > c + T_RSP_ENABLE {
+                    if t > c + T_RSP_ENABLE / self.scale {
                         self.flag(OtgRule::RspTiming, t, format!("SET_FEATURE(B3_RSP_ENABLE) {} ms after the configuration (TRSP_ENABLE 2 s)", (t - c) / MS));
                     }
                 }
@@ -114,7 +120,7 @@ impl RspChecker {
                 match (phase, self.step) {
                     (1, _) => self.step = Step::Initiated(t),
                     (2, Step::Released(t1)) => {
-                        if t > t1 + T_RSP_CNF {
+                        if t > t1 + T_RSP_CNF / self.scale {
                             self.flag(OtgRule::RspTiming, t, format!("CONFIRM {} ms after SET_FEATURE(NTF_HOST_REL) (TRSP_CNF 100 ms)", (t - t1) / MS));
                         }
                         self.step = Step::Confirmed(t);
@@ -128,7 +134,7 @@ impl RspChecker {
             }
             Ev::SetNtfHostRel => match self.step {
                 Step::Initiated(t0) => {
-                    if t > t0 + T_RSP_ACK {
+                    if t > t0 + T_RSP_ACK / self.scale {
                         self.flag(OtgRule::RspTiming, t, format!("SET_FEATURE(NTF_HOST_REL) {} ms after INITIATE (TRSP_ACK 2 s)", (t - t0) / MS));
                     }
                     self.step = Step::Released(t);
@@ -137,7 +143,7 @@ impl RspChecker {
             },
             Ev::WarmReset => {
                 if let Step::Confirmed(t0) = self.step {
-                    if t > t0 + T_RSP_WRST {
+                    if t > t0 + T_RSP_WRST / self.scale {
                         self.flag(OtgRule::RspTiming, t, format!("Warm Reset {} ms after CONFIRM (TRSP_WRST 100 ms)", (t - t0) / MS));
                     }
                     self.step = Step::Idle;
@@ -148,15 +154,15 @@ impl RspChecker {
     /// Time has reached `t`: the steps that are due.
     pub fn advance(&mut self, t: u64) {
         match self.step {
-            Step::Initiated(t0) if t > t0 + T_RSP_ACK + 1_000 * MS => {
+            Step::Initiated(t0) if t > t0 + (T_RSP_ACK + 1_000 * MS) / self.scale => {
                 self.flag(OtgRule::RspTiming, t, "no SET_FEATURE(NTF_HOST_REL) after INITIATE (TRSP_ACK 2 s, the device's TRSP_ACK_ERR 3 s)".into());
                 self.step = Step::Idle;
             }
-            Step::Released(t0) if t > t0 + 200 * MS => {
+            Step::Released(t0) if t > t0 + 200 * MS / self.scale => {
                 self.flag(OtgRule::RspTiming, t, "no CONFIRM after SET_FEATURE(NTF_HOST_REL) (TRSP_CNF 100 ms, TRSP_CNF_ERR 200 ms)".into());
                 self.step = Step::Idle;
             }
-            Step::Confirmed(t0) if t > t0 + 200 * MS => {
+            Step::Confirmed(t0) if t > t0 + 200 * MS / self.scale => {
                 self.flag(OtgRule::RspTiming, t, "no Warm Reset after CONFIRM (TRSP_WRST 100 ms, TRSP_WRST_ERR 200 ms)".into());
                 self.step = Step::Idle;
             }

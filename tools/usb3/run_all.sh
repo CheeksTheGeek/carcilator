@@ -88,6 +88,10 @@ CONFIGS=(
   "ptm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G LDM=1 -G LDM_GAP=400"
   "g2ptm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G NEG=1 -G LDM=1 -G LDM_GAP=400"
   "g2iso5|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1 -G ISO_PKTS=5"
+  "ess|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ESS=1"
+  "esshub|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ESS=1 -G ESSK=1"
+  "fwotg|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G FWS=1 -G OTG=1 -G WARM=25000 -G WARM_DET=5000"
+  "ssic|"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -455,6 +459,59 @@ RUNS=(
   "x2|PASS|+USB3_RETIMERS=1,0 +USB3_SIZES=64|$NEED1,x2"
   "x2|FAIL:U3-C7|+USB3_RETIMERS=0,1 +USB3_SIZES=64"
   "x2|PASS|+USB3_RETIMERS=0,1 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|$NEED1,x2"
+  # ---- the pin-visible runs of the rules the revision work could not observe before (README 7.49 .. 7.54) ----
+  # U3-R1 (the two re-timer ECNs): a re-timer in the line (README 7.54); the host starts 6 us late, so the handshake completes at the two receivers 6 us apart and the texts differ: the ECN re-timer
+  # (a timer per port, the first expiry) is right from R1.1 on and wrong at R1.0, the R1.0 re-timer (one timer started when both receivers completed) the other way round; a re-timer that leaves 30 us
+  # or 75 us after the handshake is wrong at every revision
+  "quick|PASS|+USB3_RETIMER +USB3_SIZES=64|controls,bulk_out,bulk_in,u1_entries,u2_entries,rt"
+  "quick|PASS|+USB3_RETIMER +USB3_HOSTDELAY=3000 +USB3_SIZES=64|controls,bulk_out,bulk_in,u1_entries,u2_entries,rt,rt_skew_ns>=5000"
+  "quick|PASS|+USB3_RETIMER +USB3_HOSTDELAY=3000 +USB3_REV=r1.1+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,rt,rt_skew_ns>=5000"
+  "quick|FAIL:U3-R1|+USB3_RETIMER +USB3_HOSTDELAY=3000 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "quick|PASS|+USB3_RETIMER=r1.0 +USB3_HOSTDELAY=3000 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,rt,rt_skew_ns>=5000"
+  "quick|FAIL:U3-R1|+USB3_RETIMER=r1.0 +USB3_HOSTDELAY=3000 +USB3_SIZES=64"
+  "quick|FAIL:U3-R1|+USB3_RETIMER +USB3_RTFAULT=1 +USB3_SIZES=64"
+  "quick|FAIL:U3-R1|+USB3_RETIMER +USB3_RTFAULT=2 +USB3_SIZES=64"
+  # U3-B8 (ECN Gen 1 Pass-through Loopback): the line corrupts one 10-bit group of the master's BDAT stream; the RTL slave (8b domain) sends K28.4 back for it and counts it: right from the ECN on,
+  # a substitution at R1.0 (README 7.51); undeclared, the corruption is a loopback error (U3-B4)
+  "loop|PASS|+USB3_LINEERR=100 +USB3_BERTERR=1|lb_exits,bcnt>=2,bdat>=900"
+  "loop|FAIL:U3-B8|+USB3_LINEERR=100 +USB3_BERTERR=1 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement"
+  "loop|FAIL:U3-B4|+USB3_LINEERR=100"
+  # U3-P16 (ECN UFP Exit Condition Clarification): the RTL device starts in eSS.Disabled and leaves it on the sideband events (README 7.49); the peripheral's exit table (ess), a hub's (esshub)
+  "ess|PASS|+SBT0=2000 +SBC0=1 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|PASS|+SBT0=2000 +SBC0=3 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|PASS|+SBT0=2000 +SBC0=4 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=4 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=4 +FAULT=124 +USB3_SIZES=64"
+  "ess|PASS|+SBT0=2000 +SBC0=4 +FAULT=124 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|FAIL:U3-P16|+SBT0=60000 +SBC0=1 +FAULT=121 +USB3_SIZES=64"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=1 +FAULT=122 +USB3_SIZES=64"
+  "ess|PASS|+SBT0=2000 +SBC0=3 +SBT1=2060 +SBC1=5 +SBT2=4000 +SBC2=3 +SBT3=4060 +SBC3=5 +SBT4=6000 +SBC4=3 +SBT5=8000 +SBC5=2 +SBT6=8500 +SBC6=1 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits>=3,ess_events>=7"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=3 +SBT1=2060 +SBC1=5 +SBT2=4000 +SBC2=3 +SBT3=4060 +SBC3=5 +SBT4=6000 +SBC4=3 +SBT5=8000 +SBC5=2 +SBT6=8500 +SBC6=1 +FAULT=123 +USB3_SIZES=64"
+  "esshub|PASS|+SBT0=2000 +SBC0=3 +SBT1=4000 +SBC1=4 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "esshub|FAIL:U3-P16|+SBT0=2000 +SBC0=3 +SBT1=4000 +SBC1=4 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "esshub|FAIL:U3-P16|+SBT0=2000 +SBC0=1 +FAULT=122 +USB3_SIZES=64"
+  # U3-X11 (ECN USB FW Update): the RTL device implements the FWStatus capability, GET_FW_STATUS and SET_FW_STATUS (README 7.50); at R1.0 the request codes and the capability are reserved
+  "fwotg|PASS|+USB3_FWPROG +USB3_SIZES=64|controls>=12,bulk_out,bulk_in"
+  "fwotg|FAIL:U3-X11|+USB3_FWPROG +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "fwotg|FAIL:U3-X11|+USB3_FWPROG +FAULT=125 +USB3_SIZES=64"
+  "fwotg|FAIL:U3-X11|+USB3_FWPROG +FAULT=126 +USB3_SIZES=64"
+  # OTG 3.0 (README 7.52): the RTL is an RSP capable B-device; the host runs the role swap with the Table 5-4 times divided by 10000
+  "fwotg|PASS|+USB3_OTGPROG +USB3_SIZES=64|controls>=9,bulk_out,bulk_in,otg_marks>=7"
+  "fwotg|FAIL:OTG3-1|+USB3_OTGPROG +OTGFAULT=1 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-2|+USB3_OTGPROG +OTGFAULT=2 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-3|+USB3_OTGPROG +OTGFAULT=3 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-4|+USB3_OTGPROG +OTGFAULT=4 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-5|+USB3_OTGPROG +OTGFAULT=5 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-5|+USB3_OTGPROG +USB3_OTG_HOSTLATE=125000 +USB3_SIZES=64"
+  # SSIC: an SV RRAP Master and Target over the defined-here serial interface (tb_ssic.sv, README 7.53)
+  "ssic|PASS||cmds>=8,rsps>=8"
+  "ssic|FAIL:SSIC-1|+SSICFAULT=1"
+  "ssic|FAIL:SSIC-2|+SSICFAULT=2"
+  "ssic|FAIL:SSIC-3|+SSICFAULT=3"
+  "ssic|FAIL:SSIC-4|+SSICFAULT=4"
+  "ssic|FAIL:SSIC-5|+SSICFAULT=5"
+  "ssic|FAIL:SSIC-6|+SSICFAULT=6"
+  "ssic|FAIL:SSIC-1|+SSICFAULT=7"
 )
 
 # "ext" selects the dual-lane / fallback / loopback / polarity / scrambling configurations that used to be run_ext.sh (EXT_CONFIGS)
@@ -474,7 +531,7 @@ for c in "${CONFIGS[@]}"; do
   if [ -z "${SKIP_BUILD:-}" ]; then
     echo "== build $name ($args)" | tee -a "$SUMMARY"
     # shellcheck disable=SC2086
-    CPUS=$CPUS "$HERE/tools/usb3/build.sh" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
+    TB=$(case "$name" in ssic*) echo ssic ;; *) echo usb3 ;; esac) CPUS=$CPUS "$HERE/tools/usb3/build.sh" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
   fi
   for r in "${RUNS[@]}"; do
     IFS='|' read -r rc expect pargs need <<< "$r"

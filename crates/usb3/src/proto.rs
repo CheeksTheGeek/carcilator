@@ -1113,6 +1113,9 @@ pub enum Job {
     BulkInHotReset { expect: Vec<u8> },
     /// Bulk IN as `BulkIn`, but when the device answers NRDY the host puts the link into this low power state and waits for the device's ERDY (which wakes the link).
     BulkInUx { expect: Vec<u8>, ux: Ux },
+    /// Record a mark (`HostStats::marks`: the code, the data of the last control IN transfer and the last device notification at that point) and go on: the program's way of telling a testbench observer
+    /// where it is (README 7.52).
+    Mark(u8),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1133,6 +1136,8 @@ pub struct HostStats {
     pub got_descriptor: Vec<u8>,
     /// Device notifications received: (type, payload).
     pub notifications: Vec<(u8, u16)>,
+    /// The marks of `Job::Mark`: (code, data of the last control IN transfer, last device notification).
+    pub marks: Vec<(u8, Vec<u8>, Option<(u8, u16)>)>,
     pub hot_resets: u32,
     pub warm_resets: u32,
     /// Streams delivered (bulk IN stream job) and isochronous service intervals completed.
@@ -1594,7 +1599,7 @@ impl Host {
                 (SUB_ACK, CtlSt::Status) => {
                     let (s, req) = (*setup, setup[1]);
                     let rxd = std::mem::take(rx);
-                    if (s[0] == 0x80 && req == 6) || (s[0] == 0xc0 && (req == 0x52 || req == 0x54)) || s[0] & 0xe0 == 0xa0 {
+                    if (s[0] == 0x80 && (req == 6 || req == 0x1a)) || (s[0] == 0xc0 && (req == 0x52 || req == 0x54)) || s[0] & 0xe0 == 0xa0 {
                         self.stats.got_descriptor = rxd;
                     }
                     if s[0] == 0x00 && req == 5 {
@@ -1943,6 +1948,10 @@ impl Host {
                 Job::InArm => {
                     let a = ack(self.addr, 1, true, self.bulk_in_seq, 1);
                     self.mac.send(a, None);
+                }
+                Job::Mark(c) => {
+                    let last = self.stats.notifications.last().copied();
+                    self.stats.marks.push((c, self.stats.got_descriptor.clone(), last));
                 }
                 Job::WaitErdy => self.cur = Some(Cur::WaitErdy(self.stats.armed_erdy)),
                 Job::WaitNotification(n) => self.cur = Some(Cur::WaitNotification(n)),

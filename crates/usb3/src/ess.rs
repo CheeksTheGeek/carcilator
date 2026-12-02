@@ -112,6 +112,10 @@ impl EssChecker {
     fn flag(&mut self, t: u64, msg: String) {
         self.v.push(Violation { rule: Rule::DisabledExit, t, msg });
     }
+    /// Is the port in eSS.Disabled (entered, Rx.Detect not yet started)?
+    pub fn disabled(&self) -> bool {
+        self.in_dis
+    }
     /// The port entered eSS.Disabled at `t`.
     pub fn enter(&mut self, _t: u64) {
         let d = Disabled::enter(self.kind, self.rev, self.count);

@@ -197,7 +197,6 @@ pub enum RtFault {
 
 struct Dir {
     rd: Rd,
-    free: bool,
     enc: Encoder,
     tseq: VecDeque<Sym>,
 }
@@ -215,7 +214,7 @@ pub struct ReTimer {
 
 impl ReTimer {
     pub fn new(mode: RtMode, fault: RtFault, tseq_sets: u32) -> ReTimer {
-        let d = || Dir { rd: Rd::Minus, free: true, enc: Encoder::default(), tseq: VecDeque::new() };
+        let d = || Dir { rd: Rd::Minus, enc: Encoder::default(), tseq: VecDeque::new() };
         ReTimer { mode, fault, tseq_sets, obs: Observer::default(), open: None, dir: [d(), d()] }
     }
     pub fn log(&self) -> SpeedDetect {
@@ -267,21 +266,12 @@ impl ReTimer {
             } else {
                 let d = &mut self.dir[p];
                 if let Some(s) = d.tseq.pop_front() {
-                    d.free = true;
                     d.enc.enc(Item::Sym(s))
                 } else {
                     match src {
                         LineItem::Code(g) => {
-                            let (mut dec, mut rd) = decode(g, d.rd);
-                            if d.free && !matches!(dec, Dec::Ok { .. }) {
-                                let other = if d.rd == Rd::Minus { Rd::Plus } else { Rd::Minus };
-                                let (d2, r2) = decode(g, other);
-                                if matches!(d2, Dec::Ok { .. }) {
-                                    dec = d2;
-                                    rd = r2;
-                                }
-                            }
-                            d.free = false;
+                            // a group in the wrong disparity column still gives its symbol (`Dec::Disp`), so the first group after an LFPS burst needs no special case
+                            let (dec, rd) = decode(g, d.rd);
                             d.rd = rd;
                             let s = match dec {
                                 Dec::Ok { d, k } | Dec::Disp { d, k } => Sym { d, k },
@@ -289,10 +279,7 @@ impl ReTimer {
                             };
                             d.enc.enc(Item::Sym(s))
                         }
-                        other => {
-                            d.free = true;
-                            other
-                        }
+                        other => other,
                     }
                 }
             };

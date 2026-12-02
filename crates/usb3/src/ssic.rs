@@ -33,7 +33,7 @@ pub enum Kind {
     ReadRsp = 3,
 }
 
-/// An RRAP packet. Bit layout (**read from the figure of the extract, whose columns give the byte and the field order; the field extents inside a byte are inferred**): byte 3 bit 7 = P, bits 6..0
+/// An RRAP packet. Bit layout (**verified against the rendered Figure 2-1, page 23 of the supplement PDF**): byte 3 bit 7 = P, bits 6..0
 /// reserved; byte 2 = Data; byte 1 = LowerAddr; byte 0 bits 7..4 = UpperAddr, bits 3..2 reserved, bits 1..0 the type. A Write Response carries no Data / address (all reserved but P and the type); a
 /// Read Command no Data; a Read Response only Data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,7 +273,7 @@ pub const SECTIONS: &[Section] = &[
     sec!("2.4", "M-PHY State Machine", Class::Mphy, [], "the Type-I M-PHY state machine (LS-MODE, HS-BURST, STALL, SLEEP, HIBERN8): states of the PHY, observable at the RMMI and the line, not at PIPE"),
     sec!("2.5", "LS-MODE Support", Class::Gap, [], "PWM-BURST mode and its use for RRAP; the M-PHY burst mechanics are M-PHY"),
     sec!("2.5.1", "PWM-BURST Entry in Rx.Detect", Class::Gap, [], "the order in which DSP and USP start PWM-BURST on PAIR0 and the other PAIRs' SLEEP state: M-PHY state transitions of the PHY Adapter, no pin of the models carries them"),
-    sec!("2.5.2", "Remote Register Access Protocol (RRAP)", Class::Modelled, ["SSIC-1", "SSIC-2", "SSIC-3", "SSIC-4", "SSIC-5", "SSIC-6"], "Figure 2-1 packets, parity, reserved fields, response pairing and the Table 2-5 address map (reserved registers); the field extents inside a byte are inferred from the text figure"),
+    sec!("2.5.2", "Remote Register Access Protocol (RRAP)", Class::Modelled, ["SSIC-1", "SSIC-2", "SSIC-3", "SSIC-4", "SSIC-5", "SSIC-6"], "Figure 2-1 packets, parity, reserved fields, response pairing and the Table 2-5 address map (reserved registers); the bit extents were checked against the rendered figure (page 23); Carcilator: `tb_ssic.sv`"),
     sec!("2.5.3", "PWM-BURST Closure", Class::Gap, [], "the closure sequence and the re-configuration trigger (RCT) applying the shadow bank: M-PHY configuration state, not a USB packet exchange"),
     sec!("2.5.4", "RRAP Timing Parameters", Class::Modelled, ["SSIC-4", "SSIC-5"], "Table 2-6: tRRAPTargetResponse 50 ms, tRRAPInitiatorResponse 60 ms"),
     sec!("3", "Link Layer", Class::Reused, [], "chapter heading: the USB 3.0 link layer over the M-PHY, with the changes of 3.1 .. 3.8"),

@@ -40,7 +40,7 @@ fn the_uncompleted_request_is_judged_by_the_range_of_the_revision() {
         at.peak_ns = w.peak_ns;
         let got = at.violations(filter(g));
         assert_eq!(got.is_empty(), *r == SpecRev::V1_0, "0010b at {r}: {got:?}");
-        assert_eq!(pcie_rev::oracle::applies("CHK-TL:CplTimeout", *r), true);
+        assert!(pcie_rev::oracle::applies("CHK-TL:CplTimeout", *r));
     }
     assert!(reported > 0, "nothing was ever reported");
 }

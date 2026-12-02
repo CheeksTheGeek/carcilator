@@ -482,7 +482,7 @@ RUNS=(
   "ess|PASS|+SBT0=2000 +SBC0=4 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
   "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=4 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
   "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=4 +FAULT=124 +USB3_SIZES=64"
-  "ess|PASS|+SBT0=2000 +SBC0=4 +FAULT=124 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|PASS|+SBT0=2000 +SBC0=4 +SBT1=4000 +SBC1=1 +FAULT=124 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
   "ess|FAIL:U3-P16|+SBT0=60000 +SBC0=1 +FAULT=121 +USB3_SIZES=64"
   "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=1 +FAULT=122 +USB3_SIZES=64"
   "ess|PASS|+SBT0=2000 +SBC0=3 +SBT1=2060 +SBC1=5 +SBT2=4000 +SBC2=3 +SBT3=4060 +SBC3=5 +SBT4=6000 +SBC4=3 +SBT5=8000 +SBC5=2 +SBT6=8500 +SBC6=1 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits>=3,ess_events>=7"

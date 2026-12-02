@@ -448,6 +448,7 @@ module ptile_rp_ref #(
       wait_clk(20);
       rc_read(21'h0073, b8); chk(b8[3] === 1'b0, "Link Training is clear once the link is back");
       rc_read(21'h0070, b8); chk(b8 == 8'h00, "Retrain Link reads 0 (the byte written was 20h)");
+      wait_clk(400);   // (the credit handshakes have started again and finished)
       rc_write(21'h0070, 8'h10);
       wait_clk(40);
       chk(link_up === 1'b0, "Link Disable: link_up_o falls");

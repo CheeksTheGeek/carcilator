@@ -18,7 +18,7 @@ use ptile_axis::Tlp;
 use std::collections::VecDeque;
 
 /// The fault runs: (number, rule suffix it ends in, what the IP gets wrong).
-pub const FAULTS: [(u8, u8, &str); 8] = [
+pub const FAULTS: [(u8, u8, &str); 10] = [
     (1, 2, "an undefined Fmt / Type is not recognised as malformed: the TLP is forwarded"),
     (2, 3, "a poisoned TLP that Appendix D forwards is dropped"),
     (3, 4, "a malformed TLP is dropped without TLPBYPASS_ERR_STATUS and serr_out_o"),
@@ -27,6 +27,8 @@ pub const FAULTS: [(u8, u8, &str); 8] = [
     (6, 7, "Strip ECRC is off and the digest is removed from the payload"),
     (7, 4, "an ECRC error is not reported (Strip ECRC on)"),
     (8, 5, "serr_out_o is pulsed with no error"),
+    (9, 8, "P-tile: rx_st_tlp_abort_o is never asserted for a TLP with a bad digest (Strip ECRC on)"),
+    (10, 8, "P-tile: rx_st_tlp_abort_o is asserted for a poisoned TLP whose digest is good"),
 ];
 
 /// Tags / address window the probes use (the reference applications ignore these).
@@ -140,7 +142,14 @@ impl BpRx {
                 self.spurious_done = true;
                 self.serr = self.cfg.serr_cycles;
             }
-            Some(Tlp { hdr, data: v.payload, ..Default::default() })
+            // the P-tile's `rx_st_tlp_abort_o`: "indicates to the application logic to drop a TLP because of an ECRC error ... while in TLP Bypass mode, errored TLPs are forwarded to the RX packet
+            // interface" (Tbl 52); carried as `Tlp::err` of the RX TLP (the R-tile has no such output and ignores it)
+            let abort = match f {
+                9 => false,
+                10 => v.ecrc_bad || v.corr == Corr::Poisoned,
+                _ => v.ecrc_bad,
+            };
+            Some(Tlp { hdr, data: v.payload, err: abort, ..Default::default() })
         } else {
             if v.malformed.is_none() {
                 self.st.consumed += 1;

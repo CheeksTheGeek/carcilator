@@ -164,11 +164,11 @@ impl RtileUpCore {
         // ---- the root complex
         // the probes of the receive filter run first (the application's configuration space is enumerated behind them), every TLP goes through the filter of Appendix D
         let probing = self.cfg.bp_probes && !self.probes.done();
-        if let Some(p) = if self.cfg.bp_probes { self.probes.step(self.cyc, lnk_up, self.lite.err_en()) } else { None } {
-            if let Some(t) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism) {
-                self.rx_tlps += 1;
-                self.packer.push(t);
-            }
+        if let Some(p) = if self.cfg.bp_probes { self.probes.step(self.cyc, lnk_up, self.lite.err_en()) } else { None }
+            && let Some(t) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism)
+        {
+            self.rx_tlps += 1;
+            self.packer.push(t);
         }
         self.rc.step(self.cyc, lnk_up && !probing);
         if let Some(t) = self.rc.out.pop_front() {

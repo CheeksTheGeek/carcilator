@@ -1045,13 +1045,13 @@ impl RpCore {
             let tl = Tlp { hdr: h, data: swap(&p), ..Default::default() };
             self.packer.push(&tl);
         }
-        if self.cfg.bp == 2 && self.cfg.bp_probes {
-            if let Some(p) = self.probes.step(self.cyc, self.last.link_up, self.lite.err_en()) {
-                if let Some(tl) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism) {
-                    self.rx_tlps += 1;
-                    self.packer.push(&tl);
-                }
-            }
+        if self.cfg.bp == 2
+            && self.cfg.bp_probes
+            && let Some(p) = self.probes.step(self.cyc, self.last.link_up, self.lite.err_en())
+            && let Some(tl) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism)
+        {
+            self.rx_tlps += 1;
+            self.packer.push(&tl);
         }
         // ---- the device behind the link
         let st = self.br.step_ex(i.sys_reset_n, false, Default::default(), 0, &mut log, &mut fatal);

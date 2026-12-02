@@ -43,7 +43,8 @@ def check(path, mode):
         rp = roles[0] == 'rp'
     # the optional groups the configuration enabled: seen on a port whose role does not have them anyway (a TLP Bypass port always has the abort output)
     probe_ports = [k for k in range(len(P.BIF[mode])) if roles is None or roles[k] not in P.BP_ROLES] or [0]
-    opt = tuple(g for g, probe in (('abort', 'rx_st_tlp_abort_o'), ('parity', 'rx_par_err_o')) if any(re.search(r'\bp%d_%s\b' % (k, probe), text) for k in probe_ports))
+    shell_ports = next((m[1] for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])), '')   # (the ports of the shell itself: the foreign modules name the union of the roles' ports)
+    opt = tuple(g for g, probe in (('abort', 'rx_st_tlp_abort_o'), ('parity', 'rx_par_err_o')) if any(re.search(r'\bp%d_%s\b' % (k, probe), shell_ports) for k in probe_ports))
     want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, False, roles, opt)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:

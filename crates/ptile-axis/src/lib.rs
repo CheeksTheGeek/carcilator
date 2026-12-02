@@ -64,6 +64,8 @@ pub struct Seg {
     pub vf_active: bool,
     pub vf_num: u16,
     pub err: bool,
+    /// RX, TLP Bypass: `rx_st_tlp_abort_o` of this segment ("indicates to the application logic to drop a TLP because of an ECRC error", Tbl 52): set on every slot of a TLP whose digest failed.
+    pub abort: bool,
 }
 
 /// One cycle: one entry per segment.
@@ -180,9 +182,17 @@ impl Packer {
     pub fn new(mode: Mode) -> Self {
         Packer { mode, q: Default::default(), tlps: 0 }
     }
+    /// A TLP with `err` set is an RX TLP the IP flags with `rx_st_tlp_abort_o` (TLP Bypass, ECRC error): the flag goes on every slot of it.
     pub fn push(&mut self, t: &Tlp) {
         self.tlps += 1;
-        self.q.extend(tlp_slots_w(t, self.mode.seg_dws()));
+        let mut slots = tlp_slots_w(t, self.mode.seg_dws());
+        if t.err {
+            for s in slots.iter_mut() {
+                s.err = false;
+                s.abort = true;
+            }
+        }
+        self.q.extend(slots);
     }
     pub fn is_empty(&self) -> bool {
         self.q.is_empty()

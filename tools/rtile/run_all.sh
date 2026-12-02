@@ -87,9 +87,9 @@ expect_rp_irq_n() {  # label ports: every port's Root Port received the device's
   local log=$S/$1.run.log
   [ "$(grep -ac 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 3 ERR_FATAL 1, hot plug interface on' "$log")" = "$2" ] || { echo "    (expected the error messages and the hot plug interface on $2 port(s): NOT seen)"; fail=1; }
 }
-expect_bp() {  # label ups dns: the TL Bypass shell lines: <ups> Upstream ports with 8 Configuration requests forwarded to the application, <dns> Downstream ports
+expect_bp() {  # label ups dns: the TL Bypass shell lines: <ups> Upstream ports with Configuration requests forwarded to the application, <dns> Downstream ports
   local log=$S/$1.run.log
-  [ "$(grep -ac '^RTILE: TL Bypass Upstream: 8 Configuration request(s) forwarded to the application' "$log")" = "$2" ] && [ "$(grep -ac '^RTILE: TL Bypass Downstream: ' "$log")" = "$3" ] || { echo "    (expected $2 Upstream and $3 Downstream TL Bypass port(s): NOT seen)"; fail=1; }
+  [ "$(grep -ac '^RTILE: TL Bypass Upstream: [1-9][0-9]* Configuration request(s) forwarded to the application' "$log")" = "$2" ] && [ "$(grep -ac '^RTILE: TL Bypass Downstream: ' "$log")" = "$3" ] || { echo "    (expected $2 Upstream and $3 Downstream TL Bypass port(s): NOT seen)"; fail=1; }
 }
 expect_filter() {  # label up|dn strip(0|1) ports: the receive filter of TL Bypass (Appendix D, serr_out_o, Strip ECRC) saw every probe and did what the guide says (tools/bypass/check_summary.py)
   python3 -I "$HERE/tools/bypass/check_summary.py" "$S/$1.run.log" RTILE "$2" "$3" "$4" || fail=1

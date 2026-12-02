@@ -30,12 +30,12 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-TL-07", "AM"), ("PT-TL-08", "AM"),
     ("PT-RP-01", "A"), ("PT-RP-02", "A"), ("PT-RP-03", "A"),
     ("PT-HP-01", "A"), ("PT-AE-01", "A"), ("PT-PA-01", "A"), ("PT-PA-02", "M"), ("PT-BP-01", "A"),
-    ("PT-BP-02", "M"), ("PT-BP-03", "M"), ("PT-BP-04", "M"), ("PT-BP-05", "M"), ("PT-BP-06", "M"), ("PT-BP-07", "M"), ("PT-BP-08", "A"), ("PT-BP-09", "A"),
+    ("PT-BP-02", "M"), ("PT-BP-03", "M"), ("PT-BP-04", "M"), ("PT-BP-05", "M"), ("PT-BP-06", "M"), ("PT-BP-07", "M"), ("PT-BP-08", "A"), ("PT-BP-09", "A"), ("PT-BP-10", "M"),
 ];
 
 /// The PT-BP rule of a finding of the Bypass receive judge (`pcie4_axis::bypass::BpTrack`): its number within the family.
 fn bp_rule(n: u8) -> &'static str {
-    ["PT-BP-02", "PT-BP-03", "PT-BP-04", "PT-BP-05", "PT-BP-06", "PT-BP-07"][usize::from(n - 2)]
+    ["PT-BP-02", "PT-BP-03", "PT-BP-04", "PT-BP-05", "PT-BP-06", "PT-BP-07", "PT-BP-10"][usize::from(n - 2)]
 }
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
@@ -59,7 +59,7 @@ fn tl_rule(c: Class) -> &'static str {
 }
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03", "PT-HP-01", "PT-AE-01", "PT-BP-01", "PT-BP-04", "PT-BP-08", "PT-BP-09"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03", "PT-HP-01", "PT-AE-01", "PT-BP-01", "PT-BP-04", "PT-BP-08", "PT-BP-09", "PT-BP-10"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -635,7 +635,7 @@ impl Checker {
                 if sg.prfx != 0 && sg.prfx >> 29 != 0b100 {
                     self.v("PT-FR-08", format!("{pfx}_st_tlp_prfx {:#010x}: nonzero without Fmt 100", sg.prfx));
                 }
-                let t = Tlp { prfx: sg.prfx, hdr, bar: sg.bar, func: sg.func, vf_active: sg.vf_active, vf_num: sg.vf_num, err: sg.err, ..Default::default() };
+                let t = Tlp { prfx: sg.prfx, hdr, bar: sg.bar, func: sg.func, vf_active: sg.vf_active, vf_num: sg.vf_num, err: if rx { sg.abort } else { sg.err }, ..Default::default() };
                 if rx {
                     self.rx_sop(&t);
                 } else {
@@ -700,7 +700,7 @@ impl Checker {
     /// PT-BP-02 .. 07: the Bypass receive filter against Appendix D, for a TLP that just completed on the RX interface (before the TLP rules look at it).
     fn bp_rx(&mut self, t: &Tlp) {
         let Some(tr) = self.bp_track.as_mut() else { return };
-        for (n, msg) in tr.rx_tlp(&t.hdr, &t.data) {
+        for (n, msg) in tr.rx_tlp(&t.hdr, &t.data, Some(t.err)) {
             self.v(bp_rule(n), msg);
         }
     }

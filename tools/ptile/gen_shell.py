@@ -72,10 +72,10 @@ PAR_OUT = ['p0_rx_st_data_par_o', 'p0_rx_st_hdr_par_o', 'p0_rx_st_tlp_prfx_par_o
 # TLP Bypass (guide 3.3): no EP-only rows, no Root Port rows, no EP/RP rows (P.NOT_BP); the Hard IP reconfiguration interface is the Lite configuration space ("User Avalon-MM interface"),
 # `rx_st_tlp_abort_o` ("bypass mode only") is tied 0, `tl_cfg_*` ("not valid in that mode") too; Downstream has `app_init_rst_i`
 CORE_IN_BP = [n for n in CORE_IN if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_IN
-CORE_OUT_BP = [n for n in CORE_OUT if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_OUT + ['p0_serr_out_o']   # (`serr_out_o`: "BP mode: the transaction layer or data link layer errors detected by the Hard IP core trigger this signal", Tbl 67)
+CORE_OUT_BP = [n for n in CORE_OUT if n not in P.EP_ONLY and n not in P.NOT_BP] + RP_HIP_OUT + ['p0_serr_out_o', 'p0_rx_st_tlp_abort_o']   # (`serr_out_o`: "BP mode: the transaction layer or data link layer errors detected by the Hard IP core trigger this signal", Tbl 67)
 TIED_RP = {n: v for n, v in TIED.items() if n not in RP_HIP_OUT}
 TIED_BP = {n: v for n, v in TIED_RP.items() if n != 'p0_serr_out_o'}
-TIED_BP['p0_rx_st_tlp_abort_o'] = 'no ECRC check in TLP Bypass (guide 3.3.4.5)'
+TIED_BP.pop('p0_rx_st_tlp_abort_o', None)   # (driven: errored TLPs are forwarded with the abort output asserted, Tbl 52)
 UNREAD_BP = {}
 UNREAD_RP = {n: v for n, v in UNREAD.items() if n not in RP_HIP_IN}
 UNREAD_RP['p0_apps_pm_xmt_turnoff_i'] = 'PME_Turn_Off is not modelled'
@@ -256,6 +256,8 @@ def generate(cfg_path, out_path):
     bpm = any(r in P.BP_ROLES for r in roles)
     if rp and (sriov or cii or any(p.get('FUNCS', 1) > 1 for p in plist)):
         raise SystemExit(f'gen_shell: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1)')
+    if bpm and (sriov or cii or any(p.get('FUNCS', 1) > 1 for p in plist)):
+        raise SystemExit('gen_shell: TLP Bypass: no SR-IOV and no CII on any port of the IP, the Endpoint port next to an Upstream port included `[I]` (the Bypass port has none: one signature for both)')
     hp = rp and plist[0].get('HOT_PLUG', 0) != 0
     par = plist[0].get('PARITY', 0) != 0
     for k, p in enumerate(plist):
@@ -300,7 +302,7 @@ def generate(cfg_path, out_path):
         # optional groups (tools/ptile/ports.py OPT_GROUPS): the abort output and, without the core's own parity logic, the parity error outputs are tied 0 (an abort happens in TLP
         # Bypass mode only, the model has no parity error); the TX byte parity inputs are not read ("By default, the PCIe Hard IP generates the parity for the TX ...: any parity bytes
         # provided on these signals will not be used", Tbl 56); with the core's parity logic (`parity_enabled`) tx_par_err_o / rx_par_err_o are driven by it (PT-PA-01 / PT-PA-02)
-        if 'abort' in opt:
+        if 'abort' in opt and roles[k] not in P.BP_ROLES:
             tied['p0_rx_st_tlp_abort_o'] = 'TLP Bypass mode only (an ECRC error aborts a TLP there); never asserted'
         if 'parity' in opt and not par:
             tied['p0_rx_par_err_o'] = 'the model has no parity error'

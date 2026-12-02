@@ -104,8 +104,9 @@ struct Ports {
     rc: Option<RcPorts>,
     /// `int_status_o` (Root Port mode).
     int_status: Option<usize>,
-    /// `serr_out_o` (Tbl 67: EP / RP / BP; driven in TLP Bypass mode by the receive filter, tied 0 otherwise).
+    /// `serr_out_o` (Tbl 67: EP / RP / BP; driven in TLP Bypass mode by the receive filter, tied 0 otherwise) and `rx_st_tlp_abort_o` ("bypass mode only", Tbl 52).
     serr: Option<usize>,
+    abort: Option<usize>,
     /// The hot plug inputs (Root Port, `HOT_PLUG`): attention button, power fault, MRL changed, presence changed, command completed, presence state, MRL state, interlock.
     hp: Option<[usize; 8]>,
     /// Byte parity (`PARITY`): inputs `tx_st_{data,hdr,tlp_prfx}_par_i`; outputs `rx_st_{data,hdr,tlp_prfx}_par_o`, `rx_par_err_o`, `tx_par_err_o`.
@@ -339,6 +340,9 @@ impl PtileCore {
         if let Some(i) = p.serr {
             io.set_output(i, u64::from(o.serr));
         }
+        if let Some(i) = p.abort {
+            io.set_output(i, o.rx.0.iter().enumerate().fold(0u64, |a, (s, g)| a | u64::from(g.valid && g.abort) << s));
+        }
         if let Some(q) = &p.par_out {
             io.set_output_planes(q[0], &byte_parity(&d, segs * self.mode.seg_dws() * 32), &[]);
             io.set_output_planes(q[1], &byte_parity(&h, segs * SH), &[]);
@@ -484,6 +488,7 @@ impl Foreign for PtileCore {
             int_status: rp.then(|| op("int_status_o")),
             // (present on every port of a TLP Bypass IP, also an Endpoint port next to a Bypass port: one signature; tied by the shell otherwise)
             serr: init.output_index(&format!("p{port}_serr_out_o")).or_else(|| init.output_index("p0_serr_out_o")),
+            abort: (bp != 0).then(|| op("rx_st_tlp_abort_o")),
             hp: (rp && cfg_hot_plug).then(|| {
                 ["sys_atten_button_pressed_i", "sys_pwr_fault_det_i", "sys_mrl_sensor_chged_i", "sys_pre_det_chged_i", "sys_cmd_cpled_int_i", "sys_pre_det_state_i", "sys_mrl_sensor_state_i", "sys_eml_interlock_engaged_i"].map(ip)
             }),

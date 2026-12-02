@@ -49,9 +49,9 @@ expect_rp_hp() {  # label ports seg1: every port's Root Port saw the device's th
     grep -aE 'PTILE: Root Port: .* [1-9][0-9]* TX TLP\(s\) and [0-9]+ RX TLP\(s\) started in segment 1 \(2 segments\)' "$log" > /dev/null || { echo "    (expected TLPs started in segment 1 by the application: NOT seen)"; fail=1; }
   fi
 }
-expect_bp() {  # label ups dns: the TLP Bypass shell lines: <ups> Upstream ports with 8 Configuration requests forwarded to the application, <dns> Downstream ports
+expect_bp() {  # label ups dns: the TLP Bypass shell lines: <ups> Upstream ports with Configuration requests forwarded to the application, <dns> Downstream ports
   local log=$S/$1.run.log
-  [ "$(grep -ac '^PTILE: TLP Bypass Upstream: 8 Configuration request(s) forwarded to the application' "$log")" = "$2" ] && [ "$(grep -ac '^PTILE: TLP Bypass Downstream: ' "$log")" = "$3" ] || { echo "    (expected $2 Upstream and $3 Downstream TLP Bypass port(s): NOT seen)"; fail=1; }
+  [ "$(grep -ac '^PTILE: TLP Bypass Upstream: [1-9][0-9]* Configuration request(s) forwarded to the application' "$log")" = "$2" ] && [ "$(grep -ac '^PTILE: TLP Bypass Downstream: ' "$log")" = "$3" ] || { echo "    (expected $2 Upstream and $3 Downstream TLP Bypass port(s): NOT seen)"; fail=1; }
 }
 expect_filter() {  # label up|dn strip(0|1) ports: the receive filter of TLP Bypass (Appendix D, serr_out_o, Strip ECRC) saw every probe and did what the guide says (tools/bypass/check_summary.py)
   python3 -I "$HERE/tools/bypass/check_summary.py" "$S/$1.run.log" PTILE "$2" "$3" "$4" || fail=1

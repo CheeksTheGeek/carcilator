@@ -226,7 +226,7 @@ module ptile_up_ref #(
   task automatic lite_wb(input integer r, input [3:0] be, input [31:0] d);
     integer kk;
     begin
-      wait_clk(8);   // the Completion has left the IP (the guide's way to see it, pX_tx_ehp_deallocate_empty_o "after the Completion enters the TX streaming interface", is not generated)
+      wait_clk(40);   // the Completion has left the IP (at least the guide's 8 cycles; the TX path of the model adds its ready latency and the ready stalls: the guide's way to see it, pX_tx_ehp_deallocate_empty_o "after the Completion enters the TX streaming interface", is not generated)
       for (kk = 0; kk < 4; kk = kk + 1) if (be[kk]) rc_write(21'({r[10:0], 2'b00}) + 21'(kk), d[8*kk +: 8]);
     end
   endtask

@@ -293,13 +293,13 @@ impl RtileRpCore {
             self.rx_tlps += 1;
             self.packer.push(Tlp { hdr: h, data: swap(&p), ..Default::default() });
         }
-        if self.cfg.bp == 2 && self.cfg.bp_probes {
-            if let Some(p) = self.probes.step(self.cyc, self.last.link_up, self.lite.err_en()) {
-                if let Some(t) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism) {
-                    self.rx_tlps += 1;
-                    self.packer.push(t);
-                }
-            }
+        if self.cfg.bp == 2
+            && self.cfg.bp_probes
+            && let Some(p) = self.probes.step(self.cyc, self.last.link_up, self.lite.err_en())
+            && let Some(t) = self.bpx.accept(&mut self.lite, p.hdr, p.body, p.mism)
+        {
+            self.rx_tlps += 1;
+            self.packer.push(t);
         }
         // ---- hot reset: `app_init_rst_i` (a pulse) takes the link down for `HOT_RESET_CYCLES`; the device is reset, what was queued is lost, the credits start over
         // TL Bypass Downstream: Retrain Link / Link Disable written back into the Link Control register of the Lite space take the link down too (Retrain Link: `RETRAIN_CYCLES`, Link Disable:

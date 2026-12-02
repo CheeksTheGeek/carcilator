@@ -683,7 +683,7 @@ impl Checker {
     /// RT-BP-02 .. 07: the Bypass receive filter against Appendix D, for a TLP that just completed on the RX interface (before the TLP rules look at it).
     fn bp_rx(&mut self, t: &Tlp) {
         let Some(tr) = self.bp_track.as_mut() else { return };
-        for (n, msg) in tr.rx_tlp(&t.hdr, &t.data) {
+        for (n, msg) in tr.rx_tlp(&t.hdr, &t.data, None) {
             self.v(bp_rule(n), msg);
         }
     }

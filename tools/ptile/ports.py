@@ -326,7 +326,7 @@ def gen_ports_md():
           'EP*/UP and UP/EP* ("(*) TLP Bypass is not enabled in Endpoint mode": the port is an ordinary Endpoint, Tbl 85 "TLP Bypass Off : Endpoint": modelled, one signature for both ports, see ptile-shell.md PS14); x4x4x4x4 (`4x4`): UP/UP/UP/UP or DN/DN/DN/DN. The Port Mode is per port in a TLP Bypass IP',
           '(`port<k>_ptile_port_mode`), one role for every port in every other IP. Absent in both roles: the EP-only rows (`app_int_i`, `msi_pnd_*`, `flr_*`, 10-bit tag enables, CII, VF error flags), the Root Port rows',
           '(`int_status_o`, `apps_pm_xmt_turnoff_i`, hot plug), the EP/RP error and completion timeout interfaces ("EP/RP", Tbl 67 / 68); Downstream has `app_init_rst_i` ("RP/BP"); `rx_st_tlp_abort_o` ("bypass',
-          'mode only") is present and tied 0 (no ECRC check in TLP Bypass); the Hard IP reconfiguration interface is the "User Avalon-MM interface" of 3.3.3 (the Lite PCIe configuration space, TLPBYPASS_ERR_EN / _STATUS',
+          'mode only") is present and driven (a TLP with a bad digest is forwarded with it asserted: with Strip ECRC the IP checks the digest, PT-BP-10); the Hard IP reconfiguration interface is the "User Avalon-MM interface" of 3.3.3 (the Lite PCIe configuration space, TLPBYPASS_ERR_EN / _STATUS',
           'at 0x104194 / 0x104190, Tbl 42 / 43). The Configuration output `tl_cfg_*` is "not valid in that mode" (4.10) and tied 0 by the shell.', '',
           '| mode | Upstream port | Downstream port |', '|---|---|---|']
     for m in BP_TOPOLOGIES:

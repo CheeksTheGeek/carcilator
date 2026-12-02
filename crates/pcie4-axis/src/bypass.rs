@@ -414,7 +414,7 @@ pub const REPORT_WINDOW: u64 = 200;
 /// Cycles a forwarded TLP may take to reach the application (its RX credits are the application's `[I]`).
 pub const FORWARD_WINDOW: u64 = 20_000;
 
-/// A finding of [`BpTrack`]: the rule's number within the family (2..7), what was seen.
+/// A finding of [`BpTrack`]: the rule's number within the family (2..7, 8 for the abort output of the P-tile), what was seen.
 pub type Finding = (u8, String);
 
 #[derive(Debug)]
@@ -423,6 +423,7 @@ struct Pend {
     fwd: bool,
     payload: Vec<u32>,
     td: bool,
+    ecrc_bad: bool,
     since: u64,
 }
 
@@ -470,7 +471,7 @@ impl BpTrack {
         self.arrive(arrivals);
         let mut out = Vec::new();
         for (h, d) in rx {
-            out.extend(self.rx_tlp(h, d));
+            out.extend(self.rx_tlp(h, d, None));
         }
         out.extend(self.tick(serr, status));
         out
@@ -481,7 +482,7 @@ impl BpTrack {
         self.cycle += 1;
         for a in arrivals {
             let v = decide(self.role, self.strip, &a.hdr, &a.body, a.mism);
-            self.pend.push(Pend { hdr: a.hdr.clone(), fwd: v.forward, payload: v.payload.clone(), td: tlp::td(a.hdr[0]), since: self.cycle });
+            self.pend.push(Pend { hdr: a.hdr.clone(), fwd: v.forward, payload: v.payload.clone(), td: tlp::td(a.hdr[0]), ecrc_bad: v.ecrc_bad, since: self.cycle });
             for (hit, bit) in [(v.malformed.is_some(), ERR_BIT_MALFORMED), (v.ecrc_bad, ERR_BIT_ECRC)] {
                 if hit {
                     self.exp.push(Exp { bit, since: self.cycle, report: a.en >> bit & 1 != 0, status_seen: false, serr_seen: false });
@@ -490,8 +491,9 @@ impl BpTrack {
         }
     }
 
-    /// A TLP completed on the RX interface (header, data as the application sees them).
-    pub fn rx_tlp(&mut self, hdr: &[u32], data: &[u32]) -> Vec<Finding> {
+    /// A TLP completed on the RX interface (header, data as the application sees them); `abort`: `rx_st_tlp_abort_o` was asserted with its valid cycles (the P-tile has the output, `None`:
+    /// the R-tile has none).
+    pub fn rx_tlp(&mut self, hdr: &[u32], data: &[u32], abort: Option<bool>) -> Vec<Finding> {
         let mut out = Vec::new();
         {
             match self.pend.iter().position(|p| p.hdr == hdr) {
@@ -503,6 +505,9 @@ impl BpTrack {
                         }
                     }
                     let p = self.pend.remove(0);
+                    if p.fwd && abort.is_some_and(|a| a != p.ecrc_bad) {
+                        out.push((8, format!("the TLP {hdr:08x?} reached the application with rx_st_tlp_abort_o {} although its digest was {}", if p.ecrc_bad { "low" } else { "high" }, if p.ecrc_bad { "bad (an ECRC error)" } else { "good or not checked" })));
+                    }
                     if !p.fwd {
                         out.push((2, format!("the TLP {hdr:08x?} reached the application although Appendix D does not forward it ({:?} port)", self.role)));
                     } else if data != p.payload.as_slice() {

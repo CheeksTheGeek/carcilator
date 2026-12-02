@@ -78,6 +78,8 @@ def main():
         ({'ptile_mode': '4x4', 'ptile_port_mode': U, 'port1_ptile_port_mode': 'root_port'}, 'cannot be mixed with Endpoint / Root Port ports'),
         ({'ptile_mode': 'x16', 'ptile_port_mode': D, 'hot_plug_enabled': 'true'}, 'hot plug interface is Root Port only'),
         ({'ptile_mode': 'x16', 'ptile_port_mode': U, 'pf_count': 2, 'vf_count_pf0': 2}, 'no SR-IOV'),
+        ({'ptile_mode': '2x8', 'ptile_port_mode': 'endpoint', 'port1_ptile_port_mode': U, 'port0_pf_count': 2, 'port0_vf_count_pf0': 2}, 'no SR-IOV and no CII on any port'),   # the Endpoint port next to a Bypass port
+        ({'ptile_mode': '2x8', 'ptile_port_mode': U, 'port1_ptile_port_mode': 'endpoint', 'cii_enabled': 'true'}, 'no SR-IOV and no CII'),
         ({'ptile_mode': 'x16', 'ptile_port_mode': 'sideways'}, 'want one of'),
     ]
     for over, why in refused:

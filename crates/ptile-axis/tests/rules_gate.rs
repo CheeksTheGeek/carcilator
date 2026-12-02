@@ -515,6 +515,15 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             gone.bar = 0;
             place(s, 252, true, &[gone], M); // the digest was removed although Strip ECRC is off
         }),
+        ("PT-BP-10", |s, c| {
+            bp_up(s, c, true);
+            let t = with_digest(mwr(0xa000, 2), true);
+            s[250].bp_arrivals.push(arr(&t, Corr::None));
+            let mut gone = t.clone();
+            gone.data.pop();
+            gone.bar = 0;
+            place(s, 252, true, &[gone], M); // the digest is bad (Strip ECRC on): the TLP is forwarded without its digest and rx_st_tlp_abort_o stays low
+        }),
         ("PT-BP-08", |s, c| {
             bp_up(s, c, false);
             let t = cfg_wr_pmcsr();

@@ -85,6 +85,15 @@ for _tag, _host, _plan in (('bp4x4ups', 'up', {0: 5, 1: 7}), ('bp4x4dns', 'rp', 
     for _k, _n in _plan.items():
         FAULTS[f'bpf-{_tag}-port{_k}-{BPF[_n][0]}'] = (0, BPF[_n][1], f'+PTILE_BP_FAULT={_n} +PTILE_BP_FAULT_PORT={_k}', _host, _tag, _k)
 
+# the P-tile's `rx_st_tlp_abort_o` (PT-BP-10): never asserted for a TLP with a bad digest (9, Strip ECRC on), asserted for a poisoned TLP with a good one (10)
+FAULTS['bpf-up-abort-missing'] = (0, 'PT-BP-10', '+PTILE_BP_FAULT=9', 'up', 'bpx16us', 0)
+FAULTS['bpf-dn-abort-missing'] = (0, 'PT-BP-10', '+PTILE_BP_FAULT=9', 'rp', 'bpx16ds', 0)
+FAULTS['bpf-up-abort-spurious'] = (0, 'PT-BP-10', '+PTILE_BP_FAULT=10', 'up', 'bpx16u', 0)
+FAULTS['bpf-dn-abort-spurious'] = (0, 'PT-BP-10', '+PTILE_BP_FAULT=10', 'rp', 'bpx16d', 0)
+FAULTS['bpf-bp4x4ups-port3-abort-missing'] = (0, 'PT-BP-10', '+PTILE_BP_FAULT=9 +PTILE_BP_FAULT_PORT=3', 'up', 'bp4x4ups', 3)
+FAULTS['bpf-bp4x4dn-port0-abort-spurious'] = (0, 'PT-BP-10', '+PTILE_BP_FAULT=10 +PTILE_BP_FAULT_PORT=0', 'rp', 'bp4x4dn', 0)
+FAULTS['bpf-bp2x8uds-port1-abort-missing'] = (0, 'PT-BP-10', '+PTILE_BP_FAULT=9 +PTILE_BP_FAULT_PORT=1', 'rp', 'bp2x8uds', 1)
+
 # the x8x8 entries of Tbl 41 with an Endpoint (EP*/UP = samples/ptile_2x8_ep_up.json = bp2x8eu, UP/EP* = ptile_2x8_up_ep.json = bp2x8ue): a fault of the Endpoint port's application, of the Upstream
 # port's application and of the Upstream port's receive filter, each in its own port (the run ends in the checker of THAT port, the other port passes)
 FAULTS['eu-port0-ep-over-mps'] = (4, 'PT-ID-03', '+PTILE_FAULT_PORT=0', 'dma_e2e', 'bp2x8eu', 0)

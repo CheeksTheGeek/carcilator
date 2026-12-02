@@ -166,7 +166,7 @@ module rtile_rp_ref #(
   assign u_hip_waitrequest = hip_busy;
   initial begin hip_busy = 1'b0; hip_read_r = 1'b0; hip_write_r = 1'b0; f43_done = 1'b0; f43_state = 1'b0; hip_address_r = 32'h0; hip_writedata_r = 8'h0; end
   always @(posedge clk) begin
-    if (rst) begin
+    if (!reset_status_n) begin   // (the reconfiguration interface works while the link is down: Retrain Link / Link Disable are written and read through it)
       hip_busy <= 1'b0; hip_read_r <= 1'b0; hip_write_r <= 1'b0; f43_state <= 1'b0;
     end else if (f43_state) begin
       hip_write_r <= 1'b0; hip_busy <= 1'b0; f43_state <= 1'b0;   // fault 43: dropped while the IP's waitrequest is high

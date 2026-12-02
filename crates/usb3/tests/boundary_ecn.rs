@@ -261,3 +261,66 @@ fn the_ess_checker_counts_entries_and_holds_the_one_microsecond() {
         assert!(c.v.is_empty(), "{reset:?} resets the count");
     }
 }
+
+#[test]
+fn the_ess_constants_and_checker_resets_are_pinned() {
+    use usb3::ess::{EssChecker, Ev, Kind, EXIT_PS};
+    assert_eq!(EXIT_PS, 1_000_000, "the 1 us of rule U3-P16 (defined here)");
+    // after a reset of tDisabledCount two entries are accepted, the third is the Error state
+    let leave = |c: &mut EssChecker, t: u64| {
+        c.enter(t);
+        c.ev(t + 1, Ev::Usb2BusReset);
+        c.rx_detect(t + 2);
+    };
+    let mut c = EssChecker::new(Kind::PeriphUfp, Rev::LATEST);
+    leave(&mut c, 0);
+    c.ev(5, Ev::VbusInvalid);
+    leave(&mut c, 10);
+    leave(&mut c, 20);
+    assert!(c.v.is_empty(), "two entries after the reset");
+    leave(&mut c, 30);
+    assert_eq!(c.v.len(), 1, "the third");
+}
+
+// ---- U3-R1: the re-timer's SCD2 window and the 1 us of slack ----
+
+#[test]
+fn the_retimer_scd2_window_and_slack_are_pinned() {
+    use usb3::retimer::{RetimerChecker, SpeedDetect, SLACK_PS, T_SCD_LFPS_PS};
+    assert_eq!((SLACK_PS, T_SCD_LFPS_PS), (1_000_000, 60_000_000), "tPollingSCDLFPSTimeout 60 us, the 1 us of slack (defined here)");
+    let us = |n: u64| n * 1_000_000;
+    // the SCD2 handshake disables the timer of its port only when it is seen between the start of the timer and its expiry (both ends included)
+    let log = |scd2: u64| SpeedDetect { hs: [Some(us(10)), Some(us(30))], scd2: [Some(scd2), None], bursts: [Some(us(1)); 2] };
+    for (s, disabled) in [(us(10) - 1, false), (us(10), true), (us(40), true), (us(70), true), (us(70) + 1, false)] {
+        // port 0's timer runs us(10) .. us(70); port 1's expires at us(90): the exit is due at us(70) with port 0's timer, at us(90) without it
+        let due = log(s).due(Rev::LATEST);
+        assert_eq!(due, Some(if disabled { us(90) } else { us(70) }), "SCD2 at {s} ps");
+    }
+    // the timer of one port alone: an SCD2 handshake of the other port does not disable it
+    let l = SpeedDetect { hs: [Some(us(10)), Some(us(30))], scd2: [None, Some(us(40))], bursts: [Some(us(1)); 2] };
+    assert_eq!(l.due(Rev::LATEST), Some(us(70)));
+    // the observation: on the due instant and within the slack right, one ps outside wrong, with the time in the message
+    let l = SpeedDetect { hs: [Some(0), Some(0)], scd2: [None; 2], bursts: [Some(0); 2] };
+    let due = l.due(Rev::LATEST).unwrap();
+    let hits = |rx: Option<u64>, end: u64| {
+        let mut c = RetimerChecker::new(Rev::LATEST);
+        c.observe(&l, rx, end);
+        c.v.iter().map(|x| x.msg.clone()).collect::<Vec<_>>()
+    };
+    assert!(hits(Some(due - SLACK_PS), due).is_empty());
+    assert!(hits(Some(due + SLACK_PS), due).is_empty());
+    assert!(hits(None, due + SLACK_PS).is_empty());
+    let early = hits(Some(due - SLACK_PS - 1), due);
+    assert_eq!(early.len(), 1);
+    assert!(early[0].starts_with("Polling.RxEQ 1000 ns before"), "{early:?}");
+    let late = hits(Some(due + SLACK_PS + 1), due);
+    assert_eq!(late.len(), 1);
+    assert!(late[0].contains("1000 ns after"), "{late:?}");
+    let never = hits(None, due + SLACK_PS + 1);
+    assert_eq!(never.len(), 1);
+    assert!(never[0].contains("1000 ns after"), "{never:?}");
+    // the times in the messages, in ns
+    assert!(hits(Some(due - 3 * SLACK_PS), due)[0].contains("3000 ns before"));
+    assert!(hits(Some(due + 3 * SLACK_PS), due)[0].contains("3000 ns after"));
+    assert!(hits(None, due + 4 * SLACK_PS)[0].contains("4000 ns after"));
+}

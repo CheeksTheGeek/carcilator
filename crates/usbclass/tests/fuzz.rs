@@ -32,6 +32,7 @@ fn configs() -> Vec<Vec<u8>> {
         cfg_of(usbclass::inst::TmcFn::new(), Rate::Hs),
         cfg_of(usbclass::inst::SicFn::new(), Rate::Hs),
         cfg_of(usbclass::inst::MbimFn::new(), Rate::Hs),
+        cfg_of(usbclass::bridge::BridgeFn::new(), Rate::Hs),
     ]
 }
 

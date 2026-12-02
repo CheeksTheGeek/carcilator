@@ -2,6 +2,7 @@
 //! The host programs: one session per class, written against [`Pipe`], used by the unit tests (in-memory device models), by the model
 //! bus and by the Carcilator foreign module (`usbclass-carc`, over the UTMI PHY).
 
+use crate::bridge;
 use crate::cdc;
 use crate::hid;
 use crate::inst;
@@ -29,6 +30,7 @@ pub enum Cls {
     Tmc = 12,
     Sic = 13,
     Mbim = 14,
+    Bridge = 15,
 }
 
 impl Cls {
@@ -48,6 +50,7 @@ impl Cls {
             12 => Some(Cls::Tmc),
             13 => Some(Cls::Sic),
             14 => Some(Cls::Mbim),
+            15 => Some(Cls::Bridge),
             _ => None,
         }
     }
@@ -68,6 +71,8 @@ pub const F_NO_CASES: u32 = 2;
 pub const F_NO_16: u32 = 4;
 /// UVC: the device streams on its own clock (see `UvcRun::streaming`).
 pub const F_STREAMING: u32 = 8;
+/// Bridge: probe the device's request errors (a stimulus run, host rules are left out).
+pub const F_PROBE: u32 = 16;
 
 pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
     match cls {
@@ -80,6 +85,7 @@ pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, St
         Cls::Tmc => inst::tmc_session(p, &inst::TmcRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Sic => inst::sic_session(p).await,
         Cls::Mbim => inst::mbim_session(p, &inst::MbimRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Bridge => bridge::bridge_session(p, &bridge::BridgeRun { seed: o.seed, hfault: o.hfault, probe: o.flags & F_PROBE != 0 }).await,
         Cls::Hid => hid::hid_session(p, &hid::HidRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
     }

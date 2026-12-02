@@ -8,6 +8,7 @@
 #![deny(clippy::indexing_slicing)]
 #![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::new_without_default, clippy::collapsible_if)]
 
+pub mod bridge;
 pub mod bytes;
 pub mod cdc;
 pub mod dev;
@@ -49,6 +50,7 @@ pub fn validate(cfg: &Cfg, cx: &msc::Ctx, vs: &mut Vs) {
     uac::validate(cfg, vs);
     uvc::validate(cfg, vs);
     uasp::validate(cfg, vs);
+    bridge::validate(cfg, vs);
     inst::validate_bb_ifaces(cfg, vs);
     inst::validate_tmc(cfg, vs);
     inst::validate_sic(cfg, vs);
@@ -80,6 +82,9 @@ pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
     }
     if cfg.ifaces.iter().any(|f| f.class == cdc::CLS_COMM && f.sub == inst::SUB_MBIM) {
         v.push(Box::new(inst::MbimCheck::new(cfg)));
+    }
+    if !bridge::bridge_ifaces(cfg).is_empty() {
+        v.push(Box::new(bridge::BridgeCheck::new(cfg)));
     }
     if let Some(p) = uasp::uasp_ports(cfg) {
         v.push(Box::new(uasp::UaspCheck::new(p, cx.rate == Some(xfer::Rate::Ss))));

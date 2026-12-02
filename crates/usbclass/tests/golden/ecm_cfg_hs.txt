@@ -212,6 +212,7 @@ base:
 14=06: SIC-1
 14=0a: CDC-3
 14=11: BB-3
+14=12: BRG-1,BRG-2
 14=fe: TMC-1
 15=02: ACM-1
 15=0e: MBIM-1

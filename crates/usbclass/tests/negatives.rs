@@ -547,8 +547,55 @@ fn uac4_r() -> Vec<&'static str> {
     vs.rules().iter().map(|r| r.id()).collect()
 }
 
+// ---- USB Type-C Bridge -------------------------------------------------------------------------------------------------------------
+
+fn bridge_run(fault: usbclass::bridge::BridgeFault, hfault: u32, probe: bool, side: Side) -> Vec<&'static str> {
+    use usbclass::bridge::*;
+    let mut f = BridgeFn::new();
+    f.fault = fault;
+    let mut p = Checked::new(LoopPipe::new(f, Rate::Hs));
+    p.ck.side = side;
+    let _ = usb::link::block_on(bridge_session(&mut p, &BridgeRun { seed: 3, hfault, probe }));
+    p.ck.ids()
+}
+
+fn bridge_r(r: Rule) -> Vec<&'static str> {
+    use usbclass::bridge::BridgeFault as F;
+    let dev = |f| bridge_run(f, 0, false, Side::Both);
+    let host = |h| bridge_run(F::None, h, false, Side::Both);
+    match r {
+        Rule::BrgIface => dev(F::BadSubclass),
+        Rule::BrgCap => dev(F::CapLength),
+        Rule::BrgAttr => dev(F::CapNoPpm),
+        Rule::BrgRequest => host(2),
+        Rule::BrgCommand => host(1),
+        Rule::BrgCci => dev(F::CciReserved),
+        Rule::BrgResponse => dev(F::CapabilityShort),
+        Rule::BrgData => dev(F::CapabilityReserved),
+        Rule::BrgNotify => dev(F::NotifParam),
+        Rule::BrgEnable => dev(F::RespondWhenDisabled),
+        Rule::BrgSeq => bridge_run(F::AcceptsSecondCommand, 0, true, Side::DeviceOnly),
+        Rule::BrgPd => dev(F::PdNothing),
+        Rule::BrgHostSeq => host(5),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::BrgIface
+        | Rule::BrgCap
+        | Rule::BrgAttr
+        | Rule::BrgRequest
+        | Rule::BrgCommand
+        | Rule::BrgCci
+        | Rule::BrgResponse
+        | Rule::BrgData
+        | Rule::BrgNotify
+        | Rule::BrgEnable
+        | Rule::BrgSeq
+        | Rule::BrgPd
+        | Rule::BrgHostSeq => bridge_r(r),
         Rule::UacExt => uac4_r(),
         Rule::BbBos
         | Rule::BbCap

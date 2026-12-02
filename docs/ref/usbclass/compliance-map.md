@@ -10,6 +10,7 @@ exercises the item. `not-checkable`: the reason is in the table of reasons below
 | document | items | rule | family | run | not-checkable |
 |---|---|---|---|---|---|
 | Billboard-CV-1.1 | 1 | 1 | 0 | 0 | 0 |
+| Bridge-CTS-1.02 | 522 | 86 | 368 | 0 | 68 |
 | MSC-1.1a | 48 | 36 | 0 | 3 | 9 |
 | UAC3-1.10 | 58 | 0 | 12 | 0 | 46 |
 | UASP-0.9b | 138 | 50 | 19 | 1 | 68 |
@@ -31,4 +32,6 @@ exercises the item. `not-checkable`: the reason is in the table of reasons below
 * needs the physical layer, power or timing stimulus (suspend, L1 / L2, remote wake, enumeration timing) judged by the usb / usb3 lanes
 * needs audio / video payload content analysis (capture quality, codecs, encoders) beyond payload framing
 * UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+* the message formats of USB PD authentication and firmware update (USB Type-C Authentication, USB PD Firmware Update) are not in the specification set: the Bridge only carries them (rule BRG-12 checks the transport)
+* a requirement on the OS class driver that is not visible on the bus beyond the request fields (rules BRG-4, BRG-5 and BRG-13 judge those)
 * manufacturer / string content or vendor descriptor policy that is not a class protocol rule

@@ -10,3 +10,4 @@ version.workspace = true
 [dependencies]
 periph = { path = "../periph" }
 usb = { path = "../usb" }
+usbpd = { path = "../usbpd" }

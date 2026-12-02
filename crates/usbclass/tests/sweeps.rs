@@ -102,6 +102,12 @@ fn thin_classes() {
         block_on(mbim_session(p, &MbimRun { seed: 2, hfault: 0 })).unwrap();
     });
     golden("mbim_evs", &ev_sweep(&cfg, &evs));
+    // the USB Type-C Bridge: descriptors, and every field of every recorded transfer of a clean session
+    golden("bridge_cfg", &cfg_sweep(&cfg_of(usbclass::bridge::BridgeFn::new(), Rate::Hs)));
+    let (cfg, evs) = recorded(usbclass::bridge::BridgeFn::new(), Rate::Hs, |p| {
+        block_on(usbclass::bridge::bridge_session(p, &usbclass::bridge::BridgeRun { seed: 2, ..Default::default() })).unwrap();
+    });
+    golden("bridge_evs", &ev_sweep(&cfg, &evs));
 }
 
 #[test]

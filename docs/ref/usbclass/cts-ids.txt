@@ -920,6 +920,528 @@ UAC3-1.10	3.2.62	INTEN Block Test
 UAC3-1.10	3.2.63	BADD Latency Control Test
 UAC3-1.10	3.2.64	BADD L1 & L2 Tests
 Billboard-CV-1.1	TD3.1	Billboard Descriptors Test
+Bridge-CTS-1.02	1.4#1	A Billboard Only USB Type-C™ Bridge shall have no TD 3.2 Connectors.
+Bridge-CTS-1.02	2#1	A USB Type-C™ Bridge shall only be implemented as an integral Untestable part of a PDUSB Hub or as part of a P
+Bridge-CTS-1.02	3.1#1	A USB Type-C™ Bridge shall return and respond to all standard USB Chapter 9 (See USB commands as defined in Ch
+Bridge-CTS-1.02	3.1#2	A USB Type-C™ Bridge shall return a Class value of 12h in its TD 3.1 Interface descriptor.
+Bridge-CTS-1.02	3.1#3	A USB Type-C™ Bridge shall return a Subclass value of 00h in TD 3.1 its Interface Descriptor.
+Bridge-CTS-1.02	3.1#4	A USB Type-C™ Bridge shall return a Protocol value of 00h in its TD 3.1 Interface Descriptor.
+Bridge-CTS-1.02	3.1#5	The USB Type-C™ Bridge Function shall be encapsulated in a TD 3.1 single interface and shall not be part of an
+Bridge-CTS-1.02	3.1#6	A USB Type-C™ Bridge interface shall contain one Interrupt IN TD 3.1 endpoint.
+Bridge-CTS-1.02	3.1#7	The Bridge Capability Descriptor shall immediately follow the TD 3.2 Type-C™ Bridge Interface Descriptor in th
+Bridge-CTS-1.02	3.1#8	The bLength field of a Bridge Capability Descriptor shall be 07h. TD 3.2
+Bridge-CTS-1.02	3.1#9	The bDescriptorType field of a Bridge Capability Descriptor shall TD 3.2 be 21h (BRIDGE_CAPABILITY).
+Bridge-CTS-1.02	3.1#10	The bcdVersion field of a Bridge Capability Descriptor shall be TD 3.2 0100h.
+Bridge-CTS-1.02	3.1#11	The bmConnectorMask field of a Bridge Capability Descriptor TD 3.2 shall indicate the connectors a bridge can 
+Bridge-CTS-1.02	3.1#12	The bmConnectorMask field of a Bridge Capability Descriptor TD 3.2 shall not have more bits set than bNumConne
+Bridge-CTS-1.02	3.1#13	Bit 0 of the bmConnectorMask field of a Bridge Capability TD 3.2 Descriptor is Reserved and shall be set to 0.
+Bridge-CTS-1.02	3.1#14	Bit 0 of the bmAttributes field of a Bridge Capability Descriptor TD 3.2 shall be set to 1 if the USB Type-C™ 
+Bridge-CTS-1.02	3.1#15	Bit 1 of the bmAttributes field of a Bridge Capability Descriptor TD 3.2 shall be set to 1 if the USB Type-C™ 
+Bridge-CTS-1.02	3.1#16	Bit 2 of the bmAttributes field of a Bridge Capability Descriptor TD 3.2 shall be set to 1 if the USB Type-C™ 
+Bridge-CTS-1.02	3.1#17	Bit 3 of the bmAttributes field of a Bridge Capability Descriptor TD 3.2 shall be set to 1 if the USB Type-C™ 
+Bridge-CTS-1.02	3.1#18	Bits 4-7 of the bmAttributes field of a Bridge Capability Descriptor TD 3.2 are Reserved and shall be set to 0
+Bridge-CTS-1.02	3.1#19	The Notification Endpoint of a USB Type-C™ Bridge shall be an TD 3.1 Interrupt Endpoint (bmAttributes 3h).
+Bridge-CTS-1.02	3.1#20	The Notification Endpoint of a USB Type-C™ Bridge shall have a TD 3.1 wMaxPacketSize of 40h.
+Bridge-CTS-1.02	3.1#21	The Notification Endpoint of a USB Type-C™ Bridge shall have a TD 3.1 bInterval of 04h.
+Bridge-CTS-1.02	3.1#22	The bNotificationType field of the data structure that a USB Type- Implicit in PPM C™ Bridge shall return in a
+Bridge-CTS-1.02	3.1#23	The data structure that a USB Type-C™ Bridge shall return in a Implicit in PPM Notification Endpoint shall be 
+Bridge-CTS-1.02	3.2.1#1	A USB Type-C™ Bridge that is not a Billboard Only USB Type-C TD 3.2 Bridge shall support PPM functionality.
+Bridge-CTS-1.02	3.2.1#2	A Billboard Only USB Type-C™ Bridge shall not support PPM TD 3.2 functionality.
+Bridge-CTS-1.02	3.2.1#3	A USB Type-C™ Bridge shall only use the PPM Commands and Not tested PPM Command Responses/PPM Asynchronous Not
+Bridge-CTS-1.02	3.2.1.1#1	The bRequest field of a Send PPM Command request shall be N/A (Host) set to 01h (SEND_PPM_COMMAND).
+Bridge-CTS-1.02	3.2.1.1#2	The wValue field of a SEND_PPM_COMMAND request shall be N/A (Host) set to 00h.
+Bridge-CTS-1.02	3.2.1.1#3	The lower byte of the wIndex field of a SEND_PPM_COMMAND N/A (Host) request shall be set to the interface to w
+Bridge-CTS-1.02	3.2.1.1#4	The upper byte of the wIndex field of a SEND_PPM_COMMAND N/A (Host) request shall be set to 00h.
+Bridge-CTS-1.02	3.2.1.1#5	The USB Type-C™ Bridge Class Driver shall set the wLength N/A (Host) field to the number of bytes in the Data 
+Bridge-CTS-1.02	3.2.1.2#1	The bNotificationType field of the USB Type-C™ Bridge PPM See individual USB Notification sent back to the USB
+Bridge-CTS-1.02	3.2.1.2#2	The bParam1 field of the USB Type-C™ Bridge PPM Notification See individual USB sent back to the USB Type-C Br
+Bridge-CTS-1.02	3.2.1.2#3	The bParam2 field of the USB Type-C™ Bridge PPM Notification See individual USB sent back to the USB Type-C Br
+Bridge-CTS-1.02	3.2.1.2#4	The bParam3 field of the USB Type-C™ Bridge PPM Notification See individual USB sent back to the USB Type-C Br
+Bridge-CTS-1.02	3.2.1.2#5	The Payload fields of the USB Type-C™ Bridge PPM Notification See individual USB sent back to the USB Type-C B
+Bridge-CTS-1.02	3.2.2#1	Authentication Requests and Responses shall be as defined in See individual USB the USB Type-C™ Authentication
+Bridge-CTS-1.02	3.2.2#2	A Billboard Only USB Type-C™ Bridge shall not support PAM TD 3.2 functionality.
+Bridge-CTS-1.02	3.2.2.1#1	The USB Type-C™ Bridge Class driver shall encapsulate either N/A (Host) an Authentication Request or Authentic
+Bridge-CTS-1.02	3.2.2.1#2	The bRequest field of an Authentication Request or N/A (Host) Authentication Response request shall be set to 
+Bridge-CTS-1.02	3.2.2.1#3	The low order byte of the wValue field of a SEND_PD_DATA N/A (Host) request shall be set to 01h (AUTH).
+Bridge-CTS-1.02	3.2.2.1#4	If the Target of a SEND_PD_DATA request is SOP, then the high N/A (Host) order byte of the wValue field shall 
+Bridge-CTS-1.02	3.2.2.1#5	If the Target of a SEND_PD_DATA request is SOP’, then the N/A (Host) high order byte of the wValue field shall
+Bridge-CTS-1.02	3.2.2.1#6	If the Target of a SEND_PD_DATA request is SOP’’, then the N/A (Host) high order byte of the wValue field shal
+Bridge-CTS-1.02	3.2.2.1#7	The low order byte of the wIndex field shall be set to the Interface N/A (Host) to which the Request is to be 
+Bridge-CTS-1.02	3.2.2.1#8	The high order byte of the wIndex field of a SEND_PD_DATA N/A (Host) request shall be set to the Connector Num
+Bridge-CTS-1.02	3.2.2.1#9	The USB Type-C™ Bridge Class Driver shall set the wLength N/A (Host) field of a SET_PD_DATA request to the num
+Bridge-CTS-1.02	3.2.2.2#1	The USB Type-C™ Bridge shall send any received TD 5.1 Authentication Request or Authentication Response in the
+Bridge-CTS-1.02	3.2.2.2#2	The bRequest field of an Authentication Request or N/A (Host) Authentication Response request shall be set to 
+Bridge-CTS-1.02	3.2.2.2#3	The low order byte of the wValue field of a GET_PD_DATA N/A (Host) request shall be set to 01h (AUTH).
+Bridge-CTS-1.02	3.2.2.2#4	If the Target of a GET_PD_DATA request is SOP, then the high N/A (Host) order byte of the wValue field shall b
+Bridge-CTS-1.02	3.2.2.2#5	If the Target of a GET_PD_DATA request is SOP', then the high N/A (Host) order byte of the wValue field shall 
+Bridge-CTS-1.02	3.2.2.2#6	If the Target of a GET_PD_DATA request is SOP'', then the high N/A (Host) order byte of the wValue field shall
+Bridge-CTS-1.02	3.2.2.2#7	The low order byte of the wIndex field shall be set to the Interface N/A (Host) to which the Request is to be 
+Bridge-CTS-1.02	3.2.2.2#8	The high order byte of the wIndex field of a GET_PD_DATA N/A (Host) request shall be set to the Connector Numb
+Bridge-CTS-1.02	3.2.2.2#9	The USB Type-C™ Bridge Class Driver shall set the wLength N/A (Host) field of a GET_PD_DATA request to the max
+Bridge-CTS-1.02	3.2.2.3#1	The Authentication Notification shall be sent by the USB Type- TD 5.1 C™ Bridge to indicate to the OSAM that i
+Bridge-CTS-1.02	3.2.2.3#2	The bNotificationType field of the Authentication Notification sent TD 5.1 by the USB Type-C™ Bridge shall be 
+Bridge-CTS-1.02	3.2.2.3#3	The bParam1 field of the Authentication Notification sent by the TD 5.1 USB Type-C™ Bridge shall be set to the
+Bridge-CTS-1.02	3.2.2.3#4	The bParam2 field of the Authentication Notification sent by the TD 5.1 USB Type-C™ Bridge shall be set to 01h
+Bridge-CTS-1.02	3.2.2.3#5	The bParam3 field of the Authentication Notification sent by the TD 5.1 USB Type-C™ Bridge shall be set to 00h
+Bridge-CTS-1.02	3.2.2.3#6	The bParam3 field of the Authentication Notification sent by the Not tested USB Type-C™ Bridge shall be set to
+Bridge-CTS-1.02	3.2.2.3#7	The bParam3 field of the Authentication Notification sent by the TD 5.1 USB Type-C™ Bridge shall be set to 01h
+Bridge-CTS-1.02	3.2.2.3#8	There shall be no Payload in the Authentication Notification sent 5.1 back to the USB Type-C™ Bridge Class Dri
+Bridge-CTS-1.02	3.2.3#1	Firmware Requests and Responses shall be as defined in the Not tested USB Power Delivery Firmware Update Speci
+Bridge-CTS-1.02	3.2.3#2	A Billboard Only USB Type-C™ Bridge shall not support PFUM TD 3.1 functionality.
+Bridge-CTS-1.02	3.2.3.1#1	The Send Firmware Update Data Request shall be used by the N/A (Host) USB Type-C™ Bridge to either transmit a 
+Bridge-CTS-1.02	3.2.3.1#2	The bRequest field of a Firmware Update Request shall be set to N/A (Host) 02h (SEND_PD_DATA).
+Bridge-CTS-1.02	3.2.3.1#3	The low order byte of the wValue field of a SEND_PD_DATA N/A (Host) request shall be set to 02h (FWU).
+Bridge-CTS-1.02	3.2.3.1#4	If the Target of a SEND_PD_DATA request is SOP, then the high N/A (Host) order byte of the wValue field shall 
+Bridge-CTS-1.02	3.2.3.1#5	If the Target of a SEND_PD_DATA request is SOP', then the N/A (Host) high order byte of the wValue field shall
+Bridge-CTS-1.02	3.2.3.1#6	If the Target of a SEND_PD_DATA request is SOP'', then the N/A (Host) high order byte of the wValue field shal
+Bridge-CTS-1.02	3.2.3.1#7	The low order byte of the wIndex field shall be set to the Interface N/A (Host) to which the Request is to be 
+Bridge-CTS-1.02	3.2.3.1#8	The high order byte of the wIndex field of a SEND_PD_DATA N/A (Host) request shall be set to the Connector Num
+Bridge-CTS-1.02	3.2.3.1#9	The USB Type-C™ Bridge Class Driver shall set the wLength N/A (Host) field of a SET_PD_DATA request to the num
+Bridge-CTS-1.02	3.2.3.2#1	The Firmware Update Notification shall be used by the USB Not Tested Type-C™ Bridge to transmit a Firmware Upd
+Bridge-CTS-1.02	3.2.3.2#2	The bNotificationType field of the Firmware Update Notification Not Tested sent back to the USB Type-C™ Bridge
+Bridge-CTS-1.02	3.2.3.2#3	The bParam1 field of the Firmware Update Notification sent back Not Tested to the USB Type-C™ Bridge Class Dri
+Bridge-CTS-1.02	3.2.3.2#4	The bParam2 field of the Firmware Update Notification sent back Not Tested to the USB Type-C™ Bridge Class Dri
+Bridge-CTS-1.02	3.2.3.2#5	The bParam3 field of the Firmware Update Notification shall be Not Tested set to 00h (Success) if the Firmware
+Bridge-CTS-1.02	3.2.3.2#6	The bParam3 field of the Firmware Update Notification shall be Not Tested set to 80h (Error) if the USB Type-C
+Bridge-CTS-1.02	3.2.3.2#7	The bParam3 field of the Firmware Update Notification shall be Not Tested set to 01h (Not_Supported) if the Fi
+Bridge-CTS-1.02	3.2.3.2#8	The Payload field of the Firmware Update Notification shall Not Tested contain the Firmware Update Response. (
+Bridge-CTS-1.02	3.2.4#1	The USB Type-C™ Bridge shall optionally support Billboard TD 3.2 functionality.
+Bridge-CTS-1.02	3.2.4.1#1	The Enable/Disable Billboard Notification Request shall be used by the USB Type-C™ Bridge Class Driver to enab
+Bridge-CTS-1.02	3.2.4.1#2	The bRequest field of an Enable/Disable Billboard Request shall be set to 04h (ENABLE_BB_NOTIFICATION).
+Bridge-CTS-1.02	3.2.4.1#3	The wValue field of an ENABLE_BB_NOTIFICATION request shall be set to Enable (1) when it wants to enable Billb
+Bridge-CTS-1.02	3.2.4.1#4	The wValue field of an ENABLE_BB_NOTIFICATION request shall be set to Disable (0) when it wants to disable Bil
+Bridge-CTS-1.02	3.2.4.1#5	The USB Type-C™ Bridge Class Driver shall set the wIndex field of an ENABLE_BB_NOTIFICATION request to the Int
+Bridge-CTS-1.02	3.2.4.1#6	The USB Type-C™ Bridge Class Driver shall set the wLength field of an ENABLE_BB_NOTIFICATION request to 00h.
+Bridge-CTS-1.02	3.2.4.2#1	The Billboard Notification shall be sent by the USB Type-C™ Bridge to indicate that there is a change to the B
+Bridge-CTS-1.02	3.2.4.2#2	The bNotificationType field of the Firmware Update Notification sent back to the USB Type-C™ Bridge Class Driv
+Bridge-CTS-1.02	3.2.4.2#3	The bParam1 field of Billboard Notification sent back to the USB Type-C™ Bridge Class Driver shall be set to 0
+Bridge-CTS-1.02	3.2.4.2#4	The bParam2 field of Billboard Notification sent back to the USB Type-C™ Bridge Class Driver shall be set to 0
+Bridge-CTS-1.02	3.2.4.2#5	The bParam3 field of the Billboard Notification sent back to the USB Type-C™ Bridge Class Driver shall be set 
+Bridge-CTS-1.02	3.2.4.2#6	There shall be no Payload in the Billboard Notification sent back to the USB Type-C™ Bridge Class Driver. Asyn
+Bridge-CTS-1.02	4#1	An OSPM shall only use data structures and PPM Commands N/A (Host) that are defined in Chapter 4 of the Univer
+Bridge-CTS-1.02	4.1.1#1	The COMMAND Data Structure is sent as the Data of a N/A (Host) SEND_PPM_COMMAND Request, and defines the PPM C
+Bridge-CTS-1.02	4.1.1#2	The Command field of the COMMAND data structure shall be set N/A (Host) to the command that the OSPM wishes th
+Bridge-CTS-1.02	4.1.1#3	The Reserved field of the COMMAND data structure is reserved N/A (Host) and shall be set to 00h. Notification
+Bridge-CTS-1.02	4.1.2#1	When the PPM completes a PPM Command or when it detects TD 4.1 an Asynchronous Event on one of its Connectors 
+Bridge-CTS-1.02	4.1.2#2	All Reserved fields of the PPM Command Response or PPM TD 4.1 Asynchronous Notification Data Structure are res
+Bridge-CTS-1.02	4.1.2#3	The Connect Change Indicator field of the PPM Command TD 4.1 Response or PPM Asynchronous Notification Data St
+Bridge-CTS-1.02	4.1.2#4	The Connect Change Indicator field of the PPM Command TD 4.4 Response or PPM Asynchronous Notification Data St
+Bridge-CTS-1.02	4.1.2#5	If no changes occurred on any Connector, the Connect Change TD 4.1 Indicator field of the PPM Command Response
+Bridge-CTS-1.02	4.1.2#6	The Data Length field of the PPM Command Response or PPM TD 4.1 Asynchronous Notification Data Structure shall
+Bridge-CTS-1.02	4.1.2#7	The Data Length field of the PPM Command Response or PPM TD 4.4 Asynchronous Notification Data Structure shall
+Bridge-CTS-1.02	4.1.2#8	The Not Supported Indicator field of the PPM Command TD 4.1 Response or PPM Asynchronous Notification Data Str
+Bridge-CTS-1.02	4.1.2#9	The PPM shall set the Cancel Completed Indicator field of the TD 4.1 PPM Command Response or PPM Asynchronous 
+Bridge-CTS-1.02	4.1.2#10	The PPM shall set the Reset Completed Indicator field of the TD 4.1 PPM Command Response or PPM Asynchronous N
+Bridge-CTS-1.02	4.1.2#11	If the Reset Completed Indicator field of the PPM Command TD 4.1 Response or PPM Asynchronous Notification Dat
+Bridge-CTS-1.02	4.1.2#12	The PPM shall clear the Reset Completed Indicator field of the TD 4.1 PPM Command Response or PPM Asynchronous
+Bridge-CTS-1.02	4.1.2#13	The Busy Indicator field of the PPM Command Response or PPM Not tested Asynchronous Notification Data Structur
+Bridge-CTS-1.02	4.1.2#14	The Acknowledge Command Indicator field of the PPM TD 4.1 Command Response or PPM Asynchronous Notification Da
+Bridge-CTS-1.02	4.1.2#15	The PPM shall automatically reset the Acknowledge Command TD 4.3 Indicator field of the PPM Command Response o
+Bridge-CTS-1.02	4.1.2#16	If the Acknowledge Command Indicator field of the PPM TD 4.3 Command Response or PPM Asynchronous Notification
+Bridge-CTS-1.02	4.1.2#17	PPM shall set the Error Indicator field of the PPM Command TD 4.1 Response or PPM Asynchronous Notification Da
+Bridge-CTS-1.02	4.1.2#18	The Command Completed Indicator field of the PPM Command TD 4.1 Response or PPM Asynchronous Notification Data
+Bridge-CTS-1.02	4.2.1#1	The Command field of the COMMAND data structure shall only N/A (Host) be set to one of the following values: 0
+Bridge-CTS-1.02	4.2.2#1	The PPM_RESET Command shall be used to reset the PPM. Not tested.
+Bridge-CTS-1.02	4.2.2#2	The Command field of a PPM RESET Command shall be set to N/A (Host) 01h (PPM_RESET).
+Bridge-CTS-1.02	4.2.2#3	The Data Length field of a PPM_RESET Command shall be set N/A (Host) to 00h.
+Bridge-CTS-1.02	4.2.2#4	The Reserved field of a PPM_RESET Command is reserved and N/A (Host) shall be set to 0.
+Bridge-CTS-1.02	4.2.2#5	On successful completion of the PPM_RESET command the TD 4.1 PPM shall return a PPM command Response.
+Bridge-CTS-1.02	4.2.2#6	The reserved fields of a PPM_RESET Response are reserved TD 4.1 and shall be set to 0.
+Bridge-CTS-1.02	4.2.2#7	The Connector Change Indicator field of a PPM_RESET TD 4.1 Response shall be set to 00h.
+Bridge-CTS-1.02	4.2.2#8	The Data Length field of a PPM_RESET Response shall be set TD 4.1 to 00h.
+Bridge-CTS-1.02	4.2.2#9	The Not Supported Indicator field of a PPM_RESET Response TD 4.1 shall be set to 0.
+Bridge-CTS-1.02	4.2.2#10	The Cancel Completed Indicator field of a PPM_RESET TD 4.1 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.2#11	The Reset Completed Indicator field of a PPM_RESET Response TD 4.1 shall be set to 1.
+Bridge-CTS-1.02	4.2.2#12	The Reset Completed Indicator field of a PPM_RESET Response TD 4.1 shall be cleared on reception of the next P
+Bridge-CTS-1.02	4.2.2#13	The Busy Indicator field of a PPM_RESET Response shall be set TD 4.1 to 0.
+Bridge-CTS-1.02	4.2.2#14	The Acknowledge Command Indicator field of a PPM_RESET TD 4.1 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.2#15	The Error Indicator field of a PPM_RESET Response shall be set TD 4.1 to 0.
+Bridge-CTS-1.02	4.2.2#16	The Command Completed Indicator field of a PPM_RESET TD 4.1 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.3#1	The CANCEL Command shall be used to cancel a PPM TD 4.2 Command previously sent to the PPM.
+Bridge-CTS-1.02	4.2.3#2	The Command field of a CANCEL Command shall be set to 02h N/A (Host) (CANCEL).
+Bridge-CTS-1.02	4.2.3#3	The Data Length field of a CANCEL Command shall be set to N/A (Host) 00h.
+Bridge-CTS-1.02	4.2.3#4	The Reserved field of a CANCEL Command is reserved and shall N/A (Host) be set to 0.
+Bridge-CTS-1.02	4.2.3#5	On successful completion of the CANCEL Command the PPM TD 4.2 shall return a PPM Command Response.
+Bridge-CTS-1.02	4.2.3#6	The reserved fields of a CANCEL Response are reserved and TD 4.2 shall be set to 0.
+Bridge-CTS-1.02	4.2.3#7	If an Asynchronous Event occurred on a Connector, then the TD 4.2 Connector Change Indicator field of a CANCEL
+Bridge-CTS-1.02	4.2.3#8	The Data Length field of a CANCEL Response shall be set to TD 4.2 00h.
+Bridge-CTS-1.02	4.2.3#9	The Not Supported Indicator field of a CANCEL Response shall TD 4.2 be set to 0.
+Bridge-CTS-1.02	4.2.3#10	The Cancel Completed Indicator field of a CANCEL Response TD 4.2 shall be set to 1.
+Bridge-CTS-1.02	4.2.3#11	The Reset Completed Indicator field of a CANCEL Response TD 4.2 shall be set to 0.
+Bridge-CTS-1.02	4.2.3#12	The Busy Indicator field of a CANCEL Response shall be set to TD 4.2 0.
+Bridge-CTS-1.02	4.2.3#13	The Acknowledge Command Indicator field of a CANCEL TD 4.2 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.3#14	The Error Indicator field of a CANCEL Response shall be set to TD 4.2 0.
+Bridge-CTS-1.02	4.2.3#15	The Command Completed Indicator field of a CANCEL Response TD 4.2 shall be set to 1.
+Bridge-CTS-1.02	4.2.4#1	This CONNECTOR_RESET Command is reserved in this version Not tested. of the specification. Asynchronous Notifi
+Bridge-CTS-1.02	4.2.5#1	The ACK_PCR_PAN Command shall be used to acknowledge to N/A (Host) the PPM that the OSPM received and processe
+Bridge-CTS-1.02	4.2.5#2	The Command field of an ACK_PCR_PAN Command shall be N/A (Host) set to 04h (ACK_PCR_PAN).
+Bridge-CTS-1.02	4.2.5#3	The Data Length field of an ACK_PCR_PAN Command shall be N/A (Host) set to 00h.
+Bridge-CTS-1.02	4.2.5#4	The Connector Change Acknowledge field of an ACK_PCR_PAN N/A (Host) Command shall be set to 1 to acknowledge a
+Bridge-CTS-1.02	4.2.5#5	The Command Completed Acknowledge field of an N/A (Host) ACK_PCR_PAN Command shall be set to 1 to acknowledge 
+Bridge-CTS-1.02	4.2.5#6	The Reserved field of an ACK_PCR_PAN Command is reserved N/A (Host) and shall be set to 0.
+Bridge-CTS-1.02	4.2.5#7	On successful completion of the ACK_PCR_PAN command the TD 4.3 PPM shall return a PPM Command Response
+Bridge-CTS-1.02	4.2.5#8	The reserved fields of an ACK_PCR_PAN Response are TD 4.3 reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.5#9	The Connector Change Indicator field of an ACK_PCR_PAN TD 4.3 Response shall be set to 00h.
+Bridge-CTS-1.02	4.2.5#10	The Data Length field of an ACK_PCR_PAN Response shall be TD 4.3 set to 00h.
+Bridge-CTS-1.02	4.2.5#11	The Not Supported Indicator field of an ACK_PCR_PAN TD 4.3 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.5#12	The Cancel Completed Indicator field of an ACK_PCR_PAN TD 4.3 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.5#13	The Reset Completed Indicator field of an ACK_PCR_PAN TD 4.3 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.5#14	The Busy Indicator field of an ACK_PCR_PAN Response shall TD 4.3 be set to 0.
+Bridge-CTS-1.02	4.2.5#15	The Acknowledge Command Indicator field of an TD 4.3 ACK_PCR_PAN Response shall be set to 1.
+Bridge-CTS-1.02	4.2.5#16	The Error Indicator field of an ACK_PCR_PAN Response shall TD 4.3 be set to 0.
+Bridge-CTS-1.02	4.2.5#17	The Command Completed Indicator field of an ACK_PCR_PAN TD 4.3 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.6#1	The SET_NOTIFICATION_ENABLE Command shall be used to N/A (Host) set the list of Events that the PPM may send P
+Bridge-CTS-1.02	4.2.6#2	The values in the Notification Enable field of TD 4.4 SET_NOTIFICATION_ENABLE command shall overwrite any noti
+Bridge-CTS-1.02	4.2.6#3	If the OSPM enables any PPM Asynchronous Notification, it shall TD 4.4 also enable the Command Completed Notif
+Bridge-CTS-1.02	4.2.6#4	The Command field of a SET_NOTIFICATION_ENABLE N/A (Host) Command shall be set to 05h (SET_NOTIFICATION_ENABLE
+Bridge-CTS-1.02	4.2.6#5	The Data Length field of a SET_NOTIFICATION_ENABLE N/A (Host) Command shall be set to 00h.
+Bridge-CTS-1.02	4.2.6#6	Bits 1, 3, 4, 8-10, and 13 of the Notification Enable field of a N/A (Host) SET_NOTIFICATION_ENABLE Command ar
+Bridge-CTS-1.02	4.2.6#7	Command Completion notifications are enabled when bit 0 of the Inherent in PPM Notification Enable field of a 
+Bridge-CTS-1.02	4.2.6#8	Power Operation Mode Change notifications are enabled when bit 2 of the Notification Enable field of a SET_NOT
+Bridge-CTS-1.02	4.2.6#9	Supported Provider Capabilities Change notifications are enabled when bit 5 of the Notification Enable field o
+Bridge-CTS-1.02	4.2.6#10	Negotiated Power Level Change notifications are enabled when bit 6 of the Notification Enable field of a SET_N
+Bridge-CTS-1.02	4.2.6#11	PD Reset Complete notifications are enabled when bit 7 of the TD 4.12 Notification Enable field of a SET_NOTIF
+Bridge-CTS-1.02	4.2.6#12	Connector Partner Change notifications are enabled when bit 11 of the Notification Enable field of a SET_NOTIF
+Bridge-CTS-1.02	4.2.6#13	Power Direction Change notifications are enabled when bit 12 of TD 4.11 the Notification Enable field of a SET
+Bridge-CTS-1.02	4.2.6#14	Connect Change notifications are enabled when bit 14 of the TD 4.10 Notification Enable field of a SET_NOTIFIC
+Bridge-CTS-1.02	4.2.6#15	Error notifications are enabled when bit 15 of the Notification Enable field of a SET_NOTIFICATION_ENABLE Comm
+Bridge-CTS-1.02	4.2.6#16	The Reserved field of a SET_NOTIFICATION_ENABLE N/A (Host) Command is reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.6#17	On successful completion of the SET_NOTIFICATION_ENABLE TD 4.4 Command the PPM shall return a PPM Command Resp
+Bridge-CTS-1.02	4.2.6#18	The reserved fields of a SET_NOTIFICATION_ENABLE TD 4.4 Response are reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.6#19	If an Asynchronous Event occurred on a Connector, then the TD 4.4 Connector Change Indicator field of a SET_NO
+Bridge-CTS-1.02	4.2.6#20	The Data Length field of a SET_NOTIFICATION_ENABLE TD 4.4 Response shall be set to 00h.
+Bridge-CTS-1.02	4.2.6#21	The Not Supported Indicator field of a TD 4.4 SET_NOTIFICATION_ENABLE Response shall be set to 0.
+Bridge-CTS-1.02	4.2.6#22	The Cancel Completed Indicator field of a TD 4.4 SET_NOTIFICATION_ENABLE Response shall be set to 0.
+Bridge-CTS-1.02	4.2.6#23	The Reset Completed Indicator field of a TD 4.4 SET_NOTIFICATION_ENABLE Response shall be set to 0.
+Bridge-CTS-1.02	4.2.6#24	The Busy Indicator field of a SET_NOTIFICATION_ENABLE TD 4.4 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.6#25	The Acknowledge Command Indicator field of a TD 4.4 SET_NOTIFICATION_ENABLE Response shall be set to 0.
+Bridge-CTS-1.02	4.2.6#26	If the PPM Command was not successfully completed the PPM TD 4.4 shall set the Error Indicator field of the SE
+Bridge-CTS-1.02	4.2.6#27	The Command Completed Indicator field of a TD 4.4 SET_NOTIFICATION_ENABLE Response shall be set to 1.
+Bridge-CTS-1.02	4.2.7#1	The GET_CAPABILITY Command shall be used to get the PPM N/A (Host) capabilities.
+Bridge-CTS-1.02	4.2.7#2	The Command field of a GET_CAPABILITY Command shall be N/A (Host) set to 06h (GET_CAPABILITY).
+Bridge-CTS-1.02	4.2.7#3	The Data Length field of a GET_CAPABILITY Command shall be N/A (Host) set to 00h.
+Bridge-CTS-1.02	4.2.7#4	The Reserved field of a GET_CAPABILITY Command is N/A (Host) reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.7#5	On successful completion of the GET_CAPABILITY Command TD 4.5 the PPM shall return a PPM Command Response.
+Bridge-CTS-1.02	4.2.7#6	The reserved fields of a GET_CAPABILITY Response are TD 4.5 reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.7#7	If an Asynchronous Event occurred on a Connector, then the TD 4.5 Connector Change Indicator field of a GET_CA
+Bridge-CTS-1.02	4.2.7#8	If the GET_CAPABILITY command is successful, then the Data TD 4.5 Length field of a GET_CAPABILITY Command sha
+Bridge-CTS-1.02	4.2.7#9	If the GET_CAPABILITY command is not successful, then the TD 4.5 Data Length field of a GET_CAPABILITY Command
+Bridge-CTS-1.02	4.2.7#10	The Not Supported Indicator field of a GET_CAPABILITY TD 4.5 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.7#11	The Cancel Completed Indicator field of a GET_CAPABILITY TD 4.5 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.7#12	The Reset Completed Indicator field of a GET_CAPABILITY TD 4.5 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.7#13	The Busy Indicator field of a GET_CAPABILITY Response shall TD 4.5 be set to 0.
+Bridge-CTS-1.02	4.2.7#14	The Acknowledge Command Indicator field of a TD 4.5 GET_CAPABILITY Response shall be set to 0.
+Bridge-CTS-1.02	4.2.7#15	If the PPM Command was not successfully completed the PPM TD 4.5 shall set the Error Indicator field of the GE
+Bridge-CTS-1.02	4.2.7#16	The Command Completed Indicator field of a GET_CAPABILITY TD 4.5 Response shall be set to 1.
+Bridge-CTS-1.02	4.2.7#17	If the GET_CAPABILITY Command completed successfully then TD 4.5 the PPM shall return additional GET_CAPABILIT
+Bridge-CTS-1.02	4.2.7#18	The Reserved fields of the GET_CAPABILITY Data structure are TD 4.5 reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.7#19	The bmAttributes field of the GET_CAPABILITY Data structure TD 4.5 contains a bitmap encoding of supported PPM
+Bridge-CTS-1.02	4.2.7#20	Bits 3-7, 9, 11-13, and 16-31 of the bmAttributes field of the TD 4.5 GET_CAPABILITY Data structure are reserv
+Bridge-CTS-1.02	4.2.7#21	Bit 0 (Disabled State Support) of the bmAttributes field of the TD 4.5 GET_CAPABILITY Data structure shall be 
+Bridge-CTS-1.02	4.2.7#22	Bit 1 (Battery Charging) of the bmAttributes field of the TD 4.5 GET_CAPABILITY Data structure shall be set to
+Bridge-CTS-1.02	4.2.7#23	Bit 2 (USB Power Delivery) of the bmAttributes field of the TD 4.5 GET_CAPABILITY Data structure shall be set 
+Bridge-CTS-1.02	4.2.7#24	If this platform supports AC Supply as a power source, then bit 8 TD 4.5 (AC Supply) of the bmAttributes field
+Bridge-CTS-1.02	4.2.7#25	If this platform Uses VBUS as a power source, then bit 14 (Uses TD 4.5 VBUS) of the bmAttributes field of the 
+Bridge-CTS-1.02	4.2.7#26	If this platform is a Charge-through Connector, then bit 15 TD 4.5 (Charge-through Connector) of the bmAttribu
+Bridge-CTS-1.02	4.2.7#27	At least one of bits 8 (AC Supply), 10 (Other) and 14 (Uses Vbus) TD 4.5 of the bmAttributes field of the GET_
+Bridge-CTS-1.02	4.2.7#28	The bNumConnectors field of the GET_CAPABILITY Data TD 4.5 structure shall not be set to 0.
+Bridge-CTS-1.02	4.2.7#29	The bmOptionalFeatures field of the GET_CAPABILITY Data TD 4.5 structure shall be set to 0.
+Bridge-CTS-1.02	4.2.7#30	The bNumAltModes field of the GET_CAPABILITY Data structure TD 4.5 shall be set to 0.
+Bridge-CTS-1.02	4.2.7#31	The bcdBCVersion field of the GET_CAPABILITY Data structure TD 4.5 shall be set to the Battery Charging Specif
+Bridge-CTS-1.02	4.2.7#32	If the device indicates that it does not support battery charging in TD 4.5 the bmAttributes field of this GET
+Bridge-CTS-1.02	4.2.7#33	The bcdPDVersion field of the GET_CAPABILITY Data structure TD 4.5 shall be set to the Power Delivery Specific
+Bridge-CTS-1.02	4.2.7#34	If the device indicates that it does not support power delivery in TD 4.5 the bmAttributes field of this GET_C
+Bridge-CTS-1.02	4.2.7#35	The bcdUSBTypeCVersion field of the GET_CAPABILITY Data TD 4.5 structure shall be set to the USB Type-C™ Speci
+Bridge-CTS-1.02	4.2.8#1	The GET_CONNECTOR_CAPABILITY Command shall be used N/A (Host) to get the capabilities of a Connector.
+Bridge-CTS-1.02	4.2.8#2	The Command field of a GET_CONNECTOR_CAPABILITY N/A (Host) Command shall be set to 07h (GET_CONNECTOR_CAPABILI
+Bridge-CTS-1.02	4.2.8#3	The Connector Number field of a N/A (Host) GET_CONNECTOR_CAPABILITY Command shall not be set to 0.
+Bridge-CTS-1.02	4.2.8#4	The Data Length field of a GET_CONNECTOR_CAPABILITY N/A (Host) Command shall be set to 00h.
+Bridge-CTS-1.02	4.2.8#5	The Connector Number field of a N/A (Host) GET_CONNECTOR_CAPABILITY Command shall be set to the Connector whos
+Bridge-CTS-1.02	4.2.8#6	The Reserved field of a GET_CONNECTOR_CAPABILITY N/A (Host) Command is reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.8#7	On successful completion of the TD 4.6 GET_CONNECTOR_CAPABILITY Command the PPM shall return a PPM Command Res
+Bridge-CTS-1.02	4.2.8#8	The reserved fields of a GET_CONNECTOR_CAPABILITY TD 4.6 Response are reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.8#9	If an Asynchronous Event occurred on a Connector, then the TD 4.6 Connector Change Indicator field of a GET_CO
+Bridge-CTS-1.02	4.2.8#10	If the GET_CONNECTOR_CAPABILITY command is successful, TD 4.6 then the Data Length field of a GET_CONNECTOR_CA
+Bridge-CTS-1.02	4.2.8#11	If the GET_CONNECTOR_CAPABILITY command is not TD 4.6 successful, then the Data Length field of a GET_CONNECTO
+Bridge-CTS-1.02	4.2.8#12	The Not Supported Indicator field of a TD 4.6 GET_CONNECTOR_CAPABILITY Response shall be set to 0.
+Bridge-CTS-1.02	4.2.8#13	The Cancel Completed Indicator field of a TD 4.6 GET_CONNECTOR_CAPABILITY Response shall be set to 0.
+Bridge-CTS-1.02	4.2.8#14	The Reset Completed Indicator field of a TD 4.6 GET_CONNECTOR_CAPABILITY Response shall be set to 0.
+Bridge-CTS-1.02	4.2.8#15	The Busy Indicator field of a GET_CONNECTOR_CAPABILITY TD 4.6 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.8#16	The Acknowledge Command Indicator field of a TD 4.6 GET_CONNECTOR_CAPABILITY Response shall be set to 0.
+Bridge-CTS-1.02	4.2.8#17	If the PPM Command was not successfully completed the PPM TD 4.6 shall set the Error Indicator field of the GE
+Bridge-CTS-1.02	4.2.8#18	The Command Completed Indicator field of a TD 4.6 GET_CONNECTOR_CAPABILITY Response shall be set to 1.
+Bridge-CTS-1.02	4.2.8#19	If the GET_CONNECTOR_CAPABILITY Command completed TD 4.6 successfully then the PPM shall return additional GET
+Bridge-CTS-1.02	4.2.8#20	The Reserved field of the GET_CONNECTOR_CAPABILITY TD 4.6 Data structure is reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.8#21	If the connector supports Rp only, then bit 0 of the Operation TD 4.6 Mode Capability field of the GET_CONNECT
+Bridge-CTS-1.02	4.2.8#22	If the connector supports Rd only, then bit 1 of the Operation TD 4.6 Mode Capability field of the GET_CONNECT
+Bridge-CTS-1.02	4.2.8#23	If the connector supports (Rp/Rd), then bit 2 of the Operation TD 4.6 Mode Capability field of the GET_CONNECT
+Bridge-CTS-1.02	4.2.8#24	If the connector supports Analog Audio Accessory Mode, then bit TD 4.6 3 of the Operation Mode Capability fiel
+Bridge-CTS-1.02	4.2.8#25	If the connector supports Debug Accessory Mode, then bit 4 of TD 4.6 the Operation Mode Capability field of th
+Bridge-CTS-1.02	4.2.8#26	If the connector supports USB 2.0, then bit 5 of the Operation TD 4.6 Mode Capability field of the GET_CONNECT
+Bridge-CTS-1.02	4.2.8#27	If the connector supports USB 3.2, then bit 6 of the Operation TD 4.6 Mode Capability field of the GET_CONNECT
+Bridge-CTS-1.02	4.2.8#28	If the connector supports Alternate Mode, then bit 7 of the TD 4.6 Operation Mode Capability field of the GET_
+Bridge-CTS-1.02	4.2.8#29	If the Operation Mode Capability field has bits 0 or 2 set, then the TD 4.6 Provider field of the GET_CONNECTO
+Bridge-CTS-1.02	4.2.8#30	If the Operation Mode Capability field has bits 1 or 2 set, then the TD 4.6 Consumer field of the GET_CONNECTO
+Bridge-CTS-1.02	4.2.8#31	If the Operation Mode Capability field has bits 0, 1 or 2 set, then TD 4.6 the Swap to DFP field of the GET_CO
+Bridge-CTS-1.02	4.2.8#32	If the Operation Mode Capability field has bits 0, 1 or 2 set, then TD 4.6 the Swap to UFP field of the GET_CO
+Bridge-CTS-1.02	4.2.8#33	If the Operation Mode Capability field has bit 2 set, then the TD 4.6 Swap to SRC field of the GET_CONNECTOR_C
+Bridge-CTS-1.02	4.2.8#34	If the Operation Mode Capability field has bit 2 set, then the TD 4.6 Swap to SNK field of the GET_CONNECTOR_C
+Bridge-CTS-1.02	4.2.9#1	The GET_PDOS Command shall be used to get the Sink or Source PDOs associated with the Connector identified wit
+Bridge-CTS-1.02	4.2.9#2	For the Connector associated with the GET_PDOS Command, the GET_PDOS may be used to retrieve the Maximum Suppo
+Bridge-CTS-1.02	4.2.9#3	The GET_PDOS Command may be used to return the Sink or Source PDOs of the device that is connected to this Con
+Bridge-CTS-1.02	4.2.9#4	The Command field of a GET_PDOS Command shall be set to N/A (Host) 10h (GET_PDOS).
+Bridge-CTS-1.02	4.2.9#5	The Data Length field of a GET_PDOS Command shall be set to N/A (Host) 00h.
+Bridge-CTS-1.02	4.2.9#6	The Connector Number field of a GET_PDOS Command shall be set to the Connector whose status is being queried.
+Bridge-CTS-1.02	4.2.9#7	The Connector Number field of a GET_PDOS Command shall N/A (Host) not be set to 0.
+Bridge-CTS-1.02	4.2.9#8	If the Partner PDO field is set to 0 then the PPM shall return the PDOs of the Connector associated with the G
+Bridge-CTS-1.02	4.2.9#9	If the Partner PDO field is set to 1 then the PPM shall return the PDOs of the device connected to the Connect
+Bridge-CTS-1.02	4.2.9#10	The PPM shall return PDOs starting at the offset indicated by the PDO Offset field.
+Bridge-CTS-1.02	4.2.9#11	The OSPM shall not set the PDO Offset field to any value greater N/A (Host) than 6.
+Bridge-CTS-1.02	4.2.9#12	If the Source or Sink PDOs field is set to 0 then the PPM shall return Sink PDOs.
+Bridge-CTS-1.02	4.2.9#13	If the Source or Sink PDOs field is set to 1 then the PPM shall return Source PDOs.
+Bridge-CTS-1.02	4.2.9#14	The Source Capabilities field is only valid if the Partner PDO field is set to 0 and the Source or Sink PDOs f
+Bridge-CTS-1.02	4.2.9#15	If the Partner PDO field is set to 0 and the Source or Sink PDOs field is set to 1, then the PPM shall return 
+Bridge-CTS-1.02	4.2.9#16	If the Partner PDO field is set to 0 and the Source or Sink PDOs field is set to 1, then the PPM shall return 
+Bridge-CTS-1.02	4.2.9#17	If the Partner PDO field is set to 0 and the Source or Sink PDOs field is set to 1, then the PPM shall return 
+Bridge-CTS-1.02	4.2.9#18	The OSPM shall not set the Source Capabilities Type field to 3. N/A (Host)
+Bridge-CTS-1.02	4.2.9#19	The PPM shall return the number of PDOs indicated by the value of the Number of PDOs field plus 1.
+Bridge-CTS-1.02	4.2.9#20	The OSPM shall not set the Number of PDOs field to any value N/A (Host) greater than 6.
+Bridge-CTS-1.02	4.2.9#21	The Reserved fields of the GET_PDOS Command structure are N/A (Host) reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.9#22	On successful completion of GET_PDOS Command the PPM TD 4.8 shall return a PPM Command Response
+Bridge-CTS-1.02	4.2.9#23	The reserved fields of a GET_PDOS Response are reserved and TD 4.8 shall be set to 0.
+Bridge-CTS-1.02	4.2.9#24	If an Asynchronous Event occurred on a Connector, then the TD 4.8 Connector Change Indicator field of a GET_PD
+Bridge-CTS-1.02	4.2.9#25	If the GET_PDOS command is successful, then the Data Length TD 4.8 field of a GET_PDOS Command shall be set to
+Bridge-CTS-1.02	4.2.9#26	If the GET_PDOS command is not successful, then the Data TD 4.8 Length field of a GET_PDOS Command shall be se
+Bridge-CTS-1.02	4.2.9#27	The Not Supported Indicator field of a GET_PDOS Response TD 4.8 shall be set to 0.
+Bridge-CTS-1.02	4.2.9#28	The Cancel Completed Indicator field of a GET_PDOS Response TD 4.8 shall be set to 0.
+Bridge-CTS-1.02	4.2.9#29	The Reset Completed Indicator field of a GET_PDOS Response TD 4.8 shall be set to 0.
+Bridge-CTS-1.02	4.2.9#30	The Busy Indicator field of a GET_PDOS Response shall be set TD 4.8 to 0.
+Bridge-CTS-1.02	4.2.9#31	The Acknowledge Command Indicator field of a GET_PDOS TD 4.8 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.9#32	If the PPM Command was not successfully completed the PPM TD 4.8 shall set the Error Indicator field of the GE
+Bridge-CTS-1.02	4.2.9#33	The Command Completed Indicator field of a GET_PDOS TD 4.8 Response shall be set to 1.
+Bridge-CTS-1.02	4.2.9#34	If the GET_PDOS Command completed successfully then the TD 4.8 PPM shall return zero or more PDOs as specified
+Bridge-CTS-1.02	4.2.9#35	If the PPM receives an otherwise valid GET_PDOS Command for TD 4.8 which the target cannot provide any PDOs, i
+Bridge-CTS-1.02	4.2.9#36	If the PPM receives a GET_PDOS Command in which the sum of TD 4.8 the PDO Offset field and the Number of PDOs 
+Bridge-CTS-1.02	4.2.9#37	If the PPM receives a GET_PDOS Command with the Partner TD 4.8 PDO field set to 1 when no PD device is attache
+Bridge-CTS-1.02	4.2.9#38	If the PPM receives a GET_PDOS command with the Partner TD 4.8 PDO field set to 1 when no Connector partner is
+Bridge-CTS-1.02	4.2.9#39	If the PPM receives a GET_PDOS Command with the Partner TD 4.8 PDO field set to 0 that is inappropriate for th
+Bridge-CTS-1.02	4.2.9#40	If the PPM receives a GET_PDOS Command with the Partner TD 4.8 PDO field set to 1 that is inappropriate for th
+Bridge-CTS-1.02	4.2.10#1	The GET_CONNECTOR_STATUS Command shall be used to N/A (Host) get the current status of a Connector.
+Bridge-CTS-1.02	4.2.10#2	The Command field of a GET_CONNECTOR_STATUS N/A (Host) Command shall be set to 12h (GET_CONNECTOR_STATUS).
+Bridge-CTS-1.02	4.2.10#3	The Data Length field of a GET_CONNECTOR_STATUS N/A (Host) Command shall be set to 00h.
+Bridge-CTS-1.02	4.2.10#4	The Connector Number field of a GET_CONNECTOR_STATUS N/A (Host) Command shall be set to the Connector whose st
+Bridge-CTS-1.02	4.2.10#5	The Connector Number field of a GET_CONNECTOR_STATUS N/A (Host) Command shall not be set to 0.
+Bridge-CTS-1.02	4.2.10#6	The Reserved field of a GET_CONNECTOR_STATUS N/A (Host) Command is reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.10#7	On successful completion of the GET_CONNECTOR_STATUS TD 4.7 Command the PPM shall return a PPM Command Respons
+Bridge-CTS-1.02	4.2.10#8	The reserved fields of a GET_CONNECTOR_STATUS TD 4.7 Response are reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.10#9	If an Asynchronous Event occurred on a Connector, then the TD 4.7 Connector Change Indicator field of a GET_CO
+Bridge-CTS-1.02	4.2.10#10	If the GET_CONNECTOR_STATUS command is successful, TD 4.7 then the Data Length field of a GET_CONNECTOR_STATUS
+Bridge-CTS-1.02	4.2.10#11	If the GET_CONNECTOR_STATUS command is not successful, TD 4.7 then the Data Length field of a GET_CONNECTOR_ST
+Bridge-CTS-1.02	4.2.10#12	The Not Supported Indicator field of a TD 4.7 GET_CONNECTOR_STATUS Response shall be set to 0.
+Bridge-CTS-1.02	4.2.10#13	The Cancel Completed Indicator field of a TD 4.7 GET_CONNECTOR_STATUS Response shall be set to 0.
+Bridge-CTS-1.02	4.2.10#14	The Reset Completed Indicator field of a TD 4.7 GET_CONNECTOR_STATUS Response shall be set to 0.
+Bridge-CTS-1.02	4.2.10#15	The Busy Indicator field of a GET_CONNECTOR_STATUS TD 4.7 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.10#16	The Acknowledge Command Indicator field of a TD 4.7 GET_CONNECTOR_STATUS Response shall be set to 0.
+Bridge-CTS-1.02	4.2.10#17	If the PPM Command was not successfully completed the PPM TD 4.7 shall set the Error Indicator field of the GE
+Bridge-CTS-1.02	4.2.10#18	The Command Completed Indicator field of a TD 4.7 GET_CONNECTOR_STATUS Response shall be set to 1.
+Bridge-CTS-1.02	4.2.10#19	If the GET_CONNECTOR_STATUS Command completed TD 4.7 successfully then the PPM shall return additional GET_CON
+Bridge-CTS-1.02	4.2.10#20	The Reserved fields of the GET_CONNECTOR_STATUS Data TD 4.7 structure are reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.10#21	Bits 0, 1, 3, 4, 8-10 and 13 of the Connector Status Change field TD 4.7 of the GET_CONNECTOR_STATUS Data stru
+Bridge-CTS-1.02	4.2.10#22	When bit 2 (Power Operation Mode Change) of the Connector Status Change field of the GET_CONNECTOR_STATUS Data
+Bridge-CTS-1.02	4.2.10#23	When bit 5 (Supported Provider Capabilities Change) of the Connector Status Change field of the GET_CONNECTOR_
+Bridge-CTS-1.02	4.2.10#24	When bit 5 (Supported Provider Capabilities Change) of the Connector Status Change field of the GET_CONNECTOR_
+Bridge-CTS-1.02	4.2.10#25	When bit 6 (Negotiated Power Level Change) of the Connector Status Change field of the GET_CONNECTOR_STATUS Da
+Bridge-CTS-1.02	4.2.10#26	Bit 7 (PD Reset Complete) of the Connector Status Change field TD 4.12 of the GET_CONNECTOR_STATUS Data struct
+Bridge-CTS-1.02	4.2.10#27	Bit 11 (Connector Partner Changed) of the Connector Status Change field of the GET_CONNECTOR_STATUS Data struc
+Bridge-CTS-1.02	4.2.10#28	Bit 12 (Power Direction Changed) of the Connector Status Change field of the GET_CONNECTOR_STATUS Data structu
+Bridge-CTS-1.02	4.2.10#29	When bit 12 (Power Direction Changed) of the Connector Status Change field of the GET_CONNECTOR_STATUS Data st
+Bridge-CTS-1.02	4.2.10#30	When bit 14 (Connect Change) of the Connector Status Change TD 4.10 field of the GET_CONNECTOR_STATUS Data str
+Bridge-CTS-1.02	4.2.10#31	When bit 14 (Connect Change) of the Connector Status Change field of the GET_CONNECTOR_STATUS Data structure i
+Bridge-CTS-1.02	4.2.10#32	When bit 15 (Error) of the Connector Status Change field of the GET_CONNECTOR_STATUS Data structure is set, an
+Bridge-CTS-1.02	4.2.10#33	When the Connection Status field of the TD 4.7 GET_CONNECTOR_STATUS Data structure is set to 0, the Power Oper
+Bridge-CTS-1.02	4.2.10#34	Bites 6-7 of the Power Operation Mode field of the GET_CONNECTOR_STATUS Data structure are reserved and shall 
+Bridge-CTS-1.02	4.2.10#35	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1, bit 0 of the Power Op
+Bridge-CTS-1.02	4.2.10#36	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1, bit 1 of the Power Op
+Bridge-CTS-1.02	4.2.10#37	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1, bit 2 of the Power Op
+Bridge-CTS-1.02	4.2.10#38	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1, bit 3 of the Power Op
+Bridge-CTS-1.02	4.2.10#39	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1, bit 1 of the Power Op
+Bridge-CTS-1.02	4.2.10#40	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1, bit 1 of the Power Op
+Bridge-CTS-1.02	4.2.10#41	The Connection Status field of the GET_CONNECTOR_STATUS TD 4.7 Data structure shall be set to 1 when a device 
+Bridge-CTS-1.02	4.2.10#42	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and the Connector is a
+Bridge-CTS-1.02	4.2.10#43	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and the Connector is a
+Bridge-CTS-1.02	4.2.10#44	When the Connection Status field of the TD 4.7 GET_CONNECTOR_STATUS Data structure is set to 0, the Connector 
+Bridge-CTS-1.02	4.2.10#45	Bits 2-7 of the Connector Partner Flags field of the TD 4.7 GET_CONNECTOR_STATUS Data structure are reserved a
+Bridge-CTS-1.02	4.2.10#46	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and the Connector is o
+Bridge-CTS-1.02	4.2.10#47	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and the Connector is o
+Bridge-CTS-1.02	4.2.10#48	When the Connection Status field of the TD 4.7 GET_CONNECTOR_STATUS Data structure is set to 0, the Connector 
+Bridge-CTS-1.02	4.2.10#49	Bits 0 and 7 of the Connector Partner Type field of the GET_CONNECTOR_STATUS Data structure are reserved and s
+Bridge-CTS-1.02	4.2.10#50	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and connector partner 
+Bridge-CTS-1.02	4.2.10#51	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and connector partner 
+Bridge-CTS-1.02	4.2.10#52	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and connector partner 
+Bridge-CTS-1.02	4.2.10#53	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and connector partner 
+Bridge-CTS-1.02	4.2.10#54	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and connector partner 
+Bridge-CTS-1.02	4.2.10#55	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and connector partner 
+Bridge-CTS-1.02	4.2.10#56	When the Connection Status field of the TD 4.7 GET_CONNECTOR_STATUS Data structure is set to 0 or the Power Op
+Bridge-CTS-1.02	4.2.10#57	When the Connection Status field of the GET_CONNECTOR_STATUS Data structure is set to 1 and the Power Operatio
+Bridge-CTS-1.02	4.2.10#58	When the Connector is not acting as a provider, the Provider TD 4.7 Capabilities Limited Reason field of the C
+Bridge-CTS-1.02	4.2.10#59	If the Provider Capabilities change and are no longer limited, the PPM shall clear the appropriate bits of the
+Bridge-CTS-1.02	4.2.10#60	Bits 2 and 3 of the Provider Capabilities Limited Reason field of TD 4.7 the GET_CONNECTOR_STATUS Data structu
+Bridge-CTS-1.02	4.2.10#61	When the Connector is acting as a provider and the Power Budget for the PPM has been lowered due to it being u
+Bridge-CTS-1.02	4.2.10#62	When the Connector is acting as a provider and the PPM is reaching the Power Budget Limit due to too many atta
+Bridge-CTS-1.02	4.2.11#1	The GET_ERROR_STATUS Command shall be used to get N/A (Host) details about an error, if one is reported by the
+Bridge-CTS-1.02	4.2.11#2	The PPM shall clear the error status data after the OSPM has TD 4.9 acknowledged the PPM Command Response or P
+Bridge-CTS-1.02	4.2.11#3	The PPM shall clear the error status data after receiving a PPM TD 4.9 RESET Command.
+Bridge-CTS-1.02	4.2.11#4	The PPM shall not clear the error status data unless it has TD 4.9 received a PPM RESET or an ACK_PCR_PAN ackn
+Bridge-CTS-1.02	4.2.11#5	The Command field of a GET_ERROR_STATUS Command shall N/A (Host) be set to 13h (GET_ERROR_STATUS).
+Bridge-CTS-1.02	4.2.11#6	The Data Length field of a GET_ERROR_STATUS Command N/A (Host) shall be set to 00h.
+Bridge-CTS-1.02	4.2.11#7	The Reserved field of a GET_ERROR_STATUS Command is N/A (Host) reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.11#8	On successful completion of the GET_ERROR_STATUS TD 4.9 Command the PPM shall return a PPM Command Response.
+Bridge-CTS-1.02	4.2.11#9	The reserved fields of a GET_ERROR_STATUS Response are TD 4.9 reserved and shall be set to 0.
+Bridge-CTS-1.02	4.2.11#10	If an Asynchronous Event occurred on a Connector, then the TD 4.9 Connector Change Indicator field of a GET_ER
+Bridge-CTS-1.02	4.2.11#11	The Data Length field of a GET_ERROR_STATUS Command TD 4.9 shall be set to 10h.
+Bridge-CTS-1.02	4.2.11#12	The Not Supported Indicator field of a GET_ERROR_STATUS TD 4.9 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.11#13	The Cancel Completed Indicator field of a TD 4.9 GET_ERROR_STATUS Response shall be set to 0.
+Bridge-CTS-1.02	4.2.11#14	The Reset Completed Indicator field of a GET_ERROR_STATUS TD 4.9 Response shall be set to 0.
+Bridge-CTS-1.02	4.2.11#15	The Busy Indicator field of a GET_ERROR_STATUS Response TD 4.9 shall be set to 0.
+Bridge-CTS-1.02	4.2.11#16	The Acknowledge Command Indicator field of a TD 4.9 GET_ERROR_STATUS Response shall be set to 0.
+Bridge-CTS-1.02	4.2.11#17	The Error Indicator field of a GET_ERROR_STATUS Response TD 4.9 shall be set to 0.
+Bridge-CTS-1.02	4.2.11#18	The Command Completed Indicator field of a TD 4.9 GET_ERROR_STATUS Response shall be set to 1.
+Bridge-CTS-1.02	4.2.11#19	If the GET_ERROR_STATUS Command completed successfully TD 4.9 then the PPM shall return additional GET_ERROR_S
+Bridge-CTS-1.02	4.2.11#20	Bits 13-15 of the Error Information field of the TD 4.9 GET_ERROR_STATUS Data structure are reserved and shall
+Bridge-CTS-1.02	4.2.11#21	If the PPM receives an unrecognized command, then bit 0 of the TD 4.9 Error Information field of the GET_ERROR
+Bridge-CTS-1.02	4.2.11#22	If the PPM receives the Connector Number for a non-existing TD 4.9 Connector, then bit 1 of the Error Informat
+Bridge-CTS-1.02	4.2.11#23	If the PPM receives invalid PPM Command specific parameters, TD 4.9 then bit 2 of the Error Information field 
+Bridge-CTS-1.02	4.2.11#24	If the connector partner is incompatible, then bit 3 of the Error Information field of the GET_ERROR_STATUS Da
+Bridge-CTS-1.02	4.2.11#25	If there is a CC communication failure, then bit 4 of the Error Information field of the GET_ERROR_STATUS Data
+Bridge-CTS-1.02	4.2.11#26	If the PPM Command is unsuccessful due to dead battery condition, then bit 5 of the Error Information field of
+Bridge-CTS-1.02	4.2.11#27	If there is a contract negotiation failure, then bit 6 of the Error Information field of the GET_ERROR_STATUS 
+Bridge-CTS-1.02	4.2.11#28	If there is an overcurrent condition, then bit 7 of the Error Information field of the GET_ERROR_STATUS Data s
+Bridge-CTS-1.02	4.2.11#29	If there is an undefined/unknown error, then bit 8 of the Error Information field of the GET_ERROR_STATUS Data
+Bridge-CTS-1.02	4.2.11#30	If the port partner rejected a swap, then bit 9 of the Error Information field of the GET_ERROR_STATUS Data st
+Bridge-CTS-1.02	4.2.11#31	If the partner sent a Hard Reset, then bit 10 of the Error TD 4.12 Information field of the GET_ERROR_STATUS D
+Bridge-CTS-1.02	4.2.11#32	If there is a PPM Policy Conflict (e.g., the OSPM sends a command which violates the PPM Policy), then bit 11 
+Bridge-CTS-1.02	4.2.11#33	If a swap is rejected, then bit 12 of the Error Information field of the GET_ERROR_STATUS Data structure shall
+Bridge-CTS-1.02	4.2.11#34	The contents of the Vendor Defined field of the Not tested. GET_ERR0R_STATUS Data structure are vendor specifi
+Bridge-CTS-1.02	5#1	There shall only be one USB Type-C™ Bridge per Device TD 3.1 Container. TD 3.2
+Bridge-CTS-1.02	5#2	If a USB Type-C™ Bridge Device has multiple Configurations, TD 3.1 then the USB Type-C Bridge function shall b
+Bridge-CTS-1.02	5#3	A device container that supports USB Type-C™ Bridge shall have at least 2 independent PD ports.
+Bridge-CTS-1.02	5#4	In addition to the default Control endpoint, a USB Type-C™ TD 3.1 Bridge shall support a Notification endpoint
+Bridge-CTS-1.02	5#5	The default Control and Notification endpoints shall be used by a Inherent in tests USB Type-C™ Bridge Class D
+Bridge-CTS-1.02	5#6	A USB Type-C™ Bridge shall not send any notifications or responses that are not defined in this specification.
+Bridge-CTS-1.02	5#7	A USB Type-C™ Bridge shall ignore any received requests or Not tested responses that are not defined in this s
+Bridge-CTS-1.02	5#8	The USB Type-C™ Bridge shall respond to USB Type-C Bridge class-specific USB Requests with a request error if 
+Bridge-CTS-1.02	5#9	The USB Type-C™ Bridge Class Driver shall only have one N/A (Host) outstanding USB Type-C Bridge class-specifi
+Bridge-CTS-1.02	5#10	The USB Type-C™ Bridge having sent a USB Type-C Bridge notification shall not send another notification until 
+Bridge-CTS-1.02	5#11	All requests to or notifications from the USB Type-C™ Bridge shall reference the Connector Number of a Connect
+Bridge-CTS-1.02	5#12	The Connector Number used to address the USB Type-C™ N/A (Host) Connectors that the USB Type-C Bridge Class Dr
+Bridge-CTS-1.02	5.1#1	A High Speed Bridge Device shall also support Bridge TD 3.1 functionality at Full Speed.
+Bridge-CTS-1.02	5.1#2	All Device Containers that support the USB Type-C™ Bridge TD 3.1 class shall only operate at USB 2.0 unless th
+Bridge-CTS-1.02	5.1#3	If the Device Container includes a PDUSB Hub, then the USB TD 3.1 Type-C™ Bridge shall be connected to a USB 2
+Bridge-CTS-1.02	5.1#4	The downstream port of the PDUSB Hub to which the USB Type- Untestable C™ Bridge is connected shall be marked 
+Bridge-CTS-1.02	5.1#5	If the Device Container includes more than one PDUSB Hub, each PDUSB Hub shall have a USB Type-C™ Bridge Devic
+Bridge-CTS-1.02	5.1#6	If the Device Container does not include a PDUSB Hub but TD 3.1 includes some other form of USB functionality,
+Bridge-CTS-1.02	5.1#7	The Device Container shall support Bridge functionality at all speeds the other USB Device functionality suppo
+Bridge-CTS-1.02	5.2#1	A PPM shall always respond to a PPM_RESET Command. TD 4.1
+Bridge-CTS-1.02	5.2#2	The PPM shall not send PPM Notifications for any Command TD 4.11 other than a PPM_RESET until the OSPM enables
+Bridge-CTS-1.02	5.2#3	The PPM shall process PPM Commands regardless of whether or TD 4.4 not Command Completed Notifications are ena
+Bridge-CTS-1.02	5.2#4	The PPM shall not send the OSPM any asynchronous TD 4.12 notifications unless the corresponding notification t
+Bridge-CTS-1.02	5.2#5	The USB Type-C™ Bridge Class Driver shall use the default N/A (Host) Control endpoint to send PPM Commands to 
+Bridge-CTS-1.02	5.2#6	The USB Type-C™ Bridge Class Driver shall receive the PPM N/A (Host) Asynchronous Notifications and PPM Comman
+Bridge-CTS-1.02	5.2#7	The OSPM shall send at most one PPM Command at a time to N/A (Host) the PPM.
+Bridge-CTS-1.02	5.2#8	With the exception of the CANCEL and PPM_RESET Commands N/A (Host) the OSPM shall wait until the PPM completes
+Bridge-CTS-1.02	5.2#9	The OSPM shall consider a PPM_RESET Command to be N/A (Host) complete when it receives a PPM Response with the
+Bridge-CTS-1.02	5.2#10	The OSPM shall consider a CANCEL Command complete when N/A (Host) the OSPM receives a PPM Response with the Ca
+Bridge-CTS-1.02	5.2#11	The OSPM shall consider a command that has not been cancelled N/A (Host) and is not a PPM_RESET to be complete
+Bridge-CTS-1.02	5.2#12	A PPM_RESET Command may be sent by the OSPM at any time. N/A (Host)
+Bridge-CTS-1.02	5.2#13	If the OSPM receives a PPM Command Response or an N/A (Host) Asynchronous Notification after sending a PPM_RES
+Bridge-CTS-1.02	5.2#14	An OSPM may cancel a PPM command by sending a CANCEL N/A (Host) Command before acknowledging the Command Respo
+Bridge-CTS-1.02	5.2#15	An OSPM shall not cancel a PPM Command after it has N/A (Host) acknowledged the Command Response.
+Bridge-CTS-1.02	5.2#16	An OSPM shall not cancel a PPM_RESET Command, a CANCEL N/A (Host) Command, or an ACK_PCR_PAN Command.
+Bridge-CTS-1.02	5.2#17	After the OSPM sends a CANCEL Command, it shall not initiate a N/A (Host) new PPM Command other than a PPM_RES
+Bridge-CTS-1.02	5.2#18	Once the OSPM receives a PPM Command Response for the N/A (Host) CANCEL Command, it shall consider the previou
+Bridge-CTS-1.02	5.2#19	An OSPM shall not send an ACK_PCR_PAN Command for a N/A (Host) cancelled PPM Command, even if it received a PP
+Bridge-CTS-1.02	5.2#20	The PPM shall send at most one PPM Asynchronous Notification at a time to the OSPM.
+Bridge-CTS-1.02	5.2#21	The PPM shall wait until the OSPM Acknowledges the PPM Asynchronous Notification before sending the next PPM A
+Bridge-CTS-1.02	5.2#22	A PPM shall not set the Connector Change Indicator if the change on the Connector occurred as a direct result 
+Bridge-CTS-1.02	5.2.1#1	If the PPM is currently processing a different PPM Command, it TD 4.4 shall complete the newly received PPM Co
+Bridge-CTS-1.02	5.2.1#2	If the PPM is not currently processing a different PPM Command, TD 4.4 it shall execute the Command. TD 4.5 TD
+Bridge-CTS-1.02	5.2.1#3	Once it has finished executing a PPM Command, the PPM shall TD 4.4 set the CCI Data Structure and any addition
+Bridge-CTS-1.02	5.2.1#4	Once the PPM has populated the CCI Data Structure and any TD 4.4 additional Data, if the Command Completed not
+Bridge-CTS-1.02	5.2.2#1	Upon receiving a CANCEL Command, if the last received PPM TD 4.2 Command was an ACK_PCR_PAN Command, the PPM s
+Bridge-CTS-1.02	5.2.2#2	Upon receiving a CANCEL Command, if the last received PPM TD 4.2 Command was a CANCEL Command, the PPM shall c
+Bridge-CTS-1.02	5.2.2#3	Upon receiving a CANCEL Command, if the last received PPM TD 4.2 Command was a PPM_RESET Command, the PPM shal
+Bridge-CTS-1.02	5.2.2#4	Upon receiving a CANCEL Command, if the last received PPM Not Tested Command hasn’t started executing yet, the
+Bridge-CTS-1.02	5.2.2#5	Upon receiving a CANCEL Command, if the last received PPM Not Tested Command is currently in process, the PPM 
+Bridge-CTS-1.02	5.2.2#6	Upon receiving a CANCEL Command, if the last received PPM Not Tested Command has completed but PPM has not yet
+Bridge-CTS-1.02	5.2.2#7	Upon receiving a CANCEL Command, the PPM shall not send a TD 4.2 PPM Command Response for the cancelled PPM Co
+Bridge-CTS-1.02	5.2.2#8	Upon completion of a CANCEL Command, the PPM shall update TD 4.2 the CCI Data Structure with the Cancel Comple
+Bridge-CTS-1.02	5.2.2#9	If the Command Completed notification is enabled, the PPM shall, TD 4.2 upon populating the CCI Data Structure
+Bridge-CTS-1.02	5.2.3#1	Upon reception of a PPM_RESET Command, the PPM shall disable all notifications.
+Bridge-CTS-1.02	5.2.3#2	Upon reception of a PPM_RESET Command, the PPM shall reset Not tested itself.
+Bridge-CTS-1.02	5.2.3#3	Upon reception of a PPM_RESET command, the PPM shall TD 4.1 populate the CCI Data Structure with the Reset Com
+Bridge-CTS-1.02	5.2.3#4	Upon reception of a PPM_RESET command, the PPM shall send, TD 4.1 a PPM Command Response to the OSPM.
+Bridge-CTS-1.02	5.2.4#1	On the occurrence of an Asynchronous Event on one or more TD 4.4 Connectors, the PPM shall set the CCI Data St
+Bridge-CTS-1.02	5.2.4#2	On the occurrence of an Asynchronous Event on one or more TD 4.4 Connectors, the PPM shall send an Asynchronou
+Bridge-CTS-1.02	5.2.5#1	Upon reception of a Notification from a PPM, the OSPM shall N/A (Host) decode the CCI and any additional Data.
+Bridge-CTS-1.02	5.2.5#2	If the Notification was a PPM Asynchronous Notification, the N/A (Host) OSPM shall send any other PPM Commands
+Bridge-CTS-1.02	5.2.5#3	For all PPM Commands other than PPM_RESET and N/A (Host) ACK_PCR_PAN, the OSPM shall acknowledge the Notificat
+Bridge-CTS-1.02	5.2.5#4	The OSPM shall not acknowledge the response to a N/A (Host) PPM_RESET Command.
+Bridge-CTS-1.02	5.2.5#5	The OSPM shall not acknowledge the response to an N/A (Host) ACK_PCR_PAN Command.
+Bridge-CTS-1.02	5.3#1	The USB Type-C™ Bridge Class Driver shall use a Send N/A (Host) Authentication Data Request to send an Authent
+Bridge-CTS-1.02	5.3#2	A USB Type-C™ Bridge shall send an Authentication Notification when it receives an Authentication Message from
+Bridge-CTS-1.02	5.3#3	A USB Type-C™ Bridge shall send an Authentication Notification when it receives a Not_Supported PD Message fro
+Bridge-CTS-1.02	5.3#4	A USB Type-C™ Bridge shall send an Authentication Notification when it is unable to send an Authentication Mes
+Bridge-CTS-1.02	5.3#5	On reception of an Authentication Request/Response from a PD N/A (Host) Product attached to a Connector on a D
+Bridge-CTS-1.02	5.3#6	All Authentication related requests shall be deemed complete when the USB Type-C™ Bridge sends a USB Type-C Br
+Bridge-CTS-1.02	5.3#7	The USB Type-C™ Bridge Authentication Notifications shall be Not tested acknowledged implicitly by successfull
+Bridge-CTS-1.02	5.3.1#1	To initiate Authentication of a PD Product attached to a Connector N/A (Host) on the Device Container, a USB H
+Bridge-CTS-1.02	5.3.1#2	The USB Type-C™ Bridge shall send and receive Authentication Messages to/from a PD Product attached to a Conne
+Bridge-CTS-1.02	5.3.1#3	When the USB Type-C™ Bridge receives an Authentication Response from the PD Product, it shall notify the Host 
+Bridge-CTS-1.02	5.3.1#4	Upon receiving the Authentication Notification, a Host shall use a N/A (Host) Get Authentication Data Request 
+Bridge-CTS-1.02	5.3.2#1	Upon receiving an Authentication Request from a PD Product attached to a Connector on a Device Container, a US
+Bridge-CTS-1.02	5.3.2#2	Upon receiving the Authentication Notification, a Host shall use a N/A (Host) Get Authentication Data Request 
+Bridge-CTS-1.02	5.3.2#3	When the Bridge receives a Send Authentication Data Request Tested in all PAM from the Host, it shall extract 
+Bridge-CTS-1.02	5.4#1	The USB Type-C™ Bridge Class Driver shall use the default N/A (Host) Control endpoint to Send Firmware Update 
+Bridge-CTS-1.02	5.4#2	The USB Type-C™ Bridge notifies the USB Type-C Bridge Class Not tested Driver of the completion of the same by
+Bridge-CTS-1.02	5.4#3	On reception of a Firmware Update Response from a PD Product Not tested attached to a Connector on the Device 
+Bridge-CTS-1.02	5.4#4	All Firmware Update related requests are deemed completed Untestable when the USB Type-C™ Bridge sends a USB T
+Bridge-CTS-1.02	5.4#5	The USB Type-C™ Bridge Firmware Update Notifications shall be Untestable acknowledged implicitly by successful
+Bridge-CTS-1.02	5.4.1#1	To initiate Firmware Update of a PD Product attached to a N/A (Host) Connector on a Device Container, a USB Ho
+Bridge-CTS-1.02	5.5#1	When a USB Type-C™ Bridge supports the Billboard functionality, TD 3.2 the Billboard Capability shall be as de
+Bridge-CTS-1.02	5.5#2	The USB Type-C™ Bridge shall use the mechanisms defined in the USB Billboard specification to notify System So
+Bridge-CTS-1.02	5.5#3	If a USB Type-C™ Bridge supports the Billboard functionality it TD 3.2 shall also support the Billboard Notifi
+Bridge-CTS-1.02	5.5#4	On Power up or after a USB Reset the USB Type-C™ Bridge shall not send any Billboard Notifications and it shal
+Bridge-CTS-1.02	5.5#5	If the USB Type-C™ Bridge supports the Billboard functionality as specified in the Bridge Capability descripto
+Bridge-CTS-1.02	5.5#6	The USB Type-C™ Bridge Class Driver shall use the standard N/A (Host) Get BOS Descriptor Request, to retrieve 
+Bridge-CTS-1.02	5.5#7	The USB Type-C™ Bridge Billboard Notifications shall be Untestable acknowledged implicitly by successfully tra
+Bridge-CTS-1.02	5.6#1	The USB Type-C™ Bridge shall enumerate and initialize as a USB Chapter 9 (See standard USB Device. [USB2.0] an
+Bridge-CTS-1.02	5.6#2	During Type-C™ Bridge initialization, System Software should N/A (Host) scan all the Connectors on the Device 
+Bridge-CTS-1.02	5.7#1	If the USB Type-C™ Bridge is not in the Configured state, it shall return a STALL for all USB Type-C Bridge Re
+Bridge-CTS-1.02	5.7#2	If the USB Type-C™ Bridge is not in the Configured state, it shall discard all Asynchronous Events.
+Bridge-CTS-1.02	5.7#3	If an Asynchronous PPM Event is received and the appropriate PPM Notification is not Enabled, then the Event s
+Bridge-CTS-1.02	5.7#4	Upon receiving a CANCEL Command, if the PPM does not have TD 4.2 an active Command, the PPM shall complete the
+Bridge-CTS-1.02	5.7#5	If the PPM receives a Command (other than a PPM Reset or TD 4.4 CANCEL) while it has an active Command, it sha
+Bridge-CTS-1.02	5.7#6	Upon receiving a CANCEL Command, if the active Command is TD 4.2 one of PPM Reset, CANCEL, or ACK_PCR_PAN, the
+Bridge-CTS-1.02	5.7#7	If Command Completed Notifications are not enabled, then the TD 4.4 PPM shall not send a PPM Response to any C
+Bridge-CTS-1.02	5.7#8	If the PPM receives an ACK_PCR_PAN acknowledging a TD 4.3 previous ACK_PCR_PAN command, it shall respond with 
+Bridge-CTS-1.02	5.7#9	If the PPM receives an ACK_PCR_PAN acknowledging a PPM TD 4.3 Reset command, it shall respond with a request e
+Bridge-CTS-1.02	5.8.1#1	The USB Type-C™ Bridge shall support Remote Wake. TD 3.1 TD 5.2
+Bridge-CTS-1.02	5.8.1#2	When enabled for Remote Wake, the USB Type-C™ Bridge shall attempt to wake the System up whenever it detects a
+Bridge-CTS-1.02	5.8.1#3	System Software shall enable the appropriate notifications such N/A (Host) that an Asynchronous Event is trans
+Bridge-CTS-1.02	5.8.1#4	Only PPM Notifications can cause a Remote Wake event to be generated by the USB Type-C™ Bridge.
+Bridge-CTS-1.02	5.8.1#5	In order to enable Remote Wake on a USB Type-C™ bridge, N/A (Host) System Software shall first enable the appr
+Bridge-CTS-1.02	5.8.1#6	After enabling the appropriate PPM Asynchronous Notifications, N/A (Host) System Software shall enable Remote 
+Bridge-CTS-1.02	5.8.1#7	After enabling Remote Wake on the USB Type-C™ Bridge, N/A (Host) System Software shall suspend the port on whi
+Bridge-CTS-1.02	5.8.1#8	If the Device Container contains a PDUSB Hub, then after N/A (Host) suspending the port on which the USB Type-
+Bridge-CTS-1.02	5.8.1#9	If the Device Container contains a PDUSB Hub, then after N/A (Host) enabling Remote Wake on the PDUSB Hub, Sys
+Bridge-CTS-1.02	5.8.2#1	If the Device Container is resumed by Host-Initiated Wake, N/A (Host) System Software shall drive Resume signa
+Bridge-CTS-1.02	5.8.2#2	If the Device Container contains a PDUSB Hub, then after driving N/A (Host) Resume signaling on Device Contain
+Bridge-CTS-1.02	5.8.2#3	After driving Resume signaling on the Device Container upstream N/A (Host) port and, if the Device Container c
+Bridge-CTS-1.02	5.8.3#1	If the Device Container initiates the Wake, the USB Type-C™ Bridge shall initiate Resume signaling.
+Bridge-CTS-1.02	5.8.3#2	After the USB Type-C™ Bridge initiates Resume signaling, N/A (Host) System Software shall acknowledge resume s
+Bridge-CTS-1.02	5.8.3#3	After clearing the port suspend, if the Device Container includes a N/A (Host) PDUSB Hub, System Software shal
+Bridge-CTS-1.02	5.8.3#4	After clearing the port suspend on the downstream port on which the Device Container and, if the Device Contai
+Bridge-CTS-1.02	5.8.3#5	After the USB Type-C™ Bridge sends the PPM Notification to N/A (Host) System Software, System Software shall s
 USB3.2-CV-1.22	9.6.1#6	Device descriptors must use only Class codes defined in             9.1 the USB specification, or allocated an
 USB3.2-CV-1.22	9.6.1#7	Device descriptors must use only SubClass codes defined             9.1 in the USB specification, or allocated
 USB3.2-CV-1.22	9.6.2.3#1	If device is of class hub then device shall implement a             9.7 Container ID descriptor

@@ -90,6 +90,22 @@ def usb3cv(specs):
     return dedup(out)
 
 
+def bridge(specs):
+    """The assertion table of the USB Type-C Bridge compliance specification: one item per assertion number (`3.1#2`, `4.2.3#5`); the text is
+    the assertion description, the last column of the table (the test number or `Untestable` / `Not tested` / `N/A (Host)`) is kept in it."""
+    out = []
+    L = lines(os.path.join(specs, "USBTypeCBridge-ComplianceTestSpec-v1.02.txt"))
+    cur = None
+    for l in L[115:2200]:
+        m = re.match(r"^\s*(\d+(?:\.\d+)*#\d+)\s+(.*)$", l)
+        if m:
+            cur = [m.group(1), m.group(2).strip()]
+            out.append(cur)
+        elif cur and l.strip() and not l.strip().startswith(("Subsection", "Assertion", "Number", "Page", "USB Command")):
+            cur[1] += " " + l.strip()
+    return dedup([("Bridge-CTS-1.02", a, re.sub(r"\s+", " ", t)[:110]) for a, t in out])
+
+
 def dedup(rows):
     seen, res = set(), []
     for r in rows:
@@ -120,6 +136,8 @@ REASONS = {
     "phys": "needs the physical layer, power or timing stimulus (suspend, L1 / L2, remote wake, enumeration timing) judged by the usb / usb3 lanes",
     "media": "needs audio / video payload content analysis (capture quality, codecs, encoders) beyond payload framing",
     "enc": "UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled",
+    "pdspec": "the message formats of USB PD authentication and firmware update (USB Type-C Authentication, USB PD Firmware Update) are not in the specification set: the Bridge only carries them (rule BRG-12 checks the transport)",
+    "host": "a requirement on the OS class driver that is not visible on the bus beyond the request fields (rules BRG-4, BRG-5 and BRG-13 judge those)",
     "mfg": "manufacturer / string content or vendor descriptor policy that is not a class protocol rule",
 }
 
@@ -143,6 +161,66 @@ def pick(doc, i, t):
             "5.8.1": (R, "BOT-21"), "5.8.2": (R, "SCSI-2"),
         }
         return d.get(i, (NC, "stim"))
+    if doc == "Bridge-CTS-1.02":
+        sec, n = i.split("#")
+        n = int(n)
+        if re.search(r"untestable|not tested|Not Tested", t, re.I):
+            return (NC, "pdspec") if re.search(r"Firmware|Authentication", t) else (NC, "host")
+        d = {
+            "1.4": (R, "BRG-3"), "3.1": (R, "BRG-1"), "3.2.1": (R, "BRG-3"), "3.2.1.1": (R, "BRG-4"), "3.2.1.2": (R, "BRG-9"),
+            "3.2.2": (R, "BRG-3"), "3.2.2.1": (R, "BRG-4"), "3.2.2.2": (R, "BRG-4"), "3.2.2.3": (R, "BRG-9"), "3.2.3": (R, "BRG-3"),
+            "3.2.3.1": (R, "BRG-4"), "3.2.3.2": (R, "BRG-9"), "3.2.4": (R, "BRG-3"), "3.2.4.1": (R, "BRG-4"), "3.2.4.2": (R, "BRG-9"),
+            "4": (R, "BRG-5"), "4.1.1": (R, "BRG-5"), "4.2.1": (R, "BRG-5"),
+        }
+        if sec == "2":
+            return (NC, "host")
+        if sec == "3.1":
+            if n == 1:
+                return (NC, "ch9")
+            if 7 <= n <= 18:
+                return (R, "BRG-2 BRG-8") if n == 12 else (R, "BRG-2")
+            if n in (22, 23):
+                return (R, "BRG-9")
+            return (R, "BRG-1")
+        if sec == "5.1":
+            return (NC, "ch9")
+        if sec.startswith("5.8"):
+            return (NC, "phys")
+        if sec == "5.2":
+            return (R, "BRG-11") if n == 1 else (R, "BRG-10") if n <= 4 else (R, "BRG-4") if n <= 6 else (R, "BRG-13") if n <= 19 else (R, "BRG-11") if n <= 21 else (NC, "host")
+        if sec in ("5.2.1", "5.2.2"):
+            return (R, "BRG-11 BRG-7")
+        if sec == "5.2.3":
+            return (R, "BRG-10 BRG-7")
+        if sec == "5.2.4":
+            return (R, "BRG-6 BRG-10")
+        if sec == "5.2.5":
+            return (R, "BRG-13")
+        if sec in ("5.3", "5.3.1", "5.3.2", "5.5"):
+            return (R, "BRG-12")
+        if sec == "5.4" or sec == "5.4.1":
+            return (NC, "pdspec")
+        if sec == "5.7":
+            return (R, "BRG-11")
+        if sec == "3.2.2.2" and n == 1:
+            return (R, "BRG-12")
+        if sec == "3.2.2.3" and n == 5:
+            return (R, "BRG-9 BRG-12")
+        if sec == "3.2.4.2" and n == 1:
+            return (R, "BRG-12")
+        if sec in d:
+            return d[sec]
+        if sec == "4.1.2":
+            return (R, "BRG-7") if n == 1 else (R, "BRG-6")
+        if re.match(r"^4\.2\.\d+$", sec):
+            if re.search(r"Response", t) and re.search(r"Data|bmAttributes|bNumConnectors|Operation Mode|Connector Status|Error Information|PDO|Vendor", t) and not re.search(r"Indicator|Data Length", t):
+                return (R, "BRG-8")
+            if re.search(r"Response|Indicator|Data Length", t) and not re.search(r"Command field|Command shall", t):
+                return (R, "BRG-7")
+            if re.search(r"Data field|Data structure|bNumConnectors|bmAttributes|bcd|PDO", t):
+                return (R, "BRG-8")
+            return (R, "BRG-5")
+        return (NC, "host")
     if doc == "Billboard-CV-1.1":
         return (R, "BB-1 BB-2 BB-3")
     if doc == "UAC3-1.10":
@@ -248,6 +326,7 @@ def main():
     rows += uasp(a.specs)
     rows += uac3(a.specs)
     rows += bb(a.specs)
+    rows += bridge(a.specs)
     rows += usb3cv(a.specs)
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "cts-ids.txt"), "w") as f:
@@ -260,7 +339,7 @@ def main():
         for doc, i, t in rows:
             st, x = pick(doc, i, t)
             # keyword matches (not an explicit per-item decision) only say that the rule covers the subject of the item
-            if st == R and (doc.startswith("UVC") or doc in ("UAC3-1.10", "USB3.2-CV-1.22") or i.startswith("A4.")):
+            if st == R and (doc.startswith("UVC") or doc in ("UAC3-1.10", "USB3.2-CV-1.22") or i.startswith("A4.") or (doc == "Bridge-CTS-1.02" and (i.startswith("4.") or i.startswith("5.")))):
                 st = FAM
             if st == NC:
                 f.write(f"{doc}\t{i}\t{st}\t-\t{REASONS[x]}\n")

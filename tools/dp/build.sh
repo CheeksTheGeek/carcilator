@@ -23,7 +23,9 @@ CARC=${CARC:-/mnt/bulk/carc-target/models-bin-e97c/release/carcilator}
 CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
 CPUS=${CPUS:-1-15,17-31}
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
-sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/dp-carc/Cargo.toml.in" > "$HERE/crates/dp-carc/Cargo.toml"
+# (rewritten only when it changes: parallel builds of other testbenches read this file)
+sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/dp-carc/Cargo.toml.in" > "$HERE/crates/dp-carc/Cargo.toml.new.$$"
+if cmp -s "$HERE/crates/dp-carc/Cargo.toml.new.$$" "$HERE/crates/dp-carc/Cargo.toml"; then rm -f "$HERE/crates/dp-carc/Cargo.toml.new.$$"; else mv "$HERE/crates/dp-carc/Cargo.toml.new.$$" "$HERE/crates/dp-carc/Cargo.toml"; fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/dp/gen_shell.py" --out "$OUT/shell.sv"

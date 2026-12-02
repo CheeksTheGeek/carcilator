@@ -33,8 +33,55 @@ rule_enum! {
         AcmCtrlLine => ("ACM-6", "PSTN 1.2 6.3.12, Table 18; 6.3.13", "SET_CONTROL_LINE_STATE has wLength 0 and wValue bits D15..D2 zero, SEND_BREAK has wLength 0"),
         AcmSerialState => ("ACM-7", "PSTN 1.2 6.5.4, Table 31", "a SERIAL_STATE notification has wValue 0, wLength 2, an interface number in wIndex and a UART state bitmap with D15..D7 zero"),
         AcmRequestSupport => ("ACM-8", "PSTN 1.2 6.2.2, Table 4 (D1); Table 11", "a device that advertises D1 accepts SET_LINE_CODING, GET_LINE_CODING and SET_CONTROL_LINE_STATE without STALL"),
+        // ---- MSC: mass storage descriptors, Bulk-Only Transport, SCSI subset ---------------------------------------------------
+        MscIface => ("MSC-1", "MSC compliance 1.1a assertions 5.1.5, 5.1.6, 5.1.7; BOT 1.0 Table 4.5", "a Mass Storage interface has bInterfaceClass 08h, bInterfaceSubClass 01h..06h and bInterfaceProtocol 50h (Bulk-Only), 62h (UAS) or 00h / 01h (CBI)"),
+        MscEndpoints => ("MSC-2", "BOT 1.0 4.3, 4.4, 4.4.1, 4.4.2; MSC compliance 5.1.8", "a Bulk-Only interface has at least two endpoints, a bulk IN and a bulk OUT, and their bInterval is 00h"),
+        MscPacketSize => ("MSC-3", "BOT 1.0 4.4.1 (8, 16, 32 or 64 at full speed); USB 2.0 5.8.3 (512 at high speed); USB 3.2 9.6.6 (1024 at SuperSpeed)", "the bulk endpoints of a mass storage interface have the bulk packet size of the bus speed"),
+        MscSerial => ("MSC-4", "MSC compliance 5.1.1, 5.1.2, 5.1.3; BOT 1.0 4.1.1, 4.1.2", "a Bulk-Only device has a serial number string (iSerialNumber non-zero) of at least 12 characters, each one of 0-9 and A-F"),
+        BotCbwFlags => ("BOT-1", "BOT 1.0 5.1 (bmCBWFlags, bCBWLUN, bCBWCBLength)", "the host sets bmCBWFlags bits 6..0 to zero, bCBWLUN bits 7..4 to zero and bCBWCBLength bits 7..5 to zero"),
+        BotCbLength => ("BOT-2", "BOT 1.0 5.1 (bCBWCBLength: the only legal values are 1 through 16); MSC compliance 5.2.3", "bCBWCBLength is in the range 1..16"),
+        BotLun => ("BOT-3", "BOT 1.0 3.2 (the host shall not send a CBW to a non-existing LUN)", "bCBWLUN is at most the value Get Max LUN returned (0 when the request was not issued or STALLed)"),
+        BotQueue => ("BOT-4", "BOT 1.0 3.4", "the host does not send a CBW before it has received the CSW of the outstanding command or performed a reset"),
+        BotCbwValid => ("BOT-5", "BOT 1.0 6.2.1, 5.3.1; 6.7.1 .. 6.7.3 (the host shall send a valid and meaningful CBW)", "the host's command transport is a CBW of exactly 31 bytes with dCBWSignature 43425355h"),
+        BotRecovery => ("BOT-6", "BOT 1.0 5.3.4, 5.3.3.1, 6.5", "after a Phase Error status, a CSW that is not valid, or a STALL of the CBW the host performs Reset Recovery before the next CBW: Bulk-Only Mass Storage Reset, then CLEAR_FEATURE(HALT) of the Bulk-In endpoint, then of the Bulk-Out endpoint"),
+        BotClearStall => ("BOT-7", "BOT 1.0 6.7.1 .. 6.7.3 (on a STALL the host shall clear the pipe)", "after a STALL on a bulk endpoint the host clears the halt before it uses the endpoint again"),
+        BotDataLength => ("BOT-8", "BOT 1.0 5.3.2 (the host shall attempt to transfer the exact number of bytes), 3.3", "the host transfers no more data in the data stage than dCBWDataTransferLength"),
+        BotClassRequest => ("BOT-9", "BOT 1.0 3.1, 3.2, Tables 3.1, 3.2", "Bulk-Only Mass Storage Reset is bmRequestType 21h, bRequest FFh, wValue 0, wIndex the interface, wLength 0; Get Max LUN is A1h, FEh, wValue 0, wIndex the interface, wLength 1"),
+        BotCswValid => ("BOT-10", "BOT 1.0 5.2, 6.3.1; MSC compliance 5.3.1, 5.3.2", "the CSW is exactly 13 bytes with dCSWSignature 53425355h"),
+        BotCswTag => ("BOT-11", "BOT 1.0 5.2 (dCSWTag), 6.3.1; MSC compliance 5.3.3", "dCSWTag equals dCBWTag of the command"),
+        BotCswStatus => ("BOT-12", "BOT 1.0 5.2, Table 5.3; MSC compliance 5.3.4", "bCSWStatus is 00h, 01h or 02h"),
+        BotResidueRange => ("BOT-13", "BOT 1.0 5.2 (dCSWDataResidue shall not exceed dCBWDataTransferLength), 6.3.2; MSC compliance 5.3.5", "dCSWDataResidue is at most dCBWDataTransferLength when bCSWStatus is 00h or 01h"),
+        BotResidueData => ("BOT-14", "BOT 1.0 5.2 (dCSWDataResidue: the difference between the amount of data expected and the actual amount of relevant data)", "the data stage moved at least dCBWDataTransferLength - dCSWDataResidue bytes"),
+        BotPhaseError => ("BOT-15", "BOT 1.0 6.7.1 cases (2) (3), 6.7.2 cases (7) (8), 6.7.3 cases (10) (13); MSC compliance 5.6.2, 5.6.3, 5.6.7, 5.6.8, 5.6.10, 5.6.13", "when the host's direction or length disagrees with what the command moves (Hn < Di / Do, Hi < Di, Hi <> Do, Ho <> Di, Ho < Do) the device reports Phase Error (02h), not Passed"),
+        BotCaseResidue => ("BOT-16", "BOT 1.0 6.7.1 case (1), 6.7.2 cases (4) (5) (6), 6.7.3 cases (9) (11) (12); MSC compliance 5.6.1, 5.6.4 .. 5.6.6, 5.6.9, 5.6.11, 5.6.12", "when host and device agree or the device intends less (Hn = Dn, Hi >= Di, Ho >= Do, Hi > Dn, Ho > Dn) the CSW status is 00h or 01h and dCSWDataResidue is dCBWDataTransferLength minus the data the command moves"),
+        BotShortStall => ("BOT-17", "BOT 1.0 6.7.2 cases (4) (5) (7) (8) (\"the device shall STALL the Bulk-In pipe\"), 5.3.2", "when a Data-In transfer ends short of dCBWDataTransferLength the device STALLs the Bulk-In endpoint before the CSW"),
+        BotOverrun => ("BOT-18", "BOT 1.0 6.7.2 (the device may send data up to a total of dCBWDataTransferLength)", "the device sends no more Data-In than dCBWDataTransferLength"),
+        BotInvalidStall => ("BOT-19", "BOT 1.0 6.6.1; MSC compliance 5.2.1, 5.2.2, 5.4.1", "after a CBW that is not valid the device STALLs the Bulk-In pipe, and STALLs the Bulk-Out pipe or accepts and discards its data, until Reset Recovery"),
+        BotClassStall => ("BOT-20", "MSC compliance 5.5.3, 5.5.5, 5.5.6, 5.5.7; BOT 1.0 3.2", "the Bulk-Only Mass Storage Reset is accepted; Get Max LUN returns one byte in 00h..0Fh (or STALLs); any other class request, and Get Max LUN or Reset with wrong parameters, STALL"),
+        BotAccept => ("BOT-21", "BOT 1.0 6.2.1 (a CBW received after the device sent a CSW or after a reset is valid), 3.1; MSC compliance 5.8.1", "a valid CBW sent after a CSW or after Reset Recovery is accepted (not STALLed)"),
+        ScsiInquiry => ("SCSI-1", "defined here (SPC standard INQUIRY layout: byte 4 additional length n gives n + 5 bytes, 36 for the model); MSC compliance Table 1 (Inquiry required)", "standard INQUIRY data has at least 36 bytes when the allocation length allows and byte 4 equals the length minus 5"),
+        ScsiCapacity => ("SCSI-2", "defined here (SBC READ CAPACITY(10): last LBA and block length, big-endian); MSC compliance 5.8.2", "READ CAPACITY(10) returns 8 bytes with a block length that is a power of two of at least 512, and READ CAPACITY(16) agrees with it"),
+        ScsiSense => ("SCSI-3", "defined here (SPC fixed-format sense data: response code 70h / 71h, additional length byte 7 = length - 8)", "REQUEST SENSE returns fixed-format sense data of at least 18 bytes, response code 70h or 71h, with byte 7 equal to the length minus 8"),
+        ScsiSenseKey => ("SCSI-4", "defined here (SPC: a command that ended with CHECK CONDITION leaves sense data a REQUEST SENSE returns)", "REQUEST SENSE after a command that failed (bCSWStatus 01h) reports a sense key other than NO SENSE"),
+        ScsiData => ("SCSI-5", "defined here (SBC: READ returns what the last WRITE of the block stored)", "READ returns, for every block the host wrote before, the data written"),
+        ScsiCdbLength => ("SCSI-6", "BOT 1.0 6.2.2 (bCBWCBLength in accordance with the command set); MSC compliance 5.2.3; defined here: the SCSI group code of the operation code gives 6, 10, 12 or 16 bytes", "bCBWCBLength is the length of the command block of the operation code"),
     }
 }
+
+/// Rules in which the host is at fault (a stimulus run that sends such behaviour on purpose, to test a device, can ask the checker to
+/// leave them out: [`crate::mon::Checker::side`]).
+pub const HOST_RULES: &[Rule] = &[
+    Rule::BotCbwFlags,
+    Rule::BotCbLength,
+    Rule::BotLun,
+    Rule::BotQueue,
+    Rule::BotCbwValid,
+    Rule::BotRecovery,
+    Rule::BotClearStall,
+    Rule::BotDataLength,
+    Rule::BotClassRequest,
+    Rule::ScsiCdbLength,
+];
 
 /// The violations of one checker run.
 #[derive(Clone, Debug, Default)]

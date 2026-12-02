@@ -1,0 +1,86 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The perturbation sweeps (see `common/sweep.rs`): one golden file per class scenario.
+
+mod common;
+use common::sweep::{cfg_sweep, ev_sweep, golden, dev_sweep};
+use common::*;
+use usb::desc::Setup;
+use usbclass::cdc::{AcmFn, creq};
+use usbclass::xfer::{Ev, Rate, class_if_in, class_if_out};
+
+fn ctl(s: Setup, out: &[u8], res: Result<Vec<u8>, usbclass::xfer::XErr>) -> Ev {
+    Ev::Ctl { s, out: out.to_vec(), res }
+}
+
+fn lc(rate: u32, stop: u8, par: u8, bits: u8) -> Vec<u8> {
+    let mut v = rate.to_le_bytes().to_vec();
+    v.extend_from_slice(&[stop, par, bits]);
+    v
+}
+
+#[test]
+fn acm_descriptors() {
+    for (name, rate) in [("acm_cfg_fs", Rate::Fs), ("acm_cfg_ss", Rate::Ss)] {
+        golden(name, &cfg_sweep(&cfg_of(AcmFn::new(), rate)));
+    }
+}
+
+#[test]
+fn acm_transfers() {
+    let cfg = cfg_of(AcmFn::new(), Rate::Hs);
+    let evs = vec![
+        ctl(class_if_in(creq::GET_LINE_CODING, 0, 0, 7), &[], Ok(lc(9600, 0, 0, 8))),
+        ctl(class_if_out(creq::SET_LINE_CODING, 0, 0, 7), &lc(19200, 2, 2, 7), Ok(vec![])),
+        ctl(class_if_in(creq::GET_LINE_CODING, 0, 0, 7), &[], Ok(lc(19200, 2, 2, 7))),
+        ctl(class_if_out(creq::SET_CONTROL_LINE_STATE, 3, 0, 0), &[], Ok(vec![])),
+        Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, 0x20, 0, 0, 0, 0, 2, 0, 3, 0]) },
+        ctl(class_if_out(creq::SEND_BREAK, 0, 0, 0), &[], Ok(vec![])),
+        ctl(class_if_out(0x11, 0, 0, 0), &[], Err(usbclass::xfer::XErr::Stall)),
+        Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, 0x2A, 0, 0, 0, 0, 8, 0, 0, 0, 0xB6, 0, 0, 0, 0xB6, 0]) },
+    ];
+    assert!(ev_ids(&cfg, &evs).is_empty());
+    golden("acm_evs", &ev_sweep(&cfg, &evs));
+}
+
+#[test]
+fn acm_device_descriptor() {
+    let d = usbclass::dev::Dev::new(AcmFn::new(), Rate::Hs).device_desc();
+    golden("acm_dev", &dev_sweep(&d));
+    // a device descriptor of another class and bcdUSB, so that the class byte is not the high byte of bcdUSB
+    let mut d2 = d.clone();
+    d2[2] = 0x10;
+    d2[3] = 0x01;
+    golden("acm_dev_bcd110", &dev_sweep(&d2));
+}
+
+/// Run a clean session on a function and return the configuration and the transfers the checker saw.
+fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut usbclass::mon::Checked<usbclass::dev::LoopPipe<F>>)) -> (Vec<u8>, Vec<Ev>) {
+    use usbclass::xfer::Pipe;
+    let mut p = usbclass::mon::Checked::new(usbclass::dev::LoopPipe::new(f, rate));
+    p.ck.record = true;
+    go(&mut p);
+    assert!(p.ck.ids().is_empty(), "{:?}", p.ck.ids());
+    let cfg = p.config();
+    let log: Vec<Ev> = p.ck.log.iter().filter(|e| !matches!(e, Ev::Config(_) | Ev::Device(_) | Ev::Rate(_))).cloned().collect();
+    (cfg, log)
+}
+
+#[test]
+fn msc_descriptors() {
+    for (name, rate) in [("msc_cfg_fs", Rate::Fs), ("msc_cfg_hs", Rate::Hs), ("msc_cfg_ss", Rate::Ss)] {
+        golden(name, &cfg_sweep(&cfg_of(usbclass::msc_dev::BotFn::new(1), rate)));
+    }
+    let d = usbclass::dev::Dev::new(usbclass::msc_dev::BotFn::new(1), Rate::Hs).device_desc();
+    golden("msc_dev", &dev_sweep(&d));
+}
+
+#[test]
+fn msc_transfers() {
+    use usb::link::block_on;
+    use usbclass::msc_host::{MscRun, msc_session};
+    let (cfg, evs) = recorded(usbclass::msc_dev::BotFn::new(1), Rate::Hs, |p| {
+        block_on(msc_session(p, &MscRun { seed: 1, no_16: true, ..Default::default() })).unwrap();
+    });
+    golden("msc_evs_len", &[format!("{} events", evs.len())]);
+    golden("msc_evs", &ev_sweep(&cfg, &evs));
+}

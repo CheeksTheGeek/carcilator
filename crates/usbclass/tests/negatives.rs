@@ -7,6 +7,10 @@ use common::*;
 use usb::desc::Setup;
 use usbclass::Rule;
 use usbclass::cdc::{AcmFn, creq};
+use usbclass::dev::LoopPipe;
+use usbclass::mon::{Checked, Side};
+use usbclass::msc_dev::{BotFault, BotFn};
+use usbclass::msc_host::{MscRun, hf, msc_session};
 use usbclass::walk::{T_CS_INTERFACE, T_ENDPOINT, T_INTERFACE};
 use usbclass::xfer::{Ev, Rate, XErr, class_if_in, class_if_out};
 
@@ -111,8 +115,117 @@ fn acm_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+// ---- mass storage ---------------------------------------------------------------------------------------------------------------
+
+fn msc_cfg() -> Vec<u8> {
+    cfg_of(BotFn::new(1), Rate::Hs)
+}
+
+fn bot_run(fault: BotFault, h: u32, side: Side) -> Vec<&'static str> {
+    let mut f = BotFn::new(5);
+    f.fault = fault;
+    let mut p = Checked::new(LoopPipe::new(f, Rate::Hs));
+    p.ck.side = side;
+    let _ = usb::link::block_on(msc_session(&mut p, &MscRun { seed: 5, hfault: h, ..Default::default() }));
+    p.ck.ids()
+}
+
+fn msc_r(r: Rule) -> Vec<&'static str> {
+    let c = msc_cfg();
+    let dev = |fault| bot_run(fault, 0, Side::Both);
+    let host = |h| bot_run(BotFault::None, h, Side::Both);
+    match r {
+        Rule::MscIface => {
+            let mut v = c;
+            let at = find(&v, T_INTERFACE, None, 0);
+            v[at + 6] = 0;
+            cfg_ids(&v)
+        }
+        Rule::MscEndpoints => {
+            let mut v = c;
+            let at = find(&v, T_ENDPOINT, None, 0);
+            v[at + 3] = 3;
+            cfg_ids(&v)
+        }
+        Rule::MscPacketSize => {
+            let mut v = c;
+            let at = find(&v, T_ENDPOINT, None, 0);
+            v[at + 4] = 100;
+            v[at + 5] = 0;
+            cfg_ids(&v)
+        }
+        Rule::MscSerial => {
+            let mut d = usbclass::dev::Dev::new(BotFn::new(1), Rate::Hs).device_desc();
+            d[16] = 0;
+            let mut k = usbclass::mon::Checker::new();
+            k.ev(0, &Ev::Device(d));
+            k.ev(1, &Ev::Config(c));
+            k.ids()
+        }
+        Rule::BotCbwFlags => host(hf::CBW_FLAGS),
+        Rule::BotCbLength => host(hf::CB_LENGTH),
+        Rule::BotLun => host(hf::LUN),
+        Rule::BotQueue => host(hf::QUEUE),
+        Rule::BotCbwValid => host(hf::SIGNATURE),
+        Rule::BotRecovery => host(hf::NO_RECOVERY),
+        Rule::BotClearStall => host(hf::NO_CLEAR),
+        Rule::BotDataLength => host(hf::LONG_OUT),
+        Rule::BotClassRequest => host(hf::MAXLUN_LEN),
+        Rule::BotCswValid => dev(BotFault::CswSignature),
+        Rule::BotCswTag => dev(BotFault::CswTag),
+        Rule::BotCswStatus => dev(BotFault::CswStatus3),
+        Rule::BotResidueRange => dev(BotFault::ResidueTooBig),
+        Rule::BotResidueData => dev(BotFault::ResidueLie),
+        Rule::BotPhaseError => dev(BotFault::NoPhaseError),
+        Rule::BotCaseResidue => dev(BotFault::PadWithoutResidue),
+        Rule::BotShortStall => dev(BotFault::NoShortStall),
+        Rule::BotOverrun => dev(BotFault::Overrun),
+        Rule::BotInvalidStall => bot_run(BotFault::NoInvalidStall, hf::SIGNATURE, Side::DeviceOnly),
+        Rule::BotClassStall => dev(BotFault::MaxLunEmpty),
+        Rule::BotAccept => bot_run(BotFault::StallAfterReset, hf::SIGNATURE, Side::DeviceOnly),
+        Rule::ScsiInquiry => dev(BotFault::ShortInquiry),
+        Rule::ScsiCapacity => dev(BotFault::CapacityMismatch),
+        Rule::ScsiSense => dev(BotFault::BadSenseLength),
+        Rule::ScsiSenseKey => dev(BotFault::SenseNoKey),
+        Rule::ScsiData => dev(BotFault::LostWrite),
+        Rule::ScsiCdbLength => host(hf::CDB_LEN),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::MscIface
+        | Rule::MscEndpoints
+        | Rule::MscPacketSize
+        | Rule::MscSerial
+        | Rule::BotCbwFlags
+        | Rule::BotCbLength
+        | Rule::BotLun
+        | Rule::BotQueue
+        | Rule::BotCbwValid
+        | Rule::BotRecovery
+        | Rule::BotClearStall
+        | Rule::BotDataLength
+        | Rule::BotClassRequest
+        | Rule::BotCswValid
+        | Rule::BotCswTag
+        | Rule::BotCswStatus
+        | Rule::BotResidueRange
+        | Rule::BotResidueData
+        | Rule::BotPhaseError
+        | Rule::BotCaseResidue
+        | Rule::BotShortStall
+        | Rule::BotOverrun
+        | Rule::BotInvalidStall
+        | Rule::BotClassStall
+        | Rule::BotAccept
+        | Rule::ScsiInquiry
+        | Rule::ScsiCapacity
+        | Rule::ScsiSense
+        | Rule::ScsiSenseKey
+        | Rule::ScsiData
+        | Rule::ScsiCdbLength => msc_r(r),
         Rule::CfgWalk | Rule::IadOrder | Rule::IfaceCount => gen_r(r),
         Rule::CdcHeader | Rule::CdcUnion | Rule::CdcDataIface | Rule::CdcDevClass | Rule::CdcNotif | Rule::CdcStall => cdc(r),
         Rule::AcmDesc | Rule::AcmIface | Rule::AcmLcLen | Rule::AcmLcValue | Rule::AcmLcReadback | Rule::AcmCtrlLine | Rule::AcmSerialState | Rule::AcmRequestSupport => acm_r(r),

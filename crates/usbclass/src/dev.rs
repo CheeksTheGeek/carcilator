@@ -57,7 +57,7 @@ pub trait Function {
     /// The interface, endpoint and class-specific descriptors of the one configuration, and the number of interfaces.
     fn body(&self, rate: Rate) -> (Vec<u8>, u8);
     fn strings(&self) -> Vec<String> {
-        vec!["carc-models".into(), "usb class model".into(), "0001".into()]
+        vec!["carc-models".into(), "usb class model".into(), "0123456789AB".into()]
     }
     /// A request that is not a standard request, any recipient.
     fn class_ctl(&mut self, s: &Setup, out: &[u8]) -> Ctl;

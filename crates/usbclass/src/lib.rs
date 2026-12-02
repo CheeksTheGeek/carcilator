@@ -13,7 +13,11 @@ pub mod cdc;
 pub mod dev;
 pub mod h2;
 pub mod mon;
+pub mod msc;
+pub mod msc_dev;
+pub mod msc_host;
 pub mod prog;
+pub mod scsi;
 pub mod rules;
 pub mod walk;
 pub mod xfer;
@@ -26,9 +30,10 @@ use rules::Vs;
 use walk::Cfg;
 
 /// Run every descriptor rule of every class on a configuration descriptor set.
-pub fn validate(cfg: &Cfg, vs: &mut Vs) {
+pub fn validate(cfg: &Cfg, cx: &msc::Ctx, vs: &mut Vs) {
     walk_rules(cfg, vs);
     cdc::validate(cfg, vs);
+    msc::validate(cfg, cx, vs);
 }
 
 /// The descriptor rules on the device descriptor.
@@ -37,8 +42,11 @@ pub fn validate_device(d: &[u8], vs: &mut Vs) {
 }
 
 /// The class checkers a configuration needs.
-pub fn checkers_for(cfg: &Cfg) -> Vec<Box<dyn ClassCheck>> {
+pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
     let mut v: Vec<Box<dyn ClassCheck>> = Vec::new();
+    if let Some(p) = msc::bot_ports(cfg) {
+        v.push(Box::new(msc::BotCheck::new(p, cx.serial.unwrap_or(0))));
+    }
     for f in cfg.ifaces.iter().filter(|f| f.class == cdc::CLS_COMM && f.sub == cdc::SUB_ACM && f.alt == 0) {
         v.push(Box::new(cdc::AcmCheck::new(cfg, f)));
     }

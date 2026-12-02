@@ -159,7 +159,7 @@ fn validate_acm(cfg: &Cfg, f: &Iface, vs: &mut Vs) {
     let acm = fds(f, fsub::ACM);
     let caps = acm.first().map_or(0, |d| B(d).u8(3));
     for d in &acm {
-        if B(d).u8(0) != 4 || B(d).len() != 4 || B(d).u8(3) & 0xF0 != 0 {
+        if B(d).len() != 4 || B(d).u8(3) & 0xF0 != 0 {
             vs.viol(Rule::AcmDesc, format!("interface {}: Abstract Control Management descriptor {:02x?}", f.num, d));
         }
     }
@@ -168,7 +168,7 @@ fn validate_acm(cfg: &Cfg, f: &Iface, vs: &mut Vs) {
     }
     for d in fds(f, fsub::CALL_MGMT) {
         let x = B(d);
-        if x.u8(0) != 5 || x.len() != 5 || !cfg.ifaces.iter().any(|g| g.num == x.u8(4)) {
+        if x.len() != 5 || !cfg.ifaces.iter().any(|g| g.num == x.u8(4)) {
             vs.viol(Rule::AcmDesc, format!("interface {}: Call Management descriptor {:02x?}", f.num, d));
         }
     }

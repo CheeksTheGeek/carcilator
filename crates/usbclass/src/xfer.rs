@@ -69,6 +69,8 @@ pub enum Ev {
     Config(Vec<u8>),
     /// The device descriptor the host read.
     Device(Vec<u8>),
+    /// The speed the bus runs at.
+    Rate(Rate),
     Ctl { s: Setup, out: Vec<u8>, res: R<Vec<u8>> },
     BulkOut { ep: u8, sid: u16, data: Vec<u8>, zlp: bool, res: R<()> },
     BulkIn { ep: u8, sid: u16, max: usize, res: R<Vec<u8>> },

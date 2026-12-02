@@ -3,18 +3,21 @@
 //! bus and by the Carcilator foreign module (`usbclass-carc`, over the UTMI PHY).
 
 use crate::cdc;
+use crate::msc_host;
 use crate::xfer::Pipe;
 
 /// Which class session to run (the `CLASS` parameter of the foreign module).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cls {
     Acm = 1,
+    Msc = 2,
 }
 
 impl Cls {
     pub fn from_param(v: i64) -> Option<Cls> {
         match v {
             1 => Some(Cls::Acm),
+            2 => Some(Cls::Msc),
             _ => None,
         }
     }
@@ -31,9 +34,12 @@ pub struct RunOpts {
 }
 
 pub const F_NO_LC: u32 = 1;
+pub const F_NO_CASES: u32 = 2;
+pub const F_NO_16: u32 = 4;
 
 pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
     match cls {
+        Cls::Msc => msc_host::msc_session(p, &msc_host::MscRun { seed: o.seed, hfault: o.hfault, no_cases: o.flags & F_NO_CASES != 0, no_16: o.flags & F_NO_16 != 0 }).await,
         Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
     }
 }

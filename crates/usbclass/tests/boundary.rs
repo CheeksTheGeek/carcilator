@@ -1,0 +1,109 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Boundary vectors the single-field sweeps cannot reach (a change of structure rather than of a byte): each says what the checker
+//! must answer for an input right at a limit.
+
+mod common;
+use common::*;
+use usbclass::cdc::{AcmFn, creq, func, fsub};
+use usbclass::walk::{T_CS_INTERFACE, T_ENDPOINT, T_INTERFACE};
+use usbclass::xfer::{Ev, Rate};
+
+fn acm() -> Vec<u8> {
+    cfg_of(AcmFn::new(), Rate::Hs)
+}
+
+#[test]
+fn acm_notification_lengths() {
+    let c = acm();
+    // exactly the 8 header bytes, wLength 0: clean
+    assert!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, 0x01, 0, 0, 0, 0, 0, 0]) }]).is_empty());
+    // one byte more than wLength says
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, 0x01, 0, 0, 0, 0, 0, 0, 0]) }]), vec!["CDC-5"]);
+    // one byte fewer than the header
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, 0x01, 0, 0, 0, 0, 0]) }]), vec!["CDC-5"]);
+    // every defined code is accepted, the first undefined one is not
+    for code in [0x00u8, 0x01, 0x08, 0x09, 0x28, 0x29] {
+        assert!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, code, 0, 0, 0, 0, 0, 0]) }]).is_empty(), "{code:#x}");
+    }
+    for code in [0x02u8, 0x0A, 0x21, 0x2C, 0x60, 0xFF] {
+        assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, code, 0, 0, 0, 0, 0, 0]) }]), vec!["CDC-5"], "{code:#x}");
+    }
+    // the code is byte 1, not byte 2
+    assert!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, 0x00, 0xFF, 0, 0, 0, 0, 0]) }]).is_empty());
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0xA1, 0x30, 0x00, 0, 0, 0, 0, 0]) }]), vec!["CDC-5"]);
+    // bmRequestType A1h only
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(vec![0x21, 0x00, 0, 0, 0, 0, 0, 0]) }]), vec!["CDC-5"]);
+}
+
+#[test]
+fn acm_serial_state_fields() {
+    let c = acm();
+    let ss = |w_value: u16, w_index: u16, bits: u16| {
+        let mut v = vec![0xA1, 0x20];
+        v.extend_from_slice(&w_value.to_le_bytes());
+        v.extend_from_slice(&w_index.to_le_bytes());
+        v.extend_from_slice(&[2, 0]);
+        v.extend_from_slice(&bits.to_le_bytes());
+        v
+    };
+    assert!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(ss(0, 0, 0x007F)) }]).is_empty());
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(ss(1, 0, 0)) }]), vec!["ACM-7"]);
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(ss(0, 1, 0)) }]), vec!["ACM-7"]);
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(ss(0, 0, 0x0080)) }]), vec!["ACM-7"]);
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(ss(0, 0, 0x8000)) }]), vec!["ACM-7"]);
+    // wLength 3 is a well-formed notification but not a SERIAL_STATE
+    let mut v = ss(0, 0, 0);
+    v[6] = 3;
+    v.push(0);
+    assert_eq!(ev_ids(&c, &[Ev::IntIn { ep: 0x83, res: Ok(v) }]), vec!["ACM-7"]);
+}
+
+fn without_notification_endpoint(caps: u8) -> Vec<u8> {
+    let mut v = cfg_of(AcmFn { caps, ..AcmFn::new() }, Rate::Hs);
+    let at = find(&v, T_ENDPOINT, None, 0);
+    remove(&mut v, at);
+    let i = find(&v, T_INTERFACE, None, 0);
+    v[i + 4] = 0;
+    v
+}
+
+#[test]
+fn acm_notification_endpoint_by_capabilities() {
+    // D0 (comm feature), D2 (break) do not need a notification element; D1 and D3 do
+    assert!(cfg_ids(&without_notification_endpoint(0x01)).is_empty());
+    assert!(cfg_ids(&without_notification_endpoint(0x04)).is_empty());
+    assert_eq!(cfg_ids(&without_notification_endpoint(0x02)), vec!["ACM-2"]);
+    assert_eq!(cfg_ids(&without_notification_endpoint(0x08)), vec!["ACM-2"]);
+    assert_eq!(cfg_ids(&without_notification_endpoint(0x0A)), vec!["ACM-2"]);
+}
+
+#[test]
+fn acm_descriptor_lengths() {
+    // an Abstract Control Management descriptor with one byte too many
+    let mut v = acm();
+    let at = find(&v, T_CS_INTERFACE, Some(fsub::ACM), 0);
+    remove(&mut v, at);
+    insert(&mut v, at, &func(fsub::ACM, &[2, 0]));
+    let i = find(&v, T_INTERFACE, None, 0);
+    let _ = i;
+    assert_eq!(cfg_ids(&v), vec!["ACM-1"]);
+    // a Call Management descriptor with one byte too many
+    let mut v = acm();
+    let at = find(&v, T_CS_INTERFACE, Some(fsub::CALL_MGMT), 0);
+    remove(&mut v, at);
+    insert(&mut v, at, &func(fsub::CALL_MGMT, &[0, 1, 0]));
+    assert_eq!(cfg_ids(&v), vec!["ACM-1"]);
+    // a header of 6 bytes, and a first descriptor that is not the header
+    let mut v = acm();
+    let at = find(&v, T_CS_INTERFACE, Some(fsub::HEADER), 0);
+    remove(&mut v, at);
+    insert(&mut v, at, &func(fsub::HEADER, &[0x10, 0x01, 0]));
+    assert_eq!(cfg_ids(&v), vec!["CDC-1"]);
+    let mut v = acm();
+    let at = find(&v, T_CS_INTERFACE, Some(fsub::HEADER), 0);
+    remove(&mut v, at);
+    let at2 = find(&v, T_CS_INTERFACE, Some(fsub::UNION), 0);
+    insert(&mut v, at2 + 5, &func(fsub::HEADER, &[0x10, 0x01]));
+    assert_eq!(cfg_ids(&v), vec!["CDC-1"]);
+    let _ = creq::SEND_BREAK;
+}

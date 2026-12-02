@@ -17,11 +17,26 @@ pub trait ClassCheck: Send {
     fn violations(&self) -> &[Violation<Rule>];
 }
 
+/// Whose behaviour is judged: a stimulus run that sends host defects on purpose, to see how a device reacts, leaves the host rules out
+/// ([`crate::rules::HOST_RULES`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Both,
+    DeviceOnly,
+    HostOnly,
+}
+
 /// The class checker of one device.
 #[derive(Default)]
 pub struct Checker {
     pub vs: Vs,
     pub cfg: Option<Cfg>,
+    pub cx: crate::msc::Ctx,
+    pub side: Side,
+    /// Keep every event (the sweeps replay them).
+    pub record: bool,
+    pub log: Vec<Ev>,
     subs: Vec<Box<dyn ClassCheck>>,
     pub events: u64,
 }
@@ -41,13 +56,20 @@ impl Checker {
     pub fn ev(&mut self, t: Ps, e: &Ev) {
         self.events += 1;
         self.vs.t = t;
+        if self.record {
+            self.log.push(e.clone());
+        }
+        if let Ev::Rate(r) = e {
+            self.cx.rate = Some(*r);
+        }
         if let Ev::Device(d) = e {
+            self.cx.serial = Some(crate::bytes::B(d).u8(16));
             crate::validate_device(d, &mut self.vs);
         }
         if let Ev::Config(raw) = e {
             let cfg = Cfg::parse(raw);
-            crate::validate(&cfg, &mut self.vs);
-            self.subs = crate::checkers_for(&cfg);
+            crate::validate(&cfg, &self.cx, &mut self.vs);
+            self.subs = crate::checkers_for(&cfg, &self.cx);
             self.cfg = Some(cfg);
         }
         for s in &mut self.subs {
@@ -67,6 +89,11 @@ impl Checker {
         for s in &self.subs {
             v.extend_from_slice(s.violations());
         }
+        v.retain(|x| match self.side {
+            Side::Both => true,
+            Side::DeviceOnly => !crate::rules::HOST_RULES.contains(&x.rule),
+            Side::HostOnly => crate::rules::HOST_RULES.contains(&x.rule),
+        });
         v.sort_by_key(|x| x.t);
         v
     }
@@ -93,6 +120,7 @@ pub struct Checked<P: Pipe> {
 impl<P: Pipe> Checked<P> {
     pub fn new(p: P) -> Checked<P> {
         let mut ck = Checker::new();
+        ck.ev(p.now(), &Ev::Rate(p.rate()));
         ck.ev(p.now(), &Ev::Device(p.device()));
         ck.ev(p.now(), &Ev::Config(p.config()));
         Checked { p, ck }

@@ -35,10 +35,8 @@ fn every_td_is_mapped_and_every_reference_exists() {
         }
         for r in rules.split(',').filter(|x| *x != "-") {
             assert!(rules_md.contains(&format!("| {r} |")) || rules_md.contains(r), "line {}: rule {r} is not in rules.md", n + 1);
-            if status == "covered" {
-                if !text.contains(&format!("\"{r}\"")) {
-                    bad.push(format!("line {}: covered by {tests}, but none quotes {r}", n + 1));
-                }
+            if status == "covered" && !text.contains(&format!("\"{r}\"")) {
+                bad.push(format!("line {}: covered by {tests}, but none quotes {r}", n + 1));
             }
         }
         if status == "covered" {

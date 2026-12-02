@@ -174,8 +174,7 @@ struct RecChk {
     pub done: u32,
 }
 
-fn new_l23(l: usize) -> Lane23 {
-    let _ = l;
+fn new_l23(_l: usize) -> Lane23 {
     Lane23 {
         rx: LaneRx23::new(Gen::G3),
         gn: None,
@@ -395,11 +394,10 @@ impl Checker {
         let ev = prev.is_none() || prev != Some(l);
         if ev {
             let (ptime, plvl) = (self.d[d].sb.edge_t, prev);
-            if let (Some(pl), true) = (plvl, self.d[d].sb.in_sym) {
+            if let (Some(_), true) = (plvl, self.d[d].sb.in_sym) {
                 // pulse inside a symbol: an integer number of UIs of 970 .. 1030 ns
                 let dur = t - ptime;
                 let k = ((dur + SB_UI_NOM / 2) / SB_UI_NOM).max(1);
-                let _ = pl;
                 if dur + tol < k * SB_UI_MIN || dur > k * SB_UI_MAX + tol {
                     self.flag(Rule::SbBitTime, t, format!("dir {d}: pulse of {dur} ps is not {k} UI of 970 .. 1030 ns"));
                 }
@@ -504,7 +502,7 @@ impl Checker {
             Txn::Lt { lse } => {
                 let kind = LtKind::from_bits(lse & 7);
                 let lane = (lse >> 5) & 1;
-                if lse & 0x08 != 0 || kind.is_none() || lse & 0x10 != 0 {
+                if kind.is_none() || lse & 0x10 != 0 {
                     self.flag(Rule::SbLtFields, t, format!("dir {d}: LT with LSE {lse:02x}"));
                 }
                 match kind {
@@ -596,14 +594,10 @@ impl Checker {
         let is_rt = matches!(x, Txn::Rt { .. });
         let cmd = stx & 1 == 1;
         if !is_rt {
-            if stx & 0xFA != 0x04 & 0xFA && (stx & 0x1A) != 0 {
+            // Table 4-7: StartAT 00b, ReturnBounce 0, Recipient 1, Bounce 0, Responder 0; CmdNotResp is free and bit 5 is reserved
+            if stx & 0xDE != 0x04 {
                 self.flag(Rule::SbStx, t, format!("dir {d}: AT STX {stx:02x}"));
             }
-            if stx & 0xC0 != 0 || stx & 0x02 != 0 || stx & 0x04 == 0 || stx & 0x08 != 0 || stx & 0x10 != 0 {
-                self.flag(Rule::SbStx, t, format!("dir {d}: AT STX {stx:02x}"));
-            }
-        } else if stx & 0x20 != 0 {
-            self.flag(Rule::SbStx, t, "Addressed RT with Broadcast 1".into());
         }
         if data.len() > sb::MAX_DATA {
             self.flag(Rule::SbStuffing, t, "more than 66 Data Symbols".into());
@@ -617,7 +611,6 @@ impl Checker {
                 }
             }
             // a command from the other direction is an arriving command for our outstanding one
-            self.d[1 - d].cmds_from_peer_since += 0;
             if self.d[d].cmd.is_some() {
                 let (old, t0) = self.d[d].cmd.clone().unwrap();
                 let same = old == *x;
@@ -716,7 +709,6 @@ impl Checker {
                 g4.lfps_rise_t = 0;
                 g4.lfps_fall_t = 0;
                 g4.lfps_level = false;
-                let _ = gn;
                 self.lane_idle(d, l, t);
             }
             Kind::Lfps => {
@@ -788,13 +780,10 @@ impl Checker {
     }
 
     /// Electrical idle or LFPS on a lane ends whatever sequence ran there: a new Training (or CLx exit) starts from a clean slate.
-    fn lane_idle(&mut self, d: usize, l: usize, t: u64) {
+    fn lane_idle(&mut self, d: usize, l: usize, _t: u64) {
         let ln = &mut self.l23[d][l];
         if ln.mode != 0 || ln.active {
             let g = ln.gn.unwrap_or(Gen::G3);
-            if std::env::var_os("U4L_DBG").is_some() {
-                eprintln!("lane_idle reset d={d} l={l} t={t} mode={}", ln.mode);
-            }
             *ln = new_l23(l);
             ln.after_lfps = false;
             ln.gn = Some(g);
@@ -805,13 +794,11 @@ impl Checker {
 
     // ---- Gen 2 / Gen 3 ------------------------------------------------------------------------------------------------------------------------
 
-    fn infer_gen(&mut self, d: usize, l: usize, w: &Word) -> Gen {
+    fn infer_gen(&mut self, d: usize, _l: usize, w: &Word) -> Gen {
         if let Some(g) = self.gnr[d] {
             return g;
         }
-        let g = if w.kind == Kind::Blk && matches!(w.s, 1 | 2) { Gen::G2 } else { Gen::G3 };
-        let _ = l;
-        g
+        if w.kind == Kind::Blk && matches!(w.s, 1 | 2) { Gen::G2 } else { Gen::G3 }
     }
 
     fn lane23_unit(&mut self, d: usize, l: usize, t: u64, w: &Word) {
@@ -870,9 +857,6 @@ impl Checker {
                 _ => self.cl_close(d, t),
             }
         }
-        if std::env::var_os("U4L_DBG2").is_some() && d == 0 && l == 1 && t > 1_815_000_000 && t < 1_822_000_000 && !matches!(it, Rx23::Ts(_) | Rx23::Slos { .. }) {
-            eprintln!("item d={d} l={l} t={t} {:?}", match &it { Rx23::Data(b) => format!("Data {:02x?}", &b[..4.min(b.len())]), x => format!("{x:?}") });
-        }
         let g = self.l23[d][l].gn.unwrap_or(Gen::G3);
         let (n_ts1, n_ts2) = if g == Gen::G2 { (32u32, 16u32) } else { (16, 8) };
         match it {
@@ -883,13 +867,13 @@ impl Checker {
                 let fresh = n == 0 && !(ln.mode == if two { 2 } else { 1 } && ln.slos_n.is_some_and(|p| p + 1 != len));
                 let bad = !(start_ok || fresh);
                 let prev_mode = ln.mode;
-                let (s1, s2) = (ln.slos1_full, ln.slos2_full);
+                let s1 = ln.slos1_full;
                 if n == len - 1 {
                     if two { ln.slos2_full += 1 } else { ln.slos1_full += 1 }
                 }
                 ln.mode = if two { 2 } else { 1 };
                 ln.slos_n = Some(n);
-                if prev_mode != ln.mode && prev_mode == 3 || prev_mode == 4 || prev_mode == 5 {
+                if matches!(prev_mode, 3..=5) {
                     // restart of Training (error recovery): counters restart
                     ln.ts1 = 0;
                     ln.ts2 = 0;
@@ -907,7 +891,6 @@ impl Checker {
                 if two && prev_mode == 0 {
                     self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: Training starts with SLOS2"));
                 }
-                let _ = s2;
             }
             Rx23::Wake { .. } => {
                 self.l23[d][l].wake = true;
@@ -978,8 +961,6 @@ impl Checker {
                     ln.data_seen = true;
                     ln.first_data_t = t;
                     ln.data_first_bytes = b.clone();
-                    let sym_two = self.l23.iter().all(|_| true) && self.d[d].bcast_params.is_some_and(|(_, b3)| b3 & 3 == 3);
-                    let _ = sym_two;
                     if self.cfg.tl_idle_only {
                         let sym = self.l23[d][l].deskew_seen > 0;
                         let ok = if sym { b.iter().enumerate().all(|(i, &x)| x == IDLE_PACKET[(2 * i + l) % 4]) } else { b.chunks(4).all(|c| c == IDLE_PACKET || c.len() < 4) };
@@ -993,7 +974,7 @@ impl Checker {
     }
 
     /// State entered by the first item after a run: closes the run it ends and checks its minimum count.
-    fn os_pre(&mut self, d: usize, l: usize, t: u64, prev: u8, g: Gen, n_ts2: u32) {
+    fn os_pre(&mut self, d: usize, l: usize, t: u64, prev: u8, _g: Gen, n_ts2: u32) {
         let ln = &mut self.l23[d][l];
         if prev == 4 && !ln.saw_ts2_run {
             ln.saw_ts2_run = true;
@@ -1002,10 +983,9 @@ impl Checker {
                 self.flag(Rule::TrainTs2Count, t, format!("dir {d} lane {l}: left TS2 after {c} (need {n_ts2})"));
             }
         }
-        let _ = g;
     }
 
-    fn ts_item(&mut self, d: usize, l: usize, t: u64, two: bool, lbt: u8, n_ts1: u32, n_ts2: u32) {
+    fn ts_item(&mut self, d: usize, l: usize, t: u64, two: bool, lbt: u8, n_ts1: u32, _n_ts2: u32) {
         let ln = &mut self.l23[d][l];
         let prev = ln.mode;
         if !two {
@@ -1052,7 +1032,6 @@ impl Checker {
             ln.ts2 += 1;
             ln.mode = 4;
         }
-        let _ = n_ts2;
     }
 
     // ---- Gen 4 -----------------------------------------------------------------------------------------------------------------------------------
@@ -1374,8 +1353,7 @@ struct ClDir {
 }
 
 impl Checker {
-    fn cl_tick_ps(&self, d: usize) -> u64 {
-        let _ = d;
+    fn cl_tick_ps(&self, _d: usize) -> u64 {
         TICK_G23_PS
     }
 

@@ -203,8 +203,8 @@ fn s12_command_while_a_response_is_awaited() {
         w0.txn(t + 400 * US, &c.encode());
         let mut w1 = Wave::new();
         let mut tp = 200 * US;
-        for k in 0..peers {
-            tp = w1.txn(tp + 20 * US, &Txn::At { stx: stx_at(true), data: vec![13, 4 + k as u8 * 0] }.encode());
+        for _ in 0..peers {
+            tp = w1.txn(tp + 20 * US, &Txn::At { stx: stx_at(true), data: vec![13, 4] }.encode());
         }
         assert_eq!(s12_dir0(&w0, &w1, 2_000 * US), peers < 2, "{peers} peer Commands");
     }

@@ -6,6 +6,7 @@ use common::sweep::{cfg_sweep, ev_sweep, golden, dev_sweep};
 use common::*;
 use usb::desc::Setup;
 use usbclass::cdc::{AcmFn, creq};
+use usbclass::dev::Function;
 use usbclass::xfer::{Ev, Rate, class_if_in, class_if_out};
 
 fn ctl(s: Setup, out: &[u8], res: Result<Vec<u8>, usbclass::xfer::XErr>) -> Ev {
@@ -63,6 +64,34 @@ fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut u
     let cfg = p.config();
     let log: Vec<Ev> = p.ck.log.iter().filter(|e| !matches!(e, Ev::Config(_) | Ev::Device(_) | Ev::Rate(_))).cloned().collect();
     (cfg, log)
+}
+
+#[test]
+fn thin_classes() {
+    use usb::link::block_on;
+    use usbclass::inst::*;
+    golden("bb_cfg", &cfg_sweep(&cfg_of(BbFn::new(), Rate::Hs)));
+    golden("tmc_cfg", &cfg_sweep(&cfg_of(TmcFn::new(), Rate::Hs)));
+    golden("sic_cfg", &cfg_sweep(&cfg_of(SicFn::new(), Rate::Hs)));
+    golden("mbim_cfg", &cfg_sweep(&cfg_of(MbimFn::new(), Rate::Hs)));
+    let bb = BbFn::new().bos().unwrap();
+    let cfg = cfg_of(BbFn::new(), Rate::Hs);
+    let run = |d: &[u8]| ids_for(&cfg, &[ctl(Setup::new(0x80, 6, 0x0F00, 0, 0xFF), &[], Ok(d.to_vec()))]);
+    golden("bb_bos", &common::sweep::bytes_sweep(&bb, run));
+    let d = usbclass::dev::Dev::new(BbFn::new(), Rate::Hs).device_desc();
+    golden("bb_dev", &dev_sweep(&d));
+    let (cfg, evs) = recorded(TmcFn::new(), Rate::Hs, |p| {
+        block_on(tmc_session(p, &TmcRun { seed: 2, hfault: 0 })).unwrap();
+    });
+    golden("tmc_evs", &ev_sweep(&cfg, &evs));
+    let (cfg, evs) = recorded(SicFn::new(), Rate::Hs, |p| {
+        block_on(sic_session(p)).unwrap();
+    });
+    golden("sic_evs", &ev_sweep(&cfg, &evs));
+    let (cfg, evs) = recorded(MbimFn::new(), Rate::Hs, |p| {
+        block_on(mbim_session(p, &MbimRun { seed: 2, hfault: 0 })).unwrap();
+    });
+    golden("mbim_evs", &ev_sweep(&cfg, &evs));
 }
 
 #[test]

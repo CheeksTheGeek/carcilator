@@ -27,6 +27,11 @@ fn configs() -> Vec<Vec<u8>> {
         cfg_of(UacFn::new(Ver::V3), Rate::Hs),
         cfg_of(UvcFn::new(false), Rate::Hs),
         cfg_of(UvcFn::new(true), Rate::Hs),
+        cfg_of(usbclass::uasp::UaspFn::new(1, true), Rate::Ss),
+        cfg_of(usbclass::inst::BbFn::new(), Rate::Hs),
+        cfg_of(usbclass::inst::TmcFn::new(), Rate::Hs),
+        cfg_of(usbclass::inst::SicFn::new(), Rate::Hs),
+        cfg_of(usbclass::inst::MbimFn::new(), Rate::Hs),
     ]
 }
 

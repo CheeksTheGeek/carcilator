@@ -13,6 +13,7 @@ pub mod cdc;
 pub mod dev;
 pub mod h2;
 pub mod hid;
+pub mod inst;
 pub mod mon;
 pub mod msc;
 pub mod msc_dev;
@@ -44,11 +45,17 @@ pub fn validate(cfg: &Cfg, cx: &msc::Ctx, vs: &mut Vs) {
     uac::validate(cfg, vs);
     uvc::validate(cfg, vs);
     uasp::validate(cfg, vs);
+    inst::validate_bb_ifaces(cfg, vs);
+    inst::validate_tmc(cfg, vs);
+    inst::validate_sic(cfg, vs);
+    inst::validate_mbim(cfg, vs);
 }
 
 /// The descriptor rules on the device descriptor.
 pub fn validate_device(d: &[u8], vs: &mut Vs) {
     cdc::validate_device(d, vs);
+    inst::validate_bb_device(d, vs);
+    inst::validate_sic_device(d, vs);
 }
 
 /// The class checkers a configuration needs.
@@ -58,6 +65,16 @@ pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
         && let Some(ver) = uac::Ver::from_proto(f.proto)
     {
         v.push(Box::new(uac::UacCheck::new(cfg, ver, cx.rate.is_some_and(|r| matches!(r, xfer::Rate::Hs | xfer::Rate::Ss)))));
+    }
+    v.push(Box::new(inst::bb_check()));
+    if cfg.ifaces.iter().any(|f| f.class == inst::CLS_TMC) {
+        v.push(Box::new(inst::TmcCheck::new(cfg)));
+    }
+    if cfg.ifaces.iter().any(|f| f.class == inst::CLS_IMAGE) {
+        v.push(Box::new(inst::SicCheck::new(cfg)));
+    }
+    if cfg.ifaces.iter().any(|f| f.class == cdc::CLS_COMM && f.sub == inst::SUB_MBIM) {
+        v.push(Box::new(inst::MbimCheck::new(cfg)));
     }
     if let Some(p) = uasp::uasp_ports(cfg) {
         v.push(Box::new(uasp::UaspCheck::new(p, cx.rate == Some(xfer::Rate::Ss))));

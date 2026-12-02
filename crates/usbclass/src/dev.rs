@@ -61,6 +61,10 @@ pub trait Function {
     }
     /// A request that is not a standard request, any recipient.
     fn class_ctl(&mut self, s: &Setup, out: &[u8]) -> Ctl;
+    /// The Binary Object Store descriptor (USB 3.2 9.6.2), `None` when the function has none.
+    fn bos(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// GET_DESCRIPTOR addressed to an interface (HID report descriptor, ...): `ty` / `idx` are wValue's two bytes.
     fn iface_desc(&self, _iface: u8, _ty: u8, _idx: u8) -> Option<Vec<u8>> {
         None
@@ -179,6 +183,7 @@ impl<F: Function> Dev<F> {
                     1 => Ctl::Data(self.device_desc()),
                     2 if idx == 0 => Ctl::Data(self.config_desc()),
                     3 => self.string_desc(idx).map_or(Ctl::Stall, Ctl::Data),
+                    0x0F => self.f.bos().map_or(Ctl::Stall, Ctl::Data),
                     _ => Ctl::Stall,
                 }
             }

@@ -453,8 +453,64 @@ fn uasp_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+// ---- Billboard, USBTMC, Still Image, MBIM ------------------------------------------------------------------------------------------
+
+fn run_with<F: usbclass::dev::Function>(f: F, go: impl FnOnce(&mut Checked<LoopPipe<F>>)) -> Vec<&'static str> {
+    let mut p = Checked::new(LoopPipe::new(f, Rate::Hs));
+    go(&mut p);
+    p.ck.ids()
+}
+
+fn inst_r(r: Rule) -> Vec<&'static str> {
+    use usb::link::block_on;
+    use usbclass::inst::*;
+    match r {
+        Rule::BbBos => run_with(BbFn { fault: BbFault::BadTotal }, |p| drop(block_on(bb_session(p)))),
+        Rule::BbCap => run_with(BbFn { fault: BbFault::BadLength }, |p| drop(block_on(bb_session(p)))),
+        Rule::BbIface => run_with(BbFn { fault: BbFault::BadSubclass }, |p| drop(block_on(bb_session(p)))),
+        Rule::TmcIface => {
+            let mut v = cfg_of(TmcFn::new(), Rate::Hs);
+            let at = find(&v, T_INTERFACE, None, 0);
+            v[at + 6] = 1;
+            cfg_ids(&v)
+        }
+        Rule::TmcOutHeader => run_with(TmcFn::new(), |p| drop(block_on(tmc_session(p, &TmcRun { seed: 3, hfault: 1 })))),
+        Rule::TmcInHeader => run_with({ let mut t = TmcFn::new(); t.fault = TmcFault::WrongTag; t }, |p| drop(block_on(tmc_session(p, &TmcRun { seed: 3, hfault: 0 })))),
+        Rule::TmcCaps => run_with({ let mut t = TmcFn::new(); t.fault = TmcFault::ShortCaps; t }, |p| drop(block_on(tmc_session(p, &TmcRun { seed: 3, hfault: 0 })))),
+        Rule::TmcTag => run_with(TmcFn::new(), |p| drop(block_on(tmc_session(p, &TmcRun { seed: 3, hfault: 2 })))),
+        Rule::SicIface => {
+            let mut v = cfg_of(SicFn::new(), Rate::Hs);
+            let at = find(&v, T_INTERFACE, None, 0);
+            v[at + 7] = 0;
+            cfg_ids(&v)
+        }
+        Rule::SicContainer => run_with({ let mut s = SicFn::new(); s.fault = SicFault::BadLength; s }, |p| drop(block_on(sic_session(p)))),
+        Rule::SicPhase => run_with({ let mut s = SicFn::new(); s.fault = SicFault::WrongTid; s }, |p| drop(block_on(sic_session(p)))),
+        Rule::SicEvent => run_with({ let mut s = SicFn::new(); s.fault = SicFault::BadEvent; s }, |p| drop(block_on(sic_session(p)))),
+        Rule::MbimDesc => run_with({ let mut m = MbimFn::new(); m.fault = MbimFault::SmallControl; m }, |p| drop(block_on(mbim_session(p, &MbimRun { seed: 3, hfault: 0 })))),
+        Rule::MbimMsg => run_with({ let mut m = MbimFn::new(); m.fault = MbimFault::BadLength; m }, |p| drop(block_on(mbim_session(p, &MbimRun { seed: 3, hfault: 0 })))),
+        Rule::MbimOpen => run_with({ let mut m = MbimFn::new(); m.fault = MbimFault::WrongTid; m }, |p| drop(block_on(mbim_session(p, &MbimRun { seed: 3, hfault: 0 })))),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::BbBos
+        | Rule::BbCap
+        | Rule::BbIface
+        | Rule::TmcIface
+        | Rule::TmcOutHeader
+        | Rule::TmcInHeader
+        | Rule::TmcCaps
+        | Rule::TmcTag
+        | Rule::SicIface
+        | Rule::SicContainer
+        | Rule::SicPhase
+        | Rule::SicEvent
+        | Rule::MbimDesc
+        | Rule::MbimMsg
+        | Rule::MbimOpen => inst_r(r),
         Rule::UaspIface | Rule::UaspPipes | Rule::UaspStreams | Rule::UaspIu | Rule::UaspTag | Rule::UaspOrder | Rule::UaspTm | Rule::UaspSense | Rule::UaspOverlap => uasp_r(r),
         Rule::UvcHeader
         | Rule::UvcTerminal

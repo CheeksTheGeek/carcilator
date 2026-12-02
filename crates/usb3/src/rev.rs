@@ -299,13 +299,13 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_3.2_ECN_VCM_&_TXDetect.txt", "VCM and TxDetect", N, Fold::Yes, Some(Ecn::VcmTxDetect), [],
         "electrical: V TX-DC+AC-CONN -0.5 to 1.0 V at the connector side of the AC capacitors (200 kohm / 50 ohm load) and the V Tx-CM-IDLE-DELTA minimum -300 mV; the models have no voltages",
         "DC+AC voltages at", "Tx-DC+AC_CONN"),
-    row!("USB_3_2_ECN_Gen_1x2_SKP_OS_Correction.txt (6.4.3.2, first bullet)", "Gen 1x2 SKP OS Correction: count", A, Fold::Yes, Some(Ecn::Skp1x2Count), [],
+    row!("USB_3_2_ECN_Gen_1x2_SKP_OS_Correction.txt (6.4.3.2, first bullet)", "Gen 1x2 SKP OS Correction: count", A, Fold::Yes, Some(Ecn::Skp1x2Count), ["U3-C7"],
         "6.4.3.2: the Gen 1x2 transmitter inserts the integer result of Y/354 multiplied by one plus the number of re-timers detected in the presence announcement (R1.0 printed: multiplied by the number of re-timers, which is zero without one). E.3.4.2.1 'Gen 2x2' -> 'Gen 1x2' is wording and stays 2x2 in R1.1",
         "multiplied by one plus the number of re-timers", "multiplied by one plus the number of re-timers"),
     row!("USB_3_2_ECN_Gen_1x2_SKP_OS_Correction.txt (6.4.3.1 / 6.4.3.2, padding)", "Gen 1x2 SKP OS Correction: padding and lane alignment", A, Fold::Yes, Some(Ecn::Skp1x2Pad), [],
         "6.4.3.1, 6.4.3.2: a transmitter may pad up to 8 idle symbols before a scheduled SKP OS; at Gen 1x2 the SKP OS is inserted on both lanes simultaneously, idle symbols padding the shorter lane. Logical idle is a legal predecessor of a SKP OS in every revision, so the padding is not a line-level difference; the lane alignment is rule U3-W3",
         "may pad up to 8 idle symbols before the scheduled SKP Ordered Set", "may pad up to 8 idle symbols before the scheduled SKP Ordered Set"),
-    row!("USB_3_2_ECN_Gen_1x2_SKP_OS_Correction.txt (6.4.3.1, first bullet)", "Gen 1x2 SKP OS Correction: placement", A, Fold::No, Some(Ecn::Skp1x2Placement), [],
+    row!("USB_3_2_ECN_Gen_1x2_SKP_OS_Correction.txt (6.4.3.1, first bullet)", "Gen 1x2 SKP OS Correction: placement", A, Fold::No, Some(Ecn::Skp1x2Placement), ["U3-C6"],
         "6.4.3.1: a SKP OS directly after each TS1, TS2, header packet, data packet, link command or idle symbol (R1.0 and R1.1 print: TS1, TS2, LMP, TP Data Packet Payload, or Logical idle). Not in R1.1",
         "HP, Data Packet, Link Command, or idle symbol", ""),
     row!("USB_3.2_ECN_BLR_JTF_-_Jitter_Gain_limit_change_.txt", "BLR JTF - Jitter Gain limit change", N, Fold::Yes, Some(Ecn::BlrJtf), [],
@@ -395,6 +395,10 @@ pub const HISTORY: &[History] = &[
         changes: &[(Ecn::NrdyErdy, "an NRDY, or the Deferred bit, in answer to an ACK with Retry cancels the retry: the next ACK TP to the endpoint has no Retry bit")] },
     History { id: "U3-T7", base: "no rule: a receiver may check symbols 14 and 15 of a TS ordered set and treat one with odd values as invalid (6.4.1.2.2)",
         changes: &[(Ecn::TsxNoCheck, "receivers shall not check symbols 14 and 15: a port that receives TS1 with odd symbols 14 / 15 goes on to TS2 within 16 TS1 after the 8 consecutive ones")] },
+    History { id: "U3-C6", base: "a Gen 1 SKP OS comes directly after a TS1, TS2, LMP, TP, data packet payload or logical idle (6.4.3.1 as printed; R1.1 prints the same)",
+        changes: &[(Ecn::Skp1x2Placement, "after a TS1, TS2, header packet (ITP included), data packet, link command or idle symbol")] },
+    History { id: "U3-C7", base: "Gen 1x2: Y/354 SKP OS multiplied by the number of re-timers detected (6.4.3.2 as printed in R1.0: zero without one)",
+        changes: &[(Ecn::Skp1x2Count, "Y/354 multiplied by one plus the number of re-timers detected in the presence announcement")] },
 ];
 
 /// The `vers` text of a rule: `base` when no document changed it.

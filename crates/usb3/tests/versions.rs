@@ -15,6 +15,11 @@ use usb3::Rule;
 /// The revisions every difference is shown on.
 pub const REVS: [(&str, Rev); 3] = [("r1.0", Rev::BASE), ("r1.1", Rev::R1_1), ("latest", Rev::LATEST)];
 
+/// The IDs a stream is flagged with, without U3-C6: the writers' and models' SKP ordered sets follow link commands and ITPs (right from the ECN on, flagged by R1.0 and R1.1 as printed).
+fn without_c6(ids: Vec<&'static str>) -> Vec<&'static str> {
+    ids.into_iter().filter(|i| *i != Rule::SkpPlacement.id()).collect()
+}
+
 fn count(c: &usb3::checker::Checker, r: Rule) -> usize {
     c.v.iter().filter(|x| x.rule == r).count()
 }
@@ -94,7 +99,7 @@ fn retry_after_nrdy(rev: Rev) -> Vec<&'static str> {
     w.flush();
     let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 1, dir_in: true, nump: 1, seq: 0, rty: true, ..Default::default() }));
     w.ack(0, s);
-    w.end()
+    without_c6(w.end())
 }
 
 #[test]
@@ -129,6 +134,72 @@ fn t7_symbols_14_15_are_not_checked_by_revision() {
     }
 }
 
+/// U3-C6. 6.4.3.1 as printed (R1.0, R1.1) lists the units a SKP OS may follow: TS1, TS2, LMP, TP, data packet payload, logical idle; the ECN adds ITP, the other header packets and link commands.
+fn skp_after(rev: Rev, what: &str) -> Vec<&'static str> {
+    let mut w = W::with_rev(rev);
+    w.auto_skp = false;
+    w.to_u0();
+    match what {
+        "itp" => {
+            let s = w.hp(0, Pkt::Itp { ts: 1, corr: 0 });
+            w.tx[0].skp();
+            w.ack(0, s);
+        }
+        "tp" => {
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_STATUS, addr: 1, ep: 0, ..Default::default() }));
+            w.tx[0].skp();
+            w.ack(0, s);
+        }
+        "lc" => {
+            let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_STATUS, addr: 1, ep: 0, ..Default::default() }));
+            // the device's LGOOD and LCRD, and a SKP ordered set right behind them
+            w.ack(0, s);
+            w.tx[1].skp();
+        }
+        _ => unreachable!(),
+    }
+    w.end()
+}
+
+#[test]
+fn c6_skp_placement_by_revision() {
+    let c6 = vec![Rule::SkpPlacement.id()];
+    for (n, r) in REVS {
+        assert_eq!(skp_after(r, "tp"), Vec::<&str>::new(), "{n}: SKP after a TP");
+    }
+    assert_eq!(skp_after(Rev::BASE, "itp"), c6);
+    assert_eq!(skp_after(Rev::R1_1, "itp"), c6);
+    assert_eq!(skp_after(Rev::LATEST, "itp"), Vec::<&str>::new());
+    assert_eq!(skp_after(Rev::BASE.with(Ecn::Skp1x2Placement), "itp"), Vec::<&str>::new());
+    // a link command followed by a SKP ordered set
+    assert_eq!(skp_after(Rev::BASE, "lc"), c6);
+    assert_eq!(skp_after(Rev::R1_1, "lc"), c6);
+    assert_eq!(skp_after(Rev::LATEST, "lc"), Vec::<&str>::new());
+}
+
+/// U3-C7. Gen 1x2: a group of SKP OS is a multiple of one plus the re-timers (R1.0 as printed: of the number of re-timers).
+#[test]
+fn c7_skp_count_at_x2_by_revision() {
+    let x2skp = |r: Rev, a: u8, b: u8| without_c6(common::x2skp(r, a, b));
+    let c7 = vec![Rule::SkpCountX2.id()];
+    let none = Vec::<&str>::new();
+    // no re-timer anywhere: one SKP OS per scheduled insertion, every revision (R1.0 as printed has a factor of zero: nothing to check)
+    for (n, r) in REVS {
+        assert_eq!(x2skp(r, 0, 0), none, "{n}: no re-timers");
+    }
+    // one re-timer announced and the sender inserts Y/354 x (1 + 1): right from the ECN on
+    assert_eq!(x2skp(Rev::R1_1, 1, 1), none);
+    assert_eq!(x2skp(Rev::LATEST, 1, 1), none);
+    // the sender that follows the printed R1.0 text (Y/354 x 1 with one re-timer) is wrong from R1.1 on
+    assert_eq!(x2skp(Rev::R1_1, 0, 1), c7);
+    assert_eq!(x2skp(Rev::LATEST, 0, 1), c7);
+    assert_eq!(x2skp(Rev::BASE, 0, 1), none);
+    assert_eq!(x2skp(Rev::BASE.with(Ecn::Skp1x2Count), 0, 1), c7);
+    // two re-timers: Y/354 x 3 is a multiple of 3, not of the printed 2
+    assert_eq!(x2skp(Rev::LATEST, 2, 2), none);
+    assert_eq!(x2skp(Rev::BASE, 2, 2), c7);
+}
+
 /// A negotiated line keeps its revision across the rate change (`CheckCfg::auto`, `set_gen2`).
 #[test]
 fn the_revision_survives_a_rate_change() {
@@ -147,7 +218,7 @@ fn the_revision_survives_a_rate_change() {
 #[test]
 fn every_history_row_has_a_version_test() {
     // the rows of HISTORY and the tests of this file that exercise them
-    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7"];
+    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7", "U3-C6", "U3-C7"];
     for h in HISTORY {
         assert!(tested.contains(&h.id), "rule {} has a history but no version test in tests/versions.rs", h.id);
     }

@@ -325,6 +325,9 @@ pub struct Timing {
     /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
     pub lb_rec_delay: u64,
     pub skp_interval: u32,
+    /// Gen 1x2: the number of re-timers this port detected in the re-timer presence announcement (E.3.4.2.1; the announcement itself is not modelled, the number is given): a scheduled
+    /// insertion is the integer result of Y/354 times one plus this number of SKP ordered sets (6.4.3.2, ECN Gen 1x2 SKP OS Correction).
+    pub retimers: u8,
     /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
     pub gen2: bool,
     /// Symbol time of this MAC (ps): 2000 (Gen 1) or 825 (Gen 2).
@@ -391,6 +394,7 @@ impl Timing {
             bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 640,
+            retimers: 0,
             gen2: true,
             tick_ps: G2_TICK_PS,
             ssp: false,
@@ -454,6 +458,7 @@ impl Default for Timing {
             bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 354,
+            retimers: 0,
             gen2: false,
             tick_ps: TICK_PS,
             ssp: false,
@@ -2451,12 +2456,17 @@ impl Mac {
         if self.fault == Fault::NoSkp {
             return;
         }
-        let n = self.skp_y / self.cfg.skp_interval;
-        for _ in 0..n {
+        let m = self.skp_y / self.cfg.skp_interval;
+        for _ in 0..m * self.skp_factor() {
             self.tx.skp();
             self.stats.skp_tx += 1;
         }
-        self.skp_y -= n * self.cfg.skp_interval;
+        self.skp_y -= m * self.cfg.skp_interval;
+    }
+
+    /// SKP ordered sets per scheduled insertion: 1, at Gen 1x2 one plus the number of re-timers (6.4.3.2).
+    fn skp_factor(&self) -> u32 {
+        if self.tx.x2 && !self.cfg.gen2 { 1 + self.cfg.retimers as u32 } else { 1 }
     }
 
     /// Gen 1x2 transmit faults (`Fault::Lane*`) applied to the item of this tick.
@@ -2596,13 +2606,13 @@ impl Mac {
 
     fn u0_next_unit(&mut self) {
         // SKP first (7.2.2.3: link commands wait for scheduled SKPs)
-        let n = if self.fault == Fault::NoSkp { 0 } else { self.skp_y / self.cfg.skp_interval };
-        if n > 0 {
-            for _ in 0..n {
+        let m = if self.fault == Fault::NoSkp { 0 } else { self.skp_y / self.cfg.skp_interval };
+        if m > 0 {
+            for _ in 0..m * self.skp_factor() {
                 self.tx.skp();
                 self.stats.skp_tx += 1;
             }
-            self.skp_y -= n * self.cfg.skp_interval;
+            self.skp_y -= m * self.cfg.skp_interval;
             return;
         }
         if let Pm::Entering(ux) = self.pm {

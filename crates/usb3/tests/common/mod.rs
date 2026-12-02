@@ -33,6 +33,18 @@ pub struct W {
 
 pub const TSEQ_SETS: u32 = 3;
 
+/// A Gen 1x2 model-to-model run (the bench of `tests/x2.rs`) whose ports insert the SKP ordered sets of `sender` re-timers (`Timing::retimers`), held by a checker of revision `rev` to
+/// `checker` re-timers in each direction: the IDs it reports.
+pub fn x2skp(rev: usb3::rev::Rev, sender: u8, checker: u8) -> Vec<&'static str> {
+    let t = usb3::mac::Timing { x2: true, rxdetect_quiet: 50, tseq_sets: 40, retimers: sender, ..usb3::mac::Timing::default() };
+    let mut b = usb3::bench::Bench::new(t.clone(), t);
+    b.host.enumerate_and_loopback(&[1, 1024, 3000, 0], 5, 7);
+    assert!(b.run_to_done(6_000_000), "host program did not finish");
+    let mut c = Checker::new(CheckCfg { tseq_sets: 40, rev, retimers: [checker; 2], ..CheckCfg::gen1x2() });
+    c.feed_taps(&b.down, &b.up, b.t);
+    c.rule_set()
+}
+
 impl W {
     /// A writer whose checker holds the link to this revision of the specification (`usb3::rev`).
     pub fn with_rev(rev: usb3::rev::Rev) -> W {

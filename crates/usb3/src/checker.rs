@@ -146,13 +146,16 @@ pub struct CheckCfg {
     pub header_errors: u32,
     /// The revision of the specification the link is held to (`usb3::rev`): R1.0, R1.1 as printed, or the latest (default); copied across a line-rate change.
     pub rev: crate::rev::Rev,
+    /// Gen 1x2: the number of re-timers each direction's sender detected in the presence announcement (index = sender: 0 downstream, 1 upstream; defined here: the harness tells the checker, the
+    /// announcement is not decoded); rule `U3-C7`.
+    pub retimers: [u8; 2],
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST, retimers: [0; 2] }
     }
 }
 
@@ -200,7 +203,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST, retimers: [0; 2] }
     }
 }
 
@@ -249,6 +252,22 @@ pub(crate) enum UxK {
 struct Req {
     t1: u64,
     start: u64,
+}
+
+/// What the last unit of a direction was (the unit a SKP ordered set follows, rule `U3-C6`).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Unit {
+    #[default]
+    None,
+    Ts,
+    Lmp,
+    Tp,
+    Itp,
+    Dph,
+    Dpp,
+    Lc,
+    Idle,
+    Other,
 }
 
 /// TS1 ordered sets one direction sent while the other port was still sending TS1 (rule `U3-T7`).
@@ -300,6 +319,9 @@ struct Dir {
     tseq_since_skp: u32,
     /// TSEQ ordered sets since the last SKP OS of Polling.RxEQ or since the phase began (the R1.0 text: a SKP OS once every 128 of them).
     skp_due: u32,
+    /// The last unit received from this direction, and the SKP ordered sets of the group that follows it (Gen 1: `U3-C6`, Gen 1x2: `U3-C7`).
+    unit: Unit,
+    skp_group: u32,
     after_sds: bool,
     saw_sds: bool,
     reset_run: u32,
@@ -363,6 +385,8 @@ impl Dir {
             tseq_since_sync: 0,
             tseq_since_skp: 0,
             skp_due: 0,
+            unit: Unit::None,
+            skp_group: 0,
             after_sds: false,
             saw_sds: false,
             reset_run: 0,
@@ -1942,6 +1966,28 @@ impl Checker {
     // ---------------- events ----------------
     fn on_ev(&mut self, dir: usize, e: Ev) {
         let Ev { t0, t1, ev } = e;
+        let unit = match &ev {
+            RxEv::Ts { .. } => Some(Unit::Ts),
+            RxEv::Hp(b) => Some(match b.p.dw[0] & 0x1f {
+                TYPE_LMP => Unit::Lmp,
+                TYPE_TP => Unit::Tp,
+                TYPE_ITP => Unit::Itp,
+                TYPE_DP => Unit::Dph,
+                _ => Unit::Other,
+            }),
+            RxEv::Dpp { .. } => Some(Unit::Dpp),
+            RxEv::Lc { .. } => Some(Unit::Lc),
+            RxEv::Idle => Some(Unit::Idle),
+            RxEv::Tseq { .. } | RxEv::Sync { .. } | RxEv::Sds { .. } => Some(Unit::Other),
+            _ => None,
+        };
+        let prev = self.d[dir].unit;
+        if !matches!(ev, RxEv::Skp) && self.d[dir].skp_group > 0 {
+            self.end_skp_group(dir, t0);
+        }
+        if let Some(u) = unit {
+            self.d[dir].unit = u;
+        }
         if self.d[dir].resend_dph && !matches!(ev, RxEv::Dpp { .. } | RxEv::Err(_)) {
             self.d[dir].resend_dph = false;
         }
@@ -2090,6 +2136,13 @@ impl Checker {
                 }
             }
             RxEv::Skp => {
+                if !self.cfg.gen2 && self.d[dir].phase == Ph::Active {
+                    if self.d[dir].skp_group == 0 && !self.cfg.rev.has(Ecn::Skp1x2Placement) && matches!(prev, Unit::Itp | Unit::Lc) {
+                        // 6.4.3.1 as printed (R1.0, R1.1): after a TS1, TS2, LMP, TP, data packet payload or logical idle; the ECN adds the other header packets and the link commands
+                        self.flag(Rule::SkpPlacement, t0, format!("SKP ordered set directly after {}", if prev == Unit::Itp { "an ITP" } else { "a link command" }));
+                    }
+                    self.d[dir].skp_group += 1;
+                }
                 let d = &mut self.d[dir];
                 d.y = 0;
                 d.y_flagged = false;
@@ -3358,6 +3411,19 @@ impl Checker {
     /// The line rate the checker currently believes in (`true` = Gen 2x1).
     pub fn is_gen2(&self) -> bool {
         self.cfg.gen2
+    }
+
+    /// The group of SKP ordered sets that followed a unit has ended (Gen 1x2, rule `U3-C7`).
+    fn end_skp_group(&mut self, dir: usize, t0: u64) {
+        let k = std::mem::take(&mut self.d[dir].skp_group);
+        if !self.cfg.x2 || self.cfg.gen2 {
+            return;
+        }
+        let n = self.cfg.retimers[dir] as u32;
+        let f = if self.cfg.rev.has(Ecn::Skp1x2Count) { 1 + n } else { n };
+        if f > 0 && (k % f != 0 || k > 4 * f) {
+            self.flag(Rule::SkpCountX2, t0, format!("{k} SKP ordered sets in a row with {n} re-timers (a multiple of {f}, at most {} expected)", 4 * f));
+        }
     }
 
     /// The revision of the specification the link is held to.

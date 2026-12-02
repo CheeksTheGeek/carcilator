@@ -157,9 +157,26 @@ fn cfg_set(eps: u8) -> Vec<u8> {
 }
 
 /// Run the negative for `rule`; returns the rule IDs the checker reported.
+/// The revision a rule's negative runs under: the latest text, except for a rule that only the older texts hold (U3-C6: the latest text allows a SKP ordered set after an ITP or a link command).
+fn rev_of(rule: Rule) -> usb3::rev::Rev {
+    match rule {
+        Rule::SkpPlacement => usb3::rev::Rev::R1_1,
+        _ => usb3::rev::Rev::LATEST,
+    }
+}
+
 fn neg(rule: Rule) -> (Vec<&'static str>, W) {
-    let mut w = W::new();
+    let mut w = W::with_rev(rev_of(rule));
     let ids = match rule {
+        Rule::SkpPlacement => {
+            w.to_u0();
+            // a SKP ordered set directly after an ITP (6.4.3.1 as printed lists TS1, TS2, LMP, TP, data packet payload and logical idle)
+            let s = w.hp(0, Pkt::Itp { ts: 1, corr: 0 });
+            w.tx[0].skp();
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::SkpCountX2 => return (common::x2skp(usb3::rev::Rev::LATEST, 0, 1), w),
         Rule::DecodeError => {
             w.to_u0();
             w.corrupt[0] = Some(0);

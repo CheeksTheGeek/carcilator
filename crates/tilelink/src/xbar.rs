@@ -70,7 +70,7 @@ pub struct XbarCfg {
 }
 
 fn clog2(n: usize) -> u32 {
-    if n <= 1 { 0 } else { usize::BITS - (n - 1).leading_zeros() }
+    usize::BITS - n.saturating_sub(1).leading_zeros()
 }
 
 impl XbarCfg {

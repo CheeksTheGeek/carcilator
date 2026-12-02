@@ -593,7 +593,7 @@ impl AxiToTl {
                     let w = c.data_bytes;
                     // the response beats of all chunks, regrouped into bus words
                     for i in 0..t.beats {
-                        let d = if t.resp == 0 { t.data.get(i).cloned().unwrap_or_else(|| vec![0; w]) } else { vec![0; w] };
+                        let d = if t.resp == 0 { t.data[i].clone() } else { vec![0; w] };
                         self.rq.push_back(RBeat { id: t.id, data: d, resp: t.resp, last: i + 1 == t.beats, ..Default::default() });
                     }
                     self.reads += 1;

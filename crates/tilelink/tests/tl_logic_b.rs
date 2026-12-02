@@ -142,6 +142,12 @@ fn prefix_widths_follow_the_port_counts() {
 }
 
 #[test]
+fn default_configuration() {
+    let c = XbarCfg::new(TlCfg::new(Level::C, 4), 2, 2, Vec::new());
+    assert_eq!((c.seed, c.valid_pct, c.ready_pct, c.depth, c.decode_error, c.fault.is_none()), (7, 85, 85, 10, true, true));
+}
+
+#[test]
 fn outer_link_parameters() {
     let c = cfg(3, 2);
     let o = c.outer();

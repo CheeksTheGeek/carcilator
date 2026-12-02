@@ -457,7 +457,7 @@ impl Foreign for Usb3PipeHost {
         }
         // +USB3_REV=<r1.0 | r1.1 | latest>[+<ECN name>...]: the revision of the specification the checkers hold the link to (usb3::rev, docs/ref/usb3/versions.md; default: the latest)
         let rev = match init.plusarg("USB3_REV=") {
-            Some(v) => usb3::rev::Rev::parse(&v).unwrap_or_else(|| panic!("+USB3_REV={v}: expected r1.0, r1.1 or latest, optionally followed by +<ECN name>")),
+            Some(v) => usb3::rev::Rev::parse(v).unwrap_or_else(|| panic!("+USB3_REV={v}: expected r1.0, r1.1 or latest, optionally followed by +<ECN name>")),
             None => usb3::rev::Rev::LATEST,
         };
         // +USB3_RETIMERS=h,d: the number of re-timers the host / the device port detected in the presence announcement (Gen 1x2, ECN Gen 1x2 SKP OS Correction): the host model inserts Y/354 x

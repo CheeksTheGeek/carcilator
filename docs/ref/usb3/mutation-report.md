@@ -79,3 +79,30 @@ run_ext gates do not apply.
 | `usb3/checker.rs:2718` | `t0 > r.t1` -> `>=` | At `t0 == r.t1` the next test `t0 - r.t1 > k(200)` is `0 > 200`, false either way. |
 | `usb3/checker.rs:2734` | `entry_t != 0` -> `!= 1` | The test sits inside `phase == Active`, and a port that is Active entered at a tick well beyond 1 (training precedes it): the operand is true both ways. |
 | `usb3/checker.rs:2744` | `u0_t != 0` -> `!= 1` | Same: `u0_t` is the tick of entering U0, never 0 or 1. |
+
+## USB 3.2 package ECNs, SSIC, OTG 3.0 (the revision work, README 13 and 14)
+
+Same tool (`tools/mutate/mutate.py`, one release build and the targeted test binaries per mutant, in a private copy of the tree). Each mutant ran under `prlimit --as=8589934592 -- timeout 2400` (a `cargo` shim in front of
+`PATH`; a cap or timeout kill is a non-zero exit and counts as killed, none happened: every kill is a failing test). Scope: every emission site of the rules the ECN work added or changed in `checker.rs`
+(`U3-G7`, `U3-G9`, `U3-X10`, `U3-T7`, `U3-C6`, `U3-C7`, `U3-B8`, `U3-X11`: 145 mutants), all of `ssic.rs` and `otg3.rs` (83), and, as token mutants over their rule code, `ess.rs` (the exit table, `tDisabledCount`, the checker),
+`retimer.rs` and the revision logic of `rev.rs` (55). The test binaries run per mutant: `versions`, `negatives*`, `loopback*`, `boundary_gen2` / `_bert` / `_link` / `_txn*`, `boundary_ecn`, `e2e*`, `x2`, `proto2`, `gen2`, `usbcv`, `ecn_audit`, `ssic`, `otg3`.
+
+| file | mutants | not compiled | killed in the first round | survived the first round | killed after the new tests | equivalent |
+|---|---|---|---|---|---|---|
+| `usb3/src/checker.rs` (the eight ECN rules) | 145 | 0 | 125 | 20 | 20 | 0 |
+| `usb3/src/ssic.rs`, `usb3/src/otg3.rs` | 83 | 0 | 68 | 15 | 15 | 0 |
+| `usb3/src/ess.rs`, `retimer.rs`, `rev.rs` (regions) | 55 | 2 | 36 | 17 | 16 | 1 |
+| total | 283 | 2 | 229 | 52 | 51 | **1 (explained)** |
+
+**Unexplained: 0.** Per-mutant status: `mutation-results/ecn-final.tsv` (`KILLED`, `EQUIVALENT`; the two `CFAIL` do not compile, `rev.rs` loop bound and increment).
+
+The first round's survivors were limits and operands the version tests did not pin; `tests/boundary_ecn.rs` and additions to `ssic.rs` / `otg3.rs` pin them: the T7 allowance (first partner TS2 delay that is flagged: 24; odd TS1
+towards a port that sends none are not counted), the R1.0 missing SKP at the 129th TSEQ (not the 128th), the FWStatus capability field by field (bcdDescriptorVersion, the reserved bmAttributes bits, the length, a capability of another type with 11H at
+offset 2) and a device that answers a request that is not well formed, the Gen 1x2 SKP group limit (first interval whose group is five SKP ordered sets: 131), `tDisabledCount` and the exit table of eSS.Disabled, the 1 us of the
+exit and of the re-timer's slack with the times in their messages, the SCD2 window of the re-timer's timer, the SSIC 50 ms / 60 ms deadlines, the reserved bits of a Target packet, and the OTG 3.0 error bounds (3 s, 200 ms, 200 ms).
+The same run found a defect: `EssChecker::ev` ignored the reset events (invalid VBUS, configuration done) while the port was not in eSS.Disabled, where the specification resets `tDisabledCount` anywhere (fixed, 7.5.1.2.2).
+
+The one equivalent mutant: `rev.rs` `fold_all`, `let mut m = 0u32` -> `1`: bit 0 is the `Gen1Passthrough` flag, which both users of the function (`Rev::R1_1`, folded in R1.1, and `Rev::LATEST`, every flag) contain anyway.
+
+Not mutated: the Mac glue (`go_disabled`, `ess_event`, `skp_factor`), the Rust device's FWStatus requests, `SymTx2::odd_dc` and the loopback slave's K28.4 count (each is exercised by a version test that fails without it, not by a rule
+emission site), and `tools/usb3/run_all.sh` (its runs are the gate: a fault run counts only through its own rule ID).

@@ -50,7 +50,8 @@ EXERC = 'needs a protocol exerciser / analyzer that injects or measures at the c
 PCIEPORT = 'behaviour of the internal PCIe port / PCIe link layer (USB4 11.2), the PCIe stack of this repository, not of the tunnel'
 POSTI = J(R('U4-T8', 'U4-T9', 'U4-T10', 'U4-T11'), T('time_posting_updates_the_local_time_immediately_or_when_the_host_router_time_arrives', 'time_posting_is_late_2_s_after_the_host_router_time_reached_the_post_time', 'local_time_after_time_posting_is_within_100_ms_of_the_post_local_time_plus_the_time_since', 'a_router_that_applies_time_posting_at_once_is_early'), RUN(BASE, '+FAULT=22 +USB4_PKTS=10', '+FAULT=24 +USB4_PKTS=10', '+USB4_CMFAULT=2 +USB4_PKTS=10'))
 POSTF = J(POSTI, T('time_posting_10_seconds_ahead_completes_between_8_and_12_seconds_as_in_cts_time_posting_3'))
-IDTIME = 'the Inter-Domain time computations (USB4 7.4.2) are not modelled; the Inter-Domain Time Stamp Packet format is rule U4-T1'
+IDTIME = 'the time accuracy these TDs measure with the Time Measurement Equipment of the compliance device (Time Calculation #1, Stat Subs) and the IDTI / IDTR handshake machinery of a Router Port are not simulated: the equations of USB4 7.4.2 are verified against known clocks (crates/usb4/src/tmu_id.rs), the Inter-Domain Time Stamp Packet format is rule U4-T1'
+IDT = T('inter_domain_equations_recover_the_inter_domain_host_router_time', 'a_wrong_sign_in_the_frequency_correction_is_visible', 'frequency_ratio_and_offset_are_the_2_pow_minus_41_fixed_point_values')
 LANECFG = 'single-lane / aggregated Link configuration is a Logical Layer matter (USB4 4.2)'
 DEPR = 'deprecated or reserved test'
 HIREG = 'the PCIe Host Interface memory BAR registers (USB4 12.6) are not modelled; rings are programmed through the Rust API (`nhi::Nhi`)'
@@ -117,7 +118,7 @@ put(TM, ['7.002', '7.003', '7.012', '7.013'], J(T('time_sync_enhanced_switches_f
 put(TM, ['7.004', '7.014', '7.026', '7.027'], T('time_sync_enhanced_switches_from_inversed_to_adaptive'))
 put(TM, ['7.028', '7.029', '7.039', '7.040'], POSTI)
 put(TM, ['7.005', '7.006', '7.015', '7.016', '7.030', '7.031', '7.041', '7.042'], POSTF)
-put(TM, ['7.007', '7.008', '7.009', '7.010', '7.017', '7.032', '7.033', '7.034', '7.043', '7.047', '7.048'], J(R('U4-T1'), NA(IDTIME)))
+put(TM, ['7.007', '7.008', '7.009', '7.010', '7.017', '7.032', '7.033', '7.034', '7.043', '7.047', '7.048'], J(R('U4-T1'), IDT, NA(IDTIME)))
 put(TM, ['7.018', '7.019', '7.035'], J(bidir, hops))
 put(TM, ['7.020', '7.021', '7.022', '7.023', '7.024', '7.025', '7.036', '7.037', '7.038'], hops)
 put(TM, ['7.044', '7.045', '7.046'], NA(LANECFG))

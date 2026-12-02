@@ -29,5 +29,6 @@ pub mod pcie;
 pub mod dp;
 pub mod nhi;
 pub mod tmu;
+pub mod tmu_id;
 pub mod usb3;
 pub mod ids;

@@ -350,6 +350,27 @@ impl LaneRtChk {
         self.tscale = tscale.max(1);
     }
 
+    /// Test hook for synthetic streams: both directions are off since `t`, the CLx State of their CL_OFF is `cl_state` (1 CL1, 2 CL2).
+    pub fn assume_off(&mut self, t: u64, cl_state: u8) {
+        self.shut = [true; 2];
+        self.shut_t = [t; 2];
+        self.cl_state = [cl_state; 2];
+    }
+
+    /// Test hook: only direction `d` is off (a CL0s exit follows).
+    pub fn assume_cl0s(&mut self, d: usize, t: u64) {
+        self.shut[d] = true;
+        self.shut_t[d] = t;
+    }
+
+    /// Test hook: an asymmetric transition: UNBOND went by in direction `d`, its lane `k` is off and the LT_SwitchAck went by at `ack`.
+    pub fn assume_asym(&mut self, d: usize, k: usize, ack: u64) {
+        self.o_unbond = Some(d);
+        self.o_off = Some((d, k));
+        self.o_ack = Some(ack);
+        self.lshut[d][k] = true;
+    }
+
     /// An LT_SwitchAck (7) went by on the sideband at `t` (see `LaneRt::on_lt`).
     pub fn on_lt(&mut self, t: u64, kind: u8) {
         if kind == 7 {

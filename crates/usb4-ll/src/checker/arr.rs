@@ -4,6 +4,8 @@
 //! relate a Port's LFPS to "the partner's LFPS" (U4L-I7, U4L-H7, U4L-H8) read the LFPS that arrives at the Port: the harness gives it to `Checker::feed_arrival`.
 
 use super::*;
+use crate::gen4::TsKind;
+use crate::lane::{LaneRx4, Rx4};
 
 /// The LFPS on Lane 0 that arrives at one Port.
 #[derive(Clone, Debug, Default)]
@@ -17,6 +19,9 @@ pub(super) struct Arr {
     pub(super) rises: Vec<u64>,
     last: u64,
     idle_from: u64,
+    /// Time the Training Sequences TS1 (2h), TS2 (4h), TS3 (5h) completed at this Port (0: none yet since the handshake began): the events the CL0s_EXIT phases 01t, 02t and 10t answer.
+    pub(super) ts_t: [u64; 3],
+    dec: Option<LaneRx4>,
 }
 
 /// Electrical idle this long after the last LFPS ends the handshake: the next LFPS is a new one (defined here).
@@ -54,6 +59,19 @@ impl Checker {
             }
             a.lit = lvl;
             a.last = t;
+        } else if w.kind == Kind::Set {
+            let a = &mut self.ext.arr[p];
+            if let Some(Rx4::Ts { kind, value, body_ok: true }) = a.dec.get_or_insert_with(|| LaneRx4::new(0)).push(w) {
+                let k = match (kind, value) {
+                    (TsKind::Ts1, 2) => 0,
+                    (TsKind::Ts2, 4) => 1,
+                    (TsKind::Ts3, 5) => 2,
+                    _ => return,
+                };
+                if a.ts_t[k] == 0 {
+                    a.ts_t[k] = t;
+                }
+            }
         } else {
             let a = &mut self.ext.arr[p];
             if a.last != 0 && a.idle_from == 0 {

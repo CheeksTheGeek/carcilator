@@ -635,14 +635,14 @@ impl LaneRx4 {
     }
 }
 
-/// The Ordered Set a Set holds when it is four identical control Symbols (UNBOND, DESKEW.X); `None` for anything else.
+/// The Ordered Set a Set holds when it is four identical control Symbols (UNBOND, DESKEW.X, CL0s_EXIT); `None` for anything else.
 fn first_os_of(s: &SetTrits) -> Option<Ctl> {
     let h: [u8; 7] = s[0..7].try_into().ok()?;
     if (1..4).any(|k| s[7 * k..7 * k + 7] != h) {
         return None;
     }
     match Ctl::from_trits(h)? {
-        c @ (Ctl::Unbond | Ctl::Deskew(_)) => Some(c),
+        c @ (Ctl::Unbond | Ctl::Deskew(_) | Ctl::Cl0sExit(_)) => Some(c),
         _ => None,
     }
 }

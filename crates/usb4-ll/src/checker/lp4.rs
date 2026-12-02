@@ -271,7 +271,7 @@ impl Checker {
         if p != ex.next_phase {
             self.flag(Rule::Cl0sExitOs, t_start, format!("dir {d}: CL0s_EXIT with Phase {p}, Phase {} is next", ex.next_phase));
         } else {
-            let trig = ex.trig[p as usize];
+            let trig = self.trig_of(&ex, p as usize);
             let lim = self.tt(d) + if p == 1 { T_WARMUP_CL0S_MAX_PS } else { 0 };
             if trig == 0 || t_start < trig {
                 self.flag(Rule::Cl0sExitOs, t_start, format!("dir {d}: CL0s_EXIT with Phase {p} before the event it answers"));
@@ -284,6 +284,20 @@ impl Checker {
             ex.ph_start[p as usize] = t_start;
             ex.ph_end[p as usize] = t_end;
             ex.next_phase += 1;
+        }
+    }
+
+    /// The event the CL0s_EXIT of Phase `p` answers: Phase 00t answers the first LFPS cycle that arrived at the responder (with Re-timers the Re-timer's forwarded LFPS, not the initiator's
+    /// own), the others the Training Sequences the initiator completed.
+    fn trig_of(&self, ex: &Exit, p: usize) -> u64 {
+        if p == 0 && self.cfg.retimers > 0 {
+            let a = self.partner_lfps(1 - ex.init).1;
+            if a >= ex.t0 { a } else { 0 }
+        } else if (1..=3).contains(&p) && self.cfg.retimers > 0 {
+            let a = self.ext.arr[1 - ex.init].ts_t[p - 1];
+            if a >= ex.t0 { a } else { 0 }
+        } else {
+            ex.trig[p]
         }
     }
 
@@ -329,11 +343,12 @@ impl Checker {
             // the responder owes the CL0s_EXIT of the next phase within its limit of the event it answers
             let p = ex.next_phase as usize;
             let rd = 1 - ex.init;
-            if p < 4 && ex.trig[p] != 0 && !ex.miss_flagged[p] && ex.err_t == 0 {
+            let trig = if p < 4 { self.trig_of(&ex, p) } else { 0 };
+            if p < 4 && trig != 0 && !ex.miss_flagged[p] && ex.err_t == 0 {
                 let lim = self.tt(rd) + if p == 1 { T_WARMUP_CL0S_MAX_PS } else { 0 };
-                if t > ex.trig[p] + lim + tol {
+                if t > trig + lim + tol {
                     self.ext.lp.ex.miss_flagged[p] = true;
-                    self.flag(Rule::Cl0sExitTime, t, format!("dir {rd}: no CL0s_EXIT with Phase {p} {} ps after the event it answers (limit {lim} ps)", t - ex.trig[p]));
+                    self.flag(Rule::Cl0sExitTime, t, format!("dir {rd}: no CL0s_EXIT with Phase {p} {} ps after the event it answers (limit {lim} ps)", t - trig));
                 }
             }
         }

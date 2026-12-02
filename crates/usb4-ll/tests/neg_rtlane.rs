@@ -8,6 +8,7 @@ use usb4_ll::lane_rt::{latency_max_ps, rtfault, LaneRt, LaneRtChk};
 use usb4_ll::line::*;
 use usb4_ll::port::C4St;
 use usb4_ll::rt_exit::xfault;
+use usb4_ll::rt_one::ofault;
 use usb4_ll::t::*;
 
 fn cfgs(g4: bool) -> (usb4_ll::port::Cfg, usb4_ll::port::Cfg) {
@@ -317,4 +318,57 @@ fn x9_ts2_clksw_is_too_short() {
 #[test]
 fn x9_ts2_clksw_is_too_long() {
     assert_eq!(exit_faulty(xfault::CLKSW_LONG, false).0, ["U4L-X9"]);
+}
+
+// ---- the CL0s exit of a Re-timer: its own LFPS, TS1, TS2 and clock switch on the Port of the Router that sleeps (rules U4L-X6 .. X9) -----------------------------
+
+/// A Gen 4 Link with one Re-timer whose one-direction exit has the defect `f`: A enters CL0s (TX) and exits. Returns the rule IDs of the Re-timer's observer and the line checker's text.
+fn cl0s_faulty(f: u32) -> (Vec<String>, String) {
+    let (mut a, b) = cfgs(true);
+    a.clx_delay = Some(20 * US);
+    a.clx_exit_delay = Some(30 * US);
+    let mut p = Pair::new(a, b).with_retimers(Gen::G4, 1, 2, &[f]);
+    // a defect that hangs the exit ends the run a settle window after its first violation (a fault run counts through its rule ID, never through a timeout)
+    p.run_until(|p| (p.a.c4_cl0s_out >= 1 && p.b.c4_cl0s_out >= 1 && all_cl0(p)) || !p.rtchk[0].hits().is_empty(), 24 * MS);
+    p.run_until(|_| false, 150 * US);
+    p.chk.finish(p.t);
+    let mut v: Vec<String> = p.rtchk[0].rule_ids().into_iter().map(|s| s.to_string()).collect();
+    v.dedup();
+    (v, p.violations())
+}
+
+#[test]
+fn a_clean_cl0s_exit_has_no_violation() {
+    let (v, chk) = cl0s_faulty(0);
+    assert!(v.is_empty() && chk.is_empty(), "{v:?}\n{chk}");
+}
+
+#[test]
+fn x6_cl0s_the_lfps_is_forwarded_late() {
+    assert_eq!(cl0s_faulty(ofault::FWD_LATE).0, ["U4L-X6"]);
+}
+
+#[test]
+fn x7_cl0s_the_lfps_stops_before_phase_00t() {
+    assert_eq!(cl0s_faulty(ofault::LFPS_SHORT).0, ["U4L-X7"]);
+}
+
+#[test]
+fn x7_cl0s_tpredata_is_too_long() {
+    assert_eq!(cl0s_faulty(ofault::PREDATA_LONG).0, ["U4L-X7"]);
+}
+
+#[test]
+fn x8_cl0s_ts2_before_phase_01t() {
+    assert_eq!(cl0s_faulty(ofault::TS2_EARLY).0, ["U4L-X8"]);
+}
+
+#[test]
+fn x9_cl0s_the_clock_switch_starts_late() {
+    assert_eq!(cl0s_faulty(ofault::SWITCH_LATE).0, ["U4L-X9"]);
+}
+
+#[test]
+fn x9_cl0s_ts2_clksw_is_too_short() {
+    assert_eq!(cl0s_faulty(ofault::CLKSW_SHORT).0, ["U4L-X9"]);
 }

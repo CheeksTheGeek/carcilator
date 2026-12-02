@@ -12,6 +12,8 @@ use crate::lane::{LaneRx4, Rx4};
 use crate::line::*;
 use crate::rt_exit::RtExit;
 use crate::rt_exit_chk::ExitObs;
+use crate::rt_one::{OneObs, RtOne};
+use crate::gen4::Ctl;
 use crate::rules::Rule;
 use crate::skew::SkewLine;
 use crate::t::*;
@@ -65,6 +67,8 @@ pub struct LaneRt {
     lat_ps: u64,
     /// The Gen 4 CL1 / CL2 exit flow of this Re-timer (own LFPS and TS1 / TS2 handshake per Port) and the CLx State of the CL_OFF with its Index in each direction.
     xit: RtExit,
+    /// The one-direction exit (CL0s exit, new lane of an asymmetric transition).
+    one: RtOne,
     cl_state: [u8; 2],
 }
 
@@ -76,7 +80,7 @@ impl LaneRt {
         let lat = if fault == rtfault::LATENCY_HIGH { 2 * max } else { max - tick.min(max / 2) };
         let ticks = (lat / tick) as usize;
         let lat_ps = ticks as u64 * tick;
-        LaneRt { spd, n_rt, k, dly: [SkewLine::new([ticks; 3]), SkewLine::new([ticks; 3])], rx: [LaneRx4::new(0), LaneRx4::new(0)], lanes, pend_off: [None; 2], off: [None; 2], armed: [false; 2], fault, rxc_state: 0, forwarding: false, modified: false, lat_ps, xit: RtExit::new(lanes.min(3), tick, fault), cl_state: [0; 2] }
+        LaneRt { spd, n_rt, k, dly: [SkewLine::new([ticks; 3]), SkewLine::new([ticks; 3])], rx: [LaneRx4::new(0), LaneRx4::new(0)], lanes, pend_off: [None; 2], off: [None; 2], armed: [false; 2], fault, rxc_state: 0, forwarding: false, modified: false, lat_ps, xit: RtExit::new(lanes.min(3), tick, fault), one: RtOne::new(lanes.min(3), tick, fault), cl_state: [0; 2] }
     }
 
     /// The Index the Routers gave to this Re-timer for the direction `d` (0: A to B).
@@ -136,6 +140,7 @@ impl LaneRt {
                             self.pend_off[d] = Some(t + self.lat_ps + tx_off);
                         }
                         Rx4::ClOff { index, .. } if index < self.index(d) => self.armed[d] = true,
+                        Rx4::FirstOs(Ctl::Cl0sExit(p)) if self.one.active && d == 1 - self.one.i => self.one.phase(p),
                         _ => {}
                     }
                 }
@@ -163,6 +168,20 @@ impl LaneRt {
                     self.pend_off[e] = None;
                     self.armed[e] = false;
                     self.rx[e].deactivate();
+                }
+            }
+            // CL0s exit: one direction is off and LFPS arrives on its Lane 0 receiver: the Re-timer runs its own handshake on that Port's transmitters (rt_one.rs)
+            if !self.xit.active && !self.one.active && inp.lane[0].kind == Kind::Lfps && self.off[d].is_some() && self.off[1 - d].is_none() && self.pend_off[1 - d].is_none() {
+                self.one.start(t, d, (1u8 << self.lanes) - 1, 0, 0);
+                self.off[d] = None;
+                self.pend_off[d] = None;
+                self.armed[d] = false;
+                self.rx[d].deactivate();
+            }
+            if self.one.active && d == self.one.i {
+                self.one.rx(t, inp);
+                if let Some(o) = self.one.tx(t, &out) {
+                    return o;
                 }
             }
             if self.xit.active {
@@ -205,6 +224,9 @@ pub struct LaneRtChk {
     tol: u64,
     /// The observer of the CL1 / CL2 exit flow, the time each direction shut down and the CLx State of its CL_OFF.
     xo: ExitObs,
+    xo1: OneObs,
+    lat_ps: u64,
+    pdec: [LaneRx4; 2],
     shut_t: [u64; 2],
     cl_state: [u8; 2],
     armed: [bool; 2],
@@ -212,7 +234,7 @@ pub struct LaneRtChk {
 
 impl LaneRtChk {
     pub fn new(spd: Gen, rt: &LaneRt, lanes: usize) -> LaneRtChk {
-        LaneRtChk { spd, idx: [rt.index(0), rt.index(1)], lanes, fifo: Default::default(), rx_out: [LaneRx4::new(0), LaneRx4::new(0)], t_fwd: [None; 2], shut: [false; 2], prev_out_active: [false; 2], hits: Vec::new(), tol: spd.tick_ps(), xo: ExitObs::new(lanes.min(3), spd.tick_ps()), shut_t: [0; 2], cl_state: [0; 2], armed: [false; 2] }
+        LaneRtChk { spd, idx: [rt.index(0), rt.index(1)], lanes, fifo: Default::default(), rx_out: [LaneRx4::new(0), LaneRx4::new(0)], t_fwd: [None; 2], shut: [false; 2], prev_out_active: [false; 2], hits: Vec::new(), tol: spd.tick_ps(), xo: ExitObs::new(lanes.min(3), spd.tick_ps()), xo1: OneObs::new(lanes.min(3), spd.tick_ps()), lat_ps: rt.latency_ps(), pdec: [LaneRx4::new(0), LaneRx4::new(0)], shut_t: [0; 2], cl_state: [0; 2], armed: [false; 2] }
     }
 
     pub fn rule_ids(&self) -> std::collections::BTreeSet<&'static str> {
@@ -226,6 +248,22 @@ impl LaneRtChk {
     fn flag(&mut self, r: Rule, t: u64, m: String) {
         if self.hits.iter().filter(|h| h.0 == r).count() < 8 {
             self.hits.push((r, t, m));
+        }
+    }
+
+    /// Forwarding resumes with this unit of direction `d`: the units that entered before the one it forwards were consumed. The unit that was forwarded is the one with the same content whose
+    /// age is closest to the Channel's latency (a Training Sequence repeats its first Set every 16 units, so the content alone is ambiguous).
+    fn align(&mut self, t: u64, d: usize, out: &Pins) {
+        for l in 0..3 {
+            let w = out.lane[l];
+            if w.kind == Kind::Ei {
+                continue;
+            }
+            let lat = self.lat_ps;
+            let best = self.fifo[d][l].iter().enumerate().filter(|(_, (_, wi))| wi.kind == w.kind && wi.d == w.d && wi.s == w.s && wi.first == w.first).min_by_key(|(_, (ti, _))| (t.saturating_sub(*ti)).abs_diff(lat)).map(|(n, _)| n);
+            if let Some(n) = best {
+                self.fifo[d][l].drain(..n);
+            }
         }
     }
 
@@ -243,6 +281,48 @@ impl LaneRtChk {
                     for l in 0..3 {
                         self.fifo[e][l].clear();
                     }
+                }
+            }
+            // the CL0s_EXIT Ordered Sets that enter in this direction (rule observer of the one-direction exit)
+            if inp.lane[0].kind == Kind::Lfps {
+                self.pdec[d].deactivate();
+            }
+            if let Some(ev) = self.pdec[d].push(&inp.lane[0]) {
+                match ev {
+                    Rx4::Ts { kind: TsKind::Ts4, value: 15, .. } => self.pdec[d].activate(self.lanes),
+                    Rx4::FirstOs(Ctl::Cl0sExit(p)) if self.xo1.active && d == 1 - self.xo1.initiator() => self.xo1.phase(p),
+                    _ => {}
+                }
+            }
+            if !self.xo.active && !self.xo1.active && inp.lane[0].kind == Kind::Lfps && self.shut[d] && !self.shut[1 - d] {
+                self.xo1.start(d, (1u8 << self.lanes) - 1, 0, 0);
+                self.shut[d] = false;
+                self.armed[d] = false;
+                self.t_fwd[d] = None;
+                for l in 0..3 {
+                    self.fifo[d][l].clear();
+                }
+            }
+            if self.xo1.active && d == self.xo1.initiator() {
+                self.xo1.rx(t, inp);
+                let own = self.xo1.tx(t, out);
+                let hits: Vec<(Rule, u64, String)> = self.xo1.hits.drain(..).collect();
+                for h in hits {
+                    self.flag(h.0, h.1, h.2);
+                }
+                if own {
+                    for l in 0..3 {
+                        if inp.lane[l].kind != Kind::Ei {
+                            self.fifo[d][l].push_back((t, inp.lane[l]));
+                        }
+                        while self.fifo[d][l].front().is_some_and(|&(ti, _)| t > ti + 2 * max + self.tol) {
+                            self.fifo[d][l].pop_front();
+                        }
+                    }
+                    return;
+                }
+                if self.xo1.just_fwd {
+                    self.align(t, d, out);
                 }
             }
             if self.xo.active {
@@ -265,15 +345,7 @@ impl LaneRtChk {
                 }
                 if self.xo.just_fwd[1 - d] {
                     // forwarding resumes with this unit: the units that entered before it are not forwarded
-                    for l in 0..3 {
-                        let w = out.lane[l];
-                        if w.kind != Kind::Ei {
-                            let tol = self.tol;
-                            if let Some(n) = self.fifo[d][l].iter().position(|(ti, wi)| t <= ti + max + tol && wi.kind == w.kind && wi.d == w.d && wi.s == w.s && wi.first == w.first) {
-                                self.fifo[d][l].drain(..n);
-                            }
-                        }
-                    }
+                    self.align(t, d, out);
                 }
             }
         }

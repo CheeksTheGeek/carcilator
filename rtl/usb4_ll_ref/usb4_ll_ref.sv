@@ -7,13 +7,15 @@
 //     LT_Resume (USB4 4.1.1), Lane Initialization Phases 2 .. 4 as a Device Router (4.1.2), TxFFE status polling (4.1.2.5.1.2.1);
 //   * Gen 2 (64b/66b, one 66-bit block per unit, 32-block SLOS) and Gen 3 (128b/132b) single lane without RS-FEC: SLOS1 / SLOS2 from PRBS11, TS1 / TS2 with the 23-bit scrambler, CL0 with Idle Packets (4.2.1.3, 4.3.1);
 //   * CL1 and CL2 as a responding Port: CL1_ACK / CL2_ACK x 375 (Tables 4-50 / 4-49), transmitter off, CL_OFF, LFPS wake and re-training (4.2.1.6).
-// RS-FEC, Gen 4, bonding, CL0s and the error-correction limits are not implemented here: they are exercised by the Rust partner (crates/usb4-ll, README section 7).
+// Gen 4 (PAM3, RS(504,480), two lanes with the De-skew Block, the TS1 .. TS4 training with the LFPS handshake, the TxFFE register 14 flows, CL0 and the CL0s (RX) responder) is the
+// lane engine usb4_ll_g4 (parameter GEN4 = 1); RS-FEC at Gen 2 / Gen 3, bonding, CL1 / CL2 at Gen 4 and the error-correction limits are exercised by the Rust partner (README section 7).
 // +FAULT=n injects one local defect (the rule it breaks is in tools/usb4-ll/run_all.sh): 1 TS1 lane number, 2 sync bits 11b once, 3 four TS1 only, 4 no LT_Resume,
-// 5 Gen 2 announced in the Broadcast RT, 6 SBTX high at once, 7 SLOS out of order, 8 CL1_ACK x 300, 9 LFPS response of 2 cycles, 10 no Phase 3 read.
+// 5 Gen 2 announced in the Broadcast RT, 6 SBTX high at once, 7 SLOS out of order, 8 CL1_ACK x 300, 9 LFPS response of 2 cycles, 10 no Phase 3 read; at Gen 4: 11 .. 18 (usb4_ll_g4).
 `timescale 1ps/1ps
 
 module usb4_ll_ref #(
-  parameter integer TSCALE = 20
+  parameter integer TSCALE = 20,
+  parameter integer GEN4 = 0
 ) (
   input  wire         clk,        // lclk: 6600 ps at Gen 3
   input  wire         rst_n,
@@ -23,13 +25,40 @@ module usb4_ll_ref #(
   input  wire         a_f0,
   input  wire         a_sb,
   input  wire         a_ssc,
-  output reg  [2:0]   b_k0,
-  output reg  [3:0]   b_s0,
-  output reg  [127:0] b_d0,
-  output reg          b_f0,
+  input  wire [2:0]   a_k1,
+  input  wire [127:0] a_d1,
+  input  wire         a_f1,
+  input  wire [15:0]  tick_ps,
+  output wire [2:0]   b_k0,
+  output wire [3:0]   b_s0,
+  output wire [127:0] b_d0,
+  output wire         b_f0,
+  output wire [2:0]   b_k1,
+  output wire [3:0]   b_s1,
+  output wire [127:0] b_d1,
+  output wire         b_f1,
   output reg          b_sb,
-  output reg          b_ssc
+  output wire         b_ssc
 );
+  // lane 0 of the Gen 2 / Gen 3 engine; at Gen 4 the lane engine usb4_ll_g4 drives both lanes
+  reg  [2:0]   g3_k0;
+  reg  [3:0]   g3_s0;
+  reg  [127:0] g3_d0;
+  reg          g3_f0;
+  wire [63:0]  tk = (tick_ps == 16'd0) ? 64'd6600 : {48'd0, tick_ps};
+  wire [2:0]   g4_k0, g4_k1;
+  wire [127:0] g4_d0, g4_d1;
+  wire         g4_f0, g4_f1, g4_ssc, g4_cl0, g4_run;
+  wire [31:0] g4_exits, g4_blocks;
+  assign b_k0 = g4_run ? g4_k0 : g3_k0;
+  assign b_s0 = g4_run ? 4'd0 : g3_s0;
+  assign b_d0 = g4_run ? g4_d0 : g3_d0;
+  assign b_f0 = g4_run ? g4_f0 : g3_f0;
+  assign b_k1 = g4_run ? g4_k1 : 3'd0;
+  assign b_s1 = 4'd0;
+  assign b_d1 = g4_run ? g4_d1 : 128'd0;
+  assign b_f1 = g4_run ? g4_f1 : 1'b0;
+  assign b_ssc = g4_run ? g4_ssc : 1'b0;
   localparam [63:0] PS_CLK = 64'd6600;
   localparam [63:0] UI_PS  = 64'd1000000;
 
@@ -40,7 +69,7 @@ module usb4_ll_ref #(
   end
 
   reg [63:0] now;
-  always @(posedge clk or negedge rst_n) if (!rst_n) now <= 64'd0; else now <= now + PS_CLK;
+  always @(posedge clk or negedge rst_n) if (!rst_n) now <= 64'd0; else now <= now + tk;
 
   // ---------------------------------------------------------------- SLOS table (wire order: bit 0 = first bit) ---------------------------------------------------
   reg [127:0] slos1 [0:15];
@@ -184,8 +213,8 @@ module usb4_ll_ref #(
           ser_active <= 1'b1; ser_bit <= 0; ser_ph <= 64'd0; b_sb <= 1'b0;
         end
       end else begin
-        if (ser_ph + PS_CLK >= UI_PS) begin
-          ser_ph <= ser_ph + PS_CLK - UI_PS;
+        if (ser_ph + tk >= UI_PS) begin
+          ser_ph <= ser_ph + tk - UI_PS;
           if (ser_bit == 9) begin
             if (txq_r != txq_w) begin
               cur_byte <= txq[txq_r[7:0]]; txq_r <= txq_r + 1; ser_bit <= 0; b_sb <= 1'b0;
@@ -197,7 +226,7 @@ module usb4_ll_ref #(
             b_sb <= (ser_bit + 1 == 9) ? 1'b1 : cur_byte[ser_bit];
           end
         end else begin
-          ser_ph <= ser_ph + PS_CLK;
+          ser_ph <= ser_ph + tk;
         end
       end
     end
@@ -275,6 +304,14 @@ module usb4_ll_ref #(
   // ---------------------------------------------------------------- registers, Lane Initialization -------------------------------------------------------------
   // Link Configuration (register 12, 3 bytes): bit 8 Enabling Request L0, bit 13 Gen 3 Support, bit 16 Sideband support
   reg [23:0] reg12;
+  // Gen 4 TxFFE register 14 (Tables 4-21 .. 4-23): bytes 0, 1 Rx 0 / Rx 1, bytes 2, 3 Tx 0 / Tx 1 (written by the partner), and what this Port writes into the partner's register
+  reg [7:0]  reg14 [0:3];
+  reg [7:0]  g4_out [0:3];
+  reg [1:0]  f_req, f_done, f_complete;
+  reg        g4_write_due;
+  reg        g4_start;
+  reg [7:0]  r14req, r14st, r14out;
+  integer    g4l;
   reg [31:0] reg13;   // byte 0: Rx 0 status, byte 2: Tx 0 status
   integer    phase;   // 0 phase 1, 2, 3, 4, 5 lanes
   reg [63:0] t_p2;
@@ -303,6 +340,30 @@ module usb4_ll_ref #(
     end
   endtask
 
+  task automatic g4_write;
+    begin
+      q_txn_begin(8'h05); q_txn_data(8'd14); q_txn_data(8'h84);
+      q_txn_data(g4_out[0]); q_txn_data(g4_out[1]); q_txn_data(g4_out[2]); q_txn_data(g4_out[3]);
+      q_txn_end;
+    end
+  endtask
+  // the reaction to a change of this Port's register 14 (written by the partner): Tables 4-21 .. 4-23, 4.1.2.5.1
+  task automatic g4_react;
+    reg changed;
+    begin
+      changed = 1'b0;
+      for (g4l = 0; g4l < 2; g4l = g4l + 1) begin
+        r14req = reg14[g4l]; r14out = g4_out[2 + g4l]; r14st = reg14[2 + g4l];
+        if (r14req[7] && !r14out[6]) begin g4_out[2 + g4l] = 8'hC0 | {2'b00, r14req[5:0]}; changed = 1'b1; end
+        else if (!r14req[7] && r14out[6]) begin g4_out[2 + g4l] = {2'b00, r14out[5:0]}; changed = 1'b1; end
+        if (r14st[7] && !f_req[g4l]) begin f_req[g4l] = 1'b1; g4_out[g4l] = 8'h87; changed = 1'b1; end
+        else if (f_req[g4l] && !f_done[g4l] && r14st[6] && r14st[5:0] == 6'd7) begin f_done[g4l] = 1'b1; g4_out[g4l] = 8'h07; changed = 1'b1; end
+        else if (f_req[g4l] && f_done[g4l] && !r14st[6] && !f_complete[g4l]) begin f_complete[g4l] = 1'b1; reg14[2 + g4l] = {2'b00, r14st[5:0]}; end
+      end
+      if (changed) g4_write;
+    end
+  endtask
+
   task automatic handle_txn;
     reg [7:0] r;
     reg [7:0] l;
@@ -320,6 +381,12 @@ module usb4_ll_ref #(
             8'd1:  send_resp(8'h04, r, (l[6:0] < 4) ? l[6:0] : 4, 32'h0000_0102, 1'b0);
             default: send_resp(8'h04, r, 0, 32'd0, 1'b0);
           endcase
+        end else if (GEN4 != 0 && r == 8'd14 && l == 8'h84 && t_n == 6) begin
+          // Gen 4 TxFFE register: bytes 0, 1 write mask BFh (bit 6 read only), bytes 2, 3 FFh
+          reg14[0] = (reg14[0] & 8'h40) | (t_data[2] & 8'hBF); reg14[1] = (reg14[1] & 8'h40) | (t_data[3] & 8'hBF);
+          reg14[2] = t_data[4]; reg14[3] = t_data[5];
+          q_txn_begin(8'h04); q_txn_data(r); q_txn_data(8'h84); q_txn_data(8'h00); q_txn_end;
+          g4_react;
         end else begin
           // writes are not supported by this partner: result code 01h, LEN 0 (Table 4-17)
           q_txn_begin(8'h04); q_txn_data(r); q_txn_data(8'h80); q_txn_data(8'h01); q_txn_end;
@@ -329,7 +396,9 @@ module usb4_ll_ref #(
         if (t_data[0] == 8'd12 && t_data[1] == 8'd3 && read12_pending) begin
           read12_pending = 1'b0;
           gen_sel = (t_data[3][5] == 1'b1) ? 3 : 2;   // Gen 3 Support of the partner (register 12 bit 13)
+          if (GEN4 != 0 && t_data[4][2] && t_data[3][0] && t_data[3][1]) gen_sel = 4;   // Gen 4 Support (bit 18) and both Enabling Requests (Table 4-30)
           reg12[0] = 1'b1;                            // Enabling Decision (Lane 0)
+          if (gen_sel == 4) reg12[1] = 1'b1;
           phase = 4;
           t_bc_last = 64'd0;
         end else if (t_data[0] == 8'd13 && t_data[1] == 8'd4 && read13_pending) begin
@@ -350,7 +419,7 @@ module usb4_ll_ref #(
     end else begin
       rx_prev <= a_sb;
       if (a_sb) begin
-        rx_hi_ps <= rx_hi_ps + PS_CLK;
+        rx_hi_ps <= rx_hi_ps + tk;
         if (!rx_connected && rx_hi_ps >= 64'd30000000) rx_connected <= 1'b1;
       end else begin
         rx_hi_ps <= 64'd0;
@@ -417,13 +486,13 @@ module usb4_ll_ref #(
   // send one 132-bit block: kind 2 (BLK), sync 4 bits
   task automatic put_blk(input [3:0] s, input [127:0] d);
     begin
-      b_k0 <= 3'd2; b_f0 <= 1'b0;
+      g3_k0 <= 3'd2; g3_f0 <= 1'b0;
       if (g2) begin
         // 64b/66b: 2 sync bits (10b Ordered Set, 01b data, 11b only as a defect), 64 payload bits
-        b_s0 <= (s == 4'b1010) ? 4'b0010 : (s == 4'b0101) ? 4'b0001 : 4'b0011;
-        b_d0 <= {64'd0, d[63:0]};
+        g3_s0 <= (s == 4'b1010) ? 4'b0010 : (s == 4'b0101) ? 4'b0001 : 4'b0011;
+        g3_d0 <= {64'd0, d[63:0]};
       end else begin
-        b_s0 <= s; b_d0 <= d;
+        g3_s0 <= s; g3_d0 <= d;
       end
     end
   endtask
@@ -434,10 +503,10 @@ module usb4_ll_ref #(
     pick_slos2 = g2 ? {64'd0, slos2_g2[n]} : slos2[n];
   endfunction
   task automatic put_ei;
-    begin b_k0 <= 3'd0; b_s0 <= 4'd0; b_d0 <= 128'd0; b_f0 <= 1'b0; end
+    begin g3_k0 <= 3'd0; g3_s0 <= 4'd0; g3_d0 <= 128'd0; g3_f0 <= 1'b0; end
   endtask
   task automatic put_lfps(input lvl);
-    begin b_k0 <= 3'd1; b_s0 <= 4'd0; b_d0 <= {127'd0, lvl}; b_f0 <= 1'b0; end
+    begin g3_k0 <= 3'd1; g3_s0 <= 4'd0; g3_d0 <= {127'd0, lvl}; g3_f0 <= 1'b0; end
   endtask
 
   // scramble one 64-bit OS copy with the TX LFSR (SCR bits not scrambled, LFSR advances 64)
@@ -543,12 +612,14 @@ module usb4_ll_ref #(
   integer    ts_lane;
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      phase <= 0; reg12 = 24'h012100 | 24'h010000; reg12 = 24'h010000 | 24'h002100; reg13 = 32'd0; hi_sent = 1'b0; sb_idle_level <= 1'b0; sb_force_low <= 1'b0;
+      phase <= 0; reg12 = 24'h010000 | 24'h002100 | ((GEN4 != 0) ? 24'h040200 : 24'h000000);
+      g4_start = 1'b0; g4_write_due = 1'b0; f_req = 2'b00; f_done = 2'b00; f_complete = 2'b00;
+      for (g4l = 0; g4l < 4; g4l = g4l + 1) begin reg14[g4l] = 8'd0; g4_out[g4l] = 8'd0; end reg13 = 32'd0; hi_sent = 1'b0; sb_idle_level <= 1'b0; sb_force_low <= 1'b0;
       bc_tx = 0; bc_rx = 0; read12_pending = 1'b0; read13_pending = 1'b0; lanes_on = 1'b0; rx_locked = 1'b0; resume_sent = 1'b0; gen_sel = 3; poll_due = 1'b0;
       t_p2 = 64'd0; t_bc_last = 64'd0; t_p3_at = 64'd0; t_hi = 64'd0; tx_st = 0; slos_n = 0; tx_slos1_full = 0; tx_slos2_full = 0; tx_ts1 = 0; tx_ts2 = 0;
       tx_lfsr = 23'h1FEEDD; rx_lfsr = 23'h1FEEDD; rx_seeded = 1'b0; ack_left = 0; off_seen = 0; lfps_tx_left = 0; lfps_rx_cycles = 0; lfps_prev = 1'b0; clx_kind = 0;
       lanes_rx = 1'b0; ei_until = 64'd0; first_data_seen = 64'd0; dat_n = 0; once_sync_fault = 1'b0; lfps_phase = 0; exits = 0; t_resp = 64'd0; t_start_lanes = 64'd0;
-      b_k0 <= 3'd0; b_s0 <= 4'd0; b_d0 <= 128'd0; b_f0 <= 1'b0; b_ssc <= 1'b0;
+      g3_k0 <= 3'd0; g3_s0 <= 4'd0; g3_d0 <= 128'd0; g3_f0 <= 1'b0;
       reset_counters;
     end else begin
       // ---------------- Lane Initialization (Device Router) ----------------
@@ -563,15 +634,21 @@ module usb4_ll_ref #(
         end
       end else if (phase == 4) begin
         if (t_bc_last == 64'd0 || now >= t_bc_last + 64'd150000000) begin
-          q_txn_begin(8'h61); q_txn_data(8'h09); q_txn_data((fault == 5) ? 8'h11 : ((gen_sel == 3) ? 8'h21 : 8'h11)); q_txn_end;
+          q_txn_begin(8'h61); q_txn_data((gen_sel == 4) ? 8'h05 : 8'h09); q_txn_data((gen_sel == 4) ? 8'h43 : ((fault == 5) ? 8'h11 : ((gen_sel == 3) ? 8'h21 : 8'h11))); q_txn_end;
           bc_tx = bc_tx + 1; t_bc_last = now;
         end
         // transmitters start after tLTPhase4 (25 ms / TSCALE), two Broadcast RT sent and one received
         if (!lanes_on && bc_tx >= 2 && bc_rx >= 1 && now >= t_p2 + (64'd25000000000 / TSCALE) + 64'd200000000) begin
-          lanes_on = 1'b1; phase = 5; tx_st = 1; slos_n = 0; tx_slos1_full = 0; reg13[23:16] = 8'h80; g2 = (gen_sel == 2);
-          if (fault != 4) begin q_lt(8'h80 | 8'h02); end
-          read13_pending = 1'b1; q_txn_begin(8'h05); q_txn_data(8'd13); q_txn_data(8'd4); q_txn_end;
-          lanes_rx = 1'b1; reset_counters;
+          lanes_on = 1'b1; phase = 5;
+          if (gen_sel == 4) begin
+            // Gen 4: Start TxFFE in the partner's Tx Status bytes of both lanes (4.1.2.4 step 4a), no LT_Resume, the lane engine starts the LFPS handshake
+            g4_out[2] = 8'h80; g4_out[3] = 8'h80; g4_write; g4_start = 1'b1;
+          end else begin
+            tx_st = 1; slos_n = 0; tx_slos1_full = 0; reg13[23:16] = 8'h80; g2 = (gen_sel == 2);
+            if (fault != 4) begin q_lt(8'h80 | 8'h02); end
+            read13_pending = 1'b1; q_txn_begin(8'h05); q_txn_data(8'd13); q_txn_data(8'd4); q_txn_end;
+            lanes_rx = 1'b1; reset_counters;
+          end
         end
       end
       if (poll_due && now >= t_poll && !read13_pending) begin
@@ -654,4 +731,10 @@ module usb4_ll_ref #(
       if (tx_st == 7) begin end
     end
   end
+
+  // ---------------------------------------------------------------- Gen 4 lane engine -----------------------------------------------------------------------------
+  usb4_ll_g4 g4 (
+    .clk(clk), .rst_n(rst_n), .now(now), .tick(tick_ps), .start(g4_start), .flows_done(f_complete == 2'b11), .fault(fault[7:0]),
+    .a_k0(a_k0), .a_k1(a_k1), .a_d0(a_d0), .a_d1(a_d1), .a_f0(a_f0), .a_f1(a_f1),
+    .g_k0(g4_k0), .g_k1(g4_k1), .g_d0(g4_d0), .g_d1(g4_d1), .g_f0(g4_f0), .g_f1(g4_f1), .g_ssc(g4_ssc), .cl0(g4_cl0), .running(g4_run), .n_exits(g4_exits), .n_blocks(g4_blocks));
 endmodule

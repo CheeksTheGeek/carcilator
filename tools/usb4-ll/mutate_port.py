@@ -29,6 +29,9 @@ STAGE1 = {
     "port/rec.rs": ["neg_rec", "neg_rec2"],
     "port/clx4.rs": ["clx4_lp", "neg_clx4b", "neg_clx4"],
 }
+# Stage 2 runs every test binary that instantiates a Port (the codec known answers and the synthetic checker boundary tests cannot see a Port timer); `--full` runs the whole suite.
+STAGE2 = ["init", "gen4_init", "clean", "clx23", "iface", "clx4_lp", "asym", "skew_rx", "neg", "neg_clx", "neg_clx4", "neg_clx4b", "neg_rec", "neg_rec2", "neg_comp",
+          "neg_train", "neg_asym", "neg_rxc", "boundary_train", "neg_rtlane", "neg_rtasym"]
 CMP = re.compile(r"(<=|>=|==|!=| < | > )")
 TWIN = {"<=": "<", ">=": ">", "==": "!=", "!=": "==", " < ": " <= ", " > ": " >= "}
 LOGIC = re.compile(r"(&&|\|\|)")
@@ -112,7 +115,9 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--timeout", type=int, default=2400)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--full", action="store_true", help="stage 2 runs the whole suite (default: every test binary that instantiates a Port)")
     ap.add_argument("--resume", help="a previous out.tsv: skip its KILLED / CFAIL rows (rerun the rest: SURVIVED, TIMEOUT and never run)")
+    ap.add_argument("--new-only", help="a previous out.tsv: skip every mutant that has a row in it (run only what it never ran)")
     ap.add_argument("--only", help="a previous out.tsv: rerun only its SURVIVED / TIMEOUT rows")
     a = ap.parse_args()
     allm = []
@@ -121,6 +126,9 @@ def main():
     if a.only:
         keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[3:4] in (["SURVIVED"], ["TIMEOUT"])}
         allm = [m for m in allm if m[0] in keep]
+    if a.new_only:
+        seen = {l.split("\t")[0] for l in open(a.new_only)}
+        allm = [m for m in allm if m[0] not in seen]
     if a.resume:
         done = {l.split("\t")[0] for l in open(a.resume) if l.rstrip("\n").split("\t")[3:4] in (["KILLED"], ["CFAIL"])}
         allm = [m for m in allm if m[0] not in done]
@@ -158,7 +166,8 @@ def main():
             open(fp, "w").write("\n".join(lines))
             try:
                 st, k = "SURVIVED", ""
-                for stage, cmd in (("1", base + sum([["--test", t] for t in STAGE1[rel]], [])), ("2", base)):
+                s2 = base if a.full else base + sum([["--test", t] for t in STAGE2], [])
+                for stage, cmd in (("1", base + sum([["--test", t] for t in STAGE1[rel]], [])), ("2", s2)):
                     rc, out, to = run(cmd, d, env, a.timeout)
                     if to:
                         st, k = "TIMEOUT", stage

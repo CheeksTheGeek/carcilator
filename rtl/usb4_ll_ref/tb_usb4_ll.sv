@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
 // E2E-USB4LL testbench: the usb4-ll reference Port A + link checker (usb4_ll_host, a Carcilator foreign module of crates/usb4-ll-carc) <-> Port B.
-// PARTNER = 0: the SystemVerilog link partner usb4_ll_ref (Gen 3, no RS-FEC, single lane, CL1 responder); PARTNER = 1: a second foreign Port (Rust to Rust: Gen 2 / Gen 3 / Gen 4,
+// PARTNER = 0: the SystemVerilog link partner usb4_ll_ref (Gen 3 without RS-FEC on one lane with a CL1 / CL2 responder; with GEN4 = 1 Gen 4 on two lanes with RS-FEC, CL0 and the CL0s responder); PARTNER = 1: a second foreign Port (Rust to Rust: Gen 2 / Gen 3 / Gen 4,
 // RS-FEC, bonding, CL0s / CL1 / CL2).
 //   +FAULT=n         partner defect (usb4_ll_ref: see its header; with PARTNER = 1 the fault is a usb4_ll::port::fault id given as the parameter FAULTB)
 //   +U4L_QUIET  +U4L_WATCH_MS=n
@@ -67,10 +67,9 @@ module tb;
 
   generate
     if (PARTNER == 0) begin : g_sv
-      usb4_ll_ref #(.TSCALE(TSCALE)) dut (
-        .clk(lclk), .rst_n(rst_n), .a_k0(a_k0), .a_s0(a_s0), .a_d0(a_d0), .a_f0(a_f0), .a_sb(a_sb), .a_ssc(a_ssc),
-        .b_k0(b_k0), .b_s0(b_s0), .b_d0(b_d0), .b_f0(b_f0), .b_sb(b_sb), .b_ssc(b_ssc));
-      assign b_k1 = 3'd0; assign b_s1 = 4'd0; assign b_d1 = 128'd0; assign b_f1 = 1'b0;
+      usb4_ll_ref #(.TSCALE(TSCALE), .GEN4(GEN4)) dut (
+        .clk(lclk), .rst_n(rst_n), .a_k0(a_k0), .a_s0(a_s0), .a_d0(a_d0), .a_f0(a_f0), .a_sb(a_sb), .a_ssc(a_ssc), .a_k1(a_k1), .a_d1(a_d1), .a_f1(a_f1), .tick_ps(tick_ps),
+        .b_k0(b_k0), .b_s0(b_s0), .b_d0(b_d0), .b_f0(b_f0), .b_k1(b_k1), .b_s1(b_s1), .b_d1(b_d1), .b_f1(b_f1), .b_sb(b_sb), .b_ssc(b_ssc));
       assign b_k2 = 3'd0; assign b_s2 = 4'd0; assign b_d2 = 128'd0; assign b_f2 = 1'b0;
     end else begin : g_rust
       usb4_ll_host #(.DFP(0), .LANES(LANES), .GEN3(GEN3), .GEN4(GEN4), .CABLE_GEN4(CABLE_GEN4), .RSFEC(RSFEC), .TSCALE(TSCALE), .BOND(0), .CL0S(CL0S), .CL1(CL1), .CL2(CL2),

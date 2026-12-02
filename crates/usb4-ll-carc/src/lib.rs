@@ -354,9 +354,14 @@ impl Foreign for Usb4LlHost {
         b.ssc = io.input_u64(self.in_ssc) & 1 == 1;
         // Re-timers on the line (this instance applies them to both directions), lane skew and line errors of what Port A receives
         if self.n_rt > 0 && self.rts.is_empty() && self.port.phase == Phase::Lanes && matches!(self.port.gn, Gen::G2 | Gen::G3 | Gen::G4) {
+            // an asymmetric Link has three lane pins per direction (README 18)
+            let rt_lanes = if self.asym_us != 0 { 3 } else { self.port.n_lanes().max(2) };
             for k in 1..=self.n_rt {
-                let rt = LaneRt::new(self.port.gn, k, self.n_rt, self.port.n_lanes().max(2), self.rt_faults.get(k - 1).copied().unwrap_or(0));
-                self.rtchk.push(LaneRtChk::new(self.port.gn, &rt, self.port.n_lanes().max(2)));
+                let mut rt = LaneRt::new(self.port.gn, k, self.n_rt, rt_lanes, self.rt_faults.get(k - 1).copied().unwrap_or(0));
+                let mut chk = LaneRtChk::new(self.port.gn, &rt, rt_lanes);
+                rt.set_tscale(self.port.cfg.tscale);
+                chk.set_tscale(self.port.cfg.tscale);
+                self.rtchk.push(chk);
                 self.rts.push(rt);
             }
         }
@@ -413,6 +418,15 @@ impl Foreign for Usb4LlHost {
         }
         let arr_a = b;
         let a = self.port.step(t, &b);
+        // the LT_SwitchRx2Tx / LT_SwitchAck Transactions of an asymmetric transition that the Re-timers forward (this Port sent or received them)
+        for (tl, kind) in std::mem::take(&mut self.port.lt_log) {
+            for rt in self.rts.iter_mut() {
+                rt.on_lt(tl, kind);
+            }
+            for c in self.rtchk.iter_mut() {
+                c.on_lt(tl, kind);
+            }
+        }
         self.cur_tick = self.port.tick_ps();
         self.last_out = a;
         if self.peer {

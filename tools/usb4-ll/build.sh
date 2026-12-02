@@ -34,5 +34,5 @@ mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
 prlimit --as=${BUILD_AS:-34359738368} -- taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/usb4_ll_ref.sv" "$RTL/tb_usb4_ll.sv" \
+  "$OUT/shell.sv" "$RTL/usb4_ll_g4.sv" "$RTL/usb4_ll_ref.sv" "$RTL/tb_usb4_ll.sv" \
   --rust-dep usb4-ll-carc="$HERE/crates/usb4-ll-carc"

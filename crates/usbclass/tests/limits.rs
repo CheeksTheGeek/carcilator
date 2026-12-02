@@ -460,3 +460,17 @@ fn message_level_limits() {
     let evs = [ctl(Setup::new(0x21, 0, 0, 0, 16), &open, Ok(vec![])), ctl(Setup::new(0xA1, 1, 0, 0, 4096), &[], Ok(mbim_msg(MBIM_OPEN_DONE, 5, &[0; 4])))];
     assert!(!has(&msgs(&v, HS, &evs), "MBIM_OPEN_MSG"));
 }
+
+#[test]
+fn net_format_mismatch_with_other_issue() {
+    use usbclass::net::{NtbParams, build_ntb};
+    let ncm = cfg_of(NetFn::new(true), HS);
+    let p = NtbParams::model();
+    // an NTB-32 in the NTB-16 format whose NDP signature is damaged: the NDP issue and the format are both reported
+    let mut n = build_ntb(true, 0, &[vec![0xAA; 60]], p.in_div, p.in_rem, p.in_align, false);
+    n[17] ^= 0xFF; // the NDP signature
+    let evs = [ctl(Setup::new(0xA1, 0x80, 0, 0, 28), &[], Ok(p.bytes())), Ev::SetIf { iface: 1, alt: 1, res: Ok(()) }, Ev::BulkIn { ep: 0x82, sid: 0, max: 4160, res: Ok(n) }];
+    let m = msgs(&ncm, HS, &evs);
+    assert!(has(&m, "in the NTB-16 format"), "{m:?}");
+    assert!(m.len() >= 2, "{m:?}");
+}

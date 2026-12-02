@@ -2780,6 +2780,8 @@ impl Checker {
                 if dir == 1 && t.dir_in {
                     match t.sub {
                         SUB_NRDY => self.in_fc[e] = true,
+                        // the copy of the host's ACK with Retry that a hub sends back with the Deferred bit set: the retry is discarded as well (ECN NRDY ERDY Behavior)
+                        SUB_ACK if self.pkt_df && t.rty => self.in_fc[e] = true,
                         SUB_ERDY => self.in_fc[e] = false,
                         _ => {}
                     }

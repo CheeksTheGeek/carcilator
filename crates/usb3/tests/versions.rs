@@ -340,6 +340,34 @@ fn x11_firmware_status_by_revision() {
     assert_eq!(fw_run(true, true, &[fw_get(0, 1)], Rev::R1_1), x11);
 }
 
+/// U3-X10, the Deferred bit: a hub sends a copy of the host's ACK TP with Retry back with DF set; the host discards the retry (ECN NRDY ERDY Behavior).
+fn retry_after_deferred(rev: Rev) -> Vec<&'static str> {
+    let mut w = W::with_rev(rev);
+    // a hub is part of the topology (only a hub sets the Deferred bit, 8.3)
+    w.c = usb3::checker::Checker::new(usb3::checker::CheckCfg { tseq_sets: 3, rev, hub: true, ..Default::default() });
+    w.to_u0();
+    let ack = |rty: bool| Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 1, dir_in: true, nump: 1, seq: 0, rty, ..Default::default() });
+    let s = w.hp(0, ack(true));
+    w.ack(0, s);
+    w.flush();
+    // the hub's copy, deferred
+    let s1 = w.seq[1];
+    w.seq[1] = (s1 + 1) & 7;
+    w.tx[1].hp(&hp_bytes(ack(true).to_dw(), Lcw { seq: s1, df: true, ..Default::default() }));
+    w.ack(1, s1);
+    w.flush();
+    let s = w.hp(0, ack(true));
+    w.ack(0, s);
+    without_c6(w.end())
+}
+
+#[test]
+fn x10_retry_after_the_deferred_bit_by_revision() {
+    assert_eq!(retry_after_deferred(Rev::BASE), Vec::<&str>::new());
+    assert_eq!(retry_after_deferred(Rev::R1_1), Vec::<&str>::new());
+    assert_eq!(retry_after_deferred(Rev::LATEST), vec![Rule::RetryAfterNrdy.id()]);
+}
+
 /// A negotiated line keeps its revision across the rate change (`CheckCfg::auto`, `set_gen2`).
 #[test]
 fn the_revision_survives_a_rate_change() {

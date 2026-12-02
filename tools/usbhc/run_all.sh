@@ -107,7 +107,10 @@ for f in "1 USB-P9" "2 USB-X4" "3 USB-X1" "4 USB-P1" "5 USB-L8" "6 UTMI-U1"; do
   RUNS+=("pinu|FAIL:$fr|+USBHC_PINS +USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=1 +FAULT=$fn|")
   RUNS+=("pinu|FAIL:$fr|+USBHC_PINS +USBHC_PORT=2 +USBHC_NOSTALL +USBHC_SEED=2 +FAULT=$fn|")
 done
-for f in "1 U3-K1" "2 U3-L5" "3 U3-L1" "4 U3-P4" "5 U3-T1" "51 U3-D1" "52 U3-D2" "53 U3-D3" "54 U3-D4" "57 U3-D5"; do
+# not run here, because with the xHC as the host they do not end with exactly their own rule: +FAULT=1 (U3-K1, a header with a bad CRC-16: the xHC's retry
+# also makes the device late for its answer, U3-X6), +FAULT=4 (U3-P4, a short LFPS exit burst: the model's U1 / U2 entry is a PORTSC state, the pins see no
+# LFPS exit) and +FAULT=51 (U3-D1: the xHC driver reads the whole configuration descriptor at once, so the bNumEndpoints check U3-D3 sees the defect first)
+for f in "2 U3-L5" "3 U3-L1" "5 U3-T1" "52 U3-D2" "53 U3-D3" "54 U3-D4" "57 U3-D5"; do
   read -r fn fr <<< "$f"
   RUNS+=("pinp|FAIL:$fr|+USBHC_PINS +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=3 +FAULT=$fn|")
 done

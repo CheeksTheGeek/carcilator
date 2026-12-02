@@ -702,6 +702,16 @@ fn axi_incr_bursts_are_split_greedily_into_aligned_power_of_two_tl_operations() 
 }
 
 #[test]
+fn axi_one_byte_bus_splits_at_every_alignment() {
+    // a 1-byte bus: operations are 1, 2, 4 .. bytes, naturally aligned, never longer than what is left
+    for (start, n, want) in [(0x101u64, 1usize, vec![(0u8, 0x101u64)]), (0x101, 5, vec![(0, 0x101), (1, 0x102), (1, 0x104)]), (0x100, 3, vec![(1, 0x100), (0, 0x102)]), (0x103, 2, vec![(0, 0x103), (0, 0x104)]), (0x100, 8, vec![(3, 0x100)])] {
+        let mut r = RigX::new(Level::Uh, 1, false, Vec::new());
+        r.read(&req(0, start, n as u8 - 1, 0, INCR), 0);
+        assert_eq!(shape(&r), want.iter().map(|&(s, a)| (A_GET, s, a)).collect::<Vec<_>>(), "start {start:#x} n {n}");
+    }
+}
+
+#[test]
 fn axi_partial_strobes_make_put_partial_with_the_mask_of_the_active_lanes() {
     let mut r = RigX::new(Level::Uh, 8, false, Vec::new());
     let d: Vec<(Vec<u8>, u128)> = vec![(pat(8, 1), 0xff), (pat(8, 2), 0x0f), (pat(8, 3), 0xff), (pat(8, 4), 0xff)];
@@ -829,9 +839,18 @@ fn axi_reset_in_every_state_discards_everything_including_the_master_state() {
             // a read whose TileLink responses have not all arrived
             0 => {
                 r.clock(false, &MgrSig { arvalid: true, ar: req(1, 0x100, 15, 3, INCR), ..Default::default() });
-                for _ in 0..4 {
+                // until a first response beat of the 8-beat operation has been taken, and one more cycle
+                let mut seen = 0;
+                for _ in 0..200 {
+                    if r.sl.out.d.valid {
+                        seen += 1;
+                    }
                     r.clock(false, &MgrSig { rready: false, ..Default::default() });
+                    if seen >= 2 {
+                        break;
+                    }
                 }
+                assert!(seen >= 2, "no response beat arrived");
             }
             // a write of several operations, the first in flight
             1 => {

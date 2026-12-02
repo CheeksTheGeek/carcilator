@@ -166,8 +166,7 @@ impl WbToAxi {
         }
         match self.st {
             W2A::Idle => {
-                self.wb.ack = false;
-                self.wb.err = false;
+                // ACK / ERR are HIGH only in the `Ack` state (they are set together with it and cleared when it ends), so they are LOW here
                 if !m.cyc {
                     if !self.wbuf.is_empty() && self.rleft == self.rdisc {
                         self.launch_writes(false);

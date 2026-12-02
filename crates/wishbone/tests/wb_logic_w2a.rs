@@ -27,7 +27,9 @@ struct Rig {
     br: WbToAxi,
     sub: Subordinate,
     cyc: usize,
-    db: usize,
+    /// the AXI bursts the next bus cycle is expected to produce: the bridge is not idle from its first posted acknowledge until their last B
+    jobs: usize,
+    open_until: Option<usize>,
 }
 
 fn beat(write: bool, adr: u64, dat: u64, cti: u8, bte: u8) -> Beat {
@@ -39,8 +41,7 @@ impl Rig {
         let ac = AxiCfg::axi4(cfg.data_bytes);
         let mut sc = SubCfg::new(ac);
         sc.err = err;
-        let db = cfg.data_bytes;
-        let mut r = Rig { br: WbToAxi::new(cfg), sub: Subordinate::new(sc), cyc: 0, db };
+        let mut r = Rig { br: WbToAxi::new(cfg), sub: Subordinate::new(sc), cyc: 0, jobs: 0, open_until: None };
         for _ in 0..3 {
             r.clock(true, &WbM::default(), &mut Out::default());
         }
@@ -66,6 +67,16 @@ impl Rig {
         self.br.clock(rst, m, &b);
         self.sub.clock(!rst, &a);
         self.cyc += 1;
+        if !rst {
+            // idle() is false while anything of the bridge is outstanding: an AXI channel or an acknowledge on the pins, a posted burst not yet written
+            let (x, w) = (&self.br.axi, &self.br.wb);
+            if x.awvalid || x.wvalid || x.arvalid || x.bready || x.rready || w.ack || w.err {
+                assert!(!self.br.idle(), "idle() with traffic on the pins: {x:?} {w:?}");
+            }
+            if self.open_until.is_some_and(|t| out.bs.len() < t) {
+                assert!(!self.br.idle(), "idle() with posted beats not yet written");
+            }
+        }
     }
 
     /// One Wishbone bus cycle (standard mode, STB held until the slave terminates the beat); CYC drops after `stop` beats (all when None) or at the first ERR.
@@ -77,11 +88,12 @@ impl Rig {
         let mut m = if n > 0 { mk(&beats[0]) } else { WbM::default() };
         for _ in 0..3000 {
             let s = self.br.wb.clone();
-            let started = self.cyc;
-            let _ = started;
             self.clock(false, &m, &mut out);
             if m.cyc && m.stb && s.term() {
                 out.ends.push((self.cyc - 1, s.ack, s.err, s.dat));
+                if s.ack && beats[i].write && matches!(beats[i].cti, CTI_INC | CTI_CONST) {
+                    self.open_until = Some(self.jobs);
+                }
                 i += 1;
                 m = if s.err || i >= n { WbM::default() } else { mk(&beats[i]) };
             } else if !m.cyc {
@@ -92,6 +104,7 @@ impl Rig {
         for _ in 0..80 {
             self.clock(false, &WbM::default(), &mut out);
         }
+        self.open_until = None;
         out
     }
 }
@@ -124,6 +137,7 @@ fn w2a_incrementing_burst_becomes_incr_bursts_cut_at_4kb_and_256_beats() {
     // 4-byte words: 6 beats from the word 2 before a 4 KB boundary, from the one before it, from the boundary itself
     for (start, want) in [(0x3feu64, vec![(0x0ff8u64, 1u8), (0x1000, 3)]), (0x3ff, vec![(0x0ffc, 0), (0x1000, 4)]), (0x400, vec![(0x1000, 5)]), (0x10, vec![(0x40, 5)])] {
         let mut r = Rig::new(WbCfg::new(4), Vec::new());
+        r.jobs = want.len();
         let o = r.cycle(&seq_write(start, 6, 0, CTI_INC), None);
         let got: Vec<(u64, u8)> = aws(&o).iter().map(|q| (q.addr, q.len)).collect();
         assert_eq!(got, want, "start {start:#x}");
@@ -136,6 +150,7 @@ fn w2a_incrementing_burst_becomes_incr_bursts_cut_at_4kb_and_256_beats() {
     // 1-byte words: 300 beats in one page split at 256, and a start 256 words before the page end splits at the boundary
     for (start, want) in [(0x100u64, vec![(0x100u64, 255u8), (0x200, 43)]), (0xf00, vec![(0xf00, 255), (0x1000, 43)]), (0xfff, vec![(0xfff, 0), (0x1000, 255), (0x1100, 42)])] {
         let mut r = Rig::new(WbCfg { adr_bits: 16, ..WbCfg::new(1) }, Vec::new());
+        r.jobs = want.len();
         let o = r.cycle(&seq_write(start, 300, 0, CTI_INC), None);
         let got: Vec<(u64, u8)> = aws(&o).iter().map(|q| (q.addr, q.len)).collect();
         assert_eq!(got, want, "start {start:#x}");
@@ -148,6 +163,7 @@ fn w2a_incrementing_burst_becomes_incr_bursts_cut_at_4kb_and_256_beats() {
 #[test]
 fn w2a_burst_acknowledges_posted_beats_then_the_last_after_the_response() {
     let mut r = Rig::new(WbCfg::new(4), Vec::new());
+    r.jobs = 1;
     let o = r.cycle(&seq_write(0x20, 5, 0, CTI_INC), None);
     assert_eq!(o.ends.len(), 5);
     assert!(o.ends.iter().all(|e| e.1 && !e.2), "every beat ACKed");
@@ -166,6 +182,7 @@ fn w2a_constant_address_and_wrap_bursts() {
     for (n, want) in [(2usize, vec![2u8]), (16, vec![16]), (17, vec![16, 1]), (20, vec![16, 4]), (33, vec![16, 16, 1])] {
         let mut r = Rig::new(WbCfg::new(4), Vec::new());
         let beats: Vec<Beat> = (0..n).map(|i| beat(true, 0x30, 0x500 + i as u64, if i + 1 == n { CTI_EOB } else { CTI_CONST }, 0)).collect();
+        r.jobs = want.len();
         let o = r.cycle(&beats, None);
         let got: Vec<(u8, u8)> = aws(&o).iter().map(|q| (q.len + 1, q.burst)).collect();
         assert_eq!(got, want.iter().map(|&l| (l, FIXED)).collect::<Vec<_>>(), "n {n}");
@@ -180,6 +197,7 @@ fn w2a_constant_address_and_wrap_bursts() {
             }
             let mut r = Rig::new(WbCfg::new(4), Vec::new());
             let beats = seq_write(start, n, bte, CTI_INC);
+            r.jobs = n / w + n % w;
             let o = r.cycle(&beats, None);
             let mut want = Vec::new();
             let mut i = 0;
@@ -247,6 +265,7 @@ fn w2a_a_cycle_that_ends_inside_a_burst_is_written_out_unacknowledged_at_the_end
     for stop in [1usize, 2, 3] {
         let mut r = Rig::new(WbCfg::new(4), Vec::new());
         let beats = seq_write(0x50, 6, 0, CTI_INC);
+        r.jobs = 1;
         let o = r.cycle(&beats, Some(stop));
         assert_eq!(o.ends.len(), stop);
         assert!(o.ends.iter().all(|e| e.1));
@@ -365,6 +384,56 @@ fn w2a_read_prefetch_serves_a_burst_and_drains_the_rest() {
     for (i, b) in beats.iter().enumerate() {
         assert_eq!(o.ends[i].3, word_at(b.adr * 4, 4), "restart beat {i}");
     }
+}
+
+#[test]
+fn w2a_read_prefetch_does_not_outlive_the_bus_cycle_or_a_write() {
+    // a bus cycle that ends without an end-of-burst beat: the prefetch is dropped, the next cycle at the following address fetches again
+    let mut r = Rig::new(WbCfg::new(4), Vec::new());
+    fill(&mut r, 0, 0x400);
+    let o = r.cycle(&[rd(0x20, CTI_INC, 0), rd(0x21, CTI_INC, 0), rd(0x22, CTI_INC, 0), rd(0x23, CTI_EOB, 0)], Some(2));
+    assert_eq!(o.ends.len(), 2);
+    let o = r.cycle(&[rd(0x22, CTI_INC, 0), rd(0x23, CTI_EOB, 0)], None);
+    assert_eq!(o.ars.len(), 1, "a new bus cycle starts a new prefetch");
+    assert_eq!(o.ars[0].1.addr, 0x88);
+    assert_eq!((o.ends[0].3, o.ends[1].3), (word_at(0x88, 4), word_at(0x8c, 4)));
+    // a write inside the bus cycle ends the prefetch: the read after it sees the new data
+    let mut r = Rig::new(WbCfg::new(4), Vec::new());
+    fill(&mut r, 0, 0x400);
+    let o = r.cycle(&[rd(0x20, CTI_INC, 0), beat(true, 0x21, 0xabcd_0123, CTI_CLASSIC, 0), rd(0x21, CTI_CLASSIC, 0)], None);
+    assert_eq!(o.ends.len(), 3);
+    assert_eq!(o.ends[0].3, word_at(0x80, 4));
+    assert_eq!(o.ends[2].3, 0xabcd_0123, "the read after the write is not served from the prefetch");
+    assert_eq!(o.ars.len(), 2);
+    // a burst longer than one prefetch (16 beats) is carried on by a second one
+    let mut r = Rig::new(WbCfg::new(4), Vec::new());
+    fill(&mut r, 0, 0x400);
+    let beats: Vec<Beat> = (0..20u64).map(|i| rd(0x20 + i, if i == 19 { CTI_EOB } else { CTI_INC }, 0)).collect();
+    let o = r.cycle(&beats, None);
+    assert_eq!(o.ars.iter().map(|x| (x.1.addr, x.1.len)).collect::<Vec<_>>(), vec![(0x80, 15), (0xc0, 15)]);
+    for (i, e) in o.ends.iter().enumerate() {
+        assert_eq!((e.1, e.2, e.3), (true, false, word_at(0x80 + 4 * i as u64, 4)), "beat {i}");
+    }
+    assert!(r.br.idle());
+}
+
+#[test]
+fn w2a_a_freshly_built_bridge_works_without_a_reset() {
+    let mut cfg = WbCfg::new(4);
+    cfg.cti = true;
+    let br = WbToAxi::new(cfg.clone());
+    assert!(br.idle());
+    assert_eq!((br.transfers, br.merged), (0, 0));
+    // no reset clock at all: a prefetched read and a merged write straight away
+    let ac = AxiCfg::axi4(4);
+    let mut r = Rig { br, sub: Subordinate::new(SubCfg::new(ac)), cyc: 0, jobs: 0, open_until: None };
+    fill(&mut r, 0, 0x400);
+    let o = r.cycle(&[rd(0x20, CTI_INC, 0), rd(0x21, CTI_EOB, 0)], None);
+    assert_eq!(o.ends.iter().map(|e| e.3).collect::<Vec<_>>(), vec![word_at(0x80, 4), word_at(0x84, 4)]);
+    let o = r.cycle(&seq_write(0x60, 4, 0, CTI_INC), None);
+    assert_eq!(o.ends.len(), 4);
+    assert_eq!(aws(&o).len(), 1);
+    assert!(r.br.idle());
 }
 
 #[test]

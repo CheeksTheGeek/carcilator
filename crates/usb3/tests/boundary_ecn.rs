@@ -313,6 +313,7 @@ fn the_retimer_scd2_window_and_slack_are_pinned() {
     let early = hits(Some(due - SLACK_PS - 1), due);
     assert_eq!(early.len(), 1);
     assert!(early[0].starts_with("Polling.RxEQ 1000 ns before"), "{early:?}");
+    assert!(early[0].ends_with("holds (60000 ns)"), "{early:?}");
     let late = hits(Some(due + SLACK_PS + 1), due);
     assert_eq!(late.len(), 1);
     assert!(late[0].contains("1000 ns after"), "{late:?}");

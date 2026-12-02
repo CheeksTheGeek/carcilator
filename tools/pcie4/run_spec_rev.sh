@@ -32,14 +32,22 @@ for g in 1 2 3 4 5; do
   else echo "FAIL  Gen$g @ ${REV[$g]}: $(grep -m1 -E '^(PCIE4|CHK-TL): FAIL' "$log" | cut -c1-200)"; fail=$((fail + 1)); fi
 done
 d=$S/g3
+# the Completion Timeout fault run lasts 12 ms of simulated time: its own build of the Gen3 testbench with a 40 ms limit (the default testbench limit is 2 ms)
+if [ -z "${SKIP_BUILD:-}" ]; then
+  [ -n "${PCIE4_BUILD_TARGET:-}" ] && export CARCILATOR_TARGET_DIR=$PCIE4_BUILD_TARGET-g3cto
+  TB_ARGS="--limit-ns 40000000" CPUS=$CPUS timeout 3000 "$HERE/tools/pcie4/build.sh" "$HERE/tools/pcie4/samples/pcie4_w64_g3_refep.json" ref_ep "$S/g3cto" --no-self-profile > "$S/g3cto.build.log" 2>&1 \
+    || { echo "[g3cto] BUILD FAILED (see $S/g3cto.build.log)"; fail=$((fail + 1)); }
+fi
 for prog in tl_fault_atomic:AtomicLength:3.0: cto_fault:CplTimeout:2.0:+PCIE4_DEVCAP2_CTO=1,+PCIE4_CTO_CHECK; do
   IFS=: read -r p rule first extra <<< "$prog"
+  d=$S/g3; [ "$p" = cto_fault ] && d=$S/g3cto
   for rev in 1.0 2.0 3.0 4.0 5.0 6.0; do
     log=$S/$p.$rev.log
     (cd "$d" && timeout 1800 taskset -c "$CPUS" ./obj/Vtb +PCIE4_HOST=$p +PCIE4_CHECK +PCIE4_SPEC_REV=$rev ${extra//,/ } > "$log" 2>&1)
     hit=0; grep -E '^CHK-TL: FAIL' "$log" | grep -q "$rule" && hit=1
     want=0; [ "$(printf '%s\n%s\n' "$first" "$rev" | sort -V | head -1)" = "$first" ] && want=1
-    if grep -q 'timed out\|E2E TIMEOUT' "$log"; then echo "FAIL  $p @ $rev: timeout"; fail=$((fail + 1))
+    if grep -q 'timed out\|E2E TIMEOUT\|testbench time limit' "$log"; then echo "FAIL  $p @ $rev: timeout / time limit: $(grep -m1 'time limit\|timed out' "$log" | cut -c1-120)"; fail=$((fail + 1))
+    elif ! grep -q '^CHK-TL: ' "$log"; then echo "FAIL  $p @ $rev: no CHK-TL verdict (the run did not finish)"; fail=$((fail + 1))
     elif [ "$hit" = "$want" ]; then echo "PASS  $p @ $rev: CHK-TL:$rule $([ "$hit" = 1 ] && echo reported || echo "not reported") (as the revision has it)"
     else echo "FAIL  $p @ $rev: CHK-TL:$rule hit=$hit want=$want: $(grep -m1 '^CHK-TL' "$log" | cut -c1-200)"; fail=$((fail + 1)); fi
   done

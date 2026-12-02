@@ -45,6 +45,8 @@ struct RigA {
     sub: Subordinate,
     cyc: usize,
     ev: Ev,
+    /// the beats of a write burst are being collected
+    collecting: bool,
 }
 
 impl RigA {
@@ -52,7 +54,7 @@ impl RigA {
         let ac = AxiCfg::axi4(c.data_bytes);
         let mut sc = SubCfg::new(ac);
         sc.err = err;
-        let mut r = RigA { br: AvmToAxi::new(c), sub: Subordinate::new(sc), cyc: 0, ev: Ev::default() };
+        let mut r = RigA { br: AvmToAxi::new(c), sub: Subordinate::new(sc), cyc: 0, ev: Ev::default(), collecting: false };
         for _ in 0..3 {
             r.clock(false, &AvM::default());
         }
@@ -84,6 +86,13 @@ impl RigA {
         self.sub.clock(rn, &a);
         self.cyc += 1;
         if rn {
+            // idle() is false while anything of the transaction is outstanding: an AXI channel active, waitrequest HIGH, a burst half collected
+            let x = &self.br.axi;
+            if x.awvalid || x.wvalid || x.arvalid || x.bready || x.rready || self.br.avs.waitrequest || self.collecting {
+                assert!(!self.br.idle(), "idle() with a transaction outstanding");
+            }
+        }
+        if rn {
             // the response on the pins in the coming cycle, whose index in `wait` is the number of cycles sampled so far
             let (s, k) = (&self.br.avs, self.ev.wait.len());
             if s.readdatavalid {
@@ -105,6 +114,7 @@ impl RigA {
             if accepted {
                 i += 1;
             }
+            self.collecting = i > 0 && i < n;
             if i == n && self.br.idle() && !self.br.avs.waitrequest {
                 break;
             }
@@ -400,7 +410,8 @@ struct RigB {
     cyc: usize,
     cmds: Vec<AvBurst>,
     left: u32,
-    busy_wait: Vec<usize>,
+    /// AXI transactions accepted and not yet answered
+    outstanding: i32,
 }
 
 impl RigB {
@@ -410,7 +421,7 @@ impl RigB {
         ac.lat = (0, 0);
         ac.gap_pct = 0;
         ac.err = err;
-        let mut r = RigB { br: AxiToAvm::new(c, 5), ag: Agent::new(ac), cyc: 0, cmds: Vec::new(), left: 0, busy_wait: Vec::new() };
+        let mut r = RigB { br: AxiToAvm::new(c, 5), ag: Agent::new(ac), cyc: 0, cmds: Vec::new(), left: 0, outstanding: 0 };
         for _ in 0..3 {
             r.clock(false, &MgrSig::default());
         }
@@ -434,9 +445,17 @@ impl RigB {
                 self.cmds.push(AvBurst { write: false, addr: hm.address, n: hm.burstcount.max(1), beats: vec![(Vec::new(), hm.byteenable)] });
             }
         }
+        let (aw, ar, b, rl) = (m.awvalid && self.br.axi.awready, m.arvalid && self.br.axi.arready, m.bready && self.br.axi.bvalid, m.rready && self.br.axi.rvalid && self.br.axi.r.last);
         self.br.clock(rn, m, &s);
         self.ag.clock(rn, &hm);
         self.cyc += 1;
+        if rn {
+            // idle() is exactly "no accepted AXI transaction is unanswered"
+            self.outstanding += i32::from(aw) + i32::from(ar) - i32::from(b) - i32::from(rl);
+            assert_eq!(self.br.idle(), self.outstanding == 0, "idle() against {} outstanding", self.outstanding);
+        } else {
+            self.outstanding = 0;
+        }
     }
 
     fn write(&mut self, rq: &Req, data: &[(Vec<u8>, u128)], b_stall: u32) -> (u32, u8) {

@@ -78,8 +78,11 @@ impl<B: Bus> Pipe for H2<B> {
         self.host.control(s, out).await.map_err(map_err)
     }
     async fn bulk_out(&mut self, ep: u8, _sid: u16, data: &[u8], zlp: bool) -> R<()> {
+        if self.host.endpoints.iter().any(|e| e.number() == ep & 0xF && !e.is_in() && e.max_packet == 0) {
+            return Err(XErr::Proto("endpoint with wMaxPacketSize 0".into()));
+        }
         if zlp && !data.is_empty() {
-            let mps = self.host.endpoints.iter().find(|e| e.number() == ep & 0xF && !e.is_in()).map_or(64, |e| usize::from(e.max_packet));
+            let mps = self.host.endpoints.iter().find(|e| e.number() == ep & 0xF && !e.is_in()).map_or(64, |e| usize::from(e.max_packet)).max(1);
             if data.len().is_multiple_of(mps) {
                 self.zlp_skipped += 1;
             }
@@ -89,6 +92,9 @@ impl<B: Bus> Pipe for H2<B> {
     async fn bulk_in(&mut self, ep: u8, _sid: u16, max: usize) -> R<Vec<u8>> {
         if max == 0 {
             return Ok(Vec::new());
+        }
+        if self.host.endpoints.iter().any(|e| e.number() == ep & 0xF && e.is_in() && e.max_packet == 0) {
+            return Err(XErr::Proto("endpoint with wMaxPacketSize 0".into()));
         }
         self.host.bulk_in(ep & 0xF, max).await.map_err(map_err)
     }

@@ -92,9 +92,8 @@ pub fn build_ntb(fmt32: bool, seq: u16, datagrams: &[Vec<u8>], div: u16, rem: u1
     for d in datagrams {
         let mut at = v.len();
         if div > 1 {
-            while (at + 14) % usize::from(div) != usize::from(rem) {
-                at += 1;
-            }
+            let (dv, rm) = (usize::from(div), usize::from(rem) % usize::from(div));
+            at += (rm + dv - (at + 14) % dv) % dv;
         }
         v.resize(at, 0);
         v.extend_from_slice(d);
@@ -144,6 +143,11 @@ pub struct Ntb {
     pub datagrams: Vec<(u32, u32)>,
     /// Rule and message of each problem found.
     pub issues: Vec<(Rule, String)>,
+}
+
+/// The datagram at `i` of `l` bytes, empty when it does not lie inside `d` (no arithmetic on the device's numbers can overflow).
+fn dg(d: &[u8], i: u32, l: u32) -> Vec<u8> {
+    d.get(i as usize..).and_then(|s| s.get(..l as usize)).unwrap_or(&[]).to_vec()
 }
 
 fn ok_range(i: u64, l: u64, total: usize) -> bool {
@@ -287,6 +291,9 @@ pub fn validate(cfg: &Cfg, vs: &mut Vs) {
         if a0.is_none_or(|a| !a.eps.is_empty()) {
             vs.viol(Rule::EcmData, format!("data interface {u}: alternate setting 0 has endpoints"));
         }
+        if alts.iter().any(|a| a.eps.iter().any(|e| e.ty() == 2 && e.mps & 0x7FF == 0)) {
+            vs.viol(Rule::EcmData, format!("data interface {u}: a bulk endpoint with wMaxPacketSize 0"));
+        }
         let ok1 = alts.iter().any(|a| a.alt != 0 && a.eps.iter().any(|e| e.ty() == 2 && e.is_in()) && a.eps.iter().any(|e| e.ty() == 2 && !e.is_in()));
         if !ok1 {
             vs.viol(Rule::EcmData, format!("data interface {u}: no alternate setting with a bulk IN and a bulk OUT endpoint"));
@@ -358,7 +365,7 @@ impl NetCheck {
                 match res {
                     Ok(d) => {
                         let p = NtbParams::parse(d);
-                        let bad = d.len() != 28 || B(d).u16(0) != 28 || p.formats & 1 == 0 || p.in_max < 2048 || p.out_max < 2048 || !p.in_align.is_power_of_two() || p.in_align < 4 || !p.out_align.is_power_of_two() || p.out_align < 4 || B(d).u16(14) != 0;
+                        let bad = d.len() != 28 || B(d).u16(0) != 28 || p.formats & 1 == 0 || p.in_max < 2048 || p.out_max < 2048 || !p.in_align.is_power_of_two() || p.in_align < 4 || !p.out_align.is_power_of_two() || p.out_align < 4 || B(d).u16(14) != 0 || (p.in_div != 0 && p.in_rem >= p.in_div) || (p.out_div != 0 && p.out_rem >= p.out_div);
                         if bad {
                             self.vs.viol(Rule::NcmParams, format!("NTB Parameter Structure {d:02x?}"));
                         }
@@ -626,7 +633,7 @@ impl Function for NetFn {
                 return Out::Stall;
             }
             for (i, l) in n.datagrams {
-                self.frames.push_back(data.get(i as usize..(i + l) as usize).unwrap_or(&[]).to_vec());
+                self.frames.push_back(dg(data, i, l));
             }
         } else {
             self.frames.push_back(data.to_vec());
@@ -725,7 +732,7 @@ async fn read_frames<P: Pipe>(p: &mut P, ep: u8, want: usize, ncm: bool, params:
                 if ncm {
                     let n = parse_ntb(&d, params.in_max, 0, 0, 0);
                     for (i, l) in n.datagrams {
-                        got.push(d.get(i as usize..(i + l) as usize).unwrap_or(&[]).to_vec());
+                        got.push(dg(&d, i, l));
                     }
                 } else {
                     got.push(d);
@@ -751,7 +758,7 @@ pub async fn net_session<P: Pipe>(p: &mut P, o: &NetRun) -> Result<String, Strin
     let d1 = cfg.alts(data).find(|a| a.alt != 0).ok_or("no data alternate setting")?;
     let out_ep = d1.eps.iter().find(|e| !e.is_in() && e.ty() == 2).map_or(2, |e| e.number());
     let in_ep = d1.eps.iter().find(|e| e.is_in() && e.ty() == 2).map_or(2, |e| e.number());
-    let mps = usize::from(d1.eps.iter().find(|e| e.ty() == 2).map_or(64, |e| e.mps & 0x7FF));
+    let mps = usize::from(d1.eps.iter().find(|e| e.ty() == 2).map_or(64, |e| e.mps & 0x7FF)).max(1);
     let notif = f.eps.iter().find(|e| e.is_in() && e.ty() == 3).map_or(3, |e| e.number());
     let ifc = u16::from(comm);
     let mut rng = Prng::new(o.seed);
@@ -817,7 +824,7 @@ pub async fn net_session<P: Pipe>(p: &mut P, o: &NetRun) -> Result<String, Strin
         };
         let sendn = if ncm { 1 } else { frames.len().min(1) };
         let _ = sendn;
-        if ncm && out.len() % mps == 0 {
+        if ncm && out.len().is_multiple_of(mps) {
             return Err("an NTB that is a multiple of the packet size needs a zero-length packet the host model cannot send".into());
         }
         p.bulk_out(out_ep, 0, &out, true).await.map_err(|e| format!("bulk OUT: {e:?}"))?;

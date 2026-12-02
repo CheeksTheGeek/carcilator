@@ -109,6 +109,37 @@ fn acm_descriptor_lengths() {
 }
 
 #[test]
+fn ncm_device_numbers_cannot_hang_or_overflow() {
+    use usbclass::dev::{Function, Out};
+    use usbclass::net::{NetFn, NtbParams, build_ntb, parse_ntb};
+    // remainder >= divisor: the builder terminates, the parameters are a violation
+    let t = build_ntb(false, 0, &[vec![0; 60]], 4, 9, 4, false);
+    assert!(!t.is_empty());
+    let t = build_ntb(true, 0, &[vec![0; 60]], 0, 5, 0, false);
+    assert!(!t.is_empty());
+    let mut p = NtbParams::model();
+    p.in_rem = p.in_div;
+    let ev = Ev::Ctl { s: usb::desc::Setup::new(0xA1, 0x80, 0, 0, 28), out: vec![], res: Ok(p.bytes()) };
+    assert_eq!(ev_ids(&cfg_of(NetFn::new(true), Rate::Hs), &[ev]), vec!["NCM-2"]);
+    // a bulk endpoint with wMaxPacketSize 0 on the data interface
+    let mut v = cfg_of(NetFn::new(true), Rate::Hs);
+    let at = find(&v, T_ENDPOINT, None, 1);
+    v[at + 4] = 0;
+    v[at + 5] = 0;
+    assert_eq!(cfg_ids(&v), vec!["ECM-2"]);
+    // datagram index + length near u32::MAX in an NTB32
+    let mut t = build_ntb(true, 0, &[vec![0; 60]], 4, 2, 4, false);
+    t.splice(32..36, 0xFFFF_FFF0u32.to_le_bytes()).for_each(drop);
+    t.splice(36..40, 0x20u32.to_le_bytes()).for_each(drop);
+    let n = parse_ntb(&t, 4096, 4, 2, 4);
+    assert!(!n.issues.is_empty());
+    // the device model skips it without panicking
+    let mut f = NetFn::new(true);
+    f.set_alt(1, 1);
+    let _ = f.bulk_out(2, 0, &t);
+}
+
+#[test]
 fn hid_parser_is_bounded() {
     use usbclass::hid::{Issue, MAX_REPORT_BITS, MAX_USAGES, parse_report};
     let base = |size: &[u8], count: &[u8]| {

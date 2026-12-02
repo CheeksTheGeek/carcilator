@@ -79,6 +79,10 @@ fn header_of_bits(bits: u32) -> [u8; 28] {
 }
 
 fn with_header(kind: TsKind, hdr: [u8; 28]) -> BTreeSet<&'static str> {
+    with_header_msgs(kind, hdr).0
+}
+
+fn with_header_msgs(kind: TsKind, hdr: [u8; 28]) -> (BTreeSet<&'static str>, Vec<String>) {
     let mut s = L4::new(0);
     match kind {
         TsKind::Ts1 => {
@@ -96,7 +100,11 @@ fn with_header(kind: TsKind, hdr: [u8; 28]) -> BTreeSet<&'static str> {
     t[..28].copy_from_slice(&hdr);
     s.w[first].0 = Word::set(&t, true);
     s.w.push((Word::EI, false));
-    ids4(&s)
+    let none: [L4; 0] = [];
+    let one = std::slice::from_ref(&s);
+    let c = feed([one, &none]);
+    let ids = c.rule_ids().into_iter().filter(|r| !["U4L-I4", "U4L-I6", "U4L-I7", "U4L-I8"].contains(r)).collect();
+    (ids, c.violations().iter().map(|v| format!("{} {}", v.rule.id(), v.msg)).collect())
 }
 
 #[test]
@@ -464,4 +472,126 @@ fn s1_exact_limit_of_a_low_that_is_a_framing_error() {
     };
     assert!(flagged(10 * SB_UI_MAX), "10.3 us low: a Symbol 00h whose stop bit is low");
     assert!(!flagged(10 * SB_UI_MAX + 50 * NS), "longer: a Disconnect");
+}
+
+#[test]
+fn g2_g3_the_message_names_the_fields_as_decoded() {
+    let hdr = |ind: u32, comp: u32, ctr: u32| header_of_bits(0x7E0 << 16 | ind << 12 | comp << 8 | ctr);
+    for ind in [0u32, 7, 9, 14] {
+        for comp in [!ind & 0xF, 0, 5] {
+            let (_, m) = with_header_msgs(TsKind::Ts1, hdr(ind, comp, 0x0F));
+            assert!(m.iter().any(|x| x.starts_with("U4L-G2") && x.contains(&format!("Indication {ind:x} complement {comp:x}"))), "{ind:x} {comp:x}: {m:?}");
+        }
+    }
+    for (ctr, comp) in [(0u32, 0u32), (3, 3), (5, 0xA), (0xF, 0), (9, 7)] {
+        let (_, m) = with_header_msgs(TsKind::Ts4, header_of_bits(0x7E0 << 16 | 0xF0 << 8 | ctr << 4 | comp));
+        if comp != !ctr & 0xF {
+            assert!(m.iter().any(|x| x.starts_with("U4L-G3") && x.contains(&format!("TS4 Counter {ctr:x} complement {comp:x}"))), "{ctr:x} {comp:x}: {m:?}");
+        }
+    }
+    let (_, m) = with_header_msgs(TsKind::Ts2, hdr(3, 0xC, 0x1F));
+    assert!(m.iter().any(|x| x.starts_with("U4L-G3") && x.contains("TS Counter 1f")), "{m:?}");
+}
+
+#[test]
+fn g9_ssc_switched_off_before_the_counter_leaves_0_inside_the_window() {
+    // SSC high from sequence 114, low again at 200, Counter 1 at sequence 285 (3 us after the activation): without SSC the Counter may not leave 0
+    let run = |off: Option<usize>| {
+        let mut s = L4::new(0);
+        s.up_to_ts4();
+        for k in 0..285usize {
+            if k == 114 {
+                s.ssc = true;
+            }
+            if Some(k) == off {
+                s.ssc = false;
+            }
+            s.ts(TsKind::Ts4, 0, 1);
+        }
+        s.ts(TsKind::Ts4, 1, 1);
+        s.w.push((Word::EI, false));
+        ids4(&s)
+    };
+    assert!(!run(None).contains("U4L-G9"));
+    assert!(run(Some(200)).contains("U4L-G9"));
+}
+
+#[test]
+fn g9_a_counter_that_stays_0_with_ssc_active_is_not_a_missing_activation() {
+    // SSC active from sequence 114, Counter 0 for 1.2 ms: not "SSC not active"; the counter that leaves 0 so late is judged by tSSCActivated only
+    let mut s = L4::new(0);
+    s.up_to_ts4();
+    let n = (1200 * US / (16 * TICK_G4_PS)) as usize;
+    for k in 0..n {
+        if k == 114 {
+            s.ssc = true;
+        }
+        s.ts(TsKind::Ts4, 0, 1);
+    }
+    s.ts(TsKind::Ts4, 1, 1).ts(TsKind::Ts4, 2, 1);
+    s.w.push((Word::EI, false));
+    let none: [L4; 0] = [];
+    let one = std::slice::from_ref(&s);
+    let c = feed([one, &none]);
+    let msgs: Vec<String> = c.violations().iter().filter(|v| v.rule.id() == "U4L-G9").map(|v| v.msg.clone()).collect();
+    assert!(msgs.iter().any(|m| m.contains("Counter stayed 0")), "{msgs:?}");
+    assert!(!msgs.iter().any(|m| m.contains("SSC not active")), "{msgs:?}");
+    // the same stream without a Counter change at all: nothing is flagged for the counter, and nothing for the activation
+    let mut s = L4::new(0);
+    s.up_to_ts4();
+    for k in 0..n {
+        if k == 114 {
+            s.ssc = true;
+        }
+        s.ts(TsKind::Ts4, 0, 1);
+    }
+    s.w.push((Word::EI, false));
+    let one = std::slice::from_ref(&s);
+    let c = feed([one, &none]);
+    assert!(!c.violations().iter().any(|v| v.rule.id() == "U4L-G9"), "{:?}", c.violations().iter().map(|v| v.msg.clone()).collect::<Vec<_>>());
+}
+
+#[test]
+fn i7_both_directions_start_lfps_in_the_same_unit() {
+    let per = 37usize;
+    let build = |m: usize| {
+        let mut chk = Checker::new(cfg());
+        let quiet = Pins { lane: [Word::EI; 3], sb: Some(false), ssc: false };
+        let mut d0: Vec<Word> = vec![Word::EI; 10];
+        for _ in 0..m {
+            for k in 0..per {
+                d0.push(Word::lfps(k < per / 2));
+            }
+        }
+        d0.extend(std::iter::repeat_n(Word::EI, 90));
+        let mut s = L4::new(0);
+        s.ts(TsKind::Ts1, 1, 3);
+        d0.extend(s.w.iter().map(|x| x.0));
+        let mut d1: Vec<Word> = vec![Word::EI; 10];
+        for _ in 0..80 {
+            for k in 0..per {
+                d1.push(Word::lfps(k < per / 2));
+            }
+        }
+        d1.extend(std::iter::repeat_n(Word::EI, 4000));
+        for i in 0..d0.len().max(d1.len()) {
+            let mut a = quiet;
+            let mut b = quiet;
+            a.lane[0] = *d0.get(i).unwrap_or(&Word::EI);
+            b.lane[0] = *d1.get(i).unwrap_or(&Word::EI);
+            chk.feed(i as u64 * TICK_G4_PS, &a, &b);
+        }
+        chk.violations().iter().any(|v| v.rule.id() == "U4L-I7" && v.msg.starts_with("dir 0"))
+    };
+    let mut allowed = vec![];
+    for m in 10..30usize {
+        if !build(m) {
+            allowed.push(m);
+        }
+    }
+    let first = allowed[0];
+    assert!(allowed.iter().all(|&m| m >= first), "{allowed:?}");
+    // the partner began in the same unit: 16 cycles after the detection (one of slack)
+    assert!((15..=17).contains(&first), "first allowed {first}");
+    assert!(build(first - 1) && !build(first));
 }

@@ -74,7 +74,7 @@ a("PHY-LBK-05", r"the equalization procedure is only performed on the Lane under
 a("PHY-LBK-06", r"If Loopback\.Entry was entered from Recovery\.Equalization, the EC field of the transmitted TS1 Ordered Sets must be set to 00b")
 a("PHY-LBK-07", r"A Loopback Slave that entered Loopback\.Active from Recovery\.Equalization must transmit")
 a("PHY-LBK-08", r"not under test if the transmit_modified_compliance_pattern_in_loopback variable is set to 1b")
-a("PHY-TS-04", r"A precoding request must be made by setting Transmitter Precode Request in the EQ TS2")
+a("PHY-TS-04", r"Bit 6 Transmitter Precoding on")
 a("PHY-EI-01", r"Before a transmitter enters Electrical Idle, it must send the Electrical Idle ordered-set")
 a("PHY-SKP-05", r"The rules for generating and checking the Margin CRC and Margin Parity are described in Section 4\.2\.1\.3")
 a("PHY-SKP-06", r"K28\.0 SKP Skip Used for compensating for different bit rates")

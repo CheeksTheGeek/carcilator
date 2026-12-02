@@ -138,7 +138,7 @@ Source: `crates/pcievhost/src/specphy` (`checker.rs`, `checker8.rs`, `retfwd.rs`
 | PHY-TS-01 | base | 3.0 | - | - | 4.2.4.1 | 4.2.4.1 | 4.2.4.1 | 4.2.5.1 | "This bit is the even parity of all bits of Symbols 6, 7, and 8 and bits 6:0 of Symbol 9." |  |
 | PHY-TS-02 | base | 3.0 | - | - | 4.2.4.1 | 4.2.4.1 | 4.2.4.1 | 4.2.5.1 | "he appropriate TS Identifier Symbol after de-scrambling, or a valid DC Balance Symbol of DFh or 20h before de-scrambling for Symbol 14, or a valid DC " |  |
 | PHY-TS-03 | base | 3.0 | - | - | 4.2.4.1 | 4.2.4.1 | 4.2.4.1 | 4.2.5.1 | "Reflect the new settings in the transmitted TS1 Ordered Sets and clear the Reject Coefficient Values bit to 0b" |  |
-| PHY-TS-04 | base | 5.0 | - | - | - | - | 4.2.2.5 | 4.2.2.5 | "A precoding request must be made by setting Transmitter Precode Request in the EQ TS2 or 128b/130b EQ TS2 Ordered sets prior to the transition to Reco" |  |
+| PHY-TS-04 | base | 5.0 | - | - | - | - | 4.2.2.5 | 4.2.2.5 | "7 Bit 6 Transmitter Precoding on." |  |
 | PHY-TS-05 | base | 4.0 | - | - | - | 4.2.4.1 | 4.2.4.1 | 4.2.5.1 | "Bit 7 – Retimer Equalization Extend." |  |
 | PHY-WID-01 | base | 1.0 | 4.2.4.8 | 4.2.4.9 | 4.2.4.10 | 4.2.4.10 | 4.2.4.11 | 4.2.5.11 | "This version of the Physical Layer supports x1, x2, x4, x8, x12, x16, and x32 Lane widths." | 6.0: x12 and x32 are no longer Link widths (Link widths x1, x2, x4, x8, x16) ("5.0: For x8, x12, x16, and x32 Links, the next Token to be processed begins with the Symbol received in the next DW aligned Lane following the IDL Tok") |
 

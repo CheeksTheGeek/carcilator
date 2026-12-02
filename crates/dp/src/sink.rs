@@ -56,6 +56,10 @@ pub struct SinkCfg {
     pub fec: bool,
     /// DSC capable (DSC capability registers 00060h..0006Fh).
     pub dsc: bool,
+    /// Panel Replay capable (000B0h .. 000B4h, DP2 2.17.11): Selective Update support, and the X / Y granularity (SU_X_GRANULARITY, SU_Y_GRANULARITY) when needed.
+    pub pr: bool,
+    pub pr_su: bool,
+    pub pr_gran: Option<(u16, u8)>,
     /// The channel the sink models (README section 10): lanes physically connected, the highest rate code at which clock recovery / equalization can work, the minimum voltage
     /// swing level for clock recovery and pre-emphasis level for equalization, the largest lane count at which equalization works.
     pub ch: Channel,
@@ -80,7 +84,7 @@ impl Default for Channel {
 
 impl Default for SinkCfg {
     fn default() -> Self {
-        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, fec: true, dsc: false, ch: Channel::default(), edid: edid_block() }
+        SinkCfg { dpcd_rev: 0x14, max_rate: 0x1e, max_lanes: 4, tps3: true, tps4: true, enh_frame: true, rd_interval: 0, c128: true, rates128: 7, fec: true, dsc: false, pr: false, pr_su: false, pr_gran: None, ch: Channel::default(), edid: edid_block() }
     }
 }
 
@@ -139,6 +143,10 @@ pub enum SinkFault {
     FecSlowRunning,
     /// DSC SUPPORT set but no RGB in the pixel encoding capability (Q5).
     DscNoRgb,
+    /// Reports a reserved bit in PANEL REPLAY ERROR STATUS (P8).
+    PrReserved,
+    /// Needs its full wake time from SLEEP although no extended wake timeout was granted (W3).
+    WakeSlow,
 }
 
 pub struct Sink {
@@ -165,6 +173,18 @@ pub struct Sink {
     pub sideband_in: Vec<Vec<u8>>,
     pub pbns: Vec<(u8, u32)>,
     pub allocs: Vec<(u32, u32)>,
+    /// The VC payload ID table writes (id, start slot, slot count) in order, for a branch device behind the DPRX.
+    pub table_writes: Vec<(u8, u8, u8)>,
+    /// Power state (DP2 5.2.5): the time (ps) the DPRX needs to wake its AUX block from the SLEEP state (D3, 010b), and the state of that wake: the AUX block is awake
+    /// (`aux_awake`), or the first request after the entry started the wake at `wake_t0`.
+    pub wake_need_ps: u64,
+    aux_awake: bool,
+    wake_t0: Option<u64>,
+    asleep: bool,
+    /// Link maintenance (CTS-LL 5.3.2): a lost lock the DPRX reports with LINK_STATUS_UPDATED until a training pattern is selected again: 1 symbol lock, 2 clock recovery lock, 3 inter-lane alignment.
+    pub lost: u8,
+    /// Acknowledged writes of 01h to SET_POWER_STATE that took the DPRX out of D3.
+    pub wakes: u64,
 }
 
 fn normal(p: Pat) -> bool {
@@ -200,6 +220,13 @@ impl Sink {
             sideband_in: vec![],
             pbns: vec![],
             allocs: vec![],
+            table_writes: vec![],
+            wake_need_ps: 900_000_000,
+            aux_awake: true,
+            wake_t0: None,
+            asleep: false,
+            lost: 0,
+            wakes: 0,
         };
         s.init_caps();
         s
@@ -210,6 +237,7 @@ impl Sink {
     fn mst_write(&mut self, addr: u32, d: &[u8]) {
         if addr == 0x1c0 && d.len() >= 3 {
             let (id, start, count) = (d[0], d[1], d[2]);
+            self.table_writes.push((id, start, count));
             if id == 0 && start == 0 && count == 0x3f {
                 self.mem[0x2c1..0x300].fill(0);
             } else {
@@ -294,6 +322,17 @@ impl Sink {
             let r = crate::dsc::caps_regs(self.fault != SinkFault::DscNoRgb);
             self.mem[0x60..0x70].copy_from_slice(&r);
         }
+        // Panel Replay capability registers (DP2 Table 2-183)
+        if c.pr {
+            let r = crate::pr::caps_regs(c.pr_su, c.pr_gran);
+            self.mem[0xb0..0xb5].copy_from_slice(&r);
+        }
+        if self.fault == SinkFault::PrReserved {
+            self.mem[0x2020] = 0x08;
+        }
+        // EXTENDED_DPRX_SLEEP_WAKE_TIMEOUT_REQUEST (02211h): the minimum timeout that covers the time this DPRX needs to wake (DP2 Table 2-193)
+        self.mem[0x2211] = crate::pwr::dprx_code_for_us(self.wake_need_ps / 1_000_000);
+        self.mem[0x600] = 1;
         // FEC_CAPABILITY_0: FEC_CAPABLE, the five counters, the running indicator and the error reporting policy (DP2 Table 2-183)
         self.mem[0x90] = match (c.fec, self.fault) {
             (false, _) => 0,
@@ -410,11 +449,23 @@ impl Sink {
                 st[lane / 2] |= 7 << (4 * (lane % 2));
             }
         }
+        if pat != 0 {
+            self.lost = 0;
+        }
+        let mut aligned = aligned;
+        if self.lost != 0 && self.trained && pat == 0 {
+            match self.lost {
+                1 => st[0] &= !4,
+                2 => st[0] &= 0xf0,
+                _ => {}
+            }
+            aligned = false;
+        }
         self.mem[r::LANE0_1_STATUS as usize] = st[0];
         self.mem[r::LANE2_3_STATUS as usize] = st[1];
         self.mem[r::ADJUST_REQUEST_LANE0_1 as usize] = adj[0];
         self.mem[r::ADJUST_REQUEST_LANE2_3 as usize] = adj[1];
-        self.mem[r::LANE_ALIGN_STATUS_UPDATED as usize] = u8::from(aligned);
+        self.mem[r::LANE_ALIGN_STATUS_UPDATED as usize] = u8::from(aligned) | if self.lost != 0 { 0x80 } else { 0 };
         self.mem[r::SINK_STATUS as usize] = u8::from(aligned && pat == 0);
         for (a, b) in [(0x0200c, 0x00202), (0x0200d, 0x00203), (0x0200e, 0x00204), (0x0200f, 0x00205)] {
             self.mem[a] = self.mem[b];
@@ -425,6 +476,17 @@ impl Sink {
     pub fn aux(&mut self, req: &Req, malformed: bool) -> Option<Rep> {
         if malformed && self.fault != SinkFault::ReplyToMalformed {
             return None;
+        }
+        // SLEEP (SET_POWER_STATE 010b): the AUX block only watches the line; the first request starts the wake, the DPRX answers again after the time it needs (at most 1 ms
+        // unless the extended timeout it requested was granted: DP2 5.2.5.1.1)
+        if !self.aux_awake {
+            let t0 = *self.wake_t0.get_or_insert(self.now);
+            let granted = self.mem[crate::pwr::WAKE_GRANT as usize] & 1 != 0;
+            let eff = if granted || self.fault == SinkFault::WakeSlow { self.wake_need_ps } else { self.wake_need_ps.min(1_000_000_000) };
+            if self.now < t0 + eff.max(1) {
+                return None;
+            }
+            self.aux_awake = true;
         }
         let training = self.mem[r::TRAINING_PATTERN_SET as usize] & 0xf != 0;
         if self.fault == SinkFault::DeferTooMuch && training && self.defers < 8 {
@@ -480,6 +542,29 @@ impl Sink {
             done += 1;
         }
         self.mst_write(req.addr, &req.data[..done]);
+        if req.addr <= crate::pwr::SET_POWER && req.addr + done as u32 > crate::pwr::SET_POWER {
+            match self.mem[crate::pwr::SET_POWER as usize] & 7 {
+                2 => {
+                    self.aux_awake = false;
+                    self.wake_t0 = None;
+                    self.trained = false;
+                    self.asleep = true;
+                }
+                5 => {
+                    self.trained = false;
+                    self.asleep = true;
+                }
+                1 => {
+                    self.aux_awake = true;
+                    self.wake_t0 = None;
+                    if self.asleep {
+                        self.wakes += 1;
+                    }
+                    self.asleep = false;
+                }
+                _ => {}
+            }
+        }
         self.writes.push((req.addr, req.data[..done].to_vec()));
         if done == req.data.len() {
             if self.fault == SinkFault::WriteAckData {

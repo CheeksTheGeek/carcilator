@@ -92,7 +92,7 @@ for c in "${CONFIGS[@]}"; do
        exe="$out/obj/Vtb" ;;
   esac
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$exe" $plus > "$out.run.log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$RUN_TIMEOUT" "$exe" $plus > "$out.run.log" 2>&1
   if [ "$expect" = PASS ]; then
     miss=""
     IFS=$'\n' read -r -d '' -a needs <<< "${need//@@/$'\n'}"

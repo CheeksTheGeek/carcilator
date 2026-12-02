@@ -72,6 +72,20 @@ pub fn neg(r: Rule) -> BTreeSet<Rule> {
         Rule::LttprRdInterval => run(2, LttprFault::None, 1, ChainFault::None, &|h| SrcCfg { fault: if h == Some(2) { LtFault::SkipEqWait } else { LtFault::None }, ..Default::default() }),
         Rule::LttprCapValues => run(2, LttprFault::BadCnt, 0, ChainFault::None, &plain),
         Rule::LttprAck => run(2, LttprFault::NackWrite, 0, ChainFault::None, &plain),
+        Rule::LttprHpdDelay => hpd_pulse(401_000_000),
         _ => unreachable!("not an LTTPR rule"),
     }
+}
+
+/// An IRQ_HPD pulse on the DFP of a two-repeater chain that reaches the DPTX `delay` ps late on both edges.
+pub fn hpd_pulse(delay: u64) -> BTreeSet<Rule> {
+    let mut l = chain(2, LttprFault::None, 0);
+    l.aux(&Req::native_read(CAP, 5));
+    let t = l.now + 10 * MS;
+    l.run_to(t);
+    l.chk.hpd_dfp(t, false);
+    l.chk.hpd(t + delay, false);
+    l.chk.hpd_dfp(t + 700_000_000, true);
+    l.chk.hpd(t + 700_000_000 + delay, true);
+    finish(l)
 }

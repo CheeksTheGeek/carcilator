@@ -58,6 +58,15 @@ pub struct Frame {
     pub rows: Vec<Vec<[u8; 3]>>,
 }
 
+/// What the Panel Replay rules need of the stream (`pr.rs`): a complete VSC SDP (time of its SE, whether the line it follows is in the vertical blanking period) and the BE of an
+/// active line (index of the line in the frame). Times are the picosecond time of the symbol cycle the receiver handles when it sees the symbol (the lane de-skew delay is the same
+/// for every event, so differences are exact).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PrEv {
+    Vsc { t: u64, vblank: bool, sdp: crate::sdp::Sdp },
+    Be { t: u64, line: u32 },
+}
+
 pub struct LinkRx {
     pub lanes: usize,
     /// Expected inter-lane skew in symbols (2, DP2 2.2.1.6).
@@ -103,6 +112,12 @@ pub struct LinkRx {
     fr_active_start: Option<u32>,
     fr_sdps: Vec<(u32, crate::sdp::Sdp)>,
     pub idle_seqs: u64,
+    /// The picosecond time of the cycle being pushed (set by the checker), whether the events for the Panel Replay rules are recorded, the recorded events, and whether the
+    /// VB-ID of the last line had VerticalBlanking set.
+    pub now_ps: u64,
+    pub record_ev: bool,
+    pub pr_ev: Vec<PrEv>,
+    last_vb: bool,
     /// Number of symbols the descrambler of lane 0 considers valid data (statistics).
     pub data_checked: u64,
     quiet: u32,
@@ -169,6 +184,10 @@ impl LinkRx {
             lines: 0,
             sdps: 0,
             sdp_out: vec![],
+            now_ps: 0,
+            record_ev: false,
+            pr_ev: vec![],
+            last_vb: false,
             frame_sdps: vec![],
             fr_lines: 0,
             fr_active_start: None,
@@ -380,6 +399,9 @@ impl LinkRx {
                         } else {
                             self.sdps += 1;
                             if let Some(s) = decode_sdp(n, &rows) {
+                                if self.record_ev && s.header[1] == 0x07 {
+                                    self.pr_ev.push(PrEv::Vsc { t: self.now_ps, vblank: self.last_vb, sdp: s.clone() });
+                                }
                                 self.fr_sdps.push((self.fr_lines.saturating_sub(1), s.clone()));
                                 self.sdp_out.push(s);
                             }
@@ -449,6 +471,7 @@ impl LinkRx {
             self.v(Rule::VbidTriplet, format!("VB-ID / Mvid / Maud copies differ ({reps} per lane expected)"));
         }
         let (vb, mv) = (cyc[0][0].d, cyc[1][0].d);
+        self.last_vb = vb & 1 != 0;
         let nvs = vb & 8 != 0;
         let mut m5 = vec![];
         if vb & 0x80 != 0 {
@@ -579,6 +602,9 @@ impl LinkRx {
         self.in_stuff = false;
         self.last_fe = false;
         self.st = St::Active;
+        if self.record_ev {
+            self.pr_ev.push(PrEv::Be { t: self.now_ps, line: self.a_idx as u32 });
+        }
     }
 
     fn active(&mut self, c: [Sym; 4]) {

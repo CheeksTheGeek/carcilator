@@ -5,7 +5,7 @@
 
 use crate::hdr::*;
 use crate::mac::*;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 pub const MPS0: usize = 512;
 pub const MPS_BULK: usize = 1024;
@@ -1073,6 +1073,14 @@ pub enum Job {
     IsoOut { intervals: u32 },
     /// The data of the last control IN transfer (`HostStats::got_descriptor`) must equal this (a mismatch is counted and fails the program).
     ExpectIn(Vec<u8>),
+    /// PING header packets, one for each (route string, device address, earliest time in ns after the start of the job) given, sent at once (the link's credits pace them) to endpoint 1: the job is done when every PING_RESPONSE is back
+    /// (README 7.48: header packets for a downstream port that cannot take them yet).
+    PingBurst(Vec<(u32, u8, u64, i16)>),
+    /// An IN request (ACK TP, NumP 1) to endpoint 1 that is not waited for (README 7.48, the hub's Status Change endpoint): an NRDY / ERDY answer is counted (`HostStats::armed_nrdy`,
+    /// `armed_erdy`), data is taken by a later `BulkIn`.
+    InArm,
+    /// Wait until the endpoint 1 ERDY of an `InArm`ed request arrives (`HostStats::armed_erdy` grows).
+    WaitErdy,
     /// The route string of the packets to come and the device address (0: not yet assigned): the host goes on to the device behind the hub it has just configured (README 7.43).
     SetRoute(u32),
     /// The route string of the packets to come and the address of the device or hub they are for (it was enumerated before: README 7.47).
@@ -1085,6 +1093,9 @@ pub enum Job {
 
 #[derive(Clone, Debug, Default)]
 pub struct HostStats {
+    /// NRDY / ERDY of endpoint 1 IN received while no bulk IN job was running (`Job::InArm`).
+    pub armed_nrdy: u32,
+    pub armed_erdy: u32,
     pub controls: u32,
     pub bulk_out_bytes: u64,
     pub bulk_in_bytes: u64,
@@ -1152,6 +1163,8 @@ enum Cur {
     In { expect: Vec<u8>, got: Vec<u8>, seq: u8, requested: bool, waiting_erdy: bool, done: bool, ux_nrdy: Option<Ux>, reset_nrdy: bool },
     Ux(Ux),
     Delay(u64),
+    Pings { left: VecDeque<(u32, u8, u64, i16)>, expect: u32, got: u32, start: u64 },
+    WaitErdy(u32),
     HotReset(u32),
     WarmReset(u32),
     WaitLink(L),
@@ -1221,6 +1234,9 @@ pub struct Host {
     pub stats: HostStats,
     cur: Option<Cur>,
     cur_since: u64,
+    /// Notifications of each type that `Job::WaitNotification` has taken (a wait is satisfied by a notification it has not taken yet).
+    notif_taken: [u32; 16],
+    seqs: HashMap<(u32, u8), (u8, u8)>,
     u0_seen: u32,
     itp_next: u64,
     bus_interval: u32,
@@ -1275,6 +1291,8 @@ impl Host {
             warm_seen: 0,
             cap_due: false,
             bulk_out_seq: 0,
+            notif_taken: [0; 16],
+            seqs: HashMap::new(),
             bulk_in_seq: 0,
             stream_seq: 0,
             sout_seq: 0,
@@ -1501,6 +1519,18 @@ impl Host {
             return;
         }
         let addr = self.addr;
+        if t.sub == SUB_PINGRESP {
+            if let Some(Cur::Pings { got, .. }) = self.cur.as_mut() {
+                *got += 1;
+            }
+        }
+        if t.ep == 1 && t.dir_in && !matches!(self.cur, Some(Cur::In { .. })) {
+            match t.sub {
+                SUB_NRDY => self.stats.armed_nrdy += 1,
+                SUB_ERDY => self.stats.armed_erdy += 1,
+                _ => {}
+            }
+        }
         if t.ep == EP_STREAM_OUT && !t.dir_in && matches!(self.cur, Some(Cur::StreamsOut(_))) {
             self.so_tp(t);
             return;
@@ -1882,6 +1912,15 @@ impl Host {
                 }
                 Job::WaitLink(l) => self.cur = Some(Cur::WaitLink(l)),
                 Job::WaitU0 => self.cur = Some(Cur::WaitU0),
+                Job::PingBurst(v) => {
+                    let n = v.iter().filter(|e| e.3 < 0).count() as u32;
+                    self.cur = Some(Cur::Pings { left: v.into(), expect: n, got: 0, start: now });
+                }
+                Job::InArm => {
+                    let a = ack(self.addr, 1, true, self.bulk_in_seq, 1);
+                    self.mac.send(a, None);
+                }
+                Job::WaitErdy => self.cur = Some(Cur::WaitErdy(self.stats.armed_erdy)),
                 Job::WaitNotification(n) => self.cur = Some(Cur::WaitNotification(n)),
                 Job::GoUx(u) => {
                     self.mac.request_ux(u);
@@ -1890,6 +1929,9 @@ impl Host {
                 Job::Delay(n) => self.cur = Some(Cur::Delay(now + n)),
                 Job::SetRoute(r) => {
                     // a device that was not enumerated before: no address, and the endpoint sequence numbers start again (9.4.5: a new configuration)
+                    // the sequence numbers of the target left are kept (a second device is enumerated later, the first goes on); what is stored for the new route is gone with the device's reset
+                    self.seqs.insert((self.mac.tx_route, self.addr), (self.bulk_in_seq, self.bulk_out_seq));
+                    self.seqs.retain(|k, _| k.0 != r);
                     self.mac.tx_route = r;
                     self.addr = 0;
                     self.bulk_out_seq = 0;
@@ -1898,6 +1940,11 @@ impl Host {
                     self.sout_seq = 0;
                 }
                 Job::SetTarget { route, addr } => {
+                    // the bulk sequence numbers belong to the endpoint of one device (or hub): kept for the target left, taken up again when it is the target again (README 7.48)
+                    self.seqs.insert((self.mac.tx_route, self.addr), (self.bulk_in_seq, self.bulk_out_seq));
+                    let (i, o) = self.seqs.get(&(route, addr)).copied().unwrap_or((0, 0));
+                    self.bulk_in_seq = i;
+                    self.bulk_out_seq = o;
                     self.mac.tx_route = route;
                     self.addr = addr;
                 }
@@ -2030,6 +2077,27 @@ impl Host {
                     self.cur = None;
                 }
             }
+            Cur::Pings { left, expect, got, start } => {
+                while let Some(&(route, a, off, seq)) = left.front() {
+                    if now < *start + self.mac.cfg.ns(off) {
+                        break;
+                    }
+                    // seq < 0: a PING; else an ACK TP asking for one data packet of the IN endpoint with that sequence number (the answer is not collected: README 7.48)
+                    let t = if seq < 0 { Tp { sub: SUB_PING, addr: a, ep: 1, dir_in: true, route, ..Default::default() } } else { Tp { sub: SUB_ACK, addr: a, ep: 1, dir_in: true, nump: 1, seq: seq as u8, route, ..Default::default() } };
+                    if !self.mac.send(Pkt::Tp(t), None) {
+                        break;
+                    }
+                    left.pop_front();
+                }
+                if left.is_empty() && *got >= *expect {
+                    self.cur = None;
+                }
+            }
+            Cur::WaitErdy(n) => {
+                if self.stats.armed_erdy > *n {
+                    self.cur = None;
+                }
+            }
             Cur::HotReset(n) => {
                 if self.mac.stats.hot_resets > *n && self.mac.in_u0() && self.mac.quiescent() {
                     self.stats.hot_resets += 1;
@@ -2063,7 +2131,9 @@ impl Host {
                 }
             }
             Cur::WaitNotification(n) => {
-                if self.stats.notifications.iter().any(|x| x.0 == *n) {
+                let k = usize::from(*n & 15);
+                if self.stats.notifications.iter().filter(|x| x.0 == *n).count() as u32 > self.notif_taken[k] {
+                    self.notif_taken[k] += 1;
                     self.cur = None;
                 }
             }

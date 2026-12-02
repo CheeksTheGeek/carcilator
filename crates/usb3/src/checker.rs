@@ -135,17 +135,21 @@ pub struct CheckCfg {
     /// Extra time (ns) a device's response may take on this link because a hub sits between the tap and the device and forwards store-and-forward in both directions (10.7; the
     /// latency is implementation specific, `bHubHdrDecLat`): **defined here**, added to the 400 ns of `U3-X6`.
     pub resp_extra_ns: u64,
+    /// Direction `d` is sent by the port of a hub (README 7.48): a data packet header it re-sends after a link retry carries no payload (10.9.2.3, 7.2.4.1.12).
+    pub hub_ports: [bool; 2],
     /// Record the events a hub checker needs (`Checker::take_hub_events`).
     pub hub_events: bool,
     /// Payload errors (CRC-32) the channel is known to cause on this link: `U3-K4` is not reported for that many data packet payloads.
     pub payload_errors: u32,
+    /// Header packet CRC-16 errors the harness injected and declares (README 7.48): each is not reported as `U3-K1`.
+    pub header_errors: u32,
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0 }
     }
 }
 
@@ -185,7 +189,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0 }
     }
 }
 
@@ -261,6 +265,8 @@ struct Dir {
     /// Gen 2x2: consecutive lane ticks with a symbol on lane 0 only.
     lone: u32,
     expect_dpp: Option<(u64, Dph, bool)>,
+    /// A data packet header a hub port re-sent: its payload must not follow (U3-H12).
+    resend_dph: bool,
     // flow tracking with this direction as the sender
     adv_sent: bool,
     next_seq: u8,
@@ -324,6 +330,7 @@ impl Dir {
             y_flagged: false,
             lone: 0,
             expect_dpp: None,
+            resend_dph: false,
             adv_sent: false,
             next_seq: 0,
             unacked: VecDeque::new(),
@@ -485,7 +492,7 @@ pub struct Checker {
     /// Isochronous OUT endpoints: next expected sequence number of an open service interval.
     iso_out_open: [Option<u8>; 16],
     iso_pinged: [bool; 16],
-    ping_pend: Option<(u8, bool)>,
+    ping_pend: std::collections::VecDeque<(u8, bool)>,
     /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
     in_fc: [bool; 16],
     /// The warm reset LFPS of the downstream port in progress or just ended: (start, end).
@@ -547,7 +554,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -1806,6 +1813,10 @@ impl Checker {
                 self.flag(Rule::WarmResetLfps, s, format!("Warm Reset LFPS of {} us", len * self.tick_ps() / 1_000_000));
             }
             self.warm = Some((s, Some(t)));
+            if self.cfg.hub_events {
+                let tp = self.tick_ps();
+                self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(s, tp), kind: crate::hubchk::LinkKind::WarmReset });
+            }
             // a Warm Reset takes the link out of any low power state (the upstream port proceeds with the exit handshake and then detects the reset, 6.9.2 note, 6.9.3)
             self.ux = None;
             self.pm2.u0(true);
@@ -1907,6 +1918,9 @@ impl Checker {
     // ---------------- events ----------------
     fn on_ev(&mut self, dir: usize, e: Ev) {
         let Ev { t0, t1, ev } = e;
+        if self.d[dir].resend_dph && !matches!(ev, RxEv::Dpp { .. } | RxEv::Err(_)) {
+            self.d[dir].resend_dph = false;
+        }
         if self.d[dir].expect_dpp.is_some() && !matches!(ev, RxEv::Dpp { .. } | RxEv::Err(_)) {
             self.d[dir].expect_dpp.take();
             self.flag(Rule::DppFollowsDph, t0, "data packet header without its payload".into());
@@ -2162,7 +2176,7 @@ impl Checker {
                 self.iso_open = [None; 16];
                 self.iso_ack = [None; 16];
                 self.iso_pinged = [false; 16];
-                self.ping_pend = None;
+                self.ping_pend.clear();
                 d.seen_ok = [false; 16];
                 d.next_seq = 0;
                 d.unacked.clear();
@@ -2191,7 +2205,11 @@ impl Checker {
         self.hp[dir] += 1;
         self.d[dir].last_act = t1;
         if !p.crc16_ok {
-            self.flag(Rule::Crc16, t0, "header packet CRC-16".into());
+            if self.cfg.header_errors > 0 {
+                self.cfg.header_errors -= 1;
+            } else {
+                self.flag(Rule::Crc16, t0, "header packet CRC-16".into());
+            }
         }
         if !p.crc5_ok {
             self.flag(Rule::Crc5Lcw, t0, "link control word CRC-5".into());
@@ -2241,7 +2259,8 @@ impl Checker {
         let m = self.smask();
         self.max_seq[dir] = self.max_seq[dir].max(seq);
         let d = &mut self.d[dir];
-        if d.unacked.contains(&seq) {
+        let resent = d.unacked.contains(&seq);
+        if resent {
             if !p.lcw.dl {
                 self.flag(Rule::Retry, t0, format!("re-sent header packet seq {seq} without the DL bit"));
             }
@@ -2293,6 +2312,7 @@ impl Checker {
                         self.on_deferred(dir, t0, &dph);
                     }
                 }
+                Pkt::Dp(_) if resent && self.cfg.hub_ports[dir] => self.d[dir].resend_dph = true,
                 Pkt::Dp(dph) => self.d[dir].expect_dpp = Some((t1, dph, good)),
                 _ if good => {
                     self.pkt_df = p.lcw.df;
@@ -2308,6 +2328,14 @@ impl Checker {
         if self.cfg.hub_events {
             let tp = self.tick_ps();
             self.hub_ev.push(crate::hubchk::HubEv::Dpp { dir, t0: ps_of(t0, tp), t1: ps_of(t1, tp), len: data.len(), good: crc_ok && !abort && !short, edb: abort, data: data.iter().copied().take(16).collect() });
+        }
+        if self.d[dir].resend_dph {
+            self.d[dir].resend_dph = false;
+            // the payload of a re-sent data packet header: nothing (SuperSpeed) or a nullified payload (SuperSpeedPlus, DPPABORT without data), never the data again
+            if !(abort && data.is_empty()) {
+                self.flag(Rule::HubDppRetry, t0, format!("a hub port re-sent a data packet header and its payload of {} bytes (10.9.2.3: a hub shall not retransmit a DPP)", data.len()));
+            }
+            return;
         }
         let Some((hp_t1, dph, good)) = self.d[dir].expect_dpp.take() else {
             self.flag(Rule::DppFollowsDph, t0, "data packet payload without a header".into());
@@ -2457,6 +2485,15 @@ impl Checker {
                     Lc::GoU2 => UxK::U2,
                     _ => UxK::U3,
                 };
+                if self.cfg.hub_events {
+                    let tp = self.tick_ps();
+                    let ux = match k {
+                        UxK::U1 => 1,
+                        UxK::U2 => 2,
+                        UxK::U3 => 3,
+                    };
+                    self.hub_ev.push(crate::hubchk::HubEv::Lgo { dir, t: ps_of(t0, tp), ux });
+                }
                 if k == UxK::U3 && dir == 1 {
                     self.flag(Rule::U3Entry, t0, "LGO_U3 sent by the upstream port".into());
                 }
@@ -2676,6 +2713,11 @@ impl Checker {
                         }
                         if sd.len() == 8 && sd[0] == 0x00 && sd[1] == 5 {
                             self.allowed_addr.push(sd[2] & 0x7f);
+                            // a device that is addressed afresh starts every endpoint afresh (a hub above it may have reset it with a Hot Reset the link checker did not see)
+                            for e in 0..16 {
+                                self.d[0].out_next[e] = None;
+                                self.d[0].in_expect[e] = None;
+                            }
                         }
                     }
                 }
@@ -2753,10 +2795,10 @@ impl Checker {
             self.flag(Rule::IsoOutNoHandshake, t0, format!("device TP sub-type {} for isochronous OUT endpoint {e}: isochronous transactions have no handshake", t.sub));
         }
         if dir == 0 && t.sub == SUB_PING {
-            self.ping_pend = Some((t.ep, t.dir_in));
+            self.ping_pend.push_back((t.ep, t.dir_in));
         }
         if dir == 1 && t.sub == SUB_PINGRESP {
-            match self.ping_pend.take() {
+            match self.ping_pend.pop_front() {
                 None => self.flag(Rule::PingResponse, t0, "PING_RESPONSE without a PING".into()),
                 Some((ep, d)) => {
                     if ep != t.ep || d != t.dir_in {
@@ -3307,7 +3349,7 @@ impl Checker {
         self.pm2.u0(true);
         self.pm2.scr_bit = [false; 2];
         self.pm2.scr_off1 = false;
-        self.ping_pend = None;
+        self.ping_pend.clear();
         self.sp = [Sps::Disabled; 16];
         self.iso_open = [None; 16];
         self.iso_ack = [None; 16];

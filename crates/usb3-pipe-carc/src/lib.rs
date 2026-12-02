@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use usb3::checker::{CheckCfg, Checker, Encoder, LineItem};
 use usb3::code::{Dec, Rd, SUB, decode};
 use usb3::hdr::NOTIF_FUNCTION_WAKE;
-use usb3::hub::{C_PORT_CONNECTION, C_PORT_LINK_STATE, C_PORT_RESET, Hub, PC_CONNECTION, PC_LINK_STATE, PC_RESET, PORT_LINK_STATE, PORT_POWER, PORT_RESET, PS_CONNECTION, PS_ENABLE, PS_POWER, hub_descriptor, hub_device_descriptor};
+use usb3::hub::{BH_PORT_RESET, C_BH_PORT_RESET, PC_BH_RESET, PORT_U1_TIMEOUT, PORT_U2_TIMEOUT, C_PORT_CONNECTION, C_PORT_LINK_STATE, C_PORT_RESET, Hub, PC_CONNECTION, PC_LINK_STATE, PC_RESET, PORT_LINK_STATE, PORT_POWER, PORT_RESET, PS_CONNECTION, PS_ENABLE, PS_POWER, hub_descriptor, hub_device_descriptor};
 use usb3::mac::{Fault, G2_TICK_PS, Item, L, LbCmd, TICK_PS, Timing, Ux};
 use usb3::proto::{EP_ISO, EP_ISO_OUT, EP_STREAM, EP_STREAM_OUT, Host, ISO_MPS, Job};
 use usb3::sym::Sym;
@@ -283,10 +283,25 @@ struct LWire {
     start: u64,
     period: u64,
     syms: VecDeque<(u64, LineItem)>,
+    /// A cable of this one-way flight time (ps, README 7.48: the delay the hub's LDM measures): what is put on the wire appears at the far end `flight` later, in order.
+    flight: u64,
+    pend: VecDeque<(u64, LineItem, u64)>,
 }
 
 impl LWire {
+    fn with_flight(flight: u64) -> LWire {
+        LWire { flight, ..Default::default() }
+    }
+
     fn put(&mut self, item: LineItem, start: u64, period: u64) {
+        if self.flight != 0 {
+            self.pend.push_back((start + self.flight, item, period));
+        } else {
+            self.put_now(item, start, period);
+        }
+    }
+
+    fn put_now(&mut self, item: LineItem, start: u64, period: u64) {
         if matches!(item, LineItem::Code(_) | LineItem::Sym2(_) | LineItem::Code2(_) | LineItem::Sym22(..) | LineItem::Sym22One(..)) {
             self.item = None;
             self.syms.push_back((start, item));
@@ -298,6 +313,13 @@ impl LWire {
     }
 
     fn sample(&mut self, t: u64) -> LineItem {
+        while let Some(&(s, it, p)) = self.pend.front() {
+            if s >= t {
+                break;
+            }
+            self.pend.pop_front();
+            self.put_now(it, s, p);
+        }
         if let Some(&(s, it)) = self.syms.front()
             && s < t
         {
@@ -416,6 +438,8 @@ impl Foreign for Usb3PipeHost {
         let tseq = init.param_int("TSEQ_SETS").unwrap_or(65536) as u32;
         let quiet_cycles = init.param_int("QUIET").unwrap_or(6_000_000) as u64;
         let warm = init.param_int("WARM").unwrap_or(0) as u64;
+        // +USB3_WIRE=ns: the cable between the host and the first RTL hub has this one-way flight time (README 7.48: the Link Delay the hub's LDM measures and puts into its ITPs)
+        let wire_ps = init.plusarg("USB3_WIRE=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 1000;
         // NEG: the host is a SuperSpeedPlus port that negotiates (SCD1 / SCD2, LBPM, README 7.6) and capable of Gen 2x1 unless HCAP2 is 0; 0: the plain Gen 1x1 host
         let neg = init.param_int("NEG").unwrap_or(0) != 0;
         let hcap2 = init.param_int("HCAP2").unwrap_or(1) != 0;
@@ -616,9 +640,141 @@ impl Foreign for Usb3PipeHost {
                     host.jobs.push_back(Job::ExpectIn(ps(up, 0)));
                 }
             }
+            let hubt = init.param_int("HUBT").unwrap_or(0);
+            if hubt & 1 != 0 {
+                // README 7.48: PORT_U1_TIMEOUT / PORT_U2_TIMEOUT of the last hub's port 1 (10.4.2.1, 10.16.2.10): the idle link enters U1 after 4 us and U2 after 256 us (the status is U1 / U2), the
+                // timeout is cleared (0) before the link is woken by PORT_LINK_STATE U0, which a timer that is still armed would undo at once
+                let hub_addr = 9 + hubs as u16 - 1;
+                let hub_route: u32 = (0..hubs - 1).map(|j| 1u32 << (4 * j)).sum();
+                host.jobs.push_back(Job::SetTarget { route: hub_route, addr: hub_addr as u8 });
+                for (feature, value, wait_ns, wake_ns, st) in [(PORT_U1_TIMEOUT, 4u16, 30_000u64, 20_000u64, 1u16), (PORT_U2_TIMEOUT, 1, 700_000, 150_000, 2)] {
+                    host.jobs.push_back(setup(0x23, 3, u16::from(feature), 1 | (value << 8), 0));
+                    host.jobs.push_back(Job::Delay(host.mac.cfg.ns(wait_ns)));
+                    host.jobs.push_back(setup(0xa3, 0, 0, 1, 4));
+                    host.jobs.push_back(Job::ExpectIn(ps(up | (st << 5), 0)));
+                    host.jobs.push_back(setup(0x23, 3, u16::from(feature), 1, 0));
+                    host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), 1, 0));
+                    host.jobs.push_back(Job::Delay(host.mac.cfg.ns(wake_ns)));
+                    host.jobs.push_back(setup(0xa3, 0, 0, 1, 4));
+                    host.jobs.push_back(Job::ExpectIn(ps(up, 0)));
+                }
+            }
+            if hubt & 2 != 0 {
+                // README 7.48: BH_PORT_RESET of the last hub's port 1 (10.16.2.10): a Warm Reset of the downstream link (the device behind loses its address), C_BH_PORT_RESET once the link is back
+                // in U0 (the status shows no C_PORT_CONNECTION: the port is in its reset), then the device is enumerated again
+                let (dev_addr, hub_addr) = (init.param_int("ADDR").unwrap_or(5) as u8, 9 + hubs as u16 - 1);
+                let hub_route: u32 = (0..hubs - 1).map(|j| 1u32 << (4 * j)).sum();
+                host.jobs.push_back(Job::SetTarget { route: hub_route, addr: hub_addr as u8 });
+                host.jobs.push_back(setup(0x23, 3, u16::from(BH_PORT_RESET), 1, 0));
+                host.jobs.push_back(Job::Delay(host.mac.cfg.ns(700_000)));
+                host.jobs.push_back(setup(0xa3, 0, 0, 1, 4));
+                host.jobs.push_back(Job::ExpectIn(ps(up, PC_BH_RESET)));
+                host.jobs.push_back(setup(0x23, 1, u16::from(C_BH_PORT_RESET), 1, 0));
+                host.jobs.push_back(setup(0xa3, 0, 0, 1, 4));
+                host.jobs.push_back(Job::ExpectIn(ps(up, 0)));
+                host.jobs.push_back(Job::SetRoute(end_route));
+                host.enumerate_and_loopback(&sizes, dev_addr, seed + 2);
+            }
+            if hubt & 4 != 0 && hubs == 1 {
+                // README 7.48: a Hot Reset and a Warm Reset of the hub's own upstream link (10.3.1.6, 10.11): the hub is enumerated again (its address and depth are gone) and every downstream port
+                // reset its link as well (the device behind has lost its address too: it is enumerated again and loops data back)
+                let dev_addr = init.param_int("ADDR").unwrap_or(5) as u8;
+                for warm_reset in [false, true] {
+                    host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
+                    host.jobs.push_back(Job::SetRoute(0));
+                    host.jobs.push_back(if warm_reset { Job::WarmReset } else { Job::HotReset });
+                    for j in [
+                        setup(0x80, 6, 0x0100, 0, 18),
+                        Job::ExpectIn(hub_device_descriptor()),
+                        setup(0x00, 5, 9, 0, 0),
+                        setup(0x20, 12, 0, 0, 0),
+                        setup(0x00, 9, 1, 0, 0),
+                        setup(0x23, 3, u16::from(PORT_POWER), 1, 0),
+                        Job::Delay(host.mac.cfg.ns(if warm_reset { 900_000 } else { 400_000 })),
+                    ] {
+                        host.jobs.push_back(j);
+                    }
+                    host.jobs.push_back(Job::SetRoute(end_route));
+                    host.enumerate_and_loopback(&sizes, dev_addr, seed + 3);
+                }
+            }
+            if hubt & 8 != 0 {
+                // README 7.48: the Status Change endpoint of the last hub (10.13): no change bit set, the IN request is answered with NRDY; a PORT_RESET that completes sets C_PORT_RESET and the hub
+                // sends the ERDY; the bitmap names port 1 (twice: a change bit that is not cleared is reported again); after ClearPortFeature the endpoint answers NRDY again
+                let (dev_addr, hub_addr) = (init.param_int("ADDR").unwrap_or(5) as u8, 9 + hubs as u16 - 1);
+                let hub_route: u32 = (0..hubs - 1).map(|j| 1u32 << (4 * j)).sum();
+                host.jobs.push_back(Job::SetTarget { route: hub_route, addr: hub_addr as u8 });
+                for j in [
+                    Job::InArm,
+                    Job::Delay(host.mac.cfg.ns(5_000)),
+                    setup(0x23, 3, u16::from(PORT_RESET), 1, 0),
+                    Job::WaitErdy,
+                    setup(0xa3, 0, 0, 1, 4),
+                    Job::ExpectIn(ps(up, PC_RESET)),
+                    Job::BulkIn { expect: vec![0b10] },
+                    Job::BulkIn { expect: vec![0b10] },
+                    setup(0x23, 1, u16::from(C_PORT_RESET), 1, 0),
+                    Job::InArm,
+                    Job::Delay(host.mac.cfg.ns(5_000)),
+                ] {
+                    host.jobs.push_back(j);
+                }
+                host.jobs.push_back(Job::SetRoute(end_route));
+                host.enumerate_and_loopback(&sizes, dev_addr, seed + 4);
+            }
+            if hubt & 16 != 0 && hubs == 1 {
+                // README 7.48: remote wake through the hub (10.10): the device behind port 1 is suspended by the hub (PORT_LINK_STATE U3) and wakes by itself (U3_WAKE) with the upstream link awake
+                // (the hub answers at once) and with the upstream link in U3 as well (the hub wakes its own upstream link, then completes the downstream wake-up); FUNCTION_WAKE reaches the host
+                let (dev_addr, hub_addr) = (init.param_int("ADDR").unwrap_or(5) as u8, 9u16);
+                let data: Vec<u8> = (0..300u32).map(|i| (i * 5) as u8).collect();
+                let wake_en = Job::Control { setup: [0x01, 3, 0, 0, 0, 2, 0, 0], out: Vec::new() };
+                for hub_u3 in [false, true] {
+                    host.jobs.push_back(Job::SetTarget { route: end_route, addr: dev_addr });
+                    host.jobs.push_back(wake_en.clone());
+                    host.jobs.push_back(Job::SetTarget { route: 0, addr: hub_addr as u8 });
+                    if hub_u3 {
+                        host.jobs.push_back(wake_en.clone());
+                    }
+                    host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), 1 | (3 << 8), 0));
+                    if hub_u3 {
+                        host.jobs.push_back(Job::GoUx(Ux::U3));
+                        host.jobs.push_back(Job::WaitNotification(NOTIF_FUNCTION_WAKE));
+                        host.jobs.push_back(Job::WaitU0);
+                    } else {
+                        host.jobs.push_back(Job::WaitNotification(NOTIF_FUNCTION_WAKE));
+                    }
+                    host.jobs.push_back(Job::Delay(host.mac.cfg.ns(200_000)));
+                    host.jobs.push_back(Job::SetTarget { route: end_route, addr: dev_addr });
+                    host.jobs.push_back(Job::BulkOut(data.clone()));
+                    host.jobs.push_back(Job::BulkIn { expect: data.clone() });
+                }
+            }
             if dev2 {
             host.jobs.push_back(Job::SetRoute(2));
                 host.enumerate_and_loopback(&sizes, init.param_int("ADDR").unwrap_or(5) as u8 + 1, seed + 1);
+            }
+            if hubt & 32 != 0 && hubs == 1 && dev2 {
+                // README 7.48: the header packet buffers of the hub (10.7.4): the link of port 1 sleeps in U1; eight PINGs for the device behind it arrive while it wakes up (the hub holds them all: the Tx
+                // queue of four and the receive queue of four), then seven for port 1 and one for the device behind port 2: that one is routed at once although the Tx queue of port 1 is full
+                let (a1, a2) = (init.param_int("ADDR").unwrap_or(5) as u8, init.param_int("ADDR").unwrap_or(5) as u8 + 1);
+                host.jobs.push_back(Job::SetTarget { route: 0, addr: 9 });
+                host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), 1 | (1 << 8), 0));
+                host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
+                host.jobs.push_back(Job::PingBurst(vec![(1, a1, 0, -1); 8]));
+                host.jobs.push_back(Job::Delay(host.mac.cfg.ns(50_000)));
+                host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), 1 | (1 << 8), 0));
+                host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
+                let mut b = vec![(1u32, a1, 0u64, -1i16); 7];
+                b.push((2, a2, 1500, -1));
+                host.jobs.push_back(Job::PingBurst(b));
+                // both links asleep, PINGs for both devices alternate: their responses come back together and the upstream port arbitrates (10.8.6.2: the TP of the lower port first, the checker replays it)
+                host.jobs.push_back(Job::Delay(host.mac.cfg.ns(50_000)));
+                for port in [1u16, 2] {
+                    host.jobs.push_back(setup(0x23, 3, u16::from(PORT_LINK_STATE), port | (1 << 8), 0));
+                }
+                host.jobs.push_back(Job::Delay(host.mac.cfg.ns(30_000)));
+                let c: Vec<(u32, u8, u64, i16)> = (0..8).map(|i| if i % 2 == 0 { (1, a1, 0, -1) } else { (2, a2, 0, -1) }).collect();
+                host.jobs.push_back(Job::PingBurst(c));
             }
             host.job_timeout = 500_000_000;
         }
@@ -833,9 +989,15 @@ impl Foreign for Usb3PipeHost {
                     c.stream_out_eps = 1 << EP_STREAM_OUT;
                     c.hub = hub || hubr;
                     c.hub_events = hubr;
+                    c.hub_ports = [false, hubr];
+                    c.header_errors = u32::from(init.test_plusarg("USB3_HDRDECL"));
                     if hubr {
                         // the forwarding latency of the hubs below this link, in both directions (tHubDelay each way, README 7.47)
                         c.resp_extra_ns = HUB_RESP_EXTRA_NS * hubs as u64;
+                        if init.param_int("HUBT").unwrap_or(0) & 32 != 0 {
+                            // a PING for a link in U1 is answered after its exit (defined here: 20 us)
+                            c.resp_extra_ns += 20_000;
+                        }
                     }
                     c.iso_eps = 1 << EP_ISO;
                     c.iso_out_eps = 1 << EP_ISO_OUT;
@@ -863,8 +1025,8 @@ impl Foreign for Usb3PipeHost {
             }),
             enc: Encoder::default(),
             dec: LineDec { inv: [false; 2], rd: Rd::Minus, free: true, rd2: [Rd::Minus; 2], free2: [true; 2] },
-            h2d: LWire::default(),
-            d2h: LWire::default(),
+            h2d: LWire::with_flight(if hubr { wire_ps } else { 0 }),
+            d2h: LWire::with_flight(if hubr { wire_ps } else { 0 }),
             host_next: 0,
             enc_gen2: false,
             g2_out: false,
@@ -903,7 +1065,7 @@ impl Foreign for Usb3PipeHost {
                 phy_v: Phy::new(PhyTiming::default()),
                 pchk_d: PipeChecker::default(),
                 pchk_v: PipeChecker::default(),
-                chk: Checker::new(CheckCfg { tseq_sets: tseq, poll_timeout: poll_to, act_timeout: act_to, hub: true, hub_events: true, payload_errors: u32::from(init.test_plusarg("USB3_PAYDECL")), resp_extra_ns: if li % ndp == 0 && li / ndp < hubs { HUB_RESP_EXTRA_NS * (hubs - 1 - li / ndp) as u64 } else { 0 }, stream_eps: 1 << EP_STREAM, stream_out_eps: 1 << EP_STREAM_OUT, ..CheckCfg::default() }),
+                chk: Checker::new(CheckCfg { tseq_sets: tseq, poll_timeout: poll_to, act_timeout: act_to, hub: true, hub_events: true, hub_ports: [true, li % ndp == 0 && li / ndp + 1 < hubs], warm_class: if warm != 0 { warm / 12 } else { CheckCfg::default().warm_class }, treset: if warm != 0 { (warm * 8 / 10, warm * 12 / 10) } else { CheckCfg::default().treset }, treset_delay: if warm != 0 { (warm / 10, warm / 2) } else { CheckCfg::default().treset_delay }, payload_errors: u32::from(init.test_plusarg("USB3_PAYDECL")), header_errors: u32::from(init.test_plusarg("USB3_HDRDECL")), resp_extra_ns: (if li % ndp == 0 && li / ndp < hubs { HUB_RESP_EXTRA_NS * (hubs - 1 - li / ndp) as u64 } else { 0 }) + if init.param_int("HUBT").unwrap_or(0) & 32 != 0 { 20_000 } else { 0 }, stream_eps: 1 << EP_STREAM, stream_out_eps: 1 << EP_STREAM_OUT, ..CheckCfg::default() }),
                 ld: LineItem::Idle,
                 lv: LineItem::Idle,
                 od: PhySigs { rx_elec_idle: true, phy_status: true, ..Default::default() },
@@ -911,7 +1073,7 @@ impl Foreign for Usb3PipeHost {
             }).collect() },
             sp: (0..NLINKS).map(|i| [SidePorts::new(init, &format!("d{i}_")), SidePorts::new(init, &format!("v{i}_"))]).collect(),
             printed_h: 0,
-            hubchk: (0..hubs).map(|h| HubChecker::new(HubCfg { depth: h as u8, nports: ndp, w_hub_delay_ns: u64::from(RTL_HUB_DELAY_NS), link_delay_units: 0 })).collect(),
+            hubchk: (0..hubs).map(|h| HubChecker::new(HubCfg { depth: h as u8, nports: ndp, w_hub_delay_ns: u64::from(RTL_HUB_DELAY_NS), link_delay_units: 0, ldm_flight_ps: wire_ps, q_probe: if init.param_int("HUBT").unwrap_or(0) & 32 != 0 { 8 } else { 0 }, port_mbps: Vec::new(), warm_ps: if warm != 0 { warm * TICK_PS * 12 / 10 } else { 120_000_000_000 } })).collect(),
             n_hub_ports: ndp,
             comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false, npat: if neg && hcap2 { 17 } else { 9 }, ping_lane: init.plusarg("USB3_PINGLANE=").and_then(|v| v.parse().ok()).unwrap_or(0) }),
         }
@@ -1064,7 +1226,7 @@ impl Usb3PipeHost {
             }
             let end = |e: &HubEv| match e {
                 HubEv::Hp { t1, .. } | HubEv::Dpp { t1, .. } | HubEv::Lfps { t1, .. } => *t1,
-                HubEv::Link { t, .. } => *t,
+                HubEv::Link { t, .. } | HubEv::Lgo { t, .. } => *t,
             };
             evs.sort_by_key(|(_, e)| end(e));
             let hc = &mut self.hubchk[h];
@@ -1355,9 +1517,9 @@ impl Usb3PipeHost {
             io.print(&format!("USB3 E2E FAIL [{}]: {why}{hub}\n", self.name));
         } else {
             io.print(&format!(
-                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} sin_streams={} sin_pkts={} sin_bursts={} sin_retries={} sin_deferred={} sl_bcnt={} sl_bdat={} sl_brst={} hub_fwd={} hub_def={} hub_itp={} hub_rst={} hub_abt={} hub_ns={} cycles={} link_violations=0 pipe_violations=0\n",
+                "USB3 E2E PASS [{}] controls={} bulk_out={} bulk_in={} u1_entries={} u2_entries={} ux_exits={} recoveries={} itps={} hp_tx={} hp_rx={} ux_phase={} u3_entries={} dev_ux_entries={} dev_exits={} notifs={} hot_resets={} warm_resets={} streams={} iso_intervals={} iso_out={} streams_out={} so_retries={} so_bursts={} neg={} gen2={} gen1={} x2={} fb={} x1_end={} scd_dev={} comp_pats={} train_dev={} lb_exits={} bcnt={} bdat={} probes={} ec={} pol={} hpol={} scr_off={} lb_blk={} lb_berr={} hubfwd={} ldm={} sin_streams={} sin_pkts={} sin_bursts={} sin_retries={} sin_deferred={} sl_bcnt={} sl_bdat={} sl_brst={} hub_fwd={} hub_def={} hub_itp={} hub_rst={} hub_abt={} hub_ns={} hub_pm={} hub_prop={} hub_map={} hub_arb={} cycles={} link_violations=0 pipe_violations=0\n",
                 self.name, s.controls, s.bulk_out_bytes, s.bulk_in_bytes, m.u1_entries, m.u2_entries, m.ux_exits, m.recoveries, s.itps, m.hp_tx, m.hp_rx, self.ux_phase as u8,
-                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, s.sin_streams, s.sin_pkts, s.sin_bursts, s.sin_retries, s.sin_deferred, self.host.mac.loopback().bcnt_tx, self.host.mac.loopback().bdat_rx, self.host.mac.loopback().brst_rx, self.hubchk.iter().map(|h| h.forwarded).sum::<u64>(), self.hubchk.iter().map(|h| h.deferred).sum::<u64>(), self.hubchk.iter().map(|h| h.itps).sum::<u64>(), self.hubchk.iter().map(|h| h.resets).sum::<u64>(), self.hubchk.iter().map(|h| h.aborted).sum::<u64>(), self.hubchk.iter().map(|h| h.max_delay_ps).max().unwrap_or(0) / 1000, self.cyc
+                m.u3_entries, (m.u1_entries + m.u2_entries + m.u3_entries).saturating_sub(m.lgo_tx), m.ux_exits.saturating_sub(m.exits_initiated), s.notifications.len(), s.hot_resets, s.warm_resets, s.streams, s.iso_intervals, s.iso_out_intervals, s.streams_out, s.so_retries, s.so_bursts, self.neg as u8, self.g2_seen as u8, (self.neg && !self.g2_seen) as u8, self.x2_seen as u8, m.fallbacks, (!self.host.mac.x2_on()) as u8, self.lchk.scd_count(1), self.lchk.comp_patterns(), self.lchk.attempts[1], m.lb_exits, self.host.mac.bert_reports().len(), self.host.mac.loopback().bdat_tx, self.host.mac.loopback().probes, self.host.mac.bert_reports().iter().copied().max().unwrap_or(0), self.pol_mask, m.polarity_fixes, m.scr_off, self.host.mac.loopback().g2_rx_ok, self.host.mac.loopback().g2_rx_err, self.rig.as_ref().map_or(0, |r| r.hub.stats.down_forwarded + r.hub.stats.up_forwarded), self.host.ldm_resp.answered, s.sin_streams, s.sin_pkts, s.sin_bursts, s.sin_retries, s.sin_deferred, self.host.mac.loopback().bcnt_tx, self.host.mac.loopback().bdat_rx, self.host.mac.loopback().brst_rx, self.hubchk.iter().map(|h| h.forwarded).sum::<u64>(), self.hubchk.iter().map(|h| h.deferred).sum::<u64>(), self.hubchk.iter().map(|h| h.itps).sum::<u64>(), self.hubchk.iter().map(|h| h.resets).sum::<u64>(), self.hubchk.iter().map(|h| h.aborted).sum::<u64>(), self.hubchk.iter().map(|h| h.max_delay_ps).max().unwrap_or(0) / 1000, self.hubchk.iter().map(|h| h.pm_entries).sum::<u64>(), self.hubchk.iter().map(|h| h.props).sum::<u64>(), self.hubchk.iter().map(|h| h.status_maps).sum::<u64>(), self.hubchk.iter().map(|h| h.arbitrations).sum::<u64>(), self.cyc
             ));
         }
         io.print(&format!("USB3 RULES [{}] {}\n", self.name, ids.join(" ")));

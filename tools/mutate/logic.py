@@ -31,14 +31,14 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 # file -> package whose tests judge it. FAST: the test binaries that link the mutated module (pass 1); FULL=1 (--full): every binary of the package
 PKG = {
     "amba": "--lib --test bridges --test bridge_logic --test bridge_logic_lite --test bridge_logic_axiahb --test ahb_ic_logic --test ahb_models --test ahb_addr --test ahb_addr_exact --test ahb_rules",
-    "wishbone": "--lib --test wb_models --test wb_intercon --test wb_rules",
-    "avalon": "--lib --test av_models --test av_rules",
-    "tilelink": "--lib --test tl_bridges --test tl_net --test tl_models --test tl_uncached --test tl_coherent --test tl_rules",
+    "wishbone": "--lib --test wb_models --test wb_logic_w2a --test wb_logic_a2w --test wb_logic_x --test wb_intercon --test wb_rules",
+    "avalon": "--lib --test av_models --test av_logic --test av_rules",
+    "tilelink": "--lib --test tl_bridges --test tl_logic_a --test tl_logic_b --test tl_net --test tl_models --test tl_uncached --test tl_coherent --test tl_rules",
 }
 # files whose mutants need fewer test binaries than the package default (the others never link the module)
 FILE_FAST = {
-    "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_models --test tl_rules",
-    "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
+    "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
+    "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }
 FILES = {
     "crates/amba/src/bridge.rs": "amba",

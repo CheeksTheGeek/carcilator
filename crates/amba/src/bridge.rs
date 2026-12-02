@@ -109,7 +109,6 @@ impl AhbApb {
                 self.apb.pwuser = m.hwuser;
                 self.apb.psel = true;
                 self.psel[self.req.sel] = true;
-                self.apb.penable = false;
                 next = A2P::Setup;
             }
             A2P::Setup => {
@@ -124,8 +123,8 @@ impl AhbApb {
                     self.apb.pwakeup = false;
                     self.transfers += 1;
                     if s.pslverr && self.cfg.apb.has_slverr() {
+                        // the first ERROR cycle: HREADYOUT has been LOW since the address phase was taken, HRESP goes HIGH now
                         self.errors += 1;
-                        self.ahb.hready = false;
                         self.ahb.hresp = true;
                         next = A2P::ErrFirst;
                     } else {
@@ -138,25 +137,21 @@ impl AhbApb {
                         }
                         self.ahb.hrdata = r;
                         self.ahb.hready = true;
-                        self.ahb.hresp = false;
                         next = A2P::Idle;
                     }
                 }
             }
             A2P::ErrFirst => {
+                // the second ERROR cycle: HREADYOUT HIGH, HRESP stays HIGH, no data
                 self.ahb.hready = true;
-                self.ahb.hresp = true;
-                self.ahb.hrdata = vec![0; bus];
                 next = A2P::Idle;
             }
         }
-        // a completed response cycle (or idle): the address phase on the bus may be a new transfer
-        if matches!(self.st, A2P::Idle | A2P::ErrFirst) && hready_in && next == A2P::Idle {
-            if self.st == A2P::Idle {
-                self.ahb.hready = true;
-                self.ahb.hresp = false;
-                self.ahb.hrdata = vec![0; bus];
-            }
+        // idle, or the response cycle that has just ended: the address phase on the bus may be a new transfer (an `ErrFirst` clock cannot see HREADY HIGH: this bridge's own
+        // HREADYOUT, LOW in the first ERROR cycle, is the multiplexed HREADY)
+        if self.st == A2P::Idle && hready_in {
+            self.ahb.hresp = false;
+            self.ahb.hrdata = vec![0; bus];
             if hsel && m.htrans >= ahb::NONSEQ {
                 let sz = ahb_addr::size_bytes(m.hsize);
                 let off = m.haddr.wrapping_sub(self.cfg.base);

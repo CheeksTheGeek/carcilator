@@ -1,0 +1,217 @@
+crates/usbclass/src/cdc.rs:294:lit:8->7@294:21	crates/usbclass/src/cdc.rs	294	lit	CdcNotif	if x.len() < 8 || x.u8(0) != 0xA1 || x.len() != 8 + usize::from(x.u16(6)) || !(N	8->7@294:21	SURVIVED	
+crates/usbclass/src/msc.rs:302:invert:invert guard@302	crates/usbclass/src/msc.rs	302	invert	MscSerial	n < 12	invert guard@302	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:141:lit:2->1@141:29	crates/usbclass/src/msc.rs	141	lit	MscEndpoints	if f.eps.len() < 2 {	2->1@141:29	SURVIVED	
+crates/usbclass/src/msc.rs:302:lit:12->13@302:15	crates/usbclass/src/msc.rs	302	lit	MscSerial	if n < 12 {	12->13@302:15	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:302:lit:12->11@302:15	crates/usbclass/src/msc.rs	302	lit	MscSerial	if n < 12 {	12->11@302:15	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:302:cmp:<-><=@302:12	crates/usbclass/src/msc.rs	302	cmp	MscSerial	if n < 12 {	<-><=@302:12	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:301:lit:2->3@301:39	crates/usbclass/src/msc.rs	301	lit	MscSerial	let n = d.len().saturating_sub(2) / 2;	2->3@301:39	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:301:lit:2->1@301:39	crates/usbclass/src/msc.rs	301	lit	MscSerial	let n = d.len().saturating_sub(2) / 2;	2->1@301:39	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:301:lit:2->3@301:44	crates/usbclass/src/msc.rs	301	lit	MscSerial	let n = d.len().saturating_sub(2) / 2;	2->3@301:44	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:301:lit:2->1@301:44	crates/usbclass/src/msc.rs	301	lit	MscSerial	let n = d.len().saturating_sub(2) / 2;	2->1@301:44	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:invert:invert guard@307	crates/usbclass/src/msc.rs	307	invert	MscSerial	!(0x30..=0x39).contains(&c) && !(0x41..=0x46).cont	invert guard@307	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x39->58@307:24	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x39->58@307:24	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x30->49@307:17	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x30->49@307:17	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x41->66@307:48	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x41->66@307:48	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x41->64@307:48	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x41->64@307:48	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x39->56@307:24	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x39->56@307:24	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x30->47@307:17	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x30->47@307:17	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x46->71@307:55	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x46->71@307:55	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:lit:0x46->69@307:55	crates/usbclass/src/msc.rs	307	lit	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	0x46->69@307:55	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:307:logic:&&->||@307:43	crates/usbclass/src/msc.rs	307	logic	MscSerial	if !(0x30..=0x39).contains(&c) && !(0x41..=0x46).contains(&c) {	&&->||@307:43	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:306:lit:2->1@306:29	crates/usbclass/src/msc.rs	306	lit	MscSerial	let c = B(d).u16(2 + 2 * i);	2->1@306:29	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:306:lit:2->3@306:29	crates/usbclass/src/msc.rs	306	lit	MscSerial	let c = B(d).u16(2 + 2 * i);	2->3@306:29	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:306:lit:2->1@306:33	crates/usbclass/src/msc.rs	306	lit	MscSerial	let c = B(d).u16(2 + 2 * i);	2->1@306:33	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:306:lit:2->3@306:33	crates/usbclass/src/msc.rs	306	lit	MscSerial	let c = B(d).u16(2 + 2 * i);	2->3@306:33	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:529:lit:36->35@529:33	crates/usbclass/src/msc.rs	529	lit	ScsiInquiry	if d.len() < 36 {	36->35@529:33	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:357:logic:&&->||@357:37	crates/usbclass/src/msc.rs	357	logic	BotAccept	if !self.invalid && self.rec == Rec::Done {	&&->||@357:37	KILLED	msc_serial_and_stalls
+crates/usbclass/src/msc.rs:528:lit:36->35@528:28	crates/usbclass/src/msc.rs	528	lit	ScsiInquiry	if alloc >= 36 {	36->35@528:28	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:527:lit:3->4@527:46	crates/usbclass/src/msc.rs	527	lit	ScsiInquiry	let alloc = usize::from(b.u16(3).swap_bytes()).min(dtl);	3->4@527:46	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:526:lit:1->2@526:32	crates/usbclass/src/msc.rs	526	lit	ScsiInquiry	op::INQUIRY if b.u8(1) & 1 == 0 && host_in => {	1->2@526:32	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:526:lit:1->2@526:37	crates/usbclass/src/msc.rs	526	lit	ScsiInquiry	op::INQUIRY if b.u8(1) & 1 == 0 && host_in => {	1->2@526:37	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:526:lit:1->0@526:37	crates/usbclass/src/msc.rs	526	lit	ScsiInquiry	op::INQUIRY if b.u8(1) & 1 == 0 && host_in => {	1->0@526:37	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:526:lit:1->0@526:32	crates/usbclass/src/msc.rs	526	lit	ScsiInquiry	op::INQUIRY if b.u8(1) & 1 == 0 && host_in => {	1->0@526:32	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:526:logic:&&->||@526:44	crates/usbclass/src/msc.rs	526	logic	ScsiInquiry	op::INQUIRY if b.u8(1) & 1 == 0 && host_in => {	&&->||@526:44	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:536:lit:8->7@536:53	crates/usbclass/src/msc.rs	536	lit	ScsiCapacity	op::READ_CAPACITY10 if host_in && dtl >= 8 => {	8->7@536:53	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:536:logic:&&->||@536:43	crates/usbclass/src/msc.rs	536	logic	ScsiCapacity	op::READ_CAPACITY10 if host_in && dtl >= 8 => {	&&->||@536:43	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:542:lit:512->511@542:24	crates/usbclass/src/msc.rs	542	lit	ScsiCapacity	if bs < 512 || !bs.is_power_of_two() {	512->511@542:24	SURVIVED	
+crates/usbclass/src/msc.rs:550:lit:12->13@550:29	crates/usbclass/src/msc.rs	550	lit	ScsiCapacity	if d.len() < 12 {	12->13@550:29	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:550:cmp:<-><=@550:26	crates/usbclass/src/msc.rs	550	cmp	ScsiCapacity	if d.len() < 12 {	<-><=@550:26	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:549:lit:12->13@549:83	crates/usbclass/src/msc.rs	549	lit	ScsiCapacity	op::SERVICE_ACTION_IN16 if b.u8(1) & 0x1F == 0x10 && host_in && dtl >= 12 => {	12->13@549:83	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:550:lit:12->11@550:29	crates/usbclass/src/msc.rs	550	lit	ScsiCapacity	if d.len() < 12 {	12->11@550:29	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:549:cmp:>=->>@549:80	crates/usbclass/src/msc.rs	549	cmp	ScsiCapacity	op::SERVICE_ACTION_IN16 if b.u8(1) & 0x1F == 0x10 && host_in && dtl >= 12 => {	>=->>@549:80	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:549:lit:0x1F->30@549:49	crates/usbclass/src/msc.rs	549	lit	ScsiCapacity	op::SERVICE_ACTION_IN16 if b.u8(1) & 0x1F == 0x10 && host_in && dtl >= 12 => {	0x1F->30@549:49	SURVIVED	
+crates/usbclass/src/msc.rs:549:lit:12->11@549:83	crates/usbclass/src/msc.rs	549	lit	ScsiCapacity	op::SERVICE_ACTION_IN16 if b.u8(1) & 0x1F == 0x10 && host_in && dtl >= 12 => {	12->11@549:83	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:549:logic:&&->||@549:73	crates/usbclass/src/msc.rs	549	logic	ScsiCapacity	op::SERVICE_ACTION_IN16 if b.u8(1) & 0x1F == 0x10 && host_in && dtl >= 12 => {	&&->||@549:73	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:549:logic:&&->||@549:62	crates/usbclass/src/msc.rs	549	logic	ScsiCapacity	op::SERVICE_ACTION_IN16 if b.u8(1) & 0x1F == 0x10 && host_in && dtl >= 12 => {	&&->||@549:62	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:563:lit:18->17@563:44	crates/usbclass/src/msc.rs	563	lit	ScsiSense	if alloc >= 18 && d.len() < 18 {	18->17@563:44	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:563:lit:18->17@563:28	crates/usbclass/src/msc.rs	563	lit	ScsiSense	if alloc >= 18 && d.len() < 18 {	18->17@563:28	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:565:lit:8->7@565:37	crates/usbclass/src/msc.rs	565	lit	ScsiSense	} else if d.len() >= 8 && usize::from(B(d).u8(7)) + 8 != d.len() {	8->7@565:37	SURVIVED	
+crates/usbclass/src/msc.rs:565:cmp:>=->>@565:34	crates/usbclass/src/msc.rs	565	cmp	ScsiSense	} else if d.len() >= 8 && usize::from(B(d).u8(7)) + 8 != d.len() {	>=->>@565:34	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:565:lit:8->9@565:37	crates/usbclass/src/msc.rs	565	lit	ScsiSense	} else if d.len() >= 8 && usize::from(B(d).u8(7)) + 8 != d.len() {	8->9@565:37	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:568:lit:8->7@568:30	crates/usbclass/src/msc.rs	568	lit	ScsiSense	if d.len() >= 8 && !matches!(B(d).u8(0) & 0x7F, 0x70 | 0x71) {	8->7@568:30	SURVIVED	
+crates/usbclass/src/msc.rs:571:lit:3->2@571:51	crates/usbclass/src/msc.rs	571	lit	ScsiSenseKey	if self.expect_sense && d.len() >= 3 && B(d).u8(2) & 0xF == 0 {	3->2@571:51	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:571:cmp:>=->>@571:48	crates/usbclass/src/msc.rs	571	cmp	ScsiSenseKey	if self.expect_sense && d.len() >= 3 && B(d).u8(2) & 0xF == 0 {	>=->>@571:48	KILLED	msc_scsi_data_grids
+crates/usbclass/src/msc.rs:568:lit:0x7F->126@568:58	crates/usbclass/src/msc.rs	568	lit	ScsiSense	if d.len() >= 8 && !matches!(B(d).u8(0) & 0x7F, 0x70 | 0x71) {	0x7F->126@568:58	SURVIVED	
+crates/usbclass/src/msc.rs:571:lit:3->4@571:51	crates/usbclass/src/msc.rs	571	lit	ScsiSenseKey	if self.expect_sense && d.len() >= 3 && B(d).u8(2) & 0xF == 0 {	3->4@571:51	KILLED	msc_scsi_data_grids
+crates/usbclass/src/hid.rs:375:lit:1->0@375:19	crates/usbclass/src/hid.rs	375	lit	HidDesc	if n < 1 {	1->0@375:19	SURVIVED	
+crates/usbclass/src/hid.rs:520:lit:1->2@520:64	crates/usbclass/src/hid.rs	520	lit	HidStall	if dv.boot.is_some() && stalled && s.w_value <= 1 && s.w_length == 0 {	1->2@520:64	KILLED	hid_grids
+crates/usbclass/src/hid.rs:556:cmp:<-><=@556:40	crates/usbclass/src/hid.rs	556	cmp	HidIdle	if t.saturating_sub(*t0) < min {	<-><=@556:40	KILLED	hid_grids
+crates/usbclass/src/hid.rs:555:lit:9->10@555:33	crates/usbclass/src/hid.rs	555	lit	HidIdle	let min = (dur * 9 / 10).saturating_sub(2_000_000_000);	9->10@555:33	KILLED	hid_grids
+crates/usbclass/src/hid.rs:480:lit:0->1@480:59	crates/usbclass/src/hid.rs	480	lit	HidRequest	let got = if get { res.as_ref().map_or(0, |d| d.len()) } else { out.len() };	0->1@480:59	SURVIVED	
+crates/usbclass/src/hid.rs:555:lit:10->11@555:37	crates/usbclass/src/hid.rs	555	lit	HidIdle	let min = (dur * 9 / 10).saturating_sub(2_000_000_000);	10->11@555:37	KILLED	hid_grids
+crates/usbclass/src/hid.rs:555:lit:9->8@555:33	crates/usbclass/src/hid.rs	555	lit	HidIdle	let min = (dur * 9 / 10).saturating_sub(2_000_000_000);	9->8@555:33	KILLED	hid_grids
+crates/usbclass/src/hid.rs:555:lit:10->9@555:37	crates/usbclass/src/hid.rs	555	lit	HidIdle	let min = (dur * 9 / 10).saturating_sub(2_000_000_000);	10->9@555:37	KILLED	hid_grids
+crates/usbclass/src/hid.rs:555:lit:2_000_000_000->2000000001@555:56	crates/usbclass/src/hid.rs	555	lit	HidIdle	let min = (dur * 9 / 10).saturating_sub(2_000_000_000);	2_000_000_000->2000000001@555:56	KILLED	hid_grids
+crates/usbclass/src/hid.rs:555:lit:2_000_000_000->1999999999@555:56	crates/usbclass/src/hid.rs	555	lit	HidIdle	let min = (dur * 9 / 10).saturating_sub(2_000_000_000);	2_000_000_000->1999999999@555:56	KILLED	hid_grids
+crates/usbclass/src/hid.rs:554:lit:4_000_000_000->3999999999@554:47	crates/usbclass/src/hid.rs	554	lit	HidIdle	let dur = u64::from(dv.idle) * 4_000_000_000;	4_000_000_000->3999999999@554:47	KILLED	hid_grids
+crates/usbclass/src/hid.rs:554:lit:4_000_000_000->4000000001@554:47	crates/usbclass/src/hid.rs	554	lit	HidIdle	let dur = u64::from(dv.idle) * 4_000_000_000;	4_000_000_000->4000000001@554:47	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:1->0@564:46	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	1->0@564:46	KILLED	hid_grids
+crates/usbclass/src/hid.rs:565:logic:||->&&@565:28	crates/usbclass/src/hid.rs	565	logic	HidInReport	if d.len() < lo || d.len() > hi {	||->&&@565:28	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:1->2@564:46	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	1->2@564:46	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:8->7@564:52	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	8->7@564:52	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:3->2@564:68	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	3->2@564:68	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:8->9@564:55	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	8->9@564:55	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:3->4@564:68	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	3->4@564:68	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:cmp:==->!=@564:38	crates/usbclass/src/hid.rs	564	cmp	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	==->!=@564:38	KILLED	hid_grids
+crates/usbclass/src/hid.rs:568:lit:1->2@568:31	crates/usbclass/src/hid.rs	568	lit	HidInValue	if dv.boot == Some(1) && B(d).u8(1) != 0 {	1->2@568:31	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:8->7@564:71	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	8->7@564:71	KILLED	hid_grids
+crates/usbclass/src/hid.rs:564:lit:8->9@564:71	crates/usbclass/src/hid.rs	564	lit	HidInReport	let (lo, hi) = if dv.boot == Some(1) { (8, 8) } else { (3, 8) };	8->9@564:71	KILLED	hid_grids
+crates/usbclass/src/net.rs:266:lit:64->63@266:26	crates/usbclass/src/net.rs	266	lit	EcmDesc	if x.u16(8) < 64 {	64->63@266:26	KILLED	net_grids
+crates/usbclass/src/net.rs:266:lit:64->65@266:26	crates/usbclass/src/net.rs	266	lit	EcmDesc	if x.u16(8) < 64 {	64->65@266:26	KILLED	net_grids
+crates/usbclass/src/hid.rs:568:cmp:==->!=@568:23	crates/usbclass/src/hid.rs	568	cmp	HidInValue	if dv.boot == Some(1) && B(d).u8(1) != 0 {	==->!=@568:23	KILLED	hid_grids
+crates/usbclass/src/hid.rs:568:lit:1->0@568:31	crates/usbclass/src/hid.rs	568	lit	HidInValue	if dv.boot == Some(1) && B(d).u8(1) != 0 {	1->0@568:31	KILLED	hid_grids
+crates/usbclass/src/net.rs:266:cmp:<-><=@266:23	crates/usbclass/src/net.rs	266	cmp	EcmDesc	if x.u16(8) < 64 {	<-><=@266:23	KILLED	net_grids
+crates/usbclass/src/net.rs:368:lit:2048->2047@368:125	crates/usbclass/src/net.rs	368	lit	NcmParams	let bad = d.len() != 28 || B(d).u16(0) != 28 || p.formats & 1 == 0 || p.in_max <	2048->2047@368:125	KILLED	net_grids
+crates/usbclass/src/net.rs:386:lit:0xA1->162@386:40	crates/usbclass/src/net.rs	386	lit	NcmRequest	if s.bm_request_type != 0xA1 || s.w_length != 2 {	0xA1->162@386:40	KILLED	net_grids
+crates/usbclass/src/net.rs:368:lit:4->3@368:179	crates/usbclass/src/net.rs	368	lit	NcmParams	let bad = d.len() != 28 || B(d).u16(0) != 28 || p.formats & 1 == 0 || p.in_max <	4->3@368:179	SURVIVED	
+crates/usbclass/src/net.rs:368:lit:2048->2047@368:105	crates/usbclass/src/net.rs	368	lit	NcmParams	let bad = d.len() != 28 || B(d).u16(0) != 28 || p.formats & 1 == 0 || p.in_max <	2048->2047@368:105	KILLED	net_grids
+crates/usbclass/src/net.rs:368:lit:4->3@368:232	crates/usbclass/src/net.rs	368	lit	NcmParams	let bad = d.len() != 28 || B(d).u16(0) != 28 || p.formats & 1 == 0 || p.in_max <	4->3@368:232	SURVIVED	
+crates/usbclass/src/net.rs:386:lit:0xA1->160@386:40	crates/usbclass/src/net.rs	386	lit	NcmRequest	if s.bm_request_type != 0xA1 || s.w_length != 2 {	0xA1->160@386:40	KILLED	net_grids
+crates/usbclass/src/net.rs:386:invert:invert guard@386	crates/usbclass/src/net.rs	386	invert	NcmRequest	s.bm_request_type != 0xA1 || s.w_length != 2	invert guard@386	KILLED	net_grids
+crates/usbclass/src/net.rs:386:lit:2->3@386:62	crates/usbclass/src/net.rs	386	lit	NcmRequest	if s.bm_request_type != 0xA1 || s.w_length != 2 {	2->3@386:62	KILLED	net_grids
+crates/usbclass/src/net.rs:386:logic:||->&&@386:45	crates/usbclass/src/net.rs	386	logic	NcmRequest	if s.bm_request_type != 0xA1 || s.w_length != 2 {	||->&&@386:45	KILLED	net_grids
+crates/usbclass/src/net.rs:386:lit:2->1@386:62	crates/usbclass/src/net.rs	386	lit	NcmRequest	if s.bm_request_type != 0xA1 || s.w_length != 2 {	2->1@386:62	KILLED	net_grids
+crates/usbclass/src/net.rs:386:cmp:!=->==@386:59	crates/usbclass/src/net.rs	386	cmp	NcmRequest	if s.bm_request_type != 0xA1 || s.w_length != 2 {	!=->==@386:59	KILLED	net_grids
+crates/usbclass/src/net.rs:391:lit:8->9@391:82	crates/usbclass/src/net.rs	391	lit	NcmRequest	if s.bm_request_type != 0x21 || (s.w_length != 4 && s.w_length != 8) || out.len(	8->9@391:82	KILLED	net_grids
+crates/usbclass/src/net.rs:385:invert:invert arm@385	crates/usbclass/src/net.rs	385	invert	NcmRequest	self.ncm	invert arm@385	KILLED	net_grids
+crates/usbclass/src/net.rs:391:lit:8->7@391:82	crates/usbclass/src/net.rs	391	lit	NcmRequest	if s.bm_request_type != 0x21 || (s.w_length != 4 && s.w_length != 8) || out.len(	8->7@391:82	KILLED	net_grids
+crates/usbclass/src/net.rs:391:cmp:!=->==@391:79	crates/usbclass/src/net.rs	391	cmp	NcmRequest	if s.bm_request_type != 0x21 || (s.w_length != 4 && s.w_length != 8) || out.len(	!=->==@391:79	KILLED	net_grids
+crates/usbclass/src/net.rs:386:cmp:!=->==@386:37	crates/usbclass/src/net.rs	386	cmp	NcmRequest	if s.bm_request_type != 0xA1 || s.w_length != 2 {	!=->==@386:37	KILLED	net_grids
+crates/usbclass/src/uac.rs:226:lit:0->1@226:39	crates/usbclass/src/uac.rs	226	lit	UacFormat	let want_len = if n == 0 { 14 } else { 8 + 3 * n };	0->1@226:39	KILLED	uac_grids
+crates/usbclass/src/uac.rs:160:lit:2->3@160:61	crates/usbclass/src/uac.rs	160	lit	UacEntity	if ver == Ver::V3 && attr & 1 == 0 && attr & 2 != 0 {	2->3@160:61	SURVIVED	
+crates/usbclass/src/net.rs:436:cmp:!=->==@436:68	crates/usbclass/src/net.rs	436	cmp	NtbHeader	if n.fmt32 != self.fmt32 && n.issues.iter().all(|(r, _)| *r != Rule::NtbHeader) 	!=->==@436:68	SURVIVED	
+crates/usbclass/src/uac.rs:227:lit:0->1@227:65	crates/usbclass/src/uac.rs	227	lit	UacFormat	if x.len() != want_len || x.u8(3) != 1 || sub == 0 || u16::from(res) > u16::from	0->1@227:65	KILLED	uac_grids
+crates/usbclass/src/uac.rs:226:lit:14->15@226:43	crates/usbclass/src/uac.rs	226	lit	UacFormat	let want_len = if n == 0 { 14 } else { 8 + 3 * n };	14->15@226:43	KILLED	uac_grids
+crates/usbclass/src/uac.rs:233:lit:0->1@233:58	crates/usbclass/src/uac.rs	233	lit	UacFormat	if x.len() != 6 || x.u8(3) != 1 || sub == 0 || u16::from(res) > u16::from(sub) *	0->1@233:58	KILLED	uac_grids
+crates/usbclass/src/uac.rs:531:lit:0x1F->30@531:35	crates/usbclass/src/uac.rs	531	lit	UacRate,UacRequest	if s.bm_request_type & 0x1F == 2 && cn == 1 && matches!(s.b_request, 0x01 | 0x81	0x1F->30@531:35	KILLED	uac_grids
+crates/usbclass/src/uac.rs:226:lit:14->13@226:43	crates/usbclass/src/uac.rs	226	lit	UacFormat	let want_len = if n == 0 { 14 } else { 8 + 3 * n };	14->13@226:43	KILLED	uac_grids
+crates/usbclass/src/uac.rs:539:lit:16->17@539:106	crates/usbclass/src/uac.rs	539	lit	UacRequest	let r = u32::from(B(d).u8(0)) | u32::from(B(d).u8(1)) << 8 | u32::from(B(d).u8(2	16->17@539:106	KILLED	uac_grids
+crates/usbclass/src/uac.rs:614:lit:9->8@614:30	crates/usbclass/src/uac.rs	614	lit	UacFeedback	if v * 10 < nominal * 9 || v * 10 > nominal * 11 {	9->8@614:30	KILLED	uac_grids
+crates/usbclass/src/uac.rs:614:lit:10->11@614:15	crates/usbclass/src/uac.rs	614	lit	UacFeedback	if v * 10 < nominal * 9 || v * 10 > nominal * 11 {	10->11@614:15	KILLED	uac_grids
+crates/usbclass/src/uac.rs:614:cmp:<-><=@614:17	crates/usbclass/src/uac.rs	614	cmp	UacFeedback	if v * 10 < nominal * 9 || v * 10 > nominal * 11 {	<-><=@614:17	SURVIVED	
+crates/usbclass/src/uac.rs:614:cmp:>->>=@614:41	crates/usbclass/src/uac.rs	614	cmp	UacFeedback	if v * 10 < nominal * 9 || v * 10 > nominal * 11 {	>->>=@614:41	SURVIVED	
+crates/usbclass/src/uac.rs:612:lit:0->1@612:109	crates/usbclass/src/uac.rs	612	lit	UacFeedback	let (v, nominal) = if self.hs { (u64::from(b.u32(0)), (rate << 16) / 8000) } els	0->1@612:109	KILLED	uac_grids
+crates/usbclass/src/uac.rs:612:lit:1000->1001@612:156	crates/usbclass/src/uac.rs	612	lit	UacFeedback	let (v, nominal) = if self.hs { (u64::from(b.u32(0)), (rate << 16) / 8000) } els	1000->1001@612:156	KILLED	uac_grids
+crates/usbclass/src/uac.rs:612:lit:1000->999@612:156	crates/usbclass/src/uac.rs	612	lit	UacFeedback	let (v, nominal) = if self.hs { (u64::from(b.u32(0)), (rate << 16) / 8000) } els	1000->999@612:156	KILLED	uac_grids
+crates/usbclass/src/uac.rs:612:lit:8000->7999@612:77	crates/usbclass/src/uac.rs	612	lit	UacFeedback	let (v, nominal) = if self.hs { (u64::from(b.u32(0)), (rate << 16) / 8000) } els	8000->7999@612:77	SURVIVED	
+crates/usbclass/src/uac.rs:612:lit:8000->8001@612:77	crates/usbclass/src/uac.rs	612	lit	UacFeedback	let (v, nominal) = if self.hs { (u64::from(b.u32(0)), (rate << 16) / 8000) } els	8000->8001@612:77	SURVIVED	
+crates/usbclass/src/uac.rs:627:cmp:>->>=@627:96	crates/usbclass/src/uac.rs	627	cmp	UacData	Ev::IsoOut { ep, data } if *ep & 0xF == self.data_ep && self.alt != 0 && (data.l	>->>=@627:96	KILLED	uac_grids
+crates/usbclass/src/uac4.rs:20:lit:10->11@20:15	crates/usbclass/src/uac4.rs	20	lit	UacExt	if l < 10 || i + l > blob.len() {	10->11@20:15	SURVIVED	
+crates/usbclass/src/uac4.rs:29:lit:0x12->19@29:17	crates/usbclass/src/uac4.rs	29	lit	UacExt	if !(1..=0x12).contains(&sub) && sub != 0xFF && sub != 0x101 && sub != 0x102 && 	0x12->19@29:17	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uac4.rs:20:cmp:<-><=@20:12	crates/usbclass/src/uac4.rs	20	cmp	UacExt	if l < 10 || i + l > blob.len() {	<-><=@20:12	SURVIVED	
+crates/usbclass/src/uac4.rs:29:lit:0x101->256@29:63	crates/usbclass/src/uac4.rs	29	lit	UacExt	if !(1..=0x12).contains(&sub) && sub != 0xFF && sub != 0x101 && sub != 0x102 && 	0x101->256@29:63	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uac4.rs:20:lit:10->9@20:15	crates/usbclass/src/uac4.rs	20	lit	UacExt	if l < 10 || i + l > blob.len() {	10->9@20:15	SURVIVED	
+crates/usbclass/src/uac4.rs:29:lit:0x201->512@29:95	crates/usbclass/src/uac4.rs	29	lit	UacExt	if !(1..=0x12).contains(&sub) && sub != 0xFF && sub != 0x101 && sub != 0x102 && 	0x201->512@29:95	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uac4.rs:29:lit:0x101->258@29:63	crates/usbclass/src/uac4.rs	29	lit	UacExt	if !(1..=0x12).contains(&sub) && sub != 0xFF && sub != 0x101 && sub != 0x102 && 	0x101->258@29:63	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uac4.rs:32:lit:6->5@32:23	crates/usbclass/src/uac4.rs	32	lit	UacExt	let id = d.u16(6);	6->5@32:23	SURVIVED	
+crates/usbclass/src/uvc.rs:165:lit:8->7@165:82	crates/usbclass/src/uvc.rs	165	lit	UvcTerminal	let want = if camera { 15 + usize::from(B(d).u8(14)) } else { 8 };	8->7@165:82	SURVIVED	
+crates/usbclass/src/uvc.rs:251:cmp:<=-><@251:48	crates/usbclass/src/uvc.rs	251	cmp	UvcEndpoint	if e.ty() != 1 || !e.is_in() || mps <= last {	<=-><@251:48	SURVIVED	
+crates/usbclass/src/uvc.rs:296:lit:1->2@296:58	crates/usbclass/src/uvc.rs	296	lit	UvcProbe	if p.format == 0 || p.format > self.s.formats.max(1) {	1->2@296:58	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uvc.rs:250:lit:0x7FF->2046@250:42	crates/usbclass/src/uvc.rs	250	lit	UvcEndpoint	let mps = usize::from(e.mps & 0x7FF) * (1 + usize::from((e.mps >> 11) & 3));	0x7FF->2046@250:42	SURVIVED	
+crates/usbclass/src/uvc.rs:303:lit:0->1@303:33	crates/usbclass/src/uvc.rs	303	lit	UvcProbe	if !set || p.interval != 0 {	0->1@303:33	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uvc.rs:315:lit:0->1@315:110	crates/usbclass/src/uvc.rs	315	lit	UvcProbe	if p.max_payload == 0 || p.max_payload as usize > self.s.alts.iter().map(|a| a.1	0->1@315:110	SURVIVED	
+crates/usbclass/src/uvc.rs:296:lit:1->0@296:58	crates/usbclass/src/uvc.rs	296	lit	UvcProbe	if p.format == 0 || p.format > self.s.formats.max(1) {	1->0@296:58	SURVIVED	
+crates/usbclass/src/uvc.rs:362:lit:0->1@362:83	crates/usbclass/src/uvc.rs	362	lit	UvcProbe	if q.format != 0 && q.format != p.format || q.frame != 0 && q.frame != p.frame {	0->1@362:83	SURVIVED	
+crates/usbclass/src/uvc.rs:362:lit:0->1@362:43	crates/usbclass/src/uvc.rs	362	lit	UvcProbe	if q.format != 0 && q.format != p.format || q.frame != 0 && q.frame != p.frame {	0->1@362:43	SURVIVED	
+crates/usbclass/src/uvc.rs:362:cmp:!=->==@362:40	crates/usbclass/src/uvc.rs	362	cmp	UvcProbe	if q.format != 0 && q.format != p.format || q.frame != 0 && q.frame != p.frame {	!=->==@362:40	SURVIVED	
+crates/usbclass/src/uvc.rs:362:cmp:!=->==@362:80	crates/usbclass/src/uvc.rs	362	cmp	UvcProbe	if q.format != 0 && q.format != p.format || q.frame != 0 && q.frame != p.frame {	!=->==@362:80	SURVIVED	
+crates/usbclass/src/uvc.rs:362:logic:||->&&@362:69	crates/usbclass/src/uvc.rs	362	logic	UvcProbe	if q.format != 0 && q.format != p.format || q.frame != 0 && q.frame != p.frame {	||->&&@362:69	SURVIVED	
+crates/usbclass/src/uvc.rs:390:lit:2->3@390:13	crates/usbclass/src/uvc.rs	390	lit	UvcPayloadHeader	if !(2..=12).contains(&hl) || hl != want || hl > d.len() || info & 0x80 == 0 {	2->3@390:13	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uvc.rs:390:lit:2->1@390:13	crates/usbclass/src/uvc.rs	390	lit	UvcPayloadHeader	if !(2..=12).contains(&hl) || hl != want || hl > d.len() || info & 0x80 == 0 {	2->1@390:13	SURVIVED	
+crates/usbclass/src/uvc.rs:390:lit:12->13@390:17	crates/usbclass/src/uvc.rs	390	lit	UvcPayloadHeader	if !(2..=12).contains(&hl) || hl != want || hl > d.len() || info & 0x80 == 0 {	12->13@390:17	SURVIVED	
+crates/usbclass/src/uvc.rs:390:cmp:>->>=@390:54	crates/usbclass/src/uvc.rs	390	cmp	UvcPayloadHeader	if !(2..=12).contains(&hl) || hl != want || hl > d.len() || info & 0x80 == 0 {	>->>=@390:54	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uvc.rs:389:lit:6->7@389:56	crates/usbclass/src/uvc.rs	389	lit	UvcPayloadHeader	let want = 2 + 4 * usize::from(info >> 2 & 1) + 6 * usize::from(info >> 3 & 1);	6->7@389:56	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uvc.rs:390:lit:12->11@390:17	crates/usbclass/src/uvc.rs	390	lit	UvcPayloadHeader	if !(2..=12).contains(&hl) || hl != want || hl > d.len() || info & 0x80 == 0 {	12->11@390:17	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uvc.rs:389:lit:6->5@389:56	crates/usbclass/src/uvc.rs	389	lit	UvcPayloadHeader	let want = 2 + 4 * usize::from(info >> 2 & 1) + 6 * usize::from(info >> 3 & 1);	6->5@389:56	KILLED	uac4_and_uvc_grids
+crates/usbclass/src/uvc.rs:404:cmp:!=->==@404:27	crates/usbclass/src/uvc.rs	404	cmp	UvcFrame	let fid = info & 1 != 0;	!=->==@404:27	SURVIVED	
+crates/usbclass/src/uvc.rs:404:lit:0->1@404:30	crates/usbclass/src/uvc.rs	404	lit	UvcFrame	let fid = info & 1 != 0;	0->1@404:30	SURVIVED	
+crates/usbclass/src/uvc.rs:411:cmp:>->>=@411:51	crates/usbclass/src/uvc.rs	411	cmp	UvcFrame	if self.fid == Some(fid) && self.frames > 0 {	>->>=@411:51	SURVIVED	
+crates/usbclass/src/uasp.rs:153:lit:0x7FF->2046@153:23	crates/usbclass/src/uasp.rs	153	lit	UaspStreams	if e.mps & 0x7FF != 0 && (e.companion().is_some() || e.mps >= 1024) {	0x7FF->2046@153:23	SURVIVED	
+crates/usbclass/src/uasp.rs:273:lit:0x28->41@273:29	crates/usbclass/src/uasp.rs	273	lit	UaspSense	if b.u8(6) > 0x28 || matches!(b.u8(6), 1 | 3..=7) || (b.u8(6) == 2 && d.len() ==	0x28->41@273:29	KILLED	uasp_grids
+crates/usbclass/src/uasp.rs:195:lit:4->5@195:48	crates/usbclass/src/uasp.rs	195	lit	UaspIu	let extra = usize::from(b.u8(6) >> 2) * 4;	4->5@195:48	KILLED	uasp_grids
+crates/usbclass/src/uasp.rs:153:lit:1024->1023@153:74	crates/usbclass/src/uasp.rs	153	lit	UaspStreams	if e.mps & 0x7FF != 0 && (e.companion().is_some() || e.mps >= 1024) {	1024->1023@153:74	SURVIVED	
+crates/usbclass/src/uasp.rs:195:lit:4->3@195:48	crates/usbclass/src/uasp.rs	195	lit	UaspIu	let extra = usize::from(b.u8(6) >> 2) * 4;	4->3@195:48	KILLED	uasp_grids
+crates/usbclass/src/uasp.rs:273:cmp:>->>=@273:26	crates/usbclass/src/uasp.rs	273	cmp	UaspSense	if b.u8(6) > 0x28 || matches!(b.u8(6), 1 | 3..=7) || (b.u8(6) == 2 && d.len() ==	>->>=@273:26	KILLED	uasp_grids
+crates/usbclass/src/uasp.rs:273:lit:0x28->39@273:29	crates/usbclass/src/uasp.rs	273	lit	UaspSense	if b.u8(6) > 0x28 || matches!(b.u8(6), 1 | 3..=7) || (b.u8(6) == 2 && d.len() ==	0x28->39@273:29	KILLED	uasp_grids
+crates/usbclass/src/uasp.rs:280:cmp:!=->==@280:33	crates/usbclass/src/uasp.rs	280	cmp	UaspTm	if !c.tm && code != RESP_INVALID_IU && code != RESP_OVERLAPPED {	!=->==@280:33	KILLED	uasp_grids
+crates/usbclass/src/inst.rs:87:lit:1->0@87:11	crates/usbclass/src/inst.rs	87	lit	BbCap	if n < 1 || c.len() != 44 + 4 * n {	1->0@87:11	KILLED	inst_grids
+crates/usbclass/src/inst.rs:87:lit:1->2@87:11	crates/usbclass/src/inst.rs	87	lit	BbCap	if n < 1 || c.len() != 44 + 4 * n {	1->2@87:11	KILLED	inst_grids
+crates/usbclass/src/uasp.rs:280:cmp:!=->==@280:60	crates/usbclass/src/uasp.rs	280	cmp	UaspTm	if !c.tm && code != RESP_INVALID_IU && code != RESP_OVERLAPPED {	!=->==@280:60	KILLED	uasp_grids
+crates/usbclass/src/uasp.rs:293:lit:0->1@293:29	crates/usbclass/src/uasp.rs	293	lit	UaspTag	if self.ss && sid == 0 {	0->1@293:29	SURVIVED	
+crates/usbclass/src/inst.rs:107:lit:4->5@107:22	crates/usbclass/src/inst.rs	107	lit	BbCap	if b.u16(44 + 4 * k) == 0 {	4->5@107:22	KILLED	inst_grids
+crates/usbclass/src/inst.rs:87:cmp:<-><=@87:8	crates/usbclass/src/inst.rs	87	cmp	BbCap	if n < 1 || c.len() != 44 + 4 * n {	<-><=@87:8	KILLED	inst_grids
+crates/usbclass/src/inst.rs:107:lit:44->45@107:17	crates/usbclass/src/inst.rs	107	lit	BbCap	if b.u16(44 + 4 * k) == 0 {	44->45@107:17	KILLED	inst_grids
+crates/usbclass/src/inst.rs:107:lit:4->3@107:22	crates/usbclass/src/inst.rs	107	lit	BbCap	if b.u16(44 + 4 * k) == 0 {	4->3@107:22	KILLED	inst_grids
+crates/usbclass/src/inst.rs:247:lit:3->4@247:42	crates/usbclass/src/inst.rs	247	lit	TmcIface	if f.eps.iter().any(|e| e.ty() == 3 && !e.is_in()) || f.eps.len() > 3 {	3->4@247:42	SURVIVED	
+crates/usbclass/src/inst.rs:395:lit:4->3@395:42	crates/usbclass/src/inst.rs	395	lit	TmcOutHeader	if d.len() != 12 || b.u32(4) == 0 || b.u8(8) & 0xFD != 0 || b.sub(10, 2).bytes()	4->3@395:42	SURVIVED	
+crates/usbclass/src/inst.rs:247:logic:||->&&@247:59	crates/usbclass/src/inst.rs	247	logic	TmcIface	if f.eps.iter().any(|e| e.ty() == 3 && !e.is_in()) || f.eps.len() > 3 {	||->&&@247:59	SURVIVED	
+crates/usbclass/src/inst.rs:247:lit:3->4@247:76	crates/usbclass/src/inst.rs	247	lit	TmcIface	if f.eps.iter().any(|e| e.ty() == 3 && !e.is_in()) || f.eps.len() > 3 {	3->4@247:76	SURVIVED	
+crates/usbclass/src/inst.rs:390:lit:0->1@390:24	crates/usbclass/src/inst.rs	390	lit	TmcOutHeader	if n == 0 || d.len() != 12usize.saturating_add(n.div_ceil(4).saturating_mul(4)) 	0->1@390:24	KILLED	inst_grids
+crates/usbclass/src/inst.rs:375:lit:12->11@375:21	crates/usbclass/src/inst.rs	375	lit	TmcOutHeader	if d.len() < 12 {	12->11@375:21	SURVIVED	
+crates/usbclass/src/inst.rs:407:lit:12->13@407:21	crates/usbclass/src/inst.rs	407	lit	TmcInHeader	if d.len() < 12 || b.u8(0) != 2 || b.u8(1) != tag || b.u8(2) != !tag || b.u8(3) 	12->13@407:21	KILLED	inst_grids
+crates/usbclass/src/inst.rs:407:lit:12->11@407:21	crates/usbclass/src/inst.rs	407	lit	TmcInHeader	if d.len() < 12 || b.u8(0) != 2 || b.u8(1) != tag || b.u8(2) != !tag || b.u8(3) 	12->11@407:21	SURVIVED	
+crates/usbclass/src/inst.rs:395:lit:2->3@395:86	crates/usbclass/src/inst.rs	395	lit	TmcOutHeader	if d.len() != 12 || b.u32(4) == 0 || b.u8(8) & 0xFD != 0 || b.sub(10, 2).bytes()	2->3@395:86	SURVIVED	
+crates/usbclass/src/inst.rs:407:cmp:<-><=@407:18	crates/usbclass/src/inst.rs	407	cmp	TmcInHeader	if d.len() < 12 || b.u8(0) != 2 || b.u8(1) != tag || b.u8(2) != !tag || b.u8(3) 	<-><=@407:18	KILLED	inst_grids
+crates/usbclass/src/inst.rs:514:lit:5->6@514:37	crates/usbclass/src/inst.rs	514	lit	SicIface	if b.u8(4) == CLS_IMAGE && (b.u8(5) != 0 || b.u8(6) != 0) {	5->6@514:37	KILLED	inst_grids
+crates/usbclass/src/inst.rs:514:lit:4->3@514:12	crates/usbclass/src/inst.rs	514	lit	SicIface	if b.u8(4) == CLS_IMAGE && (b.u8(5) != 0 || b.u8(6) != 0) {	4->3@514:12	KILLED	inst_grids
+crates/usbclass/src/inst.rs:424:logic:&&->||@424:71	crates/usbclass/src/inst.rs	424	logic	TmcCaps	Ev::Ctl { s, res: Ok(d), .. } if s.bm_request_type == 0xA1 && s.b_request == 7 =	&&->||@424:71	SURVIVED	
+crates/usbclass/src/inst.rs:426:lit:18->19@426:83	crates/usbclass/src/inst.rs	426	lit	TmcCaps	if d.len() != 24 || b.u8(0) != 1 || b.u16(2) != 0x0100 || b.sub(6, 18).bytes().i	18->19@426:83	SURVIVED	
+crates/usbclass/src/inst.rs:514:lit:6->5@514:53	crates/usbclass/src/inst.rs	514	lit	SicIface	if b.u8(4) == CLS_IMAGE && (b.u8(5) != 0 || b.u8(6) != 0) {	6->5@514:53	KILLED	inst_grids
+crates/usbclass/src/inst.rs:634:lit:12->11@634:21	crates/usbclass/src/inst.rs	634	lit	SicContainer	if d.len() < 12 {	12->11@634:21	KILLED	inst_grids
+crates/usbclass/src/inst.rs:514:logic:||->&&@514:45	crates/usbclass/src/inst.rs	514	logic	SicIface	if b.u8(4) == CLS_IMAGE && (b.u8(5) != 0 || b.u8(6) != 0) {	||->&&@514:45	KILLED	inst_grids
+crates/usbclass/src/inst.rs:642:lit:0xFFFF_FFFF->4294967294@642:47	crates/usbclass/src/inst.rs	642	lit	SicContainer	if len as usize != d.len() && !(len == 0xFFFF_FFFF && ty == 2) {	0xFFFF_FFFF->4294967294@642:47	KILLED	inst_grids
+crates/usbclass/src/inst.rs:642:lit:2->3@642:68	crates/usbclass/src/inst.rs	642	lit	SicContainer	if len as usize != d.len() && !(len == 0xFFFF_FFFF && ty == 2) {	2->3@642:68	KILLED	inst_grids
+crates/usbclass/src/inst.rs:651:lit:5->6@651:30	crates/usbclass/src/inst.rs	651	lit	SicContainer	if d.len() > 12 + 5 * 4 {	5->6@651:30	KILLED	inst_grids
+crates/usbclass/src/inst.rs:642:lit:2->1@642:68	crates/usbclass/src/inst.rs	642	lit	SicContainer	if len as usize != d.len() && !(len == 0xFFFF_FFFF && ty == 2) {	2->1@642:68	KILLED	inst_grids
+crates/usbclass/src/inst.rs:651:lit:12->13@651:25	crates/usbclass/src/inst.rs	651	lit	SicContainer	if d.len() > 12 + 5 * 4 {	12->13@651:25	KILLED	inst_grids
+crates/usbclass/src/inst.rs:651:lit:12->11@651:25	crates/usbclass/src/inst.rs	651	lit	SicContainer	if d.len() > 12 + 5 * 4 {	12->11@651:25	KILLED	inst_grids
+crates/usbclass/src/inst.rs:642:cmp:==->!=@642:65	crates/usbclass/src/inst.rs	642	cmp	SicContainer	if len as usize != d.len() && !(len == 0xFFFF_FFFF && ty == 2) {	==->!=@642:65	KILLED	inst_grids
+crates/usbclass/src/inst.rs:651:lit:4->5@651:34	crates/usbclass/src/inst.rs	651	lit	SicContainer	if d.len() > 12 + 5 * 4 {	4->5@651:34	KILLED	inst_grids
+crates/usbclass/src/inst.rs:651:lit:5->4@651:30	crates/usbclass/src/inst.rs	651	lit	SicContainer	if d.len() > 12 + 5 * 4 {	5->4@651:30	KILLED	inst_grids
+crates/usbclass/src/inst.rs:651:lit:4->3@651:34	crates/usbclass/src/inst.rs	651	lit	SicContainer	if d.len() > 12 + 5 * 4 {	4->3@651:34	KILLED	inst_grids
+crates/usbclass/src/inst.rs:651:cmp:>->>=@651:22	crates/usbclass/src/inst.rs	651	cmp	SicContainer	if d.len() > 12 + 5 * 4 {	>->>=@651:22	KILLED	inst_grids
+crates/usbclass/src/inst.rs:671:lit:0x3000->12287@671:29	crates/usbclass/src/inst.rs	671	lit	SicPhase	if !(0x2000..0x3000).contains(&code) {	0x3000->12287@671:29	KILLED	inst_grids
+crates/usbclass/src/inst.rs:671:lit:0x3000->12289@671:29	crates/usbclass/src/inst.rs	671	lit	SicPhase	if !(0x2000..0x3000).contains(&code) {	0x3000->12289@671:29	KILLED	inst_grids
+crates/usbclass/src/inst.rs:671:lit:0x2000->8191@671:21	crates/usbclass/src/inst.rs	671	lit	SicPhase	if !(0x2000..0x3000).contains(&code) {	0x2000->8191@671:21	KILLED	inst_grids
+crates/usbclass/src/inst.rs:695:lit:24->25@695:45	crates/usbclass/src/inst.rs	695	lit	SicEvent	if d.len() < 12 || d.len() > 24 || b.u16(4) != 4 || b.u32(0) as usize != d.len()	24->25@695:45	SURVIVED	
+crates/usbclass/src/inst.rs:695:lit:24->23@695:45	crates/usbclass/src/inst.rs	695	lit	SicEvent	if d.len() < 12 || d.len() > 24 || b.u16(4) != 4 || b.u32(0) as usize != d.len()	24->23@695:45	SURVIVED	
+crates/usbclass/src/inst.rs:695:lit:4->5@695:117	crates/usbclass/src/inst.rs	695	lit	SicEvent	if d.len() < 12 || d.len() > 24 || b.u16(4) != 4 || b.u32(0) as usize != d.len()	4->5@695:117	SURVIVED	
+crates/usbclass/src/inst.rs:695:lit:12->11@695:29	crates/usbclass/src/inst.rs	695	lit	SicEvent	if d.len() < 12 || d.len() > 24 || b.u16(4) != 4 || b.u32(0) as usize != d.len()	12->11@695:29	SURVIVED	
+crates/usbclass/src/inst.rs:767:lit:64->65@767:65	crates/usbclass/src/inst.rs	767	lit	MbimDesc	if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(8) < 2048 {	64->65@767:65	KILLED	inst_grids
+crates/usbclass/src/inst.rs:695:lit:4->3@695:117	crates/usbclass/src/inst.rs	695	lit	SicEvent	if d.len() < 12 || d.len() > 24 || b.u16(4) != 4 || b.u32(0) as usize != d.len()	4->3@695:117	SURVIVED	
+crates/usbclass/src/inst.rs:695:logic:||->&&@695:32	crates/usbclass/src/inst.rs	695	logic	SicEvent	if d.len() < 12 || d.len() > 24 || b.u16(4) != 4 || b.u32(0) as usize != d.len()	||->&&@695:32	KILLED	inst_grids
+crates/usbclass/src/inst.rs:693:lit:0xF->14@693:50	crates/usbclass/src/inst.rs	693	lit	SicEvent	Ev::IntIn { ep, res: Ok(d) } if *ep & 0xF == self.int_ep => {	0xF->14@693:50	SURVIVED	
+crates/usbclass/src/inst.rs:695:cmp:>->>=@695:42	crates/usbclass/src/inst.rs	695	cmp	SicEvent	if d.len() < 12 || d.len() > 24 || b.u16(4) != 4 || b.u32(0) as usize != d.len()	>->>=@695:42	SURVIVED	
+crates/usbclass/src/inst.rs:767:lit:2048->2049@767:82	crates/usbclass/src/inst.rs	767	lit	MbimDesc	if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(8) < 2048 {	2048->2049@767:82	SURVIVED	
+crates/usbclass/src/inst.rs:767:lit:64->63@767:65	crates/usbclass/src/inst.rs	767	lit	MbimDesc	if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(8) < 2048 {	64->63@767:65	SURVIVED	
+crates/usbclass/src/inst.rs:767:cmp:<-><=@767:62	crates/usbclass/src/inst.rs	767	cmp	MbimDesc	if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(8) < 2048 {	<-><=@767:62	KILLED	inst_grids
+crates/usbclass/src/inst.rs:767:cmp:<-><=@767:79	crates/usbclass/src/inst.rs	767	cmp	MbimDesc	if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(8) < 2048 {	<-><=@767:79	SURVIVED	
+crates/usbclass/src/inst.rs:767:lit:2048->2047@767:82	crates/usbclass/src/inst.rs	767	lit	MbimDesc	if b.len() != 12 || b.u16(3) != 0x0100 || b.u16(5) < 64 || b.u16(8) < 2048 {	2048->2047@767:82	SURVIVED	
+crates/usbclass/src/inst.rs:894:lit:64->63@894:48	crates/usbclass/src/inst.rs	894	lit	MbimOpen	if d.len() != 16 || b.u32(12) < 64 || (b.u32(12) > u32::from(self.wmax) && self.	64->63@894:48	KILLED	inst_grids
+crates/usbclass/src/inst.rs:894:lit:12->11@894:42	crates/usbclass/src/inst.rs	894	lit	MbimOpen	if d.len() != 16 || b.u32(12) < 64 || (b.u32(12) > u32::from(self.wmax) && self.	12->11@894:42	KILLED	inst_grids
+crates/usbclass/src/inst.rs:894:lit:64->65@894:104	crates/usbclass/src/inst.rs	894	lit	MbimOpen	if d.len() != 16 || b.u32(12) < 64 || (b.u32(12) > u32::from(self.wmax) && self.	64->65@894:104	SURVIVED	
+crates/usbclass/src/inst.rs:912:lit:12->11@912:21	crates/usbclass/src/inst.rs	912	lit	MbimMsg	if d.len() < 12 {	12->11@912:21	KILLED	inst_grids
+crates/usbclass/src/inst.rs:894:cmp:>=->>@894:101	crates/usbclass/src/inst.rs	894	cmp	MbimOpen	if d.len() != 16 || b.u32(12) < 64 || (b.u32(12) > u32::from(self.wmax) && self.	>=->>@894:101	SURVIVED	
+crates/usbclass/src/inst.rs:894:lit:64->63@894:104	crates/usbclass/src/inst.rs	894	lit	MbimOpen	if d.len() != 16 || b.u32(12) < 64 || (b.u32(12) > u32::from(self.wmax) && self.	64->63@894:104	SURVIVED	
+crates/usbclass/src/inst.rs:912:lit:12->13@912:21	crates/usbclass/src/inst.rs	912	lit	MbimMsg	if d.len() < 12 {	12->13@912:21	KILLED	inst_grids
+crates/usbclass/src/inst.rs:912:cmp:<-><=@912:18	crates/usbclass/src/inst.rs	912	cmp	MbimMsg	if d.len() < 12 {	<-><=@912:18	KILLED	inst_grids

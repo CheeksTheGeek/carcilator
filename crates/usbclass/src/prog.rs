@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The host programs: one session per class, written against [`Pipe`], used by the unit tests (in-memory device models), by the model
+//! bus and by the Carcilator foreign module (`usbclass-carc`, over the UTMI PHY).
+
+use crate::cdc;
+use crate::hid;
+use crate::inst;
+use crate::net;
+use crate::uac;
+use crate::uasp;
+use crate::uvc;
+use crate::msc_host;
+use crate::xfer::Pipe;
+
+/// Which class session to run (the `CLASS` parameter of the foreign module).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cls {
+    Acm = 1,
+    Msc = 2,
+    Hid = 3,
+    Ecm = 4,
+    Ncm = 5,
+    Uac1 = 6,
+    Uac2 = 7,
+    Uac3 = 8,
+    Uvc = 9,
+    Uasp = 10,
+    Bb = 11,
+    Tmc = 12,
+    Sic = 13,
+    Mbim = 14,
+}
+
+impl Cls {
+    pub fn from_param(v: i64) -> Option<Cls> {
+        match v {
+            1 => Some(Cls::Acm),
+            2 => Some(Cls::Msc),
+            3 => Some(Cls::Hid),
+            4 => Some(Cls::Ecm),
+            5 => Some(Cls::Ncm),
+            6 => Some(Cls::Uac1),
+            7 => Some(Cls::Uac2),
+            8 => Some(Cls::Uac3),
+            9 => Some(Cls::Uvc),
+            10 => Some(Cls::Uasp),
+            11 => Some(Cls::Bb),
+            12 => Some(Cls::Tmc),
+            13 => Some(Cls::Sic),
+            14 => Some(Cls::Mbim),
+            _ => None,
+        }
+    }
+}
+
+/// Options shared by the sessions.
+#[derive(Clone, Debug, Default)]
+pub struct RunOpts {
+    pub seed: u64,
+    /// Class specific switches (bit flags, see the session).
+    pub flags: u32,
+    /// Host defect of the session (class specific, 0: none).
+    pub hfault: u32,
+}
+
+pub const F_NO_LC: u32 = 1;
+pub const F_NO_CASES: u32 = 2;
+pub const F_NO_16: u32 = 4;
+
+pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
+    match cls {
+        Cls::Msc => msc_host::msc_session(p, &msc_host::MscRun { seed: o.seed, hfault: o.hfault, no_cases: o.flags & F_NO_CASES != 0, no_16: o.flags & F_NO_16 != 0 }).await,
+        Cls::Ecm | Cls::Ncm => net::net_session(p, &net::NetRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Uac1 | Cls::Uac2 | Cls::Uac3 => uac::uac_session(p, &uac::UacRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Uvc => uvc::uvc_session(p, &uvc::UvcRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Uasp => uasp::uasp_session(p, &uasp::UaspRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Bb => inst::bb_session(p).await,
+        Cls::Tmc => inst::tmc_session(p, &inst::TmcRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Sic => inst::sic_session(p).await,
+        Cls::Mbim => inst::mbim_session(p, &inst::MbimRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Hid => hid::hid_session(p, &hid::HidRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
+    }
+}

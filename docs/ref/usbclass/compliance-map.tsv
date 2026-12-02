@@ -1,0 +1,933 @@
+# doc	id	status	rules-or-run	reason
+MSC-1.1a	5.1.1	rule	MSC-4	-
+MSC-1.1a	5.1.2	rule	MSC-4	-
+MSC-1.1a	5.1.3	rule	MSC-4	-
+MSC-1.1a	5.1.4	not-checkable	-	needs more than one device or run (serial number uniqueness across devices)
+MSC-1.1a	5.1.5	rule	MSC-1	-
+MSC-1.1a	5.1.6	rule	MSC-1	-
+MSC-1.1a	5.1.7	rule	MSC-1	-
+MSC-1.1a	5.1.8	rule	MSC-2	-
+MSC-1.1a	5.1.9	not-checkable	-	Control/Bulk/Interrupt transport (CBI, protocol 00h / 01h) is not modelled; only Bulk-Only and UAS are
+MSC-1.1a	5.1.10	not-checkable	-	Control/Bulk/Interrupt transport (CBI, protocol 00h / 01h) is not modelled; only Bulk-Only and UAS are
+MSC-1.1a	5.1.11	not-checkable	-	Control/Bulk/Interrupt transport (CBI, protocol 00h / 01h) is not modelled; only Bulk-Only and UAS are
+MSC-1.1a	5.1.12	not-checkable	-	Control/Bulk/Interrupt transport (CBI, protocol 00h / 01h) is not modelled; only Bulk-Only and UAS are
+MSC-1.1a	5.2.1	rule	BOT-19	-
+MSC-1.1a	5.2.2	rule	BOT-19	-
+MSC-1.1a	5.2.3	rule	BOT-1 BOT-2 BOT-3 SCSI-6	-
+MSC-1.1a	5.2.4	not-checkable	-	needs a stimulus the host driver does not issue (it is a device-conformance probe); the device model and checker rules for it exist where noted in the rule catalogue
+MSC-1.1a	5.2.5	run	msc.rs:thirteen_cases case 1 (Hn = Dn, direction bit 0) and msc_host.rs sessions	-
+MSC-1.1a	5.3.1	rule	BOT-10	-
+MSC-1.1a	5.3.2	rule	BOT-10	-
+MSC-1.1a	5.3.3	rule	BOT-11	-
+MSC-1.1a	5.3.4	rule	BOT-12	-
+MSC-1.1a	5.3.5	rule	BOT-13	-
+MSC-1.1a	5.4.1	rule	BOT-19	-
+MSC-1.1a	5.4.2	not-checkable	-	USB 2.0 / 3.2 chapter 9 device-framework behaviour: judged by the usb / usb3 protocol checkers (rules USB-D*, U3-D*), not by a class rule
+MSC-1.1a	5.5.1	not-checkable	-	needs a stimulus the host driver does not issue (it is a device-conformance probe); the device model and checker rules for it exist where noted in the rule catalogue
+MSC-1.1a	5.5.2	not-checkable	-	needs a stimulus the host driver does not issue (it is a device-conformance probe); the device model and checker rules for it exist where noted in the rule catalogue
+MSC-1.1a	5.5.3	rule	BOT-20	-
+MSC-1.1a	5.5.4	rule	BOT-20	-
+MSC-1.1a	5.5.5	rule	BOT-20	-
+MSC-1.1a	5.5.6	rule	BOT-20 BOT-9	-
+MSC-1.1a	5.5.7	rule	BOT-20 BOT-9	-
+MSC-1.1a	5.6.1	rule	BOT-16	-
+MSC-1.1a	5.6.2	rule	BOT-15	-
+MSC-1.1a	5.6.3	rule	BOT-15	-
+MSC-1.1a	5.6.4	rule	BOT-16 BOT-17	-
+MSC-1.1a	5.6.5	rule	BOT-16 BOT-17	-
+MSC-1.1a	5.6.6	rule	BOT-16	-
+MSC-1.1a	5.6.7	rule	BOT-15	-
+MSC-1.1a	5.6.8	rule	BOT-15	-
+MSC-1.1a	5.6.9	rule	BOT-16	-
+MSC-1.1a	5.6.10	rule	BOT-15	-
+MSC-1.1a	5.6.11	rule	BOT-16	-
+MSC-1.1a	5.6.12	rule	BOT-16	-
+MSC-1.1a	5.6.13	rule	BOT-15	-
+MSC-1.1a	5.7.1	run	msc_host.rs:msc_session (TEST UNIT READY, INQUIRY, REQUEST SENSE, READ CAPACITY, READ(10), WRITE(10), MODE SENSE) against the device model	-
+MSC-1.1a	5.7.2	run	msc_host.rs:msc_session (optional commands: READ CAPACITY(16), READ / WRITE(16), MODE SENSE(6)) and the failing-command path	-
+MSC-1.1a	5.8.1	rule	BOT-21	-
+MSC-1.1a	5.8.2	rule	SCSI-2	-
+UVC-1.1	6.3.1	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.3.2	family	UVC-5	-
+UVC-1.1	6.3.3	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.5.1	family	UVC-8 UVC-9	-
+UVC-1.1	6.5.2	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.5.3	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.1.1	family	UVC-8 UVC-9	-
+UVC-1.1	6.1.10	family	UVC-8 UVC-9	-
+UVC-1.1	6.1.20	family	UVC-3	-
+UVC-1.1	6.1.21	family	GEN-2	-
+UVC-1.1	6.1.22	family	GEN-2	-
+UVC-1.1	6.1.23	family	GEN-2	-
+UVC-1.1	6.1.24	family	GEN-2	-
+UVC-1.1	6.1.25	family	GEN-2	-
+UVC-1.1	6.1.26	family	GEN-2	-
+UVC-1.1	6.1.27	family	UVC-3	-
+UVC-1.1	6.2.1	family	UVC-5	-
+UVC-1.1	6.2.2	family	UVC-5	-
+UVC-1.1	6.2.3	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.4	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.5	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.6	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.7	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.8	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.20	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.21	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.22	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.23	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.24	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.25	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.26	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.27	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.28	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.40	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.41	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.42	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.43	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.44	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.50	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.51	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.52	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.53	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.54	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.55	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.60	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.61	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.62	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.2.70	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.71	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.72	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.73	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.80	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.81	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.82	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.83	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.84	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.2.90	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.91	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.92	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.100	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.101	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.102	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.103	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.104	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.105	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.110	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.111	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.112	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.120	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.121	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.122	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.123	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.130	family	UVC-8 UVC-9	-
+UVC-1.1	6.2.131	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.4	family	UVC-3	-
+UVC-1.1	6.3.5	family	UVC-3	-
+UVC-1.1	6.3.6	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.7	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.8	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.9	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.10	family	UVC-3	-
+UVC-1.1	6.3.11	family	UVC-3	-
+UVC-1.1	6.3.20	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.21	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.22	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.23	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.24	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.25	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.26	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.27	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.28	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.29	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.30	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.31	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.32	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.33	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.34	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.35	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.36	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.37	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.38	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.50	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.51	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.52	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.53	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.54	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.55	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.56	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.57	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.58	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.59	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.60	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.70	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.71	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.72	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.73	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.74	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.75	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.80	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.81	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.82	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.83	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.84	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.90	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.91	family	UVC-8 UVC-9	-
+UVC-1.1	6.3.92	family	UVC-8 UVC-9	-
+UVC-1.1	6.4.1	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.4.2	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.4.20	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.10.1	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.2	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.3	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.4	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.5	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.6	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.7	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.8	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.9	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.10	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.11	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.20	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.21	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.22	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.23	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.24	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.25	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.26	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.40	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.41	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.42	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.43	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.44	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.45	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.46	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.47	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.48	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.49	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.60	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.61	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.62	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.63	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.64	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.65	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.66	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.110	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.111	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.120	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.121	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.170	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.171	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.172	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.190	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.191	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.192	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.193	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.194	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.195	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.196	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.197	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.198	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.199	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.210	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.211	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.212	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.213	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.214	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.215	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.216	family	UVC-8 UVC-9	-
+UVC-1.1	6.10.217	family	UVC-8 UVC-9	-
+UVC-1.1	6.20.1	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.2	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.3	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.4	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.5	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.6	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.7	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.8	family	UVC-5	-
+UVC-1.1	6.20.9	family	UVC-8 UVC-9	-
+UVC-1.1	6.20.10	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.11	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.12	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.13	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.14	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.15	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.20.16	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.17	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.18	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.30	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.31	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.40	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.41	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.42	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.43	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.44	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.45	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.50	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.51	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.60	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.61	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.62	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.63	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.64	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.65	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.66	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.67	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.70	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.71	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.72	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.80	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.81	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.82	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.83	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.84	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.90	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.91	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.92	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.93	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.94	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.100	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.101	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.102	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.103	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.104	family	UVC-8 UVC-9	-
+UVC-1.1	6.20.110	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.111	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.112	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.113	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.114	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.115	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.116	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.117	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.118	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.20.119	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.20.120	family	UVC-8 UVC-9	-
+UVC-1.1	6.20.125	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.126	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.127	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.130	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.131	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.132	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.133	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.134	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.140	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.141	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.142	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.143	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.150	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.151	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.152	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.160	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.161	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.162	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.163	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.164	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.165	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.166	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.167	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.168	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.169	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.189	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.170	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.171	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.172	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.173	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.174	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.175	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.176	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.177	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.178	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.179	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.180	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.181	family	UVC-8 UVC-9	-
+UVC-1.1	6.20.190	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.191	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.192	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.193	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.194	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.195	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.196	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.197	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.198	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.199	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.200	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.20.201	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.20.202	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.20.203	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.20.210	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.211	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.212	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.220	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.221	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.222	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.223	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.224	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.225	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.226	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.227	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.230	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.231	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.232	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.233	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.20.234	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.21.1	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.21.2	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.21.3	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.21.4	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.21.5	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.21.6	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.21.7	family	UVC-8 UVC-9	-
+UVC-1.1	6.22.1	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.2	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.10	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.11	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.12	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.20	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.21	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.22	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.30	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.31	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.32	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.40	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.41	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.42	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.43	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.50	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.51	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.52	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.53	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.54	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.60	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.61	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.62	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.63	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.64	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.65	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.66	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.70	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.71	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.72	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.80	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.81	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.82	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.90	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.91	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.92	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.93	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.100	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.101	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.102	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.103	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.110	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.111	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.112	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.113	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.114	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.22.115	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.116	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.120	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.121	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.122	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.123	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.124	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.125	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.126	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.127	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.22.128	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.22.130	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.131	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.132	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.133	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.134	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.22.135	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.136	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.140	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.141	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.142	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.150	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.151	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.152	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.155	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.157	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.160	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.161	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.162	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.170	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.171	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.172	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.173	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.174	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.175	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.176	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.177	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.178	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.179	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.180	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.190	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.191	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.192	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.193	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.194	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.22.195	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.22.196	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.22.197	family	UVC-4	-
+UVC-1.1	6.22.200	family	UVC-4	-
+UVC-1.1	6.22.201	family	UVC-4	-
+UVC-1.1	6.22.210	family	UVC-4	-
+UVC-1.1	6.22.211	family	UVC-4	-
+UVC-1.1	6.22.212	family	UVC-4	-
+UVC-1.1	6.22.213	family	UVC-4	-
+UVC-1.1	6.23.1	family	UVC-5	-
+UVC-1.1	6.23.2	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.3	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.4	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.5	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.6	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.7	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.23.8	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.23.9	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.23.10	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.11	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.12	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.13	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.23.14	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.15	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.16	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.17	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.23.18	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.19	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.20	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.21	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.23.22	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.23	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.24	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.25	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.23.26	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.27	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.28	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.29	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.30	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.31	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.32	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.50	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.51	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.52	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.53	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.54	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.55	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.56	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.57	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.58	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.59	family	UVC-5	-
+UVC-1.1	6.23.60	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.61	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.62	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.63	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.80	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.81	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.82	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.83	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.84	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.23.85	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.86	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.87	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.88	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.89	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.23.100	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.101	family	UVC-8 UVC-9	-
+UVC-1.1	6.23.102	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.1	6.23.103	family	UVC-6 UVC-7	-
+UVC-1.1	6.23.104	family	UVC-6 UVC-7	-
+UVC-1.1	6.30.1	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.2	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.3	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.4	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.5	family	UVC-5	-
+UVC-1.1	6.30.6	family	UVC-8 UVC-9	-
+UVC-1.1	6.30.7	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.8	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.9	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.10	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.11	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.12	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.13	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.14	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.30	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.31	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.50	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.51	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.52	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.53	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.54	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.55	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.56	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.57	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.58	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.59	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.60	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.1	6.30.70	family	UVC-5	-
+UVC-1.1	6.30.71	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.72	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.73	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.74	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.90	family	UVC-5	-
+UVC-1.1	6.30.91	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.1	6.30.92	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.3.1	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.3.2	family	UVC-5	-
+UVC-1.5	6.3.3	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.5.1	family	UVC-8 UVC-9	-
+UVC-1.5	6.5.2	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.5.3	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.2.63	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.100	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.103	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.104	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.105	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.114	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.115	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.116	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.117	family	UVC-8 UVC-9	-
+UVC-1.5	6.2.118	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.230	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.231	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.232	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.233	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.234	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.235	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.236	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.237	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.238	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.239	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.240	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.241	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.250	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.251	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.252	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.253	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.254	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.255	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.256	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.257	family	UVC-8 UVC-9	-
+UVC-1.5	6.10.258	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.10.259	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.10.260	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.10.261	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.10.262	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.10.263	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.40	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.41	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.42	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.43	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.44	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.45	family	UVC-6 UVC-7	-
+UVC-1.5	6.24.46	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.47	family	UVC-5	-
+UVC-1.5	6.24.48	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.49	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.50	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.51	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.52	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.53	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.54	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.55	not-checkable	-	UVC 1.5 encoding units, still image capture, H.264 / VP8 / MPEG-2 payloads and streaming frame types are not modelled
+UVC-1.5	6.24.60	family	UVC-6 UVC-7	-
+UVC-1.5	6.24.61	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.63	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.64	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.65	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.80	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.81	family	UVC-6 UVC-7	-
+UVC-1.5	6.24.82	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.83	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.84	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.85	family	UVC-8 UVC-9	-
+UVC-1.5	6.24.86	family	UVC-8 UVC-9	-
+UVC-1.5	6.24.87	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.88	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.89	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.90	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.91	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.92	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.93	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.100	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.101	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.102	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.103	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.104	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.105	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.120	family	UVC-4	-
+UVC-1.5	6.24.121	family	UVC-4	-
+UVC-1.5	6.24.122	family	UVC-4	-
+UVC-1.5	6.24.123	family	UVC-4	-
+UVC-1.5	6.24.124	family	UVC-4	-
+UVC-1.5	6.24.125	family	UVC-4	-
+UVC-1.5	6.24.140	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.141	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.142	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.143	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.144	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.145	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.146	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.147	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.148	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.149	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.150	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.151	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.152	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.153	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.154	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.155	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.156	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.157	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.160	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.161	family	UVC-6 UVC-7	-
+UVC-1.5	6.24.162	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.163	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.180	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.181	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.182	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.183	family	UVC-4	-
+UVC-1.5	6.24.184	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.185	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.200	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.201	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.202	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.203	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.204	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.220	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.221	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.222	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.223	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.224	family	UVC-4	-
+UVC-1.5	6.24.225	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.226	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.240	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.242	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.243	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.244	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.246	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.260	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.261	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.262	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.263	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.264	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.265	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.266	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.280	family	UVC-6 UVC-7	-
+UVC-1.5	6.24.281	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.282	family	UVC-4	-
+UVC-1.5	6.24.283	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UVC-1.5	6.24.284	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.285	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.300	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.301	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.302	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UVC-1.5	6.24.303	not-checkable	-	camera / processing / extension unit control request semantics (brightness, exposure, focus, ...) are device specific and not modelled
+UASP-0.9b	A4.1	family	UASP-2	-
+UASP-0.9b	A4.2	family	UASP-2	-
+UASP-0.9b	A4.3	family	UASP-2	-
+UASP-0.9b	A4.4	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.5	family	UASP-2	-
+UASP-0.9b	A4.6	family	UASP-2	-
+UASP-0.9b	A4.7	family	UASP-2	-
+UASP-0.9b	A4.8	family	UASP-2	-
+UASP-0.9b	A4.9	family	UASP-3	-
+UASP-0.9b	A4.10	family	UASP-2	-
+UASP-0.9b	A4.11	family	UASP-2	-
+UASP-0.9b	A4.12	family	UASP-2	-
+UASP-0.9b	A4.13	family	UASP-2	-
+UASP-0.9b	A4.14	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.15	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.16	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.17	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.18	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.19	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.20	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.21	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.22	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.23	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.24	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.25	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.26	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.27	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.28	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.29	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.30	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.31	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.32	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.33	family	UASP-5	-
+UASP-0.9b	A4.34	family	UASP-5	-
+UASP-0.9b	A4.35	family	UASP-5	-
+UASP-0.9b	A4.36	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.37	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.38	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.39	family	UASP-8	-
+UASP-0.9b	A4.40	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.41	family	UASP-7	-
+UASP-0.9b	A4.42	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.43	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.44	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.45	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.46	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.47	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.48	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.49	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.50	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.51	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.52	family	UASP-7	-
+UASP-0.9b	A4.53	family	UASP-7	-
+UASP-0.9b	A4.54	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.55	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.56	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.57	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.59	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	A4.62	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	DS_01	rule	UASP-2	-
+UASP-0.9b	DS_02	rule	UASP-2	-
+UASP-0.9b	DS_03	rule	UASP-2	-
+UASP-0.9b	DS_04	rule	UASP-2	-
+UASP-0.9b	DS_05	rule	UASP-2	-
+UASP-0.9b	DS_06	rule	UASP-2	-
+UASP-0.9b	DS_07	rule	UASP-2	-
+UASP-0.9b	DS_08	rule	UASP-2	-
+UASP-0.9b	DS_09	rule	GEN-3	-
+UASP-0.9b	DS_10	rule	UASP-1	-
+UASP-0.9b	DS_11	rule	UASP-1	-
+UASP-0.9b	DS_12	rule	GEN-3	-
+UASP-0.9b	VH_01	rule	UASP-4	-
+UASP-0.9b	VH_02	rule	UASP-4	-
+UASP-0.9b	VH_03	rule	UASP-4	-
+UASP-0.9b	VH_04	rule	UASP-4	-
+UASP-0.9b	VH_05	rule	UASP-5	-
+UASP-0.9b	VH_06	rule	UASP-5	-
+UASP-0.9b	HS_07	rule	UASP-5 UASP-9	-
+UASP-0.9b	VH_07	rule	UASP-6	-
+UASP-0.9b	VH_08	rule	UASP-6	-
+UASP-0.9b	VH_09	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VH_10	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	HS_01	rule	UASP-6	-
+UASP-0.9b	HS_02	rule	UASP-6	-
+UASP-0.9b	HS_03	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	HS_04	rule	UASP-7	-
+UASP-0.9b	HS_05	not-checkable	-	SCSI data content beyond the subset of crates/usbclass/src/scsi.rs (VPD designators, version descriptors, REPORT LUNS) is not modelled
+UASP-0.9b	HS_06	not-checkable	-	SCSI data content beyond the subset of crates/usbclass/src/scsi.rs (VPD designators, version descriptors, REPORT LUNS) is not modelled
+UASP-0.9b	VS_01	rule	UASP-3	-
+UASP-0.9b	VS_02	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VS_03	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VS_04	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VS_05	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VS_06	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VS_07	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VS_08	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	VS_09	rule	UASP-5	-
+UASP-0.9b	VS_10	rule	UASP-5	-
+UASP-0.9b	SS_08	rule	UASP-5 UASP-9	-
+UASP-0.9b	SS_01	rule	UASP-6	-
+UASP-0.9b	SS_02	rule	UASP-6	-
+UASP-0.9b	SS_03	rule	UASP-6	-
+UASP-0.9b	SS_04	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	SS_05	rule	UASP-7	-
+UASP-0.9b	SS_06	not-checkable	-	SCSI data content beyond the subset of crates/usbclass/src/scsi.rs (VPD designators, version descriptors, REPORT LUNS) is not modelled
+UASP-0.9b	SS_07	not-checkable	-	SCSI data content beyond the subset of crates/usbclass/src/scsi.rs (VPD designators, version descriptors, REPORT LUNS) is not modelled
+UASP-0.9b	VA_01	rule	UASP-4	-
+UASP-0.9b	VA_02	rule	UASP-4	-
+UASP-0.9b	VA_03	rule	UASP-4	-
+UASP-0.9b	VA_04	rule	UASP-4	-
+UASP-0.9b	VA_05	rule	UASP-6 UASP-8	-
+UASP-0.9b	VA_06	rule	SCSI-1	-
+UASP-0.9b	VA_07	run	uasp.rs:uasp_session (TEST UNIT READY)	-
+UASP-0.9b	VA_08	rule	SCSI-3	-
+UASP-0.9b	VA_09	not-checkable	-	SCSI data content beyond the subset of crates/usbclass/src/scsi.rs (VPD designators, version descriptors, REPORT LUNS) is not modelled
+UASP-0.9b	VA_10	rule	UASP-4	-
+UASP-0.9b	VA_11	rule	UASP-4	-
+UASP-0.9b	VA_12	not-checkable	-	SCSI data content beyond the subset of crates/usbclass/src/scsi.rs (VPD designators, version descriptors, REPORT LUNS) is not modelled
+UASP-0.9b	VA_13	not-checkable	-	SCSI data content beyond the subset of crates/usbclass/src/scsi.rs (VPD designators, version descriptors, REPORT LUNS) is not modelled
+UASP-0.9b	SA_01	rule	UASP-7	-
+UASP-0.9b	SA_02	rule	UASP-7	-
+UASP-0.9b	SA_03	rule	UASP-7	-
+UASP-0.9b	SA_04	rule	UASP-7	-
+UASP-0.9b	SA_05	rule	UASP-7	-
+UASP-0.9b	SA_06	rule	UASP-7	-
+UASP-0.9b	SA_07	rule	UASP-7	-
+UASP-0.9b	SA_08	rule	UASP-7	-
+UASP-0.9b	SA_09	rule	UASP-7	-
+UASP-0.9b	HE_01	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	SE_01	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	HE_02	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	SE_02	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	TE_01	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	TE_02	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	TE_03	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	TE_04	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	TE_05	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UASP-0.9b	TE_08	not-checkable	-	UAS protocol behaviour beyond single and sequential commands (queue full, task set full, abort of queued commands, link-level ERDY / NRDY) is not modelled; link level is judged by the usb3 lane's rules
+UAC3-1.10	3.2.48	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.51	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.1	family	UAC-1	-
+UAC3-1.10	3.2.2	family	GEN-2	-
+UAC3-1.10	3.2.3	family	UAC-3	-
+UAC3-1.10	3.2.4	family	UAC-5	-
+UAC3-1.10	3.2.6	family	UAC-1	-
+UAC3-1.10	3.2.7	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.8	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.9	family	UAC-2	-
+UAC3-1.10	3.2.10	family	UAC-2	-
+UAC3-1.10	3.2.11	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.12	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.13	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.14	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.15	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.16	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.17	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.18	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.19	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.20	family	UAC-2	-
+UAC3-1.10	3.2.21	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.22	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.23	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.24	family	UAC-3	-
+UAC3-1.10	3.2.27	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.28	not-checkable	-	Basic Audio Device Definition profile not modelled
+UAC3-1.10	3.2.29	not-checkable	-	Basic Audio Device Definition profile not modelled
+UAC3-1.10	3.2.31	not-checkable	-	Basic Audio Device Definition profile not modelled
+UAC3-1.10	3.2.32	not-checkable	-	Basic Audio Device Definition profile not modelled
+UAC3-1.10	3.2.34	not-checkable	-	Basic Audio Device Definition profile not modelled
+UAC3-1.10	3.2.35	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.36	family	UAC-4	-
+UAC3-1.10	3.2.37	not-checkable	-	needs audio / video payload content analysis (capture quality, codecs, encoders) beyond payload framing
+UAC3-1.10	3.2.39	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.40	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.41	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.42	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.43	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.44	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.45	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.46	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.47	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.49	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.50	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.52	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.53	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.54	family	UAC-6 UAC-7	-
+UAC3-1.10	3.2.55	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.56	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.57	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.58	family	UAC-8	-
+UAC3-1.10	3.2.59	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.60	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.61	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.62	not-checkable	-	AudioControl / VideoControl unit, effect, processing or extension unit descriptor or control not modelled (terminals, clock sources, streaming interfaces and the clock requests are)
+UAC3-1.10	3.2.63	not-checkable	-	Basic Audio Device Definition profile not modelled
+UAC3-1.10	3.2.64	not-checkable	-	Basic Audio Device Definition profile not modelled
+Billboard-CV-1.1	TD3.1	rule	BB-1 BB-2 BB-3	-
+USB3.2-CV-1.22	9.6.1#6	not-checkable	-	USB 2.0 / 3.2 chapter 9 device-framework behaviour: judged by the usb / usb3 protocol checkers (rules USB-D*, U3-D*), not by a class rule
+USB3.2-CV-1.22	9.6.1#7	not-checkable	-	USB 2.0 / 3.2 chapter 9 device-framework behaviour: judged by the usb / usb3 protocol checkers (rules USB-D*, U3-D*), not by a class rule
+USB3.2-CV-1.22	9.6.2.3#1	not-checkable	-	USB 2.0 / 3.2 chapter 9 device-framework behaviour: judged by the usb / usb3 protocol checkers (rules USB-D*, U3-D*), not by a class rule
+USB3.2-CV-1.22	9.6.2.7#8	not-checkable	-	USB 2.0 / 3.2 chapter 9 device-framework behaviour: judged by the usb / usb3 protocol checkers (rules USB-D*, U3-D*), not by a class rule
+USB3.2-CV-1.22	9.6.4#1	family	GEN-2	-
+USB3.2-CV-1.22	9.6.4#2	family	GEN-2	-
+USB3.2-CV-1.22	9.6.4#3	family	GEN-2	-
+USB3.2-CV-1.22	9.6.4#4	family	GEN-2	-
+USB3.2-CV-1.22	9.6.4#5	family	GEN-2	-
+USB3.2-CV-1.22	9.6.4#6	family	GEN-2	-
+USB3.2-CV-1.22	9.6.4#7	family	GEN-2	-

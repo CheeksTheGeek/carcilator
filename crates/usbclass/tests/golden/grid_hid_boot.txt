@@ -1,0 +1,5 @@
+64 cases, digest ed8b0f4bc1adaee4
+    11  []
+     3  [HID-10]
+    44  [HID-9]
+     6  [HID-9,HID-10]

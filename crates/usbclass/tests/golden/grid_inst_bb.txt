@@ -1,0 +1,4 @@
+2184 cases, digest e67287aeda4db11e
+    36  []
+  2138  [BB-2]
+    10  [BB-3]

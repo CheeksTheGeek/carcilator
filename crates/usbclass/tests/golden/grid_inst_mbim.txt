@@ -1,0 +1,6 @@
+729 cases, digest ec5434c604fe3ad7
+   165  []
+     3  [MBIM-1]
+   391  [MBIM-2]
+   114  [MBIM-2,MBIM-3]
+    56  [MBIM-3]

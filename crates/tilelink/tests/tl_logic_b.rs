@@ -230,12 +230,12 @@ fn responses_return_to_the_master_named_by_the_source_prefix_with_the_slave_in_t
     b.run(1);
     b.ss[0].d = Out { valid: true, beat: Beat { opcode: D_ACCESS_ACK_DATA, size: 2, source: (1 << 4) | 3, data: vec![9; 4], ..Default::default() } };
     b.run(1);
-    b.ss[1].b = Out { valid: true, beat: Beat { opcode: B_PROBE_BLOCK, size: 6, source: (1 << 4) | 2, address: 0x1040, mask: 0xf, ..Default::default() } };
+    b.ss[1].b = Out { valid: true, beat: Beat { opcode: B_PROBE_BLOCK, size: 6, source: (1 << 4) | 3, address: 0x1040, mask: 0xf, ..Default::default() } };
     b.run(12);
     let mut d: Vec<(usize, u8, u32, u32)> = b.id.iter().map(|(i, x)| (*i, x.opcode, x.source, x.sink)).collect();
     d.sort();
     assert_eq!(d, vec![(1, D_ACCESS_ACK_DATA, 3, 0), (2, D_GRANT, 7, (1 << 3) | 5)]);
-    assert_eq!(b.ib.iter().map(|(i, x)| (*i, x.source, x.address)).collect::<Vec<_>>(), vec![(1, 2, 0x1040)]);
+    assert_eq!(b.ib.iter().map(|(i, x)| (*i, x.source, x.address)).collect::<Vec<_>>(), vec![(1, 3, 0x1040)]);
     assert_eq!((b.x.stats.routed[3], b.x.stats.routed[1]), (2, 1));
 }
 
@@ -364,6 +364,21 @@ fn fifo_depth_and_registered_ready() {
         }
         assert_eq!(taken, depth, "depth {depth}: D");
         assert!(!b.x.outs[0].d_ready);
+        // outer B ready: the same limit
+        let mut c = cfg(2, 2);
+        c.depth = depth;
+        let mut b = Bench::new(c);
+        b.ms[0].b_ready = false;
+        let mut taken_b = 0;
+        for _ in 0..30 {
+            let rb = b.x.outs[0].b_ready;
+            b.ss[0].b = Out { valid: true, beat: Beat { opcode: B_PROBE_BLOCK, size: 6, source: 0, address: 0x40, mask: 0xf, ..Default::default() } };
+            let t = b.ss[0].b.valid && rb;
+            b.x.clock(false, &b.ms, &b.ss);
+            taken_b += usize::from(t);
+        }
+        assert_eq!(taken_b, depth, "depth {depth}: B");
+        assert!(!b.x.outs[0].b_ready);
     }
 }
 

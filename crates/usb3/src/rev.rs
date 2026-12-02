@@ -251,7 +251,7 @@ macro_rules! row {
 
 /// Every document of the package.
 pub const AUDIT: &[Audit] = &[
-    row!("USB_3.2_ECN_Gen1_Passthrough_Loopback.txt", "Requirement relaxation on datapath in Gen 1 pass-through loopback", A, Fold::Yes, Some(Ecn::Gen1Passthrough), [],
+    row!("USB_3.2_ECN_Gen1_Passthrough_Loopback.txt", "Requirement relaxation on datapath in Gen 1 pass-through loopback", A, Fold::Yes, Some(Ecn::Gen1Passthrough), ["U3-B8"],
         "7.5.11.3.1: in Gen 1 the loopback slave retransmits the received 10b groups exactly (10b domain) or the decoded 8b symbols with every invalid group replaced by K28.4 and its own running disparity (8b domain); Gen 2 retransmits whole blocks; R1.0: the slave shall not modify the received symbols",
         "Replace an error symbol with K28.4", "Replace an error symbol with K28.4"),
     row!("USB_3.2_ECN_Gen1_SSCdf_dt_Limit.txt", "Gen1 SSCdf/dt Limit", N, Fold::Yes, Some(Ecn::Gen1SscDfdt), [],
@@ -399,6 +399,8 @@ pub const HISTORY: &[History] = &[
         changes: &[(Ecn::Skp1x2Placement, "after a TS1, TS2, header packet (ITP included), data packet, link command or idle symbol")] },
     History { id: "U3-C7", base: "Gen 1x2: Y/354 SKP OS multiplied by the number of re-timers detected (6.4.3.2 as printed in R1.0: zero without one)",
         changes: &[(Ecn::Skp1x2Count, "Y/354 multiplied by one plus the number of re-timers detected in the presence announcement")] },
+    History { id: "U3-B8", base: "a Gen 1 loopback slave shall not modify the received symbols: it retransmits the received code groups (10b domain, 7.5.11.3.1)",
+        changes: &[(Ecn::Gen1Passthrough, "or the decoded 8b symbols with every invalid group replaced by K28.4 and its own running disparity (8b domain); a re-timer in pass-through loopback likewise (E.3.12.1)")] },
 ];
 
 /// The `vers` text of a rule: `base` when no document changed it.

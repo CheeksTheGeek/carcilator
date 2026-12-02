@@ -555,6 +555,10 @@ impl Mac {
             }
         } else {
             lb.pending_com = false;
+            if lb.bert && s.k && s.d == crate::code::SUB {
+                // an invalid code group of the master's stream (8b domain, ECN Gen1 Passthrough Loopback: K28.4 in its place) is compared with the BDAT sequence: an error (6.8.4.1)
+                lb.ec = lb.ec.saturating_add(1);
+            }
             lb.scr.step(s.d, s.k, false);
             s
         };

@@ -5,6 +5,7 @@
 
 mod common;
 mod gen2neg;
+mod loopneg;
 
 use common::W;
 use gen2neg::{dph, tsx_stream, W2};
@@ -200,6 +201,28 @@ fn c7_skp_count_at_x2_by_revision() {
     assert_eq!(x2skp(Rev::BASE, 2, 2), c7);
 }
 
+/// U3-B8. R1.0: a Gen 1 loopback slave retransmits the received symbols unmodified; the ECN lets it loop back in the 8b domain, an invalid group coming back as K28.4.
+fn lb_sub(rev: Rev, declared: u32) -> Vec<&'static str> {
+    use usb3::mac::Fault;
+    loopneg::run_rev(&[], &[100], Fault::None, Fault::None, declared, None, rev).chk.rule_set()
+}
+
+#[test]
+fn b8_gen1_loopback_domain_by_revision() {
+    let b8 = vec![Rule::LoopbackDomain.id()];
+    assert_eq!(lb_sub(Rev::BASE, 1), b8);
+    assert_eq!(lb_sub(Rev::R1_1, 1), Vec::<&str>::new());
+    assert_eq!(lb_sub(Rev::LATEST, 1), Vec::<&str>::new());
+    assert_eq!(lb_sub(Rev::BASE.with(Ecn::Gen1Passthrough), 1), Vec::<&str>::new());
+    // the K28.4 is a corrupted BDAT symbol like any other: more of them than the channel corrupted is U3-B4 from the ECN on
+    assert_eq!(lb_sub(Rev::LATEST, 0), vec![Rule::BertLoop.id()]);
+    // a clean loopback is clean in every revision
+    for (n, r) in REVS {
+        let c = loopneg::run_rev(&[], &[], usb3::mac::Fault::None, usb3::mac::Fault::None, 0, None, r);
+        assert_eq!(c.chk.rule_set(), Vec::<&str>::new(), "{n}: clean loopback");
+    }
+}
+
 /// A negotiated line keeps its revision across the rate change (`CheckCfg::auto`, `set_gen2`).
 #[test]
 fn the_revision_survives_a_rate_change() {
@@ -218,7 +241,7 @@ fn the_revision_survives_a_rate_change() {
 #[test]
 fn every_history_row_has_a_version_test() {
     // the rows of HISTORY and the tests of this file that exercise them
-    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7", "U3-C6", "U3-C7"];
+    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7", "U3-C6", "U3-C7", "U3-B8"];
     for h in HISTORY {
         assert!(tested.contains(&h.id), "rule {} has a history but no version test in tests/versions.rs", h.id);
     }

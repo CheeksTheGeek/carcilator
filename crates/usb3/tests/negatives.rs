@@ -869,7 +869,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq | Rule::ScramblingMode | Rule::TsxIgnore => return (gen2neg::neg2(rule), w),
         Rule::BhRecovery => return (bhneg::neg_rule(rule), w),
         Rule::LaneSkew | Rule::OsLanes | Rule::LaneSeed | Rule::ConfigLane | Rule::LaneHeader => return (lanesneg::neg_rule(rule), w),
-        Rule::BertFormat | Rule::BertData | Rule::BertCount | Rule::BertLoop | Rule::LoopExit | Rule::LoopBlocks | Rule::LoopSkp => return (loopneg::neg_rule(rule), w),
+        Rule::BertFormat | Rule::BertData | Rule::BertCount | Rule::BertLoop | Rule::LoopExit | Rule::LoopBlocks | Rule::LoopSkp | Rule::LoopbackDomain => return (loopneg::neg_rule(rule), w),
     };
     (ids, w)
 }

@@ -492,6 +492,8 @@ pub struct Checker {
     in_last: [Option<u8>; 16],
     /// The TS1 run of each direction towards a port that still sends TS1 (rule `U3-T7`).
     tsx: [Tsx; 2],
+    /// The group just decoded was a valid 8b/10b code group (not substituted by K28.4 for an invalid one).
+    code_valid: bool,
     bh_pend: Vec<BhPend>,
     pub(crate) pm2: crate::pm2::Pm2,
     neg: [NegDir; 2],
@@ -602,7 +604,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16], tsx: [Tsx::default(); 2] }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16], tsx: [Tsx::default(); 2], code_valid: true }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -795,6 +797,7 @@ impl Checker {
                     return;
                 }
                 let (mut dec, mut rd) = decode(g, self.d[dir].rd);
+                self.code_valid = !matches!(dec, Dec::Invalid);
                 if self.d[dir].rd_free {
                     // the first group after electrical idle may use either disparity (6.3.1.2 rule 1)
                     if !matches!(dec, Dec::Ok { .. }) {
@@ -1089,6 +1092,22 @@ impl Checker {
         if in_seq == 1 {
             self.flag(Rule::BertFormat, t, format!("{role}: a single K28.3 inside the BERT"));
             self.bert[dir].seq = 0;
+        }
+        if sym.k && sym.d == SUB && dir != self.lb_m {
+            // a Gen 1 slave in the 8b domain returns an invalid group of the master's stream as K28.4 (7.5.11.3.1, ECN Gen1 Passthrough Loopback): it is a corrupted BDAT symbol; at R1.0 the
+            // slave retransmits the groups unmodified, so a valid K28.4 is a substitution (an invalid group that came back as one is the channel's, already a decode error)
+            let substituted = self.code_valid && !self.cfg.rev.has(Ecn::Gen1Passthrough);
+            if substituted {
+                self.flag(Rule::LoopbackDomain, t, "the slave replaced a received code group by K28.4 (R1.0: it retransmits the received symbols unmodified)".into());
+            }
+            self.bert[dir].lfsr.step(0, false, true);
+            self.bert[dir].bdat += 1;
+            self.bert[dir].mism += 1;
+            if !substituted && self.bert[dir].mism > self.cfg.bert_channel_errors && !self.bert[dir].flagged_loop {
+                self.bert[dir].flagged_loop = true;
+                self.flag(Rule::BertLoop, t, format!("the slave sent {} BDAT symbols that differ from the sequence, the channel corrupted {}", self.bert[dir].mism, self.cfg.bert_channel_errors));
+            }
+            return true;
         }
         if sym.k {
             self.flag(Rule::BertFormat, t, format!("{role}: K symbol {:02x}h inside the BERT", sym.d));

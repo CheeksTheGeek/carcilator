@@ -15,7 +15,7 @@ each DQS edge, `rddata_valid` = `rddata_en` delayed `TPHY_RDLAT + 1`). The devic
 
 ## Result
 
-`OSS ue-ddr3: PASS`: 1500 random operations plus a sweep of all 16 pages (1021 bursts written, 1508 reads, 30 557 bytes compared), `DDR3 VIOLATIONS: 0` on the whole run (power-up, MRS, ZQCL, about 1500 refreshes,
+`OSS ue-ddr3: PASS`: 1500 random operations plus a sweep of all 16 pages (1021 bursts written, 1508 reads, 30 557 bytes compared), `DDR3 VIOLATIONS: 0` on the whole run (power-up, MRS, ZQCL, the refreshes,
 every ACT / RD / WR / PRE), and the design's own `SIMULATION` assertions (`ddr3_axi_pmem.v`) enabled (`-DSIMULATION`). The data check can fail: `+PHY_FLIP_WR=3` flips one DQ bit of the third write in the PHY stand-in and the
 bench must report `UE-DDR3: FAIL page .. word .. byte .. read .. want ..` (the script requires it).
 
@@ -25,8 +25,8 @@ The earlier lane saw the controller stop after the 7th operation (the AXI read a
 (`state_q`, `refresh_q`, `cmd_accept_w`, `ram_req_w`, id-FIFO count) and of the AXI handshakes (`+TR_FROM_US=950 +TR_TO_US=1300` of `tb_ue_ddr3.sv`):
 
 * The controller was **not** deadlocked: after the 7th operation `state_q = IDLE`, `ram_req_w = 0`, id-FIFO count 0, the refresh timer ran and the `PRE all` + `REF` at 959 us were issued normally; the model reported 0 violations.
-  It was idle because it had nothing left to do: the AXI read had been accepted as `arlen = 5` (6 beats) starting at word 3 of a 16-byte chunk, the AXI front end (`ddr3_axi_pmem.v`) issued **two** 128-bit chunk reads
-  (`rd_remain_q <= arlen[7:2]`: `(arlen >> 2) + 1` chunks from the chunk containing the start), which return 1 + 4 = 5 beats, and the response counter waits for the 6th beat that no chunk carries.
+  It was idle because it had nothing left to do: the AXI read had been accepted with a start at word 3 of a 16-byte chunk (core request address `0x10e60`, the burst start `0x10e6c`), the AXI front end (`ddr3_axi_pmem.v`) issued **two** 128-bit chunk reads
+  (`rd_remain_q <= arlen[7:2]`: `(arlen >> 2) + 1` chunks from the chunk containing the start), whose R beats were 1 + 4 = 5 (seen in the trace), and the response counter waits for the burst's further beat(s) that no chunk carries.
 * The stimulus was outside what the design supports. The design asserts it itself: under `SIMULATION`, `ddr3_axi_pmem.v` prints `ERROR: Non-aligned bursts not supported yet` and `$fatal`s when `awlen != 0 / arlen != 0`
   and `addr & ((len + 1) * 4 - 1) != 0`, i.e. a multi-beat burst has to start aligned to its own size. The bench had issued random unaligned INCR bursts of 1..16 beats (legal AXI, unsupported by this design). Building the
   unchanged bench with `-DSIMULATION` reproduces the assertion at the first unaligned burst (before the hang), which is the evidence that it is the bench.

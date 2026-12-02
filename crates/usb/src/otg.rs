@@ -5,8 +5,10 @@
 //!
 //! Sources: `USB_OTG_and_EH_2-0-version 1_1a` sections 5.1 (SRP), 5.2 (HNP), 5.3, 5.4 (ADP), Table 5-1 (signalling timing) and 6.1 (OTG
 //! descriptor); the Device Capacitance ECN (CRPB 1.0 - 10.0 uF). The OTG and EH 3.0 supplement (rev 1.1) carries the common state
-//! diagram (a_idle, a_wait_vrise, ...) with the same USB 2.0 conditions and was read for the A-device VBUS conditions. The unit of
-//! TA_BCON_SDB in Table 5-1 lost its first glyph in the text of the package ("2.5 s"); it is read as 2.5 ms (defined here).
+//! diagram (a_idle, a_wait_vrise, ...) with the same USB 2.0 conditions; its A-device machine is `otg_a.rs`. TA_BCON_SDB in Table 5-1 is
+//! 2.5 microseconds: the Greek mu of the unit is lost in the text of the package ("2.5 s"), the PDF page (rendered) shows "2.5 us"; it is
+//! checked in `otg_a.rs` (OTG-26) together with TA_BCON_LDB and TA_BCON_SDB_WIN. SRP by VBUS pulsing is not modelled: OTG 2.0 5.1.4 says
+//! "The VBUS pulsing method of SRP defined in previous revisions of the supplement is no longer supported."
 //!
 //! Analog quantities are digital events (defined here): VBUS crossing VOTG_SESS_VLD (0.8 - 4.0 V) and VOTG_VBUS_LKG, D+ pull-ups on / off,
 //! SE0, the bus idle / suspended state, and ADP probe measurements as the VBUS capacitance in nF.

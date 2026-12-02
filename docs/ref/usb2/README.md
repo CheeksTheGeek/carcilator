@@ -248,10 +248,15 @@ applied (A) or not applicable (N) with the rules each one produced; `versions.md
 | `connect.rs` | USB-C1 - C6 | Connect Timing ECN + Update, Suspend Current ECN | through the BC bench | `bc_pd.sv` |
 | `lpm.rs`, `lpm_sim.rs` | LPM-1 - 21 | LPM ECN + errata (BESL, HIRD table X-X1) | `LpmBench` (1) | `lpm_dev.sv` |
 | `tm.rs` | TM-1 - 13 | USB 2.0 7.1.20, 9.4.9, errata 2000 / 2002, TEST_MODE selectors ECN, EHSET 1.01 | `TmBench` (2), `EhsetBench` (7) | `tm_dev.sv`, `ehset_host.sv` |
-| `hsic.rs`, `hsic_sim.rs` | HSIC-1 - 18 | HSIC 1.0, HSIC ECN, Disconnect Supplement | `HsicBench` (3) | `hsic_dev.sv` |
+| `hsic.rs`, `hsic_sim.rs` | HSIC-1 - 20 | HSIC 1.0, HSIC ECN, Disconnect Supplement | `HsicBench` (3) | `hsic_dev.sv` |
 | `bc.rs` | BC-1 - 12 | Battery Charging 1.2 + errata | `BcBench` (5) | `bc_pd.sv` |
 | `otg.rs`, `otg_sim.rs` | OTG-1 - 19 | OTG and EH supplement 2.0 (1.1a), Device Capacitance ECN | `OtgBench` (6) | `otg_b.sv` |
 | `eusb2.rs`, `eusb2_sim.rs`, `eusb2_hs.rs` | EUSB-1 - 29 | eUSB2 1.2, its two ECNs, the eUSB2 repeater effects ECN, Double Isochronous IN ECN, eUSB2 V2.0 | `EusbBench` (4), `EusbHsBench` (8) | `eusb2_port.sv`, `eusb2_hs.sv` |
+| `eusb2_rsm.rs`, `eusb2x_bench.rs` | EUSB-30 - 37 | eUSB2 1.2 chapter 5 (5.2 - 5.4: 31 states, 36 events, `TABLE`) | `RsmBench` (9) | `eusb2_rep.sv` + generated `eusb2_rep_tbl.svh` |
+| `eusb2_l0.rs`, `eusb2_l0_bench.rs` | EUSB-38 - 44 | eUSB2 1.2 4.2.3 (digital ping, disconnect detect), 3.3.3 (glitch filtering), 3.2.1 / 3.3.1 (EOP forms) | `L0Bench` (10) | `eusb2_l0.sv` |
+| `eusb2_hsw.rs`, `eusb2_hsw_bench.rs` | EUSB-45 - 49 | eUSB2 1.2 3.2, 4.2.3.3 (HS packets as waveforms, analog ping); USB 2.0 7.1.8 - 7.1.13, 8.1 - 8.3 | `HswBench` (11) | `eusb2_hsw.sv` |
+| `eusb2_v2.rs`, `eusb2_v2_bench.rs` | EUSB-50 - 53 | eUSB2 V2.0 3.7.5, 3.8.5, 3.8.6, 3.9.3, 3.9.4 (compliance mode, Table 3-19) | `V2Bench` (13) | `eusb2_tp.sv` |
+| `otg_a.rs`, `otg_a_sim.rs`, `otg_a_bench.rs` | OTG-20 - 27 | OTG and EH 3.0 supplement 6.1 - 6.4, 5.4; OTG 2.0 7.1, 5.2.3 (the A-device machine) | `OtgABench` (12) | `otg_a.sv` |
 
 Run everything with `tools/usb2x/run_all.sh` (one Carcilator build per configuration, 20-seed sweep included, `FAIL:<rule>` fault runs pass only when the
 run's own rule id is the one reported and nothing else); `cargo test --release -p usb` runs the negatives (one clean twin and one defective twin per
@@ -260,18 +265,50 @@ rule, exhaustive over the rule enum), the ps-exact limit tests and the same benc
 Defined here (the digital-event interfaces of the analog / unspecified parts):
 
 * LPM, TM, HSIC, BC: as listed in the module headers; the BC comparator outputs (D+ below VLGC, D- / D+ above VDAT_REF) and the sources are events.
-* OTG: VBUS valid (VOTG_SESS_VLD), SE0, the pull-ups, bus idle and the ADP capacitance (nF) are events; TA_BCON_SDB (its unit is lost in the package text) is
-  not a rule; the A-device state diagram of the OTG and EH 3.0 supplement is not part of the package and is not modelled (only its USB 2.0 conditions);
-  SRP by VBUS pulsing is not supported by the supplement and is not modelled.
+* OTG (`otg.rs`): VBUS valid (VOTG_SESS_VLD), SE0, the pull-ups, bus idle and the ADP capacitance (nF) are events. SRP by VBUS pulsing stays out
+  of the model because the supplement says so: OTG 2.0 5.1.4 "The VBUS pulsing method of SRP defined in previous revisions of the supplement is no
+  longer supported."; the OTG 3.0 supplement 2.4.2 points to the data-line pulsing SRP of OTG 2.0 only.
+* OTG A-device machine (`otg_a.rs`): the OTG and EH 3.0 supplement 6.1 - 6.2 as the pair (USB 2.0 state, USB 3.0 state) with 9 + 16 states, the
+  timers of 6.4.6 and the Role Swap Protocol of 5.4; the checker holds the transition function `next` (the reference), the twin `ADevice` and
+  `rtl/usb2x_ref/otg_a.sv` are two implementations of the supplement's text that the scenarios and a random sweep compare cycle by cycle. **TA_BCON_SDB
+  is 2.5 microseconds**: the text of the package loses the Greek mu ("2.5 s"; the previous pass read 2.5 ms), the rendered PDF page of
+  `USB_OTG_and_EH_2-0-version 1_1a.pdf` (page 41, Table 5-1) shows "2.5 us", consistent with TB_ACON_DBNC 2.5 us. Defined here: the priorities between
+  transitions whose conditions can hold together (all-states transitions, exits to a_wait_vfall / a_vbus_err, then the state's own list in the
+  order of the supplement), the choice of the LTSSM timer sub-state (`POLL_SUB`, `REC_SUB`), the recovery timer running only in Recovery, a_wait_bcon held
+  (and its timer restarted) while a SuperSpeed session is active, one percent after a single timer value, a3_ds_resetting conn_stat not judged (Figure 6-2
+  shows TRUE, 6.2.9 says FALSE).
+* eUSB2 repeater state machines (`eusb2_rsm.rs`): the decoded digital events are defined here (Port Reset, Repeater Configuration, control messages,
+  SOResume / SOWake, the pull-up and SE0 at the USB 2.0 port, the chirps, EOReset, packet start / end, the wake / resume timers); an event that is not in
+  the exit list of a state leaves it; Reset.Chirp is four stages (device chirp, device chirp ended, host chirp, chirp done) as Figures 5-7 and 5-13 show.
+  The RTL transition function is generated from `TABLE` (`eusb2_rep_tbl.svh`, checked by `tests/eusb2_rsm.rs`).
+* eUSB2 L0 (`eusb2_l0.rs`): the pulse widths allow the 0.25 percent data rate tolerance of USB 2.0 for the UI; the ping window is measured from the pin edges
+  (EOP edges E, t0, t1, t2); an EOResume of an FS link has LS EOP timing (3.3.6.1) so its pulses are 1 LS UI.
+* eUSB2 HS waveforms (`eusb2_hsw.rs`): the levels J / K / eSE0 driven / idle of the differential pair stand for the HS port pair; widths are whole HS UI within
+  500 ppm; the EOP is a run of 8 UI (the trailing run of equal symbols); the entry strobe is judged by EUSB-15, the eSE0 drive by EUSB-13.
+* eUSB2 V2.0 compliance (`eusb2_v2.rs`): the wire bits are those before NRZI; TP(1)'s 3 million bits are counted after stuffing; TP(0) alternates 0, 1 from 0;
+  PRBS7 is G(X) = X7 + X6 + 1 with seed 7Fh; a read of d7 / Error Count follows the PHY's update within 4 bit times; the SYNC of a pattern is the 40 bit HSx SYNC and
+  its EOP 8 bit times. The analog parts of 3.7 / 3.8 (swing, de-emphasis, CTLE, the eye, jitter tolerance, the margining offsets "vendor specific") are not digital.
 * eUSB2: one tick of the port bench is a quarter of a FS UI (20.833 ns; the bench computes its times as n * 62500 / 3 ps, exact), the HS bench a half HS UI. The
   response of the RTL starts one tick after the clock edge (20.8 ns, inside TD = 25 ns). `Intent` events mark what a pin pattern is where the pins alone do not
-  say (Configuration, strobe, a CM corrupted on the line); SOResume / SOWake are recognised from the eSE1 followed by K. HS packets, HSx packets, HS
-  disconnect reports and HS entry are structured events, not waveforms. The first forwarded SYNC bit "of any UI" is a partial bit of one tick;
+  say (Configuration, strobe, a CM corrupted on the line); SOResume / SOWake are recognised from the eSE1 followed by K. HS packets of the repeater (mode 8), HSx packets,
+  HS disconnect reports and HS entry of mode 8 are structured events; the native HS path of mode 11 is a waveform. The first forwarded SYNC bit "of any UI" is a partial bit of one tick;
   a partial J is a violation with the Repeater HS SYNC ECN. The HS disconnect eSE1 minimum of 50 HS UI (the receive-window maximum) is the transmit
   minimum chosen here. The HSx rules apply only with eUSB2 V2.0 (`Ecn::Eusb2V2`); `scramble` reproduces the sequence FF 17 C0 14 B2 E7.
 
-Gaps: the repeater state machines of eUSB2 chapter 5 (Connect.Detect / Announce / Acknowledge, per-state entry conditions) are only checked at their pins
-(Configuration, CM, Resume, Remote Wake, XeSE1); the digital ping and disconnect detect of 4.2.3 (LS / FS) and the glitch filtering of 3.3.3 are not modelled;
-the electrical chapter 7 (eye, jitter, rise / fall times, 7.1 - 7.3) and the V2.0 transmitter / receiver chapters 3.7 - 3.8 (swing, de-emphasis, CTLE, margining
-patterns and TP triggers) are analog and not modelled (only the register encodings are). The OTG HNP / SRP rules have no A-device machine of their own: the
-A-device is the bench. HSIC: no electrical (eye, keeper resistance) rules.
+HSIC electrical table (HSIC 1.0 section 4), what is digital and what is not:
+
+| Parameter | Digital-checkable? | Where |
+|---|---|---|
+| FSTROBE 239.988 - 240.012 MHz (240.12 with the ECN) | yes: measured over a packet | HSIC-6 |
+| receiver DATA setup / hold 300 ps (365 ps setup with the ECN) | yes: edge times at the pins | HSIC-7 |
+| Tslew 0.60 * VDD min, 1.2 V/ns max (30 % - 70 %) | yes: the 30 % / 70 % crossing times of an edge | HSIC-19 |
+| VDD 1.1 - 1.3 V | yes, as the voltage an edge is judged with | HSIC-20 |
+| keepers (disabled / enabled one strobe period after non-IDLE / IDLE) | yes | HSIC-8 |
+| VIL / VIH / VOL / VOH, drive strength 40 - 60 ohm, keeper current 20 - 70 uA, input impedance, CL 3 - 14 pF, TI 45 - 55 ohm, TL 10 cm | no: static analog quantities of the driver, the pad and the board: the digital model has no voltage / current / impedance domain, and a bench that invented values would test its own invention |
+| TS 15 ps trace propagation skew between STROBE and DATA | no: a property of the board (the lengths of two traces), not an event; its effect on the receiver is HSIC-7 |
+| jitter and duty cycle | no: "not separately specified parameters, they are incorporated into the values in the table above" (Note 2): setup, hold and FSTROBE carry them |
+
+Gaps: the analog electrical chapters of eUSB2 (7: eye, jitter, rise / fall times, 7.1 - 7.3) and of V2.0 (3.7 - 3.8: swing, de-emphasis, CTLE, eye test,
+jitter transfer, the margining offsets) are not digital behaviour and are not modelled; only the register encodings (EUSB-23) and the compliance-mode behaviour
+(EUSB-50 - 53) are. The hybrid repeater (Appendix B) is checked only as the 8-bit SYNC consumption of EUSB-24. The per-state eUSB2 repeater machines are
+checked at the digital-event level (EUSB-30 - 37): the pin-level decode of those events from the single-ended signalling is EUSB-1 - 23 and the HS path EUSB-24 - 29, 45 - 49.

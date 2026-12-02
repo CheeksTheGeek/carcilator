@@ -241,6 +241,13 @@ impl Manager {
         self.queue.push_back(b);
     }
 
+    /// Discard every scripted burst still queued and every unread beat result (a user of the engine that is itself reset: [`Manager::clock`] with `reset_n` LOW drops the
+    /// burst in flight but keeps the script, which is what a scripted test wants and what a bridge must not).
+    pub fn discard_queued(&mut self) {
+        self.queue.clear();
+        self.results.clear();
+    }
+
     pub fn shadow(&self) -> &Memory {
         &self.shadow
     }

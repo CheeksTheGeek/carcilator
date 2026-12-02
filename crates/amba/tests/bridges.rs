@@ -302,7 +302,7 @@ fn reset_in_flight_ahb_apb_and_axi_ahb() {
             axi_ahb(3, 4, true);
         });
     }
-    amba::trace::check(0xd784f911caeb00dc);
+    amba::trace::check(0x07508e20a26fa4c1);
 }
 
 /// A sweep over the AHB -> APB (versions, bus widths, errors) and AXI -> AHB (widths, errors) configurations with a cycle cap: the pins of every run are pinned.

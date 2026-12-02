@@ -161,7 +161,7 @@ impl AhbApb {
                 let sz = ahb_addr::size_bytes(m.hsize);
                 let off = m.haddr.wrapping_sub(self.cfg.base);
                 let sel = (off / self.cfg.region.max(1)) as usize;
-                let bad = m.haddr < self.cfg.base || sel >= self.cfg.n_sel || sz > 4 || (self.cfg.ahb.data_bytes == 8 && sz > 4);
+                let bad = m.haddr < self.cfg.base || sel >= self.cfg.n_sel || sz > 4;
                 self.req = A2pReq { addr: m.haddr, write: m.hwrite, size: m.hsize, sel: sel.min(self.cfg.n_sel.saturating_sub(1)) };
                 self.ahb.hready = false;
                 if bad {
@@ -216,9 +216,6 @@ pub struct AxiLiteApb {
     ar: Option<Req>,
     cur_write: bool,
     cur_id: u32,
-    cur_addr: u64,
-    cur_resp: u8,
-    cur_data: u32,
     /// addresses `[lo, hi)` the APB side serves; others answer DECERR without an APB transfer (a decode error)
     pub window: Option<(u64, u64)>,
     pub transfers: u64,
@@ -228,7 +225,7 @@ pub struct AxiLiteApb {
 impl AxiLiteApb {
     pub fn new(cfg: Cfg, apb_cfg: ApbCfg) -> Self {
         assert!(cfg.proto.lite() && cfg.data_bytes == 4 && apb_cfg.data_bytes == 4);
-        AxiLiteApb { axi: SubSig::default(), apb: ApbM::default(), cfg, apb_cfg, st: L2P::Idle, aw: None, w: None, ar: None, cur_write: false, cur_id: 0, cur_addr: 0, cur_resp: 0, cur_data: 0, window: None, transfers: 0, errors: 0 }
+        AxiLiteApb { axi: SubSig::default(), apb: ApbM::default(), cfg, apb_cfg, st: L2P::Idle, aw: None, w: None, ar: None, cur_write: false, cur_id: 0, window: None, transfers: 0, errors: 0 }
     }
 
     pub fn idle(&self) -> bool {
@@ -241,8 +238,6 @@ impl AxiLiteApb {
 
     /// Present the AXI response of the transaction in progress.
     fn respond(&mut self, resp: u8, data: u32) {
-        self.cur_resp = resp;
-        self.cur_data = data;
         if resp != OKAY {
             self.errors += 1;
         }
@@ -283,7 +278,6 @@ impl AxiLiteApb {
                     self.w = None;
                     self.cur_write = true;
                     self.cur_id = aw.id;
-                    self.cur_addr = aw.addr;
                     if self.outside(aw.addr) {
                         self.respond(DECERR, 0);
                     } else {
@@ -293,7 +287,6 @@ impl AxiLiteApb {
                 } else if let Some(ar) = self.ar.take() {
                     self.cur_write = false;
                     self.cur_id = ar.id;
-                    self.cur_addr = ar.addr;
                     if self.outside(ar.addr) {
                         self.respond(DECERR, 0);
                     } else {
@@ -364,7 +357,6 @@ pub struct AxiAhb {
     pub bursts: [u64; 8],
     pub split_1kb: u64,
     pub errors: u64,
-    seq: u64,
 }
 
 impl AxiAhb {
@@ -374,7 +366,7 @@ impl AxiAhb {
         let mut mc = MgrCfg::new(ahb);
         mc.n_txns = 0;
         mc.check = false;
-        AxiAhb { axi: SubSig::default(), ahb: Manager::new(mc), cfg, st: X2H::Idle, queue: VecDeque::new(), cur: None, expect: VecDeque::new(), results: Vec::new(), resp_beat: 0, bursts: [0; 8], split_1kb: 0, errors: 0, seq: 0 }
+        AxiAhb { axi: SubSig::default(), ahb: Manager::new(mc), cfg, st: X2H::Idle, queue: VecDeque::new(), cur: None, expect: VecDeque::new(), results: Vec::new(), resp_beat: 0, bursts: [0; 8], split_1kb: 0, errors: 0 }
     }
 
     pub fn idle(&self) -> bool {
@@ -437,25 +429,21 @@ impl AxiAhb {
         self.results = vec![None; n];
         self.resp_beat = 0;
         let plan = self.plan(&r);
-        let bus = self.cfg.data_bytes;
         for (addr, kind, beats, first) in plan {
-            self.seq += 1;
             let mut data = Vec::new();
             let mut strb = Vec::new();
             for k in 0..beats as usize {
+                // a read burst carries no data and no strobes (HWSTRB LOW on reads, NC-6; the engine never looks at them)
                 if t.write {
                     let w = &t.data[first + k];
                     data.push(w.data.clone());
                     strb.push(w.strb);
-                } else {
-                    data.push(vec![0; bus]);
-                    strb.push(0);
                 }
                 // beats of a WRAP / INCR burst map to consecutive AXI beats; SINGLEs of a FIXED / WRAP2 map to `first`
                 self.expect.push_back(first + k);
             }
             self.bursts[(kind & 7) as usize] += 1;
-            self.ahb.push(Burst { write: t.write, addr, size: r.size, kind, beats, busy: vec![0; beats as usize], prot: Self::hprot(&r), nonsec: r.prot & 2 != 0, master: 0, gap: 0, data, strb, tag: self.seq, ..Default::default() });
+            self.ahb.push(Burst { write: t.write, addr, size: r.size, kind, beats, busy: vec![0; beats as usize], prot: Self::hprot(&r), nonsec: r.prot & 2 != 0, master: 0, gap: 0, data, strb, ..Default::default() });
         }
         self.cur = Some(t);
         self.st = X2H::Run;
@@ -470,6 +458,8 @@ impl AxiAhb {
             self.queue.clear();
             self.cur = None;
             self.expect.clear();
+            // the AHB bursts of the discarded transaction must not be issued after the reset
+            self.ahb.discard_queued();
             return;
         }
         // AXI handshakes of this edge
@@ -554,7 +544,8 @@ impl AxiAhb {
 
     fn present_r(&mut self) {
         let c = self.cur.as_ref().expect("read");
-        let (data, err) = self.results[self.resp_beat].clone().unwrap_or((vec![0; self.cfg.data_bytes], true));
+        // every beat of the transaction has a result: `expect` holds one entry per AHB beat and the response phase starts when it is empty
+        let (data, err) = self.results[self.resp_beat].clone().expect("a result for every beat of the transaction");
         self.axi.rvalid = true;
         self.axi.r = RBeat { id: c.req.id, data, resp: if err { SLVERR } else { OKAY }, last: self.resp_beat + 1 == c.req.beats() as usize, ..Default::default() };
     }

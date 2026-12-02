@@ -296,9 +296,9 @@ fn the_early_lfps_defect_starts_the_cl0s_exit_100_ns_after_the_transmitters_went
     assert_eq!(dt, 92 * U, "{dt} ps");
 }
 
-#[test]
-fn a_cl1_exit_follows_the_lower_of_the_two_entries_and_a_cl2_needs_both() {
-    // A is willing to enter CL2 (kind 2), B only CL1: the Link goes to CL1 (4.2.1.6.2.2)
+// ---- the CLx state a Link ends in: the lower of the two willingnesses, and the Adapter state that goes with it ------------------------------------------------------
+
+fn clx_pair(a_cl2: bool, b_cl2: bool) -> Pair {
     let (mut a, mut b) = Pair::default_cfgs(20);
     for c in [&mut a, &mut b] {
         c.gen4 = true;
@@ -307,12 +307,58 @@ fn a_cl1_exit_follows_the_lower_of_the_two_entries_and_a_cl2_needs_both() {
         c.ll.cl1_enable = true;
         c.ll.cl0s_enable = true;
     }
-    a.ll.cl2_enable = true;
-    b.ll.cl2_enable = false;
+    a.ll.cl2_enable = a_cl2;
+    b.ll.cl2_enable = b_cl2;
     a.clx_delay = Some(20 * US);
     b.clx_delay = Some(25 * US);
-    let mut p = Pair::new(a, b);
-    assert!(p.run_until(|p| matches!(p.a.c4, usb4_ll::port::C4St::Low { .. }) && matches!(p.b.c4, usb4_ll::port::C4St::Low { .. }), 14 * MS), "{}", p.dump());
-    assert!(matches!(p.a.c4, usb4_ll::port::C4St::Low { kind: 1, .. }), "{:?}", p.a.c4);
-    assert!(matches!(p.b.c4, usb4_ll::port::C4St::Low { kind: 1, .. }), "{:?}", p.b.c4);
+    Pair::new(a, b)
+}
+
+#[test]
+fn the_link_enters_the_lower_clx_state_of_the_two_and_the_adapters_follow() {
+    for (a2, b2, kind) in [(true, false, 1u8), (false, true, 1), (true, true, 2), (false, false, 1)] {
+        let mut p = clx_pair(a2, b2);
+        assert!(p.run_until(|p| matches!(p.a.c4, usb4_ll::port::C4St::Low { .. }) && matches!(p.b.c4, usb4_ll::port::C4St::Low { .. }), 14 * MS), "{a2} {b2}\n{}", p.dump());
+        let st = if kind == 2 { AdapterState::Cl2 } else { AdapterState::Cl1 };
+        for (n, port) in [("A", &p.a), ("B", &p.b)] {
+            assert!(matches!(port.c4, usb4_ll::port::C4St::Low { kind: k, .. } if k == kind), "{n} {a2} {b2}: {:?}", port.c4);
+            assert_eq!((port.lane[0].st, port.lane[1].st), (st, st), "{n} {a2} {b2}");
+        }
+    }
+}
+
+// ---- the LFPS of a CL0s exit: whole cycles, and the injected delay of the defect X0S_LFPS_LATE -----------------------------------------------------------------
+
+/// The length in line units of the LFPS burst of Port A's lane 0 in a CL0s exit (the second burst of the run: the first is the handshake of Lane Initialization).
+fn lfps_burst(fault_a: u32) -> u64 {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let seen: Rc<RefCell<(u64, Vec<u64>)>> = Rc::new(RefCell::new((0, Vec::new())));
+    let s2 = seen.clone();
+    let mut p = common::gen4_lp(Some(20 * US), Some(0), None, fault_a, 0);
+    p.tap = Some(Box::new(move |_, d, pins| {
+        if d == 0 {
+            let mut s = s2.borrow_mut();
+            if pins.lane[0].kind == Kind::Lfps {
+                s.0 += 1;
+            } else if s.0 > 0 {
+                let n = s.0;
+                s.1.push(n);
+                s.0 = 0;
+            }
+        }
+    }));
+    assert!(p.run_until(|_| seen.borrow().1.len() >= 2, 14 * MS), "{}", p.dump());
+    let n = seen.borrow().1[1];
+    n
+}
+
+#[test]
+fn the_cl0s_exit_lfps_is_whole_cycles_and_the_late_defect_adds_5_us() {
+    let clean = lfps_burst(0);
+    let late = lfps_burst(fault::X0S_LFPS_LATE);
+    assert_eq!(clean % 36, 0, "whole LFPS cycles of 36 units: {clean}");
+    assert_eq!(late % 36, 0, "whole LFPS cycles of 36 units: {late}");
+    let extra = (late - clean) * U;
+    assert!(extra >= 5 * US - 40 * NS && extra <= 5 * US + 80 * NS, "{extra} ps");
 }

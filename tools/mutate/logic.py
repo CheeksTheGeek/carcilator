@@ -44,6 +44,20 @@ FILE_FAST = {
     "crates/avalon/src/mm/harness.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
     "crates/amba/src/chi_fabric.rs": "--lib --test chi_pins --test chi_system --test chi_rules",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
+    # coherent models: pass 1 = the binaries that link the module (tl_net is the slow one: only where the module is part of that network)
+    "crates/tilelink/src/cache.rs": "--lib --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/hub.rs": "--lib --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/sys.rs": "--lib --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/topo.rs": "--lib --test tl_net",
+    "crates/tilelink/src/net.rs": "--lib --test tl_net",
+    "crates/amba/src/ace.rs": "--lib --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/ace_sys.rs": "--lib --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/ace_pin.rs": "--lib --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/chi.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_sys.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_nodes.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_link.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_pin.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }
 FILES = {
@@ -62,6 +76,20 @@ FILES = {
     "crates/avalon/src/mm/mod.rs": "avalon",
     "crates/avalon/src/mm/harness.rs": "avalon",
     "crates/amba/src/chi_fabric.rs": "amba",
+    # the coherent models (TileLink TL-C, AMBA ACE / CHI): see docs/ref/bridges/mutation-report.md
+    "crates/tilelink/src/cache.rs": "tilelink",
+    "crates/tilelink/src/hub.rs": "tilelink",
+    "crates/tilelink/src/topo.rs": "tilelink",
+    "crates/tilelink/src/sys.rs": "tilelink",
+    "crates/tilelink/src/net.rs": "tilelink",
+    "crates/amba/src/ace.rs": "amba",
+    "crates/amba/src/ace_sys.rs": "amba",
+    "crates/amba/src/ace_pin.rs": "amba",
+    "crates/amba/src/chi.rs": "amba",
+    "crates/amba/src/chi_sys.rs": "amba",
+    "crates/amba/src/chi_nodes.rs": "amba",
+    "crates/amba/src/chi_link.rs": "amba",
+    "crates/amba/src/chi_pin.rs": "amba",
 }
 
 SKIP = re.compile(r"^\s*(//|#\[|use |pub use |mod |assert|debug_assert|panic!|unreachable!|println!|eprintln!|write!|writeln!|format!)")

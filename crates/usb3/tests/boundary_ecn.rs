@@ -1,0 +1,152 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Boundaries of the limits and branches the ECN rules introduce (found by the mutation run of the new rules, docs/ref/usb3/mutation-report.md): every limit is pinned at its own
+//! place, the first stimulus the rule flags moves by one when the limit it pins moves by one, and every operand of a condition has a stimulus that only it decides.
+
+mod common;
+mod gen2neg;
+
+use common::W;
+use gen2neg::{tsx_stream, W2};
+use usb3::hdr::*;
+use usb3::rev::Rev;
+use usb3::Rule;
+
+fn t7(n_ts2_after: u32) -> bool {
+    let mut w = W2::with_rev(Rev::LATEST);
+    w.tx[0].odd_dc = true;
+    tsx_stream(&mut w, 60, Some(n_ts2_after));
+    w.end().contains(&Rule::TsxIgnore.id())
+}
+
+/// U3-T7: the first partner TS1 count (TS2 only after that many) that is flagged: the allowance is 8 + 16 TS1.
+#[test]
+fn t7_first_flagged_ts2_delay() {
+    let first = (1..60).find(|&k| t7(k)).expect("some delay is flagged");
+    eprintln!("t7 first flagged delay: {first}");
+    assert_eq!(first, T7_FIRST);
+    assert!(!t7(first - 1) && t7(first));
+}
+
+const T7_FIRST: u32 = 24;
+
+/// U3-T7 counts the TS1 of a port only while the other port itself sends TS1: odd TS1 towards a port that sends none are not counted.
+#[test]
+fn t7_counts_only_while_the_partner_sends_ts1() {
+    let mut w = W2::with_rev(Rev::LATEST);
+    w.tx[0].odd_dc = true;
+    w.tx[0].sync();
+    for i in 0..60 {
+        if i % 16 == 15 {
+            w.tx[0].sync();
+        }
+        w.tx[0].ts(false, 0);
+    }
+    w.flush();
+    assert!(!w.end().contains(&Rule::TsxIgnore.id()));
+}
+
+/// U3-G9 at R1.0: the missing SKP ordered set is found at the 129th TSEQ ordered set, not the 128th.
+#[test]
+fn g9_r1_0_first_missing_skp_is_at_the_129th_tseq() {
+    let run = |n: u32| {
+        let mut w = W2::with_rev(Rev::BASE);
+        w.tx[0].sync();
+        for _ in 0..n {
+            w.tx[0].tseq();
+        }
+        w.flush();
+        w.c.v.iter().filter(|x| x.rule == Rule::SkpRxEq).count()
+    };
+    assert_eq!([run(127), run(128), run(129), run(130)], [0, 0, 1, 1]);
+}
+
+// ---- the FWStatus control transfers (U3-X11): a control read the way cfg_read of negatives.rs does it, with any SETUP packet ----
+
+fn dph1(ep: u8, seq: u8, len: u16) -> Dph {
+    Dph { addr: 1, ep, seq, len, ..Default::default() }
+}
+
+fn ctl_read(w: &mut W, setup: [u8; 8], data: &[u8]) {
+    let s = w.dp(0, Dph { setup: true, ..dph1(0, 0, 8) }, &setup);
+    w.ack(0, s);
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+    w.ack(1, s);
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 0, nump: 1, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.dp(1, dph1(0, 0, data.len() as u16), data);
+    w.ack(1, s);
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_STATUS, addr: 1, ep: 0, ..Default::default() }));
+    w.ack(0, s);
+    let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, ..Default::default() }));
+    w.ack(1, s);
+    w.flush();
+}
+
+fn fw_hits(setup: [u8; 8], data: &[u8], rev: Rev) -> usize {
+    let mut w = W::with_rev(rev);
+    w.to_u0();
+    ctl_read(&mut w, setup, data);
+    w.c.finish(w.t + 1);
+    w.c.v.iter().filter(|x| x.rule == Rule::FwStatus).count()
+}
+
+fn bos(cap: &[u8]) -> Vec<u8> {
+    let total = 5 + cap.len();
+    let mut v = vec![5, 0x0f, total as u8, 0, 1];
+    v.extend_from_slice(cap);
+    v
+}
+
+fn get_bos(len: u16) -> [u8; 8] {
+    [0x80, 6, 0, 0x0f, 0, 0, len as u8, (len >> 8) as u8]
+}
+
+#[test]
+fn the_fwstatus_capability_is_checked_field_by_field() {
+    let good = [8u8, 0x10, 0x11, 1, 3, 0, 0, 0];
+    let d = bos(&good);
+    assert_eq!(fw_hits(get_bos(d.len() as u16), &d, Rev::LATEST), 0);
+    // bcdDescriptorVersion, the reserved bits of bmAttributes (byte 1 .. 3 and the upper six bits of byte 0), the length: each alone
+    for (name, cap) in [
+        ("bcd 2", vec![8u8, 0x10, 0x11, 2, 3, 0, 0, 0]),
+        ("bmAttributes bit 2", vec![8, 0x10, 0x11, 1, 7, 0, 0, 0]),
+        ("bmAttributes bit 7", vec![8, 0x10, 0x11, 1, 0x83, 0, 0, 0]),
+        ("bmAttributes byte 1", vec![8, 0x10, 0x11, 1, 3, 1, 0, 0]),
+        ("bmAttributes byte 2", vec![8, 0x10, 0x11, 1, 3, 0, 1, 0]),
+        ("bmAttributes byte 3", vec![8, 0x10, 0x11, 1, 3, 0, 0, 1]),
+        ("bLength 9", vec![9, 0x10, 0x11, 1, 3, 0, 0, 0, 0]),
+    ] {
+        let d = bos(&cap);
+        assert_eq!(fw_hits(get_bos(d.len() as u16), &d, Rev::LATEST), 1, "{name}");
+    }
+    // a capability that is not the FWStatus one is not judged as it: the SuperSpeed USB capability (type 03h, 10 bytes), a descriptor of another type with 11h at offset 2
+    let ss = [10u8, 0x10, 0x03, 0, 0, 0, 0, 0, 0, 0];
+    let d = bos(&ss);
+    assert_eq!(fw_hits(get_bos(d.len() as u16), &d, Rev::LATEST), 0);
+    let other = [8u8, 0x24, 0x11, 9, 9, 9, 9, 9];
+    let d = bos(&other);
+    assert_eq!(fw_hits(get_bos(d.len() as u16), &d, Rev::LATEST), 0);
+    // at R1.0 the capability is reserved and wrong whatever its fields
+    let d = bos(&good);
+    assert_eq!(fw_hits(get_bos(d.len() as u16), &d, Rev::BASE), 1);
+}
+
+#[test]
+fn a_device_that_answers_a_request_that_is_not_well_formed_is_flagged() {
+    // GET_FW_STATUS with wValue 2 (reserved), wIndex 1, wLength 2 answered with data, not STALL
+    for (name, setup, data) in [
+        ("wValue 2", [0x80u8, 0x1a, 2, 0, 0, 0, 1, 0], vec![1u8]),
+        ("wIndex 1", [0x80, 0x1a, 0, 0, 1, 0, 1, 0], vec![1]),
+        ("wLength 2 for the state", [0x80, 0x1a, 0, 0, 0, 0, 2, 0], vec![1, 0]),
+        ("wLength 31 for the hash", [0x80, 0x1a, 1, 0, 0, 0, 31, 0], vec![0; 31]),
+    ] {
+        assert_eq!(fw_hits(setup, &data, Rev::LATEST), 1, "{name}");
+    }
+    // well formed: the state in one byte, the hash in 32; a state of 02H and an answer of the wrong length
+    assert_eq!(fw_hits([0x80, 0x1a, 0, 0, 0, 0, 1, 0], &[1], Rev::LATEST), 0);
+    assert_eq!(fw_hits([0x80, 0x1a, 1, 0, 0, 0, 32, 0], &[7; 32], Rev::LATEST), 0);
+    assert_eq!(fw_hits([0x80, 0x1a, 0, 0, 0, 0, 1, 0], &[2], Rev::LATEST), 1);
+    assert_eq!(fw_hits([0x80, 0x1a, 1, 0, 0, 0, 32, 0], &[7; 31], Rev::LATEST), 1);
+}

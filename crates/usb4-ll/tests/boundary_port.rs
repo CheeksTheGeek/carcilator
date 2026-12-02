@@ -183,3 +183,73 @@ fn the_recovery_responder_answers_after_10_us_and_turns_off_20_us_after_the_part
     assert!(elt > 0 && elt < 200 * US, "{elt}");
     assert!(off_a > off_b, "A (the initiator) turns off after B");
 }
+
+// ---- asymmetric transitions: when they start, and the TxFFE register mapping they leave behind ---------------------------------------------------------------
+
+fn asym_pair() -> Pair {
+    let (a, b) = g4_cfgs(20);
+    Pair::new(a, b)
+}
+
+#[test]
+fn an_asymmetric_transition_needs_the_request_and_all_lanes_up() {
+    // no request: a target alone starts nothing
+    let mut p = asym_pair();
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.a.cfg.ll.target_asym = 2;
+    p.b.cfg.ll.target_asym = 1;
+    p.run_until(|_| false, 300 * US);
+    assert_eq!(p.a.asym_st, usb4_ll::port::AsymSt::None);
+    assert_eq!(p.a.asym_done, 0);
+    // a request while the lanes are still in Training waits
+    let mut q = asym_pair();
+    assert!(q.run_until(|q| q.a.phase == usb4_ll::port::Phase::Lanes && q.a.lane[0].st == AdapterState::Training, 100 * MS), "{}", q.dump());
+    q.a.cfg.ll.target_asym = 2;
+    q.b.cfg.ll.target_asym = 1;
+    q.a.cfg.ll.start_asym_flow = true;
+    q.run_until(|_| false, 2 * US);
+    assert_eq!(q.a.asym_st, usb4_ll::port::AsymSt::None, "the lanes are not up yet");
+    assert!(q.a.cfg.ll.start_asym_flow, "the request stays pending");
+}
+
+#[test]
+fn the_txffe_register_mapping_follows_the_asymmetric_state() {
+    use usb4_ll::sb::Map14;
+    let mut p = asym_pair();
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.run_until(|_| false, 100 * US);
+    let go = |p: &mut Pair, a_initiates: bool, to: u8| {
+        let (i, r) = if a_initiates { (&mut p.a, &mut p.b) } else { (&mut p.b, &mut p.a) };
+        i.cfg.ll.target_asym = to;
+        r.cfg.ll.target_asym = if to == 2 { 1 } else { 0 };
+        i.cfg.ll.start_asym_flow = true;
+        let (da, db) = (p.a.asym_done, p.b.asym_done);
+        assert!(p.run_until(|p| p.a.asym_done > da && p.b.asym_done > db, 12 * MS), "no transition to {to}\n{}", p.dump());
+        p.run_until(|_| false, 20 * US);
+    };
+    assert_eq!((p.a.regs.map14, p.b.regs.map14), (Map14::Symmetric, Map14::Symmetric));
+    go(&mut p, true, 2);
+    assert_eq!((p.a.regs.map14, p.b.regs.map14), (Map14::ThreeRx, Map14::ThreeTx));
+    go(&mut p, false, 0);
+    assert_eq!((p.a.regs.map14, p.b.regs.map14), (Map14::Symmetric, Map14::Symmetric));
+    go(&mut p, false, 2);
+    assert_eq!((p.a.regs.map14, p.b.regs.map14), (Map14::ThreeTx, Map14::ThreeRx));
+}
+
+// ---- a CLx exit is no Link Recovery -----------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_gen_4_clx_exit_is_not_counted_as_a_link_recovery() {
+    let (mut a, mut b) = g4_cfgs(20);
+    for c in [&mut a, &mut b] {
+        c.ll.cl1_enable = true;
+        c.ll.cl2_enable = true;
+        c.ll.cl0s_enable = true;
+    }
+    a.clx_delay = Some(20 * US);
+    b.clx_delay = Some(25 * US);
+    a.clx_exit_delay = Some(80 * US);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(|p| p.a.c4_exits >= 1 && p.b.c4_exits >= 1 && up(p), 20 * MS), "{}", p.dump());
+    assert_eq!((p.a.recoveries, p.b.recoveries), (0, 0));
+}

@@ -23,11 +23,11 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 PKG = "usb4-ll"
 SRC = "crates/usb4-ll/src/"
 STAGE1 = {
-    "port/train.rs": ["neg_train", "boundary_train", "skew_rx"],
-    "port/asym.rs": ["asym", "neg_asym"],
-    "port/rxc.rs": ["neg_rxc"],
-    "port/rec.rs": ["neg_rec", "neg_rec2"],
-    "port/clx4.rs": ["clx4_lp", "neg_clx4b", "neg_clx4"],
+    "port/train.rs": ["boundary_port", "boundary_train", "skew_rx", "neg_train"],
+    "port/asym.rs": ["boundary_port", "asym", "neg_asym"],
+    "port/rxc.rs": ["boundary_port", "neg_rxc"],
+    "port/rec.rs": ["boundary_port", "neg_rec", "neg_rec2"],
+    "port/clx4.rs": ["boundary_port", "clx4_lp", "neg_clx4b", "neg_clx4"],
 }
 # Stage 2 runs every test binary that instantiates a Port, without the Re-timer suites (the codec known answers, the synthetic checker boundary tests and the Re-timer
 # suites cannot see a Port timer that no other test sees); `--full` runs the whole suite.
@@ -116,6 +116,7 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--timeout", type=int, default=2400)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--stage1-only", action="store_true", help="a mutant that passes its stage 1 binaries is reported SURVIVED1 and the rest of the suite does not run (the survivors are then killed by a new test or proven equivalent one by one)")
     ap.add_argument("--skip-baseline", action="store_true", help="do not run the unmutated suite first (a rerun of a tree whose baseline passed)")
     ap.add_argument("--full", action="store_true", help="stage 2 runs the whole suite (default: every test binary that instantiates a Port)")
     ap.add_argument("--resume", help="a previous out.tsv: skip its KILLED / CFAIL rows (rerun the rest: SURVIVED, TIMEOUT and never run)")
@@ -170,6 +171,9 @@ def main():
                 st, k = "SURVIVED", ""
                 s2 = base if a.full else base + sum([["--test", t] for t in STAGE2], [])
                 for stage, cmd in (("1", base + sum([["--test", t] for t in STAGE1[rel]], [])), ("2", s2)):
+                    if stage == "2" and a.stage1_only:
+                        st = "SURVIVED1"
+                        break
                     rc, out, to = run(cmd, d, env, a.timeout)
                     if to:
                         st, k = "TIMEOUT", stage

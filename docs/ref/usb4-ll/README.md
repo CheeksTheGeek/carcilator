@@ -241,5 +241,5 @@ asymmetric transition too); `U4L-X6` .. `U4L-X10`, section 18. Tests `neg_rtlane
   an asymmetric Link), the Ports count an OSE where the clock switch changes the pseudo-random sequence of the Training Sequences they receive (optional, Table 4-67).
 * **SystemVerilog partner at Gen 4** (`usb4_ll_g4.sv`, `usb4_ll_ref.sv` with `GEN4 = 1`): written from the specification, not from the Rust code. `tools/usb4-ll/sv_vectors.sh` is a gate: 51 known answers of the Gen 4 coding (Training
   Sequence Sets of both lanes, RS blocks, De-skew Block, CL0s_EXIT block, scrambled / pre-coded Sets, Symbol coding) printed by the SystemVerilog code under iverilog are identical to the ones of the Rust codec. Faults: `+FAULT=11`
-  four TS1 (`U4L-G7`), 12 TS4 Counter skip (`U4L-G8`), 13 no scrambling (`U4L-G13`), 14 no De-skew Block (`U4L-G10`), 15 LFPS of 4 cycles (`U4L-I7`), 16 tPreData 300 ns (`U4L-I8`), 17 a wrong redundancy Symbol (`U4L-G11`),
-  18 a data Symbol in a CL0s_EXIT Ordered Set (`U4L-G12`).
+  four TS1 (`U4L-G7`), 12 TS4 Counter skip (`U4L-G8`), 13 the TS4 Counter steps 500 ns after SSC activation (`U4L-G9`), 14 no De-skew Block (`U4L-G10`), 15 LFPS of 4 cycles (`U4L-I7`), 16 tPreData 300 ns (`U4L-I8`), 17 a wrong redundancy Symbol (`U4L-G11`),
+  18 a lone control Symbol behind the CL0s_EXIT Ordered Sets (`U4L-G12`).

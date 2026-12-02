@@ -7,8 +7,8 @@
 //
 // The lane interface is the one of README section 1: a line unit is a Set of 28 trits (kind 4), `d[55:0]` holds the trits, trit 0 (first on the wire) in bits 55:54
 // (0t = 00b, 1t = 01b, 2t = 10b), `f` marks the first Set of a Training Sequence or of an RS-FEC block on that lane; kind 1 is an LFPS level, kind 0 electrical idle.
-// `fault` (+FAULT of the partner): 11 four TS1 only (U4L-G7), 12 TS4 Counter 3 -> 5 (U4L-G8), 13 no scrambling (U4L-G13), 14 no De-skew Block (U4L-G10), 15 LFPS of 4
-// cycles (U4L-I7), 16 tPreData of 300 ns (U4L-I8), 17 one wrong redundancy Symbol in a block (U4L-G11), 18 a data Symbol inside a CL0s_EXIT Ordered Set (U4L-G12).
+// `fault` (+FAULT of the partner): 11 four TS1 only (U4L-G7), 12 TS4 Counter 3 -> 5 (U4L-G8), 13 the TS4 Counter steps 500 ns after SSC activation (U4L-G9), 14 no De-skew Block (U4L-G10), 15 LFPS of 4
+// cycles (U4L-I7), 16 tPreData of 300 ns (U4L-I8), 17 one wrong redundancy Symbol in a block (U4L-G11), 18 a lone control Symbol behind the CL0s_EXIT Ordered Sets (U4L-G12).
 `timescale 1ps/1ps
 
 module usb4_ll_g4 (
@@ -150,9 +150,10 @@ module usb4_ll_g4 (
         for (bi = 0; bi < os_n; bi = bi + 1) begin
           xt = t_cl0s(os_p);
           for (bk = 0; bk < 4; bk = bk + 1) begin msg[4 * bi + bk] = ctl_bin(xt); tr[4 * bi + bk] = xt; end
-          if (defect == 18 && bi == 5) begin msg[4 * bi + 1] = 11'd5; tr[4 * bi + 1] = sym2t(11'd5); end
         end
       end
+      // defect 18: a lone control Symbol (DESKEW.3) in the data behind the Ordered Sets: not a Set of four identical control Symbols
+      if (defect == 18) begin xt = t_deskew(3); msg[121] = ctl_bin(xt); tr[121] = xt; end
       for (bi = 0; bi < 24; bi = bi + 1) par[bi] = 11'd0;
       for (bi = 0; bi < 480; bi = bi + 1) begin
         fb = msg[bi] ^ par[0];
@@ -533,7 +534,7 @@ module usb4_ll_g4 (
                if (sub == 3 && ts_last) begin
                  // TS4 with Counter Fh was sent: CL0 with the scrambler and the pre-coder from the next Set on (4.2.1.3.2.2)
                  st = 4; set_n = 0; bsel = (fault == 8'd14) ? 0 : 1;
-                 if (fault != 8'd13) begin start_scr; scr_on = 1'b1; end
+                 start_scr; scr_on = 1'b1;
                  cl0 <= 1'b1;
                  cl0_step;
                end
@@ -548,7 +549,7 @@ module usb4_ll_g4 (
                  tk = 0; sent_ind = sent_ind + 1;
                  if (sub == 3) begin
                    if (ts_ctr == 15) ts_last = 1'b1;
-                   else if (ssc_i && now >= t_ssc + 64'd3000000) ts_ctr = (fault == 8'd12 && ts_ctr == 3) ? 5 : ts_ctr + 1;
+                   else if (ssc_i && now >= t_ssc + ((fault == 8'd13) ? 64'd500000 : 64'd3000000)) ts_ctr = (fault == 8'd12 && ts_ctr == 3) ? 5 : ts_ctr + 1;
                  end
                end else tk = tk + 1;
                if (sub == 3 && ts4_started && !ssc_i && now >= t_ts4 + 64'd2000000) begin ssc_i = 1; g_ssc <= 1'b1; t_ssc = now; end

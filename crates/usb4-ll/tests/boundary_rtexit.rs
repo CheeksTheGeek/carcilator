@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(non_snake_case, clippy::collapsible_if, clippy::single_element_loop, clippy::identity_op, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains, clippy::too_many_arguments)]
 //! The observers of the Re-timer exit flows (U4L-X6 .. X10) at the limit and one step either side, on synthetic streams (no Port): a timeline of what enters and what leaves a
 //! Re-timer, built from LFPS bursts and Training Sequences, is fed to `LaneRtChk`. A clean exit is the base; each test moves one instant or one count.
 use usb4_ll::gen4::{self, TsKind};
@@ -387,7 +387,7 @@ fn one(q: &Q) -> LaneRtChk {
     let mut rx = txs();
     let mut s = lfps_end + 100 * NS;
     let m = mask.len();
-    let mut put = |tl: &mut Tl, s: u64, tx: &mut Vec<LaneTx4>, kind: TsKind, v: u8, n: usize| -> u64 {
+    let put = |tl: &mut Tl, s: u64, tx: &mut Vec<LaneTx4>, kind: TsKind, v: u8, n: usize| -> u64 {
         // a Router's lanes: lane index of the exit
         let lanes_here = lanes;
         let start = Tl::tk(s);

@@ -187,6 +187,9 @@ fn negatives() -> Vec<(&'static str, Neg)> {
         }),
         ("RT-PA-01", |s, _| s[150].tx_par_bad = true),
         ("RT-PT-01", |s, _| {
+            for x in s.iter_mut() {
+                x.ptm_en = true;
+            }
             s[150].ptm_manual = true;
             s[151].ptm_manual = true;
         }),
@@ -204,6 +207,53 @@ fn negatives() -> Vec<(&'static str, Neg)> {
                 x.irq_src = 2;
             }
         }),
+        ("RT-HP-02", |s, c| {
+            c.rp = true;
+            c.cmd_limit = 100;
+            for x in s[20..300].iter_mut() {
+                x.cmd_pending = true;
+            }
+        }),
+        ("RT-PM-01", |s, c| {
+            c.rp = true;
+            s[150].pm_turnoff = true;
+            s[151].pm_turnoff = true;
+        }),
+        ("RT-PM-02", |s, c| {
+            c.rp = true;
+            s[150].pm_turnoff = true;
+            s[152].pm_pending = true;
+            s[153].pm_pending = true;
+            s[154].pm_turnoff = true;
+            s[154].pm_pending = true;
+        }),
+        ("RT-RS-01", |s, c| {
+            c.rp = true;
+            s[150].init_rst = true;
+            s[151].init_rst = true;
+        }),
+        ("RT-RS-02", |s, c| {
+            c.rp = true;
+            s[150].hot_reset = true;
+            place_tx(s, 150, &mwr(0x4000, 1));
+        }),
+        ("RT-PT-02", |s, _| {
+            for x in s.iter_mut() {
+                x.ptm_en = false;
+            }
+            s[150].ptm_manual = true;
+        }),
+        ("RT-PT-03", |s, c| {
+            c.ptm = true;
+            for x in s.iter_mut() {
+                x.ptm_en = true;
+            }
+            s[150].ptm_manual = true;
+            for x in s[154..170].iter_mut() {
+                x.ptm_valid = true;
+            }
+        }),
+        ("RT-PT-04", |s, _| s[150].ptm_err = 51),
         ("RT-RP-01", |s, c| {
             c.rp = true;
             let mut t = mwr(0x4000, 1);

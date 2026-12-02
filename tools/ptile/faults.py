@@ -39,6 +39,17 @@ FAULTS = {
     'rp-id-field-nonzero': (40, 'PT-RP-01', '+PTILE_FAULT_PORT=1', 'rp', 'mp4x4', 1),
     'rp-config-wrong-bus': (41, 'PT-RP-02', '+PTILE_FAULT_PORT=0', 'rp', 'mp4x4', 0),
     'rp-memory-outside-window': (42, 'PT-RP-03', '+PTILE_FAULT_PORT=2', 'rp', 'mp4x4', 2),
+    # the x16 Root Port (Configuration Mode 0, two segments: rtl/ptile_rp_ref_x16; xrp16 = samples/ptile_x16_rp.json, xrphp16 = samples/ptile_x16_rp_hp.json with the hot plug and byte parity ports)
+    'x16rp-valid-not-ready': (48, 'PT-RD-01', '+PTILE_TX_STALL=80,40', 'rp', 'xrp16'),
+    'x16rp-over-mps': (4, 'PT-ID-03', '', 'rp', 'xrp16'),
+    'x16rp-tx-without-credits': (47, 'PT-CR-05', '', 'rp', 'xrp16'),
+    'x16rp-hot-plug-unserviced': (45, 'PT-HP-01', '', 'rp', 'xrphp16'),
+    'x16rp-aer-unserviced': (46, 'PT-AE-01', '', 'rp', 'xrphp16'),
+    'x16rp-parity': (0, 'PT-PA-01', '+PTILE_PAR_FAULT', 'rp', 'xrphp16'),
+    # the 4x4 Root Ports with hot plug and byte parity (samples/ptile_4x4_hp.json): the fault is in one port and the run ends in that port's checker
+    # (the late faults of the hot plug / AER steps end after the other ports' verdicts: they are run on the single-port x16 only)
+    'port2-tx-without-credits': (47, 'PT-CR-05', '+PTILE_FAULT_PORT=2', 'rp', 'mp4x4hp', 2),
+    'port2-parity': (0, 'PT-PA-01', '+PTILE_PAR_FAULT +PTILE_PAR_FAULT_PORT=2', 'rp', 'mp4x4hp', 2),
 }
 
 if __name__ == '__main__':

@@ -95,6 +95,13 @@ struct Ports {
     cii: Option<CiiPorts>,
     /// Hard IP reconfiguration interface (Root Port mode).
     rc: Option<RcPorts>,
+    /// `int_status_o` (Root Port mode).
+    int_status: Option<usize>,
+    /// The hot plug inputs (Root Port, `HOT_PLUG`): attention button, power fault, MRL changed, presence changed, command completed, presence state, MRL state, interlock.
+    hp: Option<[usize; 8]>,
+    /// Byte parity (`PARITY`): inputs `tx_st_{data,hdr,tlp_prfx}_par_i`; outputs `rx_st_{data,hdr,tlp_prfx}_par_o`, `rx_par_err_o`, `tx_par_err_o`.
+    par_in: Option<[usize; 3]>,
+    par_out: Option<[usize; 5]>,
 }
 
 /// The Hard IP reconfiguration ports of a Root Port.
@@ -148,6 +155,16 @@ fn planes(io: &Io<'_>, i: usize) -> Vec<u64> {
     b.val_plane().iter().zip(b.unk_plane()).map(|(v, u)| v & !u).collect()
 }
 
+/// One parity bit per byte (`[I]`: the XOR of the byte) of the little-endian bit vector `v` of `bits` bits, as a bit vector of `bits / 8` bits.
+fn byte_parity(v: &[u64], bits: usize) -> Vec<u64> {
+    let mut out = vec![0u64; (bits / 8).div_ceil(64).max(1)];
+    for b in 0..bits / 8 {
+        let byte = get_bits(v, 8 * b, 8) as u8;
+        out[b / 64] |= u64::from(byte.count_ones() & 1) << (b % 64);
+    }
+    out
+}
+
 /// Segment geometry of the buses: bits per segment of data, header, prefix.
 const SD: usize = 256;
 const SH: usize = 128;
@@ -194,6 +211,39 @@ impl PtileCore {
         x_rx |= false;
         let x_err = io.input_u64(p.err_valid) & 1 != 0 && io.input_has_x(p.err_info);
         (x_tx, x_rx, x_err)
+    }
+
+    /// The byte parity the application drove on a valid segment (data of the segment; header and prefix with sop) differs from the parity of the bytes.
+    fn tx_par_bad(&self, io: &Io<'_>) -> bool {
+        let (Some(q), segs) = (&self.p.par_in, self.mode.segs()) else { return false };
+        let valid = io.input_u64(self.p.tx_valid);
+        let sop = io.input_u64(self.p.tx_sop);
+        let (data, hdr, prfx) = (planes(io, self.p.tx_data), planes(io, self.p.tx_hdr), planes(io, self.p.tx_prfx));
+        let (pd, ph, pp) = (planes(io, q[0]), planes(io, q[1]), planes(io, q[2]));
+        let dbits = self.mode.seg_dws() * 32;
+        let mut bad = false;
+        for s in 0..segs {
+            if valid >> s & 1 == 0 {
+                continue;
+            }
+            let seg = |v: &[u64], off: usize, n: usize| (0..n).map(|k| get_bits(v, off + k, 1)).collect::<Vec<_>>();
+            let slice = |v: &[u64], off: usize, n: usize| {
+                let mut w = vec![0u64; n.div_ceil(64).max(1)];
+                for (k, b) in seg(v, off, n).into_iter().enumerate() {
+                    w[k / 64] |= b << (k % 64);
+                }
+                w
+            };
+            let want = byte_parity(&slice(&data, s * SD, dbits), dbits);
+            bad |= seg(&pd, s * (dbits / 8), dbits / 8) != seg(&want, 0, dbits / 8);
+            if sop >> s & 1 != 0 {
+                let wh = byte_parity(&slice(&hdr, s * SH, SH), SH);
+                bad |= seg(&ph, s * (SH / 8), SH / 8) != seg(&wh, 0, SH / 8);
+                let wp = byte_parity(&slice(&prfx, s * SP, SP), SP);
+                bad |= seg(&pp, s * (SP / 8), SP / 8) != seg(&wp, 0, SP / 8);
+            }
+        }
+        bad
     }
 
     fn drive(&self, io: &mut Io<'_>, o: &PtileOut) {
@@ -259,6 +309,15 @@ impl PtileCore {
                 io.set_output(i, v);
             }
         }
+        if let Some(i) = p.int_status {
+            io.set_output(i, u64::from(o.int_status));
+        }
+        if let Some(q) = &p.par_out {
+            io.set_output_planes(q[0], &byte_parity(&d, segs * self.mode.seg_dws() * 32), &[]);
+            io.set_output_planes(q[1], &byte_parity(&h, segs * SH), &[]);
+            io.set_output_planes(q[2], &byte_parity(&f, segs * SP), &[]);
+            io.set_output(q[3], 0);
+        }
         if let Some(r) = &p.rc {
             io.set_output(r.readdata, u64::from(o.rc_data));
             io.set_output(r.valid, u64::from(o.rc_valid));
@@ -314,6 +373,10 @@ impl Foreign for PtileCore {
         cfg.cii_halt_limit = num("PTILE_CII_HALT_LIMIT=").map(u64::from);
         let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
         cfg.cii = cfg_cii;
+        let cfg_hot_plug = init.param_int("HOT_PLUG").unwrap_or(0) != 0;
+        let cfg_par = init.param_int("PARITY").unwrap_or(0) != 0;
+        cfg.hot_plug = cfg_hot_plug;
+        cfg.parity = cfg_par;
         let shell = if rp {
             Shell::Rp(Box::new(RpCore::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
         } else {
@@ -373,6 +436,12 @@ impl Foreign for PtileCore {
             flr_completed_vf: ipe("flr_completed_vf_i"),
             flr_completed_pf_num: ipe("flr_completed_pf_num_i"),
             flr_completed_vf_num: ipe("flr_completed_vf_num_i"),
+            int_status: rp.then(|| op("int_status_o")),
+            hp: (rp && cfg_hot_plug).then(|| {
+                ["sys_atten_button_pressed_i", "sys_pwr_fault_det_i", "sys_mrl_sensor_chged_i", "sys_pre_det_chged_i", "sys_cmd_cpled_int_i", "sys_pre_det_state_i", "sys_mrl_sensor_state_i", "sys_eml_interlock_engaged_i"].map(ip)
+            }),
+            par_in: cfg_par.then(|| [ip("tx_st_data_par_i"), ip("tx_st_hdr_par_i"), ip("tx_st_tlp_prfx_par_i")]),
+            par_out: cfg_par.then(|| [op("rx_st_data_par_o"), op("rx_st_hdr_par_o"), op("rx_st_tlp_prfx_par_o"), op("rx_par_err_o"), op("tx_par_err_o")]),
             rc: rp.then(|| RcPorts {
                 address: ip("hip_reconfig_address_i"),
                 read: ip("hip_reconfig_read_i"),
@@ -411,6 +480,7 @@ impl Foreign for PtileCore {
         }
         let p = &self.p;
         let (x_tx_ctl, x_rx_ctl, x_err) = self.x_flags(io);
+        let tx_par_bad = self.tx_par_bad(io);
         let inp = PtileIn {
             sys_reset_n: io.input_u64(p.sys_reset_n) & 1 != 0,
             rx_ready: io.input_u64(p.rx_ready) & 1 != 0 && !io.input_has_x(p.rx_ready),
@@ -433,6 +503,11 @@ impl Foreign for PtileCore {
             rc_write: p.rc.as_ref().is_some_and(|r| io.input_u64(r.write) & 1 != 0),
             rc_addr: p.rc.as_ref().map_or(0, |r| io.input_u64(r.address) as u32),
             rc_wdata: p.rc.as_ref().map_or(0, |r| io.input_u64(r.writedata) as u8),
+            hp: p.hp.map_or_else(Default::default, |h| {
+                let b = |k: usize| io.input_u64(h[k]) & 1 != 0;
+                crate::rp::HotIn { atten: b(0), pwr_fault: b(1), mrl_chged: b(2), pre_chged: b(3), cmd_cpled: b(4), pre_det: b(5), mrl: b(6), emi: b(7) }
+            }),
+            tx_par_bad,
             cii_halt: p.cii.as_ref().is_some_and(|c| io.input_u64(c.halt) & 1 != 0),
             cii_override_en: p.cii.as_ref().is_some_and(|c| io.input_u64(c.ov_en) & 1 != 0 && !io.input_has_x(c.ov_en)),
             cii_override_din: p.cii.as_ref().map_or(0, |c| io.input_u64(c.ov_din) as u32),
@@ -443,6 +518,9 @@ impl Foreign for PtileCore {
         };
         let out = self.shell.tick(&inp);
         self.drive(io, &out);
+        if let Some(q) = &self.p.par_out {
+            io.set_output(q[4], u64::from(tx_par_bad && out.link_up));
+        }
         for l in &out.log {
             // several ports: the verdict lines say which port they are (`PCIE4: PASS (port 1: dma_e2e: 20 checks)`)
             if self.multi && (l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL (")) {

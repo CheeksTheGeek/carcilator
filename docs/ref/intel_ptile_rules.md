@@ -179,6 +179,9 @@ with the tag).
 | PT-RP-01 | A | in Root Port mode the requester / completer ID field of a TX header (`tx_st_hdr_i[95:80]`) is 0: the IP supplies the Root Port's ID | 4.4 Tbl 56 (R-tile 683501 4.3.1.4 spells it out for RP: "must be set to 0x0") |
 | PT-RP-02 | A | `[I]` a Type 0 configuration request is for the bus below the Root Port: the bus number of its Completer ID equals the Secondary Bus Number the application programmed (Type 1 header 0x19) | B (Root Port enumeration), 4.12 |
 | PT-RP-03 | A | `[I]` a memory request goes downstream only inside the Root Port's Memory Base / Limit window (Type 1 header 0x20 / 0x22, bits 31:20) | B (Root Port enumeration) |
+| PT-HP-01 | A | `[I]` Root Port: a hot plug event (Slot Status bit set, Slot Control enable and Hot-Plug Interrupt Enable set) that raises `int_status_o` is serviced: the application writes the Slot Status register through `hip_reconfig` within 5000 cycles of the line rising | 4.6.1 Tbl 62, 4.8 Tbl 70 |
+| PT-AE-01 | A | `[I]` Root Port: an AER root error (Root Error Status bit set, its Root Error Command enable set) that raises `int_status_o` is serviced: the application writes a status register through `hip_reconfig` within 5000 cycles of the line rising | 4.6.1 Tbl 62 ("The source of the interrupt will be logged in the Root Port Interrupt Status registers") |
+| PT-PA-01 | A | with the byte parity ports enabled (`parity_enabled`) the parity the application drives on `tx_st_data_par_i` / `tx_st_hdr_par_i` / `tx_st_tlp_prfx_par_i` is the parity (the XOR, `[I]` even) of the byte it covers, one bit per byte of the whole bus | 4.4.5 Tbl 56 |
 
 ## R-tile deltas (683501 v26.1.1): interface differences that make an R-tile shell a different shape
 

@@ -6,7 +6,9 @@ the tie-offs listed in the header and the `ptile_carc::PtileCore` foreign instan
 
 Usage: gen_shell.py <config.json> <out.sv>
 Config (flat JSON): Component_Name, ptile_mode (x16 | x8), coreclkout_mhz, link_gen (1..4), PF0_VENDOR_ID, PF0_DEVICE_ID, PF0_SUBSYSTEM_*,
-PF0_CLASS_CODE, pf0_bar<i>_size (bytes) / pf0_bar<i>_flags, msi / msix / interrupt-pin fields as the samples show.
+PF0_CLASS_CODE, pf0_bar<i>_size (bytes) / pf0_bar<i>_flags, msi / msix / interrupt-pin fields as the samples show. `ptile_port_mode`: `endpoint` or `root_port` (the guide's Port Mode
+parameter, one role for every port of an IP; Configuration Mode 0 (x16) may be either, Mode 1 (2x8, x8) is Endpoint only and Mode 2 (4x4) Root Port only: Tbl 10); `hot_plug_enabled`
+(Root Port: the `sys_*` interface, guide 4.8), `parity_enabled` (the byte parity ports, 4.4).
 """
 import json
 import os
@@ -61,13 +63,33 @@ UNREAD = {
 RP_HIP_IN = ['p0_hip_reconfig_address_i', 'p0_hip_reconfig_read_i', 'p0_hip_reconfig_write_i', 'p0_hip_reconfig_writedata_i']
 RP_HIP_OUT = ['p0_hip_reconfig_readdata_o', 'p0_hip_reconfig_readdatavalid_o', 'p0_hip_reconfig_waitrequest_o']
 CORE_IN_RP = [n for n in CORE_IN if n not in P.EP_ONLY] + RP_HIP_IN
-CORE_OUT_RP = [n for n in CORE_OUT if n not in P.EP_ONLY] + RP_HIP_OUT
+CORE_OUT_RP = [n for n in CORE_OUT if n not in P.EP_ONLY] + RP_HIP_OUT + ['p0_int_status_o']
+HP_IN = ['p0_' + n for n in ('sys_atten_button_pressed_i', 'sys_pwr_fault_det_i', 'sys_mrl_sensor_chged_i', 'sys_pre_det_chged_i', 'sys_cmd_cpled_int_i',
+                             'sys_pre_det_state_i', 'sys_mrl_sensor_state_i', 'sys_eml_interlock_engaged_i')]
+PAR_IN = ['p0_tx_st_data_par_i', 'p0_tx_st_hdr_par_i', 'p0_tx_st_tlp_prfx_par_i']
+PAR_OUT = ['p0_rx_st_data_par_o', 'p0_rx_st_hdr_par_o', 'p0_rx_st_tlp_prfx_par_o', 'p0_rx_par_err_o', 'p0_tx_par_err_o']
 TIED_RP = {n: v for n, v in TIED.items() if n not in RP_HIP_OUT}
-TIED_RP['p0_int_status_o'] = 'the device behind the Root Port never raises a legacy interrupt'
 UNREAD_RP = {n: v for n, v in UNREAD.items() if n not in RP_HIP_IN}
 UNREAD_RP['p0_apps_pm_xmt_turnoff_i'] = 'PME_Turn_Off is not modelled'
 UNREAD_RP['p0_app_init_rst_i'] = 'hot reset by the application is not modelled'
 SV_IN = {'pin_perst_n': 'PERST# (active low); with ninit_done low it releases the engines', 'ninit_done': 'active low "FPGA not configured"'}
+
+
+def is_rp(c, mode):
+    """The role of the IP: `ptile_port_mode` (one parameter for every port: a `port<k>_ptile_port_mode` that differs is refused, guide Tbl 10 / 5.1 Port Mode)."""
+    m = c.get('ptile_port_mode')
+    for key in c:
+        if key.startswith('port') and key.endswith('_ptile_port_mode') and c[key] != m:
+            raise SystemExit(f'gen_shell: {key}: the Port Mode is one parameter of the IP, every port has the same role (guide 5.1 "Port Mode: Root Port / Native Endpoint", '
+                             'Tbl 10: Configuration Mode 0 EP/RP/BP, Mode 1 EP/BP, Mode 2 RP/BP, Mode 3 EP; only TLP Bypass, which is not modelled, mixes Upstream and Downstream ports, Tbl 85)')
+    roles = P.ROLES[mode]
+    if m is None:
+        return roles[0] == 'rp'
+    if m not in ('endpoint', 'root_port'):
+        raise SystemExit(f'gen_shell: ptile_port_mode {m}: want endpoint or root_port')
+    if ('rp' if m == 'root_port' else 'ep') not in roles:
+        raise SystemExit(f'gen_shell: ptile_port_mode {m} in mode {mode}: guide Tbl 10 has {"/".join(r.upper() for r in roles)} there (Configuration Mode 0 x16 EP/RP/BP, Mode 1 x8x8 EP/BP, Mode 2 x4 RP/BP, Mode 3 x8 EP)')
+    return m == 'root_port'
 
 
 def truthy(v):
@@ -90,6 +112,7 @@ def params(c, port=0):
     if port >= len(P.BIF[mode]):
         raise SystemExit(f'gen_shell: mode {mode} has {len(P.BIF[mode])} port(s), not port {port}')
     cls = P.BIF[mode][port]
+    rp_role = is_rp(c, mode)
     c = dict(c)
     for key in [k for k in c if k.startswith(f'port{port}_')]:
         c[key[len(f'port{port}_'):]] = c[key]
@@ -132,8 +155,8 @@ def params(c, port=0):
     if any(vfs[pfs:]):
         raise SystemExit('gen_shell: vf_count_pf<n> of a PF that does not exist')
     slots = 8 if pfs > 4 else 4
-    if sum(vfs) > 256 - slots:
-        raise SystemExit(f'gen_shell: {sum(vfs)} VFs: the core models at most {256 - slots} virtual functions with {pfs} PF(s) (an eight-bit ARI function number: PFs + VFs <= 256; the guide has 2048)')
+    if sum(vfs) > 2048:
+        raise SystemExit(f'gen_shell: {sum(vfs)} VFs: the guide has 8 PFs and 2048 VFs per SR-IOV endpoint (function offsets are 16 bits: VFs above function 255 are on further bus numbers, PCIe Base 6.0 9.2.1.2)')
     if pfs > 1 or sum(vfs):
         p['FUNCS'] = pfs
         for k in range(8):
@@ -147,6 +170,12 @@ def params(c, port=0):
         p['VF_MSIX_PBA_OFFSET'] = num(c.get('vf_msix_pba_offset'), 0xF800)
     if truthy(c.get('cii_enabled', 'false')):
         p['CII'] = 1   # the Configuration Intercept Interface (guide 4.11) on every port
+    if 'rtile_mode' not in c and truthy(c.get('hot_plug_enabled', 'false')):
+        if not rp_role:
+            raise SystemExit('gen_shell: hot_plug_enabled: the hot plug interface is Root Port only (guide 4.8)')
+        p['HOT_PLUG'] = 1
+    if 'rtile_mode' not in c and truthy(c.get('parity_enabled', 'false')):
+        p['PARITY'] = 1
     return c.get('Component_Name', 'ptile_pcie_0'), mode, int(round(half)), mhz, p
 
 
@@ -176,23 +205,25 @@ def generate(cfg_path, out_path):
         raise SystemExit(f'gen_shell: Component_Name {name!r} is not a module name')
     sriov = any(is_sriov(p) for p in plist)
     cii = any(is_cii(p) for p in plist)
-    rp = P.ROLE[mode] == 'rp'
+    rp = is_rp(c, mode)
     if rp and (sriov or cii or any(p.get('FUNCS', 1) > 1 for p in plist)):
-        raise SystemExit(f'gen_shell: mode {mode} is Root Port only: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1)')
+        raise SystemExit(f'gen_shell: a Root Port has one PF, no SR-IOV and no CII (guide 3.2.1)')
+    hp = rp and plist[0].get('HOT_PLUG', 0) != 0
+    par = plist[0].get('PARITY', 0) != 0
     if rp:
         for p in plist:
             p['RP'] = 1
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii)]
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, par)]
     tied, unread = (dict(TIED_RP), dict(UNREAD_RP)) if rp else (dict(TIED), dict(UNREAD))
     for r in P.R:
         if r['flag'] == 'sr' and sriov:
             (tied if r['dir'] == 'output' else unread)[r['name']] = 'VF error flag interface: not modelled'
     # the per-port lists of a bifurcated IP: the same ports under the prefix of each port
-    core_out_k = [[pk(n, k) for n in (CORE_OUT_RP if rp else CORE_OUT) + (CII_OUT if cii else [])] for k in range(nports)]
+    core_out_k = [[pk(n, k) for n in (CORE_OUT_RP if rp else CORE_OUT) + (CII_OUT if cii else []) + (PAR_OUT if par else [])] for k in range(nports)]
     # the foreign modules of all ports have one signature (the simulator links them to one Rust entry point): Ports 1.. drive the 10-bit tag port
     # Port 0 alone has in the guide into a wire of their own
     hidden = [] if rp else [pk('p0_10bits_tag_req_en_o', k) for k in range(1, nports)]
-    core_in_k = [[pk(n, k) for n in (CORE_IN_RP if rp else CORE_IN) + (CII_IN if cii else [])] for k in range(nports)]
+    core_in_k = [[pk(n, k) for n in (CORE_IN_RP if rp else CORE_IN) + (CII_IN if cii else []) + (HP_IN if hp else []) + (PAR_IN if par else [])] for k in range(nports)]
     core_out = [n for lst in core_out_k for n in lst if n not in hidden]
     core_in = [n for lst in core_in_k for n in lst]
     t_all, u_all = {}, {}

@@ -39,6 +39,8 @@ FAULTS = {
     'pf1-short-intx': (44, 'RT-IN-01', '', 'ptile_intx_pf', 'sr8', 0, 'PTILE_FAULT'),
     # function counts at scale: the VF FLR answered for the wrong VF on the 8 PF / 240 VF configuration
     'scale-vf-flr-wrong-vf': (23, 'RT-FL-07', '', 'ptile_sriov_scale', 'sr8x', 0, 'PTILE_FAULT'),
+    # 2048 VFs: the VF FLR answered for the wrong VF, the VF being PF 0's VF 248 (function offset 256, on the bus after the captured one)
+    'max-vf-flr-wrong-vf-above-255': (23, 'RT-FL-07', '', 'ptile_sriov_max', 'sr2k', 0, 'PTILE_FAULT'),
     # the R-tile's interface faults in the function-aware application
     'sr-reconfig-pipelined': (25, 'RT-RC-02', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
     'sr-reconfig-dropped': (24, 'RT-RC-01', '', 'ptile_sriov', 'sr8', 0, 'RTILE_FAULT'),
@@ -61,11 +63,20 @@ FAULTS = {
     # PTM and parity (generated test logic of the testbench): ptm_manual_update_i held for three cycles, a wrong TX header parity bit (RTILE_FAULT value 0 = the applications are correct)
     'ptm-manual-update-held': (0, 'RT-PT-01', '+RTILE_PTM_FAULT', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
     'par-wrong-tx-parity': (0, 'RT-PA-01', '+RTILE_PAR_FAULT', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
-    'par-wrong-tx-parity-port2': (0, 'RT-PA-01', '+RTILE_PAR_FAULT', 'dma_e2e', 'par4x4', 0, 'RTILE_FAULT'),
+    'par-wrong-tx-parity-port2': (0, 'RT-PA-01', '+RTILE_PAR_FAULT +RTILE_PAR_FAULT_PORT=2 +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=dma_e2e +PORT3_PCIE4_HOST=dma_e2e', 'dma_e2e', 'par4x4', 2, 'RTILE_FAULT'),
     # Root Port: hot plug and AER events that are never serviced (the checker's watchdog on irq_status_o), a TX TLP without credits (the finite TX credits of the Root Port IP)
     'rp-hotplug-not-serviced': (45, 'RT-HP-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
     'rp-aer-not-serviced': (46, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
     'rp-tx-without-credits': (28, 'RT-CR-10', '', 'rp', 'rp8', 0, 'RTILE_FAULT'),
+    # Root Port: the Slot Control hot plug command that is never completed, an uncorrectable error nobody services, PME_Turn_Off held / repeated, the hot reset request held, a TLP while the link is down
+    'rp-ue-not-serviced': (49, 'RT-AE-01', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
+    'rp-slot-command-not-completed': (50, 'RT-HP-02', '', 'rp', 'rphp8', 0, 'PTILE_FAULT'),
+    'rp-turnoff-held': (51, 'RT-PM-01', '', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    'rp-turnoff-twice': (52, 'RT-PM-02', '', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    'rp-hot-reset-held': (53, 'RT-RS-01', '', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    'rp-tlp-during-hot-reset': (54, 'RT-RS-02', '+RTILE_FAULT=54', 'rp', 'rp8', 0, 'PTILE_FAULT'),
+    # PTM: a manual update request before software enabled PTM (the PTM Control register)
+    'ptm-update-before-enable': (0, 'RT-PT-02', '+RTILE_PTM_EARLY', 'dma_e2e', 'ptm16', 0, 'RTILE_FAULT'),
     'rp-id-field-nonzero': (40, 'RT-RP-01', '+PTILE_FAULT_PORT=1', 'rp', 'mprp4x4', 1, 'PTILE_FAULT'),
     'rp-config-wrong-bus': (41, 'RT-RP-02', '+PTILE_FAULT_PORT=0', 'rp', 'mprp4x4', 0, 'PTILE_FAULT'),
     'rp-memory-outside-window': (42, 'RT-RP-03', '+PTILE_FAULT_PORT=2', 'rp', 'mprp4x4', 2, 'PTILE_FAULT'),

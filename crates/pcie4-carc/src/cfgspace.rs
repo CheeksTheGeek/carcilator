@@ -149,12 +149,27 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
         w(MSIX_CAP + 8, c.msix_pba_off | u32::from(c.msix_pba_bir), 0xffff_ffff);
     }
     if c.dsn_enabled {
-        w(DSN_CAP, 0x0001_0003, 0xffff_ffff); // capability ID 3, version 1, end of the extended list
+        let next = if c.ptm { ptm_cap(c) } else { 0 };
+        w(DSN_CAP, 0x0001_0003 | next << 20, 0xffff_ffff); // capability ID 3, version 1, next = PTM or the end of the extended list
         w(DSN_CAP + 4, 0, 0xffff_ffff);
         w(DSN_CAP + 8, 0, 0xffff_ffff);
     }
+    if c.ptm {
+        // PTM extended capability (ID 001Fh, version 1; 7.9.15): PTM Requester Capable, Local Clock Granularity 4 ns; PTM Control: PTM Enable and Effective Granularity writable
+        w(ptm_cap(c), 0x0001_001f, 0xffff_ffff);
+        w(ptm_cap(c) + 4, PTM_CAPABILITY, 0xffff_ffff);
+        w(ptm_cap(c) + 8, 0, !(PTM_CTL_ENABLE | 0xff00));
+    }
     v
 }
+
+/// The PTM extended capability of a single-function core (after the DSN, if there is one): its offset; PTM Capability register (Requester Capable, granularity 4 ns), PTM Enable.
+pub fn ptm_cap(c: &CoreCfg) -> u32 {
+    if c.dsn_enabled { DSN_CAP + 12 } else { DSN_CAP }
+}
+
+pub const PTM_CAPABILITY: u32 = 1 | 4 << 8;
+pub const PTM_CTL_ENABLE: u32 = 1;
 
 /// Extended capabilities of a multi-function core after the optional DSN: ARI (8 bytes) then SR-IOV (0x40 bytes).
 pub fn ari_cap(c: &CoreCfg) -> u32 {

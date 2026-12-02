@@ -33,6 +33,11 @@ module ptile_ref_sr #(
   parameter integer V5 = 0,
   parameter integer V6 = 0,
   parameter integer V7 = 0,
+  parameter integer SPARSE = 0,              // 1: the VFs the application implements are the ones named by S0..S15 (a context each: 4096 pf + VF number, -1 = unused), whatever V0..V7 say: a device with 2048 VFs (guide: 8 PFs, 2K VFs) cannot have a 64 KiB RAM per VF, the application is the device behind the VFs the test touches
+  parameter integer S0 = -1, parameter integer S1 = -1, parameter integer S2 = -1, parameter integer S3 = -1,
+  parameter integer S4 = -1, parameter integer S5 = -1, parameter integer S6 = -1, parameter integer S7 = -1,
+  parameter integer S8 = -1, parameter integer S9 = -1, parameter integer S10 = -1, parameter integer S11 = -1,
+  parameter integer S12 = -1, parameter integer S13 = -1, parameter integer S14 = -1, parameter integer S15 = -1,
   parameter integer MSIX_NV = 16,
   parameter integer MSIX_TBL_OFF = 32'hE000,
   parameter integer MSIX_PBA_OFF = 32'hF800,
@@ -94,7 +99,22 @@ module ptile_ref_sr #(
   // complete reads of every PF's configuration so far (CFGSYNC = 1)
   input  wire [15:0] cfg_sweeps = 16'h0
 );
-  localparam integer NV = V0 + V1 + V2 + V3 + V4 + V5 + V6 + V7;
+  function integer sval(input integer k);
+    case (k)
+      0: sval = S0; 1: sval = S1; 2: sval = S2; 3: sval = S3; 4: sval = S4; 5: sval = S5; 6: sval = S6; 7: sval = S7;
+      8: sval = S8; 9: sval = S9; 10: sval = S10; 11: sval = S11; 12: sval = S12; 13: sval = S13; 14: sval = S14; 15: sval = S15;
+      default: sval = -1;
+    endcase
+  endfunction
+  function integer snum(input integer dummy);
+    integer q;
+    begin
+      snum = 0;
+      for (q = 0; q < 16; q = q + 1) if (sval(q) >= 0) snum = snum + 1;
+    end
+  endfunction
+  // sparse: the last context is a sink for a VF the application does not implement (nothing in the test addresses one)
+  localparam integer NV = (SPARSE != 0) ? snum(0) + 1 : V0 + V1 + V2 + V3 + V4 + V5 + V6 + V7;
   localparam integer NCTX = NPF + NV;
   localparam integer EW = (SDW == 8) ? 3 : 2;
   localparam integer SW = SDW * 32;
@@ -143,7 +163,10 @@ module ptile_ref_sr #(
       ctx_pf = c;
       if (int'(c) >= NPF) begin
         ctx_pf = 8'd0;
-        for (p = 0; p < 8; p = p + 1) if (int'(c) >= vbase(p) && int'(c) < vbase(p) + vcount(p)) ctx_pf = 8'(p);
+        if (SPARSE != 0) begin
+          if (int'(c) - NPF < 16 && sval(int'(c) - NPF) >= 0) ctx_pf = 8'(sval(int'(c) - NPF) / 4096);
+        end else
+          for (p = 0; p < 8; p = p + 1) if (int'(c) >= vbase(p) && int'(c) < vbase(p) + vcount(p)) ctx_pf = 8'(p);
       end
     end
   endfunction
@@ -151,14 +174,20 @@ module ptile_ref_sr #(
     reg [7:0] p;
     begin
       p = ctx_pf(c);
-      ctx_vf = (int'(c) < NPF) ? 12'd0 : 12'(int'(c) - vbase(int'(p)));
+      if (int'(c) < NPF) ctx_vf = 12'd0;
+      else if (SPARSE != 0) ctx_vf = (int'(c) - NPF < 16 && sval(int'(c) - NPF) >= 0) ? 12'(sval(int'(c) - NPF) % 4096) : 12'd0;
+      else ctx_vf = 12'(int'(c) - vbase(int'(p)));
     end
   endfunction
   // the context a (PF, vf_active, VF number) names
   function [7:0] ctx_of(input [2:0] pf, input vfa, input [10:0] vf);
+    integer q;
     begin
       if (!vfa) ctx_of = {5'b0, pf};
-      else ctx_of = 8'(vbase(int'(pf)) + int'(vf));
+      else if (SPARSE != 0) begin
+        ctx_of = 8'(NCTX - 1);
+        for (q = 15; q >= 0; q = q - 1) if (sval(q) == int'(pf) * 4096 + int'(vf)) ctx_of = 8'(NPF + q);
+      end else ctx_of = 8'(vbase(int'(pf)) + int'(vf));
     end
   endfunction
   // tx_st_hdr_i[95:80] of a context: {vf_num[11:0], vf_active, func_num[2:0]}

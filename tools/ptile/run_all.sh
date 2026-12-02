@@ -42,6 +42,13 @@ expect_pass_n() {  # label ports: every port ends with PCIE4: PASS and PTILE-CHK
   local log=$S/$1.run.log
   [ "$(grep -c '^PCIE4: PASS' "$log")" = "$2" ] && [ "$(grep -c '^PTILE-CHK: PASS' "$log")" = "$2" ] && [ "$rc" -eq 0 ] || { echo "    (expected $2 PASS lines of each kind)"; fail=1; }
 }
+expect_rp_hp() {  # label ports seg1: every port's Root Port saw the device's three error messages, the hot plug interface and the byte parity ports were on; seg1 = 1: TLPs the application started in segment 1
+  local log=$S/$1.run.log
+  [ "$(grep -ac 'PTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 1 ERR_FATAL 1, hot plug interface on, byte parity on' "$log")" = "$2" ] || { echo "    (expected the error messages, hot plug and byte parity on $2 port(s): NOT seen)"; fail=1; }
+  if [ "$3" = 1 ]; then
+    grep -aE 'PTILE: Root Port: .* [1-9][0-9]* TX TLP\(s\) and [0-9]+ RX TLP\(s\) started in segment 1 \(2 segments\)' "$log" > /dev/null || { echo "    (expected TLPs started in segment 1 by the application: NOT seen)"; fail=1; }
+  fi
+}
 expect_fail() {  # label rule-regex
   local log=$S/$1.run.log
   if [ "$rc" -ne 0 ] && grep -q "^PCIE4: FAIL.*$2" "$log" && ! grep -q '^PCIE4: PASS' "$log"; then echo "    (expected failure naming '$2': seen)"
@@ -95,6 +102,18 @@ if [[ " $MODES " == *" x16 "* ]]; then
     l="sr16-ptile_sriov-$path"; run "$l" sr16 ptile_sriov +PCIE4_PATH=$path; expect_pass "$l"
   done
 fi
+# x16 as a Root Port (Configuration Mode 0 is EP/RP/BP, guide Tbl 10): the two-segment root port application (rtl/ptile_rp_ref_x16 around rtl/ptile_rp_ref), the TX credits finite, then with the
+# hot plug interface (sys_*), int_status_o (hot plug events, AER root errors, the device's INTx) and the byte parity ports
+if [[ " $MODES " == *" x16 "* ]]; then
+  build xrp16 "$HERE/tools/ptile/samples/ptile_x16_rp.json" && for path in composed fast; do
+    l="xrp16-$path"; run "$l" xrp16 rp +PCIE4_PATH=$path; expect_pass "$l"
+    l="xrp16-$path-stall"; run "$l" xrp16 rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass "$l"
+  done
+  build xrphp16 "$HERE/tools/ptile/samples/ptile_x16_rp_hp.json" && for path in composed fast; do
+    l="xrphp16-$path"; run "$l" xrphp16 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_hp "$l" 1 1
+    l="xrphp16-$path-stall"; run "$l" xrphp16 rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass "$l"; expect_rp_hp "$l" 1 1
+  done
+fi
 # configuration intercept interface (rtl/ptile_ref_sr with CII = 1): bus master followed through the CII, VSEC window, overrides, halt
 if [[ " $MODES " == *" x8 "* ]]; then
   build cii8 "$HERE/tools/ptile/samples/ptile_x8_cii.json" && for path in composed fast; do
@@ -113,6 +132,10 @@ if [[ " $MODES " == *" x8 "* ]]; then
   build mp4x4 "$HERE/tools/ptile/samples/ptile_4x4.json" && for path in composed fast; do
     l="mp4x4-$path"; run "$l" mp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4
     l="mp4x4-$path-stall"; run "$l" mp4x4 rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 4
+  done
+  # the same with hot plug (sys_*), int_status_o and the byte parity ports on every port
+  build mp4x4hp "$HERE/tools/ptile/samples/ptile_4x4_hp.json" && for path in composed fast; do
+    l="mp4x4hp-$path"; run "$l" mp4x4hp rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_rp_hp "$l" 4 0
   done
 fi
 if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then

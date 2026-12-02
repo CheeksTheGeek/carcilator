@@ -78,7 +78,15 @@ pub struct HostMail {
     pub ep_width_changes: u64,
     /// The configuration intercept interface of an Intel shell (`crate::cii`): every configuration request is posted here before it is sent.
     pub cii: crate::cii::Cii,
+    /// PTM (PCIe Base 6.0 6.21): the endpoint has the PTM capability (the host enables it when it enumerates) and the root complex is the PTM Root: `ptm_now_ns` is its
+    /// master time now (the shell sets it every edge); `ptm_dialogs` counts the PTM Requests it answered.
+    pub ptm_cap: bool,
+    pub ptm_now_ns: u64,
+    pub ptm_dialogs: u64,
 }
+
+/// The PTM responder's turnaround, t3 - t2, in ns `[I]`.
+pub const PTM_TURNAROUND_NS: u64 = 8;
 
 /// TLPs the host may have queued toward the modelled link (fast path) before its sends wait.
 const HOST_TXQ: usize = 4;
@@ -205,7 +213,7 @@ pub struct Enumerated {
 /// One enabled SR-IOV virtual function as [`Host::sriov_enable`] leaves it: its function number and the address and size of its BARs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VfInfo {
-    pub func: u8,
+    pub func: u16,
     pub bars: [(u64, u64); 6],
 }
 
@@ -248,9 +256,11 @@ pub struct Host {
     /// `enumerate`/`restore` also program the endpoint's MSI-X table (the vfio-user bridge: the host kernel's job).
     pub msix_table: bool,
     /// The function configuration accesses address (0 = the endpoint engine's, over the link; 1.. = [`crate::multifn::MultiFn`]).
-    pub cfg_fn: u8,
+    pub cfg_fn: u16,
     /// Next free addresses of the enumeration: 32-bit memory, 64-bit memory, I/O (shared by every function enumerated).
     alloc: (u64, u64, u64),
+    /// The previous PTM dialog's (t2, t3) at this root complex.
+    ptm_prev: Option<(u64, u64)>,
 }
 
 fn dw0(fmt: u32, ty: u32, len_dw: usize) -> u32 {
@@ -629,6 +639,16 @@ impl Host {
                 } else if (0x20..=0x27).contains(&f.msg_code) {
                     self.intx_log.push((f.msg_code < 0x24, f.msg_code & 3));
                     self.intx_rid_log.push(f.requester_id);
+                } else if f.msg_code == 0x52 && self.mail.borrow().ptm_cap {
+                    // PTM Request: t2 = the master time now, t3 = t2 + the responder's turnaround; the response carries the timestamps of the PREVIOUS dialog (t2', t3' - t2') (6.21.3.2):
+                    // the first dialog is answered without timing (a PTM Response)
+                    let (t2, t3) = (self.mail.borrow().ptm_now_ns, self.mail.borrow().ptm_now_ns + PTM_TURNAROUND_NS);
+                    let h = match self.ptm_prev.replace((t2, t3)) {
+                        Some((p2, p3)) => (vec![0x7400_0001, u32::from(HOST_ID) << 16 | 0x53, (p2 >> 32) as u32, p2 as u32], vec![(p3 - p2) as u32]),
+                        None => (vec![0x3400_0000, u32::from(HOST_ID) << 16 | 0x53, 0, 0], vec![]),
+                    };
+                    self.mail.borrow_mut().ptm_dialogs += 1;
+                    replies.push(h);
                 } else {
                     self.log(format!("PCIE4: {}: message code {:#04x} from the endpoint (ignored)", self.name, f.msg_code));
                 }
@@ -767,11 +787,13 @@ impl Host {
         // changed, so there the request goes out as a Type 1 configuration TLP, which the engine passes to the core ([I]: a Type 1
         // request to an endpoint is not what a root complex sends; the core serves it from `MultiFn`). On the fast path it is the
         // Type 0 request of the ARI function.
-        let ty = if self.cfg_fn != 0 && self.e.is_some() { 0b00101 } else { 0b00100 };
+        // A function offset of 256 or more is a VF on a further bus number: "A Device receiving a Type 1 Configuration Request targeting an Enabled VF
+        // not located on the captured Bus Number must process the Request normally" (PCIe Base 6.0 9.2.1.2), so it is a Type 1 request on both paths.
+        let ty = if self.cfg_fn != 0 && (self.e.is_some() || self.cfg_fn >= 256) { 0b00101 } else { 0b00100 };
         let h = vec![
             dw0(fmt, ty, 1),
             u32::from(HOST_ID) << 16 | u32::from(tag) << 8 | u32::from(be & 0xf),
-            u32::from(EP_ID | u16::from(self.cfg_fn)) << 16 | (reg & 0xffc),
+            u32::from(EP_ID.wrapping_add(self.cfg_fn)) << 16 | (reg & 0xffc),
         ];
         self.send_tlp(&h, &payload).await;
         let what = format!("the completion of a configuration {} at {reg:#x}", if write.is_some() { "write" } else { "read" });
@@ -864,7 +886,7 @@ impl Host {
 
     /// [`Self::enumerate`] for function `f` of a multi-function core (PF 1..): the same sequence on that function's configuration
     /// space, BARs allocated after the ones enumerated before; the `en` of function 0 is left as it was.
-    pub async fn enumerate_fn(&mut self, f: u8) -> Result<Enumerated, String> {
+    pub async fn enumerate_fn(&mut self, f: u16) -> Result<Enumerated, String> {
         if f == 0 {
             return self.enumerate().await;
         }
@@ -879,16 +901,22 @@ impl Host {
     /// Enable `n` VFs of PF `pf` (a multi-function core with SR-IOV): size and place the VF BARs after the addresses handed out so
     /// far, write NumVFs, VF Enable and VF Memory Space Enable, then enable bus mastering and MSI-X in each VF. Returns the VFs.
     pub async fn sriov_enable(&mut self, pf: u8, n: u16) -> Result<Vec<VfInfo>, String> {
+        self.sriov_enable_with(pf, n, &|_| true).await
+    }
+
+    /// [`Self::sriov_enable`] with the per-VF bring-up (bus master, MSI-X enable: three configuration round trips each) only for the VFs
+    /// `bring_up` accepts (by index within the PF); the others are enabled by the PF's VF Enable alone (2048 VFs: a driver brings up the ones it uses).
+    pub async fn sriov_enable_with(&mut self, pf: u8, n: u16, bring_up: &dyn Fn(usize) -> bool) -> Result<Vec<VfInfo>, String> {
         let multi = self.mail.borrow().multi.clone().ok_or("sriov_enable: the core has one function")?;
         let mc = multi.borrow().multi().clone();
         let saved = self.cfg_fn;
-        self.cfg_fn = pf;
-        let r = self.sriov_enable_inner(pf, n, &mc).await;
+        self.cfg_fn = u16::from(pf);
+        let r = self.sriov_enable_inner(pf, n, &mc, bring_up).await;
         self.cfg_fn = saved;
         r
     }
 
-    async fn sriov_enable_inner(&mut self, pf: u8, n: u16, mc: &crate::cfg::MultiCfg) -> Result<Vec<VfInfo>, String> {
+    async fn sriov_enable_inner(&mut self, pf: u8, n: u16, mc: &crate::cfg::MultiCfg, bring_up: &dyn Fn(usize) -> bool) -> Result<Vec<VfInfo>, String> {
         let (mut off, mut sr, mut guard) = (0x100u32, None, 0);
         while off != 0 && guard < 16 {
             let h = self.cfg_read(off).await?;
@@ -940,23 +968,41 @@ impl Host {
         self.alloc = (m32, m64, io);
         self.cfg_write(sr + 0x10, u32::from(n), 0x3).await?;
         self.cfg_write(sr + 0x20, 1, 0xf).await?;
-        self.cfg_write(sr + 0x08, 1 | 1 << 3, 0x3).await?; // VF Enable, VF Memory Space Enable
+        // VFs beyond function offset 255 sit on further bus numbers: software sets ARI Capable Hierarchy (bit 4, in the lowest-numbered PF) before
+        // it enables them (PCIe Base 6.0 9.2.1.2); it may only be changed while VF Enable is clear in every PF
+        let mut ctl = 1 | 1 << 3; // VF Enable, VF Memory Space Enable
+        if mc.functions() > 256 {
+            if pf == 0 {
+                ctl |= 1 << 4;
+            } else {
+                let saved = self.cfg_fn;
+                self.cfg_fn = 0;
+                let c0 = self.cfg_read(sr + 0x08).await?;
+                if c0 & 1 << 4 == 0 {
+                    self.cfg_write(sr + 0x08, (c0 | 1 << 4) & 0xffff, 0x3).await?;
+                }
+                self.cfg_fn = saved;
+            }
+        }
+        self.cfg_write(sr + 0x08, ctl, 0x3).await?;
         // the VFs appear once the core has seen the capability (it mirrors PF0's words every clock)
         let last = mc.vf_func(usize::from(pf), usize::from(n).saturating_sub(1));
         self.wait_until("the VFs to appear", move |h| h.mail.borrow().multi.as_ref().is_some_and(|m| m.borrow().exists(last))).await?;
         let mut out = Vec::new();
         for k in 0..usize::from(n) {
-            let func = mc.vf_func(usize::from(pf), k) as u8;
-            self.cfg_fn = func;
-            self.cfg_write(0x04, 0x4, 0x3).await?; // bus master (memory space follows the PF's VF MSE)
-            let ctl = self.cfg_read(crate::cfgspace::MSIX_CAP).await? >> 16;
-            self.cfg_write(crate::cfgspace::MSIX_CAP, (ctl | 0x8000) << 16, 0xc).await?;
+            let func = mc.vf_func(usize::from(pf), k) as u16;
+            if bring_up(k) {
+                self.cfg_fn = func;
+                self.cfg_write(0x04, 0x4, 0x3).await?; // bus master (memory space follows the PF's VF MSE)
+                let ctl = self.cfg_read(crate::cfgspace::MSIX_CAP).await? >> 16;
+                self.cfg_write(crate::cfgspace::MSIX_CAP, (ctl | 0x8000) << 16, 0xc).await?;
+            }
             let mut vb = bars;
             for b in vb.iter_mut().filter(|b| b.1 != 0) {
                 b.0 += k as u64 * b.1;
             }
             out.push(VfInfo { func, bars: vb });
-            self.cfg_fn = pf;
+            self.cfg_fn = u16::from(pf);
         }
         Ok(out)
     }
@@ -1097,6 +1143,19 @@ impl Host {
         self.cfg_write(0x04, io_en | 0x2 | 0x4, 0x3).await?;
         let cmd = self.cfg_read(0x04).await?;
         self.check(cmd & 6 == 6, &format!("memory space + bus master enabled (command {cmd:#06x})"));
+        // PTM: software enables the Requester through the PTM Control register of the extended capability (found by walking the list from 0x100; only when the core has one)
+        if self.mail.borrow().ptm_cap && self.cfg_fn == 0 {
+            let (mut off, mut guard) = (0x100u32, 0);
+            while off != 0 && guard < 16 {
+                let h = self.cfg_read(off).await?;
+                if h & 0xffff == 0x001f {
+                    self.cfg_write(off + 8, 1 | 4 << 8, 0x3).await?; // PTM Enable, Effective Granularity 4 ns
+                    break;
+                }
+                off = (h >> 20) & 0xffc;
+                guard += 1;
+            }
+        }
         if self.msix_table
             && let Some((_, n, bir, off)) = self.en.msix
         {
@@ -1327,6 +1386,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         backend: None,
         msix_table: false,
         cfg_fn: 0,
+        ptm_prev: None,
         alloc: (0x8000_0000, 0x1_0000_0000, 0x1000),
     };
     // a short settle so the endpoint's first UpdateFCs are in

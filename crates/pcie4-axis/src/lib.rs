@@ -10,6 +10,7 @@ pub mod check;
 pub mod bits;
 pub mod desc;
 pub mod reqtype;
+pub mod routing;
 pub(crate) mod straddle;
 pub mod tlp;
 pub mod tlprules;

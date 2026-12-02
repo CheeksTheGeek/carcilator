@@ -38,6 +38,8 @@ impl Shell {
 /// Ports of this simulation (every foreign instance counts itself) and those whose host program has passed: the simulation ends with the last one.
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
+/// The parity error status register (hip_reconfig 0x1319) of each port, so that a failing port can show every port's.
+static PAR_ST: [std::sync::atomic::AtomicU8; 4] = [const { std::sync::atomic::AtomicU8::new(0) }; 4];
 
 /// Per-segment port indices.
 #[derive(Default)]
@@ -96,6 +98,8 @@ struct Ports {
     /// Root Port: `irq_status_o`, and the hot plug inputs (atten button, power fault, command completed, presence, MRL, interlock) when the interface is generated.
     irq_status: Option<usize>,
     hp: Option<[usize; 6]>,
+    /// Root Port: `apps_pm_xmt_turnoff_i`, `app_init_rst_i`.
+    pm: Option<[usize; 2]>,
     /// PTM: manual update input; context valid, clk updated and local clock outputs.
     ptm: Option<(usize, usize, usize, usize)>,
     rc_data: usize,
@@ -149,6 +153,9 @@ pub struct RtileCore {
     debug_x: bool,
     port: usize,
     multi: bool,
+    /// Parity error status register and the link state of the last edge.
+    par_st: u8,
+    last_link_up: bool,
 }
 
 // SAFETY: as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` is created by and owned by this one value; no clone escapes it,
@@ -433,6 +440,7 @@ impl Foreign for RtileCore {
             rc_valid: o("hip_reconfig_readdatavalid_o"),
             rc_wait: o("hip_reconfig_waitrequest_o"),
             irq_status: rp.then(|| o("irq_status_o")),
+            pm: rp.then(|| [ip("apps_pm_xmt_turnoff_i"), ip("app_init_rst_i")]),
             ptm: cfg_ptm.then(|| (ip("ptm_manual_update_i"), o("ptm_context_valid_o"), o("clk_updated_o"), o("ptm_local_clock_o"))),
             hp: cfg_hp.then(|| {
                 [ip("sys_atten_button_pressed_i"), ip("sys_pwr_fault_det_i"), ip("sys_cmd_cpled_int_i"), ip("sys_pre_det_state_i"), ip("sys_mrl_sensor_state_i"), ip("sys_eml_interlock_engaged_i")]
@@ -458,7 +466,7 @@ impl Foreign for RtileCore {
                 dout: o("cii_dout_o"),
             }),
         };
-        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: pa("RTILE_TRACE").is_some(), port: port as usize, multi: nports > 1 }
+        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: pa("RTILE_TRACE").is_some(), port: port as usize, multi: nports > 1, par_st: 0, last_link_up: false }
     }
 
     /// Time-0 outputs: link down, every interface idle (no output is ever left X).
@@ -472,6 +480,10 @@ impl Foreign for RtileCore {
         }
         let p = &self.p;
         let (tx, x_tx_ctl, tx_par_bad) = self.read_tx(io);
+        if tx_par_bad && self.last_link_up {
+            self.par_st |= 0x20; // tx_parity_err at the front end of the datapath
+        }
+        PAR_ST[self.port].store(self.par_st, Ordering::SeqCst);
         let cnt_h = io.input_u64(p.rx_cnt[0]);
         let cnt_d = io.input_u64(p.rx_cnt[1]);
         let mut rx_cnt = [0u32; 6];
@@ -508,14 +520,22 @@ impl Foreign for RtileCore {
             rc_wdata: p.rc_write.map_or(0, |(_, d)| io.input_u64(d) as u8),
             hp: p.hp.map_or_else(Default::default, |h| {
                 let b = |k: usize| io.input_u64(h[k]) & 1 != 0;
-                ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5) }
+                ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5), mrl_chged: false, pre_chged: false }
             }),
             x_tx_ctl,
             tx_par_bad,
             ptm_manual: p.ptm.is_some_and(|(m, ..)| io.input_u64(m) & 1 != 0),
+            par_status: self.par_st,
+            pm_turnoff: p.pm.is_some_and(|q| io.input_u64(q[0]) & 1 != 0),
+            init_rst: p.pm.is_some_and(|q| io.input_u64(q[1]) & 1 != 0),
         };
         let out = self.shell.tick(&inp);
         self.drive(io, &out);
+        self.last_link_up = out.link_up;
+        if out.fatal.as_deref().is_some_and(|f| f.contains("RT-PA-01")) {
+            let st: Vec<String> = (0..4).map(|k| format!("port {k} {:#04x}", PAR_ST[k].load(Ordering::SeqCst))).collect();
+            io.print(&format!("RTILE: parity error status registers (hip_reconfig 0x1319: bit 5 tx_parity_err): {}\n", st.join(", ")));
+        }
         for l in &out.log {
             // several ports: the verdict lines say which port they are (`PCIE4: PASS (port 1: dma_e2e: 20 checks)`)
             if self.multi && (l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL (")) {

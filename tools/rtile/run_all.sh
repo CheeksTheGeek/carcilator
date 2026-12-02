@@ -60,13 +60,24 @@ expect_vf_scale() {  # label: the VF probe through hip_reconfig on the 8 PF / 24
   if grep -aq 'probe (port 0, pf 0, vf 119, vf_active): configuration DW0 ffffffff' "$log" && ! grep -aqE 'probe \(port 0, pf 0, vf 120,' "$log"; then echo "    (VF configuration through hip_reconfig: VF 119 reads ffffffff, VF 120 (beyond TotalVFs) reads 0)"
   else echo "    (VF configuration reads through hip_reconfig at scale: NOT as expected)"; fail=1; fi
 }
+expect_vf_max() {  # label: the 2048-VF device (8 PFs, function offsets up to 2055): every VF touched, 1800 of them on further bus numbers, the VF configuration probes through hip_reconfig
+  local log=$S/$1.run.log
+  if grep -aq 'PCIE4: ptile_sriov_max: 8 PFs, 2048 VFs (function offsets up to 2055, 1800 VFs on further bus numbers): every VF touched' "$log" \
+     && grep -aq 'probe (port 0, pf 0, vf 999, vf_active): configuration DW0 ffffffff' "$log" && ! grep -aqE 'probe \(port 0, pf 0, vf 1000,' "$log"; then echo "    (2048 VFs: all touched, 1800 on further bus numbers, VF 999 reads ffffffff, VF 1000 beyond TotalVFs reads 0)"
+  else echo "    (the 2048-VF run: NOT as expected)"; fail=1; fi
+}
 expect_rp_irq() {  # label: the Root Port received the device's three error messages (AER steps) and the hot plug interface was on
   local log=$S/$1.run.log
-  grep -aq 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 1 ERR_FATAL 1, hot plug interface on' "$log" || { echo "    (expected the error messages ERR_COR / NONFATAL / FATAL and the hot plug interface: NOT seen)"; fail=1; }
+  grep -aq 'RTILE: Root Port: error messages received ERR_COR 1 ERR_NONFATAL 3 ERR_FATAL 1, hot plug interface on' "$log" || { echo "    (expected the error messages ERR_COR / NONFATAL / FATAL and the hot plug interface: NOT seen)"; fail=1; }
+}
+expect_rp_events() {  # label hp [ports]: the Root Port's own events: PME_Turn_Off acknowledged, one hot reset, the Slot Control commands (6 with the hot plug interface), the errors it detected (2 uncorrectable, 1 correctable)
+  local log=$S/$1.run.log n=${3:-1} cmds=0 ctl=0x0000
+  [ "$2" = 1 ] && { cmds=6; ctl=0x001f; }
+  [ "$(grep -ac "RTILE: Root Port events: PME_Turn_Off sent 1 acknowledged 1, hot resets 1, hot plug commands $cmds (Slot Control $ctl), uncorrectable errors logged 2, correctable 1" "$log")" = "$n" ] || { echo "    (expected the Root Port's PME_Turn_Off / hot reset / Slot Control / error events on $n port(s): NOT seen)"; fail=1; }
 }
 expect_ptm() {  # label n: n ports ran the testbench's PTM test (three manual updates, one clk_updated_o pulse each, the local clock advancing)
   local log=$S/$1.run.log
-  [ "$(grep -aEc '^RTILE: PTM port [0-9]+: 3 manual update' "$log")" = "$2" ] || { echo "    (expected the PTM test on $2 port(s): NOT seen)"; fail=1; }
+  [ "$(grep -aEc '^RTILE: PTM port [0-9]+: 3 manual update' "$log")" = "$2" ] && [ "$(grep -aEc '^RTILE: PTM: enabled true, [0-9]+ dialogue.*largest error of the master time ([0-9]|[1-4][0-9]|50) ns' "$log")" = "$2" ] || { echo "    (expected the PTM test on $2 port(s): NOT seen)"; fail=1; }
 }
 expect_st1() {  # label ports: every port of a double-width bifurcated IP started TLPs in segment 1 (Tbl 60: the combinations the application is allowed to use)
   local log=$S/$1.run.log
@@ -109,6 +120,11 @@ if [[ " $MODES " == *" bif "* ]]; then
     l="sr8x-ptile_sriov_scale-$path"; run "$l" sr8x ptile_sriov_scale +PCIE4_PATH=$path; expect_pass "$l"; expect_vf_scale "$l"
     l="sr8x-ptile_intx_pf-$path"; run "$l" sr8x ptile_intx_pf +PCIE4_PATH=$path; expect_pass "$l"
   done
+  # the guide's maximum: 8 PFs and 2048 VFs (function offsets up to 2055, VFs above function 255 on the next eight bus numbers): every VF enabled and touched, the VFs the sparse
+  # application implements (rtl/ptile_ref_sr SPARSE) exercised on both sides of the bus-number boundaries, the VF FLR above function 255
+  build sr2k "$HERE/tools/rtile/samples/rtile_x8_sriov2k.json" && for path in composed fast; do
+    l="sr2k-ptile_sriov_max-$path"; run "$l" sr2k ptile_sriov_max +PCIE4_PATH=$path; expect_pass "$l"; expect_vf_max "$l"
+  done
   # the function-aware application on a single-function configuration: the same programs, the same results as rtl/rtile_ref
   build srref "$HERE/tools/rtile/samples/rtile_x8.json" "--app sr" && for path in composed fast; do
     for prog in pio_smoke dma_e2e msix_pba ptile_flr ptile_intx ptile_msix_vec; do
@@ -145,16 +161,16 @@ if [[ " $MODES " == *" bif "* ]]; then
   # Root Port mode (rtl/rtile_rp_ref around rtl/ptile_rp_ref: the user's logic is the root port, the model the device behind it; no host program: the application writes the
   # device's TEST_DONE register and the verdict is the device's): x8 (one segment), x16w (four segments) and four Root Ports (4x4: the requester ID on the link is 00:0<port>.0)
   build rp8 "$HERE/tools/rtile/samples/rtile_x8_rp.json" && for path in composed fast; do
-    l="rp8-$path"; run "$l" rp8 rp +PCIE4_PATH=$path; expect_pass "$l"
-    l="rp8-$path-stall"; run "$l" rp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
+    l="rp8-$path"; run "$l" rp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_events "$l" 0
+    l="rp8-$path-stall"; run "$l" rp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"; expect_rp_events "$l" 0
   done
   build rp16w "$HERE/tools/rtile/samples/rtile_x16w_rp.json" && for path in composed fast; do
-    l="rp16w-$path"; run "$l" rp16w rp +PCIE4_PATH=$path; expect_pass "$l"
+    l="rp16w-$path"; run "$l" rp16w rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_events "$l" 0
     l="rp16w-$path-stall"; run "$l" rp16w rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
   done
   # Root Port with the hot plug interface (sys_* inputs, Slot Status, irq_status_o) and the AER / legacy interrupt steps (every Root Port build has them)
   build rphp8 "$HERE/tools/rtile/samples/rtile_x8_rp_hp.json" && for path in composed fast; do
-    l="rphp8-$path"; run "$l" rphp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_irq "$l"
+    l="rphp8-$path"; run "$l" rphp8 rp +PCIE4_PATH=$path; expect_pass "$l"; expect_rp_irq "$l"; expect_rp_events "$l" 1
     l="rphp8-$path-stall"; run "$l" rphp8 rp +PCIE4_PATH=$path +RTILE_TX_STALL=7,3; expect_pass "$l"
   done
   # PTM (Ports 0 and 1, EP) and the parity ports: the testbench drives the application's TX parity and checks the IP's RX parity, and runs the PTM manual-update test
@@ -168,7 +184,7 @@ if [[ " $MODES " == *" bif "* ]]; then
     l="par4x4-$path"; run "$l" par4x4 pio_smoke +PORT1_PCIE4_HOST=dma_e2e +PORT2_PCIE4_HOST=msix_pba +PORT3_PCIE4_HOST=ptile_intx +PCIE4_PATH=$path; expect_pass_n "$l" 4
   done
   build mprp4x4 "$HERE/tools/rtile/samples/rtile_4x4_rp.json" && for path in composed fast; do
-    l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4
+    l="mprp4x4-$path"; run "$l" mprp4x4 rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_rp_events "$l" 0 4
     l="mprp4x4-$path-stall"; run "$l" mprp4x4 rp +PCIE4_PATH=$path +RTILE_TX_STALL=5,2; expect_pass_n "$l" 4
   done
 fi
@@ -180,6 +196,7 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" bif "* ]]; then
     tag=fault-$f
     { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/rtile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/rtile/faults.py" --args "$f"); expect_fail "$tag" "RTILE-CHK $(python3 -I "$HERE/tools/rtile/faults.py" --rule "$f")"; }
     # a fault of port <n> of a bifurcated IP ends in the checker of THAT port
+    case "$ftag" in par4x4) fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f"); grep -aq "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && grep -aq 'RTILE: parity error status registers (hip_reconfig 0x1319: bit 5 tx_parity_err): port 0 0x00, port 1 0x00, port 2 0x20, port 3 0x00' "$S/$tag.run.log" && echo "    (in port $fp only: tx_parity_err set in its status register and no other: seen)" || { echo "    (expected the failure and the status bit in port $fp only: NOT seen)"; fail=1; } ;; esac
     case "$ftag" in mp*) fp=$(python3 -I "$HERE/tools/rtile/faults.py" --port "$f"); grep -aq "instance tb.dut.core_p$fp)" "$S/$tag.run.log" && echo "    (in port $fp: seen)" || { echo "    (expected the failure in port $fp: NOT seen)"; fail=1; } ;; esac
   done
 fi

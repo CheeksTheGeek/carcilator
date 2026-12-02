@@ -40,6 +40,10 @@ pub fn link_id(port: u8) -> u32 {
 pub const TX_CREDITS: [u32; 6] = [4, 4, 0, 32, 4, 0];
 /// `coreclkout_hip` cycles from the device taking a TLP to the credits coming back (UpdateFC round trip `[I]`).
 pub const CREDIT_RTT: u64 = 48;
+/// `coreclkout_hip` cycles the link is down after `app_init_rst_i` (the hot reset: training and the device's reset `[I]`).
+pub const HOT_RESET_CYCLES: u32 = 400;
+/// `coreclkout_hip` cycles a PME_Turn_Off message takes from the pulse to being transmitted on the link `[I]`.
+pub const PM_TX_CYCLES: u64 = 24;
 
 pub struct RtileRpCore {
     pub cfg: RtileCfg,
@@ -63,6 +67,17 @@ pub struct RtileRpCore {
     rc_state: Option<(u32, u8)>,
     rc_wait_left: u32,
     rc_writes: u64,
+    /// PME_Turn_Off: the TLPs queued for the link / taken by it (counts), the message not yet taken (its position), messages sent, `apps_pm_xmt_turnoff_i` / `app_init_rst_i` of the last edge;
+    /// hot reset: cycles left of the link being down, resets done.
+    tx_pushed: u64,
+    tx_taken: u64,
+    pm_msg: Option<u64>,
+    pm_due: u64,
+    turnoffs: u64,
+    pm_prev: bool,
+    rst_prev: bool,
+    hot_rst_left: u32,
+    hot_resets: u64,
     neg_w: u8,
     pub violations: usize,
     pub tx_tlps: u64,
@@ -104,6 +119,15 @@ impl RtileRpCore {
             rc_state: None,
             rc_wait_left: 0,
             rc_writes: 0,
+            tx_pushed: 0,
+            tx_taken: 0,
+            pm_msg: None,
+            pm_due: 0,
+            turnoffs: 0,
+            pm_prev: false,
+            rst_prev: false,
+            hot_rst_left: 0,
+            hot_resets: 0,
             neg_w: 0,
             violations: 0,
             tx_tlps: 0,
@@ -166,6 +190,11 @@ impl RtileRpCore {
                 irq_src: l.irq_src,
                 rp_mem_base: mb,
                 rp_mem_limit: ml,
+                cmd_pending: self.rpcfg.cmd_pending(),
+                pm_turnoff: i.pm_turnoff,
+                pm_pending: self.pm_msg.is_some(),
+                init_rst: i.init_rst,
+                hot_reset: self.hot_rst_left > 0,
                 cfg: self.cfg_snap(),
                 ..Sample::idle(mode)
             };
@@ -191,20 +220,52 @@ impl RtileRpCore {
                 tl.hdr[1] = tl.hdr[1] & 0xffff | link_id(self.cfg.port) << 16;
             }
             self.tx_pend.push_back(cost(tl.hdr[0], tl.data.len()));
+            self.tx_pushed += 1;
+            self.rpcfg.track_request(&tl.hdr);
             self.mail.borrow_mut().rp.tx.push_back((tl.hdr.clone(), swap(&tl.data)));
         }
         // ---- what the link delivered to the root port goes to the application
         let arrived: Vec<(Vec<u32>, Vec<u32>)> = self.mail.borrow_mut().rp.rx.drain(..).collect();
         for (h, p) in arrived {
-            if self.rpcfg.on_message(&h) {
-                continue; // error messages and INTx terminate in the Root Port (logged in its AER / interrupt registers)
+            if !self.rpcfg.on_arrival(&h) {
+                continue; // error messages, INTx, PME_TO_Ack and unexpected completions terminate in the Root Port (logged in its AER / interrupt registers)
             }
             self.rx_tlps += 1;
             self.packer.push(Tlp { hdr: h, data: swap(&p), ..Default::default() });
         }
+        // ---- hot reset: `app_init_rst_i` (a pulse) takes the link down for `HOT_RESET_CYCLES`; the device is reset, what was queued is lost, the credits start over
+        if i.init_rst && !self.rst_prev && self.hot_rst_left == 0 {
+            self.hot_rst_left = HOT_RESET_CYCLES;
+            self.hot_resets += 1;
+            self.dev.hot_reset();
+            self.tx_pend.clear();
+            self.tx_back.clear();
+            self.tx_lim = TX_CREDITS;
+            self.mail.borrow_mut().rp.tx.clear();
+            self.mail.borrow_mut().rp.rx.clear();
+            self.grant = RxGrant::default();
+            self.txgen = TxGen::default();
+            self.packer = RxPacker::new(mode);
+            self.pm_msg = None;
+        }
+        self.rst_prev = i.init_rst;
+        // ---- PME_Turn_Off: a pulse of `apps_pm_xmt_turnoff_i` sends the message (Msg, Type 10011: routed from the Root Complex, code 0x19) down the link
+        if i.pm_turnoff && !self.pm_prev && self.pm_msg.is_none() && self.hot_rst_left == 0 {
+            let hdr = vec![0x3300_0000u32, 0x19, 0, 0];
+            self.tx_pend.push_back(cost(hdr[0], 0));
+            self.tx_pushed += 1;
+            self.pm_msg = Some(self.tx_pushed);
+            self.pm_due = self.cyc + PM_TX_CYCLES;
+            self.turnoffs += 1;
+            self.mail.borrow_mut().rp.tx.push_back((hdr, Vec::new()));
+        }
+        self.pm_prev = i.pm_turnoff;
+        let sys_reset_n = i.sys_reset_n; // (the hot reset is the shell's: the link is reported down and the device reset; the engines keep running)
+        self.hot_rst_left = self.hot_rst_left.saturating_sub(1);
         // ---- the device behind the link
-        let st = self.br.step_ex(i.sys_reset_n, false, FlrIn::default(), 0, &mut log, &mut fatal);
-        let o = st.out;
+        let st = self.br.step_ex(sys_reset_n, false, FlrIn::default(), 0, &mut log, &mut fatal);
+        let mut o = st.out;
+        o.lnk_up = o.lnk_up && self.hot_rst_left == 0;
         self.neg_w = o.neg_width;
         let mut cpl = Vec::new();
         for tl in st.rx {
@@ -213,9 +274,15 @@ impl RtileRpCore {
         // the link took the TLPs that left the tunnel's queue: their credits come back one round trip later
         let queued = self.mail.borrow().rp.tx.len();
         while self.tx_pend.len() > queued {
+            self.tx_taken += 1;
             if let Some(Some((c, h, d))) = self.tx_pend.pop_front() {
                 self.tx_back.push_back((self.cyc + CREDIT_RTT, c, h, d));
             }
+        }
+        // the PME_Turn_Off message left the queue: the link transmitted it, the device receives it and acknowledges (PME_TO_Ack)
+        if self.pm_msg.is_some_and(|id| self.tx_taken >= id) && self.cyc >= self.pm_due {
+            self.dev.pme_turn_off();
+            self.pm_msg = None;
         }
         while self.tx_back.front().is_some_and(|b| b.0 <= self.cyc) {
             let (_, c, h, d) = self.tx_back.pop_front().expect("front");
@@ -271,7 +338,8 @@ impl RtileRpCore {
                 self.rpcfg.write(i.rc_addr, i.rc_wdata);
                 self.rc_writes += 1;
             } else if self.rc_state.is_none() && !rc_valid {
-                self.rc_state = Some((RC_LATENCY, self.rpcfg.read(i.rc_addr)));
+                let b = if i.rc_addr == crate::core::PAR_STATUS_ADDR { i.par_status } else { self.rpcfg.read(i.rc_addr) };
+                self.rc_state = Some((RC_LATENCY, b));
             }
             self.rc_wait_left = RC_WAIT;
             rc_wait = true;
@@ -327,6 +395,16 @@ impl RtileRpCore {
                         if self.cfg.hot_plug { "on" } else { "off" }
                     ));
                 }
+                res.log.push(format!(
+                    "RTILE: Root Port events: PME_Turn_Off sent {} acknowledged {}, hot resets {}, hot plug commands {} (Slot Control {:#06x}), uncorrectable errors logged {}, correctable {}",
+                    self.turnoffs,
+                    self.rpcfg.pme_acks,
+                    self.hot_resets,
+                    self.rpcfg.slot_cmds,
+                    self.rpcfg.slot_ctl(),
+                    self.rpcfg.ue_logged,
+                    self.rpcfg.ce_logged
+                ));
                 if let Some(ck) = self.check.as_mut() {
                     ck.finish();
                     let vs = ck.take();

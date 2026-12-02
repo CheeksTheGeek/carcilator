@@ -28,6 +28,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-TL-01", "AM"), ("PT-TL-02", "AM"), ("PT-TL-03", "AM"), ("PT-TL-04", "AM"), ("PT-TL-05", "AM"), ("PT-TL-06", "AM"),
     ("PT-TL-07", "AM"), ("PT-TL-08", "AM"),
     ("PT-RP-01", "A"), ("PT-RP-02", "A"), ("PT-RP-03", "A"),
+    ("PT-HP-01", "A"), ("PT-AE-01", "A"), ("PT-PA-01", "A"),
 ];
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
@@ -51,7 +52,7 @@ fn tl_rule(c: Class) -> &'static str {
 }
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03", "PT-HP-01", "PT-AE-01"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -122,6 +123,13 @@ pub struct Sample {
     pub rp_sec_bus: u8,
     pub rp_mem_base: u16,
     pub rp_mem_limit: u16,
+    /// Root Port mode: the causes of `int_status_o` this cycle (bit 0 hot plug event, bit 1 AER root error, bit 2 legacy interrupt of the device); an accepted `hip_reconfig` write
+    /// (`rc_write` with `rc_wait` low). PT-HP-01 / PT-AE-01.
+    pub irq_src: u8,
+    pub rc_write: bool,
+    pub rc_wait: bool,
+    /// A TX parity bit the application drove (byte parity ports enabled) differs from the parity of its byte: PT-PA-01.
+    pub tx_par_bad: bool,
 }
 
 impl Sample {
@@ -172,6 +180,10 @@ impl Sample {
             rp_sec_bus: 0,
             rp_mem_base: 0,
             rp_mem_limit: 0,
+            irq_src: 0,
+            rc_write: false,
+            rc_wait: false,
+            tx_par_bad: false,
         }
     }
 }
@@ -221,6 +233,8 @@ pub struct CheckCfg {
     /// Read Completion Boundary (bytes) of the completer, 64 or 128: PT-TL-07 flags a Split Completion that ends off it (64 is the
     /// smallest legal RCB and never reports a conforming completer).
     pub rcb: u32,
+    /// PT-HP-01 / PT-AE-01 `[I]`: `coreclkout_hip` cycles `int_status_o` may stay high for a hot plug / AER cause before the application writes the register that clears it.
+    pub irq_limit: u64,
 }
 
 impl CheckCfg {
@@ -248,6 +262,7 @@ impl CheckCfg {
             credit_slack: [0, 0],
             max_violations: 100,
             rcb: 64,
+            irq_limit: 5000,
         }
     }
 }
@@ -318,6 +333,8 @@ pub struct Checker {
     cii_halt_run: u64,
     rp_sec: u8,
     rp_mem: (u16, u16),
+    irq_hp_cnt: u64,
+    irq_aer_cnt: u64,
 }
 
 fn bit(v: u32, i: u32) -> bool {
@@ -398,6 +415,8 @@ impl Checker {
             cii_halt_run: 0,
             rp_sec: 0,
             rp_mem: (0, 0),
+            irq_hp_cnt: 0,
+            irq_aer_cnt: 0,
         }
     }
 
@@ -455,6 +474,32 @@ impl Checker {
         self.cfgout(s);
         self.irq_flr_err(s);
         self.cii(s);
+        // PT-PA-01: the TX parity the application supplies is the parity of its bytes (guide 4.4.5 Tbl 56: the IP uses the provided bits)
+        if s.tx_par_bad {
+            self.v("PT-PA-01", "tx_st_{data,hdr,tlp_prfx}_par_i differs from the parity of the bytes it covers".to_string());
+        }
+        self.rp_irq(s);
+    }
+
+    /// PT-HP-01 / PT-AE-01: a hot plug event or an AER root error that raises `int_status_o` is serviced: the application writes (clears) the Slot Status / Root Error Status
+    /// register through the Hard IP reconfiguration interface within `irq_limit` cycles (any accepted write restarts the count `[I]`).
+    fn rp_irq(&mut self, s: &Sample) {
+        if !self.cfg.rp {
+            return;
+        }
+        let wrote = s.rc_write && !s.rc_wait;
+        for (k, rule) in [(0u8, "PT-HP-01"), (1, "PT-AE-01")] {
+            let cnt = if k == 0 { &mut self.irq_hp_cnt } else { &mut self.irq_aer_cnt };
+            if s.irq_src >> k & 1 == 0 || wrote {
+                *cnt = 0;
+                continue;
+            }
+            *cnt += 1;
+            if *cnt == self.cfg.irq_limit {
+                let what = if k == 0 { "a hot plug event" } else { "an AER root error" };
+                self.v(rule, format!("int_status_o high for {} cycles because of {what} and the application has not written its status register", self.cfg.irq_limit));
+            }
+        }
     }
 
     /// End of run: a TLP still open on either interface was lost (PT-RD-04 for RX; an unfinished TX TLP is PT-FR-07).

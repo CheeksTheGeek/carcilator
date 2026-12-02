@@ -165,7 +165,7 @@ impl QdmaDev {
             msix_data: data,
             intx_int: intx,
             flr_done: u8::from(self.flr_done),
-            msix_func,
+            msix_func: msix_func.into(),
             flr_done_mask: self.fn_flr_done | u64::from(self.flr_done),
             ..Default::default()
         };

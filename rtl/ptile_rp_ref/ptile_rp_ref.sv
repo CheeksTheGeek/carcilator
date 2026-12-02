@@ -16,10 +16,11 @@
 //     model, the message-signalled interrupt is a memory write to the programmed address; it checks the written-back data, the data in the device's RAM and
 //     the status;
 //  5. writes TEST_DONE (errors [15:0], checks [31:16]): the shell prints the verdict.
-// R-tile steps (parameters AER, HP): the device's error messages and INTx and the hot plug inputs through the Root Port's AER / Slot registers and irq_status_o; faults 45 (a hot plug event never
+// P-tile and R-tile steps (parameters AER, HP; CRED: TX credit gating of the P-tile): the device's error messages and INTx and the hot plug inputs through the Root Port's AER / Slot registers and irq_status_o; faults 45 (a hot plug event never
 // serviced: RT-HP-01), 46 (an AER root error never serviced: RT-AE-01).
 // Faults (+PTILE_FAULT=<n>, +PTILE_FAULT_PORT=<port>): 4 a write above Max Payload Size (PT-ID-03), 5 a tag reused while outstanding (PT-ID-02),
-// 40 a non-zero requester ID field (PT-RP-01), 41 a configuration request for the wrong bus (PT-RP-02), 42 a memory write outside the Memory Base / Limit window (PT-RP-03).
+// 40 a non-zero requester ID field (PT-RP-01), 41 a configuration request for the wrong bus (PT-RP-02), 42 a memory write outside the Memory Base / Limit window (PT-RP-03),
+// 45 / 46 a hot plug event / an AER error never serviced (PT-HP-01 / PT-AE-01 and the R-tile's RT-HP-01 / RT-AE-01), 47 a TX TLP sent without the credits the IP granted (PT-CR-05).
 `timescale 1ps/1ps
 
 module ptile_rp_ref #(
@@ -28,6 +29,11 @@ module ptile_rp_ref #(
   parameter integer TLCFG = 1,               // 1: the tl_cfg_* bus reports the Max Payload Size and bus master enable (P-tile Tbl 74); 0: no such bus (the R-tile: rtl/rtile_rp_ref)
   parameter integer AER = 0,                 // 1: the Root Port's AER / legacy interrupt steps (R-tile: errors and INTx from the device, Root Error Status, irq_status_o)
   parameter integer HP = 0,                  // 1: the hot plug steps (R-tile `sys_*` inputs, Slot Status, irq_status_o); needs the shell's hot plug interface
+  parameter integer CRED = 0,                // 1: the application tracks the TX credits of tx_cdts_limit (P-tile guide 4.4.7: a TLP starts only when the link partner's limits cover it; +PTILE_FAULT=47 sends without)
+  parameter integer HPCHG = 0,
+  parameter integer SLOT = 0,                // 1 (with HP): Slot Control indicator / power controller commands and their completion (R-tile Root Port)
+  parameter integer UEC = 0,                 // 1: the Root Port's own uncorrectable / correctable errors (poisoned TLP, unexpected completion, advisory non-fatal)
+  parameter integer PM = 0,                  // 1: PME_Turn_Off and a hot reset (apps_pm_xmt_turnoff_i, app_init_rst_i)               // 1: the P-tile's hot plug inputs have the *_chged_i events (Tbl 70): the application pulses them with the state changes
   parameter integer RID = -1                 // >= 0: the requester ID every completion the root port receives must carry (the R-tile IP's 00:0<port>.0 translation, 8 * port)
 ) (
   input  wire clk,
@@ -61,9 +67,13 @@ module ptile_rp_ref #(
   input  wire [7:0]  hip_readdata,
   input  wire        hip_readdatavalid,
   input  wire        hip_waitrequest,
-  // R-tile: irq_status_o and the hot plug inputs of the IP (unconnected on the P-tile)
+  // TX credit limits (P-tile Tbl 57; CRED = 1)
+  input  wire [15:0] tx_cdts_limit = 16'h0,
+  input  wire [2:0]  tx_cdts_idx = 3'b0,
+  // irq_status_o / int_status_o and the hot plug inputs of the IP
   input  wire        irq_status = 1'b0,
-  output reg         sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi
+  output reg         sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi, sys_mrlchg, sys_predchg,
+  output reg         pm_turnoff, init_rst
 );
   localparam integer SW = SDW * 32;
   localparam [63:0] BAR = 64'h8000_0000 + (PORTID << 20);
@@ -78,7 +88,7 @@ module ptile_rp_ref #(
   end
 
   assign rx_st_ready = 1'b1;
-  wire rst = ~reset_status_n | ~link_up;
+  wire rst = ~reset_status_n | (~link_up && FAULT != 54);   // FAULT 54: the application keeps running while the link is down after a hot reset
 
   integer checks, errors;
   initial begin checks = 0; errors = 0; end
@@ -189,6 +199,56 @@ module ptile_rp_ref #(
     end
   end
 
+  // ---------------------------------------------------------------- TX credits (CRED = 1; guide 4.4.7 Tbl 57: cumulative limits, header types 12 bits, one type per cycle in TDM order)
+  // counters 0..2 = PH NPH CPLH, 3..5 = PD NPD CPLD (tdm idx 000 001 010 100 101 110). A first limit of half the counter range or more is an infinite grant.
+  reg [15:0] cr_lim [0:5];
+  reg [15:0] cr_cs  [0:5];
+  reg [5:0]  cr_inf, cr_seen;
+  integer    crk, crk2;
+  reg [3:0]  cr_k;
+  reg [15:0] cr_val;
+  initial begin for (crk = 0; crk < 6; crk = crk + 1) begin cr_lim[crk] = 16'h0; cr_cs[crk] = 16'h0; end cr_inf = 6'h0; cr_seen = 6'h0; end
+  always @(posedge clk) begin
+    if (rst) begin
+      cr_seen <= 6'h0; cr_inf <= 6'h0;
+      for (crk = 0; crk < 6; crk = crk + 1) cr_lim[crk] <= 16'h0;
+    end else if (CRED != 0) begin
+      case (tx_cdts_idx)
+        3'b000: cr_k = 4'd0; 3'b001: cr_k = 4'd1; 3'b010: cr_k = 4'd2; 3'b100: cr_k = 4'd3; 3'b101: cr_k = 4'd4; 3'b110: cr_k = 4'd5;
+        default: cr_k = 4'd15;
+      endcase
+      if (cr_k < 4'd6) begin
+        cr_val = (cr_k < 4'd3) ? {4'h0, tx_cdts_limit[11:0]} : tx_cdts_limit;
+        cr_lim[cr_k] <= cr_val;
+        if (!cr_seen[cr_k]) begin cr_seen[cr_k] <= 1'b1; cr_inf[cr_k] <= (cr_val >= ((cr_k < 4'd3) ? 16'h0800 : 16'h8000)); end
+      end
+    end
+  end
+  // the class and credits of the header the script / the completion job is about to send
+  function [1:0] hdr_cls(input [127:0] h);
+    reg [4:0] ty; reg [2:0] f;
+    begin
+      f = h[127:125]; ty = h[124:120];
+      hdr_cls = (ty == 5'b01010 || ty == 5'b01011) ? 2'd2 : ((ty == 5'b00000 && f[1]) || ty[4:3] == 2'b10) ? 2'd0 : 2'd1;
+    end
+  endfunction
+  function [10:0] hdr_dc(input [127:0] h);
+    reg [2:0] f; reg [10:0] len;
+    begin
+      f = h[127:125]; len = (h[105:96] == 10'd0) ? 11'd1024 : {1'b0, h[105:96]};
+      hdr_dc = (f[1] && f != 3'b100) ? ((len + 11'd3) >> 2) : 11'd0;
+    end
+  endfunction
+  function cr_ok(input [127:0] h);
+    reg [1:0] cl; reg [15:0] ah, ad;
+    begin
+      cl = hdr_cls(h);
+      ah = (cr_lim[cl] - cr_cs[cl]) & 16'h0fff;
+      ad = cr_lim[3 + cl] - cr_cs[3 + cl];
+      cr_ok = (CRED == 0) || (FAULT == 47) || ((cr_inf[cl] || ah >= 16'd1) && (cr_inf[3 + cl] || ad >= {5'h0, hdr_dc(h)}));
+    end
+  endfunction
+
   // ---------------------------------------------------------------- TX engine: the script's TLPs and the completions for the device's reads
   reg [127:0] txh;
   reg [31:0]  txd [0:1023];
@@ -206,9 +266,11 @@ module ptile_rp_ref #(
     tx_st_valid <= 1'b0; tx_st_sop <= 1'b0; tx_st_eop <= 1'b0;
     if (rst) begin
       t_open <= 1'b0; txbusy <= 1'b0; j_rp <= 6'd0; rdy_sh <= 3'b0;
+      for (crk2 = 0; crk2 < 6; crk2 = crk2 + 1) cr_cs[crk2] <= 16'h0;
     end else begin
       if (!t_open) begin
-        if (txgo && !txbusy) begin
+        if (txgo && !txbusy && cr_ok(txh)) begin
+          cr_cs[hdr_cls(txh)] <= cr_cs[hdr_cls(txh)] + 16'd1; cr_cs[3 + hdr_cls(txh)] <= cr_cs[3 + hdr_cls(txh)] + {5'h0, hdr_dc(txh)};
           txbusy <= 1'b1; t_open <= 1'b1; t_job <= 1'b0; t_hdr <= txh; t_ndw = txn; t_slot = 0;
         end else if (j_rp != j_wp && !txbusy) begin
           // a completion for a read of the device
@@ -216,7 +278,7 @@ module ptile_rp_ref #(
           t_hdr <= {32'h4a00_0000 | {27'h0, j_ndw[j_rp[4:0]]}, {16'h0, 3'b000, 1'b0, j_bc[j_rp[4:0]]}, j_rid[j_rp[4:0]], j_tag[j_rp[4:0]], 1'b0, j_low[j_rp[4:0]], 32'h0};
           j_rp <= j_rp + 6'd1;
         end
-      end else if (rdy_sh[1]) begin
+      end else if (rdy_sh[1] || FAULT == 54) begin
         // one slot per cycle, valid only in ready cycles
         tx_st_valid <= 1'b1; tx_st_sop <= (t_slot == 0); tx_st_hdr <= (t_slot == 0) ? t_hdr : 128'h0;
         for (tn = 0; tn < SDW; tn = tn + 1)
@@ -299,6 +361,17 @@ module ptile_rp_ref #(
       wait_read(ndw);
     end
   endtask
+  // a memory read the device answers Unsupported Request (no data): wait for the completion
+  task automatic mem_read_ur(input [63:0] a);
+    integer c0, to;
+    begin
+      c0 = cpl_cnt; to = 0;
+      tag = tag + 8'd1;
+      post(mrd_hdr(a, 1, tag), 0);
+      while (cpl_cnt == c0 && to < 200000) begin @(posedge clk); to = to + 1; end
+      chk(cpl_cnt != c0, "the Unsupported Request completion arrived");
+    end
+  endtask
   task automatic bar_write(input [15:0] off, input [31:0] v);
     begin txd[0] = v; post(mwr_hdr(BAR + off, 1), 1); end
   endtask
@@ -351,7 +424,7 @@ module ptile_rp_ref #(
   reg [7:0] b8;
   integer msi0;
   initial begin
-    sys_atten = 1'b0; sys_pwrfault = 1'b0; sys_cmdcpl = 1'b0; sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0;
+    sys_atten = 1'b0; sys_pwrfault = 1'b0; sys_cmdcpl = 1'b0; sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0; sys_mrlchg = 1'b0; sys_predchg = 1'b0; pm_turnoff = 1'b0; init_rst = 1'b0;
     hip_read = 1'b0; hip_write = 1'b0; hip_address = 21'h0; hip_writedata = 8'h0; rd_n = 0; rd_done = 1'b0;
     wait (!rst);
     wait_clk(40);
@@ -463,7 +536,7 @@ module ptile_rp_ref #(
     // ---- 4b. hot plug: the sys_* inputs set Slot Status events, the interrupt follows Slot Control
     if (HP != 0) begin
       rc_read(12'h63, b8); chk(b8[0] == 1'b1, "PCI Express Capabilities: Slot Implemented");
-      rc_read(12'h74, b8); chk(b8 == 8'h45, "Slot Capabilities: attention button, MRL sensor and hot-plug capable");
+      rc_read(12'h74, b8); chk(b8 == 8'h5f, "Slot Capabilities: attention button, power controller, MRL sensor, attention and power indicators, hot-plug capable");
       rc_read(12'h6e, b8); chk(b8[4] == 1'b1, "Link Capabilities: Data Link Layer Link Active Reporting Capable");
       rc_write(12'h7a, 8'h1f); rc_write(12'h7b, 8'h01);   // the events of the past (the data link layer came up) are cleared
       rc_write(12'h78, 8'h3f); rc_write(12'h79, 8'h10);   // Slot Control: five event enables and the Hot-Plug Interrupt Enable, DLL State Changed Enable
@@ -483,11 +556,13 @@ module ptile_rp_ref #(
       rc_read(12'h7a, b8); chk(b8[4] == 1'b1, "Slot Status: Command Completed");
       rc_write(12'h7a, 8'h10); wait_irq(1'b0, "irq_status_o falls after Command Completed is cleared");
       sys_predet = 1'b1;                                  // a card is inserted
+      if (HPCHG != 0) begin sys_predchg = 1'b1; wait_clk(4); sys_predchg = 1'b0; end
       wait_irq(1'b1, "irq_status_o rises with the presence change");
       rc_read(12'h7a, b8); chk(b8 == 8'h48, "Slot Status: Presence Detect Changed and Presence Detect State");
       rc_write(12'h7a, 8'h08); wait_irq(1'b0, "irq_status_o falls after Presence Detect Changed is cleared");
       rc_read(12'h7a, b8); chk(b8 == 8'h40, "Presence Detect State stays (a state, not an event)");
       sys_mrl = 1'b1;                                     // the MRL opens
+      if (HPCHG != 0) begin sys_mrlchg = 1'b1; wait_clk(4); sys_mrlchg = 1'b0; end
       wait_irq(1'b1, "irq_status_o rises with the MRL sensor change");
       rc_read(12'h7a, b8); chk(b8 == 8'h64, "Slot Status: MRL Sensor Changed, MRL Sensor State, Presence Detect State");
       rc_write(12'h7a, 8'h04); wait_irq(1'b0, "irq_status_o falls after MRL Sensor Changed is cleared");
@@ -499,8 +574,85 @@ module ptile_rp_ref #(
       rc_read(12'h7a, b8); chk(b8[0] == 1'b1, "Attention Button Pressed is logged with the interrupt disabled");
       chk(irq_status === 1'b0, "irq_status_o stays low without the Hot-Plug Interrupt Enable");
       rc_write(12'h7a, 8'h01);
-      sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0; wait_clk(100);
+      sys_predet = 1'b0; sys_mrl = 1'b0; sys_emi = 1'b0;
+      if (HPCHG != 0) begin sys_predchg = 1'b1; sys_mrlchg = 1'b1; wait_clk(4); sys_predchg = 1'b0; sys_mrlchg = 1'b0; end
+      wait_clk(100);
       rc_write(12'h7a, 8'h0c);
+    end
+    // ---- 4c. hot plug commands (R-tile Root Port with the hot plug interface): Slot Control indicators and the power controller; the controller completes each command
+    if (SLOT != 0 && HP != 0) begin
+      rc_read(12'h74, b8); chk(b8 == 8'h5f, "Slot Capabilities: attention button, power controller, MRL sensor, attention and power indicators, hot-plug capable");
+      rc_write(12'h7a, 8'h1f);
+      rc_write(12'h78, 8'h5f);                            // Attention Indicator Control = on (01b): a command
+      wait_clk(40);
+      rc_read(12'h78, b8); chk(b8 == 8'h5f, "Slot Control reads back the attention indicator command");
+      if (FAULT != 50) pulse(2);                          // the hot plug controller completes the command (FAULT 50: it never does: RT-HP-02)
+      else wait_clk(8000);
+      rc_read(12'h7a, b8); chk(b8[4] == 1'b1, "Slot Status: Command Completed");
+      rc_write(12'h7a, 8'h10);
+      rc_write(12'h79, 8'h02); pulse(2);                  // Power Indicator Control = blink (10b)
+      rc_read(12'h79, b8); chk(b8[1:0] == 2'b10, "Slot Control: Power Indicator Control = blink");
+      rc_write(12'h7a, 8'h10);
+      rc_write(12'h79, 8'h06); pulse(2);                  // Power Controller Control = off (bit 10)
+      rc_read(12'h79, b8); chk(b8[2] == 1'b1, "Slot Control: Power Controller Control = off");
+      rc_write(12'h7a, 8'h10);
+      rc_write(12'h79, 8'h02); pulse(2);                  // power on again
+      rc_write(12'h7a, 8'h10);
+      rc_write(12'h78, 8'h1f); rc_write(12'h79, 8'h00); pulse(2);   // indicators off
+      rc_write(12'h7a, 8'h10);
+    end
+    // ---- 4d. uncorrectable and correctable errors the Root Port detects itself: its AER status registers
+    if (UEC != 0) begin
+      rc_write(12'h12c, 8'h07);
+      bar_write(16'hF02C, 32'h4);                         // the device sends a poisoned memory write: Poisoned TLP Received (uncorrectable bit 12, non-fatal)
+      wait_irq(1'b1, "irq_status_o rises with a Poisoned TLP Received (ERR_NONFATAL logged by the Root Port)");
+      rc_read(12'h105, b8); chk(b8[4] == 1'b1, "Uncorrectable Error Status: Poisoned TLP Received");
+      rc_read(12'h118, b8); chk(b8[4:0] == 5'd12, "Advanced Error Capabilities: First Error Pointer 12");
+      rc_read(12'h130, b8); chk(b8 == 8'h24, "Root Error Status: ERR_NONFATAL received by the Root Port itself");
+      rc_read(12'h6a, b8); chk(b8[1] == 1'b1, "Device Status: Non-Fatal Error Detected");
+      if (FAULT != 49) begin rc_write(12'h105, 8'h10); rc_write(12'h130, 8'h24); rc_write(12'h6a, 8'h07); wait_irq(1'b0, "irq_status_o falls when the poisoned TLP's status registers are cleared"); end
+      else wait_clk(8000);                                // FAULT 49: the error is never serviced (RT-AE-01)
+      bar_write(16'hF02C, 32'h5);                         // the device sends a completion nobody asked for: Unexpected Completion (bit 16, non-fatal)
+      wait_irq(1'b1, "irq_status_o rises with an Unexpected Completion");
+      rc_read(12'h106, b8); chk(b8[0] == 1'b1, "Uncorrectable Error Status: Unexpected Completion");
+      rc_write(12'h106, 8'h01); rc_write(12'h130, 8'h24); rc_write(12'h6a, 8'h07);
+      wait_irq(1'b0, "irq_status_o falls when the Unexpected Completion is cleared");
+      // a read the device cannot serve (beyond BAR0) is answered Unsupported Request: an Advisory Non-Fatal Error (correctable bit 13, masked by default: no ERR_COR) and Device Status Unsupported Request Detected
+      mem_read_ur(BAR + 64'h10000);
+      rc_read(12'h111, b8); chk(b8[5] == 1'b1, "Correctable Error Status: Advisory Non-Fatal Error");
+      rc_read(12'h6a, b8); chk(b8[3] == 1'b1, "Device Status: Unsupported Request Detected");
+      chk(irq_status === 1'b0, "the masked advisory error raises no interrupt");
+      rc_write(12'h111, 8'h20); rc_write(12'h6a, 8'h0f);
+    end
+    // ---- 4e. power management and reset (R-tile Root Port): PME_Turn_Off, then a hot reset
+    if (PM != 0) begin
+      pm_turnoff = 1'b1; @(posedge clk);
+      if (FAULT == 51) begin @(posedge clk); @(posedge clk); end   // FAULT 51: held for three cycles (RT-PM-01)
+      pm_turnoff = 1'b0;
+      if (FAULT == 52) begin @(posedge clk); pm_turnoff = 1'b1; @(posedge clk); pm_turnoff = 1'b0; end   // FAULT 52: pulsed again before the message was transmitted (RT-PM-02)
+      wait_clk(400);
+      mem_read(BAR + 64'hF034, 1); chk(rdbuf[0] == 32'd1 || FAULT == 52, "the device received the PME_Turn_Off message (and answered PME_TO_Ack)");
+      bar_write(16'hF008, 32'h40);                        // a register to be reset
+      wait_clk(100);                                      // (the write has left the application before the reset request)
+      init_rst = 1'b1; @(posedge clk);
+      if (FAULT == 53) begin @(posedge clk); @(posedge clk); end   // FAULT 53: held for three cycles (RT-RS-01)
+      init_rst = 1'b0;
+      if (FAULT == 54) begin post(mrd_hdr(BAR + 64'h120, 1, 8'd99), 0); wait_clk(100); end   // FAULT 54: a TLP while the link is down (RT-RS-02)
+      n = 0; while (link_up && n < 2000) begin @(posedge clk); n = n + 1; end
+      chk(!link_up, "link_up_o falls with the hot reset");
+      n = 0; while (!link_up && n < 20000) begin @(posedge clk); n = n + 1; end
+      chk(link_up, "the link comes up again after the hot reset");
+      wait_clk(200);
+      // the device was reset: enumerate it again, its registers are back at reset values and the BAR works
+      cfg_write(8'h01, 12'h010, BAR[31:0]);
+      cfg_write(8'h01, 12'h068, 32'h0000_1020);
+      cfg_write(8'h01, 12'h004, 32'h0000_0006);
+      wait_clk(40);
+      mem_read(BAR + 64'hF008, 1); chk(rdbuf[0] == 32'd0, "the device's LEN register is back at its reset value after the hot reset");
+      for (i = 0; i < 4; i = i + 1) txd[i] = 32'h5A5A_0000 + i;
+      post(mwr_hdr(BAR + 64'h200, 4), 4);
+      mem_read(BAR + 64'h200, 4);
+      for (i = 0; i < 4; i = i + 1) chk(rdbuf[i] == 32'h5A5A_0000 + i, "BAR0 works again after the hot reset");
     end
     // ---- 5. verdict
     bar_write(16'hF024, ((checks + 1) << 16) | errors);

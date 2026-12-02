@@ -24,7 +24,10 @@ module rtile_rp_ref #(
   parameter integer SDW = 8,                 // data DWs per segment: 8 (256-bit), 4 (the x4 ports' 128-bit bus)
   parameter integer PORTID = 0,
   parameter integer AER = 0,
-  parameter integer HP = 0
+  parameter integer HP = 0,
+  parameter integer SLOT = 0,
+  parameter integer UEC = 0,
+  parameter integer PM = 0
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -81,7 +84,8 @@ module rtile_rp_ref #(
   input  wire        hip_waitrequest,
   // irq_status_o and the hot plug inputs
   input  wire        irq_status,
-  output wire        sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi
+  output wire        sys_atten, sys_pwrfault, sys_cmdcpl, sys_predet, sys_mrl, sys_emi,
+  output wire        pm_turnoff, init_rst
 );
   localparam integer SW = SDW * 32;
   localparam integer EW = (SDW == 8) ? 3 : 2;
@@ -93,7 +97,7 @@ module rtile_rp_ref #(
     if (FPORT != PORTID) FAULT = 0;   // a bifurcated IP: the fault is in the application of port +RTILE_FAULT_PORT (default 0) only
   end
 
-  wire rst = ~reset_status_n | ~link_up;
+  wire rst = ~reset_status_n | (~link_up && FAULT != 54);   // FAULT 54: the application keeps sending while the link is down after a hot reset (RT-RS-02)
 
   // ------------------------------------------------------------------ the root port (rtl/ptile_rp_ref), one segment
   reg  [SW-1:0]  u_rx_data;
@@ -114,7 +118,7 @@ module rtile_rp_ref #(
   wire [7:0]     u_hip_writedata;
   wire           u_hip_waitrequest;
 
-  ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG(0), .RID(PORTID * 8), .AER(AER), .HP(HP)) rp (
+  ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG(0), .RID(PORTID * 8), .AER(AER), .HP(HP), .SLOT(SLOT), .UEC(UEC), .PM(PM)) rp (
     .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
     .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
     .rx_st_ready(u_rx_ready),
@@ -123,7 +127,8 @@ module rtile_rp_ref #(
     .tl_cfg_ctl(16'h0), .tl_cfg_add(5'h0), .tl_cfg_func(3'h0),
     .hip_address(u_hip_address), .hip_read(u_hip_read), .hip_write(u_hip_write), .hip_writedata(u_hip_writedata),
     .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(u_hip_waitrequest),
-    .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi)
+    .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi),
+    .pm_turnoff(pm_turnoff), .init_rst(init_rst), .sys_mrlchg(), .sys_predchg(), .tx_cdts_limit(16'h0), .tx_cdts_idx(3'b0)
   );
 
   // ------------------------------------------------------------------ Hard IP reconfiguration: an Avalon-MM master around the root port's request tasks
@@ -356,7 +361,7 @@ module rtile_rp_ref #(
       end
       tx_st_dvalid <= {NSEG{1'b0}}; tx_st_hvalid <= {NSEG{1'b0}}; tx_st_pvalid <= {NSEG{1'b0}}; tx_st_sop <= {NSEG{1'b0}}; tx_st_eop <= {NSEG{1'b0}};
       tx_st_tlp_prfx <= {NSEG*32{1'b0}};
-      if ((tx_st_ready || FAULT == 2) && t_cnt != 9'd0) begin   // FAULT 2: valid also while ready is low (with +RTILE_TX_STALL: for more than 16 cycles)
+      if ((tx_st_ready || FAULT == 2 || FAULT == 54) && t_cnt != 9'd0) begin   // FAULT 2: valid also while ready is low (with +RTILE_TX_STALL: for more than 16 cycles)
         rp_v = t_rp; open_v = e_open; ed_v = e_data; gap_v = 1'b0;
         for (ci2 = 0; ci2 < 6; ci2 = ci2 + 1) cs_v[ci2] = tx_cs[ci2];
         // the slots of one TLP follow in segment order, then segment 0 of the next cycle; a TLP starts in segment 0 (and 2 of four) only

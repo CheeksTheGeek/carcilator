@@ -30,6 +30,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-RP-01", "A"), ("RT-RP-02", "A"), ("RT-RP-03", "A"), ("RT-RC-04", "A"),
     ("RT-FR-11", "A"),
     ("RT-HP-01", "A"), ("RT-AE-01", "A"), ("RT-PA-01", "A"), ("RT-PT-01", "A"),
+    ("RT-HP-02", "A"), ("RT-PM-01", "A"), ("RT-PM-02", "A"), ("RT-RS-01", "A"), ("RT-RS-02", "A"), ("RT-PT-02", "A"), ("RT-PT-03", "M"), ("RT-PT-04", "M"),
 ];
 
 /// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
@@ -63,7 +64,7 @@ pub fn fn_of_id(id: u32) -> (u8, bool, u16) {
 /// Rules whose statement rests on an `[I]` in the document.
 pub const INFERRED: &[&str] = &[
     "RT-FR-03", "RT-FR-10", "RT-CR-03", "RT-CR-04", "RT-CR-08", "RT-RD-02", "RT-FL-02", "RT-FL-03", "RT-FL-04", "RT-ID-04", "RT-VF-02", "RT-VF-03", "RT-FL-05", "RT-FL-07",
-    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06", "RT-RP-02", "RT-RP-03",
+    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06", "RT-RP-02", "RT-RP-03", "RT-HP-02", "RT-PM-02",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +122,19 @@ pub struct Sample {
     pub tx_par_bad: bool,
     /// `ptm_manual_update_i`: RT-PT-01.
     pub ptm_manual: bool,
+    /// PTM Enable of the PTM Control register (RT-PT-02), `ptm_context_valid_o` and `clk_updated_o` (RT-PT-03).
+    pub ptm_en: bool,
+    pub ptm_valid: bool,
+    pub ptm_updated: bool,
+    /// The error (ns) of the master time of the last PTM dialogue against the root's true master time (RT-PT-04).
+    pub ptm_err: u32,
+    /// Root Port: a Slot Control write changed an indicator / the power controller / the interlock and the hot plug controller has not completed the command (RT-HP-02);
+    /// `apps_pm_xmt_turnoff_i` and a PME_Turn_Off the IP has not yet transmitted (RT-PM-01 / 02); `app_init_rst_i` and a hot reset in progress (RT-RS-01 / 02).
+    pub cmd_pending: bool,
+    pub pm_turnoff: bool,
+    pub pm_pending: bool,
+    pub init_rst: bool,
+    pub hot_reset: bool,
     pub rc_read: bool,
     /// `hip_reconfig_write_i` (Root Port mode: the application programs its own configuration space through it).
     pub rc_write: bool,
@@ -178,6 +192,15 @@ impl Sample {
             irq_src: 0,
             tx_par_bad: false,
             ptm_manual: false,
+            ptm_en: false,
+            ptm_valid: false,
+            ptm_updated: false,
+            ptm_err: 0,
+            cmd_pending: false,
+            pm_turnoff: false,
+            pm_pending: false,
+            init_rst: false,
+            hot_reset: false,
             rc_read: false,
             rc_write: false,
             rc_wait: false,
@@ -243,12 +266,18 @@ pub struct CheckCfg {
     pub rp: bool,
     /// RT-HP-01 / RT-AE-01 `[I]`: `coreclkout_hip` cycles `irq_status_o` may stay high for a hot plug / AER cause before the application writes the register that clears it.
     pub irq_limit: u64,
+    /// RT-HP-02 `[I]`: cycles a hot plug command (Slot Control write) may wait for `sys_cmd_cpled_int_i`.
+    pub cmd_limit: u64,
+    /// RT-PT-04: the accuracy of the PTM master time in ns (guide 4.3.2: +-50 ns in the common clock scheme).
+    pub ptm_accuracy: u32,
+    /// PTM is enabled in the IP (RT-PT-03 follows the context valid output).
+    pub ptm: bool,
 }
 
 impl CheckCfg {
     pub fn new(mode: Mode) -> Self {
         CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64,
-            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, rcb: 64, irq_limit: 5000,
+            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, rcb: 64, irq_limit: 5000, cmd_limit: 5000, ptm_accuracy: 50, ptm: false,
         }
     }
 }
@@ -296,6 +325,12 @@ pub struct Checker {
     irq_hp_cnt: u64,
     irq_aer_cnt: u64,
     ptm_prev: bool,
+    cmd_cnt: u64,
+    pm_prev: bool,
+    rst_prev: bool,
+    ptm_dialog: bool,
+    ptm_age: u32,
+    ptm_upd_prev: bool,
     // reconfig
     rc_busy: bool,
     rc_read_prev: bool,
@@ -373,6 +408,12 @@ impl Checker {
             irq_hp_cnt: 0,
             irq_aer_cnt: 0,
             ptm_prev: false,
+            cmd_cnt: 0,
+            pm_prev: false,
+            rst_prev: false,
+            ptm_dialog: false,
+            ptm_age: 0,
+            ptm_upd_prev: false,
             rc_busy: false,
             rc_read_prev: false,
             rc_wait_prev: false,
@@ -426,6 +467,7 @@ impl Checker {
         self.cycle += 1;
         self.tx_done.clear();
         self.rx_done.clear();
+        self.root_port_events(s);
         if s.x_tx_ctl {
             self.v("RT-FR-08", "X/Z on a valid/sop/eop or (with sop) header bit of the TX interface".into());
         }
@@ -849,6 +891,56 @@ impl Checker {
             }
         }
         self.int_prev = s.app_int;
+    }
+
+    /// RT-HP-02, RT-PM-01 / 02, RT-RS-01 / 02, RT-PT-02 / 03 (events of the Root Port's hot plug, power management and reset interfaces and of the PTM interface).
+    fn root_port_events(&mut self, s: &Sample) {
+        // RT-RS-02 first: a TLP started while a hot reset is in progress is this rule's, whatever else it breaks (the link is down: tx_st_ready_o is low too)
+        if s.hot_reset && s.tx.0.iter().any(|g| g.hvalid && g.sop) {
+            self.v("RT-RS-02", "a TLP was started on the TX interface while the hot reset requested with app_init_rst_i is in progress".to_string());
+        }
+        if s.pm_turnoff && self.pm_prev {
+            self.v("RT-PM-01", "apps_pm_xmt_turnoff_i held for more than one clock cycle: the request is a single-cycle pulse".to_string());
+        }
+        if s.pm_turnoff && !self.pm_prev && s.pm_pending {
+            self.v("RT-PM-02", "apps_pm_xmt_turnoff_i pulsed again before the previous PME_Turn_Off message was transmitted".to_string());
+        }
+        self.pm_prev = s.pm_turnoff;
+        if s.init_rst && self.rst_prev {
+            self.v("RT-RS-01", "app_init_rst_i held for more than one clock cycle: the hot reset request is a single-cycle pulse".to_string());
+        }
+        self.rst_prev = s.init_rst;
+        if s.cmd_pending {
+            self.cmd_cnt += 1;
+            if self.cmd_cnt == self.cfg.cmd_limit {
+                self.v("RT-HP-02", format!("a hot plug command written to Slot Control was not completed by sys_cmd_cpled_int_i within {} cycles", self.cfg.cmd_limit));
+            }
+        } else {
+            self.cmd_cnt = 0;
+        }
+        if s.ptm_manual && !s.ptm_en {
+            self.v("RT-PT-02", "ptm_manual_update_i while PTM Enable of the PTM Control register is clear".to_string());
+        }
+        // RT-PT-03: between a manual update and clk_updated_o ptm_context_valid_o is low; clk_updated_o is a single-cycle pulse that follows an update
+        if s.ptm_manual || (!s.ptm_valid && !s.ptm_updated && self.cfg.ptm) {
+            self.ptm_dialog = true;
+            self.ptm_age = 0;
+        } else if self.ptm_dialog {
+            self.ptm_age += 1;
+        }
+        if self.ptm_dialog && self.ptm_age >= 4 && s.ptm_valid && !s.ptm_updated {
+            self.v("RT-PT-03", "ptm_context_valid_o high while a PTM dialog is in progress".to_string());
+        }
+        if s.ptm_updated {
+            if self.ptm_upd_prev || !self.ptm_dialog {
+                self.v("RT-PT-03", "clk_updated_o is not a single-cycle pulse that completes a PTM dialog".to_string());
+            }
+            self.ptm_dialog = false;
+        }
+        self.ptm_upd_prev = s.ptm_updated;
+        if s.ptm_err > self.cfg.ptm_accuracy {
+            self.v("RT-PT-04", format!("the PTM master time of the last dialogue is {} ns off the root's (the guide: +-{} ns with a common clock)", s.ptm_err, self.cfg.ptm_accuracy));
+        }
     }
 
     /// RT-HP-01 / RT-AE-01: a hot plug event or an AER root error that raises `irq_status_o` is serviced: the application writes (clears) the Slot Status /

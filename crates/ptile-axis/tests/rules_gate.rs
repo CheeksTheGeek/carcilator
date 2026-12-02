@@ -409,6 +409,21 @@ fn negatives() -> Vec<(&'static str, Neg)> {
             let t = Tlp { hdr: vec![0b00100 << 24 | 1, 0x0000_000f, 0x0300_0000], ..Default::default() };
             place(s, 100, false, &[t], M);
         }),
+        ("PT-HP-01", |s, c| {
+            c.rp = true;
+            c.irq_limit = 100;
+            for x in s[20..300].iter_mut() {
+                x.irq_src = 1;
+            }
+        }),
+        ("PT-AE-01", |s, c| {
+            c.rp = true;
+            c.irq_limit = 100;
+            for x in s[20..300].iter_mut() {
+                x.irq_src = 2;
+            }
+        }),
+        ("PT-PA-01", |s, _| s[150].tx_par_bad = true),
         ("PT-RP-03", |s, c| {
             c.rp = true;
             for x in s.iter_mut() {

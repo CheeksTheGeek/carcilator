@@ -14,7 +14,7 @@
 //! Output lines: `USBPD VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>`, at the end `USBPD E2E PASS [<instance>] <counters>` or `USBPD E2E FAIL [<instance>]: <reason>`,
 //! then `USBPD RULES [<instance>] <sorted ids>`, then `$finish`.
 
-#![allow(clippy::needless_range_loop, clippy::collapsible_if)]
+#![allow(clippy::needless_range_loop, clippy::collapsible_if, clippy::type_complexity)]
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use usbpd::cc::{Cable, Line, MS, PinDrive, Ps, Snk, Src};
@@ -23,6 +23,9 @@ use usbpd::ev::{Event, Side, Tracker};
 use usbpd::msg::Pdo;
 use usbpd::node::{Act, Fault, Node, NodeCfg};
 use usbpd::typec::{PortRole, TryMode};
+
+pub mod ctvpd;
+pub mod tcpc;
 
 const PRINT_LIMIT: usize = 40;
 
@@ -121,6 +124,8 @@ fn script(name: &str) -> Vec<(Ps, Act)> {
         "req" => vec![a(100, Act::Request(1, 90))],
         "epr" => vec![a(100, Act::EnterEpr)],
         "dreset" => vec![a(100, Act::DataReset)],
+        "alt" => vec![a(100, Act::DiscoverIdentity), a(400, Act::DiscoverSvids), a(700, Act::DiscoverModes), a(1000, Act::EnterModeDp), a(1300, Act::DpStatus), a(1600, Act::ExitModeDp)],
+        "altsvc" => vec![a(100, Act::DiscoverIdentity), a(400, Act::DiscoverSvids), a(700, Act::DpStatus)],
         "vcdr" => vec![a(100, Act::VconnSwap), a(900, Act::DataReset)],
         "frs" => vec![a(100, Act::FastRoleSwap)],
         "bist" => vec![a(100, Act::BistCarrier)],
@@ -177,6 +182,7 @@ impl Foreign for UsbpdLp {
         cfg.frs = init.plusarg("FRS=").is_some_and(|v| v != "0");
         let on = |n: &str| init.plusarg(n).is_some_and(|v| v != "0");
         cfg.epr |= on("EPRMODE=");
+        cfg.busy_enter = u32::from(on("BUSY="));
         if on("PPS=") {
             // a Source offers the SPR AVS and PPS APDOs, a Sink asks for the PPS APDO (+AVS=1: the AVS APDO)
             cfg.src_pdos = vec![Pdo::fixed(5000, 3000), Pdo::fixed(9000, 3000), Pdo::fixed(15000, 3000), Pdo::fixed(20000, 3250), Pdo::SprAvs { peak: 0, ma10_15v: 300, ma10_20v: 325 }, Pdo::Pps { limited: false, max_mv100: 210, min_mv100: 33, ma50: 60 }];
@@ -441,7 +447,7 @@ impl UsbpdLp {
             io.print(&format!("USBPD E2E FAIL [{}]: {}\n", self.name, missing.join(", ")));
         } else {
             io.print(&format!(
-                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={} pps={} avs={} datareset={} keepalive={}\n",
+                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={} pps={} avs={} datareset={} keepalive={} altmodes={}\n",
                 self.name,
                 self.chk.frames.len(),
                 self.chk.log.len(),
@@ -455,7 +461,8 @@ impl UsbpdLp {
                 u8::from(self.saw_pps),
                 u8::from(self.saw_avs),
                 self.node.dr_done,
-                self.chk.log.iter().filter(|e| e.msg.hdr.ext && e.msg.hdr.mtype == usbpd::msg::ext::EXTENDED_CONTROL && e.msg.bytes.first() == Some(&usbpd::msg::ectl::EPR_KEEP_ALIVE)).count()
+                self.chk.log.iter().filter(|e| e.msg.hdr.ext && e.msg.hdr.mtype == usbpd::msg::ext::EXTENDED_CONTROL && e.msg.bytes.first() == Some(&usbpd::msg::ectl::EPR_KEEP_ALIVE)).count(),
+                self.chk.log.iter().filter(|e| e.msg.hdr.is_data() && e.msg.hdr.mtype == usbpd::msg::dat::VENDOR_DEFINED && matches!(usbpd::msg::svdm_parse(e.msg.objs[0]), usbpd::msg::Svdm { structured: true, ctype: usbpd::msg::svdm::ACK, cmd: usbpd::msg::svdm::ENTER_MODE, .. })).count()
             ));
         }
         let _ = (self.fed, self.trace, self.vconn0, self.saw_vconn_swap, self.seen_no_contract_after);

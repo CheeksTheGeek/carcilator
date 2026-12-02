@@ -15,6 +15,7 @@ publish = false
 [dependencies]
 carcilator-rt = { path = "/mnt/bulk/carc-scratch-models/carc-e97c/crates/carcilator-rt" }
 usbpd = { path = "../usbpd" }
+periph = { path = "../periph" }
 
 [profile.release]
 debug = 1

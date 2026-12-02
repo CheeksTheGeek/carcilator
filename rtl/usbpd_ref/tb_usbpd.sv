@@ -27,7 +27,7 @@ module tb;
   end
 
   wire s1_lo, s2_lo;
-  logic frs_en = 1'b0, pps_en = 1'b0, avs_en = 1'b0, epr_en = 1'b0;
+  logic frs_en = 1'b0, busy_en = 1'b0, pps_en = 1'b0, avs_en = 1'b0, epr_en = 1'b0;
   logic [7:0] fault = 8'd0, ract = 8'd0;
   logic [15:0] ract_ms = 16'd300, snk_mv = 16'd9000;
   integer fv;
@@ -38,6 +38,7 @@ module tb;
     if ($value$plusargs("SNKMV=%d", fv)) snk_mv = fv[15:0];
     if ($value$plusargs("FRS=%d", fv)) frs_en = fv[0];
     if ($value$plusargs("PPS=%d", fv)) pps_en = fv[0];
+    if ($value$plusargs("BUSY=%d", fv)) busy_en = fv[0];
     if ($value$plusargs("AVS=%d", fv)) avs_en = fv[0];
     if ($value$plusargs("EPRMODE=%d", fv)) epr_en = fv[0];
   end
@@ -51,7 +52,7 @@ module tb;
   wire ready;
 
   usbpd_port #(.ROLE(ROLE)) dut (
-    .clk(clk), .fault(fault), .ract(ract), .ract_ms(ract_ms), .snk_mv(snk_mv), .pps_en(pps_en), .avs_en(avs_en), .epr_en(epr_en), .frs_en(frs_en), .s1_lo(s1_lo), .s2_lo(s2_lo),
+    .clk(clk), .fault(fault), .ract(ract), .ract_ms(ract_ms), .snk_mv(snk_mv), .busy_en(busy_en), .pps_en(pps_en), .avs_en(avs_en), .epr_en(epr_en), .frs_en(frs_en), .s1_lo(s1_lo), .s2_lo(s2_lo),
     .c1_rp(c1_rp), .c1_rd(c1_rd), .c1_ra(c1_ra), .c1_oe(c1_oe), .c1_tx(c1_tx), .c2_rp(c2_rp), .c2_rd(c2_rd), .c2_ra(c2_ra), .c2_oe(c2_oe), .c2_tx(c2_tx),
     .s1_snk(s1_snk), .s1_src(s1_src), .s1_line(s1_line), .s2_snk(s2_snk), .s2_src(s2_src), .s2_line(s2_line),
     .vbus_out(vbus_out), .l_vbus(l_vbus), .vconn_out(vconn_out), .l_vconn(l_vconn), .ready(ready));

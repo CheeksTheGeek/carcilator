@@ -28,6 +28,8 @@
 //   74 Data_Reset_Complete 150 ms after the Accept (UPD-D6)   75 Data_Reset_Complete 260 ms after the Accept (UPD-D6)   76 no Complete and no ErrorRecovery (UPD-D7)   77 the UFP does not enter ErrorRecovery (UPD-D8)
 //   78 the DFP cannot complete and recovers (no defect)   79 Data_Reset Accept 16 ms late (UPD-D1)
 //   87 preamble of 62 bits, once (UPD-P3)
+//   Alternate Mode: 90 Discover SVIDs ACK without the terminating SVID (UPD-A1)   91 Discover Modes ACK without a Mode VDO (UPD-A2)   92 Enter Mode ACK with another object position (UPD-A3)
+//   93 Exit Mode answered BUSY (UPD-A5)   94 the DFP repeats Enter Mode 10 ms after a BUSY (UPD-A4)   95 an SVID-specific command ACKed while no mode is active (UPD-A6)
 //   PPS / EPR: 81 Source in PPS Mode sends Hard Reset after 16.5 s (UPD-K2)   82 Sink repeats its PPS Request after 11 s (UPD-K1)   83 EPR_KeepAlive after 600 ms (UPD-K3)   84 EPR_KeepAlive after 100 ms (UPD-K3)
 //   85 Source in EPR Mode sends Hard Reset after 1.2 s (UPD-K5)   86 EPR_KeepAlive_Ack 20 ms late (UPD-K4)
 `timescale 1ps/1ps
@@ -40,6 +42,7 @@ module usbpd_port #(
   input  wire [7:0]  ract,                  // an AMS the port starts after the first contract: 1 Get_Source_Cap 2 Soft_Reset 3 Hard_Reset 4 DR_Swap 5 VCONN_Swap 6 Discover Identity 7 Get_Sink_Cap 8 BIST carrier
   input  wire [15:0] ract_ms,
   input  wire [15:0] snk_mv,                // the highest fixed voltage a Sink asks for (mV)
+  input  wire        busy_en,               // the first Enter Mode request is answered BUSY
   input  wire        pps_en,                // PPS: a Source offers the SPR AVS and PPS APDOs, a Sink asks for the PPS APDO (avs_en: the AVS APDO)
   input  wire        avs_en,
   input  wire        epr_en,                // EPR: a Sink enters EPR Mode (ract 14), a Source accepts the entry
@@ -130,7 +133,10 @@ module usbpd_port #(
   reg [5:0]  pe_st;
   integer    lo_cnt, frs_t0, dr_t0, dr_off_at, dr_psgc, last_act, epr_ph, dr_cmpl_at;
   reg        dr_holder, dr_off, dr_on, dr_ps, dr_cmpl, dr_cd, epr_mode, pps_snk, pps_src, ok_apdo;
-  integer    ap_mv;
+  integer    ap_mv, alt_at;
+  reg [3:0]  alt_seq;
+  reg        alt_on, busy_left, alt_wait;
+  reg [15:0] alt_svid;
   reg        apdo_sel;
   reg [31:0] sp [0:6];
   reg [31:0] last_rdo, epr_pdo;
@@ -163,7 +169,7 @@ module usbpd_port #(
     tx_id = 0; rid = 0; gc_id = 0; sent_id = 0; sent_ty = 0; jump_used = 0; rid_v = 0; gc_pend = 0; pl_req = 0; pl_sent = 0; pl_ok = 0; pl_fail = 0; ca_wait = 0; fault_used = 0; pm_ext = 0; rm_p = 0; hr_tx_p = 0;
     gc_at = 0; pl_not_before = 0; pl_deadline = 0; pl_retry = 0; pm_hdr = 0; rm_hdr = 0; pm_ndo = 0;
     lo_cnt = 0; frs_t0 = 0; dr_t0 = 0; dr_off_at = 0; dr_psgc = 0; last_act = 0; epr_ph = 0; dr_cmpl_at = 0; dr_holder = 0; dr_off = 0; dr_on = 0; dr_ps = 0; dr_cmpl = 0; dr_cd = 0;
-    epr_mode = 0; pps_snk = 0; pps_src = 0; ok_apdo = 0; ap_mv = 0; apdo_sel = 0; last_rdo = 0; epr_pdo = 0;
+    epr_mode = 0; pps_snk = 0; pps_src = 0; alt_at = 0; alt_seq = 0; alt_on = 0; busy_left = 1; alt_wait = 0; alt_svid = 0; ok_apdo = 0; ap_mv = 0; apdo_sel = 0; last_rdo = 0; epr_pdo = 0;
     prs_t0 = 0; prs_off_at = 0; prs_ps_at = 0; prs_rx_at = 0; er_len = 0; prs_a = 0; prs_b = 0; er_act = 0;
     pe_st = P_OFF; pe_due = 0; caps_n = 0; hr_cnt = 0; ract_at = 0; low_at = 0; bist_at = 0; pr_src = 0; dfp = 0; have_contract = 0; ract_arm = 0; ract_done = 0; saw_low = 0; bist_td = 0;
     bist_pend = 0; pe_att_d = 0; low_seen = 0; flip_pend = 0; vc_i_on = 0; act = 0; c_mv = 0;
@@ -239,7 +245,7 @@ module usbpd_port #(
 
   task pe_reset_link;
     begin
-      tx_id = 0; rid_v = 0; pl_req = 0; pl_sent = 0; gc_pend = 0; have_contract = 0; ready = 0; act = 0; ract_arm = 0; epr_mode = 0; pps_snk = 0; pps_src = 0;
+      tx_id = 0; rid_v = 0; pl_req = 0; pl_sent = 0; gc_pend = 0; have_contract = 0; ready = 0; act = 0; ract_arm = 0; epr_mode = 0; pps_snk = 0; pps_src = 0; alt_on = 0; alt_seq = 0; alt_wait = 0;
     end
   endtask
 
@@ -271,7 +277,7 @@ module usbpd_port #(
   // the Accept of a Data_Reset has been acknowledged: the VCONN power cycle and the reset of the data connection start here (PD 7.1.2, 4.6)
   task dr_begin;
     begin
-      dr_t0 = now; dr_off = 0; dr_on = 0; dr_ps = 0; dr_cmpl = 0; dr_psgc = 0; rid_v = 0;
+      alt_on = 0; dr_t0 = now; dr_off = 0; dr_on = 0; dr_ps = 0; dr_cmpl = 0; dr_psgc = 0; rid_v = 0;
       dr_holder = (vconn_en || vconn_swap_on);
       dr_cmpl_at = (fault == 8'd74) ? 150000 : (fault == 8'd75) ? 260000 : 225000;
       pe_st = P_DR_RUN;
@@ -613,6 +619,18 @@ module usbpd_port #(
           end else if (pr_src && pps_src && now - last_act >= ((fault == 8'd81) ? 16500000 : 13500000)) send_hard_reset;
           else if (pr_src && epr_mode && now - last_act >= ((fault == 8'd85) ? 1200000 : 875000)) send_hard_reset;
         end
+        if (alt_seq != 0 && !alt_wait && !pl_req && !pl_sent && now >= alt_at && have_contract && dfp && !bist_td) begin
+          // Alternate Mode sequence of the DFP: Discover SVIDs, Discover Modes, Enter Mode (BUSY: again after tVDMBusy), SVID-specific Status Update, Exit Mode
+          case (alt_seq)
+            4'd1: pe_msg(5'd15, 3'd1, 32'hFF00A802, 0, 0, 0, 1'b1, pr_src ? 18000 : 0);
+            4'd2: pe_msg(5'd15, 3'd1, 32'hFF01A803, 0, 0, 0, 1'b1, pr_src ? 18000 : 0);
+            4'd3: pe_msg(5'd15, 3'd1, 32'hFF01A904, 0, 0, 0, 1'b1, pr_src ? 18000 : 0);
+            4'd4: pe_msg(5'd15, 3'd2, 32'hFF01A910, 32'h00000001, 0, 0, 1'b1, pr_src ? 18000 : 0);
+            4'd5: pe_msg(5'd15, 3'd1, 32'hFF01A905, 0, 0, 0, 1'b1, pr_src ? 18000 : 0);
+            default: alt_seq = 0;
+          endcase
+          if (alt_seq != 0 && alt_seq <= 5) begin alt_wait = 1; if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
+        end
         if (!ract_arm) begin ract_arm = 1; ract_at = now + 1000 * ract_ms; end
         if (!pl_req && !pl_sent && ract != 0 && !ract_done && now >= ract_at && have_contract && !bist_td) begin
           ract_done = 1;
@@ -627,6 +645,7 @@ module usbpd_port #(
             8: begin pe_msg(5'd3, 3'd1, 32'h50000000, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
             11: begin frs_signal; end
             13: begin pe_msg(5'd14, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; act = 9; end
+            15: begin alt_seq = 1; alt_at = now; end
             14: begin pe_msg(5'd10, 3'd1, (32'd1 << 24) | (32'd60 << 16), 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_EPR_WAIT; pe_due = now + 2000000; end
             12: begin pe_msg(5'd19, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; end
             10: begin pe_msg(5'd10, 3'd0, 0, 0, 0, 0, 1'b1, pr_src ? 18000 : 0); if (pr_src) rp_lvl = 2; pe_st = P_WAIT_RESP; pe_due = now + 2000000; act = 7; end
@@ -933,12 +952,51 @@ module usbpd_port #(
           end
           5'd15: begin  // Vendor_Defined
             vh = o0;
-            if (vh[15] && vh[7:6] == 2'b00 && vh[4:0] == 5'd1 && !dfp) begin
+            if (vh[15] && vh[7:6] == 2'b00 && !dfp && vh[4:0] == 5'd1) begin
               if (fault == 8'd34) pe_msg(5'd15, 3'd2, {vh[31:16], 16'hA840} | 5'd1, 32'h600018d1, 0, 0, 1'b0, 0);
               else pe_msg(5'd15, 3'd4, {vh[31:16], 16'hA840} | 5'd1, 32'h600018d1, 32'h0, 32'h00010000, 1'b0, (fault == 8'd33) ? 40000 : 0);
               act = 1; pe_st = P_REPLY_SENT;
+            end else if (vh[15] && vh[7:6] == 2'b00 && !dfp && vh[4:0] == 5'd2) begin   // Discover SVIDs
+              if (fault == 8'd90) pe_msg(5'd15, 3'd2, {vh[31:16], 16'hA840} | 5'd2, 32'hFF011234, 0, 0, 1'b0, 0);
+              else pe_msg(5'd15, 3'd3, {vh[31:16], 16'hA840} | 5'd2, 32'hFF011234, 32'h0, 0, 1'b0, 0);
+              act = 1; pe_st = P_REPLY_SENT;
+            end else if (vh[15] && vh[7:6] == 2'b00 && !dfp && vh[4:0] == 5'd3) begin   // Discover Modes
+              if (vh[31:16] == 16'hFF01) begin
+                if (fault == 8'd91) pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA840} | 5'd3, 0, 0, 0, 1'b0, 0);
+                else pe_msg(5'd15, 3'd3, {vh[31:16], 16'hA840} | 5'd3, 32'h00000c05, 32'h00000c06, 0, 1'b0, 0);
+              end else pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA880} | 5'd3, 0, 0, 0, 1'b0, 0);
+              act = 1; pe_st = P_REPLY_SENT;
+            end else if (vh[15] && vh[7:6] == 2'b00 && !dfp && vh[4:0] == 5'd4) begin   // Enter Mode
+              if (vh[31:16] == 16'hFF01 && (vh[10:8] == 3'd1 || vh[10:8] == 3'd2)) begin
+                if (busy_en && busy_left) begin busy_left = 0; pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA8C0} | (({29'd0, vh[10:8]} << 8) | 32'd4), 0, 0, 0, 1'b0, 0); end
+                else begin
+                  alt_on = 1; alt_svid = vh[31:16];
+                  pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA840} | (({29'd0, (fault == 8'd92) ? (vh[10:8] + 3'd1) : vh[10:8]} << 8) | 32'd4), 0, 0, 0, 1'b0, 0);
+                end
+              end else pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA880} | (({29'd0, vh[10:8]} << 8) | 32'd4), 0, 0, 0, 1'b0, 0);
+              act = 1; pe_st = P_REPLY_SENT;
+            end else if (vh[15] && vh[7:6] == 2'b00 && !dfp && vh[4:0] == 5'd5) begin   // Exit Mode
+              if (alt_on && alt_svid == vh[31:16]) begin
+                alt_on = 0;
+                if (fault == 8'd93) pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA8C0} | (({29'd0, vh[10:8]} << 8) | 32'd5), 0, 0, 0, 1'b0, 0);
+                else pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA840} | (({29'd0, vh[10:8]} << 8) | 32'd5), 0, 0, 0, 1'b0, 0);
+              end else pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA880} | (({29'd0, vh[10:8]} << 8) | 32'd5), 0, 0, 0, 1'b0, 0);
+              act = 1; pe_st = P_REPLY_SENT;
+            end else if (vh[15] && vh[7:6] == 2'b00 && !dfp && vh[4:0] == 5'd6) begin   // Attention: no response
+            end else if (vh[15] && vh[7:6] == 2'b00 && !dfp && vh[4:0] >= 5'd16) begin  // SVID-specific commands (the DisplayPort Status Update and Configure)
+              if ((alt_on && alt_svid == vh[31:16]) || fault == 8'd95) pe_msg(5'd15, 3'd2, {vh[31:16], 16'hA840} | (({29'd0, vh[10:8]} << 8) | {27'd0, vh[4:0]}), rm_obj[1], 0, 0, 1'b0, 0);
+              else pe_msg(5'd15, 3'd1, {vh[31:16], 16'hA880} | (({29'd0, vh[10:8]} << 8) | {27'd0, vh[4:0]}), 0, 0, 0, 1'b0, 0);
+              act = 1; pe_st = P_REPLY_SENT;
             end else if (vh[15] && vh[7:6] == 2'b00) pe_msg(5'd16, 3'd0, 0, 0, 0, 0, 1'b0, 0);
-            else if (vh[15]) begin if (pe_st == P_WAIT_RESP) pe_st = P_READY; end
+            else if (vh[15]) begin
+              // the response to a request of this port (the DFP sequence of ract 15)
+              if (pe_st == P_WAIT_RESP) pe_st = P_READY;
+              if (alt_wait) begin
+                alt_wait = 0;
+                if (vh[7:6] == 2'b11 && vh[4:0] == 5'd4) alt_at = now + ((fault == 8'd94) ? 10000 : 55000);
+                else begin alt_seq = alt_seq + 1; alt_at = now + 30000; end
+              end
+            end
           end
           5'd3: begin  // BIST
             case (o0[31:28])

@@ -11,6 +11,8 @@ mod cc;
 mod pd;
 #[path = "negatives/ext.rs"]
 mod ext;
+#[path = "negatives/x.rs"]
+mod x;
 #[path = "negatives/alt.rs"]
 mod alt;
 #[path = "negatives/ka.rs"]
@@ -134,6 +136,19 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         AltBusyRepeat => alt::neg_alt_busy_repeat(),
         AltExitResponse => alt::neg_alt_exit_response(),
         AltSvidCommand => alt::neg_alt_svid_command(),
+        CtvpdHostRp => x::neg_ctvpd_host_rp(),
+        CtvpdCtRd => x::neg_ctvpd_ct_rd(),
+        CtvpdAttach => x::neg_ctvpd_attach(),
+        CtvpdSwitch => x::neg_ctvpd_switch(),
+        CtvpdDetach => x::neg_ctvpd_detach(),
+        CtvpdDisable => x::neg_ctvpd_disable(),
+        BridgeCapability => x::neg_bridge_capability(),
+        BridgeEndpoint => x::neg_bridge_endpoint(),
+        BridgeRequest => x::neg_bridge_request(),
+        BridgeNotification => x::neg_bridge_notification(),
+        BridgeBusy => x::neg_bridge_busy(),
+        BridgeCancel => x::neg_bridge_cancel(),
+        BridgeReset => x::neg_bridge_reset(),
         VdmResponseTime => pd::neg_vdm_response_time(),
         VdmHeader => pd::neg_vdm_header(),
         VdmResponseType => pd::neg_vdm_response_type(),

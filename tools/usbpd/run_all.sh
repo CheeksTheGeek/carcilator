@@ -31,6 +31,8 @@ CONFIGS=(
   "s2d|-G ROLE=0 -G LP_ROLE=2"
   "d2k|-G ROLE=2 -G LP_ROLE=1"
   "d2s|-G ROLE=2 -G LP_ROLE=0"
+  "tcpm|"
+  "ctvpd|"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -113,6 +115,17 @@ RUNS=(
   "s2k|PASS|+PPS=1 +LPFAULT=11 +RUN_MS=15500 +EXPECT=17|contracts>=2,hard_reset"
   "s2k|PASS|+EPRMODE=1 +SCEN=epr +RUN_MS=3000|$N,epr,keepalive>=2"
   "s2k|PASS|+EPRMODE=1 +SCEN=epr +LPFAULT=12 +RUN_MS=3500 +EXPECT=17|hard_reset"
+  # Alternate Mode sequences: the DUT as the UFP answers a DFP, the DUT as the DFP runs the sequence (BUSY to the first Enter Mode)
+  "k2s|PASS|+SCEN=alt +RUN_MS=2500|$N,altmodes>=1"
+  "k2s|PASS|+SCEN=alt +BUSY=1 +RUN_MS=2500|$N,altmodes>=1"
+  "k2s|PASS|+SCEN=altsvc +RUN_MS=1500|$N"
+  "s2k|PASS|+RACT=15 +RUN_MS=3000|$N,altmodes>=1"
+  "s2k|PASS|+RACT=15 +BUSY=1 +RUN_MS=3500|$N,altmodes>=1"
+  # the TCPCI model with an RTL TCPM on its I2C side, and the Charge-Through VCONN-Powered USB Device
+  "tcpm|PASS|+RUN_MS=1500|contracts"
+  "ctvpd|PASS|+RUN_MS=1200|attached,detached,disabled"
+  "ctvpd|PASS|+PIN=1 +RUN_MS=1200|attached,detached,disabled"
+  "ctvpd|PASS|+VC_MS=500 +RUN_MS=900|attached,disabled"
   # fault runs: the defect of the RTL (+FAULT, usbpd_port.sv) or of the partner, and the rule IDs that have to be reported (exactly these)
   "s2k|FAIL:UPD-C7|+FAULT=1 +RUN_MS=1000 +EXPECT=0 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-C8|+FAULT=2 +RUN_MS=1200 +EXPECT=0 +USBPD_SETTLE=300|"
@@ -181,6 +194,28 @@ RUNS=(
   "s2k|FAIL:UPD-K2|+FAULT=81 +PPS=1 +LPFAULT=11 +RUN_MS=18500 +EXPECT=0 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-K4|+FAULT=86 +EPRMODE=1 +SCEN=epr +RUN_MS=3000 +EXPECT=0 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-K5|+FAULT=85 +EPRMODE=1 +SCEN=epr +LPFAULT=12 +RUN_MS=3500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-P3|+FAULT=87 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A1|+FAULT=90 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A2|+FAULT=91 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A3|+FAULT=92 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A5|+FAULT=93 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A6|+FAULT=95 +SCEN=altsvc +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-A4|+FAULT=94 +RACT=15 +BUSY=1 +RUN_MS=3500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T1|+FAULT=100 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T2|+FAULT=101 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T3|+FAULT=102 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T4|+FAULT=103 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T5|+FAULT=104 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T6|+FAULT=105 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T7|+FAULT=106 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "ctvpd|FAIL:UPD-X1|+FAULT=110 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X2|+FAULT=111 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X3|+FAULT=112 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X3|+FAULT=117 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X4|+FAULT=113 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X5|+FAULT=114 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X6|+FAULT=115 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X6|+FAULT=116 +RUN_MS=1200 +USBPD_SETTLE=100|"
 )
 
 want=("$@")

@@ -5,8 +5,10 @@
 #![allow(clippy::collapsible_if, clippy::too_many_arguments, clippy::needless_range_loop, clippy::manual_range_contains, clippy::type_complexity)]
 
 pub mod bmc;
+pub mod bridge;
 pub mod chk;
 pub mod cc;
+pub mod ctvpd;
 pub mod ev;
 pub mod msg;
 pub mod mutation;

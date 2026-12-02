@@ -540,7 +540,12 @@ impl Tcpc {
         // the pin the PD messages travel on: the connected one
         let o = self.connected_pin();
         self.phy_rx(t, o);
+        let idle = self.cur.is_none();
         self.phy_tx(t, o, &mut d);
+        if idle && self.cur.is_some() {
+            // a frame that starts now puts its first edge on the wire now (an evaluation on a clock does not come back at the same time)
+            self.phy_tx(t, o, &mut d);
+        }
         d
     }
 

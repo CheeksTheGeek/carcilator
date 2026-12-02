@@ -248,6 +248,8 @@ impl TlToAxi {
             self.axi = MgrSig::default();
             self.st = T2A::Idle;
             self.d_q.clear();
+            // an error response of the interrupted operation must not deny the next one
+            self.resp = 0;
             return;
         }
         let c = self.cfg.clone();
@@ -411,6 +413,10 @@ impl ScriptMaster {
             self.out = MOut { d_ready: true, b_ready: true, ..Default::default() };
             self.cur = None;
             self.queue.clear();
+            // the responses still expected for the operation in flight will never come
+            self.rx_n = 0;
+            self.rx = ScriptResult::default();
+            self.results.clear();
             return;
         }
         if self.out.a.valid && s.a_ready
@@ -422,7 +428,8 @@ impl ScriptMaster {
                 self.cur = None;
             }
         }
-        if s.d.valid && self.out.d_ready {
+        // a response beat that no operation waits for (the slave was not reset with this master) is taken and dropped
+        if s.d.valid && self.out.d_ready && self.rx_n > 0 {
             let b = &s.d.beat;
             self.rx.denied |= b.denied;
             self.rx.corrupt |= b.corrupt;

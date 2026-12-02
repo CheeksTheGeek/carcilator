@@ -214,7 +214,7 @@ fn reset_in_flight_tl_bridges() {
         quiet(|| axi_to_tl_kinds(Level::Uh, 4, false, 7, true));
         quiet(|| axi_to_tl_kinds(Level::Ul, 4, true, 8, false));
     }
-    amba::trace::check(0x53eac67572570a22);
+    amba::trace::check(0x2a266a01a55da910);
 }
 
 #[test]

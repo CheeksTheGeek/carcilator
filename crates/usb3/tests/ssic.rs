@@ -245,3 +245,39 @@ fn ssic_docs_are_generated() {
         assert_eq!(have, want, "docs/ref/usb3/{name} is out of date");
     }
 }
+
+#[test]
+fn the_ssic_time_limits_and_reserved_bits_of_the_target_are_pinned() {
+    let tt = |c: &RrapChecker| c.v.iter().any(|x| x.rule == SsicRule::TargetTime);
+    // the checker's own deadline: a Command no Response has answered after 50 ms (1 ps more than that)
+    let mut c = RrapChecker::new();
+    c.master(0, cmd_r(0x10, 0));
+    c.advance(50 * MS);
+    assert!(!tt(&c));
+    c.advance(50 * MS + 1);
+    assert!(tt(&c));
+    // a new Command while the previous one is unanswered: the previous one was due after 50 ms
+    for (t_ms, bad) in [(50u64, false), (51, true)] {
+        let mut c = RrapChecker::new();
+        c.master(0, cmd_r(0x10, 0));
+        c.master(t_ms * MS, cmd_r(0x10, 0));
+        assert_eq!(tt(&c), bad, "{t_ms} ms");
+    }
+    // a Response in time at 50 ms and 1 ps late
+    for (t, bad) in [(50 * MS, false), (50 * MS + 1, true)] {
+        let mut c = RrapChecker::new();
+        c.master(0, cmd_w(1, 2, 0));
+        c.target(t, rsp_w());
+        assert_eq!(tt(&c), bad, "{t} ps");
+    }
+    // the Target's own packet with a reserved bit set (parity repaired)
+    let mut c = RrapChecker::new();
+    c.master(0, cmd_w(1, 2, 0));
+    c.target(MS, rsp_w() ^ 1 << 25 ^ 1 << 31);
+    assert_eq!(c.rule_set(), vec![SsicRule::Reserved.id()]);
+    // a Command whose parity is invalid is not due for a Response
+    let mut c = RrapChecker::new();
+    c.master(0, cmd_w(1, 2, 0) ^ 1 << 31);
+    c.advance(500 * MS);
+    assert_eq!(c.rule_set(), vec![SsicRule::Parity.id()]);
+}

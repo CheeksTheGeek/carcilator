@@ -163,3 +163,31 @@ fn otg3_docs_are_generated() {
         assert_eq!(have, want, "docs/ref/usb3/{name} is out of date");
     }
 }
+
+#[test]
+fn the_rsp_error_bounds_of_the_checker_are_pinned() {
+    let flagged = |evs: &[(u64, Ev)], end_ps: u64| {
+        let mut c = RspChecker::new();
+        for (t, e) in evs {
+            c.ev(*t, *e);
+        }
+        c.advance(end_ps);
+        c.v.iter().any(|x| x.rule == OtgRule::RspTiming)
+    };
+    let mut pre = enabled().iter().map(|(t, e)| (t * MS, *e)).collect::<Vec<_>>();
+    pre.push((1000 * MS, hrr(1)));
+    // INITIATE without SET_FEATURE(NTF_HOST_REL): TRSP_ACK 2 s plus 1 s for the device's TRSP_ACK_ERR (3 s in all)
+    let end = 1000 * MS + 3000 * MS;
+    assert!(!flagged(&pre, end));
+    assert!(flagged(&pre, end + 1));
+    // SET_FEATURE without CONFIRM: TRSP_CNF_ERR 200 ms
+    pre.push((1500 * MS, Ev::SetNtfHostRel));
+    let end = 1500 * MS + 200 * MS;
+    assert!(!flagged(&pre, end));
+    assert!(flagged(&pre, end + 1));
+    // CONFIRM without a Warm Reset: TRSP_WRST_ERR 200 ms
+    pre.push((1550 * MS, hrr(2)));
+    let end = 1550 * MS + 200 * MS;
+    assert!(!flagged(&pre, end));
+    assert!(flagged(&pre, end + 1));
+}

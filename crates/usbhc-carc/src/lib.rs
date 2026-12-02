@@ -27,11 +27,13 @@ use usbhc::xhci::model::{ModelFault, Xhc};
 use usbhc::xhci::regs::XhciCfg;
 use xdma_carc::XdmaCore;
 
+pub mod fsline;
 pub mod legacy;
 pub mod pins;
 pub mod programs;
 
 pub use legacy::{EhciUser, OhciUser, UhciUser};
+pub use fsline::FsLine;
 pub use pins::{PipeLink, UtmiLink};
 
 pub struct DmaShared {

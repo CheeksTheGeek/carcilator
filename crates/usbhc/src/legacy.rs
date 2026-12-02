@@ -106,6 +106,17 @@ pub fn parse_fault<T: Copy + std::fmt::Debug>(all: &[T], default: T, s: &str) ->
     all.iter().copied().find(|f| format!("{f:?}") == s)
 }
 
+static SLOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// A factor on the number of polls the legacy drivers wait for a slow controller (a pin-level controller core takes thousands of clocks for a port reset).
+pub fn slow() -> u32 {
+    SLOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_slow(n: u32) {
+    SLOW.store(n.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Bit helpers.
 pub fn bit(v: u32, n: u32) -> bool {
     v >> n & 1 != 0

@@ -158,8 +158,7 @@ fn uhci_run(f: impl FnOnce(&mut UhciDriver<Observed<usbhc::uhci::UhciSim, UhciCh
     let mut d = UhciDriver::new(Observed::new(usbhc::uhci::sim(&[(1, Plug::Fs)], UhciModelFault::None), chk.clone()), 0x10_0000);
     f(&mut d);
     let _ = block_on(d.session(1));
-    let r = chk.borrow().rules();
-    r
+    chk.borrow().rules()
 }
 
 #[test]
@@ -184,8 +183,7 @@ fn ohci_run(mf: OhciModelFault, f: impl FnOnce(&mut OhciDriver<Observed<usbhc::o
     let mut d = OhciDriver::new(Observed::new(usbhc::ohci::sim(&[(1, Plug::Fs)], mf), chk.clone()), 0x10_0000);
     f(&mut d);
     let _ = block_on(d.session(1));
-    let r = chk.borrow().rules();
-    r
+    chk.borrow().rules()
 }
 
 #[test]

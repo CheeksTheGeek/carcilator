@@ -8,13 +8,14 @@
 # driver breaks one rule of crates/usbhc/src/xhci/checker.rs) and controller defects (+USBHC_MFAULT=<name>).
 # Usage: tools/usbhc/run_all.sh [config-name ...]      (default: all configs)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usbhc/out), SEEDS (default 20), CPUS (default 1-15,17-31), RUN_TIMEOUT (s, default 600),
-#      SKIP_BUILD=1 (use the built models in OUT_ROOT).
+#      PAR (simulations at a time per configuration, default 4), SKIP_BUILD=1 (use the built models in OUT_ROOT).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/usbhc/out}
 SEEDS=${SEEDS:-20}
 CPUS=${CPUS:-1-15,17-31}
 RUN_TIMEOUT=${RUN_TIMEOUT:-600}
+PAR=${PAR:-4}
 mkdir -p "$OUT_ROOT"
 SUMMARY="$OUT_ROOT/summary.txt"
 : > "$SUMMARY"
@@ -23,6 +24,8 @@ SUMMARY="$OUT_ROOT/summary.txt"
 CONFIGS=(
   "model|--user model --plug 1=fs,2=hs,3=ss"
   "hub|--user model --plug 1=fs,2=hub,3=ss"
+  "pinu|--user model --plug 3=ss --pins 1=fs,2=hs"
+  "pinp|--user model --plug 1=fs,2=hs --pins 3=ss"
   "ref|--user ref --plug 1=fs,3=ss"
   "ehci|--user ehci --plug 1=hs,2=hs"
   "ohci|--user ohci --plug 1=fs,2=fs"
@@ -87,6 +90,26 @@ while IFS=$'\t' read -r kind name rule scen; do
   RUNS+=("ref|FAIL:$rule|+USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=$seed +USBHC_FAULT=$name|")
 done < "$HERE/tools/usbhc/faults.tsv"
 
+# pin-level links: the bus of a root port crosses UTMI pins (ports 1 full speed, 2 high speed: config pinu) or PIPE pins (port 3 SuperSpeed: config pinp) to an
+# RTL device controller; 20 seeds each (+USBHC_PINS: the driver waits longer for a bus reset that takes thousands of controller clocks), then the RTL defects
+# (+FAULT=n of rtl/usb_ref/usb_dev_utmi.sv and rtl/usb3_ref/usb3_dev_pipe.sv): each ends with exactly the rule the usb / usb3 end-to-end runs give it
+PINFS="commands,control,bulk_out,bulk_in,interrupt,iso_out,iso_in,stops,resets,cmd_stops"
+PINSS="commands,control,bulk_out,bulk_in,stops,resets,cmd_stops"
+for s in $(seq 1 "$SEEDS"); do
+  RUNS+=("pinu|PASS|+USBHC_PINS +USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=$s|$PINFS")
+  RUNS+=("pinu|PASS|+USBHC_PINS +USBHC_PORT=2 +USBHC_NOSTALL +USBHC_SEED=$s|$PINFS")
+  RUNS+=("pinp|PASS|+USBHC_PINS +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=$s|$PINSS")
+done
+for f in "1 USB-P9" "2 USB-X4" "3 USB-X1" "4 USB-P1" "5 USB-L8" "6 UTMI-U1"; do
+  read -r fn fr <<< "$f"
+  RUNS+=("pinu|FAIL:$fr|+USBHC_PINS +USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=1 +FAULT=$fn|")
+  RUNS+=("pinu|FAIL:$fr|+USBHC_PINS +USBHC_PORT=2 +USBHC_NOSTALL +USBHC_SEED=2 +FAULT=$fn|")
+done
+for f in "1 U3-K1" "2 U3-L5" "3 U3-L1" "4 U3-P4" "5 U3-T1" "51 U3-D1" "52 U3-D2" "53 U3-D3" "54 U3-D4" "57 U3-D5"; do
+  read -r fn fr <<< "$f"
+  RUNS+=("pinp|FAIL:$fr|+USBHC_PINS +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=3 +FAULT=$fn|")
+done
+
 # the legacy controllers (EHCI, OHCI, UHCI): each controller model is a foreign module behind the PCIe / xdma shell and its driver is the host
 # program usbhc_<name>; 20 seeds (the seed varies the loopback length and pattern, the device sits on port 1 + seed % 2), then one run per
 # driver and per controller defect of tools/usbhc/faults_<name>.tsv
@@ -126,31 +149,41 @@ for c in "${CONFIGS[@]}"; do
     # shellcheck disable=SC2086
     CPUS=$CPUS "$HERE/tools/usbhc/build.sh" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
   fi
+  # the runs of a configuration are independent simulations: PAR of them at a time (default 4); each leaves its verdict in a file
+  idx=0
   for r in "${RUNS[@]}"; do
     IFS='|' read -r rc expect pargs need <<< "$r"
     [ "$rc" = "$name" ] || continue
-    log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
-    # shellcheck disable=SC2086
-    taskset -c "$CPUS" prlimit --as=17179869184 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" +PCIE4_HOST=$prog +PCIE4_CHECK +PCIE4_PATH=composed $pargs > "$log" 2>&1
-    rules=$(grep -m1 '^USBHC RULES' "$log" | sed 's/^USBHC RULES \[[^]]*\] *//')
-    pass=$(grep -c '^USBHC E2E PASS' "$log"); fail=$(grep -c '^USBHC E2E FAIL' "$log"); tmo=$(grep -c 'TIMEOUT\|time limit\|watchdog' "$log")
-    case "$expect" in
-      PASS)
-        if [ "$pass" = 1 ] && [ "$fail" = 0 ] && ! grep -q 'VIOLATION' "$log" && [ -z "$rules" ]; then
-          res="match"
-          # a counter that is zero means a feature never ran, which proves nothing
-          for k in $(echo "$need" | tr ',' ' '); do
-            v=$(grep -m1 '^USBHC E2E PASS' "$log" | grep -o " $k=[0-9]*" | head -1 | cut -d= -f2)
-            if [ -z "$v" ] || [ "$v" -le 0 ]; then res="MISMATCH (counter $k='$v', must be > 0)"; break; fi
-          done
-        else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
-      FAIL:*)
-        ids=${expect#FAIL:}
-        if [ "$fail" = 1 ] && [ "$tmo" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail timeout=$tmo rules='$rules')"; fi ;;
-    esac
-    line="$name $pargs -> expect $expect: $res"
+    idx=$((idx + 1))
+    (
+      log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
+      # shellcheck disable=SC2086
+      taskset -c "$CPUS" prlimit --as=17179869184 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" +PCIE4_HOST=$prog +PCIE4_CHECK +PCIE4_PATH=composed $pargs > "$log" 2>&1
+      rules=$(grep -m1 '^USBHC RULES' "$log" | sed 's/^USBHC RULES \[[^]]*\] *//')
+      pass=$(grep -c '^USBHC E2E PASS' "$log"); fail=$(grep -c '^USBHC E2E FAIL' "$log"); tmo=$(grep -c 'TIMEOUT\|time limit\|watchdog' "$log")
+      case "$expect" in
+        PASS)
+          if [ "$pass" = 1 ] && [ "$fail" = 0 ] && ! grep -q 'VIOLATION' "$log" && [ -z "$rules" ]; then
+            res="match"
+            # a counter that is zero means a feature never ran, which proves nothing
+            for k in $(echo "$need" | tr ',' ' '); do
+              v=$(grep -m1 '^USBHC E2E PASS' "$log" | grep -o " $k=[0-9]*" | head -1 | cut -d= -f2)
+              if [ -z "$v" ] || [ "$v" -le 0 ]; then res="MISMATCH (counter $k='$v', must be > 0)"; break; fi
+            done
+          else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
+        FAIL:*)
+          ids=${expect#FAIL:}
+          if [ "$fail" = 1 ] && [ "$tmo" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail timeout=$tmo rules='$rules')"; fi ;;
+      esac
+      echo "$name $pargs -> expect $expect: $res" > "$OUT_ROOT/res.$name.$idx"
+    ) &
+    while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n; done
+  done
+  wait
+  for f in $(ls "$OUT_ROOT"/res.$name.* 2>/dev/null | sort -t. -k3 -n); do
+    line=$(cat "$f"); rm -f "$f"
     echo "$line" >> "$SUMMARY"
-    case "$res" in match) n_ok=$((n_ok+1)) ;; *) n_bad=$((n_bad+1)); echo "$line" ;; esac
+    case "$line" in *": match") n_ok=$((n_ok+1)) ;; *) n_bad=$((n_bad+1)); echo "$line" ;; esac
   done
 done
 echo "runs matching their expectation: $n_ok, not: $n_bad" | tee -a "$SUMMARY"

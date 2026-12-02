@@ -280,6 +280,8 @@ pub struct XhciDriver<H: HostIf> {
     pub imod: u32,
     /// The Transfer Rings of the streams set up by `configure_streams`, by (slot, DCI, Stream ID).
     pub stream_rings: HashMap<(u8, u8, u16), ext::StreamInfo>,
+    /// Event polls a command or a transfer is waited for before the driver gives up (a pin-level link makes a bus reset take 150000 controller clocks and more).
+    pub poll_limit: u32,
 }
 
 const CMD_RING_TRBS: usize = 64;
@@ -338,6 +340,7 @@ impl<H: HostIf> XhciDriver<H> {
             defer_erdp: false,
             imod: 0,
             stream_rings: HashMap::new(),
+            poll_limit: 60000,
         }
     }
 
@@ -667,7 +670,7 @@ impl<H: HostIf> XhciDriver<H> {
             self.ring_db(0, 1).await?;
         }
         self.ring_db(0, 0).await?;
-        for _ in 0..60000 {
+        for _ in 0..self.poll_limit {
             self.poll_events().await?;
             if let Some(i) = self.cmd_events.iter().position(|e| e.ptr == addr) {
                 return Ok(self.cmd_events.remove(i).unwrap());
@@ -1081,7 +1084,7 @@ impl<H: HostIf> XhciDriver<H> {
 
     /// Wait for the transfer event of the TRB at `addr` (or an error event of the endpoint).
     async fn wait_xfer(&mut self, slot: u8, d: u8, addr: u64, extra: &[u64]) -> Res<XferEv> {
-        for _ in 0..60000 {
+        for _ in 0..self.poll_limit {
             self.poll_events().await?;
             if let Some(i) = self.xfer_events.iter().position(|e| e.slot == slot && e.ep_id == d && (e.ptr == addr || extra.contains(&e.ptr) || e.code != cc::SUCCESS && e.code != cc::SHORT_PACKET)) {
                 let ev = self.xfer_events.remove(i).unwrap();

@@ -26,17 +26,18 @@ struct Cfg {
     cmd_only: bool,
     ext: bool,
     hub: bool,
+    pins: bool,
 }
 
 thread_local! {
     /// `+USBHC_FAULT=` as given (the legacy drivers parse it with their own fault enum).
     static FAULT_NAME: RefCell<String> = const { RefCell::new(String::new()) };
-    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: false, stall: true, cmd_only: false, ext: false, hub: false }) };
+    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: false, stall: true, cmd_only: false, ext: false, hub: false, pins: false }) };
 }
 
 /// Read the plusargs of the run (called when the shell is built).
 pub fn configure(init: &Init<'_>) {
-    let mut c = Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: init.test_plusarg("USBHC_IRQ"), stall: !init.test_plusarg("USBHC_NOSTALL"), cmd_only: init.plusarg("USBHC_SCEN=") == Some("cmd"), ext: init.test_plusarg("USBHC_EXT"), hub: init.test_plusarg("USBHC_HUB") };
+    let mut c = Cfg { fault: DrvFault::None, seed: 1, port: 1, irq: init.test_plusarg("USBHC_IRQ"), stall: !init.test_plusarg("USBHC_NOSTALL"), cmd_only: init.plusarg("USBHC_SCEN=") == Some("cmd"), ext: init.test_plusarg("USBHC_EXT"), hub: init.test_plusarg("USBHC_HUB"), pins: init.test_plusarg("USBHC_PINS") };
     FAULT_NAME.with(|f| *f.borrow_mut() = init.plusarg("USBHC_FAULT=").unwrap_or("").to_string());
     if let Some(n) = init.plusarg("USBHC_FAULT=") {
         // the xHCI driver defects; a legacy run names its own driver defect, which is not an xHCI one
@@ -47,6 +48,9 @@ pub fn configure(init: &Init<'_>) {
     }
     if let Some(n) = init.plusarg("USBHC_PORT=") {
         c.port = n.parse().unwrap_or_else(|_| panic!("usbhc-carc: bad +USBHC_PORT={n}"));
+    }
+    if let Some(n) = init.plusarg("USBHC_SLOW=").and_then(|v| v.parse().ok()) {
+        usbhc::legacy::set_slow(n);
     }
     CFG.with(|x| *x.borrow_mut() = c);
 }
@@ -115,6 +119,9 @@ pub async fn xhci_main(h: &mut Host) -> Result<(), String> {
         let mut d = XhciDriver::new(t, 0x10_0000);
         d.fault = cfg.fault;
         d.use_irq = cfg.irq;
+        if cfg.pins {
+            d.poll_limit = 800_000;
+        }
         session(&mut d, Opts { port: cfg.port, stall: cfg.stall, seed: cfg.seed, irq: cfg.irq, cmd_only: cfg.cmd_only, ext: cfg.ext, hub: cfg.hub }).await
     };
     chk.borrow_mut().finish();

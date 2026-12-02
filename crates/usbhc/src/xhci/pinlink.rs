@@ -37,7 +37,8 @@ pub enum Resp {
 
 #[derive(Default)]
 pub struct Mail {
-    pub req: Option<Req>,
+    /// Requests in order (the endpoint list and the toggle reset are settings that are not answered; every other request is).
+    pub reqs: std::collections::VecDeque<Req>,
     pub resp: Option<Resp>,
 }
 
@@ -81,7 +82,7 @@ async fn ask(l: &Link, r: Req) -> Resp {
     {
         let mut m = l.lock().unwrap();
         m.resp = None;
-        m.req = Some(r);
+        m.reqs.push_back(r);
     }
     poll_fn(|_| match l.lock().unwrap().resp.take() {
         Some(r) => Poll::Ready(r),
@@ -129,10 +130,8 @@ impl<U: UsbBackend> UsbBackend for PinHub<U> {
     fn configure(&mut self, port: u8, eps: &[(u8, Kind, u16, u8)]) {
         match self.pin(port).cloned() {
             Some(l) => {
-                let mut m = l.lock().unwrap();
-                // the endpoint list is a plain setting of the link's host: queued behind whatever request is in flight (there is none: the xHC engine awaits each)
-                m.req = Some(Req::Configure(eps.to_vec()));
-                m.resp = None;
+                // the endpoint list is a plain setting of the link's host, applied in order before the next request
+                l.lock().unwrap().reqs.push_back(Req::Configure(eps.to_vec()));
             }
             None => self.inner.configure(port, eps),
         }
@@ -163,9 +162,7 @@ impl<U: UsbBackend> UsbBackend for PinHub<U> {
     fn clear_toggle(&mut self, port: u8, ep: u8) {
         match self.pin(port).cloned() {
             Some(l) => {
-                let mut m = l.lock().unwrap();
-                m.req = Some(Req::ClearToggle(ep));
-                m.resp = None;
+                l.lock().unwrap().reqs.push_back(Req::ClearToggle(ep));
             }
             None => self.inner.clear_toggle(port, ep),
         }
@@ -183,18 +180,26 @@ impl<U: UsbBackend> UsbBackend for PinHub<U> {
 
 /// The host program of a UTMI link: serves the mailbox with the USB 2.0 host model over the PHY's pins.
 pub async fn serve_u2<B: Bus>(host: &mut U2Host<B>, link: &Link) -> ! {
+    let mut awake = false;
     loop {
-        let req = poll_fn(|_| match link.lock().unwrap().req.take() {
-            Some(r) => Poll::Ready(r),
-            None => Poll::Pending,
-        })
-        .await;
+        let next = link.lock().unwrap().reqs.pop_front();
+        let Some(req) = next else {
+            if awake {
+                // between requests the host keeps the bus alive: SOFs at the frame / microframe rate (USB 2.0 8.4.3.1), polled a quarter of a microframe at a time
+                host.run(31_250_000).await;
+            } else {
+                let mut first = true;
+                poll_fn(|_| if std::mem::replace(&mut first, false) { Poll::Pending } else { Poll::Ready(()) }).await;
+            }
+            continue;
+        };
         let resp = match req {
             Req::Reset { .. } => {
                 let sp = host.reset().await;
                 host.start_sof().await;
                 // reset recovery interval TRSTRCY 10 ms (USB 2.0 7.1.7.5)
                 host.run(10_100_000_000).await;
+                awake = true;
                 host.addr = 0;
                 host.mps0 = if sp == Speed::Hs { 64 } else { 8 };
                 Resp::Speed(Some(if sp == Speed::Hs { 3 } else { 1 }))

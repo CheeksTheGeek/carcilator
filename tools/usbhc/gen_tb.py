@@ -21,6 +21,8 @@ USERS = {
     'ohci': ('usbhc_carc::OhciUser', 'ohci_user', 250),
     'uhci': ('usbhc_carc::UhciUser', 'uhci_user', 250),
     'ref': (None, 'xhci_ref', 250),
+    # the SpinalHDL-generated OHCI core of LiteX behind rtl/usbhc_ref/litex_ohci_adapt.sv, with the device end of its D+ / D- pins (FsLine)
+    'litex': (None, 'lx_ohci_user', 250),
 }
 
 
@@ -158,8 +160,10 @@ def main():
             k, v = kv.split('=')
             pins[int(k)] = PIN_KINDS[v]
     decl_sv, params = user_decl(plugs, a.user, pins)
-    if a.user != 'ref':
+    if a.user not in ('ref', 'litex'):
         L.append(decl_sv)
+    if a.user == 'litex':
+        L.append('(* carc_foreign = "usbhc_carc::FsLine", carc_clock = "clk" *)\nmodule usb_fsline (\n  input wire clk, input wire dp_w, input wire dp_we, input wire dm_w, input wire dm_we, output wire dp_r, output wire dm_r\n);\nendmodule\n')
     if any(k != 3 for k in pins.values()):
         L.append(utmi_decl())
     if any(k == 3 for k in pins.values()):
@@ -191,11 +195,16 @@ def main():
              f'.dm_be(dm_be), .dm_ack(dm_ack), .dm_rdata(dm_rdata), {conn});')
     used |= {f's_axib_{p}' for p in ms} | {'s_axib_bid', 's_axib_rid', 's_axib_rlast'}
     # the user
-    ps = ', '.join(f'.{k}({v})' for k, v in params.items())
+    ps = '' if a.user == 'litex' else ', '.join(f'.{k}({v})' for k, v in params.items())
     mod = USERS[a.user][1]
+    if a.user == 'litex':
+        # a 187.5 MHz PHY clock (defined here: the core counts 48 MHz cycles; its clock-crossing pulses need the 12 MHz tick, every fourth cycle, to be several controller clocks apart)
+        L += ["  logic phy_clk = 1'b0; always #2667 phy_clk = ~phy_clk;", '  wire lx_dpw, lx_dpwe, lx_dmw, lx_dmwe, lx_dpr, lx_dmr;']
     L.append(f'  {mod} {"#(" + ps + ") " if ps else ""}user (.clk(axi_aclk), .rstn(axi_aresetn), .rb_req(rb_req), .rb_we(rb_we), .rb_addr(rb_addr), .rb_wdata(rb_wdata), '
              '.rb_be(rb_be), .rb_ack(rb_ack), .rb_rdata(rb_rdata), .dm_req(dm_req), .dm_we(dm_we), .dm_addr(dm_addr), .dm_wdata(dm_wdata), .dm_be(dm_be), '
-             '.dm_ack(dm_ack), .dm_rdata(dm_rdata), .irq(u_irq), .irq_ack(usr_irq_ack));')
+             '.dm_ack(dm_ack), .dm_rdata(dm_rdata), .irq(u_irq), .irq_ack(usr_irq_ack)' + (', .phy_clk(phy_clk), .usb_dp_w(lx_dpw), .usb_dp_we(lx_dpwe), .usb_dm_w(lx_dmw), .usb_dm_we(lx_dmwe), .usb_dp_r(lx_dpr), .usb_dm_r(lx_dmr)' if a.user == 'litex' else '') + ');')
+    if a.user == 'litex':
+        L += ['  usb_fsline fsline (.clk(phy_clk), .dp_w(lx_dpw), .dp_we(lx_dpwe), .dm_w(lx_dmw), .dm_we(lx_dmwe), .dp_r(lx_dpr), .dm_r(lx_dmr));']
     nirq = d['usr_irq_req'][1]
     L.append(f"  assign usr_irq_req = {{{nirq - 1}'d0, u_irq}};" if nirq > 1 else '  assign usr_irq_req = u_irq;')
     for n, di, w in ports:

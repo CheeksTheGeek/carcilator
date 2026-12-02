@@ -258,7 +258,7 @@ impl PipeLink {
                 return;
             }
         }
-        let Some(req) = self.link.lock().unwrap().req.take() else { return };
+        let Some(req) = self.link.lock().unwrap().reqs.pop_front() else { return };
         let h = self.inner.host_mut();
         h.stats.done = false;
         h.stats.failed = None;

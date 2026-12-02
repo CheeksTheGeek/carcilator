@@ -615,7 +615,7 @@ impl<H: HostIf> OhciDriver<H> {
             return Err("not an OHCI 1.0 controller".into());
         }
         self.wr(reg::CMDSTATUS, reg::S_HCR).await?;
-        for _ in 0..50 {
+        for _ in 0..50 * crate::legacy::slow() {
             if self.rd(reg::CMDSTATUS).await? & reg::S_HCR == 0 {
                 break;
             }
@@ -672,7 +672,7 @@ impl<H: HostIf> OhciDriver<H> {
 
     pub async fn reset_port(&mut self, port: u8) -> Res<()> {
         let off = reg::RHPORT1 + 4 * u64::from(port - 1);
-        for _ in 0..200 {
+        for _ in 0..200 * crate::legacy::slow() {
             if self.rd(off).await? & reg::P_CCS != 0 {
                 break;
             }
@@ -685,7 +685,7 @@ impl<H: HostIf> OhciDriver<H> {
         // clear the connect status change that has been seen, then reset
         self.wr(off, v & reg::P_RW1C).await?;
         self.wr(off, reg::P_PRS).await?;
-        for _ in 0..400 {
+        for _ in 0..400 * crate::legacy::slow() {
             if self.rd(off).await? & reg::P_PRSC != 0 {
                 break;
             }
@@ -742,7 +742,7 @@ impl<H: HostIf> OhciDriver<H> {
         }
         self.wr(reg::CMDSTATUS, if bulk { reg::S_BLF } else { reg::S_CLF }).await?;
         let mut codes = vec![cc::NOT_ACCESSED; n];
-        for _ in 0..400 {
+        for _ in 0..400 * crate::legacy::slow() {
             self.h.wait(20).await;
             // a driver's interrupt handler: WDH set -> read HccaDoneHead, walk the done queue, acknowledge (4.4.2.3, 7.1.4)
             let s = self.rd(reg::INTSTATUS).await?;

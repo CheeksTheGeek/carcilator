@@ -29,13 +29,18 @@ done
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 # PCI class code of the user design (xHCI 0C0330, EHCI 0C0320, OHCI 0C0310, UHCI 0C0300: base class 0Ch, subclass 03h, programming interface)
-case "$USER" in ehci) CLASS=0C0320 ;; ohci) CLASS=0C0310 ;; uhci) CLASS=0C0300 ;; *) CLASS=0C0330 ;; esac
+case "$USER" in ehci) CLASS=0C0320 ;; ohci|litex) CLASS=0C0310 ;; uhci) CLASS=0C0300 ;; *) CLASS=0C0330 ;; esac
 sed "s/0C0330/$CLASS/" "$HERE/tools/usbhc/samples/usbhc_bridge.json" > "$OUT/bridge.json"
 python3 -I "$HERE/tools/xdma/gen_shell.py" "$OUT/bridge.json" "$OUT/shell.sv"
 sed -i 's|xdma_carc::XdmaCore|usbhc_carc::Shell|' "$OUT/shell.sv"
 python3 -I "$HERE/tools/usbhc/gen_tb.py" --shell "$OUT/shell.sv" --user "$USER" --plug "$PLUG" --pins "$PINS" --out "$OUT/tb.sv" ${TB_ARGS:-}
 FILES=("$OUT/shell.sv" "$HERE/rtl/usbhc_ref/axi_adapt.sv")
 [ "$USER" = ref ] && FILES+=("$HERE/rtl/usbhc_ref/xhci_ref.sv")
+# the third-party OHCI core of LiteX: generated Verilog from the pinned pythondata-misc-usb_ohci checkout (never committed; set LITEX_OHCI_V to the file)
+if [ "$USER" = litex ]; then
+  [ -f "${LITEX_OHCI_V:-}" ] || { echo "LITEX_OHCI_V must name UsbOhciWishbone_Dw32_Pc1_Pf48000000.v"; exit 2; }
+  FILES+=("$LITEX_OHCI_V" "$HERE/rtl/usbhc_ref/litex_ohci_adapt.sv")
+fi
 case "$PINS" in *=fs*|*=hs*) FILES+=("$HERE/rtl/usb_ref/usb_dev_utmi.sv") ;; esac
 case "$PINS" in *=ss*) FILES+=("$HERE/rtl/usb3_ref/usb3_dev_pipe.sv") ;; esac
 FILES+=("$OUT/tb.sv")

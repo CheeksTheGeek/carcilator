@@ -1,0 +1,51 @@
+# Carcilator runs of the final tree (tools/usb4-ll/run_all.sh): every run is PASS or FAIL:<rule ids> and must match exactly
+== build sv (-G PARTNER=0 -G RSFEC=0 -G GEN3=1 -G LANES=1)
+sv  -> expect PASS: match
+sv +FAULT=1 -> expect FAIL:U4L-C3: match
+sv +FAULT=2 -> expect FAIL:U4L-C1: match
+sv +FAULT=3 -> expect FAIL:U4L-T3: match
+sv +FAULT=4 -> expect FAIL:U4L-I6: match
+sv +FAULT=5 -> expect FAIL:U4L-I5: match
+sv +FAULT=6 -> expect FAIL:U4L-I1: match
+sv +FAULT=7 -> expect FAIL:U4L-C2: match
+sv +FAULT=10 -> expect FAIL:U4L-I2: match
+== build svclx (-G PARTNER=0 -G RSFEC=0 -G GEN3=1 -G LANES=1 -G CL1=1 -G CLX_US=20 -G CLX_EXIT_US=30)
+svclx  -> expect PASS: match
+svclx +FAULT=8 -> expect FAIL:U4L-L2: match
+svclx +FAULT=9 -> expect FAIL:U4L-L9: match
+== build g3 (-G PARTNER=1 -G RSFEC=0 -G LANES=1)
+g3  -> expect PASS: match
+== build g3fec (-G PARTNER=1 -G RSFEC=1 -G LANES=1)
+g3fec  -> expect PASS: match
+== build g3x2 (-G PARTNER=1 -G RSFEC=1 -G LANES=2 -G BOND=1)
+g3x2  -> expect PASS: match
+== build g2 (-G PARTNER=1 -G GEN3=0 -G RSFEC=0 -G LANES=1)
+g2  -> expect PASS: match
+== build g2x2 (-G PARTNER=1 -G GEN3=0 -G RSFEC=1 -G LANES=2 -G BOND=1)
+g2x2  -> expect PASS: match
+== build g4 (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G WATCH_US=60000)
+g4  -> expect PASS: match
+== build cl1 (-G PARTNER=1 -G RSFEC=0 -G LANES=1 -G CL1=1 -G CLX_US=20 -G CLX_EXIT_US=30)
+cl1  -> expect PASS: match
+== build cl1fec (-G PARTNER=1 -G RSFEC=1 -G LANES=1 -G CL1=1 -G CLX_US=20 -G CLX_EXIT_US=30)
+cl1fec  -> expect PASS: match
+== build cl2 (-G PARTNER=1 -G RSFEC=0 -G LANES=1 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30)
+cl2  -> expect PASS: match
+== build cl0s (-G PARTNER=1 -G RSFEC=0 -G LANES=1 -G CL0S=1 -G CLX_US=20 -G CLX_EXIT_US=30)
+cl0s  -> expect PASS: match
+== build clx2 (-G PARTNER=1 -G RSFEC=1 -G LANES=2 -G BOND=1 -G CL1=1 -G CLX_US=20 -G CLX_EXIT_US=30)
+clx2  -> expect PASS: match
+== build g4clx (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G CL1=1 -G CL2=1 -G CLX_US=20 -G CLX_EXIT_US=30 -G CLXB_US=20 -G WATCH_US=60000)
+g4clx  -> expect PASS: match
+g4clx +U4L_FAULT=38 -> expect FAIL:U4L-H1: match
+g4clx +U4L_FAULT=39 -> expect FAIL:U4L-H2: match
+== build g4rec (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G REC_US=30 -G TSCALE=5 -G WATCH_US=60000)
+g4rec  -> expect PASS: match
+g4rec +U4L_FAULTB=34 -> expect FAIL:U4L-R1: match
+g4rec +U4L_FAULTB=35 -> expect FAIL:U4L-R1: match
+g4rec +U4L_FAULT=36 +U4L_FAULTB=37 -> expect FAIL:U4L-R2: match
+runs matching their expectation: 30, not: 0
+
+# 20-seed sweep (run_all.sh sweep): every PASS configuration, +U4L_SEED=1..20
+runs matching their expectation: 300, not: 0
+runs per configuration: cl0s 20, cl1 20, cl1fec 20, cl2 20, clx2 20, g2 20, g2x2 20, g3 20, g3fec 20, g3x2 20, g4 20, g4clx 20, g4rec 20, sv 20, svclx 20

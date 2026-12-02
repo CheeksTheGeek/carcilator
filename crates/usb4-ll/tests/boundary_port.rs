@@ -253,3 +253,66 @@ fn a_gen_4_clx_exit_is_not_counted_as_a_link_recovery() {
     assert!(p.run_until(|p| p.a.c4_exits >= 1 && p.b.c4_exits >= 1 && up(p), 20 * MS), "{}", p.dump());
     assert_eq!((p.a.recoveries, p.b.recoveries), (0, 0));
 }
+
+// ---- Gen 4 CLx timers at their exact instants (delays that are whole line units, so `>=` and `>` differ) -------------------------------------------------------
+
+const U: u64 = 1094;
+
+#[test]
+fn the_gen_4_cl0s_exit_starts_exactly_when_its_delay_elapsed() {
+    // CL0s (TX) at A, exit delay of 27422 units (30.0 us): the LFPS of the exit comes in the very unit the delay ends
+    let d1 = 18_282 * U;
+    let d2 = 27_422 * U;
+    let mut p = common::gen4_lp(Some(d1), Some(d2), None, 0, 0);
+    assert!(p.run_until(|p| log_time(&p.a, "CL0s exit: LFPS").is_some(), 14 * MS), "{}", p.dump());
+    let since = log_time(&p.a, "CL0s (TX) entered").unwrap();
+    let t_cl0 = p.a.log.iter().find(|(_, m)| m.contains("gen4 lane 0 CL0")).unwrap().0;
+    let entry = p.a.log.iter().find(|(_, m)| m.contains("entry: CL_OFF sent")).unwrap().0;
+    assert_eq!(entry - t_cl0, d1, "the entry starts exactly one entry delay after CL0");
+    assert_eq!(log_time(&p.a, "CL0s exit: LFPS").unwrap() - since, d2, "the exit starts exactly one exit delay after the transmitters went off");
+}
+
+#[test]
+fn the_cl0s_rx_port_enters_cl1_exactly_one_delay_after_cl0s_and_exits_exactly_one_delay_after_cl1() {
+    let d1 = 4_570 * U; // 5.0 us
+    let d3 = 18_282 * U; // 20.0 us
+    let d2 = 73_126 * U; // 80.0 us
+    let mut p = common::gen4_lp(Some(d1), Some(d2), Some(d3), 0, 0);
+    assert!(p.run_until(|p| log_time(&p.a, "CLx exit (internal)").is_some(), 14 * MS), "{}", p.dump());
+    let rx_in = log_time(&p.b, "CL0s (RX) entered").unwrap();
+    let b_entry = p.b.log.iter().find(|(_, m)| m.contains("entry: CL_OFF sent")).unwrap().0;
+    assert_eq!(b_entry - rx_in, d3, "CL0s (RX) to CL1 / CL2 after one entry delay");
+    let low = p.a.log.iter().find(|(_, m)| m.contains(" entered") && (m.contains("CL1") || m.contains("CL2")) && !m.contains("CL0s")).unwrap().0;
+    assert_eq!(log_time(&p.a, "CLx exit (internal)").unwrap() - low, d2, "the exit from CL1 / CL2 one exit delay after it was entered");
+}
+
+#[test]
+fn the_early_lfps_defect_starts_the_cl0s_exit_100_ns_after_the_transmitters_went_off() {
+    let mut p = common::gen4_lp(Some(20 * US), Some(0), None, fault::CL0S_LFPS_EARLY, 0);
+    assert!(p.run_until(|p| log_time(&p.a, "CL0s exit: LFPS").is_some(), 14 * MS), "{}", p.dump());
+    let since = log_time(&p.a, "CL0s (TX) entered").unwrap();
+    let dt = log_time(&p.a, "CL0s exit: LFPS").unwrap() - since;
+    // 100 ns is 92 units of 1094 ps (100.6 ns): the first unit that is at least 100 ns after
+    assert_eq!(dt, 92 * U, "{dt} ps");
+}
+
+#[test]
+fn a_cl1_exit_follows_the_lower_of_the_two_entries_and_a_cl2_needs_both() {
+    // A is willing to enter CL2 (kind 2), B only CL1: the Link goes to CL1 (4.2.1.6.2.2)
+    let (mut a, mut b) = Pair::default_cfgs(20);
+    for c in [&mut a, &mut b] {
+        c.gen4 = true;
+        c.cable_gen4 = true;
+        c.lanes = 2;
+        c.ll.cl1_enable = true;
+        c.ll.cl0s_enable = true;
+    }
+    a.ll.cl2_enable = true;
+    b.ll.cl2_enable = false;
+    a.clx_delay = Some(20 * US);
+    b.clx_delay = Some(25 * US);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(|p| matches!(p.a.c4, usb4_ll::port::C4St::Low { .. }) && matches!(p.b.c4, usb4_ll::port::C4St::Low { .. }), 14 * MS), "{}", p.dump());
+    assert!(matches!(p.a.c4, usb4_ll::port::C4St::Low { kind: 1, .. }), "{:?}", p.a.c4);
+    assert!(matches!(p.b.c4, usb4_ll::port::C4St::Low { kind: 1, .. }), "{:?}", p.b.c4);
+}

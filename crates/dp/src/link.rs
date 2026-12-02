@@ -87,8 +87,13 @@ impl Link {
                 self.chk.ml128(self.ml_t, c);
                 self.sink_rx128.push(c);
             } else {
+                // the source frames the stream as the link configuration it wrote says (ENHANCED_FRAME_EN, DP 1.1 2.2.1)
+                self.enc.set_enhanced(self.chk.rx.enhanced);
                 let c = self.enc.next();
                 self.chk.ml(self.ml_t, c);
+                // the sink's receiver knows the framing mode and the end of the training pattern from the DPCD (00101h bit 7, 00102h)
+                self.sink_rx.enhanced = self.sink.reg(0x101) & 0x80 != 0 || self.sink.reg(0x101) == 0 && self.chk.rx.enhanced;
+                self.sink_rx.train_over = self.sink.reg(0x102) & 0xf == 0;
                 self.sink_rx.push(c);
             }
             self.ml_t += self.sym_ps;
@@ -99,6 +104,7 @@ impl Link {
     }
 
     fn sink_obs(&mut self) {
+        // the sink knows the framing mode and the end of the training pattern from its own DPCD (00101h bit 7, 00102h)
         for l in 0..4 {
             let pat = if self.use128 { self.sink_rx128.pat } else { self.sink_rx.pattern(l) };
             self.sink.obs.lanes[l] = LaneObs { pat, vs: self.vs[l], pe: self.pe[l] };

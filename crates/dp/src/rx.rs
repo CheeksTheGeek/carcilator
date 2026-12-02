@@ -71,6 +71,12 @@ pub enum PrEv {
 
 pub struct LinkRx {
     pub lanes: usize,
+    /// ENHANCED_FRAME_EN (DPCD 00101h bit 7, DP 1.1 2.2.1.2): the BS / SR sequences are the four symbols BS BF BF BS; clear (the default framing mode of DP 1.1 Table 2-1) they are the single symbol BS
+    /// or SR. Set from the DPCD by whoever owns the link configuration (the sink model, the checker); true until told otherwise.
+    pub enhanced: bool,
+    /// TRAINING_PATTERN_SET was written to 00h: the symbols that follow are not a training pattern. Only the default framing needs it (a lone BS is a comma of TPS2 / TPS3 too: it ends the
+    /// training pattern only when it is not followed by D11.6 / D30.3).
+    pub train_over: bool,
     /// Expected inter-lane skew in symbols (2, DP2 2.2.1.6).
     pub skew: usize,
     n: u64,
@@ -161,6 +167,8 @@ impl LinkRx {
     pub fn new(lanes: usize) -> LinkRx {
         LinkRx {
             lanes,
+            enhanced: true,
+            train_over: false,
             skew: 2,
             n: 0,
             lane: std::array::from_fn(|_| LaneRx::new()),
@@ -275,6 +283,7 @@ impl LinkRx {
     pub fn push(&mut self, c: [Sym; 4]) {
         self.n += 1;
         let mut restart = false;
+        let (enh, train_over) = (self.enhanced, self.train_over);
         for (l, &s) in c.iter().enumerate().take(self.lanes) {
             let ln = &mut self.lane[l];
             let was_run = ln.run;
@@ -300,11 +309,20 @@ impl LinkRx {
             if s == Sym::k(BF) && matches!(ln.h(1), Some(x) if x == Sym::k(BS) || x == Sym::k(SR)) {
                 ln.pat = Pat::Normal;
             }
+            // default framing: the first BS / SR after the training pattern was switched off that is not the comma of TPS2 / TPS3 (D11.6 / D30.3 follow it)
+            if !enh
+                && train_over
+                && ln.pat != Pat::Normal
+                && matches!(ln.h(1), Some(x) if x == Sym::k(BS) || x == Sym::k(SR))
+                && (s.k || (s.d != D11_6 && s.d != D30_3))
+            {
+                ln.pat = Pat::Normal;
+            }
             // descrambling: off for TPS1..3; the LFSR advances on every symbol
             let scr_on = !matches!(ln.pat, Pat::Tps1 | Pat::Tps2 | Pat::Tps3);
             let mask = ln.scr.next_mask();
             let ds = if !s.k && scr_on { Sym::d(s.d ^ mask) } else { s };
-            if s == Sym::k(SR) && ln.h(3) == Some(Sym::k(SR)) && scr_on {
+            if s == Sym::k(SR) && (if enh { ln.h(3) == Some(Sym::k(SR)) && scr_on } else { train_over || scr_on }) {
                 ln.scr.reset();
                 ln.valid = true;
             }
@@ -374,10 +392,22 @@ impl LinkRx {
         match st {
             St::Train => {
                 self.st = St::Train;
-                if c[0] == Sym::k(BF) && self.lanes_same(&c) && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR)) && self.lanes_same(&prev) {
+                if self.enhanced && c[0] == Sym::k(BF) && self.lanes_same(&c) && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR)) && self.lanes_same(&prev) {
                     // the sequence began one cycle ago (its second symbol is this BF)
                     self.seq_start = self.t - 2;
                     self.st = St::Seq { first: prev[0].d, idx: 2 };
+                } else if !self.enhanced && self.train_over && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR)) && self.lanes_same(&prev) && c[0] == Sym::k(BF) {
+                    self.v(Rule::BsSequence, "BF symbol in the default framing mode (ENHANCED_FRAME_EN = 0): BS and SR are single symbols".into());
+                } else if !self.enhanced
+                    && self.train_over
+                    && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR))
+                    && self.lanes_same(&prev)
+                    && (c[0].k || (c[0].d != D11_6 && c[0].d != D30_3))
+                {
+                    // default framing: the lone BS / SR of the first sequence after the training pattern; this cycle is the first VB-ID symbol
+                    self.seq_start = self.t - 2;
+                    self.seq_done(prev[0].d);
+                    self.st = St::Vbid { n: 3 * (4 / n), cyc: vec![c] };
                 }
             }
             St::Seq { first, idx } => {
@@ -391,15 +421,16 @@ impl LinkRx {
                 } else if idx < 3 {
                     self.st = St::Seq { first, idx: idx + 1 };
                 } else {
-                    let want_sr = self.seq_n.is_multiple_of(crate::mutation::limu("M_sr_period", 512));
-                    if (first == SR) != want_sr {
-                        self.v(Rule::ScramblerReset, format!("BS sequence {} is {}", self.seq_n, if first == SR { "SR" } else { "BS" }));
-                    }
-                    self.seq_n += 1;
+                    self.seq_done(first);
                     self.st = St::Vbid { n: 3 * (4 / n), cyc: vec![] };
                 }
             }
             St::Vbid { n: need, mut cyc } => {
+                if !self.enhanced && c.iter().take(n).any(|x| x.k && x.d == BF) {
+                    self.v(Rule::BsSequence, "BF symbol in the default framing mode (ENHANCED_FRAME_EN = 0): BS and SR are single symbols".into());
+                    self.resync();
+                    return;
+                }
                 cyc.push(c);
                 if cyc.len() < need {
                     self.st = St::Vbid { n: need, cyc };
@@ -599,7 +630,22 @@ impl LinkRx {
 
     fn end_line_seq(&mut self, first: u8) {
         self.seq_start = self.t - 1;
-        self.st = St::Seq { first, idx: 1 };
+        if self.enhanced {
+            self.st = St::Seq { first, idx: 1 };
+        } else {
+            // default framing: the sequence is this one symbol, the VB-ID follows
+            self.seq_done(first);
+            self.st = St::Vbid { n: 3 * (4 / self.lanes), cyc: vec![] };
+        }
+    }
+
+    /// A BS / SR sequence is complete: the SR cadence (every 512th is SR, DP2 3.1.6).
+    fn seq_done(&mut self, first: u8) {
+        let want_sr = self.seq_n.is_multiple_of(crate::mutation::limu("M_sr_period", 512));
+        if (first == SR) != want_sr {
+            self.v(Rule::ScramblerReset, format!("BS sequence {} is {}", self.seq_n, if first == SR { "SR" } else { "BS" }));
+        }
+        self.seq_n += 1;
     }
 
     fn blank(&mut self, c: [Sym; 4]) {

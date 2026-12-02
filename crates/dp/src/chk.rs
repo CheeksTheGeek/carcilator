@@ -1098,6 +1098,8 @@ impl Checker {
                     }
                     self.nlanes = n;
                     self.enh = b & 0x80 != 0;
+                    // the framing mode of the stream that follows (DP 1.1 2.2.1.1 / 2.2.1.2): ENHANCED_FRAME_EN clear = single-symbol BS / SR
+                    self.rx.enhanced = self.enh;
                 }
                 0x102 => tps_written = Some(b),
                 0x103..=0x106 => {
@@ -1173,6 +1175,7 @@ impl Checker {
     fn write_tps(&mut self, b: u8, lanes: &[(usize, u8)], t_end: u64) {
         let p = b & 0xf;
         let scr_dis = b & 0x20 != 0;
+        self.rx.train_over = p == 0;
         if p == 0 {
             if self.tps != 0 {
                 self.fec.train_end();

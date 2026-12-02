@@ -23,6 +23,7 @@ pub mod pdev;
 pub mod pkt;
 pub mod prog;
 pub mod scsi;
+pub mod rom;
 pub mod rules;
 pub mod uac;
 pub mod uac4;

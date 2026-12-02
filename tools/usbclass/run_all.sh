@@ -51,6 +51,33 @@ SWEEP=(
   "oss_cdc_hs|+UC_FLAGS=1|bytes"
 )
 
+# ---- the SV reference class devices (rtl/usbclass_ref, build config ref_<function>_<speed>, -G FUNC=n): one build per function and
+# speed, the PASS run, one run per +FAULT code (each caught by exactly its own rule), and the seed sweep. Faults: uc_<function>.sv.
+declare -A REF_FUNC=( [msc]=1 [hid]=2 [ncm]=3 [uac]=5 [uvc]=4 [uvcb]=6 )
+declare -A REF_NEED=( [msc]=blocks_w [hid]=reports [ncm]=frames [uac]=feedback [uvc]=frames [uvcb]=frames )
+declare -A REF_FAULTS=(
+  [msc]="1:BOT-10 2:BOT-11 3:BOT-12 4:BOT-13 5:BOT-15 6:BOT-17 7:SCSI-1 8:SCSI-2 9:SCSI-5 10:SCSI-3 11:SCSI-4"
+  [hid]="1:HID-9 2:HID-10 3:HID-10 4:HID-11 5:HID-8 6:HID-8 7:HID-12 8:HID-12 9:HID-8"
+  [ncm]="1:NCM-6 2:NCM-3 3:NCM-4 4:NCM-5 5:NCM-8 6:NCM-9 7:NCM-2"
+  [uac]="1:UAC-7 2:UAC-6 3:UAC-8 4:UAC-8 5:UAC-6"
+  [uvc]="1:UVC-6 2:UVC-6 3:UVC-6 4:UVC-9 5:UVC-9 6:UVC-8 7:UVC-10"
+  [uvcb]="1:UVC-6 2:UVC-6 3:UVC-6 4:UVC-9 5:UVC-9 6:UVC-8 7:UVC-10"
+)
+for f in msc hid ncm uac uvc uvcb; do
+  for sp in fs hs; do
+    # UVC payloads of the model are high-speed ones
+    if [ "${f:0:3}" = uvc ] && [ "$sp" = fs ]; then continue; fi
+    hsarg=""; [ "$sp" = hs ] && hsarg=" -G HS=1"
+    name="ref_${f}_${sp}"
+    CONFIGS+=("$name|-G FUNC=${REF_FUNC[$f]}$hsarg")
+    RUNS+=("$name|PASS||${REF_NEED[$f]}")
+    SWEEP+=("$name||${REF_NEED[$f]}")
+    for fc in ${REF_FAULTS[$f]}; do
+      RUNS+=("$name|FAIL:${fc#*:}|+FAULT=${fc%%:*}|")
+    done
+  done
+done
+
 want=("$@")
 selected() {
   [ ${#want[@]} -eq 0 ] && return 0

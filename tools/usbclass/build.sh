@@ -3,7 +3,8 @@
 # Build one usbclass end-to-end testbench with Carcilator: generate the foreign-module declaration (gen_shell.py), compile it with the
 # RTL of the configuration and crates/usbclass-carc as the foreign-module crate.
 # Usage: tools/usbclass/build.sh <config> <out dir> [-G PARAM=VAL ...]
-#   configs: oss_cdc   the open-source ultraembedded core_usb_cdc (CDC-ACM, pinned commit, cloned by tools/usbclass/oss_fetch.sh)
+#   configs: ref_*     the SV reference class devices (rtl/usbclass_ref; -G FUNC=1 MSC, 2 HID, 3 NCM, 4 UVC iso, 5 UAC2, 6 UVC bulk)
+#            oss_cdc   the open-source ultraembedded core_usb_cdc (CDC-ACM, pinned commit, cloned by tools/usbclass/oss_fetch.sh)
 #            ref       the SV reference class device rtl/usbclass_ref/usbclass_dev.sv (FUNC parameter selects the class function)
 # Run:   taskset -c <cpus> timeout N <out dir>/obj/Vtb [+PLUSARGS]
 # Env: UC_TARGET_ROOT (parent of the per-config Carcilator target dirs, default /mnt/bulk/carc-target; the dir is usbclass-<config>),
@@ -39,7 +40,8 @@ case "$NAME" in
     FILES=("$D/src_v/usbf_crc16.v" "$D/src_v/usbf_sie_rx.v" "$D/src_v/usbf_sie_tx.v" "$D/src_v/usbf_device_core.v" "$D/src_v/usb_desc_rom.v" "$D/src_v/usb_cdc_core.v" "$RTL/tb_oss_cdc.sv")
     ;;
   ref*)
-    FILES=("$RTL/usbclass_dev.sv" "$RTL/tb_usbclass.sv")
+    INCS=("-I$RTL")
+    FILES=("$RTL/usbclass_dev.sv" "$RTL/uc_func.sv" "$RTL/uc_msc.sv" "$RTL/uc_hid.sv" "$RTL/uc_ncm.sv" "$RTL/uc_uvc.sv" "$RTL/uc_uac.sv" "$RTL/tb_usbclass.sv")
     ;;
   *) echo "unknown config $NAME"; exit 2 ;;
 esac

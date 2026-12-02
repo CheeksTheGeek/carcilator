@@ -36,6 +36,8 @@ module tb;
   wire [6:0] d2_rxv, d2_rxs, d2_rxe, d2_txv, d2_txs, d2_txe;
   wire [7*32-1:0] d2_rxd, d2_txd;
   wire [3:0] lu;
+  wire [6:0] h_rdy, d2_rdy;
+  wire [8:0] d1_rdy;
 
   // environment streams
   wire [34:0] hi_rx, hi_tx;
@@ -98,23 +100,25 @@ module tb;
   usb4_router #(.HOST(1), .NADP(7), .CLK_PS(CLK_PS), .UPSTREAM(3), .HASDROM(0), .RESP_US(RESP_US), .ROUTER_ID(0),
                 .F_KINDS("host_kinds.hex"), .F_RCS("host_rcs.hex"), .F_RRW("host_rrw.hex"), .F_ACS("host_acs.hex"), .F_ARW("host_arw.hex"), .F_AWCLR("host_awclr.hex"),
                 .F_ARCLR("host_arclr.hex"), .F_DROM("host_drom.hex")) rh (
-    .clk(clk), .fault(fault), .stim(stim), .link_up(h_lu), .rx_v(h_rxv), .rx_sop(h_rxs), .rx_eop(h_rxe), .rx_d(h_rxd), .tx_v(h_txv), .tx_sop(h_txs), .tx_eop(h_txe), .tx_d(h_txd),
+    .clk(clk), .fault(fault), .stim(stim), .link_up(h_lu), .rx_v(h_rxv), .rx_sop(h_rxs), .rx_eop(h_rxe), .rx_d(h_rxd), .rx_rdy(h_rdy), .tx_v(h_txv), .tx_sop(h_txs), .tx_eop(h_txe), .tx_d(h_txd),
     .n_fwd(h_nf), .n_ctrl(h_nc), .n_drop(h_nd), .n_grants(h_ng), .n_syncs(h_ns), .n_deliv(h_ndv));
 
   usb4_router #(.HOST(0), .NADP(9), .CLK_PS(CLK_PS), .UPSTREAM(1), .HASDROM(1), .RESP_US(RESP_US), .ROUTER_ID(1),
                 .F_KINDS("dev1_kinds.hex"), .F_RCS("dev1_rcs.hex"), .F_RRW("dev1_rrw.hex"), .F_ACS("dev1_acs.hex"), .F_ARW("dev1_arw.hex"), .F_AWCLR("dev1_awclr.hex"),
                 .F_ARCLR("dev1_arclr.hex"), .F_DROM("dev1_drom.hex")) r1 (
-    .clk(clk), .fault(fault), .stim(stim), .link_up(d1_lu), .rx_v(d1_rxv), .rx_sop(d1_rxs), .rx_eop(d1_rxe), .rx_d(d1_rxd), .tx_v(d1_txv), .tx_sop(d1_txs), .tx_eop(d1_txe), .tx_d(d1_txd),
+    .clk(clk), .fault(fault), .stim(stim), .link_up(d1_lu), .rx_v(d1_rxv), .rx_sop(d1_rxs), .rx_eop(d1_rxe), .rx_d(d1_rxd), .rx_rdy(d1_rdy), .tx_v(d1_txv), .tx_sop(d1_txs), .tx_eop(d1_txe), .tx_d(d1_txd),
     .n_fwd(d1_nf), .n_ctrl(d1_nc), .n_drop(d1_nd), .n_grants(d1_ng), .n_syncs(d1_ns), .n_deliv(d1_ndv));
 
   usb4_router #(.HOST(0), .NADP(7), .CLK_PS(CLK_PS), .UPSTREAM(1), .HASDROM(1), .RESP_US(RESP_US), .ROUTER_ID(2),
                 .F_KINDS("dev2_kinds.hex"), .F_RCS("dev2_rcs.hex"), .F_RRW("dev2_rrw.hex"), .F_ACS("dev2_acs.hex"), .F_ARW("dev2_arw.hex"), .F_AWCLR("dev2_awclr.hex"),
                 .F_ARCLR("dev2_arclr.hex"), .F_DROM("dev2_drom.hex")) r2 (
-    .clk(clk), .fault(fault), .stim(stim), .link_up(d2_lu), .rx_v(d2_rxv), .rx_sop(d2_rxs), .rx_eop(d2_rxe), .rx_d(d2_rxd), .tx_v(d2_txv), .tx_sop(d2_txs), .tx_eop(d2_txe), .tx_d(d2_txd),
+    .clk(clk), .fault(fault), .stim(stim), .link_up(d2_lu), .rx_v(d2_rxv), .rx_sop(d2_rxs), .rx_eop(d2_rxe), .rx_d(d2_rxd), .rx_rdy(d2_rdy), .tx_v(d2_txv), .tx_sop(d2_txs), .tx_eop(d2_txe), .tx_d(d2_txd),
     .n_fwd(d2_nf), .n_ctrl(d2_nc), .n_drop(d2_nd), .n_grants(d2_ng), .n_syncs(d2_ns), .n_deliv(d2_ndv));
 
   usb4_env env (
-    .clk(clk), .hi_tx(hi_tx), .hi_rx(hi_rx),
+    .clk(clk), .hi_tx(hi_tx), .hi_rx(hi_rx), .hi_rdy(h_rdy[3]),
+    .h_pcie_rdy(h_rdy[4]), .h_usb3_rdy(h_rdy[5]), .h_dp_rdy(h_rdy[6]), .d1_pcie_rdy(d1_rdy[5]), .d1_usb3_rdy(d1_rdy[7]),
+    .d2_pcie_rdy(d2_rdy[3]), .d2_usb3_rdy(d2_rdy[4]), .d2_dp_rdy(d2_rdy[5]), .d2_aux_rdy(d2_rdy[6]),
     .h_pcie_tx(h_pcie_tx), .h_usb3_tx(h_usb3_tx), .h_dp_tx(h_dp_tx), .d1_pcie_tx(d1_pcie_tx), .d1_usb3_tx(d1_usb3_tx),
     .d2_pcie_tx(d2_pcie_tx), .d2_usb3_tx(d2_usb3_tx), .d2_dp_tx(d2_dp_tx), .d2_aux_tx(d2_aux_tx),
     .h_pcie_rx(h_pcie_rx), .h_usb3_rx(h_usb3_rx), .h_dp_rx(h_dp_rx), .d1_pcie_rx(d1_pcie_rx), .d1_usb3_rx(d1_usb3_rx),

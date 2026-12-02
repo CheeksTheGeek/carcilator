@@ -40,6 +40,9 @@ RUNS=(
   "base|PASS|+USB4_SCEN=3 +STIM=1 +USB4_NOACK +USB4_RETRY=2 +USB4_PKTS=10|$BASE,notif_retx>=2"
   "base|PASS|+USB4_SCEN=3 +STIM=1 +USB4_NOACK +USB4_PKTS=10|$BASE,notif_retx>=4"
   "base|PASS|+USB4_TUN=all +USB4_PKTS=24|$BASE,tunnels>=3,pcie_ok>=40,usb3_ok>=40,dp_ok>=60,aux_replies>=10,followups>=20"
+  "base|PASS|+USB4_BURST +USB4_INFLIGHT=64 +USB4_PKTS=120|$BASE,pcie_ok>=240,max_inflight>=16"
+  "base|PASS|+USB4_BURST +USB4_CREDITS=2 +USB4_INFLIGHT=64 +USB4_PKTS=120|$BASE,pcie_ok>=240,max_inflight>=16"
+  "base|PASS|+USB4_TUN=all +USB4_BURST +USB4_INFLIGHT=64 +USB4_PKTS=60|$BASE,tunnels>=3,pcie_ok>=100,usb3_ok>=100,dp_ok>=100,max_inflight>=16"
   "base|FAIL:U4-X1|+USB4_TFAULT=1 +USB4_PKTS=12"
   "base|FAIL:U4-X3|+USB4_TFAULT=2 +USB4_PKTS=12"
   "base|FAIL:U4-X2|+USB4_TFAULT=3 +USB4_PKTS=12"
@@ -69,6 +72,7 @@ RUNS=(
   "base|FAIL:U4-R4|+FAULT=15 +USB4_SCEN=2"
   "base|FAIL:U4-N6|+FAULT=16 +USB4_SCEN=1 +USB4_NOACK +USB4_PKTS=10"
   "base|FAIL:U4-O4|+FAULT=17"
+  "base|FAIL:U4-F1|+FAULT=18 +USB4_BURST +USB4_CREDITS=2 +USB4_INFLIGHT=64 +USB4_PKTS=60"
 )
 
 if [ "${SWEEP:-1}" != 0 ]; then

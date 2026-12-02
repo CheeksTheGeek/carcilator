@@ -14,6 +14,8 @@ LOCALS = ['h_pcie', 'h_usb3', 'h_dp', 'd1_pcie', 'd1_usb3', 'd2_pcie', 'd2_usb3'
 PORTS = [('input', 'clk', 1), ('input', 'hi_tx', 35), ('output', 'hi_rx', 35)]
 PORTS += [('input', f'{n}_tx', 35) for n in LOCALS]
 PORTS += [('output', f'{n}_rx', 35) for n in LOCALS]
+PORTS += [('input', f'{n}_rdy', 1) for n in LOCALS]
+PORTS += [('input', 'hi_rdy', 1)]
 PORTS += [('input', t, 35) for t in ('t0d', 't0u', 't1d', 't1u')]
 PORTS += [('output', 'lu', 4)]
 

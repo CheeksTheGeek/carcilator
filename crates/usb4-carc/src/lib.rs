@@ -167,6 +167,8 @@ pub struct Opts {
     /// How long the traffic of a tunnel may take in simulated ms (`+USB4_TRAFFIC_MS`).
     pub traffic_ms: u64,
     pub notmu: bool,
+    /// Packets in flight per direction of a tunnel (`+USB4_INFLIGHT`): the Router's back pressure holds the sources, the credits bound the rest.
+    pub inflight: usize,
 }
 
 fn plug_and_enumerate(cm: &mut Cm<ChanIo>, link: usize) -> Result<(), String> {
@@ -304,6 +306,15 @@ struct OutQ {
 }
 
 impl OutQ {
+    /// The word to drive this clock: a packet is started only while the Router's back pressure bit `rdy` is 1 (a packet already started is driven whole).
+    fn pop(&mut self, rdy: bool) -> u64 {
+        match self.q.front() {
+            Some(w) if (w >> 33) & 1 == 1 && !rdy => 0,
+            Some(_) => self.q.pop_front().unwrap_or(0),
+            None => 0,
+        }
+    }
+
     fn push_packet(&mut self, dws: &[u32]) {
         let n = dws.len();
         for (i, d) in dws.iter().enumerate() {
@@ -346,6 +357,8 @@ pub struct Usb4Env {
     p_hi_tx: usize,
     p_loc_rx: Vec<usize>,
     p_loc_tx: Vec<usize>,
+    p_hi_rdy: usize,
+    p_loc_rdy: Vec<usize>,
     p_tap: [usize; 4],
     p_lu: usize,
     hi_out: OutQ,
@@ -404,6 +417,7 @@ impl Foreign for Usb4Env {
             tfault: num("USB4_TFAULT=", 0) as u32,
             traffic_ms: num("USB4_TRAFFIC_MS=", 600),
             notmu: init.test_plusarg("USB4_NOTMU"),
+            inflight: num("USB4_INFLIGHT=", 64) as usize,
         };
         let burst = o.burst;
         let (to_cm, from_env) = channel::<ToCm>();
@@ -443,6 +457,8 @@ impl Foreign for Usb4Env {
             p_hi_tx: idx_in(init, "hi_tx"),
             p_loc_rx: LOCALS.iter().map(|(n, _, _)| idx_out(init, &format!("{n}_rx"))).collect(),
             p_loc_tx: LOCALS.iter().map(|(n, _, _)| idx_in(init, &format!("{n}_tx"))).collect(),
+            p_hi_rdy: idx_in(init, "hi_rdy"),
+            p_loc_rdy: LOCALS.iter().map(|(n, _, _)| idx_in(init, &format!("{n}_rdy"))).collect(),
             p_tap: [idx_in(init, "t0d"), idx_in(init, "t0u"), idx_in(init, "t1d"), idx_in(init, "t1u")],
             p_lu: idx_out(init, "lu"),
             hi_out: OutQ::default(),
@@ -451,7 +467,7 @@ impl Foreign for Usb4Env {
             loc_in: (0..LOCALS.len()).map(|_| In::default()).collect(),
             tap_in: Default::default(),
             chk,
-            traffic: Traffic::new(seed, burst),
+            traffic: Traffic::new(seed, burst, num("USB4_INFLIGHT=", 64) as usize),
             cm: Some(h),
             to_cm,
             from_cm,
@@ -535,10 +551,12 @@ impl Foreign for Usb4Env {
         }
         self.chk.advance(t);
         // ---- drive
-        let w = self.hi_out.q.pop_front().unwrap_or(0);
+        // an input that is X (before the Router's first clock) is read as ready
+        let ready = |io: &Io<'_>, p: usize| io.input_has_x(p) || io.input_u64(p) & 1 == 1;
+        let w = self.hi_out.pop(ready(io, self.p_hi_rdy));
         io.set_output(self.p_hi_rx, w);
         for s in 0..LOCALS.len() {
-            let w = self.loc_out[s].q.pop_front().unwrap_or(0);
+            let w = self.loc_out[s].pop(ready(io, self.p_loc_rdy[s]));
             io.set_output(self.p_loc_rx[s], w);
         }
         io.set_output(self.p_lu, self.lu);
@@ -642,7 +660,7 @@ impl Usb4Env {
                     let s = self.summary.clone().unwrap().unwrap();
                     let st = &self.chk.stats;
                     io.print(&format!(
-                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={}\n",
+                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} max_inflight={}\n",
                         self.name,
                         s.routers,
                         s.drom_ok,
@@ -655,7 +673,8 @@ impl Usb4Env {
                         st.hp_retx,
                         st.acks,
                         st.tunneled,
-                        st.followups
+                        st.followups,
+                        self.traffic.max_inflight
                     ));
                 }
                 Some(f) => io.print(&format!("USB4 E2E FAIL [{}]: {} ({})\n", self.name, f, self.traffic.counters())),

@@ -79,9 +79,6 @@ pub fn plan_of(t: &Tunnel, id: u32, kind: Kind, count: u32, seed: u64, fault: u3
     Plan { id, kind, dirs: t.paths.iter().zip(protos).map(|(p, pr)| ends_of(p, pr)).collect(), count, seed, fault }
 }
 
-/// Packets in flight per direction (sent, not yet received at the far end).
-const MAX_INFLIGHT: usize = 6;
-
 struct Active {
     plan: Plan,
     sent: Vec<u32>,
@@ -104,6 +101,10 @@ pub struct Traffic {
     pub pkts: u32,
     pub burst: bool,
     pub aux_replies: u32,
+    /// Packets in flight per direction at most (sent, not yet received at the far end); `+USB4_INFLIGHT`.
+    pub inflight: usize,
+    /// The largest number of packets in flight in one direction seen.
+    pub max_inflight: usize,
 }
 
 fn new_sink() -> ::dp::sink::Sink {
@@ -113,8 +114,8 @@ fn new_sink() -> ::dp::sink::Sink {
 }
 
 impl Traffic {
-    pub fn new(seed: u64, burst: bool) -> Traffic {
-        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0 }
+    pub fn new(seed: u64, burst: bool, inflight: usize) -> Traffic {
+        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0, inflight, max_inflight: 0 }
     }
 
     pub fn start(&mut self, t: Ps, plan: Plan) {
@@ -201,8 +202,9 @@ impl Traffic {
                     }
                     continue;
                 }
-                // the Protocol Adapter of the reference Router has no back pressure on its stream port and its packet slots are finite: keep a few packets in flight per direction
-                if a.sent[d] >= a.plan.count || t < a.next_t[d] || a.expect[d].len() >= MAX_INFLIGHT {
+                // the Protocol Adapter's stream port has back pressure (`rx_rdy`, the OutQ holds a packet until the Router is ready): the packets in flight are bounded by the plusarg
+                // and, on a flow controlled Path, by the credits
+                if a.sent[d] >= a.plan.count || t < a.next_t[d] || a.expect[d].len() >= self.inflight {
                     continue;
                 }
                 let e = a.plan.dirs[d].clone();
@@ -225,6 +227,7 @@ impl Traffic {
                 for (p, want) in pkts {
                     sends.push((e.src, p.to_dws()));
                     a.expect[d].push_back(want);
+                    self.max_inflight = self.max_inflight.max(a.expect[d].len());
                     self.pkts += 1;
                 }
                 a.sent[d] += 1;

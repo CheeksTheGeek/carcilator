@@ -14,13 +14,18 @@
 //   10 Notification retransmissions come after 3x the timeout (U4-N2) 11 ROP_CMPLT is not sent after a Router Operation (U4-O1) 12 Hot Plug Events are not alternating: a Hot Plug is repeated (U4-N7)
 //   13 the Sq bit never flips (U4-N8)                               14 a Write Request with a wrong Length is answered with a Write Response (U4-R2)
 //   15 the Lock bit of a Downstream Facing Port is ignored (U4-R4)  16 a new Hot Plug Event is sent while one is pending (U4-N6)  17 Get PCIe Downstream Entry Mapping does not restart at index 0 (U4-O4)
+//   18 a Tunneled Packet is sent when PCL - PCC = 0, one packet beyond the credits (credit counter overflow, needs credit limited traffic) (U4-F1)
+// Back pressure: `rx_rdy[a]` of a Protocol Adapter / Host Interface Adapter stream is 1 while at least FREE_RES packet buffers are free and the Adapter holds fewer than PA_MAX packets;
+// a stream starts a packet only while it is 1 (a packet already started is accepted whole).
 `timescale 1ps/1ps
 
 module usb4_router #(
   parameter integer HOST    = 0,
   parameter integer NADP    = 7,                       // Adapters including Control Adapter 0
   parameter integer CLK_PS  = 3200,
-  parameter integer NSLOT   = 24,                      // packet buffers
+  parameter integer NSLOT   = 160,                     // packet buffers (Lane Adapter credits: 2 Lane 0 Adapters x (24 + 4) + Control Packets, the rest is for the Protocol Adapters)
+  parameter integer FREE_RES = 72,                     // free packet buffers kept back from the Protocol Adapter streams (back pressure, `rx_rdy`)
+  parameter integer PA_MAX  = 40,                      // packets one Protocol Adapter may hold
   parameter integer UPSTREAM = 1,
   parameter integer HASDROM = 1,
   parameter integer MAXHOP  = 31,
@@ -41,6 +46,7 @@ module usb4_router #(
   input  wire [NADP-1:0]      link_up,                 // a Router is connected and the Link is in CL0 (Lane 0 Adapters)
   input  wire [NADP-1:0]      rx_v, rx_sop, rx_eop,
   input  wire [NADP*32-1:0]   rx_d,
+  output reg  [NADP-1:0]      rx_rdy,                  // back pressure: a Protocol Adapter stream starts a packet only while its bit is 1 (Lane Adapters: always 1)
   output reg  [NADP-1:0]      tx_v, tx_sop, tx_eop,
   output reg  [NADP*32-1:0]   tx_d,
   output reg  [31:0]          n_fwd, n_ctrl, n_drop, n_grants, n_syncs,
@@ -128,6 +134,8 @@ module usb4_router #(
   reg        rop_done;
   reg        stim_a, stim_b;
   integer    i, j, a, h, k, n, e, s;
+  integer    nq, nfree;
+  integer    pa_n [0:NADP-1];
   reg        found;
 
   // ---------------------------------------------------------------------------------------------------------------------------------
@@ -195,6 +203,15 @@ module usb4_router #(
     begin
       d = lim - used;
       window = (d != 0) && (d < 8'd128);
+    end
+  endfunction
+
+  function winp;                                      // the same window for a tunneled packet; defect 18 accepts PCL - PCC = 0 (one packet beyond the credits: credit counter overflow)
+    input [7:0] lim; input [7:0] used;
+    reg [7:0] d;
+    begin
+      d = lim - used;
+      winp = fa(18) ? (d < 8'd128) : window(lim, used);
     end
   endfunction
 
@@ -695,7 +712,7 @@ module usb4_router #(
               for (r = 0; r < NSLOT; r = r + 1)
                 if (r != q && s_v[r] && s_kind[r] == 2 && s_in[r] == s_in[q] && s_hop[r] == s_hop[q] && s_seq[r] < s_seq[q]) older = 1;
               oh = pe0[6:0];
-              ok = !is_lane(ad) || fa(4) || !pe1[25] || window(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
+              ok = !is_lane(ad) || fa(4) || !pe1[25] || winp(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
               if (!older && ok && pe1[10:8] < bestp) begin bestp = pe1[10:8]; end
             end
           end
@@ -711,7 +728,7 @@ module usb4_router #(
                   for (j = 0; j < NSLOT; j = j + 1)
                     if (j != q && s_v[j] && s_kind[j] == 2 && s_in[j] == s_in[q] && s_hop[j] == s_hop[q] && s_seq[j] < s_seq[q]) older = 1;
                   oh = pe0[6:0];
-                  ok = !is_lane(ad) || fa(4) || !pe1[25] || window(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
+                  ok = !is_lane(ad) || fa(4) || !pe1[25] || winp(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
                   if (!older && ok && bests < 0 && drr[(ad * NADP + s_in[q]) * HS + s_hop[q]] >= (s_len[q] * 4)) bests = q;
                 end
               end
@@ -753,7 +770,8 @@ module usb4_router #(
     stim_a = 0; stim_b = 0;
     enumerated = 0; retry_limit = 0; idx_pcie = 0; evq_n = 0; pn_v = 0; ph_v = 0; sq_cur = 0; cyc = 0; seqc = 1; rr_a = 0; lu_q = 0; hp_last_ev = 0; rop_done = 0;
     n_fwd = 0; n_ctrl = 0; n_drop = 0; n_grants = 0; n_syncs = 0; n_deliv = 0;
-    tx_v = 0; tx_sop = 0; tx_eop = 0; tx_d = 0;
+    tx_v = 0; tx_sop = 0; tx_eop = 0; tx_d = 0; rx_rdy = {NADP{1'b1}};
+    for (i = 0; i < NADP; i = i + 1) pa_n[i] = 0;
     if (HOST) enumerated = 0;
   end
 
@@ -843,6 +861,8 @@ module usb4_router #(
       end else ph_v = 0;
     end
     // ---- egress
+    nq = 0;
+    for (s = 0; s < NSLOT; s = s + 1) if (s_v[s]) nq = nq + 1;
     for (e = 1; e < NADP; e = e + 1) begin
       if (eg_b[e]) begin
         // next DW of the packet in flight
@@ -894,7 +914,7 @@ module usb4_router #(
           tx_v[e] <= 1; tx_sop[e] <= 1; tx_eop[e] <= (eg_n[e] == 1); tx_d[e*32 +: 32] <= eg_w[e*SW];
           eg_i[e] = 1; if (eg_n[e] == 1) eg_b[e] = 0;
         end else begin
-          pick(e);
+          if (nq != 0) pick(e); else begin pick_slot = -1; pick_cls = 0; end
           if (pick_slot >= 0) begin
             s = pick_slot;
             for (j = 0; j < s_len[s]; j = j + 1) eg_w[e*SW + j] = sbuf[s*SW + j];
@@ -923,6 +943,15 @@ module usb4_router #(
         end
       end
     end
+    // ---- back pressure on the Protocol Adapter and Host Interface streams: a stream may start a packet only while enough packet buffers are free (the buffers the Lane
+    // Adapters were granted credits for are kept back) and the Adapter holds fewer than PA_MAX packets
+    nfree = 0;
+    for (a = 0; a < NADP; a = a + 1) pa_n[a] = 0;
+    for (s = 0; s < NSLOT; s = s + 1) begin
+      if (!s_v[s]) nfree = nfree + 1;
+      else if ((s_kind[s] == 1 || s_kind[s] == 2) && !is_lane(s_in[s])) pa_n[s_in[s]] = pa_n[s_in[s]] + 1;
+    end
+    for (a = 0; a < NADP; a = a + 1) rx_rdy[a] <= is_lane(a) || (nfree >= FREE_RES && pa_n[a] < PA_MAX);
   end
   reg [31:0] pe0_t;
 

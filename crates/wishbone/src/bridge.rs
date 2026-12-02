@@ -313,11 +313,8 @@ impl WbToAxi {
                     }
                     self.st = W2A::Addr;
                     self.wb.stall = c.pipelined;
-                } else {
-                    self.wb.stall = false;
                 }
-                self.wb.ack = false;
-                self.wb.err = false;
+                // STALL, ACK and ERR are LOW here: the `Ack` state clears them when it ends and STALL is raised only for a request in flight
             }
             W2A::Addr => {
                 if self.axi.awvalid && a.awready {

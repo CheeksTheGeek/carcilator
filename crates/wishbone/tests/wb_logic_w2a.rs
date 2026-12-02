@@ -550,3 +550,270 @@ fn w2a_new_state_and_reset_in_every_state() {
         assert_eq!(out.aws.len(), aw0, "stage {stage}: no write issued after the reset");
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the modes that do not merge (pipelined, or an interface without CTI): one AXI transfer per Wishbone beat
+
+fn nm_run(cfg: WbCfg, cycles: Vec<wishbone::master::WbCycle>, err: Vec<AxiErr>, gap: u32, prefill: bool) -> (Out, Vec<wishbone::master::CycleResult>, Subordinate, WbToAxi) {
+    let ac = AxiCfg::axi4(cfg.data_bytes);
+    let mut sc = SubCfg::new(ac);
+    sc.err = err;
+    let mut sub = Subordinate::new(sc);
+    if prefill {
+        for a in 0..0x800u64 {
+            sub.mem.write_byte(a, (a as u8).wrapping_mul(13) ^ 0x6b);
+        }
+    }
+    let mut mc = wishbone::master::MasterCfg::new(cfg.clone());
+    mc.n_cycles = 0;
+    mc.stb_gap_pct = gap;
+    mc.idle_max = 1;
+    let mut mst = wishbone::master::Master::new(mc);
+    mst.keep_results = true;
+    for c in cycles {
+        mst.push(c);
+    }
+    let mut br = WbToAxi::new(cfg.clone());
+    let mut out = Out::default();
+    for cyc in 0..20_000usize {
+        let rst = cyc < 3;
+        let (m, s, a, b) = (mst.sig.clone(), br.wb.clone(), br.axi.clone(), sub.sig.clone());
+        if !rst {
+            if a.awvalid && b.awready {
+                out.aws.push((cyc, a.aw.clone()));
+            }
+            if a.arvalid && b.arready {
+                out.ars.push((cyc, a.ar.clone()));
+            }
+            if a.wvalid && b.wready {
+                out.ws.push((cyc, a.w.clone()));
+            }
+            // STALL is HIGH exactly while a request is in flight in pipelined mode, never in standard mode
+            let in_flight = a.awvalid || a.wvalid || a.arvalid || a.bready || a.rready;
+            if !cfg.pipelined {
+                assert!(!s.stall, "no STALL in standard mode");
+            }
+            if cfg.pipelined && in_flight {
+                assert!(s.stall, "pipelined: STALL while the request is in flight");
+            }
+        }
+        mst.clock(rst, &s);
+        br.clock(rst, &m, &b);
+        sub.clock(!rst, &a);
+        if !rst && mst.done() && br.idle() && sub.idle() {
+            break;
+        }
+    }
+    assert!(mst.done() && br.idle(), "did not finish");
+    let res: Vec<_> = mst.results.drain(..).collect();
+    (out, res, sub, br)
+}
+
+#[test]
+fn w2a_non_merging_modes_issue_one_axi_transfer_per_beat() {
+    use wishbone::master::{Kind, WbCycle};
+    for (pipelined, cti) in [(false, false), (true, true), (true, false)] {
+        for db in [1usize, 2, 4, 8] {
+            for gap in [0u32, 60] {
+                let cfg = WbCfg { pipelined, cti, ..WbCfg::new(db) };
+                let mask = cfg.sel_mask();
+                let cyc = |beats: Vec<Beat>| WbCycle { tag: 0, kind: Kind::Block, beats };
+                let w = |adr: u64, dat: u64, sel: u8| Beat { write: true, adr, dat, sel: sel & mask, cti: CTI_CLASSIC, bte: 0 };
+                let r = |adr: u64| Beat { write: false, adr, dat: 0, sel: mask, cti: CTI_CLASSIC, bte: 0 };
+                let cycles = vec![cyc(vec![w(0x10, 0x1122_3344_5566_7788, 0xff), w(0x11, 0x99aa_bbcc_ddee_ff00, 0x5a)]), cyc(vec![r(0x10), r(0x11), r(0x12)]), cyc(vec![w(0x12, 0x0f0e_0d0c_0b0a_0908, 0x81)])];
+                let (o, res, sub, br) = nm_run(cfg.clone(), cycles, Vec::new(), gap, true);
+                // AXI: every beat is one INCR beat of the bus width
+                let sz = db.trailing_zeros() as u8;
+                assert_eq!(o.aws.iter().map(|a| (a.1.addr, a.1.len, a.1.size, a.1.burst)).collect::<Vec<_>>(), vec![(0x10 * db as u64, 0, sz, INCR), (0x11 * db as u64, 0, sz, INCR), (0x12 * db as u64, 0, sz, INCR)], "pipelined {pipelined} cti {cti} db {db}");
+                assert_eq!(o.ars.iter().map(|a| (a.1.addr, a.1.len, a.1.size, a.1.burst)).collect::<Vec<_>>(), vec![(0x10 * db as u64, 0, sz, INCR), (0x11 * db as u64, 0, sz, INCR), (0x12 * db as u64, 0, sz, INCR)]);
+                assert_eq!(o.ws.iter().map(|x| (x.1.strb, x.1.last)).collect::<Vec<_>>(), vec![(u128::from(0xffu8 & mask), true), (u128::from(0x5au8 & mask), true), (u128::from(0x81u8 & mask), true)]);
+                assert_eq!(o.ws.iter().map(|x| x.1.data.clone()).collect::<Vec<_>>(), vec![word(db, 0x1122_3344_5566_7788), word(db, 0x99aa_bbcc_ddee_ff00), word(db, 0x0f0e_0d0c_0b0a_0908)]);
+                // the reads see the writes of the cycle before, with the strobes applied
+                assert_eq!(res.len(), 3);
+                assert!(res.iter().all(|c| !c.err));
+                let model = |adr: u64| -> u64 {
+                    let base = adr * db as u64;
+                    let strb = if adr == 0x10 { 0xff & mask } else if adr == 0x11 { 0x5a & mask } else { 0 };
+                    let new = if adr == 0x10 { 0x1122_3344_5566_7788u64 } else { 0x99aa_bbcc_ddee_ff00 };
+                    (0..db).fold(0u64, |v, l| v | u64::from(if strb >> l & 1 != 0 { (new >> (8 * l)) as u8 } else { (((base + l as u64) as u8).wrapping_mul(13)) ^ 0x6b }) << (8 * l))
+                };
+                assert_eq!(res[1].reads, vec![model(0x10), model(0x11), word_at(0x12 * db as u64, db)], "pipelined {pipelined} cti {cti} db {db} gap {gap}");
+                assert_eq!((br.transfers, br.merged), (6, 0));
+                let want_last: Vec<u8> = (0..db).map(|l| if (0x81u8 & mask) >> l & 1 != 0 { (0x0f0e_0d0c_0b0a_0908u64 >> (8 * l)) as u8 } else { ((0x12 * db as u64 + l as u64) as u8).wrapping_mul(13) ^ 0x6b }).collect();
+                assert_eq!(sub.mem.read(0x12 * db as u64, db), want_last);
+            }
+        }
+    }
+}
+
+#[test]
+fn w2a_non_merging_modes_map_axi_errors() {
+    use wishbone::master::{Kind, WbCycle};
+    for (pipelined, cti, err_pin) in [(false, false, true), (true, true, true), (true, false, true), (false, false, false), (true, true, false)] {
+        for resp in [SLVERR, amba::types::DECERR, 1] {
+            let cfg = WbCfg { pipelined, cti, err: err_pin, rty: false, ..WbCfg::new(4) };
+            let cyc = |beats: Vec<Beat>| WbCycle { tag: 0, kind: Kind::Single, beats };
+            let b = |write: bool, adr: u64| Beat { write, adr, dat: 7, sel: 0xf, cti: CTI_CLASSIC, bte: 0 };
+            let e = vec![AxiErr { lo: 0x100, hi: 0x110, resp, read: true, write: true, beat: None }];
+            let (_, res, _, _) = nm_run(cfg, vec![cyc(vec![b(true, 0x41)]), cyc(vec![b(false, 0x41)]), cyc(vec![b(true, 0x60)]), cyc(vec![b(false, 0x60)])], e, 0, false);
+            assert_eq!(res.len(), 4);
+            // with an ERR pin the Master sees an error for a SLVERR / DECERR window, never for EXOKAY; without it (ACK only) no cycle is an error
+            let want = err_pin && resp != 1;
+            assert_eq!(res.iter().map(|c| c.err).collect::<Vec<_>>(), vec![want, want, false, false], "pipelined {pipelined} cti {cti} err {err_pin} resp {resp}");
+        }
+    }
+}
+
+#[test]
+fn w2a_a_standard_bridge_without_cti_ignores_cycles_without_a_strobe() {
+    // CYC HIGH with STB LOW is not a request: nothing is issued
+    let mut r = Rig::new(WbCfg { cti: false, ..WbCfg::new(4) }, Vec::new());
+    let mut out = Out::default();
+    for _ in 0..20 {
+        r.clock(false, &WbM { cyc: true, stb: false, adr: 0x10, we: true, sel: 0xf, ..Default::default() }, &mut out);
+    }
+    assert!(out.aws.is_empty() && out.ars.is_empty() && r.br.idle());
+    for _ in 0..20 {
+        r.clock(false, &WbM { cyc: false, stb: true, adr: 0x10, we: false, sel: 0xf, ..Default::default() }, &mut out);
+    }
+    assert!(out.aws.is_empty() && out.ars.is_empty());
+}
+
+fn mk_m(b: &Beat) -> WbM {
+    WbM { cyc: true, stb: true, we: b.write, adr: b.adr, sel: b.sel, dat: b.dat, cti: b.cti, bte: b.bte, ..Default::default() }
+}
+
+/// Run clocks with `m` until `cond` holds (at most 400); the reset is applied right after, when the caller asks.
+fn until(r: &mut Rig, out: &mut Out, m: &WbM, cond: impl Fn(&Rig) -> bool) {
+    for _ in 0..400 {
+        if cond(r) {
+            return;
+        }
+        r.clock(false, m, out);
+    }
+    panic!("state not reached");
+}
+
+#[test]
+fn w2a_reset_in_every_state_of_the_merging_path() {
+    // the offset (in clocks) from the first request clock to its acknowledge on a fresh bridge
+    let beats = seq_write(0x40, 2, 0, CTI_INC);
+    let fresh_ack = {
+        let mut r = Rig::new(WbCfg::new(4), Vec::new());
+        r.cycle(&beats[..1], None).ends[0].0 - r.cyc.min(0)
+    };
+    let _ = fresh_ack;
+    for stage in 0..7 {
+        let mut r = Rig::new(WbCfg::new(4), Vec::new());
+        fill(&mut r, 0, 0x2000);
+        let mut out = Out::default();
+        match stage {
+            // the acknowledge of a posted beat is on the pins
+            0 => {
+                let m = mk_m(&beats[0]);
+                until(&mut r, &mut out, &m, |r| r.br.wb.ack);
+            }
+            // a two-job write (4 KB split) just launched: jobs queued, nothing sent
+            1 => {
+                let w = seq_write(0x3fe, 4, 0, CTI_INC);
+                for (i, b) in w.iter().enumerate() {
+                    let m = mk_m(b);
+                    if i + 1 < w.len() {
+                        until(&mut r, &mut out, &m, |r| r.br.wb.ack);
+                        r.clock(false, &m, &mut out);
+                    } else {
+                        r.clock(false, &m, &mut out);
+                    }
+                }
+            }
+            // the first job is on its way to the B response (AW and W sent), a second job waits
+            2 => {
+                let w = seq_write(0x3fe, 4, 0, CTI_INC);
+                for (i, b) in w.iter().enumerate() {
+                    let m = mk_m(b);
+                    if i + 1 < w.len() {
+                        until(&mut r, &mut out, &m, |r| r.br.wb.ack);
+                        r.clock(false, &m, &mut out);
+                    } else {
+                        r.clock(false, &m, &mut out);
+                    }
+                }
+                let idle = WbM { cyc: true, ..Default::default() };
+                until(&mut r, &mut out, &idle, |r| r.br.axi.bready);
+                r.clock(false, &idle, &mut out);
+            }
+            // a read prefetch with beats already in the queue (the first beat served)
+            3 => {
+                let m = mk_m(&rd(0x20, CTI_INC, 0));
+                until(&mut r, &mut out, &m, |r| r.br.wb.ack);
+                r.clock(false, &m, &mut out);
+                let idle = WbM { cyc: true, ..Default::default() };
+                for _ in 0..30 {
+                    r.clock(false, &idle, &mut out);
+                }
+            }
+            // the prefetch just started: the AR is out, nothing came back
+            4 => {
+                r.clock(false, &mk_m(&rd(0x20, CTI_INC, 0)), &mut out);
+            }
+            // the prefetch beats are being discarded after the burst ended
+            5 => {
+                let m = mk_m(&rd(0x20, CTI_EOB, 0));
+                until(&mut r, &mut out, &m, |r| r.br.wb.ack);
+                r.clock(false, &m, &mut out);
+            }
+            // a classic write in flight
+            _ => {
+                r.clock(false, &mk_m(&beat(true, 0x60, 1, CTI_CLASSIC, 0)), &mut out);
+                r.clock(false, &WbM { cyc: true, ..Default::default() }, &mut out);
+            }
+        }
+        let aw_before = out.aws.len();
+        assert!(!r.br.idle() || stage == 3 || stage == 5, "stage {stage}");
+        // a fresh word in memory where the interrupted prefetch would have had the next beat
+        r.sub.mem.write(0x84, &[0xde, 0xad, 0xbe, 0xef]);
+        r.clock(true, &WbM::default(), &mut out);
+        assert!(r.br.idle(), "stage {stage}");
+        assert_eq!((r.br.wb.clone(), r.br.axi.clone()), (WbS::default(), MgrSig::default()), "stage {stage}");
+        // quiet bus after the reset: nothing of the interrupted work is issued
+        let idle_bus = WbM::default();
+        for _ in 0..60 {
+            r.clock(false, &idle_bus, &mut out);
+        }
+        assert!(r.br.idle(), "stage {stage}: never idle again");
+        assert_eq!(out.aws.len(), aw_before, "stage {stage}: a write was issued after the reset");
+        // the first request right after the reset is taken in the first cycle (the Ack state is gone)
+        let ars_before = out.ars.len();
+        let m = mk_m(&rd(0x21, CTI_CLASSIC, 0));
+        let mut first = None;
+        for k in 0..20 {
+            let s = r.br.wb.clone();
+            r.clock(false, &m, &mut out);
+            if s.term() {
+                first = Some((k, s.dat));
+                break;
+            }
+        }
+        assert!(first.is_some(), "stage {stage}");
+        assert_eq!(out.ars.len(), ars_before + 1, "stage {stage}: a read at the next sequential address is fetched afresh, not served from the interrupted prefetch");
+        assert_eq!(first.unwrap().1, 0xefbe_adde, "stage {stage}: fresh data");
+        // and the bridge works normally afterwards: the exact request-to-acknowledge latency of a fresh bridge
+        let lat = |r: &mut Rig| {
+            let m = mk_m(&rd(0x30, CTI_CLASSIC, 0));
+            let mut out = Out::default();
+            for k in 0..30 {
+                let s = r.br.wb.clone();
+                r.clock(false, &m, &mut out);
+                if s.term() {
+                    return k;
+                }
+            }
+            panic!("no ack");
+        };
+        let mut fresh = Rig::new(WbCfg::new(4), Vec::new());
+        fresh.clock(false, &WbM::default(), &mut Out::default());
+        let want = lat(&mut fresh);
+        r.clock(false, &WbM::default(), &mut out);
+        assert_eq!(lat(&mut r), want, "stage {stage}: latency after a reset equals a fresh bridge's");
+    }
+}

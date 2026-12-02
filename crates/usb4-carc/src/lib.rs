@@ -402,7 +402,7 @@ impl Foreign for Usb4Env {
             credits: num("USB4_CREDITS=", 8) as u8,
             tun: init.plusarg("USB4_TUN=").map_or(1, |v| v.split(',').fold(0, |a, t| a | match t { "pcie" => 1, "usb3" => 2, "dp" => 4, "all" => 7, _ => 0 })),
             tfault: num("USB4_TFAULT=", 0) as u32,
-            traffic_ms: num("USB4_TRAFFIC_MS=", 600) as u64,
+            traffic_ms: num("USB4_TRAFFIC_MS=", 600),
             notmu: init.test_plusarg("USB4_NOTMU"),
         };
         let burst = o.burst;

@@ -92,7 +92,7 @@ and alternate settings, the STALL hook (the runs use `+USBHC_NOSTALL`), Event Da
 
 ## Carcilator run totals (`tools/usbhc/run_all.sh`, 2026-12)
 
-`model` and `hub` 219 runs, `pinu` 52 (UTMI full / high speed: 40 sessions + 12 defects), `pinp` 27 (PIPE: 20 sessions + 7 defects), `ref` 99, `ehci` / `ohci` / `uhci` 102,
+`model` and `hub` 219 runs, `pinu` 52 (UTMI full / high speed: 40 sessions + 12 defects), `pinp` 50 (PIPE: 20 sessions + 20 sessions with U1 / U2 / U3 round trips on the pins + 10 defects), `ref` 99, `ehci` / `ohci` / `uhci` 102,
 `litex` 3 (third-party OHCI core, only with `LITEX_OHCI_V`): every run matches its expectation, a defect run only by its own rule ID and never by a timeout. Mutation run of
 the checkers: 165 mutants, 163 killed, 2 survivors, both explained in `tools/usbhc/mutation-explained.tsv` (0 unexplained). Per-run timeout 1800 s (a safety bound; a fault run
 only counts when its rule line is printed).
@@ -108,9 +108,23 @@ isochronous transaction) to a mailbox, and the foreign module that owns the pins
 * **PIPE** (`PipeLink`, SuperSpeed): `usb3-pipe-carc`'s `Usb3PipeHost` in external mode (`EXT` = 1: no scripted program; the owner pushes the host's jobs) with the link and PIPE checkers, in
   front of the RTL device controller `rtl/usb3_ref/usb3_dev_pipe.sv` (link training scaled as the `quick` configuration: 64 TSEQ sets, 100 cycles of Rx.Detect.Quiet).
 * The rule IDs the checkers on the pins report join the run's `USBHC RULES` line; an RTL defect (`+FAULT=n`) ends with exactly its own rule. The run table keeps the defects of
-  `usb_dev_utmi.sv` (1-6) and, for PIPE, 2, 3, 5, 52, 53, 54 and 57 of `usb3_dev_pipe.sv`; `+FAULT=1` (CRC-16, also makes the device late for the xHC's retry:
-  `U3-X6` as well), `4` (short LFPS exit: the model's U1 / U2 entry is a PORTSC state, the pins carry no LFPS exit) and `51` (the xHC driver reads the whole
-  configuration descriptor at once, so `U3-D3` sees the defect before `U3-D1`) do not end with exactly their own rule behind the xHC and are not in the table.
+  `usb_dev_utmi.sv` (1-6) and, for PIPE, 1, 2, 3, 5, 51, 52, 53, 54 and 57 of `usb3_dev_pipe.sv`, plus 4 with the power management flow.
+* **Link power management on the PIPE pins** (`+USBHC_PM`; `UsbBackend::pm_pins` / `link_pm`, `LinkPm`): the root port of a link with pins no longer flips PLS by itself. The U1 / U2
+  inactivity timers (PORTPMSC, xHCI 4.19.4.1) and a PLS write of U3 (5.4.8: U3 "from the U0 state") become requests to the link: `PipeLink` runs `Job::GoUx` (LGO_Ux, LAU, the PHY in
+  P1 / P2 / P3) and, for the way back, the exit handshake (the port's exit LFPS, the partner's answer, Recovery to U0; a port stays in U1 for tU1MinResidency first, rule `U3-P9`).
+  Activity on a port in U1 / U2 starts the exit before the transfer; a PLS write of U0 / Resume exits U2 / U3. PORTSC changes only when the link has finished ("Transitions between
+  different states are not reflected until the transition is complete", 5.4.8), so XHCI-V14's window is raised to the link's (`pls_wait`, 10 ms of clocks, the longest U3 wakeup burst of USB 3.2
+  Table 6-30) in pin-level runs. The session (`Opts::pm`) enters U1 by timer and leaves it by a transfer, enters U2 by timer and leaves it by a write of U0, requests U3 and resumes, and proves the link
+  by a loopback; the PASS line counts the transitions the link completed (`ux_exit`, `u1_enter`, `u2_enter`, `u3_enter`) and the run table requires all of them positive.
+* Three defects used to end with more than their own rule behind the xHC; each cause was a deviation and is fixed:
+  `+FAULT=4` (short LFPS exit answer, `U3-P4`) needed a real exit handshake on the pins, which the PM flow now provides. `+FAULT=1` (`U3-K1`, CRC-16) also showed `U3-X6`: the checker kept
+  the host's request outstanding when the device's answer arrived with a bad header, so the retransmission after LBAD / LRTY (USB 3.2 7.2.4.1.12) was measured against it 578 ns late. Table 8-36 measures
+  from the request to "the first framing symbol of the response": the corrupt header is the response, the retry is link layer recovery of it, so the answer is now measured where it is first sent.
+  `+FAULT=51` (`wTotalLength` 44 for a set of 96 bytes): the driver already reads the 9 byte header and then `wTotalLength` bytes (the order of common hosts; the descriptor request of USB 2.0 9.4.3 may use any `wLength`), and
+  that read ends the set inside an endpoint list, which `U3-D3` took for a count error. 9.4.3 says the request returns "endpoint descriptors for all of the interfaces" and 9.6.3 that
+  `wTotalLength` covers all descriptors returned, so a data stage that fills `wLength` and stops short of the endpoints its last interface declares is a cut set: `U3-D1`. A shortfall seen with
+  the device's own end of data (a data stage shorter than `wLength`), before the next interface, or with too many endpoint descriptors stays `U3-D3` (defined here: from the cut set alone a count
+  that is too large reads the same; the longer read tells them apart, which is what the usb3 end-to-end runs do).
 
 ## Running
 

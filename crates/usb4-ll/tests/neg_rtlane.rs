@@ -114,6 +114,31 @@ fn gen_4_cl1_and_cl2_entry_and_exit_with_two_retimers() {
 }
 
 #[test]
+fn gen_3_cl0s_cl1_and_cl2_entry_and_exit_through_re_timers() {
+    for (cl2, cl1, cl0s, label) in [(false, true, false, "CL1"), (true, true, false, "CL2"), (false, false, true, "CL0s")] {
+        for n in [1usize, 2] {
+            let (mut a, mut b) = Pair::default_cfgs(20);
+            for c in [&mut a, &mut b] {
+                c.lanes = 1;
+                c.ll.cl2_enable = cl2;
+                c.ll.cl1_enable = cl1;
+                c.ll.cl0s_enable = cl0s;
+            }
+            a.clx_delay = Some(20 * US);
+            a.clx_exit_delay = Some(30 * US);
+            let mut p = Pair::new(a, b).with_retimers(Gen::G3, n, 1, &[]);
+            assert!(p.run_until(|p| p.a.clx.exited >= 1 && p.a.lane[0].st == AdapterState::Cl0 && p.b.lane[0].st == AdapterState::Cl0 && !p.a.tl_rx.is_empty(), 80 * MS), "{label} retimers {n}: no exit\n{}", p.dump());
+            p.run_until(|_| false, 30 * US);
+            assert!(p.a.clx.entered >= 1 && p.b.clx.entered >= 1, "{label} retimers {n}");
+            p.chk.finish(p.t);
+            assert!(p.chk.violations().is_empty(), "{label} retimers {n}\n{}", p.violations());
+            assert!(rt_ids(&p).is_empty(), "{label} retimers {n}: {:?}", p.rtchk.iter().map(|c| c.hits().to_vec()).collect::<Vec<_>>());
+            assert_eq!(p.a.disconnects + p.b.disconnects, 0, "{label} retimers {n}");
+        }
+    }
+}
+
+#[test]
 fn the_index_of_each_direction_is_counted_from_its_router() {
     let rt = LaneRt::new(Gen::G4, 1, 2, 2, 0);
     assert_eq!((rt.index(0), rt.index(1)), (1, 2));

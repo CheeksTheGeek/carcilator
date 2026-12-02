@@ -8,7 +8,12 @@
 //! Parameters: `DFP` (Port A is the Downstream Facing Port), `LANES`, `GEN3`, `GEN4`, `CABLE_GEN4`, `RSFEC` (Gen 2 / 3 RS-FEC requested), `TSCALE` (divisor of the timers of
 //! 1 ms and above, defined here), `BOND` (the Connection Manager sets Lane Bonding), `CL0S` / `CL1` / `CL2` (Enable bits), `CLX_US` (CL0 residency before Port A requests a
 //! CLx state, 0: never), `CLX_EXIT_US` (time in a low power state before Port A initiates the exit, 0: only in answer), `FAULT` (a `usb4_ll::port::fault` id), `RUN_US`
-//! (CL0 time after the last scenario step before the run ends). Plusargs: `+U4L_QUIET` (do not print each violation), `+U4L_TRACE`, `+U4L_WATCH_MS=n`.
+//! (CL0 time after the last scenario step before the run ends), `RTS` (on-board Re-timers between the Ports, 0 .. 2, applied by this instance to both directions; plusargs
+//! `+U4L_RTFAULT=n` / `+U4L_RTFAULT2=n` give the `usb4_ll::lane_rt::rtfault` id of Re-timer 1 / 2), `ASYM` (both Ports support asymmetric Links), `ASYM_US` (CL0 residency before
+//! this Port starts the Symmetric to 3 receivers transition), `RXC_US` (time at which SET_RX_COMPLIANCE with Transmitter State 000b arrives, 0: never), `ERR_US` (CL0 residency before
+//! one uncorrectable RS-FEC block is injected into this Port's receiver), `SKEW_NS` (lane-to-lane skew of what this Port receives: Lanes 1 and 2 are late by that many ns, rounded down
+//! to the line grid), `SYNC_ERR_US` (CL0 residency before one illegal sync header is injected toward this Port). Plusargs: `+U4L_STOP_MS=n` (end the run at n ms), `+U4L_CLX_EXIT_NS=n`.
+//! Plusargs: `+U4L_QUIET` (do not print each violation), `+U4L_TRACE`, `+U4L_WATCH_MS=n`.
 //!
 //! Output lines: `USB4LL VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` (at most 40), then `USB4LL E2E PASS [<instance>] <counters>` or
 //! `USB4LL E2E FAIL [<instance>]: <reason>` followed by `USB4LL RULES [<instance>] <sorted ids>`, then `$finish`. Every output is set on every evaluation.
@@ -16,7 +21,11 @@
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use std::collections::BTreeSet;
 use usb4_ll::checker::{CheckCfg, Checker};
+use usb4_ll::lane_rt::{LaneRt, LaneRtChk};
 use usb4_ll::line::{AdapterState, Gen, Kind, Pins, Word};
+use usb4_ll::port::rxc::RxcMeta;
+use usb4_ll::sb::Txn;
+use usb4_ll::skew::{max_ticks, SkewLine};
 use usb4_ll::port::{Cfg, Phase, Port};
 use usb4_ll::t::{MS, US};
 
@@ -79,6 +88,28 @@ pub struct Usb4LlHost {
     t_scen: Option<u64>,
     trace: bool,
     settle_ps: u64,
+    rts: Vec<LaneRt>,
+    rtchk: Vec<LaneRtChk>,
+    n_rt: usize,
+    rt_faults: [u32; 2],
+    asym_us: u64,
+    asym_started: bool,
+    rxc_us: u64,
+    rxc_t: Option<u64>,
+    rxc_polled: bool,
+    err_us: u64,
+    err_t: Option<u64>,
+    skew_ns: u64,
+    skew: SkewLine,
+    skew_set: bool,
+    sync_err_us: u64,
+    sync_err_armed: bool,
+    sync_err_done: bool,
+    stop_ps: Option<u64>,
+    rt_seen: BTreeSet<&'static str>,
+    asym_seen: u32,
+    read12_at: Option<u64>,
+    no_read12: bool,
 }
 
 impl Usb4LlHost {
@@ -127,17 +158,26 @@ impl Usb4LlHost {
     fn finish(&mut self, io: &mut Io<'_>, t: u64, fail: Option<String>) {
         self.chk.finish(t);
         self.report(io);
-        let ids = self.chk.rule_ids();
+        for c in &self.rtchk {
+            self.rt_seen.extend(c.rule_ids());
+        }
+        let mut ids: BTreeSet<&'static str> = self.chk.rule_ids();
+        ids.extend(self.rt_seen.iter().copied());
         let g = self.port.gn;
         let ctr = format!(
-            "gen={:?} lanes={} cl0={} rx_bytes={} clx_in={} clx_out={} rec={}",
+            "gen={:?} lanes={} cl0={} rx_bytes={} clx_in={} clx_out={} rec={} asym={} rxc={} disc={} rt={} err={}",
             g,
             self.port.n_lanes(),
             self.t_cl0.is_some() as u8,
             self.port.tl_rx.len(),
-            if g == usb4_ll::line::Gen::G4 { self.port.c4_entries } else { self.port.clx.entered },
-            if g == usb4_ll::line::Gen::G4 { self.port.c4_exits } else { self.port.clx.exited },
-            self.port.recoveries
+            if g == usb4_ll::line::Gen::G4 { self.port.c4_entries + self.port.c4_cl0s_in } else { self.port.clx.entered },
+            if g == usb4_ll::line::Gen::G4 { self.port.c4_exits + self.port.c4_cl0s_out } else { self.port.clx.exited },
+            self.port.recoveries,
+            self.port.asym_done,
+            self.port.rx_comp as u8 + self.rxc_polled as u8,
+            self.port.disconnects,
+            self.n_rt,
+            self.err_t.is_some() as u8 + self.sync_err_done as u8
         );
         if self.trace {
             for (t, m) in self.port.log.clone() {
@@ -146,7 +186,7 @@ impl Usb4LlHost {
         }
         match fail {
             Some(r) => io.print(&format!("USB4LL E2E FAIL [{}]: {r}\n", self.inst)),
-            None if !ids.is_empty() => io.print(&format!("USB4LL E2E FAIL [{}]: {} rule violation(s)\n", self.inst, self.chk.violations().len())),
+            None if !ids.is_empty() => io.print(&format!("USB4LL E2E FAIL [{}]: {} rule violation(s)\n", self.inst, self.chk.violations().len() + self.rtchk.iter().map(|c| c.hits().len()).sum::<usize>())),
             None => io.print(&format!("USB4LL E2E PASS [{}] {ctr}\n", self.inst)),
         }
         io.print(&format!("USB4LL RULES [{}] {}\n", self.inst, ids.iter().cloned().collect::<Vec<_>>().join(" ")));
@@ -176,14 +216,28 @@ impl Foreign for Usb4LlHost {
         cfg.ll.cl0s_enable = pi("CL0S", 0) != 0;
         cfg.ll.cl1_enable = pi("CL1", 0) != 0;
         cfg.ll.cl2_enable = pi("CL2", 0) != 0;
+        cfg.retimers = pi("RTS", 0) as u8;
+        let asym = pi("ASYM", 0) != 0;
+        if asym {
+            cfg.cable_asym = true;
+            cfg.asym3tx = true;
+            cfg.asym3rx = true;
+            // the partner of the initiator accepts the transition: Target Asymmetric Link 1 (3 transmitters)
+            if pi("PEER", 0) != 0 {
+                cfg.ll.target_asym = 1;
+            }
+        }
         let clx = pi("CLX_US", 0) as u64;
         cfg.clx_delay = (clx != 0).then_some(clx * US);
         let ex = pi("CLX_EXIT_US", 0) as u64;
         cfg.clx_exit_delay = (ex != 0).then_some(ex * US);
+        if let Some(ns) = init.plusarg("U4L_CLX_EXIT_NS=").and_then(|v| v.parse::<u64>().ok()) {
+            cfg.clx_exit_delay = Some(ns * usb4_ll::t::NS);
+        }
         // +U4L_FAULT=n is the fault of Port A, +U4L_FAULTB=n that of the PEER instance (Port B); the parameter FAULT is the default
         let fk = if pi("PEER", 0) != 0 { "U4L_FAULTB=" } else { "U4L_FAULT=" };
         cfg.fault = init.plusarg(fk).and_then(|v| v.parse::<u32>().ok()).unwrap_or(pi("FAULT", 0) as u32);
-        let chk_cfg = CheckCfg { tscale: cfg.tscale, a_is_dfp: cfg.dfp, cable_gen3: cfg.cable_gen3, cable_gen4: cfg.cable_gen4, cable_asym: false, tol: 2 * 1094, ..CheckCfg::default() };
+        let chk_cfg = CheckCfg { tscale: cfg.tscale, a_is_dfp: cfg.dfp, cable_gen3: cfg.cable_gen3, cable_gen4: cfg.cable_gen4, cable_asym: asym, retimers: pi("RTS", 0) as u8, tol: 2 * 1094, ..CheckCfg::default() };
         let lp = |l: usize| LanePorts {
             ik: idx_in(init, &format!("b_k{l}")),
             is: idx_in(init, &format!("b_s{l}")),
@@ -242,6 +296,31 @@ impl Foreign for Usb4LlHost {
             t_scen: None,
             trace: init.test_plusarg("U4L_TRACE"),
             settle_ps: init.plusarg("U4L_SETTLE_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(500) * US,
+            rts: Vec::new(),
+            rtchk: Vec::new(),
+            n_rt: if pi("PEER", 0) != 0 { 0 } else { pi("RTS", 0) as usize },
+            rt_faults: [
+                init.plusarg("U4L_RTFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0),
+                init.plusarg("U4L_RTFAULT2=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0),
+            ],
+            asym_us: if pi("PEER", 0) != 0 { 0 } else { pi("ASYM_US", 0) as u64 },
+            asym_started: false,
+            rxc_us: if pi("PEER", 0) != 0 { 0 } else { pi("RXC_US", 0) as u64 },
+            rxc_t: None,
+            rxc_polled: false,
+            err_us: if pi("PEER", 0) != 0 { 0 } else { pi("ERR_US", 0) as u64 },
+            err_t: None,
+            skew_ns: if pi("PEER", 0) != 0 { 0 } else { init.plusarg("U4L_SKEW_NS=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(pi("SKEW_NS", 0) as u64) },
+            skew: SkewLine::none(),
+            skew_set: false,
+            sync_err_us: if pi("PEER", 0) != 0 { 0 } else { pi("SYNC_ERR_US", 0) as u64 },
+            sync_err_armed: false,
+            sync_err_done: false,
+            stop_ps: init.plusarg("U4L_STOP_MS=").and_then(|v| v.parse::<u64>().ok()).map(|m| m * MS),
+            rt_seen: BTreeSet::new(),
+            asym_seen: 0,
+            read12_at: None,
+            no_read12: init.test_plusarg("U4L_NO_READ12"),
         }
     }
 
@@ -273,6 +352,65 @@ impl Foreign for Usb4LlHost {
         }
         b.sb = if io.input_has_x(self.in_sb) { None } else { Some(io.input_u64(self.in_sb) & 1 == 1) };
         b.ssc = io.input_u64(self.in_ssc) & 1 == 1;
+        // Re-timers on the line (this instance applies them to both directions), lane skew and line errors of what Port A receives
+        if self.n_rt > 0 && self.rts.is_empty() && self.port.phase == Phase::Lanes && matches!(self.port.gn, Gen::G2 | Gen::G3 | Gen::G4) {
+            for k in 1..=self.n_rt {
+                let rt = LaneRt::new(self.port.gn, k, self.n_rt, self.port.n_lanes().max(2), self.rt_faults.get(k - 1).copied().unwrap_or(0));
+                self.rtchk.push(LaneRtChk::new(self.port.gn, &rt, self.port.n_lanes().max(2)));
+                self.rts.push(rt);
+            }
+        }
+        let b_raw = b;
+        for i in (0..self.rts.len()).rev() {
+            let o = self.rts[i].push(t, 1, &b);
+            self.rtchk[i].feed(t, 1, &b, &o);
+            b = o;
+        }
+        if self.skew_ns != 0 && !self.skew_set && self.port.phase == Phase::Lanes {
+            self.skew_set = true;
+            let d = max_ticks(self.skew_ns * usb4_ll::t::NS, self.port.tick_ps());
+            self.skew.set([0, d, d]);
+        }
+        let b = self.skew.push(&b);
+        let mut b = b;
+        if self.sync_err_armed && !self.sync_err_done && b.lane[0].kind == Kind::Blk {
+            self.sync_err_done = true;
+            b.lane[0].s = 0;
+            self.chk.note_line_error(1, t);
+        }
+        if self.err_t.is_none() && self.err_us != 0 && self.t_cl0.is_some_and(|t0| t >= t0 + self.err_us * US) {
+            self.err_t = Some(t);
+            self.port.rx_inject = true;
+            self.chk.note_line_error(1, t);
+            self.chk.note_line_unc(1, t);
+        }
+        if self.err_us != 0 && self.t_cl0.is_some() && self.port.tl_tx.len() < 4000 {
+            self.port.tl_tx.extend([0xDE, 0xAD, 0xBE, 0xEF].repeat(200));
+        }
+        if self.sync_err_us != 0 && !self.sync_err_armed && self.t_cl0.is_some_and(|t0| t >= t0 + self.sync_err_us * US) {
+            self.sync_err_armed = true;
+        }
+        if self.asym_us != 0 && !self.asym_started && self.t_cl0.is_some_and(|t0| t >= t0 + self.asym_us * US) {
+            self.asym_started = true;
+            self.port.cfg.ll.target_asym = 2;
+            self.port.cfg.ll.start_asym_flow = true;
+        }
+        if self.rxc_us != 0 && self.rxc_t.is_none() && t >= self.rxc_us * US {
+            let m = RxcMeta { port: 0, adapter: 0, tx_state: 0, clock_switch: false }.to_dw();
+            if self.port.set_rx_compliance(m).is_some() {
+                self.rxc_t = Some(t);
+                self.chk.rxcm_hook_op(0, t, 0);
+            }
+        }
+        // after an asymmetric transition each Port reads register 12 of its partner (Asymmetric Decision, U4L-A6)
+        if self.asym_seen < self.port.asym_done {
+            self.asym_seen = self.port.asym_done;
+            self.read12_at = Some(t + 20 * US);
+        }
+        if self.read12_at.is_some_and(|tr| t >= tr) && !self.no_read12 {
+            self.read12_at = None;
+            self.port.sb.send(&Txn::at_read(12, 3));
+        }
         let a = self.port.step(t, &b);
         self.cur_tick = self.port.tick_ps();
         self.last_out = a;
@@ -281,7 +419,7 @@ impl Foreign for Usb4LlHost {
             self.drive(io, &a, tick);
             return;
         }
-        self.chk.feed(t, &a, &b);
+        self.chk.feed(t, &a, &b_raw);
         self.report(io);
         // scenario control
         let n = self.port.n_lanes();
@@ -297,8 +435,36 @@ impl Foreign for Usb4LlHost {
             self.rec_started = true;
             self.port.cfg.ll.initiate_gen4_recovery = true;
         }
-        let scen_done = if self.scen_clx {
-            (if g4 { self.port.c4_exits >= 1 } else { self.port.clx.exited >= 1 }) && all_cl0
+        if let Some(tr) = self.rxc_t {
+            // RX Compliance scenario: the Completion Data is polled 300 us after the operation, then the run ends (the Link never reaches CL0: the test equipment does not train)
+            if t >= tr + 300 * US && !self.rxc_polled {
+                self.rxc_polled = true;
+                let d = self.port.rx_compliance_completion();
+                self.chk.rxcm_hook_completion(0, t, d);
+                self.report(io);
+                if self.t_first_viol.is_none() && !self.chk.violations().is_empty() {
+                    self.t_first_viol = Some(t);
+                }
+            }
+            if self.rxc_polled && self.t_first_viol.is_none() && t >= tr + 400 * US && self.stop_ps.is_none_or(|s| t >= s) {
+                self.finish(io, t, None);
+                return;
+            }
+        }
+        if let Some(sp) = self.stop_ps {
+            if t >= sp && self.t_first_viol.is_none() {
+                self.finish(io, t, None);
+                return;
+            }
+        }
+        let scen_done = if self.asym_us != 0 {
+            self.port.asym_done >= 1 && all_cl0
+        } else if self.err_us != 0 {
+            self.port.recoveries >= 1 && all_cl0
+        } else if self.sync_err_us != 0 {
+            self.sync_err_done && all_cl0 && self.t_cl0.is_some_and(|t0| t >= t0 + (self.sync_err_us + 200) * US)
+        } else if self.scen_clx {
+            (if g4 { self.port.c4_exits + self.port.c4_cl0s_out >= 1 } else { self.port.clx.exited >= 1 }) && all_cl0
         } else if self.rec_us != 0 {
             self.port.recoveries >= 1 && all_cl0
         } else {
@@ -308,15 +474,22 @@ impl Foreign for Usb4LlHost {
             self.t_scen = Some(t);
         }
         // a CLx scenario ends 100 us after the first completed exit (the Port enters the low power state again and again, so CL0 never lasts run_us)
-        let settled = if self.scen_clx || self.rec_us != 0 {
-            self.t_scen.is_some_and(|ts| t >= ts + 100 * US)
+        let settled = if self.scen_clx || self.rec_us != 0 || self.asym_us != 0 || self.err_us != 0 || self.sync_err_us != 0 {
+            // an asymmetric transition is followed by two register reads: 400 us
+            self.t_scen.is_some_and(|ts| t >= ts + if self.asym_us != 0 { 400 } else { 100 } * US)
         } else {
             scen_done && self.t_cl0.is_some_and(|t0| t.saturating_sub(self.port.lane[0].t_enter) >= self.run_ps && t >= t0)
         };
-        let out = a;
+        let mut out = a;
+        for i in 0..self.rts.len() {
+            let o = self.rts[i].push(t, 0, &out);
+            self.rtchk[i].feed(t, 0, &out, &o);
+            out = o;
+        }
         let tick = self.cur_tick;
         self.drive(io, &out, tick);
-        if self.t_first_viol.is_none() && !self.chk.violations().is_empty() {
+        let rt_hits = self.rtchk.iter().any(|c| !c.hits().is_empty());
+        if self.t_first_viol.is_none() && (!self.chk.violations().is_empty() || rt_hits) {
             self.t_first_viol = Some(t);
         }
         if let Some(tv) = self.t_first_viol {
@@ -330,7 +503,7 @@ impl Foreign for Usb4LlHost {
             let ok_bytes = self.port.tl_rx.len() >= 64 && self.port.tl_rx.chunks(4).all(|c| c.len() < 4 || c == usb4_ll::line::IDLE_PACKET || n == 2);
             let r = if ok_bytes { None } else { Some("no Idle Packets received".to_string()) };
             self.finish(io, t, r);
-        } else if t > self.watch_ps {
+        } else if t > self.watch_ps && self.stop_ps.is_none() && self.rxc_t.is_none() {
             self.finish(io, t, Some(format!("watchdog ({} ps) without the scenario ending", self.watch_ps)));
         }
         let _ = (&self.expect_gen, self.rx_checked, self.rx_idle_ok, &self.seen_ids, self.started);

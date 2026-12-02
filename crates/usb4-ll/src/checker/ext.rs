@@ -247,7 +247,7 @@ impl Checker {
             if !matches!(self.gnr[d], Some(Gen::G2) | Some(Gen::G3)) {
                 continue;
             }
-            if self.ext.rxc.on[d] {
+            if self.rxc_active(d, t) {
                 // RX Compliance mode: the Training timeouts are disabled (U4L-K1)
                 continue;
             }

@@ -70,7 +70,15 @@ In (each has named rules, negative tests, at-limit tests and ps-exact limits whe
 * Sideband channel: Symbol / Transaction encoding, LT / ELT / AT / RT, DLE stuffing, CRC-16, the receive state machine of Table 4-14, the SB register space incl. Link Configuration register 12 with the Gen 4
   asymmetric mapping, TxFFE registers 13 / 14; Broadcast RT parameters; Table 4-30 decisions.
 * Lane Initialization phases 1 - 5 at Gen 2 / 3 / 4, the Lane Adapter state machine (CLd, Training with its sub-states, CL0, Lane Bonding), CL0s / CL1 / CL2 entry and exit at Gen 2 / 3, CL1 / CL2 at Gen 4.
-* Gen 4 Link Recovery (4.4.7) with the ECN timing (tRecoveryResponse, tRecoveryTxOff, tRecoveryAbort).
+* Gen 4 Link Recovery (4.4.7) with the ECN timing (tRecoveryResponse, tRecoveryTxOff, tRecoveryAbort), raised by the Port itself on an RS-FEC Decoder Error or a De-skew Buffer Error (`port/rec.rs`),
+  with tRecoveryRxErr (150 us) and tRecoveryTLPause (13 us) checked (`U4L-R4`, `U4L-R5`, section 15).
+* Gen 4 CL0s (TX alone, RX alone), the CL_OFF series of a Link with Re-timers (Index 1 .. N), the CL0s exit flow (24 CL0s_EXIT Ordered Sets per phase, TS1 .. TS4, `port/clx4.rs`), the Gen 4 CLx exit timers
+  (tWarmupCL1 / CL2, tTrainingError; `U4L-H3 .. H10`, `checker/lp4.rs`).
+* Gen 4 asymmetric Link transitions, the four flows Symmetric to 3 receivers / 3 transmitters and back (UNBOND, CL_OFF of the switching lane, LT_SwitchRx2Tx / LT_SwitchAck, tSwitchAck, tActivateNewTx,
+  the training of the new lane, the De-skew Block over all lanes, register 12 after the transition; `port/asym.rs`, `checker/asym.rs`, `U4L-A1 .. A7`, section 14).
+* SET_RX_COMPLIANCE (`port/rxc.rs`, `checker/rxc.rs`, `U4L-K2 .. K5`, section 16) including the Re-timer Completion Data of the ECN (`lane_rt.rs`).
+* The lane behaviour of on-board Re-timers (`lane_rt.rs`: forwarding with tLatency, the shutdown on the CL_OFF Index, LFPS wake; `LaneRtChk`, `U4L-X3 .. X5`, section 17) on Links with one and two Re-timers.
+* Gen 2 / Gen 3 training timers (tTrainingAbort1 / 2, tTrainingError; `U4L-D3`, `U4L-D4`) and lane-to-lane skew at the transmitter and receiver (`skew.rs`, `U4L-D1`, `U4L-D2`, CTS TD 4.020, 4.043).
 * Compliance patterns of SET_TX_COMPLIANCE (`comp.rs`: PRBS31 / 15 / 9 / 7, SQ2 .. SQ128, PRBS11, PRTS7, PRTS19, STAIRS112, SQ224) and their checker.
 * The sideband behaviour of a Re-timer (Index assignment, Addressed RT handling) at Transaction level (`retimer.rs`).
 
@@ -113,25 +121,27 @@ A SBTX low longer than any Symbol can be low (more than 10 UI) is a Disconnect (
 
 * `port.rs`: Lane Initialization Phases 1 - 5 (4.1.2), the Lane Adapter (CLd, Training with its sub-states at Gen 2 / 3 and Gen 4, CL0, Lane Bonding, CL0s / CL1 / CL2 in `port/clx.rs` (Gen 2 / 3) and
   `port/clx4.rs` (Gen 4 CL1 / CL2), Link Recovery in `port/rec.rs`), the TxFFE register flows (4.1.2.5), Table 4-30 decisions (`port::decide`, shared with the checker). Fault injection by `Cfg::fault`
-  (`port::fault`, ids 1 .. 39), one local defect each; the same ids are the Carcilator `+U4L_FAULT` / `+U4L_FAULTB` plusargs.
-* `checker.rs`: both directions of the line; the rules of `rules.md` (68). The limits come from `t.rs` (Table 4-73, Table 3-33, Table 3-32), each constant names its source.
+  (`port::fault`, ids 1 .. 71), one local defect each; the same ids are the Carcilator `+U4L_FAULT` / `+U4L_FAULTB` plusargs.
+* `checker.rs`: both directions of the line; the rules of `rules.md` (96). The limits come from `t.rs` (Table 4-73, Table 3-33, Table 3-32), each constant names its source.
 * **Time scale (defined here)**: the timers of 1 ms and above (tLTPhase4 25 ms, tLaneParams 1 .. 5 ms, tATTimeout 100 ms, tCmdResponse 50 ms, tRecoveryAbort 10 ms, tTrainingAbort ...) are divided by `Cfg::tscale` /
   `CheckCfg::tscale`; the specification values run with `tscale 1`. A Broadcast RT takes 80 us on the wire, so its interval never goes below 250 us (max 300 us): defined here.
   Timers below 1 ms (every limit of the lane datapath) are never scaled.
-* **Tests** (`crates/usb4-ll/tests/`): known answers (`rs`, `scr23`, `gen4`, `enc23`, `sb`), clean links (`init`, `gen4_init`, `clean`, `clx23`, `iface`), one negative per rule (`neg`, `neg_sb`, `neg_clx`, `neg_clx4`,
-  `neg_rec`, `neg_comp`, `neg_rt`; a fault run counts only when exactly its rule appears), the boundary tests that pin every field value and limit one step either side (`boundary_sb`, `boundary_g23`, `boundary_order`,
-  `boundary_clx`, `boundary_g4`, `boundary_g4b`, `boundary_init`, `boundary_rt`: synthetic streams built with the codecs, so a case costs microseconds), and the gates `catalogue` (rules.md equals the enum, every
+* **Tests** (`crates/usb4-ll/tests/`): known answers (`rs`, `scr23`, `gen4`, `enc23`, `sb`), clean links (`init`, `gen4_init`, `clean`, `clx23`, `iface`, `clx4_lp`, `asym`, `skew_rx`), one negative per rule (`neg`, `neg_sb`,
+  `neg_clx`, `neg_clx4`, `neg_clx4b`, `neg_rec`, `neg_rec2`, `neg_comp`, `neg_rt`, `neg_rtlane`, `neg_train`, `neg_asym`, `neg_rxc`; a fault run counts only when exactly its rule appears), the boundary tests that pin every
+  field value and limit one step either side (`boundary_sb`, `boundary_g23`, `boundary_order`, `boundary_clx`, `boundary_g4`, `boundary_g4b`, `boundary_init`, `boundary_rt`, `boundary_lp4`, `boundary_train`,
+  `boundary_asym`, `boundary_rec2`: synthetic streams built with the codecs or the event interface of the checker, so a case costs microseconds), and the gates `catalogue` (rules.md equals the enum, every
   rule id is quoted by a negative test) and `cts_map`. The mutation report is `docs/ref/usb4-ll/mutation-report.md`.
 * **Carcilator** (`tools/usb4-ll/run_all.sh`): the Rust Port A with the checker and a partner on the pins of a generated SV testbench. Partners: the SystemVerilog link partner `rtl/usb4_ll_ref/usb4_ll_ref.sv`
-  (Gen 3, one lane, no RS-FEC, CL1 responder; configs `sv`, `svclx` with `+FAULT=1..10` defects of its own) and a second Rust Port (configs `g3 g3fec g3x2 g2 g2x2 g4 cl1 cl1fec cl2 cl0s clx2 g4clx g4rec`, faults by
-  `+U4L_FAULT` / `+U4L_FAULTB`). Every run is PASS or `FAIL:<rule ids>` and must match exactly; `run_all.sh sweep` repeats every PASS config with 20 seeds (`+U4L_SEED`, start skew and CLx timing jitter).
+  (Gen 3, one lane, no RS-FEC, CL1 responder; configs `sv`, `svclx` with `+FAULT=1..10` defects of its own) and a second Rust Port (configs `g3 g3fec g3x2 g2 g2x2 g4 cl1 cl1fec cl2 cl0s clx2 g4clx g4rec g4cl0s g4asym
+  g4rxc g3rxc g4err g3skew g3train g4rt1 g4rt2 g3rt2 g2rt1`, faults by `+U4L_FAULT` / `+U4L_FAULTB`; Re-timers `+U4L_RTFAULT`, `+U4L_RTFAULT2`). The host instance applies the Re-timer chain (`RTS`), lane skew (`SKEW_NS`),
+  one injected uncorrectable block (`ERR_US`) or illegal sync header (`SYNC_ERR_US`), SET_RX_COMPLIANCE (`RXC_US`) and the asymmetric transition (`ASYM`, `ASYM_US`) to its own Port. Every run is PASS or `FAIL:<rule ids>` and must match exactly; `run_all.sh sweep` repeats every PASS config with 20 seeds (`+U4L_SEED`, start skew and CLx timing jitter).
 
 ## 8. "defined here"
 
 Lane interface and its clock (6600 ps / 1094 ps per unit, section 1); payload wire order; the first-Set marker `f`; SSC as an event pin; the START_RS_FEC marker as a RAW unit; time scale `tscale`; Broadcast RT interval floor;
 tolerance `tol` of the checker (0 = ps-exact; the Rust Pair tests use 2 ticks because the line quantises edges to the tick); `tCLxRequest` counted from the first request of a run; the Transport Layer of the tests sends Idle
 Packets only (rule C11); preset 7 as the TxFFE request; tEnterLFPS3 read as microseconds (the unit is lost in the text dump); the Gen 4 CLx entry sends all 126 CL_OFF (the specification lets a transmitter replace the last 102
-by Data Sets) and each Port initiates the entry of its own transmitters (CL1 / CL2 = both did; CL0s TX / RX alone is not modelled); a Link Recovery response is measured to the first bit of the ELT_Recovery (three Symbols = 30 UI,
+by Data Sets) and each Port initiates the entry of its own transmitters (CL1 / CL2 = both did; CL0s TX / RX alone: one Port initiates, the other stays in CL0s); a Link Recovery response is measured to the first bit of the ELT_Recovery (three Symbols = 30 UI,
 as the table says "first bit"); a Disconnect is an SBTX low longer than 10 UI; the Re-timer model works on Transactions, not on pins; a Gen 4 recovery test runs the timers of 1 ms and above at `tscale 5`.
 
 ## 9. ECNs (all read; "folded" = the "To" text is in the November 2025 CLEAN text and the rule follows it)
@@ -141,12 +151,12 @@ as the table says "first bit"); a Disconnect is an SBTX low longer than 10 UI; t
 | SLOS1 Pattern in SET_TX_COMPLIANCE to Optional (V1, V2) | folded (Table 8-66, pattern 1111b optional); `comp.rs` has no SLOS1 pattern |
 | Adding Minimum SLOS time on CLx Exit (V1, V2) | folded (tTxSLOS in Table 4-73); not checked, section 11 |
 | Adding Timing Requirements for CLx Exit | folded (4.2.1.3.2.2 tLFPStoTS3); the Gen 2 / 3 exit LFPS counts are checked (`U4L-L9`), tLFPStoTS3 itself is not |
-| CLx Exit Timeouts | folded (tTrainingAbort2, tTrainingError in the exit flows); the Gen 4 Port restarts training without a timeout, not checked |
+| CLx Exit Timeouts | folded and checked: Gen 2 / 3 tTrainingError / tTrainingAbort (`U4L-D3`, `U4L-D4`), Gen 4 tTrainingError of a CLx exit ends in a Link Recovery 480 .. 700 us after the exit began (`U4L-H10`) |
 | LFPS Handshake on CLx Exit Flow | folded (4.2.1.6.5.4): the Gen 4 exit uses the LFPS handshake of Lane Initialization (16 cycles after detection), checked by `U4L-I7 .. I9` |
-| Gen4 Link Recovery Timing Constraints | folded and checked (`U4L-R1`, `U4L-R2`); tRecoveryRxErr / tRecoveryTLPause need a Transport Layer and error injection into a running link: not checked |
-| Updating Sideband Register 12 on Asymmetric Transitions | folded (Table 4-20 Asymmetric Decision text); the decisions are computed (`decide`) and checked (`U4L-I5`), the TxFFE mapping switch is tested (`SbRegs::set_map14`) |
-| SET_RX_COMPLIANCE Operation Data for Re-timer | folded (Table 8-68); not modelled |
-| Error Cases and Recovery | folded (Table 4-67); Link Recovery as an error response is triggered by `initiate_recovery` only, the Port does not raise it from an RDE by itself |
+| Gen4 Link Recovery Timing Constraints | folded and checked (`U4L-R1`, `U4L-R2`, and with errors injected into a running link `U4L-R4` tRecoveryRxErr, `U4L-R5` tRecoveryTLPause) |
+| Updating Sideband Register 12 on Asymmetric Transitions | folded (Table 4-20 Asymmetric Decision text); the decisions are computed (`decide`) and checked (`U4L-I5`); after a transition the Port updates Asymmetric Decision (Tx) / (Rx) from the Negotiated Link Width and the checker reads it (`U4L-A6`); the TxFFE mapping switch is tested (`SbRegs::set_map14`) |
+| SET_RX_COMPLIANCE Operation Data for Re-timer | modelled: Receiver State 010b is "ready for Clock Switch" at a Re-timer (`LaneRt::set_rx_compliance`, the Clock Switch field moves the Channel to Forwarding), "ready for SSC activation" at a Router; checked by `U4L-K3`, `U4L-K4` |
+| Error Cases and Recovery | folded (Table 4-67); a Gen 4 Port raises Link Recovery by itself on an RDE and a DBE (`link_error4`, `deskew_note`) and on a Timeout Error of a CLx exit; the Gen 4 OSE is optional and only counted (`err_log`) |
 | Change the conditions to clear Start TxFFE bit | folded (Table 4-23); the Gen 4 flow of `port.rs` clears it after Request Done = 0 |
 | Removing Requirement to Check Return/Bounce Bit (+ Update) | the checker checks the transmitter field only (Table 4-7: shall be 0), never a receiver |
 | CLx Latency Tolerance Enhancement, TMU ECNs, Notification Packet Retry Limit, Gen T ECNs, PCIe Segment, DP Clock Sync, NVM / Reset Router Operation, Receiver Multi Error-Bursts | Transport / Configuration / electrical layer: out of scope |
@@ -158,18 +168,18 @@ as the table says "first bit"); a Disconnect is an SBTX low longer than 10 UI; t
 
 ## 11. Not modelled or only partly covered, with reasons
 
-* **Gen 4 CL0s (TX / RX alone), the Re-timer index of CL_OFF (Index above 0t), the Gen 4 CLx exit timers (tWarmupCL1 / CL2, tTrainingError), asymmetric Links (UNBOND, LT_SwitchRx2Tx; the decision of Table 4-30
-  is computed and checked), SET_RX_COMPLIANCE state machine**: not implemented; the CTS rows in `cts-map.tsv` say so.
-* **Re-timer on the line**: the Re-timer model (`retimer.rs`) forwards and answers sideband Transactions and is checked against the Re-Timer Specification rules X1 / X2; the Re-timer's lane behaviour (CL_WAKE,
-  clock switch, forwarding of Ordered Sets) is not modelled, and the line checker has no per-segment view of a Link with Re-timers.
-* **Link Recovery triggers**: the Port enters recovery through `Cfg::ll.initiate_gen4_recovery`; detecting an RDE / OSE / DBE and the tRecoveryRxErr / tRecoveryTLPause limits are not tied to it.
-* **Link errors and timers of Gen 2 / 3 training** (tTrainingError, tTrainingAbort, CL0s exit errors), receive-side error handling beyond counting (`err_log`).
-* **Compliance**: the Port sends the pattern after `Cfg::comp` is set (Pattern field of SET_TX_COMPLIANCE); the Port Operation handshake itself (SET_TX_COMPLIANCE written through the sideband / configuration space), the
-  lane-by-lane pattern assignment, and SET_RX_COMPLIANCE with BER counting are not modelled. PRBS7 matches the example of Table 8-66.
+* **Re-timers**: `lane_rt.rs` is a transparent forwarder with tLatency, the shutdown on the CL_OFF Index and the LFPS wake. A Re-timer does not run its own TS1 / TS2 handshake per Port during a CLx exit (4.2.4.3.2), does
+  not generate its own training sequences in Lane Initialization (the Ports' training runs end to end through the delay line, the sideband Transactions go direct and through the Transaction-level model `retimer.rs`),
+  and does not take part in an asymmetric transition (the Link with Re-timers is symmetric); a Gen 2 / 3 Re-timer is transparent in every state (no CL_WAKE / clock-switch states).
+* **SET_RX_COMPLIANCE**: the Port enters and leaves RX Compliance mode, skips the LFPS handshake at Gen 4 and reports the Receiver State; the Receiver State 001b / 010b are derived from the Port's own progress (defined here),
+  not from a test equipment that sends PRBS11 / PRTS7 / PRTS19, and no BER is counted. The operation itself is a Configuration Layer Port Operation: the harness delivers it through `Port::set_rx_compliance`.
+* **Link Recovery triggers**: RDE and DBE start the recovery; the Gen 4 OSE (optional in Table 4-67) is only counted. The Carcilator run injects an uncorrectable block, not every error pattern.
+* **Gen 2 / 3**: the CL0s exit error flow (CTS 4.038), the link-error flows 4.037 / 4.040 / 4.041 beyond what the negatives pin, tBonding expiry.
+* **Compliance**: the pattern after `Cfg::comp` (SET_TX_COMPLIANCE) is generated and checked; the Port Operation handshake of SET_TX_COMPLIANCE itself and BER counting are not modelled. PRBS7 matches the example of Table 8-66.
 * Sleep and wake (4.5), the Scrambler Re-Synchronization debug feature (4.4.8), lane margining, BER Port Operations other than the pattern generators: Configuration-Space protocols / debug / electrical.
 * TxFFE negotiation content: one request cycle with a fixed preset; the receiver "evaluation" is immediate.
-* Skew between lanes is zero on the line model, so the receive-side de-skew (CTS 4.020, 4.043) is not exercised.
 * The SystemVerilog partner is Gen 3, one lane, no RS-FEC and answers CL1 only: it is a second independent implementation of Lane Initialization, SLOS / TS / CL0 and the CL1 exchange, not of the whole Logical Layer.
+  Gen 2, Gen 4, two lanes, RS-FEC and CL0s / CL2 are exercised by the Rust partner only.
 
 ## 12. Running
 
@@ -178,3 +188,33 @@ tools/usb4-ll/test.sh                  # cargo test + clippy -D warnings (usb4-l
 tools/usb4-ll/run_all.sh               # Carcilator end-to-end runs, PASS and FAIL:<rule> (CARC / CARC_SRC select the Carcilator build)
 tools/usb4-ll/run_all.sh sweep         # 20 seeds of every PASS configuration
 ```
+
+## 14. Asymmetric transitions (USB4 4.2.2.5, 4.2.2.6; CTS TD 4.105, 4.106)
+
+`port/asym.rs` runs both roles of the four flows (Symmetric to 3 receivers, 3 transmitters to Symmetric, Symmetric to 3 transmitters, 3 receivers to Symmetric; `tests/asym.rs`): the initiator (the Port whose Connection
+Manager set `LlConfig::start_asym_flow` with `target_asym`) sends the UNBOND block (120 UNBOND Ordered Sets + 6 Redundancy Sets, the blocks after it are distributed over one lane less), CL_OFF with CLx State 1t on the
+switching lane (126 Ordered Sets, one more run per Re-timer), goes off and sends LT_SwitchRx2Tx. The partner answers LT_SwitchAck after tSwitchAck (defined here: 2 ms inside 1 ms .. 10 ms), starts LFPS on its new
+transmitter tActivateNewTx (defined here 1.5 ms, minimum 1 ms) after the end of the LT_SwitchAck, and runs the CL0s exit flow on that one lane (24 CL0s_EXIT per phase, TS1 .. TS4 with Counters 0h .. Fh); the initiator
+uses the new receiver from the De-skew Block, which the responder sends over all lanes. Register 12 then reports the new Asymmetric Decision (ECN). Rules: `U4L-A1` UNBOND block, `U4L-A2` CL_OFF of the switching lane,
+`U4L-A3` LT_SwitchRx2Tx / LT_SwitchAck order and tSwitchAck, `U4L-A4` tActivateNewTx, `U4L-A5` De-skew Block over all lanes, `U4L-A6` register 12, `U4L-A7` tTrainingAbort1 (a transition that hangs ends in a Disconnect,
+never earlier). The timer limits are at the limit and one picosecond beyond in `boundary_asym.rs` (event interface `asym_hook_*`), one faulty Port per rule in `neg_asym.rs`, the Carcilator config `g4asym`.
+
+## 15. Link Recovery from errors, Gen 2 / 3 training timers, skew
+
+* `U4L-R4` / `U4L-R5`: a Port that detects an uncorrectable RS-FEC block starts the recovery at once (tRecoveryRxErr 150 us to the last bit of the ELT_Recovery) and stops Transport Layer packets within tRecoveryTLPause
+  (13 us = PENDING_HP_TIMER 20 us minus 7 us; the model's Transport Layer sends 4-byte packets, defined here). `Port::rx_inject` is the error channel of the tests; the Carcilator config `g4err`.
+* `U4L-D1` transmit skew (26 ns), `U4L-D2` a restart needs a cause (the receiver tolerates 44 ns), `U4L-D3` tTrainingAbort1 / 2 (the Disconnect is neither earlier than the minimum nor later than 1.5 times), `U4L-D4`
+  tTrainingError (Timeout Error, back to Training.LOCK1, 480 .. 700 us). Lane skew is a per-lane delay (`skew.rs`) on the line (`Pair::skew`, host `SKEW_NS`).
+
+## 16. RX Compliance (USB4 8.3 SET_RX_COMPLIANCE, Tables 8-67 / 8-68)
+
+`Port::set_rx_compliance(meta)` takes the Operation Metadata (`RxcMeta`: Port, Adapter RX0 .. RX2, Transmitter State, Clock Switch) and returns the Completion Data of a Gen 4 Link. In RX Compliance mode the Training to CLd
+timeouts of 4.2.1.3.3 are disabled until SBRX was low for tDisconnectRx, and a Gen 4 Port enables its receivers without the LFPS handshake. Rules: `U4L-K2` (no timeout abort in the mode), `U4L-K3` (Completion Data: Receiver
+State 000b .. 010b, reserved bits zero, none on a Gen 2 / 3 Link), `U4L-K4` (Receiver State follows the operations), `U4L-K5` (no LFPS). Tests `neg_rxc.rs`, Carcilator `g4rxc`, `g3rxc`.
+
+## 17. Re-timer lanes (Re-Timer Specification 2.0, 4.2, 4.6)
+
+`lane_rt.rs`: `LaneRt` (one Re-timer, both directions) and `LaneRtChk` (its observer). Index of direction A to B is the number of the Re-timer counted from Router A, of B to A counted from Router B. A Re-timer further
+down the chain closes when the upstream transmitter stops after a CL_OFF with a smaller Index went by (defined here). `Pair::with_retimers` (tests) and the host parameter `RTS` put one or two Re-timers on the Link. Rules:
+`U4L-X3` tLatency (50 ns Gen 2, 30 ns Gen 3 / 4), `U4L-X4` no bit or trit added, discarded or changed, `U4L-X5` tRtTxOff 50 .. 150 ns after the first trit of the CL_OFF with the Re-timer's Index. Tests `neg_rtlane.rs`
+(links at Gen 2 / 3 / 4 through one and two Re-timers, Gen 2 / 3 CL0s / CL1 / CL2, Gen 4 CL0s / CL1 / CL2 with every Re-timer shutting down and waking on LFPS), Carcilator `g4rt1 g4rt2 g3rt2 g2rt1`.

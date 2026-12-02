@@ -11,6 +11,8 @@ pub(super) struct RxcChk {
     pub on: [bool; 2],
     pub seen: [[bool; 4]; 2],
     pub t_on: [u64; 2],
+    /// SBRX of this Port went low at the partner's Disconnect: the mode ends tDisconnectRx later.
+    pub off_at: [u64; 2],
 }
 
 impl Checker {
@@ -21,6 +23,7 @@ impl Checker {
             self.ext.rxc.t_on[d] = t;
         }
         self.ext.rxc.on[d] = true;
+        self.ext.rxc.off_at[d] = 0;
         self.ext.rxc.seen[d][(tx_state & 3) as usize] = true;
     }
 
@@ -52,17 +55,22 @@ impl Checker {
 
     /// SBTX of direction `d` fell for a Disconnect that the Port itself drives.
     pub(super) fn rxc_disconnect(&mut self, d: usize, t: u64) {
-        if self.ext.rxc.on[d] {
+        if self.rxc_active(d, t) {
             self.flag(Rule::RxcAbort, t, format!("dir {d}: Disconnect while in RX Compliance mode (the Training timeouts are disabled)"));
         }
         self.ext.rxc.on[d] = false;
         // SBRX of the partner is low now: its RX Compliance mode ends after tDisconnectRx
-        self.ext.rxc.on[1 - d] = false;
+        self.ext.rxc.off_at[1 - d] = t + T_DISCONNECT_RX_MIN;
+    }
+
+    /// The Port that drives direction `d` is in RX Compliance mode at `t`.
+    pub(super) fn rxc_active(&self, d: usize, t: u64) -> bool {
+        self.ext.rxc.on[d] && !(self.ext.rxc.off_at[d] != 0 && t >= self.ext.rxc.off_at[d])
     }
 
     /// A Gen 4 LFPS cycle in direction `d` while the Port is in RX Compliance mode.
     pub(super) fn rxc_lfps(&mut self, d: usize, t: u64) {
-        if self.ext.rxc.on[d] && self.gnr[d] == Some(Gen::G4) && t > self.ext.rxc.t_on[d] {
+        if self.rxc_active(d, t) && self.gnr[d] == Some(Gen::G4) && t > self.ext.rxc.t_on[d] {
             self.flag(Rule::RxcLfps, t, format!("dir {d}: LFPS in RX Compliance mode (receivers are enabled without the LFPS handshake)"));
         }
     }

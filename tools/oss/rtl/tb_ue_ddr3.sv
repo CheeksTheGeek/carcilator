@@ -11,7 +11,7 @@
 module tb;
   parameter int NOPS = 1500;
   parameter int SEED = 7;
-  parameter longint WATCH_US = 40000;
+  parameter longint WATCH_US = 80000;
   parameter int TCK_PS = 10000;
 
   logic clk = 1'b0;
@@ -144,6 +144,10 @@ module tb;
     // final sweep: read every page back in bursts of 16
     for (int pg = 0; pg < NPAGES; pg++) for (int w0 = 0; w0 < PW; w0 += 16) axi_read_check(pg, w0, 16);
     repeat (200) @(posedge clk);
+    begin   // +IDLE_US=<n>: keep the clock and the controller's refresh running for n us after the traffic (the refresh interval drift of docs/ref/oss-ue-ddr3.md shows only after ~22 ms)
+      longint idle_us;
+      if ($value$plusargs("IDLE_US=%d", idle_us)) #(idle_us * 64'd1000000);
+    end
     if (errors == 0) $display("UE-DDR3: PASS (%0d bytes checked, %0d bursts written, %0d read)", words_checked, nwrites, nreads);
     else $display("UE-DDR3: FAIL (%0d errors)", errors);
     $finish;

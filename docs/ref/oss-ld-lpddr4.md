@@ -40,17 +40,27 @@ before and after the data cycle, `DQSPattern` is a free-running 16-slot pattern 
 serialiser, so the pad is enabled with the pattern already toggling). `+WRPHASE=3` / `5` (earlier lane) move the whole picture by one tCK per phase step and do not remove the edges.
 
 LiteDRAM's own simulator (`litedram/phy/lpddr4/sim.py`, `DQSWrite`) only compares DQS against the burst counter during the 16 slots of a burst, so the extra edges are invisible to it: `LPDDR4SimPHY` is a
-functional PHY for that simulator, not a timing-accurate one. The other LiteDRAM LPDDR4 PHYs: `DoubleRateLPDDR4SimPHY` (same `DQSPattern` and oe logic), `S7LPDDR4PHY` / `A7` / `K7` / `V7` (Xilinx 7-series
-OSERDESE2 / ISERDESE2 / IDELAYE2 primitives, and `oe_delay_dqs` there delays the DQS enable differently, `TappedDelayLine(oe, 2)` in sys2x). That is the only more accurate path and it needs those primitives; the
-owner's rule is no vendor simulation model (our OSS benches use behavioural stand-ins written from a primitive's ports), and the strobe enable of that path would then be whatever our own OSERDESE2
-stand-in does, which would test the stand-in, not LiteDRAM: it was not used.
+functional PHY for that simulator, not a timing-accurate one.
+
+Is there a more accurate LiteDRAM LPDDR4 path? Checked in the source: every LPDDR4 PHY inherits `LPDDR4PHY` (`basephy.py`), which holds the `DQSPattern` (the 7 + 5 + 4 slot preamble pattern and the postamble
+pattern) and the `dqs_oe = preamble | dq_oe | postamble` logic; `DoubleRateLPDDR4SimPHY` and `S7LPDDR4PHY` / `A7` / `K7` / `V7` only change serialisation and delays (the 7-series PHY's `oe_delay_dqs` is
+`TappedDelayLine(oe, 2)` in sys2x, a pure delay of the enable, and the OSERDESE2 tri-state timing). So no LiteDRAM LPDDR4 PHY avoids the extra strobe pattern in logic; whether the pad of the 7-series PHY
+shows the early edges depends on how the enable's delay and the OSERDESE2 T path line up with the strobe data, which can only be shown by simulating those primitives. That is possible (the `tools/litedram`
+DDR4 flow stages the Vivado unisims, with stand-ins for the encrypted SecureIP) and was not done here: 7-series OSERDESE2 / ISERDESE2 / IDELAYE2 / IOBUF(DS) would have to be staged or stand-in modelled, and
+LiteDRAM's S7 LPDDR4 PHY needs a board of 7-series pads (OBUFDS clock, IOBUFDS strobes) that the generator of this lane does not produce. The simulation PHY result stands as a finding on LiteDRAM's
+simulation PHY, with the rule IDs above.
+
+Reading of the rules (JESD209-4E Figure 25: write preamble 2 nCK, static low): under the strict reading every strobe rising edge before the tDQSS window is a burst start (`tDQSS`, plus `tWPRE` for the
+400 ps of low before the first one, plus `X(write data)` and `WR(strobe)` for what follows). Under a lenient reading (the die ignores strobe edges before the window) the two edges at slots 12 and 14 of the
+preamble pattern (167 191 200, 192 800 ps) lie inside the 2 nCK that must be static low (`tWPRE`), the four edges before them (167 181 600 .. 186 400) precede it, and the seven edges after the burst are
+outside any burst (`WR(strobe)`). No reading makes the output clean: the strobe is toggling in the 2 nCK before the first burst edge.
 
 ## What the gate runs (three runs of one build)
 
 * **A, `LPDDR4SimPHY` as generated.** The first write must violate exactly the four documented rules and nothing else (`WR(strobe)=208 X(write data)=4 tDQSS=8 tWPRE=8`; each rule ID is the die model's own
   and appears on the bench's log, a fault run counts only for its own rule).
-* **B, `+DQSGATE`.** The bench's board-level DQS enable (what a real PHY's DQS tri-state does, LiteDRAM and its pattern unchanged): the pad is Hi-Z until 3200 ps (2 tCK) before the first data strobe edge,
-  driven low for those 2 tCK, carries the PHY's strobe only while `dq_oe` is high and is released 1200 ps after the data cycle. Result: read bitslip scan `0 4 0 0 ...` (only bitslip 1 returns the four words, 4 of 4,
+* **B, `+DQSGATE`.** The bench's board-level DQS enable (what a real PHY's DQS tri-state does, LiteDRAM and its pattern unchanged): the pad is Hi-Z until 3600 ps (2.25 tCK) before the first data strobe edge,
+  driven low for those 3600 ps (2 nCK static low plus 0.25 nCK), carries the PHY's strobe only while `dq_oe` is high and is released 1200 ps after the data cycle. Result: read bitslip scan `0 4 0 0 ...` (only bitslip 1 returns the four words, 4 of 4,
   deterministic), 200 masked / full random writes (every fourth word with a partial byte mask) at addresses `16 + i * 1031` words, all compared: `LD-LPDDR4: PASS (5649 bytes checked, read bitslip 1)`,
   `LPDDR4 VIOLATIONS: 0` over the whole run (initialisation, writes, reads, refreshes).
 * **C, B with `+FLIP_WR=8`** (DQ bit 4 inverted for one write burst on the pads): the data compare reports `LD-LPDDR4: FAIL word 4 byte 0 read 8a want 9a` ... and the model reports 0 violations, so the compare

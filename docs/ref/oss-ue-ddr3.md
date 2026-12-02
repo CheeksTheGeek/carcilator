@@ -15,13 +15,13 @@ each DQS edge, `rddata_valid` = `rddata_en` delayed `TPHY_RDLAT + 1`). The devic
 
 ## Result
 
-`OSS ue-ddr3: PASS`: 1500 random operations plus a sweep of all 16 pages (1021 bursts written, 1508 reads, 30 557 bytes compared), `DDR3 VIOLATIONS: 0` on the whole run (power-up, MRS, ZQCL, the refreshes,
+`OSS ue-ddr3: PASS`: 1500 random operations plus a sweep of all 16 pages (1021 bursts written, 1508 reads, 30 557 bytes compared), `DDR3 VIOLATIONS: 0` over the traffic run (about 3 ms of simulated time) (power-up, MRS, ZQCL, the refreshes,
 every ACT / RD / WR / PRE), and the design's own `SIMULATION` assertions (`ddr3_axi_pmem.v`) enabled (`-DSIMULATION`). The data check can fail: `+PHY_FLIP_WR=3` flips one DQ bit of the third write in the PHY stand-in and the
 bench must report `UE-DDR3: FAIL page .. word .. byte .. read .. want ..` (the script requires it).
 
 ## The stop after 7 operations was the bench, not the controller (root cause)
 
-The earlier lane saw the controller stop after the 7th operation (the AXI read accepted, no R data, later `tREFI(postpone)` from the refresh that never came). Separation, with a trace of `ddr3_core`
+The earlier lane saw the controller stop after the 7th operation (the AXI read accepted, no R data; the earlier lane's 390 `tREFI(postpone)` reports from 22 ms on were taken as a sign of a stuck controller, they are not, see the next section). Separation, with a trace of `ddr3_core`
 (`state_q`, `refresh_q`, `cmd_accept_w`, `ram_req_w`, id-FIFO count) and of the AXI handshakes (`+TR_FROM_US=950 +TR_TO_US=1300` of `tb_ue_ddr3.sv`):
 
 * The controller was **not** deadlocked: after the 7th operation `state_q = IDLE`, `ram_req_w = 0`, id-FIFO count 0, the refresh timer ran and the `PRE all` + `REF` at 959 us were issued normally; the model reported 0 violations.
@@ -33,6 +33,16 @@ The earlier lane saw the controller stop after the 7th operation (the AXI read a
 * Fix (ours): the bench issues bursts of 1, 2, 4, 8 or 16 beats aligned to their size; `-DSIMULATION` is part of the build so the design's assertions would fire on a stimulus defect instead of a silent stall.
   The controller itself needed no change. The one-line summary for the design: it is a sound DDR3 controller for aligned bursts and it does not support unaligned multi-beat INCR bursts (documented in its source,
   not in its README; it hangs the AXI master that issues one instead of returning an error).
+
+## Design finding: the refresh period is longer than tREFI (rule `tREFI(postpone)`)
+
+The 390 `tREFI(postpone)` reports of the earlier run (first at 22 480 160 000 ps) have nothing to do with the stop: the passing run of this lane, given a 40 ms idle tail (`+IDLE_US=40000`, a plusarg that only
+keeps the clocks and the controller running), reports the same `DDR3 RULE-COUNT tREFI_postpone: 390`, first at 22 480 160 000 ps, with the data compare passing. The cause is in the design: `ddr3_core.v`
+reloads `refresh_timer_q` with `DDR_REFRESH_CYCLES = (64000 * DDR_MHZ) / 8192 = 781` when it reaches zero, so the timer period is 782 clocks = 7.82 us at 100 MHz, while tREFI is 7.8 us (JESD79-3F §4.15, refresh
+at TC <= 85 C). Measured REF-to-REF spacing under traffic (`+TR_FROM_US=1200 +TR_TO_US=1260`, REF commands on the DFI): 7.71 / 7.81 / 7.87 / 7.77 / 7.86 / 7.79 / 7.97 us, mean 7.83 us. The refreshes therefore
+fall behind by about 20 ns each; the model's rule (at most 8 refreshes postponed, JESD79-3F Figure 60) is first exceeded after about 22.5 ms. This is a defect of the design against the standard (a DRAM that
+is refreshed too slowly loses data after a while; the 64 ms retention budget still holds for hundreds of milliseconds, so nothing is lost in a short run). The gate runs it: a 26 ms idle tail must report exactly
+`tREFI_postpone` (and no other rule), first after 20 ms, with the data compare passing. Fixing the design would be `DDR_REFRESH_CYCLES - 1` as the reload value.
 
 ## Model bug fixed on the way (earlier lane)
 

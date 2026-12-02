@@ -11,7 +11,7 @@ HERE=$(cd "$(dirname "$0")/../.." && pwd)
 R=$1; CORE=${2:-$S/gen_f7/build/gateware/litedram_core.v}; U=${3:-$S/unisims_v}
 CARC=${CARC:-/mnt/bulk/carc-target/models-bin-e97c/release/carcilator}
 CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
-export PATH=/root/.cargo/bin:$PATH TMPDIR=/mnt/ssd/carc-ia/x1/tmp CARCILATOR_CODEGEN=native
+export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native TMPDIR=${TMPDIR:-/mnt/ssd/carc-ia/x1/tmp}
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-/mnt/bulk/carc-target/litedram2-e2e}
 mkdir -p "$R" "$TMPDIR"; cd "$R" || exit 1
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/ddr4-carc/Cargo.toml.in" > "$HERE/crates/ddr4-carc/Cargo.toml"

@@ -64,7 +64,7 @@ module tb;
   assign DQ = dq_oe ? (dq_o ^ (flip_now ? 16'h0010 : 16'h0000)) : 16'bz;
   // +DQSGATE: the pad-level DQS enable a real PHY has (diagnostic, see docs/ref/oss-ld-lpddr4.md). LPDDR4SimPHY enables the DQS pad a whole sys cycle before the data cycle
   // and leaves the free-running strobe pattern on it (toggles in the preamble cycle and in the postamble cycle: JEDEC tDQSS / tWPRE / WR(strobe) violations of the
-  // first write). With the gate the pad is Hi-Z until 2 tCK (3200 ps) before the first data strobe edge, driven low in those 2 tCK, carries the PHY's strobe
+  // first write). With the gate the pad is Hi-Z until 3600 ps (2.25 tCK) before the first data strobe edge, driven low from then on, carries the PHY's strobe
   // only while dq_oe is high (the data cycle), and is released 1200 ps after the end of the data cycle. Nothing of LiteDRAM is changed.
   logic dqs_gate = 1'b0, dqs_drv = 1'b0;
   initial dqs_gate = $test$plusargs("DQSGATE");

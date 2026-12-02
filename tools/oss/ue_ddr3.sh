@@ -6,7 +6,8 @@
 # and tools/oss/rtl/tb_ue_ddr3.sv (AXI-4 master with a shadow memory). The design is unmodified; src_v/phy/ (Xilinx / Lattice primitives), tb/ (a vendor
 # DDR3 simulation model) and examples/ are not used. Results: docs/ref/oss-ue-ddr3.md.
 # Gate: the clean run must PASS (every written byte read back equal, 0 model violations, the design's own SIMULATION assertions on) and the run with
-# +PHY_FLIP_WR=3 (one DQ bit flipped on the third write) must FAIL the bench's data compare (the check can fail).
+# +PHY_FLIP_WR=3 (one DQ bit flipped on the third write) must FAIL the bench's data compare (the check can fail), and a run with a 26 ms idle tail must report exactly
+# the design's refresh-interval finding (tREFI(postpone), first after 20 ms).
 # Usage: tools/oss/ue_ddr3.sh [out dir]      Prints `OSS ue-ddr3: PASS|FAIL`.
 # Env: see common.sh; RUN_TIMEOUT (s, default 3000), UE_DEFS (extra carcilator args, e.g. -GNOPS=100).
 set -eu
@@ -42,8 +43,19 @@ set +e
 timeout "${RUN_TIMEOUT:-3000}" taskset -c "$CPUS" prlimit --as=$((16 * 1024 * 1024 * 1024)) ./obj/Vtb +PHY_FLIP_WR=3 > flip.log 2>&1
 set -e
 grep -E "^UE-DDR3: FAIL" flip.log | head -3
-if grep -q "^UE-DDR3: FAIL page" flip.log && grep -q "^UE-DDR3: FAIL (" flip.log && ! grep -q "^UE-DDR3: PASS" flip.log; then
+if ! { grep -q "^UE-DDR3: FAIL page" flip.log && grep -q "^UE-DDR3: FAIL (" flip.log && ! grep -q "^UE-DDR3: PASS" flip.log; }; then
+  echo "OSS ue-ddr3: FAIL (the flipped write was not caught)"; exit 1
+fi
+# design finding (docs/ref/oss-ue-ddr3.md): the controller's refresh period is 782 clocks = 7.82 us > tREFI 7.8 us, so refreshes fall behind by 20 ns each and the model's
+# tREFI(postpone) rule (JESD79-3F 4.15: at most 8 postponed) first fires after ~22.5 ms. A run with an idle tail past that must report exactly that rule, and the data still compare.
+set +e
+timeout "${RUN_TIMEOUT:-3000}" taskset -c "$CPUS" prlimit --as=$((16 * 1024 * 1024 * 1024)) ./obj/Vtb +IDLE_US=26000 > idle.log 2>&1
+set -e
+rules=$(grep -h "^DDR3 RULE-COUNT" idle.log | sed -E 's/.*\] ([^:]+): ([0-9]+)/\1=\2/' | tr '\n' ' ')
+first=$(grep -m1 "DDR3 VIOLATION \[" idle.log | sed -E 's/.* violated at ([0-9]+) ps.*/\1/')
+echo "idle tail 26 ms: rules: $rules first at ${first:-none} ps"
+if grep -q "^UE-DDR3: PASS" idle.log && [ "$(echo "$rules" | sed -E 's/=[0-9]+//g')" = "tREFI_postpone " ] && [ "${first:-0}" -gt 20000000000 ]; then
   echo "OSS ue-ddr3: PASS"
 else
-  echo "OSS ue-ddr3: FAIL (the flipped write was not caught)"; exit 1
+  echo "OSS ue-ddr3: FAIL (the refresh-interval finding is not reproduced exactly)"; exit 1
 fi

@@ -67,7 +67,7 @@ Every row has a negative test (`crates/usbpd/tests/negatives.rs`) that must repo
 | UPD-E11 | HardResetVbus | PD 4.4, 7.31.10.2 (tPSHardReset), Table 4.9 (tSafe0V) | after Hard Reset signalling a Source takes VBUS to vSafe0V starting tPSHardReset (25 .. 35 ms) after its last bit and reaching it within tSafe0V (650 ms) |
 | UPD-E12 | HardResetRecover | PD 4.4, Table 4.7 (tSrcRecover, tSrcTurnOn) | after vSafe0V a Source waits tSrcRecover (at least 660 ms) and brings VBUS to vSafe5V within tSrcTurnOn (275 ms) |
 | UPD-E13 | SoftResetAccept | PD 6.3.13, 7.7, 7.31.2 (tReceiverResponse) | the receiver of a Soft_Reset answers with Accept within tReceiverResponse (15 ms) of its GoodCRC |
-| UPD-E14 | SwapResponse | PD 7.31.2 (tReceiverResponse), 6.3.9 .. 6.3.11 | DR_Swap, PR_Swap and VCONN_Swap are answered with Accept, Reject, Wait or Not_Supported within tReceiverResponse (15 ms) |
+| UPD-E14 | SwapResponse | PD 7.31.2 (tReceiverResponse), 6.3.9 .. 6.3.11 | DR_Swap, PR_Swap, VCONN_Swap and FR_Swap are answered with Accept, Reject, Wait or Not_Supported within tReceiverResponse (15 ms) |
 | UPD-E15 | PrSwapOffTiming | PD 7.10, Table 4.7 (tSrcTransition, tSrcTransOff) | after the GoodCRC of the Accept of a PR_Swap the old Source sends PS_RDY no earlier than tSrcTransition (25 ms) and within tSrcTransOff (690 ms) |
 | UPD-E16 | PrSwapVbusOff | PD 7.10, 4.5 | the old Source has stopped supplying VBUS when it sends PS_RDY in a power role swap |
 | UPD-E17 | PrSwapVbusOn | PD 7.10 | the new Source applies VBUS only after the PS_RDY of the old Source |
@@ -81,6 +81,19 @@ Every row has a negative test (`crates/usbpd/tests/negatives.rs`) that must repo
 | UPD-E25 | EprEnterTiming | PD Table 7.10 (tEnterEPR), 7.31.18.1 | Enter Succeeded or Enter Failed arrives within tEnterEPR (550 ms) of the GoodCRC of EPR_Mode Enter |
 | UPD-E26 | EprCaps | PD 7.30.2, 7.31.3.3 | after Enter Succeeded the Source sends EPR_Source_Capabilities within tFirstSourceCap (250 ms), with seven SPR object positions followed by EPR PDOs |
 | UPD-E27 | EprRequest | PD 6.4.8, 7.30.3 | in EPR Mode a Sink asks with EPR_Request (the RDO followed by a copy of the PDO), outside EPR Mode with Request |
+| UPD-E28 | PrSwapStandby | PD 4.3.3, 4.3.1, Table 4.7 (tSrcTransition, tSrcSwapStdby) | after the GoodCRC of the Accept of a PR_Swap the old Source has discharged VBUS to vSafe0V (Swap Standby) within tSrcTransition (25 ms) + tSrcSwapStdby (650 ms) |
+| UPD-E29 | PrSwapRpToRd | PD 4.3.3 | the old Source has changed its termination from Rp to Rd before it sends its PS_RDY in a power role swap |
+| UPD-E30 | PsSourceOffTimeout | PD 7.31.5.2 (PSSourceOffTimer), Table 7.10 (tPSSourceOff 750 .. 920 ms, tInitiateErrorRecovery 15 ms) | an Initial Sink that does not receive the PS_RDY of the old Source (of the New Sink in a Fast Role Swap) within tPSSourceOff of the GoodCRC of the Accept of a PR_Swap (of the FR_Swap) enters ErrorRecovery (it removes its terminations) no earlier than 750 ms and within 920 ms + tInitiateErrorRecovery (15 ms) |
+| UPD-E31 | PsSourceOnTimeout | PD 7.31.5.3 (PSSourceOnTimer), Table 7.10 (tPSSourceOn 390 .. 480 ms, tInitiateErrorRecovery 15 ms) | an old Source that does not receive the PS_RDY of the new Source within tPSSourceOn of the GoodCRC of its own PS_RDY enters ErrorRecovery no earlier than 390 ms and within 480 ms + tInitiateErrorRecovery (15 ms) |
+| UPD-F1 | FrsSignal | PD 10.3, Table 10.2 (tFRSwapTx 60 .. 120 us) | the FRS signal of the Initial Source (CC driven low with no bit transition) lasts tFRSwapTx, 60 .. 120 us |
+| UPD-F2 | FrsInit | PD 7.31.14.3, Table 10.2 (tFRSwapRx 50 us, tFRSwapInit 15 ms) | the Initial Sink ends its FR_Swap message no later than tFRSwapInit (15 ms) after it detected the FRS signal (detection: tFRSwapRx, 50 us, after the leading edge) |
+| UPD-F3 | FrsVbus | PD 10.4.1, Table 10.2 (tSrcFRSwap 150 us) | the New Source supplies vSafe5V within tSrcFRSwap (150 us) of VBUS being at or below vSafe5V (max) after the FRS signal began |
+| UPD-F4 | Frs5V | PD 7.31.14.1 (tFRSwap5V 15 ms), 10.3 | the New Sink starts its PS_RDY within tFRSwap5V (15 ms) of the later of the GoodCRC of the Accept and VBUS being at or below vSafe5V (max) |
+| UPD-F5 | FrsRd | PD 10.3 step 14 | the New Sink asserts Rd before it sends its PS_RDY in a Fast Role Swap |
+| UPD-F6 | FrsComplete | PD 7.31.14.2 (tFRSwapComplete 15 ms), 10.4.1 | the New Source starts its PS_RDY within tFRSwapComplete (15 ms) of the later of the GoodCRC of the New Sink's PS_RDY and itself sourcing vSafe5V |
+| UPD-F7 | FrsRp | PD 10.4.1 step 12 | the New Source asserts Rp before it sends its PS_RDY in a Fast Role Swap |
+| UPD-F8 | FrsResponse | PD 10.3 step 12, Table 10.1 (tFRSResponse 50 ms), tInitiateErrorRecovery | an Initial Source that sent the FRS signal and gets no FR_Swap message ending within tFRSResponse (50 ms) of the signal's leading edge enters ErrorRecovery (it removes its terminations) no earlier than 50 ms and within 50 ms + tInitiateErrorRecovery (15 ms) |
+| UPD-F9 | FrsUnsolicited | PD 10.4.1, 7.31.14.3 | a port sends FR_Swap only after it detected the FRS signal of its partner |
 | UPD-V1 | VdmResponseTime | PD 7.31.11.1 (tVDMReceiverResponse) | a responder answers a Structured VDM request within tVDMReceiverResponse (15 ms) of its GoodCRC |
 | UPD-V2 | VdmHeader | PD Table 6.33 | a Structured VDM Header has VDM Type 1, version major 01b, a valid command, the object position zero for commands 1 .. 3 and 7 .. 15, never zero for Enter Mode, Exit Mode, Attention |
 | UPD-V3 | VdmResponseType | PD Table 6.33, 8.3 | the response to a Structured VDM request is ACK, NAK or BUSY with the same SVID and command (an ACK to Discover Identity carries at least the ID Header, Cert Stat and Product VDO) |

@@ -56,6 +56,9 @@ pub mod t {
     pub const T_CHUNK_SENDER_RESPONSE: (Ps, Ps) = (24 * MS, 30 * MS);
     pub const T_DR_SWAP_HARD_RESET_MAX: Ps = 15 * MS;
     pub const T_SEND_SOURCE_CAP_IDLE: (Ps, Ps) = (100 * MS, 5000 * MS);
+    pub const T_FRS_TX: (Ps, Ps) = (60 * US, 120 * US);
+    pub const T_FRS_RX_DETECT: Ps = 40 * US;
+    pub const T_FRS_RESPONSE: Ps = 50 * MS;
 }
 
 /// A fault a node can be told to commit (the negative tests and the fault runs inject these; the rule that must catch it is given with each).
@@ -160,6 +163,14 @@ pub enum Fault {
     NoPsRdy,
     /// The first GoodCRC the node receives is ignored (the node retries: the partner sees a duplicate).
     IgnoreFirstGoodCrc,
+    /// The old Source of a power role swap never sends its PS_RDY (the Initial Sink's PSSourceOffTimer expires).
+    NoPrsPsRdyOld,
+    /// The new Source of a power role swap never sends its PS_RDY (the old Source's PSSourceOnTimer expires).
+    NoPrsPsRdyNew,
+    /// The Initial Sink never sends FR_Swap after it detected the FRS signal.
+    NoFrSwap,
+    /// The FRS signal lasts 130 us.
+    FrsLongSignal,
     /// The Source never sends Source_Capabilities after the first (a retry of the Source_Capabilities after a Hard Reset is not sent either).
     NoSourceCapAfterReset,
 }
@@ -191,6 +202,8 @@ pub enum Act {
     BistCarrier,
     /// A BIST message with this data object.
     BistRaw(u32),
+    /// The Initial Source lost its external power: stop sourcing VBUS and signal a Fast Role Swap.
+    FastRoleSwap,
 }
 
 #[derive(Clone, Debug)]
@@ -217,6 +230,8 @@ pub struct NodeCfg {
     pub identity: [u32; 3],
     /// Enable PD (a Type-C-only node does not talk).
     pub pd: bool,
+    /// The port is ready for a Fast Role Swap as the Initial Sink (it detects the FRS signal and becomes the New Source).
+    pub frs: bool,
 }
 
 impl NodeCfg {
@@ -240,6 +255,7 @@ impl NodeCfg {
             vconn_capable: true,
             identity: [0x6000_0000 | 0x18d1, 0, 0x0001_0000],
             pd: true,
+            frs: false,
         }
     }
 }
@@ -265,6 +281,12 @@ enum S {
     PrNewSrcWaitOff(Ps),
     PrNewSrcSettle(Ps),
     SwapSourceStart(Ps),
+    /// Fast Role Swap, Initial Source: the FRS signal is sent, waiting for the FR_Swap message until `by` (tFRSResponse).
+    FrsWaitSwap(Ps),
+    /// Fast Role Swap, Initial Sink: the FRS signal is detected, FR_Swap is sent at the time.
+    FrsInit(Ps),
+    /// Fast Role Swap, New Sink: asserts Rd and sends PS_RDY at the time.
+    FrsNewSinkPsRdy(Ps),
     /// VCONN swap: waiting for the PS_RDY of the partner until `by`; `on` = we turn VCONN on first.
     VcWaitPsRdy(Ps),
     VcOn(Ps),
@@ -294,6 +316,7 @@ enum Ams {
     GetSinkCap,
     DrSwap,
     PrSwap,
+    FrSwap,
     VconnSwap,
     Vdm(u8),
     EnterEpr,
@@ -418,6 +441,9 @@ pub struct Node {
     bist_carrier_at: Option<Ps>,
     bist_td: bool,
     ignored_gc: bool,
+    lo_since: Option<Ps>,
+    frs_hit: bool,
+    pub frs_signal_at: Option<Ps>,
 }
 
 fn pos_of(sop: Sop) -> usize {
@@ -493,6 +519,9 @@ impl Node {
             bist_carrier_at: None,
             bist_td: false,
             ignored_gc: false,
+            lo_since: None,
+            frs_hit: false,
+            frs_signal_at: None,
             cfg,
         }
     }
@@ -644,6 +673,7 @@ impl Node {
             crate::cc::Snk::Rp(l) => Some(l),
             _ => None,
         };
+        self.frs_detect(t, sense);
         self.phy_rx(t, sense);
         self.phy_tx_progress(t);
         self.pl_timers(t);
@@ -683,6 +713,8 @@ impl Node {
         match to {
             St::AttachedSrc | St::AttachedSnk if !matches!(from, St::AttachedSrc | St::AttachedSnk) => {
                 self.attached_at = Some(t);
+                self.frs_hit = false;
+                self.lo_since = None;
                 self.reset_link();
                 self.pr_src = to == St::AttachedSrc;
                 self.dfp = to == St::AttachedSrc;

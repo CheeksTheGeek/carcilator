@@ -54,8 +54,22 @@ struct Hr {
     zero_at: Option<Ps>,
 }
 
+mod frs;
+
+/// A Fast Role Swap in progress.
+#[derive(Clone, Copy)]
+pub(crate) struct Frs {
+    /// The side that signalled (the Initial Source, the New Sink).
+    new_sink: Side,
+    start: Ps,
+    accept_gc: Option<Ps>,
+    new_sink_ps_rdy_gc: Option<Ps>,
+}
+
 #[derive(Default)]
 pub(crate) struct PeSt {
+    frs: Option<Frs>,
+    frs_t0: Option<Ps>,
     tx: [[PlTx; 3]; 2],
     roles: [Roles; 2],
     roles_init: bool,
@@ -93,6 +107,10 @@ pub(crate) struct PeSt {
     vconn_holder: Option<Side>,
     /// The VCONN Source at the time of a VCONN_Swap request, watched for make before break until the time.
     vconn_watch: Option<(Side, Ps)>,
+    /// The GoodCRC of the Accept of a PR_Swap the DUT is the Initial Sink of (PSSourceOffTimer start).
+    prs_off_t0: Option<Ps>,
+    /// The GoodCRC of the PS_RDY of the DUT as the old Source (PSSourceOnTimer start).
+    prs_on_t0: Option<Ps>,
 }
 
 fn pos_of(sop: Sop) -> Option<usize> {
@@ -130,6 +148,10 @@ impl Checker {
 
     pub(crate) fn pe_hr_active(&self) -> bool {
         self.pe.hr.is_some()
+    }
+
+    pub(crate) fn pe_frs_active(&self) -> bool {
+        self.pe.frs.is_some() || self.frs_cand
     }
 
     pub(crate) fn pe_prs_active(&self) -> bool {
@@ -236,6 +258,12 @@ impl Checker {
             // the PS_RDY of the new Source carries the new role already
             if m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY && self.pe.prs.is_some_and(|p| p.old == Side::Lp && p.old_ps_rdy_gc.is_some()) {
                 r.pr_src = true;
+            }
+            // the PS_RDY of both ports of a Fast Role Swap carries the new role
+            if let Some(fr) = self.pe.frs {
+                if m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY && fr.accept_gc.is_some() {
+                    r.pr_src = fr.new_sink != Side::Dut;
+                }
             }
             if m.hdr.b8 != r.pr_src || m.hdr.drole != r.dfp {
                 self.flag(Rule::HeaderRoles, f.start, format!("header says power role {} data role {}, the port is {} / {}", m.hdr.b8 as u8, m.hdr.drole as u8, r.pr_src as u8, r.dfp as u8));
@@ -420,6 +448,7 @@ impl Checker {
         } else if ctlm {
             match ty {
                 ctl::PS_RDY => self.dut_ps_rdy(f),
+                ctl::FR_SWAP => self.frs_dut_fr_swap(f),
                 ctl::ACCEPT | ctl::REJECT | ctl::WAIT | ctl::NOT_SUPPORTED => {}
                 _ => {}
             }
@@ -449,7 +478,7 @@ impl Checker {
         match (q.hdr.ndo > 0 || q.hdr.ext, q.hdr.mtype) {
             (true, dat::REQUEST) | (true, dat::EPR_REQUEST) if !q.hdr.ext => reply(&[ctl::ACCEPT, ctl::REJECT, ctl::WAIT]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::SOFT_RESET => reply(&[ctl::ACCEPT]),
-            _ if q.hdr.is_control() && matches!(q.hdr.mtype, ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP) => reply(&[ctl::ACCEPT, ctl::REJECT, ctl::WAIT, ctl::NOT_SUPPORTED]),
+            _ if q.hdr.is_control() && matches!(q.hdr.mtype, ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::FR_SWAP) => reply(&[ctl::ACCEPT, ctl::REJECT, ctl::WAIT, ctl::NOT_SUPPORTED]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::GET_SOURCE_CAP => (m.hdr.is_data() && ty == dat::SOURCE_CAP) || reply(&[ctl::REJECT, ctl::NOT_SUPPORTED]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::GET_SINK_CAP => (m.hdr.is_data() && ty == dat::SINK_CAP) || reply(&[ctl::REJECT, ctl::NOT_SUPPORTED]),
             _ if q.hdr.is_control() && q.hdr.mtype == ctl::GET_SOURCE_CAP_EXT => (m.hdr.ext && ty == ext::SOURCE_CAP_EXT) || reply(&[ctl::NOT_SUPPORTED]),
@@ -681,6 +710,9 @@ impl Checker {
     }
 
     fn dut_ps_rdy(&mut self, f: &Frame) {
+        if self.pe.frs.is_some() && self.frs_dut_ps_rdy(f) {
+            return;
+        }
         // after an Accept of a Request
         if let (Some(acc), Some(_)) = (self.pe.accept_gc, self.pe.pending_req.clone()) {
             if self.obl.iter().any(|o| o.key == Key::PsRdy) {
@@ -710,6 +742,9 @@ impl Checker {
                 }
                 if self.vbus_at(Side::Dut, f.start) != 0 {
                     self.flag(Rule::PrSwapVbusOff, f.start, "the old Source still supplies VBUS at its PS_RDY");
+                }
+                if self.term_at(Side::Dut, self.cfg.cable.a_pin, f.start) != Some(Term::Rd) {
+                    self.flag(Rule::PrSwapRpToRd, f.start, "the old Source sends PS_RDY while its termination is not Rd");
                 }
                 self.cancel(Key::PrsOld);
                 self.pe.prs = Some(p);
@@ -801,6 +836,10 @@ impl Checker {
                 match ty {
                     ctl::SOFT_RESET => reply(self, Rule::SoftResetAccept, "no Accept for a Soft_Reset within tReceiverResponse"),
                     ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP => reply(self, Rule::SwapResponse, "no answer to a swap request within tReceiverResponse"),
+                    ctl::FR_SWAP => {
+                        self.frs_lp_fr_swap(e.end);
+                        reply(self, Rule::SwapResponse, "no answer to FR_Swap within tReceiverResponse")
+                    }
                     ctl::GET_SOURCE_CAP | ctl::GET_SINK_CAP | ctl::GET_SOURCE_CAP_EXT => reply(self, Rule::RequestResponse, "no answer within tReceiverResponse"),
                     ctl::ACCEPT => self.lp_accept(idx, t),
                     ctl::PS_RDY => self.lp_ps_rdy(idx, t),
@@ -941,6 +980,12 @@ impl Checker {
                 ctl::DR_SWAP => self.flip_dfp(),
                 ctl::PR_SWAP => self.start_prs(idx, t, Side::Lp),
                 ctl::VCONN_SWAP => self.start_vcs(t),
+                ctl::FR_SWAP => {
+                    // the DUT is the New Source (the Initial Sink) and waits for the PS_RDY of the New Sink: PSSourceOffTimer
+                    self.frs_accept(t, false);
+                    self.pe.prs_off_t0 = Some(t);
+                    self.expect(Key::PrsOffEr, t + (limu("tPSSourceOff_max_ms", 920) + limu("tInitiateErrorRecovery_ms", 15)) * MS, 0, Rule::PsSourceOffTimeout, "no PS_RDY from the New Sink and no ErrorRecovery within tPSSourceOff");
+                }
                 _ => {}
             }
         }
@@ -969,6 +1014,7 @@ impl Checker {
                 }
                 ctl::DR_SWAP => self.flip_dfp(),
                 ctl::PR_SWAP => self.start_prs(idx, t, Side::Dut),
+                ctl::FR_SWAP => self.frs_accept(t, true),
                 ctl::VCONN_SWAP => self.start_vcs(t),
                 _ => {}
             }
@@ -986,6 +1032,9 @@ impl Checker {
         self.pe.prs = Some(Prs { old, accept_gc: t, old_ps_rdy_gc: None, new_ps_rdy_gc: None, old_ps_rdy_end: None });
         if old == Side::Dut {
             self.expect(Key::PrsOld, t + limu("tSrcTransOff_ms", 690) * MS, 2 * MS, Rule::PrSwapOffTiming, "no PS_RDY from the old Source within tSrcTransOff");
+        } else {
+            self.pe.prs_off_t0 = Some(t);
+            self.expect(Key::PrsOffEr, t + (limu("tPSSourceOff_max_ms", 920) + limu("tInitiateErrorRecovery_ms", 15)) * MS, 0, Rule::PsSourceOffTimeout, "no PS_RDY from the old Source and no ErrorRecovery within tPSSourceOff");
         }
     }
 
@@ -1001,14 +1050,27 @@ impl Checker {
         // PS_RDY of the LP clears the Sink's PSTransition timer
         self.cancel(Key::PsTrans);
         self.pe.ps_trans_gc = None;
+        if let Some(fr) = self.pe.frs {
+            if fr.accept_gc.is_some() {
+                if fr.new_sink == Side::Lp && fr.new_sink_ps_rdy_gc.is_none() {
+                    self.cancel(Key::PrsOffEr);
+                    self.frs_lp_ps_rdy(t);
+                } else if fr.new_sink == Side::Dut {
+                    self.frs_lp_new_source_ps_rdy();
+                }
+                return;
+            }
+        }
         if let Some(mut p) = self.pe.prs {
             if p.old == Side::Lp && p.old_ps_rdy_gc.is_none() {
                 p.old_ps_rdy_gc = Some(t);
                 self.pe.prs = Some(p);
+                self.cancel(Key::PrsOffEr);
                 // the new Source (the DUT) must send its PS_RDY within tSrcTransOn
                 self.expect(Key::PrsNew, t + limu("tSrcTransOn_ms", 280) * MS, 2 * MS, Rule::PrSwapOnTiming, "no PS_RDY from the new Source within tSrcTransOn");
             } else if p.old == Side::Dut && p.old_ps_rdy_gc.is_some() && p.new_ps_rdy_gc.is_none() {
                 // the new Source's PS_RDY is acknowledged: the swap is complete
+                self.cancel(Key::PrsOnEr);
                 self.pe.roles[Side::Lp.idx()].pr_src = true;
                 self.pe.roles[Side::Dut.idx()].pr_src = false;
                 self.cancel(Key::PrsNew);
@@ -1027,10 +1089,16 @@ impl Checker {
     }
 
     fn dut_ps_rdy_acked(&mut self, _idx: usize, t: Ps) {
+        if self.pe.frs.is_some() {
+            self.frs_dut_ps_rdy_acked(t);
+            return;
+        }
         if let Some(mut p) = self.pe.prs {
             if p.old == Side::Dut && p.old_ps_rdy_gc.is_none() {
                 p.old_ps_rdy_gc = Some(t);
                 self.pe.prs = Some(p);
+                self.pe.prs_on_t0 = Some(t);
+                self.expect(Key::PrsOnEr, t + (limu("tPSSourceOn_max_ms", 480) + limu("tInitiateErrorRecovery_ms", 15)) * MS, 0, Rule::PsSourceOnTimeout, "no PS_RDY from the new Source and no ErrorRecovery within tPSSourceOn");
             } else if p.old == Side::Lp && p.old_ps_rdy_gc.is_some() && p.new_ps_rdy_gc.is_some() {
                 // the new Source's PS_RDY is acknowledged: the swap is complete; the old Source's role flips now
                 self.pe.roles[Side::Lp.idx()].pr_src = false;
@@ -1093,6 +1161,7 @@ impl Checker {
     pub(crate) fn pe_dut_vbus(&mut self, t: Ps, prev: u32, mv: u32) {
         let lo = tc::VSAFE0V_MAX_MV;
         let hi = tc::VSAFE5V_MIN_MV;
+        self.frs_dut_vbus(t, mv);
         if let Some(mut h) = self.pe.hr {
             if !h.started && mv < prev {
                 h.started = true;
@@ -1120,6 +1189,12 @@ impl Checker {
             }
             self.pe.hr = Some(h);
         }
+        // Swap Standby of the old Source: VBUS discharged to vSafe0V
+        if let Some(p) = self.pe.prs {
+            if p.old == Side::Dut && mv <= lo && prev > lo && t > p.accept_gc + (limu("tSrcTransition_ms", 25) + limu("tSrcSwapStdby_ms", 650)) * MS {
+                self.flag(Rule::PrSwapStandby, t, format!("VBUS at vSafe0V {} ms after the Accept", (t - p.accept_gc) / MS));
+            }
+        }
         // VBUS application of a new Source (power role swap)
         if let Some(p) = self.pe.prs {
             if mv > lo && prev <= lo && p.old != Side::Dut && p.old_ps_rdy_end.is_none_or(|e| t < e) {
@@ -1127,7 +1202,7 @@ impl Checker {
             }
         }
         // a Source that started: the first Source_Capabilities are due
-        if self.cfg.pd && prev <= lo && mv >= hi && self.cfg.class != Class::Sink && self.pe.hr.is_none() && self.pe.prs.is_none() {
+        if self.cfg.pd && prev <= lo && mv >= hi && self.cfg.class != Class::Sink && self.pe.hr.is_none() && self.pe.prs.is_none() && !self.pe_frs_active() {
             self.expect(Key::FirstCap, t + limu("tFirstSourceCap_ms", 250) * MS, 2 * MS, Rule::FirstSourceCap, "no Source_Capabilities within tFirstSourceCap of vSafe5V");
         }
         if let Some(h) = self.pe.hr {
@@ -1219,6 +1294,30 @@ impl Checker {
         self.pe.last_dut_unacked_caps = None;
         self.pe.neg.clear();
         let _ = f;
+    }
+
+    /// The DUT removed its termination on `pin` (ErrorRecovery or a detach): the PSSourceOff / PSSourceOn timers of a power role swap.
+    pub(crate) fn pe_dut_open(&mut self, t: Ps, pin: usize) {
+        if pin != self.cfg.cable.a_pin {
+            return;
+        }
+        self.frs_dut_open(t);
+        for (key, t0, min, name) in [(Key::PrsOffEr, self.pe.prs_off_t0, limu("tPSSourceOff_min_ms", 750), "tPSSourceOff"), (Key::PrsOnEr, self.pe.prs_on_t0, limu("tPSSourceOn_min_ms", 390), "tPSSourceOn")] {
+            if let (Some(o), Some(t0)) = (self.resolve(key), t0) {
+                if t < t0 + min * MS {
+                    self.flag(o.rule, t, format!("ErrorRecovery {} ms after the start of the timer, before {name}", t.saturating_sub(t0) / MS));
+                } else if t > o.due {
+                    self.flag(o.rule, t, format!("ErrorRecovery {} ms after the start of the timer, after {name} + tInitiateErrorRecovery", (t - t0) / MS));
+                }
+                self.pe.prs = None;
+            }
+        }
+        // the port is not attached any more (or starts over after ErrorRecovery): the PD state of the connection is gone (not during a Hard Reset: a Source that supplies VCONN removes Rp then)
+        if self.pe.hr.is_some() {
+            return;
+        }
+        self.obl.retain(|o| matches!(o.key, Key::VbusOn | Key::VbusOff | Key::VconnOn | Key::VconnOff));
+        self.pe = PeSt::default();
     }
 
     pub(crate) fn pe_finish(&mut self, _t_end: Ps) {}

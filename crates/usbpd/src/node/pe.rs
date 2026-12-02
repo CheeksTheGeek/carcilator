@@ -166,7 +166,7 @@ impl Node {
                     self.s = S::SoftWait(by);
                     self.arm(by);
                 }
-                (ctl::GET_SOURCE_CAP | ctl::GET_SINK_CAP | ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::GET_SOURCE_CAP_EXT, S::WaitResp(a, _)) => {
+                (ctl::GET_SOURCE_CAP | ctl::GET_SINK_CAP | ctl::DR_SWAP | ctl::PR_SWAP | ctl::VCONN_SWAP | ctl::GET_SOURCE_CAP_EXT | ctl::FR_SWAP, S::WaitResp(a, _)) => {
                     let by = t + self.pick(t::T_SENDER_RESPONSE);
                     self.s = S::WaitResp(a, by);
                     self.arm(by);
@@ -277,6 +277,13 @@ impl Node {
         if self.pr_src && self.tc.rp() == RpLevel::A15 && self.s == S::Ready && self.txq.is_empty() && self.infl.is_none() && self.tx.is_none() && !self.has(Fault::NoSinkTxOk) {
             self.tc.set_rp(self.cfg.tc.rp);
             self.rp_ng_at = None;
+        }
+        // Fast Role Swap, New Source: sources vSafe5V as soon as VBUS is at or below vSafe5V (max) (PD 10.4.1)
+        if self.frs_hit && !self.pr_src && !self.vbus_pinned && self.vbus_seen <= 5500 {
+            self.vbus_out = SRC_5V;
+            self.vbus_pinned = true;
+        } else if self.frs_hit && !self.pr_src && !self.vbus_pinned {
+            self.arm(t + US);
         }
         // PD starts when the Source sees vSafe5V
         if self.tc.st == St::AttachedSrc && self.s == S::Idle && self.cfg.pd && self.vbus_out == 0 && self.tc.vbus_ovr.is_none() {
@@ -395,7 +402,9 @@ impl Node {
                         self.vbus_out = 0;
                         self.vbus_pinned = true;
                     }
-                    self.ctl(t, ctl::PS_RDY, false);
+                    if !self.has(Fault::NoPrsPsRdyOld) {
+                        self.ctl(t, ctl::PS_RDY, false);
+                    }
                     self.s = S::PrOldSrcOff(Ps::MAX);
                 } else {
                     self.arm(at);
@@ -430,6 +439,34 @@ impl Node {
                     self.become_ready(t);
                 } else {
                     self.arm(by);
+                }
+            }
+            S::FrsWaitSwap(by) => {
+                if t >= by {
+                    self.note(t, "tFRSResponse expired: ErrorRecovery");
+                    self.tc.direct_error_recovery(t);
+                } else {
+                    self.arm(by);
+                }
+            }
+            S::FrsInit(at) => {
+                if t >= at {
+                    if !self.has(Fault::NoFrSwap) {
+                        self.ctl(t, ctl::FR_SWAP, false);
+                    }
+                    self.s = S::WaitResp(Ams::FrSwap, Ps::MAX);
+                } else {
+                    self.arm(at);
+                }
+            }
+            S::FrsNewSinkPsRdy(at) => {
+                if t >= at {
+                    // the New Sink's PS_RDY carries the Sink role (PD 10.4)
+                    self.pr_src = false;
+                    self.ctl(t, ctl::PS_RDY, false);
+                    self.s = S::PrOldSrcOff(Ps::MAX);
+                } else {
+                    self.arm(at);
                 }
             }
             S::Hr(ph, at) => self.hr_step(t, ph, at),
@@ -551,6 +588,22 @@ impl Node {
                 self.data(t, dat::BIST, vec![o], true);
                 self.s = S::WaitResp(Ams::Other, by);
             }
+            Act::FastRoleSwap => {
+                // the Initial Source lost its power: discard pending messages, stop sourcing VBUS, pull CC low for tFRSwapTx (PD 10.3)
+                self.txq.clear();
+                self.infl = None;
+                self.pending_gc = None;
+                self.vbus_out = 0;
+                self.vbus_pinned = true;
+                self.tc.vbus_ovr = Some(false);
+                let dur = if self.has(Fault::FrsLongSignal) { 130 * US } else { self.pick(t::T_FRS_TX) };
+                self.frs_signal_at = Some(t);
+                self.tx = Some(Tx { edges: vec![(t, false)], end: t + dur, release: t + dur, is_good_crc: false, msg: None });
+                self.note(t, "FRS signal");
+                let by = t + t::T_FRS_RESPONSE;
+                self.s = S::FrsWaitSwap(by);
+                self.arm(by);
+            }
             Act::BistCarrier => {
                 self.data(t, dat::BIST, vec![5 << 28], true);
                 self.s = S::WaitResp(Ams::Other, by);
@@ -607,6 +660,35 @@ impl Node {
         self.queue(t, Sop::Sop, Msg::data(Sop::Sop, h, objs), true, delay);
         self.req_pos = pos;
         self.s = S::SnkWaitAccept(Ps::MAX);
+    }
+
+    /// The Initial Sink watches CC for the FRS signal: the line held low by the other side's strong driver for tFRSwapRx (a BMC line never stays low that long).
+    pub(super) fn frs_detect(&mut self, t: Ps, sense: &[Sense; 2]) {
+        if !self.cfg.frs || !self.attached() || self.pr_src || self.contract.is_none() || self.frs_hit {
+            self.lo_since = None;
+            return;
+        }
+        // an Initial Sink initialised for FRS does not take a loss of VBUS for a disconnect (PD 10.4.1)
+        self.tc.hold = true;
+        if sense[self.orient()].line == crate::cc::Line::Lo {
+            let since = *self.lo_since.get_or_insert(t);
+            if t >= since + t::T_FRS_RX_DETECT {
+                self.frs_hit = true;
+                self.frs_signal_at = Some(since);
+                self.note(t, "FRS signal detected");
+                self.txq.clear();
+                self.infl = None;
+                self.pending_gc = None;
+                self.tc.hold = true;
+                let at = t + 2 * MS;
+                self.s = S::FrsInit(at);
+                self.arm(at);
+            } else {
+                self.arm(since + t::T_FRS_RX_DETECT);
+            }
+        } else {
+            self.lo_since = None;
+        }
     }
 
     fn pe_msg(&mut self, t: Ps, t_end: Ps, m: Msg) {
@@ -721,6 +803,10 @@ impl Node {
                     self.not_supported(t);
                 }
             }
+            ctl::FR_SWAP if matches!(self.s, S::FrsWaitSwap(_)) => {
+                self.swap_kind = Some(Ams::FrSwap);
+                self.reply(t, ctl::ACCEPT);
+            }
             ctl::GET_STATUS | ctl::GET_PPS_STATUS | ctl::GET_COUNTRY_CODES | ctl::GET_SINK_CAP_EXT | ctl::GET_SOURCE_INFO | ctl::GET_REVISION | ctl::FR_SWAP | ctl::DATA_RESET | ctl::GOTO_MIN | ctl::PING => {
                 self.not_supported(t);
             }
@@ -783,6 +869,21 @@ impl Node {
                     }
                 }
             }
+            Some(Ams::FrSwap) => {
+                self.tc.hold = true;
+                if self.pr_src {
+                    // the New Sink: it asserts Rd and sends PS_RDY within tFRSwap5V (the New Source's vSafe5V is already on VBUS)
+                    self.tc.pr_swap_to_sink(t_end);
+                    let at = t_end + 3 * MS;
+                    self.s = S::FrsNewSinkPsRdy(at);
+                    self.arm(at);
+                } else {
+                    // the New Source waits for the PS_RDY of the New Sink (PSSourceOffTimer)
+                    let by = t_end + self.pick(t::T_PS_SOURCE_OFF);
+                    self.s = S::PrNewSrcWaitOff(by);
+                    self.arm(by);
+                }
+            }
             Some(Ams::VconnSwap) => {
                 if self.vconn_src {
                     // the partner turns VCONN on, then sends PS_RDY
@@ -829,6 +930,7 @@ impl Node {
                 // the old source removed VBUS: we become the source
                 self.tc.pr_swap_to_source(t_end);
                 self.tc.set_vbus(true);
+                self.frs_hit = false;
                 self.pr_src = true;
                 self.vbus_out = SRC_5V;
                 self.vbus_pinned = true;
@@ -837,7 +939,9 @@ impl Node {
                     self.rxid = [None; 3];
                 }
                 self.contract = None;
-                self.ctl(t, ctl::PS_RDY, false);
+                if !self.has(Fault::NoPrsPsRdyNew) {
+                    self.ctl(t, ctl::PS_RDY, false);
+                }
                 self.s = S::PrNewSrcSettle(Ps::MAX);
             }
             S::VcWaitPsRdy(_) => {

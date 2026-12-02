@@ -9,6 +9,10 @@ mod common;
 mod cc;
 #[path = "negatives/pd.rs"]
 mod pd;
+#[path = "negatives/ext.rs"]
+mod ext;
+#[path = "negatives/frs.rs"]
+mod frs;
 #[path = "negatives/tc.rs"]
 mod tc;
 
@@ -92,6 +96,19 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         EprEnterTiming => pd::neg_epr_enter_timing(),
         EprCaps => pd::neg_epr_caps(),
         EprRequest => pd::neg_epr_request(),
+        PrSwapStandby => ext::neg_prs_standby(),
+        PrSwapRpToRd => ext::neg_prs_rp_to_rd(),
+        PsSourceOffTimeout => ext::neg_ps_source_off(),
+        PsSourceOnTimeout => ext::neg_ps_source_on(),
+        FrsSignal => frs::neg_frs_signal(),
+        FrsInit => frs::neg_frs_init(),
+        FrsVbus => frs::neg_frs_vbus(),
+        Frs5V => frs::neg_frs_5v(),
+        FrsRd => frs::neg_frs_rd(),
+        FrsComplete => frs::neg_frs_complete(),
+        FrsRp => frs::neg_frs_rp(),
+        FrsResponse => frs::neg_frs_response(),
+        FrsUnsolicited => frs::neg_frs_unsolicited(),
         VdmResponseTime => pd::neg_vdm_response_time(),
         VdmHeader => pd::neg_vdm_header(),
         VdmResponseType => pd::neg_vdm_response_type(),

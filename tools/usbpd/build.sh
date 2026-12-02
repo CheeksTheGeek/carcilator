@@ -4,7 +4,7 @@
 # crates/usbpd-carc as the foreign-module crate.
 # Usage: tools/usbpd/build.sh <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
 # Run:   taskset -c 2 timeout N <out dir>/obj/Vtb [+PLUSARGS]
-# Env: USBPD_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is usbpd-e2e-<name>),
+# Env: USBPD_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is <USBPD_TARGET_PREFIX, default usbpd-e2e>-<name>),
 #      CARC (carcilator binary), CARC_SRC (Carcilator source tree the binary was built from), CPUS (default 1-15,17-31), TMPDIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -27,7 +27,7 @@ OUT=$(cd "$OUT" && pwd)
 python3 -I "$HERE/tools/usbpd/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/usbpd_ref"
 export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=4 CARCILATOR_CODEGEN=native CARGO_PROFILE_RELEASE_DEBUG=0
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USBPD_TARGET_ROOT:-/mnt/bulk/carc-target}/usbpd-e2e-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USBPD_TARGET_ROOT:-/mnt/bulk/carc-target}/${USBPD_TARGET_PREFIX:-usbpd-e2e}-$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usbpd}
 mkdir -p "$TMPDIR"
 cd "$OUT"

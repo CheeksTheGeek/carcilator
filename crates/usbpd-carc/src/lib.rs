@@ -10,7 +10,7 @@
 //! Parameters: `LP_ROLE` (0 Source, 1 Sink, 2 DRP), `DUT_CLASS` (0 Source, 1 Sink, 2 DRP: what the checker holds the DUT to), `FLIP` (cable orientation), `PLUG_RA`, `RUN_MS`, `SEED`,
 //! `CLK_PS`, `EPR`, `VCONN_REQ` (the DUT supplies VCONN as a Source), `PD` (the DUT speaks PD), `EXPECT` (bit mask of what the run has to show: 1 contract, 2 swapped data role,
 //! 4 swapped VCONN source, 8 swapped power role, 16 hard reset seen, 32 EPR mode, 64 a soft reset, 128 a BIST carrier, 256 no contract at the end).
-//! Plusargs: `+SCEN=<name>` the partner's script, `+LPFAULT=<n>` a partner fault (`FAULTS`), `+USBPD_SETTLE=ms`, `+USBPD_QUIET`, `+USBPD_TRACE`.
+//! Plusargs: `+SCEN=<name>` the partner's script, `+LPFAULT=<n>` a partner fault (`FAULTS`), `+LPTRY=1|2` the partner (a DRP) tries to be the Source / the Sink, `+USBPD_SETTLE=ms`, `+USBPD_QUIET`, `+USBPD_TRACE`.
 //! Output lines: `USBPD VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>`, at the end `USBPD E2E PASS [<instance>] <counters>` or `USBPD E2E FAIL [<instance>]: <reason>`,
 //! then `USBPD RULES [<instance>] <sorted ids>`, then `$finish`.
 
@@ -21,12 +21,12 @@ use usbpd::cc::{Cable, Line, MS, PinDrive, Ps, Snk, Src};
 use usbpd::chk::{Cfg, Checker, Class};
 use usbpd::ev::{Event, Side, Tracker};
 use usbpd::node::{Act, Fault, Node, NodeCfg};
-use usbpd::typec::PortRole;
+use usbpd::typec::{PortRole, TryMode};
 
 const PRINT_LIMIT: usize = 40;
 
 /// The partner faults of `+LPFAULT=n` (1-based).
-pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset];
+pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew];
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
     init.input_index(n).unwrap_or_else(|| panic!("usbpd-carc: instance {} has no input port `{n}`", init.instance))
@@ -91,6 +91,7 @@ pub struct UsbpdLp {
     dfp_known: bool,
     vconn0: bool,
     pr0: bool,
+    pr_known: bool,
     saw_vconn_swap: bool,
     saw_pr_swap: bool,
     soft_seen: bool,
@@ -168,6 +169,11 @@ impl Foreign for UsbpdLp {
         if role == PortRole::Drp {
             cfg.tc.timers.drp = (61 + seed % 13) * MS;
         }
+        cfg.tc.try_mode = match init.plusarg("LPTRY=").and_then(|v| v.parse::<u8>().ok()) {
+            Some(1) => TryMode::TrySrc,
+            Some(2) => TryMode::TrySnk,
+            _ => TryMode::None,
+        };
         cfg.script = script(init.plusarg("SCEN=").unwrap_or("nego"));
         if let Some(n) = init.plusarg("LPFAULT=").and_then(|v| v.parse::<usize>().ok()).filter(|&n| n >= 1) {
             cfg.faults.push(FAULTS[n - 1]);
@@ -211,6 +217,7 @@ impl Foreign for UsbpdLp {
             dfp_known: false,
             vconn0: false,
             pr0: false,
+            pr_known: false,
             saw_vconn_swap: false,
             saw_pr_swap: false,
             soft_seen: false,
@@ -329,8 +336,12 @@ impl UsbpdLp {
         if self.node.ready() && self.dfp_known && self.dfp0 != self.node.dfp {
             self.saw_dfp_flip = true;
         }
-        if !self.node.pr_src && !self.node.dfp {
-            // nothing: the roles are only compared at the end
+        if c && self.contract_n == 1 && !self.pr_known {
+            self.pr_known = true;
+            self.pr0 = self.node.pr_src;
+        }
+        if self.pr_known && self.node.ready() && self.node.pr_src != self.pr0 {
+            self.saw_pr_swap = true;
         }
         if self.node.epr_mode {
             self.saw_epr = true;
@@ -382,6 +393,9 @@ impl UsbpdLp {
         if e & 2 != 0 && !self.saw_dfp_flip {
             missing.push("no data role swap");
         }
+        if e & 8 != 0 && !self.saw_pr_swap {
+            missing.push("no power role swap");
+        }
         if e & 16 != 0 && !self.saw_hr {
             missing.push("no hard reset");
         }
@@ -400,19 +414,20 @@ impl UsbpdLp {
             io.print(&format!("USBPD E2E FAIL [{}]: {}\n", self.name, missing.join(", ")));
         } else {
             io.print(&format!(
-                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} hard_reset={} epr={} carrier={} lp_ready={}\n",
+                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={}\n",
                 self.name,
                 self.chk.frames.len(),
                 self.chk.log.len(),
                 self.contract_n,
                 u8::from(self.saw_dfp_flip),
+                u8::from(self.saw_pr_swap),
                 u8::from(self.saw_hr),
                 u8::from(self.saw_epr),
                 u8::from(self.saw_carrier),
                 u8::from(self.node.ready())
             ));
         }
-        let _ = (self.fed, self.trace, self.vconn0, self.pr0, self.saw_vconn_swap, self.saw_pr_swap, self.seen_no_contract_after);
+        let _ = (self.fed, self.trace, self.vconn0, self.saw_vconn_swap, self.seen_no_contract_after);
         io.print(&format!("USBPD RULES [{}] {}\n", self.name, ids.join(" ")));
         io.finish();
     }

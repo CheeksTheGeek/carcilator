@@ -432,6 +432,11 @@ pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, for
             p => die(format!("+PCIE4_PATH={p}: want fast or composed")),
         };
         let user_clk_khz = cfg.user_clk_khz;
+        // engine (symbol) clocks per user_clk at the link's speed: the host program idles in engine clocks
+        let link_ratio = {
+            let (n, d) = cfg::symbol_ratio_at(cfg.link_gen, cfg.user_clk_khz);
+            n as f64 / d as f64
+        };
         let mut core = Core::new_path(cfg, host, path).unwrap_or_else(|e| panic!("pcie4: {}: {e}", init.instance));
         core.hold_link = pa("PCIE4_VFIO_HOLD_LINK").is_some();
         // +PCIE4_CHECK (or +PCIE4_CHECK=1): the CHK-TL protocol checker; +PCIE4_CHECK=0 turns it off
@@ -442,7 +447,7 @@ pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, for
             // Timeout range the endpoint's Device Control 2 holds at the checked revision (CHK-TL:CplTimeout); off by default
             if pa("PCIE4_CTO_CHECK").is_some_and(|v| v != "=0") {
                 core.observe_cto(true);
-                host::set_cto_clk(user_clk_khz as u32);
+                host::set_cto_clk(user_clk_khz as u32, link_ratio);
             }
             if let Some(v) = pa("PCIE4_SPEC_REV=") {
                 core.set_spec_rev(pcie_rev::SpecRev::parse(v).unwrap_or_else(|| die(format!("+PCIE4_SPEC_REV={v}: want 1.0, 2.0, 3.0, 4.0, 5.0 or 6.0"))));

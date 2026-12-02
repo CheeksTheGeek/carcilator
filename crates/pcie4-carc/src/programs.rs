@@ -89,7 +89,7 @@ async fn tl_fault(h: &mut Host, atomic: bool) -> Result<(), String> {
 async fn cto_fault(h: &mut Host) -> Result<(), String> {
     const REG: u64 = 0xf000;
     const WANT: u32 = 0b0010;
-    let khz = crate::host::cto_clk();
+    let (khz, ratio) = crate::host::cto_clk();
     if khz == 0 {
         return Err("the cto_fault program needs +PCIE4_CHECK +PCIE4_CTO_CHECK and +PCIE4_DEVCAP2_CTO=<ranges>".into());
     }
@@ -114,7 +114,7 @@ async fn cto_fault(h: &mut Host) -> Result<(), String> {
     h.mem_write(bar + REG + 12, &wr(0)).await?;
     h.mem_write(bar + REG + 16, &wr(1)).await?; // GO: the endpoint reads 64 bytes, the host never answers
     let idle = (hi_us + 2_000) * u64::from(khz) / 1000;
-    h.idle(idle * h.step()).await;
+    h.idle((idle as f64 * ratio).ceil() as u64).await; // (`idle` takes engine clocks)
     h.print(&format!("PCIE4: cto_fault: the host swallowed {} read request(s), idled {idle} user_clk cycles (Completion Timeout Value {value:04b})", 1_000 - h.drop_reads));
     Ok(())
 }

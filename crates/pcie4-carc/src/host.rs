@@ -144,16 +144,16 @@ pub fn quiet_disable() -> (bool, bool) {
 }
 
 thread_local! {
-    static CTO_CLK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static CTO_CLK: std::cell::Cell<(u32, f64)> = const { std::cell::Cell::new((0, 0.0)) };
 }
 
-/// Record the user clock (kHz) for the `cto_fault` host program (`+PCIE4_CTO_CHECK`).
-pub fn set_cto_clk(khz: u32) {
-    CTO_CLK.with(|c| c.set(khz));
+/// Record the user clock (kHz) and the engine clocks per user clock cycle for the `cto_fault` host program (`+PCIE4_CTO_CHECK`).
+pub fn set_cto_clk(khz: u32, engine_per_user: f64) {
+    CTO_CLK.with(|c| c.set((khz, engine_per_user)));
 }
 
-/// The user clock (kHz) recorded by [`set_cto_clk`] (0: `+PCIE4_CTO_CHECK` not given).
-pub fn cto_clk() -> u32 {
+/// The user clock (kHz) and engine clocks per user cycle recorded by [`set_cto_clk`] (0 kHz: `+PCIE4_CTO_CHECK` not given).
+pub fn cto_clk() -> (u32, f64) {
     CTO_CLK.with(|c| c.get())
 }
 

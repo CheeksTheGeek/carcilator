@@ -270,6 +270,18 @@ enum Unit {
     Other,
 }
 
+/// A control transfer of the firmware status ECN under way (rule `U3-X11`): GET_FW_STATUS, SET_FW_STATUS or GET_DESCRIPTOR(BOS).
+struct FwReq {
+    /// 0 GET_FW_STATUS, 1 SET_FW_STATUS, 2 GET_DESCRIPTOR(BOS).
+    kind: u8,
+    wvalue: u16,
+    windex: u16,
+    wlength: u16,
+    data: Vec<u8>,
+    next: u8,
+    stalled: bool,
+}
+
 /// TS1 ordered sets one direction sent while the other port was still sending TS1 (rule `U3-T7`).
 #[derive(Clone, Copy, Default)]
 struct Tsx {
@@ -525,6 +537,7 @@ pub struct Checker {
     func_wake_en: bool,
     /// A GET_DESCRIPTOR(Configuration) control transfer in progress: wLength, the data returned so far, the next IN sequence number expected.
     cfg_get: Option<(u16, Vec<u8>, u8)>,
+    fw: Option<FwReq>,
     /// U1_ENABLE / U2_ENABLE set by the host (SET_FEATURE selector 48 / 49, device recipient; cleared by ClearFeature and by a reset).
     ux_en: [bool; 2],
     post_reset: bool,
@@ -604,7 +617,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16], tsx: [Tsx::default(); 2], code_valid: true }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, fw: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16], tsx: [Tsx::default(); 2], code_valid: true }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -2776,6 +2789,12 @@ impl Checker {
                 }
                 if dir == 0 && t.sub == SUB_STATUS && t.ep == 0 {
                     self.end_cfg_get(t0);
+                    self.end_fw(t0);
+                }
+                if dir == 1 && t.sub == SUB_STALL && t.ep == 0 {
+                    if let Some(f) = self.fw.as_mut() {
+                        f.stalled = true;
+                    }
                 }
                 if dir == 0 {
                     // an ACK(Deferred) of a stream (DF set by a hub) is not answered by a data packet: the device proposes a stream again with an ERDY (8.12.1.4.2.4)
@@ -2811,6 +2830,19 @@ impl Checker {
                 }
                 if d.setup && dir == 0 {
                     self.end_cfg_get(t0);
+                    self.end_fw(t0);
+                    if let Some(sd) = &dpp {
+                        let (rt, rq) = (sd.get(0).copied().unwrap_or(0), sd.get(1).copied().unwrap_or(0));
+                        let kind = match (rt, rq) {
+                            (0x80, 0x1a) => Some(0),
+                            (0x00, 0x1b) => Some(1),
+                            (0x80, 6) if sd.get(3) == Some(&0x0f) => Some(2),
+                            _ => None,
+                        };
+                        if let (Some(kind), 8) = (kind, sd.len()) {
+                            self.fw = Some(FwReq { kind, wvalue: u16::from_le_bytes([sd[2], sd[3]]), windex: u16::from_le_bytes([sd[4], sd[5]]), wlength: u16::from_le_bytes([sd[6], sd[7]]), data: Vec::new(), next: 0, stalled: false });
+                        }
+                    }
                     if let Some(sd) = &dpp {
                         if sd.len() == 8 && sd[0] == 0x80 && sd[1] == 6 && sd[3] == 2 {
                             self.cfg_get = Some((u16::from_le_bytes([sd[6], sd[7]]), Vec::new(), 0));
@@ -2823,6 +2855,12 @@ impl Checker {
                         if d.seq == *next {
                             buf.extend_from_slice(data);
                             *next = (*next + 1) & 31;
+                        }
+                    }
+                    if let (Some(f), Some(data)) = (self.fw.as_mut(), &dpp) {
+                        if d.seq == f.next {
+                            f.data.extend_from_slice(data);
+                            f.next = (f.next + 1) & 31;
                         }
                     }
                 }
@@ -3040,6 +3078,53 @@ impl Checker {
     }
 
     /// End of a GET_DESCRIPTOR(Configuration) data stage: rules `U3-D1`..`U3-D4` on the bytes the device returned (9.4.3: the device returns min(wLength, size of the descriptor set)).
+    /// The control transfer of the firmware status ECN has ended (the next SETUP or the host's STATUS): the device answered it as the revision says (rule `U3-X11`).
+    fn end_fw(&mut self, t0: u64) {
+        let Some(f) = self.fw.take() else { return };
+        let has = self.cfg.rev.has(Ecn::FwUpdate);
+        let what = ["GET_FW_STATUS", "SET_FW_STATUS", "GET_DESCRIPTOR(BOS)"][f.kind as usize];
+        if f.kind == 2 {
+            // the BOS descriptor: its device capabilities (9.6.2); the FWStatus capability, type 11H, exists from the ECN on (reserved at R1.0)
+            let d = &f.data;
+            if f.stalled || d.len() < 5 || d[1] != 0x0f || (f.wlength as usize) < u16::from_le_bytes([d[2], d[3]]) as usize {
+                return;
+            }
+            let mut pos = d[0] as usize;
+            while pos + 3 <= d.len() {
+                let l = d[pos] as usize;
+                if l < 3 || pos + l > d.len() {
+                    return;
+                }
+                if d[pos + 1] == 0x10 && d[pos + 2] == 0x11 {
+                    if !has {
+                        self.flag(Rule::FwStatus, t0, "a BOS descriptor with a capability of type 11H (reserved in R1.0)".into());
+                    } else if l != 8 || d[pos + 3] != 1 || d[pos + 5..pos + 8] != [0, 0, 0] || d[pos + 4] & 0xfc != 0 {
+                        self.flag(Rule::FwStatus, t0, format!("FWStatus capability {:02x?} (8 bytes, bcdDescriptorVersion 1, bmAttributes bits 2..31 zero)", &d[pos..pos + l]));
+                    }
+                }
+                pos += l;
+            }
+            return;
+        }
+        let answered = !f.stalled;
+        let well_formed = if f.kind == 0 {
+            f.windex == 0 && ((f.wvalue == 0 && f.wlength == 1) || (f.wvalue == 1 && f.wlength == 32))
+        } else {
+            f.windex == 0 && f.wlength == 0 && f.wvalue <= 1
+        };
+        if !has && answered {
+            self.flag(Rule::FwStatus, t0, format!("{what} answered, not STALLed (request code reserved in R1.0)"));
+        } else if has && answered && !well_formed {
+            self.flag(Rule::FwStatus, t0, format!("{what} with wValue {:04x} wIndex {:04x} wLength {} answered, not STALLed", f.wvalue, f.windex, f.wlength));
+        } else if has && answered && f.kind == 0 {
+            if f.data.len() != f.wlength as usize {
+                self.flag(Rule::FwStatus, t0, format!("{what} answered with {} bytes for wLength {}", f.data.len(), f.wlength));
+            } else if f.wvalue == 0 && f.data[0] > 1 {
+                self.flag(Rule::FwStatus, t0, format!("GET_FW_STATUS update state {:02x} (00H disallowed, 01H allowed)", f.data[0]));
+            }
+        }
+    }
+
     fn end_cfg_get(&mut self, t0: u64) {
         let Some((wlen, data, _)) = self.cfg_get.take() else { return };
         if data.len() < 4 {

@@ -293,7 +293,7 @@ pub const AUDIT: &[Audit] = &[
     row!("USB_3.2_ECN_UFP_Exit_Condition_Clarification.txt", "UFP Exit Condition Clarification", A, Fold::Yes, Some(Ecn::UfpExit), ["U3-P16"],
         "7.5.1.1.2, 7.5.1.2.3: an upstream port leaves eSS.Disabled for Rx.Detect when VBUS becomes valid or when directed (R1.0: VBUS valid or a USB 2.0 bus reset, no 'directed'; a peripheral's eSS.Disabled.Default also 'when directed', for a PD Data Reset)",
         "transition to Rx.Detect when V BUS transitions to valid or when directed", "transition to Rx.Detect only when V BUS transitions to valid or when directed"),
-    row!("USB_3.2_ECN_USB_FW_Update.txt", "USB FW Update", A, Fold::Yes, Some(Ecn::FwUpdate), [],
+    row!("USB_3.2_ECN_USB_FW_Update.txt", "USB FW Update", A, Fold::Yes, Some(Ecn::FwUpdate), ["U3-X11"],
         "9.4.14, 9.4.15, Table 9-5, 9-10, 9-14, 9.6.2.8: SET_FW_STATUS (1BH, wValue 0 disallow / 1 allow), GET_FW_STATUS (1AH, wValue 0 state in one byte, wValue 1 SHA256 hash in 32 bytes), FWStatus capability 11H in the BOS; R1.0: the request codes and the capability type are reserved",
         "SET_FW_STATUS", "SET_FW_STATUS"),
     row!("USB_3.2_ECN_VCM_&_TXDetect.txt", "VCM and TxDetect", N, Fold::Yes, Some(Ecn::VcmTxDetect), [],
@@ -405,6 +405,8 @@ pub const HISTORY: &[History] = &[
         changes: &[(Ecn::UfpExit, "a hub's upstream port: VBUS valid or when directed (the bus reset exit leaves); a peripheral's upstream port: also when directed (PD Data Reset)")] },
     History { id: "U3-R1", base: "a re-timer has one tPollingSCDLFPSTimeout timer for both ports and leaves Polling.SpeedDetect for Polling.RxEQ on its timeout (E.3.4.1.1, E.3.4.1.2; read here as started when the handshake completed at both receivers)",
         changes: &[(Ecn::RetimerPollTimer, "a timer at each port, started when the Polling.LFPS handshake completes at that port's receiver; Polling.RxEQ on the timeout of either port's timer"), (Ecn::RetimerPollTimerUpdate, "the timer of a port is disabled by a successful SCD2 handshake")] },
+    History { id: "U3-X11", base: "bRequest 1AH and 1BH and the device capability type 11H are reserved: a device answers STALL and its BOS has no such capability (Tables 9-5, 9-14)",
+        changes: &[(Ecn::FwUpdate, "GET_FW_STATUS (80H 1AH: state in 1 byte, SHA256 hash in 32), SET_FW_STATUS (00H 1BH: disallow / allow) and the FWStatus capability (8 bytes, bmAttributes bit 0 hash, bit 1 disallow update) of the BOS descriptor")] },
 ];
 
 /// The `vers` text of a rule: `base` when no document changed it.

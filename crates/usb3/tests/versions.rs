@@ -310,6 +310,36 @@ fn r1_retimer_speed_detect_exit_by_revision() {
     assert_eq!(c.rule_set(), none, "the 1 us of slack");
 }
 
+/// U3-X11. GET_FW_STATUS / SET_FW_STATUS and the FWStatus capability: reserved at R1.0 (a device answers STALL and has no such capability), defined by the ECN.
+#[test]
+fn x11_firmware_status_by_revision() {
+    use common::{bos_get, fw_get, fw_set};
+    let fw_run = |fw: bool, fault: bool, reqs: &[[u8; 8]], rev: Rev| without_c6(common::fw_run(fw, fault, reqs, rev));
+    let x11 = vec![Rule::FwStatus.id()];
+    let none = Vec::<&str>::new();
+    // a device that supports it: the capability and the requests are what the ECN says; R1.0 sees reserved codes answered
+    for (req, what) in [(bos_get(), "BOS"), (fw_get(0, 1), "state"), (fw_get(1, 32), "hash"), (fw_set(0), "disallow")] {
+        assert_eq!(fw_run(true, false, &[req], Rev::LATEST), none, "{what}: latest");
+        assert_eq!(fw_run(true, false, &[req], Rev::R1_1), none, "{what}: R1.1");
+        assert_eq!(fw_run(true, false, &[req], Rev::BASE), x11, "{what}: R1.0");
+        assert_eq!(fw_run(true, false, &[req], Rev::BASE.with(Ecn::FwUpdate)), none, "{what}: R1.0 plus the ECN");
+    }
+    // a device that does not support it STALLs: right in every revision
+    for (n, r) in REVS {
+        assert_eq!(fw_run(false, false, &[fw_get(0, 1)], r), none, "{n}: STALL");
+        assert_eq!(fw_run(false, false, &[fw_set(1)], r), none, "{n}: STALL");
+    }
+    // requests that are not well formed are STALLed by a device that supports the ECN, and that is right in every revision
+    for req in [fw_get(2, 1), fw_get(0, 2), fw_get(1, 31), fw_set(2)] {
+        for (n, r) in REVS {
+            assert_eq!(fw_run(true, false, &[req], r), none, "{n}: {req:02x?}");
+        }
+    }
+    // an invalid update state
+    assert_eq!(fw_run(true, true, &[fw_get(0, 1)], Rev::LATEST), x11);
+    assert_eq!(fw_run(true, true, &[fw_get(0, 1)], Rev::R1_1), x11);
+}
+
 /// A negotiated line keeps its revision across the rate change (`CheckCfg::auto`, `set_gen2`).
 #[test]
 fn the_revision_survives_a_rate_change() {
@@ -328,7 +358,7 @@ fn the_revision_survives_a_rate_change() {
 #[test]
 fn every_history_row_has_a_version_test() {
     // the rows of HISTORY and the tests of this file that exercise them
-    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7", "U3-C6", "U3-C7", "U3-B8", "U3-P16", "U3-R1"];
+    let tested = ["U3-G9", "U3-G7", "U3-X10", "U3-T7", "U3-C6", "U3-C7", "U3-B8", "U3-P16", "U3-R1", "U3-X11"];
     for h in HISTORY {
         assert!(tested.contains(&h.id), "rule {} has a history but no version test in tests/versions.rs", h.id);
     }

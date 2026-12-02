@@ -33,6 +33,35 @@ pub struct W {
 
 pub const TSEQ_SETS: u32 = 3;
 
+/// A Gen 1x1 model-to-model run: the host enumerates a device (`fw`: it supports the FWStatus capability, `fault`: its GET_FW_STATUS answers an invalid state) and issues the control
+/// requests `reqs` (8-byte SETUP packets); the IDs a checker of revision `rev` reports. A STALLed request ends the host program (the host treats a control STALL as a failure), which is
+/// the answer under test.
+pub fn fw_run(fw: bool, fault: bool, reqs: &[[u8; 8]], rev: usb3::rev::Rev) -> Vec<&'static str> {
+    let t = usb3::mac::Timing { rxdetect_quiet: 50, tseq_sets: 40, ..usb3::mac::Timing::default() };
+    let mut b = usb3::bench::Bench::new(t.clone(), t);
+    b.dev.fw_status = fw;
+    b.dev.fw_fault = fault;
+    b.host.enumerate_and_loopback(&[], 5, 7);
+    for r in reqs {
+        b.host.jobs.push_back(usb3::proto::Job::Control { setup: *r, out: Vec::new() });
+    }
+    b.run_to_done(3_000_000);
+    let mut c = Checker::new(CheckCfg { tseq_sets: 40, rev, ..CheckCfg::default() });
+    c.feed_taps(&b.down, &b.up, b.t);
+    c.rule_set()
+}
+
+/// GET_FW_STATUS / SET_FW_STATUS / GET_DESCRIPTOR(BOS) SETUP packets (wValue, wIndex, wLength).
+pub fn fw_get(wvalue: u16, wlength: u16) -> [u8; 8] {
+    [0x80, 0x1a, wvalue as u8, (wvalue >> 8) as u8, 0, 0, wlength as u8, (wlength >> 8) as u8]
+}
+pub fn fw_set(wvalue: u16) -> [u8; 8] {
+    [0x00, 0x1b, wvalue as u8, (wvalue >> 8) as u8, 0, 0, 0, 0]
+}
+pub fn bos_get() -> [u8; 8] {
+    [0x80, 6, 0, 0x0f, 0, 0, 13, 0]
+}
+
 /// A port of `kind` in eSS.Disabled that follows revision `mac_rev` of the exit table (`Mac::go_disabled`, `Mac::ess_event`) is given the events `evs` (tick, event; the tick is 2000 ps) and
 /// watched by an `EssChecker` that holds it to `chk_rev`: the IDs reported (`U3-P16`).
 pub fn ess_run(kind: usb3::ess::Kind, mac_rev: usb3::rev::Rev, chk_rev: usb3::rev::Rev, evs: &[(u64, usb3::ess::Ev)]) -> Vec<&'static str> {

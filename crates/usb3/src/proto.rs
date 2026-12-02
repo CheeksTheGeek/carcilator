@@ -213,6 +213,12 @@ pub struct Device {
     pub mac: Mac,
     pub addr: u8,
     pub stats: DevStats,
+    /// The device supports the FWStatus capability (ECN USB FW Update, 9.4.14, 9.4.15, 9.6.2.8): a BOS descriptor with the FWStatus capability, GET_FW_STATUS and SET_FW_STATUS.
+    pub fw_status: bool,
+    /// Fault injection (rule U3-X11): GET_FW_STATUS answers the update state 02H.
+    pub fw_fault: bool,
+    /// The firmware update state SET_FW_STATUS sets (default power-on state: allowed).
+    fw_allowed: bool,
     stage: Stage,
     setup: [u8; 8],
     ctl_data: Vec<u8>,
@@ -305,6 +311,11 @@ enum So {
 }
 
 impl Device {
+    /// The firmware update state (`false`: further updates disallowed by SET_FW_STATUS).
+    pub fn fw_update_allowed(&self) -> bool {
+        self.fw_allowed
+    }
+
     pub fn new(cfg: Timing) -> Device {
         Device {
             mac: Mac::new(Role::Up, cfg),
@@ -314,6 +325,9 @@ impl Device {
             setup: [0; 8],
             ctl_data: Vec::new(),
             ctl_off: 0,
+            fw_status: false,
+            fw_fault: false,
+            fw_allowed: true,
             pending_addr: None,
             u0_seen: 0,
             cfg: 0,
@@ -427,6 +441,8 @@ impl Device {
             self.stats.configured = false;
             self.stats.func_wake_enabled = false;
             self.stats.ux_enabled = [false; 2];
+            // Table 9-10: Warm Reset and Hot Reset set the firmware update state back to allowed
+            self.fw_allowed = true;
             self.sp = Sp::Disabled;
             self.sp_ready.clear();
             self.sp_seq = 0;
@@ -560,6 +576,8 @@ impl Device {
                 let d = match (wval >> 8) as u8 {
                     1 => Some(device_descriptor()),
                     2 => Some(config_descriptor()),
+                    // BOS (9.6.2) with the FWStatus capability (9.6.2.8, Table 9-22): bmAttributes bit 0 hash, bit 1 disallow update
+                    0x0f if self.fw_status => Some(vec![5, 0x0f, 13, 0, 1, 8, 0x10, 0x11, 1, 3, 0, 0, 0]),
                     _ => None,
                 };
                 match d {
@@ -605,6 +623,12 @@ impl Device {
                 v.truncate(wlen as usize);
                 self.ctl_data = v;
             }
+            // GET_FW_STATUS (9.4.15): wValue 0 the update state, wValue 1 the image hash (SHA256, 32 bytes; the value is the device's own: here a fixed pattern)
+            (0x80, 0x1a) if self.fw_status && data[4] == 0 && data[5] == 0 && ((wval == 0 && wlen == 1) || (wval == 1 && wlen == 32)) => {
+                self.ctl_data = if wval == 0 { vec![if self.fw_fault { 2 } else { u8::from(self.fw_allowed) }] } else { (0..32u8).map(|i| i.wrapping_mul(7).wrapping_add(3)).collect() };
+            }
+            // SET_FW_STATUS (9.4.14): wValue 0 disallow, 1 allow further firmware updates
+            (0x00, 0x1b) if self.fw_status && data[4] == 0 && data[5] == 0 && wlen == 0 && wval <= 1 => self.fw_allowed = wval == 1,
             (0x00, 5) => self.pending_addr = Some((wval & 0x7f) as u8),
             (0x00, 9) => {
                 self.cfg = wval as u8;

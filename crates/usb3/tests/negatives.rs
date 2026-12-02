@@ -188,6 +188,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             c.observe(&log, log.due(usb3::rev::Rev::BASE), 200_000_000);
             return (c.rule_set(), w);
         }
+        Rule::FwStatus => return (common::fw_run(true, true, &[common::fw_get(0, 1)], usb3::rev::Rev::LATEST), w),
         Rule::SkpCountX2 => return (common::x2skp(usb3::rev::Rev::LATEST, 0, 1), w),
         Rule::DecodeError => {
             w.to_u0();

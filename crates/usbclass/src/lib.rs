@@ -22,6 +22,7 @@ pub mod prog;
 pub mod scsi;
 pub mod rules;
 pub mod uac;
+pub mod uasp;
 pub mod uvc;
 pub mod walk;
 pub mod xfer;
@@ -42,6 +43,7 @@ pub fn validate(cfg: &Cfg, cx: &msc::Ctx, vs: &mut Vs) {
     net::validate(cfg, vs);
     uac::validate(cfg, vs);
     uvc::validate(cfg, vs);
+    uasp::validate(cfg, vs);
 }
 
 /// The descriptor rules on the device descriptor.
@@ -56,6 +58,9 @@ pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
         && let Some(ver) = uac::Ver::from_proto(f.proto)
     {
         v.push(Box::new(uac::UacCheck::new(cfg, ver, cx.rate.is_some_and(|r| matches!(r, xfer::Rate::Hs | xfer::Rate::Ss)))));
+    }
+    if let Some(p) = uasp::uasp_ports(cfg) {
+        v.push(Box::new(uasp::UaspCheck::new(p, cx.rate == Some(xfer::Rate::Ss))));
     }
     if let Some(s) = uvc::stream_of(cfg) {
         v.push(Box::new(uvc::UvcCheck::new(cfg, s)));

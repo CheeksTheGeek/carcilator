@@ -66,6 +66,22 @@ fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut u
 }
 
 #[test]
+fn uasp_descriptors_and_transfers() {
+    use usb::link::block_on;
+    use usbclass::uasp::{UaspFn, UaspRun, uasp_session};
+    for (name, rate) in [("uasp_cfg_hs", Rate::Hs), ("uasp_cfg_ss", Rate::Ss)] {
+        golden(name, &cfg_sweep(&cfg_of(UaspFn::new(1, rate == Rate::Ss), rate)));
+    }
+    for (name, rate) in [("uasp_evs_hs", Rate::Hs), ("uasp_evs_ss", Rate::Ss)] {
+        let (cfg, evs) = recorded(UaspFn::new(2, rate == Rate::Ss), rate, |p| {
+            block_on(uasp_session(p, &UaspRun { seed: 2, hfault: 0 })).unwrap();
+        });
+        let evs: Vec<Ev> = evs.into_iter().take(16).collect();
+        golden(name, &ev_sweep(&cfg, &evs));
+    }
+}
+
+#[test]
 fn uvc_descriptors_and_transfers() {
     use usb::link::block_on;
     use usbclass::uvc::{UvcFn, UvcRun, uvc_session};

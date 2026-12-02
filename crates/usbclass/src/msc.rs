@@ -166,6 +166,7 @@ pub fn validate(cfg: &Cfg, cx: &Ctx, vs: &mut Vs) {
 #[derive(Clone, Debug)]
 pub struct BotPorts {
     pub iface: u8,
+    pub alt: u8,
     pub in_ep: u8,
     pub out_ep: u8,
     pub mps: usize,
@@ -175,7 +176,7 @@ pub fn bot_ports(cfg: &Cfg) -> Option<BotPorts> {
     let f = cfg.ifaces.iter().find(|f| f.class == CLS_MSC && f.proto == PROTO_BOT && f.alt == 0)?;
     let i = f.eps.iter().find(|e| e.ty() == 2 && e.is_in())?;
     let o = f.eps.iter().find(|e| e.ty() == 2 && !e.is_in())?;
-    Some(BotPorts { iface: f.num, in_ep: i.number(), out_ep: o.number(), mps: usize::from(i.mps & 0x7FF) })
+    Some(BotPorts { iface: f.num, alt: f.alt, in_ep: i.number(), out_ep: o.number(), mps: usize::from(i.mps & 0x7FF) })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -224,11 +225,13 @@ pub struct BotCheck {
     halted_out: bool,
     expect_sense: bool,
     shadow: BTreeMap<u64, Vec<u8>>,
+    /// The Bulk-Only alternate setting is the one selected (a UAS alternate setting of the same interface uses the same endpoints).
+    active: bool,
 }
 
 impl BotCheck {
     pub fn new(p: BotPorts, serial: u8) -> BotCheck {
-        BotCheck { vs: Vs::default(), p, serial, max_lun: 0, bs: 512, rc10: None, cmd: None, rec: Rec::Done, invalid: false, halted_in: false, halted_out: false, expect_sense: false, shadow: BTreeMap::new() }
+        BotCheck { vs: Vs::default(), p, serial, max_lun: 0, bs: 512, rc10: None, cmd: None, rec: Rec::Done, invalid: false, halted_in: false, halted_out: false, expect_sense: false, shadow: BTreeMap::new(), active: true }
     }
 
     fn recover(&mut self) {
@@ -625,9 +628,13 @@ impl ClassCheck for BotCheck {
     fn ev(&mut self, t: Ps, e: &Ev) {
         self.vs.t = t;
         match e {
+            Ev::SetIf { iface, alt, res: Ok(()) } if *iface == self.p.iface => {
+                self.active = *alt == self.p.alt;
+                self.cmd = None;
+            }
             Ev::Ctl { s, res, .. } => self.ctl(s, res),
-            Ev::BulkOut { ep, data, res, .. } if ep & 0xF == self.p.out_ep => self.bulk_out(data, res),
-            Ev::BulkIn { ep, max, res, .. } if ep & 0xF == self.p.in_ep => self.bulk_in(*max, res),
+            Ev::BulkOut { ep, data, res, .. } if self.active && ep & 0xF == self.p.out_ep => self.bulk_out(data, res),
+            Ev::BulkIn { ep, max, res, .. } if self.active && ep & 0xF == self.p.in_ep => self.bulk_in(*max, res),
             Ev::ClearHalt { ep, res: Ok(()) } => self.clear(*ep),
             _ => {}
         }

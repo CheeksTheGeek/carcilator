@@ -12,6 +12,7 @@ use usbclass::hid::{HidFault, HidFn, HidRun, boot_keyboard_report, hid_session};
 use usbclass::mon::{Checked, Side};
 use usbclass::net::{NetFault, NetFn, NetRun, net_session};
 use usbclass::uac::{UacFault, UacFn, UacRun, Ver as UacVer, uac_session};
+use usbclass::uasp::{UaspFault, UaspFn, UaspRun, uasp_session};
 use usbclass::uvc::{UvcFault, UvcFn, UvcRun, uvc_session};
 use usbclass::msc_dev::{BotFault, BotFn};
 use usbclass::msc_host::{MscRun, hf, msc_session};
@@ -414,8 +415,47 @@ fn uvc_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+// ---- UASP -----------------------------------------------------------------------------------------------------------------------
+
+fn uasp_run(f: UaspFault, h: u32) -> Vec<&'static str> {
+    let mut u = UaspFn::new(3, true);
+    u.fault = f;
+    let mut p = Checked::new(LoopPipe::new(u, Rate::Ss));
+    let _ = usb::link::block_on(uasp_session(&mut p, &UaspRun { seed: 3, hfault: h }));
+    p.ck.ids()
+}
+
+fn uasp_r(r: Rule) -> Vec<&'static str> {
+    let mut v = cfg_of(UaspFn::new(1, true), Rate::Ss);
+    match r {
+        Rule::UaspIface => {
+            let at = find(&v, T_INTERFACE, None, 1);
+            v[at + 6] = 1;
+            cfg_ids(&v)
+        }
+        Rule::UaspPipes => {
+            let at = find(&v, 0x24, None, 0);
+            v[at + 2] = 2;
+            cfg_ids(&v)
+        }
+        Rule::UaspStreams => {
+            let at = find(&v, usbclass::walk::T_SS_COMPANION, None, 3);
+            v[at + 3] = 0;
+            cfg_ids(&v)
+        }
+        Rule::UaspIu => uasp_run(UaspFault::ShortSense, 0),
+        Rule::UaspTag => uasp_run(UaspFault::WrongTag, 0),
+        Rule::UaspOrder => uasp_run(UaspFault::SenseBeforeData, 0),
+        Rule::UaspTm => uasp_run(UaspFault::BadTmResponse, 0),
+        Rule::UaspSense => uasp_run(UaspFault::BadStatus, 0),
+        Rule::UaspOverlap => uasp_run(UaspFault::None, 3),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::UaspIface | Rule::UaspPipes | Rule::UaspStreams | Rule::UaspIu | Rule::UaspTag | Rule::UaspOrder | Rule::UaspTm | Rule::UaspSense | Rule::UaspOverlap => uasp_r(r),
         Rule::UvcHeader
         | Rule::UvcTerminal
         | Rule::UvcStreamHeader

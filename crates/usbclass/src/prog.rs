@@ -6,6 +6,7 @@ use crate::cdc;
 use crate::hid;
 use crate::net;
 use crate::uac;
+use crate::uasp;
 use crate::uvc;
 use crate::msc_host;
 use crate::xfer::Pipe;
@@ -22,6 +23,7 @@ pub enum Cls {
     Uac2 = 7,
     Uac3 = 8,
     Uvc = 9,
+    Uasp = 10,
 }
 
 impl Cls {
@@ -36,6 +38,7 @@ impl Cls {
             7 => Some(Cls::Uac2),
             8 => Some(Cls::Uac3),
             9 => Some(Cls::Uvc),
+            10 => Some(Cls::Uasp),
             _ => None,
         }
     }
@@ -61,6 +64,7 @@ pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, St
         Cls::Ecm | Cls::Ncm => net::net_session(p, &net::NetRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Uac1 | Cls::Uac2 | Cls::Uac3 => uac::uac_session(p, &uac::UacRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Uvc => uvc::uvc_session(p, &uvc::UvcRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Uasp => uasp::uasp_session(p, &uasp::UaspRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Hid => hid::hid_session(p, &hid::HidRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
     }

@@ -112,6 +112,16 @@ rule_enum! {
         UvcPayloadHeader => ("UVC-8", "UVC Payload Uncompressed 1.1 2.2 / Transport 1.1 2.4.3.3 (payload header: bHeaderLength, bmHeaderInfo FID EOF PTS SCR STI ERR EOH; PTS 4 bytes, SCR 6 bytes)", "a payload header is 2 bytes plus 4 for PTS and 6 for SCR as its flags say, within the payload, with EOH set"),
         UvcFrame => ("UVC-9", "UVC Transport 1.1 2.4.3.3 (FID toggles at each new frame and is constant within one; EOF ends the frame); Payload Uncompressed 1.1 (a frame is width x height x bpp / 8 bytes)", "FID toggles from one frame to the next and does not change inside a frame, and the frame that ends with EOF has the size the frame descriptor gives (width x height x bits per pixel / 8)"),
         UvcPayloadSize => ("UVC-10", "UVC 1.1 4.3.1.1 (dwMaxPayloadTransferSize), Transport 1.1 2.4.3", "a payload transfer is at most the committed dwMaxPayloadTransferSize bytes"),
+        // ---- UASP -----------------------------------------------------------------------------------------------------------------
+        UaspIface => ("UASP-1", "UASP CTS 0.9b 5.3.10 DS_10 (class 08h, subclass 06h, protocol 62h), 5.3.11 DS_11; UASP bootability 1.0 (the BOT interface is alternate setting 0, the UAS interface a later one); four endpoints", "a UAS interface has class 08h, subclass 06h, protocol 62h, four endpoints, and is not alternate setting 0 (the Bulk-Only interface comes first)"),
+        UaspPipes => ("UASP-2", "UASP CTS 0.9b 5.3.1 .. 5.3.8 DS_01 .. DS_08 (exactly one Pipe Usage descriptor per B PIPE ID: 01h command, 02h status, 03h data-in, 04h data-out; command and data-out are bulk OUT, status and data-in bulk IN)", "a UAS interface has exactly one Pipe Usage descriptor (4 bytes) for each of the four pipe IDs, following a bulk endpoint of the right direction"),
+        UaspStreams => ("UASP-3", "UASP CTS 0.9b 4.34 (SuperSpeed: the tag is the stream ID of data, status and response), 4.31 (the command pipe is not blocked)", "on SuperSpeed the status, data-in and data-out pipes have MaxStreams in their endpoint companion and the command pipe has none"),
+        UaspIu => ("UASP-4", "UASP CTS 0.9b 4.36 .. 4.38 (an IU is contained in a single USB packet and shares it with no other IU); IU layouts defined here (T10 UAS, not in the specification set)", "an information unit has the length of its type (COMMAND 32 + n x 4 bytes, TASK MANAGEMENT 16, SENSE 16 + sense length, RESPONSE 8, READ / WRITE READY 4), a defined ID and a zero reserved byte"),
+        UaspTag => ("UASP-5", "UASP CTS 0.9b 4.33 (tags 0 and FFF0h..FFFFh are not valid), 4.34 (SuperSpeed: tag of COMMAND = stream ID of data and status), 4.35 (high speed: SENSE, READ READY, WRITE READY and RESPONSE carry the tag of their command)", "a tag is 1..FFEFh, an IU answers an outstanding tag, and on SuperSpeed the stream ID of status and data transfers is that tag"),
+        UaspOrder => ("UASP-6", "UASP CTS 0.9b 6.3.4, 6.3.5 (COMMAND IU, READ READY or WRITE READY IU on the status pipe, data, then SENSE IU)", "a data-in command is answered with READ READY before its data and a data-out command with WRITE READY before its data, no READY IU comes for a command without that data, and the SENSE IU follows the data"),
+        UaspTm => ("UASP-7", "UASP CTS 0.9b 4.52 (a task management function that is not supported gets a RESPONSE IU with TASK MANAGEMENT FUNCTION NOT SUPPORTED), 6.3.6 (TASK MANAGEMENT IU answered by a RESPONSE IU with its tag)", "a TASK MANAGEMENT IU is answered with a RESPONSE IU (function complete, succeeded, not supported or invalid IU) and never with a SENSE IU, and a command is answered with SENSE (a RESPONSE only for an invalid IU or an overlapped tag)"),
+        UaspSense => ("UASP-8", "UASP CTS 0.9b 6.3.2, 6.3.3 (SENSE IU on the status pipe), 4.32 (TASK SET FULL); defined here: the SAM status codes", "a SENSE IU carries a SCSI status of GOOD (00h), CHECK CONDITION (02h, with sense data), CONDITION MET, BUSY, RESERVATION CONFLICT, TASK SET FULL (28h) or ACA ACTIVE / ABORTED, not a reserved status"),
+        UaspOverlap => ("UASP-9", "UASP CTS 0.9b 4.33 (tags are unique among outstanding commands: sparse tag assignments)", "the host does not reuse a tag while the command that holds it is outstanding"),
     }
 }
 
@@ -122,6 +132,7 @@ pub const HOST_RULES: &[Rule] = &[
     Rule::EcmFilter,
     Rule::UacData,
     Rule::UvcCommit,
+    Rule::UaspOverlap,
     Rule::NcmRequest,
     Rule::BotCbwFlags,
     Rule::BotCbLength,

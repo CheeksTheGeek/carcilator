@@ -255,3 +255,35 @@ fn every_rule_with_base_text_has_its_own_anchor() {
         }
     }
 }
+
+/// `Limits::cto_bounds_us` against the Device Control 2 text of Base 2.0 ("Values available if Range A (50 us to 10 ms) programmability range is
+/// supported: 0001b 50 us to 100 us, 0010b 1 ms to 10 ms; Range B: 0101b 16 ms to 55 ms, 0110b 65 ms to 210 ms; Range C: 1001b 260 ms to 900 ms, 1010b
+/// 1 s to 3.5 s; Range D: 1101b 4 s to 13 s, 1110b 17 s to 64 s; values not defined above are reserved", 0000b "Default range: 50 us to 50 ms") and of
+/// Base 1.0 (no Device Control 2: "must not expire in less than 10 ms", "must expire if a Request is not completed in 50 ms").
+#[test]
+fn completion_timeout_bounds_follow_the_cited_texts() {
+    let from2: [(u8, Option<(u64, u64)>); 16] = [
+        (0b0000, Some((50, 50_000))),
+        (0b0001, Some((50, 100))),
+        (0b0010, Some((1_000, 10_000))),
+        (0b0011, None),
+        (0b0100, None),
+        (0b0101, Some((16_000, 55_000))),
+        (0b0110, Some((65_000, 210_000))),
+        (0b0111, None),
+        (0b1000, None),
+        (0b1001, Some((260_000, 900_000))),
+        (0b1010, Some((1_000_000, 3_500_000))),
+        (0b1011, None),
+        (0b1100, None),
+        (0b1101, Some((4_000_000, 13_000_000))),
+        (0b1110, Some((17_000_000, 64_000_000))),
+        (0b1111, None),
+    ];
+    for r in SpecRev::ALL {
+        for (v, want) in from2 {
+            let want = if r == SpecRev::V1_0 { Some((10_000, 50_000)) } else { want };
+            assert_eq!(r.limits().cto_bounds_us(v), want, "value {v:04b} at {r}");
+        }
+    }
+}

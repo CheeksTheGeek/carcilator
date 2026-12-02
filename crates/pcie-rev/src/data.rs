@@ -336,6 +336,23 @@ pub const HISTORY: &[Hist] = &[
         changes: &[],
     },
     Hist {
+        id: "CHK-TL:CplTimeout",
+        kind: Kind::Base,
+        intro: V1_0,
+        eff: V1_0,
+        gone: None,
+        topic: "Completion Timeout Mechanism",
+        clause: ["2.12", "2.8", "2.8", "2.8", "2.8", "2.8"],
+        note: "observed on the AXI4-Stream interface (Checker::set_cto): the upper bound of the Completion Timeout range; the limit changes with the revision (Limits::cto_bounds_us)",
+        quote: "The Completion Timeout timer must expire if a Request is not completed in 50 ms.",
+        anchor: "The Completion Timeout timer must expire if a Request is not completed in 50 ms",
+        feature: "",
+        shared: &[],
+        changes: &[
+            Change { rev: V2_0, what: "the Completion Timeout becomes programmable in ranges A to D (Device Control 2 Completion Timeout Value, Device Capabilities 2 Completion Timeout Ranges Supported): the upper bound follows the programmed range", quote: "Values available if Range A (50 µs to 10 ms) programmability range is supported: 0001b 50 µs to 100 µs 0010b 1 ms to 10 ms Values available", anchor: "Values available if Range A \\(50 .s to 10 ms\\) programmability range is supported" },
+        ],
+    },
+    Hist {
         id: "CHK-TL:DescriptorTruncated",
         kind: Kind::Vendor,
         intro: V1_0,

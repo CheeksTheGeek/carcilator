@@ -527,6 +527,13 @@ impl Core {
         Ok(())
     }
 
+    /// Observe the Completion Timeout of the application's requester (`+PCIE4_CTO=`, [`pcie4_axis::check::Checker::set_cto`]).
+    pub fn set_cto(&mut self, cto: pcie4_axis::check::Cto) {
+        if let Some(c) = self.checker.as_mut() {
+            c.set_cto(Some(cto));
+        }
+    }
+
     /// Check against Base Specification revision `rev` (`+PCIE4_SPEC_REV=`, default 6.0): the CHK-TL rules and limits of that revision.
     pub fn set_spec_rev(&mut self, rev: pcie_rev::SpecRev) {
         if let Some(c) = self.checker.as_mut() {

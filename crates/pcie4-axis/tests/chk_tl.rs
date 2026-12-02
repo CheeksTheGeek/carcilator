@@ -11,7 +11,7 @@ use pcie_rev::SpecRev;
 static SWEPT: AtomicUsize = AtomicUsize::new(0);
 
 use pcie4_axis::bits::set_bits;
-use pcie4_axis::check::{AxisSample, Checker, CheckerConfig, Rule, Sample, Sideband};
+use pcie4_axis::check::{AxisSample, Checker, CheckerConfig, Cto, Rule, Sample, Sideband};
 use pcie4_axis::tuser::field;
 use pcie4_axis::{
     Alignment, AxiConfig, Beat, CcDesc, CcItem, CcPacker, CqItem, CqPacker, Error, Interface, RcDesc, RcItem, RcPacker,
@@ -911,6 +911,62 @@ fn neg_client_tag_reuse() {
     tb.clean();
     tb.send(Interface::Rq, &rq_read4(cc.rq, 7)); // no RC with request_completed in between
     tb.only(Rule::ClientTagReuse);
+}
+
+/// CHK-TL:CplTimeout: a non-posted request nobody completes is reported once the upper bound of the Completion Timeout range ends, and the
+/// bound follows the Base revision and the programmed Completion Timeout Value. The bounds below are written out by hand from the cited
+/// texts: Base 1.0 2.12 "The Completion Timeout timer must expire if a Request is not completed in 50 ms" (no Device Control 2: every value
+/// reads as that one range); Base 2.0 and later, Device Control 2 "Completion Timeout Value": 0000b default range 50 us to 50 ms, 0001b 50 us to
+/// 100 us, 0010b 1 ms to 10 ms, 0101b 16 ms to 55 ms, 0110b 65 ms to 210 ms (ranges A and B).
+#[test]
+fn neg_cpl_timeout_follows_the_revision_and_the_programmed_range() {
+    // (Completion Timeout Value, upper bound in us at 1.0, upper bound in us from 2.0)
+    let table: [(u8, u64, u64); 5] = [(0b0000, 50_000, 50_000), (0b0001, 50_000, 100), (0b0010, 50_000, 10_000), (0b0101, 50_000, 55_000), (0b0110, 50_000, 210_000)];
+    let mut runs = 0;
+    for rev in SpecRev::ALL {
+        for (value, hi10, hi20) in table {
+            let hi = if rev == SpecRev::V1_0 { hi10 } else { hi20 };
+            // the user clock is 100 kHz: one sample is 10 us
+            for (samples, want) in [(hi / 10 - 3, false), (hi / 10 + 3, true)] {
+                let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+                cc.client_tags = true;
+                let mut tb = Tb::with(cc);
+                tb.c.set_spec_rev(rev);
+                tb.c.set_cto(Some(Cto { value, disable: false, clk_khz: 100 }));
+                tb.send(Interface::Rq, &rq_read4(cc.rq, 9));
+                tb.gap(samples as usize);
+                let got = tb.rules();
+                assert_eq!(got, if want { BTreeSet::from([Rule::CplTimeout]) } else { BTreeSet::new() }, "value {value:04b} at spec_rev {rev}, {samples} samples of 10 us (bound {hi} us)");
+                runs += 1;
+            }
+        }
+    }
+    assert_eq!(runs, 60);
+}
+
+#[test]
+fn cpl_timeout_is_not_reported_for_a_completed_request_a_disabled_timer_or_a_reserved_value() {
+    for (value, disable, completed) in [(0b0010u8, false, true), (0b0010, true, false), (0b0011, false, false), (0b0100, false, false)] {
+        let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+        cc.client_tags = true;
+        let c = cc.rq;
+        let mut tb = Tb::with(cc);
+        tb.c.set_cto(Some(Cto { value, disable, clk_khz: 100 }));
+        tb.send(Interface::Rq, &rq_read4(c, 9));
+        tb.gap(200);
+        if completed {
+            tb.send(Interface::Rc, &rc_pkt(c, 0, 16, 4, 9, true, 0, &words(4, 1)));
+        }
+        tb.gap(3000); // 30 ms: beyond the 10 ms of range A, the request is done / the timer is disabled / the value is reserved
+        tb.clean();
+    }
+    // without a configuration the observer is off
+    let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+    cc.client_tags = true;
+    let mut tb = Tb::with(cc);
+    tb.send(Interface::Rq, &rq_read4(cc.rq, 9));
+    tb.gap(50_000);
+    tb.clean();
 }
 
 #[test]

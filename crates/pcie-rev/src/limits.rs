@@ -38,6 +38,32 @@ pub const MSG_CODES: &[MsgCode] = &[
     MsgCode { code: 0x50, name: "Set_Slot_Power_Limit", intro: V1_0 },
 ];
 
+impl Limits {
+    /// The Completion Timeout bounds `(lower, upper)` in microseconds for the Completion Timeout Value `value` of Device Control 2 (bits 3:0):
+    /// the timer must not expire before the lower bound (Base 1.0: "10 ms", 2.0 on: 50 us for the default range; "strongly recommended" 10 ms) and must
+    /// have expired by the upper bound. Base 1.0 has no Device Control 2: every value reads as the one range (10 ms .. 50 ms). From 2.0: 0000b the
+    /// default range 50 us to 50 ms; Range A 0001b 50 us to 100 us, 0010b 1 ms to 10 ms; Range B 0101b 16 ms to 55 ms, 0110b 65 ms to 210 ms; Range C 1001b
+    /// 260 ms to 900 ms, 1010b 1 s to 3.5 s; Range D 1101b 4 s to 13 s, 1110b 17 s to 64 s; every other value is reserved (`None`).
+    pub fn cto_bounds_us(&self, value: u8) -> Option<(u64, u64)> {
+        let dflt = (u64::from(self.cto_min_us), u64::from(self.cto_max_ms) * 1000);
+        if !self.cto_ranges {
+            return Some(dflt);
+        }
+        Some(match value & 0xF {
+            0b0000 => dflt,
+            0b0001 => (50, 100),
+            0b0010 => (1_000, 10_000),
+            0b0101 => (16_000, 55_000),
+            0b0110 => (65_000, 210_000),
+            0b1001 => (260_000, 900_000),
+            0b1010 => (1_000_000, 3_500_000),
+            0b1101 => (4_000_000, 13_000_000),
+            0b1110 => (17_000_000, 64_000_000),
+            _ => return None,
+        })
+    }
+}
+
 /// Is message `code` one of the fixed-definition codes that exist at `rev`?
 pub fn msg_defined(code: u8, rev: SpecRev) -> bool {
     MSG_CODES.iter().any(|m| m.code == code && rev.index() >= crate::shift_rev("msg", &m.code.to_string(), m.intro.index()))
@@ -166,7 +192,7 @@ pub const DECISIONS: &[Decision] = &[
         topic: "Completion Timeout",
         contradiction: "Base 1.0: the timer must not expire in less than 10 ms; 2.0 on: default range 50 us to 50 ms, programmable ranges A to D; 6.0 Flit Mode Functions 40 to 50 ms",
         older_ip: "a Base 1.0 core never reports a Completion Timeout before 10 ms",
-        decision: "`Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values (documented above); no checker of this repository observes the Completion Timeout (the model Requesters do not time out), so nothing is enforced and nothing is flagged at any revision",
+        decision: "`Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values and `Limits::cto_bounds_us` the bounds of each Device Control 2 Completion Timeout Value (2.0 on: ranges A to D; 1.0: the one range 10 ms to 50 ms). CHK-TL:CplTimeout (`pcie4_axis::check::Checker::set_cto`, Carcilator `+PCIE4_CTO=<value>`) reports a Non-Posted request of the application that no Completion has answered by the upper bound of the programmed range; the lower bound (the timer must not expire early) is not observable on the AXI4-Stream interface (the core terminates the request) and is not enforced",
     },
     Decision {
         topic: "Base 1.1 and the point releases",
@@ -230,6 +256,7 @@ pub const RUNS: &[(&str, &str)] = &[
     ("pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`)", "PHY-TS-04 reported at 5.0, absent at 4.0"),
     ("mutation of the version data (`tools/pcie-rev/mutate.py`)", "500 mutants (rule intro / eff, limits, rate and message tables), 500 killed by checker sweeps or the hand-written oracle, 0 survived; report and per-mutant results in `docs/ref/pcie-rev/`"),
     ("pcieVhost back-to-back, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0, Gen6 / Gen6Pam4 / Flit / Gen7 @ 6.0 (`tools/pcie-rev/run_flit_rev.sh`)", "the lane checkers of both nodes at the era's revision: no violation, blocks or flits decoded (`usercodeGen6`: 29 flits at 64 GT/s)"),
+    ("pcie4 fault: a completer that never completes (`cto_fault`, `+PCIE4_CTO=2`: Completion Timeout Value 0010b, 1 ms to 10 ms) at 1.0 .. 6.0", "`CHK-TL:CplTimeout` reported at 2.0 .. 6.0 (the programmed range ends at 10 ms), not at 1.0 (50 ms, not reached by the 12 ms run)"),
     ("fault 6.0: Flit CRC (`b2b_rev --fault crc@0`: one TL bit of a Payload flit flipped under a consistent FEC) on `usercodeGen6` and `usercodeGen6Pam4`", "`PHY6-FLT-01` reported at 6.0, not reported at 1.0 .. 5.0 (Flit Mode does not exist there; the raw findings still hold it)"),
     ("fault 6.0: Flit Sequence Number 0 on a Payload flit (`--fault seq0@0`) on `usercodeGen6`", "`PHY6-DLP-02` reported at 6.0, not reported at 1.0 .. 5.0"),
 ];

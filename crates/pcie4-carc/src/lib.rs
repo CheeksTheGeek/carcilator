@@ -426,12 +426,20 @@ pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, for
             }
             p => die(format!("+PCIE4_PATH={p}: want fast or composed")),
         };
+        let user_clk_khz = cfg.user_clk_khz;
         let mut core = Core::new_path(cfg, host, path).unwrap_or_else(|e| panic!("pcie4: {}: {e}", init.instance));
         core.hold_link = pa("PCIE4_VFIO_HOLD_LINK").is_some();
         // +PCIE4_CHECK (or +PCIE4_CHECK=1): the CHK-TL protocol checker; +PCIE4_CHECK=0 turns it off
         if pa("PCIE4_CHECK").is_some_and(|v| v != "=0") {
             core.enable_check().unwrap_or_else(|e| panic!("pcie4: {}: CHK-TL: {e}", init.instance));
             // +PCIE4_SPEC_REV=<1.0..6.0>: the Base Specification revision whose rules and limits CHK-TL applies (default 6.0)
+            // +PCIE4_CTO=<0..15>: the Completion Timeout Value programmed in Device Control 2 (bits 3:0); CHK-TL then reports a Non-Posted request of
+            // the application that stays unanswered beyond the upper bound of that range at the checked revision (CHK-TL:CplTimeout)
+            if let Some(v) = pa("PCIE4_CTO=") {
+                let value = v.parse::<u8>().ok().filter(|&x| x < 16).unwrap_or_else(|| die(format!("+PCIE4_CTO={v}: want a Completion Timeout Value 0..15")));
+                host::set_cto(value, user_clk_khz as u32);
+                core.set_cto(pcie4_axis::check::Cto { value, disable: false, clk_khz: user_clk_khz as u32 });
+            }
             if let Some(v) = pa("PCIE4_SPEC_REV=") {
                 core.set_spec_rev(pcie_rev::SpecRev::parse(v).unwrap_or_else(|| die(format!("+PCIE4_SPEC_REV={v}: want 1.0, 2.0, 3.0, 4.0, 5.0 or 6.0"))));
             }

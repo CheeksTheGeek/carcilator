@@ -225,6 +225,7 @@ topic("tl_addr", "Address based routing rules (4 KB boundary, 32-bit addresses)"
 topic("tl_tag", "Transaction ID / Tag field", r"^Transaction Descriptor . Transaction ID Field$", r10="2.4.2", r50="2.2.6.2")
 topic("tl_pfx", "TLP Prefix rules", r"^TLP Prefix Rules$")
 topic("tl_cfgrq", "Configuration requests", r"^Memory, I/O, and Configuration Request Rules$", r10="2.2.3")
+topic("tl_cto", "Completion Timeout Mechanism", r"^Completion Timeout Mechanism$", r10="2.12")
 topic("tl_ido", "Attribute field", r"^Transaction Descriptor . Attributes Field$", r10="2.4.3")
 
 rule(r"CHK-TL:(LastBeOnSingleDw|BeZeroOnMultiDw|BeNotContiguous)", "tl_be", "1.0", r"1st DW Byte Enables|First DW Byte Enables")
@@ -237,6 +238,8 @@ rule(r"CHK-TL:(AtomicLength|AtomicAlign)", "tl_req", "3.0", r"AtomicOp", kind="b
 rule(r"CHK-TL:MsgRule", "tl_msg", "1.0", r"Set_Slot_Power_Limit",
      chg=[("3.0", "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", r"OBFF")])
 rule(r"CHK-TL:(RqReadTooLarge|RqWriteTooLarge|CcTooLarge)", "tl_cmn", "1.0", r"Max_Payload_Size")
+rule(r"CHK-TL:CplTimeout", "tl_cto", "1.0", r"Completion Timeout timer must expire",
+     note="observed on the AXI4-Stream interface (Checker::set_cto): the upper bound of the Completion Timeout range; the limit changes with the revision (Limits::cto_bounds_us)")
 rule(r"CHK-TL:RxTooLarge", "tl_cmn", "1.0", r"Max_Payload_Size",
      chg=[("6.0", "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", r"Rx_MPS_Limit")])
 rule(r"CHK-TL:Rq4kCrossing", "tl_addr", "1.0", r"4096|4 KB|4KB", anchor_late_ok=True)

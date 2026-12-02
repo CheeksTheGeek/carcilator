@@ -302,6 +302,9 @@ a("CHK-TL:CplKind", r"Completions are used only where required, for example, to 
 shared(["CHK-TL:RxTooLarge", "PT-RX-04"], r"Receivers must check for violations of this rule", nth=0,
        why="the Receiver's check of the Max_Payload_Size rule is one sentence (the first \"Receivers must check for violations of this rule\" of 2.7.3 / 2.2.2, which follows the payload-size bullet); the AXI4-Stream checker (received payload) and the P-tile RX check it")
 
+a("CHK-TL:CplTimeout", r"The Completion Timeout timer must expire if a Request is not completed in 50 ms",
+  chg=[("2.0", "the Completion Timeout becomes programmable in ranges A to D (Device Control 2 Completion Timeout Value, Device Capabilities 2 Completion Timeout Ranges Supported): the upper bound follows the programmed range",
+        r"Values available if Range A \(50 .s to 10 ms\) programmability range is supported")])
 # ---- Avalon-ST rules with Base text (P-tile PT-*, R-tile RT-*)
 shared(["PT-FR-07", "RT-FR-06"], r"For TLPs, that include data, the value in the Length field and the actual amount of data included in the TLP must be equal",
        "one sentence: the data DW count equals the Length field; the P-tile and R-tile checkers each check it")

@@ -16,14 +16,14 @@ Notation: `-` = the rule does not exist in that revision. `kind`: **base** = a r
 
 | revision | rules introduced (all kinds) | of which Base rules |
 |---|---|---|
-| 1.0 | 262 | 70 |
+| 1.0 | 263 | 71 |
 | 2.0 | 19 | 19 |
 | 3.0 | 52 | 37 |
 | 4.0 | 71 | 66 |
 | 5.0 | 6 | 6 |
 | 6.0 | 108 | 108 |
 
-518 rules in total; 24 carry at least one change entry.
+519 rules in total; 25 carry at least one change entry.
 
 ## Limits that differ between revisions (`SpecRev::limits`)
 
@@ -340,7 +340,7 @@ Source: `crates/pcie-pipe/src/rules.rs`, `regrules.rs`, `docs/ref/pipe/rules.md`
 
 ## CHK-TL: PG213 AXI4-Stream checker
 
-Source: `crates/pcie4-axis/src/check.rs` (`Rule`), `docs/ref/pcie-tl`. 79 rules.
+Source: `crates/pcie4-axis/src/check.rs` (`Rule`), `docs/ref/pcie-tl`. 80 rules.
 
 | id | kind | from | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | quote of the introducing text | changes |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -366,6 +366,7 @@ Source: `crates/pcie4-axis/src/check.rs` (`Rule`), `docs/ref/pcie-tl`. 79 rules.
 | CHK-TL:CplNoDataFields | base | 1.0 | 2.7.5 | 2.2.9 | 2.2.9 | 2.2.9 | 2.2.9 | 2.2.9 | "2.0: This field is set to all 0’s for all types of Completions other than Memory Read Completions 80 PCI EXPRESS BASE SPECIFICATION, REV." | note: Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract: 'Byte Count' does not occur in it); the prose rule of the field values is the 2.0 text |
 | CHK-TL:CplStatusReserved | base | 1.0 | 2.7.5 | 2.2.9 | 2.2.9 | 2.2.9 | 2.2.9 | 2.2.9 | "Completions with a Reserved Completion Status value are treated as if the Completion Status was Unsupported Request (UR)" | 6.0: Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS) ("Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer"); shares its sentence with PT-TL-06, RT-TL-06 |
 | CHK-TL:CplTcAttr | base | 1.0 | 2.7.5 | 2.2.9 | 2.2.9 | 2.2.9 | 2.2.9 | 2.2.9 | "Completion headers must supply the same values for the Requester ID, Tag, Attribute and Traffic Class as were supplied in the header of the correspond" | shares its sentence with PT-TL-08, RT-TL-08 |
+| CHK-TL:CplTimeout | base | 1.0 | 2.12 | 2.8 | 2.8 | 2.8 | 2.8 | 2.8 | "The Completion Timeout timer must expire if a Request is not completed in 50 ms." | 2.0: the Completion Timeout becomes programmable in ranges A to D (Device Control 2 Completion Timeout Value, Device Capabilities 2 Completion Timeout Ranges Supported): the upper bound follows the programmed range ("Values available if Range A (50 µs to 10 ms) programmability range is supported: 0001b 50 µs to 100 µs 0010b 1 ms to 10 ms Values available"); note: observed on the AXI4-Stream interface (Checker::set_cto): the upper bound of the Completion Timeout range; the limit changes with the revision (Limits::cto_bounds_us) |
 | CHK-TL:DescriptorTruncated | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision) |
 | CHK-TL:DiscontinueNoPayload | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision) |
 | CHK-TL:DiscontinueNotLast | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision) |
@@ -650,6 +651,7 @@ Reading of "a fault run per revision that only that revision flags": a limit tha
 | pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`) | PHY-TS-04 reported at 5.0, absent at 4.0 |
 | mutation of the version data (`tools/pcie-rev/mutate.py`) | 500 mutants (rule intro / eff, limits, rate and message tables), 500 killed by checker sweeps or the hand-written oracle, 0 survived; report and per-mutant results in `docs/ref/pcie-rev/` |
 | pcieVhost back-to-back, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0, Gen6 / Gen6Pam4 / Flit / Gen7 @ 6.0 (`tools/pcie-rev/run_flit_rev.sh`) | the lane checkers of both nodes at the era's revision: no violation, blocks or flits decoded (`usercodeGen6`: 29 flits at 64 GT/s) |
+| pcie4 fault: a completer that never completes (`cto_fault`, `+PCIE4_CTO=2`: Completion Timeout Value 0010b, 1 ms to 10 ms) at 1.0 .. 6.0 | `CHK-TL:CplTimeout` reported at 2.0 .. 6.0 (the programmed range ends at 10 ms), not at 1.0 (50 ms, not reached by the 12 ms run) |
 | fault 6.0: Flit CRC (`b2b_rev --fault crc@0`: one TL bit of a Payload flit flipped under a consistent FEC) on `usercodeGen6` and `usercodeGen6Pam4` | `PHY6-FLT-01` reported at 6.0, not reported at 1.0 .. 5.0 (Flit Mode does not exist there; the raw findings still hold it) |
 | fault 6.0: Flit Sequence Number 0 on a Payload flit (`--fault seq0@0`) on `usercodeGen6` | `PHY6-DLP-02` reported at 6.0, not reported at 1.0 .. 5.0 |
 
@@ -665,7 +667,7 @@ Reading of "a fault run per revision that only that revision flags": a limit tha
 | Request Retry Status naming | 6.0 names completion status 010b RRS; 1.0 to 5.0 call it Configuration Request Retry Status (CRS) and give it to Configuration requests only | every pre-6.0 core | the code point is the same; CplStatusReserved is unchanged at every revision (only the name differs, noted in the history) |
 | Link widths x12 and x32 | the 6.0 lane checker flags x12 (and x32); Base 1.0 to 5.0 list x1, x2, x4, x8, x12, x16, x32 | x12 Links exist in 1.0 to 5.0 era chipsets | PHY-WID-01 accepts x12 / x32 at spec_rev < 6.0 (the existing `allow_x12` is now `spec_rev`-driven) |
 | Detect.Quiet and Polling.Active timeouts | the LTSSM models count scaled slots and use the 6.0 timeouts: Detect.Quiet 12 ms, Polling.Active 24 ms; Base 1.0 has 64 ms and no Polling.Active timeout | a Base 1.0 Gen1 core waits up to 64 ms in Detect.Quiet | PIPE-DET-04 (new, observed on the PIPE pins: TxDetectRx within the Detect.Quiet timeout of the revision) enforces the limit: 30 ms is legal at 1.0 and flagged from 2.0 (Carcilator fault 30). PIPE-POL-01 (new, observed on the PIPE pins: the stretch of TS1 with PAD Link and Lane numbers at 2.5 GT/s ends with the first TS2 within the Polling.Active timeout of the revision) enforces the Polling.Active limit: 30 ms is legal at 1.0 (no timeout) and flagged from 2.0 (24 ms; Carcilator fault 31) |
-| Completion Timeout | Base 1.0: the timer must not expire in less than 10 ms; 2.0 on: default range 50 us to 50 ms, programmable ranges A to D; 6.0 Flit Mode Functions 40 to 50 ms | a Base 1.0 core never reports a Completion Timeout before 10 ms | `Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values (documented above); no checker of this repository observes the Completion Timeout (the model Requesters do not time out), so nothing is enforced and nothing is flagged at any revision |
+| Completion Timeout | Base 1.0: the timer must not expire in less than 10 ms; 2.0 on: default range 50 us to 50 ms, programmable ranges A to D; 6.0 Flit Mode Functions 40 to 50 ms | a Base 1.0 core never reports a Completion Timeout before 10 ms | `Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values and `Limits::cto_bounds_us` the bounds of each Device Control 2 Completion Timeout Value (2.0 on: ranges A to D; 1.0: the one range 10 ms to 50 ms). CHK-TL:CplTimeout (`pcie4_axis::check::Checker::set_cto`, Carcilator `+PCIE4_CTO=<value>`) reports a Non-Posted request of the application that no Completion has answered by the upper bound of the programmed range; the lower bound (the timer must not expire early) is not observable on the AXI4-Stream interface (the core terminates the request) and is not enforced |
 | Base 1.1 and the point releases | the evidence set is the 1.0 text (2002 layout: parameter R, 64 ms Detect.Quiet), 2.0, 3.0, 4.0, 5.0 and 6.0; real Gen1 IP targets 1.1 | Gen1 cores (Base 1.1) | `spec_rev 1.1` is rejected; the Gen1 runs are labelled 1.0. A difference between 1.0 and 1.1 is not modelled |
 | SR-IOV before Base 4.0 | the Base text carries SR-IOV from 4.0; the SR-IOV 1.0 specification (2007) is a companion of 2.0 / 2.1 that cores built to 3.0 implement | PG023-era (Base 3.0) cores with SR-IOV | CS-SRIOV-*, PT/RT-VF-* and the VF FLR rules are applied from 3.0 (`eff`), though their text is 4.0 |
 | PIPE and interface-guide rules | PIPE-* (PIPE 7.1), CHK-TL AXI4-Stream, PT-* / RT-* Avalon-ST interface rules have no Base revision | any | never switched by `spec_rev` (the revision in the table is the one that first needs the feature, informational); the only revision-dependent PIPE behaviour is PIPE-RATE-02 (rates the revision defines) and PIPE-DET-04 |

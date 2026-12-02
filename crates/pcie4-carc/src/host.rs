@@ -143,6 +143,20 @@ pub fn quiet_disable() -> (bool, bool) {
     QUIET_DISABLE.with(|c| c.get())
 }
 
+thread_local! {
+    static CTO: std::cell::Cell<Option<(u8, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Record `+PCIE4_CTO=<value>` (and the user clock in kHz) for the `cto_fault` host program.
+pub fn set_cto(value: u8, clk_khz: u32) {
+    CTO.with(|c| c.set(Some((value, clk_khz))));
+}
+
+/// The Completion Timeout Value and user clock (kHz) of `+PCIE4_CTO=`, if given.
+pub fn cto() -> Option<(u8, u32)> {
+    CTO.with(|c| c.get())
+}
+
 /// The generation the `retrain` program changes the link to (0: not set).
 pub fn retrain_to() -> u32 {
     RETRAIN_TO.with(|c| c.get())
@@ -241,6 +255,8 @@ pub struct Host {
     step: u64,
     /// Endpoint requests served: (memory reads, memory writes, MSIs).
     pub served: (u64, u64, u64),
+    /// Fault: the next this many endpoint memory reads are swallowed (no Completion is sent: a completer that never completes).
+    pub drop_reads: u32,
     /// TLPs received from the endpoint plus TLPs sent in answer to them (a liveness counter for the vfio-user bridge).
     pub activity: u64,
     /// When set, endpoint DMA and MSIs go here instead of the sparse host memory.
@@ -663,6 +679,10 @@ impl Host {
 
     /// Answer an endpoint memory read from host memory: CplDs split at the RCB-aligned max-payload boundaries.
     fn serve_read(&mut self, f: &pcievhost::tl::TlpFields, replies: &mut Vec<(Vec<u32>, Vec<u32>)>) {
+        if self.drop_reads > 0 {
+            self.drop_reads -= 1;
+            return;
+        }
         let len_dw = f.length_dw as usize;
         let fbe = f.first_be;
         let lbe = if len_dw == 1 { fbe } else { f.last_be };
@@ -1330,6 +1350,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         clocks: 0,
         step,
         served: (0, 0, 0),
+        drop_reads: 0,
         activity: 0,
         backend: None,
         msix_table: false,

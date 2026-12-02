@@ -468,6 +468,7 @@ chk-tl|CHK-TL:CplFirstLowerAddr||
 chk-tl|CHK-TL:CplTcAttr||
 chk-tl|CHK-TL:CplKind||
 chk-tl|CHK-TL:RxTooLarge||
+chk-tl|CHK-TL:CplTimeout||
 chk-tl|CHK-TL:RcRequestCompleted||
 chk-tl|CHK-TL:DiscontinueNotLast||
 chk-tl|CHK-TL:DiscontinueNoPayload||

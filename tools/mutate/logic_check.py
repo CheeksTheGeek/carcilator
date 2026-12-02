@@ -8,7 +8,7 @@
 Exit 1 and the list of unexplained survivors otherwise; also fails on a row that explains nothing (stale)."""
 import re, sys, collections
 
-res = [l.rstrip("\n").split("\t") for l in open(sys.argv[1])]
+res = [l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip() and not l.startswith("#")]
 exp = [l.rstrip("\n").split("\t") for l in open(sys.argv[2]) if l.strip() and not l.startswith("#")]
 used = [0] * len(exp)
 cnt = collections.Counter(r[5] for r in res)

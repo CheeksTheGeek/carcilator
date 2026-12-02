@@ -105,7 +105,7 @@ for c in "${CONFIGS[@]}"; do
        exe="$out/obj/Vtb" ;;
   esac
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$exe" $plus > "$out.run.log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$RUN_TIMEOUT" "$exe" $plus > "$out.run.log" 2>&1
   if [ "$expect" = PASS ]; then
     if grep -q "^TL E2E PASS" "$out.run.log" && ! grep -q "VIOLATION\|SCOREBOARD\|TL E2E FAIL" "$out.run.log" && grep -qE "$need" "$out.run.log"; then
       echo "ok   $name: $(grep -m1 -E 'TL-(MON|MST|HUB).*(CLEAN|PASS)' "$out.run.log" | cut -c1-200)" | tee -a "$SUMMARY"

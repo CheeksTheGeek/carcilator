@@ -57,7 +57,7 @@ for c in "${CONFIGS[@]}"; do
   if ! "$HERE/tools/amba/build.sh" "$name" "$out" $opts > "$out.build.log" 2>&1; then
     echo "BUILD FAILED  $name (see $out.build.log)" | tee -a "$SUMMARY"; rc=1; continue
   fi
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$out/obj/Vtb" > "$out.run.log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$RUN_TIMEOUT" "$out/obj/Vtb" > "$out.run.log" 2>&1
   if [ "$expect" = PASS ]; then
     if grep -q "^AMBA E2E PASS" "$out.run.log" && ! grep -q "VIOLATION\|SCOREBOARD\|AMBA E2E FAIL" "$out.run.log"; then
       echo "ok   $name: $(grep '^AMBA E2E PASS' "$out.run.log")" | tee -a "$SUMMARY"

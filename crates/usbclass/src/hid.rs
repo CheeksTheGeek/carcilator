@@ -678,7 +678,7 @@ impl HidFn {
 
     /// The k-th Input report 1 of the report-ID device: buttons, X, Y.
     pub fn pad_report(k: u32) -> Vec<u8> {
-        vec![1, (k as u8) & 0xFF, (k as u8).wrapping_mul(7), (-(k as i8)) as u8]
+        vec![1, k as u8, (k as u8).wrapping_mul(7), (-(k as i8)) as u8]
     }
 
     fn kbd_report_desc(&self) -> Vec<u8> {
@@ -811,8 +811,8 @@ impl Function for HidFn {
                         HidFault::ShortReport => {
                             r.pop();
                         }
-                        HidFault::KeyOutOfRange => r[2] = 0xFF,
-                        HidFault::ReservedNonZero => r[1] = 1,
+                        HidFault::KeyOutOfRange => r.splice(2..3, [0xFF]).for_each(drop),
+                        HidFault::ReservedNonZero => r.splice(1..2, [1]).for_each(drop),
                         _ => {}
                     }
                     self.kseq += 1;

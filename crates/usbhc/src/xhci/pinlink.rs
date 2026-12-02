@@ -5,9 +5,10 @@
 //! (`usbhc_carc::UtmiLink`, `usbhc_carc::PipeLink`) serves the mailbox from its host program, one clock at a time, so the request is a future that stays
 //! pending while the packets travel over the pins. Rules reported by the checkers on the pins ([`pin_rules`]) are merged into the run's rule list.
 
-use super::backend::{Kind, UsbBackend, UsbErr};
+use super::backend::{Kind, LinkPm, UsbBackend, UsbErr};
 use std::collections::BTreeSet;
 use std::future::poll_fn;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use usb::bus::Bus;
@@ -24,6 +25,8 @@ pub enum Req {
     In { addr: u8, ep: u8, kind: Kind, max: usize },
     ClearToggle(u8),
     Configure(Vec<(u8, Kind, u16, u8)>),
+    /// Link power management: LGO_Ux and the exit handshake on the pins of a SuperSpeed link.
+    Pm(LinkPm),
 }
 
 /// The answer of the link.
@@ -47,6 +50,18 @@ pub type Link = Arc<Mutex<Mail>>;
 
 static REGISTRY: Mutex<Vec<(u8, Link)>> = Mutex::new(Vec::new());
 static RULES: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Low power state transitions the SuperSpeed link has completed on its pins: [exits to U0, entries of U1, U2, U3].
+static PM_DONE: [AtomicU32; 4] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+
+/// The link completed a transition: `ux` 1, 2, 3 an entry of that state (LGO_Ux answered by LAU, the PHY in the state), 0 an exit to U0 (the LFPS handshake and Recovery).
+pub fn note_pm(ux: u8) {
+    PM_DONE[usize::from(ux.min(3))].fetch_add(1, Ordering::Relaxed);
+}
+
+/// `[exits, U1 entries, U2 entries, U3 entries]` completed on the pins of the links so far.
+pub fn pm_done() -> [u32; 4] {
+    [0, 1, 2, 3].map(|i| PM_DONE[i].load(Ordering::Relaxed))
+}
 
 /// The mailbox of root port `port` (created on first use; the xHCI foreign module and the link's foreign module find each other by port).
 pub fn link(port: u8) -> Link {
@@ -168,6 +183,17 @@ impl<U: UsbBackend> UsbBackend for PinHub<U> {
         }
     }
 
+    fn pm_pins(&self, port: u8) -> bool {
+        self.pin(port).is_some() || self.inner.pm_pins(port)
+    }
+
+    async fn link_pm(&mut self, port: u8, req: LinkPm) -> bool {
+        match self.pin(port).cloned() {
+            Some(l) => !matches!(ask(&l, Req::Pm(req)).await, Resp::Err(_)),
+            None => self.inner.link_pm(port, req).await,
+        }
+    }
+
     fn set_stall(&mut self, ep: Option<u8>) {
         self.stall_ep = ep;
         self.inner.set_stall(ep);
@@ -256,6 +282,8 @@ pub async fn serve_u2<B: Bus>(host: &mut U2Host<B>, link: &Link) -> ! {
                 host.clear_toggle(ep);
                 Resp::Unit
             }
+            // power management is a SuperSpeed link's business (a USB 2 port's L1 and suspend stay at the transfer level)
+            Req::Pm(_) => Resp::Unit,
             Req::Configure(eps) => {
                 host.endpoints = eps
                     .iter()

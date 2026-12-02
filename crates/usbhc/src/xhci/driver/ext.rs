@@ -509,7 +509,9 @@ impl<H: HostIf> XhciDriver<H> {
             return Ok(v);
         }
         let want = if pls == portsc::RESUME { portsc::U0 } else { pls };
-        for _ in 0..400 {
+        // a link with LFPS handshakes on pins takes many thousands of clocks to change state (the pin-level runs raise `poll_limit`)
+        let tries = if self.poll_limit > 60000 { 6000 } else { 400 };
+        for _ in 0..tries {
             let v = self.portsc(port).await?;
             if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT == want {
                 return Ok(v);
@@ -678,7 +680,19 @@ impl<H: HostIf> XhciDriver<H> {
             return Err(format!("port {port} did not enter U2 after its timeout (PORTSC {v:#x})"));
         }
         self.wr(off, 0).await?;
+        // software takes the link out of U2: a write of U0 moves the link to U0 from any U state (5.4.8); U3 is requested from U0 only
+        self.pls_request(port, portsc::U0, true).await?;
+        self.clear_plc(port).await?;
         self.suspend_resume(slot, port).await?;
+        // the link has to work again after the U3 round trip
+        let o = self.bulk_out(slot, 1, &[7, 6, 5, 4]).await?;
+        if o.code != cc::SUCCESS {
+            return Err("bulk OUT after resume".into());
+        }
+        let b = self.bulk_in(slot, 1, 16).await?;
+        if b.data != [7, 6, 5, 4] {
+            return Err("loopback after resume differs".into());
+        }
         Ok(())
     }
 }

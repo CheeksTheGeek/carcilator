@@ -101,19 +101,22 @@ for s in $(seq 1 "$SEEDS"); do
   RUNS+=("pinu|PASS|+USBHC_PINS +USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=$s|$PINFS")
   RUNS+=("pinu|PASS|+USBHC_PINS +USBHC_PORT=2 +USBHC_NOSTALL +USBHC_SEED=$s|$PINFS")
   RUNS+=("pinp|PASS|+USBHC_PINS +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=$s|$PINSS")
+  # +USBHC_PM: the session adds the link power management flow of a SuperSpeed port; U1 / U2 by the inactivity timers and U3 by request are LGO_Ux / LAU and the LFPS
+  # exit handshakes on the PIPE pins (U1 left by activity, U2 and U3 by PORTSC writes), the checkers of the link and the pins watch every one of them
+  RUNS+=("pinp|PASS|+USBHC_PINS +USBHC_PM +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=$s|$PINSS,pm,ux_exit,u1_enter,u2_enter,u3_enter")
 done
 for f in "1 USB-P9" "2 USB-X4" "3 USB-X1" "4 USB-P1" "5 USB-L8" "6 UTMI-U1"; do
   read -r fn fr <<< "$f"
   RUNS+=("pinu|FAIL:$fr|+USBHC_PINS +USBHC_PORT=1 +USBHC_NOSTALL +USBHC_SEED=1 +FAULT=$fn|")
   RUNS+=("pinu|FAIL:$fr|+USBHC_PINS +USBHC_PORT=2 +USBHC_NOSTALL +USBHC_SEED=2 +FAULT=$fn|")
 done
-# not run here, because with the xHC as the host they do not end with exactly their own rule: +FAULT=1 (U3-K1, a header with a bad CRC-16: the xHC's retry
-# also makes the device late for its answer, U3-X6), +FAULT=4 (U3-P4, a short LFPS exit burst: the model's U1 / U2 entry is a PORTSC state, the pins see no
-# LFPS exit) and +FAULT=51 (U3-D1: the xHC driver reads the whole configuration descriptor at once, so the bNumEndpoints check U3-D3 sees the defect first)
-for f in "2 U3-L5" "3 U3-L1" "5 U3-T1" "52 U3-D2" "53 U3-D3" "54 U3-D4" "57 U3-D5"; do
+# 1 (a CRC-16 error: the corrupt header is the device's answer and is measured there, the retry after LBAD is not), 4 (a short LFPS exit answer: only the PM flow has an exit
+# handshake, hence +USBHC_PM) and 51 (wTotalLength 44 where the set has 96 bytes: the driver reads the header, then wTotalLength bytes, and the set ends inside an endpoint list)
+for f in "1 U3-K1" "2 U3-L5" "3 U3-L1" "5 U3-T1" "51 U3-D1" "52 U3-D2" "53 U3-D3" "54 U3-D4" "57 U3-D5"; do
   read -r fn fr <<< "$f"
   RUNS+=("pinp|FAIL:$fr|+USBHC_PINS +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=3 +FAULT=$fn|")
 done
+RUNS+=("pinp|FAIL:U3-P4|+USBHC_PINS +USBHC_PM +USBHC_PORT=3 +USBHC_NOSTALL +USBHC_SEED=3 +FAULT=4|")
 
 # the legacy controllers (EHCI, OHCI, UHCI): each controller model is a foreign module behind the PCIe / xdma shell and its driver is the host
 # program usbhc_<name>; 20 seeds (the seed varies the loopback length and pattern, the device sits on port 1 + seed % 2), then one run per

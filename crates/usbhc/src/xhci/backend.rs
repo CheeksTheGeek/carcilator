@@ -78,6 +78,25 @@ pub trait UsbBackend {
     /// The Route String (xHCI 2.0 6.2.2) of the device the next operations on root port `port` address: 0 is the device on the port itself,
     /// otherwise 4 bits per hub tier name the downstream port the packets are routed to.
     fn set_route(&mut self, _port: u8, _route: u32) {}
+    /// True when the link of root port `port` carries real link power management on pins (LGO_Ux / LAU and the LFPS exit handshakes): the controller then
+    /// changes the Port Link State only after [`UsbBackend::link_pm`] completed (xHCI 2.0 5.4.8: "Transitions between different states are not reflected until
+    /// the transition is complete"). Transfer-level backends answer false and the controller changes the state at once.
+    fn pm_pins(&self, _port: u8) -> bool {
+        false
+    }
+    /// Carry out a link power management request of the controller on the link of root port `port`; false when the link could not do it.
+    async fn link_pm(&mut self, _port: u8, _req: LinkPm) -> bool {
+        true
+    }
+}
+
+/// A power management request of the xHC to the link of a USB 3 root port (xHCI 2.0 4.19.4, 5.4.8; USB 3.2 7.2.4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkPm {
+    /// Enter U1, U2 or U3 (LGO_U1 / LGO_U2 / LGO_U3, answered by LAU; the argument is 1, 2 or 3).
+    Enter(u8),
+    /// Leave U1, U2 or U3 for U0 (the LFPS exit handshake, USB 3.2 6.9.2 and 7.5.8).
+    Exit,
 }
 
 enum Slot {

@@ -2,10 +2,10 @@
 //! The model and a driver in one process: [`Sim`] is a [`HostIf`] whose BAR is the [`Xhc`] register file, whose memory is a [`Mem`]
 //! the controller reaches by DMA, and whose `wait` polls the controller's engine once per clock.
 
-use super::backend::{Plug, RootHub};
+use super::backend::{LinkPm, Plug, RootHub};
 use super::model::{ModelFault, Xhc};
 use super::regs::XhciCfg;
-use crate::mem::{Dma, HostIf, Mem};
+use crate::mem::{Dma, HostIf, Mem, yield_now};
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
@@ -24,16 +24,21 @@ impl Dma for RcDma {
     }
 }
 
+/// Link power management requests the controller made of a link with pins, in order: `(port, request)`.
+pub type PmLog = Rc<RefCell<Vec<(u8, LinkPm)>>>;
+
 pub struct Sim {
     pub x: Rc<RefCell<Xhc>>,
     pub mem: Rc<RefCell<Mem>>,
     pub hub: Rc<RefCell<RootHub>>,
+    /// Set by [`Sim::with_pm_log`]: every root port behaves like a link with power management on pins (each request takes a few clocks and is logged here).
+    pub pm_log: Option<PmLog>,
     fut: Pin<Box<dyn Future<Output = ()>>>,
     pub clocks: u64,
 }
 
 /// A [`RootHub`] shared with the engine so a test can plug and unplug devices while it runs.
-pub struct SharedHub(pub Rc<RefCell<RootHub>>);
+pub struct SharedHub(pub Rc<RefCell<RootHub>>, pub Option<PmLog>);
 
 impl super::backend::UsbBackend for SharedHub {
     fn attached(&self, port: u8) -> Option<u8> {
@@ -76,23 +81,45 @@ impl super::backend::UsbBackend for SharedHub {
     fn set_route(&mut self, port: u8, route: u32) {
         self.0.borrow_mut().set_route(port, route)
     }
+    fn pm_pins(&self, _port: u8) -> bool {
+        self.1.is_some()
+    }
+    async fn link_pm(&mut self, port: u8, req: LinkPm) -> bool {
+        if let Some(l) = &self.1 {
+            l.borrow_mut().push((port, req));
+            // the handshake takes time on real pins
+            for _ in 0..40 {
+                yield_now().await;
+            }
+        }
+        true
+    }
 }
 
 impl Sim {
     pub fn new(cfg: XhciCfg, plugs: &[(u8, Plug)]) -> Sim {
+        Sim::build(cfg, plugs, None)
+    }
+
+    /// As [`Sim::new`], but the ports are links with power management on pins: Port Link State changes wait for the link, which logs its requests in `pm_log`.
+    pub fn with_pm_log(cfg: XhciCfg, plugs: &[(u8, Plug)]) -> Sim {
+        Sim::build(cfg, plugs, Some(Rc::new(RefCell::new(Vec::new()))))
+    }
+
+    fn build(cfg: XhciCfg, plugs: &[(u8, Plug)], pm_log: Option<PmLog>) -> Sim {
         let x = Rc::new(RefCell::new(Xhc::new(cfg)));
         let mem = Rc::new(RefCell::new(Mem::new()));
         let hub = Rc::new(RefCell::new(RootHub::new(x.borrow().cfg.ports.len())));
         for &(p, w) in plugs {
             hub.borrow_mut().plug(p, w);
         }
-        let (xc, mc, hc) = (x.clone(), mem.clone(), hub.clone());
+        let (xc, mc, hc, pl) = (x.clone(), mem.clone(), hub.clone(), pm_log.clone());
         let fut = Box::pin(async move {
             let mut dma = RcDma(mc);
-            let mut b = SharedHub(hc);
+            let mut b = SharedHub(hc, pl);
             Xhc::run(&xc, &mut dma, &mut b).await;
         });
-        Sim { x, mem, hub, fut, clocks: 0 }
+        Sim { x, mem, hub, pm_log, fut, clocks: 0 }
     }
 
     pub fn fault(&self, f: ModelFault) {

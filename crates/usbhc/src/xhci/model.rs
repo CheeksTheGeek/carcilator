@@ -8,7 +8,7 @@
 //! awaits the DMA port and the bus and is polled once per controller clock. Register writes take effect at once; the engine sees
 //! them at its next poll.
 
-use super::backend::{Kind, UsbBackend, UsbErr};
+use super::backend::{Kind, LinkPm, UsbBackend, UsbErr};
 use super::ctx::{self, DevCtx, EpCtx, Geom, InputCtx, ept, st};
 use super::regs::*;
 use super::trb::{Trb, cc, ty};
@@ -105,6 +105,10 @@ struct Port {
     attach_delay: u32,
     /// Clock of the last transfer on the port (the U1 / U2 inactivity timers count from it).
     last_act: u64,
+    /// The link of this port carries power management on pins (`UsbBackend::pm_pins`): Port Link State changes wait for the link.
+    pm_pins: bool,
+    /// A link power management request still to be carried out by the link: the request, the Port Link State it ends in and whether it sets PLC.
+    pm_go: Option<(LinkPm, u32, bool)>,
 }
 
 struct Intr {
@@ -222,7 +226,7 @@ impl Xhc {
         let ports = cfg
             .ports
             .iter()
-            .map(|&p| Port { proto: p, sc: Xhc::port_default(p), pmsc: 0, li: 0, hlpmc: 0, dev_speed: 0, reset_req: None, notify: false, attach_delay: 0, last_act: 0 })
+            .map(|&p| Port { proto: p, sc: Xhc::port_default(p), pmsc: 0, li: 0, hlpmc: 0, dev_speed: 0, reset_req: None, notify: false, attach_delay: 0, last_act: 0, pm_pins: false, pm_go: None })
             .collect();
         let intr = (0..cfg.max_intrs).map(|_| Intr::new()).collect();
         let slots = (0..=usize::from(cfg.max_slots))
@@ -580,7 +584,16 @@ impl Xhc {
                         2 if p.proto == Proto::Usb2 && old == portsc::U0 => Some(2),
                         _ => None,
                     };
-                    if let Some(tgt) = tgt {
+                    if p.pm_pins && p.proto == Proto::Usb3 {
+                        // a link with real power management: U3 is entered from U0 (5.4.8), U0 / Resume leave any U state; PORTSC shows the new state when the link has done it
+                        if p.pm_go.is_none() {
+                            match tgt {
+                                Some(portsc::U3) if old == portsc::U0 => p.pm_go = Some((LinkPm::Enter(3), portsc::U3, true)),
+                                Some(portsc::U0) if old != portsc::U0 => p.pm_go = Some((LinkPm::Exit, portsc::U0, true)),
+                                _ => {}
+                            }
+                        }
+                    } else if let Some(tgt) = tgt {
                         p.sc = (p.sc & !portsc::PLS_MASK) | (tgt << portsc::PLS_SHIFT);
                         p.sc |= portsc::PLC;
                         p.notify = true;
@@ -605,17 +618,38 @@ impl Xhc {
     }
 
     /// A transfer on `port`: it is awake again (U1 / U2 exit on activity, 4.19.4) and the inactivity timers restart.
-    fn touch_port(&mut self, port: u8) {
+    /// Returns true when the link has to leave U1 / U2 first (a link with power management on pins: the exit handshake runs before the transfer).
+    fn touch_port(&mut self, port: u8) -> bool {
         let now = self.now;
         if let Some(p) = self.ports.get_mut(usize::from(port).wrapping_sub(1)) {
             p.last_act = now;
             let pls = (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT;
             if p.proto == Proto::Usb3 && matches!(pls, 1 | 2) && p.sc & portsc::PED != 0 {
+                if p.pm_pins {
+                    return true;
+                }
                 p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
             }
             // Hardware LPM: an xHC initiated L1 exit on activity; the PLC flag is not set (4.23.5.1.1.1)
             if p.proto == Proto::Usb2 && pls == 2 && p.pmsc & PMSC_HLE != 0 && p.sc & portsc::PED != 0 {
                 p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+            }
+        }
+        false
+    }
+
+    /// A transfer is about to start on `port`: the port wakes (4.19.4), over the pins when the link has them.
+    async fn wake_port<U: UsbBackend>(x: &RefCell<Xhc>, usb: &mut U, port: u8) {
+        let exit = x.borrow_mut().touch_port(port);
+        if exit {
+            let ok = usb.link_pm(port, LinkPm::Exit).await;
+            let mut s = x.borrow_mut();
+            let now = s.now;
+            if let Some(p) = s.ports.get_mut(usize::from(port) - 1) {
+                p.last_act = now;
+                if ok {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+                }
             }
         }
     }
@@ -651,7 +685,14 @@ impl Xhc {
                 None
             };
             if let Some(t) = tgt {
-                p.sc = (p.sc & !portsc::PLS_MASK) | (t << portsc::PLS_SHIFT);
+                if p.pm_pins {
+                    // the link does it (LGO_Ux, LAU); PORTSC follows when it has
+                    if p.pm_go.is_none() {
+                        p.pm_go = Some((LinkPm::Enter(t as u8), t, false));
+                    }
+                } else {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (t << portsc::PLS_SHIFT);
+                }
             }
         }
     }
@@ -681,6 +722,7 @@ impl Xhc {
             p.sc = Xhc::port_default(p.proto);
             p.pmsc = 0;
             p.reset_req = None;
+            p.pm_go = None;
             p.notify = false;
             p.attach_delay = 4;
         }
@@ -825,6 +867,23 @@ impl Xhc {
                     p.notify = true;
                 }
                 _ => {}
+            }
+            x.borrow_mut().ports[n].pm_pins = usb.pm_pins(port);
+            // link power management over the pins: the link enters / leaves the U state, then PORTSC shows it
+            let go = x.borrow_mut().ports[n].pm_go.take();
+            if let Some((req, pls, plc)) = go {
+                let ok = usb.link_pm(port, req).await;
+                let mut s = x.borrow_mut();
+                let now = s.now;
+                let p = &mut s.ports[n];
+                p.last_act = now;
+                if ok {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (pls << portsc::PLS_SHIFT);
+                    if plc {
+                        p.sc |= portsc::PLC;
+                        p.notify = true;
+                    }
+                }
             }
             // reset
             let rq = x.borrow_mut().ports[n].reset_req.take();
@@ -1593,7 +1652,7 @@ impl Xhc {
             // a Halted endpoint ignores the doorbell (4.8.3)
             return;
         }
-        x.borrow_mut().touch_port(port);
+        Xhc::wake_port(x, usb, port).await;
         usb.set_route(port, route);
         let streamed = ectx.max_pstreams > 0;
         let periodic = matches!(ept_, ept::INT_IN | ept::INT_OUT);

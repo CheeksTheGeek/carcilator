@@ -36,7 +36,7 @@ impl<M: LegacyHc + 'static> LegacySim<M> {
         for &(p, w) in plugs {
             hub.borrow_mut().plug(p, w);
         }
-        let fut = run(x.clone(), RcDma(mem.clone()), SharedHub(hub.clone()));
+        let fut = run(x.clone(), RcDma(mem.clone()), SharedHub(hub.clone(), None));
         LegacySim { x, mem, hub, fut, clocks: 0 }
     }
 

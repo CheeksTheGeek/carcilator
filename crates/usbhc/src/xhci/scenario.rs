@@ -23,6 +23,8 @@ pub struct Opts {
     pub ext: bool,
     /// With `ext`: the device on `port` is a hub (`Plug::Hub`) and the session enumerates the function behind it.
     pub hub: bool,
+    /// With the basic session on a USB 3 device: run the U1 / U2 / U3 round trips (`ext_pm_usb3`) before the command ring stop.
+    pub pm: bool,
 }
 
 /// Counters of what the session did (the PASS line prints them; the gate requires the ones that apply to be positive).
@@ -227,6 +229,11 @@ pub async fn session<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts
         }
         d.drop_endpoints(slot, &[5]).await?;
         c.commands += 1;
+    }
+    // link power management of a USB 3 port: U1 / U2 by the inactivity timers, U3 by request, each left again and proved by a transfer (4.19.4, 5.4.8)
+    if o.pm && has_bulk && d.slot(slot).speed >= 4 {
+        d.ext_pm_usb3(slot, o.port).await?;
+        c.pm += 1;
     }
     // the command ring: Stop, restart, a command after it (4.6.1.1)
     d.command_ring_stop(false).await?;

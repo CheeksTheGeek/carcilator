@@ -176,9 +176,10 @@ impl UtmiLink {
 // the SuperSpeed link: PIPE PHY + USB 3 host model in front of the RTL device controller
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
+use usb3::mac::Ux;
 use usb3::proto::Job;
 use usb3_pipe_carc::Usb3PipeHost;
-use usbhc::xhci::backend::UsbErr;
+use usbhc::xhci::backend::{LinkPm, UsbErr};
 use usbhc::xhci::pinlink::{Req, Resp};
 
 enum Cur {
@@ -188,6 +189,8 @@ enum Cur {
     Control { inn: bool },
     Out,
     In(Vec<u8>),
+    /// A low power state is to be left: `sent` once the exit LFPS (USB 3.2 6.9.2) has been started; done when the link is back in U0.
+    Exit { sent: bool },
 }
 
 /// The PIPE PHY and the USB 3 host (`usb3-pipe-carc`'s `Usb3PipeHost`, external mode) serving the mailbox of a root port: the xHCI controller's bus requests become
@@ -198,6 +201,8 @@ pub struct PipeLink {
     link: Link,
     cur: Cur,
     fifo: Vec<u8>,
+    /// The state of a power management entry in flight (1, 2, 3).
+    pm_enter: Option<u8>,
     seen: usize,
     up_once: bool,
 }
@@ -206,7 +211,7 @@ impl Foreign for PipeLink {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
-        PipeLink { inner: Usb3PipeHost::new(init), link: pinlink::link(init.param_int("LINK").unwrap_or(3) as u8), cur: Cur::None, fifo: Vec::new(), seen: 0, up_once: false }
+        PipeLink { inner: Usb3PipeHost::new(init), link: pinlink::link(init.param_int("LINK").unwrap_or(3) as u8), cur: Cur::None, fifo: Vec::new(), pm_enter: None, seen: 0, up_once: false }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
@@ -241,6 +246,26 @@ impl PipeLink {
                 }
                 return;
             }
+            Cur::Exit { sent } => {
+                let sent = *sent;
+                let h = self.inner.host_mut();
+                if !sent && let Some(ux) = h.mac.ux_state() {
+                    // a port stays in U1 for tU1MinResidency before it may send its exit LFPS (the rule U3-P9 of the link checker)
+                    if ux == Ux::U1 && h.mac.state_age() < h.mac.cfg.u1_min_residency {
+                        return;
+                    }
+                    // the port that has work leaves the low power state: its exit LFPS, the partner's answer, then Recovery to U0 (USB 3.2 7.2.4.2.7)
+                    h.mac.request_exit();
+                    self.cur = Cur::Exit { sent: true };
+                    return;
+                }
+                if up {
+                    pinlink::note_pm(0);
+                    self.link.lock().unwrap().resp = Some(Resp::Unit);
+                    self.cur = Cur::None;
+                }
+                return;
+            }
             Cur::Control { .. } | Cur::Out | Cur::In(_) => {
                 let h = self.inner.host_mut();
                 if !h.stats.done {
@@ -248,6 +273,9 @@ impl PipeLink {
                 }
                 let failed = h.stats.failed.clone();
                 let got = h.stats.got_descriptor.clone();
+                if let (Some(u), None) = (self.pm_enter.take(), &failed) {
+                    pinlink::note_pm(u);
+                }
                 let resp = match (std::mem::replace(&mut self.cur, Cur::None), failed) {
                     (_, Some(f)) => Resp::Err(if f.contains("stall") || f.contains("STALL") { UsbErr::Stall } else { UsbErr::Protocol(f) }),
                     (Cur::Control { inn: true }, None) => Resp::Data(got),
@@ -292,6 +320,17 @@ impl PipeLink {
                     self.cur = Cur::In(expect);
                 }
             }
+            Req::Pm(LinkPm::Enter(u)) => {
+                // LGO_Ux, LAU and the entry of the state, the way the host program of the USB 3 end-to-end runs does it (`Job::GoUx`); the job ends when the link is in the state
+                self.pm_enter = Some(u);
+                h.jobs.push_back(Job::GoUx(match u {
+                    1 => Ux::U1,
+                    2 => Ux::U2,
+                    _ => Ux::U3,
+                }));
+                self.cur = Cur::Out;
+            }
+            Req::Pm(LinkPm::Exit) => self.cur = Cur::Exit { sent: false },
             Req::ClearToggle(_) | Req::Configure(_) => {}
         }
     }

@@ -379,6 +379,9 @@ pub struct Checker {
     /// Picoseconds per clock and clocks per microframe (defined here; the Carcilator host program sets 250).
     pub clk_ps: Ps,
     pub uframe_clk: u64,
+    /// Clocks a Port Link State request may take (rule XHCI-V14): 1000 (defined here) for a transfer-level link; a link with real LFPS exit handshakes on pins takes as long as
+    /// the handshake does (the host program sets the bound of USB 3.2 Table 6-30, U3 wakeup burst at most 10 ms).
+    pub pls_wait: u64,
     pub events: u64,
     pub commands: u64,
     pub transfers: u64,
@@ -435,6 +438,7 @@ impl Checker {
             ed_expect: std::collections::HashSet::new(),
             clk_ps: 4000,
             uframe_clk: 125,
+            pls_wait: 1000,
             events: 0,
             commands: 0,
             transfers: 0,
@@ -524,7 +528,7 @@ impl Checker {
                     if let Some(&(want, t0)) = self.pls_expect.get(&port) {
                         if (v >> portsc::PLS_SHIFT) & 0xf == want {
                             self.pls_expect.remove(&port);
-                        } else if self.t >= t0 + (lim("pls_wait", 1000) as u64) * self.clk_ps {
+                        } else if self.t >= t0 + (lim("pls_wait", self.pls_wait as i64) as u64) * self.clk_ps {
                             self.pls_expect.remove(&port);
                             self.v(Rule::PlsReached, format!("PORTSC{port} {v:#x} still shows PLS {} one frame after the request for {want}", (v >> portsc::PLS_SHIFT) & 0xf));
                         }

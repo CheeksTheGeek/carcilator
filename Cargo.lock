@@ -135,6 +135,9 @@ version = "0.1.0"
 [[package]]
 name = "pcie-flit"
 version = "0.1.0"
+dependencies = [
+ "pcie-rev",
+]
 
 [[package]]
 name = "pcie-flit-phy"
@@ -175,6 +178,7 @@ dependencies = [
 name = "pcievhost"
 version = "0.1.0"
 dependencies = [
+ "pcie-rev",
  "pcievhost-cref",
 ]
 
@@ -197,6 +201,7 @@ version = "0.1.0"
 name = "ptile-axis"
 version = "0.1.0"
 dependencies = [
+ "pcie-rev",
  "pcie4-axis",
 ]
 
@@ -211,6 +216,7 @@ dependencies = [
 name = "rtile-axis"
 version = "0.1.0"
 dependencies = [
+ "pcie-rev",
  "pcie4-axis",
  "ptile-axis",
 ]

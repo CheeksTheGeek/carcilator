@@ -153,11 +153,11 @@ impl AhbApb {
             self.ahb.hresp = false;
             self.ahb.hrdata = vec![0; bus];
             if hsel && m.htrans >= ahb::NONSEQ {
-                let sz = ahb_addr::size_bytes(m.hsize);
                 let off = m.haddr.wrapping_sub(self.cfg.base);
                 let sel = (off / self.cfg.region.max(1)) as usize;
-                let bad = m.haddr < self.cfg.base || sel >= self.cfg.n_sel || sz > 4;
-                self.req = A2pReq { addr: m.haddr, write: m.hwrite, size: m.hsize, sel: sel.min(self.cfg.n_sel.saturating_sub(1)) };
+                // a transfer wider than the 32-bit APB data bus (HSIZE > word) cannot be bridged: ERROR
+                let bad = m.haddr < self.cfg.base || sel >= self.cfg.n_sel || m.hsize > 2;
+                self.req = A2pReq { addr: m.haddr, write: m.hwrite, size: m.hsize, sel };
                 self.ahb.hready = false;
                 if bad {
                     self.ahb.hresp = true;
@@ -178,7 +178,6 @@ impl AhbApb {
                         self.apb.pstrb = 0;
                         self.apb.psel = true;
                         self.psel[self.req.sel] = true;
-                        self.apb.penable = false;
                         next = A2P::Setup;
                     }
                 }

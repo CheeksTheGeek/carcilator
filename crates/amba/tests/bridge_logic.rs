@@ -268,7 +268,7 @@ fn ahb_apb_decode_errors_and_non_transfers() {
 
 #[test]
 fn ahb_apb_address_masking_follows_the_apb_address_width() {
-    for (bits, addr, want) in [(12u32, 0x1_0000_0ffcu64, 0xffcu64), (12, 0x1_0000_1ff8, 0xff8), (16, 0x1_0002_1234, 0x1234), (31, 0x8000_0010, 0x10), (31, 0x7fff_fff0, 0x7fff_fff0), (32, 0x8000_0010, 0x8000_0010), (32, 0x1_0000_0010, 0x10), (32, 0x0000_0002 + 0xfffc, 0x0001_0000 - 4 + 0)] {
+    for (bits, addr, want) in [(12u32, 0x1_0000_0ffcu64, 0xffcu64), (12, 0x1_0000_1ff8, 0xff8), (16, 0x1_0002_1234, 0x1234), (31, 0x8000_0010, 0x10), (31, 0x7fff_fff0, 0x7fff_fff0), (32, 0x8000_0010, 0x8000_0010), (32, 0x1_0000_0010, 0x10), (40, 0x1_0000_0010, 0x10), (40, 0x2_8000_0abc, 0x8000_0abc), (32, 0x0000_0002 + 0xfffc, 0xfffc)] {
         let mut cfg = a2p_cfg(4, false, Version::Apb4, 8, 1 << 32, 0);
         cfg.apb.addr_bits = bits;
         let mut br = AhbApb::new(cfg);

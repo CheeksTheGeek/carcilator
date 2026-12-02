@@ -65,6 +65,7 @@ pub struct Checker8 {
     err_pair: Vec<Option<u8>>,
     /// SKP Ordered Set shape and scheduling rules ([`Checker8::with_l0_skp`]).
     skp: Option<SkpSched>,
+    rev: crate::specrev::RevFilter,
     pub violations: Vec<Violation>,
     pub symbols: u64,
     pub ts: u64,
@@ -86,6 +87,7 @@ impl Checker8 {
             n: vec![0; w],
             err_pair: vec![None; w],
             skp: None,
+            rev: crate::specrev::RevFilter::default(),
             violations: vec![],
             symbols: 0,
             ts: 0,
@@ -136,8 +138,26 @@ impl Checker8 {
         }
     }
 
+    /// Check against Base Specification revision `f.rev` (default 6.0: every rule, the behaviour before the setting existed). A rule that
+    /// did not exist at the revision is not reported ([`Self::ids`], [`Self::reported`]); the raw `violations` stay complete.
+    pub fn with_spec_rev(mut self, f: crate::specrev::RevFilter) -> Self {
+        self.rev = f;
+        self
+    }
+
+    /// The violations that exist at the checker's revision.
+    pub fn reported(&self) -> Vec<&Violation> {
+        self.violations.iter().filter(|x| self.rev.keeps(x.id)).collect()
+    }
+
+    /// The set of rule ids seen (sorted, unique) at the checker's revision.
     pub fn ids(&self) -> Vec<&'static str> {
-        let mut v: Vec<_> = self.violations.iter().map(|x| x.id).collect();
+        self.ids_at(self.rev)
+    }
+
+    /// The same at another revision (the rule table of the checker's own filter).
+    pub fn ids_at(&self, f: crate::specrev::RevFilter) -> Vec<&'static str> {
+        let mut v: Vec<_> = self.violations.iter().map(|x| x.id).filter(|id| f.keeps(id)).collect();
         v.sort_unstable();
         v.dedup();
         v

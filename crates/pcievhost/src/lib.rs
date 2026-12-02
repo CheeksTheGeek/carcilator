@@ -7,6 +7,8 @@
 #![allow(clippy::needless_range_loop, clippy::manual_range_contains)]
 
 pub mod consts;
+/// The Base Specification revision a checker applies (`spec_rev`).
+pub mod specrev;
 pub mod types;
 pub mod bus;
 pub mod exec;

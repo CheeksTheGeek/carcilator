@@ -172,6 +172,12 @@ pub fn applies(id: &str, rev: SpecRev) -> bool {
     history(id).is_none_or(|h| h.applies(rev))
 }
 
+/// [`applies`] with the revision as an index (0 = 1.0 .. 5 = 6.0): the form a crate that cannot depend on this one takes as a function pointer
+/// (`pcievhost::specrev::Applies`). Panics on an index above 5.
+pub fn applies_index(id: &str, rev: usize) -> bool {
+    applies(id, SpecRev::ALL[rev])
+}
+
 /// Keeps the IDs that exist at `rev`.
 pub fn keep<'a>(rev: SpecRev, ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     ids.into_iter().filter(|i| applies(i, rev)).collect()

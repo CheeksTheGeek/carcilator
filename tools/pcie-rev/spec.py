@@ -343,6 +343,10 @@ topic("pipe_eq", "Link Equalization Procedure (PIPE equalization registers)", r"
 topic("pipe_mrg", "Lane Margining at Receiver", r"^Lane Margining at Receiver$")
 topic("pipe_beacon", "Beacon", r"^Beacon$", r40="4.2.7.8", r50="4.2.7.8", r60="4.2.7.8")
 PI = dict(kind="pipe")
+topic("dq", "Detect.Quiet", r"^Detect\.Quiet$")
+rule(r"PIPE-DET-04", "dq", "1.0", r"Detect\.Active after a (64|12) ms timeout",
+     chg=[("2.0", "the Detect.Quiet timeout is 12 ms (64 ms in 1.0) and Electrical Idle being broken also leaves the state", r"Detect\.Active after a 12 ms timeout"),
+          ("6.0", "Electrical Idle Exit (not Electrical Idle broken) on any Lane leaves Detect.Quiet", r"12 ms timeout or if Electrical Idle Exit is detected")])
 rule(r"PIPE-(RST-0[12]|STA-0[123]|PWR-0[1234]|RATE-0[13]|DET-0[123]|EI-01|DV-02|RX-0[123]|MB-0[1-8]|EB-0[234]|LPB-0[12]|LNK-01)", "pipe_if", "1.0",
      note="PIPE interface rule; no Base text and no Base revision dependency", **PI)
 rule(r"PIPE-DV-0[13]", "pipe_if", "3.0", note="TxDataValid / RxDataValid cadence: needed from 8.0 GT/s (128b/130b with a PCLK narrower than the data), Base 3.0", **PI)

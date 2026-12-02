@@ -101,6 +101,24 @@ fn the_document_is_the_rendering_of_the_data() {
     assert!(have == want, "docs/ref/pcie-versions.md is stale: run `PCIE_REV_BLESS=1 cargo test -p pcie-rev --test gate`");
 }
 
+/// The few limits the GPL crates carry (they cannot depend on this crate) agree with `Limits` and `SPEC_RATES`.
+#[test]
+fn pcievhost_limits_agree() {
+    use pcievhost::specrev::SpecRev as G;
+    for (i, r) in SpecRev::ALL.iter().enumerate() {
+        let g = G::ALL[i];
+        assert_eq!(g.label(), r.label());
+        assert_eq!(g.x12_x32_widths(), r.limits().x12_x32_widths, "x12/x32 at {r}");
+        assert_eq!(g.detect_quiet_ms(), u64::from(r.limits().detect_quiet_ms), "Detect.Quiet at {r}");
+        for (rate, _) in pcie_rev::SPEC_RATES {
+            assert_eq!(g.rate_defined(*rate), r.rate_defined(*rate), "rate {rate} at {r}");
+        }
+        for id in ["PHY-SYNC-01", "PHY-RTF-01", "PHY6-L0P-01", "CHK-TL:AtomicLength", "CS-PCIE-05"] {
+            assert_eq!(pcie_rev::applies_index(id, i), pcie_rev::applies(id, *r));
+        }
+    }
+}
+
 #[test]
 fn rules_that_exist_only_from_a_revision_are_off_before_it() {
     // spot checks of the decisions the checkers rely on

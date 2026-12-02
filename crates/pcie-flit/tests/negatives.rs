@@ -709,6 +709,20 @@ fn every_rule_has_a_negative_scenario_that_reports_its_own_id() {
         assert!(extras.is_empty(), "{} {:?} also reported {:?}: {:?}", r.id(), r, extras, c.violations);
     }
     assert!(missing.is_empty(), "scenarios that did not report their own rule: {missing:?}");
+    // every Base revision: the rule of the scenario is reported where it exists and not where it does not (Flit Mode is 6.0; the byte
+    // enable, ECRC and INTx rules have the same text in the non-Flit TLP, 1.0)
+    let (mut on, mut off) = (0, 0);
+    for &r in Rule::ALL {
+        let c = scenario(r);
+        for rev in pcie_rev::SpecRev::ALL {
+            let want = pcie_rev::applies(r.id(), rev);
+            assert_eq!(c.count_at(r, rev) > 0, want, "{} at spec_rev {rev}", r.id());
+            assert_eq!(c.rules_hit_at(rev).contains(&r), want, "{} at spec_rev {rev}", r.id());
+            if want { on += 1 } else { off += 1 }
+        }
+    }
+    assert!(on > 0 && off > 0);
+    eprintln!("spec_rev sweep: {on} reported, {off} correctly off");
     eprintln!("negatives: {} rules, every one reported by its own scenario", Rule::ALL.len());
 }
 

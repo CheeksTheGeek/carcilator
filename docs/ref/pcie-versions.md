@@ -16,14 +16,14 @@ Notation: `-` = the rule does not exist in that revision. `kind`: **base** = a r
 
 | revision | rules introduced (all kinds) | of which Base rules |
 |---|---|---|
-| 1.0 | 264 | 72 |
+| 1.0 | 265 | 73 |
 | 2.0 | 15 | 15 |
 | 3.0 | 52 | 37 |
 | 4.0 | 71 | 66 |
 | 5.0 | 6 | 6 |
 | 6.0 | 108 | 108 |
 
-516 rules in total; 21 carry at least one change entry.
+517 rules in total; 22 carry at least one change entry.
 
 ## Limits that differ between revisions (`SpecRev::limits`)
 
@@ -275,7 +275,7 @@ Source: `crates/pcie-flit/src/check.rs`, `docs/ref/pcie-flit/rules.md`. 80 rules
 
 ## PIPE protocol checker
 
-Source: `crates/pcie-pipe/src/rules.rs`, `regrules.rs`, `docs/ref/pipe/rules.md`. 56 rules.
+Source: `crates/pcie-pipe/src/rules.rs`, `regrules.rs`, `docs/ref/pipe/rules.md`. 57 rules.
 
 | id | kind | from | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | quote of the introducing text | changes |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -286,6 +286,7 @@ Source: `crates/pcie-pipe/src/rules.rs`, `regrules.rs`, `docs/ref/pipe/rules.md`
 | PIPE-DET-01 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
 | PIPE-DET-02 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
 | PIPE-DET-03 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
+| PIPE-DET-04 | base | 1.0 | 4.2.6.1.1 | 4.2.6.1.1 | 4.2.6.1.1 | 4.2.6.1.1 | 4.2.6.1.1 | 4.2.7.1.1 | "• Next state is Detect.Active after a 64 ms timeout." | 2.0: the Detect.Quiet timeout is 12 ms (64 ms in 1.0) and Electrical Idle being broken also leaves the state (" The next state is Detect.Active after a 12 ms timeout or if Electrical Idle is broken on any Lane."); 6.0: Electrical Idle Exit (not Electrical Idle broken) on any Lane leaves Detect.Quiet ("• The next state is Detect.Active after a 12 ms timeout or if Electrical Idle Exit is detected on any Lane.") |
 | PIPE-DV-01 | pipe | 3.0 | - | - | n/a | n/a | n/a | n/a |  | note: TxDataValid / RxDataValid cadence: needed from 8.0 GT/s (128b/130b with a PCLK narrower than the data), Base 3.0 |
 | PIPE-DV-02 | pipe | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: PIPE interface rule; no Base text and no Base revision dependency |
 | PIPE-DV-03 | pipe | 3.0 | - | - | n/a | n/a | n/a | n/a |  | note: TxDataValid / RxDataValid cadence: needed from 8.0 GT/s (128b/130b with a PCLK narrower than the data), Base 3.0 |

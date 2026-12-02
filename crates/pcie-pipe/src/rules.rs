@@ -43,6 +43,7 @@ rules![
     ("PIPE-DET-01", Mac, "8.7 p.130, Table 8-5 p.153", "receiver detect only in P1/P2 with TxElecIdle=1"),
     ("PIPE-DET-02", Mac, "8.7 p.130", "TxDetectRx held until PhyStatus"),
     ("PIPE-DET-03", Phy, "8.7 Fig 8-19 p.131", "receiver detect result RxStatus 011 or 000"),
+    ("PIPE-DET-04", Mac, "Base 4.2.7.1.1 (6.0), 4.2.6.1.1 (1.0 to 5.0)", "Detect.Quiet is left (TxDetectRx asserted) within the revision's timeout: 12 ms, 64 ms at Base 1.0"),
     ("PIPE-EI-01", Mac, "Table 6-5 sheet 2 p.50, 8.19 p.143", "TxDataValid=1 when TxElecIdle changes"),
     ("PIPE-DV-01", Mac, "Table 3-1 p.28, 8.27 p.156", "TxDataValid cadence 1 in N"),
     ("PIPE-DV-02", Phy, "Table 6-20 p.73", "no RxDataValid while RxValid=0"),
@@ -69,6 +70,19 @@ rules![
     ("PIPE-ASY-02", Mac, "8.3.1 p.117, Table 6-7 AsyncPowerChangeAck p.63", "AsyncPowerChangeAck follows PhyStatus of such a change (within the bound) and drops once PhyStatus is low"),
     ("PIPE-LNK-01", Mac, "Rev 7.1 10 Table 10-1, p.188", "Rate, Width, PCLK Rate, TxDataValid and TxDetectRx/Loopback are driven alike on every lane"),
 ];
+
+/// The data rate (0.1 GT/s) of a Rate encoding: 2.5, 5.0, 8.0, 16.0, 32.0, 64.0 GT/s (0 for an undefined encoding).
+pub fn rate_x10(rate: u8) -> u32 {
+    match rate {
+        0 => 25,
+        1 => 50,
+        2 => 80,
+        3 => 160,
+        4 => 320,
+        5 => 640,
+        _ => 0,
+    }
+}
 
 pub fn rule_index(id: &str) -> usize {
     RULES.iter().position(|r| r.id == id).unwrap_or_else(|| panic!("unknown PIPE rule {id}"))
@@ -104,11 +118,19 @@ pub struct CheckCfg {
     /// The PHY requires dynamic preset coefficient updates (PIPE 7.1.16): after Reset# it writes LocalFS / LF before PhyStatus deasserts and the MAC
     /// acknowledges (8.29.1: the one exception to the idle bus), and it writes them again before the PhyStatus pulse of a rate change (8.29.2).
     pub dynamic_presets: bool,
+    /// The Base Specification revision whose limits apply (default 6.0): the Rate encodings it defines (PIPE-RATE-02) and the Detect.Quiet
+    /// timeout (PIPE-DET-04: 12 ms, 64 ms at 1.0). PIPE rules themselves do not change with the revision (`pcie-rev`: kind pipe).
+    pub rev: pcievhost::specrev::SpecRev,
 }
 
 impl CheckCfg {
     pub fn new(pclk_mhz: u32, max_rate: u8, lane: usize) -> Self {
-        CheckCfg { pclk_mhz, max_rate, status_bound: 1024, mb_bound: 256, lane, async_power: false, dynamic_presets: false }
+        CheckCfg { pclk_mhz, max_rate, status_bound: 1024, mb_bound: 256, lane, async_power: false, dynamic_presets: false, rev: pcievhost::specrev::SpecRev::V6_0 }
+    }
+
+    pub fn with_spec_rev(mut self, rev: pcievhost::specrev::SpecRev) -> Self {
+        self.rev = rev;
+        self
     }
 }
 
@@ -153,6 +175,8 @@ pub struct Checker {
     ack_idle: u32,
     m2p: Mon,
     p2m: Mon,
+    /// Detect.Quiet entered at this PCLK (after Reset#, or after a receiver detect that found nothing), not yet left by TxDetectRx.
+    quiet_since: Option<u64>,
     /// Count of PhyStatus pulses seen and requests made, for statistics.
     pub completions: u64,
 }
@@ -184,6 +208,7 @@ impl Checker {
             ack_idle: 0,
             m2p: Mon::default(),
             p2m: Mon::default(),
+            quiet_since: None,
             completions: 0,
         }
     }
@@ -239,6 +264,7 @@ impl Checker {
         }
 
         // ---- the wait for PhyStatus after reset
+        let was_waiting = self.await_reset.is_some();
         if let Some(t0) = self.await_reset {
             let operating = m.tx_detect_rx || !m.tx_elec_idle || m.power_down != pd::P1 || m.rate != 0;
             self.check("PIPE-RST-02", operating && p.phy_status, || "operation requested while PhyStatus is still asserted after Reset#".into());
@@ -250,6 +276,11 @@ impl Checker {
             }
         }
         let quiet_phase = self.in_reset || self.await_reset.is_some();
+        if self.in_reset {
+            self.quiet_since = None;
+        } else if was_waiting && self.await_reset.is_none() {
+            self.quiet_since = Some(self.cycle);
+        }
 
         // ---- PhyStatus pulse shape
         if p.phy_status {
@@ -285,7 +316,7 @@ impl Checker {
                 self.pend = Some((Pend::Power, self.cycle));
             }
             if rate_changed {
-                let defined = rate_width_defined(m.rate, m.width) && m.rate <= self.cfg.max_rate;
+                let defined = rate_width_defined(m.rate, m.width) && m.rate <= self.cfg.max_rate && (self.cfg.rev == pcievhost::specrev::SpecRev::V6_0 || self.cfg.rev.rate_defined(rate_x10(m.rate)));
                 if !defined {
                     self.event("PIPE-RATE-02", format!("Rate {} / Width {} not supported", m.rate, m.width));
                 }
@@ -312,6 +343,7 @@ impl Checker {
                     self.event("PIPE-DET-01", format!("TxDetectRx in power state {} with TxElecIdle={}", m.power_down, m.tx_elec_idle as u8));
                 }
                 if legal_detect {
+                    self.quiet_since = None;
                     if self.pend.is_some() {
                         self.event("PIPE-PWR-02", "TxDetectRx asserted while a request waits for PhyStatus".into());
                     }
@@ -343,6 +375,8 @@ impl Checker {
                     if kind == Pend::Detect {
                         let ok = p.rx_status == rxs::OK || p.rx_status == rxs::DETECTED;
                         self.check("PIPE-DET-03", !ok, || format!("receiver detect completed with RxStatus {:03b}", p.rx_status));
+                        // nothing detected: back to Detect.Quiet; a receiver: on to Polling
+                        self.quiet_since = if p.rx_status == rxs::OK { Some(self.cycle) } else { None };
                     }
                     self.last_valid = None;
                     self.last_rxdv = None;
@@ -356,6 +390,18 @@ impl Checker {
             }
         }
         let _ = pend_done;
+
+        // ---- Detect.Quiet is left within its timeout (Base 4.2.6.1.1: "Next state is Detect.Active after a 12 ms timeout"; 64 ms in 1.0)
+        if !quiet_phase && m.power_down == pd::P0 {
+            self.quiet_since = None;
+        }
+        if let Some(t0) = self.quiet_since {
+            let dwell_ns = (self.cycle - t0) * 1000 / u64::from(self.cfg.pclk_mhz.max(1));
+            if dwell_ns > self.cfg.rev.detect_quiet_ms() * 1_000_000 {
+                self.quiet_since = None;
+                self.event("PIPE-DET-04", format!("Detect.Quiet lasted {} us, the limit of Base {} is {} ms", dwell_ns / 1000, self.cfg.rev.label(), self.cfg.rev.detect_quiet_ms()));
+            }
+        }
 
         // ---- power state / electrical idle legality (level rules)
         if !self.in_reset {
@@ -778,7 +824,7 @@ mod tests {
     /// Every rule has a case here (the catalogue gate checks that the list covers RULES).
     pub const CASES: &[&str] = &[
         "PIPE-RST-01", "PIPE-RST-02", "PIPE-STA-01", "PIPE-STA-02", "PIPE-STA-03", "PIPE-PWR-01", "PIPE-PWR-02", "PIPE-PWR-03",
-        "PIPE-PWR-04", "PIPE-RATE-01", "PIPE-RATE-02", "PIPE-RATE-03", "PIPE-DET-01", "PIPE-DET-02", "PIPE-DET-03", "PIPE-EI-01",
+        "PIPE-PWR-04", "PIPE-RATE-01", "PIPE-RATE-02", "PIPE-RATE-03", "PIPE-DET-01", "PIPE-DET-02", "PIPE-DET-03", "PIPE-DET-04", "PIPE-EI-01",
         "PIPE-DV-01", "PIPE-DV-02", "PIPE-DV-03", "PIPE-RX-01", "PIPE-RX-02", "PIPE-RX-03", "PIPE-MB-01", "PIPE-MB-02",
         "PIPE-MB-03", "PIPE-MB-04", "PIPE-MB-05", "PIPE-MB-06", "PIPE-MB-07", "PIPE-MB-08", "PIPE-LNK-01",
         "PIPE-EB-02", "PIPE-EB-03", "PIPE-EB-04", "PIPE-LPB-01", "PIPE-LPB-02", "PIPE-BCN-01", "PIPE-BCN-02", "PIPE-ASY-01", "PIPE-ASY-02",
@@ -895,6 +941,49 @@ mod tests {
             t.pulse();
         });
     }
+    /// PIPE-DET-04 (Detect.Quiet is left within the revision's timeout) at a PCLK of 1 MHz (1 cycle = 1 us): the MAC leaves PhyStatus after reset
+    /// and then waits `ms` before asserting TxDetectRx. 30 ms is legal at Base 1.0 (64 ms) and a violation from 2.0 (12 ms); 5 ms is legal at
+    /// every revision, 100 ms a violation at every revision.
+    fn quiet_run(rev: pcievhost::specrev::SpecRev, ms: u32) -> Vec<&'static str> {
+        let mut t = Tb::new();
+        t.c = Checker::new(CheckCfg::new(1, 1, 0).with_spec_rev(rev));
+        t.boot();
+        t.ticks(ms * 1000);
+        t.m.tx_detect_rx = true;
+        t.tick();
+        t.rules()
+    }
+
+    #[test]
+    fn negative_det_04() {
+        use pcievhost::specrev::SpecRev;
+        for rev in SpecRev::ALL {
+            assert!(quiet_run(rev, 5).is_empty(), "5 ms at {}", rev.label());
+            assert_eq!(quiet_run(rev, 100), vec!["PIPE-DET-04"], "100 ms at {}", rev.label());
+            let want = if rev == SpecRev::V1_0 { vec![] } else { vec!["PIPE-DET-04"] };
+            assert_eq!(quiet_run(rev, 30), want, "30 ms at {}", rev.label());
+        }
+    }
+
+    /// PIPE-RATE-02 at each Base revision: a Rate encoding the revision does not define is flagged (5.0 GT/s from 2.0, 8.0 from 3.0, 16.0 from 4.0,
+    /// 32.0 from 5.0, 64.0 from 6.0); at the default revision every encoding the PHY supports passes.
+    #[test]
+    fn rate_02_follows_the_revision() {
+        use pcievhost::specrev::SpecRev;
+        for rev in SpecRev::ALL {
+            for rate in 0u8..=5 {
+                let mut t = Tb::new();
+                t.c = Checker::new(CheckCfg::new(500, 5, 0).with_spec_rev(rev));
+                t.boot();
+                t.m.rate = rate;
+                t.tick();
+                t.pulse();
+                let flagged = t.rules().contains(&"PIPE-RATE-02");
+                assert_eq!(flagged, !rev.rate_defined(rate_x10(rate)), "Rate {rate} at spec_rev {}", rev.label());
+            }
+        }
+    }
+
     #[test]
     fn negative_det_01() {
         expect("PIPE-DET-01", |t| {

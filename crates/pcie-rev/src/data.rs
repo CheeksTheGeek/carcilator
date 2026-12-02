@@ -3467,6 +3467,21 @@ pub const HISTORY: &[Hist] = &[
         changes: &[],
     },
     Hist {
+        id: "PIPE-DET-04",
+        kind: Kind::Base,
+        intro: V1_0,
+        eff: V1_0,
+        gone: None,
+        topic: "Detect.Quiet",
+        clause: ["4.2.6.1.1", "4.2.6.1.1", "4.2.6.1.1", "4.2.6.1.1", "4.2.6.1.1", "4.2.7.1.1"],
+        note: "",
+        quote: "• Next state is Detect.Active after a 64 ms timeout.",
+        changes: &[
+            Change { rev: V2_0, what: "the Detect.Quiet timeout is 12 ms (64 ms in 1.0) and Electrical Idle being broken also leaves the state", quote: " The next state is Detect.Active after a 12 ms timeout or if Electrical Idle is broken on any Lane." },
+            Change { rev: V6_0, what: "Electrical Idle Exit (not Electrical Idle broken) on any Lane leaves Detect.Quiet", quote: "• The next state is Detect.Active after a 12 ms timeout or if Electrical Idle Exit is detected on any Lane." },
+        ],
+    },
+    Hist {
         id: "PIPE-DV-01",
         kind: Kind::Pipe,
         intro: V3_0,

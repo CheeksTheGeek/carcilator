@@ -1298,6 +1298,14 @@ mod tests {
     fn only(f: Found, id: &str) {
         let ids: Vec<&str> = f.iter().map(|x| x.0).collect();
         assert_eq!(ids, vec![id], "{f:?}");
+        let f_all = f;
+        // every Base revision: the rule is reported where it exists and not where it does not
+        for rev in crate::specrev::SpecRev::ALL {
+            let f = crate::specrev::RevFilter { rev, applies: pcie_rev::applies_index };
+            let kept = f.keep_found(f_all.clone());
+            let want = pcie_rev::applies(id, pcie_rev::SpecRev::ALL[rev.index()]);
+            assert_eq!(!kept.is_empty(), want, "{id} at spec_rev {}", rev.label());
+        }
     }
 
     #[test]

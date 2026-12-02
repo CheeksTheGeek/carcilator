@@ -3,7 +3,7 @@
 //! codecs, a behavioural controller, a driver, and the driver-visible rule checker (`UHCI-*`). Sections cited are those of the
 //! UHCI Design Guide revision 1.1.
 
-use crate::legacy::{LegacyHc, LegacySim, Observed, Observer};
+use crate::legacy::{Counts, LegacyHc, LegacySim, Observed, Observer, parse_fault, rnd};
 use crate::mem::{Dma, HostIf, yield_now};
 use crate::xhci::backend::{Kind, Plug, UsbBackend, UsbErr};
 use crate::{Ps, Violation};
@@ -88,6 +88,10 @@ pub enum UhciModelFault {
 }
 
 impl UhciModelFault {
+    /// The controller defect named `s` (its variant name; "" and `None` are no defect).
+    pub fn parse(s: &str) -> Option<UhciModelFault> {
+        parse_fault(UhciModelFault::ALL, UhciModelFault::None, s)
+    }
     pub const ALL: &'static [UhciModelFault] = &[UhciModelFault::ActLenTooBig, UhciModelFault::StallKeepsActive];
 }
 
@@ -478,6 +482,10 @@ pub enum UhciFault {
 }
 
 impl UhciFault {
+    /// The driver defect named `s` (its variant name; "" and `None` are no defect).
+    pub fn parse(s: &str) -> Option<UhciFault> {
+        parse_fault(UhciFault::ALL, UhciFault::None, s)
+    }
     pub const ALL: &'static [UhciFault] = &[
         UhciFault::FlbaseMisaligned, UhciFault::RunBeforeFlbase, UhciFault::FrnumWhileRunning, UhciFault::ShortPortReset, UhciFault::PortscClearsUnseen,
         UhciFault::TdMisaligned, UhciFault::MaxLenIllegal, UhciFault::SetupToggle1, UhciFault::ToggleNoFlip, UhciFault::StaleStatus, UhciFault::BadPid,
@@ -648,7 +656,17 @@ impl<H: HostIf> UhciDriver<H> {
         }
         if statuses.iter().any(|s| s & td::ACTIVE != 0) {
             self.h.mwrite(self.qh + 4, &td::T.to_le_bytes());
-            return Err("a TD stayed active".into());
+            return Err(format!("a TD stayed active (statuses {statuses:x?}, TDs at {addrs:x?})"));
+        }
+        // the controller writes the queue head's element pointer back after it has retired the TDs, also after a stalled or failed one (UHCI 1.1
+        // 3.3.2: the queue element link pointer is updated by the hardware): the driver must not link the next chain before that update, or
+        // the stale write undoes the link
+        for _ in 0..4000 {
+            let q = self.h.mread(self.qh + 4, 4);
+            if u32::from_le_bytes([q[0], q[1], q[2], q[3]]) & !0xf != addrs[0] as u32 & !0xf {
+                break;
+            }
+            self.h.wait(20).await;
         }
         let datas = bufs_after.iter().map(|&(a, l)| self.h.mread(a, l)).collect();
         Ok((statuses, datas))
@@ -755,8 +773,16 @@ impl<H: HostIf> UhciDriver<H> {
         }
     }
 
-    /// Enumerate the device on `port`, run a control write / read and a bulk loopback; returns the device address used.
+    /// Enumerate the device on `port`, run a control write / read and a bulk loopback, an interrupt IN and a halted-endpoint recovery.
     pub async fn session(&mut self, port: u8) -> Res<()> {
+        self.session_seeded(port, 0).await.map(|_| ())
+    }
+
+    /// The session with a seed (0 = the fixed session of the unit tests): the bulk loopback length and pattern follow the seed.
+    pub async fn session_seeded(&mut self, port: u8, seed: u64) -> Res<Counts> {
+        let mut c = Counts::default();
+        let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let (n, mul) = if seed == 0 { (40usize, 9u8) } else { (1 + (rnd(&mut s) % 64) as usize, (rnd(&mut s) % 251) as u8 | 1) };
         self.init().await?;
         self.reset_port(port).await?;
         let d8 = self.control(0, 8, [0x80, 6, 0, 1, 0, 0, 8, 0], true, 8, &[]).await?;
@@ -769,24 +795,31 @@ impl<H: HostIf> UhciDriver<H> {
             return Err("short device descriptor".into());
         }
         self.control(7, 8, [0, 9, 1, 0, 0, 0, 0, 0], false, 0, &[]).await?;
-        let data: Vec<u8> = (0..40u8).map(|i| i.wrapping_mul(9)).collect();
+        c.control += 4;
+        let data: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(mul)).collect();
         self.bulk(7, 1, false, &data, 0).await?;
+        c.bulk_out += n as u64;
         let back = self.bulk(7, 1, true, &[], 64).await?;
         if back != data {
             return Err(format!("bulk loopback differs: {back:02x?}"));
         }
+        c.bulk_in += back.len() as u64;
         let i = self.bulk(7, 2, true, &[], 8).await?;
         if i.len() != 8 {
             return Err("interrupt IN length".into());
         }
+        c.interrupt += 1;
         // a halted endpoint answers STALL: the TD retires with Stalled (4.1.5); CLEAR_FEATURE(ENDPOINT_HALT) recovers it
         self.control(7, 8, [0x02, 3, 0, 0, 1, 0, 0, 0], false, 0, &[]).await?;
         match self.bulk(7, 1, false, &data, 0).await {
             Err(e) if e.contains("status") => {}
             other => return Err(format!("a halted endpoint did not stall: {other:?}")),
         }
+        c.stalls += 1;
         self.control(7, 8, [0x02, 1, 0, 0, 1, 0, 0, 0], false, 0, &[]).await?;
-        Ok(())
+        c.control += 2;
+        c.recoveries += 1;
+        Ok(c)
     }
 }
 
@@ -1004,6 +1037,16 @@ pub fn sim(plugs: &[(u8, Plug)], fault: UhciModelFault) -> UhciSim {
 }
 
 /// Run the driver's session against a model with a full-speed device on port 1; returns the rules raised and the session result.
+/// The seeded session (`session_seeded`) with devices on both root ports, the driver on `port`: rules raised, the result and the counters.
+pub fn run_session_seeded(df: UhciFault, mf: UhciModelFault, seed: u64, port: u8) -> (Vec<UhciRule>, Result<Counts, String>) {
+    let chk = Rc::new(RefCell::new(UhciChecker::new()));
+    let mut d = UhciDriver::new(Observed::new(sim(&[(1, Plug::Fs), (2, Plug::Fs)], mf), chk.clone()), 0x10_0000);
+    d.fault = df;
+    let r = crate::mem::block_on(d.session_seeded(port, seed));
+    let rules = chk.borrow().rules();
+    (rules, r)
+}
+
 pub fn run_session(df: UhciFault, mf: UhciModelFault) -> (Vec<UhciRule>, Result<(), String>) {
     let chk = Rc::new(RefCell::new(UhciChecker::new()));
     let mut d = UhciDriver::new(Observed::new(sim(&[(1, Plug::Fs)], mf), chk.clone()), 0x10_0000);

@@ -57,6 +57,34 @@ R = registers and initialisation, D = doorbells, T = rings and TRBs, C = command
 | XHCI-V9 | ResidualLength | xHCI 2.0 6.4.2.1 (TRB Transfer Length of a Transfer Event) | the residual of a Transfer Event is at most the TRB Transfer Length of the TRB it names |
 | XHCI-V10 | CapOffsets | xHCI 2.0 5.3.7 (DBOFF), 5.3.8 (RTSOFF) | DBOFF is 4-byte aligned and RTSOFF 32-byte aligned |
 | XHCI-V11 | CapSanity | xHCI 2.0 5.3.3 (HCSPARAMS1) | MaxSlots, MaxIntrs and MaxPorts are at least 1 |
+| XHCI-S1 | StreamsSsBulk | xHCI 2.0 6.2.3 (Max Primary Streams) | Max Primary Streams is nonzero only for a SuperSpeed Bulk endpoint (it is 0 for control, isochronous and interrupt endpoints and for every non-SuperSpeed endpoint) |
+| XHCI-S2 | StreamsMax | xHCI 2.0 6.2.3 (Max Primary Streams, LSA), 5.3.6 (MaxPSASize) | Max Primary Streams is at most HCCPARAMS1.MaxPSASize, and at most 7 when the Linear Stream Array flag is 0 |
+| XHCI-S3 | StreamDoorbell | xHCI 2.0 5.6 (DB Stream ID), 4.12 | a doorbell of a streams endpoint carries a Stream ID that is not 0, 65534 (Prime) or 65535 (No Stream) and that its Primary Stream Array can address; a doorbell of an endpoint without streams carries 0 |
+| XHCI-S4 | StreamContext | xHCI 2.0 6.2.4 (Stream Context Type), 4.12.2 | the Stream Context a doorbell selects has a Stream Context Type its array allows: Primary Transfer Ring (1) in a linear array, Primary Transfer Ring or a Secondary Stream Array of 8 .. 256 entries (2 .. 7) otherwise, Secondary Transfer Ring (0) in a Secondary Stream Array |
+| XHCI-V12 | StreamDeq | xHCI 2.0 4.6.9 (Stop Endpoint), 4.12.1, 6.2.4 (Stream Context, TR Dequeue Pointer) | once an endpoint is stopped (Stop Endpoint) after a TD of a stream completed, the TR Dequeue Pointer of the stream's Stream Context has moved past the TD |
+| XHCI-H1 | RouteString | xHCI 2.0 6.2.2 (Route String), 4.3.3 | a Route String is a path of hub ports from the root: nibbles from the lowest up are nonzero until the path ends, with no nonzero nibble above a zero one |
+| XHCI-H2 | HubPorts | xHCI 2.0 6.2.2 (Hub, Number of Ports), 4.6.6 | a Slot Context that sets Hub = 1 has Number of Ports of at least 1 |
+| XHCI-H3 | TtFields | xHCI 2.0 4.3.7 (Low-Speed/Full-Speed Device Support), 6.2.2 (Parent Hub Slot ID, Parent Port Number) | Parent Hub Slot ID and Parent Port Number are nonzero for a Low- or Full-speed device behind a High-speed hub and zero for every other device |
+| XHCI-H4 | ParentIsHub | xHCI 2.0 4.3.7, 6.2.2 (Parent Hub Slot ID) | a nonzero Parent Hub Slot ID names an enabled slot whose Slot Context has Hub = 1 |
+| XHCI-V13 | HubContext | xHCI 2.0 4.6.6, 6.2.2 (Hub, Number of Ports) | after a successful Configure Endpoint that sets Hub = 1 the Output Slot Context shows the Hub flag and the Number of Ports of the Input Slot Context |
+| XHCI-L1 | PlsStrobe | xHCI 2.0 5.4.8 (PORTSC, LWS), 4.15.1 | a PORTSC write with a nonzero Port Link State field has the Port Link State Write Strobe set (without it the field is ignored) |
+| XHCI-L2 | SuspendEnabled | xHCI 2.0 4.15.1 (Port Suspend) | a port is suspended (PLS = U3) only while it is enabled and not yet suspended (PED = 1, PLS < 3) |
+| XHCI-L3 | U1Timeout | xHCI 2.0 5.4.9.1 (Table 5-30, U1 Timeout) | the U1 Timeout of a USB 3 port is 00h .. 7Fh or FFh; 80h .. FEh are reserved |
+| XHCI-L4 | L1DeviceSlot | xHCI 2.0 5.4.9.2 (Table 5-31, L1 Device Slot), 4.23.5.1 | an L1 request (PLS = 2 on a USB 2 port) is made with PORTPMSC.L1 Device Slot naming the slot of the device attached to the port |
+| XHCI-L5 | SuspendStops | xHCI 2.0 4.15.1.1 (Selective Suspend) | every endpoint of the device is stopped (Stop Endpoint with SP = 1) before its port is suspended |
+| XHCI-L6 | HleBesl | xHCI 2.0 4.23.5.1.1.1 (Hardware Controlled LPM), 5.4.11 (HIRDM) | with HIRD mode 1 (PORTHLPMC.HIRDM = 1) the BESL field of PORTPMSC is smaller than the BESLD field of PORTHLPMC |
+| XHCI-L7 | HleNoL1 | xHCI 2.0 4.23.5.1.1.1 (Hardware Controlled LPM) | while Hardware LPM is enabled (HLE = 1) software does not request L1 (PORTSC write with PLS = 2 and LWS = 1) |
+| XHCI-L8 | HleMaxExit | xHCI 2.0 4.23.5.1.1.1 (Note), 4.23.5.2 (Max Exit Latency) | Hardware LPM is enabled only when the Slot Context of the device named by L1 Device Slot has a nonzero Max Exit Latency |
+| XHCI-V19 | SpontaneousL1 | xHCI 2.0 4.23.5.1.1.1 (If Hardware LPM is disabled, the LPM Timer is disabled) | a USB 2 port with HLE = 0 stays in U0 unless software requested L1 (the controller never starts L1 on its own) |
+| XHCI-V14 | PlsReached | xHCI 2.0 4.15.1, 4.23.5.1, 5.4.8 (PLS, PLC) | a Port Link State request (U3, L1, U0 / Resume) has taken effect when PORTSC is read one frame later (defined here: 1000 clocks, 8 microframes): PLS shows the requested state |
+| XHCI-E1 | BeiIoc | xHCI 2.0 6.4.1.1 (BEI) | a TRB with BEI also has IOC: BEI only blocks the interrupt of the Transfer Event IOC generates |
+| XHCI-E2 | EntEventData | xHCI 2.0 4.12.3 (Evaluate Next TRB), 6.4.1.1 (ENT) | a TRB with ENT is chained to an Event Data TRB (defined here from 4.12.3: ENT forces the terminating Event Data TRB of a stream) |
+| XHCI-V15 | BeiNoInterrupt | xHCI 2.0 4.17.5 (Interrupt Blocking), 6.4.1.1 (BEI) | a Transfer Event generated by a TRB with BEI does not set Interrupt Pending (IMAN.IP) |
+| XHCI-V16 | StoppedEvent | xHCI 2.0 4.6.9 (Stop Endpoint), 6.4.5 (Stopped completion codes) | Stop Endpoint on an endpoint with a TD in progress is preceded by a Transfer Event with completion code Stopped (26), Stopped - Length Invalid (27) or Stopped - Short Packet (28) |
+| XHCI-V17 | PaeEventData | xHCI 2.0 4.10.1.1.1 (Short Transfers when using Event Data TRBs), 5.3.6 (PAE) | with HCCPARAMS1.PAE = 1 an Event Data TRB with IOC behind a short packet generates its Event Data event |
+| XHCI-I1 | IntervalRange | xHCI 2.0 6.2.3.6 (Interval), Table 6-12 | the Interval of an interrupt or isochronous endpoint is in the range of its type and speed: 3 - 10 for a Low- / Full-speed interrupt, 3 - 18 for a Full-speed isochronous, 0 - 15 for a High- / SuperSpeed interrupt or isochronous endpoint |
+| XHCI-I2 | EsitPayload | xHCI 2.0 6.2.3 (Max ESIT Payload), 6.2.3.8 | the Max ESIT Payload of an interrupt or isochronous endpoint is at least Max Packet Size x (Max Burst Size + 1) and at most 48 KB (HCCPARAMS2.LEC = 0) |
+| XHCI-V18 | ServiceInterval | xHCI 2.0 4.14.3 (Interrupt Transfer Ring Scheduling), 6.2.3.6 | an interrupt endpoint is served once per service interval: two Transfer Events of one interrupt endpoint are at least 2^Interval microframes apart (defined here: the microframe is the controller's CLK_PER_UFRAME clocks, the driver observes events with a granularity of 16 clocks) |
 
 ## UHCI (`usbhc::uhci::UhciRule`)
 

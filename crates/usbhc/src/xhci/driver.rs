@@ -12,7 +12,10 @@ use super::ctx::{self, EpCtx, Geom, InputCtl, InputCtx, SlotCtx, dci, ept, speed
 use super::regs::*;
 use super::trb::{Trb, cc, ty};
 use crate::mem::HostIf;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+
+pub mod ext;
+pub use ext::Topo;
 
 /// One driver defect (at most one is active per run); each makes the driver break the named rule of `checker.rs`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,6 +98,46 @@ pub enum DrvFault {
     PortscClearsUnseen,
     /// XHCI-P2: Address Device before the root port is enabled.
     AddressBeforeEnable,
+    /// XHCI-S1: Max Primary Streams in the Endpoint Context of an endpoint of a device that is not SuperSpeed.
+    StreamsNonSs,
+    /// XHCI-S2: Max Primary Streams above HCCPARAMS1.MaxPSASize.
+    StreamsTooMany,
+    /// XHCI-S3: a doorbell of a streams endpoint with the reserved Stream ID 65535.
+    StreamIdReserved,
+    /// XHCI-S4: a doorbell that selects a Stream Context whose Stream Context Type is not valid for its array.
+    StreamCtxBadType,
+    /// XHCI-H1: a Route String with a hole (a zero nibble below a nonzero one).
+    RouteHole,
+    /// XHCI-H2: a hub Slot Context with Hub = 1 and Number of Ports 0.
+    HubNoPorts,
+    /// XHCI-H3: a Full-speed device behind a High-speed hub without the hub's slot and port in its Slot Context.
+    TtMissing,
+    /// XHCI-H4: Parent Hub Slot ID naming a slot that is not a hub.
+    ParentNotHub,
+    /// XHCI-L1: a Port Link State request written without the Write Strobe.
+    PlsNoStrobe,
+    /// XHCI-L2: a suspend request for a port that is not enabled.
+    SuspendDisabledPort,
+    /// XHCI-L3: a U1 Timeout in the reserved range 80h - FEh.
+    U1TimeoutReserved,
+    /// XHCI-L4: an L1 request with PORTPMSC.L1 Device Slot 0.
+    L1SlotZero,
+    /// XHCI-L5: a port suspended with its endpoints still running.
+    SuspendRunning,
+    /// XHCI-E1: a TRB with BEI and without IOC.
+    BeiNoIoc,
+    /// XHCI-E2: a TRB with ENT that is not followed by an Event Data TRB.
+    EntNoEventData,
+    /// XHCI-I1: an interrupt endpoint with an Interval outside the range of Table 6-12.
+    IntervalOutOfRange,
+    /// XHCI-I2: an interrupt endpoint with a Max ESIT Payload below its Max Packet Size.
+    EsitTooSmall,
+    /// XHCI-L6: Hardware LPM with HIRD mode 1 and a BESL not smaller than BESLD.
+    HleBeslOrder,
+    /// XHCI-L7: an L1 request written while Hardware LPM is enabled.
+    L1WhileHle,
+    /// XHCI-L8: Hardware LPM enabled while the slot's Max Exit Latency is 0.
+    HleNoLatency,
 }
 
 impl DrvFault {
@@ -106,6 +149,10 @@ impl DrvFault {
         DrvFault::AddrDevNoA1, DrvFault::ConfigDropEp0, DrvFault::EntriesTooSmall, DrvFault::EpTypeWrongDir, DrvFault::EpMpsZero, DrvFault::RootPortZero,
         DrvFault::Ep0MpsIllegal, DrvFault::InCtxMisaligned, DrvFault::SlotIdZero, DrvFault::ResetEpNotHalted, DrvFault::SetTrDeqRunning,
         DrvFault::ConfigBeforeAddress, DrvFault::CrcrWhileRunning, DrvFault::SetAddressOnRing, DrvFault::PortscClearsUnseen, DrvFault::AddressBeforeEnable,
+        DrvFault::StreamsNonSs, DrvFault::StreamsTooMany, DrvFault::StreamIdReserved, DrvFault::StreamCtxBadType, DrvFault::RouteHole, DrvFault::HubNoPorts,
+        DrvFault::TtMissing, DrvFault::ParentNotHub, DrvFault::PlsNoStrobe, DrvFault::SuspendDisabledPort, DrvFault::U1TimeoutReserved, DrvFault::L1SlotZero,
+        DrvFault::SuspendRunning, DrvFault::BeiNoIoc, DrvFault::EntNoEventData, DrvFault::IntervalOutOfRange, DrvFault::EsitTooSmall,
+        DrvFault::HleBeslOrder, DrvFault::L1WhileHle, DrvFault::HleNoLatency,
     ];
     /// The fault named `s` (its variant name; `None` and the empty string are no fault).
     pub fn parse(s: &str) -> Option<DrvFault> {
@@ -231,6 +278,10 @@ pub struct XhciDriver<H: HostIf> {
     pub defer_erdp: bool,
     /// Interrupt moderation interval written to IMOD (250 ns units).
     pub imod: u32,
+    /// The Transfer Rings of the streams set up by `configure_streams`, by (slot, DCI, Stream ID).
+    pub stream_rings: HashMap<(u8, u8, u16), ext::StreamInfo>,
+    /// Event polls a command or a transfer is waited for before the driver gives up (a pin-level link makes a bus reset take 150000 controller clocks and more).
+    pub poll_limit: u32,
 }
 
 const CMD_RING_TRBS: usize = 64;
@@ -288,6 +339,8 @@ impl<H: HostIf> XhciDriver<H> {
             irqs: 0,
             defer_erdp: false,
             imod: 0,
+            stream_rings: HashMap::new(),
+            poll_limit: 60000,
         }
     }
 
@@ -617,7 +670,7 @@ impl<H: HostIf> XhciDriver<H> {
             self.ring_db(0, 1).await?;
         }
         self.ring_db(0, 0).await?;
-        for _ in 0..4000 {
+        for _ in 0..self.poll_limit {
             self.poll_events().await?;
             if let Some(i) = self.cmd_events.iter().position(|e| e.ptr == addr) {
                 return Ok(self.cmd_events.remove(i).unwrap());
@@ -687,7 +740,7 @@ impl<H: HostIf> XhciDriver<H> {
         }
         self.wr_portsc(port, w).await?;
         let mut v = 0;
-        for _ in 0..4000 {
+        for _ in 0..40000 {
             v = self.portsc(port).await?;
             if v & portsc::PRC != 0 {
                 break;
@@ -733,6 +786,11 @@ impl<H: HostIf> XhciDriver<H> {
 
     /// Set up the slot's contexts and the default control endpoint ring and issue Address Device (4.3.3, 4.3.4).
     pub async fn address_device(&mut self, slot: u8, port: u8, sp: u8) -> Res<()> {
+        self.address_device_ex(slot, port, sp, Topo::default()).await
+    }
+
+    /// Address Device for a device at `topo` of the hub tree below root port `port` (4.3.3, 4.3.7, 6.2.2).
+    pub async fn address_device_ex(&mut self, slot: u8, port: u8, sp: u8, topo: Topo) -> Res<()> {
         let dev_ctx = self.alloc(self.g.device_size(), 64);
         let in_ctx = self.alloc(self.g.input_size(), 64);
         let ring_base = self.alloc(XFER_RING_TRBS * 16, 16);
@@ -745,7 +803,7 @@ impl<H: HostIf> XhciDriver<H> {
             ctl.add = 1;
         }
         ic.set_ctl(ctl);
-        let mut sc = SlotCtx { speed: sp, entries: 1, root_port: if self.fault == DrvFault::RootPortZero && !self.fault_done { 0 } else { port }, ..Default::default() };
+        let mut sc = SlotCtx { speed: sp, entries: 1, root_port: if self.fault == DrvFault::RootPortZero && !self.fault_done { 0 } else { port }, route: topo.route, tt_hub_slot: topo.parent_slot, tt_port: topo.parent_port, mtt: topo.mtt, ..Default::default() };
         if self.fire(DrvFault::RootPortZero) {
             sc.root_port = 0;
         }
@@ -766,7 +824,7 @@ impl<H: HostIf> XhciDriver<H> {
         if d.code != cc::SUCCESS && self.fault != DrvFault::None && self.fault_done && matches!(self.fault, DrvFault::AddrDevNoA1 | DrvFault::RootPortZero | DrvFault::Ep0MpsIllegal) {
             // the controller refused the faulty command: do it right
             ic.set_ctl(InputCtl { add: 3, ..Default::default() });
-            ic.set_slot(SlotCtx { speed: sp, entries: 1, root_port: port, ..Default::default() });
+            ic.set_slot(SlotCtx { speed: sp, entries: 1, root_port: port, route: topo.route, tt_hub_slot: topo.parent_slot, tt_port: topo.parent_port, mtt: topo.mtt, ..Default::default() });
             ic.set_ep(1, EpCtx { max_packet: Self::ep0_mps(sp), ..e0 });
             self.h.mwrite(in_ctx, &ic.bytes);
             d = self.command(Trb::address_device(in_ctx, slot, false)).await?;
@@ -816,6 +874,19 @@ impl<H: HostIf> XhciDriver<H> {
         Ok(())
     }
 
+    /// The Interval of an Endpoint Context from the endpoint descriptor's bInterval (6.2.3.6, Table 6-12): a Full- / Low-speed interrupt endpoint's
+    /// bInterval milliseconds rounded down to a power of two of microframes (3-10), a Full-speed isochronous one 2^(bInterval-1) milliseconds
+    /// (3-18), High- / SuperSpeed interrupt and isochronous endpoints bInterval - 1 (0-15); bulk and control endpoints: 0.
+    pub fn ctx_interval(sp: u8, usb_ty: u8, b: u8) -> u8 {
+        let b = b.max(1);
+        match (usb_ty, sp) {
+            (3, speed::FULL | speed::LOW) => (31 - (u32::from(b) * 8).leading_zeros()).clamp(3, 10) as u8,
+            (1, speed::FULL | speed::LOW) => (2 + b).clamp(3, 18),
+            (1 | 3, _) => (b - 1).min(15),
+            _ => 0,
+        }
+    }
+
     /// Configure Endpoint for a list of `(endpoint address, type 0..3 as USB, max packet, interval)`; creates the transfer rings.
     pub async fn configure_endpoints(&mut self, slot: u8, eps: &[(u8, u8, u16, u8)]) -> Res<()> {
         let s = self.slot(slot).clone();
@@ -837,7 +908,11 @@ impl<H: HostIf> XhciDriver<H> {
             };
             let base = self.alloc(XFER_RING_TRBS * 16, 16);
             let ring = self.new_ring(base, XFER_RING_TRBS, true);
-            let mut e = EpCtx { ep_type: et, max_packet: mps, interval, cerr: 3, tr_deq: base, dcs: true, avg_trb_len: mps.min(1024), ..Default::default() };
+            let mut e = EpCtx { ep_type: et, max_packet: mps, interval: Self::ctx_interval(s.speed, usb_ty, interval), cerr: 3, tr_deq: base, dcs: true, avg_trb_len: mps.min(1024), ..Default::default() };
+            if matches!(usb_ty, 1 | 3) {
+                // periodic endpoints: Max ESIT Payload = what one service interval can carry (6.2.3.8)
+                e.max_esit_lo = mps;
+            }
             if i == 0 && self.fire(DrvFault::EpTypeWrongDir) {
                 e.ep_type = if is_in { ept::BULK_OUT } else { ept::BULK_IN };
             }
@@ -846,6 +921,10 @@ impl<H: HostIf> XhciDriver<H> {
             }
             ic.set_ep(d, e);
             ctl.add |= 1 << d;
+            // an endpoint of the previous setting that is used again is dropped and added (xHCI 2.0 4.6.6 note: reused endpoints are reset)
+            if s.eps.get(usize::from(d)).is_some_and(|e| e.is_some()) {
+                ctl.drop |= 1 << d;
+            }
             rings.push((d, EpInfo { ring, mps, ep_type: et, interval, addr }));
         }
         if self.fire(DrvFault::ConfigDropEp0) {
@@ -910,6 +989,12 @@ impl<H: HostIf> XhciDriver<H> {
         }
         let sc = self.reset_port(port).await?;
         let sp = Self::port_speed(sc);
+        self.enumerate_after_reset(port, sp, Topo::default()).await
+    }
+
+    /// The rest of the enumeration once the device's bus is reset (the root port, or the hub port behind which it sits): slot, Address Device
+    /// at `topo`, descriptors, endpoints, SET_CONFIGURATION.
+    pub async fn enumerate_after_reset(&mut self, port: u8, sp: u8, topo: Topo) -> Res<(u8, Vec<u8>, Vec<u8>)> {
         let slot = self.enable_slot().await?;
         if self.fire(DrvFault::ConfigBeforeAddress) {
             // Configure Endpoint before the slot is addressed: the xHC answers Context State Error
@@ -919,7 +1004,7 @@ impl<H: HostIf> XhciDriver<H> {
             self.h.mwrite(in_ctx, &ic.bytes);
             let _ = self.command(Trb::configure_ep(in_ctx, slot, false)).await?;
         }
-        self.address_device(slot, port, sp).await?;
+        self.address_device_ex(slot, port, sp, topo).await?;
         // the first 8 bytes of the device descriptor give bMaxPacketSize0 (4.3.5)
         let d8 = self.control_in(slot, [0x80, 6, 0, 1, 0, 0, 8, 0], 8).await?;
         if d8.len() < 8 {
@@ -999,7 +1084,7 @@ impl<H: HostIf> XhciDriver<H> {
 
     /// Wait for the transfer event of the TRB at `addr` (or an error event of the endpoint).
     async fn wait_xfer(&mut self, slot: u8, d: u8, addr: u64, extra: &[u64]) -> Res<XferEv> {
-        for _ in 0..8000 {
+        for _ in 0..self.poll_limit {
             self.poll_events().await?;
             if let Some(i) = self.xfer_events.iter().position(|e| e.slot == slot && e.ep_id == d && (e.ptr == addr || extra.contains(&e.ptr) || e.code != cc::SUCCESS && e.code != cc::SHORT_PACKET)) {
                 let ev = self.xfer_events.remove(i).unwrap();
@@ -1308,7 +1393,7 @@ impl<H: HostIf> XhciDriver<H> {
         let bit = if abort { 4 } else { 2 };
         self.wr(self.op(op::CRCR), bit).await?;
         let mut stopped = false;
-        for _ in 0..4000 {
+        for _ in 0..40000 {
             self.poll_events().await?;
             if let Some(i) = self.cmd_events.iter().position(|e| e.code == cc::COMMAND_RING_STOPPED) {
                 self.cmd_events.remove(i);

@@ -18,13 +18,52 @@ fn run(plugs: &[(u8, Plug)], port: u8, df: DrvFault, mf: ModelFault, stall: bool
     run_seed(plugs, port, df, mf, stall, 1)
 }
 
+/// The scenario an extended defect runs in (`session_ext`): `fs` (a full-speed device on port 1), `ss` (SuperSpeed on port 3), `hub` (a High-speed
+/// hub on port 2). `None` for the defects of the basic session.
+pub fn ext_scen(df: DrvFault, mf: ModelFault) -> Option<&'static str> {
+    use DrvFault as D;
+    use ModelFault as M;
+    match (df, mf) {
+        (D::StreamsNonSs | D::IntervalOutOfRange | D::EsitTooSmall | D::HleBeslOrder | D::L1WhileHle | D::HleNoLatency | D::PlsNoStrobe | D::SuspendDisabledPort | D::L1SlotZero | D::SuspendRunning | D::BeiNoIoc | D::EntNoEventData, _) => Some("fs"),
+        (_, M::HwLpmWithoutHle | M::PlsIgnored | M::BeiRaisesInterrupt | M::StoppedEventMissing | M::PaeSkipsEventData | M::IntervalIgnored) => Some("fs"),
+        (D::StreamsTooMany | D::StreamIdReserved | D::StreamCtxBadType | D::U1TimeoutReserved, _) | (_, M::StreamDeqStale) => Some("ss"),
+        (D::RouteHole | D::HubNoPorts | D::TtMissing | D::ParentNotHub, _) | (_, M::HubFieldsDropped) => Some("hub"),
+        _ => None,
+    }
+}
+
+/// The extended session on device `scen` with defects `df` / `mf`.
+pub fn run_ext(scen: &str, df: DrvFault, mf: ModelFault, seed: u64) -> (Vec<Rule>, Result<(), String>) {
+    let (plugs, port): (Vec<(u8, Plug)>, u8) = match scen {
+        "fs" => (vec![(1, Plug::Fs)], 1),
+        "hs" => (vec![(2, Plug::Hs)], 2),
+        "ss" => (vec![(3, Plug::Ss)], 3),
+        _ => (vec![(2, Plug::Hub)], 2),
+    };
+    let sim = Sim::new(XhciCfg::default(), &plugs);
+    sim.fault(mf);
+    let chk = Rc::new(RefCell::new(Checker::new()));
+    let mut d = XhciDriver::new(Traced::new(sim, chk.clone()), 0x10_0000);
+    d.fault = df;
+    let r = block_on(session(&mut d, Opts { port, stall: false, seed, irq: false, cmd_only: false, ext: true, hub: scen == "hub" })).map(|_| ());
+    chk.borrow_mut().finish();
+    for v in &chk.borrow().viol {
+        eprintln!("{scen} {df:?} {mf:?}: {v}");
+    }
+    let rules = chk.borrow().rules();
+    (rules, r)
+}
+
 fn run_seed(plugs: &[(u8, Plug)], port: u8, df: DrvFault, mf: ModelFault, stall: bool, seed: u64) -> (Vec<Rule>, Result<(), String>) {
+    if let Some(scen) = ext_scen(df, mf) {
+        return run_ext(scen, df, mf, seed);
+    }
     let sim = Sim::new(XhciCfg::default(), plugs);
     sim.fault(mf);
     let chk = Rc::new(RefCell::new(Checker::new()));
     let mut d = XhciDriver::new(Traced::new(sim, chk.clone()), 0x10_0000);
     d.fault = df;
-    let r = block_on(session(&mut d, Opts { port, stall, seed, irq: false, cmd_only: false })).map(|_| ());
+    let r = block_on(session(&mut d, Opts { port, stall, seed, irq: false, cmd_only: false, ext: false, hub: false })).map(|_| ());
     let rules = chk.borrow().rules();
     (rules, r)
 }
@@ -102,6 +141,34 @@ pub fn fault_for(r: Rule) -> (DrvFault, ModelFault) {
         Rule::ResidualLength => (D::None, M::ResidualTooBig),
         Rule::CapOffsets => (D::None, M::DboffMisaligned),
         Rule::CapSanity => (D::None, M::MaxSlotsZero),
+        Rule::StreamsSsBulk => (D::StreamsNonSs, M::None),
+        Rule::StreamsMax => (D::StreamsTooMany, M::None),
+        Rule::StreamDoorbell => (D::StreamIdReserved, M::None),
+        Rule::StreamContext => (D::StreamCtxBadType, M::None),
+        Rule::StreamDeq => (D::None, M::StreamDeqStale),
+        Rule::RouteString => (D::RouteHole, M::None),
+        Rule::HubPorts => (D::HubNoPorts, M::None),
+        Rule::TtFields => (D::TtMissing, M::None),
+        Rule::ParentIsHub => (D::ParentNotHub, M::None),
+        Rule::HubContext => (D::None, M::HubFieldsDropped),
+        Rule::PlsStrobe => (D::PlsNoStrobe, M::None),
+        Rule::SuspendEnabled => (D::SuspendDisabledPort, M::None),
+        Rule::U1Timeout => (D::U1TimeoutReserved, M::None),
+        Rule::L1DeviceSlot => (D::L1SlotZero, M::None),
+        Rule::SuspendStops => (D::SuspendRunning, M::None),
+        Rule::PlsReached => (D::None, M::PlsIgnored),
+        Rule::BeiIoc => (D::BeiNoIoc, M::None),
+        Rule::EntEventData => (D::EntNoEventData, M::None),
+        Rule::BeiNoInterrupt => (D::None, M::BeiRaisesInterrupt),
+        Rule::StoppedEvent => (D::None, M::StoppedEventMissing),
+        Rule::PaeEventData => (D::None, M::PaeSkipsEventData),
+        Rule::IntervalRange => (D::IntervalOutOfRange, M::None),
+        Rule::EsitPayload => (D::EsitTooSmall, M::None),
+        Rule::ServiceInterval => (D::None, M::IntervalIgnored),
+        Rule::HleBesl => (D::HleBeslOrder, M::None),
+        Rule::HleNoL1 => (D::L1WhileHle, M::None),
+        Rule::HleMaxExit => (D::HleNoLatency, M::None),
+        Rule::SpontaneousL1 => (D::None, M::HwLpmWithoutHle),
     }
 }
 
@@ -110,7 +177,7 @@ fn every_rule_has_a_negative_that_raises_exactly_it() {
     let mut bad = Vec::new();
     for &r in Rule::ALL {
         let (df, mf) = fault_for(r);
-        let (rules, res) = run(&[(1, Plug::Fs)], 1, df, mf, true);
+        let (rules, res) = run_seed(&[(1, Plug::Fs)], 1, df, mf, true, 1);
         eprintln!("{}: {df:?} {mf:?} -> {rules:?} ({res:?})", r.id());
         if rules != vec![r] {
             bad.push(format!("{} ({df:?} / {mf:?}): raised {:?}, session {res:?}", r.id(), rules.iter().map(|x| x.id()).collect::<Vec<_>>()));
@@ -123,10 +190,10 @@ fn every_rule_has_a_negative_that_raises_exactly_it() {
 /// generated from the same mapping.
 #[test]
 fn every_fault_variant_raises_exactly_its_rule_for_20_seeds() {
-    let mut tsv = String::from("# kind\tname\trule (generated by crates/usbhc/tests/xhci_rules.rs; USBHC_WRITE_FAULTS=1 regenerates)\n");
+    let mut tsv = String::from("# kind\tname\trule\tscenario (base, or fs / ss / hub of the extended session; generated by crates/usbhc/tests/xhci_rules.rs; USBHC_WRITE_FAULTS=1 regenerates)\n");
     for &f in DrvFault::ALL {
         let want = Rule::of_driver_fault(f).unwrap();
-        tsv.push_str(&format!("driver\t{f:?}\t{}\n", want.id()));
+        tsv.push_str(&format!("driver\t{f:?}\t{}\t{}\n", want.id(), ext_scen(f, ModelFault::None).unwrap_or("base")));
         for seed in 1..=20u64 {
             let (rules, _) = run_seed(&[(1, Plug::Fs)], 1, f, ModelFault::None, true, seed);
             assert_eq!(rules, vec![want], "{f:?} seed {seed}");
@@ -134,7 +201,7 @@ fn every_fault_variant_raises_exactly_its_rule_for_20_seeds() {
     }
     for &f in ModelFault::ALL {
         let want = Rule::of_model_fault(f).unwrap();
-        tsv.push_str(&format!("model\t{f:?}\t{}\n", want.id()));
+        tsv.push_str(&format!("model\t{f:?}\t{}\t{}\n", want.id(), ext_scen(DrvFault::None, f).unwrap_or("base")));
         for seed in 1..=20u64 {
             let (rules, _) = run_seed(&[(1, Plug::Fs)], 1, DrvFault::None, f, true, seed);
             assert_eq!(rules, vec![want], "{f:?} seed {seed}");
@@ -153,6 +220,18 @@ fn a_correct_session_raises_nothing_for_20_seeds_on_every_device() {
         for (plugs, port, stall) in [(vec![(1u8, Plug::Fs)], 1u8, true), (vec![(2, Plug::Hs)], 2, false), (vec![(3, Plug::Ss)], 3, false)] {
             let (rules, r) = run_seed(&plugs, port, DrvFault::None, ModelFault::None, stall, seed);
             assert_eq!((rules, r), (vec![], Ok(())), "port {port} seed {seed}");
+        }
+    }
+}
+
+/// The extended session raises nothing on every device type (a full-, a high-, a SuperSpeed device and a High-speed hub with a function behind
+/// it) for 20 seeds, and does what it claims: the counters are positive.
+#[test]
+fn a_correct_extended_session_raises_nothing_for_20_seeds_on_every_device() {
+    for seed in 1..=20u64 {
+        for scen in ["fs", "hs", "ss", "hub"] {
+            let (rules, r) = run_ext(scen, DrvFault::None, ModelFault::None, seed);
+            assert_eq!((rules, r), (vec![], Ok(())), "{scen} seed {seed}");
         }
     }
 }

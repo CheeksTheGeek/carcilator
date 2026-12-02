@@ -19,6 +19,10 @@ pub struct Opts {
     /// Only the command / event ring / port subset: the SV reference controller (`rtl/usbhc_ref/xhci_ref.sv`) implements no contexts or
     /// transfers.
     pub cmd_only: bool,
+    /// The extended session (`session_ext`): streams, hubs, link power management, BEI / ENT / Event Data, Stop Endpoint events, service intervals.
+    pub ext: bool,
+    /// With `ext`: the device on `port` is a hub (`Plug::Hub`) and the session enumerates the function behind it.
+    pub hub: bool,
 }
 
 /// Counters of what the session did (the PASS line prints them; the gate requires the ones that apply to be positive).
@@ -37,6 +41,12 @@ pub struct Counts {
     pub resets: u32,
     pub cmd_stops: u32,
     pub irqs: u32,
+    pub streams: u32,
+    pub flags: u32,
+    pub stop_events: u32,
+    pub intervals: u32,
+    pub pm: u32,
+    pub hubs: u32,
 }
 
 macro_rules! tr {
@@ -102,6 +112,9 @@ async fn session_cmd<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts
 pub async fn session<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts, String> {
     if o.cmd_only {
         return session_cmd(d, o).await;
+    }
+    if o.ext {
+        return session_ext(d, o).await;
     }
     let mut c = Counts::default();
     let mut s = o.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
@@ -208,7 +221,10 @@ pub async fn session<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts
         if r.code != cc::SUCCESS {
             return Err("bulk OUT after recovery".into());
         }
-        // (the model device resets both directions' toggles on CLEAR_FEATURE(ENDPOINT_HALT), so no IN transfer follows)
+        let r = d.bulk_in(slot, 1, 64).await?;
+        if r.code != cc::SUCCESS || r.data != [4, 5, 6] && d.fault == DrvFault::None {
+            return Err(format!("bulk IN after recovery: code {} data {:02x?}", r.code, r.data));
+        }
         d.drop_endpoints(slot, &[5]).await?;
         c.commands += 1;
     }
@@ -223,5 +239,54 @@ pub async fn session<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts
     if o.irq {
         c.irqs = d.irqs;
     }
+    Ok(c)
+}
+
+/// The extended session: what the basic session leaves out (xHCI 2.0 4.12 streams, 4.3.7 / 6.2.2 hubs, 4.15 / 4.19.4 / 4.23.5.1 power
+/// management, 4.17.5 BEI, 4.12.3 ENT, 4.10.1.1.1 Event Data, 4.6.9 Stop Endpoint events, 4.14.3 service intervals). A USB 3 device gets
+/// streams and U1 / U2 / U3, a USB 2 device L1 / U3, the interrupt endpoint's service interval and the spare Endpoint Context defects; a hub
+/// (`Opts::hub`) the hub flow.
+pub async fn session_ext<H: HostIf>(d: &mut XhciDriver<H>, o: Opts) -> Result<Counts, String> {
+    let mut c = Counts::default();
+    d.init().await?;
+    d.noop().await?;
+    let ports = d.connected_ports().await?;
+    if !ports.contains(&o.port) {
+        return Err(format!("no device on port {} (connected: {ports:?})", o.port));
+    }
+    if o.hub {
+        let (hub_slot, slot) = d.ext_hub(o.port).await?;
+        c.hubs += 1;
+        let _ = (hub_slot, slot);
+        d.disable_slot(slot).await?;
+        d.disable_slot(hub_slot).await?;
+        return Ok(c);
+    }
+    let (slot, _dev, cfg) = d.enumerate(o.port).await?;
+    c.commands += 7;
+    let sp = d.slot(slot).speed;
+    d.ext_bad_endpoint(slot).await?;
+    if sp >= 4 {
+        let mps = d.slot(slot).eps[2].as_ref().map_or(1024, |e| e.mps);
+        d.ext_streams(slot, o.seed).await?;
+        // back to the plain endpoints
+        d.configure_endpoints(slot, &[(0x01, 2, mps, 0), (0x81, 2, mps, 0)]).await?;
+        c.streams += 1;
+    }
+    d.ext_flags(slot, 1, o.seed).await?;
+    c.flags += 1;
+    d.ext_stop_event(slot, 1).await?;
+    c.stop_events += 1;
+    if sp < 4 && alt_endpoints(&cfg, 0).iter().any(|e| e.0 == 0x82) {
+        d.ext_interval(slot, 2).await?;
+        c.intervals += 1;
+    }
+    if sp >= 4 {
+        d.ext_pm_usb3(slot, o.port).await?;
+    } else {
+        d.ext_pm_usb2(slot, o.port).await?;
+    }
+    c.pm += 1;
+    d.disable_slot(slot).await?;
     Ok(c)
 }

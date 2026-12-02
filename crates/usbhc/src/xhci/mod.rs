@@ -10,3 +10,4 @@ pub mod regs;
 pub mod scenario;
 pub mod sim;
 pub mod trb;
+pub mod pinlink;

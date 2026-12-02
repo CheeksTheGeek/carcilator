@@ -3,6 +3,7 @@
 # Mutation run of the usbhc rule checkers (crates/usbhc, feature `mutation`). Mutants:
 #   * every numeric limit hooked with `lim("<name>", ..)` in crates/usbhc/src, shifted by +1 and -1,
 #   * every rule of docs/ref/usbhc/rules.md switched off (`off:<id>`: the checker drops every report of the rule).
+# Each mutant run is capped (`prlimit --as=8589934592`, `timeout 900`): a run the cap or the timeout kills counts as killed.
 # A mutant is killed when any test binary of the crate fails with USBHC_MUTATE set, `survived` when all pass although the mutated code ran
 # (USBHC_MUTATE_MARK), `na` when no test reached it. A survivor must be listed in tools/usbhc/mutation-explained.tsv with its reason (an
 # equivalent mutant); the run fails on any unexplained one ("mutation 0 unexplained").
@@ -27,7 +28,7 @@ one() {
   local core=$1 spec=$2 mark=$3 b killed=""
   rm -f "$mark"
   for b in "${BINS[@]}"; do
-    if ! USBHC_MUTATE="$spec" USBHC_MUTATE_MARK="$mark" timeout 900 taskset -c "$core" "$b" --test-threads=1 > "$mark.out" 2>&1; then
+    if ! USBHC_MUTATE="$spec" USBHC_MUTATE_MARK="$mark" prlimit --as=8589934592 -- timeout 900 taskset -c "$core" "$b" --test-threads=1 > "$mark.out" 2>&1; then
       killed="$(basename "$b" | sed 's/-[0-9a-f]*$//')"
       killed="$killed:$(grep -m1 -o 'test [^ ]* \.\.\. FAILED' "$mark.out" | sed 's/test \(.*\) \.\.\. FAILED/\1/')"
       break

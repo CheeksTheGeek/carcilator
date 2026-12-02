@@ -52,6 +52,9 @@ pub enum Plug {
     Hs,
     /// The USB 3.x protocol-level device (bulk loopback on endpoint 1).
     Ss,
+    /// A high-speed hub with two downstream ports; a full-speed bulk-loopback function sits on downstream port 1 (USB 2.0 chapter 11,
+    /// transfer level: [`HubDev`] answers the hub class requests, the function behind it is the same model as [`Plug::Fs`]).
+    Hub,
 }
 
 /// The bus as an xHC uses it.
@@ -72,10 +75,14 @@ pub trait UsbBackend {
     fn clear_toggle(&mut self, port: u8, ep: u8);
     /// Make the device STALL endpoint `ep` (a test hook; `None` clears it).
     fn set_stall(&mut self, _ep: Option<u8>) {}
+    /// The Route String (xHCI 2.0 6.2.2) of the device the next operations on root port `port` address: 0 is the device on the port itself,
+    /// otherwise 4 bits per hub tier name the downstream port the packets are routed to.
+    fn set_route(&mut self, _port: u8, _route: u32) {}
 }
 
 enum Slot {
     Empty,
+    Hub { hub: Box<HubDev> },
     U2 { host: Box<U2Host<LineBus>>, started: bool },
     U3 { bench: Box<Bench>, fifo: Vec<u8> },
 }
@@ -86,11 +93,13 @@ pub struct RootHub {
     plug: Vec<Option<Plug>>,
     /// Device defects for the negative runs of the controller rules (set before the transfer).
     pub stall_ep: Option<u8>,
+    /// Route String of the device the next operation addresses, per root port.
+    routes: Vec<u32>,
 }
 
 impl RootHub {
     pub fn new(ports: usize) -> RootHub {
-        RootHub { slots: (0..ports).map(|_| Slot::Empty).collect(), plug: vec![None; ports], stall_ep: None }
+        RootHub { slots: (0..ports).map(|_| Slot::Empty).collect(), plug: vec![None; ports], stall_ep: None, routes: vec![0; ports] }
     }
     pub fn plug(&mut self, port: u8, what: Plug) {
         let i = usize::from(port - 1);
@@ -101,6 +110,7 @@ impl RootHub {
                 let cfg = HostCfg { hs_capable: what == Plug::Hs, nak_limit: 6, ..HostCfg::default() };
                 Slot::U2 { host: Box::new(U2Host::new(LineBus::new(Device::bulk_loopback(what == Plug::Hs), kind), cfg)), started: false }
             }
+            Plug::Hub => Slot::Hub { hub: Box::new(HubDev::new()) },
             Plug::Ss => {
                 let t = Timing { rxdetect_quiet: 50, tseq_sets: 40, ..Timing::default() };
                 Slot::U3 { bench: Box::new(Bench::new(t.clone(), t)), fifo: Vec::new() }
@@ -133,12 +143,18 @@ impl UsbBackend for RootHub {
             Plug::Fs => Some(1),
             Plug::Hs => Some(3),
             Plug::Ss => Some(4),
+            Plug::Hub => Some(3),
         }
     }
 
     async fn reset(&mut self, port: u8, _warm: bool) -> Option<u8> {
         match &mut self.slots[usize::from(port) - 1] {
             Slot::Empty => None,
+            Slot::Hub { hub } => {
+                hub.addr = 0;
+                hub.cfg = 0;
+                Some(3)
+            }
             Slot::U2 { host, started } => {
                 let sp = host.reset().await;
                 host.start_sof().await;
@@ -174,8 +190,10 @@ impl UsbBackend for RootHub {
     }
 
     async fn control(&mut self, port: u8, addr: u8, mps0: u16, setup: [u8; 8], out: &[u8]) -> Result<Vec<u8>, UsbErr> {
+        let route = self.routes[usize::from(port) - 1];
         match &mut self.slots[usize::from(port) - 1] {
             Slot::Empty => Err(UsbErr::Timeout),
+            Slot::Hub { hub } => hub.control(route, addr, mps0, setup, out).await,
             Slot::U2 { host, .. } => {
                 host.addr = addr;
                 host.mps0 = usize::from(mps0).max(8);
@@ -204,26 +222,32 @@ impl UsbBackend for RootHub {
     }
 
     fn configure(&mut self, port: u8, eps: &[(u8, Kind, u16, u8)]) {
-        if let Slot::U2 { host, .. } = &mut self.slots[usize::from(port) - 1] {
-            host.endpoints = eps
-                .iter()
-                .filter_map(|&(a, k, m, i)| {
-                    let ty = match k {
-                        Kind::Control => return None,
-                        Kind::Isoch => EpType::Isochronous,
-                        Kind::Bulk => EpType::Bulk,
-                        Kind::Interrupt => EpType::Interrupt,
-                    };
-                    Some(EpDesc { address: a, ty, max_packet: m, interval: i })
-                })
-                .collect();
+        let route = self.routes[usize::from(port) - 1];
+        let descs: Vec<EpDesc> = eps
+            .iter()
+            .filter_map(|&(a, k, m, i)| {
+                let ty = match k {
+                    Kind::Control => return None,
+                    Kind::Isoch => EpType::Isochronous,
+                    Kind::Bulk => EpType::Bulk,
+                    Kind::Interrupt => EpType::Interrupt,
+                };
+                Some(EpDesc { address: a, ty, max_packet: m, interval: i })
+            })
+            .collect();
+        match &mut self.slots[usize::from(port) - 1] {
+            Slot::U2 { host, .. } => host.endpoints = descs,
+            Slot::Hub { hub } => hub.configure(route, descs),
+            _ => {}
         }
     }
 
     async fn out(&mut self, port: u8, addr: u8, ep: u8, kind: Kind, data: &[u8]) -> Result<(), UsbErr> {
         let stall = self.stall_ep == Some(ep);
+        let route = self.routes[usize::from(port) - 1];
         match &mut self.slots[usize::from(port) - 1] {
             Slot::Empty => Err(UsbErr::Timeout),
+            Slot::Hub { hub } => hub.out(route, addr, ep, kind, data, stall).await,
             Slot::U2 { host, .. } => {
                 host.addr = addr;
                 if stall {
@@ -248,8 +272,10 @@ impl UsbBackend for RootHub {
     }
 
     async fn input(&mut self, port: u8, addr: u8, ep: u8, kind: Kind, max: usize) -> Result<Vec<u8>, UsbErr> {
+        let route = self.routes[usize::from(port) - 1];
         match &mut self.slots[usize::from(port) - 1] {
             Slot::Empty => Err(UsbErr::Timeout),
+            Slot::Hub { hub } => hub.input(route, addr, ep, kind, max).await,
             Slot::U2 { host, .. } => {
                 host.addr = addr;
                 match kind {
@@ -277,9 +303,182 @@ impl UsbBackend for RootHub {
         self.stall_ep = ep;
     }
 
+    fn set_route(&mut self, port: u8, route: u32) {
+        self.routes[usize::from(port) - 1] = route;
+    }
+
     fn clear_toggle(&mut self, port: u8, ep: u8) {
-        if let Slot::U2 { host, .. } = &mut self.slots[usize::from(port) - 1] {
-            host.clear_toggle(ep);
+        let route = self.routes[usize::from(port) - 1];
+        match &mut self.slots[usize::from(port) - 1] {
+            Slot::U2 { host, .. } => host.clear_toggle(ep),
+            Slot::Hub { hub } => hub.clear_toggle(route, ep),
+            _ => {}
         }
+    }
+}
+
+/// A high-speed hub (USB 2.0 chapter 11) at transfer level: it answers its own standard and hub class requests, and routes everything
+/// whose Route String names a downstream port to the function behind that port. Defined here: two downstream ports, a full-speed
+/// bulk-loopback function on port 1, single TT (bDeviceProtocol 1), port reset completes at once.
+pub struct HubDev {
+    addr: u8,
+    cfg: u8,
+    ports: Vec<HubPort>,
+}
+
+struct HubPort {
+    dev: Option<Box<U2Host<LineBus>>>,
+    powered: bool,
+    enabled: bool,
+    reset_done: bool,
+    conn_changed: bool,
+}
+
+impl HubDev {
+    const DESC_DEV: [u8; 18] = [18, 1, 0, 2, 9, 0, 1, 64, 0x6b, 0x1d, 0x02, 0x00, 0x00, 0x01, 1, 2, 0, 1];
+    const DESC_CFG: [u8; 25] = [9, 2, 25, 0, 1, 1, 0, 0xe0, 1, 9, 4, 0, 0, 1, 9, 0, 0, 0, 7, 5, 0x81, 3, 1, 0, 12];
+    const DESC_HUB: [u8; 9] = [9, 0x29, 2, 0, 0, 1, 0, 0, 0xff];
+
+    pub fn new() -> HubDev {
+        let mut ports = vec![HubPort { dev: None, powered: false, enabled: false, reset_done: false, conn_changed: false }, HubPort { dev: None, powered: false, enabled: false, reset_done: false, conn_changed: false }];
+        let cfg = HostCfg { hs_capable: false, nak_limit: 6, ..HostCfg::default() };
+        ports[0].dev = Some(Box::new(U2Host::new(LineBus::new(Device::bulk_loopback(false), DevKind::Fs), cfg)));
+        HubDev { addr: 0, cfg: 0, ports }
+    }
+
+    fn port_of(route: u32) -> Option<usize> {
+        let n = (route & 0xf) as usize;
+        (1..=2).contains(&n).then(|| n - 1)
+    }
+
+    async fn control(&mut self, route: u32, addr: u8, mps0: u16, setup: [u8; 8], out: &[u8]) -> Result<Vec<u8>, UsbErr> {
+        if route != 0 {
+            let i = Self::port_of(route).ok_or(UsbErr::Timeout)?;
+            let p = &mut self.ports[i];
+            if !p.enabled {
+                return Err(UsbErr::Timeout);
+            }
+            let host = p.dev.as_mut().ok_or(UsbErr::Timeout)?;
+            host.addr = addr;
+            host.mps0 = usize::from(mps0).max(8);
+            let s = Setup::parse(&setup).ok_or(UsbErr::Protocol("setup".into()))?;
+            let r = host.control(s, out).await.map_err(UsbErr::from);
+            if r.is_ok() && setup[0] == 0 && setup[1] == 5 {
+                host.run(2_100_000_000).await;
+                host.addr = setup[2];
+            }
+            return r;
+        }
+        let (bm, rq, wv, wi) = (setup[0], setup[1], u16::from_le_bytes([setup[2], setup[3]]), usize::from(u16::from_le_bytes([setup[4], setup[5]])));
+        let wl = usize::from(u16::from_le_bytes([setup[6], setup[7]]));
+        let cut = |d: &[u8]| d[..d.len().min(wl)].to_vec();
+        match (bm, rq) {
+            (0x80, 6) => match wv >> 8 {
+                1 => Ok(cut(&Self::DESC_DEV)),
+                2 => Ok(cut(&Self::DESC_CFG)),
+                _ => Err(UsbErr::Stall),
+            },
+            (0xa0, 6) if wv >> 8 == 0x29 => Ok(cut(&Self::DESC_HUB)),
+            (0x00, 5) => {
+                self.addr = setup[2];
+                Ok(Vec::new())
+            }
+            (0x00, 9) => {
+                self.cfg = setup[2];
+                Ok(Vec::new())
+            }
+            (0x01, 11) => Ok(Vec::new()),
+            (0xa0, 0) => Ok(cut(&[0; 4])),
+            (0xa3, 0) => {
+                let p = self.ports.get(wi.wrapping_sub(1)).ok_or(UsbErr::Stall)?;
+                let st: u16 = u16::from(p.dev.is_some() && p.powered) | u16::from(p.enabled) << 1 | u16::from(p.powered) << 8;
+                let ch: u16 = u16::from(p.conn_changed) | u16::from(p.reset_done) << 4;
+                let mut v = st.to_le_bytes().to_vec();
+                v.extend_from_slice(&ch.to_le_bytes());
+                Ok(cut(&v))
+            }
+            (0x23, 3) | (0x23, 1) => {
+                let set = rq == 3;
+                let n = wi.wrapping_sub(1);
+                if n >= self.ports.len() {
+                    return Err(UsbErr::Stall);
+                }
+                match (wv, set) {
+                    (8, true) => {
+                        self.ports[n].powered = true;
+                        self.ports[n].conn_changed = self.ports[n].dev.is_some();
+                    }
+                    (8, false) => self.ports[n].powered = false,
+                    (4, true) => {
+                        let p = &mut self.ports[n];
+                        if let Some(h) = p.dev.as_mut() {
+                            let _ = h.reset().await;
+                            h.start_sof().await;
+                            h.run(10_100_000_000).await;
+                            h.addr = 0;
+                            h.mps0 = 8;
+                            p.enabled = true;
+                        }
+                        p.reset_done = true;
+                    }
+                    (1, false) => self.ports[n].enabled = false,
+                    (16, false) => self.ports[n].conn_changed = false,
+                    (20, false) => self.ports[n].reset_done = false,
+                    _ => return Err(UsbErr::Stall),
+                }
+                Ok(Vec::new())
+            }
+            _ => Err(UsbErr::Stall),
+        }
+    }
+
+    async fn out(&mut self, route: u32, addr: u8, ep: u8, kind: Kind, data: &[u8], stall: bool) -> Result<(), UsbErr> {
+        let i = Self::port_of(route).ok_or(UsbErr::Timeout)?;
+        let host = self.ports[i].dev.as_mut().ok_or(UsbErr::Timeout)?;
+        host.addr = addr;
+        if stall {
+            host.set_halt(ep & 0x7f).await.map_err(UsbErr::from)?;
+        }
+        if kind == Kind::Isoch {
+            host.iso_out(ep, data).await;
+            return Ok(());
+        }
+        host.bulk_out(ep, data).await.map_err(UsbErr::from)
+    }
+
+    async fn input(&mut self, route: u32, addr: u8, ep: u8, kind: Kind, max: usize) -> Result<Vec<u8>, UsbErr> {
+        let Some(i) = Self::port_of(route) else {
+            // the hub's own status change endpoint: nothing changed
+            return Err(UsbErr::Nak);
+        };
+        let host = self.ports[i].dev.as_mut().ok_or(UsbErr::Timeout)?;
+        host.addr = addr;
+        match kind {
+            Kind::Interrupt => host.interrupt_in(ep).await.map_err(UsbErr::from),
+            Kind::Isoch => host.iso_in(ep).await.ok_or(UsbErr::Timeout),
+            _ => host.bulk_in(ep, max).await.map_err(UsbErr::from),
+        }
+    }
+
+    fn configure(&mut self, route: u32, eps: Vec<EpDesc>) {
+        if let Some(i) = Self::port_of(route) {
+            if let Some(h) = self.ports[i].dev.as_mut() {
+                h.endpoints = eps;
+            }
+        }
+    }
+
+    fn clear_toggle(&mut self, route: u32, ep: u8) {
+        if let Some(i) = Self::port_of(route) {
+            if let Some(h) = self.ports[i].dev.as_mut() {
+                h.clear_toggle(ep);
+            }
+        }
+    }
+}
+
+impl Default for HubDev {
+    fn default() -> HubDev {
+        HubDev::new()
     }
 }

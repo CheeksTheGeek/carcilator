@@ -86,17 +86,19 @@ Results (`tools/usbclass/run_all.sh oss_fs_serial oss_fs_serial2 oss_fs_camera o
 
 | Function | Session | Data path | Rules reported (each with its cause) |
 |---|---|---|---|
-| serial (CDC-ACM) | `+UC_FLAGS=1` (no line coding) | 464 bytes looped back | `USB-D6`, `CDC-1` |
+| serial (CDC-ACM) | `+UC_FLAGS=1` (no line coding) | 464 bytes looped back | `CDC-1` |
 | serial, line coding requests | default | | adds `ACM-4` |
-| serial2 (two ACM) | `+UC_FLAGS=1` first port, `+UC_FLAGS=33` second port (`F_SECOND`) | 464 bytes looped back on each | `USB-D6`, `CDC-1` (twice: both functions) |
-| camera (UVC) | `+UC_FLAGS=8` | 2 frames of 320 x 240 YUY2 (153,600 bytes), every pixel the pattern | `USB-D6`, `UVC-2`, `UVC-4`, `UVC-6` |
-| disk (MSC) | `+UC_FLAGS=6` (no BOT cases, no 16-byte commands) | 9 blocks written and read back | `USB-D6`, `MSC-4` |
+| serial2 (two ACM) | `+UC_FLAGS=1` first port, `+UC_FLAGS=33` second port (`F_SECOND`) | 464 bytes looped back on each | `CDC-1` (twice: both functions) |
+| camera (UVC) | `+UC_FLAGS=8` | 2 frames of 320 x 240 YUY2 (153,600 bytes), every pixel the pattern | `UVC-2`, `UVC-4`, `UVC-6` |
+| disk (MSC) | `+UC_FLAGS=6` (no BOT cases, no 16-byte commands) | 9 blocks written and read back | `MSC-4` |
 | disk, BOT cases | `+UC_FLAGS=4` | | adds `BOT-10` and the session ends at case 2 ("no CSW") |
-| keyboard (HID) | `+UC_FLAGS=64` (generic HID session) | 4 reports, 2 of them non-zero | `USB-D6` |
-| audio (UAC1) | default (speaker, OUT) and `+UC_FLAGS=128` (microphone, IN) | 24 packets each way (4608 bytes) | `USB-D6` |
+| keyboard (HID) | `+UC_FLAGS=64` (generic HID session) | 4 reports, 2 of them non-zero | none (clean) |
+| audio (UAC1) | default (speaker, OUT) and `+UC_FLAGS=128` (microphone, IN) | 24 packets each way (4608 bytes) | none (clean) |
 
-* **`USB-D6`, every function**: `bcdUSB` 0x0110 in the device descriptor. The core is a USB 1.1 device (full speed only); USB 2.0 9.6.1 gives 0110H its meaning (compliant with 1.1), the
-  checker's rule `USB-D6` is for "every device designed to 2.0". Reported, not a defect of the core.
+* **`bcdUSB` 0x0110, every function: not reported (corrected 2026-12-02)**. The core is a USB 1.1 device (full speed only). An earlier `USB-D6` flagged 0110H on every function from the errata of
+  2002-05-28 ("Any peripheral designed to the USB 2.0 specification should use 0200 as the bcdUSB value"); which specification a full-speed device was designed to is not observable, 9.6.1 asks
+  0200H of a "high-speed capable device", and the USB CV (TD 9.1, assertions 1.2.3 / 1.2.4) accepts a major byte of 01H with a minor byte of 00H, 01H or 10H. `USB-D6` now flags a value that is not BCD,
+  a 1.x value on a high-speed device, a device below 2.0 that answers device_qualifier / other_speed_configuration, and a BOS descriptor on a device below 0201H; the six functions report none of these.
 * **`CDC-1`** (both CDC functions): the first class-specific descriptor of the communications interface is the Abstract Control Management descriptor (`04 24 02 00`); CDC 1.2 5.2.3 requires
   the class-specific descriptor to "start with a header" (CDC 1.2 5.2.3.1, Header Functional Descriptor "marks the beginning of the concatenated set of functional descriptors", 5.2.3); the descriptors have a Union descriptor too but no Header and no Call Management.
 * **`ACM-4`** (serial): GET_LINE_CODING answers seven zero bytes (a bit rate of 0 and 0 data bits) although the ACM descriptor announces no line coding request (bmCapabilities 0): the

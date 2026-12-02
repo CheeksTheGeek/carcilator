@@ -2270,6 +2270,20 @@ impl Checker {
         let good = p.crc16_ok && p.crc5_ok;
         if !good && self.d[dir].lbad_t.is_none() && self.d[dir].bad_t.is_none() {
             self.d[dir].bad_t = Some(t0);
+            // The device's answer to a host request is the first transmission, even when its header arrives with an error: tDPResponse / tACKResponse /
+            // tNRDYorSTALLResponse (USB 3.2 Table 8-36) run "between device reception of the last framing symbol" of the request "and the first framing symbol"
+            // of the response, and the answer is measured there. What follows (LBAD, LRTY, the retransmission, 7.2.4.1.12) is link layer recovery of that same
+            // answer and takes as long as it takes; the retransmitted header must not be measured against the request again.
+            if dir == 1 {
+                let answer = match pkt {
+                    Ok(Pkt::Dp(_)) => !p.lcw.df,
+                    Ok(Pkt::Tp(t)) => !matches!(t.sub, SUB_ERDY | SUB_DEVNOTIF),
+                    _ => false,
+                };
+                if answer {
+                    self.respond(t0, 0);
+                }
+            }
         }
         // packets sent while the partner is ignoring them (after the bad one, until LRTY) are not received and will be sent again
         let good = good && self.d[dir].lbad_t.is_none();
@@ -2920,7 +2934,16 @@ impl Checker {
             if ty(descs[i]) == 4 && descs[i].len() >= 9 {
                 let want = descs[i][4] as usize;
                 let n = descs[i + 1..].iter().take_while(|d| ty(d) != 4).filter(|d| ty(d) == 5).count();
-                if n != want {
+                let at_end = descs[i + 1..].iter().all(|d| ty(d) != 4);
+                if n < want && at_end && data.len() == wlen as usize {
+                    // The set ends inside the endpoint list of its last interface and the data stage filled wLength exactly (the host asked for wTotalLength bytes and
+                    // got them), so the end of the set is where the host cut it, not where the device ended it (a data stage shorter than wLength ends with the device's
+                    // set, 9.4.3). 9.4.3: the request returns the interface descriptors "and endpoint descriptors for all of the interfaces", 9.6.3: wTotalLength covers
+                    // all descriptors returned for the configuration; a set that stops short of the endpoints its own interface descriptor declares is cut by
+                    // wTotalLength (U3-D1). A count mismatch seen with the device's own end of data, or before the next interface begins, or with too many endpoint
+                    // descriptors stays U3-D3. Defined here: a cut set alone cannot tell this from a count that is too large; the longer read of the data stage can.
+                    self.flag(Rule::DescTotalLength, t0, format!("wTotalLength {total} ends the set after {n} of the {want} endpoint descriptors of interface {} alternate {}", descs[i][2], descs[i][3]));
+                } else if n != want {
                     self.flag(Rule::DescNumEndpoints, t0, format!("interface {} alternate {}: bNumEndpoints {want} but {n} endpoint descriptors follow", descs[i][2], descs[i][3]));
                 }
             }

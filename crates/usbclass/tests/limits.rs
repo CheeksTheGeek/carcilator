@@ -227,6 +227,27 @@ fn msc_limits() {
 }
 
 #[test]
+fn net_format_match() {
+    use usbclass::net::{NtbParams, build_ntb};
+    let ncm = cfg_of(NetFn::new(true), HS);
+    let p = NtbParams::model();
+    for sel32 in [false, true] {
+        for ntb32 in [false, true] {
+            let mut evs = vec![ctl(Setup::new(0xA1, 0x80, 0, 0, 28), &[], Ok(p.bytes()))];
+            if sel32 {
+                evs.push(ctl(Setup::new(0x21, 0x84, 1, 0, 0), &[], Ok(vec![])));
+            }
+            evs.push(Ev::SetIf { iface: 1, alt: 1, res: Ok(()) });
+            let n = build_ntb(ntb32, 0, &[vec![0xAA; 60]], p.in_div, p.in_rem, p.in_align, false);
+            evs.push(Ev::BulkIn { ep: 0x82, sid: 0, max: 4160, res: Ok(n) });
+            let got = run(&ncm, &evs);
+            let want = if sel32 == ntb32 { "" } else { "NCM-3" };
+            assert!(got.contains("NCM-3") == (sel32 != ntb32), "sel32 {sel32} ntb32 {ntb32}: {got} (want {want})");
+        }
+    }
+}
+
+#[test]
 fn net_limits() {
     // a data interface with a bulk endpoint of wMaxPacketSize 0x1000 | 1 is still size 1 after the mask
     let v = cfg_of(NetFn::new(true), HS);
@@ -393,4 +414,49 @@ fn uvc_limits() {
     evs.extend([pkt(0, 0, 100), Ev::SetIf { iface: 1, alt: 2, res: Ok(()) }, pkt(0, 0, 100)]);
     assert_eq!(run(&cfg, &evs), "");
     let _ = (HidFn::new, Rate::Fs);
+}
+
+/// The messages of every violation (a rule ID alone cannot tell two checks of one rule apart).
+fn msgs(cfg: &[u8], rate: Rate, evs: &[Ev]) -> Vec<String> {
+    let mut c = Checker::for_config_at(cfg, rate);
+    for (k, e) in evs.iter().enumerate() {
+        c.ev(1000 * (k as u64 + 1), e);
+    }
+    c.violations().iter().map(|v| v.msg.clone()).collect()
+}
+
+fn has(m: &[String], needle: &str) -> bool {
+    m.iter().any(|x| x.contains(needle))
+}
+
+#[test]
+fn message_level_limits() {
+    // UVC: the GET_CUR probe keeps the non-zero format / frame the host set (each field on its own)
+    let cfg = cfg_of(UvcFn::new(false), HS);
+    let pr = |fmt: u8, frame: u8, mp: u32| Probe { hint: 1, format: fmt, frame, interval: UvcFn::INTERVAL, max_frame: 1024, max_payload: mp }.bytes(34);
+    for (sf, sfr, gf, gfr, changed) in [(1u8, 1u8, 1u8, 1u8, false), (0, 0, 1, 1, false), (1, 0, 1, 1, false), (0, 1, 1, 1, false), (2, 1, 1, 1, true), (1, 2, 1, 1, true), (2, 2, 1, 1, true), (2, 0, 1, 1, true), (0, 2, 1, 1, true)] {
+        let evs = [ctl(Setup::new(0x21, 0x01, 0x0100, 1, 34), &pr(sf, sfr, 0), Ok(vec![])), ctl(Setup::new(0xA1, 0x81, 0x0100, 1, 34), &[], Ok(pr(gf, gfr, 256)))];
+        assert_eq!(has(&msgs(&cfg, HS, &evs), "changed the format or frame"), changed, "set {sf}/{sfr} got {gf}/{gfr}");
+    }
+    // MSC: REQUEST SENSE data of 7 bytes with a short allocation length is judged by neither the length nor the response-code check
+    let bot = cfg_of(BotFn::new(1), HS);
+    for b0 in [0x70u8, 0x72] {
+        let mut d = vec![0u8; 7];
+        d[0] = b0;
+        let cbw = Cbw::new(9, 7, true, 0, &scsi::cdb_request_sense(7));
+        let evs = [
+            Ev::BulkOut { ep: 1, sid: 0, data: cbw.bytes(), zlp: false, res: Ok(()) },
+            Ev::BulkIn { ep: 0x81, sid: 0, max: 7, res: Ok(d) },
+            Ev::BulkIn { ep: 0x81, sid: 0, max: 13, res: Ok(Csw { tag: 9, residue: 0, status: 0 }.bytes()) },
+        ];
+        let m = msgs(&bot, HS, &evs);
+        assert!(!has(&m, "sense additional length") && !has(&m, "sense response code"), "{b0:x}: {m:?}");
+    }
+    // MBIM: a descriptor announcing wMaxControlMessage 63 is MBIM-1 only; MaxControlTransfer above it is not judged against it
+    let mut v = cfg_of(MbimFn::new(), HS);
+    let at = find(&v, T_CS_INTERFACE, Some(0x1B), 0);
+    v[at + 5..at + 7].copy_from_slice(&63u16.to_le_bytes());
+    let open = mbim_msg(MBIM_OPEN, 5, &64u32.to_le_bytes());
+    let evs = [ctl(Setup::new(0x21, 0, 0, 0, 16), &open, Ok(vec![])), ctl(Setup::new(0xA1, 1, 0, 0, 4096), &[], Ok(mbim_msg(MBIM_OPEN_DONE, 5, &[0; 4])))];
+    assert!(!has(&msgs(&v, HS, &evs), "MBIM_OPEN_MSG"));
 }

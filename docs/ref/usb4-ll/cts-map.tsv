@@ -1,0 +1,66 @@
+td	title	status	rules	tests	note
+4.001	Invalid Index Test	gap	-	-	An Addressed RT with a foreign Index is ignored by the Port; no negative test drives it yet
+4.002	FEh Data Symbol Test	covered	U4L-S6	neg_sb.rs	DLE stuffing at the limit and one beyond
+4.003	SB Register Write Error Test	partial	U4L-S11	sb.rs,neg_sb.rs	register write processing of Table 4-17 is a known answer; the error response of a write to a read-only register is exercised at register level only
+4.004	Command Timeout Test	covered	U4L-S10,U4L-S12	neg_sb.rs	tCmdResponse and tATTimeout at the limit and one step beyond
+4.005	Lane Initialization Phase Test	covered	U4L-I1,U4L-I2,U4L-I3,U4L-I4,U4L-I5,U4L-I6,U4L-I7,U4L-I8,U4L-I9,U4L-C1,U4L-C2,U4L-C3,U4L-T1,U4L-T2,U4L-T3,U4L-T4,U4L-T5	init.rs,gen4_init.rs,neg.rs	Phases 1-5 at Gen 2, 3 and 4; re-timer variants (Part 4) not modelled
+4.006	DFP Lane Disable/Enable Test (DFP Only)	partial	U4L-I5	neg.rs	the Lane Enabled bits of the decision (Table 4-30) are checked; the re-enable flow after a Connection Manager change is not run
+4.007	UFP Lane Disable/Enable Test (UFP Only)	partial	U4L-I5	neg.rs	as 4.006
+4.008	Deprecated	n/a	-	-	deprecated in the CTS
+4.009	Lane Initialization Adapter State Test	covered	U4L-T5,U4L-G6	init.rs,gen4_init.rs,clean.rs,neg.rs	AdapterState events CLd, Training, CL0 and Lane Bonding
+4.010	Moved to Exerciser Test	n/a	-	-	see the exerciser section of this map
+4.011	Moved to Exerciser Test	n/a	-	-	see the exerciser section of this map
+4.012	Moved to Exerciser Test	n/a	-	-	see the exerciser section of this map
+4.013	Moved to Exerciser Tests	n/a	-	-	see the exerciser section of this map
+4.014	Moved to Exerciser Tests	n/a	-	-	see the exerciser section of this map
+4.015	Moved to Exerciser Tests	n/a	-	-	see the exerciser section of this map
+4.016	Moved to Exerciser Tests	n/a	-	-	see the exerciser section of this map
+4.017	UFP SBRX Disconnect Test (UFP Only)	partial	-	neg_sb.rs	a Disconnect is a long low on SBTX (the checker tells it from a Symbol); the UFP-side reaction to a low SBRX is not exercised
+4.018	Moved to Exerciser Test	n/a	-	-	see the exerciser section of this map
+4.019	Deprecated	n/a	-	-	deprecated in the CTS
+4.020	Tx Skew Test	gap	-	-	the line model has no lane skew (README 11)
+4.021	Deprecated	n/a	-	-	deprecated in the CTS
+4.022	Deprecated	n/a	-	-	deprecated in the CTS
+4.023	Deprecated	n/a	-	-	deprecated in the CTS
+4.024	Deprecated	n/a	-	-	deprecated in the CTS
+4.025	Deprecated	n/a	-	-	deprecated in the CTS
+4.026	Deprecated	n/a	-	-	deprecated in the CTS
+4.101	Gen 4 Lane Initialization Adapter State Test	covered	U4L-I7,U4L-I8,U4L-I9,U4L-G1,U4L-G2,U4L-G3,U4L-G4,U4L-G5,U4L-G6,U4L-G7,U4L-G8,U4L-G9,U4L-G10	gen4_init.rs,neg.rs	LFPS handshake, TS1-TS4, SSC activation, De-skew Block
+4.102	Gen 4 CL2 Test (with or without Re-timers)	partial	U4L-H1,U4L-H2	neg_clx4.rs	CL2 entry and exit without re-timers; CL_OFF Index above 0t (re-timers) and the exit timers tWarmupCL2 / tTrainingError are not checked
+4.103	Gen 4 CL1 Test (with or without Re-timers)	partial	U4L-H1,U4L-H2	neg_clx4.rs	as 4.102 for CL1
+4.104	Gen 4 CL0s Test	gap	-	-	Gen 4 CL0s (TX / RX alone) is not modelled (README 11)
+4.105	Asymmetric Transition with 3 Receivers Test	gap	U4L-I5	-	the decision of Table 4-30 is computed and checked; the line transition (UNBOND, LT_SwitchRx2Tx) is not modelled
+4.106	Asymmetric Transition with 3 Transmitters Test	gap	U4L-I5	-	as 4.105
+4.107	Gen 4 Link Recovery Flow Test	covered	U4L-R1,U4L-R2,U4L-R3	neg_rec.rs	both initiators, disabled recovery, tRecoveryAbort, tRecoveryResponse, tRecoveryTxOff
+4.108	Gen 4 TSNOS Coding Test	partial	U4L-G12	gen4.rs	the TSNOS control Symbol is a known answer of App. F; TSNOS is never sent by the Port
+4.004	Command Timeout Test (Exerciser Required)	covered	U4L-S10,U4L-S12	neg_sb.rs	see the first 4.004 row
+4.010	Gen 2/3 CL2 Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L3,U4L-L4,U4L-L5,U4L-L6,U4L-L9	clx23.rs,neg_clx.rs
+4.011	Gen 2/3 CL2 Test (Re-timers on the Link)	gap	-	-	re-timer lane behaviour is not modelled
+4.012	Gen 2/3 CL1 Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L3,U4L-L4,U4L-L5,U4L-L6,U4L-L9	clx23.rs,neg_clx.rs
+4.013	Gen 2/3 CL1 Test (Re-timers on the Link)	gap	-	-	re-timer lane behaviour is not modelled
+4.014	Gen 2/3 CL0s Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L7	clx23.rs,neg_clx.rs
+4.015	Gen 2/3 CL0s Test (Re-timers on the Link)	gap	-	-	re-timer lane behaviour is not modelled
+4.016	CLx Exit Initiation Test	covered	U4L-L9	clx23.rs,neg_clx.rs	exit initiated by either Port
+4.018	DFP SBRX Disconnect Test (DFP Only)	partial	-	neg_sb.rs	as 4.017
+4.027	Invalid CLSE Test	covered	U4L-S8	neg_sb.rs
+4.028	Multiple DLE Test	covered	U4L-S6	neg_sb.rs
+4.029	Transaction Error Test	covered	U4L-S1,U4L-S4,U4L-S5,U4L-S6	neg_sb.rs
+4.030	SB Register Read Error Test	partial	U4L-S11	sb.rs,neg_sb.rs	as 4.003
+4.031	Phase 4 Exit Test	covered	U4L-I4	neg.rs
+4.032	Gen 2/3 Training Delay Test	gap	-	-	tTrainingError / tTrainingAbort timers are not checked (README 11)
+4.033	Gen 2/3 Training Fail Test	gap	-	-	as 4.032
+4.034	Gen 2/3 Bonding Delay Test	partial	U4L-C10	neg.rs	the de-skew Ordered Sets are checked; tBonding expiry is a Port behaviour (Disconnect) without a checker rule
+4.035	Gen 2/3 Bonding Fail Test	partial	U4L-C10	neg.rs	as 4.034
+4.036	Gen 2/3 TS1 Rsvd Bits Ignored Test	partial	U4L-C3	neg.rs	the transmit side (reserved bits 0) is checked; the receive side ignoring them is not
+4.037	Gen 2/3 CLx Entry Errors Test	partial	U4L-L1,U4L-L7	neg_clx.rs	CL_NACK and retry timing; corrupted request Ordered Sets are not injected
+4.038	Gen 2/3 CL0s Exit Errors Test	gap	-	-	CL0s exit error handling is not modelled
+4.039	Gen 2/3 RS-FEC Correctable Error Test	partial	U4L-C6	rs.rs,neg.rs	the decoder corrects 2 byte errors per block (codec tests); Port-level injection into a running link is not exercised
+4.040	Gen 2/3 Unknown Ordered Set Link Error Test	partial	U4L-C4	neg.rs	the checker flags an unknown Ordered Set; the Port's OSE counter reaction is not tested
+4.041	Gen 2/3 Uncorrectable SCR Link Error Test	partial	U4L-C3	scr23.rs	SCR correction (single bit) is tested at codec level
+4.042	Gen 2/3 Timeout Link Error Test	gap	-	-	the tTrainingError link error flow is not modelled
+4.043	Gen 2/3 Rx De-Skew Test	gap	U4L-C10	-	the transmit side is checked; receive de-skew needs lane skew (README 11)
+4.052	Reserved Values in Transactions Test	covered	U4L-S7,U4L-S8,U4L-S9	neg_sb.rs
+4.109	Invalid CELSE Test	covered	U4L-S8	neg_sb.rs
+4.110	Gen 4 CL1/2 Errors Test (with or without Re-timers)	gap	-	-	the Gen 4 CLx error flows are not modelled
+4.115	Gen 4 CL0s Errors Test (with or without Re-timers)	gap	-	-	Gen 4 CL0s is not modelled
+4.144	Gen 4 RS-FEC Correctable Error Test	partial	U4L-G11	rs.rs,gen4.rs,neg.rs	the decoder corrects 12 symbol errors per block (codec tests); Port-level injection is not exercised

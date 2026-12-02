@@ -77,12 +77,14 @@ pub const F_PROBE: u32 = 16;
 pub const F_SECOND: u32 = 32;
 /// HID: a device that is not the scripted model (no boot / report-ID pair, no scripted reports).
 pub const F_GENERIC: u32 = 64;
+/// UAC: drive the microphone (the streaming interface with an IN data endpoint).
+pub const F_CAPTURE: u32 = 128;
 
 pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
     match cls {
         Cls::Msc => msc_host::msc_session(p, &msc_host::MscRun { seed: o.seed, hfault: o.hfault, no_cases: o.flags & F_NO_CASES != 0, no_16: o.flags & F_NO_16 != 0 }).await,
         Cls::Ecm | Cls::Ncm => net::net_session(p, &net::NetRun { seed: o.seed, hfault: o.hfault }).await,
-        Cls::Uac1 | Cls::Uac2 | Cls::Uac3 => uac::uac_session(p, &uac::UacRun { seed: o.seed, hfault: o.hfault }).await,
+        Cls::Uac1 | Cls::Uac2 | Cls::Uac3 => uac::uac_session(p, &uac::UacRun { seed: o.seed, hfault: o.hfault, capture: o.flags & F_CAPTURE != 0 }).await,
         Cls::Uvc => uvc::uvc_session(p, &uvc::UvcRun { seed: o.seed, hfault: o.hfault, streaming: o.flags & F_STREAMING != 0 }).await,
         Cls::Uasp => uasp::uasp_session(p, &uasp::UaspRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Bb => inst::bb_session(p).await,

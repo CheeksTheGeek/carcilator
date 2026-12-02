@@ -68,10 +68,10 @@ pub fn validate_device(d: &[u8], vs: &mut Vs) {
 pub fn checkers_for(cfg: &Cfg, cx: &msc::Ctx) -> Vec<Box<dyn ClassCheck>> {
     let mut v: Vec<Box<dyn ClassCheck>> = Vec::new();
     v.push(Box::new(pkt::PktCheck::new(cfg, cx)));
-    if let Some(f) = uac::uac_ifaces(cfg).into_iter().find(|f| f.sub == uac::SUB_AS && f.alt == 1)
-        && let Some(ver) = uac::Ver::from_proto(f.proto)
-    {
-        v.push(Box::new(uac::UacCheck::new(cfg, ver, cx.rate.is_some_and(|r| matches!(r, xfer::Rate::Hs | xfer::Rate::Ss)))));
+    for f in uac::uac_ifaces(cfg).into_iter().filter(|f| f.sub == uac::SUB_AS && f.alt == 1) {
+        if let Some(ver) = uac::Ver::from_proto(f.proto) {
+            v.push(Box::new(uac::UacCheck::new_for(cfg, ver, cx.rate.is_some_and(|r| matches!(r, xfer::Rate::Hs | xfer::Rate::Ss)), Some(f.num))));
+        }
     }
     v.push(Box::new(inst::bb_check()));
     if cfg.ifaces.iter().any(|f| f.class == inst::CLS_TMC) {

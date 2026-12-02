@@ -202,7 +202,7 @@ impl Cfg {
         for f in &self.ifaces {
             if active.iter().any(|&(n, a)| n == f.num && a == f.alt) {
                 for e in &f.eps {
-                    v.push(usb::desc::EpDesc { address: e.addr, ty: usb::desc::EpType::from_bits(e.attr), max_packet: e.mps & 0x7FF, interval: e.interval });
+                    v.push(usb::desc::EpDesc { address: e.addr, ty: usb::desc::EpType::from_bits(e.attr), max_packet: if e.ty() == 1 { e.mps } else { e.mps & 0x7FF }, interval: e.interval });
                 }
             }
         }

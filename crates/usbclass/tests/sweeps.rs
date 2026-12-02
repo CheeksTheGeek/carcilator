@@ -154,7 +154,7 @@ fn uac_descriptors_and_transfers() {
         let mut f = UacFn::new(ver);
         f.hs = rate == Rate::Hs;
         let (cfg, evs) = recorded(f, rate, |p| {
-            block_on(uac_session(p, &UacRun { seed: 2, hfault: 0 })).unwrap();
+            block_on(uac_session(p, &UacRun { seed: 2, hfault: 0, ..Default::default() })).unwrap();
         });
         golden(name, &ev_sweep(&cfg, &evs));
     }

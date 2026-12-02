@@ -10,7 +10,7 @@ fn run(ver: Ver, fault: UacFault, rate: Rate, seed: u64, hfault: u32) -> (Result
     f.fault = fault;
     f.hs = matches!(rate, Rate::Hs | Rate::Ss);
     let mut p = Checked::new(LoopPipe::new(f, rate));
-    let r = block_on(uac_session(&mut p, &UacRun { seed, hfault }));
+    let r = block_on(uac_session(&mut p, &UacRun { seed, hfault, ..Default::default() }));
     (r, p.ck.ids())
 }
 

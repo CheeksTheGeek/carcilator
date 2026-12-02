@@ -293,11 +293,19 @@ pub struct UacFn {
     pub max_only: bool,
     /// At high speed the data endpoint has bInterval 1: a packet every microframe (rule PKT-5).
     pub uframe: bool,
+    /// A high-bandwidth speaker (UAC2, high speed): one sampling frequency of 3.072 MHz, 384 audio frames (1536 bytes) per microframe on an
+    /// endpoint with wMaxPacketSize 0C00h (two transactions of at most 1024 bytes).
+    pub hb: bool,
 }
 
 impl UacFn {
     pub fn new(ver: Ver) -> UacFn {
-        UacFn { ver, fault: UacFault::None, rate_hz: 48_000, alt: 0, hs: false, rx_bytes: 0, packets: 0, rates: vec![44_100, 48_000, 96_000], max_only: false, uframe: false }
+        UacFn { ver, fault: UacFault::None, rate_hz: 48_000, alt: 0, hs: false, rx_bytes: 0, packets: 0, rates: vec![44_100, 48_000, 96_000], max_only: false, uframe: false, hb: false }
+    }
+
+    /// The high-bandwidth variant (see [`UacFn::hb`]).
+    pub fn new_hb() -> UacFn {
+        UacFn { rate_hz: 3_072_000, rates: vec![3_072_000], uframe: true, hb: true, hs: true, ..UacFn::new(Ver::V2) }
     }
 
     /// The configuration body with the variants of the function applied (MaxPacketsOnly, per-microframe service interval).
@@ -312,6 +320,13 @@ impl UacFn {
             }
             if B(&v).u8(i + 1) == 5 && B(&v).u8(i + 2) == 0x01 && self.uframe && hs && let Some(b) = v.get_mut(i + 6) {
                 *b = 1;
+            }
+            if B(&v).u8(i + 1) == 5 && B(&v).u8(i + 2) == 0x01 && self.hb && hs && let Some(b) = v.get_mut(i + 5) {
+                // wMaxPacketSize 0C00h: 1024 bytes and one additional transaction
+                *b = 0x0C;
+            }
+            if B(&v).u8(i + 1) == 5 && B(&v).u8(i + 2) == 0x01 && self.hb && hs && let Some(b) = v.get_mut(i + 4) {
+                *b = 0x00;
             }
             if B(&v).u8(i + 1) == T_CS_ENDPOINT && B(&v).u8(i + 2) == 1 && self.max_only && let Some(b) = v.get_mut(i + 3) {
                 *b |= 0x80;
@@ -525,7 +540,13 @@ pub struct UacCheck {
 
 impl UacCheck {
     pub fn new(cfg: &Cfg, ver: Ver, hs: bool) -> UacCheck {
-        let a = cfg.ifaces.iter().find(|f| f.class == CLS_AUDIO && f.sub == SUB_AS && f.alt == 1);
+        UacCheck::new_for(cfg, ver, hs, None)
+    }
+
+    /// The checker of the AudioStreaming interface `num` (the first one with alternate setting 1 when `None`): a device with a speaker and a
+    /// microphone has two.
+    pub fn new_for(cfg: &Cfg, ver: Ver, hs: bool, num: Option<u8>) -> UacCheck {
+        let a = cfg.ifaces.iter().find(|f| f.class == CLS_AUDIO && f.sub == SUB_AS && f.alt == 1 && num.is_none_or(|n| f.num == n));
         let clock = cfg
             .ifaces
             .iter()
@@ -540,7 +561,7 @@ impl UacCheck {
             as_if: a.map_or(0, |f| f.num),
             data_ep: a.and_then(|f| f.eps.iter().find(|e| (e.attr >> 4) & 3 == 0)).map_or(0, |e| e.number()),
             fb_ep: a.and_then(|f| f.eps.iter().find(|e| (e.attr >> 4) & 3 == 1)).map_or(0, |e| e.number()),
-            mps: a.and_then(|f| f.eps.iter().find(|e| (e.attr >> 4) & 3 == 0)).map_or(0, |e| usize::from(e.mps & 0x7FF)),
+            mps: a.and_then(|f| f.eps.iter().find(|e| (e.attr >> 4) & 3 == 0)).map_or(0, |e| usize::from(e.mps & 0x7FF) * (1 + if hs { usize::from((e.mps >> 11) & 3) } else { 0 })),
             hs,
             alt: 0,
             range: Vec::new(),
@@ -673,20 +694,30 @@ pub struct UacRun {
     /// 5 a packet that is not padded to wMaxPacketSize on a MaxPacketsOnly endpoint (PKT-4), 6 a packet two frames too long for the
     /// service interval (PKT-5).
     pub hfault: u32,
+    /// Drive the microphone (the AudioStreaming interface whose data endpoint is IN) instead of the speaker.
+    pub capture: bool,
 }
 
 /// Stream a tone: choose a rate from GET_RANGE, SET_CUR, read it back, select the streaming alternate setting, send isochronous packets
 /// whose size follows the rate (the fraction carried over), read the feedback value.
 pub async fn uac_session<P: Pipe>(p: &mut P, o: &UacRun) -> Result<String, String> {
     let cfg = Cfg::parse(&p.config());
-    let a = cfg.ifaces.iter().find(|f| f.class == CLS_AUDIO && f.sub == SUB_AS && f.alt == 1).ok_or("no AudioStreaming interface")?;
+    let a = cfg
+        .ifaces
+        .iter()
+        .find(|f| f.class == CLS_AUDIO && f.sub == SUB_AS && f.alt == 1 && (o.capture == f.eps.iter().any(|e| (e.attr >> 4) & 3 == 0 && e.is_in()) || !f.eps.iter().any(|e| (e.attr >> 4) & 3 == 0)))
+        .ok_or("no AudioStreaming interface")?;
     let ver = Ver::from_proto(a.proto).ok_or("unknown audio class version")?;
     let ep = a.eps.iter().find(|e| (e.attr >> 4) & 3 == 0).ok_or("no data endpoint")?;
     let fb = a.eps.iter().find(|e| (e.attr >> 4) & 3 == 1).map(|e| e.number());
-    let mps = usize::from(ep.mps & 0x7FF);
+    let mps = usize::from(ep.mps & 0x7FF) * (1 + if matches!(p.rate(), Rate::Hs | Rate::Ss) { usize::from((ep.mps >> 11) & 3) } else { 0 });
     let mut rng = Prng::new(o.seed);
     let rate;
-    if ver == Ver::V1 {
+    // a Type I format with exactly one discrete sampling frequency has nothing to select
+    let fixed = a.extra_of(T_CS_INTERFACE).find(|d| B(d).u8(2) == 2 && B(d).u8(7) == 1).map(|d| B(d).u32(8) & 0xFF_FFFF);
+    if ver == Ver::V1 && fixed.is_some() {
+        rate = fixed.unwrap_or(48_000);
+    } else if ver == Ver::V1 {
         let r = rng.pick(&[44_100u32, 48_000, 96_000]);
         let d = r.to_le_bytes()[..3].to_vec();
         p.control(Setup::new(0x22, 0x01, 0x0100, u16::from(ep.addr), 3), &d).await.map_err(|e| format!("SET_CUR sampling frequency: {e:?}"))?;
@@ -707,6 +738,24 @@ pub async fn uac_session<P: Pipe>(p: &mut P, o: &UacRun) -> Result<String, Strin
         }
     }
     p.set_interface(a.num, a.alt).await.map_err(|e| format!("SET_INTERFACE: {e:?}"))?;
+    if o.capture {
+        // the microphone: one isochronous IN transaction per service interval; the data is whatever the device captured
+        let (mut got, mut bytes) = (0u32, 0u64);
+        let per_s: u64 = (if matches!(p.rate(), Rate::Hs | Rate::Ss) { 8000u64 } else { 1000 }) >> (u32::from(ep.interval.clamp(1, 16)) - 1).min(20);
+        for _ in 0..24u32 {
+            // one transaction per service interval (the endpoint has one packet per interval; a second token in the same one gets nothing)
+            p.wait(1_000_000_000_000 / per_s.max(1)).await;
+            if let Some(d) = p.iso_in(ep.number()).await.map_err(|e| format!("iso IN: {e:?}"))? {
+                got += u32::from(!d.is_empty());
+                bytes += d.len() as u64;
+            }
+        }
+        p.set_interface(a.num, 0).await.map_err(|e| format!("SET_INTERFACE 0: {e:?}"))?;
+        if got == 0 {
+            return Err("the microphone endpoint returned no data".into());
+        }
+        return Ok(format!("uac{} capture rate={rate} packets={got} bytes={bytes}", match ver { Ver::V1 => 1, Ver::V2 => 2, Ver::V3 => 3 }));
+    }
     let (mut acc, mut sent, mut fbs) = (0u64, 0u64, 0u32);
     // packets per second: one per 2^(bInterval-1) (micro)frames
     let per_s: u64 = (if matches!(p.rate(), Rate::Hs | Rate::Ss) { 8000u64 } else { 1000 }) >> (u32::from(ep.interval.clamp(1, 16)) - 1).min(20);

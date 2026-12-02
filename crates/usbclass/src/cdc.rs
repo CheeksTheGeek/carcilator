@@ -636,5 +636,5 @@ pub async fn acm_session<P: Pipe>(p: &mut P, o: &AcmRun) -> Result<String, Strin
         total += n;
     }
     set_control_line_state(p, &port, false, false).await.map_err(|e| format!("SET_CONTROL_LINE_STATE: {e:?}"))?;
-    Ok(format!("acm bytes={total} lc_ok={lc_ok} lc_n={lc_n} notif={notif}"))
+    Ok(format!("acm bytes={total} lc_ok={lc_ok} lc_n={lc_n} notif={notif} port={}", o.nth))
 }

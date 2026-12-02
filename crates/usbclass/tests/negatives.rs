@@ -89,6 +89,24 @@ fn pkt_r(r: Rule) -> Vec<&'static str> {
             let _ = block_on(rig.ck.bulk_in(1, 0, 64));
             rig.ids().0
         }
+        Rule::PktHbIn => {
+            let mut rig = PktRig::new(UvcFn::new_hb(), PktFault::HbWrongPid, true).expect("enumeration");
+            let _ = block_on(rig.ck.control(Setup::new(0, 0, 0, 0, 0), &[]));
+            let _ = block_on(run(Cls::Uvc, &mut rig.ck, &RunOpts { seed: 2, flags: 0, hfault: 0 }));
+            rig.ids().0
+        }
+        Rule::PktHbOut => {
+            // a host that sends two transactions of a high-bandwidth OUT endpoint with DATA0 / DATA0 (the model's host cannot): the records of the transfer
+            use usbclass::mon::Checker;
+            use usbclass::xfer::{PktEnd, PktRec};
+            let cfg = cfg_of(UacFn::new_hb(), Rate::Hs);
+            let mut c = Checker::for_config_at(&cfg, Rate::Hs);
+            let rec = |pid: u8| PktRec { ep: 1, dir_in: false, len: 768, end: PktEnd::Iso, naks: 0, t: 0, pid };
+            c.ev(1, &Ev::Pkts(vec![rec(0b1111), rec(0b1011)]));
+            assert!(c.ids().is_empty(), "MDATA DATA1 is the sequence of two transactions: {:?}", c.ids());
+            c.ev(2, &Ev::Pkts(vec![rec(0b0011), rec(0b0011)]));
+            c.ids()
+        }
         Rule::PktUacMax => audio(true, 5),
         Rule::PktUacSize => audio(false, 6),
         _ => unreachable!(),
@@ -359,7 +377,7 @@ fn uac_run(f: UacFault, h: u32) -> Vec<&'static str> {
     u.fault = f;
     u.hs = true;
     let mut p = Checked::new(LoopPipe::new(u, Rate::Hs));
-    let _ = usb::link::block_on(uac_session(&mut p, &UacRun { seed: 3, hfault: h }));
+    let _ = usb::link::block_on(uac_session(&mut p, &UacRun { seed: 3, hfault: h, ..Default::default() }));
     p.ck.ids()
 }
 
@@ -688,7 +706,7 @@ fn neg(r: Rule) -> Vec<&'static str> {
         | Rule::ScsiSenseKey
         | Rule::ScsiData
         | Rule::ScsiCdbLength => msc_r(r),
-        Rule::PktCtlShort | Rule::PktTmcShort | Rule::PktTmcNak | Rule::PktUacMax | Rule::PktUacSize => pkt_r(r),
+        Rule::PktCtlShort | Rule::PktTmcShort | Rule::PktTmcNak | Rule::PktUacMax | Rule::PktUacSize | Rule::PktHbIn | Rule::PktHbOut => pkt_r(r),
         Rule::CfgWalk | Rule::IadOrder | Rule::IfaceCount => gen_r(r),
         Rule::CdcHeader | Rule::CdcUnion | Rule::CdcDataIface | Rule::CdcDevClass | Rule::CdcNotif | Rule::CdcStall => cdc(r),
         Rule::AcmDesc | Rule::AcmIface | Rule::AcmLcLen | Rule::AcmLcValue | Rule::AcmLcReadback | Rule::AcmCtrlLine | Rule::AcmSerialState | Rule::AcmRequestSupport => acm_r(r),

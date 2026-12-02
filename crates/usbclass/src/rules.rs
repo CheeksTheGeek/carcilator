@@ -159,6 +159,8 @@ rule_enum! {
         PktTmcShort => ("PKT-2", "USBTMC 1.0 3.3 (Bulk-IN rule 10: the device must always terminate a Bulk-IN transfer by sending a short packet, zero length or not), USB 2.0 5.8.3", "a USBTMC Bulk-IN transfer ends with a short packet: a response whose length is a multiple of wMaxPacketSize is followed by a zero-length packet, never left open"),
         PktTmcNak => ("PKT-3", "USBTMC 1.0 3.3 (Bulk-IN rules 2 and 3: a Bulk-IN request before a command message that expects a response is NAKed, and the device queues no Bulk-IN data before it)", "a USBTMC Bulk-IN endpoint answers an IN token with NAK while no REQUEST_DEV_DEP_MSG_IN is outstanding"),
         PktUacMax => ("PKT-4", "UAC2 4.10.1.2 and UAC1 4.6.1.2 (class-specific AS isochronous audio data endpoint, bmAttributes D7 MaxPacketsOnly: the endpoint always needs USB packets of wMaxPacketSize length; null packets are supported)", "every non-empty isochronous packet to an audio data endpoint whose class-specific descriptor has D7 (MaxPacketsOnly) set is exactly wMaxPacketSize bytes"),
+        PktHbIn => ("PKT-6", "USB 2.0 5.9.2, Figure 5-11 (high-bandwidth isochronous IN: DATA2, DATA1, DATA0 for three transactions, DATA1, DATA0 for two, DATA0 for one; \"the data PID sequence starts over again the next microframe\")", "the data packets of one microframe of a high-speed isochronous IN endpoint carry the PIDs DATA2 / DATA1 / DATA0 counting down to DATA0 (a single transaction: DATA0) and are not more than 1 + the additional transactions of wMaxPacketSize"),
+        PktHbOut => ("PKT-7", "USB 2.0 5.9.2, Figure 5-12 (high-bandwidth isochronous OUT: \"The host must issue an MDATA for the first transaction and a DATA1 for the second transaction when there are two transactions per microframe\"; DATA0 for one, MDATA MDATA DATA2 for three)", "the data packets of one microframe of a high-speed isochronous OUT endpoint are MDATA for every transaction but the last and DATA0 / DATA1 / DATA2 for the last of one / two / three transactions, and not more than 1 + the additional transactions of wMaxPacketSize"),
         PktUacSize => ("PKT-5", "USB 2.0 5.12.4.1, 5.12.4.2 (the number of samples of a (micro)frame follows the endpoint's data rate; asynchronous sinks adjust it by feedback); defined here: within one audio frame of the sample rate times the service interval 2^(bInterval-1) (micro)frames", "an isochronous audio packet carries the nominal number of audio frames of one service interval at the sample rate in force, plus or minus one"),
     }
 }
@@ -166,6 +168,7 @@ rule_enum! {
 /// Rules in which the host is at fault (a stimulus run that sends such behaviour on purpose, to test a device, can ask the checker to
 /// leave them out: [`crate::mon::Checker::side`]).
 pub const HOST_RULES: &[Rule] = &[
+    Rule::PktHbOut,
     Rule::BrgRequest,
     Rule::BrgCommand,
     Rule::BrgHostSeq,

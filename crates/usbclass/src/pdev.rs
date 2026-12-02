@@ -34,6 +34,8 @@ pub enum PktFault {
     /// A bulk IN token is answered with data although no request was made (`Function::in_term` endpoints): the data is queued before the
     /// request (PKT-3). The packet-level model replays the last transfer once when it would NAK.
     DataWithoutRequest,
+    /// A high-bandwidth isochronous IN endpoint sends DATA1 in every transaction of the microframe instead of DATA2 / DATA1 / DATA0 (PKT-6).
+    HbWrongPid,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -418,6 +420,7 @@ impl<F: Function> PktDev<F> {
                 }
                 let (d, left) = self.eps.get_mut(&key).map_or((Vec::new(), 0), |s| (s.q.pop_front().unwrap_or_default(), s.q.len()));
                 let pid = match left {
+                    _ if self.fault == PktFault::HbWrongPid => Pid::Data1,
                     0 => Pid::Data0,
                     1 => Pid::Data1,
                     _ => Pid::Data2,

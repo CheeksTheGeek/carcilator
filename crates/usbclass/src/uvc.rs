@@ -488,6 +488,9 @@ pub struct UvcFn {
     pub bulk: bool,
     pub w: u16,
     pub h: u16,
+    /// A high-bandwidth isochronous camera (high speed): alternate setting 1 has three transactions of 1024 bytes per microframe (wMaxPacketSize
+    /// 1400h), payloads of 3072 bytes (a 6-byte header and 3066 bytes of pixels) and frames of exactly two payloads (146 x 21 YUY2, 6132 bytes).
+    pub hb: bool,
     probe: Probe,
     committed: bool,
     alt: u8,
@@ -501,7 +504,17 @@ impl UvcFn {
     pub const MAX_PAYLOAD: u32 = 256;
 
     pub fn new(bulk: bool) -> UvcFn {
-        UvcFn { fault: UvcFault::None, bulk, w: 32, h: 16, probe: Probe::default(), committed: false, alt: 0, frame_no: 0, pos: 0, frames_sent: 0 }
+        UvcFn { fault: UvcFault::None, bulk, w: 32, h: 16, hb: false, probe: Probe::default(), committed: false, alt: 0, frame_no: 0, pos: 0, frames_sent: 0 }
+    }
+
+    /// The high-bandwidth variant (see [`UvcFn::hb`]).
+    pub fn new_hb() -> UvcFn {
+        UvcFn { w: 146, h: 21, hb: true, ..UvcFn::new(false) }
+    }
+
+    /// dwMaxPayloadTransferSize of the model.
+    pub fn max_payload(&self) -> u32 {
+        if self.hb { 3072 } else { UvcFn::MAX_PAYLOAD }
     }
 
     pub fn frame_bytes(&self) -> usize {
@@ -556,16 +569,21 @@ impl UvcFn {
             v.extend(ih);
             v.extend(vsb);
             v.extend(iface_desc(1, 1, 1, CLS_VIDEO, SUB_VS, 0));
-            v.extend(ep_desc(0x81, 1, 384, 1));
-            v.extend(iface_desc(1, 2, 1, CLS_VIDEO, SUB_VS, 0));
-            v.extend(ep_desc(0x81, 1, 512, 1));
+            if self.hb {
+                // two additional transactions per microframe (USB 2.0 Table 9-14: bits 12..11 = 2): 3 x 1024 bytes
+                v.extend(ep_desc(0x81, 1, 0x1400, 1));
+            } else {
+                v.extend(ep_desc(0x81, 1, 384, 1));
+                v.extend(iface_desc(1, 2, 1, CLS_VIDEO, SUB_VS, 0));
+                v.extend(ep_desc(0x81, 1, 512, 1));
+            }
         }
         v
     }
 
     fn next_payload(&mut self) -> Vec<u8> {
         let fb = self.frame_bytes() - usize::from(self.fault == UvcFault::ShortFrame);
-        let pl = if self.fault == UvcFault::OversizePayload { 300 } else { UvcFn::MAX_PAYLOAD as usize };
+        let pl = if self.fault == UvcFault::OversizePayload { 300 } else { self.max_payload() as usize };
         let first = self.pos == 0;
         let scr = self.fault == UvcFault::ScrReserved;
         let hdr_len = if scr { 12 } else { 6 };
@@ -609,10 +627,10 @@ impl Function for UvcFn {
         let len = if self.fault == UvcFault::ProbeShort { 33 } else { 34 };
         let mut cur = self.probe.clone();
         if cur.format == 0 {
-            cur = Probe { hint: 1, format: 1, frame: 1, interval: UvcFn::INTERVAL, max_frame: self.frame_bytes() as u32, max_payload: UvcFn::MAX_PAYLOAD };
+            cur = Probe { hint: 1, format: 1, frame: 1, interval: UvcFn::INTERVAL, max_frame: self.frame_bytes() as u32, max_payload: self.max_payload() };
         }
         cur.max_frame = if self.fault == UvcFault::BadFrameSize { cur.max_frame + 1 } else { self.frame_bytes() as u32 };
-        cur.max_payload = UvcFn::MAX_PAYLOAD;
+        cur.max_payload = self.max_payload();
         match s.b_request {
             0x01 if out.len() == 34 => {
                 let p = Probe::parse(out);
@@ -642,7 +660,7 @@ impl Function for UvcFn {
         if iface == 0 {
             return alt == 0;
         }
-        if alt > 2 {
+        if alt > if self.hb { 1 } else { 2 } {
             return false;
         }
         self.alt = alt;

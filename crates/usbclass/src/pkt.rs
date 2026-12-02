@@ -30,6 +30,8 @@ pub struct PktCheck {
     tmc_out: Option<u8>,
     tmc_req: bool,
     uac: Option<UacPk>,
+    /// The isochronous endpoints of the configuration: (number, IN, wMaxPacketSize as the descriptor has it).
+    iso_eps: Vec<(u8, bool, u16)>,
 }
 
 /// What the audio rules need of the streaming endpoint.
@@ -49,9 +51,9 @@ impl PktCheck {
         let uac = uac::uac_ifaces(cfg).into_iter().find(|f| f.sub == uac::SUB_AS && f.alt == 1).and_then(|f| {
             let e = f.eps.iter().find(|e| e.ty() == 1 && (e.attr >> 4) & 3 == 0 && !e.is_in())?;
             let max_only = e.extra_of(T_CS_ENDPOINT).next().is_some_and(|d| B(d).u8(3) & 0x80 != 0);
-            Some(UacPk { ep: e.number(), mps: usize::from(e.mps & 0x7FF), interval: e.interval, max_only, rate_hz: None })
+            Some(UacPk { ep: e.number(), mps: usize::from(e.mps & 0x7FF) * (1 + if matches!(cx.rate, Some(Rate::Hs | Rate::Ss)) { usize::from((e.mps >> 11) & 3) } else { 0 }), interval: e.interval, max_only, rate_hz: None })
         });
-        PktCheck { vs: Vs::default(), last: Last::None, mps0: if cx.mps0 == 0 { 64 } else { usize::from(cx.mps0) }, rate: cx.rate.unwrap_or(Rate::Fs), tmc_in, tmc_out, tmc_req: false, uac }
+        PktCheck { vs: Vs::default(), last: Last::None, mps0: if cx.mps0 == 0 { 64 } else { usize::from(cx.mps0) }, rate: cx.rate.unwrap_or(Rate::Fs), tmc_in, tmc_out, tmc_req: false, uac, iso_eps: cfg.ifaces.iter().flat_map(|f| f.eps.iter()).filter(|e| e.ty() == 1).map(|e| (e.number(), e.is_in(), e.mps)).collect() }
     }
 
     /// PKT-1: the data stage of a control read that returned less than wLength ends with a short packet.
@@ -79,6 +81,49 @@ impl PktCheck {
         }
         if self.tmc_req && matches!(last.end, PktEnd::Nak | PktEnd::Timeout) && !got.is_empty() && got.iter().all(|r| r.len == mps) {
             self.vs.viol(Rule::PktTmcShort, format!("Bulk-IN transfer of {} packets of {mps} bytes is not terminated by a short packet (the device answered {:?})", got.len(), last.end));
+        }
+    }
+
+    /// PKT-6 and PKT-7: the data PIDs of the transactions of one microframe of an isochronous endpoint (the records of one transfer).
+    fn hb_pids(&mut self, recs: &[PktRec]) {
+        let hs = matches!(self.rate, Rate::Hs | Rate::Ss);
+        let eps = self.iso_eps.clone();
+        for (ep, dir_in, raw) in eps {
+            let group: Vec<&PktRec> = recs.iter().filter(|r| r.ep & 0xF == ep && r.dir_in == dir_in && r.end == PktEnd::Iso && r.pid != 0).collect();
+            let n = group.len();
+            if n == 0 {
+                continue;
+            }
+            let max_tr = 1 + if hs { usize::from((raw >> 11) & 3) } else { 0 };
+            // the 4-bit codes of Table 8-1
+            const DATA0: u8 = 0b0011;
+            const DATA1: u8 = 0b1011;
+            const DATA2: u8 = 0b0111;
+            const MDATA: u8 = 0b1111;
+            let seq: Vec<u8> = group.iter().map(|r| r.pid).collect();
+            let want: Vec<u8> = (0..n)
+                .map(|i| {
+                    if dir_in {
+                        match n - 1 - i {
+                            0 => DATA0,
+                            1 => DATA1,
+                            _ => DATA2,
+                        }
+                    } else if i + 1 < n {
+                        MDATA
+                    } else {
+                        match n {
+                            1 => DATA0,
+                            2 => DATA1,
+                            _ => DATA2,
+                        }
+                    }
+                })
+                .collect();
+            if n > max_tr || seq != want {
+                let rule = if dir_in { Rule::PktHbIn } else { Rule::PktHbOut };
+                self.vs.viol(rule, format!("isochronous endpoint {ep} {}: {n} transactions (descriptor allows {max_tr}) with PIDs {:?}, expected {:?} (4-bit codes)", if dir_in { "IN" } else { "OUT" }, seq, want));
+            }
         }
     }
 
@@ -144,6 +189,7 @@ impl ClassCheck for PktCheck {
             Ev::BulkIn { ep, .. } => self.last = Last::BulkIn { ep: *ep & 0xF },
             Ev::IsoOut { ep, data } => self.iso_out(*ep, data),
             Ev::Pkts(recs) => {
+                self.hb_pids(recs);
                 match self.last.clone() {
                     Last::Ctl { s, res } => self.ctl_pkts(s, &res, recs),
                     Last::BulkIn { ep } if Some(ep) == self.tmc_in.map(|x| x.0) => {

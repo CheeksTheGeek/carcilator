@@ -7,12 +7,16 @@
 // Sink: discovers the cable adaptor from CA_DET, then asserts HPD (5.4.3), reports the DMSINK_TERM level and DDC capacitance, and decides the DP_PWR output of a tethered
 //   cable from the pin 13 / pin 14 levels (Table 5-2).
 // fault (source): 1 both DDC and AUX CH enabled; 2 HDMI output without reading the ID; 3 DP_PWR 3.7 V; 4 lane to channel map wrong; 5 DDC pull-up 2.5 V.
-// role 2: the CONNECTED_OFF entry request of a sink (DP-W6), faults 10 (HPD falls although the request was cleared in time) and 11 (HPD stays asserted after the 1 s).
+// role 2: the CONNECTED_OFF entry request of a sink (DP-W6, README section 35): the sink sets CONNECTED_OFF_ENTRY_REQUESTED (DPCD 02005h bit 4) in an AUX responder (dp_auxs, below), pulses IRQ_HPD
+//   and waits 1 s for the upstream device to write 1 to the bit over the AUX_CH. Faults: 10 (HPD falls although the request was cleared in time), 11 (HPD stays asserted after the 1 s), 12 (the clear
+//   is acknowledged but the bit stays set), 13 (HPD de-asserted after 0.5 s, before the upstream device's 1 s ended), 14 (the AUX replies have 20 preamble zeros).
+// The clock is 0.5 us (CPU = 2 clocks per us): one Manchester half bit of the AUX_CH per clock.
 // fault (sink):   6 HPD before the discovery; 7 DMSINK_TERM 3.0 V in DVI / HDMI mode; 8 DDC capacitance 35 pF; 9 DP_PWR output decision inverted.
 `timescale 1ps/1ps
 
 module dp_dm #(
-  parameter integer Q    = 4          // clocks per quarter of an I2C bit cel (clk 1 us: 62.5 kHz)
+  parameter integer Q    = 8,         // clocks per quarter of an I2C bit cel (clk 0.5 us: 62.5 kHz)
+  parameter integer CPU  = 2          // clocks per microsecond
 ) (
   input  wire        clk,
   input  wire [1:0]  role,              // 0: dual-mode source, 1: dual-mode sink, 2: CONNECTED_OFF entry request of a sink
@@ -22,7 +26,8 @@ module dp_dm #(
   input  wire        sda_i,
   input  wire        pin13,
   input  wire        pin14,
-  input  wire        co_clr,
+  input  wire        aux_i,           // the AUX_CH line as the sink sees it (the upstream device's drive), role 2
+  input  wire        aux_ie,
   output reg         scl_lo,
   output reg         sda_lo,
   output reg         ddc_en,
@@ -38,15 +43,22 @@ module dp_dm #(
   output reg         hpd,
   output reg         pwr_en,
   output reg         pwr_v,
-  output reg         co_req,
+  output wire        auxs_o,          // the sink's drive of the AUX_CH
+  output wire        auxs_oe,
   output reg         done
 );
   localparam [127:0] ID = 128'h44502d48444d492041444150544f5204;   // "DP-HDMI ADAPTOR" 04h, byte 0 first
 
   // ---- top-level sequence -------------------------------------------------------------------------------------------------
+  localparam integer S1 = 1000000 * CPU;   // 1 s in clocks
   localparam [3:0] T_WAIT = 4'd0, T_DISC = 4'd1, T_ID = 4'd2, T_IDW = 4'd3, T_EDID = 4'd4, T_EDW = 4'd5, T_MODE = 4'd6, T_END = 4'd7, T_PWR = 4'd8, T_CO = 4'd9;
-  reg [31:0] tc;          // CONNECTED_OFF: clocks since the request
+  reg [31:0] tc;          // CONNECTED_OFF: clocks since the start of the state
+  reg [31:0] tq;          // clocks since the start of the IRQ_HPD pulse
+  reg        co_irq;      // the IRQ_HPD pulse started
   reg        co_in;       // the request was cleared in time
+  wire       esi4, clr_ev;
+  reg        esi_set, esi_clr;
+  dp_auxs #(.DLY(100 * CPU)) auxs (.clk(clk), .aux_i(aux_i), .aux_ie(aux_ie), .aux_o(auxs_o), .aux_oe(auxs_oe), .esi_set(esi_set), .esi_clr(esi_clr), .noclr(fault == 8'd12), .shortpre(fault == 8'd14), .esi4(esi4), .clr_ev(clr_ev));
   reg [3:0]  top;
   reg [15:0] cnt;
   reg        plugged;
@@ -112,13 +124,15 @@ module dp_dm #(
   // ---- sequencer ----------------------------------------------------------------------------------------------------------
   initial begin
     scl_lo = 0; sda_lo = 0; ddc_en = 0; aux_en = 0; mode = 0; mode_v = 0; pwr_mv = 16'd3300; pull_mv = 16'd3300; term_mv = 16'd0; cap_pf = 8'd0;
-    lane_map = 8'h00; aux_map = 4'h0; hpd = 0; pwr_en = 0; pwr_v = 0; done = 0; co_req = 0; tc = 0; co_in = 0;
+    lane_map = 8'h00; aux_map = 4'h0; hpd = 0; pwr_en = 0; pwr_v = 0; done = 0; tc = 0; tq = 0; co_irq = 0; co_in = 0; esi_set = 0; esi_clr = 0;
     top = T_WAIT; cnt = 0; plugged = 0; hdmi_id = 0; run = 0; seq_edid = 0; pc = 0; cel = 0; qn = 0; qc = 0; sh = 0; nack = 0; idbuf = 0; nrd = 0; done_seq = 0;
   end
 
   always @(posedge clk) begin
     mode_v <= 1'b0;
     pwr_v  <= 1'b0;
+    esi_set <= 1'b0;
+    esi_clr <= 1'b0;
     scl_lo <= run ? ~scl_n : 1'b0;
     sda_lo <= run ? ~sda_n : 1'b0;
     cnt <= cnt + 16'd1;
@@ -157,8 +171,9 @@ module dp_dm #(
     case (top)
       T_WAIT: if (cnt == 16'd20) begin top <= T_DISC; end
       T_DISC: if (role == 2) begin
-        // CONNECTED_OFF (DPIG-independent: DP2 5.2.5.1.2): HPD asserted, the entry is requested, the upstream device has 1 s (1000000 clocks of 1 us) to clear the request
-        hpd <= 1'b1; co_req <= 1'b1; tc <= 32'd0; co_in <= 1'b0; top <= T_CO;
+        // CONNECTED_OFF (DP2 5.2.5.1.2): HPD asserted (the sink is on, AUX_CH enabled), 5 ms later the entry is requested: bit 4 of 02005h set and an IRQ_HPD pulse of 750 us;
+        // the upstream device has 1 s after the IRQ_HPD to clear the bit over the AUX_CH
+        hpd <= 1'b1; aux_en <= 1'b1; tc <= 32'd0; tq <= 32'd0; co_irq <= 1'b0; co_in <= 1'b0; top <= T_CO;
       end else begin
         if (role == 0) begin
           if (ca_det_mv < 16'd800) begin
@@ -205,11 +220,17 @@ module dp_dm #(
       end
       T_CO: begin
         tc <= tc + 32'd1;
-        if (co_clr && tc < 32'd1000000) co_in <= 1'b1;
-        // cleared in time: CONNECTED_OFF keeps HPD asserted (fault 10 drops it); not cleared: the sink de-asserts HPD after the 1 s (fault 11 keeps it asserted)
-        if (co_in && fault == 8'd10 && tc == 32'd1000100) hpd <= 1'b0;
-        if (!co_in && fault != 8'd11 && tc == 32'd1000003) hpd <= 1'b0;
-        if (tc == 32'd1020000) done <= 1'b1;
+        if (!co_irq && tc == 5000 * CPU) begin
+          esi_set <= 1'b1; hpd <= 1'b0; co_irq <= 1'b1; tq <= 32'd0;
+        end
+        if (co_irq) tq <= tq + 32'd1;
+        if (co_irq && tq == 750 * CPU) hpd <= 1'b1;
+        if (co_irq && clr_ev && tq < S1) co_in <= 1'b1;
+        // cleared in time: CONNECTED_OFF keeps HPD asserted (fault 10 drops it); not cleared: the sink clears the bit and de-asserts HPD after the 1 s (fault 11 keeps it asserted)
+        if (co_irq && co_in && fault == 8'd10 && tq == S1 + 100 * CPU) hpd <= 1'b0;
+        if (co_irq && !co_in && fault != 8'd11 && tq == S1 + 3) begin esi_clr <= 1'b1; hpd <= 1'b0; end
+        if (co_irq && !co_in && fault == 8'd13 && tq == S1 / 2) hpd <= 1'b0;
+        if (co_irq && tq == S1 + 20000 * CPU) done <= 1'b1;
       end
       T_PWR: if (cnt == 16'd10) begin
         hpd <= 1'b1;
@@ -223,5 +244,104 @@ module dp_dm #(
     endcase
     // fault 6: the sink asserts HPD at once, before it discovered the adaptor
     if (role == 1 && fault == 8'd6 && cnt == 16'd2 && top == T_WAIT) hpd <= 1'b1;
+  end
+endmodule
+
+// The AUX_CH responder of a sink (DP2 3.4, 2.11) with one live DPCD register: LINK_SERVICE_IRQ_VECTOR_ESI0 (02005h), bit 4 CONNECTED_OFF_ENTRY_REQUESTED (Table 2-192: cleared when 1 is written by an
+// AUX_CH write). Every other native address reads as zero and ignores writes. The line is sampled once per clock (one Manchester half bit of 0.5 us per clock): preamble zeros, the sync end, the body
+// bits, the STOP; the reply follows DLY clocks (100 us) after the request, with 28 preamble zeros.
+module dp_auxs #(
+  parameter integer DLY = 200
+) (
+  input  wire clk,
+  input  wire aux_i,
+  input  wire aux_ie,
+  output reg  aux_o,
+  output reg  aux_oe,
+  input  wire esi_set,      // the sink sets the request bit
+  input  wire esi_clr,      // the sink clears the request bit (the 1 s timeout)
+  input  wire noclr,        // fault: a write of 1 to the bit is acknowledged but does not clear it
+  input  wire shortpre,     // fault: the reply has 20 preamble zeros instead of 28 (DP2 3.4.1: 26 .. 32)
+  output reg  esi4,
+  output reg  clr_ev        // pulse: the upstream device cleared the bit
+);
+  localparam [1:0] A_IDLE = 2'd0, A_RX = 2'd1, A_DLY = 2'd2, A_TX = 2'd3;
+  reg [1:0]   ax;
+  reg [1023:0] rh;
+  integer     rn, p, nb, i, j, h, nh, nbody, dc, zr;
+  reg [7:0]   rb [0:20];
+  reg [7:0]   tb [0:16];
+  reg [19:0]  addr;
+  reg [3:0]   cmd;
+  reg [4:0]   cnt;
+  initial begin ax = A_IDLE; aux_o = 0; aux_oe = 0; esi4 = 0; clr_ev = 0; rn = 0; h = 0; nh = 0; nbody = 0; dc = 0; end
+
+  always @(posedge clk) begin
+    clr_ev <= 1'b0;
+    if (esi_set) esi4 <= 1'b1;
+    if (esi_clr) esi4 <= 1'b0;
+    case (ax)
+      A_IDLE: begin
+        aux_oe <= 1'b0;
+        if (aux_ie) begin rh[0] = aux_i; rn = 1; ax <= A_RX; end
+      end
+      A_RX: begin
+        if (aux_ie) begin
+          if (rn < 1000) rh[rn] = aux_i;
+          rn = rn + 1;
+        end else begin
+          // decode: the preamble zeros (low, high), the sync end (four high, four low), the Manchester pairs of the body
+          p = 0;
+          while (p + 1 < rn && !rh[p] && rh[p + 1]) p = p + 2;
+          p = p + 8;
+          nb = 0;
+          for (i = 0; i < 21; i = i + 1) rb[i] = 8'd0;
+          while (p + 1 < rn && rh[p] != rh[p + 1] && nb < 168) begin
+            rb[nb / 8] = {rb[nb / 8][6:0], rh[p]};
+            nb = nb + 1;
+            p = p + 2;
+          end
+          cmd = rb[0][7:4];
+          addr = {rb[0][3:0], rb[1], rb[2]};
+          cnt = rb[3][4:0] + 5'd1;                   // LEN + 1 bytes
+          for (i = 0; i < 17; i = i + 1) tb[i] = 8'd0;
+          if (nb >= 32 && cmd == 4'b1000) begin
+            // native write: ACK (reply byte 0 = 00h); a write of 1 to bit 4 of 02005h clears the request
+            nbody = 1;
+            if (addr == 20'h02005 && rb[4][4] && esi4 && !noclr) begin esi4 <= 1'b0; clr_ev <= 1'b1; end
+          end else if (nb >= 32 && cmd == 4'b1001) begin
+            // native read: ACK and the data (zero except the request bit of 02005h)
+            nbody = 1 + cnt;
+            if (addr <= 20'h02005 && addr + cnt > 20'h02005) tb[1 + (20'h02005 - addr)][4] = esi4;
+          end else nbody = 0;
+          dc = 0;
+          ax <= (nbody == 0) ? A_IDLE : A_DLY;
+        end
+      end
+      A_DLY: begin
+        dc = dc + 1;
+        if (dc >= DLY) begin
+          h = 0;
+          zr = shortpre ? 20 : 28;
+          nh = 2 * zr + 8 + 16 * nbody + 8;
+          ax <= A_TX;
+        end
+      end
+      A_TX: begin
+        aux_oe <= 1'b1;
+        if (h < nh) begin
+          if (h < 2 * zr)                           aux_o <= h[0];
+          else if (h < 2 * zr + 4)                  aux_o <= 1'b1;
+          else if (h < 2 * zr + 8)                  aux_o <= 1'b0;
+          else if (h < 2 * zr + 8 + 16 * nbody)     aux_o <= (((h - 2 * zr - 8) % 2) == 0) ? tb[(h - 2 * zr - 8) / 16][7 - (((h - 2 * zr - 8) / 2) % 8)] : ~tb[(h - 2 * zr - 8) / 16][7 - (((h - 2 * zr - 8) / 2) % 8)];
+          else                                      aux_o <= ((h - (2 * zr + 8 + 16 * nbody)) < 4);
+          h = h + 1;
+        end else begin
+          aux_oe <= 1'b0;
+          ax <= A_IDLE;
+        end
+      end
+      default: ax <= A_IDLE;
+    endcase
   end
 endmodule

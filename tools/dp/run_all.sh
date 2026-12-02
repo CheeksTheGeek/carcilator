@@ -423,10 +423,13 @@ RUNS=(
   "dm|FAIL:DP-E5|+DP_ROLE=1 +FAULT=8"
   "dm|FAIL:DP-E7|+DP_ROLE=1 +FAULT=9"
   "dm|FAIL:DP-E7|+DP_ROLE=1 +DP_PIN13=1 +FAULT=9"
-  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0|co_entered"
-  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0|co_timed_out"
+  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0|co_entered,aux_txns>=3,co_bit_reads,co_clears"
+  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0|co_timed_out,aux_txns,co_bit_reads"
   "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=10"
   "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0 +FAULT=11"
+  "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=12"
+  "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0 +FAULT=13"
+  "dm|FAIL:DP-A2|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=14"
 )
 
 want=("$@")

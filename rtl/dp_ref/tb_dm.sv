@@ -11,10 +11,10 @@
 module tb;
   parameter integer ROLE    = 0;     // 0: dual-mode source, 1: dual-mode sink, 2: CONNECTED_OFF entry request of a sink
   parameter integer ADAPTOR = 1;     // 0: none, 1: HDMI cable adaptor, 2: DVI cable adaptor
-  parameter longint WATCH_CYC = 3000000;
+  parameter longint WATCH_CYC = 5000000;   // 0.5 us clocks: 2.5 s (the CONNECTED_OFF run needs 1.02 s)
 
   logic clk = 1'b0;
-  always #500000 clk = ~clk;         // 1 us
+  always #250000 clk = ~clk;         // 0.5 us: one Manchester half bit of the AUX_CH per clock
 
   logic [7:0] fault;
   logic [1:0] role;
@@ -30,17 +30,17 @@ module tb;
   wire [7:0] cap_pf, lane_map;
   wire [3:0] aux_map;
   wire [1:0] mode;
-  wire scl_i, sda_i, pin13, pin14, scl_lo, sda_lo, ddc_en, aux_en, mode_v, hpd, pwr_en, pwr_v, done, co_req, co_clr;
+  wire scl_i, sda_i, pin13, pin14, scl_lo, sda_lo, ddc_en, aux_en, mode_v, hpd, pwr_en, pwr_v, done, aux_i, aux_ie, auxs_o, auxs_oe;
 
   dm_port #(.ROLE(ROLE), .ADAPTOR(ADAPTOR)) port (
     .clk(clk), .scl_lo(scl_lo), .sda_lo(sda_lo), .ddc_en(ddc_en), .aux_en(aux_en), .mode(mode), .mode_v(mode_v), .pwr_mv(pwr_mv), .pull_mv(pull_mv), .term_mv(term_mv),
-    .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en), .pwr_v(pwr_v), .done(done), .co_req(co_req), .co_clr(co_clr),
+    .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en), .pwr_v(pwr_v), .done(done), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .aux_i(aux_i), .aux_ie(aux_ie),
     .ca_det_mv(ca_det_mv), .scl_i(scl_i), .sda_i(sda_i), .pin13(pin13), .pin14(pin14));
 
   dp_dm dut (
-    .clk(clk), .role(role), .fault(fault), .ca_det_mv(ca_det_mv), .scl_i(scl_i), .sda_i(sda_i), .pin13(pin13), .pin14(pin14), .co_clr(co_clr), .scl_lo(scl_lo), .sda_lo(sda_lo), .ddc_en(ddc_en), .aux_en(aux_en),
+    .clk(clk), .role(role), .fault(fault), .ca_det_mv(ca_det_mv), .scl_i(scl_i), .sda_i(sda_i), .pin13(pin13), .pin14(pin14), .aux_i(aux_i), .aux_ie(aux_ie), .scl_lo(scl_lo), .sda_lo(sda_lo), .ddc_en(ddc_en), .aux_en(aux_en),
     .mode(mode), .mode_v(mode_v), .pwr_mv(pwr_mv), .pull_mv(pull_mv), .term_mv(term_mv), .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en),
-    .pwr_v(pwr_v), .co_req(co_req), .done(done));
+    .pwr_v(pwr_v), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .done(done));
 
   longint cycles = 0;
   always @(posedge clk) begin

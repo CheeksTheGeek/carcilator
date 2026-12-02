@@ -153,6 +153,10 @@ pub struct Router {
     pub lt_off: i64,
     post_armed: bool,
     pub post_early: bool,
+    pub wake_ignored: bool,
+    pub wake_always: bool,
+    pub dp_bw_silent: bool,
+    pub dp_dr_early: bool,
     pub stats: Stats,
 }
 
@@ -320,6 +324,10 @@ impl Router {
             lt_off: 0,
             post_armed: false,
             post_early: false,
+            wake_ignored: false,
+            wake_always: false,
+            dp_bw_silent: false,
+            dp_dr_early: false,
             stats: Stats::default(),
         };
         r.reset_cs_defaults();
@@ -972,9 +980,37 @@ impl Router {
         }
     }
 
-    /// USB3 bandwidth negotiation (9.1.2, Figure 9-12) of a Host Router's USB3 Gen X Downstream Adapter: the Request bit starts the Router's Ack, clearing it clears the Ack and the
-    /// Internal Host Controller consumes what the Allocated Bandwidth leaves it.
+    /// DP BW Allocation Mode (10.7): the DPTX enabled the mode (DPCD DP_Display_Driver_BW_Allocation_Mode_Enable): ADP_DP_CS_8.DPME is set and a DP_BW Notification Packet follows (10.7.1).
+    pub fn dptx_enable(&mut self, adp: u8) {
+        let c = adp::CAPS + dpa::CS_8;
+        self.adapters[adp as usize].cs.regs[c] |= dpa::DPME;
+        self.notify(ev::DP_BW, adp);
+    }
+
+    /// The DPTX wrote the DPCD REQUESTED_BW register (10.7.3): the DP IN Adapter reflects it in ADP_DP_CS_8, sets DPTX Req and sends a DP_BW Notification Packet. Defects:
+    /// `dp_bw_silent` sends no Notification, `dp_dr_early` clears DPTX Req before the Connection Manager acknowledged.
+    pub fn dptx_request(&mut self, adp: u8, units: u8) {
+        let c = adp::CAPS + dpa::CS_8;
+        let r = &mut self.adapters[adp as usize].cs.regs[c];
+        *r = (*r & dpa::DPME) | dpa::DR | units as u32;
+        if !self.dp_bw_silent {
+            self.notify(ev::DP_BW, adp);
+        }
+        if self.dp_dr_early {
+            self.adapters[adp as usize].cs.regs[c] &= !dpa::DR;
+        }
+    }
+
+    /// Bandwidth registers written by the Connection Manager: DP IN Adapter CM Ack (10.7.3), and the USB3 bandwidth negotiation (9.1.2, Figure 9-12) of a Host Router's USB3 Gen X
+    /// Downstream Adapter: the Request bit starts the Router's Ack, clearing it clears the Ack and the Internal Host Controller consumes what the Allocated Bandwidth leaves it.
     fn bw_hook(&mut self, n: u8, dw: usize, old: u32) {
+        if matches!(self.adapters[n as usize].kind, Kind::DpIn) && dw == adp::CAPS + dpa::CS_2 {
+            // the Connection Manager acknowledged the bandwidth allocation: the DP IN Adapter clears DPTX Req (10.7.3 step 4)
+            let new = self.adapters[n as usize].cs.regs[dw];
+            if new & dpa::ACK != 0 && old & dpa::ACK == 0 {
+                self.adapters[n as usize].cs.regs[adp::CAPS + dpa::CS_8] &= !dpa::DR;
+            }
+        }
         if !self.spec.host || !matches!(self.adapters[n as usize].kind, Kind::Usb3GxDown) || dw != adp::CAPS + usb3::CS_2 {
             return;
         }
@@ -1076,6 +1112,16 @@ impl Router {
     }
 
     // ---- notifications and hot plug ---------------------------------------------------------------------------------
+
+    /// A PCIe Wake event from the PCIe device behind the Upstream PCIe Adapter (11.1.4.2): a Router in the Enumerated state with the Enumerated State PCIe Wake bit set and Sleep Ready
+    /// clear sends a PCIE_WAKE Notification Packet. Defects: `wake_ignored` never sends it, `wake_always` sends it whatever the bits say.
+    pub fn pcie_wake(&mut self) {
+        let en = self.cs.regs[rtr::CS_5] & 0x10 != 0;
+        let ready = self.cs.regs[rtr::CS_6] & rtr::SLPR != 0;
+        if self.state == Rstate::Enumerated && !self.spec.host && !self.wake_ignored && ((en && !ready) || self.wake_always) {
+            self.notify(ev::PCIE_WAKE, 0);
+        }
+    }
 
     /// Send a Notification Packet upstream (6.5); events that need an acknowledgement wait for their turn (6.6).
     pub fn notify(&mut self, code: u8, info: u8) {

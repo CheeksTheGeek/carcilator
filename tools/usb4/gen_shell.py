@@ -17,7 +17,7 @@ PORTS += [('output', f'{n}_rx', 35) for n in LOCALS]
 PORTS += [('input', f'{n}_rdy', 1) for n in LOCALS]
 PORTS += [('input', 'hi_rdy', 1)]
 PORTS += [('input', t, 35) for t in ('t0d', 't0u', 't1d', 't1u')]
-PORTS += [('output', 'lu', 4)]
+PORTS += [('output', 'lu', 4), ('output', 'wake', 3)]
 
 
 def decl(d, w, n):

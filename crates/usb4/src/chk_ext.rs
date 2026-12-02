@@ -2,7 +2,7 @@
 //! Rules of the checker that follow register state the Connection Manager writes and the Routers answer (the Control Packets at the Connection Manager boundary): USB3 bandwidth
 //! negotiation. The functions return the rules found; `chk.rs` records them (so that the mutation hook sees them). Every numeric limit goes through `mutation::limu`.
 
-use crate::cfg::{Kind, adp, rtr, tmur, usb3};
+use crate::cfg::{Kind, adp, dpa, rtr, tmur, usb3};
 use crate::chk::SKEW;
 use crate::cm::decode_kind;
 use crate::ctrl::Cs;
@@ -25,7 +25,7 @@ pub const POST_VALUE_SLACK_NS: u64 = 100_000_000;
 
 /// Rules that judge the Connection Manager (not reported when the Connection Manager side is a Router test stimulus).
 pub fn is_cm_rule(r: Rule) -> bool {
-    matches!(r, Rule::BwCmAccess | Rule::PostNeedsTd)
+    matches!(r, Rule::BwCmAccess | Rule::PostNeedsTd | Rule::DpBwAlloc | Rule::DpBwShared)
 }
 
 /// How many Router levels a TopologyID has (0: the Host Router).
@@ -71,8 +71,36 @@ pub enum PtmRole {
     Consumer { router: u64, from: (usize, Dir, u8) },
 }
 
+/// What the DPTX did (the harness sees the DPCD AUX write the DP IN Adapter intercepts, 10.7.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DptxEvent {
+    /// DPTX_BW_ALLOCATION_MODE_CONTROL.DP_Display_Driver_BW_Allocation_Mode_Enable was set.
+    Enable,
+    /// REQUESTED_BW was written (in units of the Granularity).
+    Request(u8),
+}
+
+/// DP BW Allocation state of one DP IN Adapter (10.7).
+#[derive(Clone, Debug, Default)]
+struct DpBw {
+    /// Estimated and Allocated BW as the Connection Manager last wrote them (units of the Granularity).
+    est: u32,
+    alloc: u32,
+    /// CM Ack as the Connection Manager wrote it; a request is pending from the DP_BW Notification Packet of a REQUESTED_BW write until CM Ack went 0 again.
+    ack: bool,
+    pending: bool,
+    /// The harness reported a REQUESTED_BW write (not the enabling of the mode): the next DP_BW Notification Packet is a request.
+    expect_request: bool,
+    /// DPTX Req was read as 0 since CM Ack was set.
+    dr_zero: bool,
+}
+
 #[derive(Default)]
 pub struct Ext {
+    dp: BTreeMap<(u64, u8), DpBw>,
+    /// The DPTX did this at this time and the DP_BW Notification Packet is still due.
+    dp_due: BTreeMap<(u64, u8), Ps>,
+    dp_cap: Option<u32>,
     ptm: BTreeMap<(usize, Dir, u8), PtmRole>,
     ptm_last: BTreeMap<(usize, Dir, u8), ptm::Params>,
     /// Consumers that received Parameters since their Time Disruption bit was last set (by Router).
@@ -82,6 +110,18 @@ pub struct Ext {
     post: BTreeMap<u64, Post>,
     /// The latest read of the Host Router's LocalTime: (time of the Response, Nanoseconds field).
     hr_ref: Option<(Ps, u64)>,
+    /// Per Router: Enumerated State PCIe Wake bit (ROUTER_CS_5 bit 4) and Sleep Ready bit (ROUTER_CS_6 bit 0) as last written / read.
+    wake_en: BTreeMap<u64, (bool, bool)>,
+    /// A PCIe Wake event the harness injected at this time, the Notification is still due.
+    wake_due: BTreeMap<u64, Ps>,
+    /// PCIE_WAKE Notification Packets seen.
+    wakes: u64,
+}
+
+impl Ext {
+    pub fn wakes(&self) -> u64 {
+        self.wakes
+    }
 }
 
 impl Ext {
@@ -94,6 +134,10 @@ impl Ext {
         let mut f = vec![];
         if cs == Cs::Router {
             self.router_write(t, topo, addr, data, &mut f);
+            return f;
+        }
+        if cs == Cs::Adapter && matches!(self.kinds.get(&(topo, adp_n)), Some(Kind::DpIn)) {
+            self.dp_write(topo, adp_n, addr, data, &mut f);
             return f;
         }
         if cs != Cs::Adapter || !self.gx_adapter(topo, adp_n) {
@@ -159,6 +203,10 @@ impl Ext {
         if covers(adp::CS_2) {
             self.kinds.insert((topo, adp_n), decode_kind(at(adp::CS_2)));
         }
+        if matches!(self.kinds.get(&(topo, adp_n)), Some(Kind::DpIn)) {
+            self.dp_read(topo, adp_n, addr, data, &mut f);
+            return f;
+        }
         if !self.gx_adapter(topo, adp_n) {
             return f;
         }
@@ -208,6 +256,60 @@ impl Ext {
             }
         }
         f
+    }
+
+    fn dp_write(&mut self, topo: u64, a: u8, addr: u16, data: &[u32], f: &mut Found) {
+        let covers = |dw: usize| (addr as usize) <= dw && dw < addr as usize + data.len();
+        let at = |dw: usize| data[dw - addr as usize];
+        let (cs2, st) = (adp::CAPS + dpa::CS_2, adp::CAPS + dpa::STATUS);
+        let d = self.dp.entry((topo, a)).or_default();
+        if covers(cs2) {
+            let v = at(cs2);
+            d.est = v >> 24;
+            let ack = v & dpa::ACK != 0;
+            if ack && !d.ack {
+                if !d.pending {
+                    f.push((Rule::DpBwHandshake, format!("Router {topo:x} adapter {a}: CM Ack set without a pending bandwidth request")));
+                }
+                d.dr_zero = false;
+            }
+            if !ack && d.ack {
+                if !d.dr_zero {
+                    f.push((Rule::DpBwHandshake, format!("Router {topo:x} adapter {a}: CM Ack cleared before DPTX Req was read as 0")));
+                }
+                d.pending = false;
+            }
+            d.ack = ack;
+        }
+        if covers(st) {
+            let al = at(st) >> 24;
+            if al > d.est {
+                f.push((Rule::DpBwAlloc, format!("Router {topo:x} adapter {a}: Allocated BW {al} above the Estimated BW {}", d.est)));
+            }
+            d.alloc = al;
+            if let Some(cap) = self.dp_cap {
+                let sum: u32 = self.dp.values().map(|x| x.alloc).sum();
+                if sum > cap {
+                    f.push((Rule::DpBwShared, format!("Allocated BW of the DP IN Adapters {sum} above the {cap} the DP tunnels may use")));
+                }
+            }
+        }
+    }
+
+    fn dp_read(&mut self, topo: u64, a: u8, addr: u16, data: &[u32], f: &mut Found) {
+        let covers = |dw: usize| (addr as usize) <= dw && dw < addr as usize + data.len();
+        let at = |dw: usize| data[dw - addr as usize];
+        let cs8 = adp::CAPS + dpa::CS_8;
+        let d = self.dp.entry((topo, a)).or_default();
+        if covers(cs8) {
+            let dr = at(cs8) & dpa::DR != 0;
+            if !dr && d.pending && !d.ack {
+                f.push((Rule::DpBwHandshake, format!("Router {topo:x} adapter {a}: DPTX Req cleared before the Connection Manager set CM Ack")));
+            }
+            if !dr && d.ack {
+                d.dr_zero = true;
+            }
+        }
     }
 
     /// The Host Router Time (ns) at `t` as the latest read of its LocalTime says.
@@ -267,10 +369,52 @@ impl Ext {
         f
     }
 
+    /// The harness declares the bandwidth (in units of the Granularity) the DP tunnels of the Domain may use together.
+    pub fn dp_capacity(&mut self, units: u32) {
+        self.dp_cap = Some(units);
+    }
+
+    /// The DPTX of the DP IN Adapter `adp` of Router `topo` enabled the mode / wrote REQUESTED_BW at time `t`.
+    pub fn dptx_event(&mut self, t: Ps, topo: u64, adp: u8, ev: DptxEvent) {
+        self.dp_due.insert((topo, adp), t);
+        self.dp.entry((topo, adp)).or_default().expect_request = matches!(ev, DptxEvent::Request(_));
+    }
+
+    /// The harness injected a PCIe Wake event at the Upstream PCIe Adapter of Router `topo` at time `t`.
+    pub fn wake_event(&mut self, t: Ps, topo: u64) {
+        let (en, ready) = self.wake_en.get(&topo).copied().unwrap_or((false, false));
+        if en && !ready {
+            self.wake_due.entry(topo).or_insert(t);
+        }
+    }
+
+    /// A Notification Packet from Router `topo`.
+    pub fn notif(&mut self, topo: u64, code: u8, info: u8) -> Found {
+        let mut f = vec![];
+        if code == crate::ctrl::ev::DP_BW {
+            self.dp_due.remove(&(topo, info));
+            let d = self.dp.entry((topo, info)).or_default();
+            d.pending = d.expect_request;
+            d.expect_request = false;
+        }
+        if code == crate::ctrl::ev::PCIE_WAKE {
+            self.wakes += 1;
+            let (en, ready) = self.wake_en.get(&topo).copied().unwrap_or((false, false));
+            if !en || ready {
+                f.push((Rule::WakeAllowed, format!("Router {topo:x}: PCIE_WAKE with Enumerated State PCIe Wake {en} and Sleep Ready {ready}")));
+            }
+            self.wake_due.remove(&topo);
+        }
+        f
+    }
+
     fn router_write(&mut self, t: Ps, topo: u64, addr: u16, data: &[u32], f: &mut Found) {
         let covers = |dw: usize| (addr as usize) <= dw && dw < addr as usize + data.len();
         let at = |dw: usize| data[dw - addr as usize];
         let base = rtr::TMU_CAP;
+        if covers(rtr::CS_5) {
+            self.wake_en.entry(topo).or_default().0 = at(rtr::CS_5) & 0x10 != 0;
+        }
         let hr_at = self.hr_now(t);
         let p = self.post.entry(topo).or_default();
         if covers(base + tmur::CS_0) {
@@ -307,6 +451,9 @@ impl Ext {
         let covers = |dw: usize| (addr as usize) <= dw && dw < addr as usize + data.len();
         let at = |dw: usize| data[dw - addr as usize];
         let base = rtr::TMU_CAP;
+        if covers(rtr::CS_6) {
+            self.wake_en.entry(topo).or_default().1 = at(rtr::CS_6) & rtr::SLPR != 0;
+        }
         let hr_at = self.hr_now(t);
         let (l, m, h) = (base + tmur::LOCAL_LOW, base + tmur::LOCAL_MID, base + tmur::LOCAL_HIGH_TSPI);
         if covers(l) && covers(m) && covers(h) {
@@ -361,8 +508,21 @@ impl Ext {
         }
     }
 
-    /// Time passes (nothing waits on a timer yet).
-    pub fn advance(&mut self, _t: Ps) -> Found {
-        vec![]
+    /// Time passes: a PCIe Wake event whose Notification did not come.
+    pub fn advance(&mut self, t: Ps) -> Found {
+        let mut f = vec![];
+        let bound = limu("N_wake", crate::router::T_CP_RESPONSE) + SKEW;
+        let dp_bound = limu("G_notify", crate::router::T_CP_RESPONSE) + SKEW;
+        let dp_late: Vec<(u64, u8)> = self.dp_due.iter().filter(|(_, t0)| t > **t0 + dp_bound).map(|(k, _)| *k).collect();
+        for k in dp_late {
+            f.push((Rule::DpBwNotify, format!("Router {:x} adapter {}: no DP_BW Notification after the DPTX acted", k.0, k.1)));
+            self.dp_due.remove(&k);
+        }
+        let late: Vec<u64> = self.wake_due.iter().filter(|(_, t0)| t > **t0 + bound).map(|(k, _)| *k).collect();
+        for k in late {
+            f.push((Rule::WakeSent, format!("Router {k:x}: no PCIE_WAKE Notification after the PCIe Wake event")));
+            self.wake_due.remove(&k);
+        }
+        f
     }
 }

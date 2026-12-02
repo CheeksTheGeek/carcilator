@@ -54,6 +54,8 @@ rule_enum! {
         HotPlugAlternate => ("U4-N7", "USB4 6.8", "an Adapter's Hot Plug Events alternate: never two Hot Plugs or two Hot Unplugs in a row"),
         SeqBit => ("U4-N8", "USB4 6.4.2.7, 6.6", "the Sq bit is 0 unless the Sequence bit capability is enabled; when enabled it flips for each new event that needs an acknowledgment and is kept on retransmission"),
         AckKind => ("U4-N9", "USB4 6.6, 6.4.2.9", "the Connection Manager acknowledges with an Enhanced Notification Acknowledgement (carrying the Sq of the Notification) when the Sequence bit capability is enabled, with a Notification Acknowledgement when it is not"),
+        WakeAllowed => ("U4-N10", "USB4 11.1.4.2", "a Device Router sends a Notification Packet with Event Code PCIE_WAKE only while its Enumerated State PCIe Wake bit is 1b and its Sleep Ready bit is 0b"),
+        WakeSent => ("U4-N11", "USB4 11.1.4.2, Table 6-13 (tCPResponse used as the bound, defined here)", "a Device Router in the Enumerated state whose Upstream PCIe Adapter detects a PCIe Wake event with the Enumerated State PCIe Wake bit 1b and the Sleep Ready bit 0b sends the PCIE_WAKE Notification Packet within tCPResponse (2 ms)"),
         // ---- E: enumeration and configuration (Connection Manager) ---------------------------------------------------------------
         EnumSingleWrite => ("U4-E1", "USB4 8.2.1.1 CM note, CMG 3.2.1", "a Router is enumerated by one Write Request that sets Depth, TopologyID, the CM USB4 Version and the TopologyID Valid bit (DW1..DW4)"),
         EnumFields => ("U4-E2", "USB4 8.2.1.1 CM note", "the enumerating write has a Depth equal to the number of Route String levels, the TopologyID of the Route String it was sent on, the Upstream Adapter value that was read, and a Notification Timeout other than 0"),
@@ -121,6 +123,10 @@ rule_enum! {
         DpHpd => ("U4-G3", "USB4 10.3.4.2.2, Figure 10-8", "an HPD Packet has Length 4, a valid ECC and zero reserved bits"),
         DpClockSync => ("U4-G4", "USB4 10.6.1.3, Figure 10-67", "a DP Clock Sync Packet has Length 20h, zero reserved DWs, FLC[71:0] and a CRC32 over DW1, DW3, DW2, DW7, DW6, DW5, DW4"),
         DpClockPpm => ("U4-G5", "ECN-V2 DP Clock Sync Window Count ppm, USB4 10.6.2.1", "consecutive Window Count values of the DP Clock Sync Packets deviate by at most 10 ppm"),
+        DpBwNotify => ("U4-G6", "USB4 10.7.1, 10.7.3 (tCPResponse used as the bound, defined here)", "a DP IN Adapter sends a DP_BW Notification Packet (Event Info = its Adapter Number) within tCPResponse (2 ms) after the DPTX enabled DP BW Allocation Mode or wrote REQUESTED_BW"),
+        DpBwAlloc => ("U4-G7", "USB4 10.7.2.1, 10.7.3 CM note", "the Allocated BW a Connection Manager writes for a DP IN Adapter does not exceed the Estimated BW it wrote for that Adapter"),
+        DpBwHandshake => ("U4-G8", "USB4 10.7.3, Figure 10-70", "a DP IN Adapter clears DPTX Req only after the Connection Manager set CM Ack; the Connection Manager sets CM Ack only for a pending request and clears it only after it read DPTX Req as 0b"),
+        DpBwShared => ("U4-G9", "USB4 10.7.2.1 CM note", "the Allocated BW of all DP IN Adapters of the Domain together does not exceed the bandwidth the DP tunnels may use (declared by the harness: the Estimated BW of an Adapter is the available bandwidth plus what is allocated to it)"),
         // ---- I: host interface -----------------------------------------------------------------------------------------------------------
         E2eFormat => ("U4-I1", "USB4 12.2.1, Tables 12-2..12-5", "an E2E Credit Grant / Sync Packet is PDF Fh, SuppID 0, Length 04h, with a valid ECC, zero reserved bits and a Credits value below 8192"),
         E2eCredit => ("U4-I2", "USB4 12.2.2.3", "a Tunneled Packet of a Raw Mode ring with E2E flow control is sent only while the granted credits exceed the credits consumed"),

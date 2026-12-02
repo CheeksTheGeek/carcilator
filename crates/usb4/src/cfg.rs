@@ -264,6 +264,15 @@ pub mod dpa {
     pub const CS_9: usize = 9;
     pub const CS_13: usize = 13;
     pub const LEN: usize = 14;
+    /// DP_STATUS (ADP_DP_CS_6): Allocated BW in bits 31:24 (Connection Manager, 10.7.3).
+    pub const STATUS: usize = 6;
+    /// ADP_DP_CS_2 of a DP IN Adapter: CM Ack bit 10, Granularity 12:11, Group_ID 15:13, CM BW Allocation Mode Support bit 20, Estimated BW 31:24.
+    pub const ACK: u32 = 1 << 10;
+    pub const CMMS: u32 = 1 << 20;
+    pub const GR_SHIFT: u32 = 11;
+    /// ADP_DP_CS_8: Requested BW 7:0, DPTX BW Allocation Mode Enable bit 30, DPTX Req bit 31.
+    pub const DPME: u32 = 1 << 30;
+    pub const DR: u32 = 1 << 31;
     pub const AE: u32 = 1 << 30;
     pub const VE: u32 = 1 << 31;
 }
@@ -399,6 +408,11 @@ pub fn adapter_space(p: &AdpParams) -> Space {
             Kind::DpIn | Kind::DpOut | Kind::DpOutAux => {
                 s.regs[adp::CAPS] = id << 8;
                 s.set_acc(adp::CAPS + dpa::CS_0, dpa::AE | dpa::VE | (0x7f << 16), 0, 0);
+                if p.kind == Kind::DpIn {
+                    // the Connection Manager's bandwidth management fields (10.7.3, Table 8-16)
+                    s.set_acc(adp::CAPS + dpa::CS_2, 0x7 | 8 | (7 << 7) | dpa::ACK | (3 << dpa::GR_SHIFT) | (7 << 13) | (0xf << 16) | dpa::CMMS | (0xff << 24), 0, 0);
+                    s.set_acc(adp::CAPS + dpa::STATUS, 0xff << 24, 0, 0);
+                }
                 s.regs[adp::CAPS + dpa::CS_1] = 8 | (8 << 11);
             }
             _ => {

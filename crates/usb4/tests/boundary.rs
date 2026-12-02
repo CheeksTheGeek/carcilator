@@ -279,6 +279,27 @@ fn time_posting_applied_before_the_host_router_time_is_early_beyond_the_observat
 }
 
 #[test]
+fn dp_bw_and_pcie_wake_notifications_are_due_within_tcpresponse_plus_the_observation_skew() {
+    use usb4::cfg::rtr;
+    use usb4::chk_ext::DptxEvent;
+    for (after, bad) in [(2 * MS + 50 * US, false), (2 * MS + 50 * US + 1, true)] {
+        let mut w = W::new();
+        w.c.dptx_event(10 * MS, 0, 6, DptxEvent::Request(5));
+        w.c.advance(10 * MS + after);
+        assert_eq!(rules(&w) == vec![Rule::DpBwNotify], bad, "DP after {after}: {:?}", rules(&w));
+        assert!(bad || rules(&w).is_empty());
+        let mut w = W::new();
+        w.enumerate(&[], 9, 12);
+        w.write_router(&[], rtr::CS_5 as u16, vec![0x10], 5);
+        let t0 = w.t + US;
+        w.c.wake_event(t0, 0);
+        w.c.advance(t0 + after);
+        assert_eq!(rules(&w) == vec![Rule::WakeSent], bad, "wake after {after}: {:?}", rules(&w));
+        assert!(bad || rules(&w).is_empty());
+    }
+}
+
+#[test]
 fn host_router_reset_bit_clears_within_500_ms() {
     use usb4::nhi_regs as nr;
     for (after, bad) in [(500 * MS, false), (500 * MS + 1, true)] {

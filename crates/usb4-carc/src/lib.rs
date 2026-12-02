@@ -46,6 +46,8 @@ fn stream_of(router: usize, adp: u8) -> Option<usize> {
 /// Actions the Connection Manager thread asks of the environment.
 pub enum Act {
     Link(usize, bool),
+    /// A PCIe Wake event behind the Router with this index (enumeration order) and TopologyID.
+    Wake(usize, u64),
     /// Enhanced Uni-Directional time synchronization with this DirSwitchN is on for the Link.
     Tmu(usize, u8),
     Traffic(Plan),
@@ -73,6 +75,8 @@ pub struct Summary {
     pub drom_ok: usize,
     pub tunnels: usize,
     pub hot_plugs: u32,
+    /// Time Posting operations completed (7.6.3).
+    pub posts: u32,
     /// USB3 bandwidth negotiations completed (9.1.2).
     pub bw_nego: u32,
     pub log: Vec<String>,
@@ -174,6 +178,8 @@ pub struct Opts {
     pub notmu: bool,
     /// A defect of the Connection Manager (`+USB4_CMFAULT=n`, `usb4::cm::Cm::bw_fault`).
     pub cmfault: u32,
+    /// `+USB4_WAKE=n`: 1 the Connection Manager enables the Enumerated State PCIe Wake bit of Device 1 and a PCIe Wake event happens there, 2 the same without enabling the bit.
+    pub wake: u32,
     /// Packets in flight per direction of a tunnel (`+USB4_INFLIGHT`): the Router's back pressure holds the sources, the credits bound the rest.
     pub inflight: usize,
 }
@@ -194,6 +200,12 @@ fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, kind: traffic::Kind, dev: usize, id
     };
     let t = t.map_err(|e| format!("{name} tunnel: {e:?}"))?;
     sum.tunnels += 1;
+    if kind == traffic::Kind::Pcie && o.tfault == 18 {
+        // the Time Disruption bit of the Host Router is set: a Parameter Generator must not answer a PTM Request (11.2.4.1)
+        let off = (usb4::cfg::rtr::TMU_CAP + usb4::cfg::tmur::CS_0) as u16;
+        let v = cm.read(&[], usb4::ctrl::Cs::Router, 0, off, 1).map_err(|e| format!("{e:?}"))?[0];
+        cm.write(&[], usb4::ctrl::Cs::Router, 0, off, &[v | usb4::cfg::tmur::TD]).map_err(|e| format!("{e:?}"))?;
+    }
     if kind == traffic::Kind::Usb3 {
         // the Internal USB3 Host Controller negotiates its bandwidth with the Connection Manager (Figures 9-12, 9-13): twice, growing the allocation
         for (up, down) in [(200, 400), (600, 800)] {
@@ -202,7 +214,7 @@ fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, kind: traffic::Kind, dev: usize, id
         }
     }
     let fault = match (kind, o.tfault) {
-        (traffic::Kind::Pcie, 1..=4) | (traffic::Kind::Usb3, 5..=7 | 14 | 15) | (traffic::Kind::Dp, 9..=13) => o.tfault,
+        (traffic::Kind::Pcie, 1..=4 | 16..=18) | (traffic::Kind::Usb3, 5..=7 | 14 | 15) | (traffic::Kind::Dp, 9..=13) => o.tfault,
         _ => 0,
     };
     let count = if kind == traffic::Kind::Dp { o.pkts.max(12) } else { o.pkts };
@@ -244,6 +256,28 @@ fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
         return Err(format!("enumerated {} Routers, expected 3 ({:?})", cm.routers.len(), cm.log));
     }
     sum.drom_ok = cm.routers.iter().filter(|r| r.drom.is_some() && r.drom_defects.is_empty()).count();
+    if o.scen != 2 {
+        // Time Posting (7.6.3, CTS Time Posting #1 and #3): Device 1 immediately, Device 2 400 us ahead of the Host Router Time
+        let day15: u64 = 15 * 24 * 3600 * 1_000_000_000;
+        let lt = cm.post_time(1, day15, 1, 20 * MS).map_err(|e| format!("Time Posting: {e:?}"))?;
+        if lt < day15 {
+            return Err(format!("Time Posting: LocalTime {lt} below the Post Local Time"));
+        }
+        let hr = cm.read_local_time(0).map_err(|e| format!("Time Posting: {e:?}"))?;
+        cm.post_time(2, 3_600_000_000_000, hr + 400_000, 20 * MS).map_err(|e| format!("Time Posting: {e:?}"))?;
+        sum.posts += 2;
+    }
+    if o.wake != 0 && o.scen != 2 {
+        // PCIe Wake in the Enumerated state (11.1.4.2): the Connection Manager enables it on Device 1 (not for `+USB4_WAKE=2`), the PCIe device behind Device 1 wakes
+        let path = cm.routers[1].path.clone();
+        if o.wake == 1 {
+            let cs5 = cm.read(&path, usb4::ctrl::Cs::Router, 0, usb4::cfg::rtr::CS_5 as u16, 1).map_err(|e| format!("{e:?}"))?[0];
+            cm.write(&path, usb4::ctrl::Cs::Router, 0, usb4::cfg::rtr::CS_5 as u16, &[cs5 | 0x10]).map_err(|e| format!("{e:?}"))?;
+        }
+        let topo = cm.routers[1].route().topo;
+        cm.io.acts.push(Act::Wake(1, topo));
+        cm.pump(6 * MS);
+    }
     if o.scen != 2 && !o.notmu {
         for dev in 1..=2usize {
             // the Link is declared before the Follow-Up Packets can start (the DFP is enabled last), and withdrawn when the Router does not take part
@@ -376,6 +410,9 @@ pub struct Usb4Env {
     p_loc_rdy: Vec<usize>,
     p_tap: [usize; 4],
     p_lu: usize,
+    p_wake: usize,
+    wake_out: u64,
+    wake_clk: u32,
     hi_out: OutQ,
     loc_out: Vec<OutQ>,
     hi_in: In,
@@ -433,6 +470,7 @@ impl Foreign for Usb4Env {
             traffic_ms: num("USB4_TRAFFIC_MS=", 600),
             notmu: init.test_plusarg("USB4_NOTMU"),
             cmfault: num("USB4_CMFAULT=", 0) as u32,
+            wake: num("USB4_WAKE=", 0) as u32,
             inflight: num("USB4_INFLIGHT=", 64) as usize,
         };
         let burst = o.burst;
@@ -473,6 +511,9 @@ impl Foreign for Usb4Env {
             p_loc_rdy: LOCALS.iter().map(|(n, _, _)| idx_in(init, &format!("{n}_rdy"))).collect(),
             p_tap: [idx_in(init, "t0d"), idx_in(init, "t0u"), idx_in(init, "t1d"), idx_in(init, "t1u")],
             p_lu: idx_out(init, "lu"),
+            p_wake: idx_out(init, "wake"),
+            wake_out: 0,
+            wake_clk: 0,
             hi_out: OutQ::default(),
             loc_out: (0..LOCALS.len()).map(|_| OutQ::default()).collect(),
             hi_in: In::default(),
@@ -504,6 +545,7 @@ impl Foreign for Usb4Env {
             io.set_output(*p, 0);
         }
         io.set_output(self.p_lu, 0);
+        io.set_output(self.p_wake, 0);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -573,6 +615,13 @@ impl Foreign for Usb4Env {
             io.set_output(self.p_loc_rx[s], w);
         }
         io.set_output(self.p_lu, self.lu);
+        if self.wake_clk > 0 {
+            self.wake_clk -= 1;
+            if self.wake_clk == 0 {
+                self.wake_out = 0;
+            }
+        }
+        io.set_output(self.p_wake, self.wake_out);
         self.report(t, io);
     }
 }
@@ -614,12 +663,23 @@ impl Usb4Env {
                             for (link, dir, hop, proto) in plan.declares() {
                                 self.chk.declare_path(link, dir, hop, proto);
                             }
+                            if plan.kind == traffic::Kind::Pcie
+                                && let Some((l, d, h)) = plan.dirs[0].links.first().copied()
+                            {
+                                // the Host Router's PTM function is the Parameter Generator of the PCIe tunnel
+                                self.chk.ptm_declare(l, d, h, usb4::chk_ext::PtmRole::Generator { router: 0 });
+                            }
                             self.traffic.start(t, plan);
                         }
                         Act::PathRemoved(v) => {
                             for (l, d, h) in v {
                                 self.chk.path_removed(l, d, h);
                             }
+                        }
+                        Act::Wake(idx, topo) => {
+                            self.wake_out |= 1 << idx;
+                            self.wake_clk = 8;
+                            self.chk.wake_event(t, topo);
                         }
                         Act::Done => self.done_acked = true,
                     }
@@ -673,13 +733,15 @@ impl Usb4Env {
                     let s = self.summary.clone().unwrap().unwrap();
                     let st = &self.chk.stats;
                     io.print(&format!(
-                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} bw_nego={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} itps={} nhi_bar={} nhi_irqs={} max_inflight={}\n",
+                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} posts={} bw_nego={} wakes={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} itps={} nhi_bar={} nhi_irqs={} max_inflight={}\n",
                         self.name,
                         s.routers,
                         s.drom_ok,
                         s.tunnels,
                         s.hot_plugs,
+                        s.posts,
                         s.bw_nego,
+                        self.chk.ext.wakes(),
                         self.traffic.counters(),
                         st.grants,
                         st.syncs,

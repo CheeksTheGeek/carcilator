@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use usb4::Rule;
 use usb4::cfg::{Kind, PathEntry, adp, rtr, tmur};
 use usb4::cfg::usb3 as usb3c;
+use usb4::cfg::dpa as dpc;
 use usb4::chk::Proto;
 use usb4::chk_proto::TsKind;
 use usb4::drom::{self, Drom};
@@ -422,6 +423,40 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             let mut b = vec![0u8; 16];
             b[12] = 1;
             w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &b));
+        }
+        DpBwNotify => {
+            w.c.dptx_event(w.t, 0, 6, usb4::chk_ext::DptxEvent::Request(5));
+            w.step(3_000);
+            w.c.advance(w.t);
+        }
+        DpBwAlloc => {
+            w.adp_kind(&[], 6, Kind::DpIn, 1);
+            w.adp_write(&[], 6, (adp::CAPS + dpc::CS_2) as u16, vec![5 << 24], 2);
+            w.adp_write(&[], 6, (adp::CAPS + dpc::STATUS) as u16, vec![6 << 24], 3);
+        }
+        DpBwHandshake => {
+            w.adp_kind(&[], 6, Kind::DpIn, 1);
+            w.adp_write(&[], 6, (adp::CAPS + dpc::CS_2) as u16, vec![dpc::ACK], 2);
+        }
+        DpBwShared => {
+            w.c.dp_capacity(10);
+            for (i, a) in [6u8, 7].into_iter().enumerate() {
+                w.adp_kind(&[], a, Kind::DpIn, 1 + i as u8);
+                w.adp_write(&[], a, (adp::CAPS + dpc::CS_2) as u16, vec![20 << 24], 2);
+                w.adp_write(&[], a, (adp::CAPS + dpc::STATUS) as u16, vec![6 << 24], 3);
+            }
+        }
+        WakeAllowed => {
+            w.enumerate(&[], 9, 12);
+            w.c.wake_event(w.t, 0);
+            w.hi(Dir::Up, &Ctrl { route: Route { cm: true, rsvd: 0, topo: 0 }, body: Body::Notif { code: ev::PCIE_WAKE, info: 0, sq: false, pg: 0 } });
+        }
+        WakeSent => {
+            w.enumerate(&[], 9, 12);
+            w.write_router(&[], rtr::CS_5 as u16, vec![0x10], 5);
+            w.c.wake_event(w.t, 0);
+            w.step(3_000);
+            w.c.advance(w.t);
         }
         PtmFormat | PtmParams | PtmEcho | PtmSilent => {
             use usb4::chk_ext::PtmRole;

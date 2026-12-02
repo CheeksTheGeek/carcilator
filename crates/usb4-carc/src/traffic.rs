@@ -12,7 +12,7 @@ use usb4::cm::{PathHop, Tunnel};
 use usb4::net::Dir;
 use usb4::router::{Ps, US};
 use usb4::tlp::Tlp;
-use usb4::{dp, pcie, usb3 as u3};
+use usb4::{dp, pcie, ptm, usb3 as u3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -107,6 +107,8 @@ pub struct Traffic {
     pub pkts: u32,
     pub burst: bool,
     pub aux_replies: u32,
+    /// PTM ResponseD messages sent (11.2.4).
+    pub ptm: u32,
     /// Packets in flight per direction at most (sent, not yet received at the far end); `+USB4_INFLIGHT`.
     pub inflight: usize,
     /// The largest number of packets in flight in one direction seen.
@@ -121,7 +123,7 @@ fn new_sink() -> ::dp::sink::Sink {
 
 impl Traffic {
     pub fn new(seed: u64, burst: bool, inflight: usize) -> Traffic {
-        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0, inflight, max_inflight: 0 }
+        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0, ptm: 0, inflight, max_inflight: 0 }
     }
 
     pub fn start(&mut self, t: Ps, plan: Plan) {
@@ -149,7 +151,7 @@ impl Traffic {
     }
 
     pub fn counters(&self) -> String {
-        format!("pcie_ok={} usb3_ok={} dp_ok={} bad={} tun_pkts={} aux_replies={}", self.ok[0], self.ok[1], self.ok[2], self.bad, self.pkts, self.aux_replies)
+        format!("pcie_ok={} usb3_ok={} dp_ok={} bad={} tun_pkts={} aux_replies={} ptm={}", self.ok[0], self.ok[1], self.ok[2], self.bad, self.pkts, self.aux_replies, self.ptm)
     }
 
     /// A packet arrived at stream `stream`; returns packets to send in reply (the DP sink's AUX replies).
@@ -237,11 +239,12 @@ impl Traffic {
                 let at = match a.plan.fault {
                     12 => 6,
                     13 => 1,
+                    16 | 17 => 4,
                     _ => 2,
                 };
                 let want_dir = match a.plan.fault {
                     9 | 10 => 1,
-                    11..=13 => 0,
+                    11..=13 | 16 | 17 => 0,
                     _ => d,
                 };
                 let fault = if a.plan.fault != 0 && !a.fault_done && n == at && d == want_dir { a.plan.fault } else { 0 };
@@ -250,6 +253,9 @@ impl Traffic {
                 }
                 let pkts = gen_packets(a.plan.kind, d, &e, &mut a.rng, &mut a.seq[d], &mut a.window, fault);
                 for (p, want) in pkts {
+                    if a.plan.kind == Kind::Pcie && matches!(ptm::classify(&p.payload), Some(Ok(ptm::Msg::ResponseD { .. }))) {
+                        self.ptm += 1;
+                    }
                     sends.push((e.src, p.to_dws()));
                     a.expect[d].push_back(want);
                     self.max_inflight = self.max_inflight.max(a.expect[d].len());
@@ -284,6 +290,26 @@ fn remap(p: Tlp, dst_hop: u8) -> (Tlp, Tlp) {
 fn gen_packets(kind: Kind, d: usize, e: &PathEnds, rng: &mut Rng, seq: &mut u16, window: &mut u32, fault: u32) -> Vec<(Tlp, Tlp)> {
     let mut out: Vec<(Tlp, Tlp)> = vec![];
     match kind {
+        Kind::Pcie if *seq % 8 == 5 => {
+            // a PTM exchange (11.2.4): the device asks (PTM Request), the Parameter Generator answers (PTM ResponseD with the TMU_to_PTM Parameters)
+            if d == 0 {
+                let tmu0 = 5_000_000 + *seq as u64 * 1_000;
+                let tmu1 = tmu0 + 8_000_000;
+                let f = |t: u64| t + 777 + t / 40_000;
+                let mut params = ptm::params(tmu0, f(tmu0), tmu1, f(tmu1)).expect("PTM samples");
+                if fault == 16 {
+                    params.a = 0;
+                }
+                let mut p = ptm::response_d(e.src_hop, *seq & 0xfff, 0x5620, 0, &params);
+                if fault == 17 {
+                    p.payload[25] ^= 1;
+                }
+                out.push(remap(p, e.dst_hop));
+            } else {
+                out.push(remap(ptm::request(e.src_hop, *seq & 0xfff, 0x5620, 0), e.dst_hop));
+            }
+            *seq = seq.wrapping_add(1);
+        }
         Kind::Pcie => {
             let pick = rng.below(4);
             let dllps: Vec<[u8; 4]> = (0..(rng.below(2)) as usize + usize::from(pick == 1)).map(|i| [0x00, 0, 0, (*seq as u8).wrapping_add(i as u8)]).collect();

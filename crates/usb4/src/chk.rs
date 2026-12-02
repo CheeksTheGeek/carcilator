@@ -143,7 +143,7 @@ pub struct Checker {
     tmu_unsup: BTreeSet<u64>,
     ids_out: BTreeMap<(u64, u8), (u32, Ps)>,
     ids_blk: Option<(usize, Vec<u32>)>,
-    pub(crate) ext: crate::chk_ext::Ext,
+    pub ext: crate::chk_ext::Ext,
     /// The Host Interface programming interface (Memory BAR accesses, interrupt causes and messages, the DVSEC).
     pub nhi: crate::chk_nhi::NhiChk,
 }
@@ -496,6 +496,23 @@ impl Checker {
 
     // ---- time -------------------------------------------------------------------------------------------------------------------
 
+    /// The harness declares the bandwidth (in units of the DP BW Granularity) the DP tunnels of the Domain may use together.
+    pub fn dp_capacity(&mut self, units: u32) {
+        self.ext.dp_capacity(units);
+    }
+
+    /// The DPTX behind the DP IN Adapter `adp` of the Router with this TopologyID enabled DP BW Allocation Mode or wrote REQUESTED_BW.
+    pub fn dptx_event(&mut self, t: Ps, topo: u64, adp: u8, ev: crate::chk_ext::DptxEvent) {
+        self.advance(t);
+        self.ext.dptx_event(t, topo, adp, ev);
+    }
+
+    /// The harness injected a PCIe Wake event at the Upstream PCIe Adapter of the Router with this TopologyID.
+    pub fn wake_event(&mut self, t: Ps, topo: u64) {
+        self.advance(t);
+        self.ext.wake_event(t, topo);
+    }
+
     /// The harness declares a Path that carries the PTM ResponseD messages of the PTM function of a Router.
     pub fn ptm_declare(&mut self, link: usize, dir: Dir, hop: u8, role: crate::chk_ext::PtmRole) {
         self.ext.ptm_declare(link, dir, hop, role);
@@ -538,6 +555,8 @@ impl Checker {
         self.t = self.t.max(t);
         let t = self.t;
         let f = self.nhi.advance(t);
+        self.put_ext(f);
+        let f = self.ext.advance(t);
         self.put_ext(f);
         // Credit Grant Records every tCredits; first record after the Link became Active
         let mut late = vec![];
@@ -1065,6 +1084,8 @@ impl Checker {
     }
 
     fn notif(&mut self, t: Ps, topo: u64, code: u8, info: u8, sq: bool, pg: u8) {
+        let f = self.ext.notif(topo, code, info);
+        self.put_ext(f);
         let bad_info = code == ev::ROP_CMPLT && info > 3;
         if !ev::ALL.contains(&code) || bad_info || pg != 0 {
             self.v(Rule::NotifFields, format!("Notification code {code} info {info} PG {pg}"));

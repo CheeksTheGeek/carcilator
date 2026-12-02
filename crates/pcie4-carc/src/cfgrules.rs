@@ -397,7 +397,8 @@ mod tests {
         let m1 = image_pf(&m, 1);
         let vf = image_vf(&m, 4, 0, 0x800);
         let sr = sriov_cap(&m);
-        let cases: Vec<(&str, Box<dyn Fn(pcie_rev::SpecRev) -> Vec<Violation> + '_>)> = vec![
+        type Case<'a> = (&'a str, Box<dyn Fn(pcie_rev::SpecRev) -> Vec<Violation> + 'a>);
+        let cases: Vec<Case<'_>> = vec![
             ("CS-HDR-01", Box::new(|r| check_at(&mutate(&mbase, 0x0c, |v, r| (v & !(1 << 23), r)), FnKind::Pf(0), &m, r))),
             ("CS-HDR-01", Box::new(|r| check_at(&mutate(&base, 0x0c, |v, r| (v | 1 << 23, r)), FnKind::Pf(0), &c, r))),
             ("CS-HDR-02", Box::new(|r| check_at(&mutate(&vf, 0x00, |_, r| (0x9064_ffff, r)), FnKind::Vf, &m, r))),

@@ -1064,7 +1064,7 @@ mod tests {
         t.p.rx_standby_status = false;
         let n = n_or_1(500, t.m.width, t.m.rate) as u64;
         // a symbol rides on every PCLK in which TxDataValid is high (one in `n`)
-        let mut feed = |t: &mut Tb, ticks: u64, id: u8| {
+        let feed = |t: &mut Tb, ticks: u64, id: u8| {
             let mut sym = ts(id).into_iter().cycle();
             for _ in 0..ticks {
                 if (t.cyc + 1) % n == 0 {
@@ -1106,7 +1106,7 @@ mod tests {
             t.p.rx_standby_status = false;
             t.ticks(6);
             let n = n_or_1(500, t.m.width, t.m.rate) as u64;
-            let mut feed = |t: &mut Tb, ticks: u64, link: u8, id: u8| {
+            let feed = |t: &mut Tb, ticks: u64, link: u8, id: u8| {
                 let k = link == 0xF7;
                 let mut sym = [(0xBCu8, true), (link, k), (link, k), (0x40, false), (0x02, false), (0x00, false)].into_iter().chain([(id, false); 10]).cycle();
                 for _ in 0..ticks {

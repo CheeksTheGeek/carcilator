@@ -368,10 +368,10 @@ impl Flit6Link {
             self.popped += n as u64;
             self.seq = if self.seq >= 1023 { 1 } else { self.seq + 1 };
             dlp = Dlp { usage: USAGE_PAYLOAD, prior_payload: self.prior, seq: self.seq, ..Default::default() };
-            if let Some((FlitFault::SeqZero, at)) = self.fault {
-                if self.stats.payload_flits_tx == at {
-                    fdlp = Some(Dlp { seq: 0, ..dlp });
-                }
+            if let Some((FlitFault::SeqZero, at)) = self.fault
+                && self.stats.payload_flits_tx == at
+            {
+                fdlp = Some(Dlp { seq: 0, ..dlp });
             }
             self.prior = true;
             self.any_payload = true;
@@ -384,25 +384,26 @@ impl Flit6Link {
             // IDLE flit: all-zero DLP bytes
             dlp = Dlp::default();
         }
-        if let Some((FlitFault::Crc, at)) = self.fault {
-            if n > 0 && self.stats.payload_flits_tx == at + 1 {
-                // flip a TL bit and let the FEC be computed over the flipped flit: the CRC fails, the ECC groups are consistent
-                tl[100] ^= 0x40;
-                let mut f = build_flit(&tl, &dlp);
-                // build_flit computed the CRC over the flipped bytes: put the CRC of the original bytes back, then the FEC again
-                tl[100] ^= 0x40;
-                let good = build_flit(&tl, &dlp);
-                f[super::flitio::CRC_OFF..super::flitio::CRC_OFF + 8].copy_from_slice(&good[super::flitio::CRC_OFF..super::flitio::CRC_OFF + 8]);
-                crate::flit6_codec::flit6_ecc_encode(&mut f);
-                self.stats.flits_tx += 1;
-                let lanes = self.enc.flit(&f);
-                for (l, v) in lanes.iter().enumerate() {
-                    self.fifo[l].extend(v.iter().map(|&b| b as u16));
-                }
-                return;
+        if let Some((FlitFault::Crc, at)) = self.fault
+            && n > 0
+            && self.stats.payload_flits_tx == at + 1
+        {
+            // flip a TL bit and let the FEC be computed over the flipped flit: the CRC fails, the ECC groups are consistent
+            tl[100] ^= 0x40;
+            let mut f = build_flit(&tl, &dlp);
+            // build_flit computed the CRC over the flipped bytes: put the CRC of the original bytes back, then the FEC again
+            tl[100] ^= 0x40;
+            let good = build_flit(&tl, &dlp);
+            f[super::flitio::CRC_OFF..super::flitio::CRC_OFF + 8].copy_from_slice(&good[super::flitio::CRC_OFF..super::flitio::CRC_OFF + 8]);
+            crate::flit6_codec::flit6_ecc_encode(&mut f);
+            self.stats.flits_tx += 1;
+            let lanes = self.enc.flit(&f);
+            for (l, v) in lanes.iter().enumerate() {
+                self.fifo[l].extend(v.iter().map(|&b| b as u16));
             }
+            return;
         }
-        let f = build_flit(&tl, &fdlp.as_ref().unwrap_or(&dlp));
+        let f = build_flit(&tl, fdlp.as_ref().unwrap_or(&dlp));
         self.stats.flits_tx += 1;
         let lanes = self.enc.flit(&f);
         for (l, v) in lanes.iter().enumerate() {

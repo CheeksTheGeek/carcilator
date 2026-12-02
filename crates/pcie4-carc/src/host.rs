@@ -524,6 +524,11 @@ impl Host {
     }
 
     /// Idle `n` engine clocks (serving the endpoint meanwhile).
+    /// Engine clocks per `user_clk` cycle: [`Host::idle`] takes engine clocks, so `idle(cycles * step())` idles `cycles` user clock cycles.
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+
     pub async fn idle(&mut self, n: u64) {
         for _ in 0..n.div_ceil(self.step) {
             self.tick().await;

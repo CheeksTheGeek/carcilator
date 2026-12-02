@@ -114,7 +114,7 @@ async fn cto_fault(h: &mut Host) -> Result<(), String> {
     h.mem_write(bar + REG + 12, &wr(0)).await?;
     h.mem_write(bar + REG + 16, &wr(1)).await?; // GO: the endpoint reads 64 bytes, the host never answers
     let idle = (hi_us + 2_000) * u64::from(khz) / 1000;
-    h.idle(idle).await;
+    h.idle(idle * h.step()).await;
     h.print(&format!("PCIE4: cto_fault: the host swallowed {} read request(s), idled {idle} user_clk cycles (Completion Timeout Value {value:04b})", 1_000 - h.drop_reads));
     Ok(())
 }

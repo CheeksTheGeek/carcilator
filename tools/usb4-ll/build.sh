@@ -4,7 +4,7 @@
 # crates/usb4-ll-carc as the foreign-module crate.
 # Usage: tools/usb4-ll/build.sh <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
 # Run:   taskset -c 1-15,17-31 timeout N <out dir>/obj/Vtb [+PLUSARGS]
-# Env: U4L_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is usb4ll-<name>),
+# Env: U4L_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is <U4L_TARGET_PREFIX, default usb4ll>-<name>), BUILD_AS (address-space cap of the build, default 32 GiB),
 #      CARC (carcilator binary), CARC_SRC (Carcilator source tree the binary was built from), CPUS (default 1-15,17-31), TMPDIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -28,11 +28,11 @@ python3 -I "$HERE/tools/usb4-ll/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/usb4_ll_ref"
 export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=4 CARCILATOR_CODEGEN=native CARGO_PROFILE_RELEASE_DEBUG=0
 # one target dir per testbench (a dir shared by different designs handed back another design's binary)
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${U4L_TARGET_ROOT:-/mnt/bulk/carc-target}/usb4ll-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${U4L_TARGET_ROOT:-/mnt/bulk/carc-target}/${U4L_TARGET_PREFIX:-usb4ll}-$NAME}
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usb4ll/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
-taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
+prlimit --as=${BUILD_AS:-34359738368} -- taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
   "$OUT/shell.sv" "$RTL/usb4_ll_ref.sv" "$RTL/tb_usb4_ll.sv" \
   --rust-dep usb4-ll-carc="$HERE/crates/usb4-ll-carc"

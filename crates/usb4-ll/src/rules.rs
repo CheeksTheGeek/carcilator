@@ -58,6 +58,12 @@ rule_enum! {
         TrainTs2Count => ("U4L-T4", "USB4 Table 4-32 transition 6", "a lane sends at least 16 TS2 (Gen 2) / 8 TS2 (Gen 3) before it leaves Training.TS2 for CL0"),
         TrainOrder => ("U4L-T5", "USB4 Figure 4-11, Table 4-32", "the Training sub-states follow LOCK1, LOCK2, TS1, TS2, CL0: a lane that starts Training sends SLOS1 first; TS1 follows SLOS2; TS2 follows TS1"),
 
+        // ---- D: lane skew and Gen 2 / Gen 3 training timers ---------------------------------------------------------------------------------------
+        TxSkew => ("U4L-D1", "USB4 Table 3-2, Table 3-22 (LANE_TO_LANE_SKEW), CTS TD 4.020", "the enabled transmitters of one Port start together and send their De-skew Ordered Sets / De-skew Block with a lane-to-lane skew of at most 26 ns"),
+        SpuriousTraining => ("U4L-D2", "USB4 4.2.1.4, 4.4.2 Table 4-67, 4.4.4 (CTS TD 4.043)", "a Lane Adapter in CL0 goes to Training (Gen 2 / Gen 3) or a Port starts Gen 4 Link Recovery only for a defined cause: an SLOS or a Link error received, or a Connection Manager request; a skew within the 44 ns the receiver has to tolerate is no cause"),
+        TrainAbort => ("U4L-D3", "USB4 4.2.1.3.3, Table 4-73 (tTrainingAbort1, tTrainingAbort2)", "a Port that does not reach CL0 disconnects (SBTX low for tDisconnectTx) no earlier than tTrainingAbort1 (1 s from CLd) / tTrainingAbort2 (100 ms otherwise) after Training began, and does disconnect (no later than 3/2 of it, defined here)"),
+        TrainTimeout => ("U4L-D4", "USB4 4.4.2 Table 4-67 (TE), Table 4-73 (tTrainingError)", "a Gen 2 / Gen 3 Adapter that entered Training from CL0 / CL1 / CL2 and is not in CL0 tTrainingError (480 us .. 700 us) after sending its first SLOS1 goes back to Training.LOCK1"),
+
         // ---- G: Gen 4 --------------------------------------------------------------------------------------------------------------------------
         Ts4Cursor => ("U4L-G1", "USB4 Tables 4-41 .. 4-44 (Cursor)", "the Gen 4 Training Sequence header starts with Cursor 7E0h in PAM2"),
         Ts4Indication => ("U4L-G2", "USB4 Tables 4-41 .. 4-44", "the Indication of a Gen 4 TS is a defined value (TS1 1h / 2h, TS2 3h / 4h, TS3 5h / 6h, TS4 F0h) and the field after it is its bitwise complement"),
@@ -88,9 +94,41 @@ rule_enum! {
         RecoveryAbort => ("U4L-R2", "USB4 4.4.7, Table 4-73 (tRecoveryAbort)", "a Port whose Link is not in CL0 tRecoveryAbort (10 ms) after it sent ELT_Recovery drives SBTX low (Disconnect)"),
         RecoveryGen => ("U4L-R3", "USB4 4.4.7", "ELT_Recovery is sent only on a Gen 4 Link in CL0 (Gen 4 Link Recovery is not applicable to Gen 2 / Gen 3 Links)"),
 
+        RecoveryRxErr => ("U4L-R4", "USB4 4.4.7, 4.4.2 Table 4-67 (RDE, DBE, OSE), Table 4-73 (tRecoveryRxErr)", "a Port that detects an uncorrectable RS-FEC block at Gen 4 initiates a Gen 4 Link Recovery and sends the last bit of its ELT_Recovery within tRecoveryRxErr (150 us) of the error"),
+        RecoveryTlPause => ("U4L-R5", "USB4 4.4.7, Equation 4-12 (tRecoveryTLPause = PENDING_HP_TIMER - 7 us, 13 us)", "the Port that starts a Gen 4 Link Recovery because of an error stops scheduling Transport Layer Packets other than Idle Packets within tRecoveryTLPause (13 us) of the initiation"),
+
         // ---- H: Gen 4 low power -----------------------------------------------------------------------------------------------------------------
         Cl4OffCount => ("U4L-H1", "USB4 4.2.1.6.2.2, 4.3.2.6.1", "a Gen 4 CLx entry sends 126 CL_OFF Ordered Sets with Index 0t and a CLx State of 1t or 2t, the same on every active transmitter, before the transmitter goes off"),
         Cl4TxOff => ("U4L-H2", "USB4 4.2.1.6.2.2, Table 4-73 (tTxOff)", "every Gen 4 transmitter is in electrical idle within tTxOff (150 ns) after its last CL_OFF Ordered Set"),
+
+        Cl4OffIndex => ("U4L-H3", "USB4 4.2.1.6.2.2, 4.3.2.6.1", "with N Re-timers on the Link a Gen 4 CLx entry sends, after the 126 CL_OFF with Index 0t, 126 CL_OFF with Index 1t, 2t .. Nt in this order, each run with the same CLx State"),
+        Cl4LfpsEnable => ("U4L-H4", "USB4 4.2.1.6.2.2, Table 4-73 (tEnterLFPS1)", "a Port whose transmitters went off for a CLx state enables LFPS transmission tEnterLFPS1 (400 ns .. 500 ns) after shutting down Lane 0, never earlier"),
+        Cl0sExitOs => ("U4L-H5", "USB4 4.2.1.6.5.1.2 steps 1, 3 .. 5 (CL0s Phase, Table 4-64)", "the CL0s (RX) Port answers a CL0s exit with 24 CL0s_EXIT Ordered Sets at the beginning of an RS-FEC block per phase, in the order 00t (LFPS), 01t (TS1 with 2h), 02t (TS2 with 4h), 10t (TS3 with 5h), each only after the event it answers"),
+        Cl0sExitTime => ("U4L-H6", "USB4 4.2.1.6.5.1.2, Table 4-73 (tTrainingTransition, tWarmUpCL0s), CTS TD 4.104 steps 13 .. 22", "the first CL0s_EXIT of a phase is sent within tTrainingTransition (7 us Host Router, 1 us Device Router) of the event it answers, Phase 01t within tWarmUpCL0s (50 us) + tTrainingTransition"),
+        ClxLfpsStop => ("U4L-H7", "USB4 4.2.1.6.5.1.2 step 1, 4.2.1.6.5.4 step 1, Table 4-73 (tStopLFPS2)", "the LFPS of a CLx / CL0s exit stops when 16 cycles were sent after the partner's LFPS was detected (CL0s exit: 16 cycles and CL0s_EXIT 00t received) and no later than tStopLFPS2 (2 us) after"),
+        ClxWarmUp => ("U4L-H8", "USB4 4.2.1.6.5.4 step 1, Table 4-73 (tWarmUpCL1, tWarmUpCL2)", "the Port that exits CL1 / CL2 because it detected LFPS sends its first LFPS within tWarmUpCL1 (21 us) / tWarmUpCL2 (250 us) of the first LFPS cycle it received"),
+        Cl0sTxTrain => ("U4L-H9", "USB4 4.2.1.6.5.1.2 steps 3 .. 8", "the Port that exits CL0s sends TS1 with Indication 2h, TS2 with 4h only after CL0s_EXIT 01t, TS3 with 5h after 02t, TS4 with Counter 0 after 10t, each within tTrainingTransition of the Ordered Set"),
+        ExitTimeout => ("U4L-H10", "USB4 4.2.1.6.5.1.2, 4.2.1.6.5.4, 4.4.2 Table 4-67 (TE), Table 4-73 (tTrainingError, tTrainingAbort2)", "a Port whose Gen 4 CLx exit has not reached CL0 tTrainingError (480 us .. 700 us) after the exit started initiates a Gen 4 Link Recovery (Enable Gen 4 Link Recovery = 1) or disconnects after tTrainingAbort2 (= 0); neither earlier nor, by 3/2 of the minimum (defined here), later"),
+
+        // ---- A: Gen 4 asymmetric transitions -----------------------------------------------------------------------------------------------------
+        AsymUnbond => ("U4L-A1", "USB4 4.2.2.5.2 step 2, 4.2.2.6.1 step 2 (UNBOND Ordered Set)", "an asymmetric transition starts with an RS-FEC block of 120 UNBOND Ordered Sets and 6 Redundancy Sets; every block after it is distributed over one lane less"),
+        AsymClOff => ("U4L-A2", "USB4 4.2.2.5.2 step 3, 4.2.2.6.1 step 3", "the switching transmitter then sends CL_OFF with the CLx State 1t (the run of 126, and one run per Re-timer, is checked by U4L-H1, U4L-H3, U4L-H2) and goes off"),
+        AsymSwitch => ("U4L-A3", "USB4 4.2.2.5, Table 4-73 (tSwitchAck)", "LT_SwitchRx2Tx follows the CL_OFF run of the switching lane; the partner answers with LT_SwitchAck no earlier than tSwitchAck (1 ms) and no later than 10 ms after it"),
+        AsymNewTx => ("U4L-A4", "USB4 4.2.2.5.1 step 4, Table 4-73 (tActivateNewTx)", "the first LFPS cycle of the new transmitter is tActivateNewTx (1 ms) or more after the LT_SwitchAck Transaction was sent"),
+        AsymDeskew => ("U4L-A5", "USB4 4.2.2.5.1 steps 11 .. 13, 4.4.4", "after TS4 with Counter Fh the new transmitter sends the De-skew Block on all transmitters at a block start, with the new lane carrying its share"),
+        AsymReg12 => ("U4L-A6", "USB4 Table 4-20 Asymmetric Decision (ECN Updating Sideband Register 12 on Asymmetric Transitions)", "after an asymmetric transition Link Configuration register 12 reports Asymmetric Decision (Tx) / (Rx) from the Negotiated Link Width, not from Lane Initialization"),
+        AsymAbort => ("U4L-A7", "USB4 4.2.2.5, 4.2.2.5.1 (tTrainingAbort1)", "a transition that has not delivered its De-skew Block tTrainingAbort1 (1 s) after the UNBOND Ordered Set ends in a Disconnect, never earlier"),
+
+        // ---- K: RX Compliance (SET_RX_COMPLIANCE) -------------------------------------------------------------------------------------------------
+        RxcAbort => ("U4L-K2", "USB4 8.3 SET_RX_COMPLIANCE", "after SET_RX_COMPLIANCE the Port is in RX Compliance mode and the transition from Training to CLd on the timeouts of 4.2.1.3.3 is disabled until SBRX has been low for tDisconnectRx"),
+        RxcData => ("U4L-K3", "USB4 8.3 SET_RX_COMPLIANCE, Table 8-68", "the Completion Data of a Gen 4 Link has the Receiver State 000b, 001b or 010b in bits 3:0 and zero in bits 31:4; a Gen 2 or Gen 3 Link has no Completion Data"),
+        RxcState => ("U4L-K4", "USB4 Table 4-34 transitions 1 .. 2, Table 8-68 (order defined here)", "Receiver State 001b (ready for PAM3) follows an operation and 010b (ready for SSC activation) follows the operation with Transmitter State 010b or 011b"),
+        RxcLfps => ("U4L-K5", "USB4 8.3 SET_RX_COMPLIANCE", "a Gen 4 Port that received SET_RX_COMPLIANCE enables its receivers without the LFPS handshake: it sends no LFPS"),
+
+        // ---- X: Re-timer lanes -------------------------------------------------------------------------------------------------------------------
+        RtLaneLatency => ("U4L-X3", "Re-Timer Specification 2.0, 1.1 / 3.1 (tLatency2, tLatency3, tLatency4), Table 4-6", "an on-board Re-timer Channel transmits a bit within tLatency (50 ns Gen 2, 30 ns Gen 3 and Gen 4) after receiving it"),
+        RtLaneForward => ("U4L-X4", "Re-Timer Specification 2.0, 4.2.3.2", "in the Forwarding state a Re-timer Channel forwards traffic from its receiver to its transmitter and neither modifies the logical level of a bit or trit nor adds nor discards any"),
+        RtLaneTxOff => ("U4L-X5", "Re-Timer Specification 2.0, 4.2.4.1.2 step 1, Table 4-6 (tRtTxOff)", "on the Gen 4 CL_OFF Ordered Set with the Index the Router gave to the Re-timer, the Re-timer shuts its transmitters down 50 .. 150 ns after forwarding the first trit of the first such Ordered Set"),
 
         // ---- X: Re-timer sideband ----------------------------------------------------------------------------------------------------------------
         RetimerIndex => ("U4L-X1", "Re-Timer Specification 2.0, 4.1.1.4.1", "a Re-timer forwards a Broadcast RT Transaction to its other USB4 Port with the Index field incremented by one and the parameters unchanged, and stores the incremented Index for the receiving Port"),

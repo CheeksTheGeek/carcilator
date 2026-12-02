@@ -93,7 +93,7 @@ impl Port {
     }
 
     fn clx_possible(&self) -> bool {
-        self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.lanes_en() == 1 || self.bonded) && !self.was_bonding_open()
+        self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.lanes_en() == 1 || (self.bonded && self.lane[0].deskew_sent)) && !self.was_bonding_open()
     }
 
     fn was_bonding_open(&self) -> bool {

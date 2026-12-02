@@ -12,7 +12,7 @@ export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bul
 mkdir -p "$TMPDIR"
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/usb4-ll-carc/Cargo.toml.in" > "$HERE/crates/usb4-ll-carc/Cargo.toml"
 cd "$HERE"
-taskset -c "$CPUS" cargo test -j4 --release -p usb4-ll "$@"
-taskset -c "$CPUS" cargo clippy -j4 --release -p usb4-ll --all-targets -- -D warnings
+prlimit --as=${TEST_AS:-34359738368} -- taskset -c "$CPUS" timeout ${TEST_TIMEOUT:-3000} cargo test -j4 --release -p usb4-ll "$@"
+prlimit --as=${TEST_AS:-34359738368} -- taskset -c "$CPUS" cargo clippy -j4 --release -p usb4-ll --all-targets -- -D warnings
 cd "$HERE/crates/usb4-ll-carc"
-taskset -c "$CPUS" cargo clippy -j4 --release --all-targets -- -D warnings
+prlimit --as=${TEST_AS:-34359738368} -- taskset -c "$CPUS" cargo clippy -j4 --release --all-targets -- -D warnings

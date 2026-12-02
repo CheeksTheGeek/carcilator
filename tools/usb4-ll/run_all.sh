@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every usb4-ll end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/usb4-ll/run_all.sh [config-name ... | sweep]     (default: all configs and all their runs; `sweep`: the 20-seed sweep)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usb4ll/out), CPUS (default 1-15,17-31), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, SEEDS (default 20).
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usb4ll/out), CPUS (default 1-15,17-31), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, SEEDS (default 20), RUN_AS (address-space cap of every run, default 8 GiB).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "USB4LL E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
 #   FAIL:<IDS>      "USB4LL E2E FAIL" and the line "USB4LL RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
@@ -85,7 +85,7 @@ run_one() {  # name expect pargs need
   local name=$1 expect=$2 pargs=$3 need=$4
   local log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  prlimit --as="${RUN_AS:-8589934592}" -- taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
   local rules pass fail dog res
   rules=$(grep -m1 '^USB4LL RULES' "$log" | sed 's/^USB4LL RULES \[[^]]*\] *//')
   pass=$(grep -c '^USB4LL E2E PASS' "$log"); fail=$(grep -c '^USB4LL E2E FAIL' "$log"); dog=$(grep -c 'watchdog' "$log")

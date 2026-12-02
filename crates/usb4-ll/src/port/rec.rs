@@ -31,13 +31,42 @@ impl Port {
             self.disconnect();
             return;
         }
-        self.note("Link Recovery initiated");
+        self.begin_recovery("Link Recovery initiated");
+    }
+
+    /// A Gen 4 Link error that needs Link Recovery (RDE, OSE, DBE; Table 4-67): log it, report it and initiate the recovery (4.4.7); the recovery of an error is started at once,
+    /// Transport Layer Packet scheduling stops within tRecoveryTLPause, the receivers go off within tRecoveryRxErr and the last bit of the ELT_Recovery follows within it.
+    pub(super) fn link_error4(&mut self, e: LlErr) {
+        self.err_log.push(e);
+        self.events.push_back(LlEvent::ErrLink(e));
+        if self.gn != Gen::G4 || self.rec.is_some() || self.cfg.fault == fault::REC_ERR_IGNORED {
+            return;
+        }
+        if self.cfg.fault == fault::REC_ERR_SLOW {
+            self.rec_err_at = Some(self.t_now + 200 * US);
+            return;
+        }
+        self.initiate_recovery();
+    }
+
+    fn begin_recovery(&mut self, why: &str) {
+        self.note(why);
+        // the Router stops scheduling Transport Layer Packets other than Idle Packets (4.4.7 step 2)
+        self.tl_pause_at = self.t_now.max(1) + if self.cfg.fault == fault::REC_TL_KEEPS { 30 * US } else { 0 };
         self.rec = Some(Rec::default());
         self.rec_shut_rx();
         self.sb.send(&Txn::elt(EltKind::Recovery));
         if let Some(r) = self.rec.as_mut() {
             r.sent_q = Some(self.t_now);
         }
+    }
+
+    /// Gen 4 Link Recovery from a Port that is in Training (a CLx exit that did not reach CL0 within tTrainingError, 4.2.1.6.5.4).
+    pub(super) fn start_recovery_from_training(&mut self) {
+        if self.gn != Gen::G4 || self.phase != Phase::Lanes || self.rec.is_some() {
+            return;
+        }
+        self.begin_recovery("Link Recovery initiated (exit timeout)");
     }
 
     fn rec_shut_rx(&mut self) {
@@ -54,6 +83,7 @@ impl Port {
         let now = self.t_now;
         if self.rec.is_none() {
             self.note("ELT_Recovery rx: Link Recovery");
+            self.tl_pause_at = now.max(1);
             self.rec = Some(Rec::default());
             self.rec_shut_rx();
             let d = if self.cfg.fault == fault::REC_SLOW_RESP { 2 * T_RECOVERY_RESPONSE_MAX } else { 10 * US };
@@ -72,6 +102,12 @@ impl Port {
 
     /// Called every step.
     pub(super) fn rec_tick(&mut self) {
+        if let Some(at) = self.rec_err_at {
+            if self.t_now >= at {
+                self.rec_err_at = None;
+                self.initiate_recovery();
+            }
+        }
         if self.cfg.ll.initiate_gen4_recovery {
             self.cfg.ll.initiate_gen4_recovery = false;
             self.initiate_recovery();
@@ -119,6 +155,10 @@ impl Port {
     fn rec_restart(&mut self) {
         let now = self.t_now;
         self.note("Link Recovery: Lane Initialization restarts at Phase 4");
+        self.c4 = C4St::None;
+        self.x0s_os = None;
+        self.g4_lfps_hold = 0;
+        self.exit_t0 = 0;
         let n = self.lane.len();
         for l in 0..n {
             self.lane[l] = LaneAd::new(l);
@@ -148,6 +188,7 @@ impl Port {
         if self.rec.is_some() && self.rec_restarted {
             self.rec = None;
             self.rec_restarted = false;
+            self.tl_pause_at = 0;
             self.recoveries += 1;
             self.note("Link Recovery complete");
         }

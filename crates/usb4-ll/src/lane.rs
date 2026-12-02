@@ -106,6 +106,11 @@ impl LaneTx23 {
         self.fec && !self.syms.is_empty()
     }
 
+    /// Symbols of the RS-FEC block being assembled (0 .. 11).
+    pub fn fec_pending(&self) -> usize {
+        if self.fec { self.syms.len() } else { 0 }
+    }
+
     /// Pad the current RS-FEC block with SKIP Ordered Sets (two per Symbol at Gen 2, two copies at Gen 3) so that it can be sent.
     pub fn pad_fec(&mut self) {
         while self.fec_partial() {
@@ -488,6 +493,9 @@ pub enum Rx4 {
     ClOff { state: u8, index: u8 },
     /// A Training Sequence whose header is not one of the defined ones.
     Other,
+    /// The first Set of an RS-FEC block is an Ordered Set (four identical control Symbols): UNBOND or DESKEW.0 tell the receiver how many lanes the block is distributed over,
+    /// before the block is complete (4.2.2.5, 4.4.4).
+    FirstOs(Ctl),
 }
 
 #[derive(Clone, Debug)]
@@ -501,11 +509,14 @@ pub struct LaneRx4 {
     trk_prts: gen4::PnTrack,
     pub sets_per_block: usize,
     pub last_hdr: [Trit; 28],
+    /// Number of lanes the next block is distributed over (applied at the next first Set), and: ignore Sets until a block starts (a new lane after its TS4(Fh)).
+    pending_lanes: Option<usize>,
+    wait_first: bool,
 }
 
 impl LaneRx4 {
     pub fn new(rx: usize) -> LaneRx4 {
-        LaneRx4 { rx, scr: None, pre: Precode::default(), ts_sets: Vec::new(), blk_sets: Vec::new(), trk_prbs: gen4::PnTrack::new(true, rx), trk_prts: gen4::PnTrack::new(false, rx), sets_per_block: gen4::BLOCK_SETS, last_hdr: [0; 28] }
+        LaneRx4 { rx, scr: None, pre: Precode::default(), ts_sets: Vec::new(), blk_sets: Vec::new(), trk_prbs: gen4::PnTrack::new(true, rx), trk_prts: gen4::PnTrack::new(false, rx), sets_per_block: gen4::BLOCK_SETS, last_hdr: [0; 28], pending_lanes: None, wait_first: false }
     }
 
     pub fn activate(&mut self, lanes: usize) {
@@ -519,6 +530,24 @@ impl LaneRx4 {
         self.scr = None;
         self.blk_sets.clear();
         self.ts_sets.clear();
+        self.pending_lanes = None;
+        self.wait_first = false;
+    }
+
+    /// Activate the descrambler after TS4(Fh) of a lane that joins a running Link: Sets that are no part of an RS-FEC block (DESKEW.0 filler) are ignored until a block starts.
+    pub fn activate_at_block(&mut self, lanes: usize) {
+        self.activate(lanes);
+        self.wait_first = true;
+    }
+
+    /// The blocks that follow (from the next first Set on) are distributed over `lanes` lanes.
+    pub fn set_next_lanes(&mut self, lanes: usize) {
+        self.pending_lanes = Some(lanes);
+    }
+
+    /// The block in progress is distributed over `lanes` lanes.
+    pub fn set_lanes_now(&mut self, lanes: usize) {
+        self.sets_per_block = gen4::BLOCK_SETS / lanes;
     }
 
     pub fn scrambling(&self) -> bool {
@@ -547,11 +576,23 @@ impl LaneRx4 {
             }
             if w.first {
                 self.blk_sets.clear();
+                self.wait_first = false;
+                if let Some(n) = self.pending_lanes.take() {
+                    self.sets_per_block = gen4::BLOCK_SETS / n;
+                }
+            }
+            if self.wait_first {
+                return None;
             }
             self.blk_sets.push(s);
             if self.blk_sets.len() == self.sets_per_block {
                 let sets = std::mem::take(&mut self.blk_sets);
                 return Some(self.finish_block(sets));
+            }
+            if w.first {
+                if let Some(c) = first_os_of(&s) {
+                    return Some(Rx4::FirstOs(c));
+                }
             }
             return None;
         }
@@ -591,6 +632,18 @@ impl LaneRx4 {
             }
         }
         Rx4::Block { syms, corrected: 0 }
+    }
+}
+
+/// The Ordered Set a Set holds when it is four identical control Symbols (UNBOND, DESKEW.X); `None` for anything else.
+fn first_os_of(s: &SetTrits) -> Option<Ctl> {
+    let h: [u8; 7] = s[0..7].try_into().ok()?;
+    if (1..4).any(|k| s[7 * k..7 * k + 7] != h) {
+        return None;
+    }
+    match Ctl::from_trits(h)? {
+        c @ (Ctl::Unbond | Ctl::Deskew(_)) => Some(c),
+        _ => None,
     }
 }
 

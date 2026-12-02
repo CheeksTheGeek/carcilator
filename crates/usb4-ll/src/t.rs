@@ -102,6 +102,8 @@ pub const T_RECOVERY_RESPONSE_MAX: u64 = 200 * US;
 pub const T_RECOVERY_TX_OFF_MAX: u64 = 150 * US;
 pub const T_RECOVERY_RX_OFF_MAX: u64 = 50 * US;
 pub const T_RECOVERY_RX_ERR_MAX: u64 = 150 * US;
+/// tRecoveryTLPause = PENDING_HP_TIMER (USB3 Gen X) - 7 us (Equation 4-12), PENDING_HP_TIMER minimum 20 us (Table 9-7): 13 us.
+pub const T_RECOVERY_TL_PAUSE_MAX: u64 = 20 * US - 7 * US;
 
 // ---- LFPS (USB4 3.4.1, Table 3-33) -------------------------------------------------------------------------------------------------------------------------
 pub const LFPS_T_PERIOD_MIN: u64 = 20 * NS;
@@ -119,3 +121,14 @@ pub const LFPS_DETECT_CYCLES: u32 = 2;
 // ---- line time of one lane interface unit (README section 1) ----------------------------------------------------------------------------------
 pub const TICK_G23_PS: u64 = 6600;
 pub const TICK_G4_PS: u64 = 1094;
+
+// ---- lane skew, training timers of this model -----------------------------------------------------------------------------------------------------
+/// LANE_TO_LANE_SKEW of the enabled transmitters of one Port at TP2: 26 ns (USB4 Table 3-2 Gen 2 / Gen 3, Table 3-22 Gen 4, CTS 4.020 step 8; informative budget of
+/// Table 3-2 note 5: Router IC TX pins 8 ns, each Re-timer 8 ns, media 2 ns).
+pub const LANE_TO_LANE_SKEW_TX_MAX: u64 = 26 * NS;
+/// Lane-to-lane skew a receiver tolerates without a De-skew Buffer Error: 44 ns (USB4 Table 3-9 Gen 2 / Gen 3, Table 3-26 Gen 4, CTS 4.043).
+pub const LANE_TO_LANE_SKEW_RX_MAX: u64 = 44 * NS;
+/// Additional skew a Re-timer transmitter may add between Lane 0 and Lane 1 (Re-Timer Table 4-6, tSkew).
+pub const T_SKEW_RT_MAX: u64 = 8 * NS;
+/// Value of tTrainingError this Port implements (defined here: any value of 480 us .. 700 us is allowed, Table 4-73; 490 us is below the 500 us the CTS waits, TD 4.042 step 10).
+pub const T_TRAINING_ERROR_IMPL: u64 = 490 * US;

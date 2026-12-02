@@ -15,6 +15,11 @@ use crate::t::*;
 use periph::Violation;
 use std::collections::BTreeSet;
 
+mod ext;
+mod asym;
+mod rxc;
+pub mod lp4;
+
 #[derive(Clone, Debug)]
 pub struct CheckCfg {
     /// Divisor of the timers of 1 ms and above (defined here; 1 = the specification values). Must equal the Ports' `Cfg::tscale`.
@@ -27,6 +32,10 @@ pub struct CheckCfg {
     /// The Transport Layer of the test sends Idle Packets only, so the first bytes of a link are checked against them (rule U4L-C11).
     pub tl_idle_only: bool,
     pub retimers: u8,
+    /// A Gen 4 Link Recovery is expected (Connection Manager request, injected error): an ELT_Recovery with no other cause is a spurious one (U4L-D2) only when this is false.
+    pub recovery_expected: bool,
+    /// Enable Gen 4 Link Recovery (PORT_CS_19) of the Ports under check: a Gen 4 CLx exit that does not reach CL0 in time is answered by a Link Recovery (true) or a Disconnect (false).
+    pub recovery_enabled: bool,
     /// Measurement tolerance in ps added to every timed limit (0 = ps-exact; the line model quantises edge times to the `lclk` period, README section 1).
     pub tol: u64,
     /// The Pattern field of a SET_TX_COMPLIANCE given to the Ports under test: the Raw units are then checked as that pattern (rule U4L-K1).
@@ -37,7 +46,7 @@ pub struct CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> CheckCfg {
-        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, tol: 0, comp: None, per_rule_cap: 8 }
+        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, recovery_expected: true, recovery_enabled: true, tol: 0, comp: None, per_rule_cap: 8 }
     }
 }
 
@@ -64,6 +73,8 @@ struct SbObs {
     pub high_since: Option<u64>,
     first_high: Option<u64>,
     pend_s1: Option<(u64, String)>,
+    /// The current low period was reported as a Disconnect.
+    disc_hooked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -112,6 +123,7 @@ struct Lane4 {
     lfps_fall_t: u64,
     lfps_first_t: u64,
     pub share: Option<Vec<(u16, bool)>>,
+    share_t: u64,
     ei_since: Option<u64>,
     /// The last unit of the lane was electrical idle.
     ei_now: bool,
@@ -119,6 +131,9 @@ struct Lane4 {
     cl_off_state: u8,
     cl_off_last: u64,
     cl_off_bad: bool,
+    cl_off_runs: Vec<(u8, u32)>,
+    /// Time of the first Set of the RS-FEC block / Training Sequence in progress.
+    blk_t0: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -159,6 +174,7 @@ pub struct Checker {
     pc: [[Option<crate::comp::PatCheck>; 3]; 2],
     rc: RecChk,
     cl4_state: [u8; 2],
+    ext: ext::Ext,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -220,12 +236,15 @@ fn new_l4(l: usize) -> Lane4 {
         lfps_fall_t: 0,
         lfps_first_t: 0,
         share: None,
+        share_t: 0,
         ei_since: None,
         ei_now: false,
         cl_off_n: 0,
         cl_off_state: 0,
         cl_off_last: 0,
         cl_off_bad: false,
+        cl_off_runs: Vec::new(),
+        blk_t0: 0,
     }
 }
 
@@ -253,11 +272,17 @@ impl Checker {
             pc: Default::default(),
             rc: RecChk::default(),
             cl4_state: [0; 2],
+            ext: ext::Ext::default(),
         }
     }
 
     pub fn violations(&self) -> &[Violation<Rule>] {
         &self.v
+    }
+
+    /// Tell the checker the generation direction `d` runs at (the Broadcast RT of Phase 4 announces it; a test that feeds a lane without the sideband sets it here).
+    pub fn assume_gen(&mut self, d: usize, g: Gen) {
+        self.gnr[d] = Some(g);
     }
 
     pub fn rule_ids(&self) -> BTreeSet<&'static str> {
@@ -287,6 +312,7 @@ impl Checker {
             self.feed_ssc(d, t, p.ssc);
         }
         self.rec_step(t);
+        self.ext_tick(t);
         // both lines high long enough: Phase 2 is complete (4.1.2.2)
         let both = self.d[0].sb.level == Some(true) && self.d[1].sb.level == Some(true);
         if both {
@@ -303,9 +329,14 @@ impl Checker {
 
     /// An ELT_Recovery Transaction of direction `d` ended at `t`.
     fn rec_elt(&mut self, d: usize, t: u64) {
-        let g4_cl0 = self.gnr[d] == Some(Gen::G4) && (self.l4[d][0].rx.scrambling() || self.rc.active);
+        self.lp_elt(d, t);
+        self.ext_rec_elt(d, t);
+        let g4_cl0 = self.gnr[d] == Some(Gen::G4) && (self.l4[d][0].rx.scrambling() || self.rc.active || self.ext.lp.ex.active);
         if !g4_cl0 {
             self.flag(Rule::RecoveryGen, t, format!("dir {d}: ELT_Recovery outside a Gen 4 Link in CL0"));
+        }
+        if !self.rc.active && !self.cfg.recovery_expected {
+            self.ext_recovery_cause(d, t);
         }
         if !self.rc.active {
             self.rc = RecChk { active: true, init: d, elt: [None; 2], ..RecChk::default() };
@@ -355,6 +386,8 @@ impl Checker {
         }
         if self.rc.reset == [true, true] {
             self.rc.restarted = true;
+            self.ext.lp = lp4::Lp4::default();
+            self.ext.rec_err = None;
         }
         if self.rc.restarted && (0..2).all(|x| self.l4[x][0].rx.scrambling()) {
             self.rc.done += 1;
@@ -392,7 +425,14 @@ impl Checker {
         let tol = self.cfg.tol;
         let prev = self.d[d].sb.level;
         let ev = prev.is_none() || prev != Some(l);
+        if !l && !ev && !self.d[d].sb.disc_hooked && t.saturating_sub(self.d[d].sb.edge_t) >= 30 * US {
+            // SBTX low far longer than any Symbol can be low: a Disconnect that began at the falling edge
+            self.d[d].sb.disc_hooked = true;
+            let tf = self.d[d].sb.edge_t;
+            self.ext_disconnect(d, tf);
+        }
         if ev {
+            self.d[d].sb.disc_hooked = false;
             let (ptime, plvl) = (self.d[d].sb.edge_t, prev);
             if let (Some(_), true) = (plvl, self.d[d].sb.in_sym) {
                 // pulse inside a symbol: an integer number of UIs of 970 .. 1030 ns
@@ -498,6 +538,7 @@ impl Checker {
     }
 
     fn on_txn(&mut self, d: usize, t: u64, x: Txn) {
+        self.asym_txn(d, t, &x);
         match &x {
             Txn::Lt { lse } => {
                 let kind = LtKind::from_bits(lse & 7);
@@ -650,6 +691,9 @@ impl Checker {
         if cmd.len() < 2 || resp.len() < 2 {
             return;
         }
+        if cmd[0] == 12 && cmd[1] & 0x80 == 0 && resp.len() == 5 && resp[0] == 12 && resp[1] == 3 {
+            self.asym_reg12(d, t, resp[2]);
+        }
         let (reg, len, w) = (cmd[0], (cmd[1] & 0x7F) as usize, cmd[1] & 0x80 != 0);
         let (rreg, rlen, rw) = (resp[0], (resp[1] & 0x7F) as usize, resp[1] & 0x80 != 0);
         let size = sb::reg_size(reg);
@@ -678,6 +722,7 @@ impl Checker {
             self.d[d].lanes_active_first = Some(t);
             self.check_gate(d, t);
         }
+        self.ext_unit(d, l, t, w);
         let gn = self.gnr[d];
         self.l4[d][l].ei_now = w.kind == Kind::Ei;
         match w.kind {
@@ -685,20 +730,13 @@ impl Checker {
                 if l == 0 {
                     self.cl_ei(d, t);
                 }
+                if l == 0 {
+                    let tl = self.l4[d][0].last_lfps_t + TICK_G4_PS;
+                    self.lp_lfps_end(d, tl);
+                }
                 if self.l4[d][l].cl_off_n > 0 {
                     // the end of a Gen 4 CLx entry run on this lane
-                    let (n, last, st, bad) = (self.l4[d][l].cl_off_n, self.l4[d][l].cl_off_last, self.l4[d][l].cl_off_state, self.l4[d][l].cl_off_bad);
-                    if n != 126 || bad {
-                        self.flag(Rule::Cl4OffCount, t, format!("dir {d} lane {l}: {n} CL_OFF Ordered Sets (126 required), CLx State {st}, fields consistent: {}", !bad));
-                    }
-                    if l == 0 {
-                        self.cl4_state[d] = st;
-                    } else if self.cl4_state[d] != 0 && self.cl4_state[d] != st {
-                        self.flag(Rule::Cl4OffCount, t, format!("dir {d}: CLx State differs between lanes"));
-                    }
-                    if t > last + TICK_G4_PS + T_TX_OFF_MAX_G4 + self.cfg.tol {
-                        self.flag(Rule::Cl4TxOff, t, format!("dir {d} lane {l}: transmitter off {} ps after the last CL_OFF (max {} ps)", t - last - TICK_G4_PS, T_TX_OFF_MAX_G4));
-                    }
+                    self.ext_cl_off_end(d, l, t);
                     self.l4[d][l] = new_l4(l);
                 }
                 let g4 = &mut self.l4[d][l];
@@ -822,6 +860,7 @@ impl Checker {
                 _ => matches!(w.s, 5 | 10),
             };
             if !ok {
+                self.ext.anom_t[d] = t;
                 self.flag(Rule::SyncHeader, t, format!("dir {d} lane {l}: sync bits {:b} at {g:?}", w.s));
                 return;
             }
@@ -849,6 +888,7 @@ impl Checker {
     }
 
     fn item23(&mut self, d: usize, l: usize, t: u64, it: Rx23) {
+        self.ext_item23(d, l, t, &it);
         if l == 0 {
             match &it {
                 Rx23::Os(o) if Self::is_cl_os(*o) => self.cl_item(d, t, *o),
@@ -1063,6 +1103,10 @@ impl Checker {
                 let ln = &mut self.l4[d][l];
                 ln.lfps_rise_t = t;
                 ln.lfps_cycles += 1;
+                if l == 0 {
+                    self.lp_lfps_rise(d, t);
+                    self.rxc_lfps(d, t);
+                }
             } else {
                 ln.lfps_fall_t = t;
             }
@@ -1070,13 +1114,21 @@ impl Checker {
             ln.lfps_level = lvl;
         }
         self.l4[d][l].last_lfps_t = t;
-        if l != 0 && self.gnr[d] == Some(Gen::G4) {
+        let new_lane = l != 0 && (self.ext.asym.is_new_lane(d, l) || (self.l4[d][l].lfps_cycles == 1 && self.asym_lfps(d, l, t)));
+        if l != 0 && self.gnr[d] == Some(Gen::G4) && !new_lane {
             // only Lane 0 sends LFPS in Lane Initialization (4.1.2.4 step 4b)
             self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: LFPS on lane {l}"));
         }
     }
 
     fn lane4_set(&mut self, d: usize, l: usize, t: u64, w: &Word) {
+        if w.first {
+            self.l4[d][l].blk_t0 = t;
+        }
+        if l == 0 {
+            let tl = self.l4[d][0].last_lfps_t + TICK_G4_PS;
+            self.lp_lfps_end(d, tl);
+        }
         // the end of LFPS: tPreData and the stop rule
         {
             let ln = &mut self.l4[d][l];
@@ -1096,7 +1148,7 @@ impl Checker {
                     let my_first = self.l4[d][0].lfps_first_t;
                     // cycles this lane sent after the partner's first LFPS cycle
                     let after = if partner_first >= my_first { mine.saturating_sub(self.cyc_at[d]) } else { mine };
-                    if theirs == 0 || after + 1 < LFPS_MIN_CYCLES_INIT {
+                    if !self.ext.lp.cl0s_init(d) && (theirs == 0 || after + 1 < LFPS_MIN_CYCLES_INIT) {
                         self.flag(Rule::InitLfpsHandshake, t, format!("dir {d}: LFPS stopped after {after} cycles since the partner's LFPS ({theirs} received)"));
                     }
                 }
@@ -1121,6 +1173,10 @@ impl Checker {
                 if !body_ok {
                     self.flag(Rule::Ts4Body, t, format!("dir {d} lane {l}: TS body is not the pseudo-random pattern of the seed"));
                 }
+                if l == 0 || self.ext.asym.is_new_lane(d, l) {
+                    let t0 = self.l4[d][l].blk_t0;
+                    self.lp_ts(d, t0, t, kind, value);
+                }
                 self.ts4_seq(d, l, t, kind, value);
             }
             Rx4::Other => {
@@ -1128,11 +1184,27 @@ impl Checker {
                 self.diagnose_header(d, l, t, &h);
             }
             Rx4::Block { syms, .. } => self.block4(d, l, t, syms),
-            Rx4::BlockUncorrectable => self.flag(Rule::FecBlock4, t, "uncorrectable block".into()),
-            Rx4::BadSet => self.flag(Rule::IllegalTrit, t, "bad set".into()),
+            Rx4::BlockUncorrectable => {
+                self.ext.anom_t[d] = t;
+                self.flag(Rule::FecBlock4, t, "uncorrectable block".into())
+            }
+            Rx4::BadSet => {
+                self.ext.anom_t[d] = t;
+                self.flag(Rule::IllegalTrit, t, "bad set".into())
+            }
+            Rx4::FirstOs(c) => match c {
+                Ctl::Unbond => self.asym_unbond_first(d, l, t),
+                Ctl::Deskew(0) => self.asym_deskew_first(d, l),
+                _ => {}
+            },
             Rx4::ClOff { state, index } => {
+                let rt = self.cfg.retimers;
                 let ln = &mut self.l4[d][l];
-                if ln.cl_off_n > 0 && (ln.cl_off_state != state || index != 0) {
+                match ln.cl_off_runs.last_mut() {
+                    Some((i, c)) if *i == index => *c += 1,
+                    _ => ln.cl_off_runs.push((index, 1)),
+                }
+                if ln.cl_off_n > 0 && (ln.cl_off_state != state || index > rt) {
                     ln.cl_off_bad = true;
                 }
                 if ln.cl_off_n == 0 {
@@ -1198,7 +1270,7 @@ impl Checker {
                     TsKind::Ts3 => (16, ln.cnt_ind6, "TS3(6)"),
                     TsKind::Ts4 => (0, 0, ""),
                 };
-                if got < need {
+                if got < need && !self.ext.lp.cl0s_init(d) && !self.ext.asym.is_new_lane(d, l) {
                     self.flag(Rule::Ts4Count, t, format!("dir {d} lane {l}: left {p:?} after {got} {what} (need {need})"));
                 }
             }
@@ -1223,13 +1295,22 @@ impl Checker {
             self.ts4_counter(d, l, t, value);
             if value == 15 {
                 // scrambling and pre-coding start with the first trit after TS4(Fh) (4.3.2.7)
-                let n = self.lanes_in_use4(d);
-                self.l4[d][l].rx.activate(n);
+                if self.ext.asym.is_new_lane(d, l) {
+                    self.asym_ts4_f(d, l);
+                } else {
+                    let n = self.lanes_in_use4(d);
+                    self.l4[d][l].rx.activate(n);
+                }
             }
         }
     }
 
     fn ts4_counter(&mut self, d: usize, l: usize, t: u64, ctr: u8) {
+        if self.ext.asym.is_new_lane(d, l) {
+            // the new lane joins a running Link: the SSC is active already and the Counter counts up one TS4 at a time
+            self.l4[d][l].ts4_ctr = ctr as i32;
+            return;
+        }
         let first = self.l4[d][l].ts4_ctr < 0;
         if first {
             self.l4[d][l].ts4_first_t = t;
@@ -1266,14 +1347,23 @@ impl Checker {
     }
 
     fn block4(&mut self, d: usize, l: usize, t: u64, syms: Vec<(u16, bool)>) {
-        let n = self.lanes_in_use4(d);
+        let n = (gen4::BLOCK_SYMS / syms.len().max(1)).clamp(1, 3);
         self.l4[d][l].share = Some(syms);
+        self.l4[d][l].share_t = t;
         if (0..n).all(|k| self.l4[d][k].share.is_some()) {
+            if self.l4[d][0].blocks == 0 && n > 1 {
+                let times = [self.l4[d][0].share_t, self.l4[d][1].share_t, self.l4[d][2].share_t];
+                self.ext_deskew4(d, n, t, times);
+            }
             let shares: Vec<Vec<(u16, bool)>> = (0..n).map(|k| self.l4[d][k].share.take().unwrap()).collect();
             let first_block = self.l4[d][0].blocks == 0;
             self.l4[d][0].blocks += 1;
             match merge_block(&shares) {
                 Err(()) => {
+                    self.ext.anom_t[d] = t;
+                    if !first_block {
+                        self.ext.unc_t[d] = t;
+                    }
                     if first_block {
                         self.flag(Rule::Scrambling4, t, format!("dir {d}: the first block after TS4(F) is not a code word (scrambler / pre-coder start)"));
                     } else {
@@ -1282,6 +1372,7 @@ impl Checker {
                 }
                 Ok((all, corrected)) => {
                     if corrected > 0 {
+                        self.ext.anom_t[d] = t;
                         self.flag(Rule::FecBlock4, t, format!("dir {d}: block needed {corrected} corrections"));
                     }
                     self.block4_content(d, n, t, first_block, &all);
@@ -1295,6 +1386,18 @@ impl Checker {
     }
 
     fn block4_content(&mut self, d: usize, n: usize, t: u64, first: bool, all: &[(u16, bool)]) {
+        let lead = if all[0].1 {
+            Ctl::from_trits(gen4::sym_to_trits(all[0].0, true)).map(|c| (c, all.chunks(4).take(gen4::BLOCK_PAYLOAD_SETS).take_while(|g| g.iter().all(|s| s.1 && s.0 == all[0].0)).count()))
+        } else {
+            None
+        };
+        let t_start = self.l4[d][0].blk_t0;
+        self.lp_block(d, t_start, t, lead, first);
+        self.ext_tl_check(d, t_start, all);
+        if let Some((Ctl::Unbond, k)) = lead {
+            self.asym_unbond_block(d, t, k, n);
+        }
+        self.asym_block(d, t, n, all);
         // control Symbols must be known and an Ordered Set is four identical control Symbols
         for (j, s) in all.iter().take(480).collect::<Vec<_>>().chunks(4).enumerate() {
             let ctl: Vec<bool> = s.iter().map(|x| x.1).collect();
@@ -1483,6 +1586,12 @@ impl Checker {
     }
 
     fn cl_burst_end(&mut self, d: usize, t: u64) {
+        if self.gnr[d] == Some(Gen::G4) {
+            // the LFPS of a Gen 4 exit has its own rules (U4L-H7, U4L-H8)
+            self.cl[d].in_burst = false;
+            self.cl[d].bursts += 1;
+            return;
+        }
         let c = self.l4[d][0].lfps_cycles - self.cl[d].burst_c0;
         self.cl[d].in_burst = false;
         self.cl[d].bursts += 1;

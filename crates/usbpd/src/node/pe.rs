@@ -5,6 +5,8 @@ use super::*;
 use crate::msg::{epr, svdm};
 
 const SRC_5V: u32 = 5000;
+/// The VESA DisplayPort SVID (USB PD 8.4 and the DisplayPort Alt Mode specification).
+pub const DP_SVID: u16 = 0xFF01;
 
 impl Node {
     // ---- protocol layer ----------------------------------------------------------------------------------------------------------------
@@ -526,6 +528,16 @@ impl Node {
         if !self.txq.is_empty() || self.infl.is_some() || self.tx.is_some() || self.pending_gc.is_some() {
             return;
         }
+        if let Some((at, svid, pos)) = self.alt_retry {
+            if t >= at {
+                // the Initiator repeats its Enter Mode request tVDMBusy after the BUSY
+                self.alt_retry = None;
+                self.data(t, dat::VENDOR_DEFINED, vec![msg::svdm_hdr(svid, 1, 1, pos, svdm::REQ, svdm::ENTER_MODE)], true);
+                self.s = S::WaitResp(Ams::Vdm(svdm::ENTER_MODE), Ps::MAX);
+                return;
+            }
+            self.arm(at);
+        }
         if self.pr_src {
             let (limit, why) = if self.epr_mode { (t::T_SOURCE_EPR_KEEP_ALIVE, "SourceEPRKeepAliveTimer") } else if self.contract.as_ref().is_some_and(|c| c.pps) { (t::T_PPS_TIMEOUT.0 + (t::T_PPS_TIMEOUT.1 - t::T_PPS_TIMEOUT.0) / 2, "SourcePPSCommTimer") } else { return };
             let due = self.last_traffic + limit;
@@ -607,9 +619,23 @@ impl Node {
                     Act::EnterMode => (svdm::ENTER_MODE, 1),
                     _ => (svdm::EXIT_MODE, 1),
                 };
-                let svid = if cmd == svdm::DISCOVER_IDENTITY || cmd == svdm::DISCOVER_SVIDS { svdm::PD_SID } else { 0x1234 };
+                let svid = if cmd == svdm::DISCOVER_IDENTITY || cmd == svdm::DISCOVER_SVIDS { svdm::PD_SID } else { self.alt_svids.first().copied().unwrap_or(0x1234) };
                 self.data(t, dat::VENDOR_DEFINED, vec![msg::svdm_hdr(svid, 1, 1, pos, svdm::REQ, cmd)], true);
                 self.s = S::WaitResp(Ams::Vdm(cmd), by);
+            }
+            Act::EnterModeDp | Act::ExitModeDp => {
+                let cmd = if act == Act::EnterModeDp { svdm::ENTER_MODE } else { svdm::EXIT_MODE };
+                self.data(t, dat::VENDOR_DEFINED, vec![msg::svdm_hdr(DP_SVID, 1, 1, 1, svdm::REQ, cmd)], true);
+                self.s = S::WaitResp(Ams::Vdm(cmd), by);
+            }
+            Act::DpStatus => {
+                self.data(t, dat::VENDOR_DEFINED, vec![msg::svdm_hdr(DP_SVID, 1, 1, 1, svdm::REQ, 16), 0x0000_0001], true);
+                self.s = S::WaitResp(Ams::Vdm(16), by);
+            }
+            Act::Attention => {
+                let (svid, pos) = self.alt_active.first().copied().unwrap_or((DP_SVID, 1));
+                self.data(t, dat::VENDOR_DEFINED, vec![msg::svdm_hdr(svid, 1, 1, pos, svdm::REQ, svdm::ATTENTION), 0x0000_0001], true);
+                self.s = S::WaitResp(Ams::Other, by);
             }
             Act::Request(pos, ma10) => {
                 self.send_request(t, pos, ma10);
@@ -1015,6 +1041,7 @@ impl Node {
     }
 
     fn dr_begin(&mut self, t0: Ps) {
+        self.alt_active.clear();
         self.note(t0, "Data Reset begins");
         self.dr = Some(Dr { t0, holder_me: self.vconn_src, off_at: None, on_done: false, ps_queued: false, ps_gc: None });
         self.s = S::DrRun;
@@ -1251,6 +1278,27 @@ impl Node {
         self.queue(t, Sop::Sop, Msg::control(Sop::Sop, h), false, d);
     }
 
+    /// The Mode VDOs of an SVID of this port (the port is a DisplayPort capable UFP and has a vendor mode).
+    fn alt_modes(svid: u16) -> Option<Vec<u32>> {
+        match svid {
+            DP_SVID => Some(vec![0x0000_0c05, 0x0000_0c06]),
+            0x1234 => Some(vec![0x0000_0001]),
+            _ => None,
+        }
+    }
+
+    /// The Discover SVIDs ACK objects: two SVIDs per VDO, the list ends with an SVID of 0000h (a VDO of two when the last VDO is full).
+    fn alt_svid_vdos(&self, hdr: u32) -> Vec<u32> {
+        let list = [DP_SVID, 0x1234];
+        let mut v = vec![hdr];
+        let mut it = list.iter().copied().chain(std::iter::repeat(0));
+        for _ in 0..list.len() / 2 + 1 {
+            let (a, b) = (it.next().unwrap(), it.next().unwrap());
+            v.push((u32::from(a) << 16) | u32::from(b));
+        }
+        v
+    }
+
     fn on_vdm(&mut self, t: Ps, m: Msg) {
         let h = msg::svdm_parse(m.objs[0]);
         if !h.structured {
@@ -1258,42 +1306,95 @@ impl Node {
             return;
         }
         if h.ctype != svdm::REQ {
+            // the response to a request of ours
+            match (h.ctype, h.cmd) {
+                (svdm::ACK, svdm::ENTER_MODE) => self.alt_active.push((h.svid, h.pos)),
+                (svdm::ACK, svdm::EXIT_MODE) => self.alt_exit(h.svid, h.pos),
+                (svdm::BUSY, svdm::ENTER_MODE) => {
+                    self.alt_busy_seen += 1;
+                    if self.alt_busy_seen <= 3 {
+                        let at = t + t::T_VDM_BUSY;
+                        self.alt_retry = Some((at, h.svid, h.pos));
+                        self.arm(at);
+                    }
+                }
+                (svdm::ACK, svdm::DISCOVER_SVIDS) => {
+                    self.alt_svids = m.objs[1..].iter().flat_map(|o| [(o >> 16) as u16, *o as u16]).take_while(|&s| s != 0).collect();
+                }
+                _ => {}
+            }
             if matches!(self.s, S::WaitResp(Ams::Vdm(_), _)) {
                 self.become_ready(t);
             }
             return;
         }
+        if h.cmd == svdm::ATTENTION {
+            return;
+        }
         let delay = if self.has(Fault::SlowVdm) { 40 * MS } else { 0 };
         let rh = |ct: u8, cmd: u8, pos: u8| msg::svdm_hdr(h.svid, h.major.min(1), h.minor.min(1), pos, ct, cmd);
-        let objs = if self.dfp && h.cmd != svdm::ATTENTION {
+        if self.dfp {
             // a DFP is not the responder of the UFP-directed commands
             self.not_supported(t);
             return;
-        } else {
-            match h.cmd {
-                svdm::DISCOVER_IDENTITY => {
-                    let mut v = vec![rh(svdm::ACK, h.cmd, 0)];
-                    if self.has(Fault::ShortIdentity) {
-                        v.push(self.cfg.identity[0]);
-                    } else {
-                        v.extend_from_slice(&self.cfg.identity);
-                    }
-                    v
+        }
+        if !self.alt_busy_init {
+            self.alt_busy_init = true;
+            self.alt_busy_left = self.cfg.busy_enter;
+        }
+        let objs = match h.cmd {
+            svdm::DISCOVER_IDENTITY => {
+                let mut v = vec![rh(svdm::ACK, h.cmd, 0)];
+                if self.has(Fault::ShortIdentity) {
+                    v.push(self.cfg.identity[0]);
+                } else {
+                    v.extend_from_slice(&self.cfg.identity);
                 }
-                svdm::DISCOVER_SVIDS => vec![rh(svdm::ACK, h.cmd, 0), 0x1234_0000],
-                svdm::DISCOVER_MODES => vec![rh(svdm::ACK, h.cmd, 0), 0x0000_0001],
-                svdm::ENTER_MODE | svdm::EXIT_MODE => {
-                    if h.pos == 0 || (h.pos != 7 && h.pos > 1) {
-                        vec![rh(svdm::NAK, h.cmd, h.pos)]
-                    } else {
-                        vec![rh(svdm::ACK, h.cmd, h.pos)]
-                    }
-                }
-                _ => vec![rh(svdm::NAK, h.cmd, h.pos)],
+                v
             }
+            svdm::DISCOVER_SVIDS => self.alt_svid_vdos(rh(svdm::ACK, h.cmd, 0)),
+            svdm::DISCOVER_MODES => match Self::alt_modes(h.svid) {
+                Some(mv) => std::iter::once(rh(svdm::ACK, h.cmd, 0)).chain(mv).collect(),
+                None => vec![rh(svdm::NAK, h.cmd, 0)],
+            },
+            svdm::ENTER_MODE => {
+                let n = Self::alt_modes(h.svid).map_or(0, |v| v.len());
+                if h.pos == 0 || usize::from(h.pos) > n {
+                    vec![rh(svdm::NAK, h.cmd, h.pos)]
+                } else if self.alt_busy_left > 0 {
+                    self.alt_busy_left -= 1;
+                    vec![rh(svdm::BUSY, h.cmd, h.pos)]
+                } else {
+                    self.alt_active.push((h.svid, h.pos));
+                    vec![rh(svdm::ACK, h.cmd, h.pos)]
+                }
+            }
+            svdm::EXIT_MODE => {
+                if self.alt_active.iter().any(|&(s, p)| s == h.svid && (h.pos == 7 || p == h.pos)) {
+                    self.alt_exit(h.svid, h.pos);
+                    vec![rh(svdm::ACK, h.cmd, h.pos)]
+                } else {
+                    vec![rh(svdm::NAK, h.cmd, h.pos)]
+                }
+            }
+            c if c >= 16 => {
+                if self.alt_active.iter().any(|&(s, _)| s == h.svid) {
+                    let mut v = vec![rh(svdm::ACK, c, h.pos)];
+                    v.extend_from_slice(&m.objs[1..]);
+                    v
+                } else {
+                    vec![rh(svdm::NAK, c, h.pos)]
+                }
+            }
+            _ => vec![rh(svdm::NAK, h.cmd, h.pos)],
         };
         let hd = self.hdr(dat::VENDOR_DEFINED, Sop::Sop);
         self.queue(t, Sop::Sop, Msg::data(Sop::Sop, hd, objs), false, delay);
+    }
+
+    /// The Alternate Mode `(svid, pos)` ends (object position 7: every mode of the SVID).
+    fn alt_exit(&mut self, svid: u16, pos: u8) {
+        self.alt_active.retain(|&(s, p)| !(s == svid && (pos == 7 || p == pos)));
     }
 
     fn on_ext(&mut self, t: Ps, t_end: Ps, m: Msg, eh: msg::ExtHdr) {
@@ -1378,6 +1479,7 @@ impl Node {
 
     pub(super) fn start_hard_reset(&mut self, t: Ps, t_end: Ps, mine: bool) {
         let _ = t;
+        self.alt_active.clear();
         self.reset_link();
         self.bist_td = false;
         self.contract = None;

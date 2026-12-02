@@ -54,6 +54,7 @@ struct Hr {
     zero_at: Option<Ps>,
 }
 
+mod alt;
 mod dr;
 mod ka;
 mod frs;
@@ -80,6 +81,7 @@ pub(crate) struct Frs {
 
 #[derive(Default)]
 pub(crate) struct PeSt {
+    alt: alt::AltSt,
     dr: Option<Dr>,
     /// The last Request named a PPS APDO (PPS Mode starts with the PS_RDY), the explicit contract is on a PPS APDO.
     pps_pending: bool,
@@ -823,6 +825,7 @@ impl Checker {
             if matches!(h.cmd, 1..=5) && !self.pe.roles[Side::Dut.idx()].dfp && m.sop == Sop::Sop {
                 self.flag(Rule::VdmInitiator, f.start, "a UFP initiates a DFP-only Structured VDM command");
             }
+            self.alt_dut_request(f, &m, &h);
             return;
         }
         // a response
@@ -838,6 +841,7 @@ impl Checker {
         if h.major != rq.major.min(1) || h.minor != want {
             self.flag(Rule::VdmVersion, f.start, format!("response version {}.{} for a request of {}.{}", h.major, h.minor, rq.major, rq.minor));
         }
+        self.alt_dut_response(f, &m, &h, &rq);
     }
 
     // ---- acknowledged messages: the flows start at the GoodCRC ---------------------------------------------------------------------------------------------
@@ -894,7 +898,11 @@ impl Checker {
                     dat::VENDOR_DEFINED => {
                         let h = msg::svdm_parse(m.objs[0]);
                         if h.structured && h.ctype == svdm::REQ {
-                            reply(self, Rule::VdmResponseTime, "no response to a Structured VDM request within tVDMReceiverResponse");
+                            if h.cmd != svdm::ATTENTION {
+                                reply(self, Rule::VdmResponseTime, "no response to a Structured VDM request within tVDMReceiverResponse");
+                            }
+                        } else if h.structured {
+                            self.alt_lp_response(idx);
                         }
                     }
                     dat::EPR_MODE => {
@@ -1192,6 +1200,7 @@ impl Checker {
         self.pe.prs = None;
         self.pe.vcs = None;
         self.pe.dr = None;
+        self.pe.alt = Default::default();
         self.pe.pps_mode = false;
         self.pe.pps_pending = false;
         self.pe.pending_req = None;

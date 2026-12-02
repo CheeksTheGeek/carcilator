@@ -20,6 +20,8 @@ impl Checker {
             None
         };
         self.pe.dr = Some(Dr { t0, dfp, holder, off_at: None, ps_rdy_gc: None });
+        // the Data Reset exits every Alternate Mode (PD 7.1.2 step 2)
+        self.pe.alt.active.clear();
         if holder == Some(Side::Dut) {
             self.expect(Key::DrOff, t0 + limu("tVCONNZero_ms", 125) * MS, 0, Rule::DataResetVconnZero, "VCONN not off within tVCONNZero of the Accept of the Data_Reset");
         }

@@ -11,6 +11,8 @@ mod cc;
 mod pd;
 #[path = "negatives/ext.rs"]
 mod ext;
+#[path = "negatives/alt.rs"]
+mod alt;
 #[path = "negatives/ka.rs"]
 mod ka;
 #[path = "negatives/dr.rs"]
@@ -126,6 +128,12 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         EprKeepAlive => ka::neg_epr_keep_alive(),
         EprKeepAliveAck => ka::neg_epr_ack(),
         EprSourceTimeout => ka::neg_epr_timeout(),
+        AltSvidList => alt::neg_alt_svid_list(),
+        AltModeList => alt::neg_alt_mode_list(),
+        AltEnterPos => alt::neg_alt_enter_pos(),
+        AltBusyRepeat => alt::neg_alt_busy_repeat(),
+        AltExitResponse => alt::neg_alt_exit_response(),
+        AltSvidCommand => alt::neg_alt_svid_command(),
         VdmResponseTime => pd::neg_vdm_response_time(),
         VdmHeader => pd::neg_vdm_header(),
         VdmResponseType => pd::neg_vdm_response_type(),

@@ -58,6 +58,7 @@ pub mod t {
     pub const T_SEND_SOURCE_CAP_IDLE: (Ps, Ps) = (100 * MS, 5000 * MS);
     pub const T_FRS_TX: (Ps, Ps) = (60 * US, 120 * US);
     pub const T_DATA_RESET: (Ps, Ps) = (200 * MS, 250 * MS);
+    pub const T_VDM_BUSY: Ps = 55 * MS;
     pub const T_PPS_REQUEST_NOM: Ps = 9_000 * MS;
     pub const T_PPS_TIMEOUT: (Ps, Ps) = (12_000 * MS, 15_000 * MS);
     pub const T_SINK_EPR_KEEP_ALIVE: Ps = 375 * MS;
@@ -216,6 +217,14 @@ pub enum Act {
     BistRaw(u32),
     /// The Initial Source lost its external power: stop sourcing VBUS and signal a Fast Role Swap.
     FastRoleSwap,
+    /// Enter Mode of the DisplayPort Alternate Mode (SVID FF01h, object position 1).
+    EnterModeDp,
+    /// Exit Mode of the DisplayPort Alternate Mode.
+    ExitModeDp,
+    /// The DisplayPort SVID-specific Status Update command (command 16, SVID FF01h).
+    DpStatus,
+    /// The UFP's Attention command for its active Alternate Mode.
+    Attention,
     /// A Data_Reset message to the partner (USB PD 7.1.2).
     DataReset,
 }
@@ -252,6 +261,8 @@ pub struct NodeCfg {
     pub snk_pps: bool,
     /// The Sink asks for the AVS APDO (SPR AVS 9 V, EPR AVS 20 V) when there is one.
     pub snk_avs: bool,
+    /// The first `busy_enter` Enter Mode requests are answered BUSY (PD-ECN Allow BUSY Response to Enter Mode Command).
+    pub busy_enter: u32,
 }
 
 impl NodeCfg {
@@ -279,6 +290,7 @@ impl NodeCfg {
             data_reset: true,
             snk_pps: false,
             snk_avs: false,
+            busy_enter: 0,
         }
     }
 }
@@ -491,6 +503,13 @@ pub struct Node {
     /// The end of the last frame on the link (either direction): the keep alive timers count from it.
     last_traffic: Ps,
     apdo_req: Option<(u8, Pdo, bool)>,
+    /// The Alternate Modes entered (SVID, object position).
+    pub alt_active: Vec<(u16, u8)>,
+    alt_svids: Vec<u16>,
+    alt_busy_left: u32,
+    alt_busy_init: bool,
+    alt_retry: Option<(Ps, u16, u8)>,
+    pub alt_busy_seen: u32,
 }
 
 fn pos_of(sop: Sop) -> usize {
@@ -573,6 +592,12 @@ impl Node {
             dr_done: 0,
             last_traffic: 0,
             apdo_req: None,
+            alt_active: vec![],
+            alt_svids: vec![],
+            alt_busy_left: 0,
+            alt_busy_init: false,
+            alt_retry: None,
+            alt_busy_seen: 0,
             cfg,
         }
     }

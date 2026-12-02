@@ -20,13 +20,14 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use usbpd::cc::{Cable, Line, MS, PinDrive, Ps, Snk, Src};
 use usbpd::chk::{Cfg, Checker, Class};
 use usbpd::ev::{Event, Side, Tracker};
+use usbpd::msg::Pdo;
 use usbpd::node::{Act, Fault, Node, NodeCfg};
 use usbpd::typec::{PortRole, TryMode};
 
 const PRINT_LIMIT: usize = 40;
 
 /// The partner faults of `+LPFAULT=n` (1-based).
-pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew, Fault::NoFrSwap];
+pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew, Fault::NoFrSwap, Fault::NoDataResetComplete, Fault::NoPpsKeepAlive, Fault::NoEprKeepAlive];
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
     init.input_index(n).unwrap_or_else(|| panic!("usbpd-carc: instance {} has no input port `{n}`", init.instance))
@@ -88,6 +89,8 @@ pub struct UsbpdLp {
     saw_hr: bool,
     saw_epr: bool,
     saw_carrier: bool,
+    saw_pps: bool,
+    saw_avs: bool,
     dfp0: bool,
     dfp_known: bool,
     vconn0: bool,
@@ -117,6 +120,8 @@ fn script(name: &str) -> Vec<(Ps, Act)> {
         "scext" => vec![a(100, Act::GetSourceCapExt)],
         "req" => vec![a(100, Act::Request(1, 90))],
         "epr" => vec![a(100, Act::EnterEpr)],
+        "dreset" => vec![a(100, Act::DataReset)],
+        "vcdr" => vec![a(100, Act::VconnSwap), a(900, Act::DataReset)],
         "frs" => vec![a(100, Act::FastRoleSwap)],
         "bist" => vec![a(100, Act::BistCarrier)],
         "bistbad" => vec![a(100, Act::BistRaw(9 << 28))],
@@ -170,6 +175,14 @@ impl Foreign for UsbpdLp {
         cfg.pd = g("PD", 1) != 0;
         cfg.epr = g("EPR", 0) != 0;
         cfg.frs = init.plusarg("FRS=").is_some_and(|v| v != "0");
+        let on = |n: &str| init.plusarg(n).is_some_and(|v| v != "0");
+        cfg.epr |= on("EPRMODE=");
+        if on("PPS=") {
+            // a Source offers the SPR AVS and PPS APDOs, a Sink asks for the PPS APDO (+AVS=1: the AVS APDO)
+            cfg.src_pdos = vec![Pdo::fixed(5000, 3000), Pdo::fixed(9000, 3000), Pdo::fixed(15000, 3000), Pdo::fixed(20000, 3250), Pdo::SprAvs { peak: 0, ma10_15v: 300, ma10_20v: 325 }, Pdo::Pps { limited: false, max_mv100: 210, min_mv100: 33, ma50: 60 }];
+            cfg.snk_pps = !on("AVS=");
+            cfg.snk_avs = on("AVS=");
+        }
         if role == PortRole::Drp {
             cfg.tc.timers.drp = (61 + seed % 13) * MS;
         }
@@ -217,6 +230,8 @@ impl Foreign for UsbpdLp {
             saw_hr: false,
             saw_epr: false,
             saw_carrier: false,
+            saw_pps: false,
+            saw_avs: false,
             dfp0: false,
             dfp_known: false,
             vconn0: false,
@@ -351,6 +366,13 @@ impl UsbpdLp {
         if self.node.epr_mode {
             self.saw_epr = true;
         }
+        if let Some(c) = &self.node.contract {
+            if c.pps {
+                self.saw_pps = true;
+            } else if c.apdo {
+                self.saw_avs = true;
+            }
+        }
         if self.node.hr_sent.is_some() || self.chk.frames.iter().any(|f| f.sop == Some(usbpd::bmc::Sop::HardReset)) {
             self.saw_hr = true;
         }
@@ -419,7 +441,7 @@ impl UsbpdLp {
             io.print(&format!("USBPD E2E FAIL [{}]: {}\n", self.name, missing.join(", ")));
         } else {
             io.print(&format!(
-                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={}\n",
+                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={} pps={} avs={} datareset={} keepalive={}\n",
                 self.name,
                 self.chk.frames.len(),
                 self.chk.log.len(),
@@ -429,7 +451,11 @@ impl UsbpdLp {
                 u8::from(self.saw_hr),
                 u8::from(self.saw_epr),
                 u8::from(self.saw_carrier),
-                u8::from(self.node.ready())
+                u8::from(self.node.ready()),
+                u8::from(self.saw_pps),
+                u8::from(self.saw_avs),
+                self.node.dr_done,
+                self.chk.log.iter().filter(|e| e.msg.hdr.ext && e.msg.hdr.mtype == usbpd::msg::ext::EXTENDED_CONTROL && e.msg.bytes.first() == Some(&usbpd::msg::ectl::EPR_KEEP_ALIVE)).count()
             ));
         }
         let _ = (self.fed, self.trace, self.vconn0, self.saw_vconn_swap, self.seen_no_contract_after);

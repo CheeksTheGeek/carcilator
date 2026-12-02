@@ -54,6 +54,8 @@ pub struct PtileCfg {
     pub parity: bool,
     /// Root Port: the link partner has a tiny receive buffer (`+PTILE_PARTNER_CREDITS=small`, `rp::SMALL_PARTNER_CREDITS`) instead of the guide's Endpoint credits.
     pub small_credits: bool,
+    /// TLP Bypass (guide 3.3): 0 off, 1 Upstream, 2 Downstream.
+    pub bp: u8,
 }
 
 impl PtileCfg {
@@ -67,7 +69,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false, small_credits: false }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false, small_credits: false, bp: 0 }
     }
 }
 

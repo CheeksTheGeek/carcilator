@@ -129,7 +129,7 @@ impl RtileRpCore {
                 }
                 c
             },
-            lite: LiteCfg::default(),
+            lite: LiteCfg::new(crate::lite::ERR_STATUS, crate::lite::ERR_EN),
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: Unpacker::for_mode(cfg.mode, true),
             packer: RxPacker::new(cfg.mode),

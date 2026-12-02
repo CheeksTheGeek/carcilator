@@ -22,7 +22,9 @@ module ptile_rp_ref_x16 #(
   parameter integer AER = 0,
   parameter integer HP = 0,
   parameter integer HPCHG = 0,
-  parameter integer CRED = 1
+  parameter integer CRED = 1,
+  parameter integer BP = 0,                  // 1: TLP Bypass Downstream (rtl/ptile_rp_ref BP = 1)
+  parameter integer UP = 0                   // 1: TLP Bypass Upstream: the Transaction Layer of an upstream port (rtl/ptile_up_ref)
 ) (
   input  wire clk,
   input  wire reset_status_n,
@@ -87,19 +89,35 @@ module ptile_rp_ref_x16 #(
   wire           u_tx_sop, u_tx_eop, u_tx_valid;
   reg            u_tx_ready;
 
-  ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG(1), .AER(AER), .HP(HP), .HPCHG(HPCHG), .CRED(CRED)) rp (
-    .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
-    .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
-    .rx_st_ready(u_rx_ready),
-    .tx_st_data(u_tx_data), .tx_st_hdr(u_tx_hdr), .tx_st_tlp_prfx(u_tx_prfx), .tx_st_sop(u_tx_sop), .tx_st_eop(u_tx_eop), .tx_st_valid(u_tx_valid),
-    .tx_st_ready(u_tx_ready),
-    .tl_cfg_ctl(tl_cfg_ctl), .tl_cfg_add(tl_cfg_add), .tl_cfg_func(tl_cfg_func),
-    .hip_address(hip_address), .hip_read(hip_read), .hip_write(hip_write), .hip_writedata(hip_writedata),
-    .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(hip_waitrequest),
-    .tx_cdts_limit(tx_cdts_limit), .tx_cdts_idx(tx_cdts_idx),
-    .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi),
-    .sys_mrlchg(sys_mrlchg), .sys_predchg(sys_predchg), .pm_turnoff(pm_turnoff), .init_rst(init_rst)
-  );
+  generate
+    if (UP != 0) begin : g_up
+      ptile_up_ref #(.SDW(SDW), .PORTID(PORTID)) rp (
+        .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
+        .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
+        .rx_st_ready(u_rx_ready),
+        .tx_st_data(u_tx_data), .tx_st_hdr(u_tx_hdr), .tx_st_tlp_prfx(u_tx_prfx), .tx_st_sop(u_tx_sop), .tx_st_eop(u_tx_eop), .tx_st_valid(u_tx_valid),
+        .tx_st_ready(u_tx_ready),
+        .hip_address(hip_address), .hip_read(hip_read), .hip_write(hip_write), .hip_writedata(hip_writedata),
+        .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(hip_waitrequest)
+      );
+      assign sys_atten = 1'b0; assign sys_pwrfault = 1'b0; assign sys_cmdcpl = 1'b0; assign sys_predet = 1'b0; assign sys_mrl = 1'b0; assign sys_emi = 1'b0;
+      assign sys_mrlchg = 1'b0; assign sys_predchg = 1'b0; assign pm_turnoff = 1'b0; assign init_rst = 1'b0;
+    end else begin : g_rp
+      ptile_rp_ref #(.SDW(SDW), .PORTID(PORTID), .TLCFG((BP != 0) ? 0 : 1), .AER(AER), .HP(HP), .HPCHG(HPCHG), .CRED(CRED), .BP(BP)) rp (
+        .clk(clk), .reset_status_n(reset_status_n), .link_up(link_up),
+        .rx_st_data(u_rx_data), .rx_st_hdr(u_rx_hdr), .rx_st_sop(u_rx_sop), .rx_st_eop(u_rx_eop), .rx_st_valid(u_rx_valid), .rx_st_empty(u_rx_empty),
+        .rx_st_ready(u_rx_ready),
+        .tx_st_data(u_tx_data), .tx_st_hdr(u_tx_hdr), .tx_st_tlp_prfx(u_tx_prfx), .tx_st_sop(u_tx_sop), .tx_st_eop(u_tx_eop), .tx_st_valid(u_tx_valid),
+        .tx_st_ready(u_tx_ready),
+        .tl_cfg_ctl(tl_cfg_ctl), .tl_cfg_add(tl_cfg_add), .tl_cfg_func(tl_cfg_func),
+        .hip_address(hip_address), .hip_read(hip_read), .hip_write(hip_write), .hip_writedata(hip_writedata),
+        .hip_readdata(hip_readdata), .hip_readdatavalid(hip_readdatavalid), .hip_waitrequest(hip_waitrequest),
+        .tx_cdts_limit(tx_cdts_limit), .tx_cdts_idx(tx_cdts_idx),
+        .irq_status(irq_status), .sys_atten(sys_atten), .sys_pwrfault(sys_pwrfault), .sys_cmdcpl(sys_cmdcpl), .sys_predet(sys_predet), .sys_mrl(sys_mrl), .sys_emi(sys_emi),
+        .sys_mrlchg(sys_mrlchg), .sys_predchg(sys_predchg), .pm_turnoff(pm_turnoff), .init_rst(init_rst)
+      );
+    end
+  endgenerate
 
   // ------------------------------------------------------------------ RX: slot queue
   localparam integer RXD = 256;

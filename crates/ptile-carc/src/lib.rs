@@ -8,14 +8,17 @@
 //! of the model, default 27), `+PTILE_TX_STALL=<period>,<low>` (`tx_st_ready_o` low for `low` cycles of every `period`).
 
 pub mod conv;
+pub mod bp;
 pub mod bridge;
 pub mod cii;
 pub mod core;
 pub mod programs;
 pub mod programs_sr;
 pub mod rp;
+pub mod up;
 
 use crate::core::{PtileCfg, PtileCore as EpShell, PtileIn, PtileOut};
+use crate::up::PtileUpCore;
 use crate::rp::RpCore;
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie4_axis::bits::{get_bits, set_bits};
@@ -33,6 +36,7 @@ pub use crate::core::PtileCore as Core;
 enum Shell {
     Ep(Box<EpShell>),
     Rp(Box<RpCore>),
+    Up(Box<PtileUpCore>),
 }
 
 impl Shell {
@@ -40,6 +44,7 @@ impl Shell {
         match self {
             Shell::Ep(s) => s.tick(i),
             Shell::Rp(s) => s.tick(i),
+            Shell::Up(s) => s.tick(i),
         }
     }
 }
@@ -57,8 +62,8 @@ struct Ports {
     tx_err: usize,
     app_int: Option<usize>,
     flr_completed: Option<usize>,
-    err_valid: usize,
-    err_info: usize,
+    err_valid: Option<usize>,
+    err_info: Option<usize>,
     // outputs
     rx_data: usize,
     rx_hdr: usize,
@@ -214,7 +219,7 @@ impl PtileCore {
             }
         }
         x_rx |= false;
-        let x_err = io.input_u64(p.err_valid) & 1 != 0 && io.input_has_x(p.err_info);
+        let x_err = p.err_valid.is_some_and(|v| io.input_u64(v) & 1 != 0) && p.err_info.is_some_and(|i| io.input_has_x(i));
         (x_tx, x_rx, x_err)
     }
 
@@ -362,15 +367,25 @@ impl Foreign for PtileCore {
             .unwrap_or_else(|e| panic!("ptile: {}: unsupported IP configuration: {}", init.instance, e.0));
         let mut cfg = PtileCfg::new(base, mode);
         let rp = init.param_int("RP").unwrap_or(0) != 0;
+        // TLP Bypass (guide 3.3): `BP` 1 = Upstream, 2 = Downstream; the endpoint engine behind the application (the Root Port's tunnel) serves a Root Port and a Downstream port
+        let bp = init.param_int("BP").unwrap_or(0) as u8;
+        let tunnel = rp || bp == 2;
         let port = init.param_int("PORT").unwrap_or(0);
         let nports = init.param_int("NPORTS").unwrap_or(1);
         let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
         let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
         cfg.port = port as u8;
         // PT-MP-01: only Port 0 has a 10-bit tag requester (x4 controllers none); a Root Port has its own configuration
-        cfg.core.tag10_req = !rp && port == 0 && mode != Mode::X4;
+        cfg.core.tag10_req = !tunnel && bp == 0 && port == 0 && mode != Mode::X4;
+        cfg.bp = bp;
         TOTAL.fetch_add(1, Ordering::SeqCst);
-        let core = if rp { pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(rp::PROGRAM)) } else { pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix) };
+        let core = if tunnel {
+            Some(pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(rp::PROGRAM)))
+        } else if bp == 0 {
+            Some(pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix))
+        } else {
+            None
+        };
         let num = |n: &str| pa(n).map(|v| v.parse::<u32>().unwrap_or_else(|_| panic!("ptile: {}: +{n}{v}: not an integer", init.instance)));
         if let Some(l) = num("PTILE_RX_LAT=") {
             assert!(l <= 27, "ptile: {}: +PTILE_RX_LAT={l}: the guide's readyLatency is at most 27", init.instance);
@@ -393,10 +408,12 @@ impl Foreign for PtileCore {
         cfg.hot_plug = cfg_hot_plug;
         cfg.parity = cfg_par;
         cfg.small_credits = pa("PTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
-        let shell = if rp {
-            Shell::Rp(Box::new(RpCore::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
+        let shell = if bp == 1 {
+            Shell::Up(Box::new(PtileUpCore::new(cfg)))
+        } else if tunnel {
+            Shell::Rp(Box::new(RpCore::new(cfg, core.expect("core")).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
         } else {
-            Shell::Ep(Box::new(EpShell::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
+            Shell::Ep(Box::new(EpShell::new(cfg, core.expect("core")).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
         };
         let i = |n: &str| idx(init, false, n);
         // (the foreign modules of all ports share one signature, and the simulator may name the ports of every instance after the first of them:
@@ -404,8 +421,8 @@ impl Foreign for PtileCore {
         let ip = |n: &str| init.input_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, false, &format!("p0_{n}")));
         let op = |n: &str| init.output_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, true, &format!("p0_{n}")));
         // (ports of the Endpoint only: absent on a Root Port)
-        let ipe = |n: &str| (!rp).then(|| ip(n));
-        let ope = |n: &str| (!rp).then(|| op(n));
+        let ipe = |n: &str| (!rp && bp == 0).then(|| ip(n));
+        let ope = |n: &str| (!rp && bp == 0).then(|| op(n));
         let p = Ports {
             sys_reset_n: i("sys_reset_n"),
             rx_ready: ip("rx_st_ready_i"),
@@ -418,8 +435,8 @@ impl Foreign for PtileCore {
             tx_err: ip("tx_st_err_i"),
             app_int: ipe("app_int_i"),
             flr_completed: ipe("flr_completed_pf_i"),
-            err_valid: ip("app_err_valid_i"),
-            err_info: ip("app_err_info_i"),
+            err_valid: (bp == 0).then(|| ip("app_err_valid_i")),
+            err_info: (bp == 0).then(|| ip("app_err_info_i")),
             rx_data: op("rx_st_data_o"),
             rx_hdr: op("rx_st_hdr_o"),
             rx_prfx: op("rx_st_tlp_prfx_o"),
@@ -445,7 +462,7 @@ impl Foreign for PtileCore {
             pm_state: op("pm_state_o"),
             pm_dstate: op("pm_dstate_o"),
             flr_rcvd: ope("flr_rcvd_pf_o"),
-            tag10: if rp { None } else { init.output_index(&format!("p{port}_10bits_tag_req_en_o")).or_else(|| init.output_index("p0_10bits_tag_req_en_o")) },
+            tag10: if tunnel || bp != 0 { None } else { init.output_index(&format!("p{port}_10bits_tag_req_en_o")).or_else(|| init.output_index("p0_10bits_tag_req_en_o")) },
             flr_rcvd_vf: ope("flr_rcvd_vf_o"),
             flr_rcvd_pf_num: ope("flr_rcvd_pf_num_o"),
             flr_rcvd_vf_num: ope("flr_rcvd_vf_num_o"),
@@ -458,7 +475,7 @@ impl Foreign for PtileCore {
             }),
             par_in: cfg_par.then(|| [ip("tx_st_data_par_i"), ip("tx_st_hdr_par_i"), ip("tx_st_tlp_prfx_par_i")]),
             par_out: cfg_par.then(|| [op("rx_st_data_par_o"), op("rx_st_hdr_par_o"), op("rx_st_tlp_prfx_par_o"), op("rx_par_err_o"), op("tx_par_err_o")]),
-            rc: rp.then(|| RcPorts {
+            rc: (rp || bp != 0).then(|| RcPorts {
                 address: ip("hip_reconfig_address_i"),
                 read: ip("hip_reconfig_read_i"),
                 write: ip("hip_reconfig_write_i"),
@@ -528,7 +545,7 @@ impl Foreign for PtileCore {
             cii_halt: p.cii.as_ref().is_some_and(|c| io.input_u64(c.halt) & 1 != 0),
             cii_override_en: p.cii.as_ref().is_some_and(|c| io.input_u64(c.ov_en) & 1 != 0 && !io.input_has_x(c.ov_en)),
             cii_override_din: p.cii.as_ref().map_or(0, |c| io.input_u64(c.ov_din) as u32),
-            app_err_valid: io.input_u64(p.err_valid) & 1 != 0,
+            app_err_valid: p.err_valid.is_some_and(|v| io.input_u64(v) & 1 != 0),
             x_tx_ctl,
             x_rx_ctl,
             x_err,

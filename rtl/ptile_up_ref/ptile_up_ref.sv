@@ -17,7 +17,7 @@
 //    most 128 bytes), then writes the interrupt data to the interrupt address (a message-signalled interrupt is a memory write);
 //  * the Lite space (3.3.3): after the link is up it reads the Power Management capability and the TLPBYPASS_ERR_EN / _STATUS registers (Tbl 43 / 44) through the Hard IP
 //    reconfiguration interface and checks their reset values, writes the Power State and an error status clear (write 1 to clear) and reads them back;
-// Faults (+RTILE_FAULT=<n>, +RTILE_FAULT_PORT, tools/rtile/faults.py): 60 the first configuration write is never completed (RT-BP-01).
+// Faults (+RTILE_FAULT=<n> / +PTILE_FAULT=<n>, +..._FAULT_PORT, tools/rtile/faults.py, tools/ptile/faults.py): 60 the first configuration write is never completed (RT-BP-01).
 `timescale 1ps/1ps
 
 module ptile_up_ref #(
@@ -58,8 +58,8 @@ module ptile_up_ref #(
 
   integer FAULT, FPORT;
   initial begin
-    if (!$value$plusargs("RTILE_FAULT=%d", FAULT)) FAULT = 0;
-    if (!$value$plusargs("RTILE_FAULT_PORT=%d", FPORT)) FPORT = 0;
+    if (!$value$plusargs("RTILE_FAULT=%d", FAULT) && !$value$plusargs("PTILE_FAULT=%d", FAULT)) FAULT = 0;
+    if (!$value$plusargs("RTILE_FAULT_PORT=%d", FPORT) && !$value$plusargs("PTILE_FAULT_PORT=%d", FPORT)) FPORT = 0;
     if (FPORT != PORTID) FAULT = 0;
   end
 

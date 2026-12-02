@@ -425,6 +425,14 @@ fn negatives() -> Vec<(&'static str, Neg)> {
         }),
         ("PT-PA-01", |s, _| s[150].tx_par_bad = true),
         ("PT-PA-02", |s, _| s[150].rx_par_err = true),
+        ("PT-BP-01", |s, c| {
+            c.bp = true;
+            c.rp = true;
+            c.cfg_limit = 50;
+            // a Type 0 configuration read forwarded to the application (requester ID 0, tag 7) that nobody completes
+            let t = Tlp { hdr: vec![0x0400_0001, 0x0000_070f, 0x0100_0000], ..Default::default() };
+            place(s, 100, true, &[t], M);
+        }),
         ("PT-RP-03", |s, c| {
             c.rp = true;
             for x in s.iter_mut() {

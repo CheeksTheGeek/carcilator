@@ -49,6 +49,10 @@ expect_rp_hp() {  # label ports seg1: every port's Root Port saw the device's th
     grep -aE 'PTILE: Root Port: .* [1-9][0-9]* TX TLP\(s\) and [0-9]+ RX TLP\(s\) started in segment 1 \(2 segments\)' "$log" > /dev/null || { echo "    (expected TLPs started in segment 1 by the application: NOT seen)"; fail=1; }
   fi
 }
+expect_bp() {  # label ups dns: the TLP Bypass shell lines: <ups> Upstream ports with 8 Configuration requests forwarded to the application, <dns> Downstream ports
+  local log=$S/$1.run.log
+  [ "$(grep -ac '^PTILE: TLP Bypass Upstream: 8 Configuration request(s) forwarded to the application' "$log")" = "$2" ] && [ "$(grep -ac '^PTILE: TLP Bypass Downstream: ' "$log")" = "$3" ] || { echo "    (expected $2 Upstream and $3 Downstream TLP Bypass port(s): NOT seen)"; fail=1; }
+}
 expect_fail() {  # label rule-regex [port]
   # single port: the run fails naming the rule and prints no PASS verdict. With a port (a bifurcated IP): the other ports may well have printed their PASS verdicts before the
   # late failure of this one, so the expectation is per port: exactly one FAIL line, naming the rule and the instance of port <port>, and no PASS verdict of that port.
@@ -124,6 +128,32 @@ if [[ " $MODES " == *" x16 "* ]]; then
     l="xrphp16-$path-stall"; run "$l" xrphp16 rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass "$l"; expect_rp_hp "$l" 1 1
   done
 fi
+# TLP Bypass (guide 3.3, Tbl 41): the user's logic is the Transaction Layer. Upstream ports (rtl/ptile_up_ref: Configuration TLPs forwarded to the application and completed by it, BAR0 PIO,
+# DMA, interrupt, the Lite configuration space through the User Avalon-MM interface) face a root complex model, Downstream ports (rtl/ptile_rp_ref BP = 1) the device model of the Root
+# Port runs; x16 UP and DN, x8x8 UP/DN (the Endpoint next to a Bypass port, EP*/UP and UP/EP*, is not modelled), x4x4x4x4 all UP and all DN
+if [[ " $MODES " == *" x16 "* ]]; then
+  build bpx16u "$HERE/tools/ptile/samples/ptile_x16_bp_up.json" && for path in composed fast; do
+    l="bpx16u-$path"; run "$l" bpx16u up +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 1 0
+    l="bpx16u-$path-stall"; run "$l" bpx16u up +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=7,3; expect_pass "$l"; expect_bp "$l" 1 0
+  done
+  build bpx16d "$HERE/tools/ptile/samples/ptile_x16_bp_dn.json" && for path in composed fast; do
+    l="bpx16d-$path"; run "$l" bpx16d rp +PCIE4_PATH=$path; expect_pass "$l"; expect_bp "$l" 0 1
+    l="bpx16d-$path-small-credits"; run "$l" bpx16d rp +PCIE4_PATH=$path +PTILE_PARTNER_CREDITS=small; expect_pass "$l"
+  done
+fi
+if [[ " $MODES " == *" x8 "* ]]; then
+  build bp2x8ud "$HERE/tools/ptile/samples/ptile_2x8_bp_ud.json" && for path in composed fast; do
+    l="bp2x8ud-$path"; run "$l" bp2x8ud rp +PCIE4_PATH=$path; expect_pass_n "$l" 2; expect_bp "$l" 1 1
+    l="bp2x8ud-$path-stall"; run "$l" bp2x8ud rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 2; expect_bp "$l" 1 1
+  done
+  build bp4x4up "$HERE/tools/ptile/samples/ptile_4x4_bp_up.json" && for path in composed fast; do
+    l="bp4x4up-$path"; run "$l" bp4x4up up +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 4 0
+  done
+  build bp4x4dn "$HERE/tools/ptile/samples/ptile_4x4_bp_dn.json" && for path in composed fast; do
+    l="bp4x4dn-$path"; run "$l" bp4x4dn rp +PCIE4_PATH=$path; expect_pass_n "$l" 4; expect_bp "$l" 0 4
+    l="bp4x4dn-$path-stall"; run "$l" bp4x4dn rp +PCIE4_PATH=$path +PTILE_RX_LAT=0 +PTILE_TX_STALL=5,2; expect_pass_n "$l" 4; expect_bp "$l" 0 4
+  done
+fi
 # configuration intercept interface (rtl/ptile_ref_sr with CII = 1): bus master followed through the CII, VSEC window, overrides, halt
 if [[ " $MODES " == *" x8 "* ]]; then
   build cii8 "$HERE/tools/ptile/samples/ptile_x8_cii.json" && for path in composed fast; do
@@ -159,7 +189,7 @@ if [ "${FAULTS:-1}" != 0 ] && [[ " $MODES " == *" x8 "* ]]; then
     tag=fault-$f
     ftag=$(python3 -I "$HERE/tools/ptile/faults.py" --tag "$f")
     # a fault of port <n> of a bifurcated IP ends in the checker of THAT port (per-port expectation: the other ports' PASS verdicts are no defence)
-    case "$ftag" in mp*) pe=$(python3 -I "$HERE/tools/ptile/faults.py" --port "$f") ;; *) pe= ;; esac
+    case "$ftag" in mp*|bp2x8*|bp4x4*) pe=$(python3 -I "$HERE/tools/ptile/faults.py" --port "$f") ;; *) pe= ;; esac
     { run "$tag" "$ftag" "$(python3 -I "$HERE/tools/ptile/faults.py" --host "$f")" $(python3 -I "$HERE/tools/ptile/faults.py" --args "$f"); expect_fail "$tag" "PTILE-CHK $(python3 -I "$HERE/tools/ptile/faults.py" --rule "$f")" "$pe"; }
   done
 fi

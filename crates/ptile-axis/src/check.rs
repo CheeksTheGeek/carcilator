@@ -28,7 +28,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("PT-TL-01", "AM"), ("PT-TL-02", "AM"), ("PT-TL-03", "AM"), ("PT-TL-04", "AM"), ("PT-TL-05", "AM"), ("PT-TL-06", "AM"),
     ("PT-TL-07", "AM"), ("PT-TL-08", "AM"),
     ("PT-RP-01", "A"), ("PT-RP-02", "A"), ("PT-RP-03", "A"),
-    ("PT-HP-01", "A"), ("PT-AE-01", "A"), ("PT-PA-01", "A"), ("PT-PA-02", "M"),
+    ("PT-HP-01", "A"), ("PT-AE-01", "A"), ("PT-PA-01", "A"), ("PT-PA-02", "M"), ("PT-BP-01", "A"),
 ];
 
 /// Configuration intercept interface timing of the model (`[I]`: the guide's Fig. 41 gives no numbers): `cii_req_o` is high at least this many cycles,
@@ -52,7 +52,7 @@ fn tl_rule(c: Class) -> &'static str {
 }
 
 /// Rules whose statement rests on an `[I]` in the document.
-pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03", "PT-HP-01", "PT-AE-01"];
+pub const INFERRED: &[&str] = &["PT-FR-09", "PT-FR-10", "PT-RD-03", "PT-RD-06", "PT-CR-04", "PT-CR-07", "PT-ID-04", "PT-ID-06", "PT-CF-01", "PT-ST-01", "PT-FL-04", "PT-VF-02", "PT-VF-03", "PT-FL-08", "PT-CI-02", "PT-CI-04", "PT-CI-06", "PT-RP-02", "PT-RP-03", "PT-HP-01", "PT-AE-01", "PT-BP-01"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Violation {
@@ -203,6 +203,11 @@ pub struct CheckCfg {
     pub cii_halt_limit: u64,
     /// Root Port mode (the user's logic is the root port): PT-RP-01..03; the function / VF / interrupt / FLR rules of the endpoint have nothing to check.
     pub rp: bool,
+    /// TLP Bypass (guide 3.3): the IP checks no TLP and tracks no tag ("In the TLP bypass mode, there is no restriction on the tag allocation since the P-Tile PCIe Hard IP does not do any
+    /// tag management", 4.4.8): the function / tag / Max Payload Size / Root Port ID rules do not apply to what the application sends; the framing, ready and credit rules do.
+    /// PT-BP-01 `[I]`: a Configuration request forwarded to the application is completed within `cfg_limit` cycles.
+    pub bp: bool,
+    pub cfg_limit: u64,
     /// Which port of a bifurcated IP this is (0..3); ports 1..3 are the x8 / x4 controllers.
     pub port: u8,
     /// Lanes of this port (0 = not checked).
@@ -249,6 +254,8 @@ impl CheckCfg {
             cii: false,
             cii_halt_limit: 100_000,
             rp: false,
+            bp: false,
+            cfg_limit: 20_000,
             port: 0,
             lanes: 0,
             vfs: [0; 8],
@@ -281,6 +288,8 @@ struct Dir {
 pub struct Checker {
     cfg: CheckCfg,
     cycle: u64,
+    /// TLP Bypass: Configuration requests forwarded to the application and not completed yet: (requester ID, tag, cycle) (PT-BP-01).
+    cfg_pend: Vec<(u16, u8, u64)>,
     out: Vec<Violation>,
     rx: Dir,
     tx: Dir,
@@ -372,6 +381,7 @@ impl Checker {
         Checker {
             cfg,
             cycle: 0,
+            cfg_pend: Vec::new(),
             out: Vec::new(),
             rx: Dir::default(),
             tx: Dir::default(),
@@ -474,7 +484,9 @@ impl Checker {
         self.direction(s, true, tx_ready_cycle);
         self.status(s);
         self.credits(s);
-        self.cfgout(s);
+        if !self.cfg.bp {
+            self.cfgout(s); // (the configuration output tl_cfg_* is "not valid" in TLP Bypass mode: 4.10)
+        }
         self.irq_flr_err(s);
         self.cii(s);
         // PT-PA-01: the TX parity the application supplies is the parity of its bytes (guide 4.4.5 Tbl 56: the IP uses the provided bits)
@@ -484,6 +496,15 @@ impl Checker {
         // PT-PA-02: rx_par_err_o is a single-cycle pulse that says the IP's RX buffer input saw a parity error: the Hard IP must be reset (guide 4.4.5 Tbl 56)
         if s.rx_par_err {
             self.v("PT-PA-02", "rx_par_err_o asserted: a parity error at the input of the RX buffer (the Hard IP must be reset)".to_string());
+        }
+        // PT-BP-01 `[I]` (cfg_limit): a Configuration request forwarded to the application is completed
+        if self.cfg.bp {
+            let (now, lim) = (self.cycle, self.cfg.cfg_limit);
+            let late: Vec<(u16, u8, u64)> = self.cfg_pend.iter().copied().filter(|q| now - q.2 > lim).collect();
+            self.cfg_pend.retain(|q| now - q.2 <= lim);
+            for q in late {
+                self.v("PT-BP-01", format!("the Configuration request with requester ID {:#06x} tag {} forwarded to the application at cycle {} has no Completion after {lim} cycles", q.0, q.1, q.2));
+            }
         }
         self.rp_irq(s);
     }
@@ -657,6 +678,14 @@ impl Checker {
 
     fn rx_eop(&mut self, t: &Tlp) {
         self.tl_checks(t, true);
+        if self.cfg.bp {
+            // TLP Bypass: every TLP reaches the application, Configuration requests included: it must complete them (3.3.4.1: "Application logic has the responsibility to respond with a
+            // Completion TLP with a Completion code of Successful Completion (SC), Unsupported Request (UR), Configuration Request Retry Status (CRS), or Completer Abort (CA)")
+            if matches!(tlp::typ(t.hdr[0]), 0b00100 | 0b00101) && t.hdr.len() >= 3 {
+                self.cfg_pend.push(((t.hdr[1] >> 16) as u16, (t.hdr[1] >> 8 & 0xff) as u8, self.cycle));
+            }
+            return;
+        }
         if let Some(m) = self.mps()
             && t.data.len() * 4 > m
             && has_data(t.hdr[0])
@@ -715,6 +744,9 @@ impl Checker {
     fn tx_sop(&mut self, t: &Tlp, sg: &Seg) {
         // PT-ID-01: function numbers in the ID field of the header bus
         let id = sg.hdr[2] >> 16;
+        if self.cfg.bp {
+            return; // TLP Bypass: the application supplies the whole header, no function / VF / Root Port ID rule
+        }
         if self.cfg.rp && id != 0 {
             self.v("PT-RP-01", format!("tx_st_hdr_i[95:80] = {id:#06x}: in Root Port mode the requester / completer ID field is 0 (the IP supplies the Root Port's ID)"));
         }
@@ -737,10 +769,10 @@ impl Checker {
         let ty = tlp::typ(dw0);
         let len = usize::from(tlp::length_dw(dw0));
         self.tl_checks(t, false);
-        if has_data(dw0) && let Some(m) = self.mps() && len * 4 > m {
+        if !self.cfg.bp && has_data(dw0) && let Some(m) = self.mps() && len * 4 > m {
             self.v("PT-ID-03", format!("TX payload {} bytes exceeds Max Payload Size {m}", len * 4));
         }
-        if (ty == 0b00000 || ty == 0b00001) && !has_data(dw0) && let Some(m) = self.mrrs() && len * 4 > m {
+        if !self.cfg.bp && (ty == 0b00000 || ty == 0b00001) && !has_data(dw0) && let Some(m) = self.mrrs() && len * 4 > m {
             self.v("PT-ID-03", format!("read request of {} bytes exceeds Max Read Request Size {m}", len * 4));
         }
         // credits
@@ -755,6 +787,16 @@ impl Checker {
                     self.v("PT-CR-05", format!("a TLP {:08x?} was accepted with counter {k} overdrawn (limit {:?}, consumed {})", t.hdr, self.app.limit[k], self.app.consumed[k]));
                 }
             }
+        }
+        if self.cfg.bp {
+            // a completion answers a Configuration request that was forwarded (PT-BP-01); the IP tracks no tag in TLP Bypass
+            if matches!(ty, 0b01010 | 0b01011) && t.hdr.len() >= 3 {
+                let (rid, tag) = ((t.hdr[2] >> 16) as u16, (t.hdr[2] >> 8 & 0xff) as u8);
+                if let Some(p) = self.cfg_pend.iter().position(|q| q.0 == rid && q.1 == tag) {
+                    self.cfg_pend.remove(p);
+                }
+            }
+            return;
         }
         // MSI / interrupt rules
         self.check_msi(t);

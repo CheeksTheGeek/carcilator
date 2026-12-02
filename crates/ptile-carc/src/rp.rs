@@ -810,6 +810,8 @@ pub struct RpCore {
     mail: Rc<RefCell<HostMail>>,
     pub dev: RpDevice,
     pub rpcfg: RpCfg,
+    /// TLP Bypass Downstream (`cfg.bp == 2`): the Lite PCIe configuration space behind `hip_reconfig` instead of the Root Port's own configuration space.
+    lite: crate::bp::LiteCfg,
     check: Option<Checker>,
     tx_unpack: ptile_axis::Unpacker,
     packer: Packer,
@@ -846,6 +848,7 @@ impl RpCore {
         ck.port = cfg.port;
         ck.lanes = c.link_width as u8;
         ck.rp = true;
+        ck.bp = cfg.bp == 2;
         ck.cpl_hdr_depth = match cfg.mode {
             ptile_axis::Mode::X16 => 1144,
             ptile_axis::Mode::X8 => 572,
@@ -864,6 +867,7 @@ impl RpCore {
             mail,
             dev: RpDevice::new(cfg.port),
             rpcfg,
+            lite: crate::bp::LiteCfg::new(crate::bp::P_ERR_STATUS, crate::bp::P_ERR_EN),
             check: cfg.check.then(|| Checker::new(ck)),
             tx_unpack: ptile_axis::Unpacker::for_mode(cfg.mode, true),
             packer: Packer::new(cfg.mode),
@@ -995,14 +999,16 @@ impl RpCore {
                 self.cons[c][1] = self.cons[c][1].wrapping_add(h);
                 self.cons[c][3] = self.cons[c][3].wrapping_add(d);
             }
-            self.rpcfg.track_request(&tl.hdr);
+            if self.cfg.bp == 0 {
+                self.rpcfg.track_request(&tl.hdr);
+            }
             self.tx_pend.push_back(cost(tl.hdr[0], tl.data.len()));
             self.mail.borrow_mut().rp.tx.push_back((tl.hdr.clone(), swap(&tl.data)));
         }
         // ---- what the link delivered to the root port goes to the application
         let arrived: Vec<(Vec<u32>, Vec<u32>)> = self.mail.borrow_mut().rp.rx.drain(..).collect();
         for (h, p) in arrived {
-            if !self.rpcfg.on_arrival(&h) {
+            if self.cfg.bp == 0 && !self.rpcfg.on_arrival(&h) {
                 continue; // error messages, INTx, PME_TO_Ack and unexpected completions terminate in the Root Port (logged in its AER / interrupt registers)
             }
             self.rx_tlps += 1;
@@ -1082,9 +1088,14 @@ impl RpCore {
         self.rc_wait_left = self.rc_wait_left.saturating_sub(1);
         if accepted {
             if i.rc_write {
-                self.rpcfg.write(i.rc_addr, i.rc_wdata);
+                if self.cfg.bp != 0 {
+                    self.lite.write(i.rc_addr, i.rc_wdata);
+                } else {
+                    self.rpcfg.write(i.rc_addr, i.rc_wdata);
+                }
             } else if self.rc_state.is_none() && !rc_valid {
-                self.rc_state = Some((RC_LATENCY, self.rpcfg.read(i.rc_addr)));
+                let b = if self.cfg.bp != 0 { self.lite.read(i.rc_addr) } else { self.rpcfg.read(i.rc_addr) };
+                self.rc_state = Some((RC_LATENCY, b));
             }
             self.rc_wait_left = RC_WAIT;
             rc_wait = true;
@@ -1124,6 +1135,14 @@ impl RpCore {
             if !self.finished {
                 self.finished = true;
                 let (errs, checks) = self.dev.done.unwrap_or((0, 0));
+                if self.cfg.bp != 0 {
+                    res.log.push(format!(
+                        "PTILE: TLP Bypass Downstream: {} TLP(s) from the application sent as they are, {} to it, byte parity {}",
+                        self.tx_tlps,
+                        self.rx_tlps,
+                        if self.cfg.parity { "on" } else { "off" }
+                    ));
+                } else {
                 res.log.push(format!(
                     "PTILE: Root Port: error messages received ERR_COR {} ERR_NONFATAL {} ERR_FATAL {}, hot plug interface {}, byte parity {}, {} TX TLP(s) and {} RX TLP(s) started in segment 1 ({} segments)",
                     self.rpcfg.err_rx[0],
@@ -1135,6 +1154,7 @@ impl RpCore {
                     self.seg1_rx,
                     mode.segs()
                 ));
+                }
                 res.log.push(format!(
                     "PCIE4: {} (rp_ref: {checks} checks, {errs} error(s); device: {} PIO reads, {} PIO writes, {} DMA reads, {} DMA writes, {} interrupt(s))",
                     if d { "PASS" } else { "FAIL" },

@@ -55,6 +55,12 @@ FAULTS = {
     'port3-rx-parity': (0, 'PT-PA-02', '+PTILE_RX_PAR_FAULT +PTILE_RX_PAR_FAULT_PORT=3', 'rp', 'mp4x4hp', 3),
 }
 
+# TLP Bypass (guide 3.3; samples/ptile_x16_bp_up.json = bpx16u, ptile_2x8_bp_ud.json = bp2x8ud (port 0 Upstream, port 1 Downstream), ptile_4x4_bp_dn.json = bp4x4dn): the Upstream
+# application never completes its first Configuration write (PT-BP-01, FAULT 60 of rtl/ptile_up_ref); a Downstream application sends without the credits
+FAULTS['bp-up-cfg-write-not-completed'] = (60, 'PT-BP-01', '', 'up', 'bpx16u', 0)
+FAULTS['bp-mixed-port0-up-cfg-write-not-completed'] = (60, 'PT-BP-01', '+PTILE_FAULT_PORT=0', 'up', 'bp2x8ud', 0)
+FAULTS['bp-4x4-port3-dn-tx-without-credits'] = (47, 'PT-CR-05', '+PTILE_FAULT_PORT=3 +PTILE_PARTNER_CREDITS=small', 'rp', 'bp4x4dn', 3)
+
 # the four Root Ports of samples/ptile_4x4_hp.json: the hot plug event / AER root error that is never serviced, in every port (the run ends in the checker of THAT port,
 # after the other ports have printed their PASS verdicts: run_all.sh's expectation is per port)
 for _k in range(4):

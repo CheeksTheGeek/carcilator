@@ -392,6 +392,21 @@ fn tl_atomics_that_cannot_be_carried_out_are_denied_without_axi_traffic() {
 }
 
 #[test]
+fn tl_messages_the_bridge_does_not_serve_are_denied_and_corrupt() {
+    // a TL-C Acquire on a TL-UH / TL-UL bridge: no AXI traffic, AccessAckData denied + corrupt with zero data
+    for op in [A_ACQUIRE_BLOCK, A_ACQUIRE_PERM] {
+        let mut r = RigT::new(Level::Uh, 8, false, None, Vec::new());
+        let beat = Beat { opcode: op, param: GROW_NTOB, size: 6, source: 9, address: 0x1000, mask: 0xff, data: vec![0; 8], ..Default::default() };
+        let d = r.op(&[beat], 0, 1);
+        assert_eq!((d[0].opcode, d[0].source, d[0].size, d[0].denied, d[0].corrupt, d[0].data.clone()), (D_ACCESS_ACK_DATA, 9, 6, true, true, vec![0; 8]));
+        assert_eq!((r.aws.len(), r.ars.len()), (0, 0));
+        // and the bridge goes on working
+        let d = r.get(0x1000, 3);
+        assert!(!d[0].denied);
+    }
+}
+
+#[test]
 fn tl_atomic_errors() {
     let e = |lo, hi, read, write| AxiErr { lo, hi, resp: SLVERR, read, write, beat: None };
     for axi5 in [true, false] {

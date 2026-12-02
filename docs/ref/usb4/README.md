@@ -32,7 +32,7 @@ their exact boundary (`tests/boundary.rs`). `dut_is_router` mode judges a Router
 "Defined here" limits (the specification gives no number or leaves it to the implementation): observation skew `SKEW` = 50 us (a monitor sees a packet slightly before or
 after the Link does), `RETX_SLACK` = 1 ms (late Notification / Hot Plug retransmission), `OP_BOUND` = 100 ms (a Router Operation that never completes), the credit
 accounting window (`limit - consumed` mod 256 in 1..127), the placement of capabilities inside the adapter configuration spaces (offsets are fixed by `cfg.rs`, the
-specification allows any chain), the bit placement of the PCIe pre-header and the DPH size of the USB3 tunnel. Every such limit goes through `mutation::lim`.
+specification allows any chain), the DPH size of the USB3 tunnel. Every such limit goes through `mutation::lim`.
 
 ## 4. The stream interface (`crates/usb4/src/iface.rs`)
 

@@ -268,12 +268,12 @@ fn gen_packets(kind: Kind, d: usize, e: &PathEnds, rng: &mut Rng, seq: &mut u16,
             let mut pk = pcie::encapsulate(e.src_hop, &dllps, tlp);
             match fault {
                 1 => {
-                    // the CHK of the first TLP Pre-Header (bit 15 of its DW); a DLLP-only packet gets a DLLP CRC error instead (the generator then takes the TLP path)
+                    // CHK[4] (bit 0 of B1) of the first TLP Pre-Header; a DLLP-only packet gets a DLLP CRC error instead (the generator then takes the TLP path)
                     let at = dllps.len() * 8 + 1;
                     if pick == 1 || at + 1 >= pk[0].payload.len() {
                         pk[0].payload[3] ^= 0x80;
                     } else {
-                        pk[0].payload[at] ^= 0x80;
+                        pk[0].payload[at] ^= 0x01;
                     }
                 }
                 2 => {

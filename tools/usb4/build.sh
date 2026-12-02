@@ -5,6 +5,7 @@
 # Usage: tools/usb4/build.sh <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
 # Run:   cd <out dir> && taskset -c 2 timeout N obj/Vtb [+PLUSARGS]      (the register files are read from the working directory)
 # Env: USB4_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is usb4tr-<name>),
+#      USB4_TARGET_PREFIX (default usb4tr; the dir is <root>/<prefix>-<name>),
 #      CARC (carcilator binary), CARC_SRC (Carcilator source tree the binary was built from), CPUS, TMPDIR, CARGO_TARGET_DIR (of the mkcfg build).
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -34,7 +35,7 @@ for r in host dev1 dev2; do
   (cd "$HERE" && taskset -c "$CPUS" cargo run -q -j4 --release -p usb4 --example mkcfg -- "$r" "$OUT" > /dev/null)
 done
 RTL="$HERE/rtl/usb4_ref"
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USB4_TARGET_ROOT:-/mnt/bulk/carc-target}/usb4tr-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USB4_TARGET_ROOT:-/mnt/bulk/carc-target}/${USB4_TARGET_PREFIX:-usb4tr}-$NAME}
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \

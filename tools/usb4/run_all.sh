@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every USB4 end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/usb4/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usb4tr/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 1800 s), SKIP_BUILD=1,
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usb4tr/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 1800 s), RUN_MEM (address-space cap per run, default 8 GiB), SKIP_BUILD=1,
 #      SEEDS (default 20: the number of seeds of the sweep runs), SWEEP=0 to leave the seed sweep out.
 # One build per CONFIG (the Router RTL and the foreign module); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "USB4 E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
@@ -13,6 +13,7 @@ set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/usb4tr/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1800}
+RUN_MEM=${RUN_MEM:-8589934592}        # address-space cap of every simulation run (prlimit --as)
 CPUS=${CPUS:-1-15,17-31}
 PAR=${PAR:-6}
 SEEDS=${SEEDS:-20}
@@ -87,7 +88,7 @@ selected() {
 do_run() {
   local name=$1 expect=$2 pargs=$3 need=$4 log=$5
   # shellcheck disable=SC2086
-  (cd "$OUT_ROOT/$name" && taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs) > "$log" 2>&1
+  (cd "$OUT_ROOT/$name" && prlimit --as="$RUN_MEM" -- timeout "$RUN_TIMEOUT" taskset -c "$CPUS" "$OUT_ROOT/$name/obj/Vtb" $pargs) > "$log" 2>&1
   local rules pass fail dog res
   rules=$(grep -m1 '^USB4 RULES' "$log" | sed 's/^USB4 RULES \[[^]]*\] *//')
   pass=$(grep -c '^USB4 E2E PASS' "$log"); fail=$(grep -c '^USB4 E2E FAIL' "$log"); dog=$(grep -c 'watchdog\|gave up' "$log")

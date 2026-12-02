@@ -58,22 +58,26 @@ pub fn dllp_crc(bytes: &[u8; 4]) -> u16 {
     (!c).reverse_bits()
 }
 
-/// A DLLP as it sits in a Tunneled Packet: Pre-Header 0FACh (B0 = ACh, B1 = 0Fh), the 4 DLLP bytes, the 16-bit CRC.
+/// A DLLP as it sits in a Tunneled Packet: Pre-Header 0FACh (B0 = 0Fh, B1 = ACh, Figure 11-2), the 4 DLLP bytes, the 16-bit CRC.
 pub fn dllp_bytes(d: [u8; 4]) -> Vec<u8> {
-    let mut v = vec![0xac, 0x0f];
+    let mut v = DLLP_PRE.to_be_bytes().to_vec();
     v.extend_from_slice(&d);
     v.extend_from_slice(&dllp_crc(&d).to_le_bytes());
     v
 }
 
-/// A TLP as it sits in a Tunneled Packet. `tlp_header_payload` is the TLP (header DWs, data DWs, digest) as bytes; `seq` the 12-bit Sequence Number. The Pre-Header (TYPE = 1111b,
-/// LEN, CHK) and the Sequence Number share a DW (Figure 11-1: bits 3:0 TYPE, 14:4 LEN, 19:15 CHK, 31:20 Sequence Number: "defined here"); LEN counts DWs of the TLP after
-/// that DW with a fixed offset of 4 (Table 11-2: 0 = 3 DW header + LCRC), the LCRC DW follows the TLP.
+/// The four bytes of a TLP Pre-Header (Figures 11-1, 11-8): B0 = {TYPE = 1111b, LEN[10:7]}, B1 = {LEN[6:0], CHK[4]}, B2 = {CHK[3:0], Sequence Number[11:8]}, B3 = Sequence Number[7:0].
+pub fn pre_header(len: u16, chk: u8, seq: u16) -> [u8; 4] {
+    [0xf0 | ((len >> 7) & 0xf) as u8, (((len & 0x7f) << 1) as u8) | ((chk >> 4) & 1), ((chk & 0xf) << 4) | ((seq >> 8) & 0xf) as u8, seq as u8]
+}
+
+/// A TLP as it sits in a Tunneled Packet. `tlp_dws` is the TLP (header DWs, data DWs, digest, first byte in bits 31:24 of its DW); `seq` the 12-bit Sequence Number. The Pre-Header
+/// (TYPE = 1111b, LEN, CHK) and the Sequence Number share a DW (`pre_header`); LEN counts DWs of the TLP after that DW with a fixed offset of 4 (Table 11-2: 0 = 3 DW header + LCRC),
+/// the LCRC DW follows the TLP.
 pub fn tlp_bytes(tlp_dws: &[u32], seq: u16) -> Vec<u8> {
     let len = (tlp_dws.len() + 1 - 4) as u16;
     let v = (0xfu16 << 11) | (len & 0x7ff);
-    let pre = 0xfu32 | ((len as u32 & 0x7ff) << 4) | ((chk(v) as u32) << 15) | ((seq as u32 & 0xfff) << 20);
-    let mut out = pre.to_le_bytes().to_vec();
+    let mut out = pre_header(len & 0x7ff, chk(v), seq).to_vec();
     let mut body: Vec<u8> = vec![];
     for w in tlp_dws {
         body.extend_from_slice(&w.to_be_bytes());
@@ -139,7 +143,7 @@ pub fn parse(p: &[u8], extended: bool) -> Result<Vec<Item>, Bad> {
         if have_tlp {
             return Err(Bad::Count);
         }
-        if i + 2 <= p.len() && u16::from_le_bytes([p[i], p[i + 1]]) == DLLP_PRE {
+        if i + 2 <= p.len() && u16::from_be_bytes([p[i], p[i + 1]]) == DLLP_PRE {
             if i + 8 > p.len() {
                 return Err(Bad::Short);
             }
@@ -153,13 +157,12 @@ pub fn parse(p: &[u8], extended: bool) -> Result<Vec<Item>, Bad> {
             }
             out.push(Item::Dllp(d));
             i += 8;
-        } else if p[i] & 0xf == 0xf {
+        } else if p[i] >> 4 == 0xf {
             if i + 4 > p.len() {
                 return Err(Bad::Short);
             }
-            let w = u32::from_le_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]);
-            let len = ((w >> 4) & 0x7ff) as u16;
-            let chk_ok = chk((0xf << 11) | len) == ((w >> 15) & 0x1f) as u8;
+            let len = (((p[i] & 0xf) as u16) << 7) | (p[i + 1] >> 1) as u16;
+            let chk_ok = chk((0xf << 11) | len) == (((p[i + 1] & 1) << 4) | (p[i + 2] >> 4));
             if !chk_ok {
                 return Err(Bad::Chk);
             }
@@ -175,7 +178,7 @@ pub fn parse(p: &[u8], extended: bool) -> Result<Vec<Item>, Bad> {
                 dws.push(u32::from_be_bytes(b));
             }
             let lcrc = if complete { u32::from_le_bytes([rest[after - 4], rest[after - 3], rest[after - 2], rest[after - 1]]) } else { 0 };
-            out.push(Item::Tlp { dws, seq: ((w >> 20) & 0xfff) as u16, lcrc, chk_ok, complete });
+            out.push(Item::Tlp { dws, seq: (((p[i + 2] & 0xf) as u16) << 8) | p[i + 3] as u16, lcrc, chk_ok, complete });
             have_tlp = true;
             i += if complete { 4 + after } else { p.len() - i };
         } else {

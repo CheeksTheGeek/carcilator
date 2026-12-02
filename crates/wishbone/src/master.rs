@@ -149,6 +149,13 @@ impl Master {
         self.queue.push_back(c);
     }
 
+    /// Discard every scripted bus cycle still queued and every unread result: [`Master::clock`] in reset drops the cycle in progress but keeps the script (what a scripted
+    /// test wants and what a bridge that is itself reset must not).
+    pub fn discard_queued(&mut self) {
+        self.queue.clear();
+        self.results.clear();
+    }
+
     pub fn shadow(&self) -> &Memory {
         &self.shadow
     }

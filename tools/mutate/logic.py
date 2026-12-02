@@ -30,7 +30,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 
 # file -> package whose tests judge it. FAST: the test binaries that link the mutated module (pass 1); FULL=1 (--full): every binary of the package
 PKG = {
-    "amba": "--lib --test bridges --test ahb_models --test ahb_addr --test ahb_addr_exact --test ahb_rules",
+    "amba": "--lib --test bridges --test bridge_logic --test bridge_logic_lite --test bridge_logic_axiahb --test ahb_ic_logic --test ahb_models --test ahb_addr --test ahb_addr_exact --test ahb_rules",
     "wishbone": "--lib --test wb_models --test wb_intercon --test wb_rules",
     "avalon": "--lib --test av_models --test av_rules",
     "tilelink": "--lib --test tl_bridges --test tl_net --test tl_models --test tl_uncached --test tl_coherent --test tl_rules",

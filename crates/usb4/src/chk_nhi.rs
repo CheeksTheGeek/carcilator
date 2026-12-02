@@ -39,6 +39,7 @@ pub struct NhiChk {
     since: BTreeMap<usize, (Ps, bool)>,
     last_irq: [Option<(Ps, u16)>; 16],
     hrr: Option<Ps>,
+    hir: Option<Ps>,
     pub irqs: u64,
     pub accesses: u64,
 }
@@ -131,6 +132,7 @@ impl NhiChk {
             }
             Reg::Hir => {
                 if v & 1 == 1 {
+                    self.hir = Some(t);
                     self.reset_all(true);
                 }
             }
@@ -268,6 +270,13 @@ impl NhiChk {
         {
             f.push((Rule::NhiReserved, format!("BAR {off:05x}: reserved bits {:08x} read {v:08x}", m)));
         }
+        // before the first write a read / write register has its default value (0): CTS TD 12.101 steps 5, 12.012 step 3
+        if !self.shadow.contains_key(&off)
+            && let Some(m) = Self::rw_mask(reg)
+            && v & m != 0
+        {
+            f.push((Rule::NhiReset, format!("BAR {off:05x}: {v:08x} before any write, default 0")));
+        }
         if let Some((want, mask)) = self.shadow.get(&off).copied()
             && v & mask != want & mask
         {
@@ -293,6 +302,18 @@ impl NhiChk {
                         f.push((Rule::NhiReset, format!("Host Router Reset bit still 1 {} ms after it was set", (t - t0) / MS)));
                         self.hrr = None;
                     }
+                }
+            }
+            Reg::Hir => {
+                if let Some(t0) = self.hir
+                    && v & 1 == 1
+                    && t > t0 + limu("I_hirst", regs::T_HI_RESET)
+                {
+                    f.push((Rule::NhiReset, format!("Host Interface Reset RST bit still 1 {} ms after it was set", (t - t0) / MS)));
+                    self.hir = None;
+                }
+                if v & 1 == 0 {
+                    self.hir = None;
                 }
             }
             Reg::TxPc(r) | Reg::RxPc(r) => {

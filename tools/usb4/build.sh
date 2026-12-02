@@ -30,8 +30,13 @@ export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usb4tr}
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/usb4tr}
 export CARGO_PROFILE_RELEASE_DEBUG=0
 mkdir -p "$TMPDIR"
-python3 -I "$HERE/tools/usb4/gen_shell.py" --out "$OUT/shell.sv"
-for r in host dev1 dev2; do
+case "$NAME" in
+  long*) TOPO=long; ROUTERS="lhost ldev1 ldev2 ldev3"; TB=tb_usb4_long.sv ;;
+  *) TOPO=short; ROUTERS="host dev1 dev2"; TB=tb_usb4.sv ;;
+esac
+python3 -I "$HERE/tools/usb4/gen_shell.py" --topo "$TOPO" --out "$OUT/shell.sv"
+if [ "$TOPO" = long ]; then python3 -I "$HERE/tools/usb4/gen_tb_long.py" --out "$OUT/tb_long.sv"; cmp -s "$OUT/tb_long.sv" "$HERE/rtl/usb4_ref/tb_usb4_long.sv" || { echo "rtl/usb4_ref/tb_usb4_long.sv is not what gen_tb_long.py generates"; exit 1; }; fi
+for r in $ROUTERS; do
   (cd "$HERE" && taskset -c "$CPUS" cargo run -q -j4 --release -p usb4 --example mkcfg -- "$r" "$OUT" > /dev/null)
 done
 RTL="$HERE/rtl/usb4_ref"
@@ -39,5 +44,5 @@ export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${USB4_TARGET_ROOT:-/mnt/b
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/usb4_router.sv" "$RTL/tb_usb4.sv" \
+  "$OUT/shell.sv" "$RTL/usb4_router.sv" "$RTL/$TB" \
   --rust-dep usb4-carc="$HERE/crates/usb4-carc"

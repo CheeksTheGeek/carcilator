@@ -433,6 +433,39 @@ impl Router {
         }
     }
 
+    /// Host Router Reset (6.10): the Host Router goes to the Uninitialized Plugged state, discards its packets, removes every Path and restores every Configuration Space to its
+    /// defaults, except the Target Link Speed field and the Request RS-FEC Gen 2 / Gen 3 bits, which keep their value.
+    pub fn host_router_reset(&mut self) {
+        let keep: Vec<(usize, u32, u32)> = self
+            .adapters
+            .iter()
+            .filter(|a| a.is_lane0())
+            .map(|a| {
+                let lc = a.lane_cap();
+                let pc = a.port_cap();
+                (a.number as usize, a.cs.peek(lc + lane::CS_1) & 0xf, pc.map_or(0, |p| a.cs.peek(p + port::CS_19) & (port::RS2 | port::RS3)))
+            })
+            .collect();
+        let up_nums: Vec<(u8, bool, bool)> = self.adapters.iter().map(|a| (a.number, a.link_up, a.peer)).collect();
+        let fresh = Router::new(self.spec.clone());
+        let drom = std::mem::take(&mut self.drom);
+        let nvm = std::mem::take(&mut self.nvm);
+        *self = Router { drom, nvm, now: self.now, ..fresh };
+        for (n, up, peer) in up_nums {
+            self.adapters[n as usize].link_up = up;
+            self.adapters[n as usize].peer = peer;
+        }
+        for (n, tls, fec) in keep {
+            let a = &mut self.adapters[n];
+            let lc = a.lane_cap();
+            a.cs.regs[lc + lane::CS_1] = (a.cs.regs[lc + lane::CS_1] & !0xf) | tls;
+            if let Some(p) = a.port_cap() {
+                a.cs.regs[p + port::CS_19] = (a.cs.regs[p + port::CS_19] & !(port::RS2 | port::RS3)) | fec;
+            }
+        }
+        self.state = Rstate::UninitPlugged;
+    }
+
     /// The Upstream Facing Port is disconnected (6.3.1): remove all Paths, restore the configuration spaces.
     fn disconnect_upstream(&mut self) {
         let keep_spec = self.spec.clone();

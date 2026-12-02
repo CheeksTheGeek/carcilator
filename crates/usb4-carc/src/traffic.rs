@@ -3,7 +3,7 @@
 //! packets) into the Protocol Adapter streams of the Routers, and checkers that compare what comes out at the far end with what was sent, bit for bit and in order. A DP OUT AUX
 //! stream is answered by the DisplayPort sink model (`dp::sink`), so the AUX tunnel carries a real DPCD conversation.
 
-use crate::LOCALS;
+use crate::Topo;
 use periph::Rng;
 use std::collections::VecDeque;
 use usb3::hdr::{Dph, Lc, Lcw, Pkt, Tp};
@@ -50,11 +50,11 @@ impl Plan {
     }
 }
 
-fn stream_of(router: usize, adp: u8) -> usize {
-    LOCALS.iter().position(|(_, r, a)| *r == router && *a == adp).unwrap_or_else(|| panic!("no local stream for router {router} adapter {adp}"))
+fn stream_of(topo: &Topo, router: usize, adp: u8) -> usize {
+    topo.locals.iter().position(|(_, r, a)| *r == router && *a == adp).unwrap_or_else(|| panic!("no local stream for router {router} adapter {adp}"))
 }
 
-fn ends_of(path: &[PathHop], proto: Proto) -> PathEnds {
+fn ends_of(path: &[PathHop], proto: Proto, topo: &Topo) -> PathEnds {
     let (f, l) = (path[0], path[path.len() - 1]);
     let mut links = vec![];
     for w in path.windows(2) {
@@ -65,18 +65,18 @@ fn ends_of(path: &[PathHop], proto: Proto) -> PathEnds {
             links.push((n, Dir::Up, w[0].out_hop));
         }
     }
-    PathEnds { src: stream_of(f.router, f.in_adp), src_hop: f.in_hop, dst: stream_of(l.router, l.out_adp), dst_hop: l.out_hop, links, proto }
+    PathEnds { src: stream_of(topo, f.router, f.in_adp), src_hop: f.in_hop, dst: stream_of(topo, l.router, l.out_adp), dst_hop: l.out_hop, links, proto }
 }
 
 /// The plan of a tunnel: every Path of it is one direction; the first Path of a PCIe / USB3 tunnel is host to device, the second device to host; a DP tunnel is main link, AUX
 /// forward, AUX reverse.
-pub fn plan_of(t: &Tunnel, id: u32, kind: Kind, count: u32, seed: u64, fault: u32) -> Plan {
+pub fn plan_of(t: &Tunnel, id: u32, kind: Kind, count: u32, seed: u64, fault: u32, topo: &Topo) -> Plan {
     let protos: Vec<Proto> = match kind {
         Kind::Pcie => vec![Proto::Pcie; t.paths.len()],
         Kind::Usb3 => vec![Proto::Usb3; t.paths.len()],
         Kind::Dp => vec![Proto::DpMain, Proto::DpAux, Proto::DpAux],
     };
-    Plan { id, kind, dirs: t.paths.iter().zip(protos).map(|(p, pr)| ends_of(p, pr)).collect(), count, seed, fault }
+    Plan { id, kind, dirs: t.paths.iter().zip(protos).map(|(p, pr)| ends_of(p, pr, topo)).collect(), count, seed, fault }
 }
 
 /// ITPs a USB3 tunnel carries in a run.

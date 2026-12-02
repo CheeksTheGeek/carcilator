@@ -24,6 +24,7 @@ SUMMARY="$OUT_ROOT/summary.txt"
 # name | build-time parameters (carcilator -G); the router RTL has none that change a run, the runs differ by plusargs
 CONFIGS=(
   "base|"
+  "long|"
 )
 
 BASE="routers>=3,drom_ok>=2,tunnels>=1,hot_plugs>=2,grants>=100"
@@ -68,6 +69,7 @@ RUNS=(
   "base|FAIL:U4-I7|+USB4_NFAULT=4 +USB4_PKTS=10"
   "base|FAIL:U4-I8|+USB4_NFAULT=5 +USB4_PKTS=10"
   "base|FAIL:U4-I9|+USB4_NFAULT=6 +USB4_PKTS=10"
+  "base|FAIL:U4-I10|+USB4_NFAULT=12 +USB4_PKTS=10"
   "base|FAIL:U4-I11|+USB4_NFAULT=8 +USB4_PKTS=10"
   "base|FAIL:U4-I12|+USB4_NFAULT=9 +USB4_PKTS=10"
   "base|FAIL:U4-I13|+USB4_NFAULT=10 +USB4_PKTS=10"
@@ -106,6 +108,23 @@ RUNS=(
 if [ "${SWEEP:-1}" != 0 ]; then
   for s in $(seq 1 "$SEEDS"); do
     RUNS+=("base|PASS|+USB4_SEED=$s +USB4_PKTS=$((20 + s * 3))|$BASE,pcie_ok>=40")
+  done
+fi
+
+# the four Router testbench (3-deep chain, two DP tunnels sharing bandwidth and a PCIe tunnel): PASS runs and the DP BW Allocation faults
+LONG_BASE="routers>=4,drom_ok>=3,tunnels>=3,posts>=3,dp_bw>=6,hot_plugs>=3,pcie_ok>=30,dp_ok>=80,aux_replies>=10,ptm>=1,nhi_irqs>=5,followups>=20"
+RUNS+=(
+  "long|PASS|+USB4_PKTS=40|$LONG_BASE"
+  "long|PASS|+USB4_BURST +USB4_CREDITS=2 +USB4_PKTS=60|$LONG_BASE,max_inflight>=16"
+  "long|FAIL:U4-G6|+FAULT=27 +USB4_PKTS=12"
+  "long|FAIL:U4-G7|+USB4_CMFAULT=3 +USB4_PKTS=12"
+  "long|FAIL:U4-G8|+FAULT=28 +USB4_PKTS=12"
+  "long|FAIL:U4-G8|+USB4_CMFAULT=5 +USB4_PKTS=12"
+  "long|FAIL:U4-G9|+USB4_CMFAULT=4 +USB4_PKTS=12"
+)
+if [ "${SWEEP:-1}" != 0 ]; then
+  for s in $(seq 1 "$SEEDS"); do
+    RUNS+=("long|PASS|+USB4_SEED=$s +USB4_PKTS=$((20 + s * 2))|$LONG_BASE")
   done
 fi
 

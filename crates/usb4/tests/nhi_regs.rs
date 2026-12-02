@@ -140,6 +140,23 @@ fn a_host_router_reset_restores_the_registers_and_ends_within_the_time() {
 }
 
 #[test]
+fn registers_read_their_defaults_before_the_first_write_and_the_checker_says_so_when_they_do_not() {
+    let mut w = W::new();
+    let mut h = NhiRegs::new(8, true);
+    w.c.nhi_declare(8, true);
+    for off in [nr::HICTRL, nr::CL1, nr::CL2, nr::TX_CTRL + 0x20, nr::RX_CTRL + 0x20, nr::TX_BASE + 0x10, nr::RX_BASE + 0x1c, nr::ITR, nr::IMR, nr::TX_BASE + 0x18] {
+        assert_eq!(w.nhi_rd(&mut h, off), 0, "{off:05x}");
+    }
+    clean(&mut w);
+    let mut w = W::new();
+    let mut h = NhiRegs::new(8, true);
+    h.fault = 12;
+    w.c.nhi_declare(8, true);
+    assert_eq!(w.nhi_rd(&mut h, nr::CL1), 2);
+    assert_eq!(w.rules().into_iter().collect::<Vec<_>>(), vec![usb4::Rule::NhiReset]);
+}
+
+#[test]
 fn writes_to_unimplemented_registers_are_discarded() {
     let mut h = NhiRegs::new(8, true);
     h.write(0, 0x30000, 0x1234);

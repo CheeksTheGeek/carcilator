@@ -186,6 +186,47 @@ fn a_dp_in_adapter_that_sends_no_notification_is_late() {
 }
 
 #[test]
+fn time_posting_10_seconds_ahead_completes_between_8_and_12_seconds_as_in_cts_time_posting_3() {
+    use usb4::router::US;
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    cm.io.step = 100 * US;
+    let day15: u64 = 15 * 24 * 3600 * 1_000_000_000;
+    let hr = cm.read_local_time(0).unwrap();
+    let t0 = cm.io.now;
+    let lt = cm.post_time(1, day15, hr + 10_000_000_000, 12_000 * MS).unwrap();
+    let took = cm.io.now - t0;
+    assert!((8_000 * MS..=12_000 * MS).contains(&took), "posting took {} ms", took / MS);
+    assert!(lt >= day15 && lt < day15 + 100_000_000, "LocalTime {lt}");
+    // (the wire history is not replayed: with steps of 100 us a Response is seen up to 300 us after the Router latched the time, beyond the checker's observation skew)
+}
+
+#[test]
+fn a_host_router_reset_returns_the_router_to_uninitialized_plugged_and_keeps_the_link_speed_settings() {
+    use usb4::cfg::{lane, port};
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    let dfp = cm.io.routers[0].dfp_lane0()[0] as usize;
+    // the Connection Manager writes a Target Link Speed and clears Request RS-FEC Gen 2
+    let path: Vec<u8> = vec![];
+    let lane_cs1 = (adp::CAPS + lane::CS_1) as u16;
+    let v = cm.read(&path, Cs::Adapter, dfp as u8, lane_cs1, 1).unwrap()[0];
+    cm.write(&path, Cs::Adapter, dfp as u8, lane_cs1, &[(v & !0xf) | 0x2]).unwrap();
+    let port_cs19 = (adp::CAPS + lane::LEN + usb4::cfg::tmua::LEN + port::CS_19) as u16;
+    let p = cm.read(&path, Cs::Adapter, dfp as u8, port_cs19, 1).unwrap()[0];
+    cm.write(&path, Cs::Adapter, dfp as u8, port_cs19, &[p & !port::RS2]).unwrap();
+    let (tls, rs) = (cm.io.routers[0].adapters[dfp].cs.peek(adp::CAPS + lane::CS_1) & 0xf, cm.io.routers[0].adapters[dfp].cs.peek(port_cs19 as usize) & (port::RS2 | port::RS3));
+    assert_eq!(tls, 2);
+    cm.io.routers[0].host_router_reset();
+    let r = &cm.io.routers[0];
+    assert!(!r.topo_valid(), "the TopologyID Valid bit is 0 again (6.10#6)");
+    assert_eq!(r.state, usb4::router::Rstate::UninitPlugged);
+    assert_eq!(r.adapters[dfp].cs.peek(adp::CAPS + lane::CS_1) & 0xf, tls, "Target Link Speed is kept");
+    assert_eq!(r.adapters[dfp].cs.peek(port_cs19 as usize) & (port::RS2 | port::RS3), rs, "Request RS-FEC Gen 2 / Gen 3 are kept");
+    assert!(r.adapters[dfp].locked(), "a Downstream Facing Port is locked again");
+}
+
+#[test]
 fn a_router_that_applies_time_posting_at_once_is_early() {
     let mut cm = chain(1);
     cm.enumerate_domain().unwrap();

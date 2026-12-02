@@ -35,6 +35,23 @@ fn spec_of(name: &str) -> RouterSpec {
             s.buffers = 24;
             s
         }
+        // the four Router testbench (rtl/usb4_ref/tb_usb4_long.sv): a Host Router with two DP IN Adapters, Device 1 and 2 with a Downstream Facing Port (Device 2 with a DP OUT), Device 3
+        "lhost" => {
+            let mut s = RouterSpec::host(1);
+            s.buffers = 24;
+            s.dp_in = 2;
+            s
+        }
+        "ldev1" | "ldev2" | "ldev3" => {
+            let mut s = RouterSpec::device(if name == "ldev3" { 0 } else { 1 });
+            s.buffers = 24;
+            if name == "ldev1" {
+                s.dp_out = 0;
+            }
+            s.drom = Drom::sample().encode();
+            s.nvm_dws = 0;
+            s
+        }
         "dev1" => {
             let mut s = RouterSpec::device(1);
             s.buffers = 24;

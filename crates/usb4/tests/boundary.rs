@@ -228,7 +228,7 @@ fn time_posting_is_late_2_s_after_the_host_router_time_reached_the_post_time() {
     for (extra, bad) in [(50 * US, false), (50 * US + 1, true)] {
         let (mut w, t0) = posting_setup();
         rtr_rd(&mut w, t0, &[], (b + tmur::LOCAL_LOW) as u16, local_time_dws(5_000_000), 5);
-        rtr_wr(&mut w, t0 + 1 * US, &[1], (b + tmur::CS_0) as u16, vec![tmur::TD], 6);
+        rtr_wr(&mut w, t0 + US, &[1], (b + tmur::CS_0) as u16, vec![tmur::TD], 6);
         rtr_wr(&mut w, t0 + 2 * US, &[1], (b + tmur::POST_LOCAL_LOW) as u16, vec![1_000_000, 0], 7);
         let ta = t0 + 10 * US;
         // the Host Router Time at the activation is 5 010 000 ns: the Post Time is 1 us ahead
@@ -266,7 +266,7 @@ fn time_posting_applied_before_the_host_router_time_is_early_beyond_the_observat
     for (ahead, bad) in [(50_000u64, false), (50_001, true)] {
         let (mut w, t0) = posting_setup();
         rtr_rd(&mut w, t0, &[], (b + tmur::LOCAL_LOW) as u16, local_time_dws(5_000_000), 5);
-        rtr_wr(&mut w, t0 + 1 * US, &[1], (b + tmur::CS_0) as u16, vec![tmur::TD], 6);
+        rtr_wr(&mut w, t0 + US, &[1], (b + tmur::CS_0) as u16, vec![tmur::TD], 6);
         rtr_wr(&mut w, t0 + 2 * US, &[1], (b + tmur::POST_LOCAL_LOW) as u16, vec![1_000_000, 0], 7);
         let ta = t0 + 10 * US;
         let tr = ta + 20 * US;
@@ -307,6 +307,19 @@ fn host_router_reset_bit_clears_within_500_ms() {
         w.c.nhi_declare(8, true);
         w.c.nhi_bar(10 * MS, true, nr::HRR, 1);
         w.c.nhi_bar(10 * MS + after, false, nr::HRR, 1);
+        assert_eq!(rules(&w) == vec![Rule::NhiReset], bad, "after {after}: {:?}", rules(&w));
+        assert!(bad || rules(&w).is_empty());
+    }
+}
+
+#[test]
+fn host_interface_reset_bit_clears_within_10_ms() {
+    use usb4::nhi_regs as nr;
+    for (after, bad) in [(10 * MS, false), (10 * MS + 1, true)] {
+        let mut w = W::new();
+        w.c.nhi_declare(8, true);
+        w.c.nhi_bar(10 * MS, true, nr::HIR, 1);
+        w.c.nhi_bar(10 * MS + after, false, nr::HIR, 1);
         assert_eq!(rules(&w) == vec![Rule::NhiReset], bad, "after {after}: {:?}", rules(&w));
         assert!(bad || rules(&w).is_empty());
     }

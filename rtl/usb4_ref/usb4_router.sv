@@ -16,6 +16,7 @@
 //   15 the Lock bit of a Downstream Facing Port is ignored (U4-R4)  16 a new Hot Plug Event is sent while one is pending (U4-N6)  17 Get PCIe Downstream Entry Mapping does not restart at index 0 (U4-O4)
 //   19 the Host Controller Ack bit of the USB3 bandwidth negotiation comes 101 ms after the Request (U4-U5)  20 the Consumed Bandwidth exceeds the Allocated Bandwidth (U4-U8)
 //   21 the Host Controller Ack bit is set without a Request (U4-U6)
+//   27 the DPTX request / enable is not signalled with a DP_BW Notification Packet (U4-G6)  28 DPTX Req is cleared before the Connection Manager set CM Ack (U4-G8)
 //   22 Time Posting is applied at once, before the Host Router Time reached the Post Time (U4-T8)  24 LocalTime after Time Posting is 200 ms too late (U4-T9)
 //   25 PCIE_WAKE is sent although the Enumerated State PCIe Wake bit is 0 (U4-N10)  26 a PCIe Wake event is not signalled with PCIE_WAKE (U4-N11)
 //   18 a Tunneled Packet is sent when PCL - PCC = 0, one packet beyond the credits (credit counter overflow, needs credit limited traffic) (U4-F1)
@@ -50,6 +51,7 @@ module usb4_router #(
   input  wire [NADP-1:0]      link_up,                 // a Router is connected and the Link is in CL0 (Lane 0 Adapters)
   input  wire [NADP-1:0]      rx_v, rx_sop, rx_eop,
   input  wire [NADP*32-1:0]   rx_d,
+  input  wire [15:0]          dptx_i,                  // the DPTX of a DP IN Adapter acts (10.7.2): valid[15], request[14] (else: enable the mode), DP IN Adapter index[12], REQUESTED_BW[7:0]
   input  wire                 wake_i,                  // a PCIe Wake event from the PCIe device behind the Upstream PCIe Adapter (11.1.4.2)
   output reg  [NADP-1:0]      rx_rdy,                  // back pressure: a Protocol Adapter stream starts a packet only while its bit is 1 (Lane Adapters: always 1)
   output reg  [NADP-1:0]      tx_v, tx_sop, tx_eop,
@@ -102,7 +104,8 @@ module usb4_router #(
   reg [63:0] fu_t [0:NADP-1];                          // time of the last Follow-Up Packet of a Downstream Facing Port
   reg [63:0] lt_off;                                  // LocalTime = simulation time + lt_off (ns), moved by Time Posting (7.6.3)
   reg        pt_act;                                  // Post Time High was written
-  reg        wake_q;
+  reg        wake_q, dptx_q;
+  integer    dn, da;
   reg [79:0] lt80;
   reg [63:0] sim_ns, hr_ns, ptv;
   reg        hca_p [0:NADP-1];                         // USB3 Request seen, Ack pending
@@ -442,6 +445,8 @@ module usb4_router #(
       end else if (cs == 2'd1) begin
         old = acs[aidx(ad, dw)];
         acs[aidx(ad, dw)] = wmerge(old, v, arw[aidx(ad, dw)], awclr[aidx(ad, dw)]);
+        // DP BW Allocation Mode: CM Ack (ADP_DP_CS_2 bit 10) set by the Connection Manager clears DPTX Req (10.7.3 step 4)
+        if (HOST != 0 && kind[ad] == 8 && dw == 11 && acs[aidx(ad, 11)][10] && !old[10]) acs[aidx(ad, 17)] = acs[aidx(ad, 17)] & ~32'h8000_0000;
         // USB3 bandwidth negotiation (9.1.2, Figure 9-12) of the Host Router's USB3 Gen X Downstream Adapter: the Request bit (ADP_USB3_GX_CS_2 bit 31) starts the Ack, clearing it clears the Ack
         if (HOST != 0 && kind[ad] == 11 && dw == 11) begin
           if (acs[aidx(ad, dw)][31] && !old[31]) begin hca_p[ad] = 1; hca_t[ad] = cyc; end
@@ -793,7 +798,7 @@ module usb4_router #(
     for (i = 0; i < NADP; i = i + 1) begin eg_b[i] = 0; sta[i] = 0; stn[i] = 0; eg_gap[i] = 0; fu_t[i] = 0; fu_n[i] = 0; end
     for (i = 0; i < 8; i = i + 1) caps[i] = 0;
     for (i = 0; i < NADP; i = i + 1) begin hca_p[i] = 0; hca_t[i] = 0; end
-    lt_off = 0; pt_act = 0; wake_q = 0;
+    lt_off = 0; pt_act = 0; wake_q = 0; dptx_q = 0;
     // Path 0 of every Lane Adapter: 4 credits
     for (i = 1; i < NADP; i = i + 1) pt0[pidx(i, 0)] = 32'h0000_0000 | (32'd4 << 17);
     stim_a = 0; stim_b = 0;
@@ -843,6 +848,23 @@ module usb4_router #(
         rcs[51] = 0; rcs[52] = 0; pt_act = 0;
       end
     end
+    // ---- DP BW Allocation Mode (10.7): the DPTX enables the mode / writes REQUESTED_BW; the DP IN Adapter reflects it in ADP_DP_CS_8 (DPME bit 30, DPTX Req bit 31, Requested BW 7:0) and sends a
+    // DP_BW Notification Packet with its Adapter Number
+    if (HOST != 0 && dptx_i[15] && !dptx_q) begin
+      dn = 0; da = 0;
+      for (a = 1; a < NADP; a = a + 1) if (kind[a] == 8) begin if (dn == dptx_i[12]) da = a; dn = dn + 1; end
+      if (da != 0) begin
+        if (!dptx_i[14]) begin
+          acs[aidx(da, 17)] = acs[aidx(da, 17)] | 32'h4000_0000;
+          if (!fa(27)) post_event(1'b0, 8'd32, da);
+        end else begin
+          acs[aidx(da, 17)] = (acs[aidx(da, 17)] & 32'h4000_0000) | 32'h8000_0000 | dptx_i[7:0];
+          if (!fa(27)) post_event(1'b0, 8'd32, da);
+          if (fa(28)) acs[aidx(da, 17)] = acs[aidx(da, 17)] & ~32'h8000_0000;
+        end
+      end
+    end
+    dptx_q = dptx_i[15];
     // ---- PCIe Wake in the Enumerated state (11.1.4.2): Enumerated State PCIe Wake (ROUTER_CS_5 bit 4) set and Sleep Ready (ROUTER_CS_6 bit 0) clear
     if (wake_i && !wake_q && enumerated && HOST == 0 && !fa(26) && (fa(25) || (rcs[5][4] && !rcs[6][0]))) post_event(1'b0, 8'd35, 8'd0);
     wake_q = wake_i;

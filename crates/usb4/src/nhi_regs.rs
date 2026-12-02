@@ -90,7 +90,7 @@ fn words(bits: usize) -> usize {
 pub fn decode(n: usize, off: u32) -> Reg {
     let o = off as usize;
     let ring = |base: usize, o: usize| -> Option<(usize, usize)> { (o >= base && o < base + 0x10 * n).then(|| ((o - base) / 0x10, ((o - base) % 0x10) / 4)) };
-    if off % 4 != 0 {
+    if !off.is_multiple_of(4) {
         return Reg::None;
     }
     if let Some((r, f)) = ring(TX_BASE as usize, o) {
@@ -99,7 +99,7 @@ pub fn decode(n: usize, off: u32) -> Reg {
     if let Some((r, f)) = ring(RX_BASE as usize, o) {
         return [Reg::RxBaseLo(r), Reg::RxBaseHi(r), Reg::RxPc(r), Reg::RxSize(r)][f];
     }
-    let ctrl = |base: usize| -> Option<(usize, usize)> { (o >= base && o < base + 0x20 * n && (o - base) % 4 == 0).then(|| ((o - base) / 0x20, ((o - base) % 0x20) / 4)) };
+    let ctrl = |base: usize| -> Option<(usize, usize)> { (o >= base && o < base + 0x20 * n && (o - base).is_multiple_of(4)).then(|| ((o - base) / 0x20, ((o - base) % 0x20) / 4)) };
     if let Some((r, f)) = ctrl(TX_CTRL as usize) && f == 0 {
         return Reg::TxCtrl(r);
     }
@@ -409,7 +409,7 @@ impl NhiRegs {
             Reg::Hrr => self.hrr_until.is_some_and(|t| now < t || self.fault == 7) as u32,
             Reg::Hir => 0,
             Reg::HiCtrl => self.hi_ctrl,
-            Reg::Cl1 => self.cl1,
+            Reg::Cl1 => self.cl1 | if self.fault == 12 { 2 } else { 0 },
             Reg::Cl2 => self.cl2,
             Reg::TxBaseLo(r) => self.nhi.tx[r].base as u32,
             Reg::TxBaseHi(r) => (self.nhi.tx[r].base >> 32) as u32,

@@ -28,7 +28,7 @@ impl HostIf {
     pub fn new(nfault: u32, chk: &mut Checker) -> HostIf {
         let mut hi = NhiRegs::new(RINGS, true);
         hi.fault = match nfault {
-            1..=9 => nfault,
+            1..=9 | 12 => nfault,
             _ => 0,
         };
         chk.nhi_declare(RINGS, true);
@@ -102,6 +102,10 @@ impl HostIf {
         match self.step {
             0 => {
                 h.read(t, nr::CAPS);
+                // the defaults after reset (CTS TD 12.101 step 5)
+                for off in [nr::HICTRL, nr::CL1, nr::CL2, nr::TX_CTRL + 0x60, nr::RX_CTRL + 0x60, nr::TX_BASE + 0x30, nr::RX_BASE + 0x3c, nr::ITR] {
+                    h.read(t, off);
+                }
                 // PCI configuration space: the USB4 DVSEC of the Host Interface, of a PCIe port and of the USB ports (defects 10 and 11)
                 let mut a = Dvsec::nhi(dvsec::VENDOR_INTEL, 0, 0);
                 if nf == 10 {

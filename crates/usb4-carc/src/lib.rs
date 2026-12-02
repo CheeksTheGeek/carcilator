@@ -34,18 +34,54 @@ use hostif::HostIf;
 
 use traffic::{Plan, Traffic};
 
-/// The local streams: (name, router index in enumeration order, Adapter Number).
-pub const LOCALS: [(&str, usize, u8); 9] = [("h_pcie", 0, 4), ("h_usb3", 0, 5), ("h_dp", 0, 6), ("d1_pcie", 1, 5), ("d1_usb3", 1, 7), ("d2_pcie", 2, 3), ("d2_usb3", 2, 4), ("d2_dp", 2, 5), ("d2_aux", 2, 6)];
+/// A testbench topology: the local streams of the Protocol Adapters (name, router index in enumeration order, Adapter Number), the number of Routers and of Links.
+pub struct Topo {
+    pub locals: &'static [(&'static str, usize, u8)],
+    pub routers: usize,
+    pub links: usize,
+}
+
+/// Host - Device 1 - Device 2 (`rtl/usb4_ref/tb_usb4.sv`).
+pub static SHORT: Topo = Topo {
+    locals: &[("h_pcie", 0, 4), ("h_usb3", 0, 5), ("h_dp", 0, 6), ("d1_pcie", 1, 5), ("d1_usb3", 1, 7), ("d2_pcie", 2, 3), ("d2_usb3", 2, 4), ("d2_dp", 2, 5), ("d2_aux", 2, 6)],
+    routers: 3,
+    links: 2,
+};
+
+/// Host - Device 1 - Device 2 - Device 3 with two DP IN Adapters at the Host Router (`rtl/usb4_ref/tb_usb4_long.sv`).
+pub static LONG: Topo = Topo {
+    locals: &[("h_pcie", 0, 4), ("h_dp0", 0, 6), ("h_dp1", 0, 7), ("d2_dp", 2, 9), ("d2_aux", 2, 10), ("d3_pcie", 3, 3), ("d3_dp", 3, 5), ("d3_aux", 3, 6)],
+    routers: 4,
+    links: 3,
+};
+
+/// Which topology an environment type is for.
+pub trait TopoKind: 'static {
+    const LONG: bool;
+}
+
+pub struct ShortKind;
+pub struct LongKind;
+
+impl TopoKind for ShortKind {
+    const LONG: bool = false;
+}
+
+impl TopoKind for LongKind {
+    const LONG: bool = true;
+}
+
+/// The environment of the three Router testbench (`carc_foreign = "usb4_carc::Usb4Env"`) and of the four Router one (`usb4_carc::Usb4EnvLong`).
+pub type Usb4Env = EnvG<ShortKind>;
+pub type Usb4EnvLong = EnvG<LongKind>;
 
 const PRINT_LIMIT: usize = 40;
-
-fn stream_of(router: usize, adp: u8) -> Option<usize> {
-    LOCALS.iter().position(|(_, r, a)| *r == router && *a == adp)
-}
 
 /// Actions the Connection Manager thread asks of the environment.
 pub enum Act {
     Link(usize, bool),
+    /// The DPTX behind a DP IN Adapter of the Host Router acts: (index among the DP IN Adapters, Adapter Number, event).
+    Dptx(usize, u8, usb4::chk_ext::DptxEvent),
     /// A PCIe Wake event behind the Router with this index (enumeration order) and TopologyID.
     Wake(usize, u64),
     /// Enhanced Uni-Directional time synchronization with this DirSwitchN is on for the Link.
@@ -77,6 +113,8 @@ pub struct Summary {
     pub hot_plugs: u32,
     /// Time Posting operations completed (7.6.3).
     pub posts: u32,
+    /// DP bandwidth allocations served (10.7).
+    pub dp_bw: u32,
     /// USB3 bandwidth negotiations completed (9.1.2).
     pub bw_nego: u32,
     pub log: Vec<String>,
@@ -178,6 +216,8 @@ pub struct Opts {
     pub notmu: bool,
     /// A defect of the Connection Manager (`+USB4_CMFAULT=n`, `usb4::cm::Cm::bw_fault`).
     pub cmfault: u32,
+    /// The four Router testbench.
+    pub long: bool,
     /// `+USB4_WAKE=n`: 1 the Connection Manager enables the Enumerated State PCIe Wake bit of Device 1 and a PCIe Wake event happens there, 2 the same without enabling the bit.
     pub wake: u32,
     /// Packets in flight per direction of a tunnel (`+USB4_INFLIGHT`): the Router's back pressure holds the sources, the credits bound the rest.
@@ -218,7 +258,7 @@ fn run_tunnel(cm: &mut Cm<ChanIo>, o: &Opts, kind: traffic::Kind, dev: usize, id
         _ => 0,
     };
     let count = if kind == traffic::Kind::Dp { o.pkts.max(12) } else { o.pkts };
-    let plan = traffic::plan_of(&cm.tunnels[t], id, kind, count, o.seed ^ rng.next_u64(), fault);
+    let plan = traffic::plan_of(&cm.tunnels[t], id, kind, count, o.seed ^ rng.next_u64(), fault, if o.long { &LONG } else { &SHORT });
     let plan_links: Vec<(usize, Dir, u8)> = plan.declares().iter().map(|(l, d, h, _)| (*l, *d, *h)).collect();
     cm.io.acts.push(Act::Traffic(plan));
     if !cm.io.wait_traffic(id, o.traffic_ms * MS) {
@@ -243,6 +283,9 @@ fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
     cm.notif_timeout_ms = o.tmo;
     cm.credits = o.credits;
     cm.bw_fault = o.cmfault as u8;
+    if o.long {
+        return cm_main_long(cm, o);
+    }
     let mut rng = Rng::new(o.seed);
     // the Host Router (no Link yet)
     cm.enumerate_domain().map_err(|e| format!("host enumeration: {e:?}"))?;
@@ -314,6 +357,95 @@ fn cm_main(io: ChanIo, o: Opts) -> Result<Summary, String> {
     if o.scen == 3 {
         cm.pump(o.hold.max(60 * MS));
     }
+    sum.hot_plugs = cm.accepted_hp;
+    sum.log = cm.log.clone();
+    cm.io.acts.push(Act::Done);
+    cm.io.hand_over(cm.io.now + 1);
+    Ok(sum)
+}
+
+/// The scenario of the four Router testbench (README section 12): enumerate a 3-deep chain, Time Posting and time synchronization on every Device Router, a PCIe tunnel to
+/// Device 3 and two DP tunnels (Host DP IN 0 to Device 2, DP IN 1 to Device 3) running together over the shared Links, DP BW Allocation Mode: both DPTX enable it and request
+/// bandwidth that does not fit twice (18 and 20 of 30), so the second tunnel gets what is left (12), then the first lowers its request (10) and the second gets its 20.
+fn cm_main_long(mut cm: Cm<ChanIo>, o: Opts) -> Result<Summary, String> {
+    let mut rng = Rng::new(o.seed);
+    cm.enumerate_domain().map_err(|e| format!("host enumeration: {e:?}"))?;
+    for link in 0..3 {
+        plug_and_enumerate(&mut cm, link)?;
+    }
+    let mut sum = Summary { routers: cm.routers.len(), ..Default::default() };
+    if cm.routers.len() != 4 {
+        return Err(format!("enumerated {} Routers, expected 4 ({:?})", cm.routers.len(), cm.log));
+    }
+    sum.drom_ok = cm.routers.iter().filter(|r| r.drom.is_some() && r.drom_defects.is_empty()).count();
+    let day: u64 = 24 * 3600 * 1_000_000_000;
+    for dev in 1..=3usize {
+        let hr = cm.read_local_time(0).map_err(|e| format!("Time Posting: {e:?}"))?;
+        let post = if dev == 3 { hr + 300_000 } else { 1 };
+        cm.post_time(dev, dev as u64 * day, post, 20 * MS).map_err(|e| format!("Time Posting of Device {dev}: {e:?}"))?;
+        sum.posts += 1;
+    }
+    for dev in 1..=3usize {
+        cm.io.acts.push(Act::Tmu(dev - 1, 4));
+        if !cm.enable_tmu(dev, 4, 16).map_err(|e| format!("TMU: {e:?}"))? {
+            cm.io.acts.push(Act::Tmu(dev - 1, 0));
+        }
+    }
+    // the tunnels: PCIe Host - Device 3, DP A Host - Device 2, DP B Host - Device 3
+    let setups: [(traffic::Kind, usize, usize, usize); 3] = [(traffic::Kind::Pcie, 3, 0, 0), (traffic::Kind::Dp, 2, 0, 0), (traffic::Kind::Dp, 3, 1, 0)];
+    let dp_ins = cm.routers[0].adapters_of(usb4::cfg::Kind::DpIn);
+    let mut ids = vec![];
+    let mut links = vec![];
+    for (i, (kind, dev, n_in, n_out)) in setups.iter().enumerate() {
+        let t = match kind {
+            traffic::Kind::Pcie => cm.setup_pcie(*dev),
+            _ => cm.setup_dp_n(*dev, *n_in, *n_out),
+        }
+        .map_err(|e| format!("tunnel {i}: {e:?}"))?;
+        sum.tunnels += 1;
+        let id = i as u32 + 1;
+        let count = if *kind == traffic::Kind::Dp { o.pkts.max(12) } else { o.pkts };
+        let plan = traffic::plan_of(&cm.tunnels[t], id, *kind, count, o.seed ^ rng.next_u64(), 0, &LONG);
+        links.extend(plan.declares().iter().map(|(l, d, h, _)| (*l, *d, *h)));
+        cm.io.acts.push(Act::Traffic(plan));
+        ids.push(id);
+    }
+    // DP BW Allocation Mode while the DP tunnels carry traffic
+    let mut pol = usb4::cm::DpBwPolicy::new(30);
+    cm.dp_bw_init(&mut pol).map_err(|e| format!("DP BW init: {e:?}"))?;
+    let steps: [(usize, Option<u8>); 6] = [(0, None), (0, Some(18)), (1, None), (1, Some(20)), (0, Some(10)), (1, Some(20))];
+    let mut got = vec![];
+    for (i, req) in steps {
+        let a = dp_ins[i];
+        let e = match req {
+            None => usb4::chk_ext::DptxEvent::Enable,
+            Some(u) => usb4::chk_ext::DptxEvent::Request(u),
+        };
+        cm.io.acts.push(Act::Dptx(i, a, e));
+        cm.io.hand_over(cm.io.now + 1);
+        match cm.dp_bw_serve(&mut pol, 5 * MS).map_err(|e| format!("DP BW: {e:?}"))? {
+            Some(r) => {
+                got.push(r);
+                sum.dp_bw += 1;
+            }
+            None => return Err(format!("no DP_BW Notification Packet after the DPTX of DP IN {i} acted ({:?})", cm.log.iter().rev().take(2).collect::<Vec<_>>())),
+        }
+    }
+    let want = vec![(dp_ins[0], 0u8, 0u32), (dp_ins[0], 18, 18), (dp_ins[1], 0, 0), (dp_ins[1], 20, 12), (dp_ins[0], 10, 10), (dp_ins[1], 20, 20)];
+    if o.cmfault == 0 && got != want {
+        return Err(format!("DP bandwidth allocations {got:?}, expected {want:?}"));
+    }
+    for id in &ids {
+        if !cm.io.wait_traffic(*id, o.traffic_ms * MS) {
+            return Err(format!("traffic {id} did not finish"));
+        }
+    }
+    cm.io.acts.push(Act::PathRemoved(links));
+    cm.io.hand_over(cm.io.now + 1);
+    for t in 0..cm.tunnels.len() {
+        cm.teardown_tunnel(t).map_err(|e| format!("teardown: {e:?}"))?;
+    }
+    cm.pump(MS);
     sum.hot_plugs = cm.accepted_hp;
     sum.log = cm.log.clone();
     cm.io.acts.push(Act::Done);
@@ -398,7 +530,9 @@ impl In {
     }
 }
 
-pub struct Usb4Env {
+pub struct EnvG<K: TopoKind> {
+    topo: &'static Topo,
+    _k: std::marker::PhantomData<fn() -> K>,
     hif: HostIf,
     nhi_n: u64,
     name: String,
@@ -408,7 +542,10 @@ pub struct Usb4Env {
     p_loc_tx: Vec<usize>,
     p_hi_rdy: usize,
     p_loc_rdy: Vec<usize>,
-    p_tap: [usize; 4],
+    p_tap: Vec<usize>,
+    p_dptx: usize,
+    dptx_out: u64,
+    dptx_clk: u32,
     p_lu: usize,
     p_wake: usize,
     wake_out: u64,
@@ -417,7 +554,7 @@ pub struct Usb4Env {
     loc_out: Vec<OutQ>,
     hi_in: In,
     loc_in: Vec<In>,
-    tap_in: [In; 4],
+    tap_in: Vec<In>,
     chk: Checker,
     traffic: Traffic,
     cm: Option<JoinHandle<()>>,
@@ -445,7 +582,7 @@ fn idx_out(init: &Init<'_>, n: &str) -> usize {
     init.output_index(n).unwrap_or_else(|| panic!("usb4-carc: instance {} has no output port `{n}`", init.instance))
 }
 
-impl Foreign for Usb4Env {
+impl<K: TopoKind> Foreign for EnvG<K> {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
@@ -470,6 +607,7 @@ impl Foreign for Usb4Env {
             traffic_ms: num("USB4_TRAFFIC_MS=", 600),
             notmu: init.test_plusarg("USB4_NOTMU"),
             cmfault: num("USB4_CMFAULT=", 0) as u32,
+            long: K::LONG,
             wake: num("USB4_WAKE=", 0) as u32,
             inflight: num("USB4_INFLIGHT=", 64) as usize,
         };
@@ -497,28 +635,38 @@ impl Foreign for Usb4Env {
         let mut chk = Checker::new();
         chk.dut_is_router = router_mode;
         chk.strict_paths = true;
+        if K::LONG {
+            // the DP tunnels of the four Router testbench may use 30 Gbps together (DP BW Allocation Mode in units of 1 Gbps)
+            chk.dp_capacity(30);
+        }
         // the driver programs the Host Interface through its Memory BAR (hostif.rs); the Connection Manager's Control Packets use ring 0
         let hif = HostIf::new(num("USB4_NFAULT=", 0) as u32, &mut chk);
-        Usb4Env {
+        let topo: &'static Topo = if K::LONG { &LONG } else { &SHORT };
+        EnvG {
+            topo,
+            _k: std::marker::PhantomData,
             hif,
             nhi_n: 0,
             name: init.instance.to_string(),
             p_hi_rx: idx_out(init, "hi_rx"),
             p_hi_tx: idx_in(init, "hi_tx"),
-            p_loc_rx: LOCALS.iter().map(|(n, _, _)| idx_out(init, &format!("{n}_rx"))).collect(),
-            p_loc_tx: LOCALS.iter().map(|(n, _, _)| idx_in(init, &format!("{n}_tx"))).collect(),
+            p_loc_rx: topo.locals.iter().map(|(n, _, _)| idx_out(init, &format!("{n}_rx"))).collect(),
+            p_loc_tx: topo.locals.iter().map(|(n, _, _)| idx_in(init, &format!("{n}_tx"))).collect(),
             p_hi_rdy: idx_in(init, "hi_rdy"),
-            p_loc_rdy: LOCALS.iter().map(|(n, _, _)| idx_in(init, &format!("{n}_rdy"))).collect(),
-            p_tap: [idx_in(init, "t0d"), idx_in(init, "t0u"), idx_in(init, "t1d"), idx_in(init, "t1u")],
+            p_loc_rdy: topo.locals.iter().map(|(n, _, _)| idx_in(init, &format!("{n}_rdy"))).collect(),
+            p_tap: (0..topo.links).flat_map(|l| [idx_in(init, &format!("t{l}d")), idx_in(init, &format!("t{l}u"))]).collect(),
+            p_dptx: idx_out(init, "dptx"),
+            dptx_out: 0,
+            dptx_clk: 0,
             p_lu: idx_out(init, "lu"),
             p_wake: idx_out(init, "wake"),
             wake_out: 0,
             wake_clk: 0,
             hi_out: OutQ::default(),
-            loc_out: (0..LOCALS.len()).map(|_| OutQ::default()).collect(),
+            loc_out: (0..topo.locals.len()).map(|_| OutQ::default()).collect(),
             hi_in: In::default(),
-            loc_in: (0..LOCALS.len()).map(|_| In::default()).collect(),
-            tap_in: Default::default(),
+            loc_in: (0..topo.locals.len()).map(|_| In::default()).collect(),
+            tap_in: (0..2 * topo.links).map(|_| In::default()).collect(),
             chk,
             traffic: Traffic::new(seed, burst, num("USB4_INFLIGHT=", 64) as usize),
             cm: Some(h),
@@ -546,6 +694,7 @@ impl Foreign for Usb4Env {
         }
         io.set_output(self.p_lu, 0);
         io.set_output(self.p_wake, 0);
+        io.set_output(self.p_dptx, 0);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -573,13 +722,13 @@ impl Foreign for Usb4Env {
                 }
             }
         }
-        for k in 0..4 {
+        for k in 0..self.p_tap.len() {
             if let Some(d) = self.tap_in[k].push(rd(io, self.p_tap[k])) {
                 let (link, dir) = (k / 2, if k % 2 == 0 { Dir::Down } else { Dir::Up });
                 self.chk.pkt(t, link, dir, &d);
             }
         }
-        for s in 0..LOCALS.len() {
+        for s in 0..self.topo.locals.len() {
             if let Some(d) = self.loc_in[s].push(rd(io, self.p_loc_tx[s])) {
                 for (st, dws) in self.traffic.on_packet(t, s, &d) {
                     self.loc_out[st].push_packet(&dws);
@@ -610,7 +759,7 @@ impl Foreign for Usb4Env {
         let ready = |io: &Io<'_>, p: usize| io.input_has_x(p) || io.input_u64(p) & 1 == 1;
         let w = self.hi_out.pop(ready(io, self.p_hi_rdy));
         io.set_output(self.p_hi_rx, w);
-        for s in 0..LOCALS.len() {
+        for s in 0..self.topo.locals.len() {
             let w = self.loc_out[s].pop(ready(io, self.p_loc_rdy[s]));
             io.set_output(self.p_loc_rx[s], w);
         }
@@ -622,11 +771,18 @@ impl Foreign for Usb4Env {
             }
         }
         io.set_output(self.p_wake, self.wake_out);
+        if self.dptx_clk > 0 {
+            self.dptx_clk -= 1;
+            if self.dptx_clk == 0 {
+                self.dptx_out = 0;
+            }
+        }
+        io.set_output(self.p_dptx, self.dptx_out);
         self.report(t, io);
     }
 }
 
-impl Usb4Env {
+impl<K: TopoKind> EnvG<K> {
     fn step_cm(&mut self, t: Ps) {
         if self.summary.is_some() {
             return;
@@ -675,6 +831,16 @@ impl Usb4Env {
                             for (l, d, h) in v {
                                 self.chk.path_removed(l, d, h);
                             }
+                        }
+                        Act::Dptx(idx, adp, e) => {
+                            // the DP IN Adapter takes the DPCD AUX write (10.7.2): one pulse of the word valid[15], request[14], DP IN index[12], units[7:0]
+                            let (kind, units) = match e {
+                                usb4::chk_ext::DptxEvent::Enable => (0u64, 0u64),
+                                usb4::chk_ext::DptxEvent::Request(u) => (1, u as u64),
+                            };
+                            self.dptx_out = (1 << 15) | (kind << 14) | ((idx as u64 & 1) << 12) | units;
+                            self.dptx_clk = 8;
+                            self.chk.dptx_event(t, 0, adp, e);
                         }
                         Act::Wake(idx, topo) => {
                             self.wake_out |= 1 << idx;
@@ -733,7 +899,7 @@ impl Usb4Env {
                     let s = self.summary.clone().unwrap().unwrap();
                     let st = &self.chk.stats;
                     io.print(&format!(
-                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} posts={} bw_nego={} wakes={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} itps={} nhi_bar={} nhi_irqs={} max_inflight={}\n",
+                        "USB4 E2E PASS [{}] routers={} drom_ok={} tunnels={} hot_plugs={} posts={} bw_nego={} dp_bw={} wakes={} {} grants={} syncs={} notif_retx={} hp_retx={} acks={} tunneled={} followups={} itps={} nhi_bar={} nhi_irqs={} max_inflight={}\n",
                         self.name,
                         s.routers,
                         s.drom_ok,
@@ -741,6 +907,7 @@ impl Usb4Env {
                         s.hot_plugs,
                         s.posts,
                         s.bw_nego,
+                        s.dp_bw,
                         self.chk.ext.wakes(),
                         self.traffic.counters(),
                         st.grants,
@@ -763,9 +930,4 @@ impl Usb4Env {
         }
         let _ = (&self.cm, pcie::PDF_OS, Proto::Pcie);
     }
-}
-
-#[allow(dead_code)]
-fn unused(_: &Body) {
-    let _ = stream_of(0, 0);
 }

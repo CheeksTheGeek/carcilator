@@ -65,6 +65,41 @@ fn recorded<F: usbclass::dev::Function>(f: F, rate: Rate, go: impl FnOnce(&mut u
     (cfg, log)
 }
 
+fn hid_cfg(len: usize) -> Vec<u8> {
+    let mut v = cfg_of(usbclass::hid::HidFn::new(), Rate::Hs);
+    let at = find(&v, usbclass::walk::T_HID, None, 0);
+    v[at + 7] = len as u8;
+    v[at + 8] = (len >> 8) as u8;
+    v
+}
+
+#[test]
+fn hid_descriptors() {
+    for (name, rate) in [("hid_cfg_fs", Rate::Fs), ("hid_cfg_ss", Rate::Ss)] {
+        golden(name, &cfg_sweep(&cfg_of(usbclass::hid::HidFn::new(), rate)));
+    }
+    let kbd = usbclass::hid::boot_keyboard_report();
+    let idd = usbclass::hid::id_device_report();
+    let run = |d: &[u8]| ids_for(&hid_cfg(kbd.len()), &[ctl(Setup::new(0x81, 6, 0x2200, 0, 0xFF), &[], Ok(d.to_vec()))]);
+    golden("hid_report_kbd", &common::sweep::bytes_sweep(&kbd, run));
+    let run = |d: &[u8]| ids_for(&hid_cfg(idd.len()), &[ctl(Setup::new(0x81, 6, 0x2200, 1, 0xFF), &[], Ok(d.to_vec()))]);
+    golden("hid_report_id", &common::sweep::bytes_sweep(&idd, run));
+}
+
+fn ids_for(cfg: &[u8], evs: &[Ev]) -> String {
+    ev_ids(cfg, evs).join(",")
+}
+
+#[test]
+fn hid_transfers() {
+    use usb::link::block_on;
+    use usbclass::hid::{HidRun, hid_session};
+    let (cfg, evs) = recorded(usbclass::hid::HidFn::new(), Rate::Hs, |p| {
+        block_on(hid_session(p, &HidRun { seed: 2, hfault: 0 })).unwrap();
+    });
+    golden("hid_evs", &ev_sweep(&cfg, &evs));
+}
+
 #[test]
 fn msc_descriptors() {
     for (name, rate) in [("msc_cfg_fs", Rate::Fs), ("msc_cfg_hs", Rate::Hs), ("msc_cfg_ss", Rate::Ss)] {

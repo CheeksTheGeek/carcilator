@@ -8,6 +8,7 @@ use usb::desc::Setup;
 use usbclass::Rule;
 use usbclass::cdc::{AcmFn, creq};
 use usbclass::dev::LoopPipe;
+use usbclass::hid::{HidFault, HidFn, HidRun, boot_keyboard_report, hid_session};
 use usbclass::mon::{Checked, Side};
 use usbclass::msc_dev::{BotFault, BotFn};
 use usbclass::msc_host::{MscRun, hf, msc_session};
@@ -193,8 +194,86 @@ fn msc_r(r: Rule) -> Vec<&'static str> {
     }
 }
 
+// ---- HID ------------------------------------------------------------------------------------------------------------------------
+
+/// The HID configuration with the report descriptor length of interface 0 set to `len`.
+fn hid_cfg(len: usize) -> Vec<u8> {
+    let mut v = cfg_of(HidFn::new(), Rate::Hs);
+    let at = find(&v, usbclass::walk::T_HID, None, 0);
+    v[at + 7] = len as u8;
+    v[at + 8] = (len >> 8) as u8;
+    v
+}
+
+fn hid_get_desc(d: Vec<u8>) -> Ev {
+    ctl(Setup::new(0x81, 6, 0x2200, 0, 0xFF), &[], Ok(d))
+}
+
+fn hid_run(f: HidFault) -> Vec<&'static str> {
+    let mut h = HidFn::new();
+    h.fault = f;
+    let mut p = Checked::new(LoopPipe::new(h, Rate::Hs));
+    let _ = usb::link::block_on(hid_session(&mut p, &HidRun { seed: 3, hfault: 0 }));
+    p.ck.ids()
+}
+
+fn hid_r(r: Rule) -> Vec<&'static str> {
+    let kbd = boot_keyboard_report();
+    let c = hid_cfg(kbd.len());
+    let in_rep = |d: Vec<u8>| Ev::IntIn { ep: 0x81, res: Ok(d) };
+    let good = HidFn::key_report(1);
+    match r {
+        Rule::HidDesc => hid_run(HidFault::WrongDescLength),
+        Rule::HidIface => {
+            let mut v = c;
+            let at = find(&v, T_INTERFACE, None, 1);
+            v[at + 7] = 1;
+            cfg_ids(&v)
+        }
+        Rule::HidReportItems => {
+            let mut d = kbd.clone();
+            d.push(0x15);
+            ev_ids(&hid_cfg(d.len()), &[hid_get_desc(d)])
+        }
+        Rule::HidReportStructure => {
+            let mut d = kbd.clone();
+            d.pop();
+            ev_ids(&hid_cfg(d.len()), &[hid_get_desc(d)])
+        }
+        Rule::HidReportGlobals => {
+            let mut d = vec![0x85, 0x00];
+            d.extend(&kbd);
+            ev_ids(&hid_cfg(d.len()), &[hid_get_desc(d)])
+        }
+        Rule::HidBootFormat => hid_run(HidFault::NotBootLayout),
+        Rule::HidRequest => ev_ids(&c, &[ctl(class_if_in(1, 0x0400, 0, 8), &[], Ok(vec![0; 8]))]),
+        Rule::HidResult => ev_ids(&c, &[ctl(class_if_in(2, 0, 0, 1), &[], Ok(vec![5]))]),
+        Rule::HidInReport => ev_ids(&c, &[hid_get_desc(kbd.clone()), in_rep(good[..7].to_vec())]),
+        Rule::HidInValue => {
+            let mut g = good;
+            g[2] = 0xFF;
+            ev_ids(&c, &[hid_get_desc(kbd.clone()), in_rep(g)])
+        }
+        Rule::HidIdle => ev_ids(&c, &[hid_get_desc(kbd.clone()), in_rep(good.clone()), in_rep(good)]),
+        Rule::HidStall => ev_ids(&c, &[ctl(class_if_out(0xB, 1, 1, 0), &[], Ok(vec![]))]),
+        _ => unreachable!(),
+    }
+}
+
 fn neg(r: Rule) -> Vec<&'static str> {
     match r {
+        Rule::HidDesc
+        | Rule::HidIface
+        | Rule::HidReportItems
+        | Rule::HidReportStructure
+        | Rule::HidReportGlobals
+        | Rule::HidBootFormat
+        | Rule::HidRequest
+        | Rule::HidResult
+        | Rule::HidInReport
+        | Rule::HidInValue
+        | Rule::HidIdle
+        | Rule::HidStall => hid_r(r),
         Rule::MscIface
         | Rule::MscEndpoints
         | Rule::MscPacketSize

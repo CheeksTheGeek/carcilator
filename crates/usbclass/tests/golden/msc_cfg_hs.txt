@@ -189,6 +189,7 @@ base:
 13=fe: GEN-3
 13=ff: GEN-3
 14=02: CDC-1
+14=03: HID-1,HID-2
 14=0a: CDC-3
 15=00: MSC-1
 15=07: MSC-1

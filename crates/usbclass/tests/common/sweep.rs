@@ -60,6 +60,35 @@ pub fn dev_sweep(d: &[u8]) -> Vec<String> {
     out
 }
 
+/// Every single-byte variation of a payload (a report descriptor, a message) judged by `f`, which returns the verdict.
+pub fn bytes_sweep(base: &[u8], f: impl Fn(&[u8]) -> String) -> Vec<String> {
+    let b0 = f(base);
+    let mut out = vec![format!("base: {b0}")];
+    for off in 0..base.len() {
+        for v in variants(base[off]) {
+            let mut c = base.to_vec();
+            c[off] = v;
+            let r = f(&c);
+            if r != b0 {
+                out.push(format!("{off}={v:02x}: {r}"));
+            }
+        }
+    }
+    for cut in 1..=base.len().min(12) {
+        let r = f(&base[..base.len() - cut]);
+        if r != b0 {
+            out.push(format!("cut{cut}: {r}"));
+        }
+    }
+    let mut c = base.to_vec();
+    c.push(0);
+    let r = f(&c);
+    if r != b0 {
+        out.push(format!("pad0: {r}"));
+    }
+    out
+}
+
 /// Every single-byte variation of a descriptor set.
 pub fn cfg_sweep(cfg: &[u8]) -> Vec<String> {
     let base = ids_cfg(cfg);

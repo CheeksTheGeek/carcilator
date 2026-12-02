@@ -3,6 +3,7 @@
 //! bus and by the Carcilator foreign module (`usbclass-carc`, over the UTMI PHY).
 
 use crate::cdc;
+use crate::hid;
 use crate::msc_host;
 use crate::xfer::Pipe;
 
@@ -11,6 +12,7 @@ use crate::xfer::Pipe;
 pub enum Cls {
     Acm = 1,
     Msc = 2,
+    Hid = 3,
 }
 
 impl Cls {
@@ -18,6 +20,7 @@ impl Cls {
         match v {
             1 => Some(Cls::Acm),
             2 => Some(Cls::Msc),
+            3 => Some(Cls::Hid),
             _ => None,
         }
     }
@@ -40,6 +43,7 @@ pub const F_NO_16: u32 = 4;
 pub async fn run<P: Pipe>(cls: Cls, p: &mut P, o: &RunOpts) -> Result<String, String> {
     match cls {
         Cls::Msc => msc_host::msc_session(p, &msc_host::MscRun { seed: o.seed, hfault: o.hfault, no_cases: o.flags & F_NO_CASES != 0, no_16: o.flags & F_NO_16 != 0 }).await,
+        Cls::Hid => hid::hid_session(p, &hid::HidRun { seed: o.seed, hfault: o.hfault }).await,
         Cls::Acm => cdc::acm_session(p, &cdc::AcmRun { seed: o.seed, no_lc: o.flags & F_NO_LC != 0, rounds: 0, hfault: o.hfault }).await,
     }
 }

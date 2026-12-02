@@ -65,12 +65,26 @@ rule_enum! {
         ScsiSenseKey => ("SCSI-4", "defined here (SPC: a command that ended with CHECK CONDITION leaves sense data a REQUEST SENSE returns)", "REQUEST SENSE after a command that failed (bCSWStatus 01h) reports a sense key other than NO SENSE"),
         ScsiData => ("SCSI-5", "defined here (SBC: READ returns what the last WRITE of the block stored)", "READ returns, for every block the host wrote before, the data written"),
         ScsiCdbLength => ("SCSI-6", "BOT 1.0 6.2.2 (bCBWCBLength in accordance with the command set); MSC compliance 5.2.3; defined here: the SCSI group code of the operation code gives 6, 10, 12 or 16 bytes", "bCBWCBLength is the length of the command block of the operation code"),
+        // ---- HID 1.11 -------------------------------------------------------------------------------------------------------------
+        HidDesc => ("HID-1", "HID 1.11 6.2.1 (HID descriptor: bLength 6 + 3n, bNumDescriptors >= 1, the first class descriptor is the Report descriptor, wDescriptorLength)", "the HID descriptor is 6 + 3n bytes for n >= 1 class descriptors, the first one is the report descriptor (22h), and wDescriptorLength is the length of the report descriptor the device returns; an interface has exactly one HID descriptor"),
+        HidIface => ("HID-2", "HID 1.11 4.1, 4.2, 4.3 (bInterfaceSubClass 1 = boot interface, bInterfaceProtocol 1 keyboard / 2 mouse), 4.4 (interrupt IN endpoint)", "a HID interface has subclass 0 or 1, protocol 0 without the boot subclass and 1 or 2 with it, and an interrupt IN endpoint with a non-zero bInterval"),
+        HidReportItems => ("HID-3", "HID 1.11 6.2.2.2 (short item sizes 0, 1, 2, 4 bytes), 6.2.2.3 (long items: prefix FEh, bDataSize, bLongItemTag)", "every item of the report descriptor fits in the descriptor"),
+        HidReportStructure => ("HID-4", "HID 1.11 6.2.2.6 (Collection / End Collection), 6.2.2.7 (Push / Pop)", "Collection and End Collection items balance, and every Pop has a Push"),
+        HidReportGlobals => ("HID-5", "HID 1.11 6.2.2.5, 6.2.2.7 (Logical Minimum / Maximum, Report Size, Report Count, Report ID), 8.1 (Report IDs)", "an Input / Output / Feature item has a non-zero Report Size and Report Count and (unless constant) a Logical Minimum <= Logical Maximum; a Report ID is 1..255 and once one is used every report has one"),
+        HidBootFormat => ("HID-6", "HID 1.11 Appendix B.1, B.2 (boot keyboard: 8-byte Input report, LED Output report; boot mouse: at least 3 bytes), 4.3", "the report descriptor of a boot interface describes the boot report: 8 Input bytes and a 5-bit Output report without Report ID for a keyboard, at least 24 Input bits for a mouse"),
+        HidRequest => ("HID-7", "HID 1.11 7.2.1 (Get_Report: type 01h..03h), 7.2.3 / 7.2.4 (Get_Idle / Set_Idle, wLength 1 / 0), 7.2.5 / 7.2.6 (Get_Protocol / Set_Protocol: wValue 0 or 1)", "HID class requests have the request type, wValue and wLength of 7.2: report type 1..3, Report ID and length of the report descriptor, Set_Idle / Set_Protocol wLength 0, Get_Idle / Get_Protocol wLength 1, protocol 0 or 1"),
+        HidResult => ("HID-8", "HID 1.11 7.2.1, 7.2.2 (Set_Report then Get_Report), 7.2.3 (Get_Idle returns the idle rate set), 7.2.5 (Get_Protocol returns the protocol set)", "Get_Idle and Get_Protocol return one byte equal to the value last set (the default protocol is 1, report protocol), and Get_Report of an Output or Feature report returns what Set_Report stored"),
+        HidInReport => ("HID-9", "HID 1.11 8.1 (a report is Report Size x Report Count bits per item, preceded by the Report ID byte when IDs are used), Appendix B (boot reports)", "an interrupt IN report has the length of the Input report its Report ID names in the report descriptor, and in boot protocol 8 bytes (keyboard) or 3..8 bytes (mouse)"),
+        HidInValue => ("HID-10", "HID 1.11 6.2.2.7 (Logical Minimum / Maximum), Appendix B.1 (byte 1 of the boot keyboard report is reserved)", "every data value of an Input report is within Logical Minimum..Maximum (unless the field has a null state) and constant fields are zero"),
+        HidIdle => ("HID-11", "HID 1.11 7.2.4 (an indefinite idle rate inhibits an unchanged report; a repeat comes after the duration within +-(10% + 2 ms)), Appendix C", "with Set_Idle duration 0 an unchanged report is not sent again, and with a non-zero duration it is not repeated earlier than the duration minus (10% + 2 ms)"),
+        HidStall => ("HID-12", "HID 1.11 7.2.5, 7.2.6 (Get_Protocol / Set_Protocol are supported by devices in the boot subclass), Appendix B", "Get_Protocol and Set_Protocol are accepted by a boot interface and STALLed by an interface that is not a boot interface"),
     }
 }
 
 /// Rules in which the host is at fault (a stimulus run that sends such behaviour on purpose, to test a device, can ask the checker to
 /// leave them out: [`crate::mon::Checker::side`]).
 pub const HOST_RULES: &[Rule] = &[
+    Rule::HidRequest,
     Rule::BotCbwFlags,
     Rule::BotCbLength,
     Rule::BotLun,

@@ -18,6 +18,7 @@ module uc_msc (
 `include "uc_ports.svh"
 );
 `include "rom/uc_msc_rom.svh"
+  localparam VARIANT = 0;
 `include "uc_desc.svh"
 
   localparam [2:0] S_IDLE = 3'd0, S_DOUT = 3'd1, S_DIN = 3'd2, S_STAT = 3'd3, S_STUCK = 3'd4;

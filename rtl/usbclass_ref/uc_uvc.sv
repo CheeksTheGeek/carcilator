@@ -17,6 +17,7 @@ module uc_uvc #(
 `include "uc_ports.svh"
 );
 `include "rom/uc_uvc_rom.svh"
+  localparam VARIANT = BULK;
 `include "uc_desc.svh"
 
   assign n_if = 3'd2;

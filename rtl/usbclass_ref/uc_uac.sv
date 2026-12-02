@@ -13,6 +13,7 @@ module uc_uac (
 `include "uc_ports.svh"
 );
 `include "rom/uc_uac_rom.svh"
+  localparam VARIANT = 0;
 `include "uc_desc.svh"
 
   assign n_if = 3'd2;

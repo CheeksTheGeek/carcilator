@@ -16,6 +16,7 @@ module uc_ncm (
 `include "uc_ports.svh"
 );
 `include "rom/uc_ncm_rom.svh"
+  localparam VARIANT = 0;
 `include "uc_desc.svh"
 
   assign n_if = 3'd2;
@@ -51,6 +52,7 @@ module uc_ncm (
   // the NTB16 being sent: NTH (12 bytes), NDP at 12, then the datagrams
   // ---------------------------------------------------------------------------------------------------------------------------
   wire [15:0] ndp_len = (fault == 4'd3) ? (16'd8 + 16'd4 * {14'd0, nfr}) : (16'd8 + 16'd4 * ({14'd0, nfr} + 16'd1));
+  wire [15:0] seq_w   = (fault == 4'd1 && seq == 16'd0) ? 16'd1 : seq;   // fault 1: the first NTB after the data interface was selected has wSequence 1
   wire [15:0] wblock  = (fault == 4'd2) ? (total + 16'd1) : total;
 
   function automatic [7:0] ntb_byte(input [15:0] j);
@@ -62,7 +64,7 @@ module uc_ncm (
         case (j[3:0])
           4'd0: ntb_byte = 8'h4E;  4'd1: ntb_byte = 8'h43;  4'd2: ntb_byte = 8'h4D;  4'd3: ntb_byte = 8'h48;
           4'd4: ntb_byte = 8'd12;
-          4'd6: ntb_byte = seq[7:0];  4'd7: ntb_byte = seq[15:8];
+          4'd6: ntb_byte = seq_w[7:0];  4'd7: ntb_byte = seq_w[15:8];
           4'd8: ntb_byte = wblock[7:0];  4'd9: ntb_byte = wblock[15:8];
           4'd10: ntb_byte = 8'd12;
           default: ntb_byte = 8'h00;
@@ -229,12 +231,12 @@ module uc_ncm (
       if (in_ack_p) begin
         if (in_ack_ep == 2'd1) begin
           if (zlp_due) begin
-            ntb_v <= 1'b0; zlp_due <= 1'b0; seq <= seq + 16'd1; ptr <= 16'd0;
+            ntb_v <= 1'b0; zlp_due <= 1'b0; seq <= seq_w + 16'd1; ptr <= 16'd0;
           end else if (ntb_last) begin
             if ((total[5:0] == 6'd0 && !hs) || (total[8:0] == 9'd0 && hs)) begin
               // a multiple of wMaxPacketSize: a zero-length packet ends the transfer
               zlp_due <= 1'b1; ptr <= ptr + {5'd0, left[10:0]};
-            end else begin ntb_v <= 1'b0; seq <= seq + 16'd1; ptr <= 16'd0; end
+            end else begin ntb_v <= 1'b0; seq <= seq_w + 16'd1; ptr <= 16'd0; end
           end else ptr <= ptr + {5'd0, mps};
         end else if (in_ack_ep == 2'd2) begin
           nq <= nq - 3'd1; nq_sent <= nq_sent + 2'd1;

@@ -14,6 +14,7 @@ module uc_hid (
 `include "uc_ports.svh"
 );
 `include "rom/uc_hid_rom.svh"
+  localparam VARIANT = 0;
 `include "uc_desc.svh"
 
   assign n_if = 3'd2;

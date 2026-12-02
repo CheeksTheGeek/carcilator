@@ -1970,7 +1970,8 @@ impl Xhc {
             Err(UsbErr::Nak) => TdRes::Pending,
             Err(e) => {
                 let code = Xhc::code_of(&e);
-                Xhc::xfer_event(x, dma, slot, dci, first.0, &first.1, code, total as u32, None).await;
+                // nothing of the TD went across: the event names its first TRB and the residual is that TRB's whole length (6.4.2.1, at most the TRB Transfer Length)
+                Xhc::xfer_event(x, dma, slot, dci, first.0, &first.1, code, first.1.len(), None).await;
                 TdRes::Halted
             }
         }

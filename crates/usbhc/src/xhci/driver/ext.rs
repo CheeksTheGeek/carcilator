@@ -622,8 +622,7 @@ impl<H: HostIf> XhciDriver<H> {
             self.fault_done = true;
             let _ = self.pls_request(port, 2, true).await;
         }
-        self.h.wait(self.poll_clocks * 160).await;
-        let v = self.portsc(port).await?;
+        let v = self.wait_pls(port, 2).await?;
         if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT != 2 {
             return Err(format!("port {port} did not enter L1 on its own with Hardware LPM enabled (PORTSC {v:#x})"));
         }
@@ -643,6 +642,20 @@ impl<H: HostIf> XhciDriver<H> {
         Ok(())
     }
 
+    /// Wait for a port to reach link state `pls` by its own timer: PORTSC is polled every `poll_clocks * 8` clocks (at most 1000 times; the controller's timers count its
+    /// own clock, which a host program's waits do not have to equal) and the last PORTSC is returned.
+    async fn wait_pls(&mut self, port: u8, pls: u32) -> Res<u32> {
+        let mut v = self.portsc(port).await?;
+        for _ in 0..1000 {
+            if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT == pls {
+                break;
+            }
+            self.h.wait(self.poll_clocks * 8).await;
+            v = self.portsc(port).await?;
+        }
+        Ok(v)
+    }
+
     /// Power management of a USB 3 port: U1 / U2 inactivity timeouts (4.19.4.1), then suspend (U3).
     pub async fn ext_pm_usb3(&mut self, slot: u8, port: u8) -> Res<()> {
         let off = self.portpmsc_off(port);
@@ -651,8 +664,7 @@ impl<H: HostIf> XhciDriver<H> {
         if u1 != 0x7f {
             self.wr(off, 0x7f).await?;
         }
-        self.h.wait(self.poll_clocks * 40).await;
-        let v = self.portsc(port).await?;
+        let v = self.wait_pls(port, 1).await?;
         if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT != 1 {
             return Err(format!("port {port} did not enter U1 after its timeout (PORTSC {v:#x})"));
         }
@@ -661,8 +673,7 @@ impl<H: HostIf> XhciDriver<H> {
         self.bulk_in(slot, 1, 16).await?;
         // the U2 Timeout (256 us units): U2 after the idle time as well, entered directly from U0 (4.19.4.1)
         self.wr(off, 1 << 8).await?;
-        self.h.wait(self.poll_clocks * 160).await;
-        let v = self.portsc(port).await?;
+        let v = self.wait_pls(port, 2).await?;
         if (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT != 2 {
             return Err(format!("port {port} did not enter U2 after its timeout (PORTSC {v:#x})"));
         }

@@ -13,6 +13,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -25,6 +27,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "AtomicOp Requests (FetchAdd, Swap, CAS) are an ECN to 2.1 that Base 3.0 contains; Base 1.0 and 2.0 have no AtomicOp TLP type",
         quote: "ATOMIC OPERATIONS (ATOMICOPS) .......................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -37,6 +41,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "AtomicOp Requests (FetchAdd, Swap, CAS) are an ECN to 2.1 that Base 3.0 contains; Base 1.0 and 2.0 have no AtomicOp TLP type",
         quote: "ATOMIC OPERATIONS (ATOMICOPS) .......................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -49,6 +55,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -61,6 +69,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -73,6 +83,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -85,6 +97,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -96,7 +110,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -108,7 +124,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -121,6 +139,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -133,6 +153,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -145,6 +167,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -157,6 +181,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -169,6 +195,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -181,6 +209,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -192,7 +222,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text",
-        quote: "ess/routing information • Byte enables • Message encoding • Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -204,7 +236,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text",
-        quote: "ess/routing information • Byte enables • Message encoding • Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -216,7 +250,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text",
-        quote: "ess/routing information • Byte enables • Message encoding • Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -228,7 +264,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text",
-        quote: "ess/routing information • Byte enables • Message encoding • Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -240,7 +278,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text",
-        quote: "ess/routing information • Byte enables • Message encoding • Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -253,8 +293,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "",
         quote: "Completion (SC) o 001b – Unsupported Request (UR) o 010b – Configuration Request Retry Status (CRS) o 100b – Completer Abort (CA) o All others Reserve",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer" },
+            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "RRS" },
         ],
     },
     Hist {
@@ -266,7 +308,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "",
-        quote: "Function Number Number OM13770 Figure 2-18: Completer ID • Completion headers must supply the same values for the Requester ID, Tag, Attribute and Tra",
+        quote: "Completion headers must supply the same values for the Requester ID, Tag, Attribute and Traffic Class as were supplied in the header of the correspond",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -279,6 +323,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -291,6 +337,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -303,6 +351,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -315,6 +365,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -327,6 +379,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -339,6 +393,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.4", "2.2.7", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "Base 1.0 has the I/O Request format with a 32-bit address (Figure 2-15); its prose is the 2.0 sentence",
         quote: "2.0: For I/O Requests, the following rules apply:  I/O Requests route by address, using 32-bit Addressing (see Figure 2-15)  I/O Requests have the f",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -350,7 +406,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Memory, I/O and Configuration request rules",
         clause: ["", "2.2.7", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "Base 1.0 has no such list of restrictions for I/O and Configuration requests: the restrictions are first written in 2.0",
-        quote: "ure 2-15)  I/O Requests have the following restrictions: • TC[2:0] must be 000b • Attr[1:0] must be 00b • AT[1:0] must be 00b • Length[9:0]",
+        quote: "TC[2:0] must be 000b",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -362,7 +420,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Memory, I/O and Configuration request rules",
         clause: ["", "2.2.7", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "Base 1.0 has no such list of restrictions for I/O and Configuration requests: the restrictions are first written in 2.0",
-        quote: "ure 2-15)  I/O Requests have the following restrictions: • TC[2:0] must be 000b • Attr[1:0] must be 00b • AT[1:0] must be 00b • Length[9:0]",
+        quote: "TC[2:0] must be 000b",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -374,7 +434,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -387,6 +449,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -399,8 +463,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.8.1", "2.2.8", "2.2.8", "2.2.8", "2.2.8", "2.2.8"],
         note: "",
         quote: "Slot Power Limit Support The Set_Slot_Power_Limit message includes a one DW data payload.",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................" },
+            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................", anchor: "OBFF" },
         ],
     },
     Hist {
@@ -413,6 +479,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -425,6 +493,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -437,6 +507,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -449,6 +521,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -461,6 +535,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1"],
         note: "",
         quote: "= 1.0 UF = 1.0 UF = 1.0 UF = 1.0 UF = 2.0 UF = 2.0 UF = 2.0 4096B 4131 2071 1041 526 697 526 268 UF = 1.0 UF = 1.0 UF = 1.0 UF = 1.0 UF = 2.0 UF = 2.0",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -473,6 +549,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -485,6 +563,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -497,6 +577,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -509,6 +591,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -521,6 +605,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -533,8 +619,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V6_0, what: "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", quote: "Rx_MPS_Limit The computed data payload size limit for a Function receivi" },
+            Change { rev: V6_0, what: "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", quote: "Rx_MPS_Limit The computed data payload size limit for a Function receivi", anchor: "Rx_MPS_Limit" },
         ],
     },
     Hist {
@@ -547,6 +635,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -559,6 +649,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -570,7 +662,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text",
-        quote: "ess/routing information • Byte enables • Message encoding • Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -582,7 +676,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "Base 1.0 defines the Completion header fields in Figure 2-17 (not in the text extract); the prose rules of the field values are the 2.0 text",
-        quote: "ess/routing information • Byte enables • Message encoding • Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "Completion status 47 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -594,9 +690,11 @@ pub const HISTORY: &[Hist] = &[
         topic: "Request handling rules (Split Completions)",
         clause: ["2.7.6.2", "2.3.1", "2.3.1", "2.3.1", "2.3.1", "2.3.1"],
         note: "",
-        quote: "th one, or in some cases, multiple Completions • There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Re",
+        quote: "There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Compl",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", quote: "2.0 in this specification (e.g., Max_Payload_Size, Read Completion Boundary, etc.)." },
+            Change { rev: V2_0, what: "the parameter R (64 B or 128 B for a Root Complex, 128 B for every other element) becomes the Read Completion Boundary (RCB), a Link Control bit", quote: "2.0 in this specification (e.g., Max_Payload_Size, Read Completion Boundary, etc.).", anchor: "Read Completion Boundary" },
         ],
     },
     Hist {
@@ -609,6 +707,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -621,6 +721,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -633,6 +735,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -645,6 +749,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -657,6 +763,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -669,6 +777,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -681,6 +791,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -693,6 +805,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -705,6 +819,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -717,6 +833,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -729,6 +847,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -741,6 +861,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -753,6 +875,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -765,6 +889,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -777,6 +903,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -789,6 +917,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -801,6 +931,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -813,6 +945,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -825,6 +959,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -837,6 +973,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -849,6 +987,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -861,6 +1001,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -873,6 +1015,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -885,6 +1029,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -897,6 +1043,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -909,6 +1057,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -921,6 +1071,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -933,6 +1085,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -945,6 +1099,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -957,6 +1113,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Xilinx PG213 interface rule, no Base text; the Base revision does not change it (descriptor and tag-width fields of the interface follow the core, not the revision)",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -969,6 +1127,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.1", "7.5.1", "7.5.1", "7.5.1.1", "7.5.1.1", "7.5.1.1"],
         note: "",
         quote: "Byte 31 0 Offset Device ID Vendor ID 00h Status Command 04h Class Code Revision ID 08h Master Latency BIST Header Type Cache Line Size 0Ch Timer 10h 1",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -981,6 +1141,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.9.1", "7.9.1", "7.9.1", "7.6.3", "7.6.3", "7.6.3"],
         note: "",
         quote: "Express 19:16 Capability Version Number Capability ID 31:20 Next Capability Offset (0x0 based) Capability Data Length implied by CAP ID/Versio",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -993,6 +1155,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.9.3", "7.9.3", "7.12.1", "7.9.3.1", "7.9.3", "7.9.3"],
         note: "",
         quote: "DEVICE SERIAL NUMBER CAPABILITY .........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1004,7 +1168,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "ARI extended capability",
         clause: ["", "", "7.8.7", "7.8.7", "7.8.7", "7.8.8"],
         note: "",
-        quote: "e Reporting ECN (22 January 2008, updated 14 August 2008) • Alternative Routing-ID Interpretation (ARI) ECN (August 7, 2006, last updated June",
+        quote: "Alternative Routing-ID Interpretation (ARI) ECN (August 7, 2006, last updated June 4, 2007)",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1017,6 +1183,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "6.6.2", "6.6.2", "6.6.2", "6.6.2", "6.6.2"],
         note: "",
         quote: "Distinct from Function Level Reset (FLR).",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1029,6 +1197,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.1", "7.5.1", "7.5.1", "7.5.1.1", "7.5.1.1", "7.5.1.1"],
         note: "",
         quote: "Byte 31 0 Offset Device ID Vendor ID 00h Status Command 04h Class Code Revision ID 08h Master Latency BIST Header Type Cache Line Size 0Ch Timer 10h 1",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1041,6 +1211,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.1", "7.5.1", "7.5.1", "7.5.1.1", "7.5.1.1", "7.5.1.1"],
         note: "",
         quote: "Byte 31 0 Offset Device ID Vendor ID 00h Status Command 04h Class Code Revision ID 08h Master Latency BIST Header Type Cache Line Size 0Ch Timer 10h 1",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1053,6 +1225,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.1", "7.5.1", "7.5.1", "7.5.1.1", "7.5.1.1", "7.5.1.1"],
         note: "",
         quote: "Byte 31 0 Offset Device ID Vendor ID 00h Status Command 04h Class Code Revision ID 08h Master Latency BIST Header Type Cache Line Size 0Ch Timer 10h 1",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1065,6 +1239,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.1", "7.5.1", "7.5.1", "7.5.1.1", "7.5.1.1", "7.5.1.1"],
         note: "",
         quote: "Byte 31 0 Offset Device ID Vendor ID 00h Status Command 04h Class Code Revision ID 08h Master Latency BIST Header Type Cache Line Size 0Ch Timer 10h 1",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1077,6 +1253,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.2", "7.5.2.1", "7.5.2.1", "7.5.1.2.1", "7.5.1.2.1", "7.5.1.2.1"],
         note: "",
         quote: "ency BIST Header Type Cache Line Size 0Ch Timer 10h 14h 18h Base Address Registers 1Ch 20h 24h Cardbus CIS Pointer 28h Subsystem ID Subsystem",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1089,6 +1267,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.1", "7.5.1", "7.5.1", "7.5.1.1", "7.5.1.1", "7.5.1.1"],
         note: "",
         quote: "Byte 31 0 Offset Device ID Vendor ID 00h Status Command 04h Class Code Revision ID 08h Master Latency BIST Header Type Cache Line Size 0Ch Timer 10h 1",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1101,6 +1281,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "7.7", "7.7", "7.7.1", "7.7.1", "7.7.1"],
         note: "",
         quote: "ssigned to the Function changes when software writes to the Multiple Message Enable field in the MSI Message Control register.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1113,6 +1295,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "7.7", "7.7", "7.7.2", "7.7.2", "7.7.2"],
         note: "",
         quote: "Message Signaled Interrupt (MSI/MSI-X) Support.............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1125,8 +1309,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.8", "7.8", "7.8", "7.5.3", "7.5.3", "7.5.3"],
         note: "",
         quote: "1.0 Table 5-10: PCI Express Capabilities Register Bit Location Register Description Attributes 3:0 Capability Version – Indicates PCI-SIG defined PCI ",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "Capability Version is 2h (1h in 1.0); software must accept higher versions", quote: "Must be hardwired to 2h for Functions compliant to this specification." },
+            Change { rev: V2_0, what: "Capability Version is 2h (1h in 1.0); software must accept higher versions", quote: "Must be hardwired to 2h for Functions compliant to this specification.", anchor: "hardwired to 2h" },
         ],
     },
     Hist {
@@ -1139,8 +1325,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.8.4", "7.8.4", "7.8.4", "7.5.3.4", "7.5.3.4", "7.5.3.4"],
         note: "",
         quote: "e used with the remaining 3 required to be all 0’s o If the Extended Tag Field Enable bit (see Section 5.8.4) is set, the maximum is increased to",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", quote: "After an FLR has been initiated by writing a 1b to the Initiate Function Level Reset bit, the Function must complete the FLR within 100 ms." },
+            Change { rev: V2_0, what: "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", quote: "After an FLR has been initiated by writing a 1b to the Initiate Function Level Reset bit, the Function must complete the FLR within 100 ms.", anchor: "Initiate Function Level Reset" },
         ],
     },
     Hist {
@@ -1153,8 +1341,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.8.4", "7.8.4", "7.8.4", "7.5.3.4", "7.5.3.4", "7.5.3.4"],
         note: "",
         quote: "e used with the remaining 3 required to be all 0’s o If the Extended Tag Field Enable bit (see Section 5.8.4) is set, the maximum is increased to",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", quote: "After an FLR has been initiated by writing a 1b to the Initiate Function Level Reset bit, the Function must complete the FLR within 100 ms." },
+            Change { rev: V2_0, what: "Initiate Function Level Reset (bit 15) is added to Device Control (FLR Capable in Device Capabilities)", quote: "After an FLR has been initiated by writing a 1b to the Initiate Function Level Reset bit, the Function must complete the FLR within 100 ms.", anchor: "Initiate Function Level Reset" },
         ],
     },
     Hist {
@@ -1167,9 +1357,11 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.8.6", "7.8.6", "7.8.6", "7.5.3.6", "7.5.3.6", "7.5.3.6"],
         note: "",
         quote: "31 24 23 18 17 1514 12 1110 9 4 3 0 RsvdP Maximum Link Speed Port # L1 Exit Latency Maximum Link Width L0s Exit Latency",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "Maximum Link Speed 0010b = 5.0 GT/s", quote: "Binary numbers larger than four digits are written with a space dividing each group of four digits, as in 1000 0101 0010b." },
-            Change { rev: V3_0, what: "ASPM Optionality Compliance bit; Maximum Link Speed 0011b = 8.0 GT/s", quote: "22 ASPM Optionality Compliance – This bit must be set to 1b in HwInit all Functions." },
+            Change { rev: V2_0, what: "Maximum Link Speed 0010b = 5.0 GT/s", quote: "Binary numbers larger than four digits are written with a space dividing each group of four digits, as in 1000 0101 0010b.", anchor: "0010b" },
+            Change { rev: V3_0, what: "ASPM Optionality Compliance bit; Maximum Link Speed 0011b = 8.0 GT/s", quote: "22 ASPM Optionality Compliance – This bit must be set to 1b in HwInit all Functions.", anchor: "ASPM Optionality Compliance" },
         ],
     },
     Hist {
@@ -1182,6 +1374,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "7.8.18", "7.5.3.18", "7.5.3.18", "7.5.3.18"],
         note: "Link Capabilities 2 exists from 2.0 (cross-Link equalization / Retimer fields come later); the Supported Link Speeds Vector first appears in 3.0",
         quote: "The encoded value specifies a bit location in the Supported Link Speeds Vector (in the Link Capabilities 2 register) that corresponds to the maximum L",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1194,6 +1388,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.8.8", "7.8.8", "7.8.8", "7.5.3.8", "7.5.3.8", "7.5.3.8"],
         note: "",
         quote: "13 12 11 10 9 4 3 0 RsvdZ Negotiated Link Width Link Speed Slot Clock Configuration Link Training Link Trai",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1205,7 +1401,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Link Control 2 register",
         clause: ["", "7.8.19", "7.8.19", "7.5.3.19", "7.5.3.19", "7.5.3.19"],
         note: "",
-        quote: "e for transmitting the compliance pattern is defined by the Target Link Speed field in the Link Control 2 register.",
+        quote: "Else if the Enter Compliance bit in the Link Control 2 register is 1b, the data rate for transmitting the compliance pattern is defined by the Target ",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1218,8 +1416,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "7.8.16", "7.8.16", "7.5.3.16", "7.5.3.16", "7.5.3.16"],
         note: "",
         quote: "The Completion Timeout limit is set in the Completion Timeout Value field of the Device Control 2 register.",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V4_0, what: "10-Bit Tag Requester Enable (bit 12) is added to Device Control 2", quote: "o Receivers/Completers that support 10-Bit Tag Completer capability must handle 10-Bit Tag values correctly, regardless of their 10-Bit Tag Requester " },
+            Change { rev: V4_0, what: "10-Bit Tag Requester Enable (bit 12) is added to Device Control 2", quote: "o Receivers/Completers that support 10-Bit Tag Completer capability must handle 10-Bit Tag values correctly, regardless of their 10-Bit Tag Requester ", anchor: "10-Bit Tag Requester Enable" },
         ],
     },
     Hist {
@@ -1232,8 +1432,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.6", "7.6", "7.6", "7.5.2", "7.5.2", "7.5.2"],
         note: "",
         quote: "2.0: Functional context is required to be maintained by Functions in the D3hot state if the No_Soft_Reset field in the PMCSR is Set.",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "No_Soft_Reset bit and PCI Power Management version 1.2 (PM capability version 011b)", quote: "Functional context is required to be maintained by Functions in the D3hot state if the No_Soft_Reset field in the PMCSR is Set." },
+            Change { rev: V2_0, what: "No_Soft_Reset bit and PCI Power Management version 1.2 (PM capability version 011b)", quote: "Functional context is required to be maintained by Functions in the D3hot state if the No_Soft_Reset field in the PMCSR is Set.", anchor: "No_Soft_Reset" },
         ],
     },
     Hist {
@@ -1246,6 +1448,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.3.3", "9.3.3"],
         note: "SR-IOV is a companion specification (2007) before it is in the Base text of 4.0; cores built to Base 3.0 (PG023-era) implement it, so the checkers apply the rule from 3.0",
         quote: "4.0 Version 1.0 9.2.1.2 VF Discovery The First VF Offset and VF Stride fields in the SR-IOV extended capability are 16-bit Routing ID offsets.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1258,6 +1462,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.3.3", "9.3.3"],
         note: "SR-IOV is a companion specification (2007) before it is in the Base text of 4.0; cores built to Base 3.0 (PG023-era) implement it, so the checkers apply the rule from 3.0",
         quote: "4.0 Version 1.0 9.2.1.2 VF Discovery The First VF Offset and VF Stride fields in the SR-IOV extended capability are 16-bit Routing ID offsets.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1270,6 +1476,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.3.3", "9.3.3"],
         note: "SR-IOV is a companion specification (2007) before it is in the Base text of 4.0; cores built to Base 3.0 (PG023-era) implement it, so the checkers apply the rule from 3.0",
         quote: "4.0 Version 1.0 9.2.1.2 VF Discovery The First VF Offset and VF Stride fields in the SR-IOV extended capability are 16-bit Routing ID offsets.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1282,6 +1490,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1294,6 +1504,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1306,6 +1518,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1318,6 +1532,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1330,6 +1546,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1342,6 +1560,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1354,6 +1574,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1366,6 +1588,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1378,6 +1602,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1390,6 +1616,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1402,6 +1630,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1414,6 +1644,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1426,6 +1658,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1438,6 +1672,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1450,6 +1686,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1462,6 +1700,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1474,6 +1714,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1486,6 +1728,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1498,6 +1742,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1510,6 +1756,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1522,6 +1770,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1534,6 +1784,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "3.5"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1546,6 +1798,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "3.4.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1558,6 +1812,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "3.4.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1570,6 +1826,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "3.4.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1582,6 +1840,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "3.4.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1594,6 +1854,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.6.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1606,6 +1868,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.6.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1618,6 +1882,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.6.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1630,6 +1896,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.2"],
         note: "",
         quote: "............................................360 Figure 4-31 Optimized_Update_FC ...........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1642,6 +1910,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.6.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1654,6 +1924,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.6.1"],
         note: "",
         quote: "7 6 5 4 3 2 1 0 Byte 0 → Reserved 1 0 0 0 1 1 0 1 TLP Uses Dedicated Credits Flit Mode Local TLP Prefix § Figure 2-77 Flit Mode Local T",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1666,6 +1938,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1678,6 +1952,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1690,6 +1966,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1702,6 +1980,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1714,6 +1994,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1726,6 +2008,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1738,6 +2022,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1750,6 +2036,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1762,6 +2050,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1774,6 +2064,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1786,6 +2078,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1798,6 +2092,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
         quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1810,6 +2106,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "3.3", "3.3", "3.3"],
         note: "",
         quote: "188 3.3 DATA LINK FEATURE EXCHANGE ................................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1822,6 +2120,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "3.3"],
         note: "Scaled Flow Control and the Feature Supported field exist from 4.0; the Flit Mode rule that Scaled Flow Control is Clear is 6.0 only",
         quote: "..................................................270 3.4.2 Scaled Flow Control............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1834,6 +2134,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "3.3", "3.3", "3.3"],
         note: "",
         quote: "188 3.3 DATA LINK FEATURE EXCHANGE ................................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1846,6 +2148,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "3.3", "3.3", "3.3"],
         note: "",
         quote: "188 3.3 DATA LINK FEATURE EXCHANGE ................................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1857,7 +2161,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Lane level encoding, 128b/130b",
         clause: ["", "", "4.2.2.1", "4.2.2.1", "4.2.2.1", "4.2.2.1"],
         note: "",
-        quote: "239 TABLE 4-13: SDS ORDERED SET (FOR 8.0 GT/S AND ABOVE DATA RATE) ................................",
+        quote: " When using 128b/130b encoding, the Transmitter sends one EIEOS followed by one SDS Ordered Set on all configured Lanes.",
+        anchor: "the Transmitter sends one EIEOS followed by one SDS Ordered Set on all configured Lanes",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1869,7 +2175,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "239 TABLE 4-13: SDS ORDERED SET (FOR 8.0 GT/S AND ABOVE DATA RATE) ................................",
+        quote: "Following the final EIEOS, an SDS Ordered Set is transmitted to help the receiver perform de-skew and to indicate the transition from Ordered Sets to ",
+        anchor: "Following the final EIEOS, an SDS Ordered Set is transmitted to help the receiver perform de-skew",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1881,7 +2189,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Lane level encoding, 128b/130b",
         clause: ["", "", "4.2.2.1", "4.2.2.1", "4.2.2.1", "4.2.2.1"],
         note: "",
-        quote: "239 TABLE 4-13: SDS ORDERED SET (FOR 8.0 GT/S AND ABOVE DATA RATE) ................................",
+        quote: "A Data Stream starts with the first Symbol of the Data Block that follows an SDS Ordered Set.",
+        anchor: "A Data Stream starts with the first Symbol of the Data Block that follows an SDS Ordered Set",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1893,7 +2203,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Compliance Pattern, 128b/130b",
         clause: ["", "", "4.2.10", "4.2.10", "4.2.10", "4.2.11"],
         note: "",
-        quote: "Compliance Pattern in 128b/130b Encoding......................................................",
+        quote: "One block with a Sync Header of 01b followed by a 128-bit unscrambled payload of 64 1’s followed by 64 0’s 2.",
+        anchor: "One block with a Sync Header of 01b followed by a 128-bit unscrambled payload of 64 1\\W+s",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1905,7 +2217,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Compliance Pattern, 128b/130b",
         clause: ["", "", "4.2.10", "4.2.10", "4.2.10", "4.2.11"],
         note: "",
-        quote: "Compliance Pattern in 128b/130b Encoding......................................................",
+        quote: "55h FFh 00h Symbol 15 00h 55h FFh FFh FFh 55h FFh 00h Key: P: Indicates the 4-bit encoding of the Transmitter preset being used.",
+        anchor: "P: Indicates the 4-bit encoding of the Transmitter preset being used",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1917,7 +2231,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Compliance Pattern, 128b/130b",
         clause: ["", "", "4.2.10", "4.2.10", "4.2.10", "4.2.11"],
         note: "",
-        quote: "Compliance Pattern in 128b/130b Encoding......................................................",
+        quote: "Compliance Pattern in 128b/130b Encoding The compliance pattern consists of the following repeating sequence of 36 Blocks 1.",
+        anchor: "The compliance pattern consists of the following repeating sequence of 36 Blocks",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1929,7 +2245,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Compliance Pattern, 128b/130b",
         clause: ["", "", "4.2.10", "4.2.10", "4.2.10", "4.2.11"],
         note: "",
-        quote: "Compliance Pattern in 128b/130b Encoding......................................................",
+        quote: "The payload in each Data Block is the output of the scrambler in that Lane (i.e., input data is 0b).",
+        anchor: "The payload in each Data Block is the output of the scrambler in that Lane",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1941,7 +2259,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Modified Compliance Pattern, 128b/130b",
         clause: ["", "", "4.2.11", "4.2.11", "4.2.11", "4.2.12"],
         note: "",
-        quote: "Modified Compliance Pattern in 128b/130b Encoding ......................................",
+        quote: "255 sets of the following sequence: i.",
+        anchor: "255 sets of the following sequence",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1953,7 +2273,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Jitter Measurement Pattern",
         clause: ["", "", "", "4.2.12", "4.2.12", "4.2.13"],
         note: "",
-        quote: "373 4.2.12 Jitter Measurement Pattern in 128b/130b ..........................................................",
+        quote: "4.2.12 Jitter Measurement Pattern in 128b/130b The jitter measurement pattern consists of repeating the following Block:  Sync Header of 01b followed",
+        anchor: "The jitter measurement pattern consists of repeating the following Block",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1965,9 +2287,11 @@ pub const HISTORY: &[Hist] = &[
         topic: "Compliance Pattern, 8b/10b",
         clause: ["4.2.8", "4.2.8", "4.2.8", "4.2.8", "4.2.8", "4.2.9"],
         note: "",
-        quote: "Compliance Pattern.................................................................................",
+        quote: "The compliance pattern consists of the sequence of 8b/10b symbols K28.5, D21.5, K28.5, and D10.2 repeating.",
+        anchor: "The compliance pattern consists of the sequence of 8b/10b symbols K28\\.5, D21\\.5, K28\\.5, and D10\\.2 repeating",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "the Modified Compliance Pattern is added (Polling.Compliance entered from Polling.Active)", quote: "Modified Compliance Pattern............................................................................." },
+            Change { rev: V2_0, what: "the Modified Compliance Pattern is added (Polling.Compliance entered from Polling.Active)", quote: "Modified Compliance Pattern.............................................................................", anchor: "Modified Compliance Pattern" },
         ],
     },
     Hist {
@@ -1979,7 +2303,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Modified Compliance Pattern, 8b/10b",
         clause: ["", "4.2.9", "4.2.9", "4.2.9", "4.2.9", "4.2.10"],
         note: "",
-        quote: "Modified Compliance Pattern.............................................................................",
+        quote: "Modified Compliance Pattern The Modified Compliance Pattern consists of the same basic Compliance Pattern sequence (see Section 4.2.8) with one change",
+        anchor: "The Modified Compliance Pattern consists of the same basic Compliance Pattern sequence",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -1991,7 +2317,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "EDS End of Data Stream.",
+        quote: " To end a Data Stream: • Transmit an EDS Token in the last DW of the current Data Block, followed in the next block by an EIOS or an EIEOS.",
+        anchor: "To end a Data Stream:\\W+Transmit an EDS Token in the last DW of the current Data Block",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2003,7 +2331,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "EDS End of Data Stream.",
+        quote: "Receiving a Data Block on any Lane when the previous block contained an EDS Token is a Framing Error.",
+        anchor: "Receiving a Data Block on any Lane when the previous block contained an EDS Token is a",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2015,7 +2345,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "EDS End of Data Stream.",
+        quote: "An EDS Token can be transmitted after an IDL Token in the same Symbol Time, since it must be transmitted in the last DW of a Block.",
+        anchor: "since it must be transmitted in the last DW of a Block",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2027,7 +2359,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Electrical Idle sequences (EIOS, EIEOS)",
         clause: ["4.2.1.2", "4.2.4.2", "4.2.4.2", "4.2.4.2", "4.2.4.3", "4.2.5.3"],
         note: "",
-        quote: "Electrical Idle State of the output driver where both lines, D+ and D-, are driven to the DC common mode voltage.",
+        quote: "Before a transmitter enters Electrical Idle, it must send the Electrical Idle ordered-set, a K28.5 (COM) followed by three K28.3 (IDL)(see Table 4-4).",
+        anchor: "Before a transmitter enters Electrical Idle, it must send the Electrical Idle ordered-set",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2039,7 +2373,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Recovery.Equalization",
         clause: ["", "", "4.2.6.4.2", "4.2.6.4.2", "4.2.6.4.2", "4.2.7.4.2"],
         note: "",
-        quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        quote: "When operating at the 8.0 GT/s data rate, the Phase information is transmitted using the Equalization Control (EC) field in the TS1 Ordered Sets.",
+        anchor: "the Phase information is transmitted using the Equalization Control \\(EC\\) field in the TS1 Ordered Sets",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2051,7 +2387,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "Anytime two consecutive TS1 or TS2 ordered-sets are received in any state with the Loopback Bit set, the Loopback state must be entered directly.",
+        quote: "Loopback is entered whenever two consecutive TS1 or TS2 ordered-sets are received with the loopback bit set.",
+        anchor: "Loopback is entered whenever two consecutive TS1 or TS2 ordered-sets are received with the loopback bit set",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2063,7 +2401,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "2.0 • The loopback master must transmit 16 consecutive TS1 Ordered Sets with the Data Rate field and the Selectable De",
+        quote: "The loopback master must transmit 16 consecutive TS1 Ordered Sets with the Data Rate field and the Selectable De-emphasis bit (Symbol 4 bit 6) identic",
+        anchor: "The loopback master must transmit 16 consecutive TS1 Ordered Sets with the Data Rate field",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2075,7 +2415,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "2.0 • The loopback master must transmit 16 consecutive TS1 Ordered Sets with the Data Rate field and the Selectable De",
+        quote: "Loopback.Exit  The loopback master sends an EIOS for components that support only the 2.5 GT/s data rate and eight consecutive sets of EIOSs for comp",
+        anchor: "The loopback master sends an EIOS for components that support only the 2\\.5 GT/s data rate and eight consecutive sets of EIOSs",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2087,7 +2429,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "2.0 • The loopback master must transmit 16 consecutive TS1 Ordered Sets with the Data Rate field and the Selectable De",
+        quote: "The loopback slave must send an EIOS and immediately go to Electrical Idle for 2 ms.",
+        anchor: "The loopback slave must send an EIOS and immediately go to Electrical Idle for 2 ms",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2099,7 +2443,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["", "", "", "", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "If this state was entered from Loopback.Entry, Transmitter sends TS1 Ordered Sets on the Lane under test using the Link and Lane numbers defined in Lo",
+        quote: "When perform_equalization_for_loopback is 1b, the equalization procedure is only performed on the Lane under test.",
+        anchor: "the equalization procedure is only performed on the Lane under test",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2111,7 +2457,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["", "", "", "", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "If this state was entered from Loopback.Entry, Transmitter sends TS1 Ordered Sets on the Lane under test using the Link and Lane numbers defined in Lo",
+        quote: "If Loopback.Entry was entered from Recovery.Equalization, the EC field of the transmitted TS1 Ordered Sets must be set to 00b.",
+        anchor: "If Loopback\\.Entry was entered from Recovery\\.Equalization, the EC field of the transmitted TS1 Ordered Sets must be set to 00b",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2123,7 +2471,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["", "", "", "", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "If this state was entered from Loopback.Entry, Transmitter sends TS1 Ordered Sets on the Lane under test using the Link and Lane numbers defined in Lo",
+        quote: "A Loopback Slave that entered Loopback.Active from Recovery.Equalization must transmit the Modified Compliance Pattern on all Lanes that detected",
+        anchor: "A Loopback Slave that entered Loopback\\.Active from Recovery\\.Equalization must transmit",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2135,7 +2485,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Loopback (LTSSM state)",
         clause: ["", "", "", "", "4.2.6.10", "4.2.7.10"],
         note: "",
-        quote: "If this state was entered from Loopback.Entry, Transmitter sends TS1 Ordered Sets on the Lane under test using the Link and Lane numbers defined in Lo",
+        quote: "all Lanes that detected Receivers in Detect.Active but are not under test if the transmit_modified_compliance_pattern_in_loopback variable is set to 1",
+        anchor: "not under test if the transmit_modified_compliance_pattern_in_loopback variable is set to 1b",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2147,7 +2499,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Ordered Set blocks",
         clause: ["", "", "4.2.2.2", "4.2.2.2", "4.2.2.2", "4.2.2.2"],
         note: "",
-        quote: "A Sync Header of 01b indicates an Ordered Set Block.",
+        quote: "Block Alignment During Link training, the 130 bits of the Electrical Idle Exit Ordered Set (EIEOS) are a unique bit pattern that Receivers use to dete",
+        anchor: "the 130 bits of the Electrical Idle Exit Ordered Set \\(EIEOS\\) are a unique bit pattern",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2159,7 +2513,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Ordered Set blocks",
         clause: ["", "", "4.2.2.2", "4.2.2.2", "4.2.2.2", "4.2.2.2"],
         note: "",
-        quote: "A Sync Header of 01b indicates an Ordered Set Block.",
+        quote: "Ordered Set Blocks An Ordered Set Block contains a Sync Header followed by one Ordered Set.",
+        anchor: "An Ordered Set Block contains a Sync Header followed by one Ordered Set",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2171,7 +2527,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Ordered Set blocks",
         clause: ["", "", "4.2.2.2", "4.2.2.2", "4.2.2.2", "4.2.2.2"],
         note: "",
-        quote: "A Sync Header of 01b indicates an Ordered Set Block.",
+        quote: "ol alignment 1 K28.3 IDL 2 K28.3 IDL 3 K28.3 IDL Table 4-8: Electrical Idle Ordered Set (EIOS) for 8.0 GT/s and Above Data Rates Symbol Numbers Value ",
+        anchor: "Electrical Idle Ordered Set \\(EIOS\\) for 8\\.0 GT/s and Above Data Rates Symbol Numbers Value",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2183,7 +2541,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences (Retimer bits of TS1/TS2)",
         clause: ["", "", "", "4.2.4.1", "4.2.4.1", "4.2.5.1"],
         note: "",
-        quote: "data rates Bit 3 = 0b, Deassert Bit 3 = 1b, Assert Bit 4 – Retimer Present in 2.5 GT/s data rate.",
+        quote: "served in other data rates Bit 3 = 0b, Deassert Bit 3 = 1b, Assert Bit 4 – Retimer Present in 2.5 GT/s data rate.",
+        anchor: "Assert Bit 4 . Retimer Present in 2\\.5 GT/s data rate",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2195,7 +2555,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences (Retimer bits of TS1/TS2)",
         clause: ["", "", "", "4.2.4.1", "4.2.4.1", "4.2.5.1"],
         note: "",
-        quote: "data rates Bit 3 = 0b, Deassert Bit 3 = 1b, Assert Bit 4 – Retimer Present in 2.5 GT/s data rate.",
+        quote: "The TS1 Ordered Set’s Retimer Equalization Extend bit is always set to 0b when transmitted by an Upstream Port or Downstream Port.",
+        anchor: "Retimer Equalization Extend bit is always set to 0b when transmitted by an Upstream Port or Downstream Port",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2207,7 +2569,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "data rates Bit 3 = 0b, Deassert Bit 3 = 1b, Assert Bit 4 – Retimer Present in 2.5 GT/s data rate.",
+        quote: " Two Retimers Present: If the Retimer supports 16.0 GT/s, then when operating at 2.5 GT/s, the Retimer must set the Two Retimers Present bit of all f",
+        anchor: "If the Retimer supports 16\\.0 GT/s, then when operating at 2\\.5 GT/s,\\s+the Retimer must set the Two Retimers Present bit",
+        shared: &["PHY-RTF-06"],
         changes: &[],
     },
     Hist {
@@ -2219,7 +2583,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "data rates Bit 3 = 0b, Deassert Bit 3 = 1b, Assert Bit 4 – Retimer Present in 2.5 GT/s data rate.",
+        quote: "Implementations with the Retimer Presence Detect Supported bit of the Link Capabilities 2 register set to 1b must also receive the eight consecutive T",
+        anchor: "must also receive the eight consecutive TS2 Ordered Sets with identical Retimer Present \\(Symbol 5 bit 4\\) when the data rate is 2\\.5 GT/s",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2231,7 +2597,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified according to the following rules:  The Retimer sha",
+        anchor: "The Retimer shall not modify any fields except those specifically allowed/required for modification in this specification",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2243,7 +2611,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " FS: the Retimer shall overwrite the FS field in TS1 Ordered Sets transmitted in both directions.",
+        anchor: "FS: the Retimer shall overwrite the FS field in TS1 Ordered Sets transmitted in both directions",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2255,7 +2625,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " Transmitter Preset: the Retimer shall overwrite the Transmitter Preset field in TS1 Ordered Sets transmitted in both directions.",
+        anchor: "Transmitter Preset: the Retimer shall overwrite the Transmitter Preset field in TS1 Ordered Sets",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2267,7 +2639,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " The Data Rate Identifier: The Retimer must set the Data Rate Supported bits of the Data Rate Identifier Symbol consistent with the data rates advert",
+        anchor: "The Retimer must set the Data Rate Supported bits of the Data Rate Identifier Symbol consistent with the data rates advertised",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2279,7 +2653,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " Retimer Present: When operating at 2.5 GT/s, the Retimer must set the Retimer Present bit of all forwarded TS2 and EQ TS2 Ordered Sets to 1b.",
+        anchor: "Retimer Present: When operating at 2\\.5 GT/s, the Retimer must set the Retimer Present bit of all forwarded TS2 and EQ TS2 Ordered Sets to 1b",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2291,7 +2667,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " Two Retimers Present: If the Retimer supports 16.0 GT/s, then when operating at 2.5 GT/s, the Retimer must set the Two Retimers Present bit of all f",
+        anchor: "If the Retimer supports 16\\.0 GT/s, then when operating at 2\\.5 GT/s,\\s+the Retimer must set the Two Retimers Present bit",
+        shared: &["PHY-RT-03"],
         changes: &[],
     },
     Hist {
@@ -2303,7 +2681,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " Loopback: When optionally supporting Slave Loopback in Execution mode, the Loopback bit must be cleared to 0b when forwarding training sets.",
+        anchor: "the Loopback bit must be cleared to 0b when forwarding training sets",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2315,7 +2695,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "In order to be eligible to send the Modified TS1/ TS2 Ordered Sets, components must set the Enhanced Link behavior Control bits (bit 7:6 of Symbol 5) ",
+        quote: "Enhanced Link Behavior Control: If the Retimer supports 32.0 GT/s, then when operating at 2.5GT/s, the Retimer must set the Enhanced Link Behavior Con",
+        anchor: "the Retimer must set the Enhanced Link Behavior Control bits of all forwarded TS1, TS2, EQ TS1 and EQ TS2",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2327,7 +2709,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: "4.0 Version 1.0  Parity: the Retimer shall overwrite the Parity bit of forwarded TS1 Ordered Sets.",
+        anchor: "Parity: the Retimer shall overwrite the Parity bit of forwarded TS1 Ordered Sets",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2339,7 +2723,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " SKP Ordered Set: The Retimer is permitted to adjust the length of SKP Ordered Sets transmitted in both directions.",
+        anchor: "The Retimer is permitted to adjust the length of SKP Ordered Sets transmitted in both directions",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2351,7 +2737,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: "The Retimer is permitted to do the following: o overwrite the Transmitter Preset in EQ TS1 Ordered Sets in either direction o overwrite the 8.0 GT/s T",
+        anchor: "overwrite the 8\\.0 GT/s Transmitter Preset field in EQ TS2 Ordered Sets in the Downstream direction",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2363,7 +2751,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Electrical Idle entry rules",
         clause: ["", "", "", "4.3.6.5", "4.3.6.5", "4.3.6.5"],
         note: "",
-        quote: "4.3.6.5 Electrical Idle Entry Rules The Rules for Electrical Idle entry in Forwarding mode are a function of whether the Retimer is forwarding trainin",
+        quote: "If the Retimer is forwarding training sets then:  If an EIOS is received on a Lane, then the EIOSQ is forwarded on that Lane and only that Lane place",
+        anchor: "If an EIOS is received on a Lane, then the EIOSQ is forwarded on that Lane and only that Lane places its Transmitter in Electrical Idle",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2375,7 +2765,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Ordered Set modification rules",
         clause: ["", "", "", "4.3.6.7", "4.3.6.7", "4.3.6.7"],
         note: "",
-        quote: "4.3.6.7 Ordered Set Modification Rules Ordered Sets are forwarded, and certain fields are modified",
+        quote: " Control SKP Ordered Set: The Retimer must modify the First Retimer Data Parity, or the Second Retimer Data Parity, of the Control SKP Ordered Set wh",
+        anchor: "The Retimer must modify the First Retimer Data Parity, or the Second Retimer Data Parity, of the Control SKP Ordered Set",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2387,7 +2779,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer forwarding rules",
         clause: ["", "", "", "4.3.6", "4.3.6", "4.3.6"],
         note: "",
-        quote: "391 4.3.6 Forwarding Rules ...................................................................................................",
+        quote: " Lane De-skew is achieved on all Lanes that received two consecutive TS1 or two consecutive TS2 Ordered Sets.",
+        anchor: "Lane De-skew is achieved on all Lanes that received two consecutive TS1",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2400,9 +2794,11 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "4.3.8.2", "4.3.8.2", "4.3.8.2"],
         note: "",
         quote: "4.3.8.2 Maximum Limit on Retimer Latency Retimer latency shall be less than the following limit, when not operating in SRIS.",
+        anchor: "Retimer latency shall be less than the following limit, when not operating in SRIS",
+        shared: &[],
         changes: &[
-            Change { rev: V5_0, what: "a 32.0 GT/s row (256 Symbol Times) is added", quote: "ymbol times) 2.5 GT/s 5.0 GT/s 8.0 GT/s 16.0 GT/s 32.0 GT/s Maximum Latency 32 32 64 128 256 4.3.8.3 Impacts on Upstream and Downstream Ports Retimers" },
-            Change { rev: V6_0, what: "a 64.0 GT/s row (512 Symbol Times) is added", quote: "Table 4-66 Retimer Latency Limit not SRIS (Symbol § times) 2.5 GT/s 5.0 GT/s 8.0 GT/s 16.0 GT/s 32.0 GT/s 64.0 GT/s Maximum Latency 32 32 64 128 256 5" },
+            Change { rev: V5_0, what: "a 32.0 GT/s row (256 Symbol Times) is added", quote: "ymbol times) 2.5 GT/s 5.0 GT/s 8.0 GT/s 16.0 GT/s 32.0 GT/s Maximum Latency 32 32 64 128 256 4.3.8.3 Impacts on Upstream and Downstream Ports Retimers", anchor: "Maximum Latency 32 32 64 128 256" },
+            Change { rev: V6_0, what: "a 64.0 GT/s row (512 Symbol Times) is added", quote: "Table 4-66 Retimer Latency Limit not SRIS (Symbol § times) 2.5 GT/s 5.0 GT/s 8.0 GT/s 16.0 GT/s 32.0 GT/s 64.0 GT/s Maximum Latency 32 32 64 128 256 5", anchor: "Maximum Latency 32 32 64 128 256 512" },
         ],
     },
     Hist {
@@ -2414,10 +2810,12 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer latency limit",
         clause: ["", "", "", "4.3.8.2", "4.3.8.2", "4.3.8.2"],
         note: "",
-        quote: "416 TABLE 4-23: RETIMER LATENCY LIMIT SRIS (SYMBOL TIMES) ..................................................",
+        quote: "Retimer latency must be less than the following limit for the current supported Max_Payload_Size, with SRIS.",
+        anchor: "Retimer latency must be less than the following limit for the current supported Max_Payload_Size, with SRIS",
+        shared: &[],
         changes: &[
-            Change { rev: V5_0, what: "32.0 GT/s rows are added to the SRIS table", quote: ".............................................433 Table 4-30 Retimer Latency Limit SRIS (Symbol times)............................................." },
-            Change { rev: V6_0, what: "64.0 GT/s rows are added to the SRIS table", quote: ".............................................592 Table 4-67 Retimer Latency Limit SRIS (Symbol times)............................................." },
+            Change { rev: V5_0, what: "32.0 GT/s columns are added to the SRIS table", quote: ".............................................433 Table 4-30 Retimer Latency Limit SRIS (Symbol times).............................................", anchor: "Retimer Latency Limit SRIS" },
+            Change { rev: V6_0, what: "64.0 GT/s columns are added to the SRIS table", quote: ".............................................592 Table 4-67 Retimer Latency Limit SRIS (Symbol times).............................................", anchor: "Retimer Latency Limit SRIS" },
         ],
     },
     Hist {
@@ -2429,7 +2827,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer forwarding rules",
         clause: ["", "", "", "4.3.6", "4.3.6", "4.3.6"],
         note: "",
-        quote: "392 4.3.7 Execution Mode Rules.............................................................................................",
+        quote: " If any Lane on the Upstream Pseudo Port receives two consecutive TS1 Ordered Sets with the EC field equal to 10b, when using 128b/130b encoding, the",
+        anchor: "with the EC field equal to 10b, when using 128b/130b encoding, then the Retimer enters Execution mode Equalization",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2441,7 +2841,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Execution mode Link Equalization rules",
         clause: ["", "", "", "4.3.7.2", "4.3.7.2", "4.3.7.2"],
         note: "",
-        quote: "The TS1 Ordered Set’s Retimer Equalization Extend bit is always set to 0b when transmitted by an Upstream Port or Downstream Port.",
+        quote: "alization Extend bit of the transmitted TS1 Ordered Sets is set to 1b when the Upstream Pseudo Port state is Phase 2 Active, and it is set to 0b when ",
+        anchor: "set to 1b when the Upstream Pseudo Port state is Phase 2 Active",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2453,7 +2855,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Execution mode Link Equalization rules",
         clause: ["", "", "", "4.3.7.2", "4.3.7.2", "4.3.7.2"],
         note: "",
-        quote: "The TS1 Ordered Set’s Retimer Equalization Extend bit is always set to 0b when transmitted by an Upstream Port or Downstream Port.",
+        quote: " If the data rate of operation is 8.0 GT/s, the next state is Phase 3 when the Downstream Pseudo Port has completed Phase 3 Active.",
+        anchor: "the next state is Phase 3 when the Downstream Pseudo Port has completed Phase 3 Active",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2465,7 +2869,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Execution mode Link Equalization rules",
         clause: ["", "", "", "4.3.7.2", "4.3.7.2", "4.3.7.2"],
         note: "",
-        quote: " Next phase is Phase 3 Active if all configured Lanes receive two consecutive TS1 Ordered Sets with EC=11b.",
+        quote: " The transmitter switches to Forwarding mode when the Upstream Pseudo Port exits Phase 3.",
+        anchor: "The transmitter switches to Forwarding mode when the Upstream Pseudo Port exits Phase 3",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2477,7 +2883,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Execution mode Link Equalization rules",
         clause: ["", "", "", "4.3.7.2", "4.3.7.2", "4.3.7.2"],
         note: "",
-        quote: "The TS1 Ordered Set’s Retimer Equalization Extend bit is always set to 0b when transmitted by an Upstream Port or Downstream Port.",
+        quote: " Else, next state is Force Timeout after a timeout of 22 ms with a tolerance of -0 ms and +1.0 ms.",
+        anchor: "Else, next state is Force Timeout after a timeout of 22 ms with a tolerance of -0 ms and \\+1\\.0 ms",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2489,7 +2897,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Force Timeout",
         clause: ["", "", "", "4.3.7.2.3", "4.3.7.2.3", "4.3.7.2.3"],
         note: "",
-        quote: "ctrical Idle in a Electrical Idle in a Electrical Idle in a Force Timeout 2000 UI interval 16000 UI interval 16000 UI interval 16000 UI interval 397 P",
+        quote: "e Electrical Idle Exit Pattern described in section 4.3.6.3 is transmitted by both Pseudo Ports at the current data rate for a minimum of 1.0 ms.",
+        anchor: "is transmitted by both Pseudo Ports at the current data rate for a minimum of 1\\.0 ms",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2501,7 +2911,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Force Timeout",
         clause: ["", "", "", "4.3.7.2.3", "4.3.7.2.3", "4.3.7.2.3"],
         note: "",
-        quote: "ctrical Idle in a Electrical Idle in a Electrical Idle in a Force Timeout 2000 UI interval 16000 UI interval 16000 UI interval 16000 UI interval 397 P",
+        quote: "xit from Electrical Idle (see Table 4-21) on any Lane then, the Transmitters on all Lanes of the opposite Pseudo Port send an EIOSQ and are then place",
+        anchor: "the Transmitters on all Lanes of the opposite Pseudo Port send an EIOSQ and are then placed in Electrical Idle",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2513,7 +2925,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Force Timeout",
         clause: ["", "", "", "4.3.7.2.3", "4.3.7.2.3", "4.3.7.2.3"],
         note: "",
-        quote: "ctrical Idle in a Electrical Idle in a Electrical Idle in a Force Timeout 2000 UI interval 16000 UI interval 16000 UI interval 16000 UI interval 397 P",
+        quote: "o The Transmitters of both Pseudo Ports must be in Electrical Idle for at least 6 μs, before forwarding data.",
+        anchor: "The Transmitters of both Pseudo Ports must be in Electrical Idle for at least 6 .s, before forwarding data",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2525,7 +2939,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Force Timeout",
         clause: ["", "", "", "4.3.7.2.3", "4.3.7.2.3", "4.3.7.2.3"],
         note: "",
-        quote: "ctrical Idle in a Electrical Idle in a Electrical Idle in a Force Timeout 2000 UI interval 16000 UI interval 16000 UI interval 16000 UI interval 397 P",
+        quote: " If both Paths have placed their Transmitters in Electrical Idle then, the RT_next_data_rate is set to the RT_error_data_rate, and the RT_error_data_",
+        anchor: "the RT_next_data_rate is set to the RT_error_data_rate, and the RT_error_data_rate is set to 2\\.5 GT/s",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2537,7 +2953,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Slave / Follower Loopback",
         clause: ["", "", "", "4.3.7.3", "4.3.7.3", "4.3.7.3"],
         note: "",
-        quote: "• Optionally execute Slave Loopback on one Pseudo Port.",
+        quote: "The other Pseudo Port that is not the loopback slave, places its Transmitter in Electrical Idle, and ignores any data on its Receivers.",
+        anchor: "The other Pseudo Port that is not the loopback slave, places its Transmitter in Electrical Idle, and ignores any data on its Receivers",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2549,7 +2967,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Slave / Follower Loopback",
         clause: ["", "", "", "4.3.7.3", "4.3.7.3", "4.3.7.3"],
         note: "",
-        quote: "• Optionally execute Slave Loopback on one Pseudo Port.",
+        quote: "4.3.7.3.3 Slave Loopback.Exit The Pseudo Port that did not receive the TS1 Ordered Set with the Loopback bit set to 1b must do the following:  Mainta",
+        anchor: "Maintain the Transmitter in Electrical Idle\\W+Set the data rate to 2\\.5 GT/s",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2561,7 +2981,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer forwarding rules",
         clause: ["", "", "", "4.3.6", "4.3.6", "4.3.6"],
         note: "",
-        quote: "392 4.3.7 Execution Mode Rules.............................................................................................",
+        quote: "onsecutive TS2 Ordered Sets with the Loopback bit set to 1b then the Retimer enters Execution mode Slave Loopback, and follows Section 4.3.7.3.",
+        anchor: "then the Retimer enters Execution mode Slave Loopback",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2573,7 +2995,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer CompLoadBoard rules",
         clause: ["", "", "", "4.3.7.1", "4.3.7.1", "4.3.7.1"],
         note: "",
-        quote: "Then the Retimer enters the Execution mode CompLoadBoard state, and follows Section 4.3.7.1.",
+        quote: " If Pseudo Port B’s Receiver detection determines there are no Receivers attached on any Lanes, then the next state for both Pseudo Ports is CompLoad",
+        anchor: "determines there are no Receivers attached on any Lanes",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2585,7 +3009,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer CompLoadBoard rules",
         clause: ["", "", "", "4.3.7.1", "4.3.7.1", "4.3.7.1"],
         note: "",
-        quote: "Then the Retimer enters the Execution mode CompLoadBoard state, and follows Section 4.3.7.1.",
+        quote: "consecutive entry into CompLoadBoard advances the pattern), except that the Setting is not set to Setting #1 during Polling.Configuration.",
+        anchor: "except that the Setting is not set to Setting #1",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2597,7 +3023,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer CompLoadBoard rules",
         clause: ["", "", "", "4.3.7.1", "4.3.7.1", "4.3.7.1"],
         note: "",
-        quote: "Then the Retimer enters the Execution mode CompLoadBoard state, and follows Section 4.3.7.1.",
+        quote: " Pseudo Port B: o If the Transmitter is transmitting at a rate other than 2.5 GT/s the Transmitter sends eight consecutive EIOS.",
+        anchor: "If the Transmitter is transmitting at a rate other than 2\\.5 GT/s the Transmitter sends eight consecutive EIOS",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2609,7 +3037,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer switching between modes",
         clause: ["", "", "", "4.3.5", "4.3.5", "4.3.5"],
         note: "",
-        quote: "391 4.3.5 Switching Between Modes.......................................................................................",
+        quote: "When switching between Forwarding and Execution modes, the Retimer must ensure that at least 16 TS1 Ordered Sets and at most 64 TS1 Ordered Sets are t",
+        anchor: "the Retimer must ensure that at least 16 TS1 Ordered Sets and at most 64 TS1 Ordered Sets are transmitted between the last EIEOS",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2621,7 +3051,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer switching between modes",
         clause: ["", "", "", "4.3.5", "4.3.5", "4.3.5"],
         note: "",
-        quote: "391 4.3.5 Switching Between Modes.......................................................................................",
+        quote: "4.0 Version 1.0 When switching to and from the Execution Link Equalization mode the Retimer must ensure a Transmitter does not send two SKP Ordered Se",
+        anchor: "the Retimer must ensure a Transmitter does not send two SKP Ordered Sets in a row",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2633,7 +3065,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer Force Timeout",
         clause: ["", "", "", "4.3.7.2.3", "4.3.7.2.3", "4.3.7.2.3"],
         note: "",
-        quote: "ctrical Idle in a Electrical Idle in a Electrical Idle in a Force Timeout 2000 UI interval 16000 UI interval 16000 UI interval 16000 UI interval 397 P",
+        quote: " Else after a 48 ms timeout, the RT_next_data_rate is set to 2.5 GT/s and the RT_error_data_rate is set to 2.5 GT/s, on both Pseudo Ports, and the Re",
+        anchor: "Else after a 48 ms timeout, the RT_next_data_rate is set to 2\\.5 GT/s",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2645,7 +3079,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer CompLoadBoard rules",
         clause: ["", "", "", "4.3.7.1", "4.3.7.1", "4.3.7.1"],
         note: "",
-        quote: "Then the Retimer enters the Execution mode CompLoadBoard state, and follows Section 4.3.7.1.",
+        quote: "level determined as described in Section 4.2.6.2.2, (i.e., each consecutive entry into CompLoadBoard advances the pattern), except that the Setting is",
+        anchor: "each consecutive entry into CompLoadBoard advances the pattern",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2657,7 +3093,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer CompLoadBoard rules",
         clause: ["", "", "", "4.3.7.1", "4.3.7.1", "4.3.7.1"],
         note: "",
-        quote: "Then the Retimer enters the Execution mode CompLoadBoard state, and follows Section 4.3.7.1.",
+        quote: "o The Transmitter sends the Electrical Idle Exit pattern described in section 4.3.6.3, on the Lane(s) where Electrical Idle exit was detected on Pseud",
+        anchor: "the Lane\\(s\\) where Electrical Idle exit was detected on Pseudo Port B",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2669,7 +3107,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Retimer forwarding rules",
         clause: ["", "", "", "4.3.6", "4.3.6", "4.3.6"],
         note: "",
-        quote: "392 4.3.7 Execution Mode Rules.............................................................................................",
+        quote: "received on any Lane that was receiving TS1 Ordered Sets  followed by a period of Electrical Idle, for less than 5 ms  followed by Electrical Idle E",
+        anchor: "followed by a period of Electrical Idle, for less than 5 ms",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2681,7 +3121,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Start of Data Stream Ordered Set",
         clause: ["", "", "4.2.4.6", "4.2.4.6", "4.2.4.7", "4.2.5.7"],
         note: "",
-        quote: "239 TABLE 4-13: SDS ORDERED SET (FOR 8.0 GT/S AND ABOVE DATA RATE) ................................",
+        quote: "Table 4-13: SDS Ordered Set (for 8.0 GT/s and Above Data Rate) Symbol Number Value Description 0 E1 SDS Ordered Set Identifier 1-15 55h Body of SDS Or",
+        anchor: "SDS Ordered Set \\(for 8\\.0 GT/s and Above Data Rate\\) Symbol Number Value Description 0 E1",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2693,7 +3135,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Recovery.Idle",
         clause: ["", "", "", "4.2.6.4.5", "4.2.6.4.5", "4.2.7.4.5"],
         note: "",
-        quote: "364 TABLE 4-17: CONTROL SKP ORDERED SET WITH 128B/130B ENCODING ...................................",
+        quote: "o If the data rate is 16.0 GT/s, the Transmitter sends one Control SKP Ordered Set followed immediately by one SDS Ordered Set on all configured Lanes",
+        anchor: "sends one Control SKP Ordered Set followed immediately by one SDS",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2705,7 +3149,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 128b/130b",
         clause: ["", "", "4.2.7.2", "4.2.7.2", "4.2.7.2", "4.2.8.2"],
         note: "",
-        quote: "SKP Ordered Set for 128b/130b Encoding Table 4-15 describes the layout of the SKP Ordered Set when using 128b/130b encoding.",
+        quote: "Table 4-15: SKP Ordered Set with 128b/130b Encoding Symbol Number Value Description 0 through (4*N - 1) AAh SKP Symbol.",
+        anchor: "0 through \\(4\\*N - 1\\) AAh SKP Symbol",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2717,7 +3163,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 128b/130b",
         clause: ["", "", "4.2.7.2", "4.2.7.2", "4.2.7.2", "4.2.8.2"],
         note: "",
-        quote: "SKP Ordered Set for 128b/130b Encoding Table 4-15 describes the layout of the SKP Ordered Set when using 128b/130b encoding.",
+        quote: "4*N + 1 00-FFh (i) If LTSSM state is Polling.Compliance: AAh (ii) Else if prior block was a Data Block: Bit[7] = Data Parity Bit[6:0] = LFSR[22:16] (i",
+        anchor: "Bit\\[6:0\\] = LFSR\\[22:16\\]",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2729,7 +3177,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 128b/130b",
         clause: ["", "", "4.2.7.2", "4.2.7.2", "4.2.7.2", "4.2.8.2"],
         note: "",
-        quote: "SKP Ordered Set for 128b/130b Encoding Table 4-15 describes the layout of the SKP Ordered Set when using 128b/130b encoding.",
+        quote: "The Data Parity bit in Table 4-15 is the even parity of the payload of all the Data Blocks transmitted after scrambling since the last SDS Ordered Set",
+        anchor: "The Data Parity bit in Table 4-15 is the even parity of the payload of all the Data Blocks",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2741,7 +3191,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Clock tolerance compensation: transmitter rules",
         clause: ["", "", "4.2.7.3", "4.2.7.3", "4.2.7.3", "4.2.8.4"],
         note: "",
-        quote: "t must be scheduled for transmission at an interval between 370 to 375 blocks, when the LTSSM is not in the Loopback state or is a Loopback Slave that",
+        quote: "1180 and 1538 Symbol Times  When using 128b/130b encoding: A SKP Ordered Set must be scheduled for transmission at an interval between 370 to 375 blo",
+        anchor: "A SKP Ordered Set must be scheduled for transmission at an interval between 370 to 375 blocks",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2753,7 +3205,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 128b/130b",
         clause: ["", "", "", "4.2.7.2", "4.2.7.2", "4.2.8.2"],
         note: "",
-        quote: "364 TABLE 4-17: CONTROL SKP ORDERED SET WITH 128B/130B ENCODING ...................................",
+        quote: "The rules for generating and checking the Margin CRC and Margin Parity are described in Section 4.2.1.3.",
+        anchor: "The rules for generating and checking the Margin CRC and Margin Parity are described in Section 4\\.2\\.1\\.3",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2765,7 +3219,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 8b/10b",
         clause: ["4.2.7", "4.2.7", "4.2.7.1", "4.2.7.1", "4.2.7.1", "4.2.8.1"],
         note: "",
-        quote: "set shall be scheduled for insertion at an interval between 1180 and 1538 Symbol Times.",
+        quote: "ed in Framing and Link Width and Lane ordering negotiations K28.0 SKP Skip Used for compensating for different bit rates for two communicating ports K",
+        anchor: "K28\\.0 SKP Skip Used for compensating for different bit rates",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2777,7 +3233,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Clock tolerance compensation: transmitter rules",
         clause: ["4.2.7", "4.2.7.1", "4.2.7.3", "4.2.7.3", "4.2.7.3", "4.2.8.4"],
         note: "",
-        quote: "set shall be scheduled for insertion at an interval between 1180 and 1538 Symbol Times.",
+        quote: "The skip ordered-set shall be scheduled for insertion at an interval between 1180 and 1538 Symbol Times.",
+        anchor: "The skip ordered-set shall be scheduled for insertion at an interval between 1180 and 1538 Symbol Times",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2789,7 +3247,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Clock tolerance compensation: transmitter rules",
         clause: ["4.2.7", "4.2.7.1", "4.2.7.3", "4.2.7.3", "4.2.7.3", "4.2.8.4"],
         note: "",
-        quote: "set shall be scheduled for insertion at an interval between 1180 and 1538 Symbol Times.",
+        quote: "Scheduled SKIP ordered-sets shall be transmitted if a packet or ordered-set is not already in progress, otherwise they are accumulated and then insert",
+        anchor: "Scheduled SKIP ordered-sets shall be transmitted if a packet or ordered-set is not already in progress",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2801,7 +3261,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Lane level encoding, 128b/130b",
         clause: ["", "", "4.2.2.1", "4.2.2.1", "4.2.2.1", "4.2.2.1"],
         note: "",
-        quote: "Each Block consists of a 2-bit Sync Header and a payload.",
+        quote: "There are two valid Sync Header encodings: 10b and 01b.",
+        anchor: "There are two valid Sync Header encodings: 10b and 01b",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2813,7 +3275,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Lane level encoding, 128b/130b",
         clause: ["", "", "4.2.2.1", "4.2.2.1", "4.2.2.1", "4.2.2.1"],
         note: "",
-        quote: "Each Block consists of a 2-bit Sync Header and a payload.",
+        quote: "All Lanes of a multi-Lane Link must transmit Blocks with the same Sync Header simultaneously.",
+        anchor: "All Lanes of a multi-Lane Link must transmit Blocks with the same Sync Header simultaneously",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2825,7 +3289,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "3.0 +0 +1 +2 +3 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 TLP F Length[3:0] 1111b TLP Length[10:4] FCRC TLP Sequence Number P ST",
+        quote: "A Frame CRC or Frame Parity mismatch is a Framing Error.",
+        anchor: "A Frame CRC or Frame Parity mismatch is a Framing Error",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2837,7 +3303,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "3.0 +0 +1 +2 +3 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 TLP F Length[3:0] 1111b TLP Length[10:4] FCRC TLP Sequence Number P ST",
+        quote: " The IDL Token must be transmitted on all Lanes when not transmitting a TLP, DLLP, or other Framing Token.",
+        anchor: "The IDL Token must be transmitted on all Lanes when not transmitting a TLP, DLLP, or other Framing Token",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2849,7 +3317,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "3.0 +0 +1 +2 +3 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 TLP F Length[3:0] 1111b TLP Length[10:4] FCRC TLP Sequence Number P ST",
+        quote: "If the TLP is nullified, an EDB Token must be transmitted immediately following the TLP.",
+        anchor: "If the TLP is nullified, an EDB Token must be transmitted immediately following the TLP",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2861,7 +3331,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Data blocks / framing tokens",
         clause: ["", "", "4.2.2.3", "4.2.2.3", "4.2.2.3", "4.2.2.3"],
         note: "",
-        quote: "3.0 +0 +1 +2 +3 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 7 6 5 4 3 2 1 0 TLP F Length[3:0] 1111b TLP Length[10:4] FCRC TLP Sequence Number P ST",
+        quote: "The TLP Length field is the total amount of information transferred, including the Framing Token, TLP Prefixes (if any), TLP Header, TLP data payload ",
+        anchor: "The TLP Length field is the total amount of information transferred",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2873,7 +3345,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences",
         clause: ["", "", "4.2.4.1", "4.2.4.1", "4.2.4.1", "4.2.5.1"],
         note: "",
-        quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        quote: "This bit is the even parity of all bits of Symbols 6, 7, and 8 and bits 6:0 of Symbol 9.",
+        anchor: "This bit is the even parity of all bits of Symbols 6, 7, and 8 and bits 6:0 of Symbol 9",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2885,7 +3359,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences",
         clause: ["", "", "4.2.4.1", "4.2.4.1", "4.2.4.1", "4.2.5.1"],
         note: "",
-        quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        quote: "he appropriate TS Identifier Symbol after de-scrambling, or a valid DC Balance Symbol of DFh or 20h before de-scrambling for Symbol 14, or a valid DC ",
+        anchor: "a valid DC Balance Symbol of DFh or 20h before de-scrambling for Symbol 14",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2897,7 +3373,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences",
         clause: ["", "", "4.2.4.1", "4.2.4.1", "4.2.4.1", "4.2.5.1"],
         note: "",
-        quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        quote: "Reflect the new settings in the transmitted TS1 Ordered Sets and clear the Reject Coefficient Values bit to 0b",
+        anchor: "clear the Reject Coefficient Values bit to 0b",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2909,7 +3387,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Precoding",
         clause: ["", "", "", "", "4.2.2.5", "4.2.2.5"],
         note: "",
-        quote: "• For data rates of 32.0 GT/s or higher, a Transmitter must set the Transmitter Precoding On bit in the TS1 Ordered Set in Recovery state to 1b if the",
+        quote: "A precoding request must be made by setting Transmitter Precode Request in the EQ TS2 or 128b/130b EQ TS2 Ordered sets prior to the transition to Reco",
+        anchor: "A precoding request must be made by setting Transmitter Precode Request in the EQ TS2",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2921,7 +3401,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences",
         clause: ["", "", "", "4.2.4.1", "4.2.4.1", "4.2.5.1"],
         note: "",
-        quote: "The TS1 Ordered Set’s Retimer Equalization Extend bit is always set to 0b when transmitted by an Upstream Port or Downstream Port.",
+        quote: "Bit 7 – Retimer Equalization Extend.",
+        anchor: "Bit 7 . Retimer Equalization Extend",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2933,9 +3415,11 @@ pub const HISTORY: &[Hist] = &[
         topic: "Link width and Lane sequence negotiation",
         clause: ["4.2.4.8", "4.2.4.9", "4.2.4.10", "4.2.4.10", "4.2.4.11", "4.2.5.11"],
         note: "",
-        quote: "Link Width and Lane Sequence Negotiation PCI Express Links must consist of 1, 2, 4, 8, 12, 16, or 32 Lanes in parallel, referred to as x1, x2, x4, x8,",
+        quote: "This version of the Physical Layer supports x1, x2, x4, x8, x12, x16, and x32 Lane widths.",
+        anchor: "supports x1, x2, x4, x8, x12, x16, and x32 Lane widths",
+        shared: &[],
         changes: &[
-            Change { rev: V6_0, what: "x12 and x32 are no longer Link widths (Link widths x1, x2, x4, x8, x16)", quote: "5.0: ◦ For x8, x12, x16, and x32 Links, the next Token to be processed begins with the Symbol received in the next DW aligned Lane following the IDL T" },
+            Change { rev: V6_0, what: "x12 and x32 are no longer Link widths (Link widths x1, x2, x4, x8, x16)", quote: "5.0: For x8, x12, x16, and x32 Links, the next Token to be processed begins with the Symbol received in the next DW aligned Lane following the IDL Tok", anchor: "x8, x12, x16, and x32 Links" },
         ],
     },
     Hist {
@@ -2947,7 +3431,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Compliance / jitter / toggle patterns, 1b/1b",
         clause: ["", "", "", "", "", "4.2.14"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "4.2.14 Compliance Pattern in 1b/1b Encoding § The Compliance Pattern consists of the following repeating sequence of 137 Blocks: 1.",
+        anchor: "The Compliance Pattern consists of the following repeating sequence of 137 Blocks",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2959,7 +3445,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Jitter Measurement and Toggle Patterns, 1b/1b",
         clause: ["", "", "", "", "", "4.2.16"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "The High Swing Toggle Pattern minimizes the breakout channel ISI impact and avoids pessimism in jitter measurement from Page 1337 6",
+        anchor: "The High Swing Toggle Pattern minimizes the breakout channel ISI impact",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2971,7 +3459,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Flit Mode: DLP bytes, sequence numbers, replay",
         clause: ["", "", "", "", "", "4.2.3.4"],
         note: "",
-        quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        quote: "An IDLE Flit uses the sequence number of 0 along with the appropriate Replay Command (00b) as described in § Table 4-16.",
+        anchor: "An IDLE Flit uses the sequence number of 0 along with the appropriate Replay Command \\(00b\\)",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2983,7 +3473,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Flit Mode: DLP bytes, sequence numbers, replay",
         clause: ["", "", "", "", "", "4.2.3.4"],
         note: "",
-        quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        quote: "4.2.3.4.2.1 Flit Sequence Number and Retry Mechanism § Term Definitions Explicit Sequence Number Flit A Payload Flit or NOP Flit with Replay Command 0",
+        anchor: "Explicit Sequence Number Flit A Payload Flit or NOP Flit with Replay Command 00b",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -2995,7 +3487,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Flit Mode: DLP bytes, sequence numbers, replay",
         clause: ["", "", "", "", "", "4.2.3.4"],
         note: "",
-        quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        quote: "Receivers are permitted to check for the following Flit errors: • Reserved value of Flit Usage",
+        anchor: "Receivers are permitted to check for the following Flit errors:\\W+Reserved value of Flit Usage",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3007,7 +3501,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Flit Mode: DLP bytes, sequence numbers, replay",
         clause: ["", "", "", "", "", "4.2.3.4"],
         note: "",
-        quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        quote: "IDLE Flits are only sent after the Control SKP Ordered Set following the SDS Ordered Set Sequence with 128b/130b and 1b/1b encoding.",
+        anchor: "IDLE Flits are only sent after the Control SKP Ordered Set following the SDS Ordered Set Sequence",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3019,7 +3515,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Electrical Idle sequences (EIOS) at 64.0 GT/s",
         clause: ["", "", "", "", "", "4.2.5.3"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "When using 1b/1b encoding, an EIOS is an Ordered Set block, as defined in § Table 4-33.",
+        anchor: "When using 1b/1b encoding, an EIOS is an Ordered Set block",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3031,7 +3529,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.5.1"],
         note: "",
-        quote: ".............................................423 Table 4-29 TS0 Ordered Set ...............................................",
+        quote: "When operating at 8.0 GT/s or higher data rates, the Phase information is transmitted using the Equalization Control (EC) field in the TS0 or TS1 Orde",
+        anchor: "8\\.0 GT/s or higher data rates, the Phase information is transmitted using the Equalization Control \\(EC\\) field in the TS0 or TS1 Ordered Sets",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3043,7 +3543,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Recovery.Equalization",
         clause: ["", "", "", "", "", "4.2.7.4.2"],
         note: "",
-        quote: ".............................................423 Table 4-29 TS0 Ordered Set ...............................................",
+        quote: "Bits 3,1 Equalization Control (EC) 00b Phase 0 (used during Phase 0 & 1) 01b Phase 1 (used during Phase 0 & 1) 10b Phase 2 (used dur",
+        anchor: "Equalization Control \\(EC\\) 00b Phase 0 \\(used during Phase 0 & 1\\)",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3055,7 +3557,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Flit Mode operation: FEC and CRC",
         clause: ["", "", "", "", "", "4.2.3.4"],
         note: "",
-        quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        quote: "A valid Flit is one that passes the CRC check after performing the FEC correction, if required, and none of the ECC groups in the FEC are rep",
+        anchor: "A valid Flit is one that passes the CRC check after performing the FEC correction",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3067,7 +3571,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Flit Mode operation: FEC and CRC",
         clause: ["", "", "", "", "", "4.2.3.4"],
         note: "",
-        quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        quote: "Default is Zero FEC Uncorrectable Error in Flit – When set to 1b indicates either a CRC mismatch or one of the three FEC ROS groups detecting an error",
+        anchor: "FEC Uncorrectable Error in Flit . When set to 1b indicates either a CRC mismatch or one of the three FEC",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3079,7 +3585,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "On the next scheduled SKP Ordered Set interval, the Lanes that are being turned off will send an EIOSQ instead of a SKP Ordered Set.",
+        anchor: "the Lanes that are being turned off will send an EIOSQ instead",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3091,7 +3599,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "When the Link is in L0p, at least one Lane in each direction must be active.",
+        anchor: "When the Link is in L0p, at least one Lane in each direction must be active",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3103,7 +3613,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "The Lanes that sent an EIOSQ go to Electrical Idle after the EIOSQ is sent.",
+        anchor: "The Lanes that sent an EIOSQ go to Electrical Idle after the EIOSQ is sent",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3115,7 +3627,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "With L0p, any Lane that goes to electrical idle must be in electrical idle for a minimum time of TTX-IDLE-MIN.",
+        anchor: "any Lane that goes to electrical idle must be in electrical idle for a minimum time of TTX-IDLE-MIN",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3127,7 +3641,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "Transmit TS1 Ordered Sets meeting the requirements for TS1 Ordered Sets in § Section 4.2.7.4.1 and § Section 4.2.5.3 .",
+        anchor: "Transmit TS1 Ordered Sets meeting the requirements for TS1 Ordered Sets in",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3139,7 +3655,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "On an up-size with L0p: The Lanes that will be activated to join the active Lanes, an SDS Ordered Set must be transmitted on all the Lanes that will b",
+        anchor: "an SDS Ordered Set must be transmitted on all the Lanes that will be activated \\(not in those that are already active\\)",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3151,7 +3669,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "The non-requesting Port waits for detection of Electrical Idle exit on the lanes to be activated before starting the up-sizing actions.",
+        anchor: "The non-requesting Port waits for detection of Electrical Idle exit on the lanes to be activated",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3163,7 +3683,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "If eight consecutive TS1 or TS2 Ordered sets are received on all Lanes that are to be activated, the transmitter must transition to sending TS2 Ordere",
+        anchor: "If eight consecutive TS1 or TS2 Ordered sets are received on all Lanes that are to be activated",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3175,7 +3697,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "After receiving eight consecutive TS2 Ordered Sets and sending at least 16 TS2 Ordered sets after the receipt of one TS2 Ordered Set on all the Lanes ",
+        anchor: "After receiving eight consecutive TS2 Ordered Sets and sending at least 16 TS2 Ordered sets",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3187,7 +3711,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "Else If the Link will enter a low-power state, an EIOSQ must be transmitted on all the active Lanes",
+        anchor: "Else If the Link will enter a low-power state, an EIOSQ must be transmitted on all the active Lanes",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3199,7 +3725,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Electrical Idle sequences (EIOS) at 64.0 GT/s",
         clause: ["", "", "", "", "", "4.2.5.3"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "........................................................431 Table 4-33 Electrical Idle Ordered Set (EIOS) for 1b/1b Encoding..........................",
+        anchor: "Table 4-33 Electrical Idle Ordered Set \\(EIOS\\)",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3211,7 +3739,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L0p Overview / rules",
         clause: ["", "", "", "", "", "4.2.6.7"],
         note: "",
-        quote: "................................................445 4.2.6.7 L0p Overview ..................................................",
+        quote: "In 1b/1b encoding, the Transmitter must send two back to back SDS when the conditions to send an SDS are met.",
+        anchor: "In 1b/1b encoding, the Transmitter must send two back to back SDS when the conditions to send an SDS are met",
+        shared: &["PHY6-OS-02"],
         changes: &[],
     },
     Hist {
@@ -3223,7 +3753,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Ordered sets and Control SKP at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.3.1.5"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: ".0 GT/s§ Data Rate Symbol Numbers Value Description 0-7 00h Voltage level 0 for 32 UI 8 - 15 FFh Voltage level 3 for 32 UI Time = 0 UI Time = 122",
+        anchor: "Voltage level 0 for 32 UI",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3235,7 +3767,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Ordered sets and Control SKP at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.3.1.5"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "In 1b/1b encoding, the Transmitter must send two back to back SDS when the conditions to send an SDS are met.",
+        anchor: "In 1b/1b encoding, the Transmitter must send two back to back SDS when the conditions to send an SDS are met",
+        shared: &["PHY6-L0P-12"],
         changes: &[],
     },
     Hist {
@@ -3247,7 +3781,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Ordered Set insertion in the Flit Mode data stream",
         clause: ["", "", "", "", "", "4.2.3.4.5"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "A Control SKP Ordered Set must immediately follow the SDS Ordered Set sequence marking the start of the Data Stream, irrespective of when the prior Co",
+        anchor: "A Control SKP Ordered Set must immediately follow the SDS Ordered Set sequence marking the start of the Data Stream",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3259,7 +3795,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Ordered Set insertion in the Flit Mode data stream",
         clause: ["", "", "", "", "", "4.2.3.4.5"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: ".............................................362 Table 4-21 Ordered Set insertion interval once Data Stream starts in terms of number of Flits .......",
+        anchor: "Ordered Set insertion interval once Data Stream starts in terms of",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3271,7 +3809,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 1b/1b",
         clause: ["", "", "", "", "", "4.2.8.3"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "Only Control SKP Ordered Sets are transmitted in 1b/1b Encoding.",
+        anchor: "Only Control SKP Ordered Sets are transmitted in 1b/1b Encoding",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3283,7 +3823,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 1b/1b",
         clause: ["", "", "", "", "", "4.2.8.3"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "The Payload Type and Parity fields are replicated four times, spaced more than 16 bits apart.",
+        anchor: "The Payload Type and Parity fields are replicated four times, spaced more than 16 bits apart",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3295,7 +3837,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 1b/1b",
         clause: ["", "", "", "", "", "4.2.8.3"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: ":0], Receiver Number[2:0], Margin CRC[4:0], Reserved[3:0] } Else: { Even Parity of LFSR[22:0], LFSR[22:0] } All of these are in little-endian format.",
+        anchor: "Else: \\{ Even Parity of LFSR\\[22:0\\], LFSR\\[22:0\\] \\}",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3307,7 +3851,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "SKP Ordered Set for 1b/1b",
         clause: ["", "", "", "", "", "4.2.8.3"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "nce: this bit is Set to 1b Retimer 2 (22) (42) (62) Else: 1 Parity Port sets this bit with Port Parity; First Retimer, if present, overwrites with its",
+        anchor: "Parity Port sets this bit with Port Parity",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3319,7 +3865,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.5.1"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "With 1b/1b encoding, TS0, TS1 and TS2 Ordered Sets consist of the first 8 symbols of the Ordered Set being replicated in the second 8 symbols of the O",
+        anchor: "TS0, TS1 and TS2 Ordered Sets consist of the first 8 symbols of the Ordered Set being replicated in the second 8 symbols",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3331,7 +3879,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.5.1"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "Else, transmit the even byte parity of Symbols 0-6 (pre-scrambling) in Symbols 7 and 15 with scrambling.",
+        anchor: "transmit the even byte parity of Symbols 0-6 \\(pre-scrambling\\) in Symbols 7 and 15 with scrambling",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3343,7 +3893,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "TS0 / 1b/1b training sets: NRZ levels",
         clause: ["", "", "", "", "", "4.2.3.1.2"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "All Symbols in TS0 are NRZ-based (i.e., each UI maps to voltage levels 0 or 3, encoded as 00b or 10b).",
+        anchor: "All Symbols in TS0 are NRZ-based",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3355,7 +3907,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.5.1"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "ction 4.2.7.4.2 ) and Loopback (see 4 § Section 4.2.7.10 ): 1 0111b 2.5, 5.0, 8.0, 16.0, 32.0, and 64.0 GT/s supported if component had transmitted 1 ",
+        anchor: "1 0111b 2\\.5, 5\\.0, 8\\.0, 16\\.0, 32\\.0, and 64\\.0 GT/s supported",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3367,7 +3921,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.5.1"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "s not forward the bits) 1000b Assert Compliance Receive Bit 1100b Assert Loopback and Compliance Receive bits Others Reserved Bits 7:4 Reserved If DC ",
+        anchor: "1100b Assert Loopback and Compliance Receive bits",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3379,7 +3935,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Training Sequences at 64.0 GT/s (1b/1b)",
         clause: ["", "", "", "", "", "4.2.5.1"],
         note: "",
-        quote: "................................................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates...............",
+        quote: "As a Receiver in Recovery.Idle, this Byte is only used to check for PAD (F7h)",
+        anchor: "As a Receiver in Recovery\\.Idle, this Byte is only used to check for PAD \\(F7h\\)",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3391,7 +3949,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L1 PM Substates",
         clause: ["", "", "", "5.5", "5.5", "5.5"],
         note: "",
-        quote: "hanced DPC (eDPC) • ECN: 8.0 GT/s Receiver Impedance • ECN: L1 PM Substates with CLKREQ • ECN: Change Root Complex Event Collector Clas",
+        quote: "ECN: L1 PM Substates with CLKREQ",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3403,7 +3963,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "L1 PM Substates",
         clause: ["", "", "", "5.5", "5.5", "5.5"],
         note: "",
-        quote: "hanced DPC (eDPC) • ECN: 8.0 GT/s Receiver Impedance • ECN: L1 PM Substates with CLKREQ • ECN: Change Root Complex Event Collector Clas",
+        quote: "ECN: L1 PM Substates with CLKREQ",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3416,6 +3978,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["4.3.2.4", "4.3.5.8", "4.3.5.7", "4.2.7.8", "4.2.7.8", "4.2.7.8"],
         note: "the Beacon text moves from the electrical chapter (4.3) to the LTSSM L2 state after 3.0; the mechanism is optional in every revision",
         quote: "203 FIGURE 4-30: A 30 KHZ BEACON SIGNALING THROUGH A 75 NF CAPACITOR .............",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3428,6 +3992,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["4.3.2.4", "4.3.5.8", "4.3.5.7", "4.2.7.8", "4.2.7.8", "4.2.7.8"],
         note: "the Beacon text moves from the electrical chapter (4.3) to the LTSSM L2 state after 3.0; the mechanism is optional in every revision",
         quote: "203 FIGURE 4-30: A 30 KHZ BEACON SIGNALING THROUGH A 75 NF CAPACITOR .............",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3440,6 +4006,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3452,6 +4020,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3464,6 +4034,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3475,10 +4047,12 @@ pub const HISTORY: &[Hist] = &[
         topic: "Detect.Quiet",
         clause: ["4.2.6.1.1", "4.2.6.1.1", "4.2.6.1.1", "4.2.6.1.1", "4.2.6.1.1", "4.2.7.1.1"],
         note: "",
-        quote: "• Next state is Detect.Active after a 64 ms timeout.",
+        quote: "Next state is Detect.Active after a 64 ms timeout.",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "the Detect.Quiet timeout is 12 ms (64 ms in 1.0) and Electrical Idle being broken also leaves the state", quote: " The next state is Detect.Active after a 12 ms timeout or if Electrical Idle is broken on any Lane." },
-            Change { rev: V6_0, what: "Electrical Idle Exit (not Electrical Idle broken) on any Lane leaves Detect.Quiet", quote: "• The next state is Detect.Active after a 12 ms timeout or if Electrical Idle Exit is detected on any Lane." },
+            Change { rev: V2_0, what: "the Detect.Quiet timeout is 12 ms (64 ms in 1.0) and Electrical Idle being broken also leaves the state", quote: " The next state is Detect.Active after a 12 ms timeout or if Electrical Idle is broken on any Lane.", anchor: "Detect\\.Active after a 12 ms timeout" },
+            Change { rev: V6_0, what: "Electrical Idle Exit (not Electrical Idle broken) on any Lane leaves Detect.Quiet", quote: "The next state is Detect.Active after a 12 ms timeout or if Electrical Idle Exit is detected on any Lane.", anchor: "12 ms timeout or if Electrical Idle Exit is detected" },
         ],
     },
     Hist {
@@ -3491,6 +4065,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "n/a", "n/a", "n/a", "n/a"],
         note: "TxDataValid / RxDataValid cadence: needed from 8.0 GT/s (128b/130b with a PCLK narrower than the data), Base 3.0",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3503,6 +4079,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3515,6 +4093,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "n/a", "n/a", "n/a", "n/a"],
         note: "TxDataValid / RxDataValid cadence: needed from 8.0 GT/s (128b/130b with a PCLK narrower than the data), Base 3.0",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3527,6 +4107,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3539,6 +4121,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3551,6 +4135,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3563,6 +4149,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3575,6 +4163,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3587,6 +4177,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3599,6 +4191,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3611,6 +4205,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3623,6 +4219,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3635,6 +4233,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3647,6 +4247,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3659,6 +4261,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3671,6 +4275,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3683,6 +4289,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3695,6 +4303,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3707,6 +4317,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3719,6 +4331,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3731,6 +4345,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3743,6 +4359,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3755,6 +4373,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3767,12 +4387,14 @@ pub const HISTORY: &[Hist] = &[
         clause: ["4.2.4.7", "4.2.4.8", "4.2.4.9", "4.2.4.9", "4.2.4.10", "4.2.5.10"],
         note: "",
         quote: "4 1 D1.0 Data Rate Identifier Bit 0 – Reserved, set to 0 Bit 1 = 1, generation 1 (2.5 Gb/s) data rate supported Bit 2:7 – Reserved, set to 0 Bit 0 = 0",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V2_0, what: "5.0 GT/s is a defined rate (Rate encoding 01b)", quote: "03/28/05 2.0 Added 5.0 GT/s data rate and incorporated approved Errata 12/20/06 and ECNs." },
-            Change { rev: V3_0, what: "8.0 GT/s is a defined rate (Rate encoding 10b)", quote: "er 11, 2008) • TLP Prefix ECN (December 15, 2008) 3.0 Added 8.0 GT/s data rate, latest approved Errata, and the following ECNs:" },
-            Change { rev: V4_0, what: "16.0 GT/s is a defined rate", quote: "-Logical_Ch7_Delta_28_Apr_2016.docx pp 1074: Physical Layer 16.0 GT/s Margining Extended Capability section Comment: Deleted per:" },
-            Change { rev: V5_0, what: "32.0 GT/s is a defined rate", quote: "...................................805 7.7.6 Physical Layer 32.0 GT/s Extended Capability ......................................." },
-            Change { rev: V6_0, what: "64.0 GT/s is a defined rate", quote: ".............................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates......................................" },
+            Change { rev: V2_0, what: "5.0 GT/s is a defined rate (Rate encoding 01b)", quote: "03/28/05 2.0 Added 5.0 GT/s data rate and incorporated approved Errata 12/20/06 and ECNs.", anchor: "5\\.0 GT/s" },
+            Change { rev: V3_0, what: "8.0 GT/s is a defined rate (Rate encoding 10b)", quote: "TLP Prefix ECN (December 15, 2008) 3.0 Added 8.0 GT/s data rate, latest approved Errata, and the following ECNs: 11/10/2010", anchor: "8\\.0 GT/s" },
+            Change { rev: V4_0, what: "16.0 GT/s is a defined rate", quote: "-Logical_Ch7_Delta_28_Apr_2016.docx pp 1074: Physical Layer 16.0 GT/s Margining Extended Capability section Comment: Deleted per:", anchor: "16\\.0 GT/s" },
+            Change { rev: V5_0, what: "32.0 GT/s is a defined rate", quote: "...................................805 7.7.6 Physical Layer 32.0 GT/s Extended Capability .......................................", anchor: "32\\.0 GT/s" },
+            Change { rev: V6_0, what: "64.0 GT/s is a defined rate", quote: ".............................340 4.2.3.1 1b/1b Encoding for 64.0 GT/s and higher Data Rates......................................", anchor: "64\\.0 GT/s" },
         ],
     },
     Hist {
@@ -3785,6 +4407,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3797,6 +4421,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3809,6 +4435,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3821,6 +4449,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3833,6 +4463,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3845,6 +4477,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3857,6 +4491,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3869,6 +4505,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3881,6 +4519,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3893,6 +4533,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3905,6 +4547,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3917,6 +4561,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3929,6 +4575,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3941,6 +4589,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "4.2.13", "4.2.13", "4.2.18"],
         note: "",
         quote: "l_Ch7_Delta_28_Apr_2016.docx Comment: Replaced by Section, “Lane Margining at the Receiver Extended Capability” per Fix3a #83 lane-mar",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3953,6 +4603,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "4.2.13", "4.2.13", "4.2.18"],
         note: "",
         quote: "l_Ch7_Delta_28_Apr_2016.docx Comment: Replaced by Section, “Lane Margining at the Receiver Extended Capability” per Fix3a #83 lane-mar",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3965,6 +4617,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "4.2.13", "4.2.13", "4.2.18"],
         note: "",
         quote: "l_Ch7_Delta_28_Apr_2016.docx Comment: Replaced by Section, “Lane Margining at the Receiver Extended Capability” per Fix3a #83 lane-mar",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3977,6 +4631,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "4.2.3", "4.2.3", "4.2.3", "4.2.4"],
         note: "",
         quote: "Lane Equalization Control Register (Offset 0Ch) ..............................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -3989,6 +4645,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4001,6 +4659,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4013,6 +4673,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4025,6 +4687,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4037,6 +4701,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4049,6 +4715,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4061,6 +4729,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4073,6 +4743,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "PIPE interface rule; no Base text and no Base revision dependency",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4085,6 +4757,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.1"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4097,6 +4771,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.1"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4109,6 +4785,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4121,6 +4799,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "4.2.3.4.1"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4133,6 +4813,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4145,6 +4827,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4157,6 +4841,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4169,6 +4855,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4181,6 +4869,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4193,6 +4883,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4205,6 +4897,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4217,6 +4911,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4229,6 +4925,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4241,6 +4939,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4253,6 +4953,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4265,6 +4967,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4277,6 +4981,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4289,6 +4995,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4301,6 +5009,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4313,6 +5023,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4325,6 +5037,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "6.6.2", "6.6.2", "6.6.2", "6.6.2", "6.6.2"],
         note: "",
         quote: "Distinct from Function Level Reset (FLR).",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4337,6 +5051,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4349,6 +5065,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4361,6 +5079,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4373,6 +5093,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4385,6 +5107,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4397,6 +5121,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4409,6 +5135,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4421,6 +5149,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4433,6 +5163,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4445,6 +5177,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4457,6 +5191,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4469,6 +5205,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4481,6 +5219,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4493,6 +5233,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "the data DW count equals the Length field (Length 0 = 1024 DW) in every revision",
         quote: "283 TABLE 5-43 LENGTH OF THE VC ARBITRATION TABLE...................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4504,7 +5246,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "TLP Prefix rules",
         clause: ["", "", "2.2.10", "2.2.10", "2.2.10", "2.2.10"],
         note: "TLP Prefixes are an ECN to 2.1 contained in Base 3.0",
-        quote: "5, 2008) • TLP Processing Hints ECN (September 11, 2008) • TLP Prefix ECN (December 15, 2008) 3.0 Added 8.0 GT/s data rate, lates",
+        quote: "TLP Prefix ECN (December 15, 2008) 3.0 Added 8.0 GT/s data rate, latest approved Errata, and the following ECNs: 11/10/2010",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4517,6 +5261,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4529,6 +5275,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4541,6 +5289,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4553,6 +5303,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4565,8 +5317,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.4.2", "2.2.6.2", "2.2.6.2", "2.2.6.2", "2.2.6.2", "2.2.6.2"],
         note: "",
         quote: "205 10 PCI EXPRESS BASE SPECIFICATION, REV 1.0 FIGURE 4-32: MINIMUM TRANSMITTER TIMING AND VOLTAGE OUTPUT COMPLIANCE SPECIFICATION ...................",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO" },
+            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO", anchor: "10-Bit Tag" },
         ],
     },
     Hist {
@@ -4579,6 +5333,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4591,6 +5347,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4603,6 +5361,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "2.2.6.2", "2.2.6.2", "2.2.6.2"],
         note: "",
         quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4615,6 +5375,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "2.2.6.2", "2.2.6.2", "2.2.6.2"],
         note: "",
         quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4627,6 +5389,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4639,6 +5403,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4651,6 +5417,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4663,6 +5431,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4675,6 +5445,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "2.2.6.2", "2.2.6.2", "2.2.6.2"],
         note: "",
         quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4687,6 +5459,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4699,6 +5473,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4711,6 +5487,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4723,6 +5501,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4735,6 +5515,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4747,6 +5529,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4759,6 +5543,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4771,6 +5557,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4783,6 +5571,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.3", "7.5.3", "7.5.3", "7.5.1.3", "7.5.1.3", "7.5.1.3"],
         note: "",
         quote: "Type 1 Configuration Space Header.......................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4795,6 +5585,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.3", "7.5.3", "7.5.3", "7.5.1.3", "7.5.1.3", "7.5.1.3"],
         note: "",
         quote: "Type 1 Configuration Space Header.......................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4807,6 +5599,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4819,6 +5613,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4831,6 +5627,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4843,6 +5641,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4855,6 +5655,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4867,6 +5669,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4879,6 +5683,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4890,7 +5696,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4903,6 +5711,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1"],
         note: "",
         quote: "= 1.0 UF = 1.0 UF = 1.0 UF = 1.0 UF = 2.0 UF = 2.0 UF = 2.0 4096B 4131 2071 1041 526 697 526 268 UF = 1.0 UF = 1.0 UF = 1.0 UF = 1.0 UF = 2.0 UF = 2.0",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4914,7 +5724,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Memory, I/O and Configuration request rules",
         clause: ["", "2.2.7", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "Base 1.0 has no such list of restrictions: first written in 2.0",
-        quote: "ure 2-15)  I/O Requests have the following restrictions: • TC[2:0] must be 000b • Attr[1:0] must be 00b • AT[1:0] must be 00b • Length[9:0]",
+        quote: "TC[2:0] must be 000b",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4927,6 +5739,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "",
         quote: "ATOMIC OPERATIONS (ATOMICOPS) .......................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4939,8 +5753,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.8.1", "2.2.8", "2.2.8", "2.2.8", "2.2.8", "2.2.8"],
         note: "",
         quote: "Slot Power Limit Support The Set_Slot_Power_Limit message includes a one DW data payload.",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................" },
+            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................", anchor: "OBFF" },
         ],
     },
     Hist {
@@ -4953,8 +5769,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "",
         quote: "Completion (SC) o 001b – Unsupported Request (UR) o 010b – Configuration Request Retry Status (CRS) o 100b – Completer Abort (CA) o All others Reserve",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer" },
+            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "RRS" },
         ],
     },
     Hist {
@@ -4966,7 +5784,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Request handling rules (Split Completions)",
         clause: ["2.7.6.2", "2.3.1", "2.3.1", "2.3.1", "2.3.1", "2.3.1"],
         note: "",
-        quote: "Completions • There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple",
+        quote: "There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Compl",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4978,7 +5798,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "",
-        quote: "Function Number Number OM13770 Figure 2-18: Completer ID • Completion headers must supply the same values for the Requester ID, Tag, Attribute and Tra",
+        quote: "Completion headers must supply the same values for the Requester ID, Tag, Attribute and Traffic Class as were supplied in the header of the correspond",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -4991,6 +5813,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5003,6 +5827,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5015,6 +5841,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5027,6 +5855,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5039,6 +5869,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5051,6 +5883,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5063,6 +5897,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5075,6 +5911,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5087,6 +5925,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5099,6 +5939,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5111,6 +5953,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5123,6 +5967,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5135,6 +5981,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5147,6 +5995,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5159,6 +6009,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5171,6 +6023,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5183,6 +6037,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5195,6 +6051,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5207,6 +6065,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5219,6 +6079,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5231,6 +6093,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5243,6 +6107,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "6.6.2", "6.6.2", "6.6.2", "6.6.2", "6.6.2"],
         note: "",
         quote: "Distinct from Function Level Reset (FLR).",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5255,6 +6121,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5267,6 +6135,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5279,6 +6149,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5291,6 +6163,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5303,6 +6177,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5315,6 +6191,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5327,6 +6205,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5339,6 +6219,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5351,6 +6233,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5363,6 +6247,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5375,6 +6261,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5386,7 +6274,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "TLP Prefix rules",
         clause: ["", "", "2.2.10", "2.2.10", "2.2.10", "2.2.10"],
         note: "TLP Prefixes are an ECN to 2.1 contained in Base 3.0",
-        quote: "5, 2008) • TLP Processing Hints ECN (September 11, 2008) • TLP Prefix ECN (December 15, 2008) 3.0 Added 8.0 GT/s data rate, lates",
+        quote: "TLP Prefix ECN (December 15, 2008) 3.0 Added 8.0 GT/s data rate, latest approved Errata, and the following ECNs: 11/10/2010",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5399,6 +6289,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "the data DW count equals the Length field (Length 0 = 1024 DW) in every revision",
         quote: "283 TABLE 5-43 LENGTH OF THE VC ARBITRATION TABLE...................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5411,6 +6303,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5423,6 +6317,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5435,6 +6331,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5447,6 +6345,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5459,6 +6359,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5471,6 +6373,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5483,6 +6387,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5495,8 +6401,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.4.2", "2.2.6.2", "2.2.6.2", "2.2.6.2", "2.2.6.2", "2.2.6.2"],
         note: "",
         quote: "205 10 PCI EXPRESS BASE SPECIFICATION, REV 1.0 FIGURE 4-32: MINIMUM TRANSMITTER TIMING AND VOLTAGE OUTPUT COMPLIANCE SPECIFICATION ...................",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO" },
+            Change { rev: V4_0, what: "10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled", quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO", anchor: "10-Bit Tag" },
         ],
     },
     Hist {
@@ -5509,6 +6417,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1", "2.2.1"],
         note: "",
         quote: "133 TABLE 3-4: REPLAY_TIMER LIMITS BY LINK WIDTH AND MAX_PAYLOAD_SIZE (SYMBOL TIMES) TOLERANCE: -0% / +100% ..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5521,6 +6431,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "2.2.6.2", "2.2.6.2", "2.2.6.2"],
         note: "",
         quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5533,6 +6445,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "2.2.6.2", "2.2.6.2", "2.2.6.2"],
         note: "",
         quote: "list part4.docx ---ECN_Conventional_Adv_Caps_27Jul06.pdf ---10-bit Tag related SR-IOV Updates *Other: ---Merged Acknowledgements back pages from SR-IO",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5545,6 +6459,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5557,6 +6473,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5569,6 +6487,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5581,6 +6501,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5593,6 +6515,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5605,6 +6529,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5617,6 +6543,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5628,7 +6556,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Precision Time Measurement",
         clause: ["", "", "", "2.2.8.10", "2.2.8.10", "2.2.8.10"],
         note: "",
-        quote: "PASID) • ECN: Lightweight Notification (LN) Protocol • ECN: Precision Time Measurement • ECN: Enhanced DPC (eDPC) • ECN: 8.0 GT/s Receiver Impedan",
+        quote: "ECN: Precision Time Measurement",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5641,6 +6571,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5653,6 +6585,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5665,6 +6599,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5677,6 +6613,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5689,6 +6627,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5701,6 +6641,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5713,6 +6655,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5725,6 +6669,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5737,6 +6683,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.3", "7.5.3", "7.5.3", "7.5.1.3", "7.5.1.3", "7.5.1.3"],
         note: "",
         quote: "Type 1 Configuration Space Header.......................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5749,6 +6697,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["5.5.3", "7.5.3", "7.5.3", "7.5.1.3", "7.5.1.3", "7.5.1.3"],
         note: "",
         quote: "Type 1 Configuration Space Header.......................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5761,6 +6711,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5773,6 +6725,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["n/a", "n/a", "n/a", "n/a", "n/a", "n/a"],
         note: "Intel Avalon-ST interface rule, no Base text; the Base revision does not change it",
         quote: "",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5784,7 +6738,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5797,6 +6753,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1", "2.2.4.1"],
         note: "",
         quote: "= 1.0 UF = 1.0 UF = 1.0 UF = 1.0 UF = 2.0 UF = 2.0 UF = 2.0 4096B 4131 2071 1041 526 697 526 268 UF = 1.0 UF = 1.0 UF = 1.0 UF = 1.0 UF = 2.0 UF = 2.0",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5808,7 +6766,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Memory, I/O and Configuration request rules",
         clause: ["", "2.2.7", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "Base 1.0 has no such list of restrictions: first written in 2.0",
-        quote: "ure 2-15)  I/O Requests have the following restrictions: • TC[2:0] must be 000b • Attr[1:0] must be 00b • AT[1:0] must be 00b • Length[9:0]",
+        quote: "TC[2:0] must be 000b",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5821,6 +6781,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "2.2.7", "2.2.7", "2.2.7", "2.2.7"],
         note: "",
         quote: "ATOMIC OPERATIONS (ATOMICOPS) .......................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5833,8 +6795,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.8.1", "2.2.8", "2.2.8", "2.2.8", "2.2.8", "2.2.8"],
         note: "",
         quote: "Slot Power Limit Support The Set_Slot_Power_Limit message includes a one DW data payload.",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................" },
+            Change { rev: V3_0, what: "LTR and OBFF messages join the fixed-definition messages", quote: "OPTIMIZED BUFFER FLUSH/FILL (OBFF) MECHANISM ............................................", anchor: "OBFF" },
         ],
     },
     Hist {
@@ -5847,8 +6811,10 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "",
         quote: "Completion (SC) o 001b – Unsupported Request (UR) o 010b – Configuration Request Retry Status (CRS) o 100b – Completer Abort (CA) o All others Reserve",
+        anchor: "",
+        shared: &[],
         changes: &[
-            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer" },
+            Change { rev: V6_0, what: "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", quote: "Status[2:0] Completion Status Field Value (b) 000 Successful Completion (SC) 001 Unsupported Request (UR) 010 Request Retry Status (RRS) 100 Completer", anchor: "RRS" },
         ],
     },
     Hist {
@@ -5860,7 +6826,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Request handling rules (Split Completions)",
         clause: ["2.7.6.2", "2.3.1", "2.3.1", "2.3.1", "2.3.1", "2.3.1"],
         note: "",
-        quote: "Completions • There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple",
+        quote: "There is a parameter, R, which determines the naturally aligned address boundaries on which a Read Request may be serviced with multiple Compl",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5872,7 +6840,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "Completion rules",
         clause: ["2.7.5", "2.2.9", "2.2.9", "2.2.9", "2.2.9", "2.2.9"],
         note: "",
-        quote: "Function Number Number OM13770 Figure 2-18: Completer ID • Completion headers must supply the same values for the Requester ID, Tag, Attribute and Tra",
+        quote: "Completion headers must supply the same values for the Requester ID, Tag, Attribute and Traffic Class as were supplied in the header of the correspond",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5885,6 +6855,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5897,6 +6869,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5909,6 +6883,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5921,6 +6897,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "9.3.3", "9.1", "9.1"],
         note: "SR-IOV: companion specification before Base 4.0; applied from 3.0 (see CS-SRIOV-01)",
         quote: "Specifically included are special types of Functions defined in the I/O Virtualization specifications, notably Physical Functions and Virtual Function",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5933,6 +6911,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5945,6 +6925,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5957,6 +6939,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5969,6 +6953,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.5.2"],
         note: "",
         quote: ".............................................132 Figure 2-8 OHC-A2 ...........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5981,6 +6967,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.7.2"],
         note: "",
         quote: ".............................................132 Figure 2-8 OHC-A2 ...........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -5993,6 +6981,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.9.2"],
         note: "",
         quote: "............................................133 Figure 2-11 OHC-A5 ...........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6005,6 +6995,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.7.2"],
         note: "",
         quote: ".............................................132 Figure 2-8 OHC-A2 ...........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6016,7 +7008,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "Flit Mode form of 2.2.5.1; the non-Flit rule is the same text since Base 1.0 (the Flit checker is not run below 6.0)",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6028,7 +7022,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "Flit Mode form of 2.2.5.1; the non-Flit rule is the same text since Base 1.0 (the Flit checker is not run below 6.0)",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6040,7 +7036,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "Flit Mode form of 2.2.5.1; the non-Flit rule is the same text since Base 1.0 (the Flit checker is not run below 6.0)",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6052,7 +7050,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "First/Last DW byte enable rules",
         clause: ["2.7.4.2", "2.2.5", "2.2.5", "2.2.5", "2.2.5", "2.2.5"],
         note: "Flit Mode form of 2.2.5.1; the non-Flit rule is the same text since Base 1.0 (the Flit checker is not run below 6.0)",
-        quote: "First/Last DW Byte Enable Rules • The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and",
+        quote: "The first DW Byte Enables[3:0] Field contains byte enables for the first DW of any Memory Read or Write Request, and for the only DW of an I/O or Conf",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6065,6 +7065,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-12 OHC-B............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6077,6 +7079,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-12 OHC-B............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6089,6 +7093,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-12 OHC-B............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6101,6 +7107,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-13 OHC-C............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6113,6 +7121,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-13 OHC-C............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6125,6 +7135,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-13 OHC-C............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6137,6 +7149,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-13 OHC-C............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6149,6 +7163,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: ".............................................122 Figure 2-7 OHC-A1 ...........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6161,6 +7177,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: ".............................................122 Figure 2-7 OHC-A1 ...........................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6173,6 +7191,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-13 OHC-C............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6185,6 +7205,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............................................133 Figure 2-13 OHC-C............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6197,6 +7219,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.11"],
         note: "",
         quote: ".................................................203 2.2.11 OHC-E Rules - Flit Mode..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6209,6 +7233,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.11"],
         note: "",
         quote: ".................................................203 2.2.11 OHC-E Rules - Flit Mode..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6221,6 +7247,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.11"],
         note: "",
         quote: ".................................................203 2.2.11 OHC-E Rules - Flit Mode..........................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6233,6 +7261,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["2.10.2", "2.7.1", "2.7.1", "2.7.1", "2.7.1", "2.7.1"],
         note: "ECRC rules of 2.7.1 (2.10.2 in 1.0); Flit Mode adds the TS encodings",
         quote: "ECRC Rules.............................................................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6244,7 +7274,9 @@ pub const HISTORY: &[Hist] = &[
         topic: "INTx interrupt signaling rules",
         clause: ["2.7.1", "2.2.8.1", "2.2.8.1", "2.2.8.1", "2.2.8.1", "2.2.8.1"],
         note: "INTx messages use TC0 in every revision (2.2.8.1)",
-        quote: "• When MSIs are not enabled, interrupts are signaled using the Assert_INTx and Deassert_INTx messages 88 PCI EXPRESS BASE SPECIFICATION, REV.",
+        quote: "When MSIs are not enabled, interrupts are signaled using the Assert_INTx and Deassert_INTx messages 88 PCI EXPRESS BASE SPECIFICATION, REV.",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
     Hist {
@@ -6257,6 +7289,8 @@ pub const HISTORY: &[Hist] = &[
         clause: ["", "", "", "", "", "2.2.1.2"],
         note: "",
         quote: "............119 2.2.1.1 Common Packet Header Fields for Non-Flit Mode............................................................",
+        anchor: "",
+        shared: &[],
         changes: &[],
     },
 ];

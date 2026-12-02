@@ -175,6 +175,8 @@ pub struct Change {
     pub what: &'static str,
     /// A short quote of the revision's text that shows it (for a removal, the text of the previous revision, prefixed with its label).
     pub quote: &'static str,
+    /// The regex (of `tools/pcie-rev/anchors.py`) that matched `quote`.
+    pub anchor: &'static str,
 }
 
 /// The version history of one rule.
@@ -196,6 +198,10 @@ pub struct Hist {
     pub note: &'static str,
     /// A short quote from the introducing revision (empty if the rule has no Base text).
     pub quote: &'static str,
+    /// The regex of this rule's own normative sentence (empty for a rule that has no Base text: a vendor or PIPE rule).
+    pub anchor: &'static str,
+    /// The other rules whose sentence this one shares because the specification sentence genuinely covers both (empty: the sentence is this rule's alone).
+    pub shared: &'static [&'static str],
     pub changes: &'static [Change],
 }
 

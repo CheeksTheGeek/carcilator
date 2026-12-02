@@ -90,6 +90,13 @@ file, a bulk loopback FIFO, an interrupt endpoint of the full-speed device). The
 command-subset session and the interrupt-driven run) and every driver defect of the basic session (38), 99 runs, all matching. Not implemented: isochronous endpoints
 and alternate settings, the STALL hook (the runs use `+USBHC_NOSTALL`), Event Data TRBs, streams, hubs.
 
+## Carcilator run totals (`tools/usbhc/run_all.sh`, 2026-12)
+
+`model` and `hub` 219 runs, `pinu` 52 (UTMI full / high speed: 40 sessions + 12 defects), `pinp` 27 (PIPE: 20 sessions + 7 defects), `ref` 99, `ehci` / `ohci` / `uhci` 102,
+`litex` 3 (third-party OHCI core, only with `LITEX_OHCI_V`): every run matches its expectation, a defect run only by its own rule ID and never by a timeout. Mutation run of
+the checkers: 165 mutants, 163 killed, 2 survivors, both explained in `tools/usbhc/mutation-explained.tsv` (0 unexplained). Per-run timeout 1800 s (a safety bound; a fault run
+only counts when its rule line is printed).
+
 ## Pin-level links (`crates/usbhc-carc/src/pins.rs`, `crates/usbhc/src/xhci/pinlink.rs`)
 
 `Opts` are unchanged; the controller model's USB side is a `PinHub`: a root port whose bus is a link hands each bus request (reset, control transfer, bulk / interrupt /

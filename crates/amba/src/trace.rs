@@ -16,6 +16,11 @@ pub fn enable() {
     D.with(|d| *d.borrow_mut() = Some((0xcbf2_9ce4_8422_2325, String::new())));
 }
 
+/// Is the digest running on this thread (callers build compact projections only then)?
+pub fn on() -> bool {
+    D.with(|d| d.borrow().is_some())
+}
+
 /// Fold the Debug text of one cycle's pins into the digest (FNV-1a over the bytes).
 pub fn note(v: &dyn Debug) {
     D.with(|d| {

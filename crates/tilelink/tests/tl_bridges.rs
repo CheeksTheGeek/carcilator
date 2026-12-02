@@ -92,7 +92,7 @@ fn tl_uh_atomics_through_the_bridge() {
         tl_to_axi_atomics(Level::Uh, w, false, seed, Atom::Rmw);
         tl_to_axi_atomics(Level::Uh, w, false, seed + 10, Atom::Axi5);
     }
-    amba::trace::check(0x640c02f9faefa7df);
+    amba::trace::check(0xe69a0a5717c3ec8c);
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn tl_ul_to_axi4_lite() {
     amba::trace::enable();
     tl_to_axi(Level::Ul, 4, true, 1);
     tl_to_axi(Level::Ul, 8, true, 2);
-    amba::trace::check(0x1a6936da0183f507);
+    amba::trace::check(0x9cf1765ede623978);
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn tl_uh_to_axi4_with_bursts() {
     tl_to_axi(Level::Uh, 4, false, 3);
     tl_to_axi(Level::Uh, 8, false, 4);
     tl_to_axi(Level::Uh, 16, false, 5);
-    amba::trace::check(0xdaa8965578e94693);
+    amba::trace::check(0xfbe62fb773477c9d);
 }
 
 /// AXI manager model -> AxiToTl -> TileLink slave model.
@@ -175,7 +175,7 @@ fn axi4_lite_to_tl_ul() {
     amba::trace::enable();
     axi_to_tl(Level::Ul, 4, true, 11);
     axi_to_tl(Level::Ul, 8, true, 12);
-    amba::trace::check(0x28a8bd5d9a544a1e);
+    amba::trace::check(0xfbf829dcb0ca76b8);
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn axi4_to_tl_uh_bursts_split_into_aligned_operations() {
     axi_to_tl(Level::Uh, 4, false, 13);
     axi_to_tl(Level::Uh, 8, false, 14);
     axi_to_tl(Level::Uh, 16, false, 15);
-    amba::trace::check(0x8085654661429348);
+    amba::trace::check(0x2b50936d073e670b);
 }
 
 /// FIXED / WRAP bursts, narrow and unaligned transfers through AxiToTl (TL-UL and TL-UH).
@@ -195,7 +195,7 @@ fn axi4_all_burst_kinds_to_tl() {
     axi_to_tl_kinds(Level::Uh, 8, false, 32, true);
     axi_to_tl_kinds(Level::Uh, 16, false, 33, true);
     axi_to_tl_kinds(Level::Ul, 4, false, 34, true);
-    amba::trace::check(0x5c1ae28b2df22831);
+    amba::trace::check(0x0ee39dfe287c56a0);
 }
 
 fn quiet<F: FnOnce()>(f: F) {
@@ -212,5 +212,5 @@ fn reset_in_flight_tl_bridges() {
         quiet(|| axi_to_tl_kinds(Level::Uh, 4, false, 7, true));
         quiet(|| axi_to_tl_kinds(Level::Ul, 4, true, 8, false));
     }
-    amba::trace::check(0x79ec86faa581c669);
+    amba::trace::check(0x53eac67572570a22);
 }

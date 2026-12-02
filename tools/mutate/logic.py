@@ -35,6 +35,11 @@ PKG = {
     "avalon": "--lib --test av_models --test av_rules",
     "tilelink": "--lib --test tl_bridges --test tl_net --test tl_models --test tl_uncached --test tl_coherent --test tl_rules",
 }
+# files whose mutants need fewer test binaries than the package default (the others never link the module)
+FILE_FAST = {
+    "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_models --test tl_rules",
+    "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_models --test tl_rules",
+}
 FILES = {
     "crates/amba/src/bridge.rs": "amba",
     "crates/amba/src/ahb/ic.rs": "amba",
@@ -185,14 +190,16 @@ def main():
     def worker(w):
         d = os.path.join(scratch, f"w{tag}{w}")
         subprocess.run(["rsync", "-a", "--delete", "--exclude=.git", "--exclude=target", ROOT + "/", d + "/"], check=True)
+        # a copy left mutated by an interrupted run is restored by rsync with the old mtime: touch every source so that cargo rebuilds it
+        subprocess.run(["find", d, "-name", "*.rs", "-path", "*/crates/*", "-exec", "touch", "{}", "+"], check=True)
         env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1")
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
         pk = set(FILES.values())
         base = ["taskset", "-c", core, "prlimit", "--as=8589934592", "cargo", "test", "-j4", "--release"]  # every mutant process under an 8 GB address-space cap
-        sel = lambda p: ["-p", p] + ([] if a.full else PKG[p].split())
+        sel = lambda f: ["-p", FILES[f]] + ([] if a.full else (FILE_FAST.get(f) or PKG[FILES[f]]).split())
         for p in sorted(pk):
-            rc, out, _ = run(base + sel(p), d, env, 3600)
+            rc, out, _ = run(base + ["-p", p] + ([] if a.full else PKG[p].split()), d, env, 3600)
             if rc != 0:
                 print(f"worker {w}: baseline of {p} FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:
@@ -204,7 +211,7 @@ def main():
             lines[m.ln] = m.newline
             open(fp, "w").write("\n".join(lines))
             try:
-                rc, out, to = run(base + sel(FILES[m.file]), d, env, a.timeout)
+                rc, out, to = run(base + sel(m.file), d, env, a.timeout)
             finally:
                 open(fp, "w").write(orig)
             if to: st, k = "KILLED", "resource limit: timeout (a mutant that does not end in the time limit is killed, never left running)"

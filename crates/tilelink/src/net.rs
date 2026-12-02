@@ -186,7 +186,9 @@ impl NetMon {
 
     /// One clock edge: `ins[i]` is inner link `i`, `outs[j]` outer link `j`.
     pub fn sample(&mut self, rst: bool, ins: &[Link], outs: &[Link]) {
-        amba::trace::note(&(rst, ins, outs));
+        if amba::trace::on() {
+            amba::trace::note(&(rst, ins.iter().map(Link::digest).collect::<Vec<_>>(), outs.iter().map(Link::digest).collect::<Vec<_>>()));
+        }
         self.cycle += 1;
         let c = self.cfg.inner.clone();
         if rst {

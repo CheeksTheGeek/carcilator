@@ -249,7 +249,9 @@ impl Checker {
 
     /// One clock edge. `rst` is `reset` as sampled (HIGH = reset).
     pub fn sample(&mut self, rst: bool, l: &Link, x: &TlXf) {
-        amba::trace::note(&(rst, l));
+        if amba::trace::on() {
+            amba::trace::note(&(rst, l.digest()));
+        }
         self.cycle += 1;
         self.stats.samples += 1;
         if rst {

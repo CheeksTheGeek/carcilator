@@ -30,7 +30,7 @@ fn tl_ul_clean_over_widths() {
         assert!(p.mgr.stats.gets > 50 && p.mgr.stats.puts_full > 20 && p.mgr.stats.puts_partial > 10, "{:?}", p.mgr.stats);
         assert!(p.ck.stats.reordered > 0 || w == 1, "responses never reordered: {:?}", p.ck.stats);
     }
-    amba::trace::check(0x1c75735eec9eb2ce);
+    amba::trace::check(0x3924e78816275d69);
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn tl_uh_bursts_atomics_hints_clean() {
         assert!(s.bursts > 20 && s.arith > 10 && s.logic > 10 && s.intents > 5, "{s:?}");
         assert!(p.ck.stats.bursts[0] > 10 && p.ck.stats.bursts[3] > 10, "{:?}", p.ck.stats);
     }
-    amba::trace::check(0x28b3f84d79b9daf7);
+    amba::trace::check(0xc587e972da3ea59d);
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn backpressure_and_ordering_variants() {
     });
     assert_clean(&r, "16 outstanding");
     assert!(p.mgr.stats.max_inflight >= 8);
-    amba::trace::check(0x76a4818f8ad3bf27);
+    amba::trace::check(0xaf9fab8d6b618076);
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn denied_and_corrupt_windows() {
         assert!(p.mgr.stats.denied > 5 && p.mgr.stats.corrupt > 5, "{:?}", p.mgr.stats);
         assert!(p.ck.stats.denied > 5 && p.ck.stats.corrupt_beats > 5);
     }
-    amba::trace::check(0x9a49167eb196b585);
+    amba::trace::check(0xcc11013e26ccd9db);
 }
 
 #[test]

@@ -163,6 +163,7 @@ dependencies = [
  "pcie-pipe",
  "pcie4-axis",
  "pcievhost",
+ "pcievhost-scenarios",
  "ptile-axis",
  "rtile-axis",
 ]

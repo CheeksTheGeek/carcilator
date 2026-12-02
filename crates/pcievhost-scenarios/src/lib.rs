@@ -15,6 +15,7 @@ pub type Program = Pin<Box<dyn Future<Output = ()>>>;
 pub type Make = Box<dyn FnOnce(Port) -> Program>;
 
 mod smoke;
+pub mod b2b;
 pub mod common;
 mod usercode;
 mod uc_1k;

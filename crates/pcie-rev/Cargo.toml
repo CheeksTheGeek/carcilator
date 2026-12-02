@@ -18,5 +18,6 @@ pcie4-axis = { path = "../pcie4-axis" }
 pcie-pipe = { path = "../pcie-pipe" }
 pcie-flit = { path = "../pcie-flit" }
 pcievhost = { path = "../pcievhost" }
+pcievhost-scenarios = { path = "../pcievhost-scenarios" }
 ptile-axis = { path = "../ptile-axis" }
 rtile-axis = { path = "../rtile-axis" }

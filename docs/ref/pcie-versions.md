@@ -647,7 +647,9 @@ Reading of "a fault run per revision that only that revision flags": a limit tha
 | pipe fault 4.0: bad Control SKP OS (r3, `+BLK_FAULT=11`) | PHY-SKP-05 reported at 4.0, absent at 3.0 |
 | pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`) | PHY-TS-04 reported at 5.0, absent at 4.0 |
 | mutation of the version data (`tools/pcie-rev/mutate.py`) | 500 mutants (rule intro / eff, limits, rate and message tables), 500 killed by checker sweeps or the hand-written oracle, 0 survived; report and per-mutant results in `docs/ref/pcie-rev/` |
-| fault 6.0 | none: no rule that exists only from 6.0 (Flit, 1b/1b, L0p) is reachable in the existing pcie4 / pipe environments (no 64 GT/s PHY, no Flit TLP path to CHK-TL); the 6.0 behaviour is covered by the unit sweeps (`PHY6-*`, Flit) and the default runs |
+| pcieVhost back-to-back, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0, Gen6 / Gen6Pam4 / Flit / Gen7 @ 6.0 (`tools/pcie-rev/run_flit_rev.sh`) | the lane checkers of both nodes at the era's revision: no violation, blocks or flits decoded (`usercodeGen6`: 29 flits at 64 GT/s) |
+| fault 6.0: Flit CRC (`b2b_rev --fault crc@0`: one TL bit of a Payload flit flipped under a consistent FEC) on `usercodeGen6` and `usercodeGen6Pam4` | `PHY6-FLT-01` reported at 6.0, not reported at 1.0 .. 5.0 (Flit Mode does not exist there; the raw findings still hold it) |
+| fault 6.0: Flit Sequence Number 0 on a Payload flit (`--fault seq0@0`) on `usercodeGen6` | `PHY6-DLP-02` reported at 6.0, not reported at 1.0 .. 5.0 |
 
 ## Where the 6.0-based model contradicts an older revision (decisions)
 

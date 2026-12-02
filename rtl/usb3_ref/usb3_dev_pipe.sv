@@ -58,6 +58,9 @@
 //  23 the first Gen 2 data packet header carries a wrong length replica                  U3-G6   (Gen 2)
 //  24 the first Gen 2 bulk IN payload ends in DPPABORT although its CRC-32 is good        U3-G7   (Gen 2)
 //  26 two SKP ordered sets within 128 TSEQ in Polling.RxEQ                                U3-G9   (Gen 2)
+// 121 / 122 / 123 / 124 eSS.Disabled (ESS, README 7.49): leaves with no event / 3 us after the event / on a bus reset in eSS.Disabled.Error / does not leave when directed (the R1.0 text)   U3-P16 (R1.0: 124 is right)
+// 125 / 126 firmware status (FWS, README 7.50): GET_FW_STATUS answers update state 02H / the FWStatus capability has a reserved bmAttributes bit   U3-X11
+// (+OTGFAULT=n of the OTG role swap, README 7.52, is a plusarg of its own: OTG3-1 .. OTG3-5)
 // 110 the receiver checks symbols 14 and 15 of a TS ordered set against the identifier: a TS1 with a re-timer's DC-balance pair is not counted   U3-T7   (Gen 2, host: +USB3_TSXODD)
 //  78 after answering a host-initiated Ux exit the device sends nothing in Recovery          U3-P13  (host: +USB3_NOUXTIMER +USB3_UXEXIT=us)
 //  79 the device keeps scrambling its data although the host's TS2 had Disable Scrambling      U3-G10 (Gen 1 and Gen 2, host: +USB3_NOSCR)

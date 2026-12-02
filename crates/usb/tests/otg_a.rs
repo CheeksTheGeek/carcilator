@@ -176,3 +176,69 @@ fn the_defective_twin_raises_only_its_rule() {
         assert_eq!(ids(&bad), vec![r.id()], "{}", fmt(&bad));
     }
 }
+
+#[test]
+fn timers_are_exact_to_the_ps_both_ways() {
+    // a_wait_vrise_tmr: not before 100 ms, not after 101 ms (one percent, defined here)
+    assert!(vrise_at(T_A_VBUS_RISE).violations().is_empty());
+    assert!(vrise_at(T_A_VBUS_RISE + T_A_VBUS_RISE / 100).violations().is_empty());
+    let late = vrise_at(T_A_VBUS_RISE + T_A_VBUS_RISE / 100 + 1);
+    assert_eq!(ids(&late), vec!["OTG-25"]);
+    assert!(fmt(&late).contains("(maximum"), "{}", fmt(&late));
+    let early = vrise_at(T_A_VBUS_RISE - 1);
+    assert_eq!(ids(&early), vec!["OTG-25"]);
+    assert!(fmt(&early).contains("(minimum"), "{}", fmt(&early));
+    // the debounce: 2.5 us
+    assert!(sdb_at(T_A_BCON_SDB).violations().is_empty());
+    assert_eq!(ids(&sdb_at(T_A_BCON_SDB - 1)), vec!["OTG-26"]);
+    // RSP: 2 s
+    assert!(rsp_enable_at(T_RSP_ENABLE).violations().is_empty());
+    assert_eq!(ids(&rsp_enable_at(T_RSP_ENABLE + 1)), vec!["OTG-27"]);
+}
+
+#[test]
+fn a_timer_that_never_times_out_is_late() {
+    let w = d(S2::WaitVrise, S3::None);
+    let at = T_A_VBUS_RISE + T_A_VBUS_RISE / 100 + 1;
+    let c = run(&[(0, 0, w), (at, inp(&[i::OTG]), w), (at + T1, inp(&[i::OTG]), w)], at + 2 * T1);
+    assert_eq!(ids(&c), vec!["OTG-25"]);
+    assert_eq!(c.violations().len(), 1, "{}", fmt(&c));
+    assert!(fmt(&c).contains("had not timed out"), "{}", fmt(&c));
+    let ok = run(&[(0, 0, w), (T_A_VBUS_RISE + T_A_VBUS_RISE / 100, inp(&[i::OTG]), w)], T1);
+    assert!(ok.violations().is_empty(), "{}", fmt(&ok));
+}
+
+#[test]
+fn a_flag_where_no_such_timer_runs_is_reported_once() {
+    let w = d(S2::WaitVrise, S3::None);
+    for flag in [tm::POLL, tm::VFALL, tm::BIDL] {
+        let mut x = w;
+        x.tm = flag;
+        let c = run(&[(0, 0, w), (T1, inp(&[i::OTG]), x), (2 * T1, inp(&[i::OTG]), x)], 3 * T1);
+        assert_eq!(ids(&c), vec!["OTG-25"], "{flag:#x}");
+        assert_eq!(c.violations().len(), 1, "{flag:#x}: {}", fmt(&c));
+        assert!(fmt(&c).contains("no such timer"), "{}", fmt(&c));
+    }
+    let mut x = w;
+    x.tm = tm::POLL;
+    let mut y = w;
+    y.tm = tm::POLL | tm::VFALL;
+    let c = run(&[(0, 0, w), (T1, inp(&[i::OTG]), x), (2 * T1, inp(&[i::OTG]), y)], 3 * T1);
+    assert_eq!(c.violations().len(), 2, "{}", fmt(&c));
+}
+
+#[test]
+fn b_conn_needs_a_pull_up_and_the_deadlines_are_judged_at_the_end() {
+    let w = d(S2::WaitBcon, S3::None);
+    let mut bc = w;
+    bc.b_conn = true;
+    let c = run(&[(0, 0, w), (T1, inp(&[i::OTG, i::A_VBUS_VLD]), bc)], 2 * T1);
+    assert_eq!(ids(&c), vec!["OTG-26"]);
+    assert!(fmt(&c).contains("without a B-device pull-up"), "{}", fmt(&c));
+    let s = d(S2::WaitBcon, S3::DsHost);
+    let c = run(&[(0, 0, s), (T1, inp(&[i::OTG, i::A_VBUS_VLD, i::CFG_SEL]), s)], 3 * SEC);
+    assert_eq!(ids(&c), vec!["OTG-27"]);
+    assert!(fmt(&c).contains("end of the run"), "{}", fmt(&c));
+    let c = run(&[(0, 0, s), (T1, inp(&[i::OTG, i::A_VBUS_VLD, i::CFG_SEL]), s)], SEC);
+    assert!(c.violations().is_empty());
+}

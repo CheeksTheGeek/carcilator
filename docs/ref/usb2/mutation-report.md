@@ -74,3 +74,37 @@ sites of `checker.rs` (USB-X11, USB-D6 - D8; the whole file was rerun because th
 
 Run: `tools/mutate/mutate.py --workers 6 --pkg usb --cargo-args=--release --files crates/usb/src/{lpm,tm,hsic,bc,connect,otg,eusb2}.rs --out out.tsv`.
 The mechanical `cargo clippy --fix` (collapsed `if let` chains) was applied between the first and the second run; it does not change behaviour.
+
+## The final tree (2026-12): every module, the new ones included
+
+One run of the driver over the current tree: `lpm.rs`, `tm.rs`, `hsic.rs`, `bc.rs`, `connect.rs`, `otg.rs`, `eusb2.rs`, `checker.rs` (the modules of the
+previous passes) and the new `otg_a.rs`, `eusb2_rsm.rs`, `eusb2_l0.rs`, `eusb2_hsw.rs`, `eusb2_v2.rs`. Every mutant is built and tested under
+`prlimit --as=8589934592 -- timeout 1500 cargo test --release -p usb` (`mutate.py --cap-as 8589934592 --timeout 1500`; a mutant that hits the cap or the timeout is
+KILLED with the reason `cap-timeout`; none did). Raw rows: `mutation-results/final-2026-12.tsv` (the first run with the survivors of its re-run merged in).
+The one-byte string reply mutant (`checker.rs`: `dtype::STRING if d.len() >= 2` -> `>= 1`, the arm that would slice past a 1-byte reply) is in the set and is killed.
+`mutate.py` learned two things for this run: `--cap-as`, and rule enums whose name has a digit (`L0Rule`, `V2Rule`: 0 mutants were generated for them before).
+
+| run | mutants | killed | not compiled | survived |
+|---|---|---|---|---|
+| first run, thirteen files | 1288 | 1225 | 19 | 44 |
+| the 44 again after the new tests (`tests/otg_a.rs`, `eusb2_l0.rs`, `eusb2_hsw.rs`, `eusb2_v2.rs`) | 44 | 30 | 0 | 14 |
+| the merged result | 1288 | 1255 | 19 | **14, all equivalent (below)** |
+
+**Unexplained survivors: 0.** The 30 closed ones were all sub-checks the first tests reached only through another statement of the same rule: the
+exact maximum of a timer (`timed out ... (maximum`) and a missing timeout, a stray flag (once, new) and `fold(0, ..)` of the valid flags, `b_conn` without a pull-up,
+the deadline judged at the end of the run, the late EOP declaration of a pulse still high, a data bit more than TFST into a pulse and a bit before the fall of an EOP
+pulse, the FS EOResume pulse range in LS UI (1.5 and 2.5 LS UI), a device never declared disconnected, the SYNC / data / EOP decode messages of the HS wire decoder (no end of SYNC,
+no data, a seventh 1, 12 bits), the declaration owed at the next marked packet, the 4 bit time update latency of d7 (both sides, exact) and a pattern without a table row.
+Each test asserts the message of its site, not only the rule ID (several sites of one rule hide each other otherwise).
+
+### Equivalent survivors (14 mutants, 7 sites), unchanged code with moved lines
+
+| site | mutant | why no test can tell it apart |
+|---|---|---|
+| `hsic.rs:521` `n >= 17` | `> 17`, `>= 18` | the number of STROBE edges of a packet is always even (it starts with STROBE low and ends with it high): 17 is never an `n` |
+| `eusb2.rs:772` `*e <= f + T_CM_HOLD` | `< f + T_CM_HOLD` | the block reports a hold violation only for `*e < f + T_CM_HOLD`, an edge exactly 25 ns after the falling edge is no violation either way |
+| `checker.rs:511` `rx.bytes.len() >= 3` | `> 3`, `>= 4` | a packet of exactly three bytes is a zero-length data packet (PID + CRC16): `0 > limit` is never true |
+| `checker.rs:956` `d.len() >= 18 && d.len() != 18` | `>= 19`, `> 18` | the second conjunct already excludes 18: the condition is `d.len() > 18` however the first literal is written |
+| `checker.rs:960` `dtype::STRING if d.len() >= 2` | `>= 3`, `> 2` | a string descriptor of exactly two bytes has no code unit: nothing in it can be judged (`>= 1` is killed) |
+| `checker.rs:983` `d.len() >= 8 && (d[7] & 0x80 == 0 \|\| ..)` | `>= 9`, `>= 7`, `> 8`, `& 129` | the match arm guard is `d.len() >= 9`; a set low bit is flagged by the second disjunct `d[7] & 0x1F != 0` anyway |
+| `checker.rs:1001` `!ok \|\| i != total` | `&&` | the walk stops with `ok == false` only at `i < d.len() == total` and never overshoots, so `ok` implies `i == total` |

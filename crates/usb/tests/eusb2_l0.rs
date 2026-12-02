@@ -288,6 +288,57 @@ fn the_scenarios_against_the_twin_are_clean() {
 }
 
 #[test]
+fn the_receiver_rules_name_their_sites() {
+    let rx = || L0Checker::new(L0Cfg { native: false, receiver: true, ..fs() });
+    let pin = |t: Ps, e: bool| L0Ev::Pin { t, dp: e, dm: false };
+    // a pulse still high that was declared after 3 UI + 1 ps
+    let mut c = rx();
+    c.ev(&pin(0, true));
+    c.ev(&L0Ev::EopDeclared { t: U3 + 1 });
+    c.ev(&pin(4 * UI, false));
+    assert!(fmt(&c).contains("after the start of the pulse (3 UI"), "{}", fmt(&c));
+    let mut c = rx();
+    c.ev(&pin(0, true));
+    c.ev(&pin(2 * UI, false));
+    c.ev(&L0Ev::EopDeclared { t: U3 });
+    c.finish(10 * UI);
+    assert!(c.violations().is_empty(), "{}", fmt(&c));
+    // a data bit more than TFST into a pulse
+    let mut c = rx();
+    c.ev(&pin(0, true));
+    c.ev(&L0Ev::RxBit { t: T_FST + 1 });
+    assert!(fmt(&c).contains("into an EOP pulse"), "{}", fmt(&c));
+    let mut c = rx();
+    c.ev(&pin(0, true));
+    c.ev(&L0Ev::RxBit { t: T_FST });
+    c.ev(&pin(T_FST, false));
+    c.finish(10 * UI);
+    assert!(c.violations().is_empty(), "{}", fmt(&c));
+    // a bit reported inside the pulse that turns out to be an EOP
+    let mut c = rx();
+    c.ev(&pin(0, true));
+    c.ev(&L0Ev::RxBit { t: 5_000 });
+    c.ev(&pin(UI, false));
+    c.ev(&L0Ev::EopDeclared { t: 30_000 });
+    assert!(fmt(&c).contains("inside the EOP window"), "{}", fmt(&c));
+    // a silent disconnect that is never declared: the end of the run says so
+    let c = ping_run(fs(), UI, None, false, false, false);
+    assert_eq!(ids(&c), vec!["EUSB-41"]);
+    assert!(fmt(&c).contains("never declared"), "{}", fmt(&c));
+    // the FS EOResume pulses are 1 - 2 LS UI (666 - 1333 ns): 1.5 LS UI is fine, 2.5 LS UI is not
+    let pulse = |w: Ps| {
+        let mut c = L0Checker::new(L0Cfg { native: false, ..fs() });
+        for e in pins(&[(0, true), (w, false)], &[], false) {
+            c.ev(&e);
+        }
+        c.finish(40 * UI);
+        c
+    };
+    assert!(pulse(1_000_000).violations().is_empty());
+    assert_eq!(ids(&pulse(1_666_667)), vec!["EUSB-42"]);
+}
+
+#[test]
 fn the_silent_disconnect_is_declared_by_the_host() {
     let (ids, _) = bench_run("+L0_SCEN=2");
     assert!(ids.is_empty(), "{ids:?}");

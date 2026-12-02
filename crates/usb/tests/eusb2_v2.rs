@@ -176,6 +176,46 @@ fn the_trigger_the_error_count_and_the_lengths_are_exact() {
 }
 
 #[test]
+fn the_register_update_latency_is_four_bit_times_exactly() {
+    let mk = |t_read: u64, val: u8, done: bool| {
+        let mut c = V2Checker::new();
+        c.ev(&V2Ev::OpWrite { t: 0, val: 0x80 | (5 << 3) | 1 });
+        let end = if done { burst(&mut c, 32, 5, None) } else { 0 };
+        c.ev(&V2Ev::OpRead { t: if done { end + t_read } else { t_read }, val });
+        c
+    };
+    // before the pattern: d7 = 0 is wrong after 4 bit times, fine at 4
+    assert!(mk(4, 0x29, false).violations().is_empty());
+    assert_eq!(ids(&mk(5, 0x29, false)), vec!["EUSB-50"]);
+    // after the pattern: d7 = 1 is wrong after 4 bit times, fine at 4
+    assert!(mk(4, 0xA9, true).violations().is_empty());
+    assert_eq!(ids(&mk(5, 0xA9, true)), vec!["EUSB-50"]);
+}
+
+#[test]
+fn a_pattern_without_a_row_has_no_body_length() {
+    // TP(6) has no table row: a body of one bit is not a body of the length 0 of "no row"
+    let mut c = V2Checker::new();
+    c.ev(&V2Ev::OpWrite { t: 0, val: 0x80 | (6 << 3) | 1 });
+    for t in 1..32 {
+        c.bit(t, Phase::Idle);
+    }
+    let mut t = 32;
+    for _ in 0..SYNC_BITS {
+        c.bit(t, Phase::Sync);
+        t += 1;
+    }
+    c.bit(t, Phase::Body(true));
+    t += 1;
+    for _ in 0..EOP_BITS {
+        c.bit(t, Phase::Eop);
+        t += 1;
+    }
+    c.bit(t, Phase::Idle);
+    assert!(fmt(&c).contains("burst of 1 body bits, TP(6) has 0"), "{}", fmt(&c));
+}
+
+#[test]
 fn a_pattern_has_the_number_of_bursts_of_its_table_row() {
     // TP(5) is one burst: two are one too many
     let mut c = V2Checker::new();

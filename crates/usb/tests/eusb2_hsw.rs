@@ -163,6 +163,97 @@ fn every_packet_kind_round_trips_through_the_wire() {
     }
 }
 
+/// A burst of raw symbols from t = 0 (no stuffing, no EOP of its own), eSE0 drive after it.
+fn raw(syms: &[Sym]) -> HswChecker {
+    let mut c = HswChecker::new();
+    c.ev(&HsEv::Tx { t: 0, host: false });
+    let (ev, _) = wave(0, syms, 2);
+    for e in &ev {
+        c.ev(e);
+    }
+    c.finish(1_000_000);
+    c
+}
+
+fn sync_syms() -> Vec<Sym> {
+    let mut v: Vec<Sym> = (0..30).map(|i| if i % 2 == 0 { Sym::K } else { Sym::J }).collect();
+    v.push(Sym::K);
+    v.push(Sym::K);
+    v
+}
+
+#[test]
+fn every_check_of_the_decoder_names_its_own_violation() {
+    // no K K at all: no end of SYNC
+    let alt: Vec<Sym> = (0..20).map(|i| if i % 2 == 0 { Sym::K } else { Sym::J }).collect();
+    assert!(fmt(&raw(&alt)).contains("no end of SYNC"), "{}", fmt(&raw(&alt)));
+    // K K at the very end: the SYNC and nothing else is a packet without data, not a missing end of SYNC
+    let c = raw(&sync_syms());
+    assert!(!fmt(&c).contains("no end of SYNC"), "{}", fmt(&c));
+    // the SYNC and an EOP only: no data bits
+    let mut s = sync_syms();
+    s.extend(std::iter::repeat_n(Sym::J, 8));
+    let c = raw(&s);
+    assert!(fmt(&c).contains("no whole bytes"), "{}", fmt(&c));
+    // an EOP run longer than the SYNC allows leaves no data
+    let mut s = sync_syms();
+    s.extend(std::iter::repeat_n(Sym::K, 8));
+    let c = raw(&s);
+    assert!(fmt(&c).contains("without data"), "{}", fmt(&c));
+    // eight 1 bits in a row (no stuffed 0): a seventh 1
+    let mut s = sync_syms();
+    s.extend(std::iter::repeat_n(Sym::K, 8));
+    s.push(Sym::J);
+    s.extend(std::iter::repeat_n(Sym::J, 7));
+    let c = raw(&s);
+    assert!(fmt(&c).contains("seventh 1"), "{}", fmt(&c));
+    // twelve data bits: not whole bytes
+    let mut s = sync_syms();
+    let mut cur = Sym::K;
+    for b in [true, false, true, true, false, true, false, false, true, true, false, true] {
+        if !b {
+            cur = if cur == Sym::K { Sym::J } else { Sym::K };
+        }
+        s.push(cur);
+    }
+    cur = if cur == Sym::K { Sym::J } else { Sym::K };
+    s.extend(std::iter::repeat_n(cur, 8));
+    let c = raw(&s);
+    assert!(fmt(&c).contains("12 data bits"), "{}", fmt(&c));
+}
+
+#[test]
+fn a_second_host_packet_without_the_declaration_is_judged_at_its_start() {
+    // the device is gone, its ping missing, and eDSPn sends two more packets without declaring it disconnected
+    let mut c = HswChecker::new();
+    c.ev(&HsEv::Device { t: 0, present: false });
+    for k in 0..3u64 {
+        let t0 = 1_000_000 + k * 1_000_000;
+        c.ev(&HsEv::Tx { t: t0, host: true });
+        let (ev, _) = wave(t0, &encode(&sof_bytes(k as u16), 32, 8), 2);
+        for e in &ev {
+            c.ev(e);
+        }
+    }
+    let n = c.violations().iter().filter(|v| v.to_string().contains("sent a packet without declaring")).count();
+    assert!(n >= 1, "{}", fmt(&c));
+}
+
+#[test]
+fn the_declaration_is_owed_at_the_next_marked_packet_even_before_its_waveform() {
+    let mut c = HswChecker::new();
+    c.ev(&HsEv::Device { t: 0, present: false });
+    c.ev(&HsEv::Tx { t: 1_000_000, host: true });
+    let (ev, end) = wave(1_000_000, &encode(&sof_bytes(1), 32, 8), 2);
+    for e in &ev {
+        c.ev(e);
+    }
+    c.ev(&HsEv::Tx { t: end + 1_000_000, host: true });
+    c.ev(&HsEv::Tx { t: end + 2_000_000, host: true });
+    assert_eq!(ids(&c), vec!["EUSB-49"], "{}", fmt(&c));
+    assert_eq!(c.violations().len(), 1, "{}", fmt(&c));
+}
+
 #[test]
 fn a_bad_packet_is_a_packet_wire_violation() {
     use usb::pkt::Fault;

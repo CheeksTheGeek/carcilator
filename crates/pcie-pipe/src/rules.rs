@@ -180,6 +180,8 @@ pub struct Checker {
     quiet_since: Option<u64>,
     /// Polling.Active entered at this PCLK (the first TS1 with PAD Link and Lane numbers at 2.5 GT/s in P0), not yet left by a TS2.
     pol_since: Option<u64>,
+    /// Polling.Active was left (a TS2 or a TS1 with Link / Lane numbers followed): not entered again until the lanes go idle, change power state or rate.
+    pol_done: bool,
     /// Symbols since the last COM of the transmitted stream (8b/10b), with the first bytes of the Ordered Set: the Polling.Active parser.
     ts_pos: u32,
     ts_hdr: [u8; 3],
@@ -194,6 +196,7 @@ impl Checker {
         const PAD: u8 = 0xF7;
         if m.tx_elec_idle || m.power_down != pd::P0 || m.rate != 0 || m.tx_compliance {
             self.pol_since = None;
+            self.pol_done = false;
             self.ts_pos = u32::MAX;
             return;
         }
@@ -215,10 +218,15 @@ impl Checker {
                     6 => {
                         // symbol 6 is the first identifier symbol: D10.2 (4Ah) TS1, D5.2 (45h) TS2
                         let pad = self.ts_hdr[0] == PAD && self.ts_hdr[1] == PAD;
-                        if pad && !k && b == 0x4A && self.pol_since.is_none() {
-                            self.pol_since = Some(self.cycle);
-                        } else if pad && !k && b == 0x45 {
+                        if pad && !k && b == 0x4A {
+                            if self.pol_since.is_none() && !self.pol_done {
+                                self.pol_since = Some(self.cycle);
+                            }
+                        } else if !k && (b == 0x4A || b == 0x45) {
+                            // a TS2, or a TS1 with Link / Lane numbers: the Link has moved on (Polling.Configuration, Configuration, ...): the Upstream
+                            // Port's PAD TS1 of Configuration.Linkwidth.Start is not Polling.Active
                             self.pol_since = None;
+                            self.pol_done = true;
                         }
                     }
                     16.. => self.ts_pos = u32::MAX,
@@ -263,6 +271,7 @@ impl Checker {
             p2m: Mon::default(),
             quiet_since: None,
             pol_since: None,
+            pol_done: false,
             ts_pos: u32::MAX,
             ts_hdr: [0; 3],
             completions: 0,
@@ -1071,6 +1080,51 @@ mod tests {
             feed(&mut t, 16 * n, 0x45);
         }
         t.rules()
+    }
+
+    /// Polling.Active, Polling.Configuration (TS2), then an Upstream Port's PAD TS1 of Configuration.Linkwidth.Start, a numbered TS1, and a long L0: no
+    /// report at any revision (the stretch of PAD TS1 after the first TS2 is not Polling.Active).
+    #[test]
+    fn pol_01_is_not_armed_again_in_configuration() {
+        use pcievhost::specrev::SpecRev;
+        for rev in SpecRev::ALL {
+            let mut t = Tb::new();
+            t.c = Checker::new(CheckCfg::new(1, 1, 0).with_spec_rev(rev));
+            t.boot();
+            t.m.tx_detect_rx = true;
+            t.tick();
+            t.p.rx_status = rxs::DETECTED;
+            t.pulse();
+            t.m.tx_detect_rx = false;
+            t.p.rx_status = 0;
+            t.ticks(2);
+            t.to_p0();
+            t.align(true);
+            t.m.tx_elec_idle = false;
+            t.m.rx_standby = false;
+            t.align(true);
+            t.p.rx_standby_status = false;
+            t.ticks(6);
+            let n = n_or_1(500, t.m.width, t.m.rate) as u64;
+            let mut feed = |t: &mut Tb, ticks: u64, link: u8, id: u8| {
+                let k = link == 0xF7;
+                let mut sym = [(0xBCu8, true), (link, k), (link, k), (0x40, false), (0x02, false), (0x00, false)].into_iter().chain([(id, false); 10]).cycle();
+                for _ in 0..ticks {
+                    if (t.cyc + 1) % n == 0 {
+                        let (b, kk) = sym.next().unwrap();
+                        t.m.tx_data = u32::from(b);
+                        t.m.tx_data_k = u8::from(kk);
+                    }
+                    t.tick();
+                }
+            };
+            feed(&mut t, 5_000, 0xF7, 0x4A); // Polling.Active: 5 ms of PAD TS1
+            feed(&mut t, 16 * n * 4, 0xF7, 0x45); // Polling.Configuration: PAD TS2
+            feed(&mut t, 20_000, 0xF7, 0x4A); // Configuration.Linkwidth.Start of an Upstream Port: PAD TS1 again (20 ms)
+            feed(&mut t, 20_000, 0x01, 0x4A); // Configuration.Linkwidth.Accept: numbered TS1
+            feed(&mut t, 60_000, 0xF7, 0x4A); // another 60 ms of PAD TS1 after the Link moved on
+            assert_eq!(t.rules(), Vec::<&str>::new(), "at {}", rev.label());
+        }
     }
 
     #[test]

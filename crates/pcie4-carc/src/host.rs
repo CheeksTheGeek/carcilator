@@ -144,17 +144,17 @@ pub fn quiet_disable() -> (bool, bool) {
 }
 
 thread_local! {
-    static CTO: std::cell::Cell<Option<(u8, u32)>> = const { std::cell::Cell::new(None) };
+    static CTO_CLK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Record `+PCIE4_CTO=<value>` (and the user clock in kHz) for the `cto_fault` host program.
-pub fn set_cto(value: u8, clk_khz: u32) {
-    CTO.with(|c| c.set(Some((value, clk_khz))));
+/// Record the user clock (kHz) for the `cto_fault` host program (`+PCIE4_CTO_CHECK`).
+pub fn set_cto_clk(khz: u32) {
+    CTO_CLK.with(|c| c.set(khz));
 }
 
-/// The Completion Timeout Value and user clock (kHz) of `+PCIE4_CTO=`, if given.
-pub fn cto() -> Option<(u8, u32)> {
-    CTO.with(|c| c.get())
+/// The user clock (kHz) recorded by [`set_cto_clk`] (0: `+PCIE4_CTO_CHECK` not given).
+pub fn cto_clk() -> u32 {
+    CTO_CLK.with(|c| c.get())
 }
 
 /// The generation the `retrain` program changes the link to (0: not set).

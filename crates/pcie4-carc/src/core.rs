@@ -325,6 +325,9 @@ pub struct Core {
     log: Vec<String>,
     /// CHK-TL (`+PCIE4_CHECK`): every interface and the sideband sampled each edge.
     checker: Option<Checker>,
+    /// `+PCIE4_CTO_CHECK`: the checker observes the Completion Timeout of the application's requester with the Completion Timeout Value and Disable
+    /// bit the endpoint's own Device Control 2 holds (CHK-TL:CplTimeout).
+    cto_observe: bool,
     checked: usize,
     /// CQ and RC beats that transferred the ends of two or more TLPs (straddle coverage).
     pub multi_end_beats: [u64; 2],
@@ -505,6 +508,7 @@ impl Core {
             done: false,
             log: Vec::new(),
             checker: None,
+            cto_observe: false,
             checked: 0,
             multi_end_beats: [0; 2],
             out_multi_tlp_beats: [0; 2],
@@ -527,11 +531,11 @@ impl Core {
         Ok(())
     }
 
-    /// Observe the Completion Timeout of the application's requester (`+PCIE4_CTO=`, [`pcie4_axis::check::Checker::set_cto`]).
-    pub fn set_cto(&mut self, cto: pcie4_axis::check::Cto) {
-        if let Some(c) = self.checker.as_mut() {
-            c.set_cto(Some(cto));
-        }
+    /// Observe the Completion Timeout of the application's requester (`+PCIE4_CTO_CHECK`, [`pcie4_axis::check::Checker::set_cto`]): every edge the
+    /// checker takes the Completion Timeout Value (Device Control 2 bits 3:0) and Completion Timeout Disable (bit 4) from the endpoint's configuration
+    /// space, which a host program writes (they are RW only where Device Capabilities 2 advertises a range, `CoreCfg::cto_ranges`).
+    pub fn observe_cto(&mut self, on: bool) {
+        self.cto_observe = on;
     }
 
     /// Check against Base Specification revision `rev` (`+PCIE4_SPEC_REV=`, default 6.0): the CHK-TL rules and limits of that revision.
@@ -687,7 +691,12 @@ impl Core {
 
     /// The edge as the checker sees it: the sampled inputs and what the previous tick drove.
     fn check_edge(&mut self, i: &Inputs) {
+        let cto = self.cto_observe.then(|| {
+            let d2 = self.cfg_word(self.cfg.caps.pcie + 0x28);
+            pcie4_axis::check::Cto { value: (d2 & 0xf) as u8, disable: d2 & 0x10 != 0, clk_khz: self.cfg.user_clk_khz as u32 }
+        });
         let Some(ch) = self.checker.as_mut() else { return };
+        ch.set_cto(cto);
         // only while user_reset is low (the edges where the previous tick drove link-up): the application's registers
         // are legitimately X until it has seen user_reset
         if !self.last_out.lnk_up {

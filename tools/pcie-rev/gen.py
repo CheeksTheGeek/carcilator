@@ -52,6 +52,8 @@ def load(rev):
             m = HEAD.match(l)
             if m and not TOC.search(l):
                 heads.append((m.group(1), m.group(2).strip(), i))
+            if TOC.search(l):
+                continue   # contents / list-of-figures lines are not specification text
             out.append(MARGIN.sub("", l))
         joined = re.sub(r"\s+", " ", " ".join(out))
         _cache[rev] = (heads, joined)
@@ -224,7 +226,7 @@ def main():
                 errs.append("6.0 clause %s of %s is not among the cited sections: %s" % (cl[5], i, cites.get(i, "")))
             if feat:
                 assert ru.get("kind", "base") in ("pipe", "vendor"), "%s: feature evidence is for PIPE / interface-guide rules only" % i
-            out.append((i, ru.get("kind", "base"), intro, gone, eff, t["key"], cl, ov.get("note", ru.get("note", "")), "" if feat else quote[:150], chg, own or "", quote[:150] if feat else ""))
+            out.append((i, ru.get("kind", "base"), intro, gone, eff, t["key"], cl, ov.get("note", ru.get("note", "")), "" if feat else quote[:150], chg, own or "", quote[:150] if feat else "", ov.get("nth", 0)))
     # one rule, one sentence: a sentence (or an anchor) shared by two rules must be declared (anchors.SHARED) with the reason
     declared = [set(g[0]) for g in anchors.SHARED]
     for k, v in list(sent_of.items()) + [(("anchor", a), v) for a, v in anch_of.items()]:
@@ -253,7 +255,7 @@ def main():
     o.append("")
     o.append("pub const HISTORY: &[Hist] = &[")
     shared_of = {i: sorted(set(g[0]) - {i}) for g in anchors.SHARED for i in g[0]}
-    for (i, kind, intro, gone, eff, tkey, cl, note, quote, chg, anchor, featq) in sorted(out, key=lambda x: x[0]):
+    for (i, kind, intro, gone, eff, tkey, cl, note, quote, chg, anchor, featq, nth) in sorted(out, key=lambda x: x[0]):
         o.append("    Hist {")
         o.append("        id: %s," % rs(i))
         o.append("        kind: Kind::%s," % kind.capitalize())
@@ -266,6 +268,7 @@ def main():
         o.append("        quote: %s," % rs(quote))
         o.append("        anchor: %s," % rs(anchor))
         o.append("        feature: %s," % rs(featq))
+        o.append("        nth: %d," % nth)
         o.append("        shared: &[%s]," % ", ".join(rs(x) for x in shared_of.get(i, [])))
         if chg:
             o.append("        changes: &[")

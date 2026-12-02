@@ -159,7 +159,8 @@ fn check_request_all(hdr: &[u32], rev: SpecRev) -> Vec<Finding> {
                     if last == 0 {
                         out.push(f(Class::Be, format!("{len}-DW request with Last DW BE 0000b")));
                     }
-                    if first != 0 && last != 0 && (len >= 3 || addr & 4 != 0) && (!edge_first(first) || !edge_last(last)) {
+                    // (the contiguous Byte Enables rule is first written in Base 2.0: CHK-TL:BeNotContiguous / TL-11)
+                    if rev >= SpecRev::V2_0 && first != 0 && last != 0 && (len >= 3 || addr & 4 != 0) && (!edge_first(first) || !edge_last(last)) {
                         out.push(f(Class::Be, format!("{len}-DW request at {addr:#x}: non-contiguous byte enables {first:#06b}/{last:#06b}")));
                     }
                 }

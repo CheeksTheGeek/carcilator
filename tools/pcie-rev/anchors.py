@@ -202,7 +202,7 @@ a("TL-27", r"All Assert_INTx and Deassert_INTx interrupts Requests must use TC0"
 a("TL-28", r"In Flit Mode, TLP Prefix types are determined using the Type\[7:0\] field")
 a("PL-01", r"The following rules apply for the non-NOP TLPs in each Flit half")
 a("PL-02", r"NOP TLPs must be scheduled till the next 4DW aligned boundary within the Flit or the Flit boundary, whichever is earlier")
-a("PL-03", r"It is required to transmit NOP TLPs while TLP transmission is active if there are no other TLPs to transmit")
+a("PL-03", r"Suffixes are defined as a placeholder for future use")
 a("PL-04", r"A TLP that gets nullified through the Flit_Status field in the DLP Bytes described below is ignored by the Receiver")
 a("DL-01", r"IDLE NOP TLPs across all 236 Bytes All 0s")
 a("DL-02", r"NOP Flit NOP TLPs across all 236 Bytes Flit Usage = 00b")
@@ -217,12 +217,12 @@ a("DL-12", r"Exactly three consecutive Explicit Sequence Number Flits must be se
 a("DL-13", r"CONSECUTIVE_TX_NAK_FLITS 3-bit unsigned counter which tracks how many consecutive Nak Flits have been sent by the Transmitter")
 a("DL-14", r"If \(N - ACKD_FLIT_SEQ_NUM\) mod 1023 > 0")
 a("DL-15", r"In Flit Mode, transmit the following six InitFC1 DLLPs for VCx in the following relative order")
-a("DL-17", r"REPLAY_IN_PROGRESS Flag to indicate that the Transmitter is sending Flits from the TX Retry Buffer")
+a("DL-17", r"REPLAY_IN_PROGRESS is cleared if either of the following conditions are true")
 a("DL-18", r"The Transmitter may send up to six consecutive Explicit Sequence Number Flits if the CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLITS counter")
 a("DL-19", r"When a Flit is replayed, the DLP information is likely to be different from the original value")
 a("DL-20", r"each of those Flits must also be poisoned or nullified through Flit_Status")
-a("DL-21", r"MAX_UNACKNOWLEDGED_FLITS Maximum number of unacknowledged Flits outstanding")
-a("DL-22", r"In Flit Mode, the Ack encoding is used for the NOP2")
+a("DL-21", r"If \(NEXT_TX_FLIT_SEQ_NUM - ACKD_FLIT_SEQ_NUM\) mod 1023 > MAX_UNACKNOWLEDGED_FLITS")
+a("DL-22", r"The defined encodings are shown in . Table 3-4")
 a("FC-01", r"In Flit Mode, transmit the following six InitFC2 DLLPs for VCx in the following relative order")
 a("FC-02", r"The three \(or six\) InitFC1 DLLPs must be transmitted at least once every 34 .s")
 a("FC-03", r"In Flit Mode infinite is indicated with Scale Factor 00b HdrCredits 00h")
@@ -231,8 +231,8 @@ a("FC-05", r"If UpdateFC DLLPs or Optimized_Update_FCs are sent, the credit valu
 a("FC-06", r"If Scaled Flow Control is activated, the HdrScale and DataScale fields in the UpdateFCs must match the values advertised during initialization", late_ok=True, note="the sentence is Base 4.0 text (Scaled Flow Control); the Flit checker applies it in Flit Mode, which exists from 6.0")
 a("FC-07", r"On receipt of an UpdateFC releasing shared credit from VC\[i\]")
 a("FC-08", r"Update FCPs or Optimized_Update_FCs for each enabled type of non-infinite FC credit must be scheduled for transmission at least once every 30 .s")
-a("FC-09", r"When multiple TLPs have been received, and some of the TLP\(s\) received consumed Dedicated Credits while other TLPs\(s\) consumed Shared Credits")
-a("FC-10", r"The Receiver is permitted to return the Dedicated Credits consumed prior to returning Shared Credits consumed by TLPs received after")
+a("FC-09", r"Equation 2-8 Shared Transmitter Gate")
+a("FC-10", r"Equation 2-11 Transmitter Gate")
 a("LP-01", r"A Port must respond to an L0p request within 1 .s of receiving a valid Flit with the request")
 a("LP-02", r"has not received a response within 2 .s of issuing the request")
 a("LP-03", r"At least 1 .s has elapsed after the last link width resizing has completed")
@@ -242,11 +242,11 @@ a("LP-06", r"A Port is permitted to Nak an L0p Request for a lower width than th
 a("LP-07", r"The Port that does not win must Ack the request to the winning Port through the proper L0p response")
 a("LP-08", r"L0p Request Ack Response Payload - Reflects the value of L0p Link Width of the corresponding command")
 a("LP-09", r"The Link Mgmt Type field is 00h, the L0p\.Cmd field contains L0p Request and the L0p Link Width field contains a reserved value")
-a("LP-10", r"L0p\.Cmd - L0p Command or Response 0100b L0p Request")
+a("LP-10", r"If the requesting Port did not receive an Ack for the L0p request, but sees the Link Partner sending the EIOSQ")
 a("LP-11", r"Reserved if Link Mgmt Type is other than 00h")
 a("LP-12", r"If the Link is operating in Flit Mode and this bit is Set, this Port is permitted to send L0p Request DLLPs")
 a("NG-01", r"While in DL_Feature, at least one Data Link Feature DLLP has been received with the Feature Ack bit Set")
-a("NG-02", r"Scaled Flow Control", late_ok=True)
+a("NG-02", r"Must be Set if Flit Mode is enabled")
 a("NG-03", r"The Feature Ack bit is set to indicate that the transmitting Port has received a Data Link Feature DLLP")
 a("NG-04", r"Remote Data Link Feature Supported Valid . This bit RO indicates that the Port has received a Data Link Feature DLLP in state DL_Feature")
 
@@ -404,7 +404,7 @@ feature(["PIPE-RATE-02"], r"2\.5 GT/s|2\.5 Gb/s", "PIPE Rate / Width encodings: 
 _CRS = [("6.0", "Configuration Request Retry Status (CRS) is renamed Request Retry Status (RRS)", r"010 Request Retry Status \(RRS\)")]
 for _i in ["CHK-TL:CplStatusReserved", "PT-TL-06", "RT-TL-06"]:
     amend(_i, chg=_CRS)
-_OBFF = [("3.0", "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", r"OBFF MESSAGE \.+ \d+")]
+_OBFF = [("3.0", "LTR and OBFF messages join the fixed-definition messages (TC0, routing, no payload)", r"The OBFF Message must use the default Traffic Class designator \(TC0\)")]
 for _i in ["CHK-TL:MsgRule", "PT-TL-05", "RT-TL-05"]:
     amend(_i, chg=_OBFF)
 amend("CHK-TL:RxTooLarge", chg=[("6.0", "the limit is named Rx_MPS_Limit (Max_Payload_Size or the programmed Rx limit)", r"must not exceed.{0,80}Rx_MPS_Limit")])

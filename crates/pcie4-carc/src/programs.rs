@@ -80,15 +80,29 @@ async fn tl_fault(h: &mut Host, atomic: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// A completer that never completes (the `+PCIE4_CTO=<value>` fault run of `tools/pcie4/run_spec_rev.sh`): the endpoint is told to DMA-read host
-/// memory and the host swallows the Completions of that read, then idles for the upper bound of the programmed Completion Timeout range (at Base 6.0)
-/// plus 2 ms. The verdict is CHK-TL's: `CHK-TL:CplTimeout` where the revision's bound for that value has passed (Base 2.0 and later) and no violation at
-/// Base 1.0, whose 50 ms the run does not reach (Completion Timeout Value 0010b: 10 ms).
+/// A completer that never completes (the Completion Timeout fault run of `tools/pcie4/run_spec_rev.sh`, `+PCIE4_DEVCAP2_CTO=1 +PCIE4_CTO_CHECK`): the host
+/// programs Completion Timeout Value 0010b (1 ms to 10 ms, Range A) into the endpoint's Device Control 2 and reads it back (it sticks only where Device
+/// Capabilities 2 advertises Range A: the run fails otherwise), the endpoint is told to DMA-read host memory, the host swallows the Completions of that
+/// read and idles for the upper bound of the programmed range (at Base 6.0) plus 2 ms. The verdict is CHK-TL's, which reads the value from the endpoint's
+/// configuration space: `CHK-TL:CplTimeout` where the revision's bound for that value has passed (Base 2.0 and later) and no violation at Base 1.0
+/// (no Device Control 2: the timer must expire by 50 ms, which the 12 ms run does not reach).
 async fn cto_fault(h: &mut Host) -> Result<(), String> {
     const REG: u64 = 0xf000;
-    let (value, khz) = crate::host::cto().ok_or("the cto_fault program needs +PCIE4_CTO=<Completion Timeout Value> and +PCIE4_CHECK")?;
-    let (_, hi_us) = pcie_rev::SpecRev::V6_0.limits().cto_bounds_us(value).ok_or("+PCIE4_CTO: a reserved Completion Timeout Value")?;
+    const WANT: u32 = 0b0010;
+    let khz = crate::host::cto_clk();
+    if khz == 0 {
+        return Err("the cto_fault program needs +PCIE4_CHECK +PCIE4_CTO_CHECK and +PCIE4_DEVCAP2_CTO=<ranges>".into());
+    }
     let en = h.enumerate().await?;
+    let d2reg = en.pcie_cap.ok_or("no PCI Express capability")? + 0x28;
+    let d2 = h.cfg_read(d2reg).await?;
+    h.cfg_write(d2reg, (d2 & !0xf) | WANT, 0b0011).await?;
+    let d2 = h.cfg_read(d2reg).await?;
+    if d2 & 0xf != WANT {
+        return Err(format!("Device Control 2 reads {d2:#x} after writing Completion Timeout Value {WANT:04b}: the endpoint advertises no such range (Device Capabilities 2)"));
+    }
+    let value = (d2 & 0xf) as u8;
+    let (_, hi_us) = pcie_rev::SpecRev::V6_0.limits().cto_bounds_us(value).ok_or("a reserved Completion Timeout Value")?;
     let (bar, _) = en.bars[0];
     let wr = |v: u32| v.to_le_bytes();
     let (src, len) = (0x1000_0000u64, 64u32);

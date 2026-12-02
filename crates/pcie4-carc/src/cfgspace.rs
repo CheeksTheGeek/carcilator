@@ -50,6 +50,11 @@ pub const LNKCAP_ASPM_OPT: u32 = 1 << 22;
 pub const DEVCTL2_RW: u32 = 1 << 6 | 1 << 8 | 1 << 9;
 /// Device Capabilities 2 bit 17 (10-Bit Tag Requester Supported) and the Device Control 2 bit it enables (bit 12, 10-Bit Tag Requester Enable).
 pub const DEVCAP2_TAG10_REQ: u32 = 1 << 17;
+/// Device Capabilities 2 bits 4:0 (Completion Timeout Ranges Supported, Completion Timeout Disable Supported) and the Device Control 2 bits they make RW
+/// (bits 3:0 Completion Timeout Value, bit 4 Completion Timeout Disable).
+pub const DEVCAP2_CTO: u32 = 0x1f;
+pub const DEVCTL2_CTO_VALUE: u32 = 0xf;
+pub const DEVCTL2_CTO_DISABLE: u32 = 1 << 4;
 pub const DEVCTL2_TAG10_EN: u32 = 1 << 12;
 /// PM Control/Status: PowerState (bits 1:0). Only D0 and D3hot are supported (Power Management Capabilities D1/D2 Support are 0).
 pub const PMCSR: u32 = PM_CAP + 4;
@@ -132,7 +137,15 @@ fn image_base(c: &CoreCfg) -> Vec<(u32, u32, u32)> {
     for o in [0x14, 0x18, 0x1c, 0x20] {
         w(pcie + o, 0, 0xffff_ffff);
     }
-    let (cap2, rw2) = if c.tag10_req { (DEVCAP2_TAG10_REQ, DEVCTL2_RW | DEVCTL2_TAG10_EN) } else { (0, DEVCTL2_RW) };
+    let (mut cap2, mut rw2) = if c.tag10_req { (DEVCAP2_TAG10_REQ, DEVCTL2_RW | DEVCTL2_TAG10_EN) } else { (0, DEVCTL2_RW) };
+    // Completion Timeout programming (7.5.3.16): the value is RW when a range is advertised, the Disable bit when Disable Supported is
+    cap2 |= u32::from(c.cto_ranges) & DEVCAP2_CTO;
+    if c.cto_ranges & 0xf != 0 {
+        rw2 |= DEVCTL2_CTO_VALUE;
+    }
+    if c.cto_ranges & 0x10 != 0 {
+        rw2 |= DEVCTL2_CTO_DISABLE;
+    }
     w(pcie + 0x24, cap2, 0xffff_ffff); // device capabilities 2
     // device control 2: Device Capabilities 2 is 0 (no completion timeout programming, no LTR, no 10-bit tags, no OBFF, ...), so the
     // bits tied to those capabilities are RsvdP (7.5.3.16); AtomicOp Requester Enable (6) and the IDO enables (8, 9) are RW. A core
@@ -526,6 +539,14 @@ mod tests {
         let plain = image(&cfg());
         assert_eq!(word(&plain, PCIE_CAP + 0x24).0 & DEVCAP2_TAG10_REQ, 0);
         assert_eq!(!word(&plain, PCIE_CAP + 0x28).1 & 0xffff, DEVCTL2_RW);
+        // Completion Timeout programming (7.5.3.15 / 7.5.3.16): with Range A advertised the Completion Timeout Value is RW, the Disable bit stays RsvdP
+        // until Disable Supported is advertised too
+        let range_a = image(&CoreCfg { cto_ranges: 0b0001, ..cfg() });
+        assert_eq!(word(&range_a, PCIE_CAP + 0x24).0 & DEVCAP2_CTO, 0b0001);
+        assert_eq!(!word(&range_a, PCIE_CAP + 0x28).1 & 0xffff, DEVCTL2_RW | DEVCTL2_CTO_VALUE);
+        let with_disable = image(&CoreCfg { cto_ranges: 0b1_0011, ..cfg() });
+        assert_eq!(!word(&with_disable, PCIE_CAP + 0x28).1 & 0xffff, DEVCTL2_RW | DEVCTL2_CTO_VALUE | DEVCTL2_CTO_DISABLE);
+        assert_eq!(word(&plain, PCIE_CAP + 0x24).0 & DEVCAP2_CTO, 0);
         let tag10 = image(&CoreCfg { tag10_req: true, ..cfg() });
         assert_eq!(word(&tag10, PCIE_CAP + 0x24).0 & DEVCAP2_TAG10_REQ, DEVCAP2_TAG10_REQ);
         assert_eq!(!word(&tag10, PCIE_CAP + 0x28).1 & 0xffff, DEVCTL2_RW | DEVCTL2_TAG10_EN);

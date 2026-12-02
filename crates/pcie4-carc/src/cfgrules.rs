@@ -219,8 +219,12 @@ fn check_all(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg, rev: pcie_rev::
         o.bad("CS-PCIE-07", tgt >= 1 && tgt <= spd && l2rw & LINKCTL2_HASD != 0 && l2rw >> 16 == 0, || format!("Link Control 2 {:#x} writable {l2rw:#x}", i.v(link_ctl2)));
         let d2rw = i.rw(pcie_cap + 0x28);
         let d2cap = i.v(pcie_cap + 0x24);
-        let allowed = DEVCTL2_RW | if d2cap & DEVCAP2_TAG10_REQ != 0 { DEVCTL2_TAG10_EN } else { 0 };
-        o.bad("CS-PCIE-08", d2cap & !DEVCAP2_TAG10_REQ != 0 || d2rw & !allowed == 0, || format!("Device Control 2 writable {d2rw:#x} with Device Capabilities 2 {d2cap:#x}"));
+        let allowed = DEVCTL2_RW
+            | if d2cap & DEVCAP2_TAG10_REQ != 0 { DEVCTL2_TAG10_EN } else { 0 }
+            | if d2cap & 0xf != 0 { DEVCTL2_CTO_VALUE } else { 0 }
+            | if d2cap & 0x10 != 0 { DEVCTL2_CTO_DISABLE } else { 0 };
+        // the capability bits the model advertises: 10-Bit Tag Requester (17) and the Completion Timeout ranges / Disable (4:0)
+        o.bad("CS-PCIE-08", d2cap & !(DEVCAP2_TAG10_REQ | DEVCAP2_CTO) != 0 || d2rw & !allowed == 0, || format!("Device Control 2 writable {d2rw:#x} with Device Capabilities 2 {d2cap:#x}"));
     }
     // --- MSI-X
     if i.has(msix_cap) {

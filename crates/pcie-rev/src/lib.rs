@@ -200,6 +200,9 @@ pub struct Hist {
     pub quote: &'static str,
     /// The regex of this rule's own normative sentence (empty for a rule that has no Base text: a vendor or PIPE rule).
     pub anchor: &'static str,
+    /// Which match of `anchor` in the introducing revision is this rule's sentence (0 = the first): two rules whose sentences read alike
+    /// (the First DW and the Last DW Byte Enables bullets) have the same regex and a different `nth`.
+    pub nth: u8,
     /// For a PIPE or interface-guide rule that has no Base sentence of its own: the quote of the Base text that first mentions the feature the rule needs (it dates `intro`; it is not the rule's own sentence).
     pub feature: &'static str,
     /// The other rules whose sentence this one shares because the specification sentence genuinely covers both (empty: the sentence is this rule's alone).

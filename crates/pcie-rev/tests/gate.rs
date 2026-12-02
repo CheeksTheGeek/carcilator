@@ -121,6 +121,7 @@ fn pcievhost_limits_agree() {
         assert_eq!(g.label(), r.label());
         assert_eq!(g.x12_x32_widths(), r.limits().x12_x32_widths, "x12/x32 at {r}");
         assert_eq!(g.detect_quiet_ms(), u64::from(r.limits().detect_quiet_ms), "Detect.Quiet at {r}");
+        assert_eq!(g.polling_active_ms(), r.limits().polling_active_ms.map(u64::from), "Polling.Active at {r}");
         for (rate, _) in pcie_rev::SPEC_RATES {
             assert_eq!(g.rate_defined(*rate), r.rate_defined(*rate), "rate {rate} at {r}");
         }
@@ -214,7 +215,7 @@ fn every_rule_with_base_text_has_its_own_anchor() {
     use pcie_rev::Kind;
     use std::collections::BTreeMap;
     let mut anchored = 0;
-    let mut by_quote: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    let mut by_quote: BTreeMap<(&str, u8), Vec<&str>> = BTreeMap::new();
     for h in HISTORY {
         match h.kind {
             Kind::Base | Kind::Model => {
@@ -232,8 +233,7 @@ fn every_rule_with_base_text_has_its_own_anchor() {
             }
         }
         if !h.anchor.is_empty() {
-            let key = h.quote.split_once(": ").filter(|(a, _)| a.len() == 3).map_or(h.quote, |(_, b)| b);
-            by_quote.entry((h.anchor, key)).or_default().push(h.id);
+            by_quote.entry((h.anchor, h.nth)).or_default().push(h.id);
         }
         for c in h.changes {
             assert!(!c.anchor.is_empty(), "{}: a change in {} without its regex", h.id, c.rev);
@@ -246,11 +246,11 @@ fn every_rule_with_base_text_has_its_own_anchor() {
     }
     assert!(anchored >= 300, "only {anchored} anchored rules");
     // one anchor, one rule: two rules on one anchor (and quote) must be declared as sharing it
-    for ((_, q), ids) in &by_quote {
+    for ((a, n), ids) in &by_quote {
         for i in ids {
             let h = pcie_rev::history(i).unwrap();
             for j in ids {
-                assert!(i == j || h.shared.contains(j), "{i} and {j} share the sentence \"{q}\" without declaring it");
+                assert!(i == j || h.shared.contains(j), "{i} and {j} share the sentence of /{a}/ (occurrence {n}) without declaring it");
             }
         }
     }

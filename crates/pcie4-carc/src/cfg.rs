@@ -69,6 +69,10 @@ pub struct CoreCfg {
     /// Device Capabilities 2 bit 17, 10-Bit Tag Requester Supported (7.5.3.15): makes Device Control 2 bit 12 (10-Bit Tag Requester
     /// Enable) RW. The Intel P-tile / R-tile cores support 10-bit tag requests, the Xilinx cores modelled here do not.
     pub tag10_req: bool,
+    /// Device Capabilities 2 bits 4:0 (7.5.3.15): Completion Timeout Ranges Supported (bits 3:0) and Completion Timeout Disable Supported (bit 4).
+    /// With a range advertised Device Control 2 bits 3:0 (Completion Timeout Value) are RW, with bit 4 so is Completion Timeout Disable;
+    /// 0 (the default, the Xilinx cores modelled here): no programmable Completion Timeout, both fields are RsvdP.
+    pub cto_ranges: u8,
     pub vendor_id: u16,
     pub device_id: u16,
     pub subsys_vendor_id: u16,
@@ -219,6 +223,7 @@ impl Default for CoreCfg {
             user_clk_khz: 250_000,
             client_tag: false,
             tag10_req: false,
+            cto_ranges: 0,
             vendor_id: 0x10ee,
             device_id: 0x9031,
             subsys_vendor_id: 0x10ee,
@@ -455,6 +460,7 @@ impl CoreCfg {
             user_clk_khz: g(param::USER_CLK_KHZ, d.user_clk_khz as i64) as u64,
             client_tag: g(param::CLIENT_TAG, 0) != 0,
             tag10_req: false,
+            cto_ranges: 0,
             vendor_id: g(param::VENDOR_ID, i64::from(d.vendor_id)) as u16,
             device_id: g(param::DEVICE_ID, i64::from(d.device_id)) as u16,
             subsys_vendor_id: g(param::SUBSYS_VENDOR_ID, i64::from(d.subsys_vendor_id)) as u16,

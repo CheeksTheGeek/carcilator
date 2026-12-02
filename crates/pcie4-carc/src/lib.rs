@@ -374,6 +374,11 @@ pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, for
             cfg.speed_fail_rate = v.parse::<u32>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_SPEED_FAIL={v}: not an integer", init.instance));
         }
         // +PCIE4_FLR_TIMEOUT=<user_clk cycles>: the FLR guard (0 = unbounded); the shell's FLR_TIMEOUT parameter is the default
+        // +PCIE4_DEVCAP2_CTO=<0..31>: Device Capabilities 2 bits 4:0 of the endpoint, Completion Timeout Ranges Supported (3:0) and Completion Timeout
+        // Disable Supported (4); 0 (default) makes Device Control 2 bits 3:0 RsvdP like the Xilinx cores
+        if let Some(v) = pa("PCIE4_DEVCAP2_CTO=") {
+            cfg.cto_ranges = v.parse::<u8>().ok().filter(|&x| x < 32).unwrap_or_else(|| panic!("pcie4: {}: +PCIE4_DEVCAP2_CTO={v}: want 0..31", init.instance));
+        }
         if let Some(v) = pa("PCIE4_FLR_TIMEOUT=") {
             cfg.flr_timeout = v.parse::<u64>().unwrap_or_else(|_| panic!("pcie4: {}: +PCIE4_FLR_TIMEOUT={v}: not an integer", init.instance));
         }
@@ -433,12 +438,11 @@ pub fn build_core_host(init: &Init<'_>, mut cfg: cfg::CoreCfg, prefix: &str, for
         if pa("PCIE4_CHECK").is_some_and(|v| v != "=0") {
             core.enable_check().unwrap_or_else(|e| panic!("pcie4: {}: CHK-TL: {e}", init.instance));
             // +PCIE4_SPEC_REV=<1.0..6.0>: the Base Specification revision whose rules and limits CHK-TL applies (default 6.0)
-            // +PCIE4_CTO=<0..15>: the Completion Timeout Value programmed in Device Control 2 (bits 3:0); CHK-TL then reports a Non-Posted request of
-            // the application that stays unanswered beyond the upper bound of that range at the checked revision (CHK-TL:CplTimeout)
-            if let Some(v) = pa("PCIE4_CTO=") {
-                let value = v.parse::<u8>().ok().filter(|&x| x < 16).unwrap_or_else(|| die(format!("+PCIE4_CTO={v}: want a Completion Timeout Value 0..15")));
-                host::set_cto(value, user_clk_khz as u32);
-                core.set_cto(pcie4_axis::check::Cto { value, disable: false, clk_khz: user_clk_khz as u32 });
+            // +PCIE4_CTO_CHECK: CHK-TL reports a Non-Posted request of the application that stays unanswered beyond the upper bound of the Completion
+            // Timeout range the endpoint's Device Control 2 holds at the checked revision (CHK-TL:CplTimeout); off by default
+            if pa("PCIE4_CTO_CHECK").is_some_and(|v| v != "=0") {
+                core.observe_cto(true);
+                host::set_cto_clk(user_clk_khz as u32);
             }
             if let Some(v) = pa("PCIE4_SPEC_REV=") {
                 core.set_spec_rev(pcie_rev::SpecRev::parse(v).unwrap_or_else(|| die(format!("+PCIE4_SPEC_REV={v}: want 1.0, 2.0, 3.0, 4.0, 5.0 or 6.0"))));

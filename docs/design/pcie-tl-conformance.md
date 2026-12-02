@@ -48,6 +48,7 @@ Base Specification: **vendor**. The rules below are the ones whose content is a 
 | `CplTcAttr` | 2.2.9.1 "Completion headers must supply the same values for the Requester ID, Tag, and Traffic Class", same Attribute | **added**, same pairing (Attr[1:0]; IDO may differ) |
 | `CplKind` | 2.3.1, Table 2-45: write requests complete without data, reads and AtomicOps with data, I/O and Configuration reads with exactly 1 DW | **added**, same pairing |
 | `RxTooLarge` (CQ write/message data, RC completion above `cfg_max_payload`) | 2.2.2 "must not exceed ... Rx_MPS_Limit" | **added** |
+| `CplTimeout` (a Non-Posted RQ request still unanswered after the upper bound of the Completion Timeout range; opt-in: `Checker::set_cto` / `+PCIE4_CTO=`) | 2.8 "The Completion Timeout timer must expire if a Request is not completed in 50 ms" (Base 1.0); Device Control 2 Completion Timeout Value, ranges A to D (2.0 on) | **added** |
 
 Not covered, and why:
 

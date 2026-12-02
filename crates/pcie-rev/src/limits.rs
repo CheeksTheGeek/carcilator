@@ -192,7 +192,7 @@ pub const DECISIONS: &[Decision] = &[
         topic: "Completion Timeout",
         contradiction: "Base 1.0: the timer must not expire in less than 10 ms; 2.0 on: default range 50 us to 50 ms, programmable ranges A to D; 6.0 Flit Mode Functions 40 to 50 ms",
         older_ip: "a Base 1.0 core never reports a Completion Timeout before 10 ms",
-        decision: "`Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values and `Limits::cto_bounds_us` the bounds of each Device Control 2 Completion Timeout Value (2.0 on: ranges A to D; 1.0: the one range 10 ms to 50 ms). CHK-TL:CplTimeout (`pcie4_axis::check::Checker::set_cto`, Carcilator `+PCIE4_CTO=<value>`) reports a Non-Posted request of the application that no Completion has answered by the upper bound of the programmed range; the lower bound (the timer must not expire early) is not observable on the AXI4-Stream interface (the core terminates the request) and is not enforced",
+        decision: "`Limits::cto_min_us` / `cto_max_ms` / `cto_ranges` carry the revision's values and `Limits::cto_bounds_us` the bounds of each Device Control 2 Completion Timeout Value (2.0 on: ranges A to D; 1.0: the one range 10 ms to 50 ms). CHK-TL:CplTimeout (`pcie4_axis::check::Checker::set_cto`, Carcilator `+PCIE4_CTO_CHECK`: the Completion Timeout Value and Disable bit are read from the endpoint's Device Control 2, RW where Device Capabilities 2 advertises a range, `+PCIE4_DEVCAP2_CTO`) reports a Non-Posted request of the application that no Completion has answered by the upper bound of the programmed range; the lower bound (the timer must not expire early) is not observable on the AXI4-Stream interface (the core terminates the request) and is not enforced",
     },
     Decision {
         topic: "Base 1.1 and the point releases",
@@ -234,12 +234,13 @@ pub const DECISIONS: &[Decision] = &[
 
 /// The `spec_rev` setting of each checker: (checker, how it is set, what the revision changes beyond switching rules off).
 pub const SETTINGS: &[(&str, &str, &str)] = &[
-    ("CHK-TL (PG213 AXI4-Stream)", "`pcie4_axis::check::Checker::set_spec_rev`; Carcilator `+PCIE4_SPEC_REV=`", "AtomicOp types from 3.0, LTR / OBFF message codes from 3.0, I/O and Configuration restrictions from 2.0"),
+    ("CHK-TL (PG213 AXI4-Stream)", "`pcie4_axis::check::Checker::set_spec_rev`; Carcilator `+PCIE4_SPEC_REV=`", "AtomicOp types from 3.0, LTR / OBFF message codes from 3.0, I/O and Configuration restrictions from 2.0, contiguous Byte Enables from 2.0; CHK-TL:CplTimeout (opt-in, `+PCIE4_CTO_CHECK`): the Completion Timeout bounds of the revision for the Completion Timeout Value of Device Control 2"),
     ("P-tile / R-tile Avalon-ST", "`CheckCfg::spec_rev` (`ptile_axis`, `rtile_axis`); the shared `tlprules::check_request_at`", "as CHK-TL; 10-bit tag rules from 4.0, SR-IOV rules from 3.0, FLR from 2.0"),
     ("Lane checker (128b/130b, 1b/1b, 8b/10b)", "`Checker128/64/8::with_spec_rev(RevFilter)` (`pcievhost::specrev`); `ids()`, `reported()`, `ids_at()`", "PHY-WID-01 accepts x12 below 6.0; 128b/130b rules from 3.0, Control SKP / Retimer from 4.0, precoding from 5.0, Flit / 1b/1b / L0p at 6.0"),
     ("Retimer forwarding / Execution checks", "`RevFilter::keep_found` over the `Found` lists of `retfwd`, `retltssm`, `l0plink`", "Retimer rules from 4.0, Enhanced Link Behavior Control from 5.0"),
     ("Flit Mode checker", "`pcie_flit::check::CheckerConfig::spec_rev`; `rules_hit`, `count`, `reported`", "Flit rules at 6.0, the byte enable / ECRC / INTx rules from 1.0, Data Link Feature rules from 4.0"),
-    ("PIPE protocol checker", "`pcie_pipe::rules::CheckCfg::rev`; Carcilator `+PIPE_SPEC_REV=`", "PIPE-RATE-02 flags Rate encodings the revision does not define; PIPE-DET-04 (Detect.Quiet 64 ms at 1.0, 12 ms from 2.0)"),
+    ("PIPE protocol checker", "`pcie_pipe::rules::CheckCfg::rev`; Carcilator `+PIPE_SPEC_REV=`", "PIPE-RATE-02 flags Rate encodings the revision does not define; PIPE-DET-04 (Detect.Quiet 64 ms at 1.0, 12 ms from 2.0); PIPE-POL-01 (Polling.Active: no timeout at 1.0, 24 ms from 2.0)"),
+    ("pcieVhost back-to-back harness (Flit environment)", "`crates/pcie-rev/examples/b2b_rev.rs` (`b2b_rev --spec-rev R <scenario> --spec --check [--fault crc@K|seq0@K]`, over `pcievhost_scenarios::b2b::run` and `SpecNode::enable_check_rev`); `tools/pcie-rev/run_flit_rev.sh`", "the lane checkers of both nodes report only the rules that exist at the revision: PHY6-FLT-01 / PHY6-DLP-02 (Flit Mode) from 6.0"),
     ("Configuration space rules", "`pcie4_carc::cfgrules::check_at`", "Capability Version 1 at 1.0, Link Capabilities speeds up to the revision's highest rate, ASPM Optionality Compliance from 3.0"),
 ];
 
@@ -256,7 +257,7 @@ pub const RUNS: &[(&str, &str)] = &[
     ("pipe fault 5.0: Transmitter Precoding On below 32 GT/s (r2, `+BLK_FAULT=3`)", "PHY-TS-04 reported at 5.0, absent at 4.0"),
     ("mutation of the version data (`tools/pcie-rev/mutate.py`)", "500 mutants (rule intro / eff, limits, rate and message tables), 500 killed by checker sweeps or the hand-written oracle, 0 survived; report and per-mutant results in `docs/ref/pcie-rev/`"),
     ("pcieVhost back-to-back, Gen3 @ 3.0, Gen4 @ 4.0, Gen5 @ 5.0, Gen6 / Gen6Pam4 / Flit / Gen7 @ 6.0 (`tools/pcie-rev/run_flit_rev.sh`)", "the lane checkers of both nodes at the era's revision: no violation, blocks or flits decoded (`usercodeGen6`: 29 flits at 64 GT/s)"),
-    ("pcie4 fault: a completer that never completes (`cto_fault`, `+PCIE4_CTO=2`: Completion Timeout Value 0010b, 1 ms to 10 ms) at 1.0 .. 6.0", "`CHK-TL:CplTimeout` reported at 2.0 .. 6.0 (the programmed range ends at 10 ms), not at 1.0 (50 ms, not reached by the 12 ms run)"),
+    ("pcie4 fault: a completer that never completes (`cto_fault`: Device Capabilities 2 advertises Range A, the host writes Completion Timeout Value 0010b, 1 ms to 10 ms, into Device Control 2) at 1.0 .. 6.0", "`CHK-TL:CplTimeout` reported at 2.0 .. 6.0 (the programmed range ends at 10 ms), not at 1.0 (50 ms, not reached by the 12 ms run)"),
     ("fault 6.0: Flit CRC (`b2b_rev --fault crc@0`: one TL bit of a Payload flit flipped under a consistent FEC) on `usercodeGen6` and `usercodeGen6Pam4`", "`PHY6-FLT-01` reported at 6.0, not reported at 1.0 .. 5.0 (Flit Mode does not exist there; the raw findings still hold it)"),
     ("fault 6.0: Flit Sequence Number 0 on a Payload flit (`--fault seq0@0`) on `usercodeGen6`", "`PHY6-DLP-02` reported at 6.0, not reported at 1.0 .. 5.0"),
 ];

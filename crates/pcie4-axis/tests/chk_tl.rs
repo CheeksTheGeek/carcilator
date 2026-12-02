@@ -969,6 +969,20 @@ fn cpl_timeout_is_not_reported_for_a_completed_request_a_disabled_timer_or_a_res
     tb.clean();
 }
 
+/// The Avalon-ST / AXI4-Stream request check (`tlprules::check_request_at`): the contiguous Byte Enables rule is Base 2.0 text, so a 3 DW Memory Read with
+/// First DW BE 0101b is a byte enable finding from 2.0 on and none at 1.0 (the other byte enable rules are 1.0 text).
+#[test]
+fn the_request_check_judges_contiguous_byte_enables_from_2_0() {
+    use pcie4_axis::tlprules::{Class, check_request_at};
+    // Fmt 000 (3 DW header, no data), Type 00000 (MRd), Length 3; Requester ID 0, Tag 1, Last DW BE 1111b, First DW BE 0101b; address 0x1000
+    let hdr = [3u32, 1 << 8 | 0xf << 4 | 0b0101, 0x1000];
+    for rev in SpecRev::ALL {
+        let found: Vec<Class> = check_request_at(&hdr, rev).iter().map(|f| f.class).collect();
+        let want = if rev >= SpecRev::V2_0 { vec![Class::Be] } else { vec![] };
+        assert_eq!(found, want, "at spec_rev {rev}");
+    }
+}
+
 #[test]
 fn neg_core_tag_reuse() {
     let (mut tb, _) = w128();

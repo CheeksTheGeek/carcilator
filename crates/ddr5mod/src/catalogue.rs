@@ -28,6 +28,8 @@ pub fn rules_md() -> String {
     s += &rows(crate::ts5111::TsRule::ALL, |r| r.text(), |r| r.src());
     s += "\n## DDR5CKD01 clock driver (JESD82-531B)\n\n| ID | Statement | Source |\n|---|---|---|\n";
     s += &rows(crate::ckd::CkdRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## Sideband bus at pin level: I2C / I3C Basic SDR (JESD403-1C)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::i3c::I3cRule::ALL, |r| r.text(), |r| r.src());
     s += "\n## MRDIMM configuration limits (JESD82-542 / 543 / 552 / 553)\n\n| ID | Statement | Source |\n|---|---|---|\n";
     s += &rows(crate::mrdimm::MrRule::ALL, |r| r.text(), |r| r.src());
     s

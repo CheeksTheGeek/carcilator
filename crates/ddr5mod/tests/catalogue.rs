@@ -50,4 +50,5 @@ fn every_rule_id_is_unique_and_cited() {
     audit!(ddr5mod::ts5111::TsRule);
     audit!(ddr5mod::ckd::CkdRule);
     audit!(ddr5mod::mrdimm::MrRule);
+    audit!(ddr5mod::i3c::I3cRule);
 }

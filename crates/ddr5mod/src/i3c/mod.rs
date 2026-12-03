@@ -13,6 +13,7 @@
 
 pub mod ctl;
 pub mod mon;
+pub mod scen;
 pub mod sim;
 pub mod tgt;
 

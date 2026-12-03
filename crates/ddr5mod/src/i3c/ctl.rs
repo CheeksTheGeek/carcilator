@@ -123,7 +123,7 @@ impl Ctl {
         }
     }
     pub fn pending(&self) -> usize {
-        self.ops.len() + self.acts.len()
+        self.ops.len() + self.acts.len() + usize::from(self.listen_until.is_some())
     }
     /// The PEC the controller would append now (CRC-8 over the message bytes of this frame).
     pub fn frame_pec(&self) -> u8 {
@@ -168,8 +168,9 @@ impl Ctl {
         let Some(op) = self.ops.pop_front() else { return false };
         let tm = self.tm;
         if !self.started {
+            // the bus idles for 2 us before the first operation (the monitor needs its first sample, and tBUF)
             self.started = true;
-            self.cursor = self.cursor.max(t);
+            self.cursor = self.cursor.max(t) + 2_000_000;
         }
         self.opn += 1;
         match op {

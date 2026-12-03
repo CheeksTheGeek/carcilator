@@ -31,11 +31,12 @@ pub struct Sim {
     pub step: Ps,
     pub pins: Pins,
     pub contention: u64,
+    tdrv: Vec<Drv>,
 }
 
 impl Sim {
     pub fn new(tm: Timing, step: Ps) -> Sim {
-        Sim { ctl: Ctl::new(tm, step), tgts: Vec::new(), mon: I3cMon::new(), t: 0, step, pins: Pins::IDLE, contention: 0 }
+        Sim { ctl: Ctl::new(tm, step), tgts: Vec::new(), mon: I3cMon::new(), t: 0, step, pins: Pins::IDLE, contention: 0, tdrv: Vec::new() }
     }
     pub fn add<D: SbDev + 'static>(&mut self, t: Tgt<D>) {
         self.tgts.push(Box::new(t));
@@ -45,22 +46,29 @@ impl Sim {
         let mut hd = Drv::Z;
         let mut dd = Drv::Z;
         let mut scl = true;
-        for _ in 0..3 {
+        if self.tdrv.len() != self.tgts.len() {
+            self.tdrv = vec![Drv::Z; self.tgts.len()];
+        }
+        for _ in 0..4 {
             let (s, h) = self.ctl.eval(self.t, self.pins);
             scl = s;
             hd = h;
-            dd = Drv::Z;
+            // every target sees the line as driven by the controller and by the targets' previous drives
             let mut all = vec![h];
+            all.extend(self.tdrv.iter().copied());
             let p0 = Pins { scl, sda: resolve(&all).0 };
-            for tg in &mut self.tgts {
+            dd = Drv::Z;
+            for (i, tg) in self.tgts.iter_mut().enumerate() {
                 let d = tg.eval(self.t, p0);
+                self.tdrv[i] = d;
                 if d.high_pp() {
                     dd = Drv::HIGH;
                 } else if d.low() && !dd.high_pp() {
                     dd = Drv::LOW;
                 }
-                all.push(d);
             }
+            let mut all = vec![h];
+            all.extend(self.tdrv.iter().copied());
             let (sda, cont) = resolve(&all);
             if cont {
                 self.contention += 1;

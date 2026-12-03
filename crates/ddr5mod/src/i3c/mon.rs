@@ -70,10 +70,6 @@ pub struct I3cMon {
     d_chk_done: bool,
 }
 
-fn pp_lim(key_od: (&str, i64), key_pp: (&str, i64), pp: bool) -> i64 {
-    if pp { lim(key_pp.0, key_pp.1) } else { lim(key_od.0, key_od.1) }
-}
-
 impl I3cMon {
     pub fn new() -> I3cMon {
         I3cMon {
@@ -123,6 +119,14 @@ impl I3cMon {
             low_reset: false,
             d_chk_done: false,
         }
+    }
+
+    /// The mode the monitor has rebuilt from the CCCs on the wire.
+    pub fn i3c_mode(&self) -> bool {
+        self.i3c
+    }
+    pub fn pec_enabled(&self) -> bool {
+        self.pec_en
     }
 
     pub fn checks(&self) -> u64 {
@@ -215,7 +219,7 @@ impl I3cMon {
             // tDOUT / tHD:DAT: the first device change after an SCL fall
             if !scl && self.in_frame && !self.d_chk_done && (d.oe || self.d.oe) {
                 let dt = t - self.t_fall;
-                let pp = self.pp_clock() || d.high_pp() || self.d.high_pp();
+                let pp = self.frame_sdr && self.fall_n >= 9;
                 let max = if pp { lim("tdout_max_ps", 12_000) } else { lim("thddat_max_ps", 350_000) };
                 let min = lim("tdout_min_ps", 500);
                 self.ok();
@@ -254,7 +258,7 @@ impl I3cMon {
         let ibi = !rep && d.low() && !self.h.low();
         if rep {
             let pp = self.last_clock_pp;
-            let su = pp_lim(("tsu_sta_od_ps", 260_000), ("tsu_sta_pp_ps", 19_200), pp);
+            let su = if pp { lim("tsu_sta_pp_ps", 19_200) } else { lim("tsu_sta_od_ps", 260_000) };
             self.ok();
             if t - self.t_rise < su {
                 self.v(I3cRule::H3, t, format!("repeated START {} ps after the SCL rise (tSU:STA {su} ps)", t - self.t_rise));
@@ -297,7 +301,7 @@ impl I3cMon {
 
     fn on_stop(&mut self, t: Ps) {
         let pp = self.last_clock_pp;
-        let su = pp_lim(("tsu_sto_od_ps", 260_000), ("tsu_sto_pp_ps", 19_200), pp);
+        let su = if pp { lim("tsu_sto_pp_ps", 19_200) } else { lim("tsu_sto_od_ps", 260_000) };
         self.ok();
         if self.in_frame && t - self.t_rise < su {
             self.v(I3cRule::H3, t, format!("STOP {} ps after the SCL rise (tSU:STO {su} ps)", t - self.t_rise));
@@ -316,7 +320,7 @@ impl I3cMon {
             self.hd_pending = false;
             if let Some(s) = self.t_start {
                 let pp = self.last_clock_pp;
-                let hd = pp_lim(("thd_sta_od_ps", 260_000), ("thd_sta_pp_ps", 38_400), pp);
+                let hd = if pp { lim("thd_sta_pp_ps", 38_400) } else { lim("thd_sta_od_ps", 260_000) };
                 self.ok();
                 if t - s < hd {
                     self.v(I3cRule::H3, t, format!("SCL fall {} ps after the START (tHD:STA {hd} ps)", t - s));
@@ -325,10 +329,10 @@ impl I3cMon {
         } else if self.in_frame {
             self.fall_n += 1;
             let pp = self.pp_clock();
-            let hi = pp_lim(("thigh_od_ps", 260_000), ("thigh_pp_ps", 35_000), pp);
+            let hi = if pp { lim("thigh_pp_ps", 35_000) } else { lim("thigh_od_ps", 260_000) };
             self.ok();
             if t - self.t_rise < hi {
-                self.v(I3cRule::H2, t, format!("SCL high {} ps (tHIGH {hi} ps)", t - self.t_rise));
+                self.v(I3cRule::H2, t, format!("SCL high {} ps (tHIGH {hi} ps) after clock {}", t - self.t_rise, self.rise_n));
             }
         }
         self.t_fall = t;
@@ -347,17 +351,17 @@ impl I3cMon {
         if self.rise_n > 9 && (self.h.high_pp() || self.d_pre.high_pp()) {
             self.frame_sdr = true;
         }
-        let lo = pp_lim(("tlow_od_ps", 500_000), ("tlow_pp_ps", 35_000), pp && self.rise_n > 9);
+        let lo = if pp && self.rise_n > 9 { lim("tlow_pp_ps", 35_000) } else { lim("tlow_od_ps", 500_000) };
         self.ok();
         if !self.hd_pending && t - self.t_fall < lo {
-            self.v(I3cRule::H1, t, format!("SCL low {} ps (tLOW {lo} ps)", t - self.t_fall));
+            self.v(I3cRule::H1, t, format!("SCL low {} ps (tLOW {lo} ps) clock {}", t - self.t_fall, self.rise_n));
         }
         // controller data set-up
         if self.h.oe && self.t_h_chg > self.t_fall {
-            let su = pp_lim(("tsu_dat_od_ps", 50_000), ("tsu_dat_pp_ps", 8_000), pp && self.rise_n > 9);
+            let su = if pp && self.rise_n > 9 { lim("tsu_dat_pp_ps", 8_000) } else { lim("tsu_dat_od_ps", 50_000) };
             self.ok();
             if t - self.t_h_chg < su {
-                self.v(I3cRule::H5, t, format!("controller SDA changed {} ps before the SCL rise (tSU:DAT {su} ps)", t - self.t_h_chg));
+                self.v(I3cRule::H5, t, format!("controller SDA changed {} ps before the SCL rise (tSU:DAT {su} ps) clock {}", t - self.t_h_chg, self.rise_n));
             }
         }
         self.last_clock_pp = pp && self.rise_n > 9;
@@ -381,7 +385,7 @@ impl I3cMon {
             if self.ibi_frame {
                 return;
             }
-            if self.bcast_frame && self.ack {
+            if self.ack && (self.bcast_frame || self.i3c) {
                 self.frame_sdr = true;
             }
             self.sh = 0;

@@ -143,6 +143,29 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | CKD-O3 | in reset (DRST_n LOW) the output clocks are LOW | JESD82-531B.02 4.3 (defined here: LOW) |
 | CKD-O4 | in a PLL mode the outputs follow the input only after tSTAB since the clock started; during tSTAB the output is unknown (don't care) | JESD82-531B.02 4.2.2 notes 5, 6 (tSTAB value defined here) |
 
+## Sideband bus at pin level: I2C / I3C Basic SDR (JESD403-1C)
+
+| ID | Statement | Source |
+|---|---|---|
+| I3C-H1 | SCL low pulse shorter than tLOW (open drain 500 ns, push-pull 35 ns) | JESD403-1C Table 37 (tLOW, note 15) |
+| I3C-H2 | SCL high pulse shorter than tHIGH (open drain 260 ns, push-pull 35 ns) | JESD403-1C Table 37 (tHIGH, note 15) |
+| I3C-H3 | START / repeated START / STOP timing: tSU:STA, tHD:STA, tSU:STO (open drain 260 ns each, push-pull 19.2 / 38.4 / 19.2 ns) | JESD403-1C Table 37 (tSU:STA, tHD:STA, tSU:STO, note 9) |
+| I3C-H4 | START earlier than tBUF (500 ns) after a STOP | JESD403-1C Table 37 (tBUF) |
+| I3C-H5 | controller SDA change closer than tSU:DAT to the SCL rise (open drain 50 ns, push-pull 8 ns) | JESD403-1C Table 37 (tSU:DAT) |
+| I3C-H6 | T bit of a controller-written byte is not the odd parity of the byte while parity checking is enabled | JESD403-1C 3.6.1 (odd parity; the host shall always send the parity on the T bit) |
+| I3C-H7 | PEC byte of a controller write differs from the CRC-8 (x^8 + x^2 + x + 1, seed 0) of the message bytes while PEC is enabled | JESD403-1C 3.6.2, 3.5.2.1 |
+| I3C-H8 | SDA driven high push-pull by the controller in the open-drain phase (address byte and its ACK bit) | JESD403-1C 3.6 (only the first byte after START and the ACK/NACK bit are open drain) |
+| I3C-H9 | a repeated START (instead of a STOP) right after ENEC, DISEC, SETAASA, RSTDAA or SETHID, or between a direct CCC and a broadcast CCC | JESD403-1C 3.5 (a host shall issue a STOP in the following conditions) |
+| I3C-D1 | device SDA output delay after the SCL fall outside tDOUT / tHD:DAT (push-pull 0.5 ... 12 ns, open drain 0.5 ... 350 ns) | JESD403-1C Table 37 (tDOUT, tHD:DAT) |
+| I3C-D2 | device drives SDA high push-pull in the open-drain phase (address ACK / NACK) | JESD403-1C 3.6, 3.5 (the ACK bit is open drain) |
+| I3C-D3 | SDA contention: one agent drives high push-pull while another drives low | JESD403-1C 3.5 (hand-off from the address ACK to push-pull data) |
+| I3C-D4 | T bit of a device-driven I3C byte: 1 while more data follows (the burst continues), 0 on the last byte of a response | JESD403-1C 3.6 Tables 24~29 (T = 0 on the last byte / PEC) |
+| I3C-D5 | PEC byte of a device read differs from the CRC-8 of the message bytes while PEC is enabled | JESD403-1C 3.6.2 |
+| I3C-D6 | a write with a parity or PEC error takes effect (the device shall discard the transaction until STOP) | JESD403-1C 3.7.2 |
+| I3C-D7 | GETSTATUS does not report the parity error (bit 5) or PEC error (bit 15), or clears it by itself | JESD403-1C 3.5.2.5 Table 10, 3.7.2 |
+| I3C-D8 | in-band interrupt: first data byte after the address is not the MDB 0x00, or the interrupt is sent while disabled (ENEC) or in I2C mode | JESD403-1C 3.5.3, 3.5.2.2 |
+| I3C-D9 | after SCL low for tTIMEOUT (50 ms) the device is not back in the power-on state (I2C mode, PEC disabled, IBI disabled, errors cleared) | JESD403-1C 3.3.1, Table 10 (PEC_ERR cleared by timeout reset) |
+
 ## MRDIMM configuration limits (JESD82-542 / 543 / 552 / 553)
 
 | ID | Statement | Source |

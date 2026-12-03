@@ -13,7 +13,7 @@ use super::Ps;
 pub enum TgtFault {
     /// D1: the SDA outputs follow the SCL fall 20 ns late (> tDOUT max 12 ns).
     LateOut,
-    /// D2: the address ACK is driven high push-pull / NACK as a push-pull high.
+    /// D2: a NACK of the own address is driven push-pull high.
     AckPushPull,
     /// D3: the device keeps driving push-pull for a bit after the controller took the bus back (one extra bit past the T bit).
     HoldBus,
@@ -382,6 +382,14 @@ impl<D: SbDev> Tgt<D> {
 
     fn on_start(&mut self, t: Ps) {
         let rep = self.ph != Ph::Idle;
+        if self.fault == Some(TgtFault::HoldBus) && self.cur.high_pp() {
+            // defect: the device is slow to let go of the bus (released one output delay after the START)
+            self.pend.clear();
+            self.drive(t, Drv::Z);
+        } else {
+            self.cur = Drv::Z;
+            self.pend.clear();
+        }
         if rep {
             self.finish_frame(t, false);
             if self.rd && self.sdr && self.ph == Ph::Rd {
@@ -395,8 +403,6 @@ impl<D: SbDev> Tgt<D> {
         self.ph = Ph::Addr;
         self.clk = 0;
         self.sh = 0;
-        self.cur = Drv::Z;
-        self.pend.clear();
         self.ignore = false;
         self.ack_next = None;
         self.wbuf.clear();
@@ -461,19 +467,13 @@ impl<D: SbDev> Tgt<D> {
                     }
                 }
             }
-            Ph::AddrAck => {
-                // defect D2: at the SCL rise of the ACK clock the device switches to push-pull and drives high
-                if self.clk == 9 && self.ack_next == Some(true) && self.fault == Some(TgtFault::AckPushPull) {
-                    self.cur = Drv::HIGH;
-                }
-            }
             Ph::IbiData => {
                 if self.clk == 9 {
                     self.cur = Drv::Z;
                     self.pend.clear();
                 }
             }
-            Ph::IbiAck | Ph::Skip | Ph::Idle => {
+            Ph::IbiAck | Ph::Skip | Ph::Idle | Ph::AddrAck => {
                 if self.ph == Ph::IbiAck && self.clk == 9 {
                     self.ctl_ack = !sda;
                 }
@@ -546,6 +546,10 @@ impl<D: SbDev> Tgt<D> {
                     // start of the ACK clock
                     if self.ack_next == Some(true) {
                         self.drive(t, Drv::LOW);
+                    } else if self.fault == Some(TgtFault::AckPushPull) && self.dev.addr7() == Some(self.sh >> 1) {
+                        // defect D2: the NACK of the own address is driven push-pull high instead of being left to the pull-up
+                        // (after the controller has released SDA: no contention, within tHD:DAT)
+                        self.pend.push((t + 150_000, Drv::HIGH));
                     }
                 } else if self.clk == 9 {
                     self.drive(t, Drv::Z);
@@ -771,7 +775,9 @@ impl<D: SbDev> Tgt<D> {
         }
         let mut data = vec![0x00u8];
         if self.fault == Some(TgtFault::BadMdb) {
+            // defect: the payload byte comes first and the MDB last
             data = pl.clone();
+            data.push(0x00);
         } else {
             data.extend_from_slice(&pl);
         }

@@ -110,7 +110,7 @@ pub fn feature(r: Rule) -> &'static str {
         ActSequence | ActKeepout | ActAfterUpdate => "mst_act",
         SidebandCrc4 | SidebandCrc8 | SidebandFraming | BranchPayload | BranchRad => "mst_sideband",
         EcfFraming => "mst_ecf",
-        DmAdaptorId | DmRouting | DmSinkHpd | DmHdmiId | DmSupply | DmPinMap | DmPwrUser => "dual_mode",
+        DmAdaptorId | DmRouting | DmSinkHpd | DmHdmiId | DmSupply | DmPinMap | DmPwrUser | DmTmdsClock => "dual_mode",
         FeatureNotInRevision => "aux_manchester",
     }
 }

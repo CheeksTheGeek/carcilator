@@ -100,6 +100,11 @@ pub fn neg(r: Rule) -> BTreeSet<Rule> {
             c.pin_map(0, [0, 1, 2, 3], [0, 1]);
             rules(&c)
         }
+        Rule::DmTmdsClock => {
+            let mut c = DmChk::new(Some(Adaptor::Hdmi));
+            c.tmds_clock(0, 165_001);
+            rules(&c)
+        }
         Rule::DmPwrUser => {
             let mut c = DmChk::new(None);
             c.pwr_user(0, true, true, true);

@@ -57,7 +57,14 @@ pub struct HdmiLinkSink {
     cfg: CheckCfg,
     prev: Vec<(bool, usize)>,
     clocks: u64,
+    /// The TMDS clock measured on the wire: every 256 clocks the rate over the last 256 periods, in kHz (`tmds_khz` output, 0 until the first measurement).
+    o_khz: usize,
+    t_win: Option<u64>,
+    khz: u64,
 }
+
+/// Clocks per measurement window of the TMDS clock rate.
+const KHZ_WINDOW: u64 = 256;
 
 impl Foreign for HdmiLinkSink {
     const CLOCKED: bool = true;
@@ -117,6 +124,9 @@ impl Foreign for HdmiLinkSink {
             i_epoch: idx_in(init, "epoch"),
             prev: Vec::new(),
             clocks: 0,
+            o_khz: idx_out(init, "tmds_khz"),
+            t_win: None,
+            khz: 0,
         }
     }
 
@@ -124,6 +134,7 @@ impl Foreign for HdmiLinkSink {
         io.set_output(self.o_viol, 0);
         io.set_output(self.o_frames, 0);
         io.set_output(self.o_hdmi, 0);
+        io.set_output(self.o_khz, 0);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -155,6 +166,14 @@ impl Foreign for HdmiLinkSink {
                 self.chk.step(now, t);
                 self.sink.step(t);
                 self.clocks += 1;
+                if self.clocks % KHZ_WINDOW == 1 {
+                    // the window starts at this edge; the previous window ended at it
+                    if let Some(t0) = self.t_win.replace(now)
+                        && now > t0
+                    {
+                        self.khz = (KHZ_WINDOW * 1_000_000_000 + (now - t0) / 2) / (now - t0);
+                    }
+                }
                 let name = self.rep.name.clone();
                 while self.printed < self.chk.violations.len() {
                     let v = &self.chk.violations[self.printed];
@@ -172,6 +191,7 @@ impl Foreign for HdmiLinkSink {
         io.set_output(self.o_viol, self.rep.total.min(0xFFFF_FFFF));
         io.set_output(self.o_frames, self.sink.frames_done() as u64);
         io.set_output(self.o_hdmi, u64::from(self.sink.hdmi_mode));
+        io.set_output(self.o_khz, self.khz);
     }
 }
 

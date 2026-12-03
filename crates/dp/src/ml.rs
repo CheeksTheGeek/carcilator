@@ -147,6 +147,16 @@ pub enum MlFault {
     ProgFieldId,
 }
 
+/// Which framing the encoder uses (DP 1.1 2.2.1.1 / 2.2.1.2): `Follow` the ENHANCED_FRAME_EN the link configuration wrote (`SstEnc::set_enhanced`, kept up to date by `Link`), or force one of
+/// them (a test of a source that disagrees with its own link configuration).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Framing {
+    #[default]
+    Follow,
+    Default,
+    Enhanced,
+}
+
 #[derive(Clone, Debug)]
 pub struct SstCfg {
     pub lanes: usize,
@@ -165,11 +175,12 @@ pub struct SstCfg {
     pub skew: usize,
     /// BS sequences between two SR sequences (512, DP2 3.1.6; a test hook).
     pub sr_period: u64,
+    pub framing: Framing,
 }
 
 impl Default for SstCfg {
     fn default() -> Self {
-        SstCfg { lanes: 4, tu: 32, valid: 20, hblank: 40, interlace: 0, field_extra: [0; 2], video: Video::default(), fault: MlFault::None, idle_period: 8192, skew: 2, sr_period: 512 }
+        SstCfg { lanes: 4, tu: 32, valid: 20, hblank: 40, interlace: 0, field_extra: [0; 2], video: Video::default(), fault: MlFault::None, idle_period: 8192, skew: 2, sr_period: 512, framing: Framing::Follow }
     }
 }
 
@@ -226,6 +237,8 @@ pub struct SstEnc {
     q: VecDeque<Cycle>,
     lane: [LaneTx; 4],
     bs_count: u64,
+    /// ENHANCED_FRAME_EN as the link configuration set it (true until told otherwise).
+    enhanced: bool,
     /// Next line of the frame (0..vtotal) or of the field when interlaced, and the field (0 top, 1 bottom).
     y: usize,
     fld: usize,
@@ -240,11 +253,24 @@ pub struct SstEnc {
 impl SstEnc {
     pub fn new(cfg: SstCfg) -> SstEnc {
         let lane = std::array::from_fn(|l| LaneTx { scr: Scr8::default(), hist: [Sym::d(0); 3], delay: std::iter::repeat_n(Sym::d(0), cfg.skew * l).collect() });
-        SstEnc { cfg, mode: Mode::Off, q: VecDeque::new(), lane, bs_count: 0, y: 0, fld: 0, frames: 0, tps_idx: 0, n: 0, fault_done: false, next_mode: None }
+        SstEnc { cfg, mode: Mode::Off, q: VecDeque::new(), lane, bs_count: 0, enhanced: true, y: 0, fld: 0, frames: 0, tps_idx: 0, n: 0, fault_done: false, next_mode: None }
     }
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    fn enhanced_now(&self) -> bool {
+        match self.cfg.framing {
+            Framing::Follow => self.enhanced,
+            Framing::Default => false,
+            Framing::Enhanced => true,
+        }
+    }
+
+    /// ENHANCED_FRAME_EN of the link configuration (DPCD 00101h bit 7).
+    pub fn set_enhanced(&mut self, e: bool) {
+        self.enhanced = e;
     }
 
     pub fn set_mode(&mut self, m: Mode) {
@@ -297,6 +323,10 @@ impl SstEnc {
         let a = Sym::k(if sr { SR } else { BS });
         let f = Sym::k(BF);
         out.push(Self::all(a));
+        if !self.enhanced_now() {
+            // the default framing mode: BS and SR are single symbols (DP 1.1 Table 2-1)
+            return;
+        }
         out.push(Self::all(f));
         if self.cfg.fault == MlFault::BsSeq && !self.fault_done && self.bs_count == 2 {
             self.fault_done = true;
@@ -533,6 +563,7 @@ impl SstEnc {
         let c = self.q.pop_front().unwrap();
         self.n += 1;
         let scr_on = !matches!(self.mode, Mode::Tps(1..=3)) && self.mode != Mode::Off;
+        let enhanced = self.enhanced_now();
         let mut out = [Sym::default(); 4];
         for (l, o) in out.iter_mut().enumerate().take(self.cfg.lanes) {
             let lt = &mut self.lane[l];
@@ -542,7 +573,8 @@ impl SstEnc {
             let first = lt.hist[0];
             lt.hist = [lt.hist[1], lt.hist[2], s];
             // the last symbol of an SR sequence (a K28.0 whose symbol three earlier was a K28.0) resets the scrambler
-            if scr_on && s == Sym::k(SR) && first == Sym::k(SR) {
+            // (in the default framing mode the SR is a single symbol and resets at once)
+            if scr_on && s == Sym::k(SR) && (!enhanced || first == Sym::k(SR)) {
                 lt.scr.reset();
             }
             lt.delay.push_back(sc);

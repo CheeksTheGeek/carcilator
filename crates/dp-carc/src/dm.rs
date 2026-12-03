@@ -5,9 +5,12 @@
 //! The I2C bus is judged at wire level: a passive decoder reads the resolved SCL / SDA of the device and the adaptor and reports the ID read (the bytes the adaptor drove).
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
-use dp::connoff::ConnOff;
+use dp::aux::{self, Burst, Rep, Req, Rx, Side, Tx, UI_PS};
+use dp::chk::Checker;
+use dp::connoff::{ConnOff, ENTRY_REQUESTED, ESI0};
 use dp::dual::{Adaptor, AdaptorDdc, DmChk, ID, ID_ADDR7, Mode, Supply, ca_det_mv};
 use periph::i2c::controller::Bus;
+use std::collections::VecDeque;
 
 const PRINT_LIMIT: usize = 40;
 const EDID_LEN: usize = 128;
@@ -78,6 +81,17 @@ impl Decoder {
     }
 }
 
+/// The upstream device's side of the AUX_CH: a queue of requests, the burst on the line, the request waiting for its reply, and the receiver of the sink's bursts.
+struct Master {
+    queue: VecDeque<(u64, Req)>,
+    tx: Option<Tx>,
+    waiting: Option<(Req, u64, u64)>,
+    rx: Rx,
+    irq_t: Option<u64>,
+    wrote: bool,
+    lost: u64,
+}
+
 pub struct DmPort {
     name: String,
     sink_role: bool,
@@ -85,10 +99,15 @@ pub struct DmPort {
     co_role: bool,
     co: ConnOff,
     clear_us: u64,
-    co_req_at: Option<u64>,
-    co_clr: bool,
-    i_co_req: usize,
-    o_co_clr: usize,
+    /// The upstream device's AUX_CH master (the request and the clear of CONNECTED_OFF_ENTRY_REQUESTED are DPCD accesses of the AUX_CH: reads and a write of 02005h) and the AUX line checker.
+    m: Master,
+    achk: Checker,
+    aux_txns: u64,
+    i_auxs_o: usize,
+    i_auxs_oe: usize,
+    o_aux_i: usize,
+    o_aux_ie: usize,
+    aux_level: Option<bool>,
     adaptor: Option<Adaptor>,
     dev: AdaptorDdc,
     edid: Vec<u8>,
@@ -132,6 +151,14 @@ pub struct DmPort {
     reported: bool,
     done_at: Option<u64>,
     ca_judged: bool,
+    /// The TMDS side (README section 37): the source's TMDS enable, its refusal, the clock the link receiver measured on the wire, and what was seen.
+    i_tmds_en: usize,
+    i_tmds_ref: usize,
+    i_tmds_khz: usize,
+    tmds_seen: bool,
+    tmds_refused: bool,
+    tmds_khz: u64,
+    reg_reads: u64,
 }
 
 fn adaptor_of(v: i64) -> Option<Adaptor> {
@@ -154,7 +181,20 @@ impl Foreign for DmPort {
         let edid: Vec<u8> = (0..EDID_LEN as u32).map(|i| (i * 3) as u8).collect();
         let ad_fault = init.plusarg("DP_ADFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) != 0;
         // an adaptor that is not plugged still needs a device object: a DVI one (it never answers at 80h)
-        let dev = AdaptorDdc::new(adaptor.unwrap_or(Adaptor::Dvi), ad_fault && adaptor.is_some(), &edid);
+        let mut dev = AdaptorDdc::new(adaptor.unwrap_or(Adaptor::Dvi), ad_fault && adaptor.is_some(), &edid);
+        // `+DP_ADAPTYPE=2`: a type 2 adaptor (REG_ADAPTOR_ID A0h), `=3` an LSPCON (A8h), reporting `+DP_MAXCLK=n` (decimal, units of 2.5 MHz, default 120 = 300 MHz; 66 = 0x42 = 165 MHz,
+        // 136 = 0x88 = 340 MHz, 0 and 255 report no limit) in register 1Dh (Linux drm_dp_dual_mode_helper, defined here: DP++ standard not in hand); `+DP_ADAID=n` (decimal) sets
+        // REG_ADAPTOR_ID to any value (a source takes everything but 160 / 168 for a type 1 adaptor); `+DP_ADAPTYPE=1` (default) reads 00h.
+        let maxclk = pa("DP_MAXCLK=", 120) as u8;
+        let adaid = match pa("DP_ADAPTYPE=", 1) {
+            2 => Some(dp::dual::ADAPTOR_ID_TYPE2),
+            3 => Some(dp::dual::ADAPTOR_ID_LSPCON),
+            _ => None,
+        }
+        .or_else(|| init.plusarg("DP_ADAID=").and_then(|v| v.parse::<u8>().ok()));
+        if let Some(id) = adaid {
+            dev = dev.with_adaptor_id(id, maxclk);
+        }
         let pin = |n: &str, d: u32| init.plusarg(n).and_then(|v| v.parse::<u32>().ok()).unwrap_or(d) != 0;
         DmPort {
             name: init.instance.to_string(),
@@ -162,14 +202,26 @@ impl Foreign for DmPort {
             co_role: role == 2,
             co: ConnOff::new(),
             clear_us: init.plusarg("DP_CLEAR_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(500_000),
-            co_req_at: None,
-            co_clr: false,
-            i_co_req: idx_in(init, "co_req"),
-            o_co_clr: idx_out(init, "co_clr"),
+            m: Master { queue: VecDeque::new(), tx: None, waiting: None, rx: Rx::default(), irq_t: None, wrote: false, lost: 0 },
+            achk: {
+                // the DUT is the sink: the source's own bursts are not judged, the sink's replies and the transaction syntax are
+                let mut c = Checker::new(4);
+                c.dut_is_sink = true;
+                c
+            },
+            aux_txns: 0,
+            i_auxs_o: idx_in(init, "auxs_o"),
+            i_auxs_oe: idx_in(init, "auxs_oe"),
+            o_aux_i: idx_out(init, "aux_i"),
+            o_aux_ie: idx_out(init, "aux_ie"),
+            aux_level: None,
             adaptor,
             dev,
             edid,
-            chk: DmChk::new(adaptor),
+            chk: match adaid {
+                Some(id) => DmChk::new(adaptor).with_adaptor_id(id, maxclk),
+                None => DmChk::new(adaptor),
+            },
             dec: Decoder::default(),
             pin13_h: pin("DP_PIN13=", 0),
             pin14_h: pin("DP_PIN14=", 0),
@@ -207,6 +259,13 @@ impl Foreign for DmPort {
             reported: false,
             done_at: None,
             ca_judged: false,
+            i_tmds_en: idx_in(init, "tmds_en"),
+            i_tmds_ref: idx_in(init, "tmds_ref"),
+            i_tmds_khz: idx_in(init, "tmds_khz"),
+            tmds_seen: false,
+            tmds_refused: false,
+            tmds_khz: 0,
+            reg_reads: 0,
         }
     }
 
@@ -263,6 +322,24 @@ impl Foreign for DmPort {
             }
         }
         self.mode_v = mode_v;
+        // the TMDS stream of a source in DVI / HDMI mode: started (or refused), and the clock the link receiver measured on the wire judged against the adaptor's limit
+        if u(self.i_tmds_en) & 1 != 0 {
+            if !self.tmds_seen {
+                // the source starts its TMDS output: the adaptor's TMDS_OEN bit 0 (TMDS_DISABLE) must be 0 by now
+                self.chk.tmds_output(t, self.dev.id.beh.tmds_disabled());
+            }
+            self.tmds_seen = true;
+        }
+        if u(self.i_tmds_ref) & 1 != 0 {
+            self.tmds_refused = true;
+        }
+        let khz = u(self.i_tmds_khz);
+        if self.tmds_seen && khz != 0 && khz != self.tmds_khz && self.chk.tmds_judged < 3 {
+            self.chk.tmds_clock(t, khz);
+        }
+        if khz != 0 {
+            self.tmds_khz = khz;
+        }
         if hpd != self.hpd {
             self.hpd = hpd;
             if self.sink_role {
@@ -273,7 +350,7 @@ impl Foreign for DmPort {
             }
         }
         if self.co_role {
-            self.connected_off(t, u(self.i_co_req) & 1 != 0, done);
+            self.connected_off(t, u(self.i_auxs_oe) & 1 != 0, u(self.i_auxs_o) & 1 != 0, done);
         }
         if pwr_v && !self.pwr_v {
             self.chk.pwr_user(t, self.pin13_h, self.pin14_h, pwr_en);
@@ -294,31 +371,81 @@ impl DmPort {
         io.set_output(self.o_sda, u64::from(self.bus.sda));
         io.set_output(self.o_pin13, u64::from(self.pin13_h));
         io.set_output(self.o_pin14, u64::from(self.pin14_h));
-        io.set_output(self.o_co_clr, u64::from(self.co_clr));
+        io.set_output(self.o_aux_i, u64::from(self.aux_level.unwrap_or(false)));
+        io.set_output(self.o_aux_ie, u64::from(self.aux_level.is_some()));
     }
 
-    /// The upstream device of the CONNECTED_OFF run: the request is seen, cleared `clear_us` later (never when 0), and the end of the sequence is judged.
-    fn connected_off(&mut self, t: u64, req: bool, done: bool) {
-        if req && self.co_req_at.is_none() {
-            self.co_req_at = Some(t);
-            self.co.request(t);
-        }
-        if let Some(t0) = self.co_req_at
-            && self.clear_us != 0
-            && !self.co_clr
-            && t >= t0 + self.clear_us * 1_000_000
+    /// The upstream device of the CONNECTED_OFF run, over the AUX_CH: after the IRQ_HPD it reads 02005h; when the request bit is set it writes 1 to the bit `clear_us` after the IRQ_HPD
+    /// (never when 0) and reads the register back. Every transaction is judged by `ConnOff` and, as AUX syntax / timing, by the AUX checker.
+    fn connected_off(&mut self, t: u64, auxs_oe: bool, auxs_o: bool, done: bool) {
+        self.co.tick(t);
+        if let Some(t0) = self.co.irq_at()
+            && self.m.irq_t.is_none()
         {
-            self.co_clr = true;
-            self.co.upstream_clear(t);
+            self.m.irq_t = Some(t0);
+            self.m.queue.push_back((t + 1_000_000_000, Req::native_read(ESI0, 1)));
         }
+        if let Some(b) = self.m.rx.sample(t, auxs_oe, auxs_o, Side::Sink) {
+            self.on_reply(&b);
+        }
+        // the burst of the request on the line, the next request, a reply that never came
+        if let Some(tx) = &self.m.tx
+            && t >= tx.end
+        {
+            self.m.tx = None;
+        }
+        if let Some((_, _, dl)) = &self.m.waiting
+            && t > *dl
+            && self.m.tx.is_none()
+        {
+            self.m.waiting = None;
+            self.m.lost += 1;
+        }
+        if self.m.tx.is_none() && self.m.waiting.is_none() && !self.m.rx.busy() && self.m.queue.front().is_some_and(|q| q.0 <= t) {
+            let (_, req) = self.m.queue.pop_front().unwrap_or_default();
+            let body = req.to_bytes();
+            let tx = Tx::new(t, &body, 28, UI_PS);
+            self.achk.burst(&Burst::new(Side::Source, t, &body, 28, UI_PS));
+            self.m.waiting = Some((req, tx.end, tx.end + 5_000_000_000));
+            self.m.tx = Some(tx);
+        }
+        self.aux_level = self.m.tx.as_ref().and_then(|x| x.at(t));
         if done && self.done_at.is_none() {
             self.co.finish(t);
         }
         self.chk.viol.append(&mut self.co.viol);
+        for v in self.achk.viol.drain(..) {
+            self.chk.viol.push((v.rule, v.msg));
+        }
+    }
+
+    fn on_reply(&mut self, b: &Burst) {
+        self.achk.burst(b);
+        let d = aux::decode(b);
+        let Some((req, rend, _)) = self.m.waiting.take() else { return };
+        let rep = if d.sync_end && d.stop && d.bits.is_multiple_of(8) { Rep::parse(&d.body) } else { None };
+        let Some(rep) = rep else {
+            self.m.lost += 1;
+            return;
+        };
+        self.aux_txns += 1;
+        self.co.aux(rend, &req, &rep);
+        if req.is_read() && rep.native == 0 {
+            if rep.data.first().is_some_and(|v| v & ENTRY_REQUESTED != 0) && self.clear_us != 0 && !self.m.wrote {
+                self.m.wrote = true;
+                let at = self.m.irq_t.unwrap_or(b.end) + self.clear_us * 1_000_000;
+                self.m.queue.push_back((at, Req::native_write(ESI0, &[ENTRY_REQUESTED])));
+            }
+        } else if req.is_write() {
+            self.m.queue.push_back((b.end + 100_000_000, Req::native_read(ESI0, 1)));
+        }
     }
 
     fn on_txn(&mut self, t: u64, tx: Txn) {
-        if tx.addr == (ID_ADDR7 << 1) | 1 {
+        if tx.addr == (ID_ADDR7 << 1) | 1 && tx.acked && tx.data.len() == 1 {
+            // a one byte read at 81h: a register of the adaptor behind the ID (type, maximum TMDS clock)
+            self.reg_reads += 1;
+        } else if tx.addr == (ID_ADDR7 << 1) | 1 {
             // a read of the 16 byte ID at 81h
             self.chk.id_read(t, tx.acked, &tx.data);
             if tx.acked && tx.data == ID {
@@ -346,11 +473,13 @@ impl DmPort {
         let mut ids: Vec<&str> = self.chk.viol.iter().map(|v| v.0.id()).collect();
         ids.sort_unstable();
         ids.dedup();
-        if nl > 0 {
+        if nl == 0 && self.m.lost > 0 {
+            io.print(&format!("DP E2E FAIL [{}]: {} AUX request(s) without a valid reply\n", self.name, self.m.lost));
+        } else if nl > 0 {
             io.print(&format!("DP E2E FAIL [{}]: dual-mode violations {nl}\n", self.name));
         } else {
             io.print(&format!(
-                "DP E2E PASS [{}] id_reads={} id_ok={} edid_ok={} modes={} mode_dp={} mode_dvi={} mode_hdmi={} co_entered={} co_timed_out={} link_violations=0\n",
+                "DP E2E PASS [{}] id_reads={} id_ok={} edid_ok={} modes={} mode_dp={} mode_dvi={} mode_hdmi={} co_entered={} co_timed_out={} aux_txns={} co_bit_reads={} co_clears={} reg_reads={} tmds_started={} tmds_refused={} tmds_khz={} tmds_judged={} link_violations=0\n",
                 self.name,
                 self.chk.id_reads,
                 self.id_ok,
@@ -360,10 +489,21 @@ impl DmPort {
                 u64::from(self.chk.mode == Mode::Dvi),
                 u64::from(self.chk.mode == Mode::Hdmi),
                 self.co.entered,
-                self.co.timed_out
+                self.co.timed_out,
+                self.aux_txns,
+                self.co.bit_reads,
+                self.co.clears,
+                self.reg_reads,
+                u64::from(self.tmds_seen),
+                u64::from(self.tmds_refused),
+                self.tmds_khz,
+                self.chk.tmds_judged
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));
-        io.finish();
+        // with a TMDS stream running the link receiver (the HDMI sink, which checks the frames and the InfoFrames) ends the run
+        if !self.tmds_seen {
+            io.finish();
+        }
     }
 }

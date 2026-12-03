@@ -462,9 +462,12 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         Rule::PowerStateValue | Rule::WakeRetry | Rule::WakeLatency | Rule::WakeGrant | Rule::LinkAfterWake | Rule::LttprWakeRequest => pwr_neg::neg(r),
         Rule::ConnectedOff => {
             let mut c = dp::connoff::ConnOff::new();
-            c.request(0);
-            c.upstream_clear(500_000_000_000);
+            // an IRQ_HPD pulse, the upstream device clears the request over the AUX_CH, then HPD is de-asserted although the sink is in CONNECTED_OFF
+            c.hpd(0, false);
+            c.hpd(750_000_000, true);
+            c.aux(500_000_000_000, &dp::aux::Req::native_write(dp::connoff::ESI0, &[dp::connoff::ENTRY_REQUESTED]), &dp::aux::Rep::ack(&[]));
             c.hpd(1_000_000_000_000, false);
+            c.finish(1_010_000_000_000);
             c.viol.iter().map(|v| v.0).collect()
         }
         Rule::PrVscPayload | Rule::PrConfig | Rule::PrEntry | Rule::PrVscTiming | Rule::PrFullFrame | Rule::PrSuTiming | Rule::PrCrc | Rule::PrSinkRegs => pr_neg::neg(r),
@@ -487,7 +490,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::SbOutstanding
         | Rule::SbBufferStart
         | Rule::SbReadyClear => sb_neg::neg(r),
-        Rule::AllocTable128 | Rule::ActLlcp128 | Rule::VcpfFill128 | Rule::PbnSlots128 | Rule::DmAdaptorId | Rule::DmRouting | Rule::DmSinkHpd | Rule::DmHdmiId | Rule::DmSupply | Rule::DmPinMap | Rule::DmPwrUser | Rule::FeatureNotInRevision => new_neg::neg(r),
+        Rule::AllocTable128 | Rule::ActLlcp128 | Rule::VcpfFill128 | Rule::PbnSlots128 | Rule::DmAdaptorId | Rule::DmRouting | Rule::DmSinkHpd | Rule::DmHdmiId | Rule::DmSupply | Rule::DmPinMap | Rule::DmPwrUser | Rule::DmTmdsClock | Rule::FeatureNotInRevision => new_neg::neg(r),
         Rule::InterlaceFlag | Rule::FieldId | Rule::FieldLines | Rule::InterlaceMsa => ilace_neg::neg(r),
         Rule::AudioSubframe | Rule::AudioPreamble | Rule::AudioParity | Rule::InfoFrameBody | Rule::InfoFrameReserved | Rule::AudioInfoRef => audio_neg::neg(r),
         Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),

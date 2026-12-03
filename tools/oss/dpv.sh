@@ -27,11 +27,16 @@ FILES=$(ls "$SRC"/auxch/*.v "$SRC"/idle_pattern_inserter.v "$SRC"/insert_trainin
   "$SRC"/scrambler_reset_inserter.v "$SRC"/skew_channels.v "$SRC"/test_streams/*.v | grep -v "/test_streams/test_source.v$")
 fail=0
 # cfg: name, extra carcilator args, the checker rules the run must show (the documented findings of docs/ref/oss-dpv.md)
-for cfg in ${CFGS:-caps tps12}; do   # (dp11 / video: the non-enhanced-framing limitation of docs/ref/oss-dpv.md, not in the gate)
+for cfg in ${CFGS:-caps tps12 dp11 dp11v}; do
+  VIDEO=0
   case $cfg in
     caps)  G="";            EXPECT="DP-A2 DP-D5 DP-L11 DP-L6" ;;
     tps12) G="-GTPS34=0";   EXPECT="DP-A2 DP-D5 DP-L6" ;;
-    dp11)  G="-GTPS34=0 -GDPCD_REV=17 -GENH_FRAME=0 -GFRAMES=1"; EXPECT="UNKNOWN" ;;
+    # a DPCD 1.1 sink without enhanced framing (the design never uses it): training, then the idle pattern in the default framing (docs/ref/oss-dpv.md)
+    dp11)  G="-GTPS34=0 -GDPCD_REV=17 -GENH_FRAME=0"; EXPECT="DP-A2 DP-L6 DP-M6" ;;
+    # the same link carrying the design's 800x600 video: the sink judges the stream (framing, MSA, scrambling) and compares every received frame with the stream documented in the
+    # design's source (MSA fields, 800 x 600 pixels of CCh); at least one frame must arrive and match
+    dp11v) G="-GTPS34=0 -GDPCD_REV=17 -GENH_FRAME=0 -GFRAMES=2 -GFOREIGN=1 -GWATCH_MS=120"; EXPECT="DP-A2 DP-L6 DP-M11 DP-M6 DP-M7"; VIDEO=1 ;;
     *) echo "unknown config $cfg"; exit 2 ;;
   esac
   export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR_BASE:-$CARCILATOR_TARGET_ROOT/oss-dpv}-$cfg
@@ -50,5 +55,10 @@ for cfg in ${CFGS:-caps tps12}; do   # (dp11 / video: the non-enhanced-framing l
   # the sink must have trained the link (trainings_ok >= 1) and its only complaints are the documented rules
   tr_ok=$(grep -h "^DP E2E" run_$cfg.log | sed -nE 's/.*trainings_ok=([0-9]+).*/\1/p')
   if [ $rc -ne 0 ] || [ "$got" != "$EXPECT" ] || [ "${tr_ok:-0}" -lt 1 ]; then fail=1; fi
+  if [ "$VIDEO" = 1 ]; then
+    # the video itself: frames received, none differing from the documented stream (a frame mismatch is reported in front of the violation count)
+    fr=$(grep -h "^DP E2E" run_$cfg.log | sed -nE 's/.*[( ]frames=([0-9]+).*/\1/p')
+    if [ "${fr:-0}" -lt 1 ] || grep -hE "^DP E2E" run_$cfg.log | grep -qE "differs from the expected|pixel \(|frame has|has [0-9]+ pixels"; then echo "video: frames=${fr:-0} or a frame differs from the documented stream"; fail=1; fi
+  fi
 done
 if [ $fail -eq 0 ]; then echo "OSS dpv: PASS"; else echo "OSS dpv: FAIL"; exit 1; fi

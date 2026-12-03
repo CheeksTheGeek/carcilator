@@ -42,6 +42,10 @@ E_term_hi:+1	E_term_hi	killed	dual:supply_voltages_and_capacitance_to_the_last_g
 E_term_hi:-1	E_term_hi	killed	dual:supply_voltages_and_capacitance_to_the_last_good_value
 E_term_lo:+1	E_term_lo	killed	dual:supply_voltages_and_capacitance_to_the_last_good_value
 E_term_lo:-1	E_term_lo	killed	dual:supply_voltages_and_capacitance_to_the_last_good_value
+E_tmds_cap:+1	E_tmds_cap	killed	dual:the_tmds_clock_limit_of_each_adaptor_type_to_the_last_good_khz
+E_tmds_cap:-1	E_tmds_cap	killed	dual:the_tmds_clock_limit_of_each_adaptor_type_to_the_last_good_khz
+E_tmds_khz:+1	E_tmds_khz	killed	negatives:every_rule_is_caught_by_itself_alone
+E_tmds_khz:-1	E_tmds_khz	killed	dual:the_tmds_clock_limit_of_a_wrong_id_is_the_type_1_limit
 E_vih:+1	E_vih	killed	dual:ca_det_thresholds_are_exact
 E_vih:-1	E_vih	killed	dual:ca_det_thresholds_are_exact
 E_vil:+1	E_vil	killed	dual:ca_det_thresholds_are_exact
@@ -146,6 +150,8 @@ V_mtps:+1	V_mtps	killed	negatives:every_rule_is_caught_by_itself_alone
 V_mtps:-1	V_mtps	killed	negatives:every_rule_is_caught_by_itself_alone
 V_pct:+1	V_pct	killed	negatives:every_rule_is_caught_by_itself_alone
 V_pct:-1	V_pct	killed	v128:the_one_percent_limits_are_exact
+W6_disc_ps:+1	W6_disc_ps	killed	connoff:a_low_of_two_ms_is_an_irq_one_ps_more_is_a_de_assertion
+W6_disc_ps:-1	W6_disc_ps	killed	connoff:a_low_of_two_ms_is_an_irq_one_ps_more_is_a_de_assertion
 W6_slack_ps:+1	W6_slack_ps	killed	connoff:an_uncleared_request_ends_with_hpd_low_between_1s_and_1s_plus_slack
 W6_slack_ps:-1	W6_slack_ps	killed	connoff:an_uncleared_request_ends_with_hpd_low_between_1s_and_1s_plus_slack
 W6_timeout_ps:+1	W6_timeout_ps	killed	connoff:an_uncleared_request_ends_with_hpd_low_between_1s_and_1s_plus_slack
@@ -192,6 +198,7 @@ off:DP-E4	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-E5	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-E6	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-E7	off	killed	negatives:every_rule_is_caught_by_itself_alone
+off:DP-E8	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-F1	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-F10	off	killed	negatives:every_rule_is_caught_by_itself_alone
 off:DP-F11	off	killed	negatives:every_rule_is_caught_by_itself_alone

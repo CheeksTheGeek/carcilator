@@ -12,7 +12,7 @@ HPD is driven by the sink.
 import argparse
 
 PARAMS = {'LANES': 4, 'CODING': 0, 'SINK_RATE': 0x1e, 'SINK_LANES': 4, 'CR_MAX_RATE': 0x1e, 'EQ_MAX_RATE': 0x1e, 'EQ_MAX_LANES': 4, 'NEED_VS': 1, 'NEED_PE': 1,
-          'RD_INTERVAL': 0, 'DPCD_REV': 20, 'ENH_FRAME': 1, 'TPS3': 1, 'TPS4': 1, 'FRAMES': 3, 'HPD_US': 200, 'REPLY_US': 60, 'IDLE_SYNCS': 1000, 'RATES128': 7, 'SDP': 0, 'MST': 0, 'VIDEO': 0, 'VSLOTS': 32, 'LFRAMES': 3, 'FEC': 0, 'FECBLKS': 512, 'FEC128': 0, 'LTTPR': 0, 'LTTPR_US': 100, 'LTTPR_RDI': 0, 'MSTVID': 0, 'MSTMTPS': 300, 'PWR': 0, 'WAKE_US': 900, 'LTTPR_WAKE': 0, 'PR': 0, 'VTOT': 9, 'MSTB': 0, 'HWP': 32, 'VHP': 6, 'ILACE': 0, 'SBM': 0}
+          'RD_INTERVAL': 0, 'DPCD_REV': 20, 'ENH_FRAME': 1, 'FOREIGN': 0, 'TPS3': 1, 'TPS4': 1, 'FRAMES': 3, 'HPD_US': 200, 'REPLY_US': 60, 'IDLE_SYNCS': 1000, 'RATES128': 7, 'SDP': 0, 'MST': 0, 'VIDEO': 0, 'VSLOTS': 32, 'LFRAMES': 3, 'FEC': 0, 'FECBLKS': 512, 'FEC128': 0, 'LTTPR': 0, 'LTTPR_US': 100, 'LTTPR_RDI': 0, 'MSTVID': 0, 'MSTMTPS': 300, 'PWR': 0, 'WAKE_US': 900, 'LTTPR_WAKE': 0, 'PR': 0, 'VTOT': 9, 'MSTB': 0, 'HWP': 32, 'VHP': 6, 'ILACE': 0, 'SBM': 0}
 
 PORTS = [
     ('input', 'lclk', 1), ('input', 'ml_on', 1), ('input', 'ml_d', 32), ('input', 'ml_k', 4),
@@ -29,8 +29,8 @@ DM_PARAMS = {'ROLE': 0, 'ADAPTOR': 1}
 DM_PORTS = [
     ('input', 'clk', 1), ('input', 'scl_lo', 1), ('input', 'sda_lo', 1), ('input', 'ddc_en', 1), ('input', 'aux_en', 1), ('input', 'mode', 2), ('input', 'mode_v', 1),
     ('input', 'pwr_mv', 16), ('input', 'pull_mv', 16), ('input', 'term_mv', 16), ('input', 'cap_pf', 8), ('input', 'lane_map', 8), ('input', 'aux_map', 4), ('input', 'hpd', 1),
-    ('input', 'pwr_en', 1), ('input', 'pwr_v', 1), ('input', 'done', 1), ('input', 'co_req', 1),
-    ('output', 'ca_det_mv', 16), ('output', 'scl_i', 1), ('output', 'sda_i', 1), ('output', 'pin13', 1), ('output', 'pin14', 1), ('output', 'co_clr', 1),
+    ('input', 'pwr_en', 1), ('input', 'pwr_v', 1), ('input', 'done', 1), ('input', 'auxs_o', 1), ('input', 'auxs_oe', 1), ('input', 'tmds_en', 1), ('input', 'tmds_ref', 1), ('input', 'tmds_khz', 32),
+    ('output', 'ca_det_mv', 16), ('output', 'scl_i', 1), ('output', 'sda_i', 1), ('output', 'pin13', 1), ('output', 'pin14', 1), ('output', 'aux_i', 1), ('output', 'aux_ie', 1),
 ]
 
 

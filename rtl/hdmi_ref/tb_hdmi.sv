@@ -144,7 +144,7 @@ module tb;
   hdmi_link_sink #(.MODE(MODE), .HACT(HACT), .HFP(HFP), .HSW(HSW), .HBP(HBP), .VACT(VACT), .VFP(VFP), .VSW(VSW), .VBP(VBP), .PR(PR), .FRAMES(FRAMES), .TMDS_HZ(TMDS_HZ),
                    .FS(FS), .NOM_N(NOM_N), .AVI_REQ(KIND == 1 ? 0 : 1), .EXPECT_VIC((KIND == 1 && CHANGE_KIND < 0) ? -1 : VIC), .AI(AI), .MPEG(MPEG), .ACP(ACP), .ISRC(ISRC), .SWITCH(CHANGE_KIND < 0 ? 0 : (CHANGE_KIND == 1 ? 1 : 2)), .PIXELS(PIXELS), .MIN_AUDIO(FS == 0 ? 0 : 8),
                    .DEPTH(DEPTH), .CSP(CSP), .VSI(VSI), .VSI_ARG(VSI_ARG), .VSI_EXT(VSI_EXT), .GAMUT(GAMUT), .SPD(SPD)) lnk (
-    .tmds_clk(tmds_clk), .epoch(epoch), .ch0(ch0), .ch1(ch1), .ch2(ch2), .viol(viol), .frames(frames), .hdmi_mode(hdmi_mode));
+    .tmds_clk(tmds_clk), .epoch(epoch), .ch0(ch0), .ch1(ch1), .ch2(ch2), .viol(viol), .frames(frames), .hdmi_mode(hdmi_mode), .tmds_khz());
 
   initial begin
     #(WATCH_US * 1000000);

@@ -229,7 +229,7 @@ bands, the video encoder of Figure 5-7, TERC4, BCH, AVI / Audio InfoFrames, GCP,
 for the same raster, checked with `crates/hdmi/examples/check_dump.rs` under a quick simulator), `ddc_edid_reader.sv` (a Standard-mode I2C master that waits for Hot Plug Detect, reads
 the E-EDID block by block and uses the E-DDC segment pointer above 255 bytes; it picks HDMI or DVI from the HDMI VSDB and passes the physical address on), `cec_src.sv` (a CEC
 initiator + follower: bit timing, frames, arbitration, signal-free time, retransmission) and the testbenches `tb_hdmi.sv`, `tb_cec.sv`. The foreign modules (`hdmi-carc`) are the sink:
-`hdmi_link_sink` (clocked by the TMDS clock; link checker + bit-exact frame / audio comparison; ends the run), `hdmi_ddc_sink` (DDC target on `periph`, HPD driver, DDC / HPD / I2C /
+`hdmi_link_sink` (clocked by the TMDS clock; link checker + bit-exact frame / audio comparison; measures the TMDS clock on the wire, output `tmds_khz`, used by the DP++ run of `docs/ref/dp/README.md` section 37; ends the run), `hdmi_ddc_sink` (DDC target on `periph`, HPD driver, DDC / HPD / I2C /
 E-EDID checkers), `hdmi_cec_node` (the TV: acknowledges and answers) and `hdmi_cec_mon` (CEC line checker; ends the run). `tools/hdmi/run_all.sh` builds every configuration and checks
 the outcome of every run: PASS needs an empty `HDMI RULES` line, no violation, positive counters; a fault run needs the `HDMI RULES` line to be EXACTLY the rule ids of the injected
 defect (a watchdog never counts). Every fault is a plusarg of a built configuration (`+FAULT=n`, `+EDID_FAULT=n`, `+DDC_FAULT=nack`, `+HPD_FAULT=5v|pulse`, `+CECSRC_FAULT=n`,

@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every DisplayPort end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/dp/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/dp2/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1.
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/dp2/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1,
+#      LONG_TIMEOUT (per run of the link maintenance runs, default 3600 s: see do_run). A run killed by its timeout is reported as TIMEOUT (a non-match, never a pass).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "DP E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
 #   FAIL:<IDS>      "DP E2E FAIL" and the line "DP RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
@@ -12,6 +13,7 @@ set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/dp2/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+LONG_TIMEOUT=${LONG_TIMEOUT:-3600}
 CPUS=${CPUS:-1-15,17-31}
 PAR=${PAR:-6}
 mkdir -p "$OUT_ROOT"
@@ -88,7 +90,14 @@ CONFIGS=(
   "m20|-G CODING=1 -G VIDEO=1 -G MST=1 -G LANES=4 -G RATE=2 -G SYM_PS=1600 -G SINK_RATE=20 -G FRAMES=0 -G LFRAMES=4"
   "pwl5|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G LTTPR=1 -G LTTPR_US=340 -G PWR=2"
   "mst3|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G MST=1 -G FRAMES=0 -G TPS4=0 -G TPS3=0"
+  "d11|-G LANES=4 -G RATE=10 -G SYM_PS=3704 -G SINK_RATE=10 -G DPCD_REV=17 -G ENH_FRAME=0 -G TPS4=0 -G TPS3=0"
+  "d11x1|-G LANES=1 -G SINK_LANES=1 -G RATE=6 -G SYM_PS=6173 -G SINK_RATE=6 -G DPCD_REV=17 -G ENH_FRAME=0 -G TPS4=0 -G TPS3=0"
   "dm|-T dm"
+  "dpp|-T dpp"
+  "dpp148|-T dpp -G TMDS_HZ=148500000"
+  "dpp297|-T dpp -G TMDS_HZ=297000000"
+  "dpd|-T dpp -G MODE=2 -G AVI_REQ=0 -G FS=0"
+  "dpd297|-T dpp -G TMDS_HZ=297000000 -G MODE=2 -G AVI_REQ=0 -G FS=0"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -404,6 +413,10 @@ RUNS=(
   "f20i1|FAIL:DP-F12|+FAULT=90"
   "f20i1|FAIL:DP-F12|+FAULT=91"
   "f20i1|FAIL:DP-F13|+FAULT=92"
+  "d11|PASS|+DP_REV=1.1|$NEED"
+  "d11|FAIL:DP-M6|+FAULT=18"
+  "d11|FAIL:DP-M12|+FAULT=23"
+  "d11x1|PASS|+DP_REV=1.1|$NEED"
   "dm|PASS||id_reads,id_ok,edid_ok,modes,mode_hdmi"
   "dm|FAIL:DP-E2|+FAULT=1"
   "dm|FAIL:DP-E4|+FAULT=2"
@@ -423,10 +436,58 @@ RUNS=(
   "dm|FAIL:DP-E5|+DP_ROLE=1 +FAULT=8"
   "dm|FAIL:DP-E7|+DP_ROLE=1 +FAULT=9"
   "dm|FAIL:DP-E7|+DP_ROLE=1 +DP_PIN13=1 +FAULT=9"
-  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0|co_entered"
-  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0|co_timed_out"
+  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0|co_entered,aux_txns>=3,co_bit_reads,co_clears"
+  "dm|PASS|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0|co_timed_out,aux_txns,co_bit_reads"
   "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=10"
   "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0 +FAULT=11"
+  "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=12"
+  "dm|FAIL:DP-W6|+DP_ROLE=2 +DP_ADAPTOR=0 +DP_CLEAR_US=0 +FAULT=13"
+  "dm|FAIL:DP-A2|+DP_ROLE=2 +DP_ADAPTOR=0 +FAULT=14"
+  "dpp|PASS||id_reads,id_ok,edid_ok,reg_reads,tmds_started,tmds_khz>=25000,tmds_judged,mode_hdmi"
+  "dpp|PASS|+DP_ADAPTYPE=2|id_reads,id_ok,edid_ok,reg_reads>=2,tmds_started,tmds_khz>=25000,tmds_judged,mode_hdmi"
+  "dpp|FAIL:HDMI-K3|+HFAULT=3"
+  "dpp|FAIL:HDMI-K5|+HFAULT=4"
+  "dpp|FAIL:HDMI-F1|+HFAULT=13"
+  "dpp|FAIL:HDMI-A3|+HFAULT=7"
+  "dpp148|PASS||reg_reads,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=60|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=58|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp148|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=58 +FAULT=15"
+  "dpp148|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=66|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=67|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=255|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=3 +DP_MAXCLK=136|reg_reads>=2,tmds_started,tmds_khz>=148000,tmds_judged,mode_hdmi"
+  "dpp148|PASS|+DP_ADAPTYPE=3 +DP_MAXCLK=58|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp148|FAIL:DP-E8|+DP_ADAPTYPE=2 +FAULT=16"
+  "dpp148|FAIL:DP-E8|+DP_ADAPTYPE=2 +FAULT=17"
+  "dpp148|FAIL:DP-E8|+DP_ADAPTYPE=3 +FAULT=16"
+  "dpp297|PASS|+DP_ADAPTYPE=2|reg_reads>=2,tmds_started,tmds_khz>=290000,tmds_judged,mode_hdmi"
+  "dpp297|PASS||reg_reads,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+FAULT=15"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=118|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=118 +FAULT=15"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=0|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=136|reg_reads>=2,tmds_started,tmds_khz>=290000,tmds_judged,mode_hdmi"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=119|reg_reads>=2,tmds_started,tmds_khz>=290000,tmds_judged,mode_hdmi"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=66|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=66 +FAULT=15"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=255|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=255 +FAULT=15"
+  "dpp297|PASS|+DP_ADAPTYPE=2 +DP_MAXCLK=60|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp297|PASS|+DP_ADAPTYPE=3 +DP_MAXCLK=136|reg_reads>=2,tmds_started,tmds_khz>=290000,tmds_judged,mode_hdmi"
+  "dpp297|PASS|+DP_ADAPTYPE=3 +DP_MAXCLK=66|reg_reads>=2,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+DP_ADAPTYPE=3 +DP_MAXCLK=66 +FAULT=15"
+  "dpp297|PASS|+DP_ADAID=161 +DP_MAXCLK=136|reg_reads,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+DP_ADAID=161 +DP_MAXCLK=136 +FAULT=15"
+  "dpp297|PASS|+DP_ADAID=176 +DP_MAXCLK=136|reg_reads,tmds_refused,mode_hdmi"
+  "dpp297|PASS|+DP_ADAID=255 +DP_MAXCLK=136|reg_reads,tmds_refused,mode_hdmi"
+  "dpp297|PASS|+DP_ADAID=169 +DP_MAXCLK=136|reg_reads,tmds_refused,mode_hdmi"
+  "dpp297|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=136 +FAULT=16"
+  "dpp297|FAIL:DP-E8|+DP_ADAPTYPE=2 +DP_MAXCLK=136 +FAULT=17"
+  "dpd|PASS|+DP_ADAPTOR=2|id_reads,edid_ok,tmds_started,tmds_khz>=25000,tmds_judged,mode_dvi"
+  "dpd297|PASS|+DP_ADAPTOR=2|id_reads,tmds_refused,mode_dvi"
+  "dpd297|FAIL:DP-E8|+DP_ADAPTOR=2 +FAULT=15"
 )
 
 want=("$@")
@@ -439,14 +500,26 @@ selected() {
 # one run: writes "<line>" and the PASS / FAIL line to "$log.res"
 do_run() {
   local name=$1 expect=$2 pargs=$3 need=$4 log=$5
+  # the link maintenance runs (+DP_IRQ=...: an IRQ_HPD after the first frame, a status read up to 130 ms later, 10^7 symbol cycles of link time) take 14 .. 20 minutes on a host at load
+  # 65 and printed nothing before the default limit killed them: they get LONG_TIMEOUT
+  local tmo=$RUN_TIMEOUT
+  case "$pargs" in *DP_IRQ=*) tmo=$LONG_TIMEOUT ;; esac
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$tmo" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  local rc=$?
   local rules pass fail dog res
   rules=$(grep -m1 '^DP RULES' "$log" | sed 's/^DP RULES \[[^]]*\] *//')
   pass=$(grep -c '^DP E2E PASS' "$log"); fail=$(grep -c '^DP E2E FAIL' "$log"); dog=$(grep -c 'watchdog\|gave up' "$log")
+  # a run with a TMDS stream (the DP++ configs dpp*, dpd*) has the HDMI sink's verdict too: its rule ids join the DP ones, its FAIL counts as a failure
+  local hrules hpass hfail tm
+  hrules=$(grep -m1 '^HDMI RULES' "$log" | sed 's/^HDMI RULES \[[^]]*\] *//')
+  hpass=$(grep -c '^HDMI E2E PASS' "$log"); hfail=$(grep -c '^HDMI E2E FAIL' "$log")
+  tm=$(grep -m1 '^DP E2E PASS' "$log" | grep -c ' tmds_started=1 ')
+  rules=$(echo "$rules $hrules" | tr ' ' '\n' | grep -v '^$' | sort -u | tr '\n' ' ' | sed 's/ $//')
+  fail=$((fail + hfail))
   case "$expect" in
     PASS)
-      if [ "$pass" = 1 ] && [ "$fail" = 0 ] && ! grep -q 'VIOLATION' "$log"; then
+      if [ "$pass" = 1 ] && [ "$fail" = 0 ] && [ "$hpass" = "$tm" ] && ! grep -q 'VIOLATION' "$log"; then
         res="match"
         local k min v
         for k in $(echo "$need" | tr ',' ' '); do
@@ -458,9 +531,11 @@ do_run() {
       else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
     FAIL:*)
       local ids=${expect#FAIL:}; ids=$(echo "$ids" | tr ',' ' ')
-      if [ "$fail" = 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
+      if [ "$fail" -ge 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
   esac
-  { echo "$name $pargs -> expect $expect: $res"; grep -m2 -E '^DP E2E (PASS|FAIL)' "$log" | sed 's/^/    /'; } > "$log.res"
+  # killed by its time limit (timeout exits 124): not a result, whatever the log holds
+  if [ "$rc" = 124 ]; then res="TIMEOUT (killed by the ${tmo} s limit before the run ended; not a pass, not a mismatch of the rules: rerun with a larger RUN_TIMEOUT / LONG_TIMEOUT)"; fi
+  { echo "$name $pargs -> expect $expect: $res"; grep -m3 -E '^(DP|HDMI) E2E (PASS|FAIL)' "$log" | sed 's/^/    /'; } > "$log.res"
 }
 
 n_ok=0; n_bad=0

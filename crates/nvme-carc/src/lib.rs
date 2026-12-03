@@ -251,7 +251,11 @@ impl Foreign for NvmeUser {
         }
         if self.irq_gap > 0 {
             self.irq_gap -= 1;
-        } else if !self.irq_active && !self.ctrl.borrow().irq.is_empty() {
+        } else if !self.irq_active && {
+            let mut c = self.ctrl.borrow_mut();
+            c.irq_prune();
+            !c.irq.is_empty()
+        } {
             self.irq_active = true;
         }
         io.set_output(p.irq, u64::from(self.irq_active));

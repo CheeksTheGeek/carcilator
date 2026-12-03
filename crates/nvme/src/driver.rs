@@ -216,6 +216,8 @@ pub struct NvmeDriver<H: HostIf> {
     pub inj: DrvFault,
     /// Hold back the Completion Queue Head doorbell writes (the completions stay unacknowledged).
     pub defer_cq_db: bool,
+    /// The session runs the subset the SV reference controller implements.
+    pub minimal: bool,
     /// Interrupt vectors the host has allocated.
     pub vectors: u16,
     rng: u64,
@@ -251,6 +253,7 @@ impl<H: HostIf> NvmeDriver<H> {
             mps: 0,
             inj: DrvFault::None,
             defer_cq_db: false,
+            minimal: false,
             vectors: 4,
             rng: 1,
             last_bucket: None,

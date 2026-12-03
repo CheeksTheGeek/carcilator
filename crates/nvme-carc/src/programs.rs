@@ -55,6 +55,7 @@ struct PcieIf<'a> {
     h: &'a mut Host,
     bar: u64,
     taken: usize,
+    waited: usize,
 }
 
 impl HostIf for PcieIf<'_> {
@@ -75,17 +76,21 @@ impl HostIf for PcieIf<'_> {
         self.h.idle(n).await
     }
     async fn wait_irq(&mut self, n: u64) -> bool {
-        let start = self.h.pending_msis().len();
+        // true when an MSI arrived since the last call returned (also one that arrived before this call)
         let mut left = n;
-        while left > 0 {
-            if self.h.pending_msis().len() > start {
+        loop {
+            let len = self.h.pending_msis().len();
+            if len > self.waited {
+                self.waited = len;
                 return true;
+            }
+            if left == 0 {
+                return false;
             }
             let step = left.min(8);
             self.h.idle(step).await;
             left -= step;
         }
-        self.h.pending_msis().len() > start
     }
     fn take_irqs(&mut self) -> Vec<u16> {
         // every MSI the endpoint sent since the last call (all are vector 0: the bridge has one user interrupt)
@@ -110,10 +115,11 @@ pub async fn nvme_main(h: &mut Host) -> Result<(), String> {
         c.vectors = 1;
     }
     let res = {
-        let mut t = Traced::new(PcieIf { h, bar, taken: 0 }, chk.clone());
+        let mut t = Traced::new(PcieIf { h, bar, taken: 0, waited: 0 }, chk.clone());
         t.ps_per_clock = 4000;
         let mut d = NvmeDriver::new(t, 0x10_0000);
         d.fault = cfg.fault;
+        d.poll_limit = 4_000_000;
         let o = Opts { seed: cfg.seed, irq: cfg.irq, vectors: 1, rounds: 2, hook: !cfg.minimal, coalescing: false, intms: !cfg.minimal, negatives: true, minimal: cfg.minimal };
         nvme::scenario::session(&mut d, o).await
     };

@@ -546,6 +546,15 @@ impl Ctrl {
         }
     }
 
+    /// Drop the queued messages of vectors INTMS masks (pin / MSI): a masked vector sends nothing (Transport 3.5.1); the pending
+    /// status stays in the IS register and a message goes out when the vector is unmasked.
+    pub fn irq_prune(&mut self) {
+        if self.cfg.intr != IntrMode::Msix && self.fault != ModelFault::IgnoreMask {
+            let mask = self.intms;
+            self.irq.retain(|&v| v >= 32 || mask >> v & 1 == 0);
+        }
+    }
+
     fn deliver(&mut self, v: u16) {
         match self.cfg.intr {
             IntrMode::Msix => self.irq.push_back(v),

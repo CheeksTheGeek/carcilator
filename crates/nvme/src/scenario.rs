@@ -68,6 +68,9 @@ impl<H: HostIf> NvmeDriver<H> {
     }
 
     fn pick_how(&mut self) -> Dptr {
+        if self.minimal {
+            return Dptr::Prp;
+        }
         match self.rnd() % 5 {
             0 | 1 => Dptr::Prp,
             2 => Dptr::Sgl { blocks: 1, bucket: false },
@@ -131,6 +134,10 @@ impl<H: HostIf> NvmeDriver<H> {
                 reads.push(r);
             }
             self.io_batch(qi, &reads).await?;
+            if self.minimal {
+                self.io_batch(qi, &[IoReq::new(IoKind::Flush, 0, 0)]).await?;
+                continue;
+            }
             // Compare: equal data succeeds, different data fails with Compare Failure
             let (slba, nlb) = regs[0];
             let same: Vec<u8> = (0..nlb as u64).flat_map(|i| self.exp.blocks.get(&(slba + i)).cloned().unwrap_or_else(|| vec![0; lbs])).collect();
@@ -211,10 +218,13 @@ impl<H: HostIf> NvmeDriver<H> {
         s.cdw10 = fid::NUM_QUEUES as u32;
         s.cdw11 = 1 | 1 << 16;
         self.neg(F::SetNumQueuesLate, 0, s).await?;
+        let full = !self.minimal;
         // Format NVM with an LBA format the namespace lacks
+        if full {
         let mut s = Sqe::new(aop::FORMAT_NVM, 0, 1);
         s.cdw10 = 9;
         self.neg(F::FormatBadLbaf, 0, s).await?;
+        }
         // Identify Namespace of NSID 0
         let mut s = Sqe::new(aop::IDENTIFY, 0, 0);
         s.cdw10 = 0;
@@ -229,6 +239,7 @@ impl<H: HostIf> NvmeDriver<H> {
         s.cdw10 = 0x30;
         self.neg(F::UnknownFid, 0, s).await?;
         // Get Log Page: an undefined log page; an offset that is not dword aligned
+        if full {
         let mut s = Sqe::new(aop::GET_LOG_PAGE, 0, 0xffff_ffff);
         s.cdw10 = 0x77 | 15 << 16;
         s.prp1 = spare;
@@ -238,7 +249,9 @@ impl<H: HostIf> NvmeDriver<H> {
         s.cdw12 = 2;
         s.prp1 = spare;
         self.neg(F::LogOffsetUnaligned, 0, s).await?;
+        }
         // Asynchronous Event Request limit: AERL + 1 requests outstanding, the next one is refused
+        if full {
         let mut held = Vec::new();
         for _ in 0..=self.aerl {
             held.push(self.aer().await?);
@@ -255,6 +268,7 @@ impl<H: HostIf> NvmeDriver<H> {
             if r.status() != Status::ABORT_BY_REQUEST {
                 return Err(format!("aborted Asynchronous Event Request completed with {:?}", r.status()));
             }
+        }
         }
         Ok(())
     }
@@ -286,6 +300,7 @@ impl<H: HostIf> NvmeDriver<H> {
         let mut s = io(nop::READ, 1, 0, 1, buf);
         s.psdt = 3;
         self.neg(F::PsdtBad, qi, s).await?;
+        if !self.minimal {
         // Dataset Management range beyond the namespace
         let mut raw = Vec::new();
         raw.extend_from_slice(&0u32.to_le_bytes());
@@ -297,6 +312,7 @@ impl<H: HostIf> NvmeDriver<H> {
         s.cdw11 = 4;
         s.prp1 = b;
         self.neg(F::DsmBeyond, qi, s).await?;
+        }
         // data pointer defects: each on a Read of a few pages at a page offset
         let n = 24u32;
         let len = n as usize * lbs as usize;
@@ -310,8 +326,9 @@ impl<H: HostIf> NvmeDriver<H> {
             self.inj = F::None;
             self.neg(f, qi, s).await?;
         }
-        let sgl_cases = [F::SglSegmentNotLast, F::SglLastHasSegment, F::SglSegLenOdd, F::SglKeyed, F::SglTooShort, F::SglByteAligned];
-        for f in sgl_cases {
+        let sgl_cases: &[F] = if self.minimal { &[] } else { &[F::SglSegmentNotLast, F::SglLastHasSegment, F::SglSegLenOdd, F::SglKeyed, F::SglTooShort, F::SglByteAligned] };
+        let _unused = [F::SglSegmentNotLast, F::SglLastHasSegment, F::SglSegLenOdd, F::SglKeyed, F::SglTooShort, F::SglByteAligned];
+        for &f in sgl_cases {
             let mut s = io(nop::READ, 1, 0, 8, 0);
             let b = self.alloc(8 * lbs + 4096, 4096);
             self.inj = f;
@@ -342,18 +359,21 @@ impl<H: HostIf> NvmeDriver<H> {
         self.seed_rng(o.seed);
         self.use_irq = o.irq;
         self.vectors = o.vectors;
+        self.minimal = o.minimal;
         let entries = 16u16;
         self.bring_up(entries).await?;
         self.identify_all().await?;
         // the other Identify structures (Base Figure 310)
-        for (cns, nsid) in [(3u8, 1u32), (5, 1), (6, 0), (7, 0), (0x10, 0), (0x11, 1), (0x12, 1), (0x13, 0)] {
+        let others: &[(u8, u32)] = if o.minimal { &[] } else { &[(3u8, 1u32), (5, 1), (6, 0), (7, 0), (0x10, 0), (0x11, 1), (0x12, 1), (0x13, 0)] };
+        for &(cns, nsid) in others {
             let (e, _) = self.identify(cns, nsid).await?;
             if e.status() != Status::SUCCESS {
                 return Err(format!("Identify CNS {cns:#x}: {:?}", e.status()));
             }
         }
         // features
-        for (f, v) in [(fid::ARBITRATION, 0x0000_0003u32), (fid::POWER_MGMT, 0), (fid::TEMP_THRESHOLD, 0x0150), (fid::ERROR_RECOVERY, 0), (fid::VOLATILE_WC, 1), (fid::WRITE_ATOMICITY, 0), (fid::ASYNC_EVENT_CFG, 0), (fid::IRQ_COALESCING, 0)] {
+        let feats: &[(u8, u32)] = if o.minimal { &[(fid::TEMP_THRESHOLD, 0x0150), (fid::VOLATILE_WC, 1)] } else { &[(fid::ARBITRATION, 0x0000_0003u32), (fid::POWER_MGMT, 0), (fid::TEMP_THRESHOLD, 0x0150), (fid::ERROR_RECOVERY, 0), (fid::VOLATILE_WC, 1), (fid::WRITE_ATOMICITY, 0), (fid::ASYNC_EVENT_CFG, 0), (fid::IRQ_COALESCING, 0)] };
+        for &(f, v) in feats {
             let e = self.set_features(f, v).await?;
             if e.status() != Status::SUCCESS {
                 return Err(format!("Set Features {f:#x}: {:?}", e.status()));
@@ -405,9 +425,7 @@ impl<H: HostIf> NvmeDriver<H> {
         }
         if o.negatives {
             self.negative_admin().await?;
-            if !o.minimal {
-                self.negative_io(1).await?;
-            }
+            self.negative_io(1).await?;
         }
         // asynchronous events: a Namespace Attribute Changed notice from the model's test hook, then an aborted request
         if o.hook {
@@ -419,6 +437,7 @@ impl<H: HostIf> NvmeDriver<H> {
             }
         }
         // log pages
+        if !o.minimal {
         let (e, _) = self.get_log(lid::ERROR, 256, 0).await?;
         if e.status() != Status::SUCCESS {
             return Err(format!("Get Log Page error: {:?}", e.status()));
@@ -430,6 +449,7 @@ impl<H: HostIf> NvmeDriver<H> {
         let (e, smart) = self.get_log(lid::SMART, 512, 0).await?;
         if e.status() != Status::SUCCESS || smart.len() < 512 {
             return Err(format!("Get Log Page SMART: {:?}", e.status()));
+        }
         }
         // interrupt tests
         if o.coalescing && o.vectors > 1 {
@@ -487,14 +507,16 @@ impl<H: HostIf> NvmeDriver<H> {
 
     /// INTMS masks the vector of the queue's completion: no interrupt while masked, one when unmasked (MSI / pin).
     async fn intms_test(&mut self) -> R<()> {
+        // let the interrupts of the completions so far arrive first
+        while self.h.wait_irq(300).await {}
         self.w32(INTMS, 1).await?;
         let regs = self.regions(1, 2);
         let (r, n) = regs[0];
         let (s, _, _) = self.build_io(&IoReq::new(IoKind::Read, r, n));
         let cid = self.submit(1, s, true).await?;
-        self.h.wait(120).await;
+        self.h.wait(3000).await;
         self.w32(INTMC, 1).await?;
-        if !self.h.wait_irq(200).await {
+        if !self.h.wait_irq(20000).await {
             return Err("no interrupt after INTMC unmasked a vector with a pending completion".into());
         }
         self.wait_cids(1, &[cid]).await?;

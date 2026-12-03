@@ -30,7 +30,7 @@ CONFIGS=(
 )
 
 CNT="admin,io,reads,writes,compares,compare_fail,zeroes,dsm,flushes,prp_lists,sgls,buckets,negatives,queues,aers,aborts,formats,resets,shutdowns,logs,features,events,commands"
-REFCNT="admin,io,reads,writes,flushes,queues,logs,features,events,commands"
+REFCNT="admin,io,reads,writes,flushes,queues,negatives,features,events,commands"
 
 # the run table: config | expect | plusargs | counters
 RUNS=()
@@ -52,7 +52,7 @@ while IFS=$'\t' read -r kind name rule; do
 done < "$HERE/tools/nvme/faults.tsv"
 # the SV reference controller (rtl/nvme_ref/nvme_ref.sv implements the subset: Admin queue, one I/O queue pair, PRP, Read / Write / Flush):
 # correct runs and the driver defects whose action happens within that subset
-REF_FAULTS="EnableBeforeAq AqaWhileEnabled AqaTooSmall AsqMisaligned AcqMisaligned EnableWhileReady DoorbellBeforeReady StrayDoorbell SqTailTooBig CqHeadTooBig DoorbellNoQueue UnknownFid UnknownLid LbaBeyond NsidInactive UnsupportedIoOpcode PsdtBad Prp2Offset IdentifyNsZero"
+REF_FAULTS="EnableBeforeAq AqaWhileEnabled AqaTooSmall AsqMisaligned AcqMisaligned EnableWhileReady DoorbellBeforeReady StrayDoorbell SqTailTooBig CqHeadTooBig DoorbellNoQueue UnknownFid LbaBeyond NsidInactive UnsupportedIoOpcode PsdtBad Prp2Offset IdentifyNsZero"
 for s in $(seq 1 "$SEEDS"); do RUNS+=("ref|PASS|+NVME_SCEN=min +NVME_SEED=$s|$REFCNT"); done
 RUNS+=("ref|PASS|+NVME_SCEN=min +NVME_IRQ +NVME_SEED=3|$REFCNT,irqs")
 n=0

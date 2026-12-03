@@ -187,7 +187,29 @@ pub mod fault {
     pub const CROSS_KIND_WRONG: u32 = 75;
     /// The PM secondary answers a crossing request of its own state 1 us late, sends its request and hears nothing meanwhile (not a defect of its own: the stimulus of the U4L-L10 tests, a partner whose request outlasts a short CL_NACK).
     pub const CROSS_SECONDARY_SLOW: u32 = 76;
+    /// A Symmetric Link sends its Gen 2 / Gen 3 Time Sync Notification Ordered Set on Lane 0 only (U4L-M1).
+    pub const TSNOS_LANE1_MISSING: u32 = 77;
+    /// A Gen 4 Port sends 23 Gen 4 TSNOS at the start of the block instead of 24 (U4L-M2).
+    pub const TSNOS_FEW: u32 = 78;
+    /// The Symbols Delay field of the Gen 4 TSNOS is 1001, above the 1000 the field may hold (U4L-M2).
+    pub const TSNOS_DELAY_BIG: u32 = 79;
+    /// The Symbols Delay field differs between the Gen 4 TSNOS of one block (U4L-M2).
+    pub const TSNOS_DELAY_VARIES: u32 = 80;
 }
+
+/// One Time Sync Notification Ordered Set sent or received (USB4 7.2): `first_bit_ps` is when its first bit (Gen 2 / Gen 3) or the first bit of its RS-FEC block (Gen 4) is on the
+/// line of the Port; `stamp_ps` the Time Stamp Point: for a Gen 2 / Gen 3 TSNOS the first bit, for a sent Gen 4 TSNOS the instant the Transport Layer asked, for a received Gen 4
+/// TSNOS the block start minus `delay` Symbol times (7.2.2); `delay` is the Symbols Delay field (0 at Gen 2 / Gen 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TsnEv {
+    pub tx: bool,
+    pub first_bit_ps: u64,
+    pub stamp_ps: u64,
+    pub delay: u16,
+}
+
+/// Symbol Time of a Gen 4 Link in ps, rounded down (a Set of four Symbols is 1094 ps on the line unit grid, so a Symbol is 273.5 ps).
+pub const SYMBOL_PS_G4: u64 = crate::t::TICK_G4_PS / 4;
 
 #[derive(Clone, Debug)]
 pub struct Cfg {
@@ -220,6 +242,8 @@ pub struct Cfg {
     pub clx_exit_delay: Option<u64>,
     /// Absolute time (ps) before which this Port requests no CLx state (None: no such time; defined here: two Ports with the same `clx_at` request in the same line unit, so their requests cross).
     pub clx_at: Option<u64>,
+    /// This Port asks for a Time Sync Notification Ordered Set every so often (ps; None: never; defined here: stands for the Router's Time Sync Handshake timer).
+    pub tsnos_every: Option<u64>,
     /// SET_TX_COMPLIANCE: the Pattern field (Table 8-66); every transmitter sends that pattern instead of training (a Port in TX Compliance mode, 8.3.2.2.1).
     pub comp: Option<u8>,
     /// tTrainingError of this Port (any value of 480 us .. 700 us, Table 4-73; defined here `T_TRAINING_ERROR_IMPL`).
@@ -255,6 +279,7 @@ impl Default for Cfg {
             clx_delay: None,
             clx_exit_delay: None,
             clx_at: None,
+            tsnos_every: None,
             comp: None,
             t_training_error: T_TRAINING_ERROR_IMPL,
             deskew_buf_ps: LANE_TO_LANE_SKEW_RX_MAX,
@@ -560,6 +585,15 @@ pub struct Port {
     pub exit_to: u32,
     rec_err_at: Option<u64>,
     tl_pause_at: u64,
+    tsn_req: Option<u64>,
+    tsn_next: u64,
+    tsn_prev_rx: u64,
+    rx_sym_idx: usize,
+    rx_blk_units: u64,
+    /// Time Sync Notification Ordered Sets sent / received, oldest first (drained by the Transport Layer).
+    pub tsn_ev: Vec<TsnEv>,
+    pub tsn_tx: u32,
+    pub tsn_rx: u32,
     /// A Symmetric Link went through Training from CL0 / CL1 / CL2 and is not bonded again yet: no Transport Layer byte is sent before it is (only Idle Packets), until `resume_bond_dl`.
     resume_bond: bool,
     resume_bond_dl: u64,
@@ -697,6 +731,14 @@ impl Port {
             exit_to: 0,
             rec_err_at: None,
             tl_pause_at: 0,
+            tsn_req: None,
+            tsn_next: 0,
+            tsn_prev_rx: 0,
+            rx_sym_idx: 0,
+            rx_blk_units: 0,
+            tsn_ev: Vec::new(),
+            tsn_tx: 0,
+            tsn_rx: 0,
             resume_bond: false,
             resume_bond_dl: 0,
             train_t_enter: 0,
@@ -726,6 +768,20 @@ impl Port {
             AdapterState::Cl0 => LinkState::Active,
             AdapterState::Cl0s | AdapterState::Cl1 | AdapterState::Cl2 => LinkState::LowPower,
             _ => LinkState::Inactive,
+        }
+    }
+
+    /// The Transport Layer asks for a Time Sync Notification Ordered Set (USB4 7.2): a Gen 2 / Gen 3 Port sends it at the next Symbol, a Gen 4 Port 24 of them at the start of the
+    /// next RS-FEC block, the Time Stamp Point being now.
+    pub fn request_tsnos(&mut self) {
+        self.request_tsnos_at(self.t_now);
+    }
+
+    /// The same for a Time Stamp Point that fell between two line units: `tsp_ps` is the instant the Local Time was sampled (at most one line unit before now; a Gen 2 / Gen 3 Port
+    /// stamps the first bit of the TSNOS and ignores it).
+    pub fn request_tsnos_at(&mut self, tsp_ps: u64) {
+        if self.tsn_req.is_none() {
+            self.tsn_req = Some(tsp_ps.min(self.t_now));
         }
     }
 
@@ -1312,6 +1368,20 @@ self.lane[l].lat = [0; 8];
 
     fn on_rx23(&mut self, l: usize, it: Rx23) {
         let it_copy = it.clone();
+        if l == 0 {
+            if matches!(it, Rx23::Os(Os::Tsnos)) {
+                // the Time Stamp Point of the first of back-to-back TSNOS (7.2.1): the start of its first bit; with RS-FEC the Symbol sits in a block of 25 units that arrived whole
+                if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now || self.tsn_prev_rx == 0 {
+                    let tick = self.gn.tick_ps();
+                    let first = if self.lane[0].rx23.fec { self.t_now.saturating_sub(24 * tick) + 2 * self.rx_sym_idx as u64 * tick } else { self.t_now };
+                    self.tsn_ev.push(TsnEv { tx: false, first_bit_ps: first, stamp_ps: first, delay: 0 });
+                    self.tsn_rx += 1;
+                }
+                self.tsn_prev_rx = self.t_now;
+            } else if !matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec) {
+                self.tsn_prev_rx = 0;
+            }
+        }
         self.clx_on_item23(l, &it);
         if matches!(it, Rx23::Os(Os::Deskew)) {
             if self.lanes_en() == 2 && !self.dsk_skip[l] {
@@ -1505,6 +1575,25 @@ a.lat = [0; 8];
                     }
                     return;
                 }
+                if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None && self.clx.x0s == 0 && (!bonded || self.lane[0].deskew_sent) {
+                    // a Time Sync Notification Ordered Set instead of a Data Symbol, on both Lanes of a Symmetric Link at once (4.3.1.3.1, 7.2.1)
+                    self.tsn_req = None;
+                    let tick = self.gn.tick_ps();
+                    let (q, idx) = (self.lane[0].tx23.q.len() as u64, self.lane[0].tx23.fec_pending() as u64);
+                    let first = self.t_now + if self.rsfec && self.lane[0].tx23.fec { (q + 2 * idx) * tick } else { q * tick };
+                    self.lane[0].tx23.os(Os::Tsnos);
+                    if bonded {
+                        if self.cfg.fault == fault::TSNOS_LANE1_MISSING {
+                            let bytes = self.idle_bytes(sym);
+                            self.lane[1].tx23.data_sym(&bytes);
+                        } else {
+                            self.lane[1].tx23.os(Os::Tsnos);
+                        }
+                    }
+                    self.tsn_ev.push(TsnEv { tx: true, first_bit_ps: first, stamp_ps: first, delay: 0 });
+                    self.tsn_tx += 1;
+                    return;
+                }
                 if bonded {
                     if l == 0 {
                         let bytes = self.idle_bytes(2 * sym);
@@ -1550,7 +1639,12 @@ a.lat = [0; 8];
         }
         if self.lane[l].rx_on && matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw) {
             let items = self.lane[l].rx23.push(&w);
+            let mut s = 0usize;
             for it in items {
+                self.rx_sym_idx = s;
+                if !matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec) {
+                    s += 1;
+                }
                 self.on_rx23(l, it);
             }
         }
@@ -1638,6 +1732,7 @@ impl Port {
             }
             Rx4::Block { syms, .. } => {
                 self.lane[l].blocks_rx += 1;
+                self.rx_blk_units = (syms.len() / 4) as u64;
                 // the lanes the block was distributed over: the share holds 504 / n Symbols
                 let n = (gen4::BLOCK_SYMS / syms.len().max(1)).clamp(1, 3);
                 if n == 1 {
@@ -1701,6 +1796,7 @@ impl Port {
     }
 
     fn handle_block(&mut self, syms: &[(u16, bool)]) {
+        let mut tsn_skip = 0usize;
         if syms[0].1 {
             // a block that starts with Ordered Sets: DESKEW, CL0s_EXIT, ...
             if let Some(c) = Ctl::from_trits(gen4::sym_to_trits(syms[0].0, true)) {
@@ -1714,13 +1810,23 @@ impl Port {
                     }
                     Ctl::Cl0sExit(p) => self.x0s_on_phase(p),
                     Ctl::Unbond => self.asym_unbond_done(),
+                    Ctl::Tsnos => {
+                        // 24 Gen 4 TSNOS at the start of the block: the Time Stamp Point is the block's first Set (it arrived `units - 1` units before the block completed) less the
+                        // Symbols Delay of the first TSNOS (7.2.2); the Symbols Delay Symbols are not Transport Layer data
+                        let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0].0) && !g[3].1).count();
+                        let delay = syms[3].0;
+                        let first = self.t_now.saturating_sub(self.rx_blk_units.saturating_sub(1) * crate::t::TICK_G4_PS);
+                        self.tsn_ev.push(TsnEv { tx: false, first_bit_ps: first, stamp_ps: first.saturating_sub(delay as u64 * crate::t::TICK_G4_PS / 4), delay });
+                        self.tsn_rx += 1;
+                        tsn_skip = sets * 4;
+                    }
                     _ => {}
                 }
             }
         }
         // Transport Layer bits: the 11-bit Data Symbols of the block in order, MSB first
         let mut bits: Vec<u8> = Vec::with_capacity(480 * 11);
-        for s in syms.iter().take(480).filter(|s| !s.1) {
+        for s in syms.iter().take(480).skip(tsn_skip).filter(|s| !s.1) {
             for b in (0..11).rev() {
                 bits.push(((s.0 >> b) & 1) as u8);
             }
@@ -1892,6 +1998,31 @@ impl Port {
                     }
                     p
                 }
+            } else if let Some(tsp) = self.tsn_req.filter(|_| self.lane[0].deskew_sent) {
+                // 24 Gen 4 TSNOS at the start of the block after the Time Stamp Point, each with the Symbols Delay from the Time Stamp Point to the block start (7.2.2, 4.3.2.6.5)
+                self.tsn_req = None;
+                let mut delay = (self.t_now.saturating_sub(tsp) * 4 / crate::t::TICK_G4_PS) as u16;
+                if self.cfg.fault == fault::TSNOS_DELAY_BIG {
+                    delay = 1001;
+                }
+                let cnt = if self.cfg.fault == fault::TSNOS_FEW { 23 } else { 24 };
+                let mut p: Vec<(u16, bool)> = Vec::with_capacity(480);
+                for i in 0..cnt {
+                    let d = if self.cfg.fault == fault::TSNOS_DELAY_VARIES { delay + (i % 2) as u16 } else { delay };
+                    p.extend([(gen4::Ctl::Tsnos.binary(), true), (gen4::Ctl::Tsnos.binary(), true), (gen4::Ctl::Tsnos.binary(), true), (d, false)]);
+                }
+                let nsyms = 480 - p.len();
+                let b = self.idle_bytes(nsyms * 11 / 8 + 1);
+                let mut bits = Vec::with_capacity(nsyms * 11 + 8);
+                for &x in &b {
+                    for k in (0..8).rev() {
+                        bits.push((x >> k) & 1);
+                    }
+                }
+                p.extend(bits.chunks_exact(11).take(nsyms).map(|c| (c.iter().fold(0u16, |a, &b| (a << 1) | b as u16), false)));
+                self.tsn_ev.push(TsnEv { tx: true, first_bit_ps: self.t_now, stamp_ps: tsp, delay });
+                self.tsn_tx += 1;
+                p
             } else {
                 let b = self.idle_bytes(660);
                 let mut bits = Vec::with_capacity(5280);
@@ -2091,6 +2222,16 @@ impl Port {
             let n = if self.gn == Gen::G4 { self.n_lanes().max(self.ntx_v()).max(self.nrx_v()).max(if self.asym_st != AsymSt::None { 3 } else { 0 }).min(self.lane.len()) } else { self.n_lanes() };
             for l in 0..n {
                 out.lane[l] = if self.gn == Gen::G4 { self.step_lane4(l, rx.lane[l]) } else { self.step_lane23(l, rx.lane[l]) };
+            }
+            if let Some(every) = self.cfg.tsnos_every {
+                if self.lane[0].st == AdapterState::Cl0 && self.clx.st == ClxSt::None && self.c4 == C4St::None {
+                    if self.tsn_next == 0 {
+                        self.tsn_next = self.t_now + every;
+                    } else if self.t_now >= self.tsn_next {
+                        self.request_tsnos();
+                        self.tsn_next = self.t_now + every;
+                    }
+                }
             }
             if self.gn != Gen::G4 {
                 self.merge_rx();

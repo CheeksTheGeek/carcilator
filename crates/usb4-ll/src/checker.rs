@@ -178,6 +178,9 @@ pub struct Checker {
     /// LFPS cycles this direction had sent when the partner's first LFPS cycle appeared.
     cyc_at: [u32; 2],
     cl: [ClDir; 2],
+    /// Time (ps) of the last Gen 2 / Gen 3 TSNOS per direction and lane, and the one of lane 0 not yet matched on lane 1.
+    tsn3: [[u64; 2]; 2],
+    tsn3_pend: [u64; 2],
     pc: [[Option<crate::comp::PatCheck>; 3]; 2],
     rc: RecChk,
     cl4_state: [u8; 2],
@@ -277,6 +280,8 @@ impl Checker {
             counts: Default::default(),
             cyc_at: [0; 2],
             cl: [ClDir::default(), ClDir::default()],
+            tsn3: [[0; 2]; 2],
+            tsn3_pend: [0; 2],
             pc: Default::default(),
             rc: RecChk::default(),
             cl4_state: [0; 2],
@@ -320,6 +325,7 @@ impl Checker {
             self.feed_ssc(d, t, p.ssc);
         }
         self.rec_step(t);
+        self.tsn3_tick(t);
         self.ext_tick(t);
         // both lines high long enough: Phase 2 is complete (4.1.2.2)
         let both = self.d[0].sb.level == Some(true) && self.d[1].sb.level == Some(true);
@@ -825,6 +831,33 @@ impl Checker {
         }
     }
 
+    /// A Gen 2 / Gen 3 TSNOS on lane `l` of direction `d` at `t`: on a Symmetric Link it is on both Lanes in the same unit (4.2.2.2).
+    fn tsn3_item(&mut self, d: usize, l: usize, t: u64) {
+        if l > 1 || !self.l23[d][0].sym {
+            return;
+        }
+        self.tsn3[d][l] = t;
+        if l == 0 {
+            self.tsn3_pend[d] = t;
+        } else if self.tsn3_pend[d] != 0 {
+            let t0 = self.tsn3_pend[d];
+            if t.abs_diff(t0) > self.cfg.tol {
+                self.flag(Rule::TsnosLanes, t, format!("dir {d}: TSNOS on lane 1 {} ps after lane 0", t as i64 - t0 as i64));
+            }
+            self.tsn3_pend[d] = 0;
+        }
+    }
+
+    fn tsn3_tick(&mut self, t: u64) {
+        for d in 0..2 {
+            let p = self.tsn3_pend[d];
+            if p != 0 && t > p + 4 * TICK_G23_PS + self.cfg.tol && self.tsn3[d][1] < p {
+                self.tsn3_pend[d] = 0;
+                self.flag(Rule::TsnosLanes, t, format!("dir {d}: TSNOS on lane 0 at {p} ps but none on lane 1"));
+            }
+        }
+    }
+
     /// Electrical idle or LFPS on a lane ends whatever sequence ran there: a new Training (or CLx exit) starts from a clean slate.
     fn lane_idle(&mut self, d: usize, l: usize, _t: u64) {
         let ln = &mut self.l23[d][l];
@@ -982,6 +1015,9 @@ impl Checker {
                         }
                     }
                     _ => ln.mode = 6,
+                }
+                if o == Os::Tsnos {
+                    self.tsn3_item(d, l, t);
                 }
             }
             Rx23::BadOs => {
@@ -1420,8 +1456,22 @@ impl Checker {
             self.asym_unbond_block(d, t, k, n);
         }
         self.asym_block(d, t, n, all);
+        // Gen 4 TSNOS (7.2.2): 24 Sets of three TSNOS Control Symbols and the Symbols Delay Data Symbol at the start of the block, one Symbols Delay (at most 1000) in all of them
+        let mut tsn_sets = 0;
+        if all[0].1 && Ctl::from_trits(gen4::sym_to_trits(all[0].0, true)) == Some(Ctl::Tsnos) {
+            let sets: Vec<&[(u16, bool)]> = all.chunks(4).take(gen4::BLOCK_PAYLOAD_SETS).collect();
+            tsn_sets = sets.iter().take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == all[0].0) && !g[3].1).count();
+            let d0 = all[3].0;
+            if tsn_sets != 24 {
+                self.flag(Rule::TsnosGen4, t, format!("dir {d}: {tsn_sets} TSNOS Sets at the start of the block (24 required)"));
+            } else if sets.iter().take(24).any(|g| g[3].0 != d0) {
+                self.flag(Rule::TsnosGen4, t, format!("dir {d}: the Symbols Delay differs between the 24 TSNOS"));
+            } else if d0 > 1000 {
+                self.flag(Rule::TsnosGen4, t, format!("dir {d}: Symbols Delay {d0} above 1000"));
+            }
+        }
         // control Symbols must be known and an Ordered Set is four identical control Symbols
-        for (j, s) in all.iter().take(480).collect::<Vec<_>>().chunks(4).enumerate() {
+        for (j, s) in all.iter().take(480).collect::<Vec<_>>().chunks(4).enumerate().skip(tsn_sets) {
             let ctl: Vec<bool> = s.iter().map(|x| x.1).collect();
             if ctl.iter().any(|&c| c) {
                 let ok = ctl.iter().all(|&c| c) && s.iter().all(|x| x.0 == s[0].0) && Ctl::from_trits(gen4::sym_to_trits(s[0].0, true)).is_some();

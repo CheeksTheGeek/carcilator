@@ -11,7 +11,7 @@ import argparse
 
 PARAMS = {'DFP': 1, 'LANES': 1, 'GEN3': 1, 'GEN4': 0, 'CABLE_GEN4': 0, 'RSFEC': 1, 'TSCALE': 20, 'BOND': 0, 'CL0S': 0, 'CL1': 0, 'CL2': 0, 'CLX_US': 0,
           'CLX_EXIT_US': 0, 'FAULT': 0, 'RUN_US': 30, 'PEER': 0, 'REC_US': 0, 'RTS': 0, 'ASYM': 0, 'ASYM_US': 0, 'RXC_US': 0, 'ERR_US': 0, 'SKEW_NS': 0, 'SYNC_ERR_US': 0,
-          'PMS': 1, 'PMS_PEER': 1, 'CLX_AT_US': 0, 'NOOBJ': 0}
+          'PMS': 1, 'PMS_PEER': 1, 'CLX_AT_US': 0, 'NOOBJ': 0, 'TSN_US': 0}
 
 
 def ports():

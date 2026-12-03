@@ -41,6 +41,7 @@ module tb;
   parameter integer NOOBJ = 0;      // the checker knows that neither Port objects to any CLx state
   parameter integer CL1B = -1;      // Port B's CL1 / CL2 Enable bits when they differ from Port A's (-1: the same)
   parameter integer CL2B = -1;
+  parameter integer TSN_US = 0;     // both Ports ask for a Time Sync Notification Ordered Set this often
   parameter integer WATCH_US = 200000;
   localparam longint WATCH_PS = WATCH_US * 64'd1000000;
 
@@ -63,7 +64,7 @@ module tb;
   wire a_sb, b_sb, a_ssc, b_ssc;
 
   usb4_ll_host #(.DFP(1), .LANES(LANES), .GEN3(GEN3), .GEN4(GEN4), .CABLE_GEN4(CABLE_GEN4), .RSFEC(RSFEC), .TSCALE(TSCALE), .BOND(BOND), .CL0S(CL0S), .CL1(CL1), .CL2(CL2),
-                 .CLX_US(CLX_US), .CLX_EXIT_US(CLX_EXIT_US), .FAULT(FAULT), .RUN_US(RUN_US), .REC_US(REC_US), .PEER(0), .PMS(PMS), .PMS_PEER(PMSB), .CLX_AT_US(CLX_AT_US), .NOOBJ(NOOBJ),
+                 .CLX_US(CLX_US), .CLX_EXIT_US(CLX_EXIT_US), .FAULT(FAULT), .RUN_US(RUN_US), .REC_US(REC_US), .PEER(0), .PMS(PMS), .PMS_PEER(PMSB), .CLX_AT_US(CLX_AT_US), .NOOBJ(NOOBJ), .TSN_US(TSN_US),
                  .RTS(RTS), .ASYM(ASYM), .ASYM_US(ASYM_US), .RXC_US(RXC_US), .ERR_US(ERR_US), .SKEW_NS(SKEW_NS), .SYNC_ERR_US(SYNC_ERR_US)) host (
     .lclk(lclk), .rst_n(rst_n),
     .b_k0(b_k0), .b_s0(b_s0), .b_d0(b_d0), .b_f0(b_f0), .b_k1(b_k1), .b_s1(b_s1), .b_d1(b_d1), .b_f1(b_f1), .b_k2(b_k2), .b_s2(b_s2), .b_d2(b_d2), .b_f2(b_f2),
@@ -79,7 +80,7 @@ module tb;
       assign b_k2 = 3'd0; assign b_s2 = 4'd0; assign b_d2 = 128'd0; assign b_f2 = 1'b0;
     end else begin : g_rust
       usb4_ll_host #(.DFP(0), .LANES(LANES), .GEN3(GEN3), .GEN4(GEN4), .CABLE_GEN4(CABLE_GEN4), .RSFEC(RSFEC), .TSCALE(TSCALE), .BOND(0), .CL0S(CL0S), .CL1((CL1B < 0) ? CL1 : CL1B), .CL2((CL2B < 0) ? CL2 : CL2B),
-                     .PMS(PMSB), .CLX_AT_US(CLX_AT_US),
+                     .PMS(PMSB), .CLX_AT_US(CLX_AT_US), .TSN_US(TSN_US),
                      .CLX_US(CLXB_US), .CLX_EXIT_US(CLXB_EXIT_US), .FAULT(FAULTB), .RUN_US(RUN_US), .REC_US(0), .PEER(1), .ASYM(ASYM), .RTS(RTS)) peer (
         .lclk(lclk), .rst_n(rst_n),
         .b_k0(a_k0), .b_s0(a_s0), .b_d0(a_d0), .b_f0(a_f0), .b_k1(a_k1), .b_s1(a_s1), .b_d1(a_d1), .b_f1(a_f1), .b_k2(a_k2), .b_s2(a_s2), .b_d2(a_d2), .b_f2(a_f2),

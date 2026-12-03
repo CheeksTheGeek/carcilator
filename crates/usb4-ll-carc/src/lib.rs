@@ -12,7 +12,7 @@
 //! `+U4L_RTFAULT=n` / `+U4L_RTFAULT2=n` give the `usb4_ll::lane_rt::rtfault` id of Re-timer 1 / 2), `ASYM` (both Ports support asymmetric Links), `ASYM_US` (CL0 residency before
 //! this Port starts the Symmetric to 3 receivers transition), `RXC_US` (time at which SET_RX_COMPLIANCE with Transmitter State 000b arrives, 0: never), `ERR_US` (CL0 residency before
 //! one uncorrectable RS-FEC block is injected into this Port's receiver), `SKEW_NS` (lane-to-lane skew of what this Port receives: Lanes 1 and 2 are late by that many ns, rounded down
-//! to the line grid), `SYNC_ERR_US` (CL0 residency before one illegal sync header is injected toward this Port). `PMS` / `PMS_PEER` (PM Secondary bit of this Port / of its partner, 4.2.3.1), `CLX_AT_US` (no CLx request before this absolute time: Ports with the same value request in the same line unit, so the requests cross), `NOOBJ` (the checker knows that neither Port objects to a CLx state). Plusargs: `+U4L_STOP_MS=n` (end the run at n ms), `+U4L_CLX_EXIT_NS=n`.
+//! to the line grid), `SYNC_ERR_US` (CL0 residency before one illegal sync header is injected toward this Port). `PMS` / `PMS_PEER` (PM Secondary bit of this Port / of its partner, 4.2.3.1), `CLX_AT_US` (no CLx request before this absolute time: Ports with the same value request in the same line unit, so the requests cross), `NOOBJ` (the checker knows that neither Port objects to a CLx state), `TSN_US` (every Port asks for a Time Sync Notification Ordered Set this often, 0: never). Plusargs: `+U4L_STOP_MS=n` (end the run at n ms), `+U4L_CLX_EXIT_NS=n`.
 //! Plusargs: `+U4L_QUIET` (do not print each violation), `+U4L_TRACE`, `+U4L_WATCH_MS=n`.
 //!
 //! Output lines: `USB4LL VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` (at most 40), then `USB4LL E2E PASS [<instance>] <counters>` or
@@ -165,7 +165,7 @@ impl Usb4LlHost {
         ids.extend(self.rt_seen.iter().copied());
         let g = self.port.gn;
         let ctr = format!(
-            "gen={:?} lanes={} cl0={} rx_bytes={} clx_in={} clx_out={} rec={} asym={} rxc={} disc={} rt={} err={} nack={} cross={}",
+            "gen={:?} lanes={} cl0={} rx_bytes={} clx_in={} clx_out={} rec={} asym={} rxc={} disc={} rt={} err={} nack={} cross={} tsn_tx={} tsn_rx={}",
             g,
             self.port.n_lanes(),
             self.t_cl0.is_some() as u8,
@@ -179,7 +179,9 @@ impl Usb4LlHost {
             self.n_rt,
             self.err_t.is_some() as u8 + self.sync_err_done as u8,
             self.port.log.iter().filter(|(_, m)| m.contains("CL_NACK rx")).count(),
-            self.port.log.iter().filter(|(_, m)| m.contains("while requesting")).count()
+            self.port.log.iter().filter(|(_, m)| m.contains("while requesting")).count(),
+            self.port.tsn_tx,
+            self.port.tsn_rx
         );
         if self.trace {
             for (t, m) in self.port.log.clone() {
@@ -221,6 +223,7 @@ impl Foreign for Usb4LlHost {
         cfg.retimers = pi("RTS", 0) as u8;
         // PM Secondary bit of this Port's Lane 0 Adapter (4.2.3.1); `PMS_PEER` is the partner's, for the checker (U4L-L10 / L11)
         cfg.ll.pm_secondary = pi("PMS", 1) != 0;
+        cfg.tsnos_every = (pi("TSN_US", 0) != 0).then(|| pi("TSN_US", 0) as u64 * US);
         cfg.clx_at = (pi("CLX_AT_US", 0) != 0).then(|| pi("CLX_AT_US", 0) as u64 * US);
         let asym = pi("ASYM", 0) != 0;
         if asym {

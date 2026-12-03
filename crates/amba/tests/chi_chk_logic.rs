@@ -235,3 +235,298 @@ fn opcode_names_and_the_whole_sweep_are_pinned() {
     }
     pin("sweep", h.0);
 }
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn pct(&mut self, p: u64) -> bool {
+        self.below(100) < p
+    }
+    fn pick<T: Copy>(&mut self, v: &[T]) -> T {
+        v[self.below(v.len() as u64) as usize]
+    }
+}
+
+fn cp(test: &str, n: u32, h: &Fnv) {
+    pin(&format!("{test}/{n}"), h.0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// flow sweeps: one transaction (request, responses, data, acknowledges, retries, snoops) per fresh checker, fields drawn from the interesting values of each
+
+fn ck_two_links() -> Checker {
+    let links = vec![LinkCfg { req_dir: Dir::AtoB, sn_link: false }, LinkCfg { req_dir: Dir::AtoB, sn_link: true }];
+    let mut c = Checker::new(ChiCfg::new(links, 32));
+    c.set_dvm_links(0b01);
+    c
+}
+
+struct Flow {
+    ck: Checker,
+    cyc: u64,
+    rng: Rng,
+    link: usize,
+    evs: Vec<(u64, Ev)>,
+}
+
+impl Flow {
+    fn new(seed: u64) -> Flow {
+        let mut f = Flow { ck: ck_two_links(), cyc: 0, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), link: 0, evs: Vec::new() };
+        f.link = f.rng.below(2) as usize;
+        for link in 0..2 {
+            for dir in [Dir::AtoB, Dir::BtoA] {
+                f.ev(Ev::Active { link, dir, req: true, ack: false });
+                f.ev(Ev::Active { link, dir, req: true, ack: true });
+            }
+        }
+        for link in 0..2 {
+            for dir in [Dir::AtoB, Dir::BtoA] {
+                for ch in Ch::ALL {
+                    for _ in 0..5 {
+                        f.ev(Ev::Lcrd { link, dir, ch });
+                    }
+                }
+            }
+        }
+        f.cyc += 1;
+        f
+    }
+    fn ev(&mut self, e: Ev) {
+        self.ck.event(self.cyc, e.clone());
+        self.evs.push((self.cyc, e));
+    }
+    fn flit(&mut self, dir: Dir, fl: Flit) {
+        self.cyc += 1;
+        let link = self.link;
+        self.ev(Ev::Flit { link, dir, flit: fl });
+    }
+    fn pick<T: Copy>(&mut self, v: &[T]) -> T {
+        self.rng.pick(v)
+    }
+}
+
+const REQ_OPS: [u8; 33] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x14, 0x15, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x26, 0x28, 0x30, 0x38, 0x39, 0x11, 0x13, 0x27, 0x3A, 0x00, 0x20, 0x41];
+
+fn one_flow(seed: u64) -> Flow {
+    let mut f = Flow::new(seed);
+    let node = f.pick(&[1u16, 2, 3]);
+    let home = 0u16;
+    let txn = f.pick(&[0x10u16, 0x11, 0x20, 0x3ff]);
+    let op = f.pick(&REQ_OPS);
+    let addr = f.pick(&[0x8000_0000u64, 0x8000_0040, 0x8000_0008, 0x8000_0020, 0x8000_0010, 0x8000_0001, 0x8000_0044, 0x8000_0038]);
+    let class = req_class(op);
+    let line_sized = !is_atomic(op) && !matches!(op, op::READ_NO_SNP | op::WRITE_UNIQUE_PTL | op::WRITE_NO_SNP_PTL | op::WRITE_BACK_PTL | 0x11);
+    let mut size = if line_sized { 6 } else if is_atomic(op) { f.pick(&[0u8, 1, 2, 3, 4, 5]) } else if op == op::DVM_OP { 3 } else { f.pick(&[0u8, 1, 2, 3, 4, 5, 6]) };
+    let snoopable = !matches!(op, op::READ_NO_SNP | op::WRITE_NO_SNP_PTL | op::WRITE_NO_SNP_FULL | op::CLEAN_SHARED | op::CLEAN_INVALID | op::MAKE_INVALID | 0x11 | 0x13 | 0x27) && !is_atomic(op);
+    let mut mem_attr = if snoopable { f.pick(&[0b0101u8, 0b1101, 0b0101]) } else { f.pick(&[0b0000u8, 0b0010, 0b0100, 0b0110]) };
+    if f.rng.pct(10) {
+        size = f.rng.below(8) as u8;
+    }
+    if f.rng.pct(10) {
+        mem_attr = f.rng.below(16) as u8;
+    }
+    let mut req = Flit {
+        ch: Ch::Req,
+        src: node,
+        tgt: home,
+        txn,
+        opcode: op,
+        addr: if op == op::DVM_OP { f.pick(&[0u64, 1 << 11, 4 << 11, 5 << 11, 8, 0x800]) } else { addr },
+        size,
+        allow_retry: f.rng.pct(70),
+        order: f.pick(&[0u8, 0, 1, 2, 3]),
+        mem_attr,
+        snp_attr: snoopable && f.rng.pct(90) || f.rng.pct(10),
+        exp_ack: f.rng.pct(40) && !is_atomic(op),
+        excl: f.rng.pct(15),
+        ..Default::default()
+    };
+    if f.ck.cfg().links[f.link].sn_link && f.rng.pct(50) {
+        req.ret_nid = f.pick(&[node, 2, 0]);
+        req.ret_txn = f.pick(&[txn, 0x30]);
+    }
+    if f.rng.pct(8) {
+        req.pcrd = f.rng.below(4) as u8;
+    }
+    // cache state reports
+    if f.rng.pct(50) {
+        let from = f.pick(&[St::I, St::UC, St::UD, St::SC, St::SD, St::UCE, St::UDP]);
+        let to = f.pick(&[St::I, St::UC, St::UD, St::SC, St::SD, St::UCE, St::UDP]);
+        let node_s = node;
+        f.cyc += 1;
+        f.ev(Ev::State { node: node_s, addr: req.addr, from, to, why: Why::Store });
+    }
+    f.flit(Dir::AtoB, req.clone());
+    let key_resp = |opcode: u8, resp: u8, dbid: u16| Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode, resp, dbid, ..Default::default() };
+    // a retry first?
+    if req.allow_retry && f.rng.pct(20) && !matches!(class, Some(RClass::PCrdReturn)) {
+        let pcrd = f.pick(&[0u8, 1, 2, 3]);
+        let mut ra = key_resp(op::RETRY_ACK, 0, 0);
+        ra.pcrd = pcrd;
+        f.flit(Dir::BtoA, ra);
+        let mut g = key_resp(op::PCRD_GRANT, 0, 0);
+        g.pcrd = pcrd;
+        g.txn = 0;
+        f.flit(Dir::BtoA, g);
+        let mut again = req.clone();
+        again.allow_retry = false;
+        again.pcrd = if f.rng.pct(85) { pcrd } else { f.rng.below(4) as u8 };
+        if f.rng.pct(10) {
+            again.size = again.size ^ 1;
+        }
+        f.flit(Dir::AtoB, again);
+    }
+    let beats = f.pick(&[1u32, 2, 2, 2, 3]);
+    let resp = f.pick(&[0u8, 1, 2, 6, 7, 3, 4, 5]);
+    let be_full = 0xffff_ffffu64;
+    match class {
+        Some(RClass::Read) | Some(RClass::Atomic) => {
+            if class == Some(RClass::Atomic) && !is_atomic_store(op) || class == Some(RClass::Read) {
+                if f.rng.pct(20) {
+                    f.flit(Dir::BtoA, key_resp(op::READ_RECEIPT, 0, 0));
+                }
+            }
+            if class == Some(RClass::Atomic) {
+                let dop = if f.rng.pct(50) { op::DBID_RESP } else { op::COMP_DBID_RESP };
+                f.flit(Dir::BtoA, key_resp(dop, 0, 0x40));
+                for b in 0..beats {
+                    f.flit(Dir::AtoB, Flit { ch: Ch::Dat, src: node, tgt: home, txn: 0x40, opcode: op::NON_COPY_BACK_WR_DATA, resp: 0, be: be_full, data_id: (b * 2) as u8, ..Default::default() });
+                }
+            }
+            if class == Some(RClass::Read) || !is_atomic_store(op) {
+                for b in 0..beats {
+                    let mut d = Flit { ch: Ch::Dat, src: home, tgt: node, txn, opcode: op::COMP_DATA, resp, be: be_full, data_id: (b * 2) as u8, dbid: 0x44, home_nid: home, ..Default::default() };
+                    if f.rng.pct(8) {
+                        d.opcode = f.pick(&[op::DATA_SEP_RESP, op::SNP_RESP_DATA, op::COPY_BACK_WR_DATA]);
+                    }
+                    if f.rng.pct(10) {
+                        d.resp_err = f.rng.below(4) as u8;
+                    }
+                    f.flit(Dir::BtoA, d);
+                }
+            }
+            if req.exp_ack || f.rng.pct(10) {
+                f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: node, tgt: home, txn: 0x44, opcode: op::COMP_ACK, ..Default::default() });
+            }
+        }
+        Some(RClass::Dataless) | Some(RClass::Ext) | Some(RClass::Prefetch) | Some(RClass::PCrdReturn) => {
+            f.flit(Dir::BtoA, key_resp(op::COMP, resp, 0));
+            if req.exp_ack || f.rng.pct(10) {
+                f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: node, tgt: home, txn: 0x44, opcode: op::COMP_ACK, ..Default::default() });
+            }
+        }
+        Some(RClass::WriteCb) | Some(RClass::WriteNcb) | Some(RClass::Dvm) => {
+            let comb = f.rng.pct(50);
+            if comb {
+                f.flit(Dir::BtoA, key_resp(op::COMP_DBID_RESP, resp, 0x50));
+            } else {
+                f.flit(Dir::BtoA, key_resp(op::DBID_RESP, resp, 0x50));
+                f.flit(Dir::BtoA, key_resp(op::COMP, resp, 0));
+            }
+            let opc = if class == Some(RClass::WriteCb) { op::COPY_BACK_WR_DATA } else { op::NON_COPY_BACK_WR_DATA };
+            for b in 0..beats {
+                let be = if f.rng.pct(80) { be_full } else { 0xff };
+                let mut d = Flit { ch: Ch::Dat, src: node, tgt: home, txn: 0x50, opcode: opc, resp, be, data_id: (b * 2) as u8, ..Default::default() };
+                if f.rng.pct(8) {
+                    d.opcode = f.pick(&[op::NON_COPY_BACK_WR_DATA, op::COPY_BACK_WR_DATA, op::WRITE_DATA_CANCEL]);
+                }
+                f.flit(Dir::AtoB, d);
+            }
+        }
+        None => {}
+    }
+    f.cyc += 3;
+    f.ck.finish();
+    f
+}
+
+fn snoop_flow(seed: u64) -> Flow {
+    let mut f = Flow::new(seed);
+    let node = f.pick(&[1u16, 2]);
+    let snp_ops = [0x01u8, 0x02, 0x03, 0x04, 0x07, 0x08, 0x09, 0x0A, 0x11, 0x12, 0x13, 0x14, 0x17, 0x0D, 0x10, 0x05, 0x06, 0x0B, 0x0C];
+    let sop = f.pick(&snp_ops);
+    let txn = f.pick(&[0x70u16, 0x71]);
+    let addr = f.pick(&[0x8000_0000u64, 0x8000_0040, 0x8000_0008]);
+    // optionally the request the snoop belongs to
+    let mut fwd_nid = 0;
+    let mut fwd_txn = 0;
+    if f.rng.pct(50) {
+        fwd_nid = 3;
+        fwd_txn = 0x60;
+        let r = Flit { ch: Ch::Req, src: 3, tgt: 0, txn: 0x60, opcode: op::READ_SHARED, addr, size: 6, allow_retry: true, snp_attr: true, mem_attr: 0b0101, ..Default::default() };
+        f.flit(Dir::AtoB, r);
+    }
+    if f.rng.pct(50) {
+        let from = f.pick(&[St::I, St::UC, St::UD, St::SC, St::SD, St::UCE, St::UDP]);
+        let to = f.pick(&[St::I, St::UC, St::UD, St::SC, St::SD, St::UCE, St::UDP]);
+        f.cyc += 1;
+        let (dat, r8, dn) = (f.rng.pct(50), f.rng.below(8) as u8, f.rng.pct(50));
+        f.ev(Ev::State { node, addr, from, to, why: Why::Snoop { opc: sop, dat, resp: r8, dngsd: dn } });
+    }
+    let (fnid, rts, dng) = (if f.rng.pct(70) { fwd_nid } else { 4 }, f.rng.pct(50), f.rng.pct(30));
+    let snp = Flit { ch: Ch::Snp, src: 0, tgt: node, txn, opcode: sop, addr, fwd_nid: fnid, fwd_txn, ret_to_src: rts, dngsd: dng, ..Default::default() };
+    f.flit(Dir::BtoA, snp);
+    let resp = f.pick(&[0u8, 1, 2, 3, 4, 5, 6, 7]);
+    let fwd_state = f.pick(&[0u8, 1, 2, 3, 6, 7]);
+    if f.rng.pct(50) {
+        let fwded = f.rng.pct(40);
+        f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: node, tgt: 0, txn, opcode: if fwded { op::SNP_RESP_FWDED } else { op::SNP_RESP }, resp, fwd_state, ..Default::default() });
+    } else {
+        let fwded = f.rng.pct(40);
+        let n = f.pick(&[1u32, 2, 2, 3]);
+        for b in 0..n {
+            f.flit(Dir::AtoB, Flit { ch: Ch::Dat, src: node, tgt: 0, txn, opcode: if fwded { op::SNP_RESP_DATA_FWDED } else { op::SNP_RESP_DATA }, resp, be: 0xffff_ffff, data_id: (b * 2) as u8, fwd_state, ..Default::default() });
+        }
+    }
+    if fwd_nid != 0 && f.rng.pct(60) {
+        f.flit(Dir::AtoB, Flit { ch: Ch::Dat, src: node, tgt: 3, txn: fwd_txn, opcode: op::COMP_DATA, resp: 1, be: 0xffff_ffff, data_id: 0, home_nid: 0, ..Default::default() });
+    }
+    f.cyc += 3;
+    f.ck.finish();
+    f
+}
+
+fn digest_chi(h: &mut Fnv, ck: &Checker) {
+    h.feed(&(ck.violations.iter().map(|v| (v.cycle, v.rule, v.link, v.msg.clone())).collect::<Vec<_>>(), &ck.counts));
+}
+
+#[test]
+fn request_flow_sweep_pins_every_violation() {
+    let mut h = Fnv::new();
+    let mut fired = std::collections::BTreeSet::new();
+    for seed in 0..1_000_000u64 {
+        let f = one_flow(seed);
+        fired.extend(f.ck.violations.iter().map(|v| v.rule));
+        digest_chi(&mut h, &f.ck);
+        if seed % 10_000 == 9_999 {
+            cp("flow_sweep", (seed / 10_000) as u32, &h);
+        }
+    }
+    assert!(fired.len() >= 25, "{}", fired.len());
+    pin("flow_sweep", h.0);
+}
+
+#[test]
+fn snoop_flow_sweep_pins_every_violation() {
+    let mut h = Fnv::new();
+    let mut fired = std::collections::BTreeSet::new();
+    for seed in 0..500_000u64 {
+        let f = snoop_flow(seed);
+        fired.extend(f.ck.violations.iter().map(|v| v.rule));
+        digest_chi(&mut h, &f.ck);
+        if seed % 10_000 == 9_999 {
+            cp("snoop_sweep", (seed / 10_000) as u32, &h);
+        }
+    }
+    assert!(fired.len() >= 8, "{}", fired.len());
+    pin("snoop_sweep", h.0);
+}

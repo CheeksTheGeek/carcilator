@@ -53,7 +53,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   4.3.3.1 .. 4.3.3.4 (shift left / right onto TRD_P, with and without reversal; `LaneMap::tx_logical`); Standard Package width degrade (Table 4-9 lane map codes, retest);
   scrambler / LFSR (Figure 4-30, Table 4-4 seeds), Per Lane ID pattern (Tables 4-7, 4-8), Valid framing (4 UI high, 4 UI low), clock postamble (16 UI), gated clock parking, continuous
   (free-running) and strobe clock modes, data-to-clock relation at the pins.
-* **Checker** (`chk.rs`): 76 rules over both directions of the pins and the LTSM state monitor of each module (section 6). It learns lane reversal / repair / degrade from the Per Lane ID
+* **Checker** (`chk.rs`): 80 rules over both directions of the pins and the LTSM state monitor of each module (section 6). It learns lane reversal / repair / degrade from the Per Lane ID
   patterns and the repair messages, not from the models.
 
 ## 4. Die-to-Die adapter, RDI / FDI, protocol mappings (items 2 and 3)
@@ -70,10 +70,16 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   rule UC-PR2); the data path is the flit stream above. Management Transport: Management Port Messages (rule UC-MT1) and Management flits (flit type 10b, rule UC-MT2) are
   recognised and reported when sent without negotiation; the transport itself (8.1 / 8.2) is not implemented. CXL flit mapping: the CXL protocol identifiers appear in
   Table 3-4 and are recognised in `Hdr`; no CXL protocol traffic is generated (the owner's CXL lane may add it; nothing here depends on it).
-* **Register access over the sideband** (7.1.2, `d2d.rs`): the Adapter serves Configuration / Memory reads and writes of a 16-dword register file at register locator 0 (byte enables
-  honoured), answers everything else with an Unsupported Request completion carrying the request header, and originates its own accesses (tags 1..31, at most four
-  outstanding). The checker enforces tag uniqueness (UC-SB11), the completion form (UC-SB12), the response timeout (UC-SB14) and priority packets (UC-SB15); the reference module has its
-  own register file and requester, and fault runs 70..74 exercise each rule. Config accesses to the Adapter use the 8-bit-bus window only (offsets 0x00..0x3C).
+* **Register access over the sideband** (7.1.2, `d2d.rs`, `regs.rs`, `ucie_die.sv`): the Adapter and the SV module serve Configuration reads and writes of the **UCIe Link DVSEC**
+  (9.5.1, window of 256 bytes, defined here) and Memory reads and writes of the **D2D/PHY Register Block** (9.5.3, 8 KB: the D2D Adapter registers and the PHY registers), byte
+  enables honoured, everything else (address outside the blocks, locator other than 0, unaligned) is an Unsupported Request carrying the request header, and originate their own
+  accesses (tags 1..31, at most four outstanding). The field tables are **generated from the text** (`tools/ucie/gen_regs.py`: 47 registers, 222 fields, 71 dwords -> `regs_table.rs`,
+  `ucie_regs.svh`; the two header registers whose tables are laid out differently are entered by hand from Tables 9-5 and 9-26; 74 fields give no default in the text and read 0, "defined
+  here"). Attributes: RW stores, RW1C / RW1CS clear on a write of 1, RO / ROS read the default, RsvdP / RsvdZ read 0 and ignore writes, a dword that no field covers reads 0. The
+  checker keeps a shadow of each module's registers from the writes it sees and compares every read completion (UC-RG1 read / write bits, UC-RG2 read-only and reserved bits, UC-RG3
+  write-1-to-clear bits, UC-RG4 undefined dwords); the tag, completion form, timeout and priority rules are UC-SB11 .. SB15; fault runs 70 .. 74 and 110 .. 113. Hardware-set status
+  bits (errors, link status) are not driven by the models: the registers hold their reset values unless software writes them; the sideband mailbox (9.5.1.11 .. 16), the register
+  locators (9.5.1.9 / 9.5.1.10) and the compliance registers of 9.5.4 are not implemented.
 * **L1 / L2** (10.1.7, `phy.rs`, `d2d.rs`, `ucie_die.sv`): the RDI PM request / response / PMNAK handshake (1 us window before PMNAK is given), PM entry once both responses are through,
   L1 exit through retraining (RDI Retrain, MBTRAIN.SPEEDIDLE; the retry state and sequence numbers go on) and L2 exit through RESET (new parameter exchange, sequence numbers from 1). The
   Adapter asks for PM only when its batch is through and the link has been quiet (empty retry buffer, nothing pending, the byte stream terminated with a PDS: "defined here" 300 ticks
@@ -95,7 +101,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 5. Runs
 
-`tools/ucie/run_all.sh` builds 8 testbenches and runs 96 runs (60 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
+`tools/ucie/run_all.sh` builds 8 testbenches and runs 100 runs (64 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
 
 * `quick`: the reference module trains with the Rust die (sideband init, MBINIT, MBTRAIN, LINKINIT, ACTIVE), parameter exchange and FDI bring-up, then 200 payload flits each way;
   a run with bit errors injected on the line in both directions (CRC errors, Naks, replays, no data lost); the fault runs of the module (section 6 table).
@@ -107,14 +113,14 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 6. Rules and negatives
 
-`rules.md` is the catalogue (76 rules: SB 15, LT 9, PN 4, MB 9, TR 4, LN 3, AD 7, PR 2, MT 2, RD 5, FD 3). `tests/negatives.rs` has one scenario per rule whose `match` over
+`rules.md` is the catalogue (80 rules: SB 15, LT 9, PN 4, MB 9, TR 4, LN 3, AD 7, PR 2, MT 2, RD 5, FD 3). `tests/negatives.rs` has one scenario per rule whose `match` over
 `Rule` is exhaustive; each must report exactly the rule's ID. Sideband / LTSM rules use a synthetic timeline, mainband rules a defect of the transmitter model (`mb::MbFlt`) in a run of two
 modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface rules synthetic samples. `tests/boundary.rs` pins the one-sided limits (gap 31 / 32 UI, 12 ms
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard
 x16 / x8 and Advanced x64 / x32 packages, strobe and continuous clock, straight and reversed boards, repair, degrade, flits with retry).
 
 Fault runs of the reference module (`+FAULT=n`, header of `ucie_die.sv`): SB 5, 6, 8, 9, 10, 2, 1, 3, 4, 11, 12, 14, 15; LT 6, 9, 3; PN 1, 3, 4, 2; MB 1, 4, 2, 3, 6, 7; TR 1 .. 4; AD 1, 2, 3, 4, 6, 7;
-PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); PM 1 .. 4 (`+UCIE_PM=1`, faults 100 .. 103); RD 2, 3, 4; FD 2, 3, 1. Not run under Carcilator (negatives only): UC-PM5 (PMNAK retry), UC-SB15 (priority packets), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1 ..
+PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); PM 1 .. 4 (`+UCIE_PM=1`, faults 100 .. 103); RG 1 .. 4 (faults 110 .. 113); RD 2, 3, 4; FD 2, 3, 1. Not run under Carcilator (negatives only): UC-PM5 (PMNAK retry), UC-SB15 (priority packets), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1 ..
 LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
 
 ## 7. Mutation
@@ -124,15 +130,29 @@ LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
 
 ## 8. Scope: what is not modelled, and why
 
-Multi-module links (4.7), retimers (1.3, Retimer credits, `{AdvCap}` Retimer bits), UCIe-3D (chapter 6), UCIe-Co-op (chapter 12), UCIe.mem (chapter 13), electrical layer (chapter 5:
-equalisation, Vref, deskew, PI sweeps are handshakes only, the eye sweeps and Rx-initiated Data-to-Clock tests are recognised by the vocabulary but the models run only Tx-initiated
-point tests), sideband feature extensions (PMO, PSPT, L2SPD, MBTRAIN Stall: negotiated off), Advanced Package **clock / track / valid repair** (MBINIT.REPAIRCLK / REPAIRVAL run the
-single-round pattern check of the Standard Package flow on both packages; a failure goes to TRAINERROR, no `{REPAIRCLK apply repair}`), redundant sideband pair selection, runtime
-recalibration (4.6, TARR), the RDI stall and clock gating handshakes, the Sequence
-Number Handshake Phase, stack multiplexing traffic, CXL flit mapping, the Management Transport (8.1 / 8.2), Start Header and Latency-Optimized formats, Test flits (compliance mode only), the register blocks of chapter 9 (the compliance
-registers of 9.5.4 are not implemented), rates other than 4 and 8 GT/s. Width degrade between **unequal** directions (one die degraded, the other not) is modelled for training only: the
-specification text on the width of the opposite direction (4.5.3.3.6 step 3) was read as "the Receiver follows the partner's code, the Transmitter its own"; data flows over such a
-link are not claimed.
+**Not done in this revision of the work (stated plainly, not hidden):**
+
+* **Stack multiplexing traffic, CXL flit mapping (68B / 256B CXL over the Adapter), Standard 256B Start Header and Latency-Optimized flit formats (Formats 4 .. 6) and the Management
+  Transport (8.1 / 8.2: management port messages, encapsulation, credits).** The model carries one stack, Streaming (and PCIe Flit Mode in the parameter resolution only), Formats 1, 2 and
+  3, and recognises Management Port Messages and Management flits only to report them (UC-MT1, UC-MT2). `chk.rs` and `d2d.rs` have no state for a second stack, a CXL protocol
+  identifier stream, the Format 4 .. 6 byte positions (3.3.4) or the 8.2 credit protocol.
+* **Sequence Number Handshake Phase.** The UCIe text only says (3.8, 10.2.8) that the phase is performed "as with PCIe", completes with NOP or Payload flits and times out after 128 flits;
+  its content is defined in PCIe Base, which is not among the specification files this work was given. Both Adapters start at sequence number 1 (after RESET, and after an L1 exit the
+  numbers go on), which is what a completed handshake leaves; the timeout (128 flits -> Retrain) is not modelled.
+* **Standard Package width degrade against the SV partner.** The reference module has no degrade engine and its mainband output enable is one bit per group, so it cannot tri-state
+  single lanes (rule UC-LN3 needs that); degrade is exercised between two Rust dies (`crates/ucie/tests/train.rs`, `clean.rs`, and the `advrep` / `advrev` runs for Advanced Package
+  repair under Carcilator). Width degrade between **unequal** directions is modelled for training only (the text on the width of the opposite direction, 4.5.3.3.6 step 3, was read
+  as "the Receiver follows the partner's code, the Transmitter its own"; data flows over such a link are not claimed).
+* **Lane repair for Standard Package is not defined by the specification**: "In the case of x16 Standard Package modules where Lane repair is not supported, resilience against faulty
+  Lanes is provided by configuring the Link to a x8 width" (4.3.7) and "For Standard Package, where no Lane repair is needed, substates are used to check functionality at lowest data
+  rate and width degrade if needed" (4.5.3.3, MBINIT introduction). The model repairs only on Advanced Package and degrades only on Standard Package.
+
+**Out of scope since the first revision of this work:** multi-module links (4.7), retimers (1.3, Retimer credits, `{AdvCap}` Retimer bits), UCIe-3D (chapter 6), UCIe-Co-op (chapter 12),
+UCIe.mem (chapter 13), electrical layer (chapter 5: equalisation, Vref, deskew, PI sweeps are handshakes only; the eye sweeps and Rx-initiated Data-to-Clock tests are recognised by the
+vocabulary but the models run only Tx-initiated point tests), sideband feature extensions (PMO, PSPT, L2SPD, MBTRAIN Stall: negotiated off), Advanced Package **clock / track / valid
+repair** (MBINIT.REPAIRCLK / REPAIRVAL run the single-round pattern check of the Standard Package flow on both packages; a failure goes to TRAINERROR, no `{REPAIRCLK apply repair}`),
+redundant sideband pair selection, runtime recalibration (4.6, TARR), the RDI stall and clock gating handshakes, Format 2 without Retry, Test flits (compliance mode only), the
+compliance registers of 9.5.4, the sideband mailbox and register locators of the DVSEC, hardware-set register status bits, rates other than 4 and 8 GT/s.
 
 ## 9. Gaps found while reading
 

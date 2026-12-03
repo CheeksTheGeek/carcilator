@@ -7,6 +7,7 @@
 
 use crate::fmt2::{self, Ev2, F2_FLIT, F2_PAYLOAD, Hdr2, PdsBody, Stream2Rx};
 use crate::ifc;
+use crate::regs::{self, RegFile};
 use crate::phy::{Phy, RDI_ACTIVE, RDI_L1, RDI_PMNAK, RDI_RESET};
 use crate::sb;
 use std::collections::VecDeque;
@@ -224,8 +225,7 @@ pub const PM_QUIET_TICKS: u64 = 300;
 /// Ticks the Adapter stays in L1 / L2 before it asks for Active again (defined here).
 pub const PM_HOLD_TICKS: u64 = 12_000;
 
-/// Register file of the model (UCIe 7.1.2.1): 16 dwords at register locator 0, offsets 0x00..0x3C; everything else is an Unsupported Request.
-pub const REG_DWORDS: usize = 16;
+
 
 /// Counters of the adapter.
 #[derive(Clone, Debug, Default)]
@@ -263,6 +263,56 @@ pub enum F2Flt {
     NoPds(u64, u64),
     /// Raw Format: byte 17 of the n-th 64B word is wrong (UC-AD16).
     RawByte(u64),
+}
+
+/// Defects of the register file served over the sideband (negative tests and fault runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegFlt {
+    /// A write changes read-only bits (UC-RG2).
+    RoWritable,
+    /// A write of 1 sets a write-1-to-clear bit (UC-RG3).
+    W1cSets,
+    /// Writes to read / write bits are dropped (UC-RG1).
+    RwNotStored,
+    /// A dword that no register covers reads nonzero (UC-RG4).
+    RsvdNonzero,
+}
+
+/// The register accesses the harnesses issue to the partner: Link DVSEC write / read back, D2D/PHY Register Block write / read back of a read / write + write-1-to-clear register,
+/// the Register Block Header, a write-1-to-clear register, an undefined dword inside the block (reads 0) and an address outside it (Unsupported Request).
+pub fn reg_test_ops() -> Vec<RegOp> {
+    let op = |write: bool, cfg: bool, addr: u32, data: u32| RegOp { write, cfg, addr, data };
+    vec![
+        op(true, true, 0x10, 0xffff_ffff),
+        op(false, true, 0x10, 0),
+        op(true, false, 0x30, 0xffff_ffff),
+        op(false, false, 0x30, 0),
+        op(false, false, 0x00, 0),
+        op(true, false, 0x10, 0xffff_ffff),
+        op(false, false, 0x10, 0),
+        op(false, false, 0x800, 0),
+        op(false, false, 0x3000, 0),
+    ]
+}
+
+/// What the register accesses `ops`, issued one after the other, must return from a conforming register file: (completion status, read data); status 1 is Unsupported Request.
+pub fn reg_expect(ops: &[RegOp]) -> Vec<(u8, Option<u32>)> {
+    let mut f = RegFile::new();
+    ops.iter()
+        .map(|op| {
+            let blk = u8::from(!op.cfg);
+            let off = if op.cfg { op.addr & 0xfff } else { op.addr & 0xf_ffff };
+            let ok = op.addr >> 20 == 0 && off % 4 == 0 && regs::in_block(blk, off) && (!op.cfg || (op.addr >> 12) & 0xff == 0);
+            if !ok {
+                (1, None)
+            } else if op.write {
+                f.write(blk, off, op.data, 0xf);
+                (0, None)
+            } else {
+                (0, Some(f.read(blk, off)))
+            }
+        })
+        .collect()
 }
 
 /// What the transmit side picked.
@@ -316,7 +366,11 @@ pub struct Adapter {
     pub flt_mgmt_at: Option<u64>,
     mgmt_done: bool,
     /// Register file served to the partner's register access requests.
-    pub regs: [u32; REG_DWORDS],
+    /// The register file the Adapter serves to the partner's sideband accesses: the UCIe Link DVSEC (configuration accesses, block 0) and the D2D/PHY Register Block (memory
+    /// accesses, block 1) of chapter 9 (`regs`); everything else is an Unsupported Request.
+    pub regs: RegFile,
+    pub flt_reg: Option<RegFlt>,
+    reg_ov: std::collections::BTreeMap<(u8, u32), u32>,
     reg_q: VecDeque<RegOp>,
     reg_out: Vec<(u8, RegOp)>,
     next_tag: u8,
@@ -415,7 +469,9 @@ impl Adapter {
             flt_stack_at: None,
             flt_mgmt_at: None,
             mgmt_done: false,
-            regs: std::array::from_fn(|i| 0x1000_0000 + i as u32),
+            regs: RegFile::new(),
+            flt_reg: None,
+            reg_ov: std::collections::BTreeMap::new(),
             reg_q: VecDeque::new(),
             reg_out: Vec::new(),
             next_tag: 1,
@@ -644,6 +700,14 @@ impl Adapter {
         self.reg_q.push_back(op);
     }
 
+    /// The value a read returns: the register file, with the defects of `flt_reg`.
+    fn reg_value(&self, blk: u8, off: u32) -> u32 {
+        if self.flt_reg == Some(RegFlt::RsvdNonzero) && regs::dword(blk, off).is_none() {
+            return 0xdead_beef;
+        }
+        self.reg_ov.get(&(blk, off)).copied().unwrap_or_else(|| self.regs.read(blk, off))
+    }
+
     fn reg_serve(&mut self, phy: &mut Phy, h: u64, d: Option<u64>) {
         let op = sb::opcode(h);
         let (tag, be, addr) = (sb::tag(h), sb::be(h), sb::addr(h));
@@ -652,32 +716,46 @@ impl Adapter {
         let cfg = matches!(op, sb::OP_CFG_RD32 | sb::OP_CFG_WR32);
         let rl = addr >> 20;
         let off = if cfg { addr & 0xfff } else { addr & 0xf_ffff };
-        let ok = (read || write) && rl == 0 && (off as usize) < REG_DWORDS * 4 && off % 4 == 0 && (!cfg || (addr >> 12) & 0xff == 0);
+        let blk = u8::from(!cfg);
+        let ok = (read || write) && rl == 0 && off % 4 == 0 && regs::in_block(blk, off) && (!cfg || (addr >> 12) & 0xff == 0);
         if self.flt_no_cpl {
             return;
         }
+        let mut data = None;
         let ch = if !ok {
             // Unsupported Request: a completion with 64-bit data that carries the request header
+            data = Some(h);
             sb::cpl_hdr(sb::OP_CPL64, tag, be, sb::ST_UR, Some(h))
         } else if read {
-            let v = self.regs[(off / 4) as usize];
+            let v = self.reg_value(blk, off);
             if self.flt_cpl_nodata {
                 sb::cpl_hdr(sb::OP_CPL, tag, be, sb::ST_SC, None)
             } else {
+                data = Some(u64::from(v));
                 sb::cpl_hdr(sb::OP_CPL32, tag, be, sb::ST_SC, Some(u64::from(v)))
             }
         } else {
             let v = d.unwrap_or(0) as u32;
-            let r = &mut self.regs[(off / 4) as usize];
-            for b in 0..4 {
-                if be >> b & 1 != 0 {
-                    *r = (*r & !(0xff << (8 * b))) | (v & (0xff << (8 * b)));
+            let mask = (0..4).filter(|b| be >> b & 1 != 0).fold(0u32, |m, b| m | 0xff << (8 * b));
+            let dw = regs::dword(blk, off).unwrap_or_default();
+            if self.flt_reg != Some(RegFlt::RwNotStored) {
+                self.regs.write(blk, off, v, be);
+            }
+            match self.flt_reg {
+                Some(RegFlt::RoWritable) if dw.def != 0 => {
+                    // the read-only and reserved bits take the written value, the rest is as after a correct write
+                    let after = self.regs.read(blk, off);
+                    let ro = mask & !(dw.rw | dw.w1c);
+                    self.reg_ov.insert((blk, off), (after & !ro) | (v & ro));
                 }
+                Some(RegFlt::W1cSets) if dw.w1c != 0 => {
+                    let after = self.regs.read(blk, off);
+                    self.reg_ov.insert((blk, off), after | (v & mask & dw.w1c));
+                }
+                _ => {}
             }
             sb::cpl_hdr(sb::OP_CPL, tag, be, sb::ST_SC, None)
         };
-        let data = if sb::has_data(sb::opcode(ch)) == Some(true) { Some(if !ok { h } else { u64::from(self.regs[(off / 4) as usize]) }) } else { None };
-        let data = if ok && read && !self.flt_cpl_nodata { Some(u64::from(self.regs[(off / 4) as usize])) } else { data };
         phy.push_sideband(ch, data);
     }
 

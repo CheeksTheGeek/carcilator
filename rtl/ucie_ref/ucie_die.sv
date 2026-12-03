@@ -28,6 +28,8 @@
 //  86 UC-AD14  replay without a PDS before it (needs +UCIE_FLIPRUST)  87 UC-AD15 stream paused for 200 ticks without PDS  88 UC-AD16 Raw word with a wrong byte (+UCIE_FORMAT=1)
 // 100 UC-PM1   PM request while flits are unacknowledged (+UCIE_PM=1)  101 UC-PM2 a PM request is never answered (+UCIE_PM=1)
 // 102 UC-PM3   L1 entered right after the request, before any response  103 UC-PM4 {Rsp.Active} sent in L1 before the retraining
+// 110 UC-RG2   a write changes read-only / reserved bits               111 UC-RG3 a write of 1 sets a write-1-to-clear bit
+// 112 UC-RG1   writes to read / write bits are dropped                  113 UC-RG4 a dword no register covers reads nonzero
 //  60 UC-RD2   lp_state_req Active without NOP first                  61 UC-RD3 lp_irdy while Reset          62 UC-RD4 pl_trdy while Reset
 //  63 UC-FD2   lp_rx_active_sts without pl_rx_active_req              64 UC-FD3 FDI Active before the Rx_active handshake    65 UC-FD1 FDI status L1 from Reset
 `timescale 1ps/1ps
@@ -72,6 +74,7 @@ module ucie_die #(
   output reg  [15:0]  st_reg
 );
   `include "ucie_seq.svh"
+  `include "ucie_regs.svh"
 
   localparam [63:0] PATTERN = 64'h5555_5555_5555_5555;
   localparam [3:0] J_NONE = 0, J_CLK = 1, J_VAL = 2, J_ID = 3, J_LFSR = 4;
@@ -154,7 +157,12 @@ module ucie_die #(
   integer pm_round, pm_quiet, pm_hold, pm_peer_t, pm_retry_t, tot_now;
   reg pm_peer_req, pm_peer_kind8, pm_rsp_sent_sv, pm_rsp_rx_sv, pm_nak_rx, pm_wake_sent, f100, f101, f102, f103, pm_idle;
   reg s_live, rep_first, need_pds, f80, f81, f82, f83, f84, f85, f87, f88;
-  // register file (16 dwords at register locator 0) and the register accesses this module originates
+  // register file: the UCIe Link DVSEC (block 0, 64 dwords of the configuration window) and the D2D/PHY Register Block (block 1, 8 KB), from the generated tables of ucie_regs.svh;
+  // the override arrays hold the value a defect (110 / 111) leaves behind
+  reg [31:0] rgs0 [0:63];
+  reg [31:0] rgs1 [0:2047];
+  reg [31:0] rgo1 [0:2047];
+  reg        rgf1 [0:2047];
   reg [31:0] regs [0:15];
   integer reg_step; reg reg_dropped; reg [4:0] reg_tag_w; reg [63:0] reg_hdr; reg [31:0] reg_data32;
 
@@ -505,6 +513,37 @@ module ucie_die #(
     end
   endtask
 
+
+  // register file access (UCIe 4.0 9.5): read / write bits store, write-1-to-clear bits clear on a write of 1, everything else reads its reset value, undefined dwords read 0
+  function automatic [31:0] sv_rg_read(input b, input [15:0] o);
+    reg [31:0] rw, w1c, rst, st;
+    begin
+      if (rg_def(b, o) == 32'h0) sv_rg_read = (FAULT == 113 && b) ? 32'hDEAD_BEEF : 32'h0;
+      else if (b && rgf1[o[12:2]]) sv_rg_read = rgo1[o[12:2]];
+      else begin
+        rw = rg_rw(b, o); w1c = rg_w1c(b, o); rst = rg_rst(b, o);
+        st = b ? rgs1[o[12:2]] : rgs0[o[7:2]];
+        sv_rg_read = (st & (rw | w1c)) | (rst & ~(rw | w1c));
+      end
+    end
+  endfunction
+
+  task sv_rg_write(input b, input [15:0] o, input [31:0] data, input [7:0] be);
+    reg [31:0] m, rw, w1c, cur, nw, aft;
+    begin
+      m = {{8{be[3]}}, {8{be[2]}}, {8{be[1]}}, {8{be[0]}}};
+      rw = rg_rw(b, o); w1c = rg_w1c(b, o); cur = sv_rg_read(b, o);
+      nw = (cur & ~(rw & m)) | (data & rw & m);
+      nw = nw & ~(w1c & m & data);
+      if (rg_def(b, o) != 32'h0 && !(FAULT == 112 && b)) begin
+        if (b) rgs1[o[12:2]] = nw; else rgs0[o[7:2]] = nw;
+      end
+      aft = (nw & (rw | w1c)) | (rg_rst(b, o) & ~(rw | w1c));
+      if (b && FAULT == 110 && rg_def(b, o) != 32'h0) begin rgo1[o[12:2]] = (aft & ~(m & ~(rw | w1c))) | (data & m & ~(rw | w1c)); rgf1[o[12:2]] = 1'b1; end
+      if (b && FAULT == 111 && w1c != 32'h0) begin rgo1[o[12:2]] = aft | (data & m & w1c); rgf1[o[12:2]] = 1'b1; end
+    end
+  endtask
+
   // a register access request or completion arrived (header h, data word d)
 
   // ---- Formats 1 and 2 ---------------------------------------------------------------------------------------------------------------
@@ -719,17 +758,18 @@ module ucie_die #(
       op = h[4:0]; tag = h[26:22]; be = h[21:14]; addr = h[55:32];
       if (op == 5'b00000 || op == 5'b00100 || op == 5'b00001 || op == 5'b00101) begin
         cfg = op[2];
-        off = cfg ? addr[11:0] : addr[11:0];
-        ok = (addr[23:20] == 4'd0) && (cfg ? (addr[19:12] == 8'd0) : (addr[19:12] == 8'd0)) && (off < 12'd64) && (off[1:0] == 2'd0);
+        off = addr[11:0];
+        // cfg: the 256-byte window of the Link DVSEC; mem: the 8 KB D2D/PHY Register Block; anything else is an Unsupported Request
+        ok = (addr[23:20] == 4'd0) && (cfg ? (addr[19:12] == 8'd0 && addr[11:0] < 12'h100) : (addr[19:0] < 20'h2000)) && (addr[1:0] == 2'd0);
         if (FAULT == 72 && !reg_dropped) reg_dropped = 1;
         else begin
           c = 64'd0; c[26:22] = tag; c[21:14] = be; c[58:56] = 3'b101; chas = 1'b0; cd = 64'd0;
           if (!ok) begin c[4:0] = 5'b11001; c[34:32] = 3'd1; chas = 1'b1; cd = h; end
           else if (op == 5'b00000 || op == 5'b00100) begin
             if (FAULT == 71) begin c[4:0] = 5'b10000; end
-            else begin c[4:0] = 5'b10001; chas = 1'b1; cd = {32'd0, regs[off[5:2]]}; end
+            else begin c[4:0] = 5'b10001; chas = 1'b1; cd = {32'd0, sv_rg_read(~cfg, cfg ? {4'd0, addr[11:0]} : addr[15:0])}; end
           end else begin
-            for (b = 0; b < 4; b = b + 1) if (be[b]) regs[off[5:2]][8*b +: 8] = d[8*b +: 8];
+            sv_rg_write(~cfg, cfg ? {4'd0, addr[11:0]} : addr[15:0], d[31:0], be);
             c[4:0] = 5'b10000;
           end
           c[63] = chas ? (^cd) : 1'b0; c[62] = 1'b0; c[62] = ^{c[61:0]};
@@ -737,12 +777,19 @@ module ucie_die #(
           if (chas) push(cd, 32, 8'd0);
         end
       end else begin
-        // a completion of one of our own requests
+        // a completion of one of our own requests (steps: 1 / 3 / 5 / 7 / 9 wait for the answer of the access sent in the step before)
         if (reg_step == 1 && tag == reg_tag_w && op == 5'b10000 && h[34:32] == 3'd0) begin reg_step = 2; end
         else if (reg_step == 3 && tag == reg_tag_w && op == 5'b10001 && h[34:32] == 3'd0) begin
-          if (d[31:0] == 32'hCAFE_0001) begin reg_step = 4; st_reg[7:0] = st_reg[7:0] + 1; end else begin reg_step = 4; st_reg[15:8] = st_reg[15:8] + 1; end
+          // cfg read of the Link DVSEC dword 10h after a write of all ones: the read / write bits as written, write-1-to-clear bits cleared, the rest its reset value
+          if (d[31:0] == ((rg_rst(1'b0, 16'h10) & ~(rg_rw(1'b0, 16'h10) | rg_w1c(1'b0, 16'h10))) | rg_rw(1'b0, 16'h10))) st_reg[7:0] = st_reg[7:0] + 1; else st_reg[15:8] = st_reg[15:8] + 1;
+          reg_step = 4;
         end
-        else if (reg_step == 5 && tag == reg_tag_w && op == 5'b11001 && h[34:32] == 3'd1) begin reg_step = 6; st_reg[7:0] = st_reg[7:0] + 2; end
+        else if (reg_step == 5 && tag == reg_tag_w && op == 5'b10000 && h[34:32] == 3'd0) begin reg_step = 6; end
+        else if (reg_step == 7 && tag == reg_tag_w && op == 5'b10001 && h[34:32] == 3'd0) begin
+          if (d[31:0] == ((rg_rst(1'b1, 16'h30) & ~(rg_rw(1'b1, 16'h30) | rg_w1c(1'b1, 16'h30))) | rg_rw(1'b1, 16'h30))) st_reg[7:0] = st_reg[7:0] + 2; else st_reg[15:8] = st_reg[15:8] + 1;
+          reg_step = 8;
+        end
+        else if (reg_step == 9 && tag == reg_tag_w && op == 5'b11001 && h[34:32] == 3'd1) begin reg_step = 10; st_reg[7:0] = st_reg[7:0] + 4; end
       end
     end
   endtask
@@ -905,7 +952,8 @@ module ucie_die #(
       ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0; ad_t = 0;
       fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
       rx_since_ack = 0; idle_t = 0; rep_timer = 0; payload_tx = 0; payload_rx_ok = 0; payload_bad = 0; flits_tx = 0; acks_tx = 0;
-      for (i = 0; i < 16; i = i + 1) regs[i] = 32'h2000_0000 + i;
+      for (i = 0; i < 64; i = i + 1) rgs0[i] = rg_rst(1'b0, 4 * i);
+      for (i = 0; i < 2048; i = i + 1) begin rgs1[i] = rg_rst(1'b1, 4 * i); rgo1[i] = 32'h0; rgf1[i] = 1'b0; end
       reg_step = 0; reg_dropped = 0; reg_tag_w = 0; reg_hdr = 0; reg_data32 = 0; st_reg = 0;
       afmt = 2'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
@@ -922,13 +970,11 @@ module ucie_die #(
     begin
       sv_ptx = payload_tx; sv_prx = payload_rx_ok; sv_pbad = payload_bad; sv_ftx = flits_tx; sv_ack = acks_tx; sv_crc = st_crc_err; sv_rep = st_replays; sv_pmr = pm_round; sv_tot = tot_now;
       sv_pdt = pds_tx; sv_pdr = pds_rx; sv_pde = pds_err; sv_reg_step = reg_step; sv_streg = st_reg; sv_rd = reg_dropped; sv_rs = reg_tag_w;
-      for (q = 0; q < 16; q = q + 1) sv_regs[q] = regs[q];
       sv_fl = {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88, 1'b0};
       sv_pr = {f100, f101, f102, f103};
       hard_reset();
       payload_tx = sv_ptx; payload_rx_ok = sv_prx; payload_bad = sv_pbad; flits_tx = sv_ftx; acks_tx = sv_ack; st_crc_err = sv_crc; st_replays = sv_rep; pm_round = sv_pmr; tot_now = sv_tot;
       pds_tx = sv_pdt; pds_rx = sv_pdr; pds_err = sv_pde; reg_step = sv_reg_step; st_reg = sv_streg; reg_dropped = sv_rd; reg_tag_w = sv_rs[4:0];
-      for (q = 0; q < 16; q = q + 1) regs[q] = sv_regs[q];
       {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88} = sv_fl[15:1];
       {f100, f101, f102, f103} = sv_pr[3:0];
       pm_ph = 4'd3; pm_kind = 4'd8; t = 0; pm_retry_t = 0;
@@ -1155,13 +1201,15 @@ module ucie_die #(
                 // register accesses to the partner: write, read back, read of an address that does not exist (Unsupported Request)
                 if (flits_tx > 10) begin
                   if (reg_step == 0) begin
-                    reg_tag_w = 5'd5; reg_send(5'b00101, reg_tag_w, 24'h000004, 32'hCAFE_0001, 1'b1); reg_step = 1;
+                    reg_tag_w = 5'd5; reg_send(5'b00101, reg_tag_w, 24'h000010, 32'hFFFF_FFFF, 1'b1); reg_step = 1;
                     if (FAULT == 70) begin reg_send(5'b00100, 5'd9, 24'h000008, 32'd0, 1'b0); reg_send(5'b00100, 5'd9, 24'h00000C, 32'd0, 1'b0); end
                     if (FAULT == 73) begin push(seal(64'd16 | (64'd17 << 22) | (64'b101 << 56), 64'd0, 1'b0), 32, 8'd0); end
                     if (FAULT == 74) begin push(seal((mk_hdr(8'h91, 8'h00, 16'h0, 1'b0) & ~64'h1f) | 64'h1f, 64'd0, 1'b0), 32, 8'd0); end
                   end
-                  else if (reg_step == 2) begin reg_tag_w = 5'd6; reg_send(5'b00100, reg_tag_w, 24'h000004, 32'd0, 1'b0); reg_step = 3; end
-                  else if (reg_step == 4) begin reg_tag_w = 5'd7; reg_send(5'b00100, reg_tag_w, 24'h001000, 32'd0, 1'b0); reg_step = 5; end
+                  else if (reg_step == 2) begin reg_tag_w = 5'd6; reg_send(5'b00100, reg_tag_w, 24'h000010, 32'd0, 1'b0); reg_step = 3; end
+                  else if (reg_step == 4) begin reg_tag_w = 5'd8; reg_send(5'b00001, reg_tag_w, 24'h000030, 32'hFFFF_FFFF, 1'b1); reg_step = 5; end
+                  else if (reg_step == 6) begin reg_tag_w = 5'd10; reg_send(5'b00000, reg_tag_w, 24'h000030, 32'd0, 1'b0); reg_step = 7; end
+                  else if (reg_step == 8) begin reg_tag_w = 5'd7; reg_send(5'b00000, reg_tag_w, 24'h003000, 32'd0, 1'b0); reg_step = 9; end
                 end
               end
             endcase

@@ -14,7 +14,7 @@
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ucie::chk::Checker;
-use ucie::d2d::{Adapter, RegOp};
+use ucie::d2d::Adapter;
 use ucie::ifc::{self, IfcChecker, Kind};
 use ucie::link::{Channel, Link, wire};
 use ucie::phy::{Phy, PhyCfg, RDI_ACTIVE};
@@ -359,11 +359,10 @@ impl Foreign for UcieEnv {
             ad: if init.param_int("ADAPTER").unwrap_or(1) != 0 {
                 let fmt = init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3);
                 let mut a = Adapter::with_format(init.param_int("TOTAL").unwrap_or(200) as u64, fmt);
-                // register accesses to the module: write, read back, read of another register, read of an address that does not exist
-                a.reg_access(RegOp { write: true, cfg: true, addr: 0x08, data: 0x1234_5678 });
-                a.reg_access(RegOp { write: false, cfg: true, addr: 0x08, data: 0 });
-                a.reg_access(RegOp { write: false, cfg: false, addr: 0x04, data: 0 });
-                a.reg_access(RegOp { write: false, cfg: true, addr: 0x1000, data: 0 });
+                // register accesses to the module (UCIe 9.5.1 / 9.5.3 tables)
+                for op in ucie::d2d::reg_test_ops() {
+                    a.reg_access(op);
+                }
                 a.pm_plan = match init.plusarg("UCIE_PM=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0) {
                     1 => vec![ucie::phy::RDI_L1],
                     2 => vec![ucie::phy::RDI_L2],
@@ -522,12 +521,13 @@ impl Foreign for UcieEnv {
         }
         if let Some(ad) = self.ad.as_ref() {
             // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
-            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 3 && (self.sv_reg >> 8) == 0;
+            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 7 && (self.sv_reg >> 8) == 0;
             if ad.done() && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
                     let rr = &ad.reg_results;
-                    let reg_ok = rr.len() == 4 && rr[0].1 == 0 && rr[1].2 == Some(0x1234_5678) && rr[2].2 == Some(0x2000_0001) && rr[3].1 == 1;
+                    let want = ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops());
+                    let reg_ok = rr.len() == want.len() && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));
                     if !reg_ok {
                         self.finish(io, Some(format!("register accesses answered wrongly: {:?}", rr.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())));
                     } else if ad.mismatch || ad.cnt.payload_bad > 0 || self.sv_blocks.2 > 0 {

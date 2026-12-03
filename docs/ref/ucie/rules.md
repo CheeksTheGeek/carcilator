@@ -78,6 +78,10 @@ Generated from the `ucie::rules::Rule` enum by `crates/ucie/tests/catalogue.rs` 
 | UC-PM3 | PmEntry | 1.0 | UCIe 4.0 10.1.7 | PM (L1 / L2) is entered only once both Physical Layers have sent and received a valid PM response |
 | UC-PM4 | PmExit | 1.0 | UCIe 4.0 10.1.7, 10.3.3.3 | {LinkMgmt.RDI.Rsp.Active} (PM exit and Active entry) is sent only after the Link retraining has finished (LTSM in LINKINIT) |
 | UC-PM5 | PmRetry | 1.0 | UCIe 4.0 10.1.7 | after a {LinkMgmt.RDI.Rsp.PMNAK} the PM request is repeated at least 2 us later unless the partner requested PM meanwhile |
+| UC-RG1 | RgRead | 1.0 | UCIe 4.0 9.5.1, 9.5.3, 7.1.2.1 | a register read over the sideband returns the value of the register tables (reset value, read / write bits as written) in the read / write bits |
+| UC-RG2 | RgRo | 1.0 | UCIe 4.0 9.5.1, 9.5.3 | read-only and reserved bits of a register do not change by a write and read their default (0 where the text gives none, defined here) |
+| UC-RG3 | RgW1c | 1.0 | UCIe 4.0 9.5.3 | a write of 1 to a write-1-to-clear bit clears it and never sets it |
+| UC-RG4 | RgUndef | 1.0 | UCIe 4.0 9.5.3, 7.1.2.1 | a dword that no register of the block covers reads 0 |
 | UC-FD1 | FdState | 1.0 | UCIe 4.0 10.2.6, 10.3.3 | the FDI state status changes only along the arcs of the FDI state machine |
 | UC-FD2 | FdRxActive | 1.0 | UCIe 4.0 10.2.7 | lp_rx_active_sts rises only while pl_rx_active_req is high and at least one clock after it rose; pl_rx_active_req falls only while lp_rx_active_sts is high |
 | UC-FD3 | FdEntry | 1.0 | UCIe 4.0 10.2.8, 10.2.7 | FDI reaches Active only after the Rx_active_req / Rx_active_sts handshake (both high at some time since Reset) |

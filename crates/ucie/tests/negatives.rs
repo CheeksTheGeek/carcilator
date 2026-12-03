@@ -119,6 +119,29 @@ fn ifc_run(kind: Kind, seq: &[Sample]) -> Vec<&'static str> {
     c.rule_ids()
 }
 
+/// A register access request of module 0 (the requester) to module 1.
+fn reg_req(op: u8, tag: u8, addr: u32, data: Option<u32>) -> (u64, Option<u64>) {
+    let d = data.map(u64::from);
+    (sb::reg_req_hdr(op, sb::SRC_ADAPTER, tag, 0xf, addr, d), d)
+}
+
+fn reg_syn() -> Syn {
+    let mut s = Syn::new();
+    s.state(5, 0, S_ACTIVE, true);
+    s.state(5, 1, S_ACTIVE, true);
+    s.tweak(|_, _, d| d.trk = Level::Lo);
+    s
+}
+
+/// Module 0 reads `addr` and module 1 completes with `data`.
+fn reg_read_case(cfg: bool, addr: u32, data: u32) -> Vec<&'static str> {
+    let (r, rd) = reg_req(if cfg { sb::OP_CFG_RD32 } else { sb::OP_MEM_RD32 }, 1, addr, None);
+    let c = sb::cpl_hdr(sb::OP_CPL32, 1, 0xf, sb::ST_SC, Some(u64::from(data)));
+    let mut s = reg_syn();
+    s.pkt(100, 0, r, rd).pkt(1000, 1, c, Some(u64::from(data)));
+    s.run(3000)
+}
+
 fn s(req: u8, sts: u8) -> Sample {
     Sample { req, sts, ..Sample::default() }
 }
@@ -375,6 +398,19 @@ fn case(r: Rule) -> Vec<&'static str> {
             s.pkt(1700, 0, rq, rd);
             s.run(6000)
         }
+        Rule::RgRead => reg_read_case(false, 0x30, 0x0000_0001),
+        Rule::RgRo => reg_read_case(false, 0x00, 0),
+        Rule::RgW1c => {
+            // write 1 to the write-1-to-clear bit 9 of the Error and Link Testing Control register, then a read that still shows it set
+            let (w, wd) = reg_req(sb::OP_MEM_WR32, 1, 0x30, Some(0x200));
+            let (c, cd) = (sb::cpl_hdr(sb::OP_CPL, 1, 0xf, sb::ST_SC, None), None);
+            let (r, rd) = reg_req(sb::OP_MEM_RD32, 2, 0x30, None);
+            let (rc, rcd) = (sb::cpl_hdr(sb::OP_CPL32, 2, 0xf, sb::ST_SC, Some(0x0000_0200)), Some(0x0000_0200));
+            let mut s = reg_syn();
+            s.pkt(100, 0, w, wd).pkt(2200, 1, c, cd).pkt(3200, 0, r, rd).pkt(4400, 1, rc, rcd);
+            s.run(7000)
+        }
+        Rule::RgUndef => reg_read_case(false, 0x800, 0xdead_beef),
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),

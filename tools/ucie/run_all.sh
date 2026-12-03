@@ -32,10 +32,10 @@ CONFIGS=(
 )
 
 NEED_CTR="rust_blocks_rx>=100,sv_blocks_rx>=100,msgs>=200,frames>=1000,id_windows>=4,lfsr_windows>=6"
-NEED_AD="rust_reg_ok>=4,sv_reg_ok>=3,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
+NEED_AD="rust_reg_ok>=9,sv_reg_ok>=7,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_RETRY="$NEED_AD,rust_crc_err>=1,sv_crc_err>=1,rust_replays>=1,sv_replays>=1"
 NEED_F2="$NEED_AD,f2_flits>=300,pds_tokens>=4"
-NEED_RAW="rust_reg_ok>=4,sv_reg_ok>=3,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
+NEED_RAW="rust_reg_ok>=9,sv_reg_ok>=7,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_SELF="self_a_payload_rx>=200,self_b_payload_rx>=200,repaired_lanes>=1,flits>=400,id_windows>=5,lfsr_windows>=6"
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
 RUNS=(
@@ -127,6 +127,10 @@ RUNS=(
   "quick|FAIL:UC-AD14|+UCIE_FORMAT=2 +FAULT=86 +UCIE_FLIPSV=3000"
   "quick|FAIL:UC-AD15|+UCIE_FORMAT=2 +FAULT=87"
   "quick|FAIL:UC-AD16|+UCIE_FORMAT=1 +FAULT=88"
+  "quick|FAIL:UC-RG2|+FAULT=110"
+  "quick|FAIL:UC-RG3|+FAULT=111"
+  "quick|FAIL:UC-RG1|+FAULT=112"
+  "quick|FAIL:UC-RG4|+FAULT=113"
   "quick|PASS|+UCIE_PM=3|$NEED_AD,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
   "quick|PASS|+UCIE_PM=3 +UCIE_FORMAT=2|$NEED_F2,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
   "quick|PASS|+UCIE_PM=3 +UCIE_FORMAT=1|$NEED_RAW,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"

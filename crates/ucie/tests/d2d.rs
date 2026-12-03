@@ -83,11 +83,9 @@ fn register_accesses_over_the_sideband_complete_and_are_clean() {
     let (a, b) = cfgs(Geometry::STD16);
     let mut l = Link::new(a, b, false);
     let mut aa = Adapter::new(20);
-    aa.reg_access(RegOp { write: true, cfg: true, addr: 0x08, data: 0x1234_5678 });
-    aa.reg_access(RegOp { write: false, cfg: true, addr: 0x08, data: 0 });
-    aa.reg_access(RegOp { write: false, cfg: false, addr: 0x04, data: 0 });
-    aa.reg_access(RegOp { write: false, cfg: true, addr: 0x1000, data: 0 });
-    aa.reg_access(RegOp { write: true, cfg: false, addr: 0x2_0000, data: 7 });
+    for op in ucie::d2d::reg_test_ops() {
+        aa.reg_access(op);
+    }
     l.ada = Some(aa);
     l.adb = Some(Adapter::new(20));
     let r = run_checked_ad(&mut l, 2_000_000, 20);
@@ -96,13 +94,12 @@ fn register_accesses_over_the_sideband_complete_and_are_clean() {
     l.run_until(400_000, |l| l.ada.as_ref().unwrap().reg_done());
     let a = l.ada.as_ref().unwrap();
     assert!(a.reg_done(), "{:?}", a.reg_results);
-    let res: Vec<_> = a.reg_results.iter().map(|(op, st, d)| (op.addr, *st, *d)).collect();
-    assert_eq!(res[0], (0x08, 0, None));
-    assert_eq!(res[1], (0x08, 0, Some(0x1234_5678)));
-    assert_eq!(res[2], (0x04, 0, Some(0x1000_0001)));
-    assert_eq!((res[3].0, res[3].1), (0x1000, 1));
-    assert_eq!((res[4].0, res[4].1), (0x2_0000, 1));
-    assert_eq!(l.adb.as_ref().unwrap().regs[2], 0x1234_5678);
+    let res: Vec<_> = a.reg_results.iter().map(|(_, st, d)| (*st, if *st == 0 { *d } else { None })).collect();
+    assert_eq!(res, ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops()));
+    // spot checks against the text: the Register Block Header, a read / write field, a write-1-to-clear field, an Unsupported Request
+    assert_eq!(res[4], (0, Some(0xd2de)), "Vendor ID D2DEh, Vendor ID Register Block 0 (Table 9-26)");
+    assert_eq!(res[1].1.unwrap() & 0xf, 0, "{res:?}");
+    assert_eq!((res[7].0, res[8].0), (0, 1));
 }
 
 #[test]

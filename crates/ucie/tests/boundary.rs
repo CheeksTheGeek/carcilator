@@ -164,3 +164,47 @@ fn a_gap_in_a_68b_stream_is_allowed_up_to_16_ui() {
     assert_eq!(nopds_run(PDS_GAP_OK_TICKS), Vec::<&str>::new());
     assert_eq!(nopds_run(PDS_GAP_OK_TICKS + 1), vec!["UC-AD15"]);
 }
+
+/// Module 0 requests L1 at tick 100 and module 1 answers (PM response) with the word starting at `resp_t`.
+fn pm_response_at(resp_t: u64) -> Vec<&'static str> {
+    use ucie::chk::Checker;
+    let m = ucie::msg::by_name("LinkMgmt.RDI.Req.L1");
+    let r = ucie::msg::by_name("LinkMgmt.RDI.Rsp.L1");
+    let rq = ucie::sb::msg_hdr(ucie::sb::SRC_ADAPTER, ucie::sb::DST_REMOTE | 1, m.code, m.sub, 0, None);
+    let rs = ucie::sb::msg_hdr(ucie::sb::SRC_ADAPTER, ucie::sb::DST_REMOTE | 1, r.code, r.sub, 0, None);
+    let _ = Checker::new(Geometry::STD16, MS);
+    let mut s = Syn::new();
+    s.state(5, 0, S_ACTIVE, true).state(5, 1, S_ACTIVE, true);
+    s.tweak(|_, _, d| d.trk = ucie::pins::Level::Lo);
+    s.pkt(100, 0, rq, None).pkt(resp_t, 1, rs, None);
+    s.run(resp_t + 3000)
+}
+
+/// 10.1.7: "must respond to it within 2 us": the response whose word starts 16001 ticks after the request word is in time (the request word is decoded about 640 ticks after it
+/// starts and the 2 us limit is 16000 ticks of 125 ps; the offset was calibrated), one tick later it is not.
+#[test]
+fn a_pm_response_is_due_within_2_us() {
+    assert_eq!(pm_response_at(100 + 16_001), Vec::<&str>::new());
+    assert!(pm_response_at(100 + 16_002).contains(&"UC-PM2"));
+}
+
+/// Module 0 requests L1 at 100, module 1 answers PMNAK at 900, module 0 requests again at `again_t`.
+fn pm_retry_at(again_t: u64) -> Vec<&'static str> {
+    let mk = |n: &str| {
+        let m = ucie::msg::by_name(n);
+        ucie::sb::msg_hdr(ucie::sb::SRC_ADAPTER, ucie::sb::DST_REMOTE | 1, m.code, m.sub, 0, None)
+    };
+    let mut s = Syn::new();
+    s.state(5, 0, S_ACTIVE, true).state(5, 1, S_ACTIVE, true);
+    s.tweak(|_, _, d| d.trk = ucie::pins::Level::Lo);
+    s.pkt(100, 0, mk("LinkMgmt.RDI.Req.L1"), None).pkt(900, 1, mk("LinkMgmt.RDI.Rsp.PMNAK"), None).pkt(again_t, 0, mk("LinkMgmt.RDI.Req.L1"), None);
+    s.run(again_t + 3000)
+}
+
+/// 10.1.7: PM entry is retried "at least 2 us after receiving the {LinkMgmt.RDI.Rsp.PMNAK}": the PMNAK word starts at 900, so a request word starting at 16900 (16000 ticks later) is
+/// in time and one starting a tick earlier is UC-PM5.
+#[test]
+fn a_pm_request_after_a_pmnak_waits_2_us() {
+    assert_eq!(pm_retry_at(900 + 16_000), Vec::<&str>::new());
+    assert_eq!(pm_retry_at(900 + 15_999), vec!["UC-PM5"]);
+}

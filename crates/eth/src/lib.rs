@@ -9,6 +9,7 @@
 //! Time is picoseconds ([`Ps`]); the pin-level models follow the time contract of `periph`.
 
 pub mod crc;
+pub mod fec74;
 pub mod frame;
 pub mod gmii;
 pub mod mac;
@@ -17,8 +18,10 @@ pub mod mii;
 pub mod mutation;
 pub mod pcs;
 pub mod ptp;
+pub mod rs;
 pub mod rules;
 pub mod sched;
+pub mod trans257;
 pub mod xgmii;
 
 pub use periph::{MS, NS, Ps, Rng, US, Violation};

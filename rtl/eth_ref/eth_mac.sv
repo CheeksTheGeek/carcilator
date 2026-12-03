@@ -1,0 +1,155 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// SystemVerilog reference MAC + reconciliation sublayer at the XGMII (64-bit columns, 156.25 MHz, eight lanes): the partner the Rust models are checked against.
+// Behavioural (per column, a lane loop), written from IEEE 802.3-2022: frame format and FCS (Clause 3), interpacket gap 96 bit times = 12 octets (4.4.2), the Reconciliation
+// Sublayer of Clause 46 (Start only on the first lane of a 32-bit transfer, Terminate on any lane, Idle 0x07; the Deficit Idle Count of 46.3.1.4 when DIC = 1) and the
+// MAC Control PAUSE (Annex 31B) and PFC (Annex 31D) receive operation: a valid PAUSE / PFC frame inhibits the transmission of data frames.
+//
+// It sends the frames of the schedule (tools/eth/sched.txt) of its station STA (0: A, 1: B) and receives the other station's frames (checking the FCS, honouring PAUSE / PFC).
+// Time base: one column is 64 octet times (8 octets x 800 ps = 6.4 ns), a pause quantum (512 bit times) is 64 octets = 8 columns.
+`timescale 1ps/1ps
+
+module eth_mac #(
+  parameter integer STA = 0,
+  parameter integer DIC = 0,          // 1: align Start by inserting / deleting idles with the Deficit Idle Count (46.3.1.4 method 2); 0: always insert idles (method 1)
+  parameter integer START_DELAY = 40  // columns of idle before the first frame
+) (
+  input  logic        clk,
+  input  logic        rst_n,
+  input  logic [7:0]  fault,
+  output logic [63:0] tx_d,
+  output logic [7:0]  tx_c,
+  input  logic [63:0] rx_d,
+  input  logic [7:0]  rx_c,
+  output logic        done,
+  output logic [31:0] sent,
+  output logic [31:0] rcvd,
+  output logic [31:0] rx_bad,
+  output logic [31:0] held
+);
+  `include "eth_sched.svh"
+  `include "eth_frame.svh"
+
+  // transmit state
+  integer st;                 // 0 idle (waiting to start), 1 in frame
+  integer nxt;                // index of the next frame
+  integer pos;                // octet position in the frame being sent (0: Start)
+  integer ifg;                // octets since (and including) the last Terminate
+  integer dic;                // deficit idle count (0..3)
+  integer cyc;                // columns since reset
+  integer armed;              // a frame is built in fb[]
+  integer need_gap;           // extra gap octets of the armed frame
+  reg [63:0] d;
+  reg [7:0] c;
+  integer l, oct;
+  integer min_ifg;
+  reg can;
+  reg paused;
+  // PAUSE / PFC state (in octet times: octet counter oct = cyc * 8 + lane)
+  integer pause_end;
+  integer pfc_end [0:7];
+  integer held_n;
+  // receive state
+  integer rin, rn, k;
+  reg [7:0] rb [0:2175];
+  reg [31:0] rc;
+  reg [7:0] b;
+  reg ctl;
+  integer rlt, ropc;
+
+  initial begin
+    sched_load(STA);
+    st = 0; nxt = 0; pos = 0; ifg = 100; dic = 0; cyc = 0; armed = 0; need_gap = 0;
+    pause_end = 0; held_n = 0; rin = 0; rn = 0;
+    for (k = 0; k < 8; k = k + 1) pfc_end[k] = 0;
+    done = 1'b0; sent = 0; rcvd = 0; rx_bad = 0; held = 0;
+    tx_d = 64'h0707070707070707; tx_c = 8'hFF;
+  end
+
+  always @(posedge clk) begin
+    if (!rst_n) begin
+      tx_d <= 64'h0707070707070707;
+      tx_c <= 8'hFF;
+    end else begin
+      d = 64'h0707070707070707;
+      c = 8'hFF;
+      for (l = 0; l < 8; l = l + 1) begin
+        oct = cyc * 8 + l;
+        // ---- receive: assemble the frame, check the FCS, honour PAUSE / PFC
+        b = rx_d[8 * l +: 8];
+        ctl = rx_c[l];
+        if (!rin) begin
+          if (ctl && b == 8'hFB) begin rin = 1; rn = 0; end
+        end else if (ctl) begin
+          if (b == 8'hFD && rn >= 7 + 64) begin
+            rc = 32'hFFFFFFFF;
+            for (k = 7; k < rn; k = k + 1) rc = crc_upd(rc, rb[k]);
+            if (rc == 32'hDEBB20E3) begin
+              rcvd = rcvd + 1;
+              rlt = {rb[7 + 12], rb[7 + 13]};
+              ropc = {rb[7 + 14], rb[7 + 15]};
+              if (rlt == 16'h8808 && ropc == 16'h0001 && fault != 8'd15) begin
+                pause_end = (({rb[7 + 16], rb[7 + 17]} == 0) ? 0 : oct + {rb[7 + 16], rb[7 + 17]} * 64);
+              end
+              if (rlt == 16'h8808 && ropc == 16'h0101 && fault != 8'd16) begin
+                for (k = 0; k < 8; k = k + 1)
+                  if (rb[7 + 17] >> k & 1)
+                    pfc_end[k] = (({rb[7 + 18 + 2 * k], rb[7 + 19 + 2 * k]} == 0) ? 0 : oct + {rb[7 + 18 + 2 * k], rb[7 + 19 + 2 * k]} * 64);
+              end
+            end else rx_bad = rx_bad + 1;
+          end else if (b != 8'hFD || rn < 7 + 64) rx_bad = rx_bad + 1;
+          rin = 0;
+        end else begin
+          if (rn < 2176) rb[rn] = b;
+          rn = rn + 1;
+        end
+        // ---- transmit
+        if (st == 1) begin
+          if (pos == 0) begin
+            d[8 * l +: 8] = 8'hFB; c[l] = 1'b1;
+          end else if (pos < fb_len) begin
+            d[8 * l +: 8] = fb[pos]; c[l] = 1'b0;
+          end else begin
+            d[8 * l +: 8] = 8'hFD; c[l] = 1'b1;
+            st = 0; ifg = 1; sent = sent + 1;
+          end
+          pos = pos + 1;
+        end else begin
+          // idle octet: may a frame start here?
+          if (!armed && nxt < s_n && cyc >= START_DELAY) begin
+            build_frame(nxt);
+            need_gap = s_gap[nxt];
+            armed = 1;
+          end
+          if (armed) begin
+            // minimum gap: 12 octets; with the Deficit Idle Count up to three octets less (46.3.1.4)
+            min_ifg = 12 + need_gap;
+            can = (l == 0) ? (ifg >= min_ifg) : ((l == 4) && (DIC != 0) && ifg >= min_ifg - ((need_gap == 0) ? (3 - dic) : 0));
+            if (fault == 8'd6 && STA == 0) can = (l == 0) && (ifg >= 8);
+            // PAUSE inhibits data frames, never MAC Control frames (31B.1); a PFC pause holds the priority of the frame (31D.2)
+            paused = 1'b0;
+            if (!fb_ctl) begin
+              if (oct < pause_end) paused = 1'b1;
+              if (oct < pfc_end[fb_prio]) paused = 1'b1;
+            end
+            if (can && paused) held_n = held_n + 1;
+            if (can && !paused) begin
+              if (DIC != 0) begin
+                if (ifg < 12) dic = dic + (12 - ifg);
+                else if (ifg > 12) dic = (dic > ifg - 12) ? dic - (ifg - 12) : 0;
+              end
+              st = 1; pos = 0; armed = 0; nxt = nxt + 1;
+              d[8 * l +: 8] = 8'hFB; c[l] = 1'b1;
+              pos = 1;
+            end else ifg = ifg + 1;
+          end else ifg = ifg + 1;
+        end
+      end
+      tx_d <= d;
+      tx_c <= c;
+      held = held_n;
+      cyc = cyc + 1;
+      if (nxt >= s_n && st == 0 && !armed) done <= 1'b1;
+    end
+  end
+endmodule

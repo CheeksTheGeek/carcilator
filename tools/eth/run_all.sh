@@ -1,0 +1,126 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every eth end-to-end configuration under Carcilator and check the outcome lines.
+# Usage: tools/eth/run_all.sh [config-name ...]        (default: all configs and all their runs)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/eth/out), RUN_TIMEOUT (per run, default 600 s), CPUS (taskset list, default 1-15,17-31), SKIP_BUILD=1, ETH_TARGET_PREFIX (Carcilator
+#      target dir prefix), JOBS (parallel runs per config, default 4, at most 6).
+# One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
+#   PASS            "ETH E2E PASS", an empty "ETH RULES" line, no VIOLATION line, every counter named in the run's counter field positive in the PASS line (name>=N: at least N) and
+#                   the extra pattern (a grep -E) present in the log
+#   FAIL:<IDS>      "E2E FAIL" and the "ETH RULES" line lists EXACTLY the rule ids given: the injected defect was caught by its own rule and by nothing else; a watchdog line is
+#                   never a pass of a fault run
+# Every run is memory capped (prlimit) and bounded (timeout). Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count; it exits 1 when nothing ran.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/eth/out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-600}
+CPUS=${CPUS:-1-15,17-31}
+JOBS=${JOBS:-4}
+[ "$JOBS" -le 6 ] || JOBS=6
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+# name | testbench | build-time parameters
+CONFIGS=(
+  "link|tb_link|"
+  "linkdic|tb_link|-G DIC=1"
+)
+
+# config | expect | plusargs | counters that must be positive in the PASS line (comma separated) | extra grep -E pattern
+NEED="a_frames>=16,b_frames>=5,pause>=1,pfc>=1"
+HELD="ETH TB: A sent=16 .* held=[1-9][0-9]*"
+RUNS=(
+  "link|PASS||$NEED|$HELD"
+  "linkdic|PASS||$NEED|$HELD"
+  "link|FAIL:ETH-M5|+FAULT=1"
+  "link|FAIL:ETH-M1|+FAULT=2"
+  "link|FAIL:ETH-M2|+FAULT=3"
+  "link|FAIL:ETH-M3|+FAULT=4"
+  "link|FAIL:ETH-M4|+FAULT=5"
+  "link|FAIL:ETH-M6|+FAULT=7"
+  "link|FAIL:ETH-M7|+FAULT=8"
+  "link|FAIL:ETH-M8|+FAULT=9"
+  "link|FAIL:ETH-M10|+FAULT=10"
+  "link|FAIL:ETH-M11|+FAULT=11"
+  "link|FAIL:ETH-M12|+FAULT=12"
+  "link|FAIL:ETH-M13|+FAULT=13"
+  "link|FAIL:ETH-M14|+FAULT=14"
+  "link|FAIL:ETH-M15|+FAULT=15"
+  "link|FAIL:ETH-M16|+FAULT=16"
+  "link|FAIL:ETH-M17|+FAULT=17"
+  "link|FAIL:ETH-M18|+FAULT=18"
+)
+
+want=("$@")
+selected() {
+  [ ${#want[@]} -eq 0 ] && return 0
+  for w in "${want[@]}"; do [ "$w" = "$1" ] && return 0; done
+  return 1
+}
+
+# judge <log> <expect> <need> <extra>: prints "match" or "MISMATCH (...)"
+judge() {
+  local log=$1 expect=$2 need=$3 extra=$4 res
+  local rules pass fail dog
+  rules=$(grep -m1 '^ETH RULES' "$log" | sed 's/^ETH RULES \[[^]]*\] *//')
+  pass=$(grep -c -E '^ETH E2E PASS' "$log"); fail=$(grep -c -E '^ETH E2E FAIL' "$log"); dog=$(grep -c 'watchdog' "$log")
+  case "$expect" in
+    PASS)
+      if [ "$pass" = 1 ] && [ "$fail" = 0 ] && [ -z "$rules" ] && ! grep -q -E 'VIOLATION|scoreboard' "$log"; then
+        res="match"
+        for k in $(echo "$need" | tr ',' ' '); do
+          min=1
+          case "$k" in *'>='*) min=${k#*>=}; k=${k%%>=*} ;; esac
+          v=$(grep -m1 -E '^ETH E2E PASS' "$log" | grep -o " $k=[0-9]*" | head -1 | cut -d= -f2)
+          if [ -z "$v" ] || [ "$v" -lt "$min" ]; then res="MISMATCH (counter $k='$v', must be >= $min)"; break; fi
+        done
+        if [ "$res" = match ] && [ -n "$extra" ] && ! grep -q -E -e "$extra" "$log"; then res="MISMATCH (pattern '$extra' not in the log)"; fi
+      else res="MISMATCH (expected PASS: pass=$pass fail=$fail rules='$rules')"; fi ;;
+    FAIL:*)
+      local ids
+      ids=${expect#FAIL:}; ids=$(echo "$ids" | tr ',' '\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+      if [ "$fail" = 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
+  esac
+  echo "$res"
+}
+
+n_ok=0; n_bad=0
+for c in "${CONFIGS[@]}"; do
+  IFS='|' read -r name tb args <<< "$c"
+  selected "$name" || continue
+  if [ -z "${SKIP_BUILD:-}" ]; then
+    echo "== build $name ($tb $args)" | tee -a "$SUMMARY"
+    # shellcheck disable=SC2086
+    CPUS=$CPUS "$HERE/tools/eth/build.sh" "$tb" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
+  fi
+  # the runs of this config, JOBS at a time
+  pids=(); logs=(); lines=()
+  flush() {
+    local i
+    for i in "${!pids[@]}"; do wait "${pids[$i]}" 2>/dev/null; done
+    pids=()
+  }
+  idx=0
+  for r in "${RUNS[@]}"; do
+    IFS='|' read -r rc expect pargs need extra <<< "$r"
+    [ "$rc" = "$name" ] || continue
+    log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
+    # shellcheck disable=SC2086
+    ( taskset -c "$CPUS" prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs +ETH_QUIET > "$log" 2>&1 ) &
+    pids+=($!); logs+=("$log|$expect|$need|${extra:-}|$name $pargs")
+    idx=$((idx+1))
+    if [ ${#pids[@]} -ge "$JOBS" ]; then flush; fi
+  done
+  flush
+  for e in "${logs[@]}"; do
+    IFS='|' read -r log expect need extra label <<< "$e"
+    res=$(judge "$log" "$expect" "$need" "$extra")
+    echo "$label -> expect $expect: $res" | tee -a "$SUMMARY"
+    case "$res" in match) n_ok=$((n_ok+1)) ;; *) n_bad=$((n_bad+1)) ;; esac
+    grep -m2 -E '^ETH E2E (PASS|FAIL)' "$log" | sed 's/^/    /' | cut -c1-220 | tee -a "$SUMMARY"
+  done
+done
+echo "runs matching their expectation: $n_ok, not: $n_bad" | tee -a "$SUMMARY"
+[ "$n_ok" -gt 0 ] || { echo "no run executed (unknown config name or empty selection): failing" | tee -a "$SUMMARY" >&2; exit 1; }
+[ "$n_bad" = 0 ]

@@ -71,6 +71,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eth"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "gddr4"
 version = "0.1.0"
 

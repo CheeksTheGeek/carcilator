@@ -15,7 +15,7 @@ td	title	status	rules	tests	note
 4.014	Moved to Exerciser Tests	n/a	-	-	see the exerciser section of this map
 4.015	Moved to Exerciser Tests	partial	U4L-X3,U4L-X4	neg_rtlane.rs	as 4.011 for CL0s
 4.016	Moved to Exerciser Tests	n/a	-	-	see the exerciser section of this map
-4.017	UFP SBRX Disconnect Test (UFP Only)	partial	-	neg_sb.rs	a Disconnect is a long low on SBTX (the checker tells it from a Symbol); the UFP-side reaction to a low SBRX is not exercised
+4.017	UFP SBRX Disconnect Test (UFP Only)	partial	-	neg_sb.rs,reconnect.rs	a Disconnect is a long low on SBTX (the checker tells it from a Symbol); the partner sees SBRX low, both Ports start Lane Initialization again and the Link retrains (reconnect.rs); the exerciser-side timing of tDisconnectRx is not exercised
 4.018	Moved to Exerciser Test	n/a	-	-	see the exerciser section of this map
 4.019	Deprecated	n/a	-	-	deprecated in the CTS
 4.020	Tx Skew Test	covered	U4L-D1	neg_train.rs,boundary_train.rs	transmit skew 26 ns at the limit and beyond; the Carcilator runs g3skew (+U4L_FAULTB=44) and the line skew of the Pair tests
@@ -34,9 +34,9 @@ td	title	status	rules	tests	note
 4.107	Gen 4 Link Recovery Flow Test	covered	U4L-R1,U4L-R2,U4L-R3	neg_rec.rs	both initiators, disabled recovery, tRecoveryAbort, tRecoveryResponse, tRecoveryTxOff
 4.108	Gen 4 TSNOS Coding Test	partial	U4L-G12	gen4.rs	the TSNOS control Symbol is a known answer of App. F; TSNOS is never sent by the Port
 4.004	Command Timeout Test (Exerciser Required)	covered	U4L-S10,U4L-S12	neg_sb.rs	see the first 4.004 row
-4.010	Gen 2/3 CL2 Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L3,U4L-L4,U4L-L5,U4L-L6,U4L-L9	clx23.rs,neg_clx.rs
+4.010	Gen 2/3 CL2 Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L3,U4L-L4,U4L-L5,U4L-L6,U4L-L9,U4L-L10,U4L-L11,U4L-L12	clx23.rs,neg_clx.rs,clx_cross.rs,neg_clx_cross.rs,clx_inflight.rs
 4.011	Gen 2/3 CL2 Test (Re-timers on the Link)	partial	U4L-X3,U4L-X4	neg_rtlane.rs	CL2 through one and two Re-timers that forward transparently (tLatency, no bit added or discarded); the Re-timer CL_WAKE states are not modelled
-4.012	Gen 2/3 CL1 Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L3,U4L-L4,U4L-L5,U4L-L6,U4L-L9	clx23.rs,neg_clx.rs
+4.012	Gen 2/3 CL1 Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L3,U4L-L4,U4L-L5,U4L-L6,U4L-L9,U4L-L10,U4L-L11,U4L-L12	clx23.rs,neg_clx.rs,clx_cross.rs,neg_clx_cross.rs,clx_inflight.rs
 4.013	Gen 2/3 CL1 Test (Re-timers on the Link)	partial	U4L-X3,U4L-X4	neg_rtlane.rs	as 4.011 for CL1
 4.014	Gen 2/3 CL0s Test (No Re-timers on the Link)	covered	U4L-L1,U4L-L2,U4L-L7	clx23.rs,neg_clx.rs
 4.015	Gen 2/3 CL0s Test (Re-timers on the Link)	partial	U4L-X3,U4L-X4	neg_rtlane.rs	as 4.011 for CL0s

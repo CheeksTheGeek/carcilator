@@ -495,6 +495,15 @@ pub fn s_zq_seq(bad: bool) -> Vec<Rule> {
     done(b)
 }
 
+/// JESD209-5C §4.2.1.1.2: in background calibration mode (MR28 OP[5] = 0, the default) a ZQCal Latch may be issued anytime outside power-down with no DQ operation pending:
+/// no ZQ CAL Start precedes it. (LiteDRAM's LPDDR5 initialisation ends with exactly this; the check fired `ZQ_seq` for it until docs/ref/oss-ld-lpddr5.md.)
+pub fn s_zq_background_latch() -> Vec<Rule> {
+    let mut b = base();
+    go(&mut b);
+    b.cmd(Cmd::Mpc(0x86));
+    done(b)
+}
+
 pub fn s_tfc(bad: bool) -> Vec<Rule> {
     let mut b = base();
     go(&mut b);

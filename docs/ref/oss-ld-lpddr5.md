@@ -1,4 +1,4 @@
-# LiteDRAM LPDDR5SimPHY against the LPDDR5 die model (PASS; two findings against LiteDRAM with rule IDs)
+# LiteDRAM LPDDR5SimPHY against the LPDDR5 die model (PASS; one finding against LiteDRAM, one model bug fixed)
 
 Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 
@@ -15,20 +15,27 @@ statements the sequence uses and fails on anything else): reset, MRW MR1 / 2 / 3
 writes at addresses spread over rows and banks with read-back compare. The die's RESET_n is held low by a board pull-down until the driver asserts reset (the generated core drives it high out of its own reset), the power-up
 waits are shortened with the die's `INIT_DIV` (40). The WCK2CK sync (CAS WS_WR) is issued by the PHY itself and the die accepts it (no WCK rule fires).
 
-## Findings against LiteDRAM (run A: the SimPHY as generated)
+## Model bug found and fixed: `ZQ_seq` on a ZQ latch in background mode
 
-Exactly two rules, `ZQ_seq` 1 and `X_data` 12, and the read-back fails:
+The first run reported `ZQ_seq` for LiteDRAM's last initialisation step (MPC ZQ CAL Latch with MR28 OP[5] = 0, the default background mode). JESD209-5C §4.2.1.1.2 allows the latch anytime outside power-down with no DQ
+operation pending (it loads the most recent background result) and §3 initialisation step 7 asks for it; only in command-based mode (OP[5] = 1) does a latch need a preceding start. The check fired in both modes:
+**our bug**. Fixed in `crates/lpddr5/src/exec.rs`; test `zq_latch_in_background_mode_needs_no_start` (`crates/lpddr5/tests/chk.rs`; it failed with `[ZQ_seq]` before the fix); the existing command-mode negative
+(`s_zq_seq`) still reports exactly `ZQ_seq`.
 
-* **`ZQ_seq`** (JESD209-5C §4.2.1.1.3-4: command-based ZQ calibration needs a ZQ CAL Start before the Latch; in background mode the start is ignored): the generated sequence ends with `ZQ Calibration latch`
-  (MPC) without a start, with MR28 left in its default background mode. A defect of LiteDRAM's LPDDR5 init (`litedram/init.py`, `get_lpddr5_phy_init_sequence`). Remains in run B as the documented finding.
-* **`X_data`** (§7.4.7, `DQ is X / Z during a write burst`, `DMI is X during a masked write`), one report per lane per write burst, at the end of the burst. The trace (`+TR_FROM_PS`, and the die's `+LPDDR5_TRACE`)
-  shows CAS WS_WR and the write command, WCK toggling from the sync, and `dq_oe` / data valid 1 UI after the first WCK data edge the die samples: the die takes UI0 at `t(R1) + WL * tCK` (`crates/lpddr5/src/device.rs`
-  header, JESD209-5C write timing), the PHY's first data beat is valid around the *second* WCK edge. So the die samples UI0 from a Hi-Z / undriven pad (X), reads PHY beat 0 as UI 1 and never sees the last beat: the
-  data written is shifted by one UI = 2500 ps = tCK / 4 against WL. The same picture for all four writes of the scan. Not the bench's clocks: the offset between the DQ and WCK phases (sys4x vs sys4x_180) is
-  the PHY's own and is right (DQ centred on the WCK edges); it is the burst start relative to the command that is one UI late. LiteDRAM's own simulator (`lpddr5/sim.py`) is not a JEDEC checker, so it does not see it.
+## Finding against LiteDRAM (run A: the SimPHY as generated): `X_data`
 
-Diagnostic that decides it (the bench's `+CMDSHIFT=<ps>`): delaying CK, CS, CA and WCK together on their way to the die by 2500 ps (the WCK-to-CK relation is kept, PHY and data untouched) removes every `X_data`
-and the writes land. That is the board-level equivalent of the data being one UI early, and it is what the gate's run B uses; it is a bench knob, not a change of LiteDRAM.
+Exactly one rule, `X_data` 12 (three per write burst: DQ and the two DMI lanes), and the read-back fails. The pin trace (`+TR_FROM_PS`, the die's `+LPDDR5_TRACE`) for the first masked write: the write command's R1
+edge is at 156 921 250 ps, WL = 4 nCK of 10 ns later is 156 961 250 ps, exactly where the PHY raises `dq_oe` (the PHY's data starts at WL: its first beat is valid 156 961 250 .. 156 963 750 ps, centred on the
+WCK crossing at 156 962 500). The PHY's WCK crossings are at 156 960 000, 156 962 500, ...: **1250 ps (a quarter of tWCK, 45 degrees of CK) away from the CK-defined UI0 point**, i.e. tWCK2CK is -1250 ps. The die
+(`device.rs` header, `burst.rs ui_index`) samples UI0 at the WCK crossing nearest to `t(R1) + WL * tCK`; the two crossings are exactly half a UI (2500 / 2) from it, a tie that the die resolves to the earlier one, where
+the PHY has not started to drive (DQ Hi-Z, DMI undriven: X), so PHY beat 0 lands in UI 1 and the last beat in none. With an unleveled WCK-to-CK phase the capture edge of D0 is ambiguous by construction: JESD209-5C
+§3 (initialisation step 8) and §4.2.5 require the controller to run WCK2CK leveling after command bus training so that "tWCK2CK is determined and WCK2CK sync operates with the optimized margin"; LiteDRAM's
+LPDDR5 initialisation never does (MR18 OP[6] stays 0: `get_lpddr5_phy_init_sequence`; the SimPHY's leveling CSRs are stubs). Reported under `X_data` because that is what the die sees; the cause is the missing leveling
+of a WCK phase that is 0.25 tWCK off. (Our model has no rule for "write without WCK2CK leveling": that would be a stricter check than the spec's wording gives a rule ID to.)
+
+Diagnostic that shows it (the bench's `+CMDSHIFT=<ps>`): delaying CK, CS, CA and WCK together on their way to the die by 2500 ps keeps the WCK-to-CK relation, moves the die's UI0 point to 156 963 750 ps, whose nearest
+crossing (156 962 500, off by 1250 the other way, the tie now resolves to it) is the centre of the PHY's beat 0; every `X_data` disappears and the writes land. It is a bench knob (board skew between command path and data
+path), not a change of LiteDRAM, and it only moves which side of the tie the die sits on; a real controller would level WCK2CK instead.
 
 ## Bench trap found on the way
 
@@ -38,6 +45,6 @@ Read data launched 1250 ps behind CK by the die (`tRDQ_PS` 1250) comes on the ed
 
 ## What the gate runs (three runs of one build)
 
-* **A** the SimPHY as generated: exactly `X_data` + `ZQ_seq`, `LD-LPDDR5: FAIL` (no read bitslip returns the words).
-* **B** `+CMDSHIFT=2500 +RDDLY=625`: `LD-LPDDR5: PASS (5649 bytes checked, read bitslip 0)`, and the model reports exactly `ZQ_seq: 1` and nothing else, over init, 204 writes (every fourth masked), 264 reads.
-* **C** B with `+FLIP_WR=8` (DQ bit 4 inverted for one write burst on the pads): `LD-LPDDR5: FAIL word 4 byte 0 read 8a want 9a` ..., still only `ZQ_seq: 1`: the compare is what catches it.
+* **A** the SimPHY as generated: exactly `X_data`, `LD-LPDDR5: FAIL` (no read bitslip returns the words).
+* **B** `+CMDSHIFT=2500 +RDDLY=625`: `LD-LPDDR5: PASS (5649 bytes checked, read bitslip 0)`, and `LPDDR5 VIOLATIONS: 0` over init, 204 writes (every fourth masked) and 264 reads.
+* **C** B with `+FLIP_WR=8` (DQ bit 4 inverted for one write burst on the pads): `LD-LPDDR5: FAIL word 4 byte 0 read 8a want 9a` ..., with `LPDDR5 VIOLATIONS: 0`: the compare is what catches it.

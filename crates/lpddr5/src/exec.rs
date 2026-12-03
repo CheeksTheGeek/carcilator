@@ -769,7 +769,12 @@ impl Device {
             }
             0x86 => {
                 match self.zq_started.take() {
-                    None => self.v(Rule::ZQ_seq, Some(name), None, "ZQ CAL Latch without a preceding ZQ CAL Start".into()),
+                    // §4.2.1.1.2: in background calibration mode (MR28 OP[5] = 0) the latch loads the most recent background result and needs no start
+                    None if !self.mr.zq_cmd_mode() => {
+                        self.zq_latch_done = Some(cy);
+                        self.last_zq_cy = Some(cy);
+                    }
+                    None => self.v(Rule::ZQ_seq, Some(name), None, "ZQ CAL Latch without a preceding ZQ CAL Start in command-based mode (MR28 OP[5] = 1)".into()),
                     Some(s) => {
                         let need = ru(self.tm_ps("tZQCAL4") as i64, self.tck_meas);
                         self.chk(Rule::tZQCAL, Some(s), need, name, None, "ZQ start to latch");

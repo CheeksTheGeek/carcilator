@@ -4,8 +4,8 @@
 # tools/oss/gen/litedram_simphy.py --phy lpddr5, against our LPDDR5 die model (crates/lpddr5-carc, 8 Gb x16 one channel): generate, patch the generated Verilog for event-driven
 # simulators (tools/litedram/fix_comb_glitch.py), translate the generated init_sequence() into a bench include (tools/oss/gen/init_seq_sv.py), build under Carcilator with
 # tools/oss/rtl/tb_ld_lpddr5.sv, run: the BIOS' MRW sequence over the CSR bus, read bitslip scan, random full / masked writes and read-back.
-# Gate (three runs of one build): A the SimPHY as generated: exactly X_data + ZQ_seq (write data one UI late, ZQ latch without start); B +CMDSHIFT=2500 (command / CK / WCK path of the
-# die one UI later, the board-level correction of that offset) +RDDLY=625: data PASS, exactly the ZQ_seq finding; C = B with +FLIP_WR=8: the data compare must FAIL.
+# Gate (three runs of one build): A the SimPHY as generated: exactly X_data (write data against an unleveled WCK2CK phase of the PHY, see the doc); B +CMDSHIFT=2500 (command / CK / WCK path of the
+# die one UI later) +RDDLY=625: data PASS, 0 violations; C = B with +FLIP_WR=8: the data compare must FAIL.
 # Nothing generated is committed. Results: docs/ref/oss-ld-lpddr5.md.
 # Usage: tools/oss/ld_lpddr5.sh [out dir]      Prints `OSS ld-lpddr5: PASS|FAIL`.
 # Env: see common.sh; RUN_TIMEOUT (s, default 3000), LD_RUN_ARGS (extra plusargs of the main run).
@@ -43,7 +43,7 @@ echo "A (SimPHY as generated): $(rules runA.log)"
 grep -E "^LD-LPDDR5: (read bitslip|FAIL|PASS)|LPDDR5 VIOLATIONS" run.log | head -6
 echo "B rules: $(rules run.log)"
 fail=0
-[ "$(rules runA.log | sed -E 's/=[0-9]+//g')" = "X_data ZQ_seq " ] && grep -q "^LD-LPDDR5: FAIL" runA.log || { echo "A: rule set / outcome differs from the documented one"; fail=1; }
-grep -q "^LD-LPDDR5: PASS" run.log && [ "$(rules run.log)" = "ZQ_seq=1 " ] || { echo "B: not PASS with exactly the documented ZQ_seq finding"; fail=1; }
-grep -q "^LD-LPDDR5: FAIL word" runC.log && [ "$(rules runC.log)" = "ZQ_seq=1 " ] && ! grep -q "^LD-LPDDR5: PASS" runC.log || { echo "C: the flipped write was not caught"; fail=1; }
+[ "$(rules runA.log | sed -E 's/=[0-9]+//g')" = "X_data " ] && grep -q "^LD-LPDDR5: FAIL" runA.log || { echo "A: rule set / outcome differs from the documented one"; fail=1; }
+grep -q "^LD-LPDDR5: PASS" run.log && grep -q "^LPDDR5 VIOLATIONS: 0" run.log || { echo "B: not PASS / violations"; fail=1; }
+grep -q "^LD-LPDDR5: FAIL word" runC.log && grep -q "^LPDDR5 VIOLATIONS: 0" runC.log && ! grep -q "^LD-LPDDR5: PASS" runC.log || { echo "C: the flipped write was not caught"; fail=1; }
 [ $fail -eq 0 ] && echo "OSS ld-lpddr5: PASS" || { echo "OSS ld-lpddr5: FAIL"; exit 1; }

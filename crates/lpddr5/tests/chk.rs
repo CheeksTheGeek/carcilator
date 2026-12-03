@@ -667,3 +667,9 @@ fn every_rule_has_a_scenario_or_a_documented_gap() {
     println!("chk gate: {} rules, {} covered, {} documented gaps", Rule::ALL.len(), reg.len(), GAPS.len());
     assert!(missing.is_empty(), "rules without a scenario: {missing:?}");
 }
+
+#[test]
+fn zq_latch_in_background_mode_needs_no_start() {
+    let v = chkb::s_zq_background_latch();
+    assert!(v.is_empty(), "violations: {v:?}");
+}

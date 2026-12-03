@@ -111,7 +111,7 @@ rules! {
     tZQCAL => ("tZQCAL", "JESD209-5C §4.2.1.1 Table 24 (ZQ start to latch: tZQCAL4 / 8 / 16 by NZQ; defined here NZQ <= 4)"),
     tZQLAT => ("tZQLAT", "JESD209-5C §4.2.1.1 Table 24 (ZQ latch quiet time)"),
     tZQRESET => ("tZQRESET", "JESD209-5C §4.2.1.3 Table 24 (ZQ reset time)"),
-    ZQ_seq => ("ZQ_seq", "JESD209-5C §4.2.1.1.3-4 (command-based mode: latch needs a preceding start; start ignored in background mode)"),
+    ZQ_seq => ("ZQ_seq", "JESD209-5C §4.2.1.1.3-4 (command-based mode: latch needs a preceding start; start ignored in background mode, where the latch needs no start: §4.2.1.1.2)"),
     tFC => ("tFC", "JESD209-5C §7.6.3.1 Tables 256-258 (FSP switching time tFC_Short / tFC_Long)"),
     // ---- training
     CBT_mode => ("CBT_mode", "JESD209-5C §4.2.2 (during command bus training only the CA pattern is captured; MRW exit only after DQ7 low)"),

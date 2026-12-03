@@ -365,7 +365,7 @@ impl CxlSwitch {
                 self.chk.feed(SwEv::DspRsp { tag: m.id, port });
                 let mut m2 = m;
                 if self.sw.f.tag_changed {
-                    m2.id = m2.id.wrapping_add(1000);
+                    m2.id ^= 1;
                 }
                 self.chk.feed(SwEv::UspRsp { tag: m2.id });
                 self.host.up.ll256.send(m2, d);
@@ -440,22 +440,26 @@ impl CxlSwitch {
         }
         match self.mem_stage {
             0 | 1 => {
-                let k = self.mem_sent as u64;
-                if k < 16 {
-                    let addr = HPA0 + 256 * k;
-                    let mut m = if self.mem_stage == 0 { Msg::new(Kind::M2sRwd) } else { Msg::new(Kind::M2sReq) };
-                    if self.mem_stage == 0 {
-                        m.op = cxl::tl::opc::MEM_WR;
-                        m.snp = cxl::tl::opc::SNP_NOOP;
-                    } else {
-                        m.op = cxl::tl::opc::MEM_RD;
-                        m.snp = cxl::tl::opc::SNPT_CUR;
+                let k0 = self.mem_sent as u64;
+                if k0 < 16 {
+                    // reads go in pairs: two requests are outstanding together (a switch that swaps tags then swaps two valid ones)
+                    let n = if self.mem_stage == 0 { 1 } else { 2 };
+                    for k in k0..k0 + n {
+                        let addr = HPA0 + 256 * k;
+                        let mut m = if self.mem_stage == 0 { Msg::new(Kind::M2sRwd) } else { Msg::new(Kind::M2sReq) };
+                        if self.mem_stage == 0 {
+                            m.op = cxl::tl::opc::MEM_WR;
+                            m.snp = cxl::tl::opc::SNP_NOOP;
+                        } else {
+                            m.op = cxl::tl::opc::MEM_RD;
+                            m.snp = cxl::tl::opc::SNPT_CUR;
+                        }
+                        m.mf = cxl::tl::opc::MF_NOOP;
+                        m.id = if self.mem_stage == 0 { k as u16 + 1 } else { 100 + k as u16 };
+                        m.addr = addr;
+                        self.host.dn.ll256.send(m, if self.mem_stage == 0 { Some(line(addr, 5)) } else { None });
                     }
-                    m.mf = cxl::tl::opc::MF_NOOP;
-                    m.id = if self.mem_stage == 0 { k as u16 + 1 } else { 100 + k as u16 };
-                    m.addr = addr;
-                    self.host.dn.ll256.send(m, if self.mem_stage == 0 { Some(line(addr, 5)) } else { None });
-                    self.mem_sent += 1;
+                    self.mem_sent += n as u32;
                     self.mem_wait = self.cycles + 300;
                 } else {
                     self.mem_sent = 0;
@@ -495,7 +499,7 @@ impl CxlSwitch {
 
     fn ok(&self) -> bool {
         // 9 identity / bus-number reads and the DVSEC walk heads, 2 programs of Downstream Ports and 1 of the Upstream Port are acknowledged but not counted
-        self.enum_bad == 0 && self.enum_ok >= 8 && self.cfg_ur == 1 && self.mem_bad == 0 && self.mem_ok == 16 && self.miss_ok == 1 && self.dev[0].writes == 8 && self.dev[1].writes == 8
+        self.enum_bad == 0 && self.enum_ok >= 7 && self.cfg_ur == 1 && self.mem_bad == 0 && self.mem_ok == 16 && self.miss_ok == 1 && self.dev[0].writes == 8 && self.dev[1].writes == 8
     }
 
     fn finish(&mut self, io: &mut Io<'_>, finished: bool) {

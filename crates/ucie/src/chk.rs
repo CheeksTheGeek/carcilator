@@ -169,7 +169,7 @@ struct Side {
     bad: Vec<usize>,
     code: u8,
     id_done_in_state: bool,
-    regs: Vec<(u8, u8, u64, u32, u32)>,
+    regs: Vec<(u8, u8, u64, u32, u32, u8)>,
     /// The register file of this module as the sideband writes of the partner shape it (UC-RG1 .. RG4).
     shadow: RegFile,
     abandoned: Vec<(&'static str, u64)>,
@@ -720,18 +720,10 @@ impl Checker {
             if self.s[i].regs.iter().any(|r| r.0 == tag) {
                 self.report(Rule::SbTag, format!("module {i}: tag {tag} reused while outstanding"));
             }
-            // the register file the request addresses is the partner's: a write changes its shadow now, a read remembers what it must return
-            let cfg = matches!(op, sb::OP_CFG_RD32 | sb::OP_CFG_WR32);
-            let addr = sb::addr(h);
-            let (blk, off) = (u8::from(!cfg), if cfg { addr & 0xfff } else { addr & 0xf_ffff });
-            let served = addr >> 20 == 0 && off % 4 == 0 && regs::in_block(blk, off) && (!cfg || (addr >> 12) & 0xff == 0);
-            let mut expect = 0;
-            if served && matches!(op, sb::OP_MEM_WR32 | sb::OP_CFG_WR32) {
-                self.s[1 - i].shadow.write(blk, off, d.unwrap_or(0) as u32, sb::be(h));
-            } else if served {
-                expect = self.s[1 - i].shadow.read(blk, off);
-            }
-            self.s[i].regs.push((tag, op, t, addr, expect));
+            // the register file the request addresses is the partner's: a write changes its shadow when its completion arrives (a request that is never answered changes nothing),
+            // a read is compared with the shadow when its completion arrives (the partner serves in order, so every earlier write has been completed by then)
+            let expect = d.unwrap_or(0) as u32;
+            self.s[i].regs.push((tag, op, t, sb::addr(h), expect, sb::be(h)));
             return;
         }
         if sb::is_cpl(op) {
@@ -761,7 +753,7 @@ impl Checker {
             self.report(Rule::SbCpl, format!("module {i}: completion for tag {tag} without request"));
             return;
         };
-        let (_, rop, _, raddr, expect) = self.s[j].regs[pos];
+        let (_, rop, _, raddr, wdata, rbe) = self.s[j].regs[pos];
         let read = matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32 | sb::OP_MEM_RD64 | sb::OP_CFG_RD64 | 0b00010 | 0b01010);
         let wide = sb::is_64(rop);
         let ok_status = matches!(st, sb::ST_SC | sb::ST_UR | sb::ST_CA | sb::ST_STALL);
@@ -774,9 +766,13 @@ impl Checker {
         if !ok_status || !ok_form {
             self.report(Rule::SbCpl, format!("module {i}: completion opcode {op:05b} status {st} for request opcode {rop:05b}"));
         }
+        let cfg_op = matches!(rop, sb::OP_CFG_RD32 | sb::OP_CFG_WR32);
+        let (blk, off) = (u8::from(!cfg_op), if cfg_op { raddr & 0xfff } else { raddr & 0xf_ffff });
+        if st == sb::ST_SC && matches!(rop, sb::OP_MEM_WR32 | sb::OP_CFG_WR32) {
+            self.s[i].shadow.write(blk, off, wdata, rbe);
+        }
         if st == sb::ST_SC && matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32) && op == sb::OP_CPL32 {
-            let cfg = rop == sb::OP_CFG_RD32;
-            let (blk, off) = (u8::from(!cfg), if cfg { raddr & 0xfff } else { raddr & 0xf_ffff });
+            let expect = self.s[i].shadow.read(blk, off);
             let got = d.unwrap_or(0) as u32;
             let diff = got ^ expect;
             if diff != 0 {

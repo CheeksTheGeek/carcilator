@@ -99,3 +99,14 @@ faults! { UFault;
     EidlShort => ("eidl_short", "host", EidlLength),
     DataBeforeFcrdy => ("data_before_fcrdy", "host", DataFlow),
 }
+
+faults! { HFault;
+    CmdWhileInhibit => ("cmd_while_inhibit", "host", CmdInhibit),
+    AdmaIgnoresValid => ("adma_ignores_valid", "card", AdmaValid),
+    AdmaTotalMismatch => ("adma_total_mismatch", "host", AdmaLen),
+    AdmaMisaligned => ("adma_misaligned", "host", AdmaAlign),
+    IntClearsOnZero => ("int_clears_on_zero", "card", HcIntClear),
+    ResetStuck => ("reset_stuck", "card", ResetSelf),
+    ClockEarly => ("clock_early", "host", ClockStable),
+    InhibitStuck => ("inhibit_stuck", "card", InhibitClear),
+}

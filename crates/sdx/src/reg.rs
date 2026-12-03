@@ -14,7 +14,7 @@ use crate::sdio_chk::SdioChecker;
 use crate::sdio_scen::SdioSc;
 
 /// Scenario names of the SD bus.
-pub const SCENARIOS: &[&str] = &["phys_sduc", "phys_sdhc", "sdio"];
+pub const SCENARIOS: &[&str] = &["phys_sduc", "phys_sdhc", "sdio", "sdhci"];
 
 fn sfault(f: &str) -> SFault {
     if f.is_empty() { SFault::None } else { SFault::parse(f).unwrap_or_else(|| panic!("sdx: unknown +SDX_FAULT={f} for the sdio scenario")) }
@@ -33,6 +33,8 @@ pub fn make_dev(sc: &str, fault: &str) -> Box<dyn Dev> {
             Box::new(PhysDev::new(cfg))
         }
         "sdio" => Box::new(SdioDev::new(SdioCfg { fault: sfault(fault), ..SdioCfg::default() })),
+        // the card of the SD Host Controller scenario: an SDHC card (the controller's driver does the initialisation)
+        "sdhci" => Box::new(PhysDev::new(PhysCfg::sdhc())),
         _ => panic!("sdx: unknown +SDX_SC={sc} (known: {SCENARIOS:?})"),
     }
 }
@@ -42,6 +44,7 @@ pub fn run_prog(sc: &str, fault: &str, l: &mut dyn Link) -> Vec<String> {
     match sc {
         "phys_sduc" | "phys_sdhc" => Sc::new(l, sc == "phys_sduc", pfault(fault)).run(),
         "sdio" => SdioSc::new(l, sfault(fault)).run(),
+        "sdhci" => panic!("sdx: the sdhci scenario is run by the sdhci_sys module (the driver program), not by a bus host"),
         _ => panic!("sdx: unknown +SDX_SC={sc}"),
     }
 }
@@ -49,7 +52,7 @@ pub fn run_prog(sc: &str, fault: &str, l: &mut dyn Link) -> Vec<String> {
 /// The rule checker of a scenario held to revision `rev` (the latest when `None`).
 pub fn make_mon(sc: &str, rev: Option<&str>) -> Box<dyn BusMon> {
     match sc {
-        "phys_sduc" | "phys_sdhc" => {
+        "phys_sduc" | "phys_sdhc" | "sdhci" => {
             let mut c = PhysChecker::new();
             if let Some(r) = rev {
                 c.rev = SdRev::parse(r).unwrap_or_else(|| panic!("sdx: unknown +SDX_REV={r}"));

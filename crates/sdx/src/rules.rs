@@ -90,6 +90,15 @@ periph::rule_enum! {
         DormantQuiet => ("SDX-L11", "UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL)", "after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up"),
         EidlLength => ("SDX-L12", "UHS2 4.7 (Time A: EIDL Length 200 us min.)", "a Lane stays in EIDL at least 200 us before the wakeup STB.L"),
         DataFlow => ("SDX-L13", "UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2", "a DATA packet is sent only after the receiver of the DATA has sent FCRDY"),
+        // ---------------------------------------------------------------- SD Host Controller (register interface)
+        CmdInhibit => ("SDX-H1", "SDHC 3.00 2.2.6 (the Host Driver shall check Command Inhibit (DAT) and Command Inhibit (CMD) before writing the Command register), 2.2.9", "the Command register is written only while Command Inhibit (CMD) in Present State is 0"),
+        AdmaValid => ("SDX-H2", "SDHC 3.00 1.13.4 (Valid = 0 generates ADMA Error Interrupt and stops ADMA)", "a descriptor line with Valid = 0 raises the ADMA Error interrupt (Error Interrupt Status bit 9) and stops the transfer"),
+        AdmaLen => ("SDX-H3", "SDHC 3.00 1.13.3 (total length of the descriptor table is a multiple of the block size; equal to block size x block count when Block Count Enable is set)", "the Tran lines of a descriptor table add up to block size x block count"),
+        AdmaAlign => ("SDX-H4", "SDHC 3.00 1.13.3, 1.13.4 (the minimum unit of address is 4 bytes; the address of a 32-bit descriptor line is on a 32-bit boundary)", "the address of a Tran or Link descriptor line has its lower two bits clear"),
+        HcIntClear => ("SDX-H5", "SDHC 3.00 2.2.17 / 2.2.18 (status bits are RW1C: written 1 clears, written 0 leaves)", "writing the Normal / Error Interrupt Status register clears exactly the bits written as 1"),
+        ResetSelf => ("SDX-H6", "SDHC 3.00 2.2.16, Table 2-22 (the Host Controller resets the Software Reset bits when the reset is done)", "the Software Reset bits read 0 within 10 microseconds of the write"),
+        ClockStable => ("SDX-H7", "SDHC 3.00 2.2.14 (the Host Driver shall wait to set SD Clock Enable until Internal Clock Stable is 1)", "SD Clock Enable is set only while Internal Clock Stable reads 1"),
+        InhibitClear => ("SDX-H8", "SDHC 3.00 2.2.9, Figures 2-11 to 2-13 (Command Inhibit (CMD) timing)", "Command Inhibit (CMD) reads 0 when Command Complete is set"),
         // ---------------------------------------------------------------- Performance enhancement: cache
         FlushTime => ("SDX-P1", "PD 5.8.2.2, Table 5-30 byte 261", "the card clears Flush Cache within 1 second of it being set"),
         CfgReadback => ("SDX-P2", "PD 5.8.2.2, Table 5-30 bytes 260 and 262 (R/W)", "a read of the Cache Enable or Enable CQ bit returns the value last written when the feature is supported"),
@@ -102,6 +111,10 @@ impl Rule {
         matches!(
             self,
             Rule::Ho2tHcs
+                | Rule::CmdInhibit
+                | Rule::AdmaLen
+                | Rule::AdmaAlign
+                | Rule::ClockStable
                 | Rule::HeaderFields
                 | Rule::CcmdLen
                 | Rule::Broadcast

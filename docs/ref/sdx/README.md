@@ -13,7 +13,7 @@ tools/sd docs/ref/sd` is empty).
 | 1 | Physical Layer 9.10 deltas: SDUC, extension registers, command queue, cache, speed classes, SD Express | done | unit negatives + at-limit (`tests/phys_rules.rs`, `phys_bounds.rs`, `sx.rs`), catalogue, run_all, mutation `mutation-results/phys.tsv` |
 | 2 | SDIO 3.00: CCCR / FBR / CIS, CMD5 / CMD52 / CMD53, interrupts, suspend, abort | done | `tests/sdio_rules.rs`, `sdio_bounds.rs`, `cis` unit tests, catalogue + `sdio-audit.md`, run_all (`+SDX_SC=sdio`), mutation `mutation-results/full-run.tsv` |
 | 3 | UHS-II link: packets, MSG flow control, init, dormant | done | `tests/uhs2_rules.rs`, `uhs2_bounds.rs`, catalogue + `uhs2-audit.md`, run_all (`sdx_uhs2`), mutation `mutation-results/full-run.tsv` |
-| 4 | SD Host Controller | pending | |
+| 4 | SD Host Controller (SDHCI 3.00 register interface, PIO / SDMA / ADMA2, driver program) | done except ADMA3 (blocked: 4.20 PDF empty) and the open RTL run (see below) | `tests/sdhci_rules.rs`, `sdhci_bounds.rs`, catalogue + `sdhc-audit.md`, run_all (`sdx_hc`), mutation `mutation-results/full-run.tsv` |
 
 ## Why a new crate and not `periph::sd::Rule`
 
@@ -78,6 +78,23 @@ only the new rules; framing, CRC7 / CRC16, NCR / NAC and tISU remain the busines
 * The device answers broadcast CCMDs with a RES (point to point; the ring forwarding is not modelled); a write burst is DCMD, RES, FCRDY MSG, DATA packets, STAT MSG; a read burst is DCMD, RES, FCREQ MSG, host FCRDY MSG, DATA packets, STAT MSG.
 * The host program is open loop (timed script) with a scoreboard on the frames the device sent; the long EIDL (100 ms after power up) is a time jump (`jump_ps`).
 * SD-TRAN encapsulation, hub / ring, DATA burst retry, register field semantics and the card interface selection on the legacy pins are not modelled (`uhs2-audit.md`).
+
+## SD Host Controller (item 4)
+
+`sdhci.rs` (controller model, driver program, synchronous bench), Carcilator module `sdx-carc/src/hcm.rs` (controller + driver thread + host memory), testbench `rtl/sdx_ref/tb_hc.sv`, audit `sdhc-audit.md`.
+
+* **The SD Host Controller Simplified Specification 4.20 could not be read**: `/root/hw-specs/sd-card/PartA2_SD_Host_Controller_Simplified_Specification_Ver4.20.pdf` is a 0-byte file (`pdftotext -layout`, `-raw` and rendering all fail
+  with "Document stream is empty") and the sdcard.org download URL returns the licence form, not the PDF. The newest readable revision is **3.00** (archive, extracted with `pdftotext -layout`, 8709 lines); the model and the rules cite it.
+  **ADMA3 and the Version 4 mode (64-bit addressing, Host Version 4 Enable) exist only in 4.00 / 4.20 and are therefore not implemented: no layout was invented.** ADMA2 (32-bit descriptor lines) is.
+* The controller has the standard register interface (Table 2-1 offsets); PIO reads through the Buffer Data Port, SDMA, ADMA2 with Nop / Tran / Link, Valid / End / Int, ADMA Error, Auto CMD12, interrupt status / enable / signal, software reset, clock control (Internal Clock Stable
+  follows Internal Clock Enable after 20 us, defined here) and the Present State inhibits are modelled; PIO writes through the Buffer Data Port and Auto CMD23 are not (writes use SDMA / ADMA2). It drives the SD bus through `HostEng` against the card model
+  (`phys::PhysDev`, SDHC), initialises the card with the driver (CMD0, CMD8, ACMD41, CMD2, CMD3, CMD7), writes two blocks with ADMA2 (CMD25), reads them back with SDMA (CMD18, Auto CMD12) and PIO (CMD17), and drives an ADMA2 table with an invalid line.
+* The rules `SDX-H1 .. H8` are checked inside the model (the register interface and the descriptor tables are visible to it): H1 / H3 / H4 / H7 are host rules (what the driver wrote), H2 / H5 / H6 / H8 controller rules.
+* **Open SDHCI RTL**: searched on GitHub (queries `sdhci+verilog`, `sd+host+controller+sdhci+ADMA2`, `sdhci+systemverilog`, `sd+host+controller+verilog`, `sdhci`, `sdio+host+controller+rtl`). Candidates and verdicts: `nbdd0121/sdhci` (SystemVerilog, Apache-2.0, pinned
+  commit `e0587c599594906828b6f862259627343fcbe760`, cloned under `/mnt/bulk/carc-scratch-models/oss/sdhci_nbdd`, nothing committed; `sd_host_intf` has the SDHCI register set, PIO only: no SDMA / ADMA, BRAM style register port, needs lowRISC prim cells from `vendor/lowrisc_ip`;
+  its build files are FuseSoC `.core` lint targets only, nothing executable was run); `s100box/hh-sdcard`, `Freakness109/sdhci`, `Tape-Out/sdhci`, `matalbec/sdhci-cosim` (not inspected: not listed as a register-compatible SDHCI in the description or no RTL language match);
+  `lasseUrban/sdhci` (SystemC TLM virtual model, not RTL); `pacius95/sdio_controller_verilog` (Wishbone SDIO, not SDHCI); `mczerski/SD-card-controller` (the Wishbone controller of `tools/oss/sdc.sh`: its register map is not the SDHCI map).
+  **The nbdd0121 RTL is not integrated in this session** (see the status table).
 
 ## Specification revisions
 

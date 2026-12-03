@@ -30,7 +30,8 @@ case "$PROTO" in
   bus)  TB="$RTL/tb_sdx.sv"; FILES="" ;;
   sx)   TB="$RTL/tb_sx.sv"; FILES="" ;;
   uhs2) TB="$RTL/tb_uhs2.sv"; FILES="" ;;
-  *) echo "protocol must be bus|sx|uhs2"; exit 1 ;;
+  hc)   TB="$RTL/tb_hc.sv"; FILES="" ;;
+  *) echo "protocol must be bus|sx|uhs2|hc"; exit 1 ;;
 esac
 python3 -I "$HERE/tools/sdx/gen_shell.py" --out "$OUT/shell.sv" --proto "$PROTO"
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native

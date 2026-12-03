@@ -205,3 +205,20 @@ pub const UHS2_AUDIT: &[(&str, &str, Status)] = &[
     ("SD-TRAN encapsulation of SD commands (CMD / RES / DATA over UHS-II)", "UHS2 7", Status::NotApplicable("the native DCMD / RES / DATA path is modelled; the SD-TRAN encapsulated command formats are not")),
     ("Boot code loading, UHS-II card interface selection and voltage switching, test mode", "UHS2 3.5.2, 7.2.3, 8, 9", Status::NotApplicable("sequences on the legacy SD pins and boot memory; outside the link model")),
 ];
+
+/// The SD Host Controller Simplified Specification against the model. Revisions of the specification: 1.00, 2.00, 3.00 (archive, read) and 4.20 (the
+/// PDF of the task is a 0-byte file, the sdcard.org download is a form: unread; 4.00 .. 4.20 features are blocked on the missing source).
+pub const SDHC_AUDIT: &[(&str, &str, Status)] = &[
+    ("Register map (offsets 000h .. 0FEh), capabilities, version", "SDHC 3.00 2.1.1, Table 2-1, 2.2.25, 2.2.34", Status::Applied(&["SDX-H5", "SDX-H6"])),
+    ("Command flow: Argument 1, Transfer Mode, Command, response registers, Present State inhibits", "SDHC 3.00 2.2.4 - 2.2.9, 3.7", Status::Applied(&["SDX-H1", "SDX-H8"])),
+    ("Clock control: Internal Clock Enable / Stable, SD Clock Enable", "SDHC 3.00 2.2.14, 1.12", Status::Applied(&["SDX-H7"])),
+    ("Software reset", "SDHC 3.00 2.2.16", Status::Applied(&["SDX-H6"])),
+    ("Interrupt status, status enable, signal enable (RW1C)", "SDHC 3.00 2.2.17 - 2.2.22", Status::Applied(&["SDX-H5"])),
+    ("PIO data transfer through the Buffer Data Port (reads), SDMA (system address)", "SDHC 3.00 2.2.8, 1.13 / 3.7", Status::NotApplicable("modelled and exercised by the driver (scoreboard of the data); no rule beyond the register rules above")),
+    ("ADMA2: descriptor table (Valid / End / Int / Act, Nop / Tran / Link), length field, alignment, ADMA Error", "SDHC 3.00 1.13", Status::Applied(&["SDX-H2", "SDX-H3", "SDX-H4"])),
+    ("Auto CMD12; Auto CMD23, Auto CMD Error Status", "SDHC 3.00 1.11, 2.2.23", Status::NotApplicable("Auto CMD12 is modelled (Transfer Complete after its response); Auto CMD23 and the Auto CMD Error Status register are not")),
+    ("ADMA3 (integrated descriptor), 64-bit addressing of Version 4 mode, Host Version 4 Enable, SDMA changes of 4.00", "SDHC 4.00 - 4.20", Status::NotApplicable("BLOCKED: defined only in the 4.x specifications; the 4.20 PDF is a 0-byte file and the archive set ends at 3.00; nothing is invented")),
+    ("UHS-I: Host Control 2, tuning, preset values, driver strength, 1.8 V signalling", "SDHC 3.00 2.2.24, 2.2.31, 3.6", Status::NotApplicable("bus speed and signalling selection; the registers read 0 in the model")),
+    ("Shared bus, slot interrupt status, wakeup, card detect / write protect, bus power, block gap, test registers", "SDHC 3.00 2.2.11 - 2.2.13, 2.2.32, 2.2.33", Status::NotApplicable("platform features without SD-bus protocol content (single slot, no card detect line in the model)")),
+    ("Open RTL host controllers", "-", Status::NotApplicable("a candidate (nbdd0121/sdhci, SystemVerilog, Apache-2.0, PIO SDHCI register set over a BRAM style interface) was found and pinned; it is not run in this session (docs/ref/sdx/README.md)")),
+];

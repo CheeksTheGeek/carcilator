@@ -10,9 +10,11 @@
 
 pub mod bus;
 pub mod common;
+pub mod hcm;
 pub mod sxm;
 pub mod uhsm;
 
 pub use bus::{SdxCard, SdxHost, SdxMon};
+pub use hcm::SdhciSys;
 pub use sxm::{SxCardM, SxHostM, SxMonM};
 pub use uhsm::{UhsDevM, UhsHostM, UhsMonM};

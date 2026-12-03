@@ -57,6 +57,14 @@ sdio|cis_no_funcid|card|SDX-S17
 sdio|suspend_ignored|card|SDX-S18
 sdio|fn0_suspended|card|SDX-S19
 sdio|abort_ignored|card|SDX-S20
+hc|cmd_while_inhibit|host|SDX-H1
+hc|adma_ignores_valid|card|SDX-H2
+hc|adma_total_mismatch|host|SDX-H3
+hc|adma_misaligned|host|SDX-H4
+hc|int_clears_on_zero|card|SDX-H5
+hc|reset_stuck|card|SDX-H6
+hc|clock_early|host|SDX-H7
+hc|inhibit_stuck|card|SDX-H8
 uhs2|hdr_typ_reserved|host|SDX-L1
 uhs2|broadcast_dcmd|host|SDX-L2
 uhs2|msg_ctg_reserved|card|SDX-L3

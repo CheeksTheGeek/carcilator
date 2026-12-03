@@ -117,3 +117,16 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 | SDX-L11 | DormantQuiet | UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL) | 4.10 | card | after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up |
 | SDX-L12 | EidlLength | UHS2 4.7 (Time A: EIDL Length 200 us min.) | 4.10 | host | a Lane stays in EIDL at least 200 us before the wakeup STB.L |
 | SDX-L13 | DataFlow | UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2 | 4.10 | host | a DATA packet is sent only after the receiver of the DATA has sent FCRDY |
+
+## SD Host Controller
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-H1 | CmdInhibit | SDHC 3.00 2.2.6 (the Host Driver shall check Command Inhibit (DAT) and Command Inhibit (CMD) before writing the Command register), 2.2.9 | 4.10 | host | the Command register is written only while Command Inhibit (CMD) in Present State is 0 |
+| SDX-H2 | AdmaValid | SDHC 3.00 1.13.4 (Valid = 0 generates ADMA Error Interrupt and stops ADMA) | 4.10 | card | a descriptor line with Valid = 0 raises the ADMA Error interrupt (Error Interrupt Status bit 9) and stops the transfer |
+| SDX-H3 | AdmaLen | SDHC 3.00 1.13.3 (total length of the descriptor table is a multiple of the block size; equal to block size x block count when Block Count Enable is set) | 4.10 | host | the Tran lines of a descriptor table add up to block size x block count |
+| SDX-H4 | AdmaAlign | SDHC 3.00 1.13.3, 1.13.4 (the minimum unit of address is 4 bytes; the address of a 32-bit descriptor line is on a 32-bit boundary) | 4.10 | host | the address of a Tran or Link descriptor line has its lower two bits clear |
+| SDX-H5 | HcIntClear | SDHC 3.00 2.2.17 / 2.2.18 (status bits are RW1C: written 1 clears, written 0 leaves) | 4.10 | card | writing the Normal / Error Interrupt Status register clears exactly the bits written as 1 |
+| SDX-H6 | ResetSelf | SDHC 3.00 2.2.16, Table 2-22 (the Host Controller resets the Software Reset bits when the reset is done) | 4.10 | card | the Software Reset bits read 0 within 10 microseconds of the write |
+| SDX-H7 | ClockStable | SDHC 3.00 2.2.14 (the Host Driver shall wait to set SD Clock Enable until Internal Clock Stable is 1) | 4.10 | host | SD Clock Enable is set only while Internal Clock Stable reads 1 |
+| SDX-H8 | InhibitClear | SDHC 3.00 2.2.9, Figures 2-11 to 2-13 (Command Inhibit (CMD) timing) | 4.10 | card | Command Inhibit (CMD) reads 0 when Command Complete is set |

@@ -28,6 +28,7 @@ CONFIGS=(
   "sdx_bus|bus|"
   "sdx_sx|sx|"
   "sdx_uhs2|uhs2|"
+  "sdx_hc|hc|"
 )
 
 # config | expect | plusargs
@@ -39,6 +40,7 @@ RUNS=(
   "sdx_bus|NONE:|+SDX_SC=phys_sduc +SDX_FAULT=q44_respond +SDX_REV=5.10"
   "sdx_sx|PASS|+SDX_FAULT=none"
   "sdx_uhs2|PASS|+SDX_FAULT=none"
+  "sdx_hc|PASS|+SDX_SC=sdhci"
 )
 # the fault runs: tools/sdx/negs.txt is generated from the fault enums by crates/sdx/tests/catalogue.rs (group | fault | side | rule)
 while IFS='|' read -r grp fname side rule; do
@@ -48,7 +50,7 @@ while IFS='|' read -r grp fname side rule; do
     sx)   RUNS+=("sdx_sx|ONLY:$rule|+SDX_FAULT=$fname") ;;
     sdio) RUNS+=("sdx_bus|ONLY:$rule|+SDX_SC=sdio +SDX_FAULT=$fname") ;;
     uhs2) RUNS+=("sdx_uhs2|ONLY:$rule|+SDX_FAULT=$fname") ;;
-    hc)   RUNS+=("sdx_hc|ONLY:$rule|+SDX_FAULT=$fname") ;;
+    hc)   RUNS+=("sdx_hc|ONLY:$rule|+SDX_SC=sdhci +SDX_FAULT=$fname") ;;
   esac
 done < "$HERE/tools/sdx/negs.txt"
 [ -f "$HERE/tools/sdx/runs_extra.txt" ] && while IFS= read -r l; do

@@ -16,6 +16,7 @@ irq_clear|lim:irq_clear
 page|lim:page
 q_rd|lim:q_rd
 q_ready|lim:q_ready
+reset_ps|lim:reset_ps
 tperst_clk|lim:tperst_clk
 tpvcrl|lim:tpvcrl
 SDX-U1|off:SDX-U1
@@ -90,5 +91,13 @@ SDX-L10|off:SDX-L10
 SDX-L11|off:SDX-L11
 SDX-L12|off:SDX-L12
 SDX-L13|off:SDX-L13
+SDX-H1|off:SDX-H1
+SDX-H2|off:SDX-H2
+SDX-H3|off:SDX-H3
+SDX-H4|off:SDX-H4
+SDX-H5|off:SDX-H5
+SDX-H6|off:SDX-H6
+SDX-H7|off:SDX-H7
+SDX-H8|off:SDX-H8
 SDX-P1|off:SDX-P1
 SDX-P2|off:SDX-P2

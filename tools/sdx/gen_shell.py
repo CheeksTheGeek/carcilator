@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV declarations of the sdx foreign modules (crates/sdx-carc) from one table.
 
-Usage: gen_shell.py --out FILE [--proto bus|sx|uhs2 ...]      (default: all)
+Usage: gen_shell.py --out FILE [--proto bus|sx|uhs2|hc ...]      (default: all)
 
 Every module is combinational (no carc_clock); `wake` is a free-running clock of the testbench (an evaluation at least every WAKE_PS).
 Parameters are `longint`; port names are exactly the ones the Rust side resolves by name.
@@ -21,6 +21,11 @@ SDBUS_M = [('input', 'wake', 1), ('input', 'clk', 1), ('input', 'cmd', 1), ('inp
 MODULES = {
     'bus': {
         'sdx_host': ('SdxHost', {'HALF_PS': 20000}, SDBUS_H),
+        'sdx_card': ('SdxCard', {}, SDBUS_C),
+        'sdx_mon': ('SdxMon', {}, SDBUS_M),
+    },
+    'hc': {
+        'sdhci_sys': ('SdhciSys', {}, SDBUS_H),
         'sdx_card': ('SdxCard', {}, SDBUS_C),
         'sdx_mon': ('SdxMon', {}, SDBUS_M),
     },

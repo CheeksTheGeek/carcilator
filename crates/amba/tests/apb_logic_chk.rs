@@ -317,3 +317,56 @@ fn statistics_are_exact() {
     smp(&mut c, &m(true, false), &rdy(false));
     assert_eq!(c.stats.wait_cycles, 0);
 }
+
+#[test]
+fn feature_checks_count_user_bits_of_every_kind_together_and_alone() {
+    for (req, data, resp) in [(1u32, 1u32, 0u32), (1, 0, 1), (0, 1, 1), (1, 1, 1), (2, 0, 0), (0, 0, 3)] {
+        let mut k = apb4();
+        k.user_req_bits = req;
+        k.user_data_bits = data;
+        k.user_resp_bits = resp;
+        let mut c = Checker::new(k);
+        smp(&mut c, &m(false, false), &rdy(true));
+        assert_eq!(count(&c, Rule::FeatureVersion), 1, "user bits {req} {data} {resp}");
+    }
+}
+
+#[test]
+fn one_bit_user_signals_are_signals() {
+    let mut k = ApbCfg::new(Version::Apb5, 4);
+    k.user_req_bits = 1;
+    k.user_data_bits = 1;
+    let base = ApbM { pwrite: true, pauser: 0, pwuser: 0, pprot: 0, pstrb: 0xf, ..m(true, false) };
+    let mut c = fresh(k.clone());
+    smp(&mut c, &base, &rdy(false));
+    smp(&mut c, &ApbM { penable: true, pauser: 1, ..base.clone() }, &rdy(true));
+    assert_eq!(count(&c, Rule::PauserChange), 1);
+    let mut c = fresh(k);
+    smp(&mut c, &base, &rdy(false));
+    smp(&mut c, &ApbM { penable: true, pwuser: 1, ..base.clone() }, &rdy(true));
+    assert_eq!(count(&c, Rule::PwuserChange), 1);
+}
+
+#[test]
+fn a_stall_ends_with_any_cycle_that_is_not_an_access_wait() {
+    let mut k = apb4();
+    k.timeout = 3;
+    let mut c = fresh(k.clone());
+    smp(&mut c, &m(true, false), &rdy(true));
+    smp(&mut c, &m(true, true), &rdy(false));
+    smp(&mut c, &m(true, true), &rdy(false));
+    smp(&mut c, &m(true, true), &rdy(true));
+    smp(&mut c, &m(true, false), &rdy(true));
+    smp(&mut c, &m(true, true), &rdy(false));
+    smp(&mut c, &m(true, true), &rdy(false));
+    smp(&mut c, &m(true, true), &rdy(false));
+    assert_eq!(count(&c, Rule::Timeout), 0, "{:?}", names(&c));
+    // a fresh monitor whose very first sample is an ACCESS wait cycle has counted one stall, not two
+    let mut k1 = apb4();
+    k1.timeout = 1;
+    let mut c = Checker::new(k1);
+    smp(&mut c, &m(true, true), &rdy(false));
+    assert_eq!(count(&c, Rule::Timeout), 0);
+    smp(&mut c, &m(true, true), &rdy(false));
+    assert_eq!(count(&c, Rule::Timeout), 1);
+}

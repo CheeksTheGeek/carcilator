@@ -22,6 +22,10 @@ pub fn rules_md() -> String {
     s += &rows(crate::spd5118::HubRule::ALL, |r| r.text(), |r| r.src());
     s += "\n## DDR5 SPD contents (JESD400-5D)\n\n| ID | Statement | Source |\n|---|---|---|\n";
     s += &rows(crate::spd5::SpdRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## PMIC5100 / PMIC5000 / PMIC5010 (JESD301-2, JESD301-A.03)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::pmic::PmicRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## TS5111 thermal sensor (JESD302-1A)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::ts5111::TsRule::ALL, |r| r.text(), |r| r.src());
     s
 }
 

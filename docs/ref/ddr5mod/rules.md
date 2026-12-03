@@ -106,3 +106,28 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | SPD5-S15 | byte 193 (hashing sequence) bits 7~3 are 0 | JESD400-5D 11.2 Table 92 |
 | SPD5-S16 | module manufacturer ID (bytes 512 / 513) is programmed (nonzero) | JESD400-5D Table 14 (bytes 512~513) |
 | SPD5-P1 | SPD NVM blocks 0~8 are write protected after programming (MR12 bits 7~0 and MR13 bit 0) | JESD400-5D 7 (write protect blocks 0 through 8 from revision 1.1) |
+
+## PMIC5100 / PMIC5000 / PMIC5010 (JESD301-2, JESD301-A.03)
+
+| ID | Statement | Source |
+|---|---|---|
+| PMIC-I1 | VR Enable (R32[7] = 1 or VR_EN) before VIN_Bulk was stable for tVIN_Bulk_to_VR_Enable (6.5 ms) | JESD301-2 Table 18 area (tVIN_Bulk_to_VR_Enable min 6.5 ms), 6.2.1 |
+| PMIC-I2 | VR Enable while no switch regulator is selected in R40[6,4:3] (power-on sequence configuration 0) | JESD301-2 Table 138 note 2 |
+| PMIC-O1 | power on: VOUT_1.8V good within t1.8V_Ready of VIN_Bulk (2.5 ms; 3.5 ms for PMIC5000 / 5010), VOUT_1.0V within 1.0 ms of it, management ready within 3 ms; after VR Enable the selected switch regulators and then PWR_GOOD follow | JESD301-2 timing table; JESD301-A.03 timing table; JESD301-2 6.2.1 Figure 25 |
+| PMIC-O2 | VR Disable (R32[7] = 0): PWR_GOOD low and the output regulators off within tPMIC_Output_Off | JESD301-2 6.3~6.5, timing table (tPMIC_Output_Off) |
+| PMIC-O3 | a write of 1 to a clear bit of R10..R14 clears the corresponding status bit and the clear bit reads 0 | JESD301-2 Tables 104~108 (1O) |
+| PMIC-O4 | writes to read-only status registers (R04..R0F) and to reserved registers are ignored; reserved registers read 0 | JESD301-2 7.2.6 Table 90 (RO / RV) |
+| PMIC-O5 | an output over-voltage disables the regulators within tOutput_OV_VR_Disable (20 us), sets the status bit R0A[7] and drops PWR_GOOD | JESD301-2 timing table (tOutput_OV_VR_Disable), Table 98 |
+| PMIC-O6 | with R32[5] = 1 (PWR_GOOD input and output) a LOW on the PWR_GOOD input disables the regulators | JESD301-2 6.7.2, Table 138 (R32[5]) |
+| PMIC-O7 | the PMIC answers at 1001 HID (LID 1001, HID of the hub) on the sideband bus | JESD300-5B 2.6.2 Table 3 |
+| PMIC-O8 | the management interface is not ready before tManagement_Ready and a VR enable is ignored without a selected regulator (R40[6,4:3] = 0) | JESD301-2 7.2 (host region), Table 138 note 2 |
+
+## TS5111 thermal sensor (JESD302-1A)
+
+| ID | Statement | Source |
+|---|---|---|
+| TS5111-O1 | MR0 = 0x51 (temperature sensor without serial number), MR1 = 0x11 (grade A) | JESD302-1A Tables 71, 72 |
+| TS5111-O2 | the 7-bit address is LID 0010 (SA low) or 0110 (SA high) merged with HID = MR7[3:1] (default 111); a write of MR7 moves the address | JESD302-1A 6.1 Table 2, Table 76 (MR7) |
+| TS5111-O3 | MR49 / MR50 hold the temperature in the sign / 128..0.25 degree format | JESD302-1A Tables 91, 92 (format of JESD300-5B Table 103) |
+| TS5111-O4 | the device does not answer before tSense_SA (5 ms) after the supply is valid | JESD302-1A 6 (power-up), timing table (tSense_SA 5 ms) |
+| TS5111-O5 | MR51 flags the high / low / critical high / critical low limits (MR28~MR35) and MR19 clears them; a write to a read-only register is ignored | JESD302-1A Tables 82~89, 93, 78 |

@@ -163,6 +163,7 @@ fn the_sideband_path_is_negotiated_in_mbinit_param_not_declared() {
     for c in [&mut ca, &mut cb] {
         c.sfes = true;
         c.mtp = true;
+        c.sbfe_neg = true;
     }
     let mut l = Link::new(ca, cb, false);
     l.ada = Some(Adapter::new(40).with_sb_mgmt(cfg(2)));
@@ -178,6 +179,7 @@ fn one_side_without_sfes_runs_no_sbfe_exchange_and_no_mpm_flows() {
     let (mut ca, cb) = cfgs(Geometry::STD16);
     ca.sfes = true;
     ca.mtp = true;
+    ca.sbfe_neg = true;
     let mut l = Link::new(ca, cb, false);
     l.ada = Some(Adapter::new(40));
     l.adb = Some(Adapter::new(40));

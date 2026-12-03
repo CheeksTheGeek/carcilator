@@ -50,11 +50,13 @@ pub struct PhyCfg {
     /// exchange; `mtp` is the MTP bit (Management Port Messages) of that exchange.
     pub sfes: bool,
     pub mtp: bool,
+    /// The sideband Management Transport path of the Adapter starts only when SB_MGMT_UP was negotiated (otherwise the harness declares it: older tests).
+    pub sbfe_neg: bool,
 }
 
 impl PhyCfg {
     pub fn new(g: Geometry, ms: u64) -> PhyCfg {
-        PhyCfg { g, ms, max_rate: RATE_8, cont: false, auto_start: true, attempts: 3, no_cont: false, force_cont: false, sfes: false, mtp: false }
+        PhyCfg { g, ms, max_rate: RATE_8, cont: false, auto_start: true, attempts: 3, no_cont: false, force_cont: false, sfes: false, mtp: false, sbfe_neg: false }
     }
 }
 

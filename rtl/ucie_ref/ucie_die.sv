@@ -38,6 +38,9 @@
 // 150 UC-LT10  {PHYRETRAIN.retrain start resp} carries another encoding than the resolution of Tables 4-10 .. 4-12 (needs a retrain: +UCIE_SHPMUTE=1)
 // 151 UC-LT2   {PHYRETRAIN.retrain start req} sent in ACTIVE, before the Link is in PHYRETRAIN (+UCIE_SHPMUTE=1)   153 UC-LT1 PHYRETRAIN exits to MBTRAIN.RXCLKCAL (+UCIE_SHPMUTE=1)
 // 152 UC-SB13  a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
+// 160 UC-MG2   Init Done before the Capabilities message             161 UC-MG3 an MTP without credits               162 UC-MG4 an MTP on a VC that was not negotiated
+// 163 UC-MG1   a reserved bit of an MPM header                       164 UC-MG3 infinite credits (3FFh) after Init Done   (160 .. 164 need +UCIE_MGMT=<vcs> or +UCIE_SBFE=1 +UCIE_SBMGMT=<vcs>)
+// 165 UC-MT4   the MTP bit of {MBINIT.PARAM SBFE resp} set although the request had it clear (+UCIE_SBFE=1 +UCIE_NOMTP)   166 UC-MT3 {MBINIT.PARAM SBFE req} although SFES was not negotiated (+UCIE_SBFE=1 +UCIE_NOSFES)
 // 110 UC-RG2   a write changes read-only / reserved bits               111 UC-RG3 a write of 1 sets a write-1-to-clear bit
 // 112 UC-RG1   writes to read / write bits are dropped                  113 UC-RG4 a dword no register covers reads nonzero
 //  60 UC-RD2   lp_state_req Active without NOP first                  61 UC-RD3 lp_irdy while Reset          62 UC-RD4 pl_trdy while Reset
@@ -81,7 +84,8 @@ module ucie_die #(
   output reg  [31:0]  st_replays,
   output reg  [31:0]  st_flits_tx,
   output reg  [23:0]  mon_ifc,
-  output reg  [15:0]  st_reg
+  output reg  [15:0]  st_reg,
+  output reg  [31:0]  st_mg      // Management Transport status: [3:2] paths in use, [1:0] paths idle, [15:8] sideband MTPs received, [23:16] mainband MTPs received, [31:24] bad MTPs + queue overflows
 );
   `include "ucie_seq.svh"
   `include "ucie_regs.svh"
@@ -494,6 +498,7 @@ module ucie_die #(
           default: adv_word = adv_word | 64'h406;
         endcase
       end
+      if (!adv_set && MGMT != 0) adv_word = adv_word | 64'h80000000;   // bit 31: Management Transport Protocol
       if (!adv_set && MUX != 0) adv_word = adv_word | 64'h140;       // Multi_Protocol_Enable (bit 6) and Stack1_Enable (bit 8)
     end
   endfunction
@@ -573,6 +578,349 @@ module ucie_die #(
   endtask
 
   // a flit: protocol identifier, flit type, Ack / Nak information, sequence number, payload byte j = pseq + j (payload flits only)
+  // ---- Management Transport (UCIe 4.0 8.1, 8.2): the Management Port Gateway engine, a stub MTP source and sink --------------------------------------------
+  // Two paths share one engine: p = 0 the sideband MPMs (+UCIE_SBMGMT=<vcs>, needs the SBFE negotiation: +UCIE_SBFE=1), p = 1 the mainband Management flits (+UCIE_MGMT=<vcs>,
+  // Formats 3 .. 6, both Adapters advertise bit 31). Written from the specification text, not from crates/ucie/src/mpg.rs. Credits are QWORDs of the MPM payload (defined here:
+  // 12 per VC and response type, "minimum three"); the receive queue frees an entry 300 ticks after it arrived; the stub sends 6 MTPs per VC and response type; segmentation
+  // (8.2.4.2) is across several RxQ-IDs only and a single module has one.
+  integer MGMT, SBMGMT;
+  initial begin
+    if (!$value$plusargs("UCIE_MGMT=%d", MGMT)) MGMT = 0;
+    if (!$value$plusargs("UCIE_SBMGMT=%d", SBMGMT)) SBMGMT = 0;
+  end
+  reg [1:0] mg_started, mg_cap_sent, mg_cred_q, mg_idone_sent, mg_idone_rx, mg_cap_rx;
+  integer mg_en [0:1];
+  integer mg_avail [0:31]; integer mg_maxc [0:31]; integer mg_used [0:31]; integer mg_pend [0:31]; integer mg_sentk [0:31];
+  integer mg_fvc [0:63]; integer mg_fq [0:63]; integer mg_fdue [0:63]; integer mg_fh [0:1]; integer mg_fn [0:1];
+  integer mg_otyp [0:63]; integer mg_oa [0:63]; integer mg_ob [0:63]; integer mg_ok [0:63]; integer mg_olen [0:63]; integer mg_oh [0:1]; integer mg_on [0:1];
+  integer mg_mtp_tx [0:1]; integer mg_mtp_rx [0:1]; integer mg_bad [0:1]; integer mg_ovf [0:1]; integer mg_pok [0:1]; integer mg_pbad [0:1];
+  reg [63:0] mg_pl [0:31]; reg [63:0] mg_q [0:31]; reg [63:0] mg_qw [0:31];
+  reg [7:0] mgbuf [0:65535]; reg mg_is [0:255];
+  reg mg_last, mg_was, mg_mb_on, f160, f161, f162, f163, f164;
+  integer mg_flits_tx, mg_flits_rx, mg_rx_bad;
+  reg [63:0] mpm_h; integer mpm_n, mpm_got;
+  reg [31:0] mg_ta, mg_tb; reg [63:0] mg_q64;
+
+  function automatic [7:0] mg_b8(input integer v);
+    mg_b8 = (v > 255) ? 8'd255 : v;
+  endfunction
+  function automatic integer mg_vcs(input integer p);
+    mg_vcs = (p == 0) ? SBMGMT : MGMT;
+  endfunction
+  function automatic [63:0] mtp_q(input integer k, input integer vc, input integer resp, input integer j, input integer len);
+    begin
+      if (j == 0) mtp_q = (64'd1 * len << 48) | (64'd1 * k << 8) | (vc << 4) | resp;
+      else mtp_q = (k * 64'h0101010101010101) ^ (64'd1 * j << 16) ^ (vc << 4) ^ resp;
+    end
+  endfunction
+  // payload byte k of a Management flit (Figures 3-16, 3-19, 3-22, 3-26: the QWORD slots) and the Credit Return DWORD
+  function automatic integer mg_pos(input [2:0] f, input integer k);
+    begin
+      case (f)
+        3'd3: mg_pos = k;
+        3'd4: mg_pos = 2 + k;
+        3'd5: mg_pos = (k < 120) ? 2 + k : (k < 184) ? 128 + (k - 120) : 192 + (k - 184);
+        default: mg_pos = (k < 124) ? 2 + k : (k < 188) ? 128 + (k - 124) : 192 + (k - 188);
+      endcase
+    end
+  endfunction
+  function automatic integer mg_slots(input [2:0] f);
+    mg_slots = (f == 3'd6) ? 30 : 29;
+  endfunction
+  function automatic integer mg_crd_pos(input [2:0] f);
+    mg_crd_pos = (f == 3'd5) ? 240 : (f == 3'd6) ? 250 : 238;
+  endfunction
+  // the fault applies to the path in use (the mainband when both are configured)
+  function automatic mg_fpath(input integer p);
+    mg_fpath = (p == 1) ? (MGMT != 0) : (MGMT == 0);
+  endfunction
+
+  task mg_start(input integer p);
+    begin mg_started[p] = 1; end
+  endtask
+  // queue an MPM: typ 0 Capabilities, 1 Credit Return (a / b = {valid, resp, vc[2:0], cr[9:0]}), 2 Init Done, 3 Encapsulated MTP (a = {resp, vc}, ob = the VC of the stub pattern, k, len)
+  task mg_enq(input integer p, input integer typ, input integer a, input integer b, input integer k, input integer len);
+    integer ix;
+    begin
+      ix = p * 32 + ((mg_oh[p] + mg_on[p]) % 32);
+      mg_otyp[ix] = typ; mg_oa[ix] = a; mg_ob[ix] = b; mg_ok[ix] = k; mg_olen[ix] = len;
+      mg_on[p] = mg_on[p] + 1;
+    end
+  endtask
+  task mg_pop(input integer p);
+    begin mg_oh[p] = (mg_oh[p] + 1) % 32; mg_on[p] = mg_on[p] - 1; end
+  endtask
+
+  // one tick of the gateway of path p: queue what the protocol wants to send
+  task mg_step(input integer p, input integer now);
+    integer vc, rs, ix, n, cnt, ca, cb, found, v2, len, k, fx, ox; reg stop, odr;
+    begin
+      if (mg_started[p]) begin
+        if (!mg_cap_sent[p]) begin
+          mg_cap_sent[p] = 1;
+          if (FAULT == 160 && !f160 && mg_fpath(p)) begin f160 = 1; mg_enq(p, 2, 0, 0, 0, 0); mg_idone_sent[p] = 1; end
+          mg_enq(p, 0, mg_vcs(p) - 1, 0, 0, 0);
+        end
+        // initialization: a credit return for every enabled VC and response type, then Init Done (8.2.3.1.2)
+        if (mg_en[p] != 0 && !mg_cred_q[p]) begin
+          mg_cred_q[p] = 1; cnt = 0; ca = 0; cb = 0;
+          for (vc = 0; vc < mg_en[p]; vc = vc + 1) begin
+            for (rs = 0; rs < 2; rs = rs + 1) begin
+              if (cnt % 2 == 0) ca = (1 << 14) | (rs << 13) | (vc << 10) | 12;
+              else begin cb = (1 << 14) | (rs << 13) | (vc << 10) | 12; mg_enq(p, 1, ca, cb, 0, 0); ca = 0; cb = 0; end
+              cnt = cnt + 1;
+            end
+          end
+          if (cnt % 2 == 1) mg_enq(p, 1, ca, 0, 0, 0);
+          if (!mg_idone_sent[p]) begin mg_enq(p, 2, 0, 0, 0, 0); mg_idone_sent[p] = 1; end
+        end
+        // the receive queue frees its entries: the credits wait to be returned
+        stop = 0;
+        while (!stop && mg_fn[p] > 0) begin
+          fx = p * 32 + mg_fh[p];
+          if (mg_fdue[fx] > now) stop = 1;
+          else begin
+            ix = p * 16 + mg_fvc[fx];
+            mg_used[ix] = mg_used[ix] - mg_fq[fx]; mg_pend[ix] = mg_pend[ix] + mg_fq[fx];
+            mg_fh[p] = (mg_fh[p] + 1) % 32; mg_fn[p] = mg_fn[p] - 1;
+          end
+        end
+        if (mg_idone_sent[p]) begin
+          cnt = 0; ca = 0; cb = 0;
+          for (vc = 0; vc < 8; vc = vc + 1) begin
+            for (rs = 0; rs < 2; rs = rs + 1) begin
+              ix = p * 16 + vc * 2 + rs;
+              if (mg_pend[ix] > 0 && cnt < 2) begin
+                n = (mg_pend[ix] > 1022) ? 1022 : mg_pend[ix];
+                mg_pend[ix] = mg_pend[ix] - n;
+                if (FAULT == 164 && !f164 && mg_fpath(p)) begin f164 = 1; n = 1023; end
+                if (cnt == 0) ca = (1 << 14) | (rs << 13) | (vc << 10) | n; else cb = (1 << 14) | (rs << 13) | (vc << 10) | n;
+                cnt = cnt + 1;
+              end
+            end
+          end
+          if (cnt > 0) mg_enq(p, 1, ca, cb, 0, 0);
+        end
+        // traffic: the stub's MTPs, round robin over the VC / response types that have credits
+        if (mg_idone_sent[p] && mg_idone_rx[p] && mg_on[p] == 0) begin
+          found = 0;
+          for (vc = 0; vc < mg_en[p]; vc = vc + 1) begin
+            for (rs = 0; rs < 2; rs = rs + 1) begin
+              ix = p * 16 + vc * 2 + rs;
+              k = mg_sentk[ix];
+              if (!found && k < 6) begin
+                len = 2 + (k % 4) + vc;
+                odr = (FAULT == 161 && !f161 && mg_fpath(p) && mg_mtp_tx[p] >= 4);
+                if (odr) len = mg_maxc[ix] + 1;
+                if (mg_avail[ix] >= len || odr) begin
+                  if (odr) f161 = 1;
+                  else if (mg_maxc[ix] != 1023) mg_avail[ix] = mg_avail[ix] - len;
+                  mg_sentk[ix] = k + 1; mg_mtp_tx[p] = mg_mtp_tx[p] + 1;
+                  v2 = vc;
+                  if (FAULT == 162 && !f162 && mg_fpath(p) && mg_mtp_tx[p] >= 3) begin f162 = 1; v2 = 7; end
+                  ox = p * 32 + ((mg_oh[p] + mg_on[p]) % 32);
+                  mg_enq(p, 3, (rs << 3) | v2, vc, k, len);
+                  found = 1;
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  endtask
+
+  // a Management Port Message arrived (path p)
+  task mg_rx_cap(input integer p, input integer numvc);
+    begin mg_cap_rx[p] = 1; mg_en[p] = ((numvc < mg_vcs(p) - 1) ? numvc : mg_vcs(p) - 1) + 1; end
+  endtask
+  task mg_rx_credit_one(input integer p, input integer vc, input integer resp, input integer cr);
+    integer ix;
+    begin
+      ix = p * 16 + vc * 2 + resp;
+      if (mg_idone_rx[p]) begin
+        // runtime: the credits add up and saturate at the maximum; infinite credits (3FFh) are ignored
+        if (cr != 1023 && mg_maxc[ix] != 1023) begin mg_avail[ix] = mg_avail[ix] + cr; if (mg_avail[ix] > mg_maxc[ix]) mg_avail[ix] = mg_maxc[ix]; end
+      end else begin
+        mg_maxc[ix] = cr; mg_avail[ix] = cr;
+      end
+    end
+  endtask
+  task mg_rx_mtp(input integer p, input integer vc, input integer resp, input integer len, input integer now);
+    integer ix, j, fx; reg okp; reg [63:0] w0; integer k;
+    begin
+      ix = p * 16 + vc * 2 + resp;
+      mg_used[ix] = mg_used[ix] + len;
+      if (mg_used[ix] > 12) mg_ovf[p] = mg_ovf[p] + 1;
+      fx = p * 32 + ((mg_fh[p] + mg_fn[p]) % 32);
+      mg_fvc[fx] = vc * 2 + resp; mg_fq[fx] = len; mg_fdue[fx] = now + 300; mg_fn[p] = mg_fn[p] + 1;
+      mg_mtp_rx[p] = mg_mtp_rx[p] + 1;
+      w0 = mg_pl[0]; k = w0[47:8]; okp = 1;
+      for (j = 0; j < len; j = j + 1) if (mg_pl[j] != mtp_q(k, vc, resp, j, len)) okp = 0;
+      if (okp) mg_pok[p] = mg_pok[p] + 1; else begin mg_pbad[p] = mg_pbad[p] + 1; mg_bad[p] = mg_bad[p] + 1; end
+    end
+  endtask
+
+  // path p is idle: everything was sent, received entries drained, credits returned
+  function automatic mg_idle(input integer p);
+    integer i; reg z;
+    begin
+      z = 1;
+      for (i = 0; i < 16; i = i + 1) if (mg_pend[p * 16 + i] != 0) z = 0;
+      mg_idle = mg_started[p] && mg_idone_sent[p] && mg_idone_rx[p] && mg_mtp_tx[p] >= mg_en[p] * 12 && mg_fn[p] == 0 && z && mg_on[p] == 0;
+    end
+  endfunction
+
+  // sideband: encode and send the first queued MPM (7.1.2.4, 7.1.2.5, Figures 7-5 .. 7-10)
+  task mg_sb_send;
+    integer ix, j, len, vc, rs; reg [63:0] h; reg [63:0] x;
+    begin
+      ix = mg_oh[0];
+      h = (64'd3 << 29) | (64'd7 << 56);
+      mg_ta = mg_oa[ix]; mg_tb = mg_ob[ix];
+      case (mg_otyp[ix])
+        0: begin h = h | 64'h17 | (64'h1 << 14) | (64'd1 * mg_ta[2:0] << 11) | (64'h4b6 << 40); push(seal(h, 64'd0, 1'b0), 32, 8'd0); end
+        1: begin
+          h = h | 64'h17 | (64'h2 << 14);
+          if (mg_ta[14]) h = h | (64'd1 * mg_ta[13] << 13) | (64'd1 * mg_ta[12:10] << 10) | (64'd1 * mg_ta[9:0] << 46);
+          if (mg_tb[14]) h = h | (64'd1 * mg_tb[13] << 9) | (64'd1 * mg_tb[12:10] << 6) | (64'd1 * mg_tb[9:0] << 36);
+          push(seal(h, 64'd0, 1'b0), 32, 8'd0);
+        end
+        2: begin h = h | 64'h17 | (64'h3 << 14); push(seal(h, 64'd0, 1'b0), 32, 8'd0); end
+        default: begin
+          len = mg_olen[ix]; vc = mg_ob[ix]; rs = mg_ta[3];
+          h = h | 64'h18 | (64'd1 * (len - 1) << 6) | (64'h1 << 14) | (64'd1 * mg_ta[2:0] << 22) | (64'd1 * rs << 25);
+          if (FAULT == 163 && !f163 && mg_fpath(0)) begin f163 = 1; h = h | 64'h20; end
+          x = 64'd0;
+          for (j = 0; j < len; j = j + 1) begin mg_q[j] = mtp_q(mg_ok[ix], vc, rs, j, len); x = x ^ mg_q[j]; end
+          push(seal(h, x, 1'b1), 32, 8'd0);
+          for (j = 0; j < len; j = j + 1) push(mg_q[j], 32, 8'd0);
+        end
+      endcase
+      mg_pop(0);
+    end
+  endtask
+
+  // sideband: a complete MPM arrived (header h, payload mg_pl[0 .. n-1])
+  task mg_sb_rx(input [63:0] h, input integer n);
+    begin
+      case (h[21:14])
+        8'h01: if (h[4:0] == 5'b10111) mg_rx_cap(0, h[13:11]); else mg_rx_mtp(0, h[24:22], h[25], n, t);
+        8'h02: begin
+          if (h[55:46] != 10'd0) mg_rx_credit_one(0, h[12:10], h[13], h[55:46]);
+          if (h[45:36] != 10'd0) mg_rx_credit_one(0, h[8:6], h[9], h[45:36]);
+        end
+        8'h03: mg_idone_rx[0] = 1;
+        default: mg_rx_bad = mg_rx_bad + 1;
+      endcase
+    end
+  endtask
+
+  // mainband: a Management flit when the gateway has messages, the flit before was not one, there is room in the retry window
+  function automatic mg_mb_ok(input integer x);
+    mg_mb_ok = mg_mb_on && ad_st == 3 && !shp_on && !mg_last && mg_on[1] > 0 && sdist(acked, prv(tx_next)) < 64;
+  endfunction
+
+  task mg_flit_build;
+    integer nq, j, k, cap, ix, len; reg [31:0] crd; reg hascap, brk; reg [7:0] sv2;
+    begin
+      cap = mg_slots(afmt); nq = 0; crd = 32'd0; hascap = 0; brk = 0;
+      while (!brk && mg_on[1] > 0) begin
+        ix = 32 + mg_oh[1];
+        mg_ta = mg_oa[ix]; mg_tb = mg_ob[ix];
+        case (mg_otyp[ix])
+          1: begin
+            if (crd != 32'd0 || hascap) brk = 1;
+            else begin
+              crd = 32'd0;
+              if (mg_ta[14]) crd = crd | (mg_ta[13] << 31) | (mg_ta[12:10] << 28) | (mg_ta[9:0] << 18);
+              if (mg_tb[14]) crd = crd | (mg_tb[13] << 15) | (mg_tb[12:10] << 12) | (mg_tb[9:0] << 2);
+              mg_pop(1);
+            end
+          end
+          0: begin
+            if (nq + 1 > cap) brk = 1;
+            else begin mg_q[nq] = 64'h17 | (64'h1 << 14) | (64'd1 * mg_ta[2:0] << 11) | (64'h4b6 << 40); nq = nq + 1; hascap = 1; mg_pop(1); end
+          end
+          2: begin
+            if (nq + 1 > cap) brk = 1;
+            else begin mg_q[nq] = 64'h17 | (64'h3 << 14); nq = nq + 1; mg_pop(1); end
+          end
+          default: begin
+            len = mg_olen[ix];
+            if (nq + 1 + len > cap) brk = 1;
+            else begin
+              mg_q[nq] = 64'h18 | (64'd1 * (len - 1) << 6) | (64'h1 << 14) | (64'd1 * mg_ta[2:0] << 22) | (64'd1 * mg_ta[3] << 25);
+              if (FAULT == 163 && !f163 && MGMT != 0) begin f163 = 1; mg_q[nq] = mg_q[nq] | 64'h20; end
+              for (j = 0; j < len; j = j + 1) mg_q[nq + 1 + j] = mtp_q(mg_ok[ix], mg_tb, mg_ta[3], j, len);
+              nq = nq + 1 + len; mg_pop(1);
+            end
+          end
+        endcase
+      end
+      if (nq > 0 || crd != 32'd0) begin
+        sv2 = tx_next; tx_next = nxt(tx_next);
+        stk_of[sv2] = 0; pid_of_seq[sv2] = 2'd1; bf_hs = 0; bf_ps = 0;
+        build_flit(2'd1, 2'd2, 2'd0, sv2, 1'b0);
+        for (k = 0; k < nq * 8; k = k + 1) begin mg_q64 = mg_q[k / 8]; fl_tx[mg_pos(afmt, k)] = mg_q64[8 * (k % 8) +: 8]; end
+        for (k = 0; k < 4; k = k + 1) fl_tx[mg_crd_pos(afmt) + k] = crd[8 * k +: 8];
+        seal_tx();
+        for (k = 0; k < 256; k = k + 1) mgbuf[sv2 * 256 + k] = fl_tx[k];
+        mg_is[sv2] = 1; mg_was = 1; fl_act = 1; cur_stk = 0; mg_flits_tx = mg_flits_tx + 1;
+      end
+    end
+  endtask
+  // a replayed Management flit: the stored bytes
+  task mg_copy(input [7:0] sq);
+    integer k;
+    begin
+      for (k = 0; k < 256; k = k + 1) fl_tx[k] = mgbuf[sq * 256 + k];
+      mg_was = 1;
+    end
+  endtask
+
+  // mainband: a Management flit was accepted (the caller checked CRC and sequence number)
+  task mg_flit_rx;
+    integer k, j, n, nsl; reg [63:0] h; reg [31:0] crd; reg ok; reg [63:0] q64;
+    begin
+      nsl = mg_slots(afmt); ok = 1;
+      for (k = 0; k < nsl; k = k + 1) begin
+        q64 = 64'd0;
+        for (j = 0; j < 8; j = j + 1) q64[8 * j +: 8] = fl_rx[mg_pos(afmt, k * 8 + j)];
+        mg_qw[k] = q64;
+      end
+      for (j = 0; j < 4; j = j + 1) crd[8 * j +: 8] = fl_rx[mg_crd_pos(afmt) + j];
+      if (crd[27:18] != 10'd0) mg_rx_credit_one(1, crd[30:28], crd[31], crd[27:18]);
+      if (crd[11:2] != 10'd0) mg_rx_credit_one(1, crd[14:12], crd[15], crd[11:2]);
+      k = 0;
+      while (k < nsl && ok) begin
+        h = mg_qw[k];
+        if (h == 64'd0) k = k + 1;
+        else if (h[4:0] == 5'b10111) begin
+          if (h[21:14] == 8'h01) mg_rx_cap(1, h[13:11]); else if (h[21:14] == 8'h03) mg_idone_rx[1] = 1; else ok = 0;
+          k = k + 1;
+        end else if (h[4:0] == 5'b11000 && (k + 2 + h[13:6]) <= nsl) begin
+          n = h[13:6] + 1;
+          for (j = 0; j < n; j = j + 1) mg_pl[j] = mg_qw[k + 1 + j];
+          mg_rx_mtp(1, h[24:22], h[25], n, t);
+          k = k + 1 + n;
+        end else ok = 0;
+      end
+      if (ok) mg_flits_rx = mg_flits_rx + 1; else mg_rx_bad = mg_rx_bad + 1;
+    end
+  endtask
+
+  task mg_reset;
+    integer i;
+    begin
+      mg_started = 0; mg_cap_sent = 0; mg_cred_q = 0; mg_idone_sent = 0; mg_idone_rx = 0; mg_cap_rx = 0;
+      for (i = 0; i < 2; i = i + 1) begin mg_en[i] = 0; mg_fh[i] = 0; mg_fn[i] = 0; mg_oh[i] = 0; mg_on[i] = 0; mg_mtp_tx[i] = 0; mg_mtp_rx[i] = 0; mg_bad[i] = 0; mg_ovf[i] = 0; mg_pok[i] = 0; mg_pbad[i] = 0; end
+      for (i = 0; i < 32; i = i + 1) begin mg_avail[i] = 0; mg_maxc[i] = 0; mg_used[i] = 0; mg_pend[i] = 0; mg_sentk[i] = 0; end
+      for (i = 0; i < 256; i = i + 1) mg_is[i] = 0;
+      mg_last = 0; mg_was = 0; mg_mb_on = 0; f160 = 0; f161 = 0; f162 = 0; f163 = 0; f164 = 0; mg_flits_tx = 0; mg_flits_rx = 0; mg_rx_bad = 0; mpm_n = 0; mpm_got = 0; mpm_h = 0;
+    end
+  endtask
+
   task build_flit(input [1:0] pid, input [1:0] ft, input [1:0] an, input [7:0] seq, input pl);
     integer j;
     begin
@@ -633,7 +981,12 @@ module ucie_die #(
         else if (han == 2'd0 && hseq != 8'd0) shp_rx_expl = 1;
       end else if (han == 2'd0) begin
         if (hseq != 8'd0) shp_rx_expl = 1;
-        if (hseq == rx_exp) begin
+        if (hseq == rx_exp && hpid == 2'd1 && hft == 2'd2) begin
+          // a Management flit: accepted like a payload flit; its messages and credits reach the gateway
+          if (mg_mb_on) mg_flit_rx(); else mg_rx_bad = mg_rx_bad + 1;
+          rx_last_good = hseq; rx_exp = nxt(hseq); nak_sched = 0; rx_since_ack = rx_since_ack + 1;
+          if (rx_since_ack >= 4) ack_pend = 1;
+        end else if (hseq == rx_exp) begin
           okp = 1;
           for (j = 0; j < lay_plen(afmt, cxl_on && hpid == 2'd1); j = j + 1) if (fl_rx[lay_pos(afmt, cxl_on && hpid == 2'd1, j)] != ((((hstack ? (hseq ^ 8'h5a) : hseq) ^ kmask(hpid)) + j) & 255)) okp = 0;
           if (cxl_on && hpid == 2'd1) for (j = 0; j < 4; j = j + 1) if (fl_rx[dlp_pos(afmt, j)] != ((hseq + 8'h80 + j) & 255)) dlp_bad_sv = dlp_bad_sv + 1;
@@ -682,7 +1035,7 @@ module ucie_die #(
         if (w0 || w1) mux_nop_build();
       end else begin
         if (FAULT == 130 && !f130 && cs == stk_last && stk_last != 2) f130 = 1;
-        sv2 = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1;
+        sv2 = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1; mg_is[sv2] = 0;
         if (cs == 0) ptx_s0 = ptx_s0 + 1; else ptx_s1 = ptx_s1 + 1;
         // the kind of flit: round robin over the enabled kinds of the stack that still have flits to send
         kk = -1;
@@ -714,7 +1067,7 @@ module ucie_die #(
   task ad_pick;
     reg [7:0] sv; integer fhv;
     begin
-      fl_act = 0; cur_stk = 2;
+      fl_act = 0; cur_stk = 2; mg_was = 0;
       if (shp_on && SHPMUTE == 2 && shp_phase_no <= 1) begin end   // silent in the first phase: no flit at all (the partner times out)
       else if (shp_on) begin
         if (shp_sent >= 128 && FAULT != 122) shp_to = 1;      // 128 flits without leaving the phase: stop and request Retrain (S_ACTIVE)
@@ -744,7 +1097,7 @@ module ucie_die #(
                 rep_seq = nxt(sv);
                 if (rep_seq == tx_next) rep_on = 0;
                 bf_hs = stk_of[sv][0]; bf_ps = stk_of[sv][0]; cur_stk = stk_of[sv][0];
-                build_flit(pid_of_seq[sv], 2'd0, 2'd0, sv, 1'b1); st_replays = st_replays + 1; fl_act = 1;
+                build_flit(pid_of_seq[sv], 2'd0, 2'd0, sv, 1'b1); if (mg_is[sv]) mg_copy(sv); st_replays = st_replays + 1; fl_act = 1;
               end
             end else if (pay_ok(0) && shp_sent >= 4) begin
               ad_new_pay();
@@ -772,16 +1125,19 @@ module ucie_die #(
           rep_seq = nxt(sv);
           if (rep_seq == tx_next) rep_on = 0;
           bf_hs = stk_of[sv][0]; bf_ps = stk_of[sv][0]; cur_stk = stk_of[sv][0];
-          build_flit(pid_of_seq[sv], 2'd0, 2'd0, sv, 1'b1); fl_act = 1; st_replays = st_replays + 1;
+          build_flit(pid_of_seq[sv], 2'd0, 2'd0, sv, 1'b1); if (mg_is[sv]) mg_copy(sv); fl_act = 1; st_replays = st_replays + 1;
         end
       end else if (ack_pend) begin
         ack_pend = 0; rx_since_ack = 0; sv = rx_last_good;
         if (FAULT == 53 && !f53) begin f53 = 1; for (k = 0; k < 100; k = k + 1) sv = nxt(sv); end
         build_flit(2'd0, 2'd0, 2'd1, sv, 1'b0); fl_act = 1; acks_tx = acks_tx + 1;
+      end else if (mg_mb_ok(0)) begin
+        mg_flit_build();
       end else if (pay_ok(0)) begin
         ad_new_pay();
       end
       if (fl_act) begin
+        mg_last = mg_was;
         flits_tx = flits_tx + 1; stk_last = cur_stk;
         if (FAULT == 51 && flits_tx == 60) begin fl_tx[245] = 8'h01; seal_tx(); end
         fhv = lay_fh(afmt);
@@ -1161,7 +1517,7 @@ module ucie_die #(
       rcode = code + 8'd5; rinfo = 16'h0; rdata = 64'd0; rhas = 1'b0;
       case ({code, sub})
         16'hA501: begin  // MBINIT.PARAM SBFE: the MTP bit comes back when it was set and this module receives Management Port Messages
-          rhas = 1'b1; sbrx_mtp = (SBFE != 0) && data[0]; rdata = {63'd0, sbrx_mtp};
+          rhas = 1'b1; sbrx_mtp = (SBFE != 0) && data[0]; rdata = {63'd0, sbrx_mtp || FAULT == 165};
         end
         16'hA500: begin  // MBINIT.PARAM configuration
           peer_req_rate = data[3:0]; peer_req_cont = data[9];
@@ -1267,7 +1623,7 @@ module ucie_die #(
       pr = prog(out_pc); post = pr[4:0]; nxt = out_pc + 1; out_valid = 0;
       if (out_pc == L_SBFE) sbtx_mtp = (SBFE != 0) && data[0];
       case (post)
-        P_PARAM: begin neg_rate = (data[3:0] < MAXRATE) ? data[3:0] : MAXRATE; cont_neg = data[9]; sfes_neg = data[14]; if (!data[14]) nxt = out_pc + 2; end
+        P_PARAM: begin neg_rate = (data[3:0] < MAXRATE) ? data[3:0] : MAXRATE; cont_neg = data[9]; sfes_neg = data[14]; if (!data[14] && FAULT != 166) nxt = out_pc + 2; end
         P_CLK_PAT: job_start(J_CLK);
         P_VAL_PAT: job_start(J_VAL);
         P_ID_PAT: job_start(J_ID);
@@ -1341,7 +1697,7 @@ module ucie_die #(
       for (i = 0; i < 6; i = i + 1) ptx_k[i] = 0;
       mux_on = 0; s1_req_sent = 0; s1_rsp_rx = 0; s1_peer_req = 0; s1_rsp_sent = 0; s1_peer_req_t = 0; ptx_s0 = 0; ptx_s1 = 0; stk_last = 2; stk_rr = 0; cur_stk = 2;
       bf_hs = 0; bf_ps = 0; f130 = 0; f131 = 0; f132 = 0;
-      sfes_neg = 0; sbtx_mtp = 0; sbrx_mtp = 0;
+      sfes_neg = 0; sbtx_mtp = 0; sbrx_mtp = 0; mg_reset();
       shp_phase_no = 0; rt_flow = 0; rt_req_out = 0; rt_req_t = 0; rt_sent = 0; rt_peer_v = 0; rt_resp_rx = 0; rt_resp_sent = 0; f150 = 0; f151 = 0; f152 = 0; f153 = 0; rt_mine = 0; rt_peer = 0; rt_enc = 0; rt_resolved = 0;
       shp_on = 0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0; shp_exits = 0; f120 = 0; f121 = 0; f122 = 0; f123 = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
@@ -1386,7 +1742,12 @@ module ucie_die #(
           if (w == PATTERN) begin pat_rx = pat_rx + 1; if (pat_rx >= 2) sbi_det = 1; end
           else begin
             pat_rx = 0;
-            if (hdr_pend && (t - hdr_t) < 4000) begin
+            if (mpm_n > 0) begin
+              mg_pl[mpm_got] = w; mpm_got = mpm_got + 1;
+              if (mpm_got == mpm_n) begin mg_sb_rx(mpm_h, mpm_n); mpm_n = 0; end
+            end else if (!hdr_pend && w[4:0] == 5'b10111) begin mg_sb_rx(w, 0); end
+            else if (!hdr_pend && w[4:0] == 5'b11000) begin mpm_h = w; mpm_n = w[13:6] + 1; mpm_got = 0; end
+            else if (hdr_pend && (t - hdr_t) < 4000) begin
               hdr_pend = 0;
               hh = hdr_w;
               if ((^{hh[61:0]}) == hh[62] && (^w) == hh[63]) begin
@@ -1587,6 +1948,16 @@ module ucie_die #(
             if (rt_req_out && (t - rt_req_t) >= 8 * MS) begin rt_req_out = 0; to_trainerror(); end
             if (pm_ph == 4'd3 && ad_st == 3) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; shp_start(); end
             if (ad_st == 3) pm_step();
+            // Management Transport: the sideband path once SBFE was negotiated in both directions, the mainband path once the Adapter is Active
+            if (ad_st == 3 && SBMGMT != 0 && sb_mgmt_up) begin
+              if (!mg_started[0]) mg_start(0);
+              mg_step(0, t);
+              if (!tx_act && txq_n == 0 && mg_on[0] > 0) mg_sb_send();
+            end
+            if (ad_st == 3 && mg_mb_on) begin
+              if (!mg_started[1]) mg_start(1);
+              mg_step(1, t);
+            end
             case (ad_st)
               0: begin ad_st = 1; end
               1: begin
@@ -1634,7 +2005,7 @@ module ucie_die #(
               2: begin
                 if (ad_peer_req && !ad_rsp_sent && ad_t > ad_peer_req_t + 1) begin ad_msg(8'h04, 8'h01, 16'h0, 1'b0, 64'd0); ad_rsp_sent = 1; end
                 if (mux_on && s1_peer_req && !s1_rsp_sent && ad_t > s1_peer_req_t + 1) begin ad_msg(8'h06, 8'h01, 16'h0, 1'b0, 64'd0); s1_rsp_sent = 1; end
-                if (ad_rsp_sent && ad_rsp_rx && ad_req_sent && (!mux_on || (s1_rsp_sent && s1_rsp_rx && s1_req_sent))) begin ad_st = 3; shp_start(); end
+                if (ad_rsp_sent && ad_rsp_rx && ad_req_sent && (!mux_on || (s1_rsp_sent && s1_rsp_rx && s1_req_sent))) begin ad_st = 3; mg_mb_on = (MGMT != 0) && peer_adv[31] && afmt >= 3'd3; shp_start(); end
               end
               default: begin
                 if (afmt >= 3'd3) begin
@@ -1747,6 +2118,7 @@ module ucie_die #(
         if (st != S_ACTIVE) mon_ifc[7:4] = 4'd11;
       end
       if (FAULT == 65 && st == S_ACTIVE) mon_ifc[17:14] = 4'd4;
+      st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), 4'd0, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
       mon_ifc[18] = ad_peer_req;
       mon_ifc[19] = ad_rsp_sent || (FAULT == 63 && st == S_ACTIVE && ad_st == 1);
       ifc_rdi_irdy = 0;

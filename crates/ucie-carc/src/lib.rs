@@ -51,6 +51,7 @@ struct Ports {
     flits_tx: usize,
     ifc: usize,
     reg: usize,
+    mg: usize,
     rx_sb_d: usize,
     rx_sb_ck: usize,
     rx_data: usize,
@@ -88,6 +89,7 @@ pub struct UcieEnv {
     sv_ad: (u32, u32, u32),
     sv_ifc: u32,
     sv_reg: u32,
+    sv_mg: u32,
     last_ifc: u32,
     /// SELF mode: two Rust modules (Standard or Advanced Package, a failed lane) instead of the module under test.
     link: Option<Link>,
@@ -255,10 +257,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up())
                 )
             }
         };
@@ -293,6 +295,7 @@ impl Foreign for UcieEnv {
             flits_tx: idx_in(init, "sv_flits_tx"),
             ifc: idx_in(init, "sv_ifc"),
             reg: idx_in(init, "sv_reg"),
+            mg: idx_in(init, "sv_mg"),
             rx_sb_d: idx_out(init, "rx_sb_d"),
             rx_sb_ck: idx_out(init, "rx_sb_ck"),
             rx_data: idx_out(init, "rx_data"),
@@ -308,8 +311,10 @@ impl Foreign for UcieEnv {
         cfg.cont = init.param_int("CONT").unwrap_or(0) != 0;
         // `+UCIE_SBFE=1`: Sideband Feature Extensions are advertised and negotiated in MBINIT.PARAM (SFES, MTP bit); without it the sideband Management Transport path is declared by the harness
         let sbfe = init.plusarg("UCIE_SBFE=").is_some_and(|v| v != "0");
-        cfg.sfes = sbfe;
-        cfg.mtp = sbfe;
+        // `+UCIE_NOSFES` / `+UCIE_NOMTP`: this die does not advertise SFES / the MTP bit (the module's side of a negotiation that fails or is partial)
+        cfg.sfes = sbfe && !init.test_plusarg("UCIE_NOSFES");
+        cfg.mtp = sbfe && !init.test_plusarg("UCIE_NOMTP");
+        cfg.sbfe_neg = sbfe;
         let mut phy = Phy::new(cfg);
         phy.rdi_req = RDI_ACTIVE;
         let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
@@ -371,12 +376,14 @@ impl Foreign for UcieEnv {
             sv_ad: (0, 0, 0),
             sv_ifc: 0,
             sv_reg: 0,
+            sv_mg: 0,
             last_ifc: 0,
             link: if init.param_int("SELF").unwrap_or(0) != 0 {
                 let mut ca = PhyCfg::new(g, ms);
                 ca.cont = init.param_int("CONT").unwrap_or(0) != 0;
                 ca.sfes = sbfe;
                 ca.mtp = sbfe;
+                ca.sbfe_neg = sbfe;
                 let mut l = Link::new(ca.clone(), ca, init.param_int("BOARD_REV").unwrap_or(0) != 0);
                 let bad = init.param_int("BAD").unwrap_or(-1);
                 if bad >= 0 {
@@ -444,6 +451,13 @@ impl Foreign for UcieEnv {
                 if init.plusarg("UCIE_MUX=").is_some_and(|v| v != "0") {
                     a = a.with_mux();
                 }
+                // Management Transport against the module: `+UCIE_MGMT=<vcs>` mainband (Management flits), `+UCIE_SBMGMT=<vcs>` sideband (negotiated with `+UCIE_SBFE=1`)
+                if let Some(v) = init.plusarg("UCIE_MGMT=").and_then(|v| v.parse::<u8>().ok()) {
+                    a = a.with_mgmt(MpgCfg::new(v.clamp(1, 8)));
+                }
+                if let Some(v) = init.plusarg("UCIE_SBMGMT=").and_then(|v| v.parse::<u8>().ok()) {
+                    a = a.with_sb_mgmt(MpgCfg::new(v.clamp(1, 8)));
+                }
                 // `+UCIE_MBX=1`: the Rust die drives the module's Sideband Mailbox (five transactions on the Rust die's own registers)
                 if init.plusarg("UCIE_MBX=").is_some_and(|v| v != "0") {
                     a = a.with_mbx_script();
@@ -503,6 +517,7 @@ impl Foreign for UcieEnv {
         self.sv_ad = (io.input_u64(self.p.crc_err) as u32, io.input_u64(self.p.replays) as u32, io.input_u64(self.p.flits_tx) as u32);
         self.sv_ifc = if io.input_has_x(self.p.ifc) { 0 } else { io.input_u64(self.p.ifc) as u32 };
         self.sv_reg = if io.input_has_x(self.p.reg) { 0 } else { io.input_u64(self.p.reg) as u32 };
+        self.sv_mg = if io.input_has_x(self.p.mg) { 0 } else { io.input_u64(self.p.mg) as u32 };
         // bit errors of the line (a legal channel defect, not a rule violation): the lane 3 bit towards the Rust die / towards the module
         if let (Some(a), Some(n)) = (self.active_since, self.flip_sv)
             && self.t - a >= n
@@ -615,7 +630,10 @@ impl Foreign for UcieEnv {
         if let Some(ad) = self.ad.as_ref() {
             // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
             let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 15 && (self.sv_reg >> 8) == 0;
-            if ad.done() && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
+            // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
+            let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| u64::from(m.enabled.unwrap_or(0)) * 12);
+            let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0;
+            if ad.done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
                     let rr = &ad.reg_results;

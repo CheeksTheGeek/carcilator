@@ -898,8 +898,12 @@ impl Adapter {
     /// The sideband management path: Management Port Messages from the Physical Layer to the gateway, the gateway's messages to the sideband (one at a time, when the sideband
     /// transmitter is idle). It starts when the RDI is Active.
     fn sb_mgmt_step(&mut self, phy: &mut Phy) {
+        if self.mpg_sb.is_some() && !self.sb_started && phy.rdi_sts == RDI_ACTIVE && phy.cfg.sbfe_neg && !phy.sb_mgmt_up() {
+            // the negotiation ended without Management Port Messages in both directions: the sideband gateway never starts
+            self.mpg_sb = None;
+        }
         let Some(m) = self.mpg_sb.as_mut() else { return };
-        if !self.sb_started && phy.rdi_sts == RDI_ACTIVE && (!phy.cfg.sfes || phy.sb_mgmt_up()) {
+        if !self.sb_started && phy.rdi_sts == RDI_ACTIVE {
             self.sb_started = true;
             m.flt = self.flt_mpg_sb;
             m.start();

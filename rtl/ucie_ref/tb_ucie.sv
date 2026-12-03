@@ -38,20 +38,21 @@ module tb;
   wire [15:0] d_reg;
   wire        e_sb_d, e_sb_ck, e_vld, e_ckp, e_ckn, e_trk;
   wire [15:0] e_data;
+  wire [31:0] d_mg;
 
   ucie_die #(.N(16), .MS(MS), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL)) dut (
     .clk(clk), .rst_n(rst_n),
     .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk),
     .tx_sb_d(d_sb_d), .tx_sb_ck(d_sb_ck), .tx_data(d_data), .tx_vld(d_vld), .tx_ckp(d_ckp), .tx_ckn(d_ckn), .tx_trk(d_trk),
     .tx_data_oe(d_data_oe), .tx_vld_oe(d_vld_oe), .tx_ck_oe(d_ck_oe), .tx_trk_oe(d_trk_oe),
-    .mon_state(d_state), .st_blocks_tx(d_btx), .st_blocks_rx(d_brx), .st_blocks_bad(d_bbad), .st_crc_err(d_crc), .st_replays(d_rep), .st_flits_tx(d_ftx), .mon_ifc(d_ifc), .st_reg(d_reg)
+    .mon_state(d_state), .st_blocks_tx(d_btx), .st_blocks_rx(d_brx), .st_blocks_bad(d_bbad), .st_crc_err(d_crc), .st_replays(d_rep), .st_flits_tx(d_ftx), .mon_ifc(d_ifc), .st_reg(d_reg), .st_mg(d_mg)
   );
 
   ucie_env #(.MS(MS), .BOARD_REV(BOARD_REV), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL), .SELF(SELF), .ADV(ADV), .BAD(BAD)) env (
     .clk(clk),
     .sv_sb_d(d_sb_d), .sv_sb_ck(d_sb_ck), .sv_data(d_data), .sv_vld(d_vld), .sv_ckp(d_ckp), .sv_ckn(d_ckn), .sv_trk(d_trk),
     .sv_data_oe(d_data_oe), .sv_vld_oe(d_vld_oe), .sv_ck_oe(d_ck_oe), .sv_trk_oe(d_trk_oe),
-    .sv_state(d_state), .sv_blocks_tx(d_btx), .sv_blocks_rx(d_brx), .sv_blocks_bad(d_bbad), .sv_crc_err(d_crc), .sv_replays(d_rep), .sv_flits_tx(d_ftx), .sv_ifc(d_ifc), .sv_reg(d_reg),
+    .sv_state(d_state), .sv_blocks_tx(d_btx), .sv_blocks_rx(d_brx), .sv_blocks_bad(d_bbad), .sv_crc_err(d_crc), .sv_replays(d_rep), .sv_flits_tx(d_ftx), .sv_ifc(d_ifc), .sv_reg(d_reg), .sv_mg(d_mg),
     .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk)
   );
 

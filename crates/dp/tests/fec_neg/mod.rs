@@ -157,8 +157,28 @@ pub fn neg(r: Rule) -> BTreeSet<Rule> {
             l.aux(&Req::native_read(0x281, 1));
             finish_link(l)
         }
+        Rule::FecBandwidth => cap_run(32, true, 99),
         _ => unreachable!("not an FEC rule"),
     }
+}
+
+/// A video of `vh` active lines of 512 pixels and one blanking line at `valid` of 32 symbols per transfer unit, after a training, with FEC_READY written when `ready`:
+/// the rules the checker reports (the 97.6 % cap, DP-F14).
+pub fn cap_run(valid: usize, ready: bool, vh: u16) -> BTreeSet<Rule> {
+    use dp::ml::{Mode, Video};
+    let v = Video { hw: 512, vh, htotal: 560, vtotal: vh + 1, hstart: 20, vstart: 1, ..Default::default() };
+    let mut l = Link::new(SinkCfg::default(), SstCfg { video: v, valid, hblank: 0, ..Default::default() });
+    l.plug(100 * MS);
+    if ready {
+        assert!(l.aux(&Req::native_write(0x120, &[1])).is_some());
+    }
+    let r = l.train(SrcCfg { max_lanes: 4, ..Default::default() });
+    assert!(r.ok, "{:?}", r.log);
+    l.enc.set_mode(Mode::Video);
+    l.run_to(l.now + 90 * MS);
+    l.finish();
+    assert!(l.chk.rx.bw.windows >= 3, "windows judged: {}", l.chk.rx.bw.windows);
+    l.chk.rules()
 }
 
 /// The clean runs of the same scenarios (must report nothing).

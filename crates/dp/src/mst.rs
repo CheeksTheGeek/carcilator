@@ -637,7 +637,9 @@ pub fn check(p: &[u8]) -> Vec<(Rule, String)> {
     }
     let blen = (p[hl - 2] & 0x3f) as usize;
     let body = &p[hl..];
-    if lct == 0 || lcr > lct || blen != body.len() || p.len() > limu("T_sb_max", 48) as usize || p[hl - 1] & 0x20 != 0 {
+    // a broadcast message has LCT 1 and LCR 6 (DP2 2.14.6.1), every other message LCR <= LCT
+    let broadcast = p[hl - 2] & 0x80 != 0;
+    if lct == 0 || (lcr > lct && !broadcast) || blen != body.len() || p.len() > limu("T_sb_max", 48) as usize || p[hl - 1] & 0x20 != 0 {
         v.push((Rule::SidebandFraming, format!("LCT {lct} LCR {lcr} body length {blen} (body is {} bytes, packet {} bytes)", body.len(), p.len())));
     }
     if !body.is_empty() {

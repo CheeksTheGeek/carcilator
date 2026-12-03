@@ -44,6 +44,8 @@ pub struct FecChk {
     /// The link layer symbols (data byte, K flag) of every cycle that carried link layer codes, in order: the FEC control codes (sequences, parity, FEC_PM) are not in it. The
     /// receiver of the E2E feeds the symbol stream to the main-link checker from here (an invalid code group is K28.4: 6.3.1.4).
     pub ll_out: std::collections::VecDeque<Vec<(u8, bool)>>,
+    /// Link Layer cycles passed on so far (collected or not).
+    pub ll_n: u64,
     /// Fill `ll_out` (off by default: the unit tests push millions of cycles and never read it).
     pub collect_ll: bool,
     /// A cycle of K28.1 on every lane that may start an EN / DIS sequence, held back until the next cycle tells (K28.1 alone is the CP symbol of Table 3-9).
@@ -71,6 +73,7 @@ impl FecChk {
             blocks: 0,
             enables: 0,
             disables: 0,
+            ll_n: 0,
             ll_out: Default::default(),
             collect_ll: false,
             pend: None,
@@ -83,9 +86,15 @@ impl FecChk {
     }
 
     fn emit(&mut self, c: Vec<(u8, bool)>) {
+        self.ll_n += 1;
         if self.collect_ll {
             self.ll_out.push_back(c);
         }
+    }
+
+    /// FEC_READY (00120h bit 0) as last written.
+    pub fn ready(&self) -> bool {
+        self.ready
     }
 
     pub fn enabled(&self) -> bool {

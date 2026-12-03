@@ -103,11 +103,16 @@ pub fn infoframe_v12(id: u8, ty_code: u8, data: &[u8; 28]) -> Sdp {
     Sdp::new([id, ty::INFOFRAME + ty_code, 0x1b, 0x12 << 2], data)
 }
 
-/// The secondary data packet of the E2E source (`rtl/dp_ref/dp_src.sv`, parameter `SDP`): an Audio INFOFRAME SDP v1.2 (HB = 00h 84h 1Bh 48h) with the payload bytes `7 i + 3`
-/// (i = 0..27, defined here; the CTA InfoFrame contents are not interpreted) and zero padding to 32 bytes.
+/// The secondary data packet of the E2E source (`rtl/dp_ref/dp_src.sv`, parameter `SDP`): an Audio INFOFRAME SDP v1.2 (HB = 00h 84h 1Bh 48h) whose CTA payload is a valid Audio
+/// InfoFrame body (CT 1, CC 1, SF 3, SS 1: `audio::AudioIf`) zero padded to 28 data bytes and 32 payload bytes.
 pub fn e2e_sdp() -> Sdp {
-    let p: Vec<u8> = (0..28u32).map(|i| (7 * i + 3) as u8).collect();
-    infoframe_v12(0, 4, &p.try_into().expect("28 bytes"))
+    let d = crate::audio::AudioIf { ct: 1, cc: 1, ss: 1, sf: 3, ..Default::default() }.data();
+    crate::audio::infoframe_sdp(0, crate::audio::iftype::AUDIO, &d)
+}
+
+/// The AVI InfoFrame SDP v1.3 of the E2E source (`SDP = 3`): Y 01b, A0, VIC 16.
+pub fn e2e_avi() -> Sdp {
+    crate::audio::infoframe_sdp(0, crate::audio::iftype::AVI, &crate::audio::Avi { y: 1, a0: true, vic: 16, ..Default::default() }.data())
 }
 
 /// The Audio_TimeStamp SDP of the E2E source for 48 kHz audio on a link of symbol clock `ls_hz` (Maud / Naud of Table 2-100): the 24 payload bytes zero padded to 32 so that the
@@ -163,9 +168,16 @@ pub fn check_header(h: [u8; 4]) -> Vec<(Rule, String)> {
                 bad.push(format!("VSC_EXT HB2/HB3 {:02x} {:02x}", h[2], h[3]));
             }
         }
-        t if t >= ty::INFOFRAME => {
+        t if t == ty::INFOFRAME + 4 => {
+            // the Audio INFOFRAME SDP v1.2 (Table 2-125)
             if h[2] != 0x1b || h[3] != 0x12 << 2 {
-                bad.push(format!("INFOFRAME SDP HB2/HB3 {:02x} {:02x} (1Bh, 48h)", h[2], h[3]));
+                bad.push(format!("Audio INFOFRAME SDP HB2/HB3 {:02x} {:02x} (1Bh, 48h)", h[2], h[3]));
+            }
+        }
+        t if t >= ty::INFOFRAME => {
+            // every other CTA InfoFrame as INFOFRAME SDP v1.3 (Table 2-127): HB0 00h, 30 data bytes, version 13h
+            if h[0] != 0 || h[2] != 0x1d || h[3] != 0x13 << 2 {
+                bad.push(format!("INFOFRAME SDP v1.3 HB0/HB2/HB3 {:02x} {:02x} {:02x} (00h, 1Dh, 4Ch)", h[0], h[2], h[3]));
             }
         }
         0x04 | 0x08..=0x0f | 0x22 => {}

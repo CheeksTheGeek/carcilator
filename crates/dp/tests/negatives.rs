@@ -2,12 +2,16 @@
 //! One negative test per rule: a deliberately defective stream must be reported by exactly that rule's ID and by nothing else. `neg` is an exhaustive `match` over `Rule`, so a rule
 //! without a negative test cannot exist.
 
+mod audio_neg;
 mod branch_neg;
 mod fec_neg;
+mod ilace_neg;
 mod lttpr_neg;
 mod maint_neg;
+mod new_neg;
 mod pr_neg;
 mod pwr_neg;
+mod sb_neg;
 mod sdps_neg;
 mod v128neg;
 
@@ -373,14 +377,14 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         Rule::SdpFraming => ml(MlFault::SsNoSe, 4, SinkCfg::default()),
         // ---- S
         Rule::EccHeader => {
-            let mut p = sdp::infoframe(0x82, 2, &[1, 2, 3, 4, 5, 6, 7, 8]);
+            let mut p = sdp::infoframe(0x84, 2, &[0x11, 0x0d, 0, 0, 0, 0, 0, 0]);
             p.hpar[2] ^= 0x01;
             let mut c = hpd_chk();
             c.sdp(0, &p);
             c.rules()
         }
         Rule::EccPayload => {
-            let mut p: Sdp = sdp::infoframe(0x82, 2, &[1, 2, 3, 4, 5, 6, 7, 8]);
+            let mut p: Sdp = sdp::infoframe(0x84, 2, &[0x11, 0x0d, 0, 0, 0, 0, 0, 0]);
             p.ppar[1] ^= 0x10;
             let mut c = hpd_chk();
             c.sdp(0, &p);
@@ -441,7 +445,8 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::FecDuringTraining
         | Rule::FecRunning
         | Rule::FecCapability
-        | Rule::FecCountRead => fec_neg::neg(r),
+        | Rule::FecCountRead
+        | Rule::FecBandwidth => fec_neg::neg(r),
         Rule::LttprRecognition
         | Rule::LttprMode
         | Rule::LttprTransparent
@@ -455,6 +460,13 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::LttprHpdDelay => lttpr_neg::neg(r),
         Rule::StatusReadTime | Rule::LinkMaintenance => maint_neg::neg(r),
         Rule::PowerStateValue | Rule::WakeRetry | Rule::WakeLatency | Rule::WakeGrant | Rule::LinkAfterWake | Rule::LttprWakeRequest => pwr_neg::neg(r),
+        Rule::ConnectedOff => {
+            let mut c = dp::connoff::ConnOff::new();
+            c.request(0);
+            c.upstream_clear(500_000_000_000);
+            c.hpd(1_000_000_000_000, false);
+            c.viol.iter().map(|v| v.0).collect()
+        }
         Rule::PrVscPayload | Rule::PrConfig | Rule::PrEntry | Rule::PrVscTiming | Rule::PrFullFrame | Rule::PrSuTiming | Rule::PrCrc | Rule::PrSinkRegs => pr_neg::neg(r),
         Rule::LinkFrame128
         | Rule::UnallocatedZero128
@@ -463,6 +475,21 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         | Rule::SdpMapping128
         | Rule::FreqAccuracy128 => v128neg::neg(r),
         Rule::LinkCycleTypes128 => v128neg::phy(4, Fault128::VidLaneMix, dp::v128::Fault::None, 1).0,
+        Rule::SbRequestFormat
+        | Rule::SbReserved
+        | Rule::SbParameters
+        | Rule::SbReplyFormat
+        | Rule::SbPairing
+        | Rule::SbNakReason
+        | Rule::SbAckContent
+        | Rule::SbVersion
+        | Rule::SbRouting
+        | Rule::SbOutstanding
+        | Rule::SbBufferStart
+        | Rule::SbReadyClear => sb_neg::neg(r),
+        Rule::AllocTable128 | Rule::ActLlcp128 | Rule::VcpfFill128 | Rule::PbnSlots128 | Rule::DmAdaptorId | Rule::DmRouting | Rule::DmSinkHpd | Rule::DmHdmiId | Rule::DmSupply | Rule::DmPinMap | Rule::DmPwrUser | Rule::FeatureNotInRevision => new_neg::neg(r),
+        Rule::InterlaceFlag | Rule::FieldId | Rule::FieldLines | Rule::InterlaceMsa => ilace_neg::neg(r),
+        Rule::AudioSubframe | Rule::AudioPreamble | Rule::AudioParity | Rule::InfoFrameBody | Rule::InfoFrameReserved | Rule::AudioInfoRef => audio_neg::neg(r),
         Rule::SdpHeader | Rule::AudioTimestampRatio | Rule::SdpSchedule | Rule::DscEnable | Rule::DscCaps => sdps_neg::neg(r),
     }
 }

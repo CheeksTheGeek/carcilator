@@ -16,14 +16,14 @@ Notation: `-` = the rule does not exist in that revision. `kind`: **base** = a r
 
 | revision | rules introduced (all kinds) | of which Base rules |
 |---|---|---|
-| 1.0 | 259 | 67 |
+| 1.0 | 290 | 73 |
 | 2.0 | 23 | 23 |
 | 3.0 | 52 | 37 |
-| 4.0 | 72 | 67 |
+| 4.0 | 74 | 69 |
 | 5.0 | 6 | 6 |
 | 6.0 | 107 | 107 |
 
-519 rules in total; 31 carry at least one change entry.
+552 rules in total; 33 carry at least one change entry.
 
 ## Limits that differ between revisions (`SpecRev::limits`)
 
@@ -427,10 +427,21 @@ Source: `crates/pcie4-axis/src/check.rs` (`Rule`), `docs/ref/pcie-tl`. 80 rules.
 
 ## P-tile Avalon-ST checker
 
-Source: `crates/ptile-axis/src/check.rs`, `docs/ref/intel_ptile_rules.md`. 75 rules.
+Source: `crates/ptile-axis/src/check.rs`, `docs/ref/intel_ptile_rules.md`. 89 rules.
 
 | id | kind | from | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | quote of the introducing text | changes |
 |---|---|---|---|---|---|---|---|---|---|---|
+| PT-AE-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-04 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-05 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-06 | base | 1.0 | 2.10.2 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | "The polynomial used has coefficients expressed as 04C1 1DB7h" | shares its sentence with RT-BP-06; note: TLP Bypass with Strip ECRC: the digest removal and the ECRC check of the IP; the ECRC itself (polynomial, seed) is Base, the option and the forwarding are the guide's |
+| PT-BP-07 | base | 1.0 | 2.10.2 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | "If the device at the ultimate destination of the TLP- o supports neither data poisoning nor ECRC checking, the device must ignore the TLP Digest o sup" | shares its sentence with RT-BP-07; note: TLP Bypass without Strip ECRC: the IP does not check the digest (Base: a Receiver that does not support ECRC checking must ignore the TLP Digest); that the digest stays in the payload is the guide's |
+| PT-BP-08 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-09 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-BP-10 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-CF-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-CF-02 | base | 1.0 | 5.8.4 | 7.8.4 | 7.8.4 | 7.5.3.4 | 7.5.3.4 | 7.5.3.4 | "Defined encodings for this field are: 000b 128B max payload size 001b 256B max payload size 010b 512B max payload size 011b 1024B max payload size 100" | note: the Max_Payload_Size and Max_Read_Request_Size encodings of Device Control (101b = 4096 B, 110b and 111b Reserved): the tl_cfg bits the checker decodes; link speed and width are the Link Status encodings |
 | PT-CI-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
@@ -466,6 +477,7 @@ Source: `crates/ptile-axis/src/check.rs`, `docs/ref/intel_ptile_rules.md`. 75 ru
 | PT-FR-09 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-FR-10 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-FR-12 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-HP-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-ID-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-ID-02 | base | 1.0 | 2.4.2 | 2.2.6.2 | 2.2.6.2 | 2.2.6.2 | 2.2.6.2 | 2.2.6.2 | "Requester ID and Tag combined form a global identifier for each Transaction within a Hierarchy." | 4.0: 10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled ("The two additional Tag bits, Tag[8] and Tag[9], are not contiguous with other Tag[7:0] bits in the TLP Header."); shares its sentence with RT-ID-02 |
 | PT-ID-03 | base | 1.0 | 2.7.1 | 2.2.1 | 2.2.1 | 2.2.1 | 2.2.1 | 2.2.1 | "The data payload of a TLP must not exceed the length specified by the value in the Max_Payload_Size field of the Link Command Register (see Section 5." | shares its sentence with CHK-TL:RqWriteTooLarge, RT-ID-03 |
@@ -478,6 +490,8 @@ Source: `crates/ptile-axis/src/check.rs`, `docs/ref/intel_ptile_rules.md`. 75 ru
 | PT-IN-04 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-MP-01 | base | 4.0 | - | - | - | 2.2.6.2 | 2.2.6.2 | 2.2.6.2 | "Requesters that do not support 10-Bit Tag Requester capability must set Tag[9:8] to 00b." | shares its sentence with PT-ID-06, RT-ID-04 |
 | PT-MP-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-PA-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| PT-PA-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-RD-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-RD-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | PT-RD-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
@@ -509,11 +523,20 @@ Source: `crates/ptile-axis/src/check.rs`, `docs/ref/intel_ptile_rules.md`. 75 ru
 
 ## R-tile Avalon-ST checker
 
-Source: `crates/rtile-axis/src/check.rs`, `docs/ref/intel_rtile_rules.md`. 74 rules.
+Source: `crates/rtile-axis/src/check.rs`, `docs/ref/intel_rtile_rules.md`. 93 rules.
 
 | id | kind | from | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | quote of the introducing text | changes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | RT-AE-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-BP-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-BP-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-BP-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-BP-04 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-BP-05 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-BP-06 | base | 1.0 | 2.10.2 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | "The polynomial used has coefficients expressed as 04C1 1DB7h" | shares its sentence with PT-BP-06; note: TL Bypass with Strip ECRC: the digest removal and the ECRC check of the IP; the ECRC itself (polynomial, seed) is Base, the option and the forwarding are the guide's |
+| RT-BP-07 | base | 1.0 | 2.10.2 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | 2.7.1 | "If the device at the ultimate destination of the TLP- o supports neither data poisoning nor ECRC checking, the device must ignore the TLP Digest o sup" | shares its sentence with PT-BP-07; note: TL Bypass without Strip ECRC: the IP does not check the digest (Base: a Receiver that does not support ECRC checking must ignore the TLP Digest); that the digest stays in the payload is the guide's |
+| RT-BP-08 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-BP-09 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-CI-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-CI-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-CI-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
@@ -529,7 +552,7 @@ Source: `crates/rtile-axis/src/check.rs`, `docs/ref/intel_rtile_rules.md`. 74 ru
 | RT-CR-07 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-CR-08 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-CR-09 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
-| RT-CR-10 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-CR-10 | base | 1.0 | 2.9.2 | 2.6.1 | 2.6.1 | 2.6.1 | 2.6.1 | 2.6.1 | "The Transmitter gating function must determine if sufficient credits have been advertised to permit the transmission of a given TLP." | 2.0: CREDITS_CONSUMED is written out as Set to all 0's at interface initialization: the consumed count restarts at every Flow Control initialization (the checker restarts its count at every rise of tx_*crdt_init_o) ("Set to all 0’s at interface initialization"); note: the application's credit gating against the credits the IP grants through update_o; a TX credit initialisation (the link retrained, the IP initialises its credits again) restarts both counts: 2.6.1.1 CREDITS_CONSUMED |
 | RT-FL-01 | base | 2.0 | - | 6.6.2 | 6.6.2 | 6.6.2 | 6.6.2 | 6.6.2 | "After an FLR has been initiated by writing a 1b to the Initiate Function Level Reset bit, the Function must complete the FLR within 100 ms." | shares its sentence with PT-FL-01 |
 | RT-FL-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-FL-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
@@ -550,6 +573,7 @@ Source: `crates/rtile-axis/src/check.rs`, `docs/ref/intel_rtile_rules.md`. 74 ru
 | RT-FR-10 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-FR-11 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-HP-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-HP-02 | base | 1.0 | 5.8.11 | 6.7.3.2 | 6.7.3.2 | 6.7.3.2 | 6.7.3.2 | 6.7.3.2 | "Command Completed – This bit is set when the hot plug controller completes an issued command." | 2.0: No Command Completed Support (Slot Capabilities) is added: a slot may not generate Command Completed at all (the checker expects the pulse of a controller that does) ("Command Completed Registers No Command Completed Support (Slot Capabilities) – This bit when set to 1b indicates tha"); note: a Slot Control write that changes an indicator, the power controller or the electromechanical interlock is a hot plug command that the controller completes (Command Completed in Slot Status, sys_cmd_cpled_int_i on the interface); the 5000 cycle limit is the checker's [I] |
 | RT-ID-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-ID-02 | base | 1.0 | 2.4.2 | 2.2.6.2 | 2.2.6.2 | 2.2.6.2 | 2.2.6.2 | 2.2.6.2 | "Requester ID and Tag combined form a global identifier for each Transaction within a Hierarchy." | 4.0: 10-bit Tags: Tag[9:0]; the Requester may use 10 bit tags when enabled ("The two additional Tag bits, Tag[8] and Tag[9], are not contiguous with other Tag[7:0] bits in the TLP Header."); shares its sentence with PT-ID-02 |
 | RT-ID-03 | base | 1.0 | 2.7.1 | 2.2.1 | 2.2.1 | 2.2.1 | 2.2.1 | 2.2.1 | "The data payload of a TLP must not exceed the length specified by the value in the Max_Payload_Size field of the Link Command Register (see Section 5." | shares its sentence with CHK-TL:RqWriteTooLarge, PT-ID-03 |
@@ -562,7 +586,14 @@ Source: `crates/rtile-axis/src/check.rs`, `docs/ref/intel_rtile_rules.md`. 74 ru
 | RT-IN-05 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-MP-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-PA-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-PA-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-PA-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-PM-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-PM-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-PT-01 | base | 4.0 | - | - | - | 6.22.3.1 | 6.22.3.1 | 6.21.3.1 | "PTM Requesters are permitted to request PTM Master Time only when PTM is enabled." | note: the guide pin ptm_manual_update_i (one coreclkout_hip clock) directs the PTM Requester to request PTM Master Time; the Base sentence states the condition (PTM enabled) and leaves the mechanism implementation specific |
+| RT-PT-02 | base | 4.0 | - | - | - | 7.9.16.3 | 7.9.16.3 | 7.9.15.3 | "PTM Enable – When Set, this Function is permitted to participate in the PTM mechanism according to its selected role(s) (see Section 6.22.2)." | note: the checker reads PTM Enable of the PTM Control register (7.9.15.3 in 6.0) and fires when the guide pin ptm_manual_update_i is asserted while it is clear; the PTM Extended Capability and its Control register are first in Base 4.0 (PTM is an ECN to 3.1) |
+| RT-PT-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-PT-04 | base | 4.0 | - | - | - | 6.22.3.1 | 6.22.3.1 | 6.21.3.1 | "Once each component has historical timestamps from the preceding dialog, the component associated with the Upstream Port can combine its timestamps wi" | note: the master time of a PTM dialogue is t2' - ((t4 - t1) - (t3 - t2)) / 2 (Equation 6-2 in 6.0); the +-50 ns bound on its error in the common clock scheme is the Intel guide's (4.3.2), not a Base figure |
 | RT-RC-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-RC-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-RC-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
@@ -573,6 +604,8 @@ Source: `crates/rtile-axis/src/check.rs`, `docs/ref/intel_rtile_rules.md`. 74 ru
 | RT-RP-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-RP-02 | base | 1.0 | 5.5.3 | 7.5.3 | 7.5.3 | 7.5.1.3 | 7.5.1.3 | 7.5.1.3 | "If in the case of a PCI Express-PCI Bridge, equal to the bus number assigned to secondary PCI bus or, in the case of a Switch or Root Complex, equal t" | shares its sentence with PT-RP-02 |
 | RT-RP-03 | base | 1.0 | 5.5.3 | 7.5.3 | 7.5.3 | 7.5.1.3 | 7.5.1.3 | 7.5.1.3 | "I/O Limit I/O Base 1Ch Memory Limit Memory Base 20h Prefetchable Memory Limit Prefetchable Memory Base 24h Pref" | shares its sentence with PT-RP-03 |
+| RT-RS-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
+| RT-RS-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-RX-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-RX-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel Avalon-ST interface rule, no Base text; the Base revision does not change it |
 | RT-TL-01 | base | 1.0 | 2.7.4.2 | 2.2.5 | 2.2.5 | 2.2.5 | 2.2.5 | 2.2.5 | "o If the Length field for a Request indicates a length of greater than 1DW, this field must not be inactive (must not equal 0000b)" | 2.0: the contiguous Byte Enables rule is added to the byte enable class (non-QW-aligned Memory Requests of 2 DW and Requests of 3 DW or more) (" All non-QW aligned Memory Requests with length of 2 DW (1 QW) and Memory Requests with length of 3 DW or more must enable only bytes that are contig"); shares its sentence with CHK-TL:BeZeroOnMultiDw, PT-TL-01, TL-08 |

@@ -342,6 +342,24 @@ shared(["PT-RP-03", "RT-RP-03"], r"I/O Limit I/O Base 1Ch Memory Limit Memory Ba
 a("RT-PT-01", r"PTM Requesters are permitted to request PTM Master Time only when PTM is enabled",
   explicit={"r40": "6.22.3.1", "r50": "6.22.3.1", "r60": "6.21.3.1"},
   note="the guide pin ptm_manual_update_i (one coreclkout_hip clock) directs the PTM Requester to request PTM Master Time; the Base sentence states the condition (PTM enabled) and leaves the mechanism implementation specific")
+a("RT-PT-02", r"PTM Enable . When Set, this Function is permitted to (RW )?participate in the PTM mechanism",
+  note="the checker reads PTM Enable of the PTM Control register (7.9.15.3 in 6.0) and fires when the guide pin ptm_manual_update_i is asserted while it is clear; the PTM Extended Capability and its Control register are first in Base 4.0 (PTM is an ECN to 3.1)")
+a("RT-PT-04", r"Once each component has historical timestamps from the preceding dialog, the component associated with the Upstream Port can combine its timestamps",
+  note="the master time of a PTM dialogue is t2' - ((t4 - t1) - (t3 - t2)) / 2 (Equation 6-2 in 6.0); the +-50 ns bound on its error in the common clock scheme is the Intel guide's (4.3.2), not a Base figure")
+a("RT-CR-10", r"The Transmitter gating function must determine if sufficient credits have been advertised to permit the transmission of a given TLP",
+  chg=[("2.0", "CREDITS_CONSUMED is written out as Set to all 0's at interface initialization: the consumed count restarts at every Flow Control initialization (the checker restarts its count at every rise of tx_*crdt_init_o)", r"Set to all 0.s at interface initialization")],
+  note="the application's credit gating against the credits the IP grants through update_o; a TX credit initialisation (the link retrained, the IP initialises its credits again) restarts both counts: 2.6.1.1 CREDITS_CONSUMED")
+a("RT-HP-02", r"Command Completed . This bit is set when the hot plug (RW1C )?controller completes an issued command|The Command Completed status bit is Set as an indication to host software that the Hot-\s?Plug Controller has processed",
+  chg=[("2.0", "No Command Completed Support (Slot Capabilities) is added: a slot may not generate Command Completed at all (the checker expects the pulse of a controller that does)", r"No Command Completed Support")],
+  note="a Slot Control write that changes an indicator, the power controller or the electromechanical interlock is a hot plug command that the controller completes (Command Completed in Slot Status, sys_cmd_cpled_int_i on the interface); the 5000 cycle limit is the checker's [I]")
+shared(["PT-BP-06", "RT-BP-06"], r"The polynomial used has coefficients expressed as 04C1 1DB7h",
+       "one sentence: the ECRC the IP checks with Strip ECRC (and removes from the payload) is the TLP Digest of the ECRC Rules; the P-tile and R-tile checkers each check the digest against it")
+amend("PT-BP-06", note="TLP Bypass with Strip ECRC: the digest removal and the ECRC check of the IP; the ECRC itself (polynomial, seed) is Base, the option and the forwarding are the guide's")
+amend("RT-BP-06", note="TL Bypass with Strip ECRC: the digest removal and the ECRC check of the IP; the ECRC itself (polynomial, seed) is Base, the option and the forwarding are the guide's")
+shared(["PT-BP-07", "RT-BP-07"], r"supports neither data poisoning nor ECRC checking, the device must ignore the TLP Digest|Receiver of the TLP does not support ECRC checking, the Receiver must ignore the TLP Digest",
+       "one sentence: a Receiver that does not check ECRC ignores the TLP Digest (here the IP in bypass mode without Strip ECRC passes it to the application as data); the P-tile and R-tile checkers each check it")
+amend("PT-BP-07", note="TLP Bypass without Strip ECRC: the IP does not check the digest (Base: a Receiver that does not support ECRC checking must ignore the TLP Digest); that the digest stays in the payload is the guide's")
+amend("RT-BP-07", note="TL Bypass without Strip ECRC: the IP does not check the digest (Base: a Receiver that does not support ECRC checking must ignore the TLP Digest); that the digest stays in the payload is the guide's")
 
 
 # ==============================================================================================================================

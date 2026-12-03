@@ -73,6 +73,8 @@ pub fn first_rev(id: &str) -> SpecRev {
             "PT-TL-04" | "RT-TL-04" | "PT-FR-08" | "RT-FR-05" | "PT-FL-06" | "RT-FL-06" | "PT-VF-01" | "PT-VF-02" | "PT-VF-03" | "PT-VF-04" | "RT-VF-01"
             | "RT-VF-02" | "RT-VF-03" | "RT-VF-04" => V3_0,
             "PT-ID-05" | "PT-ID-06" | "PT-MP-01" | "RT-ID-04" | "RT-ID-05" | "RT-PT-01" => V4_0,
+            // PTM (the PTM Extended Capability, its Control register's PTM Enable, the Master Time equation) is first in Base 4.0
+            "RT-PT-02" | "RT-PT-04" => V4_0,
             _ => V1_0,
         };
     }

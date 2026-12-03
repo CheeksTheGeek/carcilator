@@ -113,6 +113,22 @@ pub fn ll_neg(rule: Rule) -> Vec<&'static str> {
             tx(&mut c, dn, proto(dn, h, empty_slots(dn)));
             ids(&c.r)
         }
+        Rule::SlotReserved => {
+            // a 68B flit with a reserved bit of slot 1 (G1: 4 H2D Rsp / 4 D2H Rsp use bits 0..127 except byte 3 bit 7 of each message: the RV of the second Rsp) set
+            let mut c = default_init();
+            let mut f = proto(dn, hdr(), empty_slots(dn));
+            // byte 32 + 15: the last byte of slot 2 (format G1) is RSVD in every direction of the empty slot formats
+            let last = f[16 * 3 - 1];
+            patch(&mut f, 16 * 3 - 1, last | 0x80);
+            tx(&mut c, dn, f);
+            // and in a 256B flit: slot 1 (format 2, Figure 4-50) byte 3 bits 4:3 are RSVD
+            let mut x = x2_init();
+            let mut body = x2flit(up, f2::FlitType::CacheMem, true, x2slots(up), 0x08);
+            body[16 + 3] |= 0x08;
+            x.feed(X2Ev::Flit(up, Src::CacheMem, body));
+            assert_eq!(x.r.ids(), vec!["CXL-FL14"], "256B");
+            ids(&c.r)
+        }
         Rule::SlotFormat => {
             let mut c = default_init();
             let mut f = proto(dn, hdr(), empty_slots(dn));

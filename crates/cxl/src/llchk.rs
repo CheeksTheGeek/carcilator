@@ -465,6 +465,14 @@ impl LlChecker {
                     self.r.fail(Rule::SlotFormat, || format!("{d:?} MAC slot without IDE"));
                 }
                 Slot::Msgs(fm, ms) => {
+                    if let Some(lay) = crate::slots::fmt68(d == Dir::Dn, s == 0, *fm) {
+                        let mut raw = [0u8; 16];
+                        raw.copy_from_slice(&f[16 * s..16 * s + 16]);
+                        let low = if s == 0 { 32 } else { 0 };
+                        if let Some(bit) = crate::slots::reserved_bit_set(lay, lay.kinds.len(), low, 128, &raw) {
+                            self.r.fail(Rule::SlotReserved, || format!("{d:?} slot {s} (format {fm}) has the reserved bit {bit} set"));
+                        }
+                    }
                     if remaining_roll > 0 && s >= 1 {
                         self.r.fail(Rule::Rollover, || format!("{d:?} slot {s} carries messages while {remaining_roll} rollover chunks are owed"));
                         remaining_roll = 0;

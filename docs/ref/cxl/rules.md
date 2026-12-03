@@ -44,6 +44,7 @@ Every row has a negative test (`crates/cxl/tests/negatives.rs`) that must report
 | CXL-FL11 | ControlInAllData | 2.0 | CXL 4.0 4.2.5 | a control flit is not sent between a protocol flit that expects an all-data flit and that all-data flit |
 | CXL-FL12 | ProtocolId | 1.0 | CXL 4.0 6.2.2.1, Table 6-2 | the 16-bit Protocol ID of a 68B frame is one of the encodings of Table 6-2 with the same 8-bit encoding in both halves, and matches the content (CXL.cachemem flit, ALMP, NULL) |
 | CXL-FL13 | NullFlit | 3.0 | CXL 4.0 6.2.2.1 | a NULL flit has an all 0s payload |
+| CXL-FL14 | SlotReserved | 2.0 | CXL 4.0 4.2.3, 4.3.3 and the Reserved entry of the terms table | reserved bits of a slot (the RSVD bits of the slot figures 4-8 to 4-36 and 4-46 to 4-68 and every bit of the slot outside the messages of its format) are cleared to 0 by the sender |
 | CXL-LL1 | InitFirst | 2.0 | CXL 4.0 4.2.7 | Control-INIT.Param is the first non-RETRY flit a link layer transmits; before it only RETRY flits (Frame, Req, Ack, Idle) are sent |
 | CXL-LL2 | InitAfterRx | 1.0 | CXL 4.0 4.2.7 | the transmitter sends INIT.Param only after its receiver has received at least one CRC-clean flit; RETRY.Idle flits are sent before it |
 | CXL-LL3 | InitOnce | 2.0 | CXL 4.0 4.2.7 | only a single Control-INIT.Param flit is sent per initialisation |

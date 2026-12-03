@@ -173,6 +173,15 @@ impl Chk256 {
                         continue;
                     }
                     let fmt = slot_format(d, *f, s, self.lopt).expect("fmt");
+                    if let Some(lay) = crate::slots::fmt256(*f) {
+                        let start = if s == 0 { 2 } else { 16 * s };
+                        let room = if self.lopt && s == 8 { 12 } else { 16 * (s + 1) - start };
+                        let mut raw = [0u8; 16];
+                        raw[..room].copy_from_slice(&b[start..start + room]);
+                        if let Some(bit) = crate::slots::reserved_bit_set(lay, fmt.len(), 4, room * 8, &raw) {
+                            self.r.fail(Rule::SlotReserved, || format!("{d:?} slot {s} (format {f}) has the reserved bit {bit} set"));
+                        }
+                    }
                     let g = s / 4;
                     let owed_before = owed_run;
                     for (pos, k) in fmt.iter().enumerate() {

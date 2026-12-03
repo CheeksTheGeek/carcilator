@@ -80,3 +80,15 @@ pub fn carried_width(f: &Fmt, msg: usize, field: F) -> u32 {
 pub fn kind_of(f: &Fmt, i: usize) -> Kind {
     f.kinds[i]
 }
+
+/// The lowest slot bit in `low .. high` that is set although no message of the first `nmsg` messages of the format places a field there (a reserved bit: the RSVD
+/// bits of the figures and every bit of a position the format does not have), or `None`.
+pub fn reserved_bit_set(f: &Fmt, nmsg: usize, low: usize, high: usize, slot: &[u8; 16]) -> Option<usize> {
+    let mut used = [false; 128];
+    for s in f.segs.iter().filter(|s| (s.msg as usize) < nmsg) {
+        for b in s.bit as usize..(s.bit + s.w) as usize {
+            used[b] = true;
+        }
+    }
+    (low..high.min(128)).find(|b| !used[*b] && get_bit(slot, *b))
+}

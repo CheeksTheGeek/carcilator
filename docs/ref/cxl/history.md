@@ -45,6 +45,7 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-FL11 | ControlInAllData | 2.0 | - | - | 4.2.5 | 4.2.4 | 4.2.4 | 4.2.4 | 4.2.4 |
 | CXL-FL12 | ProtocolId | 1.0 | 6.2.2 | 6.2.2 | 6.2.2 | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 |
 | CXL-FL13 | NullFlit | 3.0 | - | - | - | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 |
+| CXL-FL14 | SlotReserved | 2.0 | - | - | 1.2 | 1.2 | 1.2 | 1.2 | 1.2 |
 | CXL-LL1 | InitFirst | 2.0 | - | - | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 |
 | CXL-LL2 | InitAfterRx | 1.0 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 |
 | CXL-LL3 | InitOnce | 2.0 | - | - | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 |
@@ -191,7 +192,7 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 * 1.0: 42 rules
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 49 rules
+* 2.0: 50 rules
 * 3.0: 63 rules
 * 3.1: 11 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)

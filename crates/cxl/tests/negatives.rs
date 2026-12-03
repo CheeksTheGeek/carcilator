@@ -142,6 +142,7 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::Phase1Capture => flex_neg(rule),
         Rule::FlitCrc
         | Rule::HdrReserved
+        | Rule::SlotReserved
         | Rule::SlotFormat
         | Rule::CtlStatic
         | Rule::SzBe

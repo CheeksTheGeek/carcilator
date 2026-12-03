@@ -8,7 +8,7 @@
 //
 // +FAULT knobs: 50 an INIT.Param is sent twice (LL3), 51 a protocol flit is sent before INIT.Param (LL1), 52 the Ak bit is set after one received flit (LL8),
 // 53 the second byte of the Protocol ID of a CXL.cachemem frame differs from the first (FL12), 54 the RETRY.Ack carries the wrong Eseq (RT5),
-// 55 viral is raised but no CRC error is forced (VR1), 56 the RETRY.Ack omits the viral status (VR2); the input `viral` (testbench stimulus, +VIRAL_PS) raises viral
+// 55 viral is raised but no CRC error is forced (VR1), 56 the RETRY.Ack omits the viral status (VR2), 57 a reserved slot bit is set (FL14); the input `viral` (testbench stimulus, +VIRAL_PS) raises viral
 
 localparam integer LLR_SIZE = 22;
 
@@ -484,6 +484,7 @@ task automatic tx68_step;
               nmsg = 1;
             end
           end
+          if (fault == 8'd57 && fl[16:14] == 3'd1) fl[8*63 + 7] = 1'b1;      // the RSVD bit of the last byte of slot 3 (format G1) set (CXL-FL14)
           credit_fields68();
           fl[8*3 +: 4] = l_fq;
           fl[8*3 + 4 +: 4] = l_fd;

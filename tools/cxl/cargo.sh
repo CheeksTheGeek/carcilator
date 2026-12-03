@@ -3,9 +3,9 @@
 # cargo with the cxl lane's environment: private target dir and scratch dir, release builds without debug info, 4 jobs, cores 1-15,17-31.
 # Usage: tools/cxl/cargo.sh <cargo args...>
 export PATH=/root/.cargo/bin:$PATH
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/cxl2}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/cxl3}
 export CARGO_PROFILE_RELEASE_DEBUG=${CARGO_PROFILE_RELEASE_DEBUG:-0}
-export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl2/tmp}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl3/tmp}
 mkdir -p "$TMPDIR"
 cd "$(dirname "$0")/../.." || exit 1
 exec taskset -c "${CPUS:-1-15,17-31}" cargo "$@"

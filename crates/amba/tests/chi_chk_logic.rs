@@ -530,3 +530,314 @@ fn snoop_flow_sweep_pins_every_violation() {
     assert!(fired.len() >= 8, "{}", fired.len());
     pin("snoop_sweep", h.0);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// second family of flow sweeps: data beat identifiers and byte enables, duplicate acknowledges, returned credits, DVM rounds, Exclusive CleanUnique
+
+fn flow2(seed: u64) -> Flow {
+    let mut f = Flow::new(seed ^ 0x5555_aaaa);
+    let node = f.pick(&[1u16, 2]);
+    let home = 0u16;
+    let txn = f.pick(&[0x10u16, 0x400, 0xfff]);
+    let kind = f.rng.below(7);
+    let be_full = 0xffff_ffffu64;
+    let mut be = |f: &mut Flow| f.pick(&[be_full, be_full, be_full, 0, 0xffff, 0xffff_0000, 0xff, 0xff00, 0x1, 0x8000_0000, 0xf0f0_f0f0]);
+    let addr = f.pick(&[0x8000_0000u64, 0x8000_0020, 0x8000_0040, 0x8000_0008, 0x8000_0010, 0x8000_0028, 0x8000_0030, 0x8000_0007]);
+    let mut req = Flit { ch: Ch::Req, src: node, tgt: home, txn, addr, size: 6, allow_retry: true, snp_attr: true, mem_attr: 0b0101, ..Default::default() };
+    let mut dids = |f: &mut Flow| -> Vec<u8> {
+        match f.rng.below(6) {
+            0 => vec![0, 2],
+            1 => vec![2, 0],
+            2 => vec![0, 1],
+            3 => vec![1, 3],
+            4 => vec![0],
+            _ => vec![0, 2, 0],
+        }
+    };
+    match kind {
+        0 => {
+            // reads with every data identifier order and byte enables
+            req.opcode = f.pick(&[op::READ_SHARED, op::READ_CLEAN, op::READ_UNIQUE, op::READ_NOT_SHARED_DIRTY, op::READ_ONCE, op::READ_NO_SNP]);
+            if matches!(req.opcode, op::READ_ONCE | op::READ_NO_SNP) {
+                req.snp_attr = req.opcode == op::READ_ONCE;
+                req.mem_attr = if req.opcode == op::READ_ONCE { 0b0101 } else { 0b0000 };
+                req.size = f.pick(&[3u8, 4, 5, 6]);
+            }
+            req.exp_ack = f.rng.pct(50);
+            f.flit(Dir::AtoB, req.clone());
+            let ids = dids(&mut f);
+            let resp = f.pick(&[0u8, 1, 2, 6, 7]);
+            for d in ids {
+                let b = be(&mut f);
+                let ho = f.pick(&[home, 5]);
+                let re = if f.rng.pct(10) { 2 } else { 0 };
+                f.flit(Dir::BtoA, Flit { ch: Ch::Dat, src: home, tgt: node, txn, opcode: op::COMP_DATA, resp, be: b, data_id: d, dbid: 0x44, home_nid: ho, resp_err: re, ..Default::default() });
+            }
+            if req.exp_ack {
+                let n = f.pick(&[1u32, 1, 2]);
+                for _ in 0..n {
+                    f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: node, tgt: home, txn: 0x44, opcode: op::COMP_ACK, ..Default::default() });
+                }
+            }
+        }
+        1 => {
+            // writes: data beats with byte enables, duplicate data, early / late completion
+            req.opcode = f.pick(&[op::WRITE_BACK_FULL, op::WRITE_CLEAN_FULL, op::WRITE_EVICT_FULL, op::WRITE_UNIQUE_FULL, op::WRITE_UNIQUE_PTL, op::WRITE_NO_SNP_FULL, op::WRITE_NO_SNP_PTL, op::WRITE_BACK_PTL, op::EVICT]);
+            if matches!(req.opcode, op::WRITE_NO_SNP_FULL | op::WRITE_NO_SNP_PTL) {
+                req.snp_attr = f.rng.pct(10);
+                req.mem_attr = 0;
+            }
+            if matches!(req.opcode, op::WRITE_UNIQUE_PTL | op::WRITE_NO_SNP_PTL | op::WRITE_BACK_PTL) {
+                req.size = f.pick(&[3u8, 4, 5]);
+            }
+            f.flit(Dir::AtoB, req.clone());
+            let resp = f.pick(&[0u8, 1, 2, 6, 7]);
+            let wop = if f.rng.pct(50) { op::COMP_DBID_RESP } else { op::DBID_RESP };
+            f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: wop, resp, dbid: 0x50, ..Default::default() });
+            let ids = dids(&mut f);
+            let opc = if matches!(req.opcode, op::WRITE_NO_SNP_FULL | op::WRITE_NO_SNP_PTL | op::WRITE_UNIQUE_FULL | op::WRITE_UNIQUE_PTL) { op::NON_COPY_BACK_WR_DATA } else { op::COPY_BACK_WR_DATA };
+            for d in ids {
+                let b = be(&mut f);
+                f.flit(Dir::AtoB, Flit { ch: Ch::Dat, src: node, tgt: home, txn: 0x50, opcode: opc, resp, be: b, data_id: d, ..Default::default() });
+            }
+            if f.rng.pct(50) {
+                f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: op::COMP, resp, ..Default::default() });
+            }
+        }
+        2 => {
+            // atomics: windows of every size and alignment
+            req.opcode = f.pick(&[0x28u8, 0x30, 0x38, 0x39]);
+            req.size = f.pick(&[0u8, 1, 2, 3, 4, 5]);
+            req.snp_attr = false;
+            req.mem_attr = f.pick(&[0u8, 2, 4]);
+            req.addr = addr + u64::from(f.pick(&[0u8, 1, 2, 4, 8, 16]));
+            f.flit(Dir::AtoB, req.clone());
+            f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: op::DBID_RESP, dbid: 0x50, ..Default::default() });
+            let n = f.pick(&[1u32, 2]);
+            for b in 0..n {
+                let bm = be(&mut f);
+                f.flit(Dir::AtoB, Flit { ch: Ch::Dat, src: node, tgt: home, txn: 0x50, opcode: op::NON_COPY_BACK_WR_DATA, be: bm, data_id: (b * 2) as u8, ..Default::default() });
+            }
+            if req.opcode != 0x28 {
+                for b in 0..n {
+                    let bm = be(&mut f);
+                    f.flit(Dir::BtoA, Flit { ch: Ch::Dat, src: home, tgt: node, txn, opcode: op::COMP_DATA, be: bm, data_id: (b * 2) as u8, ..Default::default() });
+                }
+            } else {
+                f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: op::COMP, ..Default::default() });
+            }
+        }
+        3 => {
+            // Exclusive CleanUnique / MakeUnique / CleanShared with the response variants
+            req.opcode = f.pick(&[op::CLEAN_UNIQUE, op::MAKE_UNIQUE, op::CLEAN_SHARED, op::CLEAN_INVALID, op::MAKE_INVALID, op::EVICT]);
+            req.excl = f.rng.pct(60);
+            req.exp_ack = f.rng.pct(50);
+            if matches!(req.opcode, op::CLEAN_SHARED | op::CLEAN_INVALID | op::MAKE_INVALID) {
+                req.snp_attr = false;
+                req.mem_attr = 0;
+            }
+            f.flit(Dir::AtoB, req.clone());
+            let resp = f.below8();
+            let err = f.rng.below(4) as u8;
+            f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: op::COMP, resp, resp_err: err, dbid: 0x44, ..Default::default() });
+            if req.exp_ack {
+                f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: node, tgt: home, txn: 0x44, opcode: op::COMP_ACK, ..Default::default() });
+            }
+        }
+        4 => {
+            // retry, then a credit given back instead of a resend
+            req.opcode = f.pick(&[op::READ_SHARED, op::WRITE_BACK_FULL, op::CLEAN_UNIQUE, op::READ_NO_SNP]);
+            if req.opcode == op::READ_NO_SNP {
+                req.snp_attr = false;
+                req.mem_attr = 0;
+                req.size = 4;
+            }
+            f.flit(Dir::AtoB, req.clone());
+            let pcrd = f.pick(&[0u8, 1, 3]);
+            f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: op::RETRY_ACK, pcrd, ..Default::default() });
+            let grants = f.pick(&[0u32, 1, 1, 2]);
+            for _ in 0..grants {
+                f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn: 0, opcode: op::PCRD_GRANT, pcrd, ..Default::default() });
+            }
+            let returns = f.pick(&[0u32, 1, 1, 2, 3]);
+            for _ in 0..returns {
+                let t = if f.rng.pct(85) { pcrd } else { 2 };
+                f.flit(Dir::AtoB, Flit { ch: Ch::Req, src: node, tgt: home, txn: 0x77, opcode: op::PCRD_RETURN, pcrd: t, ..Default::default() });
+            }
+        }
+        5 => {
+            // a DVM operation: the request, the snoops to the other nodes (two parts), their responses, the data and the Comp
+            req.opcode = op::DVM_OP;
+            req.size = 3;
+            req.snp_attr = false;
+            req.mem_attr = 0;
+            req.addr = f.pick(&[0u64, 1 << 11, 2 << 11, 3 << 11, 4 << 11, 5 << 11, 0x8, 0x800 | 0x10]);
+            f.flit(Dir::AtoB, req.clone());
+            f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: op::DBID_RESP, dbid: 0x50, ..Default::default() });
+            let b = be(&mut f);
+            f.flit(Dir::AtoB, Flit { ch: Ch::Dat, src: node, tgt: home, txn: 0x50, opcode: op::NON_COPY_BACK_WR_DATA, be: b, data: [req.addr, 0, 0, 0], ..Default::default() });
+            let other = if node == 1 { 2 } else { 1 };
+            let parts = f.pick(&[1u32, 2, 2]);
+            for p in 0..parts {
+                let a = if f.rng.pct(85) { req.addr >> 3 << 3 } else { req.addr ^ 0x40 };
+                f.flit(Dir::BtoA, Flit { ch: Ch::Snp, src: home, tgt: other, txn: 0x60 + p as u16, opcode: op::SNP_DVM_OP, addr: a | if p == 0 { 0 } else { 8 }, ..Default::default() });
+                if f.rng.pct(85) {
+                    f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: other, tgt: home, txn: 0x60 + p as u16, opcode: op::SNP_RESP, ..Default::default() });
+                }
+            }
+            f.flit(Dir::BtoA, Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode: op::COMP, ..Default::default() });
+        }
+        _ => {
+            // snoop responses of every kind to a snoop of a state, with data of every width
+            let sop = f.pick(&[op::SNP_SHARED, op::SNP_CLEAN, op::SNP_ONCE, op::SNP_UNIQUE, op::SNP_CLEAN_INVALID, op::SNP_MAKE_INVALID, op::SNP_CLEAN_SHARED, op::SNP_NOT_SHARED_DIRTY, op::SNP_SHARED_FWD, op::SNP_UNIQUE_FWD, op::SNP_CLEAN_FWD, op::SNP_ONCE_FWD]);
+            let st = f.pick(&[St::I, St::UC, St::UD, St::SC, St::SD, St::UCE, St::UDP]);
+            let end = f.pick(&[St::I, St::UC, St::UD, St::SC, St::SD, St::UCE, St::UDP]);
+            f.cyc += 1;
+            f.ev(Ev::State { node, addr, from: St::I, to: st, why: Why::Req { opc: op::READ_UNIQUE, resp: 6 } });
+            let fwd = matches!(sop, 0x11..=0x17);
+            let (dn, rts) = (f.rng.pct(30), f.rng.pct(50));
+            f.flit(Dir::BtoA, Flit { ch: Ch::Snp, src: home, tgt: node, txn: 0x70, opcode: sop, addr, fwd_nid: if fwd { 3 } else { 0 }, fwd_txn: if fwd { 0x61 } else { 0 }, dngsd: dn, ret_to_src: rts, ..Default::default() });
+            let dat = f.rng.pct(50);
+            let pd = f.rng.pct(40);
+            let resp = (match end {
+                St::I => 0u8,
+                St::SC => 1,
+                St::UC | St::UCE => 2,
+                St::UD | St::UDP => 6,
+                St::SD => 7,
+            }) | if pd { 4 } else { 0 };
+            if dat {
+                let ids = dids(&mut f);
+                for d in ids {
+                    let b = be(&mut f);
+                    let fs = f.rng.below(8) as u8;
+                    f.flit(Dir::AtoB, Flit { ch: Ch::Dat, src: node, tgt: home, txn: 0x70, opcode: if fwd { op::SNP_RESP_DATA_FWDED } else { op::SNP_RESP_DATA }, resp, be: b, data_id: d, fwd_state: fs, ..Default::default() });
+                }
+            } else {
+                let fs = f.rng.below(8) as u8;
+                f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: node, tgt: home, txn: 0x70, opcode: if fwd { op::SNP_RESP_FWDED } else { op::SNP_RESP }, resp, fwd_state: fs, ..Default::default() });
+            }
+            f.cyc += 1;
+            f.ev(Ev::State { node, addr, from: st, to: end, why: Why::Snoop { opc: sop, dat, resp: resp & 7, dngsd: false } });
+        }
+    }
+    f.cyc += 3;
+    f.ck.finish();
+    f
+}
+
+impl Flow {
+    fn below8(&mut self) -> u8 {
+        self.rng.below(8) as u8
+    }
+}
+
+#[test]
+fn data_flow_sweep_pins_every_violation() {
+    let mut h = Fnv::new();
+    let mut fired = std::collections::BTreeSet::new();
+    for seed in 0..1_000_000u64 {
+        let f = flow2(seed);
+        fired.extend(f.ck.violations.iter().map(|v| v.rule));
+        digest_chi(&mut h, &f.ck);
+        if seed % 20_000 == 19_999 {
+            cp("flow2_sweep", (seed / 20_000) as u32, &h);
+        }
+    }
+    assert!(fired.len() >= 25, "{}", fired.len());
+    pin("flow2_sweep", h.0);
+}
+
+/// MaxOutstanding: more than 1024 transactions of one node on one link are outstanding (E.b: 1024 TxnIDs of the 12-bit field are allowed by the checker's limit).
+#[test]
+fn the_1025th_outstanding_request_of_a_node_is_a_violation_and_other_nodes_are_counted_apart() {
+    for (node2, link2, expect) in [(1u16, 0usize, true), (2, 0, false), (1, 1, false)] {
+        let mut f = Flow::new(7);
+        f.link = 0;
+        for t in 0..1024u16 {
+            f.flit(Dir::AtoB, Flit { ch: Ch::Req, src: 1, tgt: 0, txn: t, opcode: op::READ_ONCE, addr: 0x8000_0000, size: 6, allow_retry: true, snp_attr: true, mem_attr: 0b0101, ..Default::default() });
+            if f.ck.violations.iter().any(|v| v.rule == Rule::MaxOutstanding) {
+                panic!("a violation at the {}th request", t + 1);
+            }
+            // keep the credits coming: one per flit
+            f.ev(Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+        }
+        assert!(!f.ck.fired(Rule::MaxOutstanding));
+        f.link = link2;
+        f.flit(Dir::AtoB, Flit { ch: Ch::Req, src: node2, tgt: 0, txn: 2000, opcode: op::READ_ONCE, addr: 0x8000_0000, size: 6, allow_retry: true, snp_attr: true, mem_attr: 0b0101, ..Default::default() });
+        assert_eq!(f.ck.fired(Rule::MaxOutstanding), expect, "node {node2} link {link2}");
+        if expect {
+            assert_eq!(f.ck.fired_count(Rule::MaxOutstanding), 1);
+            let v = f.ck.violations.iter().find(|v| v.rule == Rule::MaxOutstanding).unwrap();
+            assert!(v.msg.contains("1025 outstanding transactions"), "{}", v.msg);
+        }
+    }
+}
+
+#[test]
+fn accessors_and_defaults_of_the_checker() {
+    let links = vec![LinkCfg { req_dir: Dir::AtoB, sn_link: false }];
+    let cfg = ChiCfg::new(links.clone(), 32);
+    assert_eq!((cfg.dvm_links, cfg.data_bytes, cfg.links.len()), (0, 32, 1));
+    let mut ck = Checker::new(cfg);
+    assert!(ck.violations.is_empty() && ck.counts.is_empty() && ck.tap.is_none());
+    assert!(!ck.fired(Rule::NoCredit) && ck.fired_count(Rule::NoCredit) == 0);
+    ck.set_dvm_links(0b11);
+    assert_eq!(ck.cfg().dvm_links, 0b11);
+    // a flit without a credit: the rule fires once, `fired` / `fired_count` answer for that rule only
+    ck.event(1, Ev::Flit { link: 0, dir: Dir::AtoB, flit: Flit { ch: Ch::Req, opcode: 0, ..Default::default() } });
+    assert!(ck.fired(Rule::NoCredit));
+    assert_eq!(ck.fired_count(Rule::NoCredit), 1);
+    assert!(!ck.fired(Rule::FlitInactive) || ck.fired_count(Rule::FlitInactive) == 1);
+    assert!(!ck.fired(Rule::CreditLeak) && ck.fired_count(Rule::CreditLeak) == 0);
+    ck.event(2, Ev::Flit { link: 0, dir: Dir::AtoB, flit: Flit { ch: Ch::Req, opcode: 0, ..Default::default() } });
+    assert_eq!(ck.fired_count(Rule::NoCredit), 2);
+    assert_eq!(ck.violations[0].cycle, 1);
+    assert_eq!(ck.violations[ck.violations.len() - 1].cycle, 2);
+    // the tap records every event with its cycle, in order
+    let mut ck = Checker::new(ChiCfg::new(links, 32));
+    ck.tap = Some(Vec::new());
+    ck.event(5, Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req });
+    ck.event(6, Ev::Pend { link: 0, dir: Dir::BtoA, ch: Ch::Dat });
+    let t = ck.tap.take().unwrap();
+    assert_eq!(t, vec![(5, Ev::Lcrd { link: 0, dir: Dir::AtoB, ch: Ch::Req }), (6, Ev::Pend { link: 0, dir: Dir::BtoA, ch: Ch::Dat })]);
+}
+
+/// The opcode numbers of E.b Tables 13-13 .. 13-16 (REQ, RSP, SNP, DAT).
+#[test]
+fn opcode_constants_and_validity_follow_the_opcode_tables() {
+    use op::*;
+    for (got, want) in [
+        (REQ_LCRD_RETURN, 0x00), (READ_SHARED, 0x01), (READ_CLEAN, 0x02), (READ_ONCE, 0x03), (READ_NO_SNP, 0x04), (PCRD_RETURN, 0x05), (READ_UNIQUE, 0x07), (CLEAN_SHARED, 0x08), (CLEAN_INVALID, 0x09), (MAKE_INVALID, 0x0A),
+        (CLEAN_UNIQUE, 0x0B), (MAKE_UNIQUE, 0x0C), (EVICT, 0x0D), (WRITE_EVICT_FULL, 0x15), (WRITE_CLEAN_FULL, 0x17), (WRITE_UNIQUE_PTL, 0x18), (WRITE_UNIQUE_FULL, 0x19), (WRITE_BACK_PTL, 0x1A), (WRITE_BACK_FULL, 0x1B),
+        (WRITE_NO_SNP_PTL, 0x1C), (WRITE_NO_SNP_FULL, 0x1D), (READ_NOT_SHARED_DIRTY, 0x26), (DVM_OP, 0x14), (PREFETCH_TGT, 0x3A),
+        (RSP_LCRD_RETURN, 0x0), (SNP_RESP, 0x1), (COMP_ACK, 0x2), (RETRY_ACK, 0x3), (COMP, 0x4), (COMP_DBID_RESP, 0x5), (DBID_RESP, 0x6), (PCRD_GRANT, 0x7), (READ_RECEIPT, 0x8), (SNP_RESP_FWDED, 0x9), (RESP_SEP_DATA, 0xB), (DBID_RESP_ORD, 0xE),
+        (SNP_SHARED, 0x01), (SNP_CLEAN, 0x02), (SNP_ONCE, 0x03), (SNP_NOT_SHARED_DIRTY, 0x04), (SNP_UNIQUE_STASH, 0x05), (SNP_MAKE_INVALID_STASH, 0x06), (SNP_UNIQUE, 0x07), (SNP_CLEAN_SHARED, 0x08), (SNP_CLEAN_INVALID, 0x09),
+        (SNP_MAKE_INVALID, 0x0A), (SNP_STASH_UNIQUE, 0x0B), (SNP_STASH_SHARED, 0x0C), (SNP_DVM_OP, 0x0D), (SNP_SHARED_FWD, 0x11), (SNP_CLEAN_FWD, 0x12), (SNP_ONCE_FWD, 0x13), (SNP_NOT_SHARED_DIRTY_FWD, 0x14), (SNP_UNIQUE_FWD, 0x17), (SNP_QUERY, 0x10),
+        (SNP_RESP_DATA, 0x1), (COPY_BACK_WR_DATA, 0x2), (NON_COPY_BACK_WR_DATA, 0x3), (COMP_DATA, 0x4), (SNP_RESP_DATA_PTL, 0x5), (SNP_RESP_DATA_FWDED, 0x6), (WRITE_DATA_CANCEL, 0x7), (DATA_SEP_RESP, 0xB), (NCB_WR_DATA_COMP_ACK, 0xC),
+    ] {
+        assert_eq!(got, want);
+    }
+    // a flit with an unassigned opcode is a ReservedOpcode violation, an assigned one is not (opcode 0 is a link flit)
+    let rsp_ok = |o: u8| matches!(o, 0x0..=0xE | 0x10 | 0x11 | 0x14);
+    let snp_ok = |o: u8| matches!(o, 0x00..=0x0D | 0x10..=0x17);
+    let dat_ok = |o: u8| matches!(o, 0x0..=0x7 | 0xB | 0xC);
+    for ch in Ch::ALL {
+        for o in 0..=255u8 {
+            let mut f = Flow::new(1);
+            f.link = 0;
+            let src = 1;
+            let fl = Flit { ch, src, tgt: 0, txn: 5, opcode: o, ..Default::default() };
+            let dir = if ch == Ch::Snp { Dir::BtoA } else { Dir::AtoB };
+            f.flit(dir, fl);
+            let reserved = f.ck.fired(Rule::ReservedOpcode);
+            let want = o != 0 && match ch {
+                Ch::Req => req_class(o).is_none(),
+                Ch::Rsp => !rsp_ok(o),
+                Ch::Snp => !snp_ok(o),
+                Ch::Dat => !dat_ok(o),
+            };
+            assert_eq!(reserved, want, "{ch:?} opcode {o:#x}");
+        }
+    }
+}

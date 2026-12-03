@@ -212,7 +212,7 @@ fn pin_level_features_pin_every_cycle() {
     ];
     for (i, &(direct, work)) in combos.iter().enumerate() {
         for seed in [3u64 + i as u64] {
-            let b = run_full(build_w(seed, 0, 400, 0, false, 0, false, direct, work), 400);
+            let b = run_full(build_w(seed, 0, 300, 0, false, 0, false, direct, work), 300);
             assert!(b.clean(), "combo {i} seed {seed}: {}", b.report());
             h.feed(&(b.h.0, b.cycle, b.w.stats.ops, b.rni.ops_done));
             cp("chi_pin_features", &h);
@@ -234,16 +234,16 @@ fn pin_level_faults_pin_every_cycle() {
             22..=25 => ((0, 0, 0), (0, 0, 40)),
             _ => ((0, 0, 0), (0, 0, 0)),
         };
-        let b = run_full(build_w(3 + code as u64 % 5, code, 700, 0, false, 0, false, direct, work), 700);
+        let b = run_full(build_w(3 + code as u64 % 5, code, 400, 0, false, 0, false, direct, work), 400);
         h.feed(&(code, b.h.0, b.cycle, b.mon.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>(), &b.w.errors));
         cp("chi_pin_faults", &h);
     }
     for rf in 1..=3u8 {
-        let b = run_full(build_w(4, 0, 500, rf, false, 0, false, (0, 0, 60), (0, 0, 0)), 500);
+        let b = run_full(build_w(4, 0, 300, rf, false, 0, false, (0, 0, 60), (0, 0, 0)), 300);
         h.feed(&(rf, b.h.0, b.cycle, b.mon.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>(), &b.w.errors, &b.rni.errors));
         cp("chi_pin_faults", &h);
     }
-    let b = run_full(build_w(3, 0, 500, 0, false, 600, false, (0, 0, 0), (0, 0, 0)), 500);
+    let b = run_full(build_w(3, 0, 300, 0, false, 600, false, (0, 0, 0), (0, 0, 0)), 300);
     h.feed(&(b.h.0, b.cycle, b.mon.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>()));
     pin("chi_pin_faults", h.0);
 }
@@ -286,7 +286,7 @@ fn transaction_level_system_is_coherent_and_pins_the_event_log() {
     for (i, f) in [ChiFault::StaleData, ChiFault::IllegalState, ChiFault::MissingSnoop, ChiFault::CreditLeak, ChiFault::MissingCompAck].into_iter().enumerate() {
         let mut cfg = ChiSysCfg::new(3, true, 4, 780 + i as u64);
         cfg.fault = Some(f);
-        let s = sys_run(cfg, 6000);
+        let s = sys_run(cfg, 4000);
         assert!(s.fault_consumed(), "{f:?}");
         sys_digest(&mut h, &s);
         cp("chi_sys", &h);

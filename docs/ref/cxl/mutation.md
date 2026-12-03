@@ -10,7 +10,7 @@ cleanflows link68 link256 armux port io tl hdm`). The mutants (`src/mutation.rs`
 | `<ID>:th:<i>:+1/-1` | threshold `i` of the rule (a `th(...)` hook: a timed limit, a count, a table entry) is moved by one |
 | `<ID>:skip:<i>` | sub-condition `i` of the rule is deleted |
 
-Result of the last run (round 3, 497 mutants, the suites now include `switch`, the 68B CXL.io DLL, 256B retry and Link IDE): **443 killed, 10 survived, 44 not applicable, 0 unexplained.** Round 2 added the rules XF13 XF14 GP1..GP5 VR1 VR2 SW1..SW3 (and the hooks `th(CXL-VR1)`, `th(CXL-GP3)`, `skip(CXL-XF13)`); the pairs `viral_window_limit`, `gpf_timeout_limit`, `clean_gpf_and_viral_flows` in `tests/limits.rs` kill their threshold and `:on` mutants. Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
+Result of the last run (round 4, 501 mutants: the rules CXL-SW5 and SW6 added, `chkretry` Nak / Ack timing; the suites include `switch`, the 68B CXL.io DLL, 256B retry and Link IDE): **447 killed, 10 survived, 44 not applicable, 0 unexplained** (the same 10 survivors and 44 n/a as round 3; each mutant ran under `prlimit --as=8589934592 -- timeout 300`). Round 2 added the rules XF13 XF14 GP1..GP5 VR1 VR2 SW1..SW3 (and the hooks `th(CXL-VR1)`, `th(CXL-GP3)`, `skip(CXL-XF13)`); the pairs `viral_window_limit`, `gpf_timeout_limit`, `clean_gpf_and_viral_flows` in `tests/limits.rs` kill their threshold and `:on` mutants. Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
 is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 54 others are explained here, and each explanation is a property the tests prove, not an assertion.
 
 ## Not applicable (44): `:on` of a rule that only reports through `fail`

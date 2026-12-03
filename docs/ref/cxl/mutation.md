@@ -10,15 +10,15 @@ cleanflows link68 link256 armux port io tl hdm`). The mutants (`src/mutation.rs`
 | `<ID>:th:<i>:+1/-1` | threshold `i` of the rule (a `th(...)` hook: a timed limit, a count, a table entry) is moved by one |
 | `<ID>:skip:<i>` | sub-condition `i` of the rule is deleted |
 
-Result of the last run (round 2, 455 mutants, the suites now include `switch`): **411 killed, 10 survived, 34 not applicable, 0 unexplained.** Round 2 added the rules XF13 XF14 GP1..GP5 VR1 VR2 SW1..SW3 (and the hooks `th(CXL-VR1)`, `th(CXL-GP3)`, `skip(CXL-XF13)`); the pairs `viral_window_limit`, `gpf_timeout_limit`, `clean_gpf_and_viral_flows` in `tests/limits.rs` kill their threshold and `:on` mutants. Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
-is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 40 others are explained here, and each explanation is a property the tests prove, not an assertion.
+Result of the last run (round 3, 497 mutants, the suites now include `switch`, the 68B CXL.io DLL, 256B retry and Link IDE): **443 killed, 10 survived, 44 not applicable, 0 unexplained.** Round 2 added the rules XF13 XF14 GP1..GP5 VR1 VR2 SW1..SW3 (and the hooks `th(CXL-VR1)`, `th(CXL-GP3)`, `skip(CXL-XF13)`); the pairs `viral_window_limit`, `gpf_timeout_limit`, `clean_gpf_and_viral_flows` in `tests/limits.rs` kill their threshold and `:on` mutants. Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
+is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 54 others are explained here, and each explanation is a property the tests prove, not an assertion.
 
-## Not applicable (30): `:on` of a rule that only reports through `fail`
+## Not applicable (44): `:on` of a rule that only reports through `fail`
 
 The rules below are judged at sites that call `Reporter::fail` (the condition is the control flow around the call), so there is no `chk` condition for `:on` to force false; the
 marker file shows the mutated spot was never reached. Their `:off` mutants are killed, i.e. every one of them is caught by its negative scenario, and their `fail` sites are
-reached by it (checked by grep: none of the 30 has a `chk(Rule::<Name>, ...)` site in `src/`):
-`AM7 AM8 AM12 AM14 AM18 AM19 AM20 AM22 AM23 CA14 CM9 DV3 DV6 DV7 FL3 FL7 FL8 FL9 FL11 LL1 LL2 LL3 LL4 LL11 RT2 RT8 XF5 XF8 XF9 XF12`, and from round 2 `GP3 GP5 SW3 VR1` (GP3 and VR1 report through `fail` at a timeout / window site, GP5 and SW3 are single `fail` sites).
+reached by it (checked by grep: none of the 44 has a `chk(Rule::<Name>, ...)` site in `src/`):
+`AM7 AM8 AM12 AM14 AM18 AM19 AM20 AM22 AM23 CA14 CM9 DV3 DV6 DV7 FL3 FL7 FL8 FL9 FL11 LL1 LL2 LL3 LL4 LL11 RT2 RT8 XF5 XF8 XF9 XF12`, and from round 2 `GP3 GP5 SW3 VR1` (GP3 and VR1 report through `fail` at a timeout / window site, GP5 and SW3 are single `fail` sites), and from round 3 `FL14 DL7 DL8 DL9 XF17 XF19 ID1 ID2 ID3 ID4` (single `fail` sites; ID1..ID3 report through the message-to-rule mapping of the Link IDE checker). Their `:off` mutants are killed by the `dllneg`, `retryneg` and `idneg` negatives.
 
 ## Equivalent mutants (10 survivors)
 

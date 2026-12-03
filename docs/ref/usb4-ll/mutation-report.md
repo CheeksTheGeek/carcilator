@@ -81,11 +81,61 @@ The 9 equivalent mutants (each survived the whole suite):
 
 ## Round 2: the Port timer and state code (`tools/usb4-ll/mutate_port.py`)
 
-`mutate.py` mutates the sites around `flag(Rule::..)`, which a Port has none of. `mutate_port.py` mutates every line of `port/train.rs`, `port/asym.rs`, `port/rxc.rs`, `port/rec.rs` and `port/clx4.rs` that holds a comparison, a boolean connective or a time literal
-(comparison to its boundary twin, `&&` / `||`, `N * US` / `NS` / `MS` by +-1, the condition of an `if` negated: 382 mutants), builds each in a private copy and runs the test binaries that exercise the file, then the whole suite for a survivor, under the same
-`prlimit --as=8589934592 -- timeout` runner.
+`mutate.py` mutates the sites around `flag(Rule::..)`, which a Port has none of. `mutate_port.py` mutates every line of `port/train.rs`, `port/asym.rs`, `port/rxc.rs`, `port/rec.rs` and `port/clx4.rs`
+(comparison to its boundary twin, `&&` / `||`, `N * US` / `NS` / `MS` by +-1, the condition of an `if` negated: **382 mutants**), builds each in a private copy and runs the test binaries that exercise the
+file (stage 1: `boundary_port` first), and, when none fails, every test binary that instantiates a Port (stage 2). Every test binary runs under `prlimit --as=8589934592 -- timeout`; a binary killed by the
+cap or the timeout counts as failing, i.e. the mutant is killed.
 
-**This run is not finished.** `usb4ll-port-partial.tsv` is the state when the work ended: 182 of 382 mutants run (121 killed, 58 survived, 3 timed out, 0 did not compile). The survivors by file: {'port/train.rs': 10, 'port/asym.rs': 17, 'port/rxc.rs': 22, 'port/rec.rs': 12}.
-They are **not explained**: this is the part of "mutation 0 unexplained" that is not met. Known classes among them: the `>` / `>=` of timer comparisons on the line grid (equivalent, like the checker's), the Transmitter Skew and De-skew buffer
-literals of the faults `TX_SKEW` / `DESKEW_SMALL` (33 ns and 20 ns: every value between the limit and the injected skew is caught by the same rule), and the start conditions of `asym.rs` (`asym_possible`, `all_up`) and the metadata checks of `rxc.rs`, for which
-`neg_rxc.rs::the_metadata_is_validated_against_the_link_in_force` was written after the run began (the run did not see it).
+| file | mutants | killed | explained (equivalent) | unexplained |
+|---|---|---|---|---|
+| `port/train.rs`, `asym.rs`, `rxc.rs`, `rec.rs`, `clx4.rs` | 382 | 381 | 1 | **0** |
+
+`mutation-results/usb4ll-port-final.tsv` has one row per mutant (killed with the first killing test, or equivalent with the reason). The run took several passes (`usb4ll-port-partial.tsv` is the state of the
+first one): the first pass left 58 survivors and 3 timeouts, the later ones killed all of them but one with tests in `crates/usb4-ll/tests/boundary_port.rs`. Those tests put a Port in a state set from
+outside through `test_*` hooks at the end of the source files (`#[doc(hidden)]` wrappers and setters that no model code calls). What the tests pin, by kind:
+
+- **timers at the instant**: every `now >= at` of the Port's own timers is tested with the deadline one picosecond ahead and exactly now (tTrainingAbort1 / 2, tTrainingError, the De-skew Buffer,
+  the CL0s exit LFPS tEnterLFPS1, the Link Recovery response, transmitters off, tRecoveryAbort, the delayed recovery of an error, the Gen 4 exit watchdog tTrainingError / tTrainingAbort2). Comparisons on the
+  line grid that looked equivalent in the first pass (`>=` against `>` of a limit that is no multiple of 1094 ps) are therefore killed, not argued away.
+- **conditions that gate a flow**: the Link Recovery starts only at Gen 4 in the Lanes phase from CL0 with none running; an ELT_Recovery is ignored by a Gen 3 Port and in Phase 4; the asymmetric
+  responder prepares for the UNBOND only with all lanes up and no flow running, the initiator completes only in `ITrain` with the TS4 of the new lane seen; CLx flows are possible only at Gen 4 in the
+  Lanes phase without a recovery or asymmetric flow; the Gen 4 exit watchdog does not run without an exit or in TX Compliance mode; the Gen 2 / 3 Training timers do not run at Gen 4 or in TX Compliance mode.
+- **the Port's defined response times**: 10 us / 100 us warm-up of a CL1 / CL2 exit by LFPS, the 10 us ELT_Recovery response and 20 us transmitter-off, the 130 ns + 20 ns receiver enable, tPreData 100 ns
+  (300 ns of the defect), and the magnitudes of the injected faults (100 ns, 20 us, 300 us, 20 ns) are each pinned to the documented value.
+- **SET_RX_COMPLIANCE**: the LFPS bypass at Gen 4 in Lane Initialization only (not at Gen 3, not before the speed is known, not under the defect), every input of the Receiver State (both lanes past
+  TS1, the LFPS handshake state 3, the transmitter on, a Transmitter State of 010b or 011b) and the note that ends the mode only when it was on.
+
+The one equivalent mutant:
+
+1. `clx4.rs:264`, `st == 4 && before == 3` to `st != 4 && before == 3` in `x0s_on_phase`: it loads PRTS7 into the lanes of the exit at a phase that does not start TS2. Every lane of the exit
+   got a fresh generator (PRTS7 seed) at the start of its TS1 (`LaneTx4::new`, `clx4.rs:333`) and the TS1 is generated from PRBS11 only, so the PRTS7 state is still the seed at every phase before
+   TS2: the extra load reloads the seed (the load at TS2 start, the original, is a reload of the seed as well). No input gives a different output.
+
+## Round 3: the Re-timer exit observers and the lines of the Re-timer work that changed (`tools/mutate/mutate.py`)
+
+The mutants of `rt_exit_chk.rs`, `rt_one.rs`, `lane_rt.rs`, `checker/lp4.rs` and `checker.rs` (only the lines the Re-timer work added or changed: **200 mutants**) were run with the same
+runner. 141 died in the first stage (`boundary_rtexit`, `neg_rtlane`, `boundary_lp4`, `clx4_lp`), eight more in the second (the Re-timer and low power test binaries), six (all of `checker.rs:1151` /
+`:1152`) in a third with every checker test binary, and the rest of the survivors were either killed by new tests in `boundary_rtexit.rs` and `boundary_lp4.rs` or explained.
+
+| file | mutants | killed | explained (equivalent) | unexplained |
+|---|---|---|---|---|
+| `rt_exit_chk.rs`, `rt_one.rs`, `lane_rt.rs`, `checker/lp4.rs`, `checker.rs` | 200 | 167 | 33 | **0** |
+
+`mutation-results/usb4ll-checker-round3.tsv` has one row per mutant. New tests: the observers' inputs that no script reached (an answer without any LFPS at the receiver, a transmitter that sends
+Training Sequences without LFPS, a TS3 standing in for a TS2 with 4h in the Clock Switch conditions, both Ports' counts of TS2 with 4h for both clock switches, a late LFPS on the new receiver that
+is not a late forward, a burst that ends in the middle of a cycle counts as a cycle, the stop count flagged when the LFPS ends and not when forwarding resumes, the 16th-cycle stop boundary to the
+cycle) and U4L-H8 through a Re-timer (timed from the LFPS that arrived at the responder, not from the one the partner drove).
+
+The 33 equivalent mutants, by reason (each row of the table has its constants):
+
+1. **17 comparisons against a limit plus the tolerance** (`>` / `<` against `>=` / `<=`): `lane_rt.rs:473` (tRtTxOff 50 / 150 ns), `rt_exit_chk.rs:197, 217, 225, 260, 272, 361` and
+   `rt_one.rs:480, 504, 516, 530, 540`. The instants the checker compares are multiples of the 1094 ps line grid (the tolerance is one unit) and none of the limits is (mod 1094 = 770, 122, 670, 214, 840,
+   586, 418, 168, 138, 754, 252, 918, 390, 856, 664, 136, 602), so the two comparisons never differ.
+2. **4 checks of tSwitchNoSSC** (`rt_exit_chk.rs:276, 277`, `rt_one.rs:543, 544`: the comparison and the flag): the forwarding resumes at most tTS3Detect + tPreClkSw = 2 us + 3 us (plus two
+   tolerances) after the conditions, so the 10 us check can only fire on a stream that already violated the tTS3Detect or tPreClkSw check of the same rule U4L-X9.
+3. **8 values that only reach checks of the same rule or never matter**: `rt_exit_chk.rs:352` (the TS3 term of the TS2-or-TS3 condition, implied by the `ts3` of the same conjunction), `:210`
+   (`unwrap_or(0)`: None only without any LFPS, which the first test of the function flags), `:224` twice (the clamp of the 16th cycle: reached only with fewer than 16 cycles, where the count test flags
+   the same rule); `rt_one.rs:480, 482, 501, 503` (an `earliest != 1` / `rx_first != 1` that differs from `!= 0` only for values the observer cannot have: a CL0s exit has `earliest` 0 and the
+   observer starts on a first LFPS that arrived).
+4. **4 values behind a guard** (`checker/lp4.rs:353, 354` three times; `lane_rt.rs:454`): `trig` of a phase >= 4 is read only behind `p < 4`, and the lane block needs `o_unbond`, which is set only when
+   the Re-timer has three lanes.

@@ -45,27 +45,29 @@ FILE_FAST = {
     "crates/amba/src/chi_fabric.rs": "--lib --test chi_pins --test chi_system --test chi_rules",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
     # coherent models: pass 1 = the binaries that link the module (tl_net is the slow one: only where the module is part of that network)
-    "crates/tilelink/src/cache.rs": "--lib --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/hub.rs": "--lib --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/sys.rs": "--lib --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/topo.rs": "--lib --test tl_coh_logic --test tl_net",
+    "crates/tilelink/src/cache.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/hub.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/sys.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/topo.rs": "--lib --test tl_coh_logic --test tl_net --test tl_coherent --test tl_uncached",
     "crates/tilelink/src/net.rs": "--lib --test tl_net",
-    "crates/amba/src/ace.rs": "--lib --test ace_system --test ace_pins --test ace_rules",
-    "crates/amba/src/ace_sys.rs": "--lib --test ace_system --test ace_pins --test ace_rules",
-    "crates/amba/src/ace_pin.rs": "--lib --test ace_system --test ace_pins --test ace_rules",
-    "crates/amba/src/chi.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
-    "crates/amba/src/chi_sys.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
-    "crates/amba/src/chi_nodes.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
-    "crates/amba/src/chi_link.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
-    "crates/amba/src/chi_pin.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/ace.rs": "--lib --test ace_chk_logic --test ace_replay_logic --test ace_coh_logic --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/ace_sys.rs": "--lib --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/ace_pin.rs": "--lib --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/chi.rs": "--lib --test chi_chk_logic --test chi_replay_logic --test chi_coh_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_sys.rs": "--lib --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_nodes.rs": "--lib --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_link.rs": "--lib --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_pin.rs": "--lib --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }
 # pass 1 of the coherent models: only the pinned logic binary of the family (a mutant that changes a seeded run is judged by the first digest that differs, COH_FAILFAST=1 ends the
 # process there); the survivors are re-run with the binaries of FILE_FAST (and --full) in the later passes
 PASS1 = {
-    "tilelink": "--test tl_coh_logic",
-    "ace": "--test ace_coh_logic",
-    "chi": "--test chi_coh_logic",
+    "tilelink": "--test tl_cache_logic --test tl_hub_logic --test tl_coh_logic",
+    "crates/amba/src/ace.rs": "--test ace_chk_logic --test ace_replay_logic",
+    "ace": "--test ace_coh_logic --test ace_replay_logic",
+    "crates/amba/src/chi.rs": "--test chi_chk_logic --test chi_replay_logic",
+    "chi": "--test chi_coh_logic --test chi_replay_logic",
 }
 FILES = {
     "crates/amba/src/bridge.rs": "amba",
@@ -246,7 +248,7 @@ def main():
         core = cores[w % len(cores)]
         pk = {FILES[f] for f in a.files}  # baseline of the packages whose files are being mutated
         base = ["taskset", "-c", core, "prlimit", "--as=8589934592", "cargo", "test", "-j4", "--release"]  # every mutant process under an 8 GB address-space cap
-        p1 = lambda f: PASS1["tilelink" if FILES[f] == "tilelink" else ("ace" if "/ace" in f else "chi")]
+        p1 = lambda f: PASS1.get(f) or PASS1["tilelink" if FILES[f] == "tilelink" else ("ace" if "/ace" in f else "chi")]
         sel = lambda f: ["-p", FILES[f]] + (p1(f).split() if a.pass1 else [] if a.full else (FILE_FAST.get(f) or PKG[FILES[f]]).split())
         for p in sorted(pk):
             if a.pass1:

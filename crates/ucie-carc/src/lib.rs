@@ -359,6 +359,10 @@ impl Foreign for UcieEnv {
             ad: if init.param_int("ADAPTER").unwrap_or(1) != 0 {
                 let fmt = init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3);
                 let mut a = Adapter::with_format(init.param_int("TOTAL").unwrap_or(200) as u64, fmt);
+                // `+UCIE_ADV_RUST=<hex>`: the whole {AdvCap.Adapter} word of the Rust die (the SV module has `+UCIE_ADV_SV`), for negotiations between unequal capabilities
+                if let Some(v) = init.plusarg("UCIE_ADV_RUST=").and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+                    a.adv = v;
+                }
                 // register accesses to the module (UCIe 9.5.1 / 9.5.3 tables)
                 for op in ucie::d2d::reg_test_ops() {
                     a.reg_access(op);

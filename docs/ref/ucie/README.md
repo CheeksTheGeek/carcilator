@@ -63,6 +63,15 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 * **Flits** (`d2d.rs`): **Standard 256B End Header Flit Format (Format 3)** of Figures 3-14 / 3-15 with the Flit Header of Table 3-5 (Retry): 236 payload bytes, header bytes 236 / 237,
   DLP 238..241, 10 reserved bytes, CRC0 (bytes 0..127) and CRC1 (bytes 128..241). CRC of 3.7: polynomial x^16 + x^15 + x^2 + 1, initial 0, bytes in order, LSB first, message zero-extended to 128 B; **the
   algorithm was fitted to the golden `crc_gen.vs` attached to the PDF** (`tools/ucie/crc_kat.py`, vectors in `tests/d2d.rs`).
+* **Formats 4, 5 and 6** (item 2 of round 3; `flit256.rs`, one layout table read by the Adapter, the checker and the SV module): Format 4 Standard 256B Start Header (Flit Header at bytes 0 / 1,
+  payload 2..241, reserved 242..251, CRC0 over 0..127 at 252 / 253, CRC1 over 128..241 at 254 / 255; Figure 3-17), Format 5 Latency-Optimized without Optional Bytes (payload 2..121,
+  128..191, 192..243, reserved 122..125 and 244..253, CRC0 over 0..125 at 126 / 127, CRC1 over 128..253 at 254 / 255; Figure 3-21) and Format 6 with Optional Bytes (payload 2..125,
+  128..191, 192..253, no reserved byte, CRCs as Format 5; Figure 3-25), read from the rendered pages 93, 94 and 98 / 99 of the 4.0 PDF. Format 3 for Streaming carries 240 payload bytes (the 4B
+  of Figure 3-15 at 238..241 "from Protocol Layer" are payload, they were zero before). The format is the Table 3-10 resolution (Format 6, then 4 over 3, then 2, Format 5 last;
+  `d2d::resolve`, known-answer test of every row in `tests/flit256.rs`); `+UCIE_FORMAT=4|5|6` advertises one format, `+UCIE_ADV_SV=<hex>` / `+UCIE_ADV_RUST=<hex>` the whole {AdvCap.Adapter}
+  word of the module / the Rust die (runs with unequal advertisements). Rules UC-AD1 / UC-AD2 now cover all four 256B formats (fault runs with `+UCIE_FORMAT=4|5|6`; faults 50, 51, 52, 54
+  and the new 125, a Format 5 / 6 CRC1 over 128..241 only). The Protocol Layer stub supplies `stub_byte(seq, j)` for payload byte j in every format; CXL / PCIe / Management classes of
+  the same formats are item 4 and 5.
 * **Retry** (3.8): 8-bit sequence numbers 1..255 (0 reserved), Explicit Sequence Number in payload flits, Ack / Nak in NOP flits (Nak carries N-1, 255 for N = 1), retry buffer of 64
   flits, replay on Nak and on a replay timeout, duplicate / gap discard. **Sequence Number Handshake Phase** (item 1 of round 3; UCIe 4.0 3.8 and 10.2.8 say the phase is performed "as with
   PCIe" at every FDI Active entry, PCIe Base 6.0 4.2.3.4.2.1.2 defines it): after FDI Active (the first time and after every return of the RDI from Retrain, so after an L1 exit and after

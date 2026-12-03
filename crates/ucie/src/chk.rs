@@ -5,6 +5,7 @@
 //! Per tick the sideband is decoded before the state of the module is looked at, so a packet that ends in the tick of a state change is seen first.
 
 use crate::d2d::{self, FLIT, Hdr};
+use crate::flit256::{self, Class};
 use crate::fmt2::{self, Ev2, F2_FLIT, PdsBody, Stream2Rx};
 use crate::lane::{self, LaneMap, Lfsr};
 use crate::msg::{self, Msg};
@@ -1332,16 +1333,27 @@ impl Checker {
     }
 
     /// A flit of module `i` (descrambled from its pins in ACTIVE).
+    /// The negotiated capabilities: the resolution of the two {AdvCap.Adapter} (a wrong {FinCap.Adapter} is UC-AD7 and does not change what the Link negotiated), else the
+    /// {FinCap.Adapter} one of the modules sent.
+    fn caps(&self, i: usize) -> Option<u64> {
+        match (self.s[0].adv, self.s[1].adv) {
+            (Some(a0), Some(a1)) => Some(d2d::resolve(a0, a1)),
+            _ => self.s[i].fin.or(self.s[1 - i].fin),
+        }
+    }
+
     fn flit(&mut self, i: usize, f: &[u8; FLIT]) {
-        if !d2d::crc_ok(f) {
-            self.report(Rule::AdCrc, format!("module {i}: flit CRC"));
-        }
-        let h = Hdr::parse(f);
         let fin = self.s[i].fin.or(self.s[1 - i].fin).unwrap_or(0);
-        if f[d2d::OFF_RSVD..d2d::OFF_CRC].iter().any(|b| *b != 0) || h.an == 3 || h.ftype == d2d::FT_TEST || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
-            self.report(Rule::AdHeader, format!("module {i}: flit header / reserved bytes {:02x}{:02x}", f[d2d::OFF_FH], f[d2d::OFF_FH + 1]));
+        let lay = self.caps(i).and_then(|c| flit256::layout(d2d::fmt_of(c), Class::Stream)).unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
+        if !lay.crc_ok(f) {
+            self.report(Rule::AdCrc, format!("module {i}: Format {} flit CRC", lay.fmt));
         }
-        let zero = f[..d2d::PAYLOAD].iter().all(|b| *b == 0);
+        let (b0, b1) = lay.header(f);
+        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        if !lay.rsvd_zero(f) || h.an == 3 || h.ftype == d2d::FT_TEST || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
+            self.report(Rule::AdHeader, format!("module {i}: Format {} flit header / reserved bytes {b0:02x}{b1:02x}", lay.fmt));
+        }
+        let zero = lay.payload(f).iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, None);
     }
 
@@ -1442,10 +1454,7 @@ impl Checker {
     fn shp_observe(&mut self, i: usize, h: Hdr, nop: bool) {
         let j = 1 - i;
         // the negotiated capabilities are the resolution of the two {AdvCap.Adapter} (a wrong {FinCap.Adapter} is UC-AD7 and does not change what the Link negotiated)
-        let caps = match (self.s[0].adv, self.s[1].adv) {
-            (Some(a0), Some(a1)) => Some(d2d::resolve(a0, a1)),
-            _ => self.s[i].fin.or(self.s[j].fin),
-        };
+        let caps = self.caps(i);
         let applies = caps.is_some_and(|f| f & d2d::ADV_RETRY != 0 && d2d::fmt_of(f) != 1);
         if !applies {
             return;

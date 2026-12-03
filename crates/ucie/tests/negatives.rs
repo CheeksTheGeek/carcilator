@@ -436,6 +436,21 @@ fn case(r: Rule) -> Vec<&'static str> {
     }
 }
 
+/// The CRC and reserved-byte rules in every 256B format: a CRC0 defect and a reserved byte set are reported by UC-AD1 / UC-AD2 and by nothing else; the Format 5 / 6 CRC1 that
+/// covers 128..241 instead of 128..253 is a CRC error (UC-AD1).
+#[test]
+fn the_256b_formats_report_crc_and_reserved_byte_defects_by_their_own_rule() {
+    for fmt in [3u8, 4, 5, 6] {
+        assert_eq!(ad_case_f(fmt, |a, _| a.flt_crc_at = Some(60), |_| {}), vec!["UC-AD1"], "Format {fmt} CRC0");
+        if fmt != 6 {
+            assert_eq!(ad_case_f(fmt, |a, _| a.flt_rsvd_at = Some(60), |_| {}), vec!["UC-AD2"], "Format {fmt} reserved byte");
+        }
+        if fmt >= 5 {
+            assert_eq!(ad_case_f(fmt, |a, _| a.flt_crc_short = Some(60), |_| {}), vec!["UC-AD1"], "Format {fmt} CRC1 span");
+        }
+    }
+}
+
 #[test]
 fn every_rule_has_a_negative_that_reports_exactly_that_rule() {
     let mut bad = Vec::new();

@@ -147,7 +147,7 @@ module ucie_die #(
   reg [15:0] c16; reg [63:0] fin_val;
   reg ifc_rdi_irdy, ifc_fdi_l1;
   // Formats 1 and 2: byte streams to and from the Physical Layer, the 68B stream state, Raw word counters
-  reg [1:0] afmt;               // the resolved format (Table 3-10)
+  reg [2:0] afmt;               // the resolved format (Tables 3-9, 3-10): 1 Raw, 2 68B, 3 .. 6 the 256B formats
   reg [7:0] txs [0:1023];
   reg [7:0] rxs [0:1023];
   reg [7:0] tkn [0:511];
@@ -354,6 +354,51 @@ module ucie_die #(
     end
   endfunction
 
+  // the 256B formats (Figures 3-15, 3-17, 3-21, 3-25): Flit Header position, payload size and byte position of payload byte j, CRC0 position and the bytes the two CRCs cover
+  function automatic integer lay_fh(input [2:0] f);
+    lay_fh = (f == 3'd3) ? 236 : 0;
+  endfunction
+  function automatic integer lay_plen(input [2:0] f);
+    lay_plen = (f == 3'd5) ? 236 : (f == 3'd6) ? 250 : 240;
+  endfunction
+  function automatic integer lay_pos(input [2:0] f, input integer j);
+    begin
+      case (f)
+        3'd3: lay_pos = (j < 236) ? j : j + 2;
+        3'd4: lay_pos = j + 2;
+        3'd5: lay_pos = (j < 120) ? j + 2 : j + 8;
+        default: lay_pos = (j < 124) ? j + 2 : j + 4;
+      endcase
+    end
+  endfunction
+  function automatic integer lay_c0(input [2:0] f);
+    lay_c0 = (f >= 3'd5) ? 126 : 252;
+  endfunction
+  function automatic integer lay_c0len(input [2:0] f);
+    lay_c0len = (f >= 3'd5) ? 126 : 128;
+  endfunction
+  function automatic integer lay_c1len(input [2:0] f);
+    lay_c1len = (f >= 3'd5) ? 126 : 114;
+  endfunction
+
+  // {AdvCap.Adapter} of this module: Streaming, Retry, Stack 0 and the flit format FMT (bit 0 Raw, 23 68B, 24 / 25 Standard End / Start Header, 26 / 27 Latency-Optimized without / with
+  // Optional Bytes) or the whole word of +UCIE_ADV_SV=<hex>
+  reg [63:0] adv_ov; integer adv_set;
+  initial adv_set = $value$plusargs("UCIE_ADV_SV=%h", adv_ov);
+  function automatic [63:0] adv_word(input integer x);
+    begin
+      if (adv_set) adv_word = adv_ov;
+      else case (FMT)
+        1: adv_word = 64'hB1;
+        2: adv_word = 64'h8000B0;
+        4: adv_word = 64'h20000B0;
+        5: adv_word = 64'h40000B0;
+        6: adv_word = 64'h80000B0;
+        default: adv_word = 64'h10000B0;
+      endcase
+    end
+  endfunction
+
   function automatic [15:0] crc_tx(input integer start, input integer len);
     integer i, k; reg [15:0] c; reg [7:0] b; reg fb;
     begin
@@ -389,8 +434,8 @@ module ucie_die #(
   task seal_tx;
     reg [15:0] c0, c1;
     begin
-      c0 = crc_tx(0, 128); c1 = crc_tx(128, 114);
-      fl_tx[252] = c0[7:0]; fl_tx[253] = c0[15:8]; fl_tx[254] = c1[7:0]; fl_tx[255] = c1[15:8];
+      c0 = crc_tx(0, lay_c0len(afmt)); c1 = crc_tx(128, lay_c1len(afmt));
+      fl_tx[lay_c0(afmt)] = c0[7:0]; fl_tx[lay_c0(afmt) + 1] = c0[15:8]; fl_tx[254] = c1[7:0]; fl_tx[255] = c1[15:8];
     end
   endtask
 
@@ -398,7 +443,7 @@ module ucie_die #(
   task build_flit(input [1:0] pid, input [1:0] ft, input [1:0] an, input [7:0] seq, input pl);
     integer j;
     begin
-      if (afmt == 2'd2) begin
+      if (afmt == 3'd2) begin
         // Format 2: header (Table 3-3), 64 payload bytes, CRC over bytes 0..65
         for (j = 0; j < 68; j = j + 1) fl_tx[j] = 8'h00;
         if (pl) for (j = 0; j < 64; j = j + 1) fl_tx[2 + j] = seq + j;
@@ -408,9 +453,9 @@ module ucie_die #(
         fl_tx[66] = c16[7:0]; fl_tx[67] = c16[15:8];
       end else begin
         for (j = 0; j < 256; j = j + 1) fl_tx[j] = 8'h00;
-        if (pl) for (j = 0; j < 236; j = j + 1) fl_tx[j] = seq + j;
-        fl_tx[236] = {pid, 1'b0, 1'b0, seq[7:4]};
-        fl_tx[237] = {ft, an, seq[3:0]};
+        if (pl) for (j = 0; j < lay_plen(afmt); j = j + 1) fl_tx[lay_pos(afmt, j)] = seq + j;
+        fl_tx[lay_fh(afmt)] = {pid, 1'b0, 1'b0, seq[7:4]};
+        fl_tx[lay_fh(afmt) + 1] = {ft, an, seq[3:0]};
         seal_tx();
       end
     end
@@ -442,9 +487,9 @@ module ucie_die #(
   task ad_rx_flit;
     reg [15:0] c0, c1; integer j; reg okp;
     begin
-      c0 = crc_rx(0, 128); c1 = crc_rx(128, 114);
-      hpid = fl_rx[236][7:6]; hstack = fl_rx[236][5]; hseq = {fl_rx[236][3:0], fl_rx[237][3:0]}; hft = fl_rx[237][7:6]; han = fl_rx[237][5:4];
-      if (!(fl_rx[252] == c0[7:0] && fl_rx[253] == c0[15:8] && fl_rx[254] == c1[7:0] && fl_rx[255] == c1[15:8])) begin
+      c0 = crc_rx(0, lay_c0len(afmt)); c1 = crc_rx(128, lay_c1len(afmt));
+      hpid = fl_rx[lay_fh(afmt)][7:6]; hstack = fl_rx[lay_fh(afmt)][5]; hseq = {fl_rx[lay_fh(afmt)][3:0], fl_rx[lay_fh(afmt) + 1][3:0]}; hft = fl_rx[lay_fh(afmt) + 1][7:6]; han = fl_rx[lay_fh(afmt) + 1][5:4];
+      if (!(fl_rx[lay_c0(afmt)] == c0[7:0] && fl_rx[lay_c0(afmt) + 1] == c0[15:8] && fl_rx[254] == c1[7:0] && fl_rx[255] == c1[15:8])) begin
         st_crc_err = st_crc_err + 1;
         if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
       end else if (hpid == 2'd0 && hft == 2'd0) begin
@@ -455,7 +500,7 @@ module ucie_die #(
         if (hseq != 8'd0) shp_rx_expl = 1;
         if (hseq == rx_exp) begin
           okp = 1;
-          for (j = 0; j < 236; j = j + 1) if (fl_rx[j] != ((hseq + j) & 255)) okp = 0;
+          for (j = 0; j < lay_plen(afmt); j = j + 1) if (fl_rx[lay_pos(afmt, j)] != ((hseq + j) & 255)) okp = 0;
           if (okp) payload_rx_ok = payload_rx_ok + 1; else payload_bad = payload_bad + 1;
           rx_last_good = hseq; rx_exp = nxt(hseq); nak_sched = 0; rx_since_ack = rx_since_ack + 1;
           if (rx_since_ack >= 4) ack_pend = 1;
@@ -468,7 +513,7 @@ module ucie_die #(
   // the phase starts at every FDI Active entry when Retry is enabled (not Raw Format); fault 123 skips it
   task shp_start;
     begin
-      shp_on = (afmt != 2'd1) && FAULT != 123 && !(FAULT == 124 && pm_round >= 1); shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
+      shp_on = (afmt != 3'd1) && FAULT != 123 && !(FAULT == 124 && pm_round >= 1); shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
     end
   endtask
 
@@ -478,7 +523,7 @@ module ucie_die #(
   endfunction
 
   task ad_pick;
-    reg [7:0] sv;
+    reg [7:0] sv; integer fhv;
     begin
       fl_act = 0;
       if (shp_on) begin
@@ -498,7 +543,7 @@ module ucie_die #(
         end else begin
           // Explicit Sequence Number slot: a replay flit, a new payload flit (after the stub's first flits), else a NOP Flit with NEXT_TX_FLIT_SEQ_NUM - 1
           if (FAULT == 120 && shp_sent == 5) f120 = 1;
-          if (rep_on && afmt == 2'd2 && rep_first && s_live) begin
+          if (rep_on && afmt == 3'd2 && rep_first && s_live) begin
             rep_first = 0; need_pds = 1;
           end else begin
             if (rep_on) begin
@@ -519,7 +564,7 @@ module ucie_die #(
         if (shp_on && fl_act && shp_expl >= 9 && shp_acks >= 3 && FAULT != 122) begin shp_on = 0; shp_exits = shp_exits + 1; end
       end else if (nak_pend) begin
         nak_pend = 0; build_flit(2'd0, 2'd0, 2'd2, prv(nak_n), 1'b0); fl_act = 1;
-      end else if (rep_on && afmt == 2'd2 && rep_first && s_live && FAULT != 86) begin
+      end else if (rep_on && afmt == 3'd2 && rep_first && s_live && FAULT != 86) begin
         // 3.3.2.1: a PDS must be inserted when Retry is triggered, before the first replayed flit
         rep_first = 0; need_pds = 1;
       end else if (rep_on) begin
@@ -540,15 +585,17 @@ module ucie_die #(
       if (fl_act) begin
         flits_tx = flits_tx + 1;
         if (FAULT == 51 && flits_tx == 60) begin fl_tx[245] = 8'h01; seal_tx(); end
-        if (FAULT == 50 && flits_tx == 60) fl_tx[252] = fl_tx[252] ^ 8'h01;
-        if (FAULT == 52 && !f52 && flits_tx >= 60 && fl_tx[236][7:6] != 2'd0) begin
-          f52 = 1; sv = {fl_tx[236][3:0], fl_tx[237][3:0]};
+        fhv = lay_fh(afmt);
+        if (FAULT == 50 && flits_tx == 60) fl_tx[lay_c0(afmt)] = fl_tx[lay_c0(afmt)] ^ 8'h01;
+        if (FAULT == 125 && flits_tx >= 60 && afmt >= 3'd5) begin c16 = crc_tx(128, 114); fl_tx[254] = c16[7:0]; fl_tx[255] = c16[15:8]; end   // CRC1 over 128..241 only
+        if (FAULT == 52 && !f52 && flits_tx >= 60 && fl_tx[fhv][7:6] != 2'd0) begin
+          f52 = 1; sv = {fl_tx[fhv][3:0], fl_tx[fhv + 1][3:0]};
           for (k = 0; k < 7; k = k + 1) sv = nxt(sv);
-          fl_tx[236] = {fl_tx[236][7:4], sv[7:4]}; fl_tx[237] = {fl_tx[237][7:4], sv[3:0]}; seal_tx();
+          fl_tx[fhv] = {fl_tx[fhv][7:4], sv[7:4]}; fl_tx[fhv + 1] = {fl_tx[fhv + 1][7:4], sv[3:0]}; seal_tx();
         end
-        if (FAULT == 54 && !f54 && flits_tx > 40 && fl_tx[236][7:6] == 2'd0) begin f54 = 1; fl_tx[10] = 8'h55; seal_tx(); end
-        if (FAULT == 56 && !f56 && flits_tx >= 60 && fl_tx[236][7:6] != 2'd0) begin f56 = 1; fl_tx[236][7:6] = 2'd2; seal_tx(); end
-        if (FAULT == 57 && !f57 && flits_tx >= 60 && fl_tx[236][7:6] != 2'd0) begin f57 = 1; fl_tx[236][5] = 1'b1; seal_tx(); end
+        if (FAULT == 54 && !f54 && flits_tx > 40 && fl_tx[fhv][7:6] == 2'd0) begin f54 = 1; fl_tx[10] = 8'h55; seal_tx(); end
+        if (FAULT == 56 && !f56 && flits_tx >= 60 && fl_tx[fhv][7:6] != 2'd0) begin f56 = 1; fl_tx[fhv][7:6] = 2'd2; seal_tx(); end
+        if (FAULT == 57 && !f57 && flits_tx >= 60 && fl_tx[fhv][7:6] != 2'd0) begin f57 = 1; fl_tx[fhv][5] = 1'b1; seal_tx(); end
         fl_k = 0; idle_t = 0;
       end else if (FAULT == 58 && !f58 && flits_tx >= 60) begin
         f58 = 1; flits_tx = flits_tx + 1; build_flit(2'd1, 2'd2, 2'd1, 8'd0, 1'b0); fl_act = 1; fl_k = 0;
@@ -760,7 +807,7 @@ module ucie_die #(
     begin
       ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0;
       fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
-      rx_since_ack = 0; idle_t = 0; rep_timer = 0; afmt = 2'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; s_live = 0; rep_first = 0; raw_tx = 0; raw_rxn = 0;
+      rx_since_ack = 0; idle_t = 0; rep_timer = 0; afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; s_live = 0; rep_first = 0; raw_tx = 0; raw_rxn = 0;
     end
   endtask
 
@@ -1007,7 +1054,7 @@ module ucie_die #(
       for (i = 0; i < 64; i = i + 1) rgs0[i] = rg_rst(1'b0, 4 * i);
       for (i = 0; i < 2048; i = i + 1) begin rgs1[i] = rg_rst(1'b1, 4 * i); rgo1[i] = 32'h0; rgf1[i] = 1'b0; end
       reg_step = 0; reg_dropped = 0; reg_tag_w = 0; reg_hdr = 0; reg_data32 = 0; st_reg = 0;
-      afmt = 2'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
+      afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
       pm_ph = 0; pm_kind = 4; pm_round = 0; pm_quiet = 0; pm_hold = 0; pm_peer_t = 0; pm_retry_t = 0; tot_now = TOTAL; pm_peer_req = 0; pm_peer_kind8 = 0; pm_rsp_sent_sv = 0; pm_rsp_rx_sv = 0; pm_nak_rx = 0; pm_wake_sent = 0; f100 = 0; f101 = 0; f102 = 0; f103 = 0;
       shp_on = 0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0; shp_exits = 0; f120 = 0; f121 = 0; f122 = 0; f123 = 0;
@@ -1214,12 +1261,12 @@ module ucie_die #(
             case (ad_st)
               0: begin ad_st = 1; end
               1: begin
-                if (!adv_sent) begin ad_msg(8'h01, 8'h00, 16'h0, 1'b1, (FMT == 1) ? 64'h0000_0000_0000_00B1 : (FMT == 2) ? 64'h0000_0000_0080_00B0 : 64'h0000_0000_0100_00B0); adv_sent = 1; end
+                if (!adv_sent) begin ad_msg(8'h01, 8'h00, 16'h0, 1'b1, adv_word(0)); adv_sent = 1; end
                 // Streaming (the only protocol advertised): no {FinCap.Adapter} is exchanged, the format is the Table 3-10 resolution of the two AdvCaps (3.2.1.2)
                 if (peer_adv_v && !fin_sent) begin
                   // Table 3-10: Raw Format first, then Standard 256B End Header, then 68B (the AND of the two AdvCaps)
-                  adv_c = ((FMT == 1) ? 64'hB1 : (FMT == 2) ? 64'h8000B0 : 64'h10000B0) & peer_adv;
-                  afmt = adv_c[0] ? 2'd1 : adv_c[24] ? 2'd3 : adv_c[23] ? 2'd2 : 2'd3;
+                  adv_c = adv_word(0) & peer_adv;
+                  afmt = adv_c[0] ? 3'd1 : adv_c[27] ? 3'd6 : adv_c[25] ? 3'd4 : adv_c[24] ? 3'd3 : adv_c[23] ? 3'd2 : adv_c[26] ? 3'd5 : 3'd3;
                   if (FAULT == 55) ad_msg(8'h02, 8'h00, 16'h0, 1'b1, 64'h0100_0010);
                   fin_sent = 1;
                 end
@@ -1230,7 +1277,7 @@ module ucie_die #(
                 if (ad_rsp_sent && ad_rsp_rx && ad_req_sent) begin ad_st = 3; shp_start(); end
               end
               default: begin
-                if (afmt == 2'd3) begin
+                if (afmt >= 3'd3) begin
                   if (!fl_act && q_n < 2) ad_pick();
                   if (fl_act && q_n < 2 && fl_k * N < 256) begin
                     for (lane = 0; lane < N; lane = lane + 1) begin
@@ -1241,7 +1288,7 @@ module ucie_die #(
                   end
                 end else begin
                   if (q_n < 2 && (txs_t - txs_h) < N) begin
-                    if (afmt == 2'd2) f2_gen(); else raw_gen();
+                    if (afmt == 3'd2) f2_gen(); else raw_gen();
                   end
                   if (q_n < 2 && (txs_t - txs_h) >= N) begin
                     for (lane = 0; lane < N; lane = lane + 1) begin
@@ -1381,14 +1428,14 @@ module ucie_die #(
     begin
       if (ADAPTER != 0) begin
         if (ad_st != 0) begin
-          if (afmt == 2'd3) begin
+          if (afmt >= 3'd3) begin
             for (p = 0; p < N; p = p + 1) fl_rx[fl_rxn * N + p] = rblk_b[p];
             fl_rxn = fl_rxn + 1;
             if (fl_rxn * N >= 256) begin fl_rxn = 0; ad_rx_flit(); end
           end else begin
             for (p = 0; p < N; p = p + 1) rxs[(rxs_t + p) % 1024] = rblk_b[p];
             rxs_t = rxs_t + N;
-            if (afmt == 2'd2) f2_rx_parse(); else raw_rx_parse();
+            if (afmt == 3'd2) f2_rx_parse(); else raw_rx_parse();
           end
         end
       end else begin

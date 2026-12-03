@@ -5,6 +5,7 @@
 //! Scope (README section 8): Streaming with Format 1 (Raw), Format 2 (68B Flit, byte stream with PDS tokens) or Format 3 with Retry, one stack, Ack / Nak carried by NOP flits,
 //! payload flits carry an Explicit Sequence Number. The format is the Table 3-10 resolution of the two {AdvCap.Adapter} (`resolve`).
 
+use crate::flit256::{self, Class, Layout};
 use crate::fmt2::{self, Ev2, F2_FLIT, F2_PAYLOAD, Hdr2, PdsBody, Stream2Rx};
 use crate::ifc;
 use crate::regs::{self, RegFile};
@@ -155,26 +156,52 @@ pub fn resolve(a: u64, b: u64) -> u64 {
     if c & ADV_RAW != 0 {
         return proto | ADV_RAW | (c & ADV_STACK0);
     }
-    let fmt = if c & FIN_STD_END != 0 || (proto == ADV_PCIE && c & FIN_68B == 0) {
+    // Table 3-10 (Streaming): Format 6 has the highest priority, then Format 4 over Format 3, then Format 2, Format 5 the lowest; Table 3-9 (PCIe): Format 3 (or 2 for 68B)
+    let fmt = if proto != ADV_PCIE && c & FIN_LATOPT_OPT != 0 {
+        FIN_LATOPT_OPT
+    } else if proto != ADV_PCIE && c & FIN_STD_START != 0 {
+        FIN_STD_START
+    } else if c & FIN_STD_END != 0 || (proto == ADV_PCIE && c & FIN_68B == 0) {
         FIN_STD_END
     } else if c & FIN_68B != 0 {
         FIN_68B
+    } else if proto != ADV_PCIE && c & FIN_LATOPT_NO != 0 {
+        FIN_LATOPT_NO
     } else {
         0
     };
     proto | (c & ADV_RETRY) | (c & ADV_STACK0) | fmt
 }
 
-/// The flit format number (Table 3-6) of a resolved capability word: 1 Raw, 2 68B, 3 Standard 256B End Header, 0 none.
+/// The flit format number (Table 3-6) of a resolved capability word: 1 Raw, 2 68B, 3 Standard 256B End Header, 4 Standard 256B Start Header, 5 Latency-Optimized without Optional
+/// Bytes, 6 Latency-Optimized with Optional Bytes, 0 none.
 pub fn fmt_of(fin: u64) -> u8 {
     if fin & ADV_RAW != 0 {
         1
-    } else if fin & FIN_68B != 0 {
-        2
+    } else if fin & FIN_LATOPT_OPT != 0 {
+        6
+    } else if fin & FIN_STD_START != 0 {
+        4
     } else if fin & FIN_STD_END != 0 {
         3
+    } else if fin & FIN_68B != 0 {
+        2
+    } else if fin & FIN_LATOPT_NO != 0 {
+        5
     } else {
         0
+    }
+}
+
+/// The advertisement bit of the flit format `fmt` (the {AdvCap.Adapter} / {FinCap.Adapter} data bit of Table 7-10).
+pub fn fmt_bit(fmt: u8) -> u64 {
+    match fmt {
+        1 => ADV_RAW,
+        2 => FIN_68B,
+        4 => FIN_STD_START,
+        5 => FIN_LATOPT_NO,
+        6 => FIN_LATOPT_OPT,
+        _ => FIN_STD_END,
     }
 }
 
@@ -392,6 +419,8 @@ pub struct Adapter {
     pub mismatch: bool,
     /// Defects of the Adapter for the negative tests: corrupt the CRC of the n-th flit sent, skip a sequence number.
     pub flt_crc_at: Option<u64>,
+    /// From the n-th flit on CRC1 of a Format 5 / 6 flit covers bytes 128..241 only instead of 128..253 (UC-AD1).
+    pub flt_crc_short: Option<u64>,
     pub flt_skip_seq_at: Option<u64>,
     /// Reserved byte set in the n-th flit sent / wrong sequence number in the n-th payload flit / an Ack for flits never sent / a replay that skips its first flit / payload in a
     /// NOP flit / wrong FinCap / protocol identifier 2 / Stack Identifier 1 / an extra Management flit, each with a valid CRC.
@@ -458,6 +487,8 @@ pub struct Adapter {
     pds_seen: u64,
     /// Sequence Number Handshake Phase: state, defect, phases completed / timed out, Retrain request towards the Physical Layer, previous RDI status.
     pub shp: Shp,
+    /// The byte layout of the resolved 256B format (Formats 3 .. 6), once the parameters are exchanged.
+    pub lay: Option<Layout>,
     pub flt_shp: Option<ShpFlt>,
     flt_shp_done: bool,
     pub shp_exits: u64,
@@ -474,11 +505,7 @@ impl Adapter {
     /// An Adapter that advertises the flit format `fmt` (1 Raw, 2 68B, 3 Standard 256B End Header) for Streaming (Table 3-10). Raw is advertised together with Retry: Raw wins and
     /// Retry is then not enabled (3.2.1.2).
     pub fn with_format(total: u64, fmt: u8) -> Adapter {
-        let f = match fmt {
-            1 => ADV_RAW,
-            2 => FIN_68B,
-            _ => FIN_STD_END,
-        };
+        let f = fmt_bit(fmt);
         Adapter {
             adv: ADV_STREAM | ADV_RETRY | ADV_STACK0 | f,
             fin: 0,
@@ -506,6 +533,7 @@ impl Adapter {
             replay_timer: 0,
             mismatch: false,
             flt_crc_at: None,
+            flt_crc_short: None,
             flt_skip_seq_at: None,
             flt_rsvd_at: None,
             flt_seq_at: None,
@@ -558,6 +586,7 @@ impl Adapter {
             raw_bad: 0,
             pds_seen: 0,
             shp: Shp::default(),
+            lay: None,
             flt_shp: None,
             flt_shp_done: false,
             shp_exits: 0,
@@ -656,6 +685,7 @@ impl Adapter {
                 {
                     self.fin = resolve(self.adv, pa);
                     self.fmt = fmt_of(self.fin);
+                    self.lay = flit256::layout(self.fmt, Class::Stream);
                     self.rx2.retry = self.fin & ADV_RETRY != 0;
                     // Streaming: no {FinCap.Adapter} is exchanged, each side resolves from the two AdvCaps (3.2.1.2, Table 3-10)
                     if self.fin & ADV_STREAM == 0 || self.flt_fin.is_some() {
@@ -873,7 +903,11 @@ impl Adapter {
 
     /// Payload bytes of a flit of the resolved format (236 for Format 3, 64 for Format 2).
     fn plen(&self) -> usize {
-        if self.fmt == 2 { F2_PAYLOAD } else { PAYLOAD }
+        match (self.fmt, self.lay) {
+            (2, _) => F2_PAYLOAD,
+            (_, Some(l)) => l.payload_len(),
+            _ => PAYLOAD,
+        }
     }
 
     fn pay_hdr(&self, s: u8) -> Hdr {
@@ -1052,12 +1086,15 @@ impl Adapter {
     }
 
     fn on_flit(&mut self, f: &[u8; FLIT]) {
-        if !crc_ok(f) {
+        let lay = self.lay.unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
+        if !lay.crc_ok(f) {
             self.crc_bad();
             return;
         }
-        let h = Hdr::parse(f);
-        self.rx_hdr(h, &|s| (0..PAYLOAD).all(|j| f[j] == stub_byte(s, j)));
+        let (b0, b1) = lay.header(f);
+        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        let pay = lay.payload(f);
+        self.rx_hdr(h, &|s| pay.iter().enumerate().all(|(j, b)| *b == stub_byte(s, j)));
     }
 
     fn on_flit2(&mut self, f: &[u8; F2_FLIT]) {
@@ -1298,45 +1335,56 @@ impl Adapter {
         }
     }
 
-    /// Format 3: one 256B flit when the previous one has gone out.
+    /// Formats 3 .. 6 (256B flits): one flit when the previous one has gone out.
     fn gen_f3(&mut self) {
+        let lay = self.lay.unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
         if let Some(Pick::Flit(p, h)) = self.pick() {
-            let mut f = build(&p, h);
+            let mut f = lay.put_payload(&p);
+            lay.set_header(&mut f, h.pid << 6 | u8::from(h.stack) << 5 | u8::from(h.dlp_kind) << 4 | (h.seq >> 4), h.ftype << 6 | h.an << 4 | (h.seq & 0xf));
+            lay.seal(&mut f);
             self.cnt.flits_tx += 1;
             let n = self.cnt.flits_tx;
             let mut reseal = false;
-            if self.flt_rsvd_at == Some(n) {
-                f[245] = 1;
+            let (fh, rsvd0) = (lay.fh, lay.rsvd.first().map(|r| r.0 + 3));
+            if self.flt_rsvd_at == Some(n)
+                && let Some(r) = rsvd0
+            {
+                f[r] = 1;
                 reseal = true;
             }
             if self.flt_seq_at.is_some_and(|k| n >= k) && !h.is_nop() {
                 self.flt_seq_at = None;
                 // the flit goes out with a sequence number 7 ahead (header only: the retry buffer keeps the right one, the partner Naks the gap and the flit is replayed)
                 let s = (0..7).fold(h.seq, |s, _| next_seq(s));
-                f[OFF_FH] = (f[OFF_FH] & 0xf0) | (s >> 4);
-                f[OFF_FH + 1] = (f[OFF_FH + 1] & 0xf0) | (s & 0xf);
+                f[fh] = (f[fh] & 0xf0) | (s >> 4);
+                f[fh + 1] = (f[fh + 1] & 0xf0) | (s & 0xf);
                 reseal = true;
             }
             if self.flt_nop_payload && h.is_nop() && n > 40 {
-                f[10] = 0x55;
+                f[lay.pos(8)] = 0x55;
                 reseal = true;
                 self.flt_nop_payload = false;
             }
             if self.flt_pid_at.is_some_and(|k| n >= k) && !h.is_nop() {
                 self.flt_pid_at = None;
-                f[OFF_FH] = (f[OFF_FH] & 0x3f) | (2 << 6);
+                f[fh] = (f[fh] & 0x3f) | (2 << 6);
                 reseal = true;
             }
             if self.flt_stack_at.is_some_and(|k| n >= k) && !h.is_nop() {
                 self.flt_stack_at = None;
-                f[OFF_FH] |= 0x20;
+                f[fh] |= 0x20;
                 reseal = true;
             }
             if reseal {
-                seal(&mut f);
+                lay.seal(&mut f);
+            }
+            if self.flt_crc_short.is_some_and(|k| n >= k) && lay.crc1.1 > 114 {
+                let c1 = crc16(&f[128..242]);
+                f[lay.c1_at] = c1 as u8;
+                f[lay.c1_at + 1] = (c1 >> 8) as u8;
             }
             if self.flt_crc_at == Some(n) {
-                f[OFF_CRC] ^= 1;
+                f[lay.c0_at] ^= 1;
             }
             self.txq.extend(f);
             self.idle_ticks = 0;
@@ -1344,7 +1392,9 @@ impl Adapter {
             // an extra flit of type Management (Ack information so that the partner ignores it)
             self.mgmt_done = true;
             self.cnt.flits_tx += 1;
-            let f = build(&[], Hdr { pid: 1, stack: false, dlp_kind: false, ftype: FT_MGMT, an: AN_ACK, seq: 0 });
+            let mut f = lay.put_payload(&[]);
+            lay.set_header(&mut f, 1 << 6, FT_MGMT << 6 | AN_ACK << 4);
+            lay.seal(&mut f);
             self.txq.extend(f);
         } else {
             self.idle_ticks += 1;

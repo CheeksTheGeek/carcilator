@@ -21,6 +21,7 @@ pub mod regs_table;
 pub mod pins;
 pub mod chk;
 pub mod d2d;
+pub mod flit256;
 pub mod fmt2;
 pub mod ifc;
 pub mod rules;

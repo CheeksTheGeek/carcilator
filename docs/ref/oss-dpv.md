@@ -7,7 +7,7 @@ Script: `tools/oss/dpv.sh`, bench `tools/oss/rtl/tb_dpv.sv`. Nothing cloned is c
 
 **Result: PASS** (`OSS dpv: PASS`): the design reads the EDID and the DPCD over AUX, picks 2 lanes at 2.7 Gbit/s, writes the link configuration and trains the link
 (clock recovery on TPS1 with the sink's voltage-swing request, equalization on TPS2, `trainings_ok=1`, 27 AUX bursts), then clears TRAINING_PATTERN_SET. The checker reports
-exactly the documented findings (`DP-A2 DP-D5 DP-L6`, plus `DP-L11` towards a sink that supports TPS3 / TPS4); the run script fails on any other rule ID and on a missing training.
+exactly the documented findings (`DP-A2 DP-D5 DP-L6 DP-M6`, plus `DP-L11` towards a sink that supports TPS3 / TPS4; `DP-M6` is visible since the receiver follows the framing the link configuration wrote, see below); the run script fails on any other rule ID and on a missing training.
 
 ## Search (GitHub, 2026-12-02)
 
@@ -37,6 +37,7 @@ the 3840x2160 YCbCr 4:2:2 stream, which needs 10 M symbol clocks per frame; the 
 | `DP-A2` PreSync (27 times) | every AUX request starts with 16 Manchester zeros (the SYNC pattern) and no pre-charge pulses: 16 zeros where DP2 3.4.1 wants 26 to 32 | design (a sink that locks on the 16 zeros accepts it, which is why it works on the monitors it was tested with) |
 | `DP-D5` EnhancedFraming (1) | LANE_COUNT_SET is written without ENHANCED_FRAME_EN although the DPCD advertises ENHANCED_FRAME_CAP | design: it never uses enhanced framing (its idle pattern is a single BS, not BS BF BF BS) |
 | `DP-L6` HonourAdjust (2) | after the sink's ADJUST_REQUEST asks for voltage swing level 1, the design writes level 0 again to TRAINING_LANEx_SET: its `clock_voltage_*` states walk the swing levels themselves and only read the request in the `clock_adjust` state | design |
+| `DP-M6` ScramblerReset (the first BS sequence; later ones at the design's own cadence) | the idle pattern starts with a BS where DP2 3.1.6 wants an SR (the first sequence after the training), and the SR comes at sequence 283 and every 512 after that: the scrambler of the design is not reset at the start of the stream | design |
 | `DP-L11` PatternSelect (1, only towards a TPS3 / TPS4 sink) | equalization always uses TPS2; the DPCD says TPS3 and TPS4 are supported (DP2 3.5.1.2: use the highest) | design; the second run (`tps12`: a sink without TPS3 / TPS4) shows it gone |
 
 Model limitation, **fixed** (2026-12): the sink model used to return from "training pattern" to "normal" only on `BS BF` (enhanced framing), so this design's idle pattern (a lone BS, VB-ID, Mvid,

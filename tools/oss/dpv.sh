@@ -30,8 +30,8 @@ fail=0
 for cfg in ${CFGS:-caps tps12 dp11 dp11v}; do
   VIDEO=0
   case $cfg in
-    caps)  G="";            EXPECT="DP-A2 DP-D5 DP-L11 DP-L6" ;;
-    tps12) G="-GTPS34=0";   EXPECT="DP-A2 DP-D5 DP-L6" ;;
+    caps)  G="";            EXPECT="DP-A2 DP-D5 DP-L11 DP-L6 DP-M6" ;;
+    tps12) G="-GTPS34=0";   EXPECT="DP-A2 DP-D5 DP-L6 DP-M6" ;;
     # a DPCD 1.1 sink without enhanced framing (the design never uses it): training, then the idle pattern in the default framing (docs/ref/oss-dpv.md)
     dp11)  G="-GTPS34=0 -GDPCD_REV=17 -GENH_FRAME=0"; EXPECT="DP-A2 DP-L6 DP-M6" ;;
     # the same link carrying the design's 800x600 video: the sink judges the stream (framing, MSA, scrambling) and compares every received frame with the stream documented in the

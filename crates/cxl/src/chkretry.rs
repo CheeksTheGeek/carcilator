@@ -35,6 +35,10 @@ pub struct RetryChecker {
     ack_due: [Option<Ps>; 2],
     acked_thru: [u16; 2],
     now: Ps,
+    /// When the flit judged by `tx` started on the wire: an Ack / Nak flit carries the receiver's state of that moment, not of the moment the flit ends (flits arrive meanwhile).
+    pub tx_start: Option<Ps>,
+    /// For each stream the time-stamped values of the reference receiver's last valid flit sequence number.
+    hist: [Vec<(Ps, u16)>; 2],
 }
 
 impl Default for RetryChecker {
@@ -49,7 +53,7 @@ fn same_but_prior(a: &[u8; BODY], b: &[u8; BODY]) -> bool {
 
 impl RetryChecker {
     pub fn new() -> RetryChecker {
-        RetryChecker { r: Reporter::new(), tx: Default::default(), refrx: [Retry256::new(), Retry256::new()], nak_due: [None; 2], ack_due: [None; 2], acked_thru: [1023; 2], now: 0 }
+        RetryChecker { r: Reporter::new(), tx: Default::default(), refrx: [Retry256::new(), Retry256::new()], nak_due: [None; 2], ack_due: [None; 2], acked_thru: [1023; 2], now: 0, tx_start: None, hist: [vec![(0, 1023)], vec![(0, 1023)]] }
     }
 
     /// A flit body put on the link by the end transmitting in direction `d`.
@@ -65,7 +69,10 @@ impl RetryChecker {
                 // an Ack / Nak flit acknowledges the flits of the OTHER direction's stream: the reference receiver of that stream
                 let nak = h.replay_cmd == 2;
                 let rr = &self.refrx[o];
-                let last = rr.last_valid();
+                let last = match self.tx_start {
+                    Some(t0) => self.hist[o].iter().rev().find(|(t, _)| *t <= t0).map_or(rr.last_valid(), |x| x.1),
+                    None => rr.last_valid(),
+                };
                 let ok = if nak { h.seq == last } else { seq_dist(h.seq, last) <= ACK_LAG };
                 self.r.chk(Rule::AckNakFlit, ok, || format!("{d:?} {} flit carries sequence number {}: the last valid flit received is {} (last acknowledged {})", if nak { "Nak" } else { "Ack" }, h.seq, last, self.acked_thru[o]));
                 self.refrx[o].ack_sent_hint();
@@ -149,6 +156,9 @@ impl RetryChecker {
         self.refrx[i].rx(b);
         if self.refrx[i].nak_wanted() && self.nak_due[i].is_none() && self.refrx[i].discarded > before_naks {
             self.nak_due[i] = Some(now + NAK_WINDOW_PS);
+        }
+        if self.refrx[i].last_valid() != before_last {
+            self.hist[i].push((now, self.refrx[i].last_valid()));
         }
         if self.refrx[i].last_valid() != before_last && self.ack_due[i].is_none() {
             self.ack_due[i] = Some(now + ACK_WINDOW_PS);

@@ -223,7 +223,9 @@ impl Monitor {
                 let body = crate::phy256::body_of(&wire, self.lopt);
                 self.flits[d.idx()] += 1;
                 self.x2.feed(X2Ev::Wire(d, wire));
+                self.rt.tx_start = Some(self.blk_start[d.idx()]);
                 let replayed = self.rt.tx(d, &body, now);
+                self.rt.tx_start = None;
                 let ty = if replayed { 4 } else { body[0] >> 6 };
                 match ty {
                     4 => self.x2.feed(X2Ev::Replay(d, body)),

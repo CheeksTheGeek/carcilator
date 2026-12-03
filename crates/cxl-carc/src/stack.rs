@@ -107,7 +107,8 @@ pub struct Faults {
     /// device: the GPF response carries a reserved Parameter bit (GP1).
     pub gpf_bad_param: bool,
     /// Every memory read the host program issues is followed at once by a second read of the next register (its completion is not waited for): two non-posted requests
-    /// are outstanding, so the device has two TLPs in flight (the replay of both after a Nak is what CXL-DL6 judges).
+    /// are outstanding, so the device has two TLPs in flight (the replay of both after a Nak is what CXL-DL6 judges); every CXL.mem read is followed by a second one
+    /// for the next 256 B (two flits in flight: CXL-XF18).
     pub pipe_mmio: bool,
 }
 
@@ -678,6 +679,13 @@ impl Host {
             m.id = tag;
             m.addr = hpa;
             lsend(h, m, None);
+            if self.pipe {
+                // a second read at once (its answer is not waited for): the device answers two requests back to back, two flits in flight
+                let mut m2 = m;
+                m2.id = tag ^ 0x400;
+                m2.addr = hpa + 256;
+                lsend(h, m2, None);
+            }
         }
         self.mem_inflight = Some((hpa, wr, tag));
     }

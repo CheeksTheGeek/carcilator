@@ -362,3 +362,42 @@ fn gpf_timeout_limit() {
         assert_eq!(c.r.ids(), want, "late by {late}");
     }
 }
+
+/// Clean flows that reach the checks the negatives only exercise failing: a GPF exchange in order (Phase 1, response, Phase 2, response) and the RETRY.Ack of a viral agent
+/// with the status set.
+#[test]
+fn clean_gpf_and_viral_flows() {
+    use cxl::iochk::*;
+    use pcie_flit::tlp::FmTlp;
+    let msg = |op: u8, param: u16, gtype: u8| {
+        let mut pl = [0u8; 16];
+        pl[0] = op;
+        pl[2] = param as u8;
+        pl[3] = (param >> 8) as u8;
+        pl[4] = gtype;
+        FmTlp::message(0x0200, 0x7E, 4, &pl, 0x1E98_0000, 0x0000_0068).encode().expect("tlp")
+    };
+    let mut c = IoChecker::new();
+    c.feed(IoEv::Tlp(Dir::Dn, msg(6, 1, 2)));
+    c.feed(IoEv::Tlp(Dir::Up, msg(6, 0, 0)));
+    c.feed(IoEv::Tlp(Dir::Dn, msg(6, 1, 0)));
+    c.feed(IoEv::Tlp(Dir::Up, msg(6, 0, 0)));
+    assert!(c.r.is_clean(), "{:?}", c.r.ids());
+
+    let dn = Dir::Dn;
+    let up = Dir::Up;
+    let mut c = default_init();
+    c.feed(LlEv::Viral(dn));
+    let mut bad = proto(dn, hdr(), empty_slots(dn));
+    bad[64] ^= 0xFF;
+    tx(&mut c, dn, bad);
+    for _ in 0..5 {
+        c.feed(LlEv::Rx(up, Some(ctl(CtlKind::RetryFrame))));
+    }
+    c.feed(LlEv::Rx(up, Some(ctl(CtlKind::RetryReq { eseq: 3, num_retry: 0, num_phy_reinit: 0 }))));
+    for _ in 0..5 {
+        tx(&mut c, dn, ctl(CtlKind::RetryFrame));
+    }
+    tx(&mut c, dn, ctl(CtlKind::RetryAck { empty: false, viral: true, num_retry: 0, wr_ptr: 4, eseq: 3, num_free_buf: 0 }));
+    assert!(c.r.is_clean(), "{:?}", c.r.ids());
+}

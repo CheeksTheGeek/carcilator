@@ -10,7 +10,7 @@ cleanflows link68 link256 armux port io tl hdm`). The mutants (`src/mutation.rs`
 | `<ID>:th:<i>:+1/-1` | threshold `i` of the rule (a `th(...)` hook: a timed limit, a count, a table entry) is moved by one |
 | `<ID>:skip:<i>` | sub-condition `i` of the rule is deleted |
 
-Result of the last run (426 mutants): **386 killed, 10 survived, 30 not applicable, 0 unexplained.** Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
+Result of the last run (round 2, 455 mutants, the suites now include `switch`): **411 killed, 10 survived, 34 not applicable, 0 unexplained.** Round 2 added the rules XF13 XF14 GP1..GP5 VR1 VR2 SW1..SW3 (and the hooks `th(CXL-VR1)`, `th(CXL-GP3)`, `skip(CXL-XF13)`); the pairs `viral_window_limit`, `gpf_timeout_limit`, `clean_gpf_and_viral_flows` in `tests/limits.rs` kill their threshold and `:on` mutants. Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
 is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 40 others are explained here, and each explanation is a property the tests prove, not an assertion.
 
 ## Not applicable (30): `:on` of a rule that only reports through `fail`
@@ -18,7 +18,7 @@ is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 40 o
 The rules below are judged at sites that call `Reporter::fail` (the condition is the control flow around the call), so there is no `chk` condition for `:on` to force false; the
 marker file shows the mutated spot was never reached. Their `:off` mutants are killed, i.e. every one of them is caught by its negative scenario, and their `fail` sites are
 reached by it (checked by grep: none of the 30 has a `chk(Rule::<Name>, ...)` site in `src/`):
-`AM7 AM8 AM12 AM14 AM18 AM19 AM20 AM22 AM23 CA14 CM9 DV3 DV6 DV7 FL3 FL7 FL8 FL9 FL11 LL1 LL2 LL3 LL4 LL11 RT2 RT8 XF5 XF8 XF9 XF12`.
+`AM7 AM8 AM12 AM14 AM18 AM19 AM20 AM22 AM23 CA14 CM9 DV3 DV6 DV7 FL3 FL7 FL8 FL9 FL11 LL1 LL2 LL3 LL4 LL11 RT2 RT8 XF5 XF8 XF9 XF12`, and from round 2 `GP3 GP5 SW3 VR1` (GP3 and VR1 report through `fail` at a timeout / window site, GP5 and SW3 are single `fail` sites).
 
 ## Equivalent mutants (10 survivors)
 

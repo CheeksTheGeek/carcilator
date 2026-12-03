@@ -182,11 +182,18 @@ impl Foreign for DmPort {
         let ad_fault = init.plusarg("DP_ADFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) != 0;
         // an adaptor that is not plugged still needs a device object: a DVI one (it never answers at 80h)
         let mut dev = AdaptorDdc::new(adaptor.unwrap_or(Adaptor::Dvi), ad_fault && adaptor.is_some(), &edid);
-        // `+DP_ADAPTYPE=2`: a type 2 adaptor reporting `+DP_MAXCLK=n` (units of 5 MHz, default 60 = 300 MHz) in register 1Dh
-        let ty2 = pa("DP_ADAPTYPE=", 1) == 2;
-        let maxclk = pa("DP_MAXCLK=", 60) as u8;
-        if ty2 {
-            dev = dev.type2(maxclk);
+        // `+DP_ADAPTYPE=2`: a type 2 adaptor (REG_ADAPTOR_ID A0h), `=3` an LSPCON (A8h), reporting `+DP_MAXCLK=n` (decimal, units of 2.5 MHz, default 120 = 300 MHz; 66 = 0x42 = 165 MHz,
+        // 136 = 0x88 = 340 MHz, 0 and 255 report no limit) in register 1Dh (Linux drm_dp_dual_mode_helper, defined here: DP++ standard not in hand); `+DP_ADAID=n` (decimal) sets
+        // REG_ADAPTOR_ID to any value (a source takes everything but 160 / 168 for a type 1 adaptor); `+DP_ADAPTYPE=1` (default) reads 00h.
+        let maxclk = pa("DP_MAXCLK=", 120) as u8;
+        let adaid = match pa("DP_ADAPTYPE=", 1) {
+            2 => Some(dp::dual::ADAPTOR_ID_TYPE2),
+            3 => Some(dp::dual::ADAPTOR_ID_LSPCON),
+            _ => None,
+        }
+        .or_else(|| init.plusarg("DP_ADAID=").and_then(|v| v.parse::<u8>().ok()));
+        if let Some(id) = adaid {
+            dev = dev.with_adaptor_id(id, maxclk);
         }
         let pin = |n: &str, d: u32| init.plusarg(n).and_then(|v| v.parse::<u32>().ok()).unwrap_or(d) != 0;
         DmPort {
@@ -211,7 +218,10 @@ impl Foreign for DmPort {
             adaptor,
             dev,
             edid,
-            chk: if ty2 { DmChk::new(adaptor).with_type(AdaptorType::Type2, maxclk) } else { DmChk::new(adaptor) },
+            chk: match adaid {
+                Some(id) => DmChk::new(adaptor).with_adaptor_id(id, maxclk),
+                None => DmChk::new(adaptor),
+            },
             dec: Decoder::default(),
             pin13_h: pin("DP_PIN13=", 0),
             pin14_h: pin("DP_PIN14=", 0),
@@ -314,6 +324,10 @@ impl Foreign for DmPort {
         self.mode_v = mode_v;
         // the TMDS stream of a source in DVI / HDMI mode: started (or refused), and the clock the link receiver measured on the wire judged against the adaptor's limit
         if u(self.i_tmds_en) & 1 != 0 {
+            if !self.tmds_seen {
+                // the source starts its TMDS output: the adaptor's TMDS_OEN bit 0 (TMDS_DISABLE) must be 0 by now
+                self.chk.tmds_output(t, self.dev.id.beh.tmds_disabled());
+            }
             self.tmds_seen = true;
         }
         if u(self.i_tmds_ref) & 1 != 0 {

@@ -11,9 +11,9 @@
 //   and waits 1 s for the upstream device to write 1 to the bit over the AUX_CH. Faults: 10 (HPD falls although the request was cleared in time), 11 (HPD stays asserted after the 1 s), 12 (the clear
 //   is acknowledged but the bit stays set), 13 (HPD de-asserted after 0.5 s, before the upstream device's 1 s ended), 14 (the AUX replies have 20 preamble zeros).
 // The clock is 0.5 us (CPU = 2 clocks per us): one Manchester half bit of the AUX_CH per clock.
-// DVI / HDMI mode (README section 37): after the ID and the EDID the source reads the adaptor type (register 10h) and, from a type 2 adaptor, the maximum TMDS clock (1Dh, units of 5 MHz), compares
-//   TMDS_KHZ with the limit (type 1: 165 MHz; type 2: the register times 5 MHz, at most 340 MHz), enables the adaptor's TMDS outputs (register 20h = 0) and starts the TMDS output, or keeps it off.
-//   fault 15: the source ignores the limit.
+// DVI / HDMI mode (README section 37): after the ID and the EDID the source reads the adaptor type (register 10h) and, from a type 2 adaptor, the maximum TMDS clock (1Dh, units of 2.5 MHz; an LSPCON, A8h, also), compares
+//   TMDS_KHZ with the limit (type 1, and any ID but A0h / A8h: 165 MHz; type 2: the register times 2.5 MHz, 00h / FFh: 165 MHz, at most 340 MHz), enables the adaptor's TMDS outputs (register 20h bit 0 = 0, type 2 only) and starts the TMDS output, or keeps it off.
+//   fault 15: the source ignores the limit; 16: the TMDS outputs are never enabled (20h not written); 17: 20h is written with 1 (disabled). Register map: Linux drm_dp_dual_mode_helper (defined here: DP++ standard not in hand).
 // fault (sink):   6 HPD before the discovery; 7 DMSINK_TERM 3.0 V in DVI / HDMI mode; 8 DDC capacitance 35 pF; 9 DP_PWR output decision inverted.
 `timescale 1ps/1ps
 
@@ -148,9 +148,9 @@ module dp_dm #(
 
   reg done_seq;            // the sequence ended (STOP sent or aborted)
 
-  // the TMDS clock limit of the adaptor behind the source (kHz): a DVI cable adaptor and a type 1 adaptor 165 MHz, a type 2 adaptor the register times 5 MHz (a zero register: 165 MHz), at most 340 MHz
-  wire [19:0] reg_khz = {12'd0, maxreg} * 20'd5000;
-  wire [19:0] lim_khz = (type2 && maxreg != 8'd0) ? ((reg_khz > 20'd340000) ? 20'd340000 : reg_khz) : 20'd165000;
+  // the TMDS clock limit of the adaptor behind the source (kHz): a DVI cable adaptor and a type 1 adaptor 165 MHz, a type 2 adaptor or an LSPCON the register times 2.5 MHz (00h or FFh: 165 MHz), at most 340 MHz
+  wire [19:0] reg_khz = {12'd0, maxreg} * 20'd2500;
+  wire [19:0] lim_khz = (type2 && maxreg != 8'd0 && maxreg != 8'hff) ? ((reg_khz > 20'd340000) ? 20'd340000 : reg_khz) : 20'd165000;
 
   // ---- sequencer ----------------------------------------------------------------------------------------------------------
   initial begin
@@ -238,8 +238,8 @@ module dp_dm #(
       T_TYPE: begin seq <= 2'd2; ro <= 8'h10; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_TYPEW; end
       T_TYPEW: if (done_seq) begin
         done_seq <= 1'b0;
-        type2 <= (rdv == 8'ha0);
-        top <= (rdv == 8'ha0) ? T_MAXC : T_MODE;
+        type2 <= (rdv == 8'ha0) || (rdv == 8'ha8);
+        top <= (rdv == 8'ha0 || rdv == 8'ha8) ? T_MAXC : T_MODE;
       end
       T_MAXC: begin seq <= 2'd2; ro <= 8'h1d; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_MAXW; end
       T_MAXW: if (done_seq) begin done_seq <= 1'b0; maxreg <= rdv; top <= T_MODE; end
@@ -262,7 +262,9 @@ module dp_dm #(
       // DVI / HDMI mode: the TMDS clock against the limit of the adaptor; the TMDS outputs of an HDMI adaptor are enabled (register 20h = 0) before the stream starts
       T_LIM: begin
         if ((TMDS_KHZ <= lim_khz) || fault == 8'd15) begin
-          if (hdmi_id) begin seq <= 2'd3; ro <= 8'h20; wd <= 8'h00; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_LIMW; end
+          // TMDS_OEN (20h) bit 0 = TMDS_DISABLE: 0 enables the outputs. A type 1 adaptor has no such register (nothing is written); fault 16: the enable is never written, fault 17: the
+          // wrong polarity is written (1 = disabled)
+          if (hdmi_id && type2 && fault != 8'd16) begin seq <= 2'd3; ro <= 8'h20; wd <= (fault == 8'd17) ? 8'h01 : 8'h00; pc <= 6'd0; cel <= 4'd0; qn <= 2'd0; qc <= 4'd0; nack <= 1'b0; nrd <= 5'd0; done_seq <= 1'b0; run <= 1'b1; top <= T_LIMW; end
           else begin tmds_en <= 1'b1; top <= T_END; end
         end else begin tmds_ref <= 1'b1; top <= T_END; end
         cnt <= 16'd0;

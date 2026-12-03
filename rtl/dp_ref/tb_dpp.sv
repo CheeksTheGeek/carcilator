@@ -6,7 +6,7 @@
 //   hdmi_src (the HDMI 1.4 / DVI 1.0 transmitter of rtl/hdmi_ref, started by the source's TMDS enable) -> the adaptor's TMDS channels (lane 0 channel 2, lane 1 channel 1, lane 2 channel 0, lane 3 the
 //   clock, DPIG 5.1.1) -> hdmi_link_sink (the HDMI sink: frames, InfoFrames, audio, the rule checker HDMI-*; it measures the TMDS clock and ends the run)
 //
-//   +DP_ADAPTOR=n   0 none, 1 HDMI cable adaptor, 2 DVI cable adaptor     +DP_ADAPTYPE=2 [+DP_MAXCLK=n]  a type 2 adaptor reporting n x 5 MHz     +FAULT=n  source fault (dp_dm.sv; 15: the limit is ignored)
+//   +DP_ADAPTOR=n   0 none, 1 HDMI cable adaptor, 2 DVI cable adaptor     +DP_ADAPTYPE=2|3 [+DP_MAXCLK=n]  a type 2 adaptor / an LSPCON reporting n x 2.5 MHz     +DP_ADAID=n  any REG_ADAPTOR_ID (decimal)     +FAULT=n  source fault (dp_dm.sv; 15: the limit is ignored, 16 / 17: TMDS_OEN)
 //   +HFAULT=n       fault of the HDMI transmitter (hdmi_src, the numbers of tb_hdmi.sv)       +DP_ADFAULT=1  adaptor fault
 // Build-time: TMDS_HZ (the TMDS clock; dp_dm wants TMDS_HZ / 1000 kHz), MODE / AVI_REQ / FS (the HDMI link checker; a DVI build is MODE=2 AVI_REQ=0 FS=0), the raster.
 // Output: "DP E2E PASS|FAIL" and "DP RULES <ids>" (the dual-mode fixture), then "HDMI E2E PASS|FAIL" and "HDMI RULES <ids>" (the link sink, which ends the run); a source that refuses the

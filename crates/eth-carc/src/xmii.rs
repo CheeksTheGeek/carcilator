@@ -12,6 +12,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use eth::gmii::GmiiMon;
 use eth::mac::{Dir, MacCfg, MacChecker, MaxSize, WireFrame};
 use eth::mii::{MiiMon, Side};
+use eth::ptp::{PtpCfg, PtpChecker};
 use eth::sched::{Sched, Who};
 
 /// The part both monitors share: MAC checking, schedule comparison, the closing lines.
@@ -19,12 +20,13 @@ struct Run {
     rep: Reporter,
     sched: Sched,
     mac: MacChecker,
+    ptp: Option<PtpChecker>,
     want: usize,
     seen: usize,
     cool: u64,
     last: u64,
     why: Vec<String>,
-    printed: [usize; 4],
+    printed: [usize; 5],
     done: bool,
     started: bool,
     o_viol: usize,
@@ -45,12 +47,13 @@ impl Run {
             rep: Reporter::new(init),
             sched: Sched::load(),
             mac: MacChecker::one(cfg),
+            ptp: (param(init, "PTP", 0) != 0).then(|| PtpChecker::new(PtpCfg::default())),
             want: param(init, "FRAMES", 1) as usize,
             seen: 0,
             cool: param(init, "COOL", 40) as u64,
             last: 0,
             why: Vec::new(),
-            printed: [0; 4],
+            printed: [0; 5],
             done: false,
             started: false,
             o_viol: idx_out(init, "viol"),
@@ -65,6 +68,10 @@ impl Run {
             self.last = cycles;
             let i = self.seen;
             self.seen += 1;
+            if let Some(p) = &mut self.ptp {
+                p.frame(&f);
+                continue;
+            }
             match self.sched.frame(Who::A, i) {
                 Some(want) if want.octets() == f.body => {}
                 Some(_) => self.why.push(format!("frame {i} differs from the schedule ({} octets seen)", f.body.len())),
@@ -75,19 +82,36 @@ impl Run {
 
     /// Finish the run once the frames are in and the line was quiet for `cool` clocks.
     fn finished(&mut self, io: &mut Io<'_>, cycles: u64, counters: String, extra: Vec<String>) {
-        if self.done || self.seen < self.want || cycles < self.last + self.cool {
+        // the PTP run ends when the line has been quiet for `cool` clocks (a fault may drop a frame); the plain run when the scheduled frames are in
+        let enough = if self.ptp.is_some() { self.seen > 0 } else { self.seen >= self.want };
+        if self.done || !enough || cycles < self.last + self.cool {
             return;
         }
         self.done = true;
+        let mut counters = counters;
+        if let Some(p) = &mut self.ptp {
+            p.finish(u64::MAX / 2);
+            counters.push_str(&format!(" sync={} sync2={} followup={}", p.counts[0], p.counts[1], p.counts[2]));
+        }
+        if let Some(p) = &self.ptp {
+            report_new(io, &mut self.rep, &p.log, &mut self.printed[4]);
+        }
         let mut why = std::mem::take(&mut self.why);
         why.extend(extra);
-        if self.seen != self.want {
+        if self.ptp.is_none() && self.seen != self.want {
             why.push(format!("{} frames seen, {} expected", self.seen, self.want));
         }
         let counters = format!("frames={} {counters} rules=[{}]", self.seen, self.rep.counts());
         let name = self.rep.name.clone();
         let res = if why.is_empty() { Ok(counters) } else { Err(format!("{} ({counters})", why.join("; "))) };
         finish(io, "ETH", &name, res);
+    }
+
+    /// Print the PTP violations not yet printed (the run has no frame to compare, the checker is the verdict).
+    fn ptp_report(&mut self, io: &mut Io<'_>) {
+        if let Some(p) = &self.ptp {
+            report_new(io, &mut self.rep, &p.log, &mut self.printed[4]);
+        }
     }
 
     fn outputs(&self, io: &mut Io<'_>) {
@@ -124,12 +148,16 @@ impl Foreign for EthGmiiMon {
                 let d = io.input_u64(self.i[3]) as u8;
                 let (clk, en, er) = (bit(io, self.i[0], false), bit(io, self.i[1], false), bit(io, self.i[2], false));
                 self.mon.eval(t, clk, en, er, d, !x);
+                if en {
+                    self.run.last = self.mon.cycles;
+                }
                 let fr = self.mon.take_frames();
                 self.run.frames(fr, self.mon.cycles);
                 let r = &mut self.run;
                 report_new(io, &mut r.rep, &r.mac.log, &mut r.printed[0]);
                 report_new(io, &mut r.rep, &self.mon.log, &mut r.printed[1]);
                 report_new(io, &mut r.rep, &self.mon.pins, &mut r.printed[2]);
+                self.run.ptp_report(io);
                 let extra = if self.mon.pins.is_empty() { vec![] } else { vec!["X / Z on the GMII pins".to_string()] };
                 self.run.finished(io, self.mon.cycles, format!("clocks={}", self.mon.cycles), extra);
             }
@@ -169,12 +197,16 @@ impl Foreign for EthMiiMon {
                 let d = io.input_u64(self.i[3]) as u8;
                 let (clk, en, er) = (bit(io, self.i[0], false), bit(io, self.i[1], false), bit(io, self.i[2], false));
                 self.mon.eval(t, clk, en, er, d, !x);
+                if en {
+                    self.run.last = self.mon.cycles;
+                }
                 let fr = self.mon.take_frames();
                 self.run.frames(fr, self.mon.cycles);
                 let r = &mut self.run;
                 report_new(io, &mut r.rep, &r.mac.log, &mut r.printed[0]);
                 report_new(io, &mut r.rep, &self.mon.log, &mut r.printed[1]);
                 report_new(io, &mut r.rep, &self.mon.pins, &mut r.printed[2]);
+                self.run.ptp_report(io);
                 let extra = if self.mon.pins.is_empty() { vec![] } else { vec!["X / Z on the MII pins".to_string()] };
                 self.run.finished(io, self.mon.cycles, format!("clocks={}", self.mon.cycles), extra);
             }

@@ -111,3 +111,32 @@ block (`10`) is 0b01; `payload` bit 0 is the first payload bit sent (a field is 
 References: `rtl/eth_ref/eth_pcs_tx.sv` (encoder + scrambler, faults 40 .. 46), `eth_pcs_rx.sv` (lock, BER monitor, descrambler, decoder, test pattern checker, faults 50 .. 52),
 `eth_pcs_fn.svh` (the block functions), testbenches `tb_pcs.sv` (transmit side against `EthPcsMon`) and `tb_pcsrx.sv` (receive side against `EthPcsSrc`). The lock / BER limits are tested at the
 limit and one outside both in `crates/eth/tests/pcs.rs` (63 / 64 valid headers, 15 / 16 invalid in 64, 15 / 16 per window) and under Carcilator (`pcslose`, `pcskeep`, `pcsber`, `pcsber15`).
+
+## 4. IEEE 1588 timestamping at the xMII (1588-2019, 802.3-2022 Clause 90)
+
+* **Timestamp point** (1588-2019 7.3.4.1): "the beginning of the first symbol after the start of frame delimiter". At every xMII that is octet 8 of the frame (Start / first preamble octet = 0, SFD = 7):
+  `WireFrame::t_ts`. At the XGMII it is lane 0 of the third 32-bit transfer when Start is on lane 0 (lane 4 of the fourth when on lane 4), time column + (lane + 8) x 800 ps; at the GMII the
+  sample of the 9th octet; at the MII the sample of the first nibble of the 9th octet (16 clocks after the first preamble nibble). The monitors take a column / byte / nibble at the clock
+  edge that samples it (a data pin launched at edge k is seen at edge k + 1), so the observation plane is the sampling plane; `ptp::timestamp_point(frame, ref_offset_ps)` adds the constant
+  between the observation plane and the reference plane (7.3.4.2: "messageTimestampPointLatency").
+* **802.3 Clause 90**: the TS_TX / TS_RX indications are generated "only when the SFD is detected" (90.5.1, 90.5.2): `ptp::ts_indications` returns one time per frame whose SFD octet is the valid
+  0xD5, at the SFD (a corrupt SFD gets none). MAC Merge (Clause 99, SMD-E / SMD-S) is out of scope. The data delay registers of 90.7 are in the PHY model: PCS capability 3.1800 (bits 1 and 0:
+  transmit and receive delay reported) and 3.1801 .. 3.1808 (maximum then minimum, lower then upper 16 bits, transmit then receive; unit ns; read only). The values (7 ns maximum, 6 ns
+  minimum: one 6.4 ns block) are **defined here** for the reference PCS.
+* **Messages** (13.3 .. 13.8): the 34-octet header (Table 35: majorSdoId / messageType, minorVersionPTP / versionPTP = 2, messageLength, domainNumber, minorSdoId, flagField, correctionField, messageTypeSpecific,
+  sourcePortIdentity, sequenceId, controlField, logMessageInterval) with Sync / Delay_Req (originTimestamp, 44 octets), Follow_Up (preciseOriginTimestamp, 44), Delay_Resp (receiveTimestamp +
+  requestingPortIdentity, 54). A Timestamp is 48-bit seconds + 32-bit nanoseconds below 10^9 (5.3.3); the correctionField is nanoseconds x 2^16 (13.3.2.9: 2.5 ns is 0x28000). Over Ethernet
+  (Annex E) the message is the whole client data, EtherType 0x88F7, destination 01-1B-19-00-00-00 (01-80-C2-00-00-0E for peer delay). Peer delay messages, Announce, Signaling and Management are not
+  generated (the header rules apply to them); a message with TLVs is reported by ETH-T3 (messageLength must be the fixed length: defined here).
+* **Rules** ETH-T1 .. T8: transport (T1), version (T2), length (T3), header fields (T4: twoStepFlag only in Sync, reserved flag bits, controlField 0, messageTypeSpecific 0, Delay_Req interval 0x7F),
+  timestamp range (T5), one-step origin timestamp (T6), two-step flag / Follow_Up pairing and precise origin (T7), Delay_Resp echo and receive timestamp (T8). The tolerance between a timestamp
+  carried in a message and the time the frame passed the timestamp point is **1 ps** (defined here: the rounding of the 2^-16 ns correctionField unit); the Follow_Up window and the Delay_Resp
+  window are 1 ms (defined here: the specification names none), counted between timestamp points. `delay_ps` models the wire between the two observation planes (the responder's timestamp point is that much later).
+* **One-step**: the originTimestamp carries the whole nanoseconds of the time of the timestamp point and the sub-nanosecond remainder goes into the correctionField (the frame's FCS is recomputed
+  after the timestamp is inserted: the reference does so, and a test checks it). **Two-step**: Sync with twoStepFlag and zero originTimestamp, then a Follow_Up of the same sequenceId carrying the
+  time of the Sync's timestamp point. **Delay request-response** (11.3): the master answers a Delay_Req with its receive time, so the slave can compute meanPathDelay = ((t2 - t1) + (t4 - t3)) / 2
+  and offsetFromMaster = (t2 - t1) - meanPathDelay (`ptp::offset_and_delay`, with the corrections of the messages subtracted).
+* The references: `eth_mac.sv` with PTPK = 1 (master: patches the one-step Sync with `$time` + 6400 ps + (lane + 8) x 800 ps, i.e. the monitor's sampling time of octet 8; the slave's Delay_Req is
+  answered with the time the master's receive side saw its octet 8), `eth_xmii_tx.sv` (GMII / MII master: one-step and two-step Sync, Follow_Up; time = `$time` + period x (1 + 8 x clocks per octet)).
+  The faults 60 .. 68 break exactly one of T1 .. T8 each (see `tb_ptp.sv`); the runs `ptp` (XGMII), `ptpgmii`, `ptpmii` in `tools/eth/run_all.sh` check the timestamps to the picosecond at all
+  three interfaces.

@@ -295,3 +295,15 @@ fn pcs_status_registers_follow_the_pcs() {
     assert_eq!(m.frames[2].data, 0x2040);
     let _ = Mgmt { c45: true, op: 0, phy: 0, reg: 0, data: 0 };
 }
+
+#[test]
+fn timesync_pcs_registers_report_the_data_delay() {
+    // 45.2.3.67: bits 1 and 0 say the transmit and receive path delays are reported; 3.1801 .. 3.1808: max (lower, upper) then min (lower, upper), transmit then receive
+    let mut p = MdioPhy::new(5);
+    assert_eq!(read45(&mut p, 3, 1800, 3), 0x0003);
+    let v: Vec<u16> = (1801..=1808).map(|a| read45(&mut p, 3, a, 3)).collect();
+    assert_eq!(v, [7, 0, 6, 0, 7, 0, 6, 0]);
+    // read only: a write is ignored
+    run(&seq(&[(true, 0, 5, 3, 1801), (true, 1, 5, 3, 99)]), &mut p, NOMINAL);
+    assert_eq!(read45(&mut p, 3, 1801, 3), 7);
+}

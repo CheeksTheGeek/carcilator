@@ -4,13 +4,15 @@
 //! is the transmit side of station A, B to A its receive side, so a PAUSE or PFC sent by B inhibits the frames of A). After `FRAMES_A` / `FRAMES_B` frames and a
 //! cooldown it compares every frame bit for bit with the schedule (`tools/eth/sched.txt`) and prints the closing lines (`ETH E2E PASS|FAIL`, `ETH RULES [..] ids`).
 //!
-//! Parameters: `FRAMES_A`, `FRAMES_B` (frames each station sends), `MAXSZ` (0 basic, 1 Q-tagged, 2 envelope), `RXB` (1: judge the B to A direction with the receive side
+//! `PTP` = 1: the PTP run (sections [PA] / [PB] of the schedule): the frames are not compared bit for bit (their timestamps depend on the time) but judged by the PTP checker
+//! (rules ETH-T*); the run ends when the stations signal `ext_done`. Parameters: `FRAMES_A`, `FRAMES_B` (frames each station sends), `MAXSZ` (0 basic, 1 Q-tagged, 2 envelope), `RXB` (1: judge the B to A direction with the receive side
 //! gap rule ETH-X8 instead of the deficit idle count), `COOL` (columns of cooldown), `TIME_UNIT_FS`. Plusarg `+ETH_QUIET`.
 
 use crate::common::{Reporter, finish, idx_in, idx_out, param, report_new};
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use eth::frame;
 use eth::mac::{Dir, MacCfg, MacChecker, MaxSize};
+use eth::ptp::{PtpCfg, PtpChecker};
 use eth::rules::{Log, PinRule};
 use eth::sched::{Sched, Who};
 use eth::xgmii::{Col, XgmiiCfg, XgmiiChecker};
@@ -23,6 +25,9 @@ pub struct EthXgmiiLink {
     pins: Log<PinRule>,
     pins_printed: usize,
     mac: MacChecker,
+    ptp: Option<PtpChecker>,
+    ptp_printed: usize,
+    i_ext: usize,
     done: bool,
     started: bool,
     i_a: [usize; 2],
@@ -61,6 +66,9 @@ impl Foreign for EthXgmiiLink {
             pins: Log::default(),
             pins_printed: 0,
             mac: MacChecker::one(cfg),
+            ptp: (param(init, "PTP", 0) != 0).then(|| PtpChecker::new(PtpCfg::default())),
+            ptp_printed: 0,
+            i_ext: idx_in(init, "ext_done"),
             done: false,
             started: false,
             i_a: [idx_in(init, "a_d"), idx_in(init, "a_c")],
@@ -104,8 +112,9 @@ impl Foreign for EthXgmiiLink {
                     self.pins.report(PinRule::Unknown, t, "X / Z on an XGMII pin".into());
                 }
                 self.drain(io);
+                let ready = if self.ptp.is_some() { !io.input_has_x(self.i_ext) && io.input_u64(self.i_ext) & 1 != 0 } else { self.seen[0] >= self.want[0] && self.seen[1] >= self.want[1] };
                 match self.cool_left {
-                    None if self.seen[0] >= self.want[0] && self.seen[1] >= self.want[1] => self.cool_left = Some(self.cool),
+                    None if ready => self.cool_left = Some(self.cool),
                     Some(0) => {
                         self.done = true;
                         self.conclude(io);
@@ -138,6 +147,10 @@ impl EthXgmiiLink {
                         _ => {}
                     }
                 }
+                if let Some(p) = &mut self.ptp {
+                    p.frame(&f);
+                    continue;
+                }
                 match self.sched.frame(who, i) {
                     Some(want) if want.octets() == f.body => {}
                     Some(_) => self.why.push(format!("station {who:?} frame {i} differs from the schedule ({} octets seen)", f.body.len())),
@@ -148,19 +161,28 @@ impl EthXgmiiLink {
         }
         report_new(io, &mut self.rep, &self.mac.log, &mut self.mac_printed);
         report_new(io, &mut self.rep, &self.pins, &mut self.pins_printed);
+        if let Some(p) = &self.ptp {
+            report_new(io, &mut self.rep, &p.log, &mut self.ptp_printed);
+        }
     }
 
     fn conclude(&mut self, io: &mut Io<'_>) {
         let mut why = std::mem::take(&mut self.why);
+        let mut ptp_counts = String::new();
+        if let Some(p) = &mut self.ptp {
+            p.finish(u64::MAX / 2);
+            report_new(io, &mut self.rep, &p.log, &mut self.ptp_printed);
+            ptp_counts = format!(" sync={} sync2={} followup={} delay_req={} delay_resp={}", p.counts[0], p.counts[1], p.counts[2], p.counts[3], p.counts[4]);
+        }
         for n in 0..2 {
-            if self.seen[n] != self.want[n] {
+            if self.ptp.is_none() && self.seen[n] != self.want[n] {
                 why.push(format!("station {} sent {} frames, expected {}", if n == 0 { 'A' } else { 'B' }, self.seen[n], self.want[n]));
             }
         }
         if self.x_cols > 0 {
             why.push(format!("{} columns with X / Z on the pins", self.x_cols));
         }
-        let counters = format!("a_frames={} b_frames={} pause={} pfc={} clocks={} rules=[{}]", self.seen[0], self.seen[1], self.pause_frames, self.pfc_frames, self.clocks, self.rep.counts());
+        let counters = format!("a_frames={} b_frames={} pause={} pfc={} clocks={} {} rules=[{}]", self.seen[0], self.seen[1], self.pause_frames, self.pfc_frames, self.clocks, ptp_counts, self.rep.counts());
         let name = self.rep.name.clone();
         let res = if why.is_empty() { Ok(counters) } else { Err(format!("{} ({counters})", why.join("; "))) };
         finish(io, "ETH", &name, res);

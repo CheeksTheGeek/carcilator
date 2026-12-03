@@ -35,6 +35,8 @@ lim|P7.window
 lim|P8.sh_cnt
 lim|P8.sh_invalid
 lim|P9.ber_cnt
+lim|T3.len
+lim|T6.tol_ps
 lim|X7.dic
 lim|X7.ifg
 lim|X8.min
@@ -100,4 +102,12 @@ off|ETH-P7
 off|ETH-P8
 off|ETH-P9
 off|ETH-P10
+off|ETH-T1
+off|ETH-T2
+off|ETH-T3
+off|ETH-T4
+off|ETH-T5
+off|ETH-T6
+off|ETH-T7
+off|ETH-T8
 off|ETH-U1

@@ -105,6 +105,21 @@ MDIO management frames and timing (`eth::rules::MdioRule`, `eth::mdio`), Clause 
 | ETH-P9 | HiBer | 49.2.13.3 Figure 49-15, 49.2.13.2.5 | hi_ber is set when 16 invalid sync headers are counted within a 125 us window and cleared at the end of the first window with fewer (judged against the state diagram model on the same headers, window length checker parameter) |
 | ETH-P10 | TestPattern | 49.2.12, 49.2.8 | in pseudo-random test pattern mode the test-pattern error counter counts blocks that differ from the data pattern or its inverse, except the first of each 128-block window |
 
+## PTP
+
+IEEE 1588 messages over Ethernet and timestamp correctness at the xMII (`eth::rules::PtpRule`, `eth::ptp`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-T1 | Transport | 1588-2019 Annex E.2, E.3 Table E.1 | a PTP message has EtherType 0x88F7 and goes to 01-1B-19-00-00-00 (peer delay messages to 01-80-C2-00-00-0E) |
+| ETH-T2 | Version | 1588-2019 13.3.2.4, 13.3.2.5 | versionPTP is 2 and minorVersionPTP is 0 or 1 |
+| ETH-T3 | Length | 1588-2019 13.3.2.6, 13.6, 13.7, 13.8 (TLVs: defined here, none are generated) | messageLength is the fixed length of the message (Sync, Delay_Req, Follow_Up 44 octets, Delay_Resp 54) and does not exceed the client data of the frame |
+| ETH-T4 | Fields | 1588-2019 13.3.2.8 Table 37, 13.3.2.10, 13.3.2.13, 13.3.2.14 Table 42 | twoStepFlag only in Sync (and Pdelay_Resp), the reserved flagField bits and the Announce flags zero, messageTypeSpecific and controlField zero, logMessageInterval 0x7F in Delay_Req |
+| ETH-T5 | TimestampRange | 1588-2019 5.3.3 | the nanosecondsField of a Timestamp is below 10^9 |
+| ETH-T6 | OriginTimestamp | 1588-2019 7.3.4.1, 7.3.4.2, 9.5.9, 11.2.2 (one-step) | a one-step Sync carries originTimestamp + correctionField equal to the time its message timestamp point (the first symbol after the SFD) passed the observation plane, within the tolerance (defined here: 1 ps, the rounding of the correctionField) |
+| ETH-T7 | TwoStep | 1588-2019 13.3.2.8 Table 37, 13.7, 9.5.10 (window defined here) | a Sync with twoStepFlag is followed by a Follow_Up of the same sequenceId whose preciseOriginTimestamp is the time the Sync passed its timestamp point; a Follow_Up belongs to such a Sync |
+| ETH-T8 | DelayResp | 1588-2019 13.8, 11.3.2 (window defined here) | a Delay_Resp echoes the sequenceId and sourcePortIdentity of an open Delay_Req and its receiveTimestamp is the time that Delay_Req passed the timestamp point at the responder |
+
 ## Pins
 
 Four-state pin check shared by every monitor (`eth::rules::PinRule`).

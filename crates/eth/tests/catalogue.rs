@@ -3,7 +3,7 @@
 //! `tests/*.rs` (the per-layer test files iterate `ALL` of their enums) and `tools/eth/run_all.sh` catches the injectable ones under Carcilator.
 //! `ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue` regenerates the file from the enums (review the diff).
 
-use eth::rules::{GmiiRule, MacRule, MdioRule, MiiRule, PcsRule, PinRule, XgmiiRule};
+use eth::rules::{GmiiRule, MacRule, MdioRule, MiiRule, PcsRule, PinRule, PtpRule, XgmiiRule};
 
 struct Row {
     id: &'static str,
@@ -26,6 +26,7 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("MII", "MII pin timing and encodings (`eth::rules::MiiRule`, `eth::mii`).", rows!(MiiRule)),
         ("MDIO", "MDIO management frames and timing (`eth::rules::MdioRule`, `eth::mdio`), Clause 22 and Clause 45.", rows!(MdioRule)),
         ("PCS", "10GBASE-R PCS block stream checker and receive state models (`eth::rules::PcsRule`, `eth::pcs`).", rows!(PcsRule)),
+        ("PTP", "IEEE 1588 messages over Ethernet and timestamp correctness at the xMII (`eth::rules::PtpRule`, `eth::ptp`).", rows!(PtpRule)),
         ("Pins", "Four-state pin check shared by every monitor (`eth::rules::PinRule`).", rows!(PinRule)),
     ]
 }

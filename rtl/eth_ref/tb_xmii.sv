@@ -5,6 +5,7 @@
 // the picosecond, frame assembly, MAC rules, bit-exact comparison with the schedule; it ends the run.
 //
 //   +FAULT=n  injected defect of the transmitter (eth_xmii_tx.sv): 26 ETH-M1   27 ETH-M9   28 ETH-G6 / ETH-I5   29 ETH-I4
+//   +FAULT=n for the PTP run (PTP = 1): 60 ETH-T6 one-step origin +5 ns   61 ETH-T7 Follow_Up +5 ns   62 ETH-T7 no Follow_Up   65 ETH-T3   66 ETH-T2   67 ETH-T1   68 ETH-T4
 //   +TX_DLY_PS=n   launch delay of the data pins after the rising clock edge (default 2000 ps GMII, 10000 ps MII)
 //   +CLK_HI_PS=n +CLK_LO_PS=n   clock high and low time (defaults: GMII 4000 / 4000, MII 100 Mb/s 20000 / 20000, 10 Mb/s 200000 / 200000)
 // Output: "ETH E2E PASS [...]" / "ETH E2E FAIL [...]" and "ETH RULES [...] ids" (printed by the monitor, which ends the run), or a watchdog failure.
@@ -14,7 +15,8 @@ module tb;
   parameter int IFK = 0;                 // 0 GMII, 1 MII
   parameter int RATE = 100;              // MII: 100 or 10 Mb/s
   parameter int SIDE = 0;                // MII: 1 = receive pins
-  parameter int FRAMES = 16;
+  parameter int PTP = 0;                 // 1: the PTP run: Sync (one-step and two-step) and Follow_Up with timestamps (section [PM] of the schedule)
+  parameter int FRAMES = PTP ? 6 : 16;
   parameter int MAXSZ = 2;
   parameter longint WATCH_US = 60000;
 
@@ -40,13 +42,13 @@ module tb;
   wire [7:0] d;
   wire [31:0] viol;
   wire done;
-  eth_xmii_tx #(.IFK(IFK)) tx (.clk(clk), .rst_n(rst_n), .fault(fault), .en(en), .er(er), .d(d), .done(tx_done));
+  eth_xmii_tx #(.IFK(IFK), .PTPK(PTP), .PERIOD_PS((IFK == 0) ? 8000 : (RATE == 100 ? 40000 : 400000))) tx (.clk(clk), .rst_n(rst_n), .fault(fault), .en(en), .er(er), .d(d), .done(tx_done));
 
   generate
     if (IFK == 0) begin : g_gmii
-      eth_gmii_mon #(.FRAMES(FRAMES), .MAXSZ(MAXSZ)) mon (.clk(clk), .en(en), .er(er), .d(d), .viol(viol), .done(done));
+      eth_gmii_mon #(.FRAMES(FRAMES), .MAXSZ(MAXSZ), .COOL(PTP ? 100 : 40), .PTP(PTP)) mon (.clk(clk), .en(en), .er(er), .d(d), .viol(viol), .done(done));
     end else begin : g_mii
-      eth_mii_mon #(.FRAMES(FRAMES), .MAXSZ(MAXSZ), .RATE(RATE), .SIDE(SIDE)) mon (.clk(clk), .en(en), .er(er), .d(d[3:0]), .viol(viol), .done(done));
+      eth_mii_mon #(.FRAMES(FRAMES), .MAXSZ(MAXSZ), .RATE(RATE), .SIDE(SIDE), .COOL(PTP ? 100 : 40), .PTP(PTP)) mon (.clk(clk), .en(en), .er(er), .d(d[3:0]), .viol(viol), .done(done));
     end
   endgenerate
 

@@ -17,11 +17,11 @@ COMMON = {'TIME_UNIT_FS': 1000}
 # module: (rust class, clock attribute or None, {param: default}, [(dir, port, width)])
 MODULES = {
     'eth_xgmii_link': ('EthXgmiiLink', 'clk',
-        {'FRAMES_A': 1, 'FRAMES_B': 1, 'MAXSZ': 2, 'RXB': 0, 'COOL': 400},
-        [('input', 'clk', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('output', 'viol', 32), ('output', 'done', 1)]),
-    'eth_gmii_mon': ('EthGmiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40},
+        {'FRAMES_A': 1, 'FRAMES_B': 1, 'MAXSZ': 2, 'RXB': 0, 'PTP': 0, 'COOL': 400},
+        [('input', 'clk', 1), ('input', 'ext_done', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_gmii_mon': ('EthGmiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40, 'PTP': 0},
         [('input', 'clk', 1), ('input', 'en', 1), ('input', 'er', 1), ('input', 'd', 8), ('output', 'viol', 32), ('output', 'done', 1)]),
-    'eth_mii_mon': ('EthMiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40, 'RATE': 100, 'SIDE': 0},
+    'eth_mii_mon': ('EthMiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40, 'RATE': 100, 'SIDE': 0, 'PTP': 0},
         [('input', 'clk', 1), ('input', 'en', 1), ('input', 'er', 1), ('input', 'd', 4), ('output', 'viol', 32), ('output', 'done', 1)]),
     'eth_pcs_mon': ('EthPcsMon', 'clk', {'FRAMES': 1, 'COOL': 300},
         [('input', 'clk', 1), ('input', 'hdr', 2), ('input', 'data', 64), ('output', 'viol', 32), ('output', 'done', 1)]),
@@ -59,14 +59,14 @@ def emit():
 
 def sched_svh(path):
     """The schedule as SV: `ETH_NA` / `ETH_NB` and the task sched_load(who) filling s_kind / s_tags / s_len / s_gap."""
-    rows = {'A': [], 'B': []}
+    rows = {'A': [], 'B': [], 'PA': [], 'PB': [], 'PM': []}
     cur = 'A'
     for line in Path(path).read_text().splitlines():
         l = line.strip()
         if not l or l.startswith('#'):
             continue
-        if l in ('[A]', '[B]'):
-            cur = l[1]
+        if l in ('[A]', '[B]', '[PA]', '[PB]', '[PM]'):
+            cur = l[1:-1]
             continue
         k, t, n, g = l.split()
         rows[cur].append((k, int(t), int(n), int(g)))
@@ -75,8 +75,8 @@ def sched_svh(path):
          f'localparam integer ETH_NA = {len(rows["A"])};', f'localparam integer ETH_NB = {len(rows["B"])};',
          'reg [7:0] s_kind [0:63]; integer s_tags [0:63]; integer s_len [0:63]; integer s_gap [0:63]; integer s_n;',
          'task sched_load(input integer who);', '  begin']
-    for w in 'AB':
-        L.append(f'    if (who == {0 if w == "A" else 1}) begin')
+    for n, w in enumerate(['A', 'B', 'PA', 'PB', 'PM']):
+        L.append(f'    if (who == {n}) begin')
         L.append(f'      s_n = {len(rows[w])};')
         for i, (k, t, n, g) in enumerate(rows[w]):
             L.append(f'      s_kind[{i}] = "{k}"; s_tags[{i}] = {t}; s_len[{i}] = {n}; s_gap[{i}] = {g};')

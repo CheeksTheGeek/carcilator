@@ -6,7 +6,16 @@
 reg [7:0] fb [0:2175];
 integer fb_len;
 integer fb_prio;
+integer fb_body0;
 reg fb_ctl;
+reg [7:0] fb_ptp;                      // the kind letter of a PTP frame (S T U Q R), else 0
+// PTP state: the timestamp point of the last two-step Sync sent, and the Delay_Req received that still wants its Delay_Resp (set by eth_mac.sv)
+longint unsigned sync_ts;
+longint unsigned job_ts;
+longint unsigned rj_ts;                // the receive time of the Delay_Req the Delay_Resp under construction answers
+reg job_valid;
+reg [15:0] job_seq;
+reg [79:0] job_port;
 
 function automatic [31:0] crc_upd(input [31:0] c, input [7:0] b);
   integer k;
@@ -39,6 +48,49 @@ task put_tag(input [15:0] tpid, input integer pcp, input integer vid);
   end
 endtask
 
+// Patch the time dependent fields of a PTP frame once its timestamp point is known, and redo the FCS: a one-step Sync carries originTimestamp (whole ns) and the sub-ns remainder
+// in the correctionField (ns x 2^16); a Follow_Up the time of the two-step Sync before it; a Delay_Resp the time its Delay_Req passed the timestamp point here.
+task ptp_patch(input longint unsigned ts_ps);
+  longint unsigned v;
+  integer base, j, ns;
+  reg [47:0] sec;
+  reg [31:0] fr;
+  reg [31:0] crc;
+  reg doit;
+  begin
+    doit = 1'b1;
+    v = ts_ps;
+    case (fb_ptp)
+      "S": v = ts_ps + ((fault == 8'd60) ? 5000 : 0);
+      "T": begin sync_ts = ts_ps; doit = 1'b0; end
+      "U": v = sync_ts + ((fault == 8'd61) ? 5000 : 0);
+      "R": v = rj_ts + ((fault == 8'd63) ? 7000 : 0);
+      "Q": begin v = 0; end
+      default: doit = 1'b0;
+    endcase
+    if (doit) begin
+      base = fb_body0 + 14;
+      sec = v / 1000000000000;
+      ns = (v / 1000) % 1000000000;
+      fr = ((v % 1000) * 65536) / 1000;
+      if (fb_ptp == "Q" && STA == 1 && fault == 8'd64) ns = 1000000000;
+      if (fb_ptp != "Q") begin
+        for (j = 0; j < 6; j = j + 1) fb[base + 34 + j] = sec[47 - 8 * j -: 8];
+        fb[base + 8 + 6] = fr[15:8];
+        fb[base + 8 + 7] = fr[7:0];
+      end
+      for (j = 0; j < 4; j = j + 1) fb[base + 40 + j] = ns[31 - 8 * j -: 8];
+      crc = 32'hFFFFFFFF;
+      for (j = fb_body0; j < fb_len - 4; j = j + 1) crc = crc_upd(crc, fb[j]);
+      crc = ~crc;
+      fb[fb_len - 4] = crc[7:0];
+      fb[fb_len - 3] = crc[15:8];
+      fb[fb_len - 2] = crc[23:16];
+      fb[fb_len - 1] = crc[31:24];
+    end
+  end
+endtask
+
 task build_frame(input integer i);
   integer j, n, tg, pcp, vid, salt, body0, target;
   reg [7:0] kind;
@@ -63,8 +115,11 @@ task build_frame(input integer i);
     if (is_a && fault == 8'd2 && i == 1) fb[3] = 8'h54;
     if (is_a && fault == 8'd3 && i == 2) fb[7] = 8'hD4;
     body0 = fb_len;
+    fb_body0 = fb_len;
     fb_ctl = (kind == "P" || kind == "F");
+    fb_ptp = (kind == "S" || kind == "T" || kind == "U" || kind == "Q" || kind == "R") ? kind : 8'h00;
     if (fb_ctl) da = 48'h0180C2000001;
+    if (fb_ptp != 0) da = (is_a && fault == 8'd67) ? 48'h0180C200000E : 48'h011B19000000;
     if (is_b && fault == 8'd13 && kind == "P") da = {40'h0200000000, 8'h0A};
     for (j = 0; j < 6; j = j + 1) put(da[47 - 8 * j -: 8]);
     for (j = 0; j < 6; j = j + 1) put(sa[47 - 8 * j -: 8]);
@@ -82,7 +137,25 @@ task build_frame(input integer i);
       end
     end
     // Length/Type and client data
-    if (kind == "P") begin
+    if (fb_ptp != 0) begin
+      // PTP over Ethernet (1588-2019 Annex E): EtherType 88F7, the message is the client data (header of Table 35, then the timestamp(s) of Tables 44 .. 46)
+      put16(16'h88F7);
+      put({4'h0, (kind == "U") ? 4'h8 : ((kind == "Q") ? 4'h1 : ((kind == "R") ? 4'h9 : 4'h0))});
+      put((is_a && fault == 8'd66) ? 8'h13 : 8'h12);
+      put16((kind == "R") ? 16'd54 : ((is_a && fault == 8'd65) ? 16'd45 : 16'd44));
+      put(8'h00); put(8'h00);
+      put((kind == "T") ? 8'h02 : 8'h00); put(8'h00);
+      for (j = 0; j < 8; j = j + 1) put(8'h00);
+      for (j = 0; j < 4; j = j + 1) put(8'h00);
+      for (j = 0; j < 7; j = j + 1) put(j == 0 ? 8'h00 : (j == 1 ? 8'h1B : (j == 2 ? 8'h19 : (j == 3 ? 8'hFF : (j == 4 ? 8'hFE : 8'h00)))));
+      put(((is_a || kind == "R") ? 8'h01 : 8'h02));
+      put16(16'h0001);
+      put16((kind == "U") ? (i - 1) : ((kind == "R") ? job_seq : i));
+      put((is_a && fault == 8'd68) ? 8'h01 : 8'h00);
+      put(kind == "Q" ? 8'h7F : 8'h00);
+      for (j = 0; j < 10; j = j + 1) put(8'h00);
+      if (kind == "R") for (j = 0; j < 10; j = j + 1) put(job_port[79 - 8 * j -: 8]);
+    end else if (kind == "P") begin
       put16(16'h8808);
       put16((is_b && fault == 8'd12) ? 16'h0007 : 16'h0001);
       put16(n[15:0]);

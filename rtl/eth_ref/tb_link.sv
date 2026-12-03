@@ -47,7 +47,7 @@ module tb;
 
   wire [31:0] viol;
   wire done;
-  eth_xgmii_link #(.FRAMES_A(FRAMES_A), .FRAMES_B(FRAMES_B), .MAXSZ(MAXSZ), .RXB(RXB)) lnk (.clk(clk), .a_d(a_d), .a_c(a_c), .b_d(b_d), .b_c(b_c), .viol(viol), .done(done));
+  eth_xgmii_link #(.FRAMES_A(FRAMES_A), .FRAMES_B(FRAMES_B), .MAXSZ(MAXSZ), .RXB(RXB)) lnk (.clk(clk), .a_d(a_d), .a_c(a_c), .b_d(b_d), .b_c(b_c), .ext_done(1'b0), .viol(viol), .done(done));
 
   // what the stations saw (the monitor's PASS line is the verdict; these lines show that the PAUSE / PFC paths were exercised)
   always @(posedge a_done) $display("ETH TB: A sent=%0d rcvd=%0d bad=%0d held=%0d  B sent=%0d rcvd=%0d bad=%0d held=%0d", a_sent, a_rcvd, a_bad, a_held, b_sent, b_rcvd, b_bad, b_held);

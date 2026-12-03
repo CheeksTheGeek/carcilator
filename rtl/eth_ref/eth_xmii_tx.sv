@@ -11,7 +11,9 @@
 
 module eth_xmii_tx #(
   parameter integer IFK = 0,
-  parameter integer START_DELAY = 20
+  parameter integer START_DELAY = 20,
+  parameter integer PTPK = 0,            // 1: the PTP schedule [PM] (one-step and two-step Sync, Follow_Up)
+  parameter integer PERIOD_PS = 8000     // clock period, for the timestamp point of a PTP message
 ) (
   input  logic       clk,
   input  logic       rst_n,
@@ -35,7 +37,7 @@ module eth_xmii_tx #(
 
   initial begin
     if (!$value$plusargs("TX_DLY_PS=%d", dly)) dly = (IFK == 0) ? 2000 : 10000;
-    sched_load(0);
+    sched_load(PTPK != 0 ? 4 : 0);
     nxt = 0; u = 0; total = 0; gap_left = 0; cyc = 0; active = 0; done = 1'b0;
     en = 1'b0; er = 1'b0; d = 8'h00;
   end
@@ -43,6 +45,7 @@ module eth_xmii_tx #(
   always @(posedge clk) begin
     nen = 1'b0; ner = 1'b0; nd = 8'h00;
     if (rst_n) begin
+      if (!active && gap_left == 0 && nxt < s_n && fault == 8'd62 && s_kind[nxt] == "U") nxt = nxt + 1;   // no Follow_Up after the two-step Sync
       cyc = cyc + 1;
       if (!active) begin
         if (gap_left > 0) begin
@@ -50,6 +53,8 @@ module eth_xmii_tx #(
           if (fault == 8'd28 && nxt == 4 && gap_left == 5) ner = 1'b1;
         end else if (nxt < s_n && cyc >= START_DELAY) begin
           build_frame(nxt);
+          // the timestamp point of a PTP message is the first symbol after the SFD: octet 8, sampled by the monitor one clock after the first octet is launched
+          if (fb_ptp != 8'h00) ptp_patch($time + PERIOD_PS * (1 + 8 * UPO));
           if (fault == 8'd26 && nxt == 1) begin
             for (k = 0; k < fb_len - 1; k = k + 1) fb[k] = fb[k + 1];
             fb_len = fb_len - 1;

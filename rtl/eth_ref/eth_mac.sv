@@ -11,6 +11,7 @@
 
 module eth_mac #(
   parameter integer STA = 0,
+  parameter integer PTPK = 0,         // 1: the PTP schedule (sections [PA] / [PB] of tools/eth/sched.txt)
   parameter integer DIC = 0,          // 1: align Start by inserting / deleting idles with the Deficit Idle Count (46.3.1.4 method 2); 0: always insert idles (method 1)
   parameter integer START_DELAY = 40  // columns of idle before the first frame
 ) (
@@ -56,11 +57,12 @@ module eth_mac #(
   reg [7:0] b;
   reg ctl;
   integer rlt, ropc;
+  longint unsigned rx_t0;
 
   initial begin
-    sched_load(STA);
+    sched_load(PTPK != 0 ? 2 + STA : STA);
     st = 0; nxt = 0; pos = 0; ifg = 100; dic = 0; cyc = 0; armed = 0; need_gap = 0;
-    pause_end = 0; held_n = 0; rin = 0; rn = 0;
+    pause_end = 0; held_n = 0; rin = 0; rn = 0; job_valid = 1'b0; sync_ts = 0; job_ts = 0; rj_ts = 0; job_seq = 0; job_port = 0; rx_t0 = 0;
     for (k = 0; k < 8; k = k + 1) pfc_end[k] = 0;
     done = 1'b0; sent = 0; rcvd = 0; rx_bad = 0; held = 0;
     tx_d = 64'h0707070707070707; tx_c = 8'hFF;
@@ -79,7 +81,7 @@ module eth_mac #(
         b = rx_d[8 * l +: 8];
         ctl = rx_c[l];
         if (!rin) begin
-          if (ctl && b == 8'hFB) begin rin = 1; rn = 0; end
+          if (ctl && b == 8'hFB) begin rin = 1; rn = 0; rx_t0 = $time + l * 800; end
         end else if (ctl) begin
           if (b == 8'hFD && rn >= 7 + 64) begin
             rc = 32'hFFFFFFFF;
@@ -88,6 +90,13 @@ module eth_mac #(
               rcvd = rcvd + 1;
               rlt = {rb[7 + 12], rb[7 + 13]};
               ropc = {rb[7 + 14], rb[7 + 15]};
+              // a PTP Delay_Req (messageType 1): note its sequenceId, source port identity and the time its timestamp point (the octet after the SFD) passed here
+              if (rlt == 16'h88F7 && (rb[21] & 8'h0F) == 8'h01) begin
+                job_valid = 1'b1;
+                job_seq = {rb[51], rb[52]};
+                job_port = {rb[41], rb[42], rb[43], rb[44], rb[45], rb[46], rb[47], rb[48], rb[49], rb[50]};
+                job_ts = rx_t0 + 8 * 800;
+              end
               if (rlt == 16'h8808 && ropc == 16'h0001 && fault != 8'd15) begin
                 pause_end = (({rb[7 + 16], rb[7 + 17]} == 0) ? 0 : oct + {rb[7 + 16], rb[7 + 17]} * 64);
               end
@@ -118,8 +127,10 @@ module eth_mac #(
           pos = pos + 1;
         end else begin
           // idle octet: may a frame start here?
-          if (!armed && nxt < s_n && cyc >= START_DELAY) begin
+          if (!armed && nxt < s_n && fault == 8'd62 && STA == 0 && s_kind[nxt] == "U") nxt = nxt + 1;   // no Follow_Up after the two-step Sync
+          if (!armed && nxt < s_n && cyc >= START_DELAY && (s_kind[nxt] != "R" || job_valid)) begin
             build_frame(nxt);
+            if (s_kind[nxt] == "R") begin rj_ts = job_ts; job_valid = 1'b0; end
             need_gap = s_gap[nxt];
             armed = 1;
           end
@@ -142,6 +153,8 @@ module eth_mac #(
                 if (ifg < 12) dic = dic + (12 - ifg);
                 else if (ifg > 12) dic = (dic > ifg - 12) ? dic - (ifg - 12) : 0;
               end
+              // the timestamp point of a PTP message: the octet after the SFD (octet 8), seen by the monitor one clock after it is launched
+              if (fb_ptp != 8'h00) ptp_patch($time + 6400 + (l + 8) * 800);
               st = 1; pos = 0; armed = 0; nxt = nxt + 1;
               d[8 * l +: 8] = 8'hFB; c[l] = 1'b1;
               pos = 1;

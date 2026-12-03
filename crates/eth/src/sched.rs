@@ -36,11 +36,15 @@ pub struct Row {
 pub struct Sched {
     pub a: Vec<Row>,
     pub b: Vec<Row>,
+    /// The PTP runs: XGMII master and slave, and the xMII master (see sched.txt).
+    pub pa: Vec<Row>,
+    pub pb: Vec<Row>,
+    pub pm: Vec<Row>,
 }
 
 impl Sched {
     pub fn load() -> Sched {
-        let (mut a, mut b) = (Vec::new(), Vec::new());
+        let (mut a, mut b, mut pa, mut pb, mut pm) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut cur = &mut a;
         for line in TEXT.lines() {
             let l = line.trim();
@@ -50,6 +54,9 @@ impl Sched {
             match l {
                 "[A]" => cur = &mut a,
                 "[B]" => cur = &mut b,
+                "[PA]" => cur = &mut pa,
+                "[PB]" => cur = &mut pb,
+                "[PM]" => cur = &mut pm,
                 _ => {
                     let f: Vec<&str> = l.split_whitespace().collect();
                     assert_eq!(f.len(), 4, "sched.txt: bad row `{l}`");
@@ -57,7 +64,7 @@ impl Sched {
                 }
             }
         }
-        Sched { a, b }
+        Sched { a, b, pa, pb, pm }
     }
 
     pub fn rows(&self, w: Who) -> &[Row] {

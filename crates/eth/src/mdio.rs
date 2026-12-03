@@ -267,6 +267,10 @@ pub fn script() -> Vec<Mgmt> {
         .collect()
 }
 
+/// The PCS data delay reported in the TimeSync registers (ns, defined here).
+pub const PCS_DELAY_MAX_NS: u32 = 7;
+pub const PCS_DELAY_MIN_NS: u32 = 6;
+
 /// PHY identifier of the model (defined here: a placeholder, not a registered OUI).
 pub const PHY_ID: u32 = 0x4554_4801;
 
@@ -311,6 +315,13 @@ impl MdioPhy {
         self.mmd.insert((3, 8), 0x8001); // device present (10), 10GBASE-R capable
         self.mmd.insert((3, 0), 0x2040); // speed selection 10 Gb/s
         self.mmd.insert((1, 0), 0x2040);
+        // TimeSync PCS capability and data delays (45.2.3.67 .. 45.2.3.69, 802.3 Clause 90.7): transmit and receive path, maximum then minimum, lower then upper 16 bits, in ns.
+        // The values are defined here: the reference PCS is one block (6.4 ns) deep, so 7 ns at most and 6 ns at least.
+        self.mmd.insert((3, 1800), 0x0003);
+        for (a, v) in [(1801u16, PCS_DELAY_MAX_NS), (1803, PCS_DELAY_MIN_NS), (1805, PCS_DELAY_MAX_NS), (1807, PCS_DELAY_MIN_NS)] {
+            self.mmd.insert((3, a), v as u16);
+            self.mmd.insert((3, a + 1), (v >> 16) as u16);
+        }
     }
 
     fn read22(&mut self, reg: u8) -> u16 {
@@ -373,7 +384,7 @@ impl MdioPhy {
                     self.mmd.insert((dev, 0), v & 0x6FFC);
                 }
             }
-            (_, 1..=3) | (_, 4..=8) | (3, 32) | (3, 33) => {}
+            (_, 1..=3) | (_, 4..=8) | (3, 32) | (3, 33) | (3, 1800..=1808) => {}
             _ => {
                 self.mmd.insert((dev, a), v);
             }

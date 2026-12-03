@@ -9,11 +9,14 @@ use crate::d2d::crc16;
 /// Bytes of a 256B flit (UCIe 4.0 3.3.3).
 pub const FLIT: usize = 256;
 
-/// The protocol class that selects the figure of a format: Streaming (Figures 3-15, 3-17, 3-21, 3-25) or a protocol with the DLP bytes (CXL.io / PCIe), CXL.cachemem and
-/// Management Transport.
+/// The protocol class that selects the figure of a format: Streaming (Figures 3-15, 3-17, 3-21, 3-25), CXL.cachemem (the same positions as Streaming: Figures 3-17, 3-21, 3-24,
+/// where the H-slot bytes of Format 6 are part of the protocol layer's bytes) and CXL.io (the DLP bytes at the end of chunk 1 or 3 belong to the Adapter, the Flit Marker bytes
+/// to the Protocol Layer: Figures 3-18, 3-20, 3-23).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
     Stream,
+    Cache,
+    Io,
 }
 
 /// A byte range of a flit: start and length.
@@ -30,6 +33,8 @@ pub struct Layout {
     pub pay: &'static [Range],
     /// Bytes the Adapter drives with zeros (reserved).
     pub rsvd: &'static [Range],
+    /// The four DLP bytes (DLP B2 .. B5) of CXL.io flits that the Adapter fills and the receiving Adapter forwards on the DLLP interface (empty for the other classes).
+    pub dlp: &'static [Range],
     /// CRC0 covers `crc0` and sits at `c0_at` (byte 0 low, byte 1 high), CRC1 covers `crc1` and sits at `c1_at`.
     pub crc0: Range,
     pub crc1: Range,
@@ -51,17 +56,36 @@ const F5_RSVD: &[Range] = &[(122, 4), (244, 10)];
 const F6_PAY: &[Range] = &[(2, 124), (128, 64), (192, 62)];
 const F6_RSVD: &[Range] = &[];
 
+// Figure 3-18 (Format 4, CXL.io): chunk 3 is 46B (192..237), DLP B2 .. B5 at 238..241, 10B reserved. Figure 3-14 gives the same for Format 3 (44B + FH + DLP).
+const F3_IO_PAY: &[Range] = &[(0, 236)];
+const F4_IO_PAY: &[Range] = &[(2, 236)];
+const DLP_238: &[Range] = &[(238, 4)];
+// Figure 3-20 (Format 5, CXL.io): chunk 1 is 58B (64..121) followed by DLP B2 .. B5 at 122..125; chunk 3 is 52B (192..243), 6B reserved (244..249) and Flit_Marker /
+// Optimized_Update_FC bytes FM B0 .. B3 at 250..253 (they come from the Protocol Layer).
+const F5_IO_PAY: &[Range] = &[(2, 120), (128, 64), (192, 52), (250, 4)];
+const F5_IO_RSVD: &[Range] = &[(244, 6)];
+const DLP_122: &[Range] = &[(122, 4)];
+// Figure 3-23 (Format 6, CXL.io): chunk 3 is 56B (192..247), 2B reserved (248, 249), FM B0 .. B3 at 250..253.
+const F6_IO_PAY: &[Range] = &[(2, 120), (128, 64), (192, 56), (250, 4)];
+const F6_IO_RSVD: &[Range] = &[(248, 2)];
+
 /// The layout of `fmt` (3 .. 6) for `class`; `None` for the other formats.
 pub fn layout(fmt: u8, class: Class) -> Option<Layout> {
-    let Class::Stream = class;
+    let io = class == Class::Io;
+    let none: &'static [Range] = &[];
     let l = match fmt {
-        3 => Layout { fmt, fh: 236, pay: F3_PAY, rsvd: F3_RSVD, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
-        4 => Layout { fmt, fh: 0, pay: F4_PAY, rsvd: F4_RSVD, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
-        5 => Layout { fmt, fh: 0, pay: F5_PAY, rsvd: F5_RSVD, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
-        6 => Layout { fmt, fh: 0, pay: F6_PAY, rsvd: F6_RSVD, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
+        3 => Layout { fmt, fh: 236, pay: if io { F3_IO_PAY } else { F3_PAY }, rsvd: F3_RSVD, dlp: if io { DLP_238 } else { none }, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
+        4 => Layout { fmt, fh: 0, pay: if io { F4_IO_PAY } else { F4_PAY }, rsvd: F4_RSVD, dlp: if io { DLP_238 } else { none }, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
+        5 => Layout { fmt, fh: 0, pay: if io { F5_IO_PAY } else { F5_PAY }, rsvd: if io { F5_IO_RSVD } else { F5_RSVD }, dlp: if io { DLP_122 } else { none }, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
+        6 => Layout { fmt, fh: 0, pay: if io { F6_IO_PAY } else { F6_PAY }, rsvd: if io { F6_IO_RSVD } else { F6_RSVD }, dlp: if io { DLP_122 } else { none }, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
         _ => return None,
     };
     Some(l)
+}
+
+/// Byte `k` of the DLLP the Adapter's stub puts into the DLP bytes of the flit with sequence number `seq` (defined here: the DLLP interface is not modelled).
+pub fn dlp_byte(seq: u8, k: usize) -> u8 {
+    seq.wrapping_add(0x80).wrapping_add(k as u8)
 }
 
 impl Layout {
@@ -94,6 +118,18 @@ impl Layout {
     /// The payload bytes of a flit, in order.
     pub fn payload(&self, f: &[u8; FLIT]) -> Vec<u8> {
         self.pay.iter().flat_map(|&(s, n)| f[s..s + n].iter().copied()).collect()
+    }
+
+    /// Write the DLP bytes of `seq` into a CXL.io flit (a stub pattern, defined here: `dlp_byte`).
+    pub fn put_dlp(&self, f: &mut [u8; FLIT], seq: u8) {
+        for (k, p) in self.dlp.iter().flat_map(|&(s, n)| s..s + n).enumerate() {
+            f[p] = dlp_byte(seq, k);
+        }
+    }
+
+    /// The DLP bytes of a CXL.io flit match the stub pattern of `seq` (vacuously true without DLP bytes).
+    pub fn dlp_ok(&self, f: &[u8; FLIT], seq: u8) -> bool {
+        self.dlp.iter().flat_map(|&(s, n)| s..s + n).enumerate().all(|(k, p)| f[p] == dlp_byte(seq, k))
     }
 
     /// The reserved bytes of a flit are all zero.

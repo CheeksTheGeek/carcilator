@@ -84,6 +84,21 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   1 only with Stack 1 enabled"; UC-AD14 accepts NOP flits between a PDS and the first replayed 68B flit. Not modelled: Enhanced Multi_Protocol_Enable (different protocols per stack,
   {MultiProtAdvCap.Adapter}, the 50 % bandwidth limits of {FinCap.Adapter} bits 29 / 30), per-stack Link state machines beyond bring-up (a stack cannot enter L1 alone), stacks of CXL / PCIe
   (item 4 carries CXL on one stack).
+* **CXL flit mapping** (item 4 of round 3; UCIe 4.0 3.2.1.2, 3.3.2 .. 3.3.4, 3.4, Tables 3-8, 3-9, Figures 3-4, 3-17 .. 3-24; data path only, no CXL protocol engine): `Adapter::with_cxl(total, CxlCfg)`
+  / `+UCIE_CXL=1|2|3|4` (CXL 256B and 68B Flit Mode, 68B only, 256B with CXL_LatOpt_Fmt5, 256B with CXL_LatOpt_Fmt6), `+UCIE_CXLTYPE=0..3` (CXL.io only, io + cache, io + cache + mem, io + mem),
+  `+UCIE_ROLE=up` (the SV module is the Upstream Port). The parameter exchange is the asymmetric one of Figure 3-4: the Downstream Port sends {AdvCap.Adapter}, the Upstream Port waits
+  for it and answers, the DP sends {FinCap.Adapter}, then {AdvCap.CXL} (DP, then UP) and {FinCap.CXL} (DP, the intersection of the two with the PCIe bit cleared); the format is Table 3-9
+  (CXL 256B: Format 4, 5 with CXL_LatOpt_Fmt5, 6 with CXL_LatOpt_Fmt6, only when both advertise it; else CXL 68B Flit Mode: Format 2). The stub Protocol Layer sends CXL.io flits (protocol
+  identifier 01b), CXL.cachemem flits (10b, when CXL.cache or CXL.mem is enabled) and ARB/MUX flits (11b, when both exist), round robin, `total` flits of each kind per stack, with a payload
+  pattern per kind (`kind_mask`, defined here). CXL.io flits have the layouts with DLP bytes (Figures 3-18, 3-20, 3-23: `flit256::Class::Io`; the DLP bytes carry the Adapter's stub DLLP
+  pattern `dlp_byte`, defined here, the Flit_Marker bytes FM B0..B3 of Formats 5 / 6 are Protocol Layer payload); CXL.cachemem and ARB/MUX flits use the Streaming positions (Figures 3-17,
+  3-21, 3-24). Rules UC-CX1 (DP / UP order of the parameter exchange), UC-CX2 ({FinCap.CXL} resolution), UC-CX3 (DLP bytes, reserved header bit 4 of CXL.cachemem flits), UC-CX4 (payload
+  of the protocol identifier and stack), UC-PR1 for the protocol identifiers of the enabled CXL protocols. Two CXL stacks can be multiplexed (`+UCIE_CXL=1 +UCIE_MUX=1`). Found and fixed on the
+  way: the Adapter's receive path now starts when its own {LinkMgmt.Adapter0.Rsp.Active} is sent (the partner may transmit as soon as it sees it), the Handshake Phase counts Explicit flits
+  received before the Adapter's FDI Active, and UC-AD5 accepts a replay that starts after flits the partner acknowledged since the Nak (continuous 68B streams). **Known gap**: in CXL 68B
+  Flit Mode an L2 exit (`+UCIE_CXL=2 +UCIE_PM=3`, `tests/cxl_pm.rs`) costs a burst of CRC errors and replays at the restart of the byte stream (the first deframer window is shifted by a
+  few bytes; the cause was not found); the Rust-to-Rust link recovers with no rule violation, but the Carcilator run with the SV module hits the watchdog, so only L1 is run for CXL 68B
+  (`+UCIE_CXL=2 +UCIE_PM=1`). CXL 256B across L1 and L2 is clean.
 * **Retry** (3.8): 8-bit sequence numbers 1..255 (0 reserved), Explicit Sequence Number in payload flits, Ack / Nak in NOP flits (Nak carries N-1, 255 for N = 1), retry buffer of 64
   flits, replay on Nak and on a replay timeout, duplicate / gap discard. **Sequence Number Handshake Phase** (item 1 of round 3; UCIe 4.0 3.8 and 10.2.8 say the phase is performed "as with
   PCIe" at every FDI Active entry, PCIe Base 6.0 4.2.3.4.2.1.2 defines it): after FDI Active (the first time and after every return of the RDI from Retrain, so after an L1 exit and after

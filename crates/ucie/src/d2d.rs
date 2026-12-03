@@ -139,6 +139,21 @@ pub const ADV_PCIE: u64 = 1 << 3;
 pub const ADV_STREAM: u64 = 1 << 4;
 pub const ADV_RETRY: u64 = 1 << 5;
 pub const ADV_STACK0: u64 = 1 << 7;
+/// {AdvCap.Adapter} bits 9 / 10 "CXL_LatOpt_Fmt5" / "CXL_LatOpt_Fmt6", 21 "DP" (Downstream Port), 22 "UP" (Upstream Port) (Table 7-10).
+pub const ADV_LAT5: u64 = 1 << 9;
+pub const ADV_LAT6: u64 = 1 << 10;
+pub const ADV_DP: u64 = 1 << 21;
+pub const ADV_UP: u64 = 1 << 22;
+/// {AdvCap.CXL} / {FinCap.CXL} data bits (Table 7-10): [0] PCIe capable / enable, [1] CXL.io, [2] CXL.mem, [3] CXL.cache, [4] CXL 68B Flit and VH capable.
+pub const CXL_PCIE: u64 = 1 << 0;
+/// {AdvCap.CXL} bit [1] CXL.io capable / enable (Table 7-10).
+pub const CXL_IO: u64 = 1 << 1;
+/// {AdvCap.CXL} bit [2] CXL.mem capable / enable (Table 7-10).
+pub const CXL_MEM: u64 = 1 << 2;
+/// {AdvCap.CXL} bit [3] CXL.cache capable / enable (Table 7-10).
+pub const CXL_CACHE: u64 = 1 << 3;
+/// {AdvCap.CXL} bit [4] CXL 68B Flit and VH capable (Table 7-10).
+pub const CXL_68B_VH: u64 = 1 << 4;
 /// {AdvCap.Adapter} bit 6 "Multi_Protocol_Enable" and bit 8 "Stack1_Enable" (Table 7-10): two stacks multiplexed over one Adapter (UCIe 4.0 3.1).
 pub const ADV_MULTI: u64 = 1 << 6;
 pub const ADV_STACK1: u64 = 1 << 8;
@@ -160,6 +175,11 @@ pub fn resolve(a: u64, b: u64) -> u64 {
     let stacks = if c & ADV_MULTI != 0 && c & ADV_STACK0 != 0 && c & ADV_STACK1 != 0 && c & ADV_RAW == 0 { ADV_MULTI | ADV_STACK0 | ADV_STACK1 } else { c & ADV_STACK0 };
     if c & ADV_RAW != 0 {
         return proto | ADV_RAW | stacks;
+    }
+    // CXL (Tables 3-8, 3-9): "CXL 256B Flit Mode" and "68B Flit Mode" are set when both advertised, Retry, the stacks and the LatOpt bits likewise (the format follows `fmt_of`)
+    if c & (ADV_STREAM | ADV_PCIE) == 0 && c & (ADV_CXL256 | ADV_68B) != 0 {
+        let lat = if c & ADV_CXL256 != 0 { c & (ADV_LAT5 | ADV_LAT6) } else { 0 };
+        return (c & (ADV_68B | ADV_CXL256)) | (c & ADV_RETRY) | stacks | lat;
     }
     // Table 3-10 (Streaming): Format 6 has the highest priority, then Format 4 over Format 3, then Format 2, Format 5 the lowest; Table 3-9 (PCIe): Format 3 (or 2 for 68B)
     let fmt = if proto != ADV_PCIE && c & FIN_LATOPT_OPT != 0 {
@@ -184,6 +204,16 @@ pub fn stub_base(stack: u8, seq: u8) -> u8 {
     if stack == 1 { seq ^ 0x5a } else { seq }
 }
 
+/// The payload pattern of the CXL kinds (defined here): CXL.io flits use the stack's pattern, CXL.cachemem flits xor 0x21, ARB/MUX flits xor 0x42, so that a flit of the wrong
+/// protocol identifier is recognised from its payload.
+pub fn kind_mask(pid: u8) -> u8 {
+    match pid {
+        2 => 0x21,
+        3 => 0x42,
+        _ => 0,
+    }
+}
+
 /// Defects of the stack multiplexer for the negative tests and fault runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackFlt {
@@ -193,6 +223,35 @@ pub enum StackFlt {
     Misroute,
     /// A {LinkMgmt.Adapter1.Req.Active} message is sent although Stack 1 was not negotiated (UC-ST3).
     Stack1Msg,
+}
+
+/// What a CXL Adapter advertises: the modes, the LatOpt formats, the protocols of {AdvCap.CXL} and its role (UCIe 4.0 3.2.1.2, Figure 3-4: the Downstream Port sends
+/// {FinCap.Adapter} / {FinCap.CXL}, the Upstream Port waits for its {AdvCap.Adapter}).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CxlCfg {
+    pub mode256: bool,
+    pub mode68: bool,
+    pub lat5: bool,
+    pub lat6: bool,
+    pub io: bool,
+    pub cache: bool,
+    pub mem: bool,
+    pub dp: bool,
+}
+
+/// Defects of the CXL parameter exchange and flits for the negative tests and fault runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CxlFlt {
+    /// The Upstream Port sends its {AdvCap.Adapter} before the Downstream Port's (UC-CX1).
+    UpEarly,
+    /// {FinCap.CXL} keeps the PCIe bit set (UC-CX2).
+    FinBad,
+    /// A byte of the DLP bytes of a CXL.io flit is wrong, from the 60th flit on (UC-CX3).
+    DlpBad,
+    /// Flit Header byte 0 bit 4 (reserved for CXL.cachemem) is set in a CXL.cachemem flit (UC-CX3).
+    Bit4,
+    /// A CXL.io flit goes out with protocol identifier 10b (CXL.cachemem) (UC-CX4).
+    Kind,
 }
 
 /// FDI bring-up state of Stack 1 (the Stack Mux keeps independent Link state machines per stack, 3.1).
@@ -210,6 +269,17 @@ struct S1 {
 pub fn fmt_of(fin: u64) -> u8 {
     if fin & ADV_RAW != 0 {
         1
+    } else if fin & ADV_CXL256 != 0 {
+        // Table 3-9: Format 6 with CXL_LatOpt_Fmt6, Format 5 with CXL_LatOpt_Fmt5, else Format 4
+        if fin & ADV_LAT6 != 0 {
+            6
+        } else if fin & ADV_LAT5 != 0 {
+            5
+        } else {
+            4
+        }
+    } else if fin & ADV_68B != 0 {
+        2
     } else if fin & FIN_LATOPT_OPT != 0 {
         6
     } else if fin & FIN_STD_START != 0 {
@@ -258,7 +328,7 @@ pub enum Lsm {
 struct RetryTx {
     next: u8,
     /// (sequence number, payload, stack identifier) of the unacknowledged payload flits; the Tx Retry buffer is shared by the stacks (3.8).
-    window: VecDeque<(u8, Vec<u8>, u8)>,
+    window: VecDeque<(u8, Vec<u8>, u8, u8)>,
     replay: Option<usize>,
 }
 
@@ -313,6 +383,10 @@ pub struct Counters {
     pub nop_ins: u64,
     pub stack_tx: [u64; 2],
     pub stack_rx: [u64; 2],
+    /// CXL: payload flits sent per (stack, kind) and received per kind (kind 0 CXL.io, 1 CXL.cachemem, 2 ARB/MUX), flits with wrong DLP bytes.
+    pub kind_tx: [[u64; 3]; 2],
+    pub kind_rx: [u64; 3],
+    pub dlp_bad: u64,
 }
 
 /// Defects of the Format 1 / Format 2 transmitter for the negative tests and fault runs; each carries the ordinal of the flit / PDS token / word it hits.
@@ -528,6 +602,17 @@ pub struct Adapter {
     pub lay: Option<Layout>,
     /// Stack multiplexing (Multi_Protocol_Enable negotiated): the stack of the flit sent last when it was a payload flit, round robin pointer, Stack 1 FDI bring-up, defect.
     pub mux: bool,
+    /// CXL: configuration, own and peer {AdvCap.CXL}, resolved {FinCap.CXL}, enabled flit kinds, round robin per stack, parameter exchange progress, defect.
+    pub cxl: Option<CxlCfg>,
+    cxl_adv: u64,
+    peer_cxl_adv: Option<u64>,
+    peer_cxl_fin: Option<u64>,
+    cxl_adv_sent: bool,
+    cxl_fin_sent: bool,
+    pub cxl_fin: u64,
+    kinds: [bool; 3],
+    kr: [usize; 2],
+    pub flt_cxl: Option<CxlFlt>,
     last_stack: Option<u8>,
     rr: u8,
     s1: S1,
@@ -632,6 +717,16 @@ impl Adapter {
             shp: Shp::default(),
             lay: None,
             mux: false,
+            cxl: None,
+            cxl_adv: 0,
+            peer_cxl_adv: None,
+            peer_cxl_fin: None,
+            cxl_adv_sent: false,
+            cxl_fin_sent: false,
+            cxl_fin: 0,
+            kinds: [true, false, false],
+            kr: [0, 0],
+            flt_cxl: None,
             last_stack: None,
             rr: 0,
             s1: S1::default(),
@@ -652,6 +747,35 @@ impl Adapter {
         self
     }
 
+    /// A CXL Adapter (data path only): advertises CXL 256B and / or 68B Flit Mode with Retry and the {AdvCap.CXL} protocols of `cfg`; its Protocol Layer stub sends CXL.io flits
+    /// (protocol identifier 01b), CXL.cachemem flits (10b) and, when both exist, ARB/MUX flits (11b).
+    pub fn with_cxl(total: u64, cfg: CxlCfg) -> Adapter {
+        let mut a = Adapter::with_format(total, 4);
+        a.adv = ADV_RETRY | ADV_STACK0 | if cfg.mode256 { ADV_CXL256 } else { 0 } | if cfg.mode68 { ADV_68B } else { 0 } | if cfg.lat5 { ADV_LAT5 } else { 0 } | if cfg.lat6 { ADV_LAT6 } else { 0 } | if cfg.dp { ADV_DP } else { ADV_UP };
+        a.cxl_adv = (if cfg.io { CXL_IO } else { 0 }) | (if cfg.cache { CXL_CACHE } else { 0 }) | (if cfg.mem { CXL_MEM } else { 0 }) | CXL_68B_VH;
+        a.cxl = Some(cfg);
+        a
+    }
+
+    /// The layout of the flits with protocol identifier `pid` (CXL.io flits have the DLP bytes, everything else the Streaming / CXL.cachemem positions).
+    fn lay_for(&self, pid: u8) -> Option<Layout> {
+        flit256::layout(self.fmt, if self.cxl.is_some() && pid == 1 { Class::Io } else { Class::Cache })
+    }
+
+    fn kinds_on(&self) -> [bool; 3] {
+        if self.cxl.is_some() { self.kinds } else { [true, false, false] }
+    }
+
+    fn nkinds(&self) -> u64 {
+        self.kinds_on().iter().filter(|k| **k).count() as u64
+    }
+
+    /// Stack `st` still has a payload flit to send.
+    fn stack_want(&self, st: u8) -> bool {
+        let k = self.kinds_on();
+        (0..3).any(|i| k[i] && self.cnt.kind_tx[usize::from(st)][i] < self.total)
+    }
+
     /// Stacks enabled (1, or 2 once Multi_Protocol_Enable was negotiated).
     pub fn nst(&self) -> u64 {
         if self.mux { 2 } else { 1 }
@@ -659,7 +783,35 @@ impl Adapter {
 
     /// Payload flits a batch sends over all enabled stacks.
     fn tot(&self) -> u64 {
-        self.total * self.nst()
+        self.total * self.nst() * self.nkinds()
+    }
+
+    /// The Finalized Configuration of the Adapter: protocol and format, layout, stacks, Retry.
+    fn set_fin(&mut self, fin: u64) {
+        self.fin = fin;
+        self.fmt = fmt_of(fin);
+        self.lay = flit256::layout(self.fmt, Class::Stream);
+        self.mux = fin & ADV_MULTI != 0;
+        self.rx2.retry = fin & ADV_RETRY != 0;
+    }
+
+    /// The {FinCap.CXL} is known: the flit kinds the CXL stub sends (CXL.io when CXL.io is enabled, CXL.cachemem when CXL.cache or CXL.mem is, ARB/MUX when both).
+    fn set_cxl_fin(&mut self, f: u64) {
+        self.cxl_fin = f;
+        self.cxl_fin_sent = true;
+        let (io, cm) = (f & CXL_IO != 0, f & (CXL_CACHE | CXL_MEM) != 0);
+        self.kinds = [io, cm, io && cm];
+    }
+
+    /// FDI bring-up: the Protocol Layer stub requests Active at once ({LinkMgmt.Adapter0.Req.Active}, and Adapter1 for the second stack).
+    fn begin_bringup(&mut self, phy: &mut Phy) {
+        Self::send_msg(phy, "LinkMgmt.Adapter0.Req.Active", 0, None);
+        self.req_sent = true;
+        if self.mux || self.flt_stack == Some(StackFlt::Stack1Msg) {
+            Self::send_msg(phy, "LinkMgmt.Adapter1.Req.Active", 0, None);
+            self.s1.req_sent = true;
+        }
+        self.lsm = Lsm::Bringup;
     }
 
     /// Retry is enabled and the format has flits with sequence numbers (not Raw Format): the Sequence Number Handshake Phase applies.
@@ -669,7 +821,8 @@ impl Adapter {
 
     /// Start the phase: at every FDI Active entry (3.8: "must be performed as part of every FDI Active Entry Handshake").
     fn shp_start(&mut self) {
-        self.shp = Shp { on: self.shp_applies() && self.flt_shp != Some(ShpFlt::NoPhase), ..Shp::default() };
+        // an Explicit flit the partner sent before this Adapter's FDI Active entry counts (the receive path is up from the Rx_active response on)
+        self.shp = Shp { on: self.shp_applies() && self.flt_shp != Some(ShpFlt::NoPhase), rx_expl: self.shp.rx_expl, ..Shp::default() };
     }
 
     pub fn is_active(&self) -> bool {
@@ -705,6 +858,9 @@ impl Adapter {
         if self.lsm == Lsm::Active && phy.rdi_sts == RDI_ACTIVE && self.prev_rdi == crate::phy::RDI_RETRAIN {
             self.shp_start();
         }
+        if phy.rdi_sts != RDI_ACTIVE {
+            self.shp.rx_expl = false;
+        }
         self.prev_rdi = phy.rdi_sts;
         if std::mem::take(&mut self.shp_retrain) {
             phy.want_retrain = Some(crate::phy::RT_TXSELFCAL);
@@ -718,6 +874,8 @@ impl Adapter {
                     self.peer_req_tk = self.tk;
                 }
                 "LinkMgmt.Adapter0.Rsp.Active" => self.rsp_rx = true,
+                "AdvCap.CXL" => self.peer_cxl_adv = Some(r.data),
+                "FinCap.CXL" => self.peer_cxl_fin = Some(r.data),
                 "LinkMgmt.Adapter1.Req.Active" => {
                     self.s1.peer_req = true;
                     self.s1.peer_req_tk = self.tk;
@@ -746,6 +904,49 @@ impl Adapter {
                     self.lsm = Lsm::Param;
                 }
             }
+            Lsm::Param if self.cxl.is_some() => {
+                // Figure 3-4: the DP sends {AdvCap.Adapter}, the UP waits for it and answers with its own, the DP sends {FinCap.Adapter}; then {AdvCap.CXL} (DP, UP) and {FinCap.CXL} (DP)
+                let dp = self.cxl.is_some_and(|c| c.dp);
+                let early = self.flt_cxl == Some(CxlFlt::UpEarly);
+                if !self.adv_sent && (dp || self.peer_adv.is_some() || early) {
+                    Self::send_msg(phy, "AdvCap.Adapter", 0, Some(self.adv));
+                    self.adv_sent = true;
+                }
+                if !self.fin_sent {
+                    if dp {
+                        if let Some(pa) = self.peer_adv {
+                            let fin = resolve(self.adv, pa);
+                            self.set_fin(fin);
+                            Self::send_msg(phy, "FinCap.Adapter", 0, Some(fin));
+                            self.fin_sent = true;
+                        }
+                    } else if let Some(pf) = self.peer_fin {
+                        self.set_fin(pf);
+                        self.fin_sent = true;
+                    }
+                }
+                if self.fin_sent && !self.cxl_fin_sent {
+                    if (dp || self.peer_cxl_adv.is_some()) && !self.cxl_adv_sent {
+                        Self::send_msg(phy, "AdvCap.CXL", 0, Some(self.cxl_adv));
+                        self.cxl_adv_sent = true;
+                    }
+                    if dp {
+                        if let (true, Some(pc)) = (self.cxl_adv_sent, self.peer_cxl_adv) {
+                            let mut f = (self.cxl_adv & pc) & (CXL_IO | CXL_MEM | CXL_CACHE | CXL_68B_VH);
+                            if self.flt_cxl == Some(CxlFlt::FinBad) {
+                                f |= CXL_PCIE;
+                            }
+                            Self::send_msg(phy, "FinCap.CXL", 0, Some(f));
+                            self.set_cxl_fin(f);
+                        }
+                    } else if let Some(f) = self.peer_cxl_fin {
+                        self.set_cxl_fin(f);
+                    }
+                }
+                if self.cxl_fin_sent {
+                    self.begin_bringup(phy);
+                }
+            }
             Lsm::Param => {
                 if !self.adv_sent {
                     Self::send_msg(phy, "AdvCap.Adapter", 0, Some(self.adv));
@@ -770,14 +971,7 @@ impl Adapter {
                     if !streaming && self.peer_fin != Some(self.fin) {
                         self.mismatch = true;
                     }
-                    // FDI bring-up: the Protocol Layer stub requests Active at once
-                    Self::send_msg(phy, "LinkMgmt.Adapter0.Req.Active", 0, None);
-                    self.req_sent = true;
-                    if self.mux || self.flt_stack == Some(StackFlt::Stack1Msg) {
-                        Self::send_msg(phy, "LinkMgmt.Adapter1.Req.Active", 0, None);
-                        self.s1.req_sent = true;
-                    }
-                    self.lsm = Lsm::Bringup;
+                    self.begin_bringup(phy);
                 }
             }
             Lsm::Bringup => {
@@ -805,6 +999,7 @@ impl Adapter {
         let keep = (self.adv, self.total, std::mem::take(&mut self.cnt), std::mem::take(&mut self.pm_plan), self.pm_stage, self.pm_phase, self.pm_req, self.pm_t0, self.batch, self.pm_rounds);
         let (tk, fdi_ov) = (self.tk, self.fdi_ov);
         let (flt2, stub_gap, fmt_adv, flt_shp, shp_x, flt_stack) = (self.flt2, self.stub_gap, self.adv, self.flt_shp, (self.shp_exits, self.shp_timeouts), self.flt_stack);
+        let (cxl, cxl_adv, flt_cxl) = (self.cxl, self.cxl_adv, self.flt_cxl);
         let reg_results = std::mem::take(&mut self.reg_results);
         *self = Adapter::with_format(keep.1, fmt_of(fmt_adv));
         self.adv = keep.0;
@@ -819,6 +1014,7 @@ impl Adapter {
         self.flt2 = flt2;
         self.flt_shp = flt_shp;
         self.flt_stack = flt_stack;
+        (self.cxl, self.cxl_adv, self.flt_cxl) = (cxl, cxl_adv, flt_cxl);
         (self.shp_exits, self.shp_timeouts) = shp_x;
         self.stub_gap = stub_gap;
         self.reg_results = reg_results;
@@ -984,16 +1180,16 @@ impl Adapter {
     }
 
     /// Payload bytes of a flit of the resolved format (236 for Format 3, 64 for Format 2).
-    fn plen(&self) -> usize {
-        match (self.fmt, self.lay) {
+    fn plen(&self, pid: u8) -> usize {
+        match (self.fmt, self.lay_for(pid)) {
             (2, _) => F2_PAYLOAD,
             (_, Some(l)) => l.payload_len(),
             _ => PAYLOAD,
         }
     }
 
-    fn pay_hdr(&self, s: u8) -> Hdr {
-        Hdr { pid: pid_of(self.fin), stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s }
+    fn pay_hdr(&self, s: u8, pid: u8) -> Hdr {
+        Hdr { pid, stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s }
     }
 
     /// The next flit of a running replay (or the PDS a replay in a 68B stream needs first); `None` when no replay is running or it has ended.
@@ -1010,14 +1206,14 @@ impl Adapter {
             i = 1;
             self.flt_replay_skip = false;
         }
-        if let Some((s, p, st)) = self.tx.window.get(i).cloned() {
+        if let Some((s, p, st, pid)) = self.tx.window.get(i).cloned() {
             if self.mux_blocks(st) {
                 // 3.1: "When Flits are transmitted from the Retry Buffer, it is required to insert NOP Flits as needed to avoid sending consecutive Flits from the same Protocol stack"
                 return Some(self.mux_nop());
             }
             self.tx.replay = Some(i + 1);
             self.cnt.replays += 1;
-            let mut h = self.pay_hdr(s);
+            let mut h = self.pay_hdr(s, pid);
             h.stack = st == 1;
             return Some(Pick::Flit(p, h));
         }
@@ -1043,7 +1239,7 @@ impl Adapter {
         if self.cnt.payload_tx >= self.tot() || self.tx.window.len() >= RETRY_WINDOW || !self.stub_ready() {
             return None;
         }
-        let want = |a: &Adapter, st: u8| a.cnt.stack_tx[usize::from(st)] < a.total;
+        let want = |a: &Adapter, st: u8| a.stack_want(st);
         // the defect NoNop picks the stack of the flit sent last once
         let order = match (self.mux, self.last_stack) {
             (true, Some(l)) if self.flt_stack == Some(StackFlt::NoNop) && !self.flt_stack_done && self.cnt.flits_tx >= 60 => [l, 1 - l],
@@ -1064,13 +1260,20 @@ impl Adapter {
         if self.mux && self.last_stack == Some(stack) {
             self.flt_stack_done = true;
         }
-        let base = stub_base(stack, s);
-        let p: Vec<u8> = (0..self.plen()).map(|j| stub_byte(base, j)).collect();
-        self.tx.window.push_back((s, p.clone(), stack));
+        // the kind of flit: round robin over the enabled kinds that still have flits (a CXL stack: CXL.io, CXL.cachemem, ARB/MUX)
+        let on = self.kinds_on();
+        let st = usize::from(stack);
+        let kind = (0..3).map(|i| (self.kr[st] + i) % 3).find(|&k| on[k] && self.cnt.kind_tx[st][k] < self.total).unwrap_or(0);
+        self.kr[st] = (kind + 1) % 3;
+        self.cnt.kind_tx[st][kind] += 1;
+        let pid = if self.cxl.is_some() { kind as u8 + 1 } else { pid_of(self.fin) };
+        let base = stub_base(stack, s) ^ kind_mask(pid);
+        let p: Vec<u8> = (0..self.plen(pid)).map(|j| stub_byte(base, j)).collect();
+        self.tx.window.push_back((s, p.clone(), stack, pid));
         self.cnt.payload_tx += 1;
         self.cnt.stack_tx[usize::from(stack)] += 1;
         self.rr = 1 - stack;
-        let mut h = self.pay_hdr(s);
+        let mut h = self.pay_hdr(s, pid);
         h.stack = stack == 1;
         if self.flt_stack == Some(StackFlt::Misroute) && !self.flt_stack_done {
             // the first payload flit: Stack Identifier 1, payload of Stack 0
@@ -1192,7 +1395,7 @@ impl Adapter {
     /// Free the retry buffer up to and including sequence number `upto`.
     fn release(&mut self, upto: u8) {
         let mut n = 0;
-        while let Some((s, _, _)) = self.tx.window.front() {
+        while let Some((s, _, _, _)) = self.tx.window.front() {
             if seq_dist(*s, upto) >= 128 {
                 break;
             }
@@ -1226,8 +1429,13 @@ impl Adapter {
         }
         let (b0, b1) = lay.header(f);
         let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        // the class of the flit follows from its protocol identifier (CXL.io flits have DLP bytes)
+        let lay = self.lay_for(h.pid).unwrap_or(lay);
         let pay = lay.payload(f);
-        self.rx_hdr(h, &|s, st| pay.iter().enumerate().all(|(j, b)| *b == stub_byte(stub_base(st, s), j)));
+        if !h.is_nop() && h.an == AN_EXPLICIT && !lay.dlp_ok(f, h.seq) {
+            self.cnt.dlp_bad += 1;
+        }
+        self.rx_hdr(h, &|s, st, pid| pay.iter().enumerate().all(|(j, b)| *b == stub_byte(stub_base(st, s) ^ kind_mask(pid), j)));
     }
 
     fn on_flit2(&mut self, f: &[u8; F2_FLIT]) {
@@ -1237,11 +1445,11 @@ impl Adapter {
         }
         let h2 = fmt2::parse2(f);
         let h = Hdr { pid: h2.pid, stack: h2.stack, dlp_kind: false, ftype: FT_PAYLOAD, an: h2.an, seq: h2.seq };
-        self.rx_hdr(h, &|s, st| (0..F2_PAYLOAD).all(|j| f[2 + j] == stub_byte(stub_base(st, s), j)));
+        self.rx_hdr(h, &|s, st, pid| (0..F2_PAYLOAD).all(|j| f[2 + j] == stub_byte(stub_base(st, s) ^ kind_mask(pid), j)));
     }
 
     /// A good flit (CRC passed): Ack / Nak handling and the sequence number check; `payload_ok(s)` compares the payload with the stub's bytes of sequence number `s`.
-    fn rx_hdr(&mut self, h: Hdr, payload_ok: &dyn Fn(u8, u8) -> bool) {
+    fn rx_hdr(&mut self, h: Hdr, payload_ok: &dyn Fn(u8, u8, u8) -> bool) {
         if h.is_nop() {
             match h.an {
                 AN_ACK if h.seq != 0 => {
@@ -1269,9 +1477,12 @@ impl Adapter {
         }
         self.shp.rx_expl |= h.seq != 0;
         if h.seq == self.rx_exp {
-            if payload_ok(h.seq, u8::from(h.stack)) {
+            if payload_ok(h.seq, u8::from(h.stack), h.pid) {
                 self.cnt.payload_rx_ok += 1;
                 self.cnt.stack_rx[usize::from(h.stack)] += 1;
+                if (1..=3).contains(&h.pid) {
+                    self.cnt.kind_rx[usize::from(h.pid) - 1] += 1;
+                }
             } else {
                 self.cnt.payload_bad += 1;
             }
@@ -1471,11 +1682,36 @@ impl Adapter {
 
     /// Formats 3 .. 6 (256B flits): one flit when the previous one has gone out.
     fn gen_f3(&mut self) {
-        let lay = self.lay.unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
+        let lay0 = self.lay.unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
+        let mut lay = lay0;
         if let Some(Pick::Flit(p, h)) = self.pick() {
+            lay = self.lay_for(h.pid).unwrap_or(lay0);
             let mut f = lay.put_payload(&p);
+            if !h.is_nop() {
+                lay.put_dlp(&mut f, h.seq);
+            }
             lay.set_header(&mut f, h.pid << 6 | u8::from(h.stack) << 5 | u8::from(h.dlp_kind) << 4 | (h.seq >> 4), h.ftype << 6 | h.an << 4 | (h.seq & 0xf));
             lay.seal(&mut f);
+            if self.cnt.flits_tx + 1 >= 60 && !h.is_nop() {
+                match self.flt_cxl {
+                    Some(CxlFlt::DlpBad) if h.pid == 1 => {
+                        f[lay.dlp[0].0] ^= 1;
+                        lay.seal(&mut f);
+                        self.flt_cxl = None;
+                    }
+                    Some(CxlFlt::Kind) if h.pid == 1 => {
+                        f[lay.fh] = (f[lay.fh] & 0x3f) | (2 << 6);
+                        lay.seal(&mut f);
+                        self.flt_cxl = None;
+                    }
+                    Some(CxlFlt::Bit4) if h.pid >= 2 => {
+                        f[lay.fh] |= 0x10;
+                        lay.seal(&mut f);
+                        self.flt_cxl = None;
+                    }
+                    _ => {}
+                }
+            }
             self.cnt.flits_tx += 1;
             let n = self.cnt.flits_tx;
             let mut reseal = false;
@@ -1538,13 +1774,22 @@ impl Adapter {
 
     pub fn data(&mut self, phy: &mut Phy) {
         self.pushed = false;
-        if self.lsm != Lsm::Active || !phy.is_active() {
+        if !phy.is_active() {
+            return;
+        }
+        // The receive path is up once this Adapter sent its {LinkMgmt.Adapter0.Rsp.Active} (the Rx_active handshake, 10.2.7: the partner may transmit as soon as it has seen the
+        // response, which can be before this Adapter saw the partner's response); transmitting starts when both responses are through.
+        let rx_up = self.lsm == Lsm::Active || (self.lsm == Lsm::Bringup && self.rsp_sent && (!self.mux || self.s1.rsp_sent));
+        if !rx_up {
             return;
         }
         let cb = phy.chunk_bytes();
         // receive
         while let Some(c) = phy.rx_chunk() {
             self.rx_bytes(&c);
+        }
+        if self.lsm != Lsm::Active {
+            return;
         }
         // transmit
         let need = if self.fmt == 2 { self.txq.len() < cb } else { self.txq.is_empty() };

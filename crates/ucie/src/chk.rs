@@ -202,6 +202,11 @@ struct Side {
     /// A 68B payload flit was seen since the last PDS token: a replay that starts at a stream offset other than 0 is then a missing PDS (UC-AD14); NOP flits that follow the PDS
     /// (stack multiplexing inserts them in front of a replayed flit) do not count.
     pay_since_pds: bool,
+    /// {AdvCap.CXL} data of this module and whether it sent {FinCap.Adapter}.
+    cxl_adv: Option<u64>,
+    fin_adapter_sent: bool,
+    /// The tick at which this module's {AdvCap.Adapter} was completely on the wire.
+    adv_t: u64,
 }
 
 /// The Sequence Number Handshake Phase as observed at the pins (UCIe 4.0 3.8, 10.2.8; PCIe Base 6.0 4.2.3.4.2.1.2).
@@ -289,6 +294,9 @@ impl Side {
             hs: Hs::default(),
             last_stack: None,
             pay_since_pds: false,
+            cxl_adv: None,
+            fin_adapter_sent: false,
+            adv_t: 0,
         }
     }
 }
@@ -324,6 +332,10 @@ pub struct Checker {
     pub pm_l2_out: u64,
     /// Sequence Number Handshake Phases completed (as observed: 9 Explicit flits and 3 Ack flits).
     pub shp_exits: u64,
+    /// {FinCap.CXL} as observed (the protocols of the CXL stack).
+    cxl_fin: Option<u64>,
+    /// CXL flits seen per protocol identifier (CXL.io, CXL.cachemem, ARB/MUX).
+    pub cxl_flits: [u64; 3],
 }
 
 fn partner_pat_since(partner_last: u64, p: u64) -> bool {
@@ -355,7 +367,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0 }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -464,6 +476,8 @@ impl Checker {
                 s.raw_n = 0;
                 s.adv = None;
                 s.fin = None;
+                s.cxl_adv = None;
+                s.fin_adapter_sent = false;
             }
             if st == S_ACTIVE {
                 // every ACTIVE entry is an FDI Active entry: the Sequence Number Handshake Phase starts
@@ -892,8 +906,33 @@ impl Checker {
             self.report(Rule::StackMsg, format!("module {i}: `{}` although Stack 1 is not enabled", m.name));
         }
         match m.name {
+            "AdvCap.CXL" => {
+                self.s[i].cxl_adv = Some(data);
+                if !(self.s[0].fin_adapter_sent || self.s[1].fin_adapter_sent) {
+                    self.report(Rule::CxlOrder, format!("module {i}: {{AdvCap.CXL}} before {{FinCap.Adapter}}"));
+                }
+            }
+            "FinCap.CXL" => {
+                let dp = self.s[i].adv.is_some_and(|a| a & d2d::ADV_DP != 0);
+                if !dp || !(self.s[0].cxl_adv.is_some() && self.s[1].cxl_adv.is_some()) {
+                    self.report(Rule::CxlOrder, format!("module {i}: {{FinCap.CXL}} from a module that is not the Downstream Port or before both {{AdvCap.CXL}}"));
+                }
+                if let (Some(a0), Some(a1)) = (self.s[0].cxl_adv, self.s[1].cxl_adv) {
+                    let want = (a0 & a1) & (d2d::CXL_IO | d2d::CXL_MEM | d2d::CXL_CACHE | d2d::CXL_68B_VH);
+                    if data != want {
+                        self.report(Rule::CxlFin, format!("module {i}: {{FinCap.CXL}} {data:05x}, expected {want:05x} for {a0:05x} / {a1:05x}"));
+                    }
+                }
+                self.cxl_fin = Some(data);
+            }
             "AdvCap.Adapter" => {
                 self.s[i].adv = Some(data);
+                self.s[i].adv_t = t;
+                let cxl_caps = data & (d2d::ADV_CXL256 | d2d::ADV_68B) != 0 && data & (d2d::ADV_STREAM | d2d::ADV_PCIE) == 0;
+                // the Upstream Port begins its packet (64 UI of 10 ticks, started `t - 635` ticks ago) only after the Downstream Port's {AdvCap.Adapter} arrived
+                if cxl_caps && data & d2d::ADV_UP != 0 && (self.s[1 - i].adv.is_none() || t.saturating_sub(635) < self.s[1 - i].adv_t) {
+                    self.report(Rule::CxlOrder, format!("module {i}: Upstream Port {{AdvCap.Adapter}} before the Downstream Port's"));
+                }
                 if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv) {
                     let f = d2d::resolve(a0, a1);
                     if f & d2d::ADV_STREAM != 0 {
@@ -905,6 +944,14 @@ impl Checker {
             }
             "FinCap.Adapter" => {
                 self.s[i].fin = Some(data);
+                if self.is_cxl(i) {
+                    // CXL: only the Downstream Port sends {FinCap.Adapter}, it holds for both modules
+                    self.s[1 - i].fin = Some(data);
+                }
+                self.s[i].fin_adapter_sent = true;
+                if self.s[i].adv.is_some_and(|a| a & d2d::ADV_UP != 0) {
+                    self.report(Rule::CxlOrder, format!("module {i}: {{FinCap.Adapter}} from the Upstream Port"));
+                }
                 if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv) {
                     let f = d2d::resolve(a0, a1);
                     if f & d2d::ADV_STREAM != 0 {
@@ -1359,12 +1406,26 @@ impl Checker {
 
     fn flit(&mut self, i: usize, f: &[u8; FLIT]) {
         let fin = self.s[i].fin.or(self.s[1 - i].fin).unwrap_or(0);
+        let cxl = self.is_cxl(i);
         let lay = self.caps(i).and_then(|c| flit256::layout(d2d::fmt_of(c), Class::Stream)).unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
+        let (b0, b1) = lay.header(f);
+        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        // CXL.io flits have the DLP bytes (Figures 3-18, 3-20, 3-23): the class of the flit follows from its protocol identifier
+        let lay = if cxl && h.pid == 1 { flit256::layout(lay.fmt, Class::Io).unwrap_or(lay) } else { lay };
         if !lay.crc_ok(f) {
             self.report(Rule::AdCrc, format!("module {i}: Format {} flit CRC", lay.fmt));
         }
-        let (b0, b1) = lay.header(f);
-        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        if cxl && !h.is_nop() && h.an == d2d::AN_EXPLICIT && h.ftype == d2d::FT_PAYLOAD {
+            if (1..=3).contains(&h.pid) {
+                self.cxl_flits[usize::from(h.pid) - 1] += 1;
+            }
+            if h.pid == 1 && !lay.dlp_ok(f, h.seq) {
+                self.report(Rule::CxlDlp, format!("module {i}: CXL.io flit {} with wrong DLP bytes", h.seq));
+            }
+            if h.pid >= 2 && h.dlp_kind {
+                self.report(Rule::CxlDlp, format!("module {i}: Flit Header byte 0 bit 4 set in a CXL.cachemem / ARB/MUX flit"));
+            }
+        }
         if !lay.rsvd_zero(f) || h.an == 3 || h.ftype == d2d::FT_TEST || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
             self.report(Rule::AdHeader, format!("module {i}: Format {} flit header / reserved bytes {b0:02x}{b1:02x}", lay.fmt));
         }
@@ -1374,6 +1435,23 @@ impl Checker {
         self.flit_common(i, h, zero, None);
     }
 
+    /// CXL 68B or 256B Flit Mode was negotiated.
+    fn is_cxl(&self, i: usize) -> bool {
+        self.caps(i).is_some_and(|c| c & (d2d::ADV_STREAM | d2d::ADV_PCIE) == 0 && c & (d2d::ADV_CXL256 | d2d::ADV_68B) != 0)
+    }
+
+    /// The protocol identifier `pid` of a payload flit is one of the enabled CXL protocols (Table 3-4, {FinCap.CXL}).
+    fn cxl_pid_ok(&self, pid: u8) -> bool {
+        let Some(f) = self.cxl_fin else { return (1..=3).contains(&pid) };
+        let (io, cm) = (f & d2d::CXL_IO != 0, f & (d2d::CXL_CACHE | d2d::CXL_MEM) != 0);
+        match pid {
+            1 => io,
+            2 => cm,
+            3 => io && cm,
+            _ => false,
+        }
+    }
+
     /// Stack multiplexing is negotiated (Multi_Protocol_Enable and Stack 1 enabled).
     fn mux_on(&self, i: usize) -> bool {
         self.caps(i).is_some_and(|c| c & d2d::ADV_MULTI != 0 && c & d2d::ADV_STACK1 != 0)
@@ -1381,12 +1459,14 @@ impl Checker {
 
     /// UC-ST3: the payload of a payload flit is the pattern of the stack named by its header (checked when two stacks are enabled).
     fn stack_route(&mut self, i: usize, h: Hdr, payload: &[u8]) {
-        if h.is_nop() || h.an != d2d::AN_EXPLICIT || h.ftype != d2d::FT_PAYLOAD || !self.mux_on(i) {
+        let cxl = self.is_cxl(i);
+        if h.is_nop() || h.an != d2d::AN_EXPLICIT || h.ftype != d2d::FT_PAYLOAD || !(self.mux_on(i) || cxl) {
             return;
         }
-        let base = d2d::stub_base(u8::from(h.stack), h.seq);
+        let base = d2d::stub_base(u8::from(h.stack), h.seq) ^ d2d::kind_mask(h.pid);
         if payload.iter().enumerate().any(|(j, b)| *b != d2d::stub_byte(base, j)) {
-            self.report(Rule::StackRoute, format!("module {i}: payload flit {} with Stack Identifier {} carries the other stack's payload", h.seq, u8::from(h.stack)));
+            let rule = if cxl { Rule::CxlRoute } else { Rule::StackRoute };
+            self.report(rule, format!("module {i}: payload flit {} (protocol identifier {}, Stack Identifier {}) carries the payload of another protocol / stack", h.seq, h.pid, u8::from(h.stack)));
         }
     }
 
@@ -1439,7 +1519,8 @@ impl Checker {
             return;
         }
         // payload flit
-        if h.pid != d2d::pid_of(fin) || h.pid == d2d::PID_NOP {
+        let pid_bad = if self.is_cxl(i) { !self.cxl_pid_ok(h.pid) } else { h.pid != d2d::pid_of(fin) || h.pid == d2d::PID_NOP };
+        if pid_bad {
             self.report(Rule::PrFormat, format!("module {i}: protocol identifier {} for FinCap {fin:08x}", h.pid));
         }
         if h.an != d2d::AN_EXPLICIT {
@@ -1480,7 +1561,8 @@ impl Checker {
                 errs.push((Rule::PdsReplay, format!("replay of flit {} starts {o} bytes after a 256B boundary", h.seq)));
             }
             if let Some((n, _)) = s.nak_wait
-                && !behind(h.seq, n)
+                // flits the partner acknowledged after the Nak (an Ack for a duplicate) are not replayed: the replay starts at the first unacknowledged flit
+                && !behind(h.seq, if s.acked != 0 && behind(n, d2d::next_seq(s.acked)) { d2d::next_seq(s.acked) } else { n })
             {
                 errs.push((Rule::AdReplay, format!("replay starts at {} after a Nak for {n}", h.seq)));
             }

@@ -28,7 +28,9 @@ module cxl_dev #(
   parameter integer CAPS        = 32'h0000_001E,   // Phase 1 advertisement (CXL.io, .mem, .cache, 68B / VH)
   parameter integer PCIE_FLIT   = 0,               // PCIe Flit mode was negotiated by the PCIe training: 256B flits
   parameter integer L0_BEATS    = 64,
-  parameter integer SPEED_BEATS = 32
+  parameter integer SPEED_BEATS = 32,
+  parameter integer DEVTYPE     = 2,               // 1, 2 or 3 (CXL.io registers; PROGRAMMABLE = 1)
+  parameter integer PROGRAMMABLE = 0                // 1: CXL.io registers and HDM decoders programmed by the host; 0: two fixed decoders, no CXL.io
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -94,6 +96,10 @@ module cxl_dev #(
   logic        txbusy;
 
 `include "cxl_phy256.svh"
+
+  logic [23:0] en;
+  wire  [23:0] neg_en = en;
+`include "cxl_regs.svh"
 
   function automatic [127:0] mk_ts(input logic ts2, input logic [1:0] apn, input logic [23:0] flex, input logic [7:0] fault);
     logic [7:0] s11;
@@ -208,7 +214,6 @@ module cxl_dev #(
   logic        ts_req2;           // ... a TS2
   logic [23:0] ts_flex;
   logic        ph2;
-  logic [23:0] en;
   logic [7:0]  ts2cnt;
   logic [15:0] cnt;
   logic        rx_sds;
@@ -225,6 +230,24 @@ module cxl_dev #(
   logic [127:0] tsv;
   logic [31:0]  almp;
   logic [1951:0] tb;
+  // CXL.io: completion queue (8 entries), TLP parser variables
+  logic [1:0]   crsp_k   [0:7];   // 0 none, 1 CplD, 2 Cpl
+  logic [13:0]  crsp_tag [0:7];
+  logic [15:0]  crsp_dst [0:7];
+  logic [31:0]  crsp_dat [0:7];
+  integer       io_head, io_tail, iq, ih;
+  integer       pp, tl, hdw, tdw, ldw, tbyte, np;
+  logic         stop;
+  logic [31:0]  tdw0, tdw1, tdw2, tdw3, todw, tpay;
+  logic [7:0]   t8;
+  logic [4:0]   tohc;
+  logic [15:0]  trid;
+  logic [13:0]  ttag;
+  logic [63:0]  taddr;
+  logic [3:0]   tbe;
+  logic [31:0]  rdv;
+  logic [16:0]  moff;
+  logic         rsp_poi [0:31];
   logic [2047:0] rxwire, txwire;
   logic [1937:0] rxres;
   logic [1935:0] fbody;
@@ -264,6 +287,11 @@ module cxl_dev #(
       seq         <= 10'd0;
       crd_started <= 1'b0;
       for (i = 0; i < 64; i = i + 1) wval[i] <= 1'b0;
+      regs_reset();
+      io_head     <= 0;
+      io_tail     <= 0;
+      for (i = 0; i < 8; i = i + 1) crsp_k[i] <= 2'd0;
+      for (i = 0; i < 32; i = i + 1) rsp_poi[i] <= 1'b0;
       sent_req    <= 2'b00;
       sent_st     <= 2'b00;
       recv_st     <= 2'b00;
@@ -277,6 +305,9 @@ module cxl_dev #(
       tx_d        <= 32'd0;
     end else begin
       // CXL.mem queue / credit counters: updated with blocking assignments during the cycle (receive adds, transmit consumes), written back at the end
+      regs_tick();
+      iq   = io_tail;
+      ih   = io_head;
       q    = rsp_tail;
       lh   = rsp_head;
       lreq = ret_req;
@@ -365,7 +396,7 @@ module cxl_dev #(
                 sx = sx - 1;
                 if (sx == 0) begin
                   // the RwD is complete: decode and write
-                  dec = hdm_decode(phpa);
+                  dec = (PROGRAMMABLE != 0) ? hdm_decode_prog(phpa) : hdm_decode(phpa);
                   dpa_v = (fault == 8'd5) ? (dec[63:0] ^ 64'h40) : dec[63:0];
                   if (dec[64]) begin
                     wtag[wi] <= {dpa_v[63:6], 6'd0};
@@ -376,19 +407,21 @@ module cxl_dev #(
                   rsp_k[q % 32]   <= 1'b1;
                   rsp_tag[q % 32] <= ptag[11:0];
                   rsp_dat[q % 32] <= 512'd0;
+                  rsp_poi[q % 32] <= 1'b0;
                   q = q + 1;
                   lrwd = lrwd + 5'd1;
                 end
               end else if (sl[3:0] == 4'd4 && sl[4]) begin
                 // M2S Req: Val@4 Op@5 Snp@9 Mf@12 Mv@14 Id@16 Addr@32 (46 bits, address >> 5)
                 hpa_v = {18'd0, sl[32 +: 46]} << 5;
-                dec = hdm_decode(hpa_v);
+                dec = (PROGRAMMABLE != 0) ? hdm_decode_prog(hpa_v) : hdm_decode(hpa_v);
                 dpa_v = (fault == 8'd5) ? (dec[63:0] ^ 64'h40) : dec[63:0];
                 ldat = line_of_dpa(dpa_v);
                 for (qi = 0; qi < 64; qi = qi + 1) begin
                   if (wval[qi] && wtag[qi] == {dpa_v[63:6], 6'd0}) ldat = wdat[qi];
                 end
-                if (!dec[64]) ldat = (fault == 8'd6) ? 512'd0 : {512{1'b1}};
+                if (!dec[64]) ldat = (fault == 8'd6 || (PROGRAMMABLE != 0 && r_hglob[0])) ? 512'd0 : {512{1'b1}};
+                rsp_poi[q % 32] <= !dec[64] && (PROGRAMMABLE != 0) && r_hglob[0];
                 rsp_k[q % 32]   <= 1'b0;
                 rsp_tag[q % 32] <= sl[16 +: 12];
                 rsp_dat[q % 32] <= ldat;
@@ -413,6 +446,72 @@ module cxl_dev #(
                 i = (dw[31:24] == 8'h01) ? 0 : 1;
                 if (dw[23] && dw[19:16] == 4'h1) rxreq[i] <= 1'b1;
                 if (!dw[23] && dw[19:16] == 4'h1) recv_st[i] <= 1'b1;
+              end
+            end
+          end else if (blk_k == 2'd3 && fbody[7:6] == 2'b01 && PROGRAMMABLE != 0) begin
+            // a CXL.io flit: TLPs (Flex Bus flit-mode encoding) from byte 2; configuration and memory requests to Function 0
+            seen_nonphy <= 1'b1;
+            pp   = 2;
+            stop = 1'b0;
+            for (tl = 0; tl < 60; tl = tl + 1) begin
+              if (!stop && pp + 4 <= 238) begin
+                tdw0 = fbody[8*pp +: 32];
+                t8   = tdw0[7:0];
+                if (t8 == 8'd0) begin
+                  pp = pp + 4;                                   // NOP
+                end else begin
+                  tohc = tdw0[12:8];
+                  ldw  = {tdw0[17:16], tdw0[31:24]};
+                  if (ldw == 0) ldw = 1024;
+                  tdw1 = fbody[8*(pp + 4) +: 32];
+                  tdw2 = fbody[8*(pp + 8) +: 32];
+                  tdw3 = (pp + 16 <= 238) ? fbody[8*(pp + 12) +: 32] : 32'd0;
+                  trid = {tdw1[7:0], tdw1[15:8]};
+                  ttag = {tdw1[21:16], tdw1[31:24]};
+                  tbe  = 4'hF;
+                  if (t8 == 8'd4 || t8 == 8'd68) begin
+                    // configuration request type 0: DW1 requester / tag, DW2 destination / register (byte 2 [3:0], byte 3 [7:2]), OHC-A3 (first BE in byte 3 [3:0])
+                    hdw = 3;
+                    tdw = hdw + (tohc[0] ? 1 : 0) + ((t8 == 8'd68) ? ldw : 0);
+                    todw = tdw3;
+                    if (tohc[0]) tbe = tdw3[27:24];
+                    tpay = fbody[8*(pp + 4 * hdw + (tohc[0] ? 4 : 0)) +: 32];
+                    if (t8 == 8'd4) begin
+                      rdv = cfg_rd({tdw2[19:16], tdw2[31:26]});
+                      crsp_k[iq % 8] <= 2'd1; crsp_tag[iq % 8] <= ttag; crsp_dst[iq % 8] <= trid; crsp_dat[iq % 8] <= rdv;
+                      iq = iq + 1;
+                    end else begin
+                      cfg_wr({tdw2[19:16], tdw2[31:26]}, tpay, tbe);
+                      crsp_k[iq % 8] <= 2'd2; crsp_tag[iq % 8] <= ttag; crsp_dst[iq % 8] <= trid; crsp_dat[iq % 8] <= 32'd0;
+                      iq = iq + 1;
+                    end
+                    pp = pp + 4 * tdw;
+                  end else if (t8 == 8'd3 || t8 == 8'd32 || t8 == 8'd64 || t8 == 8'd96) begin
+                    // memory request: 32-bit (3 MRd, 64 MWr) or 64-bit (32 MRd, 96 MWr) address; OHC-A1 carries the byte enables
+                    hdw = (t8 == 8'd32 || t8 == 8'd96) ? 4 : 3;
+                    tdw = hdw + (tohc[0] ? 1 : 0) + ((t8 == 8'd64 || t8 == 8'd96) ? ldw : 0);
+                    taddr = (hdw == 4) ? {tdw2[7:0], tdw2[15:8], tdw2[23:16], tdw2[31:24], tdw3[7:0], tdw3[15:8], tdw3[23:16], tdw3[31:26], 2'b00}
+                                       : {32'd0, tdw2[7:0], tdw2[15:8], tdw2[23:16], tdw2[31:26], 2'b00};
+                    if (tohc[0]) tbe = fbody[8*(pp + 4 * hdw) + 24 +: 4];
+                    tpay = fbody[8*(pp + 4 * hdw + (tohc[0] ? 4 : 0)) +: 32];
+                    moff = taddr - bar_base(0);
+                    if (r_cmd[1] && bar_base(0) != 64'd0 && taddr >= bar_base(0) && taddr < bar_base(0) + 64'h2_0000) begin
+                      if (t8 == 8'd3 || t8 == 8'd32) begin
+                        rdv = mem_rd({moff[16:2], 2'b00});
+                        crsp_k[iq % 8] <= 2'd1; crsp_tag[iq % 8] <= ttag; crsp_dst[iq % 8] <= trid; crsp_dat[iq % 8] <= rdv;
+                        iq = iq + 1;
+                      end else begin
+                        mem_wr({moff[16:2], 2'b00}, tpay);
+                      end
+                    end else if (t8 == 8'd3 || t8 == 8'd32) begin
+                      crsp_k[iq % 8] <= 2'd1; crsp_tag[iq % 8] <= ttag; crsp_dst[iq % 8] <= trid; crsp_dat[iq % 8] <= 32'hFFFF_FFFF;
+                      iq = iq + 1;
+                    end
+                    pp = pp + 4 * tdw;
+                  end else begin
+                    stop = 1'b1;                                    // a TLP type this device does not parse ends the flit
+                  end
+                end
               end
             end
           end else begin
@@ -491,7 +590,29 @@ module cxl_dev #(
                 4'd3: begin sent_st[1] <= 1'b1; rxreq[1] <= 1'b0; end
                 default: sent_req[1] <= 1'b1;
               endcase
-            end else if (f256 && want_cm && act[1] && (!crd_started || (q != lh && ((rsp_k[lh % 32] == 1'b0 && ldrs != 6'd0) || (rsp_k[lh % 32] == 1'b1 && lndr != 6'd0))))) begin
+            end else if (f256 && PROGRAMMABLE != 0 && act[0] && ih != io_tail) begin
+              // a CXL.io flit: the queued completions (Flex Bus flit-mode TLP encoding), the Prior Flit Type bit as for every payload flit
+              tb = 1952'd0;
+              tb[7:0] = {2'b01, prior, 5'b00000};
+              np = 2;
+              for (tl = 0; tl < 8; tl = tl + 1) begin
+                if (ih != io_tail && np + 16 <= 238) begin
+                  // DW0: type (CplD 4Ah / Cpl 0Ah), Length 1 DW for CplD; DW1: completer ID 0100h, tag; DW2: requester ID, byte count 4
+                  tb[8*np +: 32]       = (crsp_k[ih % 8] == 2'd1) ? 32'h0100_004A : 32'h0000_000A;
+                  tb[8*(np + 4) +: 32] = {crsp_tag[ih % 8][7:0], 2'b00, crsp_tag[ih % 8][13:8], 8'h00, 8'h01};
+                  tb[8*(np + 8) +: 32] = {8'h04, 8'h00, crsp_dst[ih % 8][7:0], crsp_dst[ih % 8][15:8]};
+                  if (crsp_k[ih % 8] == 2'd1) begin
+                    tb[8*(np + 12) +: 32] = crsp_dat[ih % 8];
+                    np = np + 16;
+                  end else np = np + 12;
+                  ih = ih + 1;
+                end
+              end
+              prior <= 1'b1;
+              txwire = phy_tx(tb[1935:0], lopt, 2'b00);
+              for (j = 0; j < 64; j = j + 1) txw[j] <= txwire[32*j +: 32];
+              txlen <= 7'd64; txkind <= 2'd3; txbusy <= 1'b1; txi <= 7'd0;
+            end else if (f256 && want_cm && act[1] && (!crd_started || (rsp_tail != lh && ((rsp_k[lh % 32] == 1'b0 && ldrs != 6'd0) || (rsp_k[lh % 32] == 1'b1 && lndr != 6'd0))))) begin
               // a CXL.cachemem flit: the initial credit return, or one response (DRS + four data slots, or NDR) with the credits earned since
               isrsp = crd_started;
               if (!crd_started) begin
@@ -526,6 +647,7 @@ module cxl_dev #(
                   tb[128 +: 4]      = 4'hF;
                   tb[128 + 4]       = 1'b1;
                   tb[128 + 12 +: 12] = (fault == 8'd7) ? (rsp_tag[lh % 32] + 12'd1000) : rsp_tag[lh % 32];
+                  tb[128 + 24]       = rsp_poi[lh % 32];
                   for (j = 0; j < 4; j = j + 1) tb[128 * (2 + j) +: 128] = rsp_dat[lh % 32][128 * j +: 128];
                   ldrs = ldrs - 6'd1;
                 end
@@ -542,6 +664,8 @@ module cxl_dev #(
           default: ;
         endcase
       end
+      io_tail  <= iq;
+      io_head  <= ih;
       rsp_tail <= q;
       rsp_head <= lh;
       ret_req  <= lreq;

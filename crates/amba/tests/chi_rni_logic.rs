@@ -35,6 +35,10 @@ struct Opts {
     grants: usize,
     /// DBIDResp and Comp as separate responses
     split: bool,
+    /// the first `retry_after` requests with allow_retry are accepted at once, the retries start with the next
+    retry_after: usize,
+    /// with `split`: the Comp follows the DBIDResp this many cycles later
+    comp_late: u64,
 }
 
 struct Home {
@@ -49,11 +53,16 @@ struct Home {
     retried: usize,
     grant_q: VecDeque<(u64, u8)>,
     cycle: u64,
+    seen_first: usize,
+    req_cycles: Vec<u64>,
+    retry_cycles: Vec<u64>,
+    comp_cycles: Vec<u64>,
+    deferred: Vec<(u64, Flit)>,
 }
 
 impl Home {
     fn new(n_lines: usize, o: Opts) -> Home {
-        Home { ep: Ep::new(&[Ch::Rsp, Ch::Dat], &[Ch::Req, Ch::Rsp, Ch::Dat], 2), mem: (0..n_lines + 2).map(pattern).collect(), memx: vec![[0; 8]; n_lines + 2], o, reqs: vec![], wdat: vec![], pending_data: vec![], dbid: 100, retried: 0, grant_q: VecDeque::new(), cycle: 0 }
+        Home { ep: Ep::new(&[Ch::Rsp, Ch::Dat], &[Ch::Req, Ch::Rsp, Ch::Dat], 2), mem: (0..n_lines + 2).map(pattern).collect(), memx: vec![[0; 8]; n_lines + 2], o, reqs: vec![], wdat: vec![], pending_data: vec![], dbid: 100, retried: 0, grant_q: VecDeque::new(), cycle: 0, seen_first: 0, req_cycles: vec![], retry_cycles: vec![], comp_cycles: vec![], deferred: vec![] }
     }
 
     fn clock(&mut self, inp: &LinkIn) {
@@ -66,11 +75,23 @@ impl Home {
             self.grant_q.pop_front();
             self.ep.send(Flit { ch: Ch::Rsp, src: HN, tgt: 3, opcode: PCRD_GRANT, pcrd: p, ..Flit::default() });
         }
+        let now = self.cycle;
+        let due: Vec<(u64, Flit)> = self.deferred.iter().filter(|d| d.0 <= now).cloned().collect();
+        self.deferred.retain(|d| d.0 > now);
+        for (_, f) in due {
+            self.comp_cycles.push(now);
+            self.ep.send(f);
+        }
         if let Some(f) = self.ep.pop(Ch::Req) {
             self.reqs.push(f.clone());
+            self.req_cycles.push(self.cycle);
             let line = ((f.addr - BASE) / 64) as usize;
-            if f.allow_retry && self.retried < self.o.retries {
+            if f.allow_retry {
+                self.seen_first += 1;
+            }
+            if f.allow_retry && self.seen_first > self.o.retry_after && self.retried < self.o.retries {
                 self.retried += 1;
+                self.retry_cycles.push(self.cycle);
                 self.ep.send(Flit { ch: Ch::Rsp, src: HN, tgt: f.src, txn: f.txn, opcode: RETRY_ACK, pcrd: 5, ..Flit::default() });
                 for k in 0..self.o.grants {
                     self.grant_q.push_back((self.cycle + 6 + k as u64, 5));
@@ -102,7 +123,12 @@ impl Home {
                     self.dbid += 1;
                     if self.o.split {
                         self.ep.send(Flit { ch: Ch::Rsp, src, tgt: f.src, txn: f.txn, opcode: DBID_RESP, dbid: self.dbid, ..Flit::default() });
-                        self.ep.send(Flit { ch: Ch::Rsp, src: HN, tgt: f.src, txn: f.txn, opcode: COMP, ..Flit::default() });
+                        let comp = Flit { ch: Ch::Rsp, src: HN, tgt: f.src, txn: f.txn, opcode: COMP, ..Flit::default() };
+                        if self.o.comp_late > 0 {
+                            self.deferred.push((self.cycle + self.o.comp_late, comp));
+                        } else {
+                            self.ep.send(comp);
+                        }
                     } else {
                         self.ep.send(Flit { ch: Ch::Rsp, src, tgt: f.src, txn: f.txn, opcode: COMP_DBID_RESP, dbid: self.dbid, ..Flit::default() });
                     }
@@ -506,4 +532,104 @@ fn the_random_byte_mask_of_a_partial_write_is_never_zero_and_never_full() {
         let be = (0..4).fold(0u64, |a, i| if want[0].mask >> (i + if upper { 4 } else { 0 }) & 1 != 0 { a | 0xFF << (8 * i) } else { a });
         assert_eq!(b.home.wdat[0].0.be, be, "{what} (seed {seed}): {:#x}", want[0].mask);
     }
+}
+
+#[test]
+fn a_retried_request_is_resent_when_its_credit_arrives_and_not_before() {
+    for grants in [1usize, 2] {
+        let b = run_ops(cfg(8, 5, 40, 2), Opts { retries: 3, grants, retry_after: 1, ..Opts::default() }, 40);
+        assert!(b.rni.done(), "grants {grants}: ops {}", b.rni.ops_done);
+        assert!(b.rni.errors.is_empty(), "{:?}", b.rni.errors);
+        let resent: Vec<u64> = b.home.reqs.iter().zip(&b.home.req_cycles).filter(|(f, _)| !f.allow_retry).map(|(_, c)| *c).collect();
+        assert_eq!((resent.len(), b.home.retry_cycles.len()), (3, 3), "grants {grants}");
+        for (r, t) in resent.iter().zip(&b.home.retry_cycles) {
+            assert!(*r >= *t + 6, "grants {grants}: the request retried at cycle {t} was resent at {r}, before its PCrdGrant (cycle {})", t + 6);
+            assert!(*r <= *t + 6 + 12, "grants {grants}: resent late: {t} -> {r}");
+        }
+        // TxnIDs count over requests and resends alike, also when a resend takes an even one
+        for (k, f) in b.home.reqs.iter().enumerate() {
+            assert_eq!(f.txn, (k % 1024) as u16, "grants {grants}: request {k}");
+        }
+    }
+}
+
+#[test]
+fn a_write_ends_with_its_completion_response() {
+    let b = run_ops(cfg(8, 5, 40, 5), Opts { split: true, comp_late: 40, ..Opts::default() }, 40);
+    assert!(b.rni.done());
+    assert!(b.rni.errors.is_empty(), "{:?}", b.rni.errors);
+    let writes: Vec<usize> = b.home.reqs.iter().enumerate().filter(|(_, f)| is_write(f.opcode)).map(|(i, _)| i).collect();
+    assert_eq!(writes.len(), b.home.comp_cycles.len());
+    assert!(writes.len() > 5);
+    for (j, comp) in writes.iter().zip(&b.home.comp_cycles) {
+        if let Some(next) = b.home.req_cycles.get(j + 1) {
+            assert!(next > comp, "the request after write {j} came at {next}, before its Comp at {comp}");
+        }
+    }
+}
+
+/// The draw of the half-line choice of the first WriteUniquePtl of a node whose first operation is one.
+fn first_half_draw(seed: u64, n: usize, own_lo: usize) -> Option<u64> {
+    let mut r = Rng::new(seed);
+    let _ = r.pct(100);
+    let pick = r.below(100);
+    if !(35..55).contains(&pick) {
+        return None;
+    }
+    let _ = r.below((n - own_lo) as u64);
+    Some(r.below(100))
+}
+
+#[test]
+fn the_half_line_of_a_partial_write_is_chosen_at_fifty_percent() {
+    let seed = (1u64..2_000_000).find(|s| first_half_draw(*s, 8, 5) == Some(49)).expect("a seed");
+    let c = cfg(8, 5, 4, seed);
+    let want = mirror(&c, 4);
+    assert_eq!(want[0].op, WRITE_UNIQUE_PTL);
+    assert_eq!(want[0].mask & 0xF0, 0, "a draw of 49 chooses the lower half");
+    let b = run_ops(c, Opts::default(), 4);
+    assert_eq!(b.home.reqs[0].addr, BASE + (want[0].line * 64) as u64);
+    assert_eq!(b.home.wdat[0].0.data_id, 0);
+}
+
+/// Number of draws of the issue decision until the first success at `pct` percent.
+fn draws_until_issue(seed: u64, pct: u32) -> u64 {
+    let mut r = Rng::new(seed);
+    let mut k = 1;
+    while !r.pct(pct) {
+        k += 1;
+    }
+    k
+}
+
+#[test]
+fn the_node_draws_its_issue_decision_only_while_the_link_is_up() {
+    let seed = (1u64..10_000).find(|s| draws_until_issue(*s, 10) >= 6).expect("a seed");
+    let k = draws_until_issue(seed, 10);
+    let first = |pct: u32, seed: u64| {
+        let mut c = cfg(8, 5, 1, seed);
+        c.issue_pct = pct;
+        let b = run_ops(c, Opts::default(), 1);
+        b.home.req_cycles[0]
+    };
+    let base = first(100, seed);
+    assert_eq!(first(10, seed), base + k - 1, "the first operation is issued at the k-th cycle with the link up ({k} draws)");
+}
+
+#[test]
+fn the_link_is_shut_down_when_the_node_is_done_and_holds_every_credit() {
+    let mut b = Bench::new(cfg(8, 5, 12, 3), Opts::default());
+    for _ in 0..3000 {
+        b.step();
+        if b.rni.done() {
+            break;
+        }
+    }
+    assert!(b.rni.done());
+    assert!(b.rni.out.txlinkactivereq, "the link is still up when the last operation ends");
+    for _ in 0..200 {
+        b.step();
+    }
+    assert!(!b.rni.out.txlinkactivereq, "the transmit direction was shut down");
+    assert!(b.link_flits.len() as u32 >= CAP, "every held credit was returned with a link flit: {}", b.link_flits.len());
 }

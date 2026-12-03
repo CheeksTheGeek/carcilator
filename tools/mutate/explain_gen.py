@@ -170,6 +170,16 @@ e(CF, r"let mut payload = \[0u64; 8\];", "EQUIV",
   "`payload` is only sliced `[h..h + 4]` with `h` 0 or 4: the ninth element of a nine-word array is never read",
   r"lit:8->9@33")
 
+e(CF, r"self\.op = Some\(ROp \{ op, line, flit, store, dbid: None", "EQUIV",
+  "`data` and `xd` of a read in progress are overwritten, half by half, by both CompData beats before the line is compared (`beats == 0b11` needs both halves)",
+  r"lit:0->1@(127|139)")
+e(CF, r"if self\.own\(line\) \|\| line >= self\.cfg\.n_lines \{", "EQUIV",
+  "the lines the node owns are `own_lo..n_lines` (and the two above them): `own_lo <= n_lines`, so every line at or above `n_lines` is owned and `line >= n_lines` adds nothing to `own(line)`; `>` and `>=` select the same lines",
+  r"cmp:>=->>@38")
+e(CF, r"^self\.fault_done = true;", "EQUIV",
+  "after the one fault the node is stalled on the link (the flits spent every credit and nothing returns them): a second injection would only queue one more flit that the link layer can never send, which no pin or counter shows",
+  r"bool:true->false@30|delete:delete", 341)
+
 # ---- amba/src/check.rs (AXI monitor)
 AX = "amba/src/check.rs"
 e(AX, r"^quiet: 0,", "EQUIV",

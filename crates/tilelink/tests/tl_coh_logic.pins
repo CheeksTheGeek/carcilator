@@ -1,0 +1,6 @@
+[
+    ("clean_sys", 0xe0c4587730b365da_u64),
+    ("faults", 0x65f2105520c010e0),
+    ("hier", 0x92096806bbd0d7f9),
+    ("uncached_sys", 0xbb8301d02bc61a27),
+]

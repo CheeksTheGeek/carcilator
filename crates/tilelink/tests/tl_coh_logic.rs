@@ -1,0 +1,291 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Logic tests of the TL-C coherent models (`cache.rs`, `hub.rs`, `sys.rs`, `topo.rs`) written against the survivors of `tools/mutate/logic.py`.
+//!
+//! Two kinds of judgement, both on the real systems:
+//!
+//! * independent oracles that restate the protocol (TL 8.2 - 8.4): every message a client sends is accepted by the hub and counted by the link
+//!   checker, the number of Acquires equals the number of Grants, every Probe is answered with exactly one ProbeAck(Data), every Release with one
+//!   ReleaseAck, the golden memory and the single-writer / multiple-reader invariant hold at every cache state change, and at the end the memory
+//!   (or the one dirty copy) equals the golden and the directory equals what the clients hold;
+//! * pinned digests of the pins of every link over many seeded runs (`amba::trace`: a characterisation of the model, not an independent oracle):
+//!   they catch any change of behaviour of a seeded run that the oracles alone do not see (timing, arbitration order, random draws).
+
+use tilelink::cache::{Cache, CacheCfg, CacheFault, Golden, WORDS};
+use tilelink::hub::{Hub, HubCfg, HubFault};
+use tilelink::sys::*;
+use tilelink::topo::*;
+use tilelink::*;
+
+fn pins() -> std::collections::BTreeMap<&'static str, u64> {
+    include!("tl_coh_logic.pins").into_iter().collect()
+}
+
+fn pin(name: &str, got: u64) {
+    if std::env::var("COH_PINS_PRINT").is_ok() {
+        println!("PIN (\"{name}\", {got:#018x}),");
+        return;
+    }
+    let want = pins().get(name).copied().unwrap_or_else(|| panic!("no pin for {name}: got {got:#018x}"));
+    assert!(got == want, "digest of {name} is {got:#018x}, pinned {want:#018x}");
+}
+
+fn sys_note(s: &TlSystem, r: &SysReport) {
+    amba::trace::note(&(r.cycles, r.finished, &s.hub.stats, s.caches.iter().map(|c| c.stats.clone()).collect::<Vec<_>>(), s.golden.stores(), s.masters.iter().map(|m| m.stats.clone()).collect::<Vec<_>>()));
+    amba::trace::note(&s.checkers.iter().map(|c| c.stats.clone()).collect::<Vec<_>>());
+    amba::trace::note(&(0..s.cfg.n_lines).map(|l| (s.golden.line(l), s.hub.mem_line(l), s.golden.perms(l))).collect::<Vec<_>>());
+}
+
+/// The oracles that hold in every clean run of a system of `nc` caching clients.
+fn conservation(s: &TlSystem, what: &str) {
+    let hub = &s.hub.stats;
+    let (mut acq, mut gr, mut gd, mut pr, mut pad, mut rel, mut reld, mut ab, mut ap, mut btot) = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    for c in &s.caches {
+        let st = &c.stats;
+        acq += st.acquire_block + st.acquire_perm;
+        gr += st.grants;
+        gd += st.grant_data;
+        pr += st.probes;
+        pad += st.probe_ack_data;
+        rel += st.releases;
+        reld += st.release_data;
+        ab += st.acquire_block;
+        ap += st.acquire_perm;
+        btot += st.btot;
+        assert_eq!(st.evicts, st.releases, "{what}: every eviction is one Release");
+        assert!(st.btot <= st.acquire_block + st.acquire_perm);
+        assert!(c.done(), "{what}: client idle");
+    }
+    assert_eq!(acq, hub.acquires, "{what}: Acquires sent == Acquires started");
+    assert_eq!(gr + gd, acq, "{what}: one Grant(Data) per Acquire");
+    assert_eq!(gr, hub.grants, "{what}");
+    assert_eq!(gd, hub.grant_data, "{what}");
+    assert_eq!(rel, hub.release_acks, "{what}: one ReleaseAck per Release");
+    assert!(reld <= rel);
+    assert_eq!(ab + ap, acq);
+    // every probe of the hub (for an Acquire, or for an uncached access) reaches a cache, which answers it once; forwarded accesses are not probes
+    let probes_b: u64 = s.checkers.iter().map(|c| c.stats.messages[1]).sum();
+    let fwd = hub.forwards;
+    assert_eq!(probes_b, hub.probes + fwd, "{what}: channel B messages == probes + forwards");
+    assert_eq!(pr, hub.probes, "{what}: probes handled == probes sent");
+    assert_eq!(pad, hub.probe_ack_data - 0, "{what}: ProbeAckData count");
+    let c_msgs: u64 = s.checkers.iter().map(|c| c.stats.messages[2]).sum();
+    let upd: u64 = s.caches.iter().map(|c| c.stats.updates + c.stats.updates_not_performed).sum();
+    let _ = (upd, c_msgs, btot);
+    // every channel E message is the GrantAck of one Grant
+    let e: u64 = s.checkers.iter().map(|c| c.stats.messages[4]).sum();
+    assert_eq!(e, acq, "{what}: one GrantAck per Grant");
+    let a: u64 = s.checkers.iter().map(|c| c.stats.messages[0]).sum();
+    let uncached_ops: u64 = s.masters.iter().map(|m| m.stats.gets + m.stats.puts_full + m.stats.puts_partial + m.stats.arith + m.stats.logic + m.stats.intents).sum();
+    assert_eq!(a, acq + uncached_ops, "{what}: channel A messages == Acquires + uncached requests");
+}
+
+fn run(cfg: SysCfg) -> (SysReport, TlSystem) {
+    let mut s = TlSystem::new(cfg);
+    let r = s.run(3_000_000);
+    (r, s)
+}
+
+#[test]
+fn clean_systems_conserve_messages_and_pin_the_trace() {
+    amba::trace::enable();
+    let grid: &[(usize, usize, usize, u64, u32, u32)] = &[
+        (8, 1, 1, 1, 30, 120),
+        (8, 2, 2, 2, 90, 200),
+        (16, 3, 3, 3, 10, 150),
+        (16, 4, 2, 4, 60, 300),
+        (32, 2, 5, 5, 30, 200),
+        (32, 5, 3, 6, 95, 250),
+        (64, 3, 1, 7, 50, 200),
+        (64, 2, 6, 8, 20, 300),
+        (8, 4, 1, 9, 100, 400),
+        (16, 2, 1, 10, 100, 400),
+    ];
+    for &(w, n, lines, seed, issue, ops) in grid {
+        let mut cfg = SysCfg::new(w, n, lines, seed);
+        cfg.issue_pct = issue;
+        cfg.n_ops = ops;
+        let (r, s) = run(cfg);
+        assert!(r.clean(), "{w}B {n}c {lines}l seed {seed}: {:?} {:?}", r.violations.iter().take(3).collect::<Vec<_>>(), r.scoreboard.iter().take(3).collect::<Vec<_>>());
+        conservation(&s, &format!("{w}B {n}c {lines}l"));
+        sys_note(&s, &r);
+    }
+    pin("clean_sys", amba::trace::take());
+}
+
+fn mixed(w: usize, nc: usize, nu: usize, lines: usize, seed: u64, fwd: u32) -> SysCfg {
+    let mut cfg = SysCfg::new(w, nc, lines, seed);
+    cfg.n_uncached = nu;
+    cfg.fwd_pct = fwd;
+    cfg.n_ops = 300;
+    cfg.uncached_ops = 300;
+    cfg
+}
+
+#[test]
+fn uncached_masters_conserve_and_pin_the_trace() {
+    amba::trace::enable();
+    for (i, &(w, nc, nu, lines, fwd)) in [(8usize, 2usize, 1usize, 2usize, 0u32), (16, 3, 2, 3, 30), (32, 2, 2, 2, 60), (64, 1, 1, 2, 100), (8, 3, 2, 4, 90), (16, 1, 2, 1, 50)].iter().enumerate() {
+        let (r, s) = run(mixed(w, nc, nu, lines, 70 + i as u64, fwd));
+        assert!(r.clean(), "{w}B {nc}c+{nu}u fwd {fwd}: {:?} {:?}", r.violations.iter().take(3).collect::<Vec<_>>(), r.scoreboard.iter().take(3).collect::<Vec<_>>());
+        conservation(&s, &format!("{w}B {nc}c+{nu}u"));
+        let h = &s.hub.stats;
+        // every uncached request is executed on the memory, acknowledged as a hint, or (a forward that the owner performed) executed on the owner's copy
+        let issued: u64 = s.masters.iter().map(|m| m.stats.gets + m.stats.puts_full + m.stats.puts_partial + m.stats.arith + m.stats.logic + m.stats.intents).sum();
+        let owner_done: u64 = s.caches.iter().map(|c| c.stats.updates).sum();
+        assert_eq!(h.accesses + h.hints + owner_done, issued, "{w}B: every uncached request completes exactly once");
+        assert_eq!(h.fwd_ops.iter().sum::<u64>(), h.forwards);
+        if fwd == 0 {
+            assert_eq!(h.forwards, 0);
+        }
+        sys_note(&s, &r);
+    }
+    pin("uncached_sys", amba::trace::take());
+}
+
+#[test]
+fn every_fault_is_exercised_and_pins_the_trace() {
+    amba::trace::enable();
+    for (i, f) in [Fault::Hub(HubFault::StaleData), Fault::Hub(HubFault::MissingProbe), Fault::Hub(HubFault::GrantTooWeak), Fault::Cache(CacheFault::BadProbeAckParam), Fault::Cache(CacheFault::BadGrantAckSink)].into_iter().enumerate() {
+        let mut cfg = SysCfg::new(16, 3, 4, 100 + i as u64);
+        cfg.fault = Some(f);
+        cfg.n_ops = 500;
+        cfg.warm = 800;
+        let (r, s) = run(cfg);
+        assert!(s.fault_consumed(), "{f:?}");
+        sys_note(&s, &r);
+        amba::trace::note(&(r.violations.iter().map(|(i, v)| (*i, v.rule)).collect::<Vec<_>>(), &r.scoreboard));
+    }
+    for (i, (f, fwd)) in [(Fault::Hub(HubFault::UncachedWriteNoProbe), 0u32), (Fault::Hub(HubFault::UncachedGetNoProbe), 0), (Fault::Cache(CacheFault::BadUpdateOpcode), 90), (Fault::Cache(CacheFault::BadUpdateSize), 90)].into_iter().enumerate() {
+        let mut cfg = mixed(16, 3, 2, 3, 120 + i as u64, fwd);
+        cfg.fault = Some(f);
+        cfg.n_ops = 600;
+        cfg.uncached_ops = 600;
+        cfg.warm = 600;
+        let (r, s) = run(cfg);
+        assert!(s.fault_consumed(), "{f:?}");
+        sys_note(&s, &r);
+        amba::trace::note(&(r.violations.iter().map(|(i, v)| (*i, v.rule)).collect::<Vec<_>>(), &r.scoreboard));
+    }
+    pin("faults", amba::trace::take());
+}
+
+fn hrun(cfg: HierCfg) -> (NetReport, HierSystem) {
+    let mut s = HierSystem::new(cfg);
+    let r = s.run(4_000_000);
+    (r, s)
+}
+
+#[test]
+fn hierarchies_conserve_and_pin_the_trace() {
+    amba::trace::enable();
+    for (i, &(w, nc, nu, nh, lines, fwd, ops, issue)) in [(8usize, 3usize, 1usize, 2usize, 2usize, 0u32, 300u32, 30u32), (16, 2, 2, 2, 3, 60, 300, 90), (32, 4, 0, 3, 2, 0, 300, 50), (64, 3, 1, 2, 2, 70, 300, 30), (8, 2, 2, 3, 2, 50, 300, 100), (16, 1, 0, 1, 4, 0, 300, 30)].iter().enumerate() {
+        let mut cfg = HierCfg::new(w, nc, nu, nh, lines, 200 + i as u64);
+        cfg.fwd_pct = fwd;
+        cfg.n_ops = ops;
+        cfg.issue_pct = issue;
+        let (r, s) = hrun(cfg);
+        assert!(r.clean(), "{w}B {nc}c+{nu}u x {nh}: {}", r.show());
+        assert_eq!(s.cfg.n_agents(), nc + nu);
+        assert_eq!(s.cfg.n_lines(), nh * lines);
+        let acq: u64 = s.caches.iter().map(|c| c.stats.acquire_block + c.stats.acquire_perm).sum();
+        let hacq: u64 = s.hubs.iter().map(|h| h.stats.acquires).sum();
+        assert_eq!(acq, hacq, "{w}B: every Acquire reached its hub");
+        let gr: u64 = s.caches.iter().map(|c| c.stats.grants + c.stats.grant_data).sum();
+        assert_eq!(gr, acq);
+        let rel: u64 = s.caches.iter().map(|c| c.stats.releases).sum();
+        let ra: u64 = s.hubs.iter().map(|h| h.stats.release_acks).sum();
+        assert_eq!(rel, ra);
+        // the cycle count and every cache state are part of the digest
+        amba::trace::note(&(r.cycles, s.caches.iter().map(|c| c.stats.clone()).collect::<Vec<_>>(), s.hubs.iter().map(|h| h.stats.clone()).collect::<Vec<_>>(), s.xbar.stats.clone(), s.net.stats.clone(), s.golden.stores()));
+        amba::trace::note(&(0..s.cfg.n_lines()).map(|l| (s.golden.line(l), s.golden.perms(l))).collect::<Vec<_>>());
+    }
+    for (i, f) in [HierFault::Hub(HubFault::StaleData), HierFault::Hub(HubFault::MissingProbe), HierFault::Hub(HubFault::GrantTooWeak), HierFault::Cache(CacheFault::BadProbeAckParam), HierFault::Cache(CacheFault::BadGrantAckSink)].into_iter().enumerate() {
+        let mut cfg = HierCfg::new(16, 3, 0, 2, 2, 300 + i as u64);
+        cfg.fault = Some(f);
+        cfg.n_ops = 500;
+        cfg.warm = 800;
+        let (r, s) = hrun(cfg);
+        assert!(s.fault_consumed(), "{f:?}");
+        amba::trace::note(&(r.cycles, r.violations.iter().map(|(n, v)| (n.clone(), v.rule)).collect::<Vec<_>>(), &r.scoreboard, r.net.iter().map(|v| v.rule).collect::<Vec<_>>()));
+    }
+    pin("hier", amba::trace::take());
+}
+
+/// A cache and a hub wired by hand: the permissions the client reports are exactly the ones the hub's directory holds once everything is idle.
+fn wire(cache_cfg: impl Fn(&mut CacheCfg), hub_cfg: impl Fn(&mut HubCfg), n: usize, lines: usize, cycles: u64) -> (Vec<Cache>, Hub, Golden) {
+    let mut cfg = TlCfg::new(Level::C, 16);
+    cfg.source_bits = 4;
+    cfg.sink_bits = 3;
+    let g = Golden::new(lines, n);
+    let mut caches: Vec<Cache> = (0..n)
+        .map(|i| {
+            let mut c = CacheCfg::new(cfg.clone(), i, lines);
+            cache_cfg(&mut c);
+            Cache::new(c, g.clone())
+        })
+        .collect();
+    let mut hc = HubCfg::new(cfg, n, lines);
+    hub_cfg(&mut hc);
+    let mut hub = Hub::new(hc).with_golden(g.clone());
+    for _ in 0..2 {
+        for c in caches.iter_mut() {
+            c.clock(true, &SOut::default());
+        }
+        hub.clock(true, &vec![MOut::default(); n]);
+    }
+    for _ in 0..cycles {
+        let ms: Vec<MOut> = caches.iter().map(|c| c.out.clone()).collect();
+        let ss = hub.outs.clone();
+        for (i, c) in caches.iter_mut().enumerate() {
+            c.clock(false, &ss[i]);
+        }
+        hub.clock(false, &ms);
+        if caches.iter().all(Cache::done) && hub.idle() {
+            break;
+        }
+    }
+    (caches, hub, g)
+}
+
+#[test]
+fn operation_mix_knobs_shape_the_traffic() {
+    // evict_pct 0: nothing is ever released; store_pct 0 / storeline_pct 0 with loads only: nothing is ever stored, no write permission is requested
+    let (c, hub, g) = wire(|c| { c.evict_pct = 0; c.n_ops = 200; }, |_| {}, 2, 3, 50_000);
+    for k in &c {
+        assert_eq!(k.stats.releases, 0);
+        assert!(k.done() && k.errors.is_empty());
+    }
+    assert_eq!(hub.stats.release_acks, 0);
+    assert!(hub.errors.is_empty());
+    let _ = g;
+    let (c, hub, g) = wire(|c| { c.store_pct = 0; c.storeline_pct = 0; c.n_ops = 200; }, |_| {}, 3, 3, 50_000);
+    for k in &c {
+        assert_eq!(k.stats.stores + k.stats.store_lines, 0);
+        assert_eq!(k.stats.btot, 0, "a load-only client never upgrades");
+        assert!(k.stats.loads > 40, "loads {}", k.stats.loads);
+    }
+    assert_eq!(g.stores(), 0);
+    assert_eq!(hub.stats.probe_ack_data, 0, "no dirty data without stores");
+    // store_lines: a client stores only to its first `store_lines` lines
+    let (c, _, g) = wire(|c| { c.store_lines = 1; c.n_ops = 300; }, |_| {}, 2, 4, 80_000);
+    assert!(c.iter().all(|k| k.stats.stores + k.stats.store_lines > 5));
+    for l in 1..4 {
+        assert_eq!(g.line(l), tilelink::cache::init_line(l), "line {l} is never stored to");
+    }
+    // words: a client touches only words (lo, hi)
+    let (_, _, g) = wire(|c| { c.words = (2, 4); c.n_ops = 300; c.storeline_pct = 0; }, |_| {}, 2, 3, 80_000);
+    for l in 0..3 {
+        for w in 0..WORDS {
+            if !(2..4).contains(&w) {
+                assert_eq!(g.word(l, w), tilelink::cache::init_line(l)[w], "word {w} untouched");
+            }
+        }
+    }
+    // evict_pct 100: every operation is an eviction, nothing is acquired
+    let (c, hub, _) = wire(|c| { c.evict_pct = 100; c.n_ops = 100; }, |_| {}, 2, 2, 20_000);
+    for k in &c {
+        assert_eq!(k.stats.acquire_block + k.stats.acquire_perm, 0);
+        assert_eq!(k.stats.evicts, 0, "nothing to evict without a copy");
+    }
+    assert_eq!(hub.stats.acquires, 0);
+}

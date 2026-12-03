@@ -235,6 +235,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdx"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "spd"
 version = "0.1.0"
 dependencies = [

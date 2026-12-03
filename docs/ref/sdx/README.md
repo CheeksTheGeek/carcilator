@@ -1,0 +1,66 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# sdx: the SD full specification set
+
+`crates/sdx` (pure Rust, workspace member) and `crates/sdx-carc` (Carcilator foreign modules, out of workspace) extend the SD support of `crates/periph` (`periph::sd`,
+the layer 1.01 card of the SanDisk Product Manual rev. 1.9 plus the "defined here" 2.00 additions) to the Physical Layer 9.10 deltas, SDIO 3.00, the UHS-II link and
+the SD Host Controller. **`periph` is not modified**: default behaviour and every existing run expectation are unchanged (`git diff main -- crates/periph tools/periph tools/oss
+tools/sd docs/ref/sd` is empty).
+
+## Status
+
+| Item | Scope | Commit state | Gates |
+|------|-------|--------------|-------|
+| 1 | Physical Layer 9.10 deltas: SDUC, extension registers, command queue, cache, speed classes, SD Express | done | unit negatives + at-limit (`tests/phys_rules.rs`, `phys_bounds.rs`, `sx.rs`), catalogue, run_all, mutation `mutation-results/phys.tsv` |
+| 2 | SDIO 3.00 | pending | |
+| 3 | UHS-II link | pending | |
+| 4 | SD Host Controller | pending | |
+
+## Why a new crate and not `periph::sd::Rule`
+
+`docs/ref/sd/rules.md`, `tools/periph/sd_negs.txt` (the RUNS of `tools/periph/run_all.sh`) and `tools/sd/mutation-targets.txt` are generated from the base enums; adding
+variants would change them and the existing expectations. The base checker also reports SD-R9 for a card that answers a command it does not define (CMD22, CMD43 .. CMD49,
+CMD5, CMD52), so it cannot watch the new traffic. The sdx decoder therefore reports what it saw (events with the clock-edge timestamp in ps) and the sdx rule sets check
+only the new rules; framing, CRC7 / CRC16, NCR / NAC and tISU remain the business of `periph::sd::Checker`.
+
+## Layers
+
+* `wire.rs` frames and blocks, `dec.rs` the bus decoder (`Ev`), `eng.rs` the pin-level engines `HostEng` and `CardEng<Dev>`, `link.rs` the host program interface `Link`
+  (a program is straight-line Rust; `SyncLink` runs it on a 1 ns bench, `sdx-carc` on a thread resumed by the Carcilator host module).
+* `phys.rs` + `chk.rs` + `scen.rs` + `fault.rs` Physical Layer 9.10: card model, checker, host program, one-step faults; `sx.rs` SD Express sideband; `rev.rs` revisions and audit.
+* `rules.rs` the catalogue (`docs/ref/sdx/rules.md` is generated from it), `reg.rs` the scenario registry.
+
+## Conventions (defined here)
+
+* Sampling: a receiver samples at the rising edge the value the line had at the evaluation before the edge was seen; drivers change at least 2 ns after the edge they answer
+  (host 3 ns, card 6 ns). A frame bit driven after edge k is sampled at edge k+1; a response starts `ncr` (2 .. 64) edges after the edge that sampled the end bit of the command;
+  read data starts after the end bit of the response; write data `nwr` (>= 2) edges after the end bit of the response; the CRC status token starts 2 edges after the end bit of a
+  block; busy follows the CRC status at once. These counts are the pin-level engines' own and are not rules of this crate.
+* Times are exact in ps at the rule level: tests feed decoded events with arbitrary ps timestamps. On the pins a time is the edge that sampled the event, so a busy period is
+  measured from the first low sample to the first high sample and a data access time from the end bit of the command to the sample of the start bit.
+* Long waits (1 s access times, 250 ms task readiness) are simulated with the host stopping the clock (`HostEng::stop_clock`, `ff_ps`) while the testbench advances time by `jump_ps`;
+  the card's timers run on simulation time.
+* One-step faults are injected once; a fault is "caught" only when exactly its own rule appears in the run (`ONLY:` in `tools/sdx/run_all.sh`), never through the watchdog.
+  Host-side rules exist only where the specification states a host requirement with no defined card reaction; where it defines the card's reaction (no response, ILLEGAL_COMMAND)
+  the rule is on the card, so a card fault run needs no host violation.
+* SDUC: the card model keeps 38-bit block addresses in a sparse map; CMD22's value is consumed by the next memory command; R3 `CCS` / `CO2T` are read when the busy bit is set
+  (PD 4.2.3).
+* Command queue: CMD55 is added to the legal list of Table 4-74 (ACMD53 / ACMD54 cannot be issued without it); the tasks become ready `task_ready_ps` after CMD45; sequential mode
+  checks the task order only.
+* Performance Enhancement function: located by the General Information page of function 0 (simplified: revision, one extension, standard function code 0002h, function number 1,
+  page 0); the checker learns the queue depth and cache support from a CMD48 read of the first 16 bytes and assumes depth 32 before that. Data port access is not modelled.
+* SD Status (ACMD13) carries DAT_BUS_WIDTH and SPEED_CLASS only; SCR advertises CMD23 support and SD_SPEC3.
+* SD Express: only the SD-side sideband of Figure 3-25 / Table 3-13 and the SD pin rules in PCIe mode; TPVPGL is "recommended only" and is not a rule. The R7 content of the SD
+  Express specific CMD8 bits is "removed in the simplified specification" (Table 4.3.13-1), so only the echo of bits 11:0 and the reserved bits 31:14 are checked.
+* Mutation: every limit read through `lim(key, v)` and every rule through `rule_off(id)` (`tools/sdx/gen_mutation_targets.py`); `na` counts as unexplained.
+
+## Specification revisions
+
+`rev.rs` lists the 11 Physical Layer revisions (1.01 .. 9.10) and `docs/ref/sdx/phys-audit.md` the audit of the 9.10 feature list against the models. A checker is told the
+revision it holds the bus to (`+SDX_REV=<rev>`, default 9.10); a rule introduced in a later revision is not applied (`tools/sdx/run_all.sh` runs two such `NONE:` negatives).
+The newest SD Host Controller specification (4.20) could not be read: see item 4.
+
+## Running
+
+* `tools/sdx/test.sh` cargo test + clippy for `sdx` and `sdx-carc`; `tools/sdx/run_all.sh` builds the testbenches under Carcilator and runs every scenario and fault run
+  (exit 1 when a run fails or none ran); `tools/sdx/mutate.sh <out.tsv>` the mutation run.
+* Environment: `CARGO_TARGET_DIR=/mnt/bulk/carc-target/sdx`, Carcilator target dirs `/mnt/bulk/carc-target/sdx-*`, scratch `/mnt/bulk/carc-scratch-models/sdx`.

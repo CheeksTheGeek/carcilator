@@ -31,7 +31,7 @@ impl Default for SiComResult_t {
     }
 }
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiComCompute(lane: c_int, node: c_int, applyEq: c_int) -> c_double;
     pub fn SiComComputeEx(lane: c_int, node: c_int, applyEq: c_int, out: *mut SiComResult_t) -> c_double;
 }

@@ -1,7 +1,7 @@
 //! `extern "C"` declarations of the C functions of the `si_eq` module (for differential tests).
 use std::ffi::{c_double, c_int};
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiEqInit(node: c_int);
     pub fn SiEqResetLane(lane: c_int, node: c_int);
     pub fn SiTxFfeSetCoeffs(lane: c_int, node: c_int, cm1: c_double, c0: c_double, cp1: c_double);

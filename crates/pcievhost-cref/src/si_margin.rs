@@ -23,7 +23,7 @@ pub struct SiMarginResp_t {
     pub stepVoltageV: c_double,
 }
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiMarginSetParams(berTarget: c_double, nsym: c_long, warmup: c_int);
     pub fn SiMarginMeasureAt(
         lane: c_int,

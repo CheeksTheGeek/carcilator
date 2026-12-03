@@ -26,12 +26,16 @@ fn main() {
     }
     // header-only C (static inline functions) and the symbols the modules expect from VProc/PLI
     compile(here.join("c/shims.c"), "shims");
+    // constructor that builds the lazily initialised constant tables before main (needs the whole-archive link below)
+    compile(here.join("c/init.c"), "init");
     let lib = out.join("libpcievhost_cref.a");
     let _ = std::fs::remove_file(&lib);
     let st = Command::new("ar").arg("rcs").arg(&lib).args(&objs).status().expect("ar");
     assert!(st.success());
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=pcievhost_cref");
+    // whole-archive: init.o is referenced by nothing, so a plain static link would drop its constructor
+    println!("cargo:rustc-link-lib=static:+whole-archive=pcievhost_cref");
     println!("cargo:rustc-link-lib=m");
     println!("cargo:rerun-if-changed=c/shims.c");
+    println!("cargo:rerun-if-changed=c/init.c");
 }

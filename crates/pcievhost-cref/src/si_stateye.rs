@@ -55,7 +55,7 @@ pub struct SiCdrParams_t {
     pub zeta: c_double,
 }
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiQfromBer(ber: c_double) -> c_double;
     pub fn SiStatEye(lane: c_int, node: c_int, targetBer: c_double, applyEq: c_int, out: *mut SiStatEyeResult_t) -> c_double;
     pub fn SiJitterGenerate(djPkUi: c_double, rjRmsUi: c_double, n: c_int, seed: u32, out: *mut c_double);

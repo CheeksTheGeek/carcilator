@@ -26,7 +26,7 @@ pub struct SiComplianceResult_t {
     pub pass: c_int,
 }
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiComplianceDefaultLimits(out: *mut SiComplianceLimits_t);
     pub fn SiComplianceCheck(
         lane: c_int,

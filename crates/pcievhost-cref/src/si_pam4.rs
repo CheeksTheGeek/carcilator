@@ -1,7 +1,7 @@
 //! `extern "C"` declarations of the C functions of the `si_pam4` module (for differential tests).
 use std::ffi::{c_double, c_int, c_long};
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiPam4Map(sym: c_int) -> c_double;
     pub fn SiPam4Slice(v: c_double) -> c_int;
     pub fn SiPam4LevelIndex(sym: c_int) -> c_int;

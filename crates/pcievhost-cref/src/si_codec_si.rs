@@ -14,7 +14,7 @@ pub struct SiParams_t {
     pub djPkUi: c_double,
 }
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiInit(node: c_int);
     pub fn SiConfigure(node: c_int, params: *const SiParams_t);
     pub fn SiResetLaneSignal(lane: c_int, node: c_int, dir: c_int);

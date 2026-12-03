@@ -12,7 +12,7 @@ pub struct SiGen7Result_t {
     pub ber: c_double,
 }
 
-unsafe extern "C" {
+locked_externs! {
     pub fn SiGen7LossScale() -> c_double;
     pub fn SiGen7NyquistLossDb(gen6LossDb: c_double) -> c_double;
     pub fn SiGen7Eval(

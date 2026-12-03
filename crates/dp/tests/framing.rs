@@ -89,8 +89,9 @@ fn a_default_stream_on_an_enhanced_link_is_a_framing_error() {
 }
 
 #[test]
-fn a_checker_that_judges_a_sink_learns_the_end_of_training_from_the_request() {
-    // the DUT is a DPRX (the source's own bursts are not judged, `dut_is_sink`): the first sequence of the idle pattern follows the AUX reply at once and must not be missed
+fn a_checker_that_judges_a_sink_does_not_miss_the_first_idle_sequence() {
+    // the DUT is a DPRX (`dut_is_sink`); a source may start the idle pattern while its TRAINING_PATTERN_SET write is still on the AUX line, so the end of the training pattern is found in the
+    // symbols, not in the DPCD
     let mut l = Link::new(sink11(), SstCfg { lanes: 4, ..Default::default() });
     l.chk.set_spec_rev(Rev::V11);
     l.chk.dut_is_sink = true;
@@ -104,8 +105,8 @@ fn a_checker_that_judges_a_sink_learns_the_end_of_training_from_the_request() {
 }
 
 #[test]
-fn a_comma_of_tps2_after_the_pattern_was_switched_off_is_not_a_bs() {
-    // the training pattern is still on the line for a few symbols after TRAINING_PATTERN_SET was cleared: K28.5 D11.6 is TPS2, not framing
+fn a_comma_of_tps2_is_not_a_bs() {
+    // K28.5 D11.6 is TPS2, not framing, however long the pattern runs (the lone BS of the default framing is followed by the VB-ID, never by D11.6 / D30.3)
     use dp::rx::LinkRx;
     use dp::sym::{BS, Sym};
     let mut rx = LinkRx::new(1);
@@ -117,7 +118,6 @@ fn a_comma_of_tps2_after_the_pattern_was_switched_off_is_not_a_bs() {
         rx.push([Sym::k(BS), Sym::default(), Sym::default(), Sym::default()]);
         rx.push([Sym::d(0xcb), Sym::default(), Sym::default(), Sym::default()]);
     }
-    rx.train_over = true;
     for _ in 0..8 {
         rx.push([Sym::k(BS), Sym::default(), Sym::default(), Sym::default()]);
         rx.push([Sym::d(0xcb), Sym::default(), Sym::default(), Sym::default()]);

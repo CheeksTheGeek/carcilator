@@ -91,9 +91,8 @@ impl Link {
                 self.enc.set_enhanced(self.chk.rx.enhanced);
                 let c = self.enc.next();
                 self.chk.ml(self.ml_t, c);
-                // the sink's receiver knows the framing mode and the end of the training pattern from the DPCD (00101h bit 7, 00102h)
+                // the sink's receiver knows the framing mode from the DPCD (00101h bit 7)
                 self.sink_rx.enhanced = self.sink.reg(0x101) & 0x80 != 0 || self.sink.reg(0x101) == 0 && self.chk.rx.enhanced;
-                self.sink_rx.train_over = self.sink.reg(0x102) & 0xf == 0;
                 self.sink_rx.push(c);
             }
             self.ml_t += self.sym_ps;

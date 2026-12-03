@@ -538,20 +538,6 @@ impl Checker {
         self.t = b.start;
         self.retrain_deadline(b.start);
         let d = aux::decode(b);
-        // TRAINING_PATTERN_SET written to 00h: the source switches to the idle pattern as soon as the reply arrives, which is before the reply burst reaches this checker, so the receiver
-        // learns that the training pattern is over (default framing, `LinkRx::train_over`) from the request
-        if b.side == Side::Source
-            && d.sync_end
-            && d.stop
-            && d.bits.is_multiple_of(8)
-            && let Some(req) = Req::parse(&d.body)
-            && req.is_native()
-            && req.is_write()
-            && req.addr == 0x102
-            && let Some(&v) = req.data.first()
-        {
-            self.rx.train_over = v & 0xf == 0;
-        }
         let quiet = self.dut_is_sink && b.side == Side::Source;
         if quiet {
             self.last = Some((b.side, b.start, b.end));
@@ -1189,7 +1175,6 @@ impl Checker {
     fn write_tps(&mut self, b: u8, lanes: &[(usize, u8)], t_end: u64) {
         let p = b & 0xf;
         let scr_dis = b & 0x20 != 0;
-        self.rx.train_over = p == 0;
         if p == 0 {
             if self.tps != 0 {
                 self.fec.train_end();

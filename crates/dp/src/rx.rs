@@ -74,9 +74,6 @@ pub struct LinkRx {
     /// ENHANCED_FRAME_EN (DPCD 00101h bit 7, DP 1.1 2.2.1.2): the BS / SR sequences are the four symbols BS BF BF BS; clear (the default framing mode of DP 1.1 Table 2-1) they are the single symbol BS
     /// or SR. Set from the DPCD by whoever owns the link configuration (the sink model, the checker); true until told otherwise.
     pub enhanced: bool,
-    /// TRAINING_PATTERN_SET was written to 00h: the symbols that follow are not a training pattern. Only the default framing needs it (a lone BS is a comma of TPS2 / TPS3 too: it ends the
-    /// training pattern only when it is not followed by D11.6 / D30.3).
-    pub train_over: bool,
     /// Expected inter-lane skew in symbols (2, DP2 2.2.1.6).
     pub skew: usize,
     n: u64,
@@ -168,7 +165,6 @@ impl LinkRx {
         LinkRx {
             lanes,
             enhanced: true,
-            train_over: false,
             skew: 2,
             n: 0,
             lane: std::array::from_fn(|_| LaneRx::new()),
@@ -283,7 +279,7 @@ impl LinkRx {
     pub fn push(&mut self, c: [Sym; 4]) {
         self.n += 1;
         let mut restart = false;
-        let (enh, train_over) = (self.enhanced, self.train_over);
+        let enh = self.enhanced;
         for (l, &s) in c.iter().enumerate().take(self.lanes) {
             let ln = &mut self.lane[l];
             let was_run = ln.run;
@@ -309,10 +305,9 @@ impl LinkRx {
             if s == Sym::k(BF) && matches!(ln.h(1), Some(x) if x == Sym::k(BS) || x == Sym::k(SR)) {
                 ln.pat = Pat::Normal;
             }
-            // default framing: the first BS / SR after the training pattern was switched off that is followed by a data symbol other than the D11.6 / D30.3 of the TPS2 / TPS3 comma (a BS is never followed by a
+            // default framing: the first BS / SR that is followed by a data symbol other than the D11.6 / D30.3 of the TPS2 / TPS3 comma (a BS is never followed by a
             // control symbol in the default framing mode: a K28.5 before a control symbol is the last comma of a training pattern that was cut off)
             if !enh
-                && train_over
                 && ln.pat != Pat::Normal
                 && matches!(ln.h(1), Some(x) if x == Sym::k(BS) || x == Sym::k(SR))
                 && !s.k && s.d != D11_6 && s.d != D30_3
@@ -323,7 +318,7 @@ impl LinkRx {
             let scr_on = !matches!(ln.pat, Pat::Tps1 | Pat::Tps2 | Pat::Tps3);
             let mask = ln.scr.next_mask();
             let ds = if !s.k && scr_on { Sym::d(s.d ^ mask) } else { s };
-            if s == Sym::k(SR) && (if enh { ln.h(3) == Some(Sym::k(SR)) && scr_on } else { train_over || scr_on }) {
+            if s == Sym::k(SR) && (!enh || (ln.h(3) == Some(Sym::k(SR)) && scr_on)) {
                 ln.scr.reset();
                 ln.valid = true;
             }
@@ -397,10 +392,9 @@ impl LinkRx {
                     // the sequence began one cycle ago (its second symbol is this BF)
                     self.seq_start = self.t - 2;
                     self.st = St::Seq { first: prev[0].d, idx: 2 };
-                } else if !self.enhanced && self.train_over && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR)) && self.lanes_same(&prev) && c[0] == Sym::k(BF) {
+                } else if !self.enhanced && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR)) && self.lanes_same(&prev) && c[0] == Sym::k(BF) {
                     self.v(Rule::BsSequence, "BF symbol in the default framing mode (ENHANCED_FRAME_EN = 0): BS and SR are single symbols".into());
                 } else if !self.enhanced
-                    && self.train_over
                     && (prev[0] == Sym::k(BS) || prev[0] == Sym::k(SR))
                     && self.lanes_same(&prev)
                     && !c[0].k && c[0].d != D11_6 && c[0].d != D30_3

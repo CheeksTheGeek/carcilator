@@ -42,8 +42,7 @@ the 3840x2160 YCbCr 4:2:2 stream, which needs 10 M symbol clocks per frame; the 
 Model limitation, **fixed** (2026-12): the sink model used to return from "training pattern" to "normal" only on `BS BF` (enhanced framing), so this design's idle pattern (a lone BS, VB-ID, Mvid,
 Maud) was not recognised and a DPCD 1.1 sink got `DP-L13`. Non-enhanced framing is legal (DP 1.1 2.2.1.1, 2.2.1.2, Table 2-1: ENHANCED_FRAME_EN, DPCD 00101h bit 7, is written only when both ends
 support it; DP 1.2 and later require it, DP-D5). The receiver (`crates/dp/src/rx.rs`) now takes the framing mode from the link configuration (the checker and the sink observe 00101h, `LinkRx::enhanced`) and
-parses BS / SR as single symbols in the default mode; the end of the training pattern is the first BS / SR after TRAINING_PATTERN_SET was written to 00h that is followed by a data symbol other than the
-D11.6 / D30.3 of the TPS2 / TPS3 comma (`LinkRx::train_over`); the scrambler resets at the single SR. Tests: `crates/dp/tests/framing.rs`; E2E configs `d11`, `d11x1` of `tools/dp/run_all.sh` (our own source,
+parses BS / SR as single symbols in the default mode; the end of the training pattern is the first BS / SR followed by a data symbol other than the D11.6 / D30.3 of the TPS2 / TPS3 comma (read from the symbols, not from the DPCD: the source may start the idle pattern while its TRAINING_PATTERN_SET write is still on the AUX line); the scrambler resets at the single SR. Tests: `crates/dp/tests/framing.rs`; E2E configs `d11`, `d11x1` of `tools/dp/run_all.sh` (our own source,
 `dp_src.sv`, frames its stream by the ENHANCED_FRAME_EN it wrote).
 
 Config `dp11` of the script (a DPCD 1.1 sink without enhanced framing, in the default gate): training, then the idle pattern; the checker reports exactly `DP-A2 DP-L6 DP-M6` (no `DP-L13`, no

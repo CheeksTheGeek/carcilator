@@ -1,7 +1,7 @@
 {
-    # LiteDRAM standalone core: one MT41K128M16 (x16, 2 Gb) DDR3-1600 component, 7-series PHY (K7DDRPHY, memtype DDR3; the UltraScale PHY of the standalone generator is DDR4 only),
-    # no CPU. Init / write leveling / read leveling are driven over the exposed Wishbone CSR bus (wb_ctrl_*) by the testbench
-    # (docs/ref/oss-ld-ddr3.md).
+    # LiteDRAM standalone core: one MT41K128M16 (x16, 2 Gb) DDR3-1600 component, UltraScale PHY (USDDRPHY, memtype DDR3; generated with
+    # tools/oss/gen/litedram_us_ddr3.py because litedram_gen's UltraScale clock generator asserts DDR4), no CPU. Init / leveling are driven over the
+    # exposed Wishbone CSR bus (wb_ctrl_*) by the testbench (docs/ref/oss-ld-ddr3.md).
     "speedgrade": -2,
     "cpu":        None,
     "memtype":    "DDR3",
@@ -10,7 +10,8 @@
     "sdram_module":    "MT41K128M16",
     "sdram_module_nb": 2,            # byte groups: 2 -> x16, DQ[15:0], DQS[1:0]
     "sdram_rank_nb":   1,
-    "sdram_phy":       "K7DDRPHY",
+    "sdram_phy":       "USDDRPHY",
+    "with_hpio_vref":  False,
 
     "rtt_nom": "60ohm",
     "rtt_wr":  "60ohm",

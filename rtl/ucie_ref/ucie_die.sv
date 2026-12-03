@@ -214,6 +214,9 @@ module ucie_die #(
   reg        rgf1 [0:2047];
   reg [31:0] regs [0:15];
   reg mbx_go; reg mbx_busy; reg [4:0] mbx_tag_w; reg [2:0] mbx_seq;
+  // +UCIE_SELFMBX=1: a script on this side drives the module's own Sideband Mailbox: five accesses to the partner's D2D/PHY Register Block (the same five the Rust die runs on the module)
+  integer SELFMBX; initial if (!$value$plusargs("UCIE_SELFMBX=%d", SELFMBX)) SELFMBX = 0;
+  reg [3:0] ms_ok, ms_bad; integer ms_t; reg ms_w; reg [31:0] ms_il, ms_dexp; reg [1:0] ms_sexp; reg ms_chk;
   integer reg_step; reg reg_dropped; reg [4:0] reg_tag_w; reg [63:0] reg_hdr; reg [31:0] reg_data32;
 
   // ---- mainband transmit ---------------------------------------------------------------------------------------------------------
@@ -1470,6 +1473,34 @@ module ucie_die #(
     end
   endtask
 
+  // the module's own mailbox script: program Index / Data, set the trigger, wait for the trigger bit to clear, compare Data Low and Status, write-1-to-clear the Status
+  task ms_step;
+    reg [4:0] op; reg [23:0] addr; reg [31:0] wd, st32, ctl32;
+    begin
+      ctl32 = rgs0[20];
+      if (!ms_w) begin
+        if (ms_t < 5 && !mbx_busy && !mbx_go) begin
+          op = 5'b00000; addr = 24'd0; wd = 32'd0; ms_sexp = 2'd3; ms_chk = 0; ms_dexp = 32'd0;
+          case (ms_t)
+            0: begin ms_chk = 1; ms_dexp = sv_rg_read(2'd1, 16'h0); end
+            1: begin op = 5'b00001; addr = 24'h10; wd = 32'hFFFF_FFFF; end
+            2: begin addr = 24'h10; ms_chk = 1; ms_dexp = (rg_rst(2'd1, 16'h10) & ~(rg_rw(2'd1, 16'h10) | rg_w1c(2'd1, 16'h10))) | rg_rw(2'd1, 16'h10); end
+            3: begin addr = 24'h3000; ms_sexp = 2'd1; end
+            default: begin op = 5'b01000; ms_sexp = 2'd1; end
+          endcase
+          ms_il = {8'd0, 24'd0} | {27'd0, op} | (32'hf << 5) | ({8'd0, addr} << 13);
+          rgs0[16] = ms_il; rgs0[17] = 32'd0; rgs0[18] = wd; rgs0[19] = 32'd0; rgs0[20] = rgs0[20] | 32'd1;
+          mbx_go = 1'b1; ms_w = 1;
+        end
+      end else if (!mbx_busy && !mbx_go && !ctl32[0]) begin
+        st32 = rgs0[21];
+        if (st32[1:0] == ms_sexp && (!ms_chk || rgs0[18] == ms_dexp)) ms_ok = ms_ok + 4'd1; else ms_bad = ms_bad + 4'd1;
+        rgs0[21] = rgs0[21] & ~32'd3;
+        ms_t = ms_t + 1; ms_w = 0;
+      end
+    end
+  endtask
+
   // the Sideband Mailbox access (9.5.1.11 .. 9.5.1.16): opcode and Byte Enables from Index Low, address {Index High[4:0], Index Low[31:13]}, write data from the Data registers; tags 24 .. 31
   task mbx_send;
     reg [31:0] il, ih, dl, dh; reg [4:0] op; reg [63:0] r; reg has; reg has64;
@@ -1697,7 +1728,7 @@ module ucie_die #(
       rx_since_ack = 0; idle_t = 0; rep_timer = 0; payload_tx = 0; payload_rx_ok = 0; payload_bad = 0; flits_tx = 0; acks_tx = 0;
       for (i = 0; i < 64; i = i + 1) rgs0[i] = rg_rst(2'd0, 4 * i);
       for (i = 0; i < 2048; i = i + 1) begin rgs1[i] = rg_rst(2'd1, 4 * i); rgs2[i] = rg_rst(2'd2, 4 * i); rgo1[i] = 32'h0; rgf1[i] = 1'b0; end
-      mbx_go = 0; mbx_busy = 0; mbx_tag_w = 0; mbx_seq = 0;
+      mbx_go = 0; mbx_busy = 0; mbx_tag_w = 0; mbx_seq = 0; ms_ok = 0; ms_bad = 0; ms_t = 0; ms_w = 0; ms_il = 0; ms_dexp = 0; ms_sexp = 0; ms_chk = 0;
       reg_step = 0; reg_dropped = 0; reg_tag_w = 0; reg_hdr = 0; reg_data32 = 0; st_reg = 0;
       afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
@@ -2067,6 +2098,7 @@ module ucie_die #(
                   else if (reg_step == 8) begin reg_tag_w = 5'd7; reg_send(5'b00000, reg_tag_w, 24'h003000, 32'd0, 1'b0); reg_step = 9; end
                   else if (reg_step == 10) begin reg_tag_w = 5'd11; reg_send(5'b00000, reg_tag_w, 24'h100000, 32'd0, 1'b0); reg_step = 11; end
                   if (mbx_go && !mbx_busy) mbx_send;
+                  if (SELFMBX != 0 && reg_step >= 12) ms_step();
                 end
               end
             endcase
@@ -2130,7 +2162,7 @@ module ucie_die #(
         if (st != S_ACTIVE) mon_ifc[7:4] = 4'd11;
       end
       if (FAULT == 65 && st == S_ACTIVE) mon_ifc[17:14] = 4'd4;
-      st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), 4'd0, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
+      st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad + ms_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), ms_ok, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
       mon_ifc[18] = ad_peer_req;
       mon_ifc[19] = ad_rsp_sent || (FAULT == 63 && st == S_ACTIVE && ad_st == 1);
       ifc_rdi_irdy = 0;

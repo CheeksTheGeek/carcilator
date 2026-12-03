@@ -223,6 +223,13 @@ reference module has no repair; its degrade is what UC-LN3 now exercises), UC-RD
 `tools/ucie/mutate.sh` (feature `mutation`, `UCIE_MUTATE`): every numeric limit of the checker hooked with `lim()` shifted by +1 and -1, and every rule switched off, each mutant under
 `prlimit --as=8589934592 -- timeout`; a census run of every test binary without mutation must pass first. Result in `mutation-report.md`.
 
+## 7a. The module drives its own mailbox (round 4 item 6)
+
+`+UCIE_SELFMBX=1`: a script in the SV module (`ms_step`) programs its own Sideband Mailbox registers (Index Low / High, Data Low, the trigger of the Control register) and makes the module
+send five accesses to the Rust die's D2D/PHY Register Block (read of the block header, write and read back of a read / write register, a read outside the block, a 64-bit read), then compares Data
+Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the status; the run passes only when all five matched (`sv_mbx_ok=5`). The Rust die drives the module's mailbox with
+`+UCIE_MBX=1`. The checker cannot see the module's local register writes, so a mailbox access of module 1 without a trigger write is not UC-MX1 in this mode (`Checker::mbx_local`).
+
 ## 8. Scope: what is not modelled, and why
 
 **Known gaps after round 3 (stated plainly, not hidden):**

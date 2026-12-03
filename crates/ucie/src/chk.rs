@@ -363,6 +363,8 @@ pub struct Checker {
     pub shp_exits: u64,
     /// The Management Transport paths: 0 sideband, 1 mainband. `sb_mgmt`: the sideband path is declared negotiated by the harness (the SBFE negotiation of MBINIT.PARAM is not modelled).
     pub sb_mgmt: bool,
+    /// The mailbox registers of module i are written by a script on that module itself (no sideband write the checker could see): an access without a trigger write is not a violation there.
+    pub mbx_local: [bool; 2],
     mg: [MgPath; 2],
     /// Width degrades announced ({apply degrade req} with a lane map code other than all lanes).
     pub degrades: u64,
@@ -404,7 +406,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -844,6 +846,7 @@ impl Checker {
                 // a Sideband Mailbox access (tags 24 .. 31): it must be the one a trigger write called for
                 let got = (op, sb::be(h), sb::addr(h), d);
                 match self.s[i].mbx.take() {
+                    None if self.mbx_local[i] => {}
                     None => self.report(Rule::MbxAccess, format!("module {i}: mailbox access {op:05b} without a trigger")),
                     Some(e) if e != got => self.report(Rule::MbxAccess, format!("module {i}: mailbox access {got:x?}, the Index / Data registers call for {e:x?}")),
                     Some(_) => {}

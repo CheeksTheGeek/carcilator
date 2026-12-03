@@ -292,6 +292,9 @@ module cxl_dev #(
   logic [11:0]  ca_pull, ca_snpid;
   logic [15:0]  ca_wait;
   integer       kk, tx_item;
+  integer       gpf_n;
+  logic         ca_alt;
+  logic [31:0]  gpf_p0;
   logic         anyo;
   logic [4:0]   fv0, fv1, fv2, cfx;
   logic [127:0] hs;
@@ -345,6 +348,7 @@ module cxl_dev #(
       owe[0] = 6'd16; owe[4] = 6'd16; owe[8] = 6'd16; owe[2] = 6'd16; owe[6] = 6'd16;
       c_dreq = 6'd0; c_ddh = 6'd0; c_drsp = 6'd0;
       dq_h = 0; dq_t = 0; dq_rem = 4;
+      gpf_n = 0; ca_alt = 1'b0;
       ca_st = 3'd0; ca_s = 1'b0; ca_snp = 1'b0; ca_wait = 16'd0; crd_first = 1'b1;
       io_head     <= 0;
       io_tail     <= 0;
@@ -632,6 +636,19 @@ module cxl_dev #(
                       iq = iq + 1;
                     end
                     pp = pp + 4 * tdw;
+                  end else if (t8 >= 8'h70 && t8 <= 8'h77 && ldw == 4) begin
+                    // a message with data: the CXL PM VDM (vendor 1E98h, message code 7Eh, CXL VDM code 68h); GPF is PM Logical Opcode 06h with REQUEST set
+                    tdw = 8;
+                    gpf_p0 = fbody[8*(pp + 16) +: 32];
+                    if (tdw1[31:24] == 8'h7E && tdw2[7:0] == 8'h1E && tdw2[15:8] == 8'h98 && tdw3[31:24] == 8'h68 && gpf_p0[7:0] == 8'h06 && gpf_p0[16]) begin
+                      gpf_n = gpf_n + 1;
+                      if (gpf_n == 1 && fault == 8'd60 && ca_st == 3'd6) begin ca_st = 3'd1; ca_alt = 1'b1; end   // a CXL.cache read after Phase 1 (GP4)
+                      if (!(gpf_n == 2 && fault == 8'd61)) begin
+                        crsp_k[iq % 8] <= 2'd3; crsp_tag[iq % 8] <= 14'd0; crsp_dst[iq % 8] <= trid; crsp_dat[iq % 8] <= 32'd0;
+                        iq = iq + 1;
+                      end
+                    end
+                    pp = pp + 4 * tdw;
                   end else begin
                     stop = 1'b1;                                    // a TLP type this device does not parse ends the flit
                   end
@@ -722,12 +739,22 @@ module cxl_dev #(
               tb[7:0] = {2'b01, prior, 5'b00000};
               np = 2;
               for (tl = 0; tl < 8; tl = tl + 1) begin
-                if (ih != io_tail && np + 16 <= 238) begin
+                if (ih != io_tail && np + 32 <= 238) begin
                   // DW0: type (CplD 4Ah / Cpl 0Ah), Length 1 DW for CplD; DW1: completer ID 0100h, tag; DW2: requester ID, byte count 4
                   tb[8*np +: 32]       = (crsp_k[ih % 8] == 2'd1) ? 32'h0100_004A : 32'h0000_000A;
                   tb[8*(np + 4) +: 32] = {crsp_tag[ih % 8][7:0], 2'b00, crsp_tag[ih % 8][13:8], 8'h00, 8'h01};
-                  tb[8*(np + 8) +: 32] = {8'h04, 8'h00, crsp_dst[ih % 8][7:0], crsp_dst[ih % 8][15:8]};
-                  if (crsp_k[ih % 8] == 2'd1) begin
+                  tb[8*(np + 8) +: 32] = {8'h04, 8'h00, crsp_dst[ih % 8][7:0], crsp_dst[ih % 8][15:8]};   // (rewritten for a GPF response below)
+                  if (crsp_k[ih % 8] == 2'd3) begin
+                    // GPF response: a PM VDM with data (type 74h: message with data, local, terminate at receiver), 4 DWORDs of payload; opcode 06h (FEh with fault 62),
+                    // Parameter bit 0 clear (bits 1 and 0 set with fault 63)
+                    tb[8*np +: 32]        = 32'h0400_0074;
+                    tb[8*(np + 4) +: 32]  = 32'h7E00_0001;
+                    tb[8*(np + 8) +: 32]  = 32'h0000_981E;
+                    tb[8*(np + 12) +: 32] = 32'h6800_0000;
+                    tb[8*(np + 16) +: 32] = {8'h00, (fault == 8'd63) ? 8'h03 : 8'h00, 8'h00, (fault == 8'd62) ? 8'hFE : 8'h06};
+                    tb[8*(np + 20) +: 96] = 96'd0;
+                    np = np + 32;
+                  end else if (crsp_k[ih % 8] == 2'd1) begin
                     tb[8*(np + 12) +: 32] = crsp_dat[ih % 8];
                     np = np + 16;
                   end else np = np + 12;
@@ -764,9 +791,10 @@ module cxl_dev #(
                   tb[16 + 4]         = 1'b1;
                   tb[16 + 5 +: 5]    = (fault == 8'd40) ? 5'd15 : 5'd3;
                   tb[16 + 10 +: 12]  = 12'd1;
-                  tb[16 + 27 +: 46]  = 46'h2000 >> 6;
+                  tb[16 + 27 +: 46]  = ca_alt ? (46'h4000 >> 6) : (46'h2000 >> 6);
+                  tb[16 + 10 +: 12]  = ca_alt ? 12'd4 : 12'd1;
                   c_dreq = c_dreq - 6'd1;
-                  ca_st = 3'd2;
+                  ca_st = ca_alt ? 3'd7 : 3'd2;
                   if (fault == 8'd42) begin
                     // CQID 1 again in slot 1 of the same flit while the first request is outstanding (CA5)
                     tb[128 +: 4]       = 4'd2;

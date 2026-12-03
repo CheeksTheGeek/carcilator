@@ -36,7 +36,7 @@ pub fn line_of(addr: u64) -> [u8; 64] {
 
 impl Scenario {
     pub fn new(prog: u32, seed: u64) -> Scenario {
-        Scenario { prog, seed, active_since: None, started: None, done: false, ok: false, sent: 0, got: 0, bad: 0, stack: if prog == 2 { Some(Stack::new(seed)) } else { None } }
+        Scenario { prog, seed, active_since: None, started: None, done: false, ok: false, sent: 0, got: 0, bad: 0, stack: match prog { 2 => Some(Stack::new(seed)), 3 => Some(Stack::new_static(seed)), _ => None } }
     }
 
     /// Arm a fault knob of the stack program (`io_*`, `dv_*`, `cm_*`, `ca_*`).
@@ -120,7 +120,7 @@ impl Scenario {
                     }
                 }
             }
-            2 if ready => {
+            2 | 3 if ready => {
                 if let Some(st) = self.stack.as_mut() {
                     st.step(h, now);
                     if st.done() {

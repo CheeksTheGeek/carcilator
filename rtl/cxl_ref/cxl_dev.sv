@@ -9,6 +9,17 @@
 //    2  the Upstream Port starts its Active exchange before the Downstream Port has spoken          CXL-AM4
 //    3  (68B) the fourth copy of the ALMP DWORD differs                                             CXL-AM1
 //    4  the device echoes a different CXL.mem enable in its Phase 2 TS2                             CXL-FB5
+//    5  (256B CXL.mem) the HDM decoder gives a DPA with bit 6 flipped                              CXL-DV8
+//    6  (256B CXL.mem) a read of an undecoded address returns zeros instead of all ones             CXL-DV11
+//    7  (256B CXL.mem) the DRS / NDR answer carries the wrong tag                                    CXL-CM9
+//    8  (256B CXL.mem) a write is answered with NDR opcode 5 (does not exist)                        CXL-CM7
+//    9  (256B CXL.mem) the credit return uses a reserved CRD encoding                               CXL-XF3
+//   10  (256B CXL.mem) a flit that returns credits is marked Empty                                   CXL-XF4
+//
+// 256B CXL.mem (Type 3 style): the device decodes M2S Req / RwD with two fixed HDM decoders (a second implementation of the interleave arithmetic of 9.13.1: decoder 0 =
+// 256 MB at 0x1000_0000, 2-way at 256 B, position 1; decoder 1 = 768 MB at 0x4000_0000, 3-way at 512 B, position 0, DPA skip 128 MB), backs them with a small written-lines
+// table (an unwritten line holds a function of its DPA), answers with S2M DRS (+ 4 data slots) / NDR, one per flit, and returns request credits. It has no CXL.io: the
+// registers of the real device are covered Rust <-> Rust (tools/cxl/run_all.sh rr256).
 `timescale 1ps/1ps
 
 module cxl_dev #(
@@ -91,6 +102,103 @@ module cxl_dev #(
     end
   endfunction
 
+  // two fixed HDM decoders: {hit, DPA}
+  function automatic [64:0] hdm_decode(input [63:0] hpa);
+    reg [63:0] off, chunk, dpa;
+    reg hit;
+    begin
+      hit = 1'b0;
+      dpa = 64'd0;
+      if (hpa >= 64'h1000_0000 && hpa < 64'h2000_0000) begin
+        off = hpa - 64'h1000_0000;
+        chunk = off >> 8;
+        if ((chunk % 64'd2) == 64'd1) begin
+          hit = 1'b1;
+          dpa = ((chunk / 64'd2) << 8) | (off & 64'hFF);
+        end
+      end else if (hpa >= 64'h4000_0000 && hpa < 64'h7000_0000) begin
+        off = hpa - 64'h4000_0000;
+        chunk = off >> 9;
+        if ((chunk % 64'd3) == 64'd0) begin
+          hit = 1'b1;
+          dpa = 64'h0800_0000 + ((chunk / 64'd3) << 9) + (off & 64'h1FF);
+        end
+      end
+      hdm_decode = {hit, dpa};
+    end
+  endfunction
+
+  // content of an unwritten line: byte i = ((x >> 6) * 9Eh + 7 i) mod 256 with x = DPA ^ 5A5A0000h
+  function automatic [511:0] line_of_dpa(input [63:0] dpa);
+    reg [63:0] x;
+    reg [511:0] r;
+    integer k;
+    begin
+      x = dpa ^ 64'h5A5A_0000;
+      r = 512'd0;
+      for (k = 0; k < 64; k = k + 1) r[8*k +: 8] = ((x >> 6) * 64'h9E + k * 7);
+      line_of_dpa = r;
+    end
+  endfunction
+
+  // CRD count index of a credit count n: the largest of 1, 4, 8, 12, 16 that does not exceed n (bit 3 = valid)
+  function automatic [3:0] crd_idx(input [4:0] n);
+    begin
+      if (n >= 5'd16) crd_idx = 4'h8 | 4'd4;
+      else if (n >= 5'd12) crd_idx = 4'h8 | 4'd3;
+      else if (n >= 5'd8) crd_idx = 4'h8 | 4'd2;
+      else if (n >= 5'd4) crd_idx = 4'h8 | 4'd1;
+      else if (n >= 5'd1) crd_idx = 4'h8 | 4'd0;
+      else crd_idx = 4'd0;
+    end
+  endfunction
+
+  function automatic [4:0] crd_cnt(input [2:0] idx);
+    begin
+      case (idx)
+        3'd0: crd_cnt = 5'd1;
+        3'd1: crd_cnt = 5'd4;
+        3'd2: crd_cnt = 5'd8;
+        3'd3: crd_cnt = 5'd12;
+        default: crd_cnt = 5'd16;
+      endcase
+    end
+  endfunction
+
+  // CXL.mem state
+  logic [1951:0] rb;               // the receive buffer as one vector
+  logic [127:0]  sl;               // a slot under parse
+  logic [511:0]  wbuf;             // write data being collected
+  integer        sx;
+  logic [3:0]    owed;             // data slots owed to a received RwD header
+  logic [15:0]   pend_tag, ptag;
+  logic [63:0]   pend_hpa, phpa;
+  integer        rsp_head, rsp_tail; // response FIFO (32 entries): head = next to send
+  logic          rsp_k [0:31];      // 0 DRS, 1 NDR
+  logic [11:0]   rsp_tag [0:31];
+  logic [511:0]  rsp_dat [0:31];
+  logic [63:0]   wtag [0:63];
+  logic          wval [0:63];
+  logic [511:0]  wdat [0:63];
+  integer        widx, wi;
+  logic [4:0]    ret_req, ret_rwd; // request / data credits to return to the host
+  logic [5:0]    crd_drs, crd_ndr; // credits the host gave for S2M DRS / NDR
+  logic [9:0]    seq;
+  logic          crd_started;
+  logic [4:0]    cf0, cf1;
+  logic [15:0]   crd_rx;
+  logic [64:0]   dec;
+  logic [63:0]   hpa_v, dpa_v;
+  logic [511:0]  ldat;
+  integer        q, qi;
+  logic [4:0]    ff0, ff1;
+  logic [3:0]    ci0, ci1;
+  logic [4:0]    cn0, cn1;
+  integer        lh;
+  logic [4:0]    lreq, lrwd;
+  logic [5:0]    ldrs, lndr;
+  logic          isrsp;
+
   // ---------------------------------------------------------------------------------------------------------------------------
   // control
   // ---------------------------------------------------------------------------------------------------------------------------
@@ -139,6 +247,17 @@ module cxl_dev #(
       want_cm     <= 1'b0;
       seen_nonphy <= 1'b0;
       prior       <= 1'b0;
+      owed        <= 4'd0;
+      rsp_head    <= 0;
+      rsp_tail    <= 0;
+      widx        <= 0;
+      ret_req     <= 5'd0;
+      ret_rwd     <= 5'd0;
+      crd_drs     <= 6'd0;
+      crd_ndr     <= 6'd0;
+      seq         <= 10'd0;
+      crd_started <= 1'b0;
+      for (i = 0; i < 64; i = i + 1) wval[i] <= 1'b0;
       sent_req    <= 2'b00;
       sent_st     <= 2'b00;
       recv_st     <= 2'b00;
@@ -151,6 +270,13 @@ module cxl_dev #(
       tx_s        <= 1'b0;
       tx_d        <= 32'd0;
     end else begin
+      // CXL.mem queue / credit counters: updated with blocking assignments during the cycle (receive adds, transmit consumes), written back at the end
+      q    = rsp_tail;
+      lh   = rsp_head;
+      lreq = ret_req;
+      lrwd = ret_rwd;
+      ldrs = crd_drs;
+      lndr = crd_ndr;
       // ---- transmit engine
       tx_v <= 1'b0;
       tx_s <= 1'b0;
@@ -201,7 +327,68 @@ module cxl_dev #(
           end
         end else if (rx_sds && state != S_TRAIN) begin
           // an ALMP: 68B: Protocol ID CCCCh, DWORD at bytes 2..5; 256B: Flit Type 11b, DWORD at bytes 2..5
-          if ((blk_k == 2'd2 && rxw[0][15:0] == 16'hCCCC) || (blk_k == 2'd3 && rxw[0][7:6] == 2'b11)) begin
+          if (blk_k == 2'd3 && rxw[0][7:6] == 2'b10 && f256 && want_cm) begin
+            // a CXL.cachemem flit: credits, then the slots (data slots owed to an RwD header come first)
+            for (j = 0; j < 61; j = j + 1) rb[32*j +: 32] = rxw[j];
+            crd_rx = rxw[60][15:0];
+            cf0 = crd_rx[9:5];
+            cf1 = crd_rx[14:10];
+            // S2M DRS credits: class 1 (bits 9:5), channel 3 (19h to 1Dh); S2M NDR: class 2 (bits 14:10), channel 3
+            if (cf0 >= 5'h19 && cf0 <= 5'h1D) ldrs = ldrs + {1'b0, crd_cnt(3'(cf0 - 5'h19))};
+            if (cf1 >= 5'h19 && cf1 <= 5'h1D) lndr = lndr + {1'b0, crd_cnt(3'(cf1 - 5'h19))};
+            seen_nonphy <= 1'b1;
+            sx = owed;
+            wi = widx;
+            phpa = pend_hpa;
+            ptag = pend_tag;
+            for (j = 0; j < 15; j = j + 1) begin
+              sl = (j == 0) ? {16'd0, rb[16 +: 112]} : rb[128*j +: 128];
+              if (j >= 1 && sx != 0) begin
+                wbuf[128*(4 - sx) +: 128] = sl;
+                sx = sx - 1;
+                if (sx == 0) begin
+                  // the RwD is complete: decode and write
+                  dec = hdm_decode(phpa);
+                  dpa_v = (fault == 8'd5) ? (dec[63:0] ^ 64'h40) : dec[63:0];
+                  if (dec[64]) begin
+                    wtag[wi] <= {dpa_v[63:6], 6'd0};
+                    wval[wi] <= 1'b1;
+                    wdat[wi] <= wbuf;
+                    wi = (wi + 1) % 64;
+                  end
+                  rsp_k[q % 32]   <= 1'b1;
+                  rsp_tag[q % 32] <= ptag[11:0];
+                  rsp_dat[q % 32] <= 512'd0;
+                  q = q + 1;
+                  lrwd = lrwd + 5'd1;
+                end
+              end else if (sl[3:0] == 4'd4 && sl[4]) begin
+                // M2S Req: Val@4 Op@5 Snp@9 Mf@12 Mv@14 Id@16 Addr@32 (46 bits, address >> 5)
+                hpa_v = {18'd0, sl[32 +: 46]} << 5;
+                dec = hdm_decode(hpa_v);
+                dpa_v = (fault == 8'd5) ? (dec[63:0] ^ 64'h40) : dec[63:0];
+                ldat = line_of_dpa(dpa_v);
+                for (qi = 0; qi < 64; qi = qi + 1) begin
+                  if (wval[qi] && wtag[qi] == {dpa_v[63:6], 6'd0}) ldat = wdat[qi];
+                end
+                if (!dec[64]) ldat = (fault == 8'd6) ? 512'd0 : {512{1'b1}};
+                rsp_k[q % 32]   <= 1'b0;
+                rsp_tag[q % 32] <= sl[16 +: 12];
+                rsp_dat[q % 32] <= ldat;
+                q = q + 1;
+                lreq = lreq + 5'd1;
+              end else if (sl[3:0] == 4'd14 && sl[4]) begin
+                // M2S RwD: Val@4 Op@5 Snp@9 Mf@12 Mv@14 Id@16 Addr@32 (46 bits, address >> 6)
+                phpa = {18'd0, sl[32 +: 46]} << 6;
+                ptag = sl[16 +: 16];
+                sx = 4;
+              end
+            end
+            owed  <= sx[3:0];
+            widx  <= wi;
+            pend_hpa <= phpa;
+            pend_tag <= ptag;
+          end else if ((blk_k == 2'd2 && rxw[0][15:0] == 16'hCCCC) || (blk_k == 2'd3 && rxw[0][7:6] == 2'b11)) begin
             dw = {rxw[1][15:0], rxw[0][31:16]};
             seen_nonphy <= 1'b1;
             if (dw[15:8] == 8'h08) begin
@@ -286,11 +473,62 @@ module cxl_dev #(
                 4'd3: begin sent_st[1] <= 1'b1; rxreq[1] <= 1'b0; end
                 default: sent_req[1] <= 1'b1;
               endcase
+            end else if (f256 && want_cm && act[1] && (!crd_started || (q != lh && ((rsp_k[lh % 32] == 1'b0 && ldrs != 6'd0) || (rsp_k[lh % 32] == 1'b1 && lndr != 6'd0))))) begin
+              // a CXL.cachemem flit: the initial credit return, or one response (DRS + four data slots, or NDR) with the credits earned since
+              isrsp = crd_started;
+              if (!crd_started) begin
+                lreq = 5'd16;
+                lrwd = 5'd16;
+                crd_started <= 1'b1;
+              end
+              ci0 = crd_idx(lreq);
+              ci1 = crd_idx(lrwd);
+              cn0 = ci0[3] ? crd_cnt(ci0[2:0]) : 5'd0;
+              cn1 = ci1[3] ? crd_cnt(ci1[2:0]) : 5'd0;
+              ff0 = ci0[3] ? (5'h14 + {2'b00, ci0[2:0]}) : 5'd0;   // class 0 (requests), channel 2 (M2S Req)
+              ff1 = ci1[3] ? (5'h14 + {2'b00, ci1[2:0]}) : 5'd0;   // class 1 (data), channel 2 (M2S RwD)
+              if (fault == 8'd9 && ff0 != 5'd0) ff0 = 5'h02;       // a reserved encoding
+              if (fault == 8'd10 && !isrsp) ff0 = 5'h01;           // the Empty marker together with a credit return
+              lreq = lreq - cn0;
+              lrwd = lrwd - cn1;
+              tb = 1952'd0;
+              tb[7:0]  = {2'b10, prior, 1'b0, 2'b00, seq[9:8]};
+              tb[15:8] = seq[7:0];
+              for (j = 0; j < 15; j = j + 1) tb[((j == 0) ? 16 : 128 * j) +: 4] = 4'h2;   // empty slots: G2 (valid bits clear)
+              if (isrsp) begin
+                if (rsp_k[lh % 32]) begin
+                  // S2M NDR in slot 1, format 7: Val@4 Op@5 Mf@8 Mv@10 Id@12 LdId@24 DevLoad@28
+                  tb[128 +: 4]      = 4'h7;
+                  tb[128 + 4]       = 1'b1;
+                  tb[128 + 5 +: 3]  = (fault == 8'd8) ? 3'd5 : 3'd0;
+                  tb[128 + 12 +: 12] = (fault == 8'd7) ? (rsp_tag[lh % 32] + 12'd1000) : rsp_tag[lh % 32];
+                  lndr = lndr - 6'd1;
+                end else begin
+                  // S2M DRS in slot 1, format 15 (Val@4 Op@5 Mf@8 Mv@10 Id@12 Poison@24 Trp@25 LdId@26 DevLoad@30), four data slots
+                  tb[128 +: 4]      = 4'hF;
+                  tb[128 + 4]       = 1'b1;
+                  tb[128 + 12 +: 12] = (fault == 8'd7) ? (rsp_tag[lh % 32] + 12'd1000) : rsp_tag[lh % 32];
+                  for (j = 0; j < 4; j = j + 1) tb[128 * (2 + j) +: 128] = rsp_dat[lh % 32][128 * j +: 128];
+                  ldrs = ldrs - 6'd1;
+                end
+                lh = lh + 1;
+              end
+              tb[8 * 240 +: 16] = {1'b0, 5'd0, ff1, ff0};
+              seq   <= seq + 10'd1;
+              prior <= 1'b1;
+              for (j = 0; j < 61; j = j + 1) txw[j] <= tb[32*j +: 32];
+              txlen <= 7'd61; txkind <= 2'd3; txbusy <= 1'b1; txi <= 7'd0;
             end
           end
           default: ;
         endcase
       end
+      rsp_tail <= q;
+      rsp_head <= lh;
+      ret_req  <= lreq;
+      ret_rwd  <= lrwd;
+      crd_drs  <= ldrs;
+      crd_ndr  <= lndr;
     end
   end
 endmodule

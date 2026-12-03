@@ -57,6 +57,8 @@ enum Op {
     Dispatch(u16),
     Enumerated,
     CapDispatch,
+    /// Program 3: the decoders are programmed by the software model against a local register model (no CXL.io: the RTL device has none) and the checker sees the accesses.
+    StaticHdm,
 }
 
 /// One item of the memory phase.
@@ -113,6 +115,7 @@ impl Faults {
 
 pub struct Stack {
     seed: u64,
+    stat: bool,
     pub faults: Faults,
     host: Option<Host>,
     dev: Option<Dev>,
@@ -147,6 +150,7 @@ struct Host {
     cache_addr: HashMap<u16, u64>,
     mem_tag: u16,
     seed: u64,
+    stat: bool,
 }
 
 struct Dev {
@@ -163,7 +167,12 @@ struct Dev {
 
 impl Stack {
     pub fn new(seed: u64) -> Stack {
-        Stack { seed, faults: Faults::default(), host: None, dev: None, done: false, ok: false }
+        Stack { seed, stat: false, faults: Faults::default(), host: None, dev: None, done: false, ok: false }
+    }
+
+    /// Program 3: the decoders are programmed by the software model against a local register model; only CXL.mem crosses the link.
+    pub fn new_static(seed: u64) -> Stack {
+        Stack { stat: true, ..Stack::new(seed) }
     }
 
     pub fn status(&self) -> String {
@@ -203,11 +212,12 @@ impl Stack {
     pub fn step(&mut self, h: &mut HostSide, now: Ps) {
         if h.port.role == Dir::Dn {
             let seed = self.seed;
-            let host = self.host.get_or_insert_with(|| Host::new(seed));
+            let stat = self.stat;
+            let host = self.host.get_or_insert_with(|| Host::new(seed, stat));
             host.step(h, now, &self.faults);
             if host.finish && !self.done {
                 self.done = true;
-                self.ok = host.bad == 0 && host.mailbox_ok && host.cache_done >= 3;
+                self.ok = host.bad == 0 && (host.stat || (host.mailbox_ok && host.cache_done >= 3));
             }
         } else {
             let f = self.faults.clone();
@@ -222,9 +232,13 @@ fn mem_pattern_for(hpa: u64, seed: u64) -> [u8; 64] {
 }
 
 impl Host {
-    fn new(seed: u64) -> Host {
+    fn new(seed: u64, stat: bool) -> Host {
         let mut q = VecDeque::new();
-        q.extend([Op::CfgRd(0x00), Op::CfgRd(0x08), Op::Walk(0x100)]);
+        if stat {
+            q.push_back(Op::StaticHdm);
+        } else {
+            q.extend([Op::CfgRd(0x00), Op::CfgRd(0x08), Op::Walk(0x100)]);
+        }
         Host {
             q,
             inflight: None,
@@ -252,6 +266,7 @@ impl Host {
             cache_addr: HashMap::new(),
             mem_tag: 0,
             seed,
+            stat,
         }
     }
 
@@ -292,6 +307,9 @@ impl Host {
         s.push(Item::Mem(0x9000_0000, false));
         s.push(Item::Mem(HPA0 + 256 * 4, false));
         s.push(Item::Mailbox);
+        if self.stat {
+            s.retain(|i| matches!(i, Item::Mem(..)));
+        }
         s.reverse();
         self.mem_script = s;
     }
@@ -299,6 +317,9 @@ impl Host {
     fn step(&mut self, h: &mut HostSide, now: Ps, f: &Faults) {
         h.mon.io.r.now = now;
         h.mon.hdm.r.now = now;
+        if !self.started && self.stat {
+            self.started = true;
+        }
         if !self.started {
             self.started = true;
             h.mon.io.cm_function = true;
@@ -361,7 +382,7 @@ impl Host {
                     }
                     None => self.mem_phase_done = true,
                 }
-            } else if self.cache_done >= 3 && self.mailbox_ok {
+            } else if self.stat || (self.cache_done >= 3 && self.mailbox_ok) {
                 self.finish = true;
             }
             return;
@@ -453,6 +474,43 @@ impl Host {
                 }
                 v.push(Op::CapDispatch);
                 self.push_front_all(v);
+            }
+            Op::StaticHdm => {
+                // the software model programs the same two decoders as program 2 into a local register model; the checker sees every access
+                let mut r = CompRegs::new(4, HdmFaults::default());
+                let mut tnow = now;
+                r.now = now;
+                h.mon.hdm.dev_type = 2;
+                for off in [CAP_ARRAY, CAP_ARRAY + 4, CAP_ARRAY + 8, CAP_ARRAY + 12] {
+                    h.mon.hdm.feed(HdmEv::Rd(off, r.read32(off)));
+                }
+                h.mon.hdm.feed(HdmEv::ArrayDone { type3: false });
+                let hb = HDM_BASE;
+                self.hdm_base = hb;
+                h.mon.hdm.feed(HdmEv::Rd(hb, r.read32(hb)));
+                h.mon.hdm.feed(HdmEv::Rd(hb + 4, r.read32(hb + 4)));
+                fn wr(r: &mut CompRegs, h: &mut HostSide, off: u16, v: u32) {
+                    r.write32(off, v);
+                    h.mon.hdm.feed(HdmEv::Wr(off, v));
+                }
+                wr(&mut r, h, hb + 4, 2);
+                let d = |n: u16, reg: u16| hb + 0x10 + 0x20 * n + reg;
+                for (n, base, size, ctrl, skip) in [(0u16, HPA0, SIZE0, C_LOC | 1 << C_IW_SHIFT | 1 << C_ISP_SHIFT, 0u64), (1, HPA1, SIZE1, C_LOC | 1 | 8 << C_IW_SHIFT, 0x800_0000)] {
+                    wr(&mut r, h, d(n, 0x00), base as u32 & 0xF000_0000);
+                    wr(&mut r, h, d(n, 0x04), (base >> 32) as u32);
+                    wr(&mut r, h, d(n, 0x08), size as u32 & 0xF000_0000);
+                    wr(&mut r, h, d(n, 0x0C), (size >> 32) as u32);
+                    wr(&mut r, h, d(n, 0x14), skip as u32);
+                    wr(&mut r, h, d(n, 0x18), (skip >> 32) as u32);
+                    wr(&mut r, h, d(n, 0x10), ctrl);
+                    wr(&mut r, h, d(n, 0x10), ctrl | C_COMMIT);
+                    tnow += 2_000_000;
+                    r.tick(tnow);
+                    for reg in [0x10u16, 0x00, 0x04, 0x08, 0x0C] {
+                        h.mon.hdm.feed(HdmEv::Rd(d(n, reg), r.read32(d(n, reg))));
+                    }
+                }
+                self.build_mem_script();
             }
             Op::CapDispatch => {
                 self.cap.clear();

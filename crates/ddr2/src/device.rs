@@ -893,7 +893,7 @@ impl Device {
         let i = &mut self.init;
         if i.pall1 && i.pall2 && i.mrs_final && i.ocd_exit && i.p1 == 15 && !i.complete {
             i.complete = true;
-            self.last_ref_t = Some(self.t);
+            // the refresh interval counts from the last REF of the initialization (cmd_ref)
             self.rank = Rank::Active;
         }
     }
@@ -1020,6 +1020,7 @@ impl Device {
             self.faw.pop_front();
         }
         self.last_act = Some(n);
+        self.trace_line(|| format!("ACT ba{ba} row {row}"));
         let bk = &mut self.banks[ba as usize];
         bk.row = Some(row);
         bk.act = Some(n);
@@ -1044,10 +1045,13 @@ impl Device {
                 for b in 0..self.geo.banks {
                     self.pre_bank(n, b, true);
                 }
+                // banks precharged by this command (an auto precharge already pending keeps its own tRP)
                 let nrpa = self.tm.nrpa();
                 for bk in self.banks.iter_mut() {
-                    bk.pre_all = true;
-                    bk.pre_n = nrpa;
+                    if bk.pre == Some(n) {
+                        bk.pre_all = true;
+                        bk.pre_n = nrpa;
+                    }
                 }
             }
         }
@@ -1055,6 +1059,7 @@ impl Device {
 
     fn pre_bank(&mut self, n: u64, ba: u32, all: bool) {
         let b = self.banks[ba as usize].clone();
+        self.trace_line(|| format!("PRE ba{ba} all {all} row {:?} pre {:?}", b.row, b.pre));
         if b.row.is_some() {
             let nras = nck_ceil(self.tm.tras_ps, self.tck_ps);
             let ok_ras = self.need(Rule::tRAS, b.act, nras, Some(ba), "ACT to PRE");

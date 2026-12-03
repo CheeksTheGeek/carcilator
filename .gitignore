@@ -114,3 +114,6 @@ crates/usb4-carc/Cargo.toml
 crates/usb4-carc/Cargo.lock
 tools/usb4/__pycache__/
 __pycache__/
+crates/ddr2-carc/Cargo.toml
+crates/ddr2-carc/Cargo.lock
+tools/ddr2/__pycache__/

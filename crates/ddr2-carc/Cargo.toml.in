@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The JESD79-2F DDR2 device model (crates/ddr2) as a Carcilator foreign module (docs/design/ddr2.md, DD1-DD3).
+# Cargo.toml is GENERATED from this template by tools/ddr2/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the
+# Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the same
+# package). Not a member of the carc-models workspace.
+[package]
+name = "ddr2-carc"
+description = "DDR2 SDRAM component model (one per device) as a Carcilator foreign module, with run-time check/init/image plusargs"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+ddr2 = { path = "../ddr2" }
+
+[profile.release]
+debug = 1

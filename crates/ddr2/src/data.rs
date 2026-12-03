@@ -112,6 +112,7 @@ impl Device {
             self.report(Rule::dll_lock, Some(ba), format!("READ {} nCK before the DLL is locked", dl - n));
             x_data = true;
         }
+        self.trace_line(|| format!("RD ba{ba} col {col} ap {ap}"));
         let bank = self.banks[ba as usize].clone();
         if let Some(a) = bank.act
             && (n as i64) < a as i64 + (self.nrcd() - self.lat.al).max(1)
@@ -203,6 +204,7 @@ impl Device {
             let g = rbl as i64 / 2 + 2;
             self.need(Rule::tRTW, Some(rc), g, Some(ba), "RD to WR");
         }
+        self.trace_line(|| format!("WR ba{ba} col {col} ap {ap}"));
         let bank = self.banks[ba as usize].clone();
         let row = bank.row.unwrap();
         let wl = self.lat.wl();
@@ -531,7 +533,7 @@ impl Device {
         let mut drive_dq = false;
         let mut dq = Bits::known(0);
         let mut dqs: Option<bool> = None;
-        if !self.mr.qoff() && matches!(self.rank, Rank::Active) {
+        if !self.mr.qoff() && matches!(self.rank, Rank::Active | Rank::Init) {
             for r in &self.reads {
                 if h >= r.start_half && h < r.start_half + r.bl as u64 {
                     let k = (h - r.start_half) as usize;

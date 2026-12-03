@@ -154,16 +154,14 @@ impl Foreign for CxlHost {
         self.cycles += 1;
         let now = io.time();
         for (i, d) in [Dir::Dn, Dir::Up].into_iter().enumerate() {
-            if let Some(t) = self.viral[i] {
-                if now >= t {
-                    self.viral[i] = None;
-                    // the agent of this direction detects viral: its link layer raises it; the monitor of the host instance is told about both agents
-                    if self.role == d {
-                        self.side.port.ll68.raise_viral();
-                    }
-                    if self.role == Dir::Dn {
-                        self.side.mon.ll.feed(cxl::llchk::LlEv::Viral(d));
-                    }
+            if self.viral[i].is_some_and(|t| now >= t) {
+                self.viral[i] = None;
+                // the agent of this direction detects viral: its link layer raises it; the monitor of the host instance is told about both agents
+                if self.role == d {
+                    self.side.port.ll68.raise_viral();
+                }
+                if self.role == Dir::Dn {
+                    self.side.mon.ll.feed(cxl::llchk::LlEv::Viral(d));
                 }
             }
         }

@@ -63,9 +63,35 @@ pub enum Idle {
     Low,
 }
 
+/// Defects of the Transmitter for the negative tests of the checker (every field's default is the legal behaviour).
+#[derive(Clone, Debug)]
+pub struct MbFlt {
+    pub post_ui: u32,
+    pub valid_hi: u32,
+    pub ckn_same: bool,
+    pub ui_override: u64,
+    pub data_glitch: bool,
+    pub tri_leak: bool,
+    pub trk_high: bool,
+    pub park_high: bool,
+    pub no_alt_park: bool,
+    pub x_lane: bool,
+    pub clk_edges: u32,
+    pub val_iters: u32,
+    pub id_corrupt: bool,
+    pub lfsr_flip: bool,
+}
+
+impl Default for MbFlt {
+    fn default() -> MbFlt {
+        MbFlt { post_ui: POSTAMBLE_UI, valid_hi: 4, ckn_same: false, ui_override: 0, data_glitch: false, tri_leak: false, trk_high: false, park_high: false, no_alt_park: false, x_lane: false, clk_edges: 32, val_iters: ITER, id_corrupt: false, lfsr_flip: false }
+    }
+}
+
 /// The mainband Transmitter of one module.
 #[derive(Clone, Debug)]
 pub struct MbTx {
+    pub flt: MbFlt,
     pub g: Geometry,
     /// UI in ticks: 2 at 4 GT/s, 1 at 8 GT/s.
     pub ui_ticks: u64,
@@ -91,6 +117,8 @@ pub struct MbTx {
     pub ui_count: u64,
     /// Number of finished Jobs, to find out when a pattern has been played.
     pub jobs_done: u64,
+    /// UI count of the first block of data in ACTIVE: later blocks start a multiple of 8 UI after it (4.1.2).
+    pub grid: Option<u64>,
     /// Lanes forced stuck (defect injection: physical lane -> level).
     pub stuck: Vec<(usize, Level)>,
 }
@@ -99,6 +127,7 @@ impl MbTx {
     pub fn new(g: Geometry) -> MbTx {
         MbTx {
             g,
+            flt: MbFlt::default(),
             ui_ticks: 2,
             map: LaneMap::new(g),
             idle: Idle::Tri,
@@ -117,6 +146,7 @@ impl MbTx {
             out: Dir::reset(g),
             ui_count: 0,
             jobs_done: 0,
+            grid: None,
             stuck: Vec::new(),
         }
     }
@@ -126,7 +156,11 @@ impl MbTx {
     }
 
     pub fn play(&mut self, j: Job) {
-        self.job = Some((j, j.ui(), 0));
+        let ui = match j {
+            Job::Val => self.flt.val_iters * 8,
+            _ => j.ui(),
+        };
+        self.job = Some((j, ui, 0));
     }
 
     pub fn busy(&self) -> bool {
@@ -162,7 +196,12 @@ impl MbTx {
     fn idle_dir(&self, o: &mut Dir) {
         let g = self.g;
         match self.idle {
-            Idle::Tri => *o = Dir { sb_d: o.sb_d, sb_ck: o.sb_ck, sb_drd: o.sb_drd, sb_ckrd: o.sb_ckrd, ..Dir::reset(g) },
+            Idle::Tri => {
+                *o = Dir { sb_d: o.sb_d, sb_ck: o.sb_ck, sb_drd: o.sb_drd, sb_ckrd: o.sb_ckrd, ..Dir::reset(g) };
+                if self.flt.tri_leak {
+                    o.data.set(0, Level::Lo);
+                }
+            }
             Idle::ClkOnly => {
                 o.data = Lv::all_z(g.lanes());
                 o.vld = Level::Z;
@@ -188,8 +227,11 @@ impl MbTx {
                 }
                 o.vld = Level::Lo;
                 o.rdvld = if g.adv() { Level::Lo } else { Level::Z };
-                o.trk = Level::Lo;
+                o.trk = if self.flt.trk_high { Level::Hi } else { Level::Lo };
                 o.rdck = if g.adv() { Level::Lo } else { Level::Z };
+                if self.flt.x_lane {
+                    o.data.set(1, Level::X);
+                }
             }
         }
     }
@@ -197,11 +239,16 @@ impl MbTx {
     /// One tick: the pins to drive.
     pub fn tick(&mut self) -> Dir {
         let first = self.tick_in_ui == 0;
-        self.tick_in_ui = (self.tick_in_ui + 1) % self.ui_ticks;
+        let ut = if self.flt.ui_override > 0 { self.flt.ui_override } else { self.ui_ticks };
+        self.tick_in_ui = (self.tick_in_ui + 1) % ut;
         if first {
             self.ui();
         }
         let mut o = self.out;
+        if self.flt.data_glitch && !first && self.job.is_none() && self.blk.is_none() && self.idle == Idle::Low && self.ui_count % 64 == 7 {
+            let b = o.data.bit(0);
+            o.data.set(0, if b == Level::Hi { Level::Lo } else { Level::Hi });
+        }
         for &(p, l) in &self.stuck {
             if p < self.g.lanes() {
                 o.data.set(p, l);
@@ -210,10 +257,10 @@ impl MbTx {
         o
     }
 
-    fn set_clock(o: &mut Dir, p: bool, g: Geometry) {
+    fn set_clock(&self, o: &mut Dir, p: bool, g: Geometry) {
         o.ckp = Level::from_bool(p);
-        o.ckn = Level::from_bool(!p);
-        o.trk = Level::Lo;
+        o.ckn = Level::from_bool(p == self.flt.ckn_same);
+        o.trk = if self.flt.trk_high { Level::Hi } else { Level::Lo };
         o.rdck = if g.adv() { Level::Lo } else { Level::Z };
     }
 
@@ -225,15 +272,20 @@ impl MbTx {
         self.ui_count += 1;
         if self.idle == Idle::Tri && self.job.is_none() {
             self.clk = Clk::Parked(false);
+            if self.flt.tri_leak {
+                o.data.set(0, Level::Lo);
+            }
             self.out = o;
             return;
         }
         self.idle_dir(&mut o);
-        let flit_active = self.blk.is_some() || !self.pending.is_empty();
-        let has_job = self.job.is_some() || flit_active;
+        let aligned = self.grid.is_none_or(|g0| (self.ui_count - g0) % 8 == 0);
+        let flit_active = self.blk.is_some() || (!self.pending.is_empty() && aligned);
+        // a gated clock restarts so that its first UI is on the 8 UI grid of the first block of ACTIVE
+        let want_start = self.cont || self.job.is_some() || (!self.pending.is_empty() && self.grid.is_none_or(|g0| (self.ui_count + u64::from(PREAMBLE_UI) - g0) % 8 == 0));
         // the Clk job drives the clock and track pins by itself
         if let Some((Job::Clk, ref mut left, ref mut pos)) = self.job {
-            let on = *pos % CLK_ITER_UI < 32;
+            let on = *pos % CLK_ITER_UI < self.flt.clk_edges;
             let lvl = Level::from_bool(on && (*pos % 2 == 0));
             o.ckp = lvl;
             o.trk = lvl;
@@ -253,7 +305,7 @@ impl MbTx {
             Clk::Parked(l) => {
                 o.ckp = Level::from_bool(l);
                 o.ckn = Level::from_bool(!l);
-                if has_job || self.cont {
+                if want_start {
                     self.clk = Clk::Pre(PREAMBLE_UI);
                     o.ckp = Level::Lo;
                     o.ckn = Level::Hi;
@@ -271,7 +323,7 @@ impl MbTx {
         if self.clk == Clk::Run {
             // a UI with a clock edge; the data of this UI is produced below
             self.ckp = !self.ckp;
-            Self::set_clock(&mut o, self.ckp, g);
+            self.set_clock(&mut o, self.ckp, g);
             let mut data = Lv::bits(0);
             let mut vld = false;
             let mut produced = false;
@@ -280,9 +332,9 @@ impl MbTx {
                 let (mut left, mut pos) = (left0, pos0);
                 let blockpos = pos % 8;
                 match j {
-                    Job::Val => vld = blockpos < 4,
+                    Job::Val => vld = blockpos < self.flt.valid_hi,
                     Job::Id => {
-                        vld = blockpos < 4;
+                        vld = blockpos < self.flt.valid_hi;
                         let bit = pos % 16;
                         for p in 0..g.lanes() {
                             let b = self.test_drive(p).map(|id| (id_pattern(id as u8) >> bit) & 1 != 0);
@@ -291,9 +343,13 @@ impl MbTx {
                                 None => data.set(p, Level::Z),
                             }
                         }
+                        if self.flt.id_corrupt && pos == 700 {
+                            let b = data.bit(2);
+                            data.set(2, if b == Level::Hi { Level::Lo } else { Level::Hi });
+                        }
                     }
                     Job::Lfsr => {
-                        vld = blockpos < 4;
+                        vld = blockpos < self.flt.valid_hi;
                         let tl = self.drive_map();
                         for (p, l) in tl.iter().enumerate() {
                             match l {
@@ -303,6 +359,10 @@ impl MbTx {
                                 }
                                 None => data.set(p, Level::Z),
                             }
+                        }
+                        if self.flt.lfsr_flip && pos == 100 {
+                            let b = data.bit(0);
+                            data.set(0, if b == Level::Hi { Level::Lo } else { Level::Hi });
                         }
                     }
                     Job::Clk => {}
@@ -320,9 +380,12 @@ impl MbTx {
                 if self.blk.is_none() {
                     let b = self.pending.pop_front().unwrap_or_default();
                     self.blk = Some((b, 0));
+                    if self.grid.is_none() {
+                        self.grid = Some(self.ui_count);
+                    }
                 }
                 let (bytes, pos) = self.blk.as_mut().map(|(b, p)| (b.clone(), *p)).unwrap_or_default();
-                vld = pos < 4;
+                vld = pos < self.flt.valid_hi;
                 let tl = self.drive_map();
                 for (p, l) in tl.iter().enumerate() {
                     match l {
@@ -343,7 +406,7 @@ impl MbTx {
                 }
             }
             if produced {
-                self.post = POSTAMBLE_UI;
+                self.post = self.flt.post_ui;
                 o.data = data;
                 if o.data.z_in(Lv::mask(g.lanes())) == 0 || self.idle != Idle::Tri {
                     // unmapped lanes stay Z (tri-stated), mapped lanes known
@@ -357,7 +420,7 @@ impl MbTx {
                 self.post -= 1;
             } else {
                 // clock gating after the postamble: park at the next level
-                let l = if self.alt_park { self.park_next } else { false };
+                let l = if self.flt.park_high { true } else if self.alt_park && !self.flt.no_alt_park { self.park_next } else { false };
                 self.park_next = !self.park_next;
                 self.clk = Clk::Parked(l);
                 o.ckp = Level::from_bool(l);

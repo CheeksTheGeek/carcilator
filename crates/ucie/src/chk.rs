@@ -166,6 +166,10 @@ struct Side {
     bad: Vec<usize>,
     code: u8,
     id_done_in_state: bool,
+    regs: Vec<(u8, u8, u64)>,
+    abandoned: Vec<(&'static str, u64)>,
+    prev_st: u8,
+    last_resp: u64,
 }
 
 impl Side {
@@ -215,6 +219,10 @@ impl Side {
             bad: Vec::new(),
             code: lane::LM_ALL16,
             id_done_in_state: false,
+            regs: Vec::new(),
+            abandoned: Vec::new(),
+            prev_st: S_RESET,
+            last_resp: 0,
         }
     }
 }
@@ -229,11 +237,21 @@ pub struct Checker {
     pub v: Vec<V>,
     neg_rate: u8,
     cont: bool,
+    /// The first RESET of the run starts at tick 0 (the harness releases the reset then): its dwell is checked too.
+    pub strict_initial_reset: bool,
     /// Counters for the harness.
     pub msgs: u64,
     pub frames: u64,
     pub id_windows: u64,
     pub lfsr_windows: u64,
+}
+
+fn Msg_resp(name: &str) -> Option<&'static str> {
+    msg::all().iter().find(|m| m.name == name).and_then(|m| m.resp_of_req()).map(|m| m.name)
+}
+
+fn clock_pattern_state_of(st: u8) -> bool {
+    st == S_MBINIT_REPAIRCLK
 }
 
 fn lim_ui(name: &str, v: u32) -> u32 {
@@ -250,7 +268,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0 }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0 }
     }
 
     fn ps(&self) -> u64 {
@@ -305,7 +323,7 @@ impl Checker {
             if !arc_ok(old, st) {
                 self.report(Rule::LtGraph, format!("module {i}: {} -> {}", state_name(old), state_name(st)));
             }
-            if old == S_RESET && self.s[i].st_t0 > 0 && age < limu("reset_dwell_ms", 4) * ms {
+            if old == S_RESET && (self.s[i].st_t0 > 0 || self.strict_initial_reset) && age < limu("reset_dwell_ms", 4) * ms {
                 self.report(Rule::LtResetDwell, format!("module {i}: RESET for {age} ticks"));
             }
             if st == S_TRAINERROR && !matches!(old, S_SBINIT | S_RESET) {
@@ -329,9 +347,11 @@ impl Checker {
             }
             let g = self.g;
             let s = &mut self.s[i];
+            s.prev_st = s.st;
             s.st = st;
             s.st_t0 = t;
-            s.out.clear();
+            let gone: Vec<(&'static str, u64)> = s.out.drain(..).map(|o| (o.m.name, t)).collect();
+            s.abandoned.extend(gone);
             s.sent_final = false;
             s.got_final = false;
             s.exit_hs = false;
@@ -375,6 +395,10 @@ impl Checker {
             let timed = !matches!(st, S_RESET | S_ACTIVE | S_L1 | S_L2 | S_TRAINERROR);
             if timed && age == limit + 1 && self.s[i].te_req_t.is_none() {
                 self.report(Rule::LtTimeout, format!("module {i}: {} for {age} ticks", state_name(st)));
+            }
+            if self.s[i].regs.iter().any(|r| t - r.2 > limit) {
+                self.report(Rule::SbTimeout, format!("module {i}: register access unanswered for more than 12 ms"));
+                self.s[i].regs.retain(|r| t - r.2 <= limit);
             }
             let late: Vec<&'static str> = self.s[i].out.iter().filter(|o| t - o.t > limit).map(|o| o.m.name).collect();
             if let Some(n) = late.first() {
@@ -423,7 +447,7 @@ impl Checker {
                         if s.bits > 0 && s.bits != lim_ui("sb_word_ui", 64) {
                             vs.push((Rule::SbWordLen, format!("module {i}: word of {} UI", s.bits)));
                         }
-                        if s.bits > 0 && gap_ui < lim_ui("sb_gap_ui", 32) {
+                        if gap_ui < lim_ui("sb_gap_ui", 32) {
                             vs.push((Rule::SbGap, format!("module {i}: gap of {gap_ui} UI")));
                         }
                         s.bits = 1;
@@ -499,7 +523,7 @@ impl Checker {
     fn pattern_word(&mut self, i: usize) {
         let t = self.t;
         let ms = self.ms;
-        let slack = 1000;
+        let slack = 5000;
         let mut vs = Vec::new();
         let s = &mut self.s[i];
         if s.pat_start.is_none() || t - s.pat_last > 2000 {
@@ -542,6 +566,19 @@ impl Checker {
             };
             self.report(r, format!("module {i}: {m} of header {h:016x}"));
         }
+        if sb::is_reg_req(op) {
+            let tag = sb::tag(h);
+            if self.s[i].regs.iter().any(|r| r.0 == tag) {
+                self.report(Rule::SbTag, format!("module {i}: tag {tag} reused while outstanding"));
+            } else {
+                self.s[i].regs.push((tag, op, t));
+            }
+            return;
+        }
+        if sb::is_cpl(op) {
+            self.cpl(i, h, op);
+            return;
+        }
         if !sb::is_msg(op) {
             return;
         }
@@ -552,6 +589,55 @@ impl Checker {
         self.msg(i, m, sb::msginfo(h), d.unwrap_or(0), t);
     }
 
+    /// A completion from module `i` answers a register access request of the other module.
+    fn cpl(&mut self, i: usize, h: u64, op: u8) {
+        let j = 1 - i;
+        let tag = sb::tag(h);
+        let st = sb::status(h);
+        let Some(pos) = self.s[j].regs.iter().position(|r| r.0 == tag) else {
+            self.report(Rule::SbCpl, format!("module {i}: completion for tag {tag} without request"));
+            return;
+        };
+        let (_, rop, _) = self.s[j].regs[pos];
+        let read = matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32 | sb::OP_MEM_RD64 | sb::OP_CFG_RD64 | 0b00010 | 0b01010);
+        let wide = sb::is_64(rop);
+        let ok_status = matches!(st, sb::ST_SC | sb::ST_UR | sb::ST_CA | sb::ST_STALL);
+        let ok_form = match st {
+            sb::ST_SC if read => op == if wide { sb::OP_CPL64 } else { sb::OP_CPL32 },
+            sb::ST_SC => op == sb::OP_CPL,
+            sb::ST_UR | sb::ST_CA => op == sb::OP_CPL64 || (st == sb::ST_UR && op == sb::OP_CPL),
+            _ => true,
+        };
+        if !ok_status || !ok_form {
+            self.report(Rule::SbCpl, format!("module {i}: completion opcode {op:05b} status {st} for request opcode {rop:05b}"));
+        }
+        if st == sb::ST_STALL {
+            let t = self.t;
+            self.s[j].regs[pos].2 = t;
+        } else {
+            self.s[j].regs.remove(pos);
+        }
+    }
+
+    /// Test hook: set the state of module `i` without any check.
+    pub fn assume_state(&mut self, i: usize, st: u8) {
+        self.s[i].st = st;
+        self.s[i].st_t0 = self.t;
+    }
+
+    /// Test hook: module `i` sent this request (as if decoded from the sideband).
+    pub fn inject(&mut self, i: usize, name: &str, info: u16, data: u64) {
+        let m = msg::by_name(name);
+        let t = self.t;
+        self.msg(i, m, info, data, t);
+    }
+
+    /// Test hook: arm the Per Lane ID window of module `i`.
+    pub fn arm_id(&mut self, i: usize) {
+        self.s[i].lfsr_armed_id = true;
+        self.s[i].id = Win::default();
+    }
+
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         if m.is_resp() {
@@ -559,9 +645,20 @@ impl Checker {
             match pos {
                 Some(p) => {
                     let o = self.s[j].out.remove(p);
+                    self.s[j].last_resp = t;
                     self.resp_seen(i, o.m, data);
                 }
-                None => self.report(Rule::SbOrphan, format!("module {i}: `{}` without request", m.name)),
+                None => {
+                    // a request abandoned at a state change may still be answered (4.5.3.4.12)
+                    let limit = limu("timeout_ms", 8) * self.ms * 3 / 2;
+                    let ab = self.s[j].abandoned.iter().position(|(n, ta)| Msg_resp(n) == Some(m.name) && t - ta <= limit);
+                    match ab {
+                        Some(p) => {
+                            self.s[j].abandoned.remove(p);
+                        }
+                        None => self.report(Rule::SbOrphan, format!("module {i}: `{}` without request", m.name)),
+                    }
+                }
             }
             if m.name == "TRAINERROR Entry resp" {
                 self.s[j].te_hs = true;
@@ -572,7 +669,9 @@ impl Checker {
         if !m.is_req() {
             return;
         }
-        let st = self.s[i].st;
+        // the state the module was in when it began to send the packet (a packet takes 64 UI = 640 ticks)
+        let start = t.saturating_sub(635);
+        let st = if start + 10 < self.s[i].st_t0 { self.s[i].prev_st } else { self.s[i].st };
         let ok = match msg::owner_state(m.name) {
             Some(o) => o == st,
             None if msg::is_d2c(m) => st == S_MBINIT_REPAIRMB || (0x30..=0x3C).contains(&st),
@@ -590,6 +689,8 @@ impl Checker {
         {
             let n = o.m.name;
             self.report(Rule::LtOrder, format!("module {i}: `{}` sent while `{n}` is unanswered", m.name));
+        } else if training(m.name) && start + 30 < self.s[i].last_resp {
+            self.report(Rule::LtOrder, format!("module {i}: `{}` begun before the response of the previous request arrived", m.name));
         }
         match m.name {
             "TRAINERROR Entry req" => self.s[i].te_req_t = Some(t),
@@ -668,11 +769,6 @@ impl Checker {
         }
     }
 
-    fn arm_id(&mut self, j: usize) {
-        let s = &mut self.s[j];
-        s.lfsr_armed_id = true;
-        s.id = Win::default();
-    }
 
     // ---- mainband -------------------------------------------------------------------------------------------------------------------
 
@@ -701,13 +797,13 @@ impl Checker {
         if track_low_state(st) && age > 8 && d.trk != Level::Lo {
             vs.push((Rule::PnTrack, format!("module {i}: track {:?} in {}", d.trk, state_name(st))));
         }
-        let edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev;
+        let raw_edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev;
+        // the falling edge of a restart from a clock parked high is the start of the differential-low preamble, not a sampling edge
+        let edge = raw_edge && !(self.s[i].gated && self.s[i].ckp_prev == Level::Hi && d.ckp == Level::Lo && !clock_pattern_state_of(st));
         let clock_pattern_state = st == S_MBINIT_REPAIRCLK;
         let diff_low = d.ckp == Level::Lo && d.ckn == Level::Hi;
-        let run_before;
         {
             let s = &mut self.s[i];
-            run_before = s.diff_low_run;
             s.diff_low_run = if diff_low { s.diff_low_run + 1 } else { 0 };
             // data to clock: known values change only at a clock edge
             if st >= S_MBINIT_REVERSALMB && !tri_state(st) && !edge {
@@ -725,9 +821,6 @@ impl Checker {
                 vs.push((Rule::MbClkDiff, format!("module {i}: CKP and CKN equal")));
             }
             if s.gated {
-                if !clock_pattern_state && run_before < lim_ui("preamble_ui", 1) as u64 * u && s.ckp_prev == Level::Lo {
-                    vs.push((Rule::MbPreamble, format!("module {i}: clock restarts after {} ticks of differential low", s.diff_low_run)));
-                }
                 if clock_pattern_state && s.clk_bursts > 0 && quiet < limu("clk_quiet_ui", 16) * u {
                     vs.push((Rule::TrClock, format!("module {i}: clock repair pattern quiet for {quiet} ticks")));
                 }

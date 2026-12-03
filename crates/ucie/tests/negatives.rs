@@ -1,0 +1,254 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The negative test of every rule: `case(rule)` builds a scenario with exactly that defect and returns what the checker reported; the gate requires exactly the rule's own ID.
+//! The `match` over `Rule` is exhaustive, so a rule without a negative test cannot exist. Sideband and LTSM rules use a synthetic timeline (`Syn`), the mainband rules a defect of
+//! the Transmitter model (`mb::MbFlt`) in a run of two modules, the lane rules a bare Transmitter in front of the checker.
+
+mod common;
+use common::*;
+use ucie::chk::Checker;
+use ucie::lane;
+use ucie::link::Link;
+use ucie::mb::{Idle, Job, MbTx};
+use ucie::msg;
+use ucie::pins::{Dir, Geometry, Level};
+use ucie::rules::Rule;
+use ucie::sb;
+use ucie::seq_table::*;
+
+fn oor() -> u64 {
+    sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, 0x91, 0, 0, None)
+}
+
+fn req_hdr(name: &str, data: Option<u64>) -> (u64, Option<u64>) {
+    let m = msg::by_name(name);
+    (sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, m.code, m.sub, 0, if m.data { Some(data.unwrap_or(0)) } else { None }), if m.data { Some(data.unwrap_or(0)) } else { None })
+}
+
+/// One SBINIT packet defect.
+fn one_packet(h: u64) -> Vec<&'static str> {
+    let mut s = Syn::new();
+    s.state(10, 0, S_SBINIT, false);
+    s.pkt(100, 0, h, None);
+    s.run(3000)
+}
+
+fn assumed(i: usize, st: u8) -> Syn {
+    let mut s = Syn::new();
+    s.state(5, i, st, true);
+    s
+}
+
+fn link_with(g: Geometry, f: impl FnOnce(&mut Link), traffic: bool) -> Vec<&'static str> {
+    let (a, b) = cfgs(g);
+    let mut l = Link::new(a, b, false);
+    f(&mut l);
+    let r = run_checked_t(&mut l, 1_500_000, 30_000, traffic);
+    if std::env::var_os("UCIE_NEG_DEBUG").is_some() {
+        eprintln!("{}", r.text);
+    }
+    r.ids
+}
+
+fn tx_fault(f: impl Fn(&mut ucie::mb::MbFlt)) -> Vec<&'static str> {
+    link_with(Geometry::STD16, |l| f(&mut l.a.mbtx.flt), false)
+}
+
+/// A bare Transmitter in REPAIRMB in front of the checker; `pre` tells the checker what the module announced, `tune` configures the Transmitter.
+fn lane_case(g: Geometry, pre: impl Fn(&mut Checker), tune: impl Fn(&mut MbTx)) -> Vec<&'static str> {
+    let mut chk = Checker::new(g, MS);
+    chk.assume_state(0, S_MBINIT_REPAIRMB);
+    pre(&mut chk);
+    let mut tx = MbTx::new(g);
+    tx.idle = Idle::Low;
+    tune(&mut tx);
+    tx.play(Job::Id);
+    chk.arm_id(0);
+    let idle = Dir::reset(g);
+    for _ in 0..(128 * 16 * 2 + 400) {
+        let d = tx.tick();
+        chk.tick(&d, &idle, S_MBINIT_REPAIRMB, S_RESET);
+    }
+    chk.inject(0, "Tx Init D to C results req", 0, 0);
+    chk.rule_ids()
+}
+
+fn case(r: Rule) -> Vec<&'static str> {
+    match r {
+        Rule::SbWordLen => {
+            let mut s = Syn::new();
+            s.state(10, 0, S_SBINIT, false);
+            s.word(100, 0, sb::PATTERN, 32).word(1060, 0, sb::PATTERN, 32);
+            // the last UI of the second word has no clock pulse
+            s.tweak(|t, i, d| {
+                if i == 0 && (1060 + 630..1060 + 640).contains(&t) {
+                    d.sb_ck = Level::Lo;
+                }
+            });
+            s.run(3000)
+        }
+        Rule::SbGap => {
+            let mut s = Syn::new();
+            s.state(10, 0, S_SBINIT, false);
+            s.word(100, 0, sb::PATTERN, 10).word(100 + 740, 0, sb::PATTERN, 32);
+            s.run(3000)
+        }
+        Rule::SbIdle => {
+            let mut s = Syn::new();
+            s.state(10, 0, S_SBINIT, false);
+            s.word(100, 0, sb::PATTERN, 32);
+            s.tweak(|t, i, d| {
+                if i == 0 && (900..905).contains(&t) {
+                    d.sb_d = Level::Hi;
+                }
+            });
+            s.run(3000)
+        }
+        Rule::SbClock => {
+            let mut s = Syn::new();
+            s.state(10, 0, S_SBINIT, false);
+            s.word(100, 0, sb::PATTERN, 32);
+            s.tweak(|t, i, d| {
+                if i == 0 && t == 205 {
+                    d.sb_ck = Level::Hi;
+                }
+            });
+            s.run(3000)
+        }
+        Rule::SbCp => one_packet(oor() ^ (1 << 62)),
+        Rule::SbDp => one_packet(oor() | 1 << 63),
+        Rule::SbOpcode => one_packet(sb::seal((oor() & !0x1f) | 0b01110, None)),
+        Rule::SbReserved => one_packet(sb::seal(oor() | 1 << 27, None)),
+        Rule::SbIds => one_packet(sb::seal((oor() & !(7 << 56)) | 1 << 56, None)),
+        Rule::SbMsgCode => one_packet(sb::seal((oor() & !(0xff << 32)) | 0x55 << 32, None)),
+        Rule::SbTag => {
+            let mut s = Syn::new();
+            let h = sb::reg_req_hdr(sb::OP_CFG_RD32, sb::SRC_ADAPTER, 3, 0xf, 0x10, None);
+            s.pkt(100, 0, h, None).pkt(1500, 0, h, None);
+            s.run(4000)
+        }
+        Rule::SbCpl => {
+            let mut s = Syn::new();
+            s.pkt(100, 1, sb::cpl_hdr(sb::OP_CPL, 9, 0xf, sb::ST_SC, None), None);
+            s.run(3000)
+        }
+        Rule::SbOrphan => {
+            let mut s = Syn::new();
+            let (h, _) = req_hdr("MBINIT.CAL Done resp", None);
+            s.pkt(100, 1, h, None);
+            s.run(3000)
+        }
+        Rule::SbTimeout => {
+            let mut s = Syn::new();
+            let h = sb::reg_req_hdr(sb::OP_CFG_RD32, sb::SRC_ADAPTER, 3, 0xf, 0x10, None);
+            s.pkt(100, 0, h, None);
+            s.run(8 * MS * 3 / 2 + 5000)
+        }
+        Rule::SbPriority => one_packet(sb::seal((oor() & !0x1f) | 0b11111, None)),
+        Rule::LtGraph => {
+            let mut s = Syn::new();
+            s.state(100, 0, S_MBINIT_CAL, false);
+            s.run(400)
+        }
+        Rule::LtResetDwell => {
+            let mut s = Syn::new();
+            s.state(100, 0, S_SBINIT, false).state(200, 0, S_TRAINERROR, false).state(300, 0, S_RESET, false).state(2000, 0, S_SBINIT, false);
+            s.run(3000)
+        }
+        Rule::LtTimeout => {
+            let mut s = Syn::new();
+            s.state(100, 0, S_SBINIT, false);
+            s.run(8 * MS * 3 / 2 + 400)
+        }
+        Rule::LtPattern => {
+            let mut s = Syn::new();
+            s.state(10, 0, S_SBINIT, false);
+            for k in 0..44 {
+                s.word(100 + k * 960, 0, sb::PATTERN, 32);
+            }
+            s.run(100 + 44 * 960 + 100)
+        }
+        Rule::LtTrainerror => {
+            let mut s = assumed(0, S_MBINIT_CAL);
+            s.state(2000, 0, S_TRAINERROR, false);
+            s.run(3000)
+        }
+        Rule::LtOwner => {
+            let mut s = assumed(0, S_MBINIT_CAL);
+            let (h, _) = req_hdr("MBINIT.REPAIRCLK done req", None);
+            s.pkt(100, 0, h, None);
+            s.run(3000)
+        }
+        Rule::LtOrder => {
+            let mut s = assumed(0, S_MBINIT_CAL);
+            let (h, _) = req_hdr("MBINIT.CAL Done req", None);
+            s.pkt(100, 0, h, None).pkt(1500, 0, h, None);
+            s.run(4000)
+        }
+        Rule::LtExit => {
+            let mut s = assumed(0, S_MBINIT_PARAM);
+            s.state(2000, 0, S_MBINIT_CAL, false);
+            s.run(3000)
+        }
+        Rule::LtParam => {
+            let mut s = assumed(0, S_MBINIT_PARAM);
+            s.state(5, 1, S_MBINIT_PARAM, true);
+            let (h0, d0) = req_hdr("MBINIT.PARAM configuration req", Some(1));
+            s.pkt(100, 0, h0, d0).pkt(100, 1, h0, d0);
+            // module 1 answers module 0 with 4 GT/s although both support 8 GT/s; module 0 answers correctly
+            let (r1, rd1) = req_hdr("MBINIT.PARAM configuration resp", Some(0));
+            let (r0, rd0) = req_hdr("MBINIT.PARAM configuration resp", Some(1));
+            s.pkt(3000, 1, r1, rd1).pkt(3000, 0, r0, rd0);
+            s.state(8000, 0, S_MBINIT_CAL, false).state(8000, 1, S_MBINIT_CAL, false);
+            s.run(9000)
+        }
+        Rule::PnTri => tx_fault(|f| f.tri_leak = true),
+        Rule::PnX => tx_fault(|f| f.x_lane = true),
+        Rule::PnTrack => tx_fault(|f| f.trk_high = true),
+        Rule::PnClock => tx_fault(|f| f.park_high = true),
+        Rule::MbValid => tx_fault(|f| f.valid_hi = 5),
+        Rule::MbClkDiff => tx_fault(|f| f.ckn_same = true),
+        Rule::MbUi => tx_fault(|f| f.ui_override = 3),
+        Rule::MbPostamble => tx_fault(|f| f.post_ui = 8),
+        Rule::MbPark => link_with(Geometry::STD16, |l| l.a.mbtx.flt.no_alt_park = true, true),
+        Rule::MbDataClock => tx_fault(|f| f.data_glitch = true),
+        Rule::MbContinuous => link_with(Geometry::STD16, |l| {
+            l.a.cfg.cont = true;
+            l.b.cfg.cont = true;
+            l.a.cfg.no_cont = true;
+        }, false),
+        Rule::MbStrobe => link_with(Geometry::STD16, |l| l.a.cfg.force_cont = true, false),
+        Rule::TrClock => tx_fault(|f| f.clk_edges = 30),
+        Rule::TrValid => tx_fault(|f| f.val_iters = 127),
+        Rule::TrLaneId => tx_fault(|f| f.id_corrupt = true),
+        Rule::TrLfsr => tx_fault(|f| f.lfsr_flip = true),
+        Rule::LnReversal => lane_case(Geometry::ADV32, |_| {}, |tx| tx.map.bad = vec![3]),
+        Rule::LnRepair => lane_case(
+            Geometry::ADV32,
+            |c| {
+                c.inject(0, "MBINIT.REPAIRMB Apply repair req", 0, 0xFFFF_FFFF_FFFF_FF03);
+                c.inject(1, "MBINIT.REPAIRMB Apply repair resp", 0, 0);
+            },
+            |_| {},
+        ),
+        Rule::LnDegrade => lane_case(
+            Geometry::STD16,
+            |c| {
+                c.inject(0, "MBINIT.REPAIRMB apply degrade req", u16::from(lane::LM_HI8), 0);
+                c.inject(1, "MBINIT.REPAIRMB apply degrade resp", 0, 0);
+            },
+            |_| {},
+        ),
+    }
+}
+
+#[test]
+fn every_rule_has_a_negative_that_reports_exactly_that_rule() {
+    let mut bad = Vec::new();
+    for r in Rule::ALL {
+        let got = case(*r);
+        if got != vec![r.id()] {
+            bad.push(format!("{} {:?}: reported {:?}", r.id(), r, got));
+        }
+    }
+    assert!(bad.is_empty(), "negative tests that did not report exactly their rule:\n{}", bad.join("\n"));
+}

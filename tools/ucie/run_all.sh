@@ -1,0 +1,147 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every UCIe end-to-end configuration under Carcilator and check the outcome lines.
+# Usage: tools/ucie/run_all.sh [config-name ...]        (default: all configs and all their runs)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/ucie1/out), JOBS (parallel runs, default 6, never more), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, CPUS.
+# One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
+#   PASS            the final "UCIE E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
+#   FAIL:<IDS>      "UCIE E2E FAIL" and the line "UCIE RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
+#                   rule and by nothing else; a watchdog line is never a pass of a fault run
+# Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count and exits 1 when anything mismatched or when no run ran.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/ucie1/out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+JOBS=${JOBS:-6}
+[ "$JOBS" -le 6 ] || JOBS=6
+CPUS=${CPUS:-1-15,17-31}
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+# name | build-time parameters. quick = the scaled timers (MS = 20000 ticks per millisecond, "defined here"); spec = the specification values (MS = 8,000,000)
+CONFIGS=(
+  "quick|-G MS=20000"
+  "cont|-G MS=20000 -G CONT=1"
+  "rev|-G MS=20000 -G BOARD_REV=1"
+  "g4|-G MS=20000 -G MAXRATE=0"
+  "spec|-G MS=8000000"
+)
+
+NEED="rust_blocks_rx>=100,sv_blocks_rx>=100,msgs>=200,frames>=1000,id_windows>=4,lfsr_windows>=6"
+# config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
+RUNS=(
+  "quick|PASS||$NEED"
+  "cont|PASS||$NEED"
+  "rev|PASS||$NEED"
+  "g4|PASS||$NEED"
+  "spec|PASS|+UCIE_RUN=2000|$NEED"
+  "quick|FAIL:UC-SB5|+FAULT=1"
+  "quick|FAIL:UC-SB6|+FAULT=2"
+  "quick|FAIL:UC-SB8|+FAULT=3"
+  "quick|FAIL:UC-SB9|+FAULT=4"
+  "quick|FAIL:UC-SB10|+FAULT=5"
+  "quick|FAIL:UC-SB2|+FAULT=6"
+  "quick|FAIL:UC-SB1|+FAULT=7"
+  "quick|FAIL:UC-SB3|+FAULT=8"
+  "quick|FAIL:UC-SB4|+FAULT=9"
+  "quick|FAIL:UC-LT6|+FAULT=10"
+  "quick|FAIL:UC-LT9|+FAULT=11"
+  "quick|FAIL:UC-LT3|+FAULT=12"
+  "quick|FAIL:UC-PN1|+FAULT=20"
+  "quick|FAIL:UC-PN3|+FAULT=21"
+  "quick|FAIL:UC-PN4|+FAULT=22"
+  "quick|FAIL:UC-PN2|+FAULT=23"
+  "quick|FAIL:UC-MB1|+FAULT=30"
+  "quick|FAIL:UC-MB4|+FAULT=31"
+  "quick|FAIL:UC-MB2|+FAULT=32"
+  "quick|FAIL:UC-MB3|+FAULT=33"
+  "quick|FAIL:UC-MB6|+FAULT=34"
+  "quick|FAIL:UC-MB7|+FAULT=35"
+  "quick|FAIL:UC-TR1|+FAULT=40"
+  "quick|FAIL:UC-TR2|+FAULT=41"
+  "quick|FAIL:UC-TR3|+FAULT=42"
+  "quick|FAIL:UC-TR4|+FAULT=43"
+)
+EXTRA_FILE="$HERE/tools/ucie/runs_extra.txt"
+if [ -f "$EXTRA_FILE" ]; then
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) ;; *) RUNS+=("$line") ;; esac
+  done < "$EXTRA_FILE"
+  while IFS= read -r line; do
+    case "$line" in 'CONFIG '*) CONFIGS+=("${line#CONFIG }") ;; esac
+  done < "$EXTRA_FILE"
+fi
+
+WANT=("$@")
+selected() {
+  [ ${#WANT[@]} -eq 0 ] && return 0
+  local w
+  for w in "${WANT[@]}"; do [ "$w" = "$1" ] && return 0; done
+  return 1
+}
+
+# ---- builds (sequential: each already uses all cores) ----
+declare -A BUILT
+for c in "${CONFIGS[@]}"; do
+  name=${c%%|*}; params=${c#*|}
+  selected "$name" || continue
+  if [ "${SKIP_BUILD:-0}" != 1 ]; then
+    mkdir -p "$OUT_ROOT/$name"
+    # shellcheck disable=SC2086
+    CPUS=$CPUS "$HERE/tools/ucie/build.sh" "$name" "$OUT_ROOT/$name" $params > "$OUT_ROOT/$name/build.log" 2>&1 || { echo "BUILD FAILED: $name (see $OUT_ROOT/$name/build.log)"; echo "BUILD FAILED $name" >> "$SUMMARY"; continue; }
+  fi
+  [ -x "$OUT_ROOT/$name/obj/Vtb" ] && BUILT[$name]=1
+done
+
+# ---- one run ----
+run_one() {
+  local idx=$1 cfg=$2 expect=$3 plus=$4 need=$5
+  local out="$OUT_ROOT/$cfg/run$idx.log" core
+  # shellcheck disable=SC2086
+  (cd "$OUT_ROOT/$cfg" && prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" taskset -c "$CPUS" obj/Vtb $plus > "$out" 2>&1)
+  local rc=$? res="" got want
+  if [ "$expect" = PASS ]; then
+    if grep -q '^UCIE E2E PASS' "$out" && ! grep -q 'VIOLATION' "$out"; then
+      res=match
+      local pl; pl=$(grep '^UCIE E2E PASS' "$out" | tail -1)
+      local n
+      IFS=',' read -ra NS <<< "$need"
+      for n in "${NS[@]}"; do
+        [ -z "$n" ] && continue
+        local nm=${n%%>=*} lo=1
+        [[ "$n" == *">="* ]] && lo=${n#*>=}
+        local v; v=$(echo "$pl" | sed -n "s/.* $nm=\([0-9]*\).*/\1/p")
+        if [ -z "$v" ] || [ "$v" -lt "$lo" ]; then res="MISMATCH (counter $nm=${v:-none} < $lo)"; fi
+      done
+      got=PASS; want=PASS
+    else
+      res="MISMATCH"; got=$(grep -E '^UCIE (E2E|RULES)' "$out" | tr '\n' ' '); want=PASS
+    fi
+  else
+    want=$(echo "${expect#FAIL:}" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')
+    got=$(grep '^UCIE RULES' "$out" | tail -1 | sed 's/^UCIE RULES \[[^]]*\] *//' | tr -s ' ' | sed 's/ $//')
+    if grep -q '^UCIE E2E FAIL' "$out" && ! grep -q 'watchdog' "$out" && [ "$got" = "$want" ]; then res=match; else res="MISMATCH"; fi
+  fi
+  printf '%-6s run%-3s %-40s want=[%s] got=[%s] rc=%s :: %s\n' "$cfg" "$idx" "$plus" "$want" "$got" "$rc" "$res" >> "$SUMMARY"
+  echo "$cfg run$idx $plus :: $res"
+}
+
+idx=0
+nrun=0
+for r in "${RUNS[@]}"; do
+  IFS='|' read -r cfg expect plus need <<< "$r"
+  idx=$((idx + 1))
+  selected "$cfg" || continue
+  [ -n "${BUILT[$cfg]:-}" ] || continue
+  run_one "$idx" "$cfg" "$expect" "$plus" "$need" &
+  nrun=$((nrun + 1))
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+done
+wait
+
+ok=$(grep -c ':: match' "$SUMMARY" || true)
+bad=$(grep -c 'MISMATCH\|BUILD FAILED' "$SUMMARY" || true)
+echo "ucie runs: $nrun, match: $ok, mismatch: $bad"
+[ "$nrun" -gt 0 ] || { echo "no run executed"; exit 1; }
+[ "$bad" -eq 0 ] && [ "$ok" -eq "$nrun" ] || exit 1

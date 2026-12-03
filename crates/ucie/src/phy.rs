@@ -43,11 +43,14 @@ pub struct PhyCfg {
     pub auto_start: bool,
     /// Training attempts before the module waits in RESET for a new trigger (4.5: implementation-specific number).
     pub attempts: u32,
+    /// Defects for the negative tests: never free-run the clock although continuous mode was negotiated / free-run although strobe was.
+    pub no_cont: bool,
+    pub force_cont: bool,
 }
 
 impl PhyCfg {
     pub fn new(g: Geometry, ms: u64) -> PhyCfg {
-        PhyCfg { g, ms, max_rate: RATE_8, cont: false, auto_start: true, attempts: 3 }
+        PhyCfg { g, ms, max_rate: RATE_8, cont: false, auto_start: true, attempts: 3, no_cont: false, force_cont: false }
     }
 }
 
@@ -153,6 +156,7 @@ pub struct Phy {
     sbi: Sbi,
     final_answered: bool,
     final_pending: bool,
+    exit_after_tx: Option<(u8, usize)>,
     peer_hint: Option<u8>,
     pat_wait: bool,
     pub rate: u8,
@@ -220,6 +224,7 @@ impl Phy {
             sbi: Sbi::default(),
             final_answered: false,
             final_pending: false,
+            exit_after_tx: None,
             peer_hint: None,
             pat_wait: false,
             rate: RATE_4,
@@ -314,9 +319,10 @@ impl Phy {
             self.mbtx.cont = false;
         }
         if s == S_MBTRAIN_RXCLKCAL {
-            self.mbtx.cont = self.cont_neg;
+            self.mbtx.cont = (self.cont_neg && !self.cfg.no_cont) || self.cfg.force_cont;
         }
         self.mbtx.alt_park = s == S_ACTIVE;
+        self.mbtx.grid = None;
     }
 
     fn st_age(&self) -> u64 {
@@ -465,8 +471,7 @@ impl Phy {
                 self.next_state = None;
             }
             "MBTRAIN.LINKSPEED exit to repair req" => {
-                self.next_state = Some(S_MBTRAIN_REPAIR);
-                self.pc = L_REPAIR;
+                self.exit_after_tx = Some((S_MBTRAIN_REPAIR, L_REPAIR));
             }
             "MBTRAIN.LINKSPEED exit to speed degrade req" => {
                 if self.neg_rate == RATE_4 {
@@ -475,8 +480,7 @@ impl Phy {
                     return;
                 }
                 self.neg_rate -= 1;
-                self.next_state = Some(S_MBTRAIN_SPEEDIDLE);
-                self.pc = L_SPEEDIDLE;
+                self.exit_after_tx = Some((S_MBTRAIN_SPEEDIDLE, L_SPEEDIDLE));
             }
             _ => {}
         }
@@ -869,6 +873,13 @@ impl Phy {
         if self.final_pending && self.sbtx.is_idle() {
             self.final_pending = false;
             self.final_answered = true;
+        }
+        if self.exit_after_tx.is_some() && self.sbtx.is_idle() {
+            if let Some((s, pc)) = self.exit_after_tx.take() {
+                self.pc = pc;
+                self.next_state = Some(s);
+                self.peer_ls_error = true;
+            }
         }
         match self.st {
             S_RESET => {

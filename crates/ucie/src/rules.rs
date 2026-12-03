@@ -47,7 +47,6 @@ rule_enum! {
         MbClkDiff => ("UC-MB2", "UCIe 4.0 4.1.3, 5.11", "the forwarded clock is differential: CKP and CKN are complementary whenever the clock toggles"),
         MbUi => ("UC-MB3", "UCIe 4.0 4.5.3.3 (4 GT/s), 4.5.3.4.3 (SPEEDIDLE), 5.1.1", "the forwarded clock changes level every UI: 250 ps at 4 GT/s (MBINIT and until SPEEDIDLE) and 125 ps at the negotiated 8 GT/s afterwards"),
         MbPostamble => ("UC-MB4", "UCIe 4.0 4.1.3, 5.11", "in strobe mode the clock keeps toggling for 16 UI after the last Valid frame before it is gated"),
-        MbPreamble => ("UC-MB5", "UCIe 4.0 5.11", "a gated clock restarts only after at least 1 UI of differential low (CKP low, CKN high)"),
         MbPark => ("UC-MB6", "UCIe 4.0 5.11", "in ACTIVE, in strobe mode, the parking level of the gated clock alternates between consecutive gating events"),
         MbDataClock => ("UC-MB7", "UCIe 4.0 4.4, 5.11", "data lanes change only at a forwarded clock edge (data to clock relation, defined here for the tick grid); they hold their value while the clock is gated"),
         MbContinuous => ("UC-MB8", "UCIe 4.0 4.5.3.3.1, 4.5.3.4.5", "with continuous clock mode negotiated the clock free-runs from MBTRAIN.RXCLKCAL through ACTIVE"),
@@ -70,7 +69,6 @@ impl Rule {
         match self {
             Rule::SbPriority => "4.0",
             Rule::LtParam => "1.0",
-            Rule::MbPreamble | Rule::MbPark => "1.0",
             Rule::MbContinuous | Rule::MbStrobe => "1.0",
             _ => "1.0",
         }

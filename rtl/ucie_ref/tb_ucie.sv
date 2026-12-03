@@ -1,0 +1,58 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// E2E-UCIe testbench: the reference module (ucie_die.sv) and ucie_env, the Carcilator foreign module of crates/ucie-carc (the Rust link partner, the lane-reversing board and the
+// rule checker). One clock = one 125 ps tick.
+//   +FAULT=n         module defect (see the header of ucie_die.sv)
+//   +UCIE_SETTLE=ticks  +UCIE_RUN=ticks  +UCIE_WATCH=ticks  +UCIE_QUIET  (plusargs of the foreign module, crates/ucie-carc/src/lib.rs)
+// Output: "UCIE E2E PASS" or "UCIE E2E FAIL ..." and "UCIE RULES <ids>" (printed by the foreign module, which then calls $finish).
+`timescale 1ps/1ps
+
+module tb;
+  parameter integer MS = 20000;
+  parameter integer BOARD_REV = 0;
+  parameter integer MAXRATE = 1;
+  parameter integer CONT = 0;
+  parameter integer TRAFFIC = 1;
+
+  logic clk = 1'b0;
+  always begin
+    #62 clk = 1'b1;
+    #63 clk = 1'b0;
+  end
+  logic rst_n = 1'b0;
+  initial begin
+    repeat (4) @(posedge clk);
+    rst_n = 1'b1;
+  end
+
+  wire        d_sb_d, d_sb_ck, d_vld, d_ckp, d_ckn, d_trk, d_data_oe, d_vld_oe, d_ck_oe, d_trk_oe;
+  wire [15:0] d_data;
+  wire [7:0]  d_state;
+  wire [31:0] d_btx, d_brx, d_bbad;
+  wire        e_sb_d, e_sb_ck, e_vld, e_ckp, e_ckn, e_trk;
+  wire [15:0] e_data;
+
+  ucie_die #(.N(16), .MS(MS), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC)) dut (
+    .clk(clk), .rst_n(rst_n),
+    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk),
+    .tx_sb_d(d_sb_d), .tx_sb_ck(d_sb_ck), .tx_data(d_data), .tx_vld(d_vld), .tx_ckp(d_ckp), .tx_ckn(d_ckn), .tx_trk(d_trk),
+    .tx_data_oe(d_data_oe), .tx_vld_oe(d_vld_oe), .tx_ck_oe(d_ck_oe), .tx_trk_oe(d_trk_oe),
+    .mon_state(d_state), .st_blocks_tx(d_btx), .st_blocks_rx(d_brx), .st_blocks_bad(d_bbad)
+  );
+
+  ucie_env #(.MS(MS), .BOARD_REV(BOARD_REV), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC)) env (
+    .clk(clk),
+    .sv_sb_d(d_sb_d), .sv_sb_ck(d_sb_ck), .sv_data(d_data), .sv_vld(d_vld), .sv_ckp(d_ckp), .sv_ckn(d_ckn), .sv_trk(d_trk),
+    .sv_data_oe(d_data_oe), .sv_vld_oe(d_vld_oe), .sv_ck_oe(d_ck_oe), .sv_trk_oe(d_trk_oe),
+    .sv_state(d_state), .sv_blocks_tx(d_btx), .sv_blocks_rx(d_brx), .sv_blocks_bad(d_bbad),
+    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk)
+  );
+
+  // watchdog: the foreign module has its own (UCIE_WATCH); this one is last
+  initial begin
+    #(125 * 64'd400_000_000);
+    $display("UCIE E2E FAIL [tb]: testbench watchdog");
+    $display("UCIE RULES [tb] ");
+    $finish;
+  end
+endmodule

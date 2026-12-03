@@ -83,15 +83,3 @@ rule_enum! {
         LnDegrade => ("UC-LN3", "UCIe 4.0 4.5.3.3.6, 4.5.3.4.13, Table 4-9", "after an {apply degrade} message with a lane map code the lanes outside the functional set are tri-stated"),
     }
 }
-
-impl Rule {
-    /// The UCIe revision in which the rule first appears: `1.0` for the base Link behaviour; later revisions as found in the specification text.
-    pub fn since(self) -> &'static str {
-        match self {
-            Rule::SbPriority => "4.0",
-            Rule::LtParam => "1.0",
-            Rule::MbContinuous | Rule::MbStrobe => "1.0",
-            _ => "1.0",
-        }
-    }
-}

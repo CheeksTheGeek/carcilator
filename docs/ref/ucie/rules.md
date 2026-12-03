@@ -1,0 +1,70 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# UCIe rule catalogue
+
+Generated from the `ucie::rules::Rule` enum by `crates/ucie/tests/catalogue.rs` (`UCIE_WRITE_CATALOGUE=1`); the test fails if this file and the enum disagree.
+`ID` is stable. `Since` is the first UCIe revision (1.0 / 1.1 / 2.0 / 3.0 / 4.0) whose specification text contains the subject of the rule (`tools/ucie/rule_since.py`); `Source` is `UCIe 4.0 <section>` (the specification of November 12, 2026) or `defined here` (README.md section 2). Every row has a negative test (`crates/ucie/tests/negatives.rs`) that must report exactly that ID.
+
+| ID | Name | Since | Source | Rule |
+|----|------|-------|--------|------|
+| UC-SB1 | SbWordLen | 1.1 | UCIe 4.0 4.1.5, Figure 4-7 | a sideband serial word is exactly 64 UI (64 clock pulses of one burst) |
+| UC-SB2 | SbGap | 1.1 | UCIe 4.0 4.1.5, Figure 4-8 | two serial words are separated by at least 32 UI of low sideband clock (no Performant Mode is negotiated) |
+| UC-SB3 | SbIdle | 1.0 | UCIe 4.0 4.1.5, 4.5.3.2 | outside a serial word the sideband data and the sideband clock are held low |
+| UC-SB4 | SbClock | 1.0 | UCIe 4.0 5.13, Figure 5-74 | the sideband clock is an 800 MHz strobe aligned with the data: 1250 ps per bit, high for the first 625 ps |
+| UC-SB5 | SbCp | 1.0 | UCIe 4.0 7.1.2.1, Tables 7-5, 7-7 | the Control Parity bit of a header is the even parity of all header bits except DP and CP |
+| UC-SB6 | SbDp | 1.0 | UCIe 4.0 7.1.2.1, Tables 7-5, 7-7 | the Data Parity bit of a header is the even parity of the data word (0 without data) |
+| UC-SB7 | SbOpcode | 3.0 | UCIe 4.0 7.1.1, Table 7-1 | the opcode of a sideband packet is a defined encoding |
+| UC-SB8 | SbReserved | 1.0 | UCIe 4.0 7.1.2, Figures 7-1 .. 7-4, Tables 7-5, 7-7 | reserved header bits of a sideband packet are zero (including BE[7:4] and the address LSBs of 32-bit requests) |
+| UC-SB9 | SbIds | 1.0 | UCIe 4.0 7.1.1, Tables 7-3, 7-4 | srcid and dstid of a packet on the UCIe Link are defined values (dstid[2] set for a remote die terminated packet, dstid[1:0] 01b / 10b / 11b for messages) |
+| UC-SB10 | SbMsgCode | 1.1 | UCIe 4.0 7.1.2.2, 7.1.2.3, Tables 7-8 .. 7-11 | the (msgcode, msgsubcode) of a message is a defined encoding for its opcode (with or without data) |
+| UC-SB11 | SbTag | 1.0 | UCIe 4.0 7.1.2.1, Table 7-5 | the Tag of a register access request is not reused while a request with that Tag is outstanding |
+| UC-SB12 | SbCpl | 1.0 | UCIe 4.0 7.1.2.1, Table 7-7 | a completion carries the Tag of an outstanding register access request, with data iff the request was a read that succeeded (UR / CA completions carry 64-bit data), status SC / UR / CA / Stall |
+| UC-SB13 | SbOrphan | 1.0 | UCIe 4.0 7.1, 4.5.3 | a response message answers an outstanding request of the other die (no response without a request) |
+| UC-SB14 | SbTimeout | 1.0 | UCIe 4.0 7.1, 4.5 (Timeout) | a request that expects a response gets it within 8 ms (-0 % / +50 %, so within 12 ms) |
+| UC-SB15 | SbPriority | 3.0 | UCIe 4.0 4.1.5.2, 7.1.2.6 | priority sideband packets (opcodes 11110b, 11111b) are sent only when PSPT was negotiated (never here: the SBFE bit is 0) |
+| UC-LT1 | LtGraph | 1.0 | UCIe 4.0 4.5.3, Figures 4-33, 4-34, 4-41 | the LTSM changes state only along the arcs of Figures 4-33 / 4-34 / 4-41 (any state to TRAINERROR, TRAINERROR to RESET) |
+| UC-LT2 | LtOwner | 1.0 | UCIe 4.0 4.5.3.2 .. 4.5.3.7, Tables 7-9, 7-11 | a training message is sent only in the state it belongs to (MBINIT.x / MBTRAIN.x messages in that substate; Data-to-Clock test messages in REPAIRMB or an MBTRAIN substate) |
+| UC-LT3 | LtOrder | 1.0 | UCIe 4.0 4.5.3.3 .. 4.5.3.4 | within a state the requests follow the order of the handshakes and a new request is sent only after the previous one was answered |
+| UC-LT4 | LtExit | 1.0 | UCIe 4.0 4.5.3.3, 4.5.3.4 (exit conditions) | a module leaves an MBINIT / MBTRAIN substate only after it has sent and received the response of the last handshake of the substate (done / end) |
+| UC-LT5 | LtTimeout | 2.0 | UCIe 4.0 4.5 (Timeout) | every state except RESET, ACTIVE, L1 / L2 and TRAINERROR is left within 8 ms (-0 % / +50 %: 12 ms) |
+| UC-LT6 | LtResetDwell | 2.0 | UCIe 4.0 4.5.3.1 | the Physical Layer remains in RESET for at least 4 ms upon every entry |
+| UC-LT7 | LtPattern | 1.1 | UCIe 4.0 4.5.3.2 steps 1, 5 | in SBINIT the clock pattern is sent for 1 ms and held low for 1 ms alternately: a burst of pattern words lasts at most 1 ms (plus one word) and the next one starts no earlier than 2 ms after the previous burst began |
+| UC-LT8 | LtTrainerror | 1.0 | UCIe 4.0 4.5.3.8 | TRAINERROR is entered from any state but RESET / SBINIT through the TRAINERROR Entry req / resp handshake (or after 8 ms without a response) |
+| UC-LT9 | LtParam | 1.0 | UCIe 4.0 4.5.3.3.1 | the {MBINIT.PARAM configuration resp} carries the highest data rate both modules support and echoes the requested clock mode |
+| UC-PN1 | PnTri | 1.0 | UCIe 4.0 4.5.3.1, 4.5.3.2, 4.5.3.3.1, 4.5.3.3.2, 4.5.3.8, 4.5.3.9 | in RESET, SBINIT, MBINIT.PARAM, MBINIT.CAL, TRAINERROR and L1 / L2 every mainband Transmitter (data, Valid, clock, track) is tri-stated |
+| UC-PN2 | PnX | 1.0 | UCIe 4.0 chapter 5 (signalling) | no sideband pin and no mainband pin that is driven is unknown (X) |
+| UC-PN3 | PnTrack | 1.1 | UCIe 4.0 4.5.3.3.5 .. 4.5.3.7 | the Track Transmitter is held low from MBINIT.REVERSALMB to PHYRETRAIN (outside MBINIT.REPAIRCLK and Runtime Recalibration) |
+| UC-PN4 | PnClock | 1.1 | UCIe 4.0 4.5.3.3.4 .. 4.5.3.7 | when the forwarded clock does not toggle in the training states it is held differential low (CKP low, CKN high) or free running |
+| UC-MB1 | MbValid | 1.0 | UCIe 4.0 4.1.2, 5.11 | Valid frames 8 UI of data: asserted for the first 4 UI and de-asserted for the next 4 UI; in ACTIVE every frame starts a multiple of 8 UI after the first one |
+| UC-MB2 | MbClkDiff | 1.0 | UCIe 4.0 4.1.3, 5.11 | the forwarded clock is differential: CKP and CKN are complementary whenever the clock toggles |
+| UC-MB3 | MbUi | 1.0 | UCIe 4.0 4.5.3.3 (4 GT/s), 4.5.3.4.3 (SPEEDIDLE), 5.1.1 | the forwarded clock changes level every UI: 250 ps at 4 GT/s (MBINIT and until SPEEDIDLE) and 125 ps at the negotiated 8 GT/s afterwards |
+| UC-MB4 | MbPostamble | 1.0 | UCIe 4.0 4.1.3, 5.11 | in strobe mode the clock keeps toggling for 16 UI after the last Valid frame before it is gated |
+| UC-MB6 | MbPark | 1.0 | UCIe 4.0 5.11 | in ACTIVE, in strobe mode, the parking level of the gated clock alternates between consecutive gating events |
+| UC-MB7 | MbDataClock | 1.0 | UCIe 4.0 4.4, 5.11 | data lanes change only at a forwarded clock edge (data to clock relation, defined here for the tick grid); they hold their value while the clock is gated |
+| UC-MB8 | MbContinuous | 1.0 | UCIe 4.0 4.5.3.3.1, 4.5.3.4.5 | with continuous clock mode negotiated the clock free-runs from MBTRAIN.RXCLKCAL through ACTIVE |
+| UC-MB9 | MbStrobe | 1.0 | UCIe 4.0 4.1.3, 4.1.4 | with strobe mode negotiated the clock is gated when idle: it does not toggle for more than 16 UI plus 8 UI after Valid fell |
+| UC-TR1 | TrClock | 1.0 | UCIe 4.0 4.5.3.3.3 step 2 | the clock repair pattern is 128 iterations of 16 clock cycles (32 UI edges) followed by 8 cycles (16 UI) low |
+| UC-TR2 | TrValid | 1.0 | UCIe 4.0 4.5.3.3.4 step 2 | the VALTRAIN pattern is 128 iterations of four 1s followed by four 0s on Valid with the forwarded clock, data low |
+| UC-TR3 | TrLaneId | 1.0 | UCIe 4.0 4.5.3.3.5, Tables 4-7, 4-8 | a lane sends 128 iterations of the 16-bit Per Lane ID pattern (0101, the Lane ID LSB first, 0101), Valid framed, with a Lane ID of Tables 4-2 / 4-3 |
+| UC-TR4 | TrLfsr | 1.1 | UCIe 4.0 4.4.1, 4.5.1.1, 4.5.3.4.12 | the LFSR pattern of a Data-to-Clock test is the output of the lane LFSR (Table 4-4 seeds, reset by the clear error handshake) for 4096 UI, Valid framed |
+| UC-LN1 | LnReversal | 1.0 | UCIe 4.0 4.2, 4.5.3.3.5 | the Lane IDs on the lanes are either all in order or all reversed (lane reversal is applied on the Transmitter and kept) |
+| UC-LN2 | LnRepair | 1.0 | UCIe 4.0 4.3.1, 4.3.3, 4.5.3.3.6 | after an {Apply repair} message the failed lane is tri-stated and the lanes shifted onto the redundant lane carry the logical lanes of 4.3.3 |
+| UC-AD1 | AdCrc | 1.0 | UCIe 4.0 3.7, 3.3.3 (Format 3) | CRC0 (flit bytes 0..127, flit bytes 252..253) and CRC1 (flit bytes 128..241, flit bytes 254..255) of a Standard 256B flit are the 3.7 CRC of the bytes they cover |
+| UC-AD2 | AdHeader | 1.0 | UCIe 4.0 3.3.3, Tables 3-4, 3-5, Figure 3-14 | a Format 3 flit has zero in the 10 reserved bytes (242..251), a flit type of 00b / 10b, a defined Ack / Nak encoding (not 11b) and zero in the reserved header bits of a Streaming flit |
+| UC-AD3 | AdSeq | 1.0 | UCIe 4.0 3.8, Table 3-5 | payload flits carry the Explicit Sequence Number: a new flit the next number (1..255, 0 is reserved), a replayed flit the next number of the replay |
+| UC-AD4 | AdAckNak | 1.0 | UCIe 4.0 3.8, Table 3-5 | an Ack or Nak carries a sequence number of the flits the partner sent and has not had acknowledged (a Nak carries N-1, 255 for N = 1; 0 is reserved) |
+| UC-AD5 | AdReplay | 1.0 | UCIe 4.0 3.8 | after a Nak the transmitter replays from the Naked flit: its next payload flit has the sequence number N |
+| UC-AD6 | AdNop | 1.1 | UCIe 4.0 3.3.3, Table 3-4 | a D2D Adapter NOP flit (protocol identifier 00b, flit type 00b) carries no payload: its payload bytes are zero |
+| UC-AD7 | AdParam | 1.0 | UCIe 4.0 3.2.1.2, Table 7-10 | {FinCap.Adapter} is the resolution of the two {AdvCap.Adapter}: the protocol, Retry and flit format both advertised |
+| UC-PR1 | PrFormat | 1.1 | UCIe 4.0 3.3.3, Table 3-4, 2.4 | a payload flit carries the protocol identifier of the negotiated protocol (Streaming / PCIe Flit Mode: 01b), never 00b, and flit type 00b (Management flits only when Management Transport was negotiated) |
+| UC-PR2 | PrStack | 1.0 | UCIe 4.0 3.3.3, Table 3-4 | the Stack Identifier bit of a flit header is 0 for Stack 0 (the only stack enabled) |
+| UC-MT1 | MtOpcode | 2.0 | UCIe 4.0 7.1.2.4, 7.1.2.5, 8.2 | Management Port Messages (opcodes 10111b, 11000b) are sent only when the Management Transport protocol was negotiated (SBFE bit 0), never here |
+| UC-MT2 | MtFlit | 2.0 | UCIe 4.0 3.3.3, 8.2.2.2 | a Management flit (flit type 10b) is sent only when the Management Transport protocol was negotiated in {FinCap.Adapter} (never here) |
+| UC-RD1 | RdState | 1.0 | UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4 | the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError) |
+| UC-RD2 | RdEntry | 1.0 | UCIe 4.0 10.3.3.1 | RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active |
+| UC-RD3 | RdIrdy | 1.0 | UCIe 4.0 10.1.4 | lp_irdy is not presented while pl_state_sts is Reset |
+| UC-RD4 | RdTrdy | 1.0 | UCIe 4.0 10.1.4 | pl_trdy is asserted only while pl_state_sts is Active |
+| UC-RD5 | RdPm | 1.0 | UCIe 4.0 10.1.7, 10.3.3.2 | RDI enters L1 / L2 only while lp_state_req asks for it |
+| UC-FD1 | FdState | 1.0 | UCIe 4.0 10.2.6, 10.3.3 | the FDI state status changes only along the arcs of the FDI state machine |
+| UC-FD2 | FdRxActive | 1.0 | UCIe 4.0 10.2.7 | lp_rx_active_sts rises only while pl_rx_active_req is high and at least one clock after it rose; pl_rx_active_req falls only while lp_rx_active_sts is high |
+| UC-FD3 | FdEntry | 1.0 | UCIe 4.0 10.2.8, 10.2.7 | FDI reaches Active only after the Rx_active_req / Rx_active_sts handshake (both high at some time since Reset) |
+| UC-LN3 | LnDegrade | 1.0 | UCIe 4.0 4.5.3.3.6, 4.5.3.4.13, Table 4-9 | after an {apply degrade} message with a lane map code the lanes outside the functional set are tri-stated |

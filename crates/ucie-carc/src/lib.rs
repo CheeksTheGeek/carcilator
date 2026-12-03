@@ -91,6 +91,10 @@ pub struct UcieEnv {
     ifc_printed: usize,
     flip_sv: Option<u64>,
     flip_rust: Option<u64>,
+    /// `+UCIE_SEED=n`: the Rust die starts up to 3 ms late and bit errors hit the line in both directions at seeded ticks after ACTIVE.
+    start_at: Option<u64>,
+    seed_flips_sv: Vec<u64>,
+    seed_flips_rust: Vec<u64>,
     total: u64,
     done_t: Option<u64>,
     trace: bool,
@@ -286,13 +290,31 @@ impl Foreign for UcieEnv {
         phy.rdi_req = RDI_ACTIVE;
         let ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
         let num = |n: &str, d: u64| init.plusarg(n).and_then(|s| s.parse().ok()).unwrap_or(d);
+        let (mut start_at, mut seed_flips_sv, mut seed_flips_rust) = (None, Vec::new(), Vec::new());
+        if let Some(seed) = init.plusarg("UCIE_SEED=").and_then(|v| v.parse::<u64>().ok()) {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = |n: u64| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x % n
+            };
+            start_at = Some(4 * ms + next(3 * ms));
+            phy.set_start(false);
+            seed_flips_sv = (0..4).map(|_| 50 + next(8000)).collect();
+            seed_flips_rust = (0..4).map(|_| 50 + next(8000)).collect();
+        }
         UcieEnv {
+            start_at,
+            seed_flips_sv,
+            seed_flips_rust,
             p,
             g,
             phy,
             chk: {
                 let mut c = Checker::new(g, ms);
                 c.strict_initial_reset = true;
+                c.flit_mode = init.param_int("ADAPTER").unwrap_or(1) != 0 || init.param_int("SELF").unwrap_or(0) != 0;
                 c
             },
             ch,
@@ -354,6 +376,9 @@ impl Foreign for UcieEnv {
             return;
         }
         self.t += 1;
+        if self.start_at == Some(self.t) {
+            self.phy.set_start(true);
+        }
         if self.link.is_some() {
             self.eval_self(io);
             return;
@@ -368,8 +393,13 @@ impl Foreign for UcieEnv {
         // bit errors of the line (a legal channel defect, not a rule violation): the lane 3 bit towards the Rust die / towards the module
         if let (Some(a), Some(n)) = (self.active_since, self.flip_sv)
             && self.t - a >= n
-            && (self.t - a - n) % 997 == 0
+            && (self.t - a - n).is_multiple_of(997)
             && self.t - a - n < 20_000
+        {
+            sv_seen.data.v ^= 1 << 3;
+        }
+        if let Some(a) = self.active_since
+            && self.seed_flips_sv.contains(&(self.t - a))
         {
             sv_seen.data.v ^= 1 << 3;
         }
@@ -388,8 +418,13 @@ impl Foreign for UcieEnv {
         let mut rx_pins = wire(self.g, &out, &self.ch);
         if let (Some(a), Some(n)) = (self.active_since, self.flip_rust)
             && self.t - a >= n
-            && (self.t - a - n) % 997 == 0
+            && (self.t - a - n).is_multiple_of(997)
             && self.t - a - n < 20_000
+        {
+            rx_pins.data.v ^= 1 << 3;
+        }
+        if let Some(a) = self.active_since
+            && self.seed_flips_rust.contains(&(self.t - a))
         {
             rx_pins.data.v ^= 1 << 3;
         }
@@ -417,7 +452,7 @@ impl Foreign for UcieEnv {
         if self.phy.is_active() {
             self.active_since.get_or_insert(self.t);
             if self.ad.is_none() {
-                if self.traffic && self.t % 40 == 0 && self.phy.tx_ready() {
+                if self.traffic && self.t.is_multiple_of(40) && self.phy.tx_ready() {
                     let n = self.phy.chunk_bytes();
                     let blk = self.tx_n;
                     self.phy.tx_chunk((0..n).map(|p| blk.wrapping_add(p as u64) as u8).collect());

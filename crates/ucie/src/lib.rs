@@ -6,6 +6,9 @@
 //! * `phy`: the Physical Layer model: sideband initialization, the link training state machine and the data path of one module.
 //! * `chk`: the rule checker that watches both directions of a Link.
 
+// The models index several per-lane arrays by the lane number and write the specification's modulo arithmetic the way the text does.
+#![allow(clippy::needless_range_loop, clippy::manual_is_multiple_of, clippy::collapsible_if, clippy::assign_op_pattern)]
+
 pub mod lane;
 pub mod link;
 pub mod mb;
@@ -18,6 +21,7 @@ pub mod chk;
 pub mod d2d;
 pub mod ifc;
 pub mod rules;
+mod rules_since;
 pub mod sb;
 pub mod seq_table;
 

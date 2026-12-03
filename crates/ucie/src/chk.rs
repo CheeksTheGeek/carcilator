@@ -5,7 +5,7 @@
 //! Per tick the sideband is decoded before the state of the module is looked at, so a packet that ends in the tick of a state change is seen first.
 
 use crate::d2d::{self, FLIT, Hdr};
-use crate::lane::{self, LaneMap, Lfsr, id_pattern};
+use crate::lane::{self, LaneMap, Lfsr};
 use crate::msg::{self, Msg};
 use crate::mutation::{limu, off};
 use crate::phy::state_final;
@@ -259,12 +259,18 @@ pub struct Checker {
     cont: bool,
     /// The first RESET of the run starts at tick 0 (the harness releases the reset then): its dwell is checked too.
     pub strict_initial_reset: bool,
+    /// Decode the data of ACTIVE as flits (off for runs whose data is not a flit stream).
+    pub flit_mode: bool,
     /// Counters for the harness.
     pub msgs: u64,
     pub frames: u64,
     pub id_windows: u64,
     pub lfsr_windows: u64,
     pub flits: u64,
+}
+
+fn partner_pat_since(partner_last: u64, p: u64) -> bool {
+    partner_last > p
 }
 
 fn msg_resp(name: &str) -> Option<&'static str> {
@@ -289,7 +295,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0 }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0 }
     }
 
     fn ps(&self) -> u64 {
@@ -377,6 +383,8 @@ impl Checker {
             s.got_final = false;
             s.exit_hs = false;
             s.park = None;
+            s.pat_start = None;
+            s.pat_prev_start = None;
             s.frame = None;
             s.edges_after_frame = 0;
             s.seen_frame = false;
@@ -553,13 +561,16 @@ impl Checker {
         let t = self.t;
         let ms = self.ms;
         let slack = 5000;
+        let partner_last = self.s[1 - i].pat_last;
         let mut vs = Vec::new();
         let s = &mut self.s[i];
         if s.pat_start.is_none() || t - s.pat_last > 2000 {
             s.pat_prev_start = s.pat_start;
             s.pat_start = Some(t);
+            // a module that detected the partner's pattern since its last burst began sends four more iterations at once (4.5.3.2 step 4): that is not a new burst of the 2 ms cycle
             if let Some(p) = s.pat_prev_start
                 && t - p + slack < limu("pat_period_ms", 2) * ms
+                && !partner_pat_since(partner_last, p)
             {
                 vs.push(format!("module {i}: pattern bursts {} ticks apart", t - p));
             }
@@ -1044,7 +1055,7 @@ impl Checker {
             }
             s.lf.uis += 1;
         }
-        if st == S_ACTIVE {
+        if st == S_ACTIVE && self.flit_mode {
             let kpos = if fpos_start { 0 } else { fpos };
             let func: Vec<usize> = match lane::std_map_lanes(s.code) {
                 Some((f, c)) if !g.adv() => (f..f + c).filter(|l| *l < g.n).collect(),
@@ -1119,45 +1130,35 @@ impl Checker {
         let s = &mut self.s[i];
         let mut errs: Vec<(Rule, String)> = Vec::new();
         let next_new = if s.last_new == 0 { 1 } else { d2d::next_seq(s.last_new) };
-        let oldest = d2d::next_seq(s.acked);
-        let in_window = |s: &Side, x: u8| s.last_new != 0 && d2d::seq_dist(oldest, x) <= d2d::seq_dist(oldest, s.last_new);
-        if let Some(r) = s.replay_next {
-            // replaying: sequential up to the last flit that was sent
-            if h.seq != r {
+        // The checker sees the pins of the transmitters, not whether an Ack or Nak arrived intact: a replay may start at or behind the N of a pending Nak (a lost Nak is answered
+        // by the replay timeout), or anywhere at or behind the last number sent when none is pending; only a replay that starts ahead of N is UC-AD5, only a number ahead of the
+        // next new one (or the reserved 0) is UC-AD3.
+        let behind = |a: u8, b: u8| d2d::seq_dist(a, b) < 128; // a is at or behind b
+        if h.seq == next_new {
+            s.last_new = h.seq;
+            s.replay_next = None;
+        } else if h.seq == 0 || s.last_new == 0 || !behind(h.seq, s.last_new) {
+            errs.push((Rule::AdSeq, format!("flit {} after {} (acked {})", h.seq, s.last_new, s.acked)));
+            // a flit just ahead of the expectation (a lost flit) is adopted so that the tracking goes on with what the module really sent; a wild number is not
+            if h.seq != 0 && d2d::seq_dist(next_new, h.seq) <= 2 {
+                s.last_new = h.seq;
+            }
+            s.replay_next = None;
+        } else if let Some(r) = s.replay_next {
+            // inside a replay: sequential, or a restart at or behind
+            if h.seq != r && !behind(h.seq, r) {
                 errs.push((Rule::AdReplay, format!("replay sends {} instead of {r}", h.seq)));
             }
-            s.replay_next = if h.seq == s.last_new || d2d::seq_dist(h.seq, s.last_new) >= 128 { None } else { Some(d2d::next_seq(h.seq)) };
-        } else if let Some((n, cnt)) = s.nak_wait {
-            if h.seq == n {
-                s.nak_wait = None;
-                s.replay_next = if n == s.last_new { None } else { Some(d2d::next_seq(n)) };
-            } else if h.seq == next_new {
-                // a flit already in the pipeline when the Nak arrived
-                s.last_new = h.seq;
-                s.nak_wait = Some((n, cnt + 1));
-                if cnt + 1 >= 3 {
-                    errs.push((Rule::AdReplay, format!("no replay of {n} within three flits of the Nak")));
-                    s.nak_wait = None;
-                }
-            } else if in_window(s, h.seq) {
-                errs.push((Rule::AdReplay, format!("replay starts at {} instead of {n}", h.seq)));
-                s.nak_wait = None;
-                s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
-            } else {
-                errs.push((Rule::AdSeq, format!("flit {} after a Nak for {n}", h.seq)));
-                s.nak_wait = None;
-            }
-        } else if h.seq == next_new {
-            s.last_new = h.seq;
-        } else if h.seq == oldest && oldest != next_new && s.last_new != 0 {
-            // a replay after a timeout starts at the oldest flit that was not acknowledged
             s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
         } else {
-            errs.push((Rule::AdSeq, format!("flit {} after {} (acked {})", h.seq, s.last_new, s.acked)));
-            // a flit ahead of the expectation is adopted so that the sequence tracking goes on with what the module really sent
-            if d2d::seq_dist(s.last_new.max(1), h.seq) < 128 && h.seq != 0 {
-                s.last_new = h.seq;
+            // a replay flit: at or behind the Naked flit
+            if let Some((n, _)) = s.nak_wait
+                && !behind(h.seq, n)
+            {
+                errs.push((Rule::AdReplay, format!("replay starts at {} after a Nak for {n}", h.seq)));
             }
+            s.nak_wait = None;
+            s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
         }
         for (r, m) in errs {
             self.report(r, format!("module {i}: {m}"));
@@ -1251,20 +1252,16 @@ impl Checker {
                 self.s[i].map_logical = (0..g.lanes()).map(|p| tl[p].filter(|x| *x >= n || functional.contains(x))).collect();
             }
             None => {
-                // not a reversal of the unrepaired mapping: which rule was broken depends on what the module announced
-                let reversal_only = id.iter().take(n).zip(mk(false, &[]).iter().zip(mk(true, &[]).iter())).all(|(a, (b, c))| a == b || a == c);
+                // not the normal or the reversed mapping: the rule broken depends on what the module announced (a repair, a degrade) before the pattern
                 let rule = if !self.s[i].bad.is_empty() {
                     Rule::LnRepair
                 } else if self.s[i].code != lane::LM_ALL16 {
                     Rule::LnDegrade
-                } else if reversal_only || st == S_MBINIT_REVERSALMB || st == S_MBINIT_REPAIRMB {
-                    Rule::LnReversal
                 } else {
                     Rule::LnReversal
                 };
                 self.report(rule, format!("module {i}: lane IDs {:?} match neither the normal nor the reversed mapping", &id[..id.len().min(20)]));
             }
         }
-        let _ = id_pattern;
     }
 }

@@ -40,7 +40,7 @@ pub fn run_checked_t(l: &mut Link, max: u64, extra: u64, traffic: bool) -> Run {
             reached = true;
             // traffic: a NOP flit (valid CRC) every 400 ticks
             if traffic {
-                if pend.is_empty() && l.t % 400 == 0 {
+                if pend.is_empty() && l.t.is_multiple_of(400) {
                     let f = ucie::d2d::build(&[], ucie::d2d::Hdr { pid: 0, stack: false, dlp_kind: false, ftype: 0, an: 0, seq: 0 });
                     let cb = l.a.chunk_bytes();
                     pend.extend(f.chunks(cb).map(|c| c.to_vec()));

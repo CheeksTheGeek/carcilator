@@ -17,7 +17,7 @@
 //  32 UC-MB2   CKN = CKP                                              33 UC-MB3 3 ticks per UI               34 UC-MB6 parking level does not alternate in ACTIVE
 //  35 UC-MB7   data lane 0 toggles without a clock edge in idle       40 UC-TR1 clock repair burst of 30 edges   41 UC-TR2 127 VALTRAIN iterations
 //  42 UC-TR3   one Per Lane ID iteration corrupted                    43 UC-TR4 one LFSR bit flipped in DATATRAINCENTER1
-//  50 UC-AD1   CRC0 of the 60th flit wrong                            51 UC-AD2 reserved flit byte set       52 UC-AD3 a payload flit repeats the previous sequence number
+//  50 UC-AD1   CRC0 of the 60th flit wrong                            51 UC-AD2 reserved flit byte set       52 UC-AD3 a payload flit carries a sequence number 7 ahead
 //  53 UC-AD4   an Ack for flits the partner never sent                54 UC-AD6 a NOP flit with payload      55 UC-AD7 {FinCap.Adapter} that is not the resolution
 //  56 UC-PR1   protocol identifier 2 in a payload flit                57 UC-PR2 Stack Identifier 1           58 UC-MT2 an extra Management flit
 //  59 UC-AD5   the first replay starts one flit late (needs +UCIE_FLIPSV=n: a bit error on the line towards the partner)
@@ -442,7 +442,8 @@ module ucie_die #(
         if (FAULT == 51 && flits_tx == 60) begin fl_tx[245] = 8'h01; seal_tx(); end
         if (FAULT == 50 && flits_tx == 60) fl_tx[252] = fl_tx[252] ^ 8'h01;
         if (FAULT == 52 && !f52 && flits_tx >= 60 && fl_tx[236][7:6] != 2'd0) begin
-          f52 = 1; sv = prv({fl_tx[236][3:0], fl_tx[237][3:0]});
+          f52 = 1; sv = {fl_tx[236][3:0], fl_tx[237][3:0]};
+          for (k = 0; k < 7; k = k + 1) sv = nxt(sv);
           fl_tx[236] = {fl_tx[236][7:4], sv[7:4]}; fl_tx[237] = {fl_tx[237][7:4], sv[3:0]}; seal_tx();
         end
         if (FAULT == 54 && !f54 && flits_tx > 40 && fl_tx[236][7:6] == 2'd0) begin f54 = 1; fl_tx[10] = 8'h55; seal_tx(); end

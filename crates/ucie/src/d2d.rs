@@ -171,7 +171,6 @@ struct RetryTx {
     next: u8,
     window: VecDeque<(u8, Vec<u8>)>,
     replay: Option<usize>,
-    since_ack: u32,
 }
 
 /// Counters of the adapter.
@@ -252,7 +251,7 @@ impl Adapter {
             rsp_rx: false,
             peer_req: false,
             rsp_sent: false,
-            tx: RetryTx { next: 1, window: VecDeque::new(), replay: None, since_ack: 0 },
+            tx: RetryTx { next: 1, window: VecDeque::new(), replay: None },
             cur: None,
             rx_cur: Vec::new(),
             rx_exp: 1,
@@ -526,8 +525,8 @@ impl Adapter {
                 }
                 if self.flt_seq_at.is_some_and(|k| n >= k) && !h.is_nop() {
                     self.flt_seq_at = None;
-                    // the flit goes out with the sequence number of the previous one (a duplicate the partner discards and acknowledges)
-                    let s = prev_seq(h.seq);
+                    // the flit goes out with a sequence number 7 ahead (header only: the retry buffer keeps the right one, the partner Naks the gap and the flit is replayed)
+                    let s = (0..7).fold(h.seq, |s, _| next_seq(s));
                     f[OFF_FH] = (f[OFF_FH] & 0xf0) | (s >> 4);
                     f[OFF_FH + 1] = (f[OFF_FH + 1] & 0xf0) | (s & 0xf);
                     reseal = true;

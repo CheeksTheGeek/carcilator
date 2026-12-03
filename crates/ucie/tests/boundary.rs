@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The numeric limits of the checker at their edge: the value of the specification passes and one unit beyond it is reported (a tick is 125 ps; the sideband and mainband UI counts
+//! are exact, the millisecond timers are scaled by `MS` ticks, "defined here"). The equality checks (64 UI words, 4 / 8 UI frames, 128 iterations, 4096 UI of LFSR, the UI of
+//! 4 and 8 GT/s) are pinned by the clean runs of `tests/clean.rs`: a limit moved by one makes every clean run fail.
+
+mod common;
+use common::*;
+use ucie::link::Link;
+use ucie::pins::Geometry;
+use ucie::sb;
+use ucie::seq_table::*;
+
+fn gap_run(gap_ui: u32) -> Vec<&'static str> {
+    let mut s = Syn::new();
+    s.state(10, 0, S_SBINIT, false);
+    s.word(100, 0, sb::PATTERN, gap_ui).word(100 + 640 + 10 * u64::from(gap_ui), 0, sb::PATTERN, 32);
+    s.run(3000)
+}
+
+#[test]
+fn the_gap_between_words_is_32_ui() {
+    assert_eq!(gap_run(32), Vec::<&str>::new());
+    assert_eq!(gap_run(31), vec!["UC-SB2"]);
+    assert_eq!(gap_run(33), Vec::<&str>::new());
+}
+
+#[test]
+fn a_state_is_left_within_8_ms_plus_50_percent() {
+    let limit = 8 * MS * 3 / 2;
+    // SBINIT -> TRAINERROR (no handshake needed from SBINIT), entered from RESET at tick 100
+    let mut s = Syn::new();
+    s.state(100, 0, S_SBINIT, false).state(100 + limit + 1, 0, S_TRAINERROR, false);
+    assert_eq!(s.run(100 + limit + 60), Vec::<&str>::new());
+    let mut s = Syn::new();
+    s.state(100, 0, S_SBINIT, false).state(100 + limit + 2, 0, S_TRAINERROR, false);
+    assert_eq!(s.run(100 + limit + 60), vec!["UC-LT5"]);
+}
+
+#[test]
+fn reset_lasts_at_least_4_ms() {
+    let ms4 = 4 * MS;
+    let run = |held: u64| {
+        let mut s = Syn::new();
+        s.state(100, 0, S_SBINIT, false).state(200, 0, S_TRAINERROR, false).state(300, 0, S_RESET, false).state(300 + held, 0, S_SBINIT, false);
+        s.run(300 + held + 20)
+    };
+    assert_eq!(run(ms4), Vec::<&str>::new());
+    assert_eq!(run(ms4 - 1), vec!["UC-LT6"]);
+}
+
+#[test]
+fn pattern_bursts_repeat_every_2_ms() {
+    let run = |apart: u64| {
+        let mut s = Syn::new();
+        s.state(10, 0, S_SBINIT, false);
+        s.word(100, 0, sb::PATTERN, 32).word(100 + apart, 0, sb::PATTERN, 32);
+        s.run(100 + apart + 3000)
+    };
+    // the check allows 5000 ticks of slack (four extra iterations after a detection and one word, "defined here")
+    assert_eq!(run(2 * MS - 5000), Vec::<&str>::new());
+    assert_eq!(run(2 * MS - 5001), vec!["UC-LT7"]);
+}
+
+fn tx_fault(f: impl Fn(&mut ucie::mb::MbFlt)) -> Vec<&'static str> {
+    let (a, b) = cfgs(Geometry::STD16);
+    let mut l = Link::new(a, b, false);
+    f(&mut l.a.mbtx.flt);
+    run_checked(&mut l, 1_500_000, 5000).ids
+}
+
+#[test]
+fn the_clock_runs_16_ui_after_the_last_frame() {
+    // an odd postamble ends with CKP high and the park to differential low is one more clock edge, so 15 UI looks like 16; 14 UI is the first value the checker can tell
+    assert_eq!(tx_fault(|f| f.post_ui = 16), Vec::<&str>::new());
+    assert_eq!(tx_fault(|f| f.post_ui = 14), vec!["UC-MB4"]);
+}
+
+#[test]
+fn the_clock_repair_pattern_is_quiet_for_16_ui() {
+    // an iteration of 48 UI is 17 UI from the last edge of one burst to the first of the next; the rule needs 16 UI of quiet clock
+    assert_eq!(tx_fault(|f| f.clk_iter = 48), Vec::<&str>::new());
+    assert_eq!(tx_fault(|f| f.clk_iter = 47), Vec::<&str>::new());
+    assert_eq!(tx_fault(|f| f.clk_iter = 46), vec!["UC-TR1"]);
+}

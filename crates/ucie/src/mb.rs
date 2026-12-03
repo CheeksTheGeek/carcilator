@@ -80,11 +80,13 @@ pub struct MbFlt {
     pub val_iters: u32,
     pub id_corrupt: bool,
     pub lfsr_flip: bool,
+    /// UI of one iteration of the clock repair pattern (16 cycles on, 8 cycles off: 48).
+    pub clk_iter: u32,
 }
 
 impl Default for MbFlt {
     fn default() -> MbFlt {
-        MbFlt { post_ui: POSTAMBLE_UI, valid_hi: 4, ckn_same: false, ui_override: 0, data_glitch: false, tri_leak: false, trk_high: false, park_high: false, no_alt_park: false, x_lane: false, clk_edges: 32, val_iters: ITER, id_corrupt: false, lfsr_flip: false }
+        MbFlt { post_ui: POSTAMBLE_UI, valid_hi: 4, ckn_same: false, ui_override: 0, data_glitch: false, tri_leak: false, trk_high: false, park_high: false, no_alt_park: false, x_lane: false, clk_edges: 32, val_iters: ITER, id_corrupt: false, lfsr_flip: false, clk_iter: CLK_ITER_UI }
     }
 }
 
@@ -158,6 +160,7 @@ impl MbTx {
     pub fn play(&mut self, j: Job) {
         let ui = match j {
             Job::Val => self.flt.val_iters * 8,
+            Job::Clk => ITER * self.flt.clk_iter,
             _ => j.ui(),
         };
         self.job = Some((j, ui, 0));
@@ -285,8 +288,8 @@ impl MbTx {
         let want_start = self.cont || self.job.is_some() || (!self.pending.is_empty() && self.grid.is_none_or(|g0| (self.ui_count + u64::from(PREAMBLE_UI) - g0) % 8 == 0));
         // the Clk job drives the clock and track pins by itself
         if let Some((Job::Clk, ref mut left, ref mut pos)) = self.job {
-            let on = *pos % CLK_ITER_UI < self.flt.clk_edges;
-            let lvl = Level::from_bool(on && (*pos % 2 == 0));
+            let on = *pos % self.flt.clk_iter < self.flt.clk_edges;
+            let lvl = Level::from_bool(on && ((*pos % self.flt.clk_iter) % 2 == 0));
             o.ckp = lvl;
             o.trk = lvl;
             o.ckn = lvl;

@@ -93,7 +93,8 @@ pub fn hdm_neg(rule: Rule) -> Vec<&'static str> {
     let mut f = HdmFaults::default();
     match rule {
         Rule::DecoderCountLimit => f.decoder_count_12 = true,
-        Rule::Type3HasHdm => f.no_hdm_capability = true,
+        Rule::Type3HasHdm | Rule::DevTypeHdm => f.no_hdm_capability = true,
+        Rule::DevTypeProtocols => {}
         Rule::CommitChecks => f.commit_ignores_checks = true,
         Rule::CommitTime => f.commit_late = true,
         Rule::LockOnCommit => f.lock_ignored = true,
@@ -115,6 +116,15 @@ pub fn hdm_neg(rule: Rule) -> Vec<&'static str> {
     match rule {
         Rule::DecoderCountLimit | Rule::NxmCapable | Rule::CapArrayHeader => h.walk(true),
         Rule::Type3HasHdm => h.walk(true),
+        Rule::DevTypeHdm => {
+            h.chk.dev_type = 2;
+            h.walk(false);
+        }
+        Rule::DevTypeProtocols => {
+            h.chk.dev_type = 1;
+            h.chk.feed(HdmEv::Proto(cxl::msg::Kind::D2hReq));
+            h.chk.feed(HdmEv::Proto(cxl::msg::Kind::M2sReq));
+        }
         Rule::MailboxType => {
             let v = h.regs.dev_read32(MBOX_BASE);
             h.chk.feed(HdmEv::DevRd(MBOX_BASE, v));

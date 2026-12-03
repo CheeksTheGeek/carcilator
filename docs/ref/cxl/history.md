@@ -164,6 +164,8 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-DV15 | CapArrayHeader | 3.0 | - | - | - | 8.2.4 | 8.2.4 | 8.2.4 | 8.2.4 |
 | CXL-DV16 | MailboxType | 3.2 | - | - | - | - | - | 8.2.9.4.3 | 8.2.9.4.3 |
 | CXL-DV17 | TargetRangeType | 3.1 | - | - | - | - | 8.2.4.20.1 | 8.2.4.20.1 | 8.2.4.20.1 |
+| CXL-DV18 | DevTypeProtocols | 2.0 | - | - | 7.6.7.1.4 | 2.1 | 2.1 | 2.1 | 2.1 |
+| CXL-DV19 | DevTypeHdm | 2.0 | - | - | 8.2.5.5 | 8.2.4.5 | 8.2.4.5 | 8.2.4.5 | 8.2.4.5 |
 | CXL-RT1 | RetryFraming | 1.0 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 |
 | CXL-RT2 | RetryReqAfterError | 2.0 | - | - | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 |
 | CXL-RT3 | RetryReqEseq | 1.0 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 |
@@ -177,7 +179,7 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 * 1.0: 40 rules (CXL-FB2, CXL-FB3, CXL-FB7, CXL-FB13, CXL-FB14, CXL-FB23, CXL-FL3, CXL-FL8, CXL-FL12, CXL-LL2, CXL-LL5, CXL-LL11, CXL-AM2, CXL-AM7, CXL-AM23, CXL-AM24, CXL-XF12, CXL-IO25, CXL-CA2, CXL-CA3, CXL-CA4, CXL-CA5, CXL-CA7, CXL-CA10, CXL-CA12, CXL-CA14, CXL-CM1, CXL-CM2, CXL-CM4, CXL-CM5, CXL-CM6, CXL-CM7, CXL-CM8, CXL-CM9, CXL-RT1, CXL-RT3, CXL-RT4, CXL-RT5, CXL-RT6, CXL-RT7)
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 41 rules
+* 2.0: 43 rules
 * 3.0: 60 rules
 * 3.1: 11 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)

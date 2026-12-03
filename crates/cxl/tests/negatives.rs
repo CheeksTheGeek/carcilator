@@ -279,6 +279,8 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::NxmCapable
         | Rule::CapArrayHeader
         | Rule::MailboxType
+        | Rule::DevTypeProtocols
+        | Rule::DevTypeHdm
         | Rule::TargetRangeType => hdmneg::hdm_neg(rule),
     }
 }

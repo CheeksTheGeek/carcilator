@@ -105,3 +105,17 @@ fn mailbox_identify_memory_device() {
     regs.dev_write32(MBOX_BASE + 4, 1);
     assert_eq!(regs.dev_read32(MBOX_BASE + 0x14), 3, "Unsupported");
 }
+
+#[test]
+fn device_types_clean() {
+    use cxl::msg::Kind::*;
+    for (ty, ok_kinds, hdm) in [(1u8, vec![D2hReq, H2dRsp], false), (2, vec![D2hReq, M2sReq, S2mDrs], true), (3, vec![M2sRwd, S2mNdr, S2mBisnp], true)] {
+        let mut h = H::new(HdmFaults { no_hdm_capability: !hdm, ..HdmFaults::default() });
+        h.chk.dev_type = ty;
+        h.walk(false);
+        for k in ok_kinds {
+            h.chk.feed(HdmEv::Proto(k));
+        }
+        assert!(h.chk.r.is_clean(), "type {ty}: {:?}", h.chk.r.v);
+    }
+}

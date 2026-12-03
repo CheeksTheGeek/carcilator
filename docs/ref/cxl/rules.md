@@ -163,6 +163,8 @@ Every row has a negative test (`crates/cxl/tests/negatives.rs`) that must report
 | CXL-DV15 | CapArrayHeader | 3.0 | CXL 4.0 8.2.4, Table 8-74 | the CXL.cachemem capability array starts with a header (Capability ID 0001h, version >= 1, Array_Size = number of entries) followed by capability headers; a NULL capability (ID 0) is skipped |
 | CXL-DV16 | MailboxType | 3.2 | CXL 4.0 8.2.9.4.3, Table 8-205 | the Mailbox Capabilities Type of a memory device is 001b (memory device commands) and a command with the CXL vendor ID or 0000h is a CXL-defined command |
 | CXL-DV17 | TargetRangeType | 3.1 | CXL 4.0 8.2.4.20.1, Table 8-116 | for a device whose Supported Coherency Models is Device Coherent the Target Range Type of a committed decoder is 0, for Host-only Coherent it is 1 |
+| CXL-DV18 | DevTypeProtocols | 2.0 | CXL 4.0 2.1, 3.1 | a Type 1 device (CXL.io + CXL.cache) carries no CXL.mem messages, a Type 3 device (CXL.io + CXL.mem) carries no CXL.cache messages; a Type 2 device carries all three |
+| CXL-DV19 | DevTypeHdm | 2.0 | CXL 4.0 8.2.4, Table 8-74 | a Type 1 device has no HDM Decoder Capability structure, a Type 2 or Type 3 device does |
 | CXL-RT1 | RetryFraming | 1.0 | CXL 4.0 4.2.8.4 | a RETRY.Req sequence and a RETRY.Ack sequence are five RETRY.Frame flits immediately followed by the RETRY.Req / RETRY.Ack flit |
 | CXL-RT2 | RetryReqAfterError | 2.0 | CXL 4.0 4.2.8.5.3 | a link layer that received a flit with a CRC error sends the RETRY.Req sequence with priority over all other flits except an all-data flit sequence |
 | CXL-RT3 | RetryReqEseq | 1.0 | CXL 4.0 4.2.8.3 | RETRY.Req carries the receiver's ESeq: the number of error-free retryable flits received, modulo the peer's wrap value + 1 |

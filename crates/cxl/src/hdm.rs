@@ -419,6 +419,8 @@ pub enum HdmEv {
     Access { hpa: u64, write: bool, dpa: Option<u64>, via_hdm: bool, miss_resp: Option<(bool, bool, bool)> },
     /// A memory device register read.
     DevRd(u32, u32),
+    /// A message of this kind crossed the link to / from the device.
+    Proto(crate::msg::Kind),
     /// Walk of the capability array finished: is the device a Type 3?
     ArrayDone { type3: bool },
 }
@@ -435,6 +437,8 @@ struct DecShadow {
 
 pub struct HdmChecker {
     pub r: Reporter,
+    /// 1, 2 or 3; 0 = not judged.
+    pub dev_type: u8,
     pub f256: bool,
     pub coherency: u32,
     dec: Vec<DecShadow>,
@@ -447,7 +451,7 @@ pub struct HdmChecker {
 
 impl HdmChecker {
     pub fn new() -> HdmChecker {
-        HdmChecker { r: Reporter::new(), f256: true, coherency: 3, dec: vec![DecShadow::default(); 16], global: 0, n_dec: 0, array: vec![], array_n: None, hdm_base: None }
+        HdmChecker { r: Reporter::new(), dev_type: 0, f256: true, coherency: 3, dec: vec![DecShadow::default(); 16], global: 0, n_dec: 0, array: vec![], array_n: None, hdm_base: None }
     }
 
     fn ensure(&mut self, n: usize) {
@@ -467,9 +471,19 @@ impl HdmChecker {
                     self.r.chk(Rule::MailboxType, ty == 1, || format!("Mailbox Capabilities Type {ty} on a memory device"));
                 }
             }
+            HdmEv::Proto(k) => {
+                use crate::msg::Kind::*;
+                let cache = matches!(k, D2hReq | D2hRsp | D2hDh | H2dReq | H2dRsp | H2dDh);
+                let mem = matches!(k, M2sReq | M2sRwd | S2mNdr | S2mDrs | M2sBirsp | S2mBisnp);
+                let bad = (self.dev_type == 1 && mem) || (self.dev_type == 3 && cache);
+                self.r.chk(Rule::DevTypeProtocols, !bad, || format!("{k:?} on a Type {} device", self.dev_type));
+            }
             HdmEv::ArrayDone { type3 } => {
                 let hdm = self.array.iter().any(|(id, _)| *id == CAP_ID_HDM);
-                if type3 {
+                if self.dev_type != 0 {
+                    self.r.chk(Rule::DevTypeHdm, hdm == (self.dev_type != 1), || format!("Type {} device with HDM capability present = {hdm}", self.dev_type));
+                }
+                if type3 && self.dev_type == 0 {
                     self.r.chk(Rule::Type3HasHdm, hdm, || "a Type 3 device without a CXL HDM Decoder Capability structure".into());
                 }
             }

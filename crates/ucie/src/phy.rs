@@ -192,6 +192,12 @@ pub struct Phy {
     peer_req_active: bool,
     rsp_active_sent: bool,
     retrain_out: Option<u64>,
+    // RDI power management (10.1.7)
+    pm_req_sent: Option<u8>,
+    pm_got_rsp: bool,
+    pm_peer: Option<(u8, u64)>,
+    pm_rsp_sent: bool,
+    pm_wake_sent: bool,
     rt_enc: u8,
     rt_mine: u8,
     rt_resolved: Option<u8>,
@@ -261,6 +267,11 @@ impl Phy {
             peer_req_active: false,
             rsp_active_sent: false,
             retrain_out: None,
+            pm_req_sent: None,
+            pm_got_rsp: false,
+            pm_peer: None,
+            pm_rsp_sent: false,
+            pm_wake_sent: false,
             rt_enc: RT_TXSELFCAL,
             rt_mine: RT_TXSELFCAL,
             rt_resolved: None,
@@ -321,7 +332,7 @@ impl Phy {
             S_MBINIT_REPAIRVAL => Idle::ValTri,
             _ => Idle::Low,
         };
-        if matches!(s, S_RESET | S_TRAINERROR | S_PHYRETRAIN) {
+        if matches!(s, S_RESET | S_TRAINERROR | S_PHYRETRAIN | S_L1 | S_L2) {
             self.mbtx.cont = false;
         }
         if s == S_MBTRAIN_RXCLKCAL {
@@ -556,6 +567,18 @@ impl Phy {
             }
             "LinkMgmt.RDI.Req.Active" => self.peer_req_active = true,
             "LinkMgmt.RDI.Rsp.Active" => self.rsp_active_rx = true,
+            "LinkMgmt.RDI.Req.L1" => self.pm_peer = Some((RDI_L1, self.t)),
+            "LinkMgmt.RDI.Req.L2" => self.pm_peer = Some((RDI_L2, self.t)),
+            "LinkMgmt.RDI.Rsp.L1" | "LinkMgmt.RDI.Rsp.L2" => {
+                if self.pm_req_sent.is_some() {
+                    self.pm_got_rsp = true;
+                }
+            }
+            "LinkMgmt.RDI.Rsp.PMNAK" => {
+                if self.pm_req_sent.take().is_some() && self.rdi_sts == RDI_ACTIVE {
+                    self.rdi_sts = RDI_PMNAK;
+                }
+            }
             "LinkMgmt.RDI.Req.Retrain" => {
                 if matches!(self.st, S_ACTIVE | S_PHYRETRAIN) {
                     self.send("LinkMgmt.RDI.Rsp.Retrain", 0, None);
@@ -921,6 +944,7 @@ impl Phy {
             }
             S_LINKINIT => self.linkinit(),
             S_ACTIVE => self.active(),
+            S_L1 | S_L2 => self.pm_state(),
             S_PHYRETRAIN => self.phyretrain(),
             s if is_program_state(s) => self.run_program(),
             _ => {}
@@ -1020,7 +1044,82 @@ impl Phy {
         }
     }
 
+    fn pm_clear(&mut self) {
+        self.pm_req_sent = None;
+        self.pm_got_rsp = false;
+        self.pm_peer = None;
+        self.pm_rsp_sent = false;
+        self.pm_wake_sent = false;
+    }
+
+    /// RDI PM entry (10.1.7): request, response (PMNAK when the Adapter does not ask for PM within 1 us), entry once both responses are through.
+    fn pm(&mut self) {
+        if self.rdi_sts == RDI_PMNAK {
+            if self.rdi_req == RDI_ACTIVE {
+                self.rdi_sts = RDI_ACTIVE;
+                self.pm_clear();
+            }
+            return;
+        }
+        let want = if matches!(self.rdi_req, RDI_L1 | RDI_L2) { Some(self.rdi_req) } else { None };
+        if let Some(k) = want
+            && self.pm_req_sent.is_none()
+            && !self.pm_got_rsp
+        {
+            self.send(if k == RDI_L1 { "LinkMgmt.RDI.Req.L1" } else { "LinkMgmt.RDI.Req.L2" }, 0, None);
+            self.pm_req_sent = Some(k);
+        }
+        if let Some((k, t0)) = self.pm_peer {
+            if want == Some(k) && !self.pm_rsp_sent {
+                self.send(if k == RDI_L1 { "LinkMgmt.RDI.Rsp.L1" } else { "LinkMgmt.RDI.Rsp.L2" }, 0, None);
+                self.pm_rsp_sent = true;
+            } else if want.is_none() && self.t - t0 > 8000 {
+                self.send("LinkMgmt.RDI.Rsp.PMNAK", 0, None);
+                self.pm_peer = None;
+            }
+        }
+        if let Some(k) = self.pm_req_sent
+            && self.pm_got_rsp
+            && self.pm_rsp_sent
+            && self.sbtx.is_idle()
+        {
+            self.pm_clear();
+            self.peer_req_active = false;
+            self.req_active_sent = false;
+            self.rdi_sts = k;
+            self.enter(if k == RDI_L1 { S_L1 } else { S_L2 });
+        }
+    }
+
+    /// L1 / L2: the sideband stays up; the Adapter asking for Active (or the partner's {LinkMgmt.RDI.Req.Active}) ends it: L1 through retraining (RDI Retrain), L2 through RESET.
+    fn pm_state(&mut self) {
+        let wake = self.rdi_req == RDI_ACTIVE;
+        if wake && !self.pm_wake_sent {
+            self.send("LinkMgmt.RDI.Req.Active", 0, None);
+            self.pm_wake_sent = true;
+        }
+        if (wake || self.peer_req_active) && self.sbtx.is_idle() {
+            self.pm_wake_sent = false;
+            if self.st == S_L1 {
+                self.rdi_sts = RDI_RETRAIN;
+                self.pc = L_SPEEDIDLE;
+                self.next_state = None;
+                self.enter(S_MBTRAIN_SPEEDIDLE);
+            } else {
+                self.reset_training();
+                self.rdi_sts = RDI_RESET;
+                self.inband_pres = false;
+                self.attempts_left = self.cfg.attempts;
+                self.enter(S_RESET);
+            }
+        }
+    }
+
     fn active(&mut self) {
+        self.pm();
+        if matches!(self.rdi_sts, RDI_L1 | RDI_L2) {
+            return;
+        }
         if self.mbrx.framing_err > 0 && self.want_retrain.is_none() && self.retrain_out.is_none() {
             self.mbrx.framing_err = 0;
             self.want_retrain = Some(RT_TXSELFCAL);

@@ -76,3 +76,53 @@ fn rdi_active_is_reached() {
     let r = run_checked(&mut l, 4_000_000, 1000);
     assert!(r.reached && l.a.rdi_sts == RDI_ACTIVE);
 }
+
+fn pm_roundtrip(kind: u8) {
+    use ucie::seq_table::{S_ACTIVE, S_L1, S_L2};
+    let (a, b) = cfgs(Geometry::STD16);
+    let mut l = ucie::link::Link::new(a, b, false);
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = ucie::chk::Checker::new(l.g, l.a.cfg.ms);
+    let pm = if kind == RDI_L1 { S_L1 } else { S_L2 };
+    let mut phase = 0;
+    let mut hold = 0u64;
+    for _ in 0..30_000_000u64 {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        match phase {
+            0 if l.a.st == S_ACTIVE && l.b.st == S_ACTIVE => {
+                l.a.rdi_req = kind;
+                l.b.rdi_req = kind;
+                phase = 1;
+            }
+            1 if l.a.st == pm && l.b.st == pm && l.a.rdi_sts == kind && l.b.rdi_sts == kind => phase = 2,
+            2 => {
+                hold += 1;
+                if hold > 20_000 {
+                    l.a.rdi_req = RDI_ACTIVE;
+                    l.b.rdi_req = RDI_ACTIVE;
+                    phase = 3;
+                }
+            }
+            3 if l.a.st == S_ACTIVE && l.b.st == S_ACTIVE && l.a.rdi_sts == RDI_ACTIVE && l.b.rdi_sts == RDI_ACTIVE => {
+                phase = 4;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
+    assert_eq!(phase, 4, "stuck in phase {phase}: a {} b {} sts {} {}\n{text}", l.a.st, l.b.st, l.a.rdi_sts, l.b.rdi_sts);
+    assert!(chk.rule_ids().is_empty(), "{text}");
+}
+
+#[test]
+fn l1_entry_and_exit_are_clean() {
+    pm_roundtrip(RDI_L1);
+}
+
+#[test]
+fn l2_entry_and_exit_are_clean() {
+    pm_roundtrip(RDI_L2);
+}

@@ -259,3 +259,147 @@ fn injected_link_faults_fire_once_when_armed() {
     assert_eq!(p.events.iter().filter(|(_, e)| matches!(e, Ev::Flit { dir: Dir::AtoB, .. })).count(), 5, "the fifth flit left without a credit");
     assert_eq!(p.a.credits(Ch::Req), 0);
 }
+
+fn inp() -> LinkIn {
+    LinkIn::default()
+}
+
+/// One link end driven by hand: the handshake signals are taken exactly as the pins say, never from a peer model.
+#[test]
+fn the_handshakes_follow_the_pins_one_signal_at_a_time() {
+    // a fresh end: transmit side requests nothing yet, `TXSACTIVE` high from the start
+    let mut e = Ep::new(&[Ch::Req], &[Ch::Rsp], 3);
+    assert!(e.out.txsactive && !e.out.txlinkactivereq && !e.out.rxlinkactiveack);
+    // an acknowledge with no request of ours does not bring the transmit direction up
+    e.clock(&LinkIn { txlinkactiveack: true, ..inp() }, false);
+    e.clock(&LinkIn { txlinkactiveack: true, ..inp() }, false);
+    assert!(!e.up());
+    e.send(Flit { ch: Ch::Req, opcode: 1, ..Default::default() });
+    e.clock(&LinkIn { txlinkactiveack: true, tx_lcrdv: [true, false, false, false], ..inp() }, false);
+    assert!(!e.out.tx[0].pend, "no flit may be chosen while the direction is not in RUN");
+    // our request goes up at the start cycle (the 3rd edge): with the acknowledge held high the next edge brings the direction up
+    assert!(e.out.txlinkactivereq);
+    e.clock(&LinkIn { txlinkactiveack: true, tx_lcrdv: [true, false, false, false], ..inp() }, false);
+    assert!(e.out.tx[0].pend, "now in RUN with a credit: the flit is chosen");
+    // a request of the peer without our acknowledge: it is acknowledged on the next edge, and not before (never while the request is low)
+    let mut e = Ep::new(&[Ch::Req], &[Ch::Rsp], 100);
+    e.clock(&inp(), false);
+    assert!(!e.out.rxlinkactiveack, "no request, no acknowledge");
+    e.clock(&LinkIn { rxlinkactivereq: true, ..inp() }, false);
+    assert!(e.out.rxlinkactiveack);
+    e.clock(&LinkIn { rxlinkactivereq: true, ..inp() }, false);
+    assert!(e.out.rxlinkactiveack, "held while the request is high");
+    assert!(e.out.rx_lcrdv[Ch::Rsp as usize], "the receive direction is in RUN: the first credit pulse");
+    // the request drops: the acknowledge drops, the receive direction leaves RUN and gives no more credits
+    e.clock(&inp(), false);
+    assert!(!e.out.rxlinkactiveack);
+    for _ in 0..8 {
+        e.clock(&inp(), false);
+        assert!(!e.out.rx_lcrdv.iter().any(|x| *x), "no credit pulses once the request is low");
+    }
+    // the acknowledge is not given again to a request that is already acknowledged and running
+    let mut e = Ep::new(&[Ch::Req], &[Ch::Rsp], 100);
+    let mut pulses = 0;
+    for _ in 0..15 {
+        e.clock(&LinkIn { rxlinkactivereq: true, ..inp() }, false);
+        pulses += u32::from(e.out.rx_lcrdv[Ch::Rsp as usize]);
+    }
+    assert_eq!(pulses, CAP, "CAP credits in all: one pulse per cycle until they are given");
+    assert!(e.out.rxlinkactiveack);
+}
+
+#[test]
+fn shutdown_needs_every_credit_back_and_nothing_in_flight() {
+    // two channels: REQ with 2 credits, DAT with 0 credits (nothing to return there)
+    let mut e = Ep::new(&[Ch::Req, Ch::Dat], &[Ch::Rsp], 1);
+    let up = |req: bool| LinkIn { txlinkactiveack: req, tx_lcrdv: [false; 4], rxlinkactivereq: false, ..inp() };
+    e.clock(&up(false), false);
+    e.clock(&up(true), false);
+    e.clock(&up(true), false);
+    assert!(e.out.txlinkactivereq);
+    // two REQ credits arrive
+    e.clock(&LinkIn { txlinkactiveack: true, tx_lcrdv: [true, false, false, false], ..inp() }, false);
+    e.clock(&LinkIn { txlinkactiveack: true, tx_lcrdv: [true, false, false, false], ..inp() }, false);
+    assert_eq!(e.credits(Ch::Req), 2);
+    // shut down: one link flit per credit is queued, the request stays high until both are out and nothing is on the pins
+    e.clock(&LinkIn { txlinkactiveack: true, ..inp() }, true);
+    assert!(e.out.txlinkactivereq && !e.stopped(), "credits are still held");
+    let mut cycles = 0;
+    while !e.stopped() && cycles < 20 {
+        e.clock(&LinkIn { txlinkactiveack: true, ..inp() }, true);
+        cycles += 1;
+    }
+    assert!(e.stopped());
+    assert!(!e.out.txlinkactivereq);
+    assert_eq!(e.credits(Ch::Req), 0);
+    assert!(e.drained(Ch::Req));
+    // once stopped the request is never raised again, even when not asked to shut down
+    for _ in 0..5 {
+        e.clock(&LinkIn { txlinkactiveack: false, ..inp() }, false);
+        assert!(!e.out.txlinkactivereq);
+    }
+}
+
+/// `LoseCredit` takes one credit away only while more than one is held (the last credit is never lost: the link would deadlock), and only once.
+#[test]
+fn lose_credit_leaves_the_last_credit_alone() {
+    for held in [1u32, 2, 3] {
+        let mut e = Ep::new(&[Ch::Req], &[Ch::Rsp], 1);
+        e.fault = Some(EpFault::LoseCredit(Ch::Req));
+        e.armed = true;
+        e.clock(&LinkIn { txlinkactiveack: false, ..inp() }, false);
+        for _ in 0..held {
+            e.clock(&LinkIn { txlinkactiveack: true, tx_lcrdv: [true, false, false, false], ..inp() }, false);
+        }
+        let got = e.credits(Ch::Req);
+        // the credit is lost at the edge after it was added when more than one is held at that moment
+        let want = if held == 1 { 1 } else { held - 1 };
+        assert_eq!((got, e.fault_done), (want, held > 1), "held {held}");
+    }
+}
+
+/// The pin monitor's `stopped_after_run`: both directions went through RUN (REQ and ACK high) and are in STOP again; never true before the link was up.
+#[test]
+fn stopped_after_run_needs_both_directions_to_have_been_up() {
+    let mut m = PinMon::default();
+    let mut a = LinkOut::default();
+    let mut b = LinkOut::default();
+    assert!(!m.stopped_after_run(), "a link that never came up is not 'stopped after run'");
+    m.events(0, &a, &b);
+    assert!(!m.stopped_after_run());
+    // A -> B up
+    a.txlinkactivereq = true;
+    m.events(0, &a, &b);
+    b.rxlinkactiveack = true;
+    m.events(0, &a, &b);
+    // B -> A up
+    b.txlinkactivereq = true;
+    m.events(0, &a, &b);
+    a.rxlinkactiveack = true;
+    m.events(0, &a, &b);
+    assert!(!m.stopped_after_run(), "still running");
+    // A -> B down
+    a.txlinkactivereq = false;
+    m.events(0, &a, &b);
+    b.rxlinkactiveack = false;
+    m.events(0, &a, &b);
+    assert!(!m.stopped_after_run(), "one direction still up");
+    b.txlinkactivereq = false;
+    m.events(0, &a, &b);
+    a.rxlinkactiveack = false;
+    m.events(0, &a, &b);
+    assert!(m.stopped_after_run());
+    // only one direction ever up: not enough
+    let mut m = PinMon::default();
+    let mut a = LinkOut::default();
+    let mut b = LinkOut::default();
+    a.txlinkactivereq = true;
+    m.events(0, &a, &b);
+    b.rxlinkactiveack = true;
+    m.events(0, &a, &b);
+    a.txlinkactivereq = false;
+    m.events(0, &a, &b);
+    b.rxlinkactiveack = false;
+    m.events(0, &a, &b);
+    assert!(!m.stopped_after_run(), "the other direction never came up");
+}

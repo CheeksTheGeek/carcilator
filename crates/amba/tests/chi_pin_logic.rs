@@ -201,3 +201,74 @@ fn unpack_inverts_pack_and_a_wide_value_is_cut_to_its_field() {
     // a short vector reads as zero above its end
     assert_eq!(unpack(Ch::Rsp, &[]), Flit { ch: Ch::Rsp, ..Default::default() });
 }
+
+/// (name, offset, width) of every field `unpack` decodes, per channel (E.b Tables 13-6 .. 13-9, as in `every_field_sits_at_its_documented_offset`).
+fn fields(ch: Ch) -> Vec<(&'static str, usize, usize)> {
+    match ch {
+        Ch::Req => vec![("tgt", 4, 7), ("src", 11, 7), ("txn", 18, 12), ("ret_nid", 30, 7), ("ret_txn", 38, 12), ("opcode", 50, 7), ("size", 57, 3), ("addr", 60, 48), ("allow_retry", 110, 1), ("order", 111, 2), ("pcrd", 113, 4), ("mem_attr", 117, 4), ("snp_attr", 121, 1), ("excl", 130, 1), ("exp_ack", 131, 1)],
+        Ch::Rsp => vec![("tgt", 4, 7), ("src", 11, 7), ("txn", 18, 12), ("opcode", 30, 5), ("resp_err", 35, 2), ("resp", 37, 3), ("fwd_state", 40, 3), ("dbid", 46, 12), ("pcrd", 58, 4)],
+        Ch::Snp => vec![("src", 4, 7), ("txn", 11, 12), ("fwd_nid", 23, 7), ("fwd_txn", 30, 12), ("opcode", 42, 5), ("addr", 47, 45), ("dngsd", 93, 1), ("ret_to_src", 94, 1)],
+        Ch::Dat => vec![("tgt", 4, 7), ("src", 11, 7), ("txn", 18, 12), ("home_nid", 30, 7), ("opcode", 37, 4), ("resp_err", 41, 2), ("resp", 43, 3), ("fwd_state", 46, 4), ("dbid", 53, 12), ("data_id", 67, 2), ("be", 82, 32), ("data0", 114, 64), ("data1", 178, 64), ("data2", 242, 64), ("data3", 306, 64)],
+    }
+}
+
+fn set_field(f: &mut Flit, ch: Ch, name: &str, v: u64) {
+    match name {
+        "tgt" => f.tgt = v as u16,
+        "src" => f.src = v as u16,
+        "txn" => f.txn = v as u16,
+        "ret_nid" => f.ret_nid = v as u16,
+        "ret_txn" => f.ret_txn = v as u16,
+        "opcode" => f.opcode = v as u8,
+        "size" => f.size = v as u8,
+        "addr" => f.addr = if ch == Ch::Snp { v << 3 } else { v },
+        "allow_retry" => f.allow_retry = v != 0,
+        "order" => f.order = v as u8,
+        "pcrd" => f.pcrd = v as u8,
+        "mem_attr" => f.mem_attr = v as u8,
+        "snp_attr" => f.snp_attr = v != 0,
+        "excl" => f.excl = v != 0,
+        "exp_ack" => f.exp_ack = v != 0,
+        "resp_err" => f.resp_err = v as u8,
+        "resp" => f.resp = v as u8,
+        "fwd_state" => f.fwd_state = v as u8,
+        "dbid" => f.dbid = v as u16,
+        "fwd_nid" => f.fwd_nid = v as u16,
+        "fwd_txn" => f.fwd_txn = v as u16,
+        "dngsd" => f.dngsd = v != 0,
+        "ret_to_src" => f.ret_to_src = v != 0,
+        "home_nid" => f.home_nid = v as u16,
+        "data_id" => f.data_id = v as u8,
+        "be" => f.be = v,
+        "data0" => f.data[0] = v,
+        "data1" => f.data[1] = v,
+        "data2" => f.data[2] = v,
+        "data3" => f.data[3] = v,
+        _ => unreachable!("{name}"),
+    }
+}
+
+/// Raw pins with exactly one bit set: a bit of a decoded field sets exactly that bit of that field; every other bit (QoS, NS, TagOp, TraceTag, CBusy, ...) decodes
+/// to nothing. A vector shorter than the flit reads as zero.
+#[test]
+fn unpack_reads_each_pin_bit_into_its_own_field_only() {
+    for ch in Ch::ALL {
+        let tab = fields(ch);
+        for bit in 0..flit_width(ch) {
+            let mut w = vec![0u64; flit_width(ch).div_ceil(64)];
+            w[bit / 64] |= 1 << (bit % 64);
+            let got = unpack(ch, &w);
+            let mut want = Flit { ch, ..Default::default() };
+            if let Some(&(name, off, _)) = tab.iter().find(|(_, off, width)| bit >= *off && bit < off + width) {
+                let v = 1u64 << (bit - off);
+                set_field(&mut want, ch, name, v);
+            }
+            assert_eq!(got, want, "{ch:?} bit {bit}");
+            // the same bit in a vector with a missing high word: still the same decode
+            let short = &w[..=bit / 64];
+            assert_eq!(unpack(ch, short), want, "{ch:?} bit {bit} (short vector)");
+        }
+        // an empty vector decodes to the default flit
+        assert_eq!(unpack(ch, &[]), Flit { ch, ..Default::default() }, "{ch:?}");
+    }
+}

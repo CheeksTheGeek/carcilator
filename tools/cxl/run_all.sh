@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every cxl end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/cxl/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/cxl1/out), JOBS (parallel simulation jobs, default 4, at most 6), RUN_TIMEOUT (per run, default 600 s), SKIP_BUILD=1,
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/cxl2/out), JOBS (parallel simulation jobs, default 4, at most 6), RUN_TIMEOUT (per run, default 600 s), SKIP_BUILD=1,
 #      SEEDS (a list of seeds; every PASS run of the matrix is repeated for each, default empty), CPUS (default 1-15,17-31).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "CXL E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
@@ -11,12 +11,12 @@
 # Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count; it exits 1 when nothing ran or anything mismatched.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
-OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/cxl1/out}
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/cxl2/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-600}
 JOBS=${JOBS:-4}
 [ "$JOBS" -gt 6 ] && JOBS=6
 CPUS=${CPUS:-1-15,17-31}
-export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl1/tmp}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl2/tmp}
 mkdir -p "$OUT_ROOT" "$TMPDIR"
 SUMMARY="$OUT_ROOT/summary.txt"
 : > "$SUMMARY"

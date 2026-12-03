@@ -117,7 +117,7 @@ RUNS=(
   "mdio|FAIL:ETH-D1|+FAULT=1"
   "mdio|FAIL:ETH-D2|+FAULT=2"
   "mdio|FAIL:ETH-D3|+FAULT=3"
-  "mdio|FAIL:ETH-D4|+STA_D_PS=390001"
+  "mdio|FAIL:ETH-D4|+STA_D_PS=390001 +MDC_HIGH_PS=200000 +MDC_LOW_PS=200000"
   "mdio|FAIL:ETH-D5|+STA_D_PS=9999"
   "mdio|FAIL:ETH-D6|+PHY_D_PS=300001"
   "mdio|FAIL:ETH-D7|+MDC_HIGH_PS=200000 +MDC_LOW_PS=199999"
@@ -218,9 +218,10 @@ for c in "${CONFIGS[@]}"; do
   for r in "${RUNS[@]}"; do
     IFS='|' read -r rc expect pargs need extra <<< "$r"
     [ "$rc" = "$name" ] || continue
-    log="$OUT_ROOT/$name.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
+    log="$OUT_ROOT/$name.s${SEED:-0}.$(echo "$pargs" | tr -c 'A-Za-z0-9=\n' '_').log"
+    # SEED=n (a sweep): every run gets +SEED=n, which changes payloads, gaps, start delays and pin delays inside their legal ranges; every expectation stays the same
     # shellcheck disable=SC2086
-    ( taskset -c "$CPUS" prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs +ETH_QUIET > "$log" 2>&1 ) &
+    ( taskset -c "$CPUS" prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs +ETH_QUIET ${SEED:+"+SEED=$SEED"} > "$log" 2>&1 ) &
     pids+=($!); logs+=("$log|$expect|$need|${extra:-}|$name $pargs")
     idx=$((idx+1))
     if [ ${#pids[@]} -ge "$JOBS" ]; then flush; fi

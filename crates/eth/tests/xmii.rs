@@ -121,7 +121,7 @@ fn gmii_setup_and_hold_are_exact() {
 fn gmii_clock_rules_are_exact() {
     let base = || cycles(&gframe_pins(60), 8000, 4000, 2000);
     // period: a pair of cycles 7500 + 8500 passes (and keeps the mean), 7499 + 8501 breaks tPERIOD only
-    for (a, b, want) in [(7500u64, 8500u64, vec![]), (7499, 8501, vec!["ETH-G1"])] {
+    for (a, b, want) in [(7500u64, 8500u64, vec![]), (7499, 8500, vec!["ETH-G1"]), (7500, 8501, vec!["ETH-G1"]), (7499, 8501, vec!["ETH-G1"])] {
         let mut c = base();
         (c[10].period, c[10].hi) = (a, a / 2);
         (c[11].period, c[11].hi) = (b, b / 2);
@@ -212,6 +212,13 @@ fn mii_clock_frequency_and_duty_are_exact() {
         let m = mii(&c, Side::Tx, 100);
         assert_eq!(mids(&m), want, "extra {extra}");
     }
+    // 100 ppm exactly: 63 periods 4 ps long and one 5 ps long is 257 ps over 64 periods (256 allowed); 101 ppm would allow it
+    let mut c = cycles(&vec![(false, false, 0); 200], 40_000, 20_000, 10_000);
+    for x in c.iter_mut() {
+        x.period += 4;
+    }
+    c[10].period += 1;
+    assert_eq!(mids(&mii(&c, Side::Tx, 100)), ["ETH-I1"]);
     // the duty cycle: 35% and 65% of a 40 ns period pass, 1 ps beyond does not
     for (hi, want) in [(14_000u64, vec![]), (13_999, vec!["ETH-I2"]), (26_000, vec![]), (26_001, vec!["ETH-I2"])] {
         let mut c = cycles(&mframe_pins(60), 40_000, 20_000, 10_000);

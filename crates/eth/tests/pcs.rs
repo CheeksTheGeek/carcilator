@@ -408,3 +408,23 @@ fn square_wave_and_pattern_lengths() {
         assert!(w[..n].iter().all(|&b| b) && w[n..2 * n].iter().all(|&b| !b) && w[2 * n..3 * n].iter().all(|&b| b));
     }
 }
+
+#[test]
+fn scrambler_window_is_sixteen_blocks() {
+    // eight invalid blocks: seven in a row and the eighth `k` blocks after the first; k = 15 and 16 still fall into the window of 16 blocks (one scrambler report), 17 does not
+    for (k, scrambler) in [(15usize, true), (16, true), (17, false)] {
+        let mut b: Vec<Block> = vec![idle(); 60];
+        for x in b.iter_mut().take(10).skip(3) {
+            *x = Block { hdr: HDR_CTRL, payload: 0x00 };
+        }
+        b[3 + k] = Block { hdr: HDR_CTRL, payload: 0x00 };
+        let c = check(&b);
+        if scrambler {
+            assert_eq!(c.log.ids(), ["ETH-P7"], "k {k}: {:?}", c.log.v.len());
+            assert_eq!(c.log.v.len(), 1);
+        } else {
+            assert_eq!(c.log.ids(), ["ETH-P2"], "k {k}");
+            assert_eq!(c.log.v.len(), 8);
+        }
+    }
+}

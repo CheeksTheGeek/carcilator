@@ -158,3 +158,21 @@ monitor, descrambler, decoder) on the XGMII and connects its `serdes_*` block in
 So both directions are judged: the packet leaving the NIC by our models bit for bit, the packet entering the NIC by the NIC's own receive path and the host program. The script
 passes only when the host program and the PCIe checkers pass, no `ETH VIOLATION` and no `(FAIL)` line was printed, the packet was seen leaving (`tx frame #1: 1028 octets, FCS ok,
 pattern ok`) and was echoed back (`echoed #1: 1028 octets`).
+
+## 6. Mutation, seed sweep, gates
+
+* **Catalogue**: `docs/ref/eth/rules.md` is generated from the rule enums (`ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue`) and gated; every rule has a negative in `crates/eth/tests/*.rs`
+  (the per-layer files iterate `ALL` of their enum with an exhaustive match) and, where the SystemVerilog reference can break it, a fault run in `tools/eth/run_all.sh` that must fail with exactly that
+  rule id (a timeout never counts). Link fault signalling (ETH-X9, X10), the receive-side gap of a Carcilator link that judges a transmitter (X8 with RXB) and the 1 ps / window limits of PTP are
+  covered by the unit tests; `ETH-U1` (X on a pin) by `link +FAULT=30` and the unit tests.
+* **Mutation** (`tools/eth/mutate.sh`, `crates/eth/src/mutation.rs`, results `docs/ref/eth/mutation-results/mutation.tsv`): every numeric limit read through `lim()` is moved by +1 and -1 and every
+  rule is switched off, one mutant at a time, each under `prlimit --as=8589934592 -- timeout 600`, against every test binary of the crate. 154 mutants: 151 killed, 0 survived, 3 not applicable. The
+  three n/a rows are `off:ETH-P8`, `off:ETH-P9`, `off:ETH-P10`: those rules are reported by the foreign module `EthPcsSrc` (it compares the receiver with the lock and BER models of `eth::pcs`), not by
+  a checker of the library, so no library test consults them; the Carcilator runs `pcsrx +FAULT=50`, `pcsber15 +FAULT=51` and `pcstp +FAULT=52` fail with exactly those rules and with the rule
+  silenced they would pass. The first run had 7 survivors (the single-period limits of ETH-G1, the 100 ppm limit of ETH-I1, the Length/Type limit 1500 of ETH-M6, the 16-block window of ETH-P7 and the
+  reaction window of ETH-X9), each killed by a new boundary test.
+* **Seed sweep** (`tools/eth/sweep.sh`): all 113 runs of `run_all.sh` for each of the seeds 1 .. 20 with `+SEED=n` (payload octets, frame gaps, start delays, the launch delay of the xMII pins inside
+  the legal window, MDIO station and PHY delays and MDC shape, block misalignment of the PCS receive runs): 2260 of 2260 runs matched their expectation (clean runs pass, each fault run fails with
+  exactly its rule).
+* **Gates**: `tools/eth/test.sh` (cargo test + clippy `-D warnings` of `eth`, clippy of `eth-carc`, generators), `tools/eth/run_all.sh` (exits 1 when nothing ran or any run mismatched),
+  `cargo test --workspace --release`, `cargo clippy --workspace -- -D warnings`, `tools/oss/*.sh`.

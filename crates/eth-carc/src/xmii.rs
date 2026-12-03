@@ -45,7 +45,7 @@ impl Run {
         cfg.exact_preamble = !rx;
         Run {
             rep: Reporter::new(init),
-            sched: Sched::load(),
+            sched: Sched::load().with_seed(crate::common::seed(init)),
             mac: MacChecker::one(cfg),
             ptp: (param(init, "PTP", 0) != 0).then(|| PtpChecker::new(PtpCfg::default())),
             want: param(init, "FRAMES", 1) as usize,

@@ -169,3 +169,8 @@ pub fn report_new<R: periph::rules::HasId>(io: &mut Io<'_>, rep: &mut Reporter, 
         rep.violation(io, "ETH", id, &line);
     }
 }
+
+/// `+SEED=n` (default 0): the seed of a sweep run.
+pub fn seed(init: &Init<'_>) -> usize {
+    init.plusarg("SEED=").and_then(|v| v.parse().ok()).unwrap_or(0)
+}

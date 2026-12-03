@@ -40,6 +40,8 @@ pub struct Sched {
     pub pa: Vec<Row>,
     pub pb: Vec<Row>,
     pub pm: Vec<Row>,
+    /// `+SEED=n` of the run: changes the payload octets (the SystemVerilog references read the same plusarg).
+    pub seed: usize,
 }
 
 impl Sched {
@@ -64,7 +66,12 @@ impl Sched {
                 }
             }
         }
-        Sched { a, b, pa, pb, pm }
+        Sched { a, b, pa, pb, pm, seed: 0 }
+    }
+
+    pub fn with_seed(mut self, seed: usize) -> Sched {
+        self.seed = seed;
+        self
     }
 
     pub fn rows(&self, w: Who) -> &[Row] {
@@ -76,7 +83,7 @@ impl Sched {
         let r = *self.rows(w).get(i)?;
         let sa = w.mac();
         let da = w.peer().mac();
-        let payload = |n: usize| -> Vec<u8> { (0..n).map(|j| ((i * 37 + j * 11 + w.salt()) & 0xFF) as u8).collect() };
+        let payload = |n: usize| -> Vec<u8> { (0..n).map(|j| ((i * 37 + j * 11 + w.salt() + self.seed * 53) & 0xFF) as u8).collect() };
         let mut f = match r.kind {
             'D' => Frame::new(da, sa, 0x0800, payload(r.len)),
             'G' => Frame::new(da, sa, 0x88F7, payload(r.len)),

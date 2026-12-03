@@ -148,6 +148,12 @@ fn fcs_and_length_type() {
     w.err = true;
     c.frame(&w, Dir::Tx);
     assert!(c.log.is_empty());
+    // the largest length, 1500 (a full basic frame of 1518 octets), is valid
+    let mut c = chk(MaxSize::Basic);
+    let mut f = data(1500);
+    f.ltype = 1500;
+    c.frame(&WireFrame::from_frame(&f, 0, OCT), Dir::Tx);
+    assert!(c.log.is_empty(), "{:?}", c.log.v);
     // Length/Type 1500 and 1536 are valid, 1501 .. 1535 are reserved
     for (lt, bad) in [(1536u16, false), (1535, true), (1501, true)] {
         let mut c = chk(MaxSize::Envelope);

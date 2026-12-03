@@ -42,7 +42,7 @@ impl Foreign for EthPcsMon {
     fn new(init: &Init<'_>) -> Self {
         EthPcsMon {
             rep: Reporter::new(init),
-            sched: Sched::load(),
+            sched: Sched::load().with_seed(crate::common::seed(init)),
             chk: PcsChecker::new(),
             xg: XgmiiChecker::new(XgmiiCfg::default()),
             pins: Log::default(),
@@ -197,12 +197,15 @@ impl Foreign for EthPcsSrc {
         let tp = param(init, "TP", 0) != 0;
         let mut rng = periph::Rng::new(0x5EED);
         let mut bits = VecDeque::new();
-        for _ in 0..param(init, "MISALIGN", 0) {
+        // a seed moves the block boundary of the runs that disturb nothing (the disturbed runs inject at a fixed block of a fixed alignment)
+        let seed = crate::common::seed(init) as i64;
+        let mis = if seed == 0 || param(init, "INJECT_AT", 0) != 0 { param(init, "MISALIGN", 0) } else { (param(init, "MISALIGN", 0) + seed * 5) % 66 };
+        for _ in 0..mis {
             bits.push_back(rng.next_u64() & 1 == 1);
         }
         EthPcsSrc {
             rep: Reporter::new(init),
-            sched: Sched::load(),
+            sched: Sched::load().with_seed(crate::common::seed(init)),
             log: Log::default(),
             printed: 0,
             i_rst: idx_in(init, "rst_n"),

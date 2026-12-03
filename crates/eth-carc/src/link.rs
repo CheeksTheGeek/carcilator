@@ -60,7 +60,7 @@ impl Foreign for EthXgmiiLink {
         cfg.ipg_bits = None;
         EthXgmiiLink {
             rep: Reporter::new(init),
-            sched: Sched::load(),
+            sched: Sched::load().with_seed(crate::common::seed(init)),
             chk: [XgmiiChecker::new(XgmiiCfg::default()), XgmiiChecker::new(XgmiiCfg { rx_side: param(init, "RXB", 0) != 0, lpi: false })],
             xprinted: [0; 2],
             pins: Log::default(),

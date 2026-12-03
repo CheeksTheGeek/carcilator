@@ -254,6 +254,7 @@ fn link_fault_response_of_the_transmitter() {
     assert_eq!(tx.log.ids(), ["ETH-X9"]);
     // link_fault is set after the 4th transfer (2 columns of 2 transfers: index 3), the window counts 8 more
     assert_eq!(first, Some(5));
+    assert_eq!(tx.log.v[0].t, 5 * 6400 + 4 * 800, "the first reported transfer is the 8th after link_fault was set (lane 4 of column 5)");
     let mut ok = LinkFaultTx::new();
     for i in 0..40u64 {
         ok.step(i * 6400, Col::fault(1), Col::fault(2));

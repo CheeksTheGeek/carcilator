@@ -247,7 +247,7 @@ def main():
         subprocess.run(["rsync", "-a", "--delete", "--exclude=.git", "--exclude=target", ROOT + "/", d + "/"], check=True)
         # a copy left mutated by an interrupted run is restored by rsync with the old mtime: touch every source so that cargo rebuilds it
         subprocess.run(["find", d, "-name", "*.rs", "-path", "*/crates/*", "-exec", "touch", "{}", "+"], check=True)
-        env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1")
+        env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1", CARGO_PROFILE_RELEASE_DEBUG="0")
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
         pk = {FILES[f] for f in a.files}  # baseline of the packages whose files are being mutated
@@ -274,7 +274,19 @@ def main():
             lines[m.ln] = m.newline
             open(fp, "w").write("\n".join(lines))
             try:
-                rc, out, to = run(base + sel(m.file), d, env, a.timeout)
+                # one cargo invocation per test binary, in order, stopping at the first that fails: a mutant killed by the first binary links only that one
+                targs = sel(m.file)
+                pre, rest = targs[:2], targs[2:]
+                groups, cur = [], []
+                for tok in rest:
+                    if tok in ("--lib", "--test") and cur and not (cur == ["--test"]):
+                        groups.append(cur); cur = []
+                    cur.append(tok)
+                if cur: groups.append(cur)
+                if not groups: groups = [[]]
+                for g in groups:
+                    rc, out, to = run(base + pre + g, d, env, a.timeout)
+                    if rc != 0 or to: break
             finally:
                 open(fp, "w").write(orig)
             if to: st, k = "KILLED", "resource limit: timeout (a mutant that does not end in the time limit is killed, never left running)"

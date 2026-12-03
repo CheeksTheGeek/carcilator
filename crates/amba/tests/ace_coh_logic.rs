@@ -133,7 +133,6 @@ fn pin_level_system_pins_every_cycle() {
     for seed in 0..8u64 {
         let mut b = base(seed, 800, None);
         pin_digest(&mut h, &mut b, 800 * 400 + 50_000);
-        cp("ace_pin_options", &h);
         let w = b.w.lock().unwrap();
         assert!(w.errors.is_empty(), "seed {seed}: {:?}", w.errors.iter().take(2).collect::<Vec<_>>());
         drop(w);

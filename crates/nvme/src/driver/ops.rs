@@ -1,0 +1,362 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The Admin and I/O commands of the driver.
+
+use super::*;
+use std::collections::BTreeMap;
+
+/// One I/O request of a batch.
+#[derive(Clone, Debug)]
+pub enum IoKind {
+    Write(Vec<u8>),
+    Read,
+    Compare(Vec<u8>),
+    Zeroes,
+    Flush,
+    Dsm { ranges: Vec<(u64, u32)>, deallocate: bool },
+}
+
+#[derive(Clone, Debug)]
+pub struct IoReq {
+    pub kind: IoKind,
+    pub slba: u64,
+    pub nlb: u32,
+    pub how: Dptr,
+    /// Offset of the data buffer within its memory page.
+    pub page_off: u64,
+}
+
+impl IoReq {
+    pub fn new(kind: IoKind, slba: u64, nlb: u32) -> IoReq {
+        IoReq { kind, slba, nlb, how: Dptr::Prp, page_off: 0 }
+    }
+}
+
+/// What the driver keeps of the namespace to verify reads.
+#[derive(Default)]
+pub struct Expect {
+    pub blocks: BTreeMap<u64, Vec<u8>>,
+}
+
+impl<H: HostIf> NvmeDriver<H> {
+    /// A pseudo random number (xorshift64*, seeded by `seed_rng`).
+    pub fn rnd(&mut self) -> u64 {
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    pub fn seed_rng(&mut self, seed: u64) {
+        self.rng = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    }
+
+    pub fn pattern(&mut self, n: usize) -> Vec<u8> {
+        let mut v = vec![0u8; n];
+        let mut x = self.rnd();
+        for b in v.iter_mut() {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *b = (x >> 33) as u8;
+        }
+        v
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------
+    // Admin commands (Base chapter 5)
+    // ------------------------------------------------------------------------------------------------------------------------------
+
+    pub async fn identify(&mut self, cns: u8, nsid: u32) -> R<(Cqe, Vec<u8>)> {
+        let buf = self.alloc(4096, 4096);
+        self.h.mwrite(buf, &vec![0xa5u8; 4096]);
+        let mut s = Sqe::new(aop::IDENTIFY, 0, nsid);
+        s.cdw10 = cns as u32;
+        s.prp1 = buf;
+        let e = self.cmd(0, s).await?;
+        let d = if e.status() == Status::SUCCESS { self.h.mread(buf, 4096) } else { Vec::new() };
+        Ok((e, d))
+    }
+
+    /// Identify Controller, the active namespace list and Identify Namespace of the first namespace (Base 3.5.1 step 7, 8).
+    pub async fn identify_all(&mut self) -> R<()> {
+        let (e, d) = self.identify(1, 0).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Identify Controller: {:?}", e.status()));
+        }
+        let mdts = d[77];
+        self.mdts_bytes = if mdts == 0 { 0 } else { (4096u64 << self.cap.mpsmin) << mdts };
+        self.nn = u32::from_le_bytes(d[516..520].try_into().unwrap());
+        self.aerl = d[259];
+        self.oncs = u16::from_le_bytes(d[520..522].try_into().unwrap());
+        let (e, d) = self.identify(2, 0).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Identify active namespace list: {:?}", e.status()));
+        }
+        let first = u32::from_le_bytes(d[0..4].try_into().unwrap());
+        if first == 0 {
+            return Err("no active namespace".into());
+        }
+        let (e, d) = self.identify(0, first).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Identify Namespace: {:?}", e.status()));
+        }
+        self.nsze = u64::from_le_bytes(d[0..8].try_into().unwrap());
+        let flbas = (d[26] & 0xf) as usize;
+        self.lbads = d[128 + 4 * flbas + 2];
+        Ok(())
+    }
+
+    pub async fn set_features(&mut self, fid: u8, v: u32) -> R<Cqe> {
+        let mut s = Sqe::new(aop::SET_FEATURES, 0, 0);
+        s.cdw10 = fid as u32;
+        s.cdw11 = v;
+        self.stats.features += 1;
+        self.cmd(0, s).await
+    }
+
+    pub async fn get_features(&mut self, fid: u8, sel: u32, cdw11: u32) -> R<Cqe> {
+        let mut s = Sqe::new(aop::GET_FEATURES, 0, 0);
+        s.cdw10 = fid as u32 | sel << 8;
+        s.cdw11 = cdw11;
+        self.stats.features += 1;
+        self.cmd(0, s).await
+    }
+
+    /// Set Features Number of Queues (Base 5.1.25.2.1) and record what the controller allocated.
+    pub async fn set_num_queues(&mut self, n: u16) -> R<()> {
+        let e = self.set_features(fid::NUM_QUEUES, (n as u32 - 1) | (n as u32 - 1) << 16).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Set Features Number of Queues: {:?}", e.status()));
+        }
+        self.nq_alloc = (e.dw0 as u16 + 1, (e.dw0 >> 16) as u16 + 1);
+        Ok(())
+    }
+
+    /// Create an I/O Completion Queue and an I/O Submission Queue of `entries` entries with the same identifier.
+    pub async fn create_io_pair(&mut self, qid: u16, entries: u16, iv: u16, ien: bool) -> R<()> {
+        let cq_base = self.alloc(entries as u64 * 16, self.page);
+        let sq_base = self.alloc(entries as u64 * 64, self.page);
+        let mut s = Sqe::new(aop::CREATE_IOCQ, 0, 0);
+        s.prp1 = cq_base;
+        s.cdw10 = qid as u32 | (entries as u32 - 1) << 16;
+        s.cdw11 = 1 | (ien as u32) << 1 | (iv as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create I/O Completion Queue {qid}: {:?}", e.status()));
+        }
+        let mut s = Sqe::new(aop::CREATE_IOSQ, 0, 0);
+        s.prp1 = sq_base;
+        s.cdw10 = qid as u32 | (entries as u32 - 1) << 16;
+        s.cdw11 = 1 | (qid as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create I/O Submission Queue {qid}: {:?}", e.status()));
+        }
+        self.qs.push(Q { qid, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new() });
+        self.stats.queues += 1;
+        Ok(())
+    }
+
+    /// Delete the last I/O queue pair (Submission Queue first, then the Completion Queue).
+    pub async fn delete_last_io_pair(&mut self) -> R<()> {
+        let qid = self.qs.last().map(|q| q.qid).unwrap_or(0);
+        if qid == 0 {
+            return Ok(());
+        }
+        let mut s = Sqe::new(aop::DELETE_IOSQ, 0, 0);
+        s.cdw10 = qid as u32;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Delete I/O Submission Queue {qid}: {:?}", e.status()));
+        }
+        let mut s = Sqe::new(aop::DELETE_IOCQ, 0, 0);
+        s.cdw10 = qid as u32;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Delete I/O Completion Queue {qid}: {:?}", e.status()));
+        }
+        self.qs.pop();
+        Ok(())
+    }
+
+    pub async fn delete_all_io_queues(&mut self) -> R<()> {
+        while self.qs.len() > 1 {
+            self.delete_last_io_pair().await?;
+        }
+        Ok(())
+    }
+
+    pub async fn get_log(&mut self, lid: u8, bytes: usize, lpo: u32) -> R<(Cqe, Vec<u8>)> {
+        let buf = self.alloc(bytes as u64, 4096);
+        let mut s = Sqe::new(aop::GET_LOG_PAGE, 0, 0xffff_ffff);
+        s.cdw10 = lid as u32 | ((bytes as u32 / 4 - 1) & 0xffff) << 16;
+        s.cdw12 = lpo;
+        s.prp1 = buf;
+        if bytes > 4096 {
+            self.set_dptr(&mut s, buf, bytes, Dptr::Prp);
+        }
+        self.stats.logs += 1;
+        let e = self.cmd(0, s).await?;
+        let d = if e.status() == Status::SUCCESS { self.h.mread(buf, bytes) } else { Vec::new() };
+        Ok((e, d))
+    }
+
+    /// Submit an Asynchronous Event Request without waiting for it.
+    pub async fn aer(&mut self) -> R<u16> {
+        self.stats.aers += 1;
+        self.stats.admin += 1;
+        self.submit(0, Sqe::new(aop::ASYNC_EVENT, 0, 0), true).await
+    }
+
+    pub async fn abort(&mut self, sqid: u16, cid: u16) -> R<Cqe> {
+        self.stats.aborts += 1;
+        let mut s = Sqe::new(aop::ABORT, 0, 0);
+        s.cdw10 = sqid as u32 | (cid as u32) << 16;
+        self.cmd(0, s).await
+    }
+
+    pub async fn format(&mut self, lbaf: u8) -> R<Cqe> {
+        let mut s = Sqe::new(aop::FORMAT_NVM, 0, 1);
+        s.cdw10 = lbaf as u32;
+        self.stats.formats += 1;
+        self.cmd(0, s).await
+    }
+
+    pub fn last_bucket_clear(&mut self) {
+        self.last_bucket = None;
+    }
+
+    /// Wait for the completion of an already submitted admin command.
+    pub async fn wait_admin(&mut self, cid: u16) -> R<Cqe> {
+        Ok(self.wait_cids(0, &[cid]).await?.remove(0))
+    }
+
+    /// A deliberately invalid (or, when `self.fault == f`, an unflagged: rule violating) command: the action `f` builds. The
+    /// completion is returned; its status is checked by the checker against what the specification names.
+    pub async fn neg(&mut self, f: DrvFault, qi: usize, s: Sqe) -> R<Cqe> {
+        self.h.negative(self.fault != f);
+        let r = self.cmd(qi, s).await;
+        self.h.negative(false);
+        self.stats.negatives += 1;
+        r
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------
+    // I/O (NVM Command Set chapter 3)
+    // ------------------------------------------------------------------------------------------------------------------------------
+
+    /// Build the command of `r` (data buffer allocated and filled) without submitting it.
+    pub fn build_io(&mut self, r: &IoReq) -> (Sqe, u64, usize) {
+        let lbs = 1usize << self.lbads;
+        let mut s = Sqe::new(0, 0, 1);
+        let len = r.nlb as usize * lbs;
+        let mut buf = 0;
+        match &r.kind {
+            IoKind::Write(d) | IoKind::Compare(d) => {
+                s.opc = if matches!(r.kind, IoKind::Write(_)) { nop::WRITE } else { nop::COMPARE };
+                buf = self.alloc(len as u64 + r.page_off + 4096, 4096) + r.page_off;
+                self.h.mwrite(buf, d);
+            }
+            IoKind::Read => {
+                s.opc = nop::READ;
+                buf = self.alloc(len as u64 + r.page_off + 4096, 4096) + r.page_off;
+                self.h.mwrite(buf, &vec![0xeeu8; len]);
+            }
+            IoKind::Zeroes => s.opc = nop::WRITE_ZEROES,
+            IoKind::Flush => s.opc = nop::FLUSH,
+            IoKind::Dsm { ranges, deallocate } => {
+                s.opc = nop::DATASET_MGMT;
+                s.cdw10 = ranges.len() as u32 - 1;
+                s.cdw11 = (*deallocate as u32) << 2;
+                let mut raw = Vec::new();
+                for (slba, n) in ranges {
+                    raw.extend_from_slice(&0u32.to_le_bytes());
+                    raw.extend_from_slice(&n.to_le_bytes());
+                    raw.extend_from_slice(&slba.to_le_bytes());
+                }
+                let b = self.alloc(raw.len() as u64 + 16, 4096);
+                self.h.mwrite(b, &raw);
+                let n = raw.len();
+                self.set_dptr(&mut s, b, n, Dptr::Prp);
+                return (s, b, n);
+            }
+        }
+        if !matches!(r.kind, IoKind::Flush | IoKind::Zeroes | IoKind::Dsm { .. }) {
+            self.set_dptr(&mut s, buf, len, r.how);
+        }
+        if !matches!(r.kind, IoKind::Flush | IoKind::Dsm { .. }) {
+            s.cdw10 = r.slba as u32;
+            s.cdw11 = (r.slba >> 32) as u32;
+            s.cdw12 = r.nlb.wrapping_sub(1) & 0xffff;
+        }
+        (s, buf, len)
+    }
+
+    /// Submit a batch on queue index `qi` with one doorbell write, wait for all, verify the data of reads against what the driver wrote.
+    pub async fn io_batch(&mut self, qi: usize, reqs: &[IoReq]) -> R<Vec<Cqe>> {
+        let mut cids = Vec::new();
+        let mut bufs = Vec::new();
+        for r in reqs {
+            let (s, buf, len) = self.build_io(r);
+            let bucket = self.last_bucket.take();
+            cids.push(self.submit(qi, s, false).await?);
+            bufs.push((buf, len, bucket));
+            self.stats.io += 1;
+        }
+        self.ring_sq(qi).await?;
+        let cqes = self.wait_cids(qi, &cids).await?;
+        let lbs = 1usize << self.lbads;
+        for ((r, e), (buf, len, bucket)) in reqs.iter().zip(&cqes).zip(&bufs) {
+            let ok = e.status() == Status::SUCCESS;
+            if !ok {
+                return Err(format!("{:?} slba {} nlb {}: status {:?}", std::mem::discriminant(&r.kind), r.slba, r.nlb, e.status()));
+            }
+            match &r.kind {
+                IoKind::Write(d) => {
+                    self.stats.writes += 1;
+                    for i in 0..r.nlb as u64 {
+                        self.exp.blocks.insert(r.slba + i, d[i as usize * lbs..(i as usize + 1) * lbs].to_vec());
+                    }
+                }
+                IoKind::Read => {
+                    self.stats.reads += 1;
+                    let got = self.h.mread(*buf, *len);
+                    for i in 0..r.nlb as u64 {
+                        let want = self.exp.blocks.get(&(r.slba + i)).cloned().unwrap_or_else(|| vec![0; lbs]);
+                        let (a, b) = (i as usize * lbs, (i as usize + 1) * lbs);
+                        let skip = bucket.is_some_and(|(bs, bl)| a < bs + bl && bs < b);
+                        if !skip && got[a..b] != want[..] {
+                            return Err(format!("Read of block {} returned wrong data", r.slba + i));
+                        }
+                    }
+                }
+                IoKind::Compare(_) => self.stats.compares += 1,
+                IoKind::Zeroes => {
+                    self.stats.zeroes += 1;
+                    for i in 0..r.nlb as u64 {
+                        self.exp.blocks.remove(&(r.slba + i));
+                    }
+                }
+                IoKind::Flush => self.stats.flushes += 1,
+                IoKind::Dsm { ranges, deallocate } => {
+                    self.stats.dsm += 1;
+                    if *deallocate {
+                        for (s, n) in ranges {
+                            for i in 0..*n as u64 {
+                                self.exp.blocks.remove(&(s + i));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(cqes)
+    }
+
+    /// One I/O command that is expected to complete with an error status (a Compare with different data, ...).
+    pub async fn io_one(&mut self, qi: usize, r: &IoReq) -> R<Cqe> {
+        let (s, _, _) = self.build_io(r);
+        self.last_bucket = None;
+        self.cmd(qi, s).await
+    }
+}

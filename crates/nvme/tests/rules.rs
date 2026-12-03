@@ -1,0 +1,189 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The NVMe rule checker: a correct driver against the correct controller raises nothing; every rule has a negative (a driver or
+//! controller defect) that raises exactly that rule. The exhaustive `match` in [`fault_for`] means a rule without a negative cannot exist.
+mod common;
+use common::*;
+use nvme::checker::Rule;
+use nvme::driver::DrvFault;
+use nvme::model::{IntrMode, ModelFault, NvmeCfg};
+use nvme::scenario::Opts;
+
+/// The configuration a defect is exercised in (the aggregation test needs MSI-X vectors; the mask test needs MSI).
+pub fn setup(mf: ModelFault) -> (NvmeCfg, Opts) {
+    match mf {
+        ModelFault::IgnoreMask => (NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, Opts { vectors: 1, intms: true, ..Opts::default() }),
+        _ => (NvmeCfg::default(), Opts { coalescing: true, ..Opts::default() }),
+    }
+}
+
+fn go(df: DrvFault, mf: ModelFault, seed: u64) -> Run {
+    let (cfg, o) = setup(mf);
+    run_cfg(cfg, df, mf, Opts { seed, ..o })
+}
+
+#[test]
+fn a_correct_session_raises_nothing_msix() {
+    let r = run(DrvFault::None, ModelFault::None, 1);
+    assert!(r.res.is_ok(), "{}", dump(&r));
+    assert_eq!(r.rules, vec![]);
+}
+
+#[test]
+fn a_correct_session_raises_nothing_msi_single_vector() {
+    let o = Opts { vectors: 1, intms: true, ..Opts::default() };
+    let r = run_cfg(NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+    assert!(r.res.is_ok(), "{}", dump(&r));
+    assert_eq!(r.rules, vec![]);
+}
+
+#[test]
+fn a_correct_session_raises_nothing_interrupt_driven() {
+    let o = Opts { irq: true, ..opts(2) };
+    let r = run_cfg(NvmeCfg::default(), DrvFault::None, ModelFault::None, o);
+    assert!(r.res.is_ok(), "{}", dump(&r));
+    assert_eq!(r.rules, vec![]);
+    assert!(r.res.unwrap().irqs > 0);
+}
+
+/// The defect that must raise `r` (and only `r`).
+pub fn fault_for(r: Rule) -> (DrvFault, ModelFault) {
+    use DrvFault as D;
+    use ModelFault as M;
+    match r {
+        Rule::EnBeforeAdminQueue => (D::EnableBeforeAq, M::None),
+        Rule::AdminQueueWhileEnabled => (D::AqaWhileEnabled, M::None),
+        Rule::AdminQueueSize => (D::AqaTooSmall, M::None),
+        Rule::AdminQueueAlign => (D::AsqMisaligned, M::None),
+        Rule::MpsRange => (D::MpsAboveMax, M::None),
+        Rule::CcWhileEnabled => (D::MpsWhileEnabled, M::None),
+        Rule::QueueEntrySize => (D::NoQesBeforeQueues, M::None),
+        Rule::EnableToggle => (D::EnableWhileReady, M::None),
+        Rule::SubmitBeforeReady => (D::DoorbellBeforeReady, M::None),
+        Rule::DoorbellStride => (D::StrayDoorbell, M::None),
+        Rule::ShutdownQueues => (D::ShnWithoutDeletes, M::None),
+        Rule::SubmitAfterShutdown => (D::SubmitAfterShn, M::None),
+        Rule::DoorbellRead => (D::ReadDoorbell, M::None),
+        Rule::RdyWithinTo => (D::None, M::RdyLate),
+        Rule::RdyClearWithinTo => (D::None, M::RdyClearLate),
+        Rule::ShutdownWithinTo => (D::None, M::ShutdownLate),
+        Rule::AdminQueuePersist => (D::None, M::ResetClearsAq),
+        Rule::CapSanity => (D::None, M::CapReserved),
+        Rule::VersionDefined => (D::None, M::BadVersion),
+        Rule::SqTailRange => (D::SqTailTooBig, M::None),
+        Rule::SqFull => (D::SqOverflow, M::None),
+        Rule::CqHeadRange => (D::CqHeadTooBig, M::None),
+        Rule::CqHeadPast => (D::CqHeadAhead, M::None),
+        Rule::DoorbellNoQueue => (D::DoorbellNoQueue, M::None),
+        Rule::CidUnique => (D::CidReused, M::None),
+        Rule::PsdtReserved => (D::PsdtBad, M::None),
+        Rule::SqBeforeCq => (D::SqBeforeCq, M::None),
+        Rule::CqDeleteOrder => (D::CqDeleteBeforeSq, M::None),
+        Rule::QueueSize => (D::QsizeOverMqes, M::None),
+        Rule::QueueId => (D::QidZero, M::None),
+        Rule::QueueAlign => (D::QueueBaseMisaligned, M::None),
+        Rule::NumQueuesOnce => (D::SetNumQueuesLate, M::None),
+        Rule::QueueContiguous => (D::PcClearedCqr, M::None),
+        Rule::InterruptVector => (D::IvTooBig, M::None),
+        Rule::Prp1Dword => (D::Prp1Unaligned, M::None),
+        Rule::Prp2Offset => (D::Prp2Offset, M::None),
+        Rule::PrpListAlign => (D::PrpListUnaligned, M::None),
+        Rule::PrpListEntry => (D::PrpListEntryOffset, M::None),
+        Rule::TransferSize => (D::XferTooBig, M::None),
+        Rule::SglSegmentLast => (D::SglSegmentNotLast, M::None),
+        Rule::SglLastSegment => (D::SglLastHasSegment, M::None),
+        Rule::SglSegmentLength => (D::SglSegLenOdd, M::None),
+        Rule::SglType => (D::SglKeyed, M::None),
+        Rule::SglCoversTransfer => (D::SglTooShort, M::None),
+        Rule::SglDwordAligned => (D::SglByteAligned, M::None),
+        Rule::PrpPresent => (D::Prp2Missing, M::None),
+        Rule::CqePhase => (D::None, M::PhaseNotInverted),
+        Rule::CqeSqId => (D::None, M::WrongSqid),
+        Rule::CqeCid => (D::None, M::UnknownCid),
+        Rule::CqeSqHead => (D::None, M::SqhdBeyond),
+        Rule::StatusDefined => (D::None, M::StatusBogus),
+        Rule::CqeReserved => (D::None, M::Dw1Nonzero),
+        Rule::NumQueuesMax => (D::NumQueues65535, M::None),
+        Rule::LogPageOffset => (D::LogOffsetUnaligned, M::None),
+        Rule::AerLimit => (D::AerOverLimit, M::None),
+        Rule::FormatLbaf => (D::FormatBadLbaf, M::None),
+        Rule::IdentifyNsid => (D::IdentifyNsZero, M::None),
+        Rule::FeatureSave => (D::SetFeaturesSv, M::None),
+        Rule::FeatureId => (D::UnknownFid, M::None),
+        Rule::LogPageId => (D::UnknownLid, M::None),
+        Rule::LbaRange => (D::LbaBeyond, M::None),
+        Rule::NamespaceId => (D::NsidInactive, M::None),
+        Rule::DsmRange => (D::DsmBeyond, M::None),
+        Rule::UnsupportedOpcode => (D::UnsupportedIoOpcode, M::None),
+        Rule::IrqUnusedVector => (D::None, M::SpuriousIrq),
+        Rule::IrqMasked => (D::None, M::IgnoreMask),
+        Rule::IrqDisabledQueue => (D::None, M::IrqWhenDisabled),
+        Rule::IrqAggTime => (D::None, M::NoCoalesceTimer),
+        Rule::IntmsInMsix => (D::IntmsInMsix, M::None),
+        Rule::ReadData => (D::None, M::ReadWrongData),
+        Rule::CompareResult => (D::None, M::CompareWrong),
+        Rule::RangeAccept => (D::None, M::RangeOffByOne),
+        Rule::StatusForInvalid => (D::None, M::WrongStatusInvalid),
+        Rule::IdentifyEntrySize => (D::None, M::IdentifyBadEntrySize),
+        Rule::QueueAlloc => (D::None, M::NumQueuesMore),
+        Rule::AerEventType => (D::None, M::AerBadType),
+        Rule::SmartCounters => (D::None, M::SmartCounters),
+    }
+}
+
+#[test]
+fn every_rule_has_a_negative_that_raises_exactly_it() {
+    let mut bad = Vec::new();
+    for &r in Rule::ALL {
+        let (df, mf) = fault_for(r);
+        let run = go(df, mf, 1);
+        eprintln!("{}: {df:?} {mf:?} -> {:?} ({:?})", r.id(), run.rules.iter().map(|x| x.id()).collect::<Vec<_>>(), run.res.as_ref().err());
+        if run.rules != vec![r] {
+            bad.push(format!("{} ({df:?} / {mf:?}): raised {:?}, session {:?}\n{}", r.id(), run.rules.iter().map(|x| x.id()).collect::<Vec<_>>(), run.res.as_ref().err(), dump(&run)));
+        }
+    }
+    assert!(bad.is_empty(), "negatives that did not raise exactly their rule:\n{}", bad.join("\n"));
+}
+
+/// Every defect variant (not one per rule) raises exactly its rule, for several seeds; `tools/nvme/faults.tsv` (read by run_all.sh) is
+/// generated from the same mapping.
+#[test]
+fn every_fault_variant_raises_exactly_its_rule_for_20_seeds() {
+    let mut tsv = String::from("# kind\tname\trule (generated by crates/nvme/tests/rules.rs; NVME_WRITE_FAULTS=1 regenerates)\n");
+    let mut bad = Vec::new();
+    for &f in DrvFault::ALL {
+        let want = Rule::of_driver_fault(f).unwrap();
+        tsv.push_str(&format!("driver\t{f:?}\t{}\n", want.id()));
+        for seed in 1..=20u64 {
+            let run = go(f, ModelFault::None, seed);
+            if run.rules != vec![want] {
+                bad.push(format!("{f:?} seed {seed}: {}", dump(&run)));
+                break;
+            }
+        }
+    }
+    for &f in ModelFault::ALL {
+        let want = Rule::of_model_fault(f).unwrap();
+        tsv.push_str(&format!("model\t{f:?}\t{}\n", want.id()));
+        for seed in 1..=20u64 {
+            let run = go(DrvFault::None, f, seed);
+            if run.rules != vec![want] {
+                bad.push(format!("{f:?} seed {seed}: {}", dump(&run)));
+                break;
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/nvme/faults.tsv");
+    if std::env::var_os("NVME_WRITE_FAULTS").is_some() {
+        std::fs::write(path, &tsv).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).expect("tools/nvme/faults.tsv (NVME_WRITE_FAULTS=1 regenerates it)"), tsv);
+}
+
+#[test]
+fn a_correct_session_raises_nothing_for_20_seeds() {
+    for seed in 1..=20u64 {
+        let r = run(DrvFault::None, ModelFault::None, seed);
+        assert!(r.res.is_ok() && r.rules.is_empty(), "seed {seed}: {}", dump(&r));
+    }
+}

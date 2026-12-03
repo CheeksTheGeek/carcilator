@@ -1,0 +1,5 @@
+# defect name	why it is not run as a Carcilator fault run (the xdma AXI Bridge has one user interrupt: the run has a single MSI vector, MSI mode)
+SpuriousIrq	rule NVME-I1 needs an interrupt vector no completion queue uses: with one vector every interrupt is vector 0
+IrqWhenDisabled	rule NVME-I3 needs a vector used only by completion queues without interrupts: needs two vectors
+NoCoalesceTimer	rule NVME-I4 (Aggregation Time) applies to MSI-X vectors; the single-vector MSI run does not coalesce
+IntmsInMsix	rule NVME-I5 is about MSI-X; the single-vector MSI run uses INTMS legitimately

@@ -33,9 +33,6 @@ pub enum PEv {
     L0(u16),
     LinkUp,
     Mode(Mode),
-    Rx68(Dir, [u8; 68]),
-    RxCrcError(Dir),
-    RxAlmp256(Dir, [u8; 4]),
     Vlsm(Dir, u8, Vlsm),
     Detect,
 }
@@ -85,6 +82,7 @@ pub struct Port {
     null_sent: bool,
     sent_cxl_flit: bool,
     idle_ev_pending: bool,
+    ev_hold: Vec<PEv>,
     last_v: [Vlsm; 2],
     pub ev: Vec<PEv>,
     pub now: Ps,
@@ -132,6 +130,7 @@ impl Port {
             null_sent: false,
             sent_cxl_flit: false,
             idle_ev_pending: false,
+            ev_hold: vec![],
             last_v: [Vlsm::Reset; 2],
             ev: vec![],
             now: 0,
@@ -177,8 +176,13 @@ impl Port {
         for i in 0..2 {
             if self.am.v[i] != self.last_v[i] {
                 self.last_v[i] = self.am.v[i];
-                self.ev.push(PEv::Vlsm(self.role, if i == 0 { INST_IO } else { INST_CACHEMEM }, self.am.v[i]));
+                // a state change is reported once the blocks that led to it have left the port
+                self.ev_hold.push(PEv::Vlsm(self.role, if i == 0 { INST_IO } else { INST_CACHEMEM }, self.am.v[i]));
             }
+        }
+        if self.cur.is_none() && self.txq.is_empty() {
+            let h = std::mem::take(&mut self.ev_hold);
+            self.ev.extend(h);
         }
         out
     }
@@ -223,7 +227,6 @@ impl Port {
         let p = f[0] as u16 | (f[1] as u16) << 8;
         let mut flit = [0u8; 66];
         flit.copy_from_slice(&f[2..]);
-        let d = self.role.other();
         match p {
             pid::ALMP => {
                 let mut c = [[0u8; 4]; 4];
@@ -232,7 +235,6 @@ impl Port {
                 }
                 if c.iter().all(|x| *x == c[0]) {
                     if let Ok(a) = Almp::decode(c[0]) {
-                        self.ev.push(PEv::Rx68(d, f));
                         self.am.seen_nonphy = true;
                         self.am.rx_almp(a);
                     }
@@ -240,11 +242,9 @@ impl Port {
             }
             pid::CACHEMEM | pid::CACHEMEM_EDS => {
                 if flit68::crc_ok(&flit) {
-                    self.ev.push(PEv::Rx68(d, f));
                     self.ll68.rx_flit(Some(&flit));
                 } else {
                     self.crc_errors += 1;
-                    self.ev.push(PEv::RxCrcError(d));
                     self.ll68.rx_flit(None);
                 }
             }
@@ -264,7 +264,6 @@ impl Port {
                 let mut a = [0u8; 4];
                 a.copy_from_slice(&b[2..6]);
                 if let Ok(al) = Almp::decode(a) {
-                    self.ev.push(PEv::RxAlmp256(d, a));
                     self.am.seen_nonphy = true;
                     self.am.rx_almp(al);
                 }
@@ -504,8 +503,12 @@ impl PortPair {
         self.t += self.period;
         let a = self.dn.beat(self.wire_up, self.t);
         let b = self.up.beat(self.wire_dn, self.t);
-        self.mon.beat(Dir::Dn, a, self.t);
-        self.mon.beat(Dir::Up, b, self.t);
+        if self.mon.beat(Dir::Dn, a, self.t) {
+            self.mon.delivered(Dir::Dn, false, self.t);
+        }
+        if self.mon.beat(Dir::Up, b, self.t) {
+            self.mon.delivered(Dir::Up, false, self.t);
+        }
         self.wire_dn = a;
         self.wire_up = b;
         self.mon.tick(self.t);
@@ -520,9 +523,6 @@ impl PortPair {
                             self.mon.set_mode(m);
                         }
                     }
-                    PEv::Rx68(d, f) => self.mon.rx_frame68(d, &f, self.t),
-                    PEv::RxCrcError(d) => self.mon.rx_error(d, self.t),
-                    PEv::RxAlmp256(d, a) => self.mon.rx_almp256(d, a, self.t),
                     PEv::Vlsm(d, inst, s) => self.mon.am.feed(AmEv::State(d, inst, s)),
                     PEv::Detect => self.mon.flex.feed(FlexEv::Detect),
                 }
@@ -548,5 +548,86 @@ impl PortPair {
 
     pub fn link_active(&self) -> bool {
         self.dn.st == St::Data && self.up.st == St::Data && self.dn.am.v[0] == Vlsm::Active && self.up.am.v[0] == Vlsm::Active
+    }
+}
+
+/// The host side of a Carcilator run: one Downstream Port and the monitor of both directions. The device's beats come from the RTL.
+pub struct HostSide {
+    pub port: Port,
+    pub mon: Monitor,
+    /// Corrupt the n-th (0 based) CXL.cachemem frame / flit the device sends (one bit of beat 5 is flipped before the port sees it; the monitor sees the original).
+    pub corrupt_up: std::collections::HashSet<u64>,
+    /// Corrupt the n-th cachemem frame the host sends (the monitor is told the device's CRC check fails; the device RTL receives the corrupted beat).
+    pub corrupt_dn: std::collections::HashSet<u64>,
+    up_frames: u64,
+    dn_frames: u64,
+    up_beat: usize,
+    dn_beat: usize,
+    up_flip: bool,
+    dn_flip: bool,
+    up_kind: u8,
+    dn_kind: u8,
+}
+
+impl HostSide {
+    pub fn new(cfg: PortCfg) -> HostSide {
+        let mon = Monitor::new(cfg.ctx, cfg.caps);
+        HostSide { port: Port::new(cfg), mon, corrupt_up: Default::default(), corrupt_dn: Default::default(), up_frames: 0, dn_frames: 0, up_beat: 0, dn_beat: 0, up_flip: false, dn_flip: false, up_kind: 0, dn_kind: 0 }
+    }
+
+    /// One clock: the beat the device sent; returns the beat for the device (after any corruption).
+    pub fn step(&mut self, rx_raw: Beat, now: Ps) -> Beat {
+        // device -> host: frame accounting and corruption of the 68B cachemem frames
+        let mut rx = rx_raw;
+        if rx_raw.v {
+            if rx_raw.s {
+                self.up_beat = 0;
+                self.up_kind = rx_raw.k;
+                self.up_flip = rx_raw.k == 2 && self.corrupt_up.contains(&self.up_frames);
+                if rx_raw.k == 2 {
+                    self.up_frames += 1;
+                }
+            }
+            if self.up_flip && self.up_beat == 5 {
+                rx.d ^= 1 << 7;
+            }
+            self.up_beat += 1;
+        }
+        let mut tx = self.port.beat(rx, now);
+        let raw_tx = tx;
+        if tx.v {
+            if tx.s {
+                self.dn_beat = 0;
+                self.dn_kind = tx.k;
+                self.dn_flip = tx.k == 2 && self.corrupt_dn.contains(&self.dn_frames);
+                if tx.k == 2 {
+                    self.dn_frames += 1;
+                }
+            }
+            if self.dn_flip && self.dn_beat == 5 {
+                tx.d ^= 1 << 7;
+            }
+            self.dn_beat += 1;
+        }
+        if self.mon.beat(Dir::Dn, raw_tx, now) {
+            let corrupted = self.dn_flip;
+            self.mon.delivered(Dir::Dn, corrupted, now);
+        }
+        if self.mon.beat(Dir::Up, rx_raw, now) {
+            let corrupted = self.up_flip && self.up_kind == 2;
+            self.mon.delivered(Dir::Up, corrupted, now);
+        }
+        self.mon.tick(now);
+        for e in std::mem::take(&mut self.port.ev) {
+            match e {
+                PEv::ConfigIdle => self.mon.config_idle(now),
+                PEv::L0(s) => self.mon.l0(s, now),
+                PEv::LinkUp => self.mon.link_up(now),
+                PEv::Mode(m) => self.mon.set_mode(m),
+                PEv::Vlsm(d, inst, s) => self.mon.am.feed(AmEv::State(d, inst, s)),
+                PEv::Detect => self.mon.flex.feed(FlexEv::Detect),
+            }
+        }
+        tx
     }
 }

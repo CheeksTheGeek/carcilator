@@ -223,6 +223,7 @@ pub struct ArbMux {
     pub pcie_mode: bool,
     sent_req_active: [bool; 2],
     sent_status_active: [bool; 2],
+    status_queued: [bool; 2],
     recv_status_active: [bool; 2],
     rx_req_active: [bool; 2],
     pm_req_rx: [Option<(u8, Ps)>; 2],
@@ -259,6 +260,7 @@ impl ArbMux {
             pcie_mode: false,
             sent_req_active: [false; 2],
             sent_status_active: [false; 2],
+            status_queued: [false; 2],
             recv_status_active: [false; 2],
             rx_req_active: [false; 2],
             pm_req_rx: [None; 2],
@@ -473,9 +475,9 @@ impl ArbMux {
                 if self.v[i] == Vlsm::L1 {
                     continue;
                 }
-                if self.rx_req_active[i] && !self.sent_status_active[i] && !self.faults.no_active_status {
-                    self.sent_status_active[i] = true;
-                    self.rx_req_active[i] = false;
+                if self.rx_req_active[i] && !self.sent_status_active[i] && !self.status_queued[i] && !self.faults.no_active_status {
+                    // the vLSM counts the Status as sent when it has left the port (tx_almp)
+                    self.status_queued[i] = true;
                     self.push(Almp::Vlsm { req: false, state: enc::ACTIVE, inst });
                 }
                 if self.sent_status_active[i] && self.recv_status_active[i] {
@@ -555,7 +557,17 @@ impl ArbMux {
             return None;
         }
         self.settle();
-        self.out.pop_front()
+        let a = self.out.pop_front();
+        if let Some(Almp::Vlsm { req: false, state: enc::ACTIVE, inst }) = a
+            && let Some(i) = Self::idx(inst)
+            && self.status_queued[i]
+        {
+            self.status_queued[i] = false;
+            self.sent_status_active[i] = true;
+            self.rx_req_active[i] = false;
+            self.settle();
+        }
+        a
     }
 }
 

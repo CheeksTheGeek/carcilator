@@ -51,6 +51,7 @@ pub struct Monitor {
     pub f256: bool,
     pub lopt: bool,
     cxl_data: [bool; 2],
+    last: [Option<(BlockKind, Vec<u32>)>; 2],
     pub flits: [u64; 2],
     pub almps: [u64; 2],
 }
@@ -69,6 +70,7 @@ impl Monitor {
             f256: false,
             lopt: false,
             cxl_data: [false; 2],
+            last: [None, None],
             flits: [0; 2],
             almps: [0; 2],
         }
@@ -120,26 +122,16 @@ impl Monitor {
         self.flex.feed(FlexEv::ConfigIdle(Dir::Dn));
     }
 
-    /// A flit that failed its CRC at the receiver of direction `d` (a channel error).
-    pub fn rx_error(&mut self, d: Dir, now: Ps) {
-        self.set_now(now);
-        self.ll.feed(LlEv::Rx(d, None));
-    }
-
-    /// The receive side saw a frame of direction `d` arrive intact.
-    fn rx_ok68(&mut self, d: Dir, flit: &[u8; 66]) {
-        self.ll.feed(LlEv::Rx(d, Some(*flit)));
-    }
-
     pub fn tick(&mut self, now: Ps) {
         self.set_now(now);
         self.am.feed(AmEv::Tick);
     }
 
     /// A beat transmitted by the port that sends in direction `d`.
-    pub fn beat(&mut self, d: Dir, b: Beat, now: Ps) {
+    pub fn beat(&mut self, d: Dir, b: Beat, now: Ps) -> bool {
         self.set_now(now);
-        let Some((kind, words)) = self.framer[d.idx()].beat(&mut self.framing, d, if b.v { b.k } else { 0 }, b.s, b.d) else { return };
+        let Some((kind, words)) = self.framer[d.idx()].beat(&mut self.framing, d, if b.v { b.k } else { 0 }, b.s, b.d) else { return false };
+        self.last[d.idx()] = Some((kind, words.clone()));
         match kind {
             BlockKind::Os => {
                 let ts = ModTs::from_words([words[0], words[1], words[2], words[3]]);
@@ -221,28 +213,45 @@ impl Monitor {
                 }
             }
         }
+        true
     }
 
-    /// A 68B frame arrived intact at the receiver of direction `d` (for the retry checker); an ALMP is delivered to the ARB/MUX checker.
-    pub fn rx_frame68(&mut self, d: Dir, f: &[u8; 68], now: Ps) {
+    /// The block that just completed in direction  was delivered to the receiver (: it failed the receiver's CRC check).
+    pub fn delivered(&mut self, d: Dir, corrupted: bool, now: Ps) {
         self.set_now(now);
-        let p = f[0] as u16 | (f[1] as u16) << 8;
-        let mut flit = [0u8; 66];
-        flit.copy_from_slice(&f[2..]);
-        match p {
-            pid::CACHEMEM | pid::CACHEMEM_EDS => self.rx_ok68(d, &flit),
-            pid::ALMP => {
-                let mut a = [0u8; 4];
-                a.copy_from_slice(&f[2..6]);
-                self.am.feed(AmEv::Rx(d, a, true));
+        let Some((kind, words)) = self.last[d.idx()].take() else { return };
+        match kind {
+            BlockKind::F68 => {
+                let mut f = [0u8; 68];
+                for (i, w) in words.iter().enumerate() {
+                    f[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
+                }
+                let p = f[0] as u16 | (f[1] as u16) << 8;
+                let mut flit = [0u8; 66];
+                flit.copy_from_slice(&f[2..]);
+                match p {
+                    pid::CACHEMEM | pid::CACHEMEM_EDS => self.ll.feed(LlEv::Rx(d, if corrupted { None } else { Some(flit) })),
+                    pid::ALMP if !corrupted => {
+                        let mut a = [0u8; 4];
+                        a.copy_from_slice(&f[2..6]);
+                        self.am.feed(AmEv::Rx(d, a, true));
+                    }
+                    _ => {}
+                }
             }
-            _ => {}
+            BlockKind::F256 => {
+                if words[0] & 0xC0 == 0xC0 && !corrupted {
+                    let a = (words[0] >> 16).to_le_bytes();
+                    let mut x = [0u8; 4];
+                    x[0] = a[0];
+                    x[1] = a[1];
+                    x[2] = words[1].to_le_bytes()[0];
+                    x[3] = words[1].to_le_bytes()[1];
+                    self.am.feed(AmEv::Rx(d, x, true));
+                }
+            }
+            BlockKind::Os => {}
         }
-    }
-
-    pub fn rx_almp256(&mut self, d: Dir, bytes: [u8; 4], now: Ps) {
-        self.set_now(now);
-        self.am.feed(AmEv::Rx(d, bytes, true));
     }
 
     pub fn set_mode(&mut self, m: Mode) {

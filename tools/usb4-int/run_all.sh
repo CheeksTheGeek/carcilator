@@ -49,7 +49,7 @@ RUNS=(
   "clx4|PASS||tunneled>=20,pcie_ok>=4,usb3_ok>=4"
   "idom|PASS||inter_domain_exchanges>=4"
   "idom|FAIL:U4-S2|+U4I_RFAULT=2"
-  "hrr|PASS||sim_us>=500000"
+  "hrr|PASS||sim_us>=500000,reconnects>=2"
   "hrr|FAIL:U4-I10|+U4I_NFAULT=7"
   "post|PASS||sim_us>=10000000"
   "post|FAIL:U4-T10|+U4I_RFAULT=1"

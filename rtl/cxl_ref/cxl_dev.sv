@@ -97,6 +97,7 @@ module cxl_dev #(
   logic [1:0]  txkind;
   logic        txbusy;
 
+`include "cxl_slots.svh"
 `include "cxl_phy256.svh"
 
   logic [23:0] en;
@@ -205,6 +206,7 @@ module cxl_dev #(
   // CXL.mem state
   logic [1951:0] rb;               // the receive buffer as one vector
   logic [127:0]  sl;               // a slot under parse
+  logic [127:0]  simg;             // a slot image under construction
   logic [511:0]  wbuf;             // write data being collected
   integer        sx;
   logic [3:0]    owed;             // data slots owed to a received RwD header
@@ -301,6 +303,8 @@ module cxl_dev #(
   logic [127:0] hs;
   logic [7:0]   hop;
   logic [11:0]  hid;
+  logic [11:0]  hrd;
+  logic         rv;
   logic [511:0] cdat;
   logic [2047:0] rxwire, txwire;
   logic [1937:0] rxres;
@@ -496,9 +500,9 @@ module cxl_dev #(
                 end
               end else begin
                 case (sl[3:0])
-                  4'd4: if (sl[4]) begin
-                    // M2S Req: Val@4 Op@5 Snp@9 Mf@12 Mv@14 Id@16 Addr@32 (46 bits, address >> 5)
-                    hpa_v = {18'd0, sl[32 +: 46]} << 5;
+                  4'd4: if (g256_4_m0_Val(sl)) begin
+                    // M2S Req (Figure 4-54, cxl_slots.svh): Addr[51:6]
+                    hpa_v = {18'd0, g256_4_m0_Addr(sl)} << 6;
                     dec = (PROGRAMMABLE != 0) ? hdm_decode_prog(hpa_v) : hdm_decode(hpa_v);
                     dpa_v = (fault == 8'd5) ? (dec[63:0] ^ 64'h40) : dec[63:0];
                     ldat = line_of_dpa(dpa_v);
@@ -508,48 +512,60 @@ module cxl_dev #(
                     if (!dec[64]) ldat = (fault == 8'd6 || (PROGRAMMABLE != 0 && r_hglob[0])) ? 512'd0 : {512{1'b1}};
                     rsp_poi[q % 32] <= !dec[64] && (PROGRAMMABLE != 0) && r_hglob[0];
                     rsp_k[q % 32]   <= 1'b0;
-                    rsp_tag[q % 32] <= sl[16 +: 12];
+                    rsp_tag[q % 32] <= g256_4_m0_Id(sl);
                     rsp_dat[q % 32] <= ldat;
                     q = q + 1;
                     owe[2] = owe[2] + 6'd1;
                   end
-                  4'd14: if (sl[4]) begin
-                    // M2S RwD header: Val@4 Op@5 Snp@9 Mf@12 Mv@14 Id@16 Addr@32 (46 bits, address >> 6); four data slots follow
+                  4'd14: if (g256_14_m0_Val(sl)) begin
+                    // M2S RwD header (Figure 4-66): Addr[51:6]; four data slots follow
                     dq_k[dq_t % 8]   = 1'b0;
-                    dq_hpa[dq_t % 8] = {18'd0, sl[32 +: 46]} << 6;
-                    dq_tag[dq_t % 8] = sl[16 +: 16];
+                    dq_hpa[dq_t % 8] = {18'd0, g256_14_m0_Addr(sl)} << 6;
+                    dq_tag[dq_t % 8] = g256_14_m0_Id(sl);
                     dq_t = dq_t + 1;
                   end
                   4'd0, 4'd1: begin
-                    // H2D Req (format 0 at bit 4: Val Op[3] Addr[46] Id[12]) and H2D Rsp (Val Op[4] RspData[12] RspPre[2] Id[12] CacheId[4], 35 bits)
+                    // H2D Req (format 0, Figure 4-46: message 0) and H2D Rsp (format 0 message 1, format 1 messages 0..2, Figures 4-46 / 4-48)
                     if (sl[3:0] == 4'd0) begin
-                      if (sl[4]) begin
+                      if (g256_0_m0_Val(sl)) begin
                         ca_snp = 1'b1;
-                        ca_snpid = sl[4 + 50 +: 12];
+                        ca_snpid = g256_0_m0_Id(sl);
                         owe[0] = owe[0] + 6'd1;
                       end
-                      hs = sl >> 70;
-                    end else hs = sl >> 4;
+                    end
                     for (kk = 0; kk < 3; kk = kk + 1) begin
-                      if (!(sl[3:0] == 4'd0 && kk > 0) && hs[35*kk]) begin
-                        hop = {4'd0, hs[35*kk + 1 +: 4]};
-                        hid = hs[35*kk + 19 +: 12];
+                      rv = 1'b0; hop = 8'd0; hid = 12'd0; hrd = 12'd0;
+                      if (sl[3:0] == 4'd0 && kk == 0) begin
+                        rv = g256_0_m1_Val(sl); hop = {4'd0, g256_0_m1_Op(sl)}; hid = g256_0_m1_Id(sl); hrd = g256_0_m1_RspData(sl);
+                      end else if (sl[3:0] == 4'd1) begin
+                        case (kk)
+                          0: begin rv = g256_1_m0_Val(sl); hop = {4'd0, g256_1_m0_Op(sl)}; hid = g256_1_m0_Id(sl); hrd = g256_1_m0_RspData(sl); end
+                          1: begin rv = g256_1_m1_Val(sl); hop = {4'd0, g256_1_m1_Op(sl)}; hid = g256_1_m1_Id(sl); hrd = g256_1_m1_RspData(sl); end
+                          default: begin rv = g256_1_m2_Val(sl); hop = {4'd0, g256_1_m2_Op(sl)}; hid = g256_1_m2_Id(sl); hrd = g256_1_m2_RspData(sl); end
+                        endcase
+                      end
+                      if (rv) begin
                         owe[8] = owe[8] + 6'd1;
                         if (hop == 8'd4) begin
                           if (ca_st == 3'd2) begin ca_s = 1'b1; ca_st = 3'd3; end
                         end else if (hop == 8'd5) begin
-                          if (ca_st == 3'd4) begin ca_pull = hs[35*kk + 5 +: 12]; ca_st = 3'd5; end
+                          if (ca_st == 3'd4) begin ca_pull = hrd; ca_st = 3'd5; end
                         end
                       end
                     end
                   end
                   4'd12: begin
-                    // four H2D data headers (Val Id[12] GoE Poison CacheId[4], 19 bits each from bit 4); each is followed by four data slots
-                    hs = sl >> 4;
+                    // four H2D data headers (Figure 4-62); each is followed by four data slots
                     for (kk = 0; kk < 4; kk = kk + 1) begin
-                      if (hs[19*kk]) begin
+                      case (kk)
+                        0: begin rv = g256_12_m0_Val(sl); hid = g256_12_m0_Id(sl); end
+                        1: begin rv = g256_12_m1_Val(sl); hid = g256_12_m1_Id(sl); end
+                        2: begin rv = g256_12_m2_Val(sl); hid = g256_12_m2_Id(sl); end
+                        default: begin rv = g256_12_m3_Val(sl); hid = g256_12_m3_Id(sl); end
+                      endcase
+                      if (rv) begin
                         dq_k[dq_t % 8]  = 1'b1;
-                        dq_id[dq_t % 8] = hs[19*kk + 1 +: 12];
+                        dq_id[dq_t % 8] = hid;
                         dq_t = dq_t + 1;
                       end
                     end
@@ -778,69 +794,53 @@ module cxl_dev #(
               for (j = 0; j < 15; j = j + 1) tb[((j == 0) ? 16 : 128 * j) +: 4] = 4'h2;   // empty slots: G2 (valid bits clear)
               case (tx_item)
                 1: begin
-                  // D2H Rsp in slot 0 (the H-slot, format 3: Val@4 Op@5 Id@10 relative to the slot)
-                  tb[16 +: 4]        = 4'd3;
-                  tb[16 + 4]         = 1'b1;
-                  tb[16 + 5 +: 5]    = (fault == 8'd41) ? 5'd2 : (fault == 8'd43) ? 5'd1 : (ca_s ? 5'd5 : 5'd4);
-                  tb[16 + 10 +: 12]  = ca_snpid;
+                  // D2H Rsp in slot 0 (the H-slot, format 3, Figure 4-52 message 0)
+                  simg = 128'd3 | p256_3_m0_Val(1'b1) | p256_3_m0_Op((fault == 8'd41) ? 5'd2 : (fault == 8'd43) ? 5'd1 : (ca_s ? 5'd5 : 5'd4)) | p256_3_m0_Id(ca_snpid);
+                  tb[16 +: 112] = simg[111:0];
                   ca_snp = 1'b0;
                   ca_s = 1'b0;
                   c_drsp = c_drsp - 6'd1;
                 end
                 2: begin
-                  // D2H Req in slot 0, format 2: Val@4 Op@5 Id@10 Nt@22 CacheId@23 Addr@27 (46 bits, address >> 6)
-                  tb[16 +: 4]        = 4'd2;
-                  tb[16 + 4]         = 1'b1;
-                  tb[16 + 5 +: 5]    = (fault == 8'd40) ? 5'd15 : 5'd3;
-                  tb[16 + 10 +: 12]  = 12'd1;
-                  tb[16 + 27 +: 46]  = ca_alt ? (46'h4000 >> 6) : (46'h2000 >> 6);
-                  tb[16 + 10 +: 12]  = ca_alt ? 12'd4 : 12'd1;
+                  // D2H Req in slot 0, format 2 (Figure 4-50 message 0): Addr[51:6]
+                  simg = 128'd2 | p256_2_m0_Val(1'b1) | p256_2_m0_Op((fault == 8'd40) ? 5'd15 : 5'd3) | p256_2_m0_Id(ca_alt ? 12'd4 : 12'd1) | p256_2_m0_Addr(ca_alt ? (46'h4000 >> 6) : (46'h2000 >> 6));
+                  tb[16 +: 112] = simg[111:0];
                   c_dreq = c_dreq - 6'd1;
                   ca_st = ca_alt ? 3'd7 : 3'd2;
                   if (fault == 8'd42) begin
                     // CQID 1 again in slot 1 of the same flit while the first request is outstanding (CA5)
-                    tb[128 +: 4]       = 4'd2;
-                    tb[128 + 4]        = 1'b1;
-                    tb[128 + 5 +: 5]   = 5'd4;                   // RdAny (the host model answers only RdShared and ItoMWr; GO-S is a legal answer to it)
-                    tb[128 + 10 +: 12] = 12'd1;
-                    tb[128 + 27 +: 46] = 46'h2040 >> 6;
+                    // RdAny (the host model answers only RdShared and ItoMWr; GO-S is a legal answer to it)
+                    simg = 128'd2 | p256_2_m0_Val(1'b1) | p256_2_m0_Op(5'd4) | p256_2_m0_Id(12'd1) | p256_2_m0_Addr(46'h2040 >> 6);
+                    tb[128 +: 128] = simg;
                     c_dreq = c_dreq - 6'd1;
                     ca_st = 3'd6;
                   end
                 end
                 3: begin
                   // D2H Req ItoMWr (op 6) / CacheFlushed (fault 45) in slot 0
-                  tb[16 +: 4]        = 4'd2;
-                  tb[16 + 4]         = 1'b1;
-                  tb[16 + 5 +: 5]    = (fault == 8'd45) ? 5'd16 : 5'd6;
-                  tb[16 + 10 +: 12]  = 12'd2;
-                  tb[16 + 27 +: 46]  = 46'h2040 >> 6;
+                  simg = 128'd2 | p256_2_m0_Val(1'b1) | p256_2_m0_Op((fault == 8'd45) ? 5'd16 : 5'd6) | p256_2_m0_Id(12'd2) | p256_2_m0_Addr(46'h2040 >> 6);
+                  tb[16 +: 112] = simg[111:0];
                   c_dreq = c_dreq - 6'd1;
                   ca_st = 3'd4;
                 end
                 5: begin
-                  // D2H data header in slot 0, format 13 (Val@4 Id@5 Bep@17 Poison@18 Bogus@19), the four data slots 1 to 4 follow: the line of 2040h
-                  tb[16 +: 4]        = 4'd13;
-                  tb[16 + 4]         = 1'b1;
-                  tb[16 + 5 +: 12]   = ca_pull;
+                  // D2H data header in slot 0, format 13 (Figure 4-64 message 0), the four data slots 1 to 4 follow: the line of 2040h
+                  simg = 128'd13 | p256_13_m0_Val(1'b1) | p256_13_m0_Id(ca_pull);
+                  tb[16 +: 112] = simg[111:0];
                   for (j = 0; j < 4; j = j + 1) tb[128 * (1 + j) +: 128] = line_of(64'h2040, j);
                   c_ddh = c_ddh - 6'd1;
                   ca_st = 3'd6;
                 end
                 4: begin
                   if (rsp_k[lh % 32]) begin
-                    // S2M NDR in slot 1, format 7: Val@4 Op@5 Mf@8 Mv@10 Id@12 LdId@24 DevLoad@28
-                    tb[128 +: 4]      = 4'h7;
-                    tb[128 + 4]       = 1'b1;
-                    tb[128 + 5 +: 3]  = (fault == 8'd8) ? 3'd5 : 3'd0;
-                    tb[128 + 12 +: 12] = (fault == 8'd7) ? (rsp_tag[lh % 32] + 12'd1000) : rsp_tag[lh % 32];
+                    // S2M NDR in slot 1, format 7 (Figure 4-60 message 0)
+                    simg = 128'd7 | p256_7_m0_Val(1'b1) | p256_7_m0_Op((fault == 8'd8) ? 3'd5 : 3'd0) | p256_7_m0_Id({4'd0, (fault == 8'd7) ? (rsp_tag[lh % 32] + 12'd1000) : rsp_tag[lh % 32]});
+                    tb[128 +: 128] = simg;
                     lndr = lndr - 6'd1;
                   end else begin
-                    // S2M DRS in slot 1, format 15 (Val@4 Op@5 Mf@8 Mv@10 Id@12 Poison@24 Trp@25 LdId@26 DevLoad@30), four data slots
-                    tb[128 +: 4]      = 4'hF;
-                    tb[128 + 4]       = 1'b1;
-                    tb[128 + 12 +: 12] = (fault == 8'd7) ? (rsp_tag[lh % 32] + 12'd1000) : rsp_tag[lh % 32];
-                    tb[128 + 24]       = rsp_poi[lh % 32];
+                    // S2M DRS in slot 1, format 15 (Figure 4-68 message 0), four data slots
+                    simg = 128'd15 | p256_15_m0_Val(1'b1) | p256_15_m0_Id({4'd0, (fault == 8'd7) ? (rsp_tag[lh % 32] + 12'd1000) : rsp_tag[lh % 32]}) | p256_15_m0_Poison(rsp_poi[lh % 32]);
+                    tb[128 +: 128] = simg;
                     for (j = 0; j < 4; j = j + 1) tb[128 * (2 + j) +: 128] = rsp_dat[lh % 32][128 * j +: 128];
                     ldrs = ldrs - 6'd1;
                   end

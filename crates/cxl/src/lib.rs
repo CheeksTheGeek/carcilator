@@ -28,6 +28,8 @@ pub mod report;
 pub use report::Reporter;
 pub use rules::Rule;
 pub mod msg;
+pub mod slots;
+pub mod slots_data;
 pub mod flit68;
 pub mod ll;
 pub mod llchk;

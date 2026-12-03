@@ -3,7 +3,7 @@
 // CXL.cachemem link layer of the reference device in 68B Flit mode (CXL 4.0 4.2), CXL.mem only (a Type 3 style device): flit header and slot formats of 4.2.2 / 4.2.3,
 // all-data flits, control flits (LLCRD, RETRY.*, INIT.Param; Tables 4-9, 4-10), credits (4.2.6), Acks and the Link Layer Retry Buffer with Link Layer Retry
 // (4.2.8), CRC-16 with polynomial 1F053h (4.2.8.7). Included into the module body of cxl_dev (parameter LL68); written from the specification text, independently of
-// crates/cxl/src/ll.rs and flit68.rs. "Defined here": the message packing inside a slot (fields in the order of the tables, contiguous), the Ack Force Threshold (16),
+// crates/cxl/src/ll.rs and flit68.rs. Slot layouts: the generated functions of cxl_slots.svh (docs/ref/cxl/slot_formats.def, CXL 4.0 Figures 4-8 .. 4-36). "Defined here": the Ack Force Threshold (16),
 // the flush timer (8 transmit opportunities), the number of RETRY.Frame flits before a RETRY.Req / RETRY.Ack (5).
 //
 // +FAULT knobs: 50 an INIT.Param is sent twice (LL3), 51 a protocol flit is sent before INIT.Param (LL1), 52 the Ak bit is set after one received flit (LL8),
@@ -185,15 +185,15 @@ task automatic credit_fields68;
 endtask
 
 // a received protocol message: M2S Req -> read, M2S RwD -> header awaiting data
-task automatic rx68_req(input [127:0] sl);
+task automatic rx68_req(input [127:0] sl, input hdr);
   reg [63:0] a;
   reg [64:0] d68;
   reg [63:0] dp;
   reg [511:0] ld;
   integer qj;
   begin
-    // M2S Req (81 bits): Val@0 Op@1 Snp@5 Mf@8 Mv@10 Id@12 Addr@28 (47 bits, address >> 5) LdId@75 Tc@79
-    a = {17'd0, sl[28 +: 47]} << 5;
+    // M2S Req in H5 (Figure 4-13) or G4 (Figure 4-20): Addr[51:5]
+    a = {17'd0, hdr ? g68_dn_H5_m0_Addr(sl) : g68_dn_G4_m0_Addr(sl)} << 5;
     d68 = (PROGRAMMABLE != 0) ? hdm_decode_prog(a) : hdm_decode(a);
     dp = (fault == 8'd5) ? (d68[63:0] ^ 64'h40) : d68[63:0];
     ld = line_of_dpa(dp);
@@ -202,7 +202,7 @@ task automatic rx68_req(input [127:0] sl);
     end
     if (!d68[64]) ld = (fault == 8'd6) ? 512'd0 : {512{1'b1}};
     rsp_k[q % 32]   <= 1'b0;
-    rsp_tag[q % 32] <= sl[12 +: 16];
+    rsp_tag[q % 32] <= hdr ? g68_dn_H5_m0_Id(sl) : g68_dn_G4_m0_Id(sl);
     rsp_dat[q % 32] <= ld;
     rsp_poi[q % 32] <= 1'b0;
     q = q + 1;
@@ -210,11 +210,11 @@ task automatic rx68_req(input [127:0] sl);
   end
 endtask
 
-task automatic rx68_rwd(input [127:0] sl);
+task automatic rx68_rwd(input [127:0] sl, input hdr);
   begin
-    // M2S RwD (81 bits): Val@0 Op@1 Snp@5 Mf@8 Mv@10 Id@12 Addr@28 (46 bits, address >> 6) Poison@74 LdId@75 Tc@79; four data chunks follow
-    l_dq_hpa[l_dq_t % 8] = {18'd0, sl[28 +: 46]} << 6;
-    l_dq_tag[l_dq_t % 8] = sl[12 +: 16];
+    // M2S RwD in H4 (Figure 4-12) or G5 (Figure 4-21): Addr[51:6]; four data chunks follow
+    l_dq_hpa[l_dq_t % 8] = {18'd0, hdr ? g68_dn_H4_m0_Addr(sl) : g68_dn_G5_m0_Addr(sl)} << 6;
+    l_dq_tag[l_dq_t % 8] = hdr ? g68_dn_H4_m0_Id(sl) : g68_dn_G5_m0_Id(sl);
     l_dq_t = l_dq_t + 1;
     l_rxroll = l_rxroll + 4;
   end
@@ -329,13 +329,12 @@ task automatic rx68_good(input [527:0] img);
             default: sf = {f[16], f[15:14]};
           endcase
           l_slot = f[128*l_s +: 128];
-          if (l_s == 0) l_slot = {32'd0, f[32 +: 96]};
           if (l_s != 0 && sf == 3'd0) begin
             rx68_chunk(f[128*l_s +: 128]);                                 // G0: a data chunk
-          end else if (l_s == 0 && sf == 3'd5) rx68_req(l_slot);           // H5: M2S Req
-          else if (l_s == 0 && sf == 3'd4) rx68_rwd(l_slot);               // H4: M2S RwD
-          else if (l_s != 0 && sf == 3'd4 && l_slot[0]) rx68_req(l_slot);  // G4: M2S Req + H2D Data Header
-          else if (l_s != 0 && sf == 3'd5 && l_slot[0]) rx68_rwd(l_slot);  // G5: M2S RwD + H2D Rsp
+          end else if (l_s == 0 && sf == 3'd5) begin if (g68_dn_H5_m0_Val(l_slot)) rx68_req(l_slot, 1'b1); end   // H5: M2S Req
+          else if (l_s == 0 && sf == 3'd4) begin if (g68_dn_H4_m0_Val(l_slot)) rx68_rwd(l_slot, 1'b1); end       // H4: M2S RwD
+          else if (l_s != 0 && sf == 3'd4 && g68_dn_G4_m0_Val(l_slot)) rx68_req(l_slot, 1'b0);  // G4: M2S Req + H2D Data Header
+          else if (l_s != 0 && sf == 3'd5 && g68_dn_G5_m0_Val(l_slot)) rx68_rwd(l_slot, 1'b0);  // G5: M2S RwD + H2D Rsp
         end
       end
     end
@@ -454,10 +453,10 @@ task automatic tx68_step;
           l_txroll = l_txroll - nmsg;
           if (nmsg == 0 && l_txroll == 0 && (rsp_tail != lh)) begin
             if (rsp_k[lh % 32] == 1'b0 && ldrs != 6'd0) begin
-              // S2M DRS (31 bits): Val@0 Op@1 Mf@4 Mv@6 Id@8 Poison@24 LdId@25 DevLoad@29, in H3 [S2mDrs, S2mNdr]; data chunks in the free slots, the rest rolls over
+              // S2M DRS in H3 [S2mDrs, S2mNdr] (Figure 4-25 message 0); data chunks in the free slots, the rest rolls over
               fl[7:5] = 3'd3;
-              fl[32] = 1'b1;
-              fl[32 + 8 +: 16] = (fault == 8'd7) ? (rsp_tag[lh % 32] + 16'd1000) : rsp_tag[lh % 32];
+              simg = p68_up_H3_m0_Val(1'b1) | p68_up_H3_m0_Id((fault == 8'd7) ? (rsp_tag[lh % 32] + 16'd1000) : rsp_tag[lh % 32]);
+              fl[127:32] = fl[127:32] | simg[127:32];
               fl[4] = 1'b1;                                                   // Sz: 64 B of data
               for (l_s = 0; l_s < 4; l_s = l_s + 1) begin
                 if (l_s < 3) begin
@@ -476,11 +475,10 @@ task automatic tx68_step;
               lh = lh + 1;
               nmsg = 1;
             end else if (rsp_k[lh % 32] == 1'b1 && lndr != 6'd0) begin
-              // S2M NDR (30 bits): Val@0 Op@1 Mf@4 Mv@6 Id@8 LdId@24 DevLoad@28, in H4 [S2mNdr, S2mNdr]
+              // S2M NDR in H4 [S2mNdr, S2mNdr] (Figure 4-26 message 0)
               fl[7:5] = 3'd4;
-              fl[32] = 1'b1;
-              fl[32 + 1 +: 3] = (fault == 8'd8) ? 3'd5 : 3'd0;
-              fl[32 + 8 +: 16] = (fault == 8'd7) ? (rsp_tag[lh % 32] + 16'd1000) : rsp_tag[lh % 32];
+              simg = p68_up_H4_m0_Val(1'b1) | p68_up_H4_m0_Op((fault == 8'd8) ? 3'd5 : 3'd0) | p68_up_H4_m0_Id((fault == 8'd7) ? (rsp_tag[lh % 32] + 16'd1000) : rsp_tag[lh % 32]);
+              fl[127:32] = fl[127:32] | simg[127:32];
               lndr = lndr - 6'd1;
               lh = lh + 1;
               nmsg = 1;

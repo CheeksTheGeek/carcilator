@@ -2,10 +2,8 @@
 //! CXL.cache and CXL.mem messages (CXL 4.0 3.2, 3.3) as the link layers carry them, and their packing into slots.
 //!
 //! Field set, widths and the slot formats that carry each message are those of Tables 4-7, 4-8 (68B) and 4-14, 4-15 (256B). The bit POSITIONS of the fields inside a
-//! slot are defined here: the fields of a message are packed contiguously in the order of [`layout`], LSB first, starting at the first payload bit of the slot (bit 32
-//! of a 68B header slot, bit 4 of a 256B slot) and messages follow each other. The figures of the specification (4-8 to 4-36, 4-46 to 4-75) interleave the fields of
-//! neighbouring messages at the bit level in several formats; a device that is compared at bit level against those figures needs the figure-exact tables (README
-//! KNOWN_GAPS 1). The slot FORMAT of a slot (which messages, how many, in which order), every size and every capacity are the specification's.
+//! slot are those of the figures of the specification (4-8 to 4-36, 4-46 to 4-68): the module [`crate::slots`] scatters the fields of [`layout`] over the slot bits. A
+//! message is first packed contiguously in the order of [`layout`] (LSB first) as an intermediate form, [`Msg::pack`] / [`Msg::unpack`]; that form is NOT a wire format.
 
 /// The channel / message kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -148,13 +146,14 @@ impl Msg {
         }
     }
 
-    fn get(&self, f: F) -> u64 {
+    /// The value of a field as the layout carries it (`Addr` is the address without the bits below its granularity: bit 5 and up for the 68B M2S Req, bit 6 and up otherwise).
+    pub fn get_field(&self, f: F, pack: Pack) -> u64 {
         match f {
             F::Val => 1,
             F::Op => self.op as u64,
             F::Id => self.id as u64,
-            F::Addr => match self.kind {
-                Kind::M2sReq => self.addr >> 5,
+            F::Addr => match (self.kind, pack) {
+                (Kind::M2sReq, Pack::F68) => self.addr >> 5,
                 _ => self.addr >> 6,
             },
             F::RspData => self.rsp_data as u64,
@@ -180,12 +179,12 @@ impl Msg {
         }
     }
 
-    fn set(&mut self, f: F, v: u64) {
+    pub fn set_field(&mut self, f: F, pack: Pack, v: u64) {
         match f {
             F::Val => {}
             F::Op => self.op = v as u8,
             F::Id => self.id = v as u16,
-            F::Addr => self.addr = if self.kind == Kind::M2sReq { v << 5 } else { v << 6 },
+            F::Addr => self.addr = if self.kind == Kind::M2sReq && pack == Pack::F68 { v << 5 } else { v << 6 },
             F::RspData => self.rsp_data = v as u16,
             F::RspPre => self.rsp_pre = v as u8,
             F::Mf => self.mf = v as u8,
@@ -240,8 +239,8 @@ pub fn layout(kind: Kind, pack: Pack) -> &'static [(F, u32)] {
         (Pack::F256, Kind::H2dDh) => &[(Val, 1), (Id, 12), (GoE, 1), (Poison, 1), (CacheId, 4)],
         (Pack::F256, Kind::M2sReq) => &[(Val, 1), (Op, 4), (Snp, 3), (Mf, 2), (Mv, 2), (Id, 16), (Addr, 46), (LdId, 4), (Ckid, 13), (Tc, 2)],
         (Pack::F256, Kind::M2sRwd) => &[(Val, 1), (Op, 4), (Snp, 3), (Mf, 2), (Mv, 2), (Id, 16), (Addr, 46), (Trp, 1), (Poison, 1), (LdId, 4), (Ckid, 13), (Tc, 2)],
-        (Pack::F256, Kind::S2mNdr) => &[(Val, 1), (Op, 3), (Mf, 2), (Mv, 2), (Id, 12), (LdId, 4), (DevLoad, 2)],
-        (Pack::F256, Kind::S2mDrs) => &[(Val, 1), (Op, 3), (Mf, 2), (Mv, 2), (Id, 12), (Poison, 1), (Trp, 1), (LdId, 4), (DevLoad, 2)],
+        (Pack::F256, Kind::S2mNdr) => &[(Val, 1), (Op, 3), (Mf, 2), (Mv, 2), (Id, 16), (LdId, 4), (DevLoad, 2)],
+        (Pack::F256, Kind::S2mDrs) => &[(Val, 1), (Op, 3), (Mf, 2), (Mv, 2), (Id, 16), (Poison, 1), (Trp, 1), (LdId, 4), (DevLoad, 2)],
         (Pack::F256, Kind::M2sBirsp) => &[(Val, 1), (Op, 4), (BiId, 12), (BiTag, 12), (LowAddr, 2)],
         (Pack::F256, Kind::S2mBisnp) => &[(Val, 1), (Op, 4), (BiId, 12), (BiTag, 12), (Addr, 46)],
     }
@@ -258,7 +257,7 @@ impl Msg {
         let mut v: u128 = 0;
         let mut at = 0;
         for (f, w) in layout(self.kind, pack) {
-            let x = (self.get(*f) as u128) & ((1u128 << w) - 1);
+            let x = (self.get_field(*f, pack) as u128) & ((1u128 << w) - 1);
             v |= x << at;
             at += w;
         }
@@ -274,7 +273,7 @@ impl Msg {
         let mut at = 0;
         for (f, w) in layout(kind, pack) {
             let x = ((v >> at) & ((1u128 << w) - 1)) as u64;
-            m.set(*f, x);
+            m.set_field(*f, pack, x);
             at += w;
         }
         Some(m)

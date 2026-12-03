@@ -1,0 +1,362 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Bit-exact slot layouts of the CXL.cachemem link layer, transcribed from the figures of CXL 4.0 (clause 4.2.3: Figures 4-8 .. 4-36 for the 68B flit,
+# clause 4.3.3: Figures 4-46 .. 4-68 (HBR) and 4-76 for the 256B flit). tools/cxl/gen_slots.py turns this file into crates/cxl/src/slots_data.rs and
+# rtl/cxl_ref/cxl_slots.svh; `tools/cxl/gen_slots.py --check` (run by tools/cxl/test.sh) fails when a generated file is stale.
+#
+# Syntax. `tmpl NAME Kind` opens a message template; its rows are `<byte>: <seg> <seg> ...` or `<first>-<last>: <seg>` (a stripe: the field bits fill the bytes
+# 8 bits at a time, lowest field bits in the lowest byte). A seg is `Field[hi:lo]@bhi:blo` (field bits hi..lo in byte bits bhi..blo) or `Field@bhi:blo` (field
+# bits width-1..0 where width = bhi-blo+1; the field starts at bit 0). Bytes are relative to the `at` position of the instance. `fmt VER DIR H|G N FIG "title"` opens a slot
+# format of the 68B flit (VER 68; DIR dn = H2D / M2S, up = D2H / S2M; H = header slot, bytes 0..3 are the flit header; G = generic slot) or of the 256B flit (VER 256; the
+# 4-bit SlotFmt is bits 3:0 of byte 0 and is not part of any message); `at BYTE TMPL` places a message (the instance index is the order of the `at` lines);
+# `raw NAME BYTE-BYTE` is a part that is not a message (MAC, data, byte enables). Field names are those of msg::F. The generator and the tests check that the segments of
+# one message never overlap another bit of the slot, that the segments of each field cover exactly the width msg::layout gives it and that nothing leaves the slot.
+
+# ---------------------------------------------------------------- 68B, H2D / M2S
+tmpl h2d_req H2dReq
+ 0: Addr[3:0]@7:4 Op@3:1 Val@0
+ 1-5: Addr[43:4]@*
+ 6: Addr[45:44]@7:6 Id[5:0]@5:0
+ 7: Id[11:6]@5:0
+tmpl h2d_rsp H2dRsp
+ 0: RspData[2:0]@7:5 Op@4:1 Val@0
+ 1: RspData[10:3]@7:0
+ 2: Id[4:0]@7:3 RspPre@2:1 RspData[11:11]@0:0
+ 3: Id[11:5]@6:0
+tmpl h2d_dh H2dDh
+ 0: Id[6:0]@7:1 Val@0
+ 1: GoE@7:7 Poison@6:6 Ch@5:5 Id[11:7]@4:0
+tmpl m2s_req68 M2sReq
+ 0: Snp@7:5 Op@4:1 Val@0
+ 1: Id[3:0]@7:4 Mv@3:2 Mf@1:0
+ 2: Id[11:4]@7:0
+ 3: Addr[3:0]@7:4 Id[15:12]@3:0
+ 4-8: Addr[43:4]@*
+ 9: LdId[2:0]@7:5 Tc@4:3 Addr[46:44]@2:0
+ 10: LdId[3:3]@0:0
+tmpl m2s_rwd68 M2sRwd
+ 0: Snp@7:5 Op@4:1 Val@0
+ 1: Id[3:0]@7:4 Mv@3:2 Mf@1:0
+ 2: Id[11:4]@7:0
+ 3: Addr[3:0]@7:4 Id[15:12]@3:0
+ 4-8: Addr[43:4]@*
+ 9: LdId[2:0]@7:5 Tc@4:3 Poison@2:2 Addr[45:44]@1:0
+ 10: LdId[3:3]@0:0
+
+fmt 68 dn H 0 fig4-8 "H0 H2D Req + H2D Rsp"
+ at 4 h2d_req
+ at 12 h2d_rsp
+fmt 68 dn H 1 fig4-9 "H1 H2D Data Header + H2D Rsp + H2D Rsp"
+ at 4 h2d_dh
+ at 7 h2d_rsp
+ at 11 h2d_rsp
+fmt 68 dn H 2 fig4-10 "H2 H2D Req + H2D Data Header"
+ at 4 h2d_req
+ at 12 h2d_dh
+fmt 68 dn H 3 fig4-11 "H3 4 H2D Data Header"
+ at 4 h2d_dh
+ at 7 h2d_dh
+ at 10 h2d_dh
+ at 13 h2d_dh
+fmt 68 dn H 4 fig4-12 "H4 M2S RwD Header"
+ at 4 m2s_rwd68
+fmt 68 dn H 5 fig4-13 "H5 M2S Req"
+ at 4 m2s_req68
+fmt 68 dn H 6 fig4-14 "H6 MAC"
+ raw MAC 4-15
+fmt 68 dn G 0 fig4-15 "G0 H2D/M2S Data"
+ raw DATA 0-15
+fmt 68 dn G 16 fig4-16 "G0 M2S Byte Enable (a G0 slot following a header that announced byte enables)"
+ raw BE 0-7
+fmt 68 dn G 1 fig4-17 "G1 4 H2D Rsp"
+ at 0 h2d_rsp
+ at 4 h2d_rsp
+ at 8 h2d_rsp
+ at 12 h2d_rsp
+fmt 68 dn G 2 fig4-18 "G2 H2D Req + H2D Data Header + H2D Rsp"
+ at 0 h2d_req
+ at 8 h2d_dh
+ at 11 h2d_rsp
+fmt 68 dn G 3 fig4-19 "G3 4 H2D Data Header + H2D Rsp"
+ at 0 h2d_dh
+ at 3 h2d_dh
+ at 6 h2d_dh
+ at 9 h2d_dh
+ at 12 h2d_rsp
+fmt 68 dn G 4 fig4-20 "G4 M2S Req + H2D Data Header"
+ at 0 m2s_req68
+ at 11 h2d_dh
+fmt 68 dn G 5 fig4-21 "G5 M2S RwD Header + H2D Rsp"
+ at 0 m2s_rwd68
+ at 11 h2d_rsp
+
+# ---------------------------------------------------------------- 68B, D2H / S2M
+tmpl d2h_req68 D2hReq
+ 0: Id[1:0]@7:6 Op@5:1 Val@0
+ 1: Id[9:2]@7:0
+ 2: Nt@2:2 Id[11:10]@1:0
+ 3: Addr[5:0]@7:2
+ 4-8: Addr[45:6]@*
+tmpl d2h_dh_a D2hDh
+ 0: Id[6:0]@7:1 Val@0
+ 1: Poison@7:7 Bogus@6:6 Ch@5:5 Id[11:7]@4:0
+tmpl d2h_dh_b D2hDh
+ 0: Id[5:0]@7:2 Val@1
+ 1: Bogus@7:7 Ch@6:6 Id[11:6]@5:0
+ 2: Poison@0:0
+tmpl d2h_dh_c D2hDh
+ 0: Id[4:0]@7:3 Val@2
+ 1: Ch@7:7 Id[11:5]@6:0
+ 2: Poison@1:1 Bogus@0:0
+tmpl d2h_dh_d D2hDh
+ 0: Id[3:0]@7:4 Val@3
+ 1: Id[11:4]@7:0
+ 2: Poison@2:2 Bogus@1:1 Ch@0:0
+tmpl d2h_dh_h1 D2hDh
+ 0: Val@7:7
+ 1: Id[7:0]@7:0
+ 2: Poison@6:6 Bogus@5:5 Ch@4:4 Id[11:8]@3:0
+tmpl d2h_rsp_h0a D2hRsp
+ 0: Id[0:0]@7:7 Op@6:2 Val@1:1
+ 1: Id[8:1]@7:0
+ 2: Id[11:9]@2:0
+tmpl d2h_rsp_h0b D2hRsp
+ 0: Op[1:0]@7:6 Val@5:5
+ 1: Op[4:2]@2:0 Id[4:0]@7:3
+ 2: Id[11:5]@6:0
+tmpl d2h_rsp_h2 D2hRsp
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: Id[5:0]@7:2 Op[4:3]@1:0
+ 2: Id[11:6]@5:0
+tmpl d2h_rsp_g1a D2hRsp
+ 0: Val@7:7
+ 1: Id[2:0]@7:5 Op@4:0
+ 2: Id[10:3]@7:0
+ 3: Id[11:11]@0:0
+tmpl d2h_rsp_g1b D2hRsp
+ 0: Op[3:0]@7:4 Val@3:3
+ 1: Id[6:0]@7:1 Op[4:4]@0:0
+ 2: Id[11:7]@4:0
+tmpl d2h_rsp_cq D2hRsp
+ 0: Id[1:0]@7:6 Op@5:1 Val@0
+ 1: Id[9:2]@7:0
+ 2: Id[11:10]@1:0
+tmpl s2m_ndr_split S2mNdr
+ 0: Mv[0:0]@7:7 Mf@6:5 Op@4:2 Val@1:1
+ 1: Id[6:0]@7:1 Mv[1:1]@0:0
+ 2: Id[14:7]@7:0
+ 3: Id[15:15]@0:0 LdId@4:1 DevLoad@6:5
+tmpl s2m_drs68 S2mDrs
+ 0: Mv@7:6 Mf@5:4 Op@3:1 Val@0
+ 1: Id[7:0]@7:0
+ 2: Id[15:8]@7:0
+ 3: Poison@0:0 LdId@4:1 DevLoad@6:5
+tmpl s2m_ndr_c S2mNdr
+ 0: Mv@7:6 Mf@5:4 Op@3:1 Val@0
+ 1: Id[7:0]@7:0
+ 2: Id[15:8]@7:0
+ 3: LdId@3:0 DevLoad@5:4
+tmpl s2m_ndr_p0 S2mNdr
+ 0: Mv@7:6 Mf@5:4 Op@3:1 Val@0
+ 1: Id[7:0]@7:0
+ 2: Id[15:8]@7:0
+ 3: LdId@3:0
+ 7: DevLoad@3:2
+tmpl s2m_ndr_p1 S2mNdr
+ 3: Op@7:5 Val@4:4
+ 4: Id[3:0]@7:4 Mv@3:2 Mf@1:0
+ 5: Id[11:4]@7:0
+ 6: LdId@7:4 Id[15:12]@3:0
+ 7: DevLoad@1:0
+
+fmt 68 up H 0 fig4-22 "H0 D2H Data Header + 2 D2H Rsp + S2M NDR"
+ at 4 d2h_dh_a
+ at 6 d2h_rsp_h0a
+ at 8 d2h_rsp_h0b
+ at 11 s2m_ndr_split
+fmt 68 up H 1 fig4-23 "H1 D2H Req + D2H Data Header"
+ at 4 d2h_req68
+ at 13 d2h_dh_h1
+fmt 68 up H 2 fig4-24 "H2 4 D2H Data Header + D2H Rsp"
+ at 4 d2h_dh_a
+ at 6 d2h_dh_b
+ at 8 d2h_dh_c
+ at 10 d2h_dh_d
+ at 12 d2h_rsp_h2
+fmt 68 up H 3 fig4-25 "H3 S2M DRS Header + S2M NDR"
+ at 4 s2m_drs68
+ at 9 s2m_ndr_c
+fmt 68 up H 4 fig4-26 "H4 2 S2M NDR"
+ at 4 s2m_ndr_p0
+ at 4 s2m_ndr_p1
+fmt 68 up H 5 fig4-27 "H5 2 S2M DRS Header"
+ at 4 s2m_drs68
+ at 9 s2m_drs68
+fmt 68 up H 6 fig4-28 "H6 MAC"
+ raw MAC 4-15
+fmt 68 up G 0 fig4-29 "G0 D2H/S2M Data"
+ raw DATA 0-15
+fmt 68 up G 16 fig4-30 "G0 D2H Byte Enable"
+ raw BE 0-7
+fmt 68 up G 1 fig4-31 "G1 D2H Req + 2 D2H Rsp"
+ at 0 d2h_req68
+ at 9 d2h_rsp_g1a
+ at 12 d2h_rsp_g1b
+fmt 68 up G 2 fig4-32 "G2 D2H Req + D2H Data Header + D2H Rsp"
+ at 0 d2h_req68
+ at 9 d2h_dh_h1
+ at 12 d2h_rsp_cq
+fmt 68 up G 3 fig4-33 "G3 4 D2H Data Header"
+ at 0 d2h_dh_a
+ at 2 d2h_dh_b
+ at 4 d2h_dh_c
+ at 6 d2h_dh_d
+fmt 68 up G 4 fig4-34 "G4 S2M DRS Header + 2 S2M NDR"
+ at 0 s2m_drs68
+ at 5 s2m_ndr_p0
+ at 5 s2m_ndr_p1
+fmt 68 up G 5 fig4-35 "G5 2 S2M NDR"
+ at 0 s2m_ndr_p0
+ at 0 s2m_ndr_p1
+fmt 68 up G 6 fig4-36 "G6 3 S2M DRS Header"
+ at 0 s2m_drs68
+ at 5 s2m_drs68
+ at 10 s2m_drs68
+
+# ---------------------------------------------------------------- 256B (HBR formats; bits 3:0 of byte 0 are the SlotFmt)
+tmpl h2d_req256 H2dReq
+ 0: Op[2:0]@7:5 Val@4:4
+ 1-5: Addr[39:0]@*
+ 6: Id[1:0]@7:6 Addr[45:40]@5:0
+ 7: Id[9:2]@7:0
+ 8: CacheId@5:2 Id[11:10]@1:0
+tmpl h2d_rsp256 H2dRsp
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: RspData[6:0]@7:1 Op[3:3]@0:0
+ 2: Id[0:0]@7:7 RspPre@6:5 RspData[11:7]@4:0
+ 3: Id[8:1]@7:0
+ 4: CacheId@6:3 Id[11:9]@2:0
+tmpl d2h_req256 D2hReq
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: Id[5:0]@7:2 Op[4:3]@1:0
+ 2: CacheId[0:0]@7:7 Nt@6:6 Id[11:6]@5:0
+ 3: Addr[2:0]@7:5 CacheId[3:1]@2:0
+ 4-8: Addr[42:3]@*
+ 9: Addr[45:43]@2:0
+tmpl d2h_rsp256 D2hRsp
+ 0: Id[1:0]@7:6 Op@5:1 Val@0
+ 1: Id[9:2]@7:0
+ 2: Id[11:10]@1:0
+tmpl d2h_rsp256b D2hRsp
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: Id[5:0]@7:2 Op[4:3]@1:0
+ 2: Id[11:6]@5:0
+tmpl m2s_req256 M2sReq
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: Mv@7:6 Mf@5:4 Snp@3:1 Op[3:3]@0:0
+ 2: Id[7:0]@7:0
+ 3: Id[15:8]@7:0
+ 4-8: Addr[39:0]@*
+ 9: LdId[1:0]@7:6 Addr[45:40]@5:0
+ 10: Ckid[5:0]@7:2 LdId[3:2]@1:0
+ 11: Ckid[12:6]@6:0
+ 12: Tc@7:6
+tmpl m2s_birsp256 M2sBirsp
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: BiId[6:0]@7:1 Op[3:3]@0:0
+ 2: BiTag[2:0]@7:5 BiId[11:7]@4:0
+ 3: BiTag[10:3]@7:0
+ 4: LowAddr@2:1 BiTag[11:11]@0:0
+tmpl s2m_bisnp256 S2mBisnp
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: BiId[6:0]@7:1 Op[3:3]@0:0
+ 2: BiTag[2:0]@7:5 BiId[11:7]@4:0
+ 3: BiTag[10:3]@7:0
+ 4: Addr[6:0]@7:1 BiTag[11:11]@0:0
+ 5-8: Addr[38:7]@*
+ 9: Addr[45:39]@6:0
+tmpl s2m_ndr256_g6 S2mNdr
+ 0: Mv@7:6 Mf@5:4 Op@3:1 Val@0
+ 1: Id[7:0]@7:0
+ 2: Id[15:8]@7:0
+ 3: LdId@3:0 DevLoad@5:4
+tmpl s2m_ndr256 S2mNdr
+ 0: Op@7:5 Val@4:4
+ 1: Id[3:0]@7:4 Mv@3:2 Mf@1:0
+ 2: Id[11:4]@7:0
+ 3: LdId@7:4 Id[15:12]@3:0
+ 4: DevLoad@1:0
+tmpl h2d_dh256a H2dDh
+ 0: Id[2:0]@7:5 Val@4:4
+ 1: Id[10:3]@7:0
+ 2: CacheId@6:3 GoE@2:2 Poison@1:1 Id[11:11]@0:0
+tmpl h2d_dh256b H2dDh
+ 0: Id[6:0]@7:1 Val@0
+ 1: CacheId[0:0]@7:7 GoE@6:6 Poison@5:5 Id[11:7]@4:0
+ 2: CacheId[3:1]@2:0
+tmpl d2h_dh256 D2hDh
+ 0: Id[2:0]@7:5 Val@4:4
+ 1: Id[10:3]@7:0
+ 2: Bep@3:3 Poison@2:2 Bogus@1:1 Id[11:11]@0:0
+tmpl m2s_rwd256 M2sRwd
+ 0: Op[2:0]@7:5 Val@4:4
+ 1: Mv@7:6 Mf@5:4 Snp@3:1 Op[3:3]@0:0
+ 2: Id[7:0]@7:0
+ 3: Id[15:8]@7:0
+ 4-8: Addr[39:0]@*
+ 9: Trp@7:7 Poison@6:6 Addr[45:40]@5:0
+ 10: Ckid[3:0]@7:4 LdId@3:0
+ 11: Ckid[11:4]@7:0
+ 12: Ckid[12:12]@0:0
+ 13: Tc@3:2
+tmpl s2m_drs256 S2mDrs
+ 0: Op@7:5 Val@4:4
+ 1: Id[3:0]@7:4 Mv@3:2 Mf@1:0
+ 2: Id[11:4]@7:0
+ 3: LdId[0:0]@7:7 DevLoad@6:5 Poison@4:4 Id[15:12]@3:0
+ 4: Trp@3:3 LdId[3:1]@2:0
+
+fmt 256 dn G 0 fig4-46 "G0/H0/HS0 H2D Req + H2D Rsp"
+ at 0 h2d_req256
+ at 9 h2d_rsp256
+fmt 256 dn G 1 fig4-48 "G1/H1/HS1 3 H2D Rsp"
+ at 0 h2d_rsp256
+ at 5 h2d_rsp256
+ at 10 h2d_rsp256
+fmt 256 up G 2 fig4-50 "G2/H2/HS2 D2H Req + 2 D2H Rsp"
+ at 0 d2h_req256
+ at 10 d2h_rsp256
+ at 13 d2h_rsp256
+fmt 256 up G 3 fig4-52 "G3/H3/HS3 4 D2H Rsp"
+ at 0 d2h_rsp256b
+ at 3 d2h_rsp256b
+ at 6 d2h_rsp256b
+ at 9 d2h_rsp256b
+fmt 256 dn G 4 fig4-54 "G4/H4/HS4 M2S Req"
+ at 0 m2s_req256
+fmt 256 dn G 5 fig4-56 "G5/H5/HS5 3 M2S BIRsp"
+ at 0 m2s_birsp256
+ at 5 m2s_birsp256
+ at 10 m2s_birsp256
+fmt 256 up G 6 fig4-58 "G6/H6/HS6 S2M BISnp + S2M NDR"
+ at 0 s2m_bisnp256
+ at 11 s2m_ndr256_g6
+fmt 256 up G 7 fig4-60 "G7/H7/HS7 3 S2M NDR"
+ at 0 s2m_ndr256
+ at 5 s2m_ndr256
+ at 10 s2m_ndr256
+fmt 256 dn G 12 fig4-62 "G12/H12/HS12 4 H2D Data Header"
+ at 0 h2d_dh256a
+ at 4 h2d_dh256b
+ at 7 h2d_dh256a
+ at 11 h2d_dh256b
+fmt 256 up G 13 fig4-64 "G13/H13/HS13 4 D2H Data Header"
+ at 0 d2h_dh256
+ at 3 d2h_dh256
+ at 6 d2h_dh256
+ at 9 d2h_dh256
+fmt 256 dn G 14 fig4-66 "G14/H14/HS14 M2S RwD"
+ at 0 m2s_rwd256
+fmt 256 up G 15 fig4-68 "G15/H15/HS15 3 S2M DRS"
+ at 0 s2m_drs256
+ at 5 s2m_drs256
+ at 10 s2m_drs256

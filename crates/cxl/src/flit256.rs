@@ -4,7 +4,7 @@
 //! CRC (8 B, or 6 B per half in the Latency-Optimized flit) and FEC (6 B) belong to the physical layer (README KNOWN_GAPS), as in `pcie-flit`'s `FlitPhy`.
 
 use crate::flex::Dir;
-use crate::msg::{Bits, Kind, Msg, Pack, bits as msg_bits};
+use crate::msg::{Bits, Kind, Msg, Pack};
 use std::collections::VecDeque;
 
 pub const BODY: usize = 242;
@@ -206,19 +206,14 @@ impl Flit {
             match sl {
                 Slot::Data(d) => b[start..start + 16].copy_from_slice(d),
                 Slot::Msgs(f, ms) => {
-                    let mut w = Bits::new(&mut b[start..start + room], 0);
-                    w.put(*f as u128, 4);
-                    if let Some(fmt) = slot_format(dir, *f, s, lopt) {
-                        for (pos, k) in fmt.iter().enumerate() {
-                            match ms.get(pos).copied().flatten() {
-                                Some(m) => {
-                                    let (v, n) = m.pack(Pack::F256);
-                                    w.put(v, n);
-                                }
-                                None => w.pos += msg_bits(*k, Pack::F256) as usize,
-                            }
+                    let mut sl = [0u8; 16];
+                    sl[0] = *f & 15;
+                    if slot_format(dir, *f, s, lopt).is_some() {
+                        if let Some(fmt) = crate::slots::fmt256(*f) {
+                            crate::slots::pack(fmt, Pack::F256, ms, &mut sl);
                         }
                     }
+                    b[start..start + room].copy_from_slice(&sl[..room]);
                 }
                 Slot::LlCtrl(sub, p) => {
                     let mut w = Bits::new(&mut b[start..start + room], 0);
@@ -262,21 +257,21 @@ impl Flit {
                 slots.push(Slot::LlCtrl(sub, p));
                 continue;
             }
-            match slot_format(dir, f, s, lopt) {
-                Some(fmt) => {
-                    let mut ms = vec![];
-                    for k in fmt {
-                        let n = msg_bits(*k, Pack::F256);
-                        let v = r.get(n);
-                        let m = Msg::unpack(*k, Pack::F256, v);
+            match (slot_format(dir, f, s, lopt), crate::slots::fmt256(f)) {
+                (Some(kinds), Some(fmt)) => {
+                    let mut sl = [0u8; 16];
+                    sl[..room].copy_from_slice(&b[start..start + room]);
+                    sl[0] &= 0xF0;
+                    let mut ms = crate::slots::unpack(fmt, Pack::F256, &sl);
+                    ms.truncate(kinds.len());
+                    for m in &ms {
                         if m.is_some_and(|m| m.kind.is_dh()) {
                             owed += 4;
                         }
-                        ms.push(m);
                     }
                     slots.push(Slot::Msgs(f, ms));
                 }
-                None => slots.push(Slot::Msgs(f, vec![])),
+                _ => slots.push(Slot::Msgs(f, vec![])),
             }
         }
         (Flit { hdr, slots, crd }, owed)

@@ -3,7 +3,7 @@
 //!
 //! A 68B frame on the line is the 16-bit Protocol ID followed by the 528-bit flit: 4 slots of 16 B and the 2 B CRC.
 
-use crate::msg::{Bits, Kind, Msg, Pack, bits as msg_bits};
+use crate::msg::{Kind, Msg, Pack};
 
 /// CRC-16 of the 512 flit bits, polynomial 1F053h (CXL 4.0 4.2.8.7): the bits are fed MSB first from flit bit 511 (bit 7 of byte 63) down to bit 0, initial value 0; the
 /// result is flit bits [527:512] (CRC[15:0], little-endian in bytes 64 and 65). The data masks of 4.2.8.7.2 were checked against this at all 512 x 16 positions.
@@ -331,18 +331,15 @@ impl Flit {
                 }
                 b[..4].copy_from_slice(&h.pack());
                 for (i, s) in slots.iter().enumerate() {
-                    let (start, base_bit) = if i == 0 { (0usize, 32usize) } else { (16 * i, 0usize) };
+                    let start = 16 * i;
                     match s {
                         Slot::Msgs(f, ms) => {
-                            let fmt = if i == 0 { h_format(dir, *f) } else { g_format(dir, *f) }.expect("slot format");
-                            let mut w = Bits::new(&mut b[start..start + 16], base_bit);
-                            for (pos, k) in fmt.iter().enumerate() {
-                                match ms.get(pos).copied().flatten() {
-                                    Some(m) => {
-                                        let (v, n) = m.pack(Pack::F68);
-                                        w.put(v, n);
-                                    }
-                                    None => w.pos += msg_bits(*k, Pack::F68) as usize,
+                            let fmt = crate::slots::fmt68(dir == Dir::Dn, i == 0, *f).expect("slot format");
+                            let mut sl = [0u8; 16];
+                            crate::slots::pack(fmt, Pack::F68, ms, &mut sl);
+                            for (j, x) in sl.iter().enumerate() {
+                                if i != 0 || j >= 4 {
+                                    b[start + j] |= x;
                                 }
                             }
                         }
@@ -394,17 +391,14 @@ impl Flit {
         Flit::Protocol { hdr, slots: slots.try_into().expect("4 slots") }
     }
 
-    fn dec_msgs(b: &mut [u8], base: usize, dir: Dir, f: u8, header: bool) -> Slot {
-        let fmt = if header { h_format(dir, f) } else { g_format(dir, f) };
-        let Some(fmt) = fmt else { return Slot::Msgs(f, vec![]) };
-        let mut r = Bits::new(b, base);
-        let mut ms = vec![];
-        for k in fmt {
-            let n = msg_bits(*k, Pack::F68);
-            let v = r.get(n);
-            ms.push(Msg::unpack(*k, Pack::F68, v));
+    fn dec_msgs(b: &mut [u8], _base: usize, dir: Dir, f: u8, header: bool) -> Slot {
+        let Some(fmt) = crate::slots::fmt68(dir == Dir::Dn, header, f) else { return Slot::Msgs(f, vec![]) };
+        let mut sl = [0u8; 16];
+        sl.copy_from_slice(&b[..16]);
+        if header {
+            sl[..4].fill(0);
         }
-        Slot::Msgs(f, ms)
+        Slot::Msgs(f, crate::slots::unpack(fmt, Pack::F68, &sl))
     }
 }
 

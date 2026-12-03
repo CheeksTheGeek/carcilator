@@ -24,6 +24,8 @@ if [ -f "$SPEC" ]; then
 else
   echo "specification text not found ($SPEC): generated tables not re-checked"
 fi
+# the generated slot layouts (crates/cxl/src/slots_data.rs, rtl/cxl_ref/cxl_slots.svh) must match docs/ref/cxl/slot_formats.def
+python3 -I "$HERE/tools/cxl/gen_slots.py" --check || { echo "slot layouts are stale: run tools/cxl/gen_slots.py"; exit 1; }
 cd "$HERE/crates/cxl"
 taskset -c "$CPUS" cargo test -j"${JOBS:-2}" --release "$@"
 taskset -c "$CPUS" cargo clippy -j"${JOBS:-2}" --release --all-targets -- -D warnings

@@ -803,6 +803,9 @@ impl Checker {
             counts: BTreeMap::new(),
         }
     }
+    pub fn cfg(&self) -> &ChiCfg {
+        &self.cfg
+    }
     /// The Request Node links that receive SnpDVMOp (bit per link); enables the completeness check of DVM-5.
     pub fn set_dvm_links(&mut self, mask: u32) {
         self.cfg.dvm_links = mask;

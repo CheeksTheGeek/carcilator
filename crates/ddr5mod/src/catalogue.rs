@@ -26,6 +26,10 @@ pub fn rules_md() -> String {
     s += &rows(crate::pmic::PmicRule::ALL, |r| r.text(), |r| r.src());
     s += "\n## TS5111 thermal sensor (JESD302-1A)\n\n| ID | Statement | Source |\n|---|---|---|\n";
     s += &rows(crate::ts5111::TsRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## DDR5CKD01 clock driver (JESD82-531B)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::ckd::CkdRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## MRDIMM configuration limits (JESD82-542 / 543 / 552 / 553)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::mrdimm::MrRule::ALL, |r| r.text(), |r| r.src());
     s
 }
 

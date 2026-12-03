@@ -28,6 +28,7 @@ pub struct Host {
     pub script: Vec<(i64, PinEv)>,
     /// cycle of the last control-word access per channel (for the legal-spacing helpers)
     clk_on: bool,
+    cs_cur: [u8; 2],
 }
 
 fn even_par(v: u8) -> u8 {
@@ -36,7 +37,7 @@ fn even_par(v: u8) -> u8 {
 
 impl Host {
     pub fn new(tck: i64) -> Host {
-        Host { tck, ddr: false, next_rise: 4 * tck, cyc: 0, script: Vec::new(), clk_on: false }
+        Host { tck, ddr: false, next_rise: 4 * tck, cyc: 0, script: Vec::new(), clk_on: false, cs_cur: [0; 2] }
     }
 
     pub fn push(&mut self, t: i64, e: PinEv) {
@@ -49,6 +50,13 @@ impl Host {
         let r = self.next_rise;
         let q = self.tck / 4;
         self.push(r - q, PinEv::Cs { c, low: cs });
+        self.cs_cur[c] = cs;
+        // the other sub-channel's DCS_n is released if a single-cycle command left it asserted
+        let o = 1 - c;
+        if self.cs_cur[o] != 0 {
+            self.cs_cur[o] = 0;
+            self.push(r - q, PinEv::Cs { c: o, low: 0 });
+        }
         if let Some((d, p)) = ui[0] {
             self.push(r - q, PinEv::Dca { c, v: Bits::known(u32::from(d)) });
             self.push(r - q, PinEv::Dpar { c, v: Bits::known(u32::from(p)) });

@@ -2,6 +2,9 @@
 alert_clear_nck
 alert_pw_max
 alert_pw_min
+ckd_pmax
+ckd_pmin
+ckd_tstab
 db_tpdm_max
 db_tpdm_min
 key

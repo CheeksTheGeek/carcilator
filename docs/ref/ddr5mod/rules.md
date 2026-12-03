@@ -131,3 +131,22 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | TS5111-O3 | MR49 / MR50 hold the temperature in the sign / 128..0.25 degree format | JESD302-1A Tables 91, 92 (format of JESD300-5B Table 103) |
 | TS5111-O4 | the device does not answer before tSense_SA (5 ms) after the supply is valid | JESD302-1A 6 (power-up), timing table (tSense_SA 5 ms) |
 | TS5111-O5 | MR51 flags the high / low / critical high / critical low limits (MR28~MR35) and MR19 clears them; a write to a read-only register is ignored | JESD302-1A Tables 82~89, 93, 78 |
+
+## DDR5CKD01 clock driver (JESD82-531B)
+
+| ID | Statement | Source |
+|---|---|---|
+| CKD-I1 | RW00[1:0] (PLL mode) written while input clocks are running (the host writes it after VDD ramps and before driving any DCK) | JESD82-531B.02 4.1 |
+| CKD-I2 | input clock period outside 1000 ~ 4600 MHz while the outputs are enabled | JESD82-531B.02 4.1, Table 30 |
+| CKD-O1 | clock mapping: bypass DCKn_x -> QCKn_x; single PLL DCK0_A -> all four outputs; dual PLL DCK0_A -> QCK[1:0]_A and DCK0_B -> QCK[1:0]_B | JESD82-531B.02 4.1 Table 3 |
+| CKD-O2 | RW00[7:4] = 1 disables the corresponding QCK output (held LOW); 0 enables it | JESD82-531B.02 5.2.1 Table 6 |
+| CKD-O3 | in reset (DRST_n LOW) the output clocks are LOW | JESD82-531B.02 4.3 (defined here: LOW) |
+| CKD-O4 | in a PLL mode the outputs follow the input only after tSTAB since the clock started; during tSTAB the output is unknown (don't care) | JESD82-531B.02 4.2.2 notes 5, 6 (tSTAB value defined here) |
+
+## MRDIMM configuration limits (JESD82-542 / 543 / 552 / 553)
+
+| ID | Statement | Source |
+|---|---|---|
+| MRDIMM-I1 | DCK frequency outside the MRCD generation's range for the selected mode (rank mode 2400~3248 MHz; mux mode 1N 3800~6496 MHz (543: also 6600~8120 MHz); mux mode 2N 1900~3248 MHz (543: also 3300~4060 MHz)) | JESD82-542 / 543 Table (Input Timing requirements, fCLOCK) |
+| MRDIMM-I2 | mux mode 2N selected in rank mode (N/A in the table), or the 543-only high-speed column on an MRCD02 | JESD82-542 / 543 Table (fCLOCK: N/A cells) |
+| MRDIMM-I3 | SPD key byte 3 bits 3~0 is not MRDIMM (0111) although an MRCD / MDB is configured | JESD400-5D 8.1.4 Table 21 |

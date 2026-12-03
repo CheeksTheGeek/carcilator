@@ -89,7 +89,7 @@ impl Foreign for CxlHost {
         let role = if init.param_int("ROLE").unwrap_or(0) != 0 { Dir::Up } else { Dir::Dn };
         let mut cfg = PortCfg::new(role, caps, ctx);
         // `+CXL_IDE=contain|skid`: link IDE for CXL.cachemem in 68B Flit mode on both ends (`+CXL_IDE_REFRESH=n`: a key refresh after n cachemem frames)
-        cfg.ide = match init.plusarg("CXL_IDE=").as_deref() {
+        cfg.ide = match init.plusarg("CXL_IDE=") {
             Some("contain") => Some(cxl::ide::IdeMode::Containment),
             Some("skid") => Some(cxl::ide::IdeMode::Skid),
             _ => None,

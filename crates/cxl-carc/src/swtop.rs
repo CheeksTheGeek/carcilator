@@ -5,6 +5,7 @@
 //!     programmed, vendor / device IDs and the DVSEC for CXL Devices read through the switch), and
 //!   * CXL.mem by the HDM decoder of the Upstream Port (`cxl::switch`: 2-way interleave at 256 B, Target List = ports 1, 2); the devices decode the same range with their own
 //!     committed decoders. The decoders are preprogrammed (programming them through memory TLPs routed by the Type 1 memory windows is not modelled: README KNOWN_GAPS).
+//!
 //! Plusarg `+CXL_SW_FAULT=<names>` arms switch faults: `wrong_way` (CXL-SW1), `tag_changed` (SW2), `forward_miss` (SW3), `cfg_out_of_range` (SW4). Output lines as `CxlHost`.
 
 use carcilator_rt::foreign::{Foreign, Init, Io};

@@ -11,9 +11,9 @@ import re, sys, collections
 R = []
 
 
-def e(file, rx, cat, why, mut=".*"):
+def e(file, rx, cat, why, mut=".*", line=None):
     """mut: regex (full match) of the mutation `kind:change` the proof covers; the proof is about exactly the mutants of the line it matches."""
-    R.append((file, re.compile(rx), cat, why, re.compile(mut)))
+    R.append((file, re.compile(rx), cat, why, re.compile(mut), line))
 
 
 # ---- amba/bridge.rs
@@ -146,6 +146,21 @@ e(A + "mod.rs", r"if self\.linewrap && n > 1 && n\.is_power_of_two\(\) \{", "EQU
   "for `n = 1` the branch gives `(start & !0) | ((start + i) & 0) = start`, the same as `start + i` for the only beat `i = 0` of a one-word burst (`i < n`): `n > 1` may be `n >= 1` or `n > 0`",
   r"cmp:>->>=@29|lit:1->0@32")
 
+# ---- wishbone/src/check.rs
+W = "wishbone/src/check.rs"
+e(W, r"Checker \{ cfg, violations: Vec::new\(\), stats: WbStats::default\(\)", "EQUIV",
+  "`in_reset` is read only as `in_reset && seen_reset`, and `seen_reset` is set together with `in_reset = true` by every reset sample and is false before the first one: the initial value of `in_reset` is never looked at",
+  r"bool:true->false@94")
+e(W, r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants",
+  r"invert:.*")
+e(W, r"^self\.reset_samples \+= 1;", "EQUIV",
+  "`reset_samples` is compared only as `>= 1` (the first reset sample is exempt): after one reset sample it is at least 1 whether it counts by 1 or by 2",
+  r"lit:1->2@34")
+e(W, r"^self\.last = None;", "EQUIV",
+  "in the pipelined branch the statement follows `if s.err || s.rty` and is repeated, under the same condition, by the unconditional `if s.err || s.rty { self.last = None }` at the end of the sample, so removing the first leaves the final value of `last` unchanged (nothing reads `last` between the two)",
+  r"delete:delete", 391)
+
 if __name__ == "__main__":
     res = []
     for f in sys.argv[1:]:
@@ -156,8 +171,8 @@ if __name__ == "__main__":
         if len(r) < 6 or r[5] != "SURVIVED":
             continue
         mut = r[0].split(":", 2)[2]
-        for i, (fsuf, rx, cat, why, mrx) in enumerate(R):
-            if r[1].endswith(fsuf) and rx.search(r[4]) and mrx.fullmatch(mut):
+        for i, (fsuf, rx, cat, why, mrx, ln) in enumerate(R):
+            if r[1].endswith(fsuf) and rx.search(r[4]) and mrx.fullmatch(mut) and (ln is None or ln == int(r[2])):
                 ent = seen.setdefault((r[1], int(r[2]), i), (cat, why, set()))
                 ent[2].add(mut)
                 break

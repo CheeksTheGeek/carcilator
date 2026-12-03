@@ -646,4 +646,115 @@ fn interconnect_rules() {
     let mut c = Checker::new(cfg());
     c.sample_ic(&ic(&[rq(1), rq(1)], &[none(), ack()], &[rq(1), rq(1)], &[0b01, 0b10], false));
     assert_eq!(count(&c, Rule::TermToNonOwner), 0);
+    // master 0 is a master too
+    let mut c = Checker::new(cfg());
+    c.sample_ic(&ic(&[rq(1), rq(1)], &[ack(), none()], &[rq(1)], &[0b10], false));
+    assert_eq!(count(&c, Rule::TermToNonOwner), 1);
+    // the interconnect samples are numbered from 1
+    let mut c = Checker::new(cfg());
+    c.sample_ic(&ic(&[rq(1), rq(1)], &[none(), none()], &[rq(1)], &[0b11], false));
+    c.sample_ic(&ic(&[rq(1), rq(1)], &[none(), none()], &[rq(1)], &[0b11], false));
+    assert_eq!(c.violations.iter().map(|v| v.cycle).collect::<Vec<_>>(), vec![1, 2]);
+}
+
+#[test]
+fn a_monitor_that_was_never_reset_starts_idle_and_numbers_its_samples_from_one() {
+    let mut c = Checker::new(cfg());
+    c.finish();
+    assert!(c.violations.is_empty(), "nothing held");
+    let mut c = Checker::new(cfg());
+    c.sample(false, &WbM { lock: true, ..m(false, false) }, &none(), &X);
+    smp(&mut c, &m(false, false), &none());
+    c.sample(false, &WbM { lock: true, ..m(false, false) }, &none(), &X);
+    assert_eq!(c.violations.iter().map(|v| v.cycle).collect::<Vec<_>>(), vec![1, 3]);
+    // no stall is counted yet: SYS-1 comes at the (timeout + 1)-th stalled sample
+    for timeout in [1u32, 4] {
+        let mut k = cfg();
+        k.timeout = timeout;
+        let mut c = Checker::new(k);
+        let mut first = None;
+        for i in 0..20u32 {
+            smp(&mut c, &req(0, false), &none());
+            if first.is_none() && count(&c, Rule::Timeout) > 0 {
+                first = Some(i);
+            }
+        }
+        assert_eq!(first, Some(timeout), "timeout {timeout}");
+    }
+    // the data width message states the width in bits
+    let mut c = Checker::new(WbCfg { data_bytes: 3, ..cfg() });
+    smp(&mut c, &m(false, false), &none());
+    assert!(c.violations[0].msg.starts_with("data width is 24 bits"), "{}", c.violations[0].msg);
+}
+
+#[test]
+fn reset_clears_each_piece_of_state_immediately() {
+    // the previous sample: the cycle tag of the cycle before the reset is not compared with the first cycle after it
+    let mut c = fresh(cfg());
+    smp(&mut c, &WbM { tgc: 1, ..m(true, false) }, &none());
+    rst(&mut c, 2);
+    smp(&mut c, &WbM { tgc: 2, ..m(true, false) }, &none());
+    assert_eq!(count(&c, Rule::CycleTagChange), 0, "{:?}", names(&c));
+    // a held request is forgotten at once
+    let mut c = fresh(cfg());
+    smp(&mut c, &req(0, false), &none());
+    rst(&mut c, 2);
+    c.finish();
+    assert_eq!(count(&c, Rule::OutstandingAtEnd), 0);
+    // the stall count restarts
+    for timeout in [1u32, 3] {
+        let mut k = cfg();
+        k.timeout = timeout;
+        let mut c = fresh(k);
+        for _ in 0..timeout {
+            smp(&mut c, &req(0, false), &none());
+        }
+        rst(&mut c, 2);
+        smp(&mut c, &req(0, false), &none());
+        assert_eq!(count(&c, Rule::Timeout), 0, "timeout {timeout}: {:?}", names(&c));
+    }
+    // every reset period has its first sample exempt and its first edge afterwards checked
+    let mut c = fresh(cfg());
+    rst(&mut c, 2);
+    c.sample(false, &m(true, false), &none(), &X);
+    assert_eq!(count(&c, Rule::ResetNotNegated), 1, "{:?}", names(&c));
+}
+
+#[test]
+fn a_burst_ends_with_the_cycle_the_error_the_retry_or_the_reset() {
+    let inc = |adr: u64| WbM { cti: CTI_INC, ..req(adr, false) };
+    let classic = WbM { cti: CTI_CLASSIC, ..req(90, false) };
+    // CYC negated inside the burst: reported, and the burst is over
+    let mut c = fresh(cfg());
+    smp(&mut c, &inc(3), &ack());
+    smp(&mut c, &m(false, false), &none());
+    smp(&mut c, &classic, &ack());
+    assert_eq!(count(&c, Rule::BurstNotEnded), 1, "{:?}", names(&c));
+    // an error / retry while the burst is open and no request is presented (standard mode, anticipated termination)
+    for t in [WbS { err: true, ..none() }, WbS { rty: true, ..none() }] {
+        let mut c = fresh(cfg());
+        smp(&mut c, &inc(3), &ack());
+        smp(&mut c, &m(true, false), &t);
+        assert_eq!(c.stats.anticipated, 1);
+        smp(&mut c, &classic, &ack());
+        assert!(c.violations.is_empty(), "{:?}", names(&c));
+    }
+    // an acknowledge without a request does not end it
+    let mut c = fresh(cfg());
+    smp(&mut c, &inc(3), &ack());
+    smp(&mut c, &m(true, false), &ack());
+    smp(&mut c, &classic, &ack());
+    assert_eq!(count(&c, Rule::BurstNotEnded), 1);
+}
+
+#[test]
+fn a_pipelined_interface_that_is_idle_is_not_busy() {
+    let mut k = cfg();
+    k.pipelined = true;
+    k.timeout = 3;
+    let mut c = fresh(k);
+    for _ in 0..12 {
+        smp(&mut c, &m(false, false), &none());
+    }
+    assert_eq!(count(&c, Rule::Timeout), 0);
 }

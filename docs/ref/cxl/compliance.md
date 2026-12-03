@@ -33,7 +33,7 @@ Rule IDs are those of `rules.md`; evidence names the negative-test gate (`tests/
 | 14.4.2 | CRC Error Injection RETRY_PHY_REINIT | covered | CXL-RT7 CXL-RT8 | tests/negatives.rs RetryEscalation | CRC error injection until RETRY_PHY_REINIT (retrain request after MAX_NUM_RETRY) |
 | 14.4.3 | CRC Error Injection RETRY_ABORT | oos |  |  | RETRY_ABORT (link down after MAX_NUM_PHY_REINIT retrains) is not modelled: RT8 covers only the retrain request after MAX_NUM_RETRY (14.4.2) |
 | 14.5 | ARB/MUX | covered | CXL-AM1 CXL-AM3 CXL-AM16 | tests/negatives.rs; run_all.sh rr68 rr256 rrl256 | ARB/MUX tests |
-| 14.5.1 | Reset to Active Transition | covered | CXL-AM3 CXL-AM4 CXL-AM5 | tests/negatives.rs; run_all.sh rr68 rr256 rrl256; run_all.sh m68 (FAIL:CXL-AM4 via RTL fault, FAIL:CXL-AM1) | Reset to Active transition |
+| 14.5.1 | Reset to Active Transition | covered | CXL-AM3 CXL-AM4 CXL-AM5 | tests/negatives.rs; run_all.sh rr68 rr256 rrl256; run_all.sh m68 (FAIL:CXL-AM1) | Reset to Active transition |
 | 14.5.2 | ARB/MUX Multiplexing | covered | CXL-AM16 CXL-AM17 CXL-AM23 | tests/armux.rs; run_all.sh rr256 (CXL.io and CXL.cachemem multiplexed) | ARB/MUX multiplexing |
 | 14.5.3 | Active to L1.x Transition (If Applicable) | covered | CXL-AM6 CXL-AM7 CXL-AM8 CXL-AM9 CXL-AM10 CXL-AM12 | tests/negatives.rs, tests/limits.rs | Active to L1.x transition |
 | 14.5.4 | L1.x State Resolution (If Applicable) | covered | CXL-AM15 CXL-AM16 CXL-AM24 | tests/negatives.rs SyncResolution | L1.x state resolution (Tables 5-3, 5-4) |

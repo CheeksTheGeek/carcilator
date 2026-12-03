@@ -35,7 +35,7 @@ MAP = {
     '14.4.2': (C, ['CXL-RT7', 'CXL-RT8'], 'tests/negatives.rs RetryEscalation', 'CRC error injection until RETRY_PHY_REINIT (retrain request after MAX_NUM_RETRY)'),
     '14.4.3': (O, [], '', 'RETRY_ABORT (link down after MAX_NUM_PHY_REINIT retrains) is not modelled: RT8 covers only the retrain request after MAX_NUM_RETRY (14.4.2)'),
     '14.5': (C, ['CXL-AM1', 'CXL-AM3', 'CXL-AM16'], RUN_LINK, 'ARB/MUX tests'),
-    '14.5.1': (C, ['CXL-AM3', 'CXL-AM4', 'CXL-AM5'], RUN_LINK + '; run_all.sh m68 (FAIL:CXL-AM4 via RTL fault, FAIL:CXL-AM1)', 'Reset to Active transition'),
+    '14.5.1': (C, ['CXL-AM3', 'CXL-AM4', 'CXL-AM5'], RUN_LINK + '; run_all.sh m68 (FAIL:CXL-AM1)', 'Reset to Active transition'),
     '14.5.2': (C, ['CXL-AM16', 'CXL-AM17', 'CXL-AM23'], 'tests/armux.rs; run_all.sh rr256 (CXL.io and CXL.cachemem multiplexed)', 'ARB/MUX multiplexing'),
     '14.5.3': (C, ['CXL-AM6', 'CXL-AM7', 'CXL-AM8', 'CXL-AM9', 'CXL-AM10', 'CXL-AM12'], 'tests/negatives.rs, tests/limits.rs', 'Active to L1.x transition'),
     '14.5.4': (C, ['CXL-AM15', 'CXL-AM16', 'CXL-AM24'], 'tests/negatives.rs SyncResolution', 'L1.x state resolution (Tables 5-3, 5-4)'),

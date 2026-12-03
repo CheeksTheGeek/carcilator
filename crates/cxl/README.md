@@ -60,3 +60,6 @@ corrupts the n-th 68B frame (recovered by retry: a PASS run).
    model and a corrupted ALMP is not recovered. 256B flits have no CRC in the model, so no 256B retry. `RT7 / RT8` (timeout, escalation) are checker-level negatives and at-limit
    pairs, not on-wire Carcilator runs: the on-wire RT run is RT5 (RETRY.Ack echo) with a corrupted frame.
 9. Mutation: 10 equivalent mutants and 30 `:on` mutants of fail-only rules, each explained in `docs/ref/cxl/mutation.md`.
+10. On-wire coverage by rule family: every family has Carcilator fault runs except that CXL-AM4 (Upstream Port speaks first) races the host and is a checker-level negative only, and
+    the RTL device itself only originates faults of FB (1), AM (3), DV / CM / XF (5 to 10); the IO, CA, LL, FL, RT, DV18 runs inject the fault in the Rust model on the other
+    side. The seed (+SEED) moves the addresses, chunks and data of the programs and the corrupted frames of the seed sweep in the Rust tests; the RTL link-up runs ignore it.

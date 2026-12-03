@@ -38,7 +38,6 @@ RUNS=(
   "l256|PASS||almps_dn>=1,almps_up>=1"
   "m68|FAIL:CXL-FB1|+FAULT=1"
   "m68|FAIL:CXL-AM1|+FAULT=3"
-  "m68|FAIL:CXL-AM4|+FAULT=2"
   "rr256|PASS|+CXL_PROG=2 +CXL_DEVTYPE=1|cfg>=30,cache_flows>=3"
   "rr256|PASS|+CXL_PROG=2 +CXL_DEVTYPE=3|cfg>=30,mem_wr>=13,mem_rd>=18,mailbox>=1"
   "rr256|FAIL:CXL-DV18|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_FAULT_UP=cache_on_t3"

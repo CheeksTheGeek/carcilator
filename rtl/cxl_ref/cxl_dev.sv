@@ -6,7 +6,7 @@
 // Written from the CXL Specification 4.0 (6.4 link training, 5 ARB/MUX, 4.2 / 4.3 link layers), independently of the Rust model; the two meet on the link interface and the
 // checkers of crates/cxl judge the device's beats. +FAULT=n (parameter FAULT) makes the device break one rule:
 //    1  symbol 11 of every modified TS is 1Fh (Vendor ID byte)                                      CXL-FB1
-//    2  the Upstream Port starts its Active exchange before the Downstream Port has spoken          CXL-AM4
+//    2  the Upstream Port starts its Active exchange without waiting for the Downstream Port (a race with the host: not on the run matrix)
 //    3  (68B) the fourth copy of the ALMP DWORD differs                                             CXL-AM1
 //    4  the device echoes a different CXL.mem enable in its Phase 2 TS2                             CXL-FB5
 //    5  (256B CXL.mem) the HDM decoder gives a DPA with bit 6 flipped                              CXL-DV8

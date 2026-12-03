@@ -163,6 +163,7 @@ struct Host {
     seed: u64,
     stat: bool,
     dt: u8,
+    t_end: Ps,
 }
 
 struct Dev {
@@ -281,6 +282,7 @@ impl Host {
             seed,
             stat,
             dt: 2,
+            t_end: 0,
         }
     }
 
@@ -381,6 +383,9 @@ impl Host {
             return;
         }
         let Some(op) = self.q.pop_front() else {
+            if self.t_end == 0 && self.mem_phase_done && (self.dt == 1 || self.mailbox_ok) {
+                self.t_end = now;
+            }
             if !self.mem_phase_done {
                 match self.mem_script.pop() {
                     Some(Item::Mem(hpa, wr)) => self.issue_mem(h, hpa, wr),
@@ -397,7 +402,7 @@ impl Host {
                     }
                     None => self.mem_phase_done = true,
                 }
-            } else if self.stat || ((self.dt == 1 || self.mailbox_ok) && (self.dt == 3 || self.cache_done >= 3)) {
+            } else if self.stat || ((self.dt == 1 || self.mailbox_ok) && (self.cache_done >= 3 || self.dt == 3 && now > self.t_end + 30_000_000)) {
                 self.finish = true;
             }
             return;
@@ -861,7 +866,7 @@ impl Dev {
             if self.cache_t0 == 0 {
                 self.cache_t0 = now;
             }
-            if (self.dt == 3 && !f.cache_on_t3) || now < self.cache_t0 + 2_000_000 || (self.dt == 2 && !self.regs.committed(1)) {
+            if (self.dt == 3 && !f.cache_on_t3) || now < self.cache_t0 + 2_000_000 || (self.dt != 1 && !self.regs.committed(1)) {
                 return;
             }
             let mut r = Msg::new(Kind::D2hReq);

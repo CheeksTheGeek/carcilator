@@ -118,7 +118,7 @@ pub const MATRIX: &[Case] = &[
     (2, true, "", "dv_no_hdm", &[], &[], "CXL-DV19"),
     (2, true, "", "cm_ndr_opcode", &[], &[], "CXL-CM7"),
     (2, true, "", "cm_tag", &[], &[], "CXL-CM9"),
-    (2, true, "devtype_3", "cache_on_t3", &[], &[], "CXL-DV18"),
+    (2, true, "devtype_3", "devtype_3,cache_on_t3", &[], &[], "CXL-DV18"),
     (2, true, "ca_go_state", "", &[], &[], "CXL-CA7"),
     (2, true, "ca_snoop_twice", "", &[], &[], "CXL-CA10"),
 ];

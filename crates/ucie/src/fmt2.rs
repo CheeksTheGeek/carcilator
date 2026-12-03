@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Format 1 (Raw) and Format 2 (68B Flit) of UCIe 4.0 section 3.3.1 / 3.3.2, with the stack identifier and protocol identifier encodings of Tables 3-2 and 3-3.
-//! These are pure encode/decode models with known-answer and negative tests (`tests/formats.rs`); they are not yet driven over the Physical Layer model, the checker or the SV reference.
+//! The encode/decode models, the PDS rules and the byte-stream deframer (`Stream2Rx`) are driven over the Physical Layer by `d2d::Adapter`, checked by `chk`, and covered by `tests/formats.rs`.
 
 use crate::d2d::{AN_ACK, AN_EXPLICIT, AN_NAK, crc16};
 
+/// Payload bytes per Format 2 flit: "The Protocol Layer sends 64B of protocol information per Flit" (UCIe 4.0 3.3.2).
 pub const F2_PAYLOAD: usize = 64;
+/// A Format 2 flit is 68 bytes: a 2-byte header, 64 bytes and a 2-byte CRC (UCIe 4.0 3.3.2).
 pub const F2_FLIT: usize = 68;
 
 /// Protocol Identifier of a PCIe / CXL flit (Table 3-2, byte 0 bits 7:6).
@@ -99,4 +101,93 @@ pub fn pds_body_ok(token: &[u8]) -> bool {
 /// The Ack/Nak encodings of byte 1 bits 5:4 are `AN_EXPLICIT`, `AN_ACK`, `AN_NAK` (the value 11b is reserved).
 pub fn an_valid(an: u8) -> bool {
     matches!(an, AN_EXPLICIT | AN_ACK | AN_NAK)
+}
+
+// ---- the Format 2 byte stream (3.3.2.1) -----------------------------------------------------------------------------------------------
+
+/// What the deframer of a Format 2 byte stream found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ev2 {
+    /// A 68B flit (header, 64 payload bytes, CRC).
+    Flit(Box<[u8; F2_FLIT]>),
+    /// A Pause of Data Stream token: its two header bytes, its length and how its zero padding was.
+    Pds { hdr: [u8; 2], len: usize, body: PdsBody },
+}
+
+/// The padding of a PDS token (3.3.2.1: header, zeros to the next 64B multiple, two more 64B chunks of zeros, then zeros up to a 256B multiple).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdsBody {
+    Zero,
+    /// A nonzero byte inside the token that does not start a flit.
+    NonZero,
+    /// Data starts at a 64B boundary before the end of the token: the token is shorter than required (the data is not part of the token).
+    Short,
+}
+
+/// Deframer of the Format 2 byte stream, used by the receiving Adapter and by the checker. Bytes are pushed as they arrive from the Physical Layer; `next` yields flits and PDS
+/// tokens. `off` is the number of bytes since the last 256B boundary of the stream (0 at the start of a data stream and after a PDS token).
+#[derive(Clone, Debug)]
+pub struct Stream2Rx {
+    buf: std::collections::VecDeque<u8>,
+    pub off: usize,
+    pub retry: bool,
+    /// The sequence number field a PDS header has at this point (`pds_seq_field` of the partner's NEXT_TX_FLIT_SEQ_NUM); the consumer sets it between two `next` calls.
+    pub expected: u8,
+}
+
+impl Stream2Rx {
+    pub fn new(retry: bool) -> Stream2Rx {
+        Stream2Rx { buf: std::collections::VecDeque::new(), off: 0, retry, expected: 0 }
+    }
+
+    pub fn push(&mut self, data: &[u8]) {
+        self.buf.extend(data.iter().copied());
+    }
+
+    /// Forget a partial flit: "the Adapter must discard any partially received 68B Flits after state change" (3.3.2.1, Retrain).
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.off = 0;
+    }
+
+    pub fn next(&mut self) -> Option<Ev2> {
+        if self.buf.len() < 2 {
+            return None;
+        }
+        let (b0, b1) = (self.buf[0], self.buf[1]);
+        if is_pds(b0, b1, self.retry, false, self.expected) {
+            let len = pds_len(self.off);
+            if self.buf.len() < len {
+                return None;
+            }
+            // `pad_end`: index of the first byte after the header padding (the 64B boundary after the header)
+            let pad_end = (self.off + 2).div_ceil(64) * 64 - self.off;
+            let mut body = PdsBody::Zero;
+            let mut used = len;
+            for i in 2..len {
+                if self.buf[i] != 0 {
+                    // a flit starts at a 64B boundary after the padding (one byte later when its byte 0 is zero: an Ack flit): the token ends there
+                    if i >= pad_end && (i - pad_end) % 64 <= 1 {
+                        used = i - (i - pad_end) % 64;
+                        body = PdsBody::Short;
+                    } else {
+                        body = PdsBody::NonZero;
+                    }
+                    break;
+                }
+            }
+            self.buf.drain(..used);
+            self.off = 0;
+            return Some(Ev2::Pds { hdr: [b0, b1], len: used, body });
+        }
+        if self.buf.len() < F2_FLIT {
+            return None;
+        }
+        let mut f = [0u8; F2_FLIT];
+        for (i, b) in self.buf.drain(..F2_FLIT).enumerate() {
+            f[i] = b;
+        }
+        self.off = (self.off + F2_FLIT) % 256;
+        Some(Ev2::Flit(Box::new(f)))
+    }
 }

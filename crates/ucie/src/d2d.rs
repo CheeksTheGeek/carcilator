@@ -2,23 +2,27 @@
 //! The Die-to-Die Adapter (UCIe 4.0 chapter 3): the Standard 256B End Header flit (Format 3, Figures 3-14, 3-15, Tables 3-4, 3-5), the flit CRC (3.7), retry (3.8), parameter
 //! exchange (3.2.1.2: {AdvCap.Adapter} / {FinCap.Adapter}), the Adapter link state machine (RDI Active, FDI bring-up) and a protocol layer stub that supplies payload.
 //!
-//! Scope (README section 8): Format 3 with Retry for Streaming and PCIe Flit Mode, one stack, no Sequence Number Handshake Phase (both sides start at sequence number 1), Ack / Nak
-//! carried by NOP flits, payload flits carry an Explicit Sequence Number. Raw Format, 68B Flit Format, Start Header and Latency-Optimized formats are decoded by the checker only
-//! as far as `FlitFormat` names them (not generated).
+//! Scope (README section 8): Streaming with Format 1 (Raw), Format 2 (68B Flit, byte stream with PDS tokens) or Format 3 with Retry, one stack, Ack / Nak carried by NOP flits,
+//! payload flits carry an Explicit Sequence Number. The format is the Table 3-10 resolution of the two {AdvCap.Adapter} (`resolve`).
 
+use crate::fmt2::{self, Ev2, F2_FLIT, F2_PAYLOAD, Hdr2, PdsBody, Stream2Rx};
 use crate::ifc;
 use crate::phy::{Phy, RDI_ACTIVE};
 use crate::sb;
 use std::collections::VecDeque;
 
-/// Bytes of a flit.
+/// Bytes of a Standard 256B flit (UCIe 4.0 3.3.3).
 pub const FLIT: usize = 256;
 /// Payload bytes of Format 3 the Protocol Layer supplies: 3 chunks of 64B and 44B of chunk 3 (bytes 0..235).
 pub const PAYLOAD: usize = 236;
 /// Flit header bytes of Format 3 (End Header): FH B0 at 236, FH B1 at 237; DLP B2..B5 at 238..241; 10 reserved bytes; CRC0 at 252, 253, CRC1 at 254, 255.
+/// Flit Header byte 0 of Format 3 (UCIe 4.0 3.3.3, Figure 3-14, page 93: +44 of the last 64B row).
 pub const OFF_FH: usize = 236;
+/// DLP bytes 2..5 of Format 3 (UCIe 4.0 Figure 3-14).
 pub const OFF_DLP: usize = 238;
+/// First of the 10 reserved bytes of Format 3 (UCIe 4.0 Figure 3-14).
 pub const OFF_RSVD: usize = 242;
+/// CRC0 byte 0 of Format 3 (UCIe 4.0 Figure 3-14).
 pub const OFF_CRC: usize = 252;
 
 /// Protocol identifiers (Flit Header byte 0 bits 7:6) in PCIe Flit Mode / Streaming (Table 3-4).
@@ -141,12 +145,36 @@ pub const FIN_LATOPT_NO: u64 = 1 << 26;
 pub const FIN_LATOPT_OPT: u64 = 1 << 27;
 pub const FIN_MGMT: u64 = 1 << 31;
 
-/// What both modules resolve from the two {AdvCap.Adapter}: the protocol (Streaming preferred over PCIe Flit Mode), Retry when both advertise it, the Standard 256B End Header
-/// Flit Format (the format of this model), Stack 0.
+/// What both modules resolve from the two {AdvCap.Adapter}: the protocol (Streaming preferred over PCIe Flit Mode, 3.2.1.2: they are never advertised together), Retry when both
+/// advertise it and Raw Format is not negotiated, Stack 0, and the flit format of Table 3-10 (Streaming: Raw Format first, then Standard 256B End Header, then 68B) or Table 3-9
+/// (PCIe Flit Mode: Format 3). The result has the {FinCap.Adapter} bit layout; for Streaming no {FinCap.Adapter} is exchanged and each side computes this from the two AdvCaps.
 pub fn resolve(a: u64, b: u64) -> u64 {
     let c = a & b;
     let proto = if c & ADV_STREAM != 0 { ADV_STREAM } else if c & ADV_PCIE != 0 { ADV_PCIE } else { 0 };
-    proto | (c & ADV_RETRY) | (c & ADV_STACK0) | FIN_STD_END
+    if c & ADV_RAW != 0 {
+        return proto | ADV_RAW | (c & ADV_STACK0);
+    }
+    let fmt = if c & FIN_STD_END != 0 || (proto == ADV_PCIE && c & FIN_68B == 0) {
+        FIN_STD_END
+    } else if c & FIN_68B != 0 {
+        FIN_68B
+    } else {
+        0
+    };
+    proto | (c & ADV_RETRY) | (c & ADV_STACK0) | fmt
+}
+
+/// The flit format number (Table 3-6) of a resolved capability word: 1 Raw, 2 68B, 3 Standard 256B End Header, 0 none.
+pub fn fmt_of(fin: u64) -> u8 {
+    if fin & ADV_RAW != 0 {
+        1
+    } else if fin & FIN_68B != 0 {
+        2
+    } else if fin & FIN_STD_END != 0 {
+        3
+    } else {
+        0
+    }
 }
 
 /// The protocol identifier the Protocol Layer stub puts in the flit header for a resolved FinCap.
@@ -182,6 +210,15 @@ pub struct RegOp {
     pub data: u32,
 }
 
+/// Replay timeout of the retry transmitter in ticks (defined here: UCIe 4.0 3.8 requires a replay timer but gives no value).
+pub const REPLAY_TIMEOUT_TICKS: u64 = 2500;
+/// An Ack is sent after this many flits were received in order (defined here: UCIe 4.0 3.8 leaves the Ack frequency open).
+pub const ACK_EVERY: u32 = 4;
+/// An Ack is sent after this many idle ticks when flits are unacknowledged (defined here, same reason).
+pub const ACK_IDLE_TICKS: u64 = 20;
+/// Flits the retry buffer holds (defined here: UCIe 4.0 3.8 does not size it; 64 flits keep the sequence number window below half of 255).
+pub const RETRY_WINDOW: usize = 64;
+
 /// Register file of the model (UCIe 7.1.2.1): 16 dwords at register locator 0, offsets 0x00..0x3C; everything else is an Unsupported Request.
 pub const REG_DWORDS: usize = 16;
 
@@ -200,10 +237,42 @@ pub struct Counters {
     pub discards: u64,
 }
 
+/// Defects of the Format 1 / Format 2 transmitter for the negative tests and fault runs; each carries the ordinal of the flit / PDS token / word it hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum F2Flt {
+    /// The CRC of the n-th 68B flit is wrong (UC-AD8).
+    Crc(u64),
+    /// The n-th 68B payload flit has Flit Header byte 1 bits 7:6 = 10b, valid CRC (UC-AD9).
+    Hdr(u64),
+    /// The n-th PDS token has byte 0 bit 4 clear (UC-AD10).
+    PdsHdr(u64),
+    /// The n-th PDS token carries a wrong sequence number field (UC-AD11).
+    PdsSeq(u64),
+    /// The n-th PDS token ends one 64B chunk early (UC-AD12).
+    PdsShort(u64),
+    /// The n-th PDS token has a nonzero padding byte (UC-AD13).
+    PdsZero(u64),
+    /// Replays start without the PDS (UC-AD14).
+    NoPdsReplay,
+    /// At the n-th idle point the stream is not terminated with a PDS for the given number of ticks (UC-AD15).
+    NoPds(u64, u64),
+    /// Raw Format: byte 17 of the n-th 64B word is wrong (UC-AD16).
+    RawByte(u64),
+}
+
+/// What the transmit side picked.
+enum Pick {
+    Flit(Vec<u8>, Hdr),
+    /// A replay starts in a running 68B stream: the stream must first be terminated with a PDS (3.3.2.1).
+    NeedPds,
+}
+
 /// The Adapter of one die with its protocol layer stub: sends `total` payload flits and checks what it receives.
 pub struct Adapter {
     pub adv: u64,
     pub fin: u64,
+    /// The resolved flit format (1 Raw, 2 68B, 3 Standard 256B End Header) once the parameters are exchanged.
+    pub fmt: u8,
     pub lsm: Lsm,
     pub total: u64,
     pub cnt: Counters,
@@ -216,7 +285,6 @@ pub struct Adapter {
     peer_req: bool,
     rsp_sent: bool,
     tx: RetryTx,
-    cur: Option<(Vec<u8>, usize)>,
     rx_cur: Vec<u8>,
     rx_exp: u8,
     rx_last_good: u8,
@@ -257,13 +325,45 @@ pub struct Adapter {
     tk: u64,
     peer_req_tk: u64,
     pushed: bool,
+    /// Bytes on their way to the Physical Layer (all formats), the 68B stream state: bytes since the last 256B boundary, stream running (not paused by a PDS).
+    txq: VecDeque<u8>,
+    s_off: usize,
+    s_live: bool,
+    replay_first: bool,
+    rx2: Stream2Rx,
+    raw_tx: u64,
+    raw_rxn: u64,
+    raw_buf: Vec<u8>,
+    nopds_until: u64,
+    pub flt2: Option<F2Flt>,
+    /// Bursty Protocol Layer stub (ticks on / ticks off, 0: always has data); 700 for Format 2 so that PDS tokens occur mid-run.
+    pub stub_gap: u64,
+    /// 68B flits and PDS tokens sent / received, bad PDS tokens received, Raw words received wrongly.
+    pub f2_tx: u64,
+    pub pds_tx: u64,
+    pub pds_rx: u64,
+    pub pds_err: u64,
+    pub raw_bad: u64,
+    pds_seen: u64,
 }
 
 impl Adapter {
     pub fn new(total: u64) -> Adapter {
+        Adapter::with_format(total, 3)
+    }
+
+    /// An Adapter that advertises the flit format `fmt` (1 Raw, 2 68B, 3 Standard 256B End Header) for Streaming (Table 3-10). Raw is advertised together with Retry: Raw wins and
+    /// Retry is then not enabled (3.2.1.2).
+    pub fn with_format(total: u64, fmt: u8) -> Adapter {
+        let f = match fmt {
+            1 => ADV_RAW,
+            2 => FIN_68B,
+            _ => FIN_STD_END,
+        };
         Adapter {
-            adv: ADV_STREAM | ADV_PCIE | ADV_RETRY | ADV_STACK0,
+            adv: ADV_STREAM | ADV_RETRY | ADV_STACK0 | f,
             fin: 0,
+            fmt: 0,
             lsm: Lsm::Reset,
             total,
             cnt: Counters::default(),
@@ -276,7 +376,6 @@ impl Adapter {
             peer_req: false,
             rsp_sent: false,
             tx: RetryTx { next: 1, window: VecDeque::new(), replay: None },
-            cur: None,
             rx_cur: Vec::new(),
             rx_exp: 1,
             rx_last_good: 0,
@@ -311,6 +410,23 @@ impl Adapter {
             tk: 0,
             peer_req_tk: 0,
             pushed: false,
+            txq: VecDeque::new(),
+            s_off: 0,
+            s_live: false,
+            replay_first: false,
+            rx2: Stream2Rx::new(true),
+            raw_tx: 0,
+            raw_rxn: 0,
+            raw_buf: Vec::new(),
+            nopds_until: 0,
+            flt2: None,
+            stub_gap: if fmt == 2 { 700 } else { 0 },
+            f2_tx: 0,
+            pds_tx: 0,
+            pds_rx: 0,
+            pds_err: 0,
+            raw_bad: 0,
+            pds_seen: 0,
         }
     }
 
@@ -319,7 +435,7 @@ impl Adapter {
     }
 
     pub fn done(&self) -> bool {
-        self.is_active() && self.cnt.payload_tx >= self.total && self.tx.window.is_empty() && self.cnt.payload_rx_ok >= self.total
+        self.is_active() && self.cnt.payload_tx >= self.total && self.tx.window.is_empty() && self.txq.is_empty() && self.cnt.payload_rx_ok >= self.total
     }
 
     fn send_msg(phy: &mut Phy, name: &str, info: u16, data: Option<u64>) {
@@ -375,11 +491,17 @@ impl Adapter {
                     && !self.fin_sent
                 {
                     self.fin = resolve(self.adv, pa);
-                    Self::send_msg(phy, "FinCap.Adapter", 0, Some(self.flt_fin.unwrap_or(self.fin)));
+                    self.fmt = fmt_of(self.fin);
+                    self.rx2.retry = self.fin & ADV_RETRY != 0;
+                    // Streaming: no {FinCap.Adapter} is exchanged, each side resolves from the two AdvCaps (3.2.1.2, Table 3-10)
+                    if self.fin & ADV_STREAM == 0 || self.flt_fin.is_some() {
+                        Self::send_msg(phy, "FinCap.Adapter", 0, Some(self.flt_fin.unwrap_or(self.fin)));
+                    }
                     self.fin_sent = true;
                 }
-                if let (Some(pf), true) = (self.peer_fin, self.fin_sent) {
-                    if pf != self.fin {
+                let streaming = self.fin & ADV_STREAM != 0;
+                if self.fin_sent && (streaming || self.peer_fin.is_some()) {
+                    if !streaming && self.peer_fin != Some(self.fin) {
                         self.mismatch = true;
                     }
                     // FDI bring-up: the Protocol Layer stub requests Active at once
@@ -475,18 +597,34 @@ impl Adapter {
         self.reg_q.is_empty() && self.reg_out.is_empty()
     }
 
-    fn ctl_flit(&self, an: u8, s: u8) -> [u8; FLIT] {
-        build(&[], Hdr { pid: PID_NOP, stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an, seq: s })
+    fn ctl_flit(&self, an: u8, s: u8) -> (Vec<u8>, Hdr) {
+        (Vec::new(), Hdr { pid: PID_NOP, stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an, seq: s })
+    }
+
+    /// Payload bytes of a flit of the resolved format (236 for Format 3, 64 for Format 2).
+    fn plen(&self) -> usize {
+        if self.fmt == 2 { F2_PAYLOAD } else { PAYLOAD }
+    }
+
+    fn pay_hdr(&self, s: u8) -> Hdr {
+        Hdr { pid: pid_of(self.fin), stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s }
     }
 
     /// Choose the next flit to send, if any.
-    fn pick(&mut self) -> Option<[u8; FLIT]> {
-        let fin = self.fin;
+    fn pick(&mut self) -> Option<Pick> {
         if let Some(n) = self.nak_pending.take() {
             self.cnt.naks_tx += 1;
-            return Some(self.ctl_flit(AN_NAK, prev_seq(n)));
+            let (p, h) = self.ctl_flit(AN_NAK, prev_seq(n));
+            return Some(Pick::Flit(p, h));
         }
         if let Some(mut i) = self.tx.replay {
+            if self.replay_first {
+                self.replay_first = false;
+                // 3.3.2.1: "A PDS must be inserted when Retry is triggered ... before the Transmitter begins replaying the Flits"
+                if self.fmt == 2 && self.s_live && self.flt2 != Some(F2Flt::NoPdsReplay) {
+                    return Some(Pick::NeedPds);
+                }
+            }
             if self.flt_replay_skip && i == 0 {
                 i = 1;
                 self.flt_replay_skip = false;
@@ -494,7 +632,7 @@ impl Adapter {
             if let Some((s, p)) = self.tx.window.get(i).cloned() {
                 self.tx.replay = Some(i + 1);
                 self.cnt.replays += 1;
-                return Some(build(&p, Hdr { pid: pid_of(fin), stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s }));
+                return Some(Pick::Flit(p, self.pay_hdr(s)));
             }
             self.tx.replay = None;
         }
@@ -508,21 +646,34 @@ impl Adapter {
                     s = next_seq(s);
                 }
             }
-            return Some(self.ctl_flit(AN_ACK, s));
+            let (p, h) = self.ctl_flit(AN_ACK, s);
+            return Some(Pick::Flit(p, h));
         }
-        if self.cnt.payload_tx < self.total && self.tx.window.len() < 64 {
+        if self.cnt.payload_tx < self.total && self.tx.window.len() < RETRY_WINDOW && self.stub_ready() {
             let mut s = self.tx.next;
             if self.flt_skip_seq_at == Some(self.cnt.payload_tx) {
                 s = next_seq(s);
                 self.tx.next = s;
             }
             self.tx.next = next_seq(s);
-            let p = stub_payload(s);
+            let n = self.plen();
+            let p: Vec<u8> = (0..n).map(|j| stub_byte(s, j)).collect();
             self.tx.window.push_back((s, p.clone()));
             self.cnt.payload_tx += 1;
-            return Some(build(&p, Hdr { pid: pid_of(fin), stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s }));
+            return Some(Pick::Flit(p, self.pay_hdr(s)));
         }
         None
+    }
+
+    /// The Protocol Layer stub's valid window: with `stub_gap` set it has data for `stub_gap` ticks, then none for `stub_gap` ticks (bursty traffic: the 68B stream pauses with PDS tokens).
+    fn stub_ready(&self) -> bool {
+        self.stub_gap == 0 || (self.tk / self.stub_gap) % 2 == 0
+    }
+
+    /// Start a replay of the retry buffer (a Nak or the replay timeout).
+    fn start_replay(&mut self) {
+        self.tx.replay = Some(0);
+        self.replay_first = true;
     }
 
     /// Free the retry buffer up to and including sequence number `upto`.
@@ -545,17 +696,36 @@ impl Adapter {
         }
     }
 
+    fn crc_bad(&mut self) {
+        self.cnt.crc_err += 1;
+        self.cnt.discards += 1;
+        if !self.nak_sched {
+            self.nak_pending = Some(self.rx_exp);
+            self.nak_sched = true;
+        }
+    }
+
     fn on_flit(&mut self, f: &[u8; FLIT]) {
         if !crc_ok(f) {
-            self.cnt.crc_err += 1;
-            self.cnt.discards += 1;
-            if !self.nak_sched {
-                self.nak_pending = Some(self.rx_exp);
-                self.nak_sched = true;
-            }
+            self.crc_bad();
             return;
         }
         let h = Hdr::parse(f);
+        self.rx_hdr(h, &|s| (0..PAYLOAD).all(|j| f[j] == stub_byte(s, j)));
+    }
+
+    fn on_flit2(&mut self, f: &[u8; F2_FLIT]) {
+        if !fmt2::crc_ok2(f) {
+            self.crc_bad();
+            return;
+        }
+        let h2 = fmt2::parse2(f);
+        let h = Hdr { pid: h2.pid, stack: h2.stack, dlp_kind: false, ftype: FT_PAYLOAD, an: h2.an, seq: h2.seq };
+        self.rx_hdr(h, &|s| (0..F2_PAYLOAD).all(|j| f[2 + j] == stub_byte(s, j)));
+    }
+
+    /// A good flit (CRC passed): Ack / Nak handling and the sequence number check; `payload_ok(s)` compares the payload with the stub's bytes of sequence number `s`.
+    fn rx_hdr(&mut self, h: Hdr, payload_ok: &dyn Fn(u8) -> bool) {
         if h.is_nop() {
             match h.an {
                 AN_ACK => {
@@ -567,7 +737,7 @@ impl Adapter {
                     // S = N - 1: everything up to S is acknowledged, replay from N
                     self.release(h.seq);
                     if !self.tx.window.is_empty() {
-                        self.tx.replay = Some(0);
+                        self.start_replay();
                     }
                     self.replay_timer = 0;
                 }
@@ -579,8 +749,7 @@ impl Adapter {
             return;
         }
         if h.seq == self.rx_exp {
-            let ok = (0..PAYLOAD).all(|j| f[j] == stub_byte(h.seq, j));
-            if ok {
+            if payload_ok(h.seq) {
                 self.cnt.payload_rx_ok += 1;
             } else {
                 self.cnt.payload_bad += 1;
@@ -589,7 +758,7 @@ impl Adapter {
             self.rx_exp = next_seq(h.seq);
             self.nak_sched = false;
             self.rx_since_ack += 1;
-            if self.rx_since_ack >= 4 {
+            if self.rx_since_ack >= ACK_EVERY {
                 self.ack_pending = true;
             }
         } else {
@@ -600,6 +769,53 @@ impl Adapter {
             } else if !self.nak_sched {
                 self.nak_pending = Some(self.rx_exp);
                 self.nak_sched = true;
+            }
+        }
+    }
+
+    /// Bytes of the Physical Layer in ACTIVE: Format 1 (64B words of the Protocol Layer stub), Format 2 (byte stream: 68B flits and PDS tokens), Format 3 (256B flits).
+    fn rx_bytes(&mut self, c: &[u8]) {
+        match self.fmt {
+            1 => {
+                self.raw_buf.extend_from_slice(c);
+                while self.raw_buf.len() >= 64 {
+                    let k = self.raw_rxn;
+                    let ok = (0..64).all(|j| self.raw_buf[j] == raw_byte(k, j));
+                    self.raw_buf.drain(..64);
+                    self.raw_rxn += 1;
+                    if ok {
+                        self.cnt.payload_rx_ok += 1;
+                    } else {
+                        self.raw_bad += 1;
+                        self.cnt.payload_bad += 1;
+                    }
+                }
+            }
+            2 => {
+                self.rx2.push(c);
+                loop {
+                    self.rx2.expected = fmt2::pds_seq_field(self.rx_exp);
+                    match self.rx2.next() {
+                        Some(Ev2::Flit(f)) => self.on_flit2(&f),
+                        Some(Ev2::Pds { body, .. }) => {
+                            self.pds_rx += 1;
+                            if body != PdsBody::Zero {
+                                // "it is permitted to map a PDS error to Link Retrain" (3.3.2.1): counted, the stream resumes at the end of the token
+                                self.pds_err += 1;
+                            }
+                        }
+                        None => break,
+                    }
+                }
+            }
+            _ => {
+                self.rx_cur.extend_from_slice(c);
+                while self.rx_cur.len() >= FLIT {
+                    let mut f = [0u8; FLIT];
+                    f.copy_from_slice(&self.rx_cur[..FLIT]);
+                    self.rx_cur.drain(..FLIT);
+                    self.on_flit(&f);
+                }
             }
         }
     }
@@ -616,95 +832,204 @@ impl Adapter {
         ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }, irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent , stallreq: false, stallack: false }
     }
 
+    /// Append a 68B flit to the stream.
+    fn put2(&mut self, p: &[u8], h: Hdr) {
+        let mut f = fmt2::build2(p, Hdr2 { pid: h.pid, stack: h.stack, pds: false, an: h.an, seq: h.seq });
+        self.cnt.flits_tx += 1;
+        self.f2_tx += 1;
+        let n = self.cnt.flits_tx;
+        match self.flt2 {
+            Some(F2Flt::Crc(k)) if n >= k && h.an == AN_EXPLICIT => {
+                f[66] ^= 1;
+                self.flt2 = None;
+            }
+            Some(F2Flt::Hdr(k)) if n >= k && !h.is_nop() => {
+                f[1] = (f[1] & 0x3f) | 0x80;
+                let c = crc16(&f[..66]);
+                f[66] = c as u8;
+                f[67] = (c >> 8) as u8;
+                self.flt2 = None;
+            }
+            _ => {}
+        }
+        self.txq.extend(f);
+        self.idle_ticks = 0;
+        self.s_off = (self.s_off + F2_FLIT) % 256;
+        self.s_live = true;
+    }
+
+    /// Terminate the 68B stream with a PDS token (3.3.2.1): header, zeros to the next 64B multiple, two more 64B chunks of zeros, zeros up to a 256B multiple.
+    fn put_pds(&mut self) {
+        self.pds_tx += 1;
+        let k = self.pds_tx;
+        let mut t = fmt2::pds_token(self.s_off, fmt2::pds_seq_field(self.tx.next));
+        let pad_end = (self.s_off + 2).div_ceil(64) * 64 - self.s_off;
+        match self.flt2 {
+            Some(F2Flt::PdsHdr(n)) if k >= n => {
+                t[0] &= !0x10;
+                self.flt2 = None;
+            }
+            Some(F2Flt::PdsSeq(n)) if k >= n => {
+                t[1] ^= 0x5;
+                self.flt2 = None;
+            }
+            Some(F2Flt::PdsShort(n)) if k >= n => {
+                t.truncate(pad_end + 64);
+                self.flt2 = None;
+            }
+            Some(F2Flt::PdsZero(n)) if k >= n => {
+                t[pad_end + 5] = 0x5a;
+                self.flt2 = None;
+            }
+            _ => {}
+        }
+        self.txq.extend(t);
+        self.s_off = 0;
+        self.s_live = false;
+    }
+
+    /// Format 2: keep at least one chunk of the byte stream queued; terminate the stream with a PDS when nothing is left to send.
+    fn gen_f2(&mut self, cb: usize) {
+        let mut guard = 0;
+        while self.txq.len() < cb && guard < 8 {
+            guard += 1;
+            match self.pick() {
+                Some(Pick::Flit(p, h)) => self.put2(&p, h),
+                Some(Pick::NeedPds) => self.put_pds(),
+                None => {
+                    self.idle_ticks += 1;
+                    if self.s_live {
+                        self.pds_seen += 1;
+                        if let Some(F2Flt::NoPds(n, ticks)) = self.flt2
+                            && self.pds_seen >= n
+                        {
+                            // the stream stays unterminated for `ticks` ticks (a gap in the middle of a data stream)
+                            self.nopds_until = self.tk + ticks;
+                            self.flt2 = None;
+                        }
+                        if self.tk >= self.nopds_until {
+                            self.put_pds();
+                        }
+                    }
+                    self.idle_work();
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Format 1: the Protocol Layer stub's 64B words pass through unchanged (3.3.1); no Retry.
+    fn gen_raw(&mut self) {
+        if self.raw_tx < self.total {
+            let k = self.raw_tx;
+            let mut w: Vec<u8> = (0..64).map(|j| raw_byte(k, j)).collect();
+            if self.flt2 == Some(F2Flt::RawByte(k)) || matches!(self.flt2, Some(F2Flt::RawByte(n)) if k >= n) {
+                w[17] ^= 0x40;
+                self.flt2 = None;
+            }
+            self.txq.extend(w);
+            self.raw_tx += 1;
+            self.cnt.payload_tx += 1;
+            self.cnt.flits_tx += 1;
+        }
+    }
+
+    /// Acknowledge after a pause so the partner's window drains; the replay timeout.
+    fn idle_work(&mut self) {
+        if self.rx_since_ack > 0 && self.idle_ticks > ACK_IDLE_TICKS {
+            self.ack_pending = true;
+        }
+        if !self.tx.window.is_empty() {
+            self.replay_timer += 1;
+            if self.replay_timer > REPLAY_TIMEOUT_TICKS && self.tx.replay.is_none() {
+                self.start_replay();
+                self.replay_timer = 0;
+            }
+        }
+    }
+
+    /// Format 3: one 256B flit when the previous one has gone out.
+    fn gen_f3(&mut self) {
+        if let Some(Pick::Flit(p, h)) = self.pick() {
+            let mut f = build(&p, h);
+            self.cnt.flits_tx += 1;
+            let n = self.cnt.flits_tx;
+            let mut reseal = false;
+            if self.flt_rsvd_at == Some(n) {
+                f[245] = 1;
+                reseal = true;
+            }
+            if self.flt_seq_at.is_some_and(|k| n >= k) && !h.is_nop() {
+                self.flt_seq_at = None;
+                // the flit goes out with a sequence number 7 ahead (header only: the retry buffer keeps the right one, the partner Naks the gap and the flit is replayed)
+                let s = (0..7).fold(h.seq, |s, _| next_seq(s));
+                f[OFF_FH] = (f[OFF_FH] & 0xf0) | (s >> 4);
+                f[OFF_FH + 1] = (f[OFF_FH + 1] & 0xf0) | (s & 0xf);
+                reseal = true;
+            }
+            if self.flt_nop_payload && h.is_nop() && n > 40 {
+                f[10] = 0x55;
+                reseal = true;
+                self.flt_nop_payload = false;
+            }
+            if self.flt_pid_at.is_some_and(|k| n >= k) && !h.is_nop() {
+                self.flt_pid_at = None;
+                f[OFF_FH] = (f[OFF_FH] & 0x3f) | (2 << 6);
+                reseal = true;
+            }
+            if self.flt_stack_at.is_some_and(|k| n >= k) && !h.is_nop() {
+                self.flt_stack_at = None;
+                f[OFF_FH] |= 0x20;
+                reseal = true;
+            }
+            if reseal {
+                seal(&mut f);
+            }
+            if self.flt_crc_at == Some(n) {
+                f[OFF_CRC] ^= 1;
+            }
+            self.txq.extend(f);
+            self.idle_ticks = 0;
+        } else if self.flt_mgmt_at.is_some_and(|m| self.cnt.flits_tx >= m) && !self.mgmt_done {
+            // an extra flit of type Management (Ack information so that the partner ignores it)
+            self.mgmt_done = true;
+            self.cnt.flits_tx += 1;
+            let f = build(&[], Hdr { pid: 1, stack: false, dlp_kind: false, ftype: FT_MGMT, an: AN_ACK, seq: 0 });
+            self.txq.extend(f);
+        } else {
+            self.idle_ticks += 1;
+            self.idle_work();
+        }
+    }
+
     pub fn data(&mut self, phy: &mut Phy) {
         self.pushed = false;
         if self.lsm != Lsm::Active || !phy.is_active() {
             return;
         }
         let cb = phy.chunk_bytes();
-        let nchunks = FLIT / cb;
         // receive
         while let Some(c) = phy.rx_chunk() {
-            self.rx_cur.extend_from_slice(&c);
-            if self.rx_cur.len() >= FLIT {
-                let mut f = [0u8; FLIT];
-                f.copy_from_slice(&self.rx_cur[..FLIT]);
-                self.rx_cur.clear();
-                self.on_flit(&f);
-            }
+            self.rx_bytes(&c);
         }
         // transmit
-        if self.cur.is_none() && phy.tx_ready() {
-            if let Some(mut f) = self.pick() {
-                self.cnt.flits_tx += 1;
-                let n = self.cnt.flits_tx;
-                let h = Hdr::parse(&f);
-                let mut reseal = false;
-                if self.flt_rsvd_at == Some(n) {
-                    f[245] = 1;
-                    reseal = true;
-                }
-                if self.flt_seq_at.is_some_and(|k| n >= k) && !h.is_nop() {
-                    self.flt_seq_at = None;
-                    // the flit goes out with a sequence number 7 ahead (header only: the retry buffer keeps the right one, the partner Naks the gap and the flit is replayed)
-                    let s = (0..7).fold(h.seq, |s, _| next_seq(s));
-                    f[OFF_FH] = (f[OFF_FH] & 0xf0) | (s >> 4);
-                    f[OFF_FH + 1] = (f[OFF_FH + 1] & 0xf0) | (s & 0xf);
-                    reseal = true;
-                }
-                if self.flt_nop_payload && h.is_nop() && n > 40 {
-                    f[10] = 0x55;
-                    reseal = true;
-                    self.flt_nop_payload = false;
-                }
-                if self.flt_pid_at.is_some_and(|k| n >= k) && !h.is_nop() {
-                    self.flt_pid_at = None;
-                    f[OFF_FH] = (f[OFF_FH] & 0x3f) | (2 << 6);
-                    reseal = true;
-                }
-                if self.flt_stack_at.is_some_and(|k| n >= k) && !h.is_nop() {
-                    self.flt_stack_at = None;
-                    f[OFF_FH] |= 0x20;
-                    reseal = true;
-                }
-                if reseal {
-                    seal(&mut f);
-                }
-                if self.flt_crc_at == Some(n) {
-                    f[OFF_CRC] ^= 1;
-                }
-                self.cur = Some((f.to_vec(), 0));
-                self.idle_ticks = 0;
-            } else if self.flt_mgmt_at.is_some_and(|m| self.cnt.flits_tx >= m) && !self.mgmt_done {
-                // an extra flit of type Management (Ack information so that the partner ignores it)
-                self.mgmt_done = true;
-                self.cnt.flits_tx += 1;
-                let f = build(&[], Hdr { pid: 1, stack: false, dlp_kind: false, ftype: FT_MGMT, an: AN_ACK, seq: 0 });
-                self.cur = Some((f.to_vec(), 0));
-            } else {
-                self.idle_ticks += 1;
-                // acknowledge after a pause so the partner's window drains
-                if self.rx_since_ack > 0 && self.idle_ticks > 20 {
-                    self.ack_pending = true;
-                }
-                if !self.tx.window.is_empty() {
-                    self.replay_timer += 1;
-                    if self.replay_timer > 20_000 / 8 && self.tx.replay.is_none() {
-                        self.tx.replay = Some(0);
-                        self.replay_timer = 0;
-                    }
-                }
+        let need = if self.fmt == 2 { self.txq.len() < cb } else { self.txq.is_empty() };
+        if need && phy.tx_ready() {
+            match self.fmt {
+                1 => self.gen_raw(),
+                2 => self.gen_f2(cb),
+                _ => self.gen_f3(),
             }
         }
-        if let Some((f, k)) = self.cur.as_mut()
-            && phy.tx_ready()
-        {
-            phy.tx_chunk(f[*k * cb..(*k + 1) * cb].to_vec());
+        if self.txq.len() >= cb && phy.tx_ready() {
+            let chunk: Vec<u8> = self.txq.drain(..cb).collect();
+            phy.tx_chunk(chunk);
             self.pushed = true;
-            *k += 1;
-            if *k == nchunks {
-                self.cur = None;
-            }
         }
     }
+}
+
+/// Byte `j` of the 64B word `k` of the Format 1 (Raw) Protocol Layer stub.
+pub fn raw_byte(k: u64, j: usize) -> u8 {
+    (k as u8).wrapping_add(j as u8)
 }

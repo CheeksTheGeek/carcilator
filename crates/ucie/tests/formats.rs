@@ -100,3 +100,50 @@ fn pds_token_lengths_of_figures_3_12_and_3_13() {
         assert_eq!((off + pds_len(off)) % 256, 0);
     }
 }
+
+#[test]
+fn the_deframer_reads_figure_3_12_and_3_13_streams() {
+    // Figure 3-12: one flit, then the PDS token at offset 68 (188 bytes of token)
+    let mut s = Stream2Rx::new(true);
+    let f = build2(&pay(), Hdr2 { pid: 1, stack: false, pds: false, an: AN_EXPLICIT, seq: 1 });
+    s.push(&f);
+    s.push(&pds_token(68, pds_seq_field(2)));
+    s.expected = pds_seq_field(2);
+    assert_eq!(s.next(), Some(Ev2::Flit(Box::new(f))));
+    match s.next() {
+        Some(Ev2::Pds { len, body, .. }) => assert_eq!((len, body), (188, PdsBody::Zero)),
+        e => panic!("{e:?}"),
+    }
+    assert_eq!((s.next(), s.off), (None, 0));
+    // Figure 3-13: two flits (136 bytes), token of 376 bytes
+    let mut s = Stream2Rx::new(true);
+    s.expected = pds_seq_field(3);
+    s.push(&build2(&pay(), Hdr2 { pid: 1, stack: false, pds: false, an: AN_EXPLICIT, seq: 1 }));
+    s.push(&build2(&pay(), Hdr2 { pid: 1, stack: false, pds: false, an: AN_EXPLICIT, seq: 2 }));
+    s.push(&pds_token(136, pds_seq_field(3)));
+    assert!(matches!(s.next(), Some(Ev2::Flit(_))) && matches!(s.next(), Some(Ev2::Flit(_))));
+    assert!(matches!(s.next(), Some(Ev2::Pds { len: 376, body: PdsBody::Zero, .. })));
+}
+
+#[test]
+fn the_deframer_tells_a_short_token_from_a_nonzero_one() {
+    // the token ends one chunk early and a flit follows at the 64B boundary: Short, and the flit is read after it
+    let seq = pds_seq_field(2);
+    let mut t = pds_token(0, seq);
+    t.truncate(64 + 64); // header + padding to 64, one chunk
+    let f = build2(&pay(), Hdr2 { pid: 1, stack: false, pds: false, an: AN_EXPLICIT, seq: 2 });
+    let mut s = Stream2Rx::new(true);
+    s.expected = seq;
+    s.push(&t);
+    s.push(&f);
+    s.push(&[0u8; 200]);
+    assert!(matches!(s.next(), Some(Ev2::Pds { len: 128, body: PdsBody::Short, .. })));
+    assert_eq!(s.next(), Some(Ev2::Flit(Box::new(f))));
+    // a nonzero byte in the padding is a bad body
+    let mut t = pds_token(0, seq);
+    t[10] = 1;
+    let mut s = Stream2Rx::new(true);
+    s.expected = seq;
+    s.push(&t);
+    assert!(matches!(s.next(), Some(Ev2::Pds { len: 256, body: PdsBody::NonZero, .. })));
+}

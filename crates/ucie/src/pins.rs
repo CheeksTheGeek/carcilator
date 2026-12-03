@@ -10,7 +10,7 @@
 //! UCIe 4.5.3.3) or at 8 GT/s (UI 125 ps = 1 tick); the forwarded clock changes level at the start of every UI that carries a clock edge and a receiver samples the data lanes and Valid
 //! in the tick of such an edge (the 90 degree offset of a quadrature clock is abstracted, defined here).
 
-/// One simulation tick in picoseconds.
+/// One simulation tick in picoseconds (defined here: the grid of all models; the UI of 8 GT/s is one tick, UCIe 4.0 5.1.1).
 pub const TICK_PS: u64 = 125;
 /// Ticks of one sideband UI (1250 ps at 800 MT/s, UCIe 5.13).
 pub const SB_UI_TICKS: u64 = 10;

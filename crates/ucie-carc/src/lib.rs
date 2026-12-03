@@ -239,10 +239,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words
                 )
             }
         };
@@ -350,15 +350,16 @@ impl Foreign for UcieEnv {
                 if bad >= 0 {
                     l.a_to_b.stuck.push((bad as usize, Level::Hi));
                 }
-                l.ada = Some(Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64));
-                l.adb = Some(Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64));
+                l.ada = Some(Adapter::with_format(init.param_int("TOTAL").unwrap_or(200) as u64, init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3)));
+                l.adb = Some(Adapter::with_format(init.param_int("TOTAL").unwrap_or(200) as u64, init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3)));
                 Some(l)
             } else {
                 None
             },
             phy_stats_self: (0, 0, 0, 0, 0, 0),
             ad: if init.param_int("ADAPTER").unwrap_or(1) != 0 {
-                let mut a = Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64);
+                let fmt = init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3);
+                let mut a = Adapter::with_format(init.param_int("TOTAL").unwrap_or(200) as u64, fmt);
                 // register accesses to the module: write, read back, read of another register, read of an address that does not exist
                 a.reg_access(RegOp { write: true, cfg: true, addr: 0x08, data: 0x1234_5678 });
                 a.reg_access(RegOp { write: false, cfg: true, addr: 0x08, data: 0 });
@@ -462,7 +463,7 @@ impl Foreign for UcieEnv {
             let v = self.sv_ifc;
             let f = |lo: u32, w: u32| ((v >> lo) & ((1 << w) - 1)) as u8;
             self.ifcs[2].sample(ifc::Sample { req: f(0, 4), sts: f(4, 4), irdy: v >> 8 & 1 != 0, trdy: v >> 9 & 1 != 0, rx_req: false, rx_sts: false, stallreq: false, stallack: false });
-            self.ifcs[3].sample(ifc::Sample { req: f(10, 4), sts: f(14, 4), irdy: false, trdy: false, rx_req: v >> 18 & 1 != 0, rx_sts: v >> 19 & 1 != 0 });
+            self.ifcs[3].sample(ifc::Sample { req: f(10, 4), sts: f(14, 4), irdy: false, trdy: false, rx_req: v >> 18 & 1 != 0, rx_sts: v >> 19 & 1 != 0, stallreq: false, stallack: false });
         }
         // counter traffic and its check in ACTIVE (without the adapter)
         if self.phy.is_active() {

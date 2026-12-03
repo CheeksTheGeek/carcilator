@@ -5,6 +5,7 @@
 //! Per tick the sideband is decoded before the state of the module is looked at, so a packet that ends in the tick of a state change is seen first.
 
 use crate::d2d::{self, FLIT, Hdr};
+use crate::fmt2::{self, Ev2, F2_FLIT, PdsBody, Stream2Rx};
 use crate::lane::{self, LaneMap, Lfsr};
 use crate::msg::{self, Msg};
 use crate::mutation::{limu, off};
@@ -179,6 +180,11 @@ struct Side {
     acked: u8,
     replay_next: Option<u8>,
     nak_wait: Option<(u8, u32)>,
+    /// Format 2 deframer, Format 1 word reassembly, whether the last thing on the Format 2 stream was a PDS token.
+    r2: Stream2Rx,
+    raw_buf: Vec<u8>,
+    raw_n: u64,
+    after_pds: bool,
     adv: Option<u64>,
     fin: Option<u64>,
 }
@@ -241,6 +247,10 @@ impl Side {
             acked: 255,
             replay_next: None,
             nak_wait: None,
+            r2: Stream2Rx::new(true),
+            raw_buf: Vec::new(),
+            raw_n: 0,
+            after_pds: true,
             adv: None,
             fin: None,
         }
@@ -267,6 +277,10 @@ pub struct Checker {
     pub id_windows: u64,
     pub lfsr_windows: u64,
     pub flits: u64,
+    /// 68B flits and PDS tokens, Raw words decoded from the pins.
+    pub f2_flits: u64,
+    pub pds_tokens: u64,
+    pub raw_words: u64,
 }
 
 fn partner_pat_since(partner_last: u64, p: u64) -> bool {
@@ -295,7 +309,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0 }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0 }
     }
 
     fn ps(&self) -> u64 {
@@ -710,13 +724,26 @@ impl Checker {
             return;
         }
         match m.name {
-            "AdvCap.Adapter" => self.s[i].adv = Some(data),
+            "AdvCap.Adapter" => {
+                self.s[i].adv = Some(data);
+                if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv) {
+                    let f = d2d::resolve(a0, a1);
+                    if f & d2d::ADV_STREAM != 0 {
+                        // Streaming: no FinCap is exchanged, the format follows from the two AdvCaps (Table 3-10)
+                        self.s[0].fin = Some(f);
+                        self.s[1].fin = Some(f);
+                    }
+                }
+            }
             "FinCap.Adapter" => {
                 self.s[i].fin = Some(data);
-                if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv)
-                    && data != d2d::resolve(a0, a1)
-                {
-                    self.report(Rule::AdParam, format!("module {i}: FinCap {data:08x} for AdvCap {a0:08x} / {a1:08x}"));
+                if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv) {
+                    let f = d2d::resolve(a0, a1);
+                    if f & d2d::ADV_STREAM != 0 {
+                        self.report(Rule::AdParam, format!("module {i}: FinCap {data:08x} sent although Streaming was negotiated (AdvCap {a0:08x} / {a1:08x})"));
+                    } else if data != f {
+                        self.report(Rule::AdParam, format!("module {i}: FinCap {data:08x} for AdvCap {a0:08x} / {a1:08x}"));
+                    }
                 }
             }
             _ => {}
@@ -993,6 +1020,11 @@ impl Checker {
         if st == S_MBINIT_REPAIRVAL && in_frame && d.data.known_in(g.mask()) & d.data.val() != 0 {
             vs.push((Rule::TrValid, format!("module {i}: data lanes not low during VALTRAIN")));
         }
+        // a pause in the middle of a 68B data stream (3.3.2.1: lp_valid is not de-asserted before the PDS token and its padding are through)
+        if st == S_ACTIVE && self.flit_mode && s.frame.is_none() && !s.after_pds && d2d::fmt_of(s.fin.unwrap_or(0)) == 2 && s.edges_after_frame == lim_ui("f2_idle_ui", 16) {
+            vs.push((Rule::PdsIdle, format!("module {i}: no data for {} UI in the middle of a 68B stream", s.edges_after_frame)));
+            s.after_pds = true;
+        }
         if !in_frame {
             return;
         }
@@ -1076,13 +1108,74 @@ impl Checker {
             }
             if kpos == 7 {
                 let chunk: Vec<u8> = s.act_byte.iter().take(func.len()).copied().collect();
-                s.chunks.extend_from_slice(&chunk);
-                if s.chunks.len() >= FLIT {
-                    let mut f = [0u8; FLIT];
-                    f.copy_from_slice(&s.chunks[..FLIT]);
-                    s.chunks.drain(..FLIT);
+                let fmt = d2d::fmt_of(s.fin.unwrap_or(d2d::FIN_STD_END));
+                match fmt {
+                    1 => {
+                        let mut raw_done = 0;
+                        s.raw_buf.extend_from_slice(&chunk);
+                        while s.raw_buf.len() >= 64 {
+                            let k = s.raw_n;
+                            let w: Vec<u8> = s.raw_buf.drain(..64).collect();
+                            s.raw_n += 1;
+                            raw_done += 1;
+                            if (0..64).any(|j| w[j] != d2d::raw_byte(k, j)) {
+                                vs.push((Rule::RawData, format!("module {i}: Raw word {k} differs from the Protocol Layer's bytes")));
+                            }
+                        }
+                        self.raw_words += raw_done;
+                    }
+                    2 => {
+                        s.r2.push(&chunk);
+                        self.f2_stream(i);
+                    }
+                    _ => {
+                        s.chunks.extend_from_slice(&chunk);
+                        if s.chunks.len() >= FLIT {
+                            let mut f = [0u8; FLIT];
+                            f.copy_from_slice(&s.chunks[..FLIT]);
+                            s.chunks.drain(..FLIT);
+                            self.flits += 1;
+                            self.flit(i, &f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Events of the Format 2 byte stream of module `i`.
+    fn f2_stream(&mut self, i: usize) {
+        loop {
+            let s = &mut self.s[i];
+            let next_new = if s.last_new == 0 { 1 } else { d2d::next_seq(s.last_new) };
+            s.r2.expected = fmt2::pds_seq_field(next_new);
+            s.r2.retry = s.fin.is_none_or(|f| f & d2d::ADV_RETRY != 0);
+            let off_before = s.r2.off;
+            let Some(ev) = s.r2.next() else { break };
+            match ev {
+                Ev2::Flit(f) => {
+                    let off_flit = (off_before) % 256;
                     self.flits += 1;
-                    self.flit(i, &f);
+                    self.f2_flits += 1;
+                    self.flit2(i, &f, off_flit);
+                    self.s[i].after_pds = false;
+                }
+                Ev2::Pds { hdr, body, .. } => {
+                    self.pds_tokens += 1;
+                    let (b0, b1) = (hdr[0], hdr[1]);
+                    let seq = (b0 & 0xf) << 4 | (b1 & 0xf);
+                    if b0 & 0x10 == 0 || b1 & 0xc0 != 0xc0 {
+                        self.report(Rule::PdsHdr, format!("module {i}: PDS Flit Header {b0:02x}{b1:02x}"));
+                    }
+                    if b1 & 0x30 != 0 || seq != fmt2::pds_seq_field(next_new) {
+                        self.report(Rule::PdsSeq, format!("module {i}: PDS sequence field {seq:02x}, expected {:02x}", fmt2::pds_seq_field(next_new)));
+                    }
+                    match body {
+                        PdsBody::Short => self.report(Rule::PdsLen, format!("module {i}: data resumes inside the PDS token")),
+                        PdsBody::NonZero => self.report(Rule::PdsZero, format!("module {i}: nonzero byte in a PDS token")),
+                        PdsBody::Zero => {}
+                    }
+                    self.s[i].after_pds = true;
                 }
             }
         }
@@ -1090,16 +1183,38 @@ impl Checker {
 
     /// A flit of module `i` (descrambled from its pins in ACTIVE).
     fn flit(&mut self, i: usize, f: &[u8; FLIT]) {
-        let j = 1 - i;
         if !d2d::crc_ok(f) {
             self.report(Rule::AdCrc, format!("module {i}: flit CRC"));
         }
         let h = Hdr::parse(f);
-        let fin = self.s[i].fin.or(self.s[j].fin).unwrap_or(0);
-        let nop = h.is_nop();
+        let fin = self.s[i].fin.or(self.s[1 - i].fin).unwrap_or(0);
         if f[d2d::OFF_RSVD..d2d::OFF_CRC].iter().any(|b| *b != 0) || h.an == 3 || h.ftype == d2d::FT_TEST || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
             self.report(Rule::AdHeader, format!("module {i}: flit header / reserved bytes {:02x}{:02x}", f[d2d::OFF_FH], f[d2d::OFF_FH + 1]));
         }
+        let zero = f[..d2d::PAYLOAD].iter().all(|b| *b == 0);
+        self.flit_common(i, h, zero, None);
+    }
+
+    /// A 68B flit of module `i`; `off` is the stream offset (bytes since the last 256B boundary) at which it started.
+    fn flit2(&mut self, i: usize, f: &[u8; F2_FLIT], off: usize) {
+        if !fmt2::crc_ok2(f) {
+            self.report(Rule::AdCrc2, format!("module {i}: 68B flit CRC"));
+        }
+        let (b0, b1) = (f[0], f[1]);
+        if b1 >> 6 != 0 || (b1 >> 4) & 3 == 3 {
+            self.report(Rule::AdHdr2, format!("module {i}: Format 2 flit header {b0:02x}{b1:02x}"));
+        }
+        let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        let zero = f[2..66].iter().all(|b| *b == 0);
+        self.flit_common(i, h, zero, Some(off));
+    }
+
+    /// What every format shares: Management flits, the Stack Identifier, NOP flits (Ack / Nak), payload flits with their sequence numbers and replays. `off` is the stream offset
+    /// of a Format 2 flit (a replay must start at 0).
+    fn flit_common(&mut self, i: usize, h: Hdr, payload_zero: bool, off: Option<usize>) {
+        let j = 1 - i;
+        let fin = self.s[i].fin.or(self.s[j].fin).unwrap_or(0);
+        let nop = h.is_nop();
         if h.ftype == d2d::FT_MGMT {
             self.report(Rule::MtFlit, format!("module {i}: Management flit"));
             return;
@@ -1108,7 +1223,7 @@ impl Checker {
             self.report(Rule::PrStack, format!("module {i}: Stack Identifier 1"));
         }
         if nop {
-            if f[..d2d::PAYLOAD].iter().any(|b| *b != 0) {
+            if !payload_zero {
                 self.report(Rule::AdNop, format!("module {i}: NOP flit with payload"));
             }
             match h.an {
@@ -1144,13 +1259,19 @@ impl Checker {
             }
             s.replay_next = None;
         } else if let Some(r) = s.replay_next {
-            // inside a replay: sequential, or a restart at or behind
+            // inside a replay: sequential, or a restart at or behind; flits the partner acknowledged meanwhile are not replayed (the replay goes on with the first unacknowledged one)
+            let r = if s.acked != 0 && behind(r, s.acked) { d2d::next_seq(s.acked) } else { r };
             if h.seq != r && !behind(h.seq, r) {
                 errs.push((Rule::AdReplay, format!("replay sends {} instead of {r}", h.seq)));
             }
             s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
         } else {
             // a replay flit: at or behind the Naked flit
+            if let Some(o) = off
+                && o != 0
+            {
+                errs.push((Rule::PdsReplay, format!("replay of flit {} starts {o} bytes after a 256B boundary", h.seq)));
+            }
             if let Some((n, _)) = s.nak_wait
                 && !behind(h.seq, n)
             {

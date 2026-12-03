@@ -34,6 +34,8 @@ CONFIGS=(
 NEED_CTR="rust_blocks_rx>=100,sv_blocks_rx>=100,msgs>=200,frames>=1000,id_windows>=4,lfsr_windows>=6"
 NEED_AD="rust_reg_ok>=4,sv_reg_ok>=3,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_RETRY="$NEED_AD,rust_crc_err>=1,sv_crc_err>=1,rust_replays>=1,sv_replays>=1"
+NEED_F2="$NEED_AD,f2_flits>=300,pds_tokens>=4"
+NEED_RAW="rust_reg_ok>=4,sv_reg_ok>=3,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_SELF="self_a_payload_rx>=200,self_b_payload_rx>=200,repaired_lanes>=1,flits>=400,id_windows>=5,lfsr_windows>=6"
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
 RUNS=(
@@ -113,6 +115,18 @@ RUNS=(
   "quick|FAIL:UC-FD2|+FAULT=63"
   "quick|FAIL:UC-FD3|+FAULT=64"
   "quick|FAIL:UC-FD1|+FAULT=65"
+  "quick|PASS|+UCIE_FORMAT=2|$NEED_F2"
+  "quick|PASS|+UCIE_FORMAT=2 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,f2_flits>=300,pds_tokens>=4"
+  "quick|PASS|+UCIE_FORMAT=1|$NEED_RAW"
+  "quick|FAIL:UC-AD8|+UCIE_FORMAT=2 +FAULT=80"
+  "quick|FAIL:UC-AD9|+UCIE_FORMAT=2 +FAULT=81"
+  "quick|FAIL:UC-AD10|+UCIE_FORMAT=2 +FAULT=82"
+  "quick|FAIL:UC-AD11|+UCIE_FORMAT=2 +FAULT=83"
+  "quick|FAIL:UC-AD12|+UCIE_FORMAT=2 +FAULT=84"
+  "quick|FAIL:UC-AD13|+UCIE_FORMAT=2 +FAULT=85"
+  "quick|FAIL:UC-AD14|+UCIE_FORMAT=2 +FAULT=86 +UCIE_FLIPSV=3000"
+  "quick|FAIL:UC-AD15|+UCIE_FORMAT=2 +FAULT=87"
+  "quick|FAIL:UC-AD16|+UCIE_FORMAT=1 +FAULT=88"
 )
 EXTRA_FILE="$HERE/tools/ucie/runs_extra.txt"
 if [ -f "$EXTRA_FILE" ]; then

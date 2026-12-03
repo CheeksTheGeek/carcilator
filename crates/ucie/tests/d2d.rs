@@ -104,3 +104,23 @@ fn register_accesses_over_the_sideband_complete_and_are_clean() {
     assert_eq!((res[4].0, res[4].1), (0x2_0000, 1));
     assert_eq!(l.adb.as_ref().unwrap().regs[2], 0x1234_5678);
 }
+
+#[test]
+fn format_resolution_follows_tables_3_9_and_3_10() {
+    use ucie::d2d::*;
+    let base = ADV_STREAM | ADV_RETRY | ADV_STACK0;
+    // Table 3-10: Raw Format first (and then no Retry), then Standard 256B End Header, then 68B
+    assert_eq!(fmt_of(resolve(base | ADV_RAW | FIN_STD_END, base | ADV_RAW | FIN_68B)), 1);
+    assert_eq!(resolve(base | ADV_RAW, base | ADV_RAW) & ADV_RETRY, 0);
+    assert_eq!(fmt_of(resolve(base | FIN_STD_END | FIN_68B, base | FIN_STD_END | FIN_68B)), 3);
+    assert_eq!(fmt_of(resolve(base | FIN_68B, base | FIN_68B)), 2);
+    assert_eq!(resolve(base | FIN_68B, base | FIN_68B) & ADV_RETRY, ADV_RETRY);
+    // a format only one side has is not a common format
+    assert_eq!(fmt_of(resolve(base | FIN_68B, base | FIN_STD_END)), 0);
+    // Table 3-9: PCIe Flit Mode is Format 3; 68B Flit Mode (CXL / PCIe Non-Flit, no PCIe Flit Mode) is Format 2
+    let pcie = ADV_PCIE | ADV_RETRY | ADV_STACK0;
+    assert_eq!(fmt_of(resolve(pcie, pcie)), 3);
+    assert_eq!(resolve(pcie, pcie) & ADV_STREAM, 0);
+    // Streaming wins over PCIe when both are advertised on both sides is not a legal advertisement, but the resolution is deterministic
+    assert_eq!(resolve(base | ADV_PCIE | FIN_STD_END, base | ADV_PCIE | FIN_STD_END) & ADV_PCIE, 0);
+}

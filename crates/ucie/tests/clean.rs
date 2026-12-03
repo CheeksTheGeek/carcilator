@@ -126,3 +126,60 @@ fn l1_entry_and_exit_are_clean() {
 fn l2_entry_and_exit_are_clean() {
     pm_roundtrip(RDI_L2);
 }
+
+/// Formats 1 (Raw) and 2 (68B flits with PDS tokens) over the pins, straight and reversed boards, Standard x16 / x8 and an Advanced x64 package: zero violations, every payload
+/// arrives, the PDS tokens cross the link.
+#[test]
+fn raw_and_68b_formats_are_clean() {
+    for fmt in [1u8, 2] {
+        for (g, rev) in [(Geometry::STD16, false), (Geometry::STD16, true), (Geometry::STD8, false), (Geometry::ADV64, false)] {
+            let (a, b) = cfgs(g);
+            let mut l = ucie::link::Link::new(a, b, rev);
+            l.ada = Some(ucie::d2d::Adapter::with_format(120, fmt));
+            l.adb = Some(ucie::d2d::Adapter::with_format(120, fmt));
+            let r = run_checked_ad(&mut l, 6_000_000, 120);
+            let (ca, cb) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+            assert!(r.reached, "fmt {fmt} {g:?}: not done: {:?} {:?}", ca.cnt, cb.cnt);
+            assert!(r.ids.is_empty(), "fmt {fmt} {g:?}: violations {:?}\n{}", r.ids, r.text);
+            assert_eq!((ca.fmt, cb.fmt), (fmt, fmt));
+            assert!(ca.cnt.payload_bad + cb.cnt.payload_bad == 0 && ca.pds_err + cb.pds_err == 0);
+            eprintln!("fmt {fmt} {g:?} rev {rev}: pds_tx {} {} flits {} {} replays {} {}", ca.pds_tx, cb.pds_tx, ca.f2_tx, cb.f2_tx, ca.cnt.replays, cb.cnt.replays);
+            if fmt == 2 {
+                assert!(ca.pds_tx > 0 && cb.pds_rx > 0, "no PDS token crossed the link");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_68b_format_survives_bit_errors_with_pds_before_every_replay() {
+    let (a, b) = cfgs(Geometry::STD16);
+    let mut l = ucie::link::Link::new(a, b, false);
+    l.ada = Some(ucie::d2d::Adapter::with_format(200, 2));
+    l.adb = Some(ucie::d2d::Adapter::with_format(200, 2));
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = ucie::chk::Checker::new(l.g, l.a.cfg.ms);
+    let mut armed = false;
+    let mut reached = false;
+    for _ in 0..8_000_000u64 {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if !armed && l.ada.as_ref().is_some_and(|a| a.cnt.flits_tx > 20) {
+            armed = true;
+            let t0 = l.t;
+            l.a_to_b.flips = (1..8).map(|k| (t0 + 3_000 * k, 3)).collect();
+            l.b_to_a.flips = (1..8).map(|k| (t0 + 3_500 * k, 5)).collect();
+        }
+        if l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done()) {
+            reached = true;
+            break;
+        }
+    }
+    let (ca, cb) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+    let text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(reached, "not done: {:?} {:?}", ca.cnt, cb.cnt);
+    assert!(chk.rule_ids().is_empty(), "violations {text}");
+    assert!(ca.cnt.crc_err + cb.cnt.crc_err >= 1 && ca.cnt.replays + cb.cnt.replays >= 1, "no error was seen: {:?} {:?}", ca.cnt, cb.cnt);
+    assert!(chk.pds_tokens >= 2 && chk.f2_flits >= 400, "checker decoded {} PDS tokens, {} flits", chk.pds_tokens, chk.f2_flits);
+}

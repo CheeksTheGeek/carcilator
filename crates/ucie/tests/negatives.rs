@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 use ucie::chk::Checker;
-use ucie::d2d::{self, Adapter};
+use ucie::d2d::{self, Adapter, F2Flt};
 use ucie::ifc::{self, IfcChecker, Kind, Sample};
 use ucie::lane;
 use ucie::link::Link;
@@ -76,9 +76,14 @@ fn lane_case(g: Geometry, pre: impl Fn(&mut Checker), tune: impl Fn(&mut MbTx)) 
 
 /// Two modules with adapters; `early` sets defects of the adapters before the run, `late` acts on the link once it carries flits (it gets the link).
 fn ad_case_2(early: impl FnOnce(&mut Adapter, &mut Adapter), late: impl FnOnce(&mut Link)) -> Vec<&'static str> {
+    ad_case_f(3, early, late)
+}
+
+/// The same for the flit format `fmt` (1 Raw, 2 68B, 3 Standard 256B End Header).
+fn ad_case_f(fmt: u8, early: impl FnOnce(&mut Adapter, &mut Adapter), late: impl FnOnce(&mut Link)) -> Vec<&'static str> {
     let (a, b) = cfgs(Geometry::STD16);
     let mut l = Link::new(a, b, false);
-    let (mut aa, mut ab) = (Adapter::new(200), Adapter::new(200));
+    let (mut aa, mut ab) = (Adapter::with_format(200, fmt), Adapter::with_format(200, fmt));
     early(&mut aa, &mut ab);
     l.ada = Some(aa);
     l.adb = Some(ab);
@@ -290,6 +295,22 @@ fn case(r: Rule) -> Vec<&'static str> {
         ),
         Rule::AdNop => ad_case(|a, _| a.flt_nop_payload = true),
         Rule::AdParam => ad_case(|a, _| a.flt_fin = Some(d2d::ADV_PCIE | d2d::FIN_STD_END)),
+        Rule::AdCrc2 => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::Crc(60)), |_| {}),
+        Rule::AdHdr2 => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::Hdr(60)), |_| {}),
+        Rule::PdsHdr => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::PdsHdr(3)), |_| {}),
+        Rule::PdsSeq => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::PdsSeq(3)), |_| {}),
+        Rule::PdsLen => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::PdsShort(3)), |_| {}),
+        Rule::PdsZero => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::PdsZero(3)), |_| {}),
+        Rule::PdsReplay => ad_case_f(
+            2,
+            |a, _| a.flt2 = Some(F2Flt::NoPdsReplay),
+            |l| {
+                let t0 = l.t;
+                l.a_to_b.flips = (1..40).map(|k| (t0 + 97 * k, 3)).collect();
+            },
+        ),
+        Rule::PdsIdle => ad_case_f(2, |a, _| a.flt2 = Some(F2Flt::NoPds(3, 200)), |_| {}),
+        Rule::RawData => ad_case_f(1, |a, _| a.flt2 = Some(F2Flt::RawByte(10)), |_| {}),
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
         Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
         Rule::MtFlit => ad_case(|a, _| a.flt_mgmt_at = Some(60)),

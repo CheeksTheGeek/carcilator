@@ -1518,3 +1518,9 @@ crates/amba/src/chi_nodes.rs:2087:delete:delete	crates/amba/src/chi_nodes.rs	208
 crates/amba/src/chi_nodes.rs:2083:invert:if !(matches!(op, READ_ONCE | READ_CLEAN | RE)	crates/amba/src/chi_nodes.rs	2083	invert	if matches!(op, READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | R	KILLED	short_pin_level_runs_pin_every_cycle
 crates/amba/src/chi_nodes.rs:2093:invert:if !(exp_ack)	crates/amba/src/chi_nodes.rs	2093	invert	if exp_ack {	KILLED	short_pin_level_runs_pin_every_cycle
 crates/amba/src/chi_nodes.rs:2095:delete:delete	crates/amba/src/chi_nodes.rs	2095	delete	t.phase = Ph::WaitAck;	KILLED	short_pin_level_runs_pin_every_cycle
+crates/amba/src/chi_nodes.rs:2085:lit:2->1@93	crates/amba/src/chi_nodes.rs	2085	lit	for mut f in data_flits(HN, rid, txn, COMP_DATA, resp, dbid, &data, &xdata, &[0,	KILLED	short_pin_level_runs_pin_every_cycle
+crates/amba/src/chi_nodes.rs:2096:delete:delete	crates/amba/src/chi_nodes.rs	2096	delete	t.ack_id = Some(dbid);	KILLED	short_pin_level_runs_pin_every_cycle
+crates/amba/src/chi_nodes.rs:2104:cmp:==->!=@29	crates/amba/src/chi_nodes.rs	2104	cmp	if self.lock[t.line] == Some(id) {	KILLED	short_pin_level_runs_pin_every_cycle
+crates/amba/src/chi_nodes.rs:2115:lit:7->8@78	crates/amba/src/chi_nodes.rs	2115	lit	self.htx[id].as_mut().unwrap().fwded = Some(f.fwd_state & 7);	KILLED	short_pin_level_runs_pin_every_cycle
+crates/amba/src/chi_nodes.rs:2104:invert:if !(self.lock[t.line] == Some(id))	crates/amba/src/chi_nodes.rs	2104	invert	if self.lock[t.line] == Some(id) {	KILLED	short_pin_level_runs_pin_every_cycle
+crates/amba/src/chi_nodes.rs:2115:lit:7->6@78	crates/amba/src/chi_nodes.rs	2115	lit	self.htx[id].as_mut().unwrap().fwded = Some(f.fwd_state & 7);	KILLED	short_pin_level_runs_pin_every_cycle

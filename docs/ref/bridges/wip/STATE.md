@@ -10,7 +10,7 @@ Pass-1 results (this directory; ids = file:line:kind:change, line numbers of the
 * `a12.tsv` ace.rs + chi.rs (2783): 2558 killed, 110 CFAIL, 117 survive (before the later sweeps; re-run with `--pass1 --only a12.tsv` then pass 2).
 * `b1.tsv` chi_link + chi_pin + ace_sys (1247): 1105 killed, 49 CFAIL, 93 survive (re-run after chi_link/chi_pin tests were added).
 * `b2x.tsv` ace_pin + chi_sys (merged): 2622 killed, 76 CFAIL, 396 survive (chi_sys ext_* lines are now covered by `chi_ext_logic`, not yet re-run).
-* `b3.tsv` chi_nodes: partial (run was in progress).
+* `b3.tsv` chi_nodes: 1526 of 2237 mutants run (1260 killed, 57 CFAIL, 209 survive); the run was stopped, the rest (use --new-only b3.tsv) is not run.
 
 Not done: pass 2 (`--only <survivors>` without `--pass1`, FILE_FAST binaries), triage of the ACE/CHI survivors (tests or proofs in explain_gen.py), the
 coherent results/explained files under docs/ref/bridges, the report update, and the gates (cargo test --workspace --release, clippy, tools/{amba,tilelink}/test.sh,

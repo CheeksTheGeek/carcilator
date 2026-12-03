@@ -51,28 +51,31 @@ pub const P_EXIT_REPAIR: u8 = 16;
 pub const P_RESULT: u8 = 17;
 
 /// Program labels (indices of `PROGRAM`).
-pub const L_REV_TEST: usize = 9;
-pub const L_REV_DONE: usize = 11;
-pub const L_RMB_TEST: usize = 13;
-pub const L_RMB_DEGRADE: usize = 17;
-pub const L_RMB_REPAIR: usize = 18;
-pub const L_RMB_END: usize = 19;
-pub const L_MBT_START: usize = 22;
-pub const L_SPEEDIDLE: usize = 24;
-pub const L_TXSELFCAL: usize = 25;
-pub const L_LINKSPEED: usize = 48;
-pub const L_LS_DONE: usize = 53;
-pub const L_REPAIR: usize = 54;
-pub const L_REPAIR_END: usize = 57;
-pub const L_LS_ERROR: usize = 58;
-pub const L_LS_TO_REPAIR: usize = 59;
-pub const L_LS_TO_DEGRADE: usize = 60;
+pub const L_SBFE: usize = 1;
+pub const L_REV_TEST: usize = 10;
+pub const L_REV_DONE: usize = 12;
+pub const L_RMB_TEST: usize = 14;
+pub const L_RMB_DEGRADE: usize = 18;
+pub const L_RMB_REPAIR: usize = 19;
+pub const L_RMB_END: usize = 20;
+pub const L_MBT_START: usize = 23;
+pub const L_SPEEDIDLE: usize = 25;
+pub const L_TXSELFCAL: usize = 26;
+pub const L_RXCLKCAL: usize = 27;
+pub const L_LINKSPEED: usize = 49;
+pub const L_LS_DONE: usize = 54;
+pub const L_REPAIR: usize = 55;
+pub const L_REPAIR_END: usize = 58;
+pub const L_LS_ERROR: usize = 59;
+pub const L_LS_TO_REPAIR: usize = 60;
+pub const L_LS_TO_DEGRADE: usize = 61;
 
 /// One step of the training program: the state, the request message (name), the post action.
 pub struct Step { pub state: u8, pub req: &'static str, pub post: u8 }
 
 pub const PROGRAM: &[Step] = &[
     Step { state: S_MBINIT_PARAM, req: "MBINIT.PARAM configuration req", post: P_PARAM },
+    Step { state: S_MBINIT_PARAM, req: "MBINIT.PARAM SBFE req", post: P_NONE },
     Step { state: S_MBINIT_CAL, req: "MBINIT.CAL Done req", post: P_NONE },
     Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK init req", post: P_CLK_PAT },
     Step { state: S_MBINIT_REPAIRCLK, req: "MBINIT.REPAIRCLK result req", post: P_CLK_CHECK },

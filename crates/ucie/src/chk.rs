@@ -144,6 +144,11 @@ struct Side {
     te_req_t: Option<u64>,
     /// The retrain encoding of the {PHYRETRAIN.retrain start req} this module sent in the current PHYRETRAIN visit.
     rt_req: Option<u8>,
+    /// Sideband Feature Extensions: SFES / MTP bits of the requests this module sent, and whether its transmit direction negotiated Management Port Messages.
+    sfes_req: bool,
+    sfes_resp: bool,
+    mtp_req: bool,
+    sb_tx_ok: bool,
     te_hs: bool,
     req_rate: u8,
     req_cont: bool,
@@ -254,6 +259,10 @@ impl Side {
             exit_hs: false,
             te_req_t: None,
             rt_req: None,
+            sfes_req: false,
+            sfes_resp: false,
+            mtp_req: false,
+            sb_tx_ok: false,
             te_hs: false,
             req_rate: 0,
             req_cont: false,
@@ -557,6 +566,10 @@ impl Checker {
                 // keep te_hs for the check above; cleared on RESET
             }
             if st == S_RESET {
+                s.sfes_req = false;
+                s.sfes_resp = false;
+                s.mtp_req = false;
+                s.sb_tx_ok = false;
                 s.te_req_t = None;
                 s.te_hs = false;
                 s.orient = None;
@@ -635,6 +648,10 @@ impl Checker {
 
     fn param_check(&mut self, i: usize) {
         let j = 1 - i;
+        let want = self.s[j].sfes_req && self.s[i].sfes_req;
+        if self.s[i].sfes_resp != want {
+            self.report(Rule::SfesNeg, format!("module {i}: configuration resp SFES {} for requests {} / {}", self.s[i].sfes_resp, self.s[j].sfes_req, self.s[i].sfes_req));
+        }
         if let Some((rate, cont)) = self.s[i].resp_rate {
             let want = self.s[j].req_rate.min(self.s[i].req_rate);
             if rate != want || cont != self.s[j].req_cont {
@@ -867,7 +884,7 @@ impl Checker {
             };
             self.report(r, format!("module {i}: {m} of header {h:016x}"));
         }
-        if !self.sb_mgmt {
+        if !self.sb_mgmt && !self.s[i].sb_tx_ok {
             self.report(Rule::MtOpcode, format!("module {i}: Management Port Message opcode {:05b}", sb::opcode(h)));
             return;
         }
@@ -994,6 +1011,28 @@ impl Checker {
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         self.pm_msg(i, m, t);
+        match m.name {
+            "MBINIT.PARAM configuration req" => self.s[i].sfes_req = data >> 14 & 1 != 0,
+            "MBINIT.PARAM configuration resp" => {
+                // 4.5.3.3.1.1: SFES is set in the response when the request had it and this module advertised it in its own request
+                self.s[i].sfes_resp = data >> 14 & 1 != 0;
+            }
+            "MBINIT.PARAM SBFE req" => {
+                self.s[i].mtp_req = data & 1 != 0;
+                if !(self.s[j].sfes_resp && self.s[i].sfes_req) {
+                    self.report(Rule::SfesNeg, format!("module {i}: {{MBINIT.PARAM SBFE req}} although SFES was not negotiated"));
+                }
+            }
+            "MBINIT.PARAM SBFE resp" => {
+                let mtp = data & 1 != 0;
+                if mtp && !self.s[j].mtp_req {
+                    self.report(Rule::MtpBit, format!("module {i}: SBFE resp with the MTP bit set, the request had it clear"));
+                }
+                // the partner's transmit direction is negotiated when its request had MTP and this response has it
+                self.s[j].sb_tx_ok = mtp && self.s[j].mtp_req;
+            }
+            _ => {}
+        }
         if m.name == "PHYRETRAIN.retrain start resp"
             && let (Some(mine), Some(peer)) = (self.s[i].rt_req, self.s[j].rt_req)
         {

@@ -351,6 +351,31 @@ fn case(r: Rule) -> Vec<&'static str> {
             s.tweak(|_, _, d| d.trk = Level::Lo);
             s.run(4000)
         }
+        Rule::SfesNeg => {
+            let mut s = assumed(0, S_MBINIT_PARAM);
+            s.state(5, 1, S_MBINIT_PARAM, true);
+            // module 0 advertises SFES, module 1 does not; module 1 answers without it (right), module 0 answers with it (wrong: its own request had it but the partner's did not)
+            let (h0, d0) = req_hdr("MBINIT.PARAM configuration req", Some(1 | 1 << 14));
+            let (h1, d1) = req_hdr("MBINIT.PARAM configuration req", Some(1));
+            s.pkt(100, 0, h0, d0).pkt(100, 1, h1, d1);
+            let (r0, rd0) = req_hdr("MBINIT.PARAM configuration resp", Some(1 | 1 << 14));
+            let (r1, rd1) = req_hdr("MBINIT.PARAM configuration resp", Some(1));
+            s.pkt(3000, 0, r0, rd0).pkt(3000, 1, r1, rd1);
+            s.state(8000, 0, S_MBINIT_CAL, false).state(8000, 1, S_MBINIT_CAL, false);
+            s.run(9000)
+        }
+        Rule::MtpBit => {
+            let mut s = assumed(0, S_MBINIT_PARAM);
+            s.state(5, 1, S_MBINIT_PARAM, true);
+            let (h, d) = req_hdr("MBINIT.PARAM configuration req", Some(1 | 1 << 14));
+            let (r, rd) = req_hdr("MBINIT.PARAM configuration resp", Some(1 | 1 << 14));
+            s.pkt(100, 0, h, d).pkt(100, 1, h, d).pkt(3000, 0, r, rd).pkt(3000, 1, r, rd);
+            // module 0 requests SBFE without the MTP bit, module 1 answers with it
+            let (q, qd) = req_hdr("MBINIT.PARAM SBFE req", Some(0));
+            let (a, ad) = req_hdr("MBINIT.PARAM SBFE resp", Some(1));
+            s.pkt(6000, 0, q, qd).pkt(9000, 1, a, ad);
+            s.run(12000)
+        }
         Rule::PnTri => tx_fault(|f| f.tri_leak = true),
         Rule::PnX => tx_fault(|f| f.x_lane = true),
         Rule::PnTrack => tx_fault(|f| f.trk_high = true),

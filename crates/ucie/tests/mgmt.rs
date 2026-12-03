@@ -157,6 +157,35 @@ fn the_sideband_management_path_carries_mpms_with_data_parity_over_all_payload_w
     assert!(c.mg_sb_msgs > 24);
 }
 
+#[test]
+fn the_sideband_path_is_negotiated_in_mbinit_param_not_declared() {
+    let (mut ca, mut cb) = cfgs(Geometry::STD16);
+    for c in [&mut ca, &mut cb] {
+        c.sfes = true;
+        c.mtp = true;
+    }
+    let mut l = Link::new(ca, cb, false);
+    l.ada = Some(Adapter::new(40).with_sb_mgmt(cfg(2)));
+    l.adb = Some(Adapter::new(40).with_sb_mgmt(cfg(2)));
+    let (l, c) = run(l, false, 8_000_000);
+    assert!(l.a.sb_mgmt_up() && l.b.sb_mgmt_up(), "SB_MGMT_UP");
+    assert!(c.rule_ids().is_empty(), "{:?}\n{}", c.rule_ids(), text(&c));
+    assert_eq!(l.ada.as_ref().unwrap().mpg_sb.as_ref().unwrap().mtp_rx, 24);
+}
+
+#[test]
+fn one_side_without_sfes_runs_no_sbfe_exchange_and_no_mpm_flows() {
+    let (mut ca, cb) = cfgs(Geometry::STD16);
+    ca.sfes = true;
+    ca.mtp = true;
+    let mut l = Link::new(ca, cb, false);
+    l.ada = Some(Adapter::new(40));
+    l.adb = Some(Adapter::new(40));
+    let (l, c) = run(l, false, 8_000_000);
+    assert!(!l.a.sb_mgmt_up() && !l.b.sb_mgmt_up());
+    assert!(c.rule_ids().is_empty(), "{:?}", c.rule_ids());
+}
+
 // ---- the checker on synthetic messages: boundaries of the credit and VC rules ----------------------------------------------------------------------
 
 fn up(vcs: u8, credits: u16) -> MgPath {

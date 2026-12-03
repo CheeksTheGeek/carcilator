@@ -69,6 +69,8 @@ impl Rule {
             Rule::PrStack => "1.0",
             Rule::MtOpcode => "2.0",
             Rule::MtFlit => "2.0",
+            Rule::SfesNeg => "2.0",
+            Rule::MtpBit => "2.0",
             Rule::RdState => "1.0",
             Rule::RdEntry => "1.0",
             Rule::RdIrdy => "1.0",

@@ -81,6 +81,8 @@ rule_enum! {
         PrStack => ("UC-PR2", "UCIe 4.0 3.1, 3.3.3, Tables 3-4, 3-5", "the Stack Identifier bit of a flit header is 0 (Stack 0) unless Multi_Protocol_Enable was negotiated and Stack 1 is enabled"),
         MtOpcode => ("UC-MT1", "UCIe 4.0 7.1.2.4, 7.1.2.5, 4.5.3.3.1.1, 8.2", "Management Port Messages (opcodes 10111b, 11000b) are sent on the sideband only when the Management Transport protocol was negotiated there (SBFE bit 0; the negotiation is declared by the harness, README)"),
         MtFlit => ("UC-MT2", "UCIe 4.0 3.3.3, 8.2.2.2", "a Management flit (flit type 10b) is sent only when the Management Transport protocol was negotiated in the Adapter capabilities (bit 31) with a 256B flit format (Formats 3 .. 6)"),
+        SfesNeg => ("UC-MT3", "UCIe 4.0 4.5.3.3.1.1", "SFES is set in the {MBINIT.PARAM configuration resp} exactly when both configuration requests had it, and {MBINIT.PARAM SBFE req / resp} follow only when SFES was negotiated"),
+        MtpBit => ("UC-MT4", "UCIe 4.0 4.5.3.3.1.1", "the MTP bit of an {MBINIT.PARAM SBFE resp} is set only if the SBFE request it answers had it set"),
         // ---- RD / FD: RDI and FDI -----------------------------------------------------------------------------------------
         RdState => ("UC-RD1", "UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4", "the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError)"),
         RdEntry => ("UC-RD2", "UCIe 4.0 10.3.3.1", "RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active"),

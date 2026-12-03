@@ -899,7 +899,7 @@ impl Adapter {
     /// transmitter is idle). It starts when the RDI is Active.
     fn sb_mgmt_step(&mut self, phy: &mut Phy) {
         let Some(m) = self.mpg_sb.as_mut() else { return };
-        if !self.sb_started && phy.rdi_sts == RDI_ACTIVE {
+        if !self.sb_started && phy.rdi_sts == RDI_ACTIVE && (!phy.cfg.sfes || phy.sb_mgmt_up()) {
             self.sb_started = true;
             m.flt = self.flt_mpg_sb;
             m.start();

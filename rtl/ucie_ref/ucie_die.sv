@@ -173,6 +173,10 @@ module ucie_die #(
   // {PHYRETRAIN.retrain start req / resp} exchange (encodings 001b Tx self calibration, 010b speed idle, 100b repair; resolution: speed idle, then repair, then Tx self calibration)
   // and the exit to the training state of the resolved encoding. +UCIE_SHPMUTE=1 mutes the Rust die in its first handshake phase, =2 mutes this module (a silent partner of the
   // other one: it times out after 128 flits and requests Retrain).
+  // Sideband Feature Extensions (4.5.3.3.1.1): +UCIE_SBFE=1 advertises SFES and the MTP bit; SB_MGMT_UP is the negotiation of both directions
+  integer SBFE; initial if (!$value$plusargs("UCIE_SBFE=%d", SBFE)) SBFE = 0;
+  reg sfes_neg, sbtx_mtp, sbrx_mtp;
+  wire sb_mgmt_up = sfes_neg && sbtx_mtp && sbrx_mtp;
   integer SHPMUTE, shp_phase_no, rt_req_t;
   initial if (!$value$plusargs("UCIE_SHPMUTE=%d", SHPMUTE)) SHPMUTE = 0;
   reg rt_flow, rt_req_out, rt_sent, rt_peer_v, rt_resp_rx, rt_resp_sent, f150, f151, f152, f153; reg [2:0] rt_mine, rt_peer, rt_enc, rt_resolved;
@@ -276,7 +280,8 @@ module ucie_die #(
   function automatic [63:0] req_data(input [7:0] code, input [7:0] sub, input [7:0] stt);
     begin
       req_data = 64'd0;
-      if ({code, sub} == 16'hA500) req_data = ((CONT != 0) ? 64'h200 : 64'h0) | MAXRATE;
+      if ({code, sub} == 16'hA500) req_data = ((CONT != 0) ? 64'h200 : 64'h0) | MAXRATE | ((SBFE != 0) ? 64'h4000 : 64'h0);   // bit 14: SFES
+      if ({code, sub} == 16'hA501) req_data = (SBFE != 0) ? 64'd1 : 64'd0;                                                    // SBFE req bit 0: MTP
       if ({code, sub} == 16'h8501) req_data = (stt == S_MBINIT_REPAIRMB) ? 64'd1 : 64'd0;
     end
   endfunction
@@ -331,6 +336,7 @@ module ucie_die #(
         default: tidle = 3;
       endcase
       if (s == S_RESET || s == S_TRAINERROR || s == S_PHYRETRAIN) cont_run = 0;
+      if (s == S_RESET) begin sfes_neg = 0; sbtx_mtp = 0; sbrx_mtp = 0; end
       if (s == S_MBTRAIN_RXCLKCAL) cont_run = cont_neg;
       alt_park = (s == S_ACTIVE);
       grid_set = 0;
@@ -1154,12 +1160,16 @@ module ucie_die #(
     begin
       rcode = code + 8'd5; rinfo = 16'h0; rdata = 64'd0; rhas = 1'b0;
       case ({code, sub})
+        16'hA501: begin  // MBINIT.PARAM SBFE: the MTP bit comes back when it was set and this module receives Management Port Messages
+          rhas = 1'b1; sbrx_mtp = (SBFE != 0) && data[0]; rdata = {63'd0, sbrx_mtp};
+        end
         16'hA500: begin  // MBINIT.PARAM configuration
           peer_req_rate = data[3:0]; peer_req_cont = data[9];
           neg_rate = (data[3:0] < MAXRATE) ? data[3:0] : MAXRATE;
           cont_neg = data[9];
           rhas = 1'b1;
           rdata = {54'd0, cont_neg, 5'd0, neg_rate};
+          rdata[14] = (SBFE != 0) && data[14];
           if (FAULT == 11) rdata[3:0] = (neg_rate == 0) ? 4'd1 : 4'd0;
         end
         16'hA503, 16'hA509, 16'hA50E, 16'h8502: rx_clear();
@@ -1255,8 +1265,9 @@ module ucie_die #(
         out_valid = 0; next_valid = 1; next_state = S_MBINIT_PARAM; pc = 0;
       end else begin
       pr = prog(out_pc); post = pr[4:0]; nxt = out_pc + 1; out_valid = 0;
+      if (out_pc == L_SBFE) sbtx_mtp = (SBFE != 0) && data[0];
       case (post)
-        P_PARAM: begin neg_rate = (data[3:0] < MAXRATE) ? data[3:0] : MAXRATE; cont_neg = data[9]; end
+        P_PARAM: begin neg_rate = (data[3:0] < MAXRATE) ? data[3:0] : MAXRATE; cont_neg = data[9]; sfes_neg = data[14]; if (!data[14]) nxt = out_pc + 2; end
         P_CLK_PAT: job_start(J_CLK);
         P_VAL_PAT: job_start(J_VAL);
         P_ID_PAT: job_start(J_ID);
@@ -1330,6 +1341,7 @@ module ucie_die #(
       for (i = 0; i < 6; i = i + 1) ptx_k[i] = 0;
       mux_on = 0; s1_req_sent = 0; s1_rsp_rx = 0; s1_peer_req = 0; s1_rsp_sent = 0; s1_peer_req_t = 0; ptx_s0 = 0; ptx_s1 = 0; stk_last = 2; stk_rr = 0; cur_stk = 2;
       bf_hs = 0; bf_ps = 0; f130 = 0; f131 = 0; f132 = 0;
+      sfes_neg = 0; sbtx_mtp = 0; sbrx_mtp = 0;
       shp_phase_no = 0; rt_flow = 0; rt_req_out = 0; rt_req_t = 0; rt_sent = 0; rt_peer_v = 0; rt_resp_rx = 0; rt_resp_sent = 0; f150 = 0; f151 = 0; f152 = 0; f153 = 0; rt_mine = 0; rt_peer = 0; rt_enc = 0; rt_resolved = 0;
       shp_on = 0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0; shp_exits = 0; f120 = 0; f121 = 0; f122 = 0; f123 = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
@@ -1539,7 +1551,7 @@ module ucie_die #(
           end
           if (rt_resp_rx && rt_resp_sent && !tx_act && txq_n == 0) begin
             out_valid = 0; def_valid = 0; next_valid = 0; pat_wait = 0;
-            if (FAULT == 153 && !f153) begin f153 = 1; pc = 26; enter(S_MBTRAIN_RXCLKCAL); end
+            if (FAULT == 153 && !f153) begin f153 = 1; pc = L_RXCLKCAL; enter(S_MBTRAIN_RXCLKCAL); end
             else case (rt_resolved)
               3'b010: begin
                 if (neg_rate == 4'd0) to_trainerror();

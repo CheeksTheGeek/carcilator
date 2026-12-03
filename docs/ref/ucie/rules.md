@@ -69,6 +69,8 @@ Generated from the `ucie::rules::Rule` enum by `crates/ucie/tests/catalogue.rs` 
 | UC-PR2 | PrStack | 1.0 | UCIe 4.0 3.1, 3.3.3, Tables 3-4, 3-5 | the Stack Identifier bit of a flit header is 0 (Stack 0) unless Multi_Protocol_Enable was negotiated and Stack 1 is enabled |
 | UC-MT1 | MtOpcode | 2.0 | UCIe 4.0 7.1.2.4, 7.1.2.5, 4.5.3.3.1.1, 8.2 | Management Port Messages (opcodes 10111b, 11000b) are sent on the sideband only when the Management Transport protocol was negotiated there (SBFE bit 0; the negotiation is declared by the harness, README) |
 | UC-MT2 | MtFlit | 2.0 | UCIe 4.0 3.3.3, 8.2.2.2 | a Management flit (flit type 10b) is sent only when the Management Transport protocol was negotiated in the Adapter capabilities (bit 31) with a 256B flit format (Formats 3 .. 6) |
+| UC-MT3 | SfesNeg | 2.0 | UCIe 4.0 4.5.3.3.1.1 | SFES is set in the {MBINIT.PARAM configuration resp} exactly when both configuration requests had it, and {MBINIT.PARAM SBFE req / resp} follow only when SFES was negotiated |
+| UC-MT4 | MtpBit | 2.0 | UCIe 4.0 4.5.3.3.1.1 | the MTP bit of an {MBINIT.PARAM SBFE resp} is set only if the SBFE request it answers had it set |
 | UC-RD1 | RdState | 1.0 | UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4 | the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError) |
 | UC-RD2 | RdEntry | 1.0 | UCIe 4.0 10.3.3.1 | RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active |
 | UC-RD3 | RdIrdy | 1.0 | UCIe 4.0 10.1.3 (Table 10-1, lp_irdy) | lp_irdy is not presented while pl_state_sts is Reset, except for a few clocks (8, defined here) after a LinkError to Reset transition |

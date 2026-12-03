@@ -40,7 +40,7 @@ def d2c(state, post_after_clear, post_after_results, post_after_end='NONE', poin
 
 # (state, request name, post action, label)
 PROG = []
-PROG += [('MBINIT_PARAM', 'MBINIT.PARAM configuration req', 'PARAM', None)]
+PROG += [('MBINIT_PARAM', 'MBINIT.PARAM configuration req', 'PARAM', None), ('MBINIT_PARAM', 'MBINIT.PARAM SBFE req', 'NONE', 'SBFE')]
 PROG += [('MBINIT_CAL', 'MBINIT.CAL Done req', 'NONE', None)]
 PROG += [('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK init req', 'CLK_PAT', None), ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK result req', 'CLK_CHECK', None),
          ('MBINIT_REPAIRCLK', 'MBINIT.REPAIRCLK done req', 'NONE', None)]
@@ -57,7 +57,7 @@ PROG += [('MBTRAIN_VALVREF', 'MBTRAIN.VALVREF start req', 'NONE', None), ('MBTRA
          ('MBTRAIN_DATAVREF', 'MBTRAIN.DATAVREF start req', 'NONE', 'MBT_START'), ('MBTRAIN_DATAVREF', 'MBTRAIN.DATAVREF end req', 'NONE', None),
          ('MBTRAIN_SPEEDIDLE', 'MBTRAIN.SPEEDIDLE done req', 'SPEED', 'SPEEDIDLE'),
          ('MBTRAIN_TXSELFCAL', 'MBTRAIN.TXSELFCAL Done req', 'NONE', 'TXSELFCAL'),
-         ('MBTRAIN_RXCLKCAL', 'MBTRAIN.RXCLKCAL start req', 'NONE', None), ('MBTRAIN_RXCLKCAL', 'MBTRAIN.RXCLKCAL done req', 'NONE', None),
+         ('MBTRAIN_RXCLKCAL', 'MBTRAIN.RXCLKCAL start req', 'NONE', 'RXCLKCAL'), ('MBTRAIN_RXCLKCAL', 'MBTRAIN.RXCLKCAL done req', 'NONE', None),
          ('MBTRAIN_VALTRAINCENTER', 'MBTRAIN.VALTRAINCENTER start req', 'NONE', None), ('MBTRAIN_VALTRAINCENTER', 'MBTRAIN.VALTRAINCENTER done req', 'NONE', None),
          ('MBTRAIN_VALTRAINVREF', 'MBTRAIN.VALTRAINVREF start req', 'NONE', None), ('MBTRAIN_VALTRAINVREF', 'MBTRAIN.VALTRAINVREF done req', 'NONE', None),
          ('MBTRAIN_DATATRAINCENTER1', 'MBTRAIN.DATATRAINCENTER1 start req', 'NONE', None)]

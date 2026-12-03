@@ -92,6 +92,8 @@ P = {
     'RawData': ['Raw Format', 'without any modification'],
     'MtOpcode': ['Management Port Message'],
     'MtFlit': ['Management Flit'],
+    'SfesNeg': ['Sideband Feature Extensions Supported'],
+    'MtpBit': ['MTP bit'],
     'RdState': ['RDI State Machine'],
     'RdEntry': ['Reset State rules'],
     'RdIrdy': ['lp_irdy'],

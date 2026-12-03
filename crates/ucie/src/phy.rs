@@ -46,11 +46,15 @@ pub struct PhyCfg {
     /// Defects for the negative tests: never free-run the clock although continuous mode was negotiated / free-run although strobe was.
     pub no_cont: bool,
     pub force_cont: bool,
+    /// Sideband Feature Extensions (UCIe 4.0 4.5.3.3.1.1): advertise SFES in {MBINIT.PARAM configuration req} and, when it is negotiated, run the {MBINIT.PARAM SBFE req / resp}
+    /// exchange; `mtp` is the MTP bit (Management Port Messages) of that exchange.
+    pub sfes: bool,
+    pub mtp: bool,
 }
 
 impl PhyCfg {
     pub fn new(g: Geometry, ms: u64) -> PhyCfg {
-        PhyCfg { g, ms, max_rate: RATE_8, cont: false, auto_start: true, attempts: 3, no_cont: false, force_cont: false }
+        PhyCfg { g, ms, max_rate: RATE_8, cont: false, auto_start: true, attempts: 3, no_cont: false, force_cont: false, sfes: false, mtp: false }
     }
 }
 
@@ -210,6 +214,12 @@ pub struct Phy {
     rt_resp_sent: bool,
     /// Ask for a retrain of the Link (Adapter request, defect): the PHYRETRAIN encoding to propose.
     pub want_retrain: Option<u8>,
+    /// SFES negotiated in this pass of MBINIT.PARAM; the MTP bits of the SBFE exchange: this module's request answered with MTP set (transmit), the partner's request this module
+    /// answered with MTP set (receive).
+    pub sfes_neg: bool,
+    sbfe_peer_mtp: bool,
+    pub sb_tx_mtp: bool,
+    pub sb_rx_mtp: bool,
     pub stats: Stats,
     /// Log of state changes (tick, state).
     pub trace: Vec<(u64, u8)>,
@@ -285,6 +295,10 @@ impl Phy {
             rt_resp_rx: false,
             rt_resp_sent: false,
             want_retrain: None,
+            sfes_neg: false,
+            sbfe_peer_mtp: false,
+            sb_tx_mtp: false,
+            sb_rx_mtp: false,
             stats: Stats::default(),
             trace: vec![(0, S_RESET)],
         }
@@ -489,7 +503,13 @@ impl Phy {
             "MBINIT.PARAM configuration req" => {
                 self.neg_rate = ((rx.data & 0xf) as u8).min(self.cfg.max_rate);
                 self.cont_neg = rx.data >> 9 & 1 != 0;
-                data = Some(u64::from(self.neg_rate) | u64::from(self.cont_neg) << 9);
+                // 4.5.3.3.1.1: SFES in the response only when the request had it and this module supports it
+                data = Some(u64::from(self.neg_rate) | u64::from(self.cont_neg) << 9 | u64::from(self.cfg.sfes && rx.data >> 14 & 1 != 0) << 14);
+            }
+            "MBINIT.PARAM SBFE req" => {
+                self.sbfe_peer_mtp = rx.data & 1 != 0;
+                self.sb_rx_mtp = self.sbfe_peer_mtp && self.cfg.mtp;
+                data = Some(u64::from(self.sb_rx_mtp));
             }
             "MBINIT.REPAIRCLK init req" | "MBINIT.REPAIRVAL init req" | "MBINIT.REVERSALMB clear error req" | "LFSR_clear_error req" => self.mbrx.clear(),
             "MBINIT.REPAIRCLK result req" => {
@@ -699,6 +719,11 @@ impl Phy {
         self.pat_wait = true;
     }
 
+    /// Management Transport on the sideband is negotiated in both directions (SB_MGMT_UP, 4.5.3.3.1.1).
+    pub fn sb_mgmt_up(&self) -> bool {
+        self.sfes_neg && self.sb_tx_mtp && self.sb_rx_mtp
+    }
+
     fn failed_lanes(&self) -> Vec<usize> {
         (0..self.cfg.g.n).filter(|&p| (self.test_results >> p) & 1 == 0).collect()
     }
@@ -707,10 +732,17 @@ impl Phy {
         let step = &PROGRAM[i];
         let g = self.cfg.g;
         let mut next = i + 1;
+        if step.req == "MBINIT.PARAM SBFE req" {
+            self.sb_tx_mtp = self.cfg.mtp && r.data & 1 != 0;
+        }
         match step.post {
             P_PARAM => {
                 self.neg_rate = ((r.data & 0xf) as u8).min(self.cfg.max_rate);
                 self.cont_neg = r.data >> 9 & 1 != 0;
+                self.sfes_neg = r.data >> 14 & 1 != 0;
+                if !self.sfes_neg {
+                    next = i + 2;
+                }
             }
             P_CLK_PAT => self.start_job(Job::Clk),
             P_VAL_PAT => self.start_job(Job::Val),
@@ -888,8 +920,9 @@ impl Phy {
         let (mut info, mut data) = (0u16, None);
         match step.req {
             "MBINIT.PARAM configuration req" => {
-                data = Some(u64::from(self.cfg.max_rate) | u64::from(self.cfg.cont) << 9 | u64::from(g.n == 32 || g.n == 8) << 13);
+                data = Some(u64::from(self.cfg.max_rate) | u64::from(self.cfg.cont) << 9 | u64::from(g.n == 32 || g.n == 8) << 13 | u64::from(self.cfg.sfes) << 14);
             }
+            "MBINIT.PARAM SBFE req" => data = Some(u64::from(self.cfg.mtp)),
             "Start Tx Init D to C point test req" => data = Some(u64::from(self.st == S_MBINIT_REPAIRMB)),
             "MBINIT.REPAIRMB apply degrade req" | "MBTRAIN.REPAIR Apply degrade req" => info = u16::from(self.my_code),
             "MBINIT.REPAIRMB Apply repair req" | "MBTRAIN.REPAIR Apply repair req" => {
@@ -1002,6 +1035,10 @@ impl Phy {
     fn reset_training(&mut self) {
         let g = self.cfg.g;
         self.rev_tried = false;
+        self.sfes_neg = false;
+        self.sbfe_peer_mtp = false;
+        self.sb_tx_mtp = false;
+        self.sb_rx_mtp = false;
         self.peer_tx_reversed = false;
         self.repair_applied = false;
         self.mbtx = MbTx::new(g);

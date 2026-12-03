@@ -306,6 +306,10 @@ impl Foreign for UcieEnv {
         let mut cfg = PhyCfg::new(g, ms);
         cfg.max_rate = init.param_int("MAXRATE").unwrap_or(1) as u8;
         cfg.cont = init.param_int("CONT").unwrap_or(0) != 0;
+        // `+UCIE_SBFE=1`: Sideband Feature Extensions are advertised and negotiated in MBINIT.PARAM (SFES, MTP bit); without it the sideband Management Transport path is declared by the harness
+        let sbfe = init.plusarg("UCIE_SBFE=").is_some_and(|v| v != "0");
+        cfg.sfes = sbfe;
+        cfg.mtp = sbfe;
         let mut phy = Phy::new(cfg);
         phy.rdi_req = RDI_ACTIVE;
         let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
@@ -343,7 +347,7 @@ impl Foreign for UcieEnv {
                 c.strict_initial_reset = true;
                 c.flit_mode = init.param_int("ADAPTER").unwrap_or(1) != 0 || init.param_int("SELF").unwrap_or(0) != 0;
                 // `+UCIE_SBMGMT=<vcs>`: the sideband Management Transport path is declared negotiated (SELF runs)
-                c.sb_mgmt = init.plusarg("UCIE_SBMGMT=").is_some() && !init.test_plusarg("UCIE_SBUNDECL");
+                c.sb_mgmt = init.plusarg("UCIE_SBMGMT=").is_some() && !init.test_plusarg("UCIE_SBUNDECL") && !init.plusarg("UCIE_SBFE=").is_some_and(|v| v != "0");
                 c
             },
             ch,
@@ -371,6 +375,8 @@ impl Foreign for UcieEnv {
             link: if init.param_int("SELF").unwrap_or(0) != 0 {
                 let mut ca = PhyCfg::new(g, ms);
                 ca.cont = init.param_int("CONT").unwrap_or(0) != 0;
+                ca.sfes = sbfe;
+                ca.mtp = sbfe;
                 let mut l = Link::new(ca.clone(), ca, init.param_int("BOARD_REV").unwrap_or(0) != 0);
                 let bad = init.param_int("BAD").unwrap_or(-1);
                 if bad >= 0 {

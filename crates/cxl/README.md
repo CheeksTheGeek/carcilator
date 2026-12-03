@@ -49,7 +49,7 @@ corrupts the n-th 68B frame (recovered by retry: a PASS run).
    events for the states it touches. The Alternate Protocol Negotiation Status encodings 00b / 10b are defined here (01b "not supported" is the specification's).
 4. CXL.io in 68B Flit mode (PCIe framing tokens in the 512-bit payload, the PCIe data link layer) is not modelled: the CXL.io path (configuration space, MMIO, HDM programming)
    runs in 256B flit modes, and the 68B runs carry CXL.cachemem only. The PM / power-state flows beyond the vLSM handshakes, CXL.io IDE, TSP, GPF, viral propagation, switches
-   (HBR / PBR, FM API), MLD and DOE are not modelled (see `docs/ref/cxl/compliance.md`: 159 of the 263 headings of chapter 14 are out of scope, each with its reason).
+   (HBR / PBR, FM API), MLD and DOE are not modelled (see `docs/ref/cxl/compliance.md`: 161 of the 263 headings of chapter 14 are out of scope, each with its reason).
 5. Limits marked "defined here" in `rules.rs`: TIMEOUT 4096 flits, MAX_NUM_RETRY / MAX_NUM_PHY_REINIT 10 (suggested minimums by the specification), the LLCRD force window
    (8 flit times), the credit counter saturation (255), the Atomic wording of "defined here" for retry buffer size mapping (wrap value >= 21 for 22 entries).
 6. The revision history is evidence from one anchor phrase per rule: a rule whose wording was edited between revisions shows the revision of the new wording; errata and

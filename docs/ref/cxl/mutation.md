@@ -17,7 +17,7 @@ is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 40 o
 
 The rules below are judged at sites that call `Reporter::fail` (the condition is the control flow around the call), so there is no `chk` condition for `:on` to force false; the
 marker file shows the mutated spot was never reached. Their `:off` mutants are killed, i.e. every one of them is caught by its negative scenario, and their `fail` sites are
-reached by it:
+reached by it (checked by grep: none of the 30 has a `chk(Rule::<Name>, ...)` site in `src/`):
 `AM7 AM8 AM12 AM14 AM18 AM19 AM20 AM22 AM23 CA14 CM9 DV3 DV6 DV7 FL3 FL7 FL8 FL9 FL11 LL1 LL2 LL3 LL4 LL11 RT2 RT8 XF5 XF8 XF9 XF12`.
 
 ## Equivalent mutants (10 survivors)

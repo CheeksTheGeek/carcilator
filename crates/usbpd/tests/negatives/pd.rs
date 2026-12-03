@@ -12,12 +12,12 @@ use usbpd::ev::{Event, Side};
 use usbpd::msg::{self, ExtHdr, Msg, ctl, dat, ext};
 use usbpd::rules::Rule;
 
-fn set(r: &[Rule]) -> BTreeSet<Rule> {
+pub fn set(r: &[Rule]) -> BTreeSet<Rule> {
     r.iter().copied().collect()
 }
 
 /// The first GoodCRC frame of the other side after frame `i`.
-fn next_gc(t: &Trace, i: usize) -> usize {
+pub fn next_gc(t: &Trace, i: usize) -> usize {
     let side = match &t.items[i] {
         Item::F(f) => f.side,
         _ => panic!(),
@@ -25,7 +25,7 @@ fn next_gc(t: &Trace, i: usize) -> usize {
     for j in i + 1..t.items.len() {
         if let Item::F(f) = &t.items[j]
             && f.side != side && f.defects.is_empty()
-                && let Some(m) = Msg::parse(f.sop.unwrap(), &f.payload)
+                && let Some(m) = f.sop.and_then(|s| Msg::parse(s, &f.payload))
                     && m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC {
                         return j;
                     }
@@ -33,15 +33,15 @@ fn next_gc(t: &Trace, i: usize) -> usize {
     panic!("no GoodCRC after {i}");
 }
 
-fn first_vbus(t: &Trace, side: Side, pred: impl Fn(u32) -> bool, after: Ps) -> usize {
+pub fn first_vbus(t: &Trace, side: Side, pred: impl Fn(u32) -> bool, after: Ps) -> usize {
     t.find_event(after, |e| matches!(e, Event::Vbus { side: s, mv, .. } if *s == side && pred(*mv)))
 }
 
-fn dut(t: &Trace, n: usize, p: impl Fn(&Msg) -> bool) -> usize {
+pub fn dut(t: &Trace, n: usize, p: impl Fn(&Msg) -> bool) -> usize {
     t.find(Side::Dut, n, p)
 }
 
-fn lp(t: &Trace, n: usize, p: impl Fn(&Msg) -> bool) -> usize {
+pub fn lp(t: &Trace, n: usize, p: impl Fn(&Msg) -> bool) -> usize {
     t.find(Side::Lp, n, p)
 }
 
@@ -201,7 +201,7 @@ pub fn neg_soft_reset_accept_id() -> BTreeSet<Rule> {
     let a = dut(&t, 0, |m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT && m.hdr.id == 0);
     // the Accept answering the Soft_Reset is the one with MessageID 0 after the swap flows
     let sr = lp(&t, 0, is_ctl(ctl::SOFT_RESET));
-    let acc = (0..t.items.len()).filter(|&i| i > sr).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
+    let acc = (0..t.items.len()).filter(|&i| i > sr).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
     let _ = a;
     t.hdr(acc, |h| h.id = 1);
     t.rules()
@@ -219,7 +219,7 @@ pub fn neg_reset_counters() -> BTreeSet<Rule> {
 pub fn neg_duplicate_dropped() -> BTreeSet<Rule> {
     let mut t = src_dup();
     let rq = lp(&t, 0, |m| m.hdr.is_control() && m.hdr.mtype == 28);
-    let ns = (rq..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::NOT_SUPPORTED))).unwrap();
+    let ns = (rq..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::NOT_SUPPORTED))).unwrap();
     let lgc = next_gc(&t, ns);
     let at0 = t.end(lgc) + 3 * MS;
     // the partner repeats the reserved message (it lost our GoodCRC), the DUT acknowledges it and answers it again
@@ -577,13 +577,13 @@ fn request_timing_limit() {
 fn hr_frame(side: Side, start: Ps) -> Frame {
     let bits = usbpd::bmc::bits(Sop::HardReset, &[]).len() as u64;
     let end = start + bits * usbpd::bmc::UI_NOM;
-    Frame { side, start, end, release: end + 5 * US, sop: Some(Sop::HardReset), payload: vec![], defects: vec![], nbits: bits as usize, last_level: false, last_edge: end - usbpd::bmc::UI_NOM / 2, carrier: false }
+    Frame { side, start, end, release: end + 5 * US, sop: Some(Sop::HardReset), payload: vec![], defects: vec![], nbits: bits as usize, last_level: false, last_edge: end - usbpd::bmc::UI_NOM / 2, carrier: false, frs: false }
 }
 
 fn ps_transition(hr_after: Option<Ps>) -> BTreeSet<Rule> {
     let mut t = snk_nego();
     let rq = dut(&t, 0, is_dat(dat::REQUEST));
-    let acc = (rq..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
+    let acc = (rq..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
     let gc = next_gc(&t, acc);
     let gc_end = t.end(gc);
     t.drop_frames_after(gc);
@@ -686,7 +686,7 @@ fn soft_req(t: &Trace) -> usize {
 
 fn soft_acc(t: &Trace) -> usize {
     let sr = soft_req(t);
-    (sr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap()
+    (sr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap()
 }
 
 pub fn neg_soft_reset_accept() -> BTreeSet<Rule> {
@@ -705,7 +705,7 @@ fn dr_req(t: &Trace) -> usize {
 
 fn dr_acc(t: &Trace) -> usize {
     let r = dr_req(t);
-    (r..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap()
+    (r..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap()
 }
 
 pub fn neg_swap_response() -> BTreeSet<Rule> {
@@ -724,7 +724,7 @@ fn ns_req(t: &Trace) -> usize {
 
 fn ns_resp(t: &Trace) -> usize {
     let r = ns_req(t);
-    (r..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::NOT_SUPPORTED))).unwrap()
+    (r..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::NOT_SUPPORTED))).unwrap()
 }
 
 pub fn neg_not_supported() -> BTreeSet<Rule> {
@@ -752,12 +752,17 @@ fn prs_old_ps_rdy_gap(gap: Ps) -> BTreeSet<Rule> {
     let acc = dut(&t, 0, is_ctl(ctl::ACCEPT));
     // the Accept of the power role swap is the Accept after the PR_Swap
     let pr = lp(&t, 0, is_ctl(ctl::PR_SWAP));
-    let acc = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap_or(acc);
+    let acc = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap_or(acc);
     let gc = next_gc(&t, acc);
-    let ps = (acc..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
+    let ps = (acc..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
     let off = t.find_event(t.end(gc), |e| matches!(e, Event::Vbus { side: Side::Dut, mv: 0, .. }));
+    let rd = t.find_event(t.end(gc), |e| matches!(e, Event::Pin { side: Side::Dut, pin: 0, d, .. } if d.rd));
     let cur = t.start(ps) as i64 - t.end(gc) as i64;
-    t.shift_from(off, gap as i64 - cur);
+    t.shift_from(off.min(rd), gap as i64 - cur);
+    // the discharge of VBUS (Swap Standby) is a limit of its own (UPD-E28): keep it inside
+    let off = t.find_event(t.end(gc), |e| matches!(e, Event::Vbus { side: Side::Dut, mv: 0, .. }));
+    let e = t.end(gc);
+    t.set_event_time(off, e + gap.min(675 * MS));
     t.rules()
 }
 
@@ -785,7 +790,7 @@ pub fn neg_prs_vbus_on() -> BTreeSet<Rule> {
     let mut t = prs(false);
     let pr = lp(&t, 0, is_ctl(ctl::PR_SWAP));
     let on = t.find_event(t.end(pr), |e| matches!(e, Event::Vbus { side: Side::Dut, mv, .. } if *mv >= 4750));
-    let ps = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
+    let ps = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
     let e = t.end(ps);
     t.set_event_time(on, e - 1);
     t.rules()
@@ -794,9 +799,9 @@ pub fn neg_prs_vbus_on() -> BTreeSet<Rule> {
 fn prs_new_gap(gap: Ps) -> BTreeSet<Rule> {
     let mut t = prs(false);
     let pr = lp(&t, 0, is_ctl(ctl::PR_SWAP));
-    let old = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
+    let old = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
     let gc = next_gc(&t, old);
-    let ps = (old..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
+    let ps = (old..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
     let cur = t.start(ps) as i64 - t.end(gc) as i64;
     t.shift_from(ps, gap as i64 - cur);
     t.rules()
@@ -815,9 +820,9 @@ fn prs_on_limit() {
 fn swap_source_start(gap: Ps) -> BTreeSet<Rule> {
     let mut t = prs(false);
     let pr = lp(&t, 0, is_ctl(ctl::PR_SWAP));
-    let ps = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
+    let ps = (pr..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
     let gc = next_gc(&t, ps);
-    let caps = (ps..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_data() && m.hdr.mtype == dat::SOURCE_CAP))).unwrap();
+    let caps = (ps..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_data() && m.hdr.mtype == dat::SOURCE_CAP))).unwrap();
     let cur = t.start(caps) as i64 - t.end(gc) as i64;
     t.shift_from(caps, gap as i64 - cur);
     t.rules()
@@ -863,10 +868,10 @@ fn vconn_swap_limits() {
     assert_eq!(vconn_off_gap(25 * MS + 1), set(&[Rule::VconnSwapTiming]));
     let on_gap = |gap: Ps| {
         let mut t = snk_vconn();
-        let acc = (0..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
+        let acc = (0..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
         let _ = acc;
-        let vs = (0..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
-        let acc = (0..vs).rev().find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
+        let vs = (0..t.items.len()).find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::PS_RDY))).unwrap();
+        let acc = (0..vs).rev().find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::ACCEPT))).unwrap();
         let gc = next_gc(&t, acc);
         let cur = t.start(vs) as i64 - t.end(gc) as i64;
         t.shift_from(vs, gap as i64 - cur);
@@ -879,7 +884,7 @@ fn vconn_swap_limits() {
 fn ams_repeat(gap: Ps) -> BTreeSet<Rule> {
     let mut t = src_repeat();
     let g2 = dut(&t, 1, is_ctl(ctl::GET_SOURCE_CAP));
-    let rj = (0..g2).rev().find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::REJECT))).unwrap();
+    let rj = (0..g2).rev().find(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Lp && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_control() && m.hdr.mtype == ctl::REJECT))).unwrap();
     let from = t.first_at(t.start(g2) - 30 * MS);
     let cur = t.start(g2) as i64 - t.end(rj) as i64;
     t.shift_from(from, gap as i64 - cur);
@@ -900,7 +905,7 @@ fn epr_gap(which: u8, gap: Ps) -> BTreeSet<Rule> {
     let mut t = src_epr();
     let enter = lp(&t, 0, is_dat(dat::EPR_MODE));
     let egc = next_gc(&t, enter);
-    let modes: Vec<usize> = (0..t.items.len()).filter(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_data() && m.hdr.mtype == dat::EPR_MODE))).collect();
+    let modes: Vec<usize> = (0..t.items.len()).filter(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_data() && m.hdr.mtype == dat::EPR_MODE))).collect();
     match which {
         0 => {
             let ack = modes[0];
@@ -925,7 +930,7 @@ fn epr_gap(which: u8, gap: Ps) -> BTreeSet<Rule> {
 
 pub fn neg_epr_enter_ack() -> BTreeSet<Rule> {
     let mut t = src_epr();
-    let modes: Vec<usize> = (0..t.items.len()).filter(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && Msg::parse(f.sop.unwrap(), &f.payload).is_some_and(|m| m.hdr.is_data() && m.hdr.mtype == dat::EPR_MODE))).collect();
+    let modes: Vec<usize> = (0..t.items.len()).filter(|&i| matches!(&t.items[i], Item::F(f) if f.side == Side::Dut && f.sop.and_then(|s| Msg::parse(s, &f.payload)).is_some_and(|m| m.hdr.is_data() && m.hdr.mtype == dat::EPR_MODE))).collect();
     let gc = next_gc(&t, modes[0]);
     t.remove(gc);
     t.remove(modes[0]);

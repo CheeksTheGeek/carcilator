@@ -56,6 +56,16 @@ pub mod t {
     pub const T_CHUNK_SENDER_RESPONSE: (Ps, Ps) = (24 * MS, 30 * MS);
     pub const T_DR_SWAP_HARD_RESET_MAX: Ps = 15 * MS;
     pub const T_SEND_SOURCE_CAP_IDLE: (Ps, Ps) = (100 * MS, 5000 * MS);
+    pub const T_FRS_TX: (Ps, Ps) = (60 * US, 120 * US);
+    pub const T_DATA_RESET: (Ps, Ps) = (200 * MS, 250 * MS);
+    pub const T_VDM_BUSY: Ps = 55 * MS;
+    pub const T_PPS_REQUEST_NOM: Ps = 9_000 * MS;
+    pub const T_PPS_TIMEOUT: (Ps, Ps) = (12_000 * MS, 15_000 * MS);
+    pub const T_SINK_EPR_KEEP_ALIVE: Ps = 375 * MS;
+    pub const T_SOURCE_EPR_KEEP_ALIVE: Ps = 875 * MS;
+    pub const T_DATA_RESET_FAIL_UFP_MIN: Ps = 450 * MS;
+    pub const T_FRS_RX_DETECT: Ps = 40 * US;
+    pub const T_FRS_RESPONSE: Ps = 50 * MS;
 }
 
 /// A fault a node can be told to commit (the negative tests and the fault runs inject these; the rule that must catch it is given with each).
@@ -160,8 +170,25 @@ pub enum Fault {
     NoPsRdy,
     /// The first GoodCRC the node receives is ignored (the node retries: the partner sees a duplicate).
     IgnoreFirstGoodCrc,
+    /// The old Source of a power role swap never sends its PS_RDY (the Initial Sink's PSSourceOffTimer expires).
+    NoPrsPsRdyOld,
+    /// The new Source of a power role swap never sends its PS_RDY (the old Source's PSSourceOnTimer expires).
+    NoPrsPsRdyNew,
+    /// The Initial Sink never sends FR_Swap after it detected the FRS signal.
+    NoFrSwap,
+    /// The FRS signal lasts 130 us.
+    FrsLongSignal,
+    /// The DFP never sends Data_Reset_Complete.
+    NoDataResetComplete,
+    /// The Sink in PPS Mode never repeats its Request (the Source's SourcePPSCommTimer expires).
+    NoPpsKeepAlive,
+    /// The Sink in EPR Mode never sends EPR_KeepAlive (the Source's SourceEPRKeepAliveTimer expires).
+    NoEprKeepAlive,
     /// The Source never sends Source_Capabilities after the first (a retry of the Source_Capabilities after a Hard Reset is not sent either).
     NoSourceCapAfterReset,
+    /// While it is not attached the node sends a PD message (MessageID 0, and its two retries) to the partner on the CC pin it senses a termination on; it ignores the answer. A partner
+    /// that is not attached must not answer (TC Table 4-18): the node is the stimulus of that check, not a defect of its own.
+    PreAttachMsg,
 }
 
 /// An Atomic Message Sequence the node starts by itself.
@@ -191,6 +218,18 @@ pub enum Act {
     BistCarrier,
     /// A BIST message with this data object.
     BistRaw(u32),
+    /// The Initial Source lost its external power: stop sourcing VBUS and signal a Fast Role Swap.
+    FastRoleSwap,
+    /// Enter Mode of the DisplayPort Alternate Mode (SVID FF01h, object position 1).
+    EnterModeDp,
+    /// Exit Mode of the DisplayPort Alternate Mode.
+    ExitModeDp,
+    /// The DisplayPort SVID-specific Status Update command (command 16, SVID FF01h).
+    DpStatus,
+    /// The UFP's Attention command for its active Alternate Mode.
+    Attention,
+    /// A Data_Reset message to the partner (USB PD 7.1.2).
+    DataReset,
 }
 
 #[derive(Clone, Debug)]
@@ -217,6 +256,16 @@ pub struct NodeCfg {
     pub identity: [u32; 3],
     /// Enable PD (a Type-C-only node does not talk).
     pub pd: bool,
+    /// The port is ready for a Fast Role Swap as the Initial Sink (it detects the FRS signal and becomes the New Source).
+    pub frs: bool,
+    /// The port supports Data_Reset (USB PD 6.3.14).
+    pub data_reset: bool,
+    /// The Sink asks for the PPS APDO of the Source (9 V, 2 A) when there is one.
+    pub snk_pps: bool,
+    /// The Sink asks for the AVS APDO (SPR AVS 9 V, EPR AVS 20 V) when there is one.
+    pub snk_avs: bool,
+    /// The first `busy_enter` Enter Mode requests are answered BUSY (PD-ECN Allow BUSY Response to Enter Mode Command).
+    pub busy_enter: u32,
 }
 
 impl NodeCfg {
@@ -240,6 +289,11 @@ impl NodeCfg {
             vconn_capable: true,
             identity: [0x6000_0000 | 0x18d1, 0, 0x0001_0000],
             pd: true,
+            frs: false,
+            data_reset: true,
+            snk_pps: false,
+            snk_avs: false,
+            busy_enter: 0,
         }
     }
 }
@@ -265,6 +319,14 @@ enum S {
     PrNewSrcWaitOff(Ps),
     PrNewSrcSettle(Ps),
     SwapSourceStart(Ps),
+    /// Fast Role Swap, Initial Source: the FRS signal is sent, waiting for the FR_Swap message until `by` (tFRSResponse).
+    FrsWaitSwap(Ps),
+    /// Fast Role Swap, Initial Sink: the FRS signal is detected, FR_Swap is sent at the time.
+    FrsInit(Ps),
+    /// Fast Role Swap, New Sink: asserts Rd and sends PS_RDY at the time.
+    FrsNewSinkPsRdy(Ps),
+    /// Data Reset in progress (USB PD 7.1.2).
+    DrRun,
     /// VCONN swap: waiting for the PS_RDY of the partner until `by`; `on` = we turn VCONN on first.
     VcWaitPsRdy(Ps),
     VcOn(Ps),
@@ -294,6 +356,8 @@ enum Ams {
     GetSinkCap,
     DrSwap,
     PrSwap,
+    FrSwap,
+    DataReset,
     VconnSwap,
     Vdm(u8),
     EnterEpr,
@@ -326,12 +390,28 @@ struct Inflight {
     timer: Option<Ps>,
 }
 
+/// A Data Reset in progress (the process of USB PD 7.1.2, steps 1 .. 5).
+#[derive(Clone, Copy, Debug)]
+struct Dr {
+    /// The last bit of the GoodCRC of the Accept.
+    t0: Ps,
+    /// This port supplied VCONN when the process began.
+    holder_me: bool,
+    off_at: Option<Ps>,
+    on_done: bool,
+    ps_queued: bool,
+    /// The GoodCRC of the PS_RDY of the partner (this port is the DFP and not the VCONN source).
+    ps_gc: Option<Ps>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Contract {
     pub pos: u8,
     pub mv: u32,
     pub ma: u32,
     pub apdo: bool,
+    /// The contract is on a PPS APDO (PPS Mode: keep alive Requests, USB PD 7.31.16).
+    pub pps: bool,
 }
 
 /// What the node drives.
@@ -418,6 +498,24 @@ pub struct Node {
     bist_carrier_at: Option<Ps>,
     bist_td: bool,
     ignored_gc: bool,
+    lo_since: Option<Ps>,
+    frs_hit: bool,
+    pub frs_signal_at: Option<Ps>,
+    dr: Option<Dr>,
+    pub dr_done: u32,
+    /// The end of the last frame on the link (either direction): the keep alive timers count from it.
+    last_traffic: Ps,
+    apdo_req: Option<(u8, Pdo, bool)>,
+    /// The Alternate Modes entered (SVID, object position).
+    pub alt_active: Vec<(u16, u8)>,
+    alt_svids: Vec<u16>,
+    alt_busy_left: u32,
+    alt_busy_init: bool,
+    alt_retry: Option<(Ps, u16, u8)>,
+    pub alt_busy_seen: u32,
+    /// `PreAttachMsg`: the transmissions sent so far, and the CC pin of the one in flight.
+    pre_sent: u32,
+    tx_pin: Option<usize>,
 }
 
 fn pos_of(sop: Sop) -> usize {
@@ -493,6 +591,21 @@ impl Node {
             bist_carrier_at: None,
             bist_td: false,
             ignored_gc: false,
+            lo_since: None,
+            frs_hit: false,
+            frs_signal_at: None,
+            dr: None,
+            dr_done: 0,
+            last_traffic: 0,
+            apdo_req: None,
+            alt_active: vec![],
+            alt_svids: vec![],
+            alt_busy_left: 0,
+            alt_busy_init: false,
+            alt_retry: None,
+            alt_busy_seen: 0,
+            pre_sent: 0,
+            tx_pin: None,
             cfg,
         }
     }
@@ -644,10 +757,12 @@ impl Node {
             crate::cc::Snk::Rp(l) => Some(l),
             _ => None,
         };
+        self.frs_detect(t, sense);
         self.phy_rx(t, sense);
         self.phy_tx_progress(t);
         self.pl_timers(t);
         self.pe_timers(t);
+        self.pre_attach_msg(t, sense);
         self.start_pending(t);
         let drive = self.drive(t, &tco);
         // the supply
@@ -657,7 +772,7 @@ impl Node {
 
     fn drive(&mut self, t: Ps, tco: &typec::Out) -> [PinDrive; 2] {
         let mut d = [PinDrive::of(tco.term[0]), PinDrive::of(tco.term[1])];
-        let o = self.orient();
+        let o = self.tx_pin.unwrap_or_else(|| self.orient());
         if let Some(tx) = &self.tx {
             // the strong driver: from the first edge until the release
             let lvl = tx.edges.iter().rev().find(|e| e.0 <= t).map(|e| e.1);
@@ -679,10 +794,38 @@ impl Node {
         }
     }
 
+    /// `PreAttachMsg`: from 30 ms on, while the node is not attached, a Get_Sink_Cap (a Source) or Get_Source_Cap (a Sink) with MessageID 0 and the same message again 1.5 ms and 3 ms
+    /// later (the retries of a sender that gets no GoodCRC), on the pin where the partner's termination is sensed.
+    fn pre_attach_msg(&mut self, t: Ps, sense: &[Sense; 2]) {
+        if !self.has(Fault::PreAttachMsg) || self.pre_sent >= 3 || self.attached() || self.tx.is_some() {
+            return;
+        }
+        let at = 30 * MS + u64::from(self.pre_sent) * 1500 * US;
+        if t < at {
+            self.arm(at);
+            return;
+        }
+        let Some(p) = (0..2).find(|&p| sense[p].src == crate::cc::Src::Rd || matches!(sense[p].snk, crate::cc::Snk::Rp(_))) else {
+            self.arm(t + MS);
+            return;
+        };
+        let mtype = if sense[p].src == crate::cc::Src::Rd { ctl::GET_SINK_CAP } else { ctl::GET_SOURCE_CAP };
+        let mut h = Hdr { mtype, rev: self.cfg.rev, ..Default::default() };
+        h.b8 = sense[p].src == crate::cc::Src::Rd;
+        h.drole = h.b8;
+        self.tx_pin = Some(p);
+        self.pre_sent += 1;
+        self.start_tx(t, Job { msg: Msg::control(Sop::Sop, h), earliest: t, ams_start: false, retry: true });
+        self.infl = None;
+    }
+
     fn on_typec(&mut self, t: Ps, from: St, to: St) {
         match to {
             St::AttachedSrc | St::AttachedSnk if !matches!(from, St::AttachedSrc | St::AttachedSnk) => {
                 self.attached_at = Some(t);
+                self.dr = None;
+                self.frs_hit = false;
+                self.lo_since = None;
                 self.reset_link();
                 self.pr_src = to == St::AttachedSrc;
                 self.dfp = to == St::AttachedSrc;
@@ -706,6 +849,7 @@ impl Node {
             }
             _ if matches!(from, St::AttachedSrc | St::AttachedSnk) && !matches!(to, St::AttachedSrc | St::AttachedSnk) => {
                 self.note(t, format!("detached ({:?})", to));
+                self.dr = None;
                 self.s = S::Idle;
                 self.txq.clear();
                 self.infl = None;
@@ -801,6 +945,7 @@ impl Node {
         if let Some(tx) = &self.tx {
             if t >= tx.release {
                 let tx = self.tx.take().unwrap();
+                self.tx_pin = None;
                 self.last_busy = tx.release.max(tx.end);
                 self.tx_done(t, tx);
             } else {

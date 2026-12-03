@@ -26,6 +26,8 @@ module tb;
     #166667 clk = 1'b0;
   end
 
+  wire s1_lo, s2_lo;
+  logic frs_en = 1'b0, busy_en = 1'b0, pps_en = 1'b0, avs_en = 1'b0, epr_en = 1'b0;
   logic [7:0] fault = 8'd0, ract = 8'd0;
   logic [15:0] ract_ms = 16'd300, snk_mv = 16'd9000;
   integer fv;
@@ -34,6 +36,11 @@ module tb;
     if ($value$plusargs("RACT=%d", fv)) ract = fv[7:0];
     if ($value$plusargs("RACT_MS=%d", fv)) ract_ms = fv[15:0];
     if ($value$plusargs("SNKMV=%d", fv)) snk_mv = fv[15:0];
+    if ($value$plusargs("FRS=%d", fv)) frs_en = fv[0];
+    if ($value$plusargs("PPS=%d", fv)) pps_en = fv[0];
+    if ($value$plusargs("BUSY=%d", fv)) busy_en = fv[0];
+    if ($value$plusargs("AVS=%d", fv)) avs_en = fv[0];
+    if ($value$plusargs("EPRMODE=%d", fv)) epr_en = fv[0];
   end
 
   wire [1:0] c1_rp, c2_rp;
@@ -45,7 +52,7 @@ module tb;
   wire ready;
 
   usbpd_port #(.ROLE(ROLE)) dut (
-    .clk(clk), .fault(fault), .ract(ract), .ract_ms(ract_ms), .snk_mv(snk_mv),
+    .clk(clk), .fault(fault), .ract(ract), .ract_ms(ract_ms), .snk_mv(snk_mv), .busy_en(busy_en), .pps_en(pps_en), .avs_en(avs_en), .epr_en(epr_en), .frs_en(frs_en), .s1_lo(s1_lo), .s2_lo(s2_lo),
     .c1_rp(c1_rp), .c1_rd(c1_rd), .c1_ra(c1_ra), .c1_oe(c1_oe), .c1_tx(c1_tx), .c2_rp(c2_rp), .c2_rd(c2_rd), .c2_ra(c2_ra), .c2_oe(c2_oe), .c2_tx(c2_tx),
     .s1_snk(s1_snk), .s1_src(s1_src), .s1_line(s1_line), .s2_snk(s2_snk), .s2_src(s2_src), .s2_line(s2_line),
     .vbus_out(vbus_out), .l_vbus(l_vbus), .vconn_out(vconn_out), .l_vconn(l_vconn), .ready(ready));
@@ -54,7 +61,7 @@ module tb;
     .clk(clk),
     .d1_rp(c1_rp), .d1_rd(c1_rd), .d1_ra(c1_ra), .d1_oe(c1_oe), .d1_tx(c1_tx), .d2_rp(c2_rp), .d2_rd(c2_rd), .d2_ra(c2_ra), .d2_oe(c2_oe), .d2_tx(c2_tx),
     .d_vbus(vbus_out), .d_vconn(vconn_out),
-    .s1_snk(s1_snk), .s1_src(s1_src), .s1_line(s1_line), .s2_snk(s2_snk), .s2_src(s2_src), .s2_line(s2_line), .l_vbus(l_vbus), .l_vconn(l_vconn));
+    .s1_snk(s1_snk), .s1_src(s1_src), .s1_line(s1_line), .s1_lo(s1_lo), .s2_snk(s2_snk), .s2_src(s2_src), .s2_line(s2_line), .s2_lo(s2_lo), .l_vbus(l_vbus), .l_vconn(l_vconn));
 
   longint cycles = 0;
   always @(posedge clk) begin

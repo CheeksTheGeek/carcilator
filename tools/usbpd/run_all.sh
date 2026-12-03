@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every USB Type-C / USB PD end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/usbpd/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usbpd/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1,
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/usbpd/out), SWEEP_RE (the PASS runs the seed sweep repeats: an extended regular expression on the plusargs), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1,
 #      SEEDS (a list of seeds for the seed sweep, e.g. "1 2 3"; the sweep runs the PASS runs of the configs with +SEED variation: the partner's seed picks its Type-C timers inside
 #      their windows and its policy timers inside theirs).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
@@ -29,6 +29,10 @@ CONFIGS=(
   "s2kf|-G ROLE=0 -G LP_ROLE=1 -G FLIP=1"
   "k2sf|-G ROLE=1 -G LP_ROLE=0 -G FLIP=1 -G PLUG_RA=0"
   "s2d|-G ROLE=0 -G LP_ROLE=2"
+  "d2k|-G ROLE=2 -G LP_ROLE=1"
+  "d2s|-G ROLE=2 -G LP_ROLE=0"
+  "tcpm|"
+  "ctvpd|"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -81,6 +85,57 @@ RUNS=(
   "s2k|PASS|+LPFAULT=2 +RUN_MS=2000|$N"
   "k2s|PASS|+LPFAULT=4 +RUN_MS=2500|$N"
   "k2s|PASS|+LPFAULT=3 +RUN_MS=2500|"
+  # the partner sends a PD message (and its retries) before the DUT can be attached (TC Table 4-18): the DUT does not answer and the contract follows as usual
+  "s2k|PASS|+LPFAULT=13 +RUN_MS=1500|$N,frames>=8"
+  "k2s|PASS|+LPFAULT=13 +RUN_MS=1500|$N,frames>=8"
+  "d2k|PASS|+LPFAULT=13 +RUN_MS=1500|$N"
+  "d2s|PASS|+LPFAULT=13 +RUN_MS=1500|$N"
+  # power role swap (the partner is a DRP that tries to be the Sink: the DUT is the Source first) and Fast Role Swap (the DUT is a DRP, FRS enabled on both ends)
+  "d2d|PASS|+SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2d|PASS|+RACT=10 +LPTRY=2 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2d|PASS|+SCEN=prs +LPTRY=2 +LPFAULT=7 +RUN_MS=2500 +EXPECT=0|"
+  "d2d|PASS|+SCEN=prs +LPTRY=2 +LPFAULT=8 +RUN_MS=2500 +EXPECT=0|"
+  "d2d|PASS|+SEED=2 +SCEN=prs +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2d|PASS|+SEED=2 +RACT=10 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2d|PASS|+SEED=2 +SCEN=prs +LPFAULT=8 +RUN_MS=2500 +EXPECT=0|"
+  "d2k|PASS|+RUN_MS=1500|$N"
+  "d2k|PASS|+FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2k|PASS|+FRS=1 +RACT=11 +LPFAULT=9 +RUN_MS=800 +EXPECT=0|"
+  "d2s|PASS|+RUN_MS=1500|$N"
+  "d2s|PASS|+FRS=1 +SCEN=frs +RUN_MS=2500 +EXPECT=9|$N,swapped_pr,contracts>=2"
+  "d2s|PASS|+FRS=1 +SCEN=frs +LPFAULT=7 +RUN_MS=2500 +EXPECT=0|"
+  # Data_Reset: the DFP holds VCONN (s2k), the UFP holds VCONN after a VCONN_Swap (k2s vcdr), the DFP does not (s2k)
+  "s2k|PASS|+SCEN=dreset +RUN_MS=2500|$N,datareset>=1"
+  "s2k|PASS|+RACT=13 +RUN_MS=2500|$N,datareset>=1"
+  "s2k|PASS|+RACT=13 +FAULT=78 +RUN_MS=1500 +EXPECT=0|"
+  "k2s|PASS|+SCEN=dreset +RUN_MS=2500|$N,datareset>=1"
+  "k2s|PASS|+RACT=13 +RUN_MS=2500|$N,datareset>=1"
+  "k2s|PASS|+SCEN=vcdr +RUN_MS=3000|$N,datareset>=1"
+  "k2s|PASS|+SCEN=dreset +LPFAULT=10 +RUN_MS=1500 +EXPECT=0|"
+  # PPS, AVS, EPR keep alive
+  "k2s|PASS|+PPS=1 +RUN_MS=1500|$N,pps"
+  "k2s|PASS|+PPS=1 +AVS=1 +RUN_MS=1500|$N,avs"
+  "k2s|PASS|+PPS=1 +RUN_MS=11500|$N,pps"
+  "k2s|PASS|+EPRMODE=1 +RACT=14 +RUN_MS=3000|$N,epr,keepalive>=2"
+  "k2s|PASS|+EPRMODE=1 +AVS=1 +RACT=14 +RUN_MS=3000|$N,epr,avs,keepalive>=2"
+  "s2k|PASS|+EPRMODE=1 +AVS=1 +SCEN=epr +RUN_MS=3000|$N,epr,avs,keepalive>=2"
+  "s2k|PASS|+PPS=1 +RUN_MS=1500|$N,pps"
+  "s2k|PASS|+PPS=1 +AVS=1 +RUN_MS=1500|$N,avs"
+  "s2k|PASS|+PPS=1 +RUN_MS=11500|$N,pps"
+  "s2k|PASS|+PPS=1 +LPFAULT=11 +RUN_MS=15500 +EXPECT=17|contracts>=2,hard_reset"
+  "s2k|PASS|+EPRMODE=1 +SCEN=epr +RUN_MS=3000|$N,epr,keepalive>=2"
+  "s2k|PASS|+EPRMODE=1 +SCEN=epr +LPFAULT=12 +RUN_MS=3500 +EXPECT=17|hard_reset"
+  # Alternate Mode sequences: the DUT as the UFP answers a DFP, the DUT as the DFP runs the sequence (BUSY to the first Enter Mode)
+  "k2s|PASS|+SCEN=alt +RUN_MS=2500|$N,altmodes>=1"
+  "k2s|PASS|+SCEN=alt +BUSY=1 +RUN_MS=2500|$N,altmodes>=1"
+  "k2s|PASS|+SCEN=altsvc +RUN_MS=1500|$N"
+  "s2k|PASS|+RACT=15 +RUN_MS=3000|$N,altmodes>=1"
+  "s2k|PASS|+RACT=15 +BUSY=1 +RUN_MS=3500|$N,altmodes>=1"
+  # the TCPCI model with an RTL TCPM on its I2C side, and the Charge-Through VCONN-Powered USB Device
+  "tcpm|PASS|+RUN_MS=1500|contracts"
+  "ctvpd|PASS|+RUN_MS=1200|attached,detached,disabled"
+  "ctvpd|PASS|+PIN=1 +RUN_MS=1200|attached,detached,disabled"
+  "ctvpd|PASS|+VC_MS=500 +RUN_MS=900|attached,disabled"
   # fault runs: the defect of the RTL (+FAULT, usbpd_port.sv) or of the partner, and the rule IDs that have to be reported (exactly these)
   "s2k|FAIL:UPD-C7|+FAULT=1 +RUN_MS=1000 +EXPECT=0 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-C8|+FAULT=2 +RUN_MS=1200 +EXPECT=0 +USBPD_SETTLE=300|"
@@ -118,6 +173,66 @@ RUNS=(
   "s2k|FAIL:UPD-L11|+FAULT=37 +LPFAULT=2 +RUN_MS=2000 +USBPD_SETTLE=300|"
   "s2k|FAIL:UPD-E14|+FAULT=40 +SCEN=dr +RUN_MS=2500 +EXPECT=3 +USBPD_SETTLE=300|"
   "k2s|FAIL:UPD-E5|+FAULT=41 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E15|+FAULT=50 +SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E16|+FAULT=51 +SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E28|+FAULT=55 +SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E29|+FAULT=56 +SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E31|+FAULT=58 +SCEN=prs +LPTRY=2 +LPFAULT=8 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E14|+FAULT=59 +SCEN=prs +LPTRY=2 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E17|+SEED=2 +FAULT=52 +SCEN=prs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E18|+SEED=2 +FAULT=53 +SCEN=prs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E19|+SEED=2 +FAULT=54 +SCEN=prs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2d|FAIL:UPD-E30|+SEED=2 +FAULT=57 +SCEN=prs +LPFAULT=7 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2k|FAIL:UPD-F1|+FAULT=60 +FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2k|FAIL:UPD-F5|+FAULT=62 +FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2k|FAIL:UPD-F4|+FAULT=63 +FRS=1 +RACT=11 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2k|FAIL:UPD-F8|+FAULT=64 +FRS=1 +RACT=11 +LPFAULT=9 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2s|FAIL:UPD-F2|+FAULT=65 +FRS=1 +SCEN=frs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2s|FAIL:UPD-F3|+FAULT=66 +FRS=1 +SCEN=frs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2s|FAIL:UPD-E30|+FAULT=67 +FRS=1 +SCEN=frs +LPFAULT=7 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2s|FAIL:UPD-F7|+FAULT=68 +FRS=1 +SCEN=frs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2s|FAIL:UPD-F6|+FAULT=69 +FRS=1 +SCEN=frs +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "d2s|FAIL:UPD-F9|+FRS=1 +RACT=12 +RUN_MS=2000 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-D2|+FAULT=70 +RACT=13 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-D3|+FAULT=71 +RACT=13 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-D4|+FAULT=72 +RACT=13 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-D6|+FAULT=74 +RACT=13 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-D6|+FAULT=75 +RACT=13 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-D7|+FAULT=76 +RACT=13 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=40|"
+  "s2k|FAIL:UPD-D1|+FAULT=79 +SCEN=dreset +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-D5|+FAULT=73 +SCEN=vcdr +RUN_MS=3000 +EXPECT=0 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-D8|+FAULT=77 +SCEN=dreset +LPFAULT=10 +RUN_MS=2500 +EXPECT=0 +USBPD_SETTLE=40|"
+  "k2s|FAIL:UPD-K1|+FAULT=82 +PPS=1 +RUN_MS=12500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-K3|+FAULT=83 +EPRMODE=1 +RACT=14 +RUN_MS=3000 +EXPECT=0 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-K3|+FAULT=84 +EPRMODE=1 +RACT=14 +RUN_MS=3000 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-K2|+FAULT=81 +PPS=1 +LPFAULT=11 +RUN_MS=18500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-K4|+FAULT=86 +EPRMODE=1 +SCEN=epr +RUN_MS=3000 +EXPECT=0 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-K5|+FAULT=85 +EPRMODE=1 +SCEN=epr +LPFAULT=12 +RUN_MS=3500 +EXPECT=0 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-C15|+FAULT=96 +LPFAULT=13 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-C15|+FAULT=96 +LPFAULT=13 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "d2k|FAIL:UPD-C15|+FAULT=96 +LPFAULT=13 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-P3|+FAULT=87 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A1|+FAULT=90 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A2|+FAULT=91 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A3|+FAULT=92 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A5|+FAULT=93 +SCEN=alt +RUN_MS=2500 +USBPD_SETTLE=300|"
+  "k2s|FAIL:UPD-A6|+FAULT=95 +SCEN=altsvc +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "s2k|FAIL:UPD-A4|+FAULT=94 +RACT=15 +BUSY=1 +RUN_MS=3500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T1|+FAULT=100 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T2|+FAULT=101 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T3|+FAULT=102 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T4|+FAULT=103 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T5|+FAULT=104 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T6|+FAULT=105 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "tcpm|FAIL:UPD-T7|+FAULT=106 +RUN_MS=1500 +USBPD_SETTLE=300|"
+  "ctvpd|FAIL:UPD-X1|+FAULT=110 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X2|+FAULT=111 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X3|+FAULT=112 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X3|+FAULT=117 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X4|+FAULT=113 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X5|+FAULT=114 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X6|+FAULT=115 +RUN_MS=1200 +USBPD_SETTLE=100|"
+  "ctvpd|FAIL:UPD-X6|+FAULT=116 +RUN_MS=1200 +USBPD_SETTLE=100|"
 )
 
 want=("$@")
@@ -168,7 +283,8 @@ for c in "${CONFIGS[@]}"; do
     IFS='|' read -r rc expect pargs need <<< "$r"
     [ "$rc" = "$name" ] || continue
     if [ -n "$SEEDS" ] && [ "$expect" != PASS ]; then continue; fi
-    if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft }"; then continue; fi
+    if [ -n "$SEEDS" ] && echo "$pargs" | grep -q "+SEED="; then continue; fi
+    if [ -n "$SEEDS" ] && ! echo "$pargs" | grep -qE "${SWEEP_RE:-^\+RUN_MS=1500|SCEN=dr |SCEN=vc |SCEN=soft |SCEN=prs |RACT=10 |RACT=11 |SCEN=frs |SCEN=dreset |RACT=13 \+RUN|SCEN=vcdr|LPFAULT=13 \+RUN_MS=1500|SCEN=alt |SCEN=altsvc|RACT=15 \+RUN|PPS=1( \+AVS=1)? \+RUN_MS=1500|EPRMODE=1 \+(RACT=14|SCEN=epr) \+RUN_MS=3000}"; then continue; fi
     for seed in ${SEEDS:-""}; do
       sa=""; [ -n "$seed" ] && sa="+SEED=$seed"
       log="$OUT_ROOT/$name.$(echo "$pargs $sa" | tr -c 'A-Za-z0-9=\n' '_').log"

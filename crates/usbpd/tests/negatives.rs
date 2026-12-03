@@ -9,6 +9,18 @@ mod common;
 mod cc;
 #[path = "negatives/pd.rs"]
 mod pd;
+#[path = "negatives/ext.rs"]
+mod ext;
+#[path = "negatives/x.rs"]
+mod x;
+#[path = "negatives/alt.rs"]
+mod alt;
+#[path = "negatives/ka.rs"]
+mod ka;
+#[path = "negatives/dr.rs"]
+mod dr;
+#[path = "negatives/frs.rs"]
+mod frs;
 #[path = "negatives/tc.rs"]
 mod tc;
 
@@ -32,6 +44,7 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         VconnOff => cc::neg_vconn_off(),
         NoVbusUnattached => cc::neg_no_vbus_unattached(),
         RaRaNoAttach => cc::neg_ra_ra(),
+        PdUnattached => cc::neg_pd_unattached(),
         UiRange => cc::neg_ui_range(),
         BitRateDrift => cc::neg_bit_rate(),
         Preamble => cc::neg_preamble(),
@@ -92,6 +105,51 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
         EprEnterTiming => pd::neg_epr_enter_timing(),
         EprCaps => pd::neg_epr_caps(),
         EprRequest => pd::neg_epr_request(),
+        PrSwapStandby => ext::neg_prs_standby(),
+        PrSwapRpToRd => ext::neg_prs_rp_to_rd(),
+        PsSourceOffTimeout => ext::neg_ps_source_off(),
+        PsSourceOnTimeout => ext::neg_ps_source_on(),
+        FrsSignal => frs::neg_frs_signal(),
+        FrsInit => frs::neg_frs_init(),
+        FrsVbus => frs::neg_frs_vbus(),
+        Frs5V => frs::neg_frs_5v(),
+        FrsRd => frs::neg_frs_rd(),
+        FrsComplete => frs::neg_frs_complete(),
+        FrsRp => frs::neg_frs_rp(),
+        FrsResponse => frs::neg_frs_response(),
+        FrsUnsolicited => frs::neg_frs_unsolicited(),
+        DataResetResponse => dr::neg_dr_response(),
+        DataResetVconnZero => dr::neg_dr_zero(),
+        DataResetVconnReapplied => dr::neg_dr_reapplied(),
+        DataResetVconnCycle => dr::neg_dr_cycle(),
+        DataResetPsRdy => dr::neg_dr_ps_rdy(),
+        DataResetComplete => dr::neg_dr_complete(),
+        DataResetFailDfp => dr::neg_dr_fail_dfp(),
+        DataResetFailUfp => dr::neg_dr_fail_ufp(),
+        PpsKeepAlive => ka::neg_pps_keep_alive(),
+        PpsTimeout => ka::neg_pps_timeout(),
+        EprKeepAlive => ka::neg_epr_keep_alive(),
+        EprKeepAliveAck => ka::neg_epr_ack(),
+        EprSourceTimeout => ka::neg_epr_timeout(),
+        AltSvidList => alt::neg_alt_svid_list(),
+        AltModeList => alt::neg_alt_mode_list(),
+        AltEnterPos => alt::neg_alt_enter_pos(),
+        AltBusyRepeat => alt::neg_alt_busy_repeat(),
+        AltExitResponse => alt::neg_alt_exit_response(),
+        AltSvidCommand => alt::neg_alt_svid_command(),
+        CtvpdHostRp => x::neg_ctvpd_host_rp(),
+        CtvpdCtRd => x::neg_ctvpd_ct_rd(),
+        CtvpdAttach => x::neg_ctvpd_attach(),
+        CtvpdSwitch => x::neg_ctvpd_switch(),
+        CtvpdDetach => x::neg_ctvpd_detach(),
+        CtvpdDisable => x::neg_ctvpd_disable(),
+        BridgeCapability => x::neg_bridge_capability(),
+        BridgeEndpoint => x::neg_bridge_endpoint(),
+        BridgeRequest => x::neg_bridge_request(),
+        BridgeNotification => x::neg_bridge_notification(),
+        BridgeBusy => x::neg_bridge_busy(),
+        BridgeCancel => x::neg_bridge_cancel(),
+        BridgeReset => x::neg_bridge_reset(),
         VdmResponseTime => pd::neg_vdm_response_time(),
         VdmHeader => pd::neg_vdm_header(),
         VdmResponseType => pd::neg_vdm_response_type(),

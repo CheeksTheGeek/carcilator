@@ -495,6 +495,14 @@ pub fn rdo_valid(r: &Rdo, p: &Pdo) -> Result<(), &'static str> {
 
 // ---- EPR mode, VDM ---------------------------------------------------------------------------------------------------------------
 
+/// Extended_Control message types (Table 6.72).
+pub mod ectl {
+    pub const EPR_GET_SOURCE_CAP: u8 = 1;
+    pub const EPR_GET_SINK_CAP: u8 = 2;
+    pub const EPR_KEEP_ALIVE: u8 = 3;
+    pub const EPR_KEEP_ALIVE_ACK: u8 = 4;
+}
+
 pub mod epr {
     pub const ENTER: u8 = 1;
     pub const ENTER_ACK: u8 = 2;

@@ -255,8 +255,11 @@ pub fn decode(e: &[(Ps, bool)], release: Ps) -> Rx {
     if release + ui / 4 < rx.end {
         coding_bad = true;
     }
-    // bit rate after the preamble against the preamble's
-    if cell_start.len() > 64 {
+    // the preamble: 64 alternating bits starting with 0 (PD 5.3.1.1.1)
+    let pre_ok = bits.len() >= PREAMBLE_BITS && bits[..PREAMBLE_BITS].iter().enumerate().all(|(i, &b)| b == (i % 2 == 1));
+    // bit rate after the preamble against the preamble's: the reference is the last 32 bits of a 64-bit preamble (PD 5.3.4), so a frame whose preamble is wrong is reported
+    // by UPD-P3 only and the bit rate rule is not applied to it
+    if pre_ok && cell_start.len() > 64 {
         let n = cell_start.len() - 64 - 1;
         if n >= 8 {
             let span = cell_start[cell_start.len() - 1] - cell_start[64];
@@ -277,7 +280,6 @@ pub fn decode(e: &[(Ps, bool)], release: Ps) -> Rx {
         d(Defect::Coding, &mut rx);
     }
     // preamble content
-    let pre_ok = bits.len() >= PREAMBLE_BITS && bits[..PREAMBLE_BITS].iter().enumerate().all(|(i, &b)| b == (i % 2 == 1));
     if !pre_ok {
         d(Defect::Preamble, &mut rx);
         return rx;

@@ -22,7 +22,7 @@ pub enum Item {
 impl Item {
     pub fn key(&self) -> (Ps, u8) {
         match self {
-            Item::F(f) => (f.release, 1),
+            Item::F(f) => (if f.frs { f.start } else { f.release }, 1),
             Item::E(e) => (e.t(), 0),
         }
     }
@@ -53,17 +53,22 @@ pub struct Setup {
     pub dut_faults: Vec<Fault>,
     pub unplug_at: Option<u64>,
     pub src_pdos: Option<Vec<usbpd::msg::Pdo>>,
+    pub dut_frs: bool,
+    pub lp_frs: bool,
+    /// Changes of the node configuration of the DUT / the LP made before the run.
+    pub dut_cfg: Option<fn(&mut NodeCfg)>,
+    pub lp_cfg: Option<fn(&mut NodeCfg)>,
 }
 
 impl Setup {
     pub fn src(lp_script: Vec<(u64, Act)>, ms: u64) -> Setup {
-        Setup { dut: PortRole::Source, lp: PortRole::Sink, class: Class::Source, dut_script: vec![], lp_script, epr: false, ms, seed: 1, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None }
+        Setup { dut: PortRole::Source, lp: PortRole::Sink, class: Class::Source, dut_script: vec![], lp_script, epr: false, ms, seed: 1, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None, dut_frs: false, lp_frs: false, dut_cfg: None, lp_cfg: None }
     }
     pub fn snk(lp_script: Vec<(u64, Act)>, dut_script: Vec<(u64, Act)>, ms: u64) -> Setup {
-        Setup { dut: PortRole::Sink, lp: PortRole::Source, class: Class::Sink, dut_script, lp_script, epr: false, ms, seed: 2, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None }
+        Setup { dut: PortRole::Sink, lp: PortRole::Source, class: Class::Sink, dut_script, lp_script, epr: false, ms, seed: 2, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None, dut_frs: false, lp_frs: false, dut_cfg: None, lp_cfg: None }
     }
     pub fn drp(lp_script: Vec<(u64, Act)>, dut_script: Vec<(u64, Act)>, ms: u64) -> Setup {
-        Setup { dut: PortRole::Drp, lp: PortRole::Drp, class: Class::Drp, dut_script, lp_script, epr: false, ms, seed: 3, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None }
+        Setup { dut: PortRole::Drp, lp: PortRole::Drp, class: Class::Drp, dut_script, lp_script, epr: false, ms, seed: 3, lp_faults: vec![], dut_faults: vec![], unplug_at: None, src_pdos: None, dut_frs: false, lp_frs: false, dut_cfg: None, lp_cfg: None }
     }
     pub fn sim(&self) -> PdSim {
         let mut a = NodeCfg::new(self.dut, self.seed);
@@ -72,6 +77,8 @@ impl Setup {
         b.script = self.lp_script.clone();
         a.epr = self.epr;
         b.epr = self.epr;
+        a.frs = self.dut_frs;
+        b.frs = self.lp_frs;
         a.faults = self.dut_faults.clone();
         if let Some(p) = &self.src_pdos {
             a.src_pdos = p.clone();
@@ -80,6 +87,12 @@ impl Setup {
         if self.dut == PortRole::Drp && self.lp == PortRole::Drp {
             a.tc.timers.drp = 61 * MS;
             b.tc.timers.drp = 83 * MS;
+        }
+        if let Some(f) = self.dut_cfg {
+            f(&mut a);
+        }
+        if let Some(f) = self.lp_cfg {
+            f(&mut b);
         }
         let mut s = PdSim::new(a, b);
         if let Some(u) = self.unplug_at {
@@ -192,7 +205,7 @@ impl Trace {
 
     pub fn msg(&self, i: usize) -> Msg {
         match &self.items[i] {
-            Item::F(f) => Msg::parse(f.sop.unwrap(), &f.payload).unwrap(),
+            Item::F(f) => f.sop.and_then(|s| Msg::parse(s, &f.payload)).unwrap(),
             _ => panic!("not a frame"),
         }
     }
@@ -415,7 +428,7 @@ impl Trace {
 
     pub fn dut_msg(&self, ty: u8, objs: Vec<u32>, start: Ps) -> Frame {
         let last = self.items.iter().rev().find_map(|it| match it {
-            Item::F(f) if f.side == Side::Dut && f.sop == Some(usbpd::bmc::Sop::Sop) && f.defects.is_empty() => Msg::parse(f.sop.unwrap(), &f.payload).filter(|m| !(m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC)),
+            Item::F(f) if f.side == Side::Dut && f.sop == Some(usbpd::bmc::Sop::Sop) && f.defects.is_empty() => f.sop.and_then(|s| Msg::parse(s, &f.payload)).filter(|m| !(m.hdr.is_control() && m.hdr.mtype == ctl::GOOD_CRC)),
             _ => None,
         });
         let mut h = last.map(|m| m.hdr).unwrap_or_default();
@@ -431,7 +444,7 @@ impl Trace {
 pub fn frame_of(side: Side, m: &Msg, start: Ps) -> Frame {
     let bits = usbpd::bmc::bits(m.sop, &m.payload()).len() as u64;
     let end = start + bits * usbpd::bmc::UI_NOM;
-    Frame { side, start, end, release: end + 5 * US, sop: Some(m.sop), payload: m.payload(), defects: vec![], nbits: bits as usize, last_level: false, last_edge: end - usbpd::bmc::UI_NOM / 2, carrier: false }
+    Frame { side, start, end, release: end + 5 * US, sop: Some(m.sop), payload: m.payload(), defects: vec![], nbits: bits as usize, last_level: false, last_edge: end - usbpd::bmc::UI_NOM / 2, carrier: false, frs: false }
 }
 
 // ---- the base scenarios -----------------------------------------------------------------------------------------------------------------------------
@@ -527,8 +540,43 @@ pub fn prs(dut_old_src: bool) -> Trace {
     panic!("no DRP combination gives the wanted roles");
 }
 
+/// Fast Role Swap with the DUT (a DRP, the Initial Sink) as the New Source: the LP, a Source, loses its power at 100 ms and signals.
+pub fn frs_new_source() -> Trace {
+    Setup { dut: PortRole::Drp, class: Class::Drp, dut_frs: true, ..Setup::snk(vec![at(100, Act::FastRoleSwap)], vec![], 2500) }.trace()
+}
+
+/// Fast Role Swap with the DUT (a DRP, the Initial Source) as the New Sink.
+pub fn frs_new_sink() -> Trace {
+    Setup { dut: PortRole::Drp, class: Class::Drp, lp_frs: true, dut_script: vec![at(100, Act::FastRoleSwap)], ..Setup::src(vec![], 2500) }.trace()
+}
+
+/// The Source_Capabilities of a Source with PPS: the fixed PDOs, the SPR AVS APDO and a PPS APDO (21 V, 3 A).
+pub fn pps_pdos() -> Vec<usbpd::msg::Pdo> {
+    use usbpd::msg::Pdo;
+    vec![Pdo::fixed(5000, 3000), Pdo::fixed(9000, 3000), Pdo::fixed(15000, 3000), Pdo::fixed(20000, 3250), Pdo::SprAvs { peak: 0, ma10_15v: 300, ma10_20v: 325 }, Pdo::Pps { limited: false, max_mv100: 210, min_mv100: 33, ma50: 60 }]
+}
+
+/// The DUT, a Sink, asks for the PPS APDO and keeps the PPS Mode alive (12 s: one keep alive Request).
+pub fn pps_snk() -> Trace {
+    Setup { dut_cfg: Some(|c| c.snk_pps = true), lp_cfg: Some(|c| c.src_pdos = pps_pdos()), ..Setup::snk(vec![], vec![], 12000) }.trace()
+}
+
+/// The DUT, a Source with PPS, whose Sink asks for the PPS APDO and then goes quiet: the DUT sends Hard Reset when its SourcePPSCommTimer expires.
+pub fn pps_src() -> Trace {
+    Setup { src_pdos: Some(pps_pdos()), lp_cfg: Some(|c| {
+        c.snk_pps = true;
+        c.faults.push(Fault::NoPpsKeepAlive);
+    }), ..Setup::src(vec![], 18500) }.trace()
+}
+
+/// The DUT, a Source in EPR Mode, whose Sink never sends EPR_KeepAlive: the DUT sends Hard Reset when its SourceEPRKeepAliveTimer expires.
+pub fn epr_src_timeout() -> Trace {
+    Setup { epr: true, lp_cfg: Some(|c| c.faults.push(Fault::NoEprKeepAlive)), ..Setup::src(vec![at(100, Act::EnterEpr)], 5500) }.trace()
+}
+
 #[test]
 fn every_base_is_clean() {
+    let _ = (frs_new_source(), frs_new_sink(), pps_snk(), pps_src(), epr_src_timeout());
     let _ = (src_nego(), src_misc(), src_vconn(), snk_vconn(), snk_nego(), src_hr(), snk_hr(), src_epr(), snk_epr(), src_ca(), src_repeat(), snk_ca(), prs(true), prs(false));
     for o in [5u32 << 28, 8 << 28, 9 << 28] {
         let _ = src_bist(o);

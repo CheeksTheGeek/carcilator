@@ -28,7 +28,7 @@ one() {
   local core=$1 spec=$2 mark=$3 b killed=""
   rm -f "$mark"
   for b in "${BINS[@]}"; do
-    if ! USBPD_MUTATE="$spec" USBPD_MUTATE_MARK="$mark" timeout 900 taskset -c "$core" "$b" --test-threads=1 > "$mark.out" 2>&1; then
+    if ! USBPD_MUTATE="$spec" USBPD_MUTATE_MARK="$mark" prlimit --as=8589934592 -- timeout 900 taskset -c "$core" "$b" --test-threads=1 > "$mark.out" 2>&1; then
       killed="$(basename "$b" | sed 's/-[0-9a-f]*$//')"
       killed="$killed:$(grep -m1 -o 'test [^ ]* \.\.\. FAILED' "$mark.out" | sed 's/test \(.*\) \.\.\. FAILED/\1/')"
       break

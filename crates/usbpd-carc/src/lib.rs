@@ -10,23 +10,27 @@
 //! Parameters: `LP_ROLE` (0 Source, 1 Sink, 2 DRP), `DUT_CLASS` (0 Source, 1 Sink, 2 DRP: what the checker holds the DUT to), `FLIP` (cable orientation), `PLUG_RA`, `RUN_MS`, `SEED`,
 //! `CLK_PS`, `EPR`, `VCONN_REQ` (the DUT supplies VCONN as a Source), `PD` (the DUT speaks PD), `EXPECT` (bit mask of what the run has to show: 1 contract, 2 swapped data role,
 //! 4 swapped VCONN source, 8 swapped power role, 16 hard reset seen, 32 EPR mode, 64 a soft reset, 128 a BIST carrier, 256 no contract at the end).
-//! Plusargs: `+SCEN=<name>` the partner's script, `+LPFAULT=<n>` a partner fault (`FAULTS`), `+USBPD_SETTLE=ms`, `+USBPD_QUIET`, `+USBPD_TRACE`.
+//! Plusargs: `+SCEN=<name>` the partner's script, `+LPFAULT=<n>` a partner fault (`FAULTS`), `+LPTRY=1|2` the partner (a DRP) tries to be the Source / the Sink, `+USBPD_SETTLE=ms`, `+USBPD_QUIET`, `+USBPD_TRACE`.
 //! Output lines: `USBPD VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>`, at the end `USBPD E2E PASS [<instance>] <counters>` or `USBPD E2E FAIL [<instance>]: <reason>`,
 //! then `USBPD RULES [<instance>] <sorted ids>`, then `$finish`.
 
-#![allow(clippy::needless_range_loop, clippy::collapsible_if)]
+#![allow(clippy::needless_range_loop, clippy::collapsible_if, clippy::type_complexity)]
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use usbpd::cc::{Cable, Line, MS, PinDrive, Ps, Snk, Src};
 use usbpd::chk::{Cfg, Checker, Class};
 use usbpd::ev::{Event, Side, Tracker};
+use usbpd::msg::Pdo;
 use usbpd::node::{Act, Fault, Node, NodeCfg};
-use usbpd::typec::PortRole;
+use usbpd::typec::{PortRole, TryMode};
+
+pub mod ctvpd;
+pub mod tcpc;
 
 const PRINT_LIMIT: usize = 40;
 
 /// The partner faults of `+LPFAULT=n` (1-based).
-pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset];
+pub const FAULTS: &[Fault] = &[Fault::NoPsRdy, Fault::IgnoreFirstGoodCrc, Fault::OverCurrentRequest, Fault::GoodCrcLate, Fault::NoGoodCrc, Fault::NoSourceCapAfterReset, Fault::NoPrsPsRdyOld, Fault::NoPrsPsRdyNew, Fault::NoFrSwap, Fault::NoDataResetComplete, Fault::NoPpsKeepAlive, Fault::NoEprKeepAlive, Fault::PreAttachMsg];
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
     init.input_index(n).unwrap_or_else(|| panic!("usbpd-carc: instance {} has no input port `{n}`", init.instance))
@@ -45,6 +49,7 @@ struct PinPorts {
     snk: usize,
     src: usize,
     line: usize,
+    lo: usize,
 }
 
 struct Ports {
@@ -87,10 +92,13 @@ pub struct UsbpdLp {
     saw_hr: bool,
     saw_epr: bool,
     saw_carrier: bool,
+    saw_pps: bool,
+    saw_avs: bool,
     dfp0: bool,
     dfp_known: bool,
     vconn0: bool,
     pr0: bool,
+    pr_known: bool,
     saw_vconn_swap: bool,
     saw_pr_swap: bool,
     soft_seen: bool,
@@ -115,6 +123,11 @@ fn script(name: &str) -> Vec<(Ps, Act)> {
         "scext" => vec![a(100, Act::GetSourceCapExt)],
         "req" => vec![a(100, Act::Request(1, 90))],
         "epr" => vec![a(100, Act::EnterEpr)],
+        "dreset" => vec![a(100, Act::DataReset)],
+        "alt" => vec![a(100, Act::DiscoverIdentity), a(400, Act::DiscoverSvids), a(700, Act::DiscoverModes), a(1000, Act::EnterModeDp), a(1300, Act::DpStatus), a(1600, Act::ExitModeDp)],
+        "altsvc" => vec![a(100, Act::DiscoverIdentity), a(400, Act::DiscoverSvids), a(700, Act::DpStatus)],
+        "vcdr" => vec![a(100, Act::VconnSwap), a(900, Act::DataReset)],
+        "frs" => vec![a(100, Act::FastRoleSwap)],
         "bist" => vec![a(100, Act::BistCarrier)],
         "bistbad" => vec![a(100, Act::BistRaw(9 << 28))],
         "bisttd" => vec![a(100, Act::BistRaw(8 << 28))],
@@ -147,6 +160,7 @@ impl Foreign for UsbpdLp {
             snk: idx_out(init, &format!("s{i}_snk")),
             src: idx_out(init, &format!("s{i}_src")),
             line: idx_out(init, &format!("s{i}_line")),
+            lo: idx_out(init, &format!("s{i}_lo")),
         };
         let p = Ports { pins: [pin(1), pin(2)], vbus: idx_in(init, "d_vbus"), vconn: idx_in(init, "d_vconn"), l_vbus: idx_out(init, "l_vbus"), l_vconn: idx_out(init, "l_vconn") };
         let role = match g("LP_ROLE", 1) {
@@ -165,9 +179,25 @@ impl Foreign for UsbpdLp {
         cfg.ui = 10 * clk_ps;
         cfg.pd = g("PD", 1) != 0;
         cfg.epr = g("EPR", 0) != 0;
+        cfg.frs = init.plusarg("FRS=").is_some_and(|v| v != "0");
+        let on = |n: &str| init.plusarg(n).is_some_and(|v| v != "0");
+        cfg.epr |= on("EPRMODE=");
+        cfg.busy_enter = u32::from(on("BUSY="));
+        cfg.snk_avs |= on("AVS=");
+        if on("PPS=") {
+            // a Source offers the SPR AVS and PPS APDOs, a Sink asks for the PPS APDO (+AVS=1: the AVS APDO)
+            cfg.src_pdos = vec![Pdo::fixed(5000, 3000), Pdo::fixed(9000, 3000), Pdo::fixed(15000, 3000), Pdo::fixed(20000, 3250), Pdo::SprAvs { peak: 0, ma10_15v: 300, ma10_20v: 325 }, Pdo::Pps { limited: false, max_mv100: 210, min_mv100: 33, ma50: 60 }];
+            cfg.snk_pps = !on("AVS=");
+            cfg.snk_avs = on("AVS=");
+        }
         if role == PortRole::Drp {
             cfg.tc.timers.drp = (61 + seed % 13) * MS;
         }
+        cfg.tc.try_mode = match init.plusarg("LPTRY=").and_then(|v| v.parse::<u8>().ok()) {
+            Some(1) => TryMode::TrySrc,
+            Some(2) => TryMode::TrySnk,
+            _ => TryMode::None,
+        };
         cfg.script = script(init.plusarg("SCEN=").unwrap_or("nego"));
         if let Some(n) = init.plusarg("LPFAULT=").and_then(|v| v.parse::<usize>().ok()).filter(|&n| n >= 1) {
             cfg.faults.push(FAULTS[n - 1]);
@@ -207,10 +237,13 @@ impl Foreign for UsbpdLp {
             saw_hr: false,
             saw_epr: false,
             saw_carrier: false,
+            saw_pps: false,
+            saw_avs: false,
             dfp0: false,
             dfp_known: false,
             vconn0: false,
             pr0: false,
+            pr_known: false,
             saw_vconn_swap: false,
             saw_pr_swap: false,
             soft_seen: false,
@@ -303,6 +336,7 @@ impl UsbpdLp {
                 Src::Rd => 2,
             });
             io.set_output(pp.line, u64::from(s.line == Line::Hi));
+            io.set_output(pp.lo, u64::from(s.line == Line::Lo));
         }
         let (lv, lc) = if self.plugged { (self.lp_vbus, self.lp_vconn) } else { (0, [false; 2]) };
         io.set_output(self.p.l_vbus, u64::from(lv));
@@ -329,11 +363,22 @@ impl UsbpdLp {
         if self.node.ready() && self.dfp_known && self.dfp0 != self.node.dfp {
             self.saw_dfp_flip = true;
         }
-        if !self.node.pr_src && !self.node.dfp {
-            // nothing: the roles are only compared at the end
+        if c && self.contract_n == 1 && !self.pr_known {
+            self.pr_known = true;
+            self.pr0 = self.node.pr_src;
+        }
+        if self.pr_known && self.node.ready() && self.node.pr_src != self.pr0 {
+            self.saw_pr_swap = true;
         }
         if self.node.epr_mode {
             self.saw_epr = true;
+        }
+        if let Some(c) = &self.node.contract {
+            if c.pps {
+                self.saw_pps = true;
+            } else if c.apdo {
+                self.saw_avs = true;
+            }
         }
         if self.node.hr_sent.is_some() || self.chk.frames.iter().any(|f| f.sop == Some(usbpd::bmc::Sop::HardReset)) {
             self.saw_hr = true;
@@ -382,6 +427,9 @@ impl UsbpdLp {
         if e & 2 != 0 && !self.saw_dfp_flip {
             missing.push("no data role swap");
         }
+        if e & 8 != 0 && !self.saw_pr_swap {
+            missing.push("no power role swap");
+        }
         if e & 16 != 0 && !self.saw_hr {
             missing.push("no hard reset");
         }
@@ -400,19 +448,26 @@ impl UsbpdLp {
             io.print(&format!("USBPD E2E FAIL [{}]: {}\n", self.name, missing.join(", ")));
         } else {
             io.print(&format!(
-                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} hard_reset={} epr={} carrier={} lp_ready={}\n",
+                "USBPD E2E PASS [{}] frames={} msgs={} contracts={} swapped_dr={} swapped_pr={} hard_reset={} epr={} carrier={} lp_ready={} pps={} avs={} datareset={} keepalive={} altmodes={} lp_src0={}\n",
                 self.name,
                 self.chk.frames.len(),
                 self.chk.log.len(),
                 self.contract_n,
                 u8::from(self.saw_dfp_flip),
+                u8::from(self.saw_pr_swap),
                 u8::from(self.saw_hr),
                 u8::from(self.saw_epr),
                 u8::from(self.saw_carrier),
-                u8::from(self.node.ready())
+                u8::from(self.node.ready()),
+                u8::from(self.saw_pps),
+                u8::from(self.saw_avs),
+                self.node.dr_done,
+                self.chk.log.iter().filter(|e| e.msg.hdr.ext && e.msg.hdr.mtype == usbpd::msg::ext::EXTENDED_CONTROL && e.msg.bytes.first() == Some(&usbpd::msg::ectl::EPR_KEEP_ALIVE)).count(),
+                self.chk.log.iter().filter(|e| e.msg.hdr.is_data() && e.msg.hdr.mtype == usbpd::msg::dat::VENDOR_DEFINED && matches!(usbpd::msg::svdm_parse(e.msg.objs[0]), usbpd::msg::Svdm { structured: true, ctype: usbpd::msg::svdm::ACK, cmd: usbpd::msg::svdm::ENTER_MODE, .. })).count(),
+                u8::from(self.pr0)
             ));
         }
-        let _ = (self.fed, self.trace, self.vconn0, self.pr0, self.saw_vconn_swap, self.saw_pr_swap, self.seen_no_contract_after);
+        let _ = (self.fed, self.trace, self.vconn0, self.saw_vconn_swap, self.seen_no_contract_after);
         io.print(&format!("USBPD RULES [{}] {}\n", self.name, ids.join(" ")));
         io.finish();
     }

@@ -240,6 +240,90 @@ pub fn neg_ra_ra() -> BTreeSet<Rule> {
     s.done().rules()
 }
 
+/// USB PD only in the Attached states (TC Table 4-18): a Sink DUT (Rd on both pins) whose Source presents Rp on the connected pin from 10 ms and supplies VBUS from `vbus_at`; the
+/// DUT sends a GoodCRC at `gc_at`, the Source sends a message at `lp_at` (a message that is not acknowledged is not an error of the DUT while it cannot be attached).
+fn pd_snk(vbus_at: Ps, lp_at: Option<Ps>, gc_at: Option<Ps>) -> Trace {
+    let mut s = Syn::new(Class::Sink, 1000 * MS);
+    s.pins(0, Side::Dut, RD);
+    s.pin(0, Side::Lp, 0, OPEN);
+    s.pin(10 * MS, Side::Lp, 1, A30);
+    s.vbus(vbus_at, Side::Lp, 5000);
+    s.t.cfg.pd = true;
+    let h = Hdr { mtype: ctl::GET_SINK_CAP, rev: 2, ..Default::default() };
+    if let Some(t) = lp_at {
+        s.t.items.push(Item::F(frame_of(Side::Lp, &Msg::control(Sop::Sop, h), t)));
+    }
+    if let Some(t) = gc_at {
+        let g = Hdr { mtype: ctl::GOOD_CRC, rev: 2, ..Default::default() };
+        s.t.items.push(Item::F(frame_of(Side::Dut, &Msg::control(Sop::Sop, g), t)));
+    }
+    s.done()
+}
+
+/// The same for a Source DUT (Rp on both pins, the Sink's Rd on the connected pin from 10 ms, VBUS of the DUT from 150 ms); `rd_gone`: the Sink's Rd goes away.
+fn pd_src(lp_at: Option<Ps>, gc_at: Option<Ps>, rd_gone: Option<(Ps, Ps)>) -> Trace {
+    // no VBUS: the DUT is attached from the termination pair alone (the Sink's VBUS detection is the Sink's condition), and no VBUS keeps the rules of the Source's start out of the way
+    let mut s = Syn::new(Class::Source, 480 * MS);
+    s.pins(0, Side::Dut, A30);
+    s.pin(0, Side::Lp, 0, OPEN);
+    s.pin(10 * MS, Side::Lp, 1, RD);
+    if let Some((off, on)) = rd_gone {
+        s.pin(off, Side::Lp, 1, OPEN);
+        s.pin(on, Side::Lp, 1, RD);
+    }
+    s.t.cfg.pd = true;
+    let h = Hdr { mtype: ctl::GET_SINK_CAP, rev: 2, ..Default::default() };
+    if let Some(t) = lp_at {
+        s.t.items.push(Item::F(frame_of(Side::Lp, &Msg::control(Sop::Sop, h), t)));
+    }
+    if let Some(t) = gc_at {
+        let g = Hdr { mtype: ctl::GOOD_CRC, rev: 2, ..Default::default() };
+        s.t.items.push(Item::F(frame_of(Side::Dut, &Msg::control(Sop::Sop, g), t)));
+    }
+    s.done()
+}
+
+pub fn neg_pd_unattached() -> BTreeSet<Rule> {
+    // the Source sends a message 50 ms after its Rp appeared, the Sink (not attached before tCCDebounce and VBUS) acknowledges it
+    pd_snk(150 * MS, Some(50 * MS), Some(51 * MS)).rules()
+}
+
+#[test]
+fn pd_unattached_limits() {
+    // a Sink: attached at the later of (Rp + tCCDebounce = 110 ms) and the VBUS detection
+    assert!(pd_snk(150 * MS, None, Some(150 * MS)).rules().is_empty(), "VBUS at 150 ms: a frame from 150 ms on is clean");
+    assert_eq!(pd_snk(150 * MS, None, Some(150 * MS - 1)).rules(), set(&[Rule::PdUnattached]), "one picosecond before VBUS");
+    assert!(pd_snk(105 * MS, None, Some(110 * MS)).rules().is_empty(), "VBUS before the debounce: 10 ms + tCCDebounce is the limit");
+    assert_eq!(pd_snk(105 * MS, None, Some(110 * MS - 1)).rules(), set(&[Rule::PdUnattached]), "one picosecond before tCCDebounce");
+    // a message of the Source that arrives before the Sink can be attached needs no GoodCRC and is not judged
+    assert!(pd_snk(150 * MS, Some(50 * MS), None).rules().is_empty());
+    // a Source: attached tCCDebounce after the Sink's Rd (10 ms)
+    assert!(pd_src(None, Some(110 * MS), None).rules().is_empty());
+    assert_eq!(pd_src(None, Some(110 * MS - 1), None).rules(), set(&[Rule::PdUnattached]));
+    // the Sink's Rd gone for tErrorRecovery (25 ms): not attached any more; a gap of exactly 25 ms keeps the attachment
+    let off = 200 * MS;
+    assert!(pd_src(None, Some(off + 25 * MS), Some((off, off + 25 * MS))).rules().is_empty());
+    assert!(pd_src(None, Some(off + 25 * MS + 1), Some((off, off + 25 * MS))).rules().is_empty(), "the gap ended 25 ms after it began: the attachment is kept");
+    assert_eq!(pd_src(None, Some(off + 25 * MS + 1), Some((off, off + 25 * MS + 1))).rules(), set(&[Rule::PdUnattached]), "gone one picosecond longer than 25 ms");
+    assert_eq!(pd_src(None, Some(off + 25 * MS + 1), Some((off, off + 40 * MS))).rules(), set(&[Rule::PdUnattached]), "gone longer than 25 ms");
+    assert_eq!(pd_src(None, Some(off + 40 * MS + 1), Some((off, off + 40 * MS))).rules(), set(&[Rule::PdUnattached]), "and the debounce starts over after it returns");
+    assert!(pd_src(None, Some(off + 40 * MS + 100 * MS), Some((off, off + 40 * MS))).rules().is_empty());
+}
+
+/// The partner sends a message (and its two retries) before the golden DUT can be attached: the DUT does not answer, the run is clean and the contract is negotiated afterwards.
+#[test]
+fn a_message_before_attach_gets_no_answer() {
+    for (name, mut s) in [("sink DUT", Setup::snk(vec![], vec![], 1500)), ("source DUT", Setup::src(vec![], 1500))] {
+        s.lp_faults = vec![usbpd::node::Fault::PreAttachMsg];
+        let t = s.trace();
+        let frames: Vec<&usbpd::chk::Frame> = t.items.iter().filter_map(|i| if let Item::F(f) = i { Some(f) } else { None }).collect();
+        let early_lp = frames.iter().filter(|f| f.side == Side::Lp && f.start < 100 * MS).count();
+        let early_dut = frames.iter().filter(|f| f.side == Side::Dut && f.start < 100 * MS).count();
+        assert_eq!((early_lp, early_dut), (3, 0), "{name}: the partner's frames before 100 ms and the DUT's");
+        assert!(frames.iter().any(|f| f.side == Side::Dut), "{name}: the DUT talks once it is attached");
+    }
+}
+
 // ---- PHY -------------------------------------------------------------------------------------------------------------------------------------------
 
 fn phy_base() -> Trace {
@@ -373,6 +457,7 @@ fn gate_cc_and_phy() {
         (Rule::VconnOff, neg_vconn_off()),
         (Rule::NoVbusUnattached, neg_no_vbus_unattached()),
         (Rule::RaRaNoAttach, neg_ra_ra()),
+        (Rule::PdUnattached, neg_pd_unattached()),
         (Rule::UiRange, neg_ui_range()),
         (Rule::BitRateDrift, neg_bit_rate()),
         (Rule::Preamble, neg_preamble()),

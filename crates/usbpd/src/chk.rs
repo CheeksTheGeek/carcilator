@@ -58,6 +58,8 @@ pub struct Frame {
     pub last_level: bool,
     pub last_edge: Ps,
     pub carrier: bool,
+    /// The Fast Role Swap signal: the strong driver held CC low without a bit transition (`start .. release`).
+    pub frs: bool,
 }
 
 /// A message on the wire, as the protocol layer sees it.
@@ -73,6 +75,7 @@ pub struct Entry {
 }
 
 struct Burst {
+    start: Ps,
     edges: Vec<(Ps, bool)>,
     level: bool,
 }
@@ -101,6 +104,21 @@ pub(crate) enum Key {
     SoftCaps,
     Req(usize),
     PsTrans,
+    PrsOffEr,
+    PrsOnEr,
+    FrsInit,
+    FrsVbus,
+    Frs5V,
+    FrsComplete,
+    FrsResp,
+    DrOff,
+    DrOn,
+    DrFail,
+    DrFailUfp,
+    PpsReq,
+    PpsTimeout,
+    EprKa,
+    EprSrcKa,
 }
 
 #[derive(Clone, Debug)]
@@ -128,6 +146,10 @@ pub struct Checker {
     pub carriers: Vec<(Side, Ps, Ps)>,
     /// The Rp code each side presented on each pin, with the time.
     pub(crate) rp_hist: [[Vec<(Ps, u8)>; 2]; 2],
+    /// The termination each side presented on each pin, with the time (`None`: undefined / conflicting controls).
+    /// A strong driver started with CC low and has not raised it yet: possibly the Fast Role Swap signal.
+    pub(crate) frs_cand: bool,
+    pub(crate) term_hist: [[Vec<(Ps, Option<crate::cc::Term>)>; 2]; 2],
 }
 
 impl Checker {
@@ -147,6 +169,8 @@ impl Checker {
             pe: pe::PeSt::default(),
             carriers: vec![],
             rp_hist: Default::default(),
+            term_hist: Default::default(),
+            frs_cand: false,
         }
     }
 
@@ -166,6 +190,11 @@ impl Checker {
         self.vbus_hist[side.idx()].iter().rev().find(|e| e.0 <= t).map_or(0, |e| e.1)
     }
 
+    /// The termination `side` presented on `pin` at `t` (`None`: undefined controls; an untouched pin is Open).
+    pub fn term_at(&self, side: Side, pin: usize, t: Ps) -> Option<crate::cc::Term> {
+        self.term_hist[side.idx()][pin].iter().rev().find(|e| e.0 <= t).map_or(Some(crate::cc::Term::Open), |e| e.1)
+    }
+
     /// Does `side` supply VCONN on any pin at `t`?
     pub fn vconn_at(&self, side: Side, t: Ps) -> bool {
         (0..2).any(|p| self.vconn_hist[side.idx()][p].iter().rev().find(|e| e.0 <= t).is_some_and(|e| e.1))
@@ -180,6 +209,7 @@ impl Checker {
             Event::Vbus { t, side, mv } => {
                 let prev = self.vbus_at(side, t);
                 self.vbus_hist[side.idx()].push((t, mv));
+                self.att_vbus(t);
                 if side == Side::Dut {
                     self.cc_vbus(t, prev, mv);
                     self.pe_dut_vbus(t, prev, mv);
@@ -246,16 +276,25 @@ impl Checker {
     fn on_pin(&mut self, t: Ps, side: Side, pin: usize, d: PinDrive) {
         let prev = self.drive[side.idx()][pin];
         self.drive[side.idx()][pin] = d;
+        self.att_update(t);
         if self.rp_hist[side.idx()][pin].last().is_none_or(|e| e.1 != d.rp) {
             self.rp_hist[side.idx()][pin].push((t, d.rp));
+        }
+        if self.term_hist[side.idx()][pin].last().is_none_or(|e| e.1 != d.term()) {
+            self.term_hist[side.idx()][pin].push((t, d.term()));
+        }
+        if side == Side::Dut && prev.term() != d.term() && d.term() == Some(crate::cc::Term::Open) {
+            self.pe_dut_open(t, pin);
         }
         // the strong driver: a burst from oe rising to oe falling
         let (s, p) = (side.idx(), pin);
         if d.oe && !prev.oe {
-            let mut b = Burst { edges: vec![], level: false };
+            let mut b = Burst { start: t, edges: vec![], level: false };
             if d.tx {
                 b.edges.push((t, true));
                 b.level = true;
+            } else {
+                self.frs_cand = true;
             }
             self.bursts[s][p] = Some(b);
         } else if d.oe && prev.oe {
@@ -263,6 +302,7 @@ impl Checker {
                 if d.tx != b.level {
                     b.edges.push((t, d.tx));
                     b.level = d.tx;
+                    self.frs_cand = false;
                 }
             }
         } else if !d.oe && prev.oe {
@@ -278,6 +318,13 @@ impl Checker {
     }
 
     fn burst_done(&mut self, side: Side, b: Burst, release: Ps) {
+        self.frs_cand = false;
+        if b.edges.is_empty() {
+            // the strong driver held CC low and never raised it: the Fast Role Swap signal
+            let f = Frame { side, start: b.start, end: release, release, sop: None, payload: vec![], defects: vec![], nbits: 0, last_level: false, last_edge: release, carrier: false, frs: true };
+            self.push_frame(f);
+            return;
+        }
         if b.edges.len() < 4 {
             return;
         }
@@ -296,6 +343,7 @@ impl Checker {
             last_level: rx.last_level,
             last_edge,
             carrier,
+            frs: false,
         };
         self.push_frame(f);
     }
@@ -303,6 +351,13 @@ impl Checker {
     /// A transmission is complete: judge its coding and dispatch it to the protocol / policy layers. Public so that tests can hand in frames with exact times.
     pub fn push_frame(&mut self, f: Frame) {
         let t = f.release;
+        if f.frs {
+            self.advance(t);
+            self.t = self.t.max(t);
+            self.frs_signal(f.side, f.start, f.release);
+            self.frames.push(f);
+            return;
+        }
         if f.carrier {
             // a carrier is a long burst: it is judged by the time it started at, before the obligations that fell due while it lasted
             self.carriers.push((f.side, f.start, f.release));
@@ -318,6 +373,15 @@ impl Checker {
         self.t = self.t.max(t);
         if f.side == Side::Dut {
             self.judge_phy(&f);
+        }
+        // USB PD is permitted only in Attached.SNK / Attached.SRC (TC Table 4-18): what a port that cannot be attached sends is a violation of the DUT, and what the partner
+        // sends then is not a message the DUT can receive (it is not judged by the protocol and policy layers, and no GoodCRC is due)
+        if self.cfg.pd && self.dut_unattached(f.start) {
+            if f.side == Side::Dut {
+                self.flag(Rule::PdUnattached, f.start, format!("a USB PD frame sent while the port cannot be attached (attach bound {:?})", self.dut_attach_from(f.start)));
+            }
+            self.frames.push(f);
+            return;
         }
         let valid = f.defects.is_empty();
         let crc_only = f.defects == [Defect::Crc] && !f.payload.is_empty();

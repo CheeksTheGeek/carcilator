@@ -51,6 +51,11 @@ pub fn make(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn TickBench + Sen
         6 => Some(Box::new(OtgBench::new(tick, a))),
         4 => Some(Box::new(crate::eusb2_bench::EusbBench::new(a))),
         8 => Some(Box::new(crate::eusb2_bench::EusbHsBench::new(a))),
+        12 => Some(Box::new(crate::otg_a_bench::OtgABench::new(a))),
+        9 => Some(Box::new(crate::eusb2x_bench::RsmBench::new(a))),
+        10 => Some(Box::new(crate::eusb2_l0_bench::L0Bench::new(a))),
+        11 => Some(Box::new(crate::eusb2_hsw_bench::HswBench::new(a))),
+        13 => Some(Box::new(crate::eusb2_v2_bench::V2Bench::new(a))),
         _ => None,
     }
 }
@@ -557,6 +562,26 @@ pub fn twin(mode: u64, tick: Ps, a: &dyn Args) -> Option<Box<dyn FnMut(u32) -> u
             let mut dev = EhsetHost::new(fault);
             Some(Box::new(move |w| dev.tick(&EhIn::from_word(w)).to_word()))
         }
+        12 => {
+            let mut dev = crate::otg_a_sim::ADevice::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
+        }
+        9 => {
+            let mut dev = crate::eusb2_rsm::RepDevice::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
+        }
+        10 => {
+            let mut dev = crate::eusb2_l0_bench::L0Dev::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
+        }
+        11 => {
+            let mut dev = crate::eusb2_hsw_bench::HswDev::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
+        }
+        13 => {
+            let mut dev = crate::eusb2_v2_bench::TpDev::new(fault);
+            Some(Box::new(move |w| dev.tick(w)))
+        }
         _ => None,
     }
 }
@@ -624,6 +649,7 @@ pub struct HsicBench {
     host: (bool, bool, bool),
     last_host: (bool, bool, bool),
     last_dev: (bool, bool, bool),
+    dev_slow: bool,
     keeper: bool,
     aux_h: bool,
     wake: bool,
@@ -676,6 +702,7 @@ impl HsicBench {
             host: (true, false, false),
             last_host: (false, false, false),
             last_dev: (false, false, false),
+            dev_slow: false,
             keeper: false,
             aux_h: false,
             wake: false,
@@ -732,6 +759,19 @@ impl HsicBench {
         }
         let st = |x: Ps| t0 + ((x - t0.min(x)) as i128 * (1_000_000 + i128::from(stretch_ppm)) / 1_000_000) as Ps;
         let (t_s, t_d) = if stretch_ppm != 0 { (st(t), st(t).saturating_sub(setup)) } else { (t, t.saturating_sub(setup)) };
+        // the analog edges of the pins that change (30 % - 70 % crossing times, defined here: 500 ps nominal at VDD 1.2 V)
+        if new.0 {
+            let slow = if side == Side::Host { self.hf == 18 } else { self.dev_slow };
+            let rise_ps = if slow { 700 } else { 500 };
+            let vdd_mv = if side == Side::Host && self.hf == 19 { 1_400 } else { 1_200 };
+            if !old.0 || new.1 != old.1 {
+                self.push(t_s, HsicEv::Edge { t: t_s, strobe: true, rise_ps, vdd_mv });
+            }
+            if !old.0 || new.2 != old.2 {
+                let td = if new.0 && old.0 && new.2 != old.2 && setup > 0 { t_d } else { t_s };
+                self.push(td, HsicEv::Edge { t: td, strobe: false, rise_ps, vdd_mv });
+            }
+        }
         if new.0 && old.0 && new.2 != old.2 && setup > 0 {
             self.push(t_d, HsicEv::Drive { t: t_d, side, oe: true, s: old.1, d: new.2 });
             if new.1 != old.1 {
@@ -753,6 +793,7 @@ impl TickBench for HsicBench {
         let half = self.half();
         // the device's registered output of the previous tick
         let dev = (out.oe, out.s, out.d);
+        self.dev_slow = out.slow;
         let s_changed = dev.1 != self.last_dev.1 || dev.0 != self.last_dev.0;
         if dev != self.last_dev {
             let stretch = 0;

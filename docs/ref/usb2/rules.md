@@ -140,6 +140,8 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | HSIC-16 | ResetAfterAux | Disconnect Supplement Table 1 (TDISCONNECT_TO_RESET) | the host signals RESET not earlier than 1 ms after the deassertion of AUX |
 | HSIC-17 | Residency | Disconnect Supplement Table 1 (TDISCONNECT_RESIDENCY) | link bring-up (AUX asserted again) is requested not earlier than 5 ms after the deassertion of AUX that ended the disconnect |
 | HSIC-18 | AuxDeassert | Disconnect Supplement Table 1 (TDEASSERT) and 2.2 step 8 | after the peripheral has signalled CONNECT in a reconnect, AUX is deasserted within 3 ms |
+| HSIC-19 | SlewRate | HSIC 1.0 section 4 (Tslew 0.60 * VDD min, 1.2 V/ns max, averaged from the 30 % - 70 % points, STROBE and DATA) | every STROBE / DATA edge crosses from 30 % to 70 % of VDD at a slew rate of 0.60 * VDD to 1.2 V/ns, i.e. in at most 667 ps and at least VDD / 3 ps (VDD in mV) |
+| HSIC-20 | SignalVoltage | HSIC 1.0 section 4 (VDD 1.1 - 1.3 V) | the HSIC signalling voltage VDD, with which an edge is judged, is 1.1 to 1.3 V |
 
 ## Battery Charging 1.2 detection rules
 
@@ -162,7 +164,7 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 
 ## eUSB2 rules (control messages, XeSE1, Configuration, RAP, Resume, HS forwarding, HSx)
 
-`usb::eusb2::EusbRule`: eUSB2 1.2 (`eUSB2_1p2_20211217`: 3.2 - 3.3, 4.2, 5, 6, Table 7-16) with its ECNs (Native Mode Auto-Resume, Repeater HS SYNC), the USB 2.0 eUSB2 repeater effects ECN, the Double Isochronous IN ECN and the eUSB2 V2.0 supplement. The pin-level rules are decoded from the resolved eD+ / eD- levels; the HS forwarding, HSx, disconnect and entry rules are over structured events (defined here). The analog electrical chapters (7.1 - 7.3), the per-state repeater machines (5.2 - 5.4) and the hybrid repeater (Appendix B) beyond the SYNC consumption of 8 bits are not modelled.
+`usb::eusb2::EusbRule`: eUSB2 1.2 (`eUSB2_1p2_20211217`: 3.2 - 3.3, 4.2, 5, 6, Table 7-16) with its ECNs (Native Mode Auto-Resume, Repeater HS SYNC), the USB 2.0 eUSB2 repeater effects ECN, the Double Isochronous IN ECN and the eUSB2 V2.0 supplement. The pin-level rules are decoded from the resolved eD+ / eD- levels; the HS forwarding, HSx, disconnect and entry rules are over structured events (defined here). The analog electrical chapters (7.1 - 7.3) and the hybrid repeater (Appendix B) beyond the SYNC consumption of 8 bits are not modelled; the per-state repeater machines (5.2 - 5.4), the L0 signalling of 4.2.3 / 3.3.3, the native HS waveforms and the V2.0 compliance behaviour are the sections below.
 
 | ID | Name | Source | Rule |
 |----|------|--------|------|
@@ -198,7 +200,7 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 
 ## On-The-Go rules (SRP, HNP, ADP)
 
-`usb::otg::OtgRule`: the OTG and Embedded Host Supplement 2.0 (version 1.1a, 2012-07-27): Session Request Protocol (5.1), Host Negotiation Protocol (5.2, 5.3), Attach Detection Protocol (5.4), Table 5-1 signalling timing, the OTG descriptor (6.1) and the Device Capacitance ECN. VBUS valid, SE0, the pull-ups and the ADP capacitance measurement are digital events: defined here. TA_BCON_SDB is not a rule (its unit is lost in the package text).
+`usb::otg::OtgRule`: the OTG and Embedded Host Supplement 2.0 (version 1.1a, 2012-07-27): Session Request Protocol (5.1), Host Negotiation Protocol (5.2, 5.3), Attach Detection Protocol (5.4), Table 5-1 signalling timing, the OTG descriptor (6.1) and the Device Capacitance ECN. VBUS valid, SE0, the pull-ups and the ADP capacitance measurement are digital events: defined here. TA_BCON_SDB (2.5 microseconds: the Greek mu glyph is lost in the text, the unit is read from the PDF page) is part of the A-device debounce rule OTG-26.
 
 | ID | Name | Source | Rule |
 |----|------|--------|------|
@@ -221,6 +223,73 @@ Every row has a negative test (`tests/negatives.rs` and the per-protocol test fi
 | OTG-17 | DeviceCapacitance | Device Capacitance ECN (CRPB 1.0 - 10.0 uF), OTG 2.0 5.4.2 | the VBUS capacitance of an attached device is 1.0 to 10.0 uF |
 | OTG-18 | SsendPrb | OTG 2.0 5.4.2 (Figure 5-7 step C), Table 5-1 (TA_SSEND_PRB 100 ms) | an A-device starts ADP probing within 100 ms of VBUS going below VOTG_SESS_VLD |
 | OTG-19 | OtgDescriptor | OTG 2.0 6.1, Table 6-1 | the OTG descriptor is 5 bytes of type 9; bmAttributes D7..3 are zero, HNP support and ADP support imply SRP support; bcdOTG is 0200H |
+
+## OTG A-device state machine rules (OTG and EH 3.0 supplement)
+
+`usb::otg_a::AdevRule`: the A-device state machines of the OTG and Embedded Host Supplement to the USB 3.0 Specification revision 1.1 (`usb_otg_and_eh_3-0_release_1_1_10may2012`: 6.1 common states, 6.2 USB 3.0 A-device states, 6.4.6 timers, 5.4 Role Swap Protocol timing) with the USB 2.0 A-device states of OTG 2.0 7.1 and the B-connect debounce of OTG 2.0 5.2.3. The machine is the pair (USB 2.0 state, USB 3.0 state); the reference transition function is `usb::otg_a::next`. The priorities where the supplement lists conditions that can hold together, the sub-state selection of the LTSSM timers and the one percent after a single timer value are defined here (see the module header).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| OTG-20 | Usb2States | OTG 3.0 supplement 6.1.1 - 6.1.4 (common states), OTG 2.0 7.1.1 - 7.1.6 (a_wait_bcon, a_host, a_suspend, a_peripheral) | the USB 2.0 A-device state follows its diagram: every state takes the exit its inputs call for (a_bus_drop / id to a_wait_vfall, an overcurrent condition (a_vbus_vld FALSE) to a_vbus_err, b_conn, a_bus_req, the timers) and no other |
+| OTG-21 | DownstreamStates | OTG 3.0 supplement 6.2.2 - 6.2.11 (a3_ds_disconnected, training, host, rsp, swapping, compliance, loopback, resetting, error, disabled) | the downstream USB 3.0 A-device states take the transitions of their section and no other |
+| OTG-22 | UpstreamStates | OTG 3.0 supplement 6.2.12 - 6.2.16.1 (a3_us_disconnected, training, peripheral, rsp, swapping, error) | the upstream USB 3.0 A-device states take the transitions of their section and no other |
+| OTG-23 | AllStates | OTG 3.0 supplement 6.1.2, 6.2.1 (all states: a_wait_vfall, a_vbus_err, a3_ds_disabled, a3_ds_resetting) and 6.1 (simultaneous entry to a_wait_bcon and a3_ds_disconnected / a3_ds_disabled) | the transitions that apply to every USB 3.0 state (a_bus_drop or id to a_wait_vfall, overcurrent to a_vbus_err, a3_ss_disabled to a3_ds_disabled, a directed warm / hot reset to a3_ds_resetting) are taken, the SuperSpeed state ends with the session, and it starts together with a_wait_bcon |
+| OTG-24 | Outputs | OTG 3.0 supplement 6.2.2 - 6.2.16.1 and Figure 6-2 (drv_vbus, conn_stat, super_speed of every state), OTG 2.0 7.1 (loc_conn, loc_sof) | drv_vbus, conn_stat and super_speed of every state are those the supplement gives (conn_stat of a3_ds_resetting is not judged: the figure and the text differ); loc_conn is TRUE in a_peripheral, loc_sof in a_host |
+| OTG-25 | Timers | OTG 3.0 supplement 6.4.6, Table 6-7 (timers started on entry to, reset on exit from their state), tPollingLFPSTimeout 360 ms, tPollingActiveTimeout 12 ms, tPollingIdleTimeout 2 ms, tRecoveryActiveTimeout 12 ms, tRecoveryConfigurationTimeout 6 ms, tRecoveryIdleTimeout 2 ms (USB 3.2 Table 7-12), tTimeForResetError 100 - 200 ms, TRSP_CNF_ERR 150 - 200 ms, TRSP_ACK_ERR 2.5 - 3 s, TRSP_WRST_ERR 150 - 200 ms (Table 5-4); OTG 2.0 7.4.5, Table 5-1 (TA_VBUS_RISE 100 ms, TSSEND_LKG 1 s, TA_WAIT_BCON 1.1 - 30 s, TA_AIDL_BDIS 200 ms min, TA_BIDL_ADIS 155 - 200 ms) | a timer times out neither before its time since the entry to its state nor (where the source gives a maximum, or one percent after a single value: defined here) after it |
+| OTG-26 | Debounce | OTG 2.0 5.2.3, Table 5-1 (TA_BCON_SDB 2.5 us, TA_BCON_LDB 100 ms, TA_BCON_SDB_WIN 100 ms) | the A-device recognises a B-connect (b_conn) only after the pull-up has been stable for TA_BCON_SDB (2.5 us); after an SRP, or when the B-device connected more than TA_BCON_SDB_WIN (100 ms) after a_wait_bcon was entered, only after TA_BCON_LDB (100 ms) |
+| OTG-27 | RspTiming | OTG 3.0 supplement 5.4.1, Table 5-4 (TRSP_ENABLE 2 s, TRSP_ACK 2 s, TRSP_CNF 100 ms, TRSP_WRST 100 ms); OTG 2.0 5.2.1, Table 5-1 (TA_BCON_ARST 30 s) | SET_FEATURE enabling RSP follows the configuration within 2 s, the downstream port's SET_FEATURE (NTF_HOST_REL) follows the INITIATE notification within 2 s, the upstream port's CONFIRM notification follows that SET_FEATURE within 100 ms, the downstream warm reset follows the CONFIRM within 100 ms, and the A-device resets the bus within 30 s of the B-connect |
+
+## eUSB2 repeater state machine rules
+
+`usb::eusb2_rsm::RsmRule`: eUSB2 1.2 chapter 5 (Default, the host repeater states of 5.3 and the peripheral repeater states of 5.4: 31 states, 36 decoded events, every transition in `usb::eusb2_rsm::TABLE` with its section). An event that is not in the exit list of a state leaves it (defined here).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| EUSB-30 | DefaultState | eUSB2 1.2 5.2.2 (Default), 5.2.1 Figure 5-4 | in Default the repeater leaves only on a Repeater Configuration (to Host or Peripheral mode: host mode from Host repeater configuration, peripheral mode from Peripheral repeater configuration); a control message, a connect or any other event is ignored |
+| EUSB-31 | ConnectStates | eUSB2 1.2 5.3.1 (Connect.Detect: pull-up detected to Connect.Announce, CM.Test to L0; Connect.Announce: CM.Reset to CM.Reset), 5.4.1 (Connect.Announce to Connect.Acknowledge on logic 1, to Host Reset on the completed acknowledgement) | the Connect states of the host and the peripheral repeater take their transitions and no other |
+| EUSB-32 | ResetStates | eUSB2 1.2 5.3.2, 5.3.3, 5.4.2, 5.4.3 (CM.Reset, Host Reset, Reset.SE0, Reset.Chirp: device chirp, wait for host chirp, host chirp, end; Reset.EOR; Figure 5-7, 5-13) | the Reset states take the transitions of 5.3.2 - 5.3.3 and 5.4.2 - 5.4.3 in the order device chirp, device chirp ended, host chirp, chirp done, EOReset, and no other |
+| EUSB-33 | L0States | eUSB2 1.2 5.3.4, 5.4.4 (L0.Idle, L0.Rx, L0.Tx; Figures 5-8, 5-14) | L0.Idle goes to Tx / Rx on a packet at the eUSB2 / USB 2.0 port (swapped for the peripheral), to Lx on CM.L1 / CM.L2 / J after CM.FS / SOResume (SOWake), to Reset; L0.Rx and L0.Tx return to L0.Idle at the end of the packet; a high-speed disconnect announcement ends in Default |
+| EUSB-34 | LxStates | eUSB2 1.2 5.3.5, 5.4.5 (Lx.Idle, Lx.Resume, Lx.Wake; Figures 5-10, 5-15) | Lx.Idle goes to Lx.Resume on a Resume, to Lx.Wake on a Remote Wake, to Reset; Lx.Wake goes to Lx.Resume on SOResume / the host Resume and back to Lx.Idle after the wake without Resume; Lx.Resume ends in L0.Idle at the end of the Resume |
+| EUSB-35 | ResetToDefault | eUSB2 1.2 5.2.3, 5.2.4 and the exit lists of 5.3.1 - 5.3.5 and 5.4.1 - 5.4.5 ("shall transition to Default if Port Reset is received") | a Port Reset (XeSE1) received in any state of the host or the peripheral repeater ends in Default |
+| EUSB-36 | Mode | eUSB2 1.2 5.1.2 (REP: packets forwarded with end to end timing; NREP: Connect, Reset, speed negotiation, Resume, Remote Wake, L1 / L2, control messages, XeSE1), 5.3.4 (L0.Idle NREP; L0.Rx / L0.Tx REP) | the repeater is in REP mode in L0.Rx and L0.Tx and in NREP mode in every other state |
+| EUSB-37 | Outputs | eUSB2 1.2 5.2.2 (Default: USB 2.0 transceiver disabled, RPD, ACK of a Repeater Configuration), 5.3.1 (RPD, FS transceiver at UDSP enabled; Table 5-1: no eSE1 driven by the host repeater), 5.4.1 (UUSP transceivers disabled in Connect.Announce, enabled in Connect.Acknowledge), 5.4.5.1 (RPD in Lx.Idle), 5.3.4.1 (TSTROBE after CM.FS in HS) | the outputs of the states are those the supplement names: RPD where it is required, the USB 2.0 transceiver state of Default and of the peripheral Connect states, no eSE1 from the host repeater during Connect.Announce, an ACK for a Repeater Configuration and a TSTROBE at the HS to FS entry |
+
+## eUSB2 LS / FS L0 rules (digital ping, disconnect detect, glitch filtering)
+
+`usb::eusb2_l0::L0Rule`: eUSB2 1.2 4.2.3 (digital ping and disconnect detect in L0, L1 / L2 and at the end of Resume) and 3.3.3 (glitch filtering), over resolved eD+ / eD- levels with ps times. The pulse widths allow the 0.25 percent data rate tolerance of the UI (defined here).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| EUSB-38 | PingStart | eUSB2 1.2 4.2.3.1, 4.2.3.2, 3.3.6.1, Figure 4-2, Table 7-16 (TDPING_SU 0.75 FS UI) | the digital ping of eUSPn starts at or after the first falling edge of the EOP and early enough for eDSPn to sample it 0.75 FS UI before the second rising edge |
+| EUSB-39 | PingEnd | eUSB2 1.2 4.2.3.1, 4.2.3.2, Figure 4-2 | the digital ping ends after the second rising edge of the EOP and before its last falling edge |
+| EUSB-40 | PingPresent | eUSB2 1.2 4.2.3.1, 4.2.3.2 ("eUSPn shall transmit a digital ping within the window of EOP"), Figure 4-3 (no ping needed after its own packet) | an attached eUSPn answers the EOP of every packet and of every Resume / Reset from eDSPn with a digital ping, and does not need one after its own packet |
+| EUSB-41 | DisconnectDeclare | eUSB2 1.2 4.2.3.1 ("eDSPn shall declare device disconnect upon detecting missing of the digital ping"), Figure 4-3 | eDSPn declares the device disconnected when the ping is missing, before it sends another packet |
+| EUSB-42 | EopPulse | eUSB2 1.2 3.2.1, 3.3.1, 3.3.3, Table 3-1, Figures 3-4 to 3-7 | every pulse on the EOP line of an eUSB2 port in L0 is a crossover glitch of at most TFST (TLST) or a unit interval of the EOP form (1 - 2 UI; the EOResume of an FS link has LS EOP timing, 3.3.6.1); nothing in between and nothing longer |
+| EUSB-43 | EopFilter | eUSB2 1.2 3.3.3 ("timing the SE0 duration for more than TFST or TLST", glitch filtering as per USB 2.0 on eD+ (FS) / eD- (LS)) | a receiver does not declare an EOP for a pulse of at most TFST (14 ns FS, 210 ns LS) on the EOP line and does not declare it before the pulse has lasted longer |
+| EUSB-44 | EopDeclare | eUSB2 1.2 3.3.3 ("shall declare the EOP reception ... within 3 UIs upon detecting the start of the EOP", "ignore any toggling at eD- (FS) within the EOP window") | a receiver declares an EOP within 3 UI of the start of a pulse longer than TFST and reports no data bit from the toggling of the data line inside that EOP window |
+
+## eUSB2 native HS waveform rules
+
+`usb::eusb2_hsw::HswRule`: eUSB2 1.2 3.2, 4.2.3.3 (HS packets on the differential pair as J / K / eSE0 levels, the analog ping, the micro-SOF EOP of 8 UI) with the USB 2.0 7.1.8 - 7.1.13 and 8.1 - 8.3 packet formats; the eSE0 drive after a packet and the HS entry strobe are judged by EUSB-13 and EUSB-15. Widths are whole HS UI within 500 ppm (USB 2.0 7.1.11).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| EUSB-45 | SyncPattern | eUSB2 1.2 3.2.3 (HS signalling as USB 2.0), USB 2.0 7.1.10 (SYNC: 32 bit times, KJ x 15 then KK) | a native HS packet starts with the full SYNC pattern of 32 UI: K J fifteen times, then K K |
+| EUSB-46 | PacketWire | USB 2.0 7.1.8 (NRZI), 7.1.9 (bit stuffing), 7.1.13 (EOP of 8 bit times: 01111111), 8.1 - 8.3 (PID check, CRC5, CRC16); eUSB2 1.2 4.2.3.3 (the EOP of a micro-SOF is 8 UI in native mode) | after the SYNC the NRZI bits are stuffed after six 1s, form whole bytes with a PID whose check nibble is right and a CRC that is right, and the packet ends with an EOP of exactly 8 UI (also a micro-SOF) |
+| EUSB-47 | AnalogPing | eUSB2 1.2 4.2.3.3, Figure 4-5, Table 7-16 (TTURNAROUND 12 - 24 HS UI, TANALOGPING 8 HS UI) | the analog ping of eUSPn is a K that starts 12 - 24 HS UI after the end of the EOP of a micro-SOF and lasts 8 HS UI |
+| EUSB-48 | AnalogPingPresent | eUSB2 1.2 4.2.3.3 ("eUSPn shall transmit an analog ping after detecting the end of HS EOP") | an attached eUSPn answers every micro-SOF with an analog ping |
+| EUSB-49 | HsDisconnectDeclare | eUSB2 1.2 4.2.3.3 ("eDSPn shall declare device disconnect if it has not received any analog pings from the device after the end of HS EOP of a micro-SOF packet") | eDSPn declares the device disconnected when the analog ping is missing, before it sends another packet |
+
+## eUSB2 V2.0 compliance mode rules
+
+`usb::eusb2_v2::V2Rule`: the digital behaviour of the eUSB2 V2.0 supplement 3.7.5, 3.8.5, 3.8.6, 3.9.3, 3.9.4 (TP Trigger, test patterns of Table 3-19, Error Count, THSXIPDSD) as a streaming checker over bit times. The analog parts of 3.7 / 3.8 are not digital behaviour.
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| EUSB-50 | TpTrigger | eUSB2 V2.0 3.9.3 (TP Trigger: "set to 1 whenever the selected test pattern needs to be sent ... reset back to 0 by the PHY once the transmission of the test pattern is complete"), 3.8.6.1 / 3.8.6.2 (the peripheral waits THSXIPDSD and sends the pattern, then resets d7), 3.6.3 Table 3-2 (THSXIPDSD 32 transmit bit times) | after a write that sets the trigger in Compliance or Rx Margining Mode the PHY starts the pattern no earlier than THSXIPDSD (32 bit times) later, d7 reads 1 until the pattern is complete and 0 after |
+| EUSB-51 | ErrorCount | eUSB2 V2.0 3.8.5 (step 2: the PHY under test resets its error counter), 3.9.4 ("does not roll over. Once it reaches the maximum value of FFh, it does not change until being reset by the PHY or explicitly written to 0") | the Error Count register is 0 after a write of the Operational Mode register that selects Compliance or Rx Margining Mode, counts the bit errors of the received pattern, saturates at FFh and is cleared by a write of 0 |
+| EUSB-52 | TpPattern | eUSB2 V2.0 3.9.3 Table 3-19 (TP(0) 3 million bits of 0 and 1; TP(1) PRBS16 + stuffing 3 million bits; TP(2) PRBS16 + stuffing 8192 bits x 1k; TP(3) PRBS7 1k bits x 10k; TP(4) PRBS7 8 bits x 100k; TP(5) 64 zeros + 64 ones x 1k; all begin with the SYNC field and end with EOP) | the burst of the selected test pattern has the SYNC (40 bits), the bits the pattern defines (PRBS16: G(X) = X16 + X5 + X4 + X3 + 1, seed FFFFh, input zero; PRBS7: G(X) = X7 + X6 + 1) and the length of its table row, and the EOP; a pattern has the number of bursts of its table row |
+| EUSB-53 | TpGap | eUSB2 V2.0 3.9.3 Table 3-19 ("with THSXIPDSD inter-packet delay in between"), 3.6.3 Table 3-2 | between the bursts of TP(2), TP(3) and TP(4) the line is idle for at least THSXIPDSD (32 transmit bit times) |
 
 ## Link Power Management (L1) rules
 

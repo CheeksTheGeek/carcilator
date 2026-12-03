@@ -33,6 +33,6 @@ export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/usb2x/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 # shellcheck disable=SC2086
-exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "-DDUT=$DUT" \
+exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "-I$RTL" "${GARGS[@]}" "-DDUT=$DUT" \
   "$OUT/shell.sv" "$RTL/$RTLF" "$RTL/tb_usb2x.sv" \
   --rust-dep usb-carc="$HERE/crates/usb-carc"

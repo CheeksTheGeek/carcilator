@@ -25,7 +25,7 @@ import argparse, os, re, shutil, subprocess, sys, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 EMIT_FN = r"(?:viol|flag|flag_ps|v|report|check|event)"
-RULE_TOK = re.compile(r'\b(?:[A-Za-z]*Rule|Class)::([A-Za-z0-9_]+)|"([A-Z]{2,5}-[A-Z0-9-]+)"')
+RULE_TOK = re.compile(r'\b(?:[A-Za-z0-9]*Rule|Class)::([A-Za-z0-9_]+)|"([A-Z]{2,5}-[A-Z0-9-]+)"')
 # `out.push(f(Class::X, ..))` (the pure-function rules of pcie4-axis/src/tlprules.rs) is an emission statement too
 STMT_START = re.compile(r"\b(?:self\.)?" + EMIT_FN + r"\(|\bout\.push\(f\(")
 INT = re.compile(r"(?<!\w)(0x[0-9a-fA-F_]+|\d[\d_]*)((?:u|i)(?:8|16|32|64|128|size))?(?!\w|\.\d)")
@@ -258,6 +258,7 @@ def main():
     ap.add_argument("--stage1", default="", help="'file-substring=testbin,testbin;...': a mutant of such a file is first run through these test binaries only (cargo --test NAME); only when they all pass the whole suite runs")
     ap.add_argument("--stage1-only", action="store_true", help="a mutant that passes its stage 1 tests is reported SURVIVED1 and the whole suite does not run (to find the survivors fast; rerun them without this flag with --only)")
     ap.add_argument("--no-baseline", action="store_true", help="the baseline of each worker only builds the tests (the suite is known to pass on this tree)")
+    ap.add_argument("--cap-as", type=int, default=0, help="run every cargo test under `prlimit --as=N -- timeout --timeout`; a mutant that hits the memory cap or the timeout is KILLED (cap-timeout)")
     a = ap.parse_args()
     allm = []
     for r in a.region:
@@ -297,9 +298,14 @@ def main():
             # every test binary runs under this wrapper (e.g. "prlimit --as=8589934592 -- timeout 1200"): a binary killed by the cap or the timeout is a failing run, i.e. the mutant is killed
             env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"] = os.environ["MUT_RUNNER"]
         core = cores[w % len(cores)]
-        cmd = ["taskset", "-c", core, "cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
+        cargo = ["cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
         wd = os.path.join(d, a.subdir)
-        rc, out, _ = run(cmd + (["--no-run"] if a.no_baseline else []), wd, env, 3600)
+        if a.cap_as:
+            cmd = ["taskset", "-c", core, "prlimit", f"--as={a.cap_as}", "--", "timeout", str(a.timeout)] + cargo
+            base_cmd = ["taskset", "-c", core, "prlimit", f"--as={a.cap_as}", "--", "timeout", "3600"] + cargo
+        else:
+            cmd = base_cmd = ["taskset", "-c", core] + cargo
+        rc, out, _ = run(base_cmd + (["--no-run"] if a.no_baseline else []), wd, env, 3700)
         if rc != 0:
             print(f"worker {w}: baseline FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:
@@ -312,24 +318,26 @@ def main():
             open(fp, "w").write("\n".join(lines))
             try:
                 t0 = time.time()
+                tmo = a.timeout + 120 if a.cap_as else a.timeout
                 cmd1 = None
                 for ent in a.stage1.split(";"):
                     if "=" in ent and ent.split("=")[0] in m.file:
                         cmd1 = cmd + sum([["--test", t] for t in ent.split("=")[1].split(",")], [])
                 if cmd1:
-                    rc, out, to = run(cmd1, wd, env, a.timeout)
+                    rc, out, to = run(cmd1, wd, env, tmo)
                     if rc == 0 and not to and a.stage1_only:
                         st, k = "SURVIVED1", ""
                         with lock:
                             outf.write("\t".join([m.id, m.file, str(m.l0 + 1), m.kind, ",".join(sorted(m.rules)), m.orig.replace("\t", " ")[:80], m.new, st, k]) + "\n"); outf.flush()
                         continue
                     if rc == 0 and not to:
-                        rc, out, to = run(cmd, wd, env, a.timeout)
+                        rc, out, to = run(cmd, wd, env, tmo)
                 else:
-                    rc, out, to = run(cmd, wd, env, a.timeout)
+                    rc, out, to = run(cmd, wd, env, tmo)
             finally:
                 open(fp, "w").write(orig)
-            if to: st, k = "TIMEOUT", ""
+            if a.cap_as and rc == 124: st, k = "KILLED", "cap-timeout"
+            elif to: st, k = "TIMEOUT", ""
             elif rc == 0: st, k = "SURVIVED", ""
             elif "could not compile" in out and "test result" not in out and "FAILED" not in out and not re.search(r"^test .* FAILED", out, re.M): st, k = "CFAIL", ""
             else:

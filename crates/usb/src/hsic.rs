@@ -79,6 +79,8 @@ rule_enum! {
         ResetAfterAux => ("HSIC-16", "Disconnect Supplement Table 1 (TDISCONNECT_TO_RESET)", "the host signals RESET not earlier than 1 ms after the deassertion of AUX"),
         Residency => ("HSIC-17", "Disconnect Supplement Table 1 (TDISCONNECT_RESIDENCY)", "link bring-up (AUX asserted again) is requested not earlier than 5 ms after the deassertion of AUX that ended the disconnect"),
         AuxDeassert => ("HSIC-18", "Disconnect Supplement Table 1 (TDEASSERT) and 2.2 step 8", "after the peripheral has signalled CONNECT in a reconnect, AUX is deasserted within 3 ms"),
+        SlewRate => ("HSIC-19", "HSIC 1.0 section 4 (Tslew 0.60 * VDD min, 1.2 V/ns max, averaged from the 30 % - 70 % points, STROBE and DATA)", "every STROBE / DATA edge crosses from 30 % to 70 % of VDD at a slew rate of 0.60 * VDD to 1.2 V/ns, i.e. in at most 667 ps and at least VDD / 3 ps (VDD in mV)"),
+        SignalVoltage => ("HSIC-20", "HSIC 1.0 section 4 (VDD 1.1 - 1.3 V)", "the HSIC signalling voltage VDD, with which an edge is judged, is 1.1 to 1.3 V"),
     }
 }
 
@@ -108,6 +110,15 @@ pub enum HsicEv {
     Aux { t: Ps, side: Side, level: bool },
     /// The peripheral enters suspend.
     Suspend { t: Ps },
+    /// An edge of STROBE (`strobe`) or DATA: the crossing of 30 % of VDD at `t` and of 70 % `rise_ps` later (the channel's analog edge,
+    /// defined here as the two threshold crossing times), with the signalling voltage `vdd_mv`.
+    Edge { t: Ps, strobe: bool, rise_ps: Ps, vdd_mv: u32 },
+}
+
+/// The slew rate limits of an edge (HSIC 1.0 section 4): the 30 % - 70 % transition (0.4 * VDD) takes at most `0.4 * VDD / (0.6 * VDD)` =
+/// 666.67 ps and at least `0.4 * VDD / 1.2 V/ns` = VDD / 3 ps.
+pub fn slew_ok(rise_ps: Ps, vdd_mv: u32) -> bool {
+    rise_ps * 3 <= 2_000 && rise_ps * 3 >= Ps::from(vdd_mv)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +191,7 @@ pub struct HsicChecker {
     pub dev_resumes: u32,
     pub disconnects: u32,
     pub suspends: u32,
+    pub edges_seen: u32,
 }
 
 impl HsicChecker {
@@ -218,6 +230,7 @@ impl HsicChecker {
             dev_resumes: 0,
             disconnects: 0,
             suspends: 0,
+            edges_seen: 0,
         }
     }
 
@@ -250,7 +263,7 @@ impl HsicChecker {
 
     pub fn ev(&mut self, e: &HsicEv) {
         let t = match *e {
-            HsicEv::Drive { t, .. } | HsicEv::Keeper { t, .. } | HsicEv::Aux { t, .. } | HsicEv::Suspend { t } => t,
+            HsicEv::Drive { t, .. } | HsicEv::Keeper { t, .. } | HsicEv::Aux { t, .. } | HsicEv::Suspend { t } | HsicEv::Edge { t, .. } => t,
         };
         self.deadlines(t);
         match *e {
@@ -290,6 +303,16 @@ impl HsicChecker {
                 self.update_bus(t);
             }
             HsicEv::Aux { t, side, level } => self.aux_ev(t, side, level),
+            HsicEv::Edge { t, strobe, rise_ps, vdd_mv } => {
+                self.edges_seen += 1;
+                let line = if strobe { "STROBE" } else { "DATA" };
+                if !(1_100..=1_300).contains(&vdd_mv) {
+                    self.viol(HsicRule::SignalVoltage, t, format!("VDD of {vdd_mv} mV (1100 - 1300 mV)"));
+                }
+                if !slew_ok(rise_ps, vdd_mv) {
+                    self.viol(HsicRule::SlewRate, t, format!("{line} edge crosses 30 % - 70 % of {vdd_mv} mV in {rise_ps} ps (VDD / 3 = {} ps to 666 ps)", vdd_mv.div_ceil(3)));
+                }
+            }
             HsicEv::Suspend { t } => {
                 let idle = t.saturating_sub(self.idle_start);
                 self.suspends += 1;

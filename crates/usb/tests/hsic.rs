@@ -228,7 +228,7 @@ fn scenario(rule: HsicRule) -> (HsicChecker, HsicChecker) {
                 b.ev.push(HsicEv::Keeper { t: t0 + late, on: false });
                 b.ev.push(HsicEv::Keeper { t: t_idle + periods_up(2), on: true });
                 b.ev.sort_by_key(|e| match *e {
-                    HsicEv::Drive { t, .. } | HsicEv::Keeper { t, .. } | HsicEv::Aux { t, .. } | HsicEv::Suspend { t } => t,
+                    HsicEv::Drive { t, .. } | HsicEv::Keeper { t, .. } | HsicEv::Aux { t, .. } | HsicEv::Suspend { t } | HsicEv::Edge { t, .. } => t,
                 });
                 b
             };
@@ -305,7 +305,44 @@ fn scenario(rule: HsicRule) -> (HsicChecker, HsicChecker) {
             let (g, x) = (reconnect(6 * MS, MS), reconnect(6 * MS, 4 * MS));
             (sup(&g, end(&g)), sup(&x, end(&x)))
         }
+        SlewRate => {
+            let (g, x) = (edge_run(500, 1_200), edge_run(700, 1_200));
+            (g, x)
+        }
+        SignalVoltage => {
+            let (g, x) = (edge_run(500, 1_300), edge_run(500, 1_301));
+            (g, x)
+        }
     }
+}
+
+/// One STROBE and one DATA edge with a 30 % - 70 % time of `rise` ps at `vdd` mV.
+fn edge_run(rise: Ps, vdd: u32) -> HsicChecker {
+    let mut c = HsicChecker::new(LATEST, false);
+    c.ev(&HsicEv::Edge { t: 1_000, strobe: true, rise_ps: rise, vdd_mv: vdd });
+    c.ev(&HsicEv::Edge { t: 3_000, strobe: false, rise_ps: rise, vdd_mv: vdd });
+    c.finish(10_000);
+    c
+}
+
+#[test]
+fn slew_rate_limits_to_the_ps() {
+    // 0.60 * VDD minimum slew: 0.4 VDD / 0.6 VDD = 666.67 ps at any VDD; 1.2 V/ns maximum: VDD / 3 ps (400 ps at 1.2 V)
+    clean(&edge_run(666, 1_200));
+    only(&edge_run(667, 1_200), "HSIC-19");
+    clean(&edge_run(400, 1_200));
+    only(&edge_run(399, 1_200), "HSIC-19");
+    // the fast limit moves with VDD: 366.67 ps at 1.1 V (367 ps is the first whole ps at or above it), 433.3 ps at 1.3 V
+    clean(&edge_run(367, 1_100));
+    only(&edge_run(366, 1_100), "HSIC-19");
+    clean(&edge_run(434, 1_300));
+    only(&edge_run(433, 1_300), "HSIC-19");
+    // the VDD range
+    clean(&edge_run(500, 1_100));
+    only(&edge_run(500, 1_099), "HSIC-20");
+    let mut c = edge_run(500, 1_300);
+    assert_eq!(c.edges_seen, 2);
+    c.finish(0);
 }
 
 fn host_resume(b: &mut B, dur: Ps) {
@@ -548,7 +585,7 @@ fn the_ns_bench_against_the_rust_twin() {
     assert!(ids.is_empty(), "{ids:?} {out:?}");
     let out = out.unwrap();
     assert!(out.contains("packets=6") && out.contains("replies=3"), "{out}");
-    for (p, want) in [("+FAULT=1", "HSIC-2"), ("+FAULT=2", "HSIC-1"), ("+FAULT=3", "HSIC-3"), ("+FAULT=6", "HSIC-5"), ("+HFAULT=1", "HSIC-8"), ("+HFAULT=2", "HSIC-6"), ("+HFAULT=3", "HSIC-7"), ("+HFAULT=4", "HSIC-4")] {
+    for (p, want) in [("+FAULT=1", "HSIC-2"), ("+FAULT=2", "HSIC-1"), ("+FAULT=3", "HSIC-3"), ("+FAULT=6", "HSIC-5"), ("+HFAULT=1", "HSIC-8"), ("+HFAULT=2", "HSIC-6"), ("+HFAULT=3", "HSIC-7"), ("+HFAULT=4", "HSIC-4"), ("+FAULT=8", "HSIC-19"), ("+HFAULT=18", "HSIC-19"), ("+HFAULT=19", "HSIC-20")] {
         let (ids, out) = bench_run(NS, p);
         assert_eq!(ids, vec![want], "{p}: {out:?}");
     }

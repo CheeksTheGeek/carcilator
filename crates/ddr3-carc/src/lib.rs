@@ -173,6 +173,15 @@ impl Foreign for Ddr3Device {
                 ),
             };
         }
+        // Addenda (add-only; the default is JESD79-3F): +DDR3_STANDARD=3F|3L|3U selects JESD79-3F / JESD79-3-1A.01 (DDR3L) / JESD79-3-2 (DDR3U).
+        if let Some(s) = init.plusarg("DDR3_STANDARD=") {
+            o.standard = match s {
+                "3F" => ddr3::Standard::Jesd79_3F,
+                "3L" => ddr3::Standard::Ddr3L,
+                "3U" => ddr3::Standard::Ddr3U,
+                _ => panic!("ddr3: {inst}: +DDR3_STANDARD=3F|3L|3U, got `{s}`"),
+            };
+        }
         let dll_off_clock = init.param_int("DLL_OFF_CLOCK").unwrap_or(0) != 0;
         let cfg = if dll_off_clock {
             Config::new_dll_off(width, density, &grade, tck_ps)

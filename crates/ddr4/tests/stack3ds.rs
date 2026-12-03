@@ -283,3 +283,47 @@ fn refresh_is_accounted_per_logical_rank_and_planar_rules_apply_inside_a_rank() 
     assert!(b.s.violations().iter().any(|(l, v)| *l == 0 && v.rule == Rule::tRRD_L), "{:?}", b.s.violations());
     assert!(b.s.stack_violations().is_empty());
 }
+
+/// A seeded run over stacks of 2 / 4 / 8 logical ranks: every round each rank is activated, read and precharged on a staggered schedule (6 nCK apart,
+/// the cross-rank commands never closer than tRRD_dlr / tFAW_dlr / tCCD_dlr) and one rank per round is refreshed; the run must be clean, and is
+/// repeated with the schedule squeezed to 3 nCK, which must report only the cross-rank rules (so the check is not vacuous).
+#[test]
+fn staggered_multi_rank_run_is_clean_and_the_squeezed_run_is_not() {
+    for lr in [2u32, 4, 8] {
+        for (stride, clean) in [(6u64, true), (3, false)] {
+            let mut b = Bus::new(lr);
+            b.init();
+            let base0 = b.cyc + 8;
+            let round = 600u64;
+            for k in 0..(lr as u64 * 3) {
+                let base = base0 + k * round;
+                let mut cmds: Vec<(u64, u32, u8)> = Vec::new();
+                for r in 0..lr {
+                    cmds.push((base + stride * r as u64, r, 0));
+                    cmds.push((base + 24 + stride * r as u64 + 1, r, 1));
+                    cmds.push((base + 90 + stride * r as u64 + 2, r, 2));
+                }
+                cmds.push((base + 160, (k % lr as u64) as u32, 3));
+                cmds.sort();
+                for (c, r, kind) in cmds {
+                    let bg = r % 4;
+                    match kind {
+                        0 => b.act(c, r, bg, 0),
+                        1 => b.rd(c, r, bg, 0),
+                        2 => b.raw(c, r, true, bits(false, true, false), bg, 0),
+                        _ => b.refresh(c, r),
+                    }
+                }
+            }
+            b.at((base0 + lr as u64 * 3 * round + 40) * TCK);
+            if clean {
+                assert!(b.s.stack_violations().is_empty(), "{lr}H: {:?}", b.s.stack_violations());
+                assert!(b.s.violations().is_empty(), "{lr}H: {:?}", &b.s.violations()[..b.s.violations().len().min(4)]);
+            } else {
+                let r = b.rules();
+                assert!(r.contains(&StackRule::TrrdDlr) && r.contains(&StackRule::TccdDlr), "{lr}H: {r:?}");
+                assert!(r.iter().all(|x| matches!(x, StackRule::TrrdDlr | StackRule::TfawDlr | StackRule::TccdDlr)), "{lr}H: {r:?}");
+            }
+        }
+    }
+}

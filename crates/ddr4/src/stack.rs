@@ -213,7 +213,7 @@ impl Stack3ds {
         for i in 0..self.lr {
             let mut b = *p;
             // a command reaches every logical rank when it is an MRS-class broadcast, otherwise only the selected one
-            let this = cs_low && cid_known && cid as u32 == i;
+            let this = cs_low && cid_known && cid == i;
             let bcast = cs_low && self.is_broadcast(p);
             b.cs_n = Bits::known(!(this || bcast) as u32);
             b.c = Bits::known(0);
@@ -267,7 +267,7 @@ impl Stack3ds {
         if p.c.unk & 7 != 0 {
             return;
         }
-        let lr = (p.c.val & 7) as u32;
+        let lr = p.c.val & 7;
         let pins = chip_id_pins(self.lr).unwrap_or(0);
         if lr >= self.lr || (lr >> pins) != 0 {
             self.report(t, StackRule::CidRange, Some(lr), format!("chip ID {lr} for {} on a {}-high stack", cmd.abbr(), self.lr));

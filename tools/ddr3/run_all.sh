@@ -50,7 +50,7 @@ run_long() {
 
 run_neg() {
   local label=$1 d=$2 n=$3 rule=$4 rules
-  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n +NTXN=100 > "$d.neg$n.log" 2>&1
+  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n +NTXN=100 ${5:-} > "$d.neg$n.log" 2>&1
   rules=$(grep -o 'DDR3 [A-Za-z_()0-9]* violated' "$d.neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
   if [ "$rules" = "$rule " ]; then
     echo "negative $label NEG=$n $rule: reported exactly $rules(device): $(grep -m1 'DDR3 VIOLATION' "$d.neg$n.log" | cut -c1-200)"
@@ -78,5 +78,24 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
   if build "$d" "$w" "$b"; then
     for r in $NEG_RULES; do n=${r%%:*}; rule=${r##*:}; run_neg "controller" "$d" "$n" "$rule"; done
   else echo "negative controller runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
+fi
+# ADDENDA=1 (add-only, off by default): the same controller against the DDR3L (JESD79-3-1A.01, +DDR3_STANDARD=3L) and DDR3U (JESD79-3-2, 3U) timing
+# sets of already built models: every run must PASS with VIOLATIONS: 0, and the controller's negative runs must still report exactly their rule.
+if [ "${ADDENDA:-0}" = 1 ]; then
+  ARUNS=${ADDENDA_RUNS:-"8:DDR3-1600K:3L 8:DDR3-1066F:3L 16:DDR3-1600K:3U 8:DDR3-800D:3U"}
+  ANEG=${ADDENDA_NEG_RULES:-"1:tRCD 5:tFAW 10:tRFC 13:tXS 16:ODTH"}
+  for e in $ARUNS; do
+    w=${e%%:*}; r=${e#*:}; b=${r%%:*}; s=${r##*:}
+    d=$S/x${w}_${b#DDR3-}
+    if ! build "$d" "$w" "$b"; then echo "x$w $b $s: BUILD FAILED (see $d.build.log)"; fail=1; continue; fi
+    run_pass "x$w $b standard $s" "$d" "+DDR3_STANDARD=$s"
+  done
+  w=${NEG_MODEL%%:*}; b=${NEG_MODEL##*:}
+  d=$S/x${w}_${b#DDR3-}
+  if build "$d" "$w" "$b"; then
+    for s in 3L 3U; do
+      for r in $ANEG; do n=${r%%:*}; rule=${r##*:}; run_neg "controller standard $s" "$d" "$n" "$rule" "+DDR3_STANDARD=$s"; done
+    done
+  else echo "addenda negative runs: BUILD FAILED (see $d.build.log)"; fail=1; fi
 fi
 exit $fail

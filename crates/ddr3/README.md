@@ -23,3 +23,6 @@ JESD79-3F (July 2012) DDR3 SDRAM device model at the pins; design in `docs/desig
 * tVAC (Tables 75/81) cannot be checked on a digital pin; tIS/tIH use the base value at the reference slew (no CA slew input), tDS/tDH use `EyeCfg` slews (defined here).
 * A frequency change in precharge power down is accepted when ODT is low; the model keeps the configured tCK for its latency arithmetic.
 * The first write / write leveling 512 nCK after SRX (Table 6 note 9) is not separately enforced beyond tXSDLL for RD and ODT.
+
+## Addenda (optional, add-only)
+`Options::standard` (JESD79-3-1A.01 DDR3L, JESD79-3-2 DDR3U), `Device::set_supply_mv`, and `stack::Stack3ds` (JESD79-3-3 3D stacked DDR3, 2H/4H/8H) with their own `AddRule` registry; the defaults and the `Rule` catalogue are unchanged. See `docs/ref/ddr3/addenda.md`, `tests/addenda.rs`, `tools/ddr3/gen_addenda.py`.

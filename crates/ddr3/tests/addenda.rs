@@ -468,3 +468,47 @@ fn eight_high_stack_chip_id_selects_the_upper_ranks() {
         assert_eq!(b.s.rank(0).bank_state(0), ddr3::BankState::Idle);
     }
 }
+
+/// A run over stacks of 2 / 4 / 8 logical ranks: every round each rank is activated, read and precharged on a staggered schedule (6 nCK apart, the
+/// cross-rank commands never closer than tRRD_dlr / tFAW_dlr / tCCD_dlr) and one rank per round is refreshed; the run must be clean, and is repeated
+/// with the schedule squeezed to 3 nCK, which must report only the cross-rank rules (so the check is not vacuous).
+#[test]
+fn staggered_multi_rank_run_is_clean_and_the_squeezed_run_is_not() {
+    for lr in [2u32, 4, 8] {
+        for (stride, clean) in [(6u64, true), (3, false)] {
+            let mut b = Bus::new(lr);
+            b.init();
+            let base0 = b.cyc + 8;
+            let round = 400u64;
+            for k in 0..(lr as u64 * 3) {
+                let base = base0 + k * round;
+                let mut cmds: Vec<(u64, u32, u8)> = Vec::new();
+                for r in 0..lr {
+                    cmds.push((base + stride * r as u64, r, 0));
+                    cmds.push((base + 24 + stride * r as u64 + 1, r, 1));
+                    cmds.push((base + 90 + stride * r as u64 + 2, r, 2));
+                }
+                cmds.push((base + 160, (k % lr as u64) as u32, 3));
+                cmds.sort();
+                for (c, r, kind) in cmds {
+                    let ba = r % 8;
+                    match kind {
+                        0 => b.cmd(c, r, Cmd::Act { ba, row: 1 }),
+                        1 => b.cmd(c, r, Cmd::Rd { ba, col: 0, ap: false, bc4: Some(false) }),
+                        2 => b.cmd(c, r, Cmd::Pre { ba }),
+                        _ => b.cmd(c, r, Cmd::Ref),
+                    }
+                }
+            }
+            b.at((base0 + lr as u64 * 3 * round + 40) * TCK);
+            if clean {
+                assert!(b.s.stack_violations().is_empty(), "{lr}H: {:?}", b.s.stack_violations());
+                assert!(b.s.violations().is_empty(), "{lr}H: {:?}", &b.s.violations()[..b.s.violations().len().min(4)]);
+            } else {
+                let r: BTreeSet<AddRule> = b.s.stack_violations().iter().map(|v| v.rule).collect();
+                assert!(r.contains(&AddRule::TrrdDlr) && r.contains(&AddRule::TccdDlr), "{lr}H: {r:?}");
+                assert!(r.iter().all(|x| matches!(x, AddRule::TrrdDlr | AddRule::TfawDlr | AddRule::TccdDlr)), "{lr}H: {r:?}");
+            }
+        }
+    }
+}

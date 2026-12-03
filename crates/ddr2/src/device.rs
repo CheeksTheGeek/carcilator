@@ -711,6 +711,7 @@ impl Device {
         }
         self.sample_odt(n, p.odt);
         let cke_was = self.cke_prev;
+        self.refresh_watch();
         self.cur_cmd = Some(dec.cmd.abbr());
         self.cmd_viol.clear();
         if dec.x_ctl {
@@ -721,7 +722,6 @@ impl Device {
         let cmd = if dec.x_ctl { Command::Illegal } else { dec.cmd };
         self.cke_step(n, cke_was, cke_hi, cmd);
         self.cke_prev = cke_hi;
-        self.refresh_watch();
         self.cur_cmd = None;
     }
 
@@ -1150,6 +1150,9 @@ impl Device {
             Width::X8 => mr::Width3::X8,
             Width::X16 => mr::Width3::X16,
         };
+        if matches!(self.rank, Rank::Init) && !self.init.complete {
+            self.init_mrs(n, sel, op);
+        }
         let res = mr::check_mrs(sel, ba2, op, width3, &|c| crate::timing::cl_legal(bin, c, tck), nwr);
         if let Err(e) = res {
             let (rule, msg) = match e {
@@ -1162,11 +1165,6 @@ impl Device {
             self.report(rule, None, msg);
             self.last_mrs = Some(n);
             return;
-        }
-        if self.init.complete || matches!(self.rank, Rank::Active) {
-            // normal operation MRS
-        } else {
-            self.init_mrs(n, sel, op);
         }
         let old = self.mr;
         let mut new = old;
@@ -1258,7 +1256,7 @@ impl Device {
                 busy = true;
             }
         }
-        if self.reads.iter().any(|r| r.end_cycle >= n) || self.writes.iter().any(|w| w.active_until(n)) {
+        if self.reads.iter().any(|r| r.end_cycle > n) || self.writes.iter().any(|w| w.active_until(n)) {
             busy = true;
         }
         if busy {
@@ -1338,7 +1336,9 @@ impl Device {
                 }
                 // tANPD: ODT must not have changed within tANPD before entry
                 let nanpd = self.nck("tANPD");
-                if let Some(oc) = self.odt.change_cycle {
+                if self.mr.rtt_ohm() != 0
+                    && let Some(oc) = self.odt.change_cycle
+                {
                     self.need(Rule::tANPD, Some(oc), nanpd, None, "ODT change to power down entry");
                 }
                 let active = !self.all_idle();
@@ -1421,7 +1421,6 @@ impl Device {
                 let nxard = self.nck("tXARD");
                 self.need(Rule::tXARD, Some(px), nxard, None, "PDX to READ (fast exit)");
             }
-            self.need(Rule::tXP, Some(px), nxp, None, "PDX to command");
         } else {
             self.need(Rule::tXP, Some(px), nxp, None, "PDX to command");
         }
@@ -1430,7 +1429,24 @@ impl Device {
     // ------------------------------------------------------------------ refresh watch
 
     fn refresh_watch(&mut self) {
-        if !self.init.complete || self.refresh_reported {
+        if !self.init.complete {
+            return;
+        }
+        // tRAS(max): a row open longer than 70 us (Table 41)
+        let nmax = (nck_ceil(self.tm.tras_max_ps, self.tck_ps) + crate::mutation::rule_delta("tRAS(max)")) as u64;
+        let n = self.cyc;
+        for i in 0..self.banks.len() {
+            let b = &self.banks[i];
+            if b.row.is_some()
+                && !b.tras_max_reported
+                && let Some(a) = b.act
+                && n > a + nmax
+            {
+                self.banks[i].tras_max_reported = true;
+                self.report(Rule::tRAS_max, Some(i as u32), format!("row open {} nCK (tRAS max {nmax} nCK)", n - a));
+            }
+        }
+        if self.refresh_reported {
             return;
         }
         if matches!(self.rank, Rank::SelfRefresh { .. }) {
@@ -1482,7 +1498,7 @@ impl Device {
                 self.odt.change_cycle = Some(n);
                 if let Some(px) = self.odt.pdx_cycle {
                     let naxpd = self.nck("tAXPD");
-                    if self.rank == Rank::Active {
+                    if self.rank == Rank::Active && self.mr.rtt_ohm() != 0 {
                         self.need(Rule::tAXPD, Some(px), naxpd, None, "power down exit to ODT change");
                     }
                 }
@@ -1491,7 +1507,7 @@ impl Device {
                     && v
                     && n < mu
                 {
-                    self.report(Rule::odt_mrs, None, "ODT high inside the tMOD window of an Rtt update".into());
+                    self.report(Rule::tMOD, None, "ODT high inside the tMOD window of an Rtt update".into());
                 }
                 // ODT must stay low during tXSRD after a self refresh exit
                 if let Some(xu) = self.odt.xsrd_until

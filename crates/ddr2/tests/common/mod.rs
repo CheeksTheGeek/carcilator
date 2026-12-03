@@ -16,6 +16,8 @@ pub enum Cmd {
     PreAll,
     Ref,
     Mrs { sel: u32, op: u32 },
+    /// Raw (cs#, ras#, cas#, we#) levels with address pins X when `x_addr`.
+    Raw { cs: bool, ras: bool, cas: bool, we: bool, x_addr: bool },
 }
 
 impl Cmd {
@@ -31,6 +33,7 @@ impl Cmd {
             Cmd::PreAll => (false, false, true, false, 0, 1 << 10),
             Cmd::Ref => (false, false, false, true, 0, 0),
             Cmd::Mrs { sel, op } => (false, false, false, false, sel, op),
+            Cmd::Raw { cs, ras, cas, we, .. } => (cs, ras, cas, we, 0, 0),
         }
     }
 }
@@ -72,6 +75,33 @@ impl MrSetup {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitStop {
+    None,
+    BeforeOcd,
+    AfterOcdDefault,
+}
+
+#[derive(Clone, Debug)]
+pub struct InitKnobs {
+    /// Cycles added to the CKE-high cycle (the stable-clock wait), may be negative.
+    pub cke_delta: i64,
+    /// Cycles added to the NOP time before the first PRECHARGE ALL.
+    pub pall_delta: i64,
+    pub refs: u32,
+    /// Cycles added to the earliest OCD step (200 clocks after the DLL reset).
+    pub ocd_delta: i64,
+    pub stop: InitStop,
+    pub emrs_first: bool,
+    pub cke_low_at: Option<u64>,
+}
+
+impl Default for InitKnobs {
+    fn default() -> Self {
+        InitKnobs { cke_delta: 0, pall_delta: 0, refs: 2, ocd_delta: 0, stop: InitStop::None, emrs_first: false, cke_low_at: None }
+    }
+}
+
 pub struct Harness {
     pub dev: Device,
     pub p: PinsIn,
@@ -83,6 +113,12 @@ pub struct Harness {
     pub reads: Vec<(u64, Bits)>,
     pub dqs_log: Vec<(u64, u32, u32)>,
     pub cmd_cycle: u64,
+    /// (rise edge index) -> ps shift of that rise and its falling edge; (rise edge index) -> ps shift of only the fall.
+    pub shift_both: std::collections::HashMap<u64, i64>,
+    pub shift_fall: std::collections::HashMap<u64, i64>,
+    pub dll_reset_cycle: u64,
+    /// Time at which the pins return to DES after the last command (deferred so a following command can replace it).
+    pending_des: Option<u64>,
 }
 
 pub fn fast_options() -> Options {
@@ -100,7 +136,7 @@ impl Harness {
         p.a = Bits::known(0);
         p.ba = Bits::known(0);
         p.odt = Bits::known(0);
-        let mut h = Harness { dev: Device::new(cfg), p, t: 0, tck, next_edge: 1, next_fall: false, reads: vec![], dqs_log: vec![], cmd_cycle: 0 };
+        let mut h = Harness { dev: Device::new(cfg), p, t: 0, tck, next_edge: 1, next_fall: false, reads: vec![], dqs_log: vec![], cmd_cycle: 0, shift_both: Default::default(), shift_fall: Default::default(), dll_reset_cycle: 0, pending_des: None };
         h.dev.eval(0, &h.p);
         h
     }
@@ -123,9 +159,21 @@ impl Harness {
 
     /// Advance to time `t` applying the clock edges on the way, then apply `f` to the pins and evaluate.
     pub fn at(&mut self, t: u64, f: impl FnOnce(&mut PinsIn)) {
+        if let Some(td) = self.pending_des
+            && td <= t
+        {
+            self.pending_des = None;
+            self.at_raw(td, |p| Self::apply_cmd(p, Cmd::Des));
+        }
+        self.at_raw(t, f);
+    }
+
+    fn at_raw(&mut self, t: u64, f: impl FnOnce(&mut PinsIn)) {
         assert!(t >= self.t, "time went backwards: {} -> {t}", self.t);
         loop {
-            let et = if self.next_fall { self.next_edge * self.tck + self.tck / 2 } else { self.next_edge * self.tck };
+            let sb = self.shift_both.get(&self.next_edge).copied().unwrap_or(0);
+            let sf = self.shift_fall.get(&self.next_edge).copied().unwrap_or(0);
+            let et = if self.next_fall { ((self.next_edge * self.tck + self.tck / 2) as i64 + sb + sf) as u64 } else { ((self.next_edge * self.tck) as i64 + sb) as u64 };
             if et > t {
                 break;
             }
@@ -162,15 +210,37 @@ impl Harness {
         p.we_n = Bits::known(w as u32);
         p.ba = Bits::known(ba);
         p.a = Bits::known(a);
+        if let Cmd::Raw { x_addr: true, .. } = c {
+            p.ba = Bits::x(3);
+            p.a = Bits::x(16);
+        }
     }
 
     /// Issue `c` so that it is sampled at CK rising edge `cycle`: the pins change `before` ps ahead of the edge and hold `hold` ps after it.
     pub fn cmd_ps(&mut self, cycle: u64, c: Cmd, before: u64, hold: u64) -> u64 {
         let e = self.rise_time(cycle);
+        if self.pending_des.is_some_and(|td| td >= e - before) {
+            self.pending_des = None;
+        }
         self.at(e - before, |p| Self::apply_cmd(p, c));
-        self.at(e + hold, |p| Self::apply_cmd(p, Cmd::Des));
+        self.pending_des = Some(e + hold);
         self.cmd_cycle = cycle;
         cycle
+    }
+
+    /// Like [`Harness::at_cycle`] with CKE driven to `cke` at the same time (power down / self refresh entry and exit encodings).
+    pub fn cmd_cke(&mut self, cycle: u64, cke: bool, c: Cmd) {
+        let half = self.tck / 2;
+        let e = self.rise_time(cycle);
+        if self.pending_des.is_some_and(|td| td >= e - half) {
+            self.pending_des = None;
+        }
+        self.at(e - half, |p| {
+            Self::apply_cmd(p, c);
+            p.cke = Bits::known(cke as u32);
+        });
+        self.pending_des = Some(e + half);
+        self.cmd_cycle = cycle;
     }
 
     /// Issue `c` at CK rising edge `cycle` with half a clock of setup and hold.
@@ -223,18 +293,30 @@ impl Harness {
 
     /// The full §3.3.1 sequence at the minimum spacings; returns the cycle of the last command. The device is ready for normal operation after it.
     pub fn init(&mut self, s: &MrSetup) -> u64 {
+        self.init_with(s, &InitKnobs::default())
+    }
+
+    pub fn init_with(&mut self, s: &MrSetup, k: &InitKnobs) -> u64 {
         let cfg = self.dev.config().clone();
         let tck = self.tck;
         let stable = cfg.options.init_clock_ps;
         // CKE rises once the clock has been stable for init_clock_ps (at a clock edge, with NOP)
-        let mut c = (stable / tck) + 3;
+        let mut c = ((stable / tck) as i64 + 3 + k.cke_delta) as u64;
         self.at(self.rise_time(c) - tck / 2, |p| {
             Self::apply_cmd(p, Cmd::Nop);
             p.cke = Bits::known(1);
         });
         self.at(self.rise_time(c) + tck / 2, |p| Self::apply_cmd(p, Cmd::Des));
-        let pall_cycles = cfg.options.init_pall_ps.div_ceil(tck) + 1;
+        let pall_cycles = ((cfg.options.init_pall_ps.div_ceil(tck) + 1) as i64 + k.pall_delta) as u64;
         c += pall_cycles;
+        if k.cke_low_at.is_some() {
+            self.set_cke(self.rise_time(c) - tck / 2, false);
+            return c;
+        }
+        if k.emrs_first {
+            self.at_cycle(c, Cmd::Mrs { sel: 2, op: 0 });
+            return c;
+        }
         self.at_cycle(c, Cmd::PreAll);
         let trpa = self.dev.timings().nrpa() as u64;
         let tmrd = self.nck("tMRD");
@@ -247,22 +329,31 @@ impl Harness {
         c += tmrd;
         self.at_cycle(c, Cmd::Mrs { sel: 0, op: s.mr(true) });
         let dll_reset = c;
+        self.dll_reset_cycle = c;
         c += tmrd;
         self.at_cycle(c, Cmd::PreAll);
         c += trpa;
         let nrfc = self.dev.timings().t("tRFC").nck as u64;
-        self.at_cycle(c, Cmd::Ref);
-        c += nrfc;
-        self.at_cycle(c, Cmd::Ref);
-        c += nrfc;
+        for _ in 0..k.refs {
+            self.at_cycle(c, Cmd::Ref);
+            c += nrfc;
+        }
         self.at_cycle(c, Cmd::Mrs { sel: 0, op: s.mr(false) });
         c += tmrd;
-        let ocd_at = c.max(dll_reset + 200);
+        if k.stop == InitStop::BeforeOcd {
+            self.cmd_cycle = c - tmrd;
+            return c - tmrd;
+        }
+        let ocd_at = ((dll_reset + 200) as i64 + k.ocd_delta) as u64;
+        let ocd_at = if k.ocd_delta == 0 { ocd_at.max(c) } else { ocd_at };
         self.at_cycle(ocd_at, Cmd::Mrs { sel: 1, op: s.emr1(7, false) });
         c = ocd_at + tmrd;
+        if k.stop == InitStop::AfterOcdDefault {
+            self.cmd_cycle = ocd_at;
+            return ocd_at;
+        }
         self.at_cycle(c, Cmd::Mrs { sel: 1, op: s.emr1(0, false) });
         self.cmd_cycle = c;
-        // 200 clocks after the DLL reset before reads
         c
     }
 
@@ -298,11 +389,13 @@ impl Harness {
             let dm = o.dm.get(k).copied().unwrap_or(0);
             let skip = o.skip_edge == Some(k);
             if dq_t > self.t {
+                let xb = o.x_beat == Some(k);
                 self.at(dq_t, |p| {
-                    p.dq = Bits::known(*d);
+                    p.dq = if xb { Bits::x(16) } else { Bits::known(*d) };
                     p.dm = Bits::known(dm);
                 });
             }
+
             if !skip {
                 let lvl = (k % 2 == 0) as u32;
                 let hold_extra = if k % 2 == 0 { o.high_extra } else { 0 };
@@ -313,11 +406,19 @@ impl Harness {
                     p.dqs_c = Bits::known(if lvl == 1 { 0 } else { all });
                 });
             }
+            if let Some((gk, off)) = o.glitch
+                && gk == k
+            {
+                let when = (edge + off) as u64;
+                let flipped = *d ^ 1;
+                self.at(when, |p| p.dq = Bits::known(flipped));
+            }
         }
         // data hold after the last edge, then the bus goes undriven
-        let last_edge = e + (data.len() as i64 - 1) * tck / 2;
+        let last_k = data.len() as i64 - 1;
+        let last_edge = e + last_k * tck / 2 + if last_k % 2 == 1 { o.fall_shift } else { 0 };
         let release = last_edge + o.post;
-        let dq_end = (last_edge + o.dq_hold) as u64;
+        let dq_end = (e + last_k * tck / 2 + o.dq_hold) as u64;
         self.at(dq_end, |p| {
             p.dq = Bits::x(16);
             p.dm = Bits::x(2);
@@ -361,6 +462,10 @@ pub struct WriteOpts {
     pub dm: Vec<u32>,
     /// Beat whose DQS edge is not generated.
     pub skip_edge: Option<usize>,
+    /// (beat k, ps after its edge): bit 0 of DQ is flipped there and restored by the next beat's data (a pulse for tDIPW).
+    pub glitch: Option<(usize, i64)>,
+    /// Beat whose DQ is X.
+    pub x_beat: Option<usize>,
 }
 
 impl WriteOpts {
@@ -376,6 +481,8 @@ impl WriteOpts {
             keep_low_until_extra: 0,
             dm: vec![],
             skip_edge: None,
+            glitch: None,
+            x_beat: None,
         }
     }
 }

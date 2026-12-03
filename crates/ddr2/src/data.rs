@@ -37,8 +37,8 @@ pub(crate) struct WriteBurst {
 
 impl WriteBurst {
     /// The burst still expects data at cycle `n` (until two clocks after its last beat).
-    pub fn active_until(&self, n: u64) -> bool {
-        !self.committed && n <= self.cmd_cycle + 64
+    pub fn active_until(&self, _n: u64) -> bool {
+        !self.committed
     }
     fn done(&self) -> bool {
         self.next.iter().all(|&k| k >= self.bl)

@@ -45,7 +45,7 @@ rules! {
     tFAW => ("tFAW", Core, "JESD79-2F §6 Tables 42/43 (tFAW by page size)"),
     tCCD => ("tCCD", Core, "JESD79-2F §6 Tables 42/43 (tCCD = 2 nCK); §3.6.2"),
     tWTR => ("tWTR", Core, "JESD79-2F §6 Tables 42/43 (tWTR), note 24; §3.6.4 (write to read = CL - 1 + BL/2 + tWTR)"),
-    tRTW => ("tRTW", Core, "JESD79-2F §3.6.3 (read to write: RL + BL/2 + 2 - WL)"),
+    tRTW => ("tRTW", Core, "JESD79-2F §3.6.3 (read to write: 4 clocks at BL4, 6 at BL8 = BL/2 + 2)"),
     tRTP => ("tRTP", Core, "JESD79-2F §6 Tables 42/43 (tRTP), note 3; §3.7 (PRE at AL + BL/2 + max(tRTP, 2 tCK) - 2 after RD)"),
     tWR => ("tWR", Core, "JESD79-2F §6 Tables 42/43 (tWR); §3.7 (PRE after WL + BL/2 + tWR)"),
     tDAL => ("tDAL", Core, "JESD79-2F §6 Tables 42/43 (tDAL = WR + tnRP), note 14/33; §3.8"),
@@ -54,7 +54,6 @@ rules! {
     // ---- mode register set
     tMRD => ("tMRD", Core, "JESD79-2F §3.4.1; §6 Tables 42/43 (tMRD = 2 nCK)"),
     tMOD => ("tMOD", Core, "JESD79-2F §3.4.5.1 Figure 23 (ODT low from before the EMRS until tMOD,max); §6 Tables 42/43 (tMOD)"),
-    tOIT => ("tOIT", Core, "JESD79-2F §3.4.3.1 Figure 21; §6 Tables 42/43 (tOIT): no command other than EMRS / NOP / DES in OCD calibration mode"),
     // ---- refresh
     tRFC => ("tRFC", Core, "JESD79-2F §3.9; §6 Table 40 (tRFC)"),
     tREFI_postpone => ("tREFI(postpone)", Core, "JESD79-2F §3.9 (at most eight REF posted: 9 x tREFI between REF); §6 Table 40"),
@@ -124,6 +123,7 @@ rules! {
     tAOF => ("tAOF", Produced, "JESD79-2F §3.4.5.2 Figure 25; §6 Tables 42/43 (tAOF)"),
     tAONPD => ("tAONPD", Produced, "JESD79-2F §3.4.5.2 Figure 26; §6 Tables 42/43 (tAONPD)"),
     tAOFPD => ("tAOFPD", Produced, "JESD79-2F §3.4.5.2 Figure 26; §6 Tables 42/43 (tAOFPD)"),
+    tOIT => ("tOIT", Produced, "JESD79-2F §3.4.3.1 Figure 21; §6 Tables 42/43 (tOIT: OCD drive-mode outputs on / off within 0 .. 12 ns)"),
     tRPRE => ("tRPRE", Produced, "JESD79-2F §6 Tables 42/43 (tRPRE, note 19)"),
     tRPST => ("tRPST", Produced, "JESD79-2F §6 Tables 42/43 (tRPST, note 19)"),
 }

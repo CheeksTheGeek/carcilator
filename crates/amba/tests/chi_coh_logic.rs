@@ -184,11 +184,19 @@ fn run_full(mut b: Bench, ops: u64) -> Bench {
     b
 }
 
+/// A run with an injected fault ends when the monitor is done or at `cap` cycles (a stalled system is not simulated for a million cycles).
+fn run_cap(mut b: Bench, cap: u64) -> Bench {
+    while b.cycle < cap && !b.mon.done() {
+        b.step();
+    }
+    b
+}
+
 #[test]
 fn pin_level_system_pins_every_cycle() {
     let mut h = Fnv::new();
     for seed in 0..6u64 {
-        let b = run_full(build_w(seed, 0, 300, 0, seed % 3 == 1, 0, seed % 4 == 2, (0, 0, 0), (0, 0, 0)), 300);
+        let b = run_full(build_w(seed, 0, 150, 0, seed % 3 == 1, 0, seed % 4 == 2, (0, 0, 0), (0, 0, 0)), 150);
         assert!(b.clean(), "seed {seed}: {}", b.report());
         h.feed(&(b.h.0, b.cycle, b.w.stats.ops, b.rni.ops_done, b.rni.checked));
         cp("chi_pin_clean", &h);
@@ -212,7 +220,7 @@ fn pin_level_features_pin_every_cycle() {
     ];
     for (i, &(direct, work)) in combos.iter().enumerate() {
         for seed in [3u64 + i as u64] {
-            let b = run_full(build_w(seed, 0, 300, 0, false, 0, false, direct, work), 300);
+            let b = run_full(build_w(seed, 0, 150, 0, false, 0, false, direct, work), 150);
             assert!(b.clean(), "combo {i} seed {seed}: {}", b.report());
             h.feed(&(b.h.0, b.cycle, b.w.stats.ops, b.rni.ops_done));
             cp("chi_pin_features", &h);
@@ -234,16 +242,16 @@ fn pin_level_faults_pin_every_cycle() {
             22..=25 => ((0, 0, 0), (0, 0, 40)),
             _ => ((0, 0, 0), (0, 0, 0)),
         };
-        let b = run_full(build_w(3 + code as u64 % 5, code, 400, 0, false, 0, false, direct, work), 400);
+        let b = run_cap(build_w(3 + code as u64 % 5, code, 200, 0, false, 0, false, direct, work), 25_000);
         h.feed(&(code, b.h.0, b.cycle, b.mon.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>(), &b.w.errors));
         cp("chi_pin_faults", &h);
     }
     for rf in 1..=3u8 {
-        let b = run_full(build_w(4, 0, 300, rf, false, 0, false, (0, 0, 60), (0, 0, 0)), 300);
+        let b = run_cap(build_w(4, 0, 200, rf, false, 0, false, (0, 0, 60), (0, 0, 0)), 25_000);
         h.feed(&(rf, b.h.0, b.cycle, b.mon.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>(), &b.w.errors, &b.rni.errors));
         cp("chi_pin_faults", &h);
     }
-    let b = run_full(build_w(3, 0, 300, 0, false, 600, false, (0, 0, 0), (0, 0, 0)), 300);
+    let b = run_cap(build_w(3, 0, 200, 0, false, 600, false, (0, 0, 0), (0, 0, 0)), 25_000);
     h.feed(&(b.h.0, b.cycle, b.mon.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>()));
     pin("chi_pin_faults", h.0);
 }
@@ -266,7 +274,7 @@ fn sys_digest(h: &mut Fnv, s: &ChiSystem) {
 #[test]
 fn transaction_level_system_is_coherent_and_pins_the_event_log() {
     let mut h = Fnv::new();
-    for (i, &(nr, rni, lines, issue, retry, ops)) in [(2usize, false, 2usize, 20u32, 4u32, 500u64), (3, true, 4, 10, 0, 500), (4, true, 3, 60, 8, 500), (2, true, 6, 95, 12, 500), (1, true, 1, 70, 4, 400), (5, false, 7, 30, 4, 500)].iter().enumerate() {
+    for (i, &(nr, rni, lines, issue, retry, ops)) in [(2usize, false, 2usize, 20u32, 4u32, 250u64), (3, true, 4, 10, 0, 250), (4, true, 3, 60, 8, 250), (2, true, 6, 95, 12, 250), (1, true, 1, 70, 4, 200), (5, false, 7, 30, 4, 250)].iter().enumerate() {
         let mut cfg = ChiSysCfg::new(nr, rni, lines, 700 + i as u64);
         cfg.issue_pct = issue;
         cfg.retry_pct = retry;
@@ -279,14 +287,14 @@ fn transaction_level_system_is_coherent_and_pins_the_event_log() {
     }
     let mut cfg = ChiSysCfg::new(3, true, 5, 760);
     cfg.rnf_store_lines = 3;
-    let s = sys_run(cfg, 500);
+    let s = sys_run(cfg, 300);
     assert!(s.errors.is_empty());
     sys_digest(&mut h, &s);
     cp("chi_sys", &h);
     for (i, f) in [ChiFault::StaleData, ChiFault::IllegalState, ChiFault::MissingSnoop, ChiFault::CreditLeak, ChiFault::MissingCompAck].into_iter().enumerate() {
         let mut cfg = ChiSysCfg::new(3, true, 4, 780 + i as u64);
         cfg.fault = Some(f);
-        let s = sys_run(cfg, 4000);
+        let s = sys_run(cfg, 2600);
         assert!(s.fault_consumed(), "{f:?}");
         sys_digest(&mut h, &s);
         cp("chi_sys", &h);

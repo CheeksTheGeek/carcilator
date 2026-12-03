@@ -5,6 +5,7 @@
 //! parity symbols `p_{2t-1} .. p_0`; the first transmitted symbol is the coefficient of the highest power of `x`.
 //!
 //! Symbols are 10-bit values `bit 0 = alpha^0 coefficient`; in a bit stream the first bit of a symbol is its bit 0 (91.5.2.7).
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_memcpy)]
 
 pub const SYM_BITS: usize = 10;
 const POLY: u32 = 0x409; // x^10 + x^3 + 1

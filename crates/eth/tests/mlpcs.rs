@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Multi-lane PCS (Clause 82): the alignment marker encodings and BIP3 against the tables, distribution and marker insertion over several marker periods for 40GBASE-R and
 //! 100GBASE-R (also with permuted and skewed lanes, at the skew limit), the receive diagrams at their limits, and a negative for every `MlRule` that reports exactly that rule.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_is_multiple_of, clippy::unnecessary_to_owned, clippy::manual_memcpy)]
 use eth::frame::Frame;
 use eth::mlpcs::*;
 use eth::pcs::{Block, PcsTx};
@@ -369,7 +370,7 @@ fn receive_judge_negatives_report_exactly_their_rule() {
         j.sample(i, &RxSample { lane: 1, sh_valid: true, am: None, block_lock: i >= 63, am_lock: false });
     }
     for i in 0..(AM_PERIOD + 1) {
-        j.sample(1000 + i, &RxSample { lane: 1, sh_valid: true, am: (i == 0).then_some(AM40[1]), block_lock: true, am_lock: i == 5 || i > 5 });
+        j.sample(1000 + i, &RxSample { lane: 1, sh_valid: true, am: (i == 0).then_some(AM40[1]), block_lock: true, am_lock: i >= 5 });
     }
     assert_eq!(j.log.ids(), vec![MlRule::AmLockState.id()]);
     // L7: align_status against the diagram

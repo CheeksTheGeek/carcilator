@@ -23,6 +23,9 @@ def targets():
         text = f.read_text()
         for m in re.finditer(r'\blim\(\s*"([A-Za-z0-9_.]+)"', text):
             lims.add(m.group(1))
+        for m in re.finditer(r'within!\([^,]+,\s*"([A-Za-z0-9_]+)"', text):
+            lims.add(m.group(1) + '.min')
+            lims.add(m.group(1) + '.max')
         for m in re.finditer(r'\.within\([^,]+,\s*"([A-Z0-9]+)"', text):
             lims.add(m.group(1) + '.min')
             lims.add(m.group(1) + '.max')

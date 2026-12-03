@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The BASE-R FEC checkers (Clause 74): a clean stream of FEC blocks passes, and every `FecRule` has a negative that reports exactly that rule.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_is_multiple_of, clippy::unnecessary_to_owned, clippy::manual_memcpy)]
 use eth::fec74::{self, Outcome, Phy};
 use eth::fecchk::{FecChecker, FecRxJudge};
 use eth::frame::Frame;

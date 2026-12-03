@@ -4,6 +4,7 @@
 //! transmission order) of its block type field, which the receiver restores from the first nibble (Figure 82-5) and re-scrambles with the bits of the block before it.
 //!
 //! Bit vectors are `[u8]` with one bit per element and index 0 the first transmitted bit: a 66-bit block is the two sync header bits then payload bits 0..63.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_memcpy)]
 
 use crate::pcs::Block;
 
@@ -96,6 +97,13 @@ impl Default for Decoder {
 impl Decoder {
     /// Transcode one 257-bit block back to four 66-bit blocks.
     pub fn decode(&mut self, rx: &[u8; 257]) -> [Block; 4] {
+        self.decode_checked(rx).0
+    }
+
+    /// As `decode`; the flag is false when the 257-bit block cannot be the transcoding of four valid 66-bit blocks: the form that carries invalid sync headers, or a control
+    /// block whose block type nibble does not restore (91.5.3.5 f2, i2, a3).
+    pub fn decode_checked(&mut self, rx: &[u8; 257]) -> ([Block; 4], bool) {
+        let mut valid = true;
         let mut x = *rx;
         for i in 0..5 {
             x[i] = rx[i] ^ rx[8 + i];
@@ -144,8 +152,10 @@ impl Decoder {
                 }
                 if h == 0 {
                     coded[c][1] = 1;
+                    valid = false;
                 }
             } else {
+                valid = false;
                 coded[0][0] = 0;
                 coded[0][1] = 0;
                 coded[2][0] = 0;
@@ -161,6 +171,6 @@ impl Decoder {
             }
         }
         self.prev = coded[3];
-        [bits_block(&coded[0]), bits_block(&coded[1]), bits_block(&coded[2]), bits_block(&coded[3])]
+        ([bits_block(&coded[0]), bits_block(&coded[1]), bits_block(&coded[2]), bits_block(&coded[3])], valid)
     }
 }

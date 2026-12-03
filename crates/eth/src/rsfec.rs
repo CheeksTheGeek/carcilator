@@ -6,11 +6,12 @@
 //! `RsTx` is the golden transmit function (used by the tests). `RsChecker` judges the symbol stream of the 4 FEC lanes of a transmitting RS-FEC (rules ETH-S1 .. S7):
 //! it assembles codewords (the interface delivers a `start` indication on the first symbols of a codeword: 94.2.1.1.1 defines it for 100GBASE-KP4, it is used here for every
 //! RS(n,514) interface: defined here), decodes them back to 66-bit blocks and judges those with the Clause 49 block rules.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_memcpy)]
 
 use crate::mlpcs::{AM100, Bip, am_block, am_shape};
 use crate::pcs::{Block, PcsChecker};
 use crate::rs::{self, Rs, syms_to_bits};
-use crate::rules::{Log, RsRule};
+use crate::rules::{Log, PcsRule, RsRule};
 use crate::trans257::{self, block_bits};
 use periph::Ps;
 
@@ -105,11 +106,14 @@ pub struct RsTx {
     need_rounds: usize,
     rounds: usize,
     pending: Vec<Block>,
+    /// fault injection: may change the 1285 mapped marker bits of a marker codeword (called with the 0-based marker codeword number) before they are encoded
+    pub tweak_am: Option<Box<dyn FnMut(usize, &mut Vec<u8>)>>,
+    am_count: usize,
 }
 
 impl RsTx {
     pub fn new(n: usize, four_lane: bool) -> RsTx {
-        RsTx { rs: Rs::new(n, 514), four_lane, started: false, pad_a: true, bits: Vec::new(), need_rounds: 4, rounds: 0, pending: Vec::new() }
+        RsTx { rs: Rs::new(n, 514), four_lane, started: false, pad_a: true, bits: Vec::new(), need_rounds: 4, rounds: 0, pending: Vec::new(), tweak_am: None, am_count: 0 }
     }
 
     /// One round; returns the symbols of a codeword when this round completes one.
@@ -123,6 +127,10 @@ impl RsTx {
             }
             self.bits = am_mapped(&bip3, self.four_lane, self.pad_a);
             self.pad_a = !self.pad_a;
+            if let Some(f) = self.tweak_am.as_mut() {
+                f(self.am_count, &mut self.bits);
+            }
+            self.am_count += 1;
             self.started = true;
             self.need_rounds = 3;
             self.rounds = 0;
@@ -157,6 +165,9 @@ pub struct RsChecker {
     pub four_lane: bool,
     pub log: Log<RsRule>,
     pub pcs: PcsChecker,
+    /// the Clause 49 block violations of the reassembled stream (a group that cannot be transcoded restarts the block checker: it is judged as ETH-S3 only)
+    pub pcs_log: Log<PcsRule>,
+    pcs_moved: usize,
     cw: Vec<u16>,
     open: bool,
     cw_idx: u64,
@@ -178,6 +189,8 @@ impl RsChecker {
             four_lane,
             log: Log::default(),
             pcs: PcsChecker::new(),
+            pcs_log: Log::default(),
+            pcs_moved: 0,
             cw: Vec::new(),
             open: false,
             cw_idx: 0,
@@ -230,12 +243,24 @@ impl RsChecker {
                     self.log.report(RsRule::Distribution, t, "the symbols are not distributed round robin to FEC lanes 0..3 (a lane permutation makes the codeword valid)".into());
                     cw = c2;
                 }
-                None => self.log.report(RsRule::Parity, t, format!("codeword {idx}: the parity symbols are not those of RS({}, 514)", self.rs.n)),
+                None => {
+                    self.log.report(RsRule::Parity, t, format!("codeword {idx}: the parity symbols are not those of RS({}, 514)", self.rs.n));
+                    // judge the rest of the stream as a receiver would: with the symbol errors corrected when they are within t
+                    let mut c2 = cw.clone();
+                    if matches!(self.rs.decode(&mut c2), rs::Decode::Corrected(_)) {
+                        cw = c2;
+                    }
+                }
             }
         }
         let bits = syms_to_bits(&cw[..514]);
-        let m0 = AM100[0];
-        let shaped = (0..3).all(|k| (0..8).all(|i| bits[8 * k + i] == m0[k] >> i & 1)) && (0..3).all(|k| (0..8).all(|i| bits[32 + 8 * k + i] == !m0[k] >> i & 1));
+        // a marker codeword: the mapped markers of PCS lanes 0..3 carry the fixed bytes of lane 0 and their inversion (91.5.2.6 a)
+        let shaped = {
+            let f = am_unmap(&bits[..AM_BITS]);
+            let m0 = AM100[0];
+            // at least two of the four lanes show the pattern (one damaged lane is a mapping fault, not a missing marker group)
+            (0..4).filter(|&x| f.m012[x] == m0 && f.m456[x] == [!m0[0], !m0[1], !m0[2]]).count() >= 2
+        };
         let mut at = 0;
         if shaped {
             if let Some(prev) = self.am_cw {
@@ -243,9 +268,14 @@ impl RsChecker {
                     self.log.report(RsRule::AmPeriod, t, format!("mapped alignment markers {} codewords after the previous ones, {AM_CODEWORDS} required", idx - prev));
                 }
             }
+            let joining = self.am_cw.is_none();
             self.am_cw = Some(idx);
             self.am_groups += 1;
             self.am(t, &bits[..AM_BITS]);
+            if joining {
+                // the block type nibble of the first control block after the join cannot be restored without the block before it: the lanes' parity is judged from the next interval on
+                self.lane_am.iter_mut().for_each(|a| *a = false);
+            }
             at = AM_BITS;
         } else if let Some(prev) = self.am_cw {
             if idx - prev == AM_CODEWORDS {
@@ -262,6 +292,11 @@ impl RsChecker {
             let (blocks, valid) = self.dec.decode_checked(&x);
             if !valid {
                 self.log.report(RsRule::Transcode, t, "a 257-bit block is not the transcoding of four valid 66-bit blocks (91.5.3.5)".into());
+                self.restart_pcs();
+                // the lanes' parity cannot be followed through a group that does not transcode: it is not judged at the next markers
+                self.lane_am.iter_mut().for_each(|a| *a = false);
+                self.agg += 4;
+                continue;
             }
             for b in blocks {
                 let lane = (self.agg % 20) as usize;
@@ -305,8 +340,56 @@ impl RsChecker {
         self.agg = 0;
     }
 
+    fn flush_pcs(&mut self) {
+        while self.pcs_moved < self.pcs.log.v.len() {
+            let v = self.pcs.log.v[self.pcs_moved].clone();
+            self.pcs_moved += 1;
+            self.pcs_log.v.push(v);
+        }
+    }
+
+    fn restart_pcs(&mut self) {
+        self.pcs.finish();
+        self.flush_pcs();
+        self.pcs = PcsChecker::new();
+        self.pcs_moved = 0;
+    }
+
+    /// The Clause 49 violations found so far (call `finish` first at the end of the stream).
+    pub fn pcs_violations(&mut self) -> &Log<PcsRule> {
+        self.flush_pcs();
+        &self.pcs_log
+    }
+
     pub fn finish(&mut self) {
         self.pcs.finish();
+        self.flush_pcs();
+    }
+}
+
+/// Compares a receiving RS-FEC decoder with the model (ETH-S8): `sent` is the message sent, `rx` the codeword received (with symbol errors), `delivered` the message symbols the
+/// decoder delivers and `flagged` whether it flagged the codeword uncorrected.
+pub struct RsRxJudge {
+    pub rs: Rs,
+    pub log: Log<RsRule>,
+}
+
+impl RsRxJudge {
+    pub fn new(n: usize) -> RsRxJudge {
+        RsRxJudge { rs: Rs::new(n, 514), log: Log::default() }
+    }
+
+    pub fn codeword(&mut self, t: Ps, sent: &[u16], rx: &[u16], delivered: &[u16], flagged: bool) {
+        let mut c = rx.to_vec();
+        let o = self.rs.decode(&mut c);
+        let want_ok = !matches!(o, rs::Decode::Uncorrectable);
+        if want_ok {
+            if flagged || delivered != sent {
+                self.log.report(RsRule::Correction, t, "a codeword within the correction capability is not delivered corrected".into());
+            }
+        } else if !flagged {
+            self.log.report(RsRule::Correction, t, "an uncorrectable codeword is not flagged".into());
+        }
     }
 }
 

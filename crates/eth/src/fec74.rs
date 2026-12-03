@@ -5,6 +5,7 @@
 //! (74.7.4.5) and the FEC lock state diagram (Figure 74-11, `n = 4`, `m = 8`).
 //!
 //! Bit streams are `[u8]`, one bit per element, index 0 the first transmitted bit. The code word polynomial has the first transmitted bit as its highest coefficient.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_memcpy)]
 
 use crate::pcs::Block;
 

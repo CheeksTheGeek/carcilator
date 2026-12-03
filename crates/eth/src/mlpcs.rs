@@ -6,6 +6,7 @@
 //! status with the diagrams (ETH-L6 .. L8).
 //!
 //! A lane carries `Block`s (hdr bit 0 = the first sync header bit on the wire). An alignment marker has the control header `10` on the wire (`HDR_CTRL`).
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_memcpy)]
 
 use crate::mutation::lim;
 use crate::pcs::{Block, HDR_CTRL, PcsChecker};

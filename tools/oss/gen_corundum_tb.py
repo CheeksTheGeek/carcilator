@@ -93,7 +93,11 @@ def main():
         L.append(f'  localparam {n} = {over.get(n, v)};')
     # the XGMII design (fpga_25g: qsfp_txd / qsfp_rxd, 64 bits per channel at 156.25 MHz = 10 Gb/s) clocks its Ethernet ports with the XGMII clock; the CMAC design with 322.265625 MHz
     xg = 'qsfp_txd' in names
-    L.append(f'  localparam MAC_HALF_PS = {3200 if xg else 1552}; localparam PTP_HALF_PS = 3200; localparam SMP_HALF_PS = 4000;')
+    # ETH_RATE=25: the design's native 25 Gb/s operation (64 bits per XGMII transfer at 390.625 MHz = 2560 ps; the PTP clock of fpga_core's own default, 1024 / 165 ns = 6206 ps);
+    # otherwise 10 Gb/s (fpga_AU250_10g: 156.25 MHz for both)
+    import os
+    r25 = xg and os.environ.get('ETH_RATE', '10') == '25'
+    L.append(f'  localparam MAC_HALF_PS = {1280 if r25 else 3200 if xg else 1552}; localparam PTP_HALF_PS = {3103 if r25 else 3200}; localparam SMP_HALF_PS = 4000;')
     L += ['  reg refclk = 1\'b0; always #5000 refclk = ~refclk;',
           '  reg perst_n = 1\'b0; initial #100000 perst_n = 1\'b1;',
           '  reg ptp_clk_r = 1\'b0; always #PTP_HALF_PS ptp_clk_r = ~ptp_clk_r;',

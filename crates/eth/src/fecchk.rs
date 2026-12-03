@@ -2,6 +2,7 @@
 //! Checkers of the BASE-R FEC sublayer (IEEE 802.3-2022 Clause 74): `FecChecker` judges the FEC blocks a transmitting FEC puts on the PMA service interface (rules ETH-F1 ..
 //! F3) and hands the reconstructed 64B/66B blocks to the 10GBASE-R block checker; `FecRxJudge` compares what a receiving FEC delivers and reports with the model of
 //! `fec74` (ETH-F4 .. F6).
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_memcpy)]
 
 use crate::fec74::{self, BLOCK_BITS, MSG_BITS, Outcome, Phy, pn2112};
 use crate::pcs::{Block, HDR_CTRL, HDR_DATA, PcsChecker};

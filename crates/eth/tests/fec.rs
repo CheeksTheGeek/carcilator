@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Known answers of IEEE 802.3-2022 Annex 74A (BASE-R FEC) and Annex 91A (RS-FEC, 64B/66B to 256B/257B transcoding, RS(528,514) and RS(544,514)) from
 //! `tests/kat/spec_kat.txt` (extracted by `tools/eth/extract_kat.py`), the generator polynomial tables of Table 91-1, error correction and the FEC lock diagram.
+#![allow(clippy::collapsible_if, clippy::needless_range_loop, clippy::type_complexity, clippy::too_many_arguments, clippy::manual_is_multiple_of, clippy::unnecessary_to_owned, clippy::manual_memcpy)]
 use eth::fec74;
 use eth::pcs::Block;
 use eth::rs::{self, Decode, Rs};
@@ -26,10 +27,8 @@ fn bits_u64(b: &[u8]) -> u64 {
 
 fn blocks_from(sync: &str, payload: &str) -> Vec<Block> {
     (0..sync.len() / 2).map(|i| {
-        let s = hex_bits(&format!("{:X}", u8::from_str_radix(&sync[2 * i..2 * i + 2], 2).unwrap()));
-        let _ = s;
-        let b0 = (sync.as_bytes()[2 * i] - b'0') as u8;
-        let b1 = (sync.as_bytes()[2 * i + 1] - b'0') as u8;
+        let b0 = sync.as_bytes()[2 * i] - b'0';
+        let b1 = sync.as_bytes()[2 * i + 1] - b'0';
         Block { hdr: b0 | b1 << 1, payload: bits_u64(&hex_bits(&payload[16 * i..16 * i + 16])) }
     }).collect()
 }

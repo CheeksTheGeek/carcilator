@@ -30,7 +30,7 @@ module tb;
 
   wire [2*LANES-1:0] hdr;
   wire [64*LANES-1:0] data;
-  eth_ml_tx #(.LANES(LANES), .ROT(ROT), .SKEW_LANE(SKEW_LANE), .SKEW_N(SKEW_N)) tx (.clk(clk), .rst_n(rst_n), .fault(fault), .hdr(hdr), .data(data));
+  eth_ml_tx #(.LANES(LANES), .ROT(ROT), .SKEW_LANE(SKEW_LANE), .SKEW_N(SKEW_N)) tx (.clk(clk), .rst_n(rst_n), .fault(fault), .pull(1'b0), .hdr(hdr), .data(data), .am_round());
 
   wire [31:0] viol;
   wire done;

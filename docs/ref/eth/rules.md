@@ -148,6 +148,109 @@ BASE-R FEC (Clause 74) block checker and receive judge (`eth::rules::FecRule`, `
 | ETH-L7 | Deskew | 82.2.19.3 Figure 82-14 | align_status is true exactly when every lane has am_lock, the lanes carry different markers and the skew is within the limit |
 | ETH-L8 | LaneBlockLock | 82.2.19.3 Figure 82-12 | rx_block_lock of a lane follows the lane block lock diagram: 64 valid sync headers in a row lock, 65 invalid headers within a window of 1024 unlock, an invalid header while not locked slips |
 
+## RS-FEC
+
+100GBASE-R RS-FEC (Clause 91): RS(528,514) / RS(544,514) codewords, transcoding, marker mapping (`eth::rules::RsRule`, `eth::rsfec`, `eth::rs`, `eth::trans257`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-S1 | Parity | 91.5.2.7 Equations 91-1 to 91-3, Table 91-1 | every codeword is a codeword of RS(528,514) or RS(544,514) over GF(2^10) (x^10 + x^3 + 1): the parity symbols are the remainder of the message polynomial divided by g(x) |
+| ETH-S2 | Distribution | 91.5.2.8 Figure 91-6 | the 10-bit symbols of a codeword are distributed to FEC lanes 0..3 round robin, lowest lane first |
+| ETH-S3 | Transcode | 91.5.2.5, 91.5.3.5 | every 257-bit block is the transcoding of four valid 66-bit blocks: a group of four with an invalid sync header, or with a control block whose block type cannot be restored, is not sent |
+| ETH-S4 | AmMap | 91.5.2.6 Figure 91-4, Table 82-2 | the mapped alignment markers carry, per PCS lane, M0..M2 of Table 82-2 (lanes 0..3 those of lane 0, lanes 16..19 those of lane 16), M4..M6 their inversion and BIP7 = ~BIP3, in the symbol positions of Figure 91-4 |
+| ETH-S5 | AmPeriod | 91.5.2.6 | the mapped alignment markers are the first 1285 message bits of every 4096th codeword and of no other |
+| ETH-S6 | AmPad | 91.5.2.6 | the 5 pad bits after the mapped alignment markers are 00101 and 11010 in an alternating pattern |
+| ETH-S7 | Bip3 | 91.5.2.4, 82.2.8 | the BIP3 carried for each PCS lane is the bit interleaved parity of the lane's blocks from and including the previous marker (the data after RS decoding and transcoding) |
+| ETH-S8 | Correction | 91.5.3.3 | the decoder corrects every codeword with up to t = 7 (RS(528,514)) or t = 15 (RS(544,514)) symbol errors: the delivered message equals the message sent; with more errors it is flagged uncorrected |
+
+## RS-FEC 25G
+
+25GBASE-R RS-FEC (Clause 108): codeword marker and RS(528,514) (`eth::rules::Rs25Rule`, `eth::rsfec25`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-Q1 | Parity | 108.5.2.5, 91.5.2.7 | every codeword is a codeword of RS(528,514) over GF(2^10) (x^10 + x^3 + 1) with the generator of Table 91-1 |
+| ETH-Q2 | Transcode | 108.5.2.3, 91.5.2.5 | every 257-bit block is the transcoding of four valid 66-bit blocks |
+| ETH-Q3 | CwmContent | 108.5.2.4 | the codeword marker is a 257-bit block of four alignment markers (bits <65:2> of PCS lane 0 of Table 82-2 and lanes 1..3 of Table 82-3) with BIP3 = 0x33 and BIP7 = 0xCC, followed by a zero bit |
+| ETH-Q4 | CwmPeriod | 108.5.2.4 | the codeword marker is the first 257 bits of every 1024th RS-FEC codeword and of no other |
+| ETH-Q5 | Correction | 108.5.3.2 | the decoder corrects every codeword with up to 7 symbol errors: the delivered message equals the message sent; with more errors it is flagged uncorrected |
+
+## EEE
+
+Energy-Efficient Ethernet LPI at the 10GBASE-R PCS (Clause 49 with Clause 78): transmit and receive diagrams and timers (`eth::rules::EeeRule`, `eth::eee`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-E1 | SleepTime | 49.2.13.3.1 Figure 49-12, Table 49-2 (TSL) | the PCS leaves TX_SLEEP for TX_QUIET 4.9 to 5.1 us after entering TX_SLEEP while LPI is requested (a request that ends earlier returns to TX_ACTIVE) |
+| ETH-E2 | QuietTime | 49.2.13.3.1 Figure 49-12, Table 49-2 (TQL) | the PCS leaves TX_QUIET for TX_ALERT after 1.7 to 1.8 ms when LPI is still requested (refresh) and at the latest after 1.8 ms when the request ended earlier |
+| ETH-E3 | AlertTime | 49.2.13.3.1 Figure 49-12, Table 49-2 (T1U) | the PCS stays in TX_ALERT for 1.1 to 1.3 us |
+| ETH-E4 | WakeTime | 49.2.13.3.1 Figure 49-12, Table 49-2 (TWL) | the PCS stays in TX_WAKE for 10.9 to 11.1 us, with tx_mode DATA |
+| ETH-E5 | TxSequence | 49.2.13.3.1 Figure 49-12 | the LPI transmit states follow the diagram: TX_SLEEP only from TX_ACTIVE (or TX_WAKE) with LPI requested, TX_QUIET only from TX_SLEEP, TX_ALERT only from TX_QUIET, TX_WAKE only from TX_ALERT, and tx_mode is DATA, QUIET, ALERT in the states TX_ACTIVE / SLEEP / WAKE, TX_QUIET, TX_ALERT |
+| ETH-E6 | LpiCoding | 49.2.4.4 Table 49-1, 49.2.13.3 (T_TYPE = LI), 78.1.3.3.1 | while LPI is requested the PCS sends LPI blocks (block type 0x1E, all eight control codes 0x06) in TX_SLEEP and TX_WAKE and no LPI block is sent otherwise |
+| ETH-E7 | RxLpi | 49.2.13.3.1 Figure 49-13, Table 49-3 | rx_lpi_active, rx_mode and block_lock of a receiving PCS follow the LPI receive diagram: RX_SLEEP on LPI blocks, RX_QUIET when the signal goes away, RX_WAKE on energy, a wake time fault after TWR (11.5 us) and a link failure after TQR (2 to 3 ms) or TWTF (10 ms) |
+
+## MAC Merge
+
+MAC Merge sublayer (Clause 99): mPackets, SMD, frag_count, mCRC, verify (`eth::rules::MergeRule`, `eth::merge`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-V1 | Smd | 99.3.2, 99.3.3 Table 99-1, 99.3.4 | an mPacket has 7 preamble octets (6 with an SMD-C) of 0x55 then an SMD of Table 99-1 (SMD-E 0xD5, SMD-S0..S3 0xE6 0x4C 0x7F 0xB3, SMD-C0..C3 0x61 0x52 0x9E 0x2A, SMD-V 0x07, SMD-R 0x19); the frame count of SMD-S rolls modulo 4 per preemptable frame and the SMD-C of a frame carries its frame count |
+| ETH-V2 | FragCount | 99.3.4 Table 99-2 | the frag_count octet of the continuation mPackets of a frame is 0xE6, 0x4C, 0x7F, 0xB3 for the counts 0, 1, 2, 3 in order, starting with 0 at the first continuation, and a continuation follows only an interrupted frame |
+| ETH-V3 | Mcrc | 99.3.6 | a non-final mPacket ends with the mCRC (the FCS of 3.2.9 over the octets of the frame from the first one after the SFD to the last of this mPacket, with 0x0000FFFF XORed), the final mPacket with the FCS of the whole frame |
+| ETH-V4 | MinMData | 99.3.5, 99.4.4 | the mData of an mPacket is at least 60 octets (a verify / respond mPacket exactly 60 octets of 0x00), and a non-final mPacket at least 64 (1 + addFragSize) - 4 octets |
+| ETH-V5 | Interleave | 99.3.3, 99.4.4 | an express packet may interrupt a preemptable frame, a preemptable frame is not started before the interrupted one was completed |
+| ETH-V6 | Verify | 99.4.3 Figure 99-8, 99.4.7.2 (verifyLimit), 99.4.7.6 (verify_timer) | a verify mPacket is repeated verifyTime +- 20 % after the previous one while unanswered, at most verifyLimit = 3 times, and a received verify mPacket is answered by a respond mPacket (response window defined here) |
+
+## PTP peer delay
+
+IEEE 1588-2019 peer delay mechanism (`eth::rules::PdelayRule`, `eth::pdelay`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-T9 | Sequence | 1588-2019 11.4.2, 11.4.3 Figure 21 | a Pdelay_Resp (and Pdelay_Resp_Follow_Up) answers a Pdelay_Req of the same sequenceId, requestingPortIdentity = the requester's portIdentity |
+| ETH-T10 | ResponseTimestamps | 1588-2019 11.4.3, 11.4.2 | requestReceiptTimestamp of a Pdelay_Resp is the time the Pdelay_Req passed the timestamp point at the responder and responseOriginTimestamp (one-step: with the correctionField) the time the Pdelay_Resp passed it (two-step: sent in the Pdelay_Resp_Follow_Up) |
+| ETH-T11 | PathDelay | 1588-2019 11.4.3 Equation (6) | meanLinkDelay = ((t4 - t1) - (t3 - t2)) / 2 of a completed exchange equals the delay the link has (corrected by the correctionFields of one-step responses) |
+| ETH-T12 | Interval | 1588-2019 11.4.2, 8.2.15.3.2 (logMinPdelayReqInterval) | Pdelay_Req messages of one port are at least 2^logMinPdelayReqInterval seconds apart (the interval given to the checker: defined here) |
+
+## Auto-negotiation
+
+Backplane auto-negotiation (Clause 73): DME pages, link codewords, resolution, arbitration (`eth::rules::AnRule`, `eth::an`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-A1 | Structure | 73.5.2 Figure 73-3 | a DME page is 106 transition positions: a Manchester violation delimiter (transitions at positions 1 and 5 of the first eight), then 49 clock transitions at the odd positions and 49 data positions (a transition is a one) of which the first 48 carry the page, pages follow each other without a gap |
+| ETH-A2 | Delimiter | 73.5.3 Table 73-2 (T6) | the Manchester violation delimiter (the distance between its transitions and from the last one to the first clock transition) is 12.6 to 13.0 ns |
+| ETH-A3 | ClockSpacing | 73.5.3 Table 73-2 (T2) | the separation between consecutive clock transitions is 6.2 to 6.6 ns |
+| ETH-A4 | DataSpacing | 73.5.3 Table 73-2 (T3) | the time from a clock transition to the data transition of a one is 3.0 to 3.4 ns |
+| ETH-A5 | Transitions | 73.5.3 Table 73-2 (T4) | a DME page has 51 to 100 transitions |
+| ETH-A6 | PageWidth | 73.5.3 Table 73-2 (T5) | the time from the start of one DME page to the start of the next is 338.8 to 339.6 ns |
+| ETH-A7 | BitPeriod | 73.5.3 (T1) | the transition position period is 3.2 ns +- 0.01 %, measured over the clock transitions of a page |
+| ETH-A8 | Randomizer | 73.5.2 Figure 73-2 | the 49th bit of each page is the output of a pseudo-random generator (x^7 + x^3 + 1 or x^7 + x^6 + 1) that advances once per page |
+| ETH-A9 | BasePage | 73.6 Figure 73-6, 73.6.1, 73.6.4, Annex 28A | a base page has a defined selector field (00001 for IEEE 802.3), the reserved capability bit C2 and the reserved technology bits A16 .. A22 are zero |
+| ETH-A10 | Nonce | 73.6.2, 73.6.3 | the echoed nonce is zero while Ack is zero and the partner's transmitted nonce while Ack is one; a new transmitted nonce is generated for each entry to Ability Detect (when the exchange restarts) |
+| ETH-A11 | Acknowledge | 73.6.8, 73.10.3 (remaining_ack_cnt) | Ack is set only after at least three consecutive consistent pages were received (ignoring Ack), and the acknowledging codeword is sent at least six times after COMPLETE ACKNOWLEDGE |
+| ETH-A12 | Priority | 73.7.6 Table 73-5 | the technology the link comes up with is the highest priority technology advertised by both ends (Table 73-5), reserved bits ignored |
+| ETH-A13 | Fec | 73.6.5.1, 73.6.5.2 | FEC is enabled as 73.6.5 resolves F0 .. F3: for 25G PHYs RS-FEC when either end requests it (not for KR-S / CR-S), else BASE-R when either requests it; for 10 Gb/s per lane PHYs only when both advertise F0 and one requests F1 |
+| ETH-A14 | Arbitration | 73.10.4 Figure 73-11, Table 73-7 | the arbitration state diagram: ABILITY DETECT, ACKNOWLEDGE DETECT, COMPLETE ACKNOWLEDGE, NEXT PAGE WAIT, AN GOOD CHECK with break_link_timer 60 .. 75 ms, autoneg_wait_timer 25 .. 50 ms and link_fail_inhibit_timer |
+| ETH-A15 | NextPage | 73.7.7.1 Figures 73-7 and 73-8, 28.2.3.4 | next pages: the toggle bit of the first next page is the inverse of D11 of the base page and toggles with every new page, a device without further information sends Null message pages (M = 1, MP = 1, NP = 0) while the partner continues |
+
+## Link training
+
+10GBASE-KR link training (Clause 72.6.10): frame, control channel, coefficient update protocol, lock and training diagrams (`eth::rules::TrainRule`, `eth::train`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-R1 | FrameMarker | 72.6.10.2.1 Figure 72-2 | every 548-octet training frame starts with the 32-bit marker 0xFFFF0000 (ones first) |
+| ETH-R2 | DmeCoding | 72.6.10.2.2 | the control channel is differential Manchester code of 8 UI per cell: a transition at each cell boundary, a mid-cell transition for a one |
+| ETH-R3 | UpdateField | 72.6.10.2.3 Table 72-4, 72.6.10.2.3.1 .. .3 | the coefficient update field: reserved cells 15:14 and 11:6 are zero, 11 is not a coefficient update, preset is not sent with initialize or increment / decrement and initialize not with increment / decrement |
+| ETH-R4 | StatusField | 72.6.10.2.4 Table 72-5 | the status report field: reserved cells 14:6 are zero |
+| ETH-R5 | Pattern | 72.6.10.2.6 Figure 72-3, Equation 72-1 | the training pattern is 4094 bits of PRBS11 (1 + x^9 + x^11) followed by two zeros, 512 octets |
+| ETH-R6 | Handshake | 72.6.10.2.3.3, 72.6.10.2.5 Figure 72-6 | an increment / decrement / preset / initialize request continues until the partner's status shows updated, maximum or minimum, then the request returns to hold, and the status reverts to not_updated once the request is hold (response time of 2 frames: defined here) |
+| ETH-R7 | RequestSequence | 72.6.10.2.3.1, 72.6.10.2.3.2, 72.6.10.2.3.3 | a new preset, initialize, increment or decrement request is sent only after the incoming status of the coefficient reverted to not_updated (preset and initialize only when all of them are not_updated) |
+| ETH-R8 | FrameLock | 72.6.10.4.1 Figure 72-4 | frame_lock follows the frame lock diagram: set after 2 consecutive good markers, cleared after 5 consecutive bad ones, a bad marker while not locked slips |
+| ETH-R9 | Training | 72.6.10.4.2 Figure 72-5, 72.6.10.3.2 | the training state diagram: TRAINING_FAILURE after max_wait_timer (500 ms +- 1 %) without reaching SEND_DATA, wait_timer of 100 .. 300 frames in LINK_READY |
+
 ## Pins
 
 Four-state pin check shared by every monitor (`eth::rules::PinRule`).

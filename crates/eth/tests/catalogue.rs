@@ -3,7 +3,7 @@
 //! `tests/*.rs` (the per-layer test files iterate `ALL` of their enums) and `tools/eth/run_all.sh` catches the injectable ones under Carcilator.
 //! `ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue` regenerates the file from the enums (review the diff).
 
-use eth::rules::{FecRule, GmiiRule, MacRule, MdioRule, MiiRule, MlRule, PcsRule, PinRule, PtpRule, XgmiiRule};
+use eth::rules::{AnRule, EeeRule, FecRule, GmiiRule, MacRule, MdioRule, MergeRule, MiiRule, MlRule, PcsRule, PdelayRule, PinRule, PtpRule, Rs25Rule, RsRule, TrainRule, XgmiiRule};
 
 struct Row {
     id: &'static str,
@@ -29,6 +29,13 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("PTP", "IEEE 1588 messages over Ethernet and timestamp correctness at the xMII (`eth::rules::PtpRule`, `eth::ptp`).", rows!(PtpRule)),
         ("FEC", "BASE-R FEC (Clause 74) block checker and receive judge (`eth::rules::FecRule`, `eth::fec74`, `eth::fecchk`).", rows!(FecRule)),
         ("MLPCS", "40GBASE-R / 100GBASE-R multi-lane PCS (Clause 82): lanes, alignment markers, BIP, skew, receive diagrams (`eth::rules::MlRule`, `eth::mlpcs`).", rows!(MlRule)),
+        ("RS-FEC", "100GBASE-R RS-FEC (Clause 91): RS(528,514) / RS(544,514) codewords, transcoding, marker mapping (`eth::rules::RsRule`, `eth::rsfec`, `eth::rs`, `eth::trans257`).", rows!(RsRule)),
+        ("RS-FEC 25G", "25GBASE-R RS-FEC (Clause 108): codeword marker and RS(528,514) (`eth::rules::Rs25Rule`, `eth::rsfec25`).", rows!(Rs25Rule)),
+        ("EEE", "Energy-Efficient Ethernet LPI at the 10GBASE-R PCS (Clause 49 with Clause 78): transmit and receive diagrams and timers (`eth::rules::EeeRule`, `eth::eee`).", rows!(EeeRule)),
+        ("MAC Merge", "MAC Merge sublayer (Clause 99): mPackets, SMD, frag_count, mCRC, verify (`eth::rules::MergeRule`, `eth::merge`).", rows!(MergeRule)),
+        ("PTP peer delay", "IEEE 1588-2019 peer delay mechanism (`eth::rules::PdelayRule`, `eth::pdelay`).", rows!(PdelayRule)),
+        ("Auto-negotiation", "Backplane auto-negotiation (Clause 73): DME pages, link codewords, resolution, arbitration (`eth::rules::AnRule`, `eth::an`).", rows!(AnRule)),
+        ("Link training", "10GBASE-KR link training (Clause 72.6.10): frame, control channel, coefficient update protocol, lock and training diagrams (`eth::rules::TrainRule`, `eth::train`).", rows!(TrainRule)),
         ("Pins", "Four-state pin check shared by every monitor (`eth::rules::PinRule`).", rows!(PinRule)),
     ]
 }

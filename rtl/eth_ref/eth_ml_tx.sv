@@ -15,13 +15,17 @@ module eth_ml_tx #(
   parameter int LANES = 4,
   parameter int ROT = 0,
   parameter int SKEW_LANE = 1,
-  parameter int SKEW_N = 0
+  parameter int SKEW_N = 0,
+  parameter int FREE = 1,        // 1: one round per clock; 0: one round per `pull` pulse
+  parameter int PERIOD = 16383
 ) (
   input  logic                  clk,
   input  logic                  rst_n,
   input  logic [7:0]            fault,
+  input  logic                  pull,
   output logic [2*LANES-1:0]    hdr,
-  output logic [64*LANES-1:0]   data
+  output logic [64*LANES-1:0]   data,
+  output logic                  am_round
 );
   `include "eth_pcs_fn.svh"
 
@@ -90,7 +94,7 @@ module eth_ml_tx #(
     for (l = 0; l < LANES; l = l + 1) bip[l] = 8'h0;
     s = 58'h155555555555555;
     lane_blocks = 0; am_idx = 0; flen = 0; fpos = 0; igap = 3; lf = 32'hACE1_2468;
-    hdr = 0; data = 0;
+    hdr = 0; data = 0; am_round = 1'b0;
     for (l = 0; l < LANES; l = l + 1) for (k = 0; k < 128; k = k + 1) dl[l * 128 + k] = {64'h0, 2'b10};
   end
 
@@ -138,9 +142,10 @@ module eth_ml_tx #(
   endtask
 
   always @(posedge clk) begin
-    if (rst_n) begin
-      period = 16383;
+    if (rst_n && (FREE != 0 || pull)) begin
+      period = PERIOD;
       if (fault == 8'd81 && am_idx == 1) period = 16382;
+      am_round <= (lane_blocks == period);
       if (lane_blocks == period) begin
         for (l = 0; l < LANES; l = l + 1) begin
           mm = am_m(l);

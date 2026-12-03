@@ -108,6 +108,52 @@ fn cxl_io_tlps_over_256b_flits() {
     clean(&p);
 }
 
+/// CXL.io in 68B Flit mode: the PCIe non-Flit-Mode data link layer (`iodll`) carries the TLPs; every checker (CXL-DL1 .. DL10 included) stays silent.
+#[test]
+fn cxl_io_tlps_over_68b_flits_with_the_data_link_layer() {
+    let mut p = pair(false, false);
+    assert!(p.run_until(20000, |p| p.link_active()));
+    let mut sent = vec![];
+    for i in 0..30u16 {
+        let t = if i % 3 == 0 { FmTlp::cfg_request(0x0100, i, 0x0200, 0x40, false, None, 0xF, None) } else { FmTlp::mem_write(0x0100, i, 0x1_0000_0000 + 64 * i as u64, &[i as u8, 2, 3, 4, 5, 6, 7, 8], 0xF, 0xF) };
+        p.dn.send_tlp(&t);
+        sent.push(t);
+    }
+    p.run(6000);
+    for (i, t) in sent.iter().enumerate() {
+        let a = p.up.recv_tlp().unwrap_or_else(|| panic!("TLP {i} missing (dll rx {} bad {})", p.up.dll.n_tlp_rx, p.up.dll.n_bad));
+        assert_eq!(a.encode().unwrap(), t.encode().unwrap(), "TLP {i}");
+    }
+    assert!(p.up.recv_tlp().is_none());
+    assert_eq!(p.dn.dll.n_replays, 0);
+    clean(&p);
+}
+
+/// Corrupted CXL.io frames are recovered by Nak and replay: every TLP arrives once, in order, and the checkers see the Nak and the replay.
+#[test]
+fn cxl_io_68b_corruption_is_recovered_by_nak_and_replay() {
+    let mut p = pair(false, false);
+    assert!(p.run_until(20000, |p| p.link_active()));
+    p.run(3000);
+    let first = p.frames_sent(0);
+    for k in 0..6 {
+        p.corrupt[0].insert(first + 4 + k);
+    }
+    let mut sent = vec![];
+    for i in 0..40u16 {
+        let t = FmTlp::mem_write(0x0100, i, 0x1_0000_0000 + 64 * i as u64, &[i as u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 0xF, 0xF);
+        p.dn.send_tlp(&t);
+        sent.push(t);
+    }
+    p.run(20000);
+    for (i, t) in sent.iter().enumerate() {
+        let a = p.up.recv_tlp().unwrap_or_else(|| panic!("TLP {i} missing (dll rx {} bad {} nak {} replays {})", p.up.dll.n_tlp_rx, p.up.dll.n_bad, p.up.dll.n_naks_tx, p.dn.dll.n_replays));
+        assert_eq!(a.encode().unwrap(), t.encode().unwrap(), "TLP {i}");
+    }
+    assert!(p.up.dll.n_bad >= 1 && p.up.dll.n_naks_tx >= 1 && p.dn.dll.n_replays >= 1, "bad {} naks {} replays {}", p.up.dll.n_bad, p.up.dll.n_naks_tx, p.dn.dll.n_replays);
+    clean(&p);
+}
+
 /// CRC and FEC of the 256B flits (6.2.3.1): the clean runs above check them on every flit; a transmitter with a wrong CRC bit is XF13 only, a wrong FEC bit XF14 only.
 #[test]
 fn flit_coding_faults_on_the_wire() {

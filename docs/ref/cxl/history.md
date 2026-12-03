@@ -46,6 +46,16 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-FL12 | ProtocolId | 1.0 | 6.2.2 | 6.2.2 | 6.2.2 | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 |
 | CXL-FL13 | NullFlit | 3.0 | - | - | - | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 | 6.2.2.1 |
 | CXL-FL14 | SlotReserved | 2.0 | - | - | 1.2 | 1.2 | 1.2 | 1.2 | 1.2 |
+| CXL-DL1 | DllFraming | 1.0 | 4.1 | 4.1 | 4.1 | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL2 | DllLcrc | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL3 | DllSeqNew | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL4 | DllDllp | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL5 | DllAckRange | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL6 | DllReplay | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL7 | DllNak | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL8 | DllAck | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL9 | DllFlitEnd | 2.0 | - | - | 4.1 | 4.1 | 4.1 | 4.1 | 4.1 |
+| CXL-DL10 | DllInit | 3.0 | - | - | - | 4.1 | 4.1 | 4.1 | 4.1 |
 | CXL-LL1 | InitFirst | 2.0 | - | - | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 |
 | CXL-LL2 | InitAfterRx | 1.0 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 |
 | CXL-LL3 | InitOnce | 2.0 | - | - | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 | 4.2.7 |
@@ -190,10 +200,10 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 ## Rules by introduction revision
 
-* 1.0: 42 rules
+* 1.0: 43 rules
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 50 rules
-* 3.0: 63 rules
+* 2.0: 51 rules
+* 3.0: 71 rules
 * 3.1: 11 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)
 * 4.0: 10 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-XF14, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11, CXL-DV10)

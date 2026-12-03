@@ -44,6 +44,8 @@ pub struct Monitor {
     pub am: ArbMuxChecker,
     pub x2: Chk256,
     pub tl: TlChecker,
+    /// The CXL.io data link layer of the 68B flits (CXL-DL1 .. DL10).
+    pub dll: crate::dllchk::DllChecker,
     /// CXL.io configuration / register checkers, fed by the software side of a run ().
     pub io: crate::iochk::IoChecker,
     pub hdm: crate::hdm::HdmChecker,
@@ -69,6 +71,7 @@ impl Monitor {
             am: ArbMuxChecker::new(false),
             x2: Chk256::new(false),
             tl: TlChecker::new(TlCfg::default()),
+            dll: crate::dllchk::DllChecker::new(),
             io: crate::iochk::IoChecker::new(),
             hdm: crate::hdm::HdmChecker::new(),
             framing: Reporter::new(),
@@ -88,7 +91,7 @@ impl Monitor {
     /// The set of rule IDs reported by any checker.
     pub fn ids(&self) -> Vec<&'static str> {
         let mut v: Vec<&'static str> = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.io.r, &self.hdm.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.dll.r, &self.io.r, &self.hdm.r, &self.framing] {
             v.extend(r.ids());
         }
         v.sort_unstable();
@@ -98,7 +101,7 @@ impl Monitor {
 
     pub fn violations(&self) -> Vec<(Rule, Ps, String)> {
         let mut v = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.io.r, &self.hdm.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.dll.r, &self.io.r, &self.hdm.r, &self.framing] {
             for x in &r.v {
                 v.push((x.rule, x.t, x.msg.clone()));
             }
@@ -112,6 +115,7 @@ impl Monitor {
         self.am.r.now = t;
         self.x2.r.now = t;
         self.tl.r.now = t;
+        self.dll.r.now = t;
         self.io.r.now = t;
         self.hdm.r.now = t;
         self.framing.now = t;
@@ -137,6 +141,7 @@ impl Monitor {
     pub fn tick(&mut self, now: Ps) {
         self.set_now(now);
         self.am.feed(AmEv::Tick);
+        self.dll.tick(now);
     }
 
     /// A beat transmitted by the port that sends in direction `d`.
@@ -196,6 +201,9 @@ impl Monitor {
                     pid::IO | pid::IO_EDS => {
                         self.am.feed(AmEv::Flit(d, INST_IO));
                         self.flex.feed(FlexEv::Flit(d, true, self.speed_x10));
+                        let mut p64 = [0u8; 64];
+                        p64.copy_from_slice(&flit[..64]);
+                        self.dll.tx(d, &p64, now);
                     }
                     _ => {}
                 }
@@ -252,6 +260,15 @@ impl Monitor {
                 flit.copy_from_slice(&f[2..]);
                 match p {
                     pid::CACHEMEM | pid::CACHEMEM_EDS => self.ll.feed(LlEv::Rx(d, if corrupted || !crate::flit68::crc_ok(&flit) { None } else { Some(flit) })),
+                    pid::IO | pid::IO_EDS => {
+                        // the channel flips bit 7 of beat 5 of a corrupted frame (`HostSide::step`): byte 20 of the frame, byte 18 of the flit payload
+                        let mut p64 = [0u8; 64];
+                        p64.copy_from_slice(&flit[..64]);
+                        if corrupted {
+                            p64[18] ^= 0x80;
+                        }
+                        self.dll.rx(d, &p64, now);
+                    }
                     pid::ALMP if !corrupted => {
                         let mut a = [0u8; 4];
                         a.copy_from_slice(&f[2..6]);

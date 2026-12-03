@@ -315,6 +315,7 @@ pub struct Dll {
     fi1: [bool; 3],
     fc_send: usize,
     fc2_seen: bool,
+    fc2_reply: u8,
     // transmit
     pub next_tx_seq: u16,
     pub ackd_seq: u16,
@@ -360,6 +361,7 @@ impl Dll {
             fi1: [false; 3],
             fc_send: 0,
             fc2_seen: false,
+            fc2_reply: 0,
             next_tx_seq: 0,
             ackd_seq: 0xFFF,
             replay_num: 0,
@@ -390,6 +392,35 @@ impl Dll {
         }
     }
 
+    /// The reference receiver of the checker starts in DL_Active.
+    pub fn force_active(&mut self) {
+        self.st = DlSt::Active;
+    }
+
+    pub fn nak_wanted(&self) -> bool {
+        self.nak_due
+    }
+
+    /// The Nak the receiver owed was sent.
+    pub fn nak_sent(&mut self) {
+        self.nak_due = false;
+        self.ack_due_since = None;
+        self.ack_now = false;
+        self.acked_through = self.next_rcv_seq.wrapping_sub(1) & 0xFFF;
+    }
+
+    /// An Ack was sent.
+    pub fn ack_sent(&mut self) {
+        self.ack_due_since = None;
+        self.ack_now = false;
+        self.acked_through = self.next_rcv_seq.wrapping_sub(1) & 0xFFF;
+    }
+
+    /// The sequence number acknowledged most recently by this receiver.
+    pub fn acked_thru(&self) -> u16 {
+        self.acked_through
+    }
+
     /// Enter DL_Init (the CXL.io virtual link state machine reached Active): flow control initialisation starts.
     pub fn start(&mut self) {
         if self.st == DlSt::Inactive {
@@ -416,6 +447,7 @@ impl Dll {
         !self.out.is_empty()
             || self.nak_due
             || self.ack_now
+            || self.fc2_reply > 0
             || self.st == DlSt::FcInit1
             || self.st == DlSt::FcInit2
             || !self.replay_q.is_empty()
@@ -489,6 +521,12 @@ impl Dll {
             let s = if self.f.ack_ahead { self.next_rcv_seq.wrapping_add(5) & 0xFFF } else { self.next_rcv_seq.wrapping_sub(1) & 0xFFF };
             self.acked_through = s;
             self.push_dllp(Dllp::Ack(s));
+            return;
+        }
+        if self.fc2_reply > 0 {
+            let k = 3 - self.fc2_reply;
+            self.fc2_reply -= 1;
+            self.push_dllp(Dllp::InitFc(true, k, 0, 0));
             return;
         }
         if matches!(self.st, DlSt::FcInit1 | DlSt::FcInit2) {
@@ -594,18 +632,19 @@ impl Dll {
                 }
             }
             Dllp::InitFc(two, k, _, _) => {
-                if self.st == DlSt::FcInit1 && !two {
+                // FC_INIT1: InitFC1 and InitFC2 values are recorded (3.4.1); FC_INIT2: any InitFC2 completes the initialisation
+                if self.st == DlSt::FcInit1 {
                     self.fi1[(k as usize).min(2)] = true;
                     if self.fi1.iter().all(|x| *x) {
                         self.st = DlSt::FcInit2;
                         self.fc_send = 0;
                     }
-                } else if two && matches!(self.st, DlSt::FcInit1 | DlSt::FcInit2) {
-                    // a peer already in FC_INIT2: this end completes too once it has recorded the InitFC1 values
-                    if self.st == DlSt::FcInit2 {
-                        self.fc2_seen = true;
-                        self.st = DlSt::Active;
-                    }
+                } else if two && self.st == DlSt::FcInit2 {
+                    self.st = DlSt::Active;
+                } else if two && self.st == DlSt::Active && self.fc2_reply == 0 && !self.fc2_seen {
+                    // the peer is still in FC_INIT2 (it has not seen one of our InitFC2 yet): answer with one InitFC2 triple (defined here)
+                    self.fc2_reply = 3;
+                    self.fc2_seen = true;
                 }
             }
             Dllp::Other(..) => {}

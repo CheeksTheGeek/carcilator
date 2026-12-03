@@ -64,6 +64,7 @@ pub struct PortFaults {
     pub am: crate::armux::AmFaults,
     pub ll: crate::ll::LlFaults,
     pub l2: crate::flit256::L2Faults,
+    pub dll: crate::iodll::DllFaults,
     /// The second byte of the Protocol ID of a CXL.cachemem frame differs from the first (FL12).
     pub proto_id_half: bool,
     /// A bit of the first CRC byte of every 256B flit is wrong (the FEC covers the wrong CRC): XF13.
@@ -98,6 +99,8 @@ pub struct Port {
     pub ll256: flit256::Ll256,
     pub io_tx: VecDeque<Vec<u8>>,
     pub io_rx: VecDeque<Vec<u8>>,
+    /// CXL.io in 68B Flit mode: the PCIe non-Flit-Mode data link layer (`iodll`); `io_rx` / `send_tlp` use the Flex Bus flit-mode TLP encoding in both modes.
+    pub dll: crate::iodll::Dll,
     prior_payload: bool,
     link_up_t: Ps,
     owed_rx: usize,
@@ -144,6 +147,7 @@ impl Port {
             ll256: flit256::Ll256::new(cfg.role, false, cfg.rx_credits),
             io_tx: VecDeque::new(),
             io_rx: VecDeque::new(),
+            dll: crate::iodll::Dll::new(),
             prior_payload: false,
             link_up_t: 0,
             owed_rx: 0,
@@ -263,6 +267,19 @@ impl Port {
                     if let Ok(a) = Almp::decode(c[0]) {
                         self.am.seen_nonphy = true;
                         self.am.rx_almp(a);
+                    }
+                }
+            }
+            pid::IO | pid::IO_EDS => {
+                let mut p64 = [0u8; 64];
+                p64.copy_from_slice(&flit[..64]);
+                let now = self.now;
+                self.dll.rx_flit(&p64, now);
+                while let Some(t) = self.dll.tlp_rx.pop_front() {
+                    if let Some(fm) = crate::iodll::nf_decode(&t) {
+                        if let Ok(b) = fm.encode() {
+                            self.io_rx.push_back(b);
+                        }
                     }
                 }
             }
@@ -447,6 +464,8 @@ impl Port {
             c.mem = m.mem;
             self.ll68 = Ll::new(c);
             self.ll68.faults = self.pf.ll.clone();
+            self.dll = crate::iodll::Dll::new();
+            self.dll.f = self.pf.dll.clone();
         }
     }
 
@@ -490,6 +509,16 @@ impl Port {
                 return;
             }
         }
+        if !f256 && m.io && self.am.can_send(0) {
+            self.dll.start();
+            if self.dll.has_work(self.now) {
+                let now = self.now;
+                let mut fl = [0u8; 66];
+                fl[..64].copy_from_slice(&self.dll.tx_flit(now));
+                self.enqueue_68(pid::IO, &fl);
+                return;
+            }
+        }
         if f256 && self.am.can_send(0) && !self.io_tx.is_empty() {
             let mut body = [0u8; BODY];
             let mut h = flit256::Hdr::new(flit256::FlitType::IoPayload);
@@ -516,7 +545,11 @@ impl Port {
 
     /// Queue a TLP (FM encoding) for CXL.io.
     pub fn send_tlp(&mut self, t: &FmTlp) {
-        self.io_tx.push_back(t.encode().expect("tlp"));
+        if self.mode.is_some_and(|m| !m.flit.is_256()) {
+            self.dll.send(crate::iodll::nf_encode(t).expect("TLP type of the 68B CXL.io path"));
+        } else {
+            self.io_tx.push_back(t.encode().expect("tlp"));
+        }
     }
 
     pub fn recv_tlp(&mut self) -> Option<FmTlp> {
@@ -534,24 +567,52 @@ pub struct PortPair {
     wire_up: Beat,
     pub t: Ps,
     pub period: Ps,
+    /// Corrupt the n-th (0 based) 68B frame / 256B flit each end sends (index 0: the Downstream Port, 1: the Upstream Port): one bit of beat 5 is flipped on the wire.
+    pub corrupt: [std::collections::HashSet<u64>; 2],
+    frames: [u64; 2],
+    beat_ix: [usize; 2],
+    flip: [bool; 2],
 }
 
 impl PortPair {
     pub fn new(dn: PortCfg, up: PortCfg) -> PortPair {
         let mon = Monitor::new(dn.ctx, dn.caps);
-        PortPair { dn: Port::new(dn), up: Port::new(up), mon, wire_dn: Beat::IDLE, wire_up: Beat::IDLE, t: 0, period: 1000 }
+        PortPair { dn: Port::new(dn), up: Port::new(up), mon, wire_dn: Beat::IDLE, wire_up: Beat::IDLE, t: 0, period: 1000, corrupt: Default::default(), frames: [0; 2], beat_ix: [0; 2], flip: [false; 2] }
+    }
+
+    /// The number of 68B frames / 256B flits end `i` (0: Downstream Port, 1: Upstream Port) has put on the wire.
+    pub fn frames_sent(&self, i: usize) -> u64 {
+        self.frames[i]
     }
 
     /// One clock.
     pub fn step(&mut self) {
         self.t += self.period;
-        let a = self.dn.beat(self.wire_up, self.t);
-        let b = self.up.beat(self.wire_dn, self.t);
-        if self.mon.beat(Dir::Dn, a, self.t) {
-            self.mon.delivered(Dir::Dn, false, self.t);
+        let mut a = self.dn.beat(self.wire_up, self.t);
+        let mut b = self.up.beat(self.wire_dn, self.t);
+        let (ra, rb) = (a, b);
+        let mut corrupted = [false; 2];
+        for (i, x) in [&mut a, &mut b].into_iter().enumerate() {
+            if x.v {
+                if x.s {
+                    self.beat_ix[i] = 0;
+                    self.flip[i] = (x.k == 2 || x.k == 3) && self.corrupt[i].contains(&self.frames[i]);
+                    if x.k == 2 || x.k == 3 {
+                        self.frames[i] += 1;
+                    }
+                }
+                if self.flip[i] && self.beat_ix[i] == 5 {
+                    x.d ^= 1 << 7;
+                }
+                self.beat_ix[i] += 1;
+            }
+            corrupted[i] = self.flip[i];
         }
-        if self.mon.beat(Dir::Up, b, self.t) {
-            self.mon.delivered(Dir::Up, false, self.t);
+        if self.mon.beat(Dir::Dn, ra, self.t) {
+            self.mon.delivered(Dir::Dn, corrupted[0], self.t);
+        }
+        if self.mon.beat(Dir::Up, rb, self.t) {
+            self.mon.delivered(Dir::Up, corrupted[1], self.t);
         }
         self.wire_dn = a;
         self.wire_up = b;

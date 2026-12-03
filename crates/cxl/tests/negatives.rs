@@ -175,6 +175,16 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::ViralCrcError
         | Rule::ViralInRetryAck
         | Rule::RetryEscalation => linkneg::ll_neg(rule),
+        Rule::DllFraming
+        | Rule::DllLcrc
+        | Rule::DllSeqNew
+        | Rule::DllDllp
+        | Rule::DllAckRange
+        | Rule::DllReplay
+        | Rule::DllNak
+        | Rule::DllAck
+        | Rule::DllFlitEnd
+        | Rule::DllInit => dllneg::dll_neg(rule),
         Rule::AlmpFormat
         | Rule::AlmpEncoding
         | Rule::ActiveHandshake

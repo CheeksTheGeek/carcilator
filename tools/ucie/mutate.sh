@@ -20,7 +20,7 @@ while read -r path; do BINS+=("$path"); done < <(cargo test -j4 -p ucie --releas
 # the suites that kill most mutants first
 mapfile -t BINS < <(printf '%s\n' "${BINS[@]}" | awk '{ n=$0; sub(/.*\//, "", n); p = (n ~ /^(negatives|boundary)-/) ? 0 : 1; print p " " $0 }' | sort -s -k1,1n | cut -d' ' -f2-)
 [ "${#BINS[@]}" -ge 5 ] || { echo "no test binaries (${#BINS[@]})"; exit 1; }
-TMP=${TMPDIR:-/mnt/bulk/carc-scratch-models/ucie1}
+TMP=${TMPDIR:-/mnt/bulk/carc-scratch-models/ucie2}
 mkdir -p "$TMP"
 MARKDIR=$(mktemp -d "$TMP/mark.XXXXXX")
 

@@ -45,21 +45,27 @@ fn stack_and_protocol_identifiers_sit_in_byte_0() {
 #[test]
 fn pds_header_meets_all_four_conditions_and_regular_headers_do_not() {
     let t = pds_token(0, 0x05);
-    assert_eq!(pds_conditions(t[0], t[1]), 4);
+    assert_eq!(pds_conditions(t[0], t[1], 0x05), 4);
     let f = build2(&pay(), Hdr2 { pid: PID2_CXL_IO, stack: false, pds: false, an: AN_EXPLICIT, seq: 9 });
-    assert!(!is_pds(f[0], f[1], true, false));
+    assert!(!is_pds(f[0], f[1], true, false, 0x05));
 }
 
 #[test]
 fn pds_detection_thresholds() {
     // two of four with Retry, conditions (1) and (2) without, three of four for Test Flits
     let (b0, b1) = (0x10u8, 0x80u8 | 0x30);
-    assert_eq!(pds_conditions(b0, b1), 2);
-    assert!(is_pds(b0, b1, true, false));
-    assert!(is_pds(b0, b1, false, false));
-    assert!(!is_pds(b0, b1, true, true));
-    assert!(!is_pds(0x10, 0x40 | 0x30, false, false), "without Retry both byte 0 bit 4 and byte 1 bit 7 are needed");
-    assert!(is_pds(0x10, 0xc0, true, true));
+    assert_eq!(pds_conditions(b0, b1, 0), 2);
+    assert!(is_pds(b0, b1, true, false, 0));
+    assert!(is_pds(b0, b1, false, false, 0));
+    assert!(!is_pds(b0, b1, true, true, 0));
+    assert!(!is_pds(0x10, 0x40 | 0x30, false, false, 0), "without Retry both byte 0 bit 4 and byte 1 bit 7 are needed");
+    assert!(is_pds(0x10, 0xc0, true, true, 0));
+    // condition 4 needs the expected sequence number too: a Test Flit with Explicit Sequence Number 128 (80h) meets it when NEXT_TX_FLIT_SEQ_NUM - 1 = 127 (3.3.2.1: "two out of the four
+    // conditions are already met": bit 6 of byte 1 and the sequence match)
+    assert_eq!(pds_seq_field(128), 0x80);
+    assert_eq!(pds_conditions(0x08, 0x40, 0x80), 2);
+    assert_eq!(pds_seq_field(1), 0);
+    assert_eq!(pds_seq_field(2), 0xfe);
 }
 
 #[test]
@@ -80,4 +86,17 @@ fn pds_token_length_is_a_256b_multiple_with_two_zero_chunks() {
 fn ack_nak_field_encodings() {
     assert!(an_valid(0) && an_valid(1) && an_valid(2));
     assert!(!an_valid(3));
+}
+
+/// Figures 3-12 and 3-13 (page 91 of the 4.0 PDF, rendered): the PDS token starts right after the CRC of the last flit and fills the data up to a 256B multiple.
+#[test]
+fn pds_token_lengths_of_figures_3_12_and_3_13() {
+    // Figure 3-12: one flit (bytes 0..67), PDS B0/B1 at bytes 68/69, 58B of zeros to byte 127, then 2 x 64B of zeros: 256B in all
+    assert_eq!(pds_len(68), 256 - 68);
+    // Figure 3-13: two flits (bytes 0..135), PDS B0/B1 at bytes 136/137, 54B of zeros to byte 191, then five 64B chunks of zeros: 512B in all
+    assert_eq!(pds_len(136), 512 - 136);
+    // the next flit after a token always starts 256B aligned
+    for off in 0..256 {
+        assert_eq!((off + pds_len(off)) % 256, 0);
+    }
 }

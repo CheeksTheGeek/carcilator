@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every UCIe end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/ucie/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/ucie1/out), JOBS (parallel runs, default 6, never more), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, CPUS.
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/ucie2/out), JOBS (parallel runs, default 6, never more), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, CPUS.
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "UCIE E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
 #   FAIL:<IDS>      "UCIE E2E FAIL" and the line "UCIE RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
@@ -10,7 +10,7 @@
 # Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count and exits 1 when anything mismatched or when no run ran.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
-OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/ucie1/out}
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/ucie2/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 JOBS=${JOBS:-6}
 [ "$JOBS" -le 6 ] || JOBS=6

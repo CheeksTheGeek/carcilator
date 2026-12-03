@@ -61,8 +61,8 @@ Generated from the `ucie::rules::Rule` enum by `crates/ucie/tests/catalogue.rs` 
 | UC-MT2 | MtFlit | 2.0 | UCIe 4.0 3.3.3, 8.2.2.2 | a Management flit (flit type 10b) is sent only when the Management Transport protocol was negotiated in {FinCap.Adapter} (never here) |
 | UC-RD1 | RdState | 1.0 | UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4 | the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError) |
 | UC-RD2 | RdEntry | 1.0 | UCIe 4.0 10.3.3.1 | RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active |
-| UC-RD3 | RdIrdy | 1.0 | UCIe 4.0 10.1.4 | lp_irdy is not presented while pl_state_sts is Reset |
-| UC-RD4 | RdTrdy | 1.0 | UCIe 4.0 10.1.4 | pl_trdy is asserted only while pl_state_sts is Active |
+| UC-RD3 | RdIrdy | 1.0 | UCIe 4.0 10.1.3 (Table 10-1, lp_irdy) | lp_irdy is not presented while pl_state_sts is Reset, except for a few clocks (8, defined here) after a LinkError to Reset transition |
+| UC-RD4 | RdTrdy | 1.0 | UCIe 4.0 10.1.3 (Table 10-1, pl_trdy), 10.3.3.7 | pl_trdy is asserted only while pl_state_sts is Active or, in LinkError, during the pl_stallreq / lp_stallack handshake |
 | UC-RD5 | RdPm | 1.0 | UCIe 4.0 10.1.7, 10.3.3.2 | RDI enters L1 / L2 only while lp_state_req asks for it |
 | UC-FD1 | FdState | 1.0 | UCIe 4.0 10.2.6, 10.3.3 | the FDI state status changes only along the arcs of the FDI state machine |
 | UC-FD2 | FdRxActive | 1.0 | UCIe 4.0 10.2.7 | lp_rx_active_sts rises only while pl_rx_active_req is high and at least one clock after it rose; pl_rx_active_req falls only while lp_rx_active_sts is high |

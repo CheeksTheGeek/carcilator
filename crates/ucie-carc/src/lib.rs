@@ -461,7 +461,7 @@ impl Foreign for UcieEnv {
         if self.t > 8 {
             let v = self.sv_ifc;
             let f = |lo: u32, w: u32| ((v >> lo) & ((1 << w) - 1)) as u8;
-            self.ifcs[2].sample(ifc::Sample { req: f(0, 4), sts: f(4, 4), irdy: v >> 8 & 1 != 0, trdy: v >> 9 & 1 != 0, rx_req: false, rx_sts: false });
+            self.ifcs[2].sample(ifc::Sample { req: f(0, 4), sts: f(4, 4), irdy: v >> 8 & 1 != 0, trdy: v >> 9 & 1 != 0, rx_req: false, rx_sts: false, stallreq: false, stallack: false });
             self.ifcs[3].sample(ifc::Sample { req: f(10, 4), sts: f(14, 4), irdy: false, trdy: false, rx_req: v >> 18 & 1 != 0, rx_sts: v >> 19 & 1 != 0 });
         }
         // counter traffic and its check in ACTIVE (without the adapter)

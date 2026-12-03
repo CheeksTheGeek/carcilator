@@ -128,7 +128,9 @@ link are not claimed.
 
 ## 9. Gaps found while reading
 
-* The 4.0 text dump drops no figure text but all lane-map and flit figures are pictures; the byte positions of Format 3 were taken from the figure text offsets (+44 .. +63 of the last
-  64-byte row) and cross-checked by the CRC known answers and the round trip with the reference module, which was written from the same text (an independent reading would be
-  needed to confirm byte 236 / 237 for the header).
+* Format 3 byte positions were confirmed on the rendered page 93 of the 4.0 PDF (Figures 3-14 .. 3-16, row "Byte 192"): 44 B of Flit Chunk 3, then FH B0 / FH B1 at +44 / +45 (flit bytes
+  236 / 237), DLP B2..B5 (or 4 B from the Protocol Layer, or CRD) at +46..+49 (238..241), 10 B reserved at +50..+59 (242..251), C0 B0, C0 B1, C1 B0, C1 B1 at +60..+63 (252..255); the text of
+  3.3.3 agrees ("Bytes 238 to 241", "Bytes 232 to 235 ... 0s for Management Flits"). CRC1 covers bytes 128..241 (3.3.3). The lp_irdy / pl_trdy rows of Table 10-1 were re-read in full: lp_irdy has
+  an exception for the LinkError to Reset transition ("a few clocks", 8 here, defined here) and pl_trdy is also permitted during the pl_stallreq / lp_stallack handshake in LinkError; both are in
+  UC-RD3 / UC-RD4 now.
 * Table 4-2 gives lane IDs 64..67 for the redundant lanes; after a repair the redundant lane carries the repaired logical lane's ID and LFSR seed (read from 4.3.3 / 4.4.1, not stated).

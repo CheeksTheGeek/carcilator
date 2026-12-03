@@ -4,7 +4,7 @@
 # crates/ucie-carc as the foreign-module crate.
 # Usage: tools/ucie/build.sh <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
 # Run:   cd <out dir> && prlimit --as=8589934592 -- timeout N taskset -c 1 obj/Vtb [+PLUSARGS]
-# Env: UCIE_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is ucie1-<name>),
+# Env: UCIE_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is ucie2-<name>),
 #      CARC (carcilator binary), CARC_SRC (Carcilator source tree the binary was built from), CPUS, TMPDIR, CARGO_TARGET_DIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -25,13 +25,13 @@ sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/ucie-carc/Cargo.
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=4 CARCILATOR_CODEGEN=native
-export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ucie1}
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/ucie1}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ucie2}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/ucie2}
 export CARGO_PROFILE_RELEASE_DEBUG=0
 mkdir -p "$TMPDIR"
 python3 -I "$HERE/tools/ucie/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/ucie_ref"
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${UCIE_TARGET_ROOT:-/mnt/bulk/carc-target}/ucie1-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${UCIE_TARGET_ROOT:-/mnt/bulk/carc-target}/ucie2-$NAME}
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" -I"$RTL" \

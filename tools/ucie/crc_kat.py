@@ -85,7 +85,7 @@ def main():
     if not os.path.exists(a.pdf):
         print('specification PDF not present: nothing to check')
         return 0
-    d = tempfile.mkdtemp(prefix='ucie_crc_', dir=os.environ.get('TMPDIR', '/mnt/bulk/carc-scratch-models/ucie1'))
+    d = tempfile.mkdtemp(prefix='ucie_crc_', dir=os.environ.get('TMPDIR', '/mnt/bulk/carc-scratch-models/ucie2'))
     subprocess.run(['pdfdetach', '-save', '1', '-o', os.path.join(d, 'crc_gen.vs'), a.pdf], check=True, stdout=subprocess.DEVNULL)
     masks = load_masks(os.path.join(d, 'crc_gen.vs'))
     random.seed(7)

@@ -50,33 +50,44 @@ pub fn parse2(f: &[u8; F2_FLIT]) -> Hdr2 {
     Hdr2 { pid: f[0] >> 6, stack: f[0] & 0x20 != 0, pds: f[0] & 0x10 != 0 && f[1] >> 6 == 3, an: (f[1] >> 4) & 3, seq: (f[0] & 0xf) << 4 | (f[1] & 0xf) }
 }
 
-/// How many of the four PDS conditions the two header bytes meet (3.3.2.1: byte 0 bit 4, byte 1 bit 7, byte 1 bit 6, byte 1 bits 5:4 == 00b).
-pub fn pds_conditions(b0: u8, b1: u8) -> u8 {
-    u8::from(b0 & 0x10 != 0) + u8::from(b1 & 0x80 != 0) + u8::from(b1 & 0x40 != 0) + u8::from(b1 & 0x30 == 0)
+/// The Sequence Number field a PDS Flit Header carries: "the bitwise inverted value of NEXT_TX_FLIT_SEQ_NUM - 1" (Table 3-3, byte 1 bits 5:4 = 00b), where the subtraction wraps
+/// 1 -> 255 like the Ack / Nak sequence numbers (0 is reserved).
+pub fn pds_seq_field(next_tx: u8) -> u8 {
+    !crate::d2d::prev_seq(next_tx)
+}
+
+/// How many of the four PDS conditions the two header bytes meet (3.3.2.1: byte 0 bit 4, byte 1 bit 7, byte 1 bit 6, and byte 1 bits 5:4 == 00b with the sequence number matching
+/// `expected`, the value a PDS Flit Header has in this position).
+pub fn pds_conditions(b0: u8, b1: u8, expected: u8) -> u8 {
+    let seq = (b0 & 0xf) << 4 | (b1 & 0xf);
+    u8::from(b0 & 0x10 != 0) + u8::from(b1 & 0x80 != 0) + u8::from(b1 & 0x40 != 0) + u8::from(b1 & 0x30 == 0 && seq == expected)
 }
 
 /// Receiver decision: with Retry any two of four conditions make a PDS Flit Header; without Retry conditions (1) and (2); with Adapter Compliance and Test Flit injection three of four.
-pub fn is_pds(b0: u8, b1: u8, retry: bool, test_flits: bool) -> bool {
+pub fn is_pds(b0: u8, b1: u8, retry: bool, test_flits: bool, expected: u8) -> bool {
     if test_flits {
-        pds_conditions(b0, b1) >= 3
+        pds_conditions(b0, b1, expected) >= 3
     } else if retry {
-        pds_conditions(b0, b1) >= 2
+        pds_conditions(b0, b1, expected) >= 2
     } else {
         b0 & 0x10 != 0 && b1 & 0x80 != 0
     }
 }
 
+/// Length in bytes of the PDS token that starts `offset` bytes after the last 256B boundary of the stream (3.3.2.1: the header, zero padding to the next 64B multiple, two more 64B
+/// chunks of zeros, then zeros up to a 256B multiple).
+pub fn pds_len(offset: usize) -> usize {
+    let mut total = (offset + 2).div_ceil(64) * 64 + 128;
+    total = total.div_ceil(256) * 256;
+    total - offset
+}
+
 /// A Pause of Data Stream token: the 2-byte PDS header and zero padding to the next 64B multiple, then at least two further all-zero 64B chunks, then up to a 256B multiple
 /// (3.3.2.1). `offset` is the number of bytes already transferred since the last 256B boundary.
 pub fn pds_token(offset: usize, seq_field: u8) -> Vec<u8> {
-    let mut v = vec![0u8; 2];
+    let mut v = vec![0u8; pds_len(offset)];
     v[0] = 0x10 | (seq_field >> 4);
     v[1] = 0xc0 | (seq_field & 0xf);
-    let mut total = offset + 2;
-    total = total.div_ceil(64) * 64;
-    total += 128;
-    total = total.div_ceil(256) * 256;
-    v.resize(total - offset, 0);
     v
 }
 

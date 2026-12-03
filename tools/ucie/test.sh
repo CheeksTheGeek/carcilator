@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "$0")/../.." && pwd)
 CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
 CPUS=${CPUS:-1-15,17-31}
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
-export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/ucie1} TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ucie1} CARGO_PROFILE_RELEASE_DEBUG=0
+export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/ucie2} TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ucie2} CARGO_PROFILE_RELEASE_DEBUG=0
 mkdir -p "$TMPDIR"
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/ucie-carc/Cargo.toml.in" > "$HERE/crates/ucie-carc/Cargo.toml"
 cd "$HERE"

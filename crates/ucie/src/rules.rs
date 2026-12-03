@@ -74,8 +74,8 @@ rule_enum! {
         // ---- RD / FD: RDI and FDI -----------------------------------------------------------------------------------------
         RdState => ("UC-RD1", "UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4", "the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError)"),
         RdEntry => ("UC-RD2", "UCIe 4.0 10.3.3.1", "RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active"),
-        RdIrdy => ("UC-RD3", "UCIe 4.0 10.1.4", "lp_irdy is not presented while pl_state_sts is Reset"),
-        RdTrdy => ("UC-RD4", "UCIe 4.0 10.1.4", "pl_trdy is asserted only while pl_state_sts is Active"),
+        RdIrdy => ("UC-RD3", "UCIe 4.0 10.1.3 (Table 10-1, lp_irdy)", "lp_irdy is not presented while pl_state_sts is Reset, except for a few clocks (8, defined here) after a LinkError to Reset transition"),
+        RdTrdy => ("UC-RD4", "UCIe 4.0 10.1.3 (Table 10-1, pl_trdy), 10.3.3.7", "pl_trdy is asserted only while pl_state_sts is Active or, in LinkError, during the pl_stallreq / lp_stallack handshake"),
         RdPm => ("UC-RD5", "UCIe 4.0 10.1.7, 10.3.3.2", "RDI enters L1 / L2 only while lp_state_req asks for it"),
         FdState => ("UC-FD1", "UCIe 4.0 10.2.6, 10.3.3", "the FDI state status changes only along the arcs of the FDI state machine"),
         FdRxActive => ("UC-FD2", "UCIe 4.0 10.2.7", "lp_rx_active_sts rises only while pl_rx_active_req is high and at least one clock after it rose; pl_rx_active_req falls only while lp_rx_active_sts is high"),

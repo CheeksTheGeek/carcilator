@@ -6,7 +6,7 @@
 //! Scope: dynamic clock gating handshakes (`pl_clk_req`, `lp_wake_req`), the stall handshake, `pl_flit_cancel`, the sideband wires and vendor-defined signals are not modelled
 //! (README section 8); the models keep their clocks always on.
 
-use crate::mutation::off;
+use crate::mutation::{limu, off};
 use crate::rules::Rule;
 use periph::rules::Violation;
 
@@ -20,6 +20,9 @@ pub const LINKRESET: u8 = 9;
 pub const LINKERROR: u8 = 10;
 pub const RETRAIN: u8 = 11;
 pub const DISABLED: u8 = 12;
+
+/// "A few clocks" of lp_irdy after a LinkError to Reset transition (10.1.3 says only "a few clocks ... de-asserted eventually"): 8 clocks, defined here.
+pub const IRDY_LE_CLOCKS: u64 = 8;
 
 /// Which interface the samples belong to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +43,9 @@ pub struct Sample {
     /// FDI: `pl_rx_active_req` / `lp_rx_active_sts`.
     pub rx_req: bool,
     pub rx_sts: bool,
+    /// RDI: `pl_stallreq` / `lp_stallack` (the stall handshake of 10.3.3.7; the die models keep both low).
+    pub stallreq: bool,
+    pub stallack: bool,
 }
 
 /// Is `a -> b` an arc of the state machine of Figure 10-6 (any state to LinkError, Reset only through its own exits)?
@@ -90,6 +96,8 @@ pub struct IfcChecker {
     active_req_after_nop: bool,
     rx_both_seen: bool,
     rx_req_t: Option<u64>,
+    /// Clocks spent in Reset since the status came from LinkError (0: not in such a Reset).
+    since_le: u64,
     t: u64,
     pub v: Vec<Violation<Rule>>,
     pub changes: u64,
@@ -97,7 +105,7 @@ pub struct IfcChecker {
 
 impl IfcChecker {
     pub fn new(kind: Kind) -> IfcChecker {
-        IfcChecker { kind, prev: None, nop_seen: false, active_req_after_nop: false, rx_both_seen: false, rx_req_t: None, t: 0, v: Vec::new(), changes: 0 }
+        IfcChecker { kind, prev: None, nop_seen: false, active_req_after_nop: false, rx_both_seen: false, rx_req_t: None, since_le: 0, t: 0, v: Vec::new(), changes: 0 }
     }
 
     fn report(&mut self, rule: Rule, msg: String) {
@@ -158,10 +166,17 @@ impl IfcChecker {
             }
         }
         if self.kind == Kind::Rdi {
-            if s.irdy && s.sts == RESET {
+            // LinkError -> Reset: lp_irdy may stay asserted "for a few clocks" (10.1.3, lp_irdy row); "a few" is IRDY_LE_CLOCKS clocks, defined here
+            if s.sts == RESET {
+                self.since_le = if prev.sts == LINKERROR { 1 } else if self.since_le > 0 { self.since_le + 1 } else { 0 };
+            } else {
+                self.since_le = 0;
+            }
+            if s.irdy && s.sts == RESET && !(self.since_le >= 1 && self.since_le <= limu("irdy_le_clocks", IRDY_LE_CLOCKS)) {
                 self.report(Rule::RdIrdy, "lp_irdy while Reset".into());
             }
-            if s.trdy && s.sts != ACTIVE {
+            // pl_trdy only in Active or during the pl_stallreq / lp_stallack handshake of a LinkError status (10.1.3, pl_trdy row)
+            if s.trdy && s.sts != ACTIVE && !(s.sts == LINKERROR && s.stallreq && !s.stallack) {
                 self.report(Rule::RdTrdy, format!("pl_trdy while pl_state_sts is {}", s.sts));
             }
         } else {

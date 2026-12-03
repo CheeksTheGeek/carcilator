@@ -99,3 +99,45 @@ fn words_closer_than_3_ui_are_judged_by_their_length_and_gap_only() {
     let ids = s.run(3000);
     assert!(ids.contains(&"UC-SB1") && ids.contains(&"UC-SB2"), "{ids:?}");
 }
+
+fn irdy_after_linkerror(clocks: usize) -> Vec<&'static str> {
+    use ucie::ifc::{self, IfcChecker, Kind, Sample};
+    let s = |sts: u8, irdy: bool| Sample { sts, irdy, ..Sample::default() };
+    let mut c = IfcChecker::new(Kind::Rdi);
+    c.sample(s(ifc::RESET, false));
+    c.sample(s(ifc::LINKERROR, false));
+    for _ in 0..clocks {
+        c.sample(s(ifc::RESET, true));
+    }
+    c.rule_ids()
+}
+
+#[test]
+fn lp_irdy_after_linkerror_is_allowed_for_8_clocks_only() {
+    // 10.1.3: "permitted for lp_irdy to be asserted for a few clocks but it must be de-asserted eventually"; the number of clocks is defined here (ifc::IRDY_LE_CLOCKS = 8)
+    assert_eq!(irdy_after_linkerror(ucie::ifc::IRDY_LE_CLOCKS as usize), Vec::<&str>::new());
+    assert_eq!(irdy_after_linkerror(ucie::ifc::IRDY_LE_CLOCKS as usize + 1), vec!["UC-RD3"]);
+}
+
+#[test]
+fn lp_irdy_in_a_reset_that_did_not_come_from_linkerror_is_never_allowed() {
+    use ucie::ifc::{self, IfcChecker, Kind, Sample};
+    let mut c = IfcChecker::new(Kind::Rdi);
+    c.sample(Sample { sts: ifc::RESET, irdy: true, ..Sample::default() });
+    assert_eq!(c.rule_ids(), vec!["UC-RD3"]);
+}
+
+#[test]
+fn pl_trdy_in_linkerror_only_during_the_stall_handshake() {
+    use ucie::ifc::{self, IfcChecker, Kind, Sample};
+    let run = |stallreq: bool, stallack: bool| {
+        let mut c = IfcChecker::new(Kind::Rdi);
+        c.sample(Sample { sts: ifc::RESET, ..Sample::default() });
+        c.sample(Sample { sts: ifc::LINKERROR, trdy: true, stallreq, stallack, ..Sample::default() });
+        c.rule_ids()
+    };
+    assert_eq!(run(true, false), Vec::<&str>::new());
+    assert_eq!(run(false, false), vec!["UC-RD4"]);
+    // after lp_stallack the Physical Layer de-asserts pl_trdy (10.3.3.7)
+    assert_eq!(run(true, true), vec!["UC-RD4"]);
+}

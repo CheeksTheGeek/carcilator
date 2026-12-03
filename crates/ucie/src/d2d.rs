@@ -607,13 +607,13 @@ impl Adapter {
     /// One tick of the adapter data path: feed chunks to the Physical Layer and gather the received chunks.
     /// The RDI signals of this die in this tick (the interface checker's view).
     pub fn rdi_sample(&self, phy: &Phy) -> ifc::Sample {
-        ifc::Sample { req: phy.rdi_req, sts: phy.rdi_sts, irdy: self.pushed, trdy: phy.tx_ready(), rx_req: false, rx_sts: false }
+        ifc::Sample { req: phy.rdi_req, sts: phy.rdi_sts, irdy: self.pushed, trdy: phy.tx_ready(), rx_req: false, rx_sts: false, stallreq: false, stallack: false }
     }
 
     /// The FDI signals: the Protocol Layer stub asks for Active when the parameters are exchanged; the Rx_active handshake follows the partner's request.
     pub fn fdi_sample(&self) -> ifc::Sample {
         let up = matches!(self.lsm, Lsm::Bringup | Lsm::Active);
-        ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }, irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent }
+        ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }, irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent , stallreq: false, stallack: false }
     }
 
     pub fn data(&mut self, phy: &mut Phy) {

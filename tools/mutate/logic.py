@@ -45,11 +45,11 @@ FILE_FAST = {
     "crates/amba/src/chi_fabric.rs": "--lib --test chi_pins --test chi_system --test chi_rules",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
     # coherent models: pass 1 = the binaries that link the module (tl_net is the slow one: only where the module is part of that network)
-    "crates/tilelink/src/cache.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/hub.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/sys.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/topo.rs": "--lib --test tl_coh_logic --test tl_net --test tl_coherent --test tl_uncached",
-    "crates/tilelink/src/net.rs": "--lib --test tl_net",
+    "crates/tilelink/src/cache.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/hub.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/sys.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/topo.rs": "--lib --test tl_xbar_logic --test tl_coh_logic --test tl_net --test tl_coherent --test tl_uncached",
+    "crates/tilelink/src/net.rs": "--lib --test tl_xbar_logic --test tl_net",
     "crates/amba/src/ace.rs": "--lib --test ace_chk_logic --test ace_replay_logic --test ace_coh_logic --test ace_system --test ace_pins --test ace_rules",
     "crates/amba/src/ace_sys.rs": "--lib --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
     "crates/amba/src/ace_pin.rs": "--lib --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
@@ -63,7 +63,9 @@ FILE_FAST = {
 # pass 1 of the coherent models: only the pinned logic binary of the family (a mutant that changes a seeded run is judged by the first digest that differs, COH_FAILFAST=1 ends the
 # process there); the survivors are re-run with the binaries of FILE_FAST (and --full) in the later passes
 PASS1 = {
-    "tilelink": "--test tl_cache_logic --test tl_hub_logic --test tl_coh_logic",
+    "tilelink": "--test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_coh_logic",
+    "crates/tilelink/src/topo.rs": "--test tl_xbar_logic --test tl_coh_logic",
+    "crates/tilelink/src/net.rs": "--test tl_xbar_logic",
     "crates/amba/src/ace.rs": "--test ace_chk_logic --test ace_replay_logic",
     "ace": "--test ace_coh_logic --test ace_replay_logic",
     "crates/amba/src/chi.rs": "--test chi_chk_logic --test chi_replay_logic",

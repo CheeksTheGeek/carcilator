@@ -6,6 +6,8 @@ cis_tuples|lim:cis_tuples
 cmd20_busy|lim:cmd20_busy
 cmd22_mask|lim:cmd22_mask
 cq_busy|lim:cq_busy
+eidl|lim:eidl
+eidl_pu|lim:eidl_pu
 ext_busy|lim:ext_busy
 ext_rd|lim:ext_rd
 flush|lim:flush
@@ -75,5 +77,18 @@ SDX-S17|off:SDX-S17
 SDX-S18|off:SDX-S18
 SDX-S19|off:SDX-S19
 SDX-S20|off:SDX-S20
+SDX-L1|off:SDX-L1
+SDX-L2|off:SDX-L2
+SDX-L3|off:SDX-L3
+SDX-L4|off:SDX-L4
+SDX-L5|off:SDX-L5
+SDX-L6|off:SDX-L6
+SDX-L7|off:SDX-L7
+SDX-L8|off:SDX-L8
+SDX-L9|off:SDX-L9
+SDX-L10|off:SDX-L10
+SDX-L11|off:SDX-L11
+SDX-L12|off:SDX-L12
+SDX-L13|off:SDX-L13
 SDX-P1|off:SDX-P1
 SDX-P2|off:SDX-P2

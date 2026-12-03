@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build one sdx end-to-end testbench with Carcilator: generate the foreign-module declarations (gen_shell.py), compile them with the
 # testbench (rtl/sdx_ref) and crates/sdx-carc as the foreign-module crate.
-# Usage: tools/sdx/build.sh <bus|sx|hc|uhs2|sdio> <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
+# Usage: tools/sdx/build.sh <bus|sx|uhs2|hc> <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
 # Run:   taskset -c <cpus> timeout N <out dir>/obj/Vtb [+PLUSARGS]
 # Env: SDX_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; they are named sdx-<name>), CARC (carcilator
 #      binary), CARC_SRC (Carcilator source tree the binary was built from: its crates/carcilator-rt is the runtime the generated model links, and
@@ -29,7 +29,8 @@ RTL="$HERE/rtl/sdx_ref"
 case "$PROTO" in
   bus)  TB="$RTL/tb_sdx.sv"; FILES="" ;;
   sx)   TB="$RTL/tb_sx.sv"; FILES="" ;;
-  *) echo "protocol must be bus|sx"; exit 1 ;;
+  uhs2) TB="$RTL/tb_uhs2.sv"; FILES="" ;;
+  *) echo "protocol must be bus|sx|uhs2"; exit 1 ;;
 esac
 python3 -I "$HERE/tools/sdx/gen_shell.py" --out "$OUT/shell.sv" --proto "$PROTO"
 export PATH=/root/.cargo/bin:$PATH CARCILATOR_CODEGEN=native

@@ -12,7 +12,7 @@ tools/sd docs/ref/sd` is empty).
 |------|-------|--------------|-------|
 | 1 | Physical Layer 9.10 deltas: SDUC, extension registers, command queue, cache, speed classes, SD Express | done | unit negatives + at-limit (`tests/phys_rules.rs`, `phys_bounds.rs`, `sx.rs`), catalogue, run_all, mutation `mutation-results/phys.tsv` |
 | 2 | SDIO 3.00: CCCR / FBR / CIS, CMD5 / CMD52 / CMD53, interrupts, suspend, abort | done | `tests/sdio_rules.rs`, `sdio_bounds.rs`, `cis` unit tests, catalogue + `sdio-audit.md`, run_all (`+SDX_SC=sdio`), mutation `mutation-results/full-run.tsv` |
-| 3 | UHS-II link | pending | |
+| 3 | UHS-II link: packets, MSG flow control, init, dormant | done | `tests/uhs2_rules.rs`, `uhs2_bounds.rs`, catalogue + `uhs2-audit.md`, run_all (`sdx_uhs2`), mutation `mutation-results/full-run.tsv` |
 | 4 | SD Host Controller | pending | |
 
 ## Why a new crate and not `periph::sd::Rule`
@@ -66,6 +66,18 @@ only the new rules; framing, CRC7 / CRC16, NCR / NAC and tISU remain the busines
 * The checker learns TPLFE_ENABLE_TIMEOUT_VAL, the CIS pointers, SMB, the block sizes and the number of functions from what the host read or wrote; a rule whose input was never observed does not fire.
 * SPI mode of an SDIO card is not modelled (documented gap); `SdioRev` (1.00 .. 3.00) gates the one rule that is newer than 1.00 (SDX-S4).
 * The physical layer card and the SDIO card are separate models (no combo card).
+
+## UHS-II (item 3)
+
+`uhs2.rs` (symbols, framing, packets, device, host script, `bench`), `uhs2_chk.rs` (checker), audit in `uhs2-audit.md`, Carcilator modules `sdx-carc/src/uhsm.rs`, testbench `rtl/sdx_ref/tb_uhs2.sv`.
+
+* The interface is the **link symbol interface**: one Lane per direction carrying decoded symbols (K flag + byte), one symbol per 25 ns slot. **The Simplified Addendum 1.02 carries no text for the link symbol set (Tables 5-1 / 5-2 are captions), the framing figures, the
+  8b/10b coding or the CRC16 polynomial**: the K code points (EIDL, STB.L, STB.H, SYN, LIDL, SOP, EOP), the CRC16 (CCITT, as the SD bus) and the base addresses of the I/O space registers (CFG_BASE 000h, CMD_BASE 100h) are defined here; 8b/10b and the electrical layer are not modelled.
+  What the text gives is checked: header fields (5.2.3), MSG format and duplication (5.2.4), CCMD / DCMD / RES / DATA formats (6.2.2), the ECODE table (6.2.2.6), the CMD_REG commands and their PLEN (Table 6-20), the EIDL
+  times of the PHY test timing (Time A), the node ID rules (15 after power up, ENUMERATE assigns), dormant entry through STB.H.
+* The device answers broadcast CCMDs with a RES (point to point; the ring forwarding is not modelled); a write burst is DCMD, RES, FCRDY MSG, DATA packets, STAT MSG; a read burst is DCMD, RES, FCREQ MSG, host FCRDY MSG, DATA packets, STAT MSG.
+* The host program is open loop (timed script) with a scoreboard on the frames the device sent; the long EIDL (100 ms after power up) is a time jump (`jump_ps`).
+* SD-TRAN encapsulation, hub / ring, DATA burst retry, register field semantics and the card interface selection on the legacy pins are not modelled (`uhs2-audit.md`).
 
 ## Specification revisions
 

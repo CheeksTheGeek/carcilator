@@ -27,6 +27,7 @@ SUMMARY="$OUT_ROOT/summary.txt"
 CONFIGS=(
   "sdx_bus|bus|"
   "sdx_sx|sx|"
+  "sdx_uhs2|uhs2|"
 )
 
 # config | expect | plusargs
@@ -37,6 +38,7 @@ RUNS=(
   "sdx_bus|NONE:|+SDX_SC=phys_sduc +SDX_FAULT=cmd22_arg_rsvd +SDX_REV=6.00"
   "sdx_bus|NONE:|+SDX_SC=phys_sduc +SDX_FAULT=q44_respond +SDX_REV=5.10"
   "sdx_sx|PASS|+SDX_FAULT=none"
+  "sdx_uhs2|PASS|+SDX_FAULT=none"
 )
 # the fault runs: tools/sdx/negs.txt is generated from the fault enums by crates/sdx/tests/catalogue.rs (group | fault | side | rule)
 while IFS='|' read -r grp fname side rule; do

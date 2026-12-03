@@ -21,6 +21,8 @@ pub mod reg;
 pub mod rules;
 pub mod rev;
 pub mod scen;
+pub mod uhs2;
+pub mod uhs2_chk;
 pub mod sdio;
 pub mod sdio_chk;
 pub mod sdio_scen;

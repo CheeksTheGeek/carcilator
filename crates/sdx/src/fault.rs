@@ -83,3 +83,19 @@ faults! { SFault;
     Fn0Suspended => ("fn0_suspended", "card", Fn0Suspend),
     AbortIgnored => ("abort_ignored", "card", AbortHalt),
 }
+
+faults! { UFault;
+    HdrTypReserved => ("hdr_typ_reserved", "host", HeaderFields),
+    Broadcast => ("broadcast_dcmd", "host", Broadcast),
+    MsgCtgReserved => ("msg_ctg_reserved", "card", MsgFormat),
+    MsgNotDup => ("msg_not_dup", "card", MsgDup),
+    CcmdLenMismatch => ("ccmd_len_mismatch", "host", CcmdLen),
+    ResEchoWrong => ("res_echo_wrong", "card", ResFormat),
+    NackEcodeReserved => ("nack_ecode_reserved", "card", NackEcode),
+    BadCrc => ("bad_crc", "host", FrameCrc),
+    FramingInside => ("framing_inside", "host", Framing),
+    EnumWrongSid => ("enum_wrong_sid", "card", EnumNodeId),
+    DormantTraffic => ("dormant_traffic", "card", DormantQuiet),
+    EidlShort => ("eidl_short", "host", EidlLength),
+    DataBeforeFcrdy => ("data_before_fcrdy", "host", DataFlow),
+}

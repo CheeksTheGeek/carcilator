@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV declarations of the sdx foreign modules (crates/sdx-carc) from one table.
 
-Usage: gen_shell.py --out FILE [--proto bus|sx ...]      (default: all)
+Usage: gen_shell.py --out FILE [--proto bus|sx|uhs2 ...]      (default: all)
 
 Every module is combinational (no carc_clock); `wake` is a free-running clock of the testbench (an evaluation at least every WAKE_PS).
 Parameters are `longint`; port names are exactly the ones the Rust side resolves by name.
@@ -23,6 +23,13 @@ MODULES = {
         'sdx_host': ('SdxHost', {'HALF_PS': 20000}, SDBUS_H),
         'sdx_card': ('SdxCard', {}, SDBUS_C),
         'sdx_mon': ('SdxMon', {}, SDBUS_M),
+    },
+    'uhs2': {
+        'sdx_uhs_host': ('UhsHostM', {}, [('input', 'wake', 1), ('input', 'dk', 1), ('input', 'dd', 8), ('output', 'hk', 1), ('output', 'hd', 8),
+                                          ('output', 'jump_ps', 64), ('output', 'done', 1), ('output', 'fail', 1)]),
+        'sdx_uhs_dev': ('UhsDevM', {}, [('input', 'wake', 1), ('input', 'hk', 1), ('input', 'hd', 8), ('output', 'dk', 1), ('output', 'dd', 8)]),
+        'sdx_uhs_mon': ('UhsMonM', {}, [('input', 'wake', 1), ('input', 'hk', 1), ('input', 'hd', 8), ('input', 'dk', 1), ('input', 'dd', 8),
+                                        ('output', 'viol', 32)]),
     },
     'sx': {
         'sdx_sx_host': ('SxHostM', {}, [('input', 'wake', 1), ('input', 'clkreq_n', 1), ('output', 'vdd23', 1), ('output', 'perst_n', 1),

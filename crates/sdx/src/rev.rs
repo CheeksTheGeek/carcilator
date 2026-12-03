@@ -110,7 +110,7 @@ pub const AUDIT: &[Audit] = &[
     a!("UHS-I: 1.8 V signalling (CMD11), SDR12 .. SDR104 / DDR50, tuning (CMD19), current limit", V3_01, "PD 3.9, 4.2.4", Status::NotApplicable("electrical signalling levels and sampling-point tuning; the tuning block is 64 bytes of a fixed pattern with no protocol rule beyond the data framing")),
     a!("Function Extension: extension register space, CMD48 / CMD49 (single block)", V4_10, "PD 5.7.1, 5.7.2.1, 5.7.2.2", Status::Applied(&["SDX-E1", "SDX-E2", "SDX-E3", "SDX-E4", "SDX-E5", "SDX-E6"])),
     a!("Function Extension: CMD58 / CMD59 (multi block), data port", V4_10, "PD 5.7.2.4, 5.7.2.5", Status::Applied(&["SDX-E2"])),
-    a!("UHS-II interface", V4_10, "PD 3.10, UHS-II Addendum 1.02", Status::Applied(&[])),
+    a!("UHS-II interface", V4_10, "PD 3.10, UHS-II Addendum 1.02", Status::Applied(&["SDX-L1", "SDX-L2", "SDX-L3", "SDX-L4", "SDX-L5", "SDX-L6", "SDX-L7", "SDX-L8", "SDX-L9", "SDX-L10", "SDX-L11", "SDX-L12", "SDX-L13"])),
     a!("UHS Speed Grade 3, Power Limit (XPC)", V4_10, "PD 4.13.3, 3.5", Status::NotApplicable("a measurement procedure and a current limit (analog)")),
     a!("Video Speed Class: CMD20 sub-commands, busy limits", V5_10, "PD 4.13.4.7", Status::Applied(&["SDX-V1", "SDX-V2"])),
     a!("SD Status (ACMD13): DAT_BUS_WIDTH, SPEED_CLASS", V5_10, "PD 4.10.2", Status::Applied(&["SDX-V3"])),
@@ -187,4 +187,21 @@ pub const SDIO_AUDIT: &[(&str, &str, Status)] = &[
     ("Form factors, voltages, embedded SDIO", "SDIO 13, 14, 17", Status::NotApplicable("mechanical and electrical")),
     ("SPI mode of an SDIO card", "SDIO 2.2.1, 5.2.2", Status::NotApplicable("the sdx engines are SD bus mode only; the SPI mode of periph::sd covers memory commands only (documented gap)")),
     ("Standard function application specifications: Bluetooth Type-A, Wireless LAN, iSDIO, NFC interface, Extended Security, ASSD extension, SD Extensions API", "Parts E2, E7, A1, A5 and the Part 1 addenda", Status::NotApplicable("application layers above the SDIO function interface (and file-system / security APIs); the interface under them is this item")),
+];
+
+/// The UHS-II Simplified Addendum 1.02 table of contents against the models.
+pub const UHS2_AUDIT: &[(&str, &str, Status)] = &[
+    ("Topologies (point to point, ring, hub), multi-device broadcast", "UHS2 3.2", Status::NotApplicable("one host and one device (point to point); the ring bypass / hub forwarding is not modelled; broadcast packets are checked (SDX-L2)")),
+    ("UHS-II packet, transaction layers: CM-TRAN, SD-TRAN, aborting a transaction", "UHS2 3.3, 3.4, 6, 7", Status::Applied(&["SDX-L1", "SDX-L5", "SDX-L6", "SDX-L7", "SDX-L13"])),
+    ("Initialisation flow: PHY wakeup, device initialisation, enumeration, configuration", "UHS2 3.5, 6.2.3, 6.2.6 - 6.2.9", Status::Applied(&["SDX-L10", "SDX-L12"])),
+    ("Physical layer: lanes, range definition, electrical specification, eye mask, jitter, return loss, power supply", "UHS2 4.1 - 4.3", Status::NotApplicable("electrical (differential signalling, eye mask); the model works on decoded link symbols")),
+    ("EIDL state and wakeup timing", "UHS2 4.4, 4.7 Time A", Status::Applied(&["SDX-L12"])),
+    ("Symbol coding (8b/10b), loopback, PHY test mode", "UHS2 4.5 - 4.7", Status::NotApplicable("8b/10b coding, the symbol table and the test mode sequences are drawings that the Simplified text does not carry; the link symbols are defined here (uhs2.rs)")),
+    ("Link layer: LSS, packet header, MSG (FCREQ / FCRDY / STAT, duplication), error identifiers, framing, CRC16", "UHS2 5.2.1 - 5.2.6", Status::Applied(&["SDX-L1", "SDX-L2", "SDX-L3", "SDX-L4", "SDX-L8", "SDX-L9"])),
+    ("PLSM, DLSM (dormant, wakeup, config, active)", "UHS2 5.2.8, 5.2.9", Status::Applied(&["SDX-L11", "SDX-L12"])),
+    ("Dormant state, hibernate mode, reset (FULL_RESET)", "UHS2 6.2.4, 6.2.5", Status::Applied(&["SDX-L11"])),
+    ("DATA burst retry, N_FCU, block / byte mode framing, fractional bursts", "UHS2 5.2.6 figures", Status::NotApplicable("the framing figures and the retry procedure are not in the Simplified text; the burst is a plain sequence of DATA packets after FCRDY")),
+    ("CFG_REG, ST_REG, INT_REG, CMD_REG register content", "UHS2 6.2.9 - 6.2.12, Appendix D", Status::NotApplicable("only the CFG_REG window and the CMD_REG command addresses are modelled; register field semantics (capability bits, interrupts) are not checked")),
+    ("SD-TRAN encapsulation of SD commands (CMD / RES / DATA over UHS-II)", "UHS2 7", Status::NotApplicable("the native DCMD / RES / DATA path is modelled; the SD-TRAN encapsulated command formats are not")),
+    ("Boot code loading, UHS-II card interface selection and voltage switching, test mode", "UHS2 3.5.2, 7.2.3, 8, 9", Status::NotApplicable("sequences on the legacy SD pins and boot memory; outside the link model")),
 ];

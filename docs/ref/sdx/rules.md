@@ -99,3 +99,21 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 | SDX-S18 | SuspendHalt | SDIO 6.9 0Ch BR / BS, 6.4 | 4.10 | card | after the card reports a function suspended (BS and BR clear) no data block of that transfer starts |
 | SDX-S19 | Fn0Suspend | SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1) | 4.10 | card | a bus release request for a transfer of function 0 leaves BS set |
 | SDX-S20 | AbortHalt | SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted) | 4.10 | card | no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers |
+
+## UHS-II 1.02 link
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-L1 | HeaderFields | UHS2 5.2.3 (Figure 5-2, Table 5-3), 6.2.2.8 | 4.10 | host | a packet header has a defined packet type (CCMD 000b, DCMD 001b, RES 010b, DATA 011b, MSG 111b), the reserved bit clear and NP = 1 in a MSG |
+| SDX-L2 | Broadcast | UHS2 5.2.3 (broadcast packets are applicable only for CCMD), 6.2.2.3 | 4.10 | host | a packet with SID = DID is a CCMD |
+| SDX-L3 | MsgFormat | UHS2 5.2.4.1, Table 5-4, 5.2.4.2, Tables 5-5 and 5-6 | 4.10 | card | a MSG is 4 bytes with CTG = LMSG (000b), IDX FCREQ (0), FCRDY (1) or STAT (2), and the reserved bits of the index and code bytes clear |
+| SDX-L4 | MsgDup | UHS2 5.2.4.3 | 4.10 | card | every MSG is sent twice with the same content and no gap between the two packets |
+| SDX-L5 | CcmdLen | UHS2 6.2.2.2, Table 6-2 | 4.10 | host | a write CCMD carries a payload of the length PLEN gives (0, 4, 8 or 16 bytes), a read CCMD none, and the reserved bit is clear |
+| SDX-L6 | ResFormat | UHS2 6.2.2.5 | 4.10 | card | a RES (NACK = 0) echoes bits 6:0 of byte 2 and byte 3 of its CCMD and carries the PLEN payload of a read CCMD (and none for a write) |
+| SDX-L7 | NackEcode | UHS2 6.2.2.6, Table 6-4 | 4.10 | card | a RES (NACK = 1) is 4 bytes with ECODE COND_ERR (001b), ARG_ERR (010b) or GEN_ERR (011b) and the reserved bits clear |
+| SDX-L8 | FrameCrc | UHS2 5.2.1, 6.2.2 (all TLPs are added CRC16 in the Link Layer); polynomial defined here | 4.10 | host | every framed packet carries a valid CRC16 |
+| SDX-L9 | Framing | UHS2 5.2.1, 5.2.6 (packets are framed with SOP and EOP) | 4.10 | host | only data symbols lie between SOP and EOP and a frame holds at least a header and its CRC16 |
+| SDX-L10 | EnumNodeId | UHS2 5.2.3 (Node ID 15 after power cycle or FULL_RESET), 6.2.7 | 4.10 | card | a Device answers with SID 15 before ENUMERATE and with the first node ID of the ENUMERATE command after it |
+| SDX-L11 | DormantQuiet | UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL) | 4.10 | card | after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up |
+| SDX-L12 | EidlLength | UHS2 4.7 (Time A: EIDL Length 200 us min.) | 4.10 | host | a Lane stays in EIDL at least 200 us before the wakeup STB.L |
+| SDX-L13 | DataFlow | UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2 | 4.10 | host | a DATA packet is sent only after the receiver of the DATA has sent FCRDY |

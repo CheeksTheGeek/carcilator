@@ -12,7 +12,7 @@ Status: **applied** = checked by the listed sdx rules; **base** = already in `pe
 | 3.01 | UHS-I: 1.8 V signalling (CMD11), SDR12 .. SDR104 / DDR50, tuning (CMD19), current limit | PD 3.9, 4.2.4 | n/a: electrical signalling levels and sampling-point tuning; the tuning block is 64 bytes of a fixed pattern with no protocol rule beyond the data framing |
 | 4.10 | Function Extension: extension register space, CMD48 / CMD49 (single block) | PD 5.7.1, 5.7.2.1, 5.7.2.2 | applied: SDX-E1, SDX-E2, SDX-E3, SDX-E4, SDX-E5, SDX-E6 |
 | 4.10 | Function Extension: CMD58 / CMD59 (multi block), data port | PD 5.7.2.4, 5.7.2.5 | applied: SDX-E2 |
-| 4.10 | UHS-II interface | PD 3.10, UHS-II Addendum 1.02 | applied:  |
+| 4.10 | UHS-II interface | PD 3.10, UHS-II Addendum 1.02 | applied: SDX-L1, SDX-L2, SDX-L3, SDX-L4, SDX-L5, SDX-L6, SDX-L7, SDX-L8, SDX-L9, SDX-L10, SDX-L11, SDX-L12, SDX-L13 |
 | 4.10 | UHS Speed Grade 3, Power Limit (XPC) | PD 4.13.3, 3.5 | n/a: a measurement procedure and a current limit (analog) |
 | 5.10 | Video Speed Class: CMD20 sub-commands, busy limits | PD 4.13.4.7 | applied: SDX-V1, SDX-V2 |
 | 5.10 | SD Status (ACMD13): DAT_BUS_WIDTH, SPEED_CLASS | PD 4.10.2 | applied: SDX-V3 |

@@ -76,6 +76,20 @@ periph::rule_enum! {
         SuspendHalt => ("SDX-S18", "SDIO 6.9 0Ch BR / BS, 6.4", "after the card reports a function suspended (BS and BR clear) no data block of that transfer starts"),
         Fn0Suspend => ("SDX-S19", "SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1)", "a bus release request for a transfer of function 0 leaves BS set"),
         AbortHalt => ("SDX-S20", "SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted)", "no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers"),
+        // ---------------------------------------------------------------- UHS-II 1.02 link and transaction packets
+        HeaderFields => ("SDX-L1", "UHS2 5.2.3 (Figure 5-2, Table 5-3), 6.2.2.8", "a packet header has a defined packet type (CCMD 000b, DCMD 001b, RES 010b, DATA 011b, MSG 111b), the reserved bit clear and NP = 1 in a MSG"),
+        Broadcast => ("SDX-L2", "UHS2 5.2.3 (broadcast packets are applicable only for CCMD), 6.2.2.3", "a packet with SID = DID is a CCMD"),
+        MsgFormat => ("SDX-L3", "UHS2 5.2.4.1, Table 5-4, 5.2.4.2, Tables 5-5 and 5-6", "a MSG is 4 bytes with CTG = LMSG (000b), IDX FCREQ (0), FCRDY (1) or STAT (2), and the reserved bits of the index and code bytes clear"),
+        MsgDup => ("SDX-L4", "UHS2 5.2.4.3", "every MSG is sent twice with the same content and no gap between the two packets"),
+        CcmdLen => ("SDX-L5", "UHS2 6.2.2.2, Table 6-2", "a write CCMD carries a payload of the length PLEN gives (0, 4, 8 or 16 bytes), a read CCMD none, and the reserved bit is clear"),
+        ResFormat => ("SDX-L6", "UHS2 6.2.2.5", "a RES (NACK = 0) echoes bits 6:0 of byte 2 and byte 3 of its CCMD and carries the PLEN payload of a read CCMD (and none for a write)"),
+        NackEcode => ("SDX-L7", "UHS2 6.2.2.6, Table 6-4", "a RES (NACK = 1) is 4 bytes with ECODE COND_ERR (001b), ARG_ERR (010b) or GEN_ERR (011b) and the reserved bits clear"),
+        FrameCrc => ("SDX-L8", "UHS2 5.2.1, 6.2.2 (all TLPs are added CRC16 in the Link Layer); polynomial defined here", "every framed packet carries a valid CRC16"),
+        Framing => ("SDX-L9", "UHS2 5.2.1, 5.2.6 (packets are framed with SOP and EOP)", "only data symbols lie between SOP and EOP and a frame holds at least a header and its CRC16"),
+        EnumNodeId => ("SDX-L10", "UHS2 5.2.3 (Node ID 15 after power cycle or FULL_RESET), 6.2.7", "a Device answers with SID 15 before ENUMERATE and with the first node ID of the ENUMERATE command after it"),
+        DormantQuiet => ("SDX-L11", "UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL)", "after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up"),
+        EidlLength => ("SDX-L12", "UHS2 4.7 (Time A: EIDL Length 200 us min.)", "a Lane stays in EIDL at least 200 us before the wakeup STB.L"),
+        DataFlow => ("SDX-L13", "UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2", "a DATA packet is sent only after the receiver of the DATA has sent FCRDY"),
         // ---------------------------------------------------------------- Performance enhancement: cache
         FlushTime => ("SDX-P1", "PD 5.8.2.2, Table 5-30 byte 261", "the card clears Flush Cache within 1 second of it being set"),
         CfgReadback => ("SDX-P2", "PD 5.8.2.2, Table 5-30 bytes 260 and 262 (R/W)", "a read of the Cache Enable or Enable CQ bit returns the value last written when the feature is supported"),
@@ -88,6 +102,13 @@ impl Rule {
         matches!(
             self,
             Rule::Ho2tHcs
+                | Rule::HeaderFields
+                | Rule::CcmdLen
+                | Rule::Broadcast
+                | Rule::FrameCrc
+                | Rule::Framing
+                | Rule::EidlLength
+                | Rule::DataFlow
                 | Rule::Cmd5Fields
                 | Rule::Cmd52Fields
                 | Rule::Cmd53Block

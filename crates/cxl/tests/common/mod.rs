@@ -23,3 +23,5 @@ pub mod linkneg;
 pub mod ioneg;
 
 pub mod tlneg;
+
+pub mod hdmneg;

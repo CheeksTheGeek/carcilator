@@ -263,6 +263,23 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::BiBlkAddress
         | Rule::BiConflict
         | Rule::BiOnly256 => tlneg::tl_neg(rule),
+        Rule::DecoderCountLimit
+        | Rule::Type3HasHdm
+        | Rule::CommitChecks
+        | Rule::CommitTime
+        | Rule::LockOnCommit
+        | Rule::CommitOrder
+        | Rule::ZeroSizeDecoder
+        | Rule::HpaToDpa
+        | Rule::LegalInterleave
+        | Rule::HdmRsvdBits
+        | Rule::DecodeErrorRead
+        | Rule::DecodeErrorWrite
+        | Rule::HdmEnableSelects
+        | Rule::NxmCapable
+        | Rule::CapArrayHeader
+        | Rule::MailboxType
+        | Rule::TargetRangeType => hdmneg::hdm_neg(rule),
     }
 }
 

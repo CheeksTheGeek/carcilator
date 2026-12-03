@@ -146,6 +146,23 @@ Every row has a negative test (`crates/cxl/tests/negatives.rs`) that must report
 | CXL-CM14 | BiBlkAddress | 3.0 | CXL 4.0 3.3.8, Table 3-48 | the Blk variants of BISnp carry Address[7:6] 01b, 10b or 11b (00b is reserved); the non-Blk variants carry Address[7:6] = 00b |
 | CXL-CM15 | BiConflict | 3.1 | CXL 4.0 3.3.6, 3.5.1 | a BIConflict (M2S RwD) is answered with a BI-ConflictAck (S2M NDR) carrying its Tag |
 | CXL-CM16 | BiOnly256 | 3.0 | CXL 4.0 3.3.3, 4.3 | BISnp and BIRsp messages exist only in 256B Flit mode (the 68B slot formats have no BI channel) |
+| CXL-DV1 | DecoderCountLimit | 3.0 | CXL 4.0 8.2.4.20.1, Table 8-116 | a CXL device advertises 1, 2, 4, 6, 8 or 10 HDM decoders (Decoder Count 0h to 5h), never more than 10; the other encodings are reserved for devices |
+| CXL-DV2 | Type3HasHdm | 3.0 | CXL 4.0 8.2.4.20 | a Type 3 device that is not an eRCD carries one CXL HDM Decoder Capability structure (Capability ID 5) in its component registers |
+| CXL-DV3 | CommitChecks | 2.0 | CXL 4.0 8.2.4.20.12 | committing a decoder with Lock On Commit = 1 first checks: base >= limit of the previous decoder, no wraparound, a size that is a multiple of 3 for IW >= 8, the previous decoder committed; a failing decoder sets Error Not Committed and not Committed |
+| CXL-DV4 | CommitTime | 2.0 | CXL 4.0 8.2.4.20.12 | the decoder logic sets Committed or Error Not Committed within 10 ms of a write to the Commit bit |
+| CXL-DV5 | LockOnCommit | 2.0 | CXL 4.0 8.2.4.20.13 | with Lock On Commit = 1 and Committed = 1 the RWL fields of the decoder (Base, Size, Control, Target List) are read only |
+| CXL-DV6 | CommitOrder | 2.0 | CXL 4.0 8.2.4.20.12 | decoder m+1 is not committed (with Lock On Commit) before decoder m |
+| CXL-DV7 | ZeroSizeDecoder | 2.0 | CXL 4.0 8.2.4.20.12 | a committed decoder of size 0 does not participate in HDM decode |
+| CXL-DV8 | HpaToDpa | 2.0 | CXL 4.0 9.13.1, 8.2.4.20 | a device decoder converts an HPA to a DPA by removing the interleave bits: way = ((HPA - base) / 2^(8+IG)) mod ways must equal the Interleave Set Position, DPA = ((HPA - base) / (ways * 2^(8+IG))) * 2^(8+IG) + (HPA - base) mod 2^(8+IG) (+ DPA skip) |
+| CXL-DV9 | LegalInterleave | 3.0 | CXL 4.0 9.13.1, 8.2.4.20.7 | Interleave Ways are 1, 2, 3, 4, 6, 8, 12 or 16 (IW 0h-4h, 8h-Ah) and Interleave Granularity 256 B to 16 KB (IG 0h-6h); a decoder with another encoding does not commit |
+| CXL-DV10 | HdmRsvdBits | 4.0 | CXL 4.0 8.2.4.20.3 - 8.2.4.20.6 | bits [27:0] of the Memory Base Low and Size Low registers are reserved: they read 0 and ignore writes (base and size are multiples of 256 MB) |
+| CXL-DV11 | DecodeErrorRead | 2.0 | CXL 4.0 8.2.4.20.2, Table 8-117 | a read to an address no decoder positively decodes returns all 1s data (Poison On Decode Error Enable = 0) or a poisoned data response (= 1) |
+| CXL-DV12 | DecodeErrorWrite | 2.0 | CXL 4.0 8.2.4.20.2, Table 8-118 | a write to an address no decoder positively decodes is dropped and answered with a No Data Response (Cmp) whatever Poison On Decode Error Enable says |
+| CXL-DV13 | HdmEnableSelects | 2.0 | CXL 4.0 8.2.4.20.2, Table 8-118 | with HDM Decoder Enable = 1 a device decodes CXL.mem with the HDM decoders and not with the DVSEC range registers (with 0 it uses the DVSEC range registers) |
+| CXL-DV14 | NxmCapable | 3.0 | CXL 4.0 8.2.4.20.1, Table 8-116 | a 256B Flit mode capable component sets MemData-NXM Capable in the HDM Decoder Capability register |
+| CXL-DV15 | CapArrayHeader | 3.0 | CXL 4.0 8.2.4, Table 8-74 | the CXL.cachemem capability array starts with a header (Capability ID 0001h, version >= 1, Array_Size = number of entries) followed by capability headers; a NULL capability (ID 0) is skipped |
+| CXL-DV16 | MailboxType | 3.2 | CXL 4.0 8.2.9.4.3, Table 8-205 | the Mailbox Capabilities Type of a memory device is 001b (memory device commands) and a command with the CXL vendor ID or 0000h is a CXL-defined command |
+| CXL-DV17 | TargetRangeType | 3.1 | CXL 4.0 8.2.4.20.1, Table 8-116 | for a device whose Supported Coherency Models is Device Coherent the Target Range Type of a committed decoder is 0, for Host-only Coherent it is 1 |
 | CXL-RT1 | RetryFraming | 1.0 | CXL 4.0 4.2.8.4 | a RETRY.Req sequence and a RETRY.Ack sequence are five RETRY.Frame flits immediately followed by the RETRY.Req / RETRY.Ack flit |
 | CXL-RT2 | RetryReqAfterError | 2.0 | CXL 4.0 4.2.8.5.3 | a link layer that received a flit with a CRC error sends the RETRY.Req sequence with priority over all other flits except an all-data flit sequence |
 | CXL-RT3 | RetryReqEseq | 1.0 | CXL 4.0 4.2.8.3 | RETRY.Req carries the receiver's ESeq: the number of error-free retryable flits received, modulo the peer's wrap value + 1 |

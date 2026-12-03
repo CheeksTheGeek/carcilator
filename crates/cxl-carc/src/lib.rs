@@ -96,8 +96,11 @@ impl Foreign for CxlHost {
                 cxl::faults::apply_port(n, &mut side.port);
             }
         }
-        side.corrupt_up = list(init.plusarg("CXL_CORRUPT_UP="));
-        side.corrupt_dn = list(init.plusarg("CXL_CORRUPT_DN="));
+        // frame corruption is applied by the host side only (the monitor of that side is told which frames are corrupt)
+        if role == Dir::Dn {
+            side.corrupt_up = list(init.plusarg("CXL_CORRUPT_UP="));
+            side.corrupt_dn = list(init.plusarg("CXL_CORRUPT_DN="));
+        }
         CxlHost {
             clk_ps: init.param_int("CLK_PS").unwrap_or(1000) as u64,
             rst: idx_in(init, "rst_n"),

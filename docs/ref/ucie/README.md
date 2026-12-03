@@ -95,10 +95,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   3-21, 3-24). Rules UC-CX1 (DP / UP order of the parameter exchange), UC-CX2 ({FinCap.CXL} resolution), UC-CX3 (DLP bytes, reserved header bit 4 of CXL.cachemem flits), UC-CX4 (payload
   of the protocol identifier and stack), UC-PR1 for the protocol identifiers of the enabled CXL protocols. Two CXL stacks can be multiplexed (`+UCIE_CXL=1 +UCIE_MUX=1`). Found and fixed on the
   way: the Adapter's receive path now starts when its own {LinkMgmt.Adapter0.Rsp.Active} is sent (the partner may transmit as soon as it sees it), the Handshake Phase counts Explicit flits
-  received before the Adapter's FDI Active, and UC-AD5 accepts a replay that starts after flits the partner acknowledged since the Nak (continuous 68B streams). **Known gap**: in CXL 68B
-  Flit Mode an L2 exit (`+UCIE_CXL=2 +UCIE_PM=3`, `tests/cxl_pm.rs`) costs a burst of CRC errors and replays at the restart of the byte stream (the first deframer window is shifted by a
-  few bytes; the cause was not found); the Rust-to-Rust link recovers with no rule violation, but the Carcilator run with the SV module hits the watchdog, so only L1 is run for CXL 68B
-  (`+UCIE_CXL=2 +UCIE_PM=1`). CXL 256B across L1 and L2 is clean.
+  received before the Adapter's FDI Active, and UC-AD5 accepts a replay that starts after flits the partner acknowledged since the Nak (continuous 68B streams). **Fixed (round 4 item 1)**: the CRC-error burst and replay storm of CXL 68B across an L2 exit was in the Rust Adapter, not the SV module: its PM state machine cleared the 68B deframer (`rx2.clear()`, meant for the Retrain of an L1 exit, 3.3.2.1) when the FDI was Active again after the L2 exit, hundreds of ticks after the partner's stream had started, which cut a flit in two and shifted the deframer by the bytes dropped; after an L2 exit the Adapter is reinitialised at RESET (fresh deframer) so the clear is now L1 only. Regression: `tests/cxl_pm.rs` (zero CRC errors and replays in both modes) and the Carcilator runs `+UCIE_CXL=2 +UCIE_PM=3` / `=2`.
 * **Management Transport** (item 5 of round 3; UCIe 4.0 8.1, 8.2, 7.1.2.4, 7.1.2.5; `mpg.rs`, `mgchk.rs`): the Management Port Gateway as a transport independent engine
   (`Mpg`) and two transports. *Formats*: the sideband Management Port Messages (opcodes 10111b without and 11000b with data, srcid 011b, dstid 111b; msgcode 01h Capabilities, 02h Credit Return, 03h
   Init Done, 01h Encapsulated MTP; header bit positions read from Figures 7-5 .. 7-10 on the rendered pages 323 .. 325: opcode [4:0], length [13:6], msgcode [21:14], vc [24:22], resp [25],
@@ -232,8 +229,6 @@ reference module has no repair; its degrade is what UC-LN3 now exercises), UC-RD
 
 * **Items 1 .. 7 of round 3 are modelled as described in sections 3 / 4**: Sequence Number Handshake Phase, Formats 4 .. 6, stack multiplexing, CXL mapping (68B and 256B), Management
   Transport, Standard Package width degrade against the SV module and the DVSEC mailbox / locators / 9.5.4 registers. What they do **not** cover:
-* **CXL 68B over the Adapter with L2 entry** (a stream-alignment problem between the module and the Rust die: a CRC-error burst and a replay storm, cause not found): CXL 68B runs
-  under Carcilator only with PM = 1 (L1); Rust-to-Rust covers the rest.
 * **Sideband negotiation of Management Transport** ({SBFE} / {SFES}, SB_MGMT_UP) is declared by the harness, not negotiated; **the SV module has no Management Transport** (it never
   advertises bit 31), so those runs are Rust-to-Rust (`SELF=1`); segmentation, several ports and the vendor-defined messages are not modelled.
 * **The SV module has no PHYRETRAIN**: its Sequence Number Handshake timeout (128 flits) only stops traffic; the Retrain consequence is checked Rust-to-Rust. Enhanced Multi_Protocol,

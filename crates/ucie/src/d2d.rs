@@ -1231,7 +1231,11 @@ impl Adapter {
                     self.total += self.batch;
                     self.pm_phase = 0;
                     self.quiet = 0;
-                    self.rx2.clear();
+                    // 3.3.2.1: partial 68B flits are discarded at the Retrain of an L1 exit, once, as the Link comes up. After an L2 exit the Adapter was reinitialised at RESET (fresh
+                    // deframer) and this step runs only once the FDI is Active again, by which time the partner's stream has been arriving for a while: clearing then cuts a flit in two.
+                    if kind == RDI_L1 {
+                        self.rx2.clear();
+                    }
                 }
             }
             _ => {

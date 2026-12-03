@@ -181,6 +181,8 @@ RUNS=(
   "quick|PASS|+UCIE_CXL=4 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
   "quick|PASS|+UCIE_CXL=1 +UCIE_PM=3|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
   "quick|PASS|+UCIE_CXL=2 +UCIE_PM=1|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l1_in>=1,pm_l1_out>=1"
+  "quick|PASS|+UCIE_CXL=2 +UCIE_PM=3|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_CXL=2 +UCIE_PM=2|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l2_in>=1,pm_l2_out>=1"
   "quick|FAIL:UC-CX3|+UCIE_CXL=1 +FAULT=133"
   "quick|FAIL:UC-CX4|+UCIE_CXL=1 +FAULT=134"
   "quick|FAIL:UC-CX2|+UCIE_CXL=1 +FAULT=135"

@@ -214,6 +214,9 @@ AH = "amba/src/ahb/check.rs"
 e(AH, r"if self\.burst\.as_ref\(\)\.is_some_and\(\|b\| b\.beats\.is_some_and\(\|n\| b\.done < n\)\) \{|&& b\.beats\.is_some_and\(\|n\| b\.done < n\)|if let Some\(b\) = &self\.burst|b\.beats\.is_some_and", "EQUIV",
   "a stored burst of fixed length always has `done < n`: `NONSEQ` stores `done = 1` and drops a one-beat burst, `SEQ` stores a burst only when `done < n` (`finished` drops it otherwise): `b.done < n` and `b.done <= n` select the same bursts",
   r"cmp:<-><=@(53|77)")
+e(AH, r"let msg = format!\(\"\{\} burst abandoned after \{\} of \{\} beats by (IDLE|NONSEQ)\"", "EQUIV",
+  "the message is built inside `b.beats.is_some_and(..)`: `beats` is `Some` there and `unwrap_or(0)` never takes its default",
+  r"lit:0->1@14[35]")
 e(AH, r"if !\(b\.is_power_of_two\(\) && b as u64 <= crate::lim\(\"ahb_max_bytes\", 128\)\) \{", "EQUIV",
   "the other conjunct requires a power of two, and no power of two lies between 128 and 129 (nor below): `<= 128` and `<= 129` accept the same widths",
   r"lit:128->129@80")

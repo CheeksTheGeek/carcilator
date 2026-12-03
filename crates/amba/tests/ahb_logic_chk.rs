@@ -131,10 +131,15 @@ fn reset_forgets_every_piece_of_state() {
     // an unfinished fixed-length burst is forgotten at once
     let mut c = fresh(lite());
     smp(&mut c, &AhbM { hburst: INCR4, ..tr(NONSEQ, 0x10) }, &ready());
-    smp(&mut c, &tr(IDLE, 0), &ready());
     rst(&mut c);
     c.finish();
     assert_eq!(count(&c, Rule::OutstandingAtEnd), 0);
+    // and no SEQ beat continues it
+    let mut c = fresh(lite());
+    smp(&mut c, &AhbM { hburst: INCR4, ..tr(NONSEQ, 0x10) }, &ready());
+    rst(&mut c);
+    smp(&mut c, &AhbM { hburst: INCR4, ..tr(SEQ, 0x14) }, &ready());
+    assert_eq!(count(&c, Rule::SeqOutsideBurst), 1, "{:?}", names(&c));
     // exclusive reservations are forgotten
     let ex = |a: u64, w: bool| AhbM { hexcl: true, hmaster: 1, hwrite: w, ..tr(NONSEQ, a) };
     let exok = AhbS { hexokay: true, ..ready() };

@@ -546,6 +546,9 @@ pub struct Port {
     pub exit_to: u32,
     rec_err_at: Option<u64>,
     tl_pause_at: u64,
+    /// A Symmetric Link went through Training from CL0 / CL1 / CL2 and is not bonded again yet: no Transport Layer byte is sent before it is (only Idle Packets), until `resume_bond_dl`.
+    resume_bond: bool,
+    resume_bond_dl: u64,
     train_t_enter: u64,
     train_from_cld: bool,
     train_t_slos1: u64,
@@ -679,6 +682,8 @@ impl Port {
             exit_to: 0,
             rec_err_at: None,
             tl_pause_at: 0,
+            resume_bond: false,
+            resume_bond_dl: 0,
             train_t_enter: 0,
             train_from_cld: false,
             train_t_slos1: 0,
@@ -1117,9 +1122,14 @@ impl Port {
 impl Port {
     fn idle_bytes(&mut self, n: usize) -> Vec<u8> {
         let mut v = Vec::with_capacity(n);
+        if self.resume_bond && self.resume_bond_dl != 0 && self.t_now >= self.resume_bond_dl {
+            self.resume_bond = false;
+        }
+        // the test hook `tl_pause_at` swallows the bytes; the resumed-bonding hold leaves them queued
         let paused = self.tl_pause_at != 0 && self.t_now >= self.tl_pause_at;
+        let hold = self.resume_bond && !self.bonded;
         while v.len() < n {
-            if let Some(b) = self.tl_tx.pop_front().filter(|_| !paused) {
+            if let Some(b) = if hold { None } else { self.tl_tx.pop_front().filter(|_| !paused) } {
                 v.push(b);
             } else {
                 let k = (n - v.len()).min(4);
@@ -1148,6 +1158,12 @@ impl Port {
 a.lat = [0; 8];
         a.t_enter = self.t_now;
         a.t_first_slos = 0;
+        // 4.2.2.2: the Logical Layer resumes Symmetric Link operation after Training from CL0 / CL1 / CL2; this model re-bonds (Lane Bonding state) and sends no Transport Layer
+        // data meanwhile: the partner's receiver, in Lane Bonding, would not deliver it
+        if self.bonded && self.dec.bonding {
+            self.resume_bond = true;
+            self.resume_bond_dl = 0;
+        }
         self.bonded = false;
         self.was_bonding = false;
         self.bond_done = [false; 2];
@@ -1265,10 +1281,17 @@ self.lane[l].lat = [0; 8];
             self.bond_done[l] = true;
             if self.bond_done[0] && self.bond_done[1] {
                 self.bonded = true;
+                self.resume_bond = false;
                 self.note("link bonded");
             }
-        } else if self.cfg.dfp {
-            self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
+        } else {
+            if self.resume_bond && self.resume_bond_dl == 0 {
+                // the first lane of a resumed Symmetric Link is in CL0: tBonding (100 us) is the most the partner needs to bond
+                self.resume_bond_dl = self.t_now + T_BONDING_MAX;
+            }
+            if self.cfg.dfp {
+                self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
+            }
         }
     }
 
@@ -1303,7 +1326,12 @@ self.lane[l].lat = [0; 8];
         }
         match it {
             Rx23::Data(b) => {
-                if a.st == AdapterState::Cl0 {
+                // The partner reaches CL0 when it has received 2 TS2 and sent enough of its own (Table 4-46 transition 3), and sends Transport Layer data at once, while this
+                // end may still be sending its last TS2 Ordered Sets (Training.TS2, or the TS2 phase of a CL0s exit): a Data Symbol after 2 received TS2 is the partner's
+                // CL0, not noise, and this receiver delivers it (a Lane Adapter that has seen the partner's TS2 is in the partner's sequence already).
+                let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding) && a.sub >= 2 || self.clx.x0s == 2 || self.clx.x0s == 4);
+                // A Lane Adapter in CL0s (TX) has its transmitter off and its receiver on: the partner's transmitter is on and goes on with Transport Layer traffic (4.2.1.6.1.2).
+                if matches!(a.st, AdapterState::Cl0 | AdapterState::Cl0s) || partner_in_cl0 {
                     self.rx_buf[l.min(1)].extend(b);
                 }
             }
@@ -1483,6 +1511,16 @@ a.lat = [0; 8];
         }
     }
 
+    /// A bonded pair in CL0 whose Lanes are produced together by Lane 0: the Data Symbols, and the Ordered Sets of a CLx entry flow (`clx_refill23`).
+    pub(super) fn bonded_pair(&self) -> bool {
+        self.bonded
+            && self.lanes_en() == 2
+            && self.lane[0].st == AdapterState::Cl0
+            && self.lane[1].st == AdapterState::Cl0
+            && self.clx.x0s == 0
+            && matches!(self.clx.st, ClxSt::None | ClxSt::Req(_) | ClxSt::Ack { .. } | ClxSt::Off { .. })
+    }
+
     fn comp_word(&mut self, l: usize) -> Option<Word> {
         let g4 = self.gn == Gen::G4;
         let pg = self.lane[l].comp.as_mut()?;
@@ -1508,7 +1546,7 @@ a.lat = [0; 8];
         }
         // with RS-FEC a block is only released when its 12th Symbol is in: keep producing until a unit is ready
         let mut guard = 0;
-        let pair = self.bonded && self.lanes_en() == 2 && self.lane[0].st == AdapterState::Cl0 && self.lane[1].st == AdapterState::Cl0 && self.clx.st == ClxSt::None && self.clx.x0s == 0;
+        let pair = self.bonded_pair();
         while self.lane[l].tx23.q.is_empty() && guard < 2 * enc23::FEC_SYMS + 2 {
             // a bonded pair is produced together by lane 0 (the byte stream alternates between the lanes, 4.3.1.1)
             if pair && l == 1 && !self.lane[0].deskew_sent && !self.rsfec {

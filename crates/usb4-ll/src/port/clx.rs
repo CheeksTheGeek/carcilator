@@ -136,16 +136,22 @@ impl Port {
         if kind == 2 { Os::Cl2Req } else { Os::Cl1Req }
     }
 
-    /// Transmit side: returns `true` when this refill of lane `l` was produced by the CLx machine.
+    /// Transmit side: returns `true` when this refill of lane `l` was produced by the CLx machine. On a bonded pair the Ordered Sets of the entry flow are produced
+    /// for both Lanes together by the call for Lane 0, like the Data Symbols (`bonded_pair`): the two Lanes carry the same number of request / response Ordered Sets
+    /// and the end of the flow falls on the same Symbol of both, so Lane 1 never has to produce Data Symbols of the bonded stream on its own (4.3.1.1).
     pub(super) fn clx_refill23(&mut self, l: usize) -> bool {
         let n = self.lanes_en();
-        let fec = self.rsfec && self.lane[l].tx23.fec;
+        let pair = self.bonded_pair();
+        let ls: Vec<usize> = if pair { (0..n).collect() } else { vec![l] };
+        let last = pair || l + 1 == n;
         if let Some((until, kind)) = self.clx_hold {
             // TXOFF_LATE: Transport Layer data keeps going before the transmitter idles
             if self.t_now < until {
-                let sym = self.lane[l].tx23.data_bytes();
-                let bytes = self.idle_bytes(sym);
-                self.lane[l].tx23.data_sym(&bytes);
+                for &k in &ls {
+                    let sym = self.lane[k].tx23.data_bytes();
+                    let bytes = self.idle_bytes(sym);
+                    self.lane[k].tx23.data_sym(&bytes);
+                }
                 return true;
             }
             if l == 0 {
@@ -160,18 +166,24 @@ impl Port {
                 if self.cfg.fault == fault::REQ_DATA && l == 0 {
                     self.clx_cnt += 1;
                     if self.clx_cnt % 2 == 1 {
-                        let sym = self.lane[l].tx23.data_bytes();
-                        let bytes = self.idle_bytes(sym);
-                        self.lane[l].tx23.data_sym(&bytes);
+                        for &q in &ls {
+                            let sym = self.lane[q].tx23.data_bytes();
+                            let bytes = self.idle_bytes(sym);
+                            self.lane[q].tx23.data_sym(&bytes);
+                        }
                         return true;
                     }
                 }
-                self.lane[l].tx23.os(Self::req_os(k));
+                for &q in &ls {
+                    self.lane[q].tx23.os(Self::req_os(k));
+                }
                 true
             }
             ClxSt::Ack { ack, left, off, kind } => {
-                self.lane[l].tx23.os(ack);
-                if l + 1 == n {
+                for &q in &ls {
+                    self.lane[q].tx23.os(ack);
+                }
+                if last {
                     let nl = left - 1;
                     if nl == 0 {
                         if off {
@@ -191,12 +203,13 @@ impl Port {
                         self.clx.st = ClxSt::Ack { ack, left: nl, off, kind };
                     }
                 }
-                let _ = fec;
                 true
             }
             ClxSt::Off { left, kind } => {
-                self.lane[l].tx23.os(Os::ClOff);
-                if l + 1 == n {
+                for &q in &ls {
+                    self.lane[q].tx23.os(Os::ClOff);
+                }
+                if last {
                     if left == 1 {
                         if self.cfg.fault == fault::TXOFF_LATE {
                             self.clx_hold = Some((self.t_now + 300 * NS, kind));

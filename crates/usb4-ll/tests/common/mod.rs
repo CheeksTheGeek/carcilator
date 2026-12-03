@@ -7,6 +7,7 @@ use usb4_ll::checker::{CheckCfg, Checker};
 use usb4_ll::port::*;
 use usb4_ll::skew::SkewLine;
 use usb4_ll::lane_rt::{LaneRt, LaneRtChk};
+pub mod traffic;
 
 pub struct Pair {
     pub a: Port,

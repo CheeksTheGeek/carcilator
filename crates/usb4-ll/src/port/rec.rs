@@ -173,6 +173,7 @@ impl Port {
         self.ssc_on_t = 0;
         self.pending_shares = [None, None, None];
         self.bonded = false;
+        self.resume_bond = false;
         self.was_bonding = false;
         self.phase = Phase::P4;
         self.lanes_started = false;

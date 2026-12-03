@@ -257,10 +257,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up())
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs
                 )
             }
         };
@@ -304,7 +304,13 @@ impl Foreign for UcieEnv {
             rx_ckn: idx_out(init, "rx_ckn"),
             rx_trk: idx_out(init, "rx_trk"),
         };
-        let g = if init.param_int("SELF").unwrap_or(0) != 0 && init.param_int("ADV").unwrap_or(0) != 0 { Geometry::ADV64 } else { Geometry::STD16 };
+        let g = if init.param_int("SELF").unwrap_or(0) != 0 && init.param_int("ADV").unwrap_or(0) != 0 {
+            Geometry::ADV64
+        } else if init.param_int("LANES").unwrap_or(16) == 8 {
+            Geometry::STD8
+        } else {
+            Geometry::STD16
+        };
         let ms = init.param_int("MS").unwrap_or(20_000) as u64;
         let mut cfg = PhyCfg::new(g, ms);
         cfg.max_rate = init.param_int("MAXRATE").unwrap_or(1) as u8;
@@ -317,13 +323,19 @@ impl Foreign for UcieEnv {
         cfg.sbfe_neg = sbfe;
         let mut phy = Phy::new(cfg);
         phy.rdi_req = RDI_ACTIVE;
-        let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
+        let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, ..Channel::default() };
         let mut ch2 = ch.clone();
         if let Some(l) = init.plusarg("UCIE_STUCKSV=").and_then(|v| v.parse::<usize>().ok()) {
             ch.stuck.push((l, Level::Hi));
         }
+        if let Some(l) = init.plusarg("UCIE_LATESV=").and_then(|v| v.parse::<usize>().ok()) {
+            ch.stuck_late.push((l, Level::Hi));
+        }
         if let Some(l) = init.plusarg("UCIE_STUCKRUST=").and_then(|v| v.parse::<usize>().ok()) {
             ch2.stuck.push((l, Level::Hi));
+        }
+        if let Some(l) = init.plusarg("UCIE_LATERUST=").and_then(|v| v.parse::<usize>().ok()) {
+            ch2.stuck_late.push((l, Level::Hi));
         }
         let num = |n: &str, d: u64| init.plusarg(n).and_then(|s| s.parse().ok()).unwrap_or(d);
         let (mut start_at, mut seed_flips_sv, mut seed_flips_rust) = (None, Vec::new(), Vec::new());
@@ -510,6 +522,11 @@ impl Foreign for UcieEnv {
             return;
         }
         let sv = self.sv_dir(io);
+        // `+UCIE_LATESV=n` / `+UCIE_LATERUST=n`: lane n of the module's / the Rust die's Transmitter sticks high once the Rust die is in an MBTRAIN state (it passed the MBINIT test)
+        if matches!(self.phy.st, 0x30..=0x3c) {
+            self.ch.late_on = true;
+            self.ch2.late_on = true;
+        }
         let mut sv_seen = wire(self.g, &sv, &self.ch);
         let st_in = io.input_u64(self.p.sv_state) as u8;
         self.sv_state = if io.input_has_x(self.p.sv_state) { 0xEE } else { st_in };

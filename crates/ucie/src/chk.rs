@@ -354,6 +354,8 @@ pub struct Checker {
     pub pm_l1_in: u64,
     /// Entries of either module into PHYRETRAIN.
     pub retrains: u64,
+    /// Entries of either module into MBTRAIN.REPAIR.
+    pub repairs: u64,
     pub pm_l1_out: u64,
     pub pm_l2_in: u64,
     pub pm_l2_out: u64,
@@ -402,7 +404,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -456,6 +458,9 @@ impl Checker {
             let age = t - self.s[i].st_t0;
             if st == S_PHYRETRAIN {
                 self.retrains += 1;
+            }
+            if st == S_MBTRAIN_REPAIR {
+                self.repairs += 1;
             }
             if !arc_ok(old, st) {
                 self.report(Rule::LtGraph, format!("module {i}: {} -> {}", state_name(old), state_name(st)));

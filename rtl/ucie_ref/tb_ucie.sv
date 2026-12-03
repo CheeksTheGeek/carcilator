@@ -18,6 +18,7 @@ module tb;
   parameter integer SELF = 0;      // 1: the environment runs two Rust modules (Advanced Package / failed lane runs) and the module under test is held in reset
   parameter integer ADV = 0;
   parameter integer BAD = -1;
+  parameter integer LANES = 16;     // 16: a x16 Standard Package module, 8: a UCIe-S x8 module (x4 width degrade codes 100b / 101b)
 
   logic clk = 1'b0;
   always begin
@@ -40,15 +41,19 @@ module tb;
   wire [15:0] e_data;
   wire [31:0] d_mg;
 
-  ucie_die #(.N(16), .MS(MS), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL)) dut (
+  wire [LANES-1:0] dn_data, dn_data_oe;
+  wire [31:0] d_data_w = {16'd0, dn_data}, d_data_oe_w = {16'd0, dn_data_oe};
+  assign d_data = d_data_w[15:0];
+  assign d_data_oe = d_data_oe_w[15:0];
+  ucie_die #(.N(LANES), .MS(MS), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL)) dut (
     .clk(clk), .rst_n(rst_n),
-    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk),
-    .tx_sb_d(d_sb_d), .tx_sb_ck(d_sb_ck), .tx_data(d_data), .tx_vld(d_vld), .tx_ckp(d_ckp), .tx_ckn(d_ckn), .tx_trk(d_trk),
-    .tx_data_oe(d_data_oe), .tx_vld_oe(d_vld_oe), .tx_ck_oe(d_ck_oe), .tx_trk_oe(d_trk_oe),
+    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data[LANES-1:0]), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk),
+    .tx_sb_d(d_sb_d), .tx_sb_ck(d_sb_ck), .tx_data(dn_data), .tx_vld(d_vld), .tx_ckp(d_ckp), .tx_ckn(d_ckn), .tx_trk(d_trk),
+    .tx_data_oe(dn_data_oe), .tx_vld_oe(d_vld_oe), .tx_ck_oe(d_ck_oe), .tx_trk_oe(d_trk_oe),
     .mon_state(d_state), .st_blocks_tx(d_btx), .st_blocks_rx(d_brx), .st_blocks_bad(d_bbad), .st_crc_err(d_crc), .st_replays(d_rep), .st_flits_tx(d_ftx), .mon_ifc(d_ifc), .st_reg(d_reg), .st_mg(d_mg)
   );
 
-  ucie_env #(.MS(MS), .BOARD_REV(BOARD_REV), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL), .SELF(SELF), .ADV(ADV), .BAD(BAD)) env (
+  ucie_env #(.MS(MS), .BOARD_REV(BOARD_REV), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL), .SELF(SELF), .ADV(ADV), .BAD(BAD), .LANES(LANES)) env (
     .clk(clk),
     .sv_sb_d(d_sb_d), .sv_sb_ck(d_sb_ck), .sv_data(d_data), .sv_vld(d_vld), .sv_ckp(d_ckp), .sv_ckn(d_ckn), .sv_trk(d_trk),
     .sv_data_oe(d_data_oe), .sv_vld_oe(d_vld_oe), .sv_ck_oe(d_ck_oe), .sv_trk_oe(d_trk_oe),

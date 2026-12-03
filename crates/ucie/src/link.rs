@@ -13,6 +13,9 @@ pub struct Channel {
     pub reversed: bool,
     /// Physical lanes (of the transmitter) that are stuck at a level (open / short): lane, level.
     pub stuck: Vec<(usize, Level)>,
+    /// Lanes that become stuck once `late_on` is set (a lane that works at the MBINIT test and fails in MBTRAIN: the width degrade of MBTRAIN.REPAIR).
+    pub stuck_late: Vec<(usize, Level)>,
+    pub late_on: bool,
     /// Bit errors of the channel: (tick, physical transmitter lane) whose data bit is inverted once.
     pub flips: Vec<(u64, usize)>,
 }
@@ -28,7 +31,8 @@ pub fn wire(g: Geometry, tx: &Dir, ch: &Channel) -> Dir {
         }
         o.data = d;
     }
-    for &(p, l) in &ch.stuck {
+    let late: &[(usize, Level)] = if ch.late_on { &ch.stuck_late } else { &[] };
+    for &(p, l) in ch.stuck.iter().chain(late) {
         let q = if ch.reversed && p < g.n { g.n - 1 - p } else { p };
         o.data.set(q, l);
     }
@@ -55,7 +59,7 @@ pub struct Link {
 impl Link {
     pub fn new(ca: PhyCfg, cb: PhyCfg, reversed: bool) -> Link {
         let g = ca.g;
-        let ch = Channel { reversed, stuck: Vec::new(), flips: Vec::new() };
+        let ch = Channel { reversed, ..Channel::default() };
         Link { g, ta: Dir::reset(g), tb: Dir::reset(g), a: Phy::new(ca), b: Phy::new(cb), a_to_b: ch.clone(), b_to_a: ch, t: 0, ada: None, adb: None, rec: None }
     }
 

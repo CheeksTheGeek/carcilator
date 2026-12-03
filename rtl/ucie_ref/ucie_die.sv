@@ -284,7 +284,7 @@ module ucie_die #(
   function automatic [63:0] req_data(input [7:0] code, input [7:0] sub, input [7:0] stt);
     begin
       req_data = 64'd0;
-      if ({code, sub} == 16'hA500) req_data = ((CONT != 0) ? 64'h200 : 64'h0) | MAXRATE | ((SBFE != 0) ? 64'h4000 : 64'h0);   // bit 14: SFES
+      if ({code, sub} == 16'hA500) req_data = ((CONT != 0) ? 64'h200 : 64'h0) | MAXRATE | ((SBFE != 0) ? 64'h4000 : 64'h0) | ((N == 8) ? 64'h2000 : 64'h0);   // bit 14: SFES
       if ({code, sub} == 16'hA501) req_data = (SBFE != 0) ? 64'd1 : 64'd0;                                                    // SBFE req bit 0: MTP
       if ({code, sub} == 16'h8501) req_data = (stt == S_MBINIT_REPAIRMB) ? 64'd1 : 64'd0;
     end
@@ -384,10 +384,11 @@ module ucie_die #(
   // Table 4-9 for a Standard Package x16 module: the functional lanes of a lane map code, and the code for a set of failed lanes (none failed: all 16; failures only in the lower
   // half: lanes 8..15; only in the upper half: lanes 0..7; both halves: degrade not possible)
   function automatic [N-1:0] codemask(input [2:0] c);
-    codemask = (c == 3'd1) ? {{(N/2){1'b0}}, {(N/2){1'b1}}} : (c == 3'd2) ? {{(N/2){1'b1}}, {(N/2){1'b0}}} : (c == 3'd3) ? {N{1'b1}} : {N{1'b0}};
+    // 001b / 100b the lower half (lanes 0 .. 7 of a x16, 0 .. 3 of a x8), 010b / 101b the upper half, 011b all lanes (Table 4-9; 100b / 101b: SPMW or UCIe-S x8)
+    codemask = (c == 3'd1 || c == 3'd4) ? {{(N/2){1'b0}}, {(N/2){1'b1}}} : (c == 3'd2 || c == 3'd5) ? {{(N/2){1'b1}}, {(N/2){1'b0}}} : (c == 3'd3) ? {N{1'b1}} : {N{1'b0}};
   endfunction
   function automatic [2:0] std_code(input [N-1:0] fl);
-    std_code = (fl == {N{1'b0}}) ? 3'd3 : ((fl & {{(N/2){1'b1}}, {(N/2){1'b0}}}) == {N{1'b0}}) ? 3'd2 : ((fl & {{(N/2){1'b0}}, {(N/2){1'b1}}}) == {N{1'b0}}) ? 3'd1 : 3'd0;
+    std_code = (fl == {N{1'b0}}) ? 3'd3 : ((fl & {{(N/2){1'b1}}, {(N/2){1'b0}}}) == {N{1'b0}}) ? ((N == 8) ? 3'd5 : 3'd2) : ((fl & {{(N/2){1'b0}}, {(N/2){1'b1}}}) == {N{1'b0}}) ? ((N == 8) ? 3'd4 : 3'd1) : 3'd0;
   endfunction
   function automatic integer popn(input [N-1:0] m);
     integer q2;
@@ -411,7 +412,7 @@ module ucie_die #(
       ch = ({tx_eff, rx_eff} != prev_pair);
       prev_pair = {tx_eff, rx_eff};
       deg_mine_done = 0; deg_peer_seen = 0;
-      deg_pc = ch ? L_RMB_TEST : L_RMB_END;
+      deg_pc = (st == S_MBINIT_REPAIRMB) ? (ch ? L_RMB_TEST : L_RMB_END) : L_REPAIR_END;
     end
   endtask
 
@@ -1542,8 +1543,8 @@ module ucie_die #(
           cmp_lfsr = 0;
         end
         16'h8504: cmp_lfsr = 0;
-        16'hA514: begin
-          // 4.5.3.3.6 step 3: the partner's functional lanes; the Receiver follows them, the answer follows the settings
+        16'hA514, 16'hB51E: begin
+          // 4.5.3.3.6 step 3 (MBINIT.REPAIRMB and MBTRAIN.REPAIR apply degrade): the partner's functional lanes; the Receiver follows them, the answer follows the settings
           rx_code = info[2:0]; deg_peer_seen = 1;
           if (deg_mine_done) begin deg_decide(); pc = deg_pc; end
         end
@@ -1647,10 +1648,21 @@ module ucie_die #(
         end
         P_SPEED: begin rate = neg_rate; ui_ticks = (neg_rate == 1) ? 1 : 2; end
         P_LS_RESULT: begin ls_ok = ((data[N-1:0] | ~tx_func) == {N{1'b1}}); test_results = data; end
-        P_LS_DECIDE: if (!ls_ok) to_trainerror();
+        P_LS_DECIDE: if (!ls_ok) nxt = L_LS_ERROR;
         default: begin end
       endcase
       if (prog(out_pc)[29:22] == S_MBTRAIN_LINKSPEED && out_pc == L_LS_DONE) begin next_valid = 1; next_state = S_LINKINIT; nxt = PROG_LEN; end
+      // LINKSPEED error (4.5.3.4.9): the lanes that failed decide between the exit to repair (width degrade on a Standard Package) and the exit to a lower speed
+      if (out_pc == L_LS_ERROR) begin
+        if (std_code((~test_results[N-1:0]) & tx_func) != 3'd0) begin my_code = std_code((~test_results[N-1:0]) & tx_func); nxt = L_LS_TO_REPAIR; end
+        else nxt = L_LS_TO_DEGRADE;
+      end
+      if (out_pc == L_LS_TO_REPAIR) begin next_valid = 1; next_state = S_MBTRAIN_REPAIR; nxt = L_REPAIR; end
+      if (out_pc == L_LS_TO_DEGRADE) begin
+        if (neg_rate == 4'd0) to_trainerror(); else begin neg_rate = neg_rate - 4'd1; next_valid = 1; next_state = S_MBTRAIN_SPEEDIDLE; nxt = L_SPEEDIDLE; end
+      end
+      if (out_pc == L_REPAIR) nxt = L_REPAIR + 1;          // Standard Package: apply degrade (the Advanced Package repair of the lanes is not modelled by this module)
+      if (out_pc == L_REPAIR_END) begin next_valid = 1; next_state = S_MBTRAIN_TXSELFCAL; nxt = L_TXSELFCAL; end
       pc = nxt;
       end
     end
@@ -2084,7 +2096,7 @@ module ucie_die #(
                 out_pc = -2;
               end
               if (pr_c[7]) begin end
-              send(pr_c[21:14], pr_c[13:6], ({pr_c[21:14], pr_c[13:6]} == 16'hA514) ? {13'd0, my_code} : 16'h0000, pr_c[5], req_data(pr_c[21:14], pr_c[13:6], st));
+              send(pr_c[21:14], pr_c[13:6], ({pr_c[21:14], pr_c[13:6]} == 16'hA514 || {pr_c[21:14], pr_c[13:6]} == 16'hB51E) ? {13'd0, my_code} : 16'h0000, pr_c[5], req_data(pr_c[21:14], pr_c[13:6], st));
               if (pr_c[21:6] == 16'hA500) begin end
               out_valid = 1; out_pc = pc; out_code = pr_c[21:14]; out_sub = pr_c[13:6];
               if (FAULT == 12 && st == S_MBINIT_CAL) begin end

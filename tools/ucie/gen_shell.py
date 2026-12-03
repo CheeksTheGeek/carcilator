@@ -26,7 +26,7 @@ def emit():
          '// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.',
          '`timescale 1ps/1ps', '',
          '(* carc_foreign = "ucie_carc::UcieEnv", carc_clock = "clk" *)',
-         'module ucie_env #(parameter integer MS = 20000, parameter integer BOARD_REV = 0, parameter integer MAXRATE = 1, parameter integer CONT = 0, parameter integer TRAFFIC = 1, parameter integer ADAPTER = 1, parameter integer TOTAL = 200, parameter integer SELF = 0, parameter integer ADV = 0, parameter integer BAD = -1) (']
+         'module ucie_env #(parameter integer MS = 20000, parameter integer BOARD_REV = 0, parameter integer MAXRATE = 1, parameter integer CONT = 0, parameter integer TRAFFIC = 1, parameter integer ADAPTER = 1, parameter integer TOTAL = 200, parameter integer SELF = 0, parameter integer ADV = 0, parameter integer BAD = -1, parameter integer LANES = 16) (']
     L.append(',\n'.join('  ' + decl(d, w, n) for d, n, w in PORTS))
     L += [');', 'endmodule', '']
     return '\n'.join(L)

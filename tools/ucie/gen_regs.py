@@ -60,6 +60,46 @@ def parse(spec):
     return regs
 
 
+COMPL_CAP = re.compile(r'^Table 9-(\d+)\.\s+(.+?)\s*\((Offsets?)\s+([0-9A-Fa-f]+)h(?:[^)]*?from\s+(D2DOFF|PHYOFF))?')
+COMPL_HEAD = re.compile(r'^9\.5\.4\.\d+(?:\.\d+)*\s+(.+?)\s*\((Offsets?)\s+([0-9A-Fa-f]+)h(?:[^)]*?from\s+(D2DOFF|PHYOFF))?')
+# the Test/Compliance Register Block (9.5.4, block 2, 8 KB): the D2D Adapter registers start at D2DOFF = 0 and the PHY registers at PHYOFF = 1 (4 KB), the offsets 9.5.4.2 and 9.5.4.3
+# give; the PHY registers are listed for the first module (offsets 000h, 008h, 010h ..): the instances at 400h, 800h and C00h are not modelled (undefined dwords read 0)
+PHYOFF_BYTES = 0x1000
+
+
+def parse_compl(spec):
+    """The registers of the Test/Compliance Register Block from the table captions / section headings that carry their offsets; Tables 9-74 .. 9-76 (header and the two offset registers,
+    whose defaults are given as "Set to 1h") are entered by hand in `build`."""
+    lines = open(spec, encoding='utf-8', errors='replace').read().split('\n')
+    start = next(i for i, l in enumerate(lines) if i > 44000 and re.match(r'^9\.5\.4\s+Test/Compliance Register Block', l))
+    end = next(i for i, l in enumerate(lines) if i > start and re.match(r'^9\.6\s', l))
+    regs = []
+    cur = None
+    for l in lines[start:end]:
+        m = COMPL_HEAD.match(l) or COMPL_CAP.match(l)
+        if m:
+            g = m.groups()
+            name, off, base = (g[0], int(g[2], 16), g[3]) if COMPL_HEAD.match(l) else (g[1], int(g[3], 16), g[4])
+            tbl = 0 if COMPL_HEAD.match(l) else int(g[0])
+            if tbl in (74, 75, 76):
+                cur = None
+                continue
+            cur = {'blk': 2, 'num': tbl, 'name': re.sub(r'\s+', ' ', name), 'off': off + (PHYOFF_BYTES if base is None else 0), 'fields': []}
+            if off >= 0x400 and base is None:
+                cur = None
+                continue
+            regs.append(cur)
+            continue
+        r = ROW.match(l)
+        if r and cur is not None:
+            hi = int(r.group(1))
+            lo = int(r.group(2)) if r.group(2) else hi
+            cur['fields'].append({'hi': hi, 'lo': lo, 'attr': r.group(3), 'desc': r.group(4)})
+        elif cur is not None and cur['fields'] and l.strip() and not l.startswith('UCIe Specification') and not l.startswith('November') and not l.strip().startswith('Table '):
+            cur['fields'][-1]['desc'] += ' ' + l.strip()
+    return regs
+
+
 def default_of(f):
     i = f['desc'].find('Default')
     if i < 0:
@@ -90,14 +130,31 @@ def build(regs):
             (0, 'PCI Express Extended Capability Header', 0x0, 20, 31, 'RO', 0x0),
             (1, 'UCIe Register Block Header', 0x0, 0, 15, 'RO', 0xd2de), (1, 'UCIe Register Block Header', 0x0, 16, 31, 'RO', 0x0), (1, 'UCIe Register Block Header', 0x0, 32, 35, 'RO', 0x1),
             (1, 'UCIe Register Block Header', 0x0, 36, 63, 'RSVD', 0x0), (1, 'UCIe Register Block Header', 0x0, 64, 95, 'RO', 0x2000), (1, 'UCIe Register Block Header', 0x0, 96, 127, 'RSVD', 0x0)]
+    # block 0 additions: the Register Locators (9.5.1.9 / 9.5.1.10: Locator 0 = D2D/PHY Register Block, Locator 1 = Test/Compliance Register Block; the offsets in 4 KB units are
+    # "defined here": 0 and 2, locators 2 and 3 are not present) and the Sideband Mailbox registers (9.5.1.11 .. 9.5.1.16; their offsets are "design dependent": 40h .. 54h defined here)
+    out += [(0, 'Register Locator 0 Low', 0x1c, 0, 2, 'RO', 0), (0, 'Register Locator 0 Low', 0x1c, 3, 6, 'RO', 0), (0, 'Register Locator 0 Low', 0x1c, 7, 11, 'RSVD', 0),
+            (0, 'Register Locator 0 Low', 0x1c, 12, 31, 'RO', 0), (0, 'Register Locator 0 High', 0x20, 0, 31, 'RO', 0),
+            (0, 'Register Locator 1 Low', 0x24, 0, 2, 'RO', 0), (0, 'Register Locator 1 Low', 0x24, 3, 6, 'RO', 1), (0, 'Register Locator 1 Low', 0x24, 7, 11, 'RSVD', 0),
+            (0, 'Register Locator 1 Low', 0x24, 12, 31, 'RO', 2), (0, 'Register Locator 1 High', 0x28, 0, 31, 'RO', 0),
+            (0, 'Sideband Mailbox Index Low', 0x40, 0, 4, 'RW', 0x4), (0, 'Sideband Mailbox Index Low', 0x40, 5, 12, 'RW', 0xf), (0, 'Sideband Mailbox Index Low', 0x40, 13, 31, 'RW', 0),
+            (0, 'Sideband Mailbox Index High', 0x44, 0, 4, 'RW', 0), (0, 'Sideband Mailbox Index High', 0x44, 5, 31, 'RSVD', 0),
+            (0, 'Sideband Mailbox Data Low', 0x48, 0, 31, 'RW', 0), (0, 'Sideband Mailbox Data High', 0x4c, 0, 31, 'RW', 0),
+            (0, 'Sideband Mailbox Control', 0x50, 0, 0, 'RW', 0), (0, 'Sideband Mailbox Control', 0x50, 1, 7, 'RSVD', 0),
+            (0, 'Sideband Mailbox Status', 0x54, 0, 1, 'W1C', 0), (0, 'Sideband Mailbox Status', 0x54, 2, 7, 'RSVD', 0)]
+    # block 2: the Test/Compliance Register Block header and the two offset registers (Tables 9-74 .. 9-76; "Set to 1h" / "should be set to 0" are the defaults)
+    out += [(2, 'UCIe Register Block Header', 0x0, 0, 15, 'RO', 0xd2de), (2, 'UCIe Register Block Header', 0x0, 16, 31, 'RO', 0x1), (2, 'UCIe Register Block Header', 0x0, 32, 35, 'RO', 0x0),
+            (2, 'UCIe Register Block Header', 0x0, 36, 63, 'RSVD', 0x0), (2, 'UCIe Register Block Header', 0x0, 64, 95, 'RO', 0x2000), (2, 'UCIe Register Block Header', 0x0, 96, 127, 'RSVD', 0x0),
+            (2, 'D2D Adapter Test/Compliance Register Block Offset', 0x10, 0, 7, 'RO', 0x0), (2, 'D2D Adapter Test/Compliance Register Block Offset', 0x10, 8, 15, 'RO', 0x1),
+            (2, 'D2D Adapter Test/Compliance Register Block Offset', 0x10, 16, 31, 'RSVD', 0x0), (2, 'PHY Test/Compliance Register Block Offset', 0x14, 0, 7, 'RO', 0x1),
+            (2, 'PHY Test/Compliance Register Block Offset', 0x14, 8, 15, 'RO', 0x1), (2, 'PHY Test/Compliance Register Block Offset', 0x14, 16, 31, 'RSVD', 0x0)]
     return out, warn
 
 
 def render_rs(rows):
     s = ['// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.',
-         '// Generated by tools/ucie/gen_regs.py from UCIe 4.0 sections 9.5.1 (UCIe Link DVSEC) and 9.5.3 (D2D/PHY Register Block). Do not edit.',
+         '// Generated by tools/ucie/gen_regs.py from UCIe 4.0 sections 9.5.1 (UCIe Link DVSEC), 9.5.3 (D2D/PHY Register Block) and 9.5.4 (Test/Compliance Register Block). Do not edit.',
          '',
-         '/// One field of a register: block (0 UCIe Link DVSEC, 1 D2D/PHY Register Block), register name, byte offset of the register, bit range within the register (up to 128 bits),',
+         '/// One field of a register: block (0 UCIe Link DVSEC, 1 D2D/PHY Register Block, 2 Test/Compliance Register Block), register name, byte offset of the register, bit range within the register (up to 128 bits),',
          '/// attribute, default (the value the text gives; 0 where it gives none).',
          '#[derive(Clone, Copy, Debug, PartialEq, Eq)]',
          'pub struct Field {',
@@ -150,15 +207,15 @@ def dword_masks(rows):
 def render_sv(rows):
     dw = dword_masks(rows)
     s = ['// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.',
-         '// Generated by tools/ucie/gen_regs.py from UCIe 4.0 sections 9.5.1 and 9.5.3. Do not edit.',
-         '// For block b (0 UCIe Link DVSEC, 1 D2D/PHY Register Block) and the byte offset o of a dword: rg_def (a defined bit mask: 0 means the dword is not a register dword), rg_rst (reset',
+         '// Generated by tools/ucie/gen_regs.py from UCIe 4.0 sections 9.5.1, 9.5.3 and 9.5.4. Do not edit.',
+         '// For block b (0 UCIe Link DVSEC, 1 D2D/PHY Register Block, 2 Test/Compliance Register Block) and the byte offset o of a dword: rg_def (a defined bit mask: 0 means the dword is not a register dword), rg_rst (reset',
          '// value), rg_rw (read / write bits), rg_w1c (write-1-to-clear bits); every other defined bit is read only (reads the reset value), reserved bits read 0.']
     for fn, idx in (('rg_def', 3), ('rg_rst', 0), ('rg_rw', 1), ('rg_w1c', 2)):
-        s.append(f"function automatic [31:0] {fn}(input b, input [15:0] o);")
+        s.append(f"function automatic [31:0] {fn}(input [1:0] b, input [15:0] o);")
         s.append('  begin')
         s.append('    case ({b, o})')
         for (blk, o) in sorted(dw):
-            s.append(f"      {{1'b{blk}, 16'h{o:04x}}}: {fn} = 32'h{dw[(blk, o)][idx]:08x};")
+            s.append(f"      {{2'd{blk}, 16'h{o:04x}}}: {fn} = 32'h{dw[(blk, o)][idx]:08x};")
         s.append(f"      default: {fn} = 32'h0;")
         s.append('    endcase')
         s.append('  end')
@@ -171,7 +228,7 @@ def main():
     ap.add_argument('--spec', default=SPEC)
     ap.add_argument('--check', action='store_true')
     a = ap.parse_args()
-    regs = parse(a.spec)
+    regs = parse(a.spec) + parse_compl(a.spec)
     rows, warn = build(regs)
     for w in warn:
         print('gen_regs: ' + w, file=sys.stderr)

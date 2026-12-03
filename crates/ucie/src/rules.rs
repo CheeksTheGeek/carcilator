@@ -91,6 +91,7 @@ rule_enum! {
         PmEntry => ("UC-PM3", "UCIe 4.0 10.1.7", "PM (L1 / L2) is entered only once both Physical Layers have sent and received a valid PM response"),
         PmExit => ("UC-PM4", "UCIe 4.0 10.1.7, 10.3.3.3", "{LinkMgmt.RDI.Rsp.Active} (PM exit and Active entry) is sent only after the Link retraining has finished (LTSM in LINKINIT)"),
         PmRetry => ("UC-PM5", "UCIe 4.0 10.1.7", "after a {LinkMgmt.RDI.Rsp.PMNAK} the PM request is repeated at least 2 us later unless the partner requested PM meanwhile"),
+        MbxAccess => ("UC-MX1", "UCIe 4.0 9.5.1.11 .. 9.5.1.16, 7.1.2.1", "a write of 1 to the Sideband Mailbox Write/Read trigger makes the mailbox send exactly one sideband register access with the opcode, Byte Enables, address and write data of its Index and Data registers (the mailbox uses tags 24 .. 31, defined here); no mailbox access goes out without a trigger"),
         RgRead => ("UC-RG1", "UCIe 4.0 9.5.1, 9.5.3, 7.1.2.1", "a register read over the sideband returns the value of the register tables (reset value, read / write bits as written) in the read / write bits"),
         RgRo => ("UC-RG2", "UCIe 4.0 9.5.1, 9.5.3", "read-only and reserved bits of a register do not change by a write and read their default (0 where the text gives none, defined here)"),
         RgW1c => ("UC-RG3", "UCIe 4.0 9.5.3", "a write of 1 to a write-1-to-clear bit clears it and never sets it"),

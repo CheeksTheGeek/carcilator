@@ -78,6 +78,7 @@ Generated from the `ucie::rules::Rule` enum by `crates/ucie/tests/catalogue.rs` 
 | UC-PM3 | PmEntry | 1.0 | UCIe 4.0 10.1.7 | PM (L1 / L2) is entered only once both Physical Layers have sent and received a valid PM response |
 | UC-PM4 | PmExit | 1.0 | UCIe 4.0 10.1.7, 10.3.3.3 | {LinkMgmt.RDI.Rsp.Active} (PM exit and Active entry) is sent only after the Link retraining has finished (LTSM in LINKINIT) |
 | UC-PM5 | PmRetry | 1.0 | UCIe 4.0 10.1.7 | after a {LinkMgmt.RDI.Rsp.PMNAK} the PM request is repeated at least 2 us later unless the partner requested PM meanwhile |
+| UC-MX1 | MbxAccess | 1.0 | UCIe 4.0 9.5.1.11 .. 9.5.1.16, 7.1.2.1 | a write of 1 to the Sideband Mailbox Write/Read trigger makes the mailbox send exactly one sideband register access with the opcode, Byte Enables, address and write data of its Index and Data registers (the mailbox uses tags 24 .. 31, defined here); no mailbox access goes out without a trigger |
 | UC-RG1 | RgRead | 1.0 | UCIe 4.0 9.5.1, 9.5.3, 7.1.2.1 | a register read over the sideband returns the value of the register tables (reset value, read / write bits as written) in the read / write bits |
 | UC-RG2 | RgRo | 1.0 | UCIe 4.0 9.5.1, 9.5.3 | read-only and reserved bits of a register do not change by a write and read their default (0 where the text gives none, defined here) |
 | UC-RG3 | RgW1c | 1.0 | UCIe 4.0 9.5.3 | a write of 1 to a write-1-to-clear bit clears it and never sets it |

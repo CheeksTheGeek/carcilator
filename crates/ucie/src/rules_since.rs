@@ -78,6 +78,7 @@ impl Rule {
             Rule::PmEntry => "1.0",
             Rule::PmExit => "1.0",
             Rule::PmRetry => "1.0",
+            Rule::MbxAccess => "1.0",
             Rule::RgRead => "1.0",
             Rule::RgRo => "1.0",
             Rule::RgW1c => "1.0",

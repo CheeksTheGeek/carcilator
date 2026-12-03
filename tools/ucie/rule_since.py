@@ -99,6 +99,7 @@ P = {
     'FdState': ['FDI State Machine'],
     'FdRxActive': ['Rx_active_req'],
     'FdEntry': ['FDI Bring up flow'],
+    'MbxAccess': ['Sideband Mailbox'],
     'MpmFormat': ['Management Port Gateway Capabilities'],
     'MpgInit': ['Init Done'],
     'MpgCredit': ['Credit Return'],

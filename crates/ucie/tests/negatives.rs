@@ -498,6 +498,13 @@ fn case(r: Rule) -> Vec<&'static str> {
             s.run(7000)
         }
         Rule::RgUndef => reg_read_case(false, 0x800, 0xdead_beef),
+        Rule::MbxAccess => {
+            // an access with a Sideband Mailbox tag (24) although no write of 1 to the mailbox trigger was seen
+            let (r, rd) = reg_req(sb::OP_MEM_RD32, 24, 0x0, None);
+            let mut s = reg_syn();
+            s.pkt(100, 0, r, rd);
+            s.run(1500)
+        }
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),

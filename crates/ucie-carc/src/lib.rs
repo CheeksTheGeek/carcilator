@@ -255,10 +255,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok)
                 )
             }
         };
@@ -438,6 +438,10 @@ impl Foreign for UcieEnv {
                 if init.plusarg("UCIE_MUX=").is_some_and(|v| v != "0") {
                     a = a.with_mux();
                 }
+                // `+UCIE_MBX=1`: the Rust die drives the module's Sideband Mailbox (five transactions on the Rust die's own registers)
+                if init.plusarg("UCIE_MBX=").is_some_and(|v| v != "0") {
+                    a = a.with_mbx_script();
+                }
                 // register accesses to the module (UCIe 9.5.1 / 9.5.3 tables)
                 for op in ucie::d2d::reg_test_ops() {
                     a.reg_access(op);
@@ -600,15 +604,17 @@ impl Foreign for UcieEnv {
         }
         if let Some(ad) = self.ad.as_ref() {
             // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
-            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 7 && (self.sv_reg >> 8) == 0;
+            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 15 && (self.sv_reg >> 8) == 0;
             if ad.done() && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
                     let rr = &ad.reg_results;
                     let want = ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops());
-                    let reg_ok = rr.len() == want.len() && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));
+                    let reg_ok = (rr.len() == want.len() || (ad.mbx_script_on() && rr.len() > want.len())) && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));
                     if !reg_ok {
                         self.finish(io, Some(format!("register accesses answered wrongly: {:?}", rr.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())));
+                    } else if ad.mbx_script_on() && (ad.mbx_ok != 5 || ad.mbx_bad != 0) {
+                        self.finish(io, Some(format!("Sideband Mailbox transactions answered wrongly (ok {} bad {})", ad.mbx_ok, ad.mbx_bad)));
                     } else if ad.mismatch || ad.cnt.payload_bad > 0 || self.sv_blocks.2 > 0 {
                         self.finish(io, Some(format!("flit payload received wrongly (rust {} sv {} fincap mismatch {})", ad.cnt.payload_bad, self.sv_blocks.2, ad.mismatch)));
                     } else {

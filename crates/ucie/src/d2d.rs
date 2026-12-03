@@ -447,6 +447,28 @@ pub struct Shp {
     pub timed_out: bool,
 }
 
+/// Byte offsets (defined here: UCIe 4.0 9.5.1.11 .. 9.5.1.16 give no offsets, "design dependent") of the Sideband Mailbox registers in the UCIe Link DVSEC.
+pub const MBX_INDEX_LOW: u32 = 0x40;
+/// Sideband Mailbox Index High (9.5.1.12), offset defined here.
+pub const MBX_INDEX_HIGH: u32 = 0x44;
+/// Sideband Mailbox Data Low (9.5.1.13), offset defined here.
+pub const MBX_DATA_LOW: u32 = 0x48;
+/// Sideband Mailbox Data High (9.5.1.14), offset defined here.
+pub const MBX_DATA_HIGH: u32 = 0x4c;
+/// Sideband Mailbox Control (9.5.1.15), offset defined here.
+pub const MBX_CONTROL: u32 = 0x50;
+/// Sideband Mailbox Status (9.5.1.16), offset defined here.
+pub const MBX_STATUS: u32 = 0x54;
+
+/// Defects of the Sideband Mailbox for the negative tests and fault runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MbxFlt {
+    /// The access goes out with another address than the Index registers hold (UC-MX1).
+    WrongAddr,
+    /// The Write/Read trigger bit does not clear when the access completes (UC-RG2: the next read of the Control register differs from the register file).
+    NeverClears,
+}
+
 /// Defects of the register file served over the sideband (negative tests and fault runs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RegFlt {
@@ -474,7 +496,27 @@ pub fn reg_test_ops() -> Vec<RegOp> {
         op(false, false, 0x10, 0),
         op(false, false, 0x800, 0),
         op(false, false, 0x3000, 0),
+        // the Register Locator 1 Low (Link DVSEC), the Test/Compliance Register Block header (locator 1) and a read / write field of its Adapter Compliance Control
+        op(false, true, 0x24, 0),
+        op(false, false, 0x10_0000, 0),
+        op(true, false, 0x10_0020, 0xffff_ffff),
+        op(false, false, 0x10_0020, 0),
     ]
+}
+
+/// The register block and the byte offset a sideband register access addresses: configuration accesses the UCIe Link DVSEC (block 0, address bits 19:12 must be 0), memory accesses
+/// the D2D/PHY Register Block with locator 0 (block 1) and the Test/Compliance Register Block with locator 1 (block 2), the locator being address bits 23:20; `None`: no such block.
+pub fn reg_target(cfg: bool, addr: u32) -> Option<(u8, u32)> {
+    let rl = addr >> 20;
+    if cfg {
+        (rl == 0 && (addr >> 12) & 0xff == 0).then_some((0, addr & 0xfff))
+    } else {
+        match rl {
+            0 => Some((1, addr & 0xf_ffff)),
+            1 => Some((2, addr & 0xf_ffff)),
+            _ => None,
+        }
+    }
 }
 
 /// What the register accesses `ops`, issued one after the other, must return from a conforming register file: (completion status, read data); status 1 is Unsupported Request.
@@ -482,9 +524,8 @@ pub fn reg_expect(ops: &[RegOp]) -> Vec<(u8, Option<u32>)> {
     let mut f = RegFile::new();
     ops.iter()
         .map(|op| {
-            let blk = u8::from(!op.cfg);
-            let off = if op.cfg { op.addr & 0xfff } else { op.addr & 0xf_ffff };
-            let ok = op.addr >> 20 == 0 && off % 4 == 0 && regs::in_block(blk, off) && (!op.cfg || (op.addr >> 12) & 0xff == 0);
+            let (blk, off) = reg_target(op.cfg, op.addr).unwrap_or((9, 0));
+            let ok = blk != 9 && off % 4 == 0 && regs::in_block(blk, off);
             if !ok {
                 (1, None)
             } else if op.write {
@@ -558,6 +599,18 @@ pub struct Adapter {
     reg_q: VecDeque<RegOp>,
     reg_out: Vec<(u8, RegOp)>,
     next_tag: u8,
+    /// Sideband Mailbox (9.5.1.11 .. 9.5.1.16): trigger pending, the tag of the access in flight, sequence of the tags, defect; the harness script that exercises the partner's mailbox
+    /// (`with_mbx_script`) with its stage, polling count, expectations and the number of transactions that returned what the partner's registers hold.
+    mbx_go: bool,
+    mbx_tag: Option<u8>,
+    mbx_seq: u8,
+    pub flt_mbx: Option<MbxFlt>,
+    mbx_script: bool,
+    mbx_t: usize,
+    mbx_stage: u8,
+    mbx_polls: u32,
+    pub mbx_ok: u64,
+    pub mbx_bad: u64,
     /// Results of the register accesses this die originated: (op, completion status, data).
     pub reg_results: Vec<(RegOp, u8, Option<u32>)>,
     /// Defect: reuse tag 3 for every request / drop the completions / answer reads without data / send an unrequested completion.
@@ -697,6 +750,16 @@ impl Adapter {
             reg_q: VecDeque::new(),
             reg_out: Vec::new(),
             next_tag: 1,
+            mbx_go: false,
+            mbx_tag: None,
+            mbx_seq: 0,
+            flt_mbx: None,
+            mbx_script: false,
+            mbx_t: 0,
+            mbx_stage: 0,
+            mbx_polls: 0,
+            mbx_ok: 0,
+            mbx_bad: 0,
             reg_results: Vec::new(),
             flt_tag_reuse: false,
             flt_no_cpl: false,
@@ -919,6 +982,7 @@ impl Adapter {
             && self.tx.window.is_empty()
             && self.txq.is_empty()
             && self.cnt.payload_rx_ok >= self.tot()
+            && (!self.mbx_script || self.mbx_t >= 5)
             && self.mpg.as_ref().is_none_or(|m| m.idle())
             && self.mpg_sb.as_ref().is_none_or(|m| m.idle())
     }
@@ -984,6 +1048,10 @@ impl Adapter {
         }
         if self.lsm == Lsm::Active {
             self.reg_issue(phy);
+            if self.mbx_go && self.mbx_tag.is_none() {
+                self.mbx_issue(phy);
+            }
+            self.mbx_script_step();
             if self.flt_orphan_cpl {
                 self.flt_orphan_cpl = false;
                 phy.push_sideband(sb::cpl_hdr(sb::OP_CPL, 17, 0xf, sb::ST_SC, None), None);
@@ -1193,10 +1261,8 @@ impl Adapter {
         let write = matches!(op, sb::OP_MEM_WR32 | sb::OP_CFG_WR32);
         let read = matches!(op, sb::OP_MEM_RD32 | sb::OP_CFG_RD32);
         let cfg = matches!(op, sb::OP_CFG_RD32 | sb::OP_CFG_WR32);
-        let rl = addr >> 20;
-        let off = if cfg { addr & 0xfff } else { addr & 0xf_ffff };
-        let blk = u8::from(!cfg);
-        let ok = (read || write) && rl == 0 && off % 4 == 0 && regs::in_block(blk, off) && (!cfg || (addr >> 12) & 0xff == 0);
+        let (blk, off) = reg_target(cfg, addr).unwrap_or((9, 0));
+        let ok = (read || write) && blk != 9 && off % 4 == 0 && regs::in_block(blk, off);
         if self.flt_no_cpl {
             return;
         }
@@ -1217,8 +1283,13 @@ impl Adapter {
             let v = d.unwrap_or(0) as u32;
             let mask = (0..4).filter(|b| be >> b & 1 != 0).fold(0u32, |m, b| m | 0xff << (8 * b));
             let dw = regs::dword(blk, off).unwrap_or_default();
+            let ctl_before = self.regs.read(0, MBX_CONTROL) & 1;
             if self.flt_reg != Some(RegFlt::RwNotStored) {
                 self.regs.write(blk, off, v, be);
+            }
+            // the Sideband Mailbox: a write of 1 to the Write/Read trigger (from 0) makes the mailbox generate the access of its Index and Data registers on the sideband (9.5.1.15)
+            if blk == 0 && off == MBX_CONTROL && ctl_before == 0 && self.regs.read(0, MBX_CONTROL) & 1 != 0 {
+                self.mbx_go = true;
             }
             match self.flt_reg {
                 Some(RegFlt::RoWritable) if dw.def != 0 => {
@@ -1240,6 +1311,10 @@ impl Adapter {
 
     fn reg_cpl(&mut self, h: u64, d: Option<u64>) {
         let tag = sb::tag(h);
+        if self.mbx_tag == Some(tag) {
+            self.mbx_complete(sb::status(h), d);
+            return;
+        }
         if let Some(i) = self.reg_out.iter().position(|(t, _)| *t == tag) {
             let (_, op) = self.reg_out.remove(i);
             self.reg_results.push((op, sb::status(h), d.map(|x| x as u32)));
@@ -1252,7 +1327,8 @@ impl Adapter {
         }
         let Some(op) = self.reg_q.pop_front() else { return };
         let tag = if self.flt_tag_reuse { 3 } else { self.next_tag };
-        self.next_tag = if self.next_tag >= 31 { 1 } else { self.next_tag + 1 };
+        // the harness' tags are 1 .. 23 (defined here: the Sideband Mailbox uses 24 .. 31, so that the checker tells its accesses from the harness')
+        self.next_tag = if self.next_tag >= 23 { 1 } else { self.next_tag + 1 };
         let code = match (op.cfg, op.write) {
             (true, true) => sb::OP_CFG_WR32,
             (true, false) => sb::OP_CFG_RD32,
@@ -1263,6 +1339,125 @@ impl Adapter {
         let h = sb::reg_req_hdr(code, sb::SRC_ADAPTER, tag, 0xf, op.addr, data);
         phy.push_sideband(h, data);
         self.reg_out.push((tag, op));
+    }
+
+    /// The Sideband Mailbox sends its access: opcode and Byte Enables from Index Low, Addr[18:0] from Index Low and Addr[23:19] from Index High, the write data from the Data registers.
+    fn mbx_issue(&mut self, phy: &mut Phy) {
+        let (il, ih) = (self.regs.read(0, MBX_INDEX_LOW), self.regs.read(0, MBX_INDEX_HIGH));
+        let (dl, dh) = (self.regs.read(0, MBX_DATA_LOW), self.regs.read(0, MBX_DATA_HIGH));
+        let op = (il & 0x1f) as u8;
+        let be = ((il >> 5) & 0xff) as u8;
+        let mut addr = (il >> 13) | (ih & 0x1f) << 19;
+        if self.flt_mbx == Some(MbxFlt::WrongAddr) {
+            addr ^= 4;
+        }
+        let known = matches!(op, sb::OP_MEM_RD32 | sb::OP_MEM_WR32 | sb::OP_CFG_RD32 | sb::OP_CFG_WR32 | sb::OP_MEM_RD64 | sb::OP_MEM_WR64 | sb::OP_CFG_RD64 | sb::OP_CFG_WR64);
+        if !known {
+            // a reserved opcode is not sent: the access completes with Unsupported Request (defined here)
+            self.mbx_tag = Some(24);
+            self.mbx_complete(sb::ST_UR, None);
+            return;
+        }
+        let tag = 24 + self.mbx_seq % 8;
+        self.mbx_seq = self.mbx_seq.wrapping_add(1);
+        let wide = sb::is_64(op);
+        let data = matches!(op, sb::OP_MEM_WR32 | sb::OP_CFG_WR32 | sb::OP_MEM_WR64 | sb::OP_CFG_WR64).then(|| if wide { u64::from(dl) | u64::from(dh) << 32 } else { u64::from(dl) });
+        phy.push_sideband(sb::reg_req_hdr(op, sb::SRC_ADAPTER, tag, be, addr, data), data);
+        self.mbx_tag = Some(tag);
+    }
+
+    /// The completion of the mailbox access: read data into the Data registers, the Write/Read status (00b CA, 01b UR, 11b success) and the trigger bit cleared.
+    fn mbx_complete(&mut self, status: u8, d: Option<u64>) {
+        let code = match status {
+            sb::ST_SC => 3,
+            sb::ST_UR => 1,
+            _ => 0,
+        };
+        if let Some(v) = d.filter(|_| status == sb::ST_SC) {
+            self.regs.hw_write(0, MBX_DATA_LOW, u32::MAX, v as u32);
+            self.regs.hw_write(0, MBX_DATA_HIGH, u32::MAX, (v >> 32) as u32);
+        }
+        self.regs.hw_write(0, MBX_STATUS, 3, code);
+        if self.flt_mbx != Some(MbxFlt::NeverClears) {
+            self.regs.hw_write(0, MBX_CONTROL, 1, 0);
+        }
+        self.mbx_go = false;
+        self.mbx_tag = None;
+    }
+
+    /// The harness exercises the partner's Sideband Mailbox: five transactions (a read of the partner's D2D/PHY Register Block header, a write and a read back of a register of that block,
+    /// a read outside the block, a 64-bit read) each as Index Low / High and Data writes, the trigger, polling of the Control register until the trigger bit clears, a read of the Data Low and
+    /// Status registers and a write-1-to-clear of the Status.
+    pub fn with_mbx_script(mut self) -> Adapter {
+        self.mbx_script = true;
+        self
+    }
+
+    /// Whether the harness script of the Sideband Mailbox is on.
+    pub fn mbx_script_on(&self) -> bool {
+        self.mbx_script
+    }
+
+    /// (opcode, memory address, write data, expected status, expected Data Low) of the mailbox transaction `k` of the harness script; the partner's registers are the model of `RegFile`.
+    fn mbx_txn(&mut self, k: usize) -> Option<(u8, u32, u32, u32, Option<u32>)> {
+        let mut f = RegFile::new();
+        f.write(1, 0x10, 0xffff_ffff, 0xf);
+        match k {
+            0 => Some((sb::OP_MEM_RD32, 0x0, 0, 3, Some(f.read(1, 0x0)))),
+            1 => Some((sb::OP_MEM_WR32, 0x10, 0xffff_ffff, 3, None)),
+            2 => Some((sb::OP_MEM_RD32, 0x10, 0, 3, Some(f.read(1, 0x10)))),
+            3 => Some((sb::OP_MEM_RD32, 0x3000, 0, 1, None)),
+            4 => Some((sb::OP_MEM_RD64, 0x0, 0, 1, None)),
+            _ => None,
+        }
+    }
+
+    fn mbx_script_step(&mut self) {
+        if !self.mbx_script || !self.reg_done() || self.mbx_t >= 5 {
+            return;
+        }
+        let Some((op, addr, wdata, st_exp, d_exp)) = self.mbx_txn(self.mbx_t) else { return };
+        let w = |off: u32, data: u32| RegOp { write: true, cfg: true, addr: off, data };
+        let r = |off: u32| RegOp { write: false, cfg: true, addr: off, data: 0 };
+        let last = self.reg_results.last().copied();
+        match self.mbx_stage {
+            0 => {
+                self.reg_q.push_back(w(MBX_INDEX_LOW, u32::from(op) | 0xf << 5 | addr << 13));
+                self.reg_q.push_back(w(MBX_INDEX_HIGH, 0));
+                self.reg_q.push_back(w(MBX_DATA_LOW, wdata));
+                self.reg_q.push_back(w(MBX_CONTROL, 1));
+                self.reg_q.push_back(r(MBX_CONTROL));
+                self.mbx_stage = 1;
+                self.mbx_polls = 0;
+            }
+            1 => {
+                // polling: the trigger bit is cleared when the access is complete
+                if let Some((_, _, Some(v))) = last
+                    && v & 1 != 0
+                    && self.mbx_polls < 400
+                {
+                    self.mbx_polls += 1;
+                    self.reg_q.push_back(r(MBX_CONTROL));
+                } else {
+                    self.reg_q.push_back(r(MBX_DATA_LOW));
+                    self.reg_q.push_back(r(MBX_STATUS));
+                    self.mbx_stage = 2;
+                }
+            }
+            _ => {
+                let n = self.reg_results.len();
+                let (dl, stv) = (self.reg_results[n - 2].2.unwrap_or(0xdead), self.reg_results[n - 1].2.unwrap_or(0xdead));
+                let ok = stv & 3 == st_exp && d_exp.is_none_or(|e| e == dl);
+                if ok {
+                    self.mbx_ok += 1;
+                } else {
+                    self.mbx_bad += 1;
+                }
+                self.reg_q.push_back(w(MBX_STATUS, 3));
+                self.mbx_stage = 0;
+                self.mbx_t += 1;
+            }
+        }
     }
 
     /// Register accesses issued and completed.

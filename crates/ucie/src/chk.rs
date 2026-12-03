@@ -204,6 +204,11 @@ struct Side {
     /// A 68B payload flit was seen since the last PDS token: a replay that starts at a stream offset other than 0 is then a missing PDS (UC-AD14); NOP flits that follow the PDS
     /// (stack multiplexing inserts them in front of a replayed flit) do not count.
     pay_since_pds: bool,
+    /// The Sideband Mailbox access this module's trigger write calls for (opcode, Byte Enables, address, write data), not yet seen on the sideband, and the tag of the one in flight.
+    mbx: Option<(u8, u8, u32, Option<u64>)>,
+    mbx_tag: Option<u8>,
+    /// When the mailbox state of this module last changed (trigger, completion): its volatile registers are not compared across it.
+    mbx_t: u64,
     /// The Management Port Message whose payload QWORDs are still arriving on the sideband: header, payload so far, QWORDs expected.
     mpm: Option<(u64, Vec<u64>, usize)>,
     /// {AdvCap.CXL} data of this module and whether it sent {FinCap.Adapter}.
@@ -299,6 +304,9 @@ impl Side {
             last_stack: None,
             pay_since_pds: false,
             mpm: None,
+            mbx: None,
+            mbx_tag: None,
+            mbx_t: 0,
             cxl_adv: None,
             fin_adapter_sent: false,
             adv_t: 0,
@@ -799,6 +807,16 @@ impl Checker {
         }
         if sb::is_reg_req(op) {
             let tag = sb::tag(h);
+            if tag >= 24 {
+                // a Sideband Mailbox access (tags 24 .. 31): it must be the one a trigger write called for
+                let got = (op, sb::be(h), sb::addr(h), d);
+                match self.s[i].mbx.take() {
+                    None => self.report(Rule::MbxAccess, format!("module {i}: mailbox access {op:05b} without a trigger")),
+                    Some(e) if e != got => self.report(Rule::MbxAccess, format!("module {i}: mailbox access {got:x?}, the Index / Data registers call for {e:x?}")),
+                    Some(_) => {}
+                }
+                self.s[i].mbx_tag = Some(tag);
+            }
             if self.s[i].regs.iter().any(|r| r.0 == tag) {
                 self.report(Rule::SbTag, format!("module {i}: tag {tag} reused while outstanding"));
             }
@@ -860,7 +878,7 @@ impl Checker {
             self.report(Rule::SbCpl, format!("module {i}: completion for tag {tag} without request"));
             return;
         };
-        let (_, rop, _, raddr, wdata, rbe) = self.s[j].regs[pos];
+        let (_, rop, rt, raddr, wdata, rbe) = self.s[j].regs[pos];
         let read = matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32 | sb::OP_MEM_RD64 | sb::OP_CFG_RD64 | 0b00010 | 0b01010);
         let wide = sb::is_64(rop);
         let ok_status = matches!(st, sb::ST_SC | sb::ST_UR | sb::ST_CA | sb::ST_STALL);
@@ -874,11 +892,38 @@ impl Checker {
             self.report(Rule::SbCpl, format!("module {i}: completion opcode {op:05b} status {st} for request opcode {rop:05b}"));
         }
         let cfg_op = matches!(rop, sb::OP_CFG_RD32 | sb::OP_CFG_WR32);
-        let (blk, off) = (u8::from(!cfg_op), if cfg_op { raddr & 0xfff } else { raddr & 0xf_ffff });
-        if st == sb::ST_SC && matches!(rop, sb::OP_MEM_WR32 | sb::OP_CFG_WR32) {
+        let (blk, off) = d2d::reg_target(cfg_op, raddr).unwrap_or((9, 0));
+        if blk != 9 && st == sb::ST_SC && matches!(rop, sb::OP_MEM_WR32 | sb::OP_CFG_WR32) {
+            let before = self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1;
             self.s[i].shadow.write(blk, off, wdata, rbe);
+            // a write of 1 to the mailbox trigger (from 0): the access of the Index and Data registers is due
+            if blk == 0 && off == d2d::MBX_CONTROL && before == 0 && self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1 != 0 {
+                let sh = &self.s[i].shadow;
+                let (il, ih, dl, dh) = (sh.read(0, d2d::MBX_INDEX_LOW), sh.read(0, d2d::MBX_INDEX_HIGH), sh.read(0, d2d::MBX_DATA_LOW), sh.read(0, d2d::MBX_DATA_HIGH));
+                let op = (il & 0x1f) as u8;
+                let data = matches!(op, sb::OP_MEM_WR32 | sb::OP_CFG_WR32 | sb::OP_MEM_WR64 | sb::OP_CFG_WR64).then(|| if sb::is_64(op) { u64::from(dl) | u64::from(dh) << 32 } else { u64::from(dl) });
+                self.s[i].mbx_t = self.t;
+                self.s[i].mbx = Some((op, ((il >> 5) & 0xff) as u8, (il >> 13) | (ih & 0x1f) << 19, data));
+            }
         }
-        if st == sb::ST_SC && matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32) && op == sb::OP_CPL32 {
+        // the completion of a mailbox access (module j's, tags 24 .. 31): Data registers, Write/Read status and the trigger bit of module j's mailbox change
+        if tag >= 24 && self.s[j].mbx_tag == Some(tag) {
+            self.s[j].mbx_tag = None;
+            self.s[j].mbx_t = self.t;
+            let sh = &mut self.s[j].shadow;
+            if st == sb::ST_SC && read && let Some(v) = d {
+                sh.hw_write(0, d2d::MBX_DATA_LOW, u32::MAX, v as u32);
+                sh.hw_write(0, d2d::MBX_DATA_HIGH, u32::MAX, (v >> 32) as u32);
+            }
+            sh.hw_write(0, d2d::MBX_STATUS, 3, match st {
+                sb::ST_SC => 3,
+                sb::ST_UR => 1,
+                _ => 0,
+            });
+            sh.hw_write(0, d2d::MBX_CONTROL, 1, 0);
+        }
+        let volatile = blk == 0 && (d2d::MBX_DATA_LOW..=d2d::MBX_STATUS).contains(&off) && (self.s[i].mbx_t >= rt || self.s[i].mbx.is_some() || self.s[i].mbx_tag.is_some());
+        if blk != 9 && !volatile && st == sb::ST_SC && matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32) && op == sb::OP_CPL32 {
             let expect = self.s[i].shadow.read(blk, off);
             let got = d.unwrap_or(0) as u32;
             let diff = got ^ expect;

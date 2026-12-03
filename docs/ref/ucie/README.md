@@ -55,7 +55,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   4.3.3.1 .. 4.3.3.4 (shift left / right onto TRD_P, with and without reversal; `LaneMap::tx_logical`); Standard Package width degrade (Table 4-9 lane map codes, retest);
   scrambler / LFSR (Figure 4-30, Table 4-4 seeds), Per Lane ID pattern (Tables 4-7, 4-8), Valid framing (4 UI high, 4 UI low), clock postamble (16 UI), gated clock parking, continuous
   (free-running) and strobe clock modes, data-to-clock relation at the pins.
-* **Checker** (`chk.rs`): 80 rules over both directions of the pins and the LTSM state monitor of each module (section 6). It learns lane reversal / repair / degrade from the Per Lane ID
+* **Checker** (`chk.rs`): 95 rules over both directions of the pins and the LTSM state monitor of each module (section 6). It learns lane reversal / repair / degrade from the Per Lane ID
   patterns and the repair messages, not from the models.
 
 ## 4. Die-to-Die adapter, RDI / FDI, protocol mappings (items 2 and 3)
@@ -158,8 +158,24 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   here"). Attributes: RW stores, RW1C / RW1CS clear on a write of 1, RO / ROS read the default, RsvdP / RsvdZ read 0 and ignore writes, a dword that no field covers reads 0. The
   checker keeps a shadow of each module's registers from the writes it sees and compares every read completion (UC-RG1 read / write bits, UC-RG2 read-only and reserved bits, UC-RG3
   write-1-to-clear bits, UC-RG4 undefined dwords); the tag, completion form, timeout and priority rules are UC-SB11 .. SB15; fault runs 70 .. 74 and 110 .. 113. Hardware-set status
-  bits (errors, link status) are not driven by the models: the registers hold their reset values unless software writes them; the sideband mailbox (9.5.1.11 .. 16), the register
-  locators (9.5.1.9 / 9.5.1.10) and the compliance registers of 9.5.4 are not implemented.
+  bits (errors, link status) are not driven by the models: the registers hold their reset values unless software writes them.
+* **Register locators, Sideband Mailbox and the Test/Compliance Register Block (item 7 of round 3).** `gen_regs.py` now also parses the 9.5.4 tables from their captions / section
+  headings (Adapter Compliance Control, Flit Tx Injection Control, Adapter Test Status, Link State Injection Control Stack 0 / 1, Retry Injection Control, and the PHY Compliance Control 1 / 2
+  and Status 1 / 2 / 3 of the first module instance; the instances at 400h / 800h / C00h are not modelled and read 0) and enters the header and the two offset registers (Tables 9-74 ..
+  9-76) by hand: 59 registers, 322 fields, 103 dwords (blocks 0, 1 and **2 = Test/Compliance Register Block, reached with sideband locator 1 = address bits 23:20, 8 KB: D2D Adapter
+  registers at 0, PHY registers at 1000h** ("D2DOFF / PHYOFF" are defined here as 0 / 1000h from Tables 9-75 / 9-76); locators 2 and 3 are not present: Unsupported Request). The
+  Link DVSEC gains Register Locator 0 / 1 Low and High (1Ch .. 28h: block ID 0 / 1, offset 0 / 2 in 4 KB units, "defined here") and the Sideband Mailbox registers (Index Low / High, Data
+  Low / High, Control, Status; **offsets 40h .. 54h are defined here**, 9.5.1.11 .. 9.5.1.16 give none). The mailbox in both the Rust Adapter and the SV module: a write of 1 to the
+  Control trigger bit makes the die send one sideband register access (opcode and Byte Enables from Index Low, address `{Index High[4:0], Index Low[31:13]}`, write data from the Data
+  registers; tags 24 .. 31, defined here, the harness uses 1 .. 23) to the partner, then it writes the read data into the Data registers, the Write/Read status (11b success, 01b
+  Unsupported Request, 00b Completer Abort) and clears the trigger bit. Checker: rule **UC-MX1** (the access that goes out equals the one the Index / Data registers call for, and none
+  goes out without a trigger); the shadow registers follow the hardware updates (volatile mailbox dwords are not compared across a mailbox event: the read and the mailbox completion
+  race on the sideband). `tests/mbx.rs` (Rust-to-Rust, two negatives, locator / header read-back, Unsupported Request for locator 2); Carcilator: `+UCIE_MBX=1` makes the Rust die drive
+  the **module's** mailbox (five transactions on the Rust die's own registers: header read, write, read back, read outside the block, 64-bit read answered Unsupported Request; polling
+  of the trigger bit), fault runs 141 (the trigger never clears: UC-RG1) and 142 (the access goes out with another address: UC-MX1); the register test now also reads Locator 1 Low and the
+  compliance header and writes / reads the Adapter Compliance Control (the module's `sv_reg_ok` is 15). **Gaps:** the 9.5.4 registers are storage with their attributes only: injecting
+  flits / link-state requests / retry errors from them is not implemented (the models' fault hooks are the harness's, not register-driven), and the Rust die's mailbox against the
+  module's registers is exercised Rust-to-Rust only (the module has no mailbox driver script).
 * **L1 / L2** (10.1.7, `phy.rs`, `d2d.rs`, `ucie_die.sv`): the RDI PM request / response / PMNAK handshake (1 us window before PMNAK is given), PM entry once both responses are through,
   L1 exit through retraining (RDI Retrain, MBTRAIN.SPEEDIDLE; the retry state and sequence numbers go on) and L2 exit through RESET (new parameter exchange, sequence numbers from 1). The
   Adapter asks for PM only when its batch is through and the link has been quiet (empty retry buffer, nothing pending, the byte stream terminated with a PDS: "defined here" 300 ticks
@@ -216,7 +232,7 @@ LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
   Transport (8.1 / 8.2: management port messages, encapsulation, credits).** The model carries one stack, Streaming (and PCIe Flit Mode in the parameter resolution only), Formats 1, 2 and
   3, and recognises Management Port Messages and Management flits only to report them (UC-MT1, UC-MT2). `chk.rs` and `d2d.rs` have no state for a second stack, a CXL protocol
   identifier stream, the Format 4 .. 6 byte positions (3.3.4) or the 8.2 credit protocol.
-* **Standard Package width degrade against the SV partner.** The reference module has no degrade engine and its mainband output enable is one bit per group, so it cannot tri-state
+* **(done in round 3, kept for the record)** Standard Package width degrade against the SV partner. The reference module has no degrade engine and its mainband output enable is one bit per group, so it cannot tri-state
   single lanes (rule UC-LN3 needs that); degrade is exercised between two Rust dies (`crates/ucie/tests/train.rs`, `clean.rs`, and the `advrep` / `advrev` runs for Advanced Package
   repair under Carcilator). Width degrade between **unequal** directions is modelled for training only (the text on the width of the opposite direction, 4.5.3.3.6 step 3, was read
   as "the Receiver follows the partner's code, the Transmitter its own"; data flows over such a link are not claimed).

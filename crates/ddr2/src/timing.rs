@@ -81,8 +81,17 @@ pub struct Timings {
     pub trefi_ps: i64,
     /// Allowed period excursion around tCK (tJIT(per) for DDR2-667/800, 0 .. (8000 - tCK) for DDR2-400/533), ps.
     pub jit: (i64, i64),
-    /// Mutation offsets of the checker (the pristine copy has none).
-    mutated: bool,
+    /// The active `DDR2_MUTATE` offset of the checker's copy (the pristine copy has none).
+    tmut: Option<TMut>,
+}
+
+#[derive(Clone, Debug)]
+struct TMut {
+    name: String,
+    max: bool,
+    nck: i64,
+    ps: i64,
+    micro: i64,
 }
 
 pub fn find_bin(name: &str) -> Option<&'static SpeedBin> {
@@ -145,7 +154,8 @@ impl Timings {
             let p = params["tJIT(per)"];
             (lim_ps(p.min, p.unit), lim_ps(p.max, p.unit))
         } else {
-            (0, 8000 - tck)
+            let p = params["tCK"];
+            (lim_ps(p.min, p.unit) - tck, lim_ps(p.max, p.unit) - tck)
         };
         let mut t = Timings {
             tck,
@@ -163,7 +173,7 @@ impl Timings {
             trfc_ps,
             trefi_ps,
             jit,
-            mutated: false,
+            tmut: None,
         };
         if mutate {
             t.apply_mutation();
@@ -176,40 +186,42 @@ impl Timings {
         if s.kind != "param" && s.kind != "paramk" {
             return;
         }
-        let k = if s.kind == "paramk" { s.delta } else { s.delta.signum() };
-        let ps_d = if s.kind == "paramk" { s.delta * self.tck } else { s.delta };
         let tck = self.tck;
-        let mut applied = false;
-        let shift = |l: Lim, unit: Unit| -> Lim {
-            match (l, unit) {
-                (Lim::Value(v), Unit::Nck) => Lim::Value(v + k * 1000),
-                (Lim::Value(v), Unit::Tck) => Lim::Value(v + (ps_d * 1000 + tck / 2) / tck.max(1)),
-                (Lim::Value(v), Unit::Ps) => Lim::Value(v + ps_d * 1000),
-                (Lim::Value(v), Unit::Ns) => Lim::Value(v + ps_d),
-                (Lim::Value(v), Unit::Us) => Lim::Value(v + ps_d * 1000),
-                (l, _) => l,
-            }
+        let (nck, ps, micro) = if s.kind == "paramk" {
+            (s.delta, s.delta * tck, s.delta * 1_000_000)
+        } else {
+            (s.delta.signum(), s.delta, s.delta * 1_000_000 / tck)
         };
         match s.name.as_str() {
-            "tRCD" => { self.trcd_ps += ps_d; applied = true }
-            "tRP" => { self.trp_ps += ps_d; applied = true }
-            "tRC" => { self.trc_ps += ps_d; applied = true }
-            "tRAS" => { self.tras_ps += ps_d; applied = true }
-            "tRAS(max)" => { self.tras_max_ps += ps_d; applied = true }
-            n => {
-                if let Some(p) = self.params.get_mut(n) {
-                    let before = *p;
-                    if s.max { p.max = shift(p.max, p.unit) } else { p.min = shift(p.min, p.unit) }
-                    applied = p.min != before.min || p.max != before.max;
-                    if n == "tRFC(min)" {
-                        self.trfc_ps = lim_ps(p.min, p.unit);
-                    }
+            "tRCD" => self.trcd_ps += nck * tck,
+            "tRP" => self.trp_ps += nck * tck,
+            "tRC" => self.trc_ps += nck * tck,
+            "tRAS" => self.tras_ps += nck * tck,
+            "tRAS(max)" => self.tras_max_ps += nck * tck,
+            "tRFC(min)" => self.trfc_ps += nck * tck,
+            "tJIT(per)" => {
+                if s.max {
+                    self.jit.1 += ps
+                } else {
+                    self.jit.0 += ps
                 }
             }
+            n => {
+                self.tmut = Some(TMut { name: n.to_string(), max: s.max, nck, ps, micro });
+                return;
+            }
         }
-        if applied {
+        crate::mutation::hit();
+    }
+
+    fn mutate_time(&self, name: &str, max: bool, t: &mut Time) {
+        if let Some(m) = &self.tmut
+            && m.name == name
+            && m.max == max
+        {
+            t.nck += m.nck;
+            t.ps += m.ps;
             crate::mutation::hit();
-            self.mutated = true;
         }
     }
 
@@ -227,11 +239,15 @@ impl Timings {
     }
     pub fn try_t(&self, name: &str) -> Option<Time> {
         let p = self.param_or_core(name)?;
-        self.lim_time(p.0, p.1)
+        let mut t = self.lim_time(p.0, p.1)?;
+        self.mutate_time(name, false, &mut t);
+        Some(t)
     }
     pub fn tmax(&self, name: &str) -> Option<Time> {
         let p = self.param_or_core(name)?;
-        self.lim_time(p.2, p.1)
+        let mut t = self.lim_time(p.2, p.1)?;
+        self.mutate_time(name, true, &mut t);
+        Some(t)
     }
 
     fn param_or_core(&self, name: &str) -> Option<(Lim, Unit, Lim)> {
@@ -269,13 +285,35 @@ impl Timings {
             Lim::Value(v) => Some(v * 1000),
             _ => None,
         };
-        (f(p.min), f(p.max))
+        let (mut lo, mut hi) = (f(p.min), f(p.max));
+        if let Some(m) = &self.tmut
+            && m.name == name
+        {
+            if m.max && hi.is_some() {
+                hi = hi.map(|x| x + m.micro);
+                crate::mutation::hit();
+            } else if !m.max && lo.is_some() {
+                lo = lo.map(|x| x + m.micro);
+                crate::mutation::hit();
+            }
+        }
+        (lo, hi)
     }
 
     /// A row printed in nCK with a half clock (tAOFD = 2.5 nCK) in half cycles.
     pub fn half_cycles(&self, name: &str) -> i64 {
         match self.params.get(name).map(|p| p.min) {
-            Some(Lim::Value(v)) => v * 2 / 1000,
+            Some(Lim::Value(v)) => {
+                let mut h = v * 2 / 1000;
+                if let Some(m) = &self.tmut
+                    && m.name == name
+                    && !m.max
+                {
+                    h += 2 * m.nck;
+                    crate::mutation::hit();
+                }
+                h
+            }
             _ => panic!("ddr2: no nCK row {name}"),
         }
     }
@@ -323,9 +361,6 @@ impl Timings {
     }
     pub fn nrpa(&self) -> i64 {
         nck_ceil(self.trpa_ps(), self.tck)
-    }
-    pub fn is_mutated(&self) -> bool {
-        self.mutated
     }
 }
 

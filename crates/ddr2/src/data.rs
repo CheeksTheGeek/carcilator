@@ -24,7 +24,6 @@ pub(crate) struct WriteBurst {
     pub col: u32,
     /// Effective burst length (4 when a BL8 burst was interrupted).
     pub bl: u32,
-    pub ap: bool,
     pub bt: crate::mr::BurstType,
     /// Time of the CK edge the first DQS rising edge is aligned to.
     pub e_ps: i64,
@@ -84,7 +83,7 @@ impl Device {
         true
     }
 
-    fn column_gate(&mut self, n: u64, ba: u32, read: bool) -> bool {
+    fn column_gate(&mut self, ba: u32, read: bool) -> bool {
         if ba >= self.geo.banks {
             self.report(Rule::cmd_illegal, Some(ba), format!("bank address {ba} does not exist"));
             return false;
@@ -101,7 +100,7 @@ impl Device {
     }
 
     pub(crate) fn cmd_rd(&mut self, n: u64, ba: u32, col: u32, ap: bool) {
-        if !self.column_gate(n, ba, true) || !self.col_ok(ba, col) {
+        if !self.column_gate(ba, true) || !self.col_ok(ba, col) {
             return;
         }
         let bl = self.bl();
@@ -123,8 +122,7 @@ impl Device {
         let tccd = self.nck("tCCD");
         if let Some((pc, pbl, pap)) = self.last_rd {
             let gap = n as i64 - pc as i64;
-            if gap < tccd {
-                self.need(Rule::tCCD, Some(pc), tccd, Some(ba), "RD to RD");
+            if !self.need(Rule::tCCD, Some(pc), tccd, Some(ba), "RD to RD") {
             } else if (pbl == 8 && gap == 2 && pap) || (pbl == 8 && gap == 3) || (pbl == 8 && pap && gap < 4) {
                 self.report(Rule::rd_interrupt, Some(ba), format!("RD {gap} nCK after a BL8 read that cannot be interrupted there"));
             } else if pbl == 8 && gap == 2 && !pap {
@@ -176,15 +174,14 @@ impl Device {
     }
 
     pub(crate) fn cmd_wr(&mut self, n: u64, ba: u32, col: u32, ap: bool) {
-        if !self.column_gate(n, ba, false) || !self.col_ok(ba, col) {
+        if !self.column_gate(ba, false) || !self.col_ok(ba, col) {
             return;
         }
         let bl = self.bl();
         let tccd = self.nck("tCCD");
         if let Some((pc, pbl, pap)) = self.last_wr {
             let gap = n as i64 - pc as i64;
-            if gap < tccd {
-                self.need(Rule::tCCD, Some(pc), tccd, Some(ba), "WR to WR");
+            if !self.need(Rule::tCCD, Some(pc), tccd, Some(ba), "WR to WR") {
             } else if (pbl == 8 && gap == 3) || (pbl == 8 && pap && gap < 4) {
                 self.report(Rule::wr_interrupt, Some(ba), format!("WR {gap} nCK after a BL8 write that cannot be interrupted there"));
             } else if pbl == 8 && gap == 2 && !pap
@@ -216,7 +213,6 @@ impl Device {
             row,
             col,
             bl: bl as u32,
-            ap,
             bt: self.mr.burst_type(),
             e_ps,
             beats: vec![vec![None; 8]; lanes],
@@ -318,16 +314,24 @@ impl Device {
             self.lanes[l].state = new;
             let tck = self.tck_ps;
             match (old, new) {
-                (Some(false), Some(true)) => self.dqs_rise(l, t, p),
+                (Some(false), Some(true)) => {
+                    // a further rising edge continues the strobe: no postamble to check
+                    self.lanes[l].post_watch = None;
+                    self.dqs_rise(l, t, p)
+                }
                 (Some(true), Some(false)) => self.dqs_fall(l, t, p),
                 _ => {}
             }
             if new.is_none() || old.is_none() {
                 // strobe leaves / enters the driven state: postamble check
                 if let Some(tf) = self.lanes[l].post_watch.take() {
-                    let min = self.tm.frac("tWPST").0.unwrap_or(0) * tck / 1_000_000;
+                    let (lo, hi) = self.tm.frac("tWPST");
+                    let min = lo.unwrap_or(0) * tck / 1_000_000;
+                    let max = hi.map(|h| h * tck / 1_000_000);
                     if ((t - tf) as i64) < min {
-                        self.report(Rule::tWPST, None, format!("DQS left the postamble {} ps after the last falling edge (tWPST {min} ps)", t - tf));
+                        self.report(Rule::tWPST, None, format!("DQS left the postamble {} ps after the last falling edge (tWPST min {min} ps)", t - tf));
+                    } else if max.is_some_and(|m| (t - tf) as i64 > m) {
+                        self.report(Rule::tWPST, None, format!("DQS left the postamble {} ps after the last falling edge (tWPST max {} ps)", t - tf, max.unwrap()));
                     }
                 }
             }
@@ -415,7 +419,7 @@ impl Device {
         let Some(id) = self.lanes[l].cur else { return };
         let Some(bi) = self.writes.iter().position(|w| w.cmd_cycle == id) else { return };
         let k = self.writes[bi].next[l];
-        if k % 2 == 0 || k >= self.writes[bi].bl {
+        if k.is_multiple_of(2) || k >= self.writes[bi].bl {
             self.writes[bi].strobe_bad = true;
             self.report(Rule::wr_strobe, None, format!("extra DQS falling edge (beat {k}, lane {l})"));
             return;
@@ -523,7 +527,7 @@ impl Device {
 
     pub(crate) fn update_outputs(&mut self, h: u64) {
         self.cur_half = h;
-        if h % 2 == 0 {
+        if h.is_multiple_of(2) {
             self.expire_writes();
         }
         self.reads.retain(|r| h <= r.start_half + r.bl as u64);
@@ -539,7 +543,7 @@ impl Device {
                     let k = (h - r.start_half) as usize;
                     dq = r.data[k];
                     drive_dq = true;
-                    dqs = Some(k % 2 == 0);
+                    dqs = Some(k.is_multiple_of(2));
                 } else if h + 2 >= r.start_half && h < r.start_half && dqs.is_none() {
                     dqs = Some(false);
                 }

@@ -128,14 +128,16 @@ pub fn fast_options() -> Options {
 impl Harness {
     pub fn new(cfg: Config) -> Harness {
         let tck = cfg.tck_ps as u64;
-        let mut p = PinsIn::default();
-        p.cs_n = Bits::known(1);
-        p.ras_n = Bits::known(1);
-        p.cas_n = Bits::known(1);
-        p.we_n = Bits::known(1);
-        p.a = Bits::known(0);
-        p.ba = Bits::known(0);
-        p.odt = Bits::known(0);
+        let p = PinsIn {
+            cs_n: Bits::known(1),
+            ras_n: Bits::known(1),
+            cas_n: Bits::known(1),
+            we_n: Bits::known(1),
+            a: Bits::known(0),
+            ba: Bits::known(0),
+            odt: Bits::known(0),
+            ..PinsIn::default()
+        };
         let mut h = Harness { dev: Device::new(cfg), p, t: 0, tck, next_edge: 1, next_fall: false, reads: vec![], dqs_log: vec![], cmd_cycle: 0, shift_both: Default::default(), shift_fall: Default::default(), dll_reset_cycle: 0, pending_des: None };
         h.dev.eval(0, &h.p);
         h
@@ -475,7 +477,7 @@ impl WriteOpts {
             pre: tck,
             post: tck / 2,
             dq_lead: tck / 4,
-            dq_hold: tck / 4 + tck / 2 * 0,
+            dq_hold: tck / 4,
             fall_shift: 0,
             high_extra: 0,
             keep_low_until_extra: 0,

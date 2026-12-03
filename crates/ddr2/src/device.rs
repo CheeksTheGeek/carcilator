@@ -913,12 +913,11 @@ impl Device {
             return;
         }
         // tMRD: no command within tMRD after an MRS
-        let trfc_busy = n < self.ref_until;
         if let Some(m) = self.last_mrs {
             let nmrd = self.nck("tMRD");
             self.need(Rule::tMRD, Some(m), nmrd, None, "MRS to command");
         }
-        if trfc_busy && !matches!(cmd, Command::Illegal) {
+        if !matches!(cmd, Command::Illegal) {
             let since = self.last_ref_cycle;
             let nrfc = self.nrfc();
             self.need(Rule::tRFC, since, nrfc, None, "REF to command");
@@ -1301,7 +1300,7 @@ impl Device {
                         }
                     }
                 }
-                if n < self.ref_until {
+                {
                     let (since, nrfc) = (self.last_ref_cycle, self.nrfc());
                     self.need(Rule::tRFC, since, nrfc, None, "REF to SRE");
                 }
@@ -1458,7 +1457,7 @@ impl Device {
             return;
         }
         let Some(lr) = self.last_ref_t else { return };
-        let lim = lit("tREFI(postpone)", 9) as i64 * self.tm.trefi_ps;
+        let lim = lit("tREFI(postpone)", 9) * self.tm.trefi_ps;
         if (self.t as i64 - lr as i64) > lim {
             self.refresh_reported = true;
             let pd = matches!(self.rank, Rank::PowerDown { .. });

@@ -76,7 +76,7 @@ fn trc_equals_tras_plus_trp_for_every_bin_and_clock() {
             }
             let c = Config::new(Width::X8, Density::Gb1, b.name, tck as u32).unwrap();
             let t = Timings::resolve(&c);
-            assert_eq!(t.t("tRC").nck >= t.t("tRAS").nck + t.t("tRP").nck - 1, true, "{} {tck}", b.name);
+            assert!(t.t("tRC").nck >= t.t("tRAS").nck + t.t("tRP").nck - 1, "{} {tck}", b.name);
             assert_eq!(b.trc_ps, b.tras_ps + b.trp_ps, "{}: tRC = tRAS + tRP", b.name);
         }
     }
@@ -261,7 +261,7 @@ fn mode_register_codes() {
 
 /// A pin cell of Table 13: L, H, X (either), V (a defined level), BA / RA / CA / OP (a defined address).
 fn cell(c: &str, rnd: &mut u64) -> Bits {
-    let mut bit = |v: bool| Bits::bit(v);
+    let bit = |v: bool| Bits::bit(v);
     let r = {
         *rnd ^= *rnd << 13;
         *rnd ^= *rnd >> 7;

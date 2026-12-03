@@ -64,10 +64,10 @@ case "$FAM" in
       IFS=: read -r w b bl al il dens <<< "$m"; add "x${w}_${b#DDR2-}_bl${bl}_al${al}_il${il}_d${dens}" "$w $b DIR -b $bl -A $al -I $il -d $dens $C"
     done ;;
   ddr1)
-    # as tools/ddr1/run_all.sh: width:bin:burst length:interleave:density
+    # as tools/ddr1/run_all.sh: width:bin:burst length:interleave:density:cl x2
     C="-G NTXN=3000 -G PD_EVERY=300 -G SR_EVERY=500"
-    for m in DDR1_MATRIX_PLACEHOLDER; do
-      IFS=: read -r w b bl il dens <<< "$m"; add "x${w}_${b#DDR}_bl${bl}_il${il}_d${dens}" "$w $b DIR -b $bl -I $il -d $dens $C"
+    for m in 4:DDR400B:4:0:512:0 8:DDR400A:8:0:1024:5 8:DDR400B:4:1:1024:0 8:DDR400C:8:1:256:0 8:DDR333B:4:0:1024:5 8:DDR266A:2:0:512:4 8:DDR266B:8:0:1024:5 8:DDR200:4:0:128:5 16:DDR400B:8:0:1024:6 16:DDR333B:4:1:512:0; do
+      IFS=: read -r w b bl il dens cl <<< "$m"; add "x${w}_${b#DDR}_bl${bl}_il${il}_d${dens}_c${cl}" "$w $b DIR -b $bl -I $il -d $dens -c $cl $C"
     done ;;
   ddr4)
     C="-b 1 -G NTXN=3000 -G PD_EVERY=700 -G SR_EVERY=1100"

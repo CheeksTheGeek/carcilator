@@ -375,7 +375,6 @@ impl Harness {
         if !o.skip_preamble {
             self.at(low_at as u64, |p| {
                 p.dqs_t = Bits::known(0);
-                p.dqs_c = Bits::known(all);
             });
         }
         for (k, d) in data.iter().enumerate() {
@@ -395,7 +394,6 @@ impl Harness {
                 let when = (edge + if k % 2 == 1 { o.fall_shift } else { 0 }) as u64;
                 self.at(when, |p| {
                     p.dqs_t = Bits::known(if lvl == 1 { all } else { 0 });
-                    p.dqs_c = Bits::known(if lvl == 1 { 0 } else { all });
                 });
             }
             if let Some((gk, off)) = o.glitch
@@ -417,7 +415,6 @@ impl Harness {
         });
         self.at(release.max(dq_end as i64) as u64, |p| {
             p.dqs_t = Bits::x(2);
-            p.dqs_c = Bits::x(2);
         });
     }
 

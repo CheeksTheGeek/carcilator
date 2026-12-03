@@ -65,7 +65,7 @@ impl Bits {
 }
 
 /// Device inputs, sampled on every [`crate::Device::eval`]. Bidirectional pins (DQ, DQS, DM/RDQS) are the resolved net values
-/// (DD3); the device ignores them while it drives them itself. Pin names follow Table 1: `ck_t` = CK, `ck_c` = CK#, `dqs_t` = DQS (LDQS / UDQS), `dqs_c` = DQS# (disabled when EMR(1) A10 = 1).
+/// (DD3); the device ignores them while it drives them itself. Pin names follow Table 1: `ck_t` = CK, `ck_c` = CK#, `dqs_t` = DQS (LDQS / UDQS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PinsIn {
     pub ck_t: Bits,
@@ -79,13 +79,10 @@ pub struct PinsIn {
     pub a: Bits,
     /// BA2..BA0.
     pub ba: Bits,
-    pub odt: Bits,
     /// DQ15..DQ0 (x4: DQ3..0, x8: DQ7..0, x16: DQU7..0 = bits 15..8, DQL7..0 = bits 7..0).
     pub dq: Bits,
     /// DQS per pair: bit 0 = DQS / DQSL, bit 1 = DQSU (x16).
     pub dqs_t: Bits,
-    /// DQS# per pair.
-    pub dqs_c: Bits,
     /// DM per byte lane: bit 0 = DM (x4/x8) / LDM (x16), bit 1 = UDM. On an x8 with EMR(1) A11 = 1 the pin is RDQS (input ignored, driven on reads).
     pub dm: Bits,
 }
@@ -103,10 +100,8 @@ impl Default for PinsIn {
             we_n: Bits::x(1),
             a: Bits::x(16),
             ba: Bits::x(3),
-            odt: Bits::known(0),
             dq: Bits::x(16),
             dqs_t: Bits::x(2),
-            dqs_c: Bits::x(2),
             dm: Bits::x(2),
         }
     }
@@ -118,13 +113,6 @@ pub struct PinsOut {
     pub dq: Bits,
     pub dq_oe: u32,
     pub dqs_t: Bits,
-    pub dqs_c: Bits,
     /// Per-pair output enable of DQS / DQS#.
     pub dqs_oe: u32,
-    /// RDQS enabled (x8, EMR(1) A11): the DM pin is driven with the read strobe (`dqs_t` level) while `dqs_oe` bit 0 is set; RDQS# follows `dqs_c` when DQS# is enabled.
-    pub rdqs_on: bool,
-    /// Effective on-die termination (informational, not an electrical output): ohms per byte lane (index 0 = DQ[7:0]/DQS/DM of x4/x8 and LDQ
-    /// of x16, 1 = UDQ), 0 = Hi-Z.
-    pub rtt_dq: [u16; 2],
-    pub rtt_dqs: [u16; 2],
 }

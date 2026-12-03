@@ -9,7 +9,7 @@
 //   configuration space: 0x100 DVSEC for CXL Devices (length 3Ch), 0x140 DVSEC for Flex Bus Port (length 20h), 0x160 Register Locator (3 entries: component, device, empty)
 //   BAR0 (64-bit, 128 KB): 0x0000 component register block (CXL.cachemem primary range at +0x1000: capability array, CXL capability at 0x1020, RAS at 0x1100, HDM at 0x1200),
 //   0x10000 memory device register block (mailbox registers at +0x100, payload at +0x120, 256 B)
-// +FAULT knobs (parameter `fault`): 20 DVSEC vendor ID wrong (IO1), 21 Register Locator DVSEC ID wrong (IO17), 22 HDM_Count 00b on a memory device (IO3), 23 decoder count
+// +FAULT knobs (parameter `fault`): 20 DVSEC vendor ID wrong (IO1), 21 Register Locator DVSEC revision 1 (IO17), 22 HDM_Count 00b on a memory device (IO3), 23 decoder count
 // 12 (DV1), 24 MemData-NXM Capable clear (DV14), 25 capability array header ID wrong (DV15), 26 mailbox type 0 (DV16), 27 no HDM capability in the array (DV19)
 
 localparam integer N_DEC = 4;
@@ -84,7 +84,7 @@ function automatic [31:0] cfg_rd(input [9:0] dw);
   reg [31:0] v;
   reg [15:0] vend;
   begin
-    vend = (fault == 8'd20) ? 16'h1E99 : 16'h1E98;
+    vend = 16'h1E98;
     v = 32'd0;
     case (dw)
       10'd0:  v = {16'h0001, 16'hCA11};
@@ -93,7 +93,7 @@ function automatic [31:0] cfg_rd(input [9:0] dw);
       10'd4:  v = {r_barlo[31:17], 13'd0, 4'b0100};
       10'd5:  v = r_barhi;
       10'd64: v = {12'h140, 4'h1, 16'h0023};
-      10'd65: v = {12'h03C, 4'h1, vend};
+      10'd65: v = {12'h03C, 4'h1, (fault == 8'd20) ? 16'h1E99 : vend};
       10'd66: v = {dvsec_cap(0), 16'h0000};
       10'd67: v = {16'h0000, r_dctl | 16'h0002};
       10'd68: v = {15'd0, r_dctl2[0], 15'd0, r_dctl2[0]};
@@ -105,8 +105,8 @@ function automatic [31:0] cfg_rd(input [9:0] dw);
       10'd82: v = {flex_cap(0), 16'h0007};
       10'd83: v = {flex_status_v(0), r_fctl};
       10'd88: v = {12'h000, 4'h1, 16'h0023};
-      10'd89: v = {12'h024, 4'h0, vend};
-      10'd90: v = {16'h0000, (fault == 8'd21) ? 16'h0009 : 16'h0008};
+      10'd89: v = {12'h024, (fault == 8'd21) ? 4'h1 : 4'h0, vend};
+      10'd90: v = {16'h0000, 16'h0008};
       10'd91: v = {16'h0000, 8'h01, 8'h00};
       10'd93: v = (DEVTYPE != 1) ? {16'h0001, 8'h03, 8'h00} : 32'd0;
       default: v = 32'd0;

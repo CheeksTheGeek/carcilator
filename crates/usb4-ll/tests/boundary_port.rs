@@ -539,3 +539,77 @@ fn the_end_of_rx_compliance_mode_is_noted_only_when_the_mode_was_on() {
     q.run_until(|_| false, 2 * MS);
     assert!(!ended(&q));
 }
+
+// ---- Gen 4 Link Recovery: which Port starts it when, and the Port's own response times --------------------------------------------------------------------------
+
+fn g4_up(fa: u32, fb: u32) -> Pair {
+    let (mut a, mut b) = g4_cfgs(20);
+    a.fault = fa;
+    b.fault = fb;
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.run_until(|_| false, 100 * US);
+    p
+}
+
+fn started(p: &Pair) -> usize {
+    p.a.log.iter().filter(|(_, m)| m.contains("Link Recovery initiated")).count()
+}
+
+#[test]
+fn a_link_recovery_starts_only_from_cl0_once_and_pauses_the_transport_layer_at_once() {
+    let mut p = g4_up(0, 0);
+    assert!(p.a.rec.is_none());
+    let t = p.a.t_now;
+    p.a.initiate_recovery();
+    assert!(p.a.rec.is_some());
+    assert_eq!(started(&p), 1);
+    assert_eq!(p.a.test_tl_pause_at(), t.max(1), "the Router stops the Transport Layer Packets in the very step the recovery starts");
+    // a second request while the recovery runs starts nothing (the Port keeps its state: the same ELT_Recovery, the same pause time)
+    let sent = p.a.rec.unwrap().sent_q;
+    p.run_until(|_| false, 1 * US);
+    p.a.initiate_recovery();
+    assert_eq!(started(&p), 1);
+    assert_eq!(p.a.rec.unwrap().sent_q, sent);
+    // not from any other Adapter state than CL0
+    let mut q = g4_up(0, 0);
+    q.a.lane[0].st = AdapterState::Training;
+    q.a.initiate_recovery();
+    assert!(q.a.rec.is_none() && started(&q) == 0);
+    // the defect keeps the packets going for 100 us
+    let mut r = g4_up(fault::REC_TL_KEEPS, 0);
+    let t = r.a.t_now;
+    r.a.initiate_recovery();
+    assert_eq!(r.a.test_tl_pause_at(), t.max(1) + 100 * US);
+}
+
+#[test]
+fn the_responder_answers_the_elt_recovery_after_10_us_and_turns_its_transmitters_off_after_20_us() {
+    let mut p = g4_up(0, 0);
+    p.a.initiate_recovery();
+    assert!(p.run_until(|p| p.b.rec.is_some(), 1 * MS), "{}", p.dump());
+    let r = p.b.rec.unwrap();
+    let got = r.got.unwrap();
+    assert_eq!(r.resp_at, Some(got + 10 * US));
+    assert_eq!(r.tx_off_at, Some(got + 20 * US));
+}
+
+#[test]
+fn an_elt_recovery_is_ignored_unless_the_link_runs_at_gen_4_in_the_lanes_phase() {
+    // Gen 3 Link in CL0: the ELT_Recovery of the partner (a Port that breaks U4L-R3) does not start a recovery
+    let (a, b) = g3_cfgs(20);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 100 * MS), "{}", p.dump());
+    p.run_until(|_| false, 100 * US);
+    p.a.send_elt_recovery_unchecked();
+    p.run_until(|_| false, 200 * US);
+    assert!(p.b.rec.is_none());
+    assert!(!p.b.log.iter().any(|(_, m)| m.contains("ELT_Recovery rx")));
+    // a Gen 4 Port that is in Phase 4 (the recovery restart) does not take it either
+    let mut q = g4_up(0, 0);
+    q.b.phase = usb4_ll::port::Phase::P4;
+    q.a.send_elt_recovery_unchecked();
+    q.run_until(|_| false, 200 * US);
+    assert!(q.b.rec.is_none());
+    assert!(!q.b.log.iter().any(|(_, m)| m.contains("ELT_Recovery rx")));
+}

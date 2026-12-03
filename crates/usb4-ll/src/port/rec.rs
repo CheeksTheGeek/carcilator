@@ -197,6 +197,12 @@ impl Port {
 
 impl Port {
     /// Test hook: send an ELT_Recovery without any of the conditions of 4.4.7 (a Port that does so on a Gen 2 / Gen 3 Link breaks U4L-R3).
+    /// Test hook: the time from which Transport Layer Packets are no longer sent (0: no pause).
+    #[doc(hidden)]
+    pub fn test_tl_pause_at(&self) -> u64 {
+        self.tl_pause_at
+    }
+
     pub fn send_elt_recovery_unchecked(&mut self) {
         self.sb.send(&Txn::elt(EltKind::Recovery));
     }

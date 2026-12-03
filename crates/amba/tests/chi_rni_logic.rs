@@ -542,10 +542,11 @@ fn a_retried_request_is_resent_when_its_credit_arrives_and_not_before() {
         assert!(b.rni.errors.is_empty(), "{:?}", b.rni.errors);
         let resent: Vec<u64> = b.home.reqs.iter().zip(&b.home.req_cycles).filter(|(f, _)| !f.allow_retry).map(|(_, c)| *c).collect();
         assert_eq!((resent.len(), b.home.retry_cycles.len()), (3, 3), "grants {grants}");
-        for (r, t) in resent.iter().zip(&b.home.retry_cycles) {
-            assert!(*r >= *t + 6, "grants {grants}: the request retried at cycle {t} was resent at {r}, before its PCrdGrant (cycle {})", t + 6);
-            assert!(*r <= *t + 6 + 12, "grants {grants}: resent late: {t} -> {r}");
-        }
+        // the turnaround of the link between RetryAck and the resend is 6 cycles; a resend that has to wait for its PCrdGrant (sent 6 cycles after the RetryAck by
+        // this Home) takes 6 more. A second grant of the same PCrdType stays banked and serves the next retry at once.
+        let gaps: Vec<u64> = resent.iter().zip(&b.home.retry_cycles).map(|(r, t)| r - t).collect();
+        let want: Vec<u64> = if grants == 1 { vec![12, 12, 12] } else { vec![12, 6, 6] };
+        assert_eq!(gaps, want, "grants {grants}: cycles from the RetryAck to the resend");
         // TxnIDs count over requests and resends alike, also when a resend takes an even one
         for (k, f) in b.home.reqs.iter().enumerate() {
             assert_eq!(f.txn, (k % 1024) as u16, "grants {grants}: request {k}");

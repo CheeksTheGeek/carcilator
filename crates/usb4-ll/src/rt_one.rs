@@ -126,7 +126,7 @@ impl RtOne {
         self.mask = mask;
         self.ll = ll;
         let fwd = if self.fault == ofault::FWD_LATE { 3 * T_OB_CL1_FWD_MAX } else { T_RT_FWD_CL1 };
-        let early = if self.fault == ofault::LFPS_EARLY { 0 } else { earliest };
+        let early = if self.fault == ofault::LFPS_EARLY { earliest.saturating_sub(5 * US) } else { earliest };
         self.start_at = (t + fwd).max(early);
     }
 

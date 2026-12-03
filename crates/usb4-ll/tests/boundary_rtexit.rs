@@ -28,6 +28,14 @@ impl Tl {
             self.io[out][d][s + i][lane] = Word::lfps((i as u64 % PER) < PER / 2);
         }
     }
+    /// `cycles` whole LFPS cycles and then a high half cycle (a burst that ends in the middle of a cycle).
+    fn lfps_partial(&mut self, out: usize, d: usize, lane: usize, start_ps: u64, cycles: u64) {
+        self.lfps(out, d, lane, start_ps, cycles);
+        let s = Tl::tk(start_ps) + (cycles * PER) as usize;
+        for i in 0..(PER / 2) as usize {
+            self.io[out][d][s + i][lane] = Word::lfps(true);
+        }
+    }
     /// `count` Training Sequences on `lanes` lanes starting at `start_ps`; returns the end time.
     fn ts(&mut self, out: usize, d: usize, lanes: usize, start_ps: u64, tx: &mut [LaneTx4], kind: TsKind, value: u8, count: usize) -> u64 {
         let s = Tl::tk(start_ps);
@@ -117,10 +125,15 @@ struct P {
     own_ts3: bool,
     /// Fewer TS2 with 4h on Port B than 16.
     n_ts2_4_b: usize,
+    /// The Routers send TS2 with this Indication (4h normally).
+    rx_ts2_val: u8,
+    /// Port A's receiver sees no LFPS at all; Port A's transmitter sends no answer LFPS.
+    no_rx_a: bool,
+    no_ans_a: bool,
 }
 
 fn base(cl: u8) -> P {
-    P { cl, ans: 500 * NS, fwd: 1 * US, wake_b: 10 * US, cyc_a: 16, predata: 100 * NS, n_ts1_2: 16, n_ts2_4: 16, sw_delay: 1 * US, sw_len: 2500 * NS, off_ago: 25 * US, first_ind: 1, eq_early: false, no_ts3: false, own_ts3: false, n_ts2_4_b: 16 }
+    P { cl, ans: 500 * NS, fwd: 1 * US, wake_b: 10 * US, cyc_a: 16, predata: 100 * NS, n_ts1_2: 16, n_ts2_4: 16, sw_delay: 1 * US, sw_len: 2500 * NS, off_ago: 25 * US, first_ind: 1, eq_early: false, no_ts3: false, own_ts3: false, n_ts2_4_b: 16, rx_ts2_val: 4, no_rx_a: false, no_ans_a: false }
 }
 
 fn exit_chk(p: &P) -> LaneRtChk {
@@ -131,9 +144,13 @@ fn exit_chk(p: &P) -> LaneRtChk {
     // receivers: Router A and B send LFPS, then TS1 (1h, 2h), TS2 (4h), TS3 (5h) with their own generators
     let mut c = fresh(p.cl, t0.saturating_sub(p.off_ago));
     // Port A: the Router's LFPS lasts until the Re-timer's answer stops
-    tl.lfps(1, 1, 0, t0 + p.ans, p.cyc_a);
+    if !p.no_ans_a {
+        tl.lfps(1, 1, 0, t0 + p.ans, p.cyc_a);
+    }
     let a_end = t0 + p.ans + p.cyc_a * PER * TICK;
-    tl.lfps(0, 0, 0, t0, (a_end - t0) / (PER * TICK) + 1);
+    if !p.no_rx_a {
+        tl.lfps(0, 0, 0, t0, (a_end - t0) / (PER * TICK) + 1);
+    }
     // Port B
     let fwd_cycles = (rb - (t0 + p.fwd)) / (PER * TICK) + 1 + 16;
     tl.lfps(1, 0, 0, t0 + p.fwd, fwd_cycles);
@@ -152,7 +169,7 @@ fn exit_chk(p: &P) -> LaneRtChk {
         if p.eq_early && port == 0 {
             s += 2 * US; // the first TS2 reaches the receiver late
         }
-        s = tl.ts(0, port, 2, s, &mut rx, TsKind::Ts2, 4, 20);
+        s = tl.ts(0, port, 2, s, &mut rx, TsKind::Ts2, p.rx_ts2_val, 20);
         rx_ts3[port] = s + 16 * TICK;
         if !p.no_ts3 {
             tl.ts(0, port, 2, s, &mut rx, TsKind::Ts3, 5, 40);
@@ -346,10 +363,13 @@ struct Q {
     /// Asymmetric: the LT_SwitchAck went by this long before the first LFPS; the transmitter sends LFPS before the receiver detected any.
     ack_ago: u64,
     lfps_first: bool,
+    /// The forwarded LFPS ends in the middle of a cycle; no LFPS is forwarded at all.
+    partial: bool,
+    no_lfps: bool,
 }
 
 fn baseq(asym: bool) -> Q {
-    Q { asym, fwd: 1 * US, cycles: 24, ph0: true, predata: 100 * NS, first_ind: 1, ts2_early: false, eq_early: false, sw_delay: 1 * US, sw_len: 2500 * NS, no_ts3: false, own_ts3: false, ack_ago: 100 * US, lfps_first: false }
+    Q { asym, fwd: 1 * US, cycles: 24, ph0: true, predata: 100 * NS, first_ind: 1, ts2_early: false, eq_early: false, sw_delay: 1 * US, sw_len: 2500 * NS, no_ts3: false, own_ts3: false, ack_ago: 100 * US, lfps_first: false, partial: false, no_lfps: false }
 }
 
 fn one(q: &Q) -> LaneRtChk {
@@ -372,7 +392,11 @@ fn one(q: &Q) -> LaneRtChk {
     let lfps_end = t0 + q.fwd + q.cycles * PER * TICK;
     tl.lfps(0, 0, ll, t0, (lfps_end - t0) / (PER * TICK) + 1);
     let fstart = if q.lfps_first { t0 - 3 * US } else { t0 + q.fwd };
-    tl.lfps(1, 0, ll, fstart, q.cycles + if q.lfps_first { 80 } else { 0 });
+    if q.partial {
+        tl.lfps_partial(1, 0, ll, fstart, q.cycles);
+    } else if !q.no_lfps {
+        tl.lfps(1, 0, ll, fstart, q.cycles + if q.lfps_first { 80 } else { 0 });
+    }
     // the stream of the other direction carries the CL0s_EXIT Ordered Sets (scrambled, after a TS4 with Counter Fh)
     let mut r = LaneTx4::new(0);
     r.ts(TsKind::Ts4, 15);
@@ -547,4 +571,102 @@ fn x10_the_new_transmitter_waits_for_tactivatenewtx_and_for_lfps_on_the_new_rece
     assert!(one_ids(|q| q.ack_ago = 49 * US, true).is_empty(), "within the 1 us the forward takes anyway");
     assert_eq!(one_ids(|q| q.ack_ago = 45 * US, true), ["U4L-X10"], "the LFPS is 4 us before tActivateNewTx elapsed");
     assert!(one_ids(|q| q.lfps_first = true, true).contains(&"U4L-X10"), "LFPS before the receiver detected LFPS");
+}
+
+// ---- inputs that no earlier script reaches: each pins one condition of the observers ----------------------------------------------------------------------
+
+fn x8_hits(c: &LaneRtChk) -> usize {
+    c.hits().iter().filter(|h| h.0 == usb4_ll::rules::Rule::RtExitTrain).count()
+}
+
+#[test]
+fn x7_an_answer_without_any_lfps_on_the_receiver_is_flagged() {
+    // Port B's LFPS starts the exit; Port A answers although nothing arrived at its receiver
+    let mut p = base(1);
+    p.wake_b = 10 * US;
+    p.ans = 12 * US;
+    p.no_rx_a = true;
+    assert!(ids(&exit_chk(&p)).contains(&"U4L-X7"), "{:?}", exit_chk(&p).hits());
+}
+
+#[test]
+fn x7_tpredata_is_not_checked_on_a_transmitter_that_sent_no_lfps() {
+    let mut p = base(1);
+    p.wake_b = 40 * US;
+    p.no_ans_a = true;
+    let c = exit_chk(&p);
+    assert!(!ids(&c).contains(&"U4L-X7"), "{:?}", c.hits());
+    assert!(ids(&c).contains(&"U4L-X6"), "{:?}", c.hits());
+    let mut q = baseq(false);
+    q.no_lfps = true;
+    let c = one(&q);
+    assert!(!ids(&c).contains(&"U4L-X7"), "{:?}", c.hits());
+}
+
+#[test]
+fn x8_a_ts3_stands_in_for_the_ts2_with_4h_of_the_receiver_in_the_clock_switch_conditions() {
+    let mut p = base(1);
+    p.wake_b = 40 * US;
+    p.rx_ts2_val = 3;
+    let c = exit_chk(&p);
+    assert!(c.hits().is_empty(), "{:?}", c.hits());
+}
+
+#[test]
+fn x8_both_ports_need_16_ts2_with_4h_for_each_of_the_two_clock_switches() {
+    let mut p = base(1);
+    p.wake_b = 40 * US;
+    p.n_ts2_4_b = 15;
+    assert_eq!(x8_hits(&exit_chk(&p)), 2, "one clock switch per direction, each needs both counts");
+}
+
+#[test]
+fn x10_a_late_new_receiver_lfps_does_not_make_the_forward_late_and_the_x10_branch_is_asymmetric_only() {
+    // the LFPS comes at tActivateNewTx after the LT_SwitchAck, later than 10 us after the first LFPS cycle: not a late forward
+    let mut q = baseq(true);
+    q.ack_ago = 20 * US;
+    q.fwd = 30 * US;
+    let c = one(&q);
+    assert!(c.hits().is_empty(), "{:?}", c.hits());
+    // but 10 us after that instant it is
+    let mut q = baseq(true);
+    q.ack_ago = 20 * US;
+    q.fwd = 40 * US + 3 * TICK;
+    assert!(ids(&one(&q)).contains(&"U4L-X6"));
+    // an LFPS before the receiver detected one is X10 on an asymmetric transition and no X10 elsewhere
+    let mut q = baseq(false);
+    q.lfps_first = true;
+    assert!(!ids(&one(&q)).contains(&"U4L-X10"));
+}
+
+#[test]
+fn x7_the_one_direction_lfps_cycle_count_counts_a_cycle_that_ends_high() {
+    // 14 whole cycles and the high half of a 15th: 15 cycles started (one of tolerance), no violation of the count
+    for asym in [false, true] {
+        let mut q = baseq(asym);
+        q.partial = true;
+        q.cycles = 14;
+        let c = one(&q);
+        assert!(!c.hits().iter().any(|h| h.2.contains("LFPS stopped after")), "asym {asym}: {:?}", c.hits());
+    }
+}
+
+#[test]
+fn x7_the_one_direction_lfps_count_is_flagged_when_the_lfps_ends_not_when_forwarding_resumes() {
+    for asym in [false, true] {
+        let mut q = baseq(asym);
+        q.cycles = 14;
+        let c = one(&q);
+        let t0: u64 = 200 * US;
+        let lfps_end = t0 + q.fwd + q.cycles * PER * TICK;
+        let h = c.hits().iter().find(|h| h.0 == usb4_ll::rules::Rule::RtExitLfpsStop).expect("flagged");
+        assert!(h.1 <= lfps_end + 2 * TICK, "asym {asym}: flagged at {} ps, the LFPS ended at {} ps", h.1, lfps_end);
+    }
+}
+
+#[test]
+fn x7_the_lfps_stops_within_tstoplfps2_of_the_end_of_the_16th_cycle_to_the_cycle() {
+    // the conditions to stop held at the end of the 16th cycle after detection; tStopLFPS2 (2 us = 50.8 cycles of 39.4 ns) plus one unit of tolerance later the LFPS must be over
+    assert!(with(1, |p| p.cyc_a = 16 + 50).is_empty(), "16 + 50 cycles");
+    assert_eq!(with(1, |p| p.cyc_a = 16 + 51), ["U4L-X7"], "16 + 51 cycles");
 }

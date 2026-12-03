@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+#![allow(clippy::field_reassign_with_default)]
 //! Time synchronization accuracy (USB4 7.5, Table 7-13) measured on the time stamps of real Logical Layer Ports: the Time Sync Notification Ordered Sets of two Ports on a Link give the
 //! four time stamps of an Inversed Bi-Directional handshake (7.3.1.3), the equations of 7.4.1 give the time offset, and the offset is compared with the clocks' true offset.
 //!

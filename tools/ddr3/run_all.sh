@@ -33,7 +33,7 @@ build() {
 
 run_pass() {
   local label=$1 d=$2 pass viol
-  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" ${3:-} > "$d.run.log" 2>&1
+  prlimit --as=$((16 * 1024 * 1024 * 1024)) -- timeout "$RUN_TIMEOUT" "$d/obj/Vtb" ${3:-} > "$d.run.log" 2>&1
   pass=$(grep -m1 '^DDR3: PASS' "$d.run.log")
   viol=$(grep -m1 '^DDR3 VIOLATIONS:' "$d.run.log")
   if [ -n "$pass" ] && [ "$viol" = "DDR3 VIOLATIONS: 0" ]; then
@@ -50,7 +50,7 @@ run_long() {
 
 run_neg() {
   local label=$1 d=$2 n=$3 rule=$4 rules
-  timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n +NTXN=100 > "$d.neg$n.log" 2>&1
+  prlimit --as=$((16 * 1024 * 1024 * 1024)) -- timeout "$RUN_TIMEOUT" "$d/obj/Vtb" +NEG=$n +NTXN=100 > "$d.neg$n.log" 2>&1
   rules=$(grep -o 'DDR3 [A-Za-z_()0-9]* violated' "$d.neg$n.log" | sort -u | awk '{print $2}' | tr '\n' ' ')
   if [ "$rules" = "$rule " ]; then
     echo "negative $label NEG=$n $rule: reported exactly $rules(device): $(grep -m1 'DDR3 VIOLATION' "$d.neg$n.log" | cut -c1-200)"

@@ -9,8 +9,9 @@
 `timescale 1ps/1ps
 
 module tb;
-  parameter int NWORDS = 64;
+  parameter int NWORDS = 200;
   parameter longint WATCH_US = 4000;
+  parameter int TDQSCK_PS = 2000;       // the die's DQS-from-CK delay on reads (JESD209-4 tDQSCK 1.5 .. 3.5 ns): 2000 ps leaves the 800 ps read bits a clean sampling window at the PHY's DDR clock
   parameter int T_INIT_PS = 50000000;   // shortened RESET_n low / RESET_n high waits of the die (JESD209-4: 200 us / 2 ms); the bench waits a little longer
 
   // ---- clocks: n counts 400 ps ticks; every clock is a function of n (rises of sys, sys8x, sys8x_ddr coincide; the _90 ones are a quarter of sys8x later)
@@ -43,11 +44,36 @@ module tb;
     .user_port_native_0_wdata_data(u_wdata), .user_port_native_0_wdata_ready(u_wdata_ready), .user_port_native_0_wdata_valid(u_wdata_valid),
     .user_port_native_0_wdata_we(u_wdata_we));
 
+
+  // ---- diagnostics (off by default): +TR_FROM_PS=<t> +TR_TO_PS=<t> prints every change of the die-side command and strobe pins in the window (docs/ref/oss-ld-lpddr4.md)
+  longint tr_from = -1, tr_to = -1;
+  initial begin
+    if ($value$plusargs("TR_FROM_PS=%d", tr_from) && !$value$plusargs("TR_TO_PS=%d", tr_to)) tr_to = tr_from + 200000;
+  end
+  always @(n) begin #200; if (tr_from >= 0 && $time >= tr_from && $time <= tr_to)
+    $display("LD-TRACE t=%0t sys=%b ck=%b cs=%b ca=%b dqs_oe=%b dq_oe=%b dqs=%b dq0=%b", $time, sys_clk, clk_p, cs, ca, dqs_oe, dq_oe, dqs_o, dq_o[0]);
+  end
+
   // ---- the die: tri-state pins resolved here (the PHY has separate output / input / enable, the die has inout pins)
   wire [15:0] DQ; wire [1:0] DQS_t, DQS_c, DMI;
-  assign DQ = dq_oe ? dq_o : 16'bz;
-  assign DQS_t = dqs_oe ? dqs_o : 2'bz;
-  assign DQS_c = dqs_oe ? ~dqs_o : 2'bz;
+  // +FLIP_WR=<n>: bit 4 of DQ0..15 is inverted during the n-th write burst (the bench's data compare must catch it; the run script requires it)
+  integer flip_at = -1, nbursts = 0;
+  initial if (!$value$plusargs("FLIP_WR=%d", flip_at)) flip_at = -1;
+  always @(posedge dq_oe) nbursts <= nbursts + 1;
+  wire flip_now = dq_oe && flip_at >= 0 && nbursts == flip_at + 1;
+  assign DQ = dq_oe ? (dq_o ^ (flip_now ? 16'h0010 : 16'h0000)) : 16'bz;
+  // +DQSGATE: the pad-level DQS enable a real PHY has (diagnostic, see docs/ref/oss-ld-lpddr4.md). LPDDR4SimPHY enables the DQS pad a whole sys cycle before the data cycle
+  // and leaves the free-running strobe pattern on it (toggles in the preamble cycle and in the postamble cycle: JEDEC tDQSS / tWPRE / WR(strobe) violations of the
+  // first write). With the gate the pad is Hi-Z until 3600 ps (2.25 tCK) before the first data strobe edge, driven low from then on, carries the PHY's strobe
+  // only while dq_oe is high (the data cycle), and is released 1200 ps after the end of the data cycle. Nothing of LiteDRAM is changed.
+  logic dqs_gate = 1'b0, dqs_drv = 1'b0;
+  initial dqs_gate = $test$plusargs("DQSGATE");
+  always @(posedge dqs_oe) if (dqs_gate) begin #9600; dqs_drv = 1'b1; end
+  always @(negedge dq_oe) if (dqs_gate) begin #1200; dqs_drv = 1'b0; end
+  wire [1:0] dqs_pad = dqs_gate ? (dq_oe ? dqs_o : 2'b00) : dqs_o;
+  wire dqs_pad_oe = dqs_gate ? dqs_drv : dqs_oe;
+  assign DQS_t = dqs_pad_oe ? dqs_pad : 2'bz;
+  assign DQS_c = dqs_pad_oe ? ~dqs_pad : 2'bz;
   assign DMI = dmi_oe ? dmi_o : 2'bz;
   assign dq_i = DQ; assign dqs_i = DQS_t; assign dmi_i = DMI;
   // board pull-downs: RESET_n and CKE of the die stay low until the driver has taken the DFII under software control and asserted reset (the generated core drives
@@ -56,7 +82,7 @@ module tb;
   initial if ($test$plusargs("NOPWRGATE")) pwr_ok = 1'b1;
   wire die_reset_n = pwr_ok ? reset_n : 1'b0;
   wire die_cke = pwr_ok ? cke : 1'b0;
-  lpddr4_die #(.T_INIT1_PS(T_INIT_PS), .T_INIT3_PS(T_INIT_PS), .tDQSCK_PS(0)) die (
+  lpddr4_die #(.T_INIT1_PS(T_INIT_PS), .T_INIT3_PS(T_INIT_PS), .tDQSCK_PS(TDQSCK_PS)) die (
     .RESET_n(die_reset_n), .TEMP_C(8'd25), .CK_t_A(clk_p), .CK_c_A(~clk_p), .CKE_A(die_cke), .CS_A(cs), .CA_A(ca), .ODT_CA_A(odt), .DQ_A(DQ), .DQS_t_A(DQS_t), .DQS_c_A(DQS_c),
     .DMI_A(DMI), .ODT_STATE_A());
 
@@ -90,8 +116,11 @@ module tb;
 
   // ---- user port
   integer errors = 0, checked = 0;
-  logic [255:0] shadow [0:255];
-  logic [31:0] shadow_v [0:255];       // byte valid
+  function automatic [23:0] waddr(input integer i);   // word i of the traffic: a stride of 1031 words (prime) crosses rows and banks of the 16 MB core
+    waddr = 24'(16 + i * 1031);
+  endfunction
+  logic [255:0] shadow [0:511];
+  logic [31:0] shadow_v [0:511];       // byte valid
   logic [255:0] rdword;
   task automatic uwrite(input [23:0] a, input [255:0] d, input [31:0] we);
     @(posedge user_clk); #1; u_addr = a; u_cmd_we = 1; u_cmd_valid = 1;
@@ -124,7 +153,7 @@ module tb;
 
   logic [31:0] v;
   initial begin
-    for (int i = 0; i < 256; i++) begin shadow[i] = 256'd0; shadow_v[i] = 32'd0; end
+    for (int i = 0; i < 512; i++) begin shadow[i] = 256'd0; shadow_v[i] = 32'd0; end
     for (int i = 0; i < 16; i++) okc[i] = 0;
     repeat (20) @(posedge sys_clk);
     // ---- init_sequence() with the DFII under software control (sdram_dfii_control = 0: CKE, ODT, RESET_N from the CSR bits written below)
@@ -170,10 +199,10 @@ module tb;
         pw = pat(i, 2);
         we = (i % 4 == 3) ? ((32'(i) * 32'h9e3779b1) | 32'h1) : 32'hffffffff;
         for (int b = 0; b < 32; b++) if (we[b]) begin shadow[16 + i][8*b +: 8] = pw[8*b +: 8]; shadow_v[16 + i][b] = 1'b1; end
-        uwrite(24'(16 + i), pw, we);
+        uwrite(waddr(i), pw, we);
       end
       for (int i = 0; i < NWORDS; i++) begin
-        uread(24'(16 + i), rdword);
+        uread(waddr(i), rdword);
         for (int b = 0; b < 32; b++) if (shadow_v[16 + i][b]) begin
           checked++;
           if (rdword[8*b +: 8] !== shadow[16 + i][8*b +: 8]) begin

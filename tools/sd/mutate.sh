@@ -10,7 +10,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$(realpath "${1:?out file}")
-TARGETS=${2:-$HERE/mutation-targets.txt}
+TARGETS=$(realpath -m "${2:-$HERE/mutation-targets.txt}")
+[ -s "$TARGETS" ] || { echo "no targets file: $TARGETS"; exit 1; }
+python3 -I "$HERE/gen_mutation_targets.py" "$HERE/../.." --check || exit 1
 CORES=${3:-"1 2 3 4 5 6 7 8"}
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR outside the repository}"
 
@@ -24,7 +26,7 @@ for b in sd_rules sd_bounds sd_core sd_models; do [ -n "${BIN[$b]:-}" ] || { ech
 MARK=$OUT.mark
 run() { # run <core> <spec> <binary-name>: prints the failing test names, prefixed with the binary name
   local core=$1 spec=$2 b=$3 out rc
-  out=$(SD_MUTATE="$spec" SD_MUTATE_MARK="$MARK.$core" timeout "${MUT_TIMEOUT:-90}" taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
+  out=$(SD_MUTATE="$spec" SD_MUTATE_MARK="$MARK.$core" prlimit --as=8589934592 -- timeout "${MUT_TIMEOUT:-90}" taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
   rc=$?
   if grep -q '\.\.\. FAILED' <<<"$out"; then
     grep -o 'test [^ ]* \.\.\. FAILED' <<<"$out" | sed 's/test \(.*\) \.\.\. FAILED/\1/' | sed "s/^/$b::/"
@@ -67,3 +69,5 @@ for c in $CORES; do : >"$OUT.$idx"; worker "$c" "$idx" "$N" & idx=$((idx + 1)); 
 wait
 cat "$OUT".[0-9]* >"$OUT"
 rm -f "$OUT".[0-9]* "$MARK".*
+rows=$(grep -c . "$OUT"); echo "mutants recorded: $rows"
+[ "$rows" -gt 0 ] || { echo "no result rows"; exit 1; }

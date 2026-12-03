@@ -352,3 +352,9 @@ The expensive step is `center_module` (two sweeps of 32 probes, each probe = 3 w
 Pins for the optional CPU variant (not generated here): `pythondata-cpu-serv 111947d7ab652c28642d7ff0a528dae293ca4601`,
 `pythondata-software-picolibc 6a13ccce7c575b32c102dd9dc52178505b81fe39`,
 `pythondata-software-compiler_rt 6eb76609c9627bf26635e57c63fb22cda7115887`.
+
+## Re-run on the final tree of the OSS lane (2026-12-02)
+
+`tools/litedram/build_e2e.sh` (the `gen_f7` core, our `crates/ddr4-carc`) and `taskset -c 3-4 obj/Vtb +FAST_CAL +DDR4_FAST_INIT=500000,20000000`: **`LITEDRAM: PASS (4096 bytes checked)`**, `DDR4 VIOLATIONS: 20165`, the same rule set as the
+findings table above and nothing new: `nop_use` 17 049 (earlier run 17 193 / 17 041 NOPs in the notes: the count depends on the controller's idle cadence of the particular run), `x_cmd` 2 043 (V9: 2 045 before), `odt_low` 1 023,
+`odt_mrs` 48, `mr_tccd_l` 1, `tREFI_postpone` 1. The MIG E2E gate (`tools/mig/run_all.sh`) on the same tree: `ALL PASS`.

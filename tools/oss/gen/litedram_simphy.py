@@ -42,6 +42,30 @@ def lpddr4_pads():
     )
 
 
+def lpddr5_pads():
+    return ("lpddr5", 0,
+        Subsignal("reset_n", Pins(1)),
+        Subsignal("ck",      Pins(1)),
+        Subsignal("cs",      Pins(1)),
+        Subsignal("ca",      Pins(7)),
+        Subsignal("dq_o",    Pins(16)), Subsignal("dq_i",    Pins(16)), Subsignal("dq_oe",    Pins(1)),
+        Subsignal("wck",     Pins(2)),
+        Subsignal("rdqs_o",  Pins(2)),  Subsignal("rdqs_i",  Pins(2)),  Subsignal("rdqs_oe",  Pins(1)),
+        Subsignal("dmi_o",   Pins(2)),  Subsignal("dmi_i",   Pins(2)),  Subsignal("dmi_oe",   Pins(1)),
+    )
+
+
+def lpddr5_clocks(f, wck_ck_ratio=2, dfi_converter_ratio=1):
+    # litedram/phy/lpddr5/simsoc.py get_clocks(), unchanged
+    defs = {"phy": dfi_converter_ratio, "ck": dfi_converter_ratio, "ck_ddr": 2 * dfi_converter_ratio, "ca_ddr": 4 * dfi_converter_ratio,
+            "wck_ddr": 2 * wck_ck_ratio * dfi_converter_ratio}
+    clocks = {"sys": dict(freq_hz=f)}
+    for name, ratio in defs.items():
+        clocks[f"sys{ratio}x"] = dict(freq_hz=ratio * f)
+        clocks[f"sys{ratio}x_180"] = dict(freq_hz=ratio * f, phase_deg=180)
+    return Clocks(clocks)
+
+
 def lpddr4_clocks(f):
     return Clocks({
         "sys":          dict(freq_hz=f),
@@ -58,14 +82,25 @@ class Core(SoCCore):
         SoCCore.__init__(self, platform, clk_freq=sys_clk_freq, cpu_type=None, integrated_rom_size=0, integrated_sram_size=0,
                          with_timer=False, with_ctrl=False, with_uart=False, csr_data_width=32, ident="")
         self.submodules.crg = CRG(platform, clocks)
-        assert phy_name == "lpddr4"
-        from litedram.phy.lpddr4.simphy import LPDDR4SimPHY
-        module = litedram_modules.MT53E256M16D1(sys_clk_freq, "1:8")
-        pads = platform.request("lpddr4")
-        self.submodules.ddrphy = phy = LPDDR4SimPHY(sys_clk_freq=sys_clk_freq, aligned_reset_zero=True, masked_write=True)
-        for p in ["clk", "cke", "odt", "reset_n", "cs", "ca", "dq_o", "dqs_o", "dmi_o", "dq_oe", "dqs_oe", "dmi_oe"]:
+        if phy_name == "lpddr4":
+            from litedram.phy.lpddr4.simphy import LPDDR4SimPHY
+            module = litedram_modules.MT53E256M16D1(sys_clk_freq, "1:8")
+            pads = platform.request("lpddr4")
+            self.submodules.ddrphy = phy = LPDDR4SimPHY(sys_clk_freq=sys_clk_freq, aligned_reset_zero=True, masked_write=True)
+            outs = ["clk", "cke", "odt", "reset_n", "cs", "ca", "dq_o", "dqs_o", "dmi_o", "dq_oe", "dqs_oe", "dmi_oe"]
+            ins = ["dq_i", "dqs_i", "dmi_i"]
+        else:
+            # the LPDDR5 simulation SoC (litedram/phy/lpddr5/simsoc.py) with 1:1 DFI (no rate converter), WCK:CK 2:1: its example module and PHY unchanged
+            from litedram.phy.lpddr5.simphy import LPDDR5SimPHY
+            from litedram.phy.lpddr5.simsoc import LPDDR5ExampleModule
+            module = LPDDR5ExampleModule(sys_clk_freq, "1:1")
+            pads = platform.request("lpddr5")
+            self.submodules.ddrphy = phy = LPDDR5SimPHY(sys_clk_freq=sys_clk_freq, aligned_reset_zero=True, masked_write=True, wck_ck_ratio=2)
+            outs = ["ck", "cs", "ca", "dq_o", "wck", "rdqs_o", "dmi_o", "reset_n", "dq_oe", "rdqs_oe", "dmi_oe"]
+            ins = ["dq_i", "rdqs_i", "dmi_i"]
+        for p in outs:
             self.comb += getattr(pads, p).eq(getattr(phy.pads, p))
-        for p in ["dq_i", "dqs_i", "dmi_i"]:
+        for p in ins:
             self.comb += getattr(phy.pads, p).eq(getattr(pads, p))
         settings = ControllerSettings()
         settings.auto_precharge = False
@@ -95,14 +130,14 @@ class Core(SoCCore):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--phy", default="lpddr4", choices=("lpddr4",))
+    ap.add_argument("--phy", default="lpddr4", choices=("lpddr4", "lpddr5"))
     ap.add_argument("--sys-mhz", type=float, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--name", default="litedram_core")
     a = ap.parse_args()
     f = a.sys_mhz * 1e6
-    clocks = lpddr4_clocks(f)
-    io = [lpddr4_pads()]
+    clocks = lpddr4_clocks(f) if a.phy == "lpddr4" else lpddr5_clocks(f)
+    io = [lpddr4_pads() if a.phy == "lpddr4" else lpddr5_pads()]
     platform = Platform(io, clocks)
     soc = Core(platform, clocks, a.phy, f)
     builder = Builder(soc, output_dir=a.out, compile_gateware=False, compile_software=False, generate_doc=False, csr_csv=os.path.join(a.out, "csr.csv"))

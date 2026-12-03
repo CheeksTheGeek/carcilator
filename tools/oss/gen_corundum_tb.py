@@ -9,7 +9,7 @@ GTY wrapper and the board pins, none of which a simulation without vendor models
 boundary (its cocotb testbench wraps it, tb/fpga_core/test_fpga_core.v). This testbench does what the top-level does at that boundary:
 - PCIe: the shell (module `pcie4_uscale_plus_0`) is wired to the core's RQ/RC/CQ/CC, sequence-number, cfg_fc, cfg_mgmt and MSI-X ports
   exactly as fpga_au200.v does (pcie_tfc_*_av: the low two bits);
-- Ethernet: the CMAC ports (`qsfp_tx_*` / `qsfp_rx_*`, MAC-level AXI4-Stream) are STUBBED: each channel's TX stream is looped back to its RX
+- Ethernet (CMAC designs): the CMAC ports (`qsfp_tx_*` / `qsfp_rx_*`, MAC-level AXI4-Stream) are STUBBED: each channel's TX stream is looped back to its RX
   stream (tready high, no timestamps, link status up), the DRP, module-present and interrupt pins idle;
 - clocks and resets: the MAC clock (322.265625 MHz), the PTP clock (156.25 MHz) and sample clock (125 MHz) are free-running testbench
   clocks with a reset pulse; DDR / HBM / CMS interfaces are tied idle (their ENABLE parameters are 0 / the CMS slave never answers).
@@ -91,7 +91,9 @@ def main():
          '`timescale 1ps/1ps', 'module tb;']
     for n, v in params:
         L.append(f'  localparam {n} = {over.get(n, v)};')
-    L.append('  localparam MAC_HALF_PS = 1552; localparam PTP_HALF_PS = 3200; localparam SMP_HALF_PS = 4000;')
+    # the XGMII design (fpga_25g: qsfp_txd / qsfp_rxd, 64 bits per channel at 156.25 MHz = 10 Gb/s) clocks its Ethernet ports with the XGMII clock; the CMAC design with 322.265625 MHz
+    xg = 'qsfp_txd' in names
+    L.append(f'  localparam MAC_HALF_PS = {3200 if xg else 1552}; localparam PTP_HALF_PS = 3200; localparam SMP_HALF_PS = 4000;')
     L += ['  reg refclk = 1\'b0; always #5000 refclk = ~refclk;',
           '  reg perst_n = 1\'b0; initial #100000 perst_n = 1\'b1;',
           '  reg ptp_clk_r = 1\'b0; always #PTP_HALF_PS ptp_clk_r = ~ptp_clk_r;',
@@ -137,12 +139,14 @@ def main():
             continue
         if n in ('qsfp_tx_ptp_ts', 'qsfp_tx_ptp_ts_tag', 'qsfp_tx_ptp_ts_valid'):
             continue   # driven by the CMAC stub below
+        if xg and n in ('qsfp_rxd', 'qsfp_rxc', 'qsfp_rx_status', 'qsfp_rx_error_count'):
+            continue   # driven by the link partner (PCS of the XGMII design + our model) below
         if n in CORE_SPECIAL:
             e = CORE_SPECIAL[n]
         elif n.startswith('qsfp_tx_clk') or n.startswith('qsfp_rx_clk') or n.startswith('qsfp_drp_clk'):
-            e = '{QSFP_CNT{mac_clk}}'
+            e = '{%s{mac_clk}}' % ('CH_CNT' if xg and not n.startswith('qsfp_drp') else 'QSFP_CNT')
         elif n in ('qsfp_tx_rst', 'qsfp_rx_rst', 'qsfp_drp_rst'):
-            e = '{QSFP_CNT{mac_rst}}'
+            e = '{%s{mac_rst}}' % ('CH_CNT' if xg and n != 'qsfp_drp_rst' else 'QSFP_CNT')
         elif n == 'qsfp_tx_axis_tready':
             e = '{QSFP_CNT{1\'b1}}'
         elif n in ('qsfp_rx_axis_tdata', 'qsfp_rx_axis_tkeep', 'qsfp_rx_axis_tvalid', 'qsfp_rx_axis_tlast'):
@@ -152,21 +156,35 @@ def main():
         else:
             e = "'0"
         L.append(f'  assign {n} = {e};')
-    # the CMAC's TX timestamp interface (PTP_TS_ENABLE: a TX completion waits for it): per channel, at the end of each frame return the tag the
-    # frame carried in tx_axis_tuser[16:1] (as cmac_gty_wrapper.v feeds it to the CMAC IP, tx_ptp_tag_field_in) with a free-running timestamp
-    L += ['  genvar ch;', '  generate for (ch = 0; ch < QSFP_CNT; ch = ch + 1) begin : mac_stub',
-          '    reg in_frame = 1\'b0; reg [15:0] tag_r = 16\'d0; reg [15:0] tag_q = 16\'d0; reg ts_v = 1\'b0; reg [79:0] now_r = 80\'d0;',
-          '    wire v = qsfp_tx_axis_tvalid[ch]; wire l = qsfp_tx_axis_tlast[ch]; wire [15:0] t = qsfp_tx_axis_tuser[ch*17+1 +: 16];',
-          '    always @(posedge mac_clk) begin',
-          '      now_r <= now_r + 80\'d65536; ts_v <= 1\'b0;',
-          '      if (v) begin',
-          '        if (!in_frame) tag_r <= t;',
-          '        in_frame <= !l;',
-          '        if (l) begin ts_v <= 1\'b1; tag_q <= in_frame ? tag_r : t; end',
-          '      end',
-          '    end',
-          '    assign qsfp_tx_ptp_ts_valid[ch] = ts_v;', '    assign qsfp_tx_ptp_ts_tag[ch*16 +: 16] = tag_q;', '    assign qsfp_tx_ptp_ts[ch*80 +: 80] = now_r;',
-          '  end endgenerate']
+    if not xg:
+        # the CMAC's TX timestamp interface (PTP_TS_ENABLE: a TX completion waits for it): per channel, at the end of each frame return the tag the
+        # frame carried in tx_axis_tuser[16:1] (as cmac_gty_wrapper.v feeds it to the CMAC IP, tx_ptp_tag_field_in) with a free-running timestamp
+        L += ['  genvar ch;', '  generate for (ch = 0; ch < QSFP_CNT; ch = ch + 1) begin : mac_stub',
+              '    reg in_frame = 1\'b0; reg [15:0] tag_r = 16\'d0; reg [15:0] tag_q = 16\'d0; reg ts_v = 1\'b0; reg [79:0] now_r = 80\'d0;',
+              '    wire v = qsfp_tx_axis_tvalid[ch]; wire l = qsfp_tx_axis_tlast[ch]; wire [15:0] t = qsfp_tx_axis_tuser[ch*17+1 +: 16];',
+              '    always @(posedge mac_clk) begin',
+              '      now_r <= now_r + 80\'d65536; ts_v <= 1\'b0;',
+              '      if (v) begin',
+              '        if (!in_frame) tag_r <= t;',
+              '        in_frame <= !l;',
+              '        if (l) begin ts_v <= 1\'b1; tag_q <= in_frame ? tag_r : t; end',
+              '      end',
+              '    end',
+              '    assign qsfp_tx_ptp_ts_valid[ch] = ts_v;', '    assign qsfp_tx_ptp_ts_tag[ch*16 +: 16] = tag_q;', '    assign qsfp_tx_ptp_ts[ch*80 +: 80] = now_r;',
+              '  end endgenerate']
+    else:
+        # Ethernet: every channel's XGMII goes through corundum's own 10GBASE-R PCS (eth_phy_10g: 64b/66b encoder + scrambler, block lock, BER monitor, descrambler, decoder) to the
+        # block interface, where our link partner (crates/eth-carc EthNicPartner: PCS checker, XGMII and MAC checkers, frame echo through our PCS transmitter) takes over
+        L += ['  genvar ch;', '  generate for (ch = 0; ch < CH_CNT; ch = ch + 1) begin : nic',
+              '    wire [63:0] stx_d; wire [1:0] stx_h; wire [63:0] srx_d; wire [1:0] srx_h; wire slip; wire [31:0] pviol;',
+              '    eth_phy_10g #(.DATA_WIDTH(64), .CTRL_WIDTH(8), .HDR_WIDTH(2), .BIT_REVERSE(0), .SCRAMBLER_DISABLE(0), .PRBS31_ENABLE(0)) phy (',
+              '      .rx_clk(mac_clk), .rx_rst(mac_rst), .tx_clk(mac_clk), .tx_rst(mac_rst),',
+              '      .xgmii_txd(qsfp_txd[ch*64 +: 64]), .xgmii_txc(qsfp_txc[ch*8 +: 8]), .xgmii_rxd(qsfp_rxd[ch*64 +: 64]), .xgmii_rxc(qsfp_rxc[ch*8 +: 8]),',
+              '      .serdes_tx_data(stx_d), .serdes_tx_hdr(stx_h), .serdes_rx_data(srx_d), .serdes_rx_hdr(srx_h), .serdes_rx_bitslip(slip), .serdes_rx_reset_req(),',
+              '      .tx_bad_block(), .rx_error_count(qsfp_rx_error_count[ch*7 +: 7]), .rx_bad_block(), .rx_sequence_error(), .rx_block_lock(), .rx_high_ber(),',
+              '      .rx_status(qsfp_rx_status[ch]), .cfg_tx_prbs31_enable(qsfp_cfg_tx_prbs31_enable[ch]), .cfg_rx_prbs31_enable(qsfp_cfg_rx_prbs31_enable[ch]));',
+              '    eth_nic_partner #(.MISALIGN(13), .EXPECT_LEN(1028)) part (.clk(mac_clk), .blk_hdr(stx_h), .blk_data(stx_d), .bitslip(slip), .hdr(srx_h), .data(srx_d), .viol(pviol));',
+              '  end endgenerate']
     L.append('  fpga_core #(')
     L.append(',\n'.join(f'    .{n}({n})' for n, _ in params))
     L.append('  ) core (')

@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The frame schedules of the Ethernet end-to-end runs: ONE source for the SystemVerilog reference (tools/eth/gen_shell.py turns it into rtl/eth_ref/eth_sched.svh)
+# and the Rust models (crates/eth/src/sched.rs include_str!s it).
+#
+# [A] / [B]: the two stations of a run (A sends to B, B to A). One row per frame: KIND TAGS LEN GAP
+#   KIND  D  data frame, EtherType 0x0800, LEN client data octets (the MAC pads to 64)
+#         L  data frame whose Length/Type field is the length LEN (3.2.6 a)
+#         P  PAUSE frame (Annex 31B), LEN = pause_time in quanta
+#         F  PFC frame (Annex 31D), LEN = priority_enable_vector, time[n] = 16 (n + 1)
+#         G  PTP-like data frame of 802.1AS type 0x88F7 with LEN client data octets (used by the timestamp runs)
+#   TAGS  0 none, 1 one customer tag (0x8100; PCP = index mod 8, VID = 100 + index), 2 service + customer tag (0x88A8 outer, 0x8100 inner)
+#   GAP   idle octets inserted beyond the 12-octet minimum before this frame
+# Payload octet j of frame i of station s is (i * 37 + j * 11 + s) mod 256, s = 0x0A for A, 0x0B for B. A = 02-00-00-00-00-0A, B = 02-00-00-00-00-0B.
+[A]
+D 0 46 0
+D 0 1500 3
+D 0 0 0
+D 1 1500 5
+D 2 1500 0
+D 0 1982 0
+L 0 100 1
+L 0 20 0
+D 0 1000 0
+D 1 200 0
+D 1 100 0
+D 1 100 0
+D 1 100 0
+D 0 61 17
+D 0 500 0
+D 1 300 0
+[B]
+D 0 64 0
+P 0 40 0
+F 0 8 0
+D 0 300 0
+D 0 46 0
+#
+# [PA] / [PB]: the PTP run at the XGMII (A is the master, B the slave); [PM]: the PTP run at the GMII / MII (station A only). Kinds (LEN unused, TAGS 0):
+#   S  one-step Sync (originTimestamp = the time of the timestamp point, the sub-nanosecond part in the correctionField)
+#   T  two-step Sync (twoStepFlag, originTimestamp 0)          U  Follow_Up of the preceding T (preciseOriginTimestamp = the time of that Sync's timestamp point)
+#   Q  Delay_Req                                                R  Delay_Resp to the oldest unanswered Delay_Req received (receiveTimestamp = its timestamp point at this station)
+# Message fields: sourcePortIdentity clock 00-1B-19-FF-FE-00-00-0X port 1 (X = 1 for A, 2 for B), sequenceId = the row index, domain 0, versionPTP 2.1, controlField 0.
+[PA]
+S 0 0 0
+T 0 0 0
+U 0 0 0
+R 0 0 0
+S 0 0 3
+T 0 0 0
+U 0 0 0
+[PB]
+Q 0 0 0
+Q 0 0 40
+[PM]
+S 0 0 0
+T 0 0 0
+U 0 0 0
+S 0 0 5
+T 0 0 0
+U 0 0 0

@@ -116,3 +116,5 @@ tools/usb4/__pycache__/
 __pycache__/
 crates/usbclass-carc/Cargo.toml
 crates/usbclass-carc/Cargo.lock
+crates/eth-carc/Cargo.toml
+crates/eth-carc/Cargo.lock

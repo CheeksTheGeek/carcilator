@@ -1,0 +1,154 @@
+D1.pre	lim:D1.pre:+1	killed	mdio::preamble_of_32_ones_is_required 
+D1.pre	lim:D1.pre:-1	killed	mdio::preamble_of_32_ones_is_required 
+D4.setup	lim:D4.setup:+1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+D4.setup	lim:D4.setup:-1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+D5.hold	lim:D5.hold:+1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+D5.hold	lim:D5.hold:-1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+D6.delay	lim:D6.delay:+1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+D6.delay	lim:D6.delay:-1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+D7.period	lim:D7.period:+1	killed	mdio::mdc_period_high_and_low_time_are_exact mdio::opcode_and_turnaround mdio::preamble_of_32_ones_is_required mdio::station_setup_hold_and_phy_delay_are_exact mdio::the_script_runs_clean_and_every_read_is_answered 
+D7.period	lim:D7.period:-1	killed	mdio::mdc_period_high_and_low_time_are_exact 
+D8.high	lim:D8.high:+1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+D8.high	lim:D8.high:-1	killed	mdio::mdc_period_high_and_low_time_are_exact 
+D8.low	lim:D8.low:+1	killed	mdio::mdc_period_high_and_low_time_are_exact 
+D8.low	lim:D8.low:-1	killed	mdio::mdc_period_high_and_low_time_are_exact 
+ETH-D1	off:ETH-D1	killed	mdio::preamble_of_32_ones_is_required 
+ETH-D2	off:ETH-D2	killed	mdio::opcode_and_turnaround 
+ETH-D3	off:ETH-D3	killed	mdio::opcode_and_turnaround 
+ETH-D4	off:ETH-D4	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+ETH-D5	off:ETH-D5	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
+ETH-D6	off:ETH-D6	killed	mdio::mdc_period_high_and_low_time_are_exact mdio::station_setup_hold_and_phy_delay_are_exact 
+ETH-D7	off:ETH-D7	killed	mdio::mdc_period_high_and_low_time_are_exact 
+ETH-D8	off:ETH-D8	killed	mdio::mdc_period_high_and_low_time_are_exact 
+ETH-G1	off:ETH-G1	killed	xmii::gmii_clock_rules_are_exact 
+ETH-G2	off:ETH-G2	killed	xmii::gmii_clock_rules_are_exact 
+ETH-G3	off:ETH-G3	killed	xmii::gmii_clock_rules_are_exact 
+ETH-G4	off:ETH-G4	killed	xmii::gmii_setup_and_hold_are_exact 
+ETH-G5	off:ETH-G5	killed	xmii::gmii_setup_and_hold_are_exact 
+ETH-G6	off:ETH-G6	killed	xmii::gmii_tx_er_without_tx_en 
+ETH-I1	off:ETH-I1	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+ETH-I2	off:ETH-I2	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+ETH-I3	off:ETH-I3	killed	xmii::mii_clock_to_output_is_exact 
+ETH-I4	off:ETH-I4	killed	xmii::mii_odd_nibble_and_tx_er_encodings 
+ETH-I5	off:ETH-I5	killed	xmii::mii_odd_nibble_and_tx_er_encodings 
+ETH-I6	off:ETH-I6	killed	xmii::mii_receive_setup_and_hold_are_exact 
+ETH-I7	off:ETH-I7	killed	xmii::mii_receive_setup_and_hold_are_exact 
+ETH-M1	off:ETH-M1	killed	mac::preamble_and_sfd 
+ETH-M10	off:ETH-M10	killed	mac::mac_control_formats 
+ETH-M11	off:ETH-M11	killed	mac::mac_control_formats 
+ETH-M12	off:ETH-M12	killed	mac::mac_control_formats 
+ETH-M13	off:ETH-M13	killed	mac::mac_control_formats 
+ETH-M14	off:ETH-M14	killed	mac::mac_control_formats 
+ETH-M15	off:ETH-M15	killed	mac::pause_window_to_the_picosecond 
+ETH-M16	off:ETH-M16	killed	mac::pause_window_to_the_picosecond 
+ETH-M17	off:ETH-M17	killed	mac::vlan_rules 
+ETH-M18	off:ETH-M18	killed	mac::vlan_rules 
+ETH-M2	off:ETH-M2	killed	mac::preamble_and_sfd 
+ETH-M3	off:ETH-M3	killed	mac::size_limits_at_the_limit 
+ETH-M4	off:ETH-M4	killed	mac::size_limits_at_the_limit 
+ETH-M5	off:ETH-M5	killed	mac::fcs_and_length_type 
+ETH-M6	off:ETH-M6	killed	mac::fcs_and_length_type 
+ETH-M7	off:ETH-M7	killed	mac::fcs_and_length_type 
+ETH-M8	off:ETH-M8	killed	mac::fcs_and_length_type 
+ETH-M9	off:ETH-M9	killed	mac::gap_is_exact_to_the_picosecond 
+ETH-P1	off:ETH-P1	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
+ETH-P10	off:ETH-P10	na	
+ETH-P2	off:ETH-P2	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs::scrambler_window_is_sixteen_blocks 
+ETH-P3	off:ETH-P3	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
+ETH-P4	off:ETH-P4	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
+ETH-P5	off:ETH-P5	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
+ETH-P6	off:ETH-P6	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
+ETH-P7	off:ETH-P7	killed	pcs::a_wrong_scrambler_is_one_violation_on_an_idle_line pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs::scrambler_window_is_sixteen_blocks 
+ETH-P8	off:ETH-P8	na	
+ETH-P9	off:ETH-P9	na	
+ETH-T1	off:ETH-T1	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-T2	off:ETH-T2	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
+ETH-T3	off:ETH-T3	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
+ETH-T4	off:ETH-T4	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
+ETH-T5	off:ETH-T5	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-T6	off:ETH-T6	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::timestamp_tolerance_is_exact_to_the_picosecond 
+ETH-T7	off:ETH-T7	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
+ETH-T8	off:ETH-T8	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
+ETH-U1	off:ETH-U1	killed	mdio::every_rule_is_covered_and_unknown_pins_are_reported xmii::gmii_every_rule_is_covered_and_unknown_pins_are_reported xmii::mii_every_rule_is_covered_and_unknown_pins_are_reported 
+ETH-X1	off:ETH-X1	killed	xgmii::control_codes_of_table_46_3 xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-X10	off:ETH-X10	killed	xgmii::link_fault_response_of_the_transmitter 
+ETH-X2	off:ETH-X2	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-X3	off:ETH-X3	killed	xgmii::control_codes_of_table_46_3 xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-X4	off:ETH-X4	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-X5	off:ETH-X5	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-X6	off:ETH-X6	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it xgmii::sequence_ordered_sets 
+ETH-X7	off:ETH-X7	killed	xgmii::deficit_idle_count_is_bounded_by_three xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-X8	off:ETH-X8	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it xgmii::receive_side_minimum_gap_is_five_octets 
+ETH-X9	off:ETH-X9	killed	xgmii::link_fault_response_of_the_transmitter 
+G1.max	lim:G1.max:+1	killed	xmii::gmii_clock_rules_are_exact 
+G1.max	lim:G1.max:-1	killed	xmii::gmii_clock_rules_are_exact 
+G1.min	lim:G1.min:+1	killed	xmii::gmii_clock_rules_are_exact 
+G1.min	lim:G1.min:-1	killed	xmii::gmii_clock_rules_are_exact 
+G2.ppm	lim:G2.ppm:+1	killed	xmii::gmii_clock_rules_are_exact 
+G2.ppm	lim:G2.ppm:-1	killed	xmii::gmii_clock_rules_are_exact 
+G3.high	lim:G3.high:+1	killed	xmii::gmii_clock_rules_are_exact 
+G3.high	lim:G3.high:-1	killed	xmii::gmii_clock_rules_are_exact 
+G3.low	lim:G3.low:+1	killed	xmii::gmii_clock_rules_are_exact 
+G3.low	lim:G3.low:-1	killed	xmii::gmii_clock_rules_are_exact 
+G4.setup	lim:G4.setup:+1	killed	xmii::gmii_setup_and_hold_are_exact 
+G4.setup	lim:G4.setup:-1	killed	xmii::gmii_setup_and_hold_are_exact 
+G5.hold	lim:G5.hold:+1	killed	xmii::gmii_setup_and_hold_are_exact 
+G5.hold	lim:G5.hold:-1	killed	xmii::gmii_setup_and_hold_are_exact 
+I1.ppm	lim:I1.ppm:+1	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+I1.ppm	lim:I1.ppm:-1	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+I2.max_pct	lim:I2.max_pct:+1	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+I2.max_pct	lim:I2.max_pct:-1	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+I2.min_pct	lim:I2.min_pct:+1	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+I2.min_pct	lim:I2.min_pct:-1	killed	xmii::mii_clock_frequency_and_duty_are_exact 
+I3.max_ps	lim:I3.max_ps:+1	killed	xmii::mii_clock_to_output_is_exact 
+I3.max_ps	lim:I3.max_ps:-1	killed	xmii::mii_clock_to_output_is_exact 
+I6.setup_ps	lim:I6.setup_ps:+1	killed	xmii::mii_receive_setup_and_hold_are_exact 
+I6.setup_ps	lim:I6.setup_ps:-1	killed	xmii::mii_receive_setup_and_hold_are_exact 
+I7.hold_ps	lim:I7.hold_ps:+1	killed	xmii::mii_receive_setup_and_hold_are_exact 
+I7.hold_ps	lim:I7.hold_ps:-1	killed	xmii::mii_receive_setup_and_hold_are_exact 
+M1.len	lim:M1.len:+1	killed	mac::clean_frames_of_every_size_class_pass mac::fcs_and_length_type mac::gap_is_exact_to_the_picosecond mac::mac_control_formats mac::pause_window_to_the_picosecond mac::preamble_and_sfd mac::size_limits_at_the_limit mac::vlan_rules 
+M1.len	lim:M1.len:-1	killed	mac::clean_frames_of_every_size_class_pass mac::fcs_and_length_type mac::gap_is_exact_to_the_picosecond mac::mac_control_formats mac::pause_window_to_the_picosecond mac::preamble_and_sfd mac::size_limits_at_the_limit mac::vlan_rules 
+M10.len	lim:M10.len:+1	killed	mac::mac_control_formats mac::pause_window_to_the_picosecond 
+M10.len	lim:M10.len:-1	killed	mac::mac_control_formats mac::pause_window_to_the_picosecond 
+M15.react_quanta	lim:M15.react_quanta:+1	killed	mac::pause_window_to_the_picosecond 
+M15.react_quanta	lim:M15.react_quanta:-1	killed	mac::pause_window_to_the_picosecond 
+M3.min	lim:M3.min:+1	killed	mac::clean_frames_of_every_size_class_pass mac::fcs_and_length_type mac::gap_is_exact_to_the_picosecond mac::mac_control_formats mac::pause_window_to_the_picosecond mac::preamble_and_sfd mac::size_limits_at_the_limit 
+M3.min	lim:M3.min:-1	killed	mac::size_limits_at_the_limit 
+M4.basic	lim:M4.basic:+1	killed	mac::size_limits_at_the_limit 
+M4.basic	lim:M4.basic:-1	killed	mac::fcs_and_length_type mac::size_limits_at_the_limit 
+M4.envelope	lim:M4.envelope:+1	killed	mac::size_limits_at_the_limit 
+M4.envelope	lim:M4.envelope:-1	killed	mac::size_limits_at_the_limit 
+M4.qtagged	lim:M4.qtagged:+1	killed	mac::size_limits_at_the_limit 
+M4.qtagged	lim:M4.qtagged:-1	killed	mac::size_limits_at_the_limit 
+M6.max_len	lim:M6.max_len:+1	killed	mac::fcs_and_length_type 
+M6.max_len	lim:M6.max_len:-1	killed	mac::fcs_and_length_type 
+M9.bits	lim:M9.bits:+1	killed	mac::clean_frames_of_every_size_class_pass mac::gap_is_exact_to_the_picosecond 
+M9.bits	lim:M9.bits:-1	killed	mac::gap_is_exact_to_the_picosecond 
+P10.first	lim:P10.first:+1	killed	pcs::test_pattern_generator_and_checker 
+P10.first	lim:P10.first:-1	killed	pcs::test_pattern_generator_and_checker 
+P7.run	lim:P7.run:+1	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs::scrambler_window_is_sixteen_blocks 
+P7.run	lim:P7.run:-1	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs::scrambler_window_is_sixteen_blocks 
+P7.window	lim:P7.window:+1	killed	pcs::scrambler_window_is_sixteen_blocks 
+P7.window	lim:P7.window:-1	killed	pcs::scrambler_window_is_sixteen_blocks 
+P8.sh_cnt	lim:P8.sh_cnt:+1	killed	pcs::block_lock_state_diagram_at_its_limits pcs::rx_status_combines_lock_and_ber 
+P8.sh_cnt	lim:P8.sh_cnt:-1	killed	pcs::block_lock_state_diagram_at_its_limits 
+P8.sh_invalid	lim:P8.sh_invalid:+1	killed	pcs::block_lock_state_diagram_at_its_limits pcs::rx_status_combines_lock_and_ber 
+P8.sh_invalid	lim:P8.sh_invalid:-1	killed	pcs::block_lock_state_diagram_at_its_limits 
+P9.ber_cnt	lim:P9.ber_cnt:+1	killed	pcs::ber_monitor_at_its_limits 
+P9.ber_cnt	lim:P9.ber_cnt:-1	killed	pcs::ber_monitor_at_its_limits 
+T3.len	lim:T3.len:+1	killed	ptp::clean_one_step_two_step_and_delay_exchange_checks_clean ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::header_field_rules_one_by_one ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
+T3.len	lim:T3.len:-1	killed	ptp::clean_one_step_two_step_and_delay_exchange_checks_clean ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::header_field_rules_one_by_one ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
+T6.tol_ps	lim:T6.tol_ps:+1	killed	ptp::timestamp_tolerance_is_exact_to_the_picosecond 
+T6.tol_ps	lim:T6.tol_ps:-1	killed	ptp::timestamp_tolerance_is_exact_to_the_picosecond 
+X7.dic	lim:X7.dic:+1	killed	xgmii::deficit_idle_count_is_bounded_by_three xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+X7.dic	lim:X7.dic:-1	killed	xgmii::deficit_idle_count_is_bounded_by_three 
+X7.ifg	lim:X7.ifg:+1	killed	xgmii::deficit_idle_count_is_bounded_by_three 
+X7.ifg	lim:X7.ifg:-1	killed	xgmii::deficit_idle_count_is_bounded_by_three xgmii::every_rule_has_a_negative_that_reports_exactly_it 
+X8.min	lim:X8.min:+1	killed	xgmii::receive_side_minimum_gap_is_five_octets 
+X8.min	lim:X8.min:-1	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it xgmii::receive_side_minimum_gap_is_five_octets 
+X9.cols	lim:X9.cols:+1	killed	xgmii::link_fault_state_diagram 
+X9.cols	lim:X9.cols:-1	killed	xgmii::link_fault_state_diagram 
+X9.react	lim:X9.react:+1	killed	xgmii::link_fault_response_of_the_transmitter 
+X9.react	lim:X9.react:-1	killed	xgmii::link_fault_response_of_the_transmitter 
+X9.seq	lim:X9.seq:+1	killed	xgmii::link_fault_response_of_the_transmitter xgmii::link_fault_state_diagram 
+X9.seq	lim:X9.seq:-1	killed	xgmii::link_fault_response_of_the_transmitter xgmii::link_fault_state_diagram 

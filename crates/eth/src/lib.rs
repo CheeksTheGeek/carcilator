@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Ethernet models, written from IEEE Std 802.3-2022 (with Cor 1-2024), IEEE Std 802.1Q-2022 (VLAN tags, PFC) and IEEE Std 1588-2019 (see
+//! `docs/ref/eth/README.md` for the sources, every interpretation and every "defined here" choice; the rule catalogue is `docs/ref/eth/rules.md`).
+//! Pure Rust, simulator independent.
+//!
+//! * [`crc`], [`frame`]: the FCS, MAC frames, VLAN / QinQ tags, PAUSE and PFC frame builders.
+//! * [`mac`]: the frame-level MAC checker (sizes, FCS, gap, MAC Control, PAUSE / PFC obedience); half-duplex is out of scope.
+//!
+//! Time is picoseconds ([`Ps`]); the pin-level models follow the time contract of `periph`.
+
+pub mod crc;
+pub mod frame;
+pub mod gmii;
+pub mod mac;
+pub mod mdio;
+pub mod mii;
+pub mod mutation;
+pub mod pcs;
+pub mod ptp;
+pub mod rules;
+pub mod sched;
+pub mod xgmii;
+
+pub use periph::{MS, NS, Ps, Rng, US, Violation};

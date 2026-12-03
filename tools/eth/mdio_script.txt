@@ -1,0 +1,30 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The management transactions of the MDIO end-to-end run: ONE source for the SystemVerilog station (tools/eth/gen_shell.py turns it into rtl/eth_ref/eth_mdio_script.svh) and
+# the Rust monitor (crates/eth/src/mdio.rs include_str!s it). Columns: C45 OP PHY REG DATA (hexadecimal DATA). C45 = 0: Clause 22 frame (OP 1 write, 2 read), REG a register
+# address; C45 = 1: Clause 45 frame (OP 0 address, 1 write, 3 read, 2 post-read-increment-address), REG the DEVAD. For a read DATA is what the PHY (MdioPhy, PHYAD 5) must
+# answer; for a write or an address frame it is the data sent. All with the PHY inputs link = 1, block lock = 1, high BER = 0.
+0 2 5 2 4554
+0 2 5 3 4801
+0 2 5 0 2100
+0 1 5 16 A55A
+0 2 5 16 A55A
+0 1 5 0 4100
+0 2 5 0 4100
+0 1 5 0 8000
+0 2 5 0 2100
+0 2 5 16 0000
+0 2 5 1 500D
+0 2 5 1 500D
+1 0 5 3 0020
+1 3 5 3 1001
+1 2 5 3 1001
+1 3 5 3 8000
+1 0 5 3 0000
+1 3 5 3 2040
+1 1 5 3 6040
+1 0 5 3 0000
+1 3 5 3 6040
+1 0 5 1 0000
+1 3 5 1 2040
+1 0 5 3 FFFF
+1 2 5 3 0000

@@ -79,6 +79,54 @@ e("tilelink/src/bridge.rs", r"self\.resp = 0;", "EQUIV",
 e("tilelink/src/bridge.rs", r"while s > 0 && \(addr & \(\(1u64 << s\) - 1\) != 0", "EQUIV",
   "at `s == 0` neither condition of the loop can hold (`addr & 0 == 0`, `1 > left` with `left >= 1`), so `s > 0` and `s >= 0` leave the loop at the same value")
 
+# ---- tilelink coherent models (cache.rs, hub.rs, sys.rs, topo.rs, net.rs)
+e("tilelink/src/cache.rs", r"let mut l = \[0u64; WORDS\];", "EQUIV",
+  "the array is filled word by word in the loop that follows (`line_from_bytes`, `init_line`): every element is overwritten before it is read")
+e("tilelink/src/cache.rs", r"let mut x = \[0u8; 8\];", "EQUIV",
+  "`copy_from_slice` overwrites all 8 bytes before `from_le_bytes` reads them")
+e("tilelink/src/cache.rs", r"init_word\(o / LINE_BYTES, o % LINE_BYTES / 8\)\.to_le_bytes", "EQUIV",
+  "`init_word(line, w)` depends on the word number `w` only in bits 63:56, i.e. in byte 7 of the word; for the offsets with `o % 8 == 7` the word index `(o % 64) / 8` = k and `(o % 64) / 9` agree for every k <= 7 ((8k + 7) / 9 = k), and for the other byte offsets the value does not depend on the word index at all: `/ 8` -> `/ 9` returns the same byte for every offset of every block (exhaustive check in the proof)")
+e("tilelink/src/cache.rs", r"Golden\(Arc::new\(Mutex::new\(GInner \{ lines: \(0\.\.n_lines\)\.map\(init_line\)", "DEAD",
+  "the data component `[0; WORDS]` of `state` entries is written by `report` and never read (the checks use the permission and the dirty flag only), so its initial value cannot be observed")
+e("tilelink/src/cache.rs", r"if holders\.iter\(\)\.filter\(\|h\| h\.1 == Perm::T\)\.count\(\) > 1 \|\|", "EQUIV",
+  "`T count > 1` is subsumed by the second operand `any(T) && holders.len() > 1` (two Trunk holders are at least two holders): the boundary of the first operand is never the deciding one")
+e("tilelink/src/cache.rs", r"\(lo\.\.hi\)\.find\(\|s\| !self\.lines\.iter\(\)\.any\(\|l\| l\.acq\.as_ref\(\)\.is_some_and\(\|a\| a\.source == \*s\)", "EQUIV",
+  "at most one Acquire of a client is outstanding (an operation completes with its Grant and no new operation starts before: `cur`), so no source of the 0..8 range is ever taken when a free one is looked for; the comparison of the Acquire sources can only decide a case that does not occur")
+e("tilelink/src/cache.rs", r"let Some\(source\) = self\.free_source\(0, 8\) else \{ return false \};", "EQUIV",
+  "with one Acquire outstanding at most, `free_source(0, hi)` is 0 for every `hi` >= 1 and is never `None`: the upper bound (7, 8, 9) and the `false` of the unreachable `else` are unobservable")
+e("tilelink/src/cache.rs", r"^true$", "EQUIV",
+  "the return value of `acquire` is used only as the condition of an empty branch in `progress_op`; the other callers ignore it")
+e("tilelink/src/cache.rs", r"\} else if self\.acquire\(line, false, GROW_NTOB\) \{", "EQUIV",
+  "the call is made for its effect in the condition; the branch it guards is empty, so negating the result changes nothing")
+e("tilelink/src/cache.rs", r"if self\.lines\[line\]\.acq\.is_some\(\) \|\| self\.lines\[line\]\.rel\.is_some\(\) \{", "EQUIV",
+  "in the `Op::Evict` arm the guard is redundant: `start_op` refuses an operation on a block with an Acquire or a Release outstanding and the eviction executes in the same clock call that started it, so the block is never busy when the arm is reached (the `||` and `&&` forms agree on every reachable state)")
+e("tilelink/src/hub.rs", r"if self\.cfg\.agent_shift >= 32 \{ 0 \} else \{ \(\(agent % self\.cfg\.agents_per_link\)", "EQUIV",
+  "`agent_source` is the source of a probe of an agent that holds a block; with `agent_shift` >= 32 every source belongs to agent 0 of its link (`agent_of`), so only agent 0 ever holds a block and `agent % agents_per_link` is 0 whatever the shift test returns; with one agent per link the remainder is 0 as well")
+e("tilelink/src/hub.rs", r"forwarded = Some\(holders\[0\]\);", "EQUIV",
+  "the `forwarded` field of an Intent access is read only in `finish_access`, where an Intent takes the `hints` branch before `forwarded` is looked at, and the hold-up stage is `Stage::Forwarding` (assigned on the next line)")
+e("tilelink/src/hub.rs", r"waiting\.insert\(j\);", "EQUIV",
+  "in the re-probe of a write whose owner released the block, `holders` has one element at most (a block held in Trunk has no other holder, and after the Release TtoB only that agent holds it): with the set empty the stage becomes `Executing` at the ProbeAck of that one agent exactly as with the set {agent}")
+e("tilelink/src/net.rs", r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "inside `#[cfg(feature = \"mutation\")]`: not compiled in the judged configuration (the mutation feature is the rule-off hook of the monitors' mutation driver)")
+e("tilelink/src/net.rs", r"\(None, None\) => \(None, false\),", "EQUIV",
+  "with no matching request (`pos` is `None`) the flag `ok` is not read: the arm for `None` reports ForwardAltered whatever `ok` is")
+e("tilelink/src/sys.rs", r"cfg\.(source_bits|sink_bits) = [34];", "EQUIV",
+  "`TlCfg::new` already sets source_bits 4 and sink_bits 3: the assignment repeats the constructor's values")
+e("tilelink/src/sys.rs", r"self\.armed = true;", "EQUIV",
+  "`armed` only stops `arm_fault` from being called every cycle after the warm-up; `arm_fault` sets a flag to true, so calling it again every cycle is the same state")
+e("tilelink/src/sys.rs", r"let w = \(0\.\.WORDS\)\.find\(\|&w\| self\.hub\.mem_line\(line\)\[w\] != g\[w\]\)\.unwrap_or\(0\);", "EQUIV",
+  "the branch is entered only when `mem_line(line) != g`, so `find` returns `Some`: the default of `unwrap_or` is never used")
+e("tilelink/src/sys.rs", r"\} else if dirty\.len\(\) > 1 \|\| self\.caches\[dirty\[0\]\]\.line_data\(line\) != g \{", "UNREACHABLE",
+  "differs from `> 2` only for exactly two dirty copies of a block whose first copy equals the golden: two dirty copies need two Trunk copies, which the hub never grants and `Golden::report` flags at once (single-writer); no clean run ends so, and the injected-fault runs (60 seeds x 4 faults tried) never ended with two dirty copies of one block")
+e("tilelink/src/topo.rs", r"inner\.source_bits = 4;", "EQUIV",
+  "`TlCfg::new` already sets source_bits 4")
+e("tilelink/src/topo.rs", r"self\.armed = true;", "EQUIV",
+  "`armed` only stops the `arm_fault` calls (idempotent flag sets) from being repeated every cycle")
+e("tilelink/src/topo.rs", r"inner\.sink_bits = 3 \+ if cfg\.n_hubs > 1", "EQUIV",
+  "for `n_hubs` = 1 both branches of the `if` give 0 (`usize::BITS - 0.leading_zeros()` = 0), so `> 1` / `>= 1` / `> 0` select the same width for every `n_hubs`")
+e("tilelink/src/topo.rs", r"if dirty\.len\(\) > 1 \|\| \(dirty\.len\(\) == 1 && self\.caches\[dirty\[0\]\]\.line_data\(line\)", "UNREACHABLE",
+  "as in `sys.rs`: `> 2` differs from `> 1` only for exactly two dirty copies of one block whose first copy equals the golden, a state the single-writer invariant excludes")
+
 if __name__ == "__main__":
     res = []
     for f in sys.argv[1:]:

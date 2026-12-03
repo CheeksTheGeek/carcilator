@@ -1051,6 +1051,15 @@ impl Adapter {
         }
         if phy.rdi_sts == crate::phy::RDI_RETRAIN {
             self.ci.retry_events = 0;
+            if self.prev_rdi != crate::phy::RDI_RETRAIN && self.fmt >= 3 {
+                // 3.3.2.1: partially received flits are discarded after the state change; the partial flit this side was sending is dropped too and comes again from the retry buffer
+                self.rx_cur.clear();
+                self.txq.clear();
+                if !self.tx.window.is_empty() {
+                    self.tx.replay = Some(0);
+                    self.replay_first = true;
+                }
+            }
         }
         // the Adapter asks the Physical Layer for Active once it reports the Link trained (RDI bring-up: NOP, then Active)
         phy.rdi_req = if !phy.inband_pres { 0 } else { self.pm_req.unwrap_or(RDI_ACTIVE) };

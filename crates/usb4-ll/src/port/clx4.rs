@@ -532,3 +532,64 @@ impl Port {
         }
     }
 }
+
+/// Test hooks: the CLx state machines' entry points with their state set from outside (tests/boundary_port.rs).
+impl Port {
+    #[doc(hidden)]
+    pub fn test_clx4_possible(&self) -> bool {
+        self.clx4_possible()
+    }
+
+    #[doc(hidden)]
+    pub fn test_x0s_on_phase(&mut self, phase: u8) {
+        self.x0s_on_phase(phase);
+    }
+
+    #[doc(hidden)]
+    pub fn test_x0s_init_tx(&mut self, l: usize) -> Option<Word> {
+        self.x0s_init_tx(l)
+    }
+
+    #[doc(hidden)]
+    pub fn test_x0s_resp_start(&mut self, rmask: u8) {
+        self.x0s_resp_start(rmask);
+    }
+
+    #[doc(hidden)]
+    pub fn test_x0s_resp_lfps(&mut self, w: &Word) {
+        self.x0s_resp_lfps(w);
+    }
+
+    #[doc(hidden)]
+    pub fn test_x0s_resp_ts(&mut self, l: usize, kind: TsKind, value: u8) {
+        self.x0s_resp_ts(l, kind, value);
+    }
+
+    /// Run the exit watchdog with the exit having started at `exit_t0` (0: no exit running).
+    #[doc(hidden)]
+    pub fn test_exit_watchdog(&mut self, exit_t0: u64) {
+        self.exit_t0 = exit_t0;
+        self.exit_watchdog();
+    }
+
+    /// (receivers on at, a Sharing state is pending, first OS from, exit start, the CL0s_EXIT phase to send).
+    #[doc(hidden)]
+    pub fn test_x0s_vars(&self) -> (Option<u64>, bool, u64, u64, Option<u8>) {
+        (self.g4_rx_on_at, self.pending_shares.iter().any(|s| s.is_some()), self.x0s_os_from, self.exit_t0, self.x0s_os)
+    }
+
+    #[doc(hidden)]
+    pub fn test_ssc(&self) -> bool {
+        self.ssc
+    }
+
+    #[doc(hidden)]
+    pub fn test_set_ssc(&mut self, v: bool) {
+        self.ssc = v;
+    }
+
+    #[doc(hidden)]
+    pub fn test_set_pending_share(&mut self) {
+        self.pending_shares[0] = Some(Vec::new());
+    }
+}

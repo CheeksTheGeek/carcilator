@@ -847,3 +847,292 @@ fn the_new_width_is_in_force_the_initiator_enables_its_receiver_and_only_a_dfp_r
     assert_eq!(fin(false, true), (false, true, 1, 2));
     assert_eq!(fin(true, false), (true, false, 1, 2));
 }
+
+// ---- the Gen 4 CLx exit machines, one input at a time -------------------------------------------------------------------------------------------------------
+
+use usb4_ll::gen4::TsKind;
+use usb4_ll::port::C4St;
+
+#[test]
+fn the_clx_flows_are_possible_only_at_gen_4_in_the_lanes_phase_without_recovery_or_asymmetric_flow() {
+    let mut p = g4_up(0, 0);
+    assert!(p.a.test_clx4_possible());
+    p.a.gn = Gen::G3;
+    assert!(!p.a.test_clx4_possible(), "Gen 3");
+    p.a.gn = Gen::G4;
+    p.a.phase = usb4_ll::port::Phase::P4;
+    assert!(!p.a.test_clx4_possible(), "not in the Lanes phase");
+    p.a.phase = usb4_ll::port::Phase::Lanes;
+    p.a.test_set_asym(AsymSt::RUnbond, 1, 2, 1);
+    assert!(!p.a.test_clx4_possible(), "an asymmetric flow is running");
+    p.a.test_set_asym(AsymSt::None, 1, 2, 1);
+    assert!(p.a.test_clx4_possible());
+    p.a.initiate_recovery();
+    assert!(!p.a.test_clx4_possible(), "a Link Recovery is running");
+}
+
+#[test]
+fn the_lane_the_exit_watches_is_the_lowest_lane_of_its_mask() {
+    let mut p = g4_up(0, 0);
+    p.a.x0s.rmask = 0;
+    p.a.x0s.mask = 0;
+    assert_eq!((p.a.x0s.rlane(), p.a.x0s.lfps_lane()), (0, 0));
+    p.a.x0s.rmask = 0b100;
+    p.a.x0s.mask = 0b110;
+    assert_eq!((p.a.x0s.rlane(), p.a.x0s.lfps_lane()), (2, 1));
+}
+
+#[test]
+fn a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4() {
+    let mut p = g4_up(0, 0);
+    // not in an exit: nothing is recorded; a phase beyond 10t is refused in an exit
+    p.a.test_x0s_on_phase(1);
+    assert!(!p.a.x0s.phase_seen[1]);
+    p.a.c4 = C4St::X0sInit;
+    p.a.test_x0s_on_phase(7);
+    assert_eq!(p.a.x0s.phase_seen, [false; 4]);
+    // the stages follow 01t, 02t, 10t in order
+    p.a.x0s.mask = 0b01;
+    p.a.x0s.st = 3;
+    for (phase, from, to) in [(2u8, 3u8, 3u8), (1, 3, 4), (3, 4, 4), (2, 4, 5), (3, 5, 6)] {
+        p.a.x0s.st = from;
+        p.a.test_x0s_on_phase(phase);
+        assert_eq!(p.a.x0s.st, to, "phase {phase} in stage {from}");
+    }
+    // entering TS4 restarts the lanes of the mask from the Training state with TS4 Counter 0
+    let arm = |p: &mut Pair, st: u8, asym: AsymSt| {
+        p.a.c4 = C4St::X0sInit;
+        p.a.x0s.mask = 0b01;
+        p.a.x0s.st = st;
+        p.a.lane[0].sent = 77;
+        p.a.lane[0].sub = 0;
+        p.a.test_set_asym(asym, 1, 2, 1);
+        p.a.test_x0s_on_phase(3);
+        (p.a.lane[0].sent, p.a.lane[0].sub)
+    };
+    assert_eq!(arm(&mut p, 5, AsymSt::None), (0, 3), "TS3 to TS4");
+    assert_eq!(arm(&mut p, 6, AsymSt::None), (77, 0), "already in TS4");
+    assert_eq!(arm(&mut p, 4, AsymSt::None), (77, 0), "10t before 02t");
+    assert_eq!(arm(&mut p, 5, AsymSt::RUnbond), (77, 0), "an asymmetric flow restarts its own lane");
+}
+
+#[test]
+fn the_initiator_leaves_the_lfps_at_the_first_cycle_end_where_both_conditions_hold() {
+    let mut p = g4_up(0, 0);
+    p.a.c4 = C4St::X0sInit;
+    p.a.x0s = Default::default();
+    p.a.x0s.mask = 0b01;
+    p.a.x0s.st = 1;
+    p.a.x0s.phase_seen[0] = true;
+    p.a.lane[0].lfps_ticks = 0;
+    p.a.lane[0].lfps_tx_cycles = usb4_ll::t::LFPS_MIN_CYCLES_INIT;
+    p.a.test_x0s_init_tx(0);
+    assert_eq!(p.a.x0s.st, 2, "both conditions hold at a cycle end: the LFPS stops in this very unit");
+    // one condition missing: the LFPS goes on
+    for (cycles, seen) in [(usb4_ll::t::LFPS_MIN_CYCLES_INIT - 1, true), (usb4_ll::t::LFPS_MIN_CYCLES_INIT, false)] {
+        p.a.x0s = Default::default();
+        p.a.x0s.mask = 0b01;
+        p.a.x0s.st = 1;
+        p.a.x0s.phase_seen[0] = seen;
+        p.a.lane[0].lfps_ticks = 0;
+        p.a.lane[0].lfps_tx_cycles = cycles;
+        p.a.test_x0s_init_tx(0);
+        assert_eq!(p.a.x0s.st, 1, "cycles {cycles} seen {seen}");
+    }
+}
+
+#[test]
+fn the_initiator_waits_tpredata_in_electrical_idle_then_starts_the_ts1_and_the_defects_stretch_or_shorten_it() {
+    for (f, wait) in [(0u32, 100 * NS), (fault::G4_PREDATA, 300 * NS)] {
+        let mut p = g4_up(f, 0);
+        p.a.cfg.fault = f;
+        let t0 = p.a.t_now;
+        for (dt, st) in [(wait - 1, 2u8), (wait, 3)] {
+            p.a.c4 = C4St::X0sInit;
+            p.a.x0s = Default::default();
+            p.a.x0s.mask = 0b01;
+            p.a.x0s.st = 2;
+            p.a.x0s.t0 = t0;
+            p.a.t_now = t0 + dt;
+            p.a.test_x0s_init_tx(0);
+            assert_eq!(p.a.x0s.st, st, "fault {f}: {dt} ps after the LFPS");
+        }
+    }
+    // the Training Sequence starts without SSC, unless an asymmetric flow runs on a Link that keeps its SSC
+    for (asym, ssc) in [(AsymSt::None, false), (AsymSt::RTrain, true)] {
+        let mut p = g4_up(0, 0);
+        p.a.c4 = C4St::X0sInit;
+        p.a.x0s = Default::default();
+        p.a.x0s.mask = 0b01;
+        p.a.x0s.st = 2;
+        p.a.x0s.t0 = 1;
+        p.a.test_set_asym(asym, 1, 2, 2);
+        p.a.test_set_ssc(true);
+        p.a.test_x0s_init_tx(0);
+        assert_eq!(p.a.x0s.st, 3);
+        assert_eq!(p.a.test_ssc(), ssc, "{asym:?}");
+    }
+}
+
+#[test]
+fn the_early_ts2_defect_sends_it_100_ns_after_the_ts1_started() {
+    let mut p = g4_up(fault::X0S_TS_EARLY, 0);
+    p.a.cfg.fault = fault::X0S_TS_EARLY;
+    let t1 = p.a.t_now;
+    for (dt, st) in [(100 * NS - 1, 3u8), (100 * NS, 4)] {
+        p.a.c4 = C4St::X0sInit;
+        p.a.x0s = Default::default();
+        p.a.x0s.mask = 0b01;
+        p.a.x0s.st = 3;
+        p.a.x0s.ts1_t = t1;
+        p.a.lane[0].tx_on = true;
+        p.a.t_now = t1 + dt;
+        p.a.test_x0s_init_tx(0);
+        assert_eq!(p.a.x0s.st, st, "{dt} ps after the TS1");
+    }
+}
+
+#[test]
+fn the_responder_of_a_cl0s_exit_starts_its_clock_only_when_every_lane_answers_and_the_slow_defect_waits_20_us() {
+    let mut p = g4_up(0, 0);
+    let now = p.a.t_now;
+    p.a.test_x0s_resp_start(0b11);
+    assert_eq!(p.a.test_x0s_vars().3, now.max(1), "all lanes: the exit clock runs");
+    p.a.test_x0s_resp_start(0b01);
+    assert_eq!(p.a.test_x0s_vars().3, 0, "one lane of two: the asymmetric flow has its own");
+    assert_eq!(p.a.test_x0s_vars().2, 0);
+    let mut q = g4_up(fault::X0S_RESP_SLOW, 0);
+    q.a.cfg.fault = fault::X0S_RESP_SLOW;
+    let now = q.a.t_now;
+    q.a.test_x0s_resp_start(0b11);
+    assert_eq!(q.a.test_x0s_vars().2, now + 20 * US);
+}
+
+#[test]
+fn the_responder_enables_its_receivers_130_ns_plus_the_defined_margin_after_the_lfps_ended() {
+    let tick = usb4_ll::t::TICK_G4_PS;
+    let mut p = g4_up(0, 0);
+    p.a.c4 = C4St::X0sResp;
+    p.a.x0s = Default::default();
+    p.a.x0s.st = 11;
+    p.a.x0s.rmask = 0b11;
+    let t = p.a.t_now;
+    p.a.x0s.lfps_last_t = t;
+    p.a.t_now = t + 4 * tick;
+    p.a.test_x0s_resp_lfps(&Word::EI);
+    assert_eq!(p.a.x0s.st, 11, "four line units of silence are still a gap inside the burst");
+    p.a.t_now = t + 4 * tick + 1;
+    p.a.test_set_pending_share();
+    p.a.test_x0s_resp_lfps(&Word::EI);
+    assert_eq!(p.a.x0s.st, 12);
+    assert_eq!(p.a.test_x0s_vars().0, Some(t + 4 * tick + 1 + T_CLX_IDLE_RX_MIN + 20 * NS));
+    assert!(!p.a.test_x0s_vars().1, "the pending Sharing states are dropped");
+    // with an asymmetric flow running the Link keeps them
+    let mut q = g4_up(0, 0);
+    q.a.c4 = C4St::X0sResp;
+    q.a.x0s = Default::default();
+    q.a.x0s.st = 11;
+    q.a.x0s.rmask = 0b01;
+    q.a.x0s.lfps_last_t = 1;
+    q.a.t_now = 1 + 4 * tick + 1;
+    q.a.test_set_asym(AsymSt::RTrain, 1, 2, 2);
+    q.a.test_set_pending_share();
+    q.a.test_x0s_resp_lfps(&Word::EI);
+    assert!(q.a.test_x0s_vars().1);
+}
+
+#[test]
+fn the_responder_answers_each_stage_when_every_lane_saw_it_and_finishes_on_ts4_with_counter_fh() {
+    let mut p = g4_up(fault::X0S_SKIP_PHASE, 0);
+    p.a.cfg.fault = fault::X0S_SKIP_PHASE;
+    p.a.c4 = C4St::X0sResp;
+    p.a.x0s = Default::default();
+    p.a.x0s.st = 12;
+    p.a.x0s.rmask = 0b11;
+    p.a.x0s.phase_seen[0] = true;
+    let before = p.a.test_x0s_vars().4;
+    p.a.test_x0s_resp_ts(0, TsKind::Ts1, 2);
+    p.a.test_x0s_resp_ts(1, TsKind::Ts1, 2);
+    assert!(p.a.x0s.phase_seen[1]);
+    assert_eq!(p.a.test_x0s_vars().4, before, "the defect never answers the TS1 with the 01t");
+    p.a.test_x0s_resp_ts(0, TsKind::Ts2, 4);
+    p.a.test_x0s_resp_ts(1, TsKind::Ts2, 4);
+    assert_eq!(p.a.test_x0s_vars().4, Some(2), "the other stages are answered");
+    // a clean Port answers the first stage too
+    let mut q = g4_up(0, 0);
+    q.a.c4 = C4St::X0sResp;
+    q.a.x0s = Default::default();
+    q.a.x0s.st = 12;
+    q.a.x0s.rmask = 0b11;
+    q.a.x0s.phase_seen[0] = true;
+    q.a.test_x0s_resp_ts(0, TsKind::Ts1, 2);
+    assert_eq!(q.a.test_x0s_vars().4, None, "one lane is not every lane");
+    assert!(!q.a.x0s.phase_seen[1]);
+    q.a.test_x0s_resp_ts(1, TsKind::Ts1, 2);
+    assert_eq!(q.a.test_x0s_vars().4, Some(1));
+    // the exit is complete when the TS4 with Counter Fh arrived on every lane, not before
+    let out = q.a.c4_cl0s_out;
+    q.a.test_x0s_resp_ts(0, TsKind::Ts4, 15);
+    assert_eq!(q.a.c4_cl0s_out, out);
+    q.a.test_x0s_resp_ts(1, TsKind::Ts4, 15);
+    assert_eq!(q.a.c4_cl0s_out, out + 1);
+}
+
+#[test]
+fn the_exit_watchdog_acts_at_exactly_tTrainingError_or_tTrainingAbort2_and_only_while_an_exit_runs() {
+    let note = |p: &Pair, m: &str| p.a.log.iter().any(|(_, x)| x.contains(m));
+    let te = g4_cfgs(20).0.t_training_error;
+    // Link Recovery enabled: tTrainingError, and 300 us with the defect
+    for (f, lim) in [(0u32, te), (fault::TE_EARLY, 300 * US)] {
+        let mut p = g4_up(f, 0);
+        p.a.cfg.fault = f;
+        p.a.cfg.ll.enable_gen4_recovery = true;
+        let now = p.a.t_now.max(10 * SEC);
+        p.a.t_now = now;
+        p.a.test_exit_watchdog(now - lim + 1);
+        assert!(!note(&p, "tTrainingError expired"), "fault {f}: one ps early");
+        p.a.test_exit_watchdog(now - lim);
+        assert!(note(&p, "tTrainingError expired"), "fault {f}: at the time");
+    }
+    for (what, f) in [("the defect that never expires", fault::TE_NEVER)] {
+        let mut p = g4_up(f, 0);
+        p.a.cfg.fault = f;
+        p.a.cfg.ll.enable_gen4_recovery = true;
+        let now = p.a.t_now.max(10 * SEC);
+        p.a.t_now = now;
+        p.a.test_exit_watchdog(now - 10 * te);
+        assert!(!note(&p, "tTrainingError expired"), "{what}");
+    }
+    // no exit running, or a Port in TX Compliance mode: no watchdog
+    let mut q = g4_up(0, 0);
+    q.a.cfg.ll.enable_gen4_recovery = true;
+    q.a.t_now = q.a.t_now.max(10 * SEC);
+    q.a.test_exit_watchdog(0);
+    assert!(!note(&q, "tTrainingError expired"), "no exit is running");
+    q.a.cfg.comp = Some(9);
+    let now = q.a.t_now;
+    q.a.test_exit_watchdog(now - 10 * te);
+    assert!(!note(&q, "tTrainingError expired"), "TX Compliance mode");
+    // a Link Recovery that runs already is not started again
+    let mut r = g4_up(0, 0);
+    r.a.cfg.ll.enable_gen4_recovery = true;
+    r.a.initiate_recovery();
+    let now = r.a.t_now.max(10 * SEC);
+    r.a.t_now = now;
+    r.a.test_exit_watchdog(now - 10 * te);
+    assert!(!note(&r, "tTrainingError expired"));
+    // Link Recovery disabled: tTrainingAbort2
+    for (f, hit) in [(0u32, true), (fault::NO_ABORT, false)] {
+        let mut s = g4_up(f, 0);
+        s.a.cfg.fault = f;
+        s.a.cfg.ll.enable_gen4_recovery = false;
+        let lim = s.a.cfg.scaled(T_TRAINING_ABORT2_MIN);
+        let now = s.a.t_now.max(10 * SEC);
+        s.a.t_now = now;
+        s.a.test_exit_watchdog(now - lim + 1);
+        assert!(!note(&s, "tTrainingAbort2 expired"), "fault {f}: one ps early");
+        s.a.test_exit_watchdog(now - lim);
+        assert_eq!(note(&s, "tTrainingAbort2 expired"), hit, "fault {f}: at the time");
+        assert_eq!(s.a.disconnects > 0, hit);
+    }
+}

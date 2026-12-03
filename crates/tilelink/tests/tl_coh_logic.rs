@@ -316,13 +316,16 @@ fn constructors_document_their_defaults() {
     // the link of a TL-C system: 4 source bits (16 sources: 8 for Acquires, 8 for Releases), 3 sink bits (8 outstanding Grants)
     let s = SysCfg::new(16, 3, 5, 7);
     assert_eq!((s.cfg.source_bits, s.cfg.sink_bits, s.cfg.data_bytes), (4, 3, 16));
-    assert_eq!((s.n_clients, s.n_lines, s.seed, s.n_ops, s.warm, s.issue_pct, s.n_uncached, s.fwd_pct, s.uncached_ops), (3, 5, 7, 300, 300, 30, 0, 0, 300));
+    assert_eq!((s.n_clients, s.n_lines, s.seed, s.n_ops, s.warm), (3, 5, 7, 300, 300));
+    assert_eq!((s.issue_pct, s.n_uncached, s.fwd_pct, s.uncached_ops), (30, 0, 0, 300));
     assert!(s.fault.is_none());
     let c = CacheCfg::new(s.cfg.clone(), 2, 5);
-    assert_eq!((c.id, c.seed, c.n_lines, c.base, c.n_ops, c.issue_pct, c.store_pct, c.storeline_pct, c.evict_pct, c.valid_pct, c.ready_pct, c.store_lines, c.words), (2, 3, 5, 0x8000_0000, 300, 30, 35, 5, 20, 85, 85, 5, (0, WORDS)));
+    assert_eq!((c.id, c.seed, c.n_lines, c.base, c.n_ops, c.issue_pct), (2, 3, 5, 0x8000_0000, 300, 30));
+    assert_eq!((c.store_pct, c.storeline_pct, c.evict_pct, c.valid_pct, c.ready_pct, c.store_lines, c.words), (35, 5, 20, 85, 85, 5, (0, WORDS)));
     assert!(c.fault.is_none());
     let h = HubCfg::new(s.cfg.clone(), 3, 5);
-    assert_eq!((h.n_links, h.n_lines, h.base, h.seed, h.valid_pct, h.ready_pct, h.agents_per_link, h.agent_shift, h.line_off, h.fwd_pct), (3, 5, 0x8000_0000, 99, 85, 85, 1, 32, 0, 0));
+    assert_eq!((h.n_links, h.n_lines, h.base, h.seed, h.valid_pct, h.ready_pct), (3, 5, 0x8000_0000, 99, 85, 85));
+    assert_eq!((h.agents_per_link, h.agent_shift, h.line_off, h.fwd_pct), (1, 32, 0, 0));
     assert!(h.fault.is_none() && h.fault_agent.is_none());
     assert_eq!(h.n_agents(), 3);
     let mut h2 = h.clone();

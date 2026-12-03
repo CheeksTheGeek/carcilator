@@ -26,6 +26,8 @@
 //  80 UC-AD8   CRC of a 68B flit wrong (+UCIE_FORMAT=2)              81 UC-AD9  68B flit header byte 1 bits 7:6 = 10b     82 UC-AD10 PDS header byte 0 bit 4 clear
 //  83 UC-AD11  PDS sequence field wrong                               84 UC-AD12 PDS token one 64B chunk short          85 UC-AD13 nonzero byte in a PDS token
 //  86 UC-AD14  replay without a PDS before it (needs +UCIE_FLIPRUST)  87 UC-AD15 stream paused for 200 ticks without PDS  88 UC-AD16 Raw word with a wrong byte (+UCIE_FORMAT=1)
+// 100 UC-PM1   PM request while flits are unacknowledged (+UCIE_PM=1)  101 UC-PM2 a PM request is never answered (+UCIE_PM=1)
+// 102 UC-PM3   L1 entered right after the request, before any response  103 UC-PM4 {Rsp.Active} sent in L1 before the retraining
 //  60 UC-RD2   lp_state_req Active without NOP first                  61 UC-RD3 lp_irdy while Reset          62 UC-RD4 pl_trdy while Reset
 //  63 UC-FD2   lp_rx_active_sts without pl_rx_active_req              64 UC-FD3 FDI Active before the Rx_active handshake    65 UC-FD1 FDI status L1 from Reset
 `timescale 1ps/1ps
@@ -75,10 +77,12 @@ module ucie_die #(
   localparam [3:0] J_NONE = 0, J_CLK = 1, J_VAL = 2, J_ID = 3, J_LFSR = 4;
 
   integer FAULT;
+  integer PM;                   // power management plan: 1 L1, 2 L2, 3 L1 then L2 (+UCIE_PM=n; each round after the traffic so far is through, then more traffic)
   integer FMT;                  // flit format advertised: 1 Raw, 2 68B, 3 Standard 256B End Header (+UCIE_FORMAT=n, default 3)
   initial begin
     if (!$value$plusargs("FAULT=%d", FAULT)) FAULT = 0;
     if (!$value$plusargs("UCIE_FORMAT=%d", FMT)) FMT = 3;
+    if (!$value$plusargs("UCIE_PM=%d", PM)) PM = 0;
   end
 
   // ---- state ---------------------------------------------------------------------------------------------------------------------
@@ -144,6 +148,11 @@ module ucie_die #(
   reg [7:0] tkn [0:511];
   integer txs_h, txs_t, rxs_h, rxs_t, s_off, rx_off, pds_tx, pds_rx, pds_err, pds_seen, nopds_until, raw_tx, raw_rxn;
   reg [63:0] adv_c;
+  // power management (10.1.7)
+  reg [3:0] pm_ph;              // 0 idle, 1 requested, 2 in L1 / L2, 3 waking (retrain / reset)
+  reg [3:0] pm_kind;            // RDI encoding: 4 L1, 8 L2
+  integer pm_round, pm_quiet, pm_hold, pm_peer_t, pm_retry_t, tot_now;
+  reg pm_peer_req, pm_peer_kind8, pm_rsp_sent_sv, pm_rsp_rx_sv, pm_nak_rx, pm_wake_sent, f100, f101, f102, f103, pm_idle;
   reg s_live, rep_first, need_pds, f80, f81, f82, f83, f84, f85, f87, f88;
   // register file (16 dwords at register locator 0) and the register accesses this module originates
   reg [31:0] regs [0:15];
@@ -266,7 +275,7 @@ module ucie_die #(
     begin
       st = s; st_t0 = t; final_answered = 0; final_pending = 0;
       case (s)
-        S_RESET, S_SBINIT, S_MBINIT_PARAM, S_MBINIT_CAL, S_TRAINERROR: tidle = 0;
+        S_RESET, S_SBINIT, S_MBINIT_PARAM, S_MBINIT_CAL, S_TRAINERROR, S_L1, S_L2: tidle = 0;
         S_MBINIT_REPAIRCLK: tidle = 1;
         S_MBINIT_REPAIRVAL: tidle = 2;
         default: tidle = 3;
@@ -466,7 +475,7 @@ module ucie_die #(
         ack_pend = 0; rx_since_ack = 0; sv = rx_last_good;
         if (FAULT == 53 && !f53) begin f53 = 1; for (k = 0; k < 100; k = k + 1) sv = nxt(sv); end
         build_flit(2'd0, 2'd0, 2'd1, sv, 1'b0); fl_act = 1; acks_tx = acks_tx + 1;
-      end else if (payload_tx < TOTAL && sdist(acked, prv(tx_next)) < 64 && (FMT != 2 || ((ad_t / 700) % 2) == 0)) begin
+      end else if (payload_tx < tot_now && sdist(acked, prv(tx_next)) < 64 && (FMT != 2 || ((ad_t / 700) % 2) == 0)) begin
         sv = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1;
         build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); fl_act = 1;
       end
@@ -568,7 +577,7 @@ module ucie_die #(
   task raw_gen;
     integer j;
     begin
-      if (raw_tx < TOTAL) begin
+      if (payload_tx < tot_now) begin
         for (j = 0; j < 64; j = j + 1) txs[(txs_t + j) % 1024] = raw_tx + j;
         if (FAULT == 88 && !f88 && raw_tx >= 10) begin f88 = 1; txs[(txs_t + 17) % 1024] = txs[(txs_t + 17) % 1024] ^ 8'h40; end
         txs_t = txs_t + 64; raw_tx = raw_tx + 1; payload_tx = payload_tx + 1; flits_tx = flits_tx + 1;
@@ -643,6 +652,63 @@ module ucie_die #(
           end
         end
       end
+    end
+  endtask
+
+
+  // ---- power management (10.1.7) ------------------------------------------------------------------------------------------------------
+  function automatic [3:0] pm_plan(input integer r);
+    begin
+      if (PM == 3) pm_plan = (r == 0) ? 4'd4 : 4'd8;
+      else pm_plan = (PM == 2) ? 4'd8 : 4'd4;
+    end
+  endfunction
+
+  // the Adapter starts again after an L2 exit (the Link went through RESET): parameter exchange, FDI bring-up, retry state from sequence number 1
+  task ad_reinit;
+    begin
+      ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0;
+      fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
+      rx_since_ack = 0; idle_t = 0; rep_timer = 0; afmt = 2'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; s_live = 0; rep_first = 0; raw_tx = 0; raw_rxn = 0;
+    end
+  endtask
+
+  // one tick of the Adapter's PM logic while the Link is ACTIVE and the Adapter is up (ad_st == 3)
+  task pm_step;
+    begin
+      pm_idle = (payload_tx >= tot_now) && (payload_rx_ok >= tot_now) && sdist(acked, prv(tx_next)) == 0 && !fl_act && txs_t == txs_h && !s_live && !ack_pend && !nak_pend && !rep_on &&
+                rx_since_ack == 0 && q_n == 0 && !tx_act && txq_n == 0;
+      if (FAULT == 100 && !f100 && PM != 0 && pm_ph == 0 && pm_round == 0 && payload_tx >= tot_now / 2) begin f100 = 1; pm_idle = 1; end   // the defect: request in the middle of the traffic
+      // the partner's PM request: answer when this Adapter requests the same PM state, PMNAK after 1 us otherwise
+      if (pm_peer_req) begin
+        if (pm_ph == 1 && !pm_rsp_sent_sv && (pm_peer_kind8 == (pm_kind == 4'd8))) begin
+          if (FAULT == 101) f101 = 1;   // the defect: the PM request is never answered
+          else begin send(8'h02, pm_peer_kind8 ? 8'h08 : 8'h04, 16'h0, 1'b0, 64'd0); pm_rsp_sent_sv = 1; pm_peer_req = 0; end
+        end else if (pm_ph == 0 && (t - pm_peer_t) > 8000 && (PM == 0 || pm_round >= ((PM == 3) ? 2 : 1))) begin
+          send(8'h02, 8'h02, 16'h0, 1'b0, 64'd0); pm_peer_req = 0;
+        end
+      end
+      case (pm_ph)
+        4'd0: begin
+          if (PM != 0 && pm_round < ((PM == 3) ? 2 : 1) && t >= pm_retry_t) begin
+            pm_quiet = pm_idle ? pm_quiet + 1 : 0;
+            if (pm_quiet >= 300 || (pm_peer_req && pm_idle) || (FAULT == 100 && pm_idle)) begin
+              pm_kind = pm_plan(pm_round);
+              send(8'h01, (pm_kind == 4'd4) ? 8'h04 : 8'h08, 16'h0, 1'b0, 64'd0);
+              pm_ph = 1; pm_rsp_sent_sv = 0; pm_rsp_rx_sv = 0; pm_nak_rx = 0; pm_quiet = 0;
+              if (FAULT == 102 && !f102) begin f102 = 1; pm_rsp_sent_sv = 1; pm_rsp_rx_sv = 1; end
+            end
+          end
+        end
+        4'd1: begin
+          if (pm_nak_rx) begin pm_ph = 0; pm_nak_rx = 0; pm_retry_t = t + 16000; end
+          else if (pm_rsp_rx_sv && pm_rsp_sent_sv && !tx_act && txq_n == 0) begin
+            pm_ph = 2; pm_hold = (pm_kind == 4'd4) ? 24000 : 6000; pm_wake_sent = 0;
+            enter((pm_kind == 4'd4) ? S_L1 : S_L2);
+          end
+        end
+        default: begin end
+      endcase
     end
   endtask
 
@@ -756,6 +822,9 @@ module ucie_die #(
       else if ({code, sub} == 16'h0200 && has) begin peer_fin = data; peer_fin_v = 1; end            // {FinCap.Adapter}
       else if ({code, sub} == 16'h0301 && !has) begin ad_peer_req = 1; ad_peer_req_t = ad_t; end      // {LinkMgmt.Adapter0.Req.Active}
       else if ({code, sub} == 16'h0401 && !has) ad_rsp_rx = 1;                                       // {LinkMgmt.Adapter0.Rsp.Active}
+      else if (code == 8'h01 && (sub == 8'h04 || sub == 8'h08) && !has) begin pm_peer_req = 1; pm_peer_kind8 = (sub == 8'h08); pm_peer_t = t; end   // {LinkMgmt.RDI.Req.L1 / L2}
+      else if (code == 8'h02 && (sub == 8'h04 || sub == 8'h08) && !has) pm_rsp_rx_sv = 1;                                                           // {LinkMgmt.RDI.Rsp.L1 / L2}
+      else if (code == 8'h02 && sub == 8'h02 && !has) pm_nak_rx = 1;                                                                                 // {LinkMgmt.RDI.Rsp.PMNAK}
       else if (code == 8'h01 && sub == 8'h01 && !has) peer_req_active = 1;     // {LinkMgmt.RDI.Req.Active}
       else if (code == 8'h02 && sub == 8'h01 && !has) rsp_active_rx = 1;       // {LinkMgmt.RDI.Rsp.Active}
       else if (code[3:0] == 4'h5 || code[3:0] == 4'hA) begin
@@ -816,8 +885,9 @@ module ucie_die #(
   reg [N-1:0] id_bits; reg sbd_n, sbck_n;
   integer ph_age;
 
-  always @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
+  // the whole reset of the module (rst_n low); an L2 exit repeats it around saved counters (soft_l2_reset)
+  task hard_reset;
+    begin
       t = 0; st = S_RESET; st_t0 = 0; attempts_left = 3; final_answered = 0; final_pending = 0; peer_hint = 8'h00; pc = 0; out_valid = 0; out_pc = 0;
       next_valid = 0; next_state = 8'h00; pat_wait = 0; rev_tried = 0; tx_rev = 0; neg_rate = 0; rate = 0; cont_neg = 0; ls_ok = 1; test_results = 0;
       te_out = 0; te_t0 = 0; te_resp_pending = 0; sbi_phase = 0; sbi_det = 0; sbi_oor_rx = 0; sbi_oor_sent = 0; sbi_done_sent = 0; sbi_extra = 0; pat_rx = 0;
@@ -839,7 +909,35 @@ module ucie_die #(
       reg_step = 0; reg_dropped = 0; reg_tag_w = 0; reg_hdr = 0; reg_data32 = 0; st_reg = 0;
       afmt = 2'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
+      pm_ph = 0; pm_kind = 4; pm_round = 0; pm_quiet = 0; pm_hold = 0; pm_peer_t = 0; pm_retry_t = 0; tot_now = TOTAL; pm_peer_req = 0; pm_peer_kind8 = 0; pm_rsp_sent_sv = 0; pm_rsp_rx_sv = 0; pm_nak_rx = 0; pm_wake_sent = 0; f100 = 0; f101 = 0; f102 = 0; f103 = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
+    end
+  endtask
+
+  // L2 exit: the Link goes through RESET like after rst_n, the counters, the register accesses, the defect flags and the PM progress of the run are kept
+  reg [31:0] sv_ptx, sv_prx, sv_pbad, sv_ftx, sv_ack, sv_crc, sv_rep, sv_pr, sv_rd, sv_rs, sv_pmr, sv_tot, sv_pdt, sv_pdr, sv_pde, sv_reg_step;
+  reg [15:0] sv_streg; reg [31:0] sv_regs [0:15]; reg [15:0] sv_fl; reg [1:0] sv_pmk;
+  task soft_l2_reset;
+    integer q;
+    begin
+      sv_ptx = payload_tx; sv_prx = payload_rx_ok; sv_pbad = payload_bad; sv_ftx = flits_tx; sv_ack = acks_tx; sv_crc = st_crc_err; sv_rep = st_replays; sv_pmr = pm_round; sv_tot = tot_now;
+      sv_pdt = pds_tx; sv_pdr = pds_rx; sv_pde = pds_err; sv_reg_step = reg_step; sv_streg = st_reg; sv_rd = reg_dropped; sv_rs = reg_tag_w;
+      for (q = 0; q < 16; q = q + 1) sv_regs[q] = regs[q];
+      sv_fl = {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88, 1'b0};
+      sv_pr = {f100, f101, f102, f103};
+      hard_reset();
+      payload_tx = sv_ptx; payload_rx_ok = sv_prx; payload_bad = sv_pbad; flits_tx = sv_ftx; acks_tx = sv_ack; st_crc_err = sv_crc; st_replays = sv_rep; pm_round = sv_pmr; tot_now = sv_tot;
+      pds_tx = sv_pdt; pds_rx = sv_pdr; pds_err = sv_pde; reg_step = sv_reg_step; st_reg = sv_streg; reg_dropped = sv_rd; reg_tag_w = sv_rs[4:0];
+      for (q = 0; q < 16; q = q + 1) regs[q] = sv_regs[q];
+      {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88} = sv_fl[15:1];
+      {f100, f101, f102, f103} = sv_pr[3:0];
+      pm_ph = 4'd3; pm_kind = 4'd8; t = 0; pm_retry_t = 0;
+    end
+  endtask
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      hard_reset();
     end else begin
       t = t + 1;
       // ================= sideband receive =================
@@ -920,7 +1018,7 @@ module ucie_die #(
       end
       // ================= LTSM =================
       ph_age = t - st_t0;
-      if (st != S_RESET && st != S_ACTIVE && st != S_TRAINERROR && ph_age >= 8 * MS && !te_out) to_trainerror();
+      if (st != S_RESET && st != S_ACTIVE && st != S_TRAINERROR && st != S_L1 && st != S_L2 && ph_age >= 8 * MS && !te_out) to_trainerror();
       if (te_out && (t - te_t0) >= 8 * MS) begin te_out = 0; enter(S_TRAINERROR); out_valid = 0; end
       if (te_resp_pending && !tx_act && txq_n == 0) begin te_resp_pending = 0; enter(S_TRAINERROR); out_valid = 0; end
       // deferred request
@@ -985,6 +1083,18 @@ module ucie_die #(
             enter(S_RESET);
           end
         end
+        S_L1, S_L2: begin
+          // PM: the sideband stays up; the Adapter asks for Active after a hold (L1 exit: retraining; L2 exit: RESET)
+          if (pm_hold > 0) pm_hold = pm_hold - 1;
+          if (pm_hold == 0 && !pm_wake_sent && !peer_req_active) begin send(8'h01, 8'h01, 16'h0, 1'b0, 64'd0); pm_wake_sent = 1; end
+          if (FAULT == 103 && !f103 && peer_req_active && st == S_L1) begin f103 = 1; send(8'h02, 8'h01, 16'h0, 1'b0, 64'd0); end
+          if ((pm_wake_sent || peer_req_active) && !tx_act && txq_n == 0) begin
+            pm_wake_sent = 0; peer_req_active = 0; pm_ph = 3; pm_peer_req = 0;
+            out_valid = 0; def_valid = 0; next_valid = 0; pat_wait = 0;
+            if (st == S_L1) begin pc = L_SPEEDIDLE; enter(S_MBTRAIN_SPEEDIDLE); end
+            else soft_l2_reset();
+          end
+        end
         S_LINKINIT: begin
           if (!req_active_sent) begin send(8'h01, 8'h01, 16'h0, 1'b0, 64'd0); req_active_sent = 1; end
           if (peer_req_active && !rsp_active_sent) begin send(8'h02, 8'h01, 16'h0, 1'b0, 64'd0); rsp_active_sent = 1; end
@@ -1000,6 +1110,8 @@ module ucie_die #(
             end
           end else begin
             ad_t = ad_t + 1;
+            if (pm_ph == 4'd3 && ad_st == 3) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; end
+            if (ad_st == 3) pm_step();
             case (ad_st)
               0: begin ad_st = 1; end
               1: begin
@@ -1097,6 +1209,16 @@ module ucie_die #(
       mon_ifc[13:10] = (st == S_ACTIVE && ad_st >= 2) ? 4'd1 : 4'd0;
       mon_ifc[17:14] = (st == S_ACTIVE && ad_st == 3) ? 4'd1 : 4'd0;
       if (FAULT == 64 && st == S_ACTIVE && ad_st >= 1) mon_ifc[17:14] = 4'd1;
+      // RDI / FDI during PM: the Adapter LSM is in PM from the request, RDI follows the LTSM (L1 -> Retrain -> Active, L2 -> Reset)
+      if (st == S_L1) mon_ifc[7:4] = 4'd4;
+      if (st == S_L2) mon_ifc[7:4] = 4'd8;
+      if (pm_ph == 4'd1 || pm_ph == 4'd2) begin mon_ifc[3:0] = pm_kind; mon_ifc[13:10] = pm_kind; mon_ifc[17:14] = pm_kind; end
+      if (pm_ph == 4'd3) begin
+        mon_ifc[3:0] = (pm_kind == 4'd4 || st == S_LINKINIT || st == S_ACTIVE || st == S_L2) ? 4'd1 : 4'd0;
+        mon_ifc[13:10] = (pm_kind == 4'd4) ? 4'd1 : ((st == S_ACTIVE && ad_st >= 2) ? 4'd1 : 4'd0);
+        mon_ifc[17:14] = (pm_kind == 4'd4) ? ((st == S_ACTIVE) ? 4'd1 : 4'd11) : ((st == S_ACTIVE && ad_st == 3) ? 4'd1 : 4'd0);
+        if (pm_kind == 4'd4 && st != S_ACTIVE) mon_ifc[7:4] = 4'd11;
+      end
       if (FAULT == 65 && st == S_ACTIVE) mon_ifc[17:14] = 4'd4;
       mon_ifc[18] = ad_peer_req;
       mon_ifc[19] = ad_rsp_sent || (FAULT == 63 && st == S_ACTIVE && ad_st == 1);

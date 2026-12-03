@@ -889,7 +889,10 @@ impl Phy {
             self.mbrx.blocks.clear();
             self.mbrx.compare_lfsr = false;
             self.inband_pres = true;
-            self.rdi_sts = RDI_RESET;
+            // a Retrain (L1 exit, PHYRETRAIN) keeps the RDI status Retrain until Active; only the first bring-up and an L2 exit pass Reset
+            if self.rdi_sts != RDI_RETRAIN {
+                self.rdi_sts = RDI_RESET;
+            }
             self.req_active_sent = false;
             self.rsp_active_rx = false;
             self.rsp_active_sent = false;

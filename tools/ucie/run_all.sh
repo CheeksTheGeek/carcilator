@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every UCIe end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/ucie/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/ucie2/out), JOBS (parallel runs, default 6, never more), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, CPUS.
+# Env: RUN_FILTER (only the runs whose line contains this text), OUT_ROOT (default /mnt/bulk/carc-scratch-models/ucie2/out), JOBS (parallel runs, default 6, never more), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, CPUS.
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "UCIE E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
 #   FAIL:<IDS>      "UCIE E2E FAIL" and the line "UCIE RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
@@ -127,6 +127,13 @@ RUNS=(
   "quick|FAIL:UC-AD14|+UCIE_FORMAT=2 +FAULT=86 +UCIE_FLIPSV=3000"
   "quick|FAIL:UC-AD15|+UCIE_FORMAT=2 +FAULT=87"
   "quick|FAIL:UC-AD16|+UCIE_FORMAT=1 +FAULT=88"
+  "quick|PASS|+UCIE_PM=3|$NEED_AD,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_PM=3 +UCIE_FORMAT=2|$NEED_F2,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_PM=3 +UCIE_FORMAT=1|$NEED_RAW,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|FAIL:UC-PM1|+UCIE_PM=1 +FAULT=100"
+  "quick|FAIL:UC-PM2|+UCIE_PM=1 +FAULT=101"
+  "quick|FAIL:UC-PM3|+UCIE_PM=1 +FAULT=102"
+  "quick|FAIL:UC-PM4|+UCIE_PM=1 +FAULT=103"
 )
 EXTRA_FILE="$HERE/tools/ucie/runs_extra.txt"
 if [ -f "$EXTRA_FILE" ]; then
@@ -198,6 +205,7 @@ for r in "${RUNS[@]}"; do
   IFS='|' read -r cfg expect plus need <<< "$r"
   idx=$((idx + 1))
   selected "$cfg" || continue
+  [ -z "${RUN_FILTER:-}" ] || [[ "$r" == *"$RUN_FILTER"* ]] || continue
   [ -n "${BUILT[$cfg]:-}" ] || continue
   run_one "$idx" "$cfg" "$expect" "$plus" "$need" &
   nrun=$((nrun + 1))

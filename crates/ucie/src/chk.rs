@@ -185,6 +185,11 @@ struct Side {
     raw_buf: Vec<u8>,
     raw_n: u64,
     after_pds: bool,
+    /// PM: the PM request of this module not yet answered (kind, tick), the PM response it sent / received, the tick of the last PMNAK it received.
+    pm_req: Option<(u8, u64)>,
+    pm_rsp_sent: bool,
+    pm_rsp_rx: bool,
+    pmnak_rx: Option<u64>,
     adv: Option<u64>,
     fin: Option<u64>,
 }
@@ -251,6 +256,10 @@ impl Side {
             raw_buf: Vec::new(),
             raw_n: 0,
             after_pds: true,
+            pm_req: None,
+            pm_rsp_sent: false,
+            pm_rsp_rx: false,
+            pmnak_rx: None,
             adv: None,
             fin: None,
         }
@@ -281,6 +290,11 @@ pub struct Checker {
     pub f2_flits: u64,
     pub pds_tokens: u64,
     pub raw_words: u64,
+    /// L1 / L2 entries and exits seen on the pins (LTSM states).
+    pub pm_l1_in: u64,
+    pub pm_l1_out: u64,
+    pub pm_l2_in: u64,
+    pub pm_l2_out: u64,
 }
 
 fn partner_pat_since(partner_last: u64, p: u64) -> bool {
@@ -294,6 +308,9 @@ fn msg_resp(name: &str) -> Option<&'static str> {
 fn clock_pattern_state_of(st: u8) -> bool {
     st == S_MBINIT_REPAIRCLK
 }
+
+/// Ticks in one microsecond (defined here: 1 us / 125 ps = 8000).
+const PM_US_TICKS: u64 = 8000;
 
 fn lim_ui(name: &str, v: u32) -> u32 {
     limu(name, u64::from(v)) as u32
@@ -309,7 +326,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0 }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0 }
     }
 
     fn ps(&self) -> u64 {
@@ -386,8 +403,40 @@ impl Checker {
             if st == S_MBTRAIN_SPEEDIDLE {
                 // the rate switches at the end of SPEEDIDLE; see `resp_seen`
             }
+            if matches!(st, S_L1 | S_L2) {
+                if st == S_L1 { self.pm_l1_in += 1 } else { self.pm_l2_in += 1 }
+                let s = &self.s[i];
+                if !(s.pm_rsp_sent && s.pm_rsp_rx) {
+                    let (a, b) = (s.pm_rsp_sent, s.pm_rsp_rx);
+                    self.report(Rule::PmEntry, format!("module {i}: entered {} (PM response sent {a}, received {b})", state_name(st)));
+                }
+            }
+            match old {
+                S_L1 => self.pm_l1_out += 1,
+                S_L2 => self.pm_l2_out += 1,
+                _ => {}
+            }
             let g = self.g;
             let s = &mut self.s[i];
+            if matches!(old, S_L1 | S_L2) || st == S_ACTIVE {
+                s.pm_rsp_sent = false;
+                s.pm_rsp_rx = false;
+                s.pm_req = None;
+            }
+            if st == S_RESET {
+                // the Link goes through RESET (L2 exit, TRAINERROR): the Adapters start again with sequence number 1 and a new parameter exchange
+                s.last_new = 0;
+                s.acked = 255;
+                s.replay_next = None;
+                s.nak_wait = None;
+                s.chunks.clear();
+                s.r2.clear();
+                s.raw_buf.clear();
+                s.raw_n = 0;
+                s.after_pds = true;
+                s.adv = None;
+                s.fin = None;
+            }
             s.prev_st = s.st;
             s.st = st;
             s.st_t0 = t;
@@ -415,11 +464,11 @@ impl Checker {
             }
             if st == S_LINKINIT {
                 s.act_lfsr = (0..68).map(Lfsr::seeded).collect();
+                // a Retrain (L1 exit, PHYRETRAIN) keeps the retry state: sequence numbers go on; a partial flit is discarded (3.3.2.1)
                 s.chunks.clear();
-                s.last_new = 0;
-                s.acked = 255;
-                s.replay_next = None;
-                s.nak_wait = None;
+                s.r2.clear();
+                s.raw_buf.clear();
+                s.after_pds = true;
             }
             if st == S_TRAINERROR {
                 // keep te_hs for the check above; cleared on RESET
@@ -451,11 +500,55 @@ impl Checker {
                 self.report(Rule::SbTimeout, format!("module {i}: register access unanswered for more than 12 ms"));
                 self.s[i].regs.retain(|r| t - r.2 <= limit);
             }
+            if let Some((_, t0)) = self.s[i].pm_req
+                && t - t0 > limu("pm_rsp_us", 2) * PM_US_TICKS
+            {
+                self.report(Rule::PmResponse, format!("module {i}: PM request unanswered for {} ticks", t - t0));
+                self.s[i].pm_req = None;
+                self.s[i].out.retain(|o| !o.m.name.starts_with("LinkMgmt.RDI.Req.L"));
+            }
             let late: Vec<&'static str> = self.s[i].out.iter().filter(|o| t - o.t > limit).map(|o| o.m.name).collect();
             if let Some(n) = late.first() {
                 self.report(Rule::SbTimeout, format!("module {i}: `{n}` unanswered for more than 12 ms"));
                 self.s[i].out.retain(|o| t - o.t <= limit);
             }
+        }
+    }
+
+    /// The RDI PM handshake of 10.1.7: request only from ACTIVE with no traffic (every flit of both modules acknowledged), responses, PMNAK spacing, {Rsp.Active} only once retrained.
+    fn pm_msg(&mut self, i: usize, m: &'static Msg, t: u64) {
+        let j = 1 - i;
+        match m.name {
+            "LinkMgmt.RDI.Req.L1" | "LinkMgmt.RDI.Req.L2" => {
+                let (a, b) = (&self.s[i], &self.s[j]);
+                let quiet = (a.last_new == 0 || a.acked == a.last_new) && (b.last_new == 0 || b.acked == b.last_new);
+                if a.st != S_ACTIVE || !quiet {
+                    let (st, ai, bi) = (a.st, a.acked, b.acked);
+                    self.report(Rule::PmRequest, format!("module {i}: {} in {} with unacknowledged flits (acked {ai} / {bi})", m.name, state_name(st)));
+                }
+                let spacing = limu("pm_retry_us", 2) * PM_US_TICKS;
+                if self.s[i].pmnak_rx.is_some_and(|tn| t - tn < spacing) && self.s[j].pm_req.is_none() {
+                    self.report(Rule::PmRetry, format!("module {i}: {} less than 2 us after a PMNAK", m.name));
+                }
+                self.s[i].pmnak_rx = None;
+                self.s[i].pm_req = Some((u8::from(m.name.ends_with("L1")), t));
+            }
+            "LinkMgmt.RDI.Rsp.L1" | "LinkMgmt.RDI.Rsp.L2" => {
+                self.s[i].pm_rsp_sent = true;
+                self.s[j].pm_rsp_rx = true;
+                self.s[j].pm_req = None;
+            }
+            "LinkMgmt.RDI.Rsp.PMNAK" => {
+                self.s[j].pmnak_rx = Some(t);
+                self.s[j].pm_req = None;
+            }
+            "LinkMgmt.RDI.Rsp.Active" => {
+                if !matches!(self.s[i].st, S_LINKINIT | S_ACTIVE) {
+                    let st = self.s[i].st;
+                    self.report(Rule::PmExit, format!("module {i}: {{LinkMgmt.RDI.Rsp.Active}} in {} (Link retraining not finished)", state_name(st)));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -697,8 +790,9 @@ impl Checker {
 
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
+        self.pm_msg(i, m, t);
         if m.is_resp() {
-            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name));
+            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")));
             match pos {
                 Some(p) => {
                     let o = self.s[j].out.remove(p);

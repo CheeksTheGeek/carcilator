@@ -7,7 +7,7 @@
 
 use crate::fmt2::{self, Ev2, F2_FLIT, F2_PAYLOAD, Hdr2, PdsBody, Stream2Rx};
 use crate::ifc;
-use crate::phy::{Phy, RDI_ACTIVE};
+use crate::phy::{Phy, RDI_ACTIVE, RDI_L1, RDI_PMNAK, RDI_RESET};
 use crate::sb;
 use std::collections::VecDeque;
 
@@ -219,6 +219,11 @@ pub const ACK_IDLE_TICKS: u64 = 20;
 /// Flits the retry buffer holds (defined here: UCIe 4.0 3.8 does not size it; 64 flits keep the sequence number window below half of 255).
 pub const RETRY_WINDOW: usize = 64;
 
+/// Ticks the Adapter stays quiet (nothing to send, nothing unacknowledged) before it asks for PM (defined here: UCIe 4.0 10.1.7 requires an empty retry buffer and no pending flits).
+pub const PM_QUIET_TICKS: u64 = 300;
+/// Ticks the Adapter stays in L1 / L2 before it asks for Active again (defined here).
+pub const PM_HOLD_TICKS: u64 = 12_000;
+
 /// Register file of the model (UCIe 7.1.2.1): 16 dwords at register locator 0, offsets 0x00..0x3C; everything else is an Unsupported Request.
 pub const REG_DWORDS: usize = 16;
 
@@ -336,6 +341,18 @@ pub struct Adapter {
     raw_buf: Vec<u8>,
     nopds_until: u64,
     pub flt2: Option<F2Flt>,
+    /// Power management plan: the RDI PM states (RDI_L1 / RDI_L2) the Adapter enters and leaves one after the other, each after the traffic of the batch so far is through;
+    /// after each round `total` grows by `batch` flits (10.1.7: the retry buffer is empty and no flit is pending before PM is requested).
+    pub pm_plan: Vec<u8>,
+    pub pm_stage: usize,
+    pm_phase: u8,
+    pm_req: Option<u8>,
+    pm_t0: u64,
+    batch: u64,
+    quiet: u64,
+    /// The FDI state status the Adapter LSM shows (ifc encodings): Active, L1 / L2 during PM, Retrain after an L1 exit, Reset after an L2 exit.
+    fdi_ov: Option<u8>,
+    pub pm_rounds: u64,
     /// Bursty Protocol Layer stub (ticks on / ticks off, 0: always has data); 700 for Format 2 so that PDS tokens occur mid-run.
     pub stub_gap: u64,
     /// 68B flits and PDS tokens sent / received, bad PDS tokens received, Raw words received wrongly.
@@ -420,6 +437,15 @@ impl Adapter {
             raw_buf: Vec::new(),
             nopds_until: 0,
             flt2: None,
+            pm_plan: Vec::new(),
+            pm_stage: 0,
+            pm_phase: 0,
+            pm_req: None,
+            pm_t0: 0,
+            batch: total,
+            quiet: 0,
+            fdi_ov: None,
+            pm_rounds: 0,
             stub_gap: if fmt == 2 { 700 } else { 0 },
             f2_tx: 0,
             pds_tx: 0,
@@ -435,6 +461,11 @@ impl Adapter {
     }
 
     pub fn done(&self) -> bool {
+        self.batch_done() && self.pm_stage >= self.pm_plan.len() && self.pm_phase == 0
+    }
+
+    /// The traffic of the current batch is through (sent, acknowledged, received).
+    pub fn batch_done(&self) -> bool {
         self.is_active() && self.cnt.payload_tx >= self.total && self.tx.window.is_empty() && self.txq.is_empty() && self.cnt.payload_rx_ok >= self.total
     }
 
@@ -449,7 +480,11 @@ impl Adapter {
     pub fn msgs(&mut self, phy: &mut Phy) {
         self.tk += 1;
         // the Adapter asks the Physical Layer for Active once it reports the Link trained (RDI bring-up: NOP, then Active)
-        phy.rdi_req = if phy.inband_pres { RDI_ACTIVE } else { 0 };
+        phy.rdi_req = if !phy.inband_pres { 0 } else { self.pm_req.unwrap_or(RDI_ACTIVE) };
+        if self.lsm != Lsm::Reset && phy.rdi_sts == RDI_RESET && self.tk > 1 && phy.st == crate::seq_table::S_RESET {
+            self.reinit();
+        }
+        self.pm(phy);
         while let Some(r) = phy.adapter_in.pop_front() {
             match r.m.name {
                 "AdvCap.Adapter" => self.peer_adv = Some(r.data),
@@ -520,6 +555,87 @@ impl Adapter {
                 }
             }
             Lsm::Active => {}
+        }
+    }
+
+    /// The Adapter after an L2 exit: the Link went through RESET, so parameter exchange, FDI bring-up and retry state start again (sequence numbers from 1); counters, the plan and
+    /// the traffic target are kept.
+    fn reinit(&mut self) {
+        let keep = (self.adv, self.total, std::mem::take(&mut self.cnt), std::mem::take(&mut self.pm_plan), self.pm_stage, self.pm_phase, self.pm_req, self.pm_t0, self.batch, self.pm_rounds);
+        let (tk, fdi_ov) = (self.tk, self.fdi_ov);
+        let (flt2, stub_gap, fmt_adv) = (self.flt2, self.stub_gap, self.adv);
+        let reg_results = std::mem::take(&mut self.reg_results);
+        *self = Adapter::with_format(keep.1, fmt_of(fmt_adv));
+        self.adv = keep.0;
+        self.cnt = keep.2;
+        self.pm_plan = keep.3;
+        self.pm_stage = keep.4;
+        self.pm_phase = keep.5;
+        self.pm_req = keep.6;
+        self.pm_t0 = keep.7;
+        self.batch = keep.8;
+        self.pm_rounds = keep.9;
+        self.flt2 = flt2;
+        self.stub_gap = stub_gap;
+        self.reg_results = reg_results;
+        self.tk = tk;
+        self.fdi_ov = fdi_ov;
+        self.fdi_ov = None;
+    }
+
+    /// Power management (UCIe 4.0 10.1.7): when the batch is through and the Link has been quiet, request the next PM state; hold; ask for Active; the next batch starts when the Link
+    /// is Active again.
+    fn pm(&mut self, phy: &Phy) {
+        if self.pm_stage >= self.pm_plan.len() && self.pm_phase == 0 {
+            return;
+        }
+        let kind = self.pm_plan.get(self.pm_stage).copied().unwrap_or(0);
+        let fdi_pm = if kind == RDI_L1 { ifc::L1 } else { ifc::L2 };
+        match self.pm_phase {
+            0 => {
+                let idle = self.txq.is_empty() && !self.s_live && self.tx.window.is_empty() && !self.ack_pending && self.nak_pending.is_none() && self.tx.replay.is_none() && self.rx_since_ack == 0;
+                self.quiet = if self.batch_done() && idle && phy.rdi_sts == RDI_ACTIVE { self.quiet + 1 } else { 0 };
+                if self.quiet >= PM_QUIET_TICKS {
+                    self.pm_req = Some(kind);
+                    self.fdi_ov = Some(fdi_pm);
+                    self.pm_phase = 1;
+                }
+            }
+            1 => {
+                if phy.rdi_sts == kind {
+                    self.pm_phase = 2;
+                    self.pm_t0 = self.tk;
+                } else if phy.rdi_sts == RDI_PMNAK {
+                    // Active.PMNAK: the Adapter requests Active and may ask again later
+                    self.pm_req = None;
+                    self.fdi_ov = None;
+                    self.pm_phase = 4;
+                    self.pm_t0 = self.tk;
+                }
+            }
+            2 => {
+                if self.tk - self.pm_t0 >= PM_HOLD_TICKS {
+                    self.pm_req = None;
+                    self.fdi_ov = Some(if kind == RDI_L1 { ifc::RETRAIN } else { ifc::RESET });
+                    self.pm_phase = 3;
+                }
+            }
+            3 => {
+                if phy.rdi_sts == RDI_ACTIVE && phy.is_active() && (kind == RDI_L1 || self.lsm == Lsm::Active) {
+                    self.fdi_ov = None;
+                    self.pm_stage += 1;
+                    self.pm_rounds += 1;
+                    self.total += self.batch;
+                    self.pm_phase = 0;
+                    self.quiet = 0;
+                    self.rx2.clear();
+                }
+            }
+            _ => {
+                if phy.rdi_sts == RDI_ACTIVE && self.tk - self.pm_t0 > 2 * PM_QUIET_TICKS {
+                    self.pm_phase = 0;
+                }
+            }
         }
     }
 
@@ -829,7 +945,7 @@ impl Adapter {
     /// The FDI signals: the Protocol Layer stub asks for Active when the parameters are exchanged; the Rx_active handshake follows the partner's request.
     pub fn fdi_sample(&self) -> ifc::Sample {
         let up = matches!(self.lsm, Lsm::Bringup | Lsm::Active);
-        ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }, irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent , stallreq: false, stallack: false }
+        ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: self.fdi_ov.unwrap_or(if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }), irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent , stallreq: false, stallack: false }
     }
 
     /// Append a 68B flit to the stream.
@@ -920,7 +1036,7 @@ impl Adapter {
 
     /// Format 1: the Protocol Layer stub's 64B words pass through unchanged (3.3.1); no Retry.
     fn gen_raw(&mut self) {
-        if self.raw_tx < self.total {
+        if self.cnt.payload_tx < self.total {
             let k = self.raw_tx;
             let mut w: Vec<u8> = (0..64).map(|j| raw_byte(k, j)).collect();
             if self.flt2 == Some(F2Flt::RawByte(k)) || matches!(self.flt2, Some(F2Flt::RawByte(n)) if k >= n) {

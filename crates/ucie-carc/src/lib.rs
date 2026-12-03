@@ -97,7 +97,6 @@ pub struct UcieEnv {
     start_at: Option<u64>,
     seed_flips_sv: Vec<u64>,
     seed_flips_rust: Vec<u64>,
-    total: u64,
     done_t: Option<u64>,
     trace: bool,
     last_states: (u8, u8),
@@ -239,10 +238,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out
                 )
             }
         };
@@ -365,6 +364,12 @@ impl Foreign for UcieEnv {
                 a.reg_access(RegOp { write: false, cfg: true, addr: 0x08, data: 0 });
                 a.reg_access(RegOp { write: false, cfg: false, addr: 0x04, data: 0 });
                 a.reg_access(RegOp { write: false, cfg: true, addr: 0x1000, data: 0 });
+                a.pm_plan = match init.plusarg("UCIE_PM=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0) {
+                    1 => vec![ucie::phy::RDI_L1],
+                    2 => vec![ucie::phy::RDI_L2],
+                    3 => vec![ucie::phy::RDI_L1, ucie::phy::RDI_L2],
+                    _ => Vec::new(),
+                };
                 Some(a)
             } else {
                 None
@@ -373,7 +378,6 @@ impl Foreign for UcieEnv {
             ifc_printed: 0,
             flip_sv: init.plusarg("UCIE_FLIPSV=").and_then(|v| v.parse().ok()),
             flip_rust: init.plusarg("UCIE_FLIPRUST=").and_then(|v| v.parse().ok()),
-            total: init.param_int("TOTAL").unwrap_or(200) as u64,
             done_t: None,
             trace: init.test_plusarg("UCIE_TRACE"),
             last_states: (0, 0),
@@ -519,7 +523,7 @@ impl Foreign for UcieEnv {
         if let Some(ad) = self.ad.as_ref() {
             // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
             let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 3 && (self.sv_reg >> 8) == 0;
-            if ad.done() && regs_ok && self.sv_blocks.1 as u64 >= self.total && self.sv_blocks.0 as u64 >= self.total {
+            if ad.done() && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
                     let rr = &ad.reg_results;

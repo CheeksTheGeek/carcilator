@@ -325,6 +325,56 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::RdIrdy => ifc_run(Kind::Rdi, &[Sample { irdy: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::RdTrdy => ifc_run(Kind::Rdi, &[Sample { trdy: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::RdPm => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE), s(ifc::ACTIVE, ifc::L1)]),
+        Rule::PmRequest => {
+            let (h, d) = req_hdr("LinkMgmt.RDI.Req.L1", None);
+            let mut s = assumed(0, S_LINKINIT);
+            s.tweak(|_, i, d| {
+                if i == 0 {
+                    d.trk = Level::Lo;
+                }
+            });
+            s.pkt(100, 0, h, d);
+            s.run(3000)
+        }
+        Rule::PmResponse => {
+            let (h, d) = req_hdr("LinkMgmt.RDI.Req.L1", None);
+            let mut s = assumed(0, S_ACTIVE);
+            s.state(5, 1, S_ACTIVE, true);
+            s.tweak(|_, _, d| d.trk = Level::Lo);
+            s.pkt(100, 0, h, d);
+            s.run(20_000)
+        }
+        Rule::PmEntry => {
+            let mut s = assumed(0, S_ACTIVE);
+            s.state(100, 0, S_L1, false);
+            s.tweak(|t, i, d| {
+                if t < 100 && i == 0 {
+                    d.trk = Level::Lo;
+                }
+            });
+            s.run(3000)
+        }
+        Rule::PmExit => {
+            let (rq, rd) = req_hdr("LinkMgmt.RDI.Req.Active", None);
+            let (h, d) = req_hdr("LinkMgmt.RDI.Rsp.Active", None);
+            let mut s = assumed(0, S_MBTRAIN_SPEEDIDLE);
+            s.state(5, 1, S_ACTIVE, true);
+            s.tweak(|_, _, d| d.trk = Level::Lo);
+            s.pkt(100, 1, rq, rd);
+            s.pkt(900, 0, h, d);
+            s.run(3000)
+        }
+        Rule::PmRetry => {
+            let (rq, rd) = req_hdr("LinkMgmt.RDI.Req.L1", None);
+            let (nk, nd) = req_hdr("LinkMgmt.RDI.Rsp.PMNAK", None);
+            let mut s = assumed(0, S_ACTIVE);
+            s.state(5, 1, S_ACTIVE, true);
+            s.tweak(|_, _, d| d.trk = Level::Lo);
+            s.pkt(100, 0, rq, rd);
+            s.pkt(900, 1, nk, nd);
+            s.pkt(1700, 0, rq, rd);
+            s.run(6000)
+        }
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),

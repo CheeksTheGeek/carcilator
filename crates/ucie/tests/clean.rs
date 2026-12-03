@@ -183,3 +183,61 @@ fn the_68b_format_survives_bit_errors_with_pds_before_every_replay() {
     assert!(ca.cnt.crc_err + cb.cnt.crc_err >= 1 && ca.cnt.replays + cb.cnt.replays >= 1, "no error was seen: {:?} {:?}", ca.cnt, cb.cnt);
     assert!(chk.pds_tokens >= 2 && chk.f2_flits >= 400, "checker decoded {} PDS tokens, {} flits", chk.pds_tokens, chk.f2_flits);
 }
+
+/// Both Adapters enter and leave L1 (exit through retraining) and then L2 (exit through RESET, a new parameter exchange and sequence numbers from 1) with traffic before, between and
+/// after, for every flit format: zero violations, every payload arrives, the checker saw both PM states entered and left on the pins.
+#[test]
+fn power_management_round_trips_are_clean_in_every_format() {
+    use ucie::phy::{RDI_L1, RDI_L2};
+    for fmt in [3u8, 2, 1] {
+        let (a, b) = cfgs(Geometry::STD16);
+        let mut l = ucie::link::Link::new(a, b, false);
+        let (mut aa, mut ab) = (ucie::d2d::Adapter::with_format(60, fmt), ucie::d2d::Adapter::with_format(60, fmt));
+        aa.pm_plan = vec![RDI_L1, RDI_L2];
+        ab.pm_plan = vec![RDI_L1, RDI_L2];
+        l.ada = Some(aa);
+        l.adb = Some(ab);
+        let r = run_checked_ad_pm(&mut l, 80_000_000);
+        let (ca, cb) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+        assert!(r.0, "fmt {fmt}: not done: {:?} {:?} states {} {} pm {} {}", ca.cnt, cb.cnt, l.a.st, l.b.st, ca.pm_rounds, cb.pm_rounds);
+        assert!(r.1.is_empty(), "fmt {fmt}: violations {:?}\n{}", r.1, r.2);
+        assert_eq!((ca.pm_rounds, cb.pm_rounds), (2, 2));
+        assert_eq!(ca.cnt.payload_rx_ok, 180, "three batches of 60 flits");
+        assert!(r.3 >= 2 && r.4 >= 2, "checker saw {} L1 and {} L2 entries x2 modules", r.3, r.4);
+    }
+}
+
+fn run_checked_ad_pm(l: &mut ucie::link::Link, max: u64) -> (bool, Vec<&'static str>, String, u64, u64) {
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = ucie::chk::Checker::new(l.g, l.a.cfg.ms);
+    let mut ifcs = [ucie::ifc::IfcChecker::new(ucie::ifc::Kind::Rdi), ucie::ifc::IfcChecker::new(ucie::ifc::Kind::Fdi), ucie::ifc::IfcChecker::new(ucie::ifc::Kind::Rdi), ucie::ifc::IfcChecker::new(ucie::ifc::Kind::Fdi)];
+    let mut reached = false;
+    let mut last = 0;
+    for _ in 0..max {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if let (Some(a), Some(b)) = (l.ada.as_ref(), l.adb.as_ref()) {
+            ifcs[0].sample(a.rdi_sample(&l.a));
+            ifcs[1].sample(a.fdi_sample());
+            ifcs[2].sample(b.rdi_sample(&l.b));
+            ifcs[3].sample(b.fdi_sample());
+        }
+        if l.a.st != last && std::env::var_os("UCIE_PM_DEBUG").is_some() {
+            last = l.a.st;
+            eprintln!("DBG t={} a={:02x} b={:02x} rdi {} {}", l.t, l.a.st, l.b.st, l.a.rdi_sts, l.b.rdi_sts);
+        }
+        if l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done()) {
+            reached = true;
+            break;
+        }
+    }
+    let text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
+    let mut ids = chk.rule_ids();
+    for c in &ifcs {
+        ids.extend(c.rule_ids());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    (reached, ids, text, chk.pm_l1_in, chk.pm_l2_in)
+}

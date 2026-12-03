@@ -53,7 +53,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   4.3.3.1 .. 4.3.3.4 (shift left / right onto TRD_P, with and without reversal; `LaneMap::tx_logical`); Standard Package width degrade (Table 4-9 lane map codes, retest);
   scrambler / LFSR (Figure 4-30, Table 4-4 seeds), Per Lane ID pattern (Tables 4-7, 4-8), Valid framing (4 UI high, 4 UI low), clock postamble (16 UI), gated clock parking, continuous
   (free-running) and strobe clock modes, data-to-clock relation at the pins.
-* **Checker** (`chk.rs`): 71 rules over both directions of the pins and the LTSM state monitor of each module (section 6). It learns lane reversal / repair / degrade from the Per Lane ID
+* **Checker** (`chk.rs`): 76 rules over both directions of the pins and the LTSM state monitor of each module (section 6). It learns lane reversal / repair / degrade from the Per Lane ID
   patterns and the repair messages, not from the models.
 
 ## 4. Die-to-Die adapter, RDI / FDI, protocol mappings (items 2 and 3)
@@ -74,9 +74,12 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   honoured), answers everything else with an Unsupported Request completion carrying the request header, and originates its own accesses (tags 1..31, at most four
   outstanding). The checker enforces tag uniqueness (UC-SB11), the completion form (UC-SB12), the response timeout (UC-SB14) and priority packets (UC-SB15); the reference module has its
   own register file and requester, and fault runs 70..74 exercise each rule. Config accesses to the Adapter use the 8-bit-bus window only (offsets 0x00..0x3C).
-* **L1 / L2** (10.1.7, `phy.rs`): the RDI PM request / response / PMNAK handshake (1 us window before PMNAK is given), PM entry once both responses are through, L1 exit through
-  retraining (RDI Retrain, MBTRAIN.SPEEDIDLE) and L2 exit through RESET. Covered between Rust dies in `tests/clean.rs` (`l1_*`, `l2_*`, checker clean); the reference module does not
-  implement PM and the Carcilator runs do not enter L1 / L2.
+* **L1 / L2** (10.1.7, `phy.rs`, `d2d.rs`, `ucie_die.sv`): the RDI PM request / response / PMNAK handshake (1 us window before PMNAK is given), PM entry once both responses are through,
+  L1 exit through retraining (RDI Retrain, MBTRAIN.SPEEDIDLE; the retry state and sequence numbers go on) and L2 exit through RESET (new parameter exchange, sequence numbers from 1). The
+  Adapter asks for PM only when its batch is through and the link has been quiet (empty retry buffer, nothing pending, the byte stream terminated with a PDS: "defined here" 300 ticks
+  quiet, 12000 ticks hold); the FDI Adapter LSM goes to L1 / L2 before the request. **The reference module implements it too** (`+UCIE_PM=1|2|3`: L1, L2, L1 then L2, each round
+  followed by another batch of flits); an L2 exit in the module repeats its whole reset around saved counters (`soft_l2_reset`). Not modelled: the RDI stall handshake (PM is requested
+  only at flit / PDS boundaries), `pl_clk_req` / `lp_wake_req`, PMNAK retry after a refused request in the Carcilator runs (rule UC-PM5 has a negative only).
 * **Raw and 68B formats** (`fmt2.rs`, `d2d.rs`, `chk.rs`, `rtl/ucie_ref/ucie_die.sv`): the format is the Table 3-10 resolution of the two `{AdvCap.Adapter}` (Raw first, then Standard 256B End
   Header, then 68B; for Streaming **no `{FinCap.Adapter}` is exchanged**, UC-AD7). Format 1 passes the Protocol Layer stub's 64B words through (byte j of word k = k + j; no Retry, no
   flit header; UC-AD16). Format 2 is a byte stream of 68B flits (header of Table 3-3, 64 B payload, CRC over bytes 0..65, UC-AD8 / AD9) with PDS tokens (3.3.2.1): the stream is
@@ -92,7 +95,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 5. Runs
 
-`tools/ucie/run_all.sh` builds 8 testbenches and runs 89 runs (56 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
+`tools/ucie/run_all.sh` builds 8 testbenches and runs 96 runs (60 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
 
 * `quick`: the reference module trains with the Rust die (sideband init, MBINIT, MBTRAIN, LINKINIT, ACTIVE), parameter exchange and FDI bring-up, then 200 payload flits each way;
   a run with bit errors injected on the line in both directions (CRC errors, Naks, replays, no data lost); the fault runs of the module (section 6 table).
@@ -104,15 +107,14 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 6. Rules and negatives
 
-`rules.md` is the catalogue (71 rules: SB 15, LT 9, PN 4, MB 9, TR 4, LN 3, AD 7, PR 2, MT 2, RD 5, FD 3). `tests/negatives.rs` has one scenario per rule whose `match` over
+`rules.md` is the catalogue (76 rules: SB 15, LT 9, PN 4, MB 9, TR 4, LN 3, AD 7, PR 2, MT 2, RD 5, FD 3). `tests/negatives.rs` has one scenario per rule whose `match` over
 `Rule` is exhaustive; each must report exactly the rule's ID. Sideband / LTSM rules use a synthetic timeline, mainband rules a defect of the transmitter model (`mb::MbFlt`) in a run of two
 modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface rules synthetic samples. `tests/boundary.rs` pins the one-sided limits (gap 31 / 32 UI, 12 ms
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard
 x16 / x8 and Advanced x64 / x32 packages, strobe and continuous clock, straight and reversed boards, repair, degrade, flits with retry).
 
 Fault runs of the reference module (`+FAULT=n`, header of `ucie_die.sv`): SB 5, 6, 8, 9, 10, 2, 1, 3, 4, 11, 12, 14, 15; LT 6, 9, 3; PN 1, 3, 4, 2; MB 1, 4, 2, 3, 6, 7; TR 1 .. 4; AD 1, 2, 3, 4, 6, 7;
-PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); RD 2, 3, 4; FD 2, 3, 1. Not run under Carcilator (negatives only): UC-SB11 .. SB15 (register access and priority packets, the models send
-none), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1 ..
+PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); PM 1 .. 4 (`+UCIE_PM=1`, faults 100 .. 103); RD 2, 3, 4; FD 2, 3, 1. Not run under Carcilator (negatives only): UC-PM5 (PMNAK retry), UC-SB15 (priority packets), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1 ..
 LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
 
 ## 7. Mutation
@@ -126,7 +128,7 @@ Multi-module links (4.7), retimers (1.3, Retimer credits, `{AdvCap}` Retimer bit
 equalisation, Vref, deskew, PI sweeps are handshakes only, the eye sweeps and Rx-initiated Data-to-Clock tests are recognised by the vocabulary but the models run only Tx-initiated
 point tests), sideband feature extensions (PMO, PSPT, L2SPD, MBTRAIN Stall: negotiated off), Advanced Package **clock / track / valid repair** (MBINIT.REPAIRCLK / REPAIRVAL run the
 single-round pattern check of the Standard Package flow on both packages; a failure goes to TRAINERROR, no `{REPAIRCLK apply repair}`), redundant sideband pair selection, runtime
-recalibration (4.6, TARR), L1 / L2 under Carcilator or in the SV module (Rust models only), the RDI stall and clock gating handshakes, the Sequence
+recalibration (4.6, TARR), the RDI stall and clock gating handshakes, the Sequence
 Number Handshake Phase, stack multiplexing traffic, CXL flit mapping, the Management Transport (8.1 / 8.2), Start Header and Latency-Optimized formats, Test flits (compliance mode only), the register blocks of chapter 9 (the compliance
 registers of 9.5.4 are not implemented), rates other than 4 and 8 GT/s. Width degrade between **unequal** directions (one die degraded, the other not) is modelled for training only: the
 specification text on the width of the opposite direction (4.5.3.3.6 step 3) was read as "the Receiver follows the partner's code, the Transmitter its own"; data flows over such a

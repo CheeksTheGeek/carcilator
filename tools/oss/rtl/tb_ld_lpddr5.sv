@@ -12,7 +12,7 @@ module tb;
   parameter int NWORDS = 200;
   parameter longint WATCH_US = 4000;
   parameter int INIT_DIV_V = 40;        // the die's long power-up waits divided (tINIT1 200 us -> 5 us, tINIT3 2 ms -> 50 us)
-  parameter int TRDQ_PS = 1250;         // read data launch delay of the die behind CK (see docs/ref/oss-ld-lpddr5.md: not on the PHY's sampling grid)
+  parameter int TRDQ_PS = 0;         // read data launch delay of the die behind CK (see docs/ref/oss-ld-lpddr5.md: not on the PHY's sampling grid)
 
   // ---- clocks: n counts 1250 ps ticks; every clock is a function of n (all rise together at n = 1; the _180 ones half a period later)
   integer n = 0;
@@ -53,14 +53,39 @@ module tb;
   wire flip_now = dq_oe && flip_at >= 0 && nbursts == flip_at + 1;
   assign DQ = dq_oe ? (dq_o ^ (flip_now ? 16'h0010 : 16'h0000)) : 16'bz;
   assign DMI = dmi_oe ? dmi_o : 2'bz;
-  assign dq_i = DQ; assign dmi_i = DMI; assign rdqs_i = RDQS_t;
+    // board delays as runtime knobs (transport, so no pulse is swallowed): +CMDSHIFT=<ps> delays CK, CS, CA and WCK together on their way to the die (the WCK-to-CK relation is kept);
+  // +RDDLY=<ps> delays DQ / DMI / RDQS on their way from the die to the PHY (the die's read data launch is on the CK edges, which are also edges of the PHY's sampling clock)
+  integer cmd_shift = 0, rd_dly = 1250;
+  initial begin
+    if (!$value$plusargs("CMDSHIFT=%d", cmd_shift)) cmd_shift = 0;
+    if (!$value$plusargs("RDDLY=%d", rd_dly)) rd_dly = 1250;
+  end
+  logic ck_d = 1'b0, cs_d = 1'b0; logic [6:0] ca_d = 7'd0; logic [1:0] wck_d = 2'd0;
+  always @(ck) ck_d <= #(cmd_shift) ck;
+  always @(cs) cs_d <= #(cmd_shift) cs;
+  always @(ca) ca_d <= #(cmd_shift) ca;
+  always @(wck) wck_d <= #(cmd_shift) wck;
+  logic [15:0] dq_i_d; logic [1:0] dmi_i_d, rdqs_i_d;
+  always @(DQ) dq_i_d <= #(rd_dly) DQ;
+  always @(DMI) dmi_i_d <= #(rd_dly) DMI;
+  always @(RDQS_t) rdqs_i_d <= #(rd_dly) RDQS_t;
+  assign dq_i = dq_i_d; assign dmi_i = dmi_i_d; assign rdqs_i = rdqs_i_d;
   // board pull-down on RESET_n until the driver has asserted it (the generated core drives RESET_n high out of its own reset)
   logic pwr_ok = 1'b0;
   initial if ($test$plusargs("NOPWRGATE")) pwr_ok = 1'b1;
   wire die_reset_n = pwr_ok ? reset_n : 1'b0;
   lpddr5_die #(.DENSITY_GB(8), .KIND(0), .GRADE_MBPS(6400), .TCK_PS(10000), .INIT_DIV(INIT_DIV_V), .tRDQ_PS(TRDQ_PS)) die (
-    .CK_t(ck), .CK_c(~ck), .CS(cs), .CA(ca), .RESET_n(die_reset_n), .WCK0_t(wck[0]), .WCK0_c(~wck[0]), .WCK1_t(wck[1]), .WCK1_c(~wck[1]), .DQ(DQ), .DMI0(DMI[0]), .DMI1(DMI[1]),
+    .CK_t(ck_d), .CK_c(~ck_d), .CS(cs_d), .CA(ca_d), .RESET_n(die_reset_n), .WCK0_t(wck_d[0]), .WCK0_c(~wck_d[0]), .WCK1_t(wck_d[1]), .WCK1_c(~wck_d[1]), .DQ(DQ), .DMI0(DMI[0]), .DMI1(DMI[1]),
     .RDQS0_t(RDQS_t[0]), .RDQS0_c(RDQS_c[0]), .RDQS1_t(RDQS_t[1]), .RDQS1_c(RDQS_c[1]), .ODT_STATE());
+
+  // ---- diagnostics (off by default): +TR_FROM_PS=<t> +TR_TO_PS=<t> prints the die-side command / strobe pins at every 1250 ps tick (docs/ref/oss-ld-lpddr5.md)
+  longint tr_from = -1, tr_to = -1;
+  initial begin
+    if ($value$plusargs("TR_FROM_PS=%d", tr_from) && !$value$plusargs("TR_TO_PS=%d", tr_to)) tr_to = tr_from + 400000;
+  end
+  always @(n) begin #600; if (tr_from >= 0 && $time >= tr_from && $time <= tr_to)
+    $display("LD-TRACE t=%0t ck=%b cs=%b ca=%b wck=%b dq_oe=%b dmi_oe=%b dq=%h dmi=%b rdqs=%b", $time, ck, cs, ca, wck, dq_oe, dmi_oe, DQ, DMI, RDQS_t);
+  end
 
   // ---- CSR bus (Wishbone, single transactions on sys_clk)
   task automatic csr_w(input [15:0] byte_addr, input [31:0] d);

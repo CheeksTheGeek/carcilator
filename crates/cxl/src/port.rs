@@ -50,17 +50,22 @@ pub struct PortCfg {
     pub ll: LlCfg,
     pub rx_credits: [u32; 12],
     pub faults: crate::flex::FlexFaults,
+    /// Link IDE for CXL.cachemem in 68B Flit mode (both ends must enable it): `Some(mode)`.
+    pub ide: Option<crate::ide::IdeMode>,
 }
 
 impl PortCfg {
     pub fn new(role: Dir, caps: u32, ctx: Ctx) -> PortCfg {
-        PortCfg { role, caps, ctx, start_delay: 8, l0_beats: 64, speed_beats: 32, ll: LlCfg::new(role), rx_credits: [16; 12], faults: FlexFaults::default() }
+        PortCfg { role, caps, ctx, start_delay: 8, l0_beats: 64, speed_beats: 32, ll: LlCfg::new(role), rx_credits: [16; 12], faults: FlexFaults::default(), ide: None }
     }
 }
 
 /// Fault knobs of the endpoints the port creates when the flit mode is known (set before the link comes up).
 #[derive(Clone, Debug, Default)]
 pub struct PortFaults {
+    pub ide: crate::ide::IdeTxFaults,
+    /// Not a fault: ask for a key refresh (IDE.Start with a new key) after this many cachemem frames were sent.
+    pub ide_refresh_after: Option<u64>,
     pub am: crate::armux::AmFaults,
     pub ll: crate::ll::LlFaults,
     pub l2: crate::flit256::L2Faults,
@@ -81,6 +86,8 @@ pub struct PortFaults {
 
 pub struct Port {
     pub pf: PortFaults,
+    /// Link IDE for CXL.cachemem in 68B Flit mode (`ide`): the mode, or none.
+    pub ide_mode: Option<crate::ide::IdeMode>,
     pub role: Dir,
     pub cfg_caps: u32,
     pub flex: FlexPort,
@@ -109,6 +116,7 @@ pub struct Port {
     owed_rx: usize,
     null_sent: bool,
     sent_cxl_flit: bool,
+    cm_frames: u64,
     idle_ev_pending: bool,
     ev_hold: Vec<PEv>,
     last_v: [Vlsm; 2],
@@ -131,6 +139,7 @@ impl Port {
         ll.tx_dir = cfg.role;
         Port {
             pf: PortFaults::default(),
+            ide_mode: cfg.ide,
             role: cfg.role,
             cfg_caps: cfg.caps,
             flex,
@@ -157,6 +166,7 @@ impl Port {
             owed_rx: 0,
             null_sent: false,
             sent_cxl_flit: false,
+            cm_frames: 0,
             idle_ev_pending: false,
             ev_hold: vec![],
             last_v: [Vlsm::Reset; 2],
@@ -500,6 +510,12 @@ impl Port {
             c.mem = m.mem;
             self.ll68 = Ll::new(c);
             self.ll68.faults = self.pf.ll.clone();
+            if let Some(mode) = self.ide_mode {
+                let mut tx = crate::ide::IdeTx::new(mode, self.role.idx());
+                tx.f = self.pf.ide.clone();
+                self.ll68.ide_tx = Some(tx);
+                self.ll68.ide_rx = Some(crate::ide::IdeRx::new(mode, self.role.other().idx()));
+            }
             self.dll = crate::iodll::Dll::new();
             self.dll.f = self.pf.dll.clone();
         }
@@ -561,6 +577,10 @@ impl Port {
                 }
             } else if let Some(t) = self.ll68.tx_next() {
                 self.sent_cxl_flit = true;
+                self.cm_frames += 1;
+                if self.pf.ide_refresh_after == Some(self.cm_frames) {
+                    self.ll68.ide_refresh_req = true;
+                }
                 self.enqueue_68(pid::CACHEMEM, &t.bytes);
                 return;
             }
@@ -646,7 +666,10 @@ pub struct PortPair {
 
 impl PortPair {
     pub fn new(dn: PortCfg, up: PortCfg) -> PortPair {
-        let mon = Monitor::new(dn.ctx, dn.caps);
+        let mut mon = Monitor::new(dn.ctx, dn.caps);
+        if let Some(m) = dn.ide {
+            mon.enable_ide(m);
+        }
         PortPair { dn: Port::new(dn), up: Port::new(up), mon, wire_dn: Beat::IDLE, wire_up: Beat::IDLE, t: 0, period: 1000, corrupt: Default::default(), corrupt_hard: Default::default(), frames: [0; 2], beat_ix: [0; 2], flip: [false; 2], hard: [false; 2] }
     }
 
@@ -752,7 +775,10 @@ pub struct HostSide {
 
 impl HostSide {
     pub fn new(cfg: PortCfg) -> HostSide {
-        let mon = Monitor::new(cfg.ctx, cfg.caps);
+        let mut mon = Monitor::new(cfg.ctx, cfg.caps);
+        if let Some(m) = cfg.ide {
+            mon.enable_ide(m);
+        }
         HostSide { port: Port::new(cfg), mon, corrupt_up: Default::default(), corrupt_dn: Default::default(), corrupt_hard_up: Default::default(), corrupt_hard_dn: Default::default(), up_hard: false, dn_hard: false, up_frames: 0, dn_frames: 0, up_beat: 0, dn_beat: 0, up_flip: false, dn_flip: false, up_kind: 0, dn_kind: 0 }
     }
 

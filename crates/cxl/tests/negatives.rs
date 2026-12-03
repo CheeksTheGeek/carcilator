@@ -175,6 +175,7 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::ViralCrcError
         | Rule::ViralInRetryAck
         | Rule::RetryEscalation => linkneg::ll_neg(rule),
+        Rule::IdeMac | Rule::IdeEpoch | Rule::IdeMacWindow | Rule::IdeKeyRefresh => idneg::ide_neg(rule),
         Rule::FlitSeq | Rule::AckNakFlit | Rule::NakOwed | Rule::ReplayFlits | Rule::AckOwed => retryneg::retry_neg(rule),
         Rule::DllFraming
         | Rule::DllLcrc

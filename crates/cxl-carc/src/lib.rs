@@ -86,6 +86,12 @@ impl Foreign for CxlHost {
         let ctx = Ctx { dp: hk, up: dk, pcie_flit, speed_x10: speed, ..Ctx::default() };
         let role = if init.param_int("ROLE").unwrap_or(0) != 0 { Dir::Up } else { Dir::Dn };
         let mut cfg = PortCfg::new(role, caps, ctx);
+        // `+CXL_IDE=contain|skid`: link IDE for CXL.cachemem in 68B Flit mode on both ends (`+CXL_IDE_REFRESH=n`: a key refresh after n cachemem frames)
+        cfg.ide = match init.plusarg("CXL_IDE=").as_deref() {
+            Some("contain") => Some(cxl::ide::IdeMode::Containment),
+            Some("skid") => Some(cxl::ide::IdeMode::Skid),
+            _ => None,
+        };
         let fault = init.plusarg(if role == Dir::Dn { "CXL_FAULT_DN=" } else { "CXL_FAULT_UP=" });
         let prog = init.plusarg("CXL_PROG=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(init.param_int("PROG").unwrap_or(0) as u32);
         let seed = init.plusarg("SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64);
@@ -98,6 +104,7 @@ impl Foreign for CxlHost {
             }
         }
         let mut side = HostSide::new(cfg);
+        side.port.pf.ide_refresh_after = init.plusarg("CXL_IDE_REFRESH=").and_then(|v| v.parse().ok());
         if let Some(f) = fault {
             for n in f.split(',') {
                 cxl::faults::apply_port(n, &mut side.port);

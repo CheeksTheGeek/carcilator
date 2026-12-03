@@ -120,6 +120,13 @@ impl Ep {
 /// The checker.
 #[derive(Debug)]
 pub struct LlChecker {
+    /// Link IDE (`ide`): a receiver mirror per transmit direction with the test keys: it decrypts the flits for the checks below and judges CXL-ID1 .. ID4.
+    pub ide: [Option<crate::ide::IdeRx>; 2],
+    ide_idle: [u32; 2],
+    wire_img: [u8; 66],
+    /// (ciphertext, plaintext) of the new protocol flits of each transmit direction: the receive events carry the ciphertext.
+    plain_log: [Vec<([u8; 66], [u8; 66])>; 2],
+    ide_flagged: [bool; 2],
     pub cfg: LlChkCfg,
     pub r: Reporter,
     ep: [Ep; 2],
@@ -137,7 +144,7 @@ fn dix(d: Dir) -> usize {
 
 impl LlChecker {
     pub fn new(cfg: LlChkCfg) -> LlChecker {
-        LlChecker { cfg, r: Reporter::new(), ep: [Ep::new(), Ep::new()], flits_seen: 0, msgs: vec![], tx_start: None }
+        LlChecker { ide: [None, None], ide_idle: [0; 2], wire_img: [0; 66], plain_log: [vec![], vec![]], ide_flagged: [false; 2], cfg, r: Reporter::new(), ep: [Ep::new(), Ep::new()], flits_seen: 0, msgs: vec![], tx_start: None }
     }
 
     /// The flit being judged started before the event that made a RETRY sequence due completed: the transmitter could not know yet.
@@ -240,6 +247,33 @@ impl LlChecker {
             }
         }
         let all_data = expect_all_data;
+        self.wire_img = *f;
+        let mut plain = *f;
+        if let Some(m) = self.ide[i].as_mut().filter(|m| m.started) {
+            let mac_flit = !all_data && f[0] & 1 == 0 && (f[0] >> 5) == 6;
+            if self.ide_idle[i] < crate::ide::KEY_REFRESH_IDLE && !self.ide_flagged[i] {
+                self.ide_flagged[i] = true;
+                self.r.fail(Rule::IdeKeyRefresh, || format!("{d:?} a protocol flit follows IDE.Start after only {} IDE.Idle flits (Tx Key Refresh Time {})", self.ide_idle[i], crate::ide::KEY_REFRESH_IDLE));
+            }
+            let mut b = [0u8; 64];
+            b.copy_from_slice(&f[..64]);
+            if mac_flit {
+                // the MAC header belongs to the epoch before this flit (this flit is the first of the next one)
+                let mut mac = [0u8; 12];
+                mac.copy_from_slice(&f[4..16]);
+                m.on_mac(&mac, false);
+            }
+            m.unprotect(&mut b, all_data, mac_flit);
+            plain[..64].copy_from_slice(&b);
+            self.ide_report(d);
+        }
+        if plain != *f {
+            self.plain_log[i].push((*f, plain));
+            if self.plain_log[i].len() > 64 {
+                self.plain_log[i].remove(0);
+            }
+        }
+        let f = &plain;
         let fl = Flit::decode(f, d, all_data);
         match fl {
             Flit::AllData(_) => {
@@ -260,10 +294,11 @@ impl LlChecker {
         if free == 2 && !returns_ack && !skip("CXL-LL10", 0) {
             self.r.fail(Rule::RetryBufferRoom, || format!("{d:?} sent a flit that returns no Ack with NumFreeBuf = 2"));
         }
+        let wire = if self.ide[i].as_ref().is_some_and(|m| m.started) { self.wire_img } else { *f };
         let e = &mut self.ep[i];
         e.num_free -= 1;
         e.tx_seq += 1;
-        e.log.push(*f);
+        e.log.push(wire);
         let keep = e.size + 1;
         if e.log.len() > keep {
             e.log.remove(0);
@@ -274,6 +309,23 @@ impl LlChecker {
         self.r.chk(Rule::CtlStatic, !c.static_bad && !matches!(c.kind, CtlKind::Unknown { .. }), || format!("{d:?} control flit with static / reserved bits or an undefined LLCTRL / SubType: {:?}", c.kind));
     }
 
+    /// A failure of the IDE mirror is a violation by the transmitter of that direction.
+    fn ide_report(&mut self, d: Dir) {
+        let i = dix(d);
+        let Some(m) = self.ide[i].as_mut() else { return };
+        if let Some(why) = m.failed.take() {
+            let rule = match why {
+                "MAC mismatch" => Rule::IdeMac,
+                "MAC header not received within six protocol flits" => Rule::IdeMacWindow,
+                "IDE.Start in the middle of a MAC epoch" => Rule::IdeKeyRefresh,
+                _ => Rule::IdeEpoch,
+            };
+            self.r.fail(rule, || format!("{d:?} IDE: {why}"));
+            // the mirror carries on (the receiver under test decides its own state): re-arm
+            m.state = crate::ide::IdeRxState::Active;
+        }
+    }
+
     fn tx_ctl(&mut self, d: Dir, f: &[u8; 66], expect_all_data: bool) {
         let i = dix(d);
         let c = Ctl::unpack(&f[..64]);
@@ -282,6 +334,21 @@ impl LlChecker {
             self.r.fail(Rule::ControlInAllData, || format!("{d:?} control flit {:?} before the all-data flit that the rollover owes", c.kind));
         }
         let is_retry = !c.retryable();
+        if let CtlKind::Ide(sub, pl) = c.kind {
+            if let Some(m) = self.ide[i].as_mut() {
+                match sub {
+                    crate::ide::SUB_START => {
+                        m.on_start_tracking();
+                        self.ide_idle[i] = 0;
+                        self.ide_flagged[i] = false;
+                    }
+                    crate::ide::SUB_IDLE => self.ide_idle[i] += 1,
+                    crate::ide::SUB_TMAC => m.on_mac(&pl, true),
+                    _ => {}
+                }
+            }
+            self.ide_report(d);
+        }
         // INIT first
         if !self.ep[i].sent_param && !is_retry && !matches!(c.kind, CtlKind::InitParam { .. }) {
             self.r.fail(Rule::InitFirst, || format!("{d:?} {:?} before INIT.Param", c.kind));
@@ -432,7 +499,7 @@ impl LlChecker {
         let mut fmt_ok = true;
         for s in 0..4 {
             let fm = hdr.slot[s];
-            let ok = if s == 0 { h_format(d, fm).is_some() } else { fm == 0 || g_format(d, fm).is_some() };
+            let ok = if s == 0 { h_format(d, fm).is_some() || (fm == 6 && self.ide[i].is_some()) } else { fm == 0 || g_format(d, fm).is_some() };
             if !ok {
                 fmt_ok = false;
                 self.r.fail(Rule::SlotFormat, || format!("{d:?} slot {s} format {fm}"));
@@ -462,7 +529,9 @@ impl LlChecker {
                     }
                 }
                 Slot::Mac(_) => {
-                    self.r.fail(Rule::SlotFormat, || format!("{d:?} MAC slot without IDE"));
+                    if self.ide[i].is_none() {
+                        self.r.fail(Rule::SlotFormat, || format!("{d:?} MAC slot without IDE"));
+                    }
                 }
                 Slot::Msgs(fm, ms) => {
                     if let Some(lay) = crate::slots::fmt68(d == Dir::Dn, s == 0, *fm) {
@@ -615,6 +684,14 @@ impl LlChecker {
             }
             e.prev_frame_rx = false;
             return;
+        };
+        let dec;
+        let f = match self.plain_log[dix(d)].iter().rev().find(|(w, _)| w == f) {
+            Some((_, p)) => {
+                dec = *p;
+                &dec
+            }
+            None => f,
         };
         self.ep[r].saw_clean_rx = true;
         // retry sequences

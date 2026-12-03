@@ -29,7 +29,7 @@ fn data(seed: u8) -> [u8; 64] {
 
 fn clean(p: &PortPair) {
     let v = p.mon.violations();
-    assert!(v.is_empty(), "{:?}", &v[..v.len().min(6)]);
+    assert!(v.is_empty(), "{:?} ids {:?}", &v[..v.len().min(6)], p.mon.ids());
 }
 
 #[test]
@@ -106,6 +106,90 @@ fn cxl_io_tlps_over_256b_flits() {
     let b = p.up.recv_tlp().expect("mem write");
     assert_eq!(b.encode().unwrap(), w.encode().unwrap());
     clean(&p);
+}
+
+/// Link IDE for CXL.cachemem (68B Flit mode): 64 reads and their data (DRS with four data chunks) go through AES-GCM encryption, MAC epochs and (Containment) release after the MAC
+/// check. `refresh`: ask for a key refresh after this many cachemem frames; `corrupt`: CRC errors on the wire (recovered by link layer retry, the retransmitted flits are the
+/// stored ciphertext). Returns (the pair, whether all 64 answers arrived intact).
+pub fn ide_run(mode: cxl::ide::IdeMode, refresh: Option<u64>, corrupt: &[u64], f: impl Fn(&mut PortPair)) -> (PortPair, bool) {
+    let caps = bits::IO | bits::MEM | bits::CACHE | bits::CXL68;
+    let ctx = Ctx { pcie_flit: false, ..Ctx::default() };
+    let mut cd = PortCfg::new(Dir::Dn, caps, ctx);
+    let mut cu = PortCfg::new(Dir::Up, caps, ctx);
+    cd.ide = Some(mode);
+    cu.ide = Some(mode);
+    let mut p = PortPair::new(cd, cu);
+    p.dn.pf.ide_refresh_after = refresh;
+    p.up.pf.ide_refresh_after = refresh;
+    f(&mut p);
+    assert!(p.run_until(20000, |p| p.link_active()));
+    p.run(3000);
+    for c in corrupt {
+        p.corrupt[0].insert(p.frames_sent(0) + c);
+    }
+    let mut got = vec![];
+    let mut sent = 0u16;
+    for _ in 0..80000 {
+        if sent < 64 && p.dn.am.can_send(1) {
+            let mut m = Msg::new(Kind::M2sReq);
+            m.op = cxl::tl::opc::MEM_RD;
+            m.mf = cxl::tl::opc::MF_NOOP;
+            m.snp = cxl::tl::opc::SNPT_CUR;
+            m.id = sent;
+            m.addr = 0x1000 + 64 * sent as u64;
+            p.dn.ll68.send(m, None);
+            sent += 1;
+        }
+        p.step();
+        while let Some((m, _)) = p.up.ll68.recv() {
+            let mut d = Msg::new(Kind::S2mDrs);
+            d.id = m.id;
+            p.up.ll68.send(d, Some(data(m.id as u8)));
+        }
+        while let Some((m, dd)) = p.dn.ll68.recv() {
+            got.push((m.id, dd.expect("data")));
+        }
+        if got.len() == 64 {
+            break;
+        }
+    }
+    p.run(3000);
+    let ok = got.len() == 64 && got.iter().all(|(id, d)| *d == data(*id as u8));
+    (p, ok)
+}
+
+#[test]
+fn link_ide_encrypts_authenticates_and_stays_clean() {
+    for mode in [cxl::ide::IdeMode::Containment, cxl::ide::IdeMode::Skid] {
+        let (p, ok) = ide_run(mode, None, &[], |_| {});
+        assert!(ok, "{mode:?}: data");
+        let (tx, rx) = (p.dn.ll68.ide_tx.as_ref().unwrap(), p.up.ll68.ide_rx.as_ref().unwrap());
+        assert!(tx.active && rx.started, "{mode:?}: IDE started");
+        assert_eq!(rx.state, cxl::ide::IdeRxState::Active, "{mode:?}: {:?}", rx.failed);
+        if mode == cxl::ide::IdeMode::Containment {
+            assert!(rx.verified_epochs >= 2, "verified {}", rx.verified_epochs);
+        }
+        clean(&p);
+    }
+}
+
+#[test]
+fn link_ide_key_refresh_keeps_working_and_crc_errors_are_retried() {
+    for mode in [cxl::ide::IdeMode::Containment, cxl::ide::IdeMode::Skid] {
+        let (p, ok) = ide_run(mode, Some(12), &[], |_| {});
+        assert!(ok, "{mode:?}: data after the key refresh");
+        for (n, x) in [(&p.dn, &p.up), (&p.up, &p.dn)] {
+            let tx = n.ll68.ide_tx.as_ref().unwrap();
+            let rx = x.ll68.ide_rx.as_ref().unwrap();
+            assert_eq!(rx.state, cxl::ide::IdeRxState::Active, "{mode:?}: {:?}", rx.failed);
+            let _ = tx;
+        }
+        clean(&p);
+    }
+    // CRC errors on the wire with IDE on: the retransmitted flits are the stored ciphertext, the data arrives intact (the retry checkers' view of this mix is open: README)
+    let (p, ok) = ide_run(cxl::ide::IdeMode::Skid, None, &[5, 40], |_| {});
+    assert!(ok, "data after CRC errors");
+    assert!(p.dn.ll68.stats.tx_replays + p.up.ll68.stats.tx_replays >= 1, "the CRC errors were retried");
 }
 
 /// Uncorrectable corruption of 256B flits (two byte errors in one ECC group) is recovered by the Nak / replay of the retry layer: every TLP arrives once and in order, and

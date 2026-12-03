@@ -182,8 +182,9 @@ pub enum CtlKind {
     RetryAck { empty: bool, viral: bool, num_retry: u8, wr_ptr: u8, eseq: u8, num_free_buf: u8 },
     RetryFrame,
     InitParam { version: u8, llr_wrap: u8 },
-    /// An IDE control message (sub-type) of CTL_FMT 1.
-    Ide(u8),
+    /// An IDE control message of CTL_FMT 1: the sub-type (IDE.Idle 0, IDE.Start 1, IDE.TMAC 2) and the 96-bit payload (the MAC of IDE.TMAC), laid out as Figure 4-39: Payload[7:0]
+    /// in byte 3, Payload[15:8] .. Payload[31:24] in bytes 5 .. 7, Payload[39:32] .. Payload[95:88] in bytes 8 .. 15.
+    Ide(u8, [u8; 12]),
     Unknown { llctrl: u8, sub: u8 },
 }
 
@@ -202,7 +203,7 @@ pub struct Ctl {
 
 impl Ctl {
     pub fn new(kind: CtlKind) -> Ctl {
-        Ctl { kind, req_crd: 0, data_crd: 0, rsp_crd: 0, ak: false, ctl_fmt: if matches!(kind, CtlKind::Ide(_)) { 1 } else { 0 }, static_bad: false }
+        Ctl { kind, req_crd: 0, data_crd: 0, rsp_crd: 0, ak: false, ctl_fmt: if matches!(kind, CtlKind::Ide(..)) { 1 } else { 0 }, static_bad: false }
     }
     pub fn llcrd(ack: u8, ak: bool, req: u8, data: u8, rsp: u8) -> Ctl {
         let mut c = Ctl::new(CtlKind::Llcrd { ack });
@@ -237,12 +238,19 @@ impl Ctl {
             }
             CtlKind::RetryFrame => (1, 3, 0),
             CtlKind::InitParam { version, llr_wrap } => (12, 8, (version & 15) as u128 | (llr_wrap as u128) << 24),
-            CtlKind::Ide(s) => (2, s, 0),
+            CtlKind::Ide(s, pl) => {
+                b[3] = pl[0];
+                b[5..8].copy_from_slice(&pl[1..4]);
+                b[8..16].copy_from_slice(&pl[4..12]);
+                (2, s, 0)
+            }
             CtlKind::Unknown { llctrl, sub } => (llctrl, sub, 0),
         };
         b[4] = (llctrl & 15) | (sub & 15) << 4;
-        for i in 0..8 {
-            b[8 + i] = (payload >> (8 * i)) as u8;
+        if llctrl != 2 {
+            for i in 0..8 {
+                b[8 + i] = (payload >> (8 * i)) as u8;
+            }
         }
         b
     }
@@ -257,7 +265,7 @@ impl Ctl {
         }
         let mut c = Ctl { kind: CtlKind::Unknown { llctrl, sub }, req_crd: 0, data_crd: 0, rsp_crd: 0, ak, ctl_fmt, static_bad: false };
         // static bits: byte 0 bits [4:1] (RSVD / RV), byte 1, bytes 5-7
-        let mut bad = b[0] & 0x1A != 0 || b[1] != 0 || b[5] != 0 || b[6] != 0 || b[7] != 0;
+        let mut bad = b[0] & 0x1A != 0 || b[1] != 0 || (llctrl != 2 && (b[5] != 0 || b[6] != 0 || b[7] != 0));
         match (llctrl, sub) {
             (0, 1) => {
                 c.kind = CtlKind::Llcrd { ack: (p & 0xF7) as u8 };
@@ -280,11 +288,17 @@ impl Ctl {
                 c.kind = CtlKind::InitParam { version: (p & 15) as u8, llr_wrap: (p >> 24) as u8 };
                 bad |= (p >> 4) & 0xF_FFFF != 0 || p >> 32 != 0;
             }
-            (2, s) => c.kind = CtlKind::Ide(s),
+            (2, s) => {
+                let mut pl = [0u8; 12];
+                pl[0] = b[3];
+                pl[1..4].copy_from_slice(&b[5..8]);
+                pl[4..12].copy_from_slice(&b[8..16]);
+                c.kind = CtlKind::Ide(s, pl);
+            }
             _ => {}
         }
         if llctrl != 0 {
-            bad |= b[2] != 0 || b[3] != 0;
+            bad |= b[2] != 0 || (llctrl != 2 && b[3] != 0);
         }
         c.static_bad = bad || (ctl_fmt != 0 && llctrl != 2);
         c

@@ -110,6 +110,10 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-XF17 | NakOwed | 3.1 | - | - | - | - | 6.2.3.2 | 6.2.3.2 | 6.2.3.2 |
 | CXL-XF18 | ReplayFlits | 1.0 | 6.2.1 | 6.2.1 | 6.2.1 | - | - | - | 1.2 |
 | CXL-XF19 | AckOwed | 3.0 | - | - | - | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 |
+| CXL-ID1 | IdeMac | 2.0 | - | - | 11.1.4 | 11.3.1 | 11.3.1 | 11.3.1 | 11.3.1 |
+| CXL-ID2 | IdeEpoch | 3.0 | - | - | - | 11.3.5.3 | 11.3.5.3 | 11.3.5.3 | 11.3.5.3 |
+| CXL-ID3 | IdeMacWindow | 1.0 | 2.2.1 | 2.2.1 | 2.2.1 | 2.2.2 | 2.2.2 | 2.2.2 | 2.2.2 |
+| CXL-ID4 | IdeKeyRefresh | 3.0 | - | - | - | 11.3.7 | 11.3.7 | 11.3.7 | 11.3.7 |
 | CXL-VR1 | ViralCrcError | 1.0 | 4.2.9.1 | 4.2.9.1 | 4.2.9.1 | 4.2.9 | 4.2.9 | 4.2.9 | 4.2.9 |
 | CXL-VR2 | ViralInRetryAck | 2.0 | - | - | 4.2.9.1 | 4.2.9 | 4.2.9 | 4.2.9 | 4.2.9 |
 | CXL-SW1 | SwForwardRoute | 2.0 | - | - | 8.2.5.12.8 | 8.2.4.19.8 | 8.2.4.20.8 | 8.2.4.20.8 | 8.2.4.20.8 |
@@ -205,10 +209,10 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 ## Rules by introduction revision
 
-* 1.0: 44 rules
+* 1.0: 45 rules
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 51 rules
-* 3.0: 73 rules
+* 2.0: 52 rules
+* 3.0: 75 rules
 * 3.1: 12 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-XF17, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)
 * 4.0: 11 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-XF14, CXL-XF15, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11, CXL-DV10)

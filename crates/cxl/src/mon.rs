@@ -91,6 +91,11 @@ impl Monitor {
         }
     }
 
+    /// Link IDE is enabled on the link: mirrors with the test keys decrypt the cachemem flits for the link layer checker and judge CXL-ID1 .. ID4.
+    pub fn enable_ide(&mut self, mode: crate::ide::IdeMode) {
+        self.ll.ide = [Some(crate::ide::IdeRx::new(mode, 0)), Some(crate::ide::IdeRx::new(mode, 1))];
+    }
+
     /// The set of rule IDs reported by any checker.
     pub fn ids(&self) -> Vec<&'static str> {
         let mut v: Vec<&'static str> = vec![];

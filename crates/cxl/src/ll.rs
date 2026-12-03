@@ -139,6 +139,14 @@ fn pref_g(dir: Dir) -> &'static [u8] {
 /// One endpoint.
 #[derive(Clone, Debug)]
 pub struct Ll {
+    /// Link IDE (`ide`): the transmit and receive halves, the messages held back in Containment mode until their MAC epoch is verified, a pending key refresh.
+    pub ide_tx: Option<crate::ide::IdeTx>,
+    pub ide_rx: Option<crate::ide::IdeRx>,
+    /// Messages the receiver already processed but may not release before the MAC of their epoch passed (Containment mode): (epoch id, message, data).
+    ide_out: VecDeque<(u64, Msg, Option<[u8; 64]>)>,
+    pub ide_refresh_req: bool,
+    ide_start_sent: bool,
+    ide_tmac_done: bool,
     /// This agent is in the viral state (4.2.9) / the peer reported viral in a RETRY.Ack.
     pub viral: bool,
     viral_pending: bool,
@@ -201,6 +209,12 @@ impl Ll {
             to_return[1][2] = 0;
         }
         Ll {
+            ide_tx: None,
+            ide_rx: None,
+            ide_out: VecDeque::new(),
+            ide_refresh_req: false,
+            ide_start_sent: false,
+            ide_tmac_done: false,
             faults: LlFaults::default(),
             init: InitSt::WaitRx,
             q: vec![VecDeque::new(); 12],
@@ -403,6 +417,9 @@ impl Ll {
         if self.replay_left > 0 {
             return Some(self.replay());
         }
+        if let Some(c) = self.ide_control() {
+            return Some(c);
+        }
         let free = self.num_free_buf;
         let r = if free <= 1 && !self.faults.ignore_free_buf { None } else { self.new_flit(free == 2 && !self.faults.ignore_free_buf) };
         // waiting for a RETRY.Ack with nothing else to send: RETRY.Idle keeps the TIMEOUT counter running
@@ -476,6 +493,59 @@ impl Ll {
         }
     }
 
+    /// Encrypt the 64 bytes of a new protocol / all-data flit when IDE is active (the link CRC is computed after the encryption).
+    fn ide_protect(&mut self, bytes: &mut [u8; 66], adf: bool, mac_flit: bool) {
+        let Some(ide) = self.ide_tx.as_mut() else { return };
+        if !ide.active || ide.idle_left > 0 {
+            return;
+        }
+        let mut b = [0u8; 64];
+        b.copy_from_slice(&bytes[..64]);
+        ide.protect(&mut b, adf, mac_flit);
+        bytes[..64].copy_from_slice(&b);
+        let c = crc16(&bytes[..64]);
+        bytes[64] = c as u8;
+        bytes[65] = (c >> 8) as u8;
+    }
+
+    /// IDE control flits: IDE.Start (begin encryption / switch to the new key), IDE.Idle flits before the first protocol flit of a key, IDE.TMAC (early MAC termination when
+    /// there is nothing to send).
+    fn ide_control(&mut self) -> Option<TxFlit> {
+        let work = !self.roll.is_empty() || self.formats_have_work();
+        let ide = self.ide_tx.as_mut()?;
+        if !ide.active && !self.ide_start_sent {
+            self.ide_start_sent = true;
+            ide.active = true;
+            ide.idle_left = crate::ide::KEY_REFRESH_IDLE;
+            return Some(self.retryable_ctl(Ctl::new(CtlKind::Ide(crate::ide::SUB_START, [0; 12]))));
+        }
+        if self.ide_refresh_req && ide.active {
+            if ide.mid_epoch() && !ide.f.start_mid_epoch {
+                if let Some(mac) = ide.truncate() {
+                    return Some(self.retryable_ctl(Ctl::new(CtlKind::Ide(crate::ide::SUB_TMAC, mac))));
+                }
+            }
+            self.ide_refresh_req = false;
+            let ide = self.ide_tx.as_mut()?;
+            ide.new_key();
+            return Some(self.retryable_ctl(Ctl::new(CtlKind::Ide(crate::ide::SUB_START, [0; 12]))));
+        }
+        if ide.f.empty_tmac && ide.active && ide.idle_left == 0 && !ide.mid_epoch() && !self.ide_tmac_done {
+            self.ide_tmac_done = true;
+            return Some(self.retryable_ctl(Ctl::new(CtlKind::Ide(crate::ide::SUB_TMAC, [0xAA; 12]))));
+        }
+        if ide.active && ide.idle_left > 0 {
+            ide.idle_left -= 1;
+            return Some(self.retryable_ctl(Ctl::new(CtlKind::Ide(crate::ide::SUB_IDLE, [0; 12]))));
+        }
+        if ide.active && !work && ide.mid_epoch() {
+            if let Some(mac) = ide.truncate() {
+                return Some(self.retryable_ctl(Ctl::new(CtlKind::Ide(crate::ide::SUB_TMAC, mac))));
+            }
+        }
+        None
+    }
+
     fn replay(&mut self) -> TxFlit {
         let size = self.llrb.len();
         let mut idx = self.rd_ptr % size;
@@ -495,6 +565,7 @@ impl Ll {
             *c = self.roll.pop_front().expect("rollover chunk");
         }
         let mut bytes = Flit::AllData(d).encode(self.cfg.tx_dir);
+        self.ide_protect(&mut bytes, true, false);
         self.tx_faults(&mut bytes);
         self.store(bytes);
         self.stats.tx_all_data += 1;
@@ -538,7 +609,7 @@ impl Ll {
 
     fn new_flit(&mut self, need_ack: bool) -> Option<TxFlit> {
         let dir = self.cfg.tx_dir;
-        let work = !self.roll.is_empty() || self.formats_have_work();
+        let work = !self.roll.is_empty() || self.formats_have_work() || self.ide_tx.as_ref().is_some_and(|i| i.active && i.idle_left == 0 && i.mac_pending());
         let ak_possible = self.num_ack >= 8 || (self.faults.ak_early && self.num_ack >= 1);
         let force = !self.faults.never_force && (self.num_ack >= self.cfg.ack_force || (self.flush_ctr >= self.cfg.flush_timer && (self.credits_pending() || self.num_ack > 1)));
         // NumFreeBuf == 2 (4.2.8.1): only a flit that returns at least one Ack may be sent: a protocol flit with Ak, or an LLCRD with Full_Ack >= 1
@@ -576,8 +647,16 @@ impl Ll {
         let mut dh_slot: Option<usize> = None;
         let mut new_data: Option<[u8; 64]> = None;
         let mut any_msg = false;
+        let mut mac_flit = false;
+        if r == 0 && self.ide_tx.as_ref().is_some_and(|i| i.active && i.idle_left == 0 && i.mac_pending()) {
+            // the MAC header of a finished epoch goes in Slot 0 (H6): this flit carries messages in Slots 1 to 3 only
+            let mac = self.ide_tx.as_mut().expect("ide").take_mac();
+            slots[0] = Slot::Mac(mac);
+            mac_flit = true;
+            any_msg = true;
+        }
         for s in 0..4 {
-            if matches!(slots[s], Slot::Data(_)) {
+            if matches!(slots[s], Slot::Data(_)) || (s == 0 && mac_flit) {
                 continue;
             }
             // once a data header is packed, no message slot may follow it before its data (4.2.5: the next available slot carries the data)
@@ -659,6 +738,7 @@ impl Ll {
         }
         self.flush_ctr = 0;
         let mut bytes = Flit::Protocol { hdr, slots }.encode(dir);
+        self.ide_protect(&mut bytes, false, mac_flit);
         self.tx_faults(&mut bytes);
         self.store(bytes);
         self.stats.tx_protocol += 1;
@@ -741,9 +821,27 @@ impl Ll {
             self.link_failed = true;
             return;
         }
-        if let Flit::Protocol { hdr, slots } = Flit::decode(f, dir, false) {
+        let mut g = *f;
+        let mut mac_flit = false;
+        if self.ide_rx.as_ref().is_some_and(|i| i.started) && f[0] & 1 == 0 && (f[0] >> 5) == 6 {
+            mac_flit = true;
+        }
+        if let Some(ide) = self.ide_rx.as_mut().filter(|i| i.started) {
+            let mut b = [0u8; 64];
+            b.copy_from_slice(&g[..64]);
+            if mac_flit {
+                // the MAC header belongs to the epoch before this flit (this flit is the first of the next one)
+                let mut mac = [0u8; 12];
+                mac.copy_from_slice(&f[4..16]);
+                ide.on_mac(&mac, false);
+            }
+            ide.unprotect(&mut b, false, mac_flit);
+            g[..64].copy_from_slice(&b);
+        }
+        if let Flit::Protocol { hdr, slots } = Flit::decode(&g, dir, false) {
             self.rx_retryable();
             self.rx_protocol(hdr, slots);
+            self.ide_release();
         }
     }
 
@@ -797,6 +895,18 @@ impl Ll {
                 // the first retryable flit after reset was this one: its sequence number is 0 on both sides
                 self.eseq = 1 % (self.peer_wrap + 1);
             }
+            CtlKind::Ide(sub, pl) => {
+                if let Some(ide) = self.ide_rx.as_mut() {
+                    match sub {
+                        crate::ide::SUB_START => ide.on_start(),
+                        crate::ide::SUB_TMAC => {
+                            ide.on_mac(&pl, true);
+                            self.ide_release();
+                        }
+                        _ => {}
+                    }
+                }
+            }
             CtlKind::Llcrd { ack } => {
                 self.ack_credit(false, ack as usize | (c.ak as usize) << 3, &c);
             }
@@ -842,7 +952,7 @@ impl Ll {
                             self.rx_roll += need;
                         } else {
                             self.stats.rx_msgs += 1;
-                            self.rx_out.push_back((m, None));
+                            self.rx_emit(m, None);
                         }
                     }
                 }
@@ -866,11 +976,45 @@ impl Ll {
                 data[16 * i..16 * i + 16].copy_from_slice(c);
             }
             self.stats.rx_msgs += 1;
-            self.rx_out.push_back((p.msg, Some(data)));
+            self.rx_emit(p.msg, Some(data));
+        }
+    }
+
+    /// A message is complete at the receiver: in Containment mode it is released to the upper layer only after the MAC of its epoch passed (11.3.5.3); the link layer's own
+    /// accounting (credits, acknowledgements, the rollover) is not delayed.
+    fn rx_emit(&mut self, m: Msg, d: Option<[u8; 64]>) {
+        match self.ide_rx.as_ref().filter(|i| i.started && i.mode == crate::ide::IdeMode::Containment) {
+            Some(ide) => {
+                let id = ide.epoch_id;
+                self.ide_out.push_back((id, m, d));
+                self.ide_release();
+            }
+            None => self.rx_out.push_back((m, d)),
+        }
+    }
+
+    fn ide_release(&mut self) {
+        let Some(ide) = self.ide_rx.as_ref() else { return };
+        if ide.state == crate::ide::IdeRxState::Insecure {
+            self.ide_out.clear();
+            return;
+        }
+        let upto = ide.verified_upto;
+        while self.ide_out.front().is_some_and(|(id, ..)| *id <= upto) {
+            let (_, m, d) = self.ide_out.pop_front().expect("held");
+            self.rx_out.push_back((m, d));
         }
     }
 
     fn rx_all_data(&mut self, f: &[u8; 66]) {
+        let mut g = *f;
+        if let Some(ide) = self.ide_rx.as_mut().filter(|i| i.started) {
+            let mut b = [0u8; 64];
+            b.copy_from_slice(&g[..64]);
+            ide.unprotect(&mut b, true, false);
+            g[..64].copy_from_slice(&b);
+        }
+        let f = &g;
         for i in 0..4 {
             let mut d = [0u8; 16];
             d.copy_from_slice(&f[16 * i..16 * i + 16]);

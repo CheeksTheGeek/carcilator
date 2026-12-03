@@ -34,6 +34,8 @@ pub mod iodll;
 pub mod dllchk;
 pub mod retry256;
 pub mod chkretry;
+pub mod aesgcm;
+pub mod ide;
 pub mod flit68;
 pub mod ll;
 pub mod llchk;

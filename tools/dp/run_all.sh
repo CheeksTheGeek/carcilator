@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every DisplayPort end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/dp/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/dp2/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1.
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/dp2/out), CPUS (default 1-15,17-31), PAR (parallel runs, default 6), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1,
+#      LONG_TIMEOUT (per run of the link maintenance runs, default 3600 s: see do_run). A run killed by its timeout is reported as TIMEOUT (a non-match, never a pass).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "DP E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
 #   FAIL:<IDS>      "DP E2E FAIL" and the line "DP RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
@@ -12,6 +13,7 @@ set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/dp2/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+LONG_TIMEOUT=${LONG_TIMEOUT:-3600}
 CPUS=${CPUS:-1-15,17-31}
 PAR=${PAR:-6}
 mkdir -p "$OUT_ROOT"
@@ -473,8 +475,13 @@ selected() {
 # one run: writes "<line>" and the PASS / FAIL line to "$log.res"
 do_run() {
   local name=$1 expect=$2 pargs=$3 need=$4 log=$5
+  # the link maintenance runs (+DP_IRQ=...: an IRQ_HPD after the first frame, a status read up to 130 ms later, 10^7 symbol cycles of link time) take 14 .. 20 minutes on a host at load
+  # 65 and printed nothing before the default limit killed them: they get LONG_TIMEOUT
+  local tmo=$RUN_TIMEOUT
+  case "$pargs" in *DP_IRQ=*) tmo=$LONG_TIMEOUT ;; esac
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 timeout "$tmo" "$OUT_ROOT/$name/obj/Vtb" $pargs > "$log" 2>&1
+  local rc=$?
   local rules pass fail dog res
   rules=$(grep -m1 '^DP RULES' "$log" | sed 's/^DP RULES \[[^]]*\] *//')
   pass=$(grep -c '^DP E2E PASS' "$log"); fail=$(grep -c '^DP E2E FAIL' "$log"); dog=$(grep -c 'watchdog\|gave up' "$log")
@@ -501,6 +508,8 @@ do_run() {
       local ids=${expect#FAIL:}; ids=$(echo "$ids" | tr ',' ' ')
       if [ "$fail" -ge 1 ] && [ "$dog" = 0 ] && [ "$rules" = "$ids" ]; then res="match"; else res="MISMATCH (expected FAIL with rules '$ids': fail=$fail watchdog=$dog rules='$rules')"; fi ;;
   esac
+  # killed by its time limit (timeout exits 124): not a result, whatever the log holds
+  if [ "$rc" = 124 ]; then res="TIMEOUT (killed by the ${tmo} s limit before the run ended; not a pass, not a mismatch of the rules: rerun with a larger RUN_TIMEOUT / LONG_TIMEOUT)"; fi
   { echo "$name $pargs -> expect $expect: $res"; grep -m3 -E '^(DP|HDMI) E2E (PASS|FAIL)' "$log" | sed 's/^/    /'; } > "$log.res"
 }
 

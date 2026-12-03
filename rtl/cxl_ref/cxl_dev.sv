@@ -30,6 +30,7 @@ module cxl_dev #(
   parameter integer L0_BEATS    = 64,
   parameter integer SPEED_BEATS = 32,
   parameter integer DEVTYPE     = 2,               // 1, 2 or 3 (CXL.io registers; PROGRAMMABLE = 1)
+  parameter integer LL68        = 0,               // 1: CXL.mem link layer in 68B Flit mode (cxl_ll68.svh)
   parameter integer PROGRAMMABLE = 0                // 1: CXL.io registers and HDM decoders programmed by the host; 0: two fixed decoders, no CXL.io
 ) (
   input  logic        clk,
@@ -311,6 +312,8 @@ module cxl_dev #(
   assign dbg_state  = state;
   assign dbg_active = act;
 
+`include "cxl_ll68.svh"
+
   always_ff @(posedge clk) begin
     // defaults: the transmit engine
     if (!rst_n) begin
@@ -337,6 +340,7 @@ module cxl_dev #(
       crd_started <= 1'b0;
       for (i = 0; i < 64; i = i + 1) wval[i] <= 1'b0;
       regs_reset();
+      ll68_reset();
       for (i = 0; i < 12; i = i + 1) owe[i] = 6'd0;
       owe[0] = 6'd16; owe[4] = 6'd16; owe[8] = 6'd16; owe[2] = 6'd16; owe[6] = 6'd16;
       c_dreq = 6'd0; c_ddh = 6'd0; c_drsp = 6'd0;
@@ -549,6 +553,15 @@ module cxl_dev #(
               end
             end
             widx  <= wi;
+          end else if (blk_k == 2'd2 && LL68 != 0 && !f256 && want_cm && rxw[0][15:0] == 16'h5555) begin
+            // a CXL.cachemem frame in 68B Flit mode: CRC-16, then the link layer
+            for (j = 0; j < 17; j = j + 1) l_fr[32*j +: 32] = rxw[j];
+            seen_nonphy <= 1'b1;
+            l_crc = crc16_68(l_fr[16 +: 512]);
+            wi = widx;
+            if (l_crc == l_fr[528 +: 16]) rx68_good(l_fr[16 +: 528]);
+            else rx68_bad();
+            widx <= wi;
           end else if ((blk_k == 2'd2 && rxw[0][15:0] == 16'hCCCC) || (blk_k == 2'd3 && fbody[7:6] == 2'b11)) begin
             dw = (blk_k == 2'd3) ? fbody[47:16] : {rxw[1][15:0], rxw[0][31:16]};
             seen_nonphy <= 1'b1;
@@ -701,6 +714,8 @@ module cxl_dev #(
                 4'd3: begin sent_st[1] <= 1'b1; rxreq[1] <= 1'b0; end
                 default: sent_req[1] <= 1'b1;
               endcase
+            end else if (LL68 != 0 && !f256 && want_cm && act[1]) begin
+              tx68_step();
             end else if (f256 && PROGRAMMABLE != 0 && act[0] && ih != io_tail) begin
               // a CXL.io flit: the queued completions (Flex Bus flit-mode TLP encoding), the Prior Flit Type bit as for every payload flit
               tb = 1952'd0;

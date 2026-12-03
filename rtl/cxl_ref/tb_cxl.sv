@@ -22,6 +22,7 @@ module tb;
   parameter integer SPEED_BEATS = 32;
   parameter integer DEVTYPE    = 2;
   parameter integer PROGRAMMABLE = 0;
+  parameter integer LL68 = 0;
 
   logic clk = 1'b0;
   logic rst_n = 1'b0;
@@ -48,7 +49,7 @@ module tb;
     .rx_v(d_v), .rx_k(d_k), .rx_s(d_s), .rx_d(d_d),
     .tx_v(h_v), .tx_k(h_k), .tx_s(h_s), .tx_d(h_d));
 
-  cxl_dev #(.CAPS(CAPS), .PCIE_FLIT(PCIE_FLIT), .L0_BEATS(L0_BEATS), .SPEED_BEATS(SPEED_BEATS), .DEVTYPE(DEVTYPE), .PROGRAMMABLE(PROGRAMMABLE)) dev (
+  cxl_dev #(.CAPS(CAPS), .PCIE_FLIT(PCIE_FLIT), .L0_BEATS(L0_BEATS), .SPEED_BEATS(SPEED_BEATS), .DEVTYPE(DEVTYPE), .PROGRAMMABLE(PROGRAMMABLE), .LL68(LL68)) dev (
     .clk(clk), .rst_n(rst_n), .fault(fault[7:0]),
     .rx_v(h_v), .rx_k(h_k), .rx_s(h_s), .rx_d(h_d),
     .tx_v(d_v), .tx_k(d_k), .tx_s(d_s), .tx_d(d_d),

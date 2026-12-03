@@ -26,6 +26,15 @@ const HPA1: u64 = 0x4000_0000;
 const SIZE1: u64 = 0x3000_0000;
 const POLL_PS: Ps = 100_000;
 
+/// Send / receive a CXL.cachemem message through the link layer of the negotiated flit mode.
+fn lsend(h: &mut HostSide, m: Msg, d: Option<[u8; 64]>) {
+    if h.port.f256() { h.port.ll256.send(m, d) } else { h.port.ll68.send(m, d) }
+}
+
+fn lrecv(h: &mut HostSide) -> Option<(Msg, Option<[u8; 64]>)> {
+    if h.port.f256() { h.port.ll256.recv() } else { h.port.ll68.recv() }
+}
+
 /// Device memory content before anything is written: a function of the DPA, so the host can tell which DPA a read reached.
 fn dpa_line(dpa: u64) -> [u8; 64] {
     line_of(dpa ^ 0x5A5A_0000)
@@ -346,7 +355,7 @@ impl Host {
                 h.mon.io.feed(IoEv::Negotiated { cache: m.cache, io: m.io, mem: m.mem, vh68: !m.flit.is_256() });
             }
         }
-        while let Some((m, d)) = h.port.ll256.recv() {
+        while let Some((m, d)) = lrecv(h) {
             if m.kind.cache() {
                 self.on_cache(h, m, d, f);
             } else {
@@ -365,11 +374,11 @@ impl Host {
             s.op = SNP_INV;
             s.id = 9;
             s.addr = 0x2000;
-            h.port.ll256.send(s, None);
+            lsend(h, s, None);
             if f.ca_snoop_twice {
                 let mut s2 = s;
                 s2.id = 10;
-                h.port.ll256.send(s2, None);
+                lsend(h, s2, None);
             }
         }
         if let Some((_, _, t0)) = self.inflight {
@@ -587,7 +596,7 @@ impl Host {
             m.snp = SNP_NOOP;
             m.id = tag;
             m.addr = hpa;
-            h.port.ll256.send(m, Some(d));
+            lsend(h, m, Some(d));
         } else {
             let mut m = Msg::new(Kind::M2sReq);
             m.op = MEM_RD;
@@ -595,7 +604,7 @@ impl Host {
             m.snp = SNPT_CUR;
             m.id = tag;
             m.addr = hpa;
-            h.port.ll256.send(m, None);
+            lsend(h, m, None);
         }
         self.mem_inflight = Some((hpa, wr, tag));
     }
@@ -702,10 +711,10 @@ impl Host {
                 go.op = GO;
                 go.id = m.id;
                 go.rsp_data = if f.ca_go_state { ST_M } else { ST_S };
-                h.port.ll256.send(go, None);
+                lsend(h, go, None);
                 let mut dh = Msg::new(Kind::H2dDh);
                 dh.id = m.id;
-                h.port.ll256.send(dh, Some(line_of(m.addr)));
+                lsend(h, dh, Some(line_of(m.addr)));
                 self.cache_done += 1;
             }
             Kind::D2hReq if m.op == ITOMWR => {
@@ -714,7 +723,7 @@ impl Host {
                 r.op = GO_WRITE_PULL;
                 r.id = m.id;
                 r.rsp_data = 0x40 + m.id;
-                h.port.ll256.send(r, None);
+                lsend(h, r, None);
             }
             Kind::D2hDh => {
                 if d == Some(line_of(0x2040)) {
@@ -756,7 +765,7 @@ impl Dev {
         while let Some(t) = h.port.recv_tlp() {
             self.on_tlp(h, &t);
         }
-        while let Some((m, d)) = h.port.ll256.recv() {
+        while let Some((m, d)) = lrecv(h) {
             if m.kind.cache() {
                 self.on_cache(h, m);
             } else {
@@ -825,7 +834,7 @@ impl Dev {
                         }
                     }
                 };
-                h.port.ll256.send(r, Some(data));
+                lsend(h, r, Some(data));
             }
             Kind::M2sRwd => {
                 if let (Decode::Dpa(dpa), Some(d)) = (dec, d) {
@@ -834,7 +843,7 @@ impl Dev {
                 let mut r = Msg::new(Kind::S2mNdr);
                 r.op = if f.cm_ndr_opcode { 5 } else { CMP };
                 r.id = tag;
-                h.port.ll256.send(r, None);
+                lsend(h, r, None);
             }
             _ => {}
         }
@@ -849,14 +858,14 @@ impl Dev {
             Kind::H2dRsp if m.op == GO_WRITE_PULL => {
                 let mut dh = Msg::new(Kind::D2hDh);
                 dh.id = m.rsp_data;
-                h.port.ll256.send(dh, Some(line_of(0x2040)));
+                lsend(h, dh, Some(line_of(0x2040)));
                 self.cache_wait = false;
             }
             Kind::H2dReq => {
                 let mut r = Msg::new(Kind::D2hRsp);
                 r.op = if self.cstate_s { RSP_IHITSE } else { RSP_IHITI };
                 r.id = m.id;
-                h.port.ll256.send(r, None);
+                lsend(h, r, None);
                 self.cstate_s = false;
             }
             _ => {}
@@ -875,11 +884,11 @@ impl Dev {
             r.op = RD_SHARED;
             r.id = 1;
             r.addr = 0x2000;
-            h.port.ll256.send(r, None);
+            lsend(h, r, None);
             if f.ca_dup_cqid {
                 let mut r2 = r;
                 r2.addr = 0x2040;
-                h.port.ll256.send(r2, None);
+                lsend(h, r2, None);
             }
             self.cache_wait = true;
             self.cache_step = 1;
@@ -888,7 +897,7 @@ impl Dev {
             r.op = ITOMWR;
             r.id = 2;
             r.addr = 0x2040;
-            h.port.ll256.send(r, None);
+            lsend(h, r, None);
             self.cache_wait = true;
             self.cache_step = 2;
         }

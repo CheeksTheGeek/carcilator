@@ -817,6 +817,8 @@ pub struct Checker {
     dvm: Vec<DvmRec>,
     dvm_syncs: Vec<SyncRec>,
     dvm_seq: u64,
+    /// Every event with its cycle, in order, when a test or a replay driver switches it on (`Some`).
+    pub tap: Option<Vec<(u64, Ev)>>,
     pub violations: Vec<Violation>,
     /// Number of events accepted per kind (for coverage assertions).
     pub counts: BTreeMap<&'static str, u64>,
@@ -825,7 +827,7 @@ pub struct Checker {
 impl Checker {
     pub fn new(cfg: AceCfg) -> Self {
         let n = cfg.classes.len();
-        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), reported: BTreeMap::new(), seq: 0, pos_reg: vec![false; n], dvm_part2: vec![None; n], dvm: Vec::new(), dvm_syncs: Vec::new(), dvm_seq: 0, violations: Vec::new(), counts: BTreeMap::new() }
+        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), reported: BTreeMap::new(), seq: 0, pos_reg: vec![false; n], dvm_part2: vec![None; n], dvm: Vec::new(), dvm_syncs: Vec::new(), dvm_seq: 0, violations: Vec::new(), tap: None, counts: BTreeMap::new() }
     }
     pub fn cfg(&self) -> &AceCfg {
         &self.cfg
@@ -862,6 +864,9 @@ impl Checker {
 
     /// Report one event at `cycle`.
     pub fn event(&mut self, cycle: u64, ev: Ev) {
+        if let Some(t) = &mut self.tap {
+            t.push((cycle, ev.clone()));
+        }
         self.cycle = cycle;
         match ev {
             Ev::Req(r) => self.on_req(r),

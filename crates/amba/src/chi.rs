@@ -773,6 +773,8 @@ pub struct Checker {
     dvm_snoops: BTreeMap<TKey, Vec<(usize, u16, bool)>>,
     saw_state: bool,
     saw_pend: bool,
+    /// Every event with its cycle, in order, when a test or a replay driver switches it on (`Some`).
+    pub tap: Option<Vec<(u64, Ev)>>,
     pub violations: Vec<Violation>,
     /// Event counts per request / snoop name (coverage assertions).
     pub counts: BTreeMap<&'static str, u64>,
@@ -797,6 +799,7 @@ impl Checker {
             saw_state: false,
             saw_pend: false,
             violations: Vec::new(),
+            tap: None,
             counts: BTreeMap::new(),
         }
     }
@@ -824,6 +827,9 @@ impl Checker {
 
     /// Report one event at `cycle`.
     pub fn event(&mut self, cycle: u64, ev: Ev) {
+        if let Some(t) = &mut self.tap {
+            t.push((cycle, ev.clone()));
+        }
         self.cycle = cycle;
         match ev {
             Ev::Lcrd { link, dir, ch } => self.on_lcrd(link, dir, ch),

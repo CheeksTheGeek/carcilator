@@ -738,10 +738,8 @@ pub fn judge(s: &Scen, res: &[Res]) -> Vec<(&'static str, String)> {
                         bad(format!("temperature registers {bytes:02x?}"));
                     }
                 }
-                "TS-O5" => {
-                    if bytes != [1, 0, 0x51] {
-                        bad(format!("MR51 / MR51 after the clear / MR0 after a write: {bytes:02x?}"));
-                    }
+                "TS-O5" if bytes != [1, 0, 0x51] => {
+                    bad(format!("MR51 / MR51 after the clear / MR0 after a write: {bytes:02x?}"));
                 }
                 _ => {}
             }

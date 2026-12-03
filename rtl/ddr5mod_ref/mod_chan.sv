@@ -41,11 +41,13 @@ module mod_chan #(
   assign dcs_n = {1'b1, cs_n};
   logic [6:0] dca_r = 7'h7f;
   always @(ca or cs_n) dca_r = ca[6:0];                    // the first UI: stable from a quarter clock before the rising edge
-  always @(posedge ck) begin #(TCK / 4); dca_r = ca[13:7]; end   // the second UI: from a quarter clock after it
+  // the second UI: from a quarter clock after the rising edge; the first UI of the next cycle again 1 ps after the controller's own update
+  // (it changes `ca` three quarters of a clock after the edge), so a frame held for several cycles (multi-cycle commands) is repeated
+  always @(posedge ck) begin #(TCK / 4); dca_r = ca[13:7]; #(TCK / 2 + 1); dca_r = ca[6:0]; end
   assign dca = dca_r;
   assign dpar = ^dca_r;
 
-  ddr5_ctrl #(.NTXN(NTXN), .SEED(SEED), .PD_EVERY(0), .SR_EVERY(0), .NEG(0), .FGR(0), .TESTMASK(0), .MAXCYC(MAXCYC), .MODSYNC(1)) ctrl (
+  ddr5_ctrl #(.NTXN(NTXN), .SEED(SEED), .PD_EVERY(0), .SR_EVERY(0), .NEG(0), .FGR(0), .TESTMASK(0), .MAXCYC(MAXCYC), .MODSYNC(1), .SEED_ADD(CH * 1000)) ctrl (
     .ck(ck), .reset_n(c_reset_n), .cs_n(cs_n), .ca(ca), .dq_o(c_dq_o), .dq_oe(c_dq_oe), .dqs_o(c_dqs_o), .dqs_oe(c_dqs_oe),
     .dm_o(c_dm_o), .dm_oe(c_dm_oe), .dq_i(dq_i), .dqs_i(dqs_i), .odt_i(odt_dbg), .done(done),
     .n_reads(n_reads), .n_writes(n_writes), .n_refs(n_refs), .n_tests(n_tests), .n_checks(n_checks), .n_fail(n_fail),
@@ -54,6 +56,13 @@ module mod_chan #(
   // ---------------------------------------------------------------- DRAM clock: DCK delayed by tPDM
   logic ck_d = 1'b0;
   always @(ck) ck_d <= #(d_ps) ck;
+
+  // +MODTRACE: the first cycles of the controller's and the DRAM's command pins (debugging)
+  logic trace = 1'b0;
+  int ntr_h = 0, ntr_d = 0;
+  initial trace = $test$plusargs("MODTRACE");
+  always @(posedge ck) if (trace && CH == 0 && sync_go >= 1 && ntr_h < 160 && (cs_n === 1'b0 || dcs_n[0] === 1'b0)) begin ntr_h++; $display("TR host %0t cs=%b ca=%h dcs=%b dca=%h", $time, cs_n, ca, dcs_n, dca_r); end
+  always @(posedge ck_d) if (trace && CH == 0 && sync_go >= 1 && ntr_d < 160 && qcs_n_d !== 1'b1) begin ntr_d++; $display("TR dram %0t cs=%b ca=%h", $time, qcs_n_d, qca_d); end
 
   // ---------------------------------------------------------------- write path (controller -> DRAM): transport delay tPDM
   logic [P_DQ_BITS-1:0] w_dq = '0;

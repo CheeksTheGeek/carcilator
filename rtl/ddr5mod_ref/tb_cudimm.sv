@@ -67,6 +67,7 @@ module tb;
     cyc(8);
     drst_n = 1'b1;
     cyc(8);
+    #(P_TCK_PS / 4);
     sb_rw = 8'h00; sb_op = 8'h01; sb_seq = sb_seq + 1;   // RW00[1:0] = 01: single PLL, written before the clock
     cyc(4);
     @(negedge ck);

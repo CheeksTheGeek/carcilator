@@ -1,9 +1,9 @@
 #!/bin/bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run the ddr5mod Carcilator testbenches (RCD, data buffer, SPD5118 hub) and check the outcome lines.
-# Usage: tools/ddr5mod/run_all.sh [rcd|db|spd5|sb|ckd|mr|<substring of a run name> ...]      (default: everything)
+# Usage: tools/ddr5mod/run_all.sh [rcd|db|spd5|sb|ckd|mr|rdimm|cudimm|<substring of a run name> ...]      (default: everything)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/d5mod/out), JOBS (parallel runs, default 6), RUN_TIMEOUT (per run, default 600 s),
-#      MEM_BYTES (address-space cap per run, default 8 GiB), CORES (space separated cores, default 2..13), SKIP_BUILD=1 (reuse the builds),
+#      MOD_TIMEOUT (per module run, default 3000 s), MEM_BYTES (address-space cap per run, default 8 GiB), CORES (space separated cores, default 2..13), SKIP_BUILD=1 (reuse the builds),
 #      D5MTOOL (the d5mtool example binary), CARGO_TARGET_DIR (default /mnt/bulk/carc-target/d5mod),
 #      D5M_TAG (prefix of the per-testbench Carcilator target dirs /mnt/bulk/carc-target/<tag>-<build>, default d5mod).
 # Every run is one script (or one set of plusargs) against one build:
@@ -39,6 +39,8 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
   CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-sb build sb sb
   CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-ckd build ckd ckd
   CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-mr build mr mr
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-rdimm build rdimm rdimm -G GEN=0
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-cudimm build cudimm cudimm
 fi
 
 classify() { # log expect build
@@ -47,9 +49,17 @@ classify() { # log expect build
   ids=$(grep -o "^MOD VIOLATION \[[^]]*\] [A-Z0-9]*-[A-Z0-9]*" "$log" | awk '{print $NF}' | sort -u | tr '\n' ' ')
   if grep -q "^I2C VIOLATIONS" "$log" && ! grep -q "^I2C VIOLATIONS: 0" "$log"; then echo "bus checker not clean"; return; fi
   if [ "$b" = spd5 ] && ! grep -q "^I2C VIOLATIONS: 0" "$log"; then echo "the I2C bus checker did not report"; return; fi
-  if grep -q "^MOD SUMMARY \[tb.mon\]" "$log"; then
-    chk=$(sed -n 's/^MOD SUMMARY \[tb.mon\].* checks=\([0-9]*\).*/\1/p' "$log" | head -1)
-    [ "${chk:-0}" -gt 0 ] || { echo "the monitor made no checks"; return; }
+  # every monitor of the run (instance names ending in `mon`) must have made checks
+  if grep -q "^MOD SUMMARY \[[^]]*mon\]" "$log"; then
+    chk=$(sed -n 's/^MOD SUMMARY \[[^]]*mon\].* checks=\([0-9]*\).*/\1/p' "$log" | sort -n | head -1)
+    [ "${chk:-0}" -gt 0 ] || { echo "a monitor made no checks"; return; }
+  fi
+  if [ "$b" = rdimm ] || [ "$b" = cudimm ]; then
+    local tag=${b^^}
+    if [ "$exp" = PASS ]; then
+      grep -q "^MOD $tag: PASS" "$log" || { echo "the module run did not pass its data checks"; return; }
+      if grep -q "^DDR5 VIOLATIONS: [1-9]" "$log"; then echo "the DRAM models reported violations"; return; fi
+    fi
   fi
   case "$exp" in
     PASS) if [ -z "$ids" ]; then echo OK; else echo "expected PASS, saw [${ids}]"; fi ;;
@@ -69,7 +79,8 @@ launch() { # name build expect scriptgen... -- runargs...
   n=$((n + 1))
   (
     log="$OUT_ROOT/logs/$name.log"
-    taskset -c "$core" prlimit --as="$MEM_BYTES" -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$b/obj/Vtb" "$@" > "$log" 2>&1
+    tmo=$RUN_TIMEOUT; case "$b" in rdimm|cudimm) tmo=${MOD_TIMEOUT:-3000} ;; esac
+    taskset -c "$core" prlimit --as="$MEM_BYTES" -- timeout "$tmo" "$OUT_ROOT/$b/obj/Vtb" "$@" > "$log" 2>&1
     r=$(classify "$log" "$exp" "$b")
     echo "$name|$exp|$r" >> "$SUMMARY"
     rm -f "$OUT_ROOT/scripts/$name.scr" "$OUT_ROOT/scripts/$name.scr.clk"
@@ -164,6 +175,19 @@ while read -r key kinds; do
     launch "mr_${key}_$k" mr "$exp" $margs
   done
 done < <("$D5MTOOL" rules mr)
+
+# ------------------------------------------------------------------ module integration: RDIMM (RCD + two sub-channels) and CUDIMM (CKD), fault runs in module context, 20-seed sweep
+launch "rdimm_pass" rdimm PASS
+launch "rdimm_spd_S7" rdimm "FAIL:SPD5-S7" +MOD_SPD_FAULT=SPD5-S7
+launch "rdimm_rcd_no_invert" rdimm "FAIL:RCD-O4" +RCD_FAULT=no_invert
+launch "cudimm_pass" cudimm PASS +SB_SCEN=MOD-CU:clean
+launch "cudimm_spd_S7" cudimm "FAIL:SPD5-S7" +SB_SCEN=MOD-CU:clean +MOD_SPD_FAULT=SPD5-S7
+for s in $(seq 1 "${SEEDS:-20}"); do
+  launch "rdimm_seed$s" rdimm PASS +SEED=$s
+done
+for s in 1 2 3 4; do
+  launch "cudimm_seed$s" cudimm PASS +SB_SCEN=MOD-CU:clean +SEED=$s
+done
 wait
 
 total=$(wc -l < "$SUMMARY")
@@ -173,7 +197,7 @@ sort "$SUMMARY" > "$SUMMARY.sorted"
 grep -v '|OK$' "$SUMMARY.sorted" || true
 # every family must have run (unless the run was narrowed on the command line)
 if [ ${#WANT[@]} -eq 0 ]; then
-  for fam in rcd0_ rcd5_ db_ spd5_ sb_ ckd_ mr_; do
+  for fam in rcd0_ rcd5_ db_ spd5_ sb_ ckd_ mr_ rdimm_ cudimm_; do
     nf=$(grep -c "^$fam" "$SUMMARY")
     echo "family $fam: $nf runs"
     [ "$nf" -gt 0 ] || { echo "family $fam did not run"; exit 1; }

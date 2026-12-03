@@ -719,18 +719,13 @@ impl<D: SbDev> Tgt<D> {
 
     fn sdr_byte_in(&mut self, t: Ps, tbit: bool) {
         let b = self.sh;
-        if self.addr_byte == 0xFC && self.ccc_code.is_none() && self.ph == Ph::Wr && self.ccc_direct_pending.is_none() {
-            // the byte after 7E / W
-        }
         // parity of a controller-written byte
         let bad = tbit != t_bit(b);
-        if bad && !self.par_off() {
-            if self.dev.parity_error(t as u64) || self.dev.i3c() == false {
-                self.prot_err = true;
-                if self.fault != Some(TgtFault::ApplyBad) {
-                    self.ignore = true;
-                    return;
-                }
+        if bad && !self.par_off() && (self.dev.parity_error(t as u64) || !self.dev.i3c()) {
+            self.prot_err = true;
+            if self.fault != Some(TgtFault::ApplyBad) {
+                self.ignore = true;
+                return;
             }
         }
         if self.addr_byte == 0xFC && self.ccc_code.is_none() {

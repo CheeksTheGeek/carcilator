@@ -108,3 +108,51 @@ pub fn scenario(key: &str, neg: bool) -> (u8, u8, bool, u8, i64) {
         _ => (3, 1, false, if neg { 1 } else { 7 }, 150),
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// DCA scrambling and DCA bus CRC (JESD82-542 / 543 3.6, 3.7)
+
+/// One step of the DCA scrambler's Galois LFSR (x^16 + x^13 + x^10 + x^9 + x^8 + x^4 + 1, Figure 16): shift right, the bit shifted out feeds
+/// back into taps 15, 12, 9, 8, 7 and 3 (mask 0x9388). Table 17 of the spec lists the first 32 outputs for the all-ones seed.
+pub fn lfsr_next(s: u16) -> u16 {
+    (s >> 1) ^ if s & 1 == 1 { 0x9388 } else { 0 }
+}
+
+/// The scrambler of one MRCD: one 16-bit LFSR whose bits [15:8] scramble the DCA[0..6] / DPAR inputs of sub-channel A and bits [7:0] those of
+/// sub-channel B (Table 16: LFSR bit 15 = DCA0_A ... bit 9 = DCA6_A, bit 8 = DPAR_A; bit 7 = DCA0_B ... bit 1 = DCA6_B, bit 0 = DPAR_B). The
+/// LFSR advances once per DCA UI; the seed registers are RW2D (bits 7:0, sub-channel B) and RW2E (bits 15:8, sub-channel A).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scrambler {
+    pub state: u16,
+}
+
+impl Scrambler {
+    pub fn from_seed_words(rw2d: u8, rw2e: u8) -> Scrambler {
+        Scrambler { state: u16::from(rw2e) << 8 | u16::from(rw2d) }
+    }
+    /// The XOR mask of the current UI as (DCA[6:0] and DPAR of A, the same of B): bit 7 of a byte is DCA0 ... bit 1 is DCA6, bit 0 is DPAR.
+    pub fn mask(&self) -> (u8, u8) {
+        ((self.state >> 8) as u8, self.state as u8)
+    }
+    /// Scramble (or descramble: the operation is its own inverse) one UI of both sub-channels and advance the LFSR.
+    pub fn apply(&mut self, a: u8, b: u8) -> (u8, u8) {
+        let (ma, mb) = self.mask();
+        self.state = lfsr_next(self.state);
+        (a ^ ma, b ^ mb)
+    }
+    /// Scrambler reset by DCS (the seed is reloaded).
+    pub fn reset(&mut self, rw2d: u8, rw2e: u8) {
+        *self = Scrambler::from_seed_words(rw2d, rw2e);
+    }
+}
+
+/// The DCA bus CRC: the ATM-8 HEC polynomial x^8 + x^2 + x + 1 over 64 bits, the first serial bit is D[63], initial value 0 (the spec's
+/// combinatorial `nextCRC8_D64`). D[63:56] are padded with zero by the caller, D[55:0] carry the eight DCA UIs.
+pub fn crc8_d64(d: u64) -> u8 {
+    let mut c = 0u8;
+    for i in (0..64).rev() {
+        let fb = (c >> 7 & 1) ^ (d >> i & 1) as u8;
+        c = (c << 1) ^ if fb == 1 { 0x07 } else { 0 };
+    }
+    c
+}

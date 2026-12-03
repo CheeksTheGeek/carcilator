@@ -28,7 +28,7 @@ module mod_chan_cu #(
   wire dqs_i;
   wire [5:0] odt_dbg;
 
-  ddr5_ctrl #(.NTXN(NTXN), .SEED(SEED), .PD_EVERY(0), .SR_EVERY(0), .NEG(0), .FGR(0), .TESTMASK(0), .MAXCYC(MAXCYC), .MODSYNC(1)) ctrl (
+  ddr5_ctrl #(.NTXN(NTXN), .SEED(SEED), .PD_EVERY(0), .SR_EVERY(0), .NEG(0), .FGR(0), .TESTMASK(0), .MAXCYC(MAXCYC), .MODSYNC(1), .SEED_ADD(CH * 1000)) ctrl (
     .ck(ck), .reset_n(c_reset_n), .cs_n(cs_n), .ca(ca), .dq_o(c_dq_o), .dq_oe(c_dq_oe), .dqs_o(c_dqs_o), .dqs_oe(c_dqs_oe),
     .dm_o(c_dm_o), .dm_oe(c_dm_oe), .dq_i(dq_i), .dqs_i(dqs_i), .odt_i(odt_dbg), .done(done),
     .n_reads(n_reads), .n_writes(n_writes), .n_refs(n_refs), .n_tests(n_tests), .n_checks(n_checks), .n_fail(n_fail),

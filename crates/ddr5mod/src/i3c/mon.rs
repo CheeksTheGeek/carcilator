@@ -552,14 +552,12 @@ impl I3cMon {
                     self.ibi_en = false;
                 }
             }
-            code::DEVCTRL => {
-                if p.len() >= 2 && p[0] >> 5 == 0b111 && p[0] & 1 == 0 {
-                    let start = usize::from((p[0] >> 3) & 3);
-                    for (k, &b) in p[2..].iter().enumerate() {
-                        if start + k == 0 {
-                            self.pec_en = b & 0x80 != 0;
-                            self.par_dis = b & 0x40 != 0;
-                        }
+            code::DEVCTRL if p.len() >= 2 && p[0] >> 5 == 0b111 && p[0] & 1 == 0 => {
+                let start = usize::from((p[0] >> 3) & 3);
+                for (k, &b) in p[2..].iter().enumerate() {
+                    if start + k == 0 {
+                        self.pec_en = b & 0x80 != 0;
+                        self.par_dis = b & 0x40 != 0;
                     }
                 }
             }

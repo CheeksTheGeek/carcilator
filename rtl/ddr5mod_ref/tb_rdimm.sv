@@ -85,7 +85,9 @@ module tb;
     .done(done_b), .n_reads(rd_b), .n_writes(wr_b), .n_fail(fail_b), .n_refs(ref_b));
 
   // ---------------------------------------------------------------- RCD programming through the sideband (JESD82-511 chapter 7)
+  // a control-word write goes in a quarter of a clock after a rising DCK edge (away from the edges, like the host script of the Rust bench)
   task automatic cw(input logic [7:0] rw, input logic [7:0] op);
+    #(P_TCK_PS / 4);
     sb_rw = rw; sb_op = op; sb_c = 1'b0; sb_seq = sb_seq + 1;
   endtask
   task automatic cyc(input int n);

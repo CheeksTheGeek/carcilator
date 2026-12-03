@@ -31,10 +31,14 @@ fn level(io: &Io<'_>, i: usize) -> bool {
 }
 
 fn scenario(init: &Init<'_>) -> Scen {
+    scenario_q(init, Q)
+}
+
+fn scenario_q(init: &Init<'_>, q: i64) -> Scen {
     // the module testbenches run the bring-up scenario unless told otherwise
     let v = init.plusarg("SB_SCEN=").unwrap_or("MOD:clean");
     let (key, kind) = v.split_once(':').unwrap_or((v, "clean"));
-    scen::build(key, kind == "neg", Q)
+    scen::build(key, kind == "neg", q)
 }
 
 enum Dev {
@@ -173,9 +177,11 @@ impl Foreign for SbController {
     const CLOCKED: bool = false;
 
     fn new(init: &Init<'_>) -> Self {
-        let s = scenario(init);
+        // `Q_PS`: the wake grid of the testbench in its fine mode (1000 ps; the module testbenches run at 10000 ps)
+        let q = param(init, "Q_PS", Q);
+        let s = scenario_q(init, q);
         SbController {
-            ctl: Ctl::new(s.timing, Q),
+            ctl: Ctl::new(s.timing, q),
             scen: s,
             rep: Report::new(init),
             unit_fs: param(init, "TIME_UNIT_FS", 1000).max(1) as u64,

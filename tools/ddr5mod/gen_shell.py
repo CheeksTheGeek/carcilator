@@ -30,7 +30,7 @@ MODULES = {
     'sb_dev': ('SbTarget', {'KIND': 0, 'HID': 0},
                [('input', 'wake', 1), ('input', 'scl', 1), ('input', 'sda', 1), ('input', 'stim', 16), ('output', 'sda_oe', 1), ('output', 'sda_o', 1),
                 ('output', 'pins', 8)]),
-    'sb_host': ('SbController', {},
+    'sb_host': ('SbController', {'Q_PS': 1000},
                 [('input', 'wake', 1), ('input', 'scl', 1), ('input', 'sda', 1), ('input', 'ext', 8), ('output', 'scl_o', 1), ('output', 'sda_oe', 1),
                  ('output', 'sda_o', 1), ('output', 'stim', 16), ('output', 'fast', 1), ('output', 'done', 1), ('output', 'viol', 32)]),
     'sb_mon': ('SbMonitor', {},

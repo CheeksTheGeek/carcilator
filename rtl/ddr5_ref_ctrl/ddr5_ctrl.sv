@@ -21,7 +21,8 @@ module ddr5_ctrl #(
   parameter int FGR = 0,
   parameter int TESTMASK = 32'hffff,
   parameter int MAXCYC = 40000000,
-  parameter int MODSYNC = 0     // 1: module testbench (rtl/ddr5mod_ref/tb_rdimm.sv): no power-up of its own, two synchronisation points
+  parameter int MODSYNC = 0,    // 1: module testbench (rtl/ddr5mod_ref/tb_rdimm.sv): no power-up of its own, two synchronisation points
+  parameter int SEED_ADD = 0    // added to the seed (also to +SEED=<n>) so that two controllers of one testbench differ
 ) (
   input  logic ck,
   output logic reset_n,
@@ -1015,6 +1016,7 @@ module ddr5_ctrl #(
     int ng, nb, g, mi, t, cnt_pd, cnt_sr, sd, sv;
     sd = SEED;
     if ($value$plusargs("SEED=%d", sv)) sd = sv;    // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
+    sd = sd + SEED_ADD;
     rng = 64'h9e3779b97f4a7c15 ^ (64'(sd) * 64'hd1342543de82ef95);
     sync_req = 0;
     done = 0; reset_n = 0; cs_n = (MODSYNC != 0) ? 1'b1 : 1'b0; ca = 0; dq_oe = 0; dqs_oe = 0; dm_oe = 0; dqs_o = 0; dq_o = 0; dm_o = 16'hffff;

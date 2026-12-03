@@ -26,6 +26,7 @@ else
 fi
 # the generated slot layouts (crates/cxl/src/slots_data.rs, rtl/cxl_ref/cxl_slots.svh) must match docs/ref/cxl/slot_formats.def
 python3 -I "$HERE/tools/cxl/gen_slots.py" --check || { echo "slot layouts are stale: run tools/cxl/gen_slots.py"; exit 1; }
+python3 -I "$HERE/tools/cxl/gen_nist_sv.py" --check || { echo "nist_gcm96.mem is stale: run tools/cxl/gen_nist_sv.py"; exit 1; }
 cd "$HERE/crates/cxl"
 taskset -c "$CPUS" cargo test -j"${JOBS:-2}" --release "$@"
 taskset -c "$CPUS" cargo clippy -j"${JOBS:-2}" --release --all-targets -- -D warnings

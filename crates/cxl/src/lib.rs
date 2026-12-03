@@ -35,6 +35,7 @@ pub mod link68;
 pub mod armux;
 pub mod amlink;
 pub mod flit256;
+pub mod phy256;
 pub mod chk256;
 pub mod link256;
 pub mod hist_data;

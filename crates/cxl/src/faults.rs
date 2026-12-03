@@ -44,6 +44,9 @@ pub fn apply_port(name: &str, p: &mut Port) -> bool {
         "x2_no_data_slots" => p.pf.l2.no_data_slots = true,
         "x2_over_max" => p.pf.l2.over_max = true,
         "x2_dh_in_h" => p.pf.l2.dh_in_h_overload = true,
+        "x2_bad_crc" => p.pf.crc256_bit = true,
+        "x2_bad_fec" => p.pf.fec256_bit = true,
+        "x2_crc_invert" => p.pf.crc256_invert = true,
         _ => return false,
     }
     true
@@ -79,4 +82,7 @@ pub const NAMES: &[&str] = &[
     "x2_no_data_slots",
     "x2_over_max",
     "x2_dh_in_h",
+    "x2_bad_crc",
+    "x2_bad_fec",
+    "x2_crc_invert",
 ];

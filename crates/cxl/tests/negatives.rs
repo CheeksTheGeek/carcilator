@@ -207,6 +207,8 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::DhFirstValid
         | Rule::AlmpPlacement256
         | Rule::LoptConsume
+        | Rule::FlitCrc256
+        | Rule::FlitFec256
         | Rule::CreditAccounting256 => linkneg::x2_neg(rule),
         Rule::DevDvsecHeader
         | Rule::IoCapable

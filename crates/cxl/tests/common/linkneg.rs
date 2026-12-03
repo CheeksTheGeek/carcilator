@@ -717,6 +717,33 @@ pub fn x2_neg(rule: Rule) -> Vec<&'static str> {
             feed(&mut c, up, FlitType::CacheMem, true, s, 0);
             c.r.ids()
         }
+        Rule::FlitCrc256 => {
+            // a clean flit passes; one bit of the first CRC byte wrong (the FEC covers the wrong CRC) fails; the odd half of a Latency-Optimized flit; inversion is legal
+            let body = x2flit(up, FlitType::CacheMem, true, x2slots(up), 1);
+            let mut clean = Chk256::new(false);
+            clean.feed(X2Ev::Wire(up, cxl::phy256::wire(&body, false)));
+            assert!(clean.r.ids().is_empty());
+            let mut inv = Chk256::new(true);
+            inv.feed(X2Ev::Wire(up, cxl::phy256::wire_x(&body, true, cxl::phy256::Damage { crc_invert: true, odd: true, ..Default::default() })));
+            inv.feed(X2Ev::Wire(up, cxl::phy256::wire_x(&body, true, cxl::phy256::Damage { crc_invert: true, ..Default::default() })));
+            assert!(inv.r.ids().is_empty(), "inverted CRC is containment");
+            assert_eq!(inv.containment, 2);
+            let mut lo = Chk256::new(true);
+            lo.feed(X2Ev::Wire(up, cxl::phy256::wire_x(&body, true, cxl::phy256::Damage { crc_bit: true, odd: true, ..Default::default() })));
+            assert_eq!(lo.r.ids(), vec!["CXL-XF13"]);
+            let mut c = Chk256::new(false);
+            c.feed(X2Ev::Wire(up, cxl::phy256::wire_x(&body, false, cxl::phy256::Damage { crc_bit: true, ..Default::default() })));
+            c.r.ids()
+        }
+        Rule::FlitFec256 => {
+            let body = x2flit(up, FlitType::CacheMem, true, x2slots(up), 1);
+            let mut lo = Chk256::new(true);
+            lo.feed(X2Ev::Wire(up, cxl::phy256::wire_x(&body, true, cxl::phy256::Damage { fec_bit: true, ..Default::default() })));
+            assert_eq!(lo.r.ids(), vec!["CXL-XF14"]);
+            let mut c = Chk256::new(false);
+            c.feed(X2Ev::Wire(up, cxl::phy256::wire_x(&body, false, cxl::phy256::Damage { fec_bit: true, ..Default::default() })));
+            c.r.ids()
+        }
         _ => unreachable!("not a 256B rule: {rule:?}"),
     }
 }

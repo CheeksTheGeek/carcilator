@@ -36,5 +36,5 @@ cd "$OUT"
 if [ "${CXL_TB:-}" = rr ]; then TOPFILE=tb_rr; FILES="$RTL/tb_rr.sv"; else FILES="$RTL/cxl_dev.sv $RTL/tb_cxl.sv"; fi
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" $FILES \
+  "$OUT/shell.sv" +incdir+"$RTL" $FILES \
   --rust-dep cxl-carc="$HERE/crates/cxl-carc"

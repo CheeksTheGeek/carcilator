@@ -66,7 +66,7 @@ impl Scenario {
     }
 
     pub fn counters(&self, h: &HostSide) -> String {
-        let mut s = format!("flits_dn={} flits_up={} almps_dn={} almps_up={} reads={} bad={}", h.mon.flits[0], h.mon.flits[1], h.mon.almps[0], h.mon.almps[1], self.got, self.bad);
+        let mut s = format!("flits_dn={} flits_up={} almps_dn={} almps_up={} reads={} bad={} fec_fixed={} dropped={}", h.mon.flits[0], h.mon.flits[1], h.mon.almps[0], h.mon.almps[1], self.got, self.bad, h.port.fec_fixed, h.port.flits_dropped);
         if let Some(st) = &self.stack {
             s.push(' ');
             s.push_str(&st.counters());

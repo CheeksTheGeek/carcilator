@@ -66,6 +66,12 @@ pub struct PortFaults {
     pub l2: crate::flit256::L2Faults,
     /// The second byte of the Protocol ID of a CXL.cachemem frame differs from the first (FL12).
     pub proto_id_half: bool,
+    /// A bit of the first CRC byte of every 256B flit is wrong (the FEC covers the wrong CRC): XF13.
+    pub crc256_bit: bool,
+    /// The FEC of every 256B flit has a wrong bit: XF14.
+    pub fec256_bit: bool,
+    /// The CRC of a 256B flit is inverted: legal containment (6.2.3.2), a clean run with the containment counter positive.
+    pub crc256_invert: bool,
 }
 
 pub struct Port {
@@ -100,15 +106,11 @@ pub struct Port {
     pub now: Ps,
     pub flits_rx: u64,
     pub crc_errors: u64,
+    /// 256B flits the receiver accepted after the FEC corrected a byte.
+    pub fec_fixed: u64,
+    /// 256B flits dropped (CRC bad after FEC).
+    pub flits_dropped: u64,
     pub speed_x10: u16,
-}
-
-fn words_of(b: &[u8]) -> Vec<u32> {
-    b.chunks(4).map(|c| {
-        let mut w = [0u8; 4];
-        w[..c.len()].copy_from_slice(c);
-        u32::from_le_bytes(w)
-    }).collect()
 }
 
 impl Port {
@@ -149,6 +151,8 @@ impl Port {
             now: 0,
             flits_rx: 0,
             crc_errors: 0,
+            fec_fixed: 0,
+            flits_dropped: 0,
             speed_x10: 25,
         }
     }
@@ -218,16 +222,20 @@ impl Port {
                 self.rx68(f);
             }
             BlockKind::F256 => {
-                let mut b = [0u8; BODY];
-                for (i, w) in words.iter().enumerate() {
-                    let le = w.to_le_bytes();
-                    for j in 0..4 {
-                        if 4 * i + j < BODY {
-                            b[4 * i + j] = le[j];
-                        }
+                let lopt = self.mode.is_some_and(|m| m.flit == FlitMode::Lopt256);
+                let (rx, b) = crate::phy256::unwire(&crate::phy256::from_words(&words), lopt);
+                match rx {
+                    crate::phy256::Rx::Good => self.rx256(b),
+                    crate::phy256::Rx::Fixed(_) => {
+                        self.fec_fixed += 1;
+                        self.rx256(b);
+                    }
+                    crate::phy256::Rx::Bad => {
+                        // the flit is not valid: replay of 256B flits is not modelled (README KNOWN_GAPS), the flit is dropped
+                        self.crc_errors += 1;
+                        self.flits_dropped += 1;
                     }
                 }
-                self.rx256(b);
             }
         }
     }
@@ -306,6 +314,14 @@ impl Port {
             }
             _ => {}
         }
+    }
+
+    /// Queue a 256B flit: CRC and FEC are added here (6.2.3.1).
+    fn enqueue_256(&mut self, body: &[u8; BODY]) {
+        let lopt = self.mode.is_some_and(|m| m.flit == FlitMode::Lopt256);
+        let dm = crate::phy256::Damage { crc_bit: self.pf.crc256_bit, crc_invert: self.pf.crc256_invert, odd: false, fec_bit: self.pf.fec256_bit };
+        let w = crate::phy256::wire_x(body, lopt, dm);
+        self.enqueue(3, crate::phy256::words(&w));
     }
 
     fn enqueue(&mut self, kind: u8, words: Vec<u32>) {
@@ -442,7 +458,7 @@ impl Port {
                 let mut b = a.flit256();
                 b[0] |= (self.prior_payload as u8) << 5;
                 self.prior_payload = true;
-                self.enqueue(3, words_of(&b));
+                self.enqueue_256(&b);
             } else {
                 self.enqueue_68(pid::ALMP, &a.flit68());
             }
@@ -456,7 +472,7 @@ impl Port {
                     f.hdr.prior_payload = self.prior_payload;
                     self.prior_payload = true;
                     let body = f.encode(self.role, m.flit == FlitMode::Lopt256);
-                    self.enqueue(3, words_of(&body));
+                    self.enqueue_256(&body);
                     return;
                 }
             } else if let Some(t) = self.ll68.tx_next() {
@@ -480,7 +496,7 @@ impl Port {
                 at += t.len();
                 self.io_tx.pop_front();
             }
-            self.enqueue(3, words_of(&body));
+            self.enqueue_256(&body);
             return;
         }
         if !f256 && self.role == Dir::Dn && !self.null_sent {
@@ -574,7 +590,7 @@ impl PortPair {
 pub struct HostSide {
     pub port: Port,
     pub mon: Monitor,
-    /// Corrupt the n-th (0 based) CXL.cachemem frame / flit the device sends (one bit of beat 5 is flipped before the port sees it; the monitor sees the original).
+    /// Corrupt the n-th (0 based) 68B frame / 256B flit the device sends (one bit of beat 5 is flipped before the port sees it; the monitor sees the original).
     pub corrupt_up: std::collections::HashSet<u64>,
     /// Corrupt the n-th cachemem frame the host sends (the monitor is told the device's CRC check fails; the device RTL receives the corrupted beat).
     pub corrupt_dn: std::collections::HashSet<u64>,
@@ -602,8 +618,8 @@ impl HostSide {
             if rx_raw.s {
                 self.up_beat = 0;
                 self.up_kind = rx_raw.k;
-                self.up_flip = rx_raw.k == 2 && self.corrupt_up.contains(&self.up_frames);
-                if rx_raw.k == 2 {
+                self.up_flip = (rx_raw.k == 2 || rx_raw.k == 3) && self.corrupt_up.contains(&self.up_frames);
+                if rx_raw.k == 2 || rx_raw.k == 3 {
                     self.up_frames += 1;
                 }
             }
@@ -618,8 +634,8 @@ impl HostSide {
             if tx.s {
                 self.dn_beat = 0;
                 self.dn_kind = tx.k;
-                self.dn_flip = tx.k == 2 && self.corrupt_dn.contains(&self.dn_frames);
-                if tx.k == 2 {
+                self.dn_flip = (tx.k == 2 || tx.k == 3) && self.corrupt_dn.contains(&self.dn_frames);
+                if tx.k == 2 || tx.k == 3 {
                     self.dn_frames += 1;
                 }
             }
@@ -634,7 +650,7 @@ impl HostSide {
             self.mon.delivered(txd, corrupted, now);
         }
         if self.mon.beat(rxd, rx_raw, now) {
-            let corrupted = self.up_flip && self.up_kind == 2;
+            let corrupted = self.up_flip && (self.up_kind == 2 || self.up_kind == 3);
             self.mon.delivered(rxd, corrupted, now);
         }
         self.mon.tick(now);

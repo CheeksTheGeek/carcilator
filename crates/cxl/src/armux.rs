@@ -601,7 +601,7 @@ pub fn check_frame68(r: &mut Reporter, dir: Dir, f: &[u8; 68]) -> Option<([u8; 4
     }
 }
 
-/// Word-level framer: a 32-bit beat interface carrying ordered set blocks (4 beats), 68B frames (17 beats) and 256B frames (61 beats of the 242-byte body).
+/// Word-level framer: a 32-bit beat interface carrying ordered set blocks (4 beats), 68B frames (17 beats) and 256B frames (64 beats: the 242-byte body, 8 B CRC, 6 B FEC).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     Os = 1,
@@ -614,7 +614,7 @@ impl BlockKind {
         match self {
             BlockKind::Os => 4,
             BlockKind::F68 => 17,
-            BlockKind::F256 => 61,
+            BlockKind::F256 => 64,
         }
     }
     pub fn from_code(c: u8) -> Option<BlockKind> {

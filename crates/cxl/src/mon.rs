@@ -3,12 +3,11 @@
 //! ARB/MUX, 256B flits).
 //!
 //! The link interface (defined here: the specification defines no pin interface between the Flex Bus logical PHY and the link) carries one 32-bit beat per clock per
-//! direction: `v` (valid), `k` (block kind: 1 ordered set block of 4 beats, 2 68B frame of 17 beats, 3 256B flit body of 61 beats), `s` (first beat of a block), `d`.
+//! direction: `v` (valid), `k` (block kind: 1 ordered set block of 4 beats, 2 68B frame of 17 beats, 3 256B flit of 64 beats (body, CRC, FEC)), `s` (first beat of a block), `d`.
 
 use crate::armux::*;
 use crate::chk256::*;
 use crate::flex::*;
-use crate::flit256::BODY;
 use crate::flit68::pid;
 use crate::llchk::*;
 use crate::report::Reporter;
@@ -201,16 +200,10 @@ impl Monitor {
                 }
             }
             BlockKind::F256 => {
-                let mut body = [0u8; BODY];
-                for (i, w) in words.iter().enumerate() {
-                    let le = w.to_le_bytes();
-                    for j in 0..4 {
-                        if 4 * i + j < BODY {
-                            body[4 * i + j] = le[j];
-                        }
-                    }
-                }
+                let wire = crate::phy256::from_words(&words);
+                let body = crate::phy256::body_of(&wire, self.lopt);
                 self.flits[d.idx()] += 1;
+                self.x2.feed(X2Ev::Wire(d, wire));
                 let ty = body[0] >> 6;
                 match ty {
                     0 => self.x2.feed(X2Ev::Flit(d, Src::Nop, body)),

@@ -4,7 +4,7 @@
 use crate::flex::Dir;
 use crate::flit256::*;
 use crate::msg::Kind;
-use crate::mutation::th;
+use crate::mutation::{skip, th};
 use crate::report::Reporter;
 use crate::rules::Rule;
 
@@ -24,6 +24,8 @@ pub enum X2Ev {
     /// A Latency-Optimized flit half (0 even, 1 odd) of the flit with this sequence number was consumed; `crc_ok`: its CRC passed (after FEC if corrected);
     /// `replayed`: the consumption happened from a retransmitted flit.
     Consume { dir: Dir, seq: u16, half: u8, crc_ok: bool, replayed: bool },
+    /// The 256 bytes of a flit as a transmitter sent them (CRC, FEC included).
+    Wire(Dir, [u8; crate::phy256::WIRE]),
 }
 
 #[derive(Debug)]
@@ -37,6 +39,8 @@ pub struct Chk256 {
     consumed: Vec<(Dir, u16, u8)>,
     /// The valid messages of the cachemem flits seen so far (drained by the monitor).
     pub msgs: Vec<(Dir, crate::msg::Msg)>,
+    /// Flits whose CRC field was inverted for containment (6.2.3.2).
+    pub containment: u64,
 }
 
 fn group_slots(lopt: bool) -> [(usize, usize); 4] {
@@ -46,12 +50,13 @@ fn group_slots(lopt: bool) -> [(usize, usize); 4] {
 
 impl Chk256 {
     pub fn new(lopt: bool) -> Chk256 {
-        Chk256 { r: Reporter::new(), lopt, prev_payload: [None; 2], owed: [0; 2], credits: [[0; 12]; 2], prev_d: [[0; 12]; 2], consumed: vec![], msgs: vec![] }
+        Chk256 { r: Reporter::new(), lopt, prev_payload: [None; 2], owed: [0; 2], credits: [[0; 12]; 2], prev_d: [[0; 12]; 2], consumed: vec![], msgs: vec![], containment: 0 }
     }
 
     pub fn feed(&mut self, ev: X2Ev) {
         match ev {
             X2Ev::Flit(d, src, body) => self.flit(d, src, &body),
+            X2Ev::Wire(d, w) => self.wire(d, &w),
             X2Ev::Consume { dir, seq, half, crc_ok, replayed } => {
                 let dup = self.consumed.contains(&(dir, seq, half)) && !replayed;
                 self.r.chk(Rule::LoptConsume, crc_ok && !dup, || format!("{dir:?} half {half} of flit {seq} consumed with crc_ok={crc_ok}, duplicate={dup}"));
@@ -65,6 +70,45 @@ impl Chk256 {
                 self.consumed.push((dir, seq, half));
             }
         }
+    }
+
+    /// CRC and FEC of a flit as sent (6.2.3.1, 6.2.3.2). An inverted CRC field (every bit) is the legal containment marker: the FEC is then computed over the inverted CRC.
+    fn wire(&mut self, d: Dir, w: &[u8; crate::phy256::WIRE]) {
+        use crate::phy256::{crc_ok, fec};
+        let lopt = self.lopt;
+        let crc_span: [std::ops::Range<usize>; 2] = if lopt { [122..128, 250..256] } else { [242..250, 242..250] };
+        let (a, b) = crc_ok(w, lopt);
+        let mut bad = [!a, !b];
+        if !lopt {
+            bad[1] = false;
+        }
+        for h in 0..2 {
+            if bad[h] {
+                // an inverted CRC field is accepted (the receiver rejects the flit: that is the point)
+                let mut t = *w;
+                for i in crc_span[h].clone() {
+                    t[i] = !t[i];
+                }
+                let (ta, tb) = crc_ok(&t, lopt);
+                let inv_ok = if h == 0 { ta } else { tb };
+                if inv_ok && !skip("CXL-XF13", 0) {
+                    bad[h] = false;
+                    self.containment += 1;
+                }
+            }
+        }
+        self.r.chk(Rule::FlitCrc256, !(bad[0] || bad[1]), || format!("{d:?} 256B flit: CRC does not match the flit (even half bad {}, odd half bad {})", bad[0], bad[1]));
+        let mut pre = [0u8; 250];
+        let (fr, got): (std::ops::Range<usize>, [u8; 6]) = if lopt {
+            pre[..244].copy_from_slice(&w[..244]);
+            pre[244..].copy_from_slice(&w[250..]);
+            (244..250, w[244..250].try_into().expect("6"))
+        } else {
+            pre.copy_from_slice(&w[..250]);
+            (250..256, w[250..256].try_into().expect("6"))
+        };
+        let _ = fr;
+        self.r.chk(Rule::FlitFec256, fec(&pre) == got, || format!("{d:?} 256B flit: the FEC bytes are not the ECC of the other 250 bytes"));
     }
 
     fn flit(&mut self, d: Dir, src: Src, b: &[u8; BODY]) {

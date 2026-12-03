@@ -91,6 +91,8 @@ Every row has a negative test (`crates/cxl/tests/negatives.rs`) that must report
 | CXL-XF10 | AlmpPlacement256 | 3.0 | CXL 4.0 5.2 | in a 256B flit the four ALMP bytes are flit bytes 2 to 5 (Flit Type 11b) and the rest of the flit data is zero |
 | CXL-XF11 | LoptConsume | 3.0 | CXL 4.0 6.2.3.1.2, Table 6-7 | a Latency-Optimized flit half is consumed only if its CRC passed, at most once (a half consumed from the original flit is dropped from the retransmitted flit), and the odd half only after the even half |
 | CXL-XF12 | CreditAccounting256 | 1.0 | CXL 4.0 4.3.5 | a 256B message is sent only if the transmitter holds a credit of its channel; credits are returned in the CRD field in the encodings of Table 4-19 |
+| CXL-XF13 | FlitCrc256 | 3.0 | CXL 4.0 6.2.3.1, 6.2.3.1.2.1, 6.2.3.2 | the CRC of a 256B flit (8 bytes over bytes 0 to 241; two 6-byte CRCs, one per 128-byte half, in a Latency-Optimized flit) matches the flit as sent, unless the transmitter inverted every bit of the CRC field for containment |
+| CXL-XF14 | FlitFec256 | 4.0 | CXL 4.0 6.2.3.1, PCIe 6.0 4.2.3.4.4 | the six FEC bytes of a 256B flit are the 3-way interleaved ECC of the other 250 bytes of the flit as sent (generated after the CRC, over the corrupted CRC when the CRC was inverted) |
 | CXL-IO1 | DevDvsecHeader | 3.1 | CXL 4.0 8.1.3, Table 8-4 | the PCIe DVSEC for CXL Devices has DVSEC Vendor ID 1E98h, DVSEC ID 0000h, DVSEC Length 03Ch and, for a device that is not an RCD, DVSEC Revision 1h or higher |
 | CXL-IO2 | IoCapable | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | DVSEC CXL Capability.IO_Capable is 1 |
 | CXL-IO3 | HdmCount | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | DVSEC CXL Capability.HDM_Count is 00b if Mem_Capable = 0, and 01b or 10b (not 00b, not 11b) if Mem_Capable = 1 |

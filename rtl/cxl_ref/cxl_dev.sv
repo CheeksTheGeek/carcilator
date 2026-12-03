@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
 // CXL reference device (Upstream Port) at the Flex Bus link interface of crates/cxl (cxl::mon): one 32-bit beat per clock per direction (v, k, s, d), kind 1 = ordered
-// set block (4 beats), 2 = 68B frame (Protocol ID + 66 B flit, 17 beats), 3 = 256B flit body (242 B, 61 beats).
+// set block (4 beats), 2 = 68B frame (Protocol ID + 66 B flit, 17 beats), 3 = 256B flit (242 B body, 8 B CRC, 6 B FEC: 64 beats).
 //
 // Written from the CXL Specification 4.0 (6.4 link training, 5 ARB/MUX, 4.2 / 4.3 link layers), independently of the Rust model; the two meet on the link interface and the
 // checkers of crates/cxl judge the device's beats. +FAULT=n (parameter FAULT) makes the device break one rule:
@@ -15,6 +15,8 @@
 //    8  (256B CXL.mem) a write is answered with NDR opcode 5 (does not exist)                        CXL-CM7
 //    9  (256B CXL.mem) the credit return uses a reserved CRD encoding                               CXL-XF3
 //   10  (256B CXL.mem) a flit that returns credits is marked Empty                                   CXL-XF4
+//   11  (256B) a bit of the first CRC byte of every CXL.cachemem flit is wrong                         CXL-XF13
+//   12  (256B) a bit of the first FEC byte of every CXL.cachemem flit is wrong                         CXL-XF14
 //
 // 256B CXL.mem (Type 3 style): the device decodes M2S Req / RwD with two fixed HDM decoders (a second implementation of the interleave arithmetic of 9.13.1: decoder 0 =
 // 256 MB at 0x1000_0000, 2-way at 256 B; decoder 1 = 768 MB at 0x4000_0000, 3-way at 512 B, DPA base 128 MB), backs them with a small written-lines
@@ -54,7 +56,7 @@ module cxl_dev #(
   logic [1:0]  blk_k;
 
   function automatic [6:0] blen(input [1:0] k);
-    blen = (k == 2'd1) ? 7'd4 : (k == 2'd2) ? 7'd17 : 7'd61;
+    blen = (k == 2'd1) ? 7'd4 : (k == 2'd2) ? 7'd17 : 7'd64;
   endfunction
 
   always_ff @(posedge clk) begin
@@ -90,6 +92,8 @@ module cxl_dev #(
   logic [6:0]  txlen, txi;
   logic [1:0]  txkind;
   logic        txbusy;
+
+`include "cxl_phy256.svh"
 
   function automatic [127:0] mk_ts(input logic ts2, input logic [1:0] apn, input logic [23:0] flex, input logic [7:0] fault);
     logic [7:0] s11;
@@ -209,6 +213,7 @@ module cxl_dev #(
   logic [15:0] cnt;
   logic        rx_sds;
   logic        f256;
+  logic        lopt;
   logic        want_cm;
   logic        seen_nonphy;
   logic        prior;
@@ -220,6 +225,10 @@ module cxl_dev #(
   logic [127:0] tsv;
   logic [31:0]  almp;
   logic [1951:0] tb;
+  logic [2047:0] rxwire, txwire;
+  logic [1937:0] rxres;
+  logic [1935:0] fbody;
+  logic          fok;
   logic [3:0]   pick;             // 0 none, 1 status io, 2 req io, 3 status cm, 4 req cm
   logic [31:0]  dw;
   logic         ts_fixed_ok, ts_is2;
@@ -240,6 +249,7 @@ module cxl_dev #(
       cnt         <= 16'd0;
       rx_sds      <= 1'b0;
       f256        <= 1'b0;
+      lopt        <= 1'b0;
       want_cm     <= 1'b0;
       seen_nonphy <= 1'b0;
       prior       <= 1'b0;
@@ -314,6 +324,7 @@ module cxl_dev #(
                   state   <= S_IDLE;
                   cnt     <= L0_BEATS[15:0];
                   f256    <= (PCIE_FLIT != 0) && !ts_flex_rx[4];
+                  lopt    <= (PCIE_FLIT != 0) && !ts_flex_rx[4] && ts_flex_rx[11];
                   want_cm <= ts_flex_rx[2] | ts_flex_rx[3];
                 end
               end
@@ -322,11 +333,21 @@ module cxl_dev #(
             rx_sds <= 1'b1;
           end
         end else if (rx_sds && state != S_TRAIN) begin
+          // a 256B flit: CRC check and FEC correction first (a flit that stays bad is dropped, 6.2.3.1)
+          fok = 1'b1;
+          if (blk_k == 2'd3) begin
+            for (j = 0; j < 64; j = j + 1) rxwire[32*j +: 32] = rxw[j];
+            rxres = phy_rx(rxwire, lopt);
+            fbody = rxres[1935:0];
+            fok   = (rxres[1937:1936] != 2'd2);
+          end
           // an ALMP: 68B: Protocol ID CCCCh, DWORD at bytes 2..5; 256B: Flit Type 11b, DWORD at bytes 2..5
-          if (blk_k == 2'd3 && rxw[0][7:6] == 2'b10 && f256 && want_cm) begin
+          if (blk_k == 2'd3 && !fok) begin
+            // dropped
+          end else if (blk_k == 2'd3 && fbody[7:6] == 2'b10 && f256 && want_cm) begin
             // a CXL.cachemem flit: credits, then the slots (data slots owed to an RwD header come first)
-            for (j = 0; j < 61; j = j + 1) rb[32*j +: 32] = rxw[j];
-            crd_rx = rxw[60][15:0];
+            rb = {16'd0, fbody};
+            crd_rx = fbody[1920 +: 16];
             cf0 = crd_rx[9:5];
             cf1 = crd_rx[14:10];
             // S2M DRS credits: class 1 (bits 9:5), channel 3 (19h to 1Dh); S2M NDR: class 2 (bits 14:10), channel 3
@@ -384,8 +405,8 @@ module cxl_dev #(
             widx  <= wi;
             pend_hpa <= phpa;
             pend_tag <= ptag;
-          end else if ((blk_k == 2'd2 && rxw[0][15:0] == 16'hCCCC) || (blk_k == 2'd3 && rxw[0][7:6] == 2'b11)) begin
-            dw = {rxw[1][15:0], rxw[0][31:16]};
+          end else if ((blk_k == 2'd2 && rxw[0][15:0] == 16'hCCCC) || (blk_k == 2'd3 && fbody[7:6] == 2'b11)) begin
+            dw = (blk_k == 2'd3) ? fbody[47:16] : {rxw[1][15:0], rxw[0][31:16]};
             seen_nonphy <= 1'b1;
             if (dw[15:8] == 8'h08) begin
               if (dw[31:24] == 8'h01 || dw[31:24] == 8'h02) begin
@@ -451,8 +472,9 @@ module cxl_dev #(
                 tb[7:0]   = {2'b11, prior, 5'b00000};
                 tb[47:16] = almp;
                 prior <= 1'b1;
-                for (j = 0; j < 61; j = j + 1) txw[j] <= tb[32*j +: 32];
-                txlen <= 7'd61; txkind <= 2'd3;
+                txwire = phy_tx(tb[1935:0], lopt, 2'b00);
+                for (j = 0; j < 64; j = j + 1) txw[j] <= txwire[32*j +: 32];
+                txlen <= 7'd64; txkind <= 2'd3;
               end else begin
                 tb[15:0]    = 16'hCCCC;
                 tb[47:16]   = almp;
@@ -512,8 +534,9 @@ module cxl_dev #(
               tb[8 * 240 +: 16] = {1'b0, 5'd0, ff1, ff0};
               seq   <= seq + 10'd1;
               prior <= 1'b1;
-              for (j = 0; j < 61; j = j + 1) txw[j] <= tb[32*j +: 32];
-              txlen <= 7'd61; txkind <= 2'd3; txbusy <= 1'b1; txi <= 7'd0;
+              txwire = phy_tx(tb[1935:0], lopt, {fault == 8'd12, fault == 8'd11});
+              for (j = 0; j < 64; j = j + 1) txw[j] <= txwire[32*j +: 32];
+              txlen <= 7'd64; txkind <= 2'd3; txbusy <= 1'b1; txi <= 7'd0;
             end
           end
           default: ;

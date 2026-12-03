@@ -4,6 +4,7 @@
 
 use cxl::flex::*;
 use cxl::msg::*;
+use cxl::mon::Beat;
 use cxl::port::*;
 use pcie_flit::tlp::FmTlp;
 
@@ -105,4 +106,54 @@ fn cxl_io_tlps_over_256b_flits() {
     let b = p.up.recv_tlp().expect("mem write");
     assert_eq!(b.encode().unwrap(), w.encode().unwrap());
     clean(&p);
+}
+
+/// CRC and FEC of the 256B flits (6.2.3.1): the clean runs above check them on every flit; a transmitter with a wrong CRC bit is XF13 only, a wrong FEC bit XF14 only.
+#[test]
+fn flit_coding_faults_on_the_wire() {
+    for lo in [false, true] {
+        for (name, want) in [("crc", "CXL-XF13"), ("fec", "CXL-XF14")] {
+            let mut p = pair(true, lo);
+            if name == "crc" {
+                p.dn.pf.crc256_bit = true;
+            } else {
+                p.dn.pf.fec256_bit = true;
+            }
+            p.run(6000);
+            let ids: std::collections::BTreeSet<&str> = p.mon.violations().iter().map(|v| v.0.id()).collect();
+            assert_eq!(ids.into_iter().collect::<Vec<_>>(), vec![want], "lopt {lo} fault {name}");
+        }
+    }
+}
+
+/// A single byte error in a flit is corrected by the FEC: no violation, the link comes up, the counter of corrected flits moves.
+#[test]
+fn single_byte_errors_are_corrected_in_flight() {
+    for lo in [false, true] {
+        let mut p = pair(true, lo);
+        let mut n = 0u64;
+        let mut flit = 0u64;
+        let (mut a, mut b) = (Beat::IDLE, Beat::IDLE);
+        for t in 0..40000u64 {
+            let now = t * 1000;
+            let ta = p.dn.beat(b, now);
+            let tb = p.up.beat(a, now);
+            let mut ta2 = ta;
+            if ta.v && ta.k == 3 {
+                if ta.s {
+                    flit += 1;
+                    n = 0;
+                }
+                if flit % 5 == 0 && n == 3 {
+                    ta2.d ^= 0x0010_0000;
+                }
+                n += 1;
+            }
+            a = ta2;
+            b = tb;
+        }
+        assert!(p.up.fec_fixed > 0, "lopt {lo}: no flit corrected");
+        assert_eq!(p.up.flits_dropped, 0);
+        assert_eq!(p.up.am.v, [cxl::armux::Vlsm::Active; 2], "lopt {lo}: link not active");
+    }
 }

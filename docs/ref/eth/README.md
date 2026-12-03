@@ -140,3 +140,21 @@ limit and one outside both in `crates/eth/tests/pcs.rs` (63 / 64 valid headers, 
   answered with the time the master's receive side saw its octet 8), `eth_xmii_tx.sv` (GMII / MII master: one-step and two-step Sync, Follow_Up; time = `$time` + period x (1 + 8 x clocks per octet)).
   The faults 60 .. 68 break exactly one of T1 .. T8 each (see `tb_ptp.sv`); the runs `ptp` (XGMII), `ptpgmii`, `ptpmii` in `tools/eth/run_all.sh` check the timestamps to the picosecond at all
   three interfaces.
+
+## 5. Corundum with real Ethernet (`tools/oss/corundum.sh`)
+
+The earlier run stubbed the Ethernet of corundum's `fpga_core` (a MAC-level AXI4-Stream loopback standing in for the CMAC hard IP of the 100G design). The 100G design has no 10 / 25G MAC
+in its RTL (the CMAC is vendor IP), so the run now uses the 25G design of the same repository (`fpga/mqnic/Alveo/fpga_25g`, AU250), whose `fpga_core` exposes the XGMII path
+(`qsfp_txd / txc / rxd / rxc`, 64-bit per channel, `qsfp_rx_status`, `qsfp_rx_error_count`) with its own MAC (`eth_mac_10g`) inside, operated at 10 Gb/s (156.25 MHz, the
+`fpga_AU250_10g` configuration, PTP clock 6.4 ns). Per channel the testbench puts corundum's own 10GBASE-R PCS (`lib/eth` `eth_phy_10g`: 64b/66b encoder, scrambler, block lock, BER
+monitor, descrambler, decoder) on the XGMII and connects its `serdes_*` block interface to our link partner `EthNicPartner` (`crates/eth-carc/src/nic.rs`):
+
+* NIC to partner: every 66-bit block is descrambled and judged by `PcsChecker` (ETH-P1 .. P7), decoded to XGMII columns, judged by `XgmiiChecker` (ETH-X*, including the deficit idle count the
+  NIC's MAC uses) and `MacChecker` (ETH-M*, envelope sizes); the 1024-byte packet of the host program must arrive as 1028 octets (`octet i = i mod 256`, FCS correct).
+* partner to NIC: the frame is echoed through our PCS transmitter (`PcsTx`: encoder + scrambler) as a serial bit stream cut into blocks 13 bits off the NIC's boundary; the NIC's
+  frame synchroniser has to find block lock with `serdes_rx_bitslip` (the partner follows each pulse like a gearbox), after which `rx_status` goes up and the NIC's MAC receives the
+  frame; the host program then checks the RX completion, the data and the RX checksum.
+
+So both directions are judged: the packet leaving the NIC by our models bit for bit, the packet entering the NIC by the NIC's own receive path and the host program. The script
+passes only when the host program and the PCIe checkers pass, no `ETH VIOLATION` and no `(FAIL)` line was printed, the packet was seen leaving (`tx frame #1: 1028 octets, FCS ok,
+pattern ok`) and was echoed back (`echoed #1: 1028 octets`).

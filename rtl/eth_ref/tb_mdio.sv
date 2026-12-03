@@ -23,6 +23,12 @@ module tb;
     hi = 200000;
     lo = 200000;
     phy_dly = 150000;
+    if ($value$plusargs("SEED=%d", fv) && fv != 0) begin
+      // a seed: MDC high 160 .. 240 ns with the period kept at or above 400 ns, a PHY delay inside 0 .. 300 ns
+      hi = 160000 + (fv * 3331) % 80001;
+      lo = 400000 - hi + 1000 * (fv % 5);
+      phy_dly = 1 + (fv * 104729) % 300000;
+    end
     if ($value$plusargs("MDC_HIGH_PS=%d", fv)) hi = fv;
     if ($value$plusargs("MDC_LOW_PS=%d", fv)) lo = fv;
     if ($value$plusargs("PHY_D_PS=%d", fv)) phy_dly = fv;

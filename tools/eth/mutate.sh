@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Mutation run of the eth checkers (crates/eth/src/mutation.rs). For every target of mutation-targets.txt (generated from the source by gen_mutation_targets.py: every numeric
 # limit read through lim() / within(), every rule id) it runs every test binary of the eth crate built with --features mutation, with ETH_MUTATE set:
-#   lim|KEY   KEY + 1 and KEY - 1 (the unit of the limit: us for the CEC times, ps for H2.min_ps, characters / fields / packets for the link limits)
+#   lim|KEY   KEY + 1 and KEY - 1 (the unit of the limit: ps for the timing limits, octets, bit times, headers, blocks or messages for the others)
 #   off|ID    the rule ID never reports
 # and records killed (a test failed) / survived (the mutated value was consulted and nothing failed) / na (the mutated value was never consulted: not reached by any test).
 # Output: label, spec, status, killed-by. Survivors and n/a rows have to be explained by hand (docs/ref/eth/README.md, "Mutation").
@@ -29,7 +29,7 @@ one() {
   local failed="" applied=0 b out rc
   rm -f "$MARK.$core"
   for b in "${!BIN[@]}"; do
-    out=$(ETH_MUTATE="$spec" ETH_MUTATE_MARK="$MARK.$core" timeout 600 taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
+    out=$(ETH_MUTATE="$spec" ETH_MUTATE_MARK="$MARK.$core" prlimit --as=8589934592 -- timeout 600 taskset -c "$core" "${BIN[$b]}" --test-threads=1 2>&1)
     rc=$?
     if [ $rc != 0 ]; then
       f=$(grep -o 'test [^ ]* \.\.\. FAILED' <<<"$out" | sed 's/test \(.*\) \.\.\. FAILED/\1/' | sed "s/^/$b::/" | tr '\n' ' ')

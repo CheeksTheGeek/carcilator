@@ -13,7 +13,8 @@ module eth_xmii_tx #(
   parameter integer IFK = 0,
   parameter integer START_DELAY = 20,
   parameter integer PTPK = 0,            // 1: the PTP schedule [PM] (one-step and two-step Sync, Follow_Up)
-  parameter integer PERIOD_PS = 8000     // clock period, for the timestamp point of a PTP message
+  parameter integer PERIOD_PS = 8000,    // clock period, for the timestamp point of a PTP message
+  parameter integer RXS = 0              // 1: the pins are judged as MII receive pins (RX_DV / RX_ER / RXD): the default launch delay of a seed stays within 10 .. 30 ns
 ) (
   input  logic       clk,
   input  logic       rst_n,
@@ -36,7 +37,11 @@ module eth_xmii_tx #(
   integer k;
 
   initial begin
-    if (!$value$plusargs("TX_DLY_PS=%d", dly)) dly = (IFK == 0) ? 2000 : 10000;
+    if (!$value$plusargs("SEED=%d", seed)) seed = 0;
+    // default launch delay: seed 0 the fixed value; a seed picks one inside the legal window (GMII 0.5 .. 5.5 ns, MII transmit 0 .. 25 ns, MII receive 10 .. 30 ns)
+    dly = (IFK == 0) ? 2000 : 10000;
+    if (seed != 0) dly = (IFK == 0) ? 500 + (seed * 977) % 5001 : (RXS != 0 ? 10000 + (seed * 7919) % 20001 : 1 + (seed * 7919) % 25000);
+    if ($value$plusargs("TX_DLY_PS=%d", k)) dly = k;
     sched_load(PTPK != 0 ? 4 : 0);
     nxt = 0; u = 0; total = 0; gap_left = 0; cyc = 0; active = 0; done = 1'b0;
     en = 1'b0; er = 1'b0; d = 8'h00;
@@ -51,7 +56,7 @@ module eth_xmii_tx #(
         if (gap_left > 0) begin
           gap_left = gap_left - 1;
           if (fault == 8'd28 && nxt == 4 && gap_left == 5) ner = 1'b1;
-        end else if (nxt < s_n && cyc >= START_DELAY) begin
+        end else if (nxt < s_n && cyc >= START_DELAY + (seed * 3) % 9) begin
           build_frame(nxt);
           // the timestamp point of a PTP message is the first symbol after the SFD: octet 8, sampled by the monitor one clock after the first octet is launched
           if (fb_ptp != 8'h00) ptp_patch($time + PERIOD_PS * (1 + 8 * UPO));
@@ -74,7 +79,7 @@ module eth_xmii_tx #(
         if (u == total) begin
           active = 0;
           // gap: 12 octets (96 bit times) plus the schedule's extra, one octet shorter for the injected gap defect
-          gap_left = (12 + s_gap[nxt] - ((fault == 8'd27 && nxt == 2) ? 1 : 0)) * UPO;
+          gap_left = (12 + s_gap[nxt] + ((seed == 0 || fault == 8'd27) ? 0 : (seed * (nxt + 1) * 7) % 9) - ((fault == 8'd27 && nxt == 2) ? 1 : 0)) * UPO;
           nxt = nxt + 1;
           if (nxt >= s_n) done = 1'b1;
         end

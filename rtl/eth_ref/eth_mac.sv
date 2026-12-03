@@ -128,7 +128,7 @@ module eth_mac #(
         end else begin
           // idle octet: may a frame start here?
           if (!armed && nxt < s_n && fault == 8'd62 && STA == 0 && s_kind[nxt] == "U") nxt = nxt + 1;   // no Follow_Up after the two-step Sync
-          if (!armed && nxt < s_n && cyc >= START_DELAY && (s_kind[nxt] != "R" || job_valid)) begin
+          if (!armed && nxt < s_n && cyc >= START_DELAY + (seed * 3) % 9 && (s_kind[nxt] != "R" || job_valid)) begin
             build_frame(nxt);
             if (s_kind[nxt] == "R") begin rj_ts = job_ts; job_valid = 1'b0; end
             need_gap = s_gap[nxt];

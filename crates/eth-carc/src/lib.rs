@@ -16,10 +16,12 @@
 pub mod common;
 pub mod link;
 pub mod mdio;
+pub mod nic;
 pub mod pcs;
 pub mod xmii;
 
 pub use link::EthXgmiiLink;
 pub use mdio::{EthMdioMon, EthMdioPhy};
+pub use nic::EthNicPartner;
 pub use pcs::{EthPcsMon, EthPcsSrc};
 pub use xmii::{EthGmiiMon, EthMiiMon};

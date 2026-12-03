@@ -28,6 +28,8 @@ MODULES = {
     'eth_pcs_src': ('EthPcsSrc', 'clk', {'MISALIGN': 0, 'BLOCKS': 4000, 'INJECT_AT': 0, 'INJECT_N': 0, 'INJECT_STEP': 1, 'INJECT_KIND': 0, 'INJECT_ALIGN': 0, 'WINDOW': 19531, 'TP': 0, 'TPZ': 1, 'SLIP_WAIT': 4},
         [('input', 'clk', 1), ('input', 'rst_n', 1), ('input', 'bitslip', 1), ('input', 'block_lock', 1), ('input', 'hi_ber', 1), ('input', 'rx_d', 64), ('input', 'rx_c', 8), ('input', 'tp_err', 16),
          ('output', 'hdr', 2), ('output', 'data', 64), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_nic_partner': ('EthNicPartner', 'clk', {'MISALIGN': 0, 'EXPECT_LEN': 0},
+        [('input', 'clk', 1), ('input', 'blk_hdr', 2), ('input', 'blk_data', 64), ('input', 'bitslip', 1), ('output', 'hdr', 2), ('output', 'data', 64), ('output', 'viol', 32)]),
     'eth_mdio_phy': ('EthMdioPhy', 'mdc', {'PHYAD': 5},
         [('input', 'mdc', 1), ('input', 'mdio_i', 1), ('input', 'link', 1), ('input', 'block_lock', 1), ('input', 'hi_ber', 1), ('input', 'ber_cnt', 6), ('input', 'err_blocks', 8),
          ('output', 'oe', 1), ('output', 'o', 1)]),

@@ -19,7 +19,7 @@ module eth_mdio_sta (
 );
   `include "eth_mdio_script.svh"
 
-  integer sta_d;
+  integer sta_d, seed;
   integer i, k, pre;
   reg [15:0] rd;
   reg isread;
@@ -72,7 +72,10 @@ module eth_mdio_sta (
 
   initial begin
     sta_oe = 1'b0; sta_o = 1'b1; done = 1'b0; bad = 0; rd = 16'h0000;
-    if (!$value$plusargs("STA_D_PS=%d", sta_d)) sta_d = 100000;
+    if (!$value$plusargs("SEED=%d", seed)) seed = 0;
+    sta_d = 100000;
+    if (seed != 0) sta_d = 10000 + (seed * 40009) % 380001;   // a seed: a delay inside the legal 10 .. 390 ns
+    if ($value$plusargs("STA_D_PS=%d", k)) sta_d = k;
     mdio_load();
     repeat (3) @(posedge mdc);
     for (i = 0; i < m_n; i = i + 1) begin

@@ -42,7 +42,7 @@ module tb;
   wire [7:0] d;
   wire [31:0] viol;
   wire done;
-  eth_xmii_tx #(.IFK(IFK), .PTPK(PTP), .PERIOD_PS((IFK == 0) ? 8000 : (RATE == 100 ? 40000 : 400000))) tx (.clk(clk), .rst_n(rst_n), .fault(fault), .en(en), .er(er), .d(d), .done(tx_done));
+  eth_xmii_tx #(.IFK(IFK), .PTPK(PTP), .RXS(IFK == 1 && SIDE == 1), .PERIOD_PS((IFK == 0) ? 8000 : (RATE == 100 ? 40000 : 400000))) tx (.clk(clk), .rst_n(rst_n), .fault(fault), .en(en), .er(er), .d(d), .done(tx_done));
 
   generate
     if (IFK == 0) begin : g_gmii

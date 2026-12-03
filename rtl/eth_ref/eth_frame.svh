@@ -16,6 +16,10 @@ longint unsigned rj_ts;                // the receive time of the Delay_Req the 
 reg job_valid;
 reg [15:0] job_seq;
 reg [79:0] job_port;
+integer seed;                          // +SEED=n (default 0): changes the payload octets (and in the transmitters the gap jitter, the start delay and the pin delays); the Rust side reads the same plusarg
+initial begin
+  if (!$value$plusargs("SEED=%d", seed)) seed = 0;
+end
 
 function automatic [31:0] crc_upd(input [31:0] c, input [7:0] b);
   integer k;
@@ -172,7 +176,7 @@ task build_frame(input integer i);
       put16(lt);
       if (is_a && fault == 8'd4 && i == 0) n = n - 6;
       if (is_a && fault == 8'd5 && i == 5) n = n + 1;
-      for (j = 0; j < n; j = j + 1) put((i * 37 + j * 11 + salt) & 8'hFF);
+      for (j = 0; j < n; j = j + 1) put((i * 37 + j * 11 + salt + seed * 53) & 8'hFF);
     end
     // pad to minFrameSize - 4, except for the runt fault; the faults that over-pad
     target = 60;

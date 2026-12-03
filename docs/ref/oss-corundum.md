@@ -10,7 +10,7 @@ design takes about 5 minutes, the run seconds.
 | item | value |
 |---|---|
 | repository | `https://github.com/corundum/corundum` at `1ca0151b97af85aa5dd306d74b6bcec65904d2ce` |
-| design | `fpga/mqnic/Alveo/fpga_100g`, build `fpga_AU250` (`rtl/fpga_core.v` and the `SYN_FILES` of `fpga_AU250/Makefile`, `fpga/common/rtl/*`, `fpga/lib/*`) |
+| design | `fpga/mqnic/Alveo/fpga_25g`, build `fpga_AU250` run at 10 Gb/s (XGMII, 156.25 MHz; before 2026-12: `fpga_100g` with a CMAC stub) (`rtl/fpga_core.v` and the `SYN_FILES` of `fpga_AU250/Makefile`, `fpga/common/rtl/*`, `fpga/lib/*`) |
 | IP | `pcie4_uscale_plus`, Gen3 x16, 512-bit, CQ/RQ/CC straddle + RC 4-TLP straddle, client tags, MSI-X external (table BAR0+0x10000, BIR `BAR_1:0`), BAR0 16 MB 64-bit prefetchable, IDs 1234:1001, class 020000 (`ip/pcie4_uscale_plus_0.tcl`) |
 
 ## The boundary (what is ours, what is the design's)
@@ -22,12 +22,12 @@ boundary:
 
 * PCIe: our shell (`pcie4_uscale_plus_0`, generated from `tools/oss/cfg/corundum_au250.json`) is wired to the core's RQ / RC / CQ / CC,
   sequence-number, `cfg_fc`, `cfg_mgmt` and MSI-X ports as `fpga_au200.v` does (`pcie_tfc_*_av`: low two bits);
-* **CMAC / Ethernet stubbed**: the MAC-level AXI4-Stream ports `qsfp_tx_*` / `qsfp_rx_*` of every channel are looped back (TX stream to RX
-  stream, `tready` high, link status up, no flow control), and the CMAC's TX timestamp interface is emulated per channel: at the end of each
-  frame `qsfp_tx_ptp_ts_valid` pulses with the 16-bit tag the frame carried in `tx_axis_tuser[16:1]` (what `cmac_gty_wrapper.v` feeds the CMAC IP
-  as `tx_ptp_tag_field_in`) and a free-running timestamp, because with `PTP_TS_ENABLE` the TX completion waits for it. DRP, module-present and
-  interrupt pins are idle; DDR / HBM are disabled (`DDR_ENABLE = 0`), the CMS slave never answers;
-* clocks and resets: 322 MHz MAC clock, 156.25 MHz PTP clock, 125 MHz sample clock, reset pulses; `clk_250mhz` / `rst_250mhz` come from the shell.
+* **Ethernet is real** (docs/ref/eth/README.md section 5): every channel's XGMII (`qsfp_txd / txc / rxd / rxc`, 64 bit, 156.25 MHz) goes through corundum's own 10GBASE-R PCS
+  (`lib/eth` `eth_phy_10g`, in the design's source list) to the block interface, where our link partner (`crates/eth-carc` `EthNicPartner`: PCS, XGMII and MAC checkers of
+  `crates/eth`, and a PCS transmitter that echoes the frames back through a misaligned bit stream with bitslip) takes over. The packet leaves through the NIC's MAC and PCS, is judged
+  bit for bit, and returns through our PCS; `qsfp_rx_status` / `qsfp_rx_error_count` are the NIC PCS's own. DRP, module-present and interrupt pins are idle; DDR / HBM are disabled
+  (`DDR_ENABLE = 0`), the CMS slave never answers (the 100G CMAC stub and its TX timestamp emulation, findings 2, no longer exist: `gen_corundum_tb.py` keeps that mode for CMAC cores);
+* clocks and resets: 156.25 MHz XGMII / PTP clock, 125 MHz sample clock, reset pulses; `clk_250mhz` / `rst_250mhz` come from the shell.
 
 Configuration (`fpga_AU250/config.tcl` values except): `EQN_WIDTH=2` (4 event queues and interrupts), `TX_QUEUE_INDEX_WIDTH=3` and
 `RX_QUEUE_INDEX_WIDTH=3` (8 queues each: the driver model opens them all and each is a handful of MMIO round trips),
@@ -54,5 +54,5 @@ misalignment), looped back by the stub, received into the RX buffer; checks: bot
 | 4 | `RX checksum 0xd6cd, want 0x2932` | **host-program bug** (mine): the design's test asserts `rx_checksum == ~scapy.checksum(data[14:]) & 0xffff`; scapy's `checksum()` is already the complement, so the expectation is the ones' complement sum (0xd6cd), which the design returned | fixed in `oss_corundum.rs` |
 
 The 4-state run needed `--legacy-star-init --comb-nba-blocking` as the verilog-pcie runs (the same `lib/pcie` and `queue_manager` style RTL).
-Not covered: the CMAC / GTY / board clocking (stubbed or outside `fpga_core`), PTP behaviour, RX RSS / queue map beyond queue 0, several packets,
+Not covered: the GTY / board clocking (outside `fpga_core`), the 25 Gb/s operation of the 25G design (run at 10 Gb/s), PTP behaviour, RX RSS / queue map beyond queue 0, several packets,
 interrupts beyond the first EQ event, the DDR / HBM variants, `fpga_25g` and the other boards.

@@ -429,6 +429,7 @@ pub enum HdmEv {
 struct DecShadow {
     base: u64,
     size: u64,
+    skip: u64,
     ctrl: u32,
     commit_wr_at: Option<Ps>,
     judged: bool,
@@ -529,7 +530,7 @@ impl HdmChecker {
                 3 => 6,
                 4 => 8,
                 5 => 10,
-                _ => 0,
+                _ => 16,
             };
             self.r.chk(Rule::DecoderCountLimit, cnt <= 5, || format!("Decoder Count encoding {cnt:#x} on a device (more than 10 decoders)"));
             if self.f256 {
@@ -556,6 +557,8 @@ impl HdmChecker {
             }
             0x04 => self.dec[n].base = (self.dec[n].base & 0xFFFF_FFFF) | (v as u64) << 32,
             0x0C => self.dec[n].size = (self.dec[n].size & 0xFFFF_FFFF) | (v as u64) << 32,
+            0x14 => self.dec[n].skip = (self.dec[n].skip & !0xFFFF_FFFF) | v as u64,
+            0x18 => self.dec[n].skip = (self.dec[n].skip & 0xFFFF_FFFF) | (v as u64) << 32,
             0x10 => self.ctrl_read(n, v),
             _ => {}
         }
@@ -660,6 +663,8 @@ impl HdmChecker {
             0x04 => sh.base = (sh.base & 0xFFFF_FFFF) | (v as u64) << 32,
             0x08 => sh.size = (sh.size & !0xFFFF_FFFF) | (v & 0xF000_0000) as u64,
             0x0C => sh.size = (sh.size & 0xFFFF_FFFF) | (v as u64) << 32,
+            0x14 => sh.skip = (sh.skip & !0xFFFF_FFFF) | v as u64,
+            0x18 => sh.skip = (sh.skip & 0xFFFF_FFFF) | (v as u64) << 32,
             0x10 => {
                 if v & C_COMMIT != 0 && sh.ctrl & C_COMMIT == 0 {
                     sh.commit_wr_at = Some(now);
@@ -696,7 +701,7 @@ impl HdmChecker {
             if hpa >= d.base && hpa < d.base + d.size {
                 let iw = (d.ctrl >> C_IW_SHIFT) & 0xF;
                 let isp = ((d.ctrl >> C_ISP_SHIFT) & 0xF) as u64;
-                expect = hpa_to_dpa(hpa, d.base, d.ctrl & C_IG, ways_of(iw).unwrap_or(1), isp, 0);
+                expect = hpa_to_dpa(hpa, d.base, d.ctrl & C_IG, ways_of(iw).unwrap_or(1), isp, d.skip);
                 break;
             }
         }

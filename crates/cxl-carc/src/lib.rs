@@ -19,6 +19,7 @@ use cxl::mon::Beat;
 use cxl::port::*;
 
 mod scenario;
+mod stack;
 use scenario::Scenario;
 
 const PRINT_LIMIT: usize = 40;
@@ -42,6 +43,7 @@ pub struct CxlHost {
     first_violation_at: Option<u64>,
     printed: usize,
     quiet: bool,
+    report: bool,
     done: bool,
     instance: String,
 }
@@ -76,8 +78,24 @@ impl Foreign for CxlHost {
             _ => UpKind::EndpointVh,
         };
         let ctx = Ctx { dp: hk, up: dk, pcie_flit, speed_x10: speed, ..Ctx::default() };
-        let cfg = PortCfg::new(Dir::Dn, caps, ctx);
+        let role = if init.param_int("ROLE").unwrap_or(0) != 0 { Dir::Up } else { Dir::Dn };
+        let mut cfg = PortCfg::new(role, caps, ctx);
+        let fault = init.plusarg(if role == Dir::Dn { "CXL_FAULT_DN=" } else { "CXL_FAULT_UP=" });
+        let prog = init.plusarg("CXL_PROG=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(init.param_int("PROG").unwrap_or(0) as u32);
+        let seed = init.plusarg("SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64);
+        let mut scen = Scenario::new(prog, seed);
+        if let Some(f) = fault {
+            for n in f.split(',') {
+                let known = cxl::faults::apply_cfg(n, &mut cfg) | cxl::faults::NAMES.contains(&n) | scen.arm(n);
+                assert!(known, "unknown CXL fault {n}");
+            }
+        }
         let mut side = HostSide::new(cfg);
+        if let Some(f) = fault {
+            for n in f.split(',') {
+                cxl::faults::apply_port(n, &mut side.port);
+            }
+        }
         side.corrupt_up = list(init.plusarg("CXL_CORRUPT_UP="));
         side.corrupt_dn = list(init.plusarg("CXL_CORRUPT_DN="));
         CxlHost {
@@ -92,13 +110,14 @@ impl Foreign for CxlHost {
             tx_s: idx_out(init, "tx_s"),
             tx_d: idx_out(init, "tx_d"),
             side,
-            scen: Scenario::new(init.param_int("PROG").unwrap_or(0) as u32, init.param_int("SEED").unwrap_or(1) as u64),
+            scen,
             cycles: 0,
             watch: init.param_int("WATCH").unwrap_or(200_000) as u64,
             settle: init.param_int("SETTLE").unwrap_or(4000) as u64,
             first_violation_at: None,
             printed: 0,
-            quiet: init.test_plusarg("CXL_QUIET"),
+            quiet: init.test_plusarg("CXL_QUIET") || init.param_int("REPORT").unwrap_or(1) == 0,
+            report: init.param_int("REPORT").unwrap_or(1) != 0,
             done: false,
             instance: init.instance.to_string(),
         }
@@ -138,7 +157,7 @@ impl Foreign for CxlHost {
             }
         }
         let end_violation = self.first_violation_at.is_some_and(|c| self.cycles >= c + self.settle);
-        if self.scen.finished() || end_violation || self.cycles >= self.watch {
+        if self.report && (self.scen.finished() || end_violation || self.cycles >= self.watch) {
             self.finish(io, end_violation);
         }
     }
@@ -175,3 +194,6 @@ impl CxlHost {
         io.finish();
     }
 }
+
+#[cfg(test)]
+mod tests;

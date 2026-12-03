@@ -26,6 +26,9 @@ CONFIGS=(
   "m68|-G CAPS=30"
   "s256|-G CAPS=30 -G PCIE_FLIT=1"
   "l256|-G CAPS=2078 -G PCIE_FLIT=1"
+  "rr68|-G CAPS=30 -G WATCH=3000000"
+  "rr256|-G CAPS=30 -G PCIE_FLIT=1 -G WATCH=3000000"
+  "rrl256|-G CAPS=2078 -G PCIE_FLIT=1 -G WATCH=3000000"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -35,6 +38,40 @@ RUNS=(
   "l256|PASS||almps_dn>=1,almps_up>=1"
   "m68|FAIL:CXL-FB1|+FAULT=1"
   "m68|FAIL:CXL-AM1|+FAULT=3"
+  "rr68|PASS|+CXL_PROG=0|almps_dn>=1,almps_up>=1"
+  "rr68|PASS|+CXL_PROG=1|reads>=48"
+  "rr68|PASS|+CXL_PROG=1 +CXL_CORRUPT_UP=31 +CXL_CORRUPT_DN=33|reads>=48"
+  "rr256|PASS|+CXL_PROG=1|reads>=48"
+  "rr256|PASS|+CXL_PROG=2|cfg>=30,mmio>=40,mem_wr>=13,mem_rd>=18,miss>=5,cache_flows>=3,mailbox>=1"
+  "rrl256|PASS|+CXL_PROG=1|reads>=48"
+  "rrl256|PASS|+CXL_PROG=2|cfg>=30,mmio>=40,mem_wr>=13,mem_rd>=18,miss>=5,cache_flows>=3,mailbox>=1"
+  "rr68|FAIL:CXL-FB1|+CXL_PROG=1 +CXL_FAULT_UP=fb_bad_vendor"
+  "rr256|FAIL:CXL-FB1|+CXL_PROG=1 +CXL_FAULT_UP=fb_bad_vendor"
+  "rr68|FAIL:CXL-AM5|+CXL_PROG=1 +CXL_FAULT_DN=am_flits_early"
+  "rr256|FAIL:CXL-AM5|+CXL_PROG=1 +CXL_FAULT_DN=am_flits_early"
+  "rr68|FAIL:CXL-AM13|+CXL_PROG=1 +CXL_FAULT_UP=am_unprompted_status"
+  "rr68|FAIL:CXL-FL12|+CXL_PROG=1 +CXL_FAULT_DN=fl_proto_id_half"
+  "rr68|FAIL:CXL-LL1|+CXL_PROG=1 +CXL_FAULT_DN=ll_protocol_before_init"
+  "rr68|FAIL:CXL-LL3|+CXL_PROG=1 +CXL_FAULT_DN=ll_init_twice"
+  "rr68|FAIL:CXL-LL8|+CXL_PROG=1 +CXL_FAULT_UP=ll_ak_early"
+  "rr68|FAIL:CXL-RT5|+CXL_PROG=1 +CXL_FAULT_DN=ll_ack_wrong_eseq +CXL_CORRUPT_DN=12"
+  "rr256|FAIL:CXL-XF3|+CXL_PROG=1 +CXL_FAULT_UP=x2_bad_crd"
+  "rr256|FAIL:CXL-XF4|+CXL_PROG=1 +CXL_FAULT_DN=x2_empty_with_crd"
+  "rrl256|FAIL:CXL-XF3|+CXL_PROG=1 +CXL_FAULT_UP=x2_bad_crd"
+  "rr256|FAIL:CXL-IO17|+CXL_PROG=2 +CXL_FAULT_UP=io_locator_wrong_id"
+  "rr256|FAIL:CXL-IO1|+CXL_PROG=2 +CXL_FAULT_UP=io_wrong_dvsec_vendor"
+  "rr256|FAIL:CXL-IO3|+CXL_PROG=2 +CXL_FAULT_UP=io_hdm_count_zero"
+  "rr256|FAIL:CXL-DV1|+CXL_PROG=2 +CXL_FAULT_UP=dv_count_12"
+  "rr256|FAIL:CXL-DV8|+CXL_PROG=2 +CXL_FAULT_UP=dv_wrong_dpa"
+  "rr256|FAIL:CXL-DV11|+CXL_PROG=2 +CXL_FAULT_UP=dv_miss_zero"
+  "rr256|FAIL:CXL-DV14|+CXL_PROG=2 +CXL_FAULT_UP=dv_nxm_clear"
+  "rr256|FAIL:CXL-DV15|+CXL_PROG=2 +CXL_FAULT_UP=dv_array_header"
+  "rr256|FAIL:CXL-DV16|+CXL_PROG=2 +CXL_FAULT_UP=dv_mailbox_type"
+  "rr256|FAIL:CXL-DV19|+CXL_PROG=2 +CXL_FAULT_UP=dv_no_hdm"
+  "rr256|FAIL:CXL-CM7|+CXL_PROG=2 +CXL_FAULT_UP=cm_ndr_opcode"
+  "rr256|FAIL:CXL-CM9|+CXL_PROG=2 +CXL_FAULT_UP=cm_tag"
+  "rr256|FAIL:CXL-CA7|+CXL_PROG=2 +CXL_FAULT_DN=ca_go_state"
+  "rr256|FAIL:CXL-CA10|+CXL_PROG=2 +CXL_FAULT_DN=ca_snoop_twice"
 )
 
 SEL=("$@")
@@ -46,7 +83,8 @@ build() {
   [ "${SKIP_BUILD:-0}" = 1 ] && return 0
   mkdir -p "$OUT_ROOT/$name"
   rm -rf "$OUT_ROOT/$name/obj"
-  CPUS=$CPUS "$HERE/tools/cxl/build.sh" "$name" "$OUT_ROOT/$name" "${args[@]}" > "$OUT_ROOT/$name/build.log" 2>&1 || { echo "BUILD FAIL $name (see $OUT_ROOT/$name/build.log)" | tee -a "$SUMMARY"; return 1; }
+  local tb=""; case $name in rr*) tb=rr ;; esac
+  CXL_TB=$tb CPUS=$CPUS "$HERE/tools/cxl/build.sh" "$name" "$OUT_ROOT/$name" "${args[@]}" > "$OUT_ROOT/$name/build.log" 2>&1 || { echo "BUILD FAIL $name (see $OUT_ROOT/$name/build.log)" | tee -a "$SUMMARY"; return 1; }
 }
 
 declare -A BUILT

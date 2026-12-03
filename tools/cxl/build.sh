@@ -32,7 +32,9 @@ export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${CXL_TARGET_ROOT:-/mnt/bu
 export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl1/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
+# CXL_TB=rr: the Rust model on both sides (tb_rr.sv); default: Rust host + RTL device
+if [ "${CXL_TB:-}" = rr ]; then TOPFILE=tb_rr; FILES="$RTL/tb_rr.sv"; else FILES="$RTL/cxl_dev.sv $RTL/tb_cxl.sv"; fi
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/cxl_dev.sv" "$RTL/tb_cxl.sv" \
+  "$OUT/shell.sv" $FILES \
   --rust-dep cxl-carc="$HERE/crates/cxl-carc"

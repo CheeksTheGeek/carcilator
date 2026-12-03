@@ -8,6 +8,7 @@ use crate::ll::{CREDIT_MAX, Ll};
 use crate::msg::Kind;
 use crate::mutation::{skip, th};
 use crate::report::Reporter;
+use periph::Ps;
 use crate::rules::Rule;
 
 /// What the monitor sees.
@@ -59,6 +60,8 @@ struct Ep {
     in_retry: bool,
     req_owed: bool,
     ack_owed: bool,
+    /// When the owed RETRY.Req / RETRY.Ack became due (the end of the flit that caused it).
+    owed_at: Ps,
     req_nr_next: u8,
     waiting_ack: bool,
     flits_since_req: u32,
@@ -90,6 +93,7 @@ impl Ep {
             in_retry: false,
             req_owed: false,
             ack_owed: false,
+            owed_at: 0,
             req_nr_next: 0,
             waiting_ack: false,
             flits_since_req: 0,
@@ -115,6 +119,8 @@ pub struct LlChecker {
     pub flits_seen: u64,
     /// The valid messages of the protocol flits transmitted so far (drained by the monitor).
     pub msgs: Vec<(Dir, crate::msg::Msg)>,
+    /// When the block carrying the flit under judgement started (set by the monitor; `None`: judge strictly in event order).
+    pub tx_start: Option<Ps>,
 }
 
 fn dix(d: Dir) -> usize {
@@ -123,7 +129,12 @@ fn dix(d: Dir) -> usize {
 
 impl LlChecker {
     pub fn new(cfg: LlChkCfg) -> LlChecker {
-        LlChecker { cfg, r: Reporter::new(), ep: [Ep::new(), Ep::new()], flits_seen: 0, msgs: vec![] }
+        LlChecker { cfg, r: Reporter::new(), ep: [Ep::new(), Ep::new()], flits_seen: 0, msgs: vec![], tx_start: None }
+    }
+
+    /// The flit being judged started before the event that made a RETRY sequence due completed: the transmitter could not know yet.
+    fn predates(&self, i: usize) -> bool {
+        self.tx_start.is_some_and(|s| s < self.ep[i].owed_at)
     }
 
     pub fn feed(&mut self, ev: LlEv) {
@@ -176,11 +187,11 @@ impl LlChecker {
             return;
         }
         self.ep[i].frames_run = 0;
-        if self.ep[i].req_owed && !self.ep[i].ack_owed && !expect_all_data {
+        if self.ep[i].req_owed && !self.ep[i].ack_owed && !expect_all_data && !self.predates(i) {
             self.r.fail(Rule::RetryReqAfterError, || format!("{d:?} sent a protocol flit after a CRC error before its RETRY.Req sequence"));
             self.ep[i].req_owed = false;
         }
-        if self.ep[i].ack_owed && !expect_all_data {
+        if self.ep[i].ack_owed && !expect_all_data && !self.predates(i) {
             self.r.fail(Rule::RetryAckSent, || format!("{d:?} sent a protocol flit before the RETRY.Ack sequence owed for a RETRY.Req"));
             self.ep[i].ack_owed = false;
         }
@@ -309,7 +320,7 @@ impl LlChecker {
             self.timeout_check(d);
         }
         // priorities
-        if self.ep[i].ack_owed && !expect_all_data {
+        if self.ep[i].ack_owed && !expect_all_data && !self.predates(i) {
             self.r.fail(Rule::RetryAckSent, || format!("{d:?} sent {:?} before the RETRY.Ack sequence", c.kind));
             self.ep[i].ack_owed = false;
         }
@@ -556,6 +567,7 @@ impl LlChecker {
             if !e.in_retry {
                 e.in_retry = true;
                 e.req_owed = true;
+                e.owed_at = self.r.now;
             }
             e.prev_frame_rx = false;
             return;
@@ -573,6 +585,7 @@ impl LlChecker {
                     self.ep[r].prev_frame_rx = false;
                     self.ep[r].peer_req = Some((num_retry, eseq));
                     self.ep[r].ack_owed = true;
+                    self.ep[r].owed_at = self.r.now;
                     return;
                 }
                 CtlKind::RetryAck { .. } if self.ep[r].prev_frame_rx => {

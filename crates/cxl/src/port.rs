@@ -37,6 +37,7 @@ pub enum PEv {
     Detect,
 }
 
+#[derive(Clone)]
 pub struct PortCfg {
     pub role: Dir,
     pub caps: u32,
@@ -57,7 +58,18 @@ impl PortCfg {
     }
 }
 
+/// Fault knobs of the endpoints the port creates when the flit mode is known (set before the link comes up).
+#[derive(Clone, Debug, Default)]
+pub struct PortFaults {
+    pub am: crate::armux::AmFaults,
+    pub ll: crate::ll::LlFaults,
+    pub l2: crate::flit256::L2Faults,
+    /// The second byte of the Protocol ID of a CXL.cachemem frame differs from the first (FL12).
+    pub proto_id_half: bool,
+}
+
 pub struct Port {
+    pub pf: PortFaults,
     pub role: Dir,
     pub cfg_caps: u32,
     pub flex: FlexPort,
@@ -106,6 +118,7 @@ impl Port {
         let mut ll = cfg.ll.clone();
         ll.tx_dir = cfg.role;
         Port {
+            pf: PortFaults::default(),
             role: cfg.role,
             cfg_caps: cfg.caps,
             flex,
@@ -300,7 +313,10 @@ impl Port {
     }
 
     fn enqueue_68(&mut self, p: u16, flit: &[u8; 66]) {
-        let f = flit68::frame(p, flit);
+        let mut f = flit68::frame(p, flit);
+        if self.pf.proto_id_half && p == flit68::pid::CACHEMEM {
+            f[1] ^= 0x10;
+        }
         let w: Vec<u32> = flit68::words(&f).to_vec();
         self.enqueue(2, w);
     }
@@ -395,17 +411,20 @@ impl Port {
     fn init_link(&mut self, m: Mode) {
         let f256 = m.flit.is_256();
         self.am = ArbMux::new(self.role, f256);
+        self.am.faults = self.pf.am.clone();
         self.am.ll_request(0, Want::Active);
         if m.mem || m.cache {
             self.am.ll_request(1, Want::Active);
         }
         if f256 {
             self.ll256 = flit256::Ll256::new(self.role, m.flit == FlitMode::Lopt256, [16u32; 12]);
+            self.ll256.faults = self.pf.l2.clone();
         } else {
             let mut c = self.ll68.cfg.clone();
             c.cache = m.cache;
             c.mem = m.mem;
             self.ll68 = Ll::new(c);
+            self.ll68.faults = self.pf.ll.clone();
         }
     }
 
@@ -609,13 +628,14 @@ impl HostSide {
             }
             self.dn_beat += 1;
         }
-        if self.mon.beat(Dir::Dn, raw_tx, now) {
+        let (txd, rxd) = if self.port.role == Dir::Dn { (Dir::Dn, Dir::Up) } else { (Dir::Up, Dir::Dn) };
+        if self.mon.beat(txd, raw_tx, now) {
             let corrupted = self.dn_flip;
-            self.mon.delivered(Dir::Dn, corrupted, now);
+            self.mon.delivered(txd, corrupted, now);
         }
-        if self.mon.beat(Dir::Up, rx_raw, now) {
+        if self.mon.beat(rxd, rx_raw, now) {
             let corrupted = self.up_flip && self.up_kind == 2;
-            self.mon.delivered(Dir::Up, corrupted, now);
+            self.mon.delivered(rxd, corrupted, now);
         }
         self.mon.tick(now);
         for e in std::mem::take(&mut self.port.ev) {

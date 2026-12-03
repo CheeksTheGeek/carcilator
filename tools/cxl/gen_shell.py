@@ -8,7 +8,7 @@ Usage: gen_shell.py --out FILE
 """
 import argparse
 
-PARAMS = {'CAPS': 0, 'PCIE_FLIT': 0, 'SPEED': 320, 'HOSTKIND': 0, 'DEVKIND': 0, 'WATCH': 200000, 'SETTLE': 4000, 'PROG': 0, 'SEED': 1, 'CLK_PS': 1000}
+PARAMS = {'CAPS': 0, 'PCIE_FLIT': 0, 'SPEED': 320, 'HOSTKIND': 0, 'DEVKIND': 0, 'WATCH': 200000, 'SETTLE': 4000, 'PROG': 0, 'SEED': 1, 'CLK_PS': 1000, 'ROLE': 0, 'REPORT': 1}
 
 PORTS = [
     ('input', 'clk', 1), ('input', 'rst_n', 1),

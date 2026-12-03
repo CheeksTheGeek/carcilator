@@ -45,3 +45,4 @@ pub mod cfg;
 pub mod iochk;
 pub mod tl;
 pub mod hdm;
+pub mod faults;

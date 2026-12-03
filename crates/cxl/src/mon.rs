@@ -45,6 +45,9 @@ pub struct Monitor {
     pub am: ArbMuxChecker,
     pub x2: Chk256,
     pub tl: TlChecker,
+    /// CXL.io configuration / register checkers, fed by the software side of a run ().
+    pub io: crate::iochk::IoChecker,
+    pub hdm: crate::hdm::HdmChecker,
     pub framing: Reporter,
     framer: [Framer; 2],
     /// Negotiated mode once Phase 2 is seen.
@@ -53,6 +56,7 @@ pub struct Monitor {
     pub f256: bool,
     pub lopt: bool,
     cxl_data: [bool; 2],
+    blk_start: [Ps; 2],
     last: [Option<(BlockKind, Vec<u32>)>; 2],
     pub flits: [u64; 2],
     pub almps: [u64; 2],
@@ -66,6 +70,8 @@ impl Monitor {
             am: ArbMuxChecker::new(false),
             x2: Chk256::new(false),
             tl: TlChecker::new(TlCfg::default()),
+            io: crate::iochk::IoChecker::new(),
+            hdm: crate::hdm::HdmChecker::new(),
             framing: Reporter::new(),
             framer: [Framer::new(), Framer::new()],
             mode: None,
@@ -73,6 +79,7 @@ impl Monitor {
             f256: false,
             lopt: false,
             cxl_data: [false; 2],
+            blk_start: [0; 2],
             last: [None, None],
             flits: [0; 2],
             almps: [0; 2],
@@ -82,7 +89,7 @@ impl Monitor {
     /// The set of rule IDs reported by any checker.
     pub fn ids(&self) -> Vec<&'static str> {
         let mut v: Vec<&'static str> = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.io.r, &self.hdm.r, &self.framing] {
             v.extend(r.ids());
         }
         v.sort_unstable();
@@ -92,7 +99,7 @@ impl Monitor {
 
     pub fn violations(&self) -> Vec<(Rule, Ps, String)> {
         let mut v = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.io.r, &self.hdm.r, &self.framing] {
             for x in &r.v {
                 v.push((x.rule, x.t, x.msg.clone()));
             }
@@ -106,6 +113,8 @@ impl Monitor {
         self.am.r.now = t;
         self.x2.r.now = t;
         self.tl.r.now = t;
+        self.io.r.now = t;
+        self.hdm.r.now = t;
         self.framing.now = t;
     }
 
@@ -134,6 +143,9 @@ impl Monitor {
     /// A beat transmitted by the port that sends in direction `d`.
     pub fn beat(&mut self, d: Dir, b: Beat, now: Ps) -> bool {
         self.set_now(now);
+        if b.v && b.s {
+            self.blk_start[d.idx()] = now;
+        }
         let Some((kind, words)) = self.framer[d.idx()].beat(&mut self.framing, d, if b.v { b.k } else { 0 }, b.s, b.d) else { return false };
         self.last[d.idx()] = Some((kind, words.clone()));
         match kind {
@@ -173,7 +185,9 @@ impl Monitor {
                     pid::CACHEMEM | pid::CACHEMEM_EDS => {
                         self.am.feed(AmEv::Flit(d, INST_CACHEMEM));
                         self.flex.feed(FlexEv::Flit(d, false, self.speed_x10));
+                        self.ll.tx_start = Some(self.blk_start[d.idx()]);
                         self.ll.feed(LlEv::Tx(d, flit));
+                        self.ll.tx_start = None;
                         for (dd, m) in std::mem::take(&mut self.ll.msgs) {
                             self.tl.feed(dd, &m);
                         }

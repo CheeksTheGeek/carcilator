@@ -146,6 +146,30 @@ e(A + "mod.rs", r"if self\.linewrap && n > 1 && n\.is_power_of_two\(\) \{", "EQU
   "for `n = 1` the branch gives `(start & !0) | ((start + i) & 0) = start`, the same as `start + i` for the only beat `i = 0` of a one-word burst (`i < n`): `n > 1` may be `n >= 1` or `n > 0`",
   r"cmp:>->>=@29|lit:1->0@32")
 
+# ---- amba/src/chi_fabric.rs (CHI request node)
+CF = "amba/src/chi_fabric.rs"
+e(CF, r"let exp = \(0\.\.cfg\.n_lines \+ 2\)|let n_total = cfg\.n_lines \+ 2;", "EQUIV",
+  "the tables `exp` / `exp_x` are indexed by a line below `n_lines + 2` only (`issue()` picks `below(n_lines)` or `n_lines + below(2)`): one more entry is never indexed",
+  r"lit:2->3@36")
+e(CF, r"let mut v = \[0u64; 8\];", "EQUIV",
+  "every element of the line built by the loop that follows is assigned (the initial pattern of the table of expected lines)",
+  r"lit:0->1@29", 67)
+e(CF, r"let mut v = \[0u64; 8\];", "EQUIV",
+  "the words of `vals` outside the mask are read by nobody: `exp_write` and `data_flits` use `vals[w]` only for the words of the mask (and `data_flits` starts from a zero payload)",
+  r"lit:0->1@21", 120)
+e(CF, r"let mut data = \[0u64; 4\];", "EQUIV",
+  "`data.copy_from_slice(..)` overwrites all four words",
+  r"lit:0->1@28")
+e(CF, r"if mask >> w & 1 != 0 \{", "EQUIV",
+  "`vals[w]` is 0 outside the mask (`tokens` assigns only the words of the mask), so `payload[w] = vals[w]` for every word equals the masked copy",
+  r"arith:&->\|@24", 205)
+e(CF, r"for w in 0\.\.4 \{", "EQUIV",
+  "`be_words` is `mask >> 4` or `mask & 0xF`, at most 4 bits wide: bit 4 is never set",
+  r"lit:4->5@24")
+e(CF, r"let mut payload = \[0u64; 8\];", "EQUIV",
+  "`payload` is only sliced `[h..h + 4]` with `h` 0 or 4: the ninth element of a nine-word array is never read",
+  r"lit:8->9@33")
+
 # ---- amba/src/check.rs (AXI monitor)
 AX = "amba/src/check.rs"
 e(AX, r"^quiet: 0,", "EQUIV",
@@ -169,6 +193,18 @@ e(AX, r"self\.reads\.push\(Rt \{ req: r\.clone\(\), excl: false, atomic: true", 
 e(AX, r"let atomic_out = \|s: &Self\| s\.writes\.iter\(\)\.filter", "EQUIV",
   "the count is only compared with 0 (`atomic_out(self) > 0`): where the second term is nonzero the first is 0 (the filter excludes reads while an atomic write of that ID is outstanding), so `a + b` and `a - b` are both zero or both nonzero (the subtraction wraps in the release build that judges the mutants)",
   r"arith:\+->-@114")
+e(AX, r"if self\.cfg\.atomics && !self\.cfg\.proto\.lite\(\) \{", "EQUIV",
+  "where the original guard is false but the `||` form is true, `atop` is `Atop::None` for every request (`on_request` decodes it only for an AW of an atomics-capable, non-Lite interface) and no atomic write is outstanding, so `atomic_out()` is 0 and neither atomic ID rule can fire",
+  r"logic:&&->\|\|@28")
+e(AX, r"if cfg\.atomics && chan == Chan::Aw \{", "EQUIV",
+  "`atomic_rules` returns at its first statements for `Atop::None` and `on_request` passes `Atop::None` whenever the original guard is false (not an AW, or no atomics): the `||` form calls it only in cases where it does nothing",
+  r"logic:&&->\|\|@23")
+e(AX, r"if has_wid && depth <= 1 && self\.writes\[oi\]\.req\.id != p\.beat\.id \{", "EQUIV",
+  "for `depth > 1` the owner of the beat is chosen by its WID (`position(|w| w.req.id == id ..)`), so `writes[oi].req.id != p.beat.id` is false there: `depth <= 1` and `depth <= 2` raise the same reports",
+  r"lit:1->2@35")
+e(AX, r"if has_wid && depth > 1 && self\.writes\[oi\]\.got == 0 \{", "EQUIV",
+  "with `depth <= 1` the owner is the first write that still wants data, so no later write has started: when its `got == 0` no other write is open (`open == 0`) and `open >= depth` cannot hold; `depth > 1`, `depth >= 1` and `depth > 0` raise the same reports",
+  r"cmp:>->>=@31|lit:1->0@34")
 e(AX, r"let depth = self\.cfg\.write_interleave_depth\.max\(1\);", "EQUIV",
   "`depth` is only compared as `depth > 1` and `depth <= 1`: 0 and 1 are on the same side of both",
   r"lit:1->0@56")
@@ -209,8 +245,8 @@ e(ST, r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{"
 # ---- tilelink/src/check.rs
 TL = "tilelink/src/check.rs"
 e(TL, r"Checker \{ cfg, violations: Vec::new\(\), stats: TlStats::default\(\)", "EQUIV",
-  "`in_reset` is read only as `in_reset && seen_reset` and `seen_reset` is false until a reset sample sets both: its initial value is never looked at. `seq` and `next_resp_seq` are used only through the order `s < next_resp_seq` of the sequence numbers of requests: numbers that start at 1 or at 2 are in the same order, and `next_resp_seq` is `max`-ed with the first `s` (>= 1) before it matters",
-  r"bool:true->false@110|lit:0->1@(314|332)")
+  "`in_reset` is read only as `in_reset && seen_reset` and `seen_reset` is false until a reset sample sets both: its initial value is never looked at. `stall` is assigned by the first sample (at which nothing is in flight, or the sample's own accepted beat is progress), before any increment. `seq` and `next_resp_seq` are used only through the order `s < next_resp_seq` of the sequence numbers of requests: numbers that start at 1 or at 2 are in the same order, and `next_resp_seq` is `max`-ed with the first `s` (>= 1) before it matters",
+  r"bool:true->false@110|lit:0->1@(314|332|342)")
 e(TL, r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
   "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants",
   r"invert:.*")

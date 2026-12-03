@@ -531,6 +531,11 @@ fn wrap_cross_and_lock_rules_are_exact() {
     assert_eq!((count(&c, Rule::LockedIdMismatch), count(&c, Rule::LockedStartOutstanding)), (0, 0), "{:?}", names(&c));
     let mut c = fresh(cfg(Proto::Axi3));
     lk(&mut c, 1, 2);
+    lk(&mut c, 1, 2);
+    lk(&mut c, 2, 2);
+    assert_eq!(count(&c, Rule::LockedIdMismatch), 1, "a transaction with lock 2 continues the sequence: {:?}", names(&c));
+    let mut c = fresh(cfg(Proto::Axi3));
+    lk(&mut c, 1, 2);
     lk(&mut c, 2, 0);
     assert_eq!(count(&c, Rule::LockedIdMismatch), 1);
     lk(&mut c, 3, 0);

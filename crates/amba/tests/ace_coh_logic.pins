@@ -1,0 +1,7 @@
+[
+    ("ace_pin_options", 0xae45085553bbc50c_u64),
+    ("ace_pin_clean", 0x6f42416b46bcc97a),
+    ("ace_sys_faults", 0x10d4b94f11feda83),
+    ("ace_sys_clean", 0x5cf44c35fd1bc105),
+    ("ace_pin_faults", 0x11ca47bbe1058e30),
+]

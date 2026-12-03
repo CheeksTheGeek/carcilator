@@ -4,6 +4,7 @@
 //! repair, degrade) is learned from the Per Lane ID patterns and from the repair / degrade messages themselves. Every numeric limit goes through `mutation::lim`.
 //! Per tick the sideband is decoded before the state of the module is looked at, so a packet that ends in the tick of a state change is seen first.
 
+use crate::d2d::{self, FLIT, Hdr};
 use crate::lane::{self, LaneMap, Lfsr, id_pattern};
 use crate::msg::{self, Msg};
 use crate::mutation::{limu, off};
@@ -170,6 +171,16 @@ struct Side {
     abandoned: Vec<(&'static str, u64)>,
     prev_st: u8,
     last_resp: u64,
+    // flits of ACTIVE
+    act_lfsr: Vec<Lfsr>,
+    act_byte: Vec<u8>,
+    chunks: Vec<u8>,
+    last_new: u8,
+    acked: u8,
+    replay_next: Option<u8>,
+    nak_wait: Option<(u8, u32)>,
+    adv: Option<u64>,
+    fin: Option<u64>,
 }
 
 impl Side {
@@ -223,6 +234,15 @@ impl Side {
             abandoned: Vec::new(),
             prev_st: S_RESET,
             last_resp: 0,
+            act_lfsr: (0..68).map(Lfsr::seeded).collect(),
+            act_byte: vec![0; g.lanes()],
+            chunks: Vec::new(),
+            last_new: 0,
+            acked: 255,
+            replay_next: None,
+            nak_wait: None,
+            adv: None,
+            fin: None,
         }
     }
 }
@@ -244,9 +264,10 @@ pub struct Checker {
     pub frames: u64,
     pub id_windows: u64,
     pub lfsr_windows: u64,
+    pub flits: u64,
 }
 
-fn Msg_resp(name: &str) -> Option<&'static str> {
+fn msg_resp(name: &str) -> Option<&'static str> {
     msg::all().iter().find(|m| m.name == name).and_then(|m| m.resp_of_req()).map(|m| m.name)
 }
 
@@ -268,7 +289,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0 }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0 }
     }
 
     fn ps(&self) -> u64 {
@@ -369,6 +390,14 @@ impl Checker {
             s.id_done_in_state = false;
             if st == S_ACTIVE {
                 s.first_frame_t = None;
+            }
+            if st == S_LINKINIT {
+                s.act_lfsr = (0..68).map(Lfsr::seeded).collect();
+                s.chunks.clear();
+                s.last_new = 0;
+                s.acked = 255;
+                s.replay_next = None;
+                s.nak_wait = None;
             }
             if st == S_TRAINERROR {
                 // keep te_hs for the check above; cleared on RESET
@@ -579,6 +608,10 @@ impl Checker {
             self.cpl(i, h, op);
             return;
         }
+        if op == sb::OP_MPM || op == sb::OP_MPM_DATA {
+            self.report(Rule::MtOpcode, format!("module {i}: Management Port Message opcode {op:05b}"));
+            return;
+        }
         if !sb::is_msg(op) {
             return;
         }
@@ -651,7 +684,7 @@ impl Checker {
                 None => {
                     // a request abandoned at a state change may still be answered (4.5.3.4.12)
                     let limit = limu("timeout_ms", 8) * self.ms * 3 / 2;
-                    let ab = self.s[j].abandoned.iter().position(|(n, ta)| Msg_resp(n) == Some(m.name) && t - ta <= limit);
+                    let ab = self.s[j].abandoned.iter().position(|(n, ta)| msg_resp(n) == Some(m.name) && t - ta <= limit);
                     match ab {
                         Some(p) => {
                             self.s[j].abandoned.remove(p);
@@ -665,6 +698,18 @@ impl Checker {
                 self.s[i].te_hs = true;
             }
             return;
+        }
+        match m.name {
+            "AdvCap.Adapter" => self.s[i].adv = Some(data),
+            "FinCap.Adapter" => {
+                self.s[i].fin = Some(data);
+                if let (Some(a0), Some(a1)) = (self.s[0].adv, self.s[1].adv)
+                    && data != d2d::resolve(a0, a1)
+                {
+                    self.report(Rule::AdParam, format!("module {i}: FinCap {data:08x} for AdvCap {a0:08x} / {a1:08x}"));
+                }
+            }
+            _ => {}
         }
         if !m.is_req() {
             return;
@@ -889,6 +934,7 @@ impl Checker {
         let s = &mut self.s[i];
         let mut in_frame = false;
         let mut fpos = 0u32;
+        let mut fpos_start = false;
         match s.frame {
             None => {
                 if v == Level::Hi {
@@ -905,6 +951,7 @@ impl Checker {
                     s.frame = Some(0);
                     s.seen_frame = true;
                     in_frame = true;
+                    fpos_start = true;
                 } else {
                     s.edges_after_frame += 1;
                     if !cont && s.seen_frame && s.edges_after_frame == lim_ui("postamble_ui", 16) + 9 && st != S_MBINIT_REPAIRCLK {
@@ -997,6 +1044,139 @@ impl Checker {
             }
             s.lf.uis += 1;
         }
+        if st == S_ACTIVE {
+            let kpos = if fpos_start { 0 } else { fpos };
+            let func: Vec<usize> = match lane::std_map_lanes(s.code) {
+                Some((f, c)) if !g.adv() => (f..f + c).filter(|l| *l < g.n).collect(),
+                _ => (0..g.n).collect(),
+            };
+            if kpos == 0 {
+                s.act_byte = vec![0; n];
+            }
+            for p in 0..n {
+                let Some(l) = s.map_logical[p] else { continue };
+                let b = d.data.bit(p);
+                if !b.known() {
+                    continue;
+                }
+                let plain = s.act_lfsr[l].scramble(b.is_hi());
+                if let Some(bi) = func.iter().position(|x| *x == l) {
+                    s.act_byte[bi] |= u8::from(plain) << kpos;
+                }
+            }
+            if kpos == 7 {
+                let chunk: Vec<u8> = s.act_byte.iter().take(func.len()).copied().collect();
+                s.chunks.extend_from_slice(&chunk);
+                if s.chunks.len() >= FLIT {
+                    let mut f = [0u8; FLIT];
+                    f.copy_from_slice(&s.chunks[..FLIT]);
+                    s.chunks.drain(..FLIT);
+                    self.flits += 1;
+                    self.flit(i, &f);
+                }
+            }
+        }
+    }
+
+    /// A flit of module `i` (descrambled from its pins in ACTIVE).
+    fn flit(&mut self, i: usize, f: &[u8; FLIT]) {
+        let j = 1 - i;
+        if !d2d::crc_ok(f) {
+            self.report(Rule::AdCrc, format!("module {i}: flit CRC"));
+        }
+        let h = Hdr::parse(f);
+        let fin = self.s[i].fin.or(self.s[j].fin).unwrap_or(0);
+        let nop = h.is_nop();
+        if f[d2d::OFF_RSVD..d2d::OFF_CRC].iter().any(|b| *b != 0) || h.an == 3 || h.ftype == d2d::FT_TEST || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
+            self.report(Rule::AdHeader, format!("module {i}: flit header / reserved bytes {:02x}{:02x}", f[d2d::OFF_FH], f[d2d::OFF_FH + 1]));
+        }
+        if h.ftype == d2d::FT_MGMT {
+            self.report(Rule::MtFlit, format!("module {i}: Management flit"));
+            return;
+        }
+        if h.stack {
+            self.report(Rule::PrStack, format!("module {i}: Stack Identifier 1"));
+        }
+        if nop {
+            if f[..d2d::PAYLOAD].iter().any(|b| *b != 0) {
+                self.report(Rule::AdNop, format!("module {i}: NOP flit with payload"));
+            }
+            match h.an {
+                d2d::AN_ACK | d2d::AN_NAK => self.ack_nak(i, h),
+                _ => {}
+            }
+            return;
+        }
+        // payload flit
+        if h.pid != d2d::pid_of(fin) || h.pid == d2d::PID_NOP {
+            self.report(Rule::PrFormat, format!("module {i}: protocol identifier {} for FinCap {fin:08x}", h.pid));
+        }
+        if h.an != d2d::AN_EXPLICIT {
+            // a payload flit that carries Ack / Nak information is permitted by the specification; the models send them in NOP flits
+            self.ack_nak(i, h);
+            return;
+        }
+        let s = &mut self.s[i];
+        let mut errs: Vec<(Rule, String)> = Vec::new();
+        let next_new = if s.last_new == 0 { 1 } else { d2d::next_seq(s.last_new) };
+        let oldest = d2d::next_seq(s.acked);
+        let in_window = |s: &Side, x: u8| s.last_new != 0 && d2d::seq_dist(oldest, x) <= d2d::seq_dist(oldest, s.last_new);
+        if let Some(r) = s.replay_next {
+            // replaying: sequential up to the last flit that was sent
+            if h.seq != r {
+                errs.push((Rule::AdReplay, format!("replay sends {} instead of {r}", h.seq)));
+            }
+            s.replay_next = if h.seq == s.last_new || d2d::seq_dist(h.seq, s.last_new) >= 128 { None } else { Some(d2d::next_seq(h.seq)) };
+        } else if let Some((n, cnt)) = s.nak_wait {
+            if h.seq == n {
+                s.nak_wait = None;
+                s.replay_next = if n == s.last_new { None } else { Some(d2d::next_seq(n)) };
+            } else if h.seq == next_new {
+                // a flit already in the pipeline when the Nak arrived
+                s.last_new = h.seq;
+                s.nak_wait = Some((n, cnt + 1));
+                if cnt + 1 >= 3 {
+                    errs.push((Rule::AdReplay, format!("no replay of {n} within three flits of the Nak")));
+                    s.nak_wait = None;
+                }
+            } else if in_window(s, h.seq) {
+                errs.push((Rule::AdReplay, format!("replay starts at {} instead of {n}", h.seq)));
+                s.nak_wait = None;
+                s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
+            } else {
+                errs.push((Rule::AdSeq, format!("flit {} after a Nak for {n}", h.seq)));
+                s.nak_wait = None;
+            }
+        } else if h.seq == next_new {
+            s.last_new = h.seq;
+        } else if h.seq == oldest && oldest != next_new && s.last_new != 0 {
+            // a replay after a timeout starts at the oldest flit that was not acknowledged
+            s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
+        } else {
+            errs.push((Rule::AdSeq, format!("flit {} after {} (acked {})", h.seq, s.last_new, s.acked)));
+            // a flit ahead of the expectation is adopted so that the sequence tracking goes on with what the module really sent
+            if d2d::seq_dist(s.last_new.max(1), h.seq) < 128 && h.seq != 0 {
+                s.last_new = h.seq;
+            }
+        }
+        for (r, m) in errs {
+            self.report(r, format!("module {i}: {m}"));
+        }
+    }
+
+    fn ack_nak(&mut self, i: usize, h: Hdr) {
+        let j = 1 - i;
+        let (acked, last_new) = (self.s[j].acked, self.s[j].last_new);
+        let ok = h.seq != 0 && d2d::seq_dist(acked, h.seq) <= d2d::seq_dist(acked, last_new) && last_new != 0;
+        if !ok {
+            self.report(Rule::AdAckNak, format!("module {i}: {} S={} for flits {}..{} of the partner", if h.an == d2d::AN_ACK { "Ack" } else { "Nak" }, h.seq, d2d::next_seq(acked), last_new));
+            return;
+        }
+        self.s[j].acked = h.seq;
+        if h.an == d2d::AN_NAK {
+            self.s[j].nak_wait = Some((d2d::next_seq(h.seq), 0));
+            self.s[j].replay_next = None;
+        }
     }
 
     /// The pattern of module `i` ended (the results request was sent).
@@ -1033,7 +1213,7 @@ impl Checker {
         let st = self.s[i].st;
         let id: Vec<Option<usize>> = (0..g.lanes()).map(|p| if w.zlane[p] { None } else { w.first[p].map(|c| ((c >> 4) & 0xff) as usize) }).collect();
         let functional: Vec<usize> = match lane::std_map_lanes(self.s[i].code) {
-            Some((f, c)) if !g.adv() => (f..f + c).collect(),
+            Some((f, c)) if !g.adv() => (f..f + c).filter(|l| *l < g.n).collect(),
             _ => (0..n).collect(),
         };
         let mk = |rev: bool, bad: &[usize]| {

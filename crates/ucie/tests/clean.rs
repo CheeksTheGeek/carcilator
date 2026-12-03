@@ -57,6 +57,19 @@ fn std8_and_adv32() {
 }
 
 #[test]
+fn flits_with_retry_are_clean() {
+    for (g, rev, cont) in [(Geometry::STD16, false, false), (Geometry::STD16, true, true), (Geometry::STD8, false, false)] {
+        let (mut a, mut b) = cfgs(g);
+        a.cont = cont;
+        b.cont = cont;
+        let mut l = ucie::link::Link::new(a, b, rev);
+        let r = run_checked_ad(&mut l, 4_000_000, 300);
+        assert!(r.reached, "{g:?}: not done: {:?} {:?}", l.ada.as_ref().map(|a| a.cnt.clone()), l.adb.as_ref().map(|a| a.cnt.clone()));
+        assert!(r.ids.is_empty(), "{g:?}: violations {:?}\n{}", r.ids, r.text);
+    }
+}
+
+#[test]
 fn rdi_active_is_reached() {
     let (a, b) = cfgs(Geometry::STD16);
     let mut l = ucie::link::Link::new(a, b, false);

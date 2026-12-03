@@ -15,6 +15,8 @@ pub mod mutation;
 pub mod phy;
 pub mod pins;
 pub mod chk;
+pub mod d2d;
+pub mod ifc;
 pub mod rules;
 pub mod sb;
 pub mod seq_table;

@@ -59,6 +59,27 @@ rule_enum! {
         // ---- LN: lanes ---------------------------------------------------------------------------------------------------
         LnReversal => ("UC-LN1", "UCIe 4.0 4.2, 4.5.3.3.5", "the Lane IDs on the lanes are either all in order or all reversed (lane reversal is applied on the Transmitter and kept)"),
         LnRepair => ("UC-LN2", "UCIe 4.0 4.3.1, 4.3.3, 4.5.3.3.6", "after an {Apply repair} message the failed lane is tri-stated and the lanes shifted onto the redundant lane carry the logical lanes of 4.3.3"),
+        // ---- AD: Die-to-Die adapter, flits ------------------------------------------------------------------------------
+        AdCrc => ("UC-AD1", "UCIe 4.0 3.7, 3.3.3 (Format 3)", "CRC0 (flit bytes 0..127, flit bytes 252..253) and CRC1 (flit bytes 128..241, flit bytes 254..255) of a Standard 256B flit are the 3.7 CRC of the bytes they cover"),
+        AdHeader => ("UC-AD2", "UCIe 4.0 3.3.3, Tables 3-4, 3-5, Figure 3-14", "a Format 3 flit has zero in the 10 reserved bytes (242..251), a flit type of 00b / 10b, a defined Ack / Nak encoding (not 11b) and zero in the reserved header bits of a Streaming flit"),
+        AdSeq => ("UC-AD3", "UCIe 4.0 3.8, Table 3-5", "payload flits carry the Explicit Sequence Number: a new flit the next number (1..255, 0 is reserved), a replayed flit the next number of the replay"),
+        AdAckNak => ("UC-AD4", "UCIe 4.0 3.8, Table 3-5", "an Ack or Nak carries a sequence number of the flits the partner sent and has not had acknowledged (a Nak carries N-1, 255 for N = 1; 0 is reserved)"),
+        AdReplay => ("UC-AD5", "UCIe 4.0 3.8", "after a Nak the transmitter replays from the Naked flit: its next payload flit has the sequence number N"),
+        AdNop => ("UC-AD6", "UCIe 4.0 3.3.3, Table 3-4", "a D2D Adapter NOP flit (protocol identifier 00b, flit type 00b) carries no payload: its payload bytes are zero"),
+        AdParam => ("UC-AD7", "UCIe 4.0 3.2.1.2, Table 7-10", "{FinCap.Adapter} is the resolution of the two {AdvCap.Adapter}: the protocol, Retry and flit format both advertised"),
+        PrFormat => ("UC-PR1", "UCIe 4.0 3.3.3, Table 3-4, 2.4", "a payload flit carries the protocol identifier of the negotiated protocol (Streaming / PCIe Flit Mode: 01b), never 00b, and flit type 00b (Management flits only when Management Transport was negotiated)"),
+        PrStack => ("UC-PR2", "UCIe 4.0 3.3.3, Table 3-4", "the Stack Identifier bit of a flit header is 0 for Stack 0 (the only stack enabled)"),
+        MtOpcode => ("UC-MT1", "UCIe 4.0 7.1.2.4, 7.1.2.5, 8.2", "Management Port Messages (opcodes 10111b, 11000b) are sent only when the Management Transport protocol was negotiated (SBFE bit 0), never here"),
+        MtFlit => ("UC-MT2", "UCIe 4.0 3.3.3, 8.2.2.2", "a Management flit (flit type 10b) is sent only when the Management Transport protocol was negotiated in {FinCap.Adapter} (never here)"),
+        // ---- RD / FD: RDI and FDI -----------------------------------------------------------------------------------------
+        RdState => ("UC-RD1", "UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4", "the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError)"),
+        RdEntry => ("UC-RD2", "UCIe 4.0 10.3.3.1", "RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active"),
+        RdIrdy => ("UC-RD3", "UCIe 4.0 10.1.4", "lp_irdy is not presented while pl_state_sts is Reset"),
+        RdTrdy => ("UC-RD4", "UCIe 4.0 10.1.4", "pl_trdy is asserted only while pl_state_sts is Active"),
+        RdPm => ("UC-RD5", "UCIe 4.0 10.1.7, 10.3.3.2", "RDI enters L1 / L2 only while lp_state_req asks for it"),
+        FdState => ("UC-FD1", "UCIe 4.0 10.2.6, 10.3.3", "the FDI state status changes only along the arcs of the FDI state machine"),
+        FdRxActive => ("UC-FD2", "UCIe 4.0 10.2.7", "lp_rx_active_sts rises only while pl_rx_active_req is high and at least one clock after it rose; pl_rx_active_req falls only while lp_rx_active_sts is high"),
+        FdEntry => ("UC-FD3", "UCIe 4.0 10.2.8, 10.2.7", "FDI reaches Active only after the Rx_active_req / Rx_active_sts handshake (both high at some time since Reset)"),
         LnDegrade => ("UC-LN3", "UCIe 4.0 4.5.3.3.6, 4.5.3.4.13, Table 4-9", "after an {apply degrade} message with a lane map code the lanes outside the functional set are tri-stated"),
     }
 }

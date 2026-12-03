@@ -147,6 +147,8 @@ pub struct Phy {
     sbrx: SbRx,
     hdr: Option<(u64, u64)>,
     inbox: VecDeque<RxMsg>,
+    /// Messages for the Die-to-Die Adapter (dstid 01b), handed to `d2d::Adapter`.
+    pub adapter_in: VecDeque<RxMsg>,
     deferred: Vec<(RxMsg, u64)>,
     out: Option<Out>,
     pc: usize,
@@ -215,6 +217,7 @@ impl Phy {
             sbrx: SbRx::new(),
             hdr: None,
             inbox: VecDeque::new(),
+            adapter_in: VecDeque::new(),
             deferred: Vec::new(),
             out: None,
             pc: 0,
@@ -329,6 +332,12 @@ impl Phy {
         self.t - self.st_t0
     }
 
+    /// Queue a sideband packet on behalf of the Adapter.
+    pub fn push_sideband(&mut self, h: u64, d: Option<u64>) {
+        self.sbtx.push(h, d);
+        self.stats.msgs_tx += 1;
+    }
+
     fn send(&mut self, name: &str, info: u16, data: Option<u64>) {
         self.send_m(msg::by_name(name), info, data);
     }
@@ -379,7 +388,12 @@ impl Phy {
         }
         let Some(m) = msg::find(op == sb::OP_MSG_DATA, sb::msgcode(h), sb::msgsub(h)) else { return };
         self.stats.msgs_rx += 1;
-        self.inbox.push_back(RxMsg { m, info: sb::msginfo(h), data: d.unwrap_or(0) });
+        let r = RxMsg { m, info: sb::msginfo(h), data: d.unwrap_or(0) };
+        if sb::dstid(h) & 3 == 1 {
+            self.adapter_in.push_back(r);
+        } else {
+            self.inbox.push_back(r);
+        }
     }
 
     // ---- message handling ------------------------------------------------------------------------------------------------------
@@ -447,7 +461,7 @@ impl Phy {
                 self.rx_code = (rx.info & 7) as u8;
                 self.peer_degrade_seen = true;
                 if let Some((f, c)) = lane::std_map_lanes(self.rx_code) {
-                    self.mbrx.functional = (f..f + c).collect();
+                    self.mbrx.functional = (f..f + c).filter(|l| *l < self.cfg.g.n).collect();
                 }
             }
             "MBINIT.REPAIRMB Apply repair req" | "MBTRAIN.REPAIR Apply repair req" => {
@@ -761,10 +775,10 @@ impl Phy {
     fn degrade_decide(&mut self) {
         let rx_eff = if self.rx_code != LM_ALL16 { self.rx_code } else { self.my_code };
         if let Some((f, c)) = lane::std_map_lanes(self.my_code) {
-            self.mbtx.map.functional = (f..f + c).collect();
+            self.mbtx.map.functional = (f..f + c).filter(|l| *l < self.cfg.g.n).collect();
         }
         if let Some((f, c)) = lane::std_map_lanes(rx_eff) {
-            self.mbrx.functional = (f..f + c).collect();
+            self.mbrx.functional = (f..f + c).filter(|l| *l < self.cfg.g.n).collect();
         }
         let pair = (self.my_code, rx_eff);
         let changed = pair != self.prev_pair;

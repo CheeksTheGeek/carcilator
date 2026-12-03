@@ -6,6 +6,8 @@
 mod common;
 use common::*;
 use ucie::chk::Checker;
+use ucie::d2d::{self, Adapter};
+use ucie::ifc::{self, IfcChecker, Kind, Sample};
 use ucie::lane;
 use ucie::link::Link;
 use ucie::mb::{Idle, Job, MbTx};
@@ -70,6 +72,50 @@ fn lane_case(g: Geometry, pre: impl Fn(&mut Checker), tune: impl Fn(&mut MbTx)) 
     }
     chk.inject(0, "Tx Init D to C results req", 0, 0);
     chk.rule_ids()
+}
+
+/// Two modules with adapters; `early` sets defects of the adapters before the run, `late` acts on the link once it carries flits (it gets the link).
+fn ad_case_2(early: impl FnOnce(&mut Adapter, &mut Adapter), late: impl FnOnce(&mut Link)) -> Vec<&'static str> {
+    let (a, b) = cfgs(Geometry::STD16);
+    let mut l = Link::new(a, b, false);
+    let (mut aa, mut ab) = (Adapter::new(200), Adapter::new(200));
+    early(&mut aa, &mut ab);
+    l.ada = Some(aa);
+    l.adb = Some(ab);
+    l.a.rdi_req = ucie::phy::RDI_ACTIVE;
+    l.b.rdi_req = ucie::phy::RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    let mut late = Some(late);
+    for _ in 0..1_500_000u64 {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if late.is_some() && l.ada.as_ref().is_some_and(|a| a.cnt.flits_tx > 20) {
+            (late.take().unwrap())(&mut l);
+        }
+        if l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done()) {
+            break;
+        }
+    }
+    if std::env::var_os("UCIE_NEG_DEBUG").is_some() {
+        eprintln!("{}", chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"));
+    }
+    chk.rule_ids()
+}
+
+fn ad_case(early: impl FnOnce(&mut Adapter, &mut Adapter)) -> Vec<&'static str> {
+    ad_case_2(early, |_| {})
+}
+
+fn ifc_run(kind: Kind, seq: &[Sample]) -> Vec<&'static str> {
+    let mut c = IfcChecker::new(kind);
+    for s in seq {
+        c.sample(*s);
+    }
+    c.rule_ids()
+}
+
+fn s(req: u8, sts: u8) -> Sample {
+    Sample { req, sts, ..Sample::default() }
 }
 
 fn case(r: Rule) -> Vec<&'static str> {
@@ -230,6 +276,37 @@ fn case(r: Rule) -> Vec<&'static str> {
             },
             |_| {},
         ),
+        Rule::AdCrc => ad_case(|a, _| a.flt_crc_at = Some(60)),
+        Rule::AdHeader => ad_case(|a, _| a.flt_rsvd_at = Some(60)),
+        Rule::AdSeq => ad_case(|a, _| a.flt_seq_at = Some(60)),
+        Rule::AdAckNak => ad_case(|a, _| a.flt_badack = true),
+        Rule::AdReplay => ad_case_2(
+            |a, _| a.flt_replay_skip = true,
+            |l| {
+                // bit errors of the channel from A to B make B send a Nak
+                let t0 = l.t;
+                l.a_to_b.flips = (1..6).map(|k| (t0 + 40 * k, 3)).collect();
+            },
+        ),
+        Rule::AdNop => ad_case(|a, _| a.flt_nop_payload = true),
+        Rule::AdParam => ad_case(|a, _| a.flt_fin = Some(d2d::ADV_PCIE | d2d::FIN_STD_END)),
+        Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
+        Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
+        Rule::MtFlit => ad_case(|a, _| a.flt_mgmt_at = Some(60)),
+        Rule::MtOpcode => {
+            let mut s = Syn::new();
+            s.state(10, 0, S_SBINIT, false);
+            s.pkt(100, 0, sb::seal((oor() & !0x1f) | sb::OP_MPM as u64, None), None);
+            s.run(3000)
+        }
+        Rule::RdState => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
+        Rule::RdEntry => ifc_run(Kind::Rdi, &[s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),
+        Rule::RdIrdy => ifc_run(Kind::Rdi, &[Sample { irdy: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::RdTrdy => ifc_run(Kind::Rdi, &[Sample { trdy: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::RdPm => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE), s(ifc::ACTIVE, ifc::L1)]),
+        Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
+        Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),
         Rule::LnDegrade => lane_case(
             Geometry::STD16,
             |c| {

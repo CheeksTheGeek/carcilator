@@ -32,19 +32,53 @@ pub fn run_checked_t(l: &mut Link, max: u64, extra: u64, traffic: bool) -> Run {
     let mut chk = Checker::new(l.g, l.a.cfg.ms);
     let mut reached = false;
     let mut left = extra;
+    let mut pend: std::collections::VecDeque<Vec<u8>> = Default::default();
     for _ in 0..max {
         l.step();
         chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
         if l.a.st == S_ACTIVE && l.b.st == S_ACTIVE {
             reached = true;
-            if traffic && l.t % 40 == 0 && l.a.tx_ready() {
-                let n = l.a.chunk_bytes();
-                l.a.tx_chunk((0..n).map(|k| (k as u8).wrapping_mul(7).wrapping_add(l.t as u8)).collect());
+            // traffic: a NOP flit (valid CRC) every 400 ticks
+            if traffic {
+                if pend.is_empty() && l.t % 400 == 0 {
+                    let f = ucie::d2d::build(&[], ucie::d2d::Hdr { pid: 0, stack: false, dlp_kind: false, ftype: 0, an: 0, seq: 0 });
+                    let cb = l.a.chunk_bytes();
+                    pend.extend(f.chunks(cb).map(|c| c.to_vec()));
+                }
+                if l.a.tx_ready()
+                    && let Some(c) = pend.pop_front()
+                {
+                    l.a.tx_chunk(c);
+                }
             }
             if left == 0 {
                 break;
             }
             left -= 1;
+        }
+    }
+    let text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");
+    Run { reached, ids: chk.rule_ids(), text, msgs: chk.msgs, frames: chk.frames, id_windows: chk.id_windows, lfsr_windows: chk.lfsr_windows }
+}
+
+/// Run two modules with their Die-to-Die Adapters (flits with retry) and the checker until both adapters have sent and received everything.
+pub fn run_checked_ad(l: &mut Link, max: u64, total: u64) -> Run {
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    if l.ada.is_none() {
+        l.ada = Some(ucie::d2d::Adapter::new(total));
+    }
+    if l.adb.is_none() {
+        l.adb = Some(ucie::d2d::Adapter::new(total));
+    }
+    let mut chk = Checker::new(l.g, l.a.cfg.ms);
+    let mut reached = false;
+    for _ in 0..max {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done()) {
+            reached = true;
+            break;
         }
     }
     let text = chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n");

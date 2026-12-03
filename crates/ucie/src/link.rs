@@ -2,6 +2,7 @@
 //! Two modules over the channel (one tick of wire delay, board lane wiring straight or reversed, failed lanes, defects of the channel): the testbench of the unit tests and the
 //! harness of the model-only runs.
 
+use crate::d2d::Adapter;
 use crate::phy::{Phy, PhyCfg};
 use crate::pins::{Dir, Geometry, Level, Lv};
 
@@ -12,6 +13,8 @@ pub struct Channel {
     pub reversed: bool,
     /// Physical lanes (of the transmitter) that are stuck at a level (open / short): lane, level.
     pub stuck: Vec<(usize, Level)>,
+    /// Bit errors of the channel: (tick, physical transmitter lane) whose data bit is inverted once.
+    pub flips: Vec<(u64, usize)>,
 }
 
 /// Move the pins of `tx` over the channel to the receiver's pins.
@@ -42,6 +45,9 @@ pub struct Link {
     pub ta: Dir,
     pub tb: Dir,
     pub t: u64,
+    /// The Die-to-Die Adapters (flit data path) of the two modules, when the run has them.
+    pub ada: Option<Adapter>,
+    pub adb: Option<Adapter>,
     /// Both directions of every tick, when recording (tests of the checker use them).
     pub rec: Option<Vec<(Dir, Dir)>>,
 }
@@ -49,8 +55,8 @@ pub struct Link {
 impl Link {
     pub fn new(ca: PhyCfg, cb: PhyCfg, reversed: bool) -> Link {
         let g = ca.g;
-        let ch = Channel { reversed, stuck: Vec::new() };
-        Link { g, ta: Dir::reset(g), tb: Dir::reset(g), a: Phy::new(ca), b: Phy::new(cb), a_to_b: ch.clone(), b_to_a: ch, t: 0, rec: None }
+        let ch = Channel { reversed, stuck: Vec::new(), flips: Vec::new() };
+        Link { g, ta: Dir::reset(g), tb: Dir::reset(g), a: Phy::new(ca), b: Phy::new(cb), a_to_b: ch.clone(), b_to_a: ch, t: 0, ada: None, adb: None, rec: None }
     }
 
     pub fn record(&mut self) {
@@ -58,11 +64,29 @@ impl Link {
     }
 
     pub fn step(&mut self) {
-        let rb = wire(self.g, &self.ta, &self.a_to_b);
-        let ra = wire(self.g, &self.tb, &self.b_to_a);
+        let mut rb = wire(self.g, &self.ta, &self.a_to_b);
+        let mut ra = wire(self.g, &self.tb, &self.b_to_a);
+        for &(ft, lane) in &self.a_to_b.flips {
+            if ft == self.t {
+                rb.data.v ^= 1 << lane;
+            }
+        }
+        for &(ft, lane) in &self.b_to_a.flips {
+            if ft == self.t {
+                ra.data.v ^= 1 << lane;
+            }
+        }
         self.ta = self.a.step(&ra);
         self.tb = self.b.step(&rb);
         self.t += 1;
+        if let Some(ad) = self.ada.as_mut() {
+            ad.msgs(&mut self.a);
+            ad.data(&mut self.a);
+        }
+        if let Some(ad) = self.adb.as_mut() {
+            ad.msgs(&mut self.b);
+            ad.data(&mut self.b);
+        }
         if let Some(r) = self.rec.as_mut() {
             r.push((self.ta, self.tb));
         }

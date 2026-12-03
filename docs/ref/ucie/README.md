@@ -230,6 +230,20 @@ send five accesses to the Rust die's D2D/PHY Register Block (read of the block h
 Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the status; the run passes only when all five matched (`sv_mbx_ok=5`). The Rust die drives the module's mailbox with
 `+UCIE_MBX=1`. The checker cannot see the module's local register writes, so a mailbox access of module 1 without a trigger write is not UC-MX1 in this mode (`Checker::mbx_local`).
 
+## 7b. Test/Compliance Register Block with effect (round 4 item 5, partial)
+
+* **PHY compliance registers for every module instance**: Physical Layer Compliance Control 1 / 2 and Status 1 / 2 / 3 exist at +000h, +400h, +800h and +C00h from PHYOFF (`gen_regs.py`
+  replicates the first instance; 74 registers, 403 fields); they hold values like the first instance, no PHY behaviour is driven by them (one module).
+* **Flit Tx Injection Control (9.5.4.4.2)** in the Rust Adapter (256B formats): Adapter NOP flits (bypass the Tx Retry buffer) and Test flits (flit type 01b, through the Retry buffer,
+  sequence numbers), continuous / N contiguous / N interleaved with protocol flits, payload types 0h .. 5h (LFSR x^32 + x^22 + x^2 + x + 1, "defined here"); the Adapter Test Status
+  (9.5.4.4.3) bits Flit Tx Injection Status [2:1] and Flit Rx Status [4:3] are hardware-driven (`RegFile::hw_ro`), the checker treats that dword as volatile and accepts Test flits only
+  from a module whose enable it saw written (or `Checker::inj_local`).
+* **Retry Injection Control (9.5.4.4.6)** in the Rust Adapter: 1 / 2 / 3 bit errors in byte `Byte Offset` after the CRC, every N flits (0: LFSR 1 .. 31), a number of errors, the flit type
+  filters 000b .. 100b, Retry Injection Status [10:9], and the Tx Retry Error Threshold (logs bit 11 and requests Retrain on the RDI; 0 = no threshold, "defined here"). `tests/compl.rs`.
+* **Not done**: the **SV module has none of these engines** (no Carcilator run exercises them: the tests are Rust-to-Rust); **Link State Injection Control (9.5.4.4.4 / 9.5.4.4.5)** and
+  Adapter Compliance Mode (9.5.4.4.1, which these registers need: "only takes effect when the Adapter is in Adapter Compliance Mode") are not modelled; the threshold-triggered Retrain in the
+  middle of a flit stream is not clean at the mainband framing level (UC-MB1 / UC-MB4 and replay rules fire in the model's checker, the register behaviour is asserted only).
+
 ## 8. Scope: what is not modelled, and why
 
 **Known gaps after round 3 (stated plainly, not hidden):**

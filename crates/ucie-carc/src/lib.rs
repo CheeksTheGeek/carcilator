@@ -238,10 +238,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits)
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins
                 )
             }
         };
@@ -362,6 +362,10 @@ impl Foreign for UcieEnv {
                 // `+UCIE_ADV_RUST=<hex>`: the whole {AdvCap.Adapter} word of the Rust die (the SV module has `+UCIE_ADV_SV`), for negotiations between unequal capabilities
                 if let Some(v) = init.plusarg("UCIE_ADV_RUST=").and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
                     a.adv = v;
+                }
+                // `+UCIE_MUX=1`: Multi_Protocol_Enable (two Streaming stacks multiplexed over the Adapter, UCIe 3.1)
+                if init.plusarg("UCIE_MUX=").is_some_and(|v| v != "0") {
+                    a = a.with_mux();
                 }
                 // register accesses to the module (UCIe 9.5.1 / 9.5.3 tables)
                 for op in ucie::d2d::reg_test_ops() {

@@ -345,6 +345,17 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
         Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
         Rule::MtFlit => ad_case(|a, _| a.flt_mgmt_at = Some(60)),
+        Rule::StackAlternate => ad_case(|a, b| {
+            a.adv |= d2d::ADV_MULTI | d2d::ADV_STACK1;
+            b.adv |= d2d::ADV_MULTI | d2d::ADV_STACK1;
+            a.flt_stack = Some(d2d::StackFlt::NoNop);
+        }),
+        Rule::StackMsg => ad_case(|a, _| a.flt_stack = Some(d2d::StackFlt::Stack1Msg)),
+        Rule::StackRoute => ad_case(|a, b| {
+            a.adv |= d2d::ADV_MULTI | d2d::ADV_STACK1;
+            b.adv |= d2d::ADV_MULTI | d2d::ADV_STACK1;
+            a.flt_stack = Some(d2d::StackFlt::Misroute);
+        }),
         Rule::ShpAlternate => ad_case(|a, _| a.flt_shp = Some(d2d::ShpFlt::Double)),
         Rule::ShpNopSeq => ad_case(|a, _| a.flt_shp = Some(d2d::ShpFlt::NopSeq)),
         Rule::ShpTimeout => ad_case(|a, _| a.flt_shp = Some(d2d::ShpFlt::ZeroAck)),

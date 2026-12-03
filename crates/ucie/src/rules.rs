@@ -77,7 +77,7 @@ rule_enum! {
         PdsIdle => ("UC-AD15", "UCIe 4.0 3.3.2.1; gap of 16 UI defined here", "the transmitter does not pause (valid data) in the middle of a 68B data stream: the stream is terminated with a PDS token and its padding first"),
         RawData => ("UC-AD16", "UCIe 4.0 3.3.1; stub pattern defined here", "in Raw Format the Adapter passes the Protocol Layer bytes to the Physical Layer unmodified (the stub's 64B word k has byte j = k + j)"),
         PrFormat => ("UC-PR1", "UCIe 4.0 3.3.3, Table 3-4, 2.4", "a payload flit carries the protocol identifier of the negotiated protocol (Streaming / PCIe Flit Mode: 01b), never 00b, and flit type 00b (Management flits only when Management Transport was negotiated)"),
-        PrStack => ("UC-PR2", "UCIe 4.0 3.3.3, Table 3-4", "the Stack Identifier bit of a flit header is 0 for Stack 0 (the only stack enabled)"),
+        PrStack => ("UC-PR2", "UCIe 4.0 3.1, 3.3.3, Tables 3-4, 3-5", "the Stack Identifier bit of a flit header is 0 (Stack 0) unless Multi_Protocol_Enable was negotiated and Stack 1 is enabled"),
         MtOpcode => ("UC-MT1", "UCIe 4.0 7.1.2.4, 7.1.2.5, 8.2", "Management Port Messages (opcodes 10111b, 11000b) are sent only when the Management Transport protocol was negotiated (SBFE bit 0), never here"),
         MtFlit => ("UC-MT2", "UCIe 4.0 3.3.3, 8.2.2.2", "a Management flit (flit type 10b) is sent only when the Management Transport protocol was negotiated in {FinCap.Adapter} (never here)"),
         // ---- RD / FD: RDI and FDI -----------------------------------------------------------------------------------------
@@ -99,6 +99,10 @@ rule_enum! {
         FdRxActive => ("UC-FD2", "UCIe 4.0 10.2.7", "lp_rx_active_sts rises only while pl_rx_active_req is high and at least one clock after it rose; pl_rx_active_req falls only while lp_rx_active_sts is high"),
         FdEntry => ("UC-FD3", "UCIe 4.0 10.2.8, 10.2.7", "FDI reaches Active only after the Rx_active_req / Rx_active_sts handshake (both high at some time since Reset)"),
         LnDegrade => ("UC-LN3", "UCIe 4.0 4.5.3.3.6, 4.5.3.4.13, Table 4-9", "after an {apply degrade} message with a lane map code the lanes outside the functional set are tri-stated"),
+        // ---- ST: stack multiplexing --------------------------------------------------------------------------------------------
+        StackAlternate => ("UC-ST1", "UCIe 4.0 3.1", "with Multi_Protocol_Enable negotiated the Adapter does not send consecutive flits from the same protocol stack (flits from FDI, from the Retry buffer, after a pause); NOP flits (D2D Adapter protocol identifier) in between are allowed"),
+        StackMsg => ("UC-ST2", "UCIe 4.0 3.1, 3.2.1.2, 7.1.2.3, Table 7-9", "{LinkMgmt.Adapter1.*} (Stack 1 link management) messages are sent only when Multi_Protocol_Enable was negotiated and Stack 1 is enabled"),
+        StackRoute => ("UC-ST3", "UCIe 4.0 3.1; payload pattern defined here", "a payload flit carries the Stack Identifier of the stack whose Protocol Layer supplied it (the stub payload of stack 1 is the pattern of stack 0 xor 0x5a, defined here)"),
         // ---- SH: Sequence Number Handshake Phase ----------------------------------------------------------------------------
         ShpAlternate => ("UC-SH1", "UCIe 4.0 3.8, 10.2.8; PCIe Base 6.0 4.2.3.4.2.1.2", "in the Sequence Number Handshake Phase (every FDI Active entry with Retry) the flits of a module alternate: an Explicit Sequence Number Flit (payload or NOP), then an Ack or Nak Flit, starting with an Explicit flit (CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLIT < 1)"),
         ShpNopSeq => ("UC-SH2", "PCIe Base 6.0 4.2.3.4.2.1.1, 4.2.3.4.2.1.2; UCIe 4.0 3.8", "a NOP Flit that is an Explicit Sequence Number Flit carries NEXT_TX_FLIT_SEQ_NUM - 1, which is 255 before the first payload flit (the initial value 1023 becomes 255 in UCIe)"),

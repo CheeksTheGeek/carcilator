@@ -161,6 +161,10 @@ module ucie_die #(
   // Sequence Number Handshake Phase (UCIe 4.0 3.8, PCIe Base 6.0 4.2.3.4.2.1.2): Explicit Sequence Number Flits and Ack / Nak Flits alternate until 9 Explicit and 3 Ack flits
   // (non-zero numbers, after an Explicit flit was received) went out; 128 flits without leaving the phase would be a timeout to Retrain (this module has no PHYRETRAIN: it stops)
   reg shp_on, shp_last_e, shp_rx_expl, shp_to, f120, f121, f122, f123; integer shp_expl, shp_acks, shp_sent, shp_exits;
+  // stack multiplexing (UCIe 4.0 3.1): +UCIE_MUX=1 advertises Multi_Protocol_Enable; two identical Streaming stacks, round robin per flit, never two consecutive flits of one stack
+  integer MUX; initial if (!$value$plusargs("UCIE_MUX=%d", MUX)) MUX = 0;
+  reg mux_on, s1_req_sent, s1_rsp_rx, s1_peer_req, s1_rsp_sent, bf_hs, bf_ps, f130, f131, f132; integer s1_peer_req_t, ptx_s0, ptx_s1, stk_last, stk_rr, cur_stk;
+  reg [1:0] stk_of [0:255];
   reg s_live, rep_first, need_pds, f80, f81, f82, f83, f84, f85, f87, f88;
   // register file: the UCIe Link DVSEC (block 0, 64 dwords of the configuration window) and the D2D/PHY Register Block (block 1, 8 KB), from the generated tables of ucie_regs.svh;
   // the override arrays hold the value a defect (110 / 111) leaves behind
@@ -396,6 +400,7 @@ module ucie_die #(
         6: adv_word = 64'h80000B0;
         default: adv_word = 64'h10000B0;
       endcase
+      if (!adv_set && MUX != 0) adv_word = adv_word | 64'h140;       // Multi_Protocol_Enable (bit 6) and Stack1_Enable (bit 8)
     end
   endfunction
 
@@ -446,18 +451,19 @@ module ucie_die #(
       if (afmt == 3'd2) begin
         // Format 2: header (Table 3-3), 64 payload bytes, CRC over bytes 0..65
         for (j = 0; j < 68; j = j + 1) fl_tx[j] = 8'h00;
-        if (pl) for (j = 0; j < 64; j = j + 1) fl_tx[2 + j] = seq + j;
-        fl_tx[0] = {pid, 1'b0, 1'b0, seq[7:4]};
+        if (pl) for (j = 0; j < 64; j = j + 1) fl_tx[2 + j] = (bf_ps ? (seq ^ 8'h5a) : seq) + j;
+        fl_tx[0] = {pid, bf_hs, 1'b0, seq[7:4]};
         fl_tx[1] = {2'b00, an, seq[3:0]};
         c16 = crc_tx(0, 66);
         fl_tx[66] = c16[7:0]; fl_tx[67] = c16[15:8];
       end else begin
         for (j = 0; j < 256; j = j + 1) fl_tx[j] = 8'h00;
-        if (pl) for (j = 0; j < lay_plen(afmt); j = j + 1) fl_tx[lay_pos(afmt, j)] = seq + j;
-        fl_tx[lay_fh(afmt)] = {pid, 1'b0, 1'b0, seq[7:4]};
+        if (pl) for (j = 0; j < lay_plen(afmt); j = j + 1) fl_tx[lay_pos(afmt, j)] = (bf_ps ? (seq ^ 8'h5a) : seq) + j;
+        fl_tx[lay_fh(afmt)] = {pid, bf_hs, 1'b0, seq[7:4]};
         fl_tx[lay_fh(afmt) + 1] = {ft, an, seq[3:0]};
         seal_tx();
       end
+      bf_hs = 0; bf_ps = 0;
     end
   endtask
 
@@ -500,12 +506,57 @@ module ucie_die #(
         if (hseq != 8'd0) shp_rx_expl = 1;
         if (hseq == rx_exp) begin
           okp = 1;
-          for (j = 0; j < lay_plen(afmt); j = j + 1) if (fl_rx[lay_pos(afmt, j)] != ((hseq + j) & 255)) okp = 0;
+          for (j = 0; j < lay_plen(afmt); j = j + 1) if (fl_rx[lay_pos(afmt, j)] != (((hstack ? (hseq ^ 8'h5a) : hseq) + j) & 255)) okp = 0;
           if (okp) payload_rx_ok = payload_rx_ok + 1; else payload_bad = payload_bad + 1;
           rx_last_good = hseq; rx_exp = nxt(hseq); nak_sched = 0; rx_since_ack = rx_since_ack + 1;
           if (rx_since_ack >= 4) ack_pend = 1;
         end else if (sdist(hseq, rx_exp) < 128) ack_pend = 1;
         else if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
+      end
+    end
+  endtask
+
+  // payload flits a batch sends over all enabled stacks
+  function automatic integer tot_all(input integer x);
+    tot_all = tot_now * (mux_on ? 2 : 1);
+  endfunction
+
+  // a new payload flit can be sent: a flit left to send, the retry window, the bursty stub of Format 2
+  function automatic pay_ok(input integer x);
+    pay_ok = (payload_tx < tot_all(0)) && sdist(acked, prv(tx_next)) < 64 && (FMT != 2 || ((ad_t / 700) % 2) == 0);
+  endfunction
+
+  // stack multiplexing: no flit of stack `st` right after a flit of stack `st` (3.1); fault 130 lifts the rule once
+  function automatic mux_blocks(input integer st);
+    mux_blocks = mux_on && (stk_last == st) && !(FAULT == 130 && !f130 && flits_tx >= 60);
+  endfunction
+
+  // a NOP flit the stack multiplexer inserts (bypasses the retry buffer): an Ack flit with the last good sequence number (0: no Ack)
+  task mux_nop_build;
+    begin
+      build_flit(2'd0, 2'd0, 2'd1, rx_last_good, 1'b0); fl_act = 1; cur_stk = 2;
+    end
+  endtask
+
+  // a new payload flit of the stack the round robin names, or the other stack, or a NOP flit when only the stack that just sent has data
+  task ad_new_pay;
+    integer cs, o0, o1; reg w0, w1; reg [7:0] sv2;
+    begin
+      w0 = ptx_s0 < tot_now; w1 = mux_on ? (ptx_s1 < tot_now) : 1'b0;
+      o0 = mux_on ? stk_rr : 0; o1 = 1 - o0;
+      if (FAULT == 130 && !f130 && flits_tx >= 60 && stk_last != 2) begin o0 = stk_last; o1 = 1 - stk_last; end
+      cs = -1;
+      if (((o0 == 0) ? w0 : w1) && !mux_blocks(o0)) cs = o0;
+      else if (mux_on && ((o1 == 0) ? w0 : w1) && !mux_blocks(o1)) cs = o1;
+      if (cs < 0) begin
+        if (w0 || w1) mux_nop_build();
+      end else begin
+        if (FAULT == 130 && !f130 && cs == stk_last && stk_last != 2) f130 = 1;
+        sv2 = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1;
+        if (cs == 0) ptx_s0 = ptx_s0 + 1; else ptx_s1 = ptx_s1 + 1;
+        stk_of[sv2] = cs; bf_ps = cs; bf_hs = cs;
+        if (FAULT == 131 && !f131) begin f131 = 1; bf_hs = 1; end      // the defect: Stack Identifier 1 on the payload of Stack 0
+        build_flit(2'd1, 2'd0, 2'd0, sv2, 1'b1); fl_act = 1; cur_stk = cs; stk_rr = 1 - cs;
       end
     end
   endtask
@@ -525,7 +576,7 @@ module ucie_die #(
   task ad_pick;
     reg [7:0] sv; integer fhv;
     begin
-      fl_act = 0;
+      fl_act = 0; cur_stk = 2;
       if (shp_on) begin
         if (shp_sent >= 128 && FAULT != 122) shp_to = 1;      // 128 flits without leaving the phase: stop (Retrain is requested by a module that has a PHYRETRAIN)
         else if (shp_last_e && !(FAULT == 120 && !f120 && shp_sent == 5)) begin
@@ -546,17 +597,23 @@ module ucie_die #(
           if (rep_on && afmt == 3'd2 && rep_first && s_live) begin
             rep_first = 0; need_pds = 1;
           end else begin
+            fl_act = 0;
             if (rep_on) begin
-              rep_first = 0; sv = rep_seq; rep_seq = nxt(sv);
-              if (rep_seq == tx_next) rep_on = 0;
-              build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); st_replays = st_replays + 1;
-            end else if (payload_tx < tot_now && sdist(acked, prv(tx_next)) < 64 && shp_sent >= 4 && (FMT != 2 || ((ad_t / 700) % 2) == 0)) begin
-              sv = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1;
-              build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1);
-            end else begin
+              rep_first = 0; sv = rep_seq;
+              if (mux_blocks(stk_of[sv])) mux_nop_build();
+              else begin
+                rep_seq = nxt(sv);
+                if (rep_seq == tx_next) rep_on = 0;
+                bf_hs = stk_of[sv][0]; bf_ps = stk_of[sv][0]; cur_stk = stk_of[sv][0];
+                build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); st_replays = st_replays + 1; fl_act = 1;
+              end
+            end else if (pay_ok(0) && shp_sent >= 4) begin
+              ad_new_pay();
+            end
+            if (!fl_act) begin
               sv = prv(tx_next);
               if (FAULT == 121) sv = tx_next;
-              build_flit(2'd0, 2'd0, 2'd0, sv, 1'b0);
+              build_flit(2'd0, 2'd0, 2'd0, sv, 1'b0); cur_stk = 2;
             end
             fl_act = 1; shp_last_e = 1; shp_sent = shp_sent + 1; shp_expl = shp_expl + 1;
           end
@@ -571,19 +628,22 @@ module ucie_die #(
         rep_first = 0;
         sv = rep_seq;
         if (FAULT == 59 && !f59) begin f59 = 1; sv = nxt(sv); end
-        rep_seq = nxt(sv);
-        if (rep_seq == tx_next) rep_on = 0;
-        build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); fl_act = 1; st_replays = st_replays + 1;
+        if (mux_blocks(stk_of[sv])) mux_nop_build();
+        else begin
+          rep_seq = nxt(sv);
+          if (rep_seq == tx_next) rep_on = 0;
+          bf_hs = stk_of[sv][0]; bf_ps = stk_of[sv][0]; cur_stk = stk_of[sv][0];
+          build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); fl_act = 1; st_replays = st_replays + 1;
+        end
       end else if (ack_pend) begin
         ack_pend = 0; rx_since_ack = 0; sv = rx_last_good;
         if (FAULT == 53 && !f53) begin f53 = 1; for (k = 0; k < 100; k = k + 1) sv = nxt(sv); end
         build_flit(2'd0, 2'd0, 2'd1, sv, 1'b0); fl_act = 1; acks_tx = acks_tx + 1;
-      end else if (payload_tx < tot_now && sdist(acked, prv(tx_next)) < 64 && (FMT != 2 || ((ad_t / 700) % 2) == 0)) begin
-        sv = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1;
-        build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); fl_act = 1;
+      end else if (pay_ok(0)) begin
+        ad_new_pay();
       end
       if (fl_act) begin
-        flits_tx = flits_tx + 1;
+        flits_tx = flits_tx + 1; stk_last = cur_stk;
         if (FAULT == 51 && flits_tx == 60) begin fl_tx[245] = 8'h01; seal_tx(); end
         fhv = lay_fh(afmt);
         if (FAULT == 50 && flits_tx == 60) fl_tx[lay_c0(afmt)] = fl_tx[lay_c0(afmt)] ^ 8'h01;
@@ -738,7 +798,7 @@ module ucie_die #(
     reg [15:0] c; integer j; reg okp;
     begin
       c = crc_rx(0, 66);
-      hpid = fl_rx[0][7:6]; hseq = {fl_rx[0][3:0], fl_rx[1][3:0]}; hft = 2'd0; han = fl_rx[1][5:4];
+      hpid = fl_rx[0][7:6]; hstack = fl_rx[0][5]; hseq = {fl_rx[0][3:0], fl_rx[1][3:0]}; hft = 2'd0; han = fl_rx[1][5:4];
       if (!(fl_rx[66] == c[7:0] && fl_rx[67] == c[15:8])) begin
         st_crc_err = st_crc_err + 1;
         if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
@@ -750,7 +810,7 @@ module ucie_die #(
         if (hseq != 8'd0) shp_rx_expl = 1;
         if (hseq == rx_exp) begin
           okp = 1;
-          for (j = 0; j < 64; j = j + 1) if (fl_rx[2 + j] != ((hseq + j) & 255)) okp = 0;
+          for (j = 0; j < 64; j = j + 1) if (fl_rx[2 + j] != (((hstack ? (hseq ^ 8'h5a) : hseq) + j) & 255)) okp = 0;
           if (okp) payload_rx_ok = payload_rx_ok + 1; else payload_bad = payload_bad + 1;
           rx_last_good = hseq; rx_exp = nxt(hseq); nak_sched = 0; rx_since_ack = rx_since_ack + 1;
           if (rx_since_ack >= 4) ack_pend = 1;
@@ -814,7 +874,7 @@ module ucie_die #(
   // one tick of the Adapter's PM logic while the Link is ACTIVE and the Adapter is up (ad_st == 3)
   task pm_step;
     begin
-      pm_idle = (payload_tx >= tot_now) && (payload_rx_ok >= tot_now) && sdist(acked, prv(tx_next)) == 0 && !fl_act && txs_t == txs_h && !s_live && !ack_pend && !nak_pend && !rep_on &&
+      pm_idle = (payload_tx >= tot_all(0)) && (payload_rx_ok >= tot_all(0)) && sdist(acked, prv(tx_next)) == 0 && !fl_act && txs_t == txs_h && !s_live && !ack_pend && !nak_pend && !rep_on &&
                 rx_since_ack == 0 && q_n == 0 && !tx_act && txq_n == 0;
       if (FAULT == 100 && !f100 && PM != 0 && pm_ph == 0 && pm_round == 0 && payload_tx >= tot_now / 2) begin f100 = 1; pm_idle = 1; end   // the defect: request in the middle of the traffic
       // the partner's PM request: answer when this Adapter requests the same PM state, PMNAK after 1 us otherwise
@@ -967,6 +1027,8 @@ module ucie_die #(
       else if ({code, sub} == 16'h0100 && has) begin peer_adv = data; peer_adv_v = 1; end            // {AdvCap.Adapter}
       else if ({code, sub} == 16'h0200 && has) begin peer_fin = data; peer_fin_v = 1; end            // {FinCap.Adapter}
       else if ({code, sub} == 16'h0301 && !has) begin ad_peer_req = 1; ad_peer_req_t = ad_t; end      // {LinkMgmt.Adapter0.Req.Active}
+      else if ({code, sub} == 16'h0501 && !has) begin s1_peer_req = 1; s1_peer_req_t = ad_t; end    // {LinkMgmt.Adapter1.Req.Active}
+      else if ({code, sub} == 16'h0601 && !has) s1_rsp_rx = 1;                                       // {LinkMgmt.Adapter1.Rsp.Active}
       else if ({code, sub} == 16'h0401 && !has) ad_rsp_rx = 1;                                       // {LinkMgmt.Adapter0.Rsp.Active}
       else if (code == 8'h01 && (sub == 8'h04 || sub == 8'h08) && !has) begin pm_peer_req = 1; pm_peer_kind8 = (sub == 8'h08); pm_peer_t = t; end   // {LinkMgmt.RDI.Req.L1 / L2}
       else if (code == 8'h02 && (sub == 8'h04 || sub == 8'h08) && !has) pm_rsp_rx_sv = 1;                                                           // {LinkMgmt.RDI.Rsp.L1 / L2}
@@ -1057,22 +1119,27 @@ module ucie_die #(
       afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
       pm_ph = 0; pm_kind = 4; pm_round = 0; pm_quiet = 0; pm_hold = 0; pm_peer_t = 0; pm_retry_t = 0; tot_now = TOTAL; pm_peer_req = 0; pm_peer_kind8 = 0; pm_rsp_sent_sv = 0; pm_rsp_rx_sv = 0; pm_nak_rx = 0; pm_wake_sent = 0; f100 = 0; f101 = 0; f102 = 0; f103 = 0;
+      mux_on = 0; s1_req_sent = 0; s1_rsp_rx = 0; s1_peer_req = 0; s1_rsp_sent = 0; s1_peer_req_t = 0; ptx_s0 = 0; ptx_s1 = 0; stk_last = 2; stk_rr = 0; cur_stk = 2;
+      bf_hs = 0; bf_ps = 0; f130 = 0; f131 = 0; f132 = 0;
       shp_on = 0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0; shp_exits = 0; f120 = 0; f121 = 0; f122 = 0; f123 = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
     end
   endtask
 
   // L2 exit: the Link goes through RESET like after rst_n, the counters, the register accesses, the defect flags and the PM progress of the run are kept
+  reg [31:0] sv_p0, sv_p1;
   reg [31:0] sv_ptx, sv_prx, sv_pbad, sv_ftx, sv_ack, sv_crc, sv_rep, sv_pr, sv_rd, sv_rs, sv_pmr, sv_tot, sv_pdt, sv_pdr, sv_pde, sv_reg_step;
   reg [15:0] sv_streg; reg [31:0] sv_regs [0:15]; reg [15:0] sv_fl; reg [1:0] sv_pmk;
   task soft_l2_reset;
     integer q;
     begin
+      sv_p0 = ptx_s0; sv_p1 = ptx_s1;
       sv_ptx = payload_tx; sv_prx = payload_rx_ok; sv_pbad = payload_bad; sv_ftx = flits_tx; sv_ack = acks_tx; sv_crc = st_crc_err; sv_rep = st_replays; sv_pmr = pm_round; sv_tot = tot_now;
       sv_pdt = pds_tx; sv_pdr = pds_rx; sv_pde = pds_err; sv_reg_step = reg_step; sv_streg = st_reg; sv_rd = reg_dropped; sv_rs = reg_tag_w;
       sv_fl = {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88, 1'b0};
       sv_pr = {f100, f101, f102, f103};
       hard_reset();
+      ptx_s0 = sv_p0; ptx_s1 = sv_p1;
       payload_tx = sv_ptx; payload_rx_ok = sv_prx; payload_bad = sv_pbad; flits_tx = sv_ftx; acks_tx = sv_ack; st_crc_err = sv_crc; st_replays = sv_rep; pm_round = sv_pmr; tot_now = sv_tot;
       pds_tx = sv_pdt; pds_rx = sv_pdr; pds_err = sv_pde; reg_step = sv_reg_step; st_reg = sv_streg; reg_dropped = sv_rd; reg_tag_w = sv_rs[4:0];
       {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88} = sv_fl[15:1];
@@ -1266,15 +1333,20 @@ module ucie_die #(
                 if (peer_adv_v && !fin_sent) begin
                   // Table 3-10: Raw Format first, then Standard 256B End Header, then 68B (the AND of the two AdvCaps)
                   adv_c = adv_word(0) & peer_adv;
+                  mux_on = adv_c[6] && adv_c[7] && adv_c[8] && !adv_c[0];
                   afmt = adv_c[0] ? 3'd1 : adv_c[27] ? 3'd6 : adv_c[25] ? 3'd4 : adv_c[24] ? 3'd3 : adv_c[23] ? 3'd2 : adv_c[26] ? 3'd5 : 3'd3;
                   if (FAULT == 55) ad_msg(8'h02, 8'h00, 16'h0, 1'b1, 64'h0100_0010);
                   fin_sent = 1;
                 end
-                if (fin_sent) begin ad_msg(8'h03, 8'h01, 16'h0, 1'b0, 64'd0); ad_req_sent = 1; ad_st = 2; end
+                if (fin_sent) begin
+                  ad_msg(8'h03, 8'h01, 16'h0, 1'b0, 64'd0); ad_req_sent = 1; ad_st = 2;
+                  if (mux_on || (FAULT == 132 && !f132)) begin f132 = 1; ad_msg(8'h05, 8'h01, 16'h0, 1'b0, 64'd0); s1_req_sent = 1; end   // {LinkMgmt.Adapter1.Req.Active}
+                end
               end
               2: begin
                 if (ad_peer_req && !ad_rsp_sent && ad_t > ad_peer_req_t + 1) begin ad_msg(8'h04, 8'h01, 16'h0, 1'b0, 64'd0); ad_rsp_sent = 1; end
-                if (ad_rsp_sent && ad_rsp_rx && ad_req_sent) begin ad_st = 3; shp_start(); end
+                if (mux_on && s1_peer_req && !s1_rsp_sent && ad_t > s1_peer_req_t + 1) begin ad_msg(8'h06, 8'h01, 16'h0, 1'b0, 64'd0); s1_rsp_sent = 1; end
+                if (ad_rsp_sent && ad_rsp_rx && ad_req_sent && (!mux_on || (s1_rsp_sent && s1_rsp_rx && s1_req_sent))) begin ad_st = 3; shp_start(); end
               end
               default: begin
                 if (afmt >= 3'd3) begin

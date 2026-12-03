@@ -72,6 +72,18 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   word of the module / the Rust die (runs with unequal advertisements). Rules UC-AD1 / UC-AD2 now cover all four 256B formats (fault runs with `+UCIE_FORMAT=4|5|6`; faults 50, 51, 52, 54
   and the new 125, a Format 5 / 6 CRC1 over 128..241 only). The Protocol Layer stub supplies `stub_byte(seq, j)` for payload byte j in every format; CXL / PCIe / Management classes of
   the same formats are item 4 and 5.
+* **Stack multiplexing** (item 3 of round 3; UCIe 4.0 3.1, 3.2.1.2): `Adapter::with_mux()` / `+UCIE_MUX=1` (SV module and Rust die) advertise Multi_Protocol_Enable and Stack1_Enable
+  ({AdvCap.Adapter} bits 6 and 8); both stacks are enabled when both partners advertise them and Raw Format is not negotiated (mutually exclusive, 3.1; `d2d::resolve`). Two identical
+  Streaming stacks, each with its own Protocol Layer stub (`total` flits per stack, payload pattern `stub_base(stack, seq)`: stack 1 xor 0x5a, "defined here", so that a misrouted flit is
+  recognised), share one sequence number space and one Tx Retry buffer (3.8: "the Tx Retry buffer is shared between the stacks"; every retry entry carries its stack). The Stack
+  Identifier is bit 5 of Flit Header byte 0 (Tables 3-4, 3-5) in every format. Arbitration is round robin per flit; **the Adapter never sends two consecutive flits of one stack** (3.1),
+  also for flits from the Retry buffer and after a pause: when only the stack that just sent has data, or when a replayed flit would follow its own stack, the Adapter inserts a NOP
+  flit that bypasses the Retry buffer (an Ack flit with the last good sequence number, or 0 = no Ack, `Counters::nop_ins`; 3.1 allows an Explicit NOP carrying the number of the most
+  recent payload flit too, not used). Each stack has its own FDI bring-up ({LinkMgmt.Adapter0.*} and {LinkMgmt.Adapter1.*}); the Adapter goes Active when both are up. Rules UC-ST1
+  (no consecutive flits of a stack), UC-ST2 ({LinkMgmt.Adapter1.*} only with Stack 1 enabled) and UC-ST3 (payload belongs to the stack named in the header), UC-PR2 now "Stack Identifier
+  1 only with Stack 1 enabled"; UC-AD14 accepts NOP flits between a PDS and the first replayed 68B flit. Not modelled: Enhanced Multi_Protocol_Enable (different protocols per stack,
+  {MultiProtAdvCap.Adapter}, the 50 % bandwidth limits of {FinCap.Adapter} bits 29 / 30), per-stack Link state machines beyond bring-up (a stack cannot enter L1 alone), stacks of CXL / PCIe
+  (item 4 carries CXL on one stack).
 * **Retry** (3.8): 8-bit sequence numbers 1..255 (0 reserved), Explicit Sequence Number in payload flits, Ack / Nak in NOP flits (Nak carries N-1, 255 for N = 1), retry buffer of 64
   flits, replay on Nak and on a replay timeout, duplicate / gap discard. **Sequence Number Handshake Phase** (item 1 of round 3; UCIe 4.0 3.8 and 10.2.8 say the phase is performed "as with
   PCIe" at every FDI Active entry, PCIe Base 6.0 4.2.3.4.2.1.2 defines it): after FDI Active (the first time and after every return of the RDI from Retrain, so after an L1 exit and after

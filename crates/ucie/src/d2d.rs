@@ -139,6 +139,9 @@ pub const ADV_PCIE: u64 = 1 << 3;
 pub const ADV_STREAM: u64 = 1 << 4;
 pub const ADV_RETRY: u64 = 1 << 5;
 pub const ADV_STACK0: u64 = 1 << 7;
+/// {AdvCap.Adapter} bit 6 "Multi_Protocol_Enable" and bit 8 "Stack1_Enable" (Table 7-10): two stacks multiplexed over one Adapter (UCIe 4.0 3.1).
+pub const ADV_MULTI: u64 = 1 << 6;
+pub const ADV_STACK1: u64 = 1 << 8;
 /// {FinCap.Adapter} data bits: the protocol bits and Retry as in AdvCap, the flit format at [23:27], Management Transport at [31].
 pub const FIN_68B: u64 = 1 << 23;
 pub const FIN_STD_END: u64 = 1 << 24;
@@ -153,8 +156,10 @@ pub const FIN_MGMT: u64 = 1 << 31;
 pub fn resolve(a: u64, b: u64) -> u64 {
     let c = a & b;
     let proto = if c & ADV_STREAM != 0 { ADV_STREAM } else if c & ADV_PCIE != 0 { ADV_PCIE } else { 0 };
+    // 3.2.1.2: both stacks are enabled when both partners advertise Multi_Protocol_Enable (3.1: mutually exclusive with Raw Format); otherwise Stack 0 is selected
+    let stacks = if c & ADV_MULTI != 0 && c & ADV_STACK0 != 0 && c & ADV_STACK1 != 0 && c & ADV_RAW == 0 { ADV_MULTI | ADV_STACK0 | ADV_STACK1 } else { c & ADV_STACK0 };
     if c & ADV_RAW != 0 {
-        return proto | ADV_RAW | (c & ADV_STACK0);
+        return proto | ADV_RAW | stacks;
     }
     // Table 3-10 (Streaming): Format 6 has the highest priority, then Format 4 over Format 3, then Format 2, Format 5 the lowest; Table 3-9 (PCIe): Format 3 (or 2 for 68B)
     let fmt = if proto != ADV_PCIE && c & FIN_LATOPT_OPT != 0 {
@@ -170,7 +175,34 @@ pub fn resolve(a: u64, b: u64) -> u64 {
     } else {
         0
     };
-    proto | (c & ADV_RETRY) | (c & ADV_STACK0) | fmt
+    proto | (c & ADV_RETRY) | stacks | fmt
+}
+
+/// The payload pattern base of the Protocol Layer stub of stack `stack` for sequence number `seq` (defined here: stack 1 uses the bitwise complement pattern 0x5a so that a flit
+/// routed to the wrong stack is recognised from its payload).
+pub fn stub_base(stack: u8, seq: u8) -> u8 {
+    if stack == 1 { seq ^ 0x5a } else { seq }
+}
+
+/// Defects of the stack multiplexer for the negative tests and fault runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StackFlt {
+    /// Once, from the 60th flit on, a payload flit of the same stack as the flit before it is sent (UC-ST1).
+    NoNop,
+    /// The first payload flit carries the Stack Identifier 1 but the payload of Stack 0 (UC-ST4).
+    Misroute,
+    /// A {LinkMgmt.Adapter1.Req.Active} message is sent although Stack 1 was not negotiated (UC-ST3).
+    Stack1Msg,
+}
+
+/// FDI bring-up state of Stack 1 (the Stack Mux keeps independent Link state machines per stack, 3.1).
+#[derive(Clone, Copy, Debug, Default)]
+struct S1 {
+    peer_req: bool,
+    peer_req_tk: u64,
+    rsp_sent: bool,
+    rsp_rx: bool,
+    req_sent: bool,
 }
 
 /// The flit format number (Table 3-6) of a resolved capability word: 1 Raw, 2 68B, 3 Standard 256B End Header, 4 Standard 256B Start Header, 5 Latency-Optimized without Optional
@@ -225,7 +257,8 @@ pub enum Lsm {
 #[derive(Debug)]
 struct RetryTx {
     next: u8,
-    window: VecDeque<(u8, Vec<u8>)>,
+    /// (sequence number, payload, stack identifier) of the unacknowledged payload flits; the Tx Retry buffer is shared by the stacks (3.8).
+    window: VecDeque<(u8, Vec<u8>, u8)>,
     replay: Option<usize>,
 }
 
@@ -276,6 +309,10 @@ pub struct Counters {
     pub acks_tx: u64,
     pub replays: u64,
     pub discards: u64,
+    /// NOP flits inserted by the stack multiplexer, payload flits sent / received per stack.
+    pub nop_ins: u64,
+    pub stack_tx: [u64; 2],
+    pub stack_rx: [u64; 2],
 }
 
 /// Defects of the Format 1 / Format 2 transmitter for the negative tests and fault runs; each carries the ordinal of the flit / PDS token / word it hits.
@@ -489,6 +526,13 @@ pub struct Adapter {
     pub shp: Shp,
     /// The byte layout of the resolved 256B format (Formats 3 .. 6), once the parameters are exchanged.
     pub lay: Option<Layout>,
+    /// Stack multiplexing (Multi_Protocol_Enable negotiated): the stack of the flit sent last when it was a payload flit, round robin pointer, Stack 1 FDI bring-up, defect.
+    pub mux: bool,
+    last_stack: Option<u8>,
+    rr: u8,
+    s1: S1,
+    pub flt_stack: Option<StackFlt>,
+    flt_stack_done: bool,
     pub flt_shp: Option<ShpFlt>,
     flt_shp_done: bool,
     pub shp_exits: u64,
@@ -587,6 +631,12 @@ impl Adapter {
             pds_seen: 0,
             shp: Shp::default(),
             lay: None,
+            mux: false,
+            last_stack: None,
+            rr: 0,
+            s1: S1::default(),
+            flt_stack: None,
+            flt_stack_done: false,
             flt_shp: None,
             flt_shp_done: false,
             shp_exits: 0,
@@ -594,6 +644,22 @@ impl Adapter {
             shp_retrain: false,
             prev_rdi: RDI_RESET,
         }
+    }
+
+    /// This Adapter also advertises Multi_Protocol_Enable and Stack1_Enable: two identical Streaming stacks multiplexed over the Adapter (3.1).
+    pub fn with_mux(mut self) -> Adapter {
+        self.adv |= ADV_MULTI | ADV_STACK1;
+        self
+    }
+
+    /// Stacks enabled (1, or 2 once Multi_Protocol_Enable was negotiated).
+    pub fn nst(&self) -> u64 {
+        if self.mux { 2 } else { 1 }
+    }
+
+    /// Payload flits a batch sends over all enabled stacks.
+    fn tot(&self) -> u64 {
+        self.total * self.nst()
     }
 
     /// Retry is enabled and the format has flits with sequence numbers (not Raw Format): the Sequence Number Handshake Phase applies.
@@ -616,7 +682,7 @@ impl Adapter {
 
     /// The traffic of the current batch is through (sent, acknowledged, received).
     pub fn batch_done(&self) -> bool {
-        self.is_active() && self.cnt.payload_tx >= self.total && self.tx.window.is_empty() && self.txq.is_empty() && self.cnt.payload_rx_ok >= self.total
+        self.is_active() && self.cnt.payload_tx >= self.tot() && self.tx.window.is_empty() && self.txq.is_empty() && self.cnt.payload_rx_ok >= self.tot()
     }
 
     fn send_msg(phy: &mut Phy, name: &str, info: u16, data: Option<u64>) {
@@ -652,6 +718,11 @@ impl Adapter {
                     self.peer_req_tk = self.tk;
                 }
                 "LinkMgmt.Adapter0.Rsp.Active" => self.rsp_rx = true,
+                "LinkMgmt.Adapter1.Req.Active" => {
+                    self.s1.peer_req = true;
+                    self.s1.peer_req_tk = self.tk;
+                }
+                "LinkMgmt.Adapter1.Rsp.Active" => self.s1.rsp_rx = true,
                 _ => {}
             }
         }
@@ -686,6 +757,7 @@ impl Adapter {
                     self.fin = resolve(self.adv, pa);
                     self.fmt = fmt_of(self.fin);
                     self.lay = flit256::layout(self.fmt, Class::Stream);
+                    self.mux = self.fin & ADV_MULTI != 0;
                     self.rx2.retry = self.fin & ADV_RETRY != 0;
                     // Streaming: no {FinCap.Adapter} is exchanged, each side resolves from the two AdvCaps (3.2.1.2, Table 3-10)
                     if self.fin & ADV_STREAM == 0 || self.flt_fin.is_some() {
@@ -701,6 +773,10 @@ impl Adapter {
                     // FDI bring-up: the Protocol Layer stub requests Active at once
                     Self::send_msg(phy, "LinkMgmt.Adapter0.Req.Active", 0, None);
                     self.req_sent = true;
+                    if self.mux || self.flt_stack == Some(StackFlt::Stack1Msg) {
+                        Self::send_msg(phy, "LinkMgmt.Adapter1.Req.Active", 0, None);
+                        self.s1.req_sent = true;
+                    }
                     self.lsm = Lsm::Bringup;
                 }
             }
@@ -709,7 +785,12 @@ impl Adapter {
                     Self::send_msg(phy, "LinkMgmt.Adapter0.Rsp.Active", 0, None);
                     self.rsp_sent = true;
                 }
-                if self.rsp_sent && self.rsp_rx && self.req_sent {
+                if self.mux && self.s1.peer_req && !self.s1.rsp_sent && self.tk > self.s1.peer_req_tk {
+                    Self::send_msg(phy, "LinkMgmt.Adapter1.Rsp.Active", 0, None);
+                    self.s1.rsp_sent = true;
+                }
+                let s1_up = !self.mux || (self.s1.rsp_sent && self.s1.rsp_rx && self.s1.req_sent);
+                if self.rsp_sent && self.rsp_rx && self.req_sent && s1_up {
                     self.lsm = Lsm::Active;
                     self.shp_start();
                 }
@@ -723,7 +804,7 @@ impl Adapter {
     fn reinit(&mut self) {
         let keep = (self.adv, self.total, std::mem::take(&mut self.cnt), std::mem::take(&mut self.pm_plan), self.pm_stage, self.pm_phase, self.pm_req, self.pm_t0, self.batch, self.pm_rounds);
         let (tk, fdi_ov) = (self.tk, self.fdi_ov);
-        let (flt2, stub_gap, fmt_adv, flt_shp, shp_x) = (self.flt2, self.stub_gap, self.adv, self.flt_shp, (self.shp_exits, self.shp_timeouts));
+        let (flt2, stub_gap, fmt_adv, flt_shp, shp_x, flt_stack) = (self.flt2, self.stub_gap, self.adv, self.flt_shp, (self.shp_exits, self.shp_timeouts), self.flt_stack);
         let reg_results = std::mem::take(&mut self.reg_results);
         *self = Adapter::with_format(keep.1, fmt_of(fmt_adv));
         self.adv = keep.0;
@@ -737,6 +818,7 @@ impl Adapter {
         self.pm_rounds = keep.9;
         self.flt2 = flt2;
         self.flt_shp = flt_shp;
+        self.flt_stack = flt_stack;
         (self.shp_exits, self.shp_timeouts) = shp_x;
         self.stub_gap = stub_gap;
         self.reg_results = reg_results;
@@ -928,35 +1010,86 @@ impl Adapter {
             i = 1;
             self.flt_replay_skip = false;
         }
-        if let Some((s, p)) = self.tx.window.get(i).cloned() {
+        if let Some((s, p, st)) = self.tx.window.get(i).cloned() {
+            if self.mux_blocks(st) {
+                // 3.1: "When Flits are transmitted from the Retry Buffer, it is required to insert NOP Flits as needed to avoid sending consecutive Flits from the same Protocol stack"
+                return Some(self.mux_nop());
+            }
             self.tx.replay = Some(i + 1);
             self.cnt.replays += 1;
-            return Some(Pick::Flit(p, self.pay_hdr(s)));
+            let mut h = self.pay_hdr(s);
+            h.stack = st == 1;
+            return Some(Pick::Flit(p, h));
         }
         self.tx.replay = None;
         None
     }
 
-    /// A new payload flit from the Protocol Layer stub, when the retry window and the stub allow one.
-    fn new_payload(&mut self) -> Option<Pick> {
-        if self.cnt.payload_tx < self.total && self.tx.window.len() < RETRY_WINDOW && self.stub_ready() {
-            let mut s = self.tx.next;
-            if self.flt_skip_seq_at == Some(self.cnt.payload_tx) {
-                s = next_seq(s);
-                self.tx.next = s;
-            }
-            self.tx.next = next_seq(s);
-            let n = self.plen();
-            let p: Vec<u8> = (0..n).map(|j| stub_byte(s, j)).collect();
-            self.tx.window.push_back((s, p.clone()));
-            self.cnt.payload_tx += 1;
-            return Some(Pick::Flit(p, self.pay_hdr(s)));
-        }
-        None
+    /// The stack multiplexer must not send a flit of `stack` right after a flit of `stack` (3.1).
+    fn mux_blocks(&self, stack: u8) -> bool {
+        self.mux && self.last_stack == Some(stack) && !(self.flt_stack == Some(StackFlt::NoNop) && !self.flt_stack_done && self.cnt.flits_tx >= 60)
     }
 
-    /// Choose the next flit to send, if any.
+    /// A NOP flit the stack multiplexer inserts (it bypasses the Tx Retry buffer): an Ack flit with the last good sequence number (0: no Ack).
+    fn mux_nop(&mut self) -> Pick {
+        self.cnt.nop_ins += 1;
+        let (p, h) = self.ctl_flit(AN_ACK, self.rx_last_good);
+        Pick::Flit(p, h)
+    }
+
+    /// A new payload flit from a Protocol Layer stub, when the retry window and the stub allow one. With two stacks the arbitration is round robin per flit (3.1: "round robin
+    /// arbitration between the Protocol Layers"); a stack that would follow itself is replaced by the other one, or by a NOP flit when the other has nothing to send.
+    fn new_payload(&mut self) -> Option<Pick> {
+        if self.cnt.payload_tx >= self.tot() || self.tx.window.len() >= RETRY_WINDOW || !self.stub_ready() {
+            return None;
+        }
+        let want = |a: &Adapter, st: u8| a.cnt.stack_tx[usize::from(st)] < a.total;
+        // the defect NoNop picks the stack of the flit sent last once
+        let order = match (self.mux, self.last_stack) {
+            (true, Some(l)) if self.flt_stack == Some(StackFlt::NoNop) && !self.flt_stack_done && self.cnt.flits_tx >= 60 => [l, 1 - l],
+            (true, _) => [self.rr, 1 - self.rr],
+            _ => [0, 0],
+        };
+        let stack = order.into_iter().find(|&st| want(self, st) && !self.mux_blocks(st));
+        let Some(stack) = stack else {
+            // nothing but a stack that just sent: insert a NOP flit so that the Link does not carry consecutive flits of one stack
+            return if order.into_iter().any(|st| want(self, st)) { Some(self.mux_nop()) } else { None };
+        };
+        let mut s = self.tx.next;
+        if self.flt_skip_seq_at == Some(self.cnt.payload_tx) {
+            s = next_seq(s);
+            self.tx.next = s;
+        }
+        self.tx.next = next_seq(s);
+        if self.mux && self.last_stack == Some(stack) {
+            self.flt_stack_done = true;
+        }
+        let base = stub_base(stack, s);
+        let p: Vec<u8> = (0..self.plen()).map(|j| stub_byte(base, j)).collect();
+        self.tx.window.push_back((s, p.clone(), stack));
+        self.cnt.payload_tx += 1;
+        self.cnt.stack_tx[usize::from(stack)] += 1;
+        self.rr = 1 - stack;
+        let mut h = self.pay_hdr(s);
+        h.stack = stack == 1;
+        if self.flt_stack == Some(StackFlt::Misroute) && !self.flt_stack_done {
+            // the first payload flit: Stack Identifier 1, payload of Stack 0
+            self.flt_stack_done = true;
+            h.stack = true;
+        }
+        Some(Pick::Flit(p, h))
+    }
+
+    /// Choose the next flit to send, if any; remembers the stack of a payload flit (a NOP flit ends the adjacency).
     fn pick(&mut self) -> Option<Pick> {
+        let r = self.pick_inner();
+        if let Some(Pick::Flit(_, h)) = &r {
+            self.last_stack = if h.is_nop() { None } else { Some(u8::from(h.stack)) };
+        }
+        r
+    }
+
+    fn pick_inner(&mut self) -> Option<Pick> {
         if self.shp.on {
             return self.pick_shp();
         }
@@ -1059,7 +1192,7 @@ impl Adapter {
     /// Free the retry buffer up to and including sequence number `upto`.
     fn release(&mut self, upto: u8) {
         let mut n = 0;
-        while let Some((s, _)) = self.tx.window.front() {
+        while let Some((s, _, _)) = self.tx.window.front() {
             if seq_dist(*s, upto) >= 128 {
                 break;
             }
@@ -1094,7 +1227,7 @@ impl Adapter {
         let (b0, b1) = lay.header(f);
         let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
         let pay = lay.payload(f);
-        self.rx_hdr(h, &|s| pay.iter().enumerate().all(|(j, b)| *b == stub_byte(s, j)));
+        self.rx_hdr(h, &|s, st| pay.iter().enumerate().all(|(j, b)| *b == stub_byte(stub_base(st, s), j)));
     }
 
     fn on_flit2(&mut self, f: &[u8; F2_FLIT]) {
@@ -1104,18 +1237,18 @@ impl Adapter {
         }
         let h2 = fmt2::parse2(f);
         let h = Hdr { pid: h2.pid, stack: h2.stack, dlp_kind: false, ftype: FT_PAYLOAD, an: h2.an, seq: h2.seq };
-        self.rx_hdr(h, &|s| (0..F2_PAYLOAD).all(|j| f[2 + j] == stub_byte(s, j)));
+        self.rx_hdr(h, &|s, st| (0..F2_PAYLOAD).all(|j| f[2 + j] == stub_byte(stub_base(st, s), j)));
     }
 
     /// A good flit (CRC passed): Ack / Nak handling and the sequence number check; `payload_ok(s)` compares the payload with the stub's bytes of sequence number `s`.
-    fn rx_hdr(&mut self, h: Hdr, payload_ok: &dyn Fn(u8) -> bool) {
+    fn rx_hdr(&mut self, h: Hdr, payload_ok: &dyn Fn(u8, u8) -> bool) {
         if h.is_nop() {
             match h.an {
-                AN_ACK => {
+                AN_ACK if h.seq != 0 => {
                     self.release(h.seq);
                     self.replay_timer = 0;
                 }
-                AN_NAK => {
+                AN_NAK if h.seq != 0 => {
                     self.cnt.naks_rx += 1;
                     // S = N - 1: everything up to S is acknowledged, replay from N
                     self.release(h.seq);
@@ -1136,8 +1269,9 @@ impl Adapter {
         }
         self.shp.rx_expl |= h.seq != 0;
         if h.seq == self.rx_exp {
-            if payload_ok(h.seq) {
+            if payload_ok(h.seq, u8::from(h.stack)) {
                 self.cnt.payload_rx_ok += 1;
+                self.cnt.stack_rx[usize::from(h.stack)] += 1;
             } else {
                 self.cnt.payload_bad += 1;
             }

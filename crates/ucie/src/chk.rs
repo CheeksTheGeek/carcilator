@@ -197,6 +197,11 @@ struct Side {
     fin: Option<u64>,
     /// Sequence Number Handshake Phase of the flits this module transmits.
     hs: Hs,
+    /// The stack of the last flit this module sent when it was a payload flit (stack multiplexing: no consecutive flits of one stack).
+    last_stack: Option<u8>,
+    /// A 68B payload flit was seen since the last PDS token: a replay that starts at a stream offset other than 0 is then a missing PDS (UC-AD14); NOP flits that follow the PDS
+    /// (stack multiplexing inserts them in front of a replayed flit) do not count.
+    pay_since_pds: bool,
 }
 
 /// The Sequence Number Handshake Phase as observed at the pins (UCIe 4.0 3.8, 10.2.8; PCIe Base 6.0 4.2.3.4.2.1.2).
@@ -282,6 +287,8 @@ impl Side {
             adv: None,
             fin: None,
             hs: Hs::default(),
+            last_stack: None,
+            pay_since_pds: false,
         }
     }
 }
@@ -461,6 +468,10 @@ impl Checker {
             if st == S_ACTIVE {
                 // every ACTIVE entry is an FDI Active entry: the Sequence Number Handshake Phase starts
                 s.hs = Hs { on: true, ..Hs::default() };
+            }
+            if st == S_ACTIVE || st == S_RESET {
+                s.last_stack = None;
+                s.pay_since_pds = false;
             }
             s.prev_st = s.st;
             s.st = st;
@@ -876,6 +887,9 @@ impl Checker {
                 self.s[i].te_hs = true;
             }
             return;
+        }
+        if m.name.starts_with("LinkMgmt.Adapter1.") && !self.mux_on(i) {
+            self.report(Rule::StackMsg, format!("module {i}: `{}` although Stack 1 is not enabled", m.name));
         }
         match m.name {
             "AdvCap.Adapter" => {
@@ -1314,6 +1328,7 @@ impl Checker {
                 }
                 Ev2::Pds { hdr, body, .. } => {
                     self.pds_tokens += 1;
+                    self.s[i].pay_since_pds = false;
                     let (b0, b1) = (hdr[0], hdr[1]);
                     let seq = (b0 & 0xf) << 4 | (b1 & 0xf);
                     if b0 & 0x10 == 0 || b1 & 0xc0 != 0xc0 {
@@ -1353,8 +1368,26 @@ impl Checker {
         if !lay.rsvd_zero(f) || h.an == 3 || h.ftype == d2d::FT_TEST || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
             self.report(Rule::AdHeader, format!("module {i}: Format {} flit header / reserved bytes {b0:02x}{b1:02x}", lay.fmt));
         }
-        let zero = lay.payload(f).iter().all(|b| *b == 0);
+        let pay = lay.payload(f);
+        self.stack_route(i, h, &pay);
+        let zero = pay.iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, None);
+    }
+
+    /// Stack multiplexing is negotiated (Multi_Protocol_Enable and Stack 1 enabled).
+    fn mux_on(&self, i: usize) -> bool {
+        self.caps(i).is_some_and(|c| c & d2d::ADV_MULTI != 0 && c & d2d::ADV_STACK1 != 0)
+    }
+
+    /// UC-ST3: the payload of a payload flit is the pattern of the stack named by its header (checked when two stacks are enabled).
+    fn stack_route(&mut self, i: usize, h: Hdr, payload: &[u8]) {
+        if h.is_nop() || h.an != d2d::AN_EXPLICIT || h.ftype != d2d::FT_PAYLOAD || !self.mux_on(i) {
+            return;
+        }
+        let base = d2d::stub_base(u8::from(h.stack), h.seq);
+        if payload.iter().enumerate().any(|(j, b)| *b != d2d::stub_byte(base, j)) {
+            self.report(Rule::StackRoute, format!("module {i}: payload flit {} with Stack Identifier {} carries the other stack's payload", h.seq, u8::from(h.stack)));
+        }
     }
 
     /// A 68B flit of module `i`; `off` is the stream offset (bytes since the last 256B boundary) at which it started.
@@ -1367,6 +1400,7 @@ impl Checker {
             self.report(Rule::AdHdr2, format!("module {i}: Format 2 flit header {b0:02x}{b1:02x}"));
         }
         let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: false, ftype: d2d::FT_PAYLOAD, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
+        self.stack_route(i, h, &f[2..66]);
         let zero = f[2..66].iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, Some(off));
     }
@@ -1381,8 +1415,17 @@ impl Checker {
             self.report(Rule::MtFlit, format!("module {i}: Management flit"));
             return;
         }
-        if h.stack {
-            self.report(Rule::PrStack, format!("module {i}: Stack Identifier 1"));
+        let mux = self.mux_on(i);
+        if h.stack && !mux {
+            self.report(Rule::PrStack, format!("module {i}: Stack Identifier 1 although Stack 1 is not enabled"));
+        }
+        if mux {
+            // 3.1: no consecutive flits from the same protocol stack; a NOP flit (D2D Adapter protocol identifier) ends the adjacency
+            let st = u8::from(h.stack);
+            if !nop && self.s[i].last_stack == Some(st) {
+                self.report(Rule::StackAlternate, format!("module {i}: two consecutive flits of stack {st} (sequence number {})", h.seq));
+            }
+            self.s[i].last_stack = if nop { None } else { Some(st) };
         }
         self.shp_observe(i, h, nop);
         if nop {
@@ -1432,6 +1475,7 @@ impl Checker {
             // a replay flit: at or behind the Naked flit
             if let Some(o) = off
                 && o != 0
+                && s.pay_since_pds
             {
                 errs.push((Rule::PdsReplay, format!("replay of flit {} starts {o} bytes after a 256B boundary", h.seq)));
             }
@@ -1443,6 +1487,7 @@ impl Checker {
             s.nak_wait = None;
             s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
         }
+        s.pay_since_pds = true;
         for (r, m) in errs {
             self.report(r, format!("module {i}: {m}"));
         }

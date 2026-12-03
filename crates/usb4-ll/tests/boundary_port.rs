@@ -613,3 +613,120 @@ fn an_elt_recovery_is_ignored_unless_the_link_runs_at_gen_4_in_the_lanes_phase()
     assert!(q.b.rec.is_none());
     assert!(!q.b.log.iter().any(|(_, m)| m.contains("ELT_Recovery rx")));
 }
+
+// ---- Training timers and the De-skew Buffer at their exact thresholds -------------------------------------------------------------------------------------------
+
+fn g3_training() -> Pair {
+    let (a, b) = g3_cfgs(20);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(|p| p.a.lane[0].st == AdapterState::Training && p.a.phase == usb4_ll::port::Phase::Lanes, 8 * MS), "{}", p.dump());
+    p.a.t_now = p.a.t_now.max(10 * SEC);
+    p
+}
+
+fn aborted(p: &Pair) -> bool {
+    p.a.log.iter().any(|(_, m)| m.contains("tTrainingAbort expired"))
+}
+
+#[test]
+fn the_training_abort_timers_run_only_in_training_with_the_timer_started_and_no_cl0s_exit() {
+    // (lane 0 state, entered Training at, CL0s exit running) -> does tTrainingAbort fire
+    let cases = [
+        (AdapterState::Training, 1u64, 0u8, true),
+        (AdapterState::Training, 0, 0, false), // the timer is not running
+        (AdapterState::Training, 1, 1, false), // a CL0s exit is running
+        (AdapterState::Cl1, 1, 0, false),      // lane 0 is not in Training
+    ];
+    for (st, enter, x0s, fires) in cases {
+        let mut p = g3_training();
+        p.a.lane[0].st = st;
+        p.a.clx.x0s = x0s;
+        p.a.test_train_timers(enter, 0, true);
+        assert_eq!(aborted(&p), fires, "{st:?} enter {enter} x0s {x0s}");
+        assert_eq!(p.a.disconnects > 0, fires);
+    }
+}
+
+#[test]
+fn the_training_abort_timers_expire_at_exactly_their_time() {
+    for (from_cld, t) in [(true, T_TRAINING_ABORT1_MIN), (false, T_TRAINING_ABORT2_MIN)] {
+        let mut p = g3_training();
+        let lim = p.a.cfg.scaled(t);
+        let now = p.a.t_now;
+        p.a.test_train_timers(now - lim + 1, 0, from_cld);
+        assert!(!aborted(&p), "from_cld {from_cld}: one ps early");
+        p.a.test_train_timers(now - lim, 0, from_cld);
+        assert!(aborted(&p), "from_cld {from_cld}: at the time");
+        // the defects: the abort is never sent, or a quarter of the time too early
+        let mut q = g3_training();
+        let now = q.a.t_now;
+        q.a.cfg.fault = fault::NO_ABORT;
+        q.a.test_train_timers(now - 10 * lim, 0, from_cld);
+        assert!(!aborted(&q));
+        let mut r = g3_training();
+        let now = r.a.t_now;
+        r.a.cfg.fault = fault::ABORT_EARLY;
+        r.a.test_train_timers(now - lim / 4, 0, from_cld);
+        assert!(aborted(&r));
+        let mut s = g3_training();
+        let now = s.a.t_now;
+        s.a.cfg.fault = fault::ABORT_EARLY;
+        s.a.test_train_timers(now - lim / 4 + 1, 0, from_cld);
+        assert!(!aborted(&s));
+    }
+}
+
+#[test]
+fn the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld() {
+    let mut p = g3_training();
+    let te = p.a.cfg.t_training_error;
+    let now = p.a.t_now;
+    p.a.test_train_timers(now, now - te + 1, false);
+    assert_eq!(p.a.te_count, 0, "one ps early");
+    p.a.test_train_timers(now, now - te, false);
+    assert_eq!(p.a.te_count, 1, "at the time");
+    // from CLd there is no Timeout Error (tTrainingAbort1 is the only timer)
+    let mut q = g3_training();
+    let now = q.a.t_now;
+    q.a.test_train_timers(now, now - 10 * te, true);
+    assert_eq!(q.a.te_count, 0);
+}
+
+#[test]
+fn the_deskew_buffer_error_needs_a_skew_larger_than_the_buffer() {
+    let skew = |fa: u32, ps: u64| {
+        let (mut a, b) = g3_cfgs(20);
+        a.fault = fa;
+        let mut p = Pair::new(a, b);
+        assert!(p.run_until(|p| p.a.lane[0].st == AdapterState::Training, 8 * MS));
+        let t = p.a.t_now.max(1 * SEC);
+        p.a.t_now = t;
+        p.a.test_deskew_note(0, 2);
+        p.a.t_now = t + ps;
+        p.a.test_deskew_note(1, 2);
+        p.a.dbe_count
+    };
+    let buf = g3_cfgs(20).0.deskew_buf_ps;
+    assert_eq!(skew(0, buf), 0, "a skew equal to the buffer is absorbed");
+    assert_eq!(skew(0, buf + 1), 1);
+    // the defect DESKEW_SMALL: a buffer of 20 ns
+    assert_eq!(skew(fault::DESKEW_SMALL, 20 * NS), 0);
+    assert_eq!(skew(fault::DESKEW_SMALL, 20 * NS + 1), 1);
+    assert_eq!(skew(fault::DESKEW_SMALL, 19 * NS + 500), 0);
+    assert_eq!(skew(fault::DESKEW_SMALL, 20 * NS + 500), 1);
+}
+
+#[test]
+fn the_gen_2_3_training_timers_do_not_run_at_gen_4_or_in_tx_compliance() {
+    let mut p = g3_training();
+    p.a.gn = Gen::G4;
+    p.a.test_train_timers(1, 0, true);
+    assert!(!aborted(&p), "Gen 4 has its own timers");
+    let mut q = g3_training();
+    q.a.cfg.comp = Some(9);
+    q.a.test_train_timers(1, 0, true);
+    assert!(!aborted(&q), "a Port in TX Compliance mode does not train");
+    let mut r = g3_training();
+    r.a.test_train_timers(1, 0, true);
+    assert!(aborted(&r), "the same Port without either does");
+}

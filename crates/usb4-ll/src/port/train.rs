@@ -41,6 +41,21 @@ impl Port {
         }
     }
 
+    /// Test hook: set the Training timer state (entered Training at `enter`, SLOS1 seen at `slos1`, `from_cld`) and run the timers once at the current time.
+    #[doc(hidden)]
+    pub fn test_train_timers(&mut self, enter: u64, slos1: u64, from_cld: bool) {
+        self.train_t_enter = enter;
+        self.train_t_slos1 = slos1;
+        self.train_from_cld = from_cld;
+        self.train_timers();
+    }
+
+    /// Test hook: a De-skew Ordered Set arrived on lane `l` of an `n` lane Link at the current time.
+    #[doc(hidden)]
+    pub fn test_deskew_note(&mut self, l: usize, n: usize) {
+        self.deskew_note(l, n);
+    }
+
     /// A De-skew Ordered Set / Block arrived on lane `l` of a Symmetric Link at the current time: when every enabled lane has one, the lane-to-lane skew is known and
     /// a skew larger than the de-skew buffer is a De-skew Buffer Error (Table 4-67).
     pub(super) fn deskew_note(&mut self, l: usize, n: usize) {

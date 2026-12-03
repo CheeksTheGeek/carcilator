@@ -67,10 +67,12 @@ pub(crate) struct Ent {
     dc_reset: bool,
     /// belongs to a SKP ordered set (not counted for the SKP interval)
     pub(crate) skp: bool,
+    /// symbol 14 / 15 of a TS1 / TS2 sent by a transmitter that puts a re-timer's odd DC-balance pair there (`SymTx2::odd_dc`)
+    odd: bool,
 }
 
 pub(crate) fn ent(b: u8, ctl: bool, sc: Sc) -> Ent {
-    Ent { b, ctl, sc, cnt: false, mark: false, dc_reset: false, skp: false }
+    Ent { b, ctl, sc, cnt: false, mark: false, dc_reset: false, skp: false, odd: false }
 }
 
 /// The transmit side: a queue of units, scrambled when popped.
@@ -88,11 +90,14 @@ pub struct SymTx2 {
     want_off: bool,
     /// Fault injection: do not invalidate / DC-balance etc. is done by the MAC; here only the lane seed.
     pub seed: u32,
+    /// Send symbols 14 / 15 of every TS1 / TS2 as DFh / F7h whatever the balance calls for: what a SRIS re-timer's DC-balance insertion can produce (ECN TSx Symbols 14 & 15 No
+    /// Check; the scrambler and the running balance stay in step, receivers do not check these symbols).
+    pub odd_dc: bool,
 }
 
 impl Default for SymTx2 {
     fn default() -> Self {
-        SymTx2 { q: VecDeque::new(), scr: Scr2::new(SEED_LANE0), dc: 0, bal: 0, qpos: 0, ppos: 0, last_skp: false, scr_off: false, want_off: false, seed: SEED_LANE0 }
+        SymTx2 { q: VecDeque::new(), scr: Scr2::new(SEED_LANE0), dc: 0, bal: 0, qpos: 0, ppos: 0, last_skp: false, scr_off: false, want_off: false, seed: SEED_LANE0, odd_dc: false }
     }
 }
 
@@ -194,6 +199,7 @@ impl SymTx2 {
             let mut e = ent(b, true, sc);
             e.cnt = true;
             e.mark = i == 11;
+            e.odd = !tseq && self.odd_dc;
             self.ctl(e);
         }
     }
@@ -311,6 +317,11 @@ impl SymTx2 {
             Sc::Seed0 => ((!(self.scr.s >> 22) & 1) << 7) as u8 | ((self.scr.s >> 16) & 0x7f) as u8,
             Sc::Seed1 => (self.scr.s >> 8) as u8,
             Sc::Seed2 => self.scr.s as u8,
+        };
+        let wire = match (e.odd, e.sc) {
+            (true, Sc::Ts14) => 0xdf,
+            (true, Sc::Ts15) => 0xf7,
+            _ => wire,
         };
         if e.cnt {
             self.dc = (self.dc + omz(wire)).clamp(-511, 511);
@@ -532,22 +543,27 @@ impl SymRx2 {
                     (None, Some(c)) => (None, Some(c)),
                     _ => (None, None),
                 };
+                let mut dc = true;
                 for (i, e) in [(14usize, e14), (15, e15)] {
                     match e {
-                        Some(_) => {
+                        Some(v) => {
                             plain[i] = b[i];
                             self.scr.skip();
+                            dc &= b[i] == v;
                         }
-                        None => plain[i] = self.scr.byte(b[i]),
+                        None => {
+                            plain[i] = self.scr.byte(b[i]);
+                            dc &= plain[i] == id;
+                        }
                     }
                     self.dc = (self.dc + omz(b[i])).clamp(-511, 511);
                 }
-                // symbols 14 and 15 are not checked (ECN TSx Symbols14_15 No_Check)
+                // symbols 14 and 15 are not checked (ECN TSx Symbols14_15 No_Check): `ok` leaves them out, `dc` reports them
                 let ok = b.len() == 16 && plain[..4].iter().all(|&x| x == id) && plain[6..14].iter().all(|&x| x == id) && plain[4] == 0 && (!tseq || plain[5] == 0);
                 if tseq {
                     self.emit(t0, now, RxEv::Tseq { ok });
                 } else {
-                    self.emit(t0, now, RxEv::Ts { two: id == 0x2d, linkfn: plain[5], ok });
+                    self.emit(t0, now, RxEv::Ts { two: id == 0x2d, linkfn: plain[5], ok, dc });
                 }
             }
             _ => self.emit(t0, now, RxEv::Err(RxErr::UnknownK)),

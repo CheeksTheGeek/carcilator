@@ -10,6 +10,7 @@ use crate::hdr::*;
 use crate::lanes::LaneEv;
 use crate::mac::{G2_TICK_PS, Item, RxAny, TICK_PS, ms, us};
 use crate::neg::*;
+use crate::rev::Ecn;
 use crate::rules::Rule;
 use crate::sym::*;
 use periph::Violation;
@@ -135,17 +136,26 @@ pub struct CheckCfg {
     /// Extra time (ns) a device's response may take on this link because a hub sits between the tap and the device and forwards store-and-forward in both directions (10.7; the
     /// latency is implementation specific, `bHubHdrDecLat`): **defined here**, added to the 400 ns of `U3-X6`.
     pub resp_extra_ns: u64,
+    /// Direction `d` is sent by the port of a hub (README 7.48): a data packet header it re-sends after a link retry carries no payload (10.9.2.3, 7.2.4.1.12).
+    pub hub_ports: [bool; 2],
     /// Record the events a hub checker needs (`Checker::take_hub_events`).
     pub hub_events: bool,
     /// Payload errors (CRC-32) the channel is known to cause on this link: `U3-K4` is not reported for that many data packet payloads.
     pub payload_errors: u32,
+    /// Header packet CRC-16 errors the harness injected and declares (README 7.48): each is not reported as `U3-K1`.
+    pub header_errors: u32,
+    /// The revision of the specification the link is held to (`usb3::rev`): R1.0, R1.1 as printed, or the latest (default); copied across a line-rate change.
+    pub rev: crate::rev::Rev,
+    /// Gen 1x2: the number of re-timers each direction's sender detected in the presence announcement (index = sender: 0 downstream, 1 upstream; defined here: the harness tells the checker, the
+    /// announcement is not decoded); rule `U3-C7`.
+    pub retimers: [u8; 2],
 }
 
 impl CheckCfg {
     /// The configuration of a Gen 2x1 line with the specification values (`tseq_sets` can be scaled for short runs).
     pub fn gen2() -> CheckCfg {
         let k = |v: u64| v * TICK_PS / G2_TICK_PS;
-        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
+        CheckCfg { tseq_sets: 524_288, skp_limit: 2352, alt: None, auto: false, portcap_timeout: k(ms(20)), gen2: true, warm_class: k(ms(10)), treset: (k(ms(80)), k(ms(120))), treset_delay: (k(ms(18)), k(ms(50))), treset_end_slack: k(us(2)), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: k(ms(360)), compliance: false, comp_max: 8, act_timeout: k(ms(12)), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST, retimers: [0; 2] }
     }
 }
 
@@ -178,6 +188,14 @@ impl CheckCfg {
     }
 
     /// A checker that infers Gen 1 vs Gen 2 from the SCD / LBPM it observes. `gen1` and `gen2` carry the run's scaled limits of each rate.
+    /// The same configuration held to another revision of the specification (the other rate's configuration of an `auto` pair too).
+    pub fn with_rev(mut self, rev: crate::rev::Rev) -> CheckCfg {
+        self.rev = rev;
+        if let Some(a) = self.alt.take() {
+            self.alt = Some(Box::new(a.with_rev(rev)));
+        }
+        self
+    }
     pub fn auto(gen1: CheckCfg, gen2: CheckCfg) -> CheckCfg {
         CheckCfg { gen2: false, auto: true, alt: Some(Box::new(CheckCfg { gen2: true, auto: true, alt: None, ..gen2 })), ..gen1 }
     }
@@ -185,7 +203,7 @@ impl CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> Self {
-        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, payload_errors: 0 }
+        CheckCfg { tseq_sets: 65536, skp_limit: 1808, alt: None, auto: false, portcap_timeout: ms(20), gen2: false, warm_class: ms(10), treset: (ms(80), ms(120)), treset_delay: (ms(18), ms(50)), treset_end_slack: us(2), stream_eps: 0, stream_out_eps: 0, hub: false, iso_eps: 0, iso_out_eps: 0, iso_mps: 64, x2: false, poll_timeout: ms(360), compliance: false, comp_max: 8, act_timeout: ms(12), bert_channel_errors: 0, ux_exit_ps: crate::pm2::UX_EXIT_PS, resp_extra_ns: 0, hub_events: false, hub_ports: [false; 2], payload_errors: 0, header_errors: 0, rev: crate::rev::Rev::LATEST, retimers: [0; 2] }
     }
 }
 
@@ -236,6 +254,42 @@ struct Req {
     start: u64,
 }
 
+/// What the last unit of a direction was (the unit a SKP ordered set follows, rule `U3-C6`).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Unit {
+    #[default]
+    None,
+    Ts,
+    Lmp,
+    Tp,
+    Itp,
+    Dph,
+    Dpp,
+    Lc,
+    Idle,
+    Other,
+}
+
+/// A control transfer of the firmware status ECN under way (rule `U3-X11`): GET_FW_STATUS, SET_FW_STATUS or GET_DESCRIPTOR(BOS).
+struct FwReq {
+    /// 0 GET_FW_STATUS, 1 SET_FW_STATUS, 2 GET_DESCRIPTOR(BOS).
+    kind: u8,
+    wvalue: u16,
+    windex: u16,
+    wlength: u16,
+    data: Vec<u8>,
+    next: u8,
+    stalled: bool,
+}
+
+/// TS1 ordered sets one direction sent while the other port was still sending TS1 (rule `U3-T7`).
+#[derive(Clone, Copy, Default)]
+struct Tsx {
+    run: u32,
+    odd: bool,
+    flagged: bool,
+}
+
 struct Dir {
     rd: Rd,
     rd_free: bool,
@@ -261,6 +315,8 @@ struct Dir {
     /// Gen 2x2: consecutive lane ticks with a symbol on lane 0 only.
     lone: u32,
     expect_dpp: Option<(u64, Dph, bool)>,
+    /// A data packet header a hub port re-sent: its payload must not follow (U3-H12).
+    resend_dph: bool,
     // flow tracking with this direction as the sender
     adv_sent: bool,
     next_seq: u8,
@@ -273,6 +329,11 @@ struct Dir {
     ts_since_sync: u32,
     tseq_since_sync: u32,
     tseq_since_skp: u32,
+    /// TSEQ ordered sets since the last SKP OS of Polling.RxEQ or since the phase began (the R1.0 text: a SKP OS once every 128 of them).
+    skp_due: u32,
+    /// The last unit received from this direction, and the SKP ordered sets of the group that follows it (Gen 1: `U3-C6`, Gen 1x2: `U3-C7`).
+    unit: Unit,
+    skp_group: u32,
     after_sds: bool,
     saw_sds: bool,
     reset_run: u32,
@@ -324,6 +385,7 @@ impl Dir {
             y_flagged: false,
             lone: 0,
             expect_dpp: None,
+            resend_dph: false,
             adv_sent: false,
             next_seq: 0,
             unacked: VecDeque::new(),
@@ -334,6 +396,9 @@ impl Dir {
             ts_since_sync: 0,
             tseq_since_sync: 0,
             tseq_since_skp: 0,
+            skp_due: 0,
+            unit: Unit::None,
+            skp_group: 0,
             after_sds: false,
             saw_sds: false,
             reset_run: 0,
@@ -437,6 +502,10 @@ pub struct Checker {
     /// The Deferred bit of the header packet being judged, and the sequence number of the last IN data packet of each endpoint (`U3-S7`).
     pkt_df: bool,
     in_last: [Option<u8>; 16],
+    /// The TS1 run of each direction towards a port that still sends TS1 (rule `U3-T7`).
+    tsx: [Tsx; 2],
+    /// The group just decoded was a valid 8b/10b code group (not substituted by K28.4 for an invalid one).
+    code_valid: bool,
     bh_pend: Vec<BhPend>,
     pub(crate) pm2: crate::pm2::Pm2,
     neg: [NegDir; 2],
@@ -468,6 +537,7 @@ pub struct Checker {
     func_wake_en: bool,
     /// A GET_DESCRIPTOR(Configuration) control transfer in progress: wLength, the data returned so far, the next IN sequence number expected.
     cfg_get: Option<(u16, Vec<u8>, u8)>,
+    fw: Option<FwReq>,
     /// U1_ENABLE / U2_ENABLE set by the host (SET_FEATURE selector 48 / 49, device recipient; cleared by ClearFeature and by a reset).
     ux_en: [bool; 2],
     post_reset: bool,
@@ -485,7 +555,7 @@ pub struct Checker {
     /// Isochronous OUT endpoints: next expected sequence number of an open service interval.
     iso_out_open: [Option<u8>; 16],
     iso_pinged: [bool; 16],
-    ping_pend: Option<(u8, bool)>,
+    ping_pend: std::collections::VecDeque<(u8, bool)>,
     /// IN endpoints (index = ep) in flow control after an NRDY (ECN NRDY ERDY Behavior).
     in_fc: [bool; 16],
     /// The warm reset LFPS of the downstream port in progress or just ended: (start, end).
@@ -547,7 +617,7 @@ fn ps_of(t: u64, tick_ps: u64) -> u64 {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let (g, x2) = (cfg.gen2, cfg.x2);
-        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: None, in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16] }
+        Checker { hub_ev: Vec::new(), ep_addr: [0; 16], pm2: Default::default(), neg: [NegDir::default(), NegDir::default()], negotiated: None, negotiated_x2: false, applied: false, cfg, v: Vec::new(), d: [Dir::new(g, x2), Dir::new(g, x2)], ux: None, silent_after: None, lpma_t: None, func_wake_en: false, cfg_get: None, fw: None, ux_en: [false; 2], post_reset: false, allowed_addr: Vec::new(), sp: [Sps::Disabled; 16], so: [Spo::Disabled; 16], so_q: Default::default(), so_last_seq: [0; 16], iso_open: [None; 16], iso_ack: [None; 16], iso_out_open: [None; 16], iso_pinged: [false; 16], ping_pend: Default::default(), in_fc: [false; 16], warm: None, warm_echo: None, warm_echo_end: None, exit_t10: None, now: 0, symbols: [0; 2], attempts: [0; 2], u0_entries: 0, hp: [0; 2], max_seq: [0; 2], lcrd2: [0; 2], next_adv: 0, poll0: [None; 2], poll_last: [None; 2], poll_flagged: [false; 2], poll_done: [None; 2], ldm_prev: None, ldm_open: None, comp: CompSt { cp9_1: Cp9::with_seed(crate::gen2::SEED_LANE1), ..CompSt::default() }, lb_seen: false, lb_m: 0, g2l: Default::default(), bert: [BertDir::default(), BertDir::default()], lb_exit: None, bcnt_seen: 0, berc_seen: 0, bh_pend: Vec::new(), pkt_df: false, in_last: [None; 16], tsx: [Tsx::default(); 2], code_valid: true }
     }
 
     pub fn rule_set(&self) -> Vec<&'static str> {
@@ -740,6 +810,7 @@ impl Checker {
                     return;
                 }
                 let (mut dec, mut rd) = decode(g, self.d[dir].rd);
+                self.code_valid = !matches!(dec, Dec::Invalid);
                 if self.d[dir].rd_free {
                     // the first group after electrical idle may use either disparity (6.3.1.2 rule 1)
                     if !matches!(dec, Dec::Ok { .. }) {
@@ -1034,6 +1105,22 @@ impl Checker {
         if in_seq == 1 {
             self.flag(Rule::BertFormat, t, format!("{role}: a single K28.3 inside the BERT"));
             self.bert[dir].seq = 0;
+        }
+        if sym.k && sym.d == SUB && dir != self.lb_m {
+            // a Gen 1 slave in the 8b domain returns an invalid group of the master's stream as K28.4 (7.5.11.3.1, ECN Gen1 Passthrough Loopback): it is a corrupted BDAT symbol; at R1.0 the
+            // slave retransmits the groups unmodified, so a valid K28.4 is a substitution (an invalid group that came back as one is the channel's, already a decode error)
+            let substituted = self.code_valid && !self.cfg.rev.has(Ecn::Gen1Passthrough);
+            if substituted {
+                self.flag(Rule::LoopbackDomain, t, "the slave replaced a received code group by K28.4 (R1.0: it retransmits the received symbols unmodified)".into());
+            }
+            self.bert[dir].lfsr.step(0, false, true);
+            self.bert[dir].bdat += 1;
+            self.bert[dir].mism += 1;
+            if !substituted && self.bert[dir].mism > self.cfg.bert_channel_errors && !self.bert[dir].flagged_loop {
+                self.bert[dir].flagged_loop = true;
+                self.flag(Rule::BertLoop, t, format!("the slave sent {} BDAT symbols that differ from the sequence, the channel corrupted {}", self.bert[dir].mism, self.cfg.bert_channel_errors));
+            }
+            return true;
         }
         if sym.k {
             self.flag(Rule::BertFormat, t, format!("{role}: K symbol {:02x}h inside the BERT", sym.d));
@@ -1806,6 +1893,10 @@ impl Checker {
                 self.flag(Rule::WarmResetLfps, s, format!("Warm Reset LFPS of {} us", len * self.tick_ps() / 1_000_000));
             }
             self.warm = Some((s, Some(t)));
+            if self.cfg.hub_events {
+                let tp = self.tick_ps();
+                self.hub_ev.push(crate::hubchk::HubEv::Link { t: ps_of(s, tp), kind: crate::hubchk::LinkKind::WarmReset });
+            }
             // a Warm Reset takes the link out of any low power state (the upstream port proceeds with the exit handshake and then detects the reset, 6.9.2 note, 6.9.3)
             self.ux = None;
             self.pm2.u0(true);
@@ -1907,6 +1998,31 @@ impl Checker {
     // ---------------- events ----------------
     fn on_ev(&mut self, dir: usize, e: Ev) {
         let Ev { t0, t1, ev } = e;
+        let unit = match &ev {
+            RxEv::Ts { .. } => Some(Unit::Ts),
+            RxEv::Hp(b) => Some(match b.p.dw[0] & 0x1f {
+                TYPE_LMP => Unit::Lmp,
+                TYPE_TP => Unit::Tp,
+                TYPE_ITP => Unit::Itp,
+                TYPE_DP => Unit::Dph,
+                _ => Unit::Other,
+            }),
+            RxEv::Dpp { .. } => Some(Unit::Dpp),
+            RxEv::Lc { .. } => Some(Unit::Lc),
+            RxEv::Idle => Some(Unit::Idle),
+            RxEv::Tseq { .. } | RxEv::Sync { .. } | RxEv::Sds { .. } => Some(Unit::Other),
+            _ => None,
+        };
+        let prev = self.d[dir].unit;
+        if !matches!(ev, RxEv::Skp) && self.d[dir].skp_group > 0 {
+            self.end_skp_group(dir, t0);
+        }
+        if let Some(u) = unit {
+            self.d[dir].unit = u;
+        }
+        if self.d[dir].resend_dph && !matches!(ev, RxEv::Dpp { .. } | RxEv::Err(_)) {
+            self.d[dir].resend_dph = false;
+        }
         if self.d[dir].expect_dpp.is_some() && !matches!(ev, RxEv::Dpp { .. } | RxEv::Err(_)) {
             self.d[dir].expect_dpp.take();
             self.flag(Rule::DppFollowsDph, t0, "data packet header without its payload".into());
@@ -1934,7 +2050,7 @@ impl Checker {
                     self.g2l[1].active[dir] = true;
                 }
             }
-            RxEv::Ts { two, linkfn, ok } => {
+            RxEv::Ts { two, linkfn, ok, dc } => {
                 if !two && !self.bh_pend.is_empty() {
                     self.bh_ts1(dir, t0);
                 }
@@ -1970,6 +2086,21 @@ impl Checker {
                     }
                 }
                 self.on_training(dir, t0);
+                if self.cfg.gen2 && self.cfg.rev.has(Ecn::TsxNoCheck) {
+                    // U3-T7: TS1 ordered sets with odd symbols 14 / 15 are valid ones; the port that receives them goes on to TS2
+                    if two {
+                        self.tsx[1 - dir] = Tsx::default();
+                    } else if ok && self.d[1 - dir].act0.is_some() {
+                        let t = &mut self.tsx[dir];
+                        t.run += 1;
+                        t.odd |= !dc;
+                        if t.run > 8 + 16 && t.odd && !t.flagged {
+                            t.flagged = true;
+                            let n = t.run;
+                            self.flag(Rule::TsxIgnore, t0, format!("the {} port received {n} consecutive TS1 ordered sets (some with odd symbols 14 / 15) and still sends TS1", ["upstream", "downstream"][dir]));
+                        }
+                    }
+                }
                 // U3-T6: the TS1 train of one attempt (Polling.Active, Recovery.Active) ends with the first TS2 within 1.5 x the 12 ms timer
                 let tp = self.tick_ps();
                 if two {
@@ -2013,9 +2144,17 @@ impl Checker {
                     d.tseq_n = 0;
                     d.tseq_seen = true;
                     d.tseq_since_skp = 128;
+                    d.skp_due = 0;
                 }
                 d.tseq_n += 1;
                 d.tseq_since_skp += 1;
+                d.skp_due += 1;
+                if g2 && d.skp_due > 128 && !self.cfg.rev.has(Ecn::Gen2SkpRxEq) {
+                    // R1.0 (6.8.1): "A port shall transmit a SKP OS once every 128 TSEQ OS"; a SYNC OS delays the SKP OS but is no TSEQ OS, so the count is exact
+                    d.skp_due = 0;
+                    self.flag(Rule::SkpRxEq, t0, "no SKP ordered set within 128 TSEQ ordered sets (R1.0: once every 128)".into());
+                }
+                let d = &mut self.d[dir];
                 if g2 {
                     d.tseq_since_sync += 1;
                     if d.tseq_since_sync > 16384 {
@@ -2029,14 +2168,23 @@ impl Checker {
                 }
             }
             RxEv::Skp => {
+                if !self.cfg.gen2 && self.d[dir].phase == Ph::Active {
+                    if self.d[dir].skp_group == 0 && !self.cfg.rev.has(Ecn::Skp1x2Placement) && matches!(prev, Unit::Itp | Unit::Lc) {
+                        // 6.4.3.1 as printed (R1.0, R1.1): after a TS1, TS2, LMP, TP, data packet payload or logical idle; the ECN adds the other header packets and the link commands
+                        self.flag(Rule::SkpPlacement, t0, format!("SKP ordered set directly after {}", if prev == Unit::Itp { "an ITP" } else { "a link command" }));
+                    }
+                    self.d[dir].skp_group += 1;
+                }
                 let d = &mut self.d[dir];
                 d.y = 0;
                 d.y_flagged = false;
                 if self.cfg.gen2 {
                     // ECN "Gen 2 SKP OS Insertion in Polling.RxEQ": a SKP ordered set no more often than once every 128 TSEQ ordered sets
                     if d.phase == Ph::Tseq {
-                        let n = d.tseq_since_skp;
+                        // R1.0: exactly every 128, counted from the start of the phase; from the ECN on, no more often than every 128 (the first one may come at any time)
+                        let n = if self.cfg.rev.has(Ecn::Gen2SkpRxEq) { d.tseq_since_skp } else { d.skp_due };
                         d.tseq_since_skp = 0;
+                        d.skp_due = 0;
                         if n < 128 {
                             self.flag(Rule::SkpRxEq, t0, format!("SKP ordered set {n} TSEQ ordered sets after the previous one"));
                         }
@@ -2162,7 +2310,7 @@ impl Checker {
                 self.iso_open = [None; 16];
                 self.iso_ack = [None; 16];
                 self.iso_pinged = [false; 16];
-                self.ping_pend = None;
+                self.ping_pend.clear();
                 d.seen_ok = [false; 16];
                 d.next_seq = 0;
                 d.unacked.clear();
@@ -2191,7 +2339,11 @@ impl Checker {
         self.hp[dir] += 1;
         self.d[dir].last_act = t1;
         if !p.crc16_ok {
-            self.flag(Rule::Crc16, t0, "header packet CRC-16".into());
+            if self.cfg.header_errors > 0 {
+                self.cfg.header_errors -= 1;
+            } else {
+                self.flag(Rule::Crc16, t0, "header packet CRC-16".into());
+            }
         }
         if !p.crc5_ok {
             self.flag(Rule::Crc5Lcw, t0, "link control word CRC-5".into());
@@ -2241,7 +2393,8 @@ impl Checker {
         let m = self.smask();
         self.max_seq[dir] = self.max_seq[dir].max(seq);
         let d = &mut self.d[dir];
-        if d.unacked.contains(&seq) {
+        let resent = d.unacked.contains(&seq);
+        if resent {
             if !p.lcw.dl {
                 self.flag(Rule::Retry, t0, format!("re-sent header packet seq {seq} without the DL bit"));
             }
@@ -2293,6 +2446,7 @@ impl Checker {
                         self.on_deferred(dir, t0, &dph);
                     }
                 }
+                Pkt::Dp(_) if resent && self.cfg.hub_ports[dir] => self.d[dir].resend_dph = true,
                 Pkt::Dp(dph) => self.d[dir].expect_dpp = Some((t1, dph, good)),
                 _ if good => {
                     self.pkt_df = p.lcw.df;
@@ -2309,11 +2463,19 @@ impl Checker {
             let tp = self.tick_ps();
             self.hub_ev.push(crate::hubchk::HubEv::Dpp { dir, t0: ps_of(t0, tp), t1: ps_of(t1, tp), len: data.len(), good: crc_ok && !abort && !short, edb: abort, data: data.iter().copied().take(16).collect() });
         }
+        if self.d[dir].resend_dph {
+            self.d[dir].resend_dph = false;
+            // the payload of a re-sent data packet header: nothing (SuperSpeed) or a nullified payload (SuperSpeedPlus, DPPABORT without data), never the data again
+            if !(abort && data.is_empty()) {
+                self.flag(Rule::HubDppRetry, t0, format!("a hub port re-sent a data packet header and its payload of {} bytes (10.9.2.3: a hub shall not retransmit a DPP)", data.len()));
+            }
+            return;
+        }
         let Some((hp_t1, dph, good)) = self.d[dir].expect_dpp.take() else {
             self.flag(Rule::DppFollowsDph, t0, "data packet payload without a header".into());
             return;
         };
-        if self.cfg.gen2 && abort && crc_ok && data.len() == dph.len as usize {
+        if self.cfg.gen2 && abort && crc_ok && data.len() == dph.len as usize && self.cfg.rev.has(Ecn::SspNullDpp) {
             // partially nullified DPP: the CRC-32 field shall be invalidated (ECN "SSP partially nullified DPP CRC-32", 7.2.1.2.2)
             self.flag(Rule::NullCrc, t0, "partially nullified data packet payload with a valid CRC-32".into());
         }
@@ -2457,6 +2619,15 @@ impl Checker {
                     Lc::GoU2 => UxK::U2,
                     _ => UxK::U3,
                 };
+                if self.cfg.hub_events {
+                    let tp = self.tick_ps();
+                    let ux = match k {
+                        UxK::U1 => 1,
+                        UxK::U2 => 2,
+                        UxK::U3 => 3,
+                    };
+                    self.hub_ev.push(crate::hubchk::HubEv::Lgo { dir, t: ps_of(t0, tp), ux });
+                }
                 if k == UxK::U3 && dir == 1 {
                     self.flag(Rule::U3Entry, t0, "LGO_U3 sent by the upstream port".into());
                 }
@@ -2609,15 +2780,23 @@ impl Checker {
                 if dir == 1 && t.dir_in {
                     match t.sub {
                         SUB_NRDY => self.in_fc[e] = true,
+                        // the copy of the host's ACK with Retry that a hub sends back with the Deferred bit set: the retry is discarded as well (ECN NRDY ERDY Behavior)
+                        SUB_ACK if self.pkt_df && t.rty => self.in_fc[e] = true,
                         SUB_ERDY => self.in_fc[e] = false,
                         _ => {}
                     }
                 }
-                if dir == 0 && t.sub == SUB_ACK && t.dir_in && t.rty && self.in_fc[e] {
+                if dir == 0 && t.sub == SUB_ACK && t.dir_in && t.rty && self.in_fc[e] && self.cfg.rev.has(Ecn::NrdyErdy) {
                     self.flag(Rule::RetryAfterNrdy, t0, format!("ACK TP with Retry to IN endpoint {e} after its NRDY"));
                 }
                 if dir == 0 && t.sub == SUB_STATUS && t.ep == 0 {
                     self.end_cfg_get(t0);
+                    self.end_fw(t0);
+                }
+                if dir == 1 && t.sub == SUB_STALL && t.ep == 0 {
+                    if let Some(f) = self.fw.as_mut() {
+                        f.stalled = true;
+                    }
                 }
                 if dir == 0 {
                     // an ACK(Deferred) of a stream (DF set by a hub) is not answered by a data packet: the device proposes a stream again with an ERDY (8.12.1.4.2.4)
@@ -2653,6 +2832,19 @@ impl Checker {
                 }
                 if d.setup && dir == 0 {
                     self.end_cfg_get(t0);
+                    self.end_fw(t0);
+                    if let Some(sd) = &dpp {
+                        let (rt, rq) = (sd.first().copied().unwrap_or(0), sd.get(1).copied().unwrap_or(0));
+                        let kind = match (rt, rq) {
+                            (0x80, 0x1a) => Some(0),
+                            (0x00, 0x1b) => Some(1),
+                            (0x80, 6) if sd.get(3) == Some(&0x0f) => Some(2),
+                            _ => None,
+                        };
+                        if let (Some(kind), 8) = (kind, sd.len()) {
+                            self.fw = Some(FwReq { kind, wvalue: u16::from_le_bytes([sd[2], sd[3]]), windex: u16::from_le_bytes([sd[4], sd[5]]), wlength: u16::from_le_bytes([sd[6], sd[7]]), data: Vec::new(), next: 0, stalled: false });
+                        }
+                    }
                     if let Some(sd) = &dpp {
                         if sd.len() == 8 && sd[0] == 0x80 && sd[1] == 6 && sd[3] == 2 {
                             self.cfg_get = Some((u16::from_le_bytes([sd[6], sd[7]]), Vec::new(), 0));
@@ -2667,6 +2859,12 @@ impl Checker {
                             *next = (*next + 1) & 31;
                         }
                     }
+                    if let (Some(f), Some(data)) = (self.fw.as_mut(), &dpp) {
+                        if d.seq == f.next {
+                            f.data.extend_from_slice(data);
+                            f.next = (f.next + 1) & 31;
+                        }
+                    }
                 }
                 if d.setup && dir == 0 {
                     if let Some(sd) = &dpp {
@@ -2676,6 +2874,11 @@ impl Checker {
                         }
                         if sd.len() == 8 && sd[0] == 0x00 && sd[1] == 5 {
                             self.allowed_addr.push(sd[2] & 0x7f);
+                            // a device that is addressed afresh starts every endpoint afresh (a hub above it may have reset it with a Hot Reset the link checker did not see)
+                            for e in 0..16 {
+                                self.d[0].out_next[e] = None;
+                                self.d[0].in_expect[e] = None;
+                            }
                         }
                     }
                 }
@@ -2753,10 +2956,10 @@ impl Checker {
             self.flag(Rule::IsoOutNoHandshake, t0, format!("device TP sub-type {} for isochronous OUT endpoint {e}: isochronous transactions have no handshake", t.sub));
         }
         if dir == 0 && t.sub == SUB_PING {
-            self.ping_pend = Some((t.ep, t.dir_in));
+            self.ping_pend.push_back((t.ep, t.dir_in));
         }
         if dir == 1 && t.sub == SUB_PINGRESP {
-            match self.ping_pend.take() {
+            match self.ping_pend.pop_front() {
                 None => self.flag(Rule::PingResponse, t0, "PING_RESPONSE without a PING".into()),
                 Some((ep, d)) => {
                     if ep != t.ep || d != t.dir_in {
@@ -2877,6 +3080,53 @@ impl Checker {
     }
 
     /// End of a GET_DESCRIPTOR(Configuration) data stage: rules `U3-D1`..`U3-D4` on the bytes the device returned (9.4.3: the device returns min(wLength, size of the descriptor set)).
+    /// The control transfer of the firmware status ECN has ended (the next SETUP or the host's STATUS): the device answered it as the revision says (rule `U3-X11`).
+    fn end_fw(&mut self, t0: u64) {
+        let Some(f) = self.fw.take() else { return };
+        let has = self.cfg.rev.has(Ecn::FwUpdate);
+        let what = ["GET_FW_STATUS", "SET_FW_STATUS", "GET_DESCRIPTOR(BOS)"][f.kind as usize];
+        if f.kind == 2 {
+            // the BOS descriptor: its device capabilities (9.6.2); the FWStatus capability, type 11H, exists from the ECN on (reserved at R1.0)
+            let d = &f.data;
+            if f.stalled || d.len() < 5 || d[1] != 0x0f || (f.wlength as usize) < u16::from_le_bytes([d[2], d[3]]) as usize {
+                return;
+            }
+            let mut pos = d[0] as usize;
+            while pos + 3 <= d.len() {
+                let l = d[pos] as usize;
+                if l < 3 || pos + l > d.len() {
+                    return;
+                }
+                if d[pos + 1] == 0x10 && d[pos + 2] == 0x11 {
+                    if !has {
+                        self.flag(Rule::FwStatus, t0, "a BOS descriptor with a capability of type 11H (reserved in R1.0)".into());
+                    } else if l != 8 || d[pos + 3] != 1 || d[pos + 5..pos + 8] != [0, 0, 0] || d[pos + 4] & 0xfc != 0 {
+                        self.flag(Rule::FwStatus, t0, format!("FWStatus capability {:02x?} (8 bytes, bcdDescriptorVersion 1, bmAttributes bits 2..31 zero)", &d[pos..pos + l]));
+                    }
+                }
+                pos += l;
+            }
+            return;
+        }
+        let answered = !f.stalled;
+        let well_formed = if f.kind == 0 {
+            f.windex == 0 && ((f.wvalue == 0 && f.wlength == 1) || (f.wvalue == 1 && f.wlength == 32))
+        } else {
+            f.windex == 0 && f.wlength == 0 && f.wvalue <= 1
+        };
+        if !has && answered {
+            self.flag(Rule::FwStatus, t0, format!("{what} answered, not STALLed (request code reserved in R1.0)"));
+        } else if has && answered && !well_formed {
+            self.flag(Rule::FwStatus, t0, format!("{what} with wValue {:04x} wIndex {:04x} wLength {} answered, not STALLed", f.wvalue, f.windex, f.wlength));
+        } else if has && answered && f.kind == 0 {
+            if f.data.len() != f.wlength as usize {
+                self.flag(Rule::FwStatus, t0, format!("{what} answered with {} bytes for wLength {}", f.data.len(), f.wlength));
+            } else if f.wvalue == 0 && f.data[0] > 1 {
+                self.flag(Rule::FwStatus, t0, format!("GET_FW_STATUS update state {:02x} (00H disallowed, 01H allowed)", f.data[0]));
+            }
+        }
+    }
+
     fn end_cfg_get(&mut self, t0: u64) {
         let Some((wlen, data, _)) = self.cfg_get.take() else { return };
         if data.len() < 4 {
@@ -3269,6 +3519,24 @@ impl Checker {
         self.cfg.gen2
     }
 
+    /// The group of SKP ordered sets that followed a unit has ended (Gen 1x2, rule `U3-C7`).
+    fn end_skp_group(&mut self, dir: usize, t0: u64) {
+        let k = std::mem::take(&mut self.d[dir].skp_group);
+        if !self.cfg.x2 || self.cfg.gen2 {
+            return;
+        }
+        let n = self.cfg.retimers[dir] as u32;
+        let f = if self.cfg.rev.has(Ecn::Skp1x2Count) { 1 + n } else { n };
+        if f > 0 && (k % f != 0 || k > 4 * f) {
+            self.flag(Rule::SkpCountX2, t0, format!("{k} SKP ordered sets in a row with {n} re-timers (a multiple of {f}, at most {} expected)", 4 * f));
+        }
+    }
+
+    /// The revision of the specification the link is held to.
+    pub fn cfg_rev(&self) -> crate::rev::Rev {
+        self.cfg.rev
+    }
+
     /// Change the believed line rate at `t_ps`: the configuration of the other rate (`CheckCfg::alt`) is adopted whole, so scaled limits of a run survive and nothing is
     /// converted. Both directions' state restarts (the ports leave the LFPS-only phase together, README 8.11); violations and counters are kept.
     pub fn set_gen2(&mut self, gen2: bool, t_ps: u64) {
@@ -3276,9 +3544,15 @@ impl Checker {
             return;
         }
         let old_tick = self.tick_ps();
+        let rev = self.cfg.rev;
         let Some(mut next) = self.cfg.alt.take() else { return };
         next.alt = Some(Box::new(std::mem::take(&mut self.cfg)));
         self.cfg = *next;
+        // the revision the link is held to survives the rate change
+        self.cfg.rev = rev;
+        if let Some(a) = self.cfg.alt.as_mut() {
+            a.rev = rev;
+        }
         self.cfg.gen2 = gen2;
         // Compliance Mode keeps its last Ping.LFPS time across the rate change of CP8 -> CP9 and CP16 -> CP0, in ticks of the new rate
         self.comp.ping_end = self.comp.ping_end * old_tick / self.tick_ps();
@@ -3307,7 +3581,7 @@ impl Checker {
         self.pm2.u0(true);
         self.pm2.scr_bit = [false; 2];
         self.pm2.scr_off1 = false;
-        self.ping_pend = None;
+        self.ping_pend.clear();
         self.sp = [Sps::Disabled; 16];
         self.iso_open = [None; 16];
         self.iso_ack = [None; 16];

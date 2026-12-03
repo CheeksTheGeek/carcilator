@@ -157,9 +157,39 @@ fn cfg_set(eps: u8) -> Vec<u8> {
 }
 
 /// Run the negative for `rule`; returns the rule IDs the checker reported.
+/// The revision a rule's negative runs under: the latest text, except for a rule that only the older texts hold (U3-C6: the latest text allows a SKP ordered set after an ITP or a link command).
+fn rev_of(rule: Rule) -> usb3::rev::Rev {
+    match rule {
+        Rule::SkpPlacement => usb3::rev::Rev::R1_1,
+        _ => usb3::rev::Rev::LATEST,
+    }
+}
+
 fn neg(rule: Rule) -> (Vec<&'static str>, W) {
-    let mut w = W::new();
+    let mut w = W::with_rev(rev_of(rule));
     let ids = match rule {
+        Rule::SkpPlacement => {
+            w.to_u0();
+            // a SKP ordered set directly after an ITP (6.4.3.1 as printed lists TS1, TS2, LMP, TP, data packet payload and logical idle)
+            let s = w.hp(0, Pkt::Itp { ts: 1, corr: 0 });
+            w.tx[0].skp();
+            w.ack(0, s);
+            w.end()
+        }
+        Rule::DisabledExit => {
+            // a hub's upstream port that follows the R1.0 exit table leaves eSS.Disabled on a USB 2.0 bus reset; R1.1 has no such exit
+            use usb3::ess::{Ev, Kind};
+            return (common::ess_run(Kind::HubUfp, usb3::rev::Rev::BASE, usb3::rev::Rev::LATEST, &[(100, Ev::Usb2BusReset)]), w);
+        }
+        Rule::RetimerExit => {
+            // a re-timer that follows R1.0 (one timer, started when the handshake has completed at both receivers) starts Polling.RxEQ 20 us after the timer of the first port expired
+            let log = usb3::retimer::SpeedDetect { hs: [Some(0), Some(20_000_000)], scd2: [None; 2], bursts: [Some(5_000_000); 2] };
+            let mut c = usb3::retimer::RetimerChecker::new(usb3::rev::Rev::LATEST);
+            c.observe(&log, log.due(usb3::rev::Rev::BASE), 200_000_000);
+            return (c.rule_set(), w);
+        }
+        Rule::FwStatus => return (common::fw_run(true, true, &[common::fw_get(0, 1)], usb3::rev::Rev::LATEST), w),
+        Rule::SkpCountX2 => return (common::x2skp(usb3::rev::Rev::LATEST, 0, 1), w),
         Rule::DecodeError => {
             w.to_u0();
             w.corrupt[0] = Some(0);
@@ -363,6 +393,21 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             }
             w.flush();
             w.hp(0, tp(SUB_ACK, 1, true));
+            w.end()
+        }
+        Rule::HubDppRetry => {
+            w.c = usb3::checker::Checker::new(usb3::checker::CheckCfg { tseq_sets: common::TSEQ_SETS, hub_ports: [false, true], ..Default::default() });
+            w.to_u0();
+            let dph = Dph { addr: 5, ep: 1, dir_in: true, len: 4, ..Default::default() };
+            let rq = w.hp(0, Pkt::Tp(Tp { sub: SUB_ACK, addr: 5, ep: 1, dir_in: true, nump: 1, ..Default::default() }));
+            w.ack(0, rq);
+            let s = w.dp(1, dph, &[1, 2, 3, 4]);
+            w.flush();
+            w.lc(0, Lc::Lbad);
+            w.flush();
+            w.lc(1, Lc::Lrty);
+            w.hp_seq(1, Pkt::Dp(dph), s, true);
+            w.tx[1].dpp(&[1, 2, 3, 4], crc32(&[1, 2, 3, 4]), false);
             w.end()
         }
         Rule::Retry => {
@@ -644,7 +689,7 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
             so_tp(&mut w, SUB_NRDY, SID_PRIME, 0, 0, false);
             w.end()
         }
-        Rule::HubDelay | Rule::HubRoute | Rule::DownLinkStateChange | Rule::DeferredHeader | Rule::ItpRegen | Rule::PayloadAbort | Rule::PortReset => hubneg::run(rule),
+        Rule::HubDelay | Rule::HubRoute | Rule::DownLinkStateChange | Rule::DeferredHeader | Rule::ItpRegen | Rule::PayloadAbort | Rule::PortReset | Rule::PmTimer | Rule::ResetProp | Rule::StatusChange | Rule::RemoteWake | Rule::HeaderBuffer | Rule::SspArbitration => hubneg::run(rule),
         Rule::DeferredDepth => {
             // a deferred transaction packet (a hub is part of the topology) with Hub Depth 5
             iso_stream_cfg(&mut w);
@@ -834,10 +879,10 @@ fn neg(rule: Rule) -> (Vec<&'static str>, W) {
         }
         Rule::BlockHeader | Rule::SyncInterval | Rule::TsSymbols | Rule::SkpBlock | Rule::SdsOrder => return (gen2_neg(rule), w),
         Rule::ScdFormat | Rule::ScdEnd | Rule::ScdOrder | Rule::LbpmFormat | Rule::LbpmFields | Rule::CapMatch | Rule::NegRate => return (negneg::neg_rule(rule), w),
-        Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq | Rule::ScramblingMode => return (gen2neg::neg2(rule), w),
+        Rule::DphReplica | Rule::NullCrc | Rule::BlockAlign | Rule::SkpRxEq | Rule::ScramblingMode | Rule::TsxIgnore => return (gen2neg::neg2(rule), w),
         Rule::BhRecovery => return (bhneg::neg_rule(rule), w),
         Rule::LaneSkew | Rule::OsLanes | Rule::LaneSeed | Rule::ConfigLane | Rule::LaneHeader => return (lanesneg::neg_rule(rule), w),
-        Rule::BertFormat | Rule::BertData | Rule::BertCount | Rule::BertLoop | Rule::LoopExit | Rule::LoopBlocks | Rule::LoopSkp => return (loopneg::neg_rule(rule), w),
+        Rule::BertFormat | Rule::BertData | Rule::BertCount | Rule::BertLoop | Rule::LoopExit | Rule::LoopBlocks | Rule::LoopSkp | Rule::LoopbackDomain => return (loopneg::neg_rule(rule), w),
     };
     (ids, w)
 }

@@ -35,6 +35,12 @@ pub struct W2 {
 }
 
 impl W2 {
+    /// A writer whose checker holds the link to this revision of the specification (`usb3::rev`).
+    pub fn with_rev(rev: usb3::rev::Rev) -> W2 {
+        let mut w = W2::new();
+        w.c = Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, rev, ..CheckCfg::gen2() });
+        w
+    }
     pub fn new() -> W2 {
         W2 {
             c: Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, ..CheckCfg::gen2() }),
@@ -303,6 +309,11 @@ pub fn neg2(rule: Rule) -> Vec<&'static str> {
             w.run(40);
             w.end()
         }
+        Rule::TsxIgnore => {
+            w.tx[0].odd_dc = true;
+            tsx_stream(&mut w, 40, None);
+            w.end()
+        }
         Rule::SkpRxEq => {
             w.tx[0].sync();
             w.tx[0].tseq();
@@ -318,6 +329,23 @@ pub fn neg2(rule: Rule) -> Vec<&'static str> {
         w.show();
     }
     ids
+}
+
+/// `n` TS1 ordered sets of the downstream port (symbols 14 / 15 as `tx[0].odd_dc` says) towards an upstream port that sends TS1 itself and, when `ts2_after` is `Some(k)`,
+/// goes on to TS2 after `k` of them (a SYNC ordered set every 16, as Gen 2 training needs).
+pub fn tsx_stream(w: &mut W2, n: u32, ts2_after: Option<u32>) {
+    w.tx[1].sync();
+    w.tx[1].ts(false, 0);
+    w.tx[0].sync();
+    for i in 0..n {
+        if i % 16 == 15 {
+            w.tx[0].sync();
+            w.tx[1].sync();
+        }
+        w.tx[0].ts(false, 0);
+        w.tx[1].ts(ts2_after.is_some_and(|k| i >= k), 0);
+    }
+    w.flush();
 }
 
 impl W2 {

@@ -97,6 +97,10 @@ impl TxAny {
     pub fn dpp(&mut self, d: &[u8], crc: u32, abort: bool) {
         if self.x2 && self.gen2 { self.lt2.dpp(d, crc, abort) } else if self.x2 { self.lt.dpp(d, crc, abort) } else if self.gen2 { self.g2.dpp(d, crc, abort) } else { self.g1.dpp(d, crc, abort) }
     }
+    /// A nullified data packet payload (Gen 2, 7.2.1.2.2): DPPABORT directly after the header.
+    pub fn dpp_nullified(&mut self) {
+        if self.x2 { self.lt2.dpp_nullified() } else if self.gen2 { self.g2.dpp_nullified() }
+    }
     /// A SYNC ordered set (Gen 2 only).
     pub fn sync(&mut self) {
         if self.x2 { self.lt2.sync() } else { self.g2.sync() }
@@ -321,6 +325,13 @@ pub struct Timing {
     /// A master directed to enter Loopback from Recovery (`Mac::set_loopback_master_from_recovery`) goes to Recovery this long after it entered U0.
     pub lb_rec_delay: u64,
     pub skp_interval: u32,
+    /// The revision of the specification the port follows where the text differs (`usb3::rev`; today: the eSS.Disabled exit events, `ess::exits`).
+    pub rev: crate::rev::Rev,
+    /// Gen 1x2: the number of re-timers this port detected in the re-timer presence announcement (E.3.4.2.1; the announcement itself is not modelled, the number is given): a scheduled
+    /// insertion is the integer result of Y/354 times one plus this number of SKP ordered sets (6.4.3.2, ECN Gen 1x2 SKP OS Correction).
+    pub retimers: u8,
+    /// Gen 2: every TS1 / TS2 this port sends carries a re-timer's odd DC-balance pair in symbols 14 / 15 (`SymTx2::odd_dc`, ECN TSx Symbols 14 & 15 No Check; fault injection for U3-T7).
+    pub odd_dc: bool,
     /// SuperSpeedPlus Gen 2x1 operation (128b/132b, 4-bit sequence numbers, Type 1 / Type 2 credits).
     pub gen2: bool,
     /// Symbol time of this MAC (ps): 2000 (Gen 1) or 825 (Gen 2).
@@ -387,6 +398,9 @@ impl Timing {
             bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 640,
+            rev: crate::rev::Rev::LATEST,
+            retimers: 0,
+            odd_dc: false,
             gen2: true,
             tick_ps: G2_TICK_PS,
             ssp: false,
@@ -450,6 +464,9 @@ impl Default for Timing {
             bh_assoc: false,
             lb_rec_delay: 0,
             skp_interval: 354,
+            rev: crate::rev::Rev::LATEST,
+            retimers: 0,
+            odd_dc: false,
             gen2: false,
             tick_ps: TICK_PS,
             ssp: false,
@@ -548,6 +565,8 @@ pub struct RxPkt {
 /// Counters the testbenches print.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// Data packet payloads a hub port did not send again with a re-sent data packet header (10.9.2.3, 7.2.4.1.12).
+    pub dpp_dropped: u32,
     /// Gen 2 idle states entered with data scrambling disabled (this port stops scrambling after its SDS).
     pub scr_off: u32,
     /// Lanes whose polarity this port found inverted and corrected (`rx_pol`).
@@ -636,6 +655,10 @@ pub struct Mac {
     pub role: Role,
     pub cfg: Timing,
     pub fault: Fault,
+    /// The port of a hub (README 7.48): a re-sent data packet header goes without its payload, "a hub shall not retransmit a DPP under any circumstances" (10.9.2.3, 7.2.4.1.12: "when
+    /// retransmitting a DP in SuperSpeed operation, a hub shall drop the DPP"; in SuperSpeedPlus operation it is replaced by a nullified DPP, 7.2.1.2.2). `hub_dpp_retry` is the defect.
+    pub hub_port: bool,
+    pub hub_dpp_retry: bool,
     pub st: L,
     pub now: u64,
     t_st: u64,
@@ -709,6 +732,8 @@ pub struct Mac {
     poll_timeout_count: u32,
     // skp
     skp_y: u32,
+    /// eSS.Disabled (7.5.1): the exit table and tDisabledCount of the port, once it has been directed into the state (`go_disabled`).
+    ess: Option<crate::ess::Disabled>,
     // link layer
     tx_pending: VecDeque<(Pkt, Option<Vec<u8>>, Mark)>,
     /// Route string of the downstream directed packets a downstream facing port (the host) sends: the device is behind hubs (8.9, README 7.31).
@@ -795,6 +820,8 @@ impl Mac {
             role,
             cfg,
             fault: Fault::None,
+            hub_port: false,
+            hub_dpp_retry: false,
             st: L::RxDetectQuiet,
             now: 0,
             t_st: 0,
@@ -860,6 +887,7 @@ impl Mac {
             last_ping_rx: 0,
             poll_timeout_count: 0,
             skp_y: 0,
+            ess: None,
             tx_pending: VecDeque::new(),
             tx_route: 0,
             txbuf: VecDeque::new(),
@@ -923,6 +951,7 @@ impl Mac {
         m.alt = alt;
         m.cap_gen2 = cap_gen2 && m.alt.is_some();
         m.fb = m.cfg.fb;
+        m.tx.g2.odd_dc = m.cfg.odd_dc;
         m.ncred = if m.cfg.gen2 && x2 { 7 } else { 4 };
         m.local_free = [m.ncred; 2];
         m.set(L::RxDetectQuiet);
@@ -961,6 +990,7 @@ impl Mac {
         }
         self.x2_on = x2;
         self.tx = TxAny::with_lanes(gen2, x2);
+        self.tx.g2.odd_dc = self.cfg.odd_dc;
         self.rx = RxAny::with_lanes(gen2, x2);
         self.smask = if gen2 || x2 { 15 } else { 7 };
         self.ncred = if gen2 && x2 { 7 } else { 4 };
@@ -969,6 +999,24 @@ impl Mac {
         self.lfps_rx_prev = false;
         self.lfps_idle_len = 0;
         self.script.clear();
+    }
+
+    /// Enter eSS.Disabled as a port of this kind (7.5.1: a downstream port when directed, a hub's upstream port, a peripheral's eSS.Disabled.Default, whose tDisabledCount counts the entries).
+    pub fn go_disabled(&mut self, kind: crate::ess::Kind) {
+        let count = self.ess.map_or(0, |e| e.count);
+        self.ess = Some(crate::ess::Disabled::enter(kind, self.cfg.rev, count));
+        self.set(L::Disabled);
+    }
+
+    /// An event of eSS.Disabled (VBUS, a USB 2.0 bus reset, "directed", a successful port configuration): true when the port left the state for Rx.Detect.
+    pub fn ess_event(&mut self, ev: crate::ess::Ev) -> bool {
+        let Some(d) = self.ess.as_mut() else { return false };
+        let exit = d.event(ev);
+        if self.st == L::Disabled && exit == crate::ess::Exit::RxDetect {
+            self.set(L::RxDetectQuiet);
+            return true;
+        }
+        false
     }
 
     fn set(&mut self, s: L) {
@@ -1504,7 +1552,7 @@ impl Mac {
     fn on_ev(&mut self, e: Ev) {
         match self.st {
             L::PollActive | L::PollConfig | L::RecActive | L::RecConfig | L::HotActive => {
-                if let RxEv::Ts { two, linkfn, ok } = e.ev {
+                if let RxEv::Ts { two, linkfn, ok, .. } = e.ev {
                     self.on_ts(two, linkfn, ok);
                 }
             }
@@ -2439,12 +2487,17 @@ impl Mac {
         if self.fault == Fault::NoSkp {
             return;
         }
-        let n = self.skp_y / self.cfg.skp_interval;
-        for _ in 0..n {
+        let m = self.skp_y / self.cfg.skp_interval;
+        for _ in 0..m * self.skp_factor() {
             self.tx.skp();
             self.stats.skp_tx += 1;
         }
-        self.skp_y -= n * self.cfg.skp_interval;
+        self.skp_y -= m * self.cfg.skp_interval;
+    }
+
+    /// SKP ordered sets per scheduled insertion: 1, at Gen 1x2 one plus the number of re-timers (6.4.3.2).
+    fn skp_factor(&self) -> u32 {
+        if self.tx.x2 && !self.cfg.gen2 { 1 + self.cfg.retimers as u32 } else { 1 }
     }
 
     /// Gen 1x2 transmit faults (`Fault::Lane*`) applied to the item of this tick.
@@ -2584,13 +2637,13 @@ impl Mac {
 
     fn u0_next_unit(&mut self) {
         // SKP first (7.2.2.3: link commands wait for scheduled SKPs)
-        let n = if self.fault == Fault::NoSkp { 0 } else { self.skp_y / self.cfg.skp_interval };
-        if n > 0 {
-            for _ in 0..n {
+        let m = if self.fault == Fault::NoSkp { 0 } else { self.skp_y / self.cfg.skp_interval };
+        if m > 0 {
+            for _ in 0..m * self.skp_factor() {
                 self.tx.skp();
                 self.stats.skp_tx += 1;
             }
-            self.skp_y -= n * self.cfg.skp_interval;
+            self.skp_y -= m * self.cfg.skp_interval;
             return;
         }
         if let Pm::Entering(ux) = self.pm {
@@ -2731,7 +2784,14 @@ impl Mac {
         } else {
             self.tx.hp(&b);
         }
-        if let Some(d) = &s.dpp {
+        let drop_dpp = s.resent && self.hub_port && !self.hub_dpp_retry;
+        if drop_dpp && s.dpp.is_some() {
+            self.stats.dpp_dropped += 1;
+            if self.splus() {
+                self.tx.dpp_nullified();
+            }
+        }
+        if let Some(d) = s.dpp.as_ref().filter(|_| !drop_dpp) {
             self.n_dpp += 1;
             let mut crc = crc32(d);
             if self.fault == Fault::BadCrc32(self.n_dpp) && !s.resent {

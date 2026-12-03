@@ -1,0 +1,270 @@
+p1: September 22, 2017 Revision 1.1 June 2022
+p2: 1.1 Incorporated errata and ECNs June 2022
+p2: 20172022
+p99: mayshall not
+p99: for the following values
+p99: : The appropriate TS Identifier Symbol after de-scrambling, or a valid DC Balance Symbol of DFh or 20h before de-scrambling for Symbol 14, or a valid DC Balance Symbol of F7h or 08h before de-scrambling for Symbol 15
+p101: (−5300 to −1700 in “radio friendly” clock mode – see and for specific requirements)..
+p102: A transmitter may pad up to 8 idle symbols before the scheduled SKP Ordered Set to accommodate or implementation consistency with Gen 1x2 operation relating to lane alignment.
+p102: one plus
+p102: Transmitter shall insert the SKP Ordered Set on both lanes simultaneously. If transmitting an odd number of a Data Packet payload, it would finish the data transmission on one lane ahead of another. In that case, transmitter shall pad idle symbols to keep SKP Ordered Set insertion aligned on both lanes. Additionally transmitter may add up to 8 idle symbols on each lane as specified in Section
+p108: , 3 4
+p108: Receiver compliance testing is done under the maximum spread condition. 4.2.
+p108: Alternate limits apply to “radio friendly” clock mode which employs a clock whose center frequency is downshifted by 2000ppm.
+p113: 200.34 (min) 200.46 (max)
+p113: 100.17 (min) 100.23 (max)
+p113: Alternate limits apply to “radio friendly” clocking mode which employs a clock whose center frequency is downshifted by 2000ppm. This mode is to be used with a +0/-3000ppm spread.
+p113: Not applicable125 0 (max)
+p113: V Tx-DC+AC_CONN (See notes 2 and 3) Instantaneous DC+AC voltages at the connector side of the AC coupling capacitors. -0.5 (min1) -0.3 (min2) 1.0 (max) -0.5 (min1) -0.3 (min2) 1.0 (max) V The absolute single-ended voltage seen by the receiver. This requirement applies to all link states and during power-on, and power-off. (min1, max) is measured with a 200K  receiver load, and (min2, max) is measured with a 50  receiver load.
+p114: Note 2: The DC ground offset between a DFP and UFP does not contribute to V TX-DC+AC -CONN . The AC ground offset is not included. Note 3: There may exist a scenario where an un-powered transmitter may also be exposed to a large common mode voltage excursion when a receiver of its link partner powers up or powers down. It is system implementation’s responsibility to address these potential EOS issues and is out of the scope of the specification.
+p114: V TX-DC-CM Transmitter DC common-mode voltage 0 (min) 2.2 (max) 0 (min) 2.2 (max) V The instantaneous allowed DC common- mode voltages at the connector side of the AC coupling capacitors.
+p119: Min Max
+p119: 2.2 
+p119: C -1
+p119: −0.083 Informative – for reference only C 1
+p119: −0.125 Informative – for reference only Nominal Boost (dB) 4.7 Informative – for reference only Va/Vd 0.834 Informative – for reference only Vb/Vd 0.584 Informative – for reference only Vc/Vd 0.750 Informative – for reference only
+p121: Due to the length of the Gen 2 training interval and the potential desire to examine the data, SKPs are inserted during Polling .RxEQ.
+p121: no more frequent than
+p121: For example, a port may transmit one SKP OS every 256 TSEQ OS, but is prohibited to transmit one SKP OS every 64 TSEQ OS.
+p121: . Note that a port may also choose to not insert SKP OS while transmitting TSEQ OS
+p125: 200.34 (min) 200.46 (max)
+p125: 100.17 (min) 100.23 (max)
+p125: Alternate limits apply to “radio friendly” clocking mode which employs a clock whose center frequency is downshifted by 2000ppm. This mode is to be used with a +0/-3000ppm spread.
+p127: V RX-CM-DC_CONN
+p127: (See notes 1 and 2) Instantaneous DC common mode voltage coupled from the far-end Tx -0.5 (min1) -0.3 (min2) 1.0 (max) -0.5 (min1) -0.3 (min2) 1.0 (max) V Apply to all link states and during power-on, and power off. (min1, max) is observed at receiver side of the connector when Rx termination is equivalent of 200 K  , and (min2, max) when Rx termination is 50  . Note 1: Not including +/-250mV AC ground offset. Note 2: The receiver designs must survive legacy implementations with V TX-DC+AC_CONN common mode transient up to 2.2V.
+p154: and invalidate the CRC-32 values
+p154: isare
+p154: but shall invalidate the CRC-32 field
+p189: Table 6-21
+p189: Table 6-21
+p194: Table 6-21
+p194: a USB 2.0 bus reset is detected.when directed.
+p195: When directed.
+p196: Table 6-21
+p196: Table 6-21
+p196: Table 6-21
+p196: Table 6-21
+p197: Table 6-21
+p197: Table 6-21
+p198: Table 6-21
+p199: Table 6-21
+p199: Table 6-21
+p199: Table 6-21
+p199: Table 6-21
+p199: Table 6-21
+p232: In Gen 1 operation, the loopback slave shall retransmit the received data in one of the following methods. •
+p232: Loopback in the 10b domain –
+p232: not modifyretransmit
+p232: , other than exactly as they were received. It may perform the
+p232: ifand add or remove SKP OS for clock offset compensation as
+p232: , and SKP ordered set, which may be added or dropped as required. o
+p232: In Gen 1 operation
+p232: In Gen 2 operation o
+p232: Loopback in the 8b domain – The loopback slave shall retransmit the decoded 8b symbols exactly as they were received. It shall replace any invalid 10b symbol with K28.4 and maintain the running disparity in its transmitter as describes in section 6.3.1. The loopback slave shall perform the lane polarity inversion and add or remove SKP OS for clock offset compensation as necessary. Note: This implies that the retransmitted symbol may not have the same disparity as the symbol received. In addition, for the loopback master a single bit error will appear as a whole symbol error.
+p232: In Gen 2 operation, the loopback slave shall retransmit all received blocks exactly as they were received without preforming any error corrections. It may perform the lane polarity inversion and add or remove SKP OS for clock offset compensation as necessary. Note:
+p250: Timestamp Exchange
+p250: Timestamp Exchange
+p251: ITP Transaction
+p251: ITP Transaction
+p260: Timestamp Measurement Planes
+p260: Link Uncertainty
+p260: Timestamp Measurement Planes
+p260: Tx/Rx Asymmetry Uncertainty Uncertainty Uncertainty PTM measures this delay
+p260: Tx/Rx Asymmetry
+p277: Note 1: The framing symbols around the DPH and DPP are left out in this figure for the sake of readability. Note 2: The additional length field following the DPH used by SuperSpeedPlus data packets is omitted. See Chapter 7 for details.
+p364: GET_FW_STATUS 26 SET_FW_STATUS 27
+p377: 9.4.14
+p377: Set Firmware Status The default power on state of the device is that it allows firmware (FW) update. This write command is used to request the device to disallow or allow further firmware upgrades. The state is retained by the device until the next power on or receipt of the FLR command. This state survives the device entering selective suspend state. Offset Field Size Value Description 0 bmRequestType 1 00H Host to Device, Standard 1 bRequest 1 1BH SET_FW_STATUS 2 wValue 2 00H or 01H 00H : Disallow FW update 01H : Allow FW update 02H – 0FFH : Reserved 4 wIndex 2 0000H Zero 6 wLength 2 0000H Data Length
+p377: 9.4.15
+p377: Get Firmware Status In response to this read command, depending on the wValue , the device returns the current status of the FW update allowed/disallowed state or the current image hash using SHA256 algorithm. The device is required to add minimal latency overhead with this request.
+p378: For returning the current status of the FW update allowed/disallowed state: Offset Field Size Value Description 0 bmRequestType 1 00H Device to Host, Standard 1 bRequest 1 1AH GET_FW_STATUS 2 wValue 2 00H 00H : Allowed/Disallowed State 4 wIndex 2 0000H Zero 6 wLength 2 0001H Data Length : 0001H when wValue is 00H 8 Data 1 Update_ Allowed 00H : FW update disallowed 01H : FW update allowed 02H – 0FFH : Reserved
+p378: For returning the current hash using SHA256 algorithm: Offset Field Size Value Description 0 bmRequestType 1 80H Device to Host, Standard 1 bRequest 1 1AH GET_FW_STATUS 2 wValue 2 01H 01H : Hash 02H – 0FFH : Reserved 4 wIndex 2 0000H Zero 6 wLength 2 0020H Data Length : 0020H when wValue is 01H 8 Data 32 Hash SHA256 Hash
+p378: The implementation of this command must be equivalent to a ROM based implementation such that future updates to the device FW should not result into changes in the behavior of this command execution. Such an implementation is necessary to ensure that if the updateable portion of the device FW is updated by malware it can be detected by higher level SW using this command. In order to minimize the latency associated with actual execution of this command the hash can be pre-computed and stored in a persistent storage that is only accessible to the hardened code. This will require the device to disallow writes to the address space storing the hash prior to the exiting the ROM based code execution. If SW determines that the received hash does not match the expected hash value, it may use FW update to ensure that the firmware is updated to a gold state. The device may continue to reuse the existing protocol for firmware update. 9.4.149.4.16
+p379: Disallow/Allow FW Update X X
+p383: FWStatus Capability 11H Describes the capability to support FWStatus
+p383: 11H12H
+p391: 9.6.2.8
+p391: FWStatus Capability This section defines the required device level capabilities descriptor which shall be implemented by all hubs and devices that support the FWStatus capability. This capability descriptor cannot be directly accessed with GetDescriptor() or SetDescriptor() request.
+p392: Table
+p392: . FWStatus Capability Offset Field Size Value Description 0 bLength 1 Number Size of descriptor 1 bDescriptorType 1 Constant DEVICE CAPABILITY Descriptor type 2 bDevCapabilityType 1 Constant Capability type: FWStatus Capability 3 bcdDescriptorVersion 1 Number Shall be set to current definition of the capability as defined. Initial value will be one. 5 bmAttributes 4 Bitmap Bitmap encoding of supported device level features Bit Encoding 0 Get FW Image Hash support 1 Disallow FW Update support 2 – 31 Reserved
+p521: The re-driver does not include a CDR. Re-drivers are beyond the scope of this documentThe re-driver does not include a CDR, and as a result, it does not cancel completely the jitter from the input, but only to compensate partially for the channel loss through equalization and amplification. Note that a re-driver in Gen 1 operation may employ a limiting re-driver that does not maintain the linearity of its input signal. However, a re-driver in Gen 2 operation is required
+p522: to be a linear re-driver to preserve the linearity of its input signal. In this Appendix, a minimum set re-driver behavioral and electrical requirement are defined to provide a reference re-driver implementation guideline. In addition, a system-level re-driver integration and link performance analysis are recommended to ensure maximum re-driver interoperability
+p522: or on-board re-driver
+p522: or re-driver
+p522: or re-driver
+p522: applies to re-timer only and it
+p523: USB 3.1
+p523: USB 3.1x1
+p524: operation
+p527: SeperSpeedPlusSuperSpeedPlus
+p527: specificationsrequirements
+p534: at both ports
+p534: at its receivers
+p534: The re-timer shall disable the tPollingSCDLFPSTimeout timer upon detecting successful SCD2 handshake.
+p534: . on either one of the ports.
+p539: , specifically in terms of tCDR_SLEW_MAX for Gen 1 operation, and SSCdfdt for Gen 2 operation..
+p539: Note that a bit-level re-timer may monitor the clock offset between the recovered clock and its local reference clock, and attempt to perform the clock switching when the clock offset is small. A bit-level re-timer shall expect that the frequency range of a host or device is either within +300ppm to −5300ppm, or within −1700ppm to −5300ppm if a RF-friendly SSC profile is employed. It is desired that a bit-level re-timer to monitor the recovered clock and determine its frequency range before setting the clock switching point.
+p539: During the clock switching, a bit-level re-timer shall attempt to minimize the frequency jump when switching from its transmit clock based on the local reference clock to the transmit clock based on the recovered clock. This is to maximally ensure its following link partner to maintain its CDR lock during the clock switching. A bit- level re-timer shall comply with the short-term SSCdf/dt clock switching requirement specified in Table
+p539: . Table
+p539: . Bit-Level Re-timer Short-Term Clock Switching Requirement 1
+p539: Frequency offset (ppm) Time interval (µs) Comments SSCdf/dt_A 2
+p539: ≤ 1400 0.2 Waveform under test is defined as window of switching point (+/ – ) * 0.5/t SSC_MOD_RATE
+p539: SSCdf/dt_B 2
+p539: ≤ 2200 1.0 Note 1: The requirements are outside the specification defined , thus interoperability may not be formally guaranteed but are strongly believed to be adequate. Note 2: Refer to Figure
+p539: for SSCdf/dt_A and SSCdf/dt_B definition.
+p540: Figure
+p540: . Definition of SSCdf/dt_A and SSCdf/dt_B
+p551: re-tRecoveryActiveTimeout
+p552: Additionally, in Gen 1 operation, it shall perform one of the following.
+p552: Forward all data as is including bit errors. o
+p552: Replace an error symbol with K28.4. Note that the re-timer shall preserve the running disparity at its transmitter but is not required to use the same disparity as decoded by the remove receiver.
+p557: 1dB15dB
+p557: Re-driver Architectural Overview and Requirement As a re-timer is protocol aware and complies to the transmit and receive electrical specifications defined in Chapter
+p557: , it ensures the interoperation with the host and device. As for a re-driver, it is protocol agnostic, and its transmit compliance to the specification depends not only on the re-driver’s own performance, but also the quality of its input signals. This is especially true in Gen 2 operation, where linearity of the signal is critical to the success of clock and data recovery at the receiver. Furthermore, as a re-driver compensates for the input signal due to the channel loss, it may also inevitably inject various non-correctable noises to the output. These un-wanted noises may include random noise, noise due to signal distortion when passing through a re-driver, and additional power supply noise, etc. They are not accounted for by the receiver and must be constrained to ensure maximum interoperability. In this section, the behavioral and electrical requirement of a linear re-driver (LRD) are recommended for Gen 2 operation. The linearity of the LRD at Gen 1 operation may not be required. Additional re-driver place and route guideline and a system level validation methodology are also provided. E.6.1
+p557: Re-driver Link Topology It is assumed that a link in Gen 2 operation can accommodate for the maximum number of three re-drivers, one on-board with a hub DFP, and one on board with a device UFP, and one in an active cable. It is out of the scope of this specification if more than three re-drivers are employed. Shown in Figure
+p557: is an example link topology with three re-drivers. Note
+p558: that the placement of the re-driver in the active cable is only an illustration with a unidirectional re-driver placed at the far-end. The actual construction of a re-driver based active cable is implementation specific. Furthermore, an active cable shall be equal or better in its loss characteristics of more than -6dB as an equivalent passive cable. Refer to the USB Type-C Specification for details. Figure
+p558: . Example Link Topology with Three Re-drivers
+p558: E.6.2
+p558: Re-driver Power Management A re-driver is not protocol aware and will not manage its power state explicitly matching the low power link states of U1, U2 or U3. System level simplification is required to ensure the interoperability with the re-driver. •
+p558: It is highly recommended that both U1 and U2 be disabled if an on-board re-driver is deployed. E.6.3
+p558: Re-driver Behavioral Requirement Shown in Figure
+p558: is a conceptual block diagram of a Gen 2x2 re-driver. It consists of two lanes with each lane having two line drivers (LD). The operation of each LD is controlled by a re-driver logic state machine (RLSM). In this section, the details of RLSM and the LD functional requirements are described. Figure
+p558: . Re-driver Conception Block Diagram
+p559: E.6.3.1
+p559: LD Functional Requirements Shown in Figure
+p559: is a conceptual LD block diagram. An LD consists of all the analog components in its signal path to restore the input signal to its original condition. This signal path includes, but is not limited to, an analog front-end for input signal conditioning, an equalizer and a flat gain amplifier to compensate for the channel loss, and an output driver with its source impedance meeting R TX-DIFF-DC defined in
+p559: . The configuration of these components is typically done before the LD operation. Note that the LD performance also varies depending on the amount of the channel loss it is capable of compe nsating. An LD includes Input Status Monitor (ISM) to monitor the input status, in order to manage the operation of its signal path and provide the input status to RLSM for link state monitoring and coordination of each LD. The input status includes the incoming LFPS signal or SS signal, the detection of LFPS electrical idle, and the transition from SS to LFPS EI . Figure
+p559: . Conception Line Driver Block Diagram
+p559: Shown in Figure
+p559: is the state diagram of RLSM to coordinate and synchronize the operations on all lanes in different sublinks. RLSM is defined based on the following assumptions and capabilities. •
+p559: When the transition condition “directed” is used, it implies the direction from a system. •
+p559: It is capable of differentiating among LFPS, LBPM and the SS signal. It is preferred but not required to perform LFPS and LBPM decoding. Note that the ability to perform LFPS and LBPM decoding ensures the re-driver to configure its operation according to the speed negotiation between DFP and UFP. •
+p559: It may employ the same LD configuration for both Gen 2 and Gen 1 operations, or different configurations if desired based on LBPM decoding. The mechanism for re- driver configuration, or advanced equalization adaptation are implementation specific, and they are out of the scope of this specification. •
+p559: It shall be designated by the system which lane is the config lane. •
+p559: The transition of the link configuration between x1 or x2 modes is highly desired to be based on LBPM decoding. It may be implicitly inferred through monitoring the progression on the input LFPS/LBPM or SS signals. Shown in Figure
+p559: is a reference flow diagram of re-driver performing the link configuration without LBPM decoding. Note that the RLSM behavioral requirement described in this section is intended for future implementations to achieve maximum interoperability.
+p560: Figure
+p560: . Re-driver in Active Tracking Line Configuration and Operation
+p560: E.6.3.2
+p560: Disabled Disabled is an optional power-on initial state. The re-driver shall meet the following requirement. •
+p560: It shall be in its lowest power state and wait for direction to enter operation. •
+p560: It shall present its high impedance to ground of Z RX-HIGH-IMP-DC-POS defined in
+p560: at its receiver. The re-driver shall perform the state transition based on the following. •
+p560: The next state is Connect if directed.
+p561: Figure
+p561: . Re-driver Logic State Machine (RLSM)
+p561: E.6.3.3
+p561: Connect Connect is a state where the re-driver performs far-end receiver termination. It maps the LTSSM Rx.detect’s sub-states of Rx.Detect.Active, Rx.Detect.Quiet. Connect may also be a power-on intial state, if it is placed in a system that is ready to start the USB operation upon power-on. The re-driver shall perform the following in Connect. •
+p561: It shall perform the periodic far-end receiver termination detection on the Configuration Lane and at both DFP and UFP at least every 8 ms as defined in Section
+p561: . Note that it is highly desired that the re-driver consumes no more than 200 µs to perform the far-end receiver termination detection. This is to ensure minimum interruption to potential incoming LFPS signal. •
+p561: It shall disable the transmitters. Note an LD may have its LFPS receiver enabled to improve the responsiveness of the LRD in this state. If a Polling.LFPS signal is detected, it implies its link partner has already transitioned to Polling. An LRD may not need to wait until the next cycle of far-end receiver termination detection. The re-driver shall perform the state transition based on the following. •
+p561: The next state is Active if either of the following conditions is met.
+p562: The far-end low-impedance receiver termination (R RX-DC ) defined in
+p562: is detected at both ports of the config lane. o
+p562: The Polling.LFPS signal is received at either port if the LFPS receiver in the LD is enabled. o
+p562: When directed by RLSM. Note that the opposite sublink may have received Polling.LFPS implying the presence of R RX-DC . •
+p562: The next state is Disabled if directed. E.6.3.4
+p562: Active Active is a state where the re-driver is either forwarding the LFPS signal or SS signal. It maps the LTSSM states of Polling, U0, Recovery, Loopback, Hot Reset, Compliance Mode, and Rx.Detect sub-state of Rx.Detect.Reset. The re-driver shall meet the following requirement. •
+p562: It shall enable its low-impedance receiver termination (R RX-DC ) at config lane. It may enable its low-impedance receiver termination (R RX-DC ) at non-config lane in x1 operation. •
+p562: It shall forward the received LFPS on the config lane, and SS signal on both lanes if it is x2 operation. •
+p562: It shall monitor the input status and manage the LD and LRD operation during various LTSSM link state in Active. •
+p562: It shall implement a 24 ms tEITimeout timer to monitor the duration of EI. This timer shall be started when LFPS EI or the transition from SS signal to LFPS EI is detected. It shall be reset and disabled if an input signal is detected. Note that this timer is intended to ensure that the link enters U3 or eSS.Inactive, and to overcome any EI during Polling to remain in Active. •
+p562: It shall remain in this state if EI is declared and the tEITimeout timer has not expired. •
+p562: It shall monitor the duration of the LFPS signal. If it is Warm Reset, it shall perform the following at then of Warm Reset o
+p562: It shall perform the far-end receiver termination detection at its DFP. o
+p562: It shall block any Polling.LFPS signal it may receive at its DFP while performing the far-end receiver termination detection at its DFP. The re-driver shall perform the state transition based on the following. •
+p562: The next state is Disabled if Directed. •
+p562: The next state is Slumber if directed or when the tEITimeout timer has expired and the input remains in EI. •
+p562: The next state is Connect if the far-end low-impedance receiver termination (R RX-DC ) defined in
+p562: is not detected. E.6.3.5
+p562: Slumber Slumber is a state where the input is in EI and the re-driver is in a low power state. It maps the USB link states of U3, and eSS.Inactive. The re-driver shall meet the following requirement.
+p563: It shall maintain its low-impedance receiver termination (R RX-DC ). •
+p563: It shall perform the far-end receiver termination detection upon entry to the state and in at least every 100 ms tSLRxdetDelay interval afterwards, regardless its orientation towards a hub DPF or device UFP. The re-driver shall perform the state transition based on the following. •
+p563: The next state is Disabled if Directed. •
+p563: The next state is Connect if the far-end receiver termination (R RX-DC ) is not detected. •
+p563: The next state is Active if an input LFPS signal is detected. E.6.4
+p563: LRD Electrical Requirements LRD electrical requirements govern the performance of an LRD as a stand-alone component and its performance in emulated system environments. This section specifies those requirements. E.6.4.1
+p563: Test Fixtures Fixtures shown in Figure
+p563: are needed to evaluate LRD electrical performance include the LRD Electrical Evaluation Board (EVB), Pre- and Post-channel Fixtures, and the standard USB 3.2 test fixtures. Figure
+p563: . Illustration of LRD Test Fixtures
+p563: An LRD EVB is a small PCB mounted with an LRD as the DUT. The EVB includes SMA or SMP connectors to connect with measurement instruments or the pre- and post-channel fixtures to evaluate LRD performance. The insertion loss of the trace between the LRD and SMA/SMP in the EVB shall be controlled within 1.5 +/– 0.5 dB. There shall be a calibration structure in the EVB to remove the fixture effect in the LRD S-parameter or transfer function measurements. This calibration structure may also be used to measure the baseline jitter (without the LRD), which will be discussed in Section
+p563: . All the high-speed differential pairs shall be routed out to SMA’s/SMP’s to allow crosstalk measurements. The pre-channel fixture emulates the interconnect of a USB 3.2 host or device between the transmitter/receiver and the LRD, while the post-channel fixture mimics the interconnect between the LRD and a USB connector, as illustrated in Figure
+p563: . A USB 3.2 host or device is emulated when the pre- and post-channel fixtures are connected via the LRD EVB.
+p564: Figure
+p564: . Illustration of a Typical USB 3.2 Topology with LRD
+p564: The pre- and post-channel fixtures include signal integrity impairments (loss and reflection) typically seen in a USB 3.2 host or device. The pre- and post-channel fixtures may include multiple ports to cover a range of insertion losses that an LRD is expected to support. The pre- and post-channel fixtures are standardized by USB-IF. Refer to the USB-IF whitepaper “LRD Test Fixtures” for details (to be developed). The standard USB 3.2 test fixtures include the existing USB 3.2 transmitter and receiver test fixtures defined by USB-IF. Refer to USB 3.1 Electrical Test Fixture Topologies & Tools (
+p564: ) for descriptions. The electrical requirements listed in sections
+p564: are informative. The normative compliance requirement is a full channel compliance eye test discussed in
+p564: . Furthermore, any system that uses re-driver should go through existing USB compliance test to ensure proper system level compliance. Although the electrical requirements are informative, re-driver vendors are strongly encouraged to provide these data in their product datasheet. This is because these electrical data are critical in system implementation, tuning, and debug, if needed. E.6.4.2
+p564: Linearity Requirements Linearity is a key performance indicator for an LRD. Excessive nonlinearity from an LRD may interfere with link training and degrade eye margins. Both low frequency or DC linearity and high frequency or AC linearity are specified. Those linearity tests use the LRD EVB to measure the relationship between LRD input and output signal amplitudes, with the following steps and processes: •
+p564: For DC linearity measurement, set a signal generator / BERT to a 20 MHz clock pattern, or 20-MHz sine wave. •
+p564: For AC linearity test, a 5-GHz sine wave shall be used. •
+p564: The calibration structure, a through connection (see Figure
+p564: ) without the LRD, is used to calibrate the input signal amplitude. The signal generator / BERT is connected to the scope via the through and signal amplitude seen from the scope is the input amplitude. The signal generator/ BERT is tuned such that the amplitudes measured by the scope are about from 50 mV to 1200 mV. •
+p564: The signal generator/BERT can now be connected to the scope with the LRD in between and the output amplitudes can be measured by the scope. DC blocking capacitors shall be used if they are not included in the EVB.
+p565: The Gain is calculated as the ratio of the output amplitude to input amplitude, measured in dB: Gain = 20*log10(output amplitude / input amplitude). The Gain is plotted against the output amplitude, as illustrated in Figure
+p565: . The output 1-dB compression amplitude Vout_1dB, is used to measure linearity. Figure
+p565: . Illustration of 1-dB Compression Point
+p565: The 1-dB compression amplitude depends on LRD EQ gains or settings. The DC and AC linearity tests shall be performed for the optimal LRD EQ settings identified in the compliance eye tests to be discussed in Section
+p565: . The pass/fail criterion for the 1-dB compression amplitude Vout_1dB is ≥ 700 mV. E.6.4.3
+p565: Intrinsic Jitter Requirements An LRD as an active component will introduce some jitter. Hence a jitter requirement is defined to control the intrinsic jitter from an LRD. To obtain LRD intrinsic jitter, two measurements shall be done, as illustrated in Figure
+p565: . The baseline testing is to calibrate jitter using the calibration structure or the through in the EVB without the DUT LRD. The following key points shall be noted in the baseline testing: •
+p565: Jitter measurements shall be done with the LRD EQ setting identified from the compliance eye testing to be discussed in Section
+p565: A clock or single-tone signal of 5 GHz, the Nyquist frequency of USB 3.2 Gen 2, shall be used for jitter measurements. •
+p565: The signal source should be adjusted such that the output amplitude of the LRD be about 100 mV below the AC 1-dB compression point to avoid LRD operating in non- liner region for the specific LRD EQ setting. •
+p565: The LRD S-parameter or transfer function for the specific LRD EQ setting, with fixture effect de-embedded, shall be embedded in the oscilloscope. This will ensure
+p566: the baseline testing and LRD measurement be done with about the same dynamic range to ensure accuracy. •
+p566: DC blocking capacitors shall be used if they are not part of the EVB. Figure
+p566: . Intrinsic Jitter Test Setups
+p566: To test with an LRD, set the LRD to the specific EQ and the rest of the steps are the same as in the baseline measurement, except that no LRD s-parameter be embedded into the oscilloscope. Utilizing the USB jitter processing software (in the oscilloscope), the baseline and LRD measurement jitters are reported in their respective components. The jitter difference at the target BER (10-12) is defined as the LRD intrinsic jitter: DJ Intrinsic = DJ LRD measurement – DJ Baseline
+p566: DCD Intrinsic = DCD LRD measurement – DCD Baseline
+p566: RJ Intrinsic = (RJ 2 LRD measurement – RJ 2 Baseline )0.5 TJ Intrinsic at 1e-12 BER = DJ Intrinsic + DCD Intrinsic + 14.07 * RJ Intrinsic
+p566: The pass/fail criteria for the intrinsic jitter is TJ Intrinsic ≤ 0.04UI (4ps) at 1e-12 BER. Note there is no separate requirements on DJ, DCD, or RJ. It is recommended, however, to minimize DJ and DCD so that the total jitter in multiple re-driver implementation can be better managed. E.6.4.4
+p566: Additive Noise Requirement (  n ) σ n is the standard deviation of the uncorrelated additive noise added to the output signal of an LRD. Due to the expected small magnitude of the LRD additive noise, its determination also needs two measurements: One baseline measurement to establish the measurement noise floor, and an LRD measurement to capture the total noise. The difference of the two measurements is the LRD additive noise. In order to achieve an accurate measurement, the measurement is done with a low frequency signal of a 10 MHz clock pattern. A relatively low signal amplitude of 300 mV peak-to-peak shall be used. The additive noise test shall be done with the LRD EQ setting identified from the compliance eye testing to be discussed in Section
+p567: For the baseline measurement, the LRD S-parameter or transfer function for the specific LRD EQ setting, with fixture effect de-embedded, shall be embedded in the oscilloscope. This will ensure the baseline testing and LRD measurement be done with about the same dynamic range to ensure accuracy. DC blocking capacitors shall be used if they are not part of the EVB. For the LRD measurement, set the LRD to the specific EQ and the rest of the steps are the same as in the baseline measurement, except that no LRD s-parameter be embedded into the oscilloscope. The low and high signal levels can be obtained from the captured waveform. The averaged standard deviation for the low and high signal levels is reported as the noise. σ n = (σ 2 LRD measurement – σ 2 Baseline) 0.5
+p567: σ n shall be less or equal to 2 mV-rms. E.6.4.5
+p567: Integrated Return Loss Requirement The integrated return loss is specified to manage the reflection from the LRD package and die termination. The differential return loss may be measured with a VNA using the LRD EVB, as part of the LRD transfer function characterization. The LRD EQ setting identified from the compliance eye testing shall be used and the fixture effect shall be de-embedded. The integrated return loss is calculated as: 𝐼𝑅𝐿= 𝑑𝑏(√ ∫ |𝑉 𝑖𝑛 (𝑓)| 2 |𝑅𝐿(𝑓)| 2 𝑑𝑓 𝑓 𝑚𝑎𝑥 0 ∫ |𝑉 𝑖𝑛 (𝑓)| 2 𝑑𝑓 𝑓 𝑚𝑎𝑥 0 )
+p567: where fmax = 10 GHz, df <= 10MHz, RL(f) is the measured differential return loss, referencing to an 85-ohm impedance, and Vin(f) is the input pulse frequency spectrum: Figure
+p567: . Input Pulse Frequency Spectrum
+p567: The integrated return loss, IRL, shall be less or equal to –17 dB. E.6.4.6
+p567: Integrated Crosstalk Requirement The integrated crosstalk controls the crosstalk noise from the LRD among signal pairs. Crosstalk may be measured with a VNA using the LRD EVB. The integrated near-end and far- end crosstalk are calculated using the equations below: 𝐼𝑁𝐸𝑋𝑇= 𝑑𝑏(√ ∫ |𝑉 𝑖𝑛 (𝑓)| 2 |𝑁𝐸𝑋𝑇(𝑓)| 2 𝑑𝑓 𝑓 𝑚𝑎𝑥 0 ∫ |𝑉 𝑖𝑛 (𝑓)| 2 𝑑𝑓 𝑓 𝑚𝑎𝑥 0 )
+p568: 𝐼𝐹𝐸𝑋𝑇= 𝑑𝑏(√ ∫ |𝑉 𝑖𝑛 (𝑓)| 2 |𝐹𝐸𝑋𝑇(𝑓)| 2 𝑑𝑓 𝑓 𝑚𝑎𝑥 0 ∫ |𝑉 𝑖𝑛 (𝑓)| 2 𝑑𝑓 𝑓 𝑚𝑎𝑥 0 )
+p568: where NEXT(f) and FEXT(f) are measured near-end and far-end crosstalk, respectively. The definitions of fmax , df , and Vin(f) are the same as the integrated return loss formula above. The integrated near-end crosstalk INEXT shall be measured between pairs in1-out2 and in2- out1, as illustrated in Figure
+p568: . If the LRD supports two USB lanes, INEXT between the following pairs shall also be measured: in3-out2, in3-out4, in2-out3, and in4-out3. For an LRD with two USB lanes, IFEXT between pairs in1-out3 and in2-out4 shall be measured. INEXT and IFEXT have a strong dependency on LRD gains, which amplify the crosstalk. The optimal LRD EQ setting used for the compliance eye testing shall be used for INEXT and IFEXT measurements. The fixture effect shall be de-embedded out. The integrated near-end and far-end crosstalk between any two signal pairs shall be less or equal to –35 dB. If the LRD includes other high-speed signals, for example, DisplayPort, it is recommended to control the crosstalk within this spec. Figure
+p568: . Integrated Near-End Crosstalk Measurement Points
+p568: E.6.4.7
+p568: Compliance Eye Requirement The LRD compliance eye requirement and test setups follow the relevant USB 3.2 base specification and the compliance test specification (
+p568: ). Figure
+p568: shows the Tx test path; it emulates the USB 3.2 transmitted Eye Test at 10 GT/s (TD 1.4), except that the transmitter is replaced with a pattern generator. Figure
+p568: . Compliance Eye Test – Tx Path
+p569: The Rx path, illustrated in Figure
+p569: , shall also be tested. The standard USB 3.2 long/short fixtures are identical to what used in the USB 3.2 Rx JTOL test; they are physical fixtures, not embedding s4p files. Refer to “Electrical Compliance Test Specification Enhanced SuperSpeed Universal Serial Bus” for details. Figure
+p569: . Compliance Eye Test – Rx Path
+p569: The compliance eye test shall follow the setups and requirements below. Refer to USB 3.2 compliance test spec for all other setups. •
+p569: The pattern generator is configured with the following outputs: o
+p569: 800 mV differential peak-to-peak swing o
+p569: 1 ps rms random jitter o
+p569: 0.17 UI sinusoidal jitter at 100 MHz o
+p569: 2.2 dB pre-shoot and –3.1 de-emphasis •
+p569: The test shall be done for each of the pre- and post-channel fixture ports with a prescribed insertion loss range for the short and long fixtures. LRD EQ settings may e swept for optimal result. •
+p569: The same LRD settings shall be used for both the long and short channels/fixtures during test. •
+p569: Tx and Rx-path tests may use different LRD settings. •
+p569: The eye height and eye width pass/fail criteria are 70 mV and 48 ps (both at 10-6 BER), respectively, the same as defined in the USB 3.2 spec. E.6.4.8
+p569: Implementation Guidelines One of the key considerations in using an LRD is the LRD equalization range. The USB 3.2 specification has an informative insertion budget of 8.5 dB for the host/device and 23 dB for the end-to-end channel. We should make sure that the LRD equalized insertion loss of the host/device and channel be a few dB, recommend 3dB better than the spec budget. Such a margin is needed to compensate for the LRD impairments such as nonlinearity, intrinsic jitter, additive noise and crosstalk amplification. In the example shown in Figure
+p569: , the unequalized (thick solid line) host insertion loss is about –10dB, just about 1.5 dB exceeding the budget. After applying LRD EQ, the equalized host insertion loss can be much less than the spec budget of 8.5 dB. So, in this example, the LRD EQ gain range is more than adequate. Actually, some of the high gain EQ will cause over equalization as the host further deviates from a low-pass filter nature of a passive channel.
+p570: Figure
+p570: . Illustration of Host Insertion Loss
+p570: Figure
+p570: shows an example of a long channel insertion loss. The channel insertion loss without an LRD is about –33dB, far exceeding the spec budget of 23 dB. If we target to have an equalized channel insertion loss of 20 dB (3 dB less than the spec budget), even the highest LRD gain will not be able to achieve it. So, in this example, the LRD might not have enough EQ gain range to support this channel. Insertion loss is certainly not the only parameter that impacts signal integrity. Channel crosstalk and reflection can seriously degrade link margin and efforts should be made by system integrators to minimize crosstalk and reflection. Figure
+p570: . Illustration of Channel Insertion Loss
+p571: There may be an optimal LRD placement. Placing an LRD very close to a transmitter should be avoided. In this case, the signal amplitude entering the LRD is very high and the output signal will be seriously compressed by the LRD such that the signal does not have enough strength to reach the receiver. It is up to system integrators to optimize the LRD location based their specific implementations. E.6.4.9
+p571: Electrical Over Stress Requirements To ensure the electrical compatibility with an on-board host or device, the re-driver shall comply to the following transmitter and receiver requirements. •
+p571: It shall meet the instantaneous voltages (DC+AC) V TX-DC+AC_CONN as defined in
+p571: . Note that the measurement of V TX-DC+AC_CONN is at the far side of the AC coupling capacitors. Refer to TBD LRD Compliance Program for V TX-DC+AC_CONN test configuration. •
+p571: It shall meet the instantaneous DC common mode voltage coupled to the far-end Tx V RX-CM-DC_CONN as defined in
+p571: . Note that V RX-CM-DC_CONN requirement for re- driver is normative and is measured at the side of the AC cap associated with the far- end Tx. Refer to TBD LRD Compliance Program for V RX-CM-DC_CONN test configuration. E.6E.7
+p571: E.6.1E.7.1
+p571: E.6.2E.7.2
+p571: E.7.3
+p571: Component-Level LRD Conformance The Re-driver for on-board applications may also undergo component level compliance test. The transmitter and receiver compliance requirements and the test environment are specified in Section

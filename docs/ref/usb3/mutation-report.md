@@ -79,3 +79,44 @@ run_ext gates do not apply.
 | `usb3/checker.rs:2718` | `t0 > r.t1` -> `>=` | At `t0 == r.t1` the next test `t0 - r.t1 > k(200)` is `0 > 200`, false either way. |
 | `usb3/checker.rs:2734` | `entry_t != 0` -> `!= 1` | The test sits inside `phase == Active`, and a port that is Active entered at a tick well beyond 1 (training precedes it): the operand is true both ways. |
 | `usb3/checker.rs:2744` | `u0_t != 0` -> `!= 1` | Same: `u0_t` is the tick of entering U0, never 0 or 1. |
+
+## USB 3.2 package ECNs, SSIC, OTG 3.0 (the revision work, README 13 and 14)
+
+Same tool (`tools/mutate/mutate.py`, one release build and the targeted test binaries per mutant, in a private copy of the tree). Each mutant ran under `prlimit --as=8589934592 -- timeout 2400` (a `cargo` shim in front of
+`PATH`; a cap or timeout kill is a non-zero exit and counts as killed, none happened: every kill is a failing test). Scope: every emission site of the rules the ECN work added or changed in `checker.rs`
+(`U3-G7`, `U3-G9`, `U3-X10`, `U3-T7`, `U3-C6`, `U3-C7`, `U3-B8`, `U3-X11`: 145 mutants), all of `ssic.rs` and `otg3.rs` (83), and, as token mutants over their rule code, `ess.rs` (the exit table, `tDisabledCount`, the checker),
+`retimer.rs` and the revision logic of `rev.rs` (55). The test binaries run per mutant: `versions`, `negatives*`, `loopback*`, `boundary_gen2` / `_bert` / `_link` / `_txn*`, `boundary_ecn`, `e2e*`, `x2`, `proto2`, `gen2`, `usbcv`, `ecn_audit`, `ssic`, `otg3`.
+
+| file | mutants | not compiled | killed in the first round | survived the first round | killed after the new tests | equivalent |
+|---|---|---|---|---|---|---|
+| `usb3/src/checker.rs` (the eight ECN rules) | 145 | 0 | 125 | 20 | 20 | 0 |
+| `usb3/src/ssic.rs`, `usb3/src/otg3.rs` | 83 | 0 | 68 | 15 | 15 | 0 |
+| `usb3/src/ess.rs`, `retimer.rs`, `rev.rs` (regions) | 55 | 2 | 36 | 17 | 16 | 1 |
+| total | 283 | 2 | 229 | 52 | 51 | **1 (explained)** |
+
+**Unexplained: 0.** Per-mutant status: `mutation-results/ecn-final.tsv` (`KILLED`, `EQUIVALENT`; the two `CFAIL` do not compile, `rev.rs` loop bound and increment).
+
+The first round's survivors were limits and operands the version tests did not pin; `tests/boundary_ecn.rs` and additions to `ssic.rs` / `otg3.rs` pin them: the T7 allowance (first partner TS2 delay that is flagged: 24; odd TS1
+towards a port that sends none are not counted), the R1.0 missing SKP at the 129th TSEQ (not the 128th), the FWStatus capability field by field (bcdDescriptorVersion, the reserved bmAttributes bits, the length, a capability of another type with 11H at
+offset 2) and a device that answers a request that is not well formed, the Gen 1x2 SKP group limit (first interval whose group is five SKP ordered sets: 131), `tDisabledCount` and the exit table of eSS.Disabled, the 1 us of the
+exit and of the re-timer's slack with the times in their messages, the SCD2 window of the re-timer's timer, the SSIC 50 ms / 60 ms deadlines, the reserved bits of a Target packet, and the OTG 3.0 error bounds (3 s, 200 ms, 200 ms).
+The same run found a defect: `EssChecker::ev` ignored the reset events (invalid VBUS, configuration done) while the port was not in eSS.Disabled, where the specification resets `tDisabledCount` anywhere (fixed, 7.5.1.2.2).
+
+The one equivalent mutant: `rev.rs` `fold_all`, `let mut m = 0u32` -> `1`: bit 0 is the `Gen1Passthrough` flag, which both users of the function (`Rev::R1_1`, folded in R1.1, and `Rev::LATEST`, every flag) contain anyway.
+
+Not mutated: the Mac glue (`go_disabled`, `ess_event`, `skp_factor`), the Rust device's FWStatus requests, `SymTx2::odd_dc` and the loopback slave's K28.4 count (each is exercised by a version test that fails without it, not by a rule
+emission site), and `tools/usb3/run_all.sh` (its runs are the gate: a fault run counts only through its own rule ID).
+
+## Second revision item: the re-timer model, OTG 3.0 timer scaling (README 7.49 .. 7.54)
+
+Same tool and method (`tools/mutate/mutate.py`, one release build and the targeted test binaries `otg3`, `retimer_line`, `versions`, `boundary_ecn`, `catalogue` per mutant, three workers, every process under `prlimit --as=8589934592`, mutant timeout 2400 s; a kill is a failing test). Scope: the rule code the item changed or added: every emission site of
+`otg3.rs` (the checker's times are now divided by a scale factor) and `retimer.rs` (`RetimerChecker` and, as token mutants over lines 90 .. 290, the new model code: `BurstDet`, `Observer`, `ReTimer`). `ssic.rs` and `ess.rs` rule code is unchanged (a packet layout test and an accessor were added). Per-mutant status: `mutation-results/ecn2-final.tsv`.
+
+| file | mutants | not compiled | killed | equivalent | unexplained |
+|---|---|---|---|---|---|
+| `usb3/src/otg3.rs` | 44 | 0 | 44 | 0 | **0** |
+| `usb3/src/retimer.rs` (checker and model region) | 61 | 17 | 35 | 9 | **0** |
+
+The first round left 31 survivors in the model region (the burst length and repeat limits, the 30 / 75 us fault timers, the handshake and burst counts of the observer, the exit comparison, the TSEQ count and the disparity retry of the forwarder); the tests `a_burst_is_polling_lfps_from_0_5_to_1_5_us_and_consecutive_within_15_us`,
+`the_observer_logs_the_handshake_at_the_second_burst_and_the_four_bursts_after_the_first` and `the_exit_is_due_to_the_tick_and_the_tseq_ordered_sets_follow` (`tests/retimer_line.rs`) pin them; the disparity retry (a group in the wrong column still gives its symbol, so the retry changed nothing) was dead code and was removed. The nine that remain are equivalent:
+`BURST_MIN_PS` 500_000 -> 499_999, `BURST_MAX_PS` 1_500_000 -> 1_500_001 and `REPEAT_MAX_PS` 15_000_000 -> 15_000_001 (inclusive bounds moved outward by 1 ps: every burst start and end is a multiple of the 2000 ps tick, so no comparison changes; the inward moves are killed), the 30_000_000 -> 29_999_999 and 75_000_000 -> 74_999_999 timers (`t >= hs + T - 1 ps` is first true at the same tick as `t >= hs + T`; the +1 ps moves are killed by the exact open instant), `self.consec = 0` -> 1 in the rejected-burst branch (redundant: `prev_start = None` makes the next burst restart the count at 1), and the three array lengths of `Observer` (`[BurstDet; 2]` -> 3: only indices 0 and 1 are used).

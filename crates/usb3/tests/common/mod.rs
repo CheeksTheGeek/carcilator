@@ -33,7 +33,82 @@ pub struct W {
 
 pub const TSEQ_SETS: u32 = 3;
 
+/// A Gen 1x1 model-to-model run: the host enumerates a device (`fw`: it supports the FWStatus capability, `fault`: its GET_FW_STATUS answers an invalid state) and issues the control
+/// requests `reqs` (8-byte SETUP packets); the IDs a checker of revision `rev` reports. A STALLed request ends the host program (the host treats a control STALL as a failure), which is
+/// the answer under test.
+pub fn fw_run(fw: bool, fault: bool, reqs: &[[u8; 8]], rev: usb3::rev::Rev) -> Vec<&'static str> {
+    let t = usb3::mac::Timing { rxdetect_quiet: 50, tseq_sets: 40, ..usb3::mac::Timing::default() };
+    let mut b = usb3::bench::Bench::new(t.clone(), t);
+    b.dev.fw_status = fw;
+    b.dev.fw_fault = fault;
+    b.host.enumerate_and_loopback(&[], 5, 7);
+    for r in reqs {
+        b.host.jobs.push_back(usb3::proto::Job::Control { setup: *r, out: Vec::new() });
+    }
+    b.run_to_done(3_000_000);
+    let mut c = Checker::new(CheckCfg { tseq_sets: 40, rev, ..CheckCfg::default() });
+    c.feed_taps(&b.down, &b.up, b.t);
+    c.rule_set()
+}
+
+/// GET_FW_STATUS / SET_FW_STATUS / GET_DESCRIPTOR(BOS) SETUP packets (wValue, wIndex, wLength).
+pub fn fw_get(wvalue: u16, wlength: u16) -> [u8; 8] {
+    [0x80, 0x1a, wvalue as u8, (wvalue >> 8) as u8, 0, 0, wlength as u8, (wlength >> 8) as u8]
+}
+pub fn fw_set(wvalue: u16) -> [u8; 8] {
+    [0x00, 0x1b, wvalue as u8, (wvalue >> 8) as u8, 0, 0, 0, 0]
+}
+pub fn bos_get() -> [u8; 8] {
+    [0x80, 6, 0, 0x0f, 0, 0, 13, 0]
+}
+
+/// A port of `kind` in eSS.Disabled that follows revision `mac_rev` of the exit table (`Mac::go_disabled`, `Mac::ess_event`) is given the events `evs` (tick, event; the tick is 2000 ps) and
+/// watched by an `EssChecker` that holds it to `chk_rev`: the IDs reported (`U3-P16`).
+pub fn ess_run(kind: usb3::ess::Kind, mac_rev: usb3::rev::Rev, chk_rev: usb3::rev::Rev, evs: &[(u64, usb3::ess::Ev)]) -> Vec<&'static str> {
+    use usb3::mac::{Item, Mac, Role, Timing, L};
+    let role = if kind == usb3::ess::Kind::Dfp { Role::Down } else { Role::Up };
+    let mut m = Mac::new(role, Timing { rev: mac_rev, ..Timing::default() });
+    m.go_disabled(kind);
+    let mut c = usb3::ess::EssChecker::new(kind, chk_rev);
+    c.enter(0);
+    let mut was = true;
+    for t in 0..2_000u64 {
+        for (te, ev) in evs {
+            if *te == t {
+                m.ess_event(*ev);
+                c.ev(t * 2000, *ev);
+            }
+        }
+        m.tick(Item::Idle, false);
+        let dis = m.st == L::Disabled;
+        if was && !dis {
+            c.rx_detect(t * 2000);
+        }
+        was = dis;
+        c.advance(t * 2000);
+    }
+    c.rule_set()
+}
+
+/// A Gen 1x2 model-to-model run (the bench of `tests/x2.rs`) whose ports insert the SKP ordered sets of `sender` re-timers (`Timing::retimers`), held by a checker of revision `rev` to
+/// `checker` re-timers in each direction: the IDs it reports.
+pub fn x2skp(rev: usb3::rev::Rev, sender: u8, checker: u8) -> Vec<&'static str> {
+    let t = usb3::mac::Timing { x2: true, rxdetect_quiet: 50, tseq_sets: 40, retimers: sender, ..usb3::mac::Timing::default() };
+    let mut b = usb3::bench::Bench::new(t.clone(), t);
+    b.host.enumerate_and_loopback(&[1, 1024, 3000, 0], 5, 7);
+    assert!(b.run_to_done(6_000_000), "host program did not finish");
+    let mut c = Checker::new(CheckCfg { tseq_sets: 40, rev, retimers: [checker; 2], ..CheckCfg::gen1x2() });
+    c.feed_taps(&b.down, &b.up, b.t);
+    c.rule_set()
+}
+
 impl W {
+    /// A writer whose checker holds the link to this revision of the specification (`usb3::rev`).
+    pub fn with_rev(rev: usb3::rev::Rev) -> W {
+        let mut w = W::new();
+        w.c = Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, rev, ..Default::default() });
+        w
+    }
     pub fn new() -> W {
         W {
             c: Checker::new(CheckCfg { tseq_sets: TSEQ_SETS, ..Default::default() }),

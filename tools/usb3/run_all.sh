@@ -72,6 +72,12 @@ CONFIGS=(
   "g2sinb|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G SINB=1 -G NEG=1"
   "hubr|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1"
   "hubrs|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G SINB=1"
+  "hubpm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G HUBT=1"
+  "hubrst|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G HUBT=6 -G WARM=25000 -G WARM_DET=5000"
+  "hubsc|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G HUBT=8"
+  "hubwk|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G HUBT=16 -G U3_WAKE=120000"
+  "hubldm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G LDM=1 -G LDM_GAP=4000"
+  "hubq|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G NDP=2 -G DEV2=1 -G HUBT=32"
   "hubux2|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=2 -G HUBUX=1"
   "hubux|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G HUBUX=1"
   "hubm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G HUBR=1 -G NDP=2 -G DEV2=1"
@@ -82,6 +88,10 @@ CONFIGS=(
   "ptm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G LDM=1 -G LDM_GAP=400"
   "g2ptm|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G NEG=1 -G LDM=1 -G LDM_GAP=400"
   "g2iso5|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ISO=1 -G NEG=1 -G ISO_PKTS=5"
+  "ess|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ESS=1"
+  "esshub|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G ESS=1 -G ESSK=1"
+  "fwotg|-G TSEQ_SETS=64 -G QUIET=100 -G UX=0 -G FWS=1 -G OTG=1 -G WARM=25000 -G WARM_DET=5000"
+  "ssic|"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -369,6 +379,26 @@ RUNS=(
   "hubr|FAIL:U3-H6|+FAULTD=104 +USB3_PAYDECL +FAULT=101 +USB3_SIZES=64"
   "hubr|FAIL:U3-K1|+FAULT=1 +USB3_SIZES=64"
   "hubr|FAIL:U3-L5|+FAULT=2 +USB3_SIZES=64"
+  "hubr|PASS|+FAULT=1 +USB3_HDRDECL +USB3_SIZES=64|controls>=14,bulk_out,bulk_in,hub_fwd>=30,hub_rst>=1"
+  "hubr|FAIL:U3-H12|+FAULT=118 +USB3_HDRDECL +USB3_SIZES=64"
+  "hubpm|PASS|+USB3_SIZES=64|controls>=30,bulk_out,bulk_in,hub_fwd>=30,hub_itp>=3,hub_pm>=2"
+  "hubpm|FAIL:U3-H8|+FAULT=107 +USB3_SIZES=64"
+  "hubpm|FAIL:U3-H8|+FAULT=108 +USB3_SIZES=64"
+  "hubrst|PASS|+USB3_SIZES=64|controls>=45,bulk_out,bulk_in,hub_fwd>=60,hub_rst>=2,hub_prop>=2"
+  "hubrst|FAIL:U3-H7|+FAULT=109 +USB3_SIZES=64"
+  "hubrst|FAIL:U3-H9|+FAULT=111 +USB3_SIZES=64"
+  "hubrst|FAIL:U3-H9|+FAULT=112 +USB3_SIZES=64"
+  "hubsc|PASS|+USB3_SIZES=64|controls>=25,bulk_out,bulk_in,hub_fwd>=30,hub_map>=2"
+  "hubsc|FAIL:U3-H10|+FAULT=113 +USB3_SIZES=64"
+  "hubsc|FAIL:U3-H10|+FAULT=114 +USB3_SIZES=64"
+  "hubwk|PASS|+USB3_SIZES=64|controls>=20,bulk_out,bulk_in,hub_fwd>=30,notifs>=2,u3_entries>=1"
+  "hubwk|FAIL:U3-H11|+FAULT=115 +USB3_SIZES=64"
+  "hubwk|FAIL:U3-H11|+FAULT=116 +USB3_SIZES=64"
+  "hubldm|PASS|+USB3_WIRE=200 +USB3_SIZES=64|controls>=14,bulk_out,bulk_in,hub_fwd>=30,hub_itp>=3,ldm>=3"
+  "hubldm|FAIL:U3-H5|+FAULT=117 +USB3_WIRE=200 +USB3_SIZES=64"
+  "hubq|PASS|+USB3_SIZES=64|controls>=30,bulk_out,bulk_in,hub_fwd>=60"
+  "hubq|FAIL:U3-H13|+FAULT=119 +USB3_SIZES=64"
+  "hubq|FAIL:U3-H13|+FAULT=120 +USB3_SIZES=64"
   "hubux|PASS|+USB3_SIZES=64|controls>=20,bulk_out,bulk_in,hub_fwd>=40,hub_def>=2,hub_itp>=3"
   "hubux|FAIL:U3-H3|+FAULT=99 +USB3_SIZES=64"
   "hubux|FAIL:U3-H4|+FAULT=103 +USB3_SIZES=64"
@@ -409,6 +439,79 @@ RUNS=(
   "x22rst|FAIL:U3-T4|+FAULT=12 +USB3_SIZES=64"
   "x22rst|FAIL:U3-P11|+FAULT=76 +USB3_SIZES=64"
   "x22rst|FAIL:U3-P10|+USB3_WARMSHORT +USB3_SIZES=64"
+  # ---- revisions of the specification (usb3::rev, docs/ref/usb3/versions.md, README 13): the same stimulus held to R1.0 / R1.1 / the latest text with +USB3_REV=<name>, in pairs ----
+  # U3-C6 (ECN Gen 1x2 SKP OS Correction, placement): the SKP ordered sets after ITPs and link commands are wrong in R1.0 and R1.1 as printed, right from the ECN on (the PASS runs of every
+  # Gen 1 configuration are the latest-text side; the last run is R1.0 with the ECN added)
+  "quick|FAIL:U3-C6|+USB3_REV=r1.0 +USB3_SIZES=64"
+  "quick|FAIL:U3-C6|+USB3_REV=r1.1 +USB3_SIZES=64"
+  "quick|PASS|+USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|$NEED"
+  # U3-G9 (ECN Gen 2 SKP OS Insertion in Polling.RxEQ): no SKP ordered set in 524,288 TSEQ is right from the ECN on (the PASS run of g2full), wrong in R1.0 (once every 128)
+  "g2full|FAIL:U3-G9|+USB3_REV=r1.0 +USB3_SIZES=64"
+  # U3-G7 (ECN SSP partially nullified DPP CRC-32): the FAULT=24 run above is FAIL:U3-G7; R1.0 allows the valid CRC-32
+  "g2|PASS|+FAULT=24 +USB3_REV=r1.0 +USB3_SIZES=64|$NEED2"
+  # U3-X10 (ECN NRDY ERDY Behavior): the dpm run above with +USB3_HOSTFAULT is FAIL:U3-X10; R1.1 (and R1.0), with the placement ECN so that U3-C6 does not speak, has no such rule
+  "dpm|PASS|+USB3_HOSTFAULT +USB3_SIZES=64 +USB3_REV=r1.1+Gen1x2-SKP-OS-placement|controls,bulk_out,bulk_in,u1_entries,u2_entries,dev_ux_entries"
+  # U3-T7 (ECN TSx Symbols 14 & 15 No Check): the host's TS1 / TS2 carry a re-timer's odd DC-balance pair; the RTL goes on to TS2 (fault 110: it checks the symbols and does not)
+  "g2|PASS|+USB3_TSXODD +USB3_SIZES=64|$NEED2"
+  "g2|FAIL:U3-T7|+USB3_TSXODD +FAULT=110 +USB3_SIZES=64"
+  # U3-C7 (ECN Gen 1x2 SKP OS Correction, count): the host inserts Y/354 x (1 + 1) with one re-timer announced; the RTL's Y/354 where the checker is told it announced one is wrong from
+  # R1.1 on and right as printed in R1.0 (factor 1 re-timer)
+  "x2|PASS|+USB3_RETIMERS=1,0 +USB3_SIZES=64|$NEED1,x2"
+  "x2|FAIL:U3-C7|+USB3_RETIMERS=0,1 +USB3_SIZES=64"
+  "x2|PASS|+USB3_RETIMERS=0,1 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|$NEED1,x2"
+  # ---- the pin-visible runs of the rules the revision work could not observe before (README 7.49 .. 7.54) ----
+  # U3-R1 (the two re-timer ECNs): a re-timer in the line (README 7.54); the host starts 6 us late, so the handshake completes at the two receivers 6 us apart and the texts differ: the ECN re-timer
+  # (a timer per port, the first expiry) is right from R1.1 on and wrong at R1.0, the R1.0 re-timer (one timer started when both receivers completed) the other way round; a re-timer that leaves 30 us
+  # or 75 us after the handshake is wrong at every revision
+  "quick|PASS|+USB3_RETIMER +USB3_SIZES=64|controls,bulk_out,bulk_in,u1_entries,u2_entries,rt"
+  "quick|PASS|+USB3_RETIMER +USB3_HOSTDELAY=3000 +USB3_SIZES=64|controls,bulk_out,bulk_in,u1_entries,u2_entries,rt,rt_skew_ns>=5000"
+  "quick|PASS|+USB3_RETIMER +USB3_HOSTDELAY=3000 +USB3_REV=r1.1+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,rt,rt_skew_ns>=5000"
+  "quick|FAIL:U3-R1|+USB3_RETIMER +USB3_HOSTDELAY=3000 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "quick|PASS|+USB3_RETIMER=r1.0 +USB3_HOSTDELAY=3000 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,rt,rt_skew_ns>=5000"
+  "quick|FAIL:U3-R1|+USB3_RETIMER=r1.0 +USB3_HOSTDELAY=3000 +USB3_SIZES=64"
+  "quick|FAIL:U3-R1|+USB3_RETIMER +USB3_RTFAULT=1 +USB3_SIZES=64"
+  "quick|FAIL:U3-R1|+USB3_RETIMER +USB3_RTFAULT=2 +USB3_SIZES=64"
+  # U3-B8 (ECN Gen 1 Pass-through Loopback): the line corrupts one 10-bit group of the master's BDAT stream; the RTL slave (8b domain) sends K28.4 back for it and counts it: right from the ECN on,
+  # a substitution at R1.0 (README 7.51); undeclared, the corruption is a loopback error (U3-B4)
+  "loop|PASS|+USB3_LINEERR=100 +USB3_BERTERR=1|lb_exits,bcnt>=2,bdat>=900"
+  "loop|FAIL:U3-B8|+USB3_LINEERR=100 +USB3_BERTERR=1 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement"
+  "loop|FAIL:U3-B4|+USB3_LINEERR=100"
+  # U3-P16 (ECN UFP Exit Condition Clarification): the RTL device starts in eSS.Disabled and leaves it on the sideband events (README 7.49); the peripheral's exit table (ess), a hub's (esshub)
+  "ess|PASS|+SBT0=2000 +SBC0=1 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|PASS|+SBT0=2000 +SBC0=3 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|PASS|+SBT0=2000 +SBC0=4 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=4 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=4 +FAULT=124 +USB3_SIZES=64"
+  "ess|PASS|+SBT0=2000 +SBC0=4 +SBT1=4000 +SBC1=1 +FAULT=124 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "ess|FAIL:U3-P16|+SBT0=60000 +SBC0=1 +FAULT=121 +USB3_SIZES=64"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=1 +FAULT=122 +USB3_SIZES=64"
+  "ess|PASS|+SBT0=2000 +SBC0=3 +SBT1=2060 +SBC1=5 +SBT2=4000 +SBC2=3 +SBT3=4060 +SBC3=5 +SBT4=6000 +SBC4=3 +SBT5=8000 +SBC5=2 +SBT6=8500 +SBC6=1 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits>=3,ess_events>=7"
+  "ess|FAIL:U3-P16|+SBT0=2000 +SBC0=3 +SBT1=2060 +SBC1=5 +SBT2=4000 +SBC2=3 +SBT3=4060 +SBC3=5 +SBT4=6000 +SBC4=3 +SBT5=8000 +SBC5=2 +SBT6=8500 +SBC6=1 +FAULT=123 +USB3_SIZES=64"
+  "esshub|PASS|+SBT0=2000 +SBC0=3 +SBT1=4000 +SBC1=4 +USB3_SIZES=64|controls,bulk_out,bulk_in,ess_exits"
+  "esshub|FAIL:U3-P16|+SBT0=2000 +SBC0=3 +SBT1=4000 +SBC1=4 +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "esshub|FAIL:U3-P16|+SBT0=2000 +SBC0=1 +FAULT=122 +USB3_SIZES=64"
+  # U3-X11 (ECN USB FW Update): the RTL device implements the FWStatus capability, GET_FW_STATUS and SET_FW_STATUS (README 7.50); at R1.0 the request codes and the capability are reserved
+  "fwotg|PASS|+USB3_FWPROG +USB3_SIZES=64|controls>=12,bulk_out,bulk_in"
+  "fwotg|FAIL:U3-X11|+USB3_FWPROG +USB3_REV=r1.0+Gen1x2-SKP-OS-placement +USB3_SIZES=64"
+  "fwotg|FAIL:U3-X11|+USB3_FWPROG +FAULT=125 +USB3_SIZES=64"
+  "fwotg|FAIL:U3-X11|+USB3_FWPROG +FAULT=126 +USB3_SIZES=64"
+  # OTG 3.0 (README 7.52): the RTL is an RSP capable B-device; the host runs the role swap with the Table 5-4 times divided by 10000
+  "fwotg|PASS|+USB3_OTGPROG +USB3_SIZES=64|controls>=9,bulk_out,bulk_in,otg_marks>=7"
+  "fwotg|FAIL:OTG3-1|+USB3_OTGPROG +OTGFAULT=1 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-2|+USB3_OTGPROG +OTGFAULT=2 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-3|+USB3_OTGPROG +OTGFAULT=3 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-4|+USB3_OTGPROG +OTGFAULT=4 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-5|+USB3_OTGPROG +OTGFAULT=5 +USB3_SIZES=64"
+  "fwotg|FAIL:OTG3-5|+USB3_OTGPROG +USB3_OTG_HOSTLATE=125000 +USB3_SIZES=64"
+  # SSIC: an SV RRAP Master and Target over the defined-here serial interface (tb_ssic.sv, README 7.53)
+  "ssic|PASS||cmds>=8,rsps>=8"
+  "ssic|FAIL:SSIC-1|+SSICFAULT=1"
+  "ssic|FAIL:SSIC-2|+SSICFAULT=2"
+  "ssic|FAIL:SSIC-3|+SSICFAULT=3"
+  "ssic|FAIL:SSIC-4|+SSICFAULT=4"
+  "ssic|FAIL:SSIC-5|+SSICFAULT=5"
+  "ssic|FAIL:SSIC-6|+SSICFAULT=6"
+  "ssic|FAIL:SSIC-1|+SSICFAULT=7"
 )
 
 # "ext" selects the dual-lane / fallback / loopback / polarity / scrambling configurations that used to be run_ext.sh (EXT_CONFIGS)
@@ -428,7 +531,7 @@ for c in "${CONFIGS[@]}"; do
   if [ -z "${SKIP_BUILD:-}" ]; then
     echo "== build $name ($args)" | tee -a "$SUMMARY"
     # shellcheck disable=SC2086
-    CPUS=$CPUS "$HERE/tools/usb3/build.sh" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
+    TB=$(case "$name" in ssic*) echo ssic ;; *) echo usb3 ;; esac) CPUS=$CPUS "$HERE/tools/usb3/build.sh" "$name" "$OUT_ROOT/$name" $args > "$OUT_ROOT/$name.build.log" 2>&1 || { echo "BUILD FAILED $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"; n_bad=$((n_bad+1)); continue; }
   fi
   for r in "${RUNS[@]}"; do
     IFS='|' read -r rc expect pargs need <<< "$r"

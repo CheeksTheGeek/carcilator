@@ -227,6 +227,8 @@ struct Chan {
     sr_exit_armed: bool,
     /// time the DCS_n pin of each rank went low (the pin transition, not the registering edge)
     cs_fall_t: [Option<i64>; 2],
+    /// the last complete DCS_n low pulse of each rank as pin times (fall, rise)
+    pin_pulse: [Option<(i64, i64)>; 2],
     /// cycle of the last completed frame: the second frame's samples start after it
     second_after: i64,
 }
@@ -481,6 +483,11 @@ impl Rcd {
                 if now == Some(false) && was != Some(false) {
                     self.ch[c].cs_fall_t[r as usize] = Some(t);
                 } else if now != Some(false) {
+                    if was == Some(false)
+                        && let Some(f) = self.ch[c].cs_fall_t[r as usize]
+                    {
+                        self.ch[c].pin_pulse[r as usize] = Some((f, t));
+                    }
                     self.ch[c].cs_fall_t[r as usize] = None;
                 }
             }
@@ -531,11 +538,11 @@ impl Rcd {
         let [a, b] = self.dcs_rise_ps;
         let (a0, a1, b0, b1) = (a[0], a[1], b[0], b[1]);
         let mut done = false;
-        for (x, y, rule, lim_ps, key) in [(a0, a1, RcdRule::I16, 500, "tdcslhsk2_ps"), (b0, b1, RcdRule::I16, 500, "tdcslhsk2_ps")] {
+        for (x, y) in [(a0, a1), (b0, b1)] {
             if let (Some(x), Some(y)) = (x, y)
-                && (x - y).abs() > lim(key, lim_ps)
+                && (x - y).abs() > lim("tdcslhsk2_ps", 500)
             {
-                self.v(rule, t, format!("DCS0_n / DCS1_n rise {} ps apart", (x - y).abs()));
+                self.v(RcdRule::I16, t, format!("DCS0_n / DCS1_n rise {} ps apart", (x - y).abs()));
                 done = true;
             }
         }
@@ -666,7 +673,7 @@ impl Rcd {
             } else if let Some(s) = ch.cs_low_run[r as usize].take()
                 && ch.sre_pending_t.is_some_and(|p| s > p)
             {
-                let w = t - s;
+                let w = self.ch[c].pin_pulse[r as usize].take().map_or(t - s, |(f, tr)| tr - f);
                 let tck = self.cfg.tck_ps;
                 let cssr = lim("tcssr_ps", (24 * tck).max(15_000));
                 if w > tck + tck / 2 && w < cssr {

@@ -5,6 +5,7 @@
 //! The register addresses and bit meanings are from JESD300-5B.01 Table 102~134. "Defined here": the I3C Basic packet layout equals the
 //! I2C one, the NVM page size for a write is 16 bytes, and the write recovery time is the MR6 value (5 ms).
 
+use crate::mutation::limu;
 use crate::rules;
 use crate::sb::{SbDev, ccc};
 use periph::Ps;
@@ -12,7 +13,7 @@ use periph::Ps;
 rules! { HubRule;
     O1 => ("SPD5118-O1", "a data byte written to a write-protected NVM block is NACKed, the block keeps its contents and MR52[6] is set", "JESD300-5B Table 113, 134 (MR12 / MR13 / MR52[6]); JESD400-5D 7 (blocks 0~8 are protected after programming)"),
     O2 => ("SPD5118-O2", "a write-protect bit once set (MR12 / MR13) cannot be cleared by the host; the attempt sets MR52[5]", "JESD300-5B Table 113 note 1, Table 134 (MR52[5])"),
-    O3 => ("SPD5118-O3", "MR0 / MR1 identify the device (0x51 / 0x18 with temperature sensor), MR5 = 0x03 (hub + sensor), MR6 = write recovery time", "JESD300-5B Tables 105, 106, 110, 111"),
+    O3 => ("SPD5118-O3", "MR0 / MR1 identify the device (0x51 / 0x18 with temperature sensor), MR5 = 0x03 (hub + sensor), MR6 = write recovery time", "JESD300-5B Tables 105, 106, 110, 111 (MR6 = 0x52, 5 ms, encodes Table 111 and is defined here)"),
     O4 => ("SPD5118-O4", "I2C legacy addressing: MemReg bit 7 selects NVM / registers, MR11[3] = 0 uses MR11[2:0] as the 128-byte page, MR11[3] = 1 takes the block from a second address byte", "JESD300-5B 2.6.8 Tables 6~9, Table 112 (MR11)"),
     O5 => ("SPD5118-O5", "the temperature registers MR49 / MR50 hold the sensed temperature in the sign / 128..0.25 format of Table 103", "JESD300-5B 3.2.2 Tables 103, 104, 131, 132"),
     O6 => ("SPD5118-O6", "MR51 flags the limits MR28~MR35 (high, low, critical high, critical low); MR19 clears them", "JESD300-5B Tables 118, 122~129, 133"),
@@ -21,7 +22,7 @@ rules! { HubRule;
     O9 => ("SPD5118-O9", "an NVM byte written outside protection reads back unchanged after the write cycle; a write to the page boundary wraps inside the 16-byte block", "JESD300-5B 2.8.1 (NVM write and read)"),
     O10 => ("SPD5118-O10", "a byte whose I3C T (parity) bit is wrong is ignored and MR52[0] is set; with MR18[6] = 1 parity is not checked", "JESD403-1C 3.6.1; JESD300-5B Tables 117, 134"),
     O11 => ("SPD5118-O11", "an access while a write cycle runs (write recovery time not over) is NACKed and sets MR52[7]", "JESD300-5B Table 111, Table 134 (MR52[7]), Table 130 (MR48[3])"),
-    O12 => ("SPD5118-O12", "GETSTATUS / DEVCAP return the status / capability bytes defined for the hub", "JESD403-1C 3.5.2.5, 3.5.2.6; JESD300-5B Tables 70~75"),
+    O12 => ("SPD5118-O12", "GETSTATUS / DEVCAP return the status / capability bytes defined for the hub", "JESD403-1C 3.5.2.5, 3.5.2.6, JESD300-5B Table 56 (CCC codes 0x90 / 0xE0); the returned bytes are defined here"),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,11 @@ impl Hub {
         mr[2] = 0x00;
         mr[5] = 0x03;
         mr[6] = 0x52;
+        // power-on limits (defined here): high / critical high +125 C, low / critical low -40 C
+        for (a, v) in [(0x1C, [0xD0, 0x07]), (0x1E, [0x80, 0x1D]), (0x20, [0xD0, 0x07]), (0x22, [0x80, 0x1D])] {
+            mr[a] = v[0];
+            mr[a + 1] = v[1];
+        }
         Hub { hid: hid & 7, mem: vec![0; NVM_LEN], wp: 0, mr, temp_q: 25 * 4, flags: 0, fault: None, i3c: false, ibi_en: false, state: Ws::Idle, ptr_reg: true, ptr: 0, busy_until: 0, pend: Vec::new(), nacked_busy: 0 }
     }
 
@@ -209,7 +215,10 @@ impl Hub {
             0x13 => self.flags &= !(b & 0x0f),
             0x14 => self.mr[0x34] &= !(b & 0xc0),
             0x1A => self.mr[0x1a] = b & 1,
-            0x1C..=0x23 => self.mr[a] = b,
+            0x1C..=0x23 => {
+                self.mr[a] = b;
+                self.flags |= self.eval_flags();
+            }
             _ => {}
         }
     }
@@ -226,7 +235,7 @@ impl Hub {
         for (a, b) in std::mem::take(&mut self.pend) {
             self.mem[a % NVM_LEN] = b;
         }
-        self.busy_until = t + TWC_PS;
+        self.busy_until = t + limu("hub_twc", TWC_PS);
     }
 }
 

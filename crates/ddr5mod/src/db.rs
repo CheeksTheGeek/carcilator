@@ -23,7 +23,7 @@ rules! { DbRule;
     O4 => ("DB-O4", "BCS_n low in two consecutive cycles after a WR: non-target termination (RTT_NOM_WR), no data transfer", "JESD82-521 5.3.6"),
     O5 => ("DB-O5", "after PDE the drivers are off until NOP / PDX; PDX ends the power-down state", "JESD82-521 4.1, 5.3.8, 5.3.10"),
     O6 => ("DB-O6", "BCOM training mode (entered by BCOM = 001 at the BRST_n rising edge, left by 010): DQ = (x0 | !x1) | (x2 | !x3) of each group of four XOR(BCOM[2:0], BCS_n) samples; functional commands blocked", "JESD82-521 6.1, 6.3, 6.4 Tables 28~30"),
-    O7 => ("DB-O7", "tPDM_RD / tPDM_WR: the delayed outputs follow the core window edge within 1.1 + tCK/4 ... 1.62 + tCK/4 ns (read, host side)", "JESD82-521 Table 156 (tPDM_RD, tPDM_WR)"),
+    O7 => ("DB-O7", "tPDM_RD / tPDM_WR: the delayed outputs follow the core window edge within 1.1 + tCK/4 ... 1.62 + tCK/4 ns (read, host side)", "JESD82-521 output timing table (tPDM_RD, tPDM_WR: 1.1 + tCK/4 ... 1.62 + tCK/4 ns)"),
     O8 => ("DB-O8", "a snooped DRAM MR0 write (MRW with CW = 0) updates CL and the burst-length type used by the latency equations", "JESD82-521 5.3.1, 5.3.2 (MR0 snooping)"),
 }
 
@@ -141,7 +141,7 @@ pub const POST: i64 = 1;
 
 /// CL (nCK) from MR0 OP[6:2]: 22 + 2 x code; CWL = CL - 2 (JESD79-5 3.5.2, 4.7).
 pub fn cl_of(mr0: u8) -> i64 {
-    22 + 2 * i64::from((mr0 >> 2) & 0x1f)
+    lim("db_cl_base", 22) + 2 * i64::from((mr0 >> 2) & 0x1f)
 }
 
 /// Burst length in UI (Table 14, CRC disabled): `bl_type` = MR0[1:0], `bit` = DAT0[0] of the WR / RD sequence.
@@ -387,18 +387,18 @@ impl Db {
                         let dwl = self.rw_page(rank, 0xE1);
                         let ext = i64::from(if nib == 0 { dwl & 0xf } else { dwl >> 4 });
                         let frac = i64::from(self.rw_page(rank, if nib == 0 { 0xE8 } else { 0xE9 }) & 0x3f);
-                        let wl = (cl - 2) + ext - BCOML + i64::from(self.cfg.fault == Some(DbFault::WrLate));
+                        let wl = (cl - 2) + ext - lim("db_bcoml", BCOML) + i64::from(self.cfg.fault == Some(DbFault::WrLate));
                         let first = second + wl;
-                        self.dram_win.push((first - PRE, first + nck + POST, nib));
+                        self.dram_win.push((first - lim("db_pre", PRE), first + nck + lim("db_post", POST), nib));
                         self.frac_wr[nib] = frac * tck / 64;
                         self.last_cmd_was_wr = Some((first - PRE, second));
                     } else {
                         let mre = self.rw_page(rank, 0xE0);
                         let ext = i64::from(if nib == 0 { mre & 0xf } else { mre >> 4 });
                         let frac = i64::from(self.rw_page(rank, if nib == 0 { 0xE2 } else { 0xE3 }) & 0x3f);
-                        let rl = cl + ext - BCOML - i64::from(self.cfg.fault == Some(DbFault::RdEarly));
+                        let rl = cl + ext - lim("db_bcoml", BCOML) - i64::from(self.cfg.fault == Some(DbFault::RdEarly));
                         let first = second + rl;
-                        self.host_win.push((first - PRE, first + nck + POST, nib));
+                        self.host_win.push((first - lim("db_pre", PRE), first + nck + lim("db_post", POST), nib));
                         self.frac_rd[nib] = frac * tck / 64;
                     }
                 }

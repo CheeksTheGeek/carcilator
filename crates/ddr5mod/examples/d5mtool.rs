@@ -17,6 +17,24 @@ use ddr5mod::rcd::{Gen, RcdFault, RcdRule, scen};
 use ddr5mod::spd5::SpdRule;
 use std::fmt::Write;
 
+/// One script line unless it repeats the value last driven on that signal (`key`).
+fn emit(s: &mut String, last: &mut std::collections::HashMap<String, String>, t: i64, (key, line): (String, String)) {
+    if last.get(&key) == Some(&line) {
+        return;
+    }
+    last.insert(key, line.clone());
+    writeln!(s, "{t} {line}").unwrap();
+}
+
+/// The clock segments: `<first rising edge ps> <cycles>` per line (the testbench generates the clock).
+fn write_segs(path: &str, segs: &[(i64, i64)]) {
+    let mut s = String::new();
+    for (start, n) in segs {
+        writeln!(s, "{start} {n}").unwrap();
+    }
+    std::fs::write(path, s).unwrap();
+}
+
 fn kinds_of(id: &str) -> &'static str {
     if id.contains("-O") { "fault,clean" } else { "neg,limit" }
 }
@@ -27,6 +45,14 @@ fn main() {
         Some("rules") => match a[1].as_str() {
             "rcd" => RcdRule::ALL.iter().for_each(|r| println!("{} {}", r.id(), kinds_of(r.id()))),
             "db" => DbRule::ALL.iter().for_each(|r| println!("{} {}", r.id(), kinds_of(r.id()))),
+            // the hub rules the I2C probe of the Carcilator host can judge (the CCC / I3C ones and NVM-corrupting defects are Rust level)
+            "hub" => {
+                for (_, name, r) in ddr5mod::spd5118::HubFault::ALL.iter() {
+                    if ["SPD5118-O1", "SPD5118-O2", "SPD5118-O3", "SPD5118-O4", "SPD5118-O5", "SPD5118-O6", "SPD5118-O11"].contains(&r.id()) {
+                        println!("{} {}", r.id(), name);
+                    }
+                }
+            }
             "spd5" => SpdRule::ALL.iter().for_each(|r| println!("{} {}", r.id(), if *r == SpdRule::P1 { "wp" } else { "neg" })),
             x => panic!("rules {x}"),
         },
@@ -45,21 +71,23 @@ fn main() {
             let tck: i64 = a[4].parse().unwrap();
             let c = scen::build(rule, &a[2], Gen::from_index(gen_i).unwrap(), tck, a[5] == "ddr").expect("scenario");
             let mut s = String::new();
+            let mut last: std::collections::HashMap<String, String> = std::collections::HashMap::new();
             for (t, e) in c.host.sorted() {
-                match e {
-                    PinEv::Clk(b) => writeln!(s, "{t} clk {} 0 0", u8::from(b)),
-                    PinEv::Drst(b) => writeln!(s, "{t} drst {} 0 0", u8::from(b)),
-                    PinEv::Cs { c, low } => writeln!(s, "{t} cs {c} {} 0", !low & 3),
-                    PinEv::Dca { c, v } => writeln!(s, "{t} dca {c} {} {}", v.val, v.unk),
-                    PinEv::Dpar { c, v } => writeln!(s, "{t} dpar {c} {} {}", v.val, v.unk),
-                    PinEv::DerrIn(b) => writeln!(s, "{t} derr {} 0 0", u8::from(!b)),
-                    PinEv::Sb { c, rw, op } => writeln!(s, "{t} sb {c} {rw} {op}"),
-                }
-                .unwrap();
+                let line = match e {
+                    PinEv::Clk(_) => continue,
+                    PinEv::Drst(b) => ("drst".to_string(), format!("drst {} 0 0", u8::from(b))),
+                    PinEv::Cs { c, low } => (format!("cs{c}"), format!("cs {c} {} 0", !low & 3)),
+                    PinEv::Dca { c, v } => (format!("dca{c}"), format!("dca {c} {} {}", v.val, v.unk)),
+                    PinEv::Dpar { c, v } => (format!("dpar{c}"), format!("dpar {c} {} {}", v.val, v.unk)),
+                    PinEv::DerrIn(b) => ("derr".to_string(), format!("derr {} 0 0", u8::from(!b))),
+                    PinEv::Sb { c, rw, op } => (format!("sb{t}"), format!("sb {c} {rw} {op}")),
+                };
+                emit(&mut s, &mut last, t, line);
             }
             let end = c.host.next_rise + 20 * tck;
             writeln!(s, "{end} end 0 0 0").unwrap();
             std::fs::write(&a[6], s).unwrap();
+            write_segs(&format!("{}.clk", a[6]), &c.host.segs);
             match c.expect {
                 Some(r) => println!("EXPECT {}", r.id()),
                 None => println!("EXPECT PASS"),
@@ -75,18 +103,20 @@ fn main() {
             let mut ev = c.host.script.clone();
             ev.sort_by_key(|e| e.0);
             let mut s = String::new();
+            let mut last: std::collections::HashMap<String, String> = std::collections::HashMap::new();
             for (t, e) in ev {
-                match e {
-                    DEv::Bck(b) => writeln!(s, "{t} bck {} 0 0", u8::from(b)),
-                    DEv::Brst(b) => writeln!(s, "{t} brst {} 0 0", u8::from(b)),
-                    DEv::Bcs(b) => writeln!(s, "{t} bcs {} 0 0", u8::from(b)),
-                    DEv::Bcom(v) => writeln!(s, "{t} bcom {v} 0 0"),
-                    DEv::BcomX => writeln!(s, "{t} bcomx 0 0 0"),
-                }
-                .unwrap();
+                let line = match e {
+                    DEv::Bck(_) => continue,
+                    DEv::Brst(b) => ("brst".to_string(), format!("brst {} 0 0", u8::from(b))),
+                    DEv::Bcs(b) => ("bcs".to_string(), format!("bcs {} 0 0", u8::from(b))),
+                    DEv::Bcom(v) => ("bcom".to_string(), format!("bcom {v} 0 0")),
+                    DEv::BcomX => ("bcom".to_string(), "bcomx 0 0 0".to_string()),
+                };
+                emit(&mut s, &mut last, t, line);
             }
             writeln!(s, "{} end 0 0 0", c.host.next_rise + 20 * tck).unwrap();
             std::fs::write(&a[4], s).unwrap();
+            write_segs(&format!("{}.clk", a[4]), &c.host.segs);
             match c.expect {
                 Some(r) => println!("EXPECT {}", r.id()),
                 None => println!("EXPECT PASS"),

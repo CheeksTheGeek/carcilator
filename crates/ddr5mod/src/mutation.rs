@@ -34,3 +34,8 @@ pub fn lim(key: &str, base: i64) -> i64 {
     }
     base
 }
+
+/// `lim` for unsigned picosecond values.
+pub fn limu(key: &str, base: u64) -> u64 {
+    lim(key, base as i64) as u64
+}

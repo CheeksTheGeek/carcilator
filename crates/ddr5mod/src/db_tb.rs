@@ -2,7 +2,7 @@
 //! Data buffer test bench: a BCOM host (script of pin events with ps times), an independent oracle monitor (`DbMon`: rebuilds the expected
 //! enable windows from the observed BCOM samples) and the scenario library (one violating script or one device defect per rule).
 
-use crate::db::{BCOML, Db, DbCfg, DbFault, DbIn, DbOut, DbRule, POST, PRE, burst_ui, cl_of, code};
+use crate::db::{BCOML, Db, DbCfg, DbFault, DbIn, DbOut, DbRule, POST, PRE, burst_ui, code};
 use ddr5::Bits;
 use std::collections::BTreeMap;
 
@@ -20,11 +20,19 @@ pub struct DbHost {
     pub next_rise: i64,
     pub cyc: i64,
     pub script: Vec<(i64, DEv)>,
+    pub segs: Vec<(i64, i64)>,
 }
 
 impl DbHost {
     pub fn new(tck: i64) -> DbHost {
-        DbHost { tck, next_rise: 4 * tck, cyc: 0, script: Vec::new() }
+        DbHost { tck, next_rise: 4 * tck, cyc: 0, script: Vec::new(), segs: Vec::new() }
+    }
+    /// Record the rising edge `r` of a cycle in the clock segments.
+    fn seg(&mut self, r: i64) {
+        match self.segs.last_mut() {
+            Some(s) if s.0 + s.1 * self.tck == r => s.1 += 1,
+            _ => self.segs.push((r, 1)),
+        }
     }
     pub fn push(&mut self, t: i64, e: DEv) {
         self.script.push((t, e));
@@ -35,6 +43,7 @@ impl DbHost {
         self.push(r - self.tck / 4, DEv::Bcs(!bcs_low));
         self.push(r - self.tck / 4, DEv::Bcom(bcom));
         self.push(r, DEv::Bck(true));
+        self.seg(r);
         self.push(r + self.tck / 2, DEv::Bck(false));
         self.next_rise += self.tck;
         self.cyc += 1;
@@ -50,6 +59,7 @@ impl DbHost {
         self.push(r - self.tck / 4, DEv::Bcs(false));
         self.push(r - self.tck / 4, DEv::BcomX);
         self.push(r, DEv::Bck(true));
+        self.seg(r);
         self.push(r + self.tck / 2, DEv::Bck(false));
         self.next_rise += self.tck;
         self.cyc += 1;
@@ -178,6 +188,11 @@ impl DbBench {
         }
         s
     }
+}
+
+/// CL (nCK) of MR0 for the oracle (JESD79-5 3.5.2: 22 + 2 x OP[6:2]); the model's own `cl_of` carries the mutation key.
+fn cl_ref(mr0: u8) -> i64 {
+    22 + 2 * i64::from((mr0 >> 2) & 0x1f)
 }
 
 // ------------------------------------------------------------------ the oracle monitor
@@ -424,7 +439,7 @@ impl DbMon {
                     let dwl = self.rwp(rank, 0xE1);
                     let ext = i64::from(if nib == 0 { dwl & 0xf } else { dwl >> 4 });
                     let frac = i64::from(self.rwp(rank, if nib == 0 { 0xE8 } else { 0xE9 }) & 0x3f) * tck / 64;
-                    let first = second + (cl_of(self.mr0) - 2) + ext - BCOML;
+                    let first = second + (cl_ref(self.mr0) - 2) + ext - BCOML;
                     self.wins.push((first - PRE, first + ui / 2 + POST, nib, true, frac));
                 }
             }
@@ -435,7 +450,7 @@ impl DbMon {
                     let mre = self.rwp(rank, 0xE0);
                     let ext = i64::from(if nib == 0 { mre & 0xf } else { mre >> 4 });
                     let frac = i64::from(self.rwp(rank, if nib == 0 { 0xE2 } else { 0xE3 }) & 0x3f) * tck / 64;
-                    let first = second + cl_of(self.mr0) + ext - BCOML;
+                    let first = second + cl_ref(self.mr0) + ext - BCOML;
                     self.wins.push((first - PRE, first + ui / 2 + POST, nib, false, frac));
                 }
             }

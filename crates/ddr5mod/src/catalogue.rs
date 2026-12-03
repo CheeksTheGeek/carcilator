@@ -33,20 +33,22 @@ pub fn rules_md() -> String {
     s
 }
 
-/// Every `lim("key"` literal of the source tree (the mutation keys), sorted and unique.
+/// Every key literal of a `lim` / `limu` call in the source tree (the mutation keys), sorted and unique.
 pub fn mutation_keys(src_dir: &std::path::Path) -> Vec<String> {
     fn walk(d: &std::path::Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(d).unwrap().flatten() {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out);
-            } else if p.extension().is_some_and(|x| x == "rs") {
+            } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_some_and(|n| n != "mutation.rs") {
                 let t = std::fs::read_to_string(&p).unwrap();
-                let mut rest = t.as_str();
-                while let Some(i) = rest.find("lim(\"") {
-                    rest = &rest[i + 5..];
-                    if let Some(j) = rest.find('"') {
-                        out.push(rest[..j].to_string());
+                for pat in ["lim(\"", "limu(\""] {
+                    let mut rest = t.as_str();
+                    while let Some(i) = rest.find(pat) {
+                        rest = &rest[i + pat.len()..];
+                        if let Some(j) = rest.find('"') {
+                            out.push(rest[..j].to_string());
+                        }
                     }
                 }
             }

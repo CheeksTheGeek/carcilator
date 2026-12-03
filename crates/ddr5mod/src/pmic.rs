@@ -7,6 +7,7 @@
 //! state at any time. Limits are from the spec's timing table; the values the model takes inside those limits and the PWR_GOOD delay
 //! (Figure 25 gives it in ms without a number in the text) are "defined here".
 
+use crate::mutation::limu;
 use crate::rules;
 use crate::sb::{SbDev, ccc};
 use periph::Ps;
@@ -15,7 +16,7 @@ pub const US: Ps = 1_000_000;
 pub const MS: Ps = 1_000_000_000;
 
 rules! { PmicRule;
-    I1 => ("PMIC-I1", "VR Enable (R32[7] = 1 or VR_EN) before VIN_Bulk was stable for tVIN_Bulk_to_VR_Enable (6.5 ms)", "JESD301-2 Table 18 area (tVIN_Bulk_to_VR_Enable min 6.5 ms), 6.2.1"),
+    I1 => ("PMIC-I1", "VR Enable (R32[7] = 1 or VR_EN) before VIN_Bulk was stable for tVIN_Bulk_to_VR_Enable (6.5 ms)", "JESD301-2 timing table (tVIN_Bulk_to_VR_Enable min 6.5 ms), 6.2.1"),
     I2 => ("PMIC-I2", "VR Enable while no switch regulator is selected in R40[6,4:3] (power-on sequence configuration 0)", "JESD301-2 Table 138 note 2"),
     O1 => ("PMIC-O1", "power on: VOUT_1.8V good within t1.8V_Ready of VIN_Bulk (2.5 ms; 3.5 ms for PMIC5000 / 5010), VOUT_1.0V within 1.0 ms of it, management ready within 3 ms; after VR Enable the selected switch regulators and then PWR_GOOD follow", "JESD301-2 timing table; JESD301-A.03 timing table; JESD301-2 6.2.1 Figure 25"),
     O2 => ("PMIC-O2", "VR Disable (R32[7] = 0): PWR_GOOD low and the output regulators off within tPMIC_Output_Off", "JESD301-2 6.3~6.5, timing table (tPMIC_Output_Off)"),
@@ -273,7 +274,7 @@ impl Pmic {
     }
 
     fn enable(&mut self, t: Ps) {
-        if !self.vin_t.is_some_and(|v| t >= v + TVIN_TO_EN_MIN) {
+        if !self.vin_t.is_some_and(|v| t >= v + limu("pmic_tvin_en", TVIN_TO_EN_MIN)) {
             self.findings.push((PmicRule::I1, t, "VR Enable before tVIN_Bulk_to_VR_Enable".to_string()));
             return;
         }

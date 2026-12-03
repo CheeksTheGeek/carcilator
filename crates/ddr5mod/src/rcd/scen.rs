@@ -234,10 +234,13 @@ pub fn build(rule: RcdRule, kind: &str, rev: Gen, tck: i64, ddr: bool) -> Option
             h.frame(0, 3, enc_sre(), 0);
             h.idle(1);
             let cssr = (24 * tck).max(15_000);
-            // a pulse of w cycles is w x tck wide
-            let n = if neg { 4 } else { (cssr + tck - 1) / tck };
-            for _ in 0..n {
-                h.cycle(0, 3, [None, None]);
+            // the DCS_n pins of both ranks go low and high again at exact picoseconds: `cssr` (limit) or `cssr - 1` (neg) wide
+            let width = if neg { cssr - 1 } else { cssr };
+            let low_at = h.next_rise - tck / 4;
+            h.push(low_at, PinEv::Cs { c: 0, low: 3 });
+            h.push(low_at + width, PinEv::Cs { c: 0, low: 0 });
+            while h.next_rise < low_at + width + 2 * tck {
+                h.clock_only();
             }
             h.idle(4);
             h.nop(0, 3);

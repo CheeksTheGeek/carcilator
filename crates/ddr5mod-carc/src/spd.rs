@@ -14,7 +14,8 @@ use ddr5mod::sb::AsBehavior;
 use ddr5mod::spd5::{self, LEN, ModType, Spd5, SpdRule};
 use ddr5mod::spd5118::{Hub, HubFault};
 use periph::Rng;
-use periph::i2c::controller::{Bus, Controller, ControllerCfg, Txn};
+use periph::i2c::controller::{Bus, Controller, ControllerCfg, Txn, TxnResult};
+use std::collections::VecDeque;
 use periph::i2c::target::{Target, TargetCfg};
 use periph::i2c::timing::Mode;
 use periph_carc::common::{TimeBase, bit};
@@ -60,6 +61,9 @@ impl Foreign for Spd5Dev {
         };
         let mut hub = Hub::new(hid).with_nvm(&img);
         hub.wp = init.plusarg("SPD5_WP=").map_or(0x1ff, |s| num(s) as u16);
+        if let Some(c) = init.plusarg("SPD5_TEMP=") {
+            hub.set_temp_c(c.parse().unwrap_or_else(|_| panic!("spd5_dev {}: +SPD5_TEMP={c}", init.instance)));
+        }
         if let Some(f) = init.plusarg("HUB_FAULT=") {
             hub.fault = Some(HubFault::by_name(f).unwrap_or_else(|| panic!("spd5_dev {}: +HUB_FAULT={f}", init.instance)));
         }
@@ -102,16 +106,73 @@ pub struct Spd5Host {
     n_txn: usize,
     judged: bool,
     page_order: Vec<u8>,
+    probe: Option<Probe>,
     wake: usize,
     scl: usize,
     sda: usize,
     o: [usize; 4],
 }
 
+/// One step of the hub probe (`+SPD5_PROBE=1`): a transaction and what is checked on its result, or an acknowledge poll.
+enum Step {
+    Tx(Txn, &'static str),
+    Poll(Vec<u8>),
+}
+
+struct Probe {
+    steps: VecDeque<Step>,
+    cur: Option<(Step, usize)>,
+    polls: u32,
+    temp: f64,
+    started: bool,
+    done: bool,
+    /// index in `Controller::results` of the next transaction to be pushed
+    next_idx: usize,
+}
+
+fn thermal(temp_c: f64) -> [u8; 2] {
+    let q = ((temp_c * 4.0).round() as i16) & 0x7ff;
+    [((q & 0x3f) << 2) as u8, ((q >> 6) & 0x1f) as u8]
+}
+
+fn build_probe(addr: u8, temp: f64) -> VecDeque<Step> {
+    use Step::{Poll, Tx};
+    let hi_lim = thermal(temp - 1.0);
+    let mut wrap = vec![0x80 | 0x0E, 0x05];
+    wrap.extend((0..20u8).map(|i| 0xA0 + i));
+    VecDeque::from(vec![
+        Tx(Txn::write_read(addr, &[0x00], 7), "id"),
+        Tx(Txn::write(addr, &[0x80 | 0x03, 0x5A]), "wpw"),
+        Tx(Txn::write(addr, &[0x0C, 0x00]), "-"),
+        Tx(Txn::write_read(addr, &[0x0C], 1), "wpr"),
+        Tx(Txn::write_read(addr, &[0x34], 1), "m52a"),
+        Tx(Txn::write_read(addr, &[0x31], 2), "temp"),
+        Tx(Txn::write(addr, &[0x1C, hi_lim[0], hi_lim[1]]), "-"),
+        Tx(Txn::write_read(addr, &[0x33], 1), "m51a"),
+        Tx(Txn::write(addr, &[0x13, 0x01]), "-"),
+        Tx(Txn::write_read(addr, &[0x33], 1), "m51b"),
+        Tx(Txn::write(addr, &[0x0B, 5]), "-"),
+        Tx(Txn::write(addr, &[0x80 | 0x05, 0xC3]), "-"),
+        Poll(vec![0x80 | 0x05]),
+        Tx(Txn::write_read(addr, &[0x80 | 0x05], 1), "r85"),
+        Tx(Txn::write(addr, &[0x0B, 0]), "-"),
+        Tx(Txn::write_read(addr, &[0x80 | 0x05], 1), "r85b"),
+        Tx(Txn::write(addr, &[0x0B, 0x08]), "-"),
+        Tx(Txn::write(addr, &[0x80 | 0x07, 0x05, 0x11]), "-"),
+        Tx(Txn::write(addr, &[0x80 | 0x07, 0x05]), "imm"),
+        Poll(vec![0x80 | 0x07, 0x05]),
+        Tx(Txn::write_read(addr, &[0x34], 1), "m52b"),
+        Tx(Txn::write(addr, &wrap), "-"),
+        Poll(vec![0x80 | 0x0E, 0x05]),
+        Tx(Txn::write_read(addr, &[0x80, 0x05], 16), "rwrap"),
+        Tx(Txn::write(addr, &[0x0B, 0x00, 0x00]), "-"),
+    ])
+}
+
 impl Foreign for Spd5Host {
     const CLOCKED: bool = false;
     fn new(init: &Init<'_>) -> Self {
-        let mut rng = Rng::new(param(init, "SEED", 1) as u64);
+        let mut rng = Rng::new(init.plusarg("SPD5_SEED=").map_or(param(init, "SEED", 1), |s| num(s) as i64) as u64);
         let mut order: Vec<u8> = (0..8).collect();
         for i in (1..order.len()).rev() {
             order.swap(i, rng.below(i as u64 + 1) as usize);
@@ -126,6 +187,15 @@ impl Foreign for Spd5Host {
             n_txn: 0,
             judged: false,
             page_order: order,
+            probe: init.test_plusarg("SPD5_PROBE").then(|| Probe {
+                steps: VecDeque::new(),
+                cur: None,
+                polls: 0,
+                temp: init.plusarg("SPD5_TEMP=").and_then(|c| c.parse().ok()).unwrap_or(25.0),
+                started: false,
+                done: false,
+                next_idx: 0,
+            }),
             wake: idx_in(init, "wake"),
             scl: idx_in(init, "scl"),
             sda: idx_in(init, "sda"),
@@ -169,15 +239,114 @@ impl Foreign for Spd5Host {
                 self.judged = true;
                 self.judge(io, t as i64);
             }
+            if self.judged {
+                self.run_probe(io, t as i64);
+            }
         }
         io.set_output(self.o[0], u64::from(drive.scl_lo));
         io.set_output(self.o[1], u64::from(drive.sda_lo));
-        io.set_output(self.o[2], u64::from(self.judged));
+        io.set_output(self.o[2], u64::from(self.judged && self.probe.as_ref().is_none_or(|p| p.done)));
         io.set_output(self.o[3], self.rep.total);
     }
 }
 
 impl Spd5Host {
+    /// Advance the hub probe: judge the result of the step in flight, start the next one.
+    fn run_probe(&mut self, io: &mut Io<'_>, t: i64) {
+        let n_img = self.n_txn;
+        let Some(mut p) = self.probe.take() else { return };
+        if p.done {
+            self.probe = Some(p);
+            return;
+        }
+        if !p.started {
+            p.started = true;
+            p.next_idx = n_img;
+            p.steps = build_probe(self.addr, p.temp);
+        }
+        if let Some((step, idx)) = p.cur.take() {
+            if self.ctrl.results.len() > idx {
+                let r = self.ctrl.results[idx].clone();
+                match step {
+                    Step::Tx(_, tag) => self.judge_step(io, t, tag, &r, p.temp),
+                    Step::Poll(w) => {
+                        if r.nacked {
+                            p.polls += 1;
+                            if p.polls > 4000 {
+                                self.rep.found(io, "SPD5118-O11", t, "the write cycle never ended");
+                            } else {
+                                self.ctrl.push(Txn::write(self.addr, &w));
+                                p.cur = Some((Step::Poll(w), p.next_idx));
+                                p.next_idx += 1;
+                            }
+                        } else {
+                            p.polls = 0;
+                        }
+                    }
+                }
+            } else {
+                p.cur = Some((step, idx));
+            }
+        }
+        if p.cur.is_none() {
+            match p.steps.pop_front() {
+                Some(Step::Tx(tx, tag)) => {
+                    self.ctrl.push(tx.clone());
+                    p.cur = Some((Step::Tx(tx, tag), p.next_idx));
+                    p.next_idx += 1;
+                }
+                Some(Step::Poll(w)) => {
+                    self.ctrl.push(Txn::write(self.addr, &w));
+                    p.cur = Some((Step::Poll(w), p.next_idx));
+                    p.next_idx += 1;
+                }
+                None => {
+                    p.done = true;
+                    io.print(&format!("SPD5 PROBE DONE [{}] steps judged violations={}\n", self.rep.name, self.rep.total));
+                }
+            }
+        }
+        self.probe = Some(p);
+    }
+
+    fn judge_step(&mut self, io: &mut Io<'_>, t: i64, tag: &str, r: &TxnResult, temp: f64) {
+        let d = &r.data;
+        let mut bad = |id: &str, m: String| self.rep.found(io, id, t, &m);
+        match tag {
+            "id" if d != &[0x51, 0x18, 0, 0, 0, 0x03, 0x52] => bad("SPD5118-O3", format!("MR0..MR6 read {d:02X?}")),
+            "wpw" if r.acks.get(2) != Some(&false) => bad("SPD5118-O1", "a data byte to a protected block was acknowledged".into()),
+            "wpr" if d != &[0xFF] => bad("SPD5118-O2", format!("MR12 after an attempt to clear it reads {d:02X?}")),
+            "m52a" => {
+                let v = d.first().copied().unwrap_or(0);
+                if v & 0x40 == 0 {
+                    bad("SPD5118-O1", format!("MR52[6] not set ({v:02X})"));
+                }
+                if v & 0x20 == 0 {
+                    bad("SPD5118-O2", format!("MR52[5] not set ({v:02X})"));
+                }
+            }
+            "temp" if d != &thermal(temp) => bad("SPD5118-O5", format!("MR49 / MR50 read {d:02X?}, want {:02X?}", thermal(temp))),
+            "m51a" if d.first().is_none_or(|v| v & 1 == 0) => bad("SPD5118-O6", format!("MR51 {d:02X?}: the high limit flag is not set")),
+            "m51b" if d.first().is_none_or(|v| v & 1 != 0) => bad("SPD5118-O6", format!("MR51 {d:02X?}: MR19 did not clear the flag")),
+            "r85" if d != &[0xC3] => bad("SPD5118-O4", format!("page 5 byte read back {d:02X?}")),
+            "r85b" if d == &[0xC3] => bad("SPD5118-O4", "page 0 shows the page 5 write".into()),
+            "imm" if !r.nacked => bad("SPD5118-O11", "an access during the write cycle was acknowledged".into()),
+            "m52b" if d.first().is_none_or(|v| v & 0x80 == 0) => bad("SPD5118-O11", format!("MR52[7] not set ({d:02X?})")),
+            "rwrap" => {
+                let mut want = [0u8; 16];
+                let mut p = 0x0E;
+                for i in 0..20u8 {
+                    want[p] = 0xA0 + i;
+                    p = (p + 1) & 15;
+                }
+                if d.as_slice() != want {
+                    bad("SPD5118-O9", format!("page wrap read-back {d:02X?}"));
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn judge(&mut self, io: &mut Io<'_>, t: i64) {
         let r = &self.ctrl.results;
         let mut img = Vec::new();

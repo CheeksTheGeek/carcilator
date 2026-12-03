@@ -3,6 +3,7 @@
 //! limit / status registers of the sensor register map (the same format as the SPD5118 hub's sensor), the SA-pin dependent address
 //! (LID 0010 / 0110) and the tSense_SA power-up window.
 
+use crate::mutation::limu;
 use crate::rules;
 use crate::sb::{SbDev, ccc};
 use periph::Ps;
@@ -11,7 +12,7 @@ rules! { TsRule;
     O1 => ("TS5111-O1", "MR0 = 0x51 (temperature sensor without serial number), MR1 = 0x11 (grade A)", "JESD302-1A Tables 71, 72"),
     O2 => ("TS5111-O2", "the 7-bit address is LID 0010 (SA low) or 0110 (SA high) merged with HID = MR7[3:1] (default 111); a write of MR7 moves the address", "JESD302-1A 6.1 Table 2, Table 76 (MR7)"),
     O3 => ("TS5111-O3", "MR49 / MR50 hold the temperature in the sign / 128..0.25 degree format", "JESD302-1A Tables 91, 92 (format of JESD300-5B Table 103)"),
-    O4 => ("TS5111-O4", "the device does not answer before tSense_SA (5 ms) after the supply is valid", "JESD302-1A 6 (power-up), timing table (tSense_SA 5 ms)"),
+    O4 => ("TS5111-O4", "the device does not answer before tSense_SA (5 ms) after the supply is valid", "JESD302-1A 6.1, timing table (tSense_SA 5 ms: time to sense SA); using it as the answer gate is defined here"),
     O5 => ("TS5111-O5", "MR51 flags the high / low / critical high / critical low limits (MR28~MR35) and MR19 clears them; a write to a read-only register is ignored", "JESD302-1A Tables 82~89, 93, 78"),
 }
 
@@ -57,6 +58,11 @@ impl Ts5111 {
         mr[0] = 0x51;
         mr[1] = 0x11;
         mr[7] = 0x0E; // HID = 111 in MR7[3:1]
+        // power-on limits (defined here): high / critical high +125 C, low / critical low -40 C
+        for (a, v) in [(0x1C, [0xD0, 0x07]), (0x1E, [0x80, 0x1D]), (0x20, [0xD0, 0x07]), (0x22, [0x80, 0x1D])] {
+            mr[a] = v[0];
+            mr[a + 1] = v[1];
+        }
         Ts5111 { sa_high, mr, temp_q: 100, flags: 0, powered_at: 0, fault: None, ptr: 0, got_ptr: false }
     }
 
@@ -114,7 +120,7 @@ impl SbDev for Ts5111 {
         Some((lid << 3) | self.hid())
     }
     fn select(&mut self, t: Ps, read: bool) -> bool {
-        if t < self.powered_at + TSENSE_SA_PS && self.fault != Some(TsFault::NoGate) {
+        if t < self.powered_at + limu("ts_tsense", TSENSE_SA_PS) && self.fault != Some(TsFault::NoGate) {
             return false;
         }
         if !read {

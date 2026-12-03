@@ -52,7 +52,7 @@ fn spacing_rules_every_generation_both_modes() {
 #[test]
 fn host_side_rules() {
     let r = [RcdRule::I5, RcdRule::I6, RcdRule::I7, RcdRule::I9, RcdRule::I10, RcdRule::I11, RcdRule::I12, RcdRule::I13, RcdRule::I14, RcdRule::I15, RcdRule::I16, RcdRule::I17, RcdRule::I18];
-    all(&r, &[(Gen::R01, 416, true), (Gen::R03, 312, true)]);
+    all(&r, &[(Gen::R01, 416, true), (Gen::R03, 312, true), (Gen::R01, 700, true)]);
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn output_rules_sdr() {
 #[test]
 fn tpdm_window_is_ps_exact() {
     for g in Gen::ALL {
-        let (lo, hi) = g.tpdm_ps();
+        let (lo, hi) = if g <= Gen::R02 { (950, 1250) } else { (900, 1200) };
         for (dly, bad) in [(lo, false), (hi, false), (lo - 1, true), (hi + 1, true)] {
             let c = scen::build(RcdRule::O3, "clean", g, 416, true).unwrap();
             let mut cfg: RcdCfg = c.cfg;

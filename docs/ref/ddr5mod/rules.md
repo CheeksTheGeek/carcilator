@@ -65,7 +65,7 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | DB-O4 | BCS_n low in two consecutive cycles after a WR: non-target termination (RTT_NOM_WR), no data transfer | JESD82-521 5.3.6 |
 | DB-O5 | after PDE the drivers are off until NOP / PDX; PDX ends the power-down state | JESD82-521 4.1, 5.3.8, 5.3.10 |
 | DB-O6 | BCOM training mode (entered by BCOM = 001 at the BRST_n rising edge, left by 010): DQ = (x0 | !x1) | (x2 | !x3) of each group of four XOR(BCOM[2:0], BCS_n) samples; functional commands blocked | JESD82-521 6.1, 6.3, 6.4 Tables 28~30 |
-| DB-O7 | tPDM_RD / tPDM_WR: the delayed outputs follow the core window edge within 1.1 + tCK/4 ... 1.62 + tCK/4 ns (read, host side) | JESD82-521 Table 156 (tPDM_RD, tPDM_WR) |
+| DB-O7 | tPDM_RD / tPDM_WR: the delayed outputs follow the core window edge within 1.1 + tCK/4 ... 1.62 + tCK/4 ns (read, host side) | JESD82-521 output timing table (tPDM_RD, tPDM_WR: 1.1 + tCK/4 ... 1.62 + tCK/4 ns) |
 | DB-O8 | a snooped DRAM MR0 write (MRW with CW = 0) updates CL and the burst-length type used by the latency equations | JESD82-521 5.3.1, 5.3.2 (MR0 snooping) |
 
 ## SPD5118 hub (JESD300-5B) and sideband (JESD403-1C)
@@ -74,7 +74,7 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 |---|---|---|
 | SPD5118-O1 | a data byte written to a write-protected NVM block is NACKed, the block keeps its contents and MR52[6] is set | JESD300-5B Table 113, 134 (MR12 / MR13 / MR52[6]); JESD400-5D 7 (blocks 0~8 are protected after programming) |
 | SPD5118-O2 | a write-protect bit once set (MR12 / MR13) cannot be cleared by the host; the attempt sets MR52[5] | JESD300-5B Table 113 note 1, Table 134 (MR52[5]) |
-| SPD5118-O3 | MR0 / MR1 identify the device (0x51 / 0x18 with temperature sensor), MR5 = 0x03 (hub + sensor), MR6 = write recovery time | JESD300-5B Tables 105, 106, 110, 111 |
+| SPD5118-O3 | MR0 / MR1 identify the device (0x51 / 0x18 with temperature sensor), MR5 = 0x03 (hub + sensor), MR6 = write recovery time | JESD300-5B Tables 105, 106, 110, 111 (MR6 = 0x52, 5 ms, encodes Table 111 and is defined here) |
 | SPD5118-O4 | I2C legacy addressing: MemReg bit 7 selects NVM / registers, MR11[3] = 0 uses MR11[2:0] as the 128-byte page, MR11[3] = 1 takes the block from a second address byte | JESD300-5B 2.6.8 Tables 6~9, Table 112 (MR11) |
 | SPD5118-O5 | the temperature registers MR49 / MR50 hold the sensed temperature in the sign / 128..0.25 format of Table 103 | JESD300-5B 3.2.2 Tables 103, 104, 131, 132 |
 | SPD5118-O6 | MR51 flags the limits MR28~MR35 (high, low, critical high, critical low); MR19 clears them | JESD300-5B Tables 118, 122~129, 133 |
@@ -83,7 +83,7 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | SPD5118-O9 | an NVM byte written outside protection reads back unchanged after the write cycle; a write to the page boundary wraps inside the 16-byte block | JESD300-5B 2.8.1 (NVM write and read) |
 | SPD5118-O10 | a byte whose I3C T (parity) bit is wrong is ignored and MR52[0] is set; with MR18[6] = 1 parity is not checked | JESD403-1C 3.6.1; JESD300-5B Tables 117, 134 |
 | SPD5118-O11 | an access while a write cycle runs (write recovery time not over) is NACKed and sets MR52[7] | JESD300-5B Table 111, Table 134 (MR52[7]), Table 130 (MR48[3]) |
-| SPD5118-O12 | GETSTATUS / DEVCAP return the status / capability bytes defined for the hub | JESD403-1C 3.5.2.5, 3.5.2.6; JESD300-5B Tables 70~75 |
+| SPD5118-O12 | GETSTATUS / DEVCAP return the status / capability bytes defined for the hub | JESD403-1C 3.5.2.5, 3.5.2.6, JESD300-5B Table 56 (CCC codes 0x90 / 0xE0); the returned bytes are defined here |
 
 ## DDR5 SPD contents (JESD400-5D)
 
@@ -111,7 +111,7 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 
 | ID | Statement | Source |
 |---|---|---|
-| PMIC-I1 | VR Enable (R32[7] = 1 or VR_EN) before VIN_Bulk was stable for tVIN_Bulk_to_VR_Enable (6.5 ms) | JESD301-2 Table 18 area (tVIN_Bulk_to_VR_Enable min 6.5 ms), 6.2.1 |
+| PMIC-I1 | VR Enable (R32[7] = 1 or VR_EN) before VIN_Bulk was stable for tVIN_Bulk_to_VR_Enable (6.5 ms) | JESD301-2 timing table (tVIN_Bulk_to_VR_Enable min 6.5 ms), 6.2.1 |
 | PMIC-I2 | VR Enable while no switch regulator is selected in R40[6,4:3] (power-on sequence configuration 0) | JESD301-2 Table 138 note 2 |
 | PMIC-O1 | power on: VOUT_1.8V good within t1.8V_Ready of VIN_Bulk (2.5 ms; 3.5 ms for PMIC5000 / 5010), VOUT_1.0V within 1.0 ms of it, management ready within 3 ms; after VR Enable the selected switch regulators and then PWR_GOOD follow | JESD301-2 timing table; JESD301-A.03 timing table; JESD301-2 6.2.1 Figure 25 |
 | PMIC-O2 | VR Disable (R32[7] = 0): PWR_GOOD low and the output regulators off within tPMIC_Output_Off | JESD301-2 6.3~6.5, timing table (tPMIC_Output_Off) |
@@ -129,7 +129,7 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | TS5111-O1 | MR0 = 0x51 (temperature sensor without serial number), MR1 = 0x11 (grade A) | JESD302-1A Tables 71, 72 |
 | TS5111-O2 | the 7-bit address is LID 0010 (SA low) or 0110 (SA high) merged with HID = MR7[3:1] (default 111); a write of MR7 moves the address | JESD302-1A 6.1 Table 2, Table 76 (MR7) |
 | TS5111-O3 | MR49 / MR50 hold the temperature in the sign / 128..0.25 degree format | JESD302-1A Tables 91, 92 (format of JESD300-5B Table 103) |
-| TS5111-O4 | the device does not answer before tSense_SA (5 ms) after the supply is valid | JESD302-1A 6 (power-up), timing table (tSense_SA 5 ms) |
+| TS5111-O4 | the device does not answer before tSense_SA (5 ms) after the supply is valid | JESD302-1A 6.1, timing table (tSense_SA 5 ms: time to sense SA); using it as the answer gate is defined here |
 | TS5111-O5 | MR51 flags the high / low / critical high / critical low limits (MR28~MR35) and MR19 clears them; a write to a read-only register is ignored | JESD302-1A Tables 82~89, 93, 78 |
 
 ## DDR5CKD01 clock driver (JESD82-531B)

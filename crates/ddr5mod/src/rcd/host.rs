@@ -26,6 +26,8 @@ pub struct Host {
     pub next_rise: i64,
     pub cyc: i64,
     pub script: Vec<(i64, PinEv)>,
+    /// the clock as segments (first rising edge, number of cycles): the Carcilator testbench generates the clock itself
+    pub segs: Vec<(i64, i64)>,
     /// cycle of the last control-word access per channel (for the legal-spacing helpers)
     clk_on: bool,
     cs_cur: [u8; 2],
@@ -37,7 +39,7 @@ fn even_par(v: u8) -> u8 {
 
 impl Host {
     pub fn new(tck: i64) -> Host {
-        Host { tck, ddr: false, next_rise: 4 * tck, cyc: 0, script: Vec::new(), clk_on: false, cs_cur: [0; 2] }
+        Host { tck, ddr: false, next_rise: 4 * tck, cyc: 0, script: Vec::new(), segs: Vec::new(), clk_on: false, cs_cur: [0; 2] }
     }
 
     pub fn push(&mut self, t: i64, e: PinEv) {
@@ -70,6 +72,10 @@ impl Host {
 
     fn clock_cycle(&mut self) {
         let r = self.next_rise;
+        match self.segs.last_mut() {
+            Some(s) if s.0 + s.1 * self.tck == r => s.1 += 1,
+            _ => self.segs.push((r, 1)),
+        }
         self.push(r, PinEv::Clk(true));
         self.push(r + self.tck / 2, PinEv::Clk(false));
         self.next_rise += self.tck;

@@ -11,7 +11,6 @@ use super::cw::{self, cmd};
 use super::generation;
 use super::model::{ChIn, RcdCfg, RcdIn, RcdOut};
 use super::rules::RcdRule;
-use crate::mutation::lim;
 use crate::rule::Finding;
 use ddr5::Bits;
 use ddr5::command::{First, Second, decode_first, enc_nop};
@@ -95,6 +94,7 @@ pub struct RcdMon {
     alert_obs_prev: bool,
     alert_obs_t: i64,
     seen_cmds: u64,
+    last_obs: Option<(RcdIn, RcdOut, RcdOut)>,
 }
 
 fn k(b: Bits) -> u64 {
@@ -129,6 +129,7 @@ impl RcdMon {
             alert_obs_prev: false,
             alert_obs_t: 0,
             seen_cmds: 0,
+            last_obs: None,
         }
     }
     pub fn take_findings(&mut self) -> Vec<Fnd> {
@@ -175,6 +176,10 @@ impl RcdMon {
 
     /// One evaluation of the testbench: pins, core outputs, delayed outputs.
     pub fn observe(&mut self, t: i64, p: &RcdIn, core: &RcdOut, delayed: &RcdOut) {
+        if self.last_obs == Some((*p, *core, *delayed)) {
+            return;
+        }
+        self.last_obs = Some((*p, *core, *delayed));
         // 1. settle: the previous time step is over, compare what its edge launched
         self.flush(t);
         self.track_delay(t, core, delayed);
@@ -246,23 +251,28 @@ impl RcdMon {
     // ------------------------------------------------------------------ tPDM (O11)
     fn track_delay(&mut self, t: i64, core: &RcdOut, del: &RcdOut) {
         let (min, max) = self.cfg.rev.tpdm_ps();
-        let mut cv = Vec::new();
-        let mut dv = Vec::new();
+        let mut cv = [0u64; 11];
+        let mut dv = [0u64; 11];
+        let mut n = 0usize;
         for c in 0..2 {
             for q in 0..2 {
-                cv.push(k(core.ch[c].qca[q]));
-                dv.push(k(del.ch[c].qca[q]));
+                cv[n] = k(core.ch[c].qca[q]);
+                dv[n] = k(del.ch[c].qca[q]);
+                n += 1;
             }
             for q in 0..2 {
-                cv.push(k(core.ch[c].qcs[q]));
-                dv.push(k(del.ch[c].qcs[q]));
+                cv[n] = k(core.ch[c].qcs[q]);
+                dv[n] = k(del.ch[c].qcs[q]);
+                n += 1;
             }
         }
-        cv.push(u64::from(core.alert_low));
-        dv.push(u64::from(del.alert_low));
-        cv.push(u64::from(core.ch[0].qrst_n) | u64::from(core.ch[1].qrst_n) << 1);
-        dv.push(u64::from(del.ch[0].qrst_n) | u64::from(del.ch[1].qrst_n) << 1);
-        for g in 0..cv.len() {
+        cv[n] = u64::from(core.alert_low);
+        dv[n] = u64::from(del.alert_low);
+        n += 1;
+        cv[n] = u64::from(core.ch[0].qrst_n) | u64::from(core.ch[1].qrst_n) << 1;
+        dv[n] = u64::from(del.ch[0].qrst_n) | u64::from(del.ch[1].qrst_n) << 1;
+        n += 1;
+        for g in 0..n {
             if self.core_prev[g] == u64::MAX {
                 self.core_prev[g] = cv[g];
                 self.del_prev[g] = dv[g];
@@ -718,7 +728,7 @@ impl RcdMon {
                 if c.exp_alert_low && !c.par_status {
                     // cleared: ALERT_n must be released within 8 nCK of the clear (defined here)
                     if let Some(k) = c.clear_seen_cyc
-                        && cyc - k >= lim("alert_clear_nck", 8)
+                        && cyc - k >= 8
                     {
                         if obs {
                             self.findings.push(Fnd { rule: RcdRule::O9, t_ps: te, msg: "static ALERT_n still asserted after Clear CA Parity Error".to_string() });

@@ -33,9 +33,21 @@ fn mutation_keys_document_matches_the_code() {
 #[test]
 fn every_rule_id_is_unique_and_cited() {
     let mut seen = std::collections::HashSet::new();
-    for &r in ddr5mod::rcd::RcdRule::ALL {
-        assert!(seen.insert(r.id()), "duplicate {}", r.id());
-        assert!(!r.src().is_empty() && !r.text().is_empty());
-        assert!(r.src().contains("JESD") || r.src().contains("defined here"), "{} has no cited source", r.id());
+    macro_rules! audit {
+        ($e:ty) => {
+            for &r in <$e>::ALL {
+                assert!(seen.insert(r.id()), "duplicate {}", r.id());
+                assert!(!r.src().is_empty() && !r.text().is_empty(), "{} has no text / source", r.id());
+                assert!(r.src().contains("JESD") || r.src().contains("defined here"), "{} has no cited source", r.id());
+            }
+        };
     }
+    audit!(ddr5mod::rcd::RcdRule);
+    audit!(ddr5mod::db::DbRule);
+    audit!(ddr5mod::spd5118::HubRule);
+    audit!(ddr5mod::spd5::SpdRule);
+    audit!(ddr5mod::pmic::PmicRule);
+    audit!(ddr5mod::ts5111::TsRule);
+    audit!(ddr5mod::ckd::CkdRule);
+    audit!(ddr5mod::mrdimm::MrRule);
 }

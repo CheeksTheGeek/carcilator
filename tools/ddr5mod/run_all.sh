@@ -36,11 +36,12 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
   CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-spd5 build spd5 spd5 -G MODTYPE=1
 fi
 
-classify() { # log expect
-  local log=$1 exp=$2 ids chk
+classify() { # log expect build
+  local log=$1 exp=$2 b=$3 ids chk
   grep -q "^MOD E2E DONE" "$log" || { echo "run did not finish"; return; }
   ids=$(grep -o "^MOD VIOLATION \[[^]]*\] [A-Z0-9]*-[A-Z0-9]*" "$log" | awk '{print $NF}' | sort -u | tr '\n' ' ')
   if grep -q "^I2C VIOLATIONS" "$log" && ! grep -q "^I2C VIOLATIONS: 0" "$log"; then echo "bus checker not clean"; return; fi
+  if [ "$b" = spd5 ] && ! grep -q "^I2C VIOLATIONS: 0" "$log"; then echo "the I2C bus checker did not report"; return; fi
   if grep -q "^MOD SUMMARY \[tb.mon\]" "$log"; then
     chk=$(sed -n 's/^MOD SUMMARY \[tb.mon\].* checks=\([0-9]*\).*/\1/p' "$log" | head -1)
     [ "${chk:-0}" -gt 0 ] || { echo "the monitor made no checks"; return; }
@@ -64,9 +65,9 @@ launch() { # name build expect scriptgen... -- runargs...
   (
     log="$OUT_ROOT/logs/$name.log"
     taskset -c "$core" prlimit --as="$MEM_BYTES" -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$b/obj/Vtb" "$@" > "$log" 2>&1
-    r=$(classify "$log" "$exp")
+    r=$(classify "$log" "$exp" "$b")
     echo "$name|$exp|$r" >> "$SUMMARY"
-    rm -f "$OUT_ROOT/scripts/$name.scr"
+    rm -f "$OUT_ROOT/scripts/$name.scr" "$OUT_ROOT/scripts/$name.scr.clk"
   ) &
   pids+=($!)
   if [ ${#pids[@]} -ge "$JOBS" ]; then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
@@ -81,8 +82,8 @@ scen() { # name build tool-args...  (tool prints EXPECT / FAULT)
   fault=$(echo "$info" | sed -n 's/^FAULT //p')
   [ "$exp" = PASS ] || exp="FAIL:$exp"
   case "$b" in
-    rcd*) launch "$name" "$b" "$exp" +SCRIPT="$OUT_ROOT/scripts/$name.scr" ${fault:++RCD_FAULT=$fault} ;;
-    db) launch "$name" "$b" "$exp" +SCRIPT="$OUT_ROOT/scripts/$name.scr" ${fault:++DB_FAULT=$fault} ;;
+    rcd*) launch "$name" "$b" "$exp" +SCRIPT="$OUT_ROOT/scripts/$name.scr" +CLKSEG="$OUT_ROOT/scripts/$name.scr.clk" ${fault:++RCD_FAULT=$fault} ;;
+    db) launch "$name" "$b" "$exp" +SCRIPT="$OUT_ROOT/scripts/$name.scr" +CLKSEG="$OUT_ROOT/scripts/$name.scr.clk" ${fault:++DB_FAULT=$fault} ;;
   esac
 }
 
@@ -117,6 +118,15 @@ while read -r id kind; do
     for mt in 1 2; do launch "spd5_${id}_mod$mt" spd5 "FAIL:$id" +SPD5_FAULT="$id" +SPD5_MODTYPE=$mt; done
   fi
 done < <("$D5MTOOL" rules spd5)
+# the hub device rules the I2C probe judges at pin level: one clean probe run and one run per device defect
+launch "spd5_probe_clean" spd5 PASS +SPD5_PROBE=1 +SPD5_TEMP=-40
+while read -r id fault; do
+  launch "spd5_probe_${id}" spd5 "FAIL:$id" +SPD5_PROBE=1 +SPD5_TEMP=-40 +HUB_FAULT="$fault"
+done < <("$D5MTOOL" rules hub)
+# the 20-seed sweep of the SPD5 module runs: the shuffled page order and the module type change with the seed
+for s in $(seq 1 "${SEEDS:-20}"); do
+  launch "spd5_seed$s" spd5 PASS +SPD5_SEED=$s +SPD5_MODTYPE=$(( s % 2 == 0 ? 2 : (s % 3 == 0 ? 5 : 1) ))
+done
 wait
 
 total=$(wc -l < "$SUMMARY")
@@ -124,4 +134,12 @@ ok=$(grep -c '|OK$' "$SUMMARY")
 echo "runs: $total  ok: $ok"
 sort "$SUMMARY" > "$SUMMARY.sorted"
 grep -v '|OK$' "$SUMMARY.sorted" || true
+# every family must have run (unless the run was narrowed on the command line)
+if [ ${#WANT[@]} -eq 0 ]; then
+  for fam in rcd0_ rcd5_ db_ spd5_; do
+    nf=$(grep -c "^$fam" "$SUMMARY")
+    echo "family $fam: $nf runs"
+    [ "$nf" -gt 0 ] || { echo "family $fam did not run"; exit 1; }
+  done
+fi
 [ "$total" -gt 0 ] && [ "$ok" = "$total" ]

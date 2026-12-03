@@ -989,7 +989,7 @@ impl Adapter {
                 self.rx2.push(c);
                 loop {
                     self.rx2.expected = fmt2::pds_seq_field(self.rx_exp);
-                    match self.rx2.next() {
+                    match self.rx2.next_event() {
                         Some(Ev2::Flit(f)) => self.on_flit2(&f),
                         Some(Ev2::Pds { body, .. }) => {
                             self.pds_rx += 1;

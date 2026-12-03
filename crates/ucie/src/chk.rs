@@ -546,11 +546,9 @@ impl Checker {
                 self.s[j].pmnak_rx = Some(t);
                 self.s[j].pm_req = None;
             }
-            "LinkMgmt.RDI.Rsp.Active" => {
-                if !matches!(self.s[i].st, S_LINKINIT | S_ACTIVE) {
-                    let st = self.s[i].st;
-                    self.report(Rule::PmExit, format!("module {i}: {{LinkMgmt.RDI.Rsp.Active}} in {} (Link retraining not finished)", state_name(st)));
-                }
+            "LinkMgmt.RDI.Rsp.Active" if !matches!(self.s[i].st, S_LINKINIT | S_ACTIVE) => {
+                let st = self.s[i].st;
+                self.report(Rule::PmExit, format!("module {i}: {{LinkMgmt.RDI.Rsp.Active}} in {} (Link retraining not finished)", state_name(st)));
             }
             _ => {}
         }
@@ -1282,7 +1280,7 @@ impl Checker {
             s.r2.expected = fmt2::pds_seq_field(next_new);
             s.r2.retry = s.fin.is_none_or(|f| f & d2d::ADV_RETRY != 0);
             let off_before = s.r2.off;
-            let Some(ev) = s.r2.next() else { break };
+            let Some(ev) = s.r2.next_event() else { break };
             match ev {
                 Ev2::Flit(f) => {
                     let off_flit = (off_before) % 256;

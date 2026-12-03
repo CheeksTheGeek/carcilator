@@ -150,7 +150,7 @@ impl Stream2Rx {
         self.off = 0;
     }
 
-    pub fn next(&mut self) -> Option<Ev2> {
+    pub fn next_event(&mut self) -> Option<Ev2> {
         if self.buf.len() < 2 {
             return None;
         }

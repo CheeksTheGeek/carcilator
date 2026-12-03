@@ -18,6 +18,7 @@ grep -q 'carc_foreign = "ucie_carc::UcieEnv"' "$TMPDIR/ucie_shell_check.sv"
 python3 -I tools/ucie/gen_msgs.py --check
 python3 -I tools/ucie/gen_seq.py --check
 python3 -I tools/ucie/rule_since.py --check
+python3 -I tools/ucie/gen_regs.py --check 2>/dev/null
 python3 -I tools/ucie/crc_kat.py
 python3 -I tools/ucie/cts_check.py
 OUT=$(taskset -c "$CPUS" cargo test -j4 --release -p ucie "$@" 2>&1) || { echo "$OUT" | tail -60; exit 1; }

@@ -24,7 +24,7 @@ CPUS=${CPUS:-2}
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/eth-carc/Cargo.toml.in" > "$HERE/crates/eth-carc/Cargo.toml"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-python3 -I "$HERE/tools/eth/gen_shell.py" --out "$OUT/shell.sv" --sched "$OUT/eth_sched.svh"
+python3 -I "$HERE/tools/eth/gen_shell.py" --out "$OUT/shell.sv" --sched "$OUT/eth_sched.svh" --mdio "$OUT/eth_mdio_script.svh"
 RTL="$HERE/rtl/eth_ref"
 TB="$RTL/$TBN.sv"
 [ -f "$TB" ] || { echo "no testbench $TB"; exit 1; }

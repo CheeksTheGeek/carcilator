@@ -3,7 +3,7 @@
 //! `tests/*.rs` (the per-layer test files iterate `ALL` of their enums) and `tools/eth/run_all.sh` catches the injectable ones under Carcilator.
 //! `ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue` regenerates the file from the enums (review the diff).
 
-use eth::rules::MacRule;
+use eth::rules::{GmiiRule, MacRule, MdioRule, MiiRule, PinRule, XgmiiRule};
 
 struct Row {
     id: &'static str,
@@ -19,7 +19,14 @@ macro_rules! rows {
 }
 
 fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
-    vec![("MAC", "MAC frame checker (`eth::rules::MacRule`, `eth::mac`): frame format, sizes, FCS, gap, VLAN tags, MAC Control, PAUSE and PFC.", rows!(MacRule))]
+    vec![
+        ("MAC", "MAC frame checker (`eth::rules::MacRule`, `eth::mac`): frame format, sizes, FCS, gap, VLAN tags, MAC Control, PAUSE and PFC.", rows!(MacRule)),
+        ("XGMII", "XGMII character stream checker (`eth::rules::XgmiiRule`, `eth::xgmii`): control characters, start lane, framing, deficit idle count, ordered sets, link fault signalling.", rows!(XgmiiRule)),
+        ("GMII", "GMII pin timing and encodings (`eth::rules::GmiiRule`, `eth::gmii`), full duplex.", rows!(GmiiRule)),
+        ("MII", "MII pin timing and encodings (`eth::rules::MiiRule`, `eth::mii`).", rows!(MiiRule)),
+        ("MDIO", "MDIO management frames and timing (`eth::rules::MdioRule`, `eth::mdio`), Clause 22 and Clause 45.", rows!(MdioRule)),
+        ("Pins", "Four-state pin check shared by every monitor (`eth::rules::PinRule`).", rows!(PinRule)),
+    ]
 }
 
 fn render() -> String {

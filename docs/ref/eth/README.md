@@ -46,3 +46,36 @@ LSB first (3.3); the FCS is the CRC-32 of 3.2.9 (the first 32 bits complemented,
 `tools/eth/sched.txt` is the single list of frames the stations A and B send in the end-to-end runs; `crates/eth/src/sched.rs` and the generated `eth_sched.svh` read it. The
 SystemVerilog reference MAC (`rtl/eth_ref/eth_mac.sv`, `eth_frame.svh`) builds the frames (FCS included), implements the Clause 46 start alignment (always-insert idles, or the
 Deficit Idle Count) and obeys PAUSE / PFC; a numbered fault (`+FAULT=n`, listed in `rtl/eth_ref/tb_link.sv`) breaks exactly one rule.
+
+## 2. Reconciliation sublayers at the pins (Clauses 22, 35, 46) and MDIO (Clauses 22.2.4.5, 45)
+
+All four monitors reconstruct `WireFrame` records (octet times, preamble, SFD, DA..FCS, error flag) and hand them to the MAC checker, so Section 1 applies at every interface. The
+pin monitors are **combinational foreign modules** (evaluated on every input change with `io.time()`), so clock edges and the instants data pins move are known to the picosecond.
+X / Z on a monitored pin after the interface left reset is rule ETH-U1 and the values are never used (defined here: IEEE 1800 four-state values).
+
+* **XGMII** (Clause 46) is modelled as 64-bit columns (two 32-bit transfers, lanes 0..3 and 4..7: the 156.25 MHz single-data-rate form MACs and PCSs use); octet k of a column
+  is placed at the column time + k x 800 ps. Table 46-3: control characters Idle 0x07, Sequence 0x9C, Start 0xFB, Terminate 0xFD, Error 0xFE; every other C = 1 value is
+  reserved (ETH-X1; 0x06 LPI needs EEE: not supported, defined here). Start and Sequence only on lane 0 of a transfer (lane 0 or 4 of a column: ETH-X2, X3). The Start character
+  replaces the first preamble octet and the SFD is the 8th octet (46.2.2); a stray control character inside a frame, or data outside one, is ETH-X4; the lanes after a Terminate are
+  control characters (ETH-X5). The ordered set of Table 46-5 is checked (ETH-X6). **Deficit idle count** (46.3.1.4 method 2): IFG = octets from Terminate through the last Idle (the Terminate
+  counts, 46.2.1), DIC = max(0, DIC + 12 - IFG) must stay at most 3 (ETH-X7); a receiving RS accepts a gap of 5 octets (ETH-X8). The reference RS implements both alignment methods
+  (always insert idles, or DIC). **Link fault signalling** (46.3.4, Figure 46-11) is the `LinkFaultFsm` (four same-type sequence sets set link_fault, 128 columns without a fault sequence
+  clear it) with the transmit response rules ETH-X9 (Local Fault: continuous Remote Fault sets) and ETH-X10 (Remote Fault / Link Interruption: idles only), after a reaction window of 8
+  transfers (defined here: the specification gives none); these two are covered by unit tests only, not by a Carcilator run.
+* **GMII** (Clause 35, full duplex): Table 35-8 gives tPERIOD 7.50 .. 8.50 ns (ETH-G1), fFREQ 125 MHz +- 100 ppm (ETH-G2: judged on a window of 256 periods so a ps-resolution clock
+  can express 100 ppm), tHIGH / tLOW 2.50 ns (G3), tSETUP 2.50 ns (G4), tHOLD 0.50 ns (G5). TX_ER with TX_EN low is never used: the reserved codes, LPI (EEE) and carrier extend
+  (half duplex) are all out of scope (ETH-G6, defined here).
+* **MII** (Clause 22): TX_CLK is 25% of the data rate +- 100 ppm (I1, window of 64 periods) with 35% .. 65% duty (I2); TXD / TX_EN / TX_ER change at most 25 ns after the rising edge
+  (I3, Figure 22-16; the 0 ns minimum cannot be violated at the pins because a change before the next edge is a change after the previous one); nibbles go low first, a frame is a whole
+  number of octets (I4); TX_ER with TX_EN low is not used (I5: EEE / PLCA out of scope). Receive side: RXD / RX_DV / RX_ER stable 10 ns before and after the rising edge (I6, I7).
+  The receive path may shorten the preamble (22.2.3.2.2), the monitor takes the first 0xD5 among the first 8 octets as the SFD (else the 8th octet).
+* **MDIO**: Clause 22 frames `PRE ST OP PHYAD REGAD TA DATA` (32 ones, ST 01, OP 10 read / 01 write) and the Clause 45 extension (ST 00; OP 00 address, 01 write, 11 read, 10
+  post-read-increment-address, never incremented past 65535). A PHY answers only after 32 ones (22.2.4.5.2). ST = 10 / 11 cannot be sent as such (the first zero IS the first ST bit), so
+  there is no ST rule; OP 00 / 11 with ST = 01 is ETH-D2. Turnaround (D3), station setup / hold 10 ns (D4, D5, 22.3.4), PHY clock-to-output 0 .. 300 ns (D6), MDC period 400 ns (D7) and
+  high / low time 160 ns (D8, 22.2.2.13). The Clause 45 timing (45.4.2) repeats the Clause 22 numbers. `MdioPhy` models the Clause 22 registers 0..15 (control with the self-clearing
+  reset 0.15 and restart AN 0.9, status with the latching-low link bit 1.2, PHY identifier, AN advertisement, 16 vendor registers) and the Clause 45 PMA/PMD (device 1) and PCS (device 3)
+  registers (control, status with latching-low link, identifier, speed ability, devices in package, 3.32 / 3.33 with the latched block lock / high BER and the BER and errored block
+  counters). The PHY identifier `0x4554 4801` is a **defined here** placeholder, not a registered OUI.
+
+The SystemVerilog references: `eth_xmii_tx.sv` (GMII / MII transmitter, launch delay by plusarg), `eth_mdio_sta.sv` (the station), `eth_mac.sv` (RS with both start alignment methods); each fault
+(`+FAULT=n`, `+TX_DLY_PS`, `+CLK_HI_PS`, `+STA_D_PS`, ...) is listed at the head of its testbench and broken by exactly one rule in `tools/eth/run_all.sh`.

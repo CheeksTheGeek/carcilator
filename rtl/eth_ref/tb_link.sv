@@ -5,10 +5,13 @@
 //
 //   +FAULT=n  injected defect (eth_frame.svh / eth_mac.sv), the rule it breaks (ids of docs/ref/eth/rules.md):
 //        1 ETH-M5   bad FCS                       2 ETH-M1   preamble octet 0x54               3 ETH-M2   SFD 0xD4                 4 ETH-M3   runt frame (no pad)
-//        5 ETH-M4   frame one octet over 2000     6 (item 2) interpacket gap of 8 octets     7 ETH-M6   Length/Type 1501         8 ETH-M7   Length 150, 100 octets of data
+//        5 ETH-M4   frame one octet over 2000     6 ETH-X7   interpacket gap of 8..15 octets (DIC)    7 ETH-M6   Length/Type 1501         8 ETH-M7   Length 150, 100 octets of data
 //        9 ETH-M8   over-padded Length frame     10 ETH-M10  PAUSE of 70 octets             11 ETH-M11  PAUSE reserved field != 0 12 ETH-M12  PAUSE opcode 0x0007
 //       13 ETH-M13  PAUSE to a unicast address   14 ETH-M14  PFC priority_enable_vector msb 1  15 ETH-M15  PAUSE ignored by station A   16 ETH-M16  PFC ignored by station A
 //       17 ETH-M17  VLAN VID 0xFFF               18 ETH-M18  C-tag outside an S-tag
+//       19 ETH-X1   reserved control character   20 ETH-X2   Start on lane 2                    21 ETH-X3   Sequence on lane 2        22 ETH-X4   Idle inside a frame
+//       23 ETH-X5   data octet after Terminate   24 ETH-X6   ordered set of type 4              25 ETH-X8   B sends with a gap of 4 octets (RXB = 1)
+//       30 ETH-U1   X on the pins of A (idle column)
 // Output: "ETH E2E PASS [...]" / "ETH E2E FAIL [...]" and "ETH RULES [...] ids" (printed by the link monitor, which ends the run), or a watchdog failure.
 `timescale 1ps/1ps
 
@@ -17,6 +20,7 @@ module tb;
   parameter int MAXSZ = 2;               // 0 basic, 1 Q-tagged, 2 envelope frames
   parameter int FRAMES_A = 16;
   parameter int FRAMES_B = 5;
+  parameter int RXB = 0;                 // 1: the B to A direction is judged as a receiving RS (ETH-X8, five octets)
   parameter longint WATCH_US = 400;
 
   logic clk = 1'b0;
@@ -43,7 +47,7 @@ module tb;
 
   wire [31:0] viol;
   wire done;
-  eth_xgmii_link #(.FRAMES_A(FRAMES_A), .FRAMES_B(FRAMES_B), .MAXSZ(MAXSZ)) lnk (.clk(clk), .a_d(a_d), .a_c(a_c), .b_d(b_d), .b_c(b_c), .viol(viol), .done(done));
+  eth_xgmii_link #(.FRAMES_A(FRAMES_A), .FRAMES_B(FRAMES_B), .MAXSZ(MAXSZ), .RXB(RXB)) lnk (.clk(clk), .a_d(a_d), .a_c(a_c), .b_d(b_d), .b_c(b_c), .viol(viol), .done(done));
 
   // what the stations saw (the monitor's PASS line is the verdict; these lines show that the PAUSE / PFC paths were exercised)
   always @(posedge a_done) $display("ETH TB: A sent=%0d rcvd=%0d bad=%0d held=%0d  B sent=%0d rcvd=%0d bad=%0d held=%0d", a_sent, a_rcvd, a_bad, a_held, b_sent, b_rcvd, b_bad, b_held);

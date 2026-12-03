@@ -159,3 +159,13 @@ pub fn finish(io: &mut Io<'_>, proto: &str, name: &str, result: Result<String, S
     io.print(&format!("ETH RULES [{name}] {}\n", ids.join(" ")));
     io.finish();
 }
+
+/// Print the violations of `log` not yet printed.
+pub fn report_new<R: periph::rules::HasId>(io: &mut Io<'_>, rep: &mut Reporter, log: &eth::rules::Log<R>, printed: &mut usize) {
+    while *printed < log.v.len() {
+        let v = &log.v[*printed];
+        let (id, line) = (v.rule.rid(), format!("{v}"));
+        *printed += 1;
+        rep.violation(io, "ETH", id, &line);
+    }
+}

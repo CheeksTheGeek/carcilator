@@ -61,3 +61,65 @@ rule_enum! {
         VlanNest => ("ETH-M18", "802.1Q 9.5, 3.2.7", "a customer tag (TPID 0x8100) is not followed by a service tag (TPID 0x88A8): the S-tag is the outer one"),
     }
 }
+
+rule_enum! {
+    /// A pin-level rule shared by every interface monitor (ID `ETH-U`).
+    pub enum PinRule {
+        Unknown => ("ETH-U1", "defined here (four-state pins: IEEE 1800 4.2)", "an active interface carries only 0 and 1: an X or Z value on a monitored pin after the interface left reset is a violation (the value is never trusted or indexed)"),
+    }
+}
+
+rule_enum! {
+    /// An XGMII rule (IDs `ETH-X`), Clause 46, at the 64-bit column view (lanes 0..3 first transfer, lanes 4..7 second).
+    pub enum XgmiiRule {
+        ControlCode => ("ETH-X1", "46.3.1.2 Table 46-3, 46.3.2.2 Table 46-4", "a control character (C = 1) is Idle 0x07, Sequence 0x9C, Start 0xFB, Terminate 0xFD or Error 0xFE; every other value is reserved (0x06, the LPI request, needs EEE, which is not supported here: defined here)"),
+        StartLane => ("ETH-X2", "46.2.2, 46.3.1.4, Table 46-3", "the Start character is on lane 0 of an XGMII transfer (lane 0 or 4 of a 64-bit column)"),
+        SequenceLane => ("ETH-X3", "Table 46-3, 46.3.4", "the Sequence character is on lane 0 of an XGMII transfer (lane 0 or 4 of a 64-bit column)"),
+        InFrame => ("ETH-X4", "46.2.2, 46.2.3, 46.2.4, 46.2.1", "between Start and Terminate every lane carries data (C = 0), the Error character excepted (no Idle, Start or Sequence character inside a frame), and outside a frame every lane carries a control character (no stray data)"),
+        AfterTerminate => ("ETH-X5", "46.2.4, 49.2.13.2.3 (T_BLOCK_TYPE: all characters following /T/ are valid control characters)", "the lanes after the Terminate character of a transfer are control characters, not data"),
+        SequenceSet => ("ETH-X6", "46.3.4 Table 46-5", "a Sequence ordered set is the Sequence character on lane 0 then data octets 0x00, 0x00 and a type 0x01 (Local Fault), 0x02 (Remote Fault) or 0x03 (Link Interruption); 0x00 and 0x04 and up are reserved"),
+        DeficitIdle => ("ETH-X7", "46.3.1.4 (method 2), 46.2.1, 4.4.2", "with IFG the octets from the Terminate character through the last Idle before the next Start (the Terminate counts), the deficit idle count DIC = max(0, DIC + 12 - IFG) never exceeds 3"),
+        RxMinIpg => ("ETH-X8", "46.2.1", "the interpacket gap at the XGMII of a receiving RS is at least five octets"),
+        LinkFaultTx => ("ETH-X9", "46.3.4 (Figure 46-11)", "while link_fault is Local Fault (four Local Fault ordered sets received, each less than 128 columns apart) the RS sends Remote Fault ordered sets continuously (reaction window defined here)"),
+        LinkFaultIdle => ("ETH-X10", "46.3.4 (Figure 46-11)", "while link_fault is Remote Fault or Link Interruption the RS sends only Idle control characters (reaction window defined here)"),
+    }
+}
+
+rule_enum! {
+    /// A GMII rule (IDs `ETH-G`), Clause 35, full duplex.
+    pub enum GmiiRule {
+        Period => ("ETH-G1", "35.5.2.3 Table 35-8 (tPERIOD)", "the GTX_CLK period is between 7.50 ns and 8.50 ns"),
+        Frequency => ("ETH-G2", "35.2.2.1, Table 35-8 (fFREQ)", "the GTX_CLK frequency is 125 MHz +- 100 ppm (judged on a window of 256 periods)"),
+        HighLow => ("ETH-G3", "35.5.2.3 Table 35-8 (tHIGH, tLOW)", "GTX_CLK is high for at least 2.50 ns and low for at least 2.50 ns"),
+        Setup => ("ETH-G4", "35.5.2.3 Table 35-8 (tSETUP)", "TXD, TX_EN and TX_ER are stable at least 2.50 ns before the rising edge of GTX_CLK"),
+        Hold => ("ETH-G5", "35.5.2.3 Table 35-8 (tHOLD)", "TXD, TX_EN and TX_ER stay stable at least 0.50 ns after the rising edge of GTX_CLK"),
+        Encoding => ("ETH-G6", "35.2.2.4 Table 35-1 (full duplex: carrier extension and LPI are not used: defined here)", "TX_ER is not asserted while TX_EN is deasserted (reserved codes, LPI 0x01, carrier extend 0x0F / 0x1F)"),
+    }
+}
+
+rule_enum! {
+    /// An MII rule (IDs `ETH-I`), Clause 22, nibble data path and timing at the MII connector.
+    pub enum MiiRule {
+        Frequency => ("ETH-I1", "22.2.2.1", "TX_CLK is 25% of the nominal data rate +- 100 ppm (25 MHz at 100 Mb/s, 2.5 MHz at 10 Mb/s; judged on a window of 64 periods)"),
+        Duty => ("ETH-I2", "22.2.2.1", "the TX_CLK duty cycle is between 35% and 65% inclusive"),
+        ClockToOutput => ("ETH-I3", "22.3.1, Figure 22-16", "TXD, TX_EN and TX_ER change within 25 ns after the rising edge of TX_CLK (the minimum of 0 ns cannot be violated: a change before an edge is a change after the previous one)"),
+        OddNibble => ("ETH-I4", "22.2.3.5, 3.4 b)", "a frame crosses the MII as a whole number of octets: an even number of nibbles while TX_EN is asserted"),
+        TxErIdle => ("ETH-I5", "22.2.2.4 Table 22-1 (EEE and PLCA are not supported: defined here)", "TX_ER is not asserted while TX_EN is deasserted (reserved 0000, LPI 0001, PLCA 0010 / 0011)"),
+        RxSetup => ("ETH-I6", "22.3.2, Figure 22-17", "on the receive side RXD, RX_DV and RX_ER are stable at least 10 ns before the rising edge of RX_CLK"),
+        RxHold => ("ETH-I7", "22.3.2, Figure 22-17", "on the receive side RXD, RX_DV and RX_ER stay stable at least 10 ns after the rising edge of RX_CLK"),
+    }
+}
+
+rule_enum! {
+    /// An MDIO rule (IDs `ETH-D`), Clause 22.2.4.5 and Clause 45.3 / 45.4 management frames and timing, seen at MDC and MDIO.
+    pub enum MdioRule {
+        Preamble => ("ETH-D1", "22.2.4.5.2, 45.3.2", "a management frame is preceded by 32 contiguous one bits (the shorter preamble of a station that suppresses it is a checker option)"),
+        Opcode => ("ETH-D2", "22.2.4.5.4, 45.3.4", "the operation code is 10 (read) or 01 (write) for ST = 01, and 00 (address), 01 (write), 11 (read) or 10 (post-read-increment-address) for ST = 00; ST = 01 with OP 00 or 11 is not defined"),
+        Turnaround => ("ETH-D3", "22.2.4.5.7, 45.3.7", "the turnaround is 10 driven by the station for a write or address frame; for a read the PHY drives 0 in the second bit time after a high impedance first bit"),
+        StaSetup => ("ETH-D4", "22.3.4 Figure 22-18, 45.4.2", "MDIO driven by the station is stable at least 10 ns before the rising edge of MDC"),
+        StaHold => ("ETH-D5", "22.3.4 Figure 22-18, 45.4.2", "MDIO driven by the station stays stable at least 10 ns after the rising edge of MDC"),
+        PhyDelay => ("ETH-D6", "22.3.4 Figure 22-19, 45.4.2", "MDIO driven by the PHY changes within 300 ns after the rising edge of MDC"),
+        MdcPeriod => ("ETH-D7", "22.2.2.13", "the MDC period is at least 400 ns"),
+        MdcHighLow => ("ETH-D8", "22.2.2.13", "MDC is high for at least 160 ns and low for at least 160 ns"),
+    }
+}

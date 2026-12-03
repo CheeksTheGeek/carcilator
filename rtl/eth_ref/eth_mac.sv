@@ -109,8 +109,10 @@ module eth_mac #(
             d[8 * l +: 8] = 8'hFB; c[l] = 1'b1;
           end else if (pos < fb_len) begin
             d[8 * l +: 8] = fb[pos]; c[l] = 1'b0;
+            if (fault == 8'd22 && STA == 0 && nxt == 4 && pos == 100) begin d[8 * l +: 8] = 8'h07; c[l] = 1'b1; end
           end else begin
             d[8 * l +: 8] = 8'hFD; c[l] = 1'b1;
+            if (fault == 8'd23 && STA == 0 && nxt == 3 && l < 7) begin d[8 * (l + 1) +: 8] = 8'h55; c[l + 1] = 1'b0; end
             st = 0; ifg = 1; sent = sent + 1;
           end
           pos = pos + 1;
@@ -126,6 +128,8 @@ module eth_mac #(
             min_ifg = 12 + need_gap;
             can = (l == 0) ? (ifg >= min_ifg) : ((l == 4) && (DIC != 0) && ifg >= min_ifg - ((need_gap == 0) ? (3 - dic) : 0));
             if (fault == 8'd6 && STA == 0) can = (l == 0) && (ifg >= 8);
+            if (fault == 8'd20 && STA == 0 && nxt == 1) can = (l == 2) && (ifg >= 12);
+            if (fault == 8'd25 && STA == 1) can = ((l == 0) || (l == 4)) && (ifg >= 4);
             // PAUSE inhibits data frames, never MAC Control frames (31B.1); a PFC pause holds the priority of the frame (31D.2)
             paused = 1'b0;
             if (!fb_ctl) begin
@@ -145,7 +149,14 @@ module eth_mac #(
           end else ifg = ifg + 1;
         end
       end
-      tx_d <= d;
+      // injected defects of the character stream in an idle column (before the first frame): reserved control character, Sequence on lane 2, bad ordered set
+      if (STA == 0 && cyc == 30) begin
+        if (fault == 8'd19) d[31:24] = 8'h1C;
+        if (fault == 8'd21) d[23:16] = 8'h9C;
+        if (fault == 8'd24) begin d[7:0] = 8'h9C; d[15:8] = 8'h00; d[23:16] = 8'h00; d[31:24] = 8'h04; c[3:1] = 3'b000; end
+      end
+      if (fault == 8'd30 && STA == 0 && cyc == 30) tx_d <= {64{1'bx}};
+      else tx_d <= d;
       tx_c <= c;
       held = held_n;
       cyc = cyc + 1;

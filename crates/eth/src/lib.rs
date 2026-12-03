@@ -10,7 +10,10 @@
 
 pub mod crc;
 pub mod frame;
+pub mod gmii;
 pub mod mac;
+pub mod mdio;
+pub mod mii;
 pub mod mutation;
 pub mod rules;
 pub mod sched;

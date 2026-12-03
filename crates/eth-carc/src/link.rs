@@ -1,24 +1,27 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! `EthXgmiiLink`: both directions of a 10 Gb/s link at the XGMII (64-bit columns, 156.25 MHz). CLOCKED (`carc_clock = "clk"`): on each rising edge it takes the
-//! two 64-bit / 8-bit control pairs, assembles the frames of each direction and feeds the MAC checker (A to B is the transmit side of station A, B to A its receive
-//! side, so a PAUSE or PFC sent by B inhibits the frames of A). After `FRAMES_A` / `FRAMES_B` frames and a cooldown it compares every frame bit for bit with
-//! the schedule (`tools/eth/sched.txt`) and prints the closing lines (`ETH E2E PASS|FAIL`, `ETH RULES [..] ids`).
+//! two 64-bit / 8-bit control pairs, runs the XGMII checker on each direction (character rules `ETH-X*`, frame assembly) and feeds the frames to the MAC checker (A to B
+//! is the transmit side of station A, B to A its receive side, so a PAUSE or PFC sent by B inhibits the frames of A). After `FRAMES_A` / `FRAMES_B` frames and a
+//! cooldown it compares every frame bit for bit with the schedule (`tools/eth/sched.txt`) and prints the closing lines (`ETH E2E PASS|FAIL`, `ETH RULES [..] ids`).
 //!
-//! Parameters: `FRAMES_A`, `FRAMES_B` (frames each station sends), `MAXSZ` (0 basic, 1 Q-tagged, 2 envelope), `COOL` (columns of cooldown), `TIME_UNIT_FS`.
-//! Plusarg `+ETH_QUIET`.
+//! Parameters: `FRAMES_A`, `FRAMES_B` (frames each station sends), `MAXSZ` (0 basic, 1 Q-tagged, 2 envelope), `RXB` (1: judge the B to A direction with the receive side
+//! gap rule ETH-X8 instead of the deficit idle count), `COOL` (columns of cooldown), `TIME_UNIT_FS`. Plusarg `+ETH_QUIET`.
 
-use crate::common::{Reporter, finish, idx_in, idx_out, param};
+use crate::common::{Reporter, finish, idx_in, idx_out, param, report_new};
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use eth::frame;
 use eth::mac::{Dir, MacCfg, MacChecker, MaxSize};
-use eth::rules::Log;
+use eth::rules::{Log, PinRule};
 use eth::sched::{Sched, Who};
-use eth::xgmii::{Col, XgmiiAsm};
+use eth::xgmii::{Col, XgmiiCfg, XgmiiChecker};
 
 pub struct EthXgmiiLink {
     rep: Reporter,
     sched: Sched,
-    asm: [XgmiiAsm; 2],
+    chk: [XgmiiChecker; 2],
+    xprinted: [usize; 2],
+    pins: Log<PinRule>,
+    pins_printed: usize,
     mac: MacChecker,
     done: bool,
     started: bool,
@@ -53,7 +56,10 @@ impl Foreign for EthXgmiiLink {
         EthXgmiiLink {
             rep: Reporter::new(init),
             sched: Sched::load(),
-            asm: [XgmiiAsm::new(), XgmiiAsm::new()],
+            chk: [XgmiiChecker::new(XgmiiCfg::default()), XgmiiChecker::new(XgmiiCfg { rx_side: param(init, "RXB", 0) != 0, lpi: false })],
+            xprinted: [0; 2],
+            pins: Log::default(),
+            pins_printed: 0,
             mac: MacChecker::one(cfg),
             done: false,
             started: false,
@@ -91,10 +97,11 @@ impl Foreign for EthXgmiiLink {
                 let t = io.time();
                 for (n, p) in ports.iter().enumerate() {
                     let col = if x { Col::IDLE } else { Col { d: io.input_u64(p[0]), c: io.input_u64(p[1]) as u8 } };
-                    self.asm[n].step(t, col);
+                    self.chk[n].step(t, col);
                 }
                 if x {
                     self.x_cols += 1;
+                    self.pins.report(PinRule::Unknown, t, "X / Z on an XGMII pin".into());
                 }
                 self.drain(io);
                 match self.cool_left {
@@ -117,7 +124,7 @@ impl EthXgmiiLink {
     fn drain(&mut self, io: &mut Io<'_>) {
         for n in 0..2 {
             let who = if n == 0 { Who::A } else { Who::B };
-            let frames: Vec<_> = self.asm[n].frames.drain(..).collect();
+            let frames: Vec<_> = self.chk[n].frames.drain(..).collect();
             for f in frames {
                 self.mac.frame(&f, if n == 0 { Dir::Tx } else { Dir::Rx });
                 let i = self.seen[n];
@@ -137,8 +144,10 @@ impl EthXgmiiLink {
                     None => self.why.push(format!("station {who:?} sent frame {i}, the schedule has {}", self.sched.rows(who).len())),
                 }
             }
+            report_new(io, &mut self.rep, &self.chk[n].log, &mut self.xprinted[n]);
         }
         report_new(io, &mut self.rep, &self.mac.log, &mut self.mac_printed);
+        report_new(io, &mut self.rep, &self.pins, &mut self.pins_printed);
     }
 
     fn conclude(&mut self, io: &mut Io<'_>) {
@@ -155,15 +164,5 @@ impl EthXgmiiLink {
         let name = self.rep.name.clone();
         let res = if why.is_empty() { Ok(counters) } else { Err(format!("{} ({counters})", why.join("; "))) };
         finish(io, "ETH", &name, res);
-    }
-}
-
-/// Print the violations of `log` not yet printed.
-pub fn report_new<R: periph::rules::HasId>(io: &mut Io<'_>, rep: &mut Reporter, log: &Log<R>, printed: &mut usize) {
-    while *printed < log.v.len() {
-        let v = &log.v[*printed];
-        let (id, line) = (v.rule.rid(), format!("{v}"));
-        *printed += 1;
-        rep.violation(io, "ETH", id, &line);
     }
 }

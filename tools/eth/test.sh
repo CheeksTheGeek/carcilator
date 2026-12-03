@@ -21,5 +21,5 @@ echo "eth tests passed: $N"
 taskset -c "$CPUS" cargo clippy -j4 -p eth --all-targets -- -D warnings
 cd "$HERE/crates/eth-carc"
 taskset -c "$CPUS" cargo clippy -j4 --all-targets -- -D warnings
-python3 -I "$HERE/tools/eth/gen_shell.py" --out "$TMPDIR/shell_check.sv" --sched "$TMPDIR/eth_sched_check.svh"
+python3 -I "$HERE/tools/eth/gen_shell.py" --out "$TMPDIR/shell_check.sv" --sched "$TMPDIR/eth_sched_check.svh" --mdio "$TMPDIR/eth_mdio_check.svh"
 echo "eth: all gates passed"

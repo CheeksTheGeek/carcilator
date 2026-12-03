@@ -349,8 +349,7 @@ fn lfps_burst(fault_a: u32) -> u64 {
         }
     }));
     assert!(p.run_until(|_| seen.borrow().1.len() >= 2, 14 * MS), "{}", p.dump());
-    let n = seen.borrow().1[1];
-    n
+    seen.borrow().1[1]
 }
 
 #[test]
@@ -431,7 +430,7 @@ fn the_gen_4_exit_watchdog_runs_the_recovery_after_the_training_error_time_or_di
     for (fa, want) in [(0u32, 490 * US), (fault::TE_EARLY, 300 * US)] {
         let p = stalled(true, fa, fault::EXIT_STALL, 14 * MS);
         let t_exit = log_time(&p.a, "CLx exit (internal)").unwrap();
-        let t_rec = log_time(&p.a, "Link Recovery initiated (exit timeout)").expect(&p.dump());
+        let t_rec = log_time(&p.a, "Link Recovery initiated (exit timeout)").unwrap_or_else(|| panic!("{}", p.dump()));
         assert!(t_rec - t_exit >= want && t_rec - t_exit <= want + 2 * U, "fault {fa}: {} ps", t_rec - t_exit);
     }
     // recovery disabled: tTrainingAbort2 (100 ms, 5 ms at time scale 20) ends in a Disconnect; the defect NO_ABORT never disconnects

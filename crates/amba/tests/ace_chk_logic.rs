@@ -537,7 +537,11 @@ fn seeded_event_streams_pin_every_violation() {
 // sweeps: one event (or one short exchange) per fresh checker, fields drawn from the interesting values of each
 
 fn fresh(snoop_filter: bool, barriers: bool) -> Checker {
-    let mut c = AceCfg::new(vec![Class::Ace, Class::Lite, Class::Ace5Lite, Class::Ace], 16, 64);
+    fresh_bus(snoop_filter, barriers, 16)
+}
+
+fn fresh_bus(snoop_filter: bool, barriers: bool, bus: usize) -> Checker {
+    let mut c = AceCfg::new(vec![Class::Ace, Class::Lite, Class::Ace5Lite, Class::Ace], bus, 64);
     c.snoop_filter = snoop_filter;
     c.barriers = barriers;
     Checker::new(c)
@@ -577,7 +581,7 @@ fn request_field_sweep_pins_every_violation() {
     let mut rng = Rng(0x1234_5678_9abc_def1);
     let mut fired = std::collections::BTreeSet::new();
     for i in 0..1_000_000u32 {
-        let mut ck = fresh(i % 3 != 0, i % 5 != 0);
+        let mut ck = fresh_bus(i % 3 != 0, i % 5 != 0, [16, 16, 4, 8, 32, 64][(i / 15 % 6) as usize]);
         let mgr = (rng.below(4)) as usize;
         let id0 = rng.below(4) as u32;
         let (r, _) = areq_of(&mut rng, mgr, id0);
@@ -613,7 +617,7 @@ fn response_sweep_pins_every_violation() {
                 for burst in [INCR, WRAP] {
                     for nbeats in [1u32, 2, 3, 4, 5, 8] {
                         for resp in 0..16u8 {
-                            let mut ck = fresh(true, true);
+                            let mut ck = fresh_bus(true, true, [16, 4, 8, 32, 64][(nbeats as usize + resp as usize) % 5]);
                             let write = kind.is_write();
                             let (bar0, snoop) = if write { encode_write(kind) } else { encode_read(kind) };
                             let domain = if matches!(kind, Kind::ReadNoSnoop | Kind::WriteNoSnoop) { 0 } else { 2 };
@@ -744,4 +748,43 @@ fn state_report_sweep_pins_every_violation() {
         }
     }
     pin("state_sweep", h.0);
+}
+
+#[test]
+fn rule_ids_and_names_follow_the_catalogue_and_the_defaults_are_the_documented_ones() {
+    // docs/ref/ace/rules.md: `| ID | Name | ...` rows; each Rule's id() is the ID of the row that names it
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/ace/rules.md")).expect("rules.md");
+    let mut rows = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let c: Vec<&str> = line.split('|').map(str::trim).collect();
+        if c.len() >= 5 && c[1].contains('-') && c[1].chars().next().is_some_and(|x| x.is_ascii_uppercase()) && !c[1].starts_with("NC-") {
+            rows.insert(c[2].to_string(), c[1].to_string());
+        }
+    }
+    let mut n = 0;
+    for r in Rule::all() {
+        let name = format!("{r:?}");
+        assert_eq!(rows.get(&name).map(String::as_str), Some(r.id()), "{name}");
+        assert!(!r.cite().is_empty() && r.cite() != "?", "{name}");
+        n += 1;
+    }
+    assert_eq!(n, rows.len(), "every catalogue row has a Rule");
+    let ids: std::collections::BTreeSet<&str> = Rule::all().map(Rule::id).collect();
+    assert_eq!(ids.len(), n, "the ids are distinct");
+    let cites: std::collections::BTreeSet<&str> = Rule::all().map(Rule::cite).collect();
+    assert!(cites.len() > n / 2);
+    let c = AceCfg::new(vec![Class::Ace], 16, 64);
+    assert_eq!((c.data_bytes, c.line_bytes, c.snoop_filter, c.barriers), (16, 64, true, true));
+    let mut ck = Checker::new(c);
+    assert!(ck.violations.is_empty() && ck.counts.is_empty() && ck.tap.is_none());
+    assert_eq!(ck.fired_count(Rule::ReadCombReserved), 0);
+    let r = AReq { mgr: 0, write: false, id: 1, addr: 0x1000, len: 3, size: 4, burst: INCR, lock: false, cache: 0b1111, prot: 0, domain: 2, bar: 0, snoop: 0b0100, unique: false };
+    ck.event(1, Ev::Req(r.clone()));
+    ck.event(2, Ev::Req(AReq { snoop: 0b0101, ..r }));
+    assert!(ck.fired(Rule::ReadCombReserved) && !ck.fired(Rule::WriteCombReserved));
+    assert_eq!(ck.fired_count(Rule::ReadCombReserved), 2);
+    assert_eq!(ck.cfg().data_bytes, 16);
+    ck.tap = Some(Vec::new());
+    ck.event(3, Ev::Rack { mgr: 0 });
+    assert_eq!(ck.tap.take().unwrap(), vec![(3, Ev::Rack { mgr: 0 })]);
 }

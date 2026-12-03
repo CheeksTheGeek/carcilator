@@ -841,3 +841,67 @@ fn opcode_constants_and_validity_follow_the_opcode_tables() {
         }
     }
 }
+
+#[test]
+fn rule_ids_and_names_follow_the_catalogue() {
+    // docs/ref/chi/rules.md: `| ID | Name | ...` rows; each Rule's id() is the ID of the row that names it
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/chi/rules.md")).expect("rules.md");
+    let mut rows = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let c: Vec<&str> = line.split('|').map(str::trim).collect();
+        if c.len() >= 5 && c[1].contains('-') && c[1].chars().next().is_some_and(|x| x.is_ascii_uppercase()) && !c[1].starts_with("NC-") {
+            rows.insert(c[2].to_string(), c[1].to_string());
+        }
+    }
+    let mut n = 0;
+    for r in Rule::all() {
+        let name = format!("{r:?}");
+        assert_eq!(rows.get(&name).map(String::as_str), Some(r.id()), "{name}");
+        assert!(!r.cite().is_empty() && r.cite() != "?", "{name}");
+        n += 1;
+    }
+    assert_eq!(n, rows.len(), "every catalogue row has a Rule");
+    let ids: std::collections::BTreeSet<&str> = Rule::all().map(Rule::id).collect();
+    assert_eq!(ids.len(), n, "the ids are distinct");
+}
+
+/// A PCrdReturn gives back one held credit of its type; a second one, one of another type, or one with no PCrdGrant held is a violation (E.b 2.11.4).
+#[test]
+fn a_credit_is_returned_once_and_only_of_the_type_granted() {
+    let mut f = Flow::new(3);
+    f.link = 0;
+    let (node, home) = (1u16, 0u16);
+    let rsp = |opcode: u8, pcrd: u8, txn: u16| Flit { ch: Ch::Rsp, src: home, tgt: node, txn, opcode, pcrd, ..Default::default() };
+    f.flit(Dir::BtoA, rsp(op::PCRD_GRANT, 2, 0));
+    let ret = |pcrd: u8| Flit { ch: Ch::Req, src: node, tgt: home, txn: 9, opcode: op::PCRD_RETURN, pcrd, ..Default::default() };
+    f.flit(Dir::AtoB, ret(2));
+    assert!(!f.ck.fired(Rule::PCrdReturnNoCredit), "{:?}", f.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    f.flit(Dir::AtoB, ret(2));
+    assert_eq!(f.ck.fired_count(Rule::PCrdReturnNoCredit), 1, "the credit was returned already");
+    f.flit(Dir::BtoA, rsp(op::PCRD_GRANT, 1, 0));
+    f.flit(Dir::AtoB, ret(3));
+    assert_eq!(f.ck.fired_count(Rule::PCrdReturnNoCredit), 2, "a credit of another type");
+    f.flit(Dir::AtoB, ret(1));
+    assert_eq!(f.ck.fired_count(Rule::PCrdReturnNoCredit), 2);
+    // two grants, two returns
+    f.flit(Dir::BtoA, rsp(op::PCRD_GRANT, 0, 0));
+    f.flit(Dir::BtoA, rsp(op::PCRD_GRANT, 0, 0));
+    f.flit(Dir::AtoB, ret(0));
+    f.flit(Dir::AtoB, ret(0));
+    assert_eq!(f.ck.fired_count(Rule::PCrdReturnNoCredit), 2);
+    f.flit(Dir::AtoB, ret(0));
+    assert_eq!(f.ck.fired_count(Rule::PCrdReturnNoCredit), 3);
+}
+
+/// The size of an atomic is reported in bytes; a size beyond the 3-bit field is reported as 128 bytes at most.
+#[test]
+fn an_atomic_with_a_bad_size_reports_the_size_in_bytes() {
+    for (size, text) in [(6u8, "Size 64 bytes"), (7, "Size 128 bytes"), (9, "Size 128 bytes")] {
+        let mut f = Flow::new(5);
+        f.link = 0;
+        f.flit(Dir::AtoB, Flit { ch: Ch::Req, src: 1, tgt: 0, txn: 4, opcode: 0x38, addr: 0x8000_0000, size, allow_retry: true, mem_attr: 0, ..Default::default() });
+        let v: Vec<String> = f.ck.violations.iter().filter(|v| v.rule == Rule::AtomicReq).map(|v| v.msg.clone()).collect();
+        assert_eq!(v.len(), 1, "size {size}: {v:?}");
+        assert!(v[0].contains(text), "size {size}: {}", v[0]);
+    }
+}

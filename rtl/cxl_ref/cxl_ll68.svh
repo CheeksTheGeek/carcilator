@@ -94,6 +94,10 @@ task automatic send68(input [511:0] flit, input retryable);
   reg [15:0] c;
   reg [15:0] pid;
   begin
+    if (IDE != 0 && retryable) begin
+      i_cm_frames = i_cm_frames + 1;
+      if (i_refresh_after != 0 && i_cm_frames == i_refresh_after) i_refresh_req = 1'b1;
+    end
     c = crc16_68(flit);
     l_img = {c, flit};
     pid = (fault == 8'd53) ? 16'h5545 : 16'h5555;
@@ -184,29 +188,82 @@ task automatic credit_fields68;
   end
 endtask
 
+// the effect of a received message on the device: a read queues its response (data from the written-lines table, a function of the DPA otherwise), a write commits its
+// line and queues the NDR; with IDE in Containment mode the effect is held until the MAC of the message's epoch has been verified (cxl_ide68.svh), after a failed check it is dropped
+task automatic eff_apply(input k, input [15:0] tg, input [511:0] dat, input [63:0] dp, input dv);
+  reg [511:0] ld;
+  integer     qj;
+  begin
+    if (!k) begin
+      ld = line_of_dpa(dp);
+      for (qj = 0; qj < 64; qj = qj + 1) begin
+        if (wval[qj] && wtag[qj] == {dp[63:6], 6'd0}) ld = wdat[qj];
+      end
+      if (!dv) ld = (fault == 8'd6) ? 512'd0 : {512{1'b1}};
+      rsp_k[q % 32]   <= 1'b0;
+      rsp_tag[q % 32] <= tg;
+      rsp_dat[q % 32] <= ld;
+      // a read no decoder decodes: poison when Poison On Decode Error Enable is set (8.2.4.20.2), all ones otherwise
+      rsp_poi[q % 32] <= !dv && (PROGRAMMABLE != 0) && r_hglob[0];
+      q = q + 1;
+    end else begin
+      if (dv) begin
+        // blocking: a read released in the same clock sees the line
+        wtag[wi] = {dp[63:6], 6'd0};
+        wval[wi] = 1'b1;
+        wdat[wi] = dat;
+        wi = (wi + 1) % 64;
+      end
+      rsp_k[q % 32]   <= 1'b1;
+      rsp_tag[q % 32] <= tg;
+      rsp_dat[q % 32] <= 512'd0;
+      rsp_poi[q % 32] <= 1'b0;
+      q = q + 1;
+    end
+  end
+endtask
+
+task automatic ide_release;
+  begin
+    if (IDE != 0 && i_rx_insecure) begin
+      i_ef_h = i_ef_t;
+    end else begin
+      while (i_ef_h != i_ef_t && i_ef_id[i_ef_h % 64] <= i_rx_ver) begin
+        eff_apply(i_ef_k[i_ef_h % 64], i_ef_tag[i_ef_h % 64], i_ef_dat[i_ef_h % 64], i_ef_dp[i_ef_h % 64], i_ef_v[i_ef_h % 64]);
+        i_ef_h = i_ef_h + 1;
+      end
+    end
+  end
+endtask
+
+task automatic eff_push(input k, input [15:0] tg, input [511:0] dat, input [63:0] dp, input dv);
+  begin
+    if (IDE == 1 && i_rx_started) begin
+      i_ef_id[i_ef_t % 64] = i_rx_epid;
+      i_ef_k[i_ef_t % 64] = k;
+      i_ef_tag[i_ef_t % 64] = tg;
+      i_ef_dat[i_ef_t % 64] = dat;
+      i_ef_dp[i_ef_t % 64] = dp;
+      i_ef_v[i_ef_t % 64] = dv;
+      i_ef_t = i_ef_t + 1;
+      ide_release();
+    end else if (IDE != 0 && i_rx_insecure) begin
+      // nothing is applied once the link is insecure
+    end else eff_apply(k, tg, dat, dp, dv);
+  end
+endtask
+
 // a received protocol message: M2S Req -> read, M2S RwD -> header awaiting data
 task automatic rx68_req(input [127:0] sl, input hdr);
   reg [63:0] a;
   reg [64:0] d68;
   reg [63:0] dp;
-  reg [511:0] ld;
-  integer qj;
   begin
     // M2S Req in H5 (Figure 4-13) or G4 (Figure 4-20): Addr[51:5]
     a = {17'd0, hdr ? g68_dn_H5_m0_Addr(sl) : g68_dn_G4_m0_Addr(sl)} << 5;
     d68 = (PROGRAMMABLE != 0) ? hdm_decode_prog(a) : hdm_decode(a);
     dp = (fault == 8'd5) ? (d68[63:0] ^ 64'h40) : d68[63:0];
-    ld = line_of_dpa(dp);
-    for (qj = 0; qj < 64; qj = qj + 1) begin
-      if (wval[qj] && wtag[qj] == {dp[63:6], 6'd0}) ld = wdat[qj];
-    end
-    if (!d68[64]) ld = (fault == 8'd6) ? 512'd0 : {512{1'b1}};
-    rsp_k[q % 32]   <= 1'b0;
-    rsp_tag[q % 32] <= hdr ? g68_dn_H5_m0_Id(sl) : g68_dn_G4_m0_Id(sl);
-    rsp_dat[q % 32] <= ld;
-    // a read no decoder decodes: poison when Poison On Decode Error Enable is set (8.2.4.20.2), all ones otherwise
-    rsp_poi[q % 32] <= !d68[64] && (PROGRAMMABLE != 0) && r_hglob[0];
-    q = q + 1;
+    eff_push(1'b0, hdr ? g68_dn_H5_m0_Id(sl) : g68_dn_G4_m0_Id(sl), 512'd0, dp, d68[64]);
     l_cred_req = l_cred_req + 1;
   end
 endtask
@@ -232,17 +289,7 @@ task automatic rx68_chunk(input [127:0] c);
       if (l_wchunk == 4) begin
         d68 = (PROGRAMMABLE != 0) ? hdm_decode_prog(l_dq_hpa[l_dq_h % 8]) : hdm_decode(l_dq_hpa[l_dq_h % 8]);
         dp = (fault == 8'd5) ? (d68[63:0] ^ 64'h40) : d68[63:0];
-        if (d68[64]) begin
-          wtag[wi] <= {dp[63:6], 6'd0};
-          wval[wi] <= 1'b1;
-          wdat[wi] <= l_wbuf;
-          wi = (wi + 1) % 64;
-        end
-        rsp_k[q % 32]   <= 1'b1;
-        rsp_tag[q % 32] <= l_dq_tag[l_dq_h % 8];
-        rsp_dat[q % 32] <= 512'd0;
-        rsp_poi[q % 32] <= 1'b0;
-        q = q + 1;
+        eff_push(1'b1, l_dq_tag[l_dq_h % 8], l_wbuf, dp, d68[64]);
         l_cred_data = l_cred_data + 1;
         l_dq_h = l_dq_h + 1;
         l_wchunk = 0;
@@ -273,6 +320,10 @@ task automatic rx68_good(input [527:0] img);
     if (l_lrsm == 0 && l_rxroll >= 4) begin
       // an all-data flit: four chunks
       rx68_retryable();
+      if (IDE != 0 && i_rx_started) begin
+        i_rx_unprotect(f, 1'b1, 1'b0);
+        if (i_rx_insecure) i_rx_fail();
+      end
       for (rs = 0; rs < 4; rs = rs + 1) rx68_chunk(f[128*rs +: 128]);
     end else if (f[0]) begin
       b4  = f[8*4 +: 8];
@@ -302,6 +353,11 @@ task automatic rx68_good(input [527:0] img);
             l_init_rx = 1'b1;
             l_wrap_peer = p[31:24];
             l_eseq = 1 % (l_wrap_peer + 1);
+          end else if (IDE != 0 && llc == 4'd2 && sub == 4'd1) begin
+            i_rx_on_start();                                              // IDE.Start
+          end else if (IDE != 0 && llc == 4'd2 && sub == 4'd2) begin
+            i_rx_on_mac(i_le2be({f[8*8 +: 64], f[8*5 +: 24], f[8*3 +: 8]}), 1'b1);   // IDE.TMAC
+            ide_release();
           end else if (llc == 4'd0 && sub == 4'd1) begin
             acks = (p[7:0] & 8'hF7) + (f[2] ? 8 : 0);
             l_free = (l_free + acks > LLR_SIZE) ? LLR_SIZE : l_free + acks;
@@ -317,6 +373,12 @@ task automatic rx68_good(input [527:0] img);
       if (l_lrsm == 0 && l_init_rx) begin
         // a protocol flit: header (Table 4-1) then four slots; slot formats Slot0 [7:5] of byte 0, Slot1 [2:0] / Slot2 [5:3] / Slot3 [7:6] of byte 1 and bit 0 of byte 2
         rx68_retryable();
+        if (IDE != 0 && i_rx_started) begin
+          // slot 0 format 6 is the MAC header: the MAC belongs to the epoch before this flit
+          if (f[7:5] == 3'd6) i_rx_on_mac(i_le2be(f[32 +: 96]), 1'b0);
+          i_rx_unprotect(f, 1'b0, f[7:5] == 3'd6);
+          ide_release();
+        end
         if (f[2]) l_free = (l_free + 8 > LLR_SIZE) ? LLR_SIZE : l_free + 8;
         l_k = crd68_n(f[8*3 + 4 +: 4]);
         if (f[8*3 + 4 + 3]) ldrs = ldrs + l_k;
@@ -357,7 +419,7 @@ task automatic tx68_step;
   reg [511:0] fl;
   reg [63:0]  pay;
   integer     ack_full, rd_idx, nmsg;
-  reg         llcrd_only, ak_possible, frc, work, drs;
+  reg         llcrd_only, ak_possible, frc, work, drs, i_macfl;
   begin
     l68_sent = 1'b0;
     if (l_req_seq > 0 || l_ack_seq > 0) begin
@@ -366,6 +428,7 @@ task automatic tx68_step;
     end else if (l_txroll >= 4) begin
       fl = {l_roll[3], l_roll[2], l_roll[1], l_roll[0]};
       l_txroll = l_txroll - 4;
+      i_protect(fl, 1'b1, 1'b0);
       send68(fl, 1'b1);
       l68_sent = 1'b1;
     end else if (l_rrsm_ack) begin
@@ -409,9 +472,16 @@ task automatic tx68_step;
         l_rd = (l_rd + 1) % LLR_SIZE;
         l_replay_left = l_replay_left - 1;
         l68_sent = 1'b1;
-      end else if (l_free > 1) begin
+      end else begin
+        i_sent = 1'b0;
+        if (IDE != 0 && l_free > 2) begin
+          drs = (rsp_tail != lh) && (rsp_k[lh % 32] == 1'b0);
+          ide_ctl((l_txroll > 0) || ((rsp_tail != lh) && ((drs && ldrs != 6'd0) || (!drs && lndr != 6'd0))));
+          if (i_sent) l68_sent = 1'b1;
+        end
+        if (!l68_sent && l_free > 1) begin
         drs = (rsp_tail != lh) && (rsp_k[lh % 32] == 1'b0);
-        work = (l_txroll > 0) || ((rsp_tail != lh) && ((drs && ldrs != 6'd0) || (!drs && lndr != 6'd0)));
+        work = (l_txroll > 0) || ((rsp_tail != lh) && ((drs && ldrs != 6'd0) || (!drs && lndr != 6'd0))) || (IDE != 0 && i_tx_act && i_tx_idle == 0 && i_mq_h != i_mq_t);
         ak_possible = (l_numack >= 8) || (fault == 8'd52 && l_numack >= 1);
         frc = (l_numack >= 16) || (l_flush >= 8 && (l_cred_req > 0 || l_cred_data > 0 || l_numack > 1));
         if (l_free == 2 && !ak_possible) begin
@@ -452,7 +522,14 @@ task automatic tx68_step;
           end
           for (l_k = 0; l_k < 4; l_k = l_k + 1) l_roll[l_k] = (l_k + nmsg < 4) ? l_roll[l_k + nmsg] : 128'd0;
           l_txroll = l_txroll - nmsg;
-          if (nmsg == 0 && l_txroll == 0 && (rsp_tail != lh)) begin
+          i_macfl = 1'b0;
+          if (IDE != 0 && nmsg == 0 && l_txroll == 0 && i_tx_act && i_tx_idle == 0 && i_mq_h != i_mq_t) begin
+            // the MAC header of a finished epoch: slot 0 format 6 (H6), no message in this flit
+            fl[7:5] = 3'd6;
+            fl[32 +: 96] = i_be2le(i_mq[i_mq_h % 16]);
+            i_mq_h = i_mq_h + 1;
+            i_macfl = 1'b1;
+          end else if (nmsg == 0 && l_txroll == 0 && (rsp_tail != lh)) begin
             if (rsp_k[lh % 32] == 1'b0 && ldrs != 6'd0) begin
               // S2M DRS in H3 [S2mDrs, S2mNdr] (Figure 4-25 message 0); data chunks in the free slots, the rest rolls over
               fl[7:5] = 3'd3;
@@ -495,8 +572,10 @@ task automatic tx68_step;
             l_numack = (l_numack >= 8) ? l_numack - 8 : 0;
           end
           l_flush = 0;
+          i_protect(fl, 1'b0, i_macfl);
           send68(fl, 1'b1);
           l68_sent = 1'b1;
+        end
         end
       end
     end
@@ -518,5 +597,6 @@ task automatic ll68_reset;
     l_cred_req = 16; l_cred_data = 16;
     l_dq_h = 0; l_dq_t = 0; l_wchunk = 0;
     for (ri2 = 0; ri2 < 22; ri2 = ri2 + 1) llrb[ri2] = 528'd0;
+    if (IDE != 0) ide_reset();
   end
 endtask

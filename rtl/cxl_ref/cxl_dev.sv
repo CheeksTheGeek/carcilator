@@ -32,7 +32,8 @@ module cxl_dev #(
   parameter integer SPEED_BEATS = 32,
   parameter integer DEVTYPE     = 2,               // 1, 2 or 3 (CXL.io registers; PROGRAMMABLE = 1)
   parameter integer LL68        = 0,               // 1: CXL.mem link layer in 68B Flit mode (cxl_ll68.svh)
-  parameter integer PROGRAMMABLE = 0                // 1: CXL.io registers and HDM decoders programmed by the host; 0: two fixed decoders, no CXL.io
+  parameter integer PROGRAMMABLE = 0,               // 1: CXL.io registers and HDM decoders programmed by the host; 0: two fixed decoders, no CXL.io
+  parameter integer IDE         = 0                 // link IDE for CXL.cachemem in 68B Flit mode (LL68 = 1): 1 Containment, 2 Skid (cxl_ide68.svh)
 ) (
   input  logic        clk,
   input  logic        rst_n,
@@ -321,6 +322,7 @@ module cxl_dev #(
   assign dbg_state  = state;
   assign dbg_active = act;
 
+`include "cxl_ide68.svh"
 `include "cxl_ll68.svh"
 `include "cxl_io68.svh"
 `include "cxl_retry256.svh"

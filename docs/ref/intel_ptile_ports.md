@@ -125,13 +125,32 @@ x4 controllers have no 10-bit tag requester), the VF error flag sets only on Por
 | `2x8` | 2 | x8, x8 | 16 | 161 |
 | `4x4` | 4 | x4, x4, x4, x4 | 16 | 276 |
 
+## TLP Bypass (`"ptile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 41, Appendix D)
+
+The IP does not process the TLPs it receives (Configuration TLPs included): they go to the application, which is the Transaction Layer ("In TLP Bypass mode, the Hard IP forwards the received
+Type0/1 Configuration TLPs ...", 4.4); what the application sends is not tracked. Topologies (Tbl 41): x16: UP or DN; x8x8 (`2x8`): UP/UP, UP/DN, DN/DN and the two entries with an Endpoint,
+EP*/UP and UP/EP* ("(*) TLP Bypass is not enabled in Endpoint mode": the port is an ordinary Endpoint, Tbl 85 "TLP Bypass Off : Endpoint": modelled, one signature for both ports, see ptile-shell.md PS14); x4x4x4x4 (`4x4`): UP/UP/UP/UP or DN/DN/DN/DN. The Port Mode is per port in a TLP Bypass IP
+(`port<k>_ptile_port_mode`), one role for every port in every other IP. Absent in both roles: the EP-only rows (`app_int_i`, `msi_pnd_*`, `flr_*`, 10-bit tag enables, CII, VF error flags), the Root Port rows
+(`int_status_o`, `apps_pm_xmt_turnoff_i`, hot plug), the EP/RP error and completion timeout interfaces ("EP/RP", Tbl 67 / 68); Downstream has `app_init_rst_i` ("RP/BP"); `rx_st_tlp_abort_o` ("bypass
+mode only") is present and driven (a TLP with a bad digest is forwarded with it asserted: with Strip ECRC the IP checks the digest, PT-BP-10); the Hard IP reconfiguration interface is the "User Avalon-MM interface" of 3.3.3 (the Lite PCIe configuration space, TLPBYPASS_ERR_EN / _STATUS
+at 0x104194 / 0x104190, Tbl 42 / 43). The Configuration output `tl_cfg_*` is "not valid in that mode" (4.10) and tied 0 by the shell.
+
+| mode | Upstream port | Downstream port |
+|---|---|---|
+| `x16` | 60 ports | 61 ports |
+| `2x8` | 112 ports | 114 ports |
+| `4x4` | 216 ports | 220 ports |
+
+x8x8 mixed (`2x8`): UP/DN 113 ports.
+
+
 ## Root Port mode (`4x4`)
 
 In Configuration Mode 2 every port is a Root Port (guide Tbl 10 "RP/BP", 3.1 Tbl 12): the user's logic is the root port, the model is the device behind it. The port list of a
 Root Port differs from the endpoint's (the "EP" / "RP" column of each table of chapter 4): **absent** (EP only): `app_int_i`, `10bits_tag_req_en_o`, `msi_pnd_*`, all `flr_*`
 (no SR-IOV, FLR, CII, PRS, VF error flags either: a Root Port has one PF); **present** (RP only): `int_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i`; the Hard IP
 reconfiguration interface is always enabled (4.12: "always enabled in the Root Port or TLP Bypass mode") and is how the application reaches the Root Port's own configuration
-space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, optional) is not generated (gap). Requests the application sends carry a zero requester ID field
+space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, optional) is generated with `hot_plug_enabled` (section below). Requests the application sends carry a zero requester ID field
 (`tx_st_hdr_i[95:80]`; the IP supplies the Root Port's ID). Rules PT-RP-01..03.
 
 | port | dir | x16 | x8 | source | note |
@@ -139,6 +158,31 @@ space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, op
 | `p0_int_status_o` | output | 1 | 1 | 683059 v26.1.1 4.6.1 Tbl 62 | RP only: legacy interrupts the Root Port receives (the source is logged in the Root Port Interrupt Status registers) |
 | `p0_apps_pm_xmt_turnoff_i` | input | 1 | 1 | 683059 v26.1.1 4.9 Tbl 72 | RP only: PME_Turn_Off message request |
 | `p0_app_init_rst_i` | input | 1 | 1 | 683059 v26.1.1 4.9 Tbl 72 | RP / TLP Bypass only: initiate a hot reset |
+
+## Hot plug interface (Root Port, `hot_plug_enabled`)
+
+Guide 4.8 Tbl 70 ("This interface is available only if the Slot Status Register of the PCI Express Capability Structure is enabled"): eight inputs of the Root Port; the guide's rev. history removed `sys_aux_pwr_det_i` from it
+(the `pm` row above stays: `[I]`). Unlike the R-tile (whose Tbl 64 has states only) the P-tile has the `*_chged_i` events as inputs: they set Slot Status MRL Sensor Changed / Presence Detect
+Changed, the `*_state_i` inputs are the MRL Sensor State / Presence Detect State / interlock bits. Generated for a Root Port only.
+
+| port | dir | width | source | note |
+|---|---|---|---|---|
+| `p0_sys_atten_button_pressed_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): sets the Attention Button Pressed bit in the Slot Status register |
+| `p0_sys_pwr_fault_det_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): the power controller detected a power fault: Power Fault Detected |
+| `p0_sys_mrl_sensor_chged_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): the state of the MRL sensor has changed: MRL Sensor Changed |
+| `p0_sys_pre_det_chged_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): the state of the card presence detector has changed: Presence Detect Changed |
+| `p0_sys_cmd_cpled_int_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): the Hot Plug controller completed a command: Command Completed |
+| `p0_sys_pre_det_state_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): a card is present in the slot (1) or not (0): Presence Detect State |
+| `p0_sys_mrl_sensor_state_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): MRL Sensor State: 0 closed, 1 open |
+| `p0_sys_eml_interlock_engaged_i` | input | 1 | 683059 v26.1.1 4.8 Tbl 70 | RP only, optional (hot plug): electromechanical interlock engaged: its status bit in the Slot Status register |
+
+## Byte parity ports (`parity_enabled`: "Enable Byte Parity Ports on Avalon-ST Interface", guide 4.4.2 Tbl 52, 4.4.5 Tbl 56)
+
+One parity bit per byte of the data, header and prefix buses (x16: [63:0] / [31:0] / [7:0], x8: [31:0] / [15:0] / [3:0], x4: [15:0] / [15:0] / [3:0]); `rx_par_err_o` / `tx_par_err_o` are one-cycle error pulses ("The IP core transmits TX TLP packets
+even when a parity error is detected"). The parity function (odd or even) is not stated: `[I]` the bit is the XOR of the byte (even parity), as the R-tile guide spells out for its 32:1 XOR.
+
+| port | dir | x16 | x8 | source | note |
+|---|---|---|---|---|---|
 
 ## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)
 

@@ -29,11 +29,14 @@ fn cii_entry(h: &mut Host) -> Fut<'_> {
 fn scale_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(ptile_sriov_scale(h))
 }
+fn max_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(ptile_sriov_max(h))
+}
 fn intx_pf_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(ptile_intx_pf(h))
 }
 
-pub const NAMES: &[&str] = &["ptile_sriov", "ptile_vf_flr", "ptile_cii", "ptile_intx_pf", "ptile_sriov_scale"];
+pub const NAMES: &[&str] = &["ptile_sriov", "ptile_vf_flr", "ptile_cii", "ptile_intx_pf", "ptile_sriov_scale", "ptile_sriov_max"];
 
 /// Register the programs with the pcie4-carc program table (call before the core is built).
 pub fn register_all() {
@@ -42,13 +45,14 @@ pub fn register_all() {
     register("ptile_cii", cii_entry as ExtraFn);
     register("ptile_intx_pf", intx_pf_entry as ExtraFn);
     register("ptile_sriov_scale", scale_entry as ExtraFn);
+    register("ptile_sriov_max", max_entry as ExtraFn);
 }
 
 /// One function of the run: its index (names its host memory region and MSI-X messages), function number, BAR0 and MSI-X table.
 #[derive(Clone, Copy, Debug)]
 struct Fun {
     idx: u64,
-    func: u8,
+    func: u16,
     bar: u64,
     tbl: u64,
     label: &'static str,
@@ -118,12 +122,12 @@ async fn exercise(h: &mut Host, f: &Fun, seed: u64, msi: bool) -> Result<(), Str
 }
 
 /// The functions of the configuration: PF0, PF1 (when it exists) and the first `nvf` VFs of PF0.
-async fn sriov_functions(h: &mut Host, nvf: u16) -> Result<(Vec<Fun>, Vec<u8>), String> {
+async fn sriov_functions(h: &mut Host, nvf: u16) -> Result<(Vec<Fun>, Vec<u16>), String> {
     let en0 = h.enumerate().await?;
     let tbl = |en: &Enumerated| en.msix.map_or(0, |m| m.3);
     let mut v = vec![Fun { idx: 0, func: 0, bar: en0.bars[0].0, tbl: tbl(&en0), label: "PF0" }];
-    let mut fnums = vec![0u8];
-    if let Ok(en1) = h.enumerate_fn(1).await {
+    let mut fnums = vec![0u16];
+    if let Ok(en1) = h.enumerate_fn(1u16).await {
         h.cfg_fn = 1;
         h.cfg_write(en1.msix.map_or(0xa0, |m| m.0), 0x8000 << 16, 0xc).await?;
         h.cfg_fn = 0;
@@ -235,14 +239,14 @@ async fn ptile_intx_pf(h: &mut Host) -> Result<(), String> {
     h.cfg_write(en0.msi_cap.ok_or("the endpoint has no MSI capability")?, 0, 0x4).await?;
     let mut n_pf = 0u16;
     for pf in 1..h.pf_count() {
-        let en = h.enumerate_fn(pf).await?;
+        let en = h.enumerate_fn(u16::from(pf)).await?;
         n_pf += 1;
         // MSI and legacy interrupts are mutually exclusive (RT-IN-02): a driver using INTx leaves MSI disabled
         let mc = en.msi_cap.ok_or("the PF has no MSI capability")?;
-        h.cfg_fn = pf;
+        h.cfg_fn = u16::from(pf);
         h.cfg_write(mc, 0, 0x4).await?;
         h.cfg_fn = 0;
-        let f = Fun { idx: u64::from(pf), func: pf, bar: en.bars[0].0, tbl: 0, label: "PF" };
+        let f = Fun { idx: u64::from(pf), func: u16::from(pf), bar: en.bars[0].0, tbl: 0, label: "PF" };
         h.host_mem_write(src_of(&f), &pattern(0x40 + u64::from(pf), 1024));
         let (first, n0) = (h.intx_log.len(), h.intx_rid_log.len());
         let st = dma_f(h, &f, 64, 0, 2).await?;
@@ -254,7 +258,7 @@ async fn ptile_intx_pf(h: &mut Host) -> Result<(), String> {
         h.wait_until("Deassert_INTx of the PF", move |h| h.intx_log.len() > first + 1).await?;
         h.check(h.intx_log[first..] == [(true, 0), (false, 0)], &format!("PF{pf}: INTx messages after the clear {:?}", &h.intx_log[first..]));
         // the PF's own Interrupt Disable: the interrupt is raised, no message; clearing the bit sends the level
-        h.cfg_fn = pf;
+        h.cfg_fn = u16::from(pf);
         let cmd = h.cfg_read(0x04).await? & 0xffff;
         h.cfg_write(0x04, cmd | 0x400, 0x3).await?;
         h.cfg_fn = 0;
@@ -263,7 +267,7 @@ async fn ptile_intx_pf(h: &mut Host) -> Result<(), String> {
         let t0 = h.clocks();
         h.wait_until("a quiet interval", move |h| h.clocks() > t0 + 4000).await?;
         h.check(h.intx_log.len() == first + 2, &format!("PF{pf}: a message arrived while its Interrupt Disable was set: {:?}", &h.intx_log[first..]));
-        h.cfg_fn = pf;
+        h.cfg_fn = u16::from(pf);
         h.cfg_write(0x04, cmd & !0x400, 0x3).await?;
         h.cfg_fn = 0;
         h.wait_until("Assert_INTx after Interrupt Disable cleared", move |h| h.intx_log.len() > first + 2).await?;
@@ -290,11 +294,11 @@ async fn ptile_sriov_scale(h: &mut Host) -> Result<(), String> {
     let tbl = |en: &Enumerated| en.msix.map_or(0, |m| m.3);
     let mut funs = vec![Fun { idx: 0, func: 0, bar: en0.bars[0].0, tbl: tbl(&en0), label: "PF0" }];
     for pf in 1..pfs {
-        let en = h.enumerate_fn(pf).await?;
-        h.cfg_fn = pf;
+        let en = h.enumerate_fn(u16::from(pf)).await?;
+        h.cfg_fn = u16::from(pf);
         h.cfg_write(en.msix.map_or(0xa0, |m| m.0), 0x8000 << 16, 0xc).await?;
         h.cfg_fn = 0;
-        funs.push(Fun { idx: u64::from(pf), func: pf, bar: en.bars[0].0, tbl: tbl(&en), label: "PF" });
+        funs.push(Fun { idx: u64::from(pf), func: u16::from(pf), bar: en.bars[0].0, tbl: tbl(&en), label: "PF" });
     }
     h.cfg_write(en0.msix.map_or(0xa0, |m| m.0), 0x8000 << 16, 0xc).await?;
     // every VF of every PF, in the numbering of the core (VFs of PF 0 first)
@@ -323,7 +327,7 @@ async fn ptile_sriov_scale(h: &mut Host) -> Result<(), String> {
             pick.push(*b);
         }
     }
-    for edge in [63u8, 64, 127, 128, 191, 192, 255] {
+    for edge in [63u16, 64, 127, 128, 191, 192, 255] {
         if let Some(i) = vfs.iter().position(|v| v.2.func == edge) {
             pick.push(i);
         }
@@ -373,10 +377,110 @@ async fn ptile_sriov_scale(h: &mut Host) -> Result<(), String> {
     Ok(())
 }
 
+/// The VFs of the 2048-VF configuration the function-aware application implements (`app_sparse_vfs` of `tools/rtile/samples/rtile_x8_sriov2k.json`:
+/// `pf:vf`): both sides of the function offsets 255 / 256 (PF 0's VFs 247 and 248: function offsets 8 + 247 and 8 + 248, bus + 0 and bus + 1) and of 511 / 512,
+/// the first and last VF of several PFs, and the very last VF of the device (function offset 2055, bus + 8).
+const MAX_PROBES: [(u8, u16); 12] = [(0, 0), (0, 247), (0, 248), (0, 503), (0, 504), (0, 999), (1, 0), (1, 499), (3, 99), (5, 39), (7, 0), (7, 19)];
+
+/// The device at the guide's maximum (8 PFs, 2048 VFs, function offsets up to 2055 on nine bus numbers): every PF enables all its VFs; every VF is touched
+/// (Vendor ID / Device ID read FFFFh through its own 16-bit routing ID), a function beyond the last answers Unsupported Request, and the VFs the application
+/// implements (`MAX_PROBES`) are exercised: BAR traffic isolated per function, a DMA and an MSI-X interrupt on each, then the FLR of a VF on a further bus
+/// number (PF 0's VF 248, function offset 256) before the one on the captured bus below it (VF 247, 255), of the last VF of the device and of PF 7.
+async fn ptile_sriov_max(h: &mut Host) -> Result<(), String> {
+    let counts = h.vf_counts();
+    let pfs = h.pf_count();
+    let en0 = h.enumerate().await?;
+    let tbl = |en: &Enumerated| en.msix.map_or(0, |m| m.3);
+    let mut funs = vec![Fun { idx: 0, func: 0, bar: en0.bars[0].0, tbl: tbl(&en0), label: "PF0" }];
+    for pf in 1..pfs {
+        let en = h.enumerate_fn(u16::from(pf)).await?;
+        h.cfg_fn = u16::from(pf);
+        h.cfg_write(en.msix.map_or(0xa0, |m| m.0), 0x8000 << 16, 0xc).await?;
+        h.cfg_fn = 0;
+        funs.push(Fun { idx: u64::from(pf), func: u16::from(pf), bar: en.bars[0].0, tbl: tbl(&en), label: "PF" });
+    }
+    h.cfg_write(en0.msix.map_or(0xa0, |m| m.0), 0x8000 << 16, 0xc).await?;
+    let mut vfs: Vec<(u8, u16, VfAt)> = Vec::new();
+    for pf in 0..pfs {
+        let n = counts[usize::from(pf)];
+        if n == 0 {
+            continue;
+        }
+        let list = h.sriov_enable_with(pf, n, &|k| MAX_PROBES.contains(&(pf, k as u16))).await?;
+        h.check(list.len() == usize::from(n), &format!("PF{pf}: {} VFs enabled, {n} asked", list.len()));
+        for (k, v) in list.iter().enumerate() {
+            vfs.push((pf, k as u16, VfAt { func: v.func, bar: v.bars[0].0 }));
+        }
+    }
+    let total: usize = counts.iter().map(|c| usize::from(*c)).sum();
+    h.check(vfs.len() == total, &format!("{} VFs enabled in all, {total} configured", vfs.len()));
+    let slots = if pfs > 4 { 8 } else { 4 };
+    let last_fn = vfs.last().map_or(0, |v| v.2.func);
+    h.check(usize::from(last_fn) + 1 == slots + total, &format!("the last VF is function offset {last_fn}"));
+    // every VF answers through its own 16-bit routing ID
+    let mut beyond = 0usize;
+    for (_, _, v) in &vfs {
+        h.cfg_fn = v.func;
+        let id = h.cfg_read(0).await?;
+        h.cfg_fn = 0;
+        h.check(id == 0xffff_ffff, &format!("function offset {}: configuration DW0 {id:#010x} (a VF reads FFFFh)", v.func));
+        beyond += usize::from(v.func > 255);
+    }
+    h.cfg_fn = last_fn + 1;
+    let r = h.cfg_read(0).await;
+    h.cfg_fn = 0;
+    h.check(r.is_err(), &format!("function offset {} (beyond the last VF) is answered Unsupported Request", last_fn + 1));
+    // the probes
+    let mut probe: Vec<Fun> = vec![funs[0], funs[usize::from(pfs) - 1]];
+    for (n, (pf, k)) in MAX_PROBES.iter().enumerate() {
+        let v = vfs.iter().find(|v| v.0 == *pf && v.1 == *k).ok_or_else(|| format!("no VF {k} of PF{pf}"))?;
+        probe.push(Fun { idx: 16 + n as u64, func: v.2.func, bar: v.2.bar, tbl: 0xe000, label: "VF" });
+    }
+    for f in &probe {
+        h.mem_write(f.bar + 0x100, &le(0xa000_0000 | u32::from(f.func))).await?;
+    }
+    for f in &probe {
+        let v = rd32(h, f.bar + 0x100).await?;
+        h.check(v == 0xa000_0000 | u32::from(f.func), &format!("function offset {}: BAR0 offset 0x100 holds {v:#x}, its own value is {:#x}", f.func, 0xa000_0000 | u32::from(f.func)));
+    }
+    for f in &probe {
+        msix_setup(h, f, 8).await?;
+        exercise(h, f, 0x200 + u64::from(f.func), false).await?;
+    }
+    // the VF FLR on a further bus number first (function offset 256), then the one below it on the captured bus (255), then the last VF of the device
+    let func_of = |pf: u8, k: u16| vfs.iter().find(|v| v.0 == pf && v.1 == k).map(|v| v.2.func);
+    let by_func = |f: u16| probe.iter().find(|p| p.label == "VF" && p.func == f).copied();
+    let hi = func_of(0, 248).and_then(by_func).ok_or("no probe VF 248 of PF0")?;
+    let lo = func_of(0, 247).and_then(by_func).ok_or("no probe VF 247 of PF0")?;
+    let end = func_of(7, 19).and_then(by_func).ok_or("no probe VF 19 of PF7")?;
+    let mut n_flr = 0;
+    for (f, other) in [(hi, lo), (lo, hi), (end, hi)] {
+        put(h, f.bar + REG + 8, 0x1111 + u32::from(f.func)).await?;
+        put(h, other.bar + REG + 8, 0x2222 + u32::from(other.func)).await?;
+        n_flr += vf_flr(h, &f).await?;
+        let (a, b) = (rd32(h, f.bar + REG + 8).await?, rd32(h, other.bar + REG + 8).await?);
+        h.check(a == 0, &format!("function offset {} LEN after its FLR: {a:#x}", f.func));
+        h.check(b == 0x2222 + u32::from(other.func), &format!("function offset {} LEN after the FLR of function {}: {b:#x} (untouched)", other.func, f.func));
+        vf_reenable(h, &f).await?;
+        msix_setup(h, &f, 8).await?;
+        exercise(h, &f, 0x321, false).await?;
+    }
+    let lastpf = funs[usize::from(pfs) - 1];
+    put(h, lastpf.bar + REG + 8, 0x4321).await?;
+    pf_flr(h, &lastpf).await?;
+    let a = rd32(h, lastpf.bar + REG + 8).await?;
+    h.check(a == 0, &format!("PF{} LEN after its FLR: {a:#x}", lastpf.func));
+    h.print(&format!(
+        "PCIE4: ptile_sriov_max: {pfs} PFs, {total} VFs (function offsets up to {last_fn}, {beyond} VFs on further bus numbers): every VF touched, {} functions exercised, {n_flr} VF FLR, PF FLR",
+        probe.len()
+    ));
+    Ok(())
+}
+
 /// A VF's function number and BAR0 (`ptile_sriov_scale`).
 #[derive(Clone, Copy, Debug)]
 pub struct VfAt {
-    func: u8,
+    func: u16,
     bar: u64,
 }
 

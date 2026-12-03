@@ -154,6 +154,12 @@ pub struct AppCredits {
 }
 
 impl AppCredits {
+    /// A new flow control initialisation of counter `k`: the granted and consumed counts and the infinite flag start again.
+    pub fn restart(&mut self, k: usize) {
+        self.granted[k] = 0;
+        self.consumed[k] = 0;
+        self.infinite[k] = false;
+    }
     pub fn update(&mut self, k: usize, cnt: u32, in_init: bool) {
         if cnt == 0 && in_init {
             self.infinite[k] = true;

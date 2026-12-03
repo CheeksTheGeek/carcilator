@@ -6,6 +6,7 @@
 
 use crate::credit::{self, AppCredits, INIT_GAP};
 use crate::{has_data, tlp, Cycle, Mode, Tlp};
+use pcie4_axis::bypass::{self, Arrival, BpTrack, Role as BpRole};
 use pcie4_axis::tlprules::{self, Class, CplTracker};
 use std::collections::{HashMap, HashSet};
 
@@ -30,7 +31,15 @@ pub const RULES: &[(&str, &str)] = &[
     ("RT-RP-01", "A"), ("RT-RP-02", "A"), ("RT-RP-03", "A"), ("RT-RC-04", "A"),
     ("RT-FR-11", "A"),
     ("RT-HP-01", "A"), ("RT-AE-01", "A"), ("RT-PA-01", "A"), ("RT-PT-01", "A"),
+    ("RT-HP-02", "A"), ("RT-PM-01", "A"), ("RT-PM-02", "A"), ("RT-RS-01", "A"), ("RT-RS-02", "A"), ("RT-PT-02", "A"), ("RT-PT-03", "M"), ("RT-PT-04", "M"),
+    ("RT-PA-02", "M"), ("RT-PA-03", "M"), ("RT-BP-01", "A"),
+    ("RT-BP-02", "M"), ("RT-BP-03", "M"), ("RT-BP-04", "M"), ("RT-BP-05", "M"), ("RT-BP-06", "M"), ("RT-BP-07", "M"), ("RT-BP-08", "A"), ("RT-BP-09", "A"),
 ];
+
+/// The RT-BP rule of a finding of the Bypass receive judge (`pcie4_axis::bypass::BpTrack`): its number within the family.
+fn bp_rule(n: u8) -> &'static str {
+    ["RT-BP-02", "RT-BP-03", "RT-BP-04", "RT-BP-05", "RT-BP-06", "RT-BP-07"][usize::from(n - 2)]
+}
 
 /// The RT-TL rule of a PCIe Base Specification finding (`pcie4_axis::tlprules`).
 fn tl_rule(c: Class) -> &'static str {
@@ -63,7 +72,7 @@ pub fn fn_of_id(id: u32) -> (u8, bool, u16) {
 /// Rules whose statement rests on an `[I]` in the document.
 pub const INFERRED: &[&str] = &[
     "RT-FR-03", "RT-FR-10", "RT-CR-03", "RT-CR-04", "RT-CR-08", "RT-RD-02", "RT-FL-02", "RT-FL-03", "RT-FL-04", "RT-ID-04", "RT-VF-02", "RT-VF-03", "RT-FL-05", "RT-FL-07",
-    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06", "RT-RP-02", "RT-RP-03",
+    "RT-FL-08", "RT-CI-02", "RT-CI-04", "RT-CI-06", "RT-RP-02", "RT-RP-03", "RT-HP-02", "RT-PM-02", "RT-BP-01", "RT-BP-04", "RT-BP-08", "RT-BP-09",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,13 +128,34 @@ pub struct Sample {
     pub irq_src: u8,
     /// A TX parity bit the application drove (parity ports enabled) differs from the XOR of its 32 bits: RT-PA-01.
     pub tx_par_bad: bool,
+    /// The parity error status register of the IP (`hip_reconfig` 0x1319, guide 4.3.1.3): bit 2 `rx_parity_err` (RT-PA-02), bit 6 `tx_parity_err` at the back end of the datapath (RT-PA-03).
+    pub par_st: u8,
     /// `ptm_manual_update_i`: RT-PT-01.
     pub ptm_manual: bool,
+    /// PTM Enable of the PTM Control register (RT-PT-02), `ptm_context_valid_o` and `clk_updated_o` (RT-PT-03).
+    pub ptm_en: bool,
+    pub ptm_valid: bool,
+    pub ptm_updated: bool,
+    /// The error (ns) of the master time of the last PTM dialogue against the root's true master time (RT-PT-04).
+    pub ptm_err: u32,
+    /// Root Port: a Slot Control write changed an indicator / the power controller / the interlock and the hot plug controller has not completed the command (RT-HP-02);
+    /// `apps_pm_xmt_turnoff_i` and a PME_Turn_Off the IP has not yet transmitted (RT-PM-01 / 02); `app_init_rst_i` and a hot reset in progress (RT-RS-01 / 02).
+    pub cmd_pending: bool,
+    pub pm_turnoff: bool,
+    pub pm_pending: bool,
+    pub init_rst: bool,
+    pub hot_reset: bool,
     pub rc_read: bool,
     /// `hip_reconfig_write_i` (Root Port mode: the application programs its own configuration space through it).
     pub rc_write: bool,
     pub rc_wait: bool,
     pub rc_valid: bool,
+    /// TL Bypass: the TLPs that arrived from the link since the last edge (as the link partner put them on the wire), `serr_out_o`, `TLPBYPASS_ERR_STATUS` (RT-BP-02 .. 07), and the
+    /// `hip_reconfig` write accepted at this edge: (address, data) (RT-BP-08 / 09).
+    pub bp_arrivals: Vec<Arrival>,
+    pub serr: bool,
+    pub bp_status: u32,
+    pub rc_wr: Option<(u32, u8)>,
     pub flr_rcvd: u8,
     pub flr_completed: u8,
     /// VFs enabled now per PF (VF Enable set, below NumVFs).
@@ -177,11 +207,25 @@ impl Sample {
             app_int_ready: 0xff,
             irq_src: 0,
             tx_par_bad: false,
+            par_st: 0,
             ptm_manual: false,
+            ptm_en: false,
+            ptm_valid: false,
+            ptm_updated: false,
+            ptm_err: 0,
+            cmd_pending: false,
+            pm_turnoff: false,
+            pm_pending: false,
+            init_rst: false,
+            hot_reset: false,
             rc_read: false,
             rc_write: false,
             rc_wait: false,
             rc_valid: false,
+            bp_arrivals: Vec::new(),
+            serr: false,
+            bp_status: 0,
+            rc_wr: None,
             flr_rcvd: 0,
             flr_completed: 0,
             vf_enabled: [0; 8],
@@ -241,14 +285,30 @@ pub struct CheckCfg {
     pub lanes: u8,
     /// Root Port mode (the user's logic is the root port): RT-RP-01..03; the function / VF / interrupt / FLR / CII rules of the endpoint have nothing to check.
     pub rp: bool,
+    /// TL Bypass (guide 3.3): the IP checks no TLP and tracks no tag, so the TLP semantics rules of the function / tag / Max Payload Size kind do not apply to what the
+    /// application sends; the framing, ready and credit rules do. RT-BP-01 `[I]`: a Configuration request forwarded to the application is completed within `cfg_limit` cycles.
+    pub bp: bool,
+    pub cfg_limit: u64,
+    /// TL Bypass role (`Some`: the receive filter of Appendix D is checked, RT-BP-02 .. 09) and the Strip ECRC option; RT-BP-08 `[I]`: cycles a write-back of a Configuration write may take.
+    pub bp_role: Option<BpRole>,
+    pub bp_strip: bool,
+    pub wb_limit: u64,
+    /// Cycles a forwarded TLP may take to reach the application / an error may take to be reported (`pcie4_axis::bypass::FORWARD_WINDOW`, `REPORT_WINDOW`).
+    pub bp_windows: (u64, u64),
     /// RT-HP-01 / RT-AE-01 `[I]`: `coreclkout_hip` cycles `irq_status_o` may stay high for a hot plug / AER cause before the application writes the register that clears it.
     pub irq_limit: u64,
+    /// RT-HP-02 `[I]`: cycles a hot plug command (Slot Control write) may wait for `sys_cmd_cpled_int_i`.
+    pub cmd_limit: u64,
+    /// RT-PT-04: the accuracy of the PTM master time in ns (guide 4.3.2: +-50 ns in the common clock scheme).
+    pub ptm_accuracy: u32,
+    /// PTM is enabled in the IP (RT-PT-03 follows the context valid output).
+    pub ptm: bool,
 }
 
 impl CheckCfg {
     pub fn new(mode: Mode) -> Self {
         CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64,
-            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, rcb: 64, irq_limit: 5000,
+            sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, bp: false, cfg_limit: 20_000, bp_role: None, bp_strip: false, wb_limit: 5000, bp_windows: (bypass::FORWARD_WINDOW, bypass::REPORT_WINDOW), rcb: 64, irq_limit: 5000, cmd_limit: 5000, ptm_accuracy: 50, ptm: false,
         }
     }
 }
@@ -296,6 +356,20 @@ pub struct Checker {
     irq_hp_cnt: u64,
     irq_aer_cnt: u64,
     ptm_prev: bool,
+    /// TL Bypass: Configuration requests forwarded to the application and not completed yet: (requester ID, tag, cycle) (RT-BP-01).
+    cfg_pend: Vec<(u16, u8, u64)>,
+    /// TL Bypass Upstream: the Lite-space bytes (address, masked value, cycle) a forwarded Configuration write obliges the application to write back (RT-BP-08), and the Configuration
+    /// writes to the Power Management Control register not yet completed (requester ID, tag: RT-BP-09).
+    wb_pend: Vec<(u32, u8, u64)>,
+    pm_pend: Vec<(u16, u8)>,
+    bp_track: Option<BpTrack>,
+    par_prev: u8,
+    cmd_cnt: u64,
+    pm_prev: bool,
+    rst_prev: bool,
+    ptm_dialog: bool,
+    ptm_age: u32,
+    ptm_upd_prev: bool,
     // reconfig
     rc_busy: bool,
     rc_read_prev: bool,
@@ -342,6 +416,7 @@ fn bit(v: u32, i: u32) -> bool {
 impl Checker {
     pub fn new(cfg: CheckCfg) -> Checker {
         let rcb = cfg.rcb;
+        let bp_track = cfg.bp_role.map(|r| BpTrack::new(r, cfg.bp_strip).windows(cfg.bp_windows.0, cfg.bp_windows.1));
         Checker {
             cfg,
             cycle: 0,
@@ -373,6 +448,17 @@ impl Checker {
             irq_hp_cnt: 0,
             irq_aer_cnt: 0,
             ptm_prev: false,
+            cfg_pend: Vec::new(),
+            wb_pend: Vec::new(),
+            pm_pend: Vec::new(),
+            bp_track,
+            par_prev: 0,
+            cmd_cnt: 0,
+            pm_prev: false,
+            rst_prev: false,
+            ptm_dialog: false,
+            ptm_age: 0,
+            ptm_upd_prev: false,
             rc_busy: false,
             rc_read_prev: false,
             rc_wait_prev: false,
@@ -426,18 +512,39 @@ impl Checker {
         self.cycle += 1;
         self.tx_done.clear();
         self.rx_done.clear();
+        self.root_port_events(s);
         if s.x_tx_ctl {
             self.v("RT-FR-08", "X/Z on a valid/sop/eop or (with sop) header bit of the TX interface".into());
         }
         self.ready(s);
+        if let Some(t) = self.bp_track.as_mut() {
+            t.arrive(&s.bp_arrivals);
+        }
         self.direction(s, false);
         self.direction(s, true);
+        self.bp_edge(s);
         self.rx_credits(s);
         self.tx_credits(s);
         self.irq(s);
         // RT-PA-01: the TX parity the application supplies is the XOR of every 32 bits (guide 4.3.1.4 Tbl 58)
         if s.tx_par_bad {
             self.v("RT-PA-01", "tx_stN_{data,hdr,prefix}_par_i differs from the 32:1 XOR of the bits it covers".to_string());
+        }
+        // RT-PA-02 / RT-PA-03: the IP's own parity checks stay clean: bit 2 (RX) and bit 6 (TX, back end of the datapath) of the error status register 0x1319 are never set (guide 4.3.1.3)
+        for (bit, rule, what) in [(0x04u8, "RT-PA-02", "rx_parity_err (bit 2): the IP's parity check of the received data failed"), (0x40, "RT-PA-03", "tx_parity_err at the back end of the datapath (bit 6)")] {
+            if s.par_st & bit != 0 && self.par_prev & bit == 0 {
+                self.v(rule, format!("hip_reconfig 0x1319 {what}: the Hard IP datapath was corrupted"));
+            }
+        }
+        self.par_prev = s.par_st;
+        // RT-BP-01 `[I]` (cfg_limit): a Configuration request forwarded to the application is completed
+        if self.cfg.bp {
+            let (now, lim) = (self.cycle, self.cfg.cfg_limit);
+            let late: Vec<(u16, u8, u64)> = self.cfg_pend.iter().copied().filter(|q| now - q.2 > lim).collect();
+            self.cfg_pend.retain(|q| now - q.2 <= lim);
+            for q in late {
+                self.v("RT-BP-01", format!("the Configuration request with requester ID {:#06x} tag {} forwarded to the application at cycle {} has no Completion after {lim} cycles", q.0, q.1, q.2));
+            }
         }
         // RT-PT-01: ptm_manual_update_i is asserted for one coreclkout_hip clock (guide 4.3.2 Tbl 63)
         if s.ptm_manual && self.ptm_prev {
@@ -519,13 +626,18 @@ impl Checker {
                 self.v("RT-FR-10", format!("tx_st{k} carries the next slot of the TLP in progress; segment {} was expected (a segment was skipped inside the TLP)", st.next_seg));
             }
             let Some(t) = st.open.as_mut() else { continue };
-            let hd = has_data(t.hdr[0]);
-            let len = usize::from(tlp::length_dw(t.hdr[0]));
+            // TL Bypass: the digest of a TLP with TD stays on the RX interface as one more data DW without Strip ECRC ("the PCIe Hard IP ... will not remove it if the received TLP has the ECRC"),
+            // and is gone with it. Whether it is there is RT-BP-06 / 07's business (they name the rule); the framing accepts both, `len_min` .. `len` DWs.
+            let dg = rx && self.cfg.bp_role.is_some() && tlp::td(t.hdr[0]);
+            let hd = has_data(t.hdr[0]) || dg;
+            let base = if has_data(t.hdr[0]) { usize::from(tlp::length_dw(t.hdr[0])) } else { 0 };
+            let len = base + usize::from(dg);
+            let len_min = base;
             // RT-FR-06: dvalid only for a TLP with data, never beyond Length
             if sg.dvalid && !hd {
                 self.v("RT-FR-06", format!("{pfx}_st{k}_dvalid for a TLP without data {:08x?}", t.hdr));
             }
-            if hd && sg.sop && !sg.dvalid {
+            if len_min > 0 && sg.sop && !sg.dvalid {
                 self.v("RT-FR-06", format!("{pfx}_st{k}: the sop slot of a TLP with data has no dvalid"));
             }
             if sg.dvalid && hd {
@@ -538,14 +650,16 @@ impl Checker {
             }
             st.next_seg = (k + 1) % n;
             if sg.eop {
-                if hd && st.got != len {
+                if hd && !(len_min..=len).contains(&st.got) {
                     self.v("RT-FR-06", format!("{pfx}: TLP {:08x?} ended with {} of {len} data DWs", t.hdr, st.got));
                 }
-                if rx && sg.dvalid && hd && usize::from(sg.empty) + (len - (len.div_ceil(sdw) - 1) * sdw) != sdw {
+                let tail = |n: usize| if n == 0 { sdw } else { n - (n.div_ceil(sdw) - 1) * sdw };
+                if rx && sg.dvalid && hd && usize::from(sg.empty) + tail(len) != sdw && usize::from(sg.empty) + tail(len_min) != sdw {
                     self.v("RT-FR-07", format!("rx_st{k}_empty {} does not match the last slot of a Length-{len} TLP", sg.empty));
                 }
                 let t = st.open.take().expect("open");
                 if rx {
+                    self.bp_rx(&t);
                     self.rx_eop(&t);
                     self.rx_done.push(t);
                 } else {
@@ -564,6 +678,58 @@ impl Checker {
             self.v("RT-FR-10", "tx: no valid segment between sop and eop in a cycle with tx_st_ready_o high".into());
         }
         *(if rx { &mut self.rx } else { &mut self.tx }) = st;
+    }
+
+    /// RT-BP-02 .. 07: the Bypass receive filter against Appendix D, for a TLP that just completed on the RX interface (before the TLP rules look at it).
+    fn bp_rx(&mut self, t: &Tlp) {
+        let Some(tr) = self.bp_track.as_mut() else { return };
+        for (n, msg) in tr.rx_tlp(&t.hdr, &t.data, None) {
+            self.v(bp_rule(n), msg);
+        }
+    }
+
+    /// The end of an edge in TL Bypass: `serr_out_o`, the status register, the write-back flow (RT-BP-04, 05, 08, 09).
+    fn bp_edge(&mut self, s: &Sample) {
+        if let Some(tr) = self.bp_track.as_mut() {
+            for (n, msg) in tr.tick(s.serr, s.bp_status) {
+                self.v(bp_rule(n), msg);
+            }
+        }
+        if self.cfg.bp_role != Some(BpRole::Up) {
+            return;
+        }
+        if let Some((a, d)) = s.rc_wr {
+            let a = a & 0xffff;
+            // the application's write-back byte: it settles the oldest obligation for that byte whose value it carries
+            let m = bypass::lite::WRITE_BACK.iter().find(|&&(b, n, _)| (b..b + n).contains(&a)).map_or(0, |&(b, _, _)| bypass::lite::mask_byte(b, a - b));
+            if let Some(i) = self.wb_pend.iter().position(|q| q.0 == a && q.1 == d & m) {
+                self.wb_pend.remove(i);
+            }
+            if a == bypass::lite::PM_CAP + 4 && d & 3 != 0 && !self.pm_pend.is_empty() {
+                self.v("RT-BP-09", format!("the Power State of the Power Management Control register was written back as D{} through hip_reconfig while the Completion of the Configuration write to it ({:?}) had not been sent: \"The application logic needs to prevent link programming side effects such as writing into low-power states before sending the Completion\"", d & 3, self.pm_pend));
+            }
+        }
+        let (now, lim) = (self.cycle, self.cfg.wb_limit);
+        let late: Vec<(u32, u8, u64)> = self.wb_pend.iter().copied().filter(|q| now - q.2 > lim).collect();
+        self.wb_pend.retain(|q| now - q.2 <= lim);
+        for q in late {
+            self.v("RT-BP-08", format!("the byte {:#06x} of the Lite configuration space was written by a forwarded Configuration request at cycle {} and not written back through hip_reconfig (value {:#04x}) within {lim} cycles", q.0, q.2, q.1));
+        }
+    }
+
+    /// RT-BP-08 / 09: a Configuration write forwarded to the application that targets a register of the Lite space obliges it to write the bytes back through `hip_reconfig` (Tbl 45).
+    fn cfg_write_back(&mut self, t: &Tlp) {
+        if self.cfg.bp_role != Some(BpRole::Up) || tlp::typ(t.hdr[0]) != 0b00100 || !has_data(t.hdr[0]) {
+            return;
+        }
+        let off = ((t.hdr[2] >> 8 & 0xf) << 8) | ((t.hdr[2] >> 2 & 0x3f) << 2);
+        let be = (t.hdr[1] & 0xf) as u8;
+        let wb = bypass::lite::write_back_bytes(off, be, t.data.first().copied().unwrap_or(0));
+        if wb.iter().any(|&(a, _)| a == bypass::lite::PM_CAP + 4) {
+            self.pm_pend.push(((t.hdr[1] >> 16) as u16, (t.hdr[1] >> 8 & 0xff) as u8));
+        }
+        let now = self.cycle;
+        self.wb_pend.extend(wb.into_iter().map(|(a, v)| (a, v, now)));
     }
 
     fn rx_sop(&mut self, t: &Tlp) {
@@ -596,6 +762,15 @@ impl Checker {
 
     fn rx_eop(&mut self, t: &Tlp) {
         self.tl_checks(t, true);
+        if self.cfg.bp {
+            // TL Bypass: every TLP reaches the application, Configuration requests included: it must complete them (3.3.4.1: "Application logic has the responsibility to respond
+            // with a Completion TLP with a Completion code of Successful Completion (SC), Unsupported Request (UR), Configuration Request Retry Status (CRS), or Completer Abort (CA)")
+            if matches!(tlp::typ(t.hdr[0]), 0b00100 | 0b00101) && t.hdr.len() >= 3 && self.cfg.bp_role != Some(BpRole::Dn) {
+                self.cfg_pend.push(((t.hdr[1] >> 16) as u16, (t.hdr[1] >> 8 & 0xff) as u8, self.cycle));
+                self.cfg_write_back(t);
+            }
+            return;
+        }
         if has_data(t.hdr[0]) && t.data.len() * 4 > self.cfg_mps() {
             self.v("RT-ID-03", format!("RX payload {} bytes exceeds Max Payload Size {}", t.data.len() * 4, self.cfg_mps()));
         }
@@ -642,6 +817,11 @@ impl Checker {
     fn tx_sop(&mut self, t: &Tlp) {
         // RT-ID-01: the function in the requester / completer ID field (the IP supplies bus and device)
         let id = t.hdr.get(1).copied().unwrap_or(0) >> 16;
+        if self.cfg.bp {
+            // TL Bypass: the application supplies the whole header ("sent out as-is, without any tracking for completion", 3.3.4.2): no function, VF or Root Port ID rule
+            self.cur_fn = (0, false, 0);
+            return;
+        }
         if self.cfg.rp {
             // RT-RP-01: in Root Port mode the requester / completer ID is 0 (683501 4.3.1.4: the IP translates it to the port's fixed B:D.F)
             if id != 0 {
@@ -669,6 +849,24 @@ impl Checker {
         let ty = tlp::typ(dw0);
         let len = usize::from(tlp::length_dw(dw0));
         self.tl_checks(t, false);
+        if self.cfg.bp {
+            // TL Bypass: the IP checks no TLP and tracks no tag (3.3.4.2; "there is no restriction on the tag allocation since the R-Tile PCIe Hard IP does not do any tag
+            // management", 4.3.1.5): only the credits are the IP's concern; a completion answers a Configuration request that was forwarded (RT-BP-01)
+            if matches!(ty, 0b01010 | 0b01011) && t.hdr.len() >= 3 {
+                let (rid, tag) = ((t.hdr[2] >> 16) as u16, (t.hdr[2] >> 8 & 0xff) as u8);
+                if let Some(p) = self.cfg_pend.iter().position(|q| q.0 == rid && q.1 == tag) {
+                    self.cfg_pend.remove(p);
+                }
+                self.pm_pend.retain(|q| !(q.0 == rid && q.1 == tag));
+            }
+            if !self.app.consume(dw0, t.data.len()) {
+                let over: Vec<usize> = (0..6).filter(|&k| !self.app.infinite[k] && self.app.consumed[k] > self.app.granted[k] + self.cfg.credit_slack[usize::from(k >= credit::PD)]).collect();
+                if !over.is_empty() {
+                    self.v("RT-CR-10", format!("a TLP {:08x?} was sent with counters {over:?} overdrawn (granted {:?}, consumed {:?})", t.hdr, self.app.granted, self.app.consumed));
+                }
+            }
+            return;
+        }
         if has_data(dw0) && len * 4 > self.cfg_mps() {
             self.v("RT-ID-03", format!("TX payload {} bytes exceeds Max Payload Size {}", len * 4, self.cfg_mps()));
         }
@@ -808,6 +1006,11 @@ impl Checker {
     fn tx_credits(&mut self, s: &Sample) {
         for k in 0..6 {
             let init = s.tx_init[k];
+            if init && !self.tx_init_prev[k] {
+                // a new flow control initialisation (the link came back after a retrain / disable): CREDITS_CONSUMED is "Set to all 0's at interface initialization"
+                // (PCIe Base 6.0 2.6.1.1) and the limit restarts from the new grant, so the counts of the previous initialisation must not be added to this one's (RT-CR-10)
+                self.app.restart(k);
+            }
             if s.tx_ack[k] && !init {
                 self.v("RT-CR-09", format!("tx credit counter {k}: init_ack while init is low"));
             }
@@ -849,6 +1052,56 @@ impl Checker {
             }
         }
         self.int_prev = s.app_int;
+    }
+
+    /// RT-HP-02, RT-PM-01 / 02, RT-RS-01 / 02, RT-PT-02 / 03 (events of the Root Port's hot plug, power management and reset interfaces and of the PTM interface).
+    fn root_port_events(&mut self, s: &Sample) {
+        // RT-RS-02 first: a TLP started while a hot reset is in progress is this rule's, whatever else it breaks (the link is down: tx_st_ready_o is low too)
+        if s.hot_reset && s.tx.0.iter().any(|g| g.hvalid && g.sop) {
+            self.v("RT-RS-02", "a TLP was started on the TX interface while the hot reset requested with app_init_rst_i is in progress".to_string());
+        }
+        if s.pm_turnoff && self.pm_prev {
+            self.v("RT-PM-01", "apps_pm_xmt_turnoff_i held for more than one clock cycle: the request is a single-cycle pulse".to_string());
+        }
+        if s.pm_turnoff && !self.pm_prev && s.pm_pending {
+            self.v("RT-PM-02", "apps_pm_xmt_turnoff_i pulsed again before the previous PME_Turn_Off message was transmitted".to_string());
+        }
+        self.pm_prev = s.pm_turnoff;
+        if s.init_rst && self.rst_prev {
+            self.v("RT-RS-01", "app_init_rst_i held for more than one clock cycle: the hot reset request is a single-cycle pulse".to_string());
+        }
+        self.rst_prev = s.init_rst;
+        if s.cmd_pending {
+            self.cmd_cnt += 1;
+            if self.cmd_cnt == self.cfg.cmd_limit {
+                self.v("RT-HP-02", format!("a hot plug command written to Slot Control was not completed by sys_cmd_cpled_int_i within {} cycles", self.cfg.cmd_limit));
+            }
+        } else {
+            self.cmd_cnt = 0;
+        }
+        if s.ptm_manual && !s.ptm_en {
+            self.v("RT-PT-02", "ptm_manual_update_i while PTM Enable of the PTM Control register is clear".to_string());
+        }
+        // RT-PT-03: between a manual update and clk_updated_o ptm_context_valid_o is low; clk_updated_o is a single-cycle pulse that follows an update
+        if s.ptm_manual || (!s.ptm_valid && !s.ptm_updated && self.cfg.ptm) {
+            self.ptm_dialog = true;
+            self.ptm_age = 0;
+        } else if self.ptm_dialog {
+            self.ptm_age += 1;
+        }
+        if self.ptm_dialog && self.ptm_age >= 4 && s.ptm_valid && !s.ptm_updated {
+            self.v("RT-PT-03", "ptm_context_valid_o high while a PTM dialog is in progress".to_string());
+        }
+        if s.ptm_updated {
+            if self.ptm_upd_prev || !self.ptm_dialog {
+                self.v("RT-PT-03", "clk_updated_o is not a single-cycle pulse that completes a PTM dialog".to_string());
+            }
+            self.ptm_dialog = false;
+        }
+        self.ptm_upd_prev = s.ptm_updated;
+        if s.ptm_err > self.cfg.ptm_accuracy {
+            self.v("RT-PT-04", format!("the PTM master time of the last dialogue is {} ns off the root's (the guide: +-{} ns with a common clock)", s.ptm_err, self.cfg.ptm_accuracy));
+        }
     }
 
     /// RT-HP-01 / RT-AE-01: a hot plug event or an AER root error that raises `irq_status_o` is serviced: the application writes (clears) the Slot Status /

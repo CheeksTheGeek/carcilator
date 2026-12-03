@@ -60,19 +60,28 @@ pub struct FlrIn {
     pub vf: Option<(u8, u16)>,
 }
 
-/// A set of function numbers (256 ARI functions).
-#[derive(Clone, Copy, Default)]
-struct FnBits([u64; 4]);
+/// A set of function offsets (16-bit: up to 8 PFs + 2048 VFs).
+#[derive(Clone, Default)]
+struct FnBits(Vec<u64>);
 
 impl FnBits {
-    fn get(&self, f: u8) -> bool {
-        self.0[usize::from(f) / 64] >> (f % 64) & 1 != 0
+    fn get(&self, f: u16) -> bool {
+        self.0.get(usize::from(f) / 64).is_some_and(|w| w >> (f % 64) & 1 != 0)
     }
-    fn set(&mut self, f: u8) {
-        self.0[usize::from(f) / 64] |= 1 << (f % 64);
+    fn set(&mut self, f: u16) {
+        let i = usize::from(f) / 64;
+        if self.0.len() <= i {
+            self.0.resize(i + 1, 0);
+        }
+        self.0[i] |= 1 << (f % 64);
     }
-    fn clear(&mut self, f: u8) {
-        self.0[usize::from(f) / 64] &= !(1 << (f % 64));
+    fn clear(&mut self, f: u16) {
+        if let Some(w) = self.0.get_mut(usize::from(f) / 64) {
+            *w &= !(1 << (f % 64));
+        }
+    }
+    fn any(&self) -> bool {
+        self.0.iter().any(|w| *w != 0)
     }
 }
 
@@ -110,13 +119,15 @@ pub struct Bridge {
     fn_latch: FnBits,
     fn_acked: FnBits,
     /// VFs whose notification pulse is still to come, one pulse per two edges.
-    vf_q: VecDeque<u8>,
+    vf_q: VecDeque<u16>,
     vf_gap: bool,
     /// Requests and completions the IP dropped / answered Unsupported Request for functions in FLR (guide 3.2.1.4).
     pub flr_dropped: u64,
     pub flr_ur: u64,
     /// Legacy INTA level of PFs 1..7 (the R-tile's `app_int_i[7:1]`), forwarded to the inner core.
     pub intx_pf: u8,
+    /// Send a PTM Request message on the next edge (the shell's PTM requester; consumed).
+    pub ptm_req: bool,
 }
 
 impl Bridge {
@@ -156,6 +167,7 @@ impl Bridge {
             flr_dropped: 0,
             flr_ur: 0,
             intx_pf: 0,
+            ptm_req: false,
         };
         b.next_in = b.idle_inputs();
         Ok(b)
@@ -167,7 +179,7 @@ impl Bridge {
     }
 
     /// Is the function (ARI number) between its FLR notification and the application's completion? Only on a multi-function core.
-    fn in_flr(&self, f: u8) -> bool {
+    fn in_flr(&self, f: u16) -> bool {
         if !self.fm.is_multi() {
             return false;
         }
@@ -257,7 +269,7 @@ impl Bridge {
             match self.cqu.push_all(b) {
                 Ok(items) => {
                     for it in items {
-                        match conv::tlp_from_cq(&it, &self.fm) {
+                        match conv::tlp_from_cq(&it, &self.fm, out.cq_fn_hi) {
                             Ok(t) => {
                                 if self.trace {
                                     log.push(trace_line(self.tag, self.cyc, "CQ->RX", &t, &it.desc));
@@ -280,7 +292,7 @@ impl Bridge {
             match self.rcu.push_all(b) {
                 Ok(items) => {
                     for it in &items {
-                        let mut t = conv::tlp_from_rc(it, &self.fm);
+                        let mut t = conv::tlp_from_rc(it, &self.fm, self.bus());
                         let tag = (t.hdr[2] >> 8 & 0xff) as usize;
                         let hi = self.tag_hi[tag];
                         if hi != 0 {
@@ -325,14 +337,15 @@ impl Bridge {
         // ---- the functions other than 0 of a multi-function core: PFs 1.. hold `flr_rcvd_pf_o` until the application's completion pulse (as
         // PF 0); a VF gets a one-cycle `flr_rcvd_vf_o` pulse with its numbers (pulses are spaced by an idle cycle so that two are never one)
         // and the application's `flr_completed_vf_i` names it; the core resets the function when it is told `flr_done_mask`.
-        let mut done_mask = [0u64; 4];
+        let mut done_mask = vec![0u64; 1 + out.flr_fn_hi.len().max(self.fn_latch.0.len())];
         let mut flr_vf = None;
-        if let Some(m) = self.fm.0.clone() {
-            let nf = m.functions().min(256);
+        let flr_busy = out.flr_fn & !1 != 0 || out.flr_fn_hi.iter().any(|w| *w != 0) || self.fn_latch.any() || flr_in.pf & !1 != 0 || flr_in.vf.is_some() || !self.vf_q.is_empty();
+        if let Some(m) = self.fm.0.clone().filter(|_| flr_busy || self.vf_gap) {
+            let nf = m.functions();
             let slots = m.pf_slots();
-            let fl = |f: usize| if f < 64 { out.flr_fn >> f & 1 != 0 } else { out.flr_fn_hi[f / 64 - 1] >> (f % 64) & 1 != 0 };
+            let fl = |f: usize| if f < 64 { out.flr_fn >> f & 1 != 0 } else { out.flr_fn_hi.get(f / 64 - 1).is_some_and(|w| w >> (f % 64) & 1 != 0) };
             for f in 1..nf {
-                let fb = f as u8;
+                let fb = f as u16;
                 if fl(f) && !self.fn_latch.get(fb) {
                     self.fn_latch.set(fb);
                     self.fn_acked.clear(fb);
@@ -341,7 +354,7 @@ impl Bridge {
                     }
                 }
             }
-            for p in 1..slots as u8 {
+            for p in 1..slots as u16 {
                 if flr_in.pf >> p & 1 != 0 && self.fn_latch.get(p) && !self.fn_acked.get(p) {
                     self.fn_acked.set(p);
                     done_mask[usize::from(p) / 64] |= 1 << (p % 64);
@@ -363,7 +376,7 @@ impl Bridge {
                 self.vf_gap = false;
             }
             for f in 1..nf {
-                let fb = f as u8;
+                let fb = f as u16;
                 if self.fn_acked.get(fb) && !fl(f) && done_mask[f / 64] >> (f % 64) & 1 == 0 {
                     self.fn_latch.clear(fb);
                     self.fn_acked.clear(fb);
@@ -381,10 +394,11 @@ impl Bridge {
             rq: stream(self.rq_q.front(), self.words, self.uwords[1]),
             intx_int: u8::from(intx),
             intx_pf: self.intx_pf,
+            ptm_req: std::mem::take(&mut self.ptm_req),
             dsn: self.dsn,
             flr_done: u8::from(flr_done),
             flr_done_mask: done_mask[0],
-            flr_done_hi: [done_mask[1], done_mask[2], done_mask[3]],
+            flr_done_hi: done_mask[1..].to_vec(),
             ..Default::default()
         };
         let prev = std::mem::replace(&mut self.next_in, inp);
@@ -402,7 +416,7 @@ impl Bridge {
             fatal.get_or_insert(f.clone());
         }
         let slots = self.fm.0.as_ref().map_or(4, |m| m.pf_slots());
-        let flr_pf = u8::from(self.flr_latch) | (1..slots as u8).filter(|p| self.fn_latch.get(*p)).fold(0u8, |a, p| a | 1 << p);
+        let flr_pf = u8::from(self.flr_latch) | (1..slots as u8).filter(|p| self.fn_latch.get(u16::from(*p))).fold(0u8, |a, p| a | 1 << p);
         StepOut { rx: rx_new, out: o, backlog: self.cc_q.len() + self.rq_q.len(), flr_rcvd: self.flr_latch, flr_pf, flr_vf }
     }
 }

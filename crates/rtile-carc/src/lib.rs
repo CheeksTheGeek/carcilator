@@ -8,10 +8,13 @@
 //! foreign module and one [`RtileCore`] per port (parameters `PORT`, `NPORTS`): `+PORT<k>_<name>` gives a plusarg to port k only (`+PORT1_PCIE4_HOST=...`).
 
 pub mod core;
+pub mod lite;
 pub mod rp;
+pub mod up;
 
 use crate::core::{RtileCfg, RtileCore as EpShell, RtileIn, RtileOut};
 use crate::rp::RtileRpCore;
+use crate::up::RtileUpCore;
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie4_axis::bits::{get_bits, set_bits};
 use pcie4_carc::cfg::CoreCfg;
@@ -20,10 +23,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use crate::core::RtileCore as Core;
 
-/// The inner half of one port: an endpoint (the user's logic is the device) or a Root Port (the user's logic is the root port: `rp`).
+/// The inner half of one port: an endpoint (the user's logic is the device), a Root Port (the user's logic is the root port: `rp`), a TL Bypass Downstream port (the same
+/// endpoint engine behind it, the TLPs go as they are) or a TL Bypass Upstream port (a root complex model above it: [`up`]).
 enum Shell {
     Ep(Box<EpShell>),
     Rp(Box<RtileRpCore>),
+    Up(Box<RtileUpCore>),
 }
 
 impl Shell {
@@ -31,6 +36,7 @@ impl Shell {
         match self {
             Shell::Ep(s) => s.tick(i),
             Shell::Rp(s) => s.tick(i),
+            Shell::Up(s) => s.tick(i),
         }
     }
 }
@@ -38,6 +44,8 @@ impl Shell {
 /// Ports of this simulation (every foreign instance counts itself) and those whose host program has passed: the simulation ends with the last one.
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
+/// The parity error status register (hip_reconfig 0x1319) of each port, so that a failing port can show every port's.
+static PAR_ST: [std::sync::atomic::AtomicU8; 4] = [const { std::sync::atomic::AtomicU8::new(0) }; 4];
 
 /// Per-segment port indices.
 #[derive(Default)]
@@ -95,7 +103,13 @@ struct Ports {
     rc_write: Option<(usize, usize)>,
     /// Root Port: `irq_status_o`, and the hot plug inputs (atten button, power fault, command completed, presence, MRL, interlock) when the interface is generated.
     irq_status: Option<usize>,
+    /// `serr_out_o` (Tbl 70: EP / RP / BP; driven in TL Bypass mode by the receive filter, tied 0 otherwise).
+    serr: Option<usize>,
     hp: Option<[usize; 6]>,
+    /// Root Port: `apps_pm_xmt_turnoff_i`; Root Port and TL Bypass Downstream: `app_init_rst_i`; TL Bypass Upstream, Ports 0 and 1: `msi_pnd_ready_o` (driven high).
+    pm_turnoff: Option<usize>,
+    init_rst: Option<usize>,
+    msi_ready: Option<usize>,
     /// PTM: manual update input; context valid, clk updated and local clock outputs.
     ptm: Option<(usize, usize, usize, usize)>,
     rc_data: usize,
@@ -149,6 +163,16 @@ pub struct RtileCore {
     debug_x: bool,
     port: usize,
     multi: bool,
+    /// Parity error status register and the link state of the last edge.
+    par_st: u8,
+    last_link_up: bool,
+    /// `+RTILE_RX_PAR_FAULT` / `+RTILE_TX_PAR_FAULT` (`..._PORT=<k>` chooses the port): one data bit of the first RX TLP with data is corrupted after the parity was generated
+    /// (the IP's check of the received data fires: bit 2 of 0x1319); the first TX TLP with data suffers a corruption between the front-end and the back-end parity checks
+    /// of the datapath (bit 6). Each once (`..._done`).
+    rx_par_armed: bool,
+    rx_par_done: bool,
+    tx_par_armed: bool,
+    tx_par_done: bool,
 }
 
 // SAFETY: as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` is created by and owned by this one value; no clone escapes it,
@@ -230,7 +254,8 @@ impl RtileCore {
         (c, xflag, par_bad)
     }
 
-    fn drive(&self, io: &mut Io<'_>, o: &RtileOut) {
+    /// `corrupt`: the segment whose data DW 0 loses bit 0 after the parity bits were computed from the intact data (the injected RX fault).
+    fn drive(&self, io: &mut Io<'_>, o: &RtileOut, corrupt: Option<usize>) {
         let p = &self.p;
         for (s, g) in o.rx.0.iter().enumerate() {
             let sp = &p.rx[s];
@@ -244,6 +269,9 @@ impl RtileCore {
                         set_bits(&mut h, 32 * k, 32, u64::from(g.hdr[k]));
                     }
                 }
+            }
+            if corrupt == Some(s) {
+                d[0] ^= 1;
             }
             io.set_output_planes(sp.data, &d, &[]);
             io.set_output_planes(sp.hdr, &h, &[]);
@@ -291,6 +319,12 @@ impl RtileCore {
         if let Some(i) = p.irq_status {
             io.set_output(i, u64::from(o.irq_status));
         }
+        if let Some(i) = p.serr {
+            io.set_output(i, u64::from(o.serr));
+        }
+        if let Some(i) = p.msi_ready {
+            io.set_output(i, 1);
+        }
         io.set_output(p.rc_data, u64::from(o.rc_data));
         io.set_output(p.rc_valid, u64::from(o.rc_valid));
         io.set_output(p.rc_wait, u64::from(o.rc_wait));
@@ -334,18 +368,35 @@ impl Foreign for RtileCore {
         let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
         let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
         cfg.port = port as u8;
+        cfg.small_credits = pa("RTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
+        // TL Bypass: the Strip ECRC option, the fault of the receive filter (of port k with `+RTILE_BP_FAULT_PORT=<k>`), the probes switch
+        cfg.strip_ecrc = init.param_int("STRIP_ECRC").unwrap_or(0) != 0;
+        cfg.bp_fault = pa("RTILE_BP_FAULT=").and_then(|v| v.parse::<u8>().ok()).filter(|_| pa("RTILE_BP_FAULT_PORT=").is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port))).unwrap_or(0);
+        cfg.bp_probes = pa("RTILE_BP_PROBES=").is_none_or(|v| v != "0");
+        cfg.wb_limit = pa("RTILE_WB_LIMIT=").and_then(|v| v.parse::<u64>().ok());
+        let fault_port = |n: &str| pa(n).is_some() && pa(&format!("{n}_PORT=")).is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port));
         let rp = init.param_int("RP").unwrap_or(0) != 0;
-        cfg.rp = rp;
+        // TL Bypass (guide 3.3): `BP` 1 = Upstream, 2 = Downstream
+        let bp = init.param_int("BP").unwrap_or(0) as u8;
+        cfg.bp = bp;
+        // the endpoint engine behind the application, its root complex only tunnels the application's TLPs (`ptile_carc::rp`): a Root Port, a TL Bypass Downstream port
+        let tunnel = rp || bp == 2;
+        cfg.rp = tunnel;
         TOTAL.fetch_add(1, Ordering::SeqCst);
-        // a Root Port: the user's logic is the root port, the inner core's root complex only tunnels its TLPs (`ptile_carc::rp`)
-        let core = if rp { pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(ptile_carc::rp::PROGRAM)) } else { pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix) };
+        let core = if tunnel {
+            Some(pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(ptile_carc::rp::PROGRAM)))
+        } else if bp == 0 {
+            Some(pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix))
+        } else {
+            None
+        };
         cfg.flr_limit = pa("RTILE_FLR_LIMIT=").map(|v| v.parse::<u64>().unwrap_or_else(|_| panic!("rtile: {}: +RTILE_FLR_LIMIT={v}: not an integer", init.instance)));
         cfg.cii_halt_limit = pa("RTILE_CII_HALT_LIMIT=").map(|v| v.parse::<u64>().unwrap_or_else(|_| panic!("rtile: {}: +RTILE_CII_HALT_LIMIT={v}: not an integer", init.instance)));
         let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
         cfg.cii = cfg_cii;
         let cfg_hp = rp && init.param_int("HOT_PLUG").unwrap_or(0) != 0;
         let cfg_par = init.param_int("PARITY").unwrap_or(0) != 0;
-        let cfg_ptm = !rp && init.param_int("PTM").unwrap_or(0) != 0;
+        let cfg_ptm = !rp && bp == 0 && init.param_int("PTM").unwrap_or(0) != 0;
         cfg.ptm = cfg_ptm;
         cfg.clk_ps = init.param_int("CLK_PS").unwrap_or(2500) as u64;
         cfg.hot_plug = cfg_hp;
@@ -357,10 +408,12 @@ impl Foreign for RtileCore {
         cfg.check = pa("RTILE_CHECK").is_some_and(|v| v != "=0");
         cfg.infer_warn = pa("RTILE_INFER_WARN").is_some_and(|v| v != "=0");
         cfg.trace = pa("RTILE_TRACE").is_some_and(|v| v != "=0");
-        let shell = if rp {
-            Shell::Rp(Box::new(RtileRpCore::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
+        let shell = if bp == 1 {
+            Shell::Up(Box::new(RtileUpCore::new(cfg)))
+        } else if tunnel {
+            Shell::Rp(Box::new(RtileRpCore::new(cfg, core.expect("core")).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
         } else {
-            Shell::Ep(Box::new(EpShell::new(cfg, core).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
+            Shell::Ep(Box::new(EpShell::new(cfg, core.expect("core")).unwrap_or_else(|e| panic!("rtile: {}: {e}", init.instance))))
         };
         let i = |n: &str| idx(init, false, n);
         // (the foreign modules of all ports share one signature, and the simulator may name the ports of every instance after the first of them:
@@ -413,7 +466,7 @@ impl Foreign for RtileCore {
             tx_init: [o("tx_st_hcrdt_init_o"), o("tx_st_dcrdt_init_o")],
             tx_ack: [ip("tx_st_hcrdt_init_ack_i"), ip("tx_st_dcrdt_init_ack_i")],
             tx_ready: o("tx_st_ready_o"),
-            ep: (!rp).then(|| EpPorts {
+            ep: (!rp && bp == 0).then(|| EpPorts {
                 app_int: ip("app_int_i"),
                 app_int_ready: o("app_int_ready_o"),
                 msi_pnd_ready: o("msi_pnd_ready_o"),
@@ -428,11 +481,15 @@ impl Foreign for RtileCore {
             }),
             rc_addr: ip("hip_reconfig_address_i"),
             rc_read: ip("hip_reconfig_read_i"),
-            rc_write: rp.then(|| (ip("hip_reconfig_write_i"), ip("hip_reconfig_writedata_i"))),
+            rc_write: (rp || bp != 0).then(|| (ip("hip_reconfig_write_i"), ip("hip_reconfig_writedata_i"))),
             rc_data: o("hip_reconfig_readdata_o"),
             rc_valid: o("hip_reconfig_readdatavalid_o"),
             rc_wait: o("hip_reconfig_waitrequest_o"),
             irq_status: rp.then(|| o("irq_status_o")),
+            serr: init.output_index(&format!("p{port}_serr_out_o")).or_else(|| init.output_index("p0_serr_out_o")),
+            pm_turnoff: rp.then(|| ip("apps_pm_xmt_turnoff_i")),
+            init_rst: (rp || bp == 2).then(|| ip("app_init_rst_i")),
+            msi_ready: (bp == 1 && port < 2).then(|| o("msi_pnd_ready_o")),
             ptm: cfg_ptm.then(|| (ip("ptm_manual_update_i"), o("ptm_context_valid_o"), o("clk_updated_o"), o("ptm_local_clock_o"))),
             hp: cfg_hp.then(|| {
                 [ip("sys_atten_button_pressed_i"), ip("sys_pwr_fault_det_i"), ip("sys_cmd_cpled_int_i"), ip("sys_pre_det_state_i"), ip("sys_mrl_sensor_state_i"), ip("sys_eml_interlock_engaged_i")]
@@ -458,12 +515,12 @@ impl Foreign for RtileCore {
                 dout: o("cii_dout_o"),
             }),
         };
-        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: pa("RTILE_TRACE").is_some(), port: port as usize, multi: nports > 1 }
+        RtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, debug_x: pa("RTILE_TRACE").is_some(), port: port as usize, multi: nports > 1, par_st: 0, last_link_up: false, rx_par_armed: fault_port("RTILE_RX_PAR_FAULT"), rx_par_done: false, tx_par_armed: fault_port("RTILE_TX_PAR_FAULT"), tx_par_done: false }
     }
 
     /// Time-0 outputs: link down, every interface idle (no output is ever left X).
     fn reset(&mut self, io: &mut Io<'_>) {
-        self.drive(io, &RtileOut::idle(self.mode));
+        self.drive(io, &RtileOut::idle(self.mode), None);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -472,6 +529,14 @@ impl Foreign for RtileCore {
         }
         let p = &self.p;
         let (tx, x_tx_ctl, tx_par_bad) = self.read_tx(io);
+        if tx_par_bad && self.last_link_up {
+            self.par_st |= 0x20; // tx_parity_err at the front end of the datapath
+        }
+        if self.tx_par_armed && !self.tx_par_done && self.last_link_up && tx.0.iter().any(|g| g.dvalid) {
+            self.tx_par_done = true;
+            self.par_st |= 0x40; // tx_parity_err at the back end of the datapath: the front end accepted the TLP
+        }
+        PAR_ST[self.port].store(self.par_st, Ordering::SeqCst);
         let cnt_h = io.input_u64(p.rx_cnt[0]);
         let cnt_d = io.input_u64(p.rx_cnt[1]);
         let mut rx_cnt = [0u32; 6];
@@ -508,14 +573,28 @@ impl Foreign for RtileCore {
             rc_wdata: p.rc_write.map_or(0, |(_, d)| io.input_u64(d) as u8),
             hp: p.hp.map_or_else(Default::default, |h| {
                 let b = |k: usize| io.input_u64(h[k]) & 1 != 0;
-                ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5) }
+                ptile_carc::rp::HotIn { atten: b(0), pwr_fault: b(1), cmd_cpled: b(2), pre_det: b(3), mrl: b(4), emi: b(5), mrl_chged: false, pre_chged: false }
             }),
             x_tx_ctl,
             tx_par_bad,
             ptm_manual: p.ptm.is_some_and(|(m, ..)| io.input_u64(m) & 1 != 0),
+            par_status: self.par_st,
+            pm_turnoff: p.pm_turnoff.is_some_and(|q| io.input_u64(q) & 1 != 0),
+            init_rst: p.init_rst.is_some_and(|q| io.input_u64(q) & 1 != 0),
         };
         let out = self.shell.tick(&inp);
-        self.drive(io, &out);
+        let corrupt = if self.rx_par_armed && !self.rx_par_done && out.link_up { out.rx.0.iter().position(|g| g.dvalid) } else { None };
+        self.drive(io, &out, corrupt);
+        if corrupt.is_some() {
+            self.rx_par_done = true;
+            self.par_st |= 0x04; // rx_parity_err: the IP's own check of the received data
+            PAR_ST[self.port].store(self.par_st, Ordering::SeqCst);
+        }
+        self.last_link_up = out.link_up;
+        if out.fatal.as_deref().is_some_and(|f| f.contains("RT-PA-0")) {
+            let st: Vec<String> = (0..4).map(|k| format!("port {k} {:#04x}", PAR_ST[k].load(Ordering::SeqCst))).collect();
+            io.print(&format!("RTILE: parity error status registers (hip_reconfig 0x1319: bit 2 rx_parity_err, bit 5 / 6 tx_parity_err front / back end): {}\n", st.join(", ")));
+        }
         for l in &out.log {
             // several ports: the verdict lines say which port they are (`PCIE4: PASS (port 1: dma_e2e: 20 checks)`)
             if self.multi && (l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL (")) {

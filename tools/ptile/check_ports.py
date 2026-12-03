@@ -34,8 +34,18 @@ def check(path, mode):
     errs = []
     sriov = 'p0_vf_err_poisonedwrreq_s0_o' in text
     cii = 'p0_cii_req_o' in text
-    opt = tuple(g for g, probe in (('abort', 'p0_rx_st_tlp_abort_o'), ('parity', 'p0_rx_par_err_o')) if re.search(r'\b' + probe + r'\b', text))
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, opt)]
+    rp = 'p0_int_status_o' in text
+    hp = 'p0_sys_atten_button_pressed_i' in text
+    roles = None
+    m_roles = re.search(r'^// Port roles: ((?:ep|rp|up|dn)(?: (?:ep|rp|up|dn))*)', text, re.M)
+    if m_roles:
+        roles = m_roles.group(1).split()
+        rp = roles[0] == 'rp'
+    # the optional groups the configuration enabled: seen on a port whose role does not have them anyway (a TLP Bypass port always has the abort output)
+    probe_ports = [k for k in range(len(P.BIF[mode])) if roles is None or roles[k] not in P.BP_ROLES] or [0]
+    shell_ports = next((m[1] for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])), '')   # (the ports of the shell itself: the foreign modules name the union of the roles' ports)
+    opt = tuple(g for g, probe in (('abort', 'rx_st_tlp_abort_o'), ('parity', 'rx_par_err_o')) if any(re.search(r'\bp%d_%s\b' % (k, probe), shell_ports) for k in probe_ports))
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, sriov, False, cii, rp, hp, False, roles, opt)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*\((.*?)\);', text, re.S | re.M) if not re.search(r'_core(_p\d)?$', m[0])]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']
@@ -46,6 +56,7 @@ def check(path, mode):
         if g != t:
             errs.append(f'port {k}: shell {g}, table {t}')
     table = {n: (d, w) for n, d, w in want}
+    own_wires = set(re.findall(r'^  wire(?: \[\d+:0\])? (\w+)(?: = \d+\'d0)?;', text, re.M))
     cores = re.findall(r'^module\s+\w+_core(?:_p\d)?\s*#\(.*?\)\s*\((.*?)\);', text, re.S | re.M)
     if not cores:
         return errs + ['no foreign core module']
@@ -61,8 +72,8 @@ def check(path, mode):
     for n, (d, w) in cports.items():
         if n in ('coreclkout_hip', 'sys_reset_n'):
             continue
-        if n not in table and re.fullmatch(r'p[1-3]_10bits_tag_req_en_o', n):
-            continue  # a wire of its own in the shell: see gen_shell.py
+        if n not in table and n in own_wires:
+            continue  # a wire of its own in the shell (a port of the foreign module this port's role / controller does not have): see gen_shell.py
         if n not in table:
             errs.append(f'core port {n} is not a port of the table')
         elif table[n] != (d, w):
@@ -74,7 +85,7 @@ def check(path, mode):
         for k in range(nports):
             for par, bus in P.PARITY_OF.items():
                 par, bus = f'p{k}_{par[3:]}', f'p{k}_{bus[3:]}'
-                if par not in table:
+                if par not in table or par in cports:   # (driven by the core: `parity_enabled`)
                     continue
                 sv_out.add(par)
                 if not re.search(r'assign\s+' + par + r'\[i\]\s*=\s*\^' + bus + r'\[8\*i \+: 8\];', text):

@@ -9,7 +9,7 @@ use pcie4_carc::host::{Host, MSI_ADDR, MSI_DATA};
 use pcie4_carc::programs::pattern;
 
 /// Enable MSI-X in function `f`'s capability (configuration space access of the host, function `f`).
-async fn enable_msix(h: &mut Host, f: u8) -> Result<(), String> {
+async fn enable_msix(h: &mut Host, f: u16) -> Result<(), String> {
     h.cfg_fn = f;
     let r = async {
         let ctl = h.cfg_read(MSIX_CAP).await? >> 16;

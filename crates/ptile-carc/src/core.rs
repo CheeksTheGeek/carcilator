@@ -48,6 +48,21 @@ pub struct PtileCfg {
     pub port: u8,
     /// The configuration intercept interface is enabled (`CII` parameter).
     pub cii: bool,
+    /// Root Port: the hot plug interface (`sys_*`) is enabled (`HOT_PLUG` parameter): the Slot registers exist.
+    pub hot_plug: bool,
+    /// The byte parity ports are enabled (`PARITY` parameter).
+    pub parity: bool,
+    /// Root Port: the link partner has a tiny receive buffer (`+PTILE_PARTNER_CREDITS=small`, `rp::SMALL_PARTNER_CREDITS`) instead of the guide's Endpoint credits.
+    pub small_credits: bool,
+    /// TLP Bypass (guide 3.3): 0 off, 1 Upstream, 2 Downstream.
+    pub bp: u8,
+    /// TLP Bypass: the Strip ECRC option (`STRIP_ECRC` parameter: "Strip off the ECRC field from the TLP payload when the TD bit is set. Note that this option is only available in the TLP-Bypass mode"),
+    /// the fault of the receive filter (`+PTILE_BP_FAULT`, `bpf::FAULTS`) and the probes switch (`+PTILE_BP_PROBES=0` off).
+    pub strip_ecrc: bool,
+    pub bp_fault: u8,
+    pub bp_probes: bool,
+    /// `+PTILE_WB_LIMIT=<cycles>`: the checker's bound for the write-back of a Configuration write (PT-BP-08).
+    pub wb_limit: Option<u64>,
 }
 
 impl PtileCfg {
@@ -61,7 +76,7 @@ impl PtileCfg {
         core.rq_align = pcie4_axis::Alignment::DwordAligned;
         core.straddle = 0;
         core.client_tag = true;
-        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false }
+        PtileCfg { core, mode, rx_lat: 27, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, flr_limit: None, cii_halt_limit: None, port: 0, cii: false, hot_plug: false, parity: false, small_credits: false, bp: 0, strip_ecrc: false, bp_fault: 0, bp_probes: true, wb_limit: None }
     }
 }
 
@@ -90,6 +105,12 @@ pub struct PtileIn {
     pub rc_write: bool,
     pub rc_addr: u32,
     pub rc_wdata: u8,
+    /// Root Port hot plug interface (`sys_*`, guide 4.8 Tbl 70).
+    pub hp: crate::rp::HotIn,
+    /// A TX parity bit the application drove differs from the parity of its byte (byte parity ports enabled).
+    pub tx_par_bad: bool,
+    /// `rx_par_err_o` as driven on the previous edge (the IP-internal RX parity check of the injected fault, `+PTILE_RX_PAR_FAULT`).
+    pub rx_par_err: bool,
 }
 
 impl PtileIn {
@@ -114,6 +135,9 @@ impl PtileIn {
             rc_write: false,
             rc_addr: 0,
             rc_wdata: 0,
+            hp: Default::default(),
+            tx_par_bad: false,
+            rx_par_err: false,
         }
     }
 }
@@ -148,6 +172,11 @@ pub struct PtileOut {
     pub rc_data: u8,
     pub rc_valid: bool,
     pub rc_wait: bool,
+    /// `int_status_o` (Root Port mode: a hot plug event, an AER root error or a legacy interrupt of the device).
+    pub int_status: bool,
+    /// TLP Bypass: `serr_out_o` and the `TLPBYPASS_ERR_STATUS` register.
+    pub serr: bool,
+    pub bp_status: u32,
     pub log: Vec<String>,
     pub done: Option<bool>,
     pub fatal: Option<String>,
@@ -179,6 +208,9 @@ impl PtileOut {
             rc_data: 0,
             rc_valid: false,
             rc_wait: false,
+            int_status: false,
+            serr: false,
+            bp_status: 0,
             log: Vec::new(),
             done: None,
             fatal: None,
@@ -398,9 +430,18 @@ impl PtileCore {
                 cii_dout: l.cii.dout,
                 cii_halt: i.cii_halt,
                 cii_override_en: i.cii_override_en,
+                bp_arrivals: Vec::new(),
+                serr: false,
+                bp_status: 0,
+                rc_wr: None,
                 rp_sec_bus: 0,
                 rp_mem_base: 0,
                 rp_mem_limit: 0,
+                irq_src: 0,
+                rc_write: false,
+                rc_wait: false,
+                tx_par_bad: i.tx_par_bad && l.link_up,
+                rx_par_err: i.rx_par_err,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
@@ -507,6 +548,9 @@ impl PtileCore {
             rc_data: 0,
             rc_valid: false,
             rc_wait: false,
+            int_status: false,
+            serr: false,
+            bp_status: 0,
             log,
             done: o.done,
             fatal,

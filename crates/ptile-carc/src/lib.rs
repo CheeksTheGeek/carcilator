@@ -8,14 +8,19 @@
 //! of the model, default 27), `+PTILE_TX_STALL=<period>,<low>` (`tx_st_ready_o` low for `low` cycles of every `period`).
 
 pub mod conv;
+pub mod bp;
+pub mod bpf;
+pub mod lite;
 pub mod bridge;
 pub mod cii;
 pub mod core;
 pub mod programs;
 pub mod programs_sr;
 pub mod rp;
+pub mod up;
 
 use crate::core::{PtileCfg, PtileCore as EpShell, PtileIn, PtileOut};
+use crate::up::PtileUpCore;
 use crate::rp::RpCore;
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use pcie4_axis::bits::{get_bits, set_bits};
@@ -33,6 +38,7 @@ pub use crate::core::PtileCore as Core;
 enum Shell {
     Ep(Box<EpShell>),
     Rp(Box<RpCore>),
+    Up(Box<PtileUpCore>),
 }
 
 impl Shell {
@@ -40,6 +46,7 @@ impl Shell {
         match self {
             Shell::Ep(s) => s.tick(i),
             Shell::Rp(s) => s.tick(i),
+            Shell::Up(s) => s.tick(i),
         }
     }
 }
@@ -57,8 +64,8 @@ struct Ports {
     tx_err: usize,
     app_int: Option<usize>,
     flr_completed: Option<usize>,
-    err_valid: usize,
-    err_info: usize,
+    err_valid: Option<usize>,
+    err_info: Option<usize>,
     // outputs
     rx_data: usize,
     rx_hdr: usize,
@@ -95,6 +102,16 @@ struct Ports {
     cii: Option<CiiPorts>,
     /// Hard IP reconfiguration interface (Root Port mode).
     rc: Option<RcPorts>,
+    /// `int_status_o` (Root Port mode).
+    int_status: Option<usize>,
+    /// `serr_out_o` (Tbl 67: EP / RP / BP; driven in TLP Bypass mode by the receive filter, tied 0 otherwise) and `rx_st_tlp_abort_o` ("bypass mode only", Tbl 52).
+    serr: Option<usize>,
+    abort: Option<usize>,
+    /// The hot plug inputs (Root Port, `HOT_PLUG`): attention button, power fault, MRL changed, presence changed, command completed, presence state, MRL state, interlock.
+    hp: Option<[usize; 8]>,
+    /// Byte parity (`PARITY`): inputs `tx_st_{data,hdr,tlp_prfx}_par_i`; outputs `rx_st_{data,hdr,tlp_prfx}_par_o`, `rx_par_err_o`, `tx_par_err_o`.
+    par_in: Option<[usize; 3]>,
+    par_out: Option<[usize; 5]>,
 }
 
 /// The Hard IP reconfiguration ports of a Root Port.
@@ -132,6 +149,11 @@ pub struct PtileCore {
     stopped: bool,
     port: usize,
     multi: bool,
+    /// `+PTILE_RX_PAR_FAULT` (`+PTILE_RX_PAR_FAULT_PORT=<k>` chooses the port): one data bit of the first RX TLP with data is corrupted after the parity was generated, so
+    /// that the IP's check at the input of its RX buffer fires (`rx_par_err_o`, one cycle); `rx_par_done` once injected, `rx_par_prev` the value of `rx_par_err_o` of the last edge.
+    rx_par_armed: bool,
+    rx_par_done: bool,
+    rx_par_prev: bool,
 }
 
 // SAFETY: as `pcie4_carc::Pcie4Core`: everything reachable through `Rc`/`RefCell` (the engines, their programs and mailboxes) is created
@@ -146,6 +168,16 @@ fn idx(init: &Init<'_>, out: bool, name: &str) -> usize {
 fn planes(io: &Io<'_>, i: usize) -> Vec<u64> {
     let b = io.input(i);
     b.val_plane().iter().zip(b.unk_plane()).map(|(v, u)| v & !u).collect()
+}
+
+/// One parity bit per byte (`[I]`: the XOR of the byte) of the little-endian bit vector `v` of `bits` bits, as a bit vector of `bits / 8` bits.
+fn byte_parity(v: &[u64], bits: usize) -> Vec<u64> {
+    let mut out = vec![0u64; (bits / 8).div_ceil(64).max(1)];
+    for b in 0..bits / 8 {
+        let byte = get_bits(v, 8 * b, 8) as u8;
+        out[b / 64] |= u64::from(byte.count_ones() & 1) << (b % 64);
+    }
+    out
 }
 
 /// Segment geometry of the buses: bits per segment of data, header, prefix.
@@ -192,11 +224,50 @@ impl PtileCore {
             }
         }
         x_rx |= false;
-        let x_err = io.input_u64(p.err_valid) & 1 != 0 && io.input_has_x(p.err_info);
+        let x_err = p.err_valid.is_some_and(|v| io.input_u64(v) & 1 != 0) && p.err_info.is_some_and(|i| io.input_has_x(i));
         (x_tx, x_rx, x_err)
     }
 
-    fn drive(&self, io: &mut Io<'_>, o: &PtileOut) {
+    /// The byte parity the application drove on a valid segment (data of the segment; header and prefix with sop) differs from the parity of the bytes.
+    fn tx_par_bad(&self, io: &Io<'_>) -> bool {
+        let (Some(q), segs) = (&self.p.par_in, self.mode.segs()) else { return false };
+        let valid = io.input_u64(self.p.tx_valid);
+        let sop = io.input_u64(self.p.tx_sop);
+        let (data, hdr, prfx) = (planes(io, self.p.tx_data), planes(io, self.p.tx_hdr), planes(io, self.p.tx_prfx));
+        let (pd, ph, pp) = (planes(io, q[0]), planes(io, q[1]), planes(io, q[2]));
+        let dbits = self.mode.seg_dws() * 32;
+        let mut bad = false;
+        for s in 0..segs {
+            if valid >> s & 1 == 0 {
+                continue;
+            }
+            let seg = |v: &[u64], off: usize, n: usize| (0..n).map(|k| get_bits(v, off + k, 1)).collect::<Vec<_>>();
+            let slice = |v: &[u64], off: usize, n: usize| {
+                let mut w = vec![0u64; n.div_ceil(64).max(1)];
+                for (k, b) in seg(v, off, n).into_iter().enumerate() {
+                    w[k / 64] |= b << (k % 64);
+                }
+                w
+            };
+            let want = byte_parity(&slice(&data, s * SD, dbits), dbits);
+            bad |= seg(&pd, s * (dbits / 8), dbits / 8) != seg(&want, 0, dbits / 8);
+            if sop >> s & 1 != 0 {
+                let wh = byte_parity(&slice(&hdr, s * SH, SH), SH);
+                bad |= seg(&ph, s * (SH / 8), SH / 8) != seg(&wh, 0, SH / 8);
+                let wp = byte_parity(&slice(&prfx, s * SP, SP), SP);
+                bad |= seg(&pp, s * (SP / 8), SP / 8) != seg(&wp, 0, SP / 8);
+            }
+        }
+        bad
+    }
+
+    /// The segment of the RX cycle that carries TLP data (a continuation, or a first segment whose header says the TLP has data), the first one.
+    fn rx_data_seg(o: &PtileOut) -> Option<usize> {
+        o.rx.0.iter().position(|g| g.valid && (!g.sop || ptile_axis::has_data(g.hdr[3])))
+    }
+
+    /// `corrupt`: flip bit 0 of data DW 0 of that RX segment after the parity bits were computed from the intact data.
+    fn drive(&self, io: &mut Io<'_>, o: &PtileOut, corrupt: Option<usize>) {
         let p = &self.p;
         let segs = self.mode.segs();
         let words = |bits: usize| vec![0u64; bits.div_ceil(64)];
@@ -224,7 +295,11 @@ impl PtileCore {
                 }
             }
         }
-        io.set_output_planes(p.rx_data, &d, &[]);
+        let mut d_out = d.clone();
+        if let Some(s) = corrupt {
+            d_out[s * SD / 64] ^= 1u64 << (s * SD % 64);
+        }
+        io.set_output_planes(p.rx_data, &d_out, &[]);
         io.set_output_planes(p.rx_hdr, &h, &[]);
         io.set_output_planes(p.rx_prfx, &f, &[]);
         io.set_output(p.rx_sop, sop);
@@ -259,6 +334,21 @@ impl PtileCore {
                 io.set_output(i, v);
             }
         }
+        if let Some(i) = p.int_status {
+            io.set_output(i, u64::from(o.int_status));
+        }
+        if let Some(i) = p.serr {
+            io.set_output(i, u64::from(o.serr));
+        }
+        if let Some(i) = p.abort {
+            io.set_output(i, o.rx.0.iter().enumerate().fold(0u64, |a, (s, g)| a | u64::from(g.valid && g.abort) << s));
+        }
+        if let Some(q) = &p.par_out {
+            io.set_output_planes(q[0], &byte_parity(&d, segs * self.mode.seg_dws() * 32), &[]);
+            io.set_output_planes(q[1], &byte_parity(&h, segs * SH), &[]);
+            io.set_output_planes(q[2], &byte_parity(&f, segs * SP), &[]);
+            io.set_output(q[3], u64::from(corrupt.is_some()));
+        }
         if let Some(r) = &p.rc {
             io.set_output(r.readdata, u64::from(o.rc_data));
             io.set_output(r.valid, u64::from(o.rc_valid));
@@ -288,15 +378,25 @@ impl Foreign for PtileCore {
             .unwrap_or_else(|e| panic!("ptile: {}: unsupported IP configuration: {}", init.instance, e.0));
         let mut cfg = PtileCfg::new(base, mode);
         let rp = init.param_int("RP").unwrap_or(0) != 0;
+        // TLP Bypass (guide 3.3): `BP` 1 = Upstream, 2 = Downstream; the endpoint engine behind the application (the Root Port's tunnel) serves a Root Port and a Downstream port
+        let bp = init.param_int("BP").unwrap_or(0) as u8;
+        let tunnel = rp || bp == 2;
         let port = init.param_int("PORT").unwrap_or(0);
         let nports = init.param_int("NPORTS").unwrap_or(1);
         let prefix = if nports > 1 { format!("PORT{port}_") } else { String::new() };
         let pa = |n: &str| -> Option<&str> { if nports > 1 { init.plusarg(&format!("{prefix}{n}")).or_else(|| init.plusarg(n)) } else { init.plusarg(n) } };
         cfg.port = port as u8;
         // PT-MP-01: only Port 0 has a 10-bit tag requester (x4 controllers none); a Root Port has its own configuration
-        cfg.core.tag10_req = !rp && port == 0 && mode != Mode::X4;
+        cfg.core.tag10_req = !tunnel && bp == 0 && port == 0 && mode != Mode::X4;
+        cfg.bp = bp;
         TOTAL.fetch_add(1, Ordering::SeqCst);
-        let core = if rp { pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(rp::PROGRAM)) } else { pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix) };
+        let core = if tunnel {
+            Some(pcie4_carc::build_core_host(init, cfg.core.clone(), &prefix, Some(rp::PROGRAM)))
+        } else if bp == 0 {
+            Some(pcie4_carc::build_core_with(init, cfg.core.clone(), &prefix))
+        } else {
+            None
+        };
         let num = |n: &str| pa(n).map(|v| v.parse::<u32>().unwrap_or_else(|_| panic!("ptile: {}: +{n}{v}: not an integer", init.instance)));
         if let Some(l) = num("PTILE_RX_LAT=") {
             assert!(l <= 27, "ptile: {}: +PTILE_RX_LAT={l}: the guide's readyLatency is at most 27", init.instance);
@@ -314,10 +414,22 @@ impl Foreign for PtileCore {
         cfg.cii_halt_limit = num("PTILE_CII_HALT_LIMIT=").map(u64::from);
         let cfg_cii = init.param_int("CII").unwrap_or(0) != 0;
         cfg.cii = cfg_cii;
-        let shell = if rp {
-            Shell::Rp(Box::new(RpCore::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
+        let cfg_hot_plug = init.param_int("HOT_PLUG").unwrap_or(0) != 0;
+        let cfg_par = init.param_int("PARITY").unwrap_or(0) != 0;
+        cfg.hot_plug = cfg_hot_plug;
+        cfg.parity = cfg_par;
+        cfg.small_credits = pa("PTILE_PARTNER_CREDITS=").is_some_and(|v| v == "small");
+        // TLP Bypass: the Strip ECRC option, the fault of the receive filter (of port k with `+PTILE_BP_FAULT_PORT=<k>`), the probes switch
+        cfg.strip_ecrc = init.param_int("STRIP_ECRC").unwrap_or(0) != 0;
+        cfg.bp_fault = pa("PTILE_BP_FAULT=").and_then(|v| v.parse::<u8>().ok()).filter(|_| pa("PTILE_BP_FAULT_PORT=").is_none_or(|k| k.parse::<i64>().is_ok_and(|k| k == port))).unwrap_or(0);
+        cfg.bp_probes = pa("PTILE_BP_PROBES=").is_none_or(|v| v != "0");
+        cfg.wb_limit = pa("PTILE_WB_LIMIT=").and_then(|v| v.parse::<u64>().ok());
+        let shell = if bp == 1 {
+            Shell::Up(Box::new(PtileUpCore::new(cfg)))
+        } else if tunnel {
+            Shell::Rp(Box::new(RpCore::new(cfg, core.expect("core")).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
         } else {
-            Shell::Ep(Box::new(EpShell::new(cfg, core).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
+            Shell::Ep(Box::new(EpShell::new(cfg, core.expect("core")).unwrap_or_else(|e| panic!("ptile: {}: {e}", init.instance))))
         };
         let i = |n: &str| idx(init, false, n);
         // (the foreign modules of all ports share one signature, and the simulator may name the ports of every instance after the first of them:
@@ -325,8 +437,8 @@ impl Foreign for PtileCore {
         let ip = |n: &str| init.input_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, false, &format!("p0_{n}")));
         let op = |n: &str| init.output_index(&format!("p{port}_{n}")).unwrap_or_else(|| idx(init, true, &format!("p0_{n}")));
         // (ports of the Endpoint only: absent on a Root Port)
-        let ipe = |n: &str| (!rp).then(|| ip(n));
-        let ope = |n: &str| (!rp).then(|| op(n));
+        let ipe = |n: &str| (!rp && bp == 0).then(|| ip(n));
+        let ope = |n: &str| (!rp && bp == 0).then(|| op(n));
         let p = Ports {
             sys_reset_n: i("sys_reset_n"),
             rx_ready: ip("rx_st_ready_i"),
@@ -339,8 +451,8 @@ impl Foreign for PtileCore {
             tx_err: ip("tx_st_err_i"),
             app_int: ipe("app_int_i"),
             flr_completed: ipe("flr_completed_pf_i"),
-            err_valid: ip("app_err_valid_i"),
-            err_info: ip("app_err_info_i"),
+            err_valid: (bp == 0).then(|| ip("app_err_valid_i")),
+            err_info: (bp == 0).then(|| ip("app_err_info_i")),
             rx_data: op("rx_st_data_o"),
             rx_hdr: op("rx_st_hdr_o"),
             rx_prfx: op("rx_st_tlp_prfx_o"),
@@ -366,14 +478,23 @@ impl Foreign for PtileCore {
             pm_state: op("pm_state_o"),
             pm_dstate: op("pm_dstate_o"),
             flr_rcvd: ope("flr_rcvd_pf_o"),
-            tag10: if rp { None } else { init.output_index(&format!("p{port}_10bits_tag_req_en_o")).or_else(|| init.output_index("p0_10bits_tag_req_en_o")) },
+            tag10: if tunnel || bp != 0 { None } else { init.output_index(&format!("p{port}_10bits_tag_req_en_o")).or_else(|| init.output_index("p0_10bits_tag_req_en_o")) },
             flr_rcvd_vf: ope("flr_rcvd_vf_o"),
             flr_rcvd_pf_num: ope("flr_rcvd_pf_num_o"),
             flr_rcvd_vf_num: ope("flr_rcvd_vf_num_o"),
             flr_completed_vf: ipe("flr_completed_vf_i"),
             flr_completed_pf_num: ipe("flr_completed_pf_num_i"),
             flr_completed_vf_num: ipe("flr_completed_vf_num_i"),
-            rc: rp.then(|| RcPorts {
+            int_status: rp.then(|| op("int_status_o")),
+            // (present on every port of a TLP Bypass IP, also an Endpoint port next to a Bypass port: one signature; tied by the shell otherwise)
+            serr: init.output_index(&format!("p{port}_serr_out_o")).or_else(|| init.output_index("p0_serr_out_o")),
+            abort: (bp != 0).then(|| op("rx_st_tlp_abort_o")),
+            hp: (rp && cfg_hot_plug).then(|| {
+                ["sys_atten_button_pressed_i", "sys_pwr_fault_det_i", "sys_mrl_sensor_chged_i", "sys_pre_det_chged_i", "sys_cmd_cpled_int_i", "sys_pre_det_state_i", "sys_mrl_sensor_state_i", "sys_eml_interlock_engaged_i"].map(ip)
+            }),
+            par_in: cfg_par.then(|| [ip("tx_st_data_par_i"), ip("tx_st_hdr_par_i"), ip("tx_st_tlp_prfx_par_i")]),
+            par_out: cfg_par.then(|| [op("rx_st_data_par_o"), op("rx_st_hdr_par_o"), op("rx_st_tlp_prfx_par_o"), op("rx_par_err_o"), op("tx_par_err_o")]),
+            rc: (rp || bp != 0).then(|| RcPorts {
                 address: ip("hip_reconfig_address_i"),
                 read: ip("hip_reconfig_read_i"),
                 write: ip("hip_reconfig_write_i"),
@@ -397,12 +518,12 @@ impl Foreign for PtileCore {
                 dout: op("cii_dout_o"),
             }),
         };
-        PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, port: port as usize, multi: nports > 1 }
+        PtileCore { shell, p, mode, instance: init.instance.to_string(), stopped: false, port: port as usize, multi: nports > 1, rx_par_armed: cfg_par && pa("PTILE_RX_PAR_FAULT").is_some() && num("PTILE_RX_PAR_FAULT_PORT=").is_none_or(|k| k == port as u32), rx_par_done: false, rx_par_prev: false }
     }
 
     /// Time-0 outputs: link down, every interface idle (no output is ever left X).
     fn reset(&mut self, io: &mut Io<'_>) {
-        self.drive(io, &PtileOut::idle(self.mode));
+        self.drive(io, &PtileOut::idle(self.mode), None);
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
@@ -411,6 +532,7 @@ impl Foreign for PtileCore {
         }
         let p = &self.p;
         let (x_tx_ctl, x_rx_ctl, x_err) = self.x_flags(io);
+        let tx_par_bad = self.tx_par_bad(io);
         let inp = PtileIn {
             sys_reset_n: io.input_u64(p.sys_reset_n) & 1 != 0,
             rx_ready: io.input_u64(p.rx_ready) & 1 != 0 && !io.input_has_x(p.rx_ready),
@@ -433,16 +555,28 @@ impl Foreign for PtileCore {
             rc_write: p.rc.as_ref().is_some_and(|r| io.input_u64(r.write) & 1 != 0),
             rc_addr: p.rc.as_ref().map_or(0, |r| io.input_u64(r.address) as u32),
             rc_wdata: p.rc.as_ref().map_or(0, |r| io.input_u64(r.writedata) as u8),
+            hp: p.hp.map_or_else(Default::default, |h| {
+                let b = |k: usize| io.input_u64(h[k]) & 1 != 0;
+                crate::rp::HotIn { atten: b(0), pwr_fault: b(1), mrl_chged: b(2), pre_chged: b(3), cmd_cpled: b(4), pre_det: b(5), mrl: b(6), emi: b(7) }
+            }),
+            tx_par_bad,
+            rx_par_err: self.rx_par_prev,
             cii_halt: p.cii.as_ref().is_some_and(|c| io.input_u64(c.halt) & 1 != 0),
             cii_override_en: p.cii.as_ref().is_some_and(|c| io.input_u64(c.ov_en) & 1 != 0 && !io.input_has_x(c.ov_en)),
             cii_override_din: p.cii.as_ref().map_or(0, |c| io.input_u64(c.ov_din) as u32),
-            app_err_valid: io.input_u64(p.err_valid) & 1 != 0,
+            app_err_valid: p.err_valid.is_some_and(|v| io.input_u64(v) & 1 != 0),
             x_tx_ctl,
             x_rx_ctl,
             x_err,
         };
         let out = self.shell.tick(&inp);
-        self.drive(io, &out);
+        let corrupt = if self.rx_par_armed && !self.rx_par_done && out.link_up { Self::rx_data_seg(&out) } else { None };
+        self.drive(io, &out, corrupt);
+        self.rx_par_done |= corrupt.is_some();
+        self.rx_par_prev = corrupt.is_some();
+        if let Some(q) = &self.p.par_out {
+            io.set_output(q[4], u64::from(tx_par_bad && out.link_up));
+        }
         for l in &out.log {
             // several ports: the verdict lines say which port they are (`PCIE4: PASS (port 1: dma_e2e: 20 checks)`)
             if self.multi && (l.starts_with("PCIE4: PASS (") || l.starts_with("PCIE4: FAIL (")) {

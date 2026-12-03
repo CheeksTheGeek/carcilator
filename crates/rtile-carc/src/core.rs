@@ -23,8 +23,17 @@ pub const RC_LATENCY: u32 = 4;
 /// Cycles `hip_reconfig_waitrequest_o` is high after a read was accepted `[I]`.
 pub const RC_WAIT: u32 = 2;
 /// Cycles after link-up until the first PTM context is valid, and the length of a PTM dialogue (`[I]`: the guide gives no numbers).
-const PTM_FIRST: u32 = 200;
-const PTM_DIALOGUE: u32 = 96;
+/// PTM (guide 4.3.2 Tbl 63, PCIe Base 6.0 6.21): the Requester's local clock reads the simulation time plus `PTM_LOCAL_OFFSET_NS`, the PTM Root's master time (the host's responder) the simulation time plus
+/// `PTM_MASTER_BASE_NS`; the dialogues over the link make `ptm_local_clock_o` the master time. The common clock scheme's accuracy is +-50 ns (guide 4.3.2).
+const PTM_MASTER_BASE_NS: u64 = 5_000_000;
+const PTM_LOCAL_OFFSET_NS: u64 = 123_456_789;
+pub const PTM_ACCURACY_NS: u64 = 50;
+/// `hip_reconfig` address of the parity error status register (guide 4.3.1.3: "read address 0x1319").
+pub const PAR_STATUS_ADDR: u32 = 0x1319;
+/// Cycles one PTM dialogue takes at least in the IP (`ptm_context_valid_o` stays low) `[I]`.
+const PTM_DIALOGUE: u64 = 96;
+/// The least time between a PTM Response and the next PTM Request, ps (PCIe Base 6.0 6.21.3.1: "must wait at least 1 us").
+const PTM_SPACING_PS: u64 = 1_000_000;
 /// Cycles `app_int_ready_o` stays low after a change of `app_int_i` `[I]`.
 pub const INT_BUSY: u32 = 4;
 /// Cycles `flr_rcvd_pf_o` is high (one `slow_clk` cycle).
@@ -56,6 +65,16 @@ pub struct RtileCfg {
     /// Precision Time Measurement ports (Endpoint, Ports 0 and 1) and the clock period in ps for the local clock.
     pub ptm: bool,
     pub clk_ps: u64,
+    /// Root Port: the link partner has a tiny receive buffer (`+RTILE_PARTNER_CREDITS=small`, `rp::SMALL_PARTNER_CREDITS`) instead of the guide's Endpoint credits.
+    pub small_credits: bool,
+    /// TL Bypass (guide 3.3): 0 off, 1 Upstream, 2 Downstream.
+    pub bp: u8,
+    /// TL Bypass: the Strip ECRC option (`STRIP_ECRC` parameter, 3.3.4.5), the fault of the receive filter (`+RTILE_BP_FAULT`, `bpf::FAULTS`) and the probes switch (`+RTILE_BP_PROBES=0` off).
+    pub strip_ecrc: bool,
+    pub bp_fault: u8,
+    pub bp_probes: bool,
+    /// `+RTILE_WB_LIMIT=<cycles>`: the checker's bound for the write-back of a Configuration write (RT-BP-08).
+    pub wb_limit: Option<u64>,
 }
 
 impl RtileCfg {
@@ -70,7 +89,7 @@ impl RtileCfg {
         core.straddle = 0;
         core.client_tag = true;
         core.tag10_req = true; // RT-ID-04: 10-bit tags are requested with Device Control 2 bit 12
-        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500 }
+        RtileCfg { core, mode, tx_stall: (0, 0), check: false, infer_warn: false, tx_backlog: 48, trace: false, dsn: 0, port: 0, cii: false, cii_halt_limit: None, flr_limit: None, rp: false, hot_plug: false, ptm: false, clk_ps: 2500, small_credits: false, bp: 0, strip_ecrc: false, bp_fault: 0, bp_probes: true, wb_limit: None }
     }
 }
 
@@ -105,6 +124,11 @@ pub struct RtileIn {
     /// A TX parity bit differs from the XOR of its 32 bits; `ptm_manual_update_i`.
     pub tx_par_bad: bool,
     pub ptm_manual: bool,
+    /// Root Port: `apps_pm_xmt_turnoff_i` and `app_init_rst_i`.
+    pub pm_turnoff: bool,
+    pub init_rst: bool,
+    /// The parity status register the IP keeps (`hip_reconfig` address 0x1319, guide 4.3.1.3: bit 2 rx_parity_err, bit 5 tx_parity_err front end, bit 6 back end).
+    pub par_status: u8,
 }
 
 impl RtileIn {
@@ -133,6 +157,9 @@ impl RtileIn {
             hp: Default::default(),
             tx_par_bad: false,
             ptm_manual: false,
+            pm_turnoff: false,
+            init_rst: false,
+            par_status: 0,
         }
     }
 }
@@ -164,6 +191,9 @@ pub struct RtileOut {
     /// `irq_status_o` (Root Port mode) and its causes (bit 0 hot plug, bit 1 AER, bit 2 legacy interrupt).
     pub irq_status: bool,
     pub irq_src: u8,
+    /// TL Bypass: `serr_out_o` and the `TLPBYPASS_ERR_STATUS` register.
+    pub serr: bool,
+    pub bp_status: u32,
     /// PTM: `ptm_context_valid_o`, the `clk_updated_o` pulse and `ptm_local_clock_o` (ns).
     pub ptm_valid: bool,
     pub ptm_updated: bool,
@@ -197,6 +227,8 @@ impl RtileOut {
             cii: CiiOut::default(),
             irq_status: false,
             irq_src: 0,
+            serr: false,
+            bp_status: 0,
             ptm_valid: false,
             ptm_updated: false,
             ptm_clock: 0,
@@ -224,13 +256,26 @@ pub struct RtileCore {
     // legacy interrupt
     int_prev: u8,
     int_busy: u32,
-    // PTM: cycles left of the dialogue in progress, the context valid flag, the manual update input of the last edge, the clock of the last update, updates done
-    ptm_busy: u32,
+    // PTM: a request is outstanding, the context valid flag, the manual update input of the last edge, the clock of the last update, dialogues completed, t1 of the request in flight,
+    // (t1, t4) of the previous dialogue, the master time at t1 of the last context with that t1, the largest error of the master time against the true one (ns), the PTM Enable bit of the last edge
+    ptm_wait: bool,
+    par_status: u8,
+    ptm_hold: Option<(bool, u64, u32, u64, u64)>,
+    ptm_req_cyc: u64,
     ptm_valid: bool,
     ptm_updated: bool,
     ptm_prev: bool,
     ptm_clock: u64,
     ptm_n: u64,
+    ptm_t1: u64,
+    ptm_prev_t: Option<(u64, u64)>,
+    ptm_base: Option<(u64, u64)>,
+    ptm_err_max: u64,
+    ptm_err_last: u32,
+    ptm_en: bool,
+    /// The cycle the last PTM Response / ResponseD arrived (0: none yet) and a manual update request that waits for the 1 us spacing.
+    ptm_last_resp: u64,
+    ptm_manual_pending: bool,
     // FLR pulses: the inner core's per-PF levels (bit = PF), notifications waiting for the link, the remaining cycles of each PF's pulse
     flr_prev: u8,
     flr_pulse: [u64; 8],
@@ -257,6 +302,7 @@ impl RtileCore {
         ck.funcs = 1;
         ck.credit_slack = [0, 0];
         ck.lanes = c.link_width as u8;
+        ck.ptm = cfg.ptm;
         if let Some(m) = &c.multi {
             ck.funcs = m.pfs;
             ck.sriov = m.total_vfs() > 0;
@@ -288,12 +334,23 @@ impl RtileCore {
             rc_wait_left: 0,
             int_prev: 0,
             int_busy: 0,
-            ptm_busy: 0,
+            ptm_wait: false,
+            par_status: 0,
+            ptm_hold: None,
+            ptm_req_cyc: 0,
             ptm_valid: false,
             ptm_updated: false,
             ptm_prev: false,
             ptm_clock: 0,
             ptm_n: 0,
+            ptm_t1: 0,
+            ptm_prev_t: None,
+            ptm_base: None,
+            ptm_err_max: 0,
+            ptm_err_last: 0,
+            ptm_en: false,
+            ptm_last_resp: 0,
+            ptm_manual_pending: false,
             flr_prev: 0,
             flr_pulse: [0; 8],
             flr_pending: 0,
@@ -381,6 +438,9 @@ impl RtileCore {
     /// One byte of the configuration space for a `hip_reconfig` address: `[31:21]` VF number, `[19:17]` PF number, `[16]` VF active, `[15:0]` offset
     /// (guide Tbl 69). A function that does not exist (a VF that is not enabled) reads 0.
     fn cfg_byte(&self, addr: u32) -> u8 {
+        if addr == PAR_STATUS_ADDR {
+            return self.par_status;
+        }
         let (vfa, pf, vf) = (addr >> 16 & 1 != 0, (addr >> 17 & 7) as u8, (addr >> 21) as u16);
         let off = addr & 0xffff;
         let word = match self.br.core().multi_fn() {
@@ -402,6 +462,7 @@ impl RtileCore {
     /// One `coreclkout_hip` edge.
     pub fn tick(&mut self, i: &RtileIn) -> RtileOut {
         self.cyc += 1;
+        self.par_status = i.par_status;
         let mut log: Vec<String> = Vec::new();
         let mut fatal: Option<String> = None;
         let mode = self.cfg.mode;
@@ -431,6 +492,10 @@ impl RtileCore {
                 rc_write: i.rc_write,
                 rc_wait: l.rc_wait,
                 rc_valid: l.rc_valid,
+                bp_arrivals: Vec::new(),
+                serr: false,
+                bp_status: 0,
+                rc_wr: None,
                 flr_rcvd: l.flr_rcvd_pf,
                 flr_completed: i.flr_completed_pf,
                 vf_enabled: self.vf_enabled(),
@@ -451,11 +516,21 @@ impl RtileCore {
                 cii_halt: i.cii_halt,
                 cii_override_en: i.cii_override_en,
                 tx_par_bad: i.tx_par_bad && l.link_up,
+                par_st: i.par_status,
                 ptm_manual: i.ptm_manual,
+                ptm_en: self.ptm_en,
+                ptm_valid: l.ptm_valid,
+                ptm_updated: l.ptm_updated,
+                ptm_err: self.ptm_err_last,
                 rp_sec_bus: 0,
                 rp_mem_base: 0,
                 rp_mem_limit: 0,
                 cfg: self.cfg_snap(),
+                cmd_pending: false,
+                pm_turnoff: false,
+                pm_pending: false,
+                init_rst: false,
+                hot_reset: false,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
@@ -492,23 +567,31 @@ impl RtileCore {
         if self.cfg.ptm {
             self.ptm_updated = false;
             let now_ns = self.cyc * self.cfg.clk_ps / 1000;
-            if self.last.link_up && !self.ptm_valid && self.ptm_busy == 0 && self.ptm_n == 0 {
-                self.ptm_busy = PTM_FIRST;
-            }
-            if i.ptm_manual && !self.ptm_prev && self.ptm_valid {
+            let ptm_cap = pcie4_carc::cfgspace::ptm_cap(&self.cfg.core);
+            self.ptm_en = self.br.core().cfg_word(ptm_cap + 8) & pcie4_carc::cfgspace::PTM_CTL_ENABLE != 0;
+            // the root complex's master time: the PTM responder of the host answers with it
+            self.br.core().host_mail().borrow_mut().ptm_now_ns = now_ns + PTM_MASTER_BASE_NS;
+            // a dialogue starts when software enabled PTM and the link is up (the first context), and at every manual update request; one request is in flight at a time
+            // PCIe Base 6.0 6.21.3.1: "Upon receiving a PTM Response, the Upstream Port must wait at least 1 us before issuing another PTM Request Message": a request that comes sooner is
+            // held (the context is invalid from the manual update on: "Hardware deasserts this bit whenever a PTM dialogue is requested")
+            let manual = i.ptm_manual && !self.ptm_prev;
+            if manual && self.ptm_en {
+                self.ptm_manual_pending = true;
                 self.ptm_valid = false;
-                self.ptm_busy = PTM_DIALOGUE;
+            }
+            let spaced = self.ptm_last_resp == 0 || self.cyc >= self.ptm_last_resp + PTM_SPACING_PS / self.cfg.clk_ps;
+            if self.ptm_en && self.last.link_up && !self.ptm_wait && spaced && (self.ptm_n == 0 && self.ptm_t1 == 0 || self.ptm_manual_pending) {
+                self.ptm_manual_pending = false;
+                self.ptm_wait = true;
+                self.ptm_req_cyc = self.cyc;
+                self.ptm_t1 = now_ns + PTM_LOCAL_OFFSET_NS;
+                if self.cfg.trace {
+                    log.push(format!("RTILE-TRACE: cyc {} PTM request (manual {manual})", self.cyc));
+                }
+                self.ptm_valid = false;
+                self.br.ptm_req = true;
             }
             self.ptm_prev = i.ptm_manual;
-            if self.ptm_busy > 0 {
-                self.ptm_busy -= 1;
-                if self.ptm_busy == 0 {
-                    self.ptm_valid = true;
-                    self.ptm_updated = true;
-                    self.ptm_clock = now_ns;
-                    self.ptm_n += 1;
-                }
-            }
         }
         let app_int_ready = if self.int_busy > 0 { 0 } else { 0xff };
         self.int_busy = self.int_busy.saturating_sub(1);
@@ -517,6 +600,43 @@ impl RtileCore {
         self.br.intx_pf = i.app_int & 0xfe;
         let st = self.br.step_ex(i.sys_reset_n, i.app_int & 1 != 0, flr_in, self.packer.queued() * 4, &mut log, &mut fatal);
         let o = st.out;
+        if self.cfg.ptm {
+            // a PTM Response / ResponseD arrived: t4 = now; with timing (ResponseD) and a previous dialogue the master time at that dialogue's t1 is t2' - ((t4' - t1') - (t3' - t2')) / 2
+            // (PCIe Base 6.0 Equation 6-2); a Response without timing (the root has no previous dialogue yet) only stores this dialogue's timestamps and asks for the next one at once
+            let now_ns = self.cyc * self.cfg.clk_ps / 1000;
+            if let Some((data, master, delay)) = o.ptm_resp {
+                self.ptm_last_resp = self.cyc;
+                // (the IP spends PTM_DIALOGUE cycles per dialogue `[I]`: the result is published when they are over; t4 is the arrival)
+                self.ptm_hold = Some((data, master, delay, now_ns + PTM_LOCAL_OFFSET_NS, self.ptm_req_cyc + PTM_DIALOGUE));
+            }
+            if let Some((data, master, delay, t4, due)) = self.ptm_hold.filter(|h| self.cyc >= h.4) {
+                self.ptm_hold = None;
+                if self.cfg.trace {
+                    log.push(format!("RTILE-TRACE: cyc {} PTM response data {data} master {master} delay {delay}", self.cyc));
+                }
+                let _ = due;
+                if data && let Some((t1p, t4p)) = self.ptm_prev_t {
+                    let link = (t4p.saturating_sub(t1p).saturating_sub(u64::from(delay))) / 2;
+                    self.ptm_base = Some((master.saturating_sub(link), t1p));
+                    self.ptm_valid = true;
+                    self.ptm_updated = true;
+                    self.ptm_n += 1;
+                    let est = self.ptm_base.map_or(0, |(m, l)| m + (t4 - l));
+                    let truth = t4 - PTM_LOCAL_OFFSET_NS + PTM_MASTER_BASE_NS;
+                    self.ptm_err_last = est.abs_diff(truth) as u32;
+                    self.ptm_err_max = self.ptm_err_max.max(est.abs_diff(truth));
+                }
+                self.ptm_prev_t = Some((self.ptm_t1, t4));
+                self.ptm_wait = false;
+                if !data {
+                    self.ptm_t1 = 0;
+                    self.ptm_n = 0;
+                }
+            }
+            if let Some((m, l)) = self.ptm_base.filter(|_| self.ptm_valid) {
+                self.ptm_clock = m + (now_ns + PTM_LOCAL_OFFSET_NS - l);
+            }
+        }
         self.neg_w = o.neg_width;
         self.vf_flrs += u64::from(st.flr_vf.is_some());
         if let Some(v) = st.flr_vf {
@@ -632,6 +752,8 @@ impl RtileCore {
             app_int_ready,
             irq_status: false,
             irq_src: 0,
+            serr: false,
+            bp_status: 0,
             ptm_valid: self.ptm_valid,
             ptm_updated: self.ptm_updated,
             ptm_clock: self.ptm_clock,
@@ -650,6 +772,16 @@ impl RtileCore {
         // ---- end of run: the checker's final pass and the summary line
         if res.done.is_some() && !self.finished {
             self.finished = true;
+            if self.cfg.ptm {
+                res.log.push(format!(
+                    "RTILE: PTM: enabled {}, {} dialogue(s) with a valid result, {} PTM Request(s) answered by the root, largest error of the master time {} ns (the guide: +-{} ns)",
+                    self.ptm_en,
+                    self.ptm_n,
+                    self.br.core().host_mail().borrow().ptm_dialogs,
+                    self.ptm_err_max,
+                    PTM_ACCURACY_NS
+                ));
+            }
             if self.br.wide_tags + self.br.prefixes != 0 {
                 res.log.push(format!(
                     "RTILE: bridge: {} request(s) with 10-bit tags (T9/T8 stripped and restored on the completions), {} TLP(s) with a prefix (prefix dropped)",

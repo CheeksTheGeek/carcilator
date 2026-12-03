@@ -28,7 +28,20 @@ EP_ONLY = {'p0_app_int_i', 'p0_10bits_tag_req_en_o', 'p0_msi_pnd_func_i', 'p0_ms
            'p0_flr_rcvd_pf_num_o', 'p0_flr_rcvd_vf_num_o', 'p0_flr_completed_pf_i', 'p0_flr_completed_vf_i', 'p0_flr_completed_pf_num_i', 'p0_flr_completed_vf_num_i'}
 RP_ONLY = {'p0_int_status_o', 'p0_apps_pm_xmt_turnoff_i', 'p0_app_init_rst_i'}
 LANES = {'x16': 16, 'x8': 8, '2x8': 16, '4x4': 16}
-X4_W = {'p0_rx_st_data_o': 128, 'p0_tx_st_data_i': 128, 'p0_rx_st_empty_o': 2}
+X4_W = {'p0_rx_st_data_o': 128, 'p0_tx_st_data_i': 128, 'p0_rx_st_empty_o': 2, 'p0_rx_st_data_par_o': 16, 'p0_tx_st_data_par_i': 16}
+# Port Mode (guide 5.1 "Port Mode: Root Port / Native Endpoint", Tbl 10): the roles a mode may have. x16 (Configuration Mode 0) is EP/RP/BP, 2x8 (Mode 1) EP/BP, 4x4 (Mode 2) RP/BP,
+# 1x8 (Mode 3) EP; the Port Mode is one parameter of the IP (every port of the IP has it) except in TLP Bypass, which is not modelled
+ROLES = {'x16': ('ep', 'rp'), 'x8': ('ep',), '2x8': ('ep',), '4x4': ('rp',)}
+# TLP Bypass (guide 3.3, Tbl 41; "UP = upstream port; DN = downstream port"): X16: UP | DN; X8 (the x8x8 IP): UP/UP, UP/DN, EP*/UP, UP/EP*, DN/DN; X4: UP/UP/UP/UP, DN/DN/DN/DN.
+# "(*) TLP Bypass is not enabled in Endpoint mode": the Endpoint port of EP/UP and UP/EP is not modelled (gen_shell.py refuses it, see ptile-shell.md PS13).
+BP_ROLES = ('up', 'dn')
+# Tbl 41 x8: UP/UP, UP/DN, EP*/UP, UP/EP*, DN/DN ("(*) TLP Bypass is not enabled in Endpoint mode": that port is an ordinary Endpoint, Tbl 85 "TLP Bypass Off : Endpoint")
+BP_TOPOLOGIES = {'x16': (('up',), ('dn',)), '2x8': (('up', 'up'), ('up', 'dn'), ('ep', 'up'), ('up', 'ep'), ('dn', 'dn')), '4x4': (('up',) * 4, ('dn',) * 4)}
+# rows a TLP Bypass port does not have: "EP", "RP" and "EP/RP" rows of the tables (the error interface's app_err_*, the completion timeout interface: "EP/RP"; the EP-only rows are EP_ONLY,
+# the Root Port rows RP_ONLY); `app_init_rst_i` is "RP/BP" (Downstream), `rx_st_tlp_abort_o` "bypass mode only" (both)
+NOT_BP = {'p0_app_err_valid_i', 'p0_app_err_hdr_i', 'p0_app_err_info_i', 'p0_app_err_func_num_i', 'p0_cpl_timeout_o', 'p0_cpl_timeout_avmm_clk_i', 'p0_cpl_timeout_avmm_read_i',
+          'p0_cpl_timeout_avmm_readdata_o', 'p0_cpl_timeout_avmm_readdata_valid_o', 'p0_cpl_timeout_avmm_write_i', 'p0_cpl_timeout_avmm_writedata_i', 'p0_cpl_timeout_avmm_addr_i',
+          'p0_cpl_timeout_avmm_waitrequest_o'}
 
 # (name, dir, (w_x16, w_x8), group, source, flag, note)   flag: '' = as the guide; 'I' = the guide leaves a detail open;
 # 'opt' = optional interface not in the shell's default port set (documented, not generated)
@@ -98,10 +111,10 @@ row('p0_tx_st_eop_i', 'input', (2, 1), 'tx', S)
 row('p0_tx_st_valid_i', 'input', (2, 1), 'tx', S)
 row('p0_tx_st_ready_o', 'output', 1, 'tx', S, '', 'readyLatency = readyAllowance = 3 (4.4.5, 4.4.6)')
 row('p0_tx_st_err_i', 'input', (2, 1), 'tx', S, '', 'with eop: nullify the packet')
-row('p0_tx_st_data_par_i', 'input', (64, 32), 'tx', S, 'opt', 'parity option')
+row('p0_tx_st_data_par_i', 'input', (64, 32), 'tx', S, 'opt', 'parity option (group `parity`): the application provides the parity of every byte of tx_st_data_i')
 row('p0_tx_st_hdr_par_i', 'input', (32, 16), 'tx', S, 'opt', 'parity option')
 row('p0_tx_st_tlp_prfx_par_i', 'input', (8, 4), 'tx', S, 'opt', 'parity option')
-row('p0_tx_par_err_o', 'output', 1, 'tx', S, 'opt', 'parity option')
+row('p0_tx_par_err_o', 'output', 1, 'tx', S, 'opt', 'parity option: a parity error during TX TLP transmission (the IP transmits the TLP anyway)')
 # ---- TX flow control (4.4.7 Tbl 57)
 S = f'{G} 4.4.7 Tbl 57'
 row('p0_tx_cdts_limit_o', 'output', 16, 'credit', S, '', 'cumulative link-partner credit limit, rolls over; header types use the low 12 bits')
@@ -150,6 +163,13 @@ row('p0_app_init_rst_i', 'input', 1, 'pm', S, 'rp', 'RP / TLP Bypass only: initi
 row('p0_app_req_retry_en_i', 'input', 8, 'pm', S, '', 'one bit per PF')
 row('p0_sys_aux_pwr_det_i', 'input', 1, 'pm', S, 'I', 'guide: p#_sys_aux_pwr_det_i; tie 0 (no L2)')
 row('p0_app_xfer_pending_i', 'input', 1, 'pm', S)
+# ---- hot plug (4.8 Tbl 70, RP only, available when the Slot Status register of the PCI Express capability is enabled: `hot_plug_enabled`)
+S = f'{G} 4.8 Tbl 70'
+for n, d_ in (('sys_atten_button_pressed_i', 'sets the Attention Button Pressed bit in the Slot Status register'), ('sys_pwr_fault_det_i', 'the power controller detected a power fault: Power Fault Detected'),
+              ('sys_mrl_sensor_chged_i', 'the state of the MRL sensor has changed: MRL Sensor Changed'), ('sys_pre_det_chged_i', 'the state of the card presence detector has changed: Presence Detect Changed'),
+              ('sys_cmd_cpled_int_i', 'the Hot Plug controller completed a command: Command Completed'), ('sys_pre_det_state_i', 'a card is present in the slot (1) or not (0): Presence Detect State'),
+              ('sys_mrl_sensor_state_i', 'MRL Sensor State: 0 closed, 1 open'), ('sys_eml_interlock_engaged_i', 'electromechanical interlock engaged: its status bit in the Slot Status register')):
+    row('p0_' + n, 'input', 1, 'hotplug', S, 'hp', 'RP only, optional (hot plug): ' + d_)
 # ---- configuration output (4.10 Tbl 73-75)
 S = f'{G} 4.10 Tbl 73'
 row('p0_tl_cfg_ctl_o', 'output', 16, 'cfg', S, '', 'TDM: value selected by tl_cfg_add_o (Tbl 74)')
@@ -209,16 +229,32 @@ def _width(r, cls, mode):
     return r['w'][0 if cls == 'x16' else 1]
 
 
-def ports(mode, sriov=False, include_opt=False, cii=False, opt=()):
+def ports(mode, sriov=False, include_opt=False, cii=False, rp=None, hp=False, par=False, roles=None, opt=()):
     """[(name, dir, width, row)] for `mode`: the shared ports (clock, reference clocks, PERST, serial lanes) then every port's own group `p<k>_...`. The VF error
-    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt
-    (all of them) or in a group of `opt` (names of OPT_GROUPS: the groups the configuration enables)."""
+    flag interface (flag `sr`) only with `sriov` and on Port 0; the CII (flag `cii`) with `cii`; optional-interface rows only with include_opt (all of them) or in a group of
+    `opt` (names of OPT_GROUPS: the groups the configuration enables; `par` = the byte parity group driven by the shell core, see gen_shell.py). `roles`: the role of each
+    port (`ep` `rp` `up` `dn`, TLP Bypass Upstream / Downstream): a TLP Bypass port has neither the EP-only, the Root Port-only nor the EP/RP rows (`app_init_rst_i` only Downstream)."""
     enabled = {n for g in opt for n in OPT_GROUPS[g]}
+    if par:
+        enabled |= set(OPT_GROUPS['parity'])
     classes = BIF[mode]
-    rp = ROLE[mode] == 'rp'
+    if rp is None:
+        rp = ROLE[mode] == 'rp'
+    if roles is None:
+        roles = ['rp' if rp else 'ep'] * len(classes)
 
     def keep(r, k):
         f = r['flag']
+        role = roles[k]
+        if role in BP_ROLES:
+            if r['name'] in EP_ONLY or r['name'] in NOT_BP or f in ('sr', 'cii', 'hp'):
+                return include_opt
+            if f == 'rp':
+                return include_opt or (role == 'dn' and r['name'] == 'p0_app_init_rst_i')
+            if f == 'opt':
+                return include_opt or r['name'] in enabled or r['name'] == 'p0_rx_st_tlp_abort_o'
+            return True
+        rp = role == 'rp'
         if rp and r['name'] in EP_ONLY:
             return include_opt
         if f == 'rp':
@@ -227,6 +263,8 @@ def ports(mode, sriov=False, include_opt=False, cii=False, opt=()):
             return include_opt   # no SR-IOV, no CII on a Root Port
         if f == 'opt':
             return include_opt or r['name'] in enabled
+        if f == 'hp':
+            return (rp and hp) or include_opt
         if f == 'cii':
             return cii or include_opt
         if f == 'sr':
@@ -269,7 +307,7 @@ def gen_ports_md():
          '`2x8` and `4x4` modes of `gen_shell.py` generate them (section "Port bifurcation" below).', '',
          '| port | dir | x16 | x8 | group | source | note |', '|---|---|---|---|---|---|---|']
     for r in R:
-        if r['flag'] in ('opt', 'sr', 'cii', 'rp'):
+        if r['flag'] in ('opt', 'sr', 'cii', 'rp', 'hp', 'par'):
             continue
         L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['group']} | {r['src']} | {('**I** ' if r['flag'] == 'I' else '') + ('EP only. ' if r['name'] in EP_ONLY else '') + r['note']} |")
     L += ['', '## Port bifurcation (guide 3.1 Tbl 12, 4.1, 4.4 Tbl 51, F.2)', '',
@@ -282,16 +320,43 @@ def gen_ports_md():
           '| mode | ports | width classes | serial lanes | ports in the generated shell |', '|---|---|---|---|---|']
     for m in MODES:
         L.append(f"| `{m}` | {len(BIF[m])} | {', '.join(BIF[m])} | {LANES[m]} | {len(ports(m))} |")
+    L += ['', '## TLP Bypass (`"ptile_port_mode": "tl_bypass_upstream"` / `"tl_bypass_downstream"`; guide 3.3, Tbl 41, Appendix D)', '',
+          'The IP does not process the TLPs it receives (Configuration TLPs included): they go to the application, which is the Transaction Layer ("In TLP Bypass mode, the Hard IP forwards the received',
+          'Type0/1 Configuration TLPs ...", 4.4); what the application sends is not tracked. Topologies (Tbl 41): x16: UP or DN; x8x8 (`2x8`): UP/UP, UP/DN, DN/DN and the two entries with an Endpoint,',
+          'EP*/UP and UP/EP* ("(*) TLP Bypass is not enabled in Endpoint mode": the port is an ordinary Endpoint, Tbl 85 "TLP Bypass Off : Endpoint": modelled, one signature for both ports, see ptile-shell.md PS14); x4x4x4x4 (`4x4`): UP/UP/UP/UP or DN/DN/DN/DN. The Port Mode is per port in a TLP Bypass IP',
+          '(`port<k>_ptile_port_mode`), one role for every port in every other IP. Absent in both roles: the EP-only rows (`app_int_i`, `msi_pnd_*`, `flr_*`, 10-bit tag enables, CII, VF error flags), the Root Port rows',
+          '(`int_status_o`, `apps_pm_xmt_turnoff_i`, hot plug), the EP/RP error and completion timeout interfaces ("EP/RP", Tbl 67 / 68); Downstream has `app_init_rst_i` ("RP/BP"); `rx_st_tlp_abort_o` ("bypass',
+          'mode only") is present and driven (a TLP with a bad digest is forwarded with it asserted: with Strip ECRC the IP checks the digest, PT-BP-10); the Hard IP reconfiguration interface is the "User Avalon-MM interface" of 3.3.3 (the Lite PCIe configuration space, TLPBYPASS_ERR_EN / _STATUS',
+          'at 0x104194 / 0x104190, Tbl 42 / 43). The Configuration output `tl_cfg_*` is "not valid in that mode" (4.10) and tied 0 by the shell.', '',
+          '| mode | Upstream port | Downstream port |', '|---|---|---|']
+    for m in BP_TOPOLOGIES:
+        L.append(f"| `{m}` | {len(ports(m, roles=['up'] * len(BIF[m])))} ports | {len(ports(m, roles=['dn'] * len(BIF[m])))} ports |")
+    L += ['', f"x8x8 mixed (`2x8`): UP/DN {len(ports('2x8', roles=['up', 'dn']))} ports.", '']
     L += ['', '## Root Port mode (`4x4`)', '',
           'In Configuration Mode 2 every port is a Root Port (guide Tbl 10 "RP/BP", 3.1 Tbl 12): the user\'s logic is the root port, the model is the device behind it. The port list of a',
           'Root Port differs from the endpoint\'s (the "EP" / "RP" column of each table of chapter 4): **absent** (EP only): `app_int_i`, `10bits_tag_req_en_o`, `msi_pnd_*`, all `flr_*`',
           '(no SR-IOV, FLR, CII, PRS, VF error flags either: a Root Port has one PF); **present** (RP only): `int_status_o`, `apps_pm_xmt_turnoff_i`, `app_init_rst_i`; the Hard IP',
           'reconfiguration interface is always enabled (4.12: "always enabled in the Root Port or TLP Bypass mode") and is how the application reaches the Root Port\'s own configuration',
-          'space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, optional) is not generated (gap). Requests the application sends carry a zero requester ID field',
+          'space (Type 1 header). `tl_cfg_*` reports that space. Hot plug (`sys_*`, 4.8, optional) is generated with `hot_plug_enabled` (section below). Requests the application sends carry a zero requester ID field',
           '(`tx_st_hdr_i[95:80]`; the IP supplies the Root Port\'s ID). Rules PT-RP-01..03.', '',
           '| port | dir | x16 | x8 | source | note |', '|---|---|---|---|---|---|']
     for r in R:
         if r['flag'] == 'rp':
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['src']} | {r['note']} |")
+    L += ['', '## Hot plug interface (Root Port, `hot_plug_enabled`)', '',
+          'Guide 4.8 Tbl 70 ("This interface is available only if the Slot Status Register of the PCI Express Capability Structure is enabled"): eight inputs of the Root Port; the guide\'s rev. history removed `sys_aux_pwr_det_i` from it',
+          '(the `pm` row above stays: `[I]`). Unlike the R-tile (whose Tbl 64 has states only) the P-tile has the `*_chged_i` events as inputs: they set Slot Status MRL Sensor Changed / Presence Detect',
+          'Changed, the `*_state_i` inputs are the MRL Sensor State / Presence Detect State / interlock bits. Generated for a Root Port only.', '',
+          '| port | dir | width | source | note |', '|---|---|---|---|---|']
+    for r in R:
+        if r['flag'] == 'hp':
+            L.append(f"| `{r['name']}` | {r['dir']} | 1 | {r['src']} | {r['note']} |")
+    L += ['', '## Byte parity ports (`parity_enabled`: "Enable Byte Parity Ports on Avalon-ST Interface", guide 4.4.2 Tbl 52, 4.4.5 Tbl 56)', '',
+          'One parity bit per byte of the data, header and prefix buses (x16: [63:0] / [31:0] / [7:0], x8: [31:0] / [15:0] / [3:0], x4: [15:0] / [15:0] / [3:0]); `rx_par_err_o` / `tx_par_err_o` are one-cycle error pulses ("The IP core transmits TX TLP packets',
+          'even when a parity error is detected"). The parity function (odd or even) is not stated: `[I]` the bit is the XOR of the byte (even parity), as the R-tile guide spells out for its 32:1 XOR.', '',
+          '| port | dir | x16 | x8 | source | note |', '|---|---|---|---|---|---|']
+    for r in R:
+        if r['flag'] == 'par':
             L.append(f"| `{r['name']}` | {r['dir']} | {r['w'][0]} | {r['w'][1]} | {r['src']} | {r['note']} |")
     L += ['', '## SR-IOV ports (generated when the configuration enables SR-IOV: `"vf_count_pf<n>"` > 0)', '',
           'The VF error flag interface (guide 3.2.1.2.1). Tied 0 / not read by the shell (no VF error is generated: `[I]` the shell has no poisoned or aborted',

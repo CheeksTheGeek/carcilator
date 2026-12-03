@@ -12,6 +12,8 @@ T=${RTILE_TMPDIR:-/mnt/bulk/carc-scratch-models/rtl-test}
 mkdir -p "$T"
 export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/rtl}
 python3 -I "$HERE/tools/rtile/ports.py" --check
+# Appendix D of both guides (TL / TLP Bypass forwarding table): the Rust table and the document are generated from the guide texts (skipped where the texts are not available)
+python3 -I "$HERE/tools/bypass/gen_table.py" --check
 python3 -I "$HERE/tools/rtile/test_check_ports.py" "$T/check_ports"
 # rtl/rtile_ref/rtile_ref.sv is generated from rtl/ptile_ref/ptile_ref.sv: it must be current
 cp "$HERE/rtl/rtile_ref/rtile_ref.sv" "$T/rtile_ref.sv.committed"

@@ -72,12 +72,15 @@ pub struct Inputs {
     pub flr_done: u8,
     /// Multi-function core: the function a `msix_int` request belongs to (`cfg_interrupt_msix_function`), and `cfg_flr_done` / VF
     /// FLR done as one bit per function number.
-    pub msix_func: u8,
+    pub msix_func: u16,
     pub flr_done_mask: u64,
-    /// The same for functions 64..255 (word k = functions 64 (k + 1) ..).
-    pub flr_done_hi: [u64; 3],
+    /// The same for functions 64.. (word k = functions 64 (k + 1) ..; any length: with SR-IOV VFs on further bus numbers a core has more than
+    /// 256 functions, PCIe Base 6.0 Table 9-1).
+    pub flr_done_hi: Vec<u64>,
     /// `cfg_dsn`.
     pub dsn: u64,
+    /// A PTM Request message is sent (a single-cycle pulse: the shell's PTM requester).
+    pub ptm_req: bool,
     /// Unknown (X/Z) bits seen on the inputs, for the CHK-TL checker (the glue fills these).
     pub x_cc: AxisX,
     pub x_rq: AxisX,
@@ -90,6 +93,11 @@ pub struct Inputs {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outputs {
     pub cq: Option<Beat>,
+    /// A PTM Response / ResponseD message arrived (PCIe Base 6.0 2.2.8.10): (carries timing, PTM Master Time, Propagation Delay).
+    pub ptm_resp: Option<(bool, u64, u32)>,
+    /// Sideband of `cq`: bits 15:8 of the function offset of the request in flight (0 below 256 functions; one TLP at a time: the core of a
+    /// configuration with more than 256 functions has no CQ straddle).
+    pub cq_fn_hi: u8,
     pub rc: Option<Beat>,
     pub cc_tready: bool,
     pub rq_tready: bool,
@@ -129,8 +137,8 @@ pub struct Outputs {
     pub fn_msix_mask: Vec<bool>,
     pub fn_present: Vec<bool>,
     pub flr_fn: u64,
-    /// The same for functions 64..255.
-    pub flr_fn_hi: [u64; 3],
+    /// The same for functions 64.. (one word per 64 functions).
+    pub flr_fn_hi: Vec<u64>,
     /// Lines to print (host program output, core diagnostics).
     pub log: Vec<String>,
     /// The host program ended: `Some(pass)`.
@@ -143,6 +151,9 @@ struct PendingCq {
     seq: u64,
     item: CqItem,
     fc: (usize, u32, u32),
+    /// Bits 15:8 of the function offset the request was decoded to (the descriptor's `Target Function` carries the low byte: PG213 has no
+    /// room for more; a core with more than 256 functions reports the rest beside the stream, [`Outputs::cq_fn_hi`]).
+    fn_hi: u8,
 }
 
 /// An outstanding non-posted request of the endpoint (the Split Completion Table).
@@ -162,7 +173,7 @@ pub const END_DRAIN: u64 = 512;
 #[derive(Clone, Copy, Debug)]
 enum Irq {
     Msi(u32),
-    Msix { addr: u64, data: u32, func: u8 },
+    Msix { addr: u64, data: u32, func: u16 },
     Intx { assert: bool, pin: u8 },
     /// Assert / Deassert INTA of a PF other than 0 (a multi-function core; `Inputs::intx_pf`).
     IntxPf { assert: bool, pf: u8 },
@@ -215,9 +226,10 @@ pub struct Trace {
 /// core, served from `MultiFn`: the completion (CplD with the register, or a Cpl without data for a write; Unsupported Request when the
 /// function does not exist). The completer ID is the core's bus with the ARI function number.
 fn serve_fn_cfg(multi: &Rc<RefCell<crate::multifn::MultiFn>>, cpl_id: u16, t: &TlTlp, f: usize) -> TlTlp {
+    // the completer ID is the function's Routing ID: the core's bus plus the function offset, 16-bit (PCIe Base 6.0 Table 9-1)
     let fl = tlp_fields(&t.hdr);
     let off = (fl.address & 0xffc) as u32;
-    let cid = u32::from(cpl_id & 0xff00 | f as u16) << 16;
+    let cid = u32::from(pcie4_axis::routing::routing_id(cpl_id & 0xff00, f as u16)) << 16;
     let id = u32::from(fl.requester_id) << 16 | (fl.tag as u32 & 0xff) << 8;
     let tc = t.hdr[0] & 0x0070_0000;
     let (hdr, payload) = if fl.fmt & 2 == 0 {
@@ -236,9 +248,13 @@ fn serve_fn_cfg(multi: &Rc<RefCell<crate::multifn::MultiFn>>, cpl_id: u16, t: &T
     TlTlp { hdr, payload, digest: None, status: 0 }
 }
 
-/// The function a configuration request addresses (the ARI function number, the low byte of its completer ID).
-fn cfg_target_fn(t: &TlTlp) -> usize {
-    usize::from(tlp_fields(&t.hdr).completer_id & 0xff)
+/// The function a configuration request addresses: its completer ID minus the core's base Routing ID (`cpl_id & 0xff00`), 16-bit: the ARI
+/// function number on the captured bus, a VF on a further bus number above 255 (PCIe Base 6.0 9.2.1.2).
+fn cfg_target_fn(t: &TlTlp, cpl_id: u16) -> usize {
+    // (before the first configuration write captured the bus number, `cpl_id` is 0: the request's own bus is the base)
+    let cid = tlp_fields(&t.hdr).completer_id;
+    let base = if cpl_id == 0 { cid & 0xff00 } else { cpl_id & 0xff00 };
+    usize::from(pcie4_axis::routing::function_of(base, cid))
 }
 
 /// The shell core.
@@ -270,6 +286,9 @@ pub struct Core {
     arrival: u64,
     /// The CQ beats being driven, each with the credits of the TLPs that end in it (returned when it transfers).
     cq_cur: BeatsWithCredits,
+    cq_cur_hi: u8,
+    ptm_resp_q: VecDeque<(bool, u64, u32)>,
+    ptm_req_prev: bool,
     np_credit: u8,
     // CC
     cc_unpacker: CcUnpacker,
@@ -305,7 +324,7 @@ pub struct Core {
     flr_cycles: u64,
     /// Multi-function core: the functions (other than 0) in FLR, one bit per function number.
     multi: Option<Rc<RefCell<crate::multifn::MultiFn>>>,
-    fn_flr: [u64; 4],
+    fn_flr: Vec<u64>,
     flr_pf0_seen: bool,
     /// Command register Interrupt Disable seen last tick, and how many times it toggled while the application held a line high
     /// (each toggle changes the level the engine acts on: a Deassert / Assert_INTx the application did not ask for).
@@ -393,6 +412,10 @@ impl Core {
         }
         let ep = Rc::new(RefCell::new(EpMail::default()));
         let hm = Rc::new(RefCell::new(HostMail::default()));
+        hm.borrow_mut().ptm_cap = cfg.ptm;
+        if cfg.ptm {
+            ep.borrow_mut().snap_words = cfgspace::SNAPSHOT_WORDS_MULTI; // the PTM capability is above 0x100
+        }
         let multi = cfg.multi.as_ref().map(|_| Rc::new(RefCell::new(crate::multifn::MultiFn::new(&cfg))));
         if multi.is_some() {
             ep.borrow_mut().snap_words = cfgspace::SNAPSHOT_WORDS_MULTI;
@@ -469,6 +492,9 @@ impl Core {
             cq_np: VecDeque::new(),
             arrival: 0,
             cq_cur: VecDeque::new(),
+            cq_cur_hi: 0,
+            ptm_resp_q: VecDeque::new(),
+            ptm_req_prev: false,
             np_credit: 0,
             cc_tready: false,
             cc_mid: false,
@@ -493,7 +519,7 @@ impl Core {
             flr_restoring: None,
             flr_cycles: 0,
             multi,
-            fn_flr: [0; 4],
+            fn_flr: vec![0; 4],
             flr_pf0_seen: false,
             intx_dis_prev: false,
             intx_gated: 0,
@@ -644,8 +670,8 @@ impl Core {
                 let (c, h, d) = cost(&t);
                 f.give_credits(now, true, c, h, d);
                 match &multi {
-                    Some(m) if cfg_target_fn(&t) != 0 => {
-                        let cpl = serve_fn_cfg(m, cpl_id, &t, cfg_target_fn(&t));
+                    Some(m) if cfg_target_fn(&t, cpl_id) != 0 => {
+                        let cpl = serve_fn_cfg(m, cpl_id, &t, cfg_target_fn(&t, cpl_id));
                         self.ep.borrow_mut().cfg_cpl.push_back(cpl);
                     }
                     _ => self.ep.borrow_mut().cfg_req.push_back(t),
@@ -1158,6 +1184,12 @@ impl Core {
                 None => o.msi_fail = true,
             }
         }
+        // PTM Request (message code 0x52, Msg, Type 10100: local, terminates at the receiver; PCIe Base 6.0 Table 2-35): one per pulse of `ptm_req`
+        if i.ptm_req && !self.ptm_req_prev && lnk_up {
+            let hdr = vec![0x3400_0000, u32::from(self.cpl_id()) << 16 | 0x52, 0, 0];
+            self.ep.borrow_mut().tx.push_back(TxReq { hdr, payload: vec![], kind: TxKind::Cc });
+        }
+        self.ptm_req_prev = i.ptm_req;
         let devctl = self.cfg_word(self.cfg.caps.dev_ctl());
         // function-level reset (PG213 `cfg_flr_in_process` / `cfg_flr_done`): Device Control bit 15 written 1 starts it; the
         // application resets its function and pulses `cfg_flr_done`; the engine then writes the seeded configuration space
@@ -1190,13 +1222,16 @@ impl Core {
         // takes its VFs along
         if let Some(m) = self.multi.clone() {
             while let Some(f) = m.borrow_mut().take_flr() {
+                if self.fn_flr.len() <= f / 64 {
+                    self.fn_flr.resize(f / 64 + 1, 0);
+                }
                 self.fn_flr[f / 64] |= 1 << (f % 64);
                 self.irq_q.clear();
             }
             let nf = m.borrow().functions();
             for f in 1..nf {
-                let word = if f < 64 { i.flr_done_mask } else { i.flr_done_hi[f / 64 - 1] };
-                if word >> (f % 64) & 1 != 0 && self.fn_flr[f / 64] >> (f % 64) & 1 != 0 {
+                let word = if f < 64 { i.flr_done_mask } else { i.flr_done_hi.get(f / 64 - 1).copied().unwrap_or(0) };
+                if word >> (f % 64) & 1 != 0 && self.fn_flr.get(f / 64).is_some_and(|w| w >> (f % 64) & 1 != 0) {
                     m.borrow_mut().reset_function(f);
                     self.fn_flr[f / 64] &= !(1 << (f % 64));
                 }
@@ -1222,7 +1257,7 @@ impl Core {
         }
         o.flr_in_process = self.flr_active;
         o.flr_fn = self.fn_flr[0] | u64::from(self.flr_active);
-        o.flr_fn_hi = [self.fn_flr[1], self.fn_flr[2], self.fn_flr[3]];
+        o.flr_fn_hi = self.fn_flr[1..].to_vec();
         if !self.ext_tags_added && devctl >> 8 & 1 != 0 {
             self.ext_tags_added = true;
             self.free_tags.extend(32..=255u8);
@@ -1251,7 +1286,10 @@ impl Core {
             let items: Vec<CqItem> = batch.iter().map(|p| p.item.clone()).collect();
             let fcs: Vec<(usize, u32, u32)> = batch.iter().map(|p| p.fc).collect();
             match stream_ends(&items, fcs, |x| self.cq_packer.pack_stream(x)) {
-                Ok(b) => self.cq_cur = b,
+                Ok(b) => {
+                    self.cq_cur = b;
+                    self.cq_cur_hi = batch.first().map_or(0, |p| p.fn_hi);
+                }
                 Err(e) => {
                     fatal.get_or_insert(format!("pcie4: CQ pack: {e}"));
                 }
@@ -1284,6 +1322,8 @@ impl Core {
         o.cc_tready = self.cc_tready;
         o.rq_tready = self.rq_tready;
         o.cq = self.cq_cur.front().map(|b| b.0.clone());
+        o.cq_fn_hi = self.cq_cur_hi;
+        o.ptm_resp = self.ptm_resp_q.pop_front();
         o.rc = self.rc_cur.front().map(|b| b.0.clone());
         o.rq_tag0 = self.tag_reports.pop_front();
         o.rq_seq0 = self.seq_reports.pop_front();
@@ -1322,7 +1362,8 @@ impl Core {
         }
         if let Some(m) = &self.multi {
             let m = m.borrow();
-            for f in 0..m.functions() {
+            // (the per-function vectors are the QDMA / XDMA shells' view, 256 functions at most; a larger core is read through `Host` / `MultiFn::state`)
+            for f in 0..m.functions().min(256) {
                 let st = m.state(f);
                 o.fn_status.push(u16::from(st.io_en) | u16::from(st.mem_en) << 1 | u16::from(st.bme) << 2 | u16::from(st.intx_dis) << 3);
                 o.fn_msix_enable.push(st.msix_enable);
@@ -1444,12 +1485,17 @@ impl Core {
                 // a configuration request for a function other than 0 (the composed path's encoding, see `Host::cfg_access`)
                 self.give_credits([fc(1)]);
                 let m = self.multi.clone().expect("multi");
-                let cpl = serve_fn_cfg(&m, self.cpl_id(), &t, cfg_target_fn(&t));
+                let cpl = serve_fn_cfg(&m, self.cpl_id(), &t, cfg_target_fn(&t, self.cpl_id()));
                 self.ep.borrow_mut().tx.push_back(TxReq { hdr: cpl.hdr, payload: cpl.payload, kind: TxKind::Cc });
                 Ok(())
             }
             Some(TlpClass::Posted) if f.type_ >> 3 == 0b10 => {
-                // messages: the receive-message interface is not enabled, so the core consumes them
+                // messages: the receive-message interface is not enabled, so the core consumes them (a PTM Response / ResponseD goes to the shell's PTM requester)
+                if f.msg_code == 0x53 && self.cfg.ptm {
+                    let data = t.hdr[0] >> 30 & 1 != 0;
+                    let master = u64::from(t.hdr.get(2).copied().unwrap_or(0)) << 32 | u64::from(t.hdr.get(3).copied().unwrap_or(0));
+                    self.ptm_resp_q.push_back((data, master, t.payload.first().copied().unwrap_or(0)));
+                }
                 self.give_credits([fc(0)]);
                 Ok(())
             }
@@ -1461,7 +1507,7 @@ impl Core {
                     Some(r) if r.has_address() => {
                         let cfg = self.ep.borrow().cfg.clone();
                         match bar_decode(&self.cfg, &cfg, f.address, io) {
-                            Some((b, a)) => Some((0u8, b, a)),
+                            Some((b, a)) => Some((0u16, b, a)),
                             None => self.multi.as_ref().and_then(|m| m.borrow().decode(f.address, io)),
                         }
                     }
@@ -1477,14 +1523,14 @@ impl Core {
                     if np {
                         let h = vec![
                             0x0a00_0000,
-                            u32::from(self.cpl_id()) << 16 | 1 << 13,
+                            u32::from(self.cpl_id()) << 16 | 1 << 13 | 4, // Byte Count 4: an Unsupported Request completion carries no data (PCIe Base 6.0 2.2.9.1)
                             u32::from(f.requester_id) << 16 | u32::from(f.tag & 0xff) << 8 | (f.address & 0x7f) as u32,
                         ];
                         self.ep.borrow_mut().tx.push_back(TxReq { hdr: h, payload: vec![], kind: TxKind::Cc });
                     }
                     return Ok(());
                 };
-                let desc = cq_descriptor_from_tlp(&t.hdr, bar, aperture, func).map_err(|e| format!("pcie4: CQ descriptor: {e}"))?;
+                let desc = cq_descriptor_from_tlp(&t.hdr, bar, aperture, func as u8).map_err(|e| format!("pcie4: CQ descriptor: {e}"))?;
                 let item = CqItem {
                     desc,
                     payload: wire(&t.payload),
@@ -1494,7 +1540,7 @@ impl Core {
                     discontinue: false,
                 };
                 self.arrival += 1;
-                let p = PendingCq { seq: self.arrival, item, fc: fc(if np { 1 } else { 0 }) };
+                let p = PendingCq { seq: self.arrival, item, fc: fc(if np { 1 } else { 0 }), fn_hi: (func >> 8) as u8 };
                 if np { self.cq_np.push_back(p) } else { self.cq_p.push_back(p) }
                 Ok(())
             }
@@ -1711,11 +1757,11 @@ impl Core {
 
     /// The MSI-X memory write the application asked for (`cfg_interrupt_msix_*`: the table is in its memory); `None` if MSI-X
     /// is disabled (`cfg_interrupt_msi_fail`).
-    fn msix_tlp(&self, addr: u64, data: u32, func: u8) -> Option<TxReq> {
+    fn msix_tlp(&self, addr: u64, data: u32, func: u16) -> Option<TxReq> {
         // function 0 (and a single-function core): the engine's capability; other functions: their own (multifn.rs), with their
         // ARI routing ID as the requester
         let (enabled, rid) = match (&self.multi, func) {
-            (Some(m), f) if f != 0 => (m.borrow().state(usize::from(f)).msix_enable, (self.cpl_id() & 0xff00) | u16::from(f)),
+            (Some(m), f) if f != 0 => (m.borrow().state(usize::from(f)).msix_enable, pcie4_axis::routing::routing_id(self.cpl_id() & 0xff00, f)),
             _ => (self.cfg_word(self.cfg.caps.msix) >> 31 != 0, self.cpl_id()),
         };
         if !self.cfg.msix_enabled || !enabled {

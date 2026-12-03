@@ -23,5 +23,5 @@ export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/ptl/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 exec taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-MULTIDRIVEN "$@" \
-  "$OUT/shell.sv" "$HERE/rtl/ptile_ref/ptile_ref.sv" "$HERE/rtl/ptile_ref_sr/ptile_ref_sr.sv" "$HERE/rtl/ptile_rp_ref/ptile_rp_ref.sv" "$OUT/tb.sv" \
+  "$OUT/shell.sv" "$HERE/rtl/ptile_ref/ptile_ref.sv" "$HERE/rtl/ptile_ref_sr/ptile_ref_sr.sv" "$HERE/rtl/ptile_rp_ref/ptile_rp_ref.sv" "$HERE/rtl/ptile_rp_ref_x16/ptile_rp_ref_x16.sv" "$HERE/rtl/ptile_up_ref/ptile_up_ref.sv" "$OUT/tb.sv" \
   --rust-dep ptile-carc="$HERE/crates/ptile-carc"

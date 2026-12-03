@@ -443,3 +443,99 @@ fn the_gen_4_exit_watchdog_runs_the_recovery_after_the_training_error_time_or_di
     let n = stalled(false, fault::NO_ABORT, fault::EXIT_STALL, 14 * MS);
     assert_eq!(n.a.disconnects, 0);
 }
+
+// ---- SET_RX_COMPLIANCE: the LFPS bypass and the Receiver State, one input at a time ---------------------------------------------------------------------------
+
+fn rxc_meta(tx: u8) -> u32 {
+    usb4_ll::port::rxc::RxcMeta { port: 0, adapter: 0, tx_state: tx, clock_switch: false }.to_dw()
+}
+
+fn g4_in_lanes() -> Pair {
+    let (a, b) = g4_cfgs(20);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(|p| p.a.lane[0].st == AdapterState::Training, 8 * MS), "{}", p.dump());
+    p
+}
+
+#[test]
+fn the_rx_compliance_operation_skips_the_lfps_handshake_only_at_gen_4_in_lane_initialization() {
+    let mut p = g4_in_lanes();
+    for (before, tb, after, ta) in [(0u8, 77u64, 2u8, 0u64), (1, 77, 2, 0), (2, 77, 2, 77), (3, 77, 3, 77)] {
+        p.a.test_set_g4_lfps(before, tb);
+        assert!(p.a.set_rx_compliance(rxc_meta(0)).is_some());
+        assert_eq!(p.a.test_g4_lfps(), (after, ta), "state {before}");
+    }
+    // the defect: the Port runs the handshake instead
+    let (mut a, b) = g4_cfgs(20);
+    a.fault = fault::RXC_LFPS;
+    let mut q = Pair::new(a, b);
+    assert!(q.run_until(|q| q.a.lane[0].st == AdapterState::Training, 8 * MS));
+    q.a.test_set_g4_lfps(0, 77);
+    assert!(q.a.set_rx_compliance(rxc_meta(0)).is_some());
+    assert_eq!(q.a.test_g4_lfps(), (0, 77));
+    // Gen 3 (the speed is known, but there is no Gen 4 LFPS handshake) and before Lane Initialization (the speed is not known)
+    let (a, b) = Pair::default_cfgs(20);
+    let mut r = Pair::new(a, b);
+    assert!(r.run_until(|r| r.a.lane[0].st == AdapterState::Training, 8 * MS));
+    r.a.test_set_g4_lfps(0, 77);
+    assert!(r.a.set_rx_compliance(rxc_meta(0)).is_some());
+    assert_eq!(r.a.test_g4_lfps(), (0, 77));
+    let (a, b) = g4_cfgs(20);
+    let mut s = Pair::new(a, b);
+    s.run_until(|_| false, 1 * MS);
+    assert_ne!(s.a.phase, usb4_ll::port::Phase::Lanes);
+    s.a.test_set_g4_lfps(0, 77);
+    assert!(s.a.set_rx_compliance(rxc_meta(0)).is_some());
+    assert_eq!(s.a.test_g4_lfps(), (0, 77));
+}
+
+#[test]
+fn the_receiver_state_needs_every_pam2_input_and_the_transmitter_state_of_the_operation() {
+    use AdapterState::*;
+    let set = |p: &mut Pair, s0: (u8, AdapterState), s1: (u8, AdapterState), lfps: u8, tx_on: bool| {
+        p.a.lane[0].sub = s0.0;
+        p.a.lane[0].st = s0.1;
+        p.a.lane[1].sub = s1.0;
+        p.a.lane[1].st = s1.1;
+        p.a.test_set_g4_lfps(lfps, 0);
+        p.a.lane[0].tx_on = tx_on;
+    };
+    let mut p = g4_in_lanes();
+    assert!(p.a.set_rx_compliance(rxc_meta(0)).is_some());
+    let state = |p: &Pair| p.a.rx_compliance_completion().unwrap();
+    set(&mut p, (1, Training), (1, Training), 3, true);
+    assert_eq!(state(&p), 1, "PAM2 negotiation is done on both lanes");
+    set(&mut p, (0, Training), (1, Training), 3, true);
+    assert_eq!(state(&p), 0, "lane 0 is still in TS1");
+    set(&mut p, (1, Training), (0, Training), 3, true);
+    assert_eq!(state(&p), 0, "lane 1 is still in TS1");
+    set(&mut p, (0, Bonding), (0, Bonding), 3, true);
+    assert_eq!(state(&p), 1, "a lane past Training counts as done");
+    set(&mut p, (1, Training), (1, Training), 2, true);
+    assert_eq!(state(&p), 0, "the LFPS handshake is not complete");
+    set(&mut p, (1, Training), (1, Training), 3, false);
+    assert_eq!(state(&p), 0, "the transmitter is off");
+    set(&mut p, (1, Training), (0, Training), 3, false);
+    assert_eq!(state(&p), 0);
+    // the Transmitter State of the operation: 010b or 011b alone is enough for 'ready for SSC activation'
+    for tx in [2u8, 3] {
+        let mut q = g4_in_lanes();
+        assert!(q.a.set_rx_compliance(rxc_meta(tx)).is_some());
+        set(&mut q, (1, Training), (1, Training), 3, true);
+        assert_eq!(q.a.rx_compliance_completion().unwrap(), 2, "state {tx}");
+    }
+}
+
+#[test]
+fn the_end_of_rx_compliance_mode_is_noted_only_when_the_mode_was_on() {
+    let ended = |p: &Pair| p.a.log.iter().any(|(_, m)| m.contains("RX Compliance mode ends"));
+    let mut p = g4_in_lanes();
+    assert!(p.a.set_rx_compliance(rxc_meta(0)).is_some());
+    p.b.disconnect();
+    p.run_until(|_| false, 2 * MS);
+    assert!(!p.a.rx_comp && ended(&p));
+    let mut q = g4_in_lanes();
+    q.b.disconnect();
+    q.run_until(|_| false, 2 * MS);
+    assert!(!ended(&q));
+}

@@ -87,6 +87,19 @@ impl Port {
         if self.rx_comp && self.gn == Gen::G4 { Some(self.rx_comp_completion()) } else { None }
     }
 
+    /// Test hook: the Gen 4 LFPS handshake state (0 .. 3) and the time it was reached.
+    #[doc(hidden)]
+    pub fn test_g4_lfps(&self) -> (u8, u64) {
+        (self.g4_lfps, self.g4_lfps_t)
+    }
+
+    /// Test hook: set the Gen 4 LFPS handshake state and its time.
+    #[doc(hidden)]
+    pub fn test_set_g4_lfps(&mut self, n: u8, t: u64) {
+        self.g4_lfps = n;
+        self.g4_lfps_t = t;
+    }
+
     /// SBRX was low for tDisconnectRx: the Port leaves RX Compliance mode.
     pub(super) fn rx_comp_exit(&mut self) {
         if self.rx_comp {

@@ -337,3 +337,78 @@ fn constructors_document_their_defaults() {
     assert_eq!((x.n_ops, x.warm, x.unmapped), (300, 300, false));
     assert_eq!((XbarSysCfg::SLAVE_SPAN, XbarSysCfg::MASTER_SPAN), (0x1000, 0x400));
 }
+
+#[test]
+fn a_report_is_clean_only_when_finished_with_no_violation_and_no_scoreboard_line() {
+    use tilelink::check::{Rule, Violation};
+    let v = || Violation { cycle: 1, rule: Rule::Timeout, msg: String::new() };
+    for finished in [false, true] {
+        for viol in [false, true] {
+            for sb in [false, true] {
+                let r = SysReport { cycles: 1, finished, violations: if viol { vec![(0, v())] } else { vec![] }, scoreboard: if sb { vec!["x".into()] } else { vec![] } };
+                assert_eq!(r.clean(), finished && !viol && !sb, "sys finished {finished} violations {viol} scoreboard {sb}");
+                let n = NetReport { cycles: 1, finished, violations: if viol { vec![("l".into(), v())] } else { vec![] }, net: vec![], scoreboard: if sb { vec!["x".into()] } else { vec![] } };
+                assert_eq!(n.clean(), finished && !viol && !sb, "net finished {finished} violations {viol} scoreboard {sb}");
+            }
+        }
+    }
+    let n = NetReport { cycles: 1, finished: true, violations: vec![], net: vec![tilelink::net::NetViolation { cycle: 1, rule: tilelink::net::NetRule::AddressRoute, msg: String::new() }], scoreboard: vec![] };
+    assert!(!n.clean(), "a crossbar monitor violation makes a report unclean");
+}
+
+/// A finished 3-client, 3-block system (seed 502: client 0 holds block 0 dirty in Trunk, clients 0, 2 hold block 1 / 2 in Branch).
+fn finished_system() -> TlSystem {
+    let mut cfg = SysCfg::new(16, 3, 3, 502);
+    cfg.n_ops = 120;
+    let (r, s) = run(cfg);
+    assert!(r.clean());
+    s
+}
+
+#[test]
+fn flush_check_reports_exactly_the_blocks_that_disagree_with_the_golden() {
+    let s = finished_system();
+    assert!(s.flush_check().is_empty());
+    let dirty: Vec<usize> = (0..3).filter(|&l| (0..3).any(|c| s.caches[c].dirty(l))).collect();
+    let branch: Vec<(usize, usize)> = (0..3).flat_map(|l| (0..3).map(move |c| (l, c))).filter(|&(l, c)| s.caches[c].perm(l) == tilelink::Perm::B).collect();
+    assert_eq!(dirty, vec![0], "fixture: only block 0 is dirty");
+    assert!(branch.len() >= 4);
+    // a dirty copy that differs from the golden: reported as a dirty copy and as a client copy
+    let holder = (0..3).find(|&c| s.caches[c].dirty(0)).unwrap();
+    s.golden.store(0, 3, 0xdead_0001);
+    let e = s.flush_check();
+    assert_eq!(e.len(), 2, "{e:?}");
+    assert!(e.contains(&format!("line 0: dirty copies [{holder}] differ from the golden line")), "{e:?}");
+    assert!(e.contains(&format!("client {holder}: line 0 copy differs from the golden line at the end")), "{e:?}");
+    // restore, then change a block no cache holds dirty: the memory differs from the golden (first differing word reported) and every Branch holder differs
+    s.golden.store(0, 3, s.hub.mem_line(0)[3]);
+    assert!(s.flush_check().is_empty());
+    let (l, _) = branch[0];
+    let word = 5;
+    let was = s.golden.word(l, word);
+    s.golden.store(l, word, was ^ 0x40);
+    let e = s.flush_check();
+    let holders: Vec<usize> = (0..3).filter(|&c| s.caches[c].perm(l) >= tilelink::Perm::B).collect();
+    assert_eq!(e.len(), 1 + holders.len(), "{e:?}");
+    assert!(e.contains(&format!("line {l}: memory word {word} = {:#x}, golden {:#x} with no dirty copy", s.hub.mem_line(l)[word], was ^ 0x40)), "{e:?}");
+    for c in holders {
+        assert!(e.contains(&format!("client {c}: line {l} copy differs from the golden line at the end")), "{e:?}");
+    }
+    // the first differing word is the one reported: word 1 differs as well
+    let w1 = s.golden.word(l, 1);
+    s.golden.store(l, 1, w1 ^ 1);
+    let e = s.flush_check();
+    assert!(e.iter().any(|m| m.starts_with(&format!("line {l}: memory word 1 = "))), "{e:?}");
+}
+
+#[test]
+fn a_silent_hub_ends_in_the_checker_timeout_of_5000_cycles() {
+    // the hub never offers a response: the first Acquire is outstanding with no beat exchanged, rule SYS-1 after the link timeout of the system
+    let mut s = TlSystem::new(SysCfg::new(16, 1, 2, 5));
+    s.hub.cfg.valid_pct = 0;
+    let r = s.run(30_000);
+    assert!(!r.finished && !r.clean());
+    let t: Vec<_> = r.violations.iter().filter(|(_, v)| v.rule == tilelink::check::Rule::Timeout).collect();
+    assert_eq!(t.len(), 1, "{:?}", r.violations);
+    assert!(t[0].1.msg.contains("5000 cycles"), "{}", t[0].1.msg);
+}

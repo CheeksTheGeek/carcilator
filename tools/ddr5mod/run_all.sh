@@ -1,0 +1,127 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run the ddr5mod Carcilator testbenches (RCD, data buffer, SPD5118 hub) and check the outcome lines.
+# Usage: tools/ddr5mod/run_all.sh [rcd|db|spd5|<substring of a run name> ...]      (default: everything)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/d5mod/out), JOBS (parallel runs, default 6), RUN_TIMEOUT (per run, default 600 s),
+#      MEM_BYTES (address-space cap per run, default 8 GiB), CORES (space separated cores, default 2..13), SKIP_BUILD=1 (reuse the builds),
+#      D5MTOOL (the d5mtool example binary), CARGO_TARGET_DIR (default /mnt/bulk/carc-target/d5mod).
+# Every run is one script (or one set of plusargs) against one build:
+#   PASS            the run ended ("MOD E2E DONE"), no `MOD VIOLATION` line, every monitor made checks (checks > 0)
+#   FAIL:<RULE-ID>  the `MOD VIOLATION` lines name exactly that one rule ID (the injected, expected defect); a watchdog / parse failure or
+#                   an unrelated rule never counts
+# The SPD5 runs must also show periph's I2C bus checker clean ("I2C VIOLATIONS: 0").
+# Exit 1 unless at least one run executed and every run was classified OK.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/d5mod/out}
+JOBS=${JOBS:-6}
+RUN_TIMEOUT=${RUN_TIMEOUT:-600}
+MEM_BYTES=${MEM_BYTES:-8589934592}
+CORES=(${CORES:-2 3 4 5 6 7 8 9 10 11 12 13})
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/d5mod}
+export PATH=/root/.cargo/bin:$PATH CARGO_PROFILE_RELEASE_DEBUG=0 TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/d5mod}
+D5MTOOL=${D5MTOOL:-$CARGO_TARGET_DIR/release/examples/d5mtool}
+mkdir -p "$OUT_ROOT/logs" "$OUT_ROOT/scripts" "$TMPDIR"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+WANT=("$@")
+
+( cd "$HERE" && taskset -c 1-15,17-31 cargo build -j4 --release --example d5mtool -p ddr5mod >/dev/null 2>&1 ) || { echo "d5mtool build failed"; exit 1; }
+if [ "${SKIP_BUILD:-0}" != 1 ]; then
+  # one build per (kind, parameter set): RCD generation 0 at 416 ps and generation 5 at 217 ps, the data buffer, the SPD5 hub
+  build() { "$HERE/tools/ddr5mod/build.sh" "$1" "$OUT_ROOT/$2" "${@:3}" > "$OUT_ROOT/logs/build_$2.log" 2>&1 || { echo "build $2 failed"; tail -20 "$OUT_ROOT/logs/build_$2.log"; exit 1; }; }
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-rcd0 build rcd rcd0 -G GEN=0 -G TCK_PS=416
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-rcd5 build rcd rcd5 -G GEN=5 -G TCK_PS=217
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-db build db db -G TCK_PS=416
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-spd5 build spd5 spd5 -G MODTYPE=1
+fi
+
+classify() { # log expect
+  local log=$1 exp=$2 ids chk
+  grep -q "^MOD E2E DONE" "$log" || { echo "run did not finish"; return; }
+  ids=$(grep -o "^MOD VIOLATION \[[^]]*\] [A-Z0-9]*-[A-Z0-9]*" "$log" | awk '{print $NF}' | sort -u | tr '\n' ' ')
+  if grep -q "^I2C VIOLATIONS" "$log" && ! grep -q "^I2C VIOLATIONS: 0" "$log"; then echo "bus checker not clean"; return; fi
+  if grep -q "^MOD SUMMARY \[tb.mon\]" "$log"; then
+    chk=$(sed -n 's/^MOD SUMMARY \[tb.mon\].* checks=\([0-9]*\).*/\1/p' "$log" | head -1)
+    [ "${chk:-0}" -gt 0 ] || { echo "the monitor made no checks"; return; }
+  fi
+  case "$exp" in
+    PASS) if [ -z "$ids" ]; then echo OK; else echo "expected PASS, saw [${ids}]"; fi ;;
+    FAIL:*) local id=${exp#FAIL:}; if [ "$ids" = "$id " ]; then echo OK; else echo "expected only $id, saw [${ids}]"; fi ;;
+  esac
+}
+
+pids=(); n=0
+launch() { # name build expect scriptgen... -- runargs...
+  local name=$1 b=$2 exp=$3; shift 3
+  if [ ${#WANT[@]} -gt 0 ]; then
+    local hit=0 w
+    for w in "${WANT[@]}"; do case "$name $b" in *"$w"*) hit=1 ;; esac; done
+    [ $hit = 1 ] || return 0
+  fi
+  local core=${CORES[$((n % ${#CORES[@]}))]}
+  n=$((n + 1))
+  (
+    log="$OUT_ROOT/logs/$name.log"
+    taskset -c "$core" prlimit --as="$MEM_BYTES" -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$b/obj/Vtb" "$@" > "$log" 2>&1
+    r=$(classify "$log" "$exp")
+    echo "$name|$exp|$r" >> "$SUMMARY"
+    rm -f "$OUT_ROOT/scripts/$name.scr"
+  ) &
+  pids+=($!)
+  if [ ${#pids[@]} -ge "$JOBS" ]; then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
+}
+
+# a scenario run: gen kind args -> the script and the expectation / defect from the tool
+scen() { # name build tool-args...  (tool prints EXPECT / FAULT)
+  local name=$1 b=$2; shift 2
+  local info exp fault
+  info=$("$D5MTOOL" "$@" "$OUT_ROOT/scripts/$name.scr") || { echo "$name|?|scenario generation failed" >> "$SUMMARY"; return; }
+  exp=$(echo "$info" | sed -n 's/^EXPECT //p')
+  fault=$(echo "$info" | sed -n 's/^FAULT //p')
+  [ "$exp" = PASS ] || exp="FAIL:$exp"
+  case "$b" in
+    rcd*) launch "$name" "$b" "$exp" +SCRIPT="$OUT_ROOT/scripts/$name.scr" ${fault:++RCD_FAULT=$fault} ;;
+    db) launch "$name" "$b" "$exp" +SCRIPT="$OUT_ROOT/scripts/$name.scr" ${fault:++DB_FAULT=$fault} ;;
+  esac
+}
+
+# ------------------------------------------------------------------ RCD: every rule, both kinds; generation 0 DDR, generation 5 DDR and SDR subsets
+while read -r id kinds; do
+  for k in ${kinds//,/ }; do
+    scen "rcd0_${id}_$k" rcd0 rcd "$id" "$k" 0 416 ddr
+    scen "rcd5_${id}_$k" rcd5 rcd "$id" "$k" 5 217 ddr
+  done
+done < <("$D5MTOOL" rules rcd)
+for id in RCD-O2 RCD-O12 RCD-I1 RCD-I3; do
+  while read -r rid kinds; do
+    [ "$rid" = "$id" ] || continue
+    for k in ${kinds//,/ }; do scen "rcd0_${id}_${k}_sdr" rcd0 rcd "$id" "$k" 0 416 sdr; done
+  done < <("$D5MTOOL" rules rcd)
+done
+
+# ------------------------------------------------------------------ data buffer
+while read -r id kinds; do
+  for k in ${kinds//,/ }; do scen "db_${id}_$k" db db "$id" "$k" 416; done
+done < <("$D5MTOOL" rules db)
+
+# ------------------------------------------------------------------ SPD5 hub: the reference image of three module types, one run per negative image, protect probes
+for mt in 1 2 5; do
+  launch "spd5_pass_mod$mt" spd5 PASS +SPD5_MODTYPE=$mt
+done
+while read -r id kind; do
+  if [ "$kind" = wp ]; then
+    launch "spd5_${id}_nothing_protected" spd5 "FAIL:$id" +SPD5_WP=0
+    launch "spd5_${id}_block8_open" spd5 "FAIL:$id" +SPD5_WP=0xFF
+  else
+    for mt in 1 2; do launch "spd5_${id}_mod$mt" spd5 "FAIL:$id" +SPD5_FAULT="$id" +SPD5_MODTYPE=$mt; done
+  fi
+done < <("$D5MTOOL" rules spd5)
+wait
+
+total=$(wc -l < "$SUMMARY")
+ok=$(grep -c '|OK$' "$SUMMARY")
+echo "runs: $total  ok: $ok"
+sort "$SUMMARY" > "$SUMMARY.sorted"
+grep -v '|OK$' "$SUMMARY.sorted" || true
+[ "$total" -gt 0 ] && [ "$ok" = "$total" ]

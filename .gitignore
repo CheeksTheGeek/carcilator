@@ -113,3 +113,6 @@ crates/usbpd-carc/Cargo.lock
 crates/usb4-carc/Cargo.toml
 crates/usb4-carc/Cargo.lock
 tools/usb4/__pycache__/
+crates/ddr5mod-carc/Cargo.toml
+crates/ddr5mod-carc/Cargo.lock
+crates/ddr5mod-carc/target/

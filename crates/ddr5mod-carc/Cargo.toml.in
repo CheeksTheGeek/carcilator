@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The ddr5mod models (crates/ddr5mod) as Carcilator foreign modules.
+# Cargo.toml is GENERATED from this template by tools/ddr5mod/build.sh (or tools/ddr5mod/test.sh): @CARC_RT@ becomes the carcilator-rt
+# directory of the Carcilator source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "ddr5mod-carc"
+description = "The DDR5 RCD, data buffer, SPD5118 hub and their monitors as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+ddr5 = { path = "../ddr5" }
+ddr5mod = { path = "../ddr5mod" }
+periph = { path = "../periph" }
+periph-carc = { path = "../periph-carc" }
+
+[profile.release]
+debug = 1

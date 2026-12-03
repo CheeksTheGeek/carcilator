@@ -110,6 +110,8 @@ impl Foreign for CxlHost {
         if role == Dir::Dn {
             side.corrupt_up = list(init.plusarg("CXL_CORRUPT_UP="));
             side.corrupt_dn = list(init.plusarg("CXL_CORRUPT_DN="));
+            side.corrupt_hard_up = list(init.plusarg("CXL_HARD_UP="));
+            side.corrupt_hard_dn = list(init.plusarg("CXL_HARD_DN="));
         }
         CxlHost {
             clk_ps: init.param_int("CLK_PS").unwrap_or(1000) as u64,

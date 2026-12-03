@@ -323,6 +323,7 @@ module cxl_dev #(
 
 `include "cxl_ll68.svh"
 `include "cxl_io68.svh"
+`include "cxl_retry256.svh"
 
   always_ff @(posedge clk) begin
     // defaults: the transmit engine
@@ -352,6 +353,7 @@ module cxl_dev #(
       regs_reset();
       ll68_reset();
       io68_reset();
+      p256_reset();
       for (i = 0; i < 12; i = i + 1) owe[i] = 6'd0;
       owe[0] = 6'd16; owe[4] = 6'd16; owe[8] = 6'd16; owe[2] = 6'd16; owe[6] = 6'd16;
       c_dreq = 6'd0; c_ddh = 6'd0; c_drsp = 6'd0;
@@ -447,9 +449,13 @@ module cxl_dev #(
             rxres = phy_rx(rxwire, lopt);
             fbody = rxres[1935:0];
             fok   = (rxres[1937:1936] != 2'd2);
+            p_acc = 1'b1;
+            if (f256) p256_rx(fbody, fok);
           end
           // an ALMP: 68B: Protocol ID CCCCh, DWORD at bytes 2..5; 256B: Flit Type 11b, DWORD at bytes 2..5
-          if (blk_k == 2'd3 && !fok) begin
+          if (blk_k == 2'd3 && f256 && !p_acc) begin
+            // discarded by the retry layer (control flit, bad flit, duplicate, out of sequence)
+          end else if (blk_k == 2'd3 && !fok) begin
             // dropped
           end else if (blk_k == 2'd3 && fbody[7:6] == 2'b10 && f256 && want_cm) begin
             // a CXL.cachemem flit: credits, then the slots (data slots owed to a header come first)
@@ -719,13 +725,44 @@ module cxl_dev #(
             state <= S_DATA;
           end
           S_DATA: begin
+            // retry layer (cxl_retry256.svh): a Nak / Ack flit or a replayed flit goes first; a full retry buffer holds back new payload flits
+            p_took = 1'b0;
+            if (f256) begin
+              if (p_rn > 0) p_slots = p_slots + 1;
+              if (p_ackcnt > 0) p_ackidle = p_ackidle + 1;
+              if (p256_work(0)) begin
+                p_took = 1'b1;
+                if (p_repn == 0 && p_rn > 0 && p_slots >= 3000) begin p_repn = p_rn; p_repi = 0; p_slots = 0; end
+                if (p_nak_due) begin
+                  p256_nop(2'b10);
+                  p_nak_due = 1'b0; p_ackcnt = 0; p_ackidle = 0;
+                  prior <= 1'b0;
+                end else if (p_repn > 0) begin
+                  tb = 1952'd0;
+                  tb[1935:0] = p_rb[(fault == 8'd83 && p_repi == 0 && p_rn > 1) ? (p_rn - 1) : p_repi];
+                  tb[5] = prior;
+                  p_repi = p_repi + 1;
+                  p_repn = p_repn - 1;
+                  prior <= 1'b1;
+                end else begin
+                  p256_nop(2'b01);
+                  p_ackcnt = 0; p_ackidle = 0;
+                  prior <= 1'b0;
+                end
+                txwire = phy_tx(tb[1935:0], lopt, 2'b00);
+                for (j = 0; j < 64; j = j + 1) txw[j] <= txwire[32*j +: 32];
+                txlen <= 7'd64; txkind <= 2'd3; txbusy <= 1'b1; txi <= 7'd0;
+              end
+            end
+            p_hold = p_took || (f256 && p_rn >= 16);
             // ARB/MUX: Status ALMPs first, then Requests
             pick = 4'd0;
             if (rxreq[0] && !sent_st[0]) pick = 4'd1;
             else if (!sent_req[0] && (seen_nonphy || fault == 2)) pick = 4'd2;
             else if (want_cm && rxreq[1] && !sent_st[1]) pick = 4'd3;
             else if (want_cm && !sent_req[1] && (seen_nonphy || fault == 2)) pick = 4'd4;
-            if (pick != 4'd0) begin
+            if (p_hold) begin
+            end else if (pick != 4'd0) begin
               // DWORD bytes: b0 = 0, b1 = 08h, b2 = state | request << 7, b3 = instance
               case (pick)
                 4'd1: almp = {8'h01, 8'h01, 8'h08, 8'h00};
@@ -738,6 +775,7 @@ module cxl_dev #(
                 tb[7:0]   = {2'b11, prior, 5'b00000};
                 tb[47:16] = almp;
                 prior <= 1'b1;
+                p256_stamp();
                 txwire = phy_tx(tb[1935:0], lopt, 2'b00);
                 for (j = 0; j < 64; j = j + 1) txw[j] <= txwire[32*j +: 32];
                 txlen <= 7'd64; txkind <= 2'd3;
@@ -790,6 +828,7 @@ module cxl_dev #(
                 end
               end
               prior <= 1'b1;
+              p256_stamp();
               txwire = phy_tx(tb[1935:0], lopt, 2'b00);
               for (j = 0; j < 64; j = j + 1) txw[j] <= txwire[32*j +: 32];
               txlen <= 7'd64; txkind <= 2'd3; txbusy <= 1'b1; txi <= 7'd0;
@@ -880,6 +919,7 @@ module cxl_dev #(
               tb[8 * 240 +: 16] = {1'b0, fv2, fv1, fv0};
               seq   <= seq + 10'd1;
               prior <= 1'b1;
+              p256_stamp();
               txwire = phy_tx(tb[1935:0], lopt, {fault == 8'd12, fault == 8'd11});
               for (j = 0; j < 64; j = j + 1) txw[j] <= txwire[32*j +: 32];
               txlen <= 7'd64; txkind <= 2'd3; txbusy <= 1'b1; txi <= 7'd0;

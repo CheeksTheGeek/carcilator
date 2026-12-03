@@ -110,7 +110,7 @@ impl Port {
             self.clx.t_cl0 = enter;
         }
         let Some(delay) = self.cfg.clx_delay else { return };
-        if self.clx.st != ClxSt::None {
+        if self.clx.st != ClxSt::None || self.t_now < self.tl_busy_until || (self.tl_busy_until != 0 && !self.tl_tx.is_empty()) {
             return;
         }
         let fast = self.cfg.fault == fault::RETRY_FAST && self.clx.nack_t != 0;

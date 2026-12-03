@@ -484,6 +484,8 @@ pub struct Port {
     poll_due: [Option<u64>; 3],
     pub tl_tx: VecDeque<u8>,
     pub tl_rx: Vec<u8>,
+    /// The Transport Layer is busy until this time (ps): no CLx entry is requested before it (0: never busy; set by a Transport Layer that wants CLx only on an idle Link, `usb4-int`).
+    pub tl_busy_until: u64,
     g4_lfps: u8,
     g4_lfps_t: u64,
     g4_rx_lfps_end: Option<u64>,
@@ -621,6 +623,7 @@ impl Port {
             poll_due: [None; 3],
             tl_tx: VecDeque::new(),
             tl_rx: Vec::new(),
+            tl_busy_until: 0,
             g4_lfps: 0,
             g4_lfps_t: 0,
             g4_rx_lfps_end: None,

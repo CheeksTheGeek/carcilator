@@ -14,6 +14,7 @@
 //! or a CLx exit; the packet pull is rate limited to once per `POLL_PS` while the Router has nothing to send (an idle Router is asked 10 times per us instead of 150).
 
 pub mod env;
+pub mod scen;
 
 #[path = "../../usb4-carc/src/traffic.rs"]
 pub mod traffic;
@@ -37,6 +38,8 @@ use usb4_ll::port::{Cfg, Phase, Port};
 pub const POLL_PS: u64 = 100_000;
 /// The Port's byte queue is refilled when it holds fewer bytes than this.
 pub const REFILL_BYTES: usize = 16;
+/// A Link that just left a low power state sends no packet for this long (defined here: the partner's receiver is not necessarily enabled the moment this end reaches CL0).
+pub const RESUME_SETTLE_PS: u64 = 5_000_000;
 const IDLE_DW: u32 = u32::from_le_bytes(IDLE_PACKET);
 
 /// One Link of the Domain: what both Ports are configured as.
@@ -54,13 +57,15 @@ pub struct LinkSpec {
     pub clx_delay: Option<u64>,
     /// Time in a low power state after which a Port initiates the exit itself (None: only on a Transport Layer wake or in answer to the partner).
     pub clx_exit_delay: Option<u64>,
+    /// A Port requests CLx only after this long with no Transport Layer packet in either direction (0: the residency `clx_delay` alone decides; defined here).
+    pub clx_idle_ps: u64,
     /// `usb4_ll::port::fault` id of the DFP Port / UFP Port.
     pub fault: [u32; 2],
 }
 
 impl LinkSpec {
     pub fn gen3() -> LinkSpec {
-        LinkSpec { gen4: false, rsfec: true, lanes: 2, bonding: true, tscale: 20, cl0s: false, cl1: false, cl2: false, clx_delay: None, clx_exit_delay: None, fault: [0; 2] }
+        LinkSpec { gen4: false, rsfec: true, lanes: 2, bonding: true, tscale: 20, cl0s: false, cl1: false, cl2: false, clx_delay: None, clx_exit_delay: None, clx_idle_ps: 0, fault: [0; 2] }
     }
 
     pub fn gen4() -> LinkSpec {
@@ -77,10 +82,13 @@ impl LinkSpec {
         c.rsfec2 = self.rsfec;
         c.rsfec3 = self.rsfec;
         c.ll.lane_bonding = self.bonding;
+        // PM Secondary (4.2.3.1): the Lane 0 Adapter of the Downstream Facing Port is the primary and rejects a request that crosses its own, the Upstream Facing Port yields
+        c.ll.pm_secondary = !dfp;
         c.ll.cl0s_enable = self.cl0s;
         c.ll.cl1_enable = self.cl1;
         c.ll.cl2_enable = self.cl2;
-        c.clx_delay = self.clx_delay;
+        // only the DFP requests entry (defined here): requests that cross are a corner of the Port model that the integration does not drive; the exit can come from either side
+        c.clx_delay = if dfp { self.clx_delay } else { None };
         c.clx_exit_delay = self.clx_exit_delay;
         c.fault = self.fault[if dfp { 0 } else { 1 }];
         c
@@ -107,6 +115,27 @@ pub struct LlEnd {
     pub unplugs: u32,
     /// Entries into a low power state.
     pub lp_entries: u32,
+    /// A packet the Transport Layer handed over while the transmitter was off; it goes out when the Link is back (and the Transport Layer's Wake request is what brings it back).
+    pub held: Option<Vec<u32>>,
+    pub saved_exit: Option<Option<u64>>,
+    pub idle_ps: u64,
+    /// The transmitter of this end is off in a low power state (what the Transport Layer checker is told).
+    pub tx_off: bool,
+    pub tx_off_events: Vec<(u64, bool)>,
+    rx_active: bool,
+    stream_pos: u64,
+    last_hdr_pos: u64,
+    rx_off: u64,
+    /// Byte offsets, in the received stream, of the headers of the non-Idle packets (a measurement: Table 5-12).
+    pub rx_hdr_pos: Vec<u64>,
+    pub objecting: bool,
+    want_obj: bool,
+    active_since: u64,
+    /// Pass the Transport Layer's objections to CL1 / CL2 on to the Port (off: a queued packet wakes the Link instead; a Port that rejects a request with CL_NACK while Transport Layer data
+    /// is in flight sends an undefined Ordered Set on Lane 1 of a bonded RS-FEC Gen 3 Link, found by this integration).
+    pub object: bool,
+    /// Packet pulls while the transmitter was off (a diagnostic).
+    pub lp_pulls: u64,
 }
 
 impl LogicalPort for LlEnd {
@@ -140,12 +169,47 @@ impl LogicalPort for LlEnd {
 
 impl LlEnd {
     pub fn new(cfg: Cfg) -> LlEnd {
-        LlEnd { port: Port::new(cfg), rx: vec![], up: false, lp: None, last_poll: 0, dirty: true, requests: vec![], rx_packets: 0, rx_idles: 0, tx_packets: 0, retrain_requests: 0, wakes: 0, unplugs: 0, lp_entries: 0 }
+        LlEnd { port: Port::new(cfg), rx: vec![], up: false, lp: None, last_poll: 0, dirty: true, requests: vec![], rx_packets: 0, rx_idles: 0, tx_packets: 0, retrain_requests: 0, wakes: 0, unplugs: 0, lp_entries: 0, held: None, saved_exit: None, idle_ps: 0, tx_off: false, tx_off_events: vec![], rx_active: false, stream_pos: 0, last_hdr_pos: u64::MAX, rx_off: 0, rx_hdr_pos: vec![], objecting: false, want_obj: false, active_since: 0, object: false, lp_pulls: 0 }
     }
 
     /// The Link state the Port is in, as the Transport Layer sees it.
     pub fn tstate(&self) -> TLinkState {
         self.state()
+    }
+
+    /// Bytes received and not yet part of a whole packet (a diagnostic).
+    pub fn rx_len(&self) -> usize {
+        self.rx.len()
+    }
+
+    /// Table 5-12: a Gen 2 / Gen 3 Link carries no more than one non-Idle Transport Layer Packet Header in the Data Symbols sent concurrently on its Lanes (Gen 2: 64 bit, Gen 3:
+    /// 128 bit; two Lanes of a Symmetric Link: twice that). Headers are kept at least that many bytes apart by Idle Packets (the Logical Layer's own Idle Packets only add to the spacing,
+    /// so the guarantee does not depend on where the Data Symbols begin in the byte stream).
+    pub fn header_gap_bytes(&self) -> usize {
+        let one = match self.port.gn {
+            Gen::G2 => 8,
+            Gen::G3 => 16,
+            Gen::G4 => return 0,
+        };
+        one * self.port.n_lanes().min(2)
+    }
+
+    fn append(&mut self, d: &[u32]) {
+        let idle = d.len() == 1 && usb4::tlp::Tlp::payload_bytes_of(d[0]) == 0 && d[0] == IDLE_DW;
+        if !idle {
+            let gap = self.header_gap_bytes();
+            if self.last_hdr_pos != u64::MAX && gap > 0 {
+                let due = self.last_hdr_pos + gap as u64;
+                while self.stream_pos < due {
+                    self.port.tl_tx.extend(IDLE_PACKET);
+                    self.stream_pos += 4;
+                }
+            }
+            self.last_hdr_pos = self.stream_pos;
+        }
+        let b = Self::bytes_of(d);
+        self.stream_pos += b.len() as u64;
+        self.port.tl_tx.extend(b);
     }
 
     fn bytes_of(dws: &[u32]) -> Vec<u8> {
@@ -171,10 +235,14 @@ impl LlEnd {
             if rest.len() < n {
                 break;
             }
+            if self.rx_hdr_pos.len() < 100_000 {
+                self.rx_hdr_pos.push(self.rx_off + at as u64);
+            }
             out.push(rest[..n].chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect());
             at += n;
         }
         self.rx.drain(..at);
+        self.rx_off += at as u64;
         out
     }
 
@@ -188,15 +256,27 @@ impl LlEnd {
             for p in self.packets() {
                 self.rx_packets += 1;
                 self.dirty = true;
+                self.rx_active = true;
                 tp.rx_push(t, &p);
             }
         }
         let mut sent = vec![];
-        if self.up && self.port.link_state() == LinkState::Active {
+        let st = self.port.link_state();
+        // the transmitter may send in CL0 and in CL0s (RX) (its own transmitter is on there)
+        // no new packet while a CLx entry is in progress: its Ordered Sets replace the data and what is still queued waits for the exit
+        let entering = !matches!(self.port.clx.st, usb4_ll::port::ClxSt::None | usb4_ll::port::ClxSt::Low { .. }) || matches!(self.port.c4, usb4_ll::port::C4St::Entering { .. });
+        let settled = t >= self.active_since + RESUME_SETTLE_PS;
+        let can_tx = self.up && !entering && settled && (st == LinkState::Active || (st == LinkState::LowPower && self.port.lane[0].tx_on));
+        if can_tx {
+            if let Some(d) = self.held.take() {
+                self.append(&d);
+                self.tx_packets += 1;
+                sent.push(d);
+            }
             while self.port.tl_tx.len() < REFILL_BYTES && (self.dirty || t >= self.last_poll + POLL_PS) {
                 match tp.tx_pull(t) {
                     Some(d) => {
-                        self.port.tl_tx.extend(Self::bytes_of(&d));
+                        self.append(&d);
                         self.tx_packets += 1;
                         sent.push(d);
                     }
@@ -207,11 +287,42 @@ impl LlEnd {
                     }
                 }
             }
+        } else if self.up && st == LinkState::LowPower && self.held.is_none() && t >= self.last_poll + POLL_PS {
+            // the transmitter is off: a packet the Transport Layer has is held and the Link woken (Table 5-11)
+            self.last_poll = t;
+            self.lp_pulls += 1;
+            if let Some(d) = tp.tx_pull(t) {
+                self.held = Some(d);
+            }
+        }
+        // a packet queued in the Router (Table 5-11: Tunneled and Control Packets trigger the transition to Active even when they wait for credits, the grants that bring them come
+        // with the Link) and bytes already handed to the Port when it went to sleep wake it
+        if (self.held.is_some() || !self.port.tl_tx.is_empty() || self.objecting) && st == LinkState::LowPower && !self.port.lane[0].tx_on {
+            self.requests.push(LowerRequest::Wake);
+        }
+        if self.idle_ps > 0 && (!sent.is_empty() || self.held.is_some() || self.rx_active) {
+            self.port.tl_busy_until = t + self.idle_ps;
+        }
+        self.rx_active = false;
+        if st == LinkState::Active {
+            if let Some(s) = self.saved_exit.take() {
+                self.port.cfg.clx_exit_delay = s;
+            }
+        }
+        let off = self.up && st == LinkState::LowPower && !self.port.lane[0].tx_on;
+        if off != self.tx_off {
+            self.tx_off = off;
+            self.tx_off_events.push((t, off));
         }
         while let Some(r) = tp.lower_request() {
             self.requests.push(r);
         }
         self.apply_requests();
+        // an objection raised after a request Ordered Set went out is ignored until the Link is in a CLx state or got a CL_NACK (4.2.1.6.3): it takes effect when no entry is in progress
+        if self.object && self.port.clx.st == usb4_ll::port::ClxSt::None && self.port.c4 == usb4_ll::port::C4St::None {
+            self.port.cfg.ll.object_cl1 = self.want_obj;
+            self.port.cfg.ll.object_cl2 = self.want_obj;
+        }
         sent
     }
 
@@ -222,8 +333,13 @@ impl LlEnd {
                 if !self.up {
                     self.up = true;
                     self.lp = None;
+                    // a Link that just became Active is busy: the first Credit Grants go out before any CLx request
+                    if self.idle_ps > 0 {
+                        self.port.tl_busy_until = t + self.idle_ps;
+                    }
                     tp.link_event(t, LinkEvent::Cl0(self.info()));
                 } else if self.lp.take().is_some() {
+                    self.active_since = t;
                     tp.link_event(t, LinkEvent::State(TLinkState::Active));
                 }
             }
@@ -256,14 +372,12 @@ impl LlEnd {
         for r in std::mem::take(&mut self.requests) {
             match r {
                 LowerRequest::Retrain | LowerRequest::Gen4Recovery => self.retrain_requests += 1,
-                LowerRequest::ObjectClx(b) => {
-                    self.port.cfg.ll.object_cl1 = b;
-                    self.port.cfg.ll.object_cl2 = b;
-                }
+                LowerRequest::ObjectClx(b) => self.want_obj = b,
                 LowerRequest::Disconnect => self.port.disconnect(),
                 LowerRequest::Wake => {
-                    if self.port.link_state() == LinkState::LowPower {
+                    if self.port.link_state() == LinkState::LowPower && self.saved_exit.is_none() {
                         self.wakes += 1;
+                        self.saved_exit = Some(self.port.cfg.clx_exit_delay);
                         self.port.cfg.clx_exit_delay = Some(0);
                     }
                 }
@@ -284,6 +398,7 @@ pub struct LlLink {
     /// `a` and `b` have both reported CL0 (the Link is up for the Transport Layer checker).
     pub up: bool,
     started: bool,
+    first_up: u64,
     pub ra: Vec<LowerRequest>,
     pub rb: Vec<LowerRequest>,
 }
@@ -292,7 +407,16 @@ impl LlLink {
     fn new(spec: &LinkSpec) -> LlLink {
         let (ca, cb) = (spec.cfg(true), spec.cfg(false));
         let cc = CheckCfg { tscale: spec.tscale, a_is_dfp: true, cable_gen3: true, cable_gen4: spec.gen4, cable_asym: false, tol: 2 * 1094, tl_idle_only: false, ..CheckCfg::default() };
-        LlLink { a: LlEnd::new(ca), b: LlEnd::new(cb), t: 0, pa: Pins::IDLE, pb: Pins::IDLE, chk: LlChecker::new(cc), spec: spec.clone(), up: false, started: false, ra: vec![], rb: vec![] }
+        let (mut ea, mut eb) = (LlEnd::new(ca), LlEnd::new(cb));
+        ea.idle_ps = spec.clx_idle_ps;
+        eb.idle_ps = spec.clx_idle_ps;
+        LlLink { a: ea, b: eb, t: 0, pa: Pins::IDLE, pb: Pins::IDLE, chk: LlChecker::new(cc), spec: spec.clone(), up: false, started: false, first_up: 0, ra: vec![], rb: vec![] }
+    }
+
+    /// Both Ports are in CL1 / CL2 with their transmitters off and neither has anything pending.
+    fn asleep(&self) -> bool {
+        let low = |e: &LlEnd| e.tx_off && !e.port.sb.busy() && e.port.sb.out == e.port.sb.idle_level && e.held.is_none() && !e.objecting && e.port.tl_tx.is_empty() && e.requests.is_empty() && matches!((e.port.clx.st, e.port.c4), (usb4_ll::port::ClxSt::Low { kind: 1..=2, .. }, _) | (_, usb4_ll::port::C4St::Low { .. }));
+        self.up && low(&self.a) && low(&self.b)
     }
 
     /// One line unit: both Ports step on the pins of the previous unit, the checker observes what they drive.
@@ -328,6 +452,11 @@ impl Handle {
         self.with(|s| s.links.iter().enumerate().flat_map(|(i, l)| l.chk.rule_ids().into_iter().map(move |r| (i, r))).collect())
     }
 
+    /// The first violations of the Logical Layer checker with their messages (a diagnostic).
+    pub fn ll_msgs(&self, n: usize) -> Vec<String> {
+        self.with(|s| s.links.iter().enumerate().flat_map(|(i, l)| l.chk.violations().iter().take(n).map(move |v| format!("L{i} {} t={} {}", v.rule.id(), v.t, v.msg))).collect())
+    }
+
     pub fn finish(&self, t: Ps) {
         self.with(|s| s.links.iter_mut().for_each(|l| l.chk.finish(t)));
     }
@@ -361,30 +490,47 @@ impl Carrier for LlCarrier {
                 lk.a.port.start(lk.t);
                 lk.b.port.start(lk.t);
             }
+            // both Ports asleep with nothing to say: nothing happens on the line until one of them is woken, so the line is not stepped (defined here: this is what makes the 500 ms and
+            // 10 s runs possible; a Transport Layer request still wakes the Link, polled once per Domain step)
+            if lk.asleep() {
+                lk.t = lk.t.max(now);
+                Self::pump_ends(lk, ctx, li, l, now);
+                continue;
+            }
             while lk.t < now {
                 lk.step();
                 let t = lk.t;
-                for (dir, e) in [(Dir::Down, 0usize), (Dir::Up, 1usize)] {
-                    let (rid, adp) = if e == 0 { l.down } else { l.up };
-                    let (end, other) = if e == 0 { (&mut lk.a, &mut lk.b) } else { (&mut lk.b, &mut lk.a) };
-                    let _ = other;
-                    let reqs = if e == 0 { &mut lk.ra } else { &mut lk.rb };
-                    let mut rp = RouterPort { router: &mut ctx.routers[rid], adapter: adp, requests: std::mem::take(reqs) };
-                    let was_up = end.up;
-                    let sent = end.pump(t, &mut rp);
-                    *reqs = rp.requests;
-                    for d in sent {
-                        ctx.wire.push(Wire { t, link: li, dir, dws: d });
-                    }
-                    let _ = was_up;
-                }
-                let now_up = lk.a.up && lk.b.up;
-                if now_up != lk.up {
-                    lk.up = now_up;
-                    ctx.link_log.push((lk.t, li, now_up));
-                }
+                Self::pump_ends(lk, ctx, li, l, t);
             }
         }
+    }
+}
+
+impl LlCarrier {
+    fn pump_ends(lk: &mut LlLink, ctx: &mut CarryCtx<'_>, li: usize, l: usb4::net::Link, t: u64) {
+        for (dir, e) in [(Dir::Down, 0usize), (Dir::Up, 1usize)] {
+            let (rid, adp) = if e == 0 { l.down } else { l.up };
+            let end = if e == 0 { &mut lk.a } else { &mut lk.b };
+            let reqs = if e == 0 { &mut lk.ra } else { &mut lk.rb };
+            let mut rp = RouterPort { router: &mut ctx.routers[rid], adapter: adp, requests: std::mem::take(reqs), objecting: end.objecting };
+            let sent = end.pump(t, &mut rp);
+            end.objecting = rp.objecting;
+            *reqs = rp.requests;
+            for d in sent {
+                ctx.wire.push(Wire { t, link: li, dir, dws: d });
+            }
+            for (te, on) in std::mem::take(&mut end.tx_off_events) {
+                ctx.lp_log.push((te, li, dir, on));
+            }
+        }
+        // the Transport Layer checker is told the Link is Active from the moment its first end reached CL0 (the two ends differ by tens of ns, and the first end's Credit Grant for
+        // HopID 0 already counts) and inactive when the last end left it
+        let act = lk.a.up || lk.b.up;
+        if act != (lk.first_up != 0) {
+            lk.first_up = if act { lk.t.max(1) } else { 0 };
+            ctx.link_log.push((lk.t, li, act));
+        }
+        lk.up = lk.a.up && lk.b.up;
     }
 }
 

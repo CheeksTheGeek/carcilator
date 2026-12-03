@@ -113,6 +113,8 @@ pub struct Traffic {
     pub inflight: usize,
     /// The largest number of packets in flight in one direction seen.
     pub max_inflight: usize,
+    /// Extra idle time added to the gap between two packets of a direction (0 in the E2E runs; `usb4-int` makes the Link idle long enough for CLx).
+    pub extra_gap: Ps,
 }
 
 fn new_sink() -> ::dp::sink::Sink {
@@ -123,7 +125,7 @@ fn new_sink() -> ::dp::sink::Sink {
 
 impl Traffic {
     pub fn new(seed: u64, burst: bool, inflight: usize) -> Traffic {
-        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0, ptm: 0, inflight, max_inflight: 0 }
+        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0, ptm: 0, inflight, max_inflight: 0, extra_gap: 0 }
     }
 
     pub fn start(&mut self, t: Ps, plan: Plan) {
@@ -262,7 +264,7 @@ impl Traffic {
                     self.pkts += 1;
                 }
                 a.sent[d] += 1;
-                a.next_t[d] = if self.burst { t } else { t + (2 + a.rng.below(6)) * US };
+                a.next_t[d] = if self.burst { t } else { t + (2 + a.rng.below(6)) * US + self.extra_gap };
             }
         }
     }

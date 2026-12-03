@@ -112,4 +112,7 @@ crates/usbpd-carc/Cargo.toml
 crates/usbpd-carc/Cargo.lock
 crates/usb4-carc/Cargo.toml
 crates/usb4-carc/Cargo.lock
+crates/usb4-int-carc/Cargo.toml
+crates/usb4-int-carc/Cargo.lock
+tools/usb4-int/__pycache__/
 tools/usb4/__pycache__/

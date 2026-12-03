@@ -92,7 +92,7 @@ impl Port {
         match self.c4 {
             C4St::None => {
                 let Some(delay) = self.cfg.clx_delay else { return };
-                if !self.all_lanes_cl0() || now < self.lane[0].t_enter + delay {
+                if !self.all_lanes_cl0() || now < self.lane[0].t_enter + delay || now < self.tl_busy_until || (self.tl_busy_until != 0 && !self.tl_tx.is_empty()) {
                     return;
                 }
                 let kind = self.clx4_kind();

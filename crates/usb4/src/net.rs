@@ -36,6 +36,8 @@ pub struct CarryCtx<'a> {
     pub links: &'a [Link],
     pub wire: &'a mut Vec<Wire>,
     pub link_log: &'a mut Vec<(Ps, usize, bool)>,
+    /// Transmitter of `(link, dir)` entered (true) or left (false) a Low Power state, for the checker's `low_power`.
+    pub lp_log: &'a mut Vec<(Ps, usize, Dir, bool)>,
 }
 
 /// An alternative to the direct links of the Domain: something that moves the packets of every Link up to time `now`, for instance the Logical Layer (`usb4-int`). With a Carrier
@@ -59,6 +61,8 @@ pub struct Domain {
     /// Every Control Packet at the boundary to the Connection Manager (`Down`: from it, `Up`: to it) and Link up / down events, for the checker.
     pub hi_log: Vec<(Ps, Dir, Vec<u32>)>,
     pub link_log: Vec<(Ps, usize, bool)>,
+    /// Low power transitions of the transmitters (`CarryCtx::lp_log`).
+    pub lp_log: Vec<(Ps, usize, Dir, bool)>,
     /// PCIe Wake events injected at the Upstream PCIe Adapter of a Router: (time, TopologyID).
     pub wake_log: Vec<(Ps, u64)>,
     /// What the DPTX behind a DP IN Adapter did: (time, TopologyID, Adapter Number, event).
@@ -75,7 +79,7 @@ impl Domain {
     pub fn new(host: RouterSpec) -> Domain {
         let mut host = host;
         host.host = true;
-        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], hi_log: vec![], link_log: vec![], wake_log: vec![], dptx_log: vec![], corrupt: None, lose: None, carrier: None }
+        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], hi_log: vec![], link_log: vec![], lp_log: vec![], wake_log: vec![], dptx_log: vec![], corrupt: None, lose: None, carrier: None }
     }
 
     /// Like `plug`, for a Domain with a `Carrier`: the Link exists but reaches CL0 only when the Carrier says so (it raises the Link events itself).
@@ -128,7 +132,7 @@ impl Domain {
             r.tick(now);
         }
         if let Some(mut c) = self.carrier.take() {
-            c.carry(&mut CarryCtx { routers: &mut self.routers, links: &self.links, wire: &mut self.wire, link_log: &mut self.link_log }, now);
+            c.carry(&mut CarryCtx { routers: &mut self.routers, links: &self.links, wire: &mut self.wire, link_log: &mut self.link_log, lp_log: &mut self.lp_log }, now);
             self.carrier = Some(c);
             for r in self.routers.iter_mut() {
                 r.drain_local(now);
@@ -243,6 +247,7 @@ impl Domain {
     pub fn replay(&self, chk: &mut crate::chk::Checker) {
         enum E<'a> {
             Link(usize, bool),
+            Lp(usize, Dir, bool),
             Wire(&'a Wire),
             Hi(Dir, &'a [u32]),
             Wake(u64),
@@ -251,6 +256,9 @@ impl Domain {
         let mut ev: Vec<(Ps, u8, E)> = vec![];
         for (t, l, up) in &self.link_log {
             ev.push((*t, 0, E::Link(*l, *up)));
+        }
+        for (t, l, d, on) in &self.lp_log {
+            ev.push((*t, 0, E::Lp(*l, *d, *on)));
         }
         for w in &self.wire {
             ev.push((w.t, 1, E::Wire(w)));
@@ -268,6 +276,7 @@ impl Domain {
         for (t, _, e) in ev {
             match e {
                 E::Link(l, up) => chk.link_active(t, l, up),
+                E::Lp(l, d, on) => chk.low_power(t, l, d, on),
                 E::Wire(w) => chk.pkt(t, w.link, w.dir, &w.dws),
                 E::Hi(d, w) => chk.hi(t, d, w),
                 E::Wake(topo) => chk.wake_event(t, topo),

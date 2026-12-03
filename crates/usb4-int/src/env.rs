@@ -17,8 +17,17 @@ use usb4::router::{MS, Ps, RouterSpec, US};
 use usb4::tlp::Tlp;
 
 /// Host - Device 1 - Device 2 - Device 3 with two DP IN Adapters at the Host Router (the topology of `rtl/usb4_ref/tb_usb4_long.sv`; same Adapter Numbers).
-pub fn long_topo() -> Topo {
-    Topo { locals: vec![("h_pcie", 0, 4), ("h_dp0", 0, 6), ("h_dp1", 0, 7), ("d2_dp", 2, 9), ("d2_aux", 2, 10), ("d3_pcie", 3, 3), ("d3_dp", 3, 5), ("d3_aux", 3, 6)], routers: 4, links: 3 }
+/// The local streams of a Domain: every Protocol Adapter of every Router (the Routers' indices are the Domain's, which is the enumeration order of a chain).
+pub fn topo_of(routers: &[usb4::router::Router]) -> Topo {
+    let mut locals = vec![];
+    for (ri, r) in routers.iter().enumerate() {
+        for a in &r.adapters {
+            if !matches!(a.kind, usb4::cfg::Kind::Lane { .. } | usb4::cfg::Kind::Control | usb4::cfg::Kind::HostInterface | usb4::cfg::Kind::Unsupported) {
+                locals.push(("", ri, a.number));
+            }
+        }
+    }
+    Topo { locals, routers: routers.len(), links: routers.len().saturating_sub(1) }
 }
 
 pub fn host_spec() -> RouterSpec {
@@ -74,11 +83,17 @@ pub struct Opts {
     pub direct: bool,
     /// `+USB4_TFAULT=n` as in `usb4-carc`.
     pub tfault: u32,
+    /// Extra idle time between two tunneled packets of a direction (us).
+    pub gap_us: u64,
+    /// A defect of the Host Interface registers (`usb4::nhi_regs::NhiRegs::fault`).
+    pub nfault: u32,
+    /// A defect of a Router (1: it never applies a Post Time).
+    pub rfault: u32,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { seed: 1, pkts: 24, inflight: 4, traffic_ms: 400, gen4: false, rsfec: true, tscale: 20, clx: false, llfault: 0, direct: false, tfault: 0 }
+        Opts { seed: 1, pkts: 24, inflight: 4, traffic_ms: 400, gen4: false, rsfec: true, tscale: 20, clx: false, llfault: 0, direct: false, tfault: 0, gap_us: 0, nfault: 0, rfault: 0 }
     }
 }
 
@@ -89,9 +104,14 @@ impl Opts {
         l.tscale = self.tscale;
         l.fault[0] = self.llfault;
         if self.clx {
-            l.cl0s = true;
+            // CL0s at Gen 4 only: on a bonded RS-FEC Gen 2 / Gen 3 Link the Port model sends an undefined Ordered Set on Lane 1 in its CL0s ACK (the Carcilator CL0s runs are single lane; found
+            // by this integration, recorded in docs/ref/usb4-int/README.md)
+            l.cl0s = self.gen4;
             l.cl1 = true;
             l.cl2 = true;
+            // a Port requests CLx after 20 us in CL0 and only on a Link with no Transport Layer packet for 40 us (defined here: the specification leaves the policy to the implementation)
+            l.clx_delay = Some(20 * US);
+            l.clx_idle_ps = 40 * US;
         }
         l
     }
@@ -115,8 +135,16 @@ pub struct IntEnv {
     pub traffic: Traffic,
     topo: Topo,
     done: Vec<u32>,
-    cur: [usize; 5],
+    cur: [usize; 6],
     pub first_violation: Option<Ps>,
+    /// Checkers of earlier epochs (a Host Router Reset starts a new one).
+    old: Vec<Checker>,
+    /// Inter-Domain runs: a second Host Router (Router 1, its own Connection Manager and checker) and what reached its Connection Manager.
+    pub chk_b: Checker,
+    host1_rx: Vec<(Ps, Tlp)>,
+    pub log_b: bool,
+    /// The Host Router's boundary packets are not fed to the checker (the Connection Manager is the responder of an exchange the checker would judge from the other side).
+    pub hi_skip: bool,
 }
 
 impl IntEnv {
@@ -137,14 +165,8 @@ impl IntEnv {
         for a in ins {
             net.d.routers[0].adapters[a as usize].link_up = true;
         }
-        // the USB3 Adapters of the Host Router and of Device 1 (the tunnel of the scenario)
-        let usb3_of = |net: &LlNet, r: usize, k: usb4::cfg::Kind| net.d.routers[r].adapters.iter().find(|a| a.kind == k).map(|a| a.number);
-        let mut topo = long_topo();
-        if let (Some(h), Some(d)) = (usb3_of(&net, 0, usb4::cfg::Kind::Usb3GxDown), usb3_of(&net, 1, usb4::cfg::Kind::Usb3GxUp)) {
-            topo.locals.push(("h_usb3", 0, h));
-            topo.locals.push(("d1_usb3", 1, d));
-        }
-        IntEnv { net, chk: Checker::new(), traffic: Traffic::new(o.seed, false, o.inflight), topo, done: vec![], cur: [0; 5], first_violation: None }
+        let topo = topo_of(&net.d.routers);
+        IntEnv { net, chk: Checker::new(), traffic: { let mut t = Traffic::new(o.seed, false, o.inflight); t.extra_gap = o.gap_us * US; t }, topo, done: vec![], cur: [0; 6], first_violation: None, old: vec![], chk_b: Checker::new(), host1_rx: vec![], log_b: false, hi_skip: false }
     }
 
     pub fn handle(&self) -> Handle {
@@ -185,6 +207,14 @@ impl IntEnv {
             }
         }
         self.done.extend(self.traffic.take_done());
+        if self.net.d.routers.len() > 1 && self.net.d.routers[1].spec.host {
+            for t in self.net.d.routers[1].host_take() {
+                if self.log_b {
+                    self.chk_b.hi(now, Dir::Up, &t.to_dws());
+                }
+                self.host1_rx.push((now, t));
+            }
+        }
         self.feed();
     }
 
@@ -192,6 +222,7 @@ impl IntEnv {
     fn feed(&mut self) {
         enum E {
             Link(usize, bool),
+            Lp(usize, Dir, bool),
             Wire(usize),
             Hi(usize),
             Wake(u64),
@@ -202,11 +233,16 @@ impl IntEnv {
         for (t, l, up) in &d.link_log[self.cur[0]..] {
             ev.push((*t, 0, E::Link(*l, *up)));
         }
+        for (t, l, dir, on) in &d.lp_log[self.cur[5]..] {
+            ev.push((*t, 0, E::Lp(*l, *dir, *on)));
+        }
         for (i, w) in d.wire[self.cur[1]..].iter().enumerate() {
             ev.push((w.t, 1, E::Wire(self.cur[1] + i)));
         }
-        for (i, (t, _, _)) in d.hi_log[self.cur[2]..].iter().enumerate() {
-            ev.push((*t, 2, E::Hi(self.cur[2] + i)));
+        if !self.hi_skip {
+            for (i, (t, _, _)) in d.hi_log[self.cur[2]..].iter().enumerate() {
+                ev.push((*t, 2, E::Hi(self.cur[2] + i)));
+            }
         }
         for (t, topo) in &d.wake_log[self.cur[3]..] {
             ev.push((*t, 3, E::Wake(*topo)));
@@ -214,11 +250,12 @@ impl IntEnv {
         for (t, topo, a, e) in &d.dptx_log[self.cur[4]..] {
             ev.push((*t, 3, E::Dptx(*topo, *a, *e)));
         }
-        self.cur = [d.link_log.len(), d.wire.len(), d.hi_log.len(), d.wake_log.len(), d.dptx_log.len()];
+        self.cur = [d.link_log.len(), d.wire.len(), d.hi_log.len(), d.wake_log.len(), d.dptx_log.len(), d.lp_log.len()];
         ev.sort_by_key(|e| (e.0, e.1));
         for (t, _, e) in ev {
             match e {
                 E::Link(l, up) => self.chk.link_active(t, l, up),
+                E::Lp(l, dir, on) => self.chk.low_power(t, l, dir, on),
                 E::Wire(i) => {
                     let w = &d.wire[i];
                     self.chk.pkt(t, w.link, w.dir, &w.dws)
@@ -234,6 +271,88 @@ impl IntEnv {
         if self.first_violation.is_none() && !self.chk.viol.is_empty() {
             self.first_violation = Some(self.net.d.now);
         }
+    }
+
+    /// Link states (a diagnostic).
+    pub fn links_dbg(&self) -> String {
+        let idle: Vec<bool> = self.net.d.routers.iter().map(|r| r.idle()).collect();
+        let lpf: Vec<Vec<bool>> = self.net.d.routers.iter().map(|r| r.adapters.iter().filter(|a| a.kind.is_lane()).map(|a| a.low_power).collect()).collect();
+        eprintln!("hec dropped {:?} rx buffered {:?}", self.net.d.routers.iter().map(|r| r.stats.hec_dropped).collect::<Vec<_>>(), self.net.h.with(|sh| sh.links.iter().map(|l| (l.a.rx_len(), l.b.rx_len())).collect::<Vec<_>>()));
+        eprintln!("wire tail {:?}", self.net.d.wire.iter().rev().take(14).map(|w| (w.t / US, w.link, w.dir, format!("{:08x}", w.dws[0]), w.dws.len())).collect::<Vec<_>>());
+        eprintln!("idle {idle:?} router low_power {lpf:?} queued {:?} credits r0a1 h8 {:?} r0a1 h9 {:?} r1a1 {:?}", self.net.d.routers.iter().map(|r| r.queued()).collect::<Vec<_>>(), self.net.d.routers[0].credit_dbg(1, 8), self.net.d.routers[0].credit_dbg(1, 9), self.net.d.routers[1].credit_dbg(1, 8));
+        self.net.h.with(|sh| sh.links.iter().map(|l| format!("[{:?}/{:?} {:?}/{:?} lp {}/{} wakes {}/{} tx {}/{} rx {}/{} off {}/{} pulls {}/{} held {}/{} sx {:?}/{:?}]", l.a.port.lane[0].st, l.b.port.lane[0].st, l.a.port.clx.st, l.b.port.clx.st, l.a.lp_entries, l.b.lp_entries, l.a.wakes, l.b.wakes, l.a.tx_packets, l.b.tx_packets, l.a.rx_packets, l.b.rx_packets, l.a.tx_off, l.b.tx_off, l.a.lp_pulls, l.b.lp_pulls, l.a.held.is_some(), l.b.held.is_some(), l.a.saved_exit, l.b.saved_exit)).collect::<String>())
+    }
+
+    /// The second Host Router of an Inter-Domain run (Router 1); it has no Link yet.
+    pub fn add_host_b(&mut self) {
+        let mut spec = host_spec();
+        spec.host = true;
+        spec.dp_in = 0;
+        spec.uuid = 0xc000_0000_0000_0000;
+        self.net.d.routers.push(usb4::router::Router::new(spec));
+        self.topo = topo_of(&self.net.d.routers[..1]);
+    }
+
+    /// The Inter-Domain Link: the Downstream Facing Lane 0 Adapter of Host Router A to that of Host Router B (the Ports train as a DFP / UFP pair).
+    pub fn link_hosts(&mut self, link: LinkSpec) {
+        let a = self.net.d.routers[0].dfp_lane0()[0];
+        let b = self.net.d.routers[1].dfp_lane0()[0];
+        self.net.d.links.push(usb4::net::Link { down: (0, a), up: (1, b), connected: true });
+        self.net.h.with(|sh| sh.specs.push(link));
+    }
+
+    /// A Control Packet from the Connection Manager of Host Router `h` (0: A, 1: B).
+    pub fn send_host(&mut self, h: usize, c: &Ctrl) {
+        if h == 0 {
+            self.net.d.cm_send(c);
+        } else {
+            let now = self.net.d.now;
+            if self.log_b {
+                self.chk_b.hi(now, Dir::Down, &c.to_tlp().to_dws());
+            }
+            let up = self.net.d.routers[1].upstream;
+            self.net.d.routers[1].inject(up, c.to_tlp(), now);
+        }
+    }
+
+    /// The next Control Packet that reaches the Connection Manager of Host Router `h` within `timeout`.
+    pub fn recv_host(&mut self, h: usize, timeout: Ps) -> Option<Ctrl> {
+        if h == 0 {
+            return CmIo::recv(self, timeout);
+        }
+        let end = self.net.d.now + timeout;
+        loop {
+            while !self.host1_rx.is_empty() {
+                let t = self.host1_rx.remove(0).1;
+                let d = usb4::ctrl::decode(&t);
+                if let (true, Some(c)) = (d.crc_ok, d.ctrl) {
+                    return Some(c);
+                }
+            }
+            if self.net.d.now >= end {
+                return None;
+            }
+            self.tick();
+        }
+    }
+
+    /// A Host Router Reset: the Router forgot everything the Transport Layer checker learned, so it starts again (the old one keeps its findings).
+    pub fn new_epoch(&mut self) {
+        self.feed();
+        let now = self.net.d.now;
+        self.chk.finish(now);
+        let old = std::mem::replace(&mut self.chk, Checker::new());
+        self.old.push(old);
+        for (l, lk) in self.net.d.links.iter().enumerate() {
+            if lk.connected {
+                self.chk.link_active(now, l, true);
+            }
+        }
+    }
+
+    /// Every violation of every epoch, as text.
+    pub fn all_violations(&self) -> Vec<String> {
+        self.old.iter().chain([&self.chk, &self.chk_b]).flat_map(|c| c.viol.iter().map(|v| format!("{} {:?} t={} ps: {}", v.rule.id(), v.rule, v.t, v.msg))).collect()
     }
 
     /// Packets the Routers dropped and why (a diagnostic).
@@ -254,9 +373,10 @@ impl IntEnv {
         self.feed();
         let now = self.net.d.now;
         self.chk.finish(now);
+        self.chk_b.finish(now);
         self.net.h.finish(now);
         Report {
-            t_rules: self.chk.rules().iter().map(|r| r.id().to_string()).collect(),
+            t_rules: self.old.iter().chain([&self.chk, &self.chk_b]).flat_map(|c| c.rules().into_iter().map(|r| r.id().to_string())).collect(),
             ll_rules: self.net.h.ll_rules().into_iter().map(|(l, r)| (l, r.to_string())).collect(),
             links: self.net.h.with(|sh| sh.links.iter().map(|l| LinkReport { gen4: l.a.port.gn == usb4_ll::line::Gen::G4, rsfec: l.a.port.rsfec || l.a.port.gn == usb4_ll::line::Gen::G4, lanes: l.a.port.n_lanes(), a_rx: l.a.rx_packets, b_rx: l.b.rx_packets, a_tx: l.a.tx_packets, b_tx: l.b.tx_packets, unplugs: l.a.unplugs + l.b.unplugs, wakes: l.a.wakes + l.b.wakes, lp_a: l.a.lp_entries, lp_b: l.b.lp_entries }).collect()),
             stats: format!("{:?}", self.chk.stats),
@@ -378,10 +498,18 @@ impl Env for IntEnv {
             }
             self.tick();
             if std::env::var("U4I_TRACE").is_ok() && self.net.d.now % (2 * MS) == 0 {
-                eprintln!("[{} us] waiting for traffic {id}: {} viol {} {} dropped: {}", self.net.d.now / US, self.traffic.counters(), self.chk.viol.len(), self.traffic.status(), self.dropped());
+                eprintln!("[{} us] waiting for traffic {id}: {} viol {} {} dropped: {} {:?} {}", self.net.d.now / US, self.traffic.counters(), self.chk.viol.len(), self.traffic.status(), self.dropped(), self.chk.viol.iter().take(3).map(|v| format!("{} {}", v.rule.id(), v.msg)).collect::<Vec<_>>(), self.links_dbg());
             }
         }
         true
+    }
+}
+
+/// The traffic defect (`+USB4_TFAULT` of `usb4-carc`) that applies to a tunnel of this kind, 0 for the other kinds.
+pub fn fault_for(kind: traffic::Kind, tfault: u32) -> u32 {
+    match (kind, tfault) {
+        (traffic::Kind::Pcie, 1..=4 | 16..=18) | (traffic::Kind::Usb3, 5..=7 | 14 | 15) | (traffic::Kind::Dp, 9..=13) => tfault,
+        _ => 0,
     }
 }
 
@@ -451,7 +579,7 @@ pub fn long_scenario<E: Env>(cm: &mut Cm<E>, o: &Opts) -> Result<Summary, String
         }
         let id = i as u32 + 1;
         let count = if *kind == traffic::Kind::Dp { o.pkts.max(12) } else { o.pkts };
-        let plan = traffic::plan_of(&cm.tunnels[t], id, *kind, count, o.seed ^ rng.next_u64(), 0, cm.io.topo());
+        let plan = traffic::plan_of(&cm.tunnels[t], id, *kind, count, o.seed ^ rng.next_u64(), fault_for(*kind, o.tfault), cm.io.topo());
         links.extend(plan.declares().iter().map(|(l, d, h, _)| (*l, *d, *h)));
         cm.io.act(Act::Traffic(plan));
         ids.push(id);
@@ -493,5 +621,63 @@ pub fn long_scenario<E: Env>(cm: &mut Cm<E>, o: &Opts) -> Result<Summary, String
     cm.pump(MS);
     sum.log = cm.log.clone();
     let _ = US;
+    Ok(sum)
+}
+
+/// A short chain (`devs` Device Routers): enumerate, Time Posting and time synchronization on every Link, a PCIe tunnel to the last Router carrying traffic with idle gaps long enough
+/// for the Links to enter CLx, and a USB3 tunnel to Device 1. Used with `Opts::clx` for the low power runs.
+pub fn short_scenario<E: Env>(cm: &mut Cm<E>, o: &Opts, devs: usize) -> Result<Summary, String> {
+    let mut rng = Rng::new(o.seed);
+    let tr = |cm: &Cm<E>, s: &str| {
+        if std::env::var("U4I_TRACE").is_ok() {
+            eprintln!("[{} us] {s}", cm.io.now() / US);
+        }
+    };
+    cm.enumerate_domain().map_err(|e| format!("enumeration: {e:?} ({:?})", cm.log.iter().rev().take(4).collect::<Vec<_>>()))?;
+    let mut sum = Summary { routers: cm.routers.len(), ..Default::default() };
+    if cm.routers.len() != devs + 1 {
+        return Err(format!("enumerated {} Routers, expected {}", cm.routers.len(), devs + 1));
+    }
+    tr(cm, "enumerated");
+    sum.drom_ok = cm.routers.iter().filter(|r| r.drom.is_some() && r.drom_defects.is_empty()).count();
+    for dev in 1..=devs {
+        cm.io.act(Act::Tmu(dev - 1, 4));
+        if !cm.enable_tmu(dev, 4, 16).map_err(|e| format!("TMU: {e:?}"))? {
+            cm.io.act(Act::Tmu(dev - 1, 0));
+        }
+    }
+    tr(cm, "tmu enabled");
+    let mut ids = vec![];
+    let mut links = vec![];
+    for (i, (kind, dev)) in [(traffic::Kind::Pcie, devs), (traffic::Kind::Usb3, 1)].into_iter().enumerate() {
+        let t = match kind {
+            traffic::Kind::Pcie => cm.setup_pcie(dev),
+            _ => cm.setup_usb3(dev),
+        }
+        .map_err(|e| format!("tunnel {i}: {e:?}"))?;
+        sum.tunnels += 1;
+        if kind == traffic::Kind::Usb3 {
+            for (up, down) in [(200, 400), (600, 800)] {
+                cm.negotiate_usb3_bw(up, down, 0).map_err(|e| format!("USB3 bandwidth negotiation: {e:?}"))?;
+            }
+        }
+        let id = i as u32 + 1;
+        let plan = traffic::plan_of(&cm.tunnels[t], id, kind, o.pkts, o.seed ^ rng.next_u64(), fault_for(kind, o.tfault), cm.io.topo());
+        links.extend(plan.declares().iter().map(|(l, d, h, _)| (*l, *d, *h)));
+        tr(cm, "traffic starts");
+        cm.io.act(Act::Traffic(plan));
+        ids.push(id);
+    }
+    for id in &ids {
+        if !cm.io.wait_traffic(*id, o.traffic_ms * MS) {
+            return Err(format!("traffic {id} did not finish"));
+        }
+    }
+    cm.io.act(Act::PathRemoved(links));
+    for t in 0..cm.tunnels.len() {
+        cm.teardown_tunnel(t).map_err(|e| format!("teardown: {e:?}"))?;
+    }
+    cm.pump(MS);
+    sum.log = cm.log.clone();
     Ok(sum)
 }

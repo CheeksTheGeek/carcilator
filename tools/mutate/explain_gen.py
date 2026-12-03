@@ -146,6 +146,66 @@ e(A + "mod.rs", r"if self\.linewrap && n > 1 && n\.is_power_of_two\(\) \{", "EQU
   "for `n = 1` the branch gives `(start & !0) | ((start + i) & 0) = start`, the same as `start + i` for the only beat `i = 0` of a one-word burst (`i < n`): `n > 1` may be `n >= 1` or `n > 0`",
   r"cmp:>->>=@29|lit:1->0@32")
 
+# ---- amba/src/check.rs (AXI monitor)
+AX = "amba/src/check.rs"
+e(AX, r"^quiet: 0,", "EQUIV",
+  "`quiet` is reset to 0 by the first sample whose `outstanding() == 0` or which has activity, and the first sample of a fresh monitor has no transaction outstanding before its own handshakes (which are activity): the initial value is never counted from",
+  r"lit:0->1@19")
+e(AX, r"if busmut::off\(file!\(\), &rule, Some\(chan\)|if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants",
+  r"invert:.*")
+e(AX, r"^self\.quiet = 0;", "EQUIV",
+  "the first sample after a reset has `outstanding() == 0` (the reset emptied every table) or activity, and either of them sets `quiet = 0` before it can be incremented",
+  r"delete:delete|lit:0->1@25|lit:0->1@26", 345)
+e(AX, r"let ok = self\.writes\[i\]\.wlast_cycle\.is_some_and\(\|c\| c < self\.cycle\);", "EQUIV",
+  "`wlast_cycle` is the cycle of the last W handshake and is set when that beat is bound to its write, which happens in the sample of the handshake or later; this check runs at the start of a later sample (`cycle` is higher), so `c == cycle` is never seen",
+  r"cmp:<-><=@73")
+e(AX, r"vec!\[\(0, self\.cfg\.data_bytes - 1\)\]", "EQUIV",
+  "the lanes of an AXI4-Lite write are the whole bus; the upper bound is only used as `lane_mask(lo, hi) & strb_mask()`, which removes any bit at or above the bus width: `data_bytes - 1`, `data_bytes` and `data_bytes + 1` give the same mask",
+  r"arith:-->\+@44|lit:1->(0|2)@47")
+e(AX, r"self\.reads\.push\(Rt \{ req: r\.clone\(\), excl: false, atomic: true", "EQUIV",
+  "`saw_okay` / `saw_exokay` are read and updated only `if t.excl`, and the read of an atomic has `excl == false`: their initial values are never looked at",
+  r"bool:false->true@(110|129)")
+e(AX, r"let atomic_out = \|s: &Self\| s\.writes\.iter\(\)\.filter", "EQUIV",
+  "the count is only compared with 0 (`atomic_out(self) > 0`): where the second term is nonzero the first is 0 (the filter excludes reads while an atomic write of that ID is outstanding), so `a + b` and `a - b` are both zero or both nonzero (the subtraction wraps in the release build that judges the mutants)",
+  r"arith:\+->-@114")
+e(AX, r"let depth = self\.cfg\.write_interleave_depth\.max\(1\);", "EQUIV",
+  "`depth` is only compared as `depth > 1` and `depth <= 1`: 0 and 1 are on the same side of both",
+  r"lit:1->0@56")
+
+# ---- amba/src/ahb/check.rs
+AH = "amba/src/ahb/check.rs"
+e(AH, r"if self\.burst\.as_ref\(\)\.is_some_and\(\|b\| b\.beats\.is_some_and\(\|n\| b\.done < n\)\) \{|&& b\.beats\.is_some_and\(\|n\| b\.done < n\)|if let Some\(b\) = &self\.burst|b\.beats\.is_some_and", "EQUIV",
+  "a stored burst of fixed length always has `done < n`: `NONSEQ` stores `done = 1` and drops a one-beat burst, `SEQ` stores a burst only when `done < n` (`finished` drops it otherwise): `b.done < n` and `b.done <= n` select the same bursts",
+  r"cmp:<-><=@(53|77)")
+e(AH, r"if !\(b\.is_power_of_two\(\) && b as u64 <= crate::lim\(\"ahb_max_bytes\", 128\)\) \{", "EQUIV",
+  "the other conjunct requires a power of two, and no power of two lies between 128 and 129 (nor below): `<= 128` and `<= 129` accept the same widths",
+  r"lit:128->129@80")
+e(AH, r"self\.lock = Some\(\(None, None\)\);", "EQUIV",
+  "`lock` is read only as `self.lock.unwrap_or((None, None))` and `self.lock.is_none()` in this very branch: `Some((None, None))` and `None` are the same state for both",
+  r"delete:delete")
+e(AH, r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants",
+  r"invert:.*")
+
+# ---- amba/src/apb.rs (checker)
+AP = "amba/src/apb.rs"
+e(AP, r"Checker \{ cfg, violations: Vec::new\(\), stats: ApbStats::default\(\)", "EQUIV",
+  "`in_reset` is read only as `in_reset && seen_reset` and `seen_reset` is false until a reset sample sets both: the initial value of `in_reset` is never looked at",
+  r"bool:true->false@95")
+e(AP, r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants",
+  r"invert:.*")
+
+# ---- amba/src/stream.rs (checker)
+ST = "amba/src/stream.rs"
+e(ST, r"StreamChecker \{ cfg, violations: Vec::new\(\), stats: StreamStats::default\(\)", "EQUIV",
+  "`in_reset` is read only to arm the first-edge check after a reset sample, which has set `seen_reset` as well: its initial value (true) is only consulted for a monitor that never saw a reset, where `seen_reset` is false",
+  r"bool:true->false@104")
+e(ST, r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants",
+  r"invert:.*")
+
 # ---- tilelink/src/check.rs
 TL = "tilelink/src/check.rs"
 e(TL, r"Checker \{ cfg, violations: Vec::new\(\), stats: TlStats::default\(\)", "EQUIV",

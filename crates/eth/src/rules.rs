@@ -8,6 +8,8 @@ use periph::Violation;
 use periph::rule_enum;
 use periph::rules::HasId;
 
+pub use crate::rules2::*;
+
 /// A violation log: `report` drops the rule when the mutation hook switched it off.
 #[derive(Clone, Debug)]
 pub struct Log<R> {

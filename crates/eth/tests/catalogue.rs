@@ -3,7 +3,7 @@
 //! `tests/*.rs` (the per-layer test files iterate `ALL` of their enums) and `tools/eth/run_all.sh` catches the injectable ones under Carcilator.
 //! `ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue` regenerates the file from the enums (review the diff).
 
-use eth::rules::{GmiiRule, MacRule, MdioRule, MiiRule, PcsRule, PinRule, PtpRule, XgmiiRule};
+use eth::rules::{FecRule, GmiiRule, MacRule, MdioRule, MiiRule, MlRule, PcsRule, PinRule, PtpRule, XgmiiRule};
 
 struct Row {
     id: &'static str,
@@ -27,6 +27,8 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("MDIO", "MDIO management frames and timing (`eth::rules::MdioRule`, `eth::mdio`), Clause 22 and Clause 45.", rows!(MdioRule)),
         ("PCS", "10GBASE-R PCS block stream checker and receive state models (`eth::rules::PcsRule`, `eth::pcs`).", rows!(PcsRule)),
         ("PTP", "IEEE 1588 messages over Ethernet and timestamp correctness at the xMII (`eth::rules::PtpRule`, `eth::ptp`).", rows!(PtpRule)),
+        ("FEC", "BASE-R FEC (Clause 74) block checker and receive judge (`eth::rules::FecRule`, `eth::fec74`, `eth::fecchk`).", rows!(FecRule)),
+        ("MLPCS", "40GBASE-R / 100GBASE-R multi-lane PCS (Clause 82): lanes, alignment markers, BIP, skew, receive diagrams (`eth::rules::MlRule`, `eth::mlpcs`).", rows!(MlRule)),
         ("Pins", "Four-state pin check shared by every monitor (`eth::rules::PinRule`).", rows!(PinRule)),
     ]
 }

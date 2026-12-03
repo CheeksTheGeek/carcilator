@@ -120,6 +120,34 @@ IEEE 1588 messages over Ethernet and timestamp correctness at the xMII (`eth::ru
 | ETH-T7 | TwoStep | 1588-2019 13.3.2.8 Table 37, 13.7, 9.5.10 (window defined here) | a Sync with twoStepFlag is followed by a Follow_Up of the same sequenceId whose preciseOriginTimestamp is the time the Sync passed its timestamp point; a Follow_Up belongs to such a Sync |
 | ETH-T8 | DelayResp | 1588-2019 13.8, 11.3.2 (window defined here) | a Delay_Resp echoes the sequenceId and sourcePortIdentity of an open Delay_Req and its receiveTimestamp is the time that Delay_Req passed the timestamp point at the responder |
 
+## FEC
+
+BASE-R FEC (Clause 74) block checker and receive judge (`eth::rules::FecRule`, `eth::fec74`, `eth::fecchk`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-F1 | Parity | 74.7.4.4 Equations 74-1 to 74-3, Table 74-1 | the 32 parity bits of an FEC block are p(x) = x^32 m(x) mod g(x), g(x) = x^32 + x^23 + x^21 + x^11 + x^2 + 1, over the 2080 transcoded bits, sent last |
+| ETH-F2 | Scrambled | 74.7.4.4.1 (Figure 74-8, Table 74A-4) | the 2112 bits of an FEC block are scrambled with the PN-2112 sequence (polynomial 1 + x^39 + x^58, initial state S57 = 1, S(i-1) = Si xor 1) |
+| ETH-F3 | Transcode | 74.7.3, 74.7.4.2 | the transcode bit of a 65-bit word is the second sync header bit XOR payload bit 8 (the first sync bit is dropped) |
+| ETH-F4 | ErrorIndication | 74.7.4.5 b), 74.7.4.5.1 | with FEC_Enable_Error_to_PCS an uncorrectable FEC block sets both sync bits to 11 in blocks 1, 9, 17, 25 and 32 (10GBASE-R, 25GBASE-R) or in all 32 blocks (40GBASE-R, 100GBASE-R); a correctable or good block is never marked |
+| ETH-F5 | Correction | 74.7.1, 74.7.4.5.1 | the decoder corrects every burst of up to 11 bits in an FEC block: the blocks it delivers equal the blocks sent |
+| ETH-F6 | Lock | 74.7.4.7, 74.10.3 Figure 74-11 (n = 4, m = 8) | fec_block_lock follows the FEC lock state diagram: set after 4 consecutive blocks with good parity, cleared after 8 consecutive blocks with bad parity, a bad block while not locked slips the candidate start by one bit |
+
+## MLPCS
+
+40GBASE-R / 100GBASE-R multi-lane PCS (Clause 82): lanes, alignment markers, BIP, skew, receive diagrams (`eth::rules::MlRule`, `eth::mlpcs`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-L1 | AmFixed | 82.2.7 Figure 82-9, Tables 82-2 and 82-3 | an alignment marker is 10 M0 M1 M2 BIP3 M4 M5 M6 BIP7 with M0..M2 the entry of the lane marker table, M4..M6 their bit-wise inversion and BIP7 the inversion of BIP3 |
+| ETH-L2 | AmPeriod | 82.2.7 | alignment markers are inserted after every 16383 66-bit blocks on each PCS lane |
+| ETH-L3 | LaneUnique | 82.2.19.3 (deskew), 82.2.14 | the lane markers of the physical lanes are all different and cover every PCS lane number (0..3 or 0..19) |
+| ETH-L4 | Bip3 | 82.2.8 Table 82-4 | BIP3 of a marker is the even parity, per bit of Table 82-4, over the blocks of the lane from and including the previous marker, excluding the marker itself |
+| ETH-L5 | Skew | Table 80-8 (at PCS receive) | the skew between PCS lanes at the PCS receive input is at most 1856 UI (40GBASE-R) or 928 UI (100GBASE-R) |
+| ETH-L6 | AmLockState | 82.2.19.3 Figure 82-13 | am_lock of a lane follows the alignment marker lock diagram: two equal valid markers 16384 blocks apart lock, four in a row that differ from the locked marker unlock |
+| ETH-L7 | Deskew | 82.2.19.3 Figure 82-14 | align_status is true exactly when every lane has am_lock, the lanes carry different markers and the skew is within the limit |
+| ETH-L8 | LaneBlockLock | 82.2.19.3 Figure 82-12 | rx_block_lock of a lane follows the lane block lock diagram: 64 valid sync headers in a row lock, 65 invalid headers within a window of 1024 unlock, an invalid header while not locked slips |
+
 ## Pins
 
 Four-state pin check shared by every monitor (`eth::rules::PinRule`).

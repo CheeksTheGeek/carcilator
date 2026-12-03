@@ -9,6 +9,7 @@ version.workspace = true
 
 [dependencies]
 ddr5 = { path = "../ddr5" }
+periph = { path = "../periph" }
 
 [features]
 # Test-only mutation hook (src/mutation.rs, tools/ddr5mod/mutate.sh): offsets one named limit of the checkers by an integer when

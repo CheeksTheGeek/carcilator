@@ -67,3 +67,42 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | DB-O6 | BCOM training mode (entered by BCOM = 001 at the BRST_n rising edge, left by 010): DQ = (x0 | !x1) | (x2 | !x3) of each group of four XOR(BCOM[2:0], BCS_n) samples; functional commands blocked | JESD82-521 6.1, 6.3, 6.4 Tables 28~30 |
 | DB-O7 | tPDM_RD / tPDM_WR: the delayed outputs follow the core window edge within 1.1 + tCK/4 ... 1.62 + tCK/4 ns (read, host side) | JESD82-521 Table 156 (tPDM_RD, tPDM_WR) |
 | DB-O8 | a snooped DRAM MR0 write (MRW with CW = 0) updates CL and the burst-length type used by the latency equations | JESD82-521 5.3.1, 5.3.2 (MR0 snooping) |
+
+## SPD5118 hub (JESD300-5B) and sideband (JESD403-1C)
+
+| ID | Statement | Source |
+|---|---|---|
+| SPD5118-O1 | a data byte written to a write-protected NVM block is NACKed, the block keeps its contents and MR52[6] is set | JESD300-5B Table 113, 134 (MR12 / MR13 / MR52[6]); JESD400-5D 7 (blocks 0~8 are protected after programming) |
+| SPD5118-O2 | a write-protect bit once set (MR12 / MR13) cannot be cleared by the host; the attempt sets MR52[5] | JESD300-5B Table 113 note 1, Table 134 (MR52[5]) |
+| SPD5118-O3 | MR0 / MR1 identify the device (0x51 / 0x18 with temperature sensor), MR5 = 0x03 (hub + sensor), MR6 = write recovery time | JESD300-5B Tables 105, 106, 110, 111 |
+| SPD5118-O4 | I2C legacy addressing: MemReg bit 7 selects NVM / registers, MR11[3] = 0 uses MR11[2:0] as the 128-byte page, MR11[3] = 1 takes the block from a second address byte | JESD300-5B 2.6.8 Tables 6~9, Table 112 (MR11) |
+| SPD5118-O5 | the temperature registers MR49 / MR50 hold the sensed temperature in the sign / 128..0.25 format of Table 103 | JESD300-5B 3.2.2 Tables 103, 104, 131, 132 |
+| SPD5118-O6 | MR51 flags the limits MR28~MR35 (high, low, critical high, critical low); MR19 clears them | JESD300-5B Tables 118, 122~129, 133 |
+| SPD5118-O7 | SETAASA (broadcast 0x29) switches the device to I3C Basic mode (MR18[5] = 1), RSTDAA (0x06) back to I2C mode | JESD300-5B Table 56, 2.6.3; JESD403-1C 3.5.2.3, 3.5.2.4 |
+| SPD5118-O8 | SETHID updates the HID field of the hub address (1010 HID[2:0]) | JESD300-5B Table 2, Table 56 (SETHID); JESD403-1C 3.5.2.7 |
+| SPD5118-O9 | an NVM byte written outside protection reads back unchanged after the write cycle; a write to the page boundary wraps inside the 16-byte block | JESD300-5B 2.8.1 (NVM write and read) |
+| SPD5118-O10 | a byte whose I3C T (parity) bit is wrong is ignored and MR52[0] is set; with MR18[6] = 1 parity is not checked | JESD403-1C 3.6.1; JESD300-5B Tables 117, 134 |
+| SPD5118-O11 | an access while a write cycle runs (write recovery time not over) is NACKed and sets MR52[7] | JESD300-5B Table 111, Table 134 (MR52[7]), Table 130 (MR48[3]) |
+| SPD5118-O12 | GETSTATUS / DEVCAP return the status / capability bytes defined for the hub | JESD403-1C 3.5.2.5, 3.5.2.6; JESD300-5B Tables 70~75 |
+
+## DDR5 SPD contents (JESD400-5D)
+
+| ID | Statement | Source |
+|---|---|---|
+| SPD5-S1 | byte 0 bits 6~4 (SPD bytes total) must be 001~100 (256 / 512 / 1024 / 2048) and at least 512 | JESD400-5D 8.1.1 Table 18, 7 (address map up to byte 511) |
+| SPD5-S2 | byte 1 (SPD revision) has encoding level 1 or higher (production) and is not 0xFF | JESD400-5D 8.1.2 Table 19 |
+| SPD5-S3 | key byte 2 is 0x12 (DDR5 SDRAM) | JESD400-5D 8.1.3 Table 20 |
+| SPD5-S4 | key byte 3 bits 3~0 (base module type) is a defined code 0001~1011 | JESD400-5D 8.1.4 Table 21 |
+| SPD5-S5 | key byte 3 bit 7 = 0 requires bits 6~4 = 000 (not hybrid) | JESD400-5D 8.1.4 Table 21 |
+| SPD5-S6 | bytes 448~509 are programmed 0 | JESD400-5D 7 (Block 7) |
+| SPD5-S7 | bytes 510 / 511 hold the CRC-16 (0x1021) of bytes 0~509, LSB first | JESD400-5D 7 (CRC) |
+| SPD5-S8 | tCKAVGmin (bytes 20~21) is nonzero and not above tCKAVGmax (bytes 22~23) | JESD400-5D 8.1.21, 8.1.22 |
+| SPD5-S9 | tAA, tRCD, tRP, tRAS, tRC minimum (bytes 30~39) are nonzero | JESD400-5D 8.1 (bytes 30~39) |
+| SPD5-S10 | tRC(min) = tRAS(min) + tRP(min) (consistency of bytes 34~39) | defined here: consistency of JESD400-5D bytes 34~39 with JESD79-5 tRC = tRAS + tRP |
+| SPD5-S11 | CAS latency mask (bytes 24~28) has at least one supported CL | JESD400-5D 8.1 (bytes 24~28) |
+| SPD5-S12 | byte 4 bits 4~0 (first SDRAM density) is a defined code 00001~01000 | JESD400-5D 8.1.5 |
+| SPD5-S13 | byte 6 bits 7~5 (first SDRAM I/O width) is a defined code 000~011 | JESD400-5D 8.1.7 |
+| SPD5-S14 | byte 192 (SPD revision for the module block) has encoding level 1 or higher | JESD400-5D 11.1 |
+| SPD5-S15 | byte 193 (hashing sequence) bits 7~3 are 0 | JESD400-5D 11.2 Table 92 |
+| SPD5-S16 | module manufacturer ID (bytes 512 / 513) is programmed (nonzero) | JESD400-5D Table 14 (bytes 512~513) |
+| SPD5-P1 | SPD NVM blocks 0~8 are write protected after programming (MR12 bits 7~0 and MR13 bit 0) | JESD400-5D 7 (write protect blocks 0 through 8 from revision 1.1) |

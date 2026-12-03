@@ -53,6 +53,7 @@ name = "ddr5mod"
 version = "0.1.0"
 dependencies = [
  "ddr5",
+ "periph",
 ]
 
 [[package]]

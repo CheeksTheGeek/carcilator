@@ -18,6 +18,10 @@ pub fn rules_md() -> String {
     s += &rows(RcdRule::ALL, |r| r.text(), |r| r.src());
     s += "\n## Data buffer DDR5DB01 (JESD82-521)\n\n| ID | Statement | Source |\n|---|---|---|\n";
     s += &rows(crate::db::DbRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## SPD5118 hub (JESD300-5B) and sideband (JESD403-1C)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::spd5118::HubRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## DDR5 SPD contents (JESD400-5D)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::spd5::SpdRule::ALL, |r| r.text(), |r| r.src());
     s
 }
 

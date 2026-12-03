@@ -818,3 +818,144 @@ fn watchdog_counts_idle_samples_with_work_in_flight() {
     t.idle();
     assert_eq!(t.count(Rule::Timeout), 0, "{:?}", names(&t.ck));
 }
+
+#[test]
+fn a_monitor_that_was_never_reset_has_counted_no_stall() {
+    // SYS-1 comes at the (timeout + 1)-th idle sample after the request was accepted
+    for timeout in [1u32, 3] {
+        let mut c = cfg(Level::C, 8);
+        c.timeout = timeout;
+        let mut ck = Checker::new(c.clone());
+        let t = T { ck: Checker::new(c.clone()), cfg: c };
+        let q = t.m(A_GET, 1, 0);
+        let mut l = Link::default();
+        l.a = Ch { valid: true, ready: true, beat: q };
+        ck.sample(false, &l, &TlXf::default());
+        let mut first = None;
+        for i in 1..=20u32 {
+            ck.sample(false, &Link::default(), &TlXf::default());
+            if first.is_none() && ck.violations.iter().any(|v| v.rule == Rule::Timeout) {
+                first = Some(i);
+            }
+        }
+        assert_eq!(first, Some(timeout + 1), "timeout {timeout}");
+    }
+}
+
+#[test]
+fn reset_forgets_bursts_probes_grants_and_the_length_of_the_previous_reset() {
+    let reset = |t: &mut T, n: usize| {
+        for _ in 0..n {
+            t.ck.sample(true, &Link::default(), &TlXf::default());
+        }
+    };
+    // half a burst
+    let mut t = T::new(cfg(Level::Uh, 8));
+    let mut put = t.m(A_PUT_FULL, 2, 0x20);
+    put.size = 5;
+    t.a(put);
+    reset(&mut t, 100);
+    t.idle();
+    let g = t.m(A_GET, 3, 0x40);
+    t.a(g);
+    assert_eq!(t.count(Rule::BurstControlChange), 0, "{:?}", names(&t.ck));
+    // a pending Probe and an unacknowledged Grant
+    let mut t = T::new(cfg(Level::C, 8));
+    t.b(Beat { opcode: B_PROBE_BLOCK, param: CAP_TON, size: 6, source: 3, address: 0x1000, mask: 0xff, data: vec![0; 8], ..Default::default() });
+    let mut q = t.m(A_ACQUIRE_BLOCK, 1, 0x40);
+    q.size = 3;
+    t.a(q);
+    t.d(Beat { opcode: D_GRANT_DATA, source: 1, size: 3, sink: 4, param: CAP_TOB, data: vec![0; 8], ..Default::default() });
+    assert_eq!(t.ck.inflight(), 2);
+    reset(&mut t, 100);
+    t.idle();
+    assert_eq!(t.ck.inflight(), 0);
+    t.ck.finish();
+    assert_eq!(t.count(Rule::OutstandingAtEnd), 0);
+    t.b(Beat { opcode: B_PROBE_BLOCK, param: CAP_TON, size: 6, source: 3, address: 0x1000, mask: 0xff, data: vec![0; 8], ..Default::default() });
+    assert_eq!(t.count(Rule::BProbeInflight), 0);
+    let mut q = t.m(A_ACQUIRE_BLOCK, 2, 0x80);
+    q.size = 3;
+    t.a(q);
+    t.d(Beat { opcode: D_GRANT_DATA, source: 2, size: 3, sink: 4, param: CAP_TOB, data: vec![0; 8], ..Default::default() });
+    assert_eq!(t.count(Rule::SinkInflight), 0);
+    // each reset period is measured alone, and has its own exempt first sample
+    let mut ck = Checker::new(cfg(Level::Ul, 4));
+    let mut l = Link::default();
+    l.a.valid = true;
+    for _ in 0..100 {
+        ck.sample(true, &Link::default(), &TlXf::default());
+    }
+    ck.sample(false, &Link::default(), &TlXf::default());
+    ck.sample(true, &l, &TlXf::default());
+    assert!(ck.violations.is_empty(), "the first sample of the second reset: {:?}", names(&ck));
+    for _ in 0..98 {
+        ck.sample(true, &Link::default(), &TlXf::default());
+    }
+    ck.sample(false, &Link::default(), &TlXf::default());
+    assert_eq!(ck.violations.iter().filter(|v| v.rule == Rule::ResetTooShort).count(), 1, "99 samples");
+}
+
+#[test]
+fn response_order_statistic_counts_releases_too() {
+    let mut t = T::new(cfg(Level::C, 8));
+    t.a(t.m(A_GET, 1, 0));
+    t.c(Beat { opcode: C_RELEASE, param: REPORT_NTON, size: 3, source: 2, address: 0x80, ..Default::default() });
+    t.d(Beat { opcode: D_RELEASE_ACK, source: 2, size: 3, ..Default::default() });
+    assert_eq!(t.ck.stats.reordered, 0);
+    t.d(Beat { opcode: D_ACCESS_ACK_DATA, source: 1, size: 3, data: vec![0; 8], ..Default::default() });
+    assert_eq!(t.ck.stats.reordered, 1, "the Get was requested before the Release, answered after it");
+}
+
+#[test]
+fn an_acquire_is_excused_only_by_a_probe_of_its_own_agent_and_block() {
+    let probe = |t: &mut T, source: u32, addr: u64| {
+        t.b(Beat { opcode: B_PROBE_BLOCK, param: CAP_TON, size: 6, source, address: addr, mask: 0xff, data: vec![0; 8], ..Default::default() });
+    };
+    let setup = || {
+        let mut c = cfg(Level::C, 8);
+        c.agent_shift = 2;
+        let mut t = T::new(c);
+        acquire(&mut t, 1, 1, GROW_NTOT, CAP_TOT, 0x40);
+        t
+    };
+    // the agent holds T; an Acquire NtoB claims N: wrong, unless a Probe of that agent and block is unanswered
+    let wrong_acquire = |t: &mut T| {
+        let mut q = t.m(A_ACQUIRE_BLOCK, 2, 0x40);
+        q.size = 3;
+        q.param = GROW_NTOB;
+        t.a(q);
+    };
+    let mut t = setup();
+    wrong_acquire(&mut t);
+    assert_eq!(t.count(Rule::AcquireFromState), 1, "no probe");
+    let mut t = setup();
+    probe(&mut t, 1, 0x40);
+    wrong_acquire(&mut t);
+    assert_eq!(t.count(Rule::AcquireFromState), 0, "a Probe of this agent and block is unanswered: {:?}", names(&t.ck));
+    let mut t = setup();
+    probe(&mut t, 5, 0x40);
+    wrong_acquire(&mut t);
+    assert_eq!(t.count(Rule::AcquireFromState), 1, "a Probe of another agent");
+    let mut t = setup();
+    probe(&mut t, 1, 0x1000);
+    wrong_acquire(&mut t);
+    assert_eq!(t.count(Rule::AcquireFromState), 1, "a Probe of another block");
+    // behind a network (agent_shift below 32, even 31) an Acquire may assume less than the link holds... or rather more
+    for shift in [31u32, 2] {
+        let mut c = cfg(Level::C, 8);
+        c.agent_shift = shift;
+        let mut t = T::new(c);
+        let mut q = t.m(A_ACQUIRE_BLOCK, 1, 0x40);
+        q.size = 3;
+        q.param = GROW_BTOT;
+        t.a(q);
+        assert_eq!(t.count(Rule::AcquireFromState), 0, "agent_shift {shift}: the Acquire assumed more than the link has");
+    }
+    let mut t = T::new(cfg(Level::C, 8));
+    let mut q = t.m(A_ACQUIRE_BLOCK, 1, 0x40);
+    q.size = 3;
+    q.param = GROW_BTOT;
+    t.a(q);
+    assert_eq!(t.count(Rule::AcquireFromState), 1, "one agent per link: exact");
+}

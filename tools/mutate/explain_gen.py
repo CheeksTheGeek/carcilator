@@ -146,6 +146,27 @@ e(A + "mod.rs", r"if self\.linewrap && n > 1 && n\.is_power_of_two\(\) \{", "EQU
   "for `n = 1` the branch gives `(start & !0) | ((start + i) & 0) = start`, the same as `start + i` for the only beat `i = 0` of a one-word burst (`i < n`): `n > 1` may be `n >= 1` or `n > 0`",
   r"cmp:>->>=@29|lit:1->0@32")
 
+# ---- tilelink/src/check.rs
+TL = "tilelink/src/check.rs"
+e(TL, r"Checker \{ cfg, violations: Vec::new\(\), stats: TlStats::default\(\)", "EQUIV",
+  "`in_reset` is read only as `in_reset && seen_reset` and `seen_reset` is false until a reset sample sets both: its initial value is never looked at. `seq` and `next_resp_seq` are used only through the order `s < next_resp_seq` of the sequence numbers of requests: numbers that start at 1 or at 2 are in the same order, and `next_resp_seq` is `max`-ed with the first `s` (>= 1) before it matters",
+  r"bool:true->false@110|lit:0->1@(314|332)")
+e(TL, r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants",
+  r"invert:.*")
+e(TL, r"^self\.stall = 0;", "EQUIV",
+  "`stall` is only incremented when a message is in flight and nothing moved, and a message is put in flight only by an accepted beat, which is progress and sets `stall = 0`; a stall value left by a reset (or set to 1 by the mutant) is therefore overwritten before any increment can use it",
+  r"delete:delete|lit:0->1@21", 247)
+e(TL, r"^self\.seq \+= 1;", "EQUIV",
+  "the sequence numbers only serve the order test `s < next_resp_seq`: counting by 2 instead of 1 keeps every order",
+  r"lit:1->2@(28|32)")
+e(TL, r"if \(from != have && !\(behind_network && from > have\)\) && !probing \{", "EQUIV",
+  "the clause `from > have` is evaluated under `from != have`: it differs from `from >= have` only for `from == have`, where the first conjunct is already false",
+  r"cmp:>->>=@72")
+e(TL, r"if s < self\.next_resp_seq \{", "EQUIV",
+  "`s == next_resp_seq` needs a second response to the request that set `next_resp_seq`: the first removes it from the in-flight table (`complete`), and the first beats of two responses to one request never overlap (one first beat per message, the next only after the last beat)",
+  r"cmp:<-><=@24")
+
 # ---- wishbone/src/check.rs
 W = "wishbone/src/check.rs"
 e(W, r"Checker \{ cfg, violations: Vec::new\(\), stats: WbStats::default\(\)", "EQUIV",

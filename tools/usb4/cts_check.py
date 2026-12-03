@@ -29,7 +29,7 @@ def main():
         tests |= set(re.findall(r'fn (\w+)\s*\(', open(f).read()))
     runs = open(os.path.join(ROOT, 'tools/usb4/run_all.sh')).read()
     run_fields = set()
-    for m in re.finditer(r'^\s*"base\|(?:PASS|FAIL:[A-Z0-9,-]+)\|([^|"]*)', runs, re.M):
+    for m in re.finditer(r'^\s*"(?:base|long)\|(?:PASS|FAIL:[A-Z0-9,-]+)\|([^|"]*)', runs, re.M):
         run_fields.add(m.group(1))
     err = []
     seen = set()

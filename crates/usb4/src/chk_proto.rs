@@ -4,6 +4,7 @@
 
 use crate::chk::Proto;
 use crate::dp;
+use crate::mutation::limu;
 use crate::nhi;
 use crate::net::Dir;
 use crate::pcie;
@@ -56,6 +57,9 @@ pub struct ProtoChk {
     e2e_limit: BTreeMap<(usize, Dir, u8), u32>,
     e2e_used: BTreeMap<(usize, Dir, u8), u32>,
     tmu: BTreeMap<usize, TmuSt>,
+    itp_last: BTreeMap<(usize, Dir, u8), u64>,
+    /// ITP Tunneled Packets seen (statistics).
+    pub itps: u64,
 }
 
 impl ProtoChk {
@@ -299,10 +303,32 @@ impl ProtoChk {
                 }
                 st.open = false;
             }
-            usb3::PDF_NDP | usb3::PDF_TP
-                if gen_t && p.payload.len() >= 16 => {
+            usb3::PDF_NDP | usb3::PDF_TP => {
+                if p.pdf == usb3::PDF_TP
+                    && let Some(itp) = usb3::itp_info(&p.payload, gen_t)
+                {
+                    self.itps += 1;
+                    if !itp.len_ok || itp.capture == 0 {
+                        self.itp_last.remove(&key);
+                        f.push((Rule::ItpFormat, format!("ITP Tunneled Packet of {} bytes (Length {:02x}h wanted) with TMU Time Capture {}", p.payload.len(), usb3::itp_len(gen_t), itp.capture)));
+                    } else {
+                        // CTS TD 9.010 step 6: 125 us +/- 1 us between consecutive ITPs (Delta is 0 as the Host Controller sends it; a packet with a Delta is not judged)
+                        let last = self.itp_last.insert(key, itp.capture);
+                        if itp.delta == 0
+                            && let Some(l) = last
+                        {
+                            let (want, tol) = (limu("U_itp", 125_000), limu("U_itp_tol", 1_000));
+                            let d = itp.capture.wrapping_sub(l);
+                            if d < want.saturating_sub(tol) || d > want + tol {
+                                f.push((Rule::ItpInterval, format!("ITP TMU Time Capture {d} ns after the previous one (125000 +/- {tol} ns)")));
+                            }
+                        }
+                    }
+                }
+                if gen_t && p.payload.len() >= 16 {
                     Self::gent(p, f);
                 }
+            }
             _ => {}
         }
     }

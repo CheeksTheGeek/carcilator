@@ -122,6 +122,68 @@ impl W {
         }
     }
 
+    /// Feed what the Host Interface did (Memory BAR accesses, interrupt causes and messages, in order) to the checker.
+    pub fn nhi_flush(&mut self, r: &mut usb4::nhi_regs::NhiRegs) {
+        use usb4::nhi_regs::Ev;
+        for e in r.log.drain(..) {
+            match e {
+                Ev::Bar(b) => self.c.nhi_bar(b.t, b.write, b.off, b.val),
+                Ev::Cause(t, c) => self.c.nhi_cause(t, c as usize),
+                Ev::Irq(t, v) => self.c.nhi_irq(t, v as usize),
+            }
+        }
+    }
+
+    pub fn nhi_wr(&mut self, r: &mut usb4::nhi_regs::NhiRegs, off: u32, v: u32) {
+        self.step(1);
+        r.write(self.t, off, v);
+        self.nhi_flush(r);
+    }
+
+    pub fn nhi_rd(&mut self, r: &mut usb4::nhi_regs::NhiRegs, off: u32) -> u32 {
+        self.step(1);
+        let v = r.read(self.t, off);
+        self.nhi_flush(r);
+        v
+    }
+
+    /// `us` microseconds pass.
+    pub fn nhi_wait(&mut self, r: &mut usb4::nhi_regs::NhiRegs, us: u64) {
+        self.step(us);
+        r.tick(self.t);
+        self.nhi_flush(r);
+        self.c.advance(self.t);
+    }
+
+    /// A Read Request of the Router Configuration Space answered with `data`.
+    pub fn router_read(&mut self, path: &[u8], addr: u16, data: Vec<u32>, sn: u8) {
+        let route = Route::to_router(path);
+        let size = data.len() as u8;
+        self.hi(Dir::Down, &Ctrl { route, body: Body::ReadReq { addr, size, adp: 0, cs: Cs::Router, sn } });
+        self.hi(Dir::Up, &Ctrl { route: route.response(), body: Body::ReadResp { addr, size, adp: 1, cs: Cs::Router, sn, data } });
+    }
+
+    /// A Write Request of the Adapter Configuration Space and its Write Response.
+    pub fn adp_write(&mut self, path: &[u8], a: u8, addr: u16, data: Vec<u32>, sn: u8) {
+        let route = Route::to_router(path);
+        let size = data.len() as u8;
+        self.hi(Dir::Down, &Ctrl { route, body: Body::WriteReq { addr, size, adp: a, cs: Cs::Adapter, sn, data } });
+        self.hi(Dir::Up, &Ctrl { route: route.response(), body: Body::WriteResp { addr, size, adp: a, cs: Cs::Adapter, sn } });
+    }
+
+    /// A Read Request of the Adapter Configuration Space answered with `data`.
+    pub fn adp_read(&mut self, path: &[u8], a: u8, addr: u16, data: Vec<u32>, sn: u8) {
+        let route = Route::to_router(path);
+        let size = data.len() as u8;
+        self.hi(Dir::Down, &Ctrl { route, body: Body::ReadReq { addr, size, adp: a, cs: Cs::Adapter, sn } });
+        self.hi(Dir::Up, &Ctrl { route: route.response(), body: Body::ReadResp { addr, size, adp: a, cs: Cs::Adapter, sn, data } });
+    }
+
+    /// The Connection Manager reads ADP_CS_2 of Adapter `a` (so the checker learns its type).
+    pub fn adp_kind(&mut self, path: &[u8], a: u8, kind: usb4::cfg::Kind, sn: u8) {
+        self.adp_read(path, a, adp::CS_2 as u16, vec![kind.type_reg()], sn);
+    }
+
     pub fn path_write(&mut self, path: &[u8], a: u8, hop: u8, e: &PathEntry, sn: u8) {
         let route = Route::to_router(path);
         let d = e.dws().to_vec();

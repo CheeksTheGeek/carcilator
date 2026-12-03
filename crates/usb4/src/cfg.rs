@@ -228,9 +228,27 @@ pub mod usb3 {
     pub const CS_1: usize = 1;
     pub const CS_2: usize = 2;
     pub const CS_3: usize = 3;
+    pub const CS_4: usize = 4;
     pub const LEN: usize = 5;
     pub const VALID: u32 = 1 << 30;
     pub const PE: u32 = 1 << 31;
+    /// ADP_USB3_GX_CS_1 bit 31: Host Controller Ack; bits 11:0 / 23:12 Consumed Upstream / Downstream Bandwidth.
+    pub const HCA: u32 = 1 << 31;
+    /// ADP_USB3_GX_CS_2 bit 31: Connection Manager Request; bits 11:0 / 23:12 Allocated Upstream / Downstream Bandwidth.
+    pub const CMR: u32 = 1 << 31;
+    pub const BW_MASK: u32 = 0xff_ffff;
+    /// ADP_USB3_GX_CS_4 bits 18:12: Maximum Supported Link Rate (0: 10 Gbps, 1: 20 Gbps).
+    pub fn max_rate(cs4: u32) -> u8 {
+        ((cs4 >> 12) & 0x7f) as u8
+    }
+    /// Bytes per 1 ms USB3 frame a value of the bandwidth fields stands for: `units * 512 * 2^scale` (Table 8-14).
+    pub fn bytes_per_ms(units: u32, scale: u32) -> u64 {
+        (units as u64 * 512) << (scale & 0x3f)
+    }
+    /// The Link bandwidth in bytes per 1 ms frame of a Maximum Supported Link Rate value: 10 Gbps = 1 250 000, 20 Gbps = 2 500 000 ("defined here": the raw Link rate).
+    pub fn rate_bytes_per_ms(rate: u8) -> u64 {
+        if rate == 0 { 1_250_000 } else { 2_500_000 }
+    }
 }
 
 pub mod dpa {
@@ -246,6 +264,15 @@ pub mod dpa {
     pub const CS_9: usize = 9;
     pub const CS_13: usize = 13;
     pub const LEN: usize = 14;
+    /// DP_STATUS (ADP_DP_CS_6): Allocated BW in bits 31:24 (Connection Manager, 10.7.3).
+    pub const STATUS: usize = 6;
+    /// ADP_DP_CS_2 of a DP IN Adapter: CM Ack bit 10, Granularity 12:11, Group_ID 15:13, CM BW Allocation Mode Support bit 20, Estimated BW 31:24.
+    pub const ACK: u32 = 1 << 10;
+    pub const CMMS: u32 = 1 << 20;
+    pub const GR_SHIFT: u32 = 11;
+    /// ADP_DP_CS_8: Requested BW 7:0, DPTX BW Allocation Mode Enable bit 30, DPTX Req bit 31.
+    pub const DPME: u32 = 1 << 30;
+    pub const DR: u32 = 1 << 31;
     pub const AE: u32 = 1 << 30;
     pub const VE: u32 = 1 << 31;
 }
@@ -306,6 +333,8 @@ pub struct AdpParams {
     pub max_out_hopid: u8,
     pub total_buffers: u16,
     pub counter_sets: u16,
+    /// The Adapter belongs to a Host Router (the USB3 bandwidth fields are hardwired to 0 in a Device Router, 9.1.2).
+    pub host: bool,
 }
 
 /// Build an Adapter Configuration Space (basic registers and capabilities).
@@ -379,12 +408,25 @@ pub fn adapter_space(p: &AdpParams) -> Space {
             Kind::DpIn | Kind::DpOut | Kind::DpOutAux => {
                 s.regs[adp::CAPS] = id << 8;
                 s.set_acc(adp::CAPS + dpa::CS_0, dpa::AE | dpa::VE | (0x7f << 16), 0, 0);
+                if p.kind == Kind::DpIn {
+                    // the Connection Manager's bandwidth management fields (10.7.3, Table 8-16)
+                    s.set_acc(adp::CAPS + dpa::CS_2, 0x7 | 8 | (7 << 7) | dpa::ACK | (3 << dpa::GR_SHIFT) | (7 << 13) | (0xf << 16) | dpa::CMMS | (0xff << 24), 0, 0);
+                    s.set_acc(adp::CAPS + dpa::STATUS, 0xff << 24, 0, 0);
+                }
                 s.regs[adp::CAPS + dpa::CS_1] = 8 | (8 << 11);
             }
             _ => {
                 s.regs[adp::CAPS] = id << 8;
                 s.set_acc(adp::CAPS + usb3::CS_0, usb3::VALID | usb3::PE, 0, 0);
-                s.set_acc(adp::CAPS + usb3::CS_2, (0xfff << 12) | (1 << 31), 0, 0);
+                if matches!(p.kind, Kind::Usb3GxDown | Kind::Usb3GxUp) {
+                    // Maximum Supported Link Rate 1: 20 Gbps (Gen 2 aggregated), read only (Table 8-14)
+                    s.regs[adp::CAPS + usb3::CS_4] = 1 << 12;
+                }
+                if matches!(p.kind, Kind::Usb3GxDown) && p.host {
+                    // 9.1.2: the Connection Manager writes Scale, the Allocated Upstream / Downstream Bandwidth and the Request bit; Consumed Bandwidth and the Ack bit are read only
+                    s.set_acc(adp::CAPS + usb3::CS_2, usb3::BW_MASK | usb3::CMR, 0, 0);
+                    s.set_acc(adp::CAPS + usb3::CS_3, 0x3f, 0, 0);
+                }
             }
         }
     }

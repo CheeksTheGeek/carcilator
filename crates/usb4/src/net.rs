@@ -44,6 +44,10 @@ pub struct Domain {
     /// Every Control Packet at the boundary to the Connection Manager (`Down`: from it, `Up`: to it) and Link up / down events, for the checker.
     pub hi_log: Vec<(Ps, Dir, Vec<u32>)>,
     pub link_log: Vec<(Ps, usize, bool)>,
+    /// PCIe Wake events injected at the Upstream PCIe Adapter of a Router: (time, TopologyID).
+    pub wake_log: Vec<(Ps, u64)>,
+    /// What the DPTX behind a DP IN Adapter did: (time, TopologyID, Adapter Number, event).
+    pub dptx_log: Vec<(Ps, u64, u8, crate::chk_ext::DptxEvent)>,
     /// Fault injection: flip these header bits (mask) of the next `n` packets sent by `(router, adapter)`.
     pub corrupt: Option<(usize, u8, u32, u32)>,
     /// Drop the next `n` packets sent by `(router, adapter)` when the HopID is `hop` (a lost packet, to exercise credit sync).
@@ -54,7 +58,7 @@ impl Domain {
     pub fn new(host: RouterSpec) -> Domain {
         let mut host = host;
         host.host = true;
-        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], hi_log: vec![], link_log: vec![], corrupt: None, lose: None }
+        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], hi_log: vec![], link_log: vec![], wake_log: vec![], dptx_log: vec![], corrupt: None, lose: None }
     }
 
     /// Plug a Device Router into Lane 0 Adapter `dfp` (an Adapter Number) of Router `parent`; returns its index. The Link reaches CL0 in both Routers.
@@ -152,6 +156,27 @@ impl Domain {
         }
     }
 
+    /// The DPTX behind DP IN Adapter `adp` of Router `router` enables DP BW Allocation Mode.
+    pub fn dptx_enable(&mut self, router: usize, adp: u8) {
+        let topo = self.routers[router].topo();
+        self.dptx_log.push((self.now, topo, adp, crate::chk_ext::DptxEvent::Enable));
+        self.routers[router].dptx_enable(adp);
+    }
+
+    /// The DPTX behind DP IN Adapter `adp` of Router `router` writes REQUESTED_BW.
+    pub fn dptx_request(&mut self, router: usize, adp: u8, units: u8) {
+        let topo = self.routers[router].topo();
+        self.dptx_log.push((self.now, topo, adp, crate::chk_ext::DptxEvent::Request(units)));
+        self.routers[router].dptx_request(adp, units);
+    }
+
+    /// A PCIe Wake event from the PCIe device behind Router `router`.
+    pub fn pcie_wake(&mut self, router: usize) {
+        let topo = self.routers[router].topo();
+        self.wake_log.push((self.now, topo));
+        self.routers[router].pcie_wake();
+    }
+
     /// The Connection Manager sends a Control Packet into the Host Interface Adapter of the Host Router.
     pub fn cm_send(&mut self, c: &Ctrl) {
         let up = self.routers[0].upstream;
@@ -185,6 +210,8 @@ impl Domain {
             Link(usize, bool),
             Wire(&'a Wire),
             Hi(Dir, &'a [u32]),
+            Wake(u64),
+            Dptx(u64, u8, crate::chk_ext::DptxEvent),
         }
         let mut ev: Vec<(Ps, u8, E)> = vec![];
         for (t, l, up) in &self.link_log {
@@ -196,12 +223,20 @@ impl Domain {
         for (t, d, w) in &self.hi_log {
             ev.push((*t, 2, E::Hi(*d, w)));
         }
+        for (t, topo) in &self.wake_log {
+            ev.push((*t, 3, E::Wake(*topo)));
+        }
+        for (t, topo, a, e) in &self.dptx_log {
+            ev.push((*t, 3, E::Dptx(*topo, *a, *e)));
+        }
         ev.sort_by_key(|e| (e.0, e.1));
         for (t, _, e) in ev {
             match e {
                 E::Link(l, up) => chk.link_active(t, l, up),
                 E::Wire(w) => chk.pkt(t, w.link, w.dir, &w.dws),
                 E::Hi(d, w) => chk.hi(t, d, w),
+                E::Wake(topo) => chk.wake_event(t, topo),
+                E::Dptx(topo, a, e) => chk.dptx_event(t, topo, a, e),
             }
         }
         chk.finish(self.now);

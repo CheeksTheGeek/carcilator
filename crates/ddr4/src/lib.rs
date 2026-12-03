@@ -20,6 +20,9 @@ pub mod pins;
 pub mod rules;
 pub mod spec;
 pub mod speedbin;
+pub mod stack;
+#[rustfmt::skip]
+pub mod stack_gen;
 pub mod timing;
 
 pub use command::{BurstSel, CaFrame, Command};

@@ -1,0 +1,116 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-4-1B for internal use; the specification itself is not reproduced.
+unresolved = [
+  "tCCD_dlr = max(4 nCK, X ns) between RD/RD and WR/WR of different logical ranks; the grade of the operating clock is the slowest listed one whose tCK(avg)min is not above the clock period (a clock slower than DDR4-1600 uses the DDR4-1600 value): defined here.",
+  "The specification gives no logical-rank-to-logical-rank read-to-write / write-to-read delay beyond the shared DQ bus rules of the planar device; the stack checks only tCCD_dlr between column commands (extended tZQinit / tZQCS are TBD in the specification).",
+  "The 16 Gb tRFC_dlr column follows the planar tRFC option (Options.trfc_option): Default = 190/120/90 ns, Optional = 120/90/55 ns (Table 19, 16 Gb Default / Optional columns).",
+  "Chip ID C[2:0]: 2H uses C0, 4H C0-C1, 8H C0-C2 (Table 1); a chip ID of a logical rank beyond the stack height is reported as CID(range) (defined here: the unconnected pins are tied low).",
+  "One CKE, ODT and CS_n serve the whole stack: self refresh and power down apply to all logical ranks together (\u00a74.4, \u00a74.6), a REF with CS_n low goes to the one rank selected by C[2:0]; other commands may go to other logical ranks inside tRFC_dlr (\u00a74.4).",
+]
+
+[meta]
+source = "JESD79-4-1B (3D stacked DDR4)"
+note = "tRFC_slr = tRFC of the planar device of the logical rank density (\u00a74.4)"
+
+[[tccd_dlr]]
+rate = 1600
+tck_min_ps = 1250
+ns_ps = 5000
+nck_min = 4
+src = "JESD79-4-1B Table 15 (p.17)"
+
+[[tccd_dlr]]
+rate = 1866
+tck_min_ps = 1071
+ns_ps = 4284
+nck_min = 4
+src = "JESD79-4-1B Table 15 (p.17)"
+
+[[tccd_dlr]]
+rate = 2133
+tck_min_ps = 937
+ns_ps = 3748
+nck_min = 4
+src = "JESD79-4-1B Table 16 (p.17)"
+
+[[tccd_dlr]]
+rate = 2400
+tck_min_ps = 833
+ns_ps = 3748
+nck_min = 4
+src = "JESD79-4-1B Table 16 (p.17)"
+
+[[tccd_dlr]]
+rate = 2666
+tck_min_ps = 750
+ns_ps = 3748
+nck_min = 4
+src = "JESD79-4-1B Table 17 (p.17)"
+
+[[tccd_dlr]]
+rate = 2933
+tck_min_ps = 682
+ns_ps = 3410
+nck_min = 4
+src = "JESD79-4-1B Table 17 (p.17)"
+
+[[tccd_dlr]]
+rate = 3200
+tck_min_ps = 625
+ns_ps = 3125
+nck_min = 4
+src = "JESD79-4-1B Table 18 (p.17)"
+
+[[trfc_dlr]]
+density_gb = 4
+option = 0
+ns = [90, 55, 40]
+src = "JESD79-4-1B Table 19 (p.19)"
+
+[[trfc_dlr]]
+density_gb = 8
+option = 0
+ns = [120, 90, 55]
+src = "JESD79-4-1B Table 19 (p.19)"
+
+[[trfc_dlr]]
+density_gb = 16
+option = 0
+ns = [190, 120, 90]
+src = "JESD79-4-1B Table 19 (p.19)"
+
+[[trfc_dlr]]
+density_gb = 16
+option = 1
+ns = [120, 90, 55]
+src = "JESD79-4-1B Table 19 (p.19)"
+
+[[scalar]]
+name = "tRRD_dlr"
+value = 4
+unit = "nCK"
+src = "JESD79-4-1B Tables 47-49 (pp.58-61): ACT to ACT of different logical ranks"
+
+[[scalar]]
+name = "tFAW_dlr"
+value = 16
+unit = "nCK"
+src = "JESD79-4-1B Tables 47-49 (pp.58-61): no more than four ACT to the whole 3DS in tFAW_dlr"
+
+[[org]]
+logical_ranks = 2
+chip_id_pins = 1
+cke = 1
+src = "JESD79-4-1B Table 1 (p.4)"
+
+[[org]]
+logical_ranks = 4
+chip_id_pins = 2
+cke = 1
+src = "JESD79-4-1B Table 1 (p.4)"
+
+[[org]]
+logical_ranks = 8
+chip_id_pins = 3
+cke = 1
+src = "JESD79-4-1B Table 1 (p.4)"
+

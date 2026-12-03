@@ -254,7 +254,7 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::GpfBarrier
         | Rule::GpfResponds
         | Rule::GpfNoCredit => ioneg::io_neg(rule),
-        Rule::SwForwardRoute | Rule::SwResponseTag | Rule::SwNoForwardMiss | Rule::SwCfgRoute => swneg::sw_neg(rule),
+        Rule::SwForwardRoute | Rule::SwResponseTag | Rule::SwNoForwardMiss | Rule::SwCfgRoute | Rule::SwMemRoute | Rule::SwMemMiss => swneg::sw_neg(rule),
         Rule::D2hReqOpcode
         | Rule::D2hRspOpcode
         | Rule::H2dReqOpcode

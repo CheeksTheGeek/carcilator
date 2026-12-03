@@ -120,6 +120,8 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-SW2 | SwResponseTag | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
 | CXL-SW3 | SwNoForwardMiss | 2.0 | - | - | 8.2.5.12.9 | 8.2.4.19.9 | 8.2.4.20.9 | 8.2.4.20.9 | 8.2.4.20.9 |
 | CXL-SW4 | SwCfgRoute | 2.0 | - | - | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 |
+| CXL-SW5 | SwMemRoute | 2.0 | - | - | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 |
+| CXL-SW6 | SwMemMiss | 2.0 | - | - | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 |
 | CXL-GP1 | GpfFormat | 2.0 | - | - | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 |
 | CXL-GP2 | GpfBarrier | 2.0 | - | - | 9.8.1 | 9.8.1 | - | - | 9.8.1 |
 | CXL-GP3 | GpfResponds | 3.0 | - | - | - | 9.8.2 | 9.8.2 | 9.8.2 | 9.8.2 |
@@ -212,7 +214,7 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 * 1.0: 45 rules
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 53 rules
+* 2.0: 55 rules
 * 3.0: 75 rules
 * 3.1: 12 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-XF17, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)

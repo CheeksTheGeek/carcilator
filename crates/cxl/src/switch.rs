@@ -130,6 +130,11 @@ impl SwChecker {
         SwChecker { r: Reporter::new(), sw: Switch { f: SwFaults::default(), ..sw }, pending: HashMap::new(), from_dsp: HashMap::new() }
     }
 
+    /// The Upstream Port's decoders as software programmed them (written through memory requests and committed).
+    pub fn program(&mut self, dec: Vec<SwDecoder>) {
+        self.sw.dec = dec;
+    }
+
     pub fn feed(&mut self, ev: SwEv) {
         match ev {
             SwEv::UspReq { tag, hpa } => {

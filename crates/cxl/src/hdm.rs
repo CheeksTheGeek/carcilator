@@ -303,6 +303,13 @@ impl CompRegs {
         self.dec[n].ctrl & C_COMMITTED != 0
     }
 
+    /// The registers of decoder `n` as programmed: Base, Size, Control and the 64 bits at offsets 14h / 18h (DPA Skip of a device, Target Port Identifier List of a switch:
+    /// byte i is the Port Number of interleave way i).
+    pub fn dec_view(&self, n: usize) -> (u64, u64, u32, u64) {
+        let d = &self.dec[n];
+        (d.base, d.size, d.ctrl, d.skip)
+    }
+
     /// Decode an HPA the way the device does: with the HDM decoders when HDM Decoder Enable is set, else with the DVSEC range.
     pub fn decode(&self, hpa: u64) -> (Decode, bool) {
         let enable = self.global & 2 != 0 && !self.f.enable_ignored;

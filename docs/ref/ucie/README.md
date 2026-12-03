@@ -70,16 +70,26 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   rule UC-PR2); the data path is the flit stream above. Management Transport: Management Port Messages (rule UC-MT1) and Management flits (flit type 10b, rule UC-MT2) are
   recognised and reported when sent without negotiation; the transport itself (8.1 / 8.2) is not implemented. CXL flit mapping: the CXL protocol identifiers appear in
   Table 3-4 and are recognised in `Hdr`; no CXL protocol traffic is generated (the owner's CXL lane may add it; nothing here depends on it).
+* **Register access over the sideband** (7.1.2, `d2d.rs`): the Adapter serves Configuration / Memory reads and writes of a 16-dword register file at register locator 0 (byte enables
+  honoured), answers everything else with an Unsupported Request completion carrying the request header, and originates its own accesses (tags 1..31, at most four
+  outstanding). The checker enforces tag uniqueness (UC-SB11), the completion form (UC-SB12), the response timeout (UC-SB14) and priority packets (UC-SB15); the reference module has its
+  own register file and requester, and fault runs 70..74 exercise each rule. Config accesses to the Adapter use the 8-bit-bus window only (offsets 0x00..0x3C).
+* **L1 / L2** (10.1.7, `phy.rs`): the RDI PM request / response / PMNAK handshake (1 us window before PMNAK is given), PM entry once both responses are through, L1 exit through
+  retraining (RDI Retrain, MBTRAIN.SPEEDIDLE) and L2 exit through RESET. Covered between Rust dies in `tests/clean.rs` (`l1_*`, `l2_*`, checker clean); the reference module does not
+  implement PM and the Carcilator runs do not enter L1 / L2.
+* **Raw and 68B formats** (`fmt2.rs`, `tests/formats.rs`): Format 1 (identity), Format 2 header with Retry (Table 3-3), CRC over bytes 0..65, stack and protocol identifier encodings,
+  the PDS token rules of 3.3.2.1 (2-of-4, 2-of-2 and 3-of-4 thresholds, padding to 256B, zero body). These are encode/decode models with known-answer and negative tests; they are
+  **not** connected to the Link, the checker or the reference module, so no flits of these formats cross the pins in any run.
 * **RDI / FDI** (`ifc.rs`): state status arcs of Figure 10-6 (rules UC-RD1 / UC-FD1), the Reset to Active entry rule (UC-RD2), `lp_irdy` / `pl_trdy` gating (UC-RD3, UC-RD4), PM entry
   (UC-RD5), the Rx_active_req / Rx_active_sts handshake and FDI Active entry (UC-FD2, UC-FD3). The die models derive the interface signals (`Adapter::rdi_sample`, `fdi_sample`;
   the reference module exports them on `mon_ifc`).
 
 ## 5. Runs
 
-`tools/ucie/run_all.sh` builds 8 testbenches and runs 56 runs; each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
+`tools/ucie/run_all.sh` builds 8 testbenches and runs 76 runs (47 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
 
 * `quick`: the reference module trains with the Rust die (sideband init, MBINIT, MBTRAIN, LINKINIT, ACTIVE), parameter exchange and FDI bring-up, then 200 payload flits each way;
-  a run with bit errors injected on the line in both directions (CRC errors, Naks, replays, no data lost); 41 fault runs of the module (section 6 table).
+  a run with bit errors injected on the line in both directions (CRC errors, Naks, replays, no data lost); the fault runs of the module (section 6 table).
 * `ctr` (counter chunks instead of flits), `cont` (continuous clock), `rev` (lane-reversed board: REVERSALMB on both dies), `g4` (4 GT/s only), `spec` (the specification timers:
   4 ms RESET, 1 ms patterns, 8 ms timeouts).
 * `advrep` / `advrev`: two Rust dies as an x64 Advanced Package link (self mode of the foreign module) with a failed lane (TD_P[5] / TD_P[7]) that is repaired onto TRD_P[0], with and
@@ -94,7 +104,7 @@ modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface r
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard
 x16 / x8 and Advanced x64 / x32 packages, strobe and continuous clock, straight and reversed boards, repair, degrade, flits with retry).
 
-Fault runs of the reference module (`+FAULT=n`, header of `ucie_die.sv`): SB 5, 6, 8, 9, 10, 2, 1, 3, 4; LT 6, 9, 3; PN 1, 3, 4, 2; MB 1, 4, 2, 3, 6, 7; TR 1 .. 4; AD 1, 2, 3, 4, 6, 7;
+Fault runs of the reference module (`+FAULT=n`, header of `ucie_die.sv`): SB 5, 6, 8, 9, 10, 2, 1, 3, 4, 11, 12, 14, 15; LT 6, 9, 3; PN 1, 3, 4, 2; MB 1, 4, 2, 3, 6, 7; TR 1 .. 4; AD 1, 2, 3, 4, 6, 7;
 PR 1, 2; MT 2; AD 5 (with a line error); RD 2, 3, 4; FD 2, 3, 1. Not run under Carcilator (negatives only): UC-SB11 .. SB15 (register access and priority packets, the models send
 none), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1 ..
 LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
@@ -110,8 +120,8 @@ Multi-module links (4.7), retimers (1.3, Retimer credits, `{AdvCap}` Retimer bit
 equalisation, Vref, deskew, PI sweeps are handshakes only, the eye sweeps and Rx-initiated Data-to-Clock tests are recognised by the vocabulary but the models run only Tx-initiated
 point tests), sideband feature extensions (PMO, PSPT, L2SPD, MBTRAIN Stall: negotiated off), Advanced Package **clock / track / valid repair** (MBINIT.REPAIRCLK / REPAIRVAL run the
 single-round pattern check of the Standard Package flow on both packages; a failure goes to TRAINERROR, no `{REPAIRCLK apply repair}`), redundant sideband pair selection, runtime
-recalibration (4.6, TARR), L1 / L2 power states and their sideband handshakes (the Rust PHY stops at ACTIVE and PHYRETRAIN), the RDI stall and clock gating handshakes, the Sequence
-Number Handshake Phase, Raw Format, 68B Flit Format, Start Header and Latency-Optimized formats, Test flits (compliance mode only), the register blocks of chapter 9 (the compliance
+recalibration (4.6, TARR), L1 / L2 under Carcilator or in the SV module (Rust models only), the RDI stall and clock gating handshakes, the Sequence
+Number Handshake Phase, Raw and 68B Flit Formats on the pins (model only), stack multiplexing traffic, CXL flit mapping, the Management Transport (8.1 / 8.2), Start Header and Latency-Optimized formats, Test flits (compliance mode only), the register blocks of chapter 9 (the compliance
 registers of 9.5.4 are not implemented), rates other than 4 and 8 GT/s. Width degrade between **unequal** directions (one die degraded, the other not) is modelled for training only: the
 specification text on the width of the opposite direction (4.5.3.3.6 step 3) was read as "the Receiver follows the partner's code, the Transmitter its own"; data flows over such a
 link are not claimed.

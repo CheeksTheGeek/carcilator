@@ -35,7 +35,7 @@ def main():
             print('duplicate', sec, title)
             bad += 1
         seen.add((sec, title))
-        for item in cov.split(';'):
+        for item in re.split(r';(?=(?:rule|test|run|na):)', cov):
             kind, _, arg = item.partition(':')
             if kind == 'rule':
                 ok = arg in rules

@@ -82,3 +82,20 @@ fn the_clock_repair_pattern_is_quiet_for_16_ui() {
     assert_eq!(tx_fault(|f| f.clk_iter = 47), Vec::<&str>::new());
     assert_eq!(tx_fault(|f| f.clk_iter = 46), vec!["UC-TR1"]);
 }
+
+#[test]
+fn words_closer_than_3_ui_are_judged_by_their_length_and_gap_only() {
+    // a 64 UI word followed by another within 2 UI is a gap violation and not a length violation (the length check at the start of the next word)
+    assert_eq!(gap_run(2), vec!["UC-SB2"]);
+    // a 62 UI word followed within 2 UI is both
+    let mut s = Syn::new();
+    s.state(10, 0, S_SBINIT, false);
+    s.word(100, 0, sb::PATTERN, 2).word(100 + 640 + 20, 0, sb::PATTERN, 32);
+    s.tweak(|t, i, d| {
+        if i == 0 && (100 + 620..100 + 640).contains(&t) {
+            d.sb_ck = ucie::pins::Level::Lo;
+        }
+    });
+    let ids = s.run(3000);
+    assert!(ids.contains(&"UC-SB1") && ids.contains(&"UC-SB2"), "{ids:?}");
+}

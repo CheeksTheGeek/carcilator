@@ -267,6 +267,11 @@ impl Traffic {
         }
     }
 
+    /// Per plan: id, packets sent / received per direction and packets still expected (a diagnostic of a run that does not finish).
+    pub fn status(&self) -> String {
+        self.active.iter().map(|a| format!("plan{}[sent={:?} got={:?} expect={:?} done={}]", a.plan.id, a.sent, a.got, a.expect.iter().map(|q| q.len()).collect::<Vec<_>>(), a.signalled)).collect::<Vec<_>>().join(" ")
+    }
+
     pub fn take_done(&mut self) -> Vec<u32> {
         let mut v = vec![];
         for a in self.active.iter_mut() {

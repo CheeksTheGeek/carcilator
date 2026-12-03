@@ -2,7 +2,7 @@
 //! MRCD DCA scrambler LFSR and DCA bus CRC against the numbers of JESD82-542 (Table 17: the first 32 scrambler outputs; 3.7.1: the terms of
 //! the CRC8 D64 logic equation).
 
-use ddr5mod::mrdimm::{Scrambler, crc8_d64, lfsr_next};
+use ddr5mod::mrdimm::{CsMode, MdbCmd, Scrambler, crc8_d64, cs_mode, lfsr8_next, lfsr_next, mdb_bcom_decode, ranks_per_pseudo_channel, rank_mode_qcs};
 
 /// JESD82-542 Table 17, the LFSR output bits [15:0] for "Default" (all ones) and +1 ... +32.
 const TABLE17: [u16; 33] = [
@@ -62,4 +62,58 @@ fn crc8_matches_the_terms_of_the_specs_logic_equation() {
     // linearity (the CRC of an XOR is the XOR of the CRCs)
     let (a, b) = (0x0123_4567_89AB_CDEFu64, 0xFEDC_BA98_7654_3210u64);
     assert_eq!(crc8_d64(a ^ b), crc8_d64(a) ^ crc8_d64(b));
+}
+
+#[test]
+fn table_7_cs_modes_and_table_8_rank_mapping() {
+    // Table 7: RW09[2], PG70RW60[3], ranks per pseudo-channel, DRAM width
+    assert_eq!(cs_mode(false, false, false), Some(CsMode::A));
+    assert_eq!(cs_mode(false, false, true), Some(CsMode::A));
+    assert_eq!(cs_mode(false, true, false), Some(CsMode::B));
+    assert_eq!(cs_mode(true, true, true), Some(CsMode::C));
+    assert_eq!(cs_mode(false, true, true), Some(CsMode::D));
+    assert_eq!(cs_mode(true, false, true), None);
+    assert_eq!(cs_mode(true, true, false), None);
+    assert_eq!([CsMode::A, CsMode::B, CsMode::C, CsMode::D].map(ranks_per_pseudo_channel), [1, 2, 1, 2]);
+    // Table 8: CA13 of the first UI selects QACS (0) or QBCS (1); DCS0_n -> rank 0 / 2, DCS1_n -> rank 1 / 3
+    assert_eq!(rank_mode_qcs(false, 0), (0, 0, 0));
+    assert_eq!(rank_mode_qcs(false, 1), (0, 1, 1));
+    assert_eq!(rank_mode_qcs(true, 0), (1, 0, 2));
+    assert_eq!(rank_mode_qcs(true, 1), (1, 1, 3));
+}
+
+#[test]
+fn table_17_bcom_commands_of_the_mdb() {
+    use MdbCmd::*;
+    // 1st cycle encoding, 2nd cycle encoding, command, total length (nBCK)
+    for (f, s, want, len) in [
+        (0b000, 0b111, Wr, Some(2)),
+        (0b010, 0b000, Wr, Some(2)),
+        (0b001, 0b101, Rd, Some(2)),
+        (0b011, 0b010, Rd, Some(2)),
+        (0b100, 0b000, Mrw, Some(8)),
+        (0b100, 0b011, Mrw, Some(8)),
+        (0b100, 0b100, Mrr, Some(5)),
+        (0b100, 0b111, Mrr, Some(5)),
+        (0b101, 0b001, Sre, Some(2)),
+        (0b101, 0b110, Rfu, None),
+        (0b110, 0b101, Mpc, Some(4)),
+        (0b111, 0b000, Nop, Some(1)),
+    ] {
+        assert_eq!(mdb_bcom_decode(false, f, s), (want, len), "{f:03b} {s:03b}");
+    }
+    assert_eq!(mdb_bcom_decode(true, 0b101, 0), (Des, Some(1)));
+}
+
+#[test]
+fn eight_bit_dfe_lfsr_has_period_255() {
+    // x^8 + x^6 + x^5 + x^4 + 1 is primitive: every nonzero state is visited once before the seed comes back
+    let mut s = 1u8;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..255 {
+        assert!(seen.insert(s), "state {s:#04x} repeated early");
+        s = lfsr8_next(s);
+    }
+    assert_eq!(s, 1);
+    assert_eq!(lfsr8_next(0), 0);
 }

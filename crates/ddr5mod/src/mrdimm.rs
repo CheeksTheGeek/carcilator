@@ -156,3 +156,79 @@ pub fn crc8_d64(d: u64) -> u8 {
     }
     c
 }
+
+/// The 8-bit per-pin Galois LFSR of the DCA DFE training in rank mode (542 4.4.1.1, Figure 71: x^8 + x^6 + x^5 + x^4 + 1): the same
+/// convention as `lfsr_next` (shift right, the bit shifted out feeds taps 7, 5, 4 and 3, mask 0xB8). Its period is 255.
+pub fn lfsr8_next(s: u8) -> u8 {
+    (s >> 1) ^ if s & 1 == 1 { 0xB8 } else { 0 }
+}
+
+/// CS Configuration modes of the MRCD in mux mode (542 / 543 Table 7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CsMode {
+    A,
+    B,
+    C,
+    D,
+}
+
+/// Table 7: the CS mode from RW09[2] (DCS1 / QCS1 disable), PG70RW60[3] and the DRAM width (mode B is x4, mode D is x8 with two ranks per
+/// pseudo-channel); `None` for the combination the table does not list (RW09[2] = 1 with PG70RW60[3] = 0, or mode C with x4).
+pub fn cs_mode(rw09_2: bool, pg70rw60_3: bool, x8: bool) -> Option<CsMode> {
+    match (rw09_2, pg70rw60_3, x8) {
+        (false, false, _) => Some(CsMode::A),
+        (false, true, false) => Some(CsMode::B),
+        (false, true, true) => Some(CsMode::D),
+        (true, true, true) => Some(CsMode::C),
+        _ => None,
+    }
+}
+
+/// Table 7: ranks per pseudo-channel of a CS mode.
+pub fn ranks_per_pseudo_channel(m: CsMode) -> u8 {
+    match m {
+        CsMode::A | CsMode::C => 1,
+        CsMode::B | CsMode::D => 2,
+    }
+}
+
+/// Table 8 (rank mode): the CS output and the rank for the input CA13 of the first UI and the input CS (`dcs` 0 = DCS0_n, 1 = DCS1_n):
+/// (sub-channel output 0 = QACS / 1 = QBCS, CS index, rank number).
+pub fn rank_mode_qcs(ca13: bool, dcs: usize) -> (u8, u8, u8) {
+    let d = (dcs & 1) as u8;
+    (u8::from(ca13), d, 2 * u8::from(ca13) + d)
+}
+
+/// The data buffer control bus commands of the MDB (552 / 553 Table 17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MdbCmd {
+    Wr,
+    Rd,
+    Mrw,
+    Mrr,
+    Sre,
+    Rfu,
+    Mpc,
+    Nop,
+    Des,
+}
+
+/// Table 17: the command and its total length in BCK cycles (`None` for the reserved encoding) from BCS_n (`bcs_high` = deselect) and the
+/// BCOM[2:0] encodings of the first and the second cycle (the second matters for MRW / MRR / SRE / RFU only).
+pub fn mdb_bcom_decode(bcs_high: bool, first: u8, second: u8) -> (MdbCmd, Option<u8>) {
+    if bcs_high {
+        return (MdbCmd::Des, Some(1));
+    }
+    match first & 7 {
+        0 | 2 => (MdbCmd::Wr, Some(2)),
+        1 | 3 => (MdbCmd::Rd, Some(2)),
+        4 => {
+            if second & 4 == 0 { (MdbCmd::Mrw, Some(8)) } else { (MdbCmd::Mrr, Some(5)) }
+        }
+        5 => {
+            if second & 4 == 0 { (MdbCmd::Sre, Some(2)) } else { (MdbCmd::Rfu, None) }
+        }
+        6 => (MdbCmd::Mpc, Some(4)),
+        _ => (MdbCmd::Nop, Some(1)),
+    }
+}

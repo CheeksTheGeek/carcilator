@@ -56,9 +56,10 @@ classify() { # log expect build
   fi
   if [ "$b" = rdimm ] || [ "$b" = cudimm ]; then
     local tag=${b^^}
+    # the DRAM models must end clean in every module run, also in the fault runs (their defects sit on paths the DRAMs do not use): no other rule
+    grep -q "^DDR5 VIOLATIONS: 0" "$log" || { echo "the DRAM models did not report DDR5 VIOLATIONS: 0"; return; }
     if [ "$exp" = PASS ]; then
       grep -q "^MOD $tag: PASS" "$log" || { echo "the module run did not pass its data checks"; return; }
-      if grep -q "^DDR5 VIOLATIONS: [1-9]" "$log"; then echo "the DRAM models reported violations"; return; fi
     fi
   fi
   case "$exp" in

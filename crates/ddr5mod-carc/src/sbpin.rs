@@ -149,7 +149,7 @@ impl Foreign for SbTarget {
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = time_ps(io, self.unit_fs) as i64;
+        let t = time_ps(io, self.unit_fs);
         let b = plane(io, self.ports[5]);
         self.dev.stim(t, u64::from(b.val & !b.unk));
         let d = self.dev.eval(t, Pins { scl: level(io, self.ports[1]), sda: level(io, self.ports[2]) });
@@ -211,7 +211,7 @@ impl Foreign for SbController {
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = time_ps(io, self.unit_fs) as i64;
+        let t = time_ps(io, self.unit_fs);
         if !self.started {
             self.started = true;
             self.ctl.extend(self.scen.ops.clone());
@@ -274,7 +274,7 @@ impl Foreign for SbMonitor {
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
-        let t = time_ps(io, self.unit_fs) as i64;
+        let t = time_ps(io, self.unit_fs);
         let (scl, sda) = (level(io, self.ports[1]), level(io, self.ports[2]));
         let drv = |oe: usize, o: usize| Drv { oe: plane(io, oe).val & 1 != 0 && plane(io, oe).unk & 1 == 0, v: level(io, o) };
         let (h, d) = (drv(self.ports[3], self.ports[4]), drv(self.ports[5], self.ports[6]));

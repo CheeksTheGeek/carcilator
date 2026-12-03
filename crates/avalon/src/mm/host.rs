@@ -128,9 +128,8 @@ pub struct Host {
     exp_reads: VecDeque<ExpRead>,
     fixed: VecDeque<FixedRead>,
     exp_writes: VecDeque<(u8, u64)>,
-    /// wait state run (allowance accounting) and cycles to stay idle
+    /// wait state run (allowance accounting)
     run: u32,
-    idle: bool,
     /// the first cycle of a command was presented (drop `beginbursttransfer` after it)
     first_cycle: bool,
     /// RMW: data read, to build the write
@@ -145,7 +144,7 @@ pub struct Host {
 impl Host {
     pub fn new(cfg: HostCfg) -> Self {
         let rng = Rng::new(cfg.seed);
-        Host { sig: AvM::default(), ignore_accept: false, keep_results: false, results: VecDeque::new(), cfg, rng, shadow: Memory::new(), queue: VecDeque::new(), generated: 0, cur: None, exp_reads: VecDeque::new(), fixed: VecDeque::new(), exp_writes: VecDeque::new(), run: 0, idle: false, first_cycle: false, rmw_val: None, burst_hold: (0, 0), errors: Vec::new(), stats: HostStats::default(), cycle: 0 }
+        Host { sig: AvM::default(), ignore_accept: false, keep_results: false, results: VecDeque::new(), cfg, rng, shadow: Memory::new(), queue: VecDeque::new(), generated: 0, cur: None, exp_reads: VecDeque::new(), fixed: VecDeque::new(), exp_writes: VecDeque::new(), run: 0, first_cycle: false, rmw_val: None, burst_hold: (0, 0), errors: Vec::new(), stats: HostStats::default(), cycle: 0 }
     }
 
     pub fn push(&mut self, op: AvOp) {
@@ -255,7 +254,7 @@ impl Host {
                 } else {
                     m.write = true;
                     m.lock = false;
-                    let v = self.rmw_val.clone().unwrap_or_else(|| vec![0; c.data_bytes]);
+                    let v = self.rmw_val.clone().expect("the write of a read-modify-write waits for the data of its read");
                     m.writedata = v.iter().enumerate().map(|(i, b)| b ^ (*k >> (8 * (i % 8))) as u8).collect();
                     first = true;
                 }
@@ -352,7 +351,6 @@ impl Host {
             self.fixed.clear();
             self.exp_writes.clear();
             self.run = 0;
-            self.idle = false;
             return;
         }
         self.cycle += 1;
@@ -394,7 +392,9 @@ impl Host {
             if self.keep_results {
                 self.results.push_back(AvResult { tag: f.tag, resp: s.response, data: vec![s.readdata.clone()] });
             }
-            if self.cur.as_ref().is_some_and(|k| matches!(k.op, AvOp::Rmw { .. }) && k.rmw_read_done && self.rmw_val.is_none()) {
+            // the locked read of a read-modify-write is the last read accepted (its write follows it), so its data is the one that leaves `fixed` empty;
+            // the data of an earlier read still in flight is not the value to modify (AV 3.2 lock: the write modifies what the locked read returned)
+            if self.fixed.is_empty() && self.cur.as_ref().is_some_and(|k| matches!(k.op, AvOp::Rmw { .. }) && k.rmw_read_done && self.rmw_val.is_none()) {
                 self.rmw_val = Some(s.readdata.clone());
             }
         }
@@ -481,7 +481,6 @@ impl Host {
         // after an accepted command: the cycle may stay idle
         self.sig.read = false;
         self.sig.write = false;
-        self.sig.beginbursttransfer = false;
         if wr && c.allowance > 0 && self.run >= c.allowance {
             return; // the allowance of this waitrequest run is spent: no command until waitrequest drops
         }

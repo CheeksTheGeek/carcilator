@@ -60,7 +60,7 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::ReadInsideWriteBurst, "BC-4", "AV 3.5.5.1"),
     (Rule::BurstBoundary, "BC-5", "AV 3.3 burstOnBurstBoundariesOnly"),
     (Rule::BeginBurstMisplaced, "BB-1", "AV 3.2 beginbursttransfer, 3.5.5.1"),
-    (Rule::BeginBurstMissing, "BB-2", "AV 3.5.5 (beginbursttransfer on the first cycle of each burst)"),
+    (Rule::BeginBurstMissing, "BB-2", "AV 3.5.5"),
     (Rule::ReadDataValidExcess, "RD-1", "AV 3.2 readdatavalid, 3.5.5.2"),
     (Rule::ReadTooEarly, "RD-2", "AV 3.2 readdatavalid, 3.3 minimumResponseLatency"),
     (Rule::PendingReadsExceeded, "RD-3", "AV 3.3 maximumPendingReadTransactions"),

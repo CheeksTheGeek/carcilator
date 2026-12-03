@@ -55,6 +55,7 @@ if [ "$KIND" = rdimm ] || [ "$KIND" = cudimm ]; then
   SHELLS+=("$OUT/ddr5_shell.sv")
   EXTRA_SRC=("$HERE/rtl/ddr5mod_ref/mod_sideband.sv" "$HERE/rtl/ddr5_ref_ctrl/ddr5_ctrl.sv")
   [ "$KIND" = rdimm ] && EXTRA_SRC+=("$HERE/rtl/ddr5mod_ref/mod_chan.sv")
+  [ "$KIND" = cudimm ] && EXTRA_SRC+=("$HERE/rtl/ddr5mod_ref/mod_chan_cu.sv")
   EXTRA_DEP=(--rust-dep ddr5-carc="$HERE/crates/ddr5-carc")
   INC=(-I"$OUT" -I"$HERE/rtl/ddr5_ref_ctrl")
   unset CARGO_TARGET_DIR

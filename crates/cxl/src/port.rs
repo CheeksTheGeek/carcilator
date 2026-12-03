@@ -411,7 +411,7 @@ impl Port {
     fn init_link(&mut self, m: Mode) {
         let f256 = m.flit.is_256();
         self.am = ArbMux::new(self.role, f256);
-        self.am.faults = self.pf.am.clone();
+        self.am.faults = self.pf.am;
         self.am.ll_request(0, Want::Active);
         if m.mem || m.cache {
             self.am.ll_request(1, Want::Active);

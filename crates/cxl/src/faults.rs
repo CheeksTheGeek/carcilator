@@ -57,7 +57,7 @@ pub fn apply_port(name: &str, p: &mut Port) -> bool {
         "dll_replay_wrong_order" => p.pf.dll.replay_wrong_order = true,
         "dll_no_nak" => p.pf.dll.no_nak = true,
         "dll_no_ack" => p.pf.dll.no_ack = true,
-        "ide_bad_mac" => p.pf.ide.bad_mac = Some(1),
+        "ide_bad_mac" => p.pf.ide.bad_mac = Some(0),
         "ide_empty_tmac" => p.pf.ide.empty_tmac = true,
         "ide_late_mac" => p.pf.ide.late_mac = Some(1),
         "ide_start_mid_epoch" => p.pf.ide.start_mid_epoch = true,

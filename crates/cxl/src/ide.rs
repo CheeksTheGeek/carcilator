@@ -196,7 +196,10 @@ impl IdeTx {
             return None;
         }
         self.log.push((self.counter, self.ep.n, self.ep.a.len(), self.ep.p.len()));
-        let mac = tag_of(&self.key, self.counter, &self.ep.a, &self.ep.p);
+        let mut mac = tag_of(&self.key, self.counter, &self.ep.a, &self.ep.p);
+        if self.f.bad_mac == Some(self.n_epochs) {
+            mac[0] ^= 1;
+        }
         self.n_epochs += 1;
         self.stats_epochs += 1;
         self.start_epoch();

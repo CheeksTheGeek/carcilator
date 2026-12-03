@@ -64,8 +64,11 @@ device) raise viral in an agent.
    Negotiation Status encodings 00b / 10b are defined here (01b "not supported" is the specification's).
 4. CXL.io in 68B Flit mode is done (item above: `iodll`; the Rust ports and the RTL device `cxl_io68.svh`; the LCRC / CRC-16 bit mapping is the one of the PCIe ECRC, Tables 3-6 / 3-7 read as the same mapping). Link IDE is done
    for CXL.cachemem in 68B Flit mode only (Rust models on both ends, `+CXL_IDE=contain|skid`, no RTL device, test keys fixed: the key exchange of 11.4 / SPDM is not modelled; the 256B IDE (IDE.MAC, 256B
-   mapping, Figures 11-5 ff.), CXL.io IDE, PCRC, the Poison / viral LLCTRL authentication and IDE.Stop are NOT modelled). The MAC header flit never carries messages in Slot 0. OPEN: with IDE on, CRC errors on the wire
-   are recovered by link layer retry (the receivers get every message intact: `tests/port.rs`), but the monitor's decrypting mirror loses step in some retry patterns, so no wire run mixes IDE and CRC errors. Also not
+   mapping, Figures 11-5 ff.), CXL.io IDE, PCRC, the Poison / viral LLCTRL authentication and IDE.Stop are NOT modelled). The MAC header flit never carries messages in Slot 0. IDE and CRC errors: link retry comes first and only flits that pass the CRC are decrypted (CXL 11.3), the retry buffer holds the encrypted flit,
+   so a replay repeats ciphertext and the IDE counters / epochs are those of the first transmission. The earlier "mirror loses step" was a checker defect, not a model one: `llchk` compared replayed
+   control flits (IDE.Idle / IDE.TMAC, INIT, LLCRD) with the stale wire image of the last protocol flit and reported CXL-RT6; fixed, covered by the sweep test `link_ide_with_crc_errors_stays_in_step`
+   and by wire runs mixing IDE with CRC errors (`rr68` in `run_all.sh`: passes and one fault run per ID1 .. ID4 with corrupted frames). NOT modelled: the mirror does not model the receiver's drop of
+   flits that arrive between an error and the replay (the monitor judges the transmitted stream). Also not
    modelled: PM / power-state flows beyond the vLSM handshakes and GPF, TSP, MLD, DOE, the FM API, PBR / multi-level switches. The switch run (`swtop.rs`) enumerates through the switch (bus numbers, IDs and the DVSEC of
    both devices read through it) but programs the HDM decoders directly: memory TLP routing by the Type 1 memory windows is not modelled.
 5. Limits marked "defined here" in `rules.rs`: TIMEOUT 4096 flits, MAX_NUM_RETRY / MAX_NUM_PHY_REINIT 10 (suggested minimums by the specification), the LLCRD force window (8 flit times), the credit counter saturation (255), the

@@ -30,6 +30,7 @@ pub use rules::Rule;
 pub mod msg;
 pub mod slots;
 pub mod slots_data;
+pub mod iodll;
 pub mod flit68;
 pub mod ll;
 pub mod llchk;

@@ -17,7 +17,7 @@
 //   10  (256B CXL.mem) a flit that returns credits is marked Empty                                   CXL-XF4
 //   11  (256B) a bit of the first CRC byte of every CXL.cachemem flit is wrong                         CXL-XF13
 //   12  (256B) a bit of the first FEC byte of every CXL.cachemem flit is wrong                         CXL-XF14
-//   13  (256B) a reserved (RSVD) bit of slot 1 of every CXL.cachemem flit is set                       CXL-FL14
+//   13  (256B CXL.mem) a reserved (RSVD) bit of the response slot (NDR / DRS, slot 1) is set          CXL-FL14
 //
 // 256B CXL.mem (Type 3 style): the device decodes M2S Req / RwD with two fixed HDM decoders (a second implementation of the interleave arithmetic of 9.13.1: decoder 0 =
 // 256 MB at 0x1000_0000, 2-way at 256 B; decoder 1 = 768 MB at 0x4000_0000, 3-way at 512 B, DPA base 128 MB), backs them with a small written-lines
@@ -864,7 +864,7 @@ module cxl_dev #(
                 if (kk == 1) fv1 = cfx;
                 if (kk == 2) fv2 = cfx;
               end
-              if (fault == 8'd13) tb[128 + 8*3 + 3] = 1'b1;                       // a reserved bit of slot 1 (RSVD of Figure 4-50 byte 3) set (CXL-FL14)
+              if (fault == 8'd13 && tx_item == 4) tb[128 + 8*4 + 7] = 1'b1;         // a reserved bit of the response slot (RSVD of Figures 4-60 / 4-68 byte 4) set (CXL-FL14)
               if (fault == 8'd9 && fv0 != 5'd0) fv0 = 5'h02;                    // a reserved encoding
               if (fault == 8'd10 && crd_first) fv0 = 5'h01;   // the Empty marker together with a credit return
               crd_first = 1'b0;

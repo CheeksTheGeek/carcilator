@@ -382,3 +382,26 @@ fn all_ones_roundtrip_every_format() {
         }
     }
 }
+
+#[test]
+fn kat_256_h8_llctrl() {
+    // Figure 4-76 / Table 4-20: byte 0 = LLCTRL[7:4] SlotFmt[3:0] (8), byte 1 = RSVD[7:4] SubType[3:0], bytes 2..13 = Payload[95:0]; IDE.MAC = LLCTRL 0010b, SubType 0011b
+    use cxl::flit256 as f2;
+    let mac: u128 = 0x0102_0304_0506_0708_090A_0B0C;
+    let mut slots: Vec<f2::Slot> = (0..15).map(|_| f2::Slot::Msgs(2, vec![])).collect();
+    slots[0] = f2::Slot::LlCtrl(0b0010, 0b0011, mac);
+    let fl = f2::Flit { hdr: f2::Hdr::new(f2::FlitType::CacheMem), slots, crd: 1 };
+    let b = fl.encode(Dir::Up, false);
+    // slot 0 starts at flit byte 2
+    assert_eq!(b[2], 0x28);
+    assert_eq!(b[3], 0x03);
+    assert_eq!(&b[4..16], &[0x0C, 0x0B, 0x0A, 0x09, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+    let (back, _) = f2::Flit::decode(&b, Dir::Up, false, 0);
+    assert_eq!(back.slots[0], f2::Slot::LlCtrl(0b0010, 0b0011, mac));
+    // the HS8 form (slot 8 of a Latency-Optimized flit) has 80 payload bits
+    let mut s2: Vec<f2::Slot> = (0..15).map(|_| f2::Slot::Msgs(2, vec![])).collect();
+    s2[8] = f2::Slot::LlCtrl(0b0011, 0, mac);
+    let b2 = f2::Flit { hdr: f2::Hdr::new(f2::FlitType::CacheMem), slots: s2, crd: 1 }.encode(Dir::Up, true);
+    let (back2, _) = f2::Flit::decode(&b2, Dir::Up, true, 0);
+    assert_eq!(back2.slots[8], f2::Slot::LlCtrl(0b0011, 0, mac & ((1u128 << 80) - 1)));
+}

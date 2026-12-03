@@ -4,7 +4,7 @@
 //! CRC (8 B, or 6 B per half in the Latency-Optimized flit) and FEC (6 B) belong to the physical layer (README KNOWN_GAPS), as in `pcie-flit`'s `FlitPhy`.
 
 use crate::flex::Dir;
-use crate::msg::{Bits, Kind, Msg, Pack};
+use crate::msg::{Kind, Msg, Pack};
 use std::collections::VecDeque;
 
 pub const BODY: usize = 242;
@@ -127,8 +127,8 @@ pub enum Slot {
     /// Message format and the messages per position.
     Msgs(u8, Vec<Option<Msg>>),
     Data([u8; 16]),
-    /// H8 LLCTRL: sub-type and a 96-bit payload.
-    LlCtrl(u8, u128),
+    /// H8 / HS8 LLCTRL (Figure 4-76, Table 4-20): the 4-bit LLCTRL type (IDE 0010b, In-band Error 0011b, INIT 1100b), the 4-bit SubType and the payload (96 bits in H8, 80 in HS8).
+    LlCtrl(u8, u8, u128),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,13 +215,14 @@ impl Flit {
                     }
                     b[start..start + room].copy_from_slice(&sl[..room]);
                 }
-                Slot::LlCtrl(sub, p) => {
-                    let mut w = Bits::new(&mut b[start..start + room], 0);
-                    w.put(FMT_LLCTRL as u128, 4);
-                    w.put(0, 4);
-                    w.put(*sub as u128, 4);
-                    w.put(0, 4);
-                    w.put(*p & ((1u128 << 96) - 1), 96.min((room * 8 - 16) as u32));
+                Slot::LlCtrl(ty, sub, p) => {
+                    let mut sl = [0u8; 16];
+                    sl[0] = FMT_LLCTRL | (*ty & 15) << 4;
+                    sl[1] = *sub & 15;
+                    for i in 0..12 {
+                        sl[2 + i] = (*p >> (8 * i)) as u8;
+                    }
+                    b[start..start + room].copy_from_slice(&sl[..room]);
                 }
             }
         }
@@ -236,7 +237,6 @@ impl Flit {
         let crd = b[240] as u16 | (b[241] as u16) << 8;
         let mut slots = vec![];
         let mut owed = roll;
-        let mut buf = *b;
         for s in 0..15 {
             let start = if s == 0 { 2 } else { 16 * s };
             let room = if lopt && s == 8 { 12 } else { 16 * (s + 1) - start };
@@ -247,14 +247,13 @@ impl Flit {
                 owed -= 1;
                 continue;
             }
-            let mut r = Bits::new(&mut buf[start..start + room], 0);
-            let f = r.get(4) as u8;
+            let f = b[start] & 15;
             if f == FMT_LLCTRL && (s == 0 || (lopt && s == 8)) {
-                r.get(4);
-                let sub = r.get(4) as u8;
-                r.get(4);
-                let p = r.get(96.min((room * 8 - 16) as u32));
-                slots.push(Slot::LlCtrl(sub, p));
+                let mut p = 0u128;
+                for i in 0..(room - 2).min(12) {
+                    p |= (b[start + 2 + i] as u128) << (8 * i);
+                }
+                slots.push(Slot::LlCtrl(b[start] >> 4, b[start + 1] & 15, p));
                 continue;
             }
             match (slot_format(dir, f, s, lopt), crate::slots::fmt256(f)) {

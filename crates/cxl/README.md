@@ -10,7 +10,7 @@ independent. The specification text is licensed and is not committed; citations 
 | `rules`, `report`, `mutation` | the rule catalogue (`CXL-FB*`, `FL*`, `LL*`, `RT*`, `AM*`, `XF*`, ...; `docs/ref/cxl/rules.md`), the single reporting funnel, the test-only mutation hook |
 | `rev`, `hist_data` | `CxlRev` (1.0 .. 4.0), `intro(rule)`, `clause(rule, rev)`, `applies(rule, rev)` |
 | `flex` | Flex Bus link training: modified TS1/TS2 codec, Phase 1 / Phase 2 negotiation machines of a Downstream and an Upstream Port, the resolution of Tables 6-12, 6-13, 6-14, Sync Header bypass and Retimer rules, the checker |
-| `msg` | CXL.cache / CXL.mem messages (field widths of Tables 4-7, 4-8, 4-14, 4-15) and their slot packing |
+| `msg`, `slots`, `slots_data` | CXL.cache / CXL.mem messages (field widths of Tables 4-7, 4-8, 4-14, 4-15); `slots` scatters / gathers the fields over the bits of a slot with the figure-exact layouts of `slots_data.rs` (generated from `docs/ref/cxl/slot_formats.def` by `tools/cxl/gen_slots.py`) |
 | `flit68`, `ll`, `llchk`, `link68` | 68B flit (header, slot formats, all-data flits, control flits, CRC-16 1F053h, Protocol IDs), the CXL.cachemem link layer endpoint (packing with rollover, credits, initialisation, Acks, LLCRD forcing, Link Layer Retry with LRSM / RRSM), its checker, a back-to-back link |
 | `armux`, `amlink` | ARB/MUX: ALMPs, vLSMs (entry to Active, PM entry / refusal / abort, Status Synchronisation, L0p), Tables 5-2 / 5-3 / 5-4, a word-level framer, the checker |
 | `port`, `mon` | a complete port at the Flex Bus link interface (training, SDS, ARB/MUX, the link layers of the negotiated flit mode, a CXL.io TLP stream in 256B flits) for a host (Downstream) or a device (Upstream) role; the monitor that judges both directions with every checker below |
@@ -46,10 +46,10 @@ device) raise viral in an agent.
 
 ## KNOWN_GAPS
 
-1. Slot bit layouts. The slot FORMAT of every slot (which messages in which order), every size and capacity, the flit header and the control flits are the specification's.
-   The bit positions of message fields inside a slot are packed contiguously in the order of `msg::layout`; the figures of the specification (Figures 4-8 to 4-36 for the 68B formats and the 256B formats of 4.3) interleave the fields of
-   neighbouring messages at bit level. NOT DONE in round 2: the figure-exact tables of all 28 + 256B formats (the RTL device and the Rust model agree on the packed layout, so every run is self-consistent but not comparable with a
-   real device at the bit level).
+1. Slot bit layouts: DONE for the 68B formats H0..H6 / G0..G6 (Figures 4-8 to 4-36, both directions, with MAC and the byte-enable slot as raw parts) and the 256B HBR formats 0..7, 12..15 (G, H and HS subsets, Figures 4-46 to 4-68) and the H8 / HS8 LLCTRL slot (Figure 4-76).
+   `docs/ref/cxl/slot_formats.def` is the transcription, `tools/cxl/gen_slots.py` generates `slots_data.rs` and `rtl/cxl_ref/cxl_slots.svh`; the Rust model, the checkers (via `Flit::decode`) and the SV device use them. NOT done: the PBR slot
+   formats (Figures 4-47 to 4-69; PBR flits are not generated), the zero-extended formats HS4 / HS14 and the trailer slots (Figures 4-70 to 4-73). Where a figure leaves a choice open the table follows the colours of the figure (for the bits of
+   neighbouring messages that share a byte: D2H Poi / Bg / Ch of the interleaved data headers of H2 / G3); the KATs of `tests/slots.rs` are worked out by hand from the figures, not from the table.
 2. 256B flits: CRC and FEC are generated, checked and corrected (`phy256`, in the model, the monitor and the RTL device); replay of 256B flits (the Ack / Nak / Replay Command of the flit header) is NOT modelled: a flit that is bad after
    the FEC is dropped and counted, so uncorrectable corruption is exercised on the library level, not in a run. PBR flits and PBR slot formats, the zero-extended formats HS4 / HS14, trailers (TRP / BEP), 68B multi-data-header slots on the transmit side
    are not generated. The 6-byte CRC byte order and the Latency-Optimized FEC input (the 250 non-FEC bytes in order) are "defined here" (`phy256.rs` header); the 8-byte CRC and the FEC were checked against the generator matrix and the

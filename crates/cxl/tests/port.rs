@@ -144,7 +144,7 @@ fn single_byte_errors_are_corrected_in_flight() {
                     flit += 1;
                     n = 0;
                 }
-                if flit % 5 == 0 && n == 3 {
+                if flit.is_multiple_of(5) && n == 3 {
                     ta2.d ^= 0x0010_0000;
                 }
                 n += 1;

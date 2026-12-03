@@ -420,7 +420,9 @@ impl Host {
             }
             Op::CfgWr(off, v) => {
                 self.tag = self.tag.wrapping_add(1) & 0x3FF;
-                let t = FmTlp::cfg_request(RID, self.tag, DEV, off >> 2, false, Some(v), 0xF, None);
+                let mut t = FmTlp::cfg_request(RID, self.tag, DEV, off >> 2, false, Some(v), 0xF, None);
+                // PCIe 6.0 2.2: the data payload is little endian (byte 0 = bits 7:0); `cfg_request` packs the DWORD big endian, so the payload is rewritten here
+                t.payload = v.to_le_bytes().to_vec();
                 Self::send_tlp(h, &t);
                 h.mon.io.feed(IoEv::CfgWr(off, v, 0xF));
                 self.cfg_ops += 1;
@@ -776,7 +778,7 @@ impl Dev {
                 Self::cpl(h, *tag, &v.to_le_bytes());
             }
             (Base::Cfg { tag, reg, .. }, ty::CFGWR0 | ty::CFGWR1) => {
-                let v = u32::from_be_bytes([t.payload[0], t.payload[1], t.payload[2], t.payload[3]]);
+                let v = u32::from_le_bytes([t.payload[0], t.payload[1], t.payload[2], t.payload[3]]);
                 self.cfg.write32(reg << 2, v, 0xF);
                 let c = FmTlp::completion(DEV, RID, *tag, 0, 0, 4, &[]);
                 h.port.send_tlp(&c);

@@ -92,6 +92,31 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-XF10 | AlmpPlacement256 | 3.0 | - | - | - | 5.2 | 5.2 | 5.2 | 5.2 |
 | CXL-XF11 | LoptConsume | 3.0 | - | - | - | 6.2.3.1.2 | 6.2.3.1.2 | 6.2.3.1.2 | 6.2.3.1.2 |
 | CXL-XF12 | CreditAccounting256 | 1.0 | 13.0 | 14.8 | 14.7 | 4.3.5 | 4.3.5 | 4.3.5 | 4.3.5 |
+| CXL-IO1 | DevDvsecHeader | 3.1 | - | - | - | - | 8.1.3 | 8.1.3 | 8.1.3 |
+| CXL-IO2 | IoCapable | 3.0 | - | - | - | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 |
+| CXL-IO3 | HdmCount | 3.0 | - | - | - | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 |
+| CXL-IO4 | ViralCapable | 3.0 | - | - | - | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 |
+| CXL-IO5 | CacheWbInvCapable | 3.0 | - | - | - | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 |
+| CXL-IO6 | IoEnableReadsOne | 2.0 | - | - | 8.1.3.2 | 8.1.3.2 | 8.1.3.2 | 8.1.3.2 | 8.1.3.2 |
+| CXL-IO7 | ConfigLock | 3.0 | - | - | - | 8.1.3.6 | 8.1.3.6 | 8.1.3.6 | 8.1.3.6 |
+| CXL-IO8 | LockReset | 2.0 | - | - | 8.1.3.6 | 8.1.3.6 | 8.1.3.6 | 8.1.3.6 | 8.1.3.6 |
+| CXL-IO9 | Control2Strobes | 2.0 | - | - | 8.1.3.4 | 8.1.3.4 | 8.1.3.4 | 8.1.3.4 | 8.1.3.4 |
+| CXL-IO10 | CacheInvalidRead | 2.0 | - | - | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 |
+| CXL-IO11 | ResetStatusClear | 3.0 | - | - | - | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 |
+| CXL-IO12 | InfoValid1s | 3.0 | - | - | - | 8.1.3.8.2 | 8.1.3.8.2 | 8.1.3.8.2 | 8.1.3.8.2 |
+| CXL-IO13 | PmInit100ms | 2.0 | - | - | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 | 8.1.3.5 |
+| CXL-IO14 | FlexDvsecHeader | 4.0 | - | - | - | - | - | - | 8.2.1.3 |
+| CXL-IO15 | FlexControlSampled | 2.0 | - | - | 8.2.1.3.2 | 8.2.1.3.2 | 8.2.1.3.2 | 8.2.1.3.2 | 8.2.1.3.2 |
+| CXL-IO16 | FlexStatusMatches | 2.0 | - | - | 8.2.1.3.3 | 8.2.1.3.3 | 8.2.1.3.3 | 8.2.1.3.3 | 8.2.1.3.3 |
+| CXL-IO17 | LocatorHeader | 3.0 | - | - | - | 8.1.9 | 8.1.9 | 8.1.9 | 8.1.9 |
+| CXL-IO18 | LocatorBlockOnce | 2.0 | - | - | 8.1.9 | 8.1.9 | 8.1.9 | 8.1.9 | 8.1.9 |
+| CXL-IO19 | LocatorFields | 3.0 | - | - | - | 8.1.9.1 | 8.1.9.1 | 8.1.9.1 | 8.1.9.1 |
+| CXL-IO20 | LocatorEmpty | 4.0 | - | - | - | - | - | - | 8.1.9.2 |
+| CXL-IO21 | BlockInBar | 3.0 | - | - | - | 8.1.9 | 8.1.9 | 8.1.9 | 8.1.9 |
+| CXL-IO22 | Func0Dvsecs | 4.0 | - | - | - | - | - | - | 8.1.3 |
+| CXL-IO23 | ClassHwInit | 2.0 | - | - | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 |
+| CXL-IO24 | NoIntx | 3.0 | - | - | - | 3.1.1 | 3.1.1 | 3.1.1 | 3.1.1 |
+| CXL-IO25 | PmVdmFormat | 1.0 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 |
 | CXL-RT1 | RetryFraming | 1.0 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 |
 | CXL-RT2 | RetryReqAfterError | 2.0 | - | - | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 |
 | CXL-RT3 | RetryReqEseq | 1.0 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 |
@@ -103,10 +128,10 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 ## Rules by introduction revision
 
-* 1.0: 23 rules (CXL-FB2, CXL-FB3, CXL-FB7, CXL-FB13, CXL-FB14, CXL-FB23, CXL-FL3, CXL-FL8, CXL-FL12, CXL-LL2, CXL-LL5, CXL-LL11, CXL-AM2, CXL-AM7, CXL-AM23, CXL-AM24, CXL-XF12, CXL-RT1, CXL-RT3, CXL-RT4, CXL-RT5, CXL-RT6, CXL-RT7)
+* 1.0: 24 rules (CXL-FB2, CXL-FB3, CXL-FB7, CXL-FB13, CXL-FB14, CXL-FB23, CXL-FL3, CXL-FL8, CXL-FL12, CXL-LL2, CXL-LL5, CXL-LL11, CXL-AM2, CXL-AM7, CXL-AM23, CXL-AM24, CXL-XF12, CXL-IO25, CXL-RT1, CXL-RT3, CXL-RT4, CXL-RT5, CXL-RT6, CXL-RT7)
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 20 rules (CXL-FB4, CXL-FB5, CXL-FB24, CXL-FL4, CXL-FL5, CXL-FL10, CXL-FL11, CXL-LL1, CXL-LL3, CXL-LL4, CXL-LL6, CXL-LL9, CXL-LL10, CXL-AM4, CXL-AM6, CXL-AM13, CXL-AM14, CXL-AM15, CXL-AM18, CXL-RT2)
-* 3.0: 37 rules (CXL-FB1, CXL-FB6, CXL-FB8, CXL-FB9, CXL-FB10, CXL-FB11, CXL-FB12, CXL-FB15, CXL-FB16, CXL-FB17, CXL-FB19, CXL-FB21, CXL-FB22, CXL-FL1, CXL-FL6, CXL-FL7, CXL-FL13, CXL-LL7, CXL-AM1, CXL-AM5, CXL-AM8, CXL-AM11, CXL-AM12, CXL-AM16, CXL-AM17, CXL-AM19, CXL-AM20, CXL-AM21, CXL-XF1, CXL-XF3, CXL-XF4, CXL-XF5, CXL-XF8, CXL-XF9, CXL-XF10, CXL-XF11, CXL-RT8)
-* 3.1: 7 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7)
+* 2.0: 29 rules (CXL-FB4, CXL-FB5, CXL-FB24, CXL-FL4, CXL-FL5, CXL-FL10, CXL-FL11, CXL-LL1, CXL-LL3, CXL-LL4, CXL-LL6, CXL-LL9, CXL-LL10, CXL-AM4, CXL-AM6, CXL-AM13, CXL-AM14, CXL-AM15, CXL-AM18, CXL-IO6, CXL-IO8, CXL-IO9, CXL-IO10, CXL-IO13, CXL-IO15, CXL-IO16, CXL-IO18, CXL-IO23, CXL-RT2)
+* 3.0: 48 rules
+* 3.1: 8 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-IO1)
 * 3.2: 0 rules
-* 4.0: 4 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8)
+* 4.0: 7 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-IO14, CXL-IO20, CXL-IO22)

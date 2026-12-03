@@ -208,6 +208,31 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::AlmpPlacement256
         | Rule::LoptConsume
         | Rule::CreditAccounting256 => linkneg::x2_neg(rule),
+        Rule::DevDvsecHeader
+        | Rule::IoCapable
+        | Rule::HdmCount
+        | Rule::ViralCapable
+        | Rule::CacheWbInvCapable
+        | Rule::IoEnableReadsOne
+        | Rule::ConfigLock
+        | Rule::LockReset
+        | Rule::Control2Strobes
+        | Rule::CacheInvalidRead
+        | Rule::ResetStatusClear
+        | Rule::InfoValid1s
+        | Rule::PmInit100ms
+        | Rule::FlexDvsecHeader
+        | Rule::FlexControlSampled
+        | Rule::FlexStatusMatches
+        | Rule::LocatorHeader
+        | Rule::LocatorBlockOnce
+        | Rule::LocatorFields
+        | Rule::LocatorEmpty
+        | Rule::BlockInBar
+        | Rule::Func0Dvsecs
+        | Rule::ClassHwInit
+        | Rule::NoIntx
+        | Rule::PmVdmFormat => ioneg::io_neg(rule),
     }
 }
 

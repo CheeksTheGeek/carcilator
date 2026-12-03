@@ -91,6 +91,31 @@ Every row has a negative test (`crates/cxl/tests/negatives.rs`) that must report
 | CXL-XF10 | AlmpPlacement256 | 3.0 | CXL 4.0 5.2 | in a 256B flit the four ALMP bytes are flit bytes 2 to 5 (Flit Type 11b) and the rest of the flit data is zero |
 | CXL-XF11 | LoptConsume | 3.0 | CXL 4.0 6.2.3.1.2, Table 6-7 | a Latency-Optimized flit half is consumed only if its CRC passed, at most once (a half consumed from the original flit is dropped from the retransmitted flit), and the odd half only after the even half |
 | CXL-XF12 | CreditAccounting256 | 1.0 | CXL 4.0 4.3.5 | a 256B message is sent only if the transmitter holds a credit of its channel; credits are returned in the CRD field in the encodings of Table 4-19 |
+| CXL-IO1 | DevDvsecHeader | 3.1 | CXL 4.0 8.1.3, Table 8-4 | the PCIe DVSEC for CXL Devices has DVSEC Vendor ID 1E98h, DVSEC ID 0000h, DVSEC Length 03Ch and, for a device that is not an RCD, DVSEC Revision 1h or higher |
+| CXL-IO2 | IoCapable | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | DVSEC CXL Capability.IO_Capable is 1 |
+| CXL-IO3 | HdmCount | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | DVSEC CXL Capability.HDM_Count is 00b if Mem_Capable = 0, and 01b or 10b (not 00b, not 11b) if Mem_Capable = 1 |
+| CXL-IO4 | ViralCapable | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | DVSEC CXL Capability.Viral_Capable is 1 for all devices |
+| CXL-IO5 | CacheWbInvCapable | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | a device that is not an RCD and is CXL.cache capable sets Cache Writeback and Invalidate Capable |
+| CXL-IO6 | IoEnableReadsOne | 2.0 | CXL 4.0 8.1.3.2, Table 8-6 | DVSEC CXL Control.IO_Enable always reads 1 and a write cannot clear it |
+| CXL-IO7 | ConfigLock | 3.0 | CXL 4.0 8.1.3.2, 8.1.3.6 | while CONFIG_LOCK is set the RWL fields of the DVSEC CXL Control register read back unchanged by writes |
+| CXL-IO8 | LockReset | 2.0 | CXL 4.0 8.1.3.6, Table 8-10 | CONFIG_LOCK is cleared by a Conventional Reset and is unaffected by CXL Reset |
+| CXL-IO9 | Control2Strobes | 2.0 | CXL 4.0 8.1.3.4, Table 8-8 | Initiate Cache Write Back and Invalidation and Initiate CXL Reset of DVSEC CXL Control2 always read 0 |
+| CXL-IO10 | CacheInvalidRead | 2.0 | CXL 4.0 8.1.3.5, Table 8-9 | DVSEC CXL Status2.Cache Invalid reads 0 while Disable Caching = 0 |
+| CXL-IO11 | ResetStatusClear | 3.0 | CXL 4.0 8.1.3.5, Table 8-9 | the device clears CXL Reset Complete and CXL Reset Error when Initiate CXL Reset goes from 0 to 1, before the reset flow |
+| CXL-IO12 | InfoValid1s | 3.0 | CXL 4.0 8.1.3.8.2, Table 8-13 | Memory_Info_Valid of a CXL.mem device is set within 1 second of reset deassertion |
+| CXL-IO13 | PmInit100ms | 2.0 | CXL 4.0 8.1.3.5, Table 8-9 | Power Management Initialization Complete is set within 100 ms of link-up (software may conclude failure after that) |
+| CXL-IO14 | FlexDvsecHeader | 4.0 | CXL 4.0 8.2.1.3, Table 8-65 | the DVSEC for Flex Bus Port has Vendor ID 1E98h, ID 0007h, Length 020h and, outside an RCD / RCH, DVSEC Revision 1h or higher |
+| CXL-IO15 | FlexControlSampled | 2.0 | CXL 4.0 8.2.1.3.2 | the Flex Bus physical layer advertises the DVSEC Flex Bus Port Control value sampled at the exit from Detect; later changes are ignored until the next Detect exit |
+| CXL-IO16 | FlexStatusMatches | 2.0 | CXL 4.0 8.2.1.3.3, Table 8-68 | the DVSEC Flex Bus Port Status enabled bits (Cache, IO, Mem, 68B Flit and VH) equal the outcome of the alternate protocol negotiation |
+| CXL-IO17 | LocatorHeader | 3.0 | CXL 4.0 8.1.9, Table 8-49 | the Register Locator DVSEC has Vendor ID 1E98h, DVSEC ID 0008h and DVSEC Revision 0h |
+| CXL-IO18 | LocatorBlockOnce | 2.0 | CXL 4.0 8.1.9 | each register block identifier occurs once in the Register Locator DVSEC (except Designated Vendor Specific and CPMU) |
+| CXL-IO19 | LocatorFields | 3.0 | CXL 4.0 8.1.9.1, Table 8-50 | a Register Locator Offset Low entry has its reserved bits [7:3] cleared, a defined BIR (000b to 101b) and a 64-KB aligned block offset |
+| CXL-IO20 | LocatorEmpty | 4.0 | CXL 4.0 8.1.9.2, Table 8-52 | the Register Offset High of an empty entry (identifier 00h) is cleared |
+| CXL-IO21 | BlockInBar | 3.0 | CXL 4.0 8.1.9 | each register block is contained within the address range covered by its BAR |
+| CXL-IO22 | Func0Dvsecs | 4.0 | CXL 4.0 8.1.3, 8.1.9 | Function 0 of a CXL device carries the DVSEC for CXL Devices, the DVSEC for Flex Bus Port and the Register Locator DVSEC |
+| CXL-IO23 | ClassHwInit | 2.0 | CXL 4.0 8.1.3.1, Table 8-5 | a function with the CXL memory device class code sets Mem_HwInit_Mode |
+| CXL-IO24 | NoIntx | 3.0 | CXL 4.0 3.1.1 | a Function that participates in CXL.cache or CXL.mem does not generate INTx messages |
+| CXL-IO25 | PmVdmFormat | 1.0 | CXL 4.0 3.1.2 | a CXL power management message is a Vendor Defined Type 0 message with data, Vendor ID 1E98h, VDM Code 68h in byte 15 and a 4-DWORD payload |
 | CXL-RT1 | RetryFraming | 1.0 | CXL 4.0 4.2.8.4 | a RETRY.Req sequence and a RETRY.Ack sequence are five RETRY.Frame flits immediately followed by the RETRY.Req / RETRY.Ack flit |
 | CXL-RT2 | RetryReqAfterError | 2.0 | CXL 4.0 4.2.8.5.3 | a link layer that received a flit with a CRC error sends the RETRY.Req sequence with priority over all other flits except an all-data flit sequence |
 | CXL-RT3 | RetryReqEseq | 1.0 | CXL 4.0 4.2.8.3 | RETRY.Req carries the receiver's ESeq: the number of error-free retryable flits received, modulo the peer's wrap value + 1 |

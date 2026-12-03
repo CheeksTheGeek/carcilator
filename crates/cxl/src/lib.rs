@@ -41,3 +41,5 @@ pub mod hist_data;
 pub mod rev;
 pub mod mon;
 pub mod port;
+pub mod cfg;
+pub mod iochk;

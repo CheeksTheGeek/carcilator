@@ -8,7 +8,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use dp::aux::{self, Burst, Rep, Req, Rx, Side, Tx, UI_PS};
 use dp::chk::Checker;
 use dp::connoff::{ConnOff, ENTRY_REQUESTED, ESI0};
-use dp::dual::{Adaptor, AdaptorDdc, AdaptorType, DmChk, ID, ID_ADDR7, Mode, Supply, ca_det_mv};
+use dp::dual::{Adaptor, AdaptorDdc, DmChk, ID, ID_ADDR7, Mode, Supply, ca_det_mv};
 use periph::i2c::controller::Bus;
 use std::collections::VecDeque;
 

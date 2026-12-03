@@ -10,7 +10,7 @@ CARC_SRC=${CARC_SRC:-/mnt/bulk/carc-scratch-models/carc-e97c}
 CPUS=${CPUS:-1-15,17-31}
 SPEC=${CXL_SPECS:-/mnt/ssd/carc-models-specs/cxl}/CXL-Specification_rev4p0_ver1p0_2026February26_clean_evalcopy_v2.txt
 [ -f "$CARC_SRC/crates/carcilator-rt/Cargo.toml" ] || { echo "CARC_SRC=$CARC_SRC has no crates/carcilator-rt"; exit 1; }
-export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/cxl3} TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl3/tmp}
+export PATH=/root/.cargo/bin:$PATH CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/mnt/bulk/carc-target/cxl4} TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl4/tmp}
 mkdir -p "$TMPDIR"
 sed "s|@CARC_RT@|$CARC_SRC/crates/carcilator-rt|" "$HERE/crates/cxl-carc/Cargo.toml.in" > "$HERE/crates/cxl-carc/Cargo.toml"
 if [ -f "$SPEC" ]; then

@@ -160,3 +160,29 @@ fn fault_matrix_each_caught_by_exactly_its_rule() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// Link IDE mixed with CRC errors on the wire (CXL 11.3: link retry comes first, only flits that pass the CRC are decrypted; the retry buffer holds the encrypted flit): the monitor's
+/// mirror and the receivers stay in step through single, burst and both-direction corruption, in both modes, reads only and the whole stack. The stale wire image of the checker
+/// (replayed control flits compared with the image of the last protocol flit: CXL-RT6) is the defect this sweep caught.
+#[test]
+fn link_ide_with_crc_errors_stays_in_step() {
+    let pats: [(&[u64], &[u64]); 8] = [(&[30], &[]), (&[], &[34]), (&[30, 31], &[]), (&[30], &[34]), (&[12], &[]), (&[40, 41, 42], &[36]), (&[9, 20, 33, 47], &[11, 25, 39]), (&[60, 61], &[58, 59, 60])];
+    let mut bad = vec![];
+    for mode in [cxl::ide::IdeMode::Containment, cxl::ide::IdeMode::Skid] {
+        for (cd, cu) in pats {
+            for seed in 1..=3u64 {
+                let (fin, ok, ids, st) = run_i(seed, 1, false, "", "", 400_000, cd, cu, Some(mode));
+                if !(fin && ok && ids.is_empty()) {
+                    bad.push(format!("{mode:?} dn{cd:?} up{cu:?} seed {seed}: fin {fin} ok {ok} ids {ids:?} {st}"));
+                }
+            }
+        }
+        for seed in 1..=2u64 {
+            let (fin, ok, ids, st) = run_i(seed, 2, false, "devtype_3", "devtype_3", 2_500_000, &[40, 80], &[50, 90], Some(mode));
+            if !(fin && ok && ids.is_empty()) {
+                bad.push(format!("{mode:?} whole stack seed {seed}: fin {fin} ok {ok} ids {ids:?} {st}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

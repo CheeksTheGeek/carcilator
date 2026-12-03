@@ -4,7 +4,7 @@
 # crates/cxl-carc as the foreign-module crate.
 # Usage: tools/cxl/build.sh <name> <out dir> [-G PARAM=VAL ...] [-- extra carcilator args]
 # Run:   taskset -c 2 prlimit --as=8589934592 -- timeout N <out dir>/obj/Vtb [+PLUSARGS]
-# Env: CXL_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is cxl3-<name>),
+# Env: CXL_TARGET_ROOT (parent of the per-testbench Carcilator target dirs, default /mnt/bulk/carc-target; the dir is cxl4-<name>),
 #      CARC (carcilator binary), CARC_SRC (Carcilator source tree the binary was built from), CPUS (default 1-15,17-31), TMPDIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -28,8 +28,8 @@ python3 -I "$HERE/tools/cxl/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/cxl_ref"
 export PATH=/root/.cargo/bin:$PATH CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4} CARCILATOR_CODEGEN=native
 # one target dir per testbench (a dir shared by different designs handed back another design's binary)
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${CXL_TARGET_ROOT:-/mnt/bulk/carc-target}/cxl3-$NAME}
-export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl3/tmp}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${CXL_TARGET_ROOT:-/mnt/bulk/carc-target}/cxl4-$NAME}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl4/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 # CXL_TB=rr: the Rust model on both sides (tb_rr.sv); default: Rust host + RTL device

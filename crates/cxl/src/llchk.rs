@@ -328,6 +328,9 @@ impl LlChecker {
 
     fn tx_ctl(&mut self, d: Dir, f: &[u8; 66], expect_all_data: bool) {
         let i = dix(d);
+        // link layer control flits are neither encrypted nor integrity protected (CXL 11.3): the retry buffer holds them as they are on the wire. (`wire_img` is the image of the
+        // last protocol flit; leaving it stale made every replayed IDE.Idle / IDE.TMAC / INIT / LLCRD flit look different from its retry buffer entry.)
+        self.wire_img = *f;
         let c = Ctl::unpack(&f[..64]);
         self.ctl_ok(d, &c);
         if expect_all_data {

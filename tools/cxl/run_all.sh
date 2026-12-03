@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every cxl end-to-end configuration under Carcilator and check the outcome lines.
 # Usage: tools/cxl/run_all.sh [config-name ...]        (default: all configs and all their runs)
-# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/cxl3/out), JOBS (parallel simulation jobs, default 4, at most 6), RUN_TIMEOUT (per run, default 600 s), SKIP_BUILD=1,
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/cxl4/out), JOBS (parallel simulation jobs, default 4, at most 6), RUN_TIMEOUT (per run, default 600 s), SKIP_BUILD=1,
 #      SEEDS (a list of seeds; every PASS run of the matrix is repeated for each, default empty), CPUS (default 1-15,17-31).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
 #   PASS            the final "CXL E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
@@ -11,12 +11,12 @@
 # Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count; it exits 1 when nothing ran or anything mismatched.
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
-OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/cxl3/out}
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/cxl4/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-600}
 JOBS=${JOBS:-4}
 [ "$JOBS" -gt 6 ] && JOBS=6
 CPUS=${CPUS:-1-15,17-31}
-export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl3/tmp}
+export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/cxl4/tmp}
 mkdir -p "$OUT_ROOT" "$TMPDIR"
 SUMMARY="$OUT_ROOT/summary.txt"
 : > "$SUMMARY"
@@ -213,6 +213,14 @@ RUNS=(
   "rr68|FAIL:CXL-ID3|+CXL_PROG=1 +CXL_IDE=contain +CXL_FAULT_UP=ide_late_mac"
   "rr68|FAIL:CXL-ID4|+CXL_PROG=1 +CXL_IDE=contain +CXL_IDE_REFRESH=20 +CXL_FAULT_UP=ide_no_idle"
   "rr68|FAIL:CXL-ID4|+CXL_PROG=1 +CXL_IDE=contain +CXL_IDE_REFRESH=20 +CXL_FAULT_UP=ide_start_mid_epoch"
+  "rr68|PASS|+CXL_PROG=1 +CXL_IDE=contain +CXL_CORRUPT_UP=30 +CXL_CORRUPT_DN=33|reads>=48"
+  "rr68|PASS|+CXL_PROG=1 +CXL_IDE=skid +CXL_CORRUPT_UP=30,31 +CXL_CORRUPT_DN=12,40,41,42|reads>=48"
+  "rr68|PASS|+CXL_PROG=1 +CXL_IDE=contain +CXL_IDE_REFRESH=20 +CXL_CORRUPT_UP=9,20,33,47 +CXL_CORRUPT_DN=11,25,39|reads>=48"
+  "rr68|PASS|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_IDE=skid +CXL_CORRUPT_UP=40,80 +CXL_CORRUPT_DN=50,90|cfg>=30,mem_wr>=13,mem_rd>=18,mailbox>=1"
+  "rr68|FAIL:CXL-ID1|+CXL_PROG=1 +CXL_IDE=contain +CXL_CORRUPT_DN=33 +CXL_FAULT_UP=ide_bad_mac"
+  "rr68|FAIL:CXL-ID2|+CXL_PROG=1 +CXL_IDE=contain +CXL_CORRUPT_DN=33 +CXL_FAULT_UP=ide_empty_tmac"
+  "rr68|FAIL:CXL-ID3|+CXL_PROG=1 +CXL_IDE=contain +CXL_CORRUPT_UP=30 +CXL_FAULT_UP=ide_late_mac"
+  "rr68|FAIL:CXL-ID4|+CXL_PROG=1 +CXL_IDE=contain +CXL_IDE_REFRESH=20 +CXL_CORRUPT_DN=33 +CXL_FAULT_UP=ide_no_idle"
   "sw|PASS||enum_ok>=7,cfg_ur>=1,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8"
   "sw|FAIL:CXL-SW1|+CXL_SW_FAULT=wrong_way"
   "sw|FAIL:CXL-SW2|+CXL_SW_FAULT=tag_changed"

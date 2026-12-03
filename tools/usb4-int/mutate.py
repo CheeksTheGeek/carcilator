@@ -6,7 +6,7 @@ Each mutant is one text replacement in one source file; the test named for it mu
 (a kill by the cap or the timeout counts as killed, the un-mutated tree is run first and must pass). A file is restored with `git checkout -- <file>` after every mutant, so the
 tree must be committed first. Survivors need an `explained` text (equivalent mutants).
 
-Usage: mutate.py <out.tsv>
+Usage: mutate.py <out.tsv> [mutant id ...]
 """
 import os
 import subprocess
@@ -41,12 +41,12 @@ MUTANTS = [
     ('chk-removed-hop0', CHK, 'if r.hop != 0 && self.hops.get(&(link, ddir, r.hop)).is_some_and(|h| h.removed) {', 'if self.hops.get(&(link, ddir, r.hop)).is_some_and(|h| h.removed) {', T_LP, 600, 'killed by the Carcilator runs of tools/usb4/run_all.sh (U4-F4 after a hot re-plug), not by a Rust test: the first Credit Grant of HopID 0 after a Link was removed and came back'),
     ('rtr-lp-grant', RTR, 'if a.grant_due[h] || (!a.low_power && now >= a.last_grant[h] + GRANT_PERIOD) {', 'if a.grant_due[h] || (now >= a.last_grant[h] + GRANT_PERIOD) {', T_RLP, 600, ''),
     ('rtr-lp-due', RTR, 'if a.grant_due[h] || (!a.low_power && now >= a.last_grant[h] + GRANT_PERIOD) {', 'if (!a.low_power && a.grant_due[h]) || (!a.low_power && now >= a.last_grant[h] + GRANT_PERIOD) {', T_RLP, 600, ''),
-    ('rtr-lp-sync', RTR, '|| !self.adapters[ai].link_up || self.adapters[ai].low_power {', '|| !self.adapters[ai].link_up {', T_RLP, 600, 'equivalent for the tests of this tree: a Credit Sync is due every 32 ms and the 2 ms windows of router_lp.rs never reach one; the Carcilator runs (U4-F3 / SyncLowPower in the clx runs of 10 s) are what would catch it'),
-    ('asym-arrival-stage', ASY, '|| !a.active || a.stage != 4 || p != a.init', '|| !a.active || a.stage != 5 || p != a.init', T_ASYM, 900, ''),
-    ('asym-arrival-init', ASY, '|| !a.active || a.stage != 4 || p != a.init', '|| !a.active || a.stage != 4 || p == a.init', T_ASYM, 900, ''),
+    ('rtr-lp-sync', RTR, '|| !self.adapters[ai].link_up || self.adapters[ai].low_power {', '|| !self.adapters[ai].link_up {', T_RLP, 600, ''),
+    ('asym-arrival-stage', ASY, 'if !a.active || a.stage != 4 || p != a.init', 'if !a.active || a.stage != 5 || p != a.init', T_ASYM, 900, ''),
+    ('asym-arrival-init', ASY, 'if !a.active || a.stage != 4 || p != a.init', 'if !a.active || a.stage != 4 || p == a.init', T_ASYM, 900, ''),
     ('asym-arrival-off', ASY, 'self.ext.lp.ex = lp4::Exit { active: true, init: 1 - p, t0: t, cl0s: true, asym: true, ..lp4::Exit::default() };', 'self.ext.lp.ex = lp4::Exit::default();', T_ASYM, 900, ''),
     ('asym-arrival-init-dir', ASY, 'init: 1 - p, t0: t', 'init: p, t0: t', T_ASYM, 900, ''),
-    ('arr-burst', ARR, 'if burst {\n                    bursts.push((p, l));\n                }', 'if false {\n                    bursts.push((p, l));\n                }', T_ASYM, 900, ''),
+    ('arr-burst', ARR, 'if burst {\n                    bursts.push(p);\n                }', 'if false {\n                    bursts.push(p);\n                }', T_ASYM, 900, ''),
     ('gap-off', LIB, 'Gen::G3 => 16,\n            Gen::G4 => return 0,', 'Gen::G3 => 0,\n            Gen::G4 => return 0,', T_GAP, 900, ''),
     ('gap-lanes', LIB, 'one * self.port.n_lanes().min(2)', 'one', T_GAP, 900, ''),
     ('wake-objecting', LIB, '|| self.objecting) && st', ') && st', T_LOWPOWER, 900, ''),
@@ -61,6 +61,7 @@ def run(args, timeout):
 
 
 def main():
+    only = set(sys.argv[2:])
     out = open(sys.argv[1], 'w')
     out.write('id\tfile\tresult\tnote\n')
     for tests in {tuple(m[4]) for m in MUTANTS}:
@@ -70,6 +71,8 @@ def main():
             sys.exit(1)
     bad = 0
     for mid, f, old, new, tests, to, why in MUTANTS:
+        if only and mid not in only:
+            continue
         path = os.path.join(ROOT, f)
         src = open(path).read()
         if src.count(old) != 1:

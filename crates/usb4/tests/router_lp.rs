@@ -67,3 +67,23 @@ fn a_credit_grant_after_a_dequeue_still_goes_out_in_a_low_power_state() {
     assert_eq!(cm.io.routers[0].adapters[hostadp as usize].delivered.len(), 1);
     assert!(grants_down(&cm.io, t0, cm.io.now) >= 1, "no Credit Grant after the dequeue");
 }
+
+#[test]
+fn no_credit_sync_packets_in_a_low_power_state() {
+    // Table 5-11: Credit Sync Packets shall not be sent in a Low Power state; in the Active state a Path Credit Sync follows every 32 ms
+    fn syncs(d: &Domain, from: u64, to: u64) -> usize {
+        d.wire.iter().filter(|w| w.t >= from && w.t < to && (w.dws[0] >> 27) & 1 == 1 && w.dws[0] >> 28 == 0 && (w.dws[0] >> 16) & 0x7f >= 8).count()
+    }
+    let mut cm = domain();
+    let host_dfp = cm.io.routers[0].dfp_lane0()[0];
+    let t0 = cm.io.now;
+    cm.io.run_for(70 * MS);
+    assert!(syncs(&cm.io, t0, cm.io.now) >= 2, "{} Credit Syncs in 70 ms of CL0", syncs(&cm.io, t0, cm.io.now));
+    let now = cm.io.now;
+    cm.io.routers[0].set_low_power(host_dfp, true, now);
+    let dev_up = cm.io.routers[1].upstream;
+    cm.io.routers[1].set_low_power(dev_up, true, now);
+    let t1 = cm.io.now;
+    cm.io.run_for(70 * MS);
+    assert_eq!(syncs(&cm.io, t1, cm.io.now), 0, "Credit Sync Packets in a Low Power state");
+}

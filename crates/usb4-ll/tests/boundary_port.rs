@@ -730,3 +730,120 @@ fn the_gen_2_3_training_timers_do_not_run_at_gen_4_or_in_tx_compliance() {
     r.a.test_train_timers(1, 0, true);
     assert!(aborted(&r), "the same Port without either does");
 }
+
+// ---- the asymmetric flow's entry conditions and its timers at the exact instant -------------------------------------------------------------------------------
+
+use usb4_ll::port::AsymSt;
+
+fn no_pins() -> Pins {
+    Pins::IDLE
+}
+
+#[test]
+fn the_responder_sends_the_switch_ack_and_starts_the_new_transmitter_at_exactly_their_times() {
+    let mut p = g4_up(0, 0);
+    let now = p.a.t_now;
+    p.a.test_set_asym(AsymSt::RAck { until: now + 1 }, 1, 2, 2);
+    p.a.test_asym_tick(&no_pins());
+    assert!(matches!(p.a.asym_st, AsymSt::RAck { .. }), "one ps early");
+    p.a.test_set_asym(AsymSt::RAck { until: now }, 1, 2, 2);
+    p.a.test_asym_tick(&no_pins());
+    assert_eq!(p.a.asym_st, AsymSt::RAckSent, "at the time");
+    let mut q = g4_up(0, 0);
+    let now = q.a.t_now;
+    q.a.test_set_asym(AsymSt::RNew { until: now + 1 }, 1, 2, 2);
+    q.a.test_asym_tick(&no_pins());
+    assert!(matches!(q.a.asym_st, AsymSt::RNew { .. }), "one ps early");
+    q.a.test_set_asym(AsymSt::RNew { until: now }, 1, 2, 2);
+    q.a.test_asym_tick(&no_pins());
+    assert_eq!(q.a.asym_st, AsymSt::RTrain, "at the time");
+}
+
+#[test]
+fn the_responder_prepares_for_the_unbond_only_from_cl0_with_all_lanes_up_and_no_flow_running() {
+    let mut p = g4_up(0, 0);
+    p.a.cfg.ll.target_asym = 1;
+    p.a.test_asym_on_unbond(0);
+    assert_eq!(p.a.asym_st, AsymSt::RUnbond, "the clean case");
+    // a flow is running already
+    let mut q = g4_up(0, 0);
+    q.a.cfg.ll.target_asym = 1;
+    q.a.test_set_asym(AsymSt::ITrain, 1, 2, 2);
+    q.a.test_asym_on_unbond(0);
+    assert_eq!(q.a.asym_st, AsymSt::ITrain);
+    // a lane is not up
+    let mut r = g4_up(0, 0);
+    r.a.cfg.ll.target_asym = 1;
+    r.a.lane[1].st = AdapterState::Training;
+    r.a.test_asym_on_unbond(0);
+    assert_eq!(r.a.asym_st, AsymSt::None);
+    // a CLx transition is running (the flow is not possible)
+    let mut s = g4_up(0, 0);
+    s.a.cfg.ll.target_asym = 1;
+    s.a.c4 = usb4_ll::port::C4St::Exiting;
+    s.a.test_asym_on_unbond(0);
+    assert_eq!(s.a.asym_st, AsymSt::None);
+}
+
+#[test]
+fn the_responder_takes_one_lane_less_only_while_it_waits_for_the_unbond_block() {
+    let mut p = g4_up(0, 0);
+    let n = p.a.nrx_v();
+    p.a.test_set_asym(AsymSt::RUnbond, 1, 2, 1);
+    p.a.test_asym_unbond_done();
+    assert_eq!(p.a.nrx_v(), n - 1);
+    let mut q = g4_up(0, 0);
+    q.a.test_set_asym(AsymSt::None, 1, 2, 1);
+    q.a.test_asym_unbond_done();
+    assert_eq!(q.a.nrx_v(), n);
+    q.a.test_set_asym(AsymSt::RWaitSwitch, 1, 2, 1);
+    q.a.test_asym_unbond_done();
+    assert_eq!(q.a.nrx_v(), n);
+}
+
+#[test]
+fn the_initiator_uses_the_new_receiver_only_when_it_trains_it_and_the_ts4_of_the_new_lane_arrived() {
+    // DESKEW.0 at the start of a block: the block is distributed over one lane more only in ITrain with the TS4 (Counter Fh) seen
+    let spb = |st: AsymSt, seen: u8| {
+        let mut p = g4_up(0, 0);
+        let before = p.a.lane[0].rx4.sets_per_block;
+        p.a.test_set_asym(st, 2, 1, 2);
+        p.a.x0s.ts_seen[0] = seen;
+        p.a.test_asym_on_deskew_first(0);
+        (before, p.a.lane[0].rx4.sets_per_block)
+    };
+    let (b, a) = spb(AsymSt::ITrain, 1);
+    assert_ne!(a, b, "the block is spread over one lane more");
+    for (st, seen) in [(AsymSt::ITrain, 0u8), (AsymSt::None, 1), (AsymSt::ILfps, 0)] {
+        let (b, a) = spb(st, seen);
+        assert_eq!(a, b, "{st:?} seen {seen}");
+    }
+    // a merged block with DESKEW Sets completes the flow in the same two states only
+    let done = |st: AsymSt, seen: u8| {
+        let mut p = g4_up(0, 0);
+        p.a.test_set_asym(st, 2, 1, 2);
+        p.a.x0s.ts_seen[0] = seen;
+        p.a.test_asym_deskew_done();
+        p.a.asym_done
+    };
+    assert_eq!(done(AsymSt::ITrain, 1), 1);
+    assert_eq!(done(AsymSt::ITrain, 0), 0);
+    assert_eq!(done(AsymSt::None, 1), 0);
+    assert_eq!(done(AsymSt::ILfps, 1), 0);
+}
+
+#[test]
+fn the_new_width_is_in_force_the_initiator_enables_its_receiver_and_only_a_dfp_reports_the_asymmetric_link() {
+    let fin = |initiator: bool, dfp: bool| {
+        let mut p = g4_up(0, 0);
+        p.a.cfg.dfp = dfp;
+        p.a.test_set_asym(AsymSt::ITrain, 2, 1, 2);
+        p.a.lane[2].rx_on = false;
+        p.a.events.clear();
+        p.a.test_finish_asym(initiator);
+        (p.a.lane[2].rx_on, p.a.events.iter().any(|e| matches!(e, LlEvent::AsymLink)), p.a.asym_done, p.a.asym)
+    };
+    assert_eq!(fin(true, true), (true, true, 1, 2));
+    assert_eq!(fin(false, true), (false, true, 1, 2));
+    assert_eq!(fin(true, false), (true, false, 1, 2));
+}

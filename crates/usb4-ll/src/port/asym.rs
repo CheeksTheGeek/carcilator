@@ -284,3 +284,44 @@ impl Port {
         self.asym_st == AsymSt::RTrain && self.x0s.st == 7
     }
 }
+
+/// Test hooks: the asymmetric flow's entry points with the flow's own state set from outside.
+impl Port {
+    #[doc(hidden)]
+    pub fn test_set_asym(&mut self, st: AsymSt, j: usize, k: usize, to: u8) {
+        self.asym_st = st;
+        self.asym_j = j;
+        self.asym_k = k;
+        self.asym_to = to;
+    }
+
+    #[doc(hidden)]
+    pub fn test_asym_tick(&mut self, rx: &Pins) {
+        self.asym_tick(rx);
+    }
+
+    #[doc(hidden)]
+    pub fn test_asym_on_unbond(&mut self, l: usize) {
+        self.asym_on_unbond(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_asym_unbond_done(&mut self) {
+        self.asym_unbond_done();
+    }
+
+    #[doc(hidden)]
+    pub fn test_asym_on_deskew_first(&mut self, l: usize) {
+        self.asym_on_deskew_first(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_asym_deskew_done(&mut self) {
+        self.asym_deskew_done();
+    }
+
+    #[doc(hidden)]
+    pub fn test_finish_asym(&mut self, initiator: bool) {
+        self.finish_asym(initiator);
+    }
+}

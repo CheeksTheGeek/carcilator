@@ -32,7 +32,7 @@ CONFIGS=(
 )
 
 NEED_CTR="rust_blocks_rx>=100,sv_blocks_rx>=100,msgs>=200,frames>=1000,id_windows>=4,lfsr_windows>=6"
-NEED_AD="rust_reg_ok>=9,sv_reg_ok>=7,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
+NEED_AD="rust_reg_ok>=9,sv_reg_ok>=7,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1,shp_exits>=2,rust_shp_exits>=1"
 NEED_RETRY="$NEED_AD,rust_crc_err>=1,sv_crc_err>=1,rust_replays>=1,sv_replays>=1"
 NEED_F2="$NEED_AD,f2_flits>=300,pds_tokens>=4"
 NEED_RAW="rust_reg_ok>=9,sv_reg_ok>=7,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
@@ -138,6 +138,12 @@ RUNS=(
   "quick|FAIL:UC-PM2|+UCIE_PM=1 +FAULT=101"
   "quick|FAIL:UC-PM3|+UCIE_PM=1 +FAULT=102"
   "quick|FAIL:UC-PM4|+UCIE_PM=1 +FAULT=103"
+  "quick|FAIL:UC-SH1|+FAULT=120"
+  "quick|FAIL:UC-SH2|+FAULT=121"
+  "quick|FAIL:UC-SH3|+FAULT=122"
+  "quick|FAIL:UC-SH1|+FAULT=123"
+  "quick|FAIL:UC-SH1|+UCIE_PM=1 +FAULT=124"
+  "quick|PASS|+UCIE_FORMAT=2 +UCIE_PM=1|$NEED_F2,pm_l1_in>=1"
 )
 EXTRA_FILE="$HERE/tools/ucie/runs_extra.txt"
 if [ -f "$EXTRA_FILE" ]; then

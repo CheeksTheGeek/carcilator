@@ -157,12 +157,12 @@ fn nopds_run(ticks: u64) -> Vec<&'static str> {
     run_checked_ad(&mut l, 6_000_000, 200).ids
 }
 
-const PDS_GAP_OK_TICKS: u64 = 111;
+const PDS_GAP_OK_TICKS: u64 = 63;
 
 #[test]
 fn a_gap_in_a_68b_stream_is_allowed_up_to_16_ui() {
     assert_eq!(nopds_run(10), Vec::<&str>::new());
-    // calibrated: 111 ticks of withholding leave a gap of 8 UI on the pins, 112 ticks a gap of 16 UI
+    // calibrated: 63 ticks of withholding leave a gap of 8 UI on the pins, 64 ticks a gap of 16 UI (the Sequence Number Handshake Phase shifts the tick alignment of the third idle point)
     assert_eq!(nopds_run(PDS_GAP_OK_TICKS), Vec::<&str>::new());
     assert_eq!(nopds_run(PDS_GAP_OK_TICKS + 1), vec!["UC-AD15"]);
 }

@@ -194,6 +194,22 @@ struct Side {
     pmnak_rx: Option<u64>,
     adv: Option<u64>,
     fin: Option<u64>,
+    /// Sequence Number Handshake Phase of the flits this module transmits.
+    hs: Hs,
+}
+
+/// The Sequence Number Handshake Phase as observed at the pins (UCIe 4.0 3.8, 10.2.8; PCIe Base 6.0 4.2.3.4.2.1.2).
+#[derive(Clone, Copy, Debug, Default)]
+struct Hs {
+    on: bool,
+    /// Flits of the phase seen, consecutive Explicit Sequence Number Flits just before, Explicit flits (non-zero number) and Ack flits (non-zero number, sent after the partner's
+    /// Explicit flit was seen) of the phase.
+    sent: u32,
+    consec: u32,
+    expl: u32,
+    acks: u32,
+    /// An Explicit Sequence Number Flit with a non-zero number of the partner was seen since this module entered ACTIVE.
+    rx_expl: bool,
 }
 
 impl Side {
@@ -264,6 +280,7 @@ impl Side {
             pmnak_rx: None,
             adv: None,
             fin: None,
+            hs: Hs::default(),
         }
     }
 }
@@ -297,6 +314,8 @@ pub struct Checker {
     pub pm_l1_out: u64,
     pub pm_l2_in: u64,
     pub pm_l2_out: u64,
+    /// Sequence Number Handshake Phases completed (as observed: 9 Explicit flits and 3 Ack flits).
+    pub shp_exits: u64,
 }
 
 fn partner_pat_since(partner_last: u64, p: u64) -> bool {
@@ -328,7 +347,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0 }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0 }
     }
 
     fn ps(&self) -> u64 {
@@ -437,6 +456,10 @@ impl Checker {
                 s.raw_n = 0;
                 s.adv = None;
                 s.fin = None;
+            }
+            if st == S_ACTIVE {
+                // every ACTIVE entry is an FDI Active entry: the Sequence Number Handshake Phase starts
+                s.hs = Hs { on: true, ..Hs::default() };
             }
             s.prev_st = s.st;
             s.st = st;
@@ -800,6 +823,15 @@ impl Checker {
     pub fn assume_state(&mut self, i: usize, st: u8) {
         self.s[i].st = st;
         self.s[i].st_t0 = self.t;
+        if st == S_ACTIVE {
+            self.s[i].hs = Hs { on: true, ..Hs::default() };
+        }
+    }
+
+    /// Test hook: a flit of module `i` (as if descrambled from its pins).
+    pub fn feed_flit(&mut self, i: usize, f: &[u8; FLIT]) {
+        self.flits += 1;
+        self.flit(i, f);
     }
 
     /// Test hook: module `i` sent this request (as if decoded from the sideband).
@@ -1340,6 +1372,7 @@ impl Checker {
         if h.stack {
             self.report(Rule::PrStack, format!("module {i}: Stack Identifier 1"));
         }
+        self.shp_observe(i, h, nop);
         if nop {
             if !payload_zero {
                 self.report(Rule::AdNop, format!("module {i}: NOP flit with payload"));
@@ -1403,10 +1436,77 @@ impl Checker {
         }
     }
 
+    /// The Sequence Number Handshake Phase of module `i` (UC-SH1 .. SH3) and the NOP Explicit Sequence Number Flit rule (UC-SH2). The phase applies when Retry was negotiated in a
+    /// flit format with sequence numbers (not Raw Format) and starts at every ACTIVE entry of the module; its end is judged from the flits on the pins: 9 Explicit Sequence Number
+    /// Flits and 3 Ack Flits (non-zero numbers, sent after the partner's Explicit flit was seen).
+    fn shp_observe(&mut self, i: usize, h: Hdr, nop: bool) {
+        let j = 1 - i;
+        // the negotiated capabilities are the resolution of the two {AdvCap.Adapter} (a wrong {FinCap.Adapter} is UC-AD7 and does not change what the Link negotiated)
+        let caps = match (self.s[0].adv, self.s[1].adv) {
+            (Some(a0), Some(a1)) => Some(d2d::resolve(a0, a1)),
+            _ => self.s[i].fin.or(self.s[j].fin),
+        };
+        let applies = caps.is_some_and(|f| f & d2d::ADV_RETRY != 0 && d2d::fmt_of(f) != 1);
+        if !applies {
+            return;
+        }
+        let explicit = h.an == d2d::AN_EXPLICIT;
+        let mut errs: Vec<(Rule, String)> = Vec::new();
+        if nop && explicit {
+            let last = self.s[i].last_new;
+            let want = if last == 0 { 255 } else { last };
+            if h.seq != want {
+                errs.push((Rule::ShpNopSeq, format!("module {i}: NOP Explicit Sequence Number Flit carries {}, expected {want}", h.seq)));
+            }
+        }
+        let hs = &mut self.s[i].hs;
+        if hs.on {
+            if hs.sent >= limu("shp_flits", 128) as u32 {
+                // 128 flits transmitted without leaving the phase: the Adapter must have stopped and requested Retrain
+                hs.on = false;
+                errs.push((Rule::ShpTimeout, format!("module {i}: flit {} of the Sequence Number Handshake Phase ({} Explicit, {} Ack flits counted)", hs.sent + 1, hs.expl, hs.acks)));
+            } else {
+                hs.sent += 1;
+                if explicit {
+                    if hs.consec >= limu("shp_consec", 1) as u32 {
+                        errs.push((Rule::ShpAlternate, format!("module {i}: Explicit Sequence Number Flit after {} Explicit flit(s) in the phase (flit {})", hs.consec, hs.sent)));
+                    }
+                    hs.consec += 1;
+                    if h.seq != 0 {
+                        hs.expl += 1;
+                    }
+                } else {
+                    if hs.consec == 0 {
+                        errs.push((Rule::ShpAlternate, format!("module {i}: Ack / Nak Flit without an Explicit Sequence Number Flit before it in the phase (flit {})", hs.sent)));
+                    }
+                    hs.consec = 0;
+                    if h.an == d2d::AN_ACK && h.seq != 0 && hs.rx_expl {
+                        hs.acks += 1;
+                    }
+                }
+                if hs.expl >= limu("shp_expl", 9) as u32 && hs.acks >= limu("shp_acks", 3) as u32 {
+                    hs.on = false;
+                    self.shp_exits += 1;
+                }
+            }
+        }
+        if explicit && h.seq != 0 {
+            self.s[j].hs.rx_expl = true;
+        }
+        for (r, m) in errs {
+            self.report(r, m);
+        }
+    }
+
     fn ack_nak(&mut self, i: usize, h: Hdr) {
         let j = 1 - i;
-        let (acked, last_new) = (self.s[j].acked, self.s[j].last_new);
-        let ok = h.seq != 0 && d2d::seq_dist(acked, h.seq) <= d2d::seq_dist(acked, last_new) && last_new != 0;
+        // "Sequence number 0 is reserved and if present, it implies no Ack or Nak is sent" (Table 3-5): nothing to check
+        if h.seq == 0 {
+            return;
+        }
+        // before any flit was sent / acknowledged the numbers stand at their initial value 255 (3.8: 1023 becomes 255)
+        let (acked, last_new) = (if self.s[j].acked == 0 { 255 } else { self.s[j].acked }, if self.s[j].last_new == 0 { 255 } else { self.s[j].last_new });
+        let ok = d2d::seq_dist(acked, h.seq) <= d2d::seq_dist(acked, last_new);
         if !ok {
             self.report(Rule::AdAckNak, format!("module {i}: {} S={} for flits {}..{} of the partner", if h.an == d2d::AN_ACK { "Ack" } else { "Nak" }, h.seq, d2d::next_seq(acked), last_new));
             return;

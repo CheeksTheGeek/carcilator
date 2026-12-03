@@ -91,9 +91,17 @@ fn ad_case_f(fmt: u8, early: impl FnOnce(&mut Adapter, &mut Adapter), late: impl
     l.b.rdi_req = ucie::phy::RDI_ACTIVE;
     let mut chk = Checker::new(l.g, MS);
     let mut late = Some(late);
+    let mut first_v: Option<u64> = None;
     for _ in 0..1_500_000u64 {
         l.step();
         chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        // a defect that stalls the link (the partner never gets an Ack) ends the run shortly after the first report
+        if !chk.v.is_empty() && first_v.is_none() {
+            first_v = Some(l.t);
+        }
+        if first_v.is_some_and(|t| l.t > t + 20_000) {
+            break;
+        }
         if late.is_some() && l.ada.as_ref().is_some_and(|a| a.cnt.flits_tx > 20) {
             (late.take().unwrap())(&mut l);
         }
@@ -337,6 +345,9 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
         Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
         Rule::MtFlit => ad_case(|a, _| a.flt_mgmt_at = Some(60)),
+        Rule::ShpAlternate => ad_case(|a, _| a.flt_shp = Some(d2d::ShpFlt::Double)),
+        Rule::ShpNopSeq => ad_case(|a, _| a.flt_shp = Some(d2d::ShpFlt::NopSeq)),
+        Rule::ShpTimeout => ad_case(|a, _| a.flt_shp = Some(d2d::ShpFlt::ZeroAck)),
         Rule::MtOpcode => {
             let mut s = Syn::new();
             s.state(10, 0, S_SBINIT, false);

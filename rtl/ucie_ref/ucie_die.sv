@@ -28,6 +28,8 @@
 //  86 UC-AD14  replay without a PDS before it (needs +UCIE_FLIPRUST)  87 UC-AD15 stream paused for 200 ticks without PDS  88 UC-AD16 Raw word with a wrong byte (+UCIE_FORMAT=1)
 // 100 UC-PM1   PM request while flits are unacknowledged (+UCIE_PM=1)  101 UC-PM2 a PM request is never answered (+UCIE_PM=1)
 // 102 UC-PM3   L1 entered right after the request, before any response  103 UC-PM4 {Rsp.Active} sent in L1 before the retraining
+// 120 UC-SH1   two Explicit Sequence Number Flits in a row in the handshake phase  121 UC-SH2 a NOP Explicit flit carries NEXT_TX_FLIT_SEQ_NUM  122 UC-SH3 Ack flits with number 0, the phase never ends
+// 123 UC-SH1   the handshake phase is skipped                        124 UC-SH1 the phase is skipped after the L1 exit (+UCIE_PM=1)
 // 110 UC-RG2   a write changes read-only / reserved bits               111 UC-RG3 a write of 1 sets a write-1-to-clear bit
 // 112 UC-RG1   writes to read / write bits are dropped                  113 UC-RG4 a dword no register covers reads nonzero
 //  60 UC-RD2   lp_state_req Active without NOP first                  61 UC-RD3 lp_irdy while Reset          62 UC-RD4 pl_trdy while Reset
@@ -156,6 +158,9 @@ module ucie_die #(
   reg [3:0] pm_kind;            // RDI encoding: 4 L1, 8 L2
   integer pm_round, pm_quiet, pm_hold, pm_peer_t, pm_retry_t, tot_now;
   reg pm_peer_req, pm_peer_kind8, pm_rsp_sent_sv, pm_rsp_rx_sv, pm_nak_rx, pm_wake_sent, f100, f101, f102, f103, pm_idle;
+  // Sequence Number Handshake Phase (UCIe 4.0 3.8, PCIe Base 6.0 4.2.3.4.2.1.2): Explicit Sequence Number Flits and Ack / Nak Flits alternate until 9 Explicit and 3 Ack flits
+  // (non-zero numbers, after an Explicit flit was received) went out; 128 flits without leaving the phase would be a timeout to Retrain (this module has no PHYRETRAIN: it stops)
+  reg shp_on, shp_last_e, shp_rx_expl, shp_to, f120, f121, f122, f123; integer shp_expl, shp_acks, shp_sent, shp_exits;
   reg s_live, rep_first, need_pds, f80, f81, f82, f83, f84, f85, f87, f88;
   // register file: the UCIe Link DVSEC (block 0, 64 dwords of the configuration window) and the D2D/PHY Register Block (block 1, 8 KB), from the generated tables of ucie_regs.svh;
   // the override arrays hold the value a defect (110 / 111) leaves behind
@@ -445,7 +450,9 @@ module ucie_die #(
       end else if (hpid == 2'd0 && hft == 2'd0) begin
         if (han == 2'd1) ad_release(hseq);
         else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); end end
+        else if (han == 2'd0 && hseq != 8'd0) shp_rx_expl = 1;
       end else if (han == 2'd0) begin
+        if (hseq != 8'd0) shp_rx_expl = 1;
         if (hseq == rx_exp) begin
           okp = 1;
           for (j = 0; j < 236; j = j + 1) if (fl_rx[j] != ((hseq + j) & 255)) okp = 0;
@@ -458,6 +465,13 @@ module ucie_die #(
     end
   endtask
 
+  // the phase starts at every FDI Active entry when Retry is enabled (not Raw Format); fault 123 skips it
+  task shp_start;
+    begin
+      shp_on = (afmt != 2'd1) && FAULT != 123 && !(FAULT == 124 && pm_round >= 1); shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
+    end
+  endtask
+
   // choose the next flit to send; returns 1 when `fl_tx` holds one
   function automatic ad_pick_dummy(input x);
     ad_pick_dummy = x;
@@ -467,7 +481,43 @@ module ucie_die #(
     reg [7:0] sv;
     begin
       fl_act = 0;
-      if (nak_pend) begin
+      if (shp_on) begin
+        if (shp_sent >= 128 && FAULT != 122) shp_to = 1;      // 128 flits without leaving the phase: stop (Retrain is requested by a module that has a PHYRETRAIN)
+        else if (shp_last_e && !(FAULT == 120 && !f120 && shp_sent == 5)) begin
+          // Ack / Nak slot
+          shp_last_e = 0;
+          if (nak_pend) begin
+            nak_pend = 0; build_flit(2'd0, 2'd0, 2'd2, prv(nak_n), 1'b0);
+          end else begin
+            ack_pend = 0; rx_since_ack = 0; sv = prv(rx_exp);
+            if (FAULT == 122) sv = 8'd0;
+            if (sv != 8'd0 && shp_rx_expl) shp_acks = shp_acks + 1;
+            build_flit(2'd0, 2'd0, 2'd1, sv, 1'b0); acks_tx = acks_tx + 1;
+          end
+          fl_act = 1; shp_sent = shp_sent + 1;
+        end else begin
+          // Explicit Sequence Number slot: a replay flit, a new payload flit (after the stub's first flits), else a NOP Flit with NEXT_TX_FLIT_SEQ_NUM - 1
+          if (FAULT == 120 && shp_sent == 5) f120 = 1;
+          if (rep_on && afmt == 2'd2 && rep_first && s_live) begin
+            rep_first = 0; need_pds = 1;
+          end else begin
+            if (rep_on) begin
+              rep_first = 0; sv = rep_seq; rep_seq = nxt(sv);
+              if (rep_seq == tx_next) rep_on = 0;
+              build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); st_replays = st_replays + 1;
+            end else if (payload_tx < tot_now && sdist(acked, prv(tx_next)) < 64 && shp_sent >= 4 && (FMT != 2 || ((ad_t / 700) % 2) == 0)) begin
+              sv = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1;
+              build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1);
+            end else begin
+              sv = prv(tx_next);
+              if (FAULT == 121) sv = tx_next;
+              build_flit(2'd0, 2'd0, 2'd0, sv, 1'b0);
+            end
+            fl_act = 1; shp_last_e = 1; shp_sent = shp_sent + 1; shp_expl = shp_expl + 1;
+          end
+        end
+        if (shp_on && fl_act && shp_expl >= 9 && shp_acks >= 3 && FAULT != 122) begin shp_on = 0; shp_exits = shp_exits + 1; end
+      end else if (nak_pend) begin
         nak_pend = 0; build_flit(2'd0, 2'd0, 2'd2, prv(nak_n), 1'b0); fl_act = 1;
       end else if (rep_on && afmt == 2'd2 && rep_first && s_live && FAULT != 86) begin
         // 3.3.2.1: a PDS must be inserted when Retry is triggered, before the first replayed flit
@@ -648,7 +698,9 @@ module ucie_die #(
       end else if (hpid == 2'd0) begin
         if (han == 2'd1) ad_release(hseq);
         else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); end end
+        else if (han == 2'd0 && hseq != 8'd0) shp_rx_expl = 1;
       end else if (han == 2'd0) begin
+        if (hseq != 8'd0) shp_rx_expl = 1;
         if (hseq == rx_exp) begin
           okp = 1;
           for (j = 0; j < 64; j = j + 1) if (fl_rx[2 + j] != ((hseq + j) & 255)) okp = 0;
@@ -958,6 +1010,7 @@ module ucie_die #(
       afmt = 2'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
       pm_ph = 0; pm_kind = 4; pm_round = 0; pm_quiet = 0; pm_hold = 0; pm_peer_t = 0; pm_retry_t = 0; tot_now = TOTAL; pm_peer_req = 0; pm_peer_kind8 = 0; pm_rsp_sent_sv = 0; pm_rsp_rx_sv = 0; pm_nak_rx = 0; pm_wake_sent = 0; f100 = 0; f101 = 0; f102 = 0; f103 = 0;
+      shp_on = 0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0; shp_exits = 0; f120 = 0; f121 = 0; f122 = 0; f123 = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
     end
   endtask
@@ -1156,7 +1209,7 @@ module ucie_die #(
             end
           end else begin
             ad_t = ad_t + 1;
-            if (pm_ph == 4'd3 && ad_st == 3) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; end
+            if (pm_ph == 4'd3 && ad_st == 3) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; shp_start(); end
             if (ad_st == 3) pm_step();
             case (ad_st)
               0: begin ad_st = 1; end
@@ -1174,7 +1227,7 @@ module ucie_die #(
               end
               2: begin
                 if (ad_peer_req && !ad_rsp_sent && ad_t > ad_peer_req_t + 1) begin ad_msg(8'h04, 8'h01, 16'h0, 1'b0, 64'd0); ad_rsp_sent = 1; end
-                if (ad_rsp_sent && ad_rsp_rx && ad_req_sent) ad_st = 3;
+                if (ad_rsp_sent && ad_rsp_rx && ad_req_sent) begin ad_st = 3; shp_start(); end
               end
               default: begin
                 if (afmt == 2'd3) begin

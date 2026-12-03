@@ -99,5 +99,9 @@ rule_enum! {
         FdRxActive => ("UC-FD2", "UCIe 4.0 10.2.7", "lp_rx_active_sts rises only while pl_rx_active_req is high and at least one clock after it rose; pl_rx_active_req falls only while lp_rx_active_sts is high"),
         FdEntry => ("UC-FD3", "UCIe 4.0 10.2.8, 10.2.7", "FDI reaches Active only after the Rx_active_req / Rx_active_sts handshake (both high at some time since Reset)"),
         LnDegrade => ("UC-LN3", "UCIe 4.0 4.5.3.3.6, 4.5.3.4.13, Table 4-9", "after an {apply degrade} message with a lane map code the lanes outside the functional set are tri-stated"),
+        // ---- SH: Sequence Number Handshake Phase ----------------------------------------------------------------------------
+        ShpAlternate => ("UC-SH1", "UCIe 4.0 3.8, 10.2.8; PCIe Base 6.0 4.2.3.4.2.1.2", "in the Sequence Number Handshake Phase (every FDI Active entry with Retry) the flits of a module alternate: an Explicit Sequence Number Flit (payload or NOP), then an Ack or Nak Flit, starting with an Explicit flit (CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLIT < 1)"),
+        ShpNopSeq => ("UC-SH2", "PCIe Base 6.0 4.2.3.4.2.1.1, 4.2.3.4.2.1.2; UCIe 4.0 3.8", "a NOP Flit that is an Explicit Sequence Number Flit carries NEXT_TX_FLIT_SEQ_NUM - 1, which is 255 before the first payload flit (the initial value 1023 becomes 255 in UCIe)"),
+        ShpTimeout => ("UC-SH3", "UCIe 4.0 3.8, 10.2.8", "the Sequence Number Handshake Phase is left (9 Explicit flits and 3 Ack flits with non-zero numbers sent after an Explicit flit was received) within 128 transmitted flits, else the Adapter stops and requests Retrain: no 129th flit"),
     }
 }

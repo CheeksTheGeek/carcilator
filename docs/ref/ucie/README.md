@@ -64,8 +64,19 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   DLP 238..241, 10 reserved bytes, CRC0 (bytes 0..127) and CRC1 (bytes 128..241). CRC of 3.7: polynomial x^16 + x^15 + x^2 + 1, initial 0, bytes in order, LSB first, message zero-extended to 128 B; **the
   algorithm was fitted to the golden `crc_gen.vs` attached to the PDF** (`tools/ucie/crc_kat.py`, vectors in `tests/d2d.rs`).
 * **Retry** (3.8): 8-bit sequence numbers 1..255 (0 reserved), Explicit Sequence Number in payload flits, Ack / Nak in NOP flits (Nak carries N-1, 255 for N = 1), retry buffer of 64
-  flits, replay on Nak and on a replay timeout, duplicate / gap discard. Not modelled: the Sequence Number Handshake Phase (both sides start at 1), Ack / Nak piggy-backed on payload
-  flits (accepted by the checker), Selective Nak (must not be implemented), NAK_WITHDRAWAL.
+  flits, replay on Nak and on a replay timeout, duplicate / gap discard. **Sequence Number Handshake Phase** (item 1 of round 3; UCIe 4.0 3.8 and 10.2.8 say the phase is performed "as with
+  PCIe" at every FDI Active entry, PCIe Base 6.0 4.2.3.4.2.1.2 defines it): after FDI Active (the first time and after every return of the RDI from Retrain, so after an L1 exit and after
+  a Retrain requested by the Adapter) the Adapter alternates an Explicit Sequence Number Flit (a payload flit if the Protocol Layer has one, else a NOP flit with sequence number
+  NEXT_TX_FLIT_SEQ_NUM - 1, which is 255 before the first payload flit: UCIe 3.8 replaces the initial value 1023 by 255) with an Ack flit (TX_ACKNAK_FLIT_SEQ_NUM, initially 255) or a Nak
+  flit. UCIe 3.8 turns "CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLIT < 3" into "< 1", so the pattern is E A E A .. (not PCIe's three Explicit flits and one Ack). The phase ends after 9 Explicit
+  flits and 3 Ack flits with non-zero numbers that were sent after an Explicit flit with a non-zero number was received (PCIe Base 6.0 4.2.3.4.2.1.2); after 128 flits without leaving it the
+  Adapter stops and requests Retrain (UCIe 3.8: "timeout and exit to Link Retrain is 128 Flits"; `Adapter::shp_timeouts`, tested between a Rust die and a silent Rust partner in
+  `tests/shp.rs`; the SV module has no PHYRETRAIN and stops after 128 flits). The sequence numbers and the retry buffer go on after a Retrain (they restart only after RDI Reset), the
+  phase variables restart. The Protocol Layer stub supplies its first payload only from the 5th flit of the phase ("defined here", `SHP_STUB_DELAY`) so that NOP Explicit flits occur. Rules UC-SH1
+  (alternation), UC-SH2 (NOP Explicit number) and UC-SH3 (128 flits); the checker judges the end of the phase from the pins (9 Explicit and 3 counted Ack flits), not from the
+  Adapter's own state. An Ack or Nak with number 0 is accepted ("Sequence number 0 is reserved and if present, it implies no Ack or Nak is sent", Table 3-5) and does not count. The initial
+  value 255 is accepted as the number of an Ack / Nak while nothing is outstanding. Not modelled: Ack / Nak piggy-backed on payload flits (accepted by the checker), Selective Nak (must
+  not be implemented), NAK_WITHDRAWAL, up to six consecutive Explicit flits after a replay timeout inside the phase.
 * **Parameter exchange** (3.2.1.2): `{AdvCap.Adapter}` / `{FinCap.Adapter}` with the resolution of `d2d::resolve` (Streaming over PCIe Flit Mode, Retry, Format 3), then the
   `{LinkMgmt.Adapter0.Req/Rsp.Active}` FDI bring-up.
 * **Protocol mappings** (item 3): the Protocol Layer stub supplies payload for **Streaming** and **PCIe Flit Mode** (protocol identifier 01b in the header, rule UC-PR1; Stack 0,
@@ -138,9 +149,6 @@ LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
   Transport (8.1 / 8.2: management port messages, encapsulation, credits).** The model carries one stack, Streaming (and PCIe Flit Mode in the parameter resolution only), Formats 1, 2 and
   3, and recognises Management Port Messages and Management flits only to report them (UC-MT1, UC-MT2). `chk.rs` and `d2d.rs` have no state for a second stack, a CXL protocol
   identifier stream, the Format 4 .. 6 byte positions (3.3.4) or the 8.2 credit protocol.
-* **Sequence Number Handshake Phase.** The UCIe text only says (3.8, 10.2.8) that the phase is performed "as with PCIe", completes with NOP or Payload flits and times out after 128 flits;
-  its content is defined in PCIe Base, which is not among the specification files this work was given. Both Adapters start at sequence number 1 (after RESET, and after an L1 exit the
-  numbers go on), which is what a completed handshake leaves; the timeout (128 flits -> Retrain) is not modelled.
 * **Standard Package width degrade against the SV partner.** The reference module has no degrade engine and its mainband output enable is one bit per group, so it cannot tri-state
   single lanes (rule UC-LN3 needs that); degrade is exercised between two Rust dies (`crates/ucie/tests/train.rs`, `clean.rs`, and the `advrep` / `advrev` runs for Advanced Package
   repair under Carcilator). Width degrade between **unequal** directions is modelled for training only (the text on the width of the opposite direction, 4.5.3.3.6 step 3, was read

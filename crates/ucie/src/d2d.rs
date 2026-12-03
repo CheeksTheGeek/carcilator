@@ -220,6 +220,15 @@ pub const ACK_IDLE_TICKS: u64 = 20;
 /// Flits the retry buffer holds (defined here: UCIe 4.0 3.8 does not size it; 64 flits keep the sequence number window below half of 255).
 pub const RETRY_WINDOW: usize = 64;
 
+/// Explicit Sequence Number Flits with a non-zero Flit Sequence Number a Port has transmitted before it leaves the Sequence Number Handshake Phase (PCIe Base 6.0 4.2.3.4.2.1.2).
+pub const SHP_EXPLICIT_EXIT: u32 = 9;
+/// Ack Flits with a non-zero Flit Sequence Number a Port has transmitted, after it received an Explicit Sequence Number Flit, before it leaves the phase (PCIe Base 6.0 4.2.3.4.2.1.2).
+pub const SHP_ACK_EXIT: u32 = 3;
+/// Flits transmitted in the Sequence Number Handshake Phase without leaving it: the phase times out and the Adapter requests Retrain (UCIe 4.0 3.8, 10.2.8).
+pub const SHP_TIMEOUT_FLITS: u32 = 128;
+/// Flits of the phase the Protocol Layer stub needs before it supplies the first payload (defined here, so that the phase also sends NOP Explicit Sequence Number Flits).
+pub const SHP_STUB_DELAY: u32 = 4;
+
 /// Ticks the Adapter stays quiet (nothing to send, nothing unacknowledged) before it asks for PM (defined here: UCIe 4.0 10.1.7 requires an empty retry buffer and no pending flits).
 pub const PM_QUIET_TICKS: u64 = 300;
 /// Ticks the Adapter stays in L1 / L2 before it asks for Active again (defined here).
@@ -263,6 +272,37 @@ pub enum F2Flt {
     NoPds(u64, u64),
     /// Raw Format: byte 17 of the n-th 64B word is wrong (UC-AD16).
     RawByte(u64),
+}
+
+/// Defects of the Sequence Number Handshake Phase for the negative tests and fault runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShpFlt {
+    /// Two Explicit Sequence Number Flits in a row at the 5th flit of the phase (UC-SH1).
+    Double,
+    /// The phase is skipped: payload flits go out back to back (UC-SH1).
+    NoPhase,
+    /// A NOP Explicit Sequence Number Flit carries NEXT_TX_FLIT_SEQ_NUM instead of NEXT_TX_FLIT_SEQ_NUM - 1 (UC-SH2).
+    NopSeq,
+    /// The Ack Flits carry sequence number 0 ("no Ack or Nak"), so that the phase never completes, and the phase is not left after 128 flits (UC-SH3).
+    ZeroAck,
+    /// The Adapter sends no flit in the phase (a silent partner for the timeout test of the other Adapter; no rule is violated).
+    Mute,
+}
+
+/// State of the Sequence Number Handshake Phase of one Adapter (UCIe 4.0 3.8, PCIe Base 6.0 4.2.3.4.2.1.2).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shp {
+    /// The phase is running (cleared when it is left or when it timed out).
+    pub on: bool,
+    /// The last flit sent was an Explicit Sequence Number Flit (CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLITS >= 1).
+    last_e: bool,
+    /// Explicit Sequence Number Flits (non-zero number) and Ack Flits (non-zero number, after an Explicit flit was received) sent, flits sent in the phase.
+    pub expl: u32,
+    pub acks: u32,
+    pub sent: u32,
+    /// An Explicit Sequence Number Flit with a non-zero number was received in this phase.
+    pub rx_expl: bool,
+    pub timed_out: bool,
 }
 
 /// Defects of the register file served over the sideband (negative tests and fault runs).
@@ -416,6 +456,14 @@ pub struct Adapter {
     pub pds_err: u64,
     pub raw_bad: u64,
     pds_seen: u64,
+    /// Sequence Number Handshake Phase: state, defect, phases completed / timed out, Retrain request towards the Physical Layer, previous RDI status.
+    pub shp: Shp,
+    pub flt_shp: Option<ShpFlt>,
+    flt_shp_done: bool,
+    pub shp_exits: u64,
+    pub shp_timeouts: u64,
+    shp_retrain: bool,
+    prev_rdi: u8,
 }
 
 impl Adapter {
@@ -509,7 +557,24 @@ impl Adapter {
             pds_err: 0,
             raw_bad: 0,
             pds_seen: 0,
+            shp: Shp::default(),
+            flt_shp: None,
+            flt_shp_done: false,
+            shp_exits: 0,
+            shp_timeouts: 0,
+            shp_retrain: false,
+            prev_rdi: RDI_RESET,
         }
+    }
+
+    /// Retry is enabled and the format has flits with sequence numbers (not Raw Format): the Sequence Number Handshake Phase applies.
+    fn shp_applies(&self) -> bool {
+        self.fin & ADV_RETRY != 0 && self.fmt != 1
+    }
+
+    /// Start the phase: at every FDI Active entry (3.8: "must be performed as part of every FDI Active Entry Handshake").
+    fn shp_start(&mut self) {
+        self.shp = Shp { on: self.shp_applies() && self.flt_shp != Some(ShpFlt::NoPhase), ..Shp::default() };
     }
 
     pub fn is_active(&self) -> bool {
@@ -541,6 +606,14 @@ impl Adapter {
             self.reinit();
         }
         self.pm(phy);
+        // every return of the RDI to Active from Retrain is an FDI Active entry: the Sequence Number Handshake Phase runs again (the sequence numbers and the retry buffer go on)
+        if self.lsm == Lsm::Active && phy.rdi_sts == RDI_ACTIVE && self.prev_rdi == crate::phy::RDI_RETRAIN {
+            self.shp_start();
+        }
+        self.prev_rdi = phy.rdi_sts;
+        if std::mem::take(&mut self.shp_retrain) {
+            phy.want_retrain = Some(crate::phy::RT_TXSELFCAL);
+        }
         while let Some(r) = phy.adapter_in.pop_front() {
             match r.m.name {
                 "AdvCap.Adapter" => self.peer_adv = Some(r.data),
@@ -608,6 +681,7 @@ impl Adapter {
                 }
                 if self.rsp_sent && self.rsp_rx && self.req_sent {
                     self.lsm = Lsm::Active;
+                    self.shp_start();
                 }
             }
             Lsm::Active => {}
@@ -619,7 +693,7 @@ impl Adapter {
     fn reinit(&mut self) {
         let keep = (self.adv, self.total, std::mem::take(&mut self.cnt), std::mem::take(&mut self.pm_plan), self.pm_stage, self.pm_phase, self.pm_req, self.pm_t0, self.batch, self.pm_rounds);
         let (tk, fdi_ov) = (self.tk, self.fdi_ov);
-        let (flt2, stub_gap, fmt_adv) = (self.flt2, self.stub_gap, self.adv);
+        let (flt2, stub_gap, fmt_adv, flt_shp, shp_x) = (self.flt2, self.stub_gap, self.adv, self.flt_shp, (self.shp_exits, self.shp_timeouts));
         let reg_results = std::mem::take(&mut self.reg_results);
         *self = Adapter::with_format(keep.1, fmt_of(fmt_adv));
         self.adv = keep.0;
@@ -632,6 +706,8 @@ impl Adapter {
         self.batch = keep.8;
         self.pm_rounds = keep.9;
         self.flt2 = flt2;
+        self.flt_shp = flt_shp;
+        (self.shp_exits, self.shp_timeouts) = shp_x;
         self.stub_gap = stub_gap;
         self.reg_results = reg_results;
         self.tk = tk;
@@ -804,45 +880,31 @@ impl Adapter {
         Hdr { pid: pid_of(self.fin), stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s }
     }
 
-    /// Choose the next flit to send, if any.
-    fn pick(&mut self) -> Option<Pick> {
-        if let Some(n) = self.nak_pending.take() {
-            self.cnt.naks_tx += 1;
-            let (p, h) = self.ctl_flit(AN_NAK, prev_seq(n));
-            return Some(Pick::Flit(p, h));
+    /// The next flit of a running replay (or the PDS a replay in a 68B stream needs first); `None` when no replay is running or it has ended.
+    fn replay_flit(&mut self) -> Option<Pick> {
+        let mut i = self.tx.replay?;
+        if self.replay_first {
+            self.replay_first = false;
+            // 3.3.2.1: "A PDS must be inserted when Retry is triggered ... before the Transmitter begins replaying the Flits"
+            if self.fmt == 2 && self.s_live && self.flt2 != Some(F2Flt::NoPdsReplay) {
+                return Some(Pick::NeedPds);
+            }
         }
-        if let Some(mut i) = self.tx.replay {
-            if self.replay_first {
-                self.replay_first = false;
-                // 3.3.2.1: "A PDS must be inserted when Retry is triggered ... before the Transmitter begins replaying the Flits"
-                if self.fmt == 2 && self.s_live && self.flt2 != Some(F2Flt::NoPdsReplay) {
-                    return Some(Pick::NeedPds);
-                }
-            }
-            if self.flt_replay_skip && i == 0 {
-                i = 1;
-                self.flt_replay_skip = false;
-            }
-            if let Some((s, p)) = self.tx.window.get(i).cloned() {
-                self.tx.replay = Some(i + 1);
-                self.cnt.replays += 1;
-                return Some(Pick::Flit(p, self.pay_hdr(s)));
-            }
-            self.tx.replay = None;
+        if self.flt_replay_skip && i == 0 {
+            i = 1;
+            self.flt_replay_skip = false;
         }
-        if self.ack_pending {
-            self.ack_pending = false;
-            self.rx_since_ack = 0;
-            self.cnt.acks_tx += 1;
-            let mut s = self.rx_last_good;
-            if self.flt_badack {
-                for _ in 0..100 {
-                    s = next_seq(s);
-                }
-            }
-            let (p, h) = self.ctl_flit(AN_ACK, s);
-            return Some(Pick::Flit(p, h));
+        if let Some((s, p)) = self.tx.window.get(i).cloned() {
+            self.tx.replay = Some(i + 1);
+            self.cnt.replays += 1;
+            return Some(Pick::Flit(p, self.pay_hdr(s)));
         }
+        self.tx.replay = None;
+        None
+    }
+
+    /// A new payload flit from the Protocol Layer stub, when the retry window and the stub allow one.
+    fn new_payload(&mut self) -> Option<Pick> {
         if self.cnt.payload_tx < self.total && self.tx.window.len() < RETRY_WINDOW && self.stub_ready() {
             let mut s = self.tx.next;
             if self.flt_skip_seq_at == Some(self.cnt.payload_tx) {
@@ -859,9 +921,99 @@ impl Adapter {
         None
     }
 
+    /// Choose the next flit to send, if any.
+    fn pick(&mut self) -> Option<Pick> {
+        if self.shp.on {
+            return self.pick_shp();
+        }
+        if let Some(n) = self.nak_pending.take() {
+            self.cnt.naks_tx += 1;
+            let (p, h) = self.ctl_flit(AN_NAK, prev_seq(n));
+            return Some(Pick::Flit(p, h));
+        }
+        if let Some(p) = self.replay_flit() {
+            return Some(p);
+        }
+        if self.ack_pending {
+            self.ack_pending = false;
+            self.rx_since_ack = 0;
+            self.cnt.acks_tx += 1;
+            let mut s = self.rx_last_good;
+            if self.flt_badack {
+                for _ in 0..100 {
+                    s = next_seq(s);
+                }
+            }
+            let (p, h) = self.ctl_flit(AN_ACK, s);
+            return Some(Pick::Flit(p, h));
+        }
+        self.new_payload()
+    }
+
+    /// The next flit of the Sequence Number Handshake Phase (UCIe 4.0 3.8: Explicit Sequence Number Flits and Ack / Nak Flits alternate, "CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLIT < 1";
+    /// PCIe Base 6.0 4.2.3.4.2.1.2: the phase is left after 9 Explicit Sequence Number Flits and 3 Ack Flits, a replay starts only in an Explicit slot, a NOP Flit that is an Explicit
+    /// Sequence Number Flit carries NEXT_TX_FLIT_SEQ_NUM - 1, which is 255 before the first payload flit; 3.8: "If there are no Payload flits to send, the Adapter must generate NOP flits").
+    fn pick_shp(&mut self) -> Option<Pick> {
+        if self.shp.timed_out || self.flt_shp == Some(ShpFlt::Mute) {
+            return None;
+        }
+        let zero_ack = self.flt_shp == Some(ShpFlt::ZeroAck);
+        if !zero_ack && self.shp.sent >= SHP_TIMEOUT_FLITS {
+            // 128 flits without leaving the phase: exit to Link Retrain
+            self.shp.timed_out = true;
+            self.shp_timeouts += 1;
+            self.shp_retrain = true;
+            return None;
+        }
+        let double = self.flt_shp == Some(ShpFlt::Double) && !self.flt_shp_done && self.shp.sent == 5;
+        let flit = if self.shp.last_e && !double {
+            self.shp.last_e = false;
+            if let Some(n) = self.nak_pending.take() {
+                self.cnt.naks_tx += 1;
+                let (p, h) = self.ctl_flit(AN_NAK, prev_seq(n));
+                Pick::Flit(p, h)
+            } else {
+                self.ack_pending = false;
+                self.rx_since_ack = 0;
+                self.cnt.acks_tx += 1;
+                // TX_ACKNAK_FLIT_SEQ_NUM = NEXT_EXPECTED_RX_FLIT_SEQ_NUM - 1, initially 255
+                let s = if zero_ack { 0 } else { prev_seq(self.rx_exp) };
+                if s != 0 && self.shp.rx_expl {
+                    self.shp.acks += 1;
+                }
+                let (p, h) = self.ctl_flit(AN_ACK, s);
+                Pick::Flit(p, h)
+            }
+        } else {
+            if double {
+                self.flt_shp_done = true;
+            }
+            let p = match self.replay_flit() {
+                Some(Pick::NeedPds) => return Some(Pick::NeedPds),
+                Some(p) => p,
+                None => match self.new_payload() {
+                    Some(p) => p,
+                    None => {
+                        let s = if self.flt_shp == Some(ShpFlt::NopSeq) { self.tx.next } else { prev_seq(self.tx.next) };
+                        Pick::Flit(Vec::new(), Hdr { pid: PID_NOP, stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s })
+                    }
+                },
+            };
+            self.shp.last_e = true;
+            self.shp.expl += 1;
+            p
+        };
+        self.shp.sent += 1;
+        if self.shp.expl >= SHP_EXPLICIT_EXIT && self.shp.acks >= SHP_ACK_EXIT && !zero_ack {
+            self.shp.on = false;
+            self.shp_exits += 1;
+        }
+        Some(flit)
+    }
+
     /// The Protocol Layer stub's valid window: with `stub_gap` set it has data for `stub_gap` ticks, then none for `stub_gap` ticks (bursty traffic: the 68B stream pauses with PDS tokens).
     fn stub_ready(&self) -> bool {
-        self.stub_gap == 0 || (self.tk / self.stub_gap) % 2 == 0
+        (!self.shp.on || self.shp.sent >= SHP_STUB_DELAY) && (self.stub_gap == 0 || (self.tk / self.stub_gap) % 2 == 0)
     }
 
     /// Start a replay of the retry buffer (a Nak or the replay timeout).
@@ -935,13 +1087,17 @@ impl Adapter {
                     }
                     self.replay_timer = 0;
                 }
-                _ => {}
+                _ => {
+                    // a NOP Flit that is an Explicit Sequence Number Flit
+                    self.shp.rx_expl |= h.seq != 0;
+                }
             }
             return;
         }
         if h.an != AN_EXPLICIT {
             return;
         }
+        self.shp.rx_expl |= h.seq != 0;
         if h.seq == self.rx_exp {
             if payload_ok(h.seq) {
                 self.cnt.payload_rx_ok += 1;

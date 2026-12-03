@@ -22,6 +22,14 @@ name = "busmut"
 version = "0.1.0"
 
 [[package]]
+name = "cxl"
+version = "0.1.0"
+dependencies = [
+ "pcie-flit",
+ "periph",
+]
+
+[[package]]
 name = "ddr1"
 version = "0.1.0"
 

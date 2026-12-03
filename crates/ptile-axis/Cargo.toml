@@ -9,3 +9,4 @@ version.workspace = true
 
 [dependencies]
 pcie4-axis = { path = "../pcie4-axis" }
+pcie-rev = { path = "../pcie-rev" }

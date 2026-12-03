@@ -4,9 +4,14 @@
 //! test per rule (a hand-broken stream triggers exactly that rule).
 
 use std::collections::BTreeSet;
+use std::sync::atomic::AtomicUsize;
+
+use pcie_rev::SpecRev;
+
+static SWEPT: AtomicUsize = AtomicUsize::new(0);
 
 use pcie4_axis::bits::set_bits;
-use pcie4_axis::check::{AxisSample, Checker, CheckerConfig, Rule, Sample, Sideband};
+use pcie4_axis::check::{AxisSample, Checker, CheckerConfig, Cto, Rule, Sample, Sideband};
 use pcie4_axis::tuser::field;
 use pcie4_axis::{
     Alignment, AxiConfig, Beat, CcDesc, CcItem, CcPacker, CqItem, CqPacker, Error, Interface, RcDesc, RcItem, RcPacker,
@@ -36,6 +41,18 @@ struct Tb {
     c: Checker,
     side: Sideband,
     rng: Rng,
+    /// What was fed, to replay it at every Base revision (`only` is a sweep: the rule is flagged exactly where it exists).
+    cfg: CheckerConfig,
+    log: Vec<Ev>,
+}
+
+/// One thing done to the checker.
+#[derive(Clone)]
+enum Ev {
+    Sample(Box<Sample>),
+    Reset,
+    Rcb(u32),
+    Finish,
 }
 
 impl Tb {
@@ -46,7 +63,7 @@ impl Tb {
     /// `np_req` is driven from the first cycle (3 builds credit; 0 leaves the counter at 0).
     fn with_np(cfg: CheckerConfig, np_req: u8) -> Tb {
         let side = Sideband { pcie_cq_np_req: np_req, cfg_max_payload: 3, cfg_max_read_req: 5, ..Sideband::default() };
-        let mut tb = Tb { c: Checker::with_config(cfg).unwrap(), side, rng: Rng(0x1234_5678_9abc_def1) };
+        let mut tb = Tb { c: Checker::with_config(cfg).unwrap(), side, rng: Rng(0x1234_5678_9abc_def1), cfg, log: Vec::new() };
         tb.gap(3);
         tb
     }
@@ -56,6 +73,22 @@ impl Tb {
         s.side = self.side;
         f(&mut s);
         self.c.sample(&s);
+        self.log.push(Ev::Sample(Box::new(s)));
+    }
+
+    fn finish(&mut self) {
+        self.c.finish();
+        self.log.push(Ev::Finish);
+    }
+
+    fn reset(&mut self) {
+        self.c.reset();
+        self.log.push(Ev::Reset);
+    }
+
+    fn set_rcb(&mut self, b: u32) {
+        self.c.set_rcb(b);
+        self.log.push(Ev::Rcb(b));
     }
 
     fn gap(&mut self, n: usize) {
@@ -89,6 +122,29 @@ impl Tb {
 
     fn only(&self, r: Rule) {
         assert_eq!(self.rules(), BTreeSet::from([r]), "{}\n{:#?}", self.c.summary(), self.c.violations());
+        self.sweep(r);
+    }
+
+    /// The same stream at every Base revision: exactly `r` where the rule exists there, nothing where it does not (a rule that did
+    /// not exist is off).
+    fn sweep(&self, r: Rule) {
+        let id = format!("CHK-TL:{r:?}");
+        for rev in SpecRev::ALL {
+            let mut c = Checker::with_config(self.cfg).unwrap();
+            c.set_spec_rev(rev);
+            for e in &self.log {
+                match e {
+                    Ev::Sample(s) => c.sample(s.as_ref()),
+                    Ev::Reset => c.reset(),
+                    Ev::Rcb(b) => c.set_rcb(*b),
+                    Ev::Finish => c.finish(),
+                }
+            }
+            let got: BTreeSet<Rule> = c.violations().iter().map(|v| v.rule).collect();
+            let want = if pcie_rev::oracle::applies(&id, rev) { BTreeSet::from([r]) } else { BTreeSet::new() };
+            assert_eq!(got, want, "{id} at spec_rev {rev}");
+            SWEPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     fn clean(&self) {
@@ -212,7 +268,7 @@ fn positive(iface: Interface, w: Width) {
             };
             assert!(n_cycles > 10, "stream too short");
             tb.gap(2);
-            tb.c.finish();
+            tb.finish();
             tb.clean();
             assert!(tb.c.summary().contains("PASS"));
         }
@@ -234,7 +290,7 @@ fn positive(iface: Interface, w: Width) {
             }
             tb.gap(1);
         }
-        tb.c.finish();
+        tb.finish();
         tb.clean();
     }
 }
@@ -857,6 +913,76 @@ fn neg_client_tag_reuse() {
     tb.only(Rule::ClientTagReuse);
 }
 
+/// CHK-TL:CplTimeout: a non-posted request nobody completes is reported once the upper bound of the Completion Timeout range ends, and the
+/// bound follows the Base revision and the programmed Completion Timeout Value. The bounds below are written out by hand from the cited
+/// texts: Base 1.0 2.12 "The Completion Timeout timer must expire if a Request is not completed in 50 ms" (no Device Control 2: every value
+/// reads as that one range); Base 2.0 and later, Device Control 2 "Completion Timeout Value": 0000b default range 50 us to 50 ms, 0001b 50 us to
+/// 100 us, 0010b 1 ms to 10 ms, 0101b 16 ms to 55 ms, 0110b 65 ms to 210 ms (ranges A and B).
+#[test]
+fn neg_cpl_timeout_follows_the_revision_and_the_programmed_range() {
+    // (Completion Timeout Value, upper bound in us at 1.0, upper bound in us from 2.0)
+    let table: [(u8, u64, u64); 5] = [(0b0000, 50_000, 50_000), (0b0001, 50_000, 100), (0b0010, 50_000, 10_000), (0b0101, 50_000, 55_000), (0b0110, 50_000, 210_000)];
+    let mut runs = 0;
+    for rev in SpecRev::ALL {
+        for (value, hi10, hi20) in table {
+            let hi = if rev == SpecRev::V1_0 { hi10 } else { hi20 };
+            // the user clock is 100 kHz: one sample is 10 us
+            for (samples, want) in [(hi / 10 - 3, false), (hi / 10 + 3, true)] {
+                let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+                cc.client_tags = true;
+                let mut tb = Tb::with(cc);
+                tb.c.set_spec_rev(rev);
+                tb.c.set_cto(Some(Cto { value, disable: false, clk_khz: 100 }));
+                tb.send(Interface::Rq, &rq_read4(cc.rq, 9));
+                tb.gap(samples as usize);
+                let got = tb.rules();
+                assert_eq!(got, if want { BTreeSet::from([Rule::CplTimeout]) } else { BTreeSet::new() }, "value {value:04b} at spec_rev {rev}, {samples} samples of 10 us (bound {hi} us)");
+                runs += 1;
+            }
+        }
+    }
+    assert_eq!(runs, 60);
+}
+
+#[test]
+fn cpl_timeout_is_not_reported_for_a_completed_request_a_disabled_timer_or_a_reserved_value() {
+    for (value, disable, completed) in [(0b0010u8, false, true), (0b0010, true, false), (0b0011, false, false), (0b0100, false, false)] {
+        let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+        cc.client_tags = true;
+        let c = cc.rq;
+        let mut tb = Tb::with(cc);
+        tb.c.set_cto(Some(Cto { value, disable, clk_khz: 100 }));
+        tb.send(Interface::Rq, &rq_read4(c, 9));
+        tb.gap(200);
+        if completed {
+            tb.send(Interface::Rc, &rc_pkt(c, 0, 16, 4, 9, true, 0, &words(4, 1)));
+        }
+        tb.gap(3000); // 30 ms: beyond the 10 ms of range A, the request is done / the timer is disabled / the value is reserved
+        tb.clean();
+    }
+    // without a configuration the observer is off
+    let mut cc = CheckerConfig::uniform(cfg(Width::W128, Alignment::DwordAligned, false));
+    cc.client_tags = true;
+    let mut tb = Tb::with(cc);
+    tb.send(Interface::Rq, &rq_read4(cc.rq, 9));
+    tb.gap(50_000);
+    tb.clean();
+}
+
+/// The Avalon-ST / AXI4-Stream request check (`tlprules::check_request_at`): the contiguous Byte Enables rule is Base 2.0 text, so a 3 DW Memory Read with
+/// First DW BE 0101b is a byte enable finding from 2.0 on and none at 1.0 (the other byte enable rules are 1.0 text).
+#[test]
+fn the_request_check_judges_contiguous_byte_enables_from_2_0() {
+    use pcie4_axis::tlprules::{Class, check_request_at};
+    // Fmt 000 (3 DW header, no data), Type 00000 (MRd), Length 3; Requester ID 0, Tag 1, Last DW BE 1111b, First DW BE 0101b; address 0x1000
+    let hdr = [3u32, 1 << 8 | 0xf << 4 | 0b0101, 0x1000];
+    for rev in SpecRev::ALL {
+        let found: Vec<Class> = check_request_at(&hdr, rev).iter().map(|f| f.class).collect();
+        let want = if rev >= SpecRev::V2_0 { vec![Class::Be] } else { vec![] };
+        assert_eq!(found, want, "at spec_rev {rev}");
+    }
+}
+
 #[test]
 fn neg_core_tag_reuse() {
     let (mut tb, _) = w128();
@@ -912,7 +1038,7 @@ fn neg_unterminated_packet() {
     let b = cq_write4(c);
     tb.send(Interface::Cq, &b[..1]);
     tb.clean();
-    tb.c.finish();
+    tb.finish();
     tb.only(Rule::UnterminatedPacket);
 }
 
@@ -1069,7 +1195,7 @@ fn neg_split_rcb() {
     tb.send(Interface::Cc, &cc_pkt(c, 0x40, 64, 16, 9, 0, &words(16, 2)));
     tb.clean();
     let (mut tb, c) = w128();
-    tb.c.set_rcb(128);
+    tb.set_rcb(128);
     tb.send(Interface::Cc, &cc_pkt(c, 0, 128, 16, 9, 0, &words(16, 1)));
     tb.send(Interface::Cc, &cc_pkt(c, 0x40, 64, 16, 9, 0, &words(16, 2)));
     tb.only(Rule::SplitRcb);
@@ -1219,10 +1345,10 @@ fn reset_forgets_open_packets_and_credit() {
     let (mut tb, c) = w128();
     let b = cq_write4(c);
     tb.send(Interface::Cq, &b[..1]);
-    tb.c.reset();
+    tb.reset();
     tb.side.pcie_cq_np_req = 0;
     tb.gap(1);
-    tb.c.finish();
+    tb.finish();
     tb.clean();
     tb.send(Interface::Cq, &cq_read4(c));
     tb.only(Rule::NpWithoutCredit);
@@ -1390,4 +1516,36 @@ fn lim_byte_count_zero_means_4096() {
     let (mut tb, c) = w128();
     tb.send(Interface::Rc, &rc_pkt(c, 0, 0, 16, 4, false, 0, &words(16, 1)));
     assert!(!has(&tb, Rule::RcRequestCompleted) && !has(&tb, Rule::CplDwordCount), "{:?}", tb.rules());
+}
+
+/// LTR (10h) and OBFF (12h) are in the message code table of Base 3.0 and not in 1.0 or 2.0: a bad one (TC 1) is MsgRule from 3.0, and
+/// nothing below it. (A code that exists in every revision, INTx, is flagged in all of them: `neg_message_rules`.)
+#[test]
+fn ltr_and_obff_messages_are_judged_from_3_0_only() {
+    let msg = |code: u32, route: u32, tc: u32| (code << 8) | (route << 16) | (tc << 25);
+    for code in [0x10u32, 0x12] {
+        for rev in SpecRev::ALL {
+            let (mut tb, c) = w128();
+            tb.c.set_spec_rev(rev);
+            tb.send(Interface::Cq, &cq_pkt_d3(c, RequestType::Message, 0, 0, &[], 0xf, 0xf, msg(code, 4, 1)));
+            let got = tb.rules();
+            let want = if rev >= SpecRev::V3_0 { BTreeSet::from([Rule::MsgRule]) } else { BTreeSet::new() };
+            assert_eq!(got, want, "message {code:#x} with TC 1 at spec_rev {rev}");
+        }
+    }
+    // the tlprules function the Avalon-ST checkers share
+    for rev in SpecRev::ALL {
+        assert_eq!(pcie4_axis::tlprules::msg_rule_at(0x10, rev).is_some(), rev >= SpecRev::V3_0, "LTR at {rev}");
+        assert_eq!(pcie4_axis::tlprules::msg_rule_at(0x20, rev), Some((4, 0)), "INTx at {rev}");
+    }
+}
+
+/// The default revision is 6.0 and changes nothing: every rule of the catalogue applies at 6.0.
+#[test]
+fn the_default_spec_rev_is_6_0_and_every_rule_applies() {
+    let (tb, _) = w128();
+    assert_eq!(tb.c.spec_rev(), SpecRev::V6_0);
+    for r in Rule::ALL {
+        assert!(pcie_rev::applies(&format!("CHK-TL:{r:?}"), SpecRev::V6_0), "{r:?}");
+    }
 }

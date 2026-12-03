@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "pcie-rev"
+description = "PCI Express Base Specification revision (1.0 .. 6.0) of every PCIe rule: per-rule version history, per-revision limits, the spec_rev setting of the checkers"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# a runtime mutation hook (tools/pcie-rev/mutate.py): PCIE_REV_MUT=<kind>:<key>:<delta> moves one datum after it is read
+mutation = []
+
+[dependencies]
+
+[dev-dependencies]
+pcie4-axis = { path = "../pcie4-axis" }
+pcie-pipe = { path = "../pcie-pipe" }
+pcie-flit = { path = "../pcie-flit" }
+pcievhost = { path = "../pcievhost" }
+pcievhost-scenarios = { path = "../pcievhost-scenarios" }
+ptile-axis = { path = "../ptile-axis" }
+rtile-axis = { path = "../rtile-axis" }

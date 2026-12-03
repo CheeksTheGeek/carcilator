@@ -5,7 +5,7 @@ use crate::host::Host;
 
 /// Every program name.
 pub const NAMES: &[&str] = &[
-    "pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq", "retrain_cfg", "quiet_status", "intx_disable", "flr_only", "msix_pba",
+    "pio_smoke", "dma_e2e", "rq_echo", "enum_only", "irq_check", "vfio_user", "retrain", "retrain_seq", "retrain_cfg", "quiet_status", "intx_disable", "flr_only", "msix_pba", "tl_fault_atomic", "cto_fault",
 ];
 
 /// A host program registered by another crate (the xdma shell's programs): the boxed future borrows the host.
@@ -47,6 +47,8 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "intx_disable" => intx_disable(h).await,
         "flr_only" => flr_only(h).await,
         "msix_pba" => msix_pba(h).await,
+        "tl_fault_atomic" => tl_fault(h, true).await,
+        "cto_fault" => cto_fault(h).await,
         "vfio_user" => crate::vfio::run(h).await,
         "retrain" => retrain(h).await,
         "retrain_seq" => retrain_seq(h).await,
@@ -54,6 +56,67 @@ pub async fn run(name: &str, h: &mut Host) -> Result<(), String> {
         "quiet_status" => quiet_status(h).await,
         _ => Err(format!("no host program '{name}' (known: {})", NAMES.join(", "))),
     }
+}
+
+/// A host that sends the endpoint one TLP that breaks a rule which exists only from some Base revision (the `+PCIE4_SPEC_REV=` fault runs of
+/// `tools/pcie4/run_spec_rev.sh`): `atomic`: a FetchAdd of 3 DW (an AtomicOp has 1 or 2 DW: Base 3.0 and later, `CHK-TL:AtomicLength`). The
+/// program ends after the TLP has crossed the link; the verdict is the checker's (a violation turns the run into `CHK-TL: FAIL`). (An LTR
+/// message with TC 1 was tried too: the core terminates a local message and does not deliver it on CQ, so CHK-TL never sees it.)
+async fn tl_fault(h: &mut Host, atomic: bool) -> Result<(), String> {
+    let en = h.enumerate().await?;
+    let (bar, _) = en.bars[0];
+    let id = u32::from(crate::host::HOST_ID) << 16;
+    if atomic {
+        // Fmt 010 (3 DW header, data), Type 01100 (FetchAdd), Length 3: no operand size
+        let hdr = [2 << 29 | 0b01100 << 24 | 3, id | 1 << 8 | 0xf, (bar as u32) & !3];
+        h.send_raw_tlp(&hdr, &[1, 2, 3]).await;
+    } else {
+        // Fmt 001 (4 DW header, no data), Type 10100 (Msg, routed to the receiver), TC 1, code 10h
+        let hdr = [1 << 29 | 0b10100 << 24 | 1 << 20, id | 0x10, 0, 0];
+        h.send_raw_tlp(&hdr, &[]).await;
+    }
+    h.idle(2000).await;
+    h.print(&format!("PCIE4: tl_fault: {} sent", if atomic { "FetchAdd of 3 DW" } else { "LTR message with TC 1" }));
+    Ok(())
+}
+
+/// A completer that never completes (the Completion Timeout fault run of `tools/pcie4/run_spec_rev.sh`, `+PCIE4_DEVCAP2_CTO=1 +PCIE4_CTO_CHECK`): the host
+/// programs Completion Timeout Value 0010b (1 ms to 10 ms, Range A) into the endpoint's Device Control 2 and reads it back (it sticks only where Device
+/// Capabilities 2 advertises Range A: the run fails otherwise), the endpoint is told to DMA-read host memory, the host swallows the Completions of that
+/// read and idles for the upper bound of the programmed range (at Base 6.0) plus 2 ms. The verdict is CHK-TL's, which reads the value from the endpoint's
+/// configuration space: `CHK-TL:CplTimeout` where the revision's bound for that value has passed (Base 2.0 and later) and no violation at Base 1.0
+/// (no Device Control 2: the timer must expire by 50 ms, which the 12 ms run does not reach).
+async fn cto_fault(h: &mut Host) -> Result<(), String> {
+    const REG: u64 = 0xf000;
+    const WANT: u32 = 0b0010;
+    let (khz, ratio) = crate::host::cto_clk();
+    if khz == 0 {
+        return Err("the cto_fault program needs +PCIE4_CHECK +PCIE4_CTO_CHECK and +PCIE4_DEVCAP2_CTO=<ranges>".into());
+    }
+    let en = h.enumerate().await?;
+    let d2reg = en.pcie_cap.ok_or("no PCI Express capability")? + 0x28;
+    let d2 = h.cfg_read(d2reg).await?;
+    h.cfg_write(d2reg, (d2 & !0xf) | WANT, 0b0011).await?;
+    let d2 = h.cfg_read(d2reg).await?;
+    if d2 & 0xf != WANT {
+        return Err(format!("Device Control 2 reads {d2:#x} after writing Completion Timeout Value {WANT:04b}: the endpoint advertises no such range (Device Capabilities 2)"));
+    }
+    let value = (d2 & 0xf) as u8;
+    let (_, hi_us) = pcie_rev::SpecRev::V6_0.limits().cto_bounds_us(value).ok_or("a reserved Completion Timeout Value")?;
+    let (bar, _) = en.bars[0];
+    let wr = |v: u32| v.to_le_bytes();
+    let (src, len) = (0x1000_0000u64, 64u32);
+    h.host_mem_write(src, &pattern(0xc10, len as usize));
+    h.drop_reads = 1_000;
+    h.mem_write(bar + REG, &wr(src as u32)).await?;
+    h.mem_write(bar + REG + 4, &wr((src >> 32) as u32)).await?;
+    h.mem_write(bar + REG + 8, &wr(len)).await?;
+    h.mem_write(bar + REG + 12, &wr(0)).await?;
+    h.mem_write(bar + REG + 16, &wr(1)).await?; // GO: the endpoint reads 64 bytes, the host never answers
+    let idle = (hi_us + 2_000) * u64::from(khz) / 1000;
+    h.idle((idle as f64 * ratio).ceil() as u64).await; // (`idle` takes engine clocks)
+    h.print(&format!("PCIE4: cto_fault: the host swallowed {} read request(s), idled {idle} user_clk cycles (Completion Timeout Value {value:04b})", 1_000 - h.drop_reads));
+    Ok(())
 }
 
 /// A deterministic byte pattern for a transfer.

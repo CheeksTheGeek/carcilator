@@ -256,6 +256,9 @@ impl Sample {
 #[derive(Clone, Debug)]
 pub struct CheckCfg {
     pub mode: Mode,
+    /// The Base Specification revision whose rules apply (default 6.0, the behaviour before the setting existed): a Base rule that did not
+    /// exist at it is off (`pcie_rev::HISTORY`); the message codes and TLP types are those of the revision.
+    pub spec_rev: pcie_rev::SpecRev,
     pub funcs: u8,
     /// Minimum finite credits per counter an application grants at initialisation (RT-CR-04 `[I]`).
     pub min_grant: i64,
@@ -307,7 +310,7 @@ pub struct CheckCfg {
 
 impl CheckCfg {
     pub fn new(mode: Mode) -> Self {
-        CheckCfg { mode, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64,
+        CheckCfg { mode, spec_rev: pcie_rev::SpecRev::V6_0, funcs: 1, min_grant: 32, flr_limit: 25_000_000, flr_pulse_max: 8, flr_done_max: 2, credit_slack: [0, 0], max_violations: 64,
             sriov: false, vfs: [0; 8], flr_limit_vf: 25_000_000, flr_discard: false, cii: false, cii_halt_limit: 100_000, lanes: 0, rp: false, bp: false, cfg_limit: 20_000, bp_role: None, bp_strip: false, wb_limit: 5000, bp_windows: (bypass::FORWARD_WINDOW, bypass::REPORT_WINDOW), rcb: 64, irq_limit: 5000, cmd_limit: 5000, ptm_accuracy: 50, ptm: false,
         }
     }
@@ -501,6 +504,9 @@ impl Checker {
     }
 
     fn v(&mut self, rule: &'static str, msg: String) {
+        if self.cfg.spec_rev != pcie_rev::SpecRev::V6_0 && !pcie_rev::applies(rule, self.cfg.spec_rev) {
+            return;
+        }
         if self.out.len() >= self.cfg.max_violations || !self.reported.insert((rule, self.cycle)) {
             return;
         }
@@ -801,7 +807,7 @@ impl Checker {
     /// for the completions that answer them; completions are checked against the request and as a Split Completion chain.
     fn tl_checks(&mut self, t: &Tlp, rx: bool) {
         let dw0 = t.hdr[0];
-        let mut found = tlprules::check_request(&t.hdr);
+        let mut found = tlprules::check_request_at(&t.hdr, self.cfg.spec_rev);
         if matches!(tlp::typ(dw0), 0b01010 | 0b01011) {
             found.extend(if rx { self.trk_tx.on_completion(&t.hdr) } else { self.trk_rx.on_completion(&t.hdr) });
         } else if rx {

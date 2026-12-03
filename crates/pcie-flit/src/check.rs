@@ -156,11 +156,15 @@ pub struct CheckerConfig {
     pub link_latency_ns: u64,
     /// Configured link width for L0p.
     pub configured_width: u8,
+    /// The Base Specification revision whose rules are reported (default 6.0: every rule, as before the setting existed). Flit Mode exists
+    /// from 6.0, so below it only the rules whose text is the same in the non-Flit TLP (byte enables, ECRC, INTx on TC0) remain. The raw
+    /// `violations` stay complete; [`Checker::rules_hit`], [`Checker::count`] and [`Checker::reported`] follow the revision.
+    pub spec_rev: pcie_rev::SpecRev,
 }
 
 impl Default for CheckerConfig {
     fn default() -> Self {
-        CheckerConfig { root_port: [false; 2], max_unacknowledged_flits: 511, l0p_enabled: true, hw_autonomous_width_disable: [false; 2], link_latency_ns: 0, configured_width: 16 }
+        CheckerConfig { root_port: [false; 2], max_unacknowledged_flits: 511, l0p_enabled: true, hw_autonomous_width_disable: [false; 2], link_latency_ns: 0, configured_width: 16, spec_rev: pcie_rev::SpecRev::V6_0 }
     }
 }
 
@@ -255,12 +259,30 @@ impl Checker {
 
     /// Violations of one rule.
     pub fn count(&self, r: Rule) -> usize {
+        self.count_at(r, self.cfg.spec_rev)
+    }
+
+    /// [`Checker::count`] at another Base revision.
+    pub fn count_at(&self, r: Rule, rev: pcie_rev::SpecRev) -> usize {
+        if !pcie_rev::applies(r.id(), rev) {
+            return 0;
+        }
         self.violations.iter().filter(|v| v.rule == r).count()
+    }
+
+    /// The violations that exist at the checker's revision.
+    pub fn reported(&self) -> Vec<&Violation> {
+        self.violations.iter().filter(|v| pcie_rev::applies(v.rule.id(), self.cfg.spec_rev)).collect()
     }
 
     /// The distinct rules that were violated.
     pub fn rules_hit(&self) -> Vec<Rule> {
-        let mut v: Vec<Rule> = self.violations.iter().map(|x| x.rule).collect();
+        self.rules_hit_at(self.cfg.spec_rev)
+    }
+
+    /// [`Checker::rules_hit`] at another Base revision.
+    pub fn rules_hit_at(&self, rev: pcie_rev::SpecRev) -> Vec<Rule> {
+        let mut v: Vec<Rule> = self.violations.iter().map(|x| x.rule).filter(|r| pcie_rev::applies(r.id(), rev)).collect();
         v.sort();
         v.dedup();
         v

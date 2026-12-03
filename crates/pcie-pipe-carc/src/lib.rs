@@ -64,6 +64,8 @@ pub struct PipePhyCore {
     link: LinkChecker,
     check: bool,
     stop_on_violation: bool,
+    /// `+PIPE_SPEC_REV=`: the Base Specification revision whose limits and rules apply (default 6.0: as before the setting existed).
+    rev: pcievhost::specrev::RevFilter,
     last: Vec<PhySigs>,
     reset_n: usize,
     out_violations: usize,
@@ -219,6 +221,13 @@ impl Foreign for PipePhyCore {
             })
             .collect();
         let cfg_async = cfg.async_power;
+        let rev = match init.plusarg("PIPE_SPEC_REV=") {
+            None => pcievhost::specrev::RevFilter::default(),
+            Some(v) => {
+                let r = pcievhost::specrev::SpecRev::parse(v).unwrap_or_else(|| panic!("pcie-pipe: +PIPE_SPEC_REV={v}: want 1.0, 2.0, 3.0, 4.0, 5.0 or 6.0"));
+                pcievhost::specrev::RevFilter { rev: r, applies: pcie_rev::applies_index }
+            }
+        };
         let spec = init.plusarg("PIPE_SPEC=") == Some("1");
         let phy = if spec {
             let mut node = TrainNode::new(TrainCfg::new(Role::Usp, lanes, max_rate));
@@ -233,12 +242,13 @@ impl Foreign for PipePhyCore {
             phy,
             spec,
             spec_cursor: (0, 0),
-            chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, dynamic_presets: mbeq, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
+            chk: (0..lanes).map(|l| Checker::new(CheckCfg { async_power: cfg_async, dynamic_presets: mbeq, rev: rev.rev, ..CheckCfg::new(pclk_mhz, max_rate, l) })).collect(),
             reg: if mbeq { (0..lanes).map(|l| RegChecker::new(RegCfg::new(pclk_mhz, l, true))).collect() } else { Vec::new() },
             mbeq,
             link: LinkChecker::new(),
             check: init.plusarg("PIPE_CHECK=") != Some("0"),
             stop_on_violation: init.plusarg("PIPE_STOP_ON_VIOLATION=") != Some("0"),
+            rev,
             last: vec![PhySigs { phy_status: true, rx_elec_idle: true, rx_standby_status: true, ..Default::default() }; lanes],
             reset_n: idx(init, false, "reset_n"),
             out_violations: idx(init, true, "chk_violations"),
@@ -366,13 +376,13 @@ impl Foreign for PipePhyCore {
             let mut fresh: Vec<String> = vec![];
             if let Some(n) = self.phy.node() {
                 let v = n.violations();
-                for x in v.iter().skip(self.spec_cursor.0) {
+                for x in v.iter().skip(self.spec_cursor.0).filter(|x| self.rev.keeps(x.id)) {
                     fresh.push(format!("PIPE VIOLATION: lane checker (PHY transmit) {} at row {}: {}", x.id, x.clock, x.detail));
                 }
                 self.spec_cursor.0 = v.len();
             }
             let (ids, v) = self.phy.mac_check_ids();
-            for x in v.iter().skip(self.spec_cursor.1) {
+            for x in v.iter().skip(self.spec_cursor.1).filter(|x| self.rev.keeps(x.id)) {
                 fresh.push(format!("PIPE VIOLATION: lane checker (MAC transmit) {} at row {}: {}", x.id, x.clock, x.detail));
             }
             self.spec_cursor.1 = v.len();

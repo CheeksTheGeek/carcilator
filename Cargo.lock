@@ -135,6 +135,9 @@ version = "0.1.0"
 [[package]]
 name = "pcie-flit"
 version = "0.1.0"
+dependencies = [
+ "pcie-rev",
+]
 
 [[package]]
 name = "pcie-flit-phy"
@@ -153,13 +156,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "pcie-rev"
+version = "0.1.0"
+dependencies = [
+ "pcie-flit",
+ "pcie-pipe",
+ "pcie4-axis",
+ "pcievhost",
+ "pcievhost-scenarios",
+ "ptile-axis",
+ "rtile-axis",
+]
+
+[[package]]
 name = "pcie4-axis"
 version = "0.1.0"
+dependencies = [
+ "pcie-rev",
+]
 
 [[package]]
 name = "pcievhost"
 version = "0.1.0"
 dependencies = [
+ "pcie-rev",
  "pcievhost-cref",
 ]
 
@@ -182,6 +202,7 @@ version = "0.1.0"
 name = "ptile-axis"
 version = "0.1.0"
 dependencies = [
+ "pcie-rev",
  "pcie4-axis",
 ]
 
@@ -196,6 +217,7 @@ dependencies = [
 name = "rtile-axis"
 version = "0.1.0"
 dependencies = [
+ "pcie-rev",
  "pcie4-axis",
  "ptile-axis",
 ]

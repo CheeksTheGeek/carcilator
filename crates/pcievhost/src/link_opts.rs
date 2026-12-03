@@ -84,10 +84,9 @@ pub fn speed_ei_ticks(rate: i32) -> i32 {
     speed_ei_ticks_ns(rate, SPEED_EI_MIN_NS)
 }
 
-/// As [`speed_ei_ticks`] for a minimum of `ns` nanoseconds (the fallback uses [`SPEED_EI_MIN_FALLBACK_NS`]).
-pub fn speed_ei_ticks_ns(rate: i32, ns: u64) -> i32 {
-    // symbol time in units of 1/32 ns: Gen1 128, Gen2 64, Gen3 32, Gen4 16, Gen5 8, Gen6 4, Gen7 2, Gen8 1
-    let unit_32 = match crate::ltssm_rate::ts_rate_to_gen(rate) {
+/// The symbol time of TS data rate `rate` in units of 1/32 ns: Gen1 128 (4 ns), Gen2 64, Gen3 32, Gen4 16, Gen5 8, Gen6 4, Gen7 2, Gen8 1.
+pub fn symbol_time_32ns(rate: i32) -> u64 {
+    match crate::ltssm_rate::ts_rate_to_gen(rate) {
         crate::ltssm_rate::PcieGen::Gen1 => 128u64,
         crate::ltssm_rate::PcieGen::Gen2 => 64,
         crate::ltssm_rate::PcieGen::Gen3 => 32,
@@ -96,8 +95,12 @@ pub fn speed_ei_ticks_ns(rate: i32, ns: u64) -> i32 {
         crate::ltssm_rate::PcieGen::Gen6 => 4,
         crate::ltssm_rate::PcieGen::Gen7 => 2,
         crate::ltssm_rate::PcieGen::Gen8 => 1,
-    };
-    (ns * 32).div_ceil(unit_32) as i32
+    }
+}
+
+/// As [`speed_ei_ticks`] for a minimum of `ns` nanoseconds (the fallback uses [`SPEED_EI_MIN_FALLBACK_NS`]).
+pub fn speed_ei_ticks_ns(rate: i32, ns: u64) -> i32 {
+    (ns * 32).div_ceil(symbol_time_32ns(rate)) as i32
 }
 
 /// [`negotiated_width`] with the options of the second batch: `x12` puts x12 between x16 and x8; `no_x12` at flit rates is the

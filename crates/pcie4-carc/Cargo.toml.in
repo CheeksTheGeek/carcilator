@@ -17,6 +17,7 @@ publish = false
 carcilator-rt = { path = "@CARC_RT@" }
 pcievhost = { path = "../pcievhost" }
 pcie4-axis = { path = "../pcie4-axis" }
+pcie-rev = { path = "../pcie-rev" }
 vfio-user = { path = "../vfio-user" }
 
 [profile.release]

@@ -7,6 +7,10 @@
 #![allow(clippy::needless_range_loop, clippy::manual_range_contains)]
 
 pub mod consts;
+/// The Base Specification revision a checker applies (`spec_rev`).
+pub mod specrev;
+/// Completion Timeout observer of the requester (`CHK-TL:CplTimeout`): engine bookkeeping + the harness side.
+pub mod cto;
 pub mod types;
 pub mod bus;
 pub mod exec;

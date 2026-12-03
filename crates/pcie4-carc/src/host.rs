@@ -151,6 +151,20 @@ pub fn quiet_disable() -> (bool, bool) {
     QUIET_DISABLE.with(|c| c.get())
 }
 
+thread_local! {
+    static CTO_CLK: std::cell::Cell<(u32, f64)> = const { std::cell::Cell::new((0, 0.0)) };
+}
+
+/// Record the user clock (kHz) and the engine clocks per user clock cycle for the `cto_fault` host program (`+PCIE4_CTO_CHECK`).
+pub fn set_cto_clk(khz: u32, engine_per_user: f64) {
+    CTO_CLK.with(|c| c.set((khz, engine_per_user)));
+}
+
+/// The user clock (kHz) and engine clocks per user cycle recorded by [`set_cto_clk`] (0 kHz: `+PCIE4_CTO_CHECK` not given).
+pub fn cto_clk() -> (u32, f64) {
+    CTO_CLK.with(|c| c.get())
+}
+
 /// The generation the `retrain` program changes the link to (0: not set).
 pub fn retrain_to() -> u32 {
     RETRAIN_TO.with(|c| c.get())
@@ -249,6 +263,8 @@ pub struct Host {
     step: u64,
     /// Endpoint requests served: (memory reads, memory writes, MSIs).
     pub served: (u64, u64, u64),
+    /// Fault: the next this many endpoint memory reads are swallowed (no Completion is sent: a completer that never completes).
+    pub drop_reads: u32,
     /// TLPs received from the endpoint plus TLPs sent in answer to them (a liveness counter for the vfio-user bridge).
     pub activity: u64,
     /// When set, endpoint DMA and MSIs go here instead of the sparse host memory.
@@ -470,6 +486,11 @@ impl Host {
     }
 
     /// Send one TLP (header and payload DWs in wire order): through the engine, or onto the fast path's link.
+    /// Send a TLP exactly as given (header DWs `h`, payload DWs `p`): the host programs that inject a defect (`tl_fault_*`).
+    pub async fn send_raw_tlp(&mut self, h: &[u32], p: &[u32]) {
+        self.send_tlp(h, p).await;
+    }
+
     async fn send_tlp(&mut self, h: &[u32], p: &[u32]) {
         {
             let mut m = self.mail.borrow_mut();
@@ -513,6 +534,11 @@ impl Host {
     }
 
     /// Idle `n` engine clocks (serving the endpoint meanwhile).
+    /// Engine clocks per `user_clk` cycle: [`Host::idle`] takes engine clocks, so `idle(cycles * step())` idles `cycles` user clock cycles.
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+
     pub async fn idle(&mut self, n: u64) {
         for _ in 0..n.div_ceil(self.step) {
             self.tick().await;
@@ -678,6 +704,10 @@ impl Host {
 
     /// Answer an endpoint memory read from host memory: CplDs split at the RCB-aligned max-payload boundaries.
     fn serve_read(&mut self, f: &pcievhost::tl::TlpFields, replies: &mut Vec<(Vec<u32>, Vec<u32>)>) {
+        if self.drop_reads > 0 {
+            self.drop_reads -= 1;
+            return;
+        }
         let len_dw = f.length_dw as usize;
         let fbe = f.first_be;
         let lbe = if len_dw == 1 { fbe } else { f.last_be };
@@ -1384,6 +1414,7 @@ async fn run_program(e: Option<Engine>, port: Port, mail: Rc<RefCell<HostMail>>,
         clocks: 0,
         step,
         served: (0, 0, 0),
+        drop_reads: 0,
         activity: 0,
         backend: None,
         msix_table: false,

@@ -1400,6 +1400,7 @@ impl Engine {
             let d = &self.pkts[pkt].data;
             let byte_count = ((u32::from(at(d, 9)) & 0xf) << 8) | (u32::from(at(d, 10)) & BYTE_MASK);
             let length = get_tlp_length(d);
+            let cto_tag = (at(d, 13) & 0xff) as u8; // the Requester's Tag of the Completion (Completion Timeout observer)
 
             // Completion Status inspection (spec 2.3.2 p.220).
             {
@@ -1475,6 +1476,7 @@ impl Engine {
             // If a last completion increment the completion event counter
             if is(c::TL_CPL) || is(c::TL_CPLLK) || length.wrapping_mul(4) >= byte_count {
                 self.completion_event = self.completion_event.wrapping_add(1);
+                self.cto_complete(cto_tag);
             }
         } else if (self.usrconf.disable_mem == 0 || tl_pass) && self.endpoint != 0 && (is(c::TL_CFGWR0) || is(c::TL_CFGRD0)) {
             // Config reads and writes (for Endpoints only)

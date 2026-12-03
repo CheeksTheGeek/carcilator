@@ -23,7 +23,8 @@ use std::fmt;
 
 use crate::bits::{desc_bits, get_bits};
 use crate::straddle::{BadKind, Decoder};
-use crate::tlprules::{edge_first, edge_last, first_lower_bits, msg_rule, read_byte_count};
+use crate::tlprules::{edge_first, edge_last, first_lower_bits, msg_rule_at, read_byte_count};
+use pcie_rev::SpecRev;
 use crate::tuser::{field, tuser_width};
 use crate::{
     Alignment, AxiConfig, Beat, CcDesc, Error, Interface, RcDesc, RequestType, Width, payload_start, rq_descriptor_tag,
@@ -185,6 +186,11 @@ pub enum Rule {
     /// A received data payload (CQ write or message data, RC completion) larger than the configured Max_Payload_Size: "must not
     /// exceed ... Rx_MPS_Limit" (PCIe Base 6.0, 2.2.2).
     RxTooLarge,
+    /// A Non-Posted request of the application (RQ) that no Completion has answered within the upper bound of the Completion Timeout
+    /// range of the revision and of the programmed Device Control 2 Completion Timeout Value (`Checker::set_cto`): Base 1.0 "The Completion
+    /// Timeout timer must expire if a Request is not completed in 50 ms", 2.0 on the ranges A to D (2.8, 7.8.16); the requester must have
+    /// terminated the request by then.
+    CplTimeout,
     /// RC `request_completed` (descriptor bit 30) inconsistent with the Byte Count: set exactly on the completion that
     /// delivers the last byte (3.7: "marks the final completion of a request"). Normal, status-OK data completions only.
     RcRequestCompleted,
@@ -251,6 +257,92 @@ pub enum Rule {
     // ---- end of run
     /// [`Checker::finish`] found a packet that never reached its `tlast` beat.
     UnterminatedPacket,
+}
+
+impl Rule {
+    /// Every rule, in declaration order (the version-history gate of `docs/ref/pcie-versions.md` enumerates them).
+    pub const ALL: &[Rule] = &[
+        Rule::TvalidDrop,
+        Rule::TvalidMidPacket,
+        Rule::StableTdata,
+        Rule::StableTkeep,
+        Rule::StableTlast,
+        Rule::StableTuser,
+        Rule::XTvalid,
+        Rule::XTready,
+        Rule::XTdata,
+        Rule::XTkeep,
+        Rule::XTlast,
+        Rule::XTuser,
+        Rule::XSideband,
+        Rule::BadSampleShape,
+        Rule::TkeepNotContiguous,
+        Rule::TkeepAboveWidth,
+        Rule::TkeepPartialBeforeLast,
+        Rule::DescriptorTruncated,
+        Rule::BadRequestType,
+        Rule::BadDwordCount,
+        Rule::LengthMismatch,
+        Rule::GapNotNull,
+        Rule::AddrOffsetRange,
+        Rule::SopMismatch,
+        Rule::EopMismatch,
+        Rule::StraddleFieldNonZero,
+        Rule::TuserUnusedNonZero,
+        Rule::ParityError,
+        Rule::LastBeOnSingleDw,
+        Rule::BeZeroOnMultiDw,
+        Rule::BeNotContiguous,
+        Rule::AtomicMsgBeNotOnes,
+        Rule::IoCfgLength,
+        Rule::IoCfgTcAttr,
+        Rule::IoAddr32,
+        Rule::AtomicLength,
+        Rule::AtomicAlign,
+        Rule::MsgRule,
+        Rule::ByteEnOnNonPayload,
+        Rule::ByteEnNotContiguous,
+        Rule::RqReadTooLarge,
+        Rule::RqWriteTooLarge,
+        Rule::Rq4kCrossing,
+        Rule::CfgEncoding,
+        Rule::CcTooLarge,
+        Rule::CplDwordCount,
+        Rule::SplitByteCount,
+        Rule::SplitLowerAddr,
+        Rule::CplStatusReserved,
+        Rule::CplNoDataFields,
+        Rule::SplitRcb,
+        Rule::CplFirstByteCount,
+        Rule::CplFirstLowerAddr,
+        Rule::CplTcAttr,
+        Rule::CplKind,
+        Rule::RxTooLarge,
+        Rule::CplTimeout,
+        Rule::RcRequestCompleted,
+        Rule::DiscontinueNotLast,
+        Rule::DiscontinueNoPayload,
+        Rule::RqDiscontinueFirstBeat,
+        Rule::RqDiscontinueNonPosted,
+        Rule::NpWithoutCredit,
+        Rule::NpReqCountRange,
+        Rule::ClientTagReuse,
+        Rule::CoreTagReuse,
+        Rule::RqNpWhileTagAvZero,
+        Rule::TagVld1WithoutVld0,
+        Rule::SeqNumUnissued,
+        Rule::StraddleTkeepTlast,
+        Rule::StraddleSopEncoding,
+        Rule::StraddleSopPointer,
+        Rule::StraddleEopEncoding,
+        Rule::StraddleEopPointer,
+        Rule::StraddleUpperStart,
+        Rule::StraddleOrder,
+        Rule::StraddleCount,
+        Rule::StraddleDiscontinue,
+        Rule::TagVld1WithoutStraddle,
+        Rule::UnterminatedPacket,
+    ];
 }
 
 /// One reported violation.
@@ -564,6 +656,17 @@ struct Split {
     next_lower: u32,
 }
 
+/// The Completion Timeout the application's requester is configured with (Device Control 2 and the user clock), for [`Rule::CplTimeout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cto {
+    /// Device Control 2 bits 3:0, the Completion Timeout Value.
+    pub value: u8,
+    /// Device Control 2 bit 4: Completion Timeout Disable.
+    pub disable: bool,
+    /// The user clock the samples are taken at, in kHz.
+    pub clk_khz: u32,
+}
+
 /// The protocol checker.
 #[derive(Clone, Debug)]
 pub struct Checker {
@@ -582,9 +685,15 @@ pub struct Checker {
     split: [BTreeMap<(u16, u8), Split>; 2],
     /// Read Completion Boundary in bytes (64 or 128).
     rcb: u32,
+    /// The Base Specification revision whose rules and limits are checked (default 6.0).
+    spec_rev: SpecRev,
     /// Non-posted requests whose completion is still expected: index 0 CQ requests (key requester id, tag; completed on CC),
     /// 1 RQ requests with client-managed tags (key (0, tag); completed on RC).
     pend: [BTreeMap<(u16, u8), Pend>; 2],
+    /// The Completion Timeout configuration (None: [`Rule::CplTimeout`] is not observed).
+    cto: Option<Cto>,
+    /// The sample at which each outstanding non-posted RQ request was accepted (key: tag).
+    np_since: BTreeMap<u8, u64>,
 }
 
 impl Checker {
@@ -613,12 +722,46 @@ impl Checker {
             seq_pending: BTreeMap::new(),
             split: [BTreeMap::new(), BTreeMap::new()],
             rcb: 64,
+            spec_rev: SpecRev::V6_0,
             pend: [BTreeMap::new(), BTreeMap::new()],
+            cto: None,
+            np_since: BTreeMap::new(),
         })
     }
 
     /// Read Completion Boundary of the link partner / root complex, 64 or 128 bytes (default 64, the smallest and so never
     /// a false report; PCIe Base 6.0 2.3.1.1).
+    /// Check against Base Specification revision `rev` (default 6.0, the behaviour before this setting existed): a rule that did not exist
+    /// at `rev` is off (`pcie_rev::HISTORY`), the message codes and AtomicOp types are those of `rev`.
+    pub fn set_spec_rev(&mut self, rev: SpecRev) {
+        self.spec_rev = rev;
+    }
+
+    /// Observe the Completion Timeout of the application's requester ([`Rule::CplTimeout`]): a request still outstanding after the upper bound of
+    /// the range `cto.value` selects at the checker's revision is reported once. `None` (the default) switches the observation off.
+    pub fn set_cto(&mut self, cto: Option<Cto>) {
+        self.cto = cto;
+    }
+
+    fn cto_check(&mut self) {
+        let Some(c) = self.cto else { return };
+        if c.disable || c.clk_khz == 0 || self.np_since.is_empty() {
+            return;
+        }
+        let Some((_, hi_us)) = self.spec_rev.limits().cto_bounds_us(c.value) else { return };
+        let cycles_per_us_x1000 = u64::from(c.clk_khz); // cycles per 1000 us
+        let due: Vec<u8> = self.np_since.iter().filter(|(_, t0)| (self.cycle - **t0) * 1000 > hi_us * cycles_per_us_x1000).map(|(&t, _)| t).collect();
+        for tag in due {
+            let t0 = self.np_since.remove(&tag).unwrap();
+            let us = (self.cycle - t0) * 1000 / cycles_per_us_x1000;
+            self.report(Rule::CplTimeout, Interface::Rq, 0, format!("non-posted request tag {tag:#x} not completed after {us} us, the Completion Timeout of Base {} for value {:04b} ends at {hi_us} us", self.spec_rev, c.value));
+        }
+    }
+
+    pub fn spec_rev(&self) -> SpecRev {
+        self.spec_rev
+    }
+
     pub fn set_rcb(&mut self, bytes: u32) {
         assert!(bytes == 64 || bytes == 128, "RCB is 64 or 128 bytes");
         self.rcb = bytes;
@@ -647,6 +790,7 @@ impl Checker {
         }
         self.np_credit = 0;
         self.outstanding.clear();
+        self.np_since.clear();
         self.seq_pending.clear();
         self.split = [BTreeMap::new(), BTreeMap::new()];
         self.pend = [BTreeMap::new(), BTreeMap::new()];
@@ -695,6 +839,9 @@ impl Checker {
     }
 
     fn report(&mut self, rule: Rule, interface: Interface, beat: usize, detail: String) {
+        if self.spec_rev != SpecRev::V6_0 && !pcie_rev::applies(&format!("CHK-TL:{rule:?}"), self.spec_rev) {
+            return;
+        }
         self.v.push(Violation { rule, interface, cycle: self.cycle, beat, detail });
     }
 
@@ -710,6 +857,7 @@ impl Checker {
         }
         self.sideband(&s.side);
         self.cycle += 1;
+        self.cto_check();
     }
 
     fn channel(&mut self, ch: &mut Chan, s: &AxisSample, side: &Sideband) {
@@ -1160,7 +1308,7 @@ impl Checker {
         }
         if rt == RequestType::Message {
             let (code, route) = (((d[3] >> 8) & 0xff) as u8, ((d[3] >> 16) & 7) as u8);
-            if let Some((want_route, want_dws)) = msg_rule(code) {
+            if let Some((want_route, want_dws)) = msg_rule_at(code, self.spec_rev) {
                 if tc != 0 {
                     self.report(Rule::MsgRule, i, beat, format!("message {code:#04x} with TC {tc}"));
                 }
@@ -1436,6 +1584,8 @@ impl Checker {
                 let tag = rq_descriptor_tag(&d);
                 if !self.outstanding.insert(tag) {
                     self.report(Rule::ClientTagReuse, i, beat, format!("tag {tag:#x} reused before its completion returned"));
+                } else {
+                    self.np_since.insert(tag, self.cycle);
                 }
             } else if ch.snap.tag_av == Some(0) {
                 self.report(Rule::RqNpWhileTagAvZero, i, beat, format!("{rt:?} started with pcie_rq_tag_av = 0"));
@@ -1536,6 +1686,7 @@ impl Checker {
         }
         if rd.request_completed && !ch.disc {
             self.outstanding.remove(&rd.tag);
+            self.np_since.remove(&rd.tag);
         }
     }
 
@@ -1580,8 +1731,12 @@ impl Checker {
                 self.report(Rule::TagVld1WithoutStraddle, Interface::Rq, 0, "pcie_rq_tag_vld1 with RQ straddle off".into());
             }
             for (v, t, xt) in [(v0, sd.pcie_rq_tag0, x.rq_tag0), (v1, sd.pcie_rq_tag1, x.rq_tag1)] {
-                if v && !xt && !self.outstanding.insert(t) {
-                    self.report(Rule::CoreTagReuse, Interface::Rq, 0, format!("core reported tag {t:#x} while it is outstanding"));
+                if v && !xt {
+                    if self.outstanding.insert(t) {
+                        self.np_since.insert(t, self.cycle);
+                    } else {
+                        self.report(Rule::CoreTagReuse, Interface::Rq, 0, format!("core reported tag {t:#x} while it is outstanding"));
+                    }
                 }
             }
         }

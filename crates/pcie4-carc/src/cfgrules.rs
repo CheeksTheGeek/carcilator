@@ -82,6 +82,23 @@ impl Out {
 
 /// Check one Function's seeded image. `c` is the IP configuration the image was made from.
 pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violation> {
+    check_at(img, kind, c, pcie_rev::SpecRev::V6_0)
+}
+
+/// [`check`] against Base Specification revision `rev` (default 6.0): a rule that did not exist at the revision is off (`pcie_rev::HISTORY`),
+/// the PCI Express Capability Version is the revision's (1 in 1.0, 2 from 2.0), the Maximum Link Speed and the Link Capabilities of the
+/// revision are the ones it defines (the ASPM Optionality Compliance bit from 3.0, speeds up to the revision's highest rate).
+pub fn check_at(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg, rev: pcie_rev::SpecRev) -> Vec<Violation> {
+    let mut v = check_all(img, kind, c, rev);
+    if rev != pcie_rev::SpecRev::V6_0 {
+        v.retain(|x| pcie_rev::applies(x.rule, rev));
+    }
+    v
+}
+
+fn check_all(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg, rev: pcie_rev::SpecRev) -> Vec<Violation> {
+    let lim = rev.limits();
+    let at6 = rev == pcie_rev::SpecRev::V6_0;
     let i = Img { w: img };
     let mut o = Out(Vec::new());
     let vf = kind == FnKind::Vf;
@@ -165,7 +182,7 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     let pc = i.v(pcie_cap);
     let (ver, ty) = (pc >> 16 & 0xf, pc >> 20 & 0xf);
     let dcap = i.v(pcie_cap + 4);
-    o.bad("CS-PCIE-01", ver == 2 && ty == 0 && dcap & 7 <= 5, || format!("PCI Express capabilities {:#x}, Device Capabilities {dcap:#x}", pc >> 16));
+    o.bad("CS-PCIE-01", ver == u32::from(lim.pcie_cap_version) && ty == 0 && dcap & 7 <= 5, || format!("PCI Express capabilities {:#x}, Device Capabilities {dcap:#x}", pc >> 16));
     let dctl = i.v(dev_ctl) & 0xffff;
     let drw = i.rw(dev_ctl) & 0xffff;
     o.bad("CS-PCIE-02", dctl == if vf { 0 } else { 0x2810 }, || format!("Device Control reset {dctl:#x}"));
@@ -188,7 +205,9 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
     if !vf {
         let (lc, lw) = (i.v(pcie_cap + 0x0c), (i.v(pcie_cap + 0x0c) >> 4) & 0x3f);
         let spd = lc & 0xf;
-        o.bad("CS-PCIE-04", (1..=8).contains(&spd) && [1, 2, 4, 8, 16].contains(&lw) && lc & LNKCAP_ASPM_OPT != 0 && lc & 1 << 20 == 0 && i.ro(pcie_cap + 0x0c) == !0, || format!("Link Capabilities {lc:#x}"));
+        // (speed codes 1 to 6 are 2.5 to 64.0 GT/s; 7 and 8 are model extensions that exist at the default revision only)
+        let max_code = if at6 { 8 } else { match lim.max_rate_x10 { 25 => 1, 50 => 2, 80 => 3, 160 => 4, 320 => 5, _ => 6 } };
+        o.bad("CS-PCIE-04", (1..=max_code).contains(&spd) && [1, 2, 4, 8, 16].contains(&lw) && (lc & LNKCAP_ASPM_OPT != 0 || rev < pcie_rev::SpecRev::V3_0) && lc & 1 << 20 == 0 && i.ro(pcie_cap + 0x0c) == !0, || format!("Link Capabilities {lc:#x}"));
         let vec = i.v(pcie_cap + 0x2c) & 0xff;
         let top = 31u32.saturating_sub(vec.leading_zeros());
         o.bad("CS-PCIE-05", vec & 1 == 0 && vec != 0 && ((vec >> 1) + 1).is_power_of_two() && top == spd.min(7), || format!("Supported Link Speeds Vector {vec:#x}, Maximum Link Speed {spd}"));
@@ -200,8 +219,12 @@ pub fn check(img: &[(u32, u32, u32)], kind: FnKind, c: &CoreCfg) -> Vec<Violatio
         o.bad("CS-PCIE-07", tgt >= 1 && tgt <= spd && l2rw & LINKCTL2_HASD != 0 && l2rw >> 16 == 0, || format!("Link Control 2 {:#x} writable {l2rw:#x}", i.v(link_ctl2)));
         let d2rw = i.rw(pcie_cap + 0x28);
         let d2cap = i.v(pcie_cap + 0x24);
-        let allowed = DEVCTL2_RW | if d2cap & DEVCAP2_TAG10_REQ != 0 { DEVCTL2_TAG10_EN } else { 0 };
-        o.bad("CS-PCIE-08", d2cap & !DEVCAP2_TAG10_REQ != 0 || d2rw & !allowed == 0, || format!("Device Control 2 writable {d2rw:#x} with Device Capabilities 2 {d2cap:#x}"));
+        let allowed = DEVCTL2_RW
+            | if d2cap & DEVCAP2_TAG10_REQ != 0 { DEVCTL2_TAG10_EN } else { 0 }
+            | if d2cap & 0xf != 0 { DEVCTL2_CTO_VALUE } else { 0 }
+            | if d2cap & 0x10 != 0 { DEVCTL2_CTO_DISABLE } else { 0 };
+        // the capability bits the model advertises: 10-Bit Tag Requester (17) and the Completion Timeout ranges / Disable (4:0)
+        o.bad("CS-PCIE-08", d2cap & !(DEVCAP2_TAG10_REQ | DEVCAP2_CTO) != 0 || d2rw & !allowed == 0, || format!("Device Control 2 writable {d2rw:#x} with Device Capabilities 2 {d2cap:#x}"));
     }
     // --- MSI-X
     if i.has(msix_cap) {
@@ -374,60 +397,75 @@ mod tests {
         let m1 = image_pf(&m, 1);
         let vf = image_vf(&m, 4, 0, 0x800);
         let sr = sriov_cap(&m);
-        let cases: Vec<(&str, Vec<Violation>)> = vec![
-            ("CS-HDR-01", check(&mutate(&mbase, 0x0c, |v, r| (v & !(1 << 23), r)), FnKind::Pf(0), &m)),
-            ("CS-HDR-01", check(&mutate(&base, 0x0c, |v, r| (v | 1 << 23, r)), FnKind::Pf(0), &c)),
-            ("CS-HDR-02", check(&mutate(&vf, 0x00, |_, r| (0x9064_ffff, r)), FnKind::Vf, &m)),
-            ("CS-HDR-02", check(&mutate(&base, 0x00, |_, r| (0x9064_ffff, r)), FnKind::Pf(0), &c)),
-            ("CS-HDR-03", check(&mutate(&base, 0x04, |v, _| (v, 0)), FnKind::Pf(0), &c)),
-            ("CS-HDR-03", check(&mutate(&vf, 0x04, |v, _| (v, !0x0404)), FnKind::Vf, &m)),
-            ("CS-HDR-04", check(&mutate(&base, 0x04, |v, r| (v & !(1 << 20), r)), FnKind::Pf(0), &c)),
-            ("CS-HDR-04", check(&mutate(&base, 0x04, |v, _| (v, 0xffff_0000 & !STATUS_INTX)), FnKind::Pf(0), &c)),
-            ("CS-HDR-05", check(&mutate(&base, 0x10, |v, r| (v | 2, r)), FnKind::Pf(0), &c)),
-            ("CS-HDR-05", check(&mutate(&base, 0x10, |v, _| (v, 0x0000_fff0)), FnKind::Pf(0), &c)),
-            ("CS-HDR-06", check(&mutate(&base, 0x3c, |v, r| (v | 5 << 8, r)), FnKind::Pf(0), &c)),
-            ("CS-CAP-01", check(&mutate(&base, PM_CAP, |v, r| (v & !0xff00 | 0x30 << 8, r)), FnKind::Pf(0), &c)),
-            ("CS-CAP-01", check(&mutate(&base, MSI_CAP, |v, r| (v & !0xff00 | (PM_CAP << 8), r)), FnKind::Pf(0), &c)),
-            ("CS-PM-01", check(&mutate(&base, PMCSR, |v, r| (v & !8, r)), FnKind::Pf(0), &c)),
-            ("CS-PM-01", check(&mutate(&base, PM_CAP, |v, r| (v | 1 << 25, r)), FnKind::Pf(0), &c)),
-            ("CS-MSI-01", check(&mutate(&base, MSI_CAP, |v, r| (v | 6 << 17, r)), FnKind::Pf(0), &c)),
-            ("CS-MSI-01", check(&mutate(&base, MSI_CAP + 12, |v, _| (v, 0)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-01", check(&mutate(&base, PCIE_CAP, |v, r| (v & !(0xf << 16) | 1 << 16, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-01", check(&mutate(&base, PCIE_CAP, |v, r| (v | 5 << 20, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-02", check(&mutate(&base, DEV_CTL, |_, r| (0, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-02", check(&mutate(&vf, DEV_CTL, |_, r| (0x2810, r)), FnKind::Vf, &m)),
-            ("CS-PCIE-03", check(&mutate(&base, DEV_CTL, |v, _| (v, 0xffff_0000)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-03", check(&mutate(&vf, DEV_CTL, |v, _| (v, 0xffff_0000)), FnKind::Vf, &m)),
-            ("CS-PCIE-04", check(&mutate(&base, PCIE_CAP + 0x0c, |v, r| (v & !LNKCAP_ASPM_OPT, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-04", check(&mutate(&base, PCIE_CAP + 0x0c, |v, r| (v & !0x3f0 | 12 << 4, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-05", check(&mutate(&base, PCIE_CAP + 0x2c, |_, r| (0b1010, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-06", check(&mutate(&base, LINK_CTL, |v, _| (v, 0)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-06", check(&mutate(&base, LINK_CTL, |v, r| (v & 0xffff | 9 << 16 | 1 << 20, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-07", check(&mutate(&base, LINK_CTL2, |_, r| (7, r)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-07", check(&mutate(&base, LINK_CTL2, |v, _| (v, 0)), FnKind::Pf(0), &c)),
-            ("CS-PCIE-08", check(&mutate(&base, PCIE_CAP + 0x28, |v, _| (v, 0)), FnKind::Pf(0), &c)),
-            ("CS-MSIX-01", check(&mutate(&base, MSIX_CAP, |v, _| (v, 0)), FnKind::Pf(0), &c)),
-            ("CS-MSIX-01", check(&mutate(&base, MSIX_CAP + 4, |v, r| (v & !7 | 4, r)), FnKind::Pf(0), &c)),
-            ("CS-EXT-01", check(&mutate(&base, DSN_CAP, |v, r| (v & !(0xf << 16) | 2 << 16, r)), FnKind::Pf(0), &c)),
-            ("CS-EXT-01", check(&mutate(&mbase, ari_cap(&m), |v, r| (v & 0xfffff | DSN_CAP << 20, r)), FnKind::Pf(0), &m)),
-            ("CS-EXT-01", check(&mutate(&vf, 0x00, |v, r| (v, r)).into_iter().chain([(0x100, 0x0001_0003, !0)]).collect::<Vec<_>>(), FnKind::Vf, &m)),
-            ("CS-EXT-02", check(&mutate(&base, DSN_CAP + 4, |v, _| (v, 0)), FnKind::Pf(0), &c)),
-            ("CS-EXT-03", check(&mutate(&mbase, ari_cap(&m) + 4, |_, r| (3 << 8, r)), FnKind::Pf(0), &m)),
-            ("CS-EXT-03", check(&mbase.iter().copied().filter(|w| w.0 != ari_cap(&m)).collect::<Vec<_>>(), FnKind::Pf(0), &m)),
-            ("CS-SRIOV-01", check(&mutate(&mbase, sr + 0x0c, |_, r| (2 | 1 << 16, r)), FnKind::Pf(0), &m)),
-            ("CS-SRIOV-01", check(&mutate(&mbase, sr + SRIOV_NUMVFS, |v, _| (v, !0)), FnKind::Pf(0), &m)),
-            ("CS-SRIOV-02", check(&mutate(&mbase, sr + SRIOV_CONTROL, |v, _| (v, !(SRIOV_VF_ENABLE | SRIOV_VF_MSE))), FnKind::Pf(0), &m)),
-            ("CS-SRIOV-03", check(&mutate(&mbase, sr + 0x1c, |_, r| (0x1, r)), FnKind::Pf(0), &m)),
-            ("CS-SRIOV-03", check(&mutate(&mbase, sr + 0x14, |v, r| (v & 0xffff, r)), FnKind::Pf(0), &m)),
+        type Case<'a> = (&'a str, Box<dyn Fn(pcie_rev::SpecRev) -> Vec<Violation> + 'a>);
+        let cases: Vec<Case<'_>> = vec![
+            ("CS-HDR-01", Box::new(|r| check_at(&mutate(&mbase, 0x0c, |v, r| (v & !(1 << 23), r)), FnKind::Pf(0), &m, r))),
+            ("CS-HDR-01", Box::new(|r| check_at(&mutate(&base, 0x0c, |v, r| (v | 1 << 23, r)), FnKind::Pf(0), &c, r))),
+            ("CS-HDR-02", Box::new(|r| check_at(&mutate(&vf, 0x00, |_, r| (0x9064_ffff, r)), FnKind::Vf, &m, r))),
+            ("CS-HDR-02", Box::new(|r| check_at(&mutate(&base, 0x00, |_, r| (0x9064_ffff, r)), FnKind::Pf(0), &c, r))),
+            ("CS-HDR-03", Box::new(|r| check_at(&mutate(&base, 0x04, |v, _| (v, 0)), FnKind::Pf(0), &c, r))),
+            ("CS-HDR-03", Box::new(|r| check_at(&mutate(&vf, 0x04, |v, _| (v, !0x0404)), FnKind::Vf, &m, r))),
+            ("CS-HDR-04", Box::new(|r| check_at(&mutate(&base, 0x04, |v, r| (v & !(1 << 20), r)), FnKind::Pf(0), &c, r))),
+            ("CS-HDR-04", Box::new(|r| check_at(&mutate(&base, 0x04, |v, _| (v, 0xffff_0000 & !STATUS_INTX)), FnKind::Pf(0), &c, r))),
+            ("CS-HDR-05", Box::new(|r| check_at(&mutate(&base, 0x10, |v, r| (v | 2, r)), FnKind::Pf(0), &c, r))),
+            ("CS-HDR-05", Box::new(|r| check_at(&mutate(&base, 0x10, |v, _| (v, 0x0000_fff0)), FnKind::Pf(0), &c, r))),
+            ("CS-HDR-06", Box::new(|r| check_at(&mutate(&base, 0x3c, |v, r| (v | 5 << 8, r)), FnKind::Pf(0), &c, r))),
+            ("CS-CAP-01", Box::new(|r| check_at(&mutate(&base, PM_CAP, |v, r| (v & !0xff00 | 0x30 << 8, r)), FnKind::Pf(0), &c, r))),
+            ("CS-CAP-01", Box::new(|r| check_at(&mutate(&base, MSI_CAP, |v, r| (v & !0xff00 | (PM_CAP << 8), r)), FnKind::Pf(0), &c, r))),
+            ("CS-PM-01", Box::new(|r| check_at(&mutate(&base, PMCSR, |v, r| (v & !8, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PM-01", Box::new(|r| check_at(&mutate(&base, PM_CAP, |v, r| (v | 1 << 25, r)), FnKind::Pf(0), &c, r))),
+            ("CS-MSI-01", Box::new(|r| check_at(&mutate(&base, MSI_CAP, |v, r| (v | 6 << 17, r)), FnKind::Pf(0), &c, r))),
+            ("CS-MSI-01", Box::new(|r| check_at(&mutate(&base, MSI_CAP + 12, |v, _| (v, 0)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-01", Box::new(|r| check_at(&mutate(&base, PCIE_CAP, |v, r| (v & !(0xf << 16) | 1 << 16, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-01", Box::new(|r| check_at(&mutate(&base, PCIE_CAP, |v, r| (v | 5 << 20, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-02", Box::new(|r| check_at(&mutate(&base, DEV_CTL, |_, r| (0, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-02", Box::new(|r| check_at(&mutate(&vf, DEV_CTL, |_, r| (0x2810, r)), FnKind::Vf, &m, r))),
+            ("CS-PCIE-03", Box::new(|r| check_at(&mutate(&base, DEV_CTL, |v, _| (v, 0xffff_0000)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-03", Box::new(|r| check_at(&mutate(&vf, DEV_CTL, |v, _| (v, 0xffff_0000)), FnKind::Vf, &m, r))),
+            ("CS-PCIE-04", Box::new(|r| check_at(&mutate(&base, PCIE_CAP + 0x0c, |v, r| (v & !LNKCAP_ASPM_OPT, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-04", Box::new(|r| check_at(&mutate(&base, PCIE_CAP + 0x0c, |v, r| (v & !0x3f0 | 12 << 4, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-05", Box::new(|r| check_at(&mutate(&base, PCIE_CAP + 0x2c, |_, r| (0b1010, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-06", Box::new(|r| check_at(&mutate(&base, LINK_CTL, |v, _| (v, 0)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-06", Box::new(|r| check_at(&mutate(&base, LINK_CTL, |v, r| (v & 0xffff | 9 << 16 | 1 << 20, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-07", Box::new(|r| check_at(&mutate(&base, LINK_CTL2, |_, r| (7, r)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-07", Box::new(|r| check_at(&mutate(&base, LINK_CTL2, |v, _| (v, 0)), FnKind::Pf(0), &c, r))),
+            ("CS-PCIE-08", Box::new(|r| check_at(&mutate(&base, PCIE_CAP + 0x28, |v, _| (v, 0)), FnKind::Pf(0), &c, r))),
+            ("CS-MSIX-01", Box::new(|r| check_at(&mutate(&base, MSIX_CAP, |v, _| (v, 0)), FnKind::Pf(0), &c, r))),
+            ("CS-MSIX-01", Box::new(|r| check_at(&mutate(&base, MSIX_CAP + 4, |v, r| (v & !7 | 4, r)), FnKind::Pf(0), &c, r))),
+            ("CS-EXT-01", Box::new(|r| check_at(&mutate(&base, DSN_CAP, |v, r| (v & !(0xf << 16) | 2 << 16, r)), FnKind::Pf(0), &c, r))),
+            ("CS-EXT-01", Box::new(|r| check_at(&mutate(&mbase, ari_cap(&m), |v, r| (v & 0xfffff | DSN_CAP << 20, r)), FnKind::Pf(0), &m, r))),
+            ("CS-EXT-01", Box::new(|r| check_at(&mutate(&vf, 0x00, |v, r| (v, r)).into_iter().chain([(0x100, 0x0001_0003, !0)]).collect::<Vec<_>>(), FnKind::Vf, &m, r))),
+            ("CS-EXT-02", Box::new(|r| check_at(&mutate(&base, DSN_CAP + 4, |v, _| (v, 0)), FnKind::Pf(0), &c, r))),
+            ("CS-EXT-03", Box::new(|r| check_at(&mutate(&mbase, ari_cap(&m) + 4, |_, r| (3 << 8, r)), FnKind::Pf(0), &m, r))),
+            ("CS-EXT-03", Box::new(|r| check_at(&mbase.iter().copied().filter(|w| w.0 != ari_cap(&m)).collect::<Vec<_>>(), FnKind::Pf(0), &m, r))),
+            ("CS-SRIOV-01", Box::new(|r| check_at(&mutate(&mbase, sr + 0x0c, |_, r| (2 | 1 << 16, r)), FnKind::Pf(0), &m, r))),
+            ("CS-SRIOV-01", Box::new(|r| check_at(&mutate(&mbase, sr + SRIOV_NUMVFS, |v, _| (v, !0)), FnKind::Pf(0), &m, r))),
+            ("CS-SRIOV-02", Box::new(|r| check_at(&mutate(&mbase, sr + SRIOV_CONTROL, |v, _| (v, !(SRIOV_VF_ENABLE | SRIOV_VF_MSE))), FnKind::Pf(0), &m, r))),
+            ("CS-SRIOV-03", Box::new(|r| check_at(&mutate(&mbase, sr + 0x1c, |_, r| (0x1, r)), FnKind::Pf(0), &m, r))),
+            ("CS-SRIOV-03", Box::new(|r| check_at(&mutate(&mbase, sr + 0x14, |v, r| (v & 0xffff, r)), FnKind::Pf(0), &m, r))),
         ];
         // PF1 of the multi-function core has no SR-IOV capability: a PF without VFs must not carry one
         assert!(check(&m1, FnKind::Pf(1), &m).is_empty());
         let sr1 = m1.iter().copied().chain([(sr, 0x0001_0010, !0u32)]).collect::<Vec<_>>();
         let mut hit = std::collections::BTreeSet::new();
-        for (want, got) in &cases {
-            assert!(got.iter().any(|v| v.rule == *want), "negative for {want} was not caught: {:?}", rules(got));
+        let (mut on, mut off) = (0, 0);
+        for (want, f) in &cases {
+            let got = f(pcie_rev::SpecRev::V6_0);
+            assert!(got.iter().any(|v| v.rule == *want), "negative for {want} was not caught: {:?}", rules(&got));
             hit.insert(*want);
+            // every Base revision: a rule that did not exist is off. (CS-PCIE-01 and CS-PCIE-04 are limit rules, swept by
+            // `capability_version_and_link_speed_limits_follow_the_revision`.)
+            if *want == "CS-PCIE-01" || *want == "CS-PCIE-04" {
+                continue;
+            }
+            for rev in pcie_rev::SpecRev::ALL {
+                let got = f(rev);
+                let flagged = got.iter().any(|v| v.rule == *want);
+                assert_eq!(flagged, pcie_rev::oracle::applies(want, rev), "{want} at spec_rev {rev}: {:?}", rules(&got));
+                if flagged { on += 1 } else { off += 1 }
+            }
         }
+        assert!(on > 0 && off > 0, "the sweep never saw a rule switched off ({off}) or on ({on})");
         assert!(check(&mutate(&sr1, ari_cap(&m) , |v, r| (v | sr << 20, r)), FnKind::Pf(1), &m).iter().any(|v| v.rule == "CS-SRIOV-01"));
         // (CS-SRIOV-02 on a PF other than the lowest: the bit writable in PF1 is the violation)
         let mut pf1 = image_pf(&{
@@ -467,6 +505,39 @@ mod tests {
             assert!(hit.contains(id), "rule {id} has no negative");
         }
         assert_eq!(hit.len(), RULES.len());
+    }
+
+    /// Limits that changed between revisions, checked on the seeded images: the PCI Express Capability Version is 1h in Base 1.0 and 2h from 2.0
+    /// (CS-PCIE-01), and a core advertises only link speeds its revision defines (5.0 GT/s from 2.0, 8.0 from 3.0, 16.0 from 4.0: CS-PCIE-04).
+    #[test]
+    fn capability_version_and_link_speed_limits_follow_the_revision() {
+        use pcie_rev::SpecRev;
+        for gen_ in 1u32..=4 {
+            let c = CoreCfg { link_gen: gen_, ..single() };
+            let img = image_pf(&c, 0);
+            for rev in SpecRev::ALL {
+                let got = rules(&check_at(&img, FnKind::Pf(0), &c, rev));
+                assert_eq!(got.contains(&"CS-PCIE-01"), rev == SpecRev::V1_0, "Gen{gen_} core, Capability Version 2, at spec_rev {rev}: {got:?}");
+                let defined = rev.rate_defined([25, 50, 80, 160][gen_ as usize - 1]);
+                assert_eq!(got.contains(&"CS-PCIE-04"), !defined, "Gen{gen_} core at spec_rev {rev}: {got:?}");
+            }
+        }
+        // the default revision is 6.0 and every seeded image conforms there (`the_seeded_images_conform`)
+        let c = single();
+        assert!(check_at(&image_pf(&c, 0), FnKind::Pf(0), &c, SpecRev::V6_0).is_empty());
+        assert_eq!(SpecRev::default(), SpecRev::V6_0);
+    }
+
+    /// A core that is built to Base 3.0 (Gen3, 8.0 GT/s) conforms at 3.0 and has no rule left to break at 2.0 that exists only from 3.0:
+    /// the Link Capabilities 2 rule (the Supported Link Speeds Vector) is off before 3.0 whatever the register holds.
+    #[test]
+    fn a_gen3_core_conforms_at_its_own_revision() {
+        use pcie_rev::SpecRev;
+        let c = CoreCfg { link_gen: 3, ..single() };
+        let img = image_pf(&c, 0);
+        assert!(check_at(&img, FnKind::Pf(0), &c, SpecRev::V3_0).is_empty(), "{:?}", check_at(&img, FnKind::Pf(0), &c, SpecRev::V3_0));
+        assert!(check_at(&mutate(&img, PCIE_CAP + 0x2c, |_, r| (0b1010, r)), FnKind::Pf(0), &c, SpecRev::V2_0).iter().all(|v| v.rule != "CS-PCIE-05"));
+        assert!(check_at(&mutate(&img, PCIE_CAP + 0x2c, |_, r| (0b1010, r)), FnKind::Pf(0), &c, SpecRev::V3_0).iter().any(|v| v.rule == "CS-PCIE-05"));
     }
 
     #[test]

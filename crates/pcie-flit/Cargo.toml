@@ -8,3 +8,4 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+pcie-rev = { path = "../pcie-rev" }

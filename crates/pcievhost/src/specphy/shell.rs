@@ -7,6 +7,7 @@ use super::os::Rate;
 use super::PhyMode;
 use crate::bus::{PinsIn, PinsOut};
 use crate::exec::Runner;
+use crate::specrev::RevFilter;
 
 /// Engine rows (transmit, receive) recorded by the debug tap.
 pub type Tap = (Vec<[u16; 16]>, Vec<[u16; 16]>);
@@ -17,6 +18,8 @@ pub struct SpecNode {
     pub link: SpecLink,
     /// The lane checkers on this node's transmit pins (see [`SpecNode::enable_check`]).
     chk: Option<(Option<Checker128>, Option<Checker64>)>,
+    /// The Base Specification revision the lane checkers apply (default 6.0: every rule).
+    rev: RevFilter,
     width: usize,
     /// Debug taps: the engine rows entering the shim (transmit) and leaving it (receive) while 128b/130b or flit coding is on.
     pub tap: Option<Tap>,
@@ -25,7 +28,7 @@ pub struct SpecNode {
 impl SpecNode {
     pub fn new(mut runner: Runner, width: usize) -> Self {
         runner.enable_spec();
-        SpecNode { runner, link: SpecLink::new(width), chk: None, width, tap: None }
+        SpecNode { runner, link: SpecLink::new(width), chk: None, rev: RevFilter::default(), width, tap: None }
     }
 
     /// Watch this node's transmit pins with the lane checker (rules in `docs/ref/pcie-phy/rules.md`).
@@ -33,12 +36,24 @@ impl SpecNode {
         self.chk = Some((None, None));
     }
 
-    /// Violations the checker found so far (empty when the checker is off).
-    pub fn violations(&self) -> Vec<Violation> {
+    /// [`SpecNode::enable_check`] against Base Specification revision `f.rev`: a rule that does not exist at the revision is not reported
+    /// ([`SpecNode::violations`]); [`SpecNode::violations_raw`] keeps every finding.
+    pub fn enable_check_rev(&mut self, f: RevFilter) {
+        self.chk = Some((None, None));
+        self.rev = f;
+    }
+
+    /// Every violation the checker found so far, whatever the revision (empty when the checker is off).
+    pub fn violations_raw(&self) -> Vec<Violation> {
         match &self.chk {
             Some((a, b)) => a.iter().flat_map(|c| c.violations.clone()).chain(b.iter().flat_map(|c| c.violations.clone())).collect(),
             None => vec![],
         }
+    }
+
+    /// The violations that exist at the checker's revision (empty when the checker is off).
+    pub fn violations(&self) -> Vec<Violation> {
+        self.violations_raw().into_iter().filter(|v| self.rev.keeps(v.id)).collect()
     }
 
     /// Blocks (128b/130b) and flits (64 GT/s) the checker has decoded.
@@ -52,6 +67,7 @@ impl SpecNode {
     fn check(&mut self, row: &[u16; 16], ei: bool) {
         let m = self.link.mode();
         let w = self.width;
+        let rev = self.rev;
         let Some((c128, c64)) = &mut self.chk else { return };
         if !m.block || ei {
             if let Some(c) = c128 {
@@ -63,9 +79,9 @@ impl SpecNode {
             return;
         }
         if m.flit && m.rate_gen >= 6 {
-            c64.get_or_insert_with(|| Checker64::new(w, m.tx_precode, false)).clock(row);
+            c64.get_or_insert_with(|| Checker64::new(w, m.tx_precode, false).with_spec_rev(rev)).clock(row);
         } else if let Some(r) = Rate::from_gen(m.rate_gen as u32) {
-            c128.get_or_insert_with(|| Checker128::new(w, r, m.tx_precode && r == Rate::G5)).clock(row);
+            c128.get_or_insert_with(|| Checker128::new(w, r, m.tx_precode && r == Rate::G5).with_spec_rev(rev)).clock(row);
         }
     }
 

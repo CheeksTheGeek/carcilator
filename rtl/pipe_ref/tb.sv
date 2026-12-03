@@ -131,6 +131,7 @@ module tb;
   // a run that never reaches the end (fault runs stop at the checker's first violation; this is only the backstop)
   initial begin
     #200000000;
+    if (fault == 30 || fault == 31) #40000000000;   // faults 30 / 31: Detect.Quiet / Polling.Active last 30 ms (15 M PCLK)
     repeat (hold) @(posedge pclk);
     $display("PIPE E2E TIMEOUT: l0=%0d done=%0d viol=%0d edges=%0d", l0_seen, done, viol, edges);
     $display("  mac: st=%0d fc1_rx=%b fc2_rx=%b fc_sent1=%0d fc_sent2=%0d dll_active=%0d mem_state=%0d ack_seen=%0d cpl_seen=%0d mb_state=%0d idle_rx=%0d drops=%0d depth=%h",

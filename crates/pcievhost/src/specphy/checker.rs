@@ -406,6 +406,7 @@ pub struct Checker128 {
     flbuf: Vec<Vec<u8>>,
     saw_non_idle: bool,
     x12_ok: bool,
+    rev: crate::specrev::RevFilter,
     width_checked: bool,
     lb: Option<LbState>,
     cmp: Option<CmpState>,
@@ -457,6 +458,7 @@ impl Checker128 {
             flbuf: vec![vec![]; w],
             saw_non_idle: false,
             x12_ok: false,
+            rev: crate::specrev::RevFilter::default(),
             width_checked: false,
             lb: None,
             cmp: None,
@@ -703,9 +705,26 @@ impl Checker128 {
         self.violations.push(Violation { id, clock: self.clk, detail });
     }
 
-    /// The set of rule ids seen (sorted, unique).
+    /// Check against Base Specification revision `f.rev` (default 6.0: every rule, the behaviour before the setting existed). A rule that
+    /// did not exist at the revision is not reported ([`Self::ids`], [`Self::reported`]); the raw `violations` stay complete.
+    pub fn with_spec_rev(mut self, f: crate::specrev::RevFilter) -> Self {
+        self.rev = f;
+        self
+    }
+
+    /// The violations that exist at the checker's revision.
+    pub fn reported(&self) -> Vec<&Violation> {
+        self.violations.iter().filter(|x| self.rev.keeps(x.id)).collect()
+    }
+
+    /// The set of rule ids seen (sorted, unique) at the checker's revision.
     pub fn ids(&self) -> Vec<&'static str> {
-        let mut v: Vec<_> = self.violations.iter().map(|x| x.id).collect();
+        self.ids_at(self.rev)
+    }
+
+    /// The same at another revision (the rule table of the checker's own filter).
+    pub fn ids_at(&self, f: crate::specrev::RevFilter) -> Vec<&'static str> {
+        let mut v: Vec<_> = self.violations.iter().map(|x| x.id).filter(|id| f.keeps(id)).collect();
         v.sort_unstable();
         v.dedup();
         v
@@ -763,7 +782,7 @@ impl Checker128 {
         self.clk += 1;
         if !self.width_checked {
             self.width_checked = true;
-            if !matches!(self.w, 1 | 2 | 4 | 8 | 16) && !(self.w == 12 && self.x12_ok) {
+            if !matches!(self.w, 1 | 2 | 4 | 8 | 16) && !(self.w == 12 && (self.x12_ok || (self.rev.rev != crate::specrev::SpecRev::V6_0 && self.rev.rev.x12_x32_widths()))) {
                 self.v("PHY-WID-01", format!("a x{} Link", self.w));
             }
         }
@@ -1387,6 +1406,7 @@ pub struct Checker64 {
     ei_ps: Vec<u64>,
     act: Vec<Act64>,
     pub act_log: Vec<(usize, u64, char)>,
+    rev: crate::specrev::RevFilter,
     pub violations: Vec<Violation>,
     pub flits: u64,
     pub stats: OsStats,
@@ -1424,6 +1444,7 @@ impl Checker64 {
             ei_ps: vec![0; w],
             act: vec![Act64::default(); w],
             act_log: vec![],
+            rev: crate::specrev::RevFilter::default(),
             violations: vec![],
             flits: 0,
             stats: OsStats::default(),
@@ -1715,8 +1736,26 @@ impl Checker64 {
         self.violations.push(Violation { id, clock: self.clk, detail });
     }
 
+    /// Check against Base Specification revision `f.rev` (default 6.0: every rule, the behaviour before the setting existed). A rule that
+    /// did not exist at the revision is not reported ([`Self::ids`], [`Self::reported`]); the raw `violations` stay complete.
+    pub fn with_spec_rev(mut self, f: crate::specrev::RevFilter) -> Self {
+        self.rev = f;
+        self
+    }
+
+    /// The violations that exist at the checker's revision.
+    pub fn reported(&self) -> Vec<&Violation> {
+        self.violations.iter().filter(|x| self.rev.keeps(x.id)).collect()
+    }
+
+    /// The set of rule ids seen (sorted, unique) at the checker's revision.
     pub fn ids(&self) -> Vec<&'static str> {
-        let mut v: Vec<_> = self.violations.iter().map(|x| x.id).collect();
+        self.ids_at(self.rev)
+    }
+
+    /// The same at another revision (the rule table of the checker's own filter).
+    pub fn ids_at(&self, f: crate::specrev::RevFilter) -> Vec<&'static str> {
+        let mut v: Vec<_> = self.violations.iter().map(|x| x.id).filter(|id| f.keeps(id)).collect();
         v.sort_unstable();
         v.dedup();
         v
@@ -2238,8 +2277,18 @@ mod tests {
         }
     }
 
+    /// `id` and nothing else at the default revision, and at every Base revision exactly `id` where the rule exists there and nothing where it
+    /// does not (a rule that did not exist is off).
     fn only(c: &Checker128, id: &'static str) {
         assert_eq!(c.ids(), vec![id], "{:?}", c.violations);
+        for rev in crate::specrev::SpecRev::ALL {
+            let want = if pcie_rev::oracle::applies(id, pcie_rev::SpecRev::ALL[rev.index()]) { vec![id] } else { vec![] };
+            assert_eq!(c.ids_at(rev_filter(rev)), want, "{id} at spec_rev {}", rev.label());
+        }
+    }
+
+    fn rev_filter(rev: crate::specrev::SpecRev) -> crate::specrev::RevFilter {
+        crate::specrev::RevFilter { rev, applies: pcie_rev::applies_index }
     }
 
     #[test]
@@ -2850,6 +2899,22 @@ mod tests {
         only(&c, "PHY-WID-01");
     }
 
+    /// PHY-WID-01 is a limit that changed: x12 is a Link width (and x32, which a 16-lane pin row cannot carry) in Base 1.0 to 5.0 and not in 6.0. The checker takes the width list of its
+    /// revision (a rebuilt checker, not a filter: the rule exists at every revision, its width list differs).
+    #[test]
+    fn neg_phy_wid_01_x12_and_x32_by_spec_rev() {
+        for rev in crate::specrev::SpecRev::ALL {
+            let mut c = Checker128::new(12, Rate::G3, false).with_spec_rev(rev_filter(rev));
+            c.clock(&[pins::pack(0, 0); 16]);
+            let want = if rev < crate::specrev::SpecRev::V6_0 { vec![] } else { vec!["PHY-WID-01"] };
+            assert_eq!(c.ids(), want, "x12 at spec_rev {}", rev.label());
+            // a width that no revision has
+            let mut c = Checker128::new(3, Rate::G3, false).with_spec_rev(rev_filter(rev));
+            c.clock(&[pins::pack(0, 0); 16]);
+            assert_eq!(c.ids(), vec!["PHY-WID-01"], "x3 at spec_rev {}", rev.label());
+        }
+    }
+
     #[test]
     fn neg_phy_sync_01_header_11b() {
         let mut b = B::new(4, Rate::G3);
@@ -3413,6 +3478,10 @@ mod tests {
 
     fn only64(c: &Checker64, id: &'static str) {
         assert_eq!(c.ids(), vec![id], "{:?}", c.violations);
+        for rev in crate::specrev::SpecRev::ALL {
+            let want = if pcie_rev::oracle::applies(id, pcie_rev::SpecRev::ALL[rev.index()]) { vec![id] } else { vec![] };
+            assert_eq!(c.ids_at(rev_filter(rev)), want, "{id} at spec_rev {}", rev.label());
+        }
     }
 
     fn payload(seq: u16) -> [u8; 256] {

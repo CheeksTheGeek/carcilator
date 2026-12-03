@@ -22,6 +22,8 @@ the code, a rule in the code has no `checked` row, a rule has no negative test, 
 | PIPE-RATE-03 | MAC | After a Rate/Width change the MAC does not deassert TxElecIdle or RxStandby, change power or change Rate again before the completing PhyStatus | §8.4.1 p.126 | checked |
 | PIPE-DET-01 | MAC | TxDetectRx is asserted with TxElecIdle=1 in P1 or P2 (with TxElecIdle=0 in P0 it means loopback; TxDetectRx=1 with TxElecIdle=1 in P0 is illegal) | §8.7 p.130, Table 8-5 p.153 | checked |
 | PIPE-DET-02 | MAC | Once asserted, TxDetectRx stays asserted until the PHY's PhyStatus | §8.7 p.130 | checked |
+| PIPE-DET-04 | MAC | Detect.Quiet is left (TxDetectRx asserted) within the Base timeout of the checked revision: 12 ms, 64 ms at Base 1.0 (limit of `pcie-rev`; the rule is a Base LTSSM rule observed on the PIPE pins, not a PIPE rule) | Base 4.2.7.1.1 (6.0), 4.2.6.1.1 (1.0 to 5.0) | checked |
+| PIPE-POL-01 | MAC | Polling.Active (TS1 with PAD Link and Lane numbers at 2.5 GT/s) is left (the first TS2 is sent) within the Base timeout of the checked revision: 24 ms from Base 2.0, none at 1.0 (limit of `pcie-rev`; the rule is a Base LTSSM rule observed on the PIPE pins, not a PIPE rule) | Base 4.2.6.2.2 (1.0), 4.2.6.2.1 (2.0 to 5.0), 4.2.7.2.1 (6.0) | checked |
 | PIPE-DET-03 | PHY | A receiver detect completes with PhyStatus and RxStatus 011 (present) or 000 (absent) | §8.7 Fig 8-19 p.131 | checked |
 | PIPE-EI-01 | MAC | TxDataValid is 1 in every PCLK in which TxElecIdle changes (it qualifies the sample) | Table 6-5 sheet 2 p.50, §8.19 p.143 | checked |
 | PIPE-DV-01 | MAC | TxDataValid strobes exactly once every N PCLKs (N from PCLK, width, rate: Table 3-1) and is constantly 1 when N=1 | Table 3-1 p.28, §8.27 p.156 | checked |

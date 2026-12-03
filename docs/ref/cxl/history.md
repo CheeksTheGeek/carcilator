@@ -117,6 +117,36 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-IO23 | ClassHwInit | 2.0 | - | - | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 | 8.1.3.1 |
 | CXL-IO24 | NoIntx | 3.0 | - | - | - | 3.1.1 | 3.1.1 | 3.1.1 | 3.1.1 |
 | CXL-IO25 | PmVdmFormat | 1.0 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 |
+| CXL-CA1 | D2hReqOpcode | 3.0 | - | - | - | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CA2 | D2hRspOpcode | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CA3 | H2dReqOpcode | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CA4 | H2dRspOpcode | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CA5 | CqidUnique | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CA6 | BuriedState | 3.0 | - | - | - | 3.2.5.15 | 3.2.5.15 | 3.2.5.15 | 3.2.5.15 |
+| CXL-CA7 | ReqRspMapping | 1.0 | 13.0 | 14.8 | - | - | - | - | 14.11.7.9 |
+| CXL-CA8 | SnoopRspMapping | 3.0 | - | - | - | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CA9 | SingleDataResponse | 2.0 | - | - | 3.2.5.13 | 3.2.5.14 | 3.2.5.14 | 3.2.5.14 | 3.2.5.14 |
+| CXL-CA10 | SnoopSerialize | 1.0 | 3.2.5.13 | 3.2.5.13 | 3.2.5.13 | 3.2.5.14 | 3.2.5.14 | 3.2.5.14 | 3.2.5.14 |
+| CXL-CA11 | SnoopBeforeGo | 4.0 | - | - | - | - | - | - | 3.2.5.14 |
+| CXL-CA12 | BogusWrite | 1.0 | 3.2.5.13 | 3.2.5.13 | 3.2.5.13 | 3.2.5.14 | 3.2.5.14 | 3.2.5.14 | 3.2.5.14 |
+| CXL-CA13 | CacheFlushedState | 2.0 | - | - | 3.2.5.14 | 3.2.5.15 | 3.2.5.15 | 3.2.5.15 | 3.2.5.15 |
+| CXL-CA14 | WritePullData | 1.0 | 3.2.4.4.7 | 3.2.4.4.7 | 3.2.4.4.7 | 3.2.4.5.6 | 3.2.4.5.6 | 3.2.4.5.6 | 3.2.4.5.6 |
+| CXL-CM1 | M2sReqOpcode | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM2 | M2sRwdOpcode | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM3 | MetaEncoding | 3.1 | - | - | - | - | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM4 | SnpTypeEncoding | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM5 | ReqUsage | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM6 | RwdUsage | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM7 | NdrOpcode | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM8 | DrsOpcode | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM9 | TagMatch | 1.0 | 13.0 | 14.8 | 14.7 | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM10 | LdIdSld | 2.0 | - | - | 3.3.3 | 3.3.5 | 3.3.5 | 3.3.5 | 3.3.5 |
+| CXL-CM11 | NxmResponse | 3.2 | - | - | - | - | - | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM12 | BiOpcodes | 3.0 | - | - | - | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM13 | BiTagMatch | 3.0 | - | - | - | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM14 | BiBlkAddress | 3.0 | - | - | - | 14.11.3.4 | 14.16.3.6 | 14.11.3.7 | 14.11.7.9 |
+| CXL-CM15 | BiConflict | 3.1 | - | - | - | - | 3.3.9 | 3.3.9 | 3.3.9 |
+| CXL-CM16 | BiOnly256 | 3.0 | - | - | - | 3.2.4.1 | 3.2.4.1 | 3.2.4.1 | 3.2.4.1 |
 | CXL-RT1 | RetryFraming | 1.0 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 | 4.2.8.4 |
 | CXL-RT2 | RetryReqAfterError | 2.0 | - | - | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 | 4.2.8.5.3 |
 | CXL-RT3 | RetryReqEseq | 1.0 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 | 4.2.8.3 |
@@ -128,10 +158,10 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 ## Rules by introduction revision
 
-* 1.0: 24 rules (CXL-FB2, CXL-FB3, CXL-FB7, CXL-FB13, CXL-FB14, CXL-FB23, CXL-FL3, CXL-FL8, CXL-FL12, CXL-LL2, CXL-LL5, CXL-LL11, CXL-AM2, CXL-AM7, CXL-AM23, CXL-AM24, CXL-XF12, CXL-IO25, CXL-RT1, CXL-RT3, CXL-RT4, CXL-RT5, CXL-RT6, CXL-RT7)
+* 1.0: 40 rules (CXL-FB2, CXL-FB3, CXL-FB7, CXL-FB13, CXL-FB14, CXL-FB23, CXL-FL3, CXL-FL8, CXL-FL12, CXL-LL2, CXL-LL5, CXL-LL11, CXL-AM2, CXL-AM7, CXL-AM23, CXL-AM24, CXL-XF12, CXL-IO25, CXL-CA2, CXL-CA3, CXL-CA4, CXL-CA5, CXL-CA7, CXL-CA10, CXL-CA12, CXL-CA14, CXL-CM1, CXL-CM2, CXL-CM4, CXL-CM5, CXL-CM6, CXL-CM7, CXL-CM8, CXL-CM9, CXL-RT1, CXL-RT3, CXL-RT4, CXL-RT5, CXL-RT6, CXL-RT7)
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 29 rules (CXL-FB4, CXL-FB5, CXL-FB24, CXL-FL4, CXL-FL5, CXL-FL10, CXL-FL11, CXL-LL1, CXL-LL3, CXL-LL4, CXL-LL6, CXL-LL9, CXL-LL10, CXL-AM4, CXL-AM6, CXL-AM13, CXL-AM14, CXL-AM15, CXL-AM18, CXL-IO6, CXL-IO8, CXL-IO9, CXL-IO10, CXL-IO13, CXL-IO15, CXL-IO16, CXL-IO18, CXL-IO23, CXL-RT2)
-* 3.0: 48 rules
-* 3.1: 8 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-IO1)
-* 3.2: 0 rules
-* 4.0: 7 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-IO14, CXL-IO20, CXL-IO22)
+* 2.0: 32 rules (CXL-FB4, CXL-FB5, CXL-FB24, CXL-FL4, CXL-FL5, CXL-FL10, CXL-FL11, CXL-LL1, CXL-LL3, CXL-LL4, CXL-LL6, CXL-LL9, CXL-LL10, CXL-AM4, CXL-AM6, CXL-AM13, CXL-AM14, CXL-AM15, CXL-AM18, CXL-IO6, CXL-IO8, CXL-IO9, CXL-IO10, CXL-IO13, CXL-IO15, CXL-IO16, CXL-IO18, CXL-IO23, CXL-CA9, CXL-CA13, CXL-CM10, CXL-RT2)
+* 3.0: 55 rules
+* 3.1: 10 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-IO1, CXL-CM3, CXL-CM15)
+* 3.2: 1 rules (CXL-CM11)
+* 4.0: 8 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11)

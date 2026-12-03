@@ -21,3 +21,5 @@ pub fn train(dp_caps: u32, up_caps: u32, ctx: Ctx, f: FlexFaults) -> (FlexChecke
 pub mod linkneg;
 
 pub mod ioneg;
+
+pub mod tlneg;

@@ -12,6 +12,7 @@ use crate::flit256::BODY;
 use crate::flit68::pid;
 use crate::llchk::*;
 use crate::report::Reporter;
+use crate::tl::{TlCfg, TlChecker};
 use crate::rules::Rule;
 use periph::Ps;
 
@@ -43,6 +44,7 @@ pub struct Monitor {
     pub ll: LlChecker,
     pub am: ArbMuxChecker,
     pub x2: Chk256,
+    pub tl: TlChecker,
     pub framing: Reporter,
     framer: [Framer; 2],
     /// Negotiated mode once Phase 2 is seen.
@@ -63,6 +65,7 @@ impl Monitor {
             ll: LlChecker::new(LlChkCfg::default()),
             am: ArbMuxChecker::new(false),
             x2: Chk256::new(false),
+            tl: TlChecker::new(TlCfg::default()),
             framing: Reporter::new(),
             framer: [Framer::new(), Framer::new()],
             mode: None,
@@ -79,7 +82,7 @@ impl Monitor {
     /// The set of rule IDs reported by any checker.
     pub fn ids(&self) -> Vec<&'static str> {
         let mut v: Vec<&'static str> = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.framing] {
             v.extend(r.ids());
         }
         v.sort_unstable();
@@ -89,7 +92,7 @@ impl Monitor {
 
     pub fn violations(&self) -> Vec<(Rule, Ps, String)> {
         let mut v = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.framing] {
             for x in &r.v {
                 v.push((x.rule, x.t, x.msg.clone()));
             }
@@ -102,6 +105,7 @@ impl Monitor {
         self.ll.r.now = t;
         self.am.r.now = t;
         self.x2.r.now = t;
+        self.tl.r.now = t;
         self.framing.now = t;
     }
 
@@ -170,6 +174,9 @@ impl Monitor {
                         self.am.feed(AmEv::Flit(d, INST_CACHEMEM));
                         self.flex.feed(FlexEv::Flit(d, false, self.speed_x10));
                         self.ll.feed(LlEv::Tx(d, flit));
+                        for (dd, m) in std::mem::take(&mut self.ll.msgs) {
+                            self.tl.feed(dd, &m);
+                        }
                     }
                     pid::IO | pid::IO_EDS => {
                         self.am.feed(AmEv::Flit(d, INST_IO));
@@ -201,6 +208,9 @@ impl Monitor {
                         self.am.feed(AmEv::Flit(d, INST_CACHEMEM));
                         self.flex.feed(FlexEv::Flit(d, false, self.speed_x10));
                         self.x2.feed(X2Ev::Flit(d, Src::CacheMem, body));
+                        for (dd, m) in std::mem::take(&mut self.x2.msgs) {
+                            self.tl.feed(dd, &m);
+                        }
                     }
                     _ => {
                         self.almps[d.idx()] += 1;
@@ -259,6 +269,7 @@ impl Monitor {
         self.f256 = m.flit.is_256();
         self.lopt = m.flit == FlitMode::Lopt256;
         self.am.f256 = self.f256;
+        self.tl.cfg.f256 = self.f256;
         self.x2 = Chk256::new(self.lopt);
         self.x2.r.now = self.flex.r.now;
     }

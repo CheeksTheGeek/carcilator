@@ -116,6 +116,36 @@ Every row has a negative test (`crates/cxl/tests/negatives.rs`) that must report
 | CXL-IO23 | ClassHwInit | 2.0 | CXL 4.0 8.1.3.1, Table 8-5 | a function with the CXL memory device class code sets Mem_HwInit_Mode |
 | CXL-IO24 | NoIntx | 3.0 | CXL 4.0 3.1.1 | a Function that participates in CXL.cache or CXL.mem does not generate INTx messages |
 | CXL-IO25 | PmVdmFormat | 1.0 | CXL 4.0 3.1.2 | a CXL power management message is a Vendor Defined Type 0 message with data, Vendor ID 1E98h, VDM Code 68h in byte 15 and a 4-DWORD payload |
+| CXL-CA1 | D2hReqOpcode | 3.0 | CXL 4.0 3.2.4.2, Table 3-22 | a D2H request uses an opcode of Table 3-22 (RdCurr 00001b .. WrInv 01110b, CacheFlushed 10000b); the other encodings are reserved |
+| CXL-CA2 | D2hRspOpcode | 1.0 | CXL 4.0 3.2.4.3, Table 3-25 | a D2H response uses an opcode of Table 3-25 (RspIHitI, RspVHitV, RspIHitSE, RspSHitSE, RspSFwdM, RspIFwdM, RspVFwdV) |
+| CXL-CA3 | H2dReqOpcode | 1.0 | CXL 4.0 3.2.3.3, Table 3-17 | an H2D request (snoop) is SnpData (001b), SnpInv (010b) or SnpCur (011b) |
+| CXL-CA4 | H2dRspOpcode | 1.0 | CXL 4.0 3.2.4.5, Table 3-27 | an H2D response uses an opcode of Table 3-27 (WritePull 0001b, GO 0100b, GO_WritePull 0101b, ExtCmp 0110b, GO_WritePull_Drop 1000b, Fast_GO_WritePull 1101b, GO_ERR_WritePull 1111b); a GO carries a cache state of Table 3-20 |
+| CXL-CA5 | CqidUnique | 1.0 | CXL 4.0 3.2.3, Table 3-13 | the CQID of a D2H request is not reused while that request is outstanding (until its final H2D response has been received) |
+| CXL-CA6 | BuriedState | 3.0 | CXL 4.0 3.2.5.15, Table 3-28 | a D2H request opcode is issued only for a buried cache state Table 3-28 allows (no Read in M/E/S, DirtyEvict only in M, CleanEvict in E or S, CleanEvictNoData in E or S, RdOwnNoData in S or I, CacheFlushed only with all lines I) |
+| CXL-CA7 | ReqRspMapping | 1.0 | CXL 4.0 3.2.4.2, Table 3-23 | the H2D response to a D2H request is one Table 3-23 lists for that request (e.g. RdShared: GO-Err, GO-I, GO-S; ItoMWr: GO_WritePull, GO_ERR_WritePull; WrInv: WritePull, GO-Err, GO-I) |
+| CXL-CA8 | SnoopRspMapping | 3.0 | CXL 4.0 3.2.4.4, Table 3-26 | the D2H response to an H2D snoop is one Table 3-26 lists for that snoop (SnpData: RspIHitI, RspSHitSE, RspSFwdM, RspIFwdM; SnpInv: RspIHitI, RspIHitSE, RspIFwdM; SnpCur: all but RspIHitSE) |
+| CXL-CA9 | SingleDataResponse | 2.0 | CXL 4.0 3.2.5.14 item 7 | the Host does not send two cacheline data responses to the same device request |
+| CXL-CA10 | SnoopSerialize | 1.0 | CXL 4.0 3.2.5.14 item 11 | the Host does not send a second snoop to an address until all responses (and data) of the prior snoop are collected |
+| CXL-CA11 | SnoopBeforeGo | 4.0 | CXL 4.0 3.2.5.14 item 5 | the Host does not send a snoop for an address for which it has sent read data but not yet the GO |
+| CXL-CA12 | BogusWrite | 1.0 | CXL 4.0 3.2.5.14 item 6 | the data of a WritePull answering a write request other than an Evict (WrInv, WOWrInv*, ItoMWr, WrCur) is never marked Bogus |
+| CXL-CA13 | CacheFlushedState | 2.0 | CXL 4.0 3.2.5.15 | the device does not issue CacheFlushed while any cacheline is buried in Modified, Exclusive or Shared state |
+| CXL-CA14 | WritePullData | 1.0 | CXL 4.0 3.2.4.5 | data is always sent for a WritePull (GO_WritePull, WritePull, Fast_GO_WritePull): a D2H data header with the pull's UQID follows |
+| CXL-CM1 | M2sReqOpcode | 1.0 | CXL 4.0 3.3.5, Table 3-35 | an M2S Req uses a MemOpcode of Table 3-35 (MemInv 0000b, MemRd 0001b, MemRdData 0010b, MemRdFwd 0011b, MemWrFwd 0100b, MemSpecRd 1000b, MemInvNT 1001b, MemClnEvct 1010b); the TEE variants (0101b-0111b, 1011b-1111b) only with the TEE Security Protocol enabled |
+| CXL-CM2 | M2sRwdOpcode | 1.0 | CXL 4.0 3.3.6, Table 3-41 | an M2S RwD uses a MemOpcode of Table 3-41 (MemWr 0001b, MemWrPtl 0010b, BIConflict 0100b, MemRdFill 0101b); the TEE variants and reserved encodings only with the TEE Security Protocol enabled / never |
+| CXL-CM3 | MetaEncoding | 3.1 | CXL 4.0 3.3.5, Tables 3-36, 3-37 | MetaField is 00b (Meta0-State), 01b (EMS) or 11b (No-Op), never 10b; MetaValue of Meta0-State is I 00b, E-No-Op 01b, A 10b or S 11b |
+| CXL-CM4 | SnpTypeEncoding | 1.0 | CXL 4.0 3.3.5, Table 3-38 | SnpType is No-Op 000b, SnpData 001b, SnpCur 010b or SnpInv 011b |
+| CXL-CM5 | ReqUsage | 1.0 | CXL 4.0 3.3.5, Table 3-39 | an M2S Req uses the MetaField / MetaValue / SnpType combination Table 3-39 gives for its MemOpcode, and is answered with the NDR (Cmp, Cmp-S, Cmp-E) and DRS (MemData) that row gives |
+| CXL-CM6 | RwdUsage | 1.0 | CXL 4.0 3.3.6, Table 3-42 | an M2S RwD MemWr / MemWrPtl uses the MetaValue / SnpType combination Table 3-42 gives and is answered with a Cmp |
+| CXL-CM7 | NdrOpcode | 1.0 | CXL 4.0 3.3.9, Table 3-50 | an S2M NDR uses an opcode of Table 3-50 (Cmp 000b, Cmp-S 001b, Cmp-E 010b, Cmp-M 011b, BI-ConflictAck 100b); the TEE variants (101b-111b) only with the TEE Security Protocol enabled |
+| CXL-CM8 | DrsOpcode | 1.0 | CXL 4.0 3.3.10, Table 3-53 | an S2M DRS uses an opcode of Table 3-53 (MemData 000b, MemData-NXM 001b; MemDataTEE 010b only with the TEE Security Protocol enabled; 011b-111b are reserved) |
+| CXL-CM9 | TagMatch | 1.0 | CXL 4.0 3.3.9, 3.3.10 | every S2M NDR and DRS carries the Tag of an outstanding M2S request (Tags need not be unique), and each request is answered once per response class (one NDR; one DRS for a read) |
+| CXL-CM10 | LdIdSld | 2.0 | CXL 4.0 3.3.5, Table 3-34 | a single logical device (SLD) carries LD-ID 0 in every M2S and S2M message (the field is for Multiple-Logical Devices) |
+| CXL-CM11 | NxmResponse | 3.2 | CXL 4.0 3.3.11, Table 3-55 | a read to non-existent memory is answered with MemData-NXM and a write, MemInv, MemInvNT or MemClnEvct with Cmp |
+| CXL-CM12 | BiOpcodes | 3.0 | CXL 4.0 3.3.8, 3.3.7, Tables 3-45, 3-47 | an S2M BISnp uses BISnpCur 0000b, BISnpData 0001b, BISnpInv 0010b or their Blk (01xxb) / TEE variants; an M2S BIRsp uses BIRspI 0000b, BIRspS 0001b, BIRspE 0010b or the Blk variants |
+| CXL-CM13 | BiTagMatch | 3.0 | CXL 4.0 3.3.7, 3.3.8 | a BIRsp carries the BITag (and BI-ID) of an outstanding BISnp, each BISnp is answered once, and BITags of outstanding BISnp are unique |
+| CXL-CM14 | BiBlkAddress | 3.0 | CXL 4.0 3.3.8, Table 3-48 | the Blk variants of BISnp carry Address[7:6] 01b, 10b or 11b (00b is reserved); the non-Blk variants carry Address[7:6] = 00b |
+| CXL-CM15 | BiConflict | 3.1 | CXL 4.0 3.3.6, 3.5.1 | a BIConflict (M2S RwD) is answered with a BI-ConflictAck (S2M NDR) carrying its Tag |
+| CXL-CM16 | BiOnly256 | 3.0 | CXL 4.0 3.3.3, 4.3 | BISnp and BIRsp messages exist only in 256B Flit mode (the 68B slot formats have no BI channel) |
 | CXL-RT1 | RetryFraming | 1.0 | CXL 4.0 4.2.8.4 | a RETRY.Req sequence and a RETRY.Ack sequence are five RETRY.Frame flits immediately followed by the RETRY.Req / RETRY.Ack flit |
 | CXL-RT2 | RetryReqAfterError | 2.0 | CXL 4.0 4.2.8.5.3 | a link layer that received a flit with a CRC error sends the RETRY.Req sequence with priority over all other flits except an all-data flit sequence |
 | CXL-RT3 | RetryReqEseq | 1.0 | CXL 4.0 4.2.8.3 | RETRY.Req carries the receiver's ESeq: the number of error-free retryable flits received, modulo the peer's wrap value + 1 |

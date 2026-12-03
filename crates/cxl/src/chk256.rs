@@ -35,6 +35,8 @@ pub struct Chk256 {
     credits: [[i64; 12]; 2],
     prev_d: [[usize; 12]; 2],
     consumed: Vec<(Dir, u16, u8)>,
+    /// The valid messages of the cachemem flits seen so far (drained by the monitor).
+    pub msgs: Vec<(Dir, crate::msg::Msg)>,
 }
 
 fn group_slots(lopt: bool) -> [(usize, usize); 4] {
@@ -44,7 +46,7 @@ fn group_slots(lopt: bool) -> [(usize, usize); 4] {
 
 impl Chk256 {
     pub fn new(lopt: bool) -> Chk256 {
-        Chk256 { r: Reporter::new(), lopt, prev_payload: [None; 2], owed: [0; 2], credits: [[0; 12]; 2], prev_d: [[0; 12]; 2], consumed: vec![] }
+        Chk256 { r: Reporter::new(), lopt, prev_payload: [None; 2], owed: [0; 2], credits: [[0; 12]; 2], prev_d: [[0; 12]; 2], consumed: vec![], msgs: vec![] }
     }
 
     pub fn feed(&mut self, ev: X2Ev) {
@@ -133,6 +135,7 @@ impl Chk256 {
                         let m = ms.get(pos).copied().flatten();
                         match m {
                             Some(m) => {
+                                self.msgs.push((d, m));
                                 msgs += 1;
                                 counts[s][*k as usize] += 1;
                                 if let Some(fs) = first_free[g][*k as usize] {

@@ -57,6 +57,9 @@ fn cachemem_traffic_in_every_flit_mode() {
         for _ in 0..40000 {
             if sent < 64 && p.dn.am.can_send(1) {
                 let mut m = Msg::new(Kind::M2sReq);
+                m.op = cxl::tl::opc::MEM_RD;
+                m.mf = cxl::tl::opc::MF_NOOP;
+                m.snp = cxl::tl::opc::SNPT_CUR;
                 m.id = sent;
                 m.addr = 0x1000 + 64 * sent as u64;
                 if f256 { p.dn.ll256.send(m, None) } else { p.dn.ll68.send(m, None) }

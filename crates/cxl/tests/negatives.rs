@@ -233,6 +233,36 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::ClassHwInit
         | Rule::NoIntx
         | Rule::PmVdmFormat => ioneg::io_neg(rule),
+        Rule::D2hReqOpcode
+        | Rule::D2hRspOpcode
+        | Rule::H2dReqOpcode
+        | Rule::H2dRspOpcode
+        | Rule::CqidUnique
+        | Rule::BuriedState
+        | Rule::ReqRspMapping
+        | Rule::SnoopRspMapping
+        | Rule::SingleDataResponse
+        | Rule::SnoopSerialize
+        | Rule::SnoopBeforeGo
+        | Rule::BogusWrite
+        | Rule::CacheFlushedState
+        | Rule::WritePullData
+        | Rule::M2sReqOpcode
+        | Rule::M2sRwdOpcode
+        | Rule::MetaEncoding
+        | Rule::SnpTypeEncoding
+        | Rule::ReqUsage
+        | Rule::RwdUsage
+        | Rule::NdrOpcode
+        | Rule::DrsOpcode
+        | Rule::TagMatch
+        | Rule::LdIdSld
+        | Rule::NxmResponse
+        | Rule::BiOpcodes
+        | Rule::BiTagMatch
+        | Rule::BiBlkAddress
+        | Rule::BiConflict
+        | Rule::BiOnly256 => tlneg::tl_neg(rule),
     }
 }
 

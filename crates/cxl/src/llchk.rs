@@ -113,6 +113,8 @@ pub struct LlChecker {
     ep: [Ep; 2],
     /// A violation by an endpoint stops judgement of the same flit by higher-level rules.
     pub flits_seen: u64,
+    /// The valid messages of the protocol flits transmitted so far (drained by the monitor).
+    pub msgs: Vec<(Dir, crate::msg::Msg)>,
 }
 
 fn dix(d: Dir) -> usize {
@@ -121,7 +123,7 @@ fn dix(d: Dir) -> usize {
 
 impl LlChecker {
     pub fn new(cfg: LlChkCfg) -> LlChecker {
-        LlChecker { cfg, r: Reporter::new(), ep: [Ep::new(), Ep::new()], flits_seen: 0 }
+        LlChecker { cfg, r: Reporter::new(), ep: [Ep::new(), Ep::new()], flits_seen: 0, msgs: vec![] }
     }
 
     pub fn feed(&mut self, ev: LlEv) {
@@ -431,6 +433,7 @@ impl LlChecker {
                         let ki = *k as usize;
                         match m {
                             Some(m) => {
+                                self.msgs.push((d, m));
                                 if seen_invalid[ki] {
                                     self.r.fail(Rule::TightPacking, || format!("{d:?} slot {s}: valid {} after an invalid position of the same kind", k.name()));
                                 }

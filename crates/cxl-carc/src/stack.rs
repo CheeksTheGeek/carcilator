@@ -174,6 +174,7 @@ struct Host {
     started: bool,
     cfg_ops: u32,
     mmio_ops: u32,
+    pipe: bool,
     mem_wr: u32,
     mem_rd: u32,
     miss: u32,
@@ -297,6 +298,7 @@ impl Host {
             started: false,
             cfg_ops: 0,
             mmio_ops: 0,
+            pipe: false,
             mem_wr: 0,
             mem_rd: 0,
             miss: 0,
@@ -366,6 +368,7 @@ impl Host {
     }
 
     fn step(&mut self, h: &mut HostSide, now: Ps, f: &Faults) {
+        self.pipe = f.pipe_mmio;
         h.mon.io.r.now = now;
         h.mon.hdm.r.now = now;
         h.mon.io.feed(IoEv::Tick);
@@ -507,7 +510,7 @@ impl Host {
                 self.tag = self.tag.wrapping_add(1) & 0x3FF;
                 let t = FmTlp::mem_read(RID, self.tag, BAR + off as u64, 1, 0xF, 0);
                 Self::send_tlp(h, &t);
-                if f.pipe_mmio {
+                if self.pipe {
                     let t2 = FmTlp::mem_read(RID, self.tag ^ 0x200, BAR + off as u64 + 4, 1, 0xF, 0);
                     Self::send_tlp(h, &t2);
                 }

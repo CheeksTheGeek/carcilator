@@ -259,6 +259,7 @@ def main():
     ap.add_argument("--stage1-only", action="store_true", help="a mutant that passes its stage 1 tests is reported SURVIVED1 and the whole suite does not run (to find the survivors fast; rerun them without this flag with --only)")
     ap.add_argument("--no-baseline", action="store_true", help="the baseline of each worker only builds the tests (the suite is known to pass on this tree)")
     ap.add_argument("--cap-as", type=int, default=0, help="run every cargo test under `prlimit --as=N -- timeout --timeout`; a mutant that hits the memory cap or the timeout is KILLED (cap-timeout)")
+    ap.add_argument("--cap", type=int, dest="cap_as", default=argparse.SUPPRESS, help="alias of --cap-as (kept for tools/usbclass/mutate.sh)")
     a = ap.parse_args()
     allm = []
     for r in a.region:
@@ -339,6 +340,7 @@ def main():
             if a.cap_as and rc == 124: st, k = "KILLED", "cap-timeout"
             elif to: st, k = "TIMEOUT", ""
             elif rc == 0: st, k = "SURVIVED", ""
+            elif capk: st, k = "KILLED", "cap"
             elif "could not compile" in out and "test result" not in out and "FAILED" not in out and not re.search(r"^test .* FAILED", out, re.M): st, k = "CFAIL", ""
             else:
                 names = re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)

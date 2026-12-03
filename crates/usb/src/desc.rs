@@ -165,6 +165,12 @@ pub struct Descriptors {
     /// Endpoints alternate setting 1 adds to those of setting 0 (isochronous endpoints with a payload are not allowed in the default
     /// setting, 5.6.3); empty: the interface has no alternate setting.
     pub alt1: Vec<EpDesc>,
+    /// A second interface (number 1) with alternate settings (USB 2.0 9.4.10: SET_INTERFACE names the interface): when `two_if` is set the
+    /// device model puts the isochronous endpoints into alternate setting 1 of interface 1 (`if1_alt1`) and interface 0 has no alternate
+    /// setting; interface 1 setting 0 has no endpoints (5.6.3).
+    pub two_if: bool,
+    /// Endpoints of alternate setting 1 of interface 1 (only with `two_if`).
+    pub if1_alt1: Vec<EpDesc>,
     /// Interface class / subclass / protocol of the single interface.
     pub if_class: [u8; 3],
     pub strings: Vec<String>,
@@ -187,6 +193,8 @@ impl Descriptors {
                 EpDesc { address: 0x81, ty: EpType::Bulk, max_packet, interval: 0 },
             ],
             alt1: Vec::new(),
+            two_if: false,
+            if1_alt1: Vec::new(),
             if_class: [0xFF, 0, 0],
             strings: vec!["carc-models".into(), "usb bulk loopback".into()],
             total_length_error: 0,
@@ -219,6 +227,7 @@ impl Descriptors {
     pub fn configuration(&self) -> Vec<u8> {
         let mut body: Vec<u8> = Vec::new();
         let iface = |alt: u8, n: usize, c: [u8; 3]| vec![9, dtype::INTERFACE, 0, alt, n as u8, c[0], c[1], c[2], 0];
+        let iface1 = |alt: u8, n: usize| vec![9, dtype::INTERFACE, 1, alt, n as u8, self.if_class[0], self.if_class[1], self.if_class[2], 0];
         body.extend(iface(0, self.endpoints.len(), self.if_class));
         for e in &self.endpoints {
             body.extend_from_slice(&e.bytes());
@@ -229,9 +238,19 @@ impl Descriptors {
                 body.extend_from_slice(&e.bytes());
             }
         }
+        if self.two_if {
+            body.extend(iface1(0, 0));
+            if !self.if1_alt1.is_empty() {
+                body.extend(iface1(1, self.if1_alt1.len()));
+                for e in &self.if1_alt1 {
+                    body.extend_from_slice(&e.bytes());
+                }
+            }
+        }
         let total = (9 + body.len()) as i32 + self.total_length_error;
+        let n_if = if self.two_if { 2 } else { 1 };
         // bmAttributes 0xA0: bus powered, remote wakeup supported (Table 9-10: D7 set, D5 remote wakeup)
-        let mut v = vec![9, dtype::CONFIGURATION, total as u8, (total >> 8) as u8, 1, 1, 0, 0xA0, 50];
+        let mut v = vec![9, dtype::CONFIGURATION, total as u8, (total >> 8) as u8, n_if, 1, 0, 0xA0, 50];
         v.extend(body);
         v
     }
@@ -284,6 +303,39 @@ pub fn parse_endpoints(cfg: &[u8]) -> Option<Vec<EpDesc>> {
             });
         }
         i += l;
+    }
+    Some(v)
+}
+
+/// One interface setting of a configuration descriptor set: interface number, alternate setting, the endpoints that follow it.
+pub type IfSetting = (u8, u8, Vec<EpDesc>);
+
+/// Walk a configuration descriptor set and return its interface settings with their endpoints (USB 2.0 9.6.5, 9.6.6); `None` if a
+/// bLength is zero or overruns. Checked arithmetic only.
+pub fn parse_interfaces(cfg: &[u8]) -> Option<Vec<IfSetting>> {
+    let mut v: Vec<IfSetting> = Vec::new();
+    let mut i = 0usize;
+    while i < cfg.len() {
+        let l = usize::from(*cfg.get(i)?);
+        let end = i.checked_add(l)?;
+        if l < 2 || end > cfg.len() {
+            return None;
+        }
+        let ty = *cfg.get(i + 1)?;
+        if ty == dtype::INTERFACE && l >= 9 {
+            v.push((*cfg.get(i + 2)?, *cfg.get(i + 3)?, Vec::new()));
+        } else if ty == dtype::ENDPOINT && l >= 7 {
+            let e = EpDesc {
+                address: *cfg.get(i + 2)?,
+                ty: EpType::from_bits(*cfg.get(i + 3)?),
+                max_packet: u16::from(*cfg.get(i + 4)?) | (u16::from(*cfg.get(i + 5)?) << 8),
+                interval: *cfg.get(i + 6)?,
+            };
+            if let Some(last) = v.last_mut() {
+                last.2.push(e);
+            }
+        }
+        i = end;
     }
     Some(v)
 }

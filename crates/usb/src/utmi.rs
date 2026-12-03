@@ -193,28 +193,55 @@ impl UtmiChecker {
 // shared state between the PHY and the host's bus port
 // -------------------------------------------------------------------------------------------------------------------------------
 
-struct Shared {
-    now: Ps,
-    speed: Speed,
-    line_now: Line,
-    line_seen: Line,
-    tx_req: Option<TxReq>,
-    tx_end: Option<Ps>,
-    drive_req: Option<Line>,
-    set_speed_req: Option<Speed>,
-    eop_req: bool,
-    last_tx_end: Ps,
-    last_activity: Ps,
-    rx_msgs: VecDeque<RxMsg>,
-    dev_sop: Option<Ps>,
+pub(crate) struct Shared {
+    pub(crate) now: Ps,
+    pub(crate) speed: Speed,
+    pub(crate) line_now: Line,
+    pub(crate) line_seen: Line,
+    pub(crate) tx_req: Option<TxReq>,
+    pub(crate) tx_end: Option<Ps>,
+    pub(crate) drive_req: Option<Line>,
+    pub(crate) set_speed_req: Option<Speed>,
+    pub(crate) eop_req: bool,
+    pub(crate) last_tx_end: Ps,
+    pub(crate) last_activity: Ps,
+    pub(crate) rx_msgs: VecDeque<RxMsg>,
+    pub(crate) dev_sop: Option<Ps>,
+    /// Violations the host program found outside the bus (transfer log), merged into the checker at the end.
+    pub(crate) reported: Vec<Violation<crate::Rule>>,
+}
+
+impl Shared {
+    pub(crate) fn new() -> Shared {
+        Shared {
+            now: 0,
+            speed: Speed::Fs,
+            line_now: Line::J,
+            line_seen: Line::J,
+            tx_req: None,
+            tx_end: None,
+            drive_req: None,
+            set_speed_req: None,
+            eop_req: false,
+            last_tx_end: 0,
+            last_activity: 0,
+            rx_msgs: VecDeque::new(),
+            dev_sop: None,
+            reported: Vec::new(),
+        }
+    }
 }
 
 /// The host's [`Bus`] on the UTMI PHY: every call is a future that pends until the simulated clock has advanced far enough.
 pub struct PhyBus {
-    sh: Arc<Mutex<Shared>>,
+    pub(crate) sh: Arc<Mutex<Shared>>,
 }
 
 impl Bus for PhyBus {
+    fn report(&mut self, v: Vec<Violation<crate::Rule>>) {
+        self.sh.lock().unwrap().reported.extend(v);
+    }
+
     fn now(&self) -> Ps {
         self.sh.lock().unwrap().now
     }
@@ -752,21 +779,7 @@ pub struct UtmiBench {
 impl UtmiBench {
     /// `make` receives the bus port and returns the host program (typically `enumerate`, transfers, checks).
     pub fn new(cfg: PhyCfg, chk_cfg: CheckerCfg, make: impl FnOnce(PhyBus) -> HostProgram) -> UtmiBench {
-        let sh = Arc::new(Mutex::new(Shared {
-            now: 0,
-            speed: Speed::Fs,
-            line_now: Line::J,
-            line_seen: Line::J,
-            tx_req: None,
-            tx_end: None,
-            drive_req: None,
-            set_speed_req: None,
-            eop_req: false,
-            last_tx_end: 0,
-            last_activity: 0,
-            rx_msgs: VecDeque::new(),
-            dev_sop: None,
-        }));
+        let sh = Arc::new(Mutex::new(Shared::new()));
         let program = make(PhyBus { sh: sh.clone() });
         UtmiBench { phy: Phy::new(cfg, sh.clone(), Checker::new(chk_cfg)), sh, program: Some(program), result: None }
     }
@@ -825,7 +838,11 @@ impl UtmiBench {
     }
 
     pub fn finish(&mut self) {
-        let t = self.sh.lock().unwrap().now;
+        let (t, rep) = {
+            let mut s = self.sh.lock().unwrap();
+            (s.now, std::mem::take(&mut s.reported))
+        };
+        self.phy.chk.extend_violations(rep);
         self.phy.chk.finish(t);
     }
 }

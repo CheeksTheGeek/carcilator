@@ -41,6 +41,7 @@ pub mod otg_a;
 pub mod otg_a_bench;
 pub mod otg_a_sim;
 pub mod otg_sim;
+pub mod pins;
 pub mod pkt;
 pub mod rev;
 pub mod rules;
@@ -48,6 +49,7 @@ pub mod tm;
 pub mod utmi;
 pub mod utmi_rules;
 pub mod wire;
+pub mod xfer;
 
 pub use periph::{Ps, Violation};
 pub use rules::Rule;

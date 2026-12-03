@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "usbclass"
+description = "USB device class models: descriptor parsers and validators, host class drivers, device-side class models and protocol checkers (MSC / UASP, CDC, HID, UVC, UAC, Billboard, USBTMC, MTP, still image)"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+usb = { path = "../usb" }
+usbpd = { path = "../usbpd" }

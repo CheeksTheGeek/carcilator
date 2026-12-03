@@ -279,6 +279,16 @@ fn scenario(rule: Rule, bad: bool) -> Wire {
                 }
             }
         }
+        ZlpTermination => {
+            // a 128-byte transfer of 64-byte packets: ended by a zero-length packet, or not ended at all
+            let mut pkts = vec![64, 64];
+            if !bad {
+                pkts.push(0);
+            }
+            let log = [usb::xfer::XferRec { ep: 1, dir_in: false, mps: 64, pkts, delimited: false, t: 1_000 }];
+            t.out(1, Pid::Data0, &[1], Some(Pid::Ack));
+            t.w.chk.extend_violations(usb::xfer::check(&log));
+        }
         // ---- D
         DeviceDescriptor => {
             let mut d = Descriptors::bulk_loopback(64, false).device();
@@ -309,10 +319,14 @@ fn scenario(rule: Rule, bad: bool) -> Wire {
         SetAddressStatus => {
             t.setup(Setup::new(0, 5, if bad { 200 } else { 7 }, 0, 0), Pid::Data0, Pid::Ack);
         }
+        SetInterfaceRequest => {
+            t.setup(Setup::new(if bad { 0x00 } else { 0x01 }, 11, 1, 0, 0), Pid::Data0, Pid::Ack);
+        }
         BcdUsb => {
             let mut d = Descriptors::bulk_loopback(64, false).device();
             if bad {
-                d[3] = 0x01; // bcdUSB 0100H
+                d[2] = 0x1A; // bcdUSB 011AH: not BCD
+                d[3] = 0x01;
             }
             t.ctl_read(Setup::get_descriptor(dtype::DEVICE, 0, 18), &d, 8);
         }

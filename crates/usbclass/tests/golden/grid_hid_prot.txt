@@ -1,0 +1,7 @@
+180 cases, digest f40e7f4a87951b74
+    27  []
+    17  [HID-12]
+    79  [HID-7]
+    39  [HID-7,HID-12]
+    12  [HID-7,HID-8]
+     6  [HID-8]

@@ -208,6 +208,7 @@ module usb_dev_utmi #(
   logic [10:0] wr_ptr, rd_ptr;
   logic [11:0] cnt;
   logic [11:0] b_inflight;
+  logic [3:0]  zlp_pend;    // zero-length packets received on bulk OUT 1 that the IN side has not echoed yet (5.8.3)
 
   // isochronous loopback buffer
   logic [7:0]  isobuf [0:63];
@@ -355,7 +356,7 @@ module usb_dev_utmi #(
       c_out_exp <= 1'b1; c_in_tog <= 1'b1; b_out_exp <= 1'b0; b_in_tog <= 1'b0; int_tog <= 1'b0; int_seq <= 8'd0;
       c_stage <= 3'd0; c_stall <= 1'b0; c_sel <= 4'd0; c_total <= 11'd0; c_sent <= 11'd0; c_chunk <= 11'd0;
       c_ep_idx <= 8'd0; c_wlen <= 11'd0; c_wr <= 11'd0; creg_len <= 9'd0; iso_len <= 7'd0;
-      wr_ptr <= 11'd0; rd_ptr <= 11'd0; cnt <= 12'd0; b_inflight <= 12'd0;
+      wr_ptr <= 11'd0; rd_ptr <= 11'd0; cnt <= 12'd0; b_inflight <= 12'd0; zlp_pend <= 4'd0;
       rxn <= 11'd0; rcrc <= 16'hFFFF; rx_act_d <= 1'b0; rx_bad <= 1'b0; proc <= 1'b0; tk_valid <= 1'b0; tk_pid <= 4'd0; tk_ep <= 4'd0;
       tstate <= T_IDLE; twait <= 8'd0; tx_valid <= 1'b0; t_pid <= 4'd0; t_data <= 1'b0; t_src <= 3'd0; t_len <= 11'd0; t_idx <= 11'd0;
       t_crc <= 16'hFFFF; t_badpid <= 1'b0; t_badcrc <= 1'b0; await_ack <= 1'b0; await_src <= 3'd0;
@@ -419,7 +420,11 @@ module usb_dev_utmi #(
                   end else start_tx(P_NAK, 1'b0, 3'd0, 11'd0, resp_wait(1'b0), 1'b0, 1'b0);
                 end else if (t_ep_f == 4'd1 && configured) begin
                   if (halt_i1) start_tx(P_STALL, 1'b0, 3'd1, 11'd0, resp_wait(1'b0), 1'b0, 1'b0);
-                  else if (cnt == 0) start_tx(P_NAK, 1'b0, 3'd1, 11'd0, resp_wait(1'b0), 1'b0, 1'b0);
+                  else if (cnt == 0 && zlp_pend != 4'd0) begin
+                    // the message ended with a zero-length packet: so does its echo
+                    start_tx(b_in_tog ? P_DATA1 : P_DATA0, 1'b1, 3'd1, 11'd0, resp_wait(1'b0), 1'b0, 1'b0);
+                    await_ack <= 1'b1; await_src <= 3'd4;
+                  end else if (cnt == 0) start_tx(P_NAK, 1'b0, 3'd1, 11'd0, resp_wait(1'b0), 1'b0, 1'b0);
                   else begin
                     n_chunk = (cnt > {1'b0, mps_b}) ? mps_b : cnt[10:0];
                     b_inflight <= {1'b0, n_chunk};
@@ -537,6 +542,7 @@ module usb_dev_utmi #(
               end else begin
                 wr_ptr <= wr_ptr + dlen;
                 cnt <= cnt + {1'b0, dlen};
+                if (dlen == 11'd0 && zlp_pend != 4'd15) zlp_pend <= zlp_pend + 4'd1;
                 b_out_exp <= !b_out_exp;
                 // NYET (8.5.1): accepted, but no room for another maximum-size packet (high speed only)
                 free_after = 12'd2048 - (cnt + {1'b0, dlen});
@@ -550,7 +556,10 @@ module usb_dev_utmi #(
           // ---- host handshake for our data
           end else if (rxb0[3:0] == P_ACK && rxn == 1 && await_ack) begin
             await_ack <= 1'b0;
-            if (await_src == 3'd1) begin
+            if (await_src == 3'd4) begin
+              b_in_tog <= !b_in_tog;
+              if (zlp_pend != 4'd0) zlp_pend <= zlp_pend - 4'd1;
+            end else if (await_src == 3'd1) begin
               rd_ptr <= rd_ptr + b_inflight[10:0];
               cnt <= cnt - b_inflight;
               b_in_tog <= !b_in_tog;
@@ -616,7 +625,7 @@ module usb_dev_utmi #(
             addr <= 7'd0; addr_pend <= 1'b0; configured <= 1'b0; alt <= 1'b0; halt_o1 <= 1'b0; halt_i1 <= 1'b0; hs <= 1'b0;
             rwake_en <= 1'b0; wake_arm <= 1'b0;
             c_out_exp <= 1'b1; c_in_tog <= 1'b1; b_out_exp <= 1'b0; b_in_tog <= 1'b0; int_tog <= 1'b0; c_stage <= 3'd0; c_stall <= 1'b0;
-            wr_ptr <= 11'd0; rd_ptr <= 11'd0; cnt <= 12'd0; await_ack <= 1'b0; tk_valid <= 1'b0; tstate <= T_IDLE; tx_valid <= 1'b0;
+            wr_ptr <= 11'd0; rd_ptr <= 11'd0; cnt <= 12'd0; zlp_pend <= 4'd0; await_ack <= 1'b0; tk_valid <= 1'b0; tstate <= T_IDLE; tx_valid <= 1'b0;
             scnt <= 32'd0; idle_cnt <= 32'd0;
             sstate <= (HS_CAP != 0) ? S_CW : S_RSTEND;
           end else if (idle_cnt >= SUSP_IDLE) begin

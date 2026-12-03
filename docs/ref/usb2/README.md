@@ -110,6 +110,24 @@ The spec PDF's text extraction garbles figures; every number below comes from ru
   full-/low-speed transaction is not complete; MDATA marks a split data packet that continues. They are **not modelled and not checked**
   (gap): the PIDs SPLIT / ERR / MDATA are decoded (SPLIT as "unsupported") and only the high-speed-only PID rule USB-P2 applies.
 
+### 3.1 Zero-length packet termination and SET_INTERFACE of any interface (added with the class device work)
+
+* **ZLP (5.8.3).** A bulk transfer ends when the endpoint has moved the expected amount, a packet shorter than wMaxPacketSize, or a zero-length
+  packet. `Host::bulk_out_term` / `bulk_in_term` send / read a transfer that is ended by a short packet (a zero-length packet when the length is a
+  multiple of wMaxPacketSize, zero included) and write a `usb::xfer::XferRec` (the packet sizes) to `Host::xfer_log`; **USB-X12** (`usb::xfer::check`)
+  judges that log (the bus alone cannot tell a transfer of 512 bytes from the first half of a longer one). The loopback device model echoes a
+  zero-length packet after a message that ended with one (`Device`, and `usb_dev_utmi.sv` for the RTL); `HostCfg::zlp_omit` is the negative.
+  `PhyBus::report` / `Bus::report` hand the violations to the bus checker, so `tools/usb/run_all.sh` has the runs `+USB_ZLP` (PASS, counter `zlp`)
+  and `+USB_ZLP +USB_HFAULT=4` (`FAIL:USB-X12`).
+* **SET_INTERFACE (9.4.10, 9.1.1.5).** `Descriptors::two_if` gives the device model a second interface (the isochronous endpoints are alternate setting 1
+  of interface 1); `Host::set_interface_n(interface, alt)` restarts the data toggles of that interface setting's endpoints and rebuilds the endpoint
+  table from the active alternate settings (`desc::parse_interfaces`); the checker resets exactly those endpoints (the other interfaces' sequences
+  continue: a device that initialises another interface's toggles is USB-X4, as is one that keeps its own). **USB-D9** judges the request itself
+  (bmRequestType 01H, wLength 0, wValue and wIndex one byte).
+* **USB-D3** accepts the 9-byte audio-class form of an isochronous or bulk endpoint descriptor (Audio 1.0 4.6.1.1, MIDI 1.0: bRefresh and bSynchAddress
+  follow); the two extra bytes are not judged.
+* `DevExt` (`usb::device`): a packet-level device behind the `Device` shell, used by the class device models of `crates/usbclass` (`PktDev`).
+
 ## 4. Standard requests and descriptors (chapter 9)
 
 * Setup data (Table 9-2): bmRequestType (bit 7 direction, bits 6..5 type, 4..0 recipient), bRequest, wValue, wIndex, wLength (8 bytes).

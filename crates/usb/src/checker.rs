@@ -134,6 +134,8 @@ pub struct Checker {
     pend: Option<Pend>,
     tog: HashMap<(u8, bool), Tog>,
     eps: HashMap<(u8, bool), EpDesc>,
+    /// Endpoints (number, direction IN) of every interface setting (interface, alternate setting) of the configuration read.
+    if_eps: HashMap<(u8, u8), Vec<(u8, bool)>>,
     ctl: Option<Ctl>,
     mps0: usize,
     /// Number of packets seen (a sanity statistic).
@@ -177,6 +179,7 @@ impl Checker {
             pend: None,
             tog: HashMap::new(),
             eps: HashMap::new(),
+            if_eps: HashMap::new(),
             ctl: None,
             mps0: 0,
             packets: 0,
@@ -198,6 +201,11 @@ impl Checker {
 
     pub fn violations(&self) -> &[Violation<Rule>] {
         &self.v
+    }
+
+    /// Add violations found outside the bus (the host's transfer log, `usb::xfer::check`).
+    pub fn extend_violations(&mut self, v: Vec<Violation<Rule>>) {
+        self.v.extend(v);
     }
 
     pub fn rules(&self) -> Vec<Rule> {
@@ -719,6 +727,9 @@ impl Checker {
                 if s.b_request == req::SET_ADDRESS && s.kind() == 0 && (s.w_length != 0 || s.w_value > 127 || s.w_index != 0) {
                     self.viol(Rule::SetAddressStatus, sop, format!("SET_ADDRESS {s:?}"));
                 }
+                if s.b_request == req::SET_INTERFACE && s.kind() == 0 && (s.bm_request_type != 0x01 || s.w_length != 0 || s.w_value > 255 || s.w_index > 255) {
+                    self.viol(Rule::SetInterfaceRequest, sop, format!("SET_INTERFACE {s:?}"));
+                }
                 self.ctl = Some(Ctl { setup: s, stage: if s.w_length == 0 { Stage::Status } else { Stage::Data }, bytes: Vec::new(), out_len: 0 });
             }
             self.pend = Some(Pend { responder: Src::Device, since: end, rule: Rule::MissingHandshake });
@@ -907,8 +918,21 @@ impl Checker {
         }
         match s.b_request {
             req::SET_ADDRESS => self.dev_addr = (s.w_value & 0x7F) as u8,
-            req::SET_CONFIGURATION | req::SET_INTERFACE => {
+            req::SET_CONFIGURATION => {
                 self.tog.retain(|(ep, _), _| *ep == 0);
+            }
+            req::SET_INTERFACE => {
+                // 9.1.1.5: the data toggles of the endpoints of that interface (setting) are initialised, those of other interfaces
+                // continue; before the configuration was read every endpoint is taken as affected
+                let key = ((s.w_index & 0xFF) as u8, (s.w_value & 0xFF) as u8);
+                match self.if_eps.get(&key).cloned() {
+                    Some(eps) => {
+                        for (ep, dir_in) in eps {
+                            self.tog.remove(&(ep, dir_in));
+                        }
+                    }
+                    None => self.tog.retain(|(ep, _), _| *ep == 0),
+                }
             }
             req::CLEAR_FEATURE if s.recipient() == 2 && s.w_value == 0 => {
                 let ep = (s.w_index & 0xF) as u8;
@@ -919,17 +943,33 @@ impl Checker {
         }
     }
 
-    /// Rule USB-D6: the bcdUSB the device reports (9.6.1; errata 2002-05-28; LPM ECN; Double Isochronous IN ECN).
+    /// Rule USB-D6: the bcdUSB the device reports (9.6.1; errata 2002-05-28; LPM ECN; Double Isochronous IN ECN; USB CV TD 9.1).
+    ///
+    /// Observable and required: the field is BCD; a device that operates at high speed reports 2.0 (9.6.1); from the errata on, the
+    /// value is one the specification defines (CV 1.2.3 / 1.2.4: major 01H with minor 00H, 01H or 10H, or major 02H). The errata of
+    /// 2002-05-28 say a device "designed to" 2.0 should report 0200H even when full-speed only; which specification a full-speed
+    /// device was designed to is not observable, and a USB 1.1 value (0100H / 0101H / 0110H) is accepted by CV TD 9.1, so 0110H is
+    /// not flagged on a full- or low-speed bus.
     fn check_bcd(&mut self, bcd: u16, t: Ps) {
         let r = self.cfg.rev;
-        let ok = if r.has(Ecn::Errata2002) {
-            matches!(bcd, 0x0200 | 0x0201 | 0x0210) || (bcd == 0x0220 && r.has(Ecn::DoubleIsoIn) && self.cfg.eusb2_native)
-        } else {
-            // the base text: a high-speed capable device reports 2.0 (9.6.1); nothing is said about the others
-            self.speed != Speed::Hs || bcd == 0x0200
+        let is_bcd = (0..4).all(|i| (bcd >> (4 * i)) & 0xF <= 9);
+        let v2 = match bcd {
+            0x0200 => true,
+            0x0201 | 0x0210 => r.has(Ecn::Lpm),
+            0x0220 => r.has(Ecn::DoubleIsoIn) && self.cfg.eusb2_native,
+            _ => false,
         };
-        if !ok {
-            self.viol(Rule::BcdUsb, t, format!("bcdUSB {bcd:#06x}"));
+        let msg = if !is_bcd {
+            Some("is not a BCD number (9.6.1: 0xJJMN)")
+        } else if self.speed == Speed::Hs && !v2 {
+            Some("on a high-speed device (9.6.1: 0200H; CV 1.2.10: major 02H)")
+        } else if self.speed != Speed::Hs && r.has(Ecn::Errata2002) && !v2 && !matches!(bcd, 0x0100 | 0x0101 | 0x0110) {
+            Some("is not a version a full- / low-speed device reports (CV 1.2.3 / 1.2.4)")
+        } else {
+            None
+        };
+        if let Some(m) = msg {
+            self.viol(Rule::BcdUsb, t, format!("bcdUSB {bcd:#06x} {m}"));
         }
     }
 
@@ -967,6 +1007,17 @@ impl Checker {
                     self.viol(Rule::StringDescriptor, t, format!("string descriptor bLength {} type {}: odd length {odd}, bad type {bad_ty}, unpaired surrogate {bad_sur}", d[0], d[1]));
                 }
             }
+            dtype::DEVICE_QUALIFIER | dtype::OTHER_SPEED if d.len() >= 4 && self.cfg.rev.has(Ecn::Errata2002) => {
+                // 9.6.1 / 9.6.2: a version below 2.0 answers these requests with a request error; a qualifier carries 2.0 itself
+                // (CV 1.2.120: its bcdUSB high byte is not 00H / 01H; TD 9.18: it is 02H)
+                if let Some(b) = self.bcd_usb
+                    && b < 0x0200
+                {
+                    self.viol(Rule::BcdUsb, t, format!("a device with bcdUSB {b:#06x} answered a device_qualifier / other_speed request (9.6.1: request error)"));
+                } else if ty == dtype::DEVICE_QUALIFIER && d[3] != 0x02 {
+                    self.viol(Rule::BcdUsb, t, format!("device_qualifier bcdUSB high byte {:#04x} is not 02H (CV TD 9.18)", d[3]));
+                }
+            }
             dtype::BOS if d.len() >= 5 && self.cfg.rev.has(Ecn::Lpm) => {
                 // a device that returns a BOS descriptor reports bcdUSB 0201H or more (LPM ECN, section 3)
                 if let Some(b) = self.bcd_usb
@@ -1001,6 +1052,13 @@ impl Checker {
                     if !ok || i != total {
                         self.viol(Rule::ConfigTotalLength, t, format!("the descriptors do not add up to wTotalLength {total}"));
                     }
+                    if let Some(settings) = crate::desc::parse_interfaces(d) {
+                        self.if_eps.clear();
+                        for (iface, alt, eps) in settings {
+                            let v: Vec<(u8, bool)> = eps.iter().map(|e| (e.number(), e.is_in())).collect();
+                            self.if_eps.entry((iface, alt)).or_default().extend(v);
+                        }
+                    }
                     if let Some(eps) = parse_endpoints(d) {
                         let mut j = 0;
                         let mut alt = 0u8;
@@ -1016,7 +1074,7 @@ impl Checker {
                                 }
                             }
                             if d[j + 1] == dtype::ENDPOINT {
-                                if l != 7 || d[j + 2] & 0x70 != 0 {
+                                if (l != 7 && !(l == 9 && matches!(d.get(j + 3).map(|a| a & 3), Some(1 | 2)))) || d[j + 2] & 0x70 != 0 {
                                     self.viol(Rule::EndpointDescriptor, t, format!("endpoint descriptor bLength {l} address {:#x}", d[j + 2]));
                                 } else if let Some(m) = ep_desc_defect(&d[j..j + 7], self.speed, alt) {
                                     self.viol(Rule::EndpointDescriptor, t, format!("endpoint {:#x}: {m}", d[j + 2]));

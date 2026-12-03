@@ -52,4 +52,6 @@ pub trait Bus {
     async fn line_change(&mut self, t: Ps) -> Option<Line>;
     /// The speed after reset negotiation.
     async fn set_speed(&mut self, s: Speed);
+    /// Hand violations found outside the bus (the host's transfer log, [`crate::xfer::check`]) to the bus's checker.
+    fn report(&mut self, _v: Vec<periph::Violation<crate::Rule>>) {}
 }

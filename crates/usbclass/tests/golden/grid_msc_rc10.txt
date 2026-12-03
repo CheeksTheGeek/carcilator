@@ -1,0 +1,11 @@
+126 cases, digest e637c2b0f2232ce0
+     3  []
+    49  [BOT-15]
+    14  [BOT-15,BOT-18]
+    14  [BOT-16,BOT-17,SCSI-2]
+     7  [BOT-16,SCSI-2]
+     3  [BOT-17]
+     4  [BOT-17,SCSI-2]
+     7  [BOT-18,SCSI-2]
+    21  [BOT-8,BOT-15]
+     4  [SCSI-2]

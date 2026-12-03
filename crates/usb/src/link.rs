@@ -250,6 +250,7 @@ impl Bus for LineBus {
         self.last_tx_end = end;
         let line_bad = req.opts.skip_stuff || req.opts.bad_sync || req.opts.drop_bit || req.opts.drop_bit;
         let parsed = if line_bad { Parsed::Empty } else { parse(&req.bytes) };
+        self.dev.now = end;
         self.pend = self.dev.rx(&parsed).map(|r| {
             let bytes = r.pkt.to_bytes_with(r.fault);
             let (s, e) = self.wire.send_bytes(Src::Device, &bytes, r.delay_bits, &TxOpts::default(), &format!("{} [dev]", r.pkt.describe()));
@@ -275,6 +276,10 @@ impl Bus for LineBus {
                 None
             }
         }
+    }
+
+    fn report(&mut self, v: Vec<periph::Violation<crate::Rule>>) {
+        self.wire.chk.extend_violations(v);
     }
 
     async fn idle_bits(&mut self, bits: f64) {

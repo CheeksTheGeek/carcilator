@@ -51,6 +51,7 @@ pub struct Ts5111 {
     ptr: usize,
     got_ptr: bool,
     i3c: bool,
+    stim_prev: Option<u64>,
 }
 
 impl Ts5111 {
@@ -64,7 +65,7 @@ impl Ts5111 {
             mr[a] = v[0];
             mr[a + 1] = v[1];
         }
-        Ts5111 { sa_high, mr, temp_q: 100, flags: 0, powered_at: 0, fault: None, ptr: 0, got_ptr: false, i3c: false }
+        Ts5111 { sa_high, mr, temp_q: 100, flags: 0, powered_at: 0, fault: None, ptr: 0, got_ptr: false, i3c: false, stim_prev: None }
     }
 
     fn lim(&self, a: usize) -> i16 {
@@ -175,6 +176,13 @@ impl SbDev for Ts5111 {
     }
     fn bus_reset(&mut self, _t: Ps) {
         self.i3c = false;
+    }
+    fn stim(&mut self, _t: Ps, v: u64) {
+        if self.stim_prev != Some(v) && (self.stim_prev.is_some() || v != 0) {
+            let q = ((v as i16) << 5) >> 5;
+            self.set_temp_c(f64::from(q) / 4.0);
+        }
+        self.stim_prev = Some(v);
     }
     fn set_temp_c(&mut self, c: f64) {
         self.temp_q = (c * 4.0).round() as i16;

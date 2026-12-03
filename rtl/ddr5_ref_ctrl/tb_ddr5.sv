@@ -66,7 +66,7 @@ module tb;
     .ck(ck), .reset_n(reset_n), .cs_n(cs_n), .ca(ca), .dq_o(c_dq_o), .dq_oe(c_dq_oe), .dqs_o(c_dqs_o), .dqs_oe(c_dqs_oe),
     .dm_o(c_dm_o), .dm_oe(c_dm_oe), .dq_i(dq_i), .dqs_i(dqs_i), .odt_i(odt_dbg), .done(done),
     .n_reads(n_reads), .n_writes(n_writes), .n_refs(n_refs), .n_tests(n_tests), .n_checks(n_checks), .n_fail(n_fail),
-    .n_det_exp(n_det_exp), .n_pd(n_pd), .n_sr(n_sr));
+    .n_det_exp(n_det_exp), .n_pd(n_pd), .n_sr(n_sr), .sync_req(), .sync_go(32'sd0));
 
   logic finished = 0;
   always @(posedge ck) if (done && !finished) begin

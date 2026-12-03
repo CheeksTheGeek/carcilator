@@ -11,6 +11,9 @@ use super::Ps;
 
 pub trait TgtDyn {
     fn eval(&mut self, t: Ps, p: Pins) -> Drv;
+    fn stim(&mut self, t: Ps, v: u64);
+    fn pins(&self, t: Ps) -> u64;
+    fn take_findings(&mut self) -> Vec<(&'static str, Ps, String)>;
     fn name(&self) -> &'static str;
 }
 
@@ -20,6 +23,15 @@ impl<D: SbDev> TgtDyn for Tgt<D> {
     }
     fn name(&self) -> &'static str {
         self.dev.name()
+    }
+    fn stim(&mut self, t: Ps, v: u64) {
+        Tgt::stim(self, t, v)
+    }
+    fn pins(&self, t: Ps) -> u64 {
+        Tgt::pins(self, t)
+    }
+    fn take_findings(&mut self) -> Vec<(&'static str, Ps, String)> {
+        Tgt::take_findings(self)
     }
 }
 
@@ -49,8 +61,14 @@ impl Sim {
         if self.tdrv.len() != self.tgts.len() {
             self.tdrv = vec![Drv::Z; self.tgts.len()];
         }
+        let ext = self.tgts.iter().fold(0u64, |a, tg| a | tg.pins(self.t));
+        self.ctl.set_ext(ext);
         for _ in 0..4 {
             let (s, h) = self.ctl.eval(self.t, self.pins);
+            let sv = self.ctl.stim;
+            for tg in &mut self.tgts {
+                tg.stim(self.t, sv);
+            }
             scl = s;
             hd = h;
             // every target sees the line as driven by the controller and by the targets' previous drives
@@ -89,7 +107,8 @@ impl Sim {
         let mut idle_for = 0;
         while self.t < end {
             self.tick();
-            self.t += self.step;
+            // a controller that is not due within 3 us and has nothing in flight: the bus is idle, skip ahead (the testbench's slow clock)
+            self.t += if self.ctl.fast(self.t) { self.step } else { 500_000 };
             if self.ctl.pending() == 0 && self.ctl.done {
                 idle_for += self.step;
                 if idle_for > 4_000_000 {
@@ -103,6 +122,11 @@ impl Sim {
 
     pub fn findings(&mut self) -> Vec<Fnd> {
         self.mon.take_findings()
+    }
+
+    /// The devices' own host-rule findings (PMIC-I1 / I2).
+    pub fn device_findings(&mut self) -> Vec<(&'static str, Ps, String)> {
+        self.tgts.iter_mut().flat_map(|t| t.take_findings()).collect()
     }
 
     pub fn ops(&mut self, ops: impl IntoIterator<Item = Op>) {

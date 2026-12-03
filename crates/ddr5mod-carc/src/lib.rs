@@ -3,6 +3,7 @@
 //!
 //! * [`rcd::RcdDev`] (`rcd_dev`) / [`rcd::RcdMonitor`] (`rcd_mon`): the RCD pin model and the independent output monitor.
 //! * [`db::DbDev`] (`db_dev`) / [`db::DbMonitor`] (`db_mon`): the data buffer and its monitor.
+//! * [`sbpin::SbTarget`] / [`sbpin::SbController`] / [`sbpin::SbMonitor`]: the sideband bus at pin level (I2C and I3C Basic SDR).
 //! * [`spd::Spd5Dev`] (`spd5_dev`) / [`spd::Spd5Host`] (`spd5_host`): the SPD5118 hub on periph's I2C target engine and a host that reads
 //!   and judges the SPD5 contents.
 //!
@@ -10,13 +11,17 @@
 //! `x` (`tools/ddr5mod/gen_shell.py`). Output lines: `MOD VIOLATION [<instance>] <rule id> t=<ps>ps: <message>` per finding and
 //! `MOD SUMMARY [<instance>] violations=<n> checks=<k>` when the instance ends.
 
+pub mod ckdmr;
 pub mod db;
 pub mod pack;
 pub mod rcd;
+pub mod sbpin;
 pub mod spd;
 
+pub use ckdmr::{CkdDev, CkdMonitor, MrCheck};
 pub use db::{DbDev, DbMonitor};
 pub use rcd::{RcdDev, RcdMonitor};
+pub use sbpin::{SbController, SbMonitor, SbTarget};
 pub use spd::{Spd5Dev, Spd5Host};
 
 use carcilator_rt::foreign::{Init, Io};

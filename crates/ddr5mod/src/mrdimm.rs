@@ -57,3 +57,54 @@ pub fn check(g: Mrcd, m: Mode, f_mhz: i64, high_speed: bool, spd_type: u8) -> Ve
     }
     v
 }
+
+/// `check` on a measured DCK period (ps) instead of a rounded frequency: a frequency `f` MHz is inside `[lo, hi]` exactly when
+/// `per * hi >= 1e6` and `per * lo <= 1e6`, so a period one picosecond off a range edge is outside it.
+pub fn check_period(g: Mrcd, m: Mode, per_ps: i64, high_speed: bool, spd_type: u8) -> Vec<MrRule> {
+    let mut v = Vec::new();
+    if m == Mode::Rank1N && high_speed || g == Mrcd::R02 && high_speed {
+        v.push(MrRule::I2);
+    }
+    if per_ps <= 0 || !ranges(g, m).iter().any(|&(lo, hi)| per_ps * hi >= 1_000_000 && per_ps * lo <= 1_000_000) {
+        v.push(MrRule::I1);
+    }
+    if spd_type & 0xf != 7 {
+        v.push(MrRule::I3);
+    }
+    v
+}
+
+/// The Carcilator scenarios of the configuration rules: key, rule id.
+pub const KEYS: &[(&str, &str)] = &[
+    ("MR-I1a", "MRDIMM-I1"),
+    ("MR-I1b", "MRDIMM-I1"),
+    ("MR-I1c", "MRDIMM-I1"),
+    ("MR-I1d", "MRDIMM-I1"),
+    ("MR-I2a", "MRDIMM-I2"),
+    ("MR-I2b", "MRDIMM-I2"),
+    ("MR-I3", "MRDIMM-I3"),
+];
+
+/// A scenario as testbench arguments: (generation 2 / 3, mode 0 rank / 1 mux 1N / 2 mux 2N, high-speed column, SPD key byte 3, DCK period ps).
+/// The clean form sits on a range edge (the smallest legal period or the largest), the violating form one picosecond outside it.
+pub fn scenario(key: &str, neg: bool) -> (u8, u8, bool, u8, i64) {
+    // the smallest period inside a range ending at `hi` MHz, the largest inside one starting at `lo` MHz
+    let min_per = |hi: i64| (1_000_000 + hi - 1) / hi;
+    let max_per = |lo: i64| 1_000_000 / lo;
+    let d = i64::from(neg);
+    match key {
+        // MRCD02, rank mode: the upper edge 3248 MHz
+        "MR-I1a" => (2, 0, false, 7, min_per(3248) - d),
+        // MRCD03, mux mode 1N, the high-speed column: the upper edge 8120 MHz
+        "MR-I1b" => (3, 1, true, 7, min_per(8120) - d),
+        // MRCD02, mux mode 2N: the lower edge 1900 MHz
+        "MR-I1c" => (2, 2, false, 7, max_per(1900) + d),
+        // MRCD03, mux mode 2N: the lower edge of the second column 3300 MHz (the gap above 3248 MHz is outside both)
+        "MR-I1d" => (3, 2, true, 7, max_per(3300) + d),
+        // the 543-only column selected on an MRCD02 / in rank mode
+        "MR-I2a" => (2, 1, neg, 7, 200),
+        "MR-I2b" => (3, 0, neg, 7, 380),
+        // SPD key byte 3 low nibble: 0111 = MRDIMM
+        _ => (3, 1, false, if neg { 1 } else { 7 }, 150),
+    }
+}

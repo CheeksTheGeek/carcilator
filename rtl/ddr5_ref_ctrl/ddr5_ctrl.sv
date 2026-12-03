@@ -20,7 +20,8 @@ module ddr5_ctrl #(
   parameter int NEG = 0,
   parameter int FGR = 0,
   parameter int TESTMASK = 32'hffff,
-  parameter int MAXCYC = 40000000
+  parameter int MAXCYC = 40000000,
+  parameter int MODSYNC = 0     // 1: module testbench (rtl/ddr5mod_ref/tb_rdimm.sv): no power-up of its own, two synchronisation points
 ) (
   input  logic ck,
   output logic reset_n,
@@ -36,7 +37,9 @@ module ddr5_ctrl #(
   input  logic dqs_i,
   input  logic [5:0] odt_i,
   output logic done,
-  output int n_reads, n_writes, n_refs, n_tests, n_checks, n_fail, n_det_exp, n_pd, n_sr
+  output int n_reads, n_writes, n_refs, n_tests, n_checks, n_fail, n_det_exp, n_pd, n_sr,
+  output int sync_req,   // MODSYNC: 1 = ready for the DRAM initialization (RCD programmed, DRAM out of reset), 2 = initialization done, before traffic
+  input  int sync_go     // MODSYNC: the module testbench has done what the request needs (>= the request number)
 );
 `include "ddr5_params.svh"
   localparam int TCK = P_TCK_PS;
@@ -122,6 +125,11 @@ module ddr5_ctrl #(
     #(TCK * 3 / 4);
   endtask
   task automatic idle(input int n); repeat (n) cycle(0, last_f); endtask
+  // MODSYNC: ask the module testbench for something (RCD programming, mode switch) and idle until it is done
+  task automatic sync(input int n);
+    sync_req = n;
+    while (sync_go < n) cycle(0, last_f);
+  endtask
   // idle until the next command would sample at cycle index `c` (1N: command index = cyc + 1)
   task automatic go(input int c); while (cyc + 1 < c) cycle(0, last_f); endtask
   task automatic wait_until(input longint t); if (t > $time) #(t - $time); endtask
@@ -1008,19 +1016,28 @@ module ddr5_ctrl #(
     sd = SEED;
     if ($value$plusargs("SEED=%d", sv)) sd = sv;    // +SEED=<n> replaces the SEED parameter (the default stimulus is unchanged without it)
     rng = 64'h9e3779b97f4a7c15 ^ (64'(sd) * 64'hd1342543de82ef95);
-    done = 0; reset_n = 0; cs_n = 0; ca = 0; dq_oe = 0; dqs_oe = 0; dm_oe = 0; dqs_o = 0; dq_o = 0; dm_o = 16'hffff;
+    sync_req = 0;
+    done = 0; reset_n = 0; cs_n = (MODSYNC != 0) ? 1'b1 : 1'b0; ca = 0; dq_oe = 0; dqs_oe = 0; dm_oe = 0; dqs_o = 0; dq_o = 0; dm_o = 16'hffff;
     n_reads = 0; n_writes = 0; n_refs = 0; n_tests = 0; n_checks = 0; n_fail = 0; n_det_exp = 0; n_pd = 0; n_sr = 0;
     #1;
     for (int i = 0; i < NB; i++) begin b_open[i] = 0; b_rs[i] = 0; b_act[i] = NINF; b_pre[i] = NINF; b_rd[i] = NINF; b_wend[i] = NINF; end
     for (int i = 0; i < P_BGS; i++) last_act_bg[i] = NINF;
     for (int i = 0; i < MEMN; i++) mv[i] = 0;
     // ---- power up (Table 11; waits shortened by INIT_DIV = 1000 in the shell)
-    #(600000);                       // RESET_n low >= tINIT1 (200 ns at INIT_DIV 1000)
-    reset_n = 1;
-    #(5000000);                      // CS_n low >= tINIT3 (4 us)
-    cs_n = 1;
-    @(posedge ck); #(TCK * 3 / 4);
-    idle(T_tINIT5 + T_tXPR + 30);
+    if (MODSYNC != 0) begin
+      // module testbench: DRST_n, the RCD programming and the DRAM reset exit belong to it
+      reset_n = 1;
+      @(posedge ck); #(TCK * 3 / 4);
+      sync(1);
+      idle(T_tINIT5 + T_tXPR + 30);
+    end else begin
+      #(600000);                       // RESET_n low >= tINIT1 (200 ns at INIT_DIV 1000)
+      reset_n = 1;
+      #(5000000);                      // CS_n low >= tINIT3 (4 us)
+      cs_n = 1;
+      @(posedge ck); #(TCK * 3 / 4);
+      idle(T_tINIT5 + T_tXPR + 30);
+    end
     // ---- initialization (3.3.1): DLL reset, ZQ calibration, CL / WR / tRTP / tCCD_L, single-cycle CS_n, 1N
     mpc(MPC_DLL_RESET); idle(T_tMPC_Delay + 4);
     mpc(MPC_ZQ_START); idle(T_tZQCAL + 4);
@@ -1033,6 +1050,7 @@ module ddr5_ctrl #(
     if (testmask & 32'h1000) begin mrw(14, 8'ha0); idle(T_tMRD + 4); mrw(15, 8'h00); idle(T_tMRD + 4); end
     mrw(2, 8'h10); idle(T_tMRD + 4); cs_single = 1;
     mpc(MPC_SET_1N); m2n = 0; idle(T_tMPC_Delay + 4);
+    if (MODSYNC != 0) sync(2);
     // the DLL needs tDLLK after the reset before any read
     idle(P_TDLLK);
     next_ref = cyc + 200;

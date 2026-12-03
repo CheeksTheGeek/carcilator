@@ -12,6 +12,12 @@ use std::collections::VecDeque;
 pub enum Op {
     /// Bus released for this long.
     Idle(Ps),
+    /// Bus released until this absolute time (ps).
+    Until(Ps),
+    /// Record the external input pins (`set_ext`) at this moment (`Res::Probe`).
+    Probe,
+    /// Drive the external stimulus pins (`stim`) with this value.
+    Stim(u64),
     /// START, or repeated START inside a frame.
     Start,
     Stop,
@@ -48,6 +54,8 @@ pub enum Res {
     Byte(u8, bool),
     /// an IBI was seen: the address byte (7 bit address + R) the target sent
     IbiAddr(u8),
+    /// the external input pins at a probe
+    Probe(u64),
     /// nothing happened (an IBI listen that timed out)
     None,
 }
@@ -60,6 +68,8 @@ enum Act {
     Bit,
     /// finish the current byte: push the result
     Done(DoneKind),
+    Probe,
+    Stim(u64),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +99,9 @@ pub struct Ctl {
     started: bool,
     listen_until: Option<Ps>,
     pub done: bool,
+    ext: u64,
+    /// the external stimulus pins
+    pub stim: u64,
 }
 
 impl Ctl {
@@ -110,7 +123,14 @@ impl Ctl {
             started: false,
             listen_until: None,
             done: false,
+            ext: 0,
+            stim: 0,
         }
+    }
+
+    /// The external input pins sampled by `Op::Probe` (set before each `eval`).
+    pub fn set_ext(&mut self, v: u64) {
+        self.ext = v;
     }
 
     pub fn push(&mut self, op: Op) {
@@ -176,6 +196,17 @@ impl Ctl {
         match op {
             Op::Idle(d) => {
                 self.cursor = self.cursor.max(t) + d;
+            }
+            Op::Until(at) => {
+                self.cursor = self.cursor.max(t).max(at);
+            }
+            Op::Probe => {
+                self.cursor = self.cursor.max(t);
+                self.at(0, Act::Probe);
+            }
+            Op::Stim(v) => {
+                self.cursor = self.cursor.max(t);
+                self.at(0, Act::Stim(v));
             }
             Op::Start => {
                 self.cursor = self.cursor.max(t);
@@ -333,6 +364,8 @@ impl Ctl {
                         self.sh = self.sh << 1 | u16::from(p.sda);
                         self.nbits += 1;
                     }
+                    Act::Probe => self.res.push((self.opn, Res::Probe(self.ext))),
+                    Act::Stim(v) => self.stim = v,
                     Act::Done(k) => match k {
                         DoneKind::Ack => self.res.push((self.opn, Res::Ack(self.sh & 1 == 0))),
                         DoneKind::ByteSdr => {

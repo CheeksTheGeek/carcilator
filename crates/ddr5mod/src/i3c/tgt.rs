@@ -168,6 +168,17 @@ impl<D: SbDev> Tgt<D> {
         }
     }
 
+    /// The pin-driven model inputs of the device (see `SbDev::stim`).
+    pub fn stim(&mut self, t: Ps, v: u64) {
+        self.dev.stim(t as u64, v);
+    }
+    pub fn pins(&self, t: Ps) -> u64 {
+        self.dev.pins(t as u64)
+    }
+    pub fn take_findings(&mut self) -> Vec<(&'static str, Ps, String)> {
+        self.dev.take_findings().into_iter().map(|(r, t, m)| (r, t as Ps, m)).collect()
+    }
+
     pub fn pec_on(&self) -> bool {
         self.dev.pec_en().unwrap_or(self.pec_flag)
     }
@@ -468,7 +479,8 @@ impl<D: SbDev> Tgt<D> {
                 }
             }
             Ph::IbiData => {
-                if self.clk == 9 {
+                // T = 1 (more data): released at the rise; T = 0 (the last byte) is held low through the clock
+                if self.clk == 9 && self.tx_t {
                     self.cur = Drv::Z;
                     self.pend.clear();
                 }

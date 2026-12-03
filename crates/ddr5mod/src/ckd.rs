@@ -67,6 +67,8 @@ impl Ckd {
         lim("ckd_tstab", 5_000_000)
     }
     pub fn sb_write(&mut self, t: i64, rw: u8, op: u8) {
+        // the outputs follow a control word write at the next evaluation
+        self.last_in = None;
         if rw == 0 {
             if (op ^ self.rw00) & 3 != 0 && self.clk_since.is_some() {
                 self.findings.push(Fnd { rule: CkdRule::I1, t_ps: t, msg: "RW00[1:0] written while the input clocks run".into() });
@@ -83,7 +85,7 @@ impl Ckd {
         let m = if self.fault == Some(CkdFault::SwapMap) { 2 } else { 0 };
         match self.rw00 & 3 {
             0 => i ^ m,
-            1 => 0,
+            1 => m,
             _ => (if i < 2 { 0 } else { 2 }) ^ m,
         }
     }
@@ -210,4 +212,173 @@ pub fn run(rule: CkdRule, fault: Option<CkdFault>, neg: bool) -> Vec<CkdRule> {
     bad.extend(c.take_findings().into_iter().map(|f| f.rule));
     bad.dedup();
     bad
+}
+
+// ---------------------------------------------------------------------------------------------------------------- pin-level scenarios
+
+/// A pin event of a CKD scenario script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CkdEv {
+    /// input clock `i` (0 DCK0_A, 1 DCK1_A, 2 DCK0_B, 3 DCK1_B) level
+    Dck(usize, bool),
+    Drst(bool),
+    /// sideband write of a control word
+    Sb(u8, u8),
+}
+
+/// The scenarios of the CKD rules: key, rule id and defect name (empty: the violating form is a host script, `CKD-I*`).
+pub const KEYS: &[(&str, &str, &str)] = &[
+    ("CKD-I1", "CKD-I1", ""),
+    ("CKD-I2", "CKD-I2", ""),
+    ("CKD-O1m0", "CKD-O1", "swap_map"),
+    ("CKD-O1m1", "CKD-O1", "swap_map"),
+    ("CKD-O1m2", "CKD-O1", "swap_map"),
+    ("CKD-O2", "CKD-O2", "enable_ignored"),
+    ("CKD-O3", "CKD-O3", "reset_ignored"),
+    ("CKD-O4", "CKD-O4", "no_lock"),
+];
+
+/// The timed pin events (ps) of scenario `key`; `neg` selects the violating host script of an `I*` rule (the defects of the `O*` rules are
+/// device faults and use the same script).
+pub fn script(key: &str, neg: bool) -> Vec<(i64, CkdEv)> {
+    use CkdEv::{Dck, Drst, Sb};
+    let tstab = Ckd::tstab_ps();
+    let mut v: Vec<(i64, CkdEv)> = Vec::new();
+    let all_low = |v: &mut Vec<(i64, CkdEv)>, t: i64| (0..4).for_each(|i| v.push((t, Dck(i, false))));
+    // power: reset low, no clocks
+    v.push((0, Drst(false)));
+    all_low(&mut v, 0);
+    match key {
+        "CKD-I1" => {
+            if !neg {
+                v.push((1000, Sb(0, 0x01)));
+            }
+            v.push((1010, Drst(true)));
+            v.push((1100, Dck(0, true)));
+            if neg {
+                v.push((1200, Sb(0, 0x01)));
+            }
+            v.push((1300, Dck(0, false)));
+        }
+        "CKD-I2" => {
+            // clock edges of DCK0_A with a period of 1000 ps (the limit, 1000 MHz) or 1001 ps (violating)
+            let per = if neg { 1001 } else { 1000 };
+            v.push((1000, Drst(true)));
+            for k in 0..4 {
+                v.push((2000 + k * per, Dck(0, true)));
+                v.push((2000 + k * per + per / 2, Dck(0, false)));
+            }
+        }
+        k if k.starts_with("CKD-O1m") => {
+            let mode = u8::from(k.ends_with('1')) + 2 * u8::from(k.ends_with('2'));
+            v.push((500, Sb(0, mode)));
+            v.push((1000, Drst(true)));
+            // the clock starts on DCK0_A, then every input is raised alone after tSTAB
+            v.push((2000, Dck(0, true)));
+            v.push((2010, Dck(0, false)));
+            let mut t = 2000 + tstab * 2;
+            for i in 0..4 {
+                v.push((t, Dck(i, true)));
+                v.push((t + 100, Dck(i, false)));
+                t += 1000;
+            }
+        }
+        "CKD-O2" => {
+            v.push((500, Sb(0, 0x50))); // QCK0_A and QCK0_B disabled
+            v.push((1000, Drst(true)));
+            all_low(&mut v, 1000);
+            for i in 0..4 {
+                v.push((2000, Dck(i, true)));
+            }
+            for i in 0..4 {
+                v.push((3000, Dck(i, false)));
+            }
+        }
+        "CKD-O3" => {
+            // clocks run while the reset is low: the outputs stay LOW
+            for i in 0..4 {
+                v.push((500, Dck(i, true)));
+                v.push((1500, Dck(i, false)));
+            }
+            v.push((3000, Drst(true)));
+        }
+        _ => {
+            // CKD-O4: the PLL mode is written before the clock; the output is unknown for tSTAB, then follows
+            v.push((500, Sb(0, 0x01)));
+            v.push((1000, Drst(true)));
+            v.push((2000, Dck(0, true)));
+            v.push((2500, Dck(0, false)));
+            v.push((2000 + tstab + 100, Dck(0, true)));
+            v.push((2000 + tstab + 600, Dck(0, false)));
+            v.push((2000 + tstab + 7000, Dck(0, true)));
+        }
+    }
+    v.sort_by_key(|e| e.0);
+    v
+}
+
+/// The pin monitor of the CKD outputs: it rebuilds from the pins what each output must be (reset -> LOW, disabled -> LOW, PLL not yet
+/// stable -> unknown, else the mapped input) and names the rule of the cause when an output differs. Independent of `Ckd`.
+pub struct CkdMon {
+    rw00: u8,
+    clk_since: Option<i64>,
+    prev_dck0: bool,
+    pub findings: Vec<Fnd>,
+    pub checks: u64,
+}
+
+impl Default for CkdMon {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CkdMon {
+    pub fn new() -> CkdMon {
+        CkdMon { rw00: 0, clk_since: None, prev_dck0: false, findings: Vec::new(), checks: 0 }
+    }
+    pub fn sb_write(&mut self, t: i64, rw: u8, op: u8) {
+        if rw == 0 {
+            self.rw00 = op;
+            if op & 3 != 0 {
+                self.clk_since = self.clk_since.map(|_| t);
+            }
+        }
+    }
+    /// Update the input history (every input change) without judging.
+    pub fn input(&mut self, t: i64, p: &CkdIn) {
+        let d0 = p.dck[0].level() == Some(true);
+        if d0 && !self.prev_dck0 && self.clk_since.is_none() {
+            self.clk_since = Some(t);
+        }
+        self.prev_dck0 = d0;
+    }
+    /// Judge the outputs `q` (settled) for the inputs `p` at time `t`.
+    pub fn check(&mut self, t: i64, p: &CkdIn, q: &[Bits; 4]) {
+        let reset = p.drst_n.level() != Some(true);
+        let pll = self.rw00 & 3 != 0;
+        let locked = !pll || self.clk_since.is_some_and(|c| t >= c + Ckd::tstab_ps());
+        for (i, o) in q.iter().enumerate() {
+            let src = match self.rw00 & 3 {
+                0 => i,
+                1 => 0,
+                _ => if i < 2 { 0 } else { 2 },
+            };
+            let disabled = self.rw00 & (0x10 << i) != 0;
+            let (want, rule): (Bits, CkdRule) = if reset {
+                (Bits::known(0), CkdRule::O3)
+            } else if disabled {
+                (Bits::known(0), CkdRule::O2)
+            } else if !locked {
+                (Bits::x(1), CkdRule::O4)
+            } else {
+                (p.dck[src], CkdRule::O1)
+            };
+            self.checks += 1;
+            let same = if want.unk != 0 { o.unk != 0 } else { o.unk == 0 && (o.val & 1) == (want.val & 1) };
+            if !same {
+                self.findings.push(Fnd { rule, t_ps: t, msg: format!("QCK{i} = {:?}, expected {:?}", (o.val & 1, o.unk & 1), (want.val & 1, want.unk & 1)) });
+            }
+        }
+    }
 }

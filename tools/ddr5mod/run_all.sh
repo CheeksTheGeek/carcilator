@@ -1,10 +1,11 @@
 #!/bin/bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run the ddr5mod Carcilator testbenches (RCD, data buffer, SPD5118 hub) and check the outcome lines.
-# Usage: tools/ddr5mod/run_all.sh [rcd|db|spd5|<substring of a run name> ...]      (default: everything)
+# Usage: tools/ddr5mod/run_all.sh [rcd|db|spd5|sb|ckd|mr|<substring of a run name> ...]      (default: everything)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/d5mod/out), JOBS (parallel runs, default 6), RUN_TIMEOUT (per run, default 600 s),
 #      MEM_BYTES (address-space cap per run, default 8 GiB), CORES (space separated cores, default 2..13), SKIP_BUILD=1 (reuse the builds),
-#      D5MTOOL (the d5mtool example binary), CARGO_TARGET_DIR (default /mnt/bulk/carc-target/d5mod).
+#      D5MTOOL (the d5mtool example binary), CARGO_TARGET_DIR (default /mnt/bulk/carc-target/d5mod),
+#      D5M_TAG (prefix of the per-testbench Carcilator target dirs /mnt/bulk/carc-target/<tag>-<build>, default d5mod).
 # Every run is one script (or one set of plusargs) against one build:
 #   PASS            the run ended ("MOD E2E DONE"), no `MOD VIOLATION` line, every monitor made checks (checks > 0)
 #   FAIL:<RULE-ID>  the `MOD VIOLATION` lines name exactly that one rule ID (the injected, expected defect); a watchdog / parse failure or
@@ -30,10 +31,14 @@ WANT=("$@")
 if [ "${SKIP_BUILD:-0}" != 1 ]; then
   # one build per (kind, parameter set): RCD generation 0 at 416 ps and generation 5 at 217 ps, the data buffer, the SPD5 hub
   build() { "$HERE/tools/ddr5mod/build.sh" "$1" "$OUT_ROOT/$2" "${@:3}" > "$OUT_ROOT/logs/build_$2.log" 2>&1 || { echo "build $2 failed"; tail -20 "$OUT_ROOT/logs/build_$2.log"; exit 1; }; }
-  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-rcd0 build rcd rcd0 -G GEN=0 -G TCK_PS=416
-  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-rcd5 build rcd rcd5 -G GEN=5 -G TCK_PS=217
-  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-db build db db -G TCK_PS=416
-  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/d5mod-spd5 build spd5 spd5 -G MODTYPE=1
+  TAG=${D5M_TAG:-d5mod}
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-rcd0 build rcd rcd0 -G GEN=0 -G TCK_PS=416
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-rcd5 build rcd rcd5 -G GEN=5 -G TCK_PS=217
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-db build db db -G TCK_PS=416
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-spd5 build spd5 spd5 -G MODTYPE=1
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-sb build sb sb
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-ckd build ckd ckd
+  CARCILATOR_TARGET_DIR=/mnt/bulk/carc-target/$TAG-mr build mr mr
 fi
 
 classify() { # log expect build
@@ -127,6 +132,38 @@ done < <("$D5MTOOL" rules hub)
 for s in $(seq 1 "${SEEDS:-20}"); do
   launch "spd5_seed$s" spd5 PASS +SPD5_SEED=$s +SPD5_MODTYPE=$(( s % 2 == 0 ? 2 : (s % 3 == 0 ? 5 : 1) ))
 done
+
+# ------------------------------------------------------------------ sideband bus at pin level (I2C / I3C Basic SDR): the I3C-* rules and the hub CCC rules
+while read -r key kinds; do
+  for k in ${kinds//,/ }; do
+    exp=$("$D5MTOOL" sb "$key" "$k" | sed -n 's/^EXPECT //p')
+    [ "$exp" = PASS ] || exp="FAIL:$exp"
+    launch "sb_${key}_$k" sb "$exp" +SB_SCEN="${key}:$k"
+  done
+done < <("$D5MTOOL" rules sb)
+
+# ------------------------------------------------------------------ DDR5CKD01 clock driver: pin scripts, the model's host rules and the independent output monitor
+while read -r key kinds; do
+  for k in ${kinds//,/ }; do
+    info=$("$D5MTOOL" ckd "$key" "$k" "$OUT_ROOT/scripts/ckd_${key}_$k.scr") || { echo "ckd_${key}_$k|?|scenario generation failed" >> "$SUMMARY"; continue; }
+    exp=$(echo "$info" | sed -n 's/^EXPECT //p')
+    fault=$(echo "$info" | sed -n 's/^FAULT //p')
+    [ "$exp" = PASS ] || exp="FAIL:$exp"
+    launch "ckd_${key}_$k" ckd "$exp" +SCRIPT="$OUT_ROOT/scripts/ckd_${key}_$k.scr" ${fault:++CKD_FAULT=$fault}
+  done
+done < <("$D5MTOOL" rules ckd)
+
+# ------------------------------------------------------------------ MRDIMM configuration limits (DCK period, mode, SPD module type)
+while read -r key kinds; do
+  for k in ${kinds//,/ }; do
+    info=$("$D5MTOOL" mr "$key" "$k")
+    exp=$(echo "$info" | sed -n 's/^EXPECT //p')
+    margs=$(echo "$info" | sed -n 's/^ARGS //p')
+    [ "$exp" = PASS ] || exp="FAIL:$exp"
+    # shellcheck disable=SC2086
+    launch "mr_${key}_$k" mr "$exp" $margs
+  done
+done < <("$D5MTOOL" rules mr)
 wait
 
 total=$(wc -l < "$SUMMARY")
@@ -136,7 +173,7 @@ sort "$SUMMARY" > "$SUMMARY.sorted"
 grep -v '|OK$' "$SUMMARY.sorted" || true
 # every family must have run (unless the run was narrowed on the command line)
 if [ ${#WANT[@]} -eq 0 ]; then
-  for fam in rcd0_ rcd5_ db_ spd5_; do
+  for fam in rcd0_ rcd5_ db_ spd5_ sb_ ckd_ mr_; do
     nf=$(grep -c "^$fam" "$SUMMARY")
     echo "family $fam: $nf runs"
     [ "$nf" -gt 0 ] || { echo "family $fam did not run"; exit 1; }

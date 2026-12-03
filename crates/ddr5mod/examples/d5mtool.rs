@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! d5mtool: the script generator and rule lister of the Carcilator runs (tools/ddr5mod/run_all.sh).
 //!
-//!   d5mtool rules rcd|db|spd5|hub|pmic|ts          one line per rule: `<ID> <kind>,<kind>`
+//!   d5mtool rules rcd|db|spd5|hub|pmic|ts|sb       one line per rule: `<ID> <kind>,<kind>`
+//!   d5mtool sb <key> <neg|clean>                   the expected outcome of a sideband scenario
 //!   d5mtool rcd <RULE-ID> <kind> <gen 0..5> <tck ps> <ddr|sdr> <script out>
 //!   d5mtool db <RULE-ID> <kind> <tck ps> <script out>
 //!   d5mtool fault rcd|db <RULE-ID>                 the device defect name of an O* rule
@@ -53,9 +54,74 @@ fn main() {
                     }
                 }
             }
+            // the sideband scenarios: `<key> <kind>,<kind>` (the clean base run has no violating form)
+            "sb" => {
+                for (k, r) in ddr5mod::i3c::scen::KEYS {
+                    println!("{k} {}", if r.is_some() { "neg,clean" } else { "clean" });
+                }
+                for (k, _, _) in ddr5mod::i3c::scen::HUB_KEYS.iter().chain(ddr5mod::i3c::scen::DEV_KEYS.iter()) {
+                    println!("{k} neg,clean");
+                }
+            }
+            "ckd" => {
+                for (k, _, _) in ddr5mod::ckd::KEYS {
+                    println!("{k} neg,clean");
+                }
+            }
+            "mr" => {
+                for (k, _) in ddr5mod::mrdimm::KEYS {
+                    println!("{k} neg,clean");
+                }
+            }
             "spd5" => SpdRule::ALL.iter().for_each(|r| println!("{} {}", r.id(), if *r == SpdRule::P1 { "wp" } else { "neg" })),
             x => panic!("rules {x}"),
         },
+        // d5mtool sb <key> <neg|clean>: the expected outcome of a sideband scenario
+        Some("sb") => {
+            let (key, neg) = (a[1].as_str(), a[2] == "neg");
+            let id = if !neg {
+                None
+            } else if let Some(k) = ddr5mod::i3c::scen::HUB_KEYS.iter().chain(ddr5mod::i3c::scen::DEV_KEYS.iter()).find(|k| k.0 == key) {
+                Some(k.1.to_string())
+            } else {
+                ddr5mod::i3c::scen::KEYS.iter().find(|k| k.0 == key).and_then(|k| k.1).map(|r| r.id().to_string())
+            };
+            println!("EXPECT {}", id.unwrap_or_else(|| "PASS".to_string()));
+        }
+        // d5mtool ckd <key> <neg|clean> <script out>: the pin script, EXPECT and (output rules) FAULT
+        Some("ckd") => {
+            let neg = a[2] == "neg";
+            let (_, id, f) = ddr5mod::ckd::KEYS.iter().find(|k| k.0 == a[1]).expect("ckd key");
+            let mut s = String::new();
+            for (t, e) in ddr5mod::ckd::script(&a[1], neg) {
+                use ddr5mod::ckd::CkdEv;
+                match e {
+                    CkdEv::Dck(i, v) => writeln!(s, "{t} dck {i} {}", u8::from(v)).unwrap(),
+                    CkdEv::Drst(v) => writeln!(s, "{t} drst {} 0", u8::from(v)).unwrap(),
+                    CkdEv::Sb(rw, op) => writeln!(s, "{t} sb {rw} {op}").unwrap(),
+                }
+            }
+            writeln!(s, "{} end 0 0", 8_000_000).unwrap();
+            std::fs::write(&a[3], s).unwrap();
+            println!("EXPECT {}", if neg { *id } else { "PASS" });
+            if neg && !f.is_empty() {
+                println!("FAULT {f}");
+            }
+        }
+        // d5mtool mr <key> <neg|clean>: the testbench plusargs of a configuration scenario and EXPECT
+        Some("mr") => {
+            let neg = a[2] == "neg";
+            let (_, id) = ddr5mod::mrdimm::KEYS.iter().find(|k| k.0 == a[1]).expect("mr key");
+            let (g, m, hs, spd, per) = ddr5mod::mrdimm::scenario(&a[1], neg);
+            println!("EXPECT {}", if neg { *id } else { "PASS" });
+            println!("ARGS +MR_GEN={g} +MR_MODE={m} +MR_HS={} +MR_SPD={spd} +MR_PER={per}", u8::from(hs));
+        }
+        // d5mtool tpdm <gen 0..5> <tck ps>: the RCD model's output delay (tPDM) in ps
+        Some("tpdm") => {
+            let cfg = ddr5mod::rcd::RcdCfg::new(Gen::from_index(a[1].parse().unwrap()).unwrap(), a[2].parse().unwrap());
+            let mut r = ddr5mod::rcd::Rcd::new(cfg);
+            println!("{}", r.eval(0, &ddr5mod::rcd::RcdIn::RESET).dly_ps);
+        }
         Some("fault") => {
             let id = &a[2];
             let n = match a[1].as_str() {

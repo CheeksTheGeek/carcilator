@@ -130,6 +130,7 @@ pub struct Pmic {
     ptr: usize,
     got_ptr: bool,
     cleared: [std::cell::Cell<u8>; 3],
+    stim_prev: u64,
     /// I3C Basic mode (SETAASA), JESD301-2 6.15.2
     i3c: bool,
 }
@@ -156,6 +157,7 @@ impl Pmic {
             ptr: 0,
             got_ptr: false,
             cleared: Default::default(),
+            stim_prev: 0,
             i3c: false,
         }
     }
@@ -347,6 +349,30 @@ impl SbDev for Pmic {
     }
     fn bus_reset(&mut self, _t: Ps) {
         self.i3c = false;
+    }
+    fn stim(&mut self, t: Ps, v: u64) {
+        let prev = self.stim_prev;
+        let rose = |bit: u64| v & bit != 0 && prev & bit == 0;
+        if rose(1) {
+            self.vin_stable(t);
+        }
+        if rose(2) {
+            self.output_ov(t);
+        }
+        if rose(4) {
+            self.pwr_good_in(t, false);
+        }
+        if v & 4 == 0 && prev & 4 != 0 {
+            self.pwr_good_in(t, true);
+        }
+        self.stim_prev = v;
+    }
+    fn pins(&self, t: Ps) -> u64 {
+        let o = self.outputs(t);
+        u64::from(o.v18) | u64::from(o.v10) << 1 | u64::from(o.mgmt_ready) << 2 | u64::from(o.sw) << 3 | u64::from(o.pwr_good) << 7
+    }
+    fn take_findings(&mut self) -> Vec<(&'static str, Ps, String)> {
+        std::mem::take(&mut self.findings).into_iter().map(|(r, t, m)| (r.id(), t, m)).collect()
     }
 }
 

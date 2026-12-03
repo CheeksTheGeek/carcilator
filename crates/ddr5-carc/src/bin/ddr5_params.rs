@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Emits the SystemVerilog parameter include (`ddr5_params.svh`) of the reference controller for one device configuration: the resolved
 //! timings in nCK (JESD79-5 13.3 at the grade and clock, 13.2 rounding), latencies, geometry and the mode-register opcodes.
-//! Usage: ddr5_params <width 4|8|16> <density Gb> <grade 3200..6400> <bin A|B|C>
+//! Usage: ddr5_params <width 4|8|16> <density Gb> <grade 3200..6400> <bin A|B|C> [<write latency adder nCK> <read latency adder nCK>]
+//! The adders are the host-side compensation of a delay between the controller and the DRAM (the RDIMM's RCD): the controller drives write
+//! data and samples read data that many clocks later than the DRAM's own WL / RL; the mode-register opcodes keep the DRAM's CL.
 
 use ddr5::{Config, Device, Options, Width, mr};
 
@@ -29,8 +31,10 @@ fn main() {
     println!("localparam int P_ROW_BITS = {};", geo.row_bits);
     println!("localparam int P_COLS = {};", geo.cols);
     println!("localparam int P_PAGE_KB = {};", geo.page_kb);
-    println!("localparam int P_RL = {};", cfg.bin_cl());
-    println!("localparam int P_WL = {};", cfg.bin_cl() - 2);
+    let lat_w: i64 = a.get(5).and_then(|x| x.parse().ok()).unwrap_or(0);
+    let lat_r: i64 = a.get(6).and_then(|x| x.parse().ok()).unwrap_or(0);
+    println!("localparam int P_RL = {};", cfg.bin_cl() as i64 + lat_r);
+    println!("localparam int P_WL = {};", cfg.bin_cl() as i64 - 2 + lat_w);
     println!("localparam int P_TDLLK = {};", dev.tdllk());
     let names = [
         "tRCD", "tRP", "tRAS", "tRC", "tRRD_S(1K)", "tRRD_L(1K)", "tRRD_S(2K)", "tRRD_L(2K)", "tFAW_1K", "tFAW_2K", "tCCD_S", "tCCD_L",

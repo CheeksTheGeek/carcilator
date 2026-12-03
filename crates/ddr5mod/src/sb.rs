@@ -78,6 +78,17 @@ pub trait SbDev {
     fn ibi_payload(&self, _t: Ps) -> Option<Vec<u8>> {
         None
     }
+    /// Model inputs driven by pins (the PMIC: bit 0 VIN_Bulk stable, bit 1 output over-voltage, bit 2 PWR_GOOD input low; the TS5111: the sensed
+    /// temperature in 0.25 degree units, 11-bit two's complement). Called on every evaluation with the current value.
+    fn stim(&mut self, _t: Ps, _v: u64) {}
+    /// Model outputs as pins at time `t` (the PMIC: bit 0 VOUT_1.8V good, 1 VOUT_1.0V good, 2 management ready, 3..6 switch regulators, 7 PWR_GOOD).
+    fn pins(&self, _t: Ps) -> u64 {
+        0
+    }
+    /// Host-rule findings of the device itself (rule id, time, message), drained.
+    fn take_findings(&mut self) -> Vec<(&'static str, Ps, String)> {
+        Vec::new()
+    }
     /// Timed bus reset (SCL low >= tTIMEOUT): back to the power-on state (I2C mode, PEC and IBI disabled).
     fn bus_reset(&mut self, _t: Ps) {}
 }

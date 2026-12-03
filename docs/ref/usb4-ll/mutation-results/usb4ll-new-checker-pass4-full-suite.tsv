@@ -1,0 +1,12 @@
+crates/usb4-ll/src/checker/lp4.rs:92:logic:&&->||@92:53	crates/usb4-ll/src/checker/lp4.rs	92	logic	Cl4OffIndex	let ok = runs.len() == (rt + 1) as usize && runs.iter().enumerate().all(|(i, &(i	&&->||@92:53	KILLED	h3_the_index_runs_must_be_in_order_with_one_run_per_retimer
+crates/usb4-ll/src/checker/lp4.rs:92:logic:&&->||@92:119	crates/usb4-ll/src/checker/lp4.rs	92	logic	Cl4OffIndex	let ok = runs.len() == (rt + 1) as usize && runs.iter().enumerate().all(|(i, &(i	&&->||@92:119	KILLED	h3_the_index_runs_must_be_in_order_with_one_run_per_retimer
+crates/usb4-ll/src/checker/lp4.rs:90:lit:0->1@90:23	crates/usb4-ll/src/checker/lp4.rs	90	lit	Cl4OffIndex	} else if rt > 0 {	0->1@90:23	KILLED	h3_the_index_runs_must_be_in_order_with_one_run_per_retimer
+crates/usb4-ll/src/checker/ext.rs:129:lit:0->1@129:72	crates/usb4-ll/src/checker/ext.rs	129	lit	RecoveryTlPause	let bytes: Vec<u8> = bits.chunks_exact(8).map(|c| c.iter().fold(0u8, |a, &b| (a 	0->1@129:72	SURVIVED	
+crates/usb4-ll/src/checker/lp4.rs:83:cmp:>->>=@83:16	crates/usb4-ll/src/checker/lp4.rs	83	cmp	Cl4TxOff	if t > last + TICK_G4_PS + T_TX_OFF_MAX_G4 + self.cfg.tol {	>->>=@83:16	SURVIVED	
+crates/usb4-ll/src/checker/lp4.rs:90:cmp:>->>=@90:20	crates/usb4-ll/src/checker/lp4.rs	90	cmp	Cl4OffIndex	} else if rt > 0 {	>->>=@90:20	SURVIVED	
+crates/usb4-ll/src/checker/rxc.rs:40:lit:4->3@40:24	crates/usb4-ll/src/checker/rxc.rs	40	lit	RxcData	if v >> 4 != 0 || (v & 0xF) > 2 {	4->3@40:24	SURVIVED	
+crates/usb4-ll/src/lane_rt.rs:218:cmp:>->>=@218:30	crates/usb4-ll/src/lane_rt.rs	218	cmp	RtLaneLatency	if lat > max + self.tol {	>->>=@218:30	SURVIVED	
+crates/usb4-ll/src/checker/lp4.rs:102:cmp:>->>=@102:12	crates/usb4-ll/src/checker/lp4.rs	102	cmp	Cl4TxOff	if t > last + TICK_G4_PS + T_TX_OFF_MAX_G4 + self.cfg.tol {	>->>=@102:12	SURVIVED	
+crates/usb4-ll/src/lane_rt.rs:227:cmp:>->>=@227:37	crates/usb4-ll/src/lane_rt.rs	227	cmp	RtLaneForward	if !self.shut[d] && t > ti + 2 * max + self.tol && out.lane[l].kind == Kind::Ei 	>->>=@227:37	SURVIVED	
+crates/usb4-ll/src/lane_rt.rs:250:cmp:>->>=@250:59	crates/usb4-ll/src/lane_rt.rs	250	cmp	RtLaneTxOff	if dt + self.tol < T_RT_TX_OFF_MIN_G4 || dt > T_RT_TX_OFF_MAX_G4 + self.tol {	>->>=@250:59	SURVIVED	
+crates/usb4-ll/src/lane_rt.rs:250:cmp:<-><=@250:32	crates/usb4-ll/src/lane_rt.rs	250	cmp	RtLaneTxOff	if dt + self.tol < T_RT_TX_OFF_MIN_G4 || dt > T_RT_TX_OFF_MAX_G4 + self.tol {	<-><=@250:32	SURVIVED	

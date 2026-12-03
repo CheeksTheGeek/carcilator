@@ -13,7 +13,7 @@ N = 16
 PORTS = [('input', 'clk', 1)]
 PORTS += [('input', 'sv_sb_d', 1), ('input', 'sv_sb_ck', 1), ('input', 'sv_data', N), ('input', 'sv_vld', 1), ('input', 'sv_ckp', 1), ('input', 'sv_ckn', 1), ('input', 'sv_trk', 1)]
 PORTS += [('input', 'sv_data_oe', 1), ('input', 'sv_vld_oe', 1), ('input', 'sv_ck_oe', 1), ('input', 'sv_trk_oe', 1)]
-PORTS += [('input', 'sv_state', 8), ('input', 'sv_blocks_tx', 32), ('input', 'sv_blocks_rx', 32), ('input', 'sv_blocks_bad', 32)]
+PORTS += [('input', 'sv_state', 8), ('input', 'sv_blocks_tx', 32), ('input', 'sv_blocks_rx', 32), ('input', 'sv_blocks_bad', 32), ('input', 'sv_crc_err', 32), ('input', 'sv_replays', 32), ('input', 'sv_flits_tx', 32), ('input', 'sv_ifc', 24)]
 PORTS += [('output', 'rx_sb_d', 1), ('output', 'rx_sb_ck', 1), ('output', 'rx_data', N), ('output', 'rx_vld', 1), ('output', 'rx_ckp', 1), ('output', 'rx_ckn', 1), ('output', 'rx_trk', 1)]
 
 
@@ -26,7 +26,7 @@ def emit():
          '// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.',
          '`timescale 1ps/1ps', '',
          '(* carc_foreign = "ucie_carc::UcieEnv", carc_clock = "clk" *)',
-         'module ucie_env #(parameter integer MS = 20000, parameter integer BOARD_REV = 0, parameter integer MAXRATE = 1, parameter integer CONT = 0, parameter integer TRAFFIC = 1) (']
+         'module ucie_env #(parameter integer MS = 20000, parameter integer BOARD_REV = 0, parameter integer MAXRATE = 1, parameter integer CONT = 0, parameter integer TRAFFIC = 1, parameter integer ADAPTER = 1, parameter integer TOTAL = 200, parameter integer SELF = 0, parameter integer ADV = 0, parameter integer BAD = -1) (']
     L.append(',\n'.join('  ' + decl(d, w, n) for d, n, w in PORTS))
     L += [');', 'endmodule', '']
     return '\n'.join(L)

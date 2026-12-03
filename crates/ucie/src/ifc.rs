@@ -145,7 +145,7 @@ impl IfcChecker {
             if prev.sts == RESET && s.sts == ACTIVE && self.kind == Kind::Rdi && !self.active_req_after_nop {
                 self.report(r_entry, format!("{:?}: Reset -> Active without NOP then Active request", self.kind));
             }
-            if matches!(s.sts, L1 | L2) && s.req != s.sts {
+            if self.kind == Kind::Rdi && matches!(s.sts, L1 | L2) && s.req != s.sts {
                 self.report(Rule::RdPm, format!("{:?}: entered {} while lp_state_req is {}", self.kind, s.sts, s.req));
             }
             if prev.sts == RESET && s.sts == ACTIVE && self.kind == Kind::Fdi && !self.rx_both_seen {

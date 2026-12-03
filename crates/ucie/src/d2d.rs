@@ -6,6 +6,7 @@
 //! carried by NOP flits, payload flits carry an Explicit Sequence Number. Raw Format, 68B Flit Format, Start Header and Latency-Optimized formats are decoded by the checker only
 //! as far as `FlitFormat` names them (not generated).
 
+use crate::ifc;
 use crate::phy::{Phy, RDI_ACTIVE};
 use crate::sb;
 use std::collections::VecDeque;
@@ -230,6 +231,9 @@ pub struct Adapter {
     pub flt_stack_at: Option<u64>,
     pub flt_mgmt_at: Option<u64>,
     mgmt_done: bool,
+    tk: u64,
+    peer_req_tk: u64,
+    pushed: bool,
 }
 
 impl Adapter {
@@ -272,6 +276,9 @@ impl Adapter {
             flt_stack_at: None,
             flt_mgmt_at: None,
             mgmt_done: false,
+            tk: 0,
+            peer_req_tk: 0,
+            pushed: false,
         }
     }
 
@@ -292,11 +299,17 @@ impl Adapter {
 
     /// Process adapter messages and the Adapter LSM. Called every tick.
     pub fn msgs(&mut self, phy: &mut Phy) {
+        self.tk += 1;
+        // the Adapter asks the Physical Layer for Active once it reports the Link trained (RDI bring-up: NOP, then Active)
+        phy.rdi_req = if phy.inband_pres { RDI_ACTIVE } else { 0 };
         while let Some(r) = phy.adapter_in.pop_front() {
             match r.m.name {
                 "AdvCap.Adapter" => self.peer_adv = Some(r.data),
                 "FinCap.Adapter" => self.peer_fin = Some(r.data),
-                "LinkMgmt.Adapter0.Req.Active" => self.peer_req = true,
+                "LinkMgmt.Adapter0.Req.Active" => {
+                    self.peer_req = true;
+                    self.peer_req_tk = self.tk;
+                }
                 "LinkMgmt.Adapter0.Rsp.Active" => self.rsp_rx = true,
                 _ => {}
             }
@@ -330,7 +343,7 @@ impl Adapter {
                 }
             }
             Lsm::Bringup => {
-                if self.peer_req && !self.rsp_sent {
+                if self.peer_req && !self.rsp_sent && self.tk > self.peer_req_tk {
                     Self::send_msg(phy, "LinkMgmt.Adapter0.Rsp.Active", 0, None);
                     self.rsp_sent = true;
                 }
@@ -472,7 +485,19 @@ impl Adapter {
     }
 
     /// One tick of the adapter data path: feed chunks to the Physical Layer and gather the received chunks.
+    /// The RDI signals of this die in this tick (the interface checker's view).
+    pub fn rdi_sample(&self, phy: &Phy) -> ifc::Sample {
+        ifc::Sample { req: phy.rdi_req, sts: phy.rdi_sts, irdy: self.pushed, trdy: phy.tx_ready(), rx_req: false, rx_sts: false }
+    }
+
+    /// The FDI signals: the Protocol Layer stub asks for Active when the parameters are exchanged; the Rx_active handshake follows the partner's request.
+    pub fn fdi_sample(&self) -> ifc::Sample {
+        let up = matches!(self.lsm, Lsm::Bringup | Lsm::Active);
+        ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }, irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent }
+    }
+
     pub fn data(&mut self, phy: &mut Phy) {
+        self.pushed = false;
         if self.lsm != Lsm::Active || !phy.is_active() {
             return;
         }
@@ -555,6 +580,7 @@ impl Adapter {
             && phy.tx_ready()
         {
             phy.tx_chunk(f[*k * cb..(*k + 1) * cb].to_vec());
+            self.pushed = true;
             *k += 1;
             if *k == nchunks {
                 self.cur = None;

@@ -14,7 +14,9 @@
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ucie::chk::Checker;
-use ucie::link::{Channel, wire};
+use ucie::d2d::Adapter;
+use ucie::ifc::{self, IfcChecker, Kind};
+use ucie::link::{Channel, Link, wire};
 use ucie::phy::{Phy, PhyCfg, RDI_ACTIVE};
 use ucie::pins::{Dir, Geometry, Level, Lv};
 use ucie::seq_table::S_ACTIVE;
@@ -43,6 +45,10 @@ struct Ports {
     blocks_tx: usize,
     blocks_rx: usize,
     blocks_bad: usize,
+    crc_err: usize,
+    replays: usize,
+    flits_tx: usize,
+    ifc: usize,
     rx_sb_d: usize,
     rx_sb_ck: usize,
     rx_data: usize,
@@ -74,6 +80,19 @@ pub struct UcieEnv {
     done: bool,
     sv_state: u8,
     sv_blocks: (u32, u32, u32),
+    sv_ad: (u32, u32, u32),
+    sv_ifc: u32,
+    last_ifc: u32,
+    /// SELF mode: two Rust modules (Standard or Advanced Package, a failed lane) instead of the module under test.
+    link: Option<Link>,
+    phy_stats_self: (u64, u64, u64, u64, u64, u64),
+    ad: Option<Adapter>,
+    ifcs: [IfcChecker; 4],
+    ifc_printed: usize,
+    flip_sv: Option<u64>,
+    flip_rust: Option<u64>,
+    total: u64,
+    done_t: Option<u64>,
     trace: bool,
     last_states: (u8, u8),
 }
@@ -106,6 +125,49 @@ fn set_lvl(io: &mut Io<'_>, i: usize, l: Level) {
 }
 
 impl UcieEnv {
+    /// SELF mode: two Rust modules over the channel, checked by the same checker.
+    fn eval_self(&mut self, io: &mut Io<'_>) {
+        let mut l = self.link.take().expect("self link");
+        l.step();
+        self.chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if let (Some(a), Some(b)) = (l.ada.as_ref(), l.adb.as_ref()) {
+            self.ifcs[0].sample(a.rdi_sample(&l.a));
+            self.ifcs[1].sample(a.fdi_sample());
+            self.ifcs[2].sample(b.rdi_sample(&l.b));
+            self.ifcs[3].sample(b.fdi_sample());
+        }
+        while self.printed < self.chk.v.len() && self.printed < 40 {
+            if !self.quiet {
+                io.print(&format!("UCIE VIOLATION [{}] {}\n", self.inst, self.chk.v[self.printed]));
+            }
+            self.printed += 1;
+            self.first_v.get_or_insert(self.t);
+        }
+        let done = l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done());
+        let (ca, cb) = (l.ada.as_ref().map(|a| a.cnt.clone()).unwrap_or_default(), l.adb.as_ref().map(|a| a.cnt.clone()).unwrap_or_default());
+        self.sv_blocks = (cb.payload_tx as u32, cb.payload_rx_ok as u32, 0);
+        self.sv_ad = (cb.crc_err as u32, cb.replays as u32, 0);
+        let (bad_a, mapped) = (l.a.mbtx.map.bad.clone(), l.a.mbtx.map.functional.len());
+        let finished = if let Some(t0) = self.first_v { self.t - t0 >= self.settle } else if done { self.done_t.get_or_insert(self.t); self.t - self.done_t.unwrap_or(self.t) >= 3000 } else { false };
+        let watch = self.t >= self.watch;
+        let st = (l.a.st, l.b.st);
+        self.phy_stats_self = (ca.payload_tx, ca.payload_rx_ok, ca.crc_err, ca.replays, bad_a.len() as u64, mapped as u64);
+        self.link = Some(l);
+        let d = Dir::reset(self.g);
+        self.drive(io, &d);
+        if finished || watch {
+            if let Some(t0) = self.first_v
+                && self.t - t0 >= self.settle
+            {
+                self.finish(io, None);
+            } else if watch && !done {
+                self.finish(io, Some(format!("watchdog at {} ticks (states {:02x} / {:02x})", self.t, st.0, st.1)));
+            } else {
+                self.finish(io, None);
+            }
+        }
+    }
+
     fn sv_dir(&self, io: &Io<'_>) -> Dir {
         let mask = self.g.mask();
         let oe = |i: usize| lvl(io, i);
@@ -151,15 +213,31 @@ impl UcieEnv {
             return;
         }
         self.done = true;
-        let ids = self.chk.rule_ids();
+        let mut ids: Vec<&'static str> = self.chk.rule_ids();
+        for c in &self.ifcs {
+            ids.extend(c.rule_ids());
+        }
+        ids.sort_unstable();
+        ids.dedup();
         let inst = self.inst.clone();
         let line = match (&fail, ids.is_empty()) {
             (Some(why), _) => format!("UCIE E2E FAIL [{inst}]: {why}\n"),
             (None, false) => format!("UCIE E2E FAIL [{inst}]: rule violations\n"),
-            (None, true) => format!(
-                "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={}\n",
-                self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx
-            ),
+            (None, true) => {
+                let c = self.ad.as_ref().map(|a| a.cnt.clone()).unwrap_or_default();
+                if self.link.is_some() {
+                    let (ptx, prx, crc, rep, nbad, nlanes) = self.phy_stats_self;
+                    io.print(&format!("UCIE E2E PASS [{inst}] active=1 self_a_payload_tx={ptx} self_a_payload_rx={prx} self_b_payload_rx={} self_a_crc_err={crc} self_a_replays={rep} repaired_lanes={nbad} functional_lanes={nlanes} msgs={} frames={} id_windows={} lfsr_windows={} flits={}\n", self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.chk.flits));
+                    io.print(&format!("UCIE RULES [{inst}] \n"));
+                    io.finish();
+                    return;
+                }
+                format!(
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={}\n",
+                    self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
+                    c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes
+                )
+            }
         };
         io.print(&line);
         io.print(&format!("UCIE RULES [{inst}] {}\n", ids.join(" ")));
@@ -187,6 +265,10 @@ impl Foreign for UcieEnv {
             blocks_tx: idx_in(init, "sv_blocks_tx"),
             blocks_rx: idx_in(init, "sv_blocks_rx"),
             blocks_bad: idx_in(init, "sv_blocks_bad"),
+            crc_err: idx_in(init, "sv_crc_err"),
+            replays: idx_in(init, "sv_replays"),
+            flits_tx: idx_in(init, "sv_flits_tx"),
+            ifc: idx_in(init, "sv_ifc"),
             rx_sb_d: idx_out(init, "rx_sb_d"),
             rx_sb_ck: idx_out(init, "rx_sb_ck"),
             rx_data: idx_out(init, "rx_data"),
@@ -195,14 +277,14 @@ impl Foreign for UcieEnv {
             rx_ckn: idx_out(init, "rx_ckn"),
             rx_trk: idx_out(init, "rx_trk"),
         };
-        let g = Geometry::STD16;
+        let g = if init.param_int("SELF").unwrap_or(0) != 0 && init.param_int("ADV").unwrap_or(0) != 0 { Geometry::ADV64 } else { Geometry::STD16 };
         let ms = init.param_int("MS").unwrap_or(20_000) as u64;
         let mut cfg = PhyCfg::new(g, ms);
         cfg.max_rate = init.param_int("MAXRATE").unwrap_or(1) as u8;
         cfg.cont = init.param_int("CONT").unwrap_or(0) != 0;
         let mut phy = Phy::new(cfg);
         phy.rdi_req = RDI_ACTIVE;
-        let ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new() };
+        let ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
         let num = |n: &str, d: u64| init.plusarg(n).and_then(|s| s.parse().ok()).unwrap_or(d);
         UcieEnv {
             p,
@@ -230,6 +312,31 @@ impl Foreign for UcieEnv {
             done: false,
             sv_state: 0,
             sv_blocks: (0, 0, 0),
+            sv_ad: (0, 0, 0),
+            sv_ifc: 0,
+            last_ifc: 0,
+            link: if init.param_int("SELF").unwrap_or(0) != 0 {
+                let mut ca = PhyCfg::new(g, ms);
+                ca.cont = init.param_int("CONT").unwrap_or(0) != 0;
+                let mut l = Link::new(ca.clone(), ca, init.param_int("BOARD_REV").unwrap_or(0) != 0);
+                let bad = init.param_int("BAD").unwrap_or(-1);
+                if bad >= 0 {
+                    l.a_to_b.stuck.push((bad as usize, Level::Hi));
+                }
+                l.ada = Some(Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64));
+                l.adb = Some(Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64));
+                Some(l)
+            } else {
+                None
+            },
+            phy_stats_self: (0, 0, 0, 0, 0, 0),
+            ad: if init.param_int("ADAPTER").unwrap_or(1) != 0 { Some(Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64)) } else { None },
+            ifcs: [IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi), IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi)],
+            ifc_printed: 0,
+            flip_sv: init.plusarg("UCIE_FLIPSV=").and_then(|v| v.parse().ok()),
+            flip_rust: init.plusarg("UCIE_FLIPRUST=").and_then(|v| v.parse().ok()),
+            total: init.param_int("TOTAL").unwrap_or(200) as u64,
+            done_t: None,
             trace: init.test_plusarg("UCIE_TRACE"),
             last_states: (0, 0),
         }
@@ -247,11 +354,25 @@ impl Foreign for UcieEnv {
             return;
         }
         self.t += 1;
+        if self.link.is_some() {
+            self.eval_self(io);
+            return;
+        }
         let sv = self.sv_dir(io);
-        let sv_seen = wire(self.g, &sv, &self.ch);
+        let mut sv_seen = wire(self.g, &sv, &self.ch);
         let st_in = io.input_u64(self.p.sv_state) as u8;
         self.sv_state = if io.input_has_x(self.p.sv_state) { 0xEE } else { st_in };
         self.sv_blocks = (io.input_u64(self.p.blocks_tx) as u32, io.input_u64(self.p.blocks_rx) as u32, io.input_u64(self.p.blocks_bad) as u32);
+        self.sv_ad = (io.input_u64(self.p.crc_err) as u32, io.input_u64(self.p.replays) as u32, io.input_u64(self.p.flits_tx) as u32);
+        self.sv_ifc = if io.input_has_x(self.p.ifc) { 0 } else { io.input_u64(self.p.ifc) as u32 };
+        // bit errors of the line (a legal channel defect, not a rule violation): the lane 3 bit towards the Rust die / towards the module
+        if let (Some(a), Some(n)) = (self.active_since, self.flip_sv)
+            && self.t - a >= n
+            && (self.t - a - n) % 997 == 0
+            && self.t - a - n < 20_000
+        {
+            sv_seen.data.v ^= 1 << 3;
+        }
         let out = self.phy.step(&sv_seen);
         // the module's outputs are unknown until its reset has been applied (the first clock edges)
         if self.t > 8 {
@@ -264,33 +385,73 @@ impl Foreign for UcieEnv {
             self.last_states = (self.phy.st, self.sv_state);
             io.print(&format!("UCIE STATE t={} rust={:02x} sv={:02x}\n", self.t, self.phy.st, self.sv_state));
         }
-        let rx_pins = wire(self.g, &out, &self.ch);
+        let mut rx_pins = wire(self.g, &out, &self.ch);
+        if let (Some(a), Some(n)) = (self.active_since, self.flip_rust)
+            && self.t - a >= n
+            && (self.t - a - n) % 997 == 0
+            && self.t - a - n < 20_000
+        {
+            rx_pins.data.v ^= 1 << 3;
+        }
         self.drive(io, &rx_pins);
-        // traffic and its check in ACTIVE
+        // the Die-to-Die adapter of the Rust die and the interface checkers
+        if let Some(ad) = self.ad.as_mut() {
+            ad.msgs(&mut self.phy);
+            ad.data(&mut self.phy);
+            if self.t > 8 {
+                self.ifcs[0].sample(ad.rdi_sample(&self.phy));
+                self.ifcs[1].sample(ad.fdi_sample());
+            }
+        }
+        if self.trace && self.t > 8 && self.sv_ifc != self.last_ifc {
+            self.last_ifc = self.sv_ifc;
+            io.print(&format!("UCIE IFC t={} sv_ifc={:06x}\n", self.t, self.sv_ifc));
+        }
+        if self.t > 8 {
+            let v = self.sv_ifc;
+            let f = |lo: u32, w: u32| ((v >> lo) & ((1 << w) - 1)) as u8;
+            self.ifcs[2].sample(ifc::Sample { req: f(0, 4), sts: f(4, 4), irdy: v >> 8 & 1 != 0, trdy: v >> 9 & 1 != 0, rx_req: false, rx_sts: false });
+            self.ifcs[3].sample(ifc::Sample { req: f(10, 4), sts: f(14, 4), irdy: false, trdy: false, rx_req: v >> 18 & 1 != 0, rx_sts: v >> 19 & 1 != 0 });
+        }
+        // counter traffic and its check in ACTIVE (without the adapter)
         if self.phy.is_active() {
             self.active_since.get_or_insert(self.t);
-            if self.traffic && self.t % 40 == 0 && self.phy.tx_ready() {
-                let n = self.phy.chunk_bytes();
-                let blk = self.tx_n;
-                self.phy.tx_chunk((0..n).map(|p| blk.wrapping_add(p as u64) as u8).collect());
-                self.tx_n += 1;
-            }
-            while let Some(b) = self.phy.rx_chunk() {
-                let blk = self.rx_n;
-                let ok = b.iter().enumerate().all(|(p, x)| *x == blk.wrapping_add(p as u64) as u8);
-                self.rx_n += 1;
-                if !ok {
-                    self.rx_bad += 1;
+            if self.ad.is_none() {
+                if self.traffic && self.t % 40 == 0 && self.phy.tx_ready() {
+                    let n = self.phy.chunk_bytes();
+                    let blk = self.tx_n;
+                    self.phy.tx_chunk((0..n).map(|p| blk.wrapping_add(p as u64) as u8).collect());
+                    self.tx_n += 1;
+                }
+                while let Some(b) = self.phy.rx_chunk() {
+                    let blk = self.rx_n;
+                    let ok = b.iter().enumerate().all(|(p, x)| *x == blk.wrapping_add(p as u64) as u8);
+                    self.rx_n += 1;
+                    if !ok {
+                        self.rx_bad += 1;
+                    }
                 }
             }
         }
-        // report new violations
+        // report new violations (the pin checker first, then the interface checkers)
         while self.printed < self.chk.v.len() && self.printed < 40 {
             if !self.quiet {
                 let v = &self.chk.v[self.printed];
                 io.print(&format!("UCIE VIOLATION [{}] {}\n", self.inst, v));
             }
             self.printed += 1;
+            self.first_v.get_or_insert(self.t);
+        }
+        let n_ifc: usize = self.ifcs.iter().map(|c| c.v.len()).sum();
+        if n_ifc > self.ifc_printed {
+            for (k, c) in self.ifcs.iter().enumerate() {
+                for v in &c.v {
+                    if !self.quiet && self.ifc_printed < 40 {
+                        io.print(&format!("UCIE VIOLATION [{}] {} (interface {})\n", self.inst, v, ["rust rdi", "rust fdi", "sv rdi", "sv fdi"][k]));
+                    }
+                }
+            }
+            self.ifc_printed = n_ifc;
             self.first_v.get_or_insert(self.t);
         }
         if let Some(t0) = self.first_v
@@ -301,6 +462,20 @@ impl Foreign for UcieEnv {
         }
         if self.t >= self.watch {
             self.finish(io, Some(format!("watchdog at {} ticks (rust state {:02x}, sv state {:02x})", self.t, self.phy.st, self.sv_state)));
+            return;
+        }
+        if let Some(ad) = self.ad.as_ref() {
+            // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
+            if ad.done() && self.sv_blocks.1 as u64 >= self.total && self.sv_blocks.0 as u64 >= self.total {
+                let t0 = *self.done_t.get_or_insert(self.t);
+                if self.t - t0 >= 3000 {
+                    if ad.mismatch || ad.cnt.payload_bad > 0 || self.sv_blocks.2 > 0 {
+                        self.finish(io, Some(format!("flit payload received wrongly (rust {} sv {} fincap mismatch {})", ad.cnt.payload_bad, self.sv_blocks.2, ad.mismatch)));
+                    } else {
+                        self.finish(io, None);
+                    }
+                }
+            }
             return;
         }
         if let Some(a) = self.active_since

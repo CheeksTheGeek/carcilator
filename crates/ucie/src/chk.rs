@@ -1,0 +1,997 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The UCIe Physical Layer rule checker: it watches the pins both modules drive (every tick, four-state) and the LTSM state of each module (the monitor output of the module, as in
+//! the usb4 `t0d` taps), decodes the sideband packets and the mainband framing, and reports violations of `rules.rs`. It does not know the modules: the lane mapping (reversal,
+//! repair, degrade) is learned from the Per Lane ID patterns and from the repair / degrade messages themselves. Every numeric limit goes through `mutation::lim`.
+//! Per tick the sideband is decoded before the state of the module is looked at, so a packet that ends in the tick of a state change is seen first.
+
+use crate::lane::{self, LaneMap, Lfsr, id_pattern};
+use crate::msg::{self, Msg};
+use crate::mutation::{limu, off};
+use crate::phy::state_final;
+use crate::pins::{Dir, Geometry, Level, Lv, TICK_PS};
+use crate::rules::Rule;
+use crate::sb::{self, PATTERN};
+use crate::seq_table::*;
+use periph::rules::Violation;
+
+type V = Violation<Rule>;
+
+pub fn state_name(s: u8) -> &'static str {
+    match s {
+        S_RESET => "RESET",
+        S_SBINIT => "SBINIT",
+        S_MBINIT_PARAM => "MBINIT.PARAM",
+        S_MBINIT_CAL => "MBINIT.CAL",
+        S_MBINIT_REPAIRCLK => "MBINIT.REPAIRCLK",
+        S_MBINIT_REPAIRVAL => "MBINIT.REPAIRVAL",
+        S_MBINIT_REVERSALMB => "MBINIT.REVERSALMB",
+        S_MBINIT_REPAIRMB => "MBINIT.REPAIRMB",
+        S_MBTRAIN_VALVREF => "MBTRAIN.VALVREF",
+        S_MBTRAIN_DATAVREF => "MBTRAIN.DATAVREF",
+        S_MBTRAIN_SPEEDIDLE => "MBTRAIN.SPEEDIDLE",
+        S_MBTRAIN_TXSELFCAL => "MBTRAIN.TXSELFCAL",
+        S_MBTRAIN_RXCLKCAL => "MBTRAIN.RXCLKCAL",
+        S_MBTRAIN_VALTRAINCENTER => "MBTRAIN.VALTRAINCENTER",
+        S_MBTRAIN_VALTRAINVREF => "MBTRAIN.VALTRAINVREF",
+        S_MBTRAIN_DATATRAINCENTER1 => "MBTRAIN.DATATRAINCENTER1",
+        S_MBTRAIN_DATATRAINVREF => "MBTRAIN.DATATRAINVREF",
+        S_MBTRAIN_RXDESKEW => "MBTRAIN.RXDESKEW",
+        S_MBTRAIN_DATATRAINCENTER2 => "MBTRAIN.DATATRAINCENTER2",
+        S_MBTRAIN_LINKSPEED => "MBTRAIN.LINKSPEED",
+        S_MBTRAIN_REPAIR => "MBTRAIN.REPAIR",
+        S_LINKINIT => "LINKINIT",
+        S_ACTIVE => "ACTIVE",
+        S_PHYRETRAIN => "PHYRETRAIN",
+        S_TRAINERROR => "TRAINERROR",
+        S_L1 => "L1",
+        S_L2 => "L2",
+        _ => "?",
+    }
+}
+
+/// The arcs of the LTSM (Figures 4-33, 4-34, 4-41).
+pub fn arc_ok(a: u8, b: u8) -> bool {
+    if b == S_TRAINERROR {
+        return a != S_RESET;
+    }
+    matches!(
+        (a, b),
+        (S_RESET, S_SBINIT)
+            | (S_SBINIT, S_MBINIT_PARAM)
+            | (S_MBINIT_PARAM, S_MBINIT_CAL)
+            | (S_MBINIT_CAL, S_MBINIT_REPAIRCLK)
+            | (S_MBINIT_REPAIRCLK, S_MBINIT_REPAIRVAL)
+            | (S_MBINIT_REPAIRVAL, S_MBINIT_REVERSALMB)
+            | (S_MBINIT_REVERSALMB, S_MBINIT_REPAIRMB)
+            | (S_MBINIT_REPAIRMB, S_MBTRAIN_VALVREF)
+            | (S_MBTRAIN_VALVREF, S_MBTRAIN_DATAVREF)
+            | (S_MBTRAIN_DATAVREF, S_MBTRAIN_SPEEDIDLE)
+            | (S_MBTRAIN_SPEEDIDLE, S_MBTRAIN_TXSELFCAL)
+            | (S_MBTRAIN_TXSELFCAL, S_MBTRAIN_RXCLKCAL)
+            | (S_MBTRAIN_RXCLKCAL, S_MBTRAIN_VALTRAINCENTER)
+            | (S_MBTRAIN_VALTRAINCENTER, S_MBTRAIN_VALTRAINVREF)
+            | (S_MBTRAIN_VALTRAINVREF, S_MBTRAIN_DATATRAINCENTER1)
+            | (S_MBTRAIN_DATATRAINCENTER1, S_MBTRAIN_DATATRAINVREF)
+            | (S_MBTRAIN_DATATRAINVREF, S_MBTRAIN_RXDESKEW)
+            | (S_MBTRAIN_RXDESKEW, S_MBTRAIN_DATATRAINCENTER1)
+            | (S_MBTRAIN_RXDESKEW, S_MBTRAIN_DATATRAINCENTER2)
+            | (S_MBTRAIN_DATATRAINCENTER2, S_MBTRAIN_LINKSPEED)
+            | (S_MBTRAIN_LINKSPEED, S_LINKINIT)
+            | (S_MBTRAIN_LINKSPEED, S_MBTRAIN_REPAIR)
+            | (S_MBTRAIN_LINKSPEED, S_MBTRAIN_SPEEDIDLE)
+            | (S_MBTRAIN_LINKSPEED, S_PHYRETRAIN)
+            | (S_MBTRAIN_REPAIR, S_MBTRAIN_TXSELFCAL)
+            | (S_LINKINIT, S_ACTIVE)
+            | (S_ACTIVE, S_PHYRETRAIN)
+            | (S_ACTIVE, S_L1)
+            | (S_ACTIVE, S_L2)
+            | (S_PHYRETRAIN, S_MBTRAIN_TXSELFCAL)
+            | (S_PHYRETRAIN, S_MBTRAIN_SPEEDIDLE)
+            | (S_PHYRETRAIN, S_MBTRAIN_REPAIR)
+            | (S_L1, S_MBTRAIN_SPEEDIDLE)
+            | (S_L2, S_RESET)
+            | (S_TRAINERROR, S_RESET)
+    )
+}
+
+/// The mainband Transmitter has to be tri-stated in these states (4.5.3).
+fn tri_state(s: u8) -> bool {
+    matches!(s, S_RESET | S_SBINIT | S_MBINIT_PARAM | S_MBINIT_CAL | S_TRAINERROR | S_L1 | S_L2)
+}
+
+#[derive(Clone, Debug)]
+struct Outst {
+    m: &'static Msg,
+    t: u64,
+}
+
+/// The Per Lane ID windows and the LFSR windows of one transmitter.
+#[derive(Clone, Debug, Default)]
+struct Win {
+    on: bool,
+    uis: u32,
+    cur: Vec<u16>,
+    first: Vec<Option<u16>>,
+    zlane: Vec<bool>,
+    bad_iter: bool,
+}
+
+/// What the checker keeps per module (per transmit direction).
+struct Side {
+    // sideband framing
+    ck_prev: bool,
+    last_rise: Option<u64>,
+    bits: u32,
+    word: u64,
+    low_run: u64,
+    hdr: Option<(u64, u64)>,
+    pat_start: Option<u64>,
+    pat_last: u64,
+    pat_prev_start: Option<u64>,
+    // LTSM
+    st: u8,
+    st_t0: u64,
+    out: Vec<Outst>,
+    sent_final: bool,
+    got_final: bool,
+    exit_hs: bool,
+    te_req_t: Option<u64>,
+    te_hs: bool,
+    req_rate: u8,
+    req_cont: bool,
+    resp_rate: Option<(u8, bool)>,
+    rate: u8,
+    // mainband
+    ckp_prev: Level,
+    last_edge: u64,
+    gated: bool,
+    diff_low_run: u64,
+    frame: Option<u32>,
+    edges_after_frame: u32,
+    seen_frame: bool,
+    first_frame_t: Option<u64>,
+    park: Option<bool>,
+    data_prev: Lv,
+    clk_edges: u32,
+    clk_bursts: u32,
+    val_frames: u32,
+    // windows
+    id: Win,
+    lf: Win,
+    lfsr: Vec<Lfsr>,
+    lfsr_armed_id: bool,
+    lfsr_armed_lf: bool,
+    orient: Option<bool>,
+    map_logical: Vec<Option<usize>>,
+    bad: Vec<usize>,
+    code: u8,
+    id_done_in_state: bool,
+}
+
+impl Side {
+    fn new(g: Geometry) -> Side {
+        Side {
+            ck_prev: false,
+            last_rise: None,
+            bits: 0,
+            word: 0,
+            low_run: 1000,
+            hdr: None,
+            pat_start: None,
+            pat_last: 0,
+            pat_prev_start: None,
+            st: S_RESET,
+            st_t0: 0,
+            out: Vec::new(),
+            sent_final: false,
+            got_final: false,
+            exit_hs: false,
+            te_req_t: None,
+            te_hs: false,
+            req_rate: 0,
+            req_cont: false,
+            resp_rate: None,
+            rate: 0,
+            ckp_prev: Level::Z,
+            last_edge: 0,
+            gated: true,
+            diff_low_run: 0,
+            frame: None,
+            edges_after_frame: 0,
+            seen_frame: false,
+            first_frame_t: None,
+            park: None,
+            data_prev: Lv::all_z(g.lanes()),
+            clk_edges: 0,
+            clk_bursts: 0,
+            val_frames: 0,
+            id: Win::default(),
+            lf: Win::default(),
+            lfsr: (0..68).map(Lfsr::seeded).collect(),
+            lfsr_armed_id: false,
+            lfsr_armed_lf: false,
+            orient: None,
+            map_logical: (0..g.lanes()).map(|p| if p < g.n { Some(p) } else { None }).collect(),
+            bad: Vec::new(),
+            code: lane::LM_ALL16,
+            id_done_in_state: false,
+        }
+    }
+}
+
+/// The checker.
+pub struct Checker {
+    pub g: Geometry,
+    /// Ticks in one millisecond of the timers (the scaled value shared with the modules, or 8,000,000).
+    pub ms: u64,
+    t: u64,
+    s: [Side; 2],
+    pub v: Vec<V>,
+    neg_rate: u8,
+    cont: bool,
+    /// Counters for the harness.
+    pub msgs: u64,
+    pub frames: u64,
+    pub id_windows: u64,
+    pub lfsr_windows: u64,
+}
+
+fn lim_ui(name: &str, v: u32) -> u32 {
+    limu(name, u64::from(v)) as u32
+}
+
+fn is_training_clock_state(s: u8) -> bool {
+    (S_MBINIT_REPAIRVAL..=S_MBTRAIN_REPAIR).contains(&s) && s != S_MBINIT_REPAIRCLK && !(0x26..0x30).contains(&s) || s == S_LINKINIT || s == S_PHYRETRAIN
+}
+
+fn track_low_state(s: u8) -> bool {
+    (S_MBINIT_REVERSALMB..=S_MBTRAIN_REPAIR).contains(&s) && !(0x26..0x30).contains(&s) || matches!(s, S_LINKINIT | S_ACTIVE | S_PHYRETRAIN)
+}
+
+impl Checker {
+    pub fn new(g: Geometry, ms: u64) -> Checker {
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0 }
+    }
+
+    fn ps(&self) -> u64 {
+        self.t * TICK_PS
+    }
+
+    fn report(&mut self, rule: Rule, msg: String) {
+        if off(rule.id()) {
+            return;
+        }
+        let t = self.ps();
+        if self.v.iter().filter(|x| x.rule == rule).count() < 4 {
+            self.v.push(Violation { rule, t, msg });
+        }
+    }
+
+    /// Sorted rule IDs of what was reported.
+    pub fn rule_ids(&self) -> Vec<&'static str> {
+        let mut r: Vec<&'static str> = self.v.iter().map(|x| x.rule.id()).collect();
+        r.sort_unstable();
+        r.dedup();
+        r
+    }
+
+    fn ui_ticks(&self, i: usize) -> u64 {
+        if self.s[i].rate >= 1 { limu("ui_ticks_8", 1) } else { limu("ui_ticks_4", 2) }
+    }
+
+    /// One tick: the pins module A and module B drive and their LTSM states.
+    pub fn tick(&mut self, a: &Dir, b: &Dir, sa: u8, sb_: u8) {
+        self.t += 1;
+        let dirs = [a, b];
+        let sts = [sa, sb_];
+        for i in 0..2 {
+            self.sideband(i, dirs[i]);
+        }
+        for i in 0..2 {
+            self.state_track(i, sts[i]);
+            self.mainband(i, dirs[i]);
+        }
+        self.timeouts();
+    }
+
+    // ---- LTSM state tracking ------------------------------------------------------------------------------------------------------
+
+    fn state_track(&mut self, i: usize, st: u8) {
+        let t = self.t;
+        let ms = self.ms;
+        if st != self.s[i].st {
+            let old = self.s[i].st;
+            let age = t - self.s[i].st_t0;
+            if !arc_ok(old, st) {
+                self.report(Rule::LtGraph, format!("module {i}: {} -> {}", state_name(old), state_name(st)));
+            }
+            if old == S_RESET && self.s[i].st_t0 > 0 && age < limu("reset_dwell_ms", 4) * ms {
+                self.report(Rule::LtResetDwell, format!("module {i}: RESET for {age} ticks"));
+            }
+            if st == S_TRAINERROR && !matches!(old, S_SBINIT | S_RESET) {
+                let timed_out = self.s[i].te_req_t.is_some_and(|t0| t - t0 >= limu("timeout_ms", 8) * ms);
+                if !self.s[i].te_hs && !timed_out {
+                    self.report(Rule::LtTrainerror, format!("module {i}: {} -> TRAINERROR without the handshake", state_name(old)));
+                }
+            }
+            if state_final(old).is_some() && st != S_TRAINERROR && st != S_PHYRETRAIN && !self.s[i].exit_hs {
+                let s = &self.s[i];
+                if !(s.sent_final && s.got_final) {
+                    let (sf, gf) = (s.sent_final, s.got_final);
+                    self.report(Rule::LtExit, format!("module {i}: left {} to {} (answered own final {gf}, answered partner's final {sf})", state_name(old), state_name(st)));
+                }
+            }
+            if old == S_MBINIT_PARAM {
+                self.param_check(i);
+            }
+            if st == S_MBTRAIN_SPEEDIDLE {
+                // the rate switches at the end of SPEEDIDLE; see `resp_seen`
+            }
+            let g = self.g;
+            let s = &mut self.s[i];
+            s.st = st;
+            s.st_t0 = t;
+            s.out.clear();
+            s.sent_final = false;
+            s.got_final = false;
+            s.exit_hs = false;
+            s.park = None;
+            s.frame = None;
+            s.edges_after_frame = 0;
+            s.seen_frame = false;
+            s.clk_edges = 0;
+            s.clk_bursts = 0;
+            s.val_frames = 0;
+            s.id.on = false;
+            s.lf.on = false;
+            s.lfsr_armed_id = false;
+            s.lfsr_armed_lf = false;
+            s.id_done_in_state = false;
+            if st == S_ACTIVE {
+                s.first_frame_t = None;
+            }
+            if st == S_TRAINERROR {
+                // keep te_hs for the check above; cleared on RESET
+            }
+            if st == S_RESET {
+                s.te_req_t = None;
+                s.te_hs = false;
+                s.orient = None;
+                s.bad.clear();
+                s.code = lane::LM_ALL16;
+                s.rate = 0;
+                s.map_logical = (0..g.lanes()).map(|p| if p < g.n { Some(p) } else { None }).collect();
+            }
+        }
+    }
+
+    fn timeouts(&mut self) {
+        let t = self.t;
+        let ms = self.ms;
+        let limit = limu("timeout_ms", 8) * ms * 3 / 2;
+        for i in 0..2 {
+            let st = self.s[i].st;
+            let age = t - self.s[i].st_t0;
+            let timed = !matches!(st, S_RESET | S_ACTIVE | S_L1 | S_L2 | S_TRAINERROR);
+            if timed && age == limit + 1 && self.s[i].te_req_t.is_none() {
+                self.report(Rule::LtTimeout, format!("module {i}: {} for {age} ticks", state_name(st)));
+            }
+            let late: Vec<&'static str> = self.s[i].out.iter().filter(|o| t - o.t > limit).map(|o| o.m.name).collect();
+            if let Some(n) = late.first() {
+                self.report(Rule::SbTimeout, format!("module {i}: `{n}` unanswered for more than 12 ms"));
+                self.s[i].out.retain(|o| t - o.t <= limit);
+            }
+        }
+    }
+
+    fn param_check(&mut self, i: usize) {
+        let j = 1 - i;
+        if let Some((rate, cont)) = self.s[i].resp_rate {
+            let want = self.s[j].req_rate.min(self.s[i].req_rate);
+            if rate != want || cont != self.s[j].req_cont {
+                self.report(Rule::LtParam, format!("module {i}: configuration resp rate {rate} cont {cont}, requests {} / {}", self.s[j].req_rate, self.s[i].req_rate));
+            }
+            self.neg_rate = want;
+            self.cont = cont;
+        }
+    }
+
+    // ---- sideband -------------------------------------------------------------------------------------------------------------------
+
+    fn sideband(&mut self, i: usize, d: &Dir) {
+        let t = self.t;
+        if matches!(d.sb_d, Level::X | Level::Z) || matches!(d.sb_ck, Level::X | Level::Z) {
+            self.report(Rule::PnX, format!("module {i}: sideband pin {:?} / {:?}", d.sb_d, d.sb_ck));
+            return;
+        }
+        let ck = d.sb_ck.is_hi();
+        let dat = d.sb_d.is_hi();
+        let ui = 10u64;
+        let mut vs: Vec<(Rule, String)> = Vec::new();
+        let mut done: Option<u64> = None;
+        {
+            let s = &mut self.s[i];
+            if ck && !s.ck_prev {
+                match s.last_rise {
+                    Some(pr) if s.bits > 0 && t - pr == ui => s.bits += 1,
+                    Some(pr) if s.bits > 0 && t - pr < 2 * ui => {
+                        vs.push((Rule::SbClock, format!("module {i}: sideband clock period {} ticks", t - pr)));
+                        s.bits += 1;
+                    }
+                    Some(pr) => {
+                        let gap_ui = ((t - pr) / ui).saturating_sub(1) as u32;
+                        if s.bits > 0 && s.bits != lim_ui("sb_word_ui", 64) {
+                            vs.push((Rule::SbWordLen, format!("module {i}: word of {} UI", s.bits)));
+                        }
+                        if s.bits > 0 && gap_ui < lim_ui("sb_gap_ui", 32) {
+                            vs.push((Rule::SbGap, format!("module {i}: gap of {gap_ui} UI")));
+                        }
+                        s.bits = 1;
+                        s.word = 0;
+                    }
+                    None => s.bits = 1,
+                }
+                if s.bits > lim_ui("sb_word_ui", 64) {
+                    vs.push((Rule::SbWordLen, format!("module {i}: more than 64 clock pulses in a word")));
+                    s.bits = 1;
+                    s.word = 0;
+                }
+                s.last_rise = Some(t);
+                s.low_run = 0;
+            }
+            if !ck && s.ck_prev {
+                if let Some(r) = s.last_rise
+                    && t - r != 5
+                {
+                    vs.push((Rule::SbClock, format!("module {i}: sideband clock high for {} ticks", t - r)));
+                }
+                if s.bits >= 1 && s.bits <= 64 {
+                    s.word |= u64::from(dat) << (s.bits - 1);
+                }
+                if s.bits == 64 {
+                    done = Some(s.word);
+                    s.word = 0;
+                }
+            }
+            if !ck {
+                s.low_run += 1;
+                if s.low_run > ui && dat && (s.bits == 0 || s.bits >= 64) {
+                    vs.push((Rule::SbIdle, format!("module {i}: sideband data high while idle")));
+                }
+                if s.low_run == 3 * ui {
+                    if s.bits > 0 && s.bits < 64 {
+                        vs.push((Rule::SbWordLen, format!("module {i}: word of {} UI", s.bits)));
+                    }
+                    s.bits = 0;
+                    s.word = 0;
+                    s.hdr = s.hdr.filter(|(_, ts)| t - ts < 4000);
+                }
+            }
+            s.ck_prev = ck;
+        }
+        for (r, m) in vs {
+            self.report(r, m);
+        }
+        if let Some(w) = done {
+            self.word_done(i, w);
+        }
+    }
+
+    fn word_done(&mut self, i: usize, w: u64) {
+        let t = self.t;
+        if w == PATTERN {
+            self.pattern_word(i);
+            return;
+        }
+        self.s[i].pat_start = None;
+        self.s[i].pat_prev_start = None;
+        if let Some((h, _)) = self.s[i].hdr.take() {
+            self.packet(i, h, Some(w));
+            return;
+        }
+        if sb::has_data(sb::opcode(w)) == Some(true) {
+            self.s[i].hdr = Some((w, t));
+        } else {
+            self.packet(i, w, None);
+        }
+    }
+
+    fn pattern_word(&mut self, i: usize) {
+        let t = self.t;
+        let ms = self.ms;
+        let slack = 1000;
+        let mut vs = Vec::new();
+        let s = &mut self.s[i];
+        if s.pat_start.is_none() || t - s.pat_last > 2000 {
+            s.pat_prev_start = s.pat_start;
+            s.pat_start = Some(t);
+            if let Some(p) = s.pat_prev_start
+                && t - p + slack < limu("pat_period_ms", 2) * ms
+            {
+                vs.push(format!("module {i}: pattern bursts {} ticks apart", t - p));
+            }
+        }
+        s.pat_last = t;
+        if let Some(b0) = s.pat_start
+            && s.st == S_SBINIT
+            && t - b0 > limu("pat_burst_ms", 1) * ms + slack
+        {
+            vs.push(format!("module {i}: pattern burst lasts {} ticks", t - b0));
+            s.pat_start = Some(t);
+        }
+        for m in vs {
+            self.report(Rule::LtPattern, m);
+        }
+    }
+
+    fn packet(&mut self, i: usize, h: u64, d: Option<u64>) {
+        let t = self.t;
+        self.msgs += 1;
+        let op = sb::opcode(h);
+        if op == 0b11110 || op == 0b11111 {
+            self.report(Rule::SbPriority, format!("module {i}: priority packet opcode {op:05b}"));
+            return;
+        }
+        for f in sb::faults(h, d) {
+            let (r, m) = match f {
+                sb::Fault::ControlParity => (Rule::SbCp, "control parity"),
+                sb::Fault::DataParity => (Rule::SbDp, "data parity"),
+                sb::Fault::ReservedOpcode => (Rule::SbOpcode, "opcode"),
+                sb::Fault::ReservedBits => (Rule::SbReserved, "reserved bits"),
+                sb::Fault::Ids => (Rule::SbIds, "srcid / dstid"),
+            };
+            self.report(r, format!("module {i}: {m} of header {h:016x}"));
+        }
+        if !sb::is_msg(op) {
+            return;
+        }
+        let Some(m) = msg::find(op == sb::OP_MSG_DATA, sb::msgcode(h), sb::msgsub(h)) else {
+            self.report(Rule::SbMsgCode, format!("module {i}: message code {:02x} sub {:02x} opcode {op:05b}", sb::msgcode(h), sb::msgsub(h)));
+            return;
+        };
+        self.msg(i, m, sb::msginfo(h), d.unwrap_or(0), t);
+    }
+
+    fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
+        let j = 1 - i;
+        if m.is_resp() {
+            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name));
+            match pos {
+                Some(p) => {
+                    let o = self.s[j].out.remove(p);
+                    self.resp_seen(i, o.m, data);
+                }
+                None => self.report(Rule::SbOrphan, format!("module {i}: `{}` without request", m.name)),
+            }
+            if m.name == "TRAINERROR Entry resp" {
+                self.s[j].te_hs = true;
+                self.s[i].te_hs = true;
+            }
+            return;
+        }
+        if !m.is_req() {
+            return;
+        }
+        let st = self.s[i].st;
+        let ok = match msg::owner_state(m.name) {
+            Some(o) => o == st,
+            None if msg::is_d2c(m) => st == S_MBINIT_REPAIRMB || (0x30..=0x3C).contains(&st),
+            None if m.name.starts_with("LinkMgmt.RDI") => matches!(st, S_LINKINIT | S_ACTIVE | S_L1 | S_L2 | S_PHYRETRAIN),
+            None if m.name.starts_with("PHYRETRAIN") => st == S_PHYRETRAIN,
+            None if m.name == "TRAINERROR Entry req" => !matches!(st, S_RESET | S_SBINIT),
+            None => true,
+        };
+        if !ok {
+            self.report(Rule::LtOwner, format!("module {i}: `{}` in {}", m.name, state_name(st)));
+        }
+        let training = |n: &str| PROGRAM.iter().any(|p| p.req == n) || n.starts_with("SBINIT done");
+        if training(m.name)
+            && let Some(o) = self.s[i].out.iter().find(|o| training(o.m.name))
+        {
+            let n = o.m.name;
+            self.report(Rule::LtOrder, format!("module {i}: `{}` sent while `{n}` is unanswered", m.name));
+        }
+        match m.name {
+            "TRAINERROR Entry req" => self.s[i].te_req_t = Some(t),
+            "MBINIT.PARAM configuration req" => {
+                self.s[i].req_rate = (data & 0xf) as u8;
+                self.s[i].req_cont = data >> 9 & 1 != 0;
+            }
+            "MBINIT.REPAIRCLK init req" => {
+                self.s[i].clk_bursts = 0;
+                self.s[i].clk_edges = 0;
+            }
+            "MBINIT.REPAIRVAL init req" => self.s[i].val_frames = 0,
+            "MBINIT.REPAIRCLK result req" => {
+                let n = self.s[i].clk_bursts;
+                if n != lim_ui("iter", 128) {
+                    self.report(Rule::TrClock, format!("module {i}: {n} clock repair iterations"));
+                }
+            }
+            "MBINIT.REPAIRVAL result req" => {
+                let n = self.s[i].val_frames;
+                if n != lim_ui("iter", 128) {
+                    self.report(Rule::TrValid, format!("module {i}: {n} VALTRAIN iterations"));
+                }
+            }
+            "MBINIT.REVERSALMB result req" | "Tx Init D to C results req" => self.end_window(i, m.name),
+            "MBINIT.REPAIRMB Apply repair req" | "MBTRAIN.REPAIR Apply repair req" => {
+                let mut bad = Vec::new();
+                for k in 0..4 {
+                    let a = ((data >> (8 * k)) & 0xff) as usize;
+                    if a != 0xff && a != 0xf0 && !(a == 0 && k > 0) && !(k == 2 && a < 0x20) {
+                        bad.push(a);
+                    }
+                }
+                self.s[i].bad = bad;
+            }
+            "MBINIT.REPAIRMB apply degrade req" | "MBTRAIN.REPAIR Apply degrade req" => self.s[i].code = (info & 7) as u8,
+            _ => {}
+        }
+        if m.resp_of_req().is_some() {
+            self.s[i].out.push(Outst { m, t });
+        }
+    }
+
+    /// Module `i` answered request `req` of module `j`.
+    fn resp_seen(&mut self, i: usize, req: &'static Msg, data: u64) {
+        let j = 1 - i;
+        match req.name {
+            "MBINIT.PARAM configuration req" => self.s[i].resp_rate = Some(((data & 0xf) as u8, data >> 9 & 1 != 0)),
+            "MBTRAIN.SPEEDIDLE done req" => self.s[j].rate = self.neg_rate,
+            "LFSR_clear_error req" => {
+                let sj = self.s[j].st;
+                if sj == S_MBINIT_REPAIRMB {
+                    self.arm_id(j);
+                } else if (0x30..=0x3C).contains(&sj) {
+                    let s = &mut self.s[j];
+                    s.lfsr = (0..68).map(Lfsr::seeded).collect();
+                    s.lfsr_armed_lf = true;
+                    s.lf = Win::default();
+                }
+            }
+            "MBINIT.REVERSALMB clear error req" => self.arm_id(j),
+            "MBTRAIN.LINKSPEED exit to repair req" | "MBTRAIN.LINKSPEED exit to speed degrade req" => {
+                self.s[j].exit_hs = true;
+                self.s[i].exit_hs = true;
+            }
+            _ => {}
+        }
+        if state_final(self.s[j].st) == Some(req.name) {
+            self.s[j].got_final = true;
+            if self.s[i].st == self.s[j].st {
+                self.s[i].sent_final = true;
+            }
+        }
+        if state_final(self.s[i].st) == Some(req.name) && self.s[i].st == self.s[j].st {
+            self.s[i].sent_final = true;
+        }
+    }
+
+    fn arm_id(&mut self, j: usize) {
+        let s = &mut self.s[j];
+        s.lfsr_armed_id = true;
+        s.id = Win::default();
+    }
+
+    // ---- mainband -------------------------------------------------------------------------------------------------------------------
+
+    fn mainband(&mut self, i: usize, d: &Dir) {
+        let t = self.t;
+        let g = self.g;
+        let u = self.ui_ticks(i);
+        let st = self.s[i].st;
+        let age = t - self.s[i].st_t0;
+        let mask = g.mask();
+        let mut vs: Vec<(Rule, String)> = Vec::new();
+        // unknown values
+        let xs = d.data.x_in(mask);
+        let singles = [d.vld, d.rdvld, d.ckp, d.ckn, d.trk, d.rdck];
+        if xs != 0 || singles.contains(&Level::X) {
+            vs.push((Rule::PnX, format!("module {i}: unknown mainband pin (data lanes {xs:x})")));
+        }
+        // tri-state states
+        if tri_state(st) && age > 8 {
+            let zl = d.data.z_in(mask);
+            let all_z = zl == mask && singles.iter().all(|l| *l == Level::Z);
+            if !all_z {
+                vs.push((Rule::PnTri, format!("module {i}: mainband Transmitter driven in {}", state_name(st))));
+            }
+        }
+        if track_low_state(st) && age > 8 && d.trk != Level::Lo {
+            vs.push((Rule::PnTrack, format!("module {i}: track {:?} in {}", d.trk, state_name(st))));
+        }
+        let edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev;
+        let clock_pattern_state = st == S_MBINIT_REPAIRCLK;
+        let diff_low = d.ckp == Level::Lo && d.ckn == Level::Hi;
+        let run_before;
+        {
+            let s = &mut self.s[i];
+            run_before = s.diff_low_run;
+            s.diff_low_run = if diff_low { s.diff_low_run + 1 } else { 0 };
+            // data to clock: known values change only at a clock edge
+            if st >= S_MBINIT_REVERSALMB && !tri_state(st) && !edge {
+                let both = !d.data.u & !s.data_prev.u & mask;
+                if (d.data.v ^ s.data_prev.v) & both != 0 {
+                    vs.push((Rule::MbDataClock, format!("module {i}: data lanes changed without a clock edge")));
+                }
+            }
+            s.data_prev = d.data;
+        }
+        if edge {
+            let s = &mut self.s[i];
+            let quiet = t - s.last_edge;
+            if !clock_pattern_state && d.ckn.known() && d.ckn == d.ckp {
+                vs.push((Rule::MbClkDiff, format!("module {i}: CKP and CKN equal")));
+            }
+            if s.gated {
+                if !clock_pattern_state && run_before < lim_ui("preamble_ui", 1) as u64 * u && s.ckp_prev == Level::Lo {
+                    vs.push((Rule::MbPreamble, format!("module {i}: clock restarts after {} ticks of differential low", s.diff_low_run)));
+                }
+                if clock_pattern_state && s.clk_bursts > 0 && quiet < limu("clk_quiet_ui", 16) * u {
+                    vs.push((Rule::TrClock, format!("module {i}: clock repair pattern quiet for {quiet} ticks")));
+                }
+            } else if quiet != u && quiet <= 2 * u + 2 {
+                vs.push((Rule::MbUi, format!("module {i}: clock edge after {quiet} ticks, UI is {u}")));
+            }
+            s.gated = false;
+            s.last_edge = t;
+            s.clk_edges += 1;
+        }
+        // gating event: the clock stopped
+        let quiet_now = t - self.s[i].last_edge;
+        if !self.s[i].gated && quiet_now == 4 * u && self.s[i].last_edge > 0 {
+            self.s[i].gated = true;
+            let parked = d.ckp.is_hi();
+            if clock_pattern_state {
+                let n = self.s[i].clk_edges;
+                if n == lim_ui("clk_burst_edges", 32) {
+                    self.s[i].clk_bursts += 1;
+                } else {
+                    vs.push((Rule::TrClock, format!("module {i}: clock repair burst of {n} edges")));
+                }
+                self.s[i].clk_edges = 0;
+            } else {
+                if self.s[i].seen_frame && !self.cont && self.s[i].edges_after_frame < lim_ui("postamble_ui", 16) {
+                    vs.push((Rule::MbPostamble, format!("module {i}: clock gated {} UI after the last frame", self.s[i].edges_after_frame)));
+                }
+                self.s[i].seen_frame = false;
+                self.s[i].edges_after_frame = 0;
+                self.s[i].clk_edges = 0;
+                if is_training_clock_state(st) && !diff_low {
+                    vs.push((Rule::PnClock, format!("module {i}: gated clock parked at {:?}/{:?} in {}", d.ckp, d.ckn, state_name(st))));
+                }
+                if st == S_ACTIVE && !self.cont {
+                    if self.s[i].park == Some(parked) {
+                        vs.push((Rule::MbPark, format!("module {i}: clock parked at the same level twice")));
+                    }
+                    self.s[i].park = Some(parked);
+                }
+                let free = self.cont && (S_MBTRAIN_RXCLKCAL..=S_MBTRAIN_LINKSPEED).contains(&st) || self.cont && matches!(st, S_LINKINIT | S_ACTIVE);
+                if free && age > 256 {
+                    vs.push((Rule::MbContinuous, format!("module {i}: clock gated in {} with continuous mode", state_name(st))));
+                }
+            }
+        }
+        if self.cont && self.s[i].gated && age == 256 && ((S_MBTRAIN_RXCLKCAL..=S_MBTRAIN_LINKSPEED).contains(&st) || matches!(st, S_LINKINIT | S_ACTIVE)) {
+            vs.push((Rule::MbContinuous, format!("module {i}: clock not running 256 ticks into {}", state_name(st))));
+        }
+        // frames and lane windows, at each clock edge
+        if edge {
+            self.frame_ui(i, d, &mut vs);
+        }
+        for (r, m) in vs {
+            self.report(r, m);
+        }
+        self.s[i].ckp_prev = d.ckp;
+    }
+
+    fn frame_ui(&mut self, i: usize, d: &Dir, vs: &mut Vec<(Rule, String)>) {
+        let t = self.t;
+        let g = self.g;
+        let u = self.ui_ticks(i);
+        let st = self.s[i].st;
+        let v = d.vld;
+        let cont = self.cont;
+        let s = &mut self.s[i];
+        let mut in_frame = false;
+        let mut fpos = 0u32;
+        match s.frame {
+            None => {
+                if v == Level::Hi {
+                    if st == S_ACTIVE {
+                        match s.first_frame_t {
+                            None => s.first_frame_t = Some(t),
+                            Some(f0) => {
+                                if (t - f0) % (lim_ui("frame_ui", 8) as u64 * u) != 0 {
+                                    vs.push((Rule::MbValid, format!("module {i}: frame starts {} ticks after the first one", t - f0)));
+                                }
+                            }
+                        }
+                    }
+                    s.frame = Some(0);
+                    s.seen_frame = true;
+                    in_frame = true;
+                } else {
+                    s.edges_after_frame += 1;
+                    if !cont && s.seen_frame && s.edges_after_frame == lim_ui("postamble_ui", 16) + 9 && st != S_MBINIT_REPAIRCLK {
+                        vs.push((Rule::MbStrobe, format!("module {i}: clock keeps toggling {} UI after the last frame in strobe mode", s.edges_after_frame)));
+                    }
+                }
+            }
+            Some(k) => {
+                let k1 = k + 1;
+                fpos = k1;
+                in_frame = true;
+                let want = k1 < lim_ui("frame_high_ui", 4);
+                if v.known() && v.is_hi() != want {
+                    vs.push((Rule::MbValid, format!("module {i}: Valid {:?} at UI {k1} of a frame", v)));
+                }
+                if k1 >= lim_ui("frame_ui", 8) - 1 {
+                    s.frame = None;
+                    s.edges_after_frame = 0;
+                    self.frames += 1;
+                    if st == S_MBINIT_REPAIRVAL {
+                        s.val_frames += 1;
+                    }
+                } else {
+                    s.frame = Some(k1);
+                }
+            }
+        }
+        let _ = fpos;
+        if st == S_MBINIT_REPAIRVAL && in_frame && d.data.known_in(g.mask()) & d.data.val() != 0 {
+            vs.push((Rule::TrValid, format!("module {i}: data lanes not low during VALTRAIN")));
+        }
+        if !in_frame {
+            return;
+        }
+        // lane windows
+        let n = g.lanes();
+        if s.lfsr_armed_id && (st == S_MBINIT_REVERSALMB || st == S_MBINIT_REPAIRMB) {
+            if !s.id.on {
+                s.id = Win { on: true, uis: 0, cur: vec![0; n], first: vec![None; n], zlane: vec![false; n], bad_iter: false };
+            }
+            let w = &mut s.id;
+            let pos = w.uis % 16;
+            for p in 0..n {
+                match d.data.bit(p) {
+                    Level::Hi => w.cur[p] |= 1 << pos,
+                    Level::Lo => {}
+                    _ => w.zlane[p] = true,
+                }
+            }
+            w.uis += 1;
+            if w.uis % 16 == 0 {
+                for p in 0..n {
+                    if w.zlane[p] {
+                        w.cur[p] = 0;
+                        continue;
+                    }
+                    let c = w.cur[p];
+                    match w.first[p] {
+                        None => {
+                            if c & 0xf != 0xa || c >> 12 != 0xa || ((c >> 4) & 0xff) as usize >= 68 || (((c >> 4) & 0xff) as usize >= g.n && ((c >> 4) & 0xff) < 64) {
+                                w.bad_iter = true;
+                            }
+                            w.first[p] = Some(c);
+                        }
+                        Some(f) => {
+                            if f != c {
+                                w.bad_iter = true;
+                            }
+                        }
+                    }
+                    w.cur[p] = 0;
+                }
+            }
+        }
+        if s.lfsr_armed_lf && (0x30..=0x3C).contains(&st) {
+            if !s.lf.on {
+                s.lf = Win { on: true, uis: 0, cur: Vec::new(), first: Vec::new(), zlane: vec![false; n], bad_iter: false };
+            }
+            let tl: Vec<Option<usize>> = s.map_logical.clone();
+            for p in 0..n {
+                let b = d.data.bit(p);
+                let Some(l) = tl[p] else { continue };
+                if !b.known() {
+                    continue;
+                }
+                let exp = s.lfsr[l].scramble(false);
+                if exp != b.is_hi() {
+                    s.lf.bad_iter = true;
+                }
+            }
+            s.lf.uis += 1;
+        }
+    }
+
+    /// The pattern of module `i` ended (the results request was sent).
+    fn end_window(&mut self, i: usize, req: &str) {
+        let g = self.g;
+        let st = self.s[i].st;
+        if self.s[i].id.on && (st == S_MBINIT_REVERSALMB || st == S_MBINIT_REPAIRMB) {
+            self.id_windows += 1;
+            let w = self.s[i].id.clone();
+            self.s[i].id.on = false;
+            self.s[i].lfsr_armed_id = false;
+            if w.uis != lim_ui("iter", 128) * 16 || w.bad_iter {
+                self.report(Rule::TrLaneId, format!("module {i}: Per Lane ID pattern of {} UI (bad iteration {})", w.uis, w.bad_iter));
+            } else {
+                self.lane_ids(i, &w);
+            }
+        } else if self.s[i].lf.on && (0x30..=0x3C).contains(&st) {
+            self.lfsr_windows += 1;
+            let w = self.s[i].lf.clone();
+            self.s[i].lf.on = false;
+            self.s[i].lfsr_armed_lf = false;
+            if w.uis != lim_ui("lfsr_ui", 4096) || w.bad_iter {
+                self.report(Rule::TrLfsr, format!("module {i}: LFSR pattern of {} UI (mismatch {})", w.uis, w.bad_iter));
+            }
+        } else if matches!(st, S_MBINIT_REVERSALMB | S_MBINIT_REPAIRMB) || (0x30..=0x3C).contains(&st) {
+            // a results request without a pattern
+            let _ = (g, req);
+        }
+    }
+
+    fn lane_ids(&mut self, i: usize, w: &Win) {
+        let g = self.g;
+        let n = g.n;
+        let st = self.s[i].st;
+        let id: Vec<Option<usize>> = (0..g.lanes()).map(|p| if w.zlane[p] { None } else { w.first[p].map(|c| ((c >> 4) & 0xff) as usize) }).collect();
+        let functional: Vec<usize> = match lane::std_map_lanes(self.s[i].code) {
+            Some((f, c)) if !g.adv() => (f..f + c).collect(),
+            _ => (0..n).collect(),
+        };
+        let mk = |rev: bool, bad: &[usize]| {
+            let mut m = LaneMap::new(g);
+            m.reversed = rev;
+            m.bad = bad.to_vec();
+            m.functional = functional.clone();
+            (0..g.lanes()).map(|p| m.test_id(p).filter(|x| *x >= n || functional.contains(x))).collect::<Vec<_>>()
+        };
+        let bad = self.s[i].bad.clone();
+        let (e_norm, e_rev) = (mk(false, &bad), mk(true, &bad));
+        let orient = if id == e_norm {
+            Some(false)
+        } else if id == e_rev {
+            Some(true)
+        } else {
+            None
+        };
+        match orient {
+            Some(o) => {
+                if let Some(prev) = self.s[i].orient
+                    && prev != o
+                    && st != S_MBINIT_REVERSALMB
+                {
+                    self.report(Rule::LnReversal, format!("module {i}: lane order flipped after REVERSALMB"));
+                }
+                if st == S_MBINIT_REVERSALMB || self.s[i].orient.is_none() {
+                    self.s[i].orient = Some(o);
+                }
+                let m = self.s[i].orient.unwrap_or(o);
+                let mut map = LaneMap::new(g);
+                map.reversed = m;
+                map.bad = bad;
+                let tl = map.tx_logical();
+                self.s[i].map_logical = (0..g.lanes()).map(|p| tl[p].filter(|x| *x >= n || functional.contains(x))).collect();
+            }
+            None => {
+                // not a reversal of the unrepaired mapping: which rule was broken depends on what the module announced
+                let reversal_only = id.iter().take(n).zip(mk(false, &[]).iter().zip(mk(true, &[]).iter())).all(|(a, (b, c))| a == b || a == c);
+                let rule = if !self.s[i].bad.is_empty() {
+                    Rule::LnRepair
+                } else if self.s[i].code != lane::LM_ALL16 {
+                    Rule::LnDegrade
+                } else if reversal_only || st == S_MBINIT_REVERSALMB || st == S_MBINIT_REPAIRMB {
+                    Rule::LnReversal
+                } else {
+                    Rule::LnReversal
+                };
+                self.report(rule, format!("module {i}: lane IDs {:?} match neither the normal nor the reversed mapping", &id[..id.len().min(20)]));
+            }
+        }
+        let _ = id_pattern;
+    }
+}

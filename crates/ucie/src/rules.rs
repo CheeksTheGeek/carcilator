@@ -1,0 +1,78 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The UCIe rule catalogue. Prefixes: `SB` sideband link and packets (UCIe 4.0 4.1.5, 5.13, 7.1), `LT` link training state machine (4.5), `PN` pin states (4.5.3, 5.11, 5.12),
+//! `MB` mainband framing and clocking (4.1, 5.11), `TR` training patterns (4.4, 4.5.3.3), `LN` lane reversal / repair / degrade (4.2, 4.3, 4.5.3.3.5, 4.5.3.3.6), `AD` Die-to-Die
+//! adapter (chapter 3), `RD` RDI (10.1, 10.3), `FD` FDI (10.2, 10.3), `PR` protocol mappings (chapter 2, 3.3), `MT` management transport (3.0+, 8.2).
+//! `docs/ref/ucie/rules.md` is generated from this enum by `tests/catalogue.rs` and gated against it. "UCIe 4.0 n" is the specification of November 12, 2026 (base rules are cited
+//! at 4.0 and 3.0 and the revision of the first appearance is the `since` column, found by the text search of `tools/ucie/gen_msgs.py` / the README table); "defined here" marks a
+//! number or a choice the specification leaves open (README section 2).
+
+use periph::rule_enum;
+
+rule_enum! {
+    /// A UCIe protocol rule.
+    pub enum Rule {
+        // ---- SB: sideband ---------------------------------------------------------------------------------------------
+        SbWordLen => ("UC-SB1", "UCIe 4.0 4.1.5, Figure 4-7", "a sideband serial word is exactly 64 UI (64 clock pulses of one burst)"),
+        SbGap => ("UC-SB2", "UCIe 4.0 4.1.5, Figure 4-8", "two serial words are separated by at least 32 UI of low sideband clock (no Performant Mode is negotiated)"),
+        SbIdle => ("UC-SB3", "UCIe 4.0 4.1.5, 4.5.3.2", "outside a serial word the sideband data and the sideband clock are held low"),
+        SbClock => ("UC-SB4", "UCIe 4.0 5.13, Figure 5-74", "the sideband clock is an 800 MHz strobe aligned with the data: 1250 ps per bit, high for the first 625 ps"),
+        SbCp => ("UC-SB5", "UCIe 4.0 7.1.2.1, Tables 7-5, 7-7", "the Control Parity bit of a header is the even parity of all header bits except DP and CP"),
+        SbDp => ("UC-SB6", "UCIe 4.0 7.1.2.1, Tables 7-5, 7-7", "the Data Parity bit of a header is the even parity of the data word (0 without data)"),
+        SbOpcode => ("UC-SB7", "UCIe 4.0 7.1.1, Table 7-1", "the opcode of a sideband packet is a defined encoding"),
+        SbReserved => ("UC-SB8", "UCIe 4.0 7.1.2, Figures 7-1 .. 7-4, Tables 7-5, 7-7", "reserved header bits of a sideband packet are zero (including BE[7:4] and the address LSBs of 32-bit requests)"),
+        SbIds => ("UC-SB9", "UCIe 4.0 7.1.1, Tables 7-3, 7-4", "srcid and dstid of a packet on the UCIe Link are defined values (dstid[2] set for a remote die terminated packet, dstid[1:0] 01b / 10b / 11b for messages)"),
+        SbMsgCode => ("UC-SB10", "UCIe 4.0 7.1.2.2, 7.1.2.3, Tables 7-8 .. 7-11", "the (msgcode, msgsubcode) of a message is a defined encoding for its opcode (with or without data)"),
+        SbTag => ("UC-SB11", "UCIe 4.0 7.1.2.1, Table 7-5", "the Tag of a register access request is not reused while a request with that Tag is outstanding"),
+        SbCpl => ("UC-SB12", "UCIe 4.0 7.1.2.1, Table 7-7", "a completion carries the Tag of an outstanding register access request, with data iff the request was a read that succeeded (UR / CA completions carry 64-bit data), status SC / UR / CA / Stall"),
+        SbOrphan => ("UC-SB13", "UCIe 4.0 7.1, 4.5.3", "a response message answers an outstanding request of the other die (no response without a request)"),
+        SbTimeout => ("UC-SB14", "UCIe 4.0 7.1, 4.5 (Timeout)", "a request that expects a response gets it within 8 ms (-0 % / +50 %, so within 12 ms)"),
+        SbPriority => ("UC-SB15", "UCIe 4.0 4.1.5.2, 7.1.2.6", "priority sideband packets (opcodes 11110b, 11111b) are sent only when PSPT was negotiated (never here: the SBFE bit is 0)"),
+        // ---- LT: link training state machine ----------------------------------------------------------------------------
+        LtGraph => ("UC-LT1", "UCIe 4.0 4.5.3, Figures 4-33, 4-34, 4-41", "the LTSM changes state only along the arcs of Figures 4-33 / 4-34 / 4-41 (any state to TRAINERROR, TRAINERROR to RESET)"),
+        LtOwner => ("UC-LT2", "UCIe 4.0 4.5.3.2 .. 4.5.3.7, Tables 7-9, 7-11", "a training message is sent only in the state it belongs to (MBINIT.x / MBTRAIN.x messages in that substate; Data-to-Clock test messages in REPAIRMB or an MBTRAIN substate)"),
+        LtOrder => ("UC-LT3", "UCIe 4.0 4.5.3.3 .. 4.5.3.4", "within a state the requests follow the order of the handshakes and a new request is sent only after the previous one was answered"),
+        LtExit => ("UC-LT4", "UCIe 4.0 4.5.3.3, 4.5.3.4 (exit conditions)", "a module leaves an MBINIT / MBTRAIN substate only after it has sent and received the response of the last handshake of the substate (done / end)"),
+        LtTimeout => ("UC-LT5", "UCIe 4.0 4.5 (Timeout)", "every state except RESET, ACTIVE, L1 / L2 and TRAINERROR is left within 8 ms (-0 % / +50 %: 12 ms)"),
+        LtResetDwell => ("UC-LT6", "UCIe 4.0 4.5.3.1", "the Physical Layer remains in RESET for at least 4 ms upon every entry"),
+        LtPattern => ("UC-LT7", "UCIe 4.0 4.5.3.2 steps 1, 5", "in SBINIT the clock pattern is sent for 1 ms and held low for 1 ms alternately: a burst of pattern words lasts at most 1 ms (plus one word) and the next one starts no earlier than 2 ms after the previous burst began"),
+        LtTrainerror => ("UC-LT8", "UCIe 4.0 4.5.3.8", "TRAINERROR is entered from any state but RESET / SBINIT through the TRAINERROR Entry req / resp handshake (or after 8 ms without a response)"),
+        LtParam => ("UC-LT9", "UCIe 4.0 4.5.3.3.1", "the {MBINIT.PARAM configuration resp} carries the highest data rate both modules support and echoes the requested clock mode"),
+        // ---- PN: pin states ---------------------------------------------------------------------------------------------
+        PnTri => ("UC-PN1", "UCIe 4.0 4.5.3.1, 4.5.3.2, 4.5.3.3.1, 4.5.3.3.2, 4.5.3.8, 4.5.3.9", "in RESET, SBINIT, MBINIT.PARAM, MBINIT.CAL, TRAINERROR and L1 / L2 every mainband Transmitter (data, Valid, clock, track) is tri-stated"),
+        PnX => ("UC-PN2", "UCIe 4.0 chapter 5 (signalling)", "no sideband pin and no mainband pin that is driven is unknown (X)"),
+        PnTrack => ("UC-PN3", "UCIe 4.0 4.5.3.3.5 .. 4.5.3.7", "the Track Transmitter is held low from MBINIT.REVERSALMB to PHYRETRAIN (outside MBINIT.REPAIRCLK and Runtime Recalibration)"),
+        PnClock => ("UC-PN4", "UCIe 4.0 4.5.3.3.4 .. 4.5.3.7", "when the forwarded clock does not toggle in the training states it is held differential low (CKP low, CKN high) or free running"),
+        // ---- MB: mainband framing and clock -----------------------------------------------------------------------------
+        MbValid => ("UC-MB1", "UCIe 4.0 4.1.2, 5.11", "Valid frames 8 UI of data: asserted for the first 4 UI and de-asserted for the next 4 UI; in ACTIVE every frame starts a multiple of 8 UI after the first one"),
+        MbClkDiff => ("UC-MB2", "UCIe 4.0 4.1.3, 5.11", "the forwarded clock is differential: CKP and CKN are complementary whenever the clock toggles"),
+        MbUi => ("UC-MB3", "UCIe 4.0 4.5.3.3 (4 GT/s), 4.5.3.4.3 (SPEEDIDLE), 5.1.1", "the forwarded clock changes level every UI: 250 ps at 4 GT/s (MBINIT and until SPEEDIDLE) and 125 ps at the negotiated 8 GT/s afterwards"),
+        MbPostamble => ("UC-MB4", "UCIe 4.0 4.1.3, 5.11", "in strobe mode the clock keeps toggling for 16 UI after the last Valid frame before it is gated"),
+        MbPreamble => ("UC-MB5", "UCIe 4.0 5.11", "a gated clock restarts only after at least 1 UI of differential low (CKP low, CKN high)"),
+        MbPark => ("UC-MB6", "UCIe 4.0 5.11", "in ACTIVE, in strobe mode, the parking level of the gated clock alternates between consecutive gating events"),
+        MbDataClock => ("UC-MB7", "UCIe 4.0 4.4, 5.11", "data lanes change only at a forwarded clock edge (data to clock relation, defined here for the tick grid); they hold their value while the clock is gated"),
+        MbContinuous => ("UC-MB8", "UCIe 4.0 4.5.3.3.1, 4.5.3.4.5", "with continuous clock mode negotiated the clock free-runs from MBTRAIN.RXCLKCAL through ACTIVE"),
+        MbStrobe => ("UC-MB9", "UCIe 4.0 4.1.3, 4.1.4", "with strobe mode negotiated the clock is gated when idle: it does not toggle for more than 16 UI plus 8 UI after Valid fell"),
+        // ---- TR: training patterns --------------------------------------------------------------------------------------
+        TrClock => ("UC-TR1", "UCIe 4.0 4.5.3.3.3 step 2", "the clock repair pattern is 128 iterations of 16 clock cycles (32 UI edges) followed by 8 cycles (16 UI) low"),
+        TrValid => ("UC-TR2", "UCIe 4.0 4.5.3.3.4 step 2", "the VALTRAIN pattern is 128 iterations of four 1s followed by four 0s on Valid with the forwarded clock, data low"),
+        TrLaneId => ("UC-TR3", "UCIe 4.0 4.5.3.3.5, Tables 4-7, 4-8", "a lane sends 128 iterations of the 16-bit Per Lane ID pattern (0101, the Lane ID LSB first, 0101), Valid framed, with a Lane ID of Tables 4-2 / 4-3"),
+        TrLfsr => ("UC-TR4", "UCIe 4.0 4.4.1, 4.5.1.1, 4.5.3.4.12", "the LFSR pattern of a Data-to-Clock test is the output of the lane LFSR (Table 4-4 seeds, reset by the clear error handshake) for 4096 UI, Valid framed"),
+        // ---- LN: lanes ---------------------------------------------------------------------------------------------------
+        LnReversal => ("UC-LN1", "UCIe 4.0 4.2, 4.5.3.3.5", "the Lane IDs on the lanes are either all in order or all reversed (lane reversal is applied on the Transmitter and kept)"),
+        LnRepair => ("UC-LN2", "UCIe 4.0 4.3.1, 4.3.3, 4.5.3.3.6", "after an {Apply repair} message the failed lane is tri-stated and the lanes shifted onto the redundant lane carry the logical lanes of 4.3.3"),
+        LnDegrade => ("UC-LN3", "UCIe 4.0 4.5.3.3.6, 4.5.3.4.13, Table 4-9", "after an {apply degrade} message with a lane map code the lanes outside the functional set are tri-stated"),
+    }
+}
+
+impl Rule {
+    /// The UCIe revision in which the rule first appears: `1.0` for the base Link behaviour; later revisions as found in the specification text.
+    pub fn since(self) -> &'static str {
+        match self {
+            Rule::SbPriority => "4.0",
+            Rule::LtParam => "1.0",
+            Rule::MbPreamble | Rule::MbPark => "1.0",
+            Rule::MbContinuous | Rule::MbStrobe => "1.0",
+            _ => "1.0",
+        }
+    }
+}

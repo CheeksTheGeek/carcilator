@@ -32,6 +32,7 @@ pub struct Usb4IntEnv {
 impl Foreign for Usb4IntEnv {
     const CLOCKED: bool = true;
 
+    #[allow(clippy::field_reassign_with_default)]
     fn new(init: &Init<'_>) -> Self {
         let pi = |n: &str, d: i64| init.param_int(n).unwrap_or(d);
         let mut o = usb4_int::env::Opts::default();

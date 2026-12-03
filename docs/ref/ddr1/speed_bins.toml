@@ -1,0 +1,321 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79F for internal use; the specification itself is not reproduced.
+unresolved = [
+  "Bin fields: DDR333 / DDR266 / DDR200 columns of Table 11 Part A with the A / B variations of Table 12 (tCK per CL, tRRD, tWR); DDR400A / B / C columns of Part B. The DDR266A / DDR266B tRCD, tRP, tRC, tRAS are the DDR266 column.",
+  "tCK is printed per CL: DDR400 CL = 3: 5 - 7.5 ns, CL = 2.5: 5 (A) or 6 (B, C) - 12 ns, CL = 2: 7.5 - 12 ns; DDR333B CL = 2.5: 6 - 12, CL = 2: 7.5 - 12; DDR266A 2.5 / 2: 7.5 - 12; DDR266B 2.5: 7.5 - 12, 2: 10 - 12; DDR200 2.5 / 2: 10 - 12.",
+  "CL = 3 for DDR200 - DDR333 and CL = 1.5 are optional (Figure 4): CL = 3 is recorded as an optional cell with the tCK of CL = 2.5 (defined here); CL = 1.5 is not catalogued.",
+  "tRAS max is 70 us for DDR333B and DDR400 and 120 us for DDR266 and DDR200 (Table 11).",
+  "The DDR400A table header reads '2.5-3-3', DDR400B '3-3-3', DDR400C '3-4-4' (CL - tRCD - tRP); the DDR266 / DDR200 names carry no timing triple in the standard: DDR266A is a CL = 2 sort, DDR266B a CL = 2.5 sort (Table 12).",
+  "DDR200 CL = 2 and 2.5 both print 10 ns minimum (Table 12); DDR200B adds tRRD 20 ns and tWR 20 ns.",
+]
+
+[meta]
+source = "JESD79F Table 11 (Parts A, B) and Table 12"
+bins_present = ["DDR200", "DDR200B", "DDR266A", "DDR266B", "DDR333B", "DDR400A", "DDR400B", "DDR400C"]
+
+[[bin]]
+name = "DDR200"
+grade = "DDR200"
+cl_trcd_trp = "2-2-2"
+tRCD_ps = 20000
+tRP_ps = 20000
+tRC_ps = 70000
+tRAS_ps = 50000
+tRAS_max_ps = 120000000
+tRRD_ps = 15000
+tWR_ps = 15000
+src = "JESD79F Table 11 Part A (pp.50-51); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR200"
+cl_x2 = 4
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR200"
+cl_x2 = 5
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR200"
+cl_x2 = 3
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = true
+
+[[cl_cell]]
+bin = "DDR200"
+cl_x2 = 6
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = true
+
+[[bin]]
+name = "DDR200B"
+grade = "DDR200"
+cl_trcd_trp = "2-2-2"
+tRCD_ps = 20000
+tRP_ps = 20000
+tRC_ps = 70000
+tRAS_ps = 50000
+tRAS_max_ps = 120000000
+tRRD_ps = 20000
+tWR_ps = 20000
+src = "JESD79F Table 11 Part A (pp.50-51); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR200B"
+cl_x2 = 4
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR200B"
+cl_x2 = 5
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR200B"
+cl_x2 = 3
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = true
+
+[[cl_cell]]
+bin = "DDR200B"
+cl_x2 = 6
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = true
+
+[[bin]]
+name = "DDR266A"
+grade = "DDR266"
+cl_trcd_trp = "2-2-2"
+tRCD_ps = 20000
+tRP_ps = 20000
+tRC_ps = 65000
+tRAS_ps = 45000
+tRAS_max_ps = 120000000
+tRRD_ps = 15000
+tWR_ps = 15000
+src = "JESD79F Table 11 Part A (pp.50-51); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR266A"
+cl_x2 = 4
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR266A"
+cl_x2 = 5
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR266A"
+cl_x2 = 3
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = true
+
+[[cl_cell]]
+bin = "DDR266A"
+cl_x2 = 6
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = true
+
+[[bin]]
+name = "DDR266B"
+grade = "DDR266"
+cl_trcd_trp = "2.5-2-2"
+tRCD_ps = 20000
+tRP_ps = 20000
+tRC_ps = 65000
+tRAS_ps = 45000
+tRAS_max_ps = 120000000
+tRRD_ps = 15000
+tWR_ps = 15000
+src = "JESD79F Table 11 Part A (pp.50-51); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR266B"
+cl_x2 = 4
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR266B"
+cl_x2 = 5
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR266B"
+cl_x2 = 3
+tck_min_ps = 10000
+tck_max_ps = 12000
+optional = true
+
+[[cl_cell]]
+bin = "DDR266B"
+cl_x2 = 6
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = true
+
+[[bin]]
+name = "DDR333B"
+grade = "DDR333"
+cl_trcd_trp = "2.5-2-2"
+tRCD_ps = 18000
+tRP_ps = 18000
+tRC_ps = 60000
+tRAS_ps = 42000
+tRAS_max_ps = 70000000
+tRRD_ps = 12000
+tWR_ps = 15000
+src = "JESD79F Table 11 Part A (pp.50-51); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR333B"
+cl_x2 = 4
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR333B"
+cl_x2 = 5
+tck_min_ps = 6000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR333B"
+cl_x2 = 3
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = true
+
+[[cl_cell]]
+bin = "DDR333B"
+cl_x2 = 6
+tck_min_ps = 6000
+tck_max_ps = 12000
+optional = true
+
+[[bin]]
+name = "DDR400A"
+grade = "DDR400"
+cl_trcd_trp = "2.5-3-3"
+tRCD_ps = 15000
+tRP_ps = 15000
+tRC_ps = 55000
+tRAS_ps = 40000
+tRAS_max_ps = 70000000
+tRRD_ps = 10000
+tWR_ps = 15000
+src = "JESD79F Table 11 Part B (p.52); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR400A"
+cl_x2 = 4
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR400A"
+cl_x2 = 5
+tck_min_ps = 5000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR400A"
+cl_x2 = 6
+tck_min_ps = 5000
+tck_max_ps = 7500
+optional = false
+
+[[bin]]
+name = "DDR400B"
+grade = "DDR400"
+cl_trcd_trp = "3-3-3"
+tRCD_ps = 15000
+tRP_ps = 15000
+tRC_ps = 55000
+tRAS_ps = 40000
+tRAS_max_ps = 70000000
+tRRD_ps = 10000
+tWR_ps = 15000
+src = "JESD79F Table 11 Part B (p.52); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR400B"
+cl_x2 = 4
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR400B"
+cl_x2 = 5
+tck_min_ps = 6000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR400B"
+cl_x2 = 6
+tck_min_ps = 5000
+tck_max_ps = 7500
+optional = false
+
+[[bin]]
+name = "DDR400C"
+grade = "DDR400"
+cl_trcd_trp = "3-4-4"
+tRCD_ps = 18000
+tRP_ps = 18000
+tRC_ps = 60000
+tRAS_ps = 40000
+tRAS_max_ps = 70000000
+tRRD_ps = 10000
+tWR_ps = 15000
+src = "JESD79F Table 11 Part B (p.52); JESD79F Table 12 (p.53)"
+
+[[cl_cell]]
+bin = "DDR400C"
+cl_x2 = 4
+tck_min_ps = 7500
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR400C"
+cl_x2 = 5
+tck_min_ps = 6000
+tck_max_ps = 12000
+optional = false
+
+[[cl_cell]]
+bin = "DDR400C"
+cl_x2 = 6
+tck_min_ps = 5000
+tck_max_ps = 7500
+optional = false
+

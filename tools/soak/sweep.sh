@@ -5,7 +5,7 @@
 # configuration with `+SEED=<n>` for every seed, in parallel under `taskset -c $CPUS`. A run counts as PASS only with its `<FAM>: PASS` line, its
 # `<FAM> VIOLATIONS: 0` line and, where the family prints them, DEVICE-DETECTED == BFM EXPECTED-DETECTIONS; a timeout is a failure.
 # Usage: tools/soak/sweep.sh <family> <scratch dir> <seeds> [extra plusargs ...]
-#   family: ddr3 ddr4 ddr5 lpddr1 lpddr2 lpddr4 lpddr4x-nvm lpddr5 lpddr6 gddr4 gddr5 gddr5x gddr6 gddr7 hbm2 hbm3 hbm4 sphbm4
+#   family: ddr1 ddr2 ddr3 ddr4 ddr5 lpddr1 lpddr2 lpddr4 lpddr4x-nvm lpddr5 lpddr6 gddr4 gddr5 gddr5x gddr6 gddr7 hbm2 hbm3 hbm4 sphbm4
 #   seeds : N (seeds 1..N), A-B (inclusive range) or a comma list (7,11,13)
 #   extra plusargs go to every run BEFORE the configuration's own plusargs (the first occurrence of a plusarg wins, so +NTXN=100000 for a long soak
 #   overrides a configuration's +NTXN=1500)
@@ -33,6 +33,7 @@ if [ -n "${CARGO_TARGET_DIR:-}" ]; then
   export LPDDR6_CARGO_TARGET=$CARGO_TARGET_DIR GDDR6_CARGO_TARGET=$CARGO_TARGET_DIR GDDR7_CARGO_TARGET=$CARGO_TARGET_DIR HBM3_CARGO_TARGET=$CARGO_TARGET_DIR
   export LPDDR1_CARGO_TARGET=$CARGO_TARGET_DIR LPDDR2_CARGO_TARGET=$CARGO_TARGET_DIR NVM_PARAMS_TARGET=$CARGO_TARGET_DIR GDDR4_CARGO_TARGET=$CARGO_TARGET_DIR
   export GDDR5_CARGO_TARGET=$CARGO_TARGET_DIR GDDR5X_CARGO_TARGET=$CARGO_TARGET_DIR SPHBM4_CARGO_TARGET=$CARGO_TARGET_DIR
+  export DDR1_CARGO_TARGET=$CARGO_TARGET_DIR DDR2_CARGO_TARGET=$CARGO_TARGET_DIR
 fi
 
 case "$SEEDS" in
@@ -55,6 +56,18 @@ case "$FAM" in
     C="-b 1 -G NTXN=3000 -G PD_EVERY=300 -G SR_EVERY=500"
     for m in 4:DDR3-1600K 8:DDR3-800D 8:DDR3-1066F 8:DDR3-1333H 8:DDR3-1600K 8:DDR3-1866M 8:DDR3-2133N 16:DDR3-1333H 16:DDR3-1600K 16:DDR3-2133N; do
       w=${m%%:*}; b=${m##*:}; add "x${w}_${b#DDR3-}" "$w $b DIR $C"
+    done ;;
+  ddr2)
+    # as tools/ddr2/run_all.sh: width:bin:burst length:additive latency:interleave:density
+    C="-G NTXN=3000 -G PD_EVERY=300 -G SR_EVERY=500"
+    for m in 4:DDR2-800E:4:0:0:1024 8:DDR2-400B:4:0:0:512 8:DDR2-533B:8:0:0:1024 8:DDR2-667C:4:2:1:1024 8:DDR2-800C:8:3:0:2048 8:DDR2-800D:4:1:0:1024 8:DDR2-800E:8:0:1:1024 16:DDR2-667D:4:0:0:1024 16:DDR2-800D:8:5:0:2048 16:DDR2-800E:4:4:1:256; do
+      IFS=: read -r w b bl al il dens <<< "$m"; add "x${w}_${b#DDR2-}_bl${bl}_al${al}_il${il}_d${dens}" "$w $b DIR -b $bl -A $al -I $il -d $dens $C"
+    done ;;
+  ddr1)
+    # as tools/ddr1/run_all.sh: width:bin:burst length:interleave:density
+    C="-G NTXN=3000 -G PD_EVERY=300 -G SR_EVERY=500"
+    for m in DDR1_MATRIX_PLACEHOLDER; do
+      IFS=: read -r w b bl il dens <<< "$m"; add "x${w}_${b#DDR}_bl${bl}_il${il}_d${dens}" "$w $b DIR -b $bl -I $il -d $dens $C"
     done ;;
   ddr4)
     C="-b 1 -G NTXN=3000 -G PD_EVERY=700 -G SR_EVERY=1100"
@@ -194,7 +207,7 @@ CFG
       IFS=: read -r proto bl dens rate <<< "$c"
       add "p${proto}_bl${bl}_d${dens}_r${rate}" "$proto $bl $dens $rate DIR"
     done ;;
-  *) echo "unknown family $FAM (ddr3 ddr4 ddr5 lpddr1 lpddr2 lpddr4 lpddr4x-nvm lpddr5 lpddr6 gddr4 gddr5 gddr5x gddr6 gddr7 hbm2 hbm3 hbm4 sphbm4)"; exit 2 ;;
+  *) echo "unknown family $FAM (ddr1 ddr2 ddr3 ddr4 ddr5 lpddr1 lpddr2 lpddr4 lpddr4x-nvm lpddr5 lpddr6 gddr4 gddr5 gddr5x gddr6 gddr7 hbm2 hbm3 hbm4 sphbm4)"; exit 2 ;;
 esac
 FU=$(echo "$FAM" | tr a-z A-Z)
 

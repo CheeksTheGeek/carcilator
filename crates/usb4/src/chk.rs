@@ -427,11 +427,11 @@ impl Checker {
         let ddir = rev(gdir);
         // a Credit Grant for a Path the Connection Manager just tore down (a dequeue before the teardown, the grant delayed by a Link that was asleep: Table 5-11) is dropped by the
         // egress Adapter (5.3.2.1.3) and starts no obligation
-        if self.hops.get(&(link, ddir, r.hop)).is_some_and(|h| h.removed) {
-            return;
-        }
         if r.hop == 0 {
             self.link(link).first_grant_seen[dir_i(gdir)] = true;
+        }
+        if r.hop != 0 && self.hops.get(&(link, ddir, r.hop)).is_some_and(|h| h.removed) {
+            return;
         }
         let received = self.hops.get(&(link, ddir, r.hop)).map(|h| h.sent).unwrap_or(0);
         let hs = self.hops.entry((link, ddir, r.hop)).or_default();

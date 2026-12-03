@@ -19,6 +19,7 @@ pub mod phy;
 pub mod pins;
 pub mod chk;
 pub mod d2d;
+pub mod fmt2;
 pub mod ifc;
 pub mod rules;
 mod rules_since;

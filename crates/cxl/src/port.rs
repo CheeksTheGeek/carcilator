@@ -72,6 +72,9 @@ pub struct PortFaults {
     pub fec256_bit: bool,
     /// The CRC of a 256B flit is inverted: legal containment (6.2.3.2), a clean run with the containment counter positive.
     pub crc256_invert: bool,
+    /// Testbench ordering knob (not a fault): after the link layer is ready (SDS sent) this port transmits nothing for this many ps, so a peer that speaks first wins the
+    /// race deterministically (CXL-AM4 on the wire).
+    pub hold_ps: u64,
 }
 
 pub struct Port {
@@ -96,6 +99,7 @@ pub struct Port {
     pub io_tx: VecDeque<Vec<u8>>,
     pub io_rx: VecDeque<Vec<u8>>,
     prior_payload: bool,
+    link_up_t: Ps,
     owed_rx: usize,
     null_sent: bool,
     sent_cxl_flit: bool,
@@ -141,6 +145,7 @@ impl Port {
             io_tx: VecDeque::new(),
             io_rx: VecDeque::new(),
             prior_payload: false,
+            link_up_t: 0,
             owed_rx: 0,
             null_sent: false,
             sent_cxl_flit: false,
@@ -413,6 +418,7 @@ impl Port {
             }
             St::Sds => {
                 self.enqueue(1, sds_words().to_vec());
+                self.link_up_t = self.now;
                 self.st = St::Data;
                 self.am.link_ready = true;
                 self.am.now = self.now;
@@ -451,6 +457,9 @@ impl Port {
     }
 
     fn sched_data(&mut self) {
+        if self.pf.hold_ps > 0 && self.now < self.link_up_t + self.pf.hold_ps {
+            return;
+        }
         let m = self.mode.expect("mode");
         let f256 = m.flit.is_256();
         if let Some(a) = self.am.tx_almp() {

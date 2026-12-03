@@ -98,6 +98,9 @@ impl Foreign for CxlHost {
             }
         }
         // frame corruption is applied by the host side only (the monitor of that side is told which frames are corrupt)
+        if let (Dir::Dn, Some(h)) = (role, init.plusarg("CXL_HOLD=").and_then(|v| v.parse::<u64>().ok())) {
+            side.port.pf.hold_ps = h;
+        }
         if role == Dir::Dn {
             side.corrupt_up = list(init.plusarg("CXL_CORRUPT_UP="));
             side.corrupt_dn = list(init.plusarg("CXL_CORRUPT_DN="));

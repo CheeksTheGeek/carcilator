@@ -85,6 +85,8 @@ pub struct Options {
     /// Reference level of the setup base value of tIS / tDS (None = the primary level of the grade, `defined here`).
     pub is_level: Option<Level>,
     pub ds_level: Option<Level>,
+    /// The specification version (JESD79-3F by default; JESD79-3-1A.01 DDR3L and JESD79-3-2 DDR3U select their setup / hold base values, `crate::addenda`).
+    pub standard: crate::addenda::Standard,
     /// RESET# low at power-up (§3.3.1 step 1: 200 us), at a reset with stable power (§3.3.2: 100 ns), RESET# high to CKE high (500 us),
     /// CKE low before RESET# high (10 ns).
     pub reset_power_up_ps: u64,
@@ -102,6 +104,7 @@ impl Default for Options {
             optional_bin_values: false,
             is_level: None,
             ds_level: None,
+            standard: crate::addenda::Standard::Jesd79_3F,
             reset_power_up_ps: 200_000_000,
             reset_pulse_ps: 100_000,
             reset_to_cke_ps: 500_000_000,

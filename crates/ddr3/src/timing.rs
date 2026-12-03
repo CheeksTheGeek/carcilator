@@ -147,17 +147,36 @@ const LEVEL_PREF: [(&str, &str, &[Level]); 4] = [
 
 impl Timings {
     pub fn resolve(cfg: &Config) -> Timings {
-        Self::resolve_inner(cfg, None)
+        let mut t = Self::resolve_inner(cfg, None);
+        t.apply_standard(cfg);
+        t
+    }
+
+    /// The setup / hold base values of an addendum (DDR3L, DDR3U) replace those of JESD79-3F; the base specification is left untouched.
+    fn apply_standard(&mut self, cfg: &Config) {
+        let std = cfg.options.standard;
+        if std == crate::addenda::Standard::Jesd79_3F {
+            return;
+        }
+        for (long, short) in [("tIS(base)", "tIS"), ("tIH(base)", "tIH"), ("tDS(base)", "tDS"), ("tDH(base)", "tDH")] {
+            if let Some((ps, row)) = crate::addenda::base_value_ps(std, long, cfg.grade)
+                && let Some(&i) = self.index.get(short)
+            {
+                let p = &mut self.params[i];
+                p.min = Value::Time(Time::from_ps(ps, self.tck));
+                p.src = row.src;
+            }
+        }
     }
 
     /// The timings the device checks with (identical to [`Timings::resolve`] except for the one mutated limit, `mutation` feature).
     pub fn resolve_checker(cfg: &Config) -> Timings {
         #[cfg(feature = "mutation")]
-        {
-            Self::resolve_inner(cfg, crate::mutation::spec())
-        }
+        let mut t = Self::resolve_inner(cfg, crate::mutation::spec());
         #[cfg(not(feature = "mutation"))]
-        Self::resolve_inner(cfg, None)
+        let mut t = Self::resolve_inner(cfg, None);
+        t.apply_standard(cfg);
+        t
     }
 
     #[allow(unused_variables)]

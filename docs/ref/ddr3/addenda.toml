@@ -1,0 +1,218 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-3-1A.01, JESD79-3-2 and JESD79-3-3 for internal use; the specifications themselves are not reproduced.
+unresolved = [
+  "DDR3L / DDR3U give setup and hold base values per reference threshold; the model uses the primary threshold of the grade: tIS AC160 (DDR3L 800-1600) / AC135 (DDR3L-1866) / AC150 (DDR3U), tDS AC160 (DDR3L-800/1066), AC135 (DDR3L-1333/1600), AC130 (DDR3L-1866, DDR3U-1333/1600) / AC150 (DDR3U-800/1066), tIH / tDH DC90. *defined here.*",
+  "A '-' cell of the addenda tables is no value (None); the DDR3L-1866 tDS / tDH rows are given at SR = 2 V/ns, the others at 1 V/ns (the derating Tables 8-16 / 8-14 are not modelled).",
+  "DDR3L supply: 1.283 V - 1.45 V with the DC maximum not above 1.425 V (note 1); above that the DDR3 (1.5 V) parameters apply (note 2). A DDR3L device initialized for 1.35 V operation may change to 1.5 V only in reset (note 4).",
+  "A DDR3U device also supports the DDR3L (1.35 V) operation (JESD79-3-2 Table 2): 1.311 V - 1.425 V use the DDR3L parameters.",
+  "3DS: the logical-rank-to-logical-rank column timings tCCD_dlr (read after read, write after write) equal tCCD; write after read is RL + BL(otf)/2 + 2 - WL and read after write CWL + BL(fixed)/2 + tWTR (Table 9, notes 1-3: extended tZQinit / tZQCS values TBD).",
+  "3DS: tRRD_slr / tFAW_slr / tRFC_slr / tXS are the planar DDR3 values of the logical rank's density (Table 33, Table 27); tRFC_dlr applies between REF commands to different logical ranks; other commands may go to other logical ranks inside tRFC_dlr (\u00a74.5).",
+  "3DS organizations: 2 logical ranks use CS0_n / CS1_n, 4 use CS0_n .. CS3_n, 8 use CS0_n .. CS3_n plus the chip ID CID (Table 1, \u00a72.7). The model decodes one selected logical rank (one CS_n low, with CID for 8H): defined here.",
+]
+
+[meta]
+source = "JESD79-3-1A.01 (DDR3L), JESD79-3-2 (DDR3U), JESD79-3-3 (3D stacked DDR3)"
+grades = ["DDR3-800", "DDR3-1066", "DDR3-1333", "DDR3-1600", "DDR3-1866", "DDR3-2133"]
+
+[[std]]
+standard = "DDR3L"
+name = "tIS(base)"
+level = "AC160"
+values_ps = [215, 140, 80, 60, -1, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3L"
+name = "tIS(base)"
+level = "AC135"
+values_ps = [365, 290, 205, 185, 65, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3L"
+name = "tIS(base)"
+level = "AC125"
+values_ps = [-1, -1, -1, -1, 150, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3L"
+name = "tIH(base)"
+level = "DC90"
+values_ps = [285, 210, 150, 130, 110, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3L"
+name = "tDS(base)"
+level = "AC160"
+values_ps = [90, 40, -1, -1, -1, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3L"
+name = "tDS(base)"
+level = "AC135"
+values_ps = [140, 90, 45, 25, -1, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3L"
+name = "tDS(base)"
+level = "AC130"
+values_ps = [-1, -1, -1, -1, 70, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3L"
+name = "tDH(base)"
+level = "DC90"
+values_ps = [160, 110, 75, 55, 75, -1]
+src = "JESD79-3-1A.01 Table 6 (p.4) / Table 7 / Table 12"
+
+[[std]]
+standard = "DDR3U"
+name = "tIS(base)"
+level = "AC150"
+values_ps = [225, 150, 90, 70, -1, -1]
+src = "JESD79-3-2 Table 6 (p.7) / Table 7 / Table 11"
+
+[[std]]
+standard = "DDR3U"
+name = "tIS(base)"
+level = "AC130"
+values_ps = [370, 310, 215, 195, -1, -1]
+src = "JESD79-3-2 Table 6 (p.7) / Table 7 / Table 11"
+
+[[std]]
+standard = "DDR3U"
+name = "tIH(base)"
+level = "DC90"
+values_ps = [285, 210, 150, 130, -1, -1]
+src = "JESD79-3-2 Table 6 (p.7) / Table 7 / Table 11"
+
+[[std]]
+standard = "DDR3U"
+name = "tDS(base)"
+level = "AC150"
+values_ps = [100, 50, -1, -1, -1, -1]
+src = "JESD79-3-2 Table 6 (p.7) / Table 7 / Table 11"
+
+[[std]]
+standard = "DDR3U"
+name = "tDS(base)"
+level = "AC130"
+values_ps = [145, 110, 60, 40, -1, -1]
+src = "JESD79-3-2 Table 6 (p.7) / Table 7 / Table 11"
+
+[[std]]
+standard = "DDR3U"
+name = "tDH(base)"
+level = "DC90"
+values_ps = [160, 110, 75, 55, -1, -1]
+src = "JESD79-3-2 Table 6 (p.7) / Table 7 / Table 11"
+
+[[supply]]
+standard = "DDR3"
+label = "VDD/VDDQ 1.5 V operation"
+min_mv = 1425
+max_mv = 1575
+src = "JESD79-3-1A.01 Table 3 (p.2)"
+
+[[supply]]
+standard = "DDR3L"
+label = "VDD/VDDQ 1.35 V operation"
+min_mv = 1283
+max_mv = 1425
+src = "JESD79-3-1A.01 Table 2 (p.1), note 1 (the DC maximum may not exceed 1.425 V)"
+
+[[supply]]
+standard = "DDR3U"
+label = "VDD/VDDQ 1.25 V operation"
+min_mv = 1190
+max_mv = 1310
+src = "JESD79-3-2 Table 1 (p.2)"
+
+[[stack]]
+name = "tRFC_slr"
+density_gb = 2
+value = 160
+unit = "ns"
+src = "JESD79-3-3 Table 27 (p.55)"
+
+[[stack]]
+name = "tRFC_slr"
+density_gb = 4
+value = 260
+unit = "ns"
+src = "JESD79-3-3 Table 27 (p.55)"
+
+[[stack]]
+name = "tRFC_slr"
+density_gb = 8
+value = 350
+unit = "ns"
+src = "JESD79-3-3 Table 27 (p.55)"
+
+[[stack]]
+name = "tRFC_dlr"
+density_gb = 2
+value = 60
+unit = "ns"
+src = "JESD79-3-3 Table 27 (p.55)"
+
+[[stack]]
+name = "tRFC_dlr"
+density_gb = 4
+value = 90
+unit = "ns"
+src = "JESD79-3-3 Table 27 (p.55)"
+
+[[stack]]
+name = "tRFC_dlr"
+density_gb = 8
+value = 120
+unit = "ns"
+src = "JESD79-3-3 Table 27 (p.55)"
+
+[[stack]]
+name = "tRRD_dlr"
+density_gb = 0
+value = 4
+unit = "nCK"
+src = "JESD79-3-3 Table 33 (pp.63-64)"
+
+[[stack]]
+name = "tFAW_dlr"
+density_gb = 0
+value = 16
+unit = "nCK"
+src = "JESD79-3-3 Table 33 (pp.63-64)"
+
+[[stack]]
+name = "tCCD_dlr"
+density_gb = 0
+value = 4
+unit = "nCK"
+src = "JESD79-3-3 §4.4 Table 9 (p.21): tCCD even to different logical ranks"
+
+[[org]]
+logical_ranks = 2
+cs_n = 2
+cke = 1
+odt = 1
+src = "JESD79-3-3 Table 1 (p.6)"
+
+[[org]]
+logical_ranks = 4
+cs_n = 4
+cke = 1
+odt = 1
+src = "JESD79-3-3 Table 1 (p.6)"
+
+[[org]]
+logical_ranks = 8
+cs_n = 4
+cke = 1
+odt = 1
+src = "JESD79-3-3 Table 1 (p.6)"
+

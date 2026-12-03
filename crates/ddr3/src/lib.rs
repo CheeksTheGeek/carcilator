@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! JESD79-3F DDR3 SDRAM device model at the pins (docs/design/ddr3.md).
 
+pub mod addenda;
+#[rustfmt::skip]
+pub mod addenda_gen;
 pub mod burst;
 pub mod command;
 pub mod config;
@@ -19,8 +22,10 @@ pub mod pins;
 pub mod rules;
 pub mod spec;
 pub mod speedbin;
+pub mod stack;
 pub mod timing;
 
+pub use addenda::{AddRule, AddViolation, Standard};
 pub use command::{BurstSel, CaFrame, Command};
 pub use config::{CheckMode, Config, ConfigError, Density, Geometry, Options, Uninit, Width};
 pub use device::{BankState, Device, RankState};

@@ -460,7 +460,7 @@ fn a_probe_while_acquiring_is_answered_at_once() {
 /// finds no free source does nothing, and a ReleaseAck frees its source again.
 #[test]
 fn acquire_uses_source_zero_and_releases_use_the_sources_eight_to_fifteen() {
-    let mut t = Tb::new(0, 10, |c| c.n_ops = 10);
+    let mut t = Tb::new(0, 10, |c| c.n_ops = 80);
     for _ in 0..4000 {
         t.step();
         for a in t.take_a() {
@@ -475,8 +475,8 @@ fn acquire_uses_source_zero_and_releases_use_the_sources_eight_to_fifteen() {
     }
     assert!(t.c.done());
     let held: Vec<usize> = (0..10).filter(|&l| t.c.perm(l) == Perm::B).collect();
-    assert!(held.len() >= 5, "{held:?}");
-    t.c.cfg.n_ops = 10 + 40;
+    assert!(held.len() >= 9, "{held:?}");
+    t.c.cfg.n_ops = 80 + 40;
     t.c.cfg.evict_pct = 100;
     t.run(200);
     let c = t.take_c();
@@ -615,4 +615,86 @@ fn a_forwarded_access_to_a_branch_copy_is_not_performed() {
     let c = t.take_c();
     assert_eq!((c.len(), c[0].corrupt), (1, true));
     assert_eq!(t.c.stats.updates_not_performed, 1);
+}
+
+#[test]
+fn a_fresh_cache_holds_nothing_and_a_reset_clears_its_drive() {
+    let t = Tb::new(0, 3, |_| {});
+    for l in 0..3 {
+        assert_eq!((t.c.perm(l), t.c.line_data(l), t.c.dirty(l)), (Perm::N, [0; WORDS], false));
+    }
+    assert!(t.c.done());
+    let mut t = Tb::new(0, 1, |c| c.n_ops = 1);
+    t.a_ready = false;
+    t.run(4);
+    assert!(t.c.out.a.valid, "the Acquire is offered");
+    t.c.clock(true, &SOut::default());
+    assert_eq!(t.c.out, MOut::default(), "a reset clears everything the cache drives");
+}
+
+/// A ProbeAck echoes the size of the Probe (TL 8.3.3: the same size field), with data or without.
+#[test]
+fn a_probe_ack_echoes_the_size_of_the_probe() {
+    let mut t = Tb::new(1, 1, |c| {
+        c.store_pct = 100;
+        c.n_ops = 1;
+    });
+    t.run(6);
+    t.take_a();
+    t.grant_data(CAP_TOT, 0, 1, 0, &init_line(0));
+    t.run(30);
+    t.take_e();
+    t.qb.push_back(Beat { opcode: B_PROBE_BLOCK, param: CAP_TOB, size: 5, source: 4, address: BASE, mask: 0xffff, data: vec![0; 16], ..Default::default() });
+    t.run(12);
+    let c = t.take_c();
+    assert_eq!((c.len(), c[0].opcode, c[0].size), (4, C_PROBE_ACK_DATA, 5));
+    assert!(c.iter().all(|b| b.size == 5));
+    t.qb.push_back(Beat { opcode: B_PROBE_BLOCK, param: CAP_TON, size: 5, source: 4, address: BASE, mask: 0xffff, data: vec![0; 16], ..Default::default() });
+    t.run(12);
+    let c = t.take_c();
+    assert_eq!((c.len(), c[0].opcode, c[0].size), (1, C_PROBE_ACK, 5));
+}
+
+/// A forwarded read of a Trunk copy whose data disagrees with the golden is a scoreboard error of the client.
+#[test]
+fn a_forwarded_read_of_a_stale_copy_is_reported() {
+    let mut t = Tb::new(1, 1, |c| {
+        c.store_pct = 100;
+        c.n_ops = 1;
+    });
+    t.run(6);
+    t.take_a();
+    t.grant_data(CAP_TOT, 0, 1, 0, &init_line(0));
+    t.run(30);
+    t.take_e();
+    // the golden changes behind the cache's back at the word of byte 40
+    t.golden.store(0, 5, 0x1111);
+    t.qb.push_back(Beat { opcode: A_GET, size: 3, source: 5, address: BASE + 40, mask: 0xff00, data: vec![0; 16], ..Default::default() });
+    for _ in 0..8 {
+        t.step();
+    }
+    assert!(t.c.errors.iter().any(|e| e.contains("forwarded access at 0x80000028: the copy has byte") && e.contains("(stale data)")), "{:?}", t.c.errors);
+    assert_eq!(t.c.errors.len(), 1, "one report per access");
+}
+
+/// A Grant of Branch to a whole-line store's AcquirePerm stores nothing: the operation asks again (BtoT).
+#[test]
+fn a_whole_line_store_granted_only_branch_does_not_store() {
+    let mut t = Tb::new(0, 1, |c| {
+        c.storeline_pct = 100;
+        c.n_ops = 1;
+    });
+    t.run(6);
+    let a = t.take_a();
+    assert_eq!((a[0].opcode, a[0].param), (A_ACQUIRE_PERM, GROW_NTOT));
+    t.grant(CAP_TOB, a[0].source, 2, 0);
+    for _ in 0..20 {
+        t.step(); // the copy has no data: its own scoreboard reports it, which is not what is asserted here
+    }
+    assert_eq!(t.c.stats.store_lines, 0);
+    assert!(!t.c.dirty(0));
+    assert_eq!(t.c.perm(0), Perm::B);
+    let a = t.take_a();
+    assert_eq!((a.len(), a[0].opcode, a[0].param), (1, A_ACQUIRE_PERM, GROW_BTOT), "asks again from Branch");
+    assert_eq!(t.c.stats.acquire_perm, 2);
 }

@@ -20,6 +20,7 @@ struct Tb {
     got_b: Vec<Vec<Beat>>,
     got_d: Vec<Vec<Beat>>,
     errors_seen: usize,
+    hub_d_ready: bool,
 }
 
 fn tlcfg() -> TlCfg {
@@ -38,7 +39,7 @@ impl Tb {
         tweak(&mut hc);
         let mut hub = Hub::new(hc);
         hub.clock(true, &vec![MOut::default(); n_links]);
-        Tb { hub, cfg, qa: vec![VecDeque::new(); n_links], qc: vec![VecDeque::new(); n_links], qe: vec![VecDeque::new(); n_links], got_b: vec![Vec::new(); n_links], got_d: vec![Vec::new(); n_links], errors_seen: 0 }
+        Tb { hub, cfg, qa: vec![VecDeque::new(); n_links], qc: vec![VecDeque::new(); n_links], qe: vec![VecDeque::new(); n_links], got_b: vec![Vec::new(); n_links], got_d: vec![Vec::new(); n_links], errors_seen: 0, hub_d_ready: true }
     }
 
     fn step(&mut self) {
@@ -46,7 +47,7 @@ impl Tb {
         let ms: Vec<MOut> = (0..n)
             .map(|i| {
                 let ch = |q: &VecDeque<Beat>| q.front().map_or(Out::default(), |b| Out { valid: true, beat: b.clone() });
-                MOut { a: ch(&self.qa[i]), c: ch(&self.qc[i]), e: ch(&self.qe[i]), b_ready: true, d_ready: true }
+                MOut { a: ch(&self.qa[i]), c: ch(&self.qc[i]), e: ch(&self.qe[i]), b_ready: true, d_ready: self.hub_d_ready }
             })
             .collect();
         for i in 0..n {
@@ -63,7 +64,7 @@ impl Tb {
             if o.b.valid {
                 self.got_b[i].push(o.b.beat.clone());
             }
-            if o.d.valid {
+            if o.d.valid && self.hub_d_ready {
                 self.got_d[i].push(o.d.beat.clone());
             }
         }
@@ -593,5 +594,250 @@ fn an_uncached_get_without_the_probe_reads_stale_data_and_is_reported_against_th
     t.run(40);
     assert_eq!(t.hub.errors.len(), 1, "{:?}", t.hub.errors);
     assert!(t.hub.errors[0].contains("golden"), "{}", t.hub.errors[0]);
+    assert!(t.hub.fault_done);
+}
+
+/// `idle()` is false while any part of a transaction is in flight: a burst half received on A or C, a response waiting on D, an unacknowledged Grant.
+#[test]
+fn idle_is_false_while_a_burst_is_half_received_or_a_response_waits() {
+    // half of a 64-byte PutFull on channel A
+    let mut t = Tb::new(1, 1, |_| {});
+    assert!(t.hub.idle());
+    let put = |i: u8| Beat { opcode: A_PUT_FULL, size: 6, source: 2, address: addr(0), mask: 0xffff, data: vec![i; 16], ..Default::default() };
+    t.qa[0].push_back(put(1));
+    t.qa[0].push_back(put(2));
+    t.run(6);
+    assert!(!t.hub.idle(), "two of four beats received");
+    t.qa[0].push_back(put(3));
+    t.qa[0].push_back(put(4));
+    t.run(30);
+    assert!(t.hub.idle(), "executed and answered");
+    assert_eq!(t.take_d(0).len(), 1);
+    let m = t.hub.mem_line(0);
+    assert_eq!(line_bytes(&m)[16], 2, "beat 1 at offset 16");
+    // half of a ReleaseData on channel C
+    let mut t = Tb::new(1, 1, |_| {});
+    for i in 0..2u8 {
+        t.qc[0].push_back(Beat { opcode: C_RELEASE_DATA, param: PRUNE_BTON, size: 6, source: 8, address: addr(0), data: vec![i; 16], ..Default::default() });
+    }
+    t.run(6);
+    assert!(!t.hub.idle(), "two of four beats received");
+    for i in 2..4u8 {
+        t.qc[0].push_back(Beat { opcode: C_RELEASE_DATA, param: PRUNE_BTON, size: 6, source: 8, address: addr(0), data: vec![i; 16], ..Default::default() });
+    }
+    t.run(20);
+    assert!(t.hub.idle());
+    // a ReleaseAck that the master does not take yet (d_ready low) keeps the hub busy
+    let mut t = Tb::new(1, 1, |_| {});
+    t.hub_d_ready = false;
+    t.c_nodata(0, C_RELEASE, PRUNE_BTON, 8, addr(0));
+    t.run(10);
+    assert!(!t.hub.idle(), "the ReleaseAck is pending on D");
+    t.hub_d_ready = true;
+    t.run(10);
+    assert!(t.hub.idle());
+    assert_eq!(t.take_d(0).len(), 1);
+}
+
+/// With `agents_per_link` 2 and `agent_shift` 32 or more the source is not split (every source belongs to agent 0 of the link); with the shift 31 the top
+/// bit of the source selects the agent, and a probe of agent 1 carries that bit.
+#[test]
+fn the_agent_shift_decides_whether_the_source_is_split() {
+    for shift in [32u32, 33, 63] {
+        let mut t = Tb::new(1, 1, |h| {
+            h.agents_per_link = 2;
+            h.agent_shift = shift;
+        });
+        t.a(0, A_ACQUIRE_BLOCK, GROW_NTOT, 6, 0xf, addr(0));
+        t.run(40);
+        assert_eq!(t.take_d(0)[0].source, 0xf);
+        assert_eq!((t.hub.dir_perm(0, 0), t.hub.dir_perm(0, 1)), (Perm::T, Perm::N), "shift {shift}: the source is not split");
+    }
+    let mut t = Tb::new(1, 1, |h| {
+        h.agents_per_link = 2;
+        h.agent_shift = 31;
+    });
+    t.a(0, A_ACQUIRE_BLOCK, GROW_NTOT, 6, 3, addr(0));
+    t.run(40);
+    t.take_d(0);
+    t.e(0, 0);
+    t.run(5);
+    assert_eq!((t.hub.dir_perm(0, 0), t.hub.dir_perm(0, 1)), (Perm::T, Perm::N));
+    // agent 1: source with the top bit set; it reads, so agent 0 is probed (its source has the top bit clear)
+    t.a(0, A_ACQUIRE_BLOCK, GROW_NTOB, 6, (1 << 31) | 3, addr(0));
+    t.run(40);
+    let b = t.take_b(0);
+    assert_eq!(b.len(), 1);
+    assert_eq!(b[0].source, 0);
+    t.c_nodata(0, C_PROBE_ACK, PRUNE_TTOB, 0, addr(0));
+    t.run(40);
+    let d = t.take_d(0);
+    assert_eq!(d[0].source, (1 << 31) | 3);
+    t.e(0, 0);
+    t.run(5);
+    assert_eq!((t.hub.dir_perm(0, 0), t.hub.dir_perm(0, 1)), (Perm::B, Perm::B));
+    // agent 1 writes: agent 0 is probed to None; then agent 0 writes: agent 1 is probed, with the top bit in the source of the probe
+    t.a(0, A_ACQUIRE_PERM, GROW_BTOT, 6, (1 << 31) | 4, addr(0));
+    t.run(40);
+    assert_eq!(t.take_b(0)[0].source, 0);
+    t.c_nodata(0, C_PROBE_ACK, PRUNE_BTON, 0, addr(0));
+    t.run(40);
+    t.take_d(0);
+    t.e(0, 0);
+    t.run(5);
+    t.a(0, A_ACQUIRE_BLOCK, GROW_NTOT, 6, 5, addr(0));
+    t.run(40);
+    let b = t.take_b(0);
+    assert_eq!(b[0].source, 1 << 31, "the probe of agent 1 carries its number in the top bit");
+}
+
+/// An uncached-only system: every access starts a transaction; two accesses to different blocks are active together.
+#[test]
+fn uncached_accesses_alone_count_in_the_activity_statistics() {
+    let mut t = Tb::new(1, 2, |_| {});
+    t.a(0, A_GET, 0, 3, 1, addr(0));
+    t.run(30);
+    assert_eq!(t.take_d(0).len(), 1);
+    assert_eq!((t.hub.stats.accesses, t.hub.stats.max_active), (1, 1));
+    assert_eq!(t.hub.stats.probed_for_access, 0, "no cache holds the block");
+    // two accesses accepted together are both active
+    let mut t = Tb::new(2, 2, |_| {});
+    t.hub_d_ready = false;
+    t.a(0, A_GET, 0, 3, 1, addr(0));
+    t.a(1, A_GET, 0, 3, 2, addr(1));
+    t.run(10);
+    assert_eq!(t.hub.stats.max_active, 2);
+    assert_eq!(t.hub.stats.accesses, 2);
+}
+
+/// The injected faults of the hub (once, after `arm_fault`): StaleData drops the first dirty ProbeAckData (of the agent `fault_agent`, when given),
+/// MissingProbe skips exactly one holder of a write.
+#[test]
+fn stale_data_fault_drops_one_probe_ack_data_of_the_selected_agent() {
+    for fault_agent in [None, Some(0usize), Some(1usize)] {
+        let mut t = Tb::new(2, 1, |h| {
+            h.fault = Some(HubFault::StaleData);
+            h.fault_agent = fault_agent;
+        });
+        t.hub.arm_fault();
+        t.a(0, A_ACQUIRE_BLOCK, GROW_NTOT, 6, 1, addr(0));
+        t.run(30);
+        t.take_d(0);
+        t.e(0, 0);
+        t.run(5);
+        t.a(1, A_ACQUIRE_BLOCK, GROW_NTOB, 6, 2, addr(0));
+        t.run(30);
+        t.take_b(0);
+        let mut dirty = init_line(0);
+        dirty[0] ^= 1;
+        t.c_data(0, C_PROBE_ACK_DATA, PRUNE_TTOB, 0, addr(0), &dirty);
+        t.run(40);
+        let d = t.take_d(1);
+        let dropped = fault_agent.is_none_or(|a| a == 0);
+        assert_eq!(t.hub.fault_done, dropped, "agent {fault_agent:?}");
+        assert_eq!(t.hub.mem_line(0), if dropped { init_line(0) } else { dirty });
+        assert_eq!(data_of(&d), line_of(&if dropped { init_line(0) } else { dirty }), "the next Grant carries what the memory holds");
+    }
+    // without arm_fault nothing is dropped
+    let mut t = Tb::new(2, 1, |h| h.fault = Some(HubFault::StaleData));
+    t.a(0, A_ACQUIRE_BLOCK, GROW_NTOT, 6, 1, addr(0));
+    t.run(30);
+    t.take_d(0);
+    t.e(0, 0);
+    t.run(5);
+    t.a(1, A_ACQUIRE_BLOCK, GROW_NTOB, 6, 2, addr(0));
+    t.run(30);
+    t.take_b(0);
+    let mut dirty = init_line(0);
+    dirty[0] ^= 1;
+    t.c_data(0, C_PROBE_ACK_DATA, PRUNE_TTOB, 0, addr(0), &dirty);
+    t.run(40);
+    assert_eq!(t.hub.mem_line(0), dirty);
+    assert!(!t.hub.fault_done);
+}
+
+#[test]
+fn missing_probe_fault_skips_exactly_one_holder() {
+    let mut t = Tb::new(3, 1, |h| h.fault = Some(HubFault::MissingProbe));
+    // agents 0 and 1 hold Branch
+    t.a(0, A_ACQUIRE_BLOCK, GROW_NTOB, 6, 1, addr(0));
+    t.run(30);
+    t.take_d(0);
+    t.e(0, 0);
+    t.run(5);
+    t.a(1, A_ACQUIRE_BLOCK, GROW_NTOB, 6, 2, addr(0));
+    t.run(40);
+    t.take_d(1);
+    t.take_b(0);
+    t.c_nodata(0, C_PROBE_ACK, REPORT_BTOB, 0, addr(0));
+    t.run(30);
+    t.e(1, 0);
+    t.run(10);
+    let held = (t.hub.dir_perm(0, 0), t.hub.dir_perm(0, 1));
+    assert!(held.0 != Perm::N && held.1 != Perm::N, "{held:?}");
+    t.hub.arm_fault();
+    t.take_b(0);
+    t.take_b(1);
+    t.a(2, A_ACQUIRE_BLOCK, GROW_NTOT, 6, 3, addr(0));
+    t.run(40);
+    let (b0, b1) = (t.take_b(0), t.take_b(1));
+    assert_eq!(b0.len() + b1.len(), 1, "one of the two holders is not probed: {b0:?} {b1:?}");
+    assert!(t.hub.fault_done);
+    assert_eq!(t.hub.stats.probes - 1 /* the probe of the first reader */, 1);
+}
+
+/// A forwarded Get of a whole block (four beats) answered with one beat while the owner performs it: the hub reports it and answers with the beats it has,
+/// the rest zero.
+#[test]
+fn a_short_answer_to_a_forwarded_block_get_is_padded_with_zero_beats() {
+    let mut t = Tb::new(2, 1, |h| h.fwd_pct = 100);
+    t.errors_seen = 1;
+    t.a(0, A_ACQUIRE_BLOCK, GROW_NTOT, 6, 1, addr(0));
+    t.run(30);
+    t.take_d(0);
+    t.e(0, 0);
+    t.run(5);
+    t.a(1, A_GET, 0, 6, 2, addr(0));
+    t.run(30);
+    t.take_b(0);
+    // the answer's own size field says one beat (size 3): the message is complete after it
+    t.qc[0].push_back(Beat { opcode: C_ACCESS_ACK_DATA, size: 3, source: 0, address: addr(0), data: vec![0x77; 16], ..Default::default() });
+    t.run(30);
+    assert_eq!(t.hub.errors.len(), 1, "{:?}", t.hub.errors);
+    assert!(t.hub.errors[0].contains("answered a forwarded access with 1 beats (expected 4), corrupt=false"), "{:?}", t.hub.errors);
+    let d = t.take_d(1);
+    assert_eq!(d.len(), 4);
+    assert_eq!(d[0].data, vec![0x77; 16]);
+    for b in &d[1..] {
+        assert_eq!(b.data, vec![0; 16]);
+    }
+}
+
+/// The scoreboard line of the hub when an uncached write finds a cached copy that was not invalidated is the golden's: a write executed without the
+/// probe (injected) leaves the cached copy, and a later uncached read of the same block disagrees with the golden.
+#[test]
+fn a_uncached_write_without_probe_is_executed_on_the_memory_directly() {
+    let g = Golden::new(1, 1);
+    let mut hc = HubCfg::new(tlcfg(), 2, 1);
+    hc.valid_pct = 100;
+    hc.ready_pct = 100;
+    hc.fault = Some(HubFault::UncachedWriteNoProbe);
+    let mut t = Tb::new(2, 1, |_| {});
+    t.hub = Hub::new(hc).with_golden(g.clone());
+    t.hub.clock(true, &vec![MOut::default(); 2]);
+    t.hub.arm_fault();
+    t.a(0, A_ACQUIRE_BLOCK, GROW_NTOB, 6, 1, addr(0));
+    t.run(30);
+    t.take_d(0);
+    t.e(0, 0);
+    t.run(5);
+    let mut put = Beat { opcode: A_PUT_FULL, size: 3, source: 4, address: addr(0), mask: 0x00ff, data: vec![0; 16], ..Default::default() };
+    put.data[..8].copy_from_slice(&0x42u64.to_le_bytes());
+    t.qa[1].push_back(put);
+    t.run(30);
+    assert!(t.take_b(0).is_empty(), "no probe of the holder");
+    assert_eq!(t.hub.mem_line(0)[0], 0x42);
+    assert_eq!(t.take_d(1)[0].opcode, D_ACCESS_ACK);
+    assert_ne!(t.hub.dir_perm(0, 0), Perm::N, "the holder keeps its (now stale) copy");
     assert!(t.hub.fault_done);
 }

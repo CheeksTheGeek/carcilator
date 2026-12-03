@@ -412,3 +412,40 @@ fn a_silent_hub_ends_in_the_checker_timeout_of_5000_cycles() {
     assert_eq!(t.len(), 1, "{:?}", r.violations);
     assert!(t[0].1.msg.contains("5000 cycles"), "{}", t[0].1.msg);
 }
+
+/// The end-of-run check reports a directory that disagrees with a client: a Release the client never sent is injected into the hub after the run.
+#[test]
+fn flush_check_reports_a_directory_that_disagrees_with_a_client() {
+    let mut s = finished_system();
+    let holder = (0..3).find(|&c| s.caches[c].perm(0) == tilelink::Perm::T).unwrap();
+    assert!(s.flush_check().is_empty());
+    let rel = tilelink::Beat { opcode: tilelink::C_RELEASE, param: tilelink::PRUNE_TTON, size: 6, source: 8, address: 0x8000_0000, data: vec![0; 16], ..Default::default() };
+    let n = s.caches.len();
+    for _ in 0..200 {
+        let mut ms = vec![tilelink::MOut::default(); n];
+        ms[holder].c = tilelink::Out { valid: true, beat: rel.clone() };
+        let accepted = s.hub.outs[holder].c_ready;
+        s.hub.clock(false, &ms);
+        if accepted {
+            break;
+        }
+    }
+    for _ in 0..10 {
+        s.hub.clock(false, &vec![tilelink::MOut::default(); n]);
+    }
+    assert_eq!(s.hub.dir_perm(0, holder), tilelink::Perm::N);
+    let e = s.flush_check();
+    assert!(e.contains(&format!("line 0: directory has client {holder} as N, the client is T")), "{e:?}");
+}
+
+/// The uncached masters of a system always use 4 source bits (16 sources), whatever the caches' link was configured with.
+#[test]
+fn uncached_masters_keep_four_source_bits() {
+    let mut cfg = SysCfg::new(16, 1, 2, 3);
+    cfg.n_uncached = 1;
+    cfg.cfg.source_bits = 6;
+    let s = TlSystem::new(cfg);
+    assert_eq!(s.masters[0].cfg.cfg.source_bits, 4);
+    assert_eq!(s.caches[0].cfg.cfg.source_bits, 6);
+    assert_eq!(s.hub.cfg.cfg.source_bits, 6);
+}

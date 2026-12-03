@@ -49,7 +49,7 @@ FILE_FAST = {
     "crates/tilelink/src/hub.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
     "crates/tilelink/src/sys.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
     "crates/tilelink/src/topo.rs": "--lib --test tl_xbar_logic --test tl_coh_logic --test tl_net --test tl_coherent --test tl_uncached",
-    "crates/tilelink/src/net.rs": "--lib --test tl_xbar_logic --test tl_net",
+    "crates/tilelink/src/net.rs": "--lib --test tl_net_logic --test tl_xbar_logic --test tl_net",
     "crates/amba/src/ace.rs": "--lib --test ace_chk_logic --test ace_replay_logic --test ace_coh_logic --test ace_system --test ace_pins --test ace_rules",
     "crates/amba/src/ace_sys.rs": "--lib --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
     "crates/amba/src/ace_pin.rs": "--lib --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
@@ -65,7 +65,7 @@ FILE_FAST = {
 PASS1 = {
     "tilelink": "--test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_coh_logic",
     "crates/tilelink/src/topo.rs": "--test tl_xbar_logic --test tl_coh_logic",
-    "crates/tilelink/src/net.rs": "--test tl_xbar_logic",
+    "crates/tilelink/src/net.rs": "--test tl_net_logic --test tl_xbar_logic",
     "crates/amba/src/ace.rs": "--test ace_chk_logic --test ace_replay_logic",
     "ace": "--test ace_coh_logic --test ace_replay_logic",
     "crates/amba/src/chi.rs": "--test chi_chk_logic --test chi_replay_logic",

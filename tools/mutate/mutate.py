@@ -255,6 +255,9 @@ def main():
     ap.add_argument("--region", action="append", default=[], help="file:first-last[:name]: token mutants over a line range (checks not reached through an emit call)")
     ap.add_argument("--subdir", default="", help="run cargo in this directory of the tree (a crate outside the workspace, e.g. crates/pcie4-carc)")
     ap.add_argument("--filter", default="", help="regex on the mutant id")
+    ap.add_argument("--stage1", default="", help="'file-substring=testbin,testbin;...': a mutant of such a file is first run through these test binaries only (cargo --test NAME); only when they all pass the whole suite runs")
+    ap.add_argument("--stage1-only", action="store_true", help="a mutant that passes its stage 1 tests is reported SURVIVED1 and the whole suite does not run (to find the survivors fast; rerun them without this flag with --only)")
+    ap.add_argument("--no-baseline", action="store_true", help="the baseline of each worker only builds the tests (the suite is known to pass on this tree)")
     a = ap.parse_args()
     allm = []
     for r in a.region:
@@ -265,7 +268,7 @@ def main():
         allm += gen_file(f, open(os.path.join(ROOT, f)).read())
     if a.filter: allm = [m for m in allm if re.search(a.filter, m.id)]
     if a.only:
-        keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[7:8] in (["SURVIVED"], ["TIMEOUT"])}
+        keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[7:8] in (["SURVIVED"], ["TIMEOUT"], ["SURVIVED1"])}
         allm = [m for m in allm if m.id in keep]
     if a.new_only:
         done = {l.split("\t")[0] for l in open(a.new_only)}
@@ -290,10 +293,13 @@ def main():
         d = prep(w)
         env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{tag}{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1")
         os.makedirs(env["TMPDIR"], exist_ok=True)
+        if os.environ.get("MUT_RUNNER"):
+            # every test binary runs under this wrapper (e.g. "prlimit --as=8589934592 -- timeout 1200"): a binary killed by the cap or the timeout is a failing run, i.e. the mutant is killed
+            env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER"] = os.environ["MUT_RUNNER"]
         core = cores[w % len(cores)]
         cmd = ["taskset", "-c", core, "cargo", "test", "-j2", "-p", a.pkg] + a.cargo_args.split()
         wd = os.path.join(d, a.subdir)
-        rc, out, _ = run(cmd, wd, env, 3600)
+        rc, out, _ = run(cmd + (["--no-run"] if a.no_baseline else []), wd, env, 3600)
         if rc != 0:
             print(f"worker {w}: baseline FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:
@@ -306,7 +312,21 @@ def main():
             open(fp, "w").write("\n".join(lines))
             try:
                 t0 = time.time()
-                rc, out, to = run(cmd, wd, env, a.timeout)
+                cmd1 = None
+                for ent in a.stage1.split(";"):
+                    if "=" in ent and ent.split("=")[0] in m.file:
+                        cmd1 = cmd + sum([["--test", t] for t in ent.split("=")[1].split(",")], [])
+                if cmd1:
+                    rc, out, to = run(cmd1, wd, env, a.timeout)
+                    if rc == 0 and not to and a.stage1_only:
+                        st, k = "SURVIVED1", ""
+                        with lock:
+                            outf.write("\t".join([m.id, m.file, str(m.l0 + 1), m.kind, ",".join(sorted(m.rules)), m.orig.replace("\t", " ")[:80], m.new, st, k]) + "\n"); outf.flush()
+                        continue
+                    if rc == 0 and not to:
+                        rc, out, to = run(cmd, wd, env, a.timeout)
+                else:
+                    rc, out, to = run(cmd, wd, env, a.timeout)
             finally:
                 open(fp, "w").write(orig)
             if to: st, k = "TIMEOUT", ""

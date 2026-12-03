@@ -294,6 +294,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "usb4-ll"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "usbhc"
 version = "0.1.0"
 dependencies = [

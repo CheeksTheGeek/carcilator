@@ -84,7 +84,7 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::HprotInvalid, "AD-6", "C 3.9 Table 3-7, 2.2"),
     (Rule::WaitTransChange, "WT-1", "C 3.7.1"),
     (Rule::WaitAddrChange, "WT-2", "C 3.7.2"),
-    (Rule::WaitCtlChange, "WT-3", "C 3.7, 11.2 (derived for control signals)"),
+    (Rule::WaitCtlChange, "WT-3", "C 3.7, 11.2 (derived for the control signals; HAUSER is literal, C 11.2)"),
     (Rule::WdataUnstable, "WT-4", "C 6.1.1, 3.5, 11.2"),
     (Rule::ErrorSingleCycle, "RS-1", "C 5.1.3"),
     (Rule::ErrorIncomplete, "RS-2", "C 5.1.3"),
@@ -197,8 +197,6 @@ pub struct Checker {
     pub violations: Vec<Violation>,
     pub stats: Stats,
     cycle: u64,
-    in_reset: bool,
-    seen_reset: bool,
     prev: Option<(AhbM, AhbS)>,
     burst: Option<Burst>,
     dp: Option<Xfer>,
@@ -210,7 +208,7 @@ pub struct Checker {
 
 impl Checker {
     pub fn new(cfg: AhbCfg) -> Self {
-        Checker { cfg, violations: Vec::new(), stats: Stats::default(), cycle: 0, in_reset: true, seen_reset: false, prev: None, burst: None, dp: None, resv: Vec::new(), lock: None, stall: 0, cfg_checked: false }
+        Checker { cfg, violations: Vec::new(), stats: Stats::default(), cycle: 0, prev: None, burst: None, dp: None, resv: Vec::new(), lock: None, stall: 0, cfg_checked: false }
     }
 
     pub fn cfg(&self) -> &AhbCfg {
@@ -268,13 +266,9 @@ impl Checker {
             if !s.hready {
                 self.v(Rule::ReadyLowInReset, "HREADY LOW during reset");
             }
-            self.in_reset = true;
-            self.seen_reset = true;
             self.reset_state();
             return;
         }
-        self.in_reset = false;
-        let _ = self.seen_reset;
         if x.trans {
             self.v(Rule::XTrans, "HTRANS is X/Z");
         }

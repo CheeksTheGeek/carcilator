@@ -23,13 +23,17 @@ def sv_case(rows):
     return '\n'.join("          %d: am_m = 24'h%s%s%s;" % (i, r[2], r[1], r[0]) for i, r in enumerate(rows))
 
 
-tpl = (ROOT / 'tools/eth/eth_ml_tx.sv.tpl').read_text()
-out = tpl.replace('@AM100@', sv_case(table('AM100'))).replace('@AM40@', sv_case(table('AM40')))
-dst = ROOT / 'rtl/eth_ref/eth_ml_tx.sv'
-if '--check' in sys.argv:
-    if not dst.exists() or dst.read_text() != out:
-        print('rtl/eth_ref/eth_ml_tx.sv is out of date: run tools/eth/gen_ml.py')
-        sys.exit(1)
-    print('eth_ml_tx.sv is current')
-else:
-    dst.write_text(out)
+bad = False
+for name in ('eth_ml_tx', 'eth_ml_rx'):
+    tpl = (ROOT / f'tools/eth/{name}.sv.tpl').read_text()
+    out = tpl.replace('@AM100@', sv_case(table('AM100'))).replace('@AM40@', sv_case(table('AM40')))
+    dst = ROOT / f'rtl/eth_ref/{name}.sv'
+    if '--check' in sys.argv:
+        if not dst.exists() or dst.read_text() != out:
+            print(f'rtl/eth_ref/{name}.sv is out of date: run tools/eth/gen_ml.py')
+            bad = True
+        else:
+            print(f'{name}.sv is current')
+    else:
+        dst.write_text(out)
+sys.exit(1 if bad else 0)

@@ -3,7 +3,7 @@
 //! `tests/*.rs` (the per-layer test files iterate `ALL` of their enums) and `tools/eth/run_all.sh` catches the injectable ones under Carcilator.
 //! `ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue` regenerates the file from the enums (review the diff).
 
-use eth::rules::{AnRule, EeeRule, FecRule, GmiiRule, MacRule, MdioRule, MergeRule, MiiRule, MlRule, Pcs119Rule, PcsRule, PdelayRule, PinRule, PtpRule, Rs25Rule, RsRule, TrainRule, XgmiiRule};
+use eth::rules::{AnRule, EeeRule, FecRule, GmiiRule, MacRule, MdioRule, MergeRule, MiiRule, MlRule, Pcs119Rule, PcsRule, PdelayRule, PinRule, PtpRule, Rs25Rule, RsRule, Train136Rule, TrainRule, XgmiiRule};
 
 struct Row {
     id: &'static str,
@@ -36,6 +36,7 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("PTP peer delay", "IEEE 1588-2019 peer delay mechanism (`eth::rules::PdelayRule`, `eth::pdelay`).", rows!(PdelayRule)),
         ("Auto-negotiation", "Backplane auto-negotiation (Clause 73): DME pages, link codewords, resolution, arbitration (`eth::rules::AnRule`, `eth::an`).", rows!(AnRule)),
         ("Link training", "10GBASE-KR link training (Clause 72.6.10): frame, control channel, coefficient update protocol, lock and training diagrams (`eth::rules::TrainRule`, `eth::train`).", rows!(TrainRule)),
+        ("PAM4 link training", "PAM4 link training (Clause 136.8.11, variant 162.8.11 / 163.8.11): training frame, PRBS13 patterns, control and status fields, request / status handshake, coefficient update, frame lock and PMD control diagrams with their timers (`eth::rules::Train136Rule`, `eth::train136`).", rows!(Train136Rule)),
         ("PCS 200G / 400G / 800G", "200GBASE-R / 400GBASE-R PCS lanes (Clause 119) and each flow of 800GBASE-R (Clause 172): marker group, PRBS9 pad, RS(544,514), interleaving (`eth::rules::Pcs119Rule`, `eth::pcs119`).", rows!(Pcs119Rule)),
         ("Pins", "Four-state pin check shared by every monitor (`eth::rules::PinRule`).", rows!(PinRule)),
     ]

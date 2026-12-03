@@ -40,13 +40,15 @@ pub struct Sched {
     pub pa: Vec<Row>,
     pub pb: Vec<Row>,
     pub pm: Vec<Row>,
+    /// the peer delay rows of both stations ([DA] then [DB])
+    pub pd: Vec<Row>,
     /// `+SEED=n` of the run: changes the payload octets (the SystemVerilog references read the same plusarg).
     pub seed: usize,
 }
 
 impl Sched {
     pub fn load() -> Sched {
-        let (mut a, mut b, mut pa, mut pb, mut pm) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut a, mut b, mut pa, mut pb, mut pm, mut pd) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut cur = &mut a;
         for line in TEXT.lines() {
             let l = line.trim();
@@ -59,6 +61,7 @@ impl Sched {
                 "[PA]" => cur = &mut pa,
                 "[PB]" => cur = &mut pb,
                 "[PM]" => cur = &mut pm,
+                "[DA]" | "[DB]" => cur = &mut pd,
                 _ => {
                     let f: Vec<&str> = l.split_whitespace().collect();
                     assert_eq!(f.len(), 4, "sched.txt: bad row `{l}`");
@@ -66,7 +69,7 @@ impl Sched {
                 }
             }
         }
-        Sched { a, b, pa, pb, pm, seed: 0 }
+        Sched { a, b, pa, pb, pm, pd, seed: 0 }
     }
 
     pub fn with_seed(mut self, seed: usize) -> Sched {

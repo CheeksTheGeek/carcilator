@@ -34,8 +34,18 @@ pub fn type_high_nibble(low: u8) -> Option<u8> {
     T.iter().find(|&&t| t & 0xF == low).map(|&t| t >> 4)
 }
 
-/// Transcode four blocks to a 257-bit block (scrambled header bits included).
+/// Transcode four blocks to a 257-bit block (scrambled header bits included): the transcoder of 91.5.2.5.
 pub fn encode(blocks: &[Block; 4]) -> [u8; 257] {
+    encode_with(blocks, true)
+}
+
+/// The transcoder of 119.2.4.2 (and 172.2.4.4): "differs from that described in 91.5.2.5, there is no scrambling of the first 5 bits since this clause scrambles the complete
+/// 257-bit blocks after transcoding"; its input are the unscrambled 66-bit blocks.
+pub fn encode_119(blocks: &[Block; 4]) -> [u8; 257] {
+    encode_with(blocks, false)
+}
+
+fn encode_with(blocks: &[Block; 4], scramble_first_five: bool) -> [u8; 257] {
     let coded: Vec<[u8; 66]> = blocks.iter().map(block_bits).collect();
     let mut x = [0u8; 257];
     let all_data = coded.iter().all(|c| c[0] == 0 && c[1] == 1);
@@ -75,10 +85,48 @@ pub fn encode(blocks: &[Block; 4]) -> [u8; 257] {
         }
     }
     let x0 = x;
-    for i in 0..5 {
-        x[i] = x0[i] ^ x0[8 + i];
+    if scramble_first_five {
+        for i in 0..5 {
+            x[i] = x0[i] ^ x0[8 + i];
+        }
     }
     x
+}
+
+/// The reverse transcoder of 119.2.5.7: the four blocks of a 257-bit block (header bit 0 = 1: four data blocks; else the sync header bits <4:1> say which blocks are control blocks,
+/// the omitted second nibble of the block type of the first control block is restored from its first nibble).
+pub fn decode_119(rx: &[u8; 257]) -> [Block; 4] {
+    let mut coded = [[0u8; 66]; 4];
+    if rx[0] == 1 {
+        for j in 0..4 {
+            coded[j][1] = 1;
+            for i in 0..64 {
+                coded[j][2 + i] = rx[64 * j + 1 + i];
+            }
+        }
+    } else {
+        let c = (0..4).find(|&j| rx[j + 1] == 0).unwrap_or(0);
+        let mut p = [0u8; 256];
+        for m in 0..(64 * c + 4) {
+            p[m] = rx[5 + m];
+        }
+        for m in 0..(256 - (64 * c + 8)) {
+            p[64 * c + 8 + m] = rx[64 * c + 9 + m];
+        }
+        let low = p[64 * c] | p[64 * c + 1] << 1 | p[64 * c + 2] << 2 | p[64 * c + 3] << 3;
+        let high = type_high_nibble(low).unwrap_or(0);
+        for i in 0..4 {
+            p[64 * c + 4 + i] = high >> i & 1;
+        }
+        for j in 0..4 {
+            coded[j][0] = u8::from(rx[j + 1] == 0);
+            coded[j][1] = rx[j + 1];
+            for i in 0..64 {
+                coded[j][2 + i] = p[64 * j + i];
+            }
+        }
+    }
+    [bits_block(&coded[0]), bits_block(&coded[1]), bits_block(&coded[2]), bits_block(&coded[3])]
 }
 
 /// The receive transcoder: keeps the last block of the previous group (the scrambler history of the block type nibble).

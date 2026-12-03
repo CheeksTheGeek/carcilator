@@ -12,6 +12,7 @@
 module eth_mac #(
   parameter integer STA = 0,
   parameter integer PTPK = 0,         // 1: the PTP schedule (sections [PA] / [PB] of tools/eth/sched.txt)
+  parameter integer PDK = 0,          // 1: the peer delay schedule (sections [DA] / [DB]): A requests, B responds (+PDM: one-step, two-step Option A / B); A reports the meanLinkDelay it computes
   parameter integer DIC = 0,          // 1: align Start by inserting / deleting idles with the Deficit Idle Count (46.3.1.4 method 2); 0: always insert idles (method 1)
   parameter integer START_DELAY = 40  // columns of idle before the first frame
 ) (
@@ -26,7 +27,9 @@ module eth_mac #(
   output logic [31:0] sent,
   output logic [31:0] rcvd,
   output logic [31:0] rx_bad,
-  output logic [31:0] held
+  output logic [31:0] held,
+  output logic [63:0] mld,
+  output logic [31:0] mld_n
 );
   `include "eth_sched.svh"
   `include "eth_frame.svh"
@@ -58,9 +61,22 @@ module eth_mac #(
   reg ctl;
   integer rlt, ropc;
   longint unsigned rx_t0;
+  // the requester's side of the peer delay mechanism (11.4.2 d): t4, the response fields, the turnaround the messages tell
+  longint unsigned pd_t4;
+  longint signed pd_turn, pd_corr_r, pd_corr_f, pd_rec_ps, pd_org_ps, pd_m;
+  reg pd_two, pd_rec_set, pd_done;
+
+  // a correctionField (ns x 2^16) in ps, rounded to the nearest
+  function automatic longint signed corr_ps(input longint signed c);
+    begin
+      if (c >= 0) corr_ps = (c * 1000 + 32768) / 65536;
+      else corr_ps = -(((-c) * 1000 + 32768) / 65536);
+    end
+  endfunction
 
   initial begin
-    sched_load(PTPK != 0 ? 2 + STA : STA);
+    sched_load(PDK != 0 ? 5 + STA : (PTPK != 0 ? 2 + STA : STA));
+    mld = 64'd0; mld_n = 32'd0; pd_t4 = 0; pd_turn = 0; pd_two = 1'b0; pd_rec_set = 1'b0; pd_rec_ps = 0; pd_corr_r = 0;
     st = 0; nxt = 0; pos = 0; ifg = 100; dic = 0; cyc = 0; armed = 0; need_gap = 0;
     pause_end = 0; held_n = 0; rin = 0; rn = 0; job_valid = 1'b0; sync_ts = 0; job_ts = 0; rj_ts = 0; job_seq = 0; job_port = 0; rx_t0 = 0;
     for (k = 0; k < 8; k = k + 1) pfc_end[k] = 0;
@@ -91,7 +107,30 @@ module eth_mac #(
               rlt = {rb[7 + 12], rb[7 + 13]};
               ropc = {rb[7 + 14], rb[7 + 15]};
               // a PTP Delay_Req (messageType 1): note its sequenceId, source port identity and the time its timestamp point (the octet after the SFD) passed here
-              if (rlt == 16'h88F7 && (rb[21] & 8'h0F) == 8'h01) begin
+              // a peer delay response at the requester: t4 is the timestamp point of the Pdelay_Resp; one-step, the turnaround is its correctionField; two-step, the Follow_Up completes it
+              if (PDK != 0 && STA == 0 && rlt == 16'h88F7 && ((rb[21] & 8'h0F) == 8'h03 || (rb[21] & 8'h0F) == 8'h0A)) begin
+                pd_done = 1'b0;
+                if ((rb[21] & 8'h0F) == 8'h03) begin
+                  pd_t4 = rx_t0 + 8 * 800;
+                  pd_two = (rb[27] >> 1) & 1;
+                  pd_corr_r = {rb[29], rb[30], rb[31], rb[32], rb[33], rb[34], rb[35], rb[36]};
+                  pd_rec_ps = ({rb[55], rb[56], rb[57], rb[58], rb[59], rb[60]} * 64'd1000000000000) + ({rb[61], rb[62], rb[63], rb[64]} * 64'd1000);
+                  pd_rec_set = (pd_rec_ps != 0);
+                  if (!pd_two) begin pd_turn = corr_ps(pd_corr_r); pd_done = 1'b1; end
+                end else begin
+                  pd_corr_f = {rb[29], rb[30], rb[31], rb[32], rb[33], rb[34], rb[35], rb[36]};
+                  pd_org_ps = ({rb[55], rb[56], rb[57], rb[58], rb[59], rb[60]} * 64'd1000000000000) + ({rb[61], rb[62], rb[63], rb[64]} * 64'd1000);
+                  if (!pd_rec_set) pd_turn = corr_ps(pd_corr_r) + corr_ps(pd_corr_f);
+                  else pd_turn = (pd_org_ps + corr_ps(pd_corr_f)) - (pd_rec_ps - corr_ps(pd_corr_r));
+                  pd_done = 1'b1;
+                end
+                if (pd_done) begin
+                  pd_m = (pd_t4 - pd_t1) - pd_turn;
+                  mld = (fault == 8'd202) ? pd_m : pd_m / 2;
+                  mld_n = mld_n + 1;
+                end
+              end
+              if (rlt == 16'h88F7 && ((rb[21] & 8'h0F) == 8'h01 || (PDK != 0 && (rb[21] & 8'h0F) == 8'h02))) begin
                 job_valid = 1'b1;
                 job_seq = {rb[51], rb[52]};
                 job_port = {rb[41], rb[42], rb[43], rb[44], rb[45], rb[46], rb[47], rb[48], rb[49], rb[50]};
@@ -128,10 +167,13 @@ module eth_mac #(
         end else begin
           // idle octet: may a frame start here?
           if (!armed && nxt < s_n && fault == 8'd62 && STA == 0 && s_kind[nxt] == "U") nxt = nxt + 1;   // no Follow_Up after the two-step Sync
-          if (!armed && nxt < s_n && cyc >= START_DELAY + (seed * 3) % 9 && (s_kind[nxt] != "R" || job_valid)) begin
+          if (!armed && nxt < s_n && s_kind[nxt] == "V" && pdm == 1) nxt = nxt + 1;                       // a one-step Pdelay_Resp has no Follow_Up
+          if (!armed && nxt < s_n && cyc >= START_DELAY + (seed * 3) % 9 && ((s_kind[nxt] != "R" && s_kind[nxt] != "Y") || job_valid)) begin
+            if (s_kind[nxt] == "Y") begin rj_ts = job_ts; rj_seq = job_seq; end
             build_frame(nxt);
             if (s_kind[nxt] == "R") begin rj_ts = job_ts; job_valid = 1'b0; end
-            need_gap = s_gap[nxt];
+            if (s_kind[nxt] == "Y") job_valid = 1'b0;
+            need_gap = (s_kind[nxt] == "X" && pd_gap >= 0) ? pd_gap : s_gap[nxt];
             armed = 1;
           end
           if (armed) begin

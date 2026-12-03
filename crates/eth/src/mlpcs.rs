@@ -485,6 +485,11 @@ impl RxJudge {
         let n = kind.lanes();
         RxJudge { log: Log::default(), bl: vec![BlockLock82::default(); n], am: vec![AmLock::default(); n] }
     }
+    /// The alignment marker lock of every lane as the diagrams have it.
+    pub fn am_locks(&self) -> Vec<bool> {
+        self.am.iter().map(|a| a.am_lock).collect()
+    }
+
     /// The deskew status a receiver reports against `Deskew::alignment_valid` (rule ETH-L7).
     pub fn align(&mut self, t: Ps, kind: Kind, locks: &[bool], numbers: &[Option<usize>], skew_ui: u64, dut_align_status: bool) {
         let want = Deskew::alignment_valid(kind, locks, numbers, skew_ui);

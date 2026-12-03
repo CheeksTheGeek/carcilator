@@ -9,9 +9,12 @@
 #![allow(clippy::needless_range_loop, clippy::collapsible_if, clippy::manual_is_multiple_of)]
 
 use crate::am119::{AM200, AM400, AM800_F0, AM800_F1};
+use crate::pcs::{BT_T, Block, HDR_CTRL, HDR_DATA, PcsChecker};
 use crate::rs::{self, Rs};
+use crate::trans257;
 use crate::rules::{Log, Pcs119Rule};
 use periph::Ps;
+use std::collections::VecDeque;
 
 /// Parameters of one of the PCS types of this structure.
 #[derive(Clone, Copy, Debug)]
@@ -155,6 +158,9 @@ pub struct Pcs119Tx {
     pair: u64,
     /// pairs between marker groups (`Cfg::period_pairs`; a test may change it)
     pub period: u64,
+    /// the pair number at which this chain sees its marker group is `(pair + am_offset) % period == 0` (0: the standard; a test or fault run moves one flow of the 800GBASE-R PCS)
+    pub am_offset: u64,
+    /// `tx_am_sf<0>`, `<1>`, `<2>` (am_mapped<1025>, <1026>, <1027>)
     pub sf: [u8; 3],
     /// fault injection: may change the 10280 bits of a pair before they are encoded (called with the pair number)
     pub tweak: Option<Box<TweakFn>>,
@@ -164,12 +170,12 @@ pub type TweakFn = dyn FnMut(u64, &mut Vec<u8>) + Send;
 
 impl Pcs119Tx {
     pub fn new(cfg: Cfg, scrambler_seed: u64) -> Pcs119Tx {
-        Pcs119Tx { cfg, rs: Rs::new(544, 514), scr: scrambler_seed, prbs: 0x100, pair: 0, period: cfg.period_pairs(), sf: [0; 3], tweak: None }
+        Pcs119Tx { cfg, rs: Rs::new(544, 514), scr: scrambler_seed, prbs: 0x100, pair: 0, period: cfg.period_pairs(), am_offset: 0, sf: [0; 3], tweak: None }
     }
 
     /// One pair of codewords: `next` yields the next 257-bit `tx_xcoded` block; returns the 1088 symbols of `tx_out`.
     pub fn pair(&mut self, mut next: impl FnMut() -> Vec<u8>) -> Vec<u16> {
-        let with_am = self.pair % self.period == 0;
+        let with_am = (self.pair + self.am_offset) % self.period == 0;
         let n = if with_am { 40 - self.cfg.am_blocks } else { 40 };
         let scr: Vec<Vec<u8>> = (0..n).map(|_| scramble(&mut self.scr, &next())).collect();
         let am = with_am.then(|| {
@@ -216,11 +222,24 @@ pub struct Pcs119Checker {
     last_am: Option<u64>,
     pub pairs: u64,
     pub am_groups: u64,
+    /// the client is a PHY XS: tx_am_sf<1> (TXLD) may be set (172.2.4.6); for an RS-FEC client only the degrade indication tx_am_sf<2> is free
+    pub xs_client: bool,
+    /// keep the corrected 10280-bit block of every pair in `info` (for the 800GBASE-R collection judge)
+    pub keep: bool,
+    pub info: VecDeque<PairInfo>,
+}
+
+/// One codeword pair as the checker decoded it: its index, whether it opened with an alignment marker group, the 10280 bits.
+#[derive(Clone, Debug)]
+pub struct PairInfo {
+    pub idx: u64,
+    pub am: bool,
+    pub bits: Vec<u8>,
 }
 
 impl Pcs119Checker {
     pub fn new(cfg: Cfg) -> Pcs119Checker {
-        Pcs119Checker { cfg, rs: Rs::new(544, 514), log: Log::default(), syms: Vec::new(), open: false, pair: 0, last_am: None, pairs: 0, am_groups: 0 }
+        Pcs119Checker { cfg, rs: Rs::new(544, 514), log: Log::default(), syms: Vec::new(), open: false, pair: 0, last_am: None, pairs: 0, am_groups: 0, xs_client: false, keep: false, info: VecDeque::new() }
     }
 
     pub fn symbols(&mut self, t: Ps, lanes: &[u16], start: bool) {
@@ -325,7 +344,14 @@ impl Pcs119Checker {
         let expect = am_mapped(&self.cfg, &vec![0; self.cfg.pad], [0; 3]);
         let am_len = self.cfg.am_blocks * 257;
         let marker_len = am_len - self.cfg.pad - 3;
-        if block[..20] == expect[..20] {
+        // a pair opens with a group when its first 20 bits are the first markers and either the whole marker area matches or the group is due here (a data pair whose first bits happen to
+        // equal the markers, one in a million, is not a group)
+        let due_here = self.last_am.map_or(idx == 0, |p| idx - p == crate::mutation::lim("N2.period", self.cfg.period_pairs() as i64) as u64);
+        let am = block[..20] == expect[..20] && (block[..marker_len] == expect[..marker_len] || due_here);
+        if self.keep {
+            self.info.push_back(PairInfo { idx, am, bits: block.clone() });
+        }
+        if am {
             self.am_groups += 1;
             if let Some(prev) = self.last_am {
                 if idx - prev != crate::mutation::lim("N2.period", self.cfg.period_pairs() as i64) as u64 {
@@ -340,13 +366,251 @@ impl Pcs119Checker {
             let sf = &block[marker_len + self.cfg.pad..am_len];
             // a PRBS9 run (x^9 + x^5 + 1, never the all-zero state): s[n] = s[n - 9] ^ s[n - 5]
             let prbs_ok = pad[..9].contains(&1) && (9..pad.len()).all(|n| pad[n] == pad[n - 9] ^ pad[n - 5]);
-            if !prbs_ok || sf[1] != 0 || sf[2] != 0 {
-                self.log.report(Pcs119Rule::AmPad, t, "the pad of the marker group is not a PRBS9 sequence (x^9 + x^5 + 1), or tx_am_sf<1:0> is not zero".into());
+            if !prbs_ok || sf[0] != 0 || (!self.xs_client && sf[1] != 0) {
+                self.log.report(Pcs119Rule::AmPad, t, "the pad of the marker group is not a PRBS9 sequence (x^9 + x^5 + 1), or tx_am_sf<0> (or <1> for an RS-FEC client) is not zero".into());
             }
         } else if let Some(prev) = self.last_am {
             if idx - prev == self.cfg.period_pairs() {
                 self.log.report(Pcs119Rule::AmPeriod, t, format!("no marker group {} codeword pairs after the previous one", idx - prev));
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------- the 66-bit block stream of the end-to-end runs and the 800GBASE-R PCS
+
+fn xs32(mut x: u32) -> u32 {
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    x
+}
+
+/// The stream of valid 66-bit blocks the end-to-end runs send (the SystemVerilog reference `eth_p119_tx.sv` generates the same): 1 .. 4 idle blocks, a Start block (/S/ in lane 0),
+/// 0 .. 31 data blocks and a Terminate block (/T/ in lane 0 .. 7), the lengths and the data octets from two xorshift32 generators.
+pub struct BlockGen {
+    gr: u32,
+    dr: u32,
+    ph: u8,
+    cnt: u32,
+    m: u32,
+    j: usize,
+}
+
+impl Default for BlockGen {
+    fn default() -> Self {
+        BlockGen::new()
+    }
+}
+
+impl BlockGen {
+    pub fn new() -> BlockGen {
+        BlockGen { gr: 0x2545_F491, dr: 0x9E37_79B9, ph: 0, cnt: 2, m: 3, j: 1 }
+    }
+
+    fn rnd64(&mut self) -> u64 {
+        self.dr = xs32(self.dr);
+        let lo = u64::from(self.dr);
+        self.dr = xs32(self.dr);
+        u64::from(self.dr) << 32 | lo
+    }
+
+    pub fn next_block(&mut self) -> Block {
+        match self.ph {
+            0 => {
+                self.cnt -= 1;
+                if self.cnt == 0 {
+                    self.ph = 1;
+                }
+                Block { hdr: HDR_CTRL, payload: 0x1E }
+            }
+            1 => {
+                let d = self.rnd64() & 0x00FF_FFFF_FFFF_FFFF;
+                self.ph = if self.m > 0 { 2 } else { 3 };
+                Block { hdr: HDR_CTRL, payload: d << 8 | 0x78 }
+            }
+            2 => {
+                let d = self.rnd64();
+                self.m -= 1;
+                if self.m == 0 {
+                    self.ph = 3;
+                }
+                Block { hdr: HDR_DATA, payload: d }
+            }
+            _ => {
+                let d = self.rnd64();
+                let mask = if self.j == 0 { 0 } else { (1u64 << (8 * self.j)) - 1 };
+                let b = Block { hdr: HDR_CTRL, payload: u64::from(BT_T[self.j]) | (d & mask) << 8 };
+                self.gr = xs32(self.gr);
+                self.cnt = 1 + (self.gr & 3);
+                self.m = (self.gr >> 4) & 31;
+                self.j = ((self.gr >> 9) & 7) as usize;
+                self.ph = 0;
+                b
+            }
+        }
+    }
+
+    /// The next 257-bit block (four blocks transcoded, 119.2.4.2).
+    pub fn next_257(&mut self) -> Vec<u8> {
+        let b = [self.next_block(), self.next_block(), self.next_block(), self.next_block()];
+        trans257::encode_119(&b).to_vec()
+    }
+}
+
+/// The golden 200GBASE-R / 400GBASE-R transmitter of the end-to-end runs: `BlockGen` through the transmit chain of `Pcs119Tx`.
+pub struct Pcs119Golden {
+    pub tx: Pcs119Tx,
+    gen_: BlockGen,
+}
+
+impl Pcs119Golden {
+    pub fn new(cfg: Cfg) -> Pcs119Golden {
+        Pcs119Golden { tx: Pcs119Tx::new(cfg, 0x155_5555_5555_5555), gen_: BlockGen::new() }
+    }
+    /// The 1088 symbols of the next pair of codewords.
+    pub fn pair(&mut self) -> Vec<u16> {
+        let g = &mut self.gen_;
+        self.tx.pair(|| g.next_257())
+    }
+}
+
+/// The golden 800GBASE-R transmitter: the 66-bit blocks go alternately to flow 0 and flow 1 (172.2.4.3), each flow is a 400GBASE-R transmit chain with its own marker table and scrambler
+/// state (172.2.4.5: different states), both insert the marker group at the same pair.
+pub struct Pcs800Golden {
+    pub flow: [Pcs119Tx; 2],
+    gen_: BlockGen,
+    /// distribute the blocks the wrong way round: the first block to flow 1 (a fault model of the end-to-end runs and the tests)
+    pub swap: bool,
+    pairn: u64,
+}
+
+impl Default for Pcs800Golden {
+    fn default() -> Self {
+        Pcs800Golden::new()
+    }
+}
+
+impl Pcs800Golden {
+    pub fn new() -> Pcs800Golden {
+        let s0: u64 = 0x155_5555_5555_5555;
+        Pcs800Golden { flow: [Pcs119Tx::new(G800_F0, s0), Pcs119Tx::new(G800_F1, !s0 & ((1u64 << 58) - 1))], gen_: BlockGen::new(), swap: false, pairn: 0 }
+    }
+
+    /// The symbols of the next pair of codewords of both flows.
+    pub fn pair(&mut self) -> [Vec<u16>; 2] {
+        let n: Vec<usize> = (0..2).map(|f| 4 * (40 - if (self.pairn + self.flow[f].am_offset) % self.flow[f].period == 0 { G800_F0.am_blocks } else { 0 })).collect();
+        let mut bl: [Vec<Block>; 2] = [Vec::new(), Vec::new()];
+        for p in 0..n[0].max(n[1]) {
+            for f in 0..2 {
+                if p < n[f] {
+                    bl[f ^ usize::from(self.swap)].push(self.gen_.next_block());
+                }
+            }
+        }
+        self.pairn += 1;
+        let mut out = [Vec::new(), Vec::new()];
+        for f in 0..2 {
+            let mut it = bl[f].chunks(4);
+            out[f] = self.flow[f].pair(|| {
+                let c = it.next().expect("blocks for the pair");
+                trans257::encode_119(&[c[0], c[1], c[2], c[3]]).to_vec()
+            });
+        }
+        out
+    }
+}
+
+/// Judges the 32 PCS lanes of an 800GBASE-R PCS: `Pcs119Checker` per flow (ETH-N1 .. N5 with Tables 172-2 / 172-3) and the two rules of the flow structure, N6 (both flows open the same
+/// pair with the marker group) and N7 (the descrambled, reverse transcoded blocks of the flows, collected alternately, are a valid block stream).
+pub struct Pcs800Checker {
+    pub flow: [Pcs119Checker; 2],
+    pub log: Log<Pcs119Rule>,
+    hist: [u64; 2],
+    seq: PcsChecker,
+    skipped: [usize; 2],
+    desync: bool,
+    pub pairs: u64,
+    pub blocks: u64,
+}
+
+impl Default for Pcs800Checker {
+    fn default() -> Self {
+        Pcs800Checker::new(false)
+    }
+}
+
+impl Pcs800Checker {
+    pub fn new(xs_client: bool) -> Pcs800Checker {
+        let mk = |c: Cfg| {
+            let mut f = Pcs119Checker::new(c);
+            f.keep = true;
+            f.xs_client = xs_client;
+            f
+        };
+        Pcs800Checker { flow: [mk(G800_F0), mk(G800_F1)], log: Log::default(), hist: [0; 2], seq: PcsChecker::new(), skipped: [0; 2], desync: false, pairs: 0, blocks: 0 }
+    }
+
+    /// One step: the 32 lanes (flow 0 lanes 0 .. 15, flow 1 lanes 16 .. 31), `start` on the first step of a pair of codewords.
+    pub fn symbols(&mut self, t: Ps, lanes: &[u16], start: bool) {
+        assert_eq!(lanes.len(), 32);
+        self.flow[0].symbols(t, &lanes[..16], start);
+        self.flow[1].symbols(t, &lanes[16..], start);
+        while !self.flow[0].info.is_empty() && !self.flow[1].info.is_empty() {
+            let a = self.flow[0].info.pop_front().unwrap();
+            let b = self.flow[1].info.pop_front().unwrap();
+            self.pair(t, a, b);
+        }
+    }
+
+    fn pair(&mut self, t: Ps, a: PairInfo, b: PairInfo) {
+        self.pairs += 1;
+        if a.am != b.am && !self.desync {
+            self.log.report(Pcs119Rule::AmAlign, t, format!("pair {}: flow 0 {} a marker group, flow 1 {}", a.idx, if a.am { "opens with" } else { "has no" }, if b.am { "opens with" } else { "has no" }));
+            self.desync = true;
+        }
+        if self.desync {
+            return;
+        }
+        let off = if a.am { G800_F0.am_blocks * 257 } else { 0 };
+        let mut q: [Vec<Block>; 2] = [Vec::new(), Vec::new()];
+        for (f, info) in [a, b].iter().enumerate() {
+            for blk in info.bits[off..].chunks(257) {
+                let mut x = [0u8; 257];
+                for (i, &bit) in blk.iter().enumerate() {
+                    let h = self.hist[f];
+                    let out = bit ^ (h >> 38 & 1) as u8 ^ (h >> 57 & 1) as u8;
+                    self.hist[f] = (h << 1 | u64::from(bit)) & ((1 << 58) - 1);
+                    x[i] = out;
+                }
+                q[f].extend(trans257::decode_119(&x));
+            }
+        }
+        for k in 0..q[0].len().min(q[1].len()) {
+            for f in 0..2 {
+                let blk = q[f][k];
+                // a joining checker lets the descramblers and the transcoder history synchronise on the first group of each flow (defined here)
+                if self.skipped[f] < 4 {
+                    self.skipped[f] += 1;
+                    continue;
+                }
+                self.blocks += 1;
+                self.seq.block_plain(t, &blk);
+            }
+        }
+        if !self.seq.log.is_empty() {
+            self.log.report(Pcs119Rule::Collection, t, format!("pair {}: the collected blocks of the two flows are not a valid 64B/66B block stream ({:?})", self.pairs - 1, self.seq.log.ids()));
+            self.seq.log.v.clear();
+        }
+    }
+
+    /// The distinct rules of both flows and of the flow structure.
+    pub fn ids(&self) -> Vec<&'static str> {
+        let mut v: Vec<&'static str> = self.flow[0].log.ids();
+        v.extend(self.flow[1].log.ids());
+        v.extend(self.log.ids());
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 }

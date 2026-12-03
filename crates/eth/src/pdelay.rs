@@ -56,6 +56,22 @@ pub struct Pd {
     pub port: PortId,
 }
 
+/// The turnaround t3 - t2 the response messages tell the requester (11.4.2, 11.4.3): one-step, the correctionField of the Pdelay_Resp less the correctionField of the request
+/// (`req_correction`); two-step Option A (requestReceiptTimestamp 0), the correctionFields of the Pdelay_Resp and the Pdelay_Resp_Follow_Up; Option B, the difference of the timestamps
+/// with the fractional parts in the correctionFields.
+pub fn turnaround(req_correction: i64, resp: &Pd, fu: Option<&Pd>) -> i128 {
+    let rq = correction_ps(req_correction);
+    match fu {
+        None => correction_ps(resp.h.correction) - rq,
+        Some(f) if resp.ts == Timestamp::default() => correction_ps(resp.h.correction) + correction_ps(f.h.correction) - rq,
+        Some(f) => {
+            let rec = resp.ts.to_ps() as i128 - correction_ps(resp.h.correction);
+            let org = f.ts.to_ps() as i128 + correction_ps(f.h.correction);
+            org - rec - rq
+        }
+    }
+}
+
 pub fn parse(o: &[u8]) -> Option<Pd> {
     let h = Header::parse(o)?;
     if !matches!(h.msg_type, PDELAY_REQ | PDELAY_RESP | PDELAY_RESP_FOLLOW_UP) || o.len() < 54 {
@@ -181,6 +197,20 @@ impl PdelayChecker {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Like `response_received`, for a requester that reports the meanLinkDelay it computed (`reported`, ps): ETH-T11 is the agreement of the reported value with
+    /// ((t4 - t1) - turnaround) / 2 of the observed t1 and t4 and the turnaround the response messages tell (`turnaround`); the delay of the link itself is not compared (a responder
+    /// that lies in its messages is ETH-T10).
+    pub fn response_reported(&mut self, t4: Ps, turnaround_ps: i128, reported: i128) {
+        let Some(o) = self.open.take() else { return };
+        self.completed += 1;
+        let mld = ((t4 as i128 - o.t1 as i128) - turnaround_ps) / 2;
+        self.mean_link_delays.push(mld);
+        let tol = lim("T11.tol", self.cfg.tolerance as i64) as i128;
+        if (mld - reported).abs() > tol {
+            self.log.report(PdelayRule::PathDelay, t4, format!("the requester reports meanLinkDelay {reported} ps, the messages and timestamps give {mld} ps"));
         }
     }
 

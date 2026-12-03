@@ -234,6 +234,17 @@ impl LpiRx {
     pub fn rx_lpi_active(&self) -> bool {
         self.state != RxState::Active
     }
+
+    /// Time spent in the current state at `t`.
+    pub fn time_in_state(&self, t: Ps) -> Ps {
+        t - self.entered
+    }
+
+    /// The device failed the link by itself (earlier than the maximum of TWR / TWTF, which have no minimum in Table 49-3).
+    pub fn force_link_fail(&mut self, t: Ps) {
+        self.go(t, RxState::LinkFail);
+        self.block_lock = false;
+    }
     pub fn rx_mode_quiet(&self) -> bool {
         self.state == RxState::Quiet
     }
@@ -317,11 +328,29 @@ impl LpiRxJudge {
         LpiRxJudge { log: Log::default(), model: LpiRx::new() }
     }
 
+    /// One block time: TQR is 2 to 3 ms (Table 49-3), the model leaves SLEEP / QUIET at the minimum and the receiver may follow up to the maximum; TWR (11.5 us) and TWTF (10 ms) are
+    /// maxima without a minimum: a receiver that has failed the link in WAKE / WTF earlier is accepted.
     pub fn sample(&mut self, t: Ps, i: &RxInput, lpi_active: bool, quiet: bool, block_lock: bool) {
-        self.model.step(t, i);
-        if self.model.rx_lpi_active() != lpi_active || self.model.rx_mode_quiet() != quiet || self.model.block_lock != block_lock {
-            self.log.report(EeeRule::RxLpi, t, format!("receiver reports lpi_active {lpi_active} quiet {quiet} block_lock {block_lock}; the diagram is in {:?}", self.model.state));
+        let mut next = self.model.clone();
+        next.step(t, i);
+        let matches = |m: &LpiRx| m.rx_lpi_active() == lpi_active && m.rx_mode_quiet() == quiet && m.block_lock == block_lock;
+        if matches(&next) {
+            self.model = next;
+            return;
         }
+        if matches(&self.model) && next.state == RxState::LinkFail && matches!(self.model.state, RxState::Sleep | RxState::Quiet) && self.model.time_in_state(t) < lim("E7.tqr_max", TQR.1 as i64) as u64 {
+            return;
+        }
+        if matches!(self.model.state, RxState::Wake | RxState::Wtf) {
+            let mut early = self.model.clone();
+            early.force_link_fail(t);
+            if matches(&early) {
+                self.model = early;
+                return;
+            }
+        }
+        self.log.report(EeeRule::RxLpi, t, format!("receiver reports lpi_active {lpi_active} quiet {quiet} block_lock {block_lock}; the diagram is in {:?} (next {:?})", self.model.state, next.state));
+        self.model = next;
     }
 }
 

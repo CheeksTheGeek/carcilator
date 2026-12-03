@@ -137,12 +137,17 @@ fn every_rule_has_a_negative() {
                 // a pad that is not PRBS9; a status bit set
                 let c = run(cfg, pairs, |t| t.tweak = Some(Box::new(|p, b| if p == 0 { b[960 + 20] ^= 1 })), |_, _| {});
                 assert_eq!(c.log.ids(), vec![rule.id()], "{:?}", c.log.v);
+                // tx_am_sf<1> (RS-FEC client) and tx_am_sf<0> set: am_mapped<1027:1025> = tx_am_sf<2:0>, the stored order is sf<0>, sf<1>, sf<2>
                 let c = run(cfg, pairs, |t| t.sf = [0, 1, 0], |_, _| {});
                 assert_eq!(c.log.ids(), vec![rule.id()], "{:?}", c.log.v);
-                // tx_am_sf<2> is the degrade indication and may be set
                 let c = run(cfg, pairs, |t| t.sf = [1, 0, 0], |_, _| {});
+                assert_eq!(c.log.ids(), vec![rule.id()], "{:?}", c.log.v);
+                // tx_am_sf<2> is the degrade indication and may be set
+                let c = run(cfg, pairs, |t| t.sf = [0, 0, 1], |_, _| {});
                 assert!(c.log.is_empty(), "{:?}", c.log.v);
             }
+            // the two rules of the flow structure of the 800GBASE-R PCS have their negatives in tests/pcs800.rs
+            Pcs119Rule::AmAlign | Pcs119Rule::Collection => {}
             Pcs119Rule::Parity => {
                 let c = run(cfg, pairs, |_| {}, |p, o| if p == 7 { o[500] ^= 0x155 });
                 assert_eq!(c.log.ids(), vec![rule.id()], "{:?}", c.log.v);

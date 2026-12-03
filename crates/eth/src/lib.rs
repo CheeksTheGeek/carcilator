@@ -33,11 +33,13 @@ pub mod rules4;
 pub mod rules5;
 pub mod rules6;
 pub mod rules7;
+pub mod rules8;
 pub mod rsfec25;
 pub mod rules3;
 pub mod rsfec;
 pub mod sched;
 pub mod train;
+pub mod train136;
 pub mod trans257;
 pub mod xgmii;
 

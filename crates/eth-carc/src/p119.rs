@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-//! `EthP119Src` and `EthP119Mon`: the PCS lanes of a 200GBASE-R / 400GBASE-R PCS or one flow of an 800GBASE-R PCS (IEEE 802.3-2022 Clause 119, 802.3df Clause 172) at the PMA service
-//! interface. CLOCKED: one 10-bit symbol per PCS lane per clock (`sym[10l+9:10l]`), `start` on the first clock of a pair of codewords.
+//! `EthP119Mon`: the PCS lanes of a 200GBASE-R / 400GBASE-R PCS, one flow of an 800GBASE-R PCS or both flows (IEEE 802.3-2022 Clause 119, 802.3df-2024 Clause 172) at the PMA service
+//! interface, as sent by the SystemVerilog reference transmitter `eth_p119_tx.sv`. CLOCKED: one 10-bit symbol per PCS lane per clock (`sym[10l+9:10l]`, up to 32 lanes), `start` on the
+//! first clock of a pair of codewords.
 //!
-//! * `EthP119Src`: the golden transmitter of `eth::pcs119` (checked against Annex 119A and 172A in the unit tests; the reference of this run is that model, not an independent
-//!   SystemVerilog implementation) with the faults selected by `+FAULT=n`: 170 ETH-N1 (a marker bit of the second group), 171 ETH-N2 (marker groups one pair late), 172 ETH-N3
-//!   (a pad bit), 173 ETH-N4 (a symbol error), 174 ETH-N5 (the A / B order not swapped). `CFG`: 0 200GBASE-R, 1 400GBASE-R, 2 800GBASE-R flow 0, 3 flow 1; it ends after `PAIRS` pairs.
-//! * `EthP119Mon`: `Pcs119Checker` (rules ETH-N1 .. N5); ends the run after `PAIRS` pairs.
+//! The monitor judges the line with `Pcs119Checker` (ETH-N1 .. N5, per flow) and, for both flows, `Pcs800Checker` (N6, N7), and compares every symbol with the golden Rust transmitter
+//! (`Pcs119Golden` / `Pcs800Golden`, fed with the same 66-bit block stream, the same marker period and the same status field): a symbol that differs is a failure of the run that is not
+//! a rule of the standard (it ends the run as `ETH E2E FAIL` with the first differences). `CFG`: 0 200GBASE-R, 1 400GBASE-R, 2 800GBASE-R flow 0, 3 flow 1, 4 both flows (32 lanes);
+//! `PAIRS` pairs end the run; `PERIOD` pairs between marker groups. Plusargs: `+SF=n` (tx_am_sf of the transmitter), `+XS=1` (the client is a PHY XS: tx_am_sf<1> may be set).
 
 use crate::common::{Reporter, finish, idx_in, idx_out, param, report_new};
 use carcilator_rt::foreign::{Foreign, Init, Io};
-use eth::pcs119::{Cfg, G200, G400, G800_F0, G800_F1, Pcs119Checker, Pcs119Tx};
+use eth::pcs119::{Cfg, G200, G400, G800_F0, G800_F1, Pcs119Checker, Pcs119Golden, Pcs800Checker, Pcs800Golden};
 use eth::rules::{Log, PinRule};
 use std::collections::VecDeque;
 
@@ -22,121 +23,30 @@ fn cfg_of(n: i64) -> Cfg {
     }
 }
 
-pub struct EthP119Src {
-    cfg: Cfg,
-    tx: Pcs119Tx,
-    fault: u64,
-    q: VecDeque<u16>,
-    fresh: bool,
-    pairs: u64,
-    want: u64,
-    n: u64,
-    o_sym: usize,
-    o_start: usize,
-    o_done: usize,
-}
-
-impl Foreign for EthP119Src {
-    const CLOCKED: bool = true;
-
-    fn new(init: &Init<'_>) -> Self {
-        let cfg = cfg_of(param(init, "CFG", 1));
-        let fault = init.plusarg("FAULT=").and_then(|v| v.parse().ok()).unwrap_or(0);
-        let mut tx = Pcs119Tx::new(cfg, 0x155_5555_5555_5555);
-        let period = param(init, "PERIOD", cfg.period_pairs() as i64) as u64;
-        tx.period = period;
-        if fault == 170 {
-            let p = cfg.period_pairs();
-            tx.tweak = Some(Box::new(move |n, b| {
-                if n == p {
-                    b[190] ^= 1;
-                }
-            }));
-        }
-        if fault == 172 {
-            let off = cfg.am_blocks * 257 - cfg.pad - 3 + 20;
-            tx.tweak = Some(Box::new(move |n, b| {
-                if n == 0 {
-                    b[off] ^= 1;
-                }
-            }));
-        }
-        EthP119Src {
-            cfg,
-            tx,
-            fault,
-            q: VecDeque::new(),
-            fresh: false,
-            pairs: 0,
-            want: param(init, "PAIRS", 100) as u64,
-            n: 0,
-            o_sym: idx_out(init, "sym"),
-            o_start: idx_out(init, "start"),
-            o_done: idx_out(init, "done"),
-        }
-    }
-
-    fn reset(&mut self, io: &mut Io<'_>) {
-        io.set_output(self.o_start, 0);
-        io.set_output(self.o_done, 0);
-        io.set_output_planes(self.o_sym, &[0, 0, 0], &[0, 0, 0]);
-    }
-
-    fn eval(&mut self, io: &mut Io<'_>) {
-        if self.pairs <= self.want {
-            if self.q.is_empty() {
-                let mut n = self.n;
-                let mut out = self.tx.pair(|| {
-                    n += 1;
-                    (0..257).map(|i| ((n * 0x9E37_79B9 + i as u64 * 31) >> 7 & 1) as u8).collect::<Vec<u8>>()
-                });
-                self.n = n;
-                if self.fault == 173 && self.pairs == 7 {
-                    out[500] ^= 0x155;
-                }
-                if self.fault == 174 {
-                    let per = if self.cfg.lanes == 8 { 4 } else { 8 };
-                    for g in (1..544 / per).step_by(2) {
-                        for j in 0..per {
-                            out.swap(2 * (g * per + j), 2 * (g * per + j) + 1);
-                        }
-                    }
-                }
-                self.q.extend(out);
-                self.fresh = true;
-                self.pairs += 1;
-            }
-            let mut words = [0u64; 3];
-            for l in 0..self.cfg.lanes {
-                let s = u64::from(self.q.pop_front().unwrap());
-                let bit = 10 * l;
-                words[bit / 64] |= s << (bit % 64);
-                if bit % 64 > 54 {
-                    words[bit / 64 + 1] |= s >> (64 - bit % 64);
-                }
-            }
-            io.set_output_planes(self.o_sym, &words, &[0, 0, 0]);
-            io.set_output(self.o_start, u64::from(self.fresh));
-            self.fresh = false;
-        } else {
-            io.set_output(self.o_start, 0);
-            io.set_output_planes(self.o_sym, &[0, 0, 0], &[0, 0, 0]);
-        }
-        io.set_output(self.o_done, u64::from(self.pairs > self.want));
-    }
+enum Golden {
+    One(Box<Pcs119Golden>),
+    Two(Box<Pcs800Golden>),
 }
 
 pub struct EthP119Mon {
     rep: Reporter,
-    chk: Pcs119Checker,
+    chk: Option<Pcs119Checker>,
+    chk2: Option<Pcs800Checker>,
+    golden: Golden,
+    /// the golden symbols of the pair in flight: per clock, `lanes` symbols
+    exp: VecDeque<u16>,
     lanes: usize,
     pins: Log<PinRule>,
-    printed: [usize; 2],
+    printed: [usize; 4],
     i_sym: usize,
     i_start: usize,
     o_viol: usize,
     o_done: usize,
     want: u64,
+    mism: u64,
+    first: Vec<String>,
+    clocks: u64,
+    synced: bool,
     started: bool,
     done: bool,
 }
@@ -145,18 +55,49 @@ impl Foreign for EthP119Mon {
     const CLOCKED: bool = true;
 
     fn new(init: &Init<'_>) -> Self {
-        let cfg = cfg_of(param(init, "CFG", 1));
+        let n = param(init, "CFG", 1);
+        let period = param(init, "PERIOD", 0) as u64;
+        let sf = init.plusarg("SF=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+        let sf3 = [sf & 1, sf >> 1 & 1, sf >> 2 & 1];
+        let xs = init.plusarg("XS=").is_some_and(|v| v != "0");
+        let (chk, chk2, golden, lanes) = if n == 4 {
+            let mut g = Pcs800Golden::new();
+            for f in 0..2 {
+                g.flow[f].sf = sf3;
+                if period > 0 {
+                    g.flow[f].period = period;
+                }
+            }
+            (None, Some(Pcs800Checker::new(xs)), Golden::Two(Box::new(g)), 32)
+        } else {
+            let cfg = cfg_of(n);
+            let mut g = Pcs119Golden::new(cfg);
+            g.tx.sf = sf3;
+            if period > 0 {
+                g.tx.period = period;
+            }
+            let mut c = Pcs119Checker::new(cfg);
+            c.xs_client = xs;
+            (Some(c), None, Golden::One(Box::new(g)), cfg.lanes)
+        };
         EthP119Mon {
             rep: Reporter::new(init),
-            chk: Pcs119Checker::new(cfg),
-            lanes: cfg.lanes,
+            chk,
+            chk2,
+            golden,
+            exp: VecDeque::new(),
+            lanes,
             pins: Log::default(),
-            printed: [0; 2],
+            printed: [0; 4],
             i_sym: idx_in(init, "sym"),
             i_start: idx_in(init, "start"),
             o_viol: idx_out(init, "viol"),
             o_done: idx_out(init, "done"),
             want: param(init, "PAIRS", 100) as u64,
+            mism: 0,
+            first: Vec::new(),
+            clocks: 0,
+            synced: false,
             started: false,
             done: false,
         }
@@ -186,20 +127,81 @@ impl Foreign for EthP119Mon {
                         ((lo | hi) & 0x3FF) as u16
                     };
                     let syms: Vec<u16> = (0..self.lanes).map(|l| get(10 * l)).collect();
-                    self.chk.symbols(t, &syms, io.input_u64(self.i_start) & 1 != 0);
+                    let start = io.input_u64(self.i_start) & 1 != 0;
+                    self.clocks += 1;
+                    self.compare(&syms, start);
+                    match (&mut self.chk, &mut self.chk2) {
+                        (Some(c), _) => c.symbols(t, &syms, start),
+                        (_, Some(c)) => c.symbols(t, &syms, start),
+                        _ => {}
+                    }
                 }
-                report_new(io, &mut self.rep, &self.chk.log, &mut self.printed[0]);
-                report_new(io, &mut self.rep, &self.pins, &mut self.printed[1]);
-                if self.chk.pairs >= self.want {
+                if let Some(c) = &self.chk {
+                    report_new(io, &mut self.rep, &c.log, &mut self.printed[0]);
+                }
+                if let Some(c) = &self.chk2 {
+                    report_new(io, &mut self.rep, &c.flow[0].log, &mut self.printed[0]);
+                    report_new(io, &mut self.rep, &c.flow[1].log, &mut self.printed[1]);
+                    report_new(io, &mut self.rep, &c.log, &mut self.printed[2]);
+                }
+                report_new(io, &mut self.rep, &self.pins, &mut self.printed[3]);
+                let pairs = self.chk.as_ref().map(|c| c.pairs).or_else(|| self.chk2.as_ref().map(|c| c.flow[0].pairs)).unwrap_or(0);
+                if pairs >= self.want {
                     self.done = true;
-                    let counters = format!("pairs={} am_groups={} rules=[{}]", self.chk.pairs, self.chk.am_groups, self.rep.counts());
+                    let am = self.chk.as_ref().map(|c| c.am_groups).or_else(|| self.chk2.as_ref().map(|c| c.flow[0].am_groups)).unwrap_or(0);
+                    let blocks = self.chk2.as_ref().map_or(0, |c| c.blocks);
+                    let counters = format!("pairs={pairs} am_groups={am} blocks={blocks} symbols={} rules=[{}]", self.clocks * self.lanes as u64, self.rep.counts());
                     let name = self.rep.name.clone();
-                    let res = if self.pins.is_empty() { Ok(counters) } else { Err(format!("X / Z on the PCS lanes ({counters})")) };
+                    let res = if !self.pins.is_empty() {
+                        Err(format!("X / Z on the PCS lanes ({counters})"))
+                    } else if self.mism > 0 {
+                        Err(format!("the SystemVerilog transmitter differs from the Rust golden transmitter in {} symbols: {} ({counters})", self.mism, self.first.join("; ")))
+                    } else {
+                        Ok(counters)
+                    };
                     finish(io, "ETH", &name, res);
                 }
             }
         }
         io.set_output(self.o_viol, self.rep.total.min(0xFFFF_FFFF));
         io.set_output(self.o_done, u64::from(self.done));
+    }
+}
+
+impl EthP119Mon {
+    /// The symbols of this clock against the golden transmitter: a pair of the golden is made at every `start`.
+    fn compare(&mut self, syms: &[u16], start: bool) {
+        if start {
+            self.synced = true;
+            self.exp.clear();
+            match &mut self.golden {
+                Golden::One(g) => self.exp.extend(g.pair()),
+                Golden::Two(g) => {
+                    let [a, b] = g.pair();
+                    // clock by clock: the 16 lanes of flow 0 then the 16 lanes of flow 1
+                    for c in 0..1088 / 16 {
+                        self.exp.extend(&a[c * 16..c * 16 + 16]);
+                        self.exp.extend(&b[c * 16..c * 16 + 16]);
+                    }
+                }
+            }
+        }
+        if !self.synced {
+            return;
+        }
+        for (l, &s) in syms.iter().enumerate() {
+            match self.exp.pop_front() {
+                Some(e) if e == s => {}
+                Some(e) => {
+                    self.mism += 1;
+                    if self.first.len() < 3 {
+                        self.first.push(format!("clock {} lane {l}: RTL {s:#x}, golden {e:#x}", self.clocks));
+                    }
+                }
+                None => {
+                    self.mism += 1;
+                }
+            }
+        }
     }
 }

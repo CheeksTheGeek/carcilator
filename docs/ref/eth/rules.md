@@ -114,7 +114,7 @@ IEEE 1588 messages over Ethernet and timestamp correctness at the xMII (`eth::ru
 | ETH-T1 | Transport | 1588-2019 Annex E.2, E.3 Table E.1 | a PTP message has EtherType 0x88F7 and goes to 01-1B-19-00-00-00 (peer delay messages to 01-80-C2-00-00-0E) |
 | ETH-T2 | Version | 1588-2019 13.3.2.4, 13.3.2.5 | versionPTP is 2 and minorVersionPTP is 0 or 1 |
 | ETH-T3 | Length | 1588-2019 13.3.2.6, 13.6, 13.7, 13.8 (TLVs: defined here, none are generated) | messageLength is the fixed length of the message (Sync, Delay_Req, Follow_Up 44 octets, Delay_Resp 54) and does not exceed the client data of the frame |
-| ETH-T4 | Fields | 1588-2019 13.3.2.8 Table 37, 13.3.2.10, 13.3.2.13, 13.3.2.14 Table 42 | twoStepFlag only in Sync (and Pdelay_Resp), the reserved flagField bits and the Announce flags zero, messageTypeSpecific and controlField zero, logMessageInterval 0x7F in Delay_Req |
+| ETH-T4 | Fields | 1588-2019 13.3.2.8 Table 37, 13.3.2.10, 13.3.2.13, 13.3.2.14 Table 42 | twoStepFlag only in Sync (and Pdelay_Resp), the reserved flagField bits and the Announce flags zero, messageTypeSpecific and controlField zero, logMessageInterval 0x7F in Delay_Req, Pdelay_Resp and Pdelay_Resp_Follow_Up |
 | ETH-T5 | TimestampRange | 1588-2019 5.3.3 | the nanosecondsField of a Timestamp is below 10^9 |
 | ETH-T6 | OriginTimestamp | 1588-2019 7.3.4.1, 7.3.4.2, 9.5.9, 11.2.2 (one-step) | a one-step Sync carries originTimestamp + correctionField equal to the time its message timestamp point (the first symbol after the SFD) passed the observation plane, within the tolerance (defined here: 1 ps, the rounding of the correctionField) |
 | ETH-T7 | TwoStep | 1588-2019 13.3.2.8 Table 37, 13.7, 9.5.10 (window defined here) | a Sync with twoStepFlag is followed by a Follow_Up of the same sequenceId whose preciseOriginTimestamp is the time the Sync passed its timestamp point; a Follow_Up belongs to such a Sync |
@@ -251,6 +251,36 @@ Backplane auto-negotiation (Clause 73): DME pages, link codewords, resolution, a
 | ETH-R8 | FrameLock | 72.6.10.4.1 Figure 72-4 | frame_lock follows the frame lock diagram: set after 2 consecutive good markers, cleared after 5 consecutive bad ones, a bad marker while not locked slips |
 | ETH-R9 | Training | 72.6.10.4.2 Figure 72-5, 72.6.10.3.2 | the training state diagram: TRAINING_FAILURE after max_wait_timer (500 ms +- 1 %) without reaching SEND_DATA, wait_timer of 100 .. 300 frames in LINK_READY |
 
+## PAM4 link training
+
+PAM4 link training (Clause 136.8.11, variant 162.8.11 / 163.8.11): training frame, PRBS13 patterns, control and status fields, request / status handshake, coefficient update, frame lock and PMD control diagrams with their timers (`eth::rules::Train136Rule`, `eth::train136`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-K1 | Marker | 136.8.11.1.1, Figure 136-3 | a training frame starts with the frame marker: a run of 16 PAM4 symbols "3" followed by a run of 16 symbols "0" |
+| ETH-K2 | Dme | 136.8.11.1.2 a), b), c) | the control and status fields are differential Manchester coded in cells of 8 UI: a 0 / 3 transition at the start of each cell, a mid-cell transition for a one, none for a zero; only the symbols 0 and 3 are used |
+| ETH-K3 | ControlField | 136.8.11.2 Table 136-9, 162.8.11 Table 162-9 | the reserved bits of the control field are transmitted as 0 and no reserved code of the initial condition, modulation and precoding, or coefficient select field is sent (162.8.11: c(-3) and presets 4 and 5 added) |
+| ETH-K4 | StatusField | 136.8.11.3 Table 136-10, 162.8.11 Table 162-10 | the reserved bits of the status field are transmitted as 0 and no reserved code of the modulation and precoding status, coefficient select echo or coefficient status field is sent |
+| ETH-K5 | Parity | 136.8.11.3.5 | the parity bit (status bit 7) makes the parity of the 32 bits of the control and status fields even |
+| ETH-K6 | Pattern | 136.8.11.1.3 Figure 136-4, Table 136-8 | the training pattern is the 16 382 PAM4 symbols of the PRBS13 generator of the selected polynomial and seed, in PAM2, PAM4 (Gray coded, 120.5.7.1) or precoded PAM4 (135.5.7.2, precoder state 0 at the start) form |
+| ETH-K7 | ZeroPad | 136.8.11.1.4 | two "0" symbols follow the training pattern |
+| ETH-K8 | PatternMode | 136.8.11.1.3, 136.8.11.5, 136.8.11.6 | the modulation and precoding mode of the pattern is PAM2 in the first frame (INITIALIZE) and afterwards the mode of the status field of that frame or of the next frame (the pattern changes before local_tp_mode confirms it) |
+| ETH-K9 | FrameLockBit | 136.8.11.3.3, PC5 | the receiver frame lock bit is 0 until the transmitting node's receiver has local_tf_lock (two valid markers, Figure 136-8) |
+| ETH-K10 | InitialCondition | 136.8.11.4.1, 136.8.11.4 | the initial condition request process: a preset is requested with coefficient request hold, kept until the status is updated, then individual control with hold is sent and no new request starts until both statuses are not updated |
+| ETH-K11 | CoefRequest | 136.8.11.4.3, 136.8.11.4 | the coefficient update request process: select and request stay unchanged until the status is not not_updated with the echo of the select, then hold until the status is not_updated before the next request of the coefficient |
+| ETH-K12 | Response | 136.8.11.4.2, 136.8.11.4.4 Figure 136-9, 162.8.11 b) | the status field follows the coefficient update state diagram and UPDATE_IC / UPDATE_C: updated, at limit, equalization limit, not supported, the select echo, back to not_updated on hold |
+| ETH-K13 | HandshakeTime | 136.8.11.6, PC7 | while the transmitted receiver frame lock bit is 1 a new request (a control field that differs from the preceding one) is acknowledged by a transmitted frame within less than 2 ms |
+| ETH-K14 | FrameLockFsm | 136.8.11.7.5 Figure 136-8 | local_tf_lock follows the training frame lock diagram: set after 2 consecutive valid markers, cleared and SLIP after 5 consecutive invalid ones, an invalid marker while not locked slips (good_markers = 2 read as at least 2: defined here) |
+| ETH-K15 | PmdState | 136.8.11.7.5 Figure 136-7, 162.8.11 g) | the PMD control state follows Figure 136-7: INITIALIZE, SEND_TF, TRAIN_LOCAL, TRAIN_REMOTE, LINK_READY, SEND_DATA, TIMEOUT, QUIET, TRAINING_FAILED with the transmit mode of each (one transition per frame: defined here) |
+| ETH-K16 | MaxWait | 136.8.11.7.3, 162.8.11 e) (12 s; the tolerance of 136.8.11.7.3 applied: defined here) | max_wait_timer: 3 s +- 2 % from the entry to TRAIN_LOCAL (Clause 162 / 163: 12 s); TIMEOUT is entered from TRAIN_LOCAL and TRAIN_REMOTE when it is done and not before |
+| ETH-K17 | Holdoff | 136.8.11.7.3, Figure 136-7 | holdoff_timer: 80 ms +- 2 % from the entry to TIMEOUT or QUIET before QUIET / TRAINING_FAILED are entered |
+| ETH-K18 | WaitTimer | 136.8.11.7.3, Figure 136-7 | wait_timer: between 25 us and 125 us from the entry to LINK_READY before SEND_DATA is entered |
+| ETH-K19 | LostLock | 136.8.11.7.1 (lost_training_lock), Figure 136-7 | lost_training_lock: with use_quiet_in_training, TRAIN_LOCAL and TRAIN_REMOTE go to QUIET when local_tf_lock has been false continuously for 20 ms and not before |
+| ETH-K20 | RemoteRuns | 136.8.11.7.1 (remote_rx_ready, remote_tf_lock) | remote_tf_lock and remote_rx_ready are not set to TRUE until at least three consecutive received training frames have the bit asserted |
+| ETH-K21 | LockDeadline | 162.8.11 f) ("expected", checked as a limit: defined here) | a Clause 162 / 163 receiver asserts local_tf_lock within 275 ms from the start of a compliant signal with valid training frames |
+| ETH-K22 | Precoding | 136.8.11.7.5, PC9, PC10, 135.5.7.2 | entering SEND_DATA with local_tp_mode (remote_tp_mode) precoded makes the PMA transmit (receive) precoded data: the precoder enables follow the modulation and precoding of the status and request |
+| ETH-K23 | Quiet | 136.8.2, 136.8.11.7.2 TRANSMIT(QUIET), 162.8.11 g) | the transmit mode follows the state: TRANSMIT(TRAINING) from SEND_TF through TIMEOUT, TRANSMIT(QUIET) in QUIET (transmitter off, no training frames), TRANSMIT(DATA) in SEND_DATA |
+
 ## PCS 200G / 400G / 800G
 
 200GBASE-R / 400GBASE-R PCS lanes (Clause 119) and each flow of 800GBASE-R (Clause 172): marker group, PRBS9 pad, RS(544,514), interleaving (`eth::rules::Pcs119Rule`, `eth::pcs119`).
@@ -259,8 +289,10 @@ Backplane auto-negotiation (Clause 73): DME pages, link codewords, resolution, a
 |----|------|--------|------|
 | ETH-N1 | AmGroup | 119.2.4.4 Figure 119-4, Tables 119-1 and 119-2, 172.2.4.6 Tables 172-2 and 172-3 | the alignment marker group is the markers of all PCS lanes ({CM0, CM1, CM2, UP0, CM3, CM4, CM5, UP1, UM0, UM1, UM2, UP2, UM3, UM4, UM5}, octets LSB first), 10-bit interleaved in pairs with the A / B order swapped every symbol of a lane pair |
 | ETH-N2 | AmPeriod | 119.2.4.4 Figures 119-5 to 119-8, 172.2.4.6 | the alignment marker group opens every 81920 (200GBASE-R) or 163840 (400GBASE-R, each flow of 800GBASE-R) 257-bit blocks, which is every 2048 or 4096 pairs of codewords, and no other pair |
-| ETH-N3 | AmPad | 119.2.4.4 | the pad after the markers (65 or 133 bits) is a PRBS9 sequence (x^9 + x^5 + 1) and tx_am_sf<1:0> is zero |
+| ETH-N3 | AmPad | 119.2.4.4, 119.2.4.6, 172.2.4.6 | the pad after the markers (65 or 133 bits) is a PRBS9 sequence (x^9 + x^5 + 1) and the status field tx_am_sf<2:0> (am_mapped<1027:1025>) is {degrade, 0, 0} for an RS-FEC client or {TXRD, TXLD, 0} for a PHY XS client: bit 0 is always zero, bit 1 for an RS-FEC client |
 | ETH-N4 | Parity | 119.2.4.6 Equations 119-1 to 119-3, Table 119-3 | both codewords of a pair are codewords of RS(544,514) over GF(2^10) (x^10 + x^3 + 1) |
+| ETH-N6 | AmAlign | 172.2.4.6 Figure 172-3 | 800GBASE-R: the alignment marker groups of the two flows are inserted at the same point relative to the stream of 66-bit blocks before block distribution: both flows open the same codeword pair with a group |
+| ETH-N7 | Collection | 172.2.4.3, 172.2.5.8 | 800GBASE-R: the 66-bit blocks are distributed alternately to the two flows, the first to flow 0; collected the same way (the first block after the marker group of flow 0 followed by the first of flow 1) the descrambled, reverse transcoded blocks of the flows are one valid 64B/66B block stream |
 | ETH-N5 | Distribution | 119.2.4.5, 119.2.4.7, 119.2.4.8 | the two codewords are interleaved on a 10-bit basis (the A / B order swapped every 4 or 8 symbols of a codeword) and the symbols go to the PCS lanes one at a time from the lowest to the highest lane |
 
 ## Pins

@@ -372,17 +372,19 @@ pub struct TrainFsm {
     started: Ps,
     wait_frames: u32,
     frames_left: u32,
+    /// the model's terminal count of max_wait_timer in percent of 500 ms (100: the nominal value; `TrainJudge` uses 99, the earliest of the +- 1 % window)
+    pub timer_pct: i64,
 }
 
 impl TrainFsm {
     pub fn new(wait_frames: u32) -> TrainFsm {
-        TrainFsm { state: TrainState::Initialize, started: 0, wait_frames: wait_frames.clamp(100, 300), frames_left: 0 }
+        TrainFsm { state: TrainState::Initialize, started: 0, wait_frames: wait_frames.clamp(100, 300), frames_left: 0, timer_pct: 100 }
     }
 
     /// `enable`: mr_training_enable; `frame_lock`, `rx_trained`, `remote_ready` are the inputs; `frame`: a training frame was sent in this step.
     pub fn step(&mut self, t: Ps, enable: bool, frame_lock: bool, rx_trained: bool, remote_ready: bool, frame: bool) {
         use TrainState::*;
-        let maxwait = lim("R9.maxwait", 500 * MS as i64) as u64;
+        let maxwait = lim("R9.maxwait", 500 * MS as i64 * self.timer_pct / 100) as u64;
         let expired = t - self.started >= maxwait;
         match self.state {
             Initialize => {
@@ -436,7 +438,7 @@ pub struct TrainJudge {
 
 impl TrainJudge {
     pub fn new(wait_frames: u32) -> TrainJudge {
-        TrainJudge { log: Log::default(), lock: FrameLock::default(), fsm: TrainFsm::new(wait_frames) }
+        TrainJudge { log: Log::default(), lock: FrameLock::default(), fsm: TrainFsm { timer_pct: 99, ..TrainFsm::new(wait_frames) } }
     }
 
     /// One marker test and the frame_lock the receiver reports after it.
@@ -447,12 +449,21 @@ impl TrainJudge {
         }
     }
 
-    /// One evaluation of the training diagram and the state the PMD reports.
+    /// One evaluation of the training diagram and the state the PMD reports. max_wait_timer is 500 ms +- 1 % (72.6.10.3.2): the model leaves for TRAINING_FAILURE at the earliest
+    /// terminal count (495 ms), the PMD may follow up to the latest (505 ms).
     #[allow(clippy::too_many_arguments)]
     pub fn step(&mut self, t: Ps, enable: bool, frame_lock: bool, rx_trained: bool, remote_ready: bool, frame: bool, dut: TrainState) {
-        self.fsm.step(t, enable, frame_lock, rx_trained, remote_ready, frame);
-        if self.fsm.state != dut {
-            self.log.report(TrainRule::Training, t, format!("the PMD is in {dut:?}, the diagram is in {:?}", self.fsm.state));
+        let mut next = self.fsm.clone();
+        next.step(t, enable, frame_lock, rx_trained, remote_ready, frame);
+        if next.state == dut {
+            self.fsm = next;
+            return;
         }
+        let hi = lim("R9.maxwait_hi", 505 * MS as i64) as u64;
+        if dut == self.fsm.state && next.state == TrainState::Failure && t - self.fsm.started < hi {
+            return;
+        }
+        self.log.report(TrainRule::Training, t, format!("the PMD is in {dut:?}, the diagram is in {:?} (next {:?})", self.fsm.state, next.state));
+        self.fsm.state = dut;
     }
 }

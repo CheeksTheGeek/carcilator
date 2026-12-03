@@ -496,7 +496,9 @@ impl NextPageChecker {
             }
         }
         if !p.np {
-            if self.ended && partner_np && !(p.mp && p.code == NULL_MESSAGE) {
+            // a page that repeats the last page (pages are sent until they are acknowledged) is not a page after it
+            let repeat = self.prev.is_some_and(|q| q.bits() & !(1 << 14 | 1 << 12 | 1 << 11) == p.bits() & !(1 << 14 | 1 << 12 | 1 << 11));
+            if self.ended && !repeat && partner_np && !(p.mp && p.code == NULL_MESSAGE) {
                 self.log.report(AnRule::NextPage, t, "an end without further pages sends something else than Null message pages while the partner continues".into());
             }
             self.ended = true;
@@ -536,6 +538,7 @@ pub struct ArbInput {
     pub restart: bool,
 }
 
+#[derive(Clone)]
 /// The arbitration state diagram with break_link_timer (60 .. 75 ms; the model uses 60 ms: the checker accepts the range by comparing against the earliest) and
 /// link_fail_inhibit_timer.
 pub struct Arbitration {
@@ -556,6 +559,16 @@ impl Default for Arbitration {
 impl Arbitration {
     pub fn new() -> Arbitration {
         Arbitration { state: ArbState::Enable, entered: 0, transmit_ack: false, transmit_disable: false, an_link_good: false, base_page: true }
+    }
+
+    /// Time spent in the current state at `t`.
+    pub fn time_in_state(&self, t: Ps) -> Ps {
+        t - self.entered
+    }
+
+    /// Put the model into `s` at `t` (a judge that follows the device under test after a report).
+    pub fn force(&mut self, t: Ps, s: ArbState) {
+        self.go(t, s);
     }
 
     fn go(&mut self, t: Ps, s: ArbState) {
@@ -650,7 +663,8 @@ impl ResolutionJudge {
         if want != dut_hcd {
             self.log.report(AnRule::Priority, t, format!("the link comes up with technology {dut_hcd:?}, the highest common denominator is {want:?}"));
         }
-        if let Some(h) = want {
+        // the FEC mode follows from the technology the device came up with: a wrong technology is ETH-A12 only
+        if let Some(h) = want.filter(|_| dut_hcd == want) {
             let f = fec_resolve(h, fec_l, fec_p);
             if f != dut_fec {
                 self.log.report(AnRule::Fec, t, format!("FEC {dut_fec:?} enabled, 73.6.5 resolves {f:?}"));
@@ -676,10 +690,27 @@ impl ArbJudge {
         ArbJudge { log: Log::default(), model: Arbitration::new() }
     }
 
+    /// One evaluation at `t` and the state the device shows after it. The diagram leaves TRANSMIT DISABLE after break_link_timer (60 .. 75 ms, Table 73-7) and AN GOOD CHECK after
+    /// link_fail_inhibit_timer (500 .. 510 ms for the 10 Gb/s per lane technologies): the model leaves at the minimum, the device may follow up to the maximum.
     pub fn step(&mut self, t: Ps, i: &ArbInput, dut: ArbState) {
-        self.model.step(t, i);
-        if self.model.state != dut {
-            self.log.report(AnRule::Arbitration, t, format!("the state machine is in {dut:?}, the diagram is in {:?}", self.model.state));
+        let mut next = self.model.clone();
+        next.step(t, i);
+        if next.state == dut {
+            self.model = next;
+            return;
         }
+        if dut == self.model.state {
+            let d = self.model.time_in_state(t);
+            let late_ok = match (self.model.state, next.state) {
+                (ArbState::TransmitDisable, ArbState::Enable) => d < crate::mutation::lim("A14.break_max", 75 * MS as i64) as u64,
+                (ArbState::GoodCheck, ArbState::TransmitDisable) => !i.hcd_link_ok && d < crate::mutation::lim("A14.inhibit_max", 510 * MS as i64) as u64,
+                _ => false,
+            };
+            if late_ok {
+                return;
+            }
+        }
+        self.log.report(AnRule::Arbitration, t, format!("the state machine is in {dut:?}, the diagram is in {:?} (next {:?})", self.model.state, next.state));
+        self.model.force(t, dut);
     }
 }

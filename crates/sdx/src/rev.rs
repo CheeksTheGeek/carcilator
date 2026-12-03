@@ -130,3 +130,61 @@ pub const AUDIT: &[Audit] = &[
     a!("Boot partitions, RPMB, TCG, Write Protect Until Power Cycle", V9_00, "PD 4.21, 4.3.9, 5.8.3", Status::NotApplicable("security and partition functions (ACMD53 / ACMD54 RPMB, TCG storage) are separate specifications")),
     a!("SD Express Speed Class", V9_10, "PD revision history (9.10), 4.13.5", Status::NotApplicable("a measurement over the PCIe interface")),
 ];
+
+/// SDIO Specification revisions (the CCCR 00h coding is 0, 1, 3, 4; 1.20 was never released).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SdioRev {
+    V1_00,
+    V1_10,
+    V2_00,
+    V3_00,
+}
+
+impl SdioRev {
+    pub const ALL: &'static [SdioRev] = &[SdioRev::V1_00, SdioRev::V1_10, SdioRev::V2_00, SdioRev::V3_00];
+    pub fn name(self) -> &'static str {
+        match self {
+            SdioRev::V1_00 => "1.00",
+            SdioRev::V1_10 => "1.10",
+            SdioRev::V2_00 => "2.00",
+            SdioRev::V3_00 => "3.00",
+        }
+    }
+    /// The code of CCCR 00h bits 7:4.
+    pub fn code(self) -> u8 {
+        match self {
+            SdioRev::V1_00 => 0,
+            SdioRev::V1_10 => 1,
+            SdioRev::V2_00 => 3,
+            SdioRev::V3_00 => 4,
+        }
+    }
+}
+
+impl Rule {
+    /// The SDIO revision that introduced an `SDX-S*` rule (TPLFE_ENABLE_TIMEOUT_VAL was added in 1.10, the other rules exist since 1.00).
+    pub fn sdio_since(self) -> SdioRev {
+        if self == Rule::IorTimeout { SdioRev::V1_10 } else { SdioRev::V1_00 }
+    }
+}
+
+/// The SDIO 3.00 table of contents against the models.
+pub const SDIO_AUDIT: &[(&str, &str, Status)] = &[
+    ("CMD5 / R4 initialisation, CMD3 / CMD7", "SDIO 3.1 - 3.3", Status::Applied(&["SDX-S12", "SDX-S13"])),
+    ("Combo card: memory commands next to I/O commands, modified R6, SDIO reset (CMD0 / RES)", "SDIO 3.4, 4.2, 4.3, 4.4", Status::NotApplicable("the memory side of a combo card is the Physical Layer card (periph::sd, sdx::phys); the two are not combined in one model; the RES reset is SDX-S3")),
+    ("Bus width, block sizes, data transfer abort", "SDIO 4.5, 4.8, 4.9", Status::Applied(&["SDX-S15", "SDX-S20"])),
+    ("CMD52 (R5), CMD53 byte / block mode, fixed / incrementing address", "SDIO 5.1 - 5.3", Status::Applied(&["SDX-S9", "SDX-S10", "SDX-S11", "SDX-S14", "SDX-S15"])),
+    ("Register access time (1 s)", "SDIO 6.2", Status::Applied(&["SDX-S8"])),
+    ("Interrupts: enable, level sensitive hold, clear", "SDIO 6.3, 8.1.1, 8.1.2, 8.1.7", Status::Applied(&["SDX-S5", "SDX-S6", "SDX-S7"])),
+    ("Interrupt Period definition, block gap interrupt, terminated transfer interrupt cycle, asynchronous interrupt", "SDIO 8.1.3 - 8.1.6, 8.2", Status::NotApplicable("'not included in the Simplified Specification': the period is defined here as the clock edges outside a data transfer (README); S4MI = 0")),
+    ("Suspend / resume (bus release request, BS / BR)", "SDIO 6.4, 6.9 0Ch, 9", Status::Applied(&["SDX-S18", "SDX-S19"])),
+    ("Resume sequence, read wait (DAT2), CMD52 during data transfer details", "SDIO 6.5, 9, 10", Status::NotApplicable("chapters 9 (rest) and 10 are not included in the Simplified Specification; resume and read wait are not modelled")),
+    ("CCCR registers", "SDIO 6.9, Table 6-1", Status::Applied(&["SDX-S1", "SDX-S2", "SDX-S3", "SDX-S4"])),
+    ("FBR registers, CIS pointers, block size registers", "SDIO 6.10", Status::Applied(&["SDX-S15", "SDX-S16"])),
+    ("CIS: tuple chain, CISTPL_MANFID / FUNCID / FUNCE", "SDIO 6.11, 16", Status::Applied(&["SDX-S16", "SDX-S17"])),
+    ("Code Storage Area (CSA)", "SDIO 7", Status::NotApplicable("optional per function; the function register map is defined here without a CSA")),
+    ("Power control, high speed mode, UHS-I bus speed select registers", "SDIO 11, 12", Status::NotApplicable("analog power budgets and bus timing; the registers read 0 in the model")),
+    ("Form factors, voltages, embedded SDIO", "SDIO 13, 14, 17", Status::NotApplicable("mechanical and electrical")),
+    ("SPI mode of an SDIO card", "SDIO 2.2.1, 5.2.2", Status::NotApplicable("the sdx engines are SD bus mode only; the SPI mode of periph::sd covers memory commands only (documented gap)")),
+    ("Standard function application specifications: Bluetooth Type-A, Wireless LAN, iSDIO, NFC interface, Extended Security, ASSD extension, SD Extensions API", "Parts E2, E7, A1, A5 and the Part 1 addenda", Status::NotApplicable("application layers above the SDIO function interface (and file-system / security APIs); the interface under them is this item")),
+];

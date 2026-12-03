@@ -226,6 +226,7 @@ impl PhysChecker {
             Ev::Block { t0, t1, dir, data, crc_ok, se_ok, .. } => self.on_block(t0, t1, dir, &data, crc_ok, se_ok),
             Ev::CrcSt { t1, status, .. } => self.on_crcst(t1, status),
             Ev::NoCrcSt { .. } => {}
+            Ev::Irq { .. } => {}
             Ev::BusyStart { t } => {
                 if self.await_busy22 {
                     self.await_busy22 = false;

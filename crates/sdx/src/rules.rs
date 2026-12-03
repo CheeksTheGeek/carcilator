@@ -55,6 +55,27 @@ periph::rule_enum! {
         PerstClk => ("SDX-X4", "PD 3.7, Table 3-13 TPERST-CLK", "PERST# is de-asserted at least TPERST-CLK = 100 us after REFCLK is stable"),
         PcieSdClk => ("SDX-X5", "PD 3.7 (SD CLK shall only be provided when the host is entering SD mode)", "the host provides no SD CLK while the interface is in PCIe mode"),
         PcieDrive => ("SDX-X6", "PD 3.6 (an SD Express card shall not drive unused lines of the SD interface in PCIe mode)", "the card does not drive CMD, DAT0 and DAT1 while the interface is in PCIe mode"),
+        // ---------------------------------------------------------------- SDIO 3.00
+        CccrVersions => ("SDX-S1", "SDIO 6.9, Table 6-1 (00h, 01h) and the version code tables", "the CCCR/FBR format version reads at most 03h, the SDIO revision at most 04h and the SD format version at most 03h with bits 7:4 of 01h zero"),
+        RfuReadZero => ("SDX-S2", "SDIO 6.9 (RFU bits are read-only and return 0; bits of functions that do not exist read 0), Table 6-1", "the reserved bits of a CCCR register and the bits of IOE, IOR, IEN and INT for functions the card does not have read as 0"),
+        ResetZero => ("SDX-S3", "SDIO 6.9 (all writable bits are set to 0 after power-up or reset), 06h RES", "after the I/O card reset (CCCR 06h RES) the I/O enable and interrupt enable registers read 0"),
+        IorTimeout => ("SDX-S4", "SDIO 6.9 03h IORx, 16.7.4 TPLFE_ENABLE_TIMEOUT_VAL (10 ms steps)", "IORx is set within TPLFE_ENABLE_TIMEOUT_VAL x 10 ms after IOEx was set"),
+        IntEnable => ("SDX-S5", "SDIO 6.3 (an interrupt is signalled only if the function's enable and the master enable are set)", "the card signals an interrupt on DAT1 only while IENM and an IENx are set"),
+        IntHeld => ("SDX-S6", "SDIO 6.3 (level sensitive: the function shall not release the interrupt until the cause is removed or commanded by the host)", "an interrupt on DAT1 is not released before the host accessed a function or the enable registers"),
+        IntClear => ("SDX-S7", "SDIO 6.3, 8.1.7 (the card removes the interrupt after the cause is cleared), 16 clocks defined here", "DAT1 is released within 16 clocks of a read of INTx that shows no interrupt pending"),
+        AccessTime => ("SDX-S8", "SDIO 6.2 (register read and write transfers complete in less than one second)", "the read data of CMD53 starts, and the busy of a CMD53 write ends, within 1 second"),
+        R5Flags => ("SDX-S9", "SDIO 5.2.1, Figure 5-2, Table 5-1", "an R5 has the 16 stuff bits and the RFU flag bit 2 clear; for CMD53 the data field is 00h"),
+        R5Raw => ("SDX-S10", "SDIO 5.2.1 (a write without RAW returns the data of the command)", "the R5 of a CMD52 write with RAW = 0 returns the byte that was written"),
+        FnError => ("SDX-S11", "SDIO 5.2.1, Table 5-1 FUNCTION_NUMBER", "a CMD52 / CMD53 to a function number above the number of functions sets FUNCTION_NUMBER in R5"),
+        R4Fields => ("SDX-S12", "SDIO 3.3, Figure 3-5, Table 3-1", "R4 has its stuff bits and the reserved I/O OCR bits 7:0 clear, and C stays set once it was set until the next reset"),
+        Cmd5Fields => ("SDX-S13", "SDIO 3.2, Figure 3-4", "the stuff bits (31:25) of CMD5 are zero"),
+        Cmd52Fields => ("SDX-S14", "SDIO 5.1, Figure 5-1", "CMD52 has bits 26 and 8 clear, and the write data field clear for a read"),
+        Cmd53Block => ("SDX-S15", "SDIO 5.3, 6.13, Table 6-2 SMB", "CMD53 in block mode is sent only to a card with SMB set and after the block size of the function was written (non-zero)"),
+        CisChain => ("SDX-S16", "SDIO 16.2 (tuple chain, link field, FFh terminators, 257-byte limit), 6.11 (CIS space of function 0)", "the tuple chain of a CIS lies inside the CIS space (001000h - 017FFFh), each tuple's link stays inside it and the chain ends with CISTPL_END or a link of FFh"),
+        CisTuples => ("SDX-S17", "SDIO 16.5 Table 16-2, 16.6, 16.7.1 - 16.7.4", "the common CIS has CISTPL_MANFID, CISTPL_FUNCID (0Ch) and CISTPL_FUNCE type 00h; every function CIS has CISTPL_FUNCID (0Ch) immediately followed by CISTPL_FUNCE type 01h; the maximum block sizes are not zero"),
+        SuspendHalt => ("SDX-S18", "SDIO 6.9 0Ch BR / BS, 6.4", "after the card reports a function suspended (BS and BR clear) no data block of that transfer starts"),
+        Fn0Suspend => ("SDX-S19", "SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1)", "a bus release request for a transfer of function 0 leaves BS set"),
+        AbortHalt => ("SDX-S20", "SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted)", "no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers"),
         // ---------------------------------------------------------------- Performance enhancement: cache
         FlushTime => ("SDX-P1", "PD 5.8.2.2, Table 5-30 byte 261", "the card clears Flush Cache within 1 second of it being set"),
         CfgReadback => ("SDX-P2", "PD 5.8.2.2, Table 5-30 bytes 260 and 262 (R/W)", "a read of the Cache Enable or Enable CQ bit returns the value last written when the feature is supported"),
@@ -67,6 +88,9 @@ impl Rule {
         matches!(
             self,
             Rule::Ho2tHcs
+                | Rule::Cmd5Fields
+                | Rule::Cmd52Fields
+                | Rule::Cmd53Block
                 | Rule::Cmd20Fields
                 | Rule::Cmd8Rsvd
                 | Rule::PerstClk

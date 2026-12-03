@@ -1,5 +1,7 @@
-cmd20_busy	lim:cmd20_busy:+1	killed-stage2	phys_bounds::cmd20_busy_limits 
-ext_busy	lim:ext_busy:+1	killed-stage2	phys_bounds::ext_write_busy_is_one_second 
+access	lim:access:+1	killed-stage2	sdio_bounds::register_access_time_is_one_second 
+cis_tuples	lim:cis_tuples:+1	killed-stage2	sdx::cis::tests::chain_limits_are_exact 
+cq_busy	lim:cq_busy:+1	killed-stage2	phys_bounds::cq_write_busy_is_250_ms_per_block_and_500_ms_for_big_cards 
+flush	lim:flush:+1	killed-stage2	phys_bounds::flush_cache_is_cleared_within_one_second 
 page	lim:page:+1	killed-stage2	phys_bounds::argument_field_limits 
 tperst_clk	lim:tperst_clk:+1	killed	sx::clean_handshake_reports_nothing sx::every_fault_is_caught_by_exactly_its_rule sx::tperst_clk_limit_is_exactly_one_hundred_microseconds 
 SDX-U3	off:SDX-U3	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
@@ -9,8 +11,13 @@ SDX-Q2	off:SDX-Q2	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule
 SDX-Q8	off:SDX-Q8	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-V3	off:SDX-V3	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-X6	off:SDX-X6	killed	sx::every_fault_is_caught_by_exactly_its_rule 
-cmd20_busy	lim:cmd20_busy:-1	killed-stage2	phys_bounds::cmd20_busy_limits 
-ext_busy	lim:ext_busy:-1	killed-stage2	phys_bounds::ext_write_busy_is_one_second 
+SDX-S6	off:SDX-S6	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S12	off:SDX-S12	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S18	off:SDX-S18	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+access	lim:access:-1	killed-stage2	sdio_bounds::register_access_time_is_one_second 
+cis_tuples	lim:cis_tuples:-1	killed-stage2	sdx::cis::tests::chain_limits_are_exact 
+cq_busy	lim:cq_busy:-1	killed-stage2	phys_bounds::cq_write_busy_is_250_ms_per_block_and_500_ms_for_big_cards 
+flush	lim:flush:-1	killed-stage2	phys_bounds::flush_cache_is_cleared_within_one_second 
 page	lim:page:-1	killed-stage2	phys_bounds::argument_field_limits 
 tperst_clk	lim:tperst_clk:-1	killed	sx::tperst_clk_limit_is_exactly_one_hundred_microseconds 
 SDX-U4	off:SDX-U4	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
@@ -19,9 +26,14 @@ SDX-E3	off:SDX-E3	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule
 SDX-Q3	off:SDX-Q3	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-Q9	off:SDX-Q9	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-X1	off:SDX-X1	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
-SDX-P1	off:SDX-P1	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
-cmd22_mask	lim:cmd22_mask:+1	killed	phys_rules::clean_sdhc_and_sduc phys_rules::every_fault_is_caught_by_exactly_its_rule 
-ext_rd	lim:ext_rd:+1	killed-stage2	phys_bounds::ext_read_access_time_is_one_second 
+SDX-S1	off:SDX-S1	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S7	off:SDX-S7	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S13	off:SDX-S13	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S19	off:SDX-S19	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+access_busy	lim:access_busy:+1	killed-stage2	sdio_bounds::register_access_time_is_one_second 
+cmd20_busy	lim:cmd20_busy:+1	killed-stage2	phys_bounds::cmd20_busy_limits 
+ext_busy	lim:ext_busy:+1	killed-stage2	phys_bounds::ext_write_busy_is_one_second 
+ior	lim:ior:+1	killed-stage2	sdio_bounds::ior_is_set_within_the_enable_timeout 
 q_rd	lim:q_rd:+1	killed-stage2	phys_bounds::cq_data_start_is_100_ms_after_the_r1 
 tpvcrl	lim:tpvcrl:+1	killed	sx::tpvcrl_limit_is_exactly_one_millisecond 
 SDX-U5	off:SDX-U5	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
@@ -30,9 +42,14 @@ SDX-E4	off:SDX-E4	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule
 SDX-Q4	off:SDX-Q4	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-Q10	off:SDX-Q10	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-X2	off:SDX-X2	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
-SDX-P2	off:SDX-P2	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
-cmd22_mask	lim:cmd22_mask:-1	killed	phys_rules::clean_sdhc_and_sduc phys_rules::every_fault_is_caught_by_exactly_its_rule 
-ext_rd	lim:ext_rd:-1	killed-stage2	phys_bounds::ext_read_access_time_is_one_second 
+SDX-S2	off:SDX-S2	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S8	off:SDX-S8	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S14	off:SDX-S14	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S20	off:SDX-S20	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+access_busy	lim:access_busy:-1	killed-stage2	sdio_bounds::register_access_time_is_one_second 
+cmd20_busy	lim:cmd20_busy:-1	killed-stage2	phys_bounds::cmd20_busy_limits 
+ext_busy	lim:ext_busy:-1	killed-stage2	phys_bounds::ext_write_busy_is_one_second 
+ior	lim:ior:-1	killed-stage2	sdio_bounds::ior_is_set_within_the_enable_timeout 
 q_rd	lim:q_rd:-1	killed-stage2	phys_bounds::cq_data_start_is_100_ms_after_the_r1 
 tpvcrl	lim:tpvcrl:-1	killed	sx::tpvcrl_limit_is_exactly_one_millisecond 
 SDX-U6	off:SDX-U6	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
@@ -41,8 +58,14 @@ SDX-E5	off:SDX-E5	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule
 SDX-Q5	off:SDX-Q5	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-Q11	off:SDX-Q11	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-X3	off:SDX-X3	killed	sx::every_fault_is_caught_by_exactly_its_rule sx::tpvcrl_limit_is_exactly_one_millisecond 
-cq_busy	lim:cq_busy:+1	killed-stage2	phys_bounds::cq_write_busy_is_250_ms_per_block_and_500_ms_for_big_cards 
-flush	lim:flush:+1	killed-stage2	phys_bounds::flush_cache_is_cleared_within_one_second 
+SDX-S3	off:SDX-S3	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S9	off:SDX-S9	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S15	off:SDX-S15	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-P1	off:SDX-P1	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
+cis_hi	lim:cis_hi:+1	killed-stage2	sdx::cis::tests::chain_limits_are_exact 
+cmd22_mask	lim:cmd22_mask:+1	killed	phys_rules::clean_sdhc_and_sduc phys_rules::every_fault_is_caught_by_exactly_its_rule 
+ext_rd	lim:ext_rd:+1	killed-stage2	phys_bounds::ext_read_access_time_is_one_second 
+irq_clear	lim:irq_clear:+1	killed-stage2	sdio_bounds::interrupt_clear_is_16_edges 
 q_ready	lim:q_ready:+1	killed-stage2	phys_bounds::cq_first_task_is_ready_within_250_ms 
 SDX-U1	off:SDX-U1	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-U7	off:SDX-U7	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
@@ -51,8 +74,14 @@ SDX-E6	off:SDX-E6	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule
 SDX-Q6	off:SDX-Q6	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-V1	off:SDX-V1	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-X4	off:SDX-X4	killed	sx::every_fault_is_caught_by_exactly_its_rule sx::tperst_clk_limit_is_exactly_one_hundred_microseconds 
-cq_busy	lim:cq_busy:-1	killed-stage2	phys_bounds::cq_write_busy_is_250_ms_per_block_and_500_ms_for_big_cards 
-flush	lim:flush:-1	killed-stage2	phys_bounds::flush_cache_is_cleared_within_one_second 
+SDX-S4	off:SDX-S4	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S10	off:SDX-S10	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S16	off:SDX-S16	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-P2	off:SDX-P2	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
+cis_hi	lim:cis_hi:-1	killed-stage2	sdx::cis::tests::chain_limits_are_exact 
+cmd22_mask	lim:cmd22_mask:-1	killed	phys_rules::clean_sdhc_and_sduc phys_rules::every_fault_is_caught_by_exactly_its_rule 
+ext_rd	lim:ext_rd:-1	killed-stage2	phys_bounds::ext_read_access_time_is_one_second 
+irq_clear	lim:irq_clear:-1	killed-stage2	sdio_bounds::interrupt_clear_is_16_edges 
 q_ready	lim:q_ready:-1	killed-stage2	phys_bounds::cq_first_task_is_ready_within_250_ms 
 SDX-U2	off:SDX-U2	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-U8	off:SDX-U8	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
@@ -61,3 +90,6 @@ SDX-Q1	off:SDX-Q1	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule
 SDX-Q7	off:SDX-Q7	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-V2	off:SDX-V2	killed	phys_rules::every_fault_is_caught_by_exactly_its_rule 
 SDX-X5	off:SDX-X5	killed	sx::every_fault_is_caught_by_exactly_its_rule 
+SDX-S5	off:SDX-S5	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S11	off:SDX-S11	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 
+SDX-S17	off:SDX-S17	killed	sdio_rules::every_fault_is_caught_by_exactly_its_rule 

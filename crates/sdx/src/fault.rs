@@ -6,21 +6,21 @@
 use crate::rules::Rule;
 
 macro_rules! faults {
-    ($($v:ident => ($name:literal, $side:literal, $rule:ident)),* $(,)?) => {
+    ($En:ident; $($v:ident => ($name:literal, $side:literal, $rule:ident)),* $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum PFault { None, $($v),* }
-        impl PFault {
-            pub const ALL: &'static [PFault] = &[$(PFault::$v),*];
-            pub fn name(self) -> &'static str { match self { PFault::None => "none", $(PFault::$v => $name),* } }
+        pub enum $En { None, $($v),* }
+        impl $En {
+            pub const ALL: &'static [$En] = &[$($En::$v),*];
+            pub fn name(self) -> &'static str { match self { $En::None => "none", $($En::$v => $name),* } }
             /// `host` or `card`: which model injects it.
-            pub fn side(self) -> &'static str { match self { PFault::None => "", $(PFault::$v => $side),* } }
-            pub fn rule(self) -> Option<Rule> { match self { PFault::None => None, $(PFault::$v => Some(Rule::$rule)),* } }
-            pub fn parse(s: &str) -> Option<PFault> { match s { "none" => Some(PFault::None), $($name => Some(PFault::$v),)* _ => None } }
+            pub fn side(self) -> &'static str { match self { $En::None => "", $($En::$v => $side),* } }
+            pub fn rule(self) -> Option<Rule> { match self { $En::None => None, $($En::$v => Some(Rule::$rule)),* } }
+            pub fn parse(s: &str) -> Option<$En> { match s { "none" => Some($En::None), $($name => Some($En::$v),)* _ => None } }
         }
     };
 }
 
-faults! {
+faults! { PFault;
     SducReadyNoHost => ("sduc_ready_nohost", "card", AcmdSducReady),
     Co2tNoCcs => ("co2t_no_ccs", "card", Co2tCcs),
     Ho2tNoHcs => ("ho2t_no_hcs", "host", Ho2tHcs),
@@ -58,4 +58,28 @@ faults! {
     Cmd8NoEcho => ("cmd8_no_echo", "card", Cmd8Echo),
     FlushSlow => ("flush_slow", "card", FlushTime),
     CacheReadback => ("cache_readback", "card", CfgReadback),
+}
+
+faults! { SFault;
+    CccrRevReserved => ("cccr_rev_reserved", "card", CccrVersions),
+    CccrRfuSet => ("cccr_rfu_set", "card", RfuReadZero),
+    ResetNonzero => ("reset_nonzero", "card", ResetZero),
+    IorNever => ("ior_never", "card", IorTimeout),
+    IrqDisabled => ("irq_disabled", "card", IntEnable),
+    IrqReleasedEarly => ("irq_released_early", "card", IntHeld),
+    IrqClearSlow => ("irq_clear_slow", "card", IntClear),
+    AccessSlow => ("access_slow", "card", AccessTime),
+    AccessBusyLong => ("access_busy_long", "card", AccessTime),
+    R5Rfu => ("r5_rfu", "card", R5Flags),
+    R5RawWrong => ("r5_raw_wrong", "card", R5Raw),
+    FnErrorMissing => ("fn_error_missing", "card", FnError),
+    R4Stuff => ("r4_stuff", "card", R4Fields),
+    Cmd5Stuff => ("cmd5_stuff", "host", Cmd5Fields),
+    Cmd52Stuff => ("cmd52_stuff", "host", Cmd52Fields),
+    Cmd53BlockNoSize => ("cmd53_block_nosize", "host", Cmd53Block),
+    CisBadChain => ("cis_bad_chain", "card", CisChain),
+    CisNoFuncid => ("cis_no_funcid", "card", CisTuples),
+    SuspendIgnored => ("suspend_ignored", "card", SuspendHalt),
+    Fn0Suspended => ("fn0_suspended", "card", Fn0Suspend),
+    AbortIgnored => ("abort_ignored", "card", AbortHalt),
 }

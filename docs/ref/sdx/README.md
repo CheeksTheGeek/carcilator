@@ -11,7 +11,7 @@ tools/sd docs/ref/sd` is empty).
 | Item | Scope | Commit state | Gates |
 |------|-------|--------------|-------|
 | 1 | Physical Layer 9.10 deltas: SDUC, extension registers, command queue, cache, speed classes, SD Express | done | unit negatives + at-limit (`tests/phys_rules.rs`, `phys_bounds.rs`, `sx.rs`), catalogue, run_all, mutation `mutation-results/phys.tsv` |
-| 2 | SDIO 3.00 | pending | |
+| 2 | SDIO 3.00: CCCR / FBR / CIS, CMD5 / CMD52 / CMD53, interrupts, suspend, abort | done | `tests/sdio_rules.rs`, `sdio_bounds.rs`, `cis` unit tests, catalogue + `sdio-audit.md`, run_all (`+SDX_SC=sdio`), mutation `mutation-results/full-run.tsv` |
 | 3 | UHS-II link | pending | |
 | 4 | SD Host Controller | pending | |
 
@@ -52,6 +52,20 @@ only the new rules; framing, CRC7 / CRC16, NCR / NAC and tISU remain the busines
 * SD Express: only the SD-side sideband of Figure 3-25 / Table 3-13 and the SD pin rules in PCIe mode; TPVPGL is "recommended only" and is not a rule. The R7 content of the SD
   Express specific CMD8 bits is "removed in the simplified specification" (Table 4.3.13-1), so only the echo of bits 11:0 and the reserved bits 31:14 are checked.
 * Mutation: every limit read through `lim(key, v)` and every rule through `rule_off(id)` (`tools/sdx/gen_mutation_targets.py`); `na` counts as unexplained.
+
+## SDIO 3.00 (item 2)
+
+`sdio.rs` (card), `sdio_chk.rs` (checker), `cis.rs` (tuple builders and the bounded validator), `sdio_scen.rs` (host program); audit in `sdio-audit.md`.
+
+* The simplified specification omits sections the task names: **the Interrupt Period definition (8.1.3 - 8.1.6, 8.2 asynchronous interrupt), the interrupt clear timing numbers (8.1.7: "the rest of this section is not included"),
+  the resume sequence (9) and read wait (10)**. What the text does say is checked: level sensitive hold and enable (6.3), no timing constraint in SPI / 1-bit mode (8.1.1), interrupts recognised
+  only in the Interrupt Period in 4-bit mode (8.1.2). Defined here: the period is the clock edges outside a data transfer (the card has S4MI = 0); the card releases DAT1 within **16 clocks** of the INTx bit
+  reading 0 (SDX-S7); a bus release request is honoured at the next block boundary; resume and read wait are not modelled.
+* The model's function register map (status / acknowledge / trigger / FIFO port / RAM) is defined here; CMD53 reads of function 0 return the CIS space; the CIS of the model is a valid chain of common and two function
+  CIS areas (pointers 1000h, 1100h, 1200h).
+* The checker learns TPLFE_ENABLE_TIMEOUT_VAL, the CIS pointers, SMB, the block sizes and the number of functions from what the host read or wrote; a rule whose input was never observed does not fire.
+* SPI mode of an SDIO card is not modelled (documented gap); `SdioRev` (1.00 .. 3.00) gates the one rule that is newer than 1.00 (SDX-S4).
+* The physical layer card and the SDIO card are separate models (no combo card).
 
 ## Specification revisions
 

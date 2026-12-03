@@ -4,14 +4,21 @@
 
 use crate::chk::PhysChecker;
 use crate::eng::Dev;
-use crate::fault::PFault;
+use crate::fault::{PFault, SFault};
 use crate::link::{BusMon, Link};
 use crate::phys::{PhysCfg, PhysDev};
 use crate::rev::SdRev;
 use crate::scen::Sc;
+use crate::sdio::{SdioCfg, SdioDev};
+use crate::sdio_chk::SdioChecker;
+use crate::sdio_scen::SdioSc;
 
 /// Scenario names of the SD bus.
-pub const SCENARIOS: &[&str] = &["phys_sduc", "phys_sdhc"];
+pub const SCENARIOS: &[&str] = &["phys_sduc", "phys_sdhc", "sdio"];
+
+fn sfault(f: &str) -> SFault {
+    if f.is_empty() { SFault::None } else { SFault::parse(f).unwrap_or_else(|| panic!("sdx: unknown +SDX_FAULT={f} for the sdio scenario")) }
+}
 
 fn pfault(f: &str) -> PFault {
     if f.is_empty() { PFault::None } else { PFault::parse(f).unwrap_or_else(|| panic!("sdx: unknown +SDX_FAULT={f} for a phys scenario")) }
@@ -25,6 +32,7 @@ pub fn make_dev(sc: &str, fault: &str) -> Box<dyn Dev> {
             cfg.fault = pfault(fault);
             Box::new(PhysDev::new(cfg))
         }
+        "sdio" => Box::new(SdioDev::new(SdioCfg { fault: sfault(fault), ..SdioCfg::default() })),
         _ => panic!("sdx: unknown +SDX_SC={sc} (known: {SCENARIOS:?})"),
     }
 }
@@ -33,6 +41,7 @@ pub fn make_dev(sc: &str, fault: &str) -> Box<dyn Dev> {
 pub fn run_prog(sc: &str, fault: &str, l: &mut dyn Link) -> Vec<String> {
     match sc {
         "phys_sduc" | "phys_sdhc" => Sc::new(l, sc == "phys_sduc", pfault(fault)).run(),
+        "sdio" => SdioSc::new(l, sfault(fault)).run(),
         _ => panic!("sdx: unknown +SDX_SC={sc}"),
     }
 }
@@ -47,6 +56,7 @@ pub fn make_mon(sc: &str, rev: Option<&str>) -> Box<dyn BusMon> {
             }
             Box::new(c)
         }
+        "sdio" => Box::new(SdioChecker::new()),
         _ => panic!("sdx: unknown +SDX_SC={sc}"),
     }
 }

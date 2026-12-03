@@ -33,6 +33,7 @@ CONFIGS=(
 RUNS=(
   "sdx_bus|PASS|+SDX_SC=phys_sduc"
   "sdx_bus|PASS|+SDX_SC=phys_sdhc"
+  "sdx_bus|PASS|+SDX_SC=sdio"
   "sdx_bus|NONE:|+SDX_SC=phys_sduc +SDX_FAULT=cmd22_arg_rsvd +SDX_REV=6.00"
   "sdx_bus|NONE:|+SDX_SC=phys_sduc +SDX_FAULT=q44_respond +SDX_REV=5.10"
   "sdx_sx|PASS|+SDX_FAULT=none"
@@ -43,7 +44,7 @@ while IFS='|' read -r grp fname side rule; do
   case "$grp" in
     phys) RUNS+=("sdx_bus|ONLY:$rule|+SDX_SC=phys_sduc +SDX_FAULT=$fname") ;;
     sx)   RUNS+=("sdx_sx|ONLY:$rule|+SDX_FAULT=$fname") ;;
-    sdio) RUNS+=("sdx_sdio|ONLY:$rule|+SDX_SC=sdio +SDX_FAULT=$fname") ;;
+    sdio) RUNS+=("sdx_bus|ONLY:$rule|+SDX_SC=sdio +SDX_FAULT=$fname") ;;
     uhs2) RUNS+=("sdx_uhs2|ONLY:$rule|+SDX_FAULT=$fname") ;;
     hc)   RUNS+=("sdx_hc|ONLY:$rule|+SDX_FAULT=$fname") ;;
   esac

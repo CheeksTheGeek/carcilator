@@ -17,6 +17,10 @@ pub trait Link {
     fn set_wide(&mut self, wide: bool);
     /// Fast-forward step: while the host waits for read data or a busy period it stops the clock for this long at a time (0: off).
     fn set_ff(&mut self, ps: Ps);
+    /// Take the blocks a background read ([`Dd::RdBg`]) has collected since the last call.
+    fn bg_take(&mut self) -> Vec<Vec<u8>>;
+    /// Is DAT1 low (an SDIO interrupt, outside a data block in 4-bit mode)?
+    fn irq(&mut self) -> bool;
     /// Simulation time.
     fn now(&self) -> Ps;
 }
@@ -144,6 +148,14 @@ impl<D: Dev, M: Mon> Link for SyncLink<D, M> {
 
     fn set_ff(&mut self, ps: Ps) {
         self.host.cfg.ff_ps = ps;
+    }
+
+    fn bg_take(&mut self) -> Vec<Vec<u8>> {
+        self.host.bg_take()
+    }
+
+    fn irq(&mut self) -> bool {
+        self.host.dat1_low
     }
 
     fn now(&self) -> Ps {

@@ -34,12 +34,16 @@ enum Req {
     Idle(Ps),
     Wide(bool),
     Ff(Ps),
+    BgTake,
+    Irq,
     Fin(Vec<String>),
 }
 
 enum Rsp {
     Done(Box<Done>),
     Ack,
+    Blocks(Vec<Vec<u8>>),
+    Level(bool),
 }
 
 /// The [`Link`] a host program runs against inside its thread: every call is a request to the module and blocks for the answer.
@@ -54,7 +58,7 @@ impl Link for ThreadLink {
         self.tx.send(Req::Txn(t)).expect("module gone");
         match self.rx.recv().expect("module gone") {
             Rsp::Done(d) => *d,
-            Rsp::Ack => panic!("unexpected ack"),
+            _ => panic!("unexpected response"),
         }
     }
     fn idle(&mut self, ps: Ps) {
@@ -68,6 +72,20 @@ impl Link for ThreadLink {
     fn set_ff(&mut self, ps: Ps) {
         self.tx.send(Req::Ff(ps)).expect("module gone");
         self.rx.recv().expect("module gone");
+    }
+    fn bg_take(&mut self) -> Vec<Vec<u8>> {
+        self.tx.send(Req::BgTake).expect("module gone");
+        match self.rx.recv().expect("module gone") {
+            Rsp::Blocks(b) => b,
+            _ => panic!("unexpected response"),
+        }
+    }
+    fn irq(&mut self) -> bool {
+        self.tx.send(Req::Irq).expect("module gone");
+        match self.rx.recv().expect("module gone") {
+            Rsp::Level(l) => l,
+            _ => panic!("unexpected response"),
+        }
     }
     fn now(&self) -> Ps {
         self.now.load(Ordering::SeqCst)
@@ -138,6 +156,14 @@ impl SdxHost {
                 Ok(Req::Ff(ps)) => {
                     self.eng.cfg.ff_ps = ps;
                     self.tx.send(Rsp::Ack).expect("program gone");
+                }
+                Ok(Req::BgTake) => {
+                    let b = self.eng.bg_take();
+                    self.tx.send(Rsp::Blocks(b)).expect("program gone");
+                }
+                Ok(Req::Irq) => {
+                    let l = self.eng.dat1_low;
+                    self.tx.send(Rsp::Level(l)).expect("program gone");
                 }
                 Ok(Req::Fin(errs)) => self.finished = Some(errs),
                 Err(_) => self.finished = Some(vec!["the host program thread died".into()]),

@@ -10,6 +10,7 @@
 //! `docs/ref/sdx/README.md`.
 
 pub mod chk;
+pub mod cis;
 pub mod dec;
 pub mod eng;
 pub mod fault;
@@ -20,6 +21,9 @@ pub mod reg;
 pub mod rules;
 pub mod rev;
 pub mod scen;
+pub mod sdio;
+pub mod sdio_chk;
+pub mod sdio_scen;
 pub mod sx;
 pub mod wire;
 

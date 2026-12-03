@@ -316,7 +316,8 @@ impl<D: Dev> CardEng<D> {
             }
             break;
         }
-        let in_data = self.rd_active || self.wr.is_some() || !self.dat_q.is_empty();
+        // a data transfer is in progress (the padding of a response alignment is not data)
+        let in_data = self.rd_active || self.wr.is_some() || self.dat_q.iter().any(|i| matches!(i, Item::V(..) | Item::Until(_)));
         if d.dat_oe & 2 == 0
             && let Some(v) = self.dev.dat1(in_data) {
                 d.dat_oe |= 2;
@@ -416,6 +417,9 @@ pub enum Dd {
     None,
     /// Read `blocks` blocks of `len` bytes.
     Rd { len: usize, blocks: u32 },
+    /// Read blocks of `len` bytes in the background after the response: the transaction ends with the response, the blocks are collected until
+    /// the host takes them ([`HostEng::bg_take`]); a CMD can be sent while the card streams (SDIO suspend / abort).
+    RdBg { len: usize },
     /// Write these blocks (each sent as a data block; `bad_crc`: the CRC16 of the listed block indices is inverted).
     Wr { blocks: Vec<Vec<u8>>, bad_crc: Vec<usize> },
 }
@@ -515,6 +519,10 @@ pub struct HostEng {
     blocks_left: u32,
     wr_blocks: VecDeque<(Vec<u8>, bool)>,
     nwr_cur: u32,
+    bg: Option<(usize, Option<Vec<u8>>)>,
+    bg_blocks: Vec<Vec<u8>>,
+    /// DAT1 was low at the last rising edge outside a data block (an SDIO interrupt, or any DAT1 level in 1-bit mode).
+    pub dat1_low: bool,
 }
 
 impl HostEng {
@@ -540,6 +548,47 @@ impl HostEng {
             blocks_left: 0,
             wr_blocks: VecDeque::new(),
             nwr_cur: 2,
+            bg: None,
+            bg_blocks: Vec::new(),
+            dat1_low: false,
+        }
+    }
+
+    /// The blocks the background read has collected so far.
+    pub fn bg_take(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.bg_blocks)
+    }
+
+    /// Stop the background read.
+    pub fn bg_stop(&mut self) {
+        self.bg = None;
+    }
+
+    fn bg_edge(&mut self, s: &Bus) {
+        let wide = self.cfg.wide;
+        let mask: u8 = if wide { 0xf } else { 1 };
+        let Some((len, col)) = self.bg.take() else { return };
+        match col {
+            None => {
+                if s.dat & mask == 0 {
+                    self.bg = Some((len, Some(vec![s.dat & mask])));
+                } else {
+                    self.bg = Some((len, None));
+                }
+            }
+            Some(mut c) => {
+                c.push(s.dat & mask);
+                let need = 1 + if wide { 2 * len } else { 8 * len } + 16 + 1;
+                if c.len() < need {
+                    self.bg = Some((len, Some(c)));
+                } else {
+                    let (data, ok, se) = decode_block(&c, wide, len).expect("need");
+                    if ok && se {
+                        self.bg_blocks.push(data);
+                    }
+                    self.bg = Some((len, None));
+                }
+            }
         }
     }
 
@@ -621,6 +670,13 @@ impl HostEng {
         let s = self.prev;
         let wide = self.cfg.wide;
         let mask: u8 = if wide { 0xf } else { 1 };
+        let in_block = matches!(self.st, Hs::RdCol { .. }) || matches!(self.bg, Some((_, Some(_))));
+        if !(wide && in_block) {
+            self.dat1_low = s.dat & 2 == 0;
+        }
+        if self.bg.is_some() {
+            self.bg_edge(&s);
+        }
         match std::mem::replace(&mut self.st, Hs::Idle { n: 0 }) {
             Hs::Idle { n } => {
                 let need = self.q.front().map_or(0, |x| x.gap.unwrap_or(self.cfg.ncc));
@@ -637,7 +693,7 @@ impl HostEng {
                     self.blocks_left = match &x.data {
                         Dd::Rd { blocks, .. } => *blocks,
                         Dd::Wr { blocks, .. } => blocks.len() as u32,
-                        Dd::None => 0,
+                        Dd::None | Dd::RdBg { .. } => 0,
                     };
                     if let Dd::Wr { blocks, bad_crc } = &x.data {
                         self.wr_blocks = blocks.iter().enumerate().map(|(i, b)| (b.clone(), bad_crc.contains(&i))).collect();
@@ -822,6 +878,13 @@ impl HostEng {
     fn after_resp(&mut self, t: Ps) {
         let x = self.cur_txn.as_ref().expect("txn");
         let no_data = x.no_data;
+        if let Dd::RdBg { len } = x.data {
+            if self.cur_done.got_resp {
+                self.bg = Some((len, None));
+            }
+            self.finish(t);
+            return;
+        }
         match &x.data {
             Dd::Rd { .. } if !no_data && self.cur_done.got_resp => self.st = Hs::RdWait { n: 0 },
             Dd::Wr { .. } if !no_data && self.cur_done.got_resp => self.st = Hs::WrGap { n: 0 },

@@ -74,3 +74,28 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 |----|------|--------|-------|------|------|
 | SDX-P1 | FlushTime | PD 5.8.2.2, Table 5-30 byte 261 | 6.00 | card | the card clears Flush Cache within 1 second of it being set |
 | SDX-P2 | CfgReadback | PD 5.8.2.2, Table 5-30 bytes 260 and 262 (R/W) | 6.00 | card | a read of the Cache Enable or Enable CQ bit returns the value last written when the feature is supported |
+
+## SDIO 3.00
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-S1 | CccrVersions | SDIO 6.9, Table 6-1 (00h, 01h) and the version code tables | 4.10 | card | the CCCR/FBR format version reads at most 03h, the SDIO revision at most 04h and the SD format version at most 03h with bits 7:4 of 01h zero |
+| SDX-S2 | RfuReadZero | SDIO 6.9 (RFU bits are read-only and return 0; bits of functions that do not exist read 0), Table 6-1 | 4.10 | card | the reserved bits of a CCCR register and the bits of IOE, IOR, IEN and INT for functions the card does not have read as 0 |
+| SDX-S3 | ResetZero | SDIO 6.9 (all writable bits are set to 0 after power-up or reset), 06h RES | 4.10 | card | after the I/O card reset (CCCR 06h RES) the I/O enable and interrupt enable registers read 0 |
+| SDX-S4 | IorTimeout | SDIO 6.9 03h IORx, 16.7.4 TPLFE_ENABLE_TIMEOUT_VAL (10 ms steps) | 4.10 | card | IORx is set within TPLFE_ENABLE_TIMEOUT_VAL x 10 ms after IOEx was set |
+| SDX-S5 | IntEnable | SDIO 6.3 (an interrupt is signalled only if the function's enable and the master enable are set) | 4.10 | card | the card signals an interrupt on DAT1 only while IENM and an IENx are set |
+| SDX-S6 | IntHeld | SDIO 6.3 (level sensitive: the function shall not release the interrupt until the cause is removed or commanded by the host) | 4.10 | card | an interrupt on DAT1 is not released before the host accessed a function or the enable registers |
+| SDX-S7 | IntClear | SDIO 6.3, 8.1.7 (the card removes the interrupt after the cause is cleared), 16 clocks defined here | 4.10 | card | DAT1 is released within 16 clocks of a read of INTx that shows no interrupt pending |
+| SDX-S8 | AccessTime | SDIO 6.2 (register read and write transfers complete in less than one second) | 4.10 | card | the read data of CMD53 starts, and the busy of a CMD53 write ends, within 1 second |
+| SDX-S9 | R5Flags | SDIO 5.2.1, Figure 5-2, Table 5-1 | 4.10 | card | an R5 has the 16 stuff bits and the RFU flag bit 2 clear; for CMD53 the data field is 00h |
+| SDX-S10 | R5Raw | SDIO 5.2.1 (a write without RAW returns the data of the command) | 4.10 | card | the R5 of a CMD52 write with RAW = 0 returns the byte that was written |
+| SDX-S11 | FnError | SDIO 5.2.1, Table 5-1 FUNCTION_NUMBER | 4.10 | card | a CMD52 / CMD53 to a function number above the number of functions sets FUNCTION_NUMBER in R5 |
+| SDX-S12 | R4Fields | SDIO 3.3, Figure 3-5, Table 3-1 | 4.10 | card | R4 has its stuff bits and the reserved I/O OCR bits 7:0 clear, and C stays set once it was set until the next reset |
+| SDX-S13 | Cmd5Fields | SDIO 3.2, Figure 3-4 | 4.10 | host | the stuff bits (31:25) of CMD5 are zero |
+| SDX-S14 | Cmd52Fields | SDIO 5.1, Figure 5-1 | 4.10 | host | CMD52 has bits 26 and 8 clear, and the write data field clear for a read |
+| SDX-S15 | Cmd53Block | SDIO 5.3, 6.13, Table 6-2 SMB | 4.10 | host | CMD53 in block mode is sent only to a card with SMB set and after the block size of the function was written (non-zero) |
+| SDX-S16 | CisChain | SDIO 16.2 (tuple chain, link field, FFh terminators, 257-byte limit), 6.11 (CIS space of function 0) | 4.10 | card | the tuple chain of a CIS lies inside the CIS space (001000h - 017FFFh), each tuple's link stays inside it and the chain ends with CISTPL_END or a link of FFh |
+| SDX-S17 | CisTuples | SDIO 16.5 Table 16-2, 16.6, 16.7.1 - 16.7.4 | 4.10 | card | the common CIS has CISTPL_MANFID, CISTPL_FUNCID (0Ch) and CISTPL_FUNCE type 00h; every function CIS has CISTPL_FUNCID (0Ch) immediately followed by CISTPL_FUNCE type 01h; the maximum block sizes are not zero |
+| SDX-S18 | SuspendHalt | SDIO 6.9 0Ch BR / BS, 6.4 | 4.10 | card | after the card reports a function suspended (BS and BR clear) no data block of that transfer starts |
+| SDX-S19 | Fn0Suspend | SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1) | 4.10 | card | a bus release request for a transfer of function 0 leaves BS set |
+| SDX-S20 | AbortHalt | SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted) | 4.10 | card | no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers |

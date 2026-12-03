@@ -47,6 +47,8 @@ pub enum Ev {
     CrcSt { t0: Ps, t1: Ps, status: u8, fmt_ok: bool, gap: u32 },
     /// No CRC status start bit within 8 edges of a written block's end bit.
     NoCrcSt { t: Ps },
+    /// The card's DAT1 changed level outside a data block it sends (an SDIO interrupt; in 1-bit mode DAT1 is the interrupt line at all times).
+    Irq { t: Ps, low: bool },
     /// The card started holding DAT0 low (the first low sample).
     BusyStart { t: Ps },
     /// A busy period on DAT0 (card holds the line low): from the first low sample to the first high sample.
@@ -105,6 +107,7 @@ pub struct Decoder {
     app: bool,
     pending_data: Option<(Dir, usize)>,
     last_len: Option<(Dir, usize)>,
+    irq_low: bool,
 }
 
 impl Default for Decoder {
@@ -168,6 +171,7 @@ impl Decoder {
             app: false,
             pending_data: None,
             last_len: None,
+            irq_low: false,
         }
     }
 
@@ -189,6 +193,13 @@ impl Decoder {
         self.t_edge = t;
         let s = self.prev;
         self.cmd_edge(t, &s, out);
+        let skip = self.ctx.wide && matches!(self.dat, DatSt::Collect { dir: Dir::Rd, .. });
+        // a card driving DAT2 / DAT3 as well sends data (start bit of a block), not an interrupt
+        let card_dat1 = s.c_dat_oe & 0xe == 2 && s.dat & 2 == 0;
+        if !skip && card_dat1 != self.irq_low {
+            self.irq_low = card_dat1;
+            out.push(Ev::Irq { t, low: card_dat1 });
+        }
         self.dat_edge(t, &s, out);
     }
 

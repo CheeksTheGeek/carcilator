@@ -376,7 +376,9 @@ impl LlEnd {
                 LowerRequest::ObjectClx(b) => self.want_obj = b,
                 LowerRequest::Disconnect => self.port.disconnect(),
                 LowerRequest::Wake => {
-                    if self.port.link_state() == LinkState::LowPower && self.saved_exit.is_none() {
+                    // only a Link that is fully in a low power state is woken: an entry that is still in progress finishes first (waking it half way sent the transmitter idle too late)
+                    let settled_low = matches!(self.port.clx.st, usb4_ll::port::ClxSt::Low { .. }) || matches!(self.port.c4, usb4_ll::port::C4St::Low { .. } | usb4_ll::port::C4St::Cl0sTx { .. });
+                    if self.port.link_state() == LinkState::LowPower && settled_low && self.saved_exit.is_none() {
                         self.wakes += 1;
                         self.saved_exit = Some(self.port.cfg.clx_exit_delay);
                         self.port.cfg.clx_exit_delay = Some(0);
@@ -417,7 +419,9 @@ impl LlLink {
     /// Both Ports are in CL1 / CL2 with their transmitters off and neither has anything pending.
     fn asleep(&self) -> bool {
         let low = |e: &LlEnd| e.tx_off && !e.port.sb.busy() && e.port.sb.out == e.port.sb.idle_level && e.held.is_none() && !e.objecting && e.port.tl_tx.is_empty() && e.requests.is_empty() && matches!((e.port.clx.st, e.port.c4), (usb4_ll::port::ClxSt::Low { kind: 1..=2, .. }, _) | (_, usb4_ll::port::C4St::Low { .. }));
-        self.up && low(&self.a) && low(&self.b)
+        // and nothing is left on the lanes (the tail of the last block of a shutdown must reach the line, and the checker, before the line is skipped)
+        let quiet = |p: &Pins| p.lane.iter().all(|w| w.kind == usb4_ll::line::Kind::Ei);
+        self.up && low(&self.a) && low(&self.b) && quiet(&self.pa) && quiet(&self.pb)
     }
 
     /// One line unit: both Ports step on the pins of the previous unit, the checker observes what they drive.

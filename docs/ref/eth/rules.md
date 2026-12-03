@@ -251,6 +251,18 @@ Backplane auto-negotiation (Clause 73): DME pages, link codewords, resolution, a
 | ETH-R8 | FrameLock | 72.6.10.4.1 Figure 72-4 | frame_lock follows the frame lock diagram: set after 2 consecutive good markers, cleared after 5 consecutive bad ones, a bad marker while not locked slips |
 | ETH-R9 | Training | 72.6.10.4.2 Figure 72-5, 72.6.10.3.2 | the training state diagram: TRAINING_FAILURE after max_wait_timer (500 ms +- 1 %) without reaching SEND_DATA, wait_timer of 100 .. 300 frames in LINK_READY |
 
+## PCS 200G / 400G / 800G
+
+200GBASE-R / 400GBASE-R PCS lanes (Clause 119) and each flow of 800GBASE-R (Clause 172): marker group, PRBS9 pad, RS(544,514), interleaving (`eth::rules::Pcs119Rule`, `eth::pcs119`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| ETH-N1 | AmGroup | 119.2.4.4 Figure 119-4, Tables 119-1 and 119-2, 172.2.4.6 Tables 172-2 and 172-3 | the alignment marker group is the markers of all PCS lanes ({CM0, CM1, CM2, UP0, CM3, CM4, CM5, UP1, UM0, UM1, UM2, UP2, UM3, UM4, UM5}, octets LSB first), 10-bit interleaved in pairs with the A / B order swapped every symbol of a lane pair |
+| ETH-N2 | AmPeriod | 119.2.4.4 Figures 119-5 to 119-8, 172.2.4.6 | the alignment marker group opens every 81920 (200GBASE-R) or 163840 (400GBASE-R, each flow of 800GBASE-R) 257-bit blocks, which is every 2048 or 4096 pairs of codewords, and no other pair |
+| ETH-N3 | AmPad | 119.2.4.4 | the pad after the markers (65 or 133 bits) is a PRBS9 sequence (x^9 + x^5 + 1) and tx_am_sf<1:0> is zero |
+| ETH-N4 | Parity | 119.2.4.6 Equations 119-1 to 119-3, Table 119-3 | both codewords of a pair are codewords of RS(544,514) over GF(2^10) (x^10 + x^3 + 1) |
+| ETH-N5 | Distribution | 119.2.4.5, 119.2.4.7, 119.2.4.8 | the two codewords are interleaved on a 10-bit basis (the A / B order swapped every 4 or 8 symbols of a codeword) and the symbols go to the PCS lanes one at a time from the lowest to the highest lane |
+
 ## Pins
 
 Four-state pin check shared by every monitor (`eth::rules::PinRule`).

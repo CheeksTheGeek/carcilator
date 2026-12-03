@@ -169,7 +169,6 @@ pub struct TrainChecker {
     pub log: Log<TrainRule>,
     pub frames: u64,
     pub parsed: Vec<Parsed>,
-    level: Option<u8>,
 }
 
 impl Default for TrainChecker {
@@ -180,7 +179,7 @@ impl Default for TrainChecker {
 
 impl TrainChecker {
     pub fn new() -> TrainChecker {
-        TrainChecker { log: Log::default(), frames: 0, parsed: Vec::new(), level: None }
+        TrainChecker { log: Log::default(), frames: 0, parsed: Vec::new() }
     }
 
     pub fn frame(&mut self, t: Ps, bits: &[u8]) -> Parsed {
@@ -192,7 +191,8 @@ impl TrainChecker {
         // control channel: 32 cells
         let mut cells = [0u16; 2];
         let mut coding_ok = true;
-        let mut prev = self.level;
+        // the transitions at the cell boundaries inside the control channel; the first cell follows the marker (no transition is required there)
+        let mut prev: Option<u8> = None;
         for ch in 0..2 {
             for i in 0..CELLS {
                 let o = MARKER_UI + (ch * CELLS + i) * CELL_UI;
@@ -208,7 +208,6 @@ impl TrainChecker {
                 prev = Some(b);
             }
         }
-        self.level = prev;
         if !coding_ok {
             self.log.report(TrainRule::DmeCoding, t, "the control channel breaks the rules of differential Manchester encoding (a transition at each cell boundary, a mid-cell transition for one)".into());
         }

@@ -5,6 +5,7 @@
 // transition at every odd position from 9 to 105 and a data transition at the even position after it when the bit is a one (48 page bits D0 first, then the pseudo-random bit of
 // Figure 73-2, x^7 + x^3 + 1); pages follow without a gap (73.5.2). The timing knobs are in ps: T1 (the position period; DEL1, DEL2 the distances p1 -> p5 and p5 -> first clock, 4 T1),
 // CJ (clock spacing 2 T1 +- CJ alternating), DOFF (clock to data transition, T1), GEND (the last clock transition to the next page, 2 T1) and SPANX (added to DEL2).
+// The knobs are overridden by plusargs +T1=n +DEL1=n +DEL2=n +SPANX=n +CJ=n +DOFF=n +GEND=n (ps).
 // SCR selects the page script: 0 a timing script (patterns: all zero, all one, ...), 1 / 2 the base page exchange of station A / B (selector 00001, technology 25GBASE-KR | 10GBASE-KR,
 // 4 pages with Ack = 0, then 8 with Ack = 1 echoing the partner's nonce; A transmits nonce 0x15, B 0x0A; NP = 0).
 //
@@ -36,6 +37,7 @@ module eth_dme_tx #(
   reg rnd;
   longint t0, tc;
   integer pg, i, ack_cnt, k;
+  integer t1_v, del1_v, del2_v, spanx_v, cj_v, doff_v, gend_v;
 
   initial begin
     dme = 1'b0; done = 1'b0; lfsr = 7'h5A;
@@ -89,6 +91,14 @@ module eth_dme_tx #(
   endfunction
 
   initial begin
+    t1_v = T1; del1_v = DEL1; del2_v = DEL2; spanx_v = SPANX; cj_v = CJ; doff_v = DOFF; gend_v = GEND;
+    if ($value$plusargs("T1=%d", t1_v)) begin end
+    if ($value$plusargs("DEL1=%d", del1_v)) begin end
+    if ($value$plusargs("DEL2=%d", del2_v)) begin end
+    if ($value$plusargs("SPANX=%d", spanx_v)) begin end
+    if ($value$plusargs("CJ=%d", cj_v)) begin end
+    if ($value$plusargs("DOFF=%d", doff_v)) begin end
+    if ($value$plusargs("GEND=%d", gend_v)) begin end
     wait (rst_n === 1'b1);
     #1000;
     t0 = $time;
@@ -99,14 +109,14 @@ module eth_dme_tx #(
       if (fault == 8'd141) rnd = 1'b1;
       // the delimiter: positions 1 and 5
       at(t0); tog;
-      at(t0 + DEL1); tog;
-      tc = t0 + DEL1 + DEL2 + SPANX;                  // the first clock transition (position 9)
+      at(t0 + del1_v); tog;
+      tc = t0 + del1_v + del2_v + spanx_v;                  // the first clock transition (position 9)
       for (i = 0; i < 49; i = i + 1) begin
-        if (i > 0) tc = tc + 2 * T1 + ((i % 2 == 1) ? CJ : -CJ);
+        if (i > 0) tc = tc + 2 * t1_v + ((i % 2 == 1) ? cj_v : -cj_v);
         if (!(fault == 8'd140 && pg == 3 && i == 16)) begin at(tc); tog; end
-        if ((i < 48) ? bits[i] : rnd) begin at(tc + DOFF); tog; end
+        if ((i < 48) ? bits[i] : rnd) begin at(tc + doff_v); tog; end
       end
-      t0 = tc + GEND;                                 // the next page starts GEND after the last clock transition
+      t0 = tc + gend_v;                                 // the next page starts GEND after the last clock transition
     end
     done = 1'b1;
   end

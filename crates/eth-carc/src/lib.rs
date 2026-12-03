@@ -15,9 +15,11 @@
 
 pub mod common;
 pub mod fec;
+pub mod hs;
 pub mod lf;
 pub mod link;
 pub mod mdio;
+pub mod p119;
 pub mod rsfec;
 pub mod ml;
 pub mod nic;
@@ -25,7 +27,9 @@ pub mod pcs;
 pub mod xmii;
 
 pub use fec::EthFecMon;
+pub use hs::{EthAnMon, EthEeeMon, EthMergeMon, EthTrainMon};
 pub use lf::EthLfMon;
+pub use p119::{EthP119Mon, EthP119Src};
 pub use link::EthXgmiiLink;
 pub use mdio::{EthMdioMon, EthMdioPhy};
 pub use rsfec::{EthRs25Mon, EthRsfecMon};

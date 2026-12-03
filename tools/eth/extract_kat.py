@@ -83,6 +83,32 @@ def codeword(tab, nxt, name, par_pat):
 codeword(2, r'91A\.3 ', 't91a2', None)
 codeword(3, r'91A\.4 ', 't91a3', None)
 
+# Annex 119A: tx_scrambled_am (<i:j> ascending, 65 hex digits per 257-bit block) and the RS(544,514) codewords (<i:j> descending, 80 hex digits per 320 bits)
+a119 = find(r'^Annex 119A', 425000)
+end119 = find(r'^Annex 120A', a119 + 1)
+cur = None
+for ln in L[a119:end119]:
+    mt = re.match(r'^\s*Table 119A.(\d)\W', ln)
+    if mt:
+        cur = int(mt.group(1))
+        continue
+    mr = re.match(r'^\s*<(\d+):(\d+)>\s+([0-9A-F]{65}|[0-9A-F]{80})\s*$', ln)
+    if mr and cur is not None:
+        add(f't119a{cur}', mr.group(3) + '|')
+
+# Annex 172A (IEEE Std 802.3df-2024): the same tables for the two flows of the 800GBASE-R PCS
+L3 = Path('/mnt/ssd/carc-models-specs/ethernet/IEEE-802.3df-2024.txt').read_text().splitlines()
+a172 = next(i for i, l in enumerate(L3) if re.match(r'^\s*Table 172A.1.Example tx_scrambled_am', l))
+cur = None
+for ln in L3[a172:]:
+    mt = re.match(r'^\s*Table 172A.(\d)\W', ln)
+    if mt:
+        cur = int(mt.group(1))
+        continue
+    mr = re.match(r'^\s*<(\d+):(\d+)>\s+([0-9A-F]{65}|[0-9A-F]{80})\s*$', ln)
+    if mr and cur is not None:
+        add(f't172a{cur}', mr.group(3) + '|')
+
 OUT.parent.mkdir(parents=True, exist_ok=True)
 with OUT.open('w') as f:
     f.write('# Known-answer data copied from IEEE Std 802.3-2022 Annex 74A and Annex 91A by tools/eth/extract_kat.py. Numbers only.\n')

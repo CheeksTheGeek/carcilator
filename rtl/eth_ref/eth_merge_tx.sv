@@ -36,6 +36,7 @@ module eth_merge_tx #(
   reg [7:0] fr [0:1023];
   reg [7:0] b;
   integer n, m1, m2, m3, fl;
+  integer vn_v, vgap_v, resp_v;
   reg [63:0] d;
   reg [7:0] cc;
 
@@ -101,27 +102,31 @@ module eth_merge_tx #(
   endtask
 
   initial begin
+    vn_v = VN; vgap_v = VGAP; resp_v = RESP;
+    if ($value$plusargs("VN=%d", vn_v)) begin end
+    if ($value$plusargs("VGAP=%d", vgap_v)) begin end
+    if ($value$plusargs("RESP=%d", resp_v)) begin end
     np = 0; nxt_at = 100; cur = 0; pos = 0; cyc = 0; done = 1'b0;
     tx_d = 64'h0707070707070707; tx_c = 8'hFF;
     // verify / respond mPackets and the frames
     if (ROLE == 0) begin
-      for (i = 0; i < VN; i = i + 1) begin
+      for (i = 0; i < vn_v; i = i + 1) begin
         c = 32'hFFFFFFFF;
         head(np, 7, 8'h07);
         for (k = 0; k < 60; k = k + 1) begin put(np, 8'h00); c = crc_upd(c, 8'h00); end
         mcrc(np, 0);
-        pstart[np] = (i == 0) ? 100 : 100 + i * VGAP;
+        pstart[np] = (i == 0) ? 100 : 100 + i * vgap_v;
         np = np + 1;
       end
-      nxt_at = 100 + (VN - 1) * VGAP + 200;
+      nxt_at = 100 + (vn_v - 1) * vgap_v + 200;
     end else begin
       c = 32'hFFFFFFFF;
       head(np, 7, 8'h19);
       for (k = 0; k < 60; k = k + 1) begin put(np, 8'h00); c = crc_upd(c, 8'h00); end
       mcrc(np, 0);
-      pstart[np] = (RESP == 0) ? 2000000000 : 100 + RESP;
+      pstart[np] = (resp_v == 0) ? 2000000000 : 100 + resp_v;
       np = np + 1;
-      nxt_at = 100 + RESP + 200;
+      nxt_at = 100 + resp_v + 200;
     end
     // preemptable frames with an express frame in between their fragments
     for (f = 0; f < NFR; f = f + 1) begin

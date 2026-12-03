@@ -6,6 +6,7 @@
 // 6.4 ns; the timers are given in clocks (TSL = 781 is 4.998 us, TQL = 273438 is 1.75 ms, T1U = 188 is 1.203 us, TWL = 1719 is 11.0016 us). The blocks are the Clause 49 control
 // block 0x1E with eight idle codes 0x00 or eight LPI codes 0x06, scrambled with 1 + x^39 + x^58 (the scrambler only advances when a block is sent).
 //
+//   +TSL=n +TQL=n +T1U=n +TWL=n override the timer parameters (clocks)
 //   +FAULT=n  120 ETH-E5 TX_QUIET goes straight to TX_WAKE (no alert)   121 ETH-E6 an LPI block is sent after the request ended   122 ETH-E5 tx_mode DATA is reported in TX_QUIET
 //             123 ETH-E6 idle blocks are sent in TX_SLEEP although LPI is requested
 `timescale 1ps/1ps
@@ -32,8 +33,14 @@ module eth_eee_tx #(
   reg lpi_blk, sending;
   reg [2:0] state;
   reg [1:0] md;
+  integer tsl_v, tql_v, t1u_v, twl_v;
 
   initial begin
+    tsl_v = TSL; tql_v = TQL; t1u_v = T1U; twl_v = TWL;
+    if ($value$plusargs("TSL=%d", tsl_v)) begin end
+    if ($value$plusargs("TQL=%d", tql_v)) begin end
+    if ($value$plusargs("T1U=%d", t1u_v)) begin end
+    if ($value$plusargs("TWL=%d", twl_v)) begin end
     s = 58'h155555555555555;
     state = 3'd0; st = 3'd0; mode = 2'd0; hdr = 2'b01; data = 64'h0; valid = 1'b0; cnt = 0; nblk = 0;
   end
@@ -46,7 +53,7 @@ module eth_eee_tx #(
       sending = (state == 3'd0 || state == 3'd1 || state == 3'd4);
       lpi_blk = lpi_req && (state == 3'd1 || state == 3'd4);
       if (fault == 8'd123 && state == 3'd1) lpi_blk = 1'b0;
-      if (fault == 8'd121 && state == 3'd0 && nblk == 400 && !lpi_req) lpi_blk = 1'b1;
+      if (fault == 8'd121 && state == 3'd0 && nblk == 150 && !lpi_req) lpi_blk = 1'b1;
       md = (state == 3'd2) ? 2'd1 : (state == 3'd3) ? 2'd2 : 2'd0;
       if (fault == 8'd122 && state == 3'd2) md = 2'd0;
       // state transitions (Figure 49-12), evaluated once per block time
@@ -55,22 +62,22 @@ module eth_eee_tx #(
         3'd1: begin
           cnt = cnt + 1;
           if (!lpi_req) begin state = 3'd0; end
-          else if (cnt >= TSL) begin state = 3'd2; cnt = 0; end
+          else if (cnt >= tsl_v) begin state = 3'd2; cnt = 0; end
         end
         3'd2: begin
           cnt = cnt + 1;
-          if (cnt >= TQL || !lpi_req) begin
+          if (cnt >= tql_v || !lpi_req) begin
             if (fault == 8'd120) begin state = 3'd4; end else state = 3'd3;
             cnt = 0;
           end
         end
         3'd3: begin
           cnt = cnt + 1;
-          if (cnt >= T1U) begin state = 3'd4; cnt = 0; end
+          if (cnt >= t1u_v) begin state = 3'd4; cnt = 0; end
         end
         default: begin
           cnt = cnt + 1;
-          if (cnt >= TWL) begin state = lpi_req ? 3'd1 : 3'd0; cnt = 0; end
+          if (cnt >= twl_v) begin state = lpi_req ? 3'd1 : 3'd0; cnt = 0; end
         end
       endcase
       mode <= md;

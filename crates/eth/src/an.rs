@@ -108,6 +108,8 @@ impl DmeChecker {
         self.log.report(AnRule::Structure, t, why.to_string());
         self.st = St::Sync;
         self.cur = None;
+        // the pages lost with the structure also break the sequence of the 49th bits
+        self.rnd_bits.clear();
     }
 
     /// One transition of the signal at time `t`.

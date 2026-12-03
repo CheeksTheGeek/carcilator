@@ -7,8 +7,7 @@ quotes are cited. The rule catalogue is [rules.md](rules.md) (generated from the
 
 Scope of this lane: MAC frame rules, the reconciliation sublayers at the pins (MII, GMII, XGMII) with MDIO, the 10GBASE-R PCS, IEEE 1588 timestamping at the xMII, and a Corundum NIC
 run with real Ethernet. **Half-duplex operation is out of scope** (CSMA/CD: deference, collision, jam, backoff, carrier extension, frame bursting; 4.2.3.2.1 and 4.2.3.2.3,
-4.2.8 `halfDuplex`): every rule here is the full-duplex one, and the half-duplex encodings (GMII carrier extend 0x0F / 0x1F, COL, CRS timing) are not accepted. 25G and faster
-(RS-FEC, Clause 73 auto-negotiation, link training, 25GBASE-R PCS) belong to a later lane.
+4.2.8 `halfDuplex`): every rule here is the full-duplex one, and the half-duplex encodings (GMII carrier extend 0x0F / 0x1F, COL, CRS timing) are not accepted. The 25G and faster sublayers, auto-negotiation, link training, EEE, MAC merge and peer delay are in section 7.
 
 Layout: `crates/eth` (pure Rust models and checkers), `crates/eth-carc` (Carcilator foreign modules), `rtl/eth_ref` (SystemVerilog reference partner), `tools/eth` (build, run, mutation,
 schedule), this directory.
@@ -158,6 +157,37 @@ monitor, descrambler, decoder) on the XGMII and connects its `serdes_*` block in
 So both directions are judged: the packet leaving the NIC by our models bit for bit, the packet entering the NIC by the NIC's own receive path and the host program. The script
 passes only when the host program and the PCIe checkers pass, no `ETH VIOLATION` and no `(FAIL)` line was printed, the packet was seen leaving (`tx frame #1: 1028 octets, FCS ok,
 pattern ok`) and was echoed back (`echoed #1: 1028 octets`).
+
+## 7. 25G and faster, auto-negotiation, training, EEE, MAC merge, peer delay (second Ethernet lane)
+
+Sources: IEEE Std 802.3-2022 Clauses 72, 73, 74, 78, 82, 91, 99, 107, 108, 119 with Annexes 74A, 91A, 119A; IEEE Std 802.3df-2024 Clause 172 and Annex 172A; IEEE Std 1588-2019 11.4.
+Known answers copied from the annexes (numbers only) are in `crates/eth/tests/kat/spec_kat.txt`, extracted by `tools/eth/extract_kat.py` and the marker tables by `tools/eth/gen_119.py`.
+Every rule below is in [rules.md](rules.md) with its citation; every numeric limit is read through `lim()` / `within!` so the mutation run moves it by one picosecond (or unit).
+
+| What | Library | Reference partner | Carcilator runs (`tools/eth/run_all.sh`) |
+|------|---------|-------------------|------------------------------------------|
+| Reed-Solomon over GF(2^10), 256B/257B transcoder (91.5.2.5, 91.5.3.5) | `rs.rs`, `trans257.rs`; generator polynomials of Table 91-1; Annex 91A parity and transcoded blocks, RS(528,514) and RS(544,514) bit exact; decoder corrects up to t symbols | | |
+| BASE-R FEC (74): (2112,2080), T bit, PN-2112, burst decoder (11 bits), lock diagram (n = 4, m = 8) | `fec74.rs`, `fecchk.rs`; Annex 74A (parity, scrambled block, PN-2112 sequence) bit exact; ETH-F1..F6 | `eth_fec_tx.sv` (independent) | `fec`: F1, F2, F3 (F4..F6 are receive-side rules: unit tests with a receive judge) |
+| 40GBASE-R / 100GBASE-R PCS (82): round-robin distribution, markers (Tables 82-2 / 82-3), BIP3 (Table 82-4), skew (Table 80-8), lane block lock / marker lock / deskew diagrams | `mlpcs.rs`; ETH-L1..L8 | `eth_ml_tx.sv` (independent: markers, BIP, rotation, skew) | `ml4`, `ml4rot`, `ml4skew`, `ml20`, `ml20rot`, `ml20skew`: L1..L5 (skew 28 / 29 blocks and 14 / 15 blocks at the limit); L6..L8 receive-side (unit tests) |
+| 100GBASE-R RS-FEC (91): transcoding, marker mapping into 1285 bits (Figure 91-4), pad 00101 / 11010, RS(528,514) and RS(544,514), 4 FEC lanes | `rsfec.rs`; ETH-S1..S8 | `eth_rsfec_tx.sv` + `eth_rs_fn.svh` (independent GF arithmetic, transcoder, mapping) | `rs528` (clean 8300 codewords, S1, S2, S3, S4, S6, S7), `rs544` (clean, S1, S3), `rs528p4095` / `rs528p4097` (S5 at 4095 / 4097 codewords); S8 receive-side |
+| 25GBASE-R: PCS of Clause 107 is the Clause 49 PCS at 25.78125 Gb/s; RS-FEC (108): codeword marker every 1024th codeword (BIP3 0x33, BIP7 0xCC), RS(528,514) | `rsfec25.rs`; ETH-Q1..Q5 | `eth_rs25_tx.sv` (independent) | `rs25` (clean, Q1, Q2, Q3), `rs25p1023` / `rs25p1025` (Q4); Q5 receive-side |
+| 200GBASE-R / 400GBASE-R PCS (119), 800GBASE-R per flow (172): 257-bit scrambling, marker group (Tables 119-1, 119-2, 172-2, 172-3), PRBS9 pad, pre-FEC distribution, RS(544,514), codeword interleaving, 8 / 16 lanes | `pcs119.rs`, `am119.rs`; Annexes 119A and 172A (tx_scrambled_am and both codewords of 200G, 400G, 800G flow 0 and flow 1) bit exact; ETH-N1..N5 | `EthP119Src` = the Rust golden transmitter (not independent) | `p200` (clean, N1, N3, N4, N5), `p200p2047` / `p200p2049` (N2), `p400` (clean, N4, N5), `p800f0`, `p800f1` (clean) |
+| Backplane auto-negotiation (73): DME pages at the pins (T1..T6 of Table 73-2), randomizer, base pages, nonce, acknowledge, next pages, priority resolution (Table 73-5), FEC resolution (73.6.5), arbitration diagram (Figure 73-11, Table 73-7) | `an.rs`; ETH-A1..A15 | `eth_dme_tx.sv` (independent pin-level DME with timing knobs) | `dme` (every T-limit at +-1 ps, A1, A8), `an` (base page exchange: A9, A10, A11); A5 (transitions), A12..A15 are unit tests (A5 cannot be violated without a structure error) |
+| 10GBASE-KR link training (72.6.10): frame, DME control channel, field encodings, PRBS11, coefficient update process (Figure 72-6), frame lock (Figure 72-4), training diagram (Figure 72-5, 500 ms, wait_timer) | `train.rs`; ETH-R1..R9 | `eth_kr_train.sv` (independent; both stations, coefficient update FSM) | `train` (clean, R1..R7); R8, R9 unit tests |
+| EEE LPI at the 10GBASE-R PCS (Clause 49 with 78): transmit diagram (Figure 49-12, Table 49-2), receive diagram (Figure 49-13, Table 49-3) | `eee.rs`; ETH-E1..E7 | `eth_eee_tx.sv` (independent) | `eee`: E1..E4 at the clock before / after each limit of TSL, TQL, T1U, TWL, E5, E6, early wake; E7 receive-side (unit tests) |
+| MAC Merge (99): mPackets, SMD, frag_count, mCRC, 60-octet minimum, verify / respond | `merge.rs`; ETH-V1..V6 | `eth_merge_tx.sv` (independent) | `merge` (clean, V1..V5, V6 at the verifyTime +-20 % limits, 3 attempts, 100 us response window) |
+| IEEE 1588 peer delay (11.4): Pdelay_Req / Resp / Resp_Follow_Up, one-step and two-step (Options A and B) responders, meanLinkDelay | `pdelay.rs`; ETH-T9..T12 | none | unit tests only (no Carcilator run: the SystemVerilog MAC reference has no peer delay responder) |
+| Link fault response (46.3.4) | `xgmii.rs` (ETH-X9, X10) | `eth_rs_lf.sv` + injector `tb_lf.sv` | `lf`, `lf127`, `lf128` |
+| Corundum `fpga_25g` at its native 25 Gb/s | | `tools/oss/corundum25.sh` | the packet leaves and is echoed back through the 25GBASE-R link partner |
+
+Choices that are this library's own ("defined here" in the rule text): the `start` indication of the symbol interfaces (the first symbols of a codeword; 94.2.1.1.1 defines it only for
+100GBASE-KP4), the observation of the LPI transmit state through a debug interface, scr_bypass_enable = FALSE for EEE, the response windows of the coefficient update protocol (2 frames)
+and of the verify handshake (100 us), verifyTime 1 ms in the simulations (1 .. 128 ms are allowed), the 10 GBd training bit clock of 100 ps in the training run, and the interval of
+the peer delay request check.
+
+Not implemented: Clause 136 (50G / 100G-per-lane PAM4 link training) and the receive side state machines of the RS-FEC sublayers beyond the decoder judges (alignment lock, FEC degraded SER),
+EEE deep sleep rapid alignment markers, next page exchange in the Carcilator run (units only), and the 100G KP4 `start` primitive timing. Clause 107 adds nothing to the 25GBASE-R PCS blocks
+beyond Clause 49 that a block-level model can judge (rate and the 25GMII), so the existing Clause 49 checker is the 25GBASE-R PCS checker.
 
 ## 6. Mutation, seed sweep, gates
 

@@ -13,6 +13,7 @@ pub use crate::rules3::*;
 pub use crate::rules4::*;
 pub use crate::rules5::*;
 pub use crate::rules6::*;
+pub use crate::rules7::*;
 
 /// A violation log: `report` drops the rule when the mutation hook switched it off.
 #[derive(Clone, Debug)]

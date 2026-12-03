@@ -49,7 +49,7 @@ FILE_FAST = {
     "crates/amba/src/apb.rs": "--lib --test apb_rules --test apb_models --test bridge_logic --test bridge_logic_lite --test bridges",
     "crates/amba/src/stream.rs": "--lib --test stream_tests",
     "crates/tilelink/src/check.rs": "--lib --test tl_rules --test tl_models --test tl_bridges --test tl_net --test tl_uncached --test tl_logic_a --test tl_logic_b",
-    "crates/wishbone/src/check.rs": "--lib --test wb_rules --test wb_models --test wb_logic_w2a --test wb_logic_a2w --test wb_logic_x --test wb_intercon",
+    "crates/wishbone/src/check.rs": "--lib --test wb_rules --test wb_models --test wb_logic_chk --test wb_logic_w2a --test wb_logic_a2w --test wb_logic_x --test wb_intercon",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }

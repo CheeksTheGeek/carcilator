@@ -80,6 +80,72 @@ e("tilelink/src/bridge.rs", r"self\.resp = 0;", "EQUIV",
 e("tilelink/src/bridge.rs", r"while s > 0 && \(addr & \(\(1u64 << s\) - 1\) != 0", "EQUIV",
   "at `s == 0` neither condition of the loop can hold (`addr & 0 == 0`, `1 > left` with `left >= 1`), so `s > 0` and `s >= 0` leave the loop at the same value")
 
+# ---- avalon/src/mm (models and monitor; each proof is about exactly the listed mutations)
+A = "avalon/src/mm/"
+e(A + "agent.rs", r"Agent \{ sig: AvS \{ readdata: dummy", "EQUIV",
+  "`cycle` is only ever used relative to itself (`ready_at = now + lat`, `now + min - 1`, a response is due when `ready_at <= now`, all with the same `now`): a start offset moves every instant alike. `run` starts as 0 and is overwritten with 0 by the first `clock` before it is read: its initial `wr` is `waitrequest && sig.waitrequest`, and `sig.waitrequest` is false until the first drive, so the `else` arm sets `run = 0`",
+  r"lit:0->1@(105|113)")
+e(A + "agent.rs", r"if \(self\.sig\.readdatavalid \|\| self\.sig\.writeresponsevalid\) && self\.rsp\.front\(\)", "EQUIV",
+  "a response is driven in the clock where `ready_at <= now` and seen in the next, where `now` is one higher: `ready_at <= now` holds then as `ready_at < now` (the response seen is always the front that was driven)",
+  r"cmp:<=-><@114")
+e(A + "agent.rs", r"let accepted = cmd && \(!wr \|\| \(c\.allowance > 0 && self\.run <= c\.allowance\)\);", "EQUIV",
+  "with `allowance == 0` and `wr && cmd`, `run >= 1` (it was incremented for this command cycle), so `run <= 0` is false: `allowance > 0` and `allowance >= 0` select the same acceptance",
+  r"cmp:>->>=@50")
+e(A + "agent.rs", r"let bc = if c\.burst_bits > 0 \{ m\.burstcount\.max\(1\) \} else \{ 1 \};", "EQUIV",
+  "`burst_bits == 1` gives `max_burst() == 1`: the one-bit `burstcount` is 0 or 1 and `.max(1)` is 1 for both, so `burst_bits > 0` and `burst_bits > 1` agree on every value the pin can carry",
+  r"lit:0->1@4[37]")
+e(A + "agent.rs", r"let bc = if c\.burst_bits > 0 \{ m\.burstcount\.max\(1\) \} else \{ 1 \};", "EQUIV",
+  "`bc` of a write is only compared as `done < total` after `done` was incremented (>= 1) and passed to `beat_addr(.., total, ..)`, which looks at `total > 1`: 0 and 1 give the same completion and the same addresses",
+  r"lit:1->0@(68|80)")
+e(A + "check.rs", r"Checker \{ cfg, violations: Vec::new\(\), stats: AvmStats::default\(\)", "EQUIV",
+  "`wb_first` is assigned `(address, burstcount)` whenever `wb_left == 0` and read only when `wb_left > 0`, i.e. after an assignment on the first beat of the burst",
+  r"lit:0->1@14[14]")
+e(A + "check.rs", r"if busmut::off\(file!\(\), &rule, std::panic::Location::caller\(\)\) \{", "EQUIV",
+  "the statement is under `#[cfg(feature = \"mutation\")]`: it is not part of the build that judges the mutants (the feature is for the rule-off runs of `tools/mutate/run.sh`)",
+  r"invert:.*")
+e(A + "check.rs", r"^\s*self\.prev = None;", "EQUIV",
+  "`prev` is read only under `self.held`, `held` is cleared in the same function and set again only at the end of a sample that also assigns `prev = Some(m)`, so a stale `prev` is never looked at",
+  r"delete:delete")
+e(A + "check.rs", r"if cmd && cfg\.byteenable && m\.byteenable != 0 \{", "EQUIV",
+  "`byteenable == 0` is the only value the literal changes besides `== 1`: a single lane is a gap-free run, and for 0 the shifted run is 0 (`0 >> 128` wraps in the release build that judges the mutants) whose test `run & (run + 1) != 0` is false: no report either way",
+  r"lit:0->1@52")
+e(A + "check.rs", r"let mut accepted = cmd && \(!wr \|\| \(cfg\.allowance > 0 && u64::from\(self\.run\) <= c", "EQUIV",
+  "the next statement recomputes the verdict for the case this one can get wrong: it sets `accepted = false` exactly when `wr && cmd && allowance > 0 && run > allowance`. With `allowance == 0`, `wr && cmd` gives `run >= 1`, so `run <= 0` is false and `>` / `>=` agree; with `||` the clause is true for `allowance > 0` and the next statement removes the acceptance where `run > allowance`",
+  r"cmp:>->>=@56|logic:&&->\|\|@61")
+e(A + "check.rs", r"^\s*accepted = false;", "EQUIV",
+  "the assignment is the same value the first expression already produced: it runs only for `wr && cmd && allowance > 0 && run > allowance`, where `!wr` is false and `run <= allowance` is false",
+  r"delete:delete")
+e(A + "check.rs", r"let bc = if cfg\.burst_bits > 0 \{ m\.burstcount \} else \{ 1 \};", "EQUIV",
+  "`bc` is only used as `bc > 1`, `bc.max(1)` and `u64::from(bc) > 1`: with `burst_bits == 1` the pin carries 0 or 1 (`max_burst() == 1`), for which `bc` and 1 behave alike; the `else` value 0 instead of 1 behaves as 1 in each of the three uses",
+  r"lit:0->1@37|lit:1->0@63")
+e(A + "host.rs", r"Host \{ sig: AvM::default\(\)", "EQUIV",
+  "`first_cycle` only clears `beginbursttransfer`, which is already low in a host that has driven nothing; `burst_hold` is assigned `(address, burstcount)` by the first beat of every write before a later beat reads it",
+  r"bool:false->true@289|lit:0->1@(324|327)")
+e(A + "host.rs", r"self\.exp_reads\.len\(\) \+ self\.fixed\.len\(\)", "EQUIV",
+  "`pending_reads` is evaluated only for `c.rdv` interfaces, where `fixed` is always empty (`accepted_read` fills it only without `rdv`): `n + 0` and `n - 0` are the same",
+  r"arith:\+->-@28")
+e(A + "host.rs", r"let n = if burst \{ 2 \+ self\.rng\.below\(u64::from\(c\.max_burst\(\) - 1\)\.max\(1\)\) as u3", "EQUIV",
+  "`Rng::below(n)` is `next_u64() % n.max(1)`: it consumes one draw whatever `n` is, `max(0)` is `max(1)` after its own clamp, and for `max_burst() <= 2` the value is clamped by `.min(max_burst())` to the same length; for `max_burst() > 2` the inner `.max(k)` does not change the argument",
+  r"lit:1->(0|2)@79")
+e(A + "host.rs", r"let n = if c\.linewrap && n > 1 \{ 1 << n\.ilog2\(\) \} else \{ n \};", "EQUIV",
+  "`n = 1` and `n = 2` are their own power of two (`1 << ilog2(n) == n`), so the threshold `n > 1` may be `n >= 1`, `n > 0` or `n > 2` without changing a length",
+  r"cmp:>->>=@34|lit:1->(0|2)@37")
+e(A + "host.rs", r"if self\.fixed\.is_empty\(\) && self\.cur\.as_ref\(\)\.is_some_and\(\|k\| matches!\(k\.op, AvO", "EQUIV",
+  "`rmw_val` is set to `None` when the read of the read-modify-write is accepted (the moment `rmw_read_done` becomes true), so a value assigned earlier (the extra `Rmw` or `rmw_val.is_none()` clauses of the `||` forms) is discarded before it can be read; after that moment `fixed.is_empty()` identifies the data of that very read",
+  r"logic:&&->\|\|@(107|126)")
+e(A + "host.rs", r"let accepted = cmd && \(!wr \|\| \(c\.allowance > 0 && self\.run <= c\.allowance\)\) && !", "EQUIV",
+  "invariant: a command cycle with `allowance > 0` and `wr` has `run <= allowance` (a host presents a command only while `!(wr && run >= allowance)`, and the cycle it is presented in adds one to a run that was below the allowance), so `allowance > 0 && run <= allowance` equals `allowance > 0` and `||` gives the same; with `allowance == 0`, `run >= 1` makes `run <= 0` false",
+  r"cmp:>->>=@50|logic:&&->\|\|@55")
+e(A + "host.rs", r"^\s*self\.first_cycle = false;", "EQUIV",
+  "`present()` assigns `first_cycle` on every presented command and `beginbursttransfer` is high only in the cycle after a `present()` that set `first_cycle`: a stale `true` only clears a `beginbursttransfer` that is already low",
+  r"bool:false->true@31|delete:delete")
+e(A + "host.rs", r"^\s*self\.sig\.lock = false;", "EQUIV",
+  "the write of a read-modify-write was presented with `lock = false` (`present()`), and `sig.lock` is not set again before this statement: it assigns the value `sig.lock` already has",
+  r"delete:delete")
+e(A + "mod.rs", r"if self\.linewrap && n > 1 && n\.is_power_of_two\(\) \{", "EQUIV",
+  "for `n = 1` the branch gives `(start & !0) | ((start + i) & 0) = start`, the same as `start + i` for the only beat `i = 0` of a one-word burst (`i < n`): `n > 1` may be `n >= 1` or `n > 0`",
+  r"cmp:>->>=@29|lit:1->0@32")
+
 if __name__ == "__main__":
     res = []
     for f in sys.argv[1:]:

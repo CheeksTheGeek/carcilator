@@ -664,3 +664,70 @@ fn agent_burstcount_pin_is_ignored_without_burst_support() {
     ag.clock(true, &cmd_w(9, 0x55, 4));
     assert_eq!((ag.mem.read_byte(2 * 4), ag.mem.read_byte(9 * 4)), (0x44, 0x55));
 }
+
+#[test]
+fn pending_write_limit_of_one_is_a_limit() {
+    // maximumPendingWriteTransactions = 1: the second write before the first response is one too many; 0 = unlimited
+    let mut c = cfg(0);
+    c.max_pending_writes = 1;
+    let mut ck = Checker::new(c);
+    reset(&mut ck);
+    smp(&mut ck, &wr(0, 1), &sl(false));
+    assert_eq!(count(&ck, Rule::PendingWritesExceeded), 0);
+    smp(&mut ck, &wr(1, 1), &sl(false));
+    assert_eq!(count(&ck, Rule::PendingWritesExceeded), 1, "{:?}", names(&ck));
+    let mut c = cfg(0);
+    c.max_pending_writes = 0;
+    let mut ck = Checker::new(c);
+    reset(&mut ck);
+    for a in 0..8 {
+        smp(&mut ck, &wr(a, 1), &sl(false));
+    }
+    assert_eq!(count(&ck, Rule::PendingWritesExceeded), 0);
+}
+
+#[test]
+fn too_early_messages_state_the_distance_in_cycles() {
+    let mut c = cfg(0);
+    c.min_resp_latency = 3;
+    let mut ck = Checker::new(c.clone());
+    reset(&mut ck);
+    smp(&mut ck, &rd(0, 1), &sl(false));
+    smp(&mut ck, &idle(), &rdv());
+    assert!(ck.violations.iter().any(|v| v.msg.starts_with("response 1 cycle(s) after the command, minimumResponseLatency is 3")), "{:?}", names(&ck));
+    let mut ck = Checker::new(c);
+    reset(&mut ck);
+    smp(&mut ck, &wr(0, 1), &sl(false));
+    smp(&mut ck, &idle(), &sl(false));
+    smp(&mut ck, &idle(), &wrv());
+    assert!(ck.violations.iter().any(|v| v.msg.starts_with("write response 2 cycle(s) after the last beat, minimumResponseLatency is 3")), "{:?}", names(&ck));
+}
+
+#[test]
+fn the_pair_harness_watchdog_is_two_thousand_cycles() {
+    use avalon::mm::harness::Pair;
+    use avalon::mm::host::{AvOp, HostCfg};
+    let c = cfg(0);
+    let mut h = HostCfg::new(c.clone());
+    h.n_ops = 0;
+    h.valid_pct = 100;
+    let mut a = AgentCfg::new(c);
+    a.wait_pct = 100;
+    let mut p = Pair::new(h, a);
+    p.host.push(AvOp::Read { addr: 1, n: 1, be: 0xf, tag: 0 });
+    for _ in 0..3 {
+        p.step(false);
+    }
+    let (mut start, mut fired) = (None, None);
+    for k in 0..4000u32 {
+        p.step(true);
+        if start.is_none() && (p.host.sig.read || p.host.sig.write) {
+            start = Some(k);
+        }
+        if fired.is_none() && p.ck.fired(Rule::Timeout) {
+            fired = Some(k);
+        }
+    }
+    // the command is presented from the sample after `start`; the watchdog fires at the 2001st stalled sample
+    assert_eq!(fired.unwrap() - start.unwrap(), 2001, "start {start:?} fired {fired:?}");
+}

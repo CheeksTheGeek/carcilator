@@ -421,6 +421,9 @@ pub struct Usb3PipeHost {
     /// One hub checker per RTL hub (README 7.47): fed with the events of the link checkers above and below it.
     hubchk: Vec<HubChecker>,
     n_hub_ports: usize,
+    /// `EXT` 1: the host program is not scripted here: another foreign module (the xHCI controller's pin-level link, `usbhc-carc`) pushes the host's jobs
+    /// and takes its results; the link and PIPE checkers run as always, and the run is never ended from here.
+    ext: bool,
 }
 
 /// The hub in front of the device (Gen 1 only): the host model talks to its upstream port over a wire of its own (checked by `chk`), its downstream port 1 is the PHY's partner.
@@ -876,10 +879,10 @@ impl Foreign for Usb3PipeHost {
             if let Some(n) = init.plusarg("USB3_EXITBURST=").and_then(|v| v.parse::<u64>().ok()) {
                 host.mac.cfg.u2_exit_burst = n;
             }
-        } else {
+        } else if init.param_int("EXT").unwrap_or(0) == 0 {
             host.enumerate_and_loopback(&sizes, init.param_int("ADDR").unwrap_or(5) as u8, seed);
         }
-        let ux_phase = !looped && init.param_int("UX").unwrap_or(1) != 0 && !init.test_plusarg("USB3_NOUX");
+        let ux_phase = !looped && init.param_int("EXT").unwrap_or(0) == 0 && init.param_int("UX").unwrap_or(1) != 0 && !init.test_plusarg("USB3_NOUX");
         if ux_phase {
             for (ux, fill) in [(Ux::U1, 0x31u8), (Ux::U2, 0x32)] {
                 let data: Vec<u8> = (0..100u32).map(|i| (i as u8).wrapping_add(fill)).collect();
@@ -1211,6 +1214,7 @@ impl Foreign for Usb3PipeHost {
             }),
             hubchk: (0..hubs).map(|h| HubChecker::new(HubCfg { depth: h as u8, nports: ndp, w_hub_delay_ns: u64::from(RTL_HUB_DELAY_NS), link_delay_units: 0, ldm_flight_ps: wire_ps, q_probe: if init.param_int("HUBT").unwrap_or(0) & 32 != 0 { 8 } else { 0 }, port_mbps: Vec::new(), warm_ps: if warm != 0 { warm * TICK_PS * 12 / 10 } else { 120_000_000_000 } })).collect(),
             n_hub_ports: ndp,
+            ext: init.param_int("EXT").unwrap_or(0) != 0,
             comp: init.test_plusarg("USB3_COMPLIANCE").then(|| CompTester { dwell: init.plusarg("USB3_DWELL=").and_then(|v| v.parse().ok()).unwrap_or(8000), started: None, pings: 0, next_ping: 0, ping_until: 0, done: false, npat: if neg && hcap2 { 17 } else { 9 }, ping_lane: init.plusarg("USB3_PINGLANE=").and_then(|v| v.parse().ok()).unwrap_or(0) }),
         }
     }
@@ -1443,6 +1447,21 @@ impl Foreign for Usb3PipeHost {
 }
 
 impl Usb3PipeHost {
+    /// The host model (an external driver pushes its jobs and reads its statistics).
+    pub fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+
+    /// How many violations the link checker and the PIPE checker hold (the owner of an external-mode instance looks at the IDs when it changes).
+    pub fn violation_count(&self) -> usize {
+        self.lchk.v.len() + self.pchk.v.len()
+    }
+
+    /// The rule IDs of the violations the link checker and the PIPE checker have reported so far (external mode: the owner merges them into its own lists).
+    pub fn violation_ids(&self) -> Vec<&'static str> {
+        self.lchk.v.iter().map(|v| v.rule.id()).chain(self.pchk.v.iter().map(|v| v.rule.id())).collect()
+    }
+
     /// The hub checkers: the events of the link above and of each link below every hub, in time order, then the timers.
     fn hub_step(&mut self, t: u64) {
         let nd = self.n_hub_ports;
@@ -1671,7 +1690,7 @@ impl Usb3PipeHost {
             self.printed_p += 1;
             self.first_violation.get_or_insert(self.cyc);
         }
-        if self.reported {
+        if self.reported || self.ext {
             return;
         }
         let violated = self.first_violation.is_some();

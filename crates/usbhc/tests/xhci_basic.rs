@@ -136,3 +136,23 @@ fn two_devices_two_slots() {
         d.disable_slot(s1).await.unwrap();
     });
 }
+
+/// A SuperSpeed port whose link has power management on pins (xHCI 2.0 5.4.8: "Transitions between different states are not reflected until the transition is
+/// complete"): the U1 / U2 inactivity timers and the U3 request go to the link, U1 is left by the next transfer, U2 and U3 by a write of U0, in this order.
+#[test]
+fn usb3_power_management_goes_through_the_link() {
+    use usbhc::xhci::backend::LinkPm;
+    let sim = Sim::with_pm_log(XhciCfg::default(), &[(3, Plug::Ss)]);
+    let log = sim.pm_log.clone().unwrap();
+    let mut d = XhciDriver::new(sim, 0x10_0000);
+    block_on(async {
+        d.init().await.unwrap();
+        let (slot, _, _) = d.enumerate(3).await.unwrap();
+        d.ext_pm_usb3(slot, 3).await.unwrap();
+    });
+    let got: Vec<LinkPm> = log.borrow().iter().map(|&(p, r)| {
+        assert_eq!(p, 3);
+        r
+    }).collect();
+    assert_eq!(got, [LinkPm::Enter(1), LinkPm::Exit, LinkPm::Enter(2), LinkPm::Exit, LinkPm::Enter(3), LinkPm::Exit]);
+}

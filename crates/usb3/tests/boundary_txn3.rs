@@ -390,6 +390,14 @@ fn descriptor_walk_places() {
     bad_if[4] = 2;
     let w = read(&set(1, &[&bad_if, &EP, &COMP]));
     assert!(hit(&w, Rule::DescNumEndpoints, "bNumEndpoints 2 but 1"), "{:?}", msgs(&w, Rule::DescNumEndpoints));
+    // the same set read with wLength = wTotalLength: the data stage fills wLength, the end of the set is the host's cut, not the device's, so the shortfall at the tail
+    // is a wTotalLength that is too small (U3-D1) and no count error (the defect of the RTL's +FAULT=51 behind the xHC, which reads wTotalLength bytes)
+    let d = set(1, &[&bad_if, &EP, &COMP]);
+    let mut w = W::new();
+    w.to_u0();
+    cfg_read(&mut w, d.len() as u16, &d);
+    assert!(hit(&w, Rule::DescTotalLength, "ends the set after 1 of the 2 endpoint descriptors"), "{:?}", msgs(&w, Rule::DescTotalLength));
+    assert!(msgs(&w, Rule::DescNumEndpoints).is_empty(), "{:?}", msgs(&w, Rule::DescNumEndpoints));
     // an endpoint followed by a six byte descriptor that is not a companion, and by a companion of the wrong length
     let six: [u8; 6] = [6, 0x24, 0, 0, 0, 0];
     let w = read(&set(1, &[&IFACE, &EP, &six]));
@@ -417,4 +425,35 @@ fn descriptor_walk_places() {
     let w = read(&set(1, &[&IFACE, &not_ep, &burst1]));
     assert!(msgs(&w, Rule::DescEpSize).is_empty(), "{:?}", msgs(&w, Rule::DescEpSize));
     let _ = crc32(&[]);
+}
+
+/// The device's answer is measured where it is first sent (Table 8-36: "between device reception of the last framing symbol" of the request "and the first framing
+/// symbol" of the response), also when its header arrives with a bad CRC-16; the retransmission after LBAD / LRTY (7.2.4.1.12) is link layer recovery and is not
+/// measured against the request again (the pins of the xHC's SuperSpeed link with the RTL's +FAULT=1 showed U3-X6 next to U3-K1).
+#[test]
+fn a_corrupt_answer_is_measured_where_it_is_sent() {
+    let run = |first_delay: u64, retry_delay: u64| {
+        let mut w = W::new();
+        w.to_u0();
+        let s = w.hp(0, Pkt::Tp(Tp { sub: SUB_STATUS, addr: 1, ep: 0, ..Default::default() }));
+        w.ack(0, s);
+        w.flush();
+        w.run(first_delay);
+        let mut b = hp_bytes(Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }).to_dw(), Lcw::default());
+        b[12] ^= 0xff;
+        w.tx[1].hp(&b);
+        w.flush();
+        w.run(retry_delay);
+        let s = w.hp(1, Pkt::Tp(Tp { sub: SUB_ACK, addr: 1, ep: 0, seq: 1, ..Default::default() }));
+        w.ack(1, s);
+        w.end();
+        w
+    };
+    // in time, retried late: the corrupt header is the answer, the retry is not measured
+    let w = run(0, 600);
+    assert!(hit(&w, Rule::Crc16, "CRC-16"), "{:?}", msgs(&w, Rule::Crc16));
+    assert!(msgs(&w, Rule::ResponseTime).is_empty(), "{:?}", msgs(&w, Rule::ResponseTime));
+    // the corrupt header itself is late: measured
+    let w = run(600, 0);
+    assert!(!msgs(&w, Rule::ResponseTime).is_empty());
 }

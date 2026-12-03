@@ -8,7 +8,7 @@
 //! awaits the DMA port and the bus and is polled once per controller clock. Register writes take effect at once; the engine sees
 //! them at its next poll.
 
-use super::backend::{Kind, UsbBackend, UsbErr};
+use super::backend::{Kind, LinkPm, UsbBackend, UsbErr};
 use super::ctx::{self, DevCtx, EpCtx, Geom, InputCtx, ept, st};
 use super::regs::*;
 use super::trb::{Trb, cc, ty};
@@ -21,7 +21,8 @@ impl ModelFault {
         ModelFault::CmdEventPtr, ModelFault::BadCode, ModelFault::SlotIdZero, ModelFault::SlotStateWrong, ModelFault::ResidualTooBig,
         ModelFault::ResidualOffByOne,
         ModelFault::PortIdBad, ModelFault::DroppedStillRunning, ModelFault::DboffMisaligned, ModelFault::MaxSlotsZero, ModelFault::HaltNotRecorded,
-        ModelFault::XferEventPtr,
+        ModelFault::XferEventPtr, ModelFault::StreamDeqStale, ModelFault::HubFieldsDropped, ModelFault::PlsIgnored, ModelFault::BeiRaisesInterrupt,
+        ModelFault::StoppedEventMissing, ModelFault::PaeSkipsEventData, ModelFault::IntervalIgnored, ModelFault::HwLpmWithoutHle,
     ];
     pub fn parse(s: &str) -> Option<ModelFault> {
         if s.is_empty() || s == "None" {
@@ -60,6 +61,22 @@ pub enum ModelFault {
     HaltNotRecorded,
     /// Transfer Event points to a TRB not on the endpoint's ring (XHCI-V2).
     XferEventPtr,
+    /// A completed TD of a streams endpoint does not advance the TR Dequeue Pointer of its Stream Context (XHCI-V12).
+    StreamDeqStale,
+    /// Configure Endpoint does not record the hub's Number of Ports in the Output Slot Context (XHCI-V13).
+    HubFieldsDropped,
+    /// A Port Link State write (U3, L1) is ignored (XHCI-V14).
+    PlsIgnored,
+    /// A Transfer Event of a TRB with BEI asserts the interrupt (XHCI-V15).
+    BeiRaisesInterrupt,
+    /// Stop Endpoint on an endpoint with a TD in progress generates no Stopped Transfer Event (XHCI-V16).
+    StoppedEventMissing,
+    /// The Event Data TRB behind a short packet is skipped although PAE = 1 (XHCI-V17).
+    PaeSkipsEventData,
+    /// An interrupt endpoint is served again at once, not once per service interval (XHCI-V18).
+    IntervalIgnored,
+    /// A USB 2 port enters L1 on its own after the inactivity time although Hardware LPM is not enabled (XHCI-V19).
+    HwLpmWithoutHle,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -86,6 +103,12 @@ struct Port {
     /// A change that still has to become a Port Status Change Event.
     notify: bool,
     attach_delay: u32,
+    /// Clock of the last transfer on the port (the U1 / U2 inactivity timers count from it).
+    last_act: u64,
+    /// The link of this port carries power management on pins (`UsbBackend::pm_pins`): Port Link State changes wait for the link.
+    pm_pins: bool,
+    /// A link power management request still to be carried out by the link: the request, the Port Link State it ends in and whether it sets PLC.
+    pm_go: Option<(LinkPm, u32, bool)>,
 }
 
 struct Intr {
@@ -105,6 +128,8 @@ struct Intr {
     imodc: u32,
     int_pending: bool,
     evq: VecDeque<Trb>,
+    /// The event written last had BEI set (it does not assert the interrupt).
+    last_bei: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -116,6 +141,18 @@ struct EpRt {
     dirty: bool,
     /// A TD is pending (waiting for the device or for the rest of the TD).
     pending: bool,
+    /// Clock before which an interrupt endpoint is not served again (service interval, 4.14.2).
+    next_ok: u64,
+    /// The TRB and length of the TD in progress (the Stopped event of Stop Endpoint names them) and the stream it belongs to.
+    pend_trb: u64,
+    pend_len: u32,
+    pend_stream: u16,
+}
+
+impl EpRt {
+    fn new(ctx: EpCtx) -> EpRt {
+        EpRt { ctx, deq: ctx.tr_deq, dcs: ctx.dcs, dirty: true, pending: false, next_ok: 0, pend_trb: 0, pend_len: 0, pend_stream: 0 }
+    }
 }
 
 struct SlotRt {
@@ -127,6 +164,8 @@ struct SlotRt {
     mps0: u16,
     eps: [Option<EpRt>; 32],
     dirty_slot: bool,
+    /// Route String of the device (6.2.2).
+    route: u32,
 }
 
 /// The controller.
@@ -176,6 +215,8 @@ pub struct Xhc {
 }
 
 const CMD_FIELD_ERR: u8 = cc::TRB_ERROR;
+/// PORTPMSC.HLE, Hardware LPM Enable of a USB 2 port (Table 5-31).
+const PMSC_HLE: u32 = 1 << 16;
 /// Offset of the test hook register in the BAR (defined here).
 pub const HOOK_BASE: u64 = 0xf00;
 
@@ -185,11 +226,11 @@ impl Xhc {
         let ports = cfg
             .ports
             .iter()
-            .map(|&p| Port { proto: p, sc: Xhc::port_default(p), pmsc: 0, li: 0, hlpmc: 0, dev_speed: 0, reset_req: None, notify: false, attach_delay: 0 })
+            .map(|&p| Port { proto: p, sc: Xhc::port_default(p), pmsc: 0, li: 0, hlpmc: 0, dev_speed: 0, reset_req: None, notify: false, attach_delay: 0, last_act: 0, pm_pins: false, pm_go: None })
             .collect();
         let intr = (0..cfg.max_intrs).map(|_| Intr::new()).collect();
         let slots = (0..=usize::from(cfg.max_slots))
-            .map(|_| SlotRt { enabled: false, ctx_ptr: 0, dev: DevCtx::new(g), port: 0, addr: 0, mps0: 8, eps: [None; 32], dirty_slot: false })
+            .map(|_| SlotRt { enabled: false, ctx_ptr: 0, dev: DevCtx::new(g), port: 0, addr: 0, mps0: 8, eps: [None; 32], dirty_slot: false, route: 0 })
             .collect();
         Xhc {
             cfg,
@@ -509,6 +550,7 @@ impl Xhc {
     }
 
     fn port_write(&mut self, n: usize, reg: u64, v: u32) {
+        let ignore_pls = if self.fault == ModelFault::PlsIgnored { ModelFault::PlsIgnored } else { ModelFault::None };
         let p = &mut self.ports[n];
         match reg {
             op::PORTSC => {
@@ -530,20 +572,128 @@ impl Xhc {
                     p.reset_req = Some(true);
                 }
                 p.sc = (p.sc & !(portsc::WCE | portsc::WDE | portsc::WOE)) | (v & (portsc::WCE | portsc::WDE | portsc::WOE));
-                if v & portsc::LWS != 0 && p.sc & portsc::PED != 0 {
+                if v & portsc::LWS != 0 && p.sc & portsc::PED != 0 && ignore_pls == ModelFault::None {
                     let new = (v & portsc::PLS_MASK) >> portsc::PLS_SHIFT;
                     let old = (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT;
-                    if new != old && matches!(new, portsc::U0 | portsc::U3) || new == portsc::RESUME {
-                        let tgt = if new == portsc::RESUME { portsc::U0 } else { new };
+                    // 5.4.8 (PLS write values): U0 and Resume bring a suspended link back, U3 suspends an enabled one, and on a USB 2 port the
+                    // value 2 is the L1 request (4.23.5.1: the LPM transaction; this model's device always accepts it)
+                    let tgt = match new {
+                        portsc::U0 if old != portsc::U0 => Some(portsc::U0),
+                        portsc::RESUME => Some(portsc::U0),
+                        portsc::U3 if old < portsc::U3 => Some(portsc::U3),
+                        2 if p.proto == Proto::Usb2 && old == portsc::U0 => Some(2),
+                        _ => None,
+                    };
+                    if p.pm_pins && p.proto == Proto::Usb3 {
+                        // a link with real power management: U3 is entered from U0 (5.4.8), U0 / Resume leave any U state; PORTSC shows the new state when the link has done it
+                        if p.pm_go.is_none() {
+                            match tgt {
+                                Some(portsc::U3) if old == portsc::U0 => p.pm_go = Some((LinkPm::Enter(3), portsc::U3, true)),
+                                Some(portsc::U0) if old != portsc::U0 => p.pm_go = Some((LinkPm::Exit, portsc::U0, true)),
+                                _ => {}
+                            }
+                        }
+                    } else if let Some(tgt) = tgt {
                         p.sc = (p.sc & !portsc::PLS_MASK) | (tgt << portsc::PLS_SHIFT);
                         p.sc |= portsc::PLC;
                         p.notify = true;
+                        if p.proto == Proto::Usb2 {
+                            p.pmsc = (p.pmsc & !7) | if tgt == 2 { 1 } else { 0 };
+                        }
                     }
                 }
             }
-            op::PORTPMSC => p.pmsc = v,
+            // USB 3: U1 / U2 Timeout (5.4.9.1); USB 2: L1S is read only (5.4.9.2)
+            op::PORTPMSC => {
+                let old = p.pmsc;
+                p.pmsc = if p.proto == Proto::Usb3 { v & 0xffff } else { (v & !7) | (p.pmsc & 7) };
+                // HLE cleared while the link is in L1: the port exits L1 by itself (4.23.5.1.1.1)
+                if p.proto == Proto::Usb2 && old & PMSC_HLE != 0 && p.pmsc & PMSC_HLE == 0 && (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT == 2 {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+                }
+            }
             op::PORTLI => {}
             _ => p.hlpmc = v,
+        }
+    }
+
+    /// A transfer on `port`: it is awake again (U1 / U2 exit on activity, 4.19.4) and the inactivity timers restart.
+    /// Returns true when the link has to leave U1 / U2 first (a link with power management on pins: the exit handshake runs before the transfer).
+    fn touch_port(&mut self, port: u8) -> bool {
+        let now = self.now;
+        if let Some(p) = self.ports.get_mut(usize::from(port).wrapping_sub(1)) {
+            p.last_act = now;
+            let pls = (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT;
+            if p.proto == Proto::Usb3 && matches!(pls, 1 | 2) && p.sc & portsc::PED != 0 {
+                if p.pm_pins {
+                    return true;
+                }
+                p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+            }
+            // Hardware LPM: an xHC initiated L1 exit on activity; the PLC flag is not set (4.23.5.1.1.1)
+            if p.proto == Proto::Usb2 && pls == 2 && p.pmsc & PMSC_HLE != 0 && p.sc & portsc::PED != 0 {
+                p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+            }
+        }
+        false
+    }
+
+    /// A transfer is about to start on `port`: the port wakes (4.19.4), over the pins when the link has them.
+    async fn wake_port<U: UsbBackend>(x: &RefCell<Xhc>, usb: &mut U, port: u8) {
+        let exit = x.borrow_mut().touch_port(port);
+        if exit {
+            let ok = usb.link_pm(port, LinkPm::Exit).await;
+            let mut s = x.borrow_mut();
+            let now = s.now;
+            if let Some(p) = s.ports.get_mut(usize::from(port) - 1) {
+                p.last_act = now;
+                if ok {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (portsc::U0 << portsc::PLS_SHIFT);
+                }
+            }
+        }
+    }
+
+    /// U1 / U2 entry after the port has been idle for its timeout (4.19.4.1; U1 Timeout in microseconds, U2 Timeout in 256 microsecond units).
+    fn step_link_timers(&mut self) {
+        let us = u64::from((self.clk_per_uframe / 125).max(1));
+        let now = self.now;
+        let fault = self.fault;
+        for p in self.ports.iter_mut() {
+            // USB 2 Hardware LPM: L1 after the L1 Timeout of inactivity (PORTHLPMC bits 9:2, 128 us for 0 and n x 256 us), 4.23.5.1.1.1
+            if p.proto == Proto::Usb2 {
+                if (p.pmsc & PMSC_HLE != 0 || fault == ModelFault::HwLpmWithoutHle) && p.sc & portsc::PED != 0 && (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT == portsc::U0 {
+                    let n = u64::from(p.hlpmc >> 2 & 0xff);
+                    let t = if n == 0 { 128 } else { n * 256 };
+                    if now.saturating_sub(p.last_act) >= t * us {
+                        p.sc = (p.sc & !portsc::PLS_MASK) | (2 << portsc::PLS_SHIFT);
+                        p.pmsc = (p.pmsc & !7) | 1;
+                    }
+                }
+                continue;
+            }
+            if p.proto != Proto::Usb3 || p.sc & portsc::PED == 0 || (p.sc & portsc::PLS_MASK) >> portsc::PLS_SHIFT != portsc::U0 {
+                continue;
+            }
+            let (u1, u2) = (u64::from(p.pmsc & 0xff), u64::from(p.pmsc >> 8 & 0xff));
+            let idle = now.saturating_sub(p.last_act);
+            let tgt = if u2 != 0 && u2 != 0xff && idle >= u2 * 256 * us {
+                Some(2)
+            } else if u1 != 0 && u1 != 0xff && idle >= u1 * us {
+                Some(1)
+            } else {
+                None
+            };
+            if let Some(t) = tgt {
+                if p.pm_pins {
+                    // the link does it (LGO_Ux, LAU); PORTSC follows when it has
+                    if p.pm_go.is_none() {
+                        p.pm_go = Some((LinkPm::Enter(t as u8), t, false));
+                    }
+                } else {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (t << portsc::PLS_SHIFT);
+                }
+            }
         }
     }
 
@@ -572,6 +722,7 @@ impl Xhc {
             p.sc = Xhc::port_default(p.proto);
             p.pmsc = 0;
             p.reset_req = None;
+            p.pm_go = None;
             p.notify = false;
             p.attach_delay = 4;
         }
@@ -608,7 +759,7 @@ impl Xhc {
                     } else {
                         let dci = (v & 0xff) as u8;
                         if (1..=31).contains(&dci) {
-                            Xhc::run_endpoint(x, dma, usb, n, dci).await;
+                            Xhc::run_endpoint(x, dma, usb, n, dci, (v >> 16) as u16).await;
                         }
                     }
                 }
@@ -631,6 +782,7 @@ impl Xhc {
     fn step_timers(x: &RefCell<Xhc>) {
         let mut s = x.borrow_mut();
         s.tick += 1;
+        s.step_link_timers();
         let dt = s.now - s.last_now;
         s.last_now = s.now;
         s.uf_acc += dt;
@@ -716,13 +868,35 @@ impl Xhc {
                 }
                 _ => {}
             }
+            x.borrow_mut().ports[n].pm_pins = usb.pm_pins(port);
+            // link power management over the pins: the link enters / leaves the U state, then PORTSC shows it
+            let go = x.borrow_mut().ports[n].pm_go.take();
+            if let Some((req, pls, plc)) = go {
+                let ok = usb.link_pm(port, req).await;
+                let mut s = x.borrow_mut();
+                let now = s.now;
+                let p = &mut s.ports[n];
+                p.last_act = now;
+                if ok {
+                    p.sc = (p.sc & !portsc::PLS_MASK) | (pls << portsc::PLS_SHIFT);
+                    if plc {
+                        p.sc |= portsc::PLC;
+                        p.notify = true;
+                    }
+                }
+            }
             // reset
             let rq = x.borrow_mut().ports[n].reset_req.take();
             if let Some(warm) = rq {
                 let r = usb.reset(port, warm).await;
                 let mut s = x.borrow_mut();
+                let now = s.now;
                 let p = &mut s.ports[n];
                 p.sc &= !(portsc::PR | portsc::WPR);
+                if p.proto == Proto::Usb3 {
+                    p.pmsc &= !0xffff;
+                }
+                p.last_act = now;
                 match r {
                     Some(sp) => {
                         p.sc |= portsc::PED | portsc::PRC | if warm { portsc::WRC } else { 0 };
@@ -786,7 +960,9 @@ impl Xhc {
                 dma.write(addr, &trb.to_bytes()).await;
                 let mut s = x.borrow_mut();
                 let i = &mut s.intr[ir];
-                i.int_pending = true;
+                if !i.last_bei {
+                    i.int_pending = true;
+                }
             }
         }
     }
@@ -833,6 +1009,8 @@ impl Xhc {
         if fault == ModelFault::BadCode && t.typ() == ty::CMD_COMPLETION && t.code() == cc::SUCCESS {
             t.status = (t.status & 0xff_ffff) | (30 << 24);
         }
+        i.last_bei = t.control >> 9 & 1 != 0;
+        t.control &= !(1 << 9);
         t.set_cycle(i.ccs);
         i.off += 1;
         if i.off >= i.segs[i.seg].1 {
@@ -926,7 +1104,7 @@ impl Xhc {
                     Some(n) => {
                         let g = s.g;
                         let sl = &mut s.slots[usize::from(n)];
-                        *sl = SlotRt { enabled: true, ctx_ptr: 0, dev: DevCtx::new(g), port: 0, addr: 0, mps0: 8, eps: [None; 32], dirty_slot: false };
+                        *sl = SlotRt { enabled: true, ctx_ptr: 0, dev: DevCtx::new(g), port: 0, addr: 0, mps0: 8, eps: [None; 32], dirty_slot: false, route: 0 };
                         (cc::SUCCESS, if s.fault == ModelFault::SlotIdZero { 0 } else { n }, 0)
                     }
                     None => (cc::NO_SLOTS, 0, 0),
@@ -1018,8 +1196,10 @@ impl Xhc {
 
     /// Stop / Reset Endpoint / Set TR Dequeue Pointer (4.6.8 - 4.6.10): returns the code and an optional extra event.
     fn ep_command(&mut self, t: &Trb, slot: u8, dci: u8, usb: &mut impl UsbBackend) -> (u8, Option<Trb>) {
+        let fault = self.fault;
         let sl = &mut self.slots[usize::from(slot)];
         let port = sl.port;
+        let route = sl.route;
         let ep = sl.eps[usize::from(dci)].as_mut().unwrap();
         match t.typ() {
             ty::STOP_EP => {
@@ -1028,7 +1208,11 @@ impl Xhc {
                 }
                 ep.ctx.state = st::EP_STOPPED;
                 ep.dirty = true;
-                (cc::SUCCESS, None)
+                // a TD in progress is stopped with a Transfer Event whose completion code is Stopped, before the command completes (4.6.9, 4.10.1.1)
+                let ev = (ep.pending && ep.pend_trb != 0 && fault != ModelFault::StoppedEventMissing).then(|| Trb::transfer_event(ep.pend_trb, cc::STOPPED, ep.pend_len, slot, dci, false));
+                ep.pending = false;
+                ep.pend_trb = 0;
+                (cc::SUCCESS, ev)
             }
             ty::RESET_EP => {
                 if ep.ctx.state != st::EP_HALTED {
@@ -1037,6 +1221,7 @@ impl Xhc {
                 ep.ctx.state = st::EP_STOPPED;
                 ep.dirty = true;
                 if !t.flag(9) {
+                    usb.set_route(port, route);
                     usb.clear_toggle(port, ctx::dci_to_addr(dci));
                 }
                 (cc::SUCCESS, None)
@@ -1110,6 +1295,7 @@ impl Xhc {
         let mut new_state = st::SLOT_DEFAULT;
         if !bsr {
             let setup = [0x00, 0x05, addr, 0, 0, 0, 0, 0];
+            usb.set_route(port, ssc.route);
             let r = usb.control(port, 0, e0.max_packet.min(64), setup, &[]).await;
             if r.is_err() {
                 return (cc::USB_TRANSACTION, slot, 0);
@@ -1138,7 +1324,8 @@ impl Xhc {
             sl.addr = if bsr { 0 } else { addr };
             sl.mps0 = e0.max_packet;
             sl.eps = [None; 32];
-            sl.eps[1] = Some(EpRt { ctx: e0, deq: e0.tr_deq, dcs: e0.dcs, dirty: true, pending: false });
+            sl.eps[1] = Some(EpRt::new(e0));
+            sl.route = ssc.route;
             sl.dirty_slot = true;
         }
         Xhc::flush_slot(x, dma, slot).await;
@@ -1185,7 +1372,8 @@ impl Xhc {
         }
         let ic = Xhc::read_input(x, dma, t.param & !0x3f, 33).await;
         let ctl = ic.ctl();
-        if ctl.drop & 3 != 0 || ctl.add & ctl.drop & !3 != 0 {
+        // D = A = 1 re-initialises the endpoint (4.6.6: release the old resources, copy the new context)
+        if ctl.drop & 3 != 0 {
             return (cc::PARAMETER, slot, 0);
         }
         // validate the endpoints to add (6.2.3): a valid EP Type matching the DCI direction, nonzero Max Packet Size
@@ -1204,12 +1392,15 @@ impl Xhc {
             }
         }
         let mut eps_for_usb = Vec::new();
+        let mut added = Vec::new();
         let port;
+        let route;
         {
             let mut s = x.borrow_mut();
             let fault = s.fault;
             let sl = &mut s.slots[usize::from(slot)];
             port = sl.port;
+            route = sl.route;
             for d in 2..32u8 {
                 if ctl.drop >> d & 1 != 0 && sl.eps[usize::from(d)].is_some() {
                     sl.eps[usize::from(d)] = None;
@@ -1222,7 +1413,8 @@ impl Xhc {
                     let mut e = ic.ep(d);
                     e.state = st::EP_RUNNING;
                     sl.dev.set_ep(d, e);
-                    sl.eps[usize::from(d)] = Some(EpRt { ctx: e, deq: e.tr_deq, dcs: e.dcs, dirty: true, pending: false });
+                    sl.eps[usize::from(d)] = Some(EpRt::new(e));
+                    added.push(ctx::dci_to_addr(d));
                 }
             }
             if ctl.add & 1 != 0 {
@@ -1233,7 +1425,7 @@ impl Xhc {
                 sc.intr_target = ssc.intr_target;
                 if ssc.hub {
                     sc.hub = true;
-                    sc.num_ports = ssc.num_ports;
+                    sc.num_ports = if fault == ModelFault::HubFieldsDropped { 0 } else { ssc.num_ports };
                     sc.ttt = ssc.ttt;
                     sc.mtt = ssc.mtt;
                 }
@@ -1256,7 +1448,12 @@ impl Xhc {
                 }
             }
         }
+        usb.set_route(port, route);
         usb.configure(port, &eps_for_usb);
+        // an added endpoint starts with data toggle DATA0 / sequence number 0 (xHCI 2.0 4.6.6 note on alternate settings, 4.6.8)
+        for a in added {
+            usb.clear_toggle(port, a);
+        }
         Xhc::flush_slot(x, dma, slot).await;
         (cc::SUCCESS, slot, 0)
     }
@@ -1361,14 +1558,14 @@ impl Xhc {
                 for d in 1..32usize {
                     if let Some(e) = &s.slots[n].eps[d] {
                         if e.pending && e.ctx.state == st::EP_RUNNING {
-                            todo.push((n as u8, d as u8));
+                            todo.push((n as u8, d as u8, e.pend_stream));
                         }
                     }
                 }
             }
         }
-        for (n, d) in todo {
-            Xhc::run_endpoint(x, dma, usb, n, d).await;
+        for (n, d, sid) in todo {
+            Xhc::run_endpoint(x, dma, usb, n, d, sid).await;
         }
     }
 
@@ -1395,8 +1592,46 @@ impl Xhc {
         None
     }
 
-    async fn run_endpoint<D: Dma, U: UsbBackend>(x: &RefCell<Xhc>, dma: &mut D, usb: &mut U, slot: u8, dci: u8) {
-        let (st0, deq, dcs, ept_, mps, port, addr) = {
+    /// Locate the Transfer Ring of `stream` of a streams endpoint (4.12.2, 6.2.4): the address of the Stream Context that holds the ring's
+    /// dequeue pointer, the dequeue pointer, its cycle state and the SCT of that context; or the completion code of the error.
+    async fn stream_ring<D: Dma>(dma: &mut D, ctx: &EpCtx, stream: u16) -> Result<(u64, u64, bool, u8), u8> {
+        if stream == 0 || stream >= 0xfffe {
+            return Err(cc::INVALID_STREAM_ID);
+        }
+        let np = 1u32 << (u32::from(ctx.max_pstreams) + 1);
+        let (pidx, sidx) = if ctx.lsa { (u32::from(stream), 0) } else { (u32::from(stream) & (np - 1), u32::from(stream) >> (u32::from(ctx.max_pstreams) + 1)) };
+        if pidx >= np {
+            return Err(cc::INVALID_STREAM_ID);
+        }
+        let mut b = [0u8; 8];
+        let pa = (ctx.tr_deq & !0xf) + 16 * u64::from(pidx);
+        dma.read(pa, &mut b).await;
+        let v = u64::from_le_bytes(b);
+        let sct = (v >> 1 & 7) as u8;
+        if sct == 1 {
+            if !ctx.lsa && sidx != 0 {
+                return Err(cc::INVALID_STREAM_ID);
+            }
+            return Ok((pa, v & !0xf, v & 1 != 0, 1));
+        }
+        if ctx.lsa || !(2..=7).contains(&sct) {
+            return Err(cc::INVALID_STREAM_TYPE);
+        }
+        let n = 8u32 << (sct - 2);
+        if sidx >= n {
+            return Err(cc::INVALID_STREAM_ID);
+        }
+        let sa = (v & !0xf) + 16 * u64::from(sidx);
+        dma.read(sa, &mut b).await;
+        let w = u64::from_le_bytes(b);
+        if (w >> 1 & 7) != 0 {
+            return Err(cc::INVALID_STREAM_TYPE);
+        }
+        Ok((sa, w & !0xf, w & 1 != 0, 0))
+    }
+
+    async fn run_endpoint<D: Dma, U: UsbBackend>(x: &RefCell<Xhc>, dma: &mut D, usb: &mut U, slot: u8, dci: u8, stream: u16) {
+        let (st0, deq, dcs, ept_, port, addr, ectx, route) = {
             let s = x.borrow();
             let max_en = (s.config & 0xff) as u8;
             if slot > max_en || slot as usize >= s.slots.len() || !s.slots[usize::from(slot)].enabled {
@@ -1404,8 +1639,9 @@ impl Xhc {
             }
             let sl = &s.slots[usize::from(slot)];
             let Some(e) = &sl.eps[usize::from(dci)] else { return };
-            (e.ctx.state, e.deq, e.dcs, e.ctx.ep_type, e.ctx.max_packet, sl.port, sl.addr)
+            (e.ctx.state, e.deq, e.dcs, e.ctx.ep_type, sl.port, sl.addr, e.ctx, sl.route)
         };
+        let mps = ectx.max_packet;
         if st0 == st::EP_STOPPED {
             // a doorbell moves a Stopped endpoint to Running (4.8.3)
             let mut s = x.borrow_mut();
@@ -1416,11 +1652,41 @@ impl Xhc {
             // a Halted endpoint ignores the doorbell (4.8.3)
             return;
         }
+        Xhc::wake_port(x, usb, port).await;
+        usb.set_route(port, route);
+        let streamed = ectx.max_pstreams > 0;
+        let periodic = matches!(ept_, ept::INT_IN | ept::INT_OUT);
+        let mut stream_ctx = None;
         let mut cur = (deq, dcs);
+        if streamed {
+            match Xhc::stream_ring(dma, &ectx, stream).await {
+                Ok((a, p, d, sct)) => {
+                    stream_ctx = Some((a, sct));
+                    cur = (p, d);
+                }
+                Err(_) => {
+                    x.borrow_mut().stats.errors += 1;
+                    return;
+                }
+            }
+        }
         let mut progressed = false;
         loop {
             let start = cur;
             let Some(first) = Xhc::fetch(dma, &mut cur).await else { break };
+            // service interval (4.14.2): an interrupt endpoint is served once per 2^Interval microframes
+            if periodic {
+                let mut s = x.borrow_mut();
+                let (now, fault) = (s.now, s.fault);
+                let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
+                if now < e.next_ok && fault != ModelFault::IntervalIgnored {
+                    e.pending = true;
+                    e.pend_trb = first.0;
+                    e.pend_len = first.1.len();
+                    e.pend_stream = stream;
+                    break;
+                }
+            }
             let res = if dci == 1 {
                 Xhc::do_control(x, dma, usb, slot, dci, port, addr, &mut cur, first).await
             } else {
@@ -1429,29 +1695,54 @@ impl Xhc {
             match res {
                 TdRes::Done => {
                     progressed = true;
-                    let mut s = x.borrow_mut();
-                    let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
-                    e.deq = cur.0;
-                    e.dcs = cur.1;
-                    e.ctx.tr_deq = cur.0;
-                    e.dirty = true;
-                    e.pending = false;
-                    s.stats.transfers += 1;
+                    let fault;
+                    {
+                        let mut s = x.borrow_mut();
+                        let (now, upe) = (s.now, u64::from(s.clk_per_uframe));
+                        fault = s.fault;
+                        let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
+                        if !streamed {
+                            e.deq = cur.0;
+                            e.dcs = cur.1;
+                            e.ctx.tr_deq = cur.0;
+                            e.dirty = true;
+                        }
+                        e.pending = false;
+                        e.pend_trb = 0;
+                        if periodic {
+                            e.next_ok = now + (1u64 << ectx.interval.min(15)) * upe;
+                        }
+                        s.stats.transfers += 1;
+                    }
+                    if let Some((a, sct)) = stream_ctx {
+                        if fault != ModelFault::StreamDeqStale {
+                            // the xHC keeps the stream's dequeue pointer in its Stream Context (4.12.1, 6.2.4)
+                            let v = (cur.0 & !0xf) | (u64::from(sct) << 1) | u64::from(cur.1);
+                            dma.write(a, &v.to_le_bytes()).await;
+                        }
+                    }
                 }
                 TdRes::Pending => {
                     let mut s = x.borrow_mut();
                     let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
                     // keep the dequeue pointer at the start of the TD (a Link TRB in front of it is followed again)
-                    e.deq = start.0;
-                    e.dcs = start.1;
+                    if !streamed {
+                        e.deq = start.0;
+                        e.dcs = start.1;
+                    }
                     e.pending = true;
+                    e.pend_trb = first.0;
+                    e.pend_len = first.1.len();
+                    e.pend_stream = stream;
                     break;
                 }
                 TdRes::Errored => {
                     let mut s = x.borrow_mut();
                     let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
-                    e.deq = start.0;
-                    e.dcs = start.1;
+                    if !streamed {
+                        e.deq = start.0;
+                        e.dcs = start.1;
+                    }
                     e.ctx.state = st::EP_ERROR;
                     e.dirty = true;
                     e.pending = false;
@@ -1462,8 +1753,10 @@ impl Xhc {
                     let mut s = x.borrow_mut();
                     let fault = s.fault;
                     let e = s.slots[usize::from(slot)].eps[usize::from(dci)].as_mut().unwrap();
-                    e.deq = start.0;
-                    e.dcs = start.1;
+                    if !streamed {
+                        e.deq = start.0;
+                        e.dcs = start.1;
+                    }
                     e.ctx.state = if fault == ModelFault::HaltNotRecorded { st::EP_RUNNING } else { st::EP_HALTED };
                     e.dirty = true;
                     e.pending = false;
@@ -1543,6 +1836,10 @@ impl Xhc {
             ev.control |= 1 << 2;
             ev.status &= 0xff00_0000;
         }
+        // BEI (6.4.1.1): the event is written but does not assert the interrupt (4.17.5); bit 9 is carried to the event ring writer and cleared there
+        if t.is_transfer() && t.bei() && f != ModelFault::BeiRaisesInterrupt {
+            ev.control |= 1 << 9;
+        }
         let ir = if t.is_transfer() { t.intr_target() as usize } else { 0 };
         Xhc::event_now(x, dma, ir, ev).await;
     }
@@ -1602,6 +1899,8 @@ impl Xhc {
         let dir_in = setup[0] & 0x80 != 0;
         let wlen = u16::from_le_bytes([setup[6], setup[7]]);
         let mps0 = x.borrow().slots[usize::from(slot)].mps0;
+        let route = x.borrow().slots[usize::from(slot)].route;
+        usb.set_route(port, route);
         let out = if !dir_in { Xhc::gather(dma, &data).await } else { Vec::new() };
         let r = usb.control(port, addr, mps0, setup, &out).await;
         match r {
@@ -1678,6 +1977,8 @@ impl Xhc {
         let is_in = ep_addr & 0x80 != 0;
         let last = *bufs.last().unwrap();
         let stall_hook = x.borrow().hook[0];
+        let route = x.borrow().slots[usize::from(slot)].route;
+        usb.set_route(port, route);
         usb.set_stall(if stall_hook != 0 { Some(stall_hook as u8) } else { None });
         let res: Result<Vec<u8>, UsbErr> = if is_in {
             usb.input(port, addr, ep_addr & 0xf, kind, total).await
@@ -1716,8 +2017,10 @@ impl Xhc {
                 } else if last.1.ioc() {
                     Xhc::xfer_event(x, dma, slot, dci, last.0, &last.1, code, residual, None).await;
                 }
+                // Parse All Event Data (HCCPARAMS1.PAE = 1, 4.10.1.1): the Event Data TRBs behind a short packet still generate their events
+                let skip_ed = code == cc::SHORT_PACKET && x.borrow().fault == ModelFault::PaeSkipsEventData;
                 for (a, t) in &trbs {
-                    if t.typ() == ty::EVENT_DATA && t.ioc() {
+                    if t.typ() == ty::EVENT_DATA && t.ioc() && !skip_ed {
                         Xhc::xfer_event(x, dma, slot, dci, *a, t, cc::SUCCESS, 0, Some(t.param)).await;
                     }
                 }
@@ -1726,7 +2029,8 @@ impl Xhc {
             Err(UsbErr::Nak) => TdRes::Pending,
             Err(e) => {
                 let code = Xhc::code_of(&e);
-                Xhc::xfer_event(x, dma, slot, dci, first.0, &first.1, code, total as u32, None).await;
+                // nothing of the TD went across: the event names its first TRB and the residual is that TRB's whole length (6.4.2.1, at most the TRB Transfer Length)
+                Xhc::xfer_event(x, dma, slot, dci, first.0, &first.1, code, first.1.len(), None).await;
                 TdRes::Halted
             }
         }
@@ -1765,6 +2069,6 @@ enum TdRes {
 
 impl Intr {
     fn new() -> Intr {
-        Intr { iman: 0, imod: 4000, erstsz: 0, erstba: 0, erdp: 0, segs: Vec::new(), seg: 0, off: 0, ccs: true, started: false, full_reported: false, imodc: 0, int_pending: false, evq: VecDeque::new() }
+        Intr { iman: 0, imod: 4000, erstsz: 0, erstba: 0, erdp: 0, segs: Vec::new(), seg: 0, off: 0, ccs: true, started: false, full_reported: false, imodc: 0, int_pending: false, evq: VecDeque::new(), last_bei: false }
     }
 }

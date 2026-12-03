@@ -1,0 +1,641 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The UCIe link partner and rule checker as a Carcilator foreign module.
+//!
+//! `UcieEnv` is CLOCKED (`carc_clock = "clk"`, one tick of 125 ps per clock). It is the second die of the link: the `ucie::phy::Phy` model of a Standard Package x16 module,
+//! connected through the pins to the user's module (`rtl/ucie_ref/ucie_die.sv`) over a board that is straight or lane-reversed (`BOARD_REV`). The `ucie::chk::Checker` watches the pins
+//! of both modules and their LTSM states (`sv_state`, the monitor output of the module). In ACTIVE both dies send flit chunks with a counter pattern (block n, lane p carries `n + p`)
+//! and check what they receive.
+//!
+//! Every pin group of the module has an output-enable; the foreign module rebuilds the four-state pin from value and enable (enable 0 = Z). Parameters: `MS` (ticks in one
+//! millisecond of the timers, 8,000,000 for the specification values), `BOARD_REV`, `MAXRATE`, `CONT`, `TRAFFIC`. Plusargs: `+UCIE_SETTLE=ticks` (run this long after the first violation,
+//! default 6000, shorter than every scaled timer), `+UCIE_RUN=ticks` (time in ACTIVE with traffic, default 30000), `+UCIE_WATCH=ticks` (watchdog), `+UCIE_QUIET`.
+//! Output lines: `UCIE VIOLATION [<instance>] <id> <Name> t=<ps> ps: <message>` (at most 40), then `UCIE E2E PASS [<instance>] <counters>` or `UCIE E2E FAIL [<instance>]: <reason>`,
+//! then `UCIE RULES [<instance>] <sorted ids>`, then `$finish`. A watchdog is never a pass of a fault run.
+
+use carcilator_rt::foreign::{Foreign, Init, Io};
+use ucie::chk::Checker;
+use ucie::mpg::{MpgCfg, MpgFlt};
+use ucie::d2d::Adapter;
+use ucie::ifc::{self, IfcChecker, Kind};
+use ucie::link::{Channel, Link, wire};
+use ucie::phy::{Phy, PhyCfg, RDI_ACTIVE};
+use ucie::pins::{Dir, Geometry, Level, Lv};
+use ucie::seq_table::S_ACTIVE;
+
+fn idx_in(init: &Init<'_>, n: &str) -> usize {
+    init.input_index(n).unwrap_or_else(|| panic!("ucie-carc: instance {} has no input port `{n}`", init.instance))
+}
+
+fn idx_out(init: &Init<'_>, n: &str) -> usize {
+    init.output_index(n).unwrap_or_else(|| panic!("ucie-carc: instance {} has no output port `{n}`", init.instance))
+}
+
+struct Ports {
+    sv_sb_d: usize,
+    sv_sb_ck: usize,
+    sv_data: usize,
+    sv_vld: usize,
+    sv_ckp: usize,
+    sv_ckn: usize,
+    sv_trk: usize,
+    oe_data: usize,
+    oe_vld: usize,
+    oe_ck: usize,
+    oe_trk: usize,
+    sv_state: usize,
+    blocks_tx: usize,
+    blocks_rx: usize,
+    blocks_bad: usize,
+    crc_err: usize,
+    replays: usize,
+    flits_tx: usize,
+    ifc: usize,
+    reg: usize,
+    rx_sb_d: usize,
+    rx_sb_ck: usize,
+    rx_data: usize,
+    rx_vld: usize,
+    rx_ckp: usize,
+    rx_ckn: usize,
+    rx_trk: usize,
+}
+
+pub struct UcieEnv {
+    p: Ports,
+    g: Geometry,
+    phy: Phy,
+    chk: Checker,
+    ch: Channel,
+    /// The channel from the Rust die to the module (`ch` is the one from the module to the Rust die); `+UCIE_STUCKSV=n` / `+UCIE_STUCKRUST=n` stick lane n of the module's /
+    /// the Rust die's Transmitter high (Standard Package width degrade runs).
+    ch2: Channel,
+    t: u64,
+    settle: u64,
+    run: u64,
+    watch: u64,
+    quiet: bool,
+    inst: String,
+    first_v: Option<u64>,
+    printed: usize,
+    active_since: Option<u64>,
+    tx_n: u64,
+    rx_n: u64,
+    rx_bad: u64,
+    traffic: bool,
+    done: bool,
+    sv_state: u8,
+    sv_blocks: (u32, u32, u32),
+    sv_ad: (u32, u32, u32),
+    sv_ifc: u32,
+    sv_reg: u32,
+    last_ifc: u32,
+    /// SELF mode: two Rust modules (Standard or Advanced Package, a failed lane) instead of the module under test.
+    link: Option<Link>,
+    phy_stats_self: (u64, u64, u64, u64, u64, u64),
+    ad: Option<Adapter>,
+    ifcs: [IfcChecker; 4],
+    ifc_printed: usize,
+    flip_sv: Option<u64>,
+    flip_rust: Option<u64>,
+    /// `+UCIE_SEED=n`: the Rust die starts up to 3 ms late and bit errors hit the line in both directions at seeded ticks after ACTIVE.
+    start_at: Option<u64>,
+    seed_flips_sv: Vec<u64>,
+    seed_flips_rust: Vec<u64>,
+    done_t: Option<u64>,
+    trace: bool,
+    last_states: (u8, u8),
+}
+
+fn lvl(io: &Io<'_>, i: usize) -> Level {
+    let b = io.input(i);
+    let (v, u) = (b.val_plane().first().copied().unwrap_or(0) & 1, b.unk_plane().first().copied().unwrap_or(0) & 1);
+    match (v, u) {
+        (0, 0) => Level::Lo,
+        (1, 0) => Level::Hi,
+        (1, 1) => Level::Z,
+        _ => Level::X,
+    }
+}
+
+fn vec(io: &Io<'_>, i: usize, mask: u128) -> Lv {
+    let b = io.input(i);
+    let (v, u) = (b.val_plane().first().copied().unwrap_or(0), b.unk_plane().first().copied().unwrap_or(0));
+    Lv { v: u128::from(v) & mask, u: u128::from(u) & mask }
+}
+
+fn set_lvl(io: &mut Io<'_>, i: usize, l: Level) {
+    let (v, u) = match l {
+        Level::Lo => (0, 0),
+        Level::Hi => (1, 0),
+        Level::Z => (1, 1),
+        Level::X => (0, 1),
+    };
+    io.set_output_planes(i, &[v], &[u]);
+}
+
+impl UcieEnv {
+    /// SELF mode: two Rust modules over the channel, checked by the same checker.
+    fn eval_self(&mut self, io: &mut Io<'_>) {
+        let mut l = self.link.take().expect("self link");
+        l.step();
+        self.chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if let (Some(a), Some(b)) = (l.ada.as_ref(), l.adb.as_ref()) {
+            self.ifcs[0].sample(a.rdi_sample(&l.a));
+            self.ifcs[1].sample(a.fdi_sample());
+            self.ifcs[2].sample(b.rdi_sample(&l.b));
+            self.ifcs[3].sample(b.fdi_sample());
+        }
+        while self.printed < self.chk.v.len() && self.printed < 40 {
+            if !self.quiet {
+                io.print(&format!("UCIE VIOLATION [{}] {}\n", self.inst, self.chk.v[self.printed]));
+            }
+            self.printed += 1;
+            self.first_v.get_or_insert(self.t);
+        }
+        let done = l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done());
+        let (ca, cb) = (l.ada.as_ref().map(|a| a.cnt.clone()).unwrap_or_default(), l.adb.as_ref().map(|a| a.cnt.clone()).unwrap_or_default());
+        self.sv_blocks = (cb.payload_tx as u32, cb.payload_rx_ok as u32, 0);
+        self.sv_ad = (cb.crc_err as u32, cb.replays as u32, 0);
+        let (bad_a, mapped) = (l.a.mbtx.map.bad.clone(), l.a.mbtx.map.functional.len());
+        let finished = if let Some(t0) = self.first_v { self.t - t0 >= self.settle } else if done { self.done_t.get_or_insert(self.t); self.t - self.done_t.unwrap_or(self.t) >= 3000 } else { false };
+        let watch = self.t >= self.watch;
+        let st = (l.a.st, l.b.st);
+        self.phy_stats_self = (ca.payload_tx, ca.payload_rx_ok, ca.crc_err, ca.replays, bad_a.len() as u64, mapped as u64);
+        self.link = Some(l);
+        let d = Dir::reset(self.g);
+        self.drive(io, &d);
+        if finished || watch {
+            if let Some(t0) = self.first_v
+                && self.t - t0 >= self.settle
+            {
+                self.finish(io, None);
+            } else if watch && !done {
+                self.finish(io, Some(format!("watchdog at {} ticks (states {:02x} / {:02x})", self.t, st.0, st.1)));
+            } else {
+                self.finish(io, None);
+            }
+        }
+    }
+
+    fn sv_dir(&self, io: &Io<'_>) -> Dir {
+        let mask = self.g.mask();
+        let oe = |i: usize| lvl(io, i);
+        let (ov, oc, ot) = (oe(self.p.oe_vld), oe(self.p.oe_ck), oe(self.p.oe_trk));
+        let gate = |l: Level, on: Level| match on {
+            Level::Hi => l,
+            Level::Lo => Level::Z,
+            _ => Level::X,
+        };
+        // the output enable of the module is one bit per lane: 0 is Z, a bit that is unknown is X
+        let mut data = vec(io, self.p.sv_data, mask);
+        let oev = vec(io, self.p.oe_data, mask);
+        for lane in 0..self.g.lanes() {
+            let (o, u) = ((oev.v >> lane) & 1 != 0, (oev.u >> lane) & 1 != 0);
+            if u {
+                data.v &= !(1u128 << lane);
+                data.u |= 1u128 << lane;
+            } else if !o {
+                data.v |= 1u128 << lane;
+                data.u |= 1u128 << lane;
+            }
+        }
+        Dir {
+            sb_d: lvl(io, self.p.sv_sb_d),
+            sb_ck: lvl(io, self.p.sv_sb_ck),
+            sb_drd: Level::Z,
+            sb_ckrd: Level::Z,
+            data,
+            vld: gate(lvl(io, self.p.sv_vld), ov),
+            rdvld: Level::Z,
+            ckp: gate(lvl(io, self.p.sv_ckp), oc),
+            ckn: gate(lvl(io, self.p.sv_ckn), oc),
+            trk: gate(lvl(io, self.p.sv_trk), ot),
+            rdck: Level::Z,
+        }
+    }
+
+    fn drive(&self, io: &mut Io<'_>, d: &Dir) {
+        set_lvl(io, self.p.rx_sb_d, d.sb_d);
+        set_lvl(io, self.p.rx_sb_ck, d.sb_ck);
+        io.set_output_planes(self.p.rx_data, &[d.data.v as u64], &[d.data.u as u64]);
+        set_lvl(io, self.p.rx_vld, d.vld);
+        set_lvl(io, self.p.rx_ckp, d.ckp);
+        set_lvl(io, self.p.rx_ckn, d.ckn);
+        set_lvl(io, self.p.rx_trk, d.trk);
+    }
+
+    fn finish(&mut self, io: &mut Io<'_>, fail: Option<String>) {
+        if self.done {
+            return;
+        }
+        self.done = true;
+        let mut ids: Vec<&'static str> = self.chk.rule_ids();
+        for c in &self.ifcs {
+            ids.extend(c.rule_ids());
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let inst = self.inst.clone();
+        let line = match (&fail, ids.is_empty()) {
+            (Some(why), _) => format!("UCIE E2E FAIL [{inst}]: {why}\n"),
+            (None, false) => format!("UCIE E2E FAIL [{inst}]: rule violations\n"),
+            (None, true) => {
+                let c = self.ad.as_ref().map(|a| a.cnt.clone()).unwrap_or_default();
+                if self.link.is_some() {
+                    let (ptx, prx, crc, rep, nbad, nlanes) = self.phy_stats_self;
+                    let mg_mtp = self.link.as_ref().map_or((0, 0), |l| {
+                        let (a, b) = (l.ada.as_ref(), l.adb.as_ref());
+                        let main = a.and_then(|x| x.mpg.as_ref()).map_or(0, |m| m.mtp_rx) + b.and_then(|x| x.mpg.as_ref()).map_or(0, |m| m.mtp_rx);
+                        let sb = a.and_then(|x| x.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx) + b.and_then(|x| x.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx);
+                        (main, sb)
+                    });
+                    io.print(&format!("UCIE E2E PASS [{inst}] active=1 self_a_payload_tx={ptx} self_a_payload_rx={prx} self_b_payload_rx={} self_a_crc_err={crc} self_a_replays={rep} repaired_lanes={nbad} functional_lanes={nlanes} msgs={} frames={} id_windows={} lfsr_windows={} flits={} mg_mtp_rx={} mg_sb_mtp_rx={} mg_flits={} mg_sb_msgs={}\n", self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.chk.flits, mg_mtp.0, mg_mtp.1, self.chk.mg_flits, self.chk.mg_sb_msgs));
+                    io.print(&format!("UCIE RULES [{inst}] \n"));
+                    io.finish();
+                    return;
+                }
+                format!(
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={}\n",
+                    self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
+                    c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok)
+                )
+            }
+        };
+        io.print(&line);
+        io.print(&format!("UCIE RULES [{inst}] {}\n", ids.join(" ")));
+        io.finish();
+    }
+}
+
+impl Foreign for UcieEnv {
+    const CLOCKED: bool = true;
+
+    fn new(init: &Init<'_>) -> UcieEnv {
+        let p = Ports {
+            sv_sb_d: idx_in(init, "sv_sb_d"),
+            sv_sb_ck: idx_in(init, "sv_sb_ck"),
+            sv_data: idx_in(init, "sv_data"),
+            sv_vld: idx_in(init, "sv_vld"),
+            sv_ckp: idx_in(init, "sv_ckp"),
+            sv_ckn: idx_in(init, "sv_ckn"),
+            sv_trk: idx_in(init, "sv_trk"),
+            oe_data: idx_in(init, "sv_data_oe"),
+            oe_vld: idx_in(init, "sv_vld_oe"),
+            oe_ck: idx_in(init, "sv_ck_oe"),
+            oe_trk: idx_in(init, "sv_trk_oe"),
+            sv_state: idx_in(init, "sv_state"),
+            blocks_tx: idx_in(init, "sv_blocks_tx"),
+            blocks_rx: idx_in(init, "sv_blocks_rx"),
+            blocks_bad: idx_in(init, "sv_blocks_bad"),
+            crc_err: idx_in(init, "sv_crc_err"),
+            replays: idx_in(init, "sv_replays"),
+            flits_tx: idx_in(init, "sv_flits_tx"),
+            ifc: idx_in(init, "sv_ifc"),
+            reg: idx_in(init, "sv_reg"),
+            rx_sb_d: idx_out(init, "rx_sb_d"),
+            rx_sb_ck: idx_out(init, "rx_sb_ck"),
+            rx_data: idx_out(init, "rx_data"),
+            rx_vld: idx_out(init, "rx_vld"),
+            rx_ckp: idx_out(init, "rx_ckp"),
+            rx_ckn: idx_out(init, "rx_ckn"),
+            rx_trk: idx_out(init, "rx_trk"),
+        };
+        let g = if init.param_int("SELF").unwrap_or(0) != 0 && init.param_int("ADV").unwrap_or(0) != 0 { Geometry::ADV64 } else { Geometry::STD16 };
+        let ms = init.param_int("MS").unwrap_or(20_000) as u64;
+        let mut cfg = PhyCfg::new(g, ms);
+        cfg.max_rate = init.param_int("MAXRATE").unwrap_or(1) as u8;
+        cfg.cont = init.param_int("CONT").unwrap_or(0) != 0;
+        let mut phy = Phy::new(cfg);
+        phy.rdi_req = RDI_ACTIVE;
+        let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
+        let mut ch2 = ch.clone();
+        if let Some(l) = init.plusarg("UCIE_STUCKSV=").and_then(|v| v.parse::<usize>().ok()) {
+            ch.stuck.push((l, Level::Hi));
+        }
+        if let Some(l) = init.plusarg("UCIE_STUCKRUST=").and_then(|v| v.parse::<usize>().ok()) {
+            ch2.stuck.push((l, Level::Hi));
+        }
+        let num = |n: &str, d: u64| init.plusarg(n).and_then(|s| s.parse().ok()).unwrap_or(d);
+        let (mut start_at, mut seed_flips_sv, mut seed_flips_rust) = (None, Vec::new(), Vec::new());
+        if let Some(seed) = init.plusarg("UCIE_SEED=").and_then(|v| v.parse::<u64>().ok()) {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = |n: u64| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x % n
+            };
+            start_at = Some(4 * ms + next(3 * ms));
+            phy.set_start(false);
+            seed_flips_sv = (0..4).map(|_| 50 + next(8000)).collect();
+            seed_flips_rust = (0..4).map(|_| 50 + next(8000)).collect();
+        }
+        UcieEnv {
+            start_at,
+            seed_flips_sv,
+            seed_flips_rust,
+            p,
+            g,
+            phy,
+            chk: {
+                let mut c = Checker::new(g, ms);
+                c.strict_initial_reset = true;
+                c.flit_mode = init.param_int("ADAPTER").unwrap_or(1) != 0 || init.param_int("SELF").unwrap_or(0) != 0;
+                // `+UCIE_SBMGMT=<vcs>`: the sideband Management Transport path is declared negotiated (SELF runs)
+                c.sb_mgmt = init.plusarg("UCIE_SBMGMT=").is_some() && !init.test_plusarg("UCIE_SBUNDECL");
+                c
+            },
+            ch,
+            ch2,
+            t: 0,
+            settle: num("UCIE_SETTLE=", 6000),
+            run: num("UCIE_RUN=", 30_000),
+            watch: num("UCIE_WATCH=", 3_000_000),
+            quiet: init.test_plusarg("UCIE_QUIET"),
+            inst: init.instance.to_string(),
+            first_v: None,
+            printed: 0,
+            active_since: None,
+            tx_n: 0,
+            rx_n: 0,
+            rx_bad: 0,
+            traffic: init.param_int("TRAFFIC").unwrap_or(1) != 0,
+            done: false,
+            sv_state: 0,
+            sv_blocks: (0, 0, 0),
+            sv_ad: (0, 0, 0),
+            sv_ifc: 0,
+            sv_reg: 0,
+            last_ifc: 0,
+            link: if init.param_int("SELF").unwrap_or(0) != 0 {
+                let mut ca = PhyCfg::new(g, ms);
+                ca.cont = init.param_int("CONT").unwrap_or(0) != 0;
+                let mut l = Link::new(ca.clone(), ca, init.param_int("BOARD_REV").unwrap_or(0) != 0);
+                let bad = init.param_int("BAD").unwrap_or(-1);
+                if bad >= 0 {
+                    l.a_to_b.stuck.push((bad as usize, Level::Hi));
+                }
+                let (total, fmt) = (init.param_int("TOTAL").unwrap_or(200) as u64, init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3));
+                let (mut aa, mut ab) = (Adapter::with_format(total, fmt), Adapter::with_format(total, fmt));
+                // Management Transport: `+UCIE_MGMT=<vcs>` on the mainband (Management flits), `+UCIE_SBMGMT=<vcs>` on the sideband; defects of the gateway of die B by name:
+                // `+UCIE_MGFAULT=init|overdraw|badvc|reserved` (mainband) and `+UCIE_SBFAULT=...` (sideband)
+                let vcs = |n: &str| init.plusarg(n).and_then(|v| v.parse::<u8>().ok()).map(|v| v.clamp(1, 8));
+                if let Some(v) = vcs("UCIE_MGMT=") {
+                    aa = aa.with_mgmt(MpgCfg::new(v));
+                    ab = ab.with_mgmt(MpgCfg::new(v));
+                }
+                if let Some(v) = vcs("UCIE_SBMGMT=") {
+                    aa = aa.with_sb_mgmt(MpgCfg::new(v));
+                    ab = ab.with_sb_mgmt(MpgCfg::new(v));
+                }
+                let flt = |n: &str| {
+                    init.plusarg(n).and_then(|v| match v {
+                        "init" => Some(MpgFlt::InitFirst),
+                        "overdraw" => Some(MpgFlt::Overdraw),
+                        "badvc" => Some(MpgFlt::BadVc),
+                        "reserved" => Some(MpgFlt::Reserved),
+                        "infinite" => Some(MpgFlt::InfiniteLate),
+                        _ => None,
+                    })
+                };
+                ab.flt_mpg = flt("UCIE_MGFAULT=");
+                ab.flt_mpg_sb = flt("UCIE_SBFAULT=");
+                l.ada = Some(aa);
+                l.adb = Some(ab);
+                Some(l)
+            } else {
+                None
+            },
+            phy_stats_self: (0, 0, 0, 0, 0, 0),
+            ad: if init.param_int("ADAPTER").unwrap_or(1) != 0 {
+                let fmt = init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3);
+                let total = init.param_int("TOTAL").unwrap_or(200) as u64;
+                // `+UCIE_CXL=1|2|3|4` (CXL 256B + 68B, 68B only, 256B + LatOpt Fmt5, 256B + LatOpt Fmt6), `+UCIE_CXLTYPE=0..3` (io, io + cache, io + cache + mem, io + mem) and
+                // `+UCIE_ROLE=up` (the module is the Upstream Port, the Rust die the Downstream Port) select the CXL flit mapping (UCIe 3.2.1.2, 3.3)
+                let cxl = init.plusarg("UCIE_CXL=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+                let mut a = if cxl != 0 {
+                    let t = init.plusarg("UCIE_CXLTYPE=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(2);
+                    let cfg = ucie::d2d::CxlCfg {
+                        mode256: cxl != 2,
+                        mode68: true,
+                        lat5: cxl == 3,
+                        lat6: cxl == 4,
+                        io: true,
+                        cache: t == 1 || t == 2,
+                        mem: t == 2 || t == 3,
+                        dp: init.test_plusarg("UCIE_ROLE=up"),
+                    };
+                    Adapter::with_cxl(total, cfg)
+                } else {
+                    Adapter::with_format(total, fmt)
+                };
+                // `+UCIE_ADV_RUST=<hex>`: the whole {AdvCap.Adapter} word of the Rust die (the SV module has `+UCIE_ADV_SV`), for negotiations between unequal capabilities
+                if let Some(v) = init.plusarg("UCIE_ADV_RUST=").and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+                    a.adv = v;
+                }
+                // `+UCIE_MUX=1`: Multi_Protocol_Enable (two Streaming stacks multiplexed over the Adapter, UCIe 3.1)
+                if init.plusarg("UCIE_MUX=").is_some_and(|v| v != "0") {
+                    a = a.with_mux();
+                }
+                // `+UCIE_MBX=1`: the Rust die drives the module's Sideband Mailbox (five transactions on the Rust die's own registers)
+                if init.plusarg("UCIE_MBX=").is_some_and(|v| v != "0") {
+                    a = a.with_mbx_script();
+                }
+                // register accesses to the module (UCIe 9.5.1 / 9.5.3 tables)
+                for op in ucie::d2d::reg_test_ops() {
+                    a.reg_access(op);
+                }
+                a.pm_plan = match init.plusarg("UCIE_PM=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0) {
+                    1 => vec![ucie::phy::RDI_L1],
+                    2 => vec![ucie::phy::RDI_L2],
+                    3 => vec![ucie::phy::RDI_L1, ucie::phy::RDI_L2],
+                    _ => Vec::new(),
+                };
+                Some(a)
+            } else {
+                None
+            },
+            ifcs: [IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi), IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi)],
+            ifc_printed: 0,
+            flip_sv: init.plusarg("UCIE_FLIPSV=").and_then(|v| v.parse().ok()),
+            flip_rust: init.plusarg("UCIE_FLIPRUST=").and_then(|v| v.parse().ok()),
+            done_t: None,
+            trace: init.test_plusarg("UCIE_TRACE"),
+            last_states: (0, 0),
+        }
+    }
+
+    fn reset(&mut self, io: &mut Io<'_>) {
+        let d = Dir::reset(self.g);
+        self.drive(io, &d);
+    }
+
+    fn eval(&mut self, io: &mut Io<'_>) {
+        if self.done {
+            let d = Dir::reset(self.g);
+            self.drive(io, &d);
+            return;
+        }
+        self.t += 1;
+        if self.start_at == Some(self.t) {
+            self.phy.set_start(true);
+        }
+        if self.link.is_some() {
+            self.eval_self(io);
+            return;
+        }
+        let sv = self.sv_dir(io);
+        let mut sv_seen = wire(self.g, &sv, &self.ch);
+        let st_in = io.input_u64(self.p.sv_state) as u8;
+        self.sv_state = if io.input_has_x(self.p.sv_state) { 0xEE } else { st_in };
+        self.sv_blocks = (io.input_u64(self.p.blocks_tx) as u32, io.input_u64(self.p.blocks_rx) as u32, io.input_u64(self.p.blocks_bad) as u32);
+        self.sv_ad = (io.input_u64(self.p.crc_err) as u32, io.input_u64(self.p.replays) as u32, io.input_u64(self.p.flits_tx) as u32);
+        self.sv_ifc = if io.input_has_x(self.p.ifc) { 0 } else { io.input_u64(self.p.ifc) as u32 };
+        self.sv_reg = if io.input_has_x(self.p.reg) { 0 } else { io.input_u64(self.p.reg) as u32 };
+        // bit errors of the line (a legal channel defect, not a rule violation): the lane 3 bit towards the Rust die / towards the module
+        if let (Some(a), Some(n)) = (self.active_since, self.flip_sv)
+            && self.t - a >= n
+            && (self.t - a - n).is_multiple_of(997)
+            && self.t - a - n < 20_000
+        {
+            sv_seen.data.v ^= 1 << 3;
+        }
+        if let Some(a) = self.active_since
+            && self.seed_flips_sv.contains(&(self.t - a))
+        {
+            sv_seen.data.v ^= 1 << 3;
+        }
+        let out = self.phy.step(&sv_seen);
+        // the module's outputs are unknown until its reset has been applied (the first clock edges)
+        if self.t > 8 {
+            self.chk.tick(&out, &sv, self.phy.st, self.sv_state);
+        } else {
+            let idle = Dir::reset(self.g);
+            self.chk.tick(&idle, &idle, 0, 0);
+        }
+        if self.trace && (self.phy.st, self.sv_state) != self.last_states {
+            self.last_states = (self.phy.st, self.sv_state);
+            io.print(&format!("UCIE STATE t={} rust={:02x} sv={:02x}\n", self.t, self.phy.st, self.sv_state));
+        }
+        let mut rx_pins = wire(self.g, &out, &self.ch2);
+        if let (Some(a), Some(n)) = (self.active_since, self.flip_rust)
+            && self.t - a >= n
+            && (self.t - a - n).is_multiple_of(997)
+            && self.t - a - n < 20_000
+        {
+            rx_pins.data.v ^= 1 << 3;
+        }
+        if let Some(a) = self.active_since
+            && self.seed_flips_rust.contains(&(self.t - a))
+        {
+            rx_pins.data.v ^= 1 << 3;
+        }
+        self.drive(io, &rx_pins);
+        // the Die-to-Die adapter of the Rust die and the interface checkers
+        if let Some(ad) = self.ad.as_mut() {
+            ad.msgs(&mut self.phy);
+            ad.data(&mut self.phy);
+            if self.t > 8 {
+                self.ifcs[0].sample(ad.rdi_sample(&self.phy));
+                self.ifcs[1].sample(ad.fdi_sample());
+            }
+        }
+        if self.trace && self.t > 8 && self.sv_ifc != self.last_ifc {
+            self.last_ifc = self.sv_ifc;
+            io.print(&format!("UCIE IFC t={} sv_ifc={:06x}\n", self.t, self.sv_ifc));
+        }
+        if self.t > 8 {
+            let v = self.sv_ifc;
+            let f = |lo: u32, w: u32| ((v >> lo) & ((1 << w) - 1)) as u8;
+            self.ifcs[2].sample(ifc::Sample { req: f(0, 4), sts: f(4, 4), irdy: v >> 8 & 1 != 0, trdy: v >> 9 & 1 != 0, rx_req: false, rx_sts: false, stallreq: false, stallack: false });
+            self.ifcs[3].sample(ifc::Sample { req: f(10, 4), sts: f(14, 4), irdy: false, trdy: false, rx_req: v >> 18 & 1 != 0, rx_sts: v >> 19 & 1 != 0, stallreq: false, stallack: false });
+        }
+        // counter traffic and its check in ACTIVE (without the adapter)
+        if self.phy.is_active() {
+            self.active_since.get_or_insert(self.t);
+            if self.ad.is_none() {
+                if self.traffic && self.t.is_multiple_of(40) && self.phy.tx_ready() {
+                    let n = self.phy.chunk_bytes();
+                    let blk = self.tx_n;
+                    self.phy.tx_chunk((0..n).map(|p| blk.wrapping_add(p as u64) as u8).collect());
+                    self.tx_n += 1;
+                }
+                while let Some(b) = self.phy.rx_chunk() {
+                    let blk = self.rx_n;
+                    let ok = b.iter().enumerate().all(|(p, x)| *x == blk.wrapping_add(p as u64) as u8);
+                    self.rx_n += 1;
+                    if !ok {
+                        self.rx_bad += 1;
+                    }
+                }
+            }
+        }
+        // report new violations (the pin checker first, then the interface checkers)
+        while self.printed < self.chk.v.len() && self.printed < 40 {
+            if !self.quiet {
+                let v = &self.chk.v[self.printed];
+                io.print(&format!("UCIE VIOLATION [{}] {}\n", self.inst, v));
+            }
+            self.printed += 1;
+            self.first_v.get_or_insert(self.t);
+        }
+        let n_ifc: usize = self.ifcs.iter().map(|c| c.v.len()).sum();
+        if n_ifc > self.ifc_printed {
+            for (k, c) in self.ifcs.iter().enumerate() {
+                for v in &c.v {
+                    if !self.quiet && self.ifc_printed < 40 {
+                        io.print(&format!("UCIE VIOLATION [{}] {} (interface {})\n", self.inst, v, ["rust rdi", "rust fdi", "sv rdi", "sv fdi"][k]));
+                    }
+                }
+            }
+            self.ifc_printed = n_ifc;
+            self.first_v.get_or_insert(self.t);
+        }
+        if let Some(t0) = self.first_v
+            && self.t - t0 >= self.settle
+        {
+            self.finish(io, None);
+            return;
+        }
+        if self.t >= self.watch {
+            self.finish(io, Some(format!("watchdog at {} ticks (rust state {:02x}, sv state {:02x})", self.t, self.phy.st, self.sv_state)));
+            return;
+        }
+        if let Some(ad) = self.ad.as_ref() {
+            // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
+            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 15 && (self.sv_reg >> 8) == 0;
+            if ad.done() && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
+                let t0 = *self.done_t.get_or_insert(self.t);
+                if self.t - t0 >= 3000 {
+                    let rr = &ad.reg_results;
+                    let want = ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops());
+                    let reg_ok = (rr.len() == want.len() || (ad.mbx_script_on() && rr.len() > want.len())) && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));
+                    if !reg_ok {
+                        self.finish(io, Some(format!("register accesses answered wrongly: {:?}", rr.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())));
+                    } else if ad.mbx_script_on() && (ad.mbx_ok != 5 || ad.mbx_bad != 0) {
+                        self.finish(io, Some(format!("Sideband Mailbox transactions answered wrongly (ok {} bad {})", ad.mbx_ok, ad.mbx_bad)));
+                    } else if ad.mismatch || ad.cnt.payload_bad > 0 || self.sv_blocks.2 > 0 {
+                        self.finish(io, Some(format!("flit payload received wrongly (rust {} sv {} fincap mismatch {})", ad.cnt.payload_bad, self.sv_blocks.2, ad.mismatch)));
+                    } else {
+                        self.finish(io, None);
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(a) = self.active_since
+            && self.t - a >= self.run
+            && self.phy.st == S_ACTIVE
+            && self.sv_state == S_ACTIVE
+        {
+            if self.rx_bad > 0 || self.sv_blocks.2 > 0 {
+                self.finish(io, Some(format!("flit chunks received wrongly (rust {} sv {})", self.rx_bad, self.sv_blocks.2)));
+            } else if self.traffic && (self.rx_n == 0 || self.sv_blocks.1 == 0) {
+                self.finish(io, Some(format!("no flit chunks received (rust {} sv {})", self.rx_n, self.sv_blocks.1)));
+            } else {
+                self.finish(io, None);
+            }
+        }
+    }
+}

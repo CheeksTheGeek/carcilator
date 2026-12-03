@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Every numeric limit hooked with lim() / limu() / lim_ui() in crates/ucie/src (the mutation run shifts each by +1 / -1): name, value, source. The source cites the specification
+# ("UCIe 4.0 <section>") or says "defined here: <why>". Gated by crates/ucie/tests/limits.rs.
+timeout_ms	8	UCIe 4.0 4.5 (Timeout): every state except RESET, ACTIVE, L1/L2 and TRAINERROR is left within 8 ms (-0 % / +50 %: the checker allows 12 ms)
+iter	128	UCIe 4.0 4.5.3.3.3 .. 4.5.3.3.6: 128 iterations of a training pattern
+sb_word_ui	64	UCIe 4.0 4.1.5, Figure 4-7: a sideband serial word is 64 UI
+sb_gap_ui	32	UCIe 4.0 4.1.5, Figure 4-8: two serial words are at least 32 UI apart
+postamble_ui	16	UCIe 4.0 4.1.3: the strobe clock keeps toggling 16 UI (8 cycles) after Valid falls
+clk_quiet_ui	16	UCIe 4.0 4.1.3, 4.1.4: a gated clock does not toggle for more than the postamble plus 8 UI after Valid fell
+frame_ui	8	UCIe 4.0 4.1.2: Valid frames 8 UI of data
+frame_high_ui	4	UCIe 4.0 4.1.2: Valid is high for the first 4 UI of a frame
+ui_ticks_8	1	defined here: the 125 ps tick grid; the UI of 8 GT/s is 125 ps (UCIe 4.0 5.1.1)
+ui_ticks_4	2	defined here: the 125 ps tick grid; the UI of 4 GT/s is 250 ps (UCIe 4.0 4.5.3.3)
+reset_dwell_ms	4	UCIe 4.0 4.5.3.1: RESET lasts at least 4 ms
+pat_burst_ms	1	UCIe 4.0 4.5.3.2 steps 1, 5: the SBINIT clock pattern is sent for 1 ms
+pat_period_ms	2	UCIe 4.0 4.5.3.2 steps 1, 5: and held low for 1 ms (a period of 2 ms)
+lfsr_ui	4096	UCIe 4.0 4.4.1, 4.5.3.4.12: the LFSR pattern of a Data-to-Clock test is 4096 UI
+clk_burst_edges	32	UCIe 4.0 4.5.3.3.3 step 2: 16 clock cycles per iteration of the clock repair pattern (32 UI edges)
+irdy_le_clocks	8	defined here: UCIe 4.0 10.1.3 says only "a few clocks" (lp_irdy after LinkError to Reset)
+f2_idle_ui	16	defined here: UCIe 4.0 3.3.2.1 forbids pausing lp_valid in the middle of a 68B data stream but gives no time; a pause of more than 16 UI (two frames) is reported
+pm_rsp_us	2	UCIe 4.0 10.1.7: a Physical Layer must respond to a PM request within 2 us
+pm_retry_us	2	UCIe 4.0 10.1.7: PM entry is retried at least 2 us after a PMNAK
+shp_flits	128	UCIe 4.0 3.8, 10.2.8: Sequence Number Handshake Phase timeout and exit to Link Retrain is 128 Flits transmitted without exiting the phase
+shp_consec	1	UCIe 4.0 3.8: "CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLIT < 3" becomes "< 1": Explicit Sequence Number Flits and Ack/Nak Flits alternate
+shp_expl	9	UCIe 4.0 3.8 (PCIe Base 6.0 4.2.3.4.2.1.2): the phase is left after 9 or more Explicit Sequence Number Flits with a non-zero Flit Sequence Number were transmitted
+shp_acks	3	UCIe 4.0 3.8 (PCIe Base 6.0 4.2.3.4.2.1.2): and 3 or more Ack Flits with non-zero Flit Sequence Numbers after one or more Explicit Sequence Number Flits were received

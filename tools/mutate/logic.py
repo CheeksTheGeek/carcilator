@@ -54,7 +54,7 @@ FILE_FAST = {
     "crates/amba/src/ace_sys.rs": "--lib --test ace_quick_logic --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
     "crates/amba/src/ace_pin.rs": "--lib --test ace_quick_logic --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
     "crates/amba/src/chi.rs": "--lib --test chi_chk_logic --test chi_replay_logic --test chi_coh_logic --test chi_system --test chi_pins --test chi_rules",
-    "crates/amba/src/chi_sys.rs": "--lib --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_sys.rs": "--lib --test chi_ext_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
     "crates/amba/src/chi_nodes.rs": "--lib --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
     "crates/amba/src/chi_link.rs": "--lib --test chi_link_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
     "crates/amba/src/chi_pin.rs": "--lib --test chi_pin_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",

@@ -426,3 +426,33 @@ impl TrainFsm {
         }
     }
 }
+
+/// Compares a receiver's frame_lock with the frame lock diagram (ETH-R8) and a PMD's training state with the training diagram (ETH-R9).
+pub struct TrainJudge {
+    pub log: Log<TrainRule>,
+    pub lock: FrameLock,
+    pub fsm: TrainFsm,
+}
+
+impl TrainJudge {
+    pub fn new(wait_frames: u32) -> TrainJudge {
+        TrainJudge { log: Log::default(), lock: FrameLock::default(), fsm: TrainFsm::new(wait_frames) }
+    }
+
+    /// One marker test and the frame_lock the receiver reports after it.
+    pub fn marker(&mut self, t: Ps, valid: bool, dut_lock: bool) {
+        self.lock.marker(valid);
+        if self.lock.frame_lock != dut_lock {
+            self.log.report(TrainRule::FrameLock, t, format!("frame_lock {dut_lock} reported, the diagram says {}", self.lock.frame_lock));
+        }
+    }
+
+    /// One evaluation of the training diagram and the state the PMD reports.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&mut self, t: Ps, enable: bool, frame_lock: bool, rx_trained: bool, remote_ready: bool, frame: bool, dut: TrainState) {
+        self.fsm.step(t, enable, frame_lock, rx_trained, remote_ready, frame);
+        if self.fsm.state != dut {
+            self.log.report(TrainRule::Training, t, format!("the PMD is in {dut:?}, the diagram is in {:?}", self.fsm.state));
+        }
+    }
+}

@@ -6,7 +6,7 @@
 //!
 //! Bit vectors are `[u8]`, one bit per element, index 0 the first transmitted bit.
 
-#![allow(clippy::needless_range_loop)]
+#![allow(clippy::needless_range_loop, clippy::collapsible_if, clippy::manual_is_multiple_of)]
 
 use crate::am119::{AM200, AM400, AM800_F0, AM800_F1};
 use crate::rs::{self, Rs};

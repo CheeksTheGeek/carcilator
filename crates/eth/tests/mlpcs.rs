@@ -382,3 +382,21 @@ fn receive_judge_negatives_report_exactly_their_rule() {
     assert_eq!(j.log.ids(), vec![MlRule::Deskew.id()]);
     assert_eq!(j.log.v.len(), 2);
 }
+
+#[test]
+fn lane_block_lock_window_boundary() {
+    // 64 invalid headers in headers 1..64, valid up to 1024: an invalid header 1025 opens a new window and does not unlock; an invalid header 1024 is the 65th of the window
+    for (at, unlocks) in [(1025usize, false), (1024, true)] {
+        let mut b = BlockLock82::default();
+        for _ in 0..64 {
+            b.header(true);
+        }
+        assert!(b.rx_block_lock);
+        // the window of 1024 restarted after the lock
+        for i in 1..=at {
+            let valid = !(i <= 64 || i == at);
+            b.header(valid);
+        }
+        assert_eq!(!b.rx_block_lock, unlocks, "65th invalid header at {at}");
+    }
+}

@@ -141,13 +141,13 @@ impl MergeChecker {
     #[allow(clippy::too_many_arguments)]
     fn data(&mut self, t: Ps, fc: usize, next_frag: usize, mut cum: Vec<u8>, mdata: &[u8], crc4: [u8; 4], first: bool) {
         let _ = first;
-        let min = (64 * (1 + self.add_frag_size)).saturating_sub(4).max(lim("V4.min", MIN_MDATA as i64) as usize);
+        let min = (64 * (1 + self.add_frag_size)).saturating_sub(4).max(MIN_MDATA);
         cum.extend_from_slice(mdata);
         let mut all = cum.clone();
         all.extend_from_slice(&crc4);
         if crc::fcs_ok(&all) {
             // the last mPacket of the frame: the FCS of the whole frame
-            if mdata.len() < MIN_MDATA {
+            if mdata.len() < lim("V4.min", MIN_MDATA as i64) as usize {
                 self.log.report(MergeRule::MinMData, t, format!("the final mPacket carries {} octets of mData, at least 60 required", mdata.len()));
             }
         } else if crc4 == mcrc(&cum) {

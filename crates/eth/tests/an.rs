@@ -274,6 +274,14 @@ fn a_clean_exchange_and_every_content_rule_negative() {
                 // Ack on the second page, before three consistent pages were received
                 let c = exchange(|p, w, b| if w == 0 && p == 1 { b | 1 << 14 | 0x0A << 5 } else { b });
                 assert!(c.log.ids().contains(&rule.id()), "{:?}", c.log.v);
+                // Ack after only two consistent pages
+                let mut c = AnChecker::new();
+                for p in 0..2 {
+                    c.base(p, 1, bp(1, 0, false, 0x0A, 4, 0));
+                }
+                c.base(10, 0, bp(1, 0, false, 0x15, 4, 0));
+                c.base(11, 0, bp(1, 0x0A, true, 0x15, 4, 0));
+                assert!(c.log.ids().contains(&rule.id()), "{:?}", c.log.v);
                 // exactly three consistent pages are enough
                 let mut c = AnChecker::new();
                 for p in 0..3 {
@@ -384,4 +392,29 @@ fn arbitration_diagram_and_its_timers() {
     assert!(j.log.is_empty());
     j.step(20, &ArbInput { acknowledge_match: true, ..inp() }, ArbState::GoodCheck);
     assert_eq!(j.log.ids(), vec![AnRule::Arbitration.id()]);
+}
+
+#[test]
+fn one_sided_limits() {
+    // a delimiter distance 1 ps over / under its limit with the other distance nominal (the bit period rule reports too: only the delimiter rule is asked for)
+    for (d1, d2) in [(13001i64, 12800i64), (12599, 12800), (12800, 13001), (12800, 12599)] {
+        let c = judge(K { del1: d1, del2: d2, ..NOM }, 12);
+        assert!(c.log.ids().contains(&AnRule::Delimiter.id()), "{d1}/{d2}: {:?}", c.log.v);
+    }
+    // a single clock gap 1 ps over / under its limit (all later transitions shift)
+    for (shift, bad) in [(201i64, true), (200, false), (-201, true), (-200, false)] {
+        let pages: Vec<(u64, bool)> = (0..10).map(|_| (0u64, false)).collect();
+        let mut e = edges(&pages, NOM, None);
+        for t in e.iter_mut().skip(10) {
+            *t = (*t as i64 + shift) as Ps;
+        }
+        let mut c = DmeChecker::new();
+        for t in e {
+            c.edge(t);
+        }
+        assert_eq!(c.log.ids().contains(&AnRule::ClockSpacing.id()), bad, "single gap shifted by {shift}: {:?}", c.log.v);
+    }
+    // the transition count of a page can only be 51 .. 100 (a page with another count is a structure error)
+    let c = judge(NOM, 4);
+    assert!(c.pages.iter().all(|p| (51..=100).contains(&p.transitions)));
 }

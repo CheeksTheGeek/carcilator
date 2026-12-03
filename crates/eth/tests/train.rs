@@ -300,3 +300,19 @@ fn training_diagram_and_timers() {
         assert_eq!(f.state == TrainState::Failure, fail, "max_wait at {d}");
     }
 }
+
+#[test]
+fn judge_negatives() {
+    let mut j = TrainJudge::new(100);
+    j.marker(0, true, false);
+    j.marker(1, true, true);
+    assert!(j.log.is_empty());
+    j.marker(2, false, false);
+    assert_eq!(j.log.ids(), vec![TrainRule::FrameLock.id()]);
+    let mut j = TrainJudge::new(100);
+    j.step(0, true, false, false, false, true, TrainState::SendTraining);
+    j.step(1, true, true, false, false, true, TrainState::TrainLocal);
+    assert!(j.log.is_empty());
+    j.step(2, true, true, true, false, true, TrainState::SendData);
+    assert_eq!(j.log.ids(), vec![TrainRule::Training.id()]);
+}

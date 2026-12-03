@@ -179,7 +179,7 @@ impl IoChecker {
             IoEv::Tlp(d, b) => self.tlp(d, &b),
             IoEv::Tick => {
                 if let Some(t) = self.gpf_pending {
-                    if self.r.now > t + GPF_TIMEOUT_PS && !self.gpf_timed_out {
+                    if self.r.now > t + th("CXL-GP3", 0, GPF_TIMEOUT_PS as i64) as Ps && !self.gpf_timed_out {
                         self.gpf_timed_out = true;
                         self.r.fail(Rule::GpfResponds, || format!("no GPF response within {} ps of the request", GPF_TIMEOUT_PS));
                     }

@@ -309,3 +309,56 @@ fn retry_priority_counts_from_the_start_of_the_flit() {
         assert_eq!(c.r.ids(), want, "flit started at {start} ps, error detected at 1000 ps");
     }
 }
+
+/// CXL-VR1 (defined here: within 3 transmitted flits of the viral event): three flits with a good CRC and then the CRC error is at the limit, four good flits are one beyond.
+#[test]
+fn viral_window_limit() {
+    let dn = Dir::Dn;
+    let msgflit = |i: u16| {
+        proto(dn, hdr(), {
+            let mut s = empty_slots(dn);
+            s[0] = Slot::Msgs(0, vec![None, Some(msg(cxl::msg::Kind::H2dRsp, i))]);
+            s
+        })
+    };
+    let run = |good: u16| {
+        let mut c = default_init();
+        c.feed(LlEv::Viral(dn));
+        for i in 0..good {
+            tx(&mut c, dn, msgflit(i));
+        }
+        // the CRC error comes after `good` clean flits when the window allows it (afterwards it would be an ordinary CRC error)
+        if good <= 3 {
+            let mut bad = msgflit(99);
+            bad[64] ^= 0xFF;
+            tx(&mut c, dn, bad);
+        }
+        c.r.ids()
+    };
+    assert!(run(2).is_empty(), "2 good flits then the CRC error");
+    assert!(run(3).is_empty(), "at the limit");
+    assert_eq!(run(4), vec!["CXL-VR1"], "one beyond the limit");
+}
+
+/// CXL-GP3 (defined here: 20 us): a response at the timeout is on time, one ps later is not.
+#[test]
+fn gpf_timeout_limit() {
+    use cxl::iochk::*;
+    use pcie_flit::tlp::FmTlp;
+    let msg = |op: u8, param: u16| {
+        let mut pl = [0u8; 16];
+        pl[0] = op;
+        pl[2] = param as u8;
+        pl[3] = (param >> 8) as u8;
+        pl[4] = 2;
+        FmTlp::message(0x0200, 0x7E, 4, &pl, 0x1E98_0000, 0x0000_0068).encode().expect("tlp")
+    };
+    for (late, want) in [(0u64, vec![]), (1, vec!["CXL-GP3"])] {
+        let mut c = IoChecker::new();
+        c.r.now = 1000;
+        c.feed(IoEv::Tlp(Dir::Dn, msg(6, 1)));
+        c.r.now = 1000 + GPF_TIMEOUT_PS + late;
+        c.feed(IoEv::Tick);
+        assert_eq!(c.r.ids(), want, "late by {late}");
+    }
+}

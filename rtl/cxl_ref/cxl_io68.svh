@@ -10,7 +10,7 @@
 //
 // +FAULT knobs: 70 the LCRC of the third TLP is wrong (CXL-DL2), 71 the third TLP skips a sequence number (DL3), 72 the Frame CRC of the third STP is wrong (DL1),
 // 73 TLPs are never acknowledged (DL8), 74 a bad TLP is never answered with a Nak (DL7), 75 Acks carry a sequence number beyond the last TLP received (DL5), 76 a replay starts
-// with the newest TLP (DL6), 77 the CRC of the ninth DLLP is wrong (DL4), 78 the TLP with sequence number 1 ends exactly at the end of a flit and no flit follows (DL9),
+// with the newest TLP (DL6; the device's traffic is request / completion, one TLP in flight, so the run of DL6 arms the host's own fault instead), 77 the CRC of the ninth DLLP is wrong (DL4), 78 the TLP with sequence number 1 ends exactly at the end of a flit and no flit follows (DL9),
 // 79 the device sends a TLP before an InitFC2 or TLP of the host was received (DL10).
 
 function automatic [7:0] rev8(input [7:0] x);
@@ -71,6 +71,7 @@ integer        d_st;                     // 0 DL_Inactive, 1 FC_INIT1, 2 FC_INIT
 logic [2:0]    d_fi1;
 logic          d_fc2seen;
 logic          d_early;
+logic          d_esent;
 integer        d_fck, d_fc2r;
 logic [11:0]   d_ntx, d_ackd, d_nrcv;
 logic          d_nak_sch, d_nak_due, d_ack_now;
@@ -99,7 +100,7 @@ integer        d_txn;
 task automatic io68_reset;
   begin
     io_turn = 1'b0;
-    d_st = 0; d_early = 1'b0; d_fc2seen = 1'b0; d_fi1 = 3'd0; d_fck = 0; d_fc2r = 0; d_ntx = 12'd0; d_ackd = 12'hFFF; d_nrcv = 12'd0;
+    d_st = 0; d_early = 1'b0; d_esent = 1'b0; d_fc2seen = 1'b0; d_fi1 = 3'd0; d_fck = 0; d_fc2r = 0; d_ntx = 12'd0; d_ackd = 12'hFFF; d_nrcv = 12'd0;
     d_nak_sch = 1'b0; d_nak_due = 1'b0; d_ack_now = 1'b0; d_ack_run = 1'b0; d_rep_run = 1'b0; d_ack_t = 0; d_rep_t = 0;
     d_ibuf = 2048'd0; d_ilen = 0; d_tbuf = 1024'd0; d_thave = 0; d_twant = 0; d_tbusy = 1'b0; d_obuf = 1024'd0; d_olen = 0;
     d_rn = 0; d_repi = 0; d_repn = 0; d_rep_wrong = 1'b0; d_ntlp = 0; d_ndllp = 0; d_lastTlp = 1'b0; d_noflit = 1'b0;
@@ -200,7 +201,7 @@ task automatic io68_item;
       dl = {8'h00, 8'h00, 8'h00, 8'hC0 | (8'(3 - d_fc2r) << 4)};
       d_fc2r = d_fc2r - 1;
       io68_dllp(dl);
-    end else if (d_st == 1 || d_st == 2) begin
+    end else if ((d_st == 1 || d_st == 2) && !(fault == 8'd79 && !d_esent && ih != io_tail)) begin
       dl = {8'h00, 8'h00, 8'h00, ((d_st == 2) ? 8'hC0 : 8'h40) | (8'(d_fck % 3) << 4)};
       d_fck = d_fck + 1;
       io68_dllp(dl);
@@ -211,9 +212,17 @@ task automatic io68_item;
       else d_repi = d_repi + 1;
       d_repn = d_repn - 1;
       io68_tlp_out(d_rseq[ri], {512'd0, d_rtlp[ri]}, d_rlen[ri], 1'b1);
-    end else if ((d_st == 3 || (fault == 8'd79 && d_st == 2)) && ih != io_tail && d_rn < 8) begin
+    end else if ((d_st == 3 || (fault == 8'd79 && d_st <= 2)) && ih != io_tail && d_rn < 8) begin
       io68_build_cpl();
+      d_esent = 1'b1;
       if (fault == 8'd78 && crsp_k[ih % 8] == 2'd3) begin
+        // the Ack owed for the host's TLPs goes out in front of this TLP, so that nothing else has to follow it (the delayed Ack would be a further flit)
+        if (d_ack_run) begin
+          s = d_nrcv - 12'd1;
+          dl = {s[7:0], 4'd0, s[11:8], 8'h00, 8'h00};
+          io68_dllp(dl);
+          d_ack_run = 1'b0; d_ack_now = 1'b0;
+        end
         // pad with IDL so that this TLP ends exactly at the end of a flit (and no flit follows: DL9)
         while (((d_olen + d_txn + 8) % 64) != 0) io68_put(1024'd0, 4);
       end
@@ -243,7 +252,7 @@ task automatic io68_tx_step;
   integer g;
   begin
     if (d_st == 0) d_st = 1;
-    if (fault == 8'd79 && d_st == 2 && !d_early) begin
+    if (fault == 8'd79 && d_st == 1 && !d_early) begin
       // an unsolicited Cpl before an InitFC2 / TLP of the peer was received: the flow control initialisation is not complete (CXL-DL10)
       d_early = 1'b1;
       crsp_k[iq % 8] <= 2'd2; crsp_tag[iq % 8] <= 14'd0; crsp_dst[iq % 8] <= 16'h0; crsp_dat[iq % 8] <= 32'd0;

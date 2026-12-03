@@ -46,6 +46,8 @@ pub struct Monitor {
     pub tl: TlChecker,
     /// The CXL.io data link layer of the 68B flits (CXL-DL1 .. DL10).
     pub dll: crate::dllchk::DllChecker,
+    /// The 256B flit retry mechanism (CXL-XF15 .. XF19).
+    pub rt: crate::chkretry::RetryChecker,
     /// CXL.io configuration / register checkers, fed by the software side of a run ().
     pub io: crate::iochk::IoChecker,
     pub hdm: crate::hdm::HdmChecker,
@@ -72,6 +74,7 @@ impl Monitor {
             x2: Chk256::new(false),
             tl: TlChecker::new(TlCfg::default()),
             dll: crate::dllchk::DllChecker::new(),
+            rt: crate::chkretry::RetryChecker::new(),
             io: crate::iochk::IoChecker::new(),
             hdm: crate::hdm::HdmChecker::new(),
             framing: Reporter::new(),
@@ -91,7 +94,7 @@ impl Monitor {
     /// The set of rule IDs reported by any checker.
     pub fn ids(&self) -> Vec<&'static str> {
         let mut v: Vec<&'static str> = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.dll.r, &self.io.r, &self.hdm.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.dll.r, &self.rt.r, &self.io.r, &self.hdm.r, &self.framing] {
             v.extend(r.ids());
         }
         v.sort_unstable();
@@ -101,7 +104,7 @@ impl Monitor {
 
     pub fn violations(&self) -> Vec<(Rule, Ps, String)> {
         let mut v = vec![];
-        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.dll.r, &self.io.r, &self.hdm.r, &self.framing] {
+        for r in [&self.flex.r, &self.ll.r, &self.am.r, &self.x2.r, &self.tl.r, &self.dll.r, &self.rt.r, &self.io.r, &self.hdm.r, &self.framing] {
             for x in &r.v {
                 v.push((x.rule, x.t, x.msg.clone()));
             }
@@ -116,6 +119,7 @@ impl Monitor {
         self.x2.r.now = t;
         self.tl.r.now = t;
         self.dll.r.now = t;
+        self.rt.r.now = t;
         self.io.r.now = t;
         self.hdm.r.now = t;
         self.framing.now = t;
@@ -142,6 +146,7 @@ impl Monitor {
         self.set_now(now);
         self.am.feed(AmEv::Tick);
         self.dll.tick(now);
+        self.rt.tick(now);
     }
 
     /// A beat transmitted by the port that sends in direction `d`.
@@ -213,8 +218,10 @@ impl Monitor {
                 let body = crate::phy256::body_of(&wire, self.lopt);
                 self.flits[d.idx()] += 1;
                 self.x2.feed(X2Ev::Wire(d, wire));
-                let ty = body[0] >> 6;
+                let replayed = self.rt.tx(d, &body, now);
+                let ty = if replayed { 4 } else { body[0] >> 6 };
                 match ty {
+                    4 => self.x2.feed(X2Ev::Replay(d, body)),
                     0 => self.x2.feed(X2Ev::Flit(d, Src::Nop, body)),
                     1 => {
                         self.am.feed(AmEv::Flit(d, INST_IO));
@@ -278,6 +285,13 @@ impl Monitor {
                 }
             }
             BlockKind::F256 => {
+                {
+                    // the receiver's view of the flit: invalid (CRC bad after the FEC) when the transmitter sent a bad CRC or the channel made the corruption uncorrectable
+                    let wire = crate::phy256::from_words(&words);
+                    let (rx, body) = crate::phy256::unwire(&wire, self.lopt);
+                    let valid = !corrupted && !matches!(rx, crate::phy256::Rx::Bad);
+                    self.rt.rx(d, if valid { Some(&body) } else { None }, now);
+                }
                 if words[0] & 0xC0 == 0xC0 && !corrupted {
                     let a = (words[0] >> 16).to_le_bytes();
                     let mut x = [0u8; 4];
@@ -300,5 +314,6 @@ impl Monitor {
         self.tl.cfg.f256 = self.f256;
         self.x2 = Chk256::new(self.lopt);
         self.x2.r.now = self.flex.r.now;
+        self.rt = crate::chkretry::RetryChecker::new();
     }
 }

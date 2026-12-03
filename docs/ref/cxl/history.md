@@ -105,6 +105,11 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-XF12 | CreditAccounting256 | 1.0 | 13.0 | 14.8 | 14.7 | 4.3.5 | 4.3.5 | 4.3.5 | 4.3.5 |
 | CXL-XF13 | FlitCrc256 | 3.0 | - | - | - | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 |
 | CXL-XF14 | FlitFec256 | 4.0 | - | - | - | - | - | - | 6.2.3.1.1 |
+| CXL-XF15 | FlitSeq | 4.0 | - | - | - | - | - | - | 6.2.3.1.1 |
+| CXL-XF16 | AckNakFlit | 3.0 | - | - | - | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 |
+| CXL-XF17 | NakOwed | 3.1 | - | - | - | - | 6.2.3.2 | 6.2.3.2 | 6.2.3.2 |
+| CXL-XF18 | ReplayFlits | 1.0 | 6.2.1 | 6.2.1 | 6.2.1 | - | - | - | 1.2 |
+| CXL-XF19 | AckOwed | 3.0 | - | - | - | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 | 6.2.3.1.1 |
 | CXL-VR1 | ViralCrcError | 1.0 | 4.2.9.1 | 4.2.9.1 | 4.2.9.1 | 4.2.9 | 4.2.9 | 4.2.9 | 4.2.9 |
 | CXL-VR2 | ViralInRetryAck | 2.0 | - | - | 4.2.9.1 | 4.2.9 | 4.2.9 | 4.2.9 | 4.2.9 |
 | CXL-SW1 | SwForwardRoute | 2.0 | - | - | 8.2.5.12.8 | 8.2.4.19.8 | 8.2.4.20.8 | 8.2.4.20.8 | 8.2.4.20.8 |
@@ -200,10 +205,10 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 ## Rules by introduction revision
 
-* 1.0: 43 rules
+* 1.0: 44 rules
 * 1.1: 1 rules (CXL-AM3)
 * 2.0: 51 rules
-* 3.0: 71 rules
-* 3.1: 11 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
+* 3.0: 73 rules
+* 3.1: 12 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-XF17, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)
-* 4.0: 10 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-XF14, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11, CXL-DV10)
+* 4.0: 11 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-XF14, CXL-XF15, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11, CXL-DV10)

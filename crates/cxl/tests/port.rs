@@ -108,6 +108,34 @@ fn cxl_io_tlps_over_256b_flits() {
     clean(&p);
 }
 
+/// Uncorrectable corruption of 256B flits (two byte errors in one ECC group) is recovered by the Nak / replay of the retry layer: every TLP arrives once and in order, and
+/// the retry checkers (CXL-XF15 .. XF19) and every other checker stay silent.
+#[test]
+fn uncorrectable_256b_corruption_is_recovered_by_nak_and_replay() {
+    for lopt in [false, true] {
+        let mut p = pair(true, lopt);
+        assert!(p.run_until(20000, |p| p.link_active()));
+        p.run(2000);
+        let f = p.frames_sent(0);
+        for k in 1..=4 {
+            p.corrupt_hard[0].insert(f + k);
+        }
+        let mut sent = vec![];
+        for i in 0..60u16 {
+            let t = FmTlp::mem_write(0x0100, i, 0x1_0000_0000 + 64 * i as u64, &[i as u8; 32], 0xF, 0xF);
+            p.dn.send_tlp(&t);
+            sent.push(t);
+        }
+        p.run(30000);
+        for (i, t) in sent.iter().enumerate() {
+            let a = p.up.recv_tlp().unwrap_or_else(|| panic!("lopt {lopt}: TLP {i} missing (dropped {} naks {} replays {})", p.up.flits_dropped, p.up.retry.naks_tx, p.dn.retry.replays));
+            assert_eq!(a.encode().unwrap(), t.encode().unwrap(), "lopt {lopt}: TLP {i}");
+        }
+        assert!(p.up.flits_dropped >= 1 && p.up.retry.naks_tx >= 1 && p.dn.retry.replays >= 1, "lopt {lopt}: dropped {} naks {} replays {}", p.up.flits_dropped, p.up.retry.naks_tx, p.dn.retry.replays);
+        clean(&p);
+    }
+}
+
 /// CXL.io in 68B Flit mode: the PCIe non-Flit-Mode data link layer (`iodll`) carries the TLPs; every checker (CXL-DL1 .. DL10 included) stays silent.
 #[test]
 fn cxl_io_tlps_over_68b_flits_with_the_data_link_layer() {

@@ -32,6 +32,8 @@ pub mod slots;
 pub mod slots_data;
 pub mod iodll;
 pub mod dllchk;
+pub mod retry256;
+pub mod chkretry;
 pub mod flit68;
 pub mod ll;
 pub mod llchk;

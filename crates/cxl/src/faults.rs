@@ -57,6 +57,11 @@ pub fn apply_port(name: &str, p: &mut Port) -> bool {
         "dll_replay_wrong_order" => p.pf.dll.replay_wrong_order = true,
         "dll_no_nak" => p.pf.dll.no_nak = true,
         "dll_no_ack" => p.pf.dll.no_ack = true,
+        "rt2_skip_seq" => p.pf.retry.skip_seq = Some(12),
+        "rt2_no_ack" => p.pf.retry.no_ack = true,
+        "rt2_no_nak" => p.pf.retry.no_nak = true,
+        "rt2_ack_stale" => p.pf.retry.ack_stale = true,
+        "rt2_replay_wrong_order" => p.pf.retry.replay_wrong_order = true,
         _ => return false,
     }
     true
@@ -105,4 +110,9 @@ pub const NAMES: &[&str] = &[
     "dll_replay_wrong_order",
     "dll_no_nak",
     "dll_no_ack",
+    "rt2_skip_seq",
+    "rt2_no_ack",
+    "rt2_no_nak",
+    "rt2_ack_stale",
+    "rt2_replay_wrong_order",
 ];

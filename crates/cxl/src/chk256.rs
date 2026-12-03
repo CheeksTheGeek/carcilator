@@ -21,6 +21,8 @@ pub enum Src {
 #[allow(clippy::large_enum_variant)]
 pub enum X2Ev {
     Flit(Dir, Src, [u8; BODY]),
+    /// A retransmitted flit: its content was judged when it was first sent, only the Prior Flit Type bookkeeping applies.
+    Replay(Dir, [u8; BODY]),
     /// A Latency-Optimized flit half (0 even, 1 odd) of the flit with this sequence number was consumed; `crc_ok`: its CRC passed (after FEC if corrected);
     /// `replayed`: the consumption happened from a retransmitted flit.
     Consume { dir: Dir, seq: u16, half: u8, crc_ok: bool, replayed: bool },
@@ -56,6 +58,14 @@ impl Chk256 {
     pub fn feed(&mut self, ev: X2Ev) {
         match ev {
             X2Ev::Flit(d, src, body) => self.flit(d, src, &body),
+            X2Ev::Replay(d, body) => {
+                let i = d.idx();
+                let hdr = Hdr::unpack(&body[..2]);
+                if let Some(p) = self.prev_payload[i] {
+                    self.r.chk(Rule::PriorFlitType, hdr.prior_payload == p, || format!("{d:?} Prior Flit Type {} but the previous flit was {}", hdr.prior_payload as u8, if p { "a payload flit" } else { "NOP / IDLE" }));
+                }
+                self.prev_payload[i] = Some(true);
+            }
             X2Ev::Wire(d, w) => self.wire(d, &w),
             X2Ev::Consume { dir, seq, half, crc_ok, replayed } => {
                 let dup = self.consumed.contains(&(dir, seq, half)) && !replayed;

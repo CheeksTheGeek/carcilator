@@ -70,6 +70,27 @@ fn nonflit_tlps_roundtrip() {
 }
 
 #[test]
+fn host_tlps_survive_the_nonflit_conversion_exactly() {
+    // the TLPs the CXL scenario programs build: after the conversion to the non-Flit format and back the Flex Bus flit-mode encoding is identical
+    let cases = vec![
+        FmTlp::mem_read(0x0100, 7, 0x1_0000_0040, 1, 0xF, 0),
+        FmTlp::mem_read(0x0100, 7, 0xF000_0040, 1, 0xF, 0),
+        FmTlp::mem_write(0x0100, 9, 0x1_0000_0044, &0x1234_5678u32.to_le_bytes(), 0xF, 0),
+        FmTlp::mem_write(0x0100, 9, 0xF000_0044, &0x1234_5678u32.to_le_bytes(), 0xF, 0),
+        FmTlp::cfg_request(0x0100, 3, 0x0100, 0x1, false, Some(0), 0x3, None),
+        FmTlp::cfg_request(0x0100, 1023, 0x0100, 0x3FF, false, None, 0xF, None),
+        FmTlp::completion(0x0100, 0x0100, 5, 0, 0, 4, &0xDEAD_BEEFu32.to_le_bytes()),
+        FmTlp::completion(0x0100, 0x0100, 5, 0, 0, 4, &[]),
+        FmTlp::message(0x0100, 0x7E, 4, &[6, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0x0000_1E98, 0x6800_0000),
+    ];
+    for t in cases {
+        let nf = nf_encode(&t).expect("encode");
+        let back = nf_decode(&nf).unwrap_or_else(|| panic!("decode of {t:?}"));
+        assert_eq!(back.encode().unwrap(), t.encode().unwrap(), "{t:?}\n{back:?}");
+    }
+}
+
+#[test]
 fn flow_control_init_then_tlps_in_order() {
     let (mut a, mut b) = (Dll::new(), Dll::new());
     a.start();

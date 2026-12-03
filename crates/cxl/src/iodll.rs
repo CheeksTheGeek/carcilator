@@ -150,7 +150,9 @@ pub fn nf_encode(t: &FmTlp) -> Option<Vec<u8>> {
         Base::Msg { ep, .. } => (0, *ep),
         _ => return None,
     };
-    let mut v = vec![t.typ, ((tag >> 9 & 1) as u8) << 7 | (t.tc & 7) << 4 | ((tag >> 8 & 1) as u8) << 3 | ((t.attr >> 2) & 1) << 2, (ep as u8) << 6 | (t.attr & 3) << 4 | (len >> 8) as u8 & 3, len as u8];
+    // Flit Mode numbers the 32-bit Memory Read 03h; the non-Flit Fmt / Type is 00h
+    let typ = if t.typ == pcie_flit::typetab::ty::MRD32 { 0x00 } else { t.typ };
+    let mut v = vec![typ, ((tag >> 9 & 1) as u8) << 7 | (t.tc & 7) << 4 | ((tag >> 8 & 1) as u8) << 3 | ((t.attr >> 2) & 1) << 2, (ep as u8) << 6 | (t.attr & 3) << 4 | (len >> 8) as u8 & 3, len as u8];
     let (fbe, lbe) = match t.ohc_a {
         Some(OhcA::A1(a)) => (a.first_be, a.last_be),
         Some(OhcA::A3(a)) => (a.first_be, a.last_be),

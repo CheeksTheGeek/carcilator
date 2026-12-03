@@ -65,6 +65,7 @@ pub struct PortFaults {
     pub ll: crate::ll::LlFaults,
     pub l2: crate::flit256::L2Faults,
     pub dll: crate::iodll::DllFaults,
+    pub retry: crate::retry256::RetryFaults,
     /// The second byte of the Protocol ID of a CXL.cachemem frame differs from the first (FL12).
     pub proto_id_half: bool,
     /// A bit of the first CRC byte of every 256B flit is wrong (the FEC covers the wrong CRC): XF13.
@@ -101,6 +102,8 @@ pub struct Port {
     pub io_rx: VecDeque<Vec<u8>>,
     /// CXL.io in 68B Flit mode: the PCIe non-Flit-Mode data link layer (`iodll`); `io_rx` / `send_tlp` use the Flex Bus flit-mode TLP encoding in both modes.
     pub dll: crate::iodll::Dll,
+    /// The retry mechanism of the 256B flits (flit sequence numbers, Ack / Nak flits, replay): `retry256`.
+    pub retry: crate::retry256::Retry256,
     prior_payload: bool,
     link_up_t: Ps,
     owed_rx: usize,
@@ -148,6 +151,7 @@ impl Port {
             io_tx: VecDeque::new(),
             io_rx: VecDeque::new(),
             dll: crate::iodll::Dll::new(),
+            retry: crate::retry256::Retry256::new(),
             prior_payload: false,
             link_up_t: 0,
             owed_rx: 0,
@@ -234,18 +238,35 @@ impl Port {
                 let lopt = self.mode.is_some_and(|m| m.flit == FlitMode::Lopt256);
                 let (rx, b) = crate::phy256::unwire(&crate::phy256::from_words(&words), lopt);
                 match rx {
-                    crate::phy256::Rx::Good => self.rx256(b),
+                    crate::phy256::Rx::Good => {
+                        self.rx256_retry(Some(b))
+                    }
                     crate::phy256::Rx::Fixed(_) => {
                         self.fec_fixed += 1;
-                        self.rx256(b);
+                        self.rx256_retry(Some(b));
                     }
                     crate::phy256::Rx::Bad => {
-                        // the flit is not valid: replay of 256B flits is not modelled (README KNOWN_GAPS), the flit is dropped
+                        // the flit is not valid (CRC bad after the FEC): a Nak flit asks for a replay (`retry256`)
                         self.crc_errors += 1;
                         self.flits_dropped += 1;
+                        self.rx256_retry(None);
                     }
                 }
             }
+        }
+    }
+
+    /// A 256B flit (or `None`: not valid) went through the retry layer: payload flits in sequence are delivered.
+    fn rx256_retry(&mut self, b: Option<[u8; BODY]>) {
+        if !self.rx_sds || self.mode.is_none() {
+            if let Some(b) = b {
+                self.rx256(b);
+            }
+            return;
+        }
+        let v = self.retry.rx(b.as_ref());
+        if let (crate::retry256::RxVerdict::Deliver, Some(b)) = (v, b) {
+            self.rx256(b);
         }
     }
 
@@ -317,21 +338,25 @@ impl Port {
                 self.ll256.rx_flit(&fl);
             }
             1 => {
-                // CXL.io: TLPs from byte 2 of the 236-byte TLP area
-                let area = &b[2..238];
-                let mut i = 0;
-                while i + 4 <= area.len() {
-                    let dw0 = [area[i], area[i + 1], area[i + 2], area[i + 3]];
-                    let n = pcie_flit::typetab::tlp_len_dw(dw0) * 4;
-                    if dw0[0] == 0 {
-                        i += 4;
-                        continue;
+                // CXL.io: TLPs from byte 2 of the 236-byte TLP area (a Latency-Optimized flit sends 232 of them: logical bytes 140 to 143 are not on the wire, so the TLPs are
+                // packed in the two regions 2..140 and 144..238 and none straddles the gap)
+                let regions: &[(usize, usize)] = if lopt { &[(2, 140), (144, 238)] } else { &[(2, 238)] };
+                for &(lo, hi) in regions {
+                    let area = &b[lo..hi];
+                    let mut i = 0;
+                    while i + 4 <= area.len() {
+                        let dw0 = [area[i], area[i + 1], area[i + 2], area[i + 3]];
+                        let n = pcie_flit::typetab::tlp_len_dw(dw0) * 4;
+                        if dw0[0] == 0 {
+                            i += 4;
+                            continue;
+                        }
+                        if i + n > area.len() {
+                            break;
+                        }
+                        self.io_rx.push_back(area[i..i + n].to_vec());
+                        i += n;
                     }
-                    if i + n > area.len() {
-                        break;
-                    }
-                    self.io_rx.push_back(area[i..i + n].to_vec());
-                    i += n;
                 }
             }
             _ => {}
@@ -340,6 +365,15 @@ impl Port {
 
     /// Queue a 256B flit: CRC and FEC are added here (6.2.3.1).
     fn enqueue_256(&mut self, body: &[u8; BODY]) {
+        let mut b = *body;
+        if flit256::Hdr::unpack(&b[..2]).ty != flit256::FlitType::Nop {
+            b = self.retry.stamp(b);
+        }
+        self.enqueue_256_raw(&b);
+    }
+
+    /// Queue a flit as it is (replays and Ack / Nak flits): CRC and FEC are added here.
+    fn enqueue_256_raw(&mut self, body: &[u8; BODY]) {
         let lopt = self.mode.is_some_and(|m| m.flit == FlitMode::Lopt256);
         let dm = crate::phy256::Damage { crc_bit: self.pf.crc256_bit, crc_invert: self.pf.crc256_invert, odd: false, fec_bit: self.pf.fec256_bit };
         let w = crate::phy256::wire_x(body, lopt, dm);
@@ -458,6 +492,8 @@ impl Port {
         if f256 {
             self.ll256 = flit256::Ll256::new(self.role, m.flit == FlitMode::Lopt256, [16u32; 12]);
             self.ll256.faults = self.pf.l2.clone();
+            self.retry = crate::retry256::Retry256::new();
+            self.retry.f = self.pf.retry.clone();
         } else {
             let mut c = self.ll68.cfg.clone();
             c.cache = m.cache;
@@ -481,6 +517,26 @@ impl Port {
         }
         let m = self.mode.expect("mode");
         let f256 = m.flit.is_256();
+        if f256 {
+            self.retry.tick();
+            // replays first, then a due Nak / Ack; the Prior Flit Type bit of every flit on the wire describes the flit before it on the wire
+            if let Some(mut b) = self.retry.next_replay() {
+                let mut h = flit256::Hdr::unpack(&b[..2]);
+                h.prior_payload = self.prior_payload;
+                b[..2].copy_from_slice(&h.pack());
+                self.prior_payload = true;
+                self.enqueue_256_raw(&b);
+                return;
+            }
+            if let Some(b) = self.retry.next_ctl(false, self.prior_payload) {
+                self.prior_payload = false;
+                self.enqueue_256_raw(&b);
+                return;
+            }
+            if !self.retry.can_send_new() {
+                return;
+            }
+        }
         if let Some(a) = self.am.tx_almp() {
             if f256 {
                 let mut b = a.flit256();
@@ -525,17 +581,28 @@ impl Port {
             h.prior_payload = self.prior_payload;
             self.prior_payload = true;
             body[..2].copy_from_slice(&h.pack());
-            let mut at = 2;
-            while let Some(t) = self.io_tx.front() {
-                if at + t.len() > 238 {
-                    break;
+            let lopt = m.flit == FlitMode::Lopt256;
+            let regions: &[(usize, usize)] = if lopt { &[(2, 140), (144, 238)] } else { &[(2, 238)] };
+            for &(lo, hi) in regions {
+                let mut at = lo;
+                while let Some(t) = self.io_tx.front() {
+                    if at + t.len() > hi {
+                        break;
+                    }
+                    body[at..at + t.len()].copy_from_slice(t);
+                    at += t.len();
+                    self.io_tx.pop_front();
                 }
-                body[at..at + t.len()].copy_from_slice(t);
-                at += t.len();
-                self.io_tx.pop_front();
             }
             self.enqueue_256(&body);
             return;
+        }
+        if f256 {
+            if let Some(b) = self.retry.next_ctl(true, self.prior_payload) {
+                self.prior_payload = false;
+                self.enqueue_256_raw(&b);
+                return;
+            }
         }
         if !f256 && self.role == Dir::Dn && !self.null_sent {
             self.null_sent = true;
@@ -569,15 +636,18 @@ pub struct PortPair {
     pub period: Ps,
     /// Corrupt the n-th (0 based) 68B frame / 256B flit each end sends (index 0: the Downstream Port, 1: the Upstream Port): one bit of beat 5 is flipped on the wire.
     pub corrupt: [std::collections::HashSet<u64>; 2],
+    /// Like `corrupt` for 256B flits but UNCORRECTABLE: beat 5 and beat 8 each lose a bit (two byte errors in one ECC group: the CRC fails after the FEC).
+    pub corrupt_hard: [std::collections::HashSet<u64>; 2],
     frames: [u64; 2],
     beat_ix: [usize; 2],
     flip: [bool; 2],
+    hard: [bool; 2],
 }
 
 impl PortPair {
     pub fn new(dn: PortCfg, up: PortCfg) -> PortPair {
         let mon = Monitor::new(dn.ctx, dn.caps);
-        PortPair { dn: Port::new(dn), up: Port::new(up), mon, wire_dn: Beat::IDLE, wire_up: Beat::IDLE, t: 0, period: 1000, corrupt: Default::default(), frames: [0; 2], beat_ix: [0; 2], flip: [false; 2] }
+        PortPair { dn: Port::new(dn), up: Port::new(up), mon, wire_dn: Beat::IDLE, wire_up: Beat::IDLE, t: 0, period: 1000, corrupt: Default::default(), corrupt_hard: Default::default(), frames: [0; 2], beat_ix: [0; 2], flip: [false; 2], hard: [false; 2] }
     }
 
     /// The number of 68B frames / 256B flits end `i` (0: Downstream Port, 1: Upstream Port) has put on the wire.
@@ -596,17 +666,18 @@ impl PortPair {
             if x.v {
                 if x.s {
                     self.beat_ix[i] = 0;
-                    self.flip[i] = (x.k == 2 || x.k == 3) && self.corrupt[i].contains(&self.frames[i]);
+                    self.hard[i] = x.k == 3 && self.corrupt_hard[i].contains(&self.frames[i]);
+                    self.flip[i] = (x.k == 2 || x.k == 3) && self.corrupt[i].contains(&self.frames[i]) || self.hard[i];
                     if x.k == 2 || x.k == 3 {
                         self.frames[i] += 1;
                     }
                 }
-                if self.flip[i] && self.beat_ix[i] == 5 {
+                if self.flip[i] && self.beat_ix[i] == 5 || self.hard[i] && self.beat_ix[i] == 8 {
                     x.d ^= 1 << 7;
                 }
                 self.beat_ix[i] += 1;
             }
-            corrupted[i] = self.flip[i];
+            corrupted[i] = if x.k == 3 { self.hard[i] } else { self.flip[i] };
         }
         if self.mon.beat(Dir::Dn, ra, self.t) {
             self.mon.delivered(Dir::Dn, corrupted[0], self.t);
@@ -664,6 +735,11 @@ pub struct HostSide {
     pub corrupt_up: std::collections::HashSet<u64>,
     /// Corrupt the n-th cachemem frame the host sends (the monitor is told the device's CRC check fails; the device RTL receives the corrupted beat).
     pub corrupt_dn: std::collections::HashSet<u64>,
+    /// Uncorrectable corruption of 256B flits (see `PortPair::corrupt_hard`): the n-th flit the device / the host sends.
+    pub corrupt_hard_up: std::collections::HashSet<u64>,
+    pub corrupt_hard_dn: std::collections::HashSet<u64>,
+    up_hard: bool,
+    dn_hard: bool,
     up_frames: u64,
     dn_frames: u64,
     up_beat: usize,
@@ -677,7 +753,7 @@ pub struct HostSide {
 impl HostSide {
     pub fn new(cfg: PortCfg) -> HostSide {
         let mon = Monitor::new(cfg.ctx, cfg.caps);
-        HostSide { port: Port::new(cfg), mon, corrupt_up: Default::default(), corrupt_dn: Default::default(), up_frames: 0, dn_frames: 0, up_beat: 0, dn_beat: 0, up_flip: false, dn_flip: false, up_kind: 0, dn_kind: 0 }
+        HostSide { port: Port::new(cfg), mon, corrupt_up: Default::default(), corrupt_dn: Default::default(), corrupt_hard_up: Default::default(), corrupt_hard_dn: Default::default(), up_hard: false, dn_hard: false, up_frames: 0, dn_frames: 0, up_beat: 0, dn_beat: 0, up_flip: false, dn_flip: false, up_kind: 0, dn_kind: 0 }
     }
 
     /// One clock: the beat the device sent; returns the beat for the device (after any corruption).
@@ -688,12 +764,13 @@ impl HostSide {
             if rx_raw.s {
                 self.up_beat = 0;
                 self.up_kind = rx_raw.k;
-                self.up_flip = (rx_raw.k == 2 || rx_raw.k == 3) && self.corrupt_up.contains(&self.up_frames);
+                self.up_hard = rx_raw.k == 3 && self.corrupt_hard_up.contains(&self.up_frames);
+                self.up_flip = (rx_raw.k == 2 || rx_raw.k == 3) && self.corrupt_up.contains(&self.up_frames) || self.up_hard;
                 if rx_raw.k == 2 || rx_raw.k == 3 {
                     self.up_frames += 1;
                 }
             }
-            if self.up_flip && self.up_beat == 5 {
+            if self.up_flip && self.up_beat == 5 || self.up_hard && self.up_beat == 8 {
                 rx.d ^= 1 << 7;
             }
             self.up_beat += 1;
@@ -704,23 +781,24 @@ impl HostSide {
             if tx.s {
                 self.dn_beat = 0;
                 self.dn_kind = tx.k;
-                self.dn_flip = (tx.k == 2 || tx.k == 3) && self.corrupt_dn.contains(&self.dn_frames);
+                self.dn_hard = tx.k == 3 && self.corrupt_hard_dn.contains(&self.dn_frames);
+                self.dn_flip = (tx.k == 2 || tx.k == 3) && self.corrupt_dn.contains(&self.dn_frames) || self.dn_hard;
                 if tx.k == 2 || tx.k == 3 {
                     self.dn_frames += 1;
                 }
             }
-            if self.dn_flip && self.dn_beat == 5 {
+            if self.dn_flip && self.dn_beat == 5 || self.dn_hard && self.dn_beat == 8 {
                 tx.d ^= 1 << 7;
             }
             self.dn_beat += 1;
         }
         let (txd, rxd) = if self.port.role == Dir::Dn { (Dir::Dn, Dir::Up) } else { (Dir::Up, Dir::Dn) };
         if self.mon.beat(txd, raw_tx, now) {
-            let corrupted = self.dn_flip;
+            let corrupted = if self.dn_kind == 3 { self.dn_hard } else { self.dn_flip };
             self.mon.delivered(txd, corrupted, now);
         }
         if self.mon.beat(rxd, rx_raw, now) {
-            let corrupted = self.up_flip && (self.up_kind == 2 || self.up_kind == 3);
+            let corrupted = if self.up_kind == 3 { self.up_hard } else { self.up_flip && self.up_kind == 2 };
             self.mon.delivered(rxd, corrupted, now);
         }
         self.mon.tick(now);

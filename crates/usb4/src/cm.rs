@@ -8,7 +8,7 @@ use crate::ctrl::{self, Body, Cs, Ctrl, Route, ev};
 use crate::drom;
 use crate::net::{CM_TIMEOUT, Domain};
 use crate::ops;
-use crate::router::{MS, Ps};
+use crate::router::{MS, Ps, US};
 use crate::tlp::Tlp;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -43,6 +43,25 @@ impl CmIo for Domain {
 
     fn wait(&mut self, d: Ps) {
         self.run_for(d)
+    }
+}
+
+/// The DP bandwidth allocation policy of the Connection Manager (10.7): the bandwidth (in units of the Granularity) the DP tunnels of the Domain may use together and what each
+/// DP IN Adapter is allocated ("defined here": the specification leaves the algorithm to the Connection Manager).
+#[derive(Clone, Debug, Default)]
+pub struct DpBwPolicy {
+    pub capacity: u32,
+    pub alloc: BTreeMap<u8, u32>,
+}
+
+impl DpBwPolicy {
+    pub fn new(capacity: u32) -> DpBwPolicy {
+        DpBwPolicy { capacity, alloc: BTreeMap::new() }
+    }
+
+    /// What the DP IN Adapter `a` could be allocated: the capacity less what the other Adapters hold.
+    pub fn available_to(&self, a: u8) -> u32 {
+        self.capacity.saturating_sub(self.alloc.iter().filter(|(k, _)| **k != a).map(|(_, v)| *v).sum::<u32>())
     }
 }
 
@@ -144,6 +163,10 @@ pub struct Cm<I: CmIo> {
     pub noack_hp: bool,
     /// Path Credits Allocated of the flow controlled Paths this CM sets up.
     pub credits: u8,
+    /// A defect of this Connection Manager (`+USB4_CMFAULT`): 3: the Estimated BW of a DP IN Adapter is 4 units too low, 4: it ignores what the other DP tunnels hold, 5: CM Ack is
+    /// cleared without waiting for DPTX Req = 0; 1: the USB3 Allocated Bandwidth is written without the Request / Ack handshake, 2: Time Posting is activated without
+    /// the Time Disruption bit.
+    pub bw_fault: u8,
 }
 
 pub fn decode_kind(cs2: u32) -> Kind {
@@ -166,7 +189,7 @@ pub fn decode_kind(cs2: u32) -> Kind {
 
 impl<I: CmIo> Cm<I> {
     pub fn new(io: I) -> Cm<I> {
-        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0, noack: false, noack_hp: false, credits: 8 }
+        Cm { io, routers: vec![], tunnels: vec![], events: VecDeque::new(), sn: 0, log: vec![], seq_notif: true, notif_timeout_ms: 10, retry_limit: None, weight: 4, accepted_hp: 0, noack: false, noack_hp: false, credits: 8, bw_fault: 0 }
     }
 
     fn next_sn(&mut self) -> u8 {
@@ -598,9 +621,14 @@ impl<I: CmIo> Cm<I> {
 
     /// DP tunnel between a DP IN Adapter of the Host Router and the DP OUT / DP OUT AUX Adapters of `dev` (Guide 6): main link Path and the two AUX Paths.
     pub fn setup_dp(&mut self, dev: usize) -> Res<usize> {
-        let dp_in = *self.routers[0].adapters_of(Kind::DpIn).first().ok_or(CmErr::NotSupported)?;
-        let dp_out = *self.routers[dev].adapters_of(Kind::DpOut).first().ok_or(CmErr::NotSupported)?;
-        let dp_aux = *self.routers[dev].adapters_of(Kind::DpOutAux).first().ok_or(CmErr::NotSupported)?;
+        self.setup_dp_n(dev, 0, 0)
+    }
+
+    /// The same for the `n_in`-th DP IN Adapter of the Host Router (a Host Router may have several) and the `n_out`-th DP OUT Adapter of `dev`.
+    pub fn setup_dp_n(&mut self, dev: usize, n_in: usize, n_out: usize) -> Res<usize> {
+        let dp_in = *self.routers[0].adapters_of(Kind::DpIn).get(n_in).ok_or(CmErr::NotSupported)?;
+        let dp_out = *self.routers[dev].adapters_of(Kind::DpOut).get(n_out).ok_or(CmErr::NotSupported)?;
+        let dp_aux = *self.routers[dev].adapters_of(Kind::DpOutAux).get(n_out).ok_or(CmErr::NotSupported)?;
         // allocate the DP resource and discover (Query / Allocate DP Resource)
         self.router_op(&[], ops::OP_ALLOC_DP, dp_in as u32, &[])?;
         let aux_hop = 8u8; // AUX Tx / Rx HopID are 8 (ADP_DP_CS_1): the video HopID is the next one
@@ -648,6 +676,136 @@ impl<I: CmIo> Cm<I> {
         let dfp = *cpath.last().unwrap();
         self.write(&parent_path, Cs::Adapter, dfp, off, &data)?;
         Ok(true)
+    }
+
+    /// Set the DP IN Adapters of the Host Router up for DP BW Allocation Mode (10.7): CM BW Allocation Mode Support, Granularity 1 Gbps, the Estimated BW of each.
+    pub fn dp_bw_init(&mut self, pol: &mut DpBwPolicy) -> Res<()> {
+        for a in self.routers[0].adapters_of(Kind::DpIn) {
+            pol.alloc.insert(a, 0);
+            self.dp_bw_set_estimate(pol, a, false)?;
+        }
+        Ok(())
+    }
+
+    /// Write the Estimated BW of the DP IN Adapter `a` (the bandwidth available to it, including what is allocated to it, CM note 10.7.2.1); `ack` is the CM Ack bit to leave.
+    fn dp_bw_set_estimate(&mut self, pol: &DpBwPolicy, a: u8, ack: bool) -> Res<()> {
+        let off = (adp::CAPS + dpa::CS_2) as u16;
+        let v = self.read(&[], Cs::Adapter, a, off, 1)?[0];
+        let avail = if self.bw_fault == 4 { pol.capacity } else { pol.available_to(a) };
+        let est = if self.bw_fault == 3 { avail.saturating_sub(4) } else { avail };
+        let v = (v & !(0xff << 24) & !dpa::ACK) | (est.min(255) << 24) | dpa::CMMS | (2 << dpa::GR_SHIFT) | if ack { dpa::ACK } else { 0 };
+        self.write(&[], Cs::Adapter, a, off, &[v])
+    }
+
+    /// Serve one DP_BW Notification Packet (10.7.3, Figure 10-70): read the Requested BW, allocate, write the Allocated BW, set CM Ack, wait for DPTX Req = 0, clear CM Ack and
+    /// update the Estimated BW of every DP IN Adapter. Returns `(adapter, requested, allocated)`; `requested` is 0 for the notification of the mode being enabled; `None` when no
+    /// DP_BW Notification Packet came within `timeout`.
+    pub fn dp_bw_serve(&mut self, pol: &mut DpBwPolicy, timeout: Ps) -> Res<Option<(u8, u8, u32)>> {
+        let Some(n) = self.wait_event(timeout, |c| matches!(c.body, Body::Notif { code: ev::DP_BW, .. })) else { return Ok(None) };
+        let Body::Notif { info: a, .. } = n.body else { return Ok(None) };
+        let cs8 = (adp::CAPS + dpa::CS_8) as u16;
+        let v = self.read(&[], Cs::Adapter, a, cs8, 1)?[0];
+        if v & dpa::DR == 0 {
+            return Ok(Some((a, 0, pol.alloc.get(&a).copied().unwrap_or(0))));
+        }
+        let req = v & 0xff;
+        let cur = pol.alloc.get(&a).copied().unwrap_or(0);
+        // a request not above the allocation is granted as asked; more is allocated from what is available (CM note 10.7.3)
+        let avail = if self.bw_fault == 4 { pol.capacity } else { pol.available_to(a) };
+        let new = if req <= cur { req } else { req.min(avail) };
+        self.write(&[], Cs::Adapter, a, (adp::CAPS + dpa::STATUS) as u16, &[new << 24])?;
+        pol.alloc.insert(a, new);
+        let cs2 = (adp::CAPS + dpa::CS_2) as u16;
+        let c = self.read(&[], Cs::Adapter, a, cs2, 1)?[0];
+        self.write(&[], Cs::Adapter, a, cs2, &[c | dpa::ACK])?;
+        if self.bw_fault != 5 {
+            let mut ok = false;
+            for _ in 0..100 {
+                if self.read(&[], Cs::Adapter, a, cs8, 1)?[0] & dpa::DR == 0 {
+                    ok = true;
+                    break;
+                }
+                self.io.wait(20 * US);
+            }
+            if !ok {
+                return Err(CmErr::Other(format!("DPTX Req of adapter {a} did not clear")));
+            }
+        }
+        self.dp_bw_set_estimate(pol, a, false)?;
+        let others: Vec<u8> = pol.alloc.keys().copied().filter(|k| *k != a).collect();
+        for o in others {
+            self.dp_bw_set_estimate(pol, o, false)?;
+        }
+        Ok(Some((a, req as u8, new)))
+    }
+
+    /// The Nanoseconds field of the LocalTime of router `r` (TMU_RTR_CS_1..3, read together: Register Locking Mechanism, 8.2.1.2.1).
+    pub fn read_local_time(&mut self, r: usize) -> Res<u64> {
+        let path = self.routers[r].path.clone();
+        let d = self.read(&path, Cs::Router, 0, (rtr::TMU_CAP + tmur::LOCAL_LOW) as u16, 3)?;
+        Ok((((d[2] & 0xffff) as u64) << 48) | ((d[1] as u64) << 16) | (d[0] >> 16) as u64)
+    }
+
+    /// The Post Time Mechanism (7.6.3, CTS Time Posting #1 / #3): set the Time Disruption bit, write the Post Local Time, activate with Post Time High = FFFFFFFFh, write Post Time Low
+    /// and High (1 for an immediate post), poll Post Time until the Router clears it (at most `wait`), read the LocalTime, clear the Time Disruption bit. Returns the LocalTime (ns).
+    pub fn post_time(&mut self, r: usize, local_ns: u64, post_ns: u64, wait: Ps) -> Res<u64> {
+        let path = self.routers[r].path.clone();
+        let b = rtr::TMU_CAP;
+        let cs0 = self.read(&path, Cs::Router, 0, (b + tmur::CS_0) as u16, 1)?[0];
+        if self.bw_fault != 2 {
+            self.write(&path, Cs::Router, 0, (b + tmur::CS_0) as u16, &[cs0 | tmur::TD])?;
+        }
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_LOCAL_LOW) as u16, &[local_ns as u32, (local_ns >> 32) as u32])?;
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16 + 1, &[u32::MAX])?;
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16, &[post_ns as u32])?;
+        self.write(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16 + 1, &[(post_ns >> 32) as u32])?;
+        let start = self.io.now();
+        loop {
+            let d = self.read(&path, Cs::Router, 0, (b + tmur::POST_TIME_LOW) as u16, 2)?;
+            if d[0] == 0 && d[1] == 0 {
+                break;
+            }
+            if self.io.now() - start > wait {
+                return Err(CmErr::Other(format!("Time Posting of router {r} did not complete within {} us", wait / US)));
+            }
+            self.io.wait(100 * US);
+        }
+        let lt = self.read_local_time(r)?;
+        self.write(&path, Cs::Router, 0, (b + tmur::CS_0) as u16, &[cs0 & !tmur::TD])?;
+        Ok(lt)
+    }
+
+    /// USB3 bandwidth negotiation with the Internal USB3 Host Controller of the Host Router (USB4 9.1.2, Figure 9-13): wait for Ack = 0, set Request, wait for Ack = 1, read the Consumed
+    /// Bandwidth, write Scale and the Allocated Upstream / Downstream Bandwidth, clear Request, wait for Ack = 0. Returns the Consumed Bandwidth (upstream, downstream) read while the
+    /// Ack bit was 1 and the one read after the negotiation.
+    pub fn negotiate_usb3_bw(&mut self, alloc_up: u16, alloc_down: u16, scale: u8) -> Res<((u16, u16), (u16, u16))> {
+        let a = *self.routers[0].adapters_of(Kind::Usb3GxDown).first().ok_or(CmErr::NotSupported)?;
+        let (cs1, cs2, cs3) = ((adp::CAPS + usb3::CS_1) as u16, (adp::CAPS + usb3::CS_2) as u16, (adp::CAPS + usb3::CS_3) as u16);
+        let wait_ack = |cm: &mut Self, want: bool| -> Res<u32> {
+            for _ in 0..(if want { 200 } else { 20 }) {
+                let v = cm.read(&[], Cs::Adapter, a, cs1, 1)?[0];
+                if (v & usb3::HCA != 0) == want {
+                    return Ok(v);
+                }
+                cm.io.wait(MS);
+            }
+            Err(CmErr::Other(format!("Host Controller Ack did not become {want}")))
+        };
+        self.read(&[], Cs::Adapter, a, (adp::CAPS + usb3::CS_4) as u16, 1)?;
+        wait_ack(self, false)?;
+        if self.bw_fault == 1 {
+            self.write(&[], Cs::Adapter, a, cs2, &[(alloc_up as u32 & 0xfff) | ((alloc_down as u32 & 0xfff) << 12)])?;
+        }
+        let cur = self.read(&[], Cs::Adapter, a, cs2, 1)?[0] & usb3::BW_MASK;
+        self.write(&[], Cs::Adapter, a, cs2, &[cur | usb3::CMR])?;
+        let c = wait_ack(self, true)?;
+        let consumed = ((c & 0xfff) as u16, ((c >> 12) & 0xfff) as u16);
+        self.write(&[], Cs::Adapter, a, cs3, &[scale as u32])?;
+        let new = (alloc_up as u32 & 0xfff) | ((alloc_down as u32 & 0xfff) << 12);
+        self.write(&[], Cs::Adapter, a, cs2, &[new | usb3::CMR])?;
+        self.write(&[], Cs::Adapter, a, cs2, &[new])?;
+        let c = wait_ack(self, false)?;
+        Ok((consumed, ((c & 0xfff) as u16, ((c >> 12) & 0xfff) as u16)))
     }
 
     /// Handle the Hot Plug Events received so far: a Hot Unplug removes the Routers behind that Adapter from the Domain (and its tunnels), a Hot Plug is found by the next

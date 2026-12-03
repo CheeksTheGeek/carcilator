@@ -3,7 +3,7 @@
 //! packets) into the Protocol Adapter streams of the Routers, and checkers that compare what comes out at the far end with what was sent, bit for bit and in order. A DP OUT AUX
 //! stream is answered by the DisplayPort sink model (`dp::sink`), so the AUX tunnel carries a real DPCD conversation.
 
-use crate::LOCALS;
+use crate::Topo;
 use periph::Rng;
 use std::collections::VecDeque;
 use usb3::hdr::{Dph, Lc, Lcw, Pkt, Tp};
@@ -12,7 +12,7 @@ use usb4::cm::{PathHop, Tunnel};
 use usb4::net::Dir;
 use usb4::router::{Ps, US};
 use usb4::tlp::Tlp;
-use usb4::{dp, pcie, usb3 as u3};
+use usb4::{dp, pcie, ptm, usb3 as u3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -50,11 +50,11 @@ impl Plan {
     }
 }
 
-fn stream_of(router: usize, adp: u8) -> usize {
-    LOCALS.iter().position(|(_, r, a)| *r == router && *a == adp).unwrap_or_else(|| panic!("no local stream for router {router} adapter {adp}"))
+fn stream_of(topo: &Topo, router: usize, adp: u8) -> usize {
+    topo.locals.iter().position(|(_, r, a)| *r == router && *a == adp).unwrap_or_else(|| panic!("no local stream for router {router} adapter {adp}"))
 }
 
-fn ends_of(path: &[PathHop], proto: Proto) -> PathEnds {
+fn ends_of(path: &[PathHop], proto: Proto, topo: &Topo) -> PathEnds {
     let (f, l) = (path[0], path[path.len() - 1]);
     let mut links = vec![];
     for w in path.windows(2) {
@@ -65,22 +65,22 @@ fn ends_of(path: &[PathHop], proto: Proto) -> PathEnds {
             links.push((n, Dir::Up, w[0].out_hop));
         }
     }
-    PathEnds { src: stream_of(f.router, f.in_adp), src_hop: f.in_hop, dst: stream_of(l.router, l.out_adp), dst_hop: l.out_hop, links, proto }
+    PathEnds { src: stream_of(topo, f.router, f.in_adp), src_hop: f.in_hop, dst: stream_of(topo, l.router, l.out_adp), dst_hop: l.out_hop, links, proto }
 }
 
 /// The plan of a tunnel: every Path of it is one direction; the first Path of a PCIe / USB3 tunnel is host to device, the second device to host; a DP tunnel is main link, AUX
 /// forward, AUX reverse.
-pub fn plan_of(t: &Tunnel, id: u32, kind: Kind, count: u32, seed: u64, fault: u32) -> Plan {
+pub fn plan_of(t: &Tunnel, id: u32, kind: Kind, count: u32, seed: u64, fault: u32, topo: &Topo) -> Plan {
     let protos: Vec<Proto> = match kind {
         Kind::Pcie => vec![Proto::Pcie; t.paths.len()],
         Kind::Usb3 => vec![Proto::Usb3; t.paths.len()],
         Kind::Dp => vec![Proto::DpMain, Proto::DpAux, Proto::DpAux],
     };
-    Plan { id, kind, dirs: t.paths.iter().zip(protos).map(|(p, pr)| ends_of(p, pr)).collect(), count, seed, fault }
+    Plan { id, kind, dirs: t.paths.iter().zip(protos).map(|(p, pr)| ends_of(p, pr, topo)).collect(), count, seed, fault }
 }
 
-/// Packets in flight per direction (sent, not yet received at the far end).
-const MAX_INFLIGHT: usize = 6;
+/// ITPs a USB3 tunnel carries in a run.
+const ITP_N: u32 = 8;
 
 struct Active {
     plan: Plan,
@@ -94,6 +94,9 @@ struct Active {
     sink: ::dp::sink::Sink,
     fault_done: bool,
     window: u32,
+    /// ITPs of a USB3 tunnel: how many were sent and when the next one is due.
+    itp_sent: u32,
+    itp_next: Ps,
 }
 
 pub struct Traffic {
@@ -104,6 +107,12 @@ pub struct Traffic {
     pub pkts: u32,
     pub burst: bool,
     pub aux_replies: u32,
+    /// PTM ResponseD messages sent (11.2.4).
+    pub ptm: u32,
+    /// Packets in flight per direction at most (sent, not yet received at the far end); `+USB4_INFLIGHT`.
+    pub inflight: usize,
+    /// The largest number of packets in flight in one direction seen.
+    pub max_inflight: usize,
 }
 
 fn new_sink() -> ::dp::sink::Sink {
@@ -113,8 +122,8 @@ fn new_sink() -> ::dp::sink::Sink {
 }
 
 impl Traffic {
-    pub fn new(seed: u64, burst: bool) -> Traffic {
-        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0 }
+    pub fn new(seed: u64, burst: bool, inflight: usize) -> Traffic {
+        Traffic { active: vec![], seed, ok: [0; 3], bad: 0, pkts: 0, burst, aux_replies: 0, ptm: 0, inflight, max_inflight: 0 }
     }
 
     pub fn start(&mut self, t: Ps, plan: Plan) {
@@ -132,6 +141,8 @@ impl Traffic {
             sink: new_sink(),
             fault_done: false,
             window: 145_000_000,
+            itp_sent: 0,
+            itp_next: t + 30 * US,
         });
     }
 
@@ -140,7 +151,7 @@ impl Traffic {
     }
 
     pub fn counters(&self) -> String {
-        format!("pcie_ok={} usb3_ok={} dp_ok={} bad={} tun_pkts={} aux_replies={}", self.ok[0], self.ok[1], self.ok[2], self.bad, self.pkts, self.aux_replies)
+        format!("pcie_ok={} usb3_ok={} dp_ok={} bad={} tun_pkts={} aux_replies={} ptm={}", self.ok[0], self.ok[1], self.ok[2], self.bad, self.pkts, self.aux_replies, self.ptm)
     }
 
     /// A packet arrived at stream `stream`; returns packets to send in reply (the DP sink's AUX replies).
@@ -201,8 +212,26 @@ impl Traffic {
                     }
                     continue;
                 }
-                // the Protocol Adapter of the reference Router has no back pressure on its stream port and its packet slots are finite: keep a few packets in flight per direction
-                if a.sent[d] >= a.plan.count || t < a.next_t[d] || a.expect[d].len() >= MAX_INFLIGHT {
+                if a.plan.kind == Kind::Usb3 && d == 0 && a.itp_sent < ITP_N && t >= a.itp_next && a.expect[0].len() < self.inflight {
+                    // the Downstream USB3 Adapter Layer sends an ITP every 125 us with the Host Router Time as TMU Time Capture (9.1.1.7); faults 14 / 15 spoil the fourth one
+                    let e = a.plan.dirs[0].clone();
+                    let ns = t / 1000;
+                    let cap = match (a.plan.fault, a.itp_sent) {
+                        (14, 3) => ns + 5000,
+                        (15, 3) => 0,
+                        _ => ns,
+                    };
+                    let p = u3::itp_packet(e.src_hop, false, a.itp_sent & 0x7ff_ffff, 0, Lcw::default(), cap);
+                    let (p, w) = remap(p, e.dst_hop);
+                    sends.push((e.src, p.to_dws()));
+                    a.expect[0].push_back(w);
+                    self.pkts += 1;
+                    a.itp_sent += 1;
+                    a.itp_next = t.max(a.itp_next) + 125 * US;
+                }
+                // the Protocol Adapter's stream port has back pressure (`rx_rdy`, the OutQ holds a packet until the Router is ready): the packets in flight are bounded by the plusarg
+                // and, on a flow controlled Path, by the credits
+                if a.sent[d] >= a.plan.count || t < a.next_t[d] || a.expect[d].len() >= self.inflight {
                     continue;
                 }
                 let e = a.plan.dirs[d].clone();
@@ -210,11 +239,12 @@ impl Traffic {
                 let at = match a.plan.fault {
                     12 => 6,
                     13 => 1,
+                    16 | 17 => 4,
                     _ => 2,
                 };
                 let want_dir = match a.plan.fault {
                     9 | 10 => 1,
-                    11..=13 => 0,
+                    11..=13 | 16 | 17 => 0,
                     _ => d,
                 };
                 let fault = if a.plan.fault != 0 && !a.fault_done && n == at && d == want_dir { a.plan.fault } else { 0 };
@@ -223,8 +253,12 @@ impl Traffic {
                 }
                 let pkts = gen_packets(a.plan.kind, d, &e, &mut a.rng, &mut a.seq[d], &mut a.window, fault);
                 for (p, want) in pkts {
+                    if a.plan.kind == Kind::Pcie && matches!(ptm::classify(&p.payload), Some(Ok(ptm::Msg::ResponseD { .. }))) {
+                        self.ptm += 1;
+                    }
                     sends.push((e.src, p.to_dws()));
                     a.expect[d].push_back(want);
+                    self.max_inflight = self.max_inflight.max(a.expect[d].len());
                     self.pkts += 1;
                 }
                 a.sent[d] += 1;
@@ -236,7 +270,7 @@ impl Traffic {
     pub fn take_done(&mut self) -> Vec<u32> {
         let mut v = vec![];
         for a in self.active.iter_mut() {
-            let all = (0..a.plan.dirs.len()).all(|d| a.sent[d] >= (if d == 2 && a.plan.kind == Kind::Dp { 1 } else { a.plan.count }) && a.expect[d].is_empty());
+            let all = (0..a.plan.dirs.len()).all(|d| a.sent[d] >= (if d == 2 && a.plan.kind == Kind::Dp { 1 } else { a.plan.count }) && a.expect[d].is_empty()) && (a.plan.kind != Kind::Usb3 || a.itp_sent >= ITP_N);
             if all && !a.signalled {
                 a.signalled = true;
                 v.push(a.plan.id);
@@ -256,6 +290,26 @@ fn remap(p: Tlp, dst_hop: u8) -> (Tlp, Tlp) {
 fn gen_packets(kind: Kind, d: usize, e: &PathEnds, rng: &mut Rng, seq: &mut u16, window: &mut u32, fault: u32) -> Vec<(Tlp, Tlp)> {
     let mut out: Vec<(Tlp, Tlp)> = vec![];
     match kind {
+        Kind::Pcie if *seq % 8 == 5 => {
+            // a PTM exchange (11.2.4): the device asks (PTM Request), the Parameter Generator answers (PTM ResponseD with the TMU_to_PTM Parameters)
+            if d == 0 {
+                let tmu0 = 5_000_000 + *seq as u64 * 1_000;
+                let tmu1 = tmu0 + 8_000_000;
+                let f = |t: u64| t + 777 + t / 40_000;
+                let mut params = ptm::params(tmu0, f(tmu0), tmu1, f(tmu1)).expect("PTM samples");
+                if fault == 16 {
+                    params.a = 0;
+                }
+                let mut p = ptm::response_d(e.src_hop, *seq & 0xfff, 0x5620, 0, &params);
+                if fault == 17 {
+                    p.payload[25] ^= 1;
+                }
+                out.push(remap(p, e.dst_hop));
+            } else {
+                out.push(remap(ptm::request(e.src_hop, *seq & 0xfff, 0x5620, 0), e.dst_hop));
+            }
+            *seq = seq.wrapping_add(1);
+        }
         Kind::Pcie => {
             let pick = rng.below(4);
             let dllps: Vec<[u8; 4]> = (0..(rng.below(2)) as usize + usize::from(pick == 1)).map(|i| [0x00, 0, 0, (*seq as u8).wrapping_add(i as u8)]).collect();
@@ -268,12 +322,12 @@ fn gen_packets(kind: Kind, d: usize, e: &PathEnds, rng: &mut Rng, seq: &mut u16,
             let mut pk = pcie::encapsulate(e.src_hop, &dllps, tlp);
             match fault {
                 1 => {
-                    // the CHK of the first TLP Pre-Header (bit 15 of its DW); a DLLP-only packet gets a DLLP CRC error instead (the generator then takes the TLP path)
+                    // CHK[4] (bit 0 of B1) of the first TLP Pre-Header; a DLLP-only packet gets a DLLP CRC error instead (the generator then takes the TLP path)
                     let at = dllps.len() * 8 + 1;
                     if pick == 1 || at + 1 >= pk[0].payload.len() {
                         pk[0].payload[3] ^= 0x80;
                     } else {
-                        pk[0].payload[at] ^= 0x80;
+                        pk[0].payload[at] ^= 0x01;
                     }
                 }
                 2 => {

@@ -46,6 +46,16 @@ fn hec_corrects_every_single_bit_error_and_flags_every_double_bit_error() {
 }
 
 #[test]
+fn pcie_tlp_pre_header_and_lcrc_of_figure_11_8() {
+    // Figure 11-8 (PTM ResponseD): payload bytes B0.. of the Tunneled Packet, the TLP of 4 DWs of header and one DW of data, Sequence Number 01Bh
+    let dws = [0x7400_0001u32, 0x5620_0053, 0xf244_e909, 0xfd97_7e03, 0x5df5_1a80];
+    let want = [0xf0u8, 0x05, 0x70, 0x1b, 0x74, 0, 0, 1, 0x56, 0x20, 0, 0x53, 0xf2, 0x44, 0xe9, 0x09, 0xfd, 0x97, 0x7e, 0x03, 0x5d, 0xf5, 0x1a, 0x80, 0xeb, 0x5d, 0xe2, 0x5a];
+    assert_eq!(usb4::pcie::tlp_bytes(&dws, 0x01b), want);
+    // Figure 11-2: the DLLP Pre-Header 0FACh is B0 = 0Fh, B1 = ACh
+    assert_eq!(&usb4::pcie::dllp_bytes([1, 2, 3, 4])[..2], &[0x0f, 0xac]);
+}
+
+#[test]
 fn ecc_corrects_every_single_bit_error_and_flags_every_double_bit_error() {
     let w = with_ecc(0x8000_6a00);
     assert_eq!(fix_ecc(w), Fix::Clean(w));

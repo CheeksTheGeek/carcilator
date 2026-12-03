@@ -35,6 +35,210 @@ fn default_router_and_adapter_configuration_spaces() {
 }
 
 #[test]
+fn usb3_bandwidth_negotiation_follows_figures_9_12_and_9_13() {
+    use usb4::cfg::usb3;
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    // nothing is allocated: the Host Controller consumes nothing
+    let (c1, c2) = cm.negotiate_usb3_bw(200, 400, 0).unwrap();
+    assert_eq!(c1, (0, 0), "{:?}", cm.log);
+    assert_eq!(c2, (200, 400), "the Host Controller consumes what it needs up to the allocation");
+    let (c1, c2) = cm.negotiate_usb3_bw(1000, 1000, 1).unwrap();
+    assert_eq!(c1, (200, 400), "Consumed Bandwidth is stable while the Ack bit is 1");
+    assert_eq!(c2, (300, 500));
+    // the Host Router's Adapter: Allocated Bandwidth and Scale stuck, the Ack bit cleared
+    let a = *cm.routers[0].adapters_of(usb4::cfg::Kind::Usb3GxDown).first().unwrap();
+    let r = &cm.io.routers[0].adapters[a as usize].cs;
+    assert_eq!(r.peek(adp::CAPS + usb3::CS_1) & usb3::HCA, 0);
+    assert_eq!(r.peek(adp::CAPS + usb3::CS_2) & usb3::BW_MASK, 1000 | (1000 << 12));
+    assert_eq!(r.peek(adp::CAPS + usb3::CS_3) & 0x3f, 1);
+    // a Device Router's bandwidth fields are hardwired to 0
+    let dev = cm.io.routers[1].adapters.iter().find(|x| x.kind == usb4::cfg::Kind::Usb3GxUp).unwrap();
+    assert_eq!(dev.cs.acc[adp::CAPS + usb3::CS_2].rw, 0);
+    assert_eq!(dev.cs.acc[adp::CAPS + usb3::CS_3].rw, 0);
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    assert!(c.viol.is_empty(), "{:?}", c.viol.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+}
+
+#[test]
+fn time_posting_updates_the_local_time_immediately_or_when_the_host_router_time_arrives() {
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    let day15: u64 = 15 * 24 * 3600 * 1_000_000_000;
+    // CTS Time Posting #1: Post Time 1 posts at once
+    let lt = cm.post_time(1, day15, 1, 50 * MS).unwrap();
+    assert!(lt >= day15 && lt < day15 + 1_000_000, "LocalTime {lt}");
+    // CTS Time Posting #3 scaled: 3 ms ahead of the Host Router Time
+    let hr = cm.read_local_time(0).unwrap();
+    let t0 = cm.io.now;
+    let lt = cm.post_time(1, 7 * day15, hr + 3_000_000, 50 * MS).unwrap();
+    let took = cm.io.now - t0;
+    assert!(took >= 2_900_000_000, "posting came {} ns after the request, before the Post Time", took / 1000);
+    assert!(lt >= 7 * day15 && lt < 7 * day15 + 1_000_000, "LocalTime {lt}");
+    // the Host Router itself can be posted
+    let lt0 = cm.post_time(0, 3 * day15, 1, 50 * MS).unwrap();
+    assert!(lt0 >= 3 * day15);
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    assert!(c.viol.is_empty(), "{:?}", c.viol.iter().map(|v| (v.rule.id(), v.msg.clone())).collect::<Vec<_>>());
+    assert!(!c.rules().contains(&usb4::Rule::PostLate));
+}
+
+fn wake_session(enable: bool, wake_ignored: bool, wake_always: bool) -> Vec<usb4::Rule> {
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    let path = cm.routers[1].path.clone();
+    let cs5 = cm.read(&path, Cs::Router, 0, rtr::CS_5 as u16, 1).unwrap()[0];
+    cm.write(&path, Cs::Router, 0, rtr::CS_5 as u16, &[if enable { cs5 | 0x10 } else { cs5 & !0x10 }]).unwrap();
+    cm.io.routers[1].wake_ignored = wake_ignored;
+    cm.io.routers[1].wake_always = wake_always;
+    cm.io.pcie_wake(1);
+    cm.pump(4 * MS);
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    c.rules().into_iter().collect()
+}
+
+#[test]
+fn pcie_wake_in_the_enumerated_state_sends_a_notification_when_enabled_and_awake() {
+    assert_eq!(wake_session(true, false, false), vec![]);
+    assert_eq!(wake_session(false, false, false), vec![], "the bit is 0: the wake is ignored");
+    assert_eq!(wake_session(true, true, false), vec![usb4::Rule::WakeSent]);
+    assert_eq!(wake_session(false, false, true), vec![usb4::Rule::WakeAllowed]);
+}
+
+fn dp_session(fault: u8, dr_early: bool, silent: bool) -> (Vec<(u8, u8, u32)>, Vec<usb4::Rule>) {
+    let mut h = RouterSpec::host(1);
+    h.dp_in = 2;
+    let mut d = Domain::new(h);
+    let mut s1 = RouterSpec::device(0);
+    s1.dp_out = 2;
+    s1.drom = Drom::sample().encode();
+    let hd = d.routers[0].dfp_lane0();
+    d.plug(0, hd[0], s1);
+    d.run_for(2 * MS);
+    let mut cm = Cm::new(d);
+    cm.bw_fault = fault;
+    cm.enumerate_domain().unwrap();
+    let ins = cm.routers[0].adapters_of(usb4::cfg::Kind::DpIn);
+    for a in &ins {
+        cm.io.routers[0].adapters[*a as usize].link_up = true; // a DP source is plugged
+    }
+    cm.setup_dp_n(1, 0, 0).unwrap();
+    cm.setup_dp_n(1, 1, 1).unwrap();
+    let mut pol = usb4::cm::DpBwPolicy::new(30);
+    cm.dp_bw_init(&mut pol).unwrap();
+    cm.io.routers[0].dp_dr_early = dr_early;
+    cm.io.routers[0].dp_bw_silent = silent;
+    let mut got = vec![];
+    for (i, units) in [(0usize, 0u8), (0, 18), (1, 0), (1, 20), (0, 10), (1, 20)] {
+        if units == 0 {
+            cm.io.dptx_enable(0, ins[i]);
+        } else {
+            cm.io.dptx_request(0, ins[i], units);
+        }
+        if let Some(r) = cm.dp_bw_serve(&mut pol, 5 * MS).unwrap() {
+            got.push(r);
+        }
+    }
+    let mut c = usb4::chk::Checker::new();
+    c.dp_capacity(30);
+    cm.io.replay(&mut c);
+    (got, c.rules().into_iter().collect())
+}
+
+#[test]
+fn dp_bw_allocation_shares_the_bandwidth_of_two_tunnels_and_follows_the_handshake() {
+    let (got, rules) = dp_session(0, false, false);
+    // enable, 18 of 30 granted, enable, 20 asked with 12 left, 10 asked (released to 10), 20 asked with 20 left
+    assert_eq!(got, vec![(6, 0, 0), (6, 18, 18), (7, 0, 0), (7, 20, 12), (6, 10, 10), (7, 20, 20)]);
+    assert_eq!(rules, vec![]);
+}
+
+#[test]
+fn dp_bw_defects_are_told_apart() {
+    assert_eq!(dp_session(3, false, false).1, vec![usb4::Rule::DpBwAlloc], "an Estimated BW 4 too low: the Allocated BW is above it");
+    assert_eq!(dp_session(4, false, false).1, vec![usb4::Rule::DpBwShared], "an Estimated BW that ignores the other tunnels");
+    assert_eq!(dp_session(5, false, false).1, vec![usb4::Rule::DpBwHandshake], "CM Ack cleared without waiting for DPTX Req = 0");
+    assert_eq!(dp_session(0, true, false).1, vec![usb4::Rule::DpBwHandshake], "DPTX Req cleared before CM Ack");
+}
+
+#[test]
+fn a_dp_in_adapter_that_sends_no_notification_is_late() {
+    let mut h = RouterSpec::host(1);
+    h.dp_in = 1;
+    let mut d = Domain::new(h);
+    let mut s1 = RouterSpec::device(0);
+    s1.drom = Drom::sample().encode();
+    let hd = d.routers[0].dfp_lane0();
+    d.plug(0, hd[0], s1);
+    d.run_for(2 * MS);
+    let mut cm = Cm::new(d);
+    cm.enumerate_domain().unwrap();
+    let ins = cm.routers[0].adapters_of(usb4::cfg::Kind::DpIn);
+    cm.io.routers[0].dp_bw_silent = true;
+    cm.io.dptx_request(0, ins[0], 5);
+    cm.pump(4 * MS);
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    assert_eq!(c.rules().into_iter().collect::<Vec<_>>(), vec![usb4::Rule::DpBwNotify]);
+}
+
+#[test]
+fn time_posting_10_seconds_ahead_completes_between_8_and_12_seconds_as_in_cts_time_posting_3() {
+    use usb4::router::US;
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    cm.io.step = 100 * US;
+    let day15: u64 = 15 * 24 * 3600 * 1_000_000_000;
+    let hr = cm.read_local_time(0).unwrap();
+    let t0 = cm.io.now;
+    let lt = cm.post_time(1, day15, hr + 10_000_000_000, 12_000 * MS).unwrap();
+    let took = cm.io.now - t0;
+    assert!((8_000 * MS..=12_000 * MS).contains(&took), "posting took {} ms", took / MS);
+    assert!(lt >= day15 && lt < day15 + 100_000_000, "LocalTime {lt}");
+    // (the wire history is not replayed: with steps of 100 us a Response is seen up to 300 us after the Router latched the time, beyond the checker's observation skew)
+}
+
+#[test]
+fn a_host_router_reset_returns_the_router_to_uninitialized_plugged_and_keeps_the_link_speed_settings() {
+    use usb4::cfg::{lane, port};
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    let dfp = cm.io.routers[0].dfp_lane0()[0] as usize;
+    // the Connection Manager writes a Target Link Speed and clears Request RS-FEC Gen 2
+    let path: Vec<u8> = vec![];
+    let lane_cs1 = (adp::CAPS + lane::CS_1) as u16;
+    let v = cm.read(&path, Cs::Adapter, dfp as u8, lane_cs1, 1).unwrap()[0];
+    cm.write(&path, Cs::Adapter, dfp as u8, lane_cs1, &[(v & !0xf) | 0x2]).unwrap();
+    let port_cs19 = (adp::CAPS + lane::LEN + usb4::cfg::tmua::LEN + port::CS_19) as u16;
+    let p = cm.read(&path, Cs::Adapter, dfp as u8, port_cs19, 1).unwrap()[0];
+    cm.write(&path, Cs::Adapter, dfp as u8, port_cs19, &[p & !port::RS2]).unwrap();
+    let (tls, rs) = (cm.io.routers[0].adapters[dfp].cs.peek(adp::CAPS + lane::CS_1) & 0xf, cm.io.routers[0].adapters[dfp].cs.peek(port_cs19 as usize) & (port::RS2 | port::RS3));
+    assert_eq!(tls, 2);
+    cm.io.routers[0].host_router_reset();
+    let r = &cm.io.routers[0];
+    assert!(!r.topo_valid(), "the TopologyID Valid bit is 0 again (6.10#6)");
+    assert_eq!(r.state, usb4::router::Rstate::UninitPlugged);
+    assert_eq!(r.adapters[dfp].cs.peek(adp::CAPS + lane::CS_1) & 0xf, tls, "Target Link Speed is kept");
+    assert_eq!(r.adapters[dfp].cs.peek(port_cs19 as usize) & (port::RS2 | port::RS3), rs, "Request RS-FEC Gen 2 / Gen 3 are kept");
+    assert!(r.adapters[dfp].locked(), "a Downstream Facing Port is locked again");
+}
+
+#[test]
+fn a_router_that_applies_time_posting_at_once_is_early() {
+    let mut cm = chain(1);
+    cm.enumerate_domain().unwrap();
+    cm.io.routers[1].post_early = true;
+    let hr = cm.read_local_time(0).unwrap();
+    cm.post_time(1, 1_000_000, hr + 200_000_000, 50 * MS).unwrap();
+    let mut c = usb4::chk::Checker::new();
+    cm.io.replay(&mut c);
+    assert_eq!(c.rules().into_iter().collect::<Vec<_>>(), vec![usb4::Rule::PostArm]);
+}
+
+#[test]
 fn path_zero_only_takes_counter_fields() {
     let mut ps = usb4::cfg::PathSpace::new(usb4::cfg::Kind::Lane { upstream: true, lane1: false }, 31);
     let before = ps.read(0).unwrap();

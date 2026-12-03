@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 use usb4::Rule;
-use usb4::cfg::{PathEntry, adp, rtr};
+use usb4::cfg::{Kind, PathEntry, adp, rtr, tmur};
+use usb4::cfg::usb3 as usb3c;
+use usb4::cfg::dpa as dpc;
 use usb4::chk::Proto;
 use usb4::chk_proto::TsKind;
 use usb4::drom::{self, Drom};
@@ -422,6 +424,125 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             b[12] = 1;
             w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &b));
         }
+        DpBwNotify => {
+            w.c.dptx_event(w.t, 0, 6, usb4::chk_ext::DptxEvent::Request(5));
+            w.step(3_000);
+            w.c.advance(w.t);
+        }
+        DpBwAlloc => {
+            w.adp_kind(&[], 6, Kind::DpIn, 1);
+            w.adp_write(&[], 6, (adp::CAPS + dpc::CS_2) as u16, vec![5 << 24], 2);
+            w.adp_write(&[], 6, (adp::CAPS + dpc::STATUS) as u16, vec![6 << 24], 3);
+        }
+        DpBwHandshake => {
+            w.adp_kind(&[], 6, Kind::DpIn, 1);
+            w.adp_write(&[], 6, (adp::CAPS + dpc::CS_2) as u16, vec![dpc::ACK], 2);
+        }
+        DpBwShared => {
+            w.c.dp_capacity(10);
+            for (i, a) in [6u8, 7].into_iter().enumerate() {
+                w.adp_kind(&[], a, Kind::DpIn, 1 + i as u8);
+                w.adp_write(&[], a, (adp::CAPS + dpc::CS_2) as u16, vec![20 << 24], 2);
+                w.adp_write(&[], a, (adp::CAPS + dpc::STATUS) as u16, vec![6 << 24], 3);
+            }
+        }
+        WakeAllowed => {
+            w.enumerate(&[], 9, 12);
+            w.c.wake_event(w.t, 0);
+            w.hi(Dir::Up, &Ctrl { route: Route { cm: true, rsvd: 0, topo: 0 }, body: Body::Notif { code: ev::PCIE_WAKE, info: 0, sq: false, pg: 0 } });
+        }
+        WakeSent => {
+            w.enumerate(&[], 9, 12);
+            w.write_router(&[], rtr::CS_5 as u16, vec![0x10], 5);
+            w.c.wake_event(w.t, 0);
+            w.step(3_000);
+            w.c.advance(w.t);
+        }
+        PtmFormat | PtmParams | PtmEcho | PtmSilent => {
+            use usb4::chk_ext::PtmRole;
+            use usb4::ptm::{self, Params};
+            let good = Params { a: 0x801a_f55d, b: -1_234_567_890_123 };
+            w.c.declare_path(0, Dir::Down, 9, Proto::Pcie);
+            match r {
+                PtmFormat => {
+                    let mut p = ptm::response_d(9, 0x1b, 0x5620, 0, &good);
+                    p.payload[25] ^= 1;
+                    w.pkt(Dir::Down, &p);
+                }
+                PtmParams => w.pkt(Dir::Down, &ptm::response_d(9, 0x1b, 0x5620, 0, &Params { a: 0, b: 5 })),
+                PtmEcho => {
+                    w.c.declare_path(0, Dir::Down, 12, Proto::Pcie);
+                    w.c.ptm_declare(0, Dir::Down, 9, PtmRole::Consumer { router: 1, from: (0, Dir::Down, 12) });
+                    w.pkt(Dir::Down, &ptm::response_d(12, 1, 0x5620, 0, &good));
+                    w.pkt(Dir::Down, &ptm::response_d(9, 2, 0x5620, 0, &Params { a: good.a + 1, b: good.b }));
+                }
+                _ => {
+                    w.enumerate(&[], 9, 12);
+                    w.c.ptm_declare(0, Dir::Down, 9, PtmRole::Generator { router: 0 });
+                    w.write_router(&[], (rtr::TMU_CAP + tmur::CS_0) as u16, vec![tmur::TD], 5);
+                    w.pkt(Dir::Down, &ptm::response_d(9, 3, 0x5620, 0, &good));
+                }
+            }
+        }
+        PostNeedsTd => {
+            w.enumerate(&[], 9, 12);
+            w.write_router(&[], (rtr::TMU_CAP + tmur::POST_TIME_LOW + 1) as u16, vec![0], 5);
+        }
+        PostArm => {
+            w.enumerate(&[], 9, 12);
+            w.write_router(&[], (rtr::TMU_CAP + tmur::POST_TIME_LOW) as u16, vec![5], 5);
+            w.router_read(&[], (rtr::TMU_CAP + tmur::POST_TIME_LOW) as u16, vec![0, 0], 6);
+        }
+        PostValue => {
+            w.enumerate(&[], 9, 12);
+            let b = rtr::TMU_CAP;
+            w.write_router(&[], (b + tmur::CS_0) as u16, vec![tmur::TD | 0x0320_0000], 5);
+            w.write_router(&[], (b + tmur::POST_LOCAL_LOW) as u16, vec![1_000_000, 0], 6);
+            w.write_router(&[], (b + tmur::POST_TIME_LOW) as u16, vec![1, 0], 7);
+            w.router_read(&[], (b + tmur::POST_TIME_LOW) as u16, vec![0, 0], 8);
+            w.router_read(&[], (b + tmur::LOCAL_LOW) as u16, vec![500 << 16, 0, 0], 9);
+        }
+        PostLate => {
+            w.enumerate(&[], 9, 12);
+            w.unlock(&[], 1);
+            w.enumerate(&[1], 9, 12);
+            let b = rtr::TMU_CAP;
+            // the Host Router Time is read, then Time Posting of the Device Router 1 ns ahead is activated and never completes
+            w.router_read(&[], (b + tmur::LOCAL_LOW) as u16, vec![10_000_000 << 16, (10_000_000u64 >> 16) as u32, 0], 5);
+            w.write_router(&[1], (b + tmur::CS_0) as u16, vec![tmur::TD | 0x0320_0000], 6);
+            w.write_router(&[1], (b + tmur::POST_LOCAL_LOW) as u16, vec![1_000_000, 0], 7);
+            w.write_router(&[1], (b + tmur::POST_TIME_LOW) as u16, vec![10_000_001, 0], 8);
+            w.step(3_000_000);
+            w.router_read(&[1], (b + tmur::POST_TIME_LOW) as u16, vec![10_000_001, 0], 9);
+        }
+        HcaTime => {
+            w.adp_kind(&[], 5, Kind::Usb3GxDown, 1);
+            w.adp_write(&[], 5, (adp::CAPS + usb3c::CS_2) as u16, vec![usb3c::CMR], 2);
+            w.step(150_000);
+            w.adp_read(&[], 5, (adp::CAPS + usb3c::CS_1) as u16, vec![0], 3);
+        }
+        HcaFollows => {
+            w.adp_kind(&[], 5, Kind::Usb3GxDown, 1);
+            w.adp_read(&[], 5, (adp::CAPS + usb3c::CS_1) as u16, vec![usb3c::HCA], 2);
+        }
+        BwCmAccess => {
+            w.adp_kind(&[], 5, Kind::Usb3GxDown, 1);
+            w.adp_read(&[], 5, (adp::CAPS + usb3c::CS_1) as u16, vec![0], 2);
+            w.adp_write(&[], 5, (adp::CAPS + usb3c::CS_2) as u16, vec![0x00_0100], 3);
+        }
+        BwConsumed => {
+            w.adp_kind(&[], 5, Kind::Usb3GxDown, 1);
+            w.adp_read(&[], 5, (adp::CAPS + usb3c::CS_1) as u16, vec![0x00_0200, 0x00_0100], 2);
+        }
+        ItpFormat => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Usb3);
+            w.pkt(Dir::Down, &usb3::itp_packet(9, false, 5, 0, ::usb3::hdr::Lcw::default(), 0));
+        }
+        ItpInterval => {
+            w.c.declare_path(0, Dir::Down, 9, Proto::Usb3);
+            w.pkt(Dir::Down, &usb3::itp_packet(9, false, 5, 0, ::usb3::hdr::Lcw::default(), 1_000_000));
+            w.pkt(Dir::Down, &usb3::itp_packet(9, false, 6, 0, ::usb3::hdr::Lcw::default(), 1_126_001));
+        }
         DpPdf => {
             w.c.declare_path(0, Dir::Down, 9, Proto::DpAux);
             w.pkt(Dir::Down, &Tlp::tunneled(5, 9, &[0u8; 8]));
@@ -471,6 +592,72 @@ fn neg(r: Rule) -> BTreeSet<Rule> {
             w.pkt(Dir::Down, &Tlp::tunneled(3, 9, &[1, 2, 3, 4]));
             w.pkt(Dir::Down, &nhi::e2e_packet(9, 5, true));
         }
+        NhiReadBack | NhiIndexReset | NhiStatus | NhiIrq | NhiThrottle | NhiVacancy | NhiReset | NhiCaps | NhiReserved => {
+            use usb4::nhi_regs::{self as nr, NhiRegs};
+            let mut h = NhiRegs::new(8, true);
+            w.c.nhi_declare(8, true);
+            h.fault = match r {
+                NhiReadBack => 2,
+                NhiIndexReset => 1,
+                NhiStatus => 3,
+                NhiIrq => 4,
+                NhiThrottle => 5,
+                NhiVacancy => 6,
+                NhiReset => 7,
+                NhiCaps => 8,
+                _ => 9,
+            };
+            match r {
+                NhiReadBack => {
+                    w.nhi_wr(&mut h, nr::ITR, 0x0100);
+                    w.nhi_rd(&mut h, nr::ITR);
+                }
+                NhiIndexReset => {
+                    w.nhi_wr(&mut h, nr::TX_BASE + 12, 16);
+                    w.nhi_wr(&mut h, nr::TX_BASE + 8, 3 << 16);
+                    w.nhi_wr(&mut h, nr::TX_BASE, 0x1000);
+                    w.nhi_rd(&mut h, nr::TX_BASE + 8);
+                }
+                NhiStatus => {
+                    w.nhi_wr(&mut h, nr::ISS, 1);
+                    w.nhi_rd(&mut h, nr::ISR);
+                }
+                NhiIrq => {
+                    w.nhi_wr(&mut h, nr::ISS, 1);
+                    w.nhi_wait(&mut h, 5);
+                }
+                NhiThrottle => {
+                    w.nhi_wr(&mut h, nr::ITR, 100);
+                    w.nhi_wr(&mut h, nr::IMS, 1);
+                    w.nhi_wr(&mut h, nr::ISS, 1);
+                    w.nhi_wait(&mut h, 1);
+                    w.nhi_wait(&mut h, 1);
+                }
+                NhiVacancy => {
+                    w.nhi_wr(&mut h, nr::RX_BASE + 12, 16);
+                    w.nhi_wr(&mut h, nr::RX_CTRL, nr::RC_VALID | nr::RC_RAW);
+                    w.nhi_wr(&mut h, nr::RX_BASE + 8, 8);
+                    w.nhi_wr(&mut h, nr::RRVC, 4);
+                    w.nhi_rd(&mut h, nr::RX_BASE + 8);
+                    w.nhi_rd(&mut h, nr::RRVS);
+                }
+                NhiReset => {
+                    w.nhi_wr(&mut h, nr::HRR, 1);
+                    w.step(600_000);
+                    w.nhi_rd(&mut h, nr::HRR);
+                }
+                NhiCaps => {
+                    w.nhi_rd(&mut h, nr::CAPS);
+                }
+                _ => {
+                    w.nhi_wr(&mut h, nr::TX_BASE + 12, 16);
+                    w.nhi_wr(&mut h, nr::TX_BASE + 8, 5);
+                    w.nhi_rd(&mut h, nr::TX_BASE + 8);
+                }
+            }
+        }
+        DvsecHeader => w.c.dvsec(w.t, &usb4::dvsec::Dvsec { next: 0, vendor: 0x1234, port_type: 0, attrs: 0 }.dws()),
+        DvsecAttrs => w.c.dvsec(w.t, &usb4::dvsec::Dvsec { next: 0, vendor: 0x8086, port_type: 3, attrs: 0 }.dws()),
         IdsHeader => {
             let mut p = ids::IdPacket::new(false, host, 1, ids::ty::UUID_REQ, vec![]);
             p.size_override = Some(9);

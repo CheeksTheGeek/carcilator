@@ -118,3 +118,48 @@ pub fn gent_hdr_ok(b: &[u8]) -> (bool, bool) {
     let tt_ok = !((is_tp || is_dp) && tt == 0b101);
     (crc_zero, tt_ok)
 }
+
+/// Length of an ITP Tunneled Packet payload: the framed Isochronous Timestamp Packet (Gen X: 4 framing symbols and 16 bytes) or the 16 byte packet (Gen T), and the 8 byte TMU Time
+/// Capture field (Figures 9-5, 9-6: Length 1Ch / 18h).
+pub const fn itp_len(gen_t: bool) -> usize {
+    if gen_t { 24 } else { 28 }
+}
+
+/// An ITP Tunneled Packet (9.1.1.7): PDF 3, the ITP header packet (`ts` the 27 bit Isochronous Timestamp, `delta` its 14 bit correction field) and the TMU Time Capture in ns, least
+/// significant byte first.
+pub fn itp_packet(hop: u8, gen_t: bool, ts: u32, delta: u16, lcw: Lcw, capture_ns: u64) -> Tlp {
+    let hp = Pkt::Itp { ts, corr: delta };
+    let mut b = if gen_t { hp_gent(&hp, lcw) } else { framed_hp_genx(&hp, lcw) };
+    b.extend_from_slice(&capture_ns.to_le_bytes());
+    Tlp::tunneled(PDF_TP, hop, &b)
+}
+
+/// What a PDF 3 packet's payload says when it carries an ITP header packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItpInfo {
+    /// The payload has the length of Figures 9-5 / 9-6.
+    pub len_ok: bool,
+    /// The TMU Time Capture field (0 when the packet is too short to hold it).
+    pub capture: u64,
+    /// The correction (Delta) field of the ITP.
+    pub delta: u16,
+}
+
+/// `Some` when the PDF 3 payload is an Isochronous Timestamp Packet (header packet type 01100b after the Gen X framing).
+pub fn itp_info(payload: &[u8], gen_t: bool) -> Option<ItpInfo> {
+    let off = if gen_t { 0 } else { 4 };
+    if !gen_t && payload.len() >= 4 && payload[..4] != [SHP, SHP, SHP, EPF] {
+        return None;
+    }
+    if payload.len() < off + 8 {
+        return None;
+    }
+    let dw0 = u32::from_le_bytes([payload[off], payload[off + 1], payload[off + 2], payload[off + 3]]);
+    if dw0 & 31 != hdr::TYPE_ITP {
+        return None;
+    }
+    let dw1 = u32::from_le_bytes([payload[off + 4], payload[off + 5], payload[off + 6], payload[off + 7]]);
+    let cap_at = off + 16;
+    let capture = if payload.len() >= cap_at + 8 { u64::from_le_bytes(payload[cap_at..cap_at + 8].try_into().unwrap()) } else { 0 };
+    Some(ItpInfo { len_ok: payload.len() == itp_len(gen_t), capture, delta: ((dw1 >> 7) & 0x3fff) as u16 })
+}

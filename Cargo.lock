@@ -22,6 +22,10 @@ name = "busmut"
 version = "0.1.0"
 
 [[package]]
+name = "ddr2"
+version = "0.1.0"
+
+[[package]]
 name = "ddr3"
 version = "0.1.0"
 

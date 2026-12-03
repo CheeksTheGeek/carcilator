@@ -770,6 +770,7 @@ pub struct HostSide {
     up_flip: bool,
     dn_flip: bool,
     up_kind: u8,
+    trace_n: u64,
     dn_kind: u8,
 }
 
@@ -779,7 +780,7 @@ impl HostSide {
         if let Some(m) = cfg.ide {
             mon.enable_ide(m);
         }
-        HostSide { port: Port::new(cfg), mon, corrupt_up: Default::default(), corrupt_dn: Default::default(), corrupt_hard_up: Default::default(), corrupt_hard_dn: Default::default(), up_hard: false, dn_hard: false, up_frames: 0, dn_frames: 0, up_beat: 0, dn_beat: 0, up_flip: false, dn_flip: false, up_kind: 0, dn_kind: 0 }
+        HostSide { port: Port::new(cfg), mon, corrupt_up: Default::default(), corrupt_dn: Default::default(), corrupt_hard_up: Default::default(), corrupt_hard_dn: Default::default(), up_hard: false, dn_hard: false, up_frames: 0, dn_frames: 0, up_beat: 0, dn_beat: 0, up_flip: false, dn_flip: false, up_kind: 0, dn_kind: 0, trace_n: 0 }
     }
 
     /// One clock: the beat the device sent; returns the beat for the device (after any corruption).
@@ -788,6 +789,10 @@ impl HostSide {
         let mut rx = rx_raw;
         if rx_raw.v {
             if rx_raw.s {
+                if std::env::var("CXL_TRACE").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| self.trace_n < n) {
+                    self.trace_n += 1;
+                    eprintln!("TR t={now} UP k={} d={:08x}", rx_raw.k, rx_raw.d);
+                }
                 self.up_beat = 0;
                 self.up_kind = rx_raw.k;
                 self.up_hard = rx_raw.k == 3 && self.corrupt_hard_up.contains(&self.up_frames);
@@ -805,6 +810,10 @@ impl HostSide {
         let raw_tx = tx;
         if tx.v {
             if tx.s {
+                if std::env::var("CXL_TRACE").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| self.trace_n < n) {
+                    self.trace_n += 1;
+                    eprintln!("TR t={now} DN k={} d={:08x}", tx.k, tx.d);
+                }
                 self.dn_beat = 0;
                 self.dn_kind = tx.k;
                 self.dn_hard = tx.k == 3 && self.corrupt_hard_dn.contains(&self.dn_frames);

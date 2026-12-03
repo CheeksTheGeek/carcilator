@@ -46,6 +46,8 @@ pub struct I3cMon {
     rd: bool,
     bcast_frame: bool,
     frame_sdr: bool,
+    /// a push-pull drive was seen in the data clocks (or the frame is a CCC): the SDR byte rules apply
+    sdr_seen: bool,
     ack: bool,
     bytes: Vec<u8>,
     last_who_dev: bool,
@@ -97,6 +99,7 @@ impl I3cMon {
             rd: false,
             bcast_frame: false,
             frame_sdr: false,
+            sdr_seen: false,
             ack: false,
             bytes: Vec::new(),
             last_who_dev: false,
@@ -286,6 +289,7 @@ impl I3cMon {
         self.bit_pos = 0;
         self.bytes.clear();
         self.frame_sdr = false;
+        self.sdr_seen = false;
         self.bcast_frame = false;
         self.ack = false;
         self.od_flagged = false;
@@ -350,6 +354,7 @@ impl I3cMon {
         let pp = self.pp_clock() || (self.rise_n > 9 && (self.d_pre.high_pp() || self.h.high_pp()));
         if self.rise_n > 9 && (self.h.high_pp() || self.d_pre.high_pp()) {
             self.frame_sdr = true;
+            self.sdr_seen = true;
         }
         let lo = if pp && self.rise_n > 9 { lim("tlow_pp_ps", 35_000) } else { lim("tlow_od_ps", 500_000) };
         self.ok();
@@ -388,6 +393,9 @@ impl I3cMon {
             if self.ack && (self.bcast_frame || self.i3c) {
                 self.frame_sdr = true;
             }
+            if self.ack && self.bcast_frame {
+                self.sdr_seen = true;
+            }
             self.sh = 0;
             self.bit_pos = 0;
             self.classify_frame(t);
@@ -410,7 +418,7 @@ impl I3cMon {
             self.v(I3cRule::D4, t, "clock after a device byte with T = 0".to_string());
             self.last_t0_dev = false;
         }
-        if self.frame_sdr {
+        if self.sdr_seen {
             self.ok();
             self.bytes.push(b);
             if from_dev {
@@ -456,7 +464,7 @@ impl I3cMon {
 
     /// Frame end at STOP (`stop`) or at a repeated START: PEC, CCC effects, STOP-required rules.
     fn end_frame(&mut self, t: Ps, stop: bool) {
-        if self.ibi_frame || !self.frame_sdr && !self.bcast_frame {
+        if self.ibi_frame || !self.sdr_seen && !self.bcast_frame {
             self.ibi_frame = false;
             return;
         }

@@ -9,7 +9,7 @@ use super::tgt::{Tgt, TgtFault};
 use super::{I3cRule, Ps, Timing};
 use crate::pmic::{Pmic, PmicKind};
 use crate::sb::{SbDev, ccc};
-use crate::spd5118::Hub;
+use crate::spd5118::{Hub, HubFault};
 use crate::ts5111::Ts5111;
 
 pub const HUB: u8 = 0x50;
@@ -27,6 +27,16 @@ pub enum Judge {
     Status,
     /// D9: after the timed reset the device answers in I2C mode with MR18 = 0
     TimedReset,
+    /// SPD5118 O7: SETAASA sets MR18[5], RSTDAA clears it
+    HubO7,
+    /// SPD5118 O8: SETHID moves the hub to the new HID address
+    HubO8,
+    /// SPD5118 O9: an NVM write wraps inside its 16-byte block and reads back unchanged
+    HubO9,
+    /// SPD5118 O10: a byte with a bad T bit is ignored and MR52[0] is set
+    HubO10,
+    /// SPD5118 O12: DEVCAP returns the hub's capability bytes
+    HubO12,
 }
 
 pub struct Scen {
@@ -40,9 +50,22 @@ pub struct Scen {
     /// die temperature of the hub (above the limit: pending interrupt)
     pub hub_temp: Option<f64>,
     pub judge: Judge,
+    /// a hub defect (the hub scenarios `HO*`)
+    pub hub_fault: Option<HubFault>,
+    /// the SPD5118 rule id a hub scenario judges
+    pub hub_rule: Option<&'static str>,
     /// a host rule the scenario violates on purpose (the error packet the device has to survive): its findings are expected
     pub injected: Option<I3cRule>,
 }
+
+/// The hub scenarios: key, SPD5118 rule id, defect name.
+pub const HUB_KEYS: &[(&str, &str, &str)] = &[
+    ("HO7", "SPD5118-O7", "no_setaasa"),
+    ("HO8", "SPD5118-O8", "no_sethid"),
+    ("HO9", "SPD5118-O9", "nvm_flip"),
+    ("HO10", "SPD5118-O10", "no_parity"),
+    ("HO12", "SPD5118-O12", "bad_devcap"),
+];
 
 /// Every key with the rule its violating form shows.
 pub const KEYS: &[(&str, Option<I3cRule>)] = &[
@@ -122,6 +145,8 @@ pub fn build(key: &str, neg: bool, q: Ps) -> Scen {
         fault: None,
         hub_temp: None,
         judge: Judge::None,
+        hub_fault: None,
+        hub_rule: None,
         injected: None,
     };
     let sdr_traffic = || {
@@ -275,6 +300,52 @@ pub fn build(key: &str, neg: bool, q: Ps) -> Scen {
             v.extend(seq::i2c_read(HUB, &[0x12], 1));
             s.ops = v;
         }
+        "HO7" | "HO8" | "HO9" | "HO10" | "HO12" => {
+            let (_, id, f) = HUB_KEYS.iter().find(|k| k.0 == key).copied().unwrap();
+            s.hub_rule = Some(id);
+            s.hub_fault = if neg { HubFault::by_name(f) } else { None };
+            let mut v = Vec::new();
+            match key {
+                "HO7" => {
+                    s.judge = Judge::HubO7;
+                    v.extend(seq::i2c_read(HUB, &[0x12], 1));
+                    v.extend(setaasa());
+                    // the pointer byte I2C-framed (not acknowledged by a hub in I3C mode, its T bit is a released line), the read ended the SDR
+                    // way (a repeated START in the T clock; a hub still in I2C mode sees a NACK there)
+                    v.extend([Op::Start, Op::Addr(HUB, false), Op::Wr(0x12), Op::Start, Op::Addr(HUB, true), Op::RdSdr(true), Op::Stop]);
+                    v.extend(seq::bcast(ccc::RSTDAA, &[], false));
+                    v.extend(seq::i2c_read(HUB, &[0x12], 1));
+                }
+                "HO8" => {
+                    s.judge = Judge::HubO8;
+                    v.extend(seq::bcast(ccc::SETHID, &[0x03], false));
+                    v.extend([Op::Start, Op::Addr(0x53, false), Op::Stop, Op::Start, Op::Addr(HUB, false), Op::Stop]);
+                }
+                "HO9" => {
+                    s.judge = Judge::HubO9;
+                    v.extend(seq::i2c_write(HUB, &[0x0B, 0x08]));
+                    let mut w = vec![0x80 | 0x0E, 0x05];
+                    w.extend((0..20u8).map(|i| 0xA0 + i));
+                    v.extend(seq::i2c_write(HUB, &w));
+                    v.push(Op::Idle(6 * MS));
+                    v.extend(seq::i2c_read(HUB, &[0x80, 0x05], 16));
+                }
+                "HO10" => {
+                    s.judge = Judge::HubO10;
+                    s.injected = Some(I3cRule::H6);
+                    v.extend(setaasa());
+                    v.extend([Op::Start, Op::Addr(HUB, false), Op::WrSdr(0x0B), Op::WrSdrBadT(0x02), Op::Stop]);
+                    v.extend(seq::sdr_read(HUB, &[0x34], 1, false));
+                    v.extend(seq::sdr_read(HUB, &[0x0B], 1, false));
+                }
+                _ => {
+                    s.judge = Judge::HubO12;
+                    v.extend(setaasa());
+                    v.extend(seq::direct_get(ccc::DEVCAP, HUB, 2, false));
+                }
+            }
+            s.ops = v;
+        }
         _ => panic!("sideband scenario `{key}` does not exist"),
     }
     s.timing = tm;
@@ -282,37 +353,72 @@ pub fn build(key: &str, neg: bool, q: Ps) -> Scen {
 }
 
 /// Judge the result list of the scoreboard rules (the pin monitor judges the others).
-pub fn judge(s: &Scen, res: &[Res]) -> Vec<(I3cRule, String)> {
+pub fn judge(s: &Scen, res: &[Res]) -> Vec<(&'static str, String)> {
     let bytes: Vec<u8> = res.iter().filter_map(|r| if let Res::Byte(b, _) = r { Some(*b) } else { None }).collect();
     let mut out = Vec::new();
     match s.judge {
         Judge::None => {}
+        Judge::HubO7 => {
+            let ok = bytes.len() >= 3 && bytes[0] & 0x20 == 0 && bytes[1] & 0x20 != 0 && bytes[2] & 0x20 == 0;
+            if !ok {
+                out.push(("SPD5118-O7", format!("MR18 read before SETAASA / after SETAASA / after RSTDAA: {bytes:02x?} (want bit 5 clear, set, clear)")));
+            }
+        }
+        Judge::HubO8 => {
+            let all: Vec<bool> = res.iter().filter_map(|r| if let Res::Ack(a) = r { Some(*a) } else { None }).collect();
+            let acks = all[all.len().saturating_sub(2)..].to_vec();
+            if acks.len() != 2 || !acks[0] || acks[1] {
+                out.push(("SPD5118-O8", format!("address acknowledges after SETHID: {acks:?} (want the new address 0x53 acknowledged, the old one not)")));
+            }
+        }
+        Judge::HubO9 => {
+            let mut want = [0u8; 16];
+            let mut p = 0x0E;
+            for i in 0..20u8 {
+                want[p] = 0xA0 + i;
+                p = (p + 1) & 15;
+            }
+            if bytes != want {
+                out.push(("SPD5118-O9", format!("NVM page read-back {bytes:02x?}, want {want:02x?}")));
+            }
+        }
+        Judge::HubO10 => {
+            // MR52 (bit 0 = parity error), MR11 (the ignored byte)
+            if bytes.len() < 2 || bytes[0] & 1 == 0 || bytes[1] != 0 {
+                out.push(("SPD5118-O10", format!("MR52 / MR11 after a byte with a bad T bit: {bytes:02x?} (want parity flag set, byte ignored)")));
+            }
+        }
+        Judge::HubO12 => {
+            if bytes != [0x03, 0x01] {
+                out.push(("SPD5118-O12", format!("DEVCAP {bytes:02x?}, want 03 01")));
+            }
+        }
         Judge::Discard => {
             // two PEC reads of two bytes + PEC: the data bytes must not change
             if bytes.len() >= 6 && bytes[0] != bytes[3] {
-                out.push((I3cRule::D6, format!("register read {:#04x} before and {:#04x} after a write with a bad PEC", bytes[0], bytes[3])));
+                out.push(("I3C-D6", format!("register read {:#04x} before and {:#04x} after a write with a bad PEC", bytes[0], bytes[3])));
             } else if bytes.len() < 6 {
-                out.push((I3cRule::D6, format!("only {} bytes read", bytes.len())));
+                out.push(("I3C-D6", format!("only {} bytes read", bytes.len())));
             }
         }
         Judge::Status => {
             if bytes.len() >= 9 {
                 let pec = |k: usize| bytes[3 * k] & 0x80 != 0;
                 if !pec(0) {
-                    out.push((I3cRule::D7, "GETSTATUS does not report the PEC error".to_string()));
+                    out.push(("I3C-D7", "GETSTATUS does not report the PEC error".to_string()));
                 } else if !pec(1) {
-                    out.push((I3cRule::D7, "GETSTATUS cleared the PEC error by itself".to_string()));
+                    out.push(("I3C-D7", "GETSTATUS cleared the PEC error by itself".to_string()));
                 }
                 if pec(2) && pec(0) {
-                    out.push((I3cRule::D7, "the PEC error survives the DEVCTRL global clear".to_string()));
+                    out.push(("I3C-D7", "the PEC error survives the DEVCTRL global clear".to_string()));
                 }
             } else {
-                out.push((I3cRule::D7, format!("only {} bytes read", bytes.len())));
+                out.push(("I3C-D7", format!("only {} bytes read", bytes.len())));
             }
         }
         Judge::TimedReset => match bytes.last() {
             Some(0) => {}
-            v => out.push((I3cRule::D9, format!("MR18 reads {v:?} after the timed reset (want 0: I2C mode, PEC and parity disable cleared)"))),
+            v => out.push(("I3C-D9", format!("MR18 reads {v:?} after the timed reset (want 0: I2C mode, PEC and parity disable cleared)"))),
         },
     }
     out
@@ -321,6 +427,7 @@ pub fn judge(s: &Scen, res: &[Res]) -> Vec<(I3cRule, String)> {
 /// A device set of the scenario (Rust-level runner): the hub (with the scenario's defect and temperature), the PMIC and the TS5111.
 pub fn add_devices(sim: &mut Sim, s: &Scen) {
     let mut hub = Hub::new(0);
+    hub.fault = s.hub_fault;
     if let Some(t) = s.hub_temp {
         hub.set_temp_c(t);
     }
@@ -336,17 +443,14 @@ pub fn add_devices(sim: &mut Sim, s: &Scen) {
 }
 
 /// Run a scenario at Rust level: the pin monitor's findings and the host's judgment, as rule IDs.
-pub fn run(key: &str, neg: bool) -> Vec<(I3cRule, String)> {
+pub fn run(key: &str, neg: bool) -> Vec<(&'static str, String)> {
     let q = 1000;
     let s = build(key, neg, q);
     let mut sim = Sim::new(s.timing, q);
     add_devices(&mut sim, &s);
     sim.ops(s.ops.clone());
     sim.run(200 * MS);
-    let mut out: Vec<(I3cRule, String)> = sim.findings().into_iter().filter(|f| Some(f.rule) != s.injected).map(|f| (f.rule, f.msg)).collect();
-    if sim.contention > 0 && !out.iter().any(|f| f.0 == I3cRule::D3) {
-        // the contention flag of the net is the same defect as the monitor's D3
-    }
+    let mut out: Vec<(&'static str, String)> = sim.findings().into_iter().filter(|f| Some(f.rule) != s.injected).map(|f| (f.rule.id(), f.msg)).collect();
     let res: Vec<Res> = sim.ctl.res.iter().map(|r| r.1.clone()).collect();
     out.extend(judge(&s, &res));
     out

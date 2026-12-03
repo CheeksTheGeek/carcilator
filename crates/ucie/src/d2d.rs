@@ -1196,7 +1196,7 @@ impl Adapter {
         let fdi_pm = if kind == RDI_L1 { ifc::L1 } else { ifc::L2 };
         match self.pm_phase {
             0 => {
-                let idle = self.txq.is_empty() && !self.s_live && self.tx.window.is_empty() && !self.ack_pending && self.nak_pending.is_none() && self.tx.replay.is_none() && self.rx_since_ack == 0;
+                let idle = self.reg_done() && self.txq.is_empty() && !self.s_live && self.tx.window.is_empty() && !self.ack_pending && self.nak_pending.is_none() && self.tx.replay.is_none() && self.rx_since_ack == 0;
                 self.quiet = if self.batch_done() && idle && phy.rdi_sts == RDI_ACTIVE { self.quiet + 1 } else { 0 };
                 if self.quiet >= PM_QUIET_TICKS {
                     self.pm_req = Some(kind);

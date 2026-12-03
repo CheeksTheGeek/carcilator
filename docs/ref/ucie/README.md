@@ -197,7 +197,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 5. Runs
 
-`tools/ucie/run_all.sh` builds 8 testbenches and runs 99 runs (64 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
+`tools/ucie/run_all.sh` builds 9 testbenches and runs 190 runs (100 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
 
 * `quick`: the reference module trains with the Rust die (sideband init, MBINIT, MBTRAIN, LINKINIT, ACTIVE), parameter exchange and FDI bring-up, then 200 payload flits each way;
   a run with bit errors injected on the line in both directions (CRC errors, Naks, replays, no data lost); the fault runs of the module (section 6 table).
@@ -209,15 +209,17 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 6. Rules and negatives
 
-`rules.md` is the catalogue (80 rules: SB 15, LT 9, PN 4, MB 9, TR 4, LN 3, AD 7, PR 2, MT 2, RD 5, FD 3). `tests/negatives.rs` has one scenario per rule whose `match` over
+`rules.md` is the catalogue (95 rules: SB 15, LT 9, PN 4, MB 8, TR 4, LN 3, AD 16, PR 2, MT 2, RD 5, FD 3, RG 4, PM 5, SH 3, ST 3, CX 4, MG 4, MX 1). `tests/negatives.rs` has one scenario per rule whose `match` over
 `Rule` is exhaustive; each must report exactly the rule's ID. Sideband / LTSM rules use a synthetic timeline, mainband rules a defect of the transmitter model (`mb::MbFlt`) in a run of two
 modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface rules synthetic samples. `tests/boundary.rs` pins the one-sided limits (gap 31 / 32 UI, 12 ms
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard
 x16 / x8 and Advanced x64 / x32 packages, strobe and continuous clock, straight and reversed boards, repair, degrade, flits with retry).
 
 Fault runs of the reference module (`+FAULT=n`, header of `ucie_die.sv`): SB 5, 6, 8, 9, 10, 2, 1, 3, 4, 11, 12, 14, 15; LT 6, 9, 3; PN 1, 3, 4, 2; MB 1, 4, 2, 3, 6, 7; TR 1 .. 4; AD 1, 2, 3, 4, 6, 7;
-PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); PM 1 .. 4 (`+UCIE_PM=1`, faults 100 .. 103); RG 1 .. 4 (faults 110 .. 113); RD 2, 3, 4; FD 2, 3, 1. Not run under Carcilator (negatives only): UC-PM5 (PMNAK retry), UC-SB15 (priority packets), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1 ..
-LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
+PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); PM 1 .. 4 (`+UCIE_PM=1`, faults 100 .. 103); RG 1 .. 4 (faults 110 .. 113); RD 2, 3, 4; FD 2, 3, 1; round 3: SH 1 .. 3 (faults 120 .. 124, `+UCIE_ADV_*`), AD 1 in Formats 5 / 6 (fault 125), ST 1 .. 3 (faults 130 .. 132, `+UCIE_MUX=1`),
+CX 1 .. 4 (faults 133 .. 137, `+UCIE_CXL=1`), LN 3 (fault 140, `+UCIE_STUCKSV=n`), RG 1 (fault 141) and MX 1 (fault 142) with `+UCIE_MBX=1`; the Management Transport rules MG 1 .. MG 4 run Rust-to-Rust
+(`mgmt` config, `+UCIE_MGFAULT=` / `+UCIE_SBFAULT=`). Not run under Carcilator (negatives only): UC-PM5 (PMNAK retry), UC-SB15 (priority packets), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1, UC-LN2 (the
+reference module has no repair; its degrade is what UC-LN3 now exercises), UC-RD1, UC-RD5.
 
 ## 7. Mutation
 
@@ -226,16 +228,20 @@ LN3 (the reference module has no repair or degrade), UC-RD1, UC-RD5.
 
 ## 8. Scope: what is not modelled, and why
 
-**Not done in this revision of the work (stated plainly, not hidden):**
+**Known gaps after round 3 (stated plainly, not hidden):**
 
-* **Stack multiplexing traffic, CXL flit mapping (68B / 256B CXL over the Adapter), Standard 256B Start Header and Latency-Optimized flit formats (Formats 4 .. 6) and the Management
-  Transport (8.1 / 8.2: management port messages, encapsulation, credits).** The model carries one stack, Streaming (and PCIe Flit Mode in the parameter resolution only), Formats 1, 2 and
-  3, and recognises Management Port Messages and Management flits only to report them (UC-MT1, UC-MT2). `chk.rs` and `d2d.rs` have no state for a second stack, a CXL protocol
-  identifier stream, the Format 4 .. 6 byte positions (3.3.4) or the 8.2 credit protocol.
-* **(done in round 3, kept for the record)** Standard Package width degrade against the SV partner. The reference module has no degrade engine and its mainband output enable is one bit per group, so it cannot tri-state
-  single lanes (rule UC-LN3 needs that); degrade is exercised between two Rust dies (`crates/ucie/tests/train.rs`, `clean.rs`, and the `advrep` / `advrev` runs for Advanced Package
-  repair under Carcilator). Width degrade between **unequal** directions is modelled for training only (the text on the width of the opposite direction, 4.5.3.3.6 step 3, was read
-  as "the Receiver follows the partner's code, the Transmitter its own"; data flows over such a link are not claimed).
+* **Items 1 .. 7 of round 3 are modelled as described in sections 3 / 4**: Sequence Number Handshake Phase, Formats 4 .. 6, stack multiplexing, CXL mapping (68B and 256B), Management
+  Transport, Standard Package width degrade against the SV module and the DVSEC mailbox / locators / 9.5.4 registers. What they do **not** cover:
+* **CXL 68B over the Adapter with L2 entry** (a stream-alignment problem between the module and the Rust die: a CRC-error burst and a replay storm, cause not found): CXL 68B runs
+  under Carcilator only with PM = 1 (L1); Rust-to-Rust covers the rest.
+* **Sideband negotiation of Management Transport** ({SBFE} / {SFES}, SB_MGMT_UP) is declared by the harness, not negotiated; **the SV module has no Management Transport** (it never
+  advertises bit 31), so those runs are Rust-to-Rust (`SELF=1`); segmentation, several ports and the vendor-defined messages are not modelled.
+* **The SV module has no PHYRETRAIN**: its Sequence Number Handshake timeout (128 flits) only stops traffic; the Retrain consequence is checked Rust-to-Rust. Enhanced Multi_Protocol,
+  Stack 1 CXL and the Latency-Optimized CXL formats beyond Table 3-9 are not modelled with the module.
+* **Standard Package degrade** is exercised for x16 -> x8 (codes 001b / 010b) only; the x4 codes of SPMW / UCIe-S x8 are not modelled by the module; MBTRAIN.REPAIR degrade between
+  the module and the Rust die is not exercised (REPAIRMB degrade is). The width of the two directions **meets** (the Transmitter takes the partner's width when its own code is all
+  lanes): this is how the text of 4.5.3.3.6 step 3 and Table 4-9 was read, the earlier "Receiver follows the partner, Transmitter its own" reading left an x16 Transmitter in front of
+  an x8 Receiver.
 * **Lane repair for Standard Package is not defined by the specification**: "In the case of x16 Standard Package modules where Lane repair is not supported, resilience against faulty
   Lanes is provided by configuring the Link to a x8 width" (4.3.7) and "For Standard Package, where no Lane repair is needed, substates are used to check functionality at lowest data
   rate and width degrade if needed" (4.5.3.3, MBINIT introduction). The model repairs only on Advanced Package and degrades only on Standard Package.
@@ -245,7 +251,7 @@ UCIe.mem (chapter 13), electrical layer (chapter 5: equalisation, Vref, deskew, 
 vocabulary but the models run only Tx-initiated point tests), sideband feature extensions (PMO, PSPT, L2SPD, MBTRAIN Stall: negotiated off), Advanced Package **clock / track / valid
 repair** (MBINIT.REPAIRCLK / REPAIRVAL run the single-round pattern check of the Standard Package flow on both packages; a failure goes to TRAINERROR, no `{REPAIRCLK apply repair}`),
 redundant sideband pair selection, runtime recalibration (4.6, TARR), the RDI stall and clock gating handshakes, Format 2 without Retry, Test flits (compliance mode only), the
-compliance registers of 9.5.4, the sideband mailbox and register locators of the DVSEC, hardware-set register status bits, rates other than 4 and 8 GT/s.
+register-driven injection of the 9.5.4 compliance registers (they are storage only), hardware-set register status bits, rates other than 4 and 8 GT/s.
 
 ## 9. Gaps found while reading
 

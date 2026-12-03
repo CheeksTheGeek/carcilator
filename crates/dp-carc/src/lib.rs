@@ -7,7 +7,7 @@
 //! The user's DPTX RTL talks to it exactly as it would to a sink: HPD, AUX, the main link and the drive levels it sets (`tx_vs` / `tx_pe`, four bits per lane: the swing / pre-emphasis level, or the TX FFE preset in `tx_vs` for 128b/132b).
 //!
 //! Parameters: `LANES` (lanes of the DPTX), `CODING` (0: 8b/10b, 1: 128b/132b), `SINK_RATE` / `SINK_LANES` (receiver capability field), `CR_MAX_RATE`, `EQ_MAX_RATE`,
-//! `EQ_MAX_LANES`, `NEED_VS`, `NEED_PE` (the channel of README section 10), `RD_INTERVAL`, `TPS3`, `TPS4`, `FRAMES` (video frames compared bit-exactly before PASS; 8b/10b),
+//! `EQ_MAX_LANES`, `DPCD_REV`, `ENH_FRAME`, `NEED_VS`, `NEED_PE` (the channel of README section 10), `RD_INTERVAL`, `TPS3`, `TPS4`, `FRAMES` (video frames compared bit-exactly before PASS; 8b/10b),
 //! `HPD_US` (HPD rises after this many us), `REPLY_US` (reply delay), `IDLE_SYNCS` (PHY sync symbols after training before PASS; 128b/132b), `RATES128`.
 //! `FEC128` (128b/132b: after training the main link is the RS(198,194) FEC serial bit stream, 32 bits per lane per clock on `ml_sb0..3` / `ml_sbv`, README section 25).
 //! Plusargs: `+DP_SINKFAULT=n` (a `dp::sink::SinkFault`, 1-based), `+DP_SETTLE=n` (us to run after the first violation, default 1500), `+DP_QUIET`, `+DP_IRQ=us`
@@ -213,6 +213,9 @@ impl Foreign for DpSink {
         let lanes = g("LANES", 4) as usize;
         let c128 = g("CODING", 0) != 0;
         let mut cfg = SinkCfg { max_rate: g("SINK_RATE", 0x1e) as u8, max_lanes: g("SINK_LANES", 4) as u8, tps3: g("TPS3", 1) != 0, tps4: g("TPS4", 1) != 0, rd_interval: g("RD_INTERVAL", 0) as u8, rates128: g("RATES128", 7) as u8, ..Default::default() };
+        // `DPCD_REV` (DPCD 00000h, default 14h) and `ENH_FRAME` (ENHANCED_FRAME_CAP, default 1): a DisplayPort 1.1 era sink has revision 11h and no enhanced framing
+        cfg.dpcd_rev = g("DPCD_REV", 0x14) as u8;
+        cfg.enh_frame = g("ENH_FRAME", 1) != 0;
         cfg.ch = dp::sink::Channel {
             lanes: cfg.max_lanes,
             cr_max_rate: g("CR_MAX_RATE", 0x1e) as u8,
@@ -935,7 +938,9 @@ impl DpSink {
             self.frames_bad.push("no secondary data packet received".into());
         }
         if nl > 0 || !self.frames_bad.is_empty() {
-            let why = if let Some(m) = self.frames_bad.first() { format!("{m}; link violations {nl}") } else { format!("link violations {nl}") };
+            let rx = &self.chk.rx;
+            let counters = format!("trainings_ok={} frames={} lines={} idle_seqs={} aux_bursts={}", self.chk.trainings_ok, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts);
+            let why = if let Some(m) = self.frames_bad.first() { format!("{m}; link violations {nl} ({counters})") } else { format!("link violations {nl} ({counters})") };
             io.print(&format!("DP E2E FAIL [{}]: {why}\n", self.name));
         } else {
             let rx = &self.chk.rx;

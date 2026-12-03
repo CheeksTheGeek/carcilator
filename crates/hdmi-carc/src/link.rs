@@ -224,14 +224,28 @@ impl HdmiLinkSink {
             why.push(format!("{bad_px} pixel mismatches, first: {first_bad}"));
         }
         let mut bad_audio = 0;
+        let mut first_bad_audio = String::new();
         if self.fs != 0 {
             for (i, (l, r)) in s.audio.iter().enumerate() {
                 if (*l, *r) != default_sample(i as u64) {
+                    if bad_audio == 0 {
+                        first_bad_audio = format!("first: sample {i} is ({l:06x}, {r:06x}), expected {:06x?}", default_sample(i as u64));
+                    }
                     bad_audio += 1;
                 }
             }
             if bad_audio > 0 {
-                why.push(format!("{bad_audio} audio sample mismatches"));
+                // where the received stream lines up with the expected one: the offset k (received[j + k] == default_sample(j)) with the most matches, and
+                // the first received samples
+                let (mut best_k, mut best_n) = (0usize, 0usize);
+                for k in 0..64usize {
+                    let n = (0..s.audio.len().saturating_sub(k)).filter(|&j| s.audio[j + k] == default_sample(j as u64)).count();
+                    if n > best_n {
+                        (best_k, best_n) = (k, n);
+                    }
+                }
+                let head: Vec<String> = s.audio.iter().take(6).map(|(l, r)| format!("{l:06x}/{r:06x}")).collect();
+                why.push(format!("{bad_audio} audio sample mismatches, {first_bad_audio}; best alignment: received[j + {best_k}] = expected[j] for {best_n} samples; first received: {}", head.join(" ")));
             }
             if s.audio.len() < self.min_audio {
                 why.push(format!("only {} audio samples (need {})", s.audio.len(), self.min_audio));
@@ -300,7 +314,7 @@ impl HdmiLinkSink {
             // reported as rules by the checker; counted here for the line
         }
         let counters = format!(
-            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} spd={} gamut={} mpeg={} acp={} isrc={} switches={} depth={} clocks={}",
+            "frames={} islands={} packets={} audio_pk={} audio_samples={} acr={} gcp={} infoframes={} hdmi_mode={} pix_compared={} pix_mismatch={} spd={} gamut={} mpeg={} acp={} isrc={} switches={} depth={} clocks={} rules=[{}]",
             s.frames_done(),
             s.counts.islands,
             s.counts.packets,
@@ -319,7 +333,8 @@ impl HdmiLinkSink {
             s.isrc.len(),
             self.prev.len(),
             s.depth().bpc() * 3,
-            self.clocks
+            self.clocks,
+            self.rep.counts()
         );
         let name = self.rep.name.clone();
         let res = if why.is_empty() { Ok(counters) } else { Err(format!("{} ({counters})", why.join("; "))) };

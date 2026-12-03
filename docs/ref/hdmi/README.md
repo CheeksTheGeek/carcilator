@@ -22,9 +22,10 @@ always in exactly one of three periods; a Control period is required between any
 | Video data | ch0 B, ch1 G, ch2 R (8 bits each) | transition-minimised 8b to 10b with DC balance (5.4.4) |
 | Data island | ch0: HSYNC (bit 0), VSYNC (bit 1), packet header bit (bit 2), bit 3 (see below); ch1, ch2: four packet bits each | TERC4, 4b to 10b (5.4.3) |
 
-ch0 bit 3 in an island: the text of Figures 5-3 and 5-4 does not define it (the figure rows are garbled in the extraction). **Interpretation recorded here:**
-bit 3 is 1 on the first character of every packet and 0 on the other 31 (it marks the packet start; the guard bands, TERC4 0xC..0xF, have it set).
-Rule HDMI-I6 checks this interpretation; it is the only island rule that rests on a reading rather than on a stated sentence.
+ch0 bit 3 in an island: Figure 5-3 of HDMI 1.4 (row D3 of TMDS channel 0 reads `1 | 0 | 1 | 1` left to right: the leading guard band, the first character of the packet, the rest
+of the packet, the trailing guard band; the guard bands, TERC4 0xC..0xF, have it set) gives **0 on the first character of every packet and 1 on the other 31**.
+Earlier versions of this note recorded the opposite polarity as an "interpretation" because the extracted figure rows looked garbled; the open source transmitter
+hdl-util/hdmi (docs/ref/oss-hdmi-util.md) disagreed with it and re-reading the extraction settled it. Rule HDMI-I3 checks it (the earlier text called it HDMI-I6).
 
 Serialisation order: q_out[0] first, q_out[9] last (5.4.1).
 

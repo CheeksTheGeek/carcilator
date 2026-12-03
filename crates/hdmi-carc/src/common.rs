@@ -108,21 +108,43 @@ pub struct Reporter {
     pub total: u64,
     printed: u64,
     quiet: bool,
+    /// `+HDMI_PER_RULE=<n>`: print the first `n` violations of EACH rule id instead of the first `PRINT_LIMIT` overall (a design that breaks one rule on every character
+    /// would otherwise hide every other rule it breaks); the counts per rule id are printed by `finish`.
+    per_rule: Option<u64>,
+    by_id: std::collections::BTreeMap<String, u64>,
 }
 
 impl Reporter {
     pub fn new(init: &Init<'_>) -> Reporter {
-        Reporter { name: init.instance.to_string(), total: 0, printed: 0, quiet: init.test_plusarg("HDMI_QUIET") }
+        Reporter {
+            name: init.instance.to_string(),
+            total: 0,
+            printed: 0,
+            quiet: init.test_plusarg("HDMI_QUIET"),
+            per_rule: init.plusarg("HDMI_PER_RULE=").and_then(|v| v.parse().ok()),
+            by_id: std::collections::BTreeMap::new(),
+        }
     }
 
     /// Report one violation: `family` is the checker ("HDMI", "I2C", "CEC"), `id` the rule id.
     pub fn violation(&mut self, io: &mut Io<'_>, family: &str, id: &str, line: &str) {
         self.total += 1;
         register(id);
-        if !self.quiet && self.printed < PRINT_LIMIT {
+        let n = self.by_id.entry(id.to_string()).or_insert(0);
+        *n += 1;
+        let shown = match self.per_rule {
+            Some(k) => *n <= k,
+            None => self.printed < PRINT_LIMIT,
+        };
+        if !self.quiet && shown {
             self.printed += 1;
             io.print(&format!("{family} VIOLATION [{}] {line}\n", self.name));
         }
+    }
+
+    /// `<id>=<count>` of every rule id seen by this instance, sorted.
+    pub fn counts(&self) -> String {
+        self.by_id.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
     }
 }
 

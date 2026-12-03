@@ -319,6 +319,9 @@ fn an_eviction_releases_and_a_probe_crossing_it_waits_for_the_release_ack() {
                 assert_eq!(data_of(&c), line_bytes(&copy), "a ReleaseData carries the dirty block");
             }
             assert_eq!(t.c.perm(0), if keep { Perm::B } else { Perm::N });
+            if !keep {
+                assert_eq!(t.c.line_data(0), [0; WORDS], "a released block holds no data");
+            }
             assert!(!t.c.dirty(0));
             assert_eq!((t.c.stats.releases, t.c.stats.release_data, t.c.stats.evicts), (1, u64::from(rel_dirty), 1));
             // a Probe crossing the Release: deferred until the ReleaseAck
@@ -697,4 +700,47 @@ fn a_whole_line_store_granted_only_branch_does_not_store() {
     let a = t.take_a();
     assert_eq!((a.len(), a[0].opcode, a[0].param), (1, A_ACQUIRE_PERM, GROW_BTOT), "asks again from Branch");
     assert_eq!(t.c.stats.acquire_perm, 2);
+}
+
+/// `done()` is true only when every operation was issued and completed and nothing is outstanding or queued.
+#[test]
+fn done_needs_every_part_of_the_client_to_be_quiet() {
+    let mut t = Tb::new(0, 1, |c| c.n_ops = 1);
+    assert!(!t.c.done(), "an operation is still to be issued");
+    t.run(2);
+    assert!(!t.c.done(), "the operation is running");
+    t.a_ready = false;
+    let a_before = t.a.len();
+    t.run(6);
+    assert!(!t.c.done(), "the Acquire waits for a_ready");
+    t.a_ready = true;
+    t.run(3);
+    let a = t.take_a();
+    assert!(a.len() + a_before >= 1);
+    assert!(!t.c.done(), "the Grant is outstanding");
+    t.grant_data(CAP_TOB, 0, 4, 0, &init_line(0));
+    t.run(2);
+    assert!(!t.c.done() || t.e.is_empty());
+    t.run(20);
+    assert!(t.c.done());
+    // a Release outstanding keeps it busy until the ReleaseAck
+    t.c.cfg.n_ops = 2;
+    t.c.cfg.evict_pct = 100;
+    t.run(8);
+    assert!(t.c.stats.releases == 1 && !t.c.done(), "the Release is unacknowledged");
+    t.release_ack(8, 0);
+    t.run(8);
+    assert!(t.c.done());
+    // a Grant not yet acknowledged on E keeps it busy
+    let mut t = Tb::new(0, 1, |c| c.n_ops = 1);
+    t.run(6);
+    t.take_a();
+    t.grant_data(CAP_TOB, 0, 4, 0, &init_line(0));
+    for _ in 0..8 {
+        t.step();
+        if t.c.out.e.valid {
+            break;
+        }
+    }
+    assert!(t.c.out.e.valid && !t.c.done(), "the GrantAck is on its way");
 }

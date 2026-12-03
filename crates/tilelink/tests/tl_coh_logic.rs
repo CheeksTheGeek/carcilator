@@ -449,3 +449,143 @@ fn uncached_masters_keep_four_source_bits() {
     assert_eq!(s.caches[0].cfg.cfg.source_bits, 6);
     assert_eq!(s.hub.cfg.cfg.source_bits, 6);
 }
+
+#[test]
+fn flush_check_compares_every_word_including_word_zero_and_the_whole_range() {
+    let s = finished_system();
+    for l in 0..3usize {
+        let held_dirty = (0..3).any(|c| s.caches[c].dirty(l));
+        for w in [0usize, 7] {
+            let was = s.golden.word(l, w);
+            s.golden.store(l, w, was ^ 0x80);
+            let e = s.flush_check();
+            if held_dirty {
+                assert!(e.iter().any(|m| m.starts_with(&format!("line {l}: dirty copies"))), "line {l} word {w}: {e:?}");
+            } else {
+                assert!(e.iter().any(|m| m.starts_with(&format!("line {l}: memory word {w} = "))), "line {l} word {w}: {e:?}");
+            }
+            s.golden.store(l, w, was);
+            assert!(s.flush_check().is_empty());
+        }
+    }
+}
+
+/// `finished` is false when the run ends at its cycle limit, and then the end-of-run check is not made (the system is mid-flight).
+#[test]
+fn a_run_cut_short_is_unfinished_and_skips_the_end_state_check() {
+    let mut cfg = SysCfg::new(16, 3, 3, 502);
+    cfg.n_ops = 120;
+    let mut s = TlSystem::new(cfg);
+    let r = s.run(250);
+    assert!(!r.finished);
+    assert!(!r.clean());
+    assert!(r.scoreboard.is_empty(), "no end-state check on an unfinished system: {:?}", r.scoreboard);
+    assert!(!s.flush_check().is_empty() || !s.done(), "the end-state check would have reported mid-flight differences");
+    let mut x = XbarSystem::new(XbarSysCfg::new(Level::Uh, 8, 2, 2, 3));
+    let r = x.run(150);
+    assert!(!r.finished && !r.clean());
+    assert!(r.scoreboard.is_empty(), "{:?}", r.scoreboard);
+    let mut h = HierSystem::new(HierCfg::new(16, 3, 1, 2, 2, 4));
+    let r = h.run(300);
+    assert!(!r.finished && !r.clean());
+    assert!(r.scoreboard.is_empty(), "no end-state check on an unfinished hierarchy: {:?}", r.scoreboard);
+}
+
+/// The sink width of the hierarchy's link is 3 bits plus one per doubling of the number of hubs; the crossbar's address map starts at block 0 of hub 0.
+#[test]
+fn the_hierarchy_widens_the_sink_for_the_hubs() {
+    for (nh, bits, outer) in [(1usize, 3u32, 3u32), (2, 4, 3), (3, 5, 3), (4, 5, 3), (5, 6, 3)] {
+        let s = HierSystem::new(HierCfg::new(16, 2, 0, nh, 2, 1));
+        assert_eq!(s.xbar.cfg.inner.sink_bits, bits, "{nh} hubs");
+        assert_eq!(s.xbar.cfg.outer().sink_bits, outer, "{nh} hubs: the outer link keeps 3 bits");
+        assert_eq!(s.xbar.cfg.inner.source_bits, 4);
+        assert_eq!(s.hubs.len(), nh);
+        for (k, hub) in s.hubs.iter().enumerate() {
+            assert_eq!(hub.cfg.base, 0x8000_0000 + (k * 2 * 64) as u64);
+            assert_eq!(hub.cfg.line_off, k * 2);
+            assert_eq!(hub.cfg.agents_per_link, 2);
+            assert_eq!(hub.cfg.agent_shift, 4);
+        }
+        assert_eq!(s.xbar.cfg.route(0x8000_0000), Some(0));
+        assert_eq!(s.xbar.cfg.route(0x8000_0000 + (nh * 2 * 64) as u64 - 1), Some(nh - 1));
+        assert_eq!(s.xbar.cfg.route(0x8000_0000 + (nh * 2 * 64) as u64), None);
+        assert_eq!(s.xbar.cfg.route(0x8000_0000 - 1), None);
+        assert_eq!(s.xbar.cfg.route(0x8000_0000 + 2 * 64), if nh > 1 { Some(1) } else { None });
+    }
+    let x = XbarSystem::new(XbarSysCfg::new(Level::Uh, 8, 2, 3, 1));
+    assert_eq!(x.xbar.cfg.inner.source_bits, 4);
+    assert_eq!(x.xbar.cfg.route(0xfff), Some(0));
+    assert_eq!(x.xbar.cfg.route(0x1000), Some(1));
+    assert_eq!(x.xbar.cfg.route(0x2fff), Some(2));
+    assert_eq!(x.xbar.cfg.route(0x3000), None);
+}
+
+/// A stalled crossbar / hub ends in the checker timeouts of the topologies: 5000 cycles for a crossbar system, 8000 for the hierarchy.
+#[test]
+fn a_silent_crossbar_or_hub_ends_in_the_checker_timeouts() {
+    let mut x = XbarSystem::new(XbarSysCfg::new(Level::Uh, 8, 2, 2, 3));
+    x.xbar.cfg.valid_pct = 0;
+    let r = x.run(40_000);
+    assert!(!r.finished);
+    let t: Vec<_> = r.violations.iter().filter(|(_, v)| v.rule == tilelink::check::Rule::Timeout).collect();
+    assert!(!t.is_empty());
+    assert!(t.iter().all(|(_, v)| v.msg.contains("5000 cycles")), "{t:?}");
+    let mut h = HierSystem::new(HierCfg::new(16, 2, 0, 2, 2, 5));
+    for hub in &mut h.hubs {
+        hub.cfg.valid_pct = 0;
+    }
+    let r = h.run(40_000);
+    assert!(!r.finished);
+    let t: Vec<_> = r.violations.iter().filter(|(_, v)| v.rule == tilelink::check::Rule::Timeout).collect();
+    assert!(!t.is_empty());
+    assert!(t.iter().all(|(_, v)| v.msg.contains("8000 cycles")), "{t:?}");
+}
+
+/// The end-of-run check of the hierarchy names the global line number and compares every hub's memory with the golden.
+#[test]
+fn hierarchy_flush_check_covers_every_hub_line_and_client() {
+    let mut found = None;
+    for seed in 0..40u64 {
+        let mut cfg = HierCfg::new(16, 3, 0, 2, 2, 900 + seed);
+        cfg.n_ops = 100;
+        let mut s = HierSystem::new(cfg);
+        let r = s.run(3_000_000);
+        assert!(r.clean());
+        let dirty: Vec<usize> = (0..4).filter(|&l| (0..3).any(|c| s.caches[c].dirty(l))).collect();
+        let clean_held: Vec<usize> = (0..4).filter(|&l| (0..3).any(|c| s.caches[c].perm(l) == Perm::B) && !dirty.contains(&l)).collect();
+        if !dirty.is_empty() && !clean_held.is_empty() && dirty.iter().any(|l| *l >= 2) && clean_held.iter().any(|l| *l >= 2) {
+            found = Some((s, dirty, clean_held));
+            break;
+        }
+    }
+    let (s, dirty, clean_held) = found.expect("a seed with a dirty and a Branch-held block in the second hub");
+    assert!(s.flush_check().is_empty());
+    for &l in &dirty {
+        let was = s.golden.word(l, 2);
+        s.golden.store(l, 2, was ^ 4);
+        let e = s.flush_check();
+        let holders: Vec<usize> = (0..3).filter(|&c| s.caches[c].perm(l) >= Perm::B).collect();
+        let d: Vec<usize> = (0..3).filter(|&c| s.caches[c].dirty(l)).collect();
+        assert!(e.contains(&format!("line {l}: dirty copies {d:?} differ from the golden line")), "{e:?}");
+        for c in &holders {
+            assert!(e.contains(&format!("client {c}: line {l} copy differs from the golden line at the end")), "{e:?}");
+        }
+        assert_eq!(e.len(), 1 + holders.len(), "{e:?}");
+        s.golden.store(l, 2, was);
+    }
+    for &l in &clean_held {
+        let hub = &s.hubs[l / 2];
+        let w = 3;
+        let was = s.golden.word(l, w);
+        s.golden.store(l, w, was ^ 8);
+        let e = s.flush_check();
+        let holders: Vec<usize> = (0..3).filter(|&c| s.caches[c].perm(l) >= Perm::B).collect();
+        assert!(e.contains(&format!("line {l}: memory word {w} = {:#x}, golden {:#x} with no dirty copy", hub.mem_line(l % 2)[w], was ^ 8)), "{e:?}");
+        for c in &holders {
+            assert!(e.contains(&format!("client {c}: line {l} copy differs from the golden line at the end")), "{e:?}");
+        }
+        assert_eq!(e.len(), 1 + holders.len(), "{e:?}");
+        s.golden.store(l, w, was);
+    }
+    assert!(s.flush_check().is_empty());
+}

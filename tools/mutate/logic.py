@@ -60,6 +60,13 @@ FILE_FAST = {
     "crates/amba/src/chi_pin.rs": "--lib --test chi_system --test chi_pins --test chi_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }
+# pass 1 of the coherent models: only the pinned logic binary of the family (a mutant that changes a seeded run is judged by the first digest that differs, COH_FAILFAST=1 ends the
+# process there); the survivors are re-run with the binaries of FILE_FAST (and --full) in the later passes
+PASS1 = {
+    "tilelink": "--test tl_coh_logic",
+    "ace": "--test ace_coh_logic",
+    "chi": "--test chi_coh_logic",
+}
 FILES = {
     "crates/amba/src/bridge.rs": "amba",
     "crates/amba/src/ahb/ic.rs": "amba",
@@ -199,6 +206,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--filter", default="")
     ap.add_argument("--files", nargs="*", default=list(FILES))
+    ap.add_argument("--pass1", action="store_true", help="coherent models: only the pinned logic binary of the family")
     ap.add_argument("--full", action="store_true", help="run every test binary of the package (the second pass over the survivors of the fast pass)")
     a = ap.parse_args()
     allm = []
@@ -238,8 +246,16 @@ def main():
         core = cores[w % len(cores)]
         pk = {FILES[f] for f in a.files}  # baseline of the packages whose files are being mutated
         base = ["taskset", "-c", core, "prlimit", "--as=8589934592", "cargo", "test", "-j4", "--release"]  # every mutant process under an 8 GB address-space cap
-        sel = lambda f: ["-p", FILES[f]] + ([] if a.full else (FILE_FAST.get(f) or PKG[FILES[f]]).split())
+        p1 = lambda f: PASS1["tilelink" if FILES[f] == "tilelink" else ("ace" if "/ace" in f else "chi")]
+        sel = lambda f: ["-p", FILES[f]] + (p1(f).split() if a.pass1 else [] if a.full else (FILE_FAST.get(f) or PKG[FILES[f]]).split())
         for p in sorted(pk):
+            if a.pass1:
+                # the baseline of pass 1: the pinned binaries of the packages' files being mutated
+                bins = " ".join(sorted({p1(f) for f in a.files if FILES[f] == p}))
+                rc, out, _ = run(base + ["-p", p] + bins.split(), d, env, 3600)
+                if rc != 0:
+                    print(f"worker {w}: baseline of {p} FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
+                continue
             rc, out, _ = run(base + ["-p", p] + ([] if a.full else PKG[p].split()), d, env, 3600)
             if rc != 0:
                 print(f"worker {w}: baseline of {p} FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)

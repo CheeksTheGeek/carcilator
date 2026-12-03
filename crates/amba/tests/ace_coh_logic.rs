@@ -34,7 +34,22 @@ fn pin(name: &str, got: u64) {
         return;
     }
     let want = pins().get(name).copied().unwrap_or_else(|| panic!("no pin for {name}: got {got:#018x}"));
+    if got != want && std::env::var("COH_FAILFAST").is_ok() {
+        // the mutation driver: the first digest that differs ends the process (the remaining tests need not run)
+        eprintln!("digest of {name} is {got:#018x}, pinned {want:#018x}");
+        std::process::exit(101);
+    }
     assert!(got == want, "digest of {name} is {got:#018x}, pinned {want:#018x}");
+}
+
+/// A checkpoint of the cumulative digest after one configuration of a test: pinned too, so that a run that diverges is judged at once.
+fn cp(test: &str, h: &Fnv) {
+    thread_local!(static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    let n = N.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    pin(&format!("{test}/{n}"), h.0);
 }
 
 fn sys_digest(h: &mut Fnv, s: &AceSystem, n_lines: usize) {
@@ -70,6 +85,7 @@ fn transaction_level_system_is_coherent_and_pins_the_event_log() {
         // the caching managers' loads, stores and evictions are among the operations (the rest are the Lite managers' accesses)
         assert!(s.stats.ops >= s.stats.loads + s.stats.stores + s.stats.evicts);
         sys_digest(&mut h, &s, lines);
+        cp("ace_sys_clean", &h);
     }
     pin("ace_sys_clean", h.0);
 }
@@ -83,6 +99,7 @@ fn transaction_level_faults_pin_the_event_log() {
         let s = sys_run(cfg, 6000);
         assert!(s.fault_consumed(), "{f:?}");
         sys_digest(&mut h, &s, 4);
+        cp("ace_sys_faults", &h);
     }
     pin("ace_sys_faults", h.0);
 }
@@ -116,11 +133,13 @@ fn pin_level_system_pins_every_cycle() {
     for seed in 0..8u64 {
         let mut b = base(seed, 800, None);
         pin_digest(&mut h, &mut b, 800 * 400 + 50_000);
+        cp("ace_pin_options", &h);
         let w = b.w.lock().unwrap();
         assert!(w.errors.is_empty(), "seed {seed}: {:?}", w.errors.iter().take(2).collect::<Vec<_>>());
         drop(w);
         assert_eq!(b.mon.violations(), 0);
         assert!(b.all_done());
+        cp("ace_pin_clean", &h);
     }
     pin("ace_pin_clean", h.0);
 }
@@ -135,14 +154,18 @@ fn pin_level_options_pin_every_cycle() {
         pin_digest(&mut h, &mut b, 600 * 400 + 50_000);
         let mut b = AceBench::new(3, 1, 8, 5, seed + 40, 800, 40, None).with_dvm(25);
         pin_digest(&mut h, &mut b, 800 * 400 + 50_000);
+        cp("ace_pin_options", &h);
         let mut b = AceBench::new(3, 2, 8, 5, seed + 50, 800, 40, None).with_excl(35);
         pin_digest(&mut h, &mut b, 800 * 400 + 50_000);
+        cp("ace_pin_options", &h);
         let mut b = AceBench::new(3, 2, 8, 5, seed + 60, 800, 40, None).with_excl(35);
         b.reverse = true;
         pin_digest(&mut h, &mut b, 800 * 400 + 50_000);
+        cp("ace_pin_options", &h);
         let mut b = base(seed + 70, 600, None);
         b.reverse = true;
         pin_digest(&mut h, &mut b, 600 * 400 + 50_000);
+        cp("ace_pin_options", &h);
     }
     pin("ace_pin_options", h.0);
 }
@@ -159,6 +182,7 @@ fn pin_level_faults_pin_every_cycle() {
             _ => base(seed, 1500, Some(f)),
         };
         pin_digest(&mut h, &mut b, 1500 * 400 + 50_000);
+        cp("ace_pin_faults", &h);
     }
     pin("ace_pin_faults", h.0);
 }

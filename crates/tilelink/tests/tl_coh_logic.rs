@@ -26,7 +26,22 @@ fn pin(name: &str, got: u64) {
         return;
     }
     let want = pins().get(name).copied().unwrap_or_else(|| panic!("no pin for {name}: got {got:#018x}"));
+    if got != want && std::env::var("COH_FAILFAST").is_ok() {
+        // the mutation driver: the first digest that differs ends the process (the remaining tests need not run)
+        eprintln!("digest of {name} is {got:#018x}, pinned {want:#018x}");
+        std::process::exit(101);
+    }
     assert!(got == want, "digest of {name} is {got:#018x}, pinned {want:#018x}");
+}
+
+/// A checkpoint of the cumulative digest after one configuration of a test: pinned too, so that a run that diverges is judged at once.
+fn cp(test: &str) {
+    thread_local!(static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    let n = N.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    pin(&format!("{test}/{n}"), amba::trace::take());
 }
 
 fn sys_note(s: &TlSystem, r: &SysReport) {
@@ -108,6 +123,7 @@ fn clean_systems_conserve_messages_and_pin_the_trace() {
         assert!(r.clean(), "{w}B {n}c {lines}l seed {seed}: {:?} {:?}", r.violations.iter().take(3).collect::<Vec<_>>(), r.scoreboard.iter().take(3).collect::<Vec<_>>());
         conservation(&s, &format!("{w}B {n}c {lines}l"));
         sys_note(&s, &r);
+        cp("clean_sys");
     }
     pin("clean_sys", amba::trace::take());
 }
@@ -138,6 +154,7 @@ fn uncached_masters_conserve_and_pin_the_trace() {
             assert_eq!(h.forwards, 0);
         }
         sys_note(&s, &r);
+        cp("uncached_sys");
     }
     pin("uncached_sys", amba::trace::take());
 }
@@ -154,6 +171,7 @@ fn every_fault_is_exercised_and_pins_the_trace() {
         assert!(s.fault_consumed(), "{f:?}");
         sys_note(&s, &r);
         amba::trace::note(&(r.violations.iter().map(|(i, v)| (*i, v.rule)).collect::<Vec<_>>(), &r.scoreboard));
+        cp("faults");
     }
     for (i, (f, fwd)) in [(Fault::Hub(HubFault::UncachedWriteNoProbe), 0u32), (Fault::Hub(HubFault::UncachedGetNoProbe), 0), (Fault::Cache(CacheFault::BadUpdateOpcode), 90), (Fault::Cache(CacheFault::BadUpdateSize), 90)].into_iter().enumerate() {
         let mut cfg = mixed(16, 3, 2, 3, 120 + i as u64, fwd);
@@ -165,6 +183,7 @@ fn every_fault_is_exercised_and_pins_the_trace() {
         assert!(s.fault_consumed(), "{f:?}");
         sys_note(&s, &r);
         amba::trace::note(&(r.violations.iter().map(|(i, v)| (*i, v.rule)).collect::<Vec<_>>(), &r.scoreboard));
+        cp("faults");
     }
     pin("faults", amba::trace::take());
 }
@@ -198,6 +217,7 @@ fn hierarchies_conserve_and_pin_the_trace() {
         // the cycle count and every cache state are part of the digest
         amba::trace::note(&(r.cycles, s.caches.iter().map(|c| c.stats.clone()).collect::<Vec<_>>(), s.hubs.iter().map(|h| h.stats.clone()).collect::<Vec<_>>(), s.xbar.stats.clone(), s.net.stats.clone(), s.golden.stores()));
         amba::trace::note(&(0..s.cfg.n_lines()).map(|l| (s.golden.line(l), s.golden.perms(l))).collect::<Vec<_>>());
+        cp("hier");
     }
     for (i, f) in [HierFault::Hub(HubFault::StaleData), HierFault::Hub(HubFault::MissingProbe), HierFault::Hub(HubFault::GrantTooWeak), HierFault::Cache(CacheFault::BadProbeAckParam), HierFault::Cache(CacheFault::BadGrantAckSink)].into_iter().enumerate() {
         let mut cfg = HierCfg::new(16, 3, 0, 2, 2, 300 + i as u64);
@@ -207,6 +227,7 @@ fn hierarchies_conserve_and_pin_the_trace() {
         let (r, s) = hrun(cfg);
         assert!(s.fault_consumed(), "{f:?}");
         amba::trace::note(&(r.cycles, r.violations.iter().map(|(n, v)| (n.clone(), v.rule)).collect::<Vec<_>>(), &r.scoreboard, r.net.iter().map(|v| v.rule).collect::<Vec<_>>()));
+        cp("hier");
     }
     pin("hier", amba::trace::take());
 }
@@ -288,4 +309,28 @@ fn operation_mix_knobs_shape_the_traffic() {
         assert_eq!(k.stats.evicts, 0, "nothing to evict without a copy");
     }
     assert_eq!(hub.stats.acquires, 0);
+}
+
+#[test]
+fn constructors_document_their_defaults() {
+    // the link of a TL-C system: 4 source bits (16 sources: 8 for Acquires, 8 for Releases), 3 sink bits (8 outstanding Grants)
+    let s = SysCfg::new(16, 3, 5, 7);
+    assert_eq!((s.cfg.source_bits, s.cfg.sink_bits, s.cfg.data_bytes), (4, 3, 16));
+    assert_eq!((s.n_clients, s.n_lines, s.seed, s.n_ops, s.warm, s.issue_pct, s.n_uncached, s.fwd_pct, s.uncached_ops), (3, 5, 7, 300, 300, 30, 0, 0, 300));
+    assert!(s.fault.is_none());
+    let c = CacheCfg::new(s.cfg.clone(), 2, 5);
+    assert_eq!((c.id, c.seed, c.n_lines, c.base, c.n_ops, c.issue_pct, c.store_pct, c.storeline_pct, c.evict_pct, c.valid_pct, c.ready_pct, c.store_lines, c.words), (2, 3, 5, 0x8000_0000, 300, 30, 35, 5, 20, 85, 85, 5, (0, WORDS)));
+    assert!(c.fault.is_none());
+    let h = HubCfg::new(s.cfg.clone(), 3, 5);
+    assert_eq!((h.n_links, h.n_lines, h.base, h.seed, h.valid_pct, h.ready_pct, h.agents_per_link, h.agent_shift, h.line_off, h.fwd_pct), (3, 5, 0x8000_0000, 99, 85, 85, 1, 32, 0, 0));
+    assert!(h.fault.is_none() && h.fault_agent.is_none());
+    assert_eq!(h.n_agents(), 3);
+    let mut h2 = h.clone();
+    h2.agents_per_link = 4;
+    assert_eq!(h2.n_agents(), 12);
+    let hc = HierCfg::new(16, 3, 2, 4, 6, 9);
+    assert_eq!((hc.n_ops, hc.fwd_pct, hc.warm, hc.issue_pct, hc.n_agents(), hc.n_lines()), (300, 0, 500, 30, 5, 24));
+    let x = XbarSysCfg::new(Level::Uh, 8, 2, 3, 4);
+    assert_eq!((x.n_ops, x.warm, x.unmapped), (300, 300, false));
+    assert_eq!((XbarSysCfg::SLAVE_SPAN, XbarSysCfg::MASTER_SPAN), (0x1000, 0x400));
 }

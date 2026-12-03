@@ -12,6 +12,14 @@
 #      SKIP_NEG=1, NEG_ONLY=1, NEG_CONFIG (default 8:4800B; the x16 config adds the 2K-page tFAW run), NEG_IDS.
 #      LONG=1: also a soak run of every config (+SEED=7 +NTXN=${LONG_NTXN:-100000}, power-down / self refresh cadence of the gate, LONG_TIMEOUT s default 14400)
 #      that must PASS with VIOLATIONS: 0 and detected == injected CRC errors.
+
+# neg_primary <id> <width> <table primary>: the rule a negative run must be caught by on this width. Only id 33 depends on the
+# width: JESD79-5 Table 342 gives the hPPR programming time as tPGMa = 1000 ms for x4/x8 and tPGMb = 2000 ms for x16, so the
+# hPPR programming-time miss of an x16 part is (exactly) tPGMb, never tPGMa (the controller waits P_TPGM_PS of the same width).
+neg_primary() { if [ "$1" = 33 ] && [ "$2" = 16 ]; then echo tPGMb; else echo "$3"; fi; }
+# RUN_ALL_LIB=1 (sourced by the unit test crates/ddr5-carc/tests/gate_neg_rules.rs): definitions only
+[ "${RUN_ALL_LIB:-0}" = 1 ] && return 0
+
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 S=$1; shift
@@ -140,7 +148,7 @@ if [ "${SKIP_NEG:-0}" != 1 ]; then
     d=$(cfg_dir "$NEG_CONFIG")
     while IFS=: read -r id prim allowed extra; do
       [ -z "$id" ] && continue
-      case " ${NEG_IDS:-$id} " in *" $id "*) run_neg "$NEG_CONFIG" "$d" "$id" "$prim" "$allowed" "$extra" ;; esac
+      case " ${NEG_IDS:-$id} " in *" $id "*) run_neg "$NEG_CONFIG" "$d" "$id" "$(neg_primary "$id" "${NEG_CONFIG%%:*}" "$prim")" "$allowed" "$extra" ;; esac
     done <<< "$NEG_TABLE"
     # the gate must be able to fail: a bogus id never fires
     run_neg_bogus() {

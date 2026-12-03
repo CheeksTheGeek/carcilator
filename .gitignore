@@ -124,3 +124,6 @@ tools/ddr2/__pycache__/
 crates/ddr1-carc/Cargo.toml
 crates/ddr1-carc/Cargo.lock
 tools/ddr1/__pycache__/
+crates/ddr5mod-carc/Cargo.toml
+crates/ddr5mod-carc/Cargo.lock
+crates/ddr5mod-carc/target/

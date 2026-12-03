@@ -57,6 +57,14 @@ name = "ddr5"
 version = "0.1.0"
 
 [[package]]
+name = "ddr5mod"
+version = "0.1.0"
+dependencies = [
+ "ddr5",
+ "periph",
+]
+
+[[package]]
 name = "dfi"
 version = "0.1.0"
 

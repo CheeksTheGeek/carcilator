@@ -1093,13 +1093,15 @@ impl Checker {
                     if !matches!(n, 1 | 2 | 4) || (self.caps_known && n > (self.caps[2] & 0x1f) as usize) {
                         self.v(Rule::LinkConfigValues, format!("LANE_COUNT_SET {n}"));
                     }
-                    if self.coding != 2 && self.caps_known && self.caps[2] & 0x80 != 0 && b & 0x80 == 0 && self.spec_rev >= crate::rev::Rev::V12 {
+                    let required = self.coding != 2 && self.caps_known && self.caps[2] & 0x80 != 0 && self.spec_rev >= crate::rev::Rev::V12;
+                    if required && b & 0x80 == 0 {
                         self.v(Rule::EnhancedFraming, "ENHANCED_FRAME_EN not set");
                     }
                     self.nlanes = n;
                     self.enh = b & 0x80 != 0;
-                    // the framing mode of the stream that follows (DP 1.1 2.2.1.1 / 2.2.1.2): ENHANCED_FRAME_EN clear = single-symbol BS / SR
-                    self.rx.enhanced = self.enh;
+                    // the framing mode of the stream that follows (DP 1.1 2.2.1.1 / 2.2.1.2): ENHANCED_FRAME_EN clear = single-symbol BS / SR, except towards a DPRX that has the capability
+                    // under a revision that requires it (DP-D5: the stream is then judged as enhanced framing, the missing enable is the violation)
+                    self.rx.enhanced = self.enh || required;
                 }
                 0x102 => tps_written = Some(b),
                 0x103..=0x106 => {

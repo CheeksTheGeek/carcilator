@@ -367,8 +367,9 @@ module dp_src #(
   initial fb_eq = 1'b0;
   integer     nl;
   reg         enh, tps3, tps4;
-  // framing (DP 1.1 2.2.1.1 / 2.2.1.2): ENHANCED_FRAME_EN as written to the sink (fault 7 leaves it out: DP-D5) selects BS BF BF BS (4 symbols) or the lone BS / SR
-  wire        enhf = enh && (fault != 8'd7);
+  // framing (DP 1.1 2.2.1.1 / 2.2.1.2): the sink's ENHANCED_FRAME_CAP selects BS BF BF BS (4 symbols) or the lone BS / SR (fault 7 leaves ENHANCED_FRAME_EN out: DP-D5, the stream
+  // stays enhanced: towards a DPCD 1.2 or later sink with the capability the checker judges it as enhanced framing)
+  wire        enhf = enh;
   reg  [6:0]  rdi;
   reg  [7:0]  vs, pe;               // per lane 2 bits
   reg  [7:0]  lastadj0, lastadj1;

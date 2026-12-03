@@ -293,3 +293,19 @@ fn data_header_in_h_slot_limit() {
     flit(&mut c, s);
     assert_eq!(c.r.ids(), vec!["CXL-XF6"], "a header in the H-slot with 17 data slots owed");
 }
+
+#[test]
+fn retry_priority_counts_from_the_start_of_the_flit() {
+    // a flit whose transmission began before the CRC error was detected cannot be the RETRY.Req (the monitor passes the start time of the block); one that began after must be
+    let dn = Dir::Dn;
+    let up = Dir::Up;
+    for (start, want) in [(500u64, vec![]), (2000, vec!["CXL-RT2"])] {
+        let (mut c, _) = init_checker(LlChkCfg::default(), 31);
+        c.r.now = 1000;
+        c.feed(LlEv::Rx(dn, None));
+        c.r.now = 2500;
+        c.tx_start = Some(start);
+        c.feed(LlEv::Tx(up, proto(up, Hdr { sz: true, ..Hdr::default() }, empty_slots(up))));
+        assert_eq!(c.r.ids(), want, "flit started at {start} ps, error detected at 1000 ps");
+    }
+}

@@ -81,6 +81,15 @@ fn compliance_chapter_is_mapped() {
         n += 1;
     }
     assert!(n >= 250, "only {n} headings");
+    // every fault run an evidence column cites exists in the run matrix
+    let runs = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/cxl/run_all.sh")).expect("run_all.sh");
+    for l in tsv.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        for part in f[4].split("FAIL:").skip(1) {
+            let id: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+            assert!(runs.contains(&format!("FAIL:{id}|")), "{}: cites run FAIL:{id} that run_all.sh does not have", f[0]);
+        }
+    }
     // the headings the checkers' own scope statements rely on
     for s in ["14.4.2", "14.5.9.2", "14.6.12", "14.8.19", "14.13.9"] {
         assert!(secs.contains(s), "missing {s}");

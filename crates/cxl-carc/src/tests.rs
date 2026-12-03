@@ -62,6 +62,15 @@ fn stack_clean() {
 }
 
 #[test]
+fn stack_clean_for_type_1_and_type_3() {
+    for t in ["devtype_1", "devtype_3"] {
+        // the same fault name arms both sides (the host reads the type from its own copy)
+        let (fin, ok, ids, st) = run(2, true, t, t, 1_500_000);
+        assert!(fin && ok && ids.is_empty(), "{t}: finished {fin} ok {ok} ids {ids:?} {st}");
+    }
+}
+
+#[test]
 fn mem_reads_clean_in_68b_and_256b() {
     for pf in [false, true] {
         let (fin, ok, ids, st) = run(1, pf, "", "", 400_000);
@@ -109,6 +118,7 @@ pub const MATRIX: &[Case] = &[
     (2, true, "", "dv_no_hdm", &[], &[], "CXL-DV19"),
     (2, true, "", "cm_ndr_opcode", &[], &[], "CXL-CM7"),
     (2, true, "", "cm_tag", &[], &[], "CXL-CM9"),
+    (2, true, "devtype_3", "cache_on_t3", &[], &[], "CXL-DV18"),
     (2, true, "ca_go_state", "", &[], &[], "CXL-CA7"),
     (2, true, "ca_snoop_twice", "", &[], &[], "CXL-CA10"),
 ];

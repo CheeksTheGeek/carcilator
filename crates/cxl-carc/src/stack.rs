@@ -83,9 +83,17 @@ pub struct Faults {
     pub ca_go_state: bool,
     /// host: a second snoop is sent while the first is in flight.
     pub ca_snoop_twice: bool,
+    /// Device type 1, 2 or 3 (0: 2).
+    pub devtype: u8,
+    /// device: a Type 3 device (no CXL.cache) issues CXL.cache requests.
+    pub cache_on_t3: bool,
 }
 
 impl Faults {
+    pub fn dt(&self) -> u8 {
+        if self.devtype == 0 { 2 } else { self.devtype }
+    }
+
     /// Arm the knobs named `io_*`, `dv_*`, `cm_*`, `ca_*`; false when `name` is none of them.
     pub fn arm(&mut self, name: &str) -> bool {
         match name {
@@ -102,6 +110,9 @@ impl Faults {
             "dv_array_header" => self.hdm.bad_array_header = true,
             "dv_no_hdm" => self.hdm.no_hdm_capability = true,
             "dv_mailbox_type" => self.hdm.bad_mailbox_type = true,
+            "devtype_1" => self.devtype = 1,
+            "devtype_3" => self.devtype = 3,
+            "cache_on_t3" => self.cache_on_t3 = true,
             "cm_tag" => self.cm_tag = true,
             "cm_ndr_opcode" => self.cm_ndr_opcode = true,
             "ca_dup_cqid" => self.ca_dup_cqid = true,
@@ -151,9 +162,11 @@ struct Host {
     mem_tag: u16,
     seed: u64,
     stat: bool,
+    dt: u8,
 }
 
 struct Dev {
+    dt: u8,
     cfg: CxlCfg,
     regs: CompRegs,
     mem: HashMap<u64, [u8; 64]>,
@@ -217,7 +230,7 @@ impl Stack {
             host.step(h, now, &self.faults);
             if host.finish && !self.done {
                 self.done = true;
-                self.ok = host.bad == 0 && (host.stat || (host.mailbox_ok && host.cache_done >= 3));
+                self.ok = host.bad == 0 && (host.stat || ((host.dt == 1 || host.mailbox_ok) && (host.dt == 3 || host.cache_done >= 3)));
             }
         } else {
             let f = self.faults.clone();
@@ -267,6 +280,7 @@ impl Host {
             mem_tag: 0,
             seed,
             stat,
+            dt: 2,
         }
     }
 
@@ -317,6 +331,7 @@ impl Host {
     fn step(&mut self, h: &mut HostSide, now: Ps, f: &Faults) {
         h.mon.io.r.now = now;
         h.mon.hdm.r.now = now;
+        self.dt = f.dt();
         if !self.started && self.stat {
             self.started = true;
         }
@@ -382,7 +397,7 @@ impl Host {
                     }
                     None => self.mem_phase_done = true,
                 }
-            } else if self.stat || (self.cache_done >= 3 && self.mailbox_ok) {
+            } else if self.stat || ((self.dt == 1 || self.mailbox_ok) && (self.dt == 3 || self.cache_done >= 3)) {
                 self.finish = true;
             }
             return;
@@ -519,11 +534,16 @@ impl Host {
                     let v = self.vals.get(&(CAP_ARRAY as u32 + 4 * k as u32)).copied().unwrap_or(0);
                     self.cap.push(((v & 0xFFFF) as u16, (v >> 20) as u16 + CACHEMEM_BASE));
                 }
-                h.mon.hdm.dev_type = 2;
+                h.mon.hdm.dev_type = self.dt;
                 h.mon.hdm.feed(HdmEv::ArrayDone { type3: false });
                 let Some(&(_, hb)) = self.cap.iter().find(|(id, _)| *id == CAP_ID_HDM) else {
-                    self.bad += 1;
-                    self.finish = true;
+                    // a Type 1 device has no HDM: only CXL.cache is exercised
+                    if self.dt == 1 {
+                        self.mem_phase_done = true;
+                    } else {
+                        self.bad += 1;
+                        self.finish = true;
+                    }
                     return;
                 };
                 self.hdm_base = hb;
@@ -704,9 +724,12 @@ impl Host {
 
 impl Dev {
     fn new(f: &Faults) -> Dev {
-        let cfg = CxlCfg::new(CxlCfgParams::new(DevType::Type2), f.io);
-        let regs = CompRegs::new(4, f.hdm);
-        Dev { cfg, regs, mem: HashMap::new(), inited: false, link_seen: false, cache_step: 0, cache_wait: false, cache_t0: 0, cstate_s: false }
+        let dt = f.dt();
+        let cfg = CxlCfg::new(CxlCfgParams::new(match dt { 1 => DevType::Type1, 3 => DevType::Type3, _ => DevType::Type2 }), f.io);
+        let mut hf = f.hdm;
+        hf.no_hdm_capability |= dt == 1;
+        let regs = CompRegs::new(4, hf);
+        Dev { dt, cfg, regs, mem: HashMap::new(), inited: false, link_seen: false, cache_step: 0, cache_wait: false, cache_t0: 0, cstate_s: false }
     }
 
     fn step(&mut self, h: &mut HostSide, now: Ps, f: &Faults) {
@@ -838,7 +861,7 @@ impl Dev {
             if self.cache_t0 == 0 {
                 self.cache_t0 = now;
             }
-            if now < self.cache_t0 + 2_000_000 || !self.regs.committed(1) {
+            if (self.dt == 3 && !f.cache_on_t3) || now < self.cache_t0 + 2_000_000 || (self.dt == 2 && !self.regs.committed(1)) {
                 return;
             }
             let mut r = Msg::new(Kind::D2hReq);

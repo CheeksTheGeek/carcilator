@@ -84,6 +84,7 @@ impl Foreign for CxlHost {
         let prog = init.plusarg("CXL_PROG=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(init.param_int("PROG").unwrap_or(0) as u32);
         let seed = init.plusarg("SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(init.param_int("SEED").unwrap_or(1) as u64);
         let mut scen = Scenario::new(prog, seed);
+        scen.set_devtype(init.plusarg("CXL_DEVTYPE=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(2));
         if let Some(f) = fault {
             for n in f.split(',') {
                 let known = cxl::faults::apply_cfg(n, &mut cfg) | cxl::faults::NAMES.contains(&n) | scen.arm(n);

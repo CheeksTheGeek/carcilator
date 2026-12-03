@@ -39,6 +39,12 @@ impl Scenario {
         Scenario { prog, seed, active_since: None, started: None, done: false, ok: false, sent: 0, got: 0, bad: 0, stack: match prog { 2 => Some(Stack::new(seed)), 3 => Some(Stack::new_static(seed)), _ => None } }
     }
 
+    pub fn set_devtype(&mut self, t: u8) {
+        if let Some(s) = self.stack.as_mut() {
+            s.faults.devtype = t;
+        }
+    }
+
     /// Arm a fault knob of the stack program (`io_*`, `dv_*`, `cm_*`, `ca_*`).
     pub fn arm(&mut self, name: &str) -> bool {
         match self.stack.as_mut() {

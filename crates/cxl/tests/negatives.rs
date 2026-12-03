@@ -234,7 +234,11 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::Func0Dvsecs
         | Rule::ClassHwInit
         | Rule::NoIntx
-        | Rule::PmVdmFormat => ioneg::io_neg(rule),
+        | Rule::PmVdmFormat
+        | Rule::GpfFormat
+        | Rule::GpfBarrier
+        | Rule::GpfResponds
+        | Rule::GpfNoCredit => ioneg::io_neg(rule),
         Rule::D2hReqOpcode
         | Rule::D2hRspOpcode
         | Rule::H2dReqOpcode
@@ -248,6 +252,7 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::SnoopBeforeGo
         | Rule::BogusWrite
         | Rule::CacheFlushedState
+        | Rule::GpfQuiesce
         | Rule::WritePullData
         | Rule::M2sReqOpcode
         | Rule::M2sRwdOpcode

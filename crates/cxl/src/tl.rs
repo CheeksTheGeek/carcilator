@@ -330,11 +330,13 @@ pub struct TlChecker {
     bisnp: HashMap<(u16, u16), u64>,
     pulls: Vec<(u16, u16, u64)>,
     nmsg: u64,
+    /// A GPF Phase 1 request was sent: the device injects no new CXL.cache transaction except write backs (set by the monitor).
+    pub gpf_quiesce: bool,
 }
 
 impl TlChecker {
     pub fn new(cfg: TlCfg) -> TlChecker {
-        TlChecker { r: Reporter::new(), cfg, d2h: HashMap::new(), snoops: HashMap::new(), lines: HashMap::new(), mem: vec![], bisnp: HashMap::new(), pulls: vec![], nmsg: 0 }
+        TlChecker { r: Reporter::new(), cfg, d2h: HashMap::new(), snoops: HashMap::new(), lines: HashMap::new(), mem: vec![], bisnp: HashMap::new(), pulls: vec![], nmsg: 0, gpf_quiesce: false }
     }
 
     pub fn line_state(&self, addr: u64) -> CState {
@@ -380,6 +382,9 @@ impl TlChecker {
         self.r.chk(Rule::D2hReqOpcode, ok, || format!("D2H request opcode {:#04x} is reserved", m.op));
         if !ok {
             return;
+        }
+        if self.gpf_quiesce {
+            self.r.chk(Rule::GpfQuiesce, m.op == DIRTY_EVICT, || format!("D2H request {:#04x} after the GPF Phase 1 request", m.op));
         }
         let dup = self.d2h.contains_key(&m.id);
         self.r.chk(Rule::CqidUnique, !dup, || format!("CQID {} reused while its request is outstanding", m.id));

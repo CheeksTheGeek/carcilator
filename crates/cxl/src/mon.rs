@@ -189,6 +189,7 @@ impl Monitor {
                         self.ll.tx_start = None;
                         for (dd, m) in std::mem::take(&mut self.ll.msgs) {
                             self.hdm.feed(crate::hdm::HdmEv::Proto(m.kind));
+                            self.tl.gpf_quiesce = self.io.gpf_p1_t.is_some();
                             self.tl.feed(dd, &m);
                         }
                     }
@@ -218,6 +219,7 @@ impl Monitor {
                         self.x2.feed(X2Ev::Flit(d, Src::CacheMem, body));
                         for (dd, m) in std::mem::take(&mut self.x2.msgs) {
                             self.hdm.feed(crate::hdm::HdmEv::Proto(m.kind));
+                            self.tl.gpf_quiesce = self.io.gpf_p1_t.is_some();
                             self.tl.feed(dd, &m);
                         }
                     }

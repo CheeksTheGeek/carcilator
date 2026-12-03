@@ -93,6 +93,11 @@ Every row has a negative test (`crates/cxl/tests/negatives.rs`) that must report
 | CXL-XF12 | CreditAccounting256 | 1.0 | CXL 4.0 4.3.5 | a 256B message is sent only if the transmitter holds a credit of its channel; credits are returned in the CRD field in the encodings of Table 4-19 |
 | CXL-XF13 | FlitCrc256 | 3.0 | CXL 4.0 6.2.3.1, 6.2.3.1.2.1, 6.2.3.2 | the CRC of a 256B flit (8 bytes over bytes 0 to 241; two 6-byte CRCs, one per 128-byte half, in a Latency-Optimized flit) matches the flit as sent, unless the transmitter inverted every bit of the CRC field for containment |
 | CXL-XF14 | FlitFec256 | 4.0 | CXL 4.0 6.2.3.1, PCIe 6.0 4.2.3.4.4 | the six FEC bytes of a 256B flit are the 3-way interleaved ECC of the other 250 bytes of the flit as sent (generated after the CRC, over the corrupted CRC when the CRC was inverted) |
+| CXL-GP1 | GpfFormat | 2.0 | CXL 4.0 9.8, 3.1.2, Table 3-1 | a GPF message is a CXL PM VDM with PM Logical Opcode 06h: Parameter bit 0 is REQUEST (set) or RESPONSE_N (clear) and no other Parameter bit is set; the GPFType bits are set only in a Phase 1 request and the reserved payload bits are clear |
+| CXL-GP2 | GpfBarrier | 2.0 | CXL 4.0 9.8.1 | the host sends the Phase 2 request only after the Phase 1 response (or the GPF timeout): a barrier separates the two phases, and a request goes only to a device after the first phase was sent |
+| CXL-GP3 | GpfResponds | 3.0 | CXL 4.0 9.8.2 | a device responds to every GPF request message, within the timeout configured by software (defined here: 20 us in the runs) |
+| CXL-GP4 | GpfQuiesce | 2.0 | CXL 4.0 9.8.2 | after a GPF Phase 1 request the device injects no new CXL.cache transaction except cache write backs |
+| CXL-GP5 | GpfNoCredit | 3.0 | CXL 4.0 9.8.1 | GPF messages use no credit: a CREDIT_RTN message is not sent in response to a GPF request |
 | CXL-IO1 | DevDvsecHeader | 3.1 | CXL 4.0 8.1.3, Table 8-4 | the PCIe DVSEC for CXL Devices has DVSEC Vendor ID 1E98h, DVSEC ID 0000h, DVSEC Length 03Ch and, for a device that is not an RCD, DVSEC Revision 1h or higher |
 | CXL-IO2 | IoCapable | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | DVSEC CXL Capability.IO_Capable is 1 |
 | CXL-IO3 | HdmCount | 3.0 | CXL 4.0 8.1.3.1, Table 8-5 | DVSEC CXL Capability.HDM_Count is 00b if Mem_Capable = 0, and 01b or 10b (not 00b, not 11b) if Mem_Capable = 1 |

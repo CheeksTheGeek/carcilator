@@ -27,6 +27,8 @@ pub enum IoEv {
     Tlp(Dir, Vec<u8>),
     /// The host finished walking the capability list of function 0.
     Enumerated,
+    /// Time passes (the timeout of a GPF request is judged on it).
+    Tick,
 }
 
 #[derive(Debug)]
@@ -58,7 +60,16 @@ pub struct IoChecker {
     entries: Vec<(u8, u32)>,
     pending_low: HashMap<u16, (u8, u32)>,
     ids_seen: Vec<u8>,
+    /// GPF: requests (Dn) and responses (Up) seen, the time of the oldest request without a response, and the time of the Phase 1 request.
+    gpf_reqs: u8,
+    gpf_rsps: u8,
+    gpf_pending: Option<Ps>,
+    pub gpf_p1_t: Option<Ps>,
+    gpf_timed_out: bool,
 }
+
+/// The GPF timeout of the runs (defined here: the specification leaves it to the software-configured GPF Phase 1 / 2 Control registers).
+pub const GPF_TIMEOUT_PS: Ps = 20_000_000;
 
 impl IoChecker {
     pub fn new() -> IoChecker {
@@ -88,6 +99,11 @@ impl IoChecker {
             entries: vec![],
             pending_low: HashMap::new(),
             ids_seen: vec![],
+            gpf_reqs: 0,
+            gpf_rsps: 0,
+            gpf_pending: None,
+            gpf_p1_t: None,
+            gpf_timed_out: false,
         }
     }
 
@@ -161,6 +177,14 @@ impl IoChecker {
                 self.negotiated = Some(s);
             }
             IoEv::Tlp(d, b) => self.tlp(d, &b),
+            IoEv::Tick => {
+                if let Some(t) = self.gpf_pending {
+                    if self.r.now > t + GPF_TIMEOUT_PS && !self.gpf_timed_out {
+                        self.gpf_timed_out = true;
+                        self.r.fail(Rule::GpfResponds, || format!("no GPF response within {} ps of the request", GPF_TIMEOUT_PS));
+                    }
+                }
+            }
             IoEv::Enumerated => {
                 for id in [DVSEC_ID_DEVICE, DVSEC_ID_FLEXBUS, DVSEC_ID_LOCATOR] {
                     self.r.chk(Rule::Func0Dvsecs, self.dvsec.contains_key(&id), || format!("function 0 does not carry the DVSEC with ID {id}"));
@@ -390,10 +414,44 @@ impl IoChecker {
                 let with_data = ty >= 0x70;
                 let plen = pcie_flit::typetab::tlp_len_dw([b[0], b[1], b[2], b[3]]) * 4;
                 let payload = b.len().saturating_sub(16).min(plen.saturating_sub(16));
+                if d == Dir::Up && self.gpf_pending.is_some() && vendor == CXL_VENDOR_ID && b.len() >= 20 && b[16] == 0xFE {
+                    self.r.fail(Rule::GpfNoCredit, || "a CREDIT_RTN message answers a GPF request".into());
+                }
+                if vendor == CXL_VENDOR_ID && vdm_code == 0x68 && b.len() >= 32 && b[16] == 0x06 {
+                    self.gpf(d, b);
+                }
                 if vendor == CXL_VENDOR_ID || vdm_code == 0x68 {
                     self.r.chk(Rule::PmVdmFormat, vendor == CXL_VENDOR_ID && vdm_code == 0x68 && with_data && payload == 16, || format!("PM VDM: vendor {vendor:#06x}, VDM code {vdm_code:#04x}, data {with_data}, payload {payload} bytes"));
                 }
             }
+        }
+    }
+}
+
+impl IoChecker {
+    /// A GPF PM VDM (Table 3-1): byte 16 PM Logical Opcode, bytes 18 / 19 Parameter, byte 20 GPFType, byte 21 GPF Status.
+    fn gpf(&mut self, d: Dir, b: &[u8]) {
+        let param = b[18] as u16 | (b[19] as u16) << 8;
+        let req = param & 1 != 0;
+        let gtype = b[20];
+        let phase1 = req && d == Dir::Dn && self.gpf_reqs == 0;
+        let reserved_ok = param & !1 == 0 && gtype & 0xFC == 0 && b[22..32].iter().all(|x| *x == 0);
+        let type_ok = phase1 || gtype & 3 == 0;
+        self.r.chk(Rule::GpfFormat, reserved_ok && type_ok && b[17] & 0x80 == 0, || format!("GPF message {d:?}: Parameter {param:#06x}, GPFType {gtype:#04x}, status {:#04x}", b[21]));
+        if req && d == Dir::Dn {
+            self.gpf_reqs += 1;
+            if self.gpf_reqs == 1 {
+                self.gpf_p1_t = Some(self.r.now);
+            }
+            if self.gpf_reqs == 2 {
+                self.r.chk(Rule::GpfBarrier, self.gpf_rsps >= 1, || "the GPF Phase 2 request was sent before the Phase 1 response".into());
+            }
+            if self.gpf_pending.is_none() {
+                self.gpf_pending = Some(self.r.now);
+            }
+        } else if !req && d == Dir::Up {
+            self.gpf_rsps += 1;
+            self.gpf_pending = if self.gpf_reqs > self.gpf_rsps { Some(self.r.now) } else { None };
         }
     }
 }

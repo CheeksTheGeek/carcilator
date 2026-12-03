@@ -247,6 +247,42 @@ pub fn io_neg(rule: Rule) -> Vec<&'static str> {
             let t = FmTlp::message(0x0200, 0x7E, 4, &[1, 2, 3, 4, 5, 6, 7, 8], 0x1E98_0000, 0x0000_0068);
             h.chk.feed(IoEv::Tlp(Dir::Up, t.encode().expect("tlp")));
         }
+        Rule::GpfFormat | Rule::GpfBarrier | Rule::GpfResponds | Rule::GpfNoCredit => {
+            let gpf = |op: u8, param: u16, gtype: u8| {
+                let mut pl = [0u8; 16];
+                pl[0] = op;
+                pl[2] = param as u8;
+                pl[3] = (param >> 8) as u8;
+                pl[4] = gtype;
+                FmTlp::message(0x0200, 0x7E, 4, &pl, 0x1E98_0000, 0x0000_0068).encode().expect("tlp")
+            };
+            match rule {
+                // a reserved Parameter bit; the same Phase 1 request without it is clean
+                Rule::GpfFormat => {
+                    let mut ok = IoChecker::new();
+                    ok.feed(IoEv::Tlp(Dir::Dn, gpf(6, 1, 2)));
+                    assert!(ok.r.is_clean());
+                    h.chk.feed(IoEv::Tlp(Dir::Dn, gpf(6, 3, 2)));
+                }
+                Rule::GpfBarrier => {
+                    h.chk.feed(IoEv::Tlp(Dir::Dn, gpf(6, 1, 2)));
+                    h.chk.feed(IoEv::Tlp(Dir::Dn, gpf(6, 1, 0)));
+                }
+                Rule::GpfResponds => {
+                    h.chk.r.now = 100;
+                    h.chk.feed(IoEv::Tlp(Dir::Dn, gpf(6, 1, 2)));
+                    h.chk.r.now = 100 + GPF_TIMEOUT_PS;
+                    h.chk.feed(IoEv::Tick);
+                    assert!(h.chk.r.is_clean(), "at the timeout");
+                    h.chk.r.now = 101 + GPF_TIMEOUT_PS;
+                    h.chk.feed(IoEv::Tick);
+                }
+                _ => {
+                    h.chk.feed(IoEv::Tlp(Dir::Dn, gpf(6, 1, 2)));
+                    h.chk.feed(IoEv::Tlp(Dir::Up, gpf(0xFE, 0, 0)));
+                }
+            }
+        }
         _ => unreachable!("not a CXL.io rule: {rule:?}"),
     }
     let _ = Reporter::new();

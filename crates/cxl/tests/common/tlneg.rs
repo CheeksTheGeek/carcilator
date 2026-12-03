@@ -174,6 +174,15 @@ pub fn tl_neg(rule: Rule) -> Vec<&'static str> {
             t.send(h2d_rsp(GO_WRITE_PULL, 1, 5));
             t.send(d2h_dh(5, true));
         }
+        Rule::GpfQuiesce => {
+            // a D2H read after the GPF Phase 1 request; a write back is allowed
+            t.send(d2h_req(RD_OWN, 1, A));
+            t.send(go(1, ST_M));
+            t.0.gpf_quiesce = true;
+            t.send(d2h_req(DIRTY_EVICT, 2, A));
+            assert!(t.0.r.is_clean(), "a write back is allowed");
+            t.send(d2h_req(RD_SHARED, 3, A + 0x1000));
+        }
         Rule::CacheFlushedState => {
             t.send(d2h_req(RD_OWN, 1, A));
             t.send(go(1, ST_E));

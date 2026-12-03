@@ -96,6 +96,16 @@ pub struct Faults {
     pub devtype: u8,
     /// device: a Type 3 device (no CXL.cache) issues CXL.cache requests.
     pub cache_on_t3: bool,
+    /// host: the GPF Phase 2 request goes out together with the Phase 1 request (GP2).
+    pub gpf_phase2_early: bool,
+    /// device: no response to the GPF Phase 2 request (GP3).
+    pub gpf_no_rsp2: bool,
+    /// device: a CXL.cache read after the GPF Phase 1 request (GP4).
+    pub gpf_d2h_after: bool,
+    /// device: a CREDIT_RTN message answers the GPF request (GP5).
+    pub gpf_credit_rtn: bool,
+    /// device: the GPF response carries a reserved Parameter bit (GP1).
+    pub gpf_bad_param: bool,
 }
 
 impl Faults {
@@ -122,6 +132,11 @@ impl Faults {
             "devtype_1" => self.devtype = 1,
             "devtype_3" => self.devtype = 3,
             "cache_on_t3" => self.cache_on_t3 = true,
+            "gpf_phase2_early" => self.gpf_phase2_early = true,
+            "gpf_no_rsp2" => self.gpf_no_rsp2 = true,
+            "gpf_d2h_after" => self.gpf_d2h_after = true,
+            "gpf_credit_rtn" => self.gpf_credit_rtn = true,
+            "gpf_bad_param" => self.gpf_bad_param = true,
             "cm_tag" => self.cm_tag = true,
             "cm_ndr_opcode" => self.cm_ndr_opcode = true,
             "ca_dup_cqid" => self.ca_dup_cqid = true,
@@ -173,9 +188,13 @@ struct Host {
     stat: bool,
     dt: u8,
     t_end: Ps,
+    gpf_state: u8,
+    gpf_rsp: u8,
+    gpf_t0: Ps,
 }
 
 struct Dev {
+    gpf_n: u8,
     dt: u8,
     cfg: CxlCfg,
     regs: CompRegs,
@@ -219,7 +238,7 @@ impl Stack {
 
     pub fn counters(&self) -> String {
         match &self.host {
-            Some(h) => format!("cfg={} mmio={} mem_wr={} mem_rd={} miss={} cache_flows={} mailbox={}", h.cfg_ops, h.mmio_ops, h.mem_wr, h.mem_rd, h.miss, h.cache_done, h.mailbox_ok as u8),
+            Some(h) => format!("cfg={} mmio={} mem_wr={} mem_rd={} miss={} cache_flows={} mailbox={} gpf={}", h.cfg_ops, h.mmio_ops, h.mem_wr, h.mem_rd, h.miss, h.cache_done, h.mailbox_ok as u8, h.gpf_rsp),
             None => String::new(),
         }
     }
@@ -292,6 +311,9 @@ impl Host {
             stat,
             dt: 2,
             t_end: 0,
+            gpf_state: 0,
+            gpf_rsp: 0,
+            gpf_t0: 0,
         }
     }
 
@@ -342,6 +364,7 @@ impl Host {
     fn step(&mut self, h: &mut HostSide, now: Ps, f: &Faults) {
         h.mon.io.r.now = now;
         h.mon.hdm.r.now = now;
+        h.mon.io.feed(IoEv::Tick);
         self.dt = f.dt();
         if !self.started && self.stat {
             self.started = true;
@@ -411,12 +434,51 @@ impl Host {
                     }
                     None => self.mem_phase_done = true,
                 }
-            } else if self.stat || ((self.dt == 1 || self.mailbox_ok) && (self.cache_done >= 3 || self.dt == 3 && now > self.t_end + 30_000_000)) {
+            } else if self.stat {
                 self.finish = true;
+            } else if (self.dt == 1 || self.mailbox_ok) && (self.cache_done >= 3 || self.dt == 3 && now > self.t_end + 30_000_000) {
+                self.gpf(h, now, f);
             }
             return;
         };
         self.exec(h, op, now);
+    }
+
+    /// A GPF PM VDM (Table 3-1): PM Logical Opcode 06h, Parameter bit 0 REQUEST, GPFType in payload byte 4.
+    fn gpf_tlp(opcode: u8, param: u16, gtype: u8) -> FmTlp {
+        let mut pl = [0u8; 16];
+        pl[0] = opcode;
+        pl[2] = param as u8;
+        pl[3] = (param >> 8) as u8;
+        pl[4] = gtype;
+        FmTlp::message(RID, 0x7E, 4, &pl, 0x1E98_0000, 0x0000_0068)
+    }
+
+    /// Global Persistent Flush (9.8.1): Phase 1 request (flush caches when the device has one), wait for the response, Phase 2 request, wait; then the program ends.
+    fn gpf(&mut self, h: &mut HostSide, now: Ps, f: &Faults) {
+        match self.gpf_state {
+            0 => {
+                Self::send_tlp(h, &Self::gpf_tlp(6, 1, if self.dt != 3 { 2 } else { 0 }));
+                self.gpf_state = 1;
+                self.gpf_t0 = now;
+                if f.gpf_phase2_early {
+                    Self::send_tlp(h, &Self::gpf_tlp(6, 1, 0));
+                    self.gpf_state = 2;
+                }
+            }
+            1 if self.gpf_rsp >= 1 => {
+                Self::send_tlp(h, &Self::gpf_tlp(6, 1, 0));
+                self.gpf_state = 2;
+            }
+            2 if self.gpf_rsp >= 2 => {
+                self.gpf_state = 3;
+                self.finish = true;
+            }
+            _ => {}
+        }
+        if now > self.gpf_t0 + 60_000_000 && (self.gpf_state == 1 || self.gpf_state == 2) {
+            self.finish = true;
+        }
     }
 
     fn exec(&mut self, h: &mut HostSide, op: Op, now: Ps) {
@@ -658,6 +720,12 @@ impl Host {
     }
 
     fn on_cpl(&mut self, h: &mut HostSide, t: FmTlp) {
+        if let Base::Msg { code: 0x7E, .. } = t.base {
+            if t.payload.len() >= 16 && t.payload[0] == 6 && t.payload[2] & 1 == 0 {
+                self.gpf_rsp += 1;
+            }
+            return;
+        }
         let Base::Cpl { tag, .. } = t.base else { return };
         let Some((itag, op, _)) = self.inflight.clone() else { return };
         if itag != tag {
@@ -745,7 +813,7 @@ impl Dev {
         let mut hf = f.hdm;
         hf.no_hdm_capability |= dt == 1;
         let regs = CompRegs::new(4, hf);
-        Dev { dt, cfg, regs, mem: HashMap::new(), inited: false, link_seen: false, cache_step: 0, cache_wait: false, cache_t0: 0, cstate_s: false }
+        Dev { gpf_n: 0, dt, cfg, regs, mem: HashMap::new(), inited: false, link_seen: false, cache_step: 0, cache_wait: false, cache_t0: 0, cstate_s: false }
     }
 
     fn step(&mut self, h: &mut HostSide, now: Ps, f: &Faults) {
@@ -763,7 +831,7 @@ impl Dev {
         self.cfg.now = now;
         self.regs.tick(now);
         while let Some(t) = h.port.recv_tlp() {
-            self.on_tlp(h, &t);
+            self.on_tlp(h, &t, f);
         }
         while let Some((m, d)) = lrecv(h) {
             if m.kind.cache() {
@@ -780,7 +848,7 @@ impl Dev {
         h.port.send_tlp(&t);
     }
 
-    fn on_tlp(&mut self, h: &mut HostSide, t: &FmTlp) {
+    fn on_tlp(&mut self, h: &mut HostSide, t: &FmTlp, f: &Faults) {
         match (&t.base, t.typ) {
             (Base::Cfg { tag, reg, .. }, ty::CFGRD0 | ty::CFGRD1) => {
                 let v = self.cfg.read32(reg << 2);
@@ -791,6 +859,20 @@ impl Dev {
                 self.cfg.write32(reg << 2, v, 0xF);
                 let c = FmTlp::completion(DEV, RID, *tag, 0, 0, 4, &[]);
                 h.port.send_tlp(&c);
+            }
+            (Base::Msg { code: 0x7E, .. }, _) if t.payload.len() >= 16 && t.payload[0] == 6 && t.payload[2] & 1 != 0 => {
+                self.gpf_n += 1;
+                if self.gpf_n == 1 && f.gpf_d2h_after {
+                    let mut r = Msg::new(Kind::D2hReq);
+                    r.op = RD_SHARED;
+                    r.id = 4;
+                    r.addr = 0x4000;
+                    lsend(h, r, None);
+                }
+                if !(self.gpf_n == 2 && f.gpf_no_rsp2) {
+                    let (op, param) = (if f.gpf_credit_rtn { 0xFE } else { 6 }, if f.gpf_bad_param { 3 } else { 0 });
+                    h.port.send_tlp(&Host::gpf_tlp(op, param, 0));
+                }
             }
             (Base::Mem { tag, addr, .. }, ty::MRD32 | ty::MRD64) => {
                 let bar = self.cfg.bar0_base();

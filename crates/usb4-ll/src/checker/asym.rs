@@ -119,11 +119,9 @@ impl Checker {
         }
         self.ext.asym.stage = 5;
         self.ext.asym.new_lane = l;
-        // the training of the new lane is checked as a CL0s exit of one lane (already open when an LFPS reached the initiating Port first, `asym_arrival`)
-        if !(self.ext.lp.ex.active && self.ext.lp.ex.asym && self.ext.lp.ex.init == d) {
-            self.ext.lp.ex = lp4::Exit { active: true, init: d, t0: t, cl0s: true, asym: true, ..lp4::Exit::default() };
-            self.ext.lp.ex.trig[0] = t;
-        }
+        // the training of the new lane is checked as a CL0s exit of one lane
+        self.ext.lp.ex = lp4::Exit { active: true, init: d, t0: t, cl0s: true, asym: true, ..lp4::Exit::default() };
+        self.ext.lp.ex.trig[0] = t;
         self.ext.lp.d[d].off_t = a.t_ack;
         self.ext.lp.d[d].lfps_rise.clear();
         self.ext.lp.d[d].in_burst = true;
@@ -136,7 +134,7 @@ impl Checker {
     /// lane early, Re-Timer Specification 4.4.1, is the Re-timer observer's U4L-X10), and the Port answers it with CL0s_EXIT Ordered Sets at once.
     pub(super) fn asym_arrival(&mut self, p: usize, l: usize, t: u64) {
         let a = &self.ext.asym;
-        if l == 0 || !a.active || a.stage != 4 || p != a.init || self.ext.lp.ex.active {
+        if !a.active || a.stage != 4 || p != a.init || self.ext.lp.ex.active {
             return;
         }
         self.ext.lp.ex = lp4::Exit { active: true, init: 1 - p, t0: t, cl0s: true, asym: true, ..lp4::Exit::default() };

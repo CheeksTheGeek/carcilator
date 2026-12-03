@@ -64,8 +64,11 @@ fn a_credit_grant_for_a_path_that_was_torn_down_starts_no_obligation() {
         if removed {
             w.c.path_removed(0, Dir::Down, 9);
         }
-        w.t = 10 * MS + 50 * US;
-        w.c.pkt(w.t, 0, Dir::Up, &tlp::credit_grant(&[GrantRec::path(9, 5)]).to_dws());
+        // two late grants: the first one would be a "first grant" of a fresh Path, the second advertises a credit that no received packet pays for
+        for (i, credits) in [5u8, 6].into_iter().enumerate() {
+            w.t = 10 * MS + 50 * US + i as u64 * US;
+            w.c.pkt(w.t, 0, Dir::Up, &tlp::credit_grant(&[GrantRec::path(9, credits)]).to_dws());
+        }
         assert_eq!(rules(&w) == vec![Rule::GrantAhead], !removed, "removed {removed}: {:?}", rules(&w));
     }
 }

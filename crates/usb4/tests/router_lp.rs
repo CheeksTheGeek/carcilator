@@ -45,3 +45,25 @@ fn no_periodic_credit_grants_in_a_low_power_state_and_they_resume_when_the_link_
     cm.io.run_for(2 * MS);
     assert!(grants_down(&cm.io, t2, cm.io.now) >= 15, "the periodic grants are back");
 }
+
+#[test]
+fn a_credit_grant_after_a_dequeue_still_goes_out_in_a_low_power_state() {
+    // Table 5-11: in a Low Power state a Credit Grant Packet is sent as a result of a packet dequeue (and wakes the Link); a packet reaches the host over the PCIe Path while its
+    // end of the Link is in a Low Power state and the host's Adapter returns the credit at once, within 20 us, although no periodic grant is due
+    let mut cm = domain();
+    cm.io.run_for(MS);
+    let host_dfp = cm.io.routers[0].dfp_lane0()[0];
+    let rev = cm.tunnels[0].paths[1].clone();
+    let (r0, rl) = (rev[0], *rev.last().unwrap());
+    cm.io.run_for(200 * usb4::router::US);
+    let now = cm.io.now;
+    cm.io.routers[0].set_low_power(host_dfp, true, now);
+    let t0 = cm.io.now;
+    cm.io.run_for(2 * usb4::router::US);
+    let (dev, hostadp) = (r0.router, rl.out_adp);
+    let now = cm.io.now;
+    cm.io.routers[dev].inject(r0.in_adp, usb4::tlp::Tlp::tunneled(3, r0.in_hop, &[1, 2, 3, 4]), now);
+    cm.io.run_for(20 * usb4::router::US);
+    assert_eq!(cm.io.routers[0].adapters[hostadp as usize].delivered.len(), 1);
+    assert!(grants_down(&cm.io, t0, cm.io.now) >= 1, "no Credit Grant after the dequeue");
+}

@@ -36,17 +36,22 @@ const NEW_HANDSHAKE_IDLE: u64 = 5 * US;
 impl Checker {
     /// `at_a` is what arrives at Port A, `at_b` what arrives at Port B at time `t` (after the Re-timers, if any). Only Lane 0 is read.
     pub fn feed_arrival(&mut self, t: u64, at_a: &Pins, at_b: &Pins) {
+        let mut bursts: Vec<(usize, usize)> = Vec::new();
         for (p, pins) in [(0usize, at_a), (1usize, at_b)] {
             self.arr_unit(p, t, &pins.lane[0]);
             for l in 1..3 {
                 let lfps = pins.lane[l].kind == Kind::Lfps;
                 let a = &mut self.ext.arr[p];
-                if lfps && !a.xlit[l - 1] && a.xb.len() < 64 {
+                let burst = lfps && !a.xlit[l - 1];
+                if burst && a.xb.len() < 64 {
                     a.xb.push(t);
                     a.xts[l - 1] = [0; 3];
                     a.xdec[l - 1] = Some(LaneRx4::new(l));
                 }
                 a.xlit[l - 1] = lfps;
+                if burst {
+                    bursts.push((p, l));
+                }
                 if pins.lane[l].kind == Kind::Set {
                     if let Some(Rx4::Ts { kind, value, body_ok: true }) = a.xdec[l - 1].get_or_insert_with(|| LaneRx4::new(l)).push(&pins.lane[l]) {
                         let k = match (kind, value) {
@@ -61,6 +66,9 @@ impl Checker {
                     }
                 }
             }
+        }
+        for (p, l) in bursts {
+            self.asym_arrival(p, l, t);
         }
     }
 

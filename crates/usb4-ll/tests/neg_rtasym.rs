@@ -110,6 +110,19 @@ fn x10_the_new_transmitter_sends_lfps_before_tactivatenewtx() {
     assert_eq!(faulty(ofault::LFPS_EARLY), ["U4L-X10"]);
 }
 
+/// The premature LFPS of the Re-timer makes the Port answer with CL0s_EXIT Ordered Sets before the responder's own LFPS: the Link checker follows the exit from what arrives at the Port
+/// (`Checker::feed_arrival`), so only the Re-timer observer reports the defect (U4L-X10) and the Link checker stays quiet.
+#[test]
+fn x10_the_link_checker_follows_the_exit_from_the_arrival_view() {
+    let mut p = pair(1, &[ofault::LFPS_EARLY, 0]);
+    link_up(&mut p);
+    transition(&mut p, true, 2);
+    p.run_until(|_| false, 50 * US);
+    p.chk.finish(p.t);
+    assert_eq!(rt_ids(&p, 0), ["U4L-X10"]);
+    assert!(p.chk.violations().is_empty(), "{}", p.violations());
+}
+
 #[test]
 fn x7_the_new_lanes_lfps_stops_early() {
     assert_eq!(faulty(ofault::LFPS_SHORT), ["U4L-X7"]);

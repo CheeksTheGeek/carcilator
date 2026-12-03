@@ -119,14 +119,28 @@ impl Checker {
         }
         self.ext.asym.stage = 5;
         self.ext.asym.new_lane = l;
-        // the training of the new lane is checked as a CL0s exit of one lane
-        self.ext.lp.ex = lp4::Exit { active: true, init: d, t0: t, cl0s: true, asym: true, ..lp4::Exit::default() };
-        self.ext.lp.ex.trig[0] = t;
+        // the training of the new lane is checked as a CL0s exit of one lane (already open when an LFPS reached the initiating Port first, `asym_arrival`)
+        if !(self.ext.lp.ex.active && self.ext.lp.ex.asym && self.ext.lp.ex.init == d) {
+            self.ext.lp.ex = lp4::Exit { active: true, init: d, t0: t, cl0s: true, asym: true, ..lp4::Exit::default() };
+            self.ext.lp.ex.trig[0] = t;
+        }
         self.ext.lp.d[d].off_t = a.t_ack;
         self.ext.lp.d[d].lfps_rise.clear();
         self.ext.lp.d[d].in_burst = true;
         self.ext.lp.d[d].lfps_rise.push(t);
         true
+    }
+
+    /// An LFPS reached Port `p` on lane `l` (arrival view, `feed_arrival`) after the LT_SwitchAck of the transition that Port initiated. The CL0s exit of the new lane starts with the
+    /// first LFPS the answering Port receives, wherever it comes from: with a Re-timer on the Link that LFPS can come before the responder's own (a Re-timer that activates the new
+    /// lane early, Re-Timer Specification 4.4.1, is the Re-timer observer's U4L-X10), and the Port answers it with CL0s_EXIT Ordered Sets at once.
+    pub(super) fn asym_arrival(&mut self, p: usize, l: usize, t: u64) {
+        let a = &self.ext.asym;
+        if l == 0 || !a.active || a.stage != 4 || p != a.init || self.ext.lp.ex.active {
+            return;
+        }
+        self.ext.lp.ex = lp4::Exit { active: true, init: 1 - p, t0: t, cl0s: true, asym: true, ..lp4::Exit::default() };
+        self.ext.lp.ex.trig[0] = t;
     }
 
     /// TS4 with Counter Fh on the new lane: the next merged block is the De-skew Block over all lanes.

@@ -218,6 +218,8 @@ pub struct Cfg {
     pub clx_delay: Option<u64>,
     /// Time in a low power state after which this Port initiates the exit (None: only in answer to the partner).
     pub clx_exit_delay: Option<u64>,
+    /// Absolute time (ps) before which this Port requests no CLx state (None: no such time; defined here: two Ports with the same `clx_at` request in the same line unit, so their requests cross).
+    pub clx_at: Option<u64>,
     /// SET_TX_COMPLIANCE: the Pattern field (Table 8-66); every transmitter sends that pattern instead of training (a Port in TX Compliance mode, 8.3.2.2.1).
     pub comp: Option<u8>,
     /// tTrainingError of this Port (any value of 480 us .. 700 us, Table 4-73; defined here `T_TRAINING_ERROR_IMPL`).
@@ -252,6 +254,7 @@ impl Default for Cfg {
             fault: 0,
             clx_delay: None,
             clx_exit_delay: None,
+            clx_at: None,
             comp: None,
             t_training_error: T_TRAINING_ERROR_IMPL,
             deskew_buf_ps: LANE_TO_LANE_SKEW_RX_MAX,

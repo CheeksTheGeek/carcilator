@@ -127,6 +127,9 @@ impl Port {
         if self.clx.st != ClxSt::None || self.t_now < self.tl_busy_until || (self.tl_busy_until != 0 && !self.tl_tx.is_empty()) {
             return;
         }
+        if self.cfg.clx_at.is_some_and(|at| self.t_now < at) {
+            return;
+        }
         let fast = self.cfg.fault == fault::RETRY_FAST && self.clx.nack_t != 0;
         if !fast && (self.t_now < self.clx.t_cl0 + delay || self.t_now < self.clx.nack_t + T_CLX_RETRY_MIN) {
             return;
@@ -486,6 +489,7 @@ impl Port {
                         self.clx.st = ClxSt::None;
                         self.clx.x0s = 3;
                         self.clx.x0s_sent = 0;
+                        self.arm_deskew_rx();
                         for ll in 0..self.lanes_en() {
                             self.lane[ll].lat = [0; 8];
                             self.lane[ll].run = [0; 8];
@@ -565,6 +569,19 @@ impl Port {
         }
     }
 
+    /// The receivers of a bonded pair expect the De-skew Ordered Set that ends the CL0s exit and load the lane seeds with it (4.3.1.5 item 3).
+    fn arm_deskew_rx(&mut self) {
+        if !(self.bonded && self.lanes_en() == 2) {
+            return;
+        }
+        for l in 0..2 {
+            let a = &mut self.lane[l];
+            a.rx23.deskew_seed = Some(if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+            a.rx23.deskew_need = if self.gn == Gen::G3 { 2 } else { 1 };
+            a.rx23.deskew_cnt = 0;
+        }
+    }
+
     fn clx_start_x0s(&mut self, _l: usize) {
         for k in 0..self.lanes_en() {
             self.lane[k].tx_on = true;
@@ -574,6 +591,7 @@ impl Port {
             self.lane[k].rx23.seeded = true;
         }
         self.clx.st = ClxSt::None;
+        self.arm_deskew_rx();
         self.clx.x0s = 1;
         self.clx.x0s_t = self.t_now;
         self.clx.x0s_sent = 0;
@@ -640,6 +658,8 @@ impl Port {
                 self.lane[k].st = AdapterState::Cl0;
                 self.lane[k].tx_on = true;
                 self.lane[k].rx_on = true;
+                // a Symmetric Link sends the De-skew Ordered Set after the last TS2 and loads the lane seeds (4.2.1.6.5.1.1 step 5, 4.4.4, 4.3.1.5)
+                self.lane[k].deskew_sent = false;
             }
             self.clx_note("CL0s exit: CL0".into());
         }

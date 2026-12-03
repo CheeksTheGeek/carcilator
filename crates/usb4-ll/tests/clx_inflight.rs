@@ -159,3 +159,21 @@ fn gen4_exit_asked_for_at_once_waits_for_the_lfps_enable_time() {
         clean(&p, &t, name);
     }
 }
+
+#[test]
+fn bonded_cl0s_exit_ends_with_the_deskew_ordered_set() {
+    // 4.2.1.6.5.1.1 step 5: a Symmetric Link resumes with a De-skew Ordered Set on both Lanes; the checker (idle-only Transport Layer) sees the first Data Symbols after it (U4L-C11)
+    for gen3_fec in [false, true] {
+        let (mut a, mut b) = cfgs(false, true, false, false);
+        for c in [&mut a, &mut b] {
+            c.rsfec3 = gen3_fec;
+        }
+        a.clx_delay = Some(20 * US);
+        a.clx_exit_delay = Some(60 * US);
+        let mut p = Pair::new(a, b);
+        up(&mut p);
+        p.run_until(|_| false, 400 * US);
+        assert!(p.a.clx.exited >= 2, "fec={gen3_fec}: exits {}", p.a.clx.exited);
+        assert!(p.chk.violations().is_empty(), "fec={gen3_fec}: {}", p.violations().lines().take(4).collect::<Vec<_>>().join("\n"));
+    }
+}

@@ -100,6 +100,8 @@ struct Lane23 {
     first_data_t: u64,
     first_active_t: u64,
     deskew_seen: u32,
+    /// A De-skew Ordered Set was sent on this lane since the last TS1: a Symmetric Link.
+    sym: bool,
     data_first_bytes: Vec<u8>,
     wake: bool,
     /// The lane saw LFPS before this sequence (a CLx exit): TS2 may follow SLOS1 directly (CL0s exit, 4.2.1.6.5.1.1 step 4).
@@ -213,6 +215,7 @@ fn new_l23(_l: usize) -> Lane23 {
         first_data_t: 0,
         first_active_t: 0,
         deskew_seen: 0,
+        sym: false,
         data_first_bytes: Vec::new(),
         wake: false,
         after_lfps: false,
@@ -827,7 +830,10 @@ impl Checker {
         let ln = &mut self.l23[d][l];
         if ln.mode != 0 || ln.active {
             let g = ln.gn.unwrap_or(Gen::G3);
+            // a Symmetric Link stays one through a CL0s exit (the lane's transmitter was off, its De-skew Ordered Set is still due again)
+            let sym = ln.sym;
             *ln = new_l23(l);
+            ln.sym = sym;
             ln.after_lfps = false;
             ln.gn = Some(g);
             ln.rx = LaneRx23::new(g);
@@ -967,6 +973,7 @@ impl Checker {
                     }
                     Os::Deskew => {
                         ln.deskew_seen += 1;
+                        ln.sym = true;
                         ln.mode = 6;
                         let need = if g == Gen::G3 { 2 } else { 1 };
                         let seen = ln.deskew_seen;
@@ -1059,6 +1066,7 @@ impl Checker {
             ln.ts1 += 1;
             ln.mode = 3;
             ln.deskew_seen = 0;
+            ln.sym = false;
         } else {
             if prev != 4 {
                 if prev == 3 {
@@ -1069,9 +1077,18 @@ impl Checker {
                 } else if prev == 2 || (prev == 1 && !self.l23[d][l].after_lfps) || prev == 0 {
                     self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: TS2 after mode {prev}"));
                 }
+                let g3 = self.gnr[d] == Some(Gen::G3);
                 let ln = &mut self.l23[d][l];
                 ln.ts2 = 0;
                 ln.saw_ts2_run = false;
+                if ln.sym && lbt == 0 {
+                    // a TS2 run on a lane of a Symmetric Link that already sent its De-skew Ordered Set, without Lane Bonding Target: the CL0s exit (4.2.1.6.5.1.1); the Link resumes
+                    // Symmetric operation whatever the TS2 says, ends with the De-skew Ordered Set again and loads the lane seeds with it
+                    ln.deskew_seen = 0;
+                    ln.rx.deskew_seed = Some(if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+                    ln.rx.deskew_need = if g3 { 2 } else { 1 };
+                    ln.rx.deskew_cnt = 0;
+                }
             }
             let ln = &mut self.l23[d][l];
             ln.ts2 += 1;

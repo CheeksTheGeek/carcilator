@@ -12,7 +12,7 @@
 //!
 //! Registered outputs: [`Hub::outs`] holds the drive of the current cycle, one [`SOut`] per link.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use amba::types::Rng;
 
@@ -98,7 +98,7 @@ struct Msg {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stage {
-    Probing { waiting: HashSet<usize> },
+    Probing { waiting: BTreeSet<usize> },
     Granting,
     WaitAck { sink: u32 },
     /// an uncached access forwarded to this agent on channel B, answer awaited
@@ -141,7 +141,7 @@ pub struct Hub {
     links: Vec<LinkSt>,
     /// Acquires and uncached accesses (all beats of the message) waiting for their block
     pending: VecDeque<(usize, Vec<Beat>)>,
-    active: HashMap<usize, Txn>,
+    active: BTreeMap<usize, Txn>,
     golden: Option<Golden>,
     pub stats: HubStats,
     pub errors: Vec<String>,
@@ -158,7 +158,7 @@ impl Hub {
         let n = cfg.n_links;
         let na = cfg.n_agents();
         let mem = (0..cfg.n_lines).map(|l| init_line(cfg.line_off + l)).collect();
-        Hub { outs: vec![SOut::default(); n], rng, mem, dir: vec![vec![Perm::N; na]; cfg.n_lines], links: (0..n).map(|_| LinkSt::default()).collect(), pending: VecDeque::new(), active: HashMap::new(), golden: None, stats: HubStats::default(), errors: Vec::new(), cycle: 0, fault_armed: false, fault_done: false, cfg }
+        Hub { outs: vec![SOut::default(); n], rng, mem, dir: vec![vec![Perm::N; na]; cfg.n_lines], links: (0..n).map(|_| LinkSt::default()).collect(), pending: VecDeque::new(), active: BTreeMap::new(), golden: None, stats: HubStats::default(), errors: Vec::new(), cycle: 0, fault_armed: false, fault_done: false, cfg }
     }
 
     /// The golden the uncached accesses are checked against and update (without one they are executed unchecked).
@@ -292,7 +292,7 @@ impl Hub {
         let agent = self.agent_of(link, a.source);
         let perm_only = a.opcode == A_ACQUIRE_PERM;
         let want_t = a.param != GROW_NTOB;
-        let mut waiting = HashSet::new();
+        let mut waiting = BTreeSet::new();
         let mut skip_one = self.fault_armed && !self.fault_done && self.cfg.fault == Some(HubFault::MissingProbe) && want_t;
         for j in 0..self.cfg.n_agents() {
             if j == agent {
@@ -362,7 +362,7 @@ impl Hub {
             stage = Stage::Forwarding { holder: h };
             forwarded = Some(h);
         } else {
-            let mut waiting = HashSet::new();
+            let mut waiting = BTreeSet::new();
             for &j in &holders {
                 let cap = if writes { Some(Perm::N) } else if self.dir[line][j] == Perm::T { Some(Perm::B) } else { None };
                 if let Some(cap) = cap {
@@ -397,7 +397,7 @@ impl Hub {
             // must be invalidated before the memory is written: probe the holders down to None, then execute on the memory
             let holders: Vec<usize> = (0..self.cfg.n_agents()).filter(|&j| self.dir[line][j] != Perm::N).collect();
             if !holders.is_empty() {
-                let mut waiting = HashSet::new();
+                let mut waiting = BTreeSet::new();
                 for j in holders {
                     let m = self.probe_msg(j, false, Perm::N, self.line_addr(line));
                     self.links[j / self.cfg.agents_per_link].b_q.push_back(m);

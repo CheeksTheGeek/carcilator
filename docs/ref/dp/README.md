@@ -143,8 +143,8 @@ Implementations de-bounce 100 ms for HPD connect (not for IRQ_HPD).
 
 ## 11. Gaps (not modelled)
 
-HDCP, eDP alternate scrambler, Panel Replay, interlaced MSA, DP++ dual-mode, PHY compliance patterns, the 128b/132b video mapping (link layer frames, 2.7), the MST Encryption Control Field, MST branch devices,
-**MST and SDPs in the E2E SV source** (not done in this revision), the 97.6 % bandwidth cap of the FEC, the DSC codec and PPS
+HDCP, eDP alternate scrambler, interlaced MSA, DP++ dual-mode, PHY compliance patterns, the 128b/132b video mapping (link layer frames, 2.7), the MST Encryption Control Field, MST branch devices,
+the 97.6 % bandwidth cap of the FEC, the DSC codec and PPS
 contents, 128b/132b LTTPR chains and LTTPRs in the E2E, the analogue electrical specifications (Chapters 3.4.2, 3.5.4, 3.5.5). Done since: FEC (section 14), LTTPR (16), SDP types / DSC transport signalling (17), lane reduction in the
 E2E 8b/10b source (15). Limits that the
 mutation run (`tools/dp/mutate.sh`) does not shift because they are not hooked: the lock level model of the sink (README section 10), the 128b/132b sync symbol pattern periods (16 / 64), the Rx run length of a training pattern (12).
@@ -165,7 +165,7 @@ The symbol clock periods (6173 / 3704 / 1852 / 1235 ps for RBR / HBR / HBR2 / HB
 With the cargo feature `mutation` the checker's numeric limits (30 hooks `lim("<name>", v)`: AUX unit interval, preamble zeros, bus park, reply latency, request spacing, HPD pulse widths and spacing, DEFER count,
 clock recovery / equalization waits and loop limits, TU length, SR and Idle Pattern intervals, the PHY frame length, the MTP SR interval, ACT keep-out edges, sideband packet size, payload slot count) can be shifted by
 +1 / -1 in their unit, and every rule can be switched off (`off:<id>`), selected by `DP_MUTATE`. Every mutant is run against all test binaries of the crate (negatives, boundary, link, aux, mst, g128, kats, ...):
-**212 mutants (90 limit shifts, 122 rule-off; the FEC, LTTPR, SDP, 128b/132b-mapping hooks included), 212 killed, 0 survived, 0 not reached.** The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
+**253 mutants (114 limit shifts of 57 hooks, 139 rule-off; the FEC, LTTPR, SDP, 128b/132b-mapping, power / wake, Panel Replay and link maintenance hooks included), 253 killed, 0 survived, 0 not reached** (final tree; run under `prlimit --as=8589934592`). The boundary tests (`tests/boundary.rs`) put each limit at its exact last good and first bad value. Limits not hooked:
 the sink's lock level model (section 10), the 16th / 64th sync symbol of the 128b/132b training pattern and idle stream, the Rx run length of a training pattern (12), the 4096 symbols of the post-training check.
 
 ## 14. Forward error correction (`crates/dp/src/fec.rs`, `fecchk.rs`; DP2 3.5.1.5, 3.5.2.11, 3.5.3.3)
@@ -190,7 +190,7 @@ adjust requests) mapped onto one pseudo DPRX per hop (`Sink`, so the status logi
 mode passes F0010h.. through: the DPRX answers reserved space) and the reset to Transparent mode. `train_chain` is the DPTX side: LTTPR recognition (the 5-byte read of F0000h..F0004h), the 55h / AAh mode writes, then every link
 trained fully nearest to the DPTX first with `lt::SourceLt` behind `HopIo` (which presents the PHY_REPEATERx registers under the DPRX's addresses), last the link into the DPRX with the DPRX's registers. Clean chains of 1, 2, 3 and 8
 repeaters train without a violation. Rules DP-R1 .. DP-R10 (recognition, mode, Transparent-mode misuse, hop order, DPRX only after the repeaters, patterns TPS1 / TPS4, capability reads first, status read interval, capability values,
-write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs`. **Gaps**: the LTTPR power-saving state and extended wake timeout (3.6.10), HPD pass-through timing (200 us), the electrical mandates. Done since: per-hop drive-level rules, 128b/132b chains, AUX delays and LTTPRs in the E2E: section 21.
+write ACK), negatives in `tests/lttpr_neg`, exact limit tests in `tests/lttpr.rs`. **Gaps**: the electrical mandates (done since: power-saving state and extended wake timeout, HPD pass-through: section 26). Done since: per-hop drive-level rules, 128b/132b chains, AUX delays and LTTPRs in the E2E: section 21.
 
 ## 17. SDP types, audio timestamp, DSC transport (`crates/dp/src/sdps.rs`, `dsc.rs`; DP2 2.2.5, Tables 2-98 .. 2-125)
 
@@ -329,3 +329,38 @@ Configurations `sdpa4`, `sdpa2`, `sdpa1`.
 **Sink** (`fec128.rs` `Rx`, wired by `Checker::fec128_cycle`, `DpSink` with `FEC128`): the bit deserializer per lane (pre-coding removed: `arx[n] = brx[n-1] xor brx[n]`), the **1584-bit block aligner** and the block parser. The aligner looks for the offset (0 .. 1584, one lane 0 .. 3168 for the interleaved block) at which `HUNT_BLOCKS` = 3 consecutive blocks carry a valid RS parity symbol (`find_alignment`; a wrong offset passes a block with probability 2^-32: defined here), expects it at offset 0 (the first CDI after training) and reports DP-F13 when it finds another offset or none; after the lock it counts 1584-bit blocks. `parse_block` turns a block into the items of `check_frame`; every PHY logical frame (8 blocks, one lane 4) is judged per lane: DP-F12 (parity) and DP-F13 (block structure, padded bits, sync position); the link symbols come out with their raw CDIs (the 333h pattern removed) and go through `Checker::ml128` like the symbols of a link without the FEC, so the same sync, scrambler, CDI, type vector and Link Layer checks run and the video frames are compared bit-exactly. The deserializer, the aligner and the frame judge are Rust code in `crates/dp` (unit tested, mutation hook `F128_hunt`); `dp-carc` only feeds the 32-bit words.
 **Configurations** (`run_all.sh`): `f10x4 f10x2 f10x1 f135x4 f135x2 f135x1 f20x4 f20x2 f20x1` (UHBR10 / 13.5 / 20 at 4 / 2 / 1 lane, the video stream of section 19 with `LFRAMES` Link Layer frames compared bit-exactly: PASS needs `lframes`, `rs_blocks` and `rs_frames` positive and no violation), `f10i` (4 lanes UHBR10) and `f20i1` (1 lane UHBR20) with the idle stream and 1000 PHY sync symbols.
 **Fault runs** (`+FAULT=n`, each applied once to block 20 after training, caught by exactly its rule; every configuration): 90 one parity bit flipped (DP-F12), 91 the encoder works on the inverted CDIs, the transmitted CDI pattern is right (DP-F12), 92 padded bits 0010b (DP-F13). Both FEC rules of the 128b/132b stream are reached by a run from the source. Not reachable as an isolated report from the source: a PHY sync symbol moved inside the frame or a short block are also errors of the word stream (3.5.2.6 sync interval, the block alignment), so the RS rule is not the only one to fire; they are covered by the unit tests of the frame judge (`Fec128Fault::SyncMisplaced`, `ShortBlock`) and by the receiver tests (`SyncMisplaced` through `Rx`).
+
+## 26. Power states and the wake from SLEEP (`crates/dp/src/pwr.rs`; DP2 5.1.5, 5.2.5, 5.2.5.1.1, 3.6.10, Tables 2-189, 2-193, 2-198)
+
+`SET_POWER_STATE` (00600h bits 2:0) is written 001b (D0), 010b (D3) or 101b (D3 with the AUX block powered) (DP-W1). A DPRX in D3 "may not reply" to the wake write (01h): the DPTX retries that transaction until the wake timeout has expired (DP-W2) and a retry that
+starts after the timeout is answered (DP-W3). The timeout is 1 ms, or the extended timeout the DPRX requested in 02211h (00h 1 ms, 01h 20 ms, 02h 40 ms, 03h 60 ms, 04h 80 ms, 05h 100 ms) and the DPTX granted in 00119h bit 0, plus 10 ms per unit of the cumulative
+`F0005h` request of the LTTPRs when bit 7 of F0005h was granted (the sum of the DPRX and LTTPR timeouts is defined here; the specification says "up to the extended timeout being requested and granted for the LTTPRs and DP Sink device"); with D3 and the AUX block powered (101b)
+the window is 0 (the first transaction is answered, also by every LTTPR, 3.6.10.2). A grant is only written after a non-zero request was read (DP-W4); after the wake the main link restarts with link training, not with the Idle Pattern or video (DP-W5, 64 symbol cycles of tolerance, defined
+here, so that the receiver's pattern detector settles). The cumulative F0005h request is at most five 10 ms units per LTTPR (DP-R11). DP-R12: an HPD edge received on the DFP of the LTTPR chain reaches the DPTX within 200 us per repeater (3.6.6.2; all edges, defined here).
+Models: `Sink` (wake time `wake_need_ps`, 02211h from it, the 1 ms cap unless granted, fault `WakeSlow`), `Lttpr` (F0005h, snooping 00600h, faults `BadWake`, `LoseWake`). E2E (`PWR`, `PWRGRANT`, `WAKE_US`, `LTTPR_WAKE`, `LTTPR_HPD_US`): configs `pw1 pw2 pwg pwl pwl5`, faults 130 (W1), 131 (W2), `+DP_SINKFAULT=18 +DP_WAKE_US=3000` (W3), 133 (W4), 134 (W5), `+DP_LTTPRFAULT=4` (R11), `=5` (W3 with 101b), `+DP_LTTPR_HPD_US=300` (R12).
+The wake is modelled for 8b/10b; the 128b/132b power-saving flow is the same AUX sequence (not run end to end).
+
+## 27. Panel Replay (`crates/dp/src/pr.rs`; DP2 2.17, Tables 2-233, 2-234, 2-235)
+
+Rules DP-P1 (VSC SDP payload: reserved bits, non-zero rectangle inside the frame, X / width multiples of 16 / 4 or SU_X_GRANULARITY, Y / height multiples of SU_Y_GRANULARITY), P2 (enable sequence of Figure 2-153: capability read, configuration written with bit 0 clear, enable before link training,
+reserved bits, SU only when supported), P3 (entry after the acknowledged enable, the training that follows it and with FEC), P4 (entry / exit VSC in the vertical blanking, at least 50 us before the first active line), P5 (entry names the full active frame), P6 (an SU VSC ends at least 100 ns before the BE of its
+first line), P7 (CRC_VALID only in Panel Replay after an active frame), P8 (sink registers 000B0h .. 000B4h, 02020h, 02022h). `LinkRx` records VSC SDPs (with the time of their SE and whether their line is in the vertical blanking) and every BE (with its active line index) for the checker (`PrEv`); the times
+are those of the symbol cycles, the de-skew delay is common so differences are exact. E2E (`PR = 1` with `FEC = 1`, `VTOT = 210` lines so that the vertical blanking is 62 us at HBR): config `pr`, the schedule entry / CRC / no update / selective update / CRC / exit and faults 140 .. 151, `+DP_SINKFAULT=19`. **Not covered**: the CRC algorithm and the RFB storage error (defined by eDP, which is not in hand), the
+sink display behaviour, the PSR payload bytes of VSC revisions 02h / 03h / 05h (eDP; their header pairs are judged by DP-Q1), Panel Replay over 128b/132b and MST (the rules are link-layer independent, the E2E source is 8b/10b SST), the SYNC_EVENT_NOTIFY message (2.14.9.14).
+
+## 28. Link maintenance (CTS-LL 4.3.2, rules DP-H5, DP-H6)
+
+After an IRQ_HPD the DPTX reads the link status (00200h..00205h) within 100 ms of the HPD rising edge (H5, CTS-LL 4.3.2.1 step 3); a status read that shows a lost symbol lock, clock recovery lock or inter-lane alignment on a trained link is answered with a new training (a TRAINING_PATTERN_SET write) within 100 ms (defined here) and a read that shows
+every lock set is not (no training within 10 ms, CTS-LL 4.3.2.4) (H6). `Sink::lost` (`+DP_LOSS=1/2/3`) reports the loss with LINK_STATUS_UPDATED until a pattern is selected. E2E: `l4h` with `+DP_IRQ=50` and `+DP_LOSS`, faults 160 / 161 (H6), 162 (H5). The sink tests of CTS-LL 5.3.2 are the `Sink::lost` runs, the source tests 4.3.2.x the rules above.
+
+## 29. MST branch device end to end (`crates/dp-carc` `BranchE2e`, `dp_src.sv` `MSTB = 1`)
+
+The DPRX of the `MST` + `MSTVID` run is a `Branch`: the two ALLOCATE_PAYLOAD messages and the VC payload table writes are given to it, a third sideband message (LCT 3, RAD 2.2) is forwarded and its header judged (DP-T15), every upstream MTP is re-packed onto the two downstream links whose receivers (T1..T7, T6 on the downstream link),
+port sinks (T14) and video receivers (bit-exact frames) judge the result. Config `mstb`, faults `+DP_BRFAULT=1` .. `6`.
+
+## 30. Remaining gaps and why
+
+* DSC codec and PPS contents, HDCP: no standard in hand (out of scope as instructed).
+* eDP (PSR payload, alternate scrambler, CRC of Panel Replay): the eDP standard is not in hand.
+* The 97.6 % bandwidth cap of the FEC (2.2.1.4.2 / 3.5.1.5): a utilisation rule over a stream of arbitrary fill; the E2E test pattern uses a fraction of the link and a stream near 97.6 % would need a second video generator; not done.
+* MST sideband message bodies beyond the framing and ALLOCATE_PAYLOAD, MST over 128b/132b, interlaced MSA, the Audio_Stream sample payload, CTA InfoFrame bodies, DP++ and the analogue electrical specifications: not modelled (no rule source in hand or no generator); each listed in section 11 as before.

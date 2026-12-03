@@ -152,6 +152,13 @@ impl Host {
         self.queue.push_back(op);
     }
 
+    /// Discard every queued operation and every unread result: [`Host::clock`] in reset drops the operation in progress but keeps the script (what a scripted test
+    /// wants and what a bridge that is itself reset must not).
+    pub fn discard_queued(&mut self) {
+        self.queue.clear();
+        self.results.clear();
+    }
+
     pub fn shadow(&self) -> &Memory {
         &self.shadow
     }

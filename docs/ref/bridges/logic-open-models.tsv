@@ -1,0 +1,124 @@
+# survivors of tools/mutate/logic.py on the models that were first left out (Avalon-MM host / agent / monitor / helpers / harness, CHI request node): NOT proofs of equivalence, open work. file<TAB>line<TAB>surviving mutants<TAB>source
+crates/amba/src/chi_fabric.rs	67	1	let exp = (0..cfg.n_lines + 2)
+crates/amba/src/chi_fabric.rs	69	1	let mut v = [0u64; 8];
+crates/amba/src/chi_fabric.rs	76	6	let token = 0x7000_0000 + (u64::from(cfg.id) << 36);
+crates/amba/src/chi_fabric.rs	78	1	let n_total = cfg.n_lines + 2;
+crates/amba/src/chi_fabric.rs	84	2	let mut e = Ep::new(&[Ch::Req, Ch::Rsp, Ch::Dat], &[Ch::Rsp, Ch::Dat], 2);
+crates/amba/src/chi_fabric.rs	90	1	cyc: 0,
+crates/amba/src/chi_fabric.rs	92	1	txn_ctr: 0,
+crates/amba/src/chi_fabric.rs	97	1	ops_done: 0,
+crates/amba/src/chi_fabric.rs	98	1	checked: 0,
+crates/amba/src/chi_fabric.rs	110	1	line >= self.cfg.own_lo
+crates/amba/src/chi_fabric.rs	116	1	if m != 0 && m != 0xFF {
+crates/amba/src/chi_fabric.rs	123	1	let mut v = [0u64; 8];
+crates/amba/src/chi_fabric.rs	125	7	if mask >> w & 1 != 0 {
+crates/amba/src/chi_fabric.rs	126	3	self.token += 1;
+crates/amba/src/chi_fabric.rs	152	7	self.txn_ctr = (txn + 1) & 0x3FF;
+crates/amba/src/chi_fabric.rs	156	2	flit.addr += if mask & 0xF0 != 0 { 0x20 } else { 0 };
+crates/amba/src/chi_fabric.rs	159	3	self.op = Some(ROp { op, line, txn, flit, store, dbid: None, dbid_src: HN, comp:
+crates/amba/src/chi_fabric.rs	172	4	let half = if self.rng.pct(50) { 0x0F } else { 0xF0 };
+crates/amba/src/chi_fabric.rs	174	4	let mask = if mask == 0 { half & 0x11 } else { mask };
+crates/amba/src/chi_fabric.rs	180	1	let vals = self.tokens(0xFF);
+crates/amba/src/chi_fabric.rs	188	1	let vals = self.tokens(0xFF);
+crates/amba/src/chi_fabric.rs	206	2	let mut payload = [0u64; 8];
+crates/amba/src/chi_fabric.rs	208	1	if mask >> w & 1 != 0 {
+crates/amba/src/chi_fabric.rs	216	1	for w in 0..4 {
+crates/amba/src/chi_fabric.rs	218	1	be |= 0xFFu64 << (w * 8);
+crates/amba/src/chi_fabric.rs	227	1	let mut data = [0u64; 4];
+crates/amba/src/chi_fabric.rs	230	1	if self.cfg.xdata && h == 0 && mask >> 2 & 1 != 0 {
+crates/amba/src/chi_fabric.rs	264	3	if self.cfg.fault == 3 && !self.fault_done && self.ops_done >= 20 && s != HN {
+crates/amba/src/chi_fabric.rs	265	2	self.fault_done = true;
+crates/amba/src/chi_fabric.rs	286	2	if self.own(line) || line >= self.cfg.n_lines {
+crates/amba/src/chi_fabric.rs	287	1	self.checked += 1;
+crates/amba/src/chi_fabric.rs	288	1	if data != self.exp[line] || xd != self.exp_x[line] {
+crates/amba/src/chi_fabric.rs	289	1	self.errors.push(format!("rn-i {op:#x} read of own line {line}: {data:x?}, expec
+crates/amba/src/chi_fabric.rs	293	2	self.ops_done += 1;
+crates/amba/src/chi_fabric.rs	304	3	self.cyc += 1;
+crates/amba/src/chi_fabric.rs	321	7	self.txn_ctr = (txn + 1) & 0x3FF;
+crates/amba/src/chi_fabric.rs	323	1	o.retry = None;
+crates/amba/src/chi_fabric.rs	324	1	o.txn = txn;
+crates/amba/src/chi_fabric.rs	325	1	o.flit.txn = txn;
+crates/amba/src/chi_fabric.rs	340	1	if self.op.is_none() && self.ops_done < self.cfg.n_ops && self.rng.pct(self.cfg.
+crates/amba/src/chi_fabric.rs	344	3	if self.cfg.fault == 1 && !self.fault_done && self.ep.up() && self.ops_done >= 2
+crates/amba/src/chi_fabric.rs	346	2	self.fault_done = true;
+crates/amba/src/chi_fabric.rs	348	1	for _ in 0..=self.ep.credits(Ch::Req) {
+crates/avalon/src/mm/agent.rs	78	3	Agent { sig: AvS { readdata: dummy, ..Default::default() }, cfg, mem: Memory::ne
+crates/avalon/src/mm/agent.rs	103	1	self.run = 0;
+crates/avalon/src/mm/agent.rs	106	1	self.fixed.clear();
+crates/avalon/src/mm/agent.rs	107	1	self.pend_cmds = 0;
+crates/avalon/src/mm/agent.rs	113	1	if (self.sig.readdatavalid || self.sig.writeresponsevalid) && self.rsp.front().i
+crates/avalon/src/mm/agent.rs	129	1	let accepted = cmd && (!wr || (c.allowance > 0 && self.run <= c.allowance));
+crates/avalon/src/mm/agent.rs	134	4	let bc = if c.burst_bits > 0 { m.burstcount.max(1) } else { 1 };
+crates/avalon/src/mm/agent.rs	154	1	let bc = if c.burst_bits > 0 { m.burstcount.max(1) } else { 1 };
+crates/avalon/src/mm/check.rs	94	1	TABLE.iter().find(|t| t.0 == self).map(|t| t.2).unwrap_or("?")
+crates/avalon/src/mm/check.rs	154	8	Checker { cfg, violations: Vec::new(), stats: AvmStats::default(), cycle: 0, pre
+crates/avalon/src/mm/check.rs	164	1	if busmut::off(file!(), &rule, std::panic::Location::caller()) {
+crates/avalon/src/mm/check.rs	176	2	if self.held || !self.reads.is_empty() || !self.writes.is_empty() || self.wb_lef
+crates/avalon/src/mm/check.rs	185	1	self.prev = None;
+crates/avalon/src/mm/check.rs	186	2	self.held = false;
+crates/avalon/src/mm/check.rs	187	1	self.run = 0;
+crates/avalon/src/mm/check.rs	190	1	self.writes.clear();
+crates/avalon/src/mm/check.rs	191	1	self.lock_open = false;
+crates/avalon/src/mm/check.rs	192	1	self.stall = 0;
+crates/avalon/src/mm/check.rs	198	1	self.cycle += 1;
+crates/avalon/src/mm/check.rs	201	2	self.cfg_checked = true;
+crates/avalon/src/mm/check.rs	202	1	if self.cfg.burst_bits > 0 && !(self.cfg.rdv && self.cfg.waitrequest) {
+crates/avalon/src/mm/check.rs	212	2	if x.read || x.write || (cmd && x.ctl) || (m.write && x.writedata) {
+crates/avalon/src/mm/check.rs	221	3	if cmd && cfg.byteenable && m.byteenable != 0 {
+crates/avalon/src/mm/check.rs	230	2	if !cmd || m.read != p.read || m.write != p.write {
+crates/avalon/src/mm/check.rs	238	1	ch.push("byteenable");
+crates/avalon/src/mm/check.rs	241	1	ch.push("writedata");
+crates/avalon/src/mm/check.rs	243	2	if cfg.burst_bits > 0 && m.burstcount != p.burstcount {
+crates/avalon/src/mm/check.rs	244	1	ch.push("burstcount");
+crates/avalon/src/mm/check.rs	247	1	ch.push("lock");
+crates/avalon/src/mm/check.rs	259	1	self.stats.wait_cycles += 1;
+crates/avalon/src/mm/check.rs	264	2	let mut accepted = cmd && (!wr || (cfg.allowance > 0 && u64::from(self.run) <= c
+crates/avalon/src/mm/check.rs	267	2	accepted = false;
+crates/avalon/src/mm/check.rs	270	1	self.stats.allowance_transfers += 1;
+crates/avalon/src/mm/check.rs	277	3	let bc = if cfg.burst_bits > 0 { m.burstcount } else { 1 };
+crates/avalon/src/mm/check.rs	287	2	if cfg.burst_bits > 0 {
+crates/avalon/src/mm/check.rs	298	1	if bc > 1 {
+crates/avalon/src/mm/check.rs	311	1	self.wb_left = bc.max(1);
+crates/avalon/src/mm/check.rs	321	2	if cfg.max_pending_writes > 0 && self.writes.len() as u64 > crate::lim("mm_max_p
+crates/avalon/src/mm/check.rs	329	1	self.reads.push_back(PendRead { at: self.cycle, left: bc.max(1) });
+crates/avalon/src/mm/check.rs	347	1	self.v(Rule::ReadTooEarly, format!("response {} cycle(s) after the command, mini
+crates/avalon/src/mm/check.rs	367	1	self.v(Rule::WriteRespTooEarly, format!("write response {} cycle(s) after the la
+crates/avalon/src/mm/check.rs	381	3	if (cfg.rdv && x.rdv) || (cfg.wrv && x.wrv) || ((s.readdatavalid || s.writerespo
+crates/avalon/src/mm/check.rs	389	1	let busy = self.held || !self.reads.is_empty() || !self.writes.is_empty();
+crates/avalon/src/mm/check.rs	390	2	if busy && !(accepted || s.readdatavalid || s.writeresponsevalid) {
+crates/avalon/src/mm/check.rs	392	1	if cfg.timeout > 0 && u64::from(self.stall) == crate::lim("mm_timeout", u64::fro
+crates/avalon/src/mm/check.rs	396	1	self.stall = 0;
+crates/avalon/src/mm/harness.rs	32	2	c.timeout = 2000;
+crates/avalon/src/mm/host.rs	60	1	let burst = if cfg.burst_bits > 0 { 40 } else { 0 };
+crates/avalon/src/mm/host.rs	148	5	Host { sig: AvM::default(), ignore_accept: false, keep_results: false, results: 
+crates/avalon/src/mm/host.rs	167	1	self.exp_reads.len() + self.fixed.len()
+crates/avalon/src/mm/host.rs	191	1	let burst = c.burst_bits > 0 && self.rng.pct(self.cfg.burst_pct);
+crates/avalon/src/mm/host.rs	192	2	let n = if burst { 2 + self.rng.below(u64::from(c.max_burst() - 1).max(1)) as u3
+crates/avalon/src/mm/host.rs	194	3	let n = if c.linewrap && n > 1 { 1 << n.ilog2() } else { n };
+crates/avalon/src/mm/host.rs	204	1	AvOp::Write { addr, beats, tag: 0 }
+crates/avalon/src/mm/host.rs	207	1	AvOp::Read { addr, n, be, tag: 0 }
+crates/avalon/src/mm/host.rs	258	1	let v = self.rmw_val.clone().unwrap_or_else(|| vec![0; c.data_bytes]);
+crates/avalon/src/mm/host.rs	302	1	if !is_read && c.wrv && c.max_pending_writes > 0 && self.exp_writes.len() >= c.m
+crates/avalon/src/mm/host.rs	330	1	for l in 0..self.cfg.cfg.data_bytes {
+crates/avalon/src/mm/host.rs	331	1	if be >> l & 1 != 0 && got.get(l) != exp.get(l) {
+crates/avalon/src/mm/host.rs	332	1	self.errors.push(format!("cycle {}: {what}: lane {l} got {:#04x}, expected {:#04
+crates/avalon/src/mm/host.rs	352	1	self.fixed.clear();
+crates/avalon/src/mm/host.rs	354	1	self.run = 0;
+crates/avalon/src/mm/host.rs	355	2	self.idle = false;
+crates/avalon/src/mm/host.rs	397	3	if self.cur.as_ref().is_some_and(|k| matches!(k.op, AvOp::Rmw { .. }) && k.rmw_r
+crates/avalon/src/mm/host.rs	398	1	self.rmw_val = Some(s.readdata.clone());
+crates/avalon/src/mm/host.rs	415	2	let accepted = cmd && (!wr || (c.allowance > 0 && self.run <= c.allowance)) && !
+crates/avalon/src/mm/host.rs	416	1	self.ignore_accept = false;
+crates/avalon/src/mm/host.rs	417	2	if accepted && wr {
+crates/avalon/src/mm/host.rs	418	1	self.stats.allowance_beats += 1;
+crates/avalon/src/mm/host.rs	422	2	self.first_cycle = false;
+crates/avalon/src/mm/host.rs	432	1	self.accepted_read(*addr, 1, c.be_mask(), 0);
+crates/avalon/src/mm/host.rs	445	1	self.exp_writes.push_back((resp, 0));
+crates/avalon/src/mm/host.rs	447	1	self.sig.lock = false;
+crates/avalon/src/mm/host.rs	463	1	} else if self.keep_results {
+crates/avalon/src/mm/host.rs	464	1	self.results.push_back(AvResult { tag: *tag, resp, data: Vec::new() });
+crates/avalon/src/mm/host.rs	475	1	if hold && c.allowance > 0 {
+crates/avalon/src/mm/host.rs	476	2	hold = false; // cannot happen (a command cycle with allowance is always accepte
+crates/avalon/src/mm/host.rs	484	1	self.sig.beginbursttransfer = false;
+crates/avalon/src/mm/host.rs	509	1	self.stats.paused_beats += 1;
+crates/avalon/src/mm/mod.rs	86	2	if self.linewrap && n > 1 && n.is_power_of_two() {

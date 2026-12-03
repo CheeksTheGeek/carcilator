@@ -258,6 +258,11 @@ pub struct Link {
 }
 
 impl Link {
+    /// The pins of the link for the monitor-pin digest (`amba::trace`): a channel's beat only while it is valid.
+    pub fn digest(&self) -> [(bool, bool, Option<&Beat>); 5] {
+        [&self.a, &self.b, &self.c, &self.d, &self.e].map(|c| (c.valid, c.ready, if c.valid { Some(&c.beat) } else { None }))
+    }
+
     pub fn of(m: &MOut, s: &SOut) -> Link {
         Link {
             a: Ch { valid: m.a.valid, ready: s.a_ready, beat: m.a.beat.clone() },

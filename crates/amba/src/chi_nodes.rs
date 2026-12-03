@@ -17,7 +17,7 @@
 //! Link layout: link `i < n_rn` joins RN `i` (end `A`: sends REQ) to the Home (end `B`); the last link joins the Home (end `A`, sends REQ)
 //! to the SN-F (end `B`). RN-F `i` has id `1 + i`; the Home is [`HN`], the SN-F [`SN`].
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::chi::op::*;
 use crate::chi::*;
@@ -147,9 +147,9 @@ pub struct CWorld {
     pub n_lines: usize,
     pub golden: Vec<Line>,
     /// What the Home sent a requester, by (link, txn): the golden line at the time of the read (or the owner's line at its snoop).
-    pub snaps: HashMap<(usize, u16), Line>,
+    pub snaps: BTreeMap<(usize, u16), Line>,
     /// The golden line when RN-F `(link)` answered the snoop `(link, txn)`.
-    pub snoop_snaps: HashMap<(usize, u16), Line>,
+    pub snoop_snaps: BTreeMap<(usize, u16), Line>,
     /// Real cache state and data of every RN-F, per line (single-writer / stale-copy scoreboard).
     pub st: Vec<Vec<St>>,
     pub data: Vec<Vec<Line>>,
@@ -157,9 +157,9 @@ pub struct CWorld {
     pub xd: Vec<Vec<Line>>,
     pub touched: Vec<usize>,
     /// The value an atomic must return, by the Requester's (link, TxnID): set at the ordering point, compared with the CompData at the pins.
-    pub atomic_exp: HashMap<(usize, u16), Vec<u8>>,
+    pub atomic_exp: BTreeMap<(usize, u16), Vec<u8>>,
     /// The same for a far atomic, by the Home's request to the Subordinate (SrcID, TxnID), until the Home maps it to its Requester.
-    pub atomic_sn: HashMap<(u16, u16), Vec<u8>>,
+    pub atomic_sn: BTreeMap<(u16, u16), Vec<u8>>,
     reports: Vec<Report>,
     seq: u64,
     pub errors: Vec<String>,
@@ -183,14 +183,14 @@ impl CWorld {
             n_rnf,
             n_lines,
             golden,
-            snaps: HashMap::new(),
-            snoop_snaps: HashMap::new(),
+            snaps: BTreeMap::new(),
+            snoop_snaps: BTreeMap::new(),
             st: vec![vec![St::I; total]; n_rnf],
             data: vec![vec![[0; WORDS]; total]; n_rnf],
             xd: vec![vec![[0; WORDS]; total]; n_rnf],
             touched: Vec::new(),
-            atomic_exp: HashMap::new(),
-            atomic_sn: HashMap::new(),
+            atomic_exp: BTreeMap::new(),
+            atomic_sn: BTreeMap::new(),
             reports: Vec::new(),
             seq: 0,
             errors: Vec::new(),
@@ -436,7 +436,7 @@ pub struct RnF {
     /// DVM operations in flight (TxnIDs from 0x400) and the parts of the SnpDVMOps received per TxnID.
     dvm: Vec<DvmTx>,
     dvm_ctr: u16,
-    dvm_parts: HashMap<u16, u8>,
+    dvm_parts: BTreeMap<u16, u8>,
     /// The next request carries `Excl`.
     pending_excl: bool,
     /// The next request is this atomic: (Size encoding, outbound window payload).
@@ -467,7 +467,7 @@ impl RnF {
             atomic_addr: 0,
             dvm: Vec::new(),
             dvm_ctr: 0,
-            dvm_parts: HashMap::new(),
+            dvm_parts: BTreeMap::new(),
             pending_excl: false,
             pending_atomic: None,
             out: LinkOut::default(),
@@ -1265,7 +1265,7 @@ struct HTx {
     wbeats: u8,
     combined: bool,
     sent_dbid: bool,
-    snp_partial: HashMap<(usize, u16), (u8, Line, Line)>,
+    snp_partial: BTreeMap<(usize, u16), (u8, Line, Line)>,
     /// Unknown plane of the dirty / clean data a snoop returned.
     snp_x: Line,
     /// The `DBID` given to the Requester: the value its `CompAck` carries as `TxnID`.
@@ -1329,20 +1329,20 @@ pub struct HnF {
     htx: Vec<Option<HTx>>,
     reserved: u32,
     waiters: VecDeque<(usize, u8)>,
-    snp_map: HashMap<(usize, u16), usize>,
+    snp_map: BTreeMap<(usize, u16), usize>,
     snp_ctr: Vec<u16>,
-    sn_map: HashMap<u16, usize>,
+    sn_map: BTreeMap<u16, usize>,
     sn_ctr: u16,
     /// The PoC exclusive monitor: per line, the Request Nodes (bit = link) whose Exclusive Load reservation is intact.
     xmon: Vec<u8>,
     /// The Miscellaneous Node: DVMOps in flight by DBID (from 0x800), the snoops of their rounds by (link, TxnID) -> DBID.
-    dvm: HashMap<u16, DvmOp>,
+    dvm: BTreeMap<u16, DvmOp>,
     dvm_ctr: u16,
-    dvm_snp: HashMap<(usize, u16), u16>,
+    dvm_snp: BTreeMap<(usize, u16), u16>,
     /// Second parts of SnpDVMOps waiting to be sent: (cycle, link, flit).
     dvm_late: Vec<(u64, usize, Flit)>,
     wb_pending: Vec<u32>,
-    bg: HashMap<u16, (Line, Line)>,
+    bg: BTreeMap<u16, (Line, Line)>,
     cyc: u64,
     armed: bool,
     /// What the Home drives on each link (RN links, then the SN link).
@@ -1367,18 +1367,18 @@ impl HnF {
             htx: vec![None; TRACKERS],
             reserved: 0,
             waiters: VecDeque::new(),
-            snp_map: HashMap::new(),
+            snp_map: BTreeMap::new(),
             snp_ctr: vec![0; cfg.n_rn],
-            sn_map: HashMap::new(),
+            sn_map: BTreeMap::new(),
             // Home TxnIDs towards the Subordinate start above the tracker indexes, which are the DBIDs of the Home-mediated flows
             sn_ctr: TRACKERS as u16,
             xmon: vec![0; total],
-            dvm: HashMap::new(),
+            dvm: BTreeMap::new(),
             dvm_ctr: 0,
-            dvm_snp: HashMap::new(),
+            dvm_snp: BTreeMap::new(),
             dvm_late: Vec::new(),
             wb_pending: vec![0; total],
-            bg: HashMap::new(),
+            bg: BTreeMap::new(),
             cyc: 0,
             armed: false,
             out: vec![LinkOut::default(); n],
@@ -1543,7 +1543,7 @@ impl HnF {
             wbeats: 0,
             combined: false,
             sent_dbid: false,
-            snp_partial: HashMap::new(),
+            snp_partial: BTreeMap::new(),
             snp_x: [0; WORDS],
             ack_id: None,
             excl: f.excl,
@@ -2694,11 +2694,11 @@ pub struct ChiMon {
     pub cyc: u64,
     pub phase: Phase,
     last_flit: u64,
-    reads: HashMap<(usize, u16), (u8, Line)>,
+    reads: BTreeMap<(usize, u16), (u8, Line)>,
     /// The exclusive-access scoreboard: requests by (link, TxnID) -> (opcode, line, Excl, answered), and the reservations an Exclusive Load took that nothing has
     /// reset yet (link, line). It is built from the pins alone and is independent of the Home's monitor.
-    xreqs: HashMap<(usize, u16), (u8, usize, bool, bool)>,
-    xres: HashSet<(usize, usize)>,
+    xreqs: BTreeMap<(usize, u16), (u8, usize, bool, bool)>,
+    xres: BTreeSet<(usize, usize)>,
     done_at: u64,
     x_at: Option<u64>,
     ops: u64,
@@ -2716,9 +2716,9 @@ impl ChiMon {
             cyc: 0,
             phase: Phase::Run,
             last_flit: 0,
-            reads: HashMap::new(),
-            xreqs: HashMap::new(),
-            xres: HashSet::new(),
+            reads: BTreeMap::new(),
+            xreqs: BTreeMap::new(),
+            xres: BTreeSet::new(),
             done_at: 0,
             x_at: None,
             ops: 0,

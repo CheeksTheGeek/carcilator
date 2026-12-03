@@ -39,15 +39,18 @@ fn bursting(bytes: usize) -> AvmCfg {
 
 #[test]
 fn single_beat_pipelined_clean_over_widths() {
+    amba::trace::enable();
     for (bytes, seed) in [(1usize, 1u64), (4, 2), (8, 3), (16, 4), (64, 5)] {
         let (r, p) = run(AvmCfg::new(bytes), seed, |h, _| h.n_ops = 400);
         assert_clean(&r, &format!("{bytes}B"));
         assert!(p.ck.stats.max_pending_reads >= 2 || bytes == 64, "no read pipelining: {:?}", p.ck.stats);
     }
+    amba::trace::check(0xb50cc8eed4680811);
 }
 
 #[test]
 fn bursts_with_responses_clean() {
+    amba::trace::enable();
     for (constant, boundary, seed) in [(false, false, 11u64), (true, false, 12), (false, true, 13), (true, true, 14)] {
         let mut c = bursting(4);
         c.constant_burst = constant;
@@ -59,10 +62,12 @@ fn bursts_with_responses_clean() {
         assert!(st.bursts > 50 && st.read_beats > 200 && st.write_responses > 50, "{st:?}");
         assert!(p.host.stats.paused_beats > 0 && p.host.stats.read_bursts > 0 && p.host.stats.write_bursts > 0);
     }
+    amba::trace::check(0xb98237c80c748d2c);
 }
 
 #[test]
 fn fixed_latency_reads_clean() {
+    amba::trace::enable();
     for lat in [1u32, 2, 4] {
         let mut c = AvmCfg::new(4);
         c.rdv = false;
@@ -73,10 +78,12 @@ fn fixed_latency_reads_clean() {
         });
         assert_clean(&r, &format!("fixed latency {lat}"));
     }
+    amba::trace::check(0x33d0924ee68270ee);
 }
 
 #[test]
 fn waitrequest_allowance_clean() {
+    amba::trace::enable();
     for (n, seed) in [(1u32, 31u64), (2, 32), (3, 33)] {
         let mut c = bursting(4);
         c.allowance = n;
@@ -89,10 +96,12 @@ fn waitrequest_allowance_clean() {
         assert_clean(&r, &format!("allowance {n}"));
         assert!(p.host.stats.allowance_beats > 20 && p.ck.stats.allowance_transfers > 20, "{:?}", p.ck.stats);
     }
+    amba::trace::check(0xc19bef7713d0254e);
 }
 
 #[test]
 fn allowance_with_fixed_latency_and_no_bursts() {
+    amba::trace::enable();
     let mut c = AvmCfg::new(8);
     c.allowance = 2;
     let (r, p) = run(c, 36, |h, a| {
@@ -102,10 +111,12 @@ fn allowance_with_fixed_latency_and_no_bursts() {
     });
     assert_clean(&r, "allowance, single beats");
     assert!(p.ck.stats.allowance_transfers > 10);
+    amba::trace::check(0xa0182f3566a06231);
 }
 
 #[test]
 fn minimum_response_latency_and_pending_limits() {
+    amba::trace::enable();
     for (lat, pend) in [(1u32, 1u32), (2, 3), (3, 8)] {
         let mut c = bursting(8);
         c.min_resp_latency = lat;
@@ -114,10 +125,12 @@ fn minimum_response_latency_and_pending_limits() {
         assert_clean(&r, &format!("latency {lat} pending {pend}"));
         assert!(p.ck.stats.max_pending_reads <= u64::from(pend));
     }
+    amba::trace::check(0x7cdbbe1ce3aeb51a);
 }
 
 #[test]
 fn error_responses_from_windows() {
+    amba::trace::enable();
     let mut c = bursting(4);
     c.beginburst = true;
     let (r, p) = run(c, 51, |h, a| {
@@ -128,10 +141,12 @@ fn error_responses_from_windows() {
     });
     assert_clean(&r, "errors");
     assert!(p.host.stats.errors > 5, "{:?}", p.host.stats);
+    amba::trace::check(0x60b38293edadf94f);
 }
 
 #[test]
 fn lock_sequences() {
+    amba::trace::enable();
     let mut c = bursting(4);
     c.lock = true;
     c.burst_bits = 0;
@@ -142,10 +157,12 @@ fn lock_sequences() {
     });
     assert_clean(&r, "lock");
     assert!(p.host.stats.rmw > 20 && p.ck.stats.locked_cmds > 20, "{:?} {:?}", p.host.stats, p.ck.stats);
+    amba::trace::check(0xc903a908f61bcac9);
 }
 
 #[test]
 fn no_byteenable_no_waitrequest_behaviour() {
+    amba::trace::enable();
     let mut c = AvmCfg::new(4);
     c.byteenable = false;
     c.waitrequest = false;
@@ -153,10 +170,12 @@ fn no_byteenable_no_waitrequest_behaviour() {
     c.read_latency = 2;
     let (r, _) = run(c, 71, |h, _| h.n_ops = 200);
     assert_clean(&r, "no byteenable, no waitrequest");
+    amba::trace::check(0x69fee07d472a932a);
 }
 
 #[test]
 fn scoreboard_catches_a_corrupted_agent_memory() {
+    amba::trace::enable();
     let mut c = bursting(4);
     c.max_pending_reads = 2;
     let mut h = HostCfg::new(c.clone());
@@ -176,6 +195,7 @@ fn scoreboard_catches_a_corrupted_agent_memory() {
     }
     assert!(!p.host.errors.is_empty(), "the corruption went unnoticed");
     assert!(p.ck.violations.is_empty(), "{:?}", p.ck.violations);
+    amba::trace::check(0x5a8194a0345e58f4);
 }
 
 // ---- Avalon-ST
@@ -196,6 +216,7 @@ fn st_run(cfg: st::StCfg, seed: u64, ready_pct: u32, valid_pct: u32, n: u32) -> 
 
 #[test]
 fn st_packets_over_latency_and_allowance() {
+    amba::trace::enable();
     for (sym, rl, ra, seed) in [(1usize, 0u32, 0u32, 1u64), (4, 0, 0, 2), (4, 0, 2, 3), (8, 1, 1, 4), (8, 2, 2, 5), (4, 3, 5, 6), (16, 8, 8, 7)] {
         let mut c = st::StCfg::new(sym);
         c.ready_latency = rl;
@@ -210,10 +231,12 @@ fn st_packets_over_latency_and_allowance() {
             assert!(p.ck.stats.empty_beats > 0);
         }
     }
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 #[test]
 fn st_without_backpressure_and_without_packets() {
+    amba::trace::enable();
     let mut c = st::StCfg::new(4);
     c.ready = false;
     let (fin, v, e, _) = st_run(c, 11, 100, 80, 100);
@@ -224,21 +247,25 @@ fn st_without_backpressure_and_without_packets() {
     c.ready_allowance = 3;
     let (fin, v, e, _) = st_run(c, 12, 50, 90, 100);
     assert!(fin && v.is_empty() && e.is_empty(), "{v:?} {e:?}");
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 #[test]
 fn st_allowance_is_exercised() {
+    amba::trace::enable();
     let mut c = st::StCfg::new(4);
     c.ready_allowance = 2;
     let (fin, v, e, p) = st_run(c, 21, 40, 100, 200);
     assert!(fin && v.is_empty() && e.is_empty());
     assert!(p.ck.stats.allowance_transfers > 10, "{:?}", p.ck.stats);
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 // ---- interrupts
 
 #[test]
 fn irq_sender_receiver_clean() {
+    amba::trace::enable();
     let mut s = irq::Sender::new(8, 5, 8);
     let mut r = irq::Receiver::new(8, 6);
     let mut ck = irq::Checker::new(8);
@@ -251,6 +278,7 @@ fn irq_sender_receiver_clean() {
     }
     assert!(ck.violations.is_empty(), "{:?}", ck.violations);
     assert!(ck.raised > 40 && ck.cleared > 30 && r.serviced > 40, "{} {} {}", ck.raised, ck.cleared, r.serviced);
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 // ---- bridges
@@ -272,8 +300,7 @@ fn axi_mgr_cfg(c: &AxiCfg, seed: u64, n: u32) -> MgrCfg {
     m
 }
 
-#[test]
-fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
+fn avalon_host_through_avm2axi_into_an_axi_subordinate_run() {
     for (bytes, seed) in [(4usize, 81u64), (8, 82)] {
         let mut c = bursting(bytes);
         c.beginburst = true;
@@ -286,10 +313,12 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
         hc.n_ops = if bytes == 8 { 900 } else { 300 };
         let mut host = Host::new(hc);
         let mut br = AvmToAxi::new(c.clone());
-        let mut sub = Subordinate::new(SubCfg::stress(ac.clone(), seed));
+        let mut sc = SubCfg::stress(ac.clone(), seed);
+        sc.err = amba::trace::errs();
+        let mut sub = Subordinate::new(sc);
         let mut vck = Checker::new(c.clone());
         let mut ack = AxiChecker::new(ac);
-        for cyc in 0..3_000_000u64 {
+        for cyc in 0..amba::trace::limit(3_000_000) {
             let rst = cyc >= 3;
             let (m, s, a, b) = (host.sig.clone(), br.avs.clone(), br.axi.clone(), sub.sig.clone());
             vck.sample(rst, &m, &s, &AvXf::default());
@@ -308,6 +337,7 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
         assert!(vck.violations.is_empty(), "{:?}", vck.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(host.errors.is_empty(), "{:?}", host.errors.iter().take(5).collect::<Vec<_>>());
+        amba::trace::note(&(br.transfers, br.splits));
         assert!(br.transfers > 200);
         // a burst that crosses a 4 KB boundary is split into AXI bursts that do not (AXI REQ-7)
         assert!(bytes == 4 || br.splits > 0, "{bytes}B: no burst crossed a 4 KB boundary");
@@ -315,6 +345,13 @@ fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
             assert_eq!(sub.mem.read_byte(a), host.shadow().read_byte(a), "byte {a:#x}");
         }
     }
+}
+
+#[test]
+fn avalon_host_through_avm2axi_into_an_axi_subordinate() {
+    amba::trace::enable();
+    avalon_host_through_avm2axi_into_an_axi_subordinate_run();
+    amba::trace::check(0xaca400def5fe6478);
 }
 
 fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
@@ -338,14 +375,14 @@ fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
         let mut ag = Agent::new(AgentCfg::new(c.clone()));
         let mut vck = Checker::new(c.clone());
         let mut ack = AxiChecker::new(ac);
-        for cyc in 0..3_000_000u64 {
+        for cyc in 0..amba::trace::limit(3_000_000) {
             let rst = cyc >= 3;
             let (a, b) = (mgr.sig.clone(), br.axi.clone());
             let (m, s) = (br.host.sig.clone(), ag.sig.clone());
             ack.sample(rst, &a, &b, &Xf::default());
             vck.sample(rst, &m, &s, &AvXf::default());
             mgr.clock(rst, &b);
-            br.clock(rst, &a, &s);
+            br.clock(amba::trace::br_rst(cyc, rst), &a, &s);
             ag.clock(rst, &m);
             if rst && mgr.done() && br.idle() && ag.idle() {
                 break;
@@ -358,6 +395,7 @@ fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
         assert!(ack.violations.is_empty(), "{:?}", ack.violations.iter().take(5).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(mgr.errors.is_empty(), "{:?}", mgr.errors.iter().take(5).collect::<Vec<_>>());
         assert!(br.host.errors.is_empty(), "{:?}", br.host.errors.iter().take(5).collect::<Vec<_>>());
+        amba::trace::note(&(br.writes, br.reads));
         assert!(br.writes > 20 && br.reads > 20);
         if all_kinds {
             assert!(mgr.stats.narrow > 10 && mgr.stats.unaligned > 10 && mgr.stats.bursts[0] > 5 && mgr.stats.bursts[2] > 5, "{:?}", mgr.stats);
@@ -366,19 +404,24 @@ fn axi2avm_run(cases: &[(usize, u32, u64)], all_kinds: bool, linewrap: bool) {
 }
 #[test]
 fn axi_manager_through_axi2avm_into_an_avalon_agent() {
+    amba::trace::enable();
     axi2avm_run(&[(4, 5, 91), (8, 3, 92)], false, false);
+    amba::trace::check(0x6356735219f9fac6);
 }
 
 /// FIXED / WRAP bursts, narrow and unaligned transfers through the bridge, on an interface with and without `linewrapBursts`.
 #[test]
 fn axi_manager_all_burst_kinds_through_axi2avm() {
+    amba::trace::enable();
     axi2avm_run(&[(4, 5, 93), (8, 4, 94), (2, 5, 95)], true, false);
     axi2avm_run(&[(4, 5, 96), (8, 4, 97), (2, 5, 98)], true, true);
+    amba::trace::check(0xddfa86b03e172b60);
 }
 
 /// Line-wrapped bursts (AV 3.5.5.3): the spec's example, a 64-byte line read at 0xC, returns 0xC, 0x10, .. 0x3C, 0x0, 0x4, 0x8.
 #[test]
 fn line_wrapped_burst_address_order_known_answer() {
+    amba::trace::enable();
     let mut c = AvmCfg::new(4);
     c.linewrap = true;
     let order: Vec<u64> = (0..16).map(|i| c.beat_addr(3, 16, i)).collect();
@@ -386,10 +429,12 @@ fn line_wrapped_burst_address_order_known_answer() {
     assert_eq!((0..4).map(|i| c.beat_addr(6, 4, i)).collect::<Vec<_>>(), vec![6, 7, 4, 5]);
     c.linewrap = false;
     assert_eq!((0..4).map(|i| c.beat_addr(6, 4, i)).collect::<Vec<_>>(), vec![6, 7, 8, 9]);
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 #[test]
 fn line_wrapped_bursts_clean_and_the_scoreboard_sees_a_missing_wrap() {
+    amba::trace::enable();
     for (bytes, seed) in [(4usize, 41u64), (8, 42)] {
         let mut c = bursting(bytes);
         c.linewrap = true;
@@ -410,6 +455,7 @@ fn line_wrapped_bursts_clean_and_the_scoreboard_sees_a_missing_wrap() {
     let mut p = Pair::new(h, a);
     let r = p.run(3, 600_000);
     assert!(!r.scoreboard.is_empty() || r.memory_mismatch.is_some(), "a non-wrapping agent was not noticed");
+    amba::trace::check(0xff29aee519f6af28);
 }
 
 // ---- Avalon-ST credit interface
@@ -430,6 +476,7 @@ fn cr_run(symbols: usize, max_credit: u32, seed: u64, f: impl FnOnce(&mut credit
 
 #[test]
 fn credit_interface_clean_over_depths_and_rates() {
+    amba::trace::enable();
     for (sym, max, seed, valid, pop) in [(4usize, 8u32, 1u64, 90u32, 50u32), (4, 1, 2, 100, 100), (8, 3, 3, 100, 20), (1, 256, 4, 100, 90), (4, 16, 5, 30, 100)] {
         let (done, v, e, p) = cr_run(sym, max, seed, |s, k| {
             s.valid_pct = valid;
@@ -438,10 +485,12 @@ fn credit_interface_clean_over_depths_and_rates() {
         assert!(done && v.is_empty() && e.is_empty(), "sym {sym} max {max}: done={done} violations={:?} scoreboard={:?}", v.iter().take(3).map(|x| x.to_string()).collect::<Vec<_>>(), e.iter().take(3).collect::<Vec<_>>());
         assert!(p.ck.stats.beats > 100 && p.ck.stats.max_outstanding <= u64::from(max), "{:?}", p.ck.stats);
     }
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 #[test]
 fn credit_backpressure_is_exercised_and_returns_happen() {
+    amba::trace::enable();
     let (done, v, e, p) = cr_run(4, 4, 7, |s, k| {
         s.valid_pct = 60;
         s.return_pct = 50;
@@ -452,4 +501,45 @@ fn credit_backpressure_is_exercised_and_returns_happen() {
     assert!(p.ck.stats.starved_cycles > 50, "the Source was never out of credit: {:?}", p.ck.stats);
     assert!(p.src.returned > 5, "no credit was returned: {}", p.src.returned);
     assert!(p.snk.max_buffered <= 4, "the Sink buffer exceeded maxCredit: {}", p.snk.max_buffered);
+    amba::trace::check(0xcbf29ce484222325);
+}
+
+fn quiet<F: FnOnce()>(f: F) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+}
+
+#[test]
+fn reset_in_flight_axi2avm() {
+    amba::trace::enable();
+    for at in [300u64, 650, 1000, 1700] {
+        amba::trace::reset_bridge_at(at);
+        quiet(|| axi2avm_run(&[(4, 5, 91), (8, 3, 92)], true, false));
+        quiet(|| axi2avm_run(&[(4, 5, 96)], true, true));
+    }
+    amba::trace::check(0x872add808149e915);
+}
+
+#[test]
+fn sweep_axi2avm() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    for seed in 1..=4u64 {
+        for bytes in [2usize, 4, 8] {
+            for bb in [1u32, 3, 5] {
+                for (all, lw) in [(false, false), (true, false), (true, true)] {
+                    quiet(|| axi2avm_run(&[(bytes, bb, 100 + seed)], all, lw));
+                }
+            }
+        }
+    }
+    amba::trace::check(0xd3ec786946d12b66);
+}
+
+#[test]
+fn sweep_avm2axi_with_axi_errors() {
+    amba::trace::enable();
+    amba::trace::cap_cycles(6000);
+    amba::trace::set_errors(true);
+    quiet(avalon_host_through_avm2axi_into_an_axi_subordinate_run);
+    amba::trace::check(0xcbeaed0ffef778bc);
 }

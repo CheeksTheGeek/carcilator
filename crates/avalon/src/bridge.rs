@@ -36,11 +36,7 @@ pub struct AvmToAxi {
     total: u32,
     beats: VecDeque<(Vec<u8>, u128)>,
     w_sent: usize,
-    aw_done: bool,
-    ar_done: bool,
-    rq: VecDeque<RBeat>,
     got: u32,
-    resp_out: Option<u8>,
     /// the AXI bursts still to issue for the current Avalon burst: (byte address, first beat, beats)
     chunks: VecDeque<(u64, usize, usize)>,
     /// write: one past the last beat of the burst being sent
@@ -58,7 +54,8 @@ fn split_4k(addr: u64, beats: usize, nb: u64) -> VecDeque<(u64, usize, usize)> {
     let mut first = 0;
     while first < beats {
         let a = addr + first as u64 * nb;
-        let room = ((4096 - a % 4096) / nb).max(1) as usize;
+        // `a` is a multiple of `nb` (a power of two up to 128), so at least one word fits in the page
+        let room = ((4096 - a % 4096) / nb) as usize;
         let n = room.min(beats - first);
         out.push_back((a, first, n));
         first += n;
@@ -77,16 +74,16 @@ fn avs_resp(r: u8) -> u8 {
 impl AvmToAxi {
     pub fn new(cfg: AvmCfg) -> Self {
         let avs = AvS { readdata: vec![0; cfg.data_bytes], ..Default::default() };
-        AvmToAxi { avs, axi: MgrSig::default(), cfg, st: A2X::Idle, addr: 0, total: 0, beats: VecDeque::new(), w_sent: 0, aw_done: false, ar_done: false, rq: VecDeque::new(), got: 0, resp_out: None, chunks: VecDeque::new(), chunk_end: 0, wresp: 0, transfers: 0, splits: 0 }
+        AvmToAxi { avs, axi: MgrSig::default(), cfg, st: A2X::Idle, addr: 0, total: 0, beats: VecDeque::new(), w_sent: 0, got: 0, chunks: VecDeque::new(), chunk_end: 0, wresp: 0, transfers: 0, splits: 0 }
     }
 
     /// State summary for failure messages.
     pub fn describe(&self) -> String {
-        format!("st={:?} total={} beats={} w_sent={} aw_done={} ar_done={} got={} rq={} aw={} w={} wlast={}", self.st, self.total, self.beats.len(), self.w_sent, self.aw_done, self.ar_done, self.got, self.rq.len(), self.axi.awvalid, self.axi.wvalid, self.axi.w.last)
+        format!("st={:?} total={} beats={} w_sent={} got={} aw={} w={} wlast={}", self.st, self.total, self.beats.len(), self.w_sent, self.got, self.axi.awvalid, self.axi.wvalid, self.axi.w.last)
     }
 
     pub fn idle(&self) -> bool {
-        self.st == A2X::Idle && self.rq.is_empty() && self.resp_out.is_none()
+        self.st == A2X::Idle
     }
 
     /// Issue the next AXI write burst of the current Avalon burst: AW now, its W beats as the channel allows.
@@ -94,7 +91,6 @@ impl AvmToAxi {
         let (addr, first, n) = self.chunks.pop_front().expect("a write chunk");
         self.axi.awvalid = true;
         self.axi.aw = Req { id: 0, addr, len: (n - 1) as u8, size: self.size(), burst: INCR, ..Default::default() };
-        self.aw_done = false;
         self.w_sent = first;
         self.chunk_end = first + n;
         self.axi.bready = true;
@@ -105,7 +101,6 @@ impl AvmToAxi {
         let (addr, _, n) = self.chunks.pop_front().expect("a read chunk");
         self.axi.arvalid = true;
         self.axi.ar = Req { id: 0, addr, len: (n - 1) as u8, size: self.size(), burst: INCR, ..Default::default() };
-        self.ar_done = false;
         self.axi.rready = true;
     }
 
@@ -120,9 +115,6 @@ impl AvmToAxi {
             self.avs = AvS { readdata: vec![0; nb], waitrequest: true, ..Default::default() };
             self.axi = MgrSig::default();
             self.st = A2X::Idle;
-            self.beats.clear();
-            self.rq.clear();
-            self.resp_out = None;
             return;
         }
         // Avalon responses driven this cycle were seen
@@ -131,7 +123,6 @@ impl AvmToAxi {
         // AXI handshakes
         if self.axi.awvalid && a.awready {
             self.axi.awvalid = false;
-            self.aw_done = true;
         }
         if self.axi.wvalid && a.wready {
             self.axi.wvalid = false;
@@ -139,8 +130,11 @@ impl AvmToAxi {
         }
         if self.axi.arvalid && a.arready {
             self.axi.arvalid = false;
-            self.ar_done = true;
         }
+        // the write response and the read data beat of this edge, shown to the Avalon Host in the coming cycle (the AXI R channel delivers one beat per
+        // edge and the Avalon drive shows it at once, so no beat ever waits)
+        let mut resp_out = None;
+        let mut r_out: Option<RBeat> = None;
         // a command accepted at this edge
         let cmd = m.read || m.write;
         let accepted = cmd && !self.avs.waitrequest;
@@ -182,17 +176,16 @@ impl AvmToAxi {
                     self.axi.bready = false;
                     self.wresp = self.wresp.max(a.b.resp);
                     if self.chunks.is_empty() {
-                        self.resp_out = Some(avs_resp(self.wresp));
+                        resp_out = Some(avs_resp(self.wresp));
                         self.transfers += 1;
                         self.st = A2X::Idle;
-                        self.beats.clear();
                     } else {
                         self.start_write_chunk();
                     }
                 }
             }
             A2X::RdAxi if a.rvalid && self.axi.rready => {
-                self.rq.push_back(a.r.clone());
+                r_out = Some(a.r.clone());
                 self.got += 1;
                 if self.got == self.total {
                     self.axi.rready = false;
@@ -205,17 +198,17 @@ impl AvmToAxi {
             _ => {}
         }
         // Avalon drive for the next cycle
-        if let Some(r) = self.rq.pop_front() {
+        if let Some(r) = r_out {
             self.avs.readdatavalid = true;
             self.avs.readdata = r.data.clone();
             self.avs.response = avs_resp(r.resp);
-        } else if let Some(r) = self.resp_out.take()
+        } else if let Some(r) = resp_out
             && c.wrv
         {
             self.avs.writeresponsevalid = true;
             self.avs.response = r;
         }
-        self.avs.waitrequest = !matches!(self.st, A2X::Idle | A2X::Collect) || !self.rq.is_empty() || self.resp_out.is_some();
+        self.avs.waitrequest = !matches!(self.st, A2X::Idle | A2X::Collect);
     }
 }
 
@@ -236,7 +229,7 @@ struct Txn {
 /// is a power of two and whose beats walk exactly such a line) is ONE Avalon burst starting at the requested word.
 fn plan_runs(words: &[u64], single: &[bool], max: usize, c: &AvmCfg, true_wrap: bool) -> Vec<(usize, usize)> {
     let n = words.len();
-    if c.linewrap && true_wrap && n.is_power_of_two() && n > 1 && n <= max && !single.iter().any(|&s| s) {
+    if c.linewrap && true_wrap && n.is_power_of_two() && n <= max && !single.iter().any(|&s| s) {
         return vec![(0, n)];
     }
     let mut out = Vec::new();
@@ -252,7 +245,7 @@ fn plan_runs(words: &[u64], single: &[bool], max: usize, c: &AvmCfg, true_wrap: 
             let mut f = i;
             while f < j {
                 let mut k = 1;
-                while k * 2 <= j - f && k * 2 <= max && words[f].is_multiple_of(k as u64 * 2) {
+                while k * 2 <= j - f && words[f].is_multiple_of(k as u64 * 2) {
                     k *= 2;
                 }
                 out.push((f, k));
@@ -308,6 +301,8 @@ impl AxiToAvm {
             self.bq.clear();
             self.rq.clear();
             self.host.clock(false, s);
+            // the Avalon operations of the discarded transaction must not be issued after the reset
+            self.host.discard_queued();
             return;
         }
         if self.axi.awready && m.awvalid {
@@ -362,7 +357,7 @@ impl AxiToAvm {
                 let beats: Vec<WBeat> = (0..n).map(|_| self.wq.pop_front().expect("w beat")).collect();
                 let words: Vec<u64> = beat_addrs(a.addr, a.size, a.beats(), a.burst).iter().map(|x| x / nb).collect();
                 // a beat whose strobes are not adjacent (Avalon requires adjacent byteenable lanes) is written as one Avalon write per run
-                let single: Vec<bool> = beats.iter().map(|b| b.strb != 0 && ((b.strb >> b.strb.trailing_zeros()) & ((b.strb >> b.strb.trailing_zeros()) + 1)) != 0).collect();
+                let single: Vec<bool> = beats.iter().map(|b| ((b.strb >> b.strb.trailing_zeros()) & ((b.strb >> b.strb.trailing_zeros()) + 1)) != 0).collect();
                 let mut chunks = 0;
                 for (i, len) in plan_runs(&words, &single, max, &c, a.burst == WRAP && a.bytes_per_beat() == nb) {
                     if single[i] {

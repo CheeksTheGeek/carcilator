@@ -59,6 +59,36 @@ struct Ports {
     hpd: usize,
 }
 
+/// MSTB: the DPRX is an MST branch device (`dp::branch`, README section 29): the sideband messages and the VC payload table writes go to it, every upstream MTP is re-packed onto
+/// its two downstream links, whose receivers (`MstChk`), the sinks behind the ports (`PortSink`) and the video receivers (`StreamRx`) judge the result; a message for a device
+/// behind the branch is forwarded and its header judged (DP-T15).
+struct BranchE2e {
+    b: dp::branch::Branch,
+    down_chk: [dp::mst::MstChk; 2],
+    sink: [dp::branch::PortSink; 2],
+    rx: [dp::mstvid::StreamRx; 2],
+    staged: [bool; 2],
+    fwd: u64,
+}
+
+/// The header and body of a sideband message packet (DP2 2.14.3): `None` when it is shorter than its header.
+fn parse_sideband(p: &[u8]) -> Option<(dp::mst::SbHeader, Vec<u8>)> {
+    let lct = usize::from(p.first()? >> 4);
+    let lcr = p[0] & 15;
+    let radb = lct.saturating_sub(1).div_ceil(2);
+    let hl = 1 + radb + 2;
+    if p.len() < hl + 1 {
+        return None;
+    }
+    let mut rad = vec![];
+    for i in 0..lct.saturating_sub(1) {
+        let b = p[1 + i / 2];
+        rad.push(if i % 2 == 0 { b >> 4 } else { b & 15 });
+    }
+    let h = dp::mst::SbHeader { lct: lct as u8, lcr, rad, broadcast: p[hl - 2] & 0x80 != 0, path: p[hl - 2] & 0x40 != 0, smt: p[hl - 1] & 0x80 != 0, emt: p[hl - 1] & 0x40 != 0, msn: p[hl - 1] & 0x10 != 0 };
+    Some((h, p[hl..p.len() - 1].to_vec()))
+}
+
 pub struct DpSink {
     p: Ports,
     name: String,
@@ -88,6 +118,17 @@ pub struct DpSink {
     /// FEC128 (128b/132b): after link training the main link is the serial bit stream of the RS(198,194) FEC (`dp::fec128::Rx` inside the checker), 32 bits per lane per clock;
     /// the word port carries the training patterns only (`ml_wv`).
     fec128: bool,
+    /// PWR: the source puts the DPRX in a power-saving state and wakes it (`dp::pwr`); PASS needs the wake and `frames_want` frames after it.
+    pwr: bool,
+    frames_post: usize,
+    /// PR: Panel Replay (`dp::pr`): the source enters, updates and leaves Panel Replay; PASS needs the exit and `PR_FRAMES` frames after it.
+    pr: bool,
+    pr_frames_after: usize,
+    /// `+DP_LOSS=n` (with `+DP_IRQ`): the IRQ_HPD pulse comes with a lost lock (`Sink::lost`); PASS needs the re-training.
+    loss: u8,
+    /// `+DP_IRQ_WAIT=ms` (default 15): the run goes on this long after the IRQ_HPD pulse before it can pass.
+    irq_wait_ps: u64,
+    mstb: Option<BranchE2e>,
     fskew: [std::collections::VecDeque<u16>; 4],
     rskew: [std::collections::VecDeque<Sym>; 4],
     fec_en_n: u64,
@@ -121,6 +162,10 @@ pub struct DpSink {
     irq_w: u64,
     irq_at: Option<u64>,
     glitch: bool,
+    /// LTTPR HPD pass-through: the DPRX's HPD (raw), the edges on their way and the delay per repeater (`+DP_LTTPR_HPD_US`, default 100 us).
+    hpd_raw: bool,
+    hpd_q: std::collections::VecDeque<(u64, bool)>,
+    lt_hpd_ps: u64,
     glitched: bool,
     frames_ok: usize,
     frames_checked: usize,
@@ -142,7 +187,7 @@ pub struct DpSink {
 
 fn fault_of(n: u32) -> SinkFault {
     use SinkFault::*;
-    [None, WriteRo, NackUnsupportedRead, EqWithoutCr, ReservedStatusBit, BadAdjustRequest, CrDoneEarly, DeferTooMuch, BadLaneCap, WriteAckData, ReservedReply, LongReadReply, I2cDeferData, ReplyToMalformed, FecCapPartial, FecNoRunning, FecSlowRunning, DscNoRgb]
+    [None, WriteRo, NackUnsupportedRead, EqWithoutCr, ReservedStatusBit, BadAdjustRequest, CrDoneEarly, DeferTooMuch, BadLaneCap, WriteAckData, ReservedReply, LongReadReply, I2cDeferData, ReplyToMalformed, FecCapPartial, FecNoRunning, FecSlowRunning, DscNoRgb, WakeSlow, PrReserved]
         .get(n as usize)
         .copied()
         .unwrap_or(None)
@@ -171,14 +216,20 @@ impl Foreign for DpSink {
         if let Some(t) = lttpr.as_mut() {
             t.rev = if g("CODING", 0) != 0 { 0x20 } else { 0x14 };
             t.rd_interval = g("LTTPR_RDI", 0) as u8;
+            t.wake_units = g("LTTPR_WAKE", 0) as u8;
             t.fault = match init.plusarg("DP_LTTPRFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
                 1 => dp::lttpr::LttprFault::NackWrite,
                 2 => dp::lttpr::LttprFault::BadCnt,
                 3 => dp::lttpr::LttprFault::BadLanes,
+                4 => dp::lttpr::LttprFault::BadWake,
+                5 => dp::lttpr::LttprFault::LoseWake,
                 _ => dp::lttpr::LttprFault::None,
             };
         }
+        cfg.pr = g("PR", 0) != 0;
+        cfg.pr_su = true;
         let mut sink = Sink::new(cfg);
+        sink.wake_need_ps = init.plusarg("DP_WAKE_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("WAKE_US", 900) as u64) * US;
         sink.fault = fault_of(init.plusarg("DP_SINKFAULT=").and_then(|v| v.parse().ok()).unwrap_or(0));
         sink.init_caps();
         let p = Ports {
@@ -229,6 +280,32 @@ impl Foreign for DpSink {
             lttpr_us: init.plusarg("DP_LTTPR_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("LTTPR_US", 100) as u64),
             fec: g("FEC", 0) != 0,
             fec128,
+            pwr: g("PWR", 0) != 0,
+            frames_post: 0,
+            pr: g("PR", 0) != 0,
+            pr_frames_after: 0,
+            irq_wait_ps: init.plusarg("DP_IRQ_WAIT=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(15) * 1_000_000_000,
+            loss: init.plusarg("DP_LOSS=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
+            mstb: (g("MSTB", 0) != 0).then(|| {
+                let mut b = dp::branch::Branch::new();
+                b.fault = match init.plusarg("DP_BRFAULT=").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0) {
+                    1 => dp::branch::BranchFault::WrongPort,
+                    2 => dp::branch::BranchFault::DropSymbol,
+                    3 => dp::branch::BranchFault::DownstreamGap,
+                    4 => dp::branch::BranchFault::RadNotShifted,
+                    5 => dp::branch::BranchFault::LcrNotDecremented,
+                    6 => dp::branch::BranchFault::InputPortMissing,
+                    _ => dp::branch::BranchFault::None,
+                };
+                BranchE2e {
+                    b,
+                    down_chk: [dp::mst::MstChk::new(), dp::mst::MstChk::new()],
+                    sink: [dp::branch::PortSink::new(1), dp::branch::PortSink::new(2)],
+                    rx: [dp::mstvid::StreamRx::new(1), dp::mstvid::StreamRx::new(2)],
+                    staged: [false; 2],
+                    fwd: 0,
+                }
+            }),
             fskew: Default::default(),
             rskew: Default::default(),
             fec_en_n: 0,
@@ -265,6 +342,9 @@ impl Foreign for DpSink {
             irq_w: init.plusarg("DP_IRQW=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(600),
             irq_at: None,
             glitch: init.test_plusarg("DP_HPDGLITCH"),
+            hpd_raw: false,
+            hpd_q: Default::default(),
+            lt_hpd_ps: init.plusarg("DP_LTTPR_HPD_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(100) * US,
             glitched: false,
             frames_ok: 0,
             frames_checked: 0,
@@ -280,7 +360,7 @@ impl Foreign for DpSink {
             cyc: 0,
             reported: false,
             aux_bursts: 0,
-            expect: Video::default(),
+            expect: Video { vtotal: g("VTOT", 9) as u16, ..Video::default() },
             last_t: 0,
         }
     }
@@ -339,6 +419,21 @@ impl DpSink {
             && t < a + self.irq_w * US
         {
             want = false;
+            self.sink.lost = self.loss;
+        }
+        if let Some(n) = self.lttpr.as_ref().map(|l| l.n as u64) {
+            if want != self.hpd_raw {
+                self.hpd_raw = want;
+                self.chk.hpd_dfp(t, want);
+                self.hpd_q.push_back((t + n * self.lt_hpd_ps, want));
+            }
+            want = self.hpd_level;
+            while let Some(&(due, l)) = self.hpd_q.front()
+                && t >= due
+            {
+                want = l;
+                self.hpd_q.pop_front();
+            }
         }
         if !self.hpd_started || want != self.hpd_level {
             if self.hpd_started {
@@ -402,6 +497,25 @@ impl DpSink {
         // MST: the sideband messages written to DOWN_REQ and the allocations written to the VC payload ID table go to the checker (T8..T11)
         for p in std::mem::take(&mut self.sink.sideband_in) {
             self.chk.sideband(b.end, &p);
+            if let Some(br) = self.mstb.as_mut()
+                && let Some((mut h, body)) = parse_sideband(&p)
+            {
+                // a message for the branch itself (LCT 1) arrives with Link_Count_Remaining 0 (defined here: the first node counts the link it received it on)
+                let own = h.lct == 1;
+                if own {
+                    h.lcr = 0;
+                }
+                if let dp::branch::Action::Forward { header, .. } = br.b.down_req(&h, &body) {
+                    br.fwd += 1;
+                    let v = dp::branch::check_forward(&h, &header, 0);
+                    self.chk.mst_video(b.end, v);
+                }
+            }
+        }
+        if let Some(br) = self.mstb.as_mut() {
+            for (id, start, count) in std::mem::take(&mut self.sink.table_writes) {
+                br.b.table_write(id, start, count);
+            }
         }
         let (rate, nl) = (u32::from(self.sink.mem[0x100]) * 270, u32::from(self.sink.mem[0x101] & 0x1f));
         for (pbn, slots) in std::mem::take(&mut self.sink.allocs) {
@@ -607,6 +721,34 @@ impl DpSink {
             None if self.mst_active.iter().any(|&i| i != 0) => self.mst_ok += 1,
             None => {}
         }
+        if let Some(br) = self.mstb.as_mut() {
+            let outs = br.b.mtp(&m);
+            let mut viol = vec![];
+            #[allow(clippy::needless_range_loop)]
+            for p in 0..2 {
+                if !br.staged[p] && br.b.rx.acts > 0 {
+                    let tb = br.b.down_table(p);
+                    if !tb.is_empty() {
+                        for a in &tb {
+                            br.down_chk[p].table_write(a.0, a.1, a.2);
+                        }
+                        br.staged[p] = true;
+                    }
+                }
+                br.down_chk[p].mtp(&outs[p]);
+                if br.staged[p] && br.down_chk[p].acts > 0 {
+                    for s in br.b.payload(p, &outs[p]) {
+                        br.sink[p].push(s);
+                        br.rx[p].push(s);
+                    }
+                }
+                viol.extend(std::mem::take(&mut br.down_chk[p].viol));
+                viol.extend(std::mem::take(&mut br.sink[p].viol));
+                // (the video receivers only count bit-exact frames: a wrong payload is DP-T14's, reported by the port sink)
+                br.rx[p].viol.clear();
+            }
+            self.chk.mst_video(t, viol);
+        }
         self.mtp_n += 1;
         if self.mstvid {
             for r in &mut self.vrx {
@@ -645,6 +787,12 @@ impl DpSink {
             match bad {
                 None => {
                     self.frames_ok += 1;
+                    if self.sink.wakes >= 1 {
+                        self.frames_post += 1;
+                    }
+                    if self.pr && self.chk.pr.exits >= 1 {
+                        self.pr_frames_after += 1;
+                    }
                     self.first_frame_t.get_or_insert(t);
                 }
                 Some(m) => self.frames_bad.push(m),
@@ -666,8 +814,15 @@ impl DpSink {
         if self.reported {
             return;
         }
-        let done = if self.mst {
-            self.mst_ok >= self.mst_want && (!self.mstvid || self.vrx.iter().all(|r| r.bit_exact >= 2))
+        let done = if self.pr {
+            self.chk.pr.exits >= 1 && self.pr_frames_after >= 2 && self.reply.is_none()
+        } else if self.pwr {
+            // (the reply of the wake write is part of the run: the checker judges the wake attempts when the run ends)
+            self.sink.wakes >= 1 && self.frames_post >= self.frames_want && self.reply.is_none() && !self.chk.pwr.awaiting_train
+        } else if self.mst {
+            self.mst_ok >= self.mst_want
+                && (!self.mstvid || self.vrx.iter().all(|r| r.bit_exact >= 2))
+                && self.mstb.as_ref().is_none_or(|b| b.sink.iter().all(|s| s.ok > 0) && b.rx.iter().all(|r| r.bit_exact >= 2) && b.fwd >= 1)
         } else if self.fec {
             // the reply of the last read is part of the run (its burst reaches the checker one reply time after the request)
             self.chk.fec.disables >= 1 && self.frames_ok >= self.frames_want && self.fec_reads >= 1 && self.reply.is_none()
@@ -684,6 +839,8 @@ impl DpSink {
             self.idle_at_train.is_some_and(|i| self.cyc >= i + 150_000)
         } else {
             self.frames_ok >= self.frames_want
+                && (self.loss == 0 || self.chk.trainings_ok >= 2)
+                && (self.irq_after.is_none() || self.irq_at.is_some_and(|a| t > a + self.irq_w * US + self.irq_wait_ps))
         };
         let settled = self.first_violation.is_some() && t > self.first_violation_t + self.settle_ps;
         if !(done || settled) {
@@ -708,8 +865,8 @@ impl DpSink {
             let rx = &self.chk.rx;
             let r128 = &self.chk.rx128;
             io.print(&format!(
-                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} cycles={} link_violations=0\n",
-                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.cyc
+                "DP E2E PASS [{}] frames={} lines={} idle_seqs={} aux_bursts={} syncs={} data_syms={} ctl_syms={} sdp_ok={} mst_ok={} acts={} lframes={} lttpr_hops={} vid1={} vid2={} ecfs={} fec_blocks={} fec_en={} fec_dis={} fec_reads={} rs_blocks={} rs_frames={} wakes={} pr_vscs={} pr_entries={} pr_exits={} pr_su={} pr_crc={} br_ok1={} br_ok2={} br_vid1={} br_vid2={} br_fwd={} cycles={} link_violations=0\n",
+                self.name, self.frames_ok, rx.lines, rx.idle_seqs, self.aux_bursts, r128.syncs, r128.data_syms, r128.ctl_syms, self.sdp_ok, self.mst_ok, self.chk.mst.acts, self.lframes_ok, self.chk.lttpr.hops_trained, self.vrx[0].bit_exact, self.vrx[1].bit_exact, self.chk.mst.ecfs, self.chk.fec.blocks, self.chk.fec.enables, self.chk.fec.disables, self.fec_reads, self.chk.fec128.as_ref().map_or(0, |r| r.blocks), self.chk.fec128.as_ref().map_or(0, |r| r.frames), self.sink.wakes, self.chk.pr.vscs, self.chk.pr.entries, self.chk.pr.exits, self.chk.pr.su_vscs, self.chk.pr.crc_vscs, self.mstb.as_ref().map_or(0, |b| b.sink[0].ok), self.mstb.as_ref().map_or(0, |b| b.sink[1].ok), self.mstb.as_ref().map_or(0, |b| b.rx[0].bit_exact), self.mstb.as_ref().map_or(0, |b| b.rx[1].bit_exact), self.mstb.as_ref().map_or(0, |b| b.fwd), self.cyc
             ));
         }
         io.print(&format!("DP RULES [{}] {}\n", self.name, ids.join(" ")));

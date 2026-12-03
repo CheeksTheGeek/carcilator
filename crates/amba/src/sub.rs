@@ -7,7 +7,7 @@
 //! drive. It obeys the dependency rules by construction: `BVALID` only after the address and all data were accepted, `RVALID`
 //! only after the address, response order per ID.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::addr::{self, Atop, decode_atop};
 use crate::mem::Memory;
@@ -143,14 +143,14 @@ pub struct Subordinate {
     wbuf: VecDeque<WBeat>,
     bq: Vec<Resp<BResp>>,
     rq: Vec<Resp<RBeat>>,
-    monitors: HashMap<u32, (u64, u64)>,
+    monitors: BTreeMap<u32, (u64, u64)>,
     cur_r: Option<usize>,
 }
 
 impl Subordinate {
     pub fn new(cfg: SubCfg) -> Self {
         let rng = Rng::new(cfg.seed);
-        Subordinate { cfg, sig: SubSig::default(), mem: Memory::new(), stats: SubStats::default(), rng, now: 0, order: 0, aw_q: Vec::new(), wbuf: VecDeque::new(), bq: Vec::new(), rq: Vec::new(), monitors: HashMap::new(), cur_r: None }
+        Subordinate { cfg, sig: SubSig::default(), mem: Memory::new(), stats: SubStats::default(), rng, now: 0, order: 0, aw_q: Vec::new(), wbuf: VecDeque::new(), bq: Vec::new(), rq: Vec::new(), monitors: BTreeMap::new(), cur_r: None }
     }
 
     /// Nothing queued or in flight.

@@ -6,7 +6,7 @@
 //! its last. Requests are registered when their first beat is accepted (a response may be presented in the same cycle, not before).
 //! Permissions (TL-C) are tracked per cache block from the messages on the link, whose master side is one caching agent.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::types::*;
@@ -176,14 +176,14 @@ pub struct Checker {
     in_reset: bool,
     seen_reset: bool,
     burst: [Option<BurstSt>; 5],
-    a_inflight: HashMap<u32, Req>,
-    c_inflight: HashMap<u32, Req>,
+    a_inflight: BTreeMap<u32, Req>,
+    c_inflight: BTreeMap<u32, Req>,
     /// Probes and update requests sent on B and not yet answered on C: (source, address) -> (opcode, size)
-    b_inflight: HashMap<(u32, u64), (u8, u8)>,
+    b_inflight: BTreeMap<(u32, u64), (u8, u8)>,
     /// Grants sent and not yet acknowledged: sink -> (source, block)
-    grants: HashMap<u32, u32>,
+    grants: BTreeMap<u32, u32>,
     /// permissions per (caching agent, block)
-    perm: HashMap<(u32, u64), Perm>,
+    perm: BTreeMap<(u32, u64), Perm>,
     seq: u64,
     next_resp_seq: u64,
     stall: u32,
@@ -195,7 +195,7 @@ fn block(cfg: &TlCfg, a: u64) -> u64 {
 
 impl Checker {
     pub fn new(cfg: TlCfg) -> Self {
-        Checker { cfg, violations: Vec::new(), stats: TlStats::default(), cycle: 0, rst_samples: 0, in_reset: true, seen_reset: false, burst: [None, None, None, None, None], a_inflight: HashMap::new(), c_inflight: HashMap::new(), b_inflight: HashMap::new(), grants: HashMap::new(), perm: HashMap::new(), seq: 0, next_resp_seq: 0, stall: 0 }
+        Checker { cfg, violations: Vec::new(), stats: TlStats::default(), cycle: 0, rst_samples: 0, in_reset: true, seen_reset: false, burst: [None, None, None, None, None], a_inflight: BTreeMap::new(), c_inflight: BTreeMap::new(), b_inflight: BTreeMap::new(), grants: BTreeMap::new(), perm: BTreeMap::new(), seq: 0, next_resp_seq: 0, stall: 0 }
     }
 
     pub fn cfg(&self) -> &TlCfg {
@@ -249,6 +249,9 @@ impl Checker {
 
     /// One clock edge. `rst` is `reset` as sampled (HIGH = reset).
     pub fn sample(&mut self, rst: bool, l: &Link, x: &TlXf) {
+        if amba::trace::on() {
+            amba::trace::note(&(rst, l.digest()));
+        }
         self.cycle += 1;
         self.stats.samples += 1;
         if rst {

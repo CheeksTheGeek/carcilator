@@ -21,6 +21,7 @@ fn xrun(cfg: XbarSysCfg) -> (NetReport, XbarSystem) {
 
 #[test]
 fn xbar_ul_uh_clean_over_widths_and_sizes() {
+    amba::trace::enable();
     for (level, w, nm, ns, seed) in [(Level::Ul, 4usize, 2usize, 2usize, 1u64), (Level::Ul, 8, 3, 2, 2), (Level::Uh, 8, 4, 3, 3), (Level::Uh, 16, 2, 4, 4), (Level::Uh, 4, 3, 3, 5), (Level::Uh, 32, 4, 4, 6)] {
         let mut cfg = XbarSysCfg::new(level, w, nm, ns, seed);
         cfg.n_ops = 400;
@@ -34,8 +35,10 @@ fn xbar_ul_uh_clean_over_widths_and_sizes() {
         if level == Level::Uh {
             assert!(s.masters.iter().all(|m| m.stats.arith + m.stats.logic > 3 && m.stats.bursts > 0 || w >= 16), "{w}B: atomics / bursts");
         }
+        amba::trace::note(&s.xbar.stats);
         assert_eq!(s.xbar.stats.unmapped, 0);
     }
+    amba::trace::check(0xb9ac2dc428afc95c);
 }
 
 fn hrun(cfg: HierCfg) -> (NetReport, HierSystem) {
@@ -84,6 +87,7 @@ fn xfault(f: XbarFault, level: Level, seed: u64) -> (NetReport, XbarSystem) {
 /// (N-7) and the masters' scoreboards (denied / corrupt expected there) are clean.
 #[test]
 fn unmapped_requests_are_answered_denied_by_the_crossbar() {
+    amba::trace::enable();
     for (level, w, nm, ns, seed) in [(Level::Ul, 4usize, 2usize, 2usize, 41u64), (Level::Uh, 8, 3, 3, 42), (Level::Uh, 16, 2, 2, 43)] {
         let mut cfg = XbarSysCfg::new(level, w, nm, ns, seed);
         cfg.unmapped = true;
@@ -95,6 +99,7 @@ fn unmapped_requests_are_answered_denied_by_the_crossbar() {
         assert_eq!(s.net.stats.decode, s.xbar.stats.decode_errors, "the monitor matched {} of {} decode errors", s.net.stats.decode, s.xbar.stats.decode_errors);
         assert!(s.masters.iter().all(|m| m.stats.denied > 5), "{level:?}: denied responses seen: {:?}", s.masters.iter().map(|m| m.stats.denied).collect::<Vec<_>>());
     }
+    amba::trace::check(0xc75a1b95dcb96959);
 }
 
 fn unmapped_fault(f: XbarFault, seed: u64) -> NetReport {
@@ -110,38 +115,50 @@ fn unmapped_fault(f: XbarFault, seed: u64) -> NetReport {
 
 #[test]
 fn fault_unmapped_request_forwarded_is_rule_n7() {
+    amba::trace::enable();
     let r = unmapped_fault(XbarFault::DecodeRouted, 44);
     assert!(r.net.iter().any(|v| v.rule == NetRule::DecodeError), "{}", r.show());
+    amba::trace::check(0x7c25ac96d977ad6c);
 }
 
 #[test]
 fn fault_decode_error_not_denied_is_rule_n7() {
+    amba::trace::enable();
     let r = unmapped_fault(XbarFault::DecodeNotDenied, 45);
     assert!(r.net.iter().any(|v| v.rule == NetRule::DecodeError), "{}", r.show());
+    amba::trace::check(0x3d401008d57009ac);
 }
 
 #[test]
 fn fault_misroute_is_rule_n1() {
+    amba::trace::enable();
     let (r, _) = xfault(XbarFault::Misroute, Level::Uh, 11);
     assert!(r.net.iter().any(|v| v.rule == NetRule::AddressRoute), "{}", r.show());
+    amba::trace::check(0xef35b80f91fb3ae7);
 }
 
 #[test]
 fn fault_source_without_master_prefix_is_rule_n2() {
+    amba::trace::enable();
     let (r, _) = xfault(XbarFault::SourceNoPrefix, Level::Uh, 12);
     assert!(r.net.iter().any(|v| v.rule == NetRule::SourceRemap), "{}", r.show());
+    amba::trace::check(0x7a57d84ce1a78c93);
 }
 
 #[test]
 fn fault_altered_address_is_rule_n3() {
+    amba::trace::enable();
     let (r, _) = xfault(XbarFault::AddrAltered, Level::Uh, 13);
     assert!(r.net.iter().any(|v| v.rule == NetRule::ForwardAltered), "{}", r.show());
+    amba::trace::check(0x8935c2714873ecf0);
 }
 
 #[test]
 fn fault_response_to_the_wrong_master_is_rule_n4() {
+    amba::trace::enable();
     let (r, _) = xfault(XbarFault::RespWrongMaster, Level::Uh, 14);
     assert!(r.net.iter().any(|v| v.rule == NetRule::ResponseRoute), "{}", r.show());
+    amba::trace::check(0xf3558abc60af6165);
 }
 
 fn hfault(f: HierFault, nu: usize, fwd: u32, seed: u64) -> (NetReport, HierSystem) {
@@ -157,14 +174,18 @@ fn hfault(f: HierFault, nu: usize, fwd: u32, seed: u64) -> (NetReport, HierSyste
 
 #[test]
 fn fault_grant_sink_without_slave_prefix_is_rule_n5() {
+    amba::trace::enable();
     let (r, _) = hfault(HierFault::Xbar(XbarFault::SinkNoPrefix), 0, 0, 21);
     assert!(r.net.iter().any(|v| v.rule == NetRule::SinkRemap), "{}", r.show());
+    amba::trace::check(0xf69cbe171517a32b);
 }
 
 #[test]
 fn fault_probe_to_the_wrong_master_is_rule_n6() {
+    amba::trace::enable();
     let (r, _) = hfault(HierFault::Xbar(XbarFault::ProbeWrongMaster), 0, 0, 22);
     assert!(r.net.iter().any(|v| v.rule == NetRule::ProbeRoute), "{}", r.show());
+    amba::trace::check(0xce03553fb83cb497);
 }
 
 #[test]
@@ -292,17 +313,20 @@ fn scenarios() -> Vec<(NetRule, Scenario)> {
 
 #[test]
 fn every_net_rule_has_a_clean_trace_and_a_triggering_mutation() {
+    amba::trace::enable();
     for (rule, f) in scenarios() {
         let clean = f(false);
         assert!(clean.violations.is_empty(), "{rule:?}: the unmutated trace is not clean: {:?}", clean.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
         let dirty = f(true);
         assert!(dirty.fired(rule), "{rule:?} ({}): mutation did not trigger it; got {:?}", rule.id(), dirty.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
     }
+    amba::trace::check(0x30a3e6442278dff1);
 }
 
 /// N-7, the forwarding site: a request at an unmapped address that reaches an outer link (the scenario above reaches the response site).
 #[test]
 fn unmapped_request_forwarded_to_an_outer_link_is_a_decode_error() {
+    amba::trace::enable();
     for (addr, bad) in [(0x08u64, false), (0x5000, true)] {
         let mut n = NetMon::new(xcfg());
         let mut ins = links(2);
@@ -313,20 +337,24 @@ fn unmapped_request_forwarded_to_an_outer_link_is_a_decode_error() {
         n.sample(false, &links(2), &outs);
         assert_eq!(n.fired(NetRule::DecodeError), bad, "address {addr:#x}: {:?}", n.violations);
     }
+    amba::trace::check(0x8d366a9604fe7951);
 }
 
 /// N-5, the GrantAck site: an outer GrantAck needs an inner GrantAck whose sink maps to it.
 #[test]
 fn outer_grant_ack_without_an_inner_one_is_a_sink_remap_violation() {
+    amba::trace::enable();
     let mut n = NetMon::new(xcfg());
     let mut outs = links(2);
     outs[1].e = fire(Beat { sink: 5, ..Default::default() });
     n.sample(false, &links(2), &outs);
     assert!(n.fired(NetRule::SinkRemap), "{:?}", n.violations);
+    amba::trace::check(0xfeb8c04fffab3310);
 }
 
 #[test]
 fn net_scenario_table_covers_every_rule_exactly_once() {
+    amba::trace::enable();
     let sc = scenarios();
     let mut seen = std::collections::HashSet::new();
     for (r, _) in &sc {
@@ -336,10 +364,12 @@ fn net_scenario_table_covers_every_rule_exactly_once() {
     for r in NetRule::all() {
         assert!(seen.contains(&r) && r.id() != "?" && !r.cite().is_empty());
     }
+    amba::trace::check(0xcbf29ce484222325);
 }
 
 #[test]
 fn net_catalogue_matches_monitor() {
+    amba::trace::enable();
     let (rows, nc) = common::parse_catalogue(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/tilelink/net-rules.md"));
     let mut a = rows.clone();
     let mut b: Vec<(String, String)> = NetRule::all().map(|r| (r.id().to_string(), format!("{r:?}"))).collect();
@@ -347,4 +377,5 @@ fn net_catalogue_matches_monitor() {
     b.sort();
     assert_eq!(a, b, "docs/ref/tilelink/net-rules.md and the net::NetRule enum disagree (id, name)");
     eprintln!("tilelink net catalogue: {} checked rules matched against {} NetRule variants, {} not-checkable rows", rows.len(), NetRule::all().count(), nc.len());
+    amba::trace::check(0xcbf29ce484222325);
 }

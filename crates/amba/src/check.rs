@@ -13,7 +13,7 @@
 //!
 //! The checker is passive and direction agnostic: a violation by either side is reported alike.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use crate::addr::{self, Atop, atomic_read_beats, decode_atop};
@@ -239,7 +239,7 @@ pub struct Checker {
     writes: Vec<Wt>,
     reads: Vec<Rt>,
     wpend: VecDeque<PendW>,
-    regions: HashMap<u64, u8>,
+    regions: BTreeMap<u64, u8>,
     lock_seq: Option<u32>,
     lite_id: Option<u32>,
     r_open: Option<u32>,
@@ -265,7 +265,7 @@ impl Checker {
             writes: Vec::new(),
             reads: Vec::new(),
             wpend: VecDeque::new(),
-            regions: HashMap::new(),
+            regions: BTreeMap::new(),
             lock_seq: None,
             lite_id: None,
             r_open: None,
@@ -316,6 +316,7 @@ impl Checker {
 
     /// One clock edge. `reset_n` is `ARESETn` as sampled; `x` flags X/Z on the signals (all false in a two-state simulation).
     pub fn sample(&mut self, reset_n: bool, m: &MgrSig, s: &SubSig, x: &Xf) {
+        crate::trace::note(&(reset_n, m, s));
         self.cycle += 1;
         self.stats.samples += 1;
         if !self.cfg_checked {

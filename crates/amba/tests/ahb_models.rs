@@ -27,6 +27,7 @@ fn pair(cfg: AhbCfg, seed: u64, stress: bool, f: impl FnOnce(&mut MgrCfg, &mut S
 
 #[test]
 fn lite_widths_clean() {
+    amba::trace::enable();
     for bytes in [1usize, 2, 4, 8, 16, 32] {
         let (p, r) = pair(AhbCfg::lite(bytes), 11 + bytes as u64, true, |m, _| {
             m.excl_pct = 0;
@@ -35,10 +36,12 @@ fn lite_widths_clean() {
         ok(&r);
         assert!(p.ck.stats.transfers > 300);
     }
+    amba::trace::check(0x6b3cce64fcdfe926);
 }
 
 #[test]
 fn ahb5_all_features_clean_across_seeds() {
+    amba::trace::enable();
     for seed in 1..=6u64 {
         let cfg = AhbCfg { user_req_bits: 6, user_data_bits: 8, user_resp_bits: 2, ..AhbCfg::ahb5(8) };
         let (p, r) = pair(cfg, seed, true, |m, _| m.n_txns = 500);
@@ -49,10 +52,12 @@ fn ahb5_all_features_clean_across_seeds() {
         assert!(st.locked_seqs > 0 && st.excl_seqs > 0);
         assert!(p.ck.stats.wait_cycles > 0 && p.ck.stats.locked > 0);
     }
+    amba::trace::check(0x7910fa90cc9a3f0e);
 }
 
 #[test]
 fn waited_transfer_changes_and_error_cancel_are_exercised() {
+    amba::trace::enable();
     let mut early = 0;
     let mut cancels = 0;
     let mut idle_addr = 0;
@@ -72,20 +77,24 @@ fn waited_transfer_changes_and_error_cancel_are_exercised() {
         assert!(p.sub.stats.errors > 0 && p.mgr.stats.errors == p.sub.stats.errors);
     }
     assert!(early > 20 && cancels > 5 && idle_addr > 20, "early {early} cancels {cancels} idle_addr {idle_addr}");
+    amba::trace::check(0xcdb5d9a75fbbdf0c);
 }
 
 #[test]
 fn endianness_be32_and_be8() {
+    amba::trace::enable();
     for e in [Endian::Be32, Endian::Be8] {
         let mut cfg = AhbCfg::ahb5(8);
         cfg.endian = e;
         let (_, r) = pair(cfg, 5, true, |m, _| m.excl_pct = 0);
         ok(&r);
     }
+    amba::trace::check(0x94f79b12b14b072f);
 }
 
 #[test]
 fn exclusive_sequences_with_and_without_a_monitor() {
+    amba::trace::enable();
     let (p, r) = pair(AhbCfg::ahb5(4), 3, true, |m, _| {
         m.excl_pct = 60;
         m.lock_pct = 0;
@@ -102,10 +111,12 @@ fn exclusive_sequences_with_and_without_a_monitor() {
     });
     ok(&r);
     assert_eq!(p.sub.stats.excl_writes_ok, 0);
+    amba::trace::check(0x920ac825120a4217);
 }
 
 #[test]
 fn locked_read_modify_write_sequences() {
+    amba::trace::enable();
     let (p, r) = pair(AhbCfg::lite(4), 8, true, |m, _| {
         m.lock_pct = 40;
         m.excl_pct = 0;
@@ -113,6 +124,7 @@ fn locked_read_modify_write_sequences() {
     });
     ok(&r);
     assert!(p.mgr.stats.locked_seqs > 20 && p.ck.stats.locked > 40 && p.sub.stats.locked > 40);
+    amba::trace::check(0xc4808376ba7ee1f3);
 }
 
 fn bus_system(seed: u64) -> System {
@@ -142,6 +154,7 @@ fn bus_system(seed: u64) -> System {
 
 #[test]
 fn decoder_mux_and_default_subordinate() {
+    amba::trace::enable();
     for seed in 1..=3 {
         let mut s = bus_system(seed);
         let r = s.run(400_000);
@@ -149,10 +162,12 @@ fn decoder_mux_and_default_subordinate() {
         assert!(s.mgr.stats.errors > 10, "default Subordinate ERROR not exercised");
         assert!(s.bus.default.stats.errors > 10 && s.bus.subs.iter().all(|x| x.stats.reads + x.stats.writes > 20));
     }
+    amba::trace::check(0xd0ea293c86f33bd1);
 }
 
 #[test]
 fn multi_manager_arbiter_honours_hmastlock() {
+    amba::trace::enable();
     let cfg = AhbCfg::ahb5(4);
     let mk = |i: u64, lo: u64, hi: u64| {
         let mut m = MgrCfg::stress(cfg.clone(), 20 + i);
@@ -176,10 +191,12 @@ fn multi_manager_arbiter_honours_hmastlock() {
     ok(&r);
     assert!(sys.mb.handovers > 20, "arbiter never handed over: {}", sys.mb.handovers);
     assert!(sys.ck.stats.locked > 30);
+    amba::trace::check(0xdd5321c72677defb);
 }
 
 #[test]
 fn subordinate_defects_are_caught() {
+    amba::trace::enable();
     // memory corrupted behind the Manager's back: scoreboard
     let mut mc = MgrCfg::new(AhbCfg::lite(4));
     mc.write_pct = 0;
@@ -214,11 +231,14 @@ fn subordinate_defects_are_caught() {
         p.sub.clock(rn, &mm, true, real.hready);
     }
     assert!(ck_bad.fired(Rule::ErrorSingleCycle) || ck_bad.fired(Rule::ErrorIncomplete), "{:?}", ck_bad.violations.first());
+    amba::trace::check(0x50866b4f19044cfe);
 }
 
 #[test]
 fn deterministic_per_seed() {
+    amba::trace::enable();
     let run = |seed| pair(AhbCfg::ahb5(4), seed, true, |_, _| {}).1.cycles;
     assert_eq!(run(5), run(5));
     assert_ne!(run(5), run(6));
+    amba::trace::check(0xcb6fb057f0b47550);
 }

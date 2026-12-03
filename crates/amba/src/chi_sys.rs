@@ -8,7 +8,7 @@
 //! Subset (README section 10): Home-mediated flow (no DCT / DMT / DWT), 64 B lines, 256-bit data channel (two beats), pre-E opcodes.
 //! The model's snoop-response and state-update choices are a separate transcription of E.b 4.5 / 4.8 from the checker's tables.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::chi::op::*;
 use crate::chi::*;
@@ -185,7 +185,7 @@ struct HTx {
     wbeats: u8,
     combined: bool,
     sent_dbid: bool,
-    snp_partial: HashMap<(usize, u16), (u8, Line)>,
+    snp_partial: BTreeMap<(usize, u16), (u8, Line)>,
 }
 
 #[derive(Clone, Debug)]
@@ -214,14 +214,14 @@ pub struct ChiSystem {
     htx: Vec<Option<HTx>>,
     reserved: u32,
     waiters: VecDeque<(usize, u8)>,
-    snp_map: HashMap<(usize, u16), usize>,
+    snp_map: BTreeMap<(usize, u16), usize>,
     snp_ctr: Vec<u16>,
-    sn_map: HashMap<u16, usize>,
+    sn_map: BTreeMap<u16, usize>,
     sn_ctr: u16,
     wb_pending: Vec<u32>,
-    snaps: HashMap<(usize, u16), Line>,
-    snoop_snaps: HashMap<(usize, u16), Line>,
-    bg: HashMap<u16, Line>,
+    snaps: BTreeMap<(usize, u16), Line>,
+    snoop_snaps: BTreeMap<(usize, u16), Line>,
+    bg: BTreeMap<u16, Line>,
     // Subordinate
     mem: Vec<Line>,
     sn_tx: Vec<Option<SnTx>>,
@@ -290,14 +290,14 @@ impl ChiSystem {
             htx: vec![None; TRACKERS],
             reserved: 0,
             waiters: VecDeque::new(),
-            snp_map: HashMap::new(),
+            snp_map: BTreeMap::new(),
             snp_ctr: vec![0; n_rn],
-            sn_map: HashMap::new(),
+            sn_map: BTreeMap::new(),
             sn_ctr: 0,
             wb_pending: vec![0; total_lines],
-            snaps: HashMap::new(),
-            snoop_snaps: HashMap::new(),
-            bg: HashMap::new(),
+            snaps: BTreeMap::new(),
+            snoop_snaps: BTreeMap::new(),
+            bg: BTreeMap::new(),
             touched: Vec::new(),
             token: 0x2000_0000,
             quiesce: false,
@@ -1354,7 +1354,7 @@ impl ChiSystem {
             wbeats: 0,
             combined: false,
             sent_dbid: false,
-            snp_partial: HashMap::new(),
+            snp_partial: BTreeMap::new(),
         };
         self.htx[id] = Some(t);
         match f.opcode {

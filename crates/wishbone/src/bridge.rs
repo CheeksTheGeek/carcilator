@@ -40,10 +40,6 @@ pub struct WbToAxi {
     cfg: WbCfg,
     st: W2A,
     req: WbM,
-    aw_done: bool,
-    w_done: bool,
-    err: bool,
-    rdata: u64,
     pub transfers: u64,
     /// AXI bursts of more than one beat that were issued by the merge path
     pub merged: u64,
@@ -53,7 +49,8 @@ pub struct WbToAxi {
     jobs: VecDeque<WJob>,
     cur: Option<(WJob, usize)>,
     final_ack: bool,
-    wresp: u8,
+    /// an AXI write response of the run in flight was an error
+    werr: bool,
     /// read prefetch: the beats that arrived, those still to arrive, those to drop, the burst in progress and the address its next beat must have
     rq: VecDeque<(u8, Vec<u8>)>,
     rleft: usize,
@@ -71,7 +68,7 @@ struct WJob {
 
 impl WbToAxi {
     pub fn new(cfg: WbCfg) -> Self {
-        WbToAxi { wb: WbS::default(), axi: MgrSig::default(), cfg, st: W2A::Idle, req: WbM::default(), aw_done: false, w_done: false, err: false, rdata: 0, transfers: 0, merged: 0, wbuf: Vec::new(), jobs: VecDeque::new(), cur: None, final_ack: false, wresp: 0, rq: VecDeque::new(), rleft: 0, rdisc: 0, ractive: false, rnext: 0 }
+        WbToAxi { wb: WbS::default(), axi: MgrSig::default(), cfg, st: W2A::Idle, req: WbM::default(), transfers: 0, merged: 0, wbuf: Vec::new(), jobs: VecDeque::new(), cur: None, final_ack: false, werr: false, rq: VecDeque::new(), rleft: 0, rdisc: 0, ractive: false, rnext: 0 }
     }
 
     pub fn idle(&self) -> bool {
@@ -93,7 +90,7 @@ impl WbToAxi {
         let first = &beats[0];
         let bte = first.bte & 3;
         let same = n > 1 && beats.iter().all(|b| b.adr == first.adr);
-        let seq = n > 1 && beats.windows(2).all(|w| w[1].adr == next_adr(w[0].adr, bte));
+        let seq = beats.windows(2).all(|w| w[1].adr == next_adr(w[0].adr, bte));
         let mut out = Vec::new();
         if same {
             for c in beats.chunks(16) {
@@ -129,7 +126,7 @@ impl WbToAxi {
         self.wbuf.clear();
         self.jobs = jobs.into();
         self.final_ack = final_ack;
-        self.wresp = 0;
+        self.werr = false;
         self.st = W2A::Addr;
     }
 
@@ -169,8 +166,7 @@ impl WbToAxi {
         }
         match self.st {
             W2A::Idle => {
-                self.wb.ack = false;
-                self.wb.err = false;
+                // ACK / ERR are HIGH only in the `Ack` state (they are set together with it and cleared when it ends), so they are LOW here
                 if !m.cyc {
                     if !self.wbuf.is_empty() && self.rleft == self.rdisc {
                         self.launch_writes(false);
@@ -249,11 +245,11 @@ impl WbToAxi {
                 }
                 if self.cur.is_some() && a.bvalid && self.axi.bready {
                     self.axi.bready = false;
-                    self.wresp = self.wresp.max(a.b.resp);
+                    self.werr |= a.b.resp >= SLVERR;
                     self.cur = None;
                     if self.jobs.is_empty() {
                         if self.final_ack {
-                            let err = self.wresp >= SLVERR && c.err;
+                            let err = self.werr && c.err;
                             self.wb = WbS { ack: !err, err, ..Default::default() };
                             self.transfers += 1;
                             self.st = W2A::Ack;
@@ -315,28 +311,20 @@ impl WbToAxi {
                         self.axi.ar = r;
                         self.axi.rready = true;
                     }
-                    self.aw_done = false;
-                    self.w_done = false;
                     self.st = W2A::Addr;
                     self.wb.stall = c.pipelined;
-                } else {
-                    self.wb.stall = false;
                 }
-                self.wb.ack = false;
-                self.wb.err = false;
+                // STALL, ACK and ERR are LOW here: the `Ack` state clears them when it ends and STALL is raised only for a request in flight
             }
             W2A::Addr => {
                 if self.axi.awvalid && a.awready {
                     self.axi.awvalid = false;
-                    self.aw_done = true;
                 }
                 if self.axi.wvalid && a.wready {
                     self.axi.wvalid = false;
-                    self.w_done = true;
                 }
                 if self.axi.arvalid && a.arready {
                     self.axi.arvalid = false;
-                    self.aw_done = true;
                 }
                 let mut resp = None;
                 if self.req.we {
@@ -351,9 +339,8 @@ impl WbToAxi {
                 if let Some((r, d)) = resp {
                     self.axi.bready = false;
                     self.axi.rready = false;
-                    self.err = r >= SLVERR && c.err;
-                    self.rdata = d;
-                    self.wb = WbS { ack: !self.err, err: self.err, stall: c.pipelined, dat: if self.req.we { 0 } else { d & c.data_mask() }, ..Default::default() };
+                    let err = r >= SLVERR && c.err;
+                    self.wb = WbS { ack: !err, err, stall: c.pipelined, dat: if self.req.we { 0 } else { d & c.data_mask() }, ..Default::default() };
                     self.st = W2A::Ack;
                     self.transfers += 1;
                 }
@@ -381,18 +368,17 @@ pub struct AxiToWb {
     rq: VecDeque<RBeat>,
     pub writes: u64,
     pub reads: u64,
-    next_tag: u64,
 }
 
 impl AxiToWb {
-    pub fn new(cfg: WbCfg, seed: u64) -> Self {
+    pub fn new(cfg: WbCfg, _seed: u64) -> Self {
         let mut mc = MasterCfg::new(cfg.clone());
         mc.n_cycles = 0;
         mc.stb_gap_pct = 25;
         mc.idle_max = 1;
         let mut master = Master::new(mc);
         master.keep_results = true;
-        AxiToWb { axi: SubSig::default(), master, cfg, awq: None, arq: None, wq: VecDeque::new(), busy: None, bq: VecDeque::new(), rq: VecDeque::new(), writes: 0, reads: 0, next_tag: seed << 32 }
+        AxiToWb { axi: SubSig::default(), master, cfg, awq: None, arq: None, wq: VecDeque::new(), busy: None, bq: VecDeque::new(), rq: VecDeque::new(), writes: 0, reads: 0 }
     }
 
     pub fn idle(&self) -> bool {
@@ -444,9 +430,8 @@ impl AxiToWb {
         while i < n {
             let mut e = i + 1;
             let mut inc = false;
-            if !self.cfg.cti {
-                e = n;
-            } else {
+            // an interface without CTI / BTE: every beat is a classic beat, there are no runs to find
+            if self.cfg.cti {
                 let mut kind: Option<bool> = None;
                 while e < n && sel[e] == sel[i] {
                     let k = if wadr[e] == wadr[e - 1] {
@@ -491,6 +476,8 @@ impl AxiToWb {
             self.bq.clear();
             self.rq.clear();
             self.master.clock(true, s);
+            // a bus cycle queued but not yet started must not run after the reset
+            self.master.discard_queued();
             return;
         }
         // AXI handshakes of this edge
@@ -518,7 +505,8 @@ impl AxiToWb {
                 self.writes += 1;
             } else {
                 for i in 0..n {
-                    let d = if res.err { 0 } else { res.reads.get(i).copied().unwrap_or(0) };
+                    // a bus cycle without an error returned one word per read beat
+                    let d = if res.err { 0 } else { res.reads[i] };
                     self.rq.push_back(RBeat { id, data: d.to_le_bytes()[..self.cfg.data_bytes].to_vec(), resp: if res.err { SLVERR } else { 0 }, last: i + 1 == n, ..Default::default() });
                 }
                 self.reads += 1;
@@ -537,14 +525,12 @@ impl AxiToWb {
                     })
                     .collect();
                 let beats = self.burst_beats(&a, true, &data);
-                self.next_tag += 1;
-                self.master.push(WbCycle { tag: self.next_tag, kind: if n == 1 { Kind::Single } else { Kind::Block }, beats });
+                self.master.push(WbCycle { tag: 0, kind: if n == 1 { Kind::Single } else { Kind::Block }, beats });
                 self.busy = Some((true, a.id, n));
             } else if let Some(a) = self.arq.take() {
                 let n = a.len as usize + 1;
                 let beats = self.burst_beats(&a, false, &[]);
-                self.next_tag += 1;
-                self.master.push(WbCycle { tag: self.next_tag, kind: if n == 1 { Kind::Single } else { Kind::Burst }, beats });
+                self.master.push(WbCycle { tag: 0, kind: if n == 1 { Kind::Single } else { Kind::Burst }, beats });
                 self.busy = Some((false, a.id, n));
             }
         }

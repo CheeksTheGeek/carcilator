@@ -10,7 +10,7 @@
 //! Registered outputs: [`Manager::sig`] is the drive of the current cycle; [`Manager::clock`] consumes the Subordinate's signals of
 //! the edge that ends it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::addr::{self, Atop, AtomicOp, decode_atop, encode_atop};
 use crate::mem::Memory;
@@ -214,17 +214,17 @@ pub struct Manager {
     now: u64,
     ar_pending: VecDeque<Req>,
     wq: Vec<WState>,
-    wq_ids: HashMap<u64, u32>,
+    wq_ids: BTreeMap<u64, u32>,
     w_src: Option<usize>,
     out_w: Vec<OutW>,
     out_r: Vec<OutR>,
     resv: Vec<Resv>,
-    key_pending: HashMap<u64, u32>,
-    seqs: HashMap<u64, ExSeq>,
-    cnt_w: HashMap<u32, u32>,
-    cnt_r: HashMap<u32, u32>,
-    unq_w: HashMap<u32, u32>,
-    unq_r: HashMap<u32, u32>,
+    key_pending: BTreeMap<u64, u32>,
+    seqs: BTreeMap<u64, ExSeq>,
+    cnt_w: BTreeMap<u32, u32>,
+    cnt_r: BTreeMap<u32, u32>,
+    unq_w: BTreeMap<u32, u32>,
+    unq_r: BTreeMap<u32, u32>,
 }
 
 const CACHES: [u8; 10] = [0, 1, 2, 3, 6, 7, 0xa, 0xb, 0xe, 0xf];
@@ -246,17 +246,17 @@ impl Manager {
             now: 0,
             ar_pending: VecDeque::new(),
             wq: Vec::new(),
-            wq_ids: HashMap::new(),
+            wq_ids: BTreeMap::new(),
             w_src: None,
             out_w: Vec::new(),
             out_r: Vec::new(),
             resv: Vec::new(),
-            key_pending: HashMap::new(),
-            seqs: HashMap::new(),
-            cnt_w: HashMap::new(),
-            cnt_r: HashMap::new(),
-            unq_w: HashMap::new(),
-            unq_r: HashMap::new(),
+            key_pending: BTreeMap::new(),
+            seqs: BTreeMap::new(),
+            cnt_w: BTreeMap::new(),
+            cnt_r: BTreeMap::new(),
+            unq_w: BTreeMap::new(),
+            unq_r: BTreeMap::new(),
         }
     }
 

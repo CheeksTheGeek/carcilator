@@ -76,7 +76,6 @@ pub struct MultiBus {
     pub sig: AhbM,
     owner: usize,
     dp_owner: Option<usize>,
-    last_lock_accepted: bool,
     n_masters: u32,
     pub handovers: u64,
     pub cycles: u64,
@@ -84,9 +83,9 @@ pub struct MultiBus {
 
 impl MultiBus {
     pub fn new(mgrs: Vec<Manager>, bus: Bus) -> Self {
-        let n_masters = mgrs.iter().map(|m| m.cfg.n_masters).max().unwrap_or(1);
+        let n_masters = mgrs.iter().map(|m| m.cfg.n_masters).max().expect("a MultiBus has at least one Manager");
         let bytes = bus.data_bytes;
-        MultiBus { mgrs, bus, sig: AhbM { hwdata: vec![0; bytes], ..Default::default() }, owner: 0, dp_owner: None, last_lock_accepted: false, n_masters, handovers: 0, cycles: 0 }
+        MultiBus { mgrs, bus, sig: AhbM { hwdata: vec![0; bytes], ..Default::default() }, owner: 0, dp_owner: None, n_masters, handovers: 0, cycles: 0 }
     }
 
     pub fn owner(&self) -> usize {
@@ -96,16 +95,11 @@ impl MultiBus {
     fn mux(&mut self) {
         let mut m = self.mgrs[self.owner].sig.clone();
         m.hmaster += (self.owner as u32) * self.n_masters;
-        match self.dp_owner {
-            Some(d) => {
-                m.hwdata = self.mgrs[d].sig.hwdata.clone();
-                m.hwstrb = self.mgrs[d].sig.hwstrb;
-                m.hwuser = self.mgrs[d].sig.hwuser;
-            }
-            None => {
-                m.hwdata = self.mgrs[self.owner].sig.hwdata.clone();
-                m.hwstrb = self.mgrs[self.owner].sig.hwstrb;
-            }
+        // the write data, strobes and user bits belong to the Manager in its data phase (with none, the owner's, which `m` already carries)
+        if let Some(d) = self.dp_owner {
+            m.hwdata = self.mgrs[d].sig.hwdata.clone();
+            m.hwstrb = self.mgrs[d].sig.hwstrb;
+            m.hwuser = self.mgrs[d].sig.hwuser;
         }
         self.sig = m;
     }
@@ -123,21 +117,19 @@ impl MultiBus {
         self.bus.clock(reset_n, &accepted);
         for (i, m) in self.mgrs.iter_mut().enumerate() {
             let real = i == owner || Some(i) == dp_owner;
-            let s = if real { view.clone() } else { AhbS { hready: false, hrdata: vec![0; view.hrdata.len()], ..Default::default() } };
+            let s = if real { view.clone() } else { AhbS { hready: false, ..Default::default() } };
             m.clock_ex(reset_n, &s, i == owner);
         }
         self.cycles += 1;
         if !reset_n {
             self.owner = 0;
             self.dp_owner = None;
-            self.last_lock_accepted = false;
             self.mux();
             return;
         }
         if view.hready {
             self.dp_owner = if accepted.htrans >= NONSEQ { Some(owner) } else { None };
             let boundary = matches!(self.mgrs[owner].sig.htrans, IDLE | NONSEQ) && !self.mgrs[owner].sig.hmastlock && !self.last_lock_accepted_now(&accepted);
-            self.last_lock_accepted = accepted.hmastlock && accepted.htrans >= NONSEQ;
             if boundary {
                 let n = self.mgrs.len();
                 let next = (1..=n).map(|k| (owner + k) % n).find(|&j| self.mgrs[j].sig.htrans == NONSEQ);

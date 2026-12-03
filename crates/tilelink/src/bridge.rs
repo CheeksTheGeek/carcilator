@@ -50,7 +50,6 @@ pub struct TlToAxi {
     w_sent: usize,
     aw_done: bool,
     rdata: Vec<Vec<u8>>,
-    got: usize,
     resp: u8,
     d_q: VecDeque<Beat>,
     pub transfers: u64,
@@ -58,8 +57,6 @@ pub struct TlToAxi {
     axi5: bool,
     /// the one write beat of an atomic (data, strobes)
     atom_w: Option<(Vec<u8>, u128)>,
-    /// atomic read-modify-write: the read phase is running
-    atom_reading: bool,
     /// AXI5 atomic: `B` and `R` seen
     b_done: bool,
     r_done: bool,
@@ -68,7 +65,7 @@ pub struct TlToAxi {
 
 impl TlToAxi {
     pub fn new(cfg: TlCfg, lite: bool) -> Self {
-        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), got: 0, resp: 0, d_q: VecDeque::new(), transfers: 0, axi5: false, atom_w: None, atom_reading: false, b_done: false, r_done: false, atomics: 0 }
+        TlToAxi { out: SOut::default(), axi: MgrSig::default(), cfg, lite, st: T2A::Idle, first: Beat::default(), beats: Vec::new(), w_sent: 0, aw_done: false, rdata: Vec::new(), resp: 0, d_q: VecDeque::new(), transfers: 0, axi5: false, atom_w: None, b_done: false, r_done: false, atomics: 0 }
     }
 
     /// Carry atomics out as AXI5 atomic transactions (the AXI Subordinate must support them) instead of read-modify-write.
@@ -142,8 +139,8 @@ impl TlToAxi {
             }
             A_PUT_FULL | A_PUT_PARTIAL => self.d_q.push_back(mk(D_ACCESS_ACK)),
             A_INTENT => self.d_q.push_back(mk(D_HINT_ACK)),
-            A_ARITH | A_LOGIC if !(self.lite || self.first.size > self.cfg.log2w() || self.first.size > 3) => {
-                // the old value (AccessAckData); an error is denied and corrupt
+            A_ARITH | A_LOGIC => {
+                // the old value (AccessAckData); an error, or an atomic the bridge cannot carry out (`resp` is DECERR then), is denied and corrupt
                 let mut b = mk(D_ACCESS_ACK_DATA);
                 b.corrupt = denied;
                 if !denied && let Some(d) = self.rdata.first() {
@@ -152,8 +149,8 @@ impl TlToAxi {
                 self.d_q.push_back(b);
             }
             _ => {
+                // `resp` is DECERR here (start_axi): an operation the bridge cannot carry out, answered denied and corrupt
                 let mut b = mk(D_ACCESS_ACK_DATA);
-                b.denied = true;
                 b.corrupt = true;
                 self.d_q.push_back(b);
             }
@@ -168,8 +165,6 @@ impl TlToAxi {
                 self.axi.ar = self.req();
                 self.axi.rready = true;
                 self.rdata.clear();
-                self.got = 0;
-                self.aw_done = false;
                 self.st = T2A::Axi;
             }
             A_PUT_FULL | A_PUT_PARTIAL => {
@@ -180,10 +175,7 @@ impl TlToAxi {
                 self.w_sent = 0;
                 self.st = T2A::Axi;
             }
-            A_INTENT => {
-                self.resp = 0;
-                self.respond();
-            }
+            A_INTENT => self.respond(),
             A_ARITH | A_LOGIC if !self.lite && self.first.size <= self.cfg.log2w() && self.first.size <= 3 => self.start_atomic(),
             _ => {
                 self.resp = DECERR; // an atomic through an AXI4-Lite bridge, or wider than the bus or 8 bytes
@@ -193,12 +185,10 @@ impl TlToAxi {
     }
 
     fn start_atomic(&mut self) {
-        self.rdata.clear();
         self.aw_done = false;
         self.w_sent = 0;
         self.b_done = false;
         self.r_done = false;
-        self.atom_w = None;
         self.atomics += 1;
         let strb = self.atom_strb();
         if self.axi5 {
@@ -217,7 +207,6 @@ impl TlToAxi {
             self.axi.rready = true;
         } else {
             // read-modify-write: the read first
-            self.atom_reading = true;
             self.axi.arvalid = true;
             self.axi.ar = self.atom_req(0);
             self.axi.rready = true;
@@ -234,9 +223,6 @@ impl TlToAxi {
         let mut data = vec![0u8; c.data_bytes];
         data[lo..lo + n].copy_from_slice(&new);
         self.atom_w = Some((data, self.atom_strb()));
-        self.atom_reading = false;
-        self.aw_done = false;
-        self.w_sent = 0;
         self.axi.awvalid = true;
         self.axi.aw = self.atom_req(0);
         self.axi.bready = true;
@@ -248,6 +234,8 @@ impl TlToAxi {
             self.axi = MgrSig::default();
             self.st = T2A::Idle;
             self.d_q.clear();
+            // an error response of the interrupted operation must not deny the next one
+            self.resp = 0;
             return;
         }
         let c = self.cfg.clone();
@@ -287,9 +275,9 @@ impl TlToAxi {
                         self.resp = a.r.resp;
                     }
                     self.rdata = vec![a.r.data.clone()];
-                    if self.atom_reading {
+                    // the only R of a read-modify-write is its read phase
+                    if !self.axi5 {
                         if self.resp >= SLVERR {
-                            self.atom_reading = false;
                             self.transfers += 1;
                             self.respond();
                         } else {
@@ -312,7 +300,7 @@ impl TlToAxi {
                     self.b_done = true;
                 }
                 if self.st == T2A::Axi && self.b_done && (self.r_done || !self.axi5) {
-                    self.b_done = false;
+                    // (`b_done` / `r_done` are cleared when the next atomic starts)
                     self.transfers += 1;
                     self.respond();
                 }
@@ -334,7 +322,6 @@ impl TlToAxi {
                 if a.r.resp >= SLVERR {
                     self.resp = a.r.resp;
                 }
-                self.got += 1;
                 if a.r.last {
                     self.axi.rready = false;
                     self.transfers += 1;
@@ -411,6 +398,10 @@ impl ScriptMaster {
             self.out = MOut { d_ready: true, b_ready: true, ..Default::default() };
             self.cur = None;
             self.queue.clear();
+            // the responses still expected for the operation in flight will never come
+            self.rx_n = 0;
+            self.rx = ScriptResult::default();
+            self.results.clear();
             return;
         }
         if self.out.a.valid && s.a_ready
@@ -422,7 +413,8 @@ impl ScriptMaster {
                 self.cur = None;
             }
         }
-        if s.d.valid && self.out.d_ready {
+        // a response beat that no operation waits for (the slave was not reset with this master) is taken and dropped
+        if s.d.valid && self.out.d_ready && self.rx_n > 0 {
             let b = &s.d.beat;
             self.rx.denied |= b.denied;
             self.rx.corrupt |= b.corrupt;
@@ -439,8 +431,7 @@ impl ScriptMaster {
             Some((op, i)) => Out { valid: true, beat: op.beats[*i].clone() },
             None => Out::default(),
         };
-        self.out.d_ready = true;
-        self.out.b_ready = true;
+        // D_READY and B_READY stay HIGH: the master takes every beat the cycle it is shown
     }
 }
 
@@ -602,7 +593,7 @@ impl AxiToTl {
                     let w = c.data_bytes;
                     // the response beats of all chunks, regrouped into bus words
                     for i in 0..t.beats {
-                        let d = if t.resp == 0 { t.data.get(i).cloned().unwrap_or_else(|| vec![0; w]) } else { vec![0; w] };
+                        let d = if t.resp == 0 { t.data[i].clone() } else { vec![0; w] };
                         self.rq.push_back(RBeat { id: t.id, data: d, resp: t.resp, last: i + 1 == t.beats, ..Default::default() });
                     }
                     self.reads += 1;

@@ -32,7 +32,7 @@ CONFIGS=(
 )
 
 NEED_CTR="rust_blocks_rx>=100,sv_blocks_rx>=100,msgs>=200,frames>=1000,id_windows>=4,lfsr_windows>=6"
-NEED_AD="rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
+NEED_AD="rust_reg_ok>=4,sv_reg_ok>=3,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_RETRY="$NEED_AD,rust_crc_err>=1,sv_crc_err>=1,rust_replays>=1,sv_replays>=1"
 NEED_SELF="self_a_payload_rx>=200,self_b_payload_rx>=200,repaired_lanes>=1,flits>=400,id_windows>=5,lfsr_windows>=6"
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
@@ -102,6 +102,11 @@ RUNS=(
   "quick|FAIL:UC-PR2|+FAULT=57"
   "quick|FAIL:UC-MT2|+FAULT=58"
   "quick|FAIL:UC-AD5|+FAULT=59 +UCIE_FLIPSV=3000"
+  "quick|FAIL:UC-SB11|+FAULT=70"
+  "quick|FAIL:UC-SB12|+FAULT=71"
+  "quick|FAIL:UC-SB14|+FAULT=72"
+  "quick|FAIL:UC-SB12|+FAULT=73"
+  "quick|FAIL:UC-SB15|+FAULT=74"
   "quick|FAIL:UC-RD2|+FAULT=60"
   "quick|FAIL:UC-RD3|+FAULT=61"
   "quick|FAIL:UC-RD4|+FAULT=62"

@@ -14,7 +14,7 @@
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ucie::chk::Checker;
-use ucie::d2d::Adapter;
+use ucie::d2d::{Adapter, RegOp};
 use ucie::ifc::{self, IfcChecker, Kind};
 use ucie::link::{Channel, Link, wire};
 use ucie::phy::{Phy, PhyCfg, RDI_ACTIVE};
@@ -49,6 +49,7 @@ struct Ports {
     replays: usize,
     flits_tx: usize,
     ifc: usize,
+    reg: usize,
     rx_sb_d: usize,
     rx_sb_ck: usize,
     rx_data: usize,
@@ -82,6 +83,7 @@ pub struct UcieEnv {
     sv_blocks: (u32, u32, u32),
     sv_ad: (u32, u32, u32),
     sv_ifc: u32,
+    sv_reg: u32,
     last_ifc: u32,
     /// SELF mode: two Rust modules (Standard or Advanced Package, a failed lane) instead of the module under test.
     link: Option<Link>,
@@ -237,9 +239,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
-                    c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes
+                    c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff
                 )
             }
         };
@@ -273,6 +276,7 @@ impl Foreign for UcieEnv {
             replays: idx_in(init, "sv_replays"),
             flits_tx: idx_in(init, "sv_flits_tx"),
             ifc: idx_in(init, "sv_ifc"),
+            reg: idx_in(init, "sv_reg"),
             rx_sb_d: idx_out(init, "rx_sb_d"),
             rx_sb_ck: idx_out(init, "rx_sb_ck"),
             rx_data: idx_out(init, "rx_data"),
@@ -336,6 +340,7 @@ impl Foreign for UcieEnv {
             sv_blocks: (0, 0, 0),
             sv_ad: (0, 0, 0),
             sv_ifc: 0,
+            sv_reg: 0,
             last_ifc: 0,
             link: if init.param_int("SELF").unwrap_or(0) != 0 {
                 let mut ca = PhyCfg::new(g, ms);
@@ -352,7 +357,17 @@ impl Foreign for UcieEnv {
                 None
             },
             phy_stats_self: (0, 0, 0, 0, 0, 0),
-            ad: if init.param_int("ADAPTER").unwrap_or(1) != 0 { Some(Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64)) } else { None },
+            ad: if init.param_int("ADAPTER").unwrap_or(1) != 0 {
+                let mut a = Adapter::new(init.param_int("TOTAL").unwrap_or(200) as u64);
+                // register accesses to the module: write, read back, read of another register, read of an address that does not exist
+                a.reg_access(RegOp { write: true, cfg: true, addr: 0x08, data: 0x1234_5678 });
+                a.reg_access(RegOp { write: false, cfg: true, addr: 0x08, data: 0 });
+                a.reg_access(RegOp { write: false, cfg: false, addr: 0x04, data: 0 });
+                a.reg_access(RegOp { write: false, cfg: true, addr: 0x1000, data: 0 });
+                Some(a)
+            } else {
+                None
+            },
             ifcs: [IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi), IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi)],
             ifc_printed: 0,
             flip_sv: init.plusarg("UCIE_FLIPSV=").and_then(|v| v.parse().ok()),
@@ -390,6 +405,7 @@ impl Foreign for UcieEnv {
         self.sv_blocks = (io.input_u64(self.p.blocks_tx) as u32, io.input_u64(self.p.blocks_rx) as u32, io.input_u64(self.p.blocks_bad) as u32);
         self.sv_ad = (io.input_u64(self.p.crc_err) as u32, io.input_u64(self.p.replays) as u32, io.input_u64(self.p.flits_tx) as u32);
         self.sv_ifc = if io.input_has_x(self.p.ifc) { 0 } else { io.input_u64(self.p.ifc) as u32 };
+        self.sv_reg = if io.input_has_x(self.p.reg) { 0 } else { io.input_u64(self.p.reg) as u32 };
         // bit errors of the line (a legal channel defect, not a rule violation): the lane 3 bit towards the Rust die / towards the module
         if let (Some(a), Some(n)) = (self.active_since, self.flip_sv)
             && self.t - a >= n
@@ -501,10 +517,15 @@ impl Foreign for UcieEnv {
         }
         if let Some(ad) = self.ad.as_ref() {
             // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
-            if ad.done() && self.sv_blocks.1 as u64 >= self.total && self.sv_blocks.0 as u64 >= self.total {
+            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 3 && (self.sv_reg >> 8) == 0;
+            if ad.done() && regs_ok && self.sv_blocks.1 as u64 >= self.total && self.sv_blocks.0 as u64 >= self.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
-                    if ad.mismatch || ad.cnt.payload_bad > 0 || self.sv_blocks.2 > 0 {
+                    let rr = &ad.reg_results;
+                    let reg_ok = rr.len() == 4 && rr[0].1 == 0 && rr[1].2 == Some(0x1234_5678) && rr[2].2 == Some(0x2000_0001) && rr[3].1 == 1;
+                    if !reg_ok {
+                        self.finish(io, Some(format!("register accesses answered wrongly: {:?}", rr.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())));
+                    } else if ad.mismatch || ad.cnt.payload_bad > 0 || self.sv_blocks.2 > 0 {
                         self.finish(io, Some(format!("flit payload received wrongly (rust {} sv {} fincap mismatch {})", ad.cnt.payload_bad, self.sv_blocks.2, ad.mismatch)));
                     } else {
                         self.finish(io, None);

@@ -13,7 +13,7 @@ N = 16
 PORTS = [('input', 'clk', 1)]
 PORTS += [('input', 'sv_sb_d', 1), ('input', 'sv_sb_ck', 1), ('input', 'sv_data', N), ('input', 'sv_vld', 1), ('input', 'sv_ckp', 1), ('input', 'sv_ckn', 1), ('input', 'sv_trk', 1)]
 PORTS += [('input', 'sv_data_oe', 1), ('input', 'sv_vld_oe', 1), ('input', 'sv_ck_oe', 1), ('input', 'sv_trk_oe', 1)]
-PORTS += [('input', 'sv_state', 8), ('input', 'sv_blocks_tx', 32), ('input', 'sv_blocks_rx', 32), ('input', 'sv_blocks_bad', 32), ('input', 'sv_crc_err', 32), ('input', 'sv_replays', 32), ('input', 'sv_flits_tx', 32), ('input', 'sv_ifc', 24)]
+PORTS += [('input', 'sv_state', 8), ('input', 'sv_blocks_tx', 32), ('input', 'sv_blocks_rx', 32), ('input', 'sv_blocks_bad', 32), ('input', 'sv_crc_err', 32), ('input', 'sv_replays', 32), ('input', 'sv_flits_tx', 32), ('input', 'sv_ifc', 24), ('input', 'sv_reg', 16)]
 PORTS += [('output', 'rx_sb_d', 1), ('output', 'rx_sb_ck', 1), ('output', 'rx_data', N), ('output', 'rx_vld', 1), ('output', 'rx_ckp', 1), ('output', 'rx_ckn', 1), ('output', 'rx_trk', 1)]
 
 

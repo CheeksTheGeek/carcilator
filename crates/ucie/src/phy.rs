@@ -149,6 +149,8 @@ pub struct Phy {
     inbox: VecDeque<RxMsg>,
     /// Messages for the Die-to-Die Adapter (dstid 01b), handed to `d2d::Adapter`.
     pub adapter_in: VecDeque<RxMsg>,
+    /// Register access requests and completions (headers and data words), for the Adapter.
+    pub adapter_pkts: VecDeque<(u64, Option<u64>)>,
     deferred: Vec<(RxMsg, u64)>,
     out: Option<Out>,
     pc: usize,
@@ -218,6 +220,7 @@ impl Phy {
             hdr: None,
             inbox: VecDeque::new(),
             adapter_in: VecDeque::new(),
+            adapter_pkts: VecDeque::new(),
             deferred: Vec::new(),
             out: None,
             pc: 0,
@@ -383,6 +386,10 @@ impl Phy {
             return;
         }
         let op = sb::opcode(h);
+        if sb::is_reg_req(op) || sb::is_cpl(op) {
+            self.adapter_pkts.push_back((h, d));
+            return;
+        }
         if !sb::is_msg(op) {
             return;
         }

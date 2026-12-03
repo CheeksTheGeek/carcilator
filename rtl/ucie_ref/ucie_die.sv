@@ -21,6 +21,8 @@
 //  53 UC-AD4   an Ack for flits the partner never sent                54 UC-AD6 a NOP flit with payload      55 UC-AD7 {FinCap.Adapter} that is not the resolution
 //  56 UC-PR1   protocol identifier 2 in a payload flit                57 UC-PR2 Stack Identifier 1           58 UC-MT2 an extra Management flit
 //  59 UC-AD5   the first replay starts one flit late (needs +UCIE_FLIPSV=n: a bit error on the line towards the partner)
+//  70 UC-SB11  two register reads with the same Tag                   71 UC-SB12 a read completed without data   72 UC-SB14 the first register request is never answered
+//  73 UC-SB12  a completion nobody asked for                          74 UC-SB15 a priority sideband packet (opcode 11111b)
 //  60 UC-RD2   lp_state_req Active without NOP first                  61 UC-RD3 lp_irdy while Reset          62 UC-RD4 pl_trdy while Reset
 //  63 UC-FD2   lp_rx_active_sts without pl_rx_active_req              64 UC-FD3 FDI Active before the Rx_active handshake    65 UC-FD1 FDI status L1 from Reset
 `timescale 1ps/1ps
@@ -61,7 +63,8 @@ module ucie_die #(
   output reg  [31:0]  st_crc_err,
   output reg  [31:0]  st_replays,
   output reg  [31:0]  st_flits_tx,
-  output reg  [23:0]  mon_ifc
+  output reg  [23:0]  mon_ifc,
+  output reg  [15:0]  st_reg
 );
   `include "ucie_seq.svh"
 
@@ -129,6 +132,9 @@ module ucie_die #(
   reg flip_sv_done;
   reg [15:0] c16; reg [63:0] fin_val;
   reg ifc_rdi_irdy, ifc_fdi_l1;
+  // register file (16 dwords at register locator 0) and the register accesses this module originates
+  reg [31:0] regs [0:15];
+  integer reg_step; reg reg_dropped; reg [4:0] reg_tag_w; reg [63:0] reg_hdr; reg [31:0] reg_data32;
 
   // ---- mainband transmit ---------------------------------------------------------------------------------------------------------
   reg [1:0] tidle;              // 0 tri, 1 clk only, 2 val tri, 3 low
@@ -463,6 +469,53 @@ module ucie_die #(
     end
   endtask
 
+  // a register access request or completion arrived (header h, data word d)
+  task reg_arrive(input [63:0] h, input [63:0] d);
+    reg [4:0] op; reg [4:0] tag; reg [7:0] be; reg [23:0] addr; reg cfg; reg ok; reg [11:0] off; reg [63:0] c; reg [63:0] cd; reg chas;
+    integer b;
+    begin
+      op = h[4:0]; tag = h[26:22]; be = h[21:14]; addr = h[55:32];
+      if (op == 5'b00000 || op == 5'b00100 || op == 5'b00001 || op == 5'b00101) begin
+        cfg = op[2];
+        off = cfg ? addr[11:0] : addr[11:0];
+        ok = (addr[23:20] == 4'd0) && (cfg ? (addr[19:12] == 8'd0) : (addr[19:12] == 8'd0)) && (off < 12'd64) && (off[1:0] == 2'd0);
+        if (FAULT == 72 && !reg_dropped) reg_dropped = 1;
+        else begin
+          c = 64'd0; c[26:22] = tag; c[21:14] = be; c[58:56] = 3'b101; chas = 1'b0; cd = 64'd0;
+          if (!ok) begin c[4:0] = 5'b11001; c[34:32] = 3'd1; chas = 1'b1; cd = h; end
+          else if (op == 5'b00000 || op == 5'b00100) begin
+            if (FAULT == 71) begin c[4:0] = 5'b10000; end
+            else begin c[4:0] = 5'b10001; chas = 1'b1; cd = {32'd0, regs[off[5:2]]}; end
+          end else begin
+            for (b = 0; b < 4; b = b + 1) if (be[b]) regs[off[5:2]][8*b +: 8] = d[8*b +: 8];
+            c[4:0] = 5'b10000;
+          end
+          c[63] = chas ? (^cd) : 1'b0; c[62] = 1'b0; c[62] = ^{c[61:0]};
+          push(c, 32, 8'd0);
+          if (chas) push(cd, 32, 8'd0);
+        end
+      end else begin
+        // a completion of one of our own requests
+        if (reg_step == 1 && tag == reg_tag_w && op == 5'b10000 && h[34:32] == 3'd0) begin reg_step = 2; end
+        else if (reg_step == 3 && tag == reg_tag_w && op == 5'b10001 && h[34:32] == 3'd0) begin
+          if (d[31:0] == 32'hCAFE_0001) begin reg_step = 4; st_reg[7:0] = st_reg[7:0] + 1; end else begin reg_step = 4; st_reg[15:8] = st_reg[15:8] + 1; end
+        end
+        else if (reg_step == 5 && tag == reg_tag_w && op == 5'b11001 && h[34:32] == 3'd1) begin reg_step = 6; st_reg[7:0] = st_reg[7:0] + 2; end
+      end
+    end
+  endtask
+
+  // send one register access request: opcode, tag, address, data
+  task reg_send(input [4:0] op, input [4:0] tag, input [23:0] addr, input [31:0] data, input has);
+    reg [63:0] r;
+    begin
+      r = 64'd0; r[4:0] = op; r[31:29] = 3'd1; r[26:22] = tag; r[21:14] = 8'h0f; r[55:32] = addr; r[58:56] = 3'b100;
+      r[63] = has ? (^{32'd0, data}) : 1'b0; r[62] = 1'b0; r[62] = ^{r[61:0]};
+      push(r, 32, 8'd0);
+      if (has) push({32'd0, data}, 32, 8'd0);
+    end
+  endtask
+
   task to_trainerror;
     begin
       if (st == S_SBINIT || st == S_RESET) begin
@@ -606,6 +659,8 @@ module ucie_die #(
       ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0; ad_t = 0;
       fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
       rx_since_ack = 0; idle_t = 0; rep_timer = 0; payload_tx = 0; payload_rx_ok = 0; payload_bad = 0; flits_tx = 0; acks_tx = 0;
+      for (i = 0; i < 16; i = i + 1) regs[i] = 32'h2000_0000 + i;
+      reg_step = 0; reg_dropped = 0; reg_tag_w = 0; reg_hdr = 0; reg_data32 = 0; st_reg = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
     end else begin
       t = t + 1;
@@ -621,13 +676,17 @@ module ucie_die #(
             if (hdr_pend && (t - hdr_t) < 4000) begin
               hdr_pend = 0;
               hh = hdr_w;
-              if ((^{hh[61:0]}) == hh[62] && (^w) == hh[63] && hh[4:0] == 5'b11011)
-                msg_arrive(hh[21:14], hh[39:32], hh[55:40], 1'b1, w);
+              if ((^{hh[61:0]}) == hh[62] && (^w) == hh[63]) begin
+                if (hh[4:0] == 5'b11011) msg_arrive(hh[21:14], hh[39:32], hh[55:40], 1'b1, w);
+                else reg_arrive(hh, w);
+              end
             end else begin
               hdr_pend = 0;
-              if (w[4:0] == 5'b11011) begin hdr_pend = 1; hdr_w = w; hdr_t = t; end
-              else if ((^{w[61:0]}) == w[62] && !w[63] && w[4:0] == 5'b10010)
-                msg_arrive(w[21:14], w[39:32], w[55:40], 1'b0, 64'd0);
+              if (w[4:0] == 5'b11011 || w[4:0] == 5'b00001 || w[4:0] == 5'b00101 || w[4:0] == 5'b10001 || w[4:0] == 5'b11001) begin hdr_pend = 1; hdr_w = w; hdr_t = t; end
+              else if ((^{w[61:0]}) == w[62] && !w[63]) begin
+                if (w[4:0] == 5'b10010) msg_arrive(w[21:14], w[39:32], w[55:40], 1'b0, 64'd0);
+                else if (w[4:0] == 5'b00000 || w[4:0] == 5'b00100 || w[4:0] == 5'b10000) reg_arrive(w, 64'd0);
+              end
             end
           end
         end
@@ -789,6 +848,17 @@ module ucie_die #(
                   if (fl_k * N >= 256) fl_act = 0;
                 end
                 st_blocks_tx = payload_tx; st_blocks_rx = payload_rx_ok; st_blocks_bad = payload_bad; st_flits_tx = flits_tx;
+                // register accesses to the partner: write, read back, read of an address that does not exist (Unsupported Request)
+                if (flits_tx > 10) begin
+                  if (reg_step == 0) begin
+                    reg_tag_w = 5'd5; reg_send(5'b00101, reg_tag_w, 24'h000004, 32'hCAFE_0001, 1'b1); reg_step = 1;
+                    if (FAULT == 70) begin reg_send(5'b00100, 5'd9, 24'h000008, 32'd0, 1'b0); reg_send(5'b00100, 5'd9, 24'h00000C, 32'd0, 1'b0); end
+                    if (FAULT == 73) begin push(seal(64'd16 | (64'd17 << 22) | (64'b101 << 56), 64'd0, 1'b0), 32, 8'd0); end
+                    if (FAULT == 74) begin push(seal((mk_hdr(8'h91, 8'h00, 16'h0, 1'b0) & ~64'h1f) | 64'h1f, 64'd0, 1'b0), 32, 8'd0); end
+                  end
+                  else if (reg_step == 2) begin reg_tag_w = 5'd6; reg_send(5'b00100, reg_tag_w, 24'h000004, 32'd0, 1'b0); reg_step = 3; end
+                  else if (reg_step == 4) begin reg_tag_w = 5'd7; reg_send(5'b00100, reg_tag_w, 24'h001000, 32'd0, 1'b0); reg_step = 5; end
+                end
               end
             endcase
           end

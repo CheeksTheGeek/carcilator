@@ -173,6 +173,18 @@ struct RetryTx {
     replay: Option<usize>,
 }
 
+/// A register access the Adapter originates.
+#[derive(Clone, Copy, Debug)]
+pub struct RegOp {
+    pub write: bool,
+    pub cfg: bool,
+    pub addr: u32,
+    pub data: u32,
+}
+
+/// Register file of the model (UCIe 7.1.2.1): 16 dwords at register locator 0, offsets 0x00..0x3C; everything else is an Unsupported Request.
+pub const REG_DWORDS: usize = 16;
+
 /// Counters of the adapter.
 #[derive(Clone, Debug, Default)]
 pub struct Counters {
@@ -230,6 +242,18 @@ pub struct Adapter {
     pub flt_stack_at: Option<u64>,
     pub flt_mgmt_at: Option<u64>,
     mgmt_done: bool,
+    /// Register file served to the partner's register access requests.
+    pub regs: [u32; REG_DWORDS],
+    reg_q: VecDeque<RegOp>,
+    reg_out: Vec<(u8, RegOp)>,
+    next_tag: u8,
+    /// Results of the register accesses this die originated: (op, completion status, data).
+    pub reg_results: Vec<(RegOp, u8, Option<u32>)>,
+    /// Defect: reuse tag 3 for every request / drop the completions / answer reads without data / send an unrequested completion.
+    pub flt_tag_reuse: bool,
+    pub flt_no_cpl: bool,
+    pub flt_cpl_nodata: bool,
+    pub flt_orphan_cpl: bool,
     tk: u64,
     peer_req_tk: u64,
     pushed: bool,
@@ -275,6 +299,15 @@ impl Adapter {
             flt_stack_at: None,
             flt_mgmt_at: None,
             mgmt_done: false,
+            regs: std::array::from_fn(|i| 0x1000_0000 + i as u32),
+            reg_q: VecDeque::new(),
+            reg_out: Vec::new(),
+            next_tag: 1,
+            reg_results: Vec::new(),
+            flt_tag_reuse: false,
+            flt_no_cpl: false,
+            flt_cpl_nodata: false,
+            flt_orphan_cpl: false,
             tk: 0,
             peer_req_tk: 0,
             pushed: false,
@@ -311,6 +344,20 @@ impl Adapter {
                 }
                 "LinkMgmt.Adapter0.Rsp.Active" => self.rsp_rx = true,
                 _ => {}
+            }
+        }
+        while let Some((h, d)) = phy.adapter_pkts.pop_front() {
+            if sb::is_reg_req(sb::opcode(h)) {
+                self.reg_serve(phy, h, d);
+            } else {
+                self.reg_cpl(h, d);
+            }
+        }
+        if self.lsm == Lsm::Active {
+            self.reg_issue(phy);
+            if self.flt_orphan_cpl {
+                self.flt_orphan_cpl = false;
+                phy.push_sideband(sb::cpl_hdr(sb::OP_CPL, 17, 0xf, sb::ST_SC, None), None);
             }
         }
         match self.lsm {
@@ -352,6 +399,80 @@ impl Adapter {
             }
             Lsm::Active => {}
         }
+    }
+
+    /// Queue a register access of the partner's register file (it is issued once the Adapter is Active).
+    pub fn reg_access(&mut self, op: RegOp) {
+        self.reg_q.push_back(op);
+    }
+
+    fn reg_serve(&mut self, phy: &mut Phy, h: u64, d: Option<u64>) {
+        let op = sb::opcode(h);
+        let (tag, be, addr) = (sb::tag(h), sb::be(h), sb::addr(h));
+        let write = matches!(op, sb::OP_MEM_WR32 | sb::OP_CFG_WR32);
+        let read = matches!(op, sb::OP_MEM_RD32 | sb::OP_CFG_RD32);
+        let cfg = matches!(op, sb::OP_CFG_RD32 | sb::OP_CFG_WR32);
+        let rl = addr >> 20;
+        let off = if cfg { addr & 0xfff } else { addr & 0xf_ffff };
+        let ok = (read || write) && rl == 0 && (off as usize) < REG_DWORDS * 4 && off % 4 == 0 && (!cfg || (addr >> 12) & 0xff == 0);
+        if self.flt_no_cpl {
+            return;
+        }
+        let ch = if !ok {
+            // Unsupported Request: a completion with 64-bit data that carries the request header
+            sb::cpl_hdr(sb::OP_CPL64, tag, be, sb::ST_UR, Some(h))
+        } else if read {
+            let v = self.regs[(off / 4) as usize];
+            if self.flt_cpl_nodata {
+                sb::cpl_hdr(sb::OP_CPL, tag, be, sb::ST_SC, None)
+            } else {
+                sb::cpl_hdr(sb::OP_CPL32, tag, be, sb::ST_SC, Some(u64::from(v)))
+            }
+        } else {
+            let v = d.unwrap_or(0) as u32;
+            let r = &mut self.regs[(off / 4) as usize];
+            for b in 0..4 {
+                if be >> b & 1 != 0 {
+                    *r = (*r & !(0xff << (8 * b))) | (v & (0xff << (8 * b)));
+                }
+            }
+            sb::cpl_hdr(sb::OP_CPL, tag, be, sb::ST_SC, None)
+        };
+        let data = if sb::has_data(sb::opcode(ch)) == Some(true) { Some(if !ok { h } else { u64::from(self.regs[(off / 4) as usize]) }) } else { None };
+        let data = if ok && read && !self.flt_cpl_nodata { Some(u64::from(self.regs[(off / 4) as usize])) } else { data };
+        phy.push_sideband(ch, data);
+    }
+
+    fn reg_cpl(&mut self, h: u64, d: Option<u64>) {
+        let tag = sb::tag(h);
+        if let Some(i) = self.reg_out.iter().position(|(t, _)| *t == tag) {
+            let (_, op) = self.reg_out.remove(i);
+            self.reg_results.push((op, sb::status(h), d.map(|x| x as u32)));
+        }
+    }
+
+    fn reg_issue(&mut self, phy: &mut Phy) {
+        if self.reg_out.len() >= 4 {
+            return;
+        }
+        let Some(op) = self.reg_q.pop_front() else { return };
+        let tag = if self.flt_tag_reuse { 3 } else { self.next_tag };
+        self.next_tag = if self.next_tag >= 31 { 1 } else { self.next_tag + 1 };
+        let code = match (op.cfg, op.write) {
+            (true, true) => sb::OP_CFG_WR32,
+            (true, false) => sb::OP_CFG_RD32,
+            (false, true) => sb::OP_MEM_WR32,
+            (false, false) => sb::OP_MEM_RD32,
+        };
+        let data = op.write.then_some(u64::from(op.data));
+        let h = sb::reg_req_hdr(code, sb::SRC_ADAPTER, tag, 0xf, op.addr, data);
+        phy.push_sideband(h, data);
+        self.reg_out.push((tag, op));
+    }
+
+    /// Register accesses issued and completed.
+    pub fn reg_done(&self) -> bool {
+        self.reg_q.is_empty() && self.reg_out.is_empty()
     }
 
     fn ctl_flit(&self, an: u8, s: u8) -> [u8; FLIT] {

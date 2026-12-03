@@ -610,9 +610,8 @@ impl Checker {
             let tag = sb::tag(h);
             if self.s[i].regs.iter().any(|r| r.0 == tag) {
                 self.report(Rule::SbTag, format!("module {i}: tag {tag} reused while outstanding"));
-            } else {
-                self.s[i].regs.push((tag, op, t));
             }
+            self.s[i].regs.push((tag, op, t));
             return;
         }
         if sb::is_cpl(op) {

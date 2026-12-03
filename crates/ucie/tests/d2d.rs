@@ -77,3 +77,30 @@ fn a_channel_error_is_retried_and_no_data_is_lost() {
     assert_eq!((a.cnt.payload_bad, b.cnt.payload_bad), (0, 0));
     assert_eq!((a.cnt.payload_rx_ok, b.cnt.payload_rx_ok), (300, 300));
 }
+
+#[test]
+fn register_accesses_over_the_sideband_complete_and_are_clean() {
+    let (a, b) = cfgs(Geometry::STD16);
+    let mut l = Link::new(a, b, false);
+    let mut aa = Adapter::new(20);
+    aa.reg_access(RegOp { write: true, cfg: true, addr: 0x08, data: 0x1234_5678 });
+    aa.reg_access(RegOp { write: false, cfg: true, addr: 0x08, data: 0 });
+    aa.reg_access(RegOp { write: false, cfg: false, addr: 0x04, data: 0 });
+    aa.reg_access(RegOp { write: false, cfg: true, addr: 0x1000, data: 0 });
+    aa.reg_access(RegOp { write: true, cfg: false, addr: 0x2_0000, data: 7 });
+    l.ada = Some(aa);
+    l.adb = Some(Adapter::new(20));
+    let r = run_checked_ad(&mut l, 2_000_000, 20);
+    assert!(r.reached && r.ids.is_empty(), "{:?}\n{}", r.ids, r.text);
+    // finish the register accesses (the run above stops when the flits are done)
+    l.run_until(400_000, |l| l.ada.as_ref().unwrap().reg_done());
+    let a = l.ada.as_ref().unwrap();
+    assert!(a.reg_done(), "{:?}", a.reg_results);
+    let res: Vec<_> = a.reg_results.iter().map(|(op, st, d)| (op.addr, *st, *d)).collect();
+    assert_eq!(res[0], (0x08, 0, None));
+    assert_eq!(res[1], (0x08, 0, Some(0x1234_5678)));
+    assert_eq!(res[2], (0x04, 0, Some(0x1000_0001)));
+    assert_eq!((res[3].0, res[3].1), (0x1000, 1));
+    assert_eq!((res[4].0, res[4].1), (0x2_0000, 1));
+    assert_eq!(l.adb.as_ref().unwrap().regs[2], 0x1234_5678);
+}

@@ -89,6 +89,21 @@ fn a_default_stream_on_an_enhanced_link_is_a_framing_error() {
 }
 
 #[test]
+fn a_checker_that_judges_a_sink_learns_the_end_of_training_from_the_request() {
+    // the DUT is a DPRX (the source's own bursts are not judged, `dut_is_sink`): the first sequence of the idle pattern follows the AUX reply at once and must not be missed
+    let mut l = Link::new(sink11(), SstCfg { lanes: 4, ..Default::default() });
+    l.chk.set_spec_rev(Rev::V11);
+    l.chk.dut_is_sink = true;
+    l.plug(100 * MS);
+    let r = l.train(SrcCfg { max_lanes: 4, ..Default::default() });
+    assert!(r.ok, "{:?}", r.log);
+    l.run_to(l.now + 20 * MS);
+    l.finish();
+    assert!(l.chk.viol.is_empty(), "\n{}", show(&l));
+    assert!(l.chk.rx.idle_seqs >= 2, "idle sequences {}", l.chk.rx.idle_seqs);
+}
+
+#[test]
 fn a_comma_of_tps2_after_the_pattern_was_switched_off_is_not_a_bs() {
     // the training pattern is still on the line for a few symbols after TRAINING_PATTERN_SET was cleared: K28.5 D11.6 is TPS2, not framing
     use dp::rx::LinkRx;
@@ -100,12 +115,12 @@ fn a_comma_of_tps2_after_the_pattern_was_switched_off_is_not_a_bs() {
     }
     for _ in 0..8 {
         rx.push([Sym::k(BS), Sym::default(), Sym::default(), Sym::default()]);
-        rx.push([Sym::d(0x6b), Sym::default(), Sym::default(), Sym::default()]);
+        rx.push([Sym::d(0xcb), Sym::default(), Sym::default(), Sym::default()]);
     }
     rx.train_over = true;
     for _ in 0..8 {
         rx.push([Sym::k(BS), Sym::default(), Sym::default(), Sym::default()]);
-        rx.push([Sym::d(0x6b), Sym::default(), Sym::default(), Sym::default()]);
+        rx.push([Sym::d(0xcb), Sym::default(), Sym::default(), Sym::default()]);
     }
     assert!(rx.take_viol().is_empty());
     assert_eq!(rx.idle_seqs, 0);

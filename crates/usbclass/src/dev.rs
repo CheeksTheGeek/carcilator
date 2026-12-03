@@ -52,7 +52,7 @@ impl DevInfo {
 }
 
 /// A class function: everything above the standard requests.
-pub trait Function {
+pub trait Function: Send {
     fn info(&self) -> DevInfo;
     /// The interface, endpoint and class-specific descriptors of the one configuration, and the number of interfaces.
     fn body(&self, rate: Rate) -> (Vec<u8>, u8);

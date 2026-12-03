@@ -37,7 +37,7 @@ pub struct DevFaults {
 
 /// A packet-level device behind the [`Device`] shell: every packet the shell receives is handed to it (the class device models of the
 /// `usbclass` crate run behind a [`crate::link::LineBus`] this way).
-pub trait DevExt {
+pub trait DevExt: Send {
     /// A packet arrived at bus time `now` (ps); the response.
     fn rx(&mut self, p: &Parsed, now: crate::Ps) -> Option<Reply>;
     /// Bus reset at the given speed.

@@ -50,6 +50,7 @@ pub struct Ts5111 {
     pub fault: Option<TsFault>,
     ptr: usize,
     got_ptr: bool,
+    i3c: bool,
 }
 
 impl Ts5111 {
@@ -63,7 +64,7 @@ impl Ts5111 {
             mr[a] = v[0];
             mr[a + 1] = v[1];
         }
-        Ts5111 { sa_high, mr, temp_q: 100, flags: 0, powered_at: 0, fault: None, ptr: 0, got_ptr: false }
+        Ts5111 { sa_high, mr, temp_q: 100, flags: 0, powered_at: 0, fault: None, ptr: 0, got_ptr: false, i3c: false }
     }
 
     fn lim(&self, a: usize) -> i16 {
@@ -157,12 +158,23 @@ impl SbDev for Ts5111 {
     }
     fn stop(&mut self, _t: Ps) {}
     fn ccc(&mut self, _t: Ps, code: u8, payload: &[u8]) -> Vec<u8> {
-        if code == ccc::SETHID
-            && let Some(&b) = payload.first()
-        {
-            self.mr[7] = (b & 7) << 1;
+        match code {
+            ccc::SETHID => {
+                if let Some(&b) = payload.first() {
+                    self.mr[7] = (b & 7) << 1;
+                }
+            }
+            ccc::SETAASA => self.i3c = true,
+            ccc::RSTDAA => self.i3c = false,
+            _ => {}
         }
         vec![]
+    }
+    fn i3c(&self) -> bool {
+        self.i3c
+    }
+    fn bus_reset(&mut self, _t: Ps) {
+        self.i3c = false;
     }
     fn set_temp_c(&mut self, c: f64) {
         self.temp_q = (c * 4.0).round() as i16;

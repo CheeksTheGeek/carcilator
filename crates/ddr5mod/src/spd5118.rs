@@ -211,7 +211,7 @@ impl Hub {
                 }
                 self.wp = merged;
             }
-            0x12 => self.mr[0x12] = (self.mr[0x12] & 0x20) | (b & 0xc0),
+            0x12 => self.mr[0x12] = (self.mr[0x12] & 0x20) | (b & 0xde),
             0x13 => self.flags &= !(b & 0x0f),
             0x14 => self.mr[0x34] &= !(b & 0xc0),
             0x1A => self.mr[0x1a] = b & 1,
@@ -335,6 +335,8 @@ impl SbDev for Hub {
             }
             ccc::RSTDAA => {
                 self.i3c = false;
+                self.ibi_en = false;
+                self.mr[0x12] &= 0x1f;
                 vec![]
             }
             ccc::ENEC_B | ccc::ENEC_D => {
@@ -379,6 +381,25 @@ impl SbDev for Hub {
     }
     fn i3c(&self) -> bool {
         self.i3c
+    }
+    fn pec_en(&self) -> Option<bool> {
+        Some(self.mr[0x12] & 0x80 != 0)
+    }
+    fn devctrl(&mut self, pec: bool, par_dis: bool) {
+        self.mr[0x12] = (self.mr[0x12] & 0x3f) | (u8::from(pec) << 7) | (u8::from(par_dis) << 6);
+    }
+    fn pec_read_len(&self) -> usize {
+        if self.mr[0x12] & 2 != 0 { 4 } else { 2 }
+    }
+    fn bus_reset(&mut self, _t: Ps) {
+        // JESD300-5B: the device returns to I2C mode; MR18[7:5] reset to 000; the error status is cleared
+        self.i3c = false;
+        self.ibi_en = false;
+        self.mr[0x12] &= 0x1f;
+        self.mr[0x34] &= 0xc0;
+    }
+    fn ibi_payload(&self, _t: Ps) -> Option<Vec<u8>> {
+        if self.ibi_en && self.flags != 0 { Some(vec![self.reg(0x33)]) } else { None }
     }
 }
 

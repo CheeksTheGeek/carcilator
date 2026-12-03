@@ -6,6 +6,7 @@ pub mod catalogue;
 pub mod ckd;
 pub mod db;
 pub mod db_tb;
+pub mod i3c;
 pub mod module;
 pub mod mrdimm;
 pub mod mutation;

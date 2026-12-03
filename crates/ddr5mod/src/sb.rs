@@ -64,6 +64,22 @@ pub trait SbDev {
     fn i3c(&self) -> bool {
         false
     }
+    /// PEC enable held in the device's own register (the hub's MR18[7]); `None` = the bus engine keeps the flag (set by DEVCTRL).
+    fn pec_en(&self) -> Option<bool> {
+        None
+    }
+    /// DEVCTRL CCC: PEC enable (Byte 0 [7]) and parity disable (Byte 0 [6]) reach the device (the hub mirrors them into MR18[7:6]).
+    fn devctrl(&mut self, _pec: bool, _par_dis: bool) {}
+    /// Number of data bytes of a PEC-protected read burst before the PEC byte (the hub: MR18[1] = 0 -> 2 bytes, 1 -> 4 bytes).
+    fn pec_read_len(&self) -> usize {
+        2
+    }
+    /// A pending in-band interrupt: the payload after the mandatory data byte 0x00 (JESD403-1C 3.5.3); `None` = no interrupt or IBI disabled.
+    fn ibi_payload(&self, _t: Ps) -> Option<Vec<u8>> {
+        None
+    }
+    /// Timed bus reset (SCL low >= tTIMEOUT): back to the power-on state (I2C mode, PEC and IBI disabled).
+    fn bus_reset(&mut self, _t: Ps) {}
 }
 
 /// Result of one transaction.

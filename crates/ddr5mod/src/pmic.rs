@@ -130,6 +130,8 @@ pub struct Pmic {
     ptr: usize,
     got_ptr: bool,
     cleared: [std::cell::Cell<u8>; 3],
+    /// I3C Basic mode (SETAASA), JESD301-2 6.15.2
+    i3c: bool,
 }
 
 impl Pmic {
@@ -154,6 +156,7 @@ impl Pmic {
             ptr: 0,
             got_ptr: false,
             cleared: Default::default(),
+            i3c: false,
         }
     }
 
@@ -327,12 +330,23 @@ impl SbDev for Pmic {
     }
     fn stop(&mut self, _t: Ps) {}
     fn ccc(&mut self, _t: Ps, code: u8, payload: &[u8]) -> Vec<u8> {
-        if code == ccc::SETHID
-            && let Some(&b) = payload.first()
-        {
-            self.hid = b & 7;
+        match code {
+            ccc::SETHID => {
+                if let Some(&b) = payload.first() {
+                    self.hid = b & 7;
+                }
+            }
+            ccc::SETAASA => self.i3c = true,
+            ccc::RSTDAA => self.i3c = false,
+            _ => {}
         }
         vec![]
+    }
+    fn i3c(&self) -> bool {
+        self.i3c
+    }
+    fn bus_reset(&mut self, _t: Ps) {
+        self.i3c = false;
     }
 }
 

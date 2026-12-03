@@ -106,6 +106,9 @@ pub struct Faults {
     pub gpf_credit_rtn: bool,
     /// device: the GPF response carries a reserved Parameter bit (GP1).
     pub gpf_bad_param: bool,
+    /// Every memory read the host program issues is followed at once by a second read of the next register (its completion is not waited for): two non-posted requests
+    /// are outstanding, so the device has two TLPs in flight (the replay of both after a Nak is what CXL-DL6 judges).
+    pub pipe_mmio: bool,
 }
 
 impl Faults {
@@ -129,6 +132,7 @@ impl Faults {
             "dv_array_header" => self.hdm.bad_array_header = true,
             "dv_no_hdm" => self.hdm.no_hdm_capability = true,
             "dv_mailbox_type" => self.hdm.bad_mailbox_type = true,
+            "pipe_mmio" => self.pipe_mmio = true,
             "devtype_1" => self.devtype = 1,
             "devtype_3" => self.devtype = 3,
             "cache_on_t3" => self.cache_on_t3 = true,
@@ -503,6 +507,10 @@ impl Host {
                 self.tag = self.tag.wrapping_add(1) & 0x3FF;
                 let t = FmTlp::mem_read(RID, self.tag, BAR + off as u64, 1, 0xF, 0);
                 Self::send_tlp(h, &t);
+                if f.pipe_mmio {
+                    let t2 = FmTlp::mem_read(RID, self.tag ^ 0x200, BAR + off as u64 + 4, 1, 0xF, 0);
+                    Self::send_tlp(h, &t2);
+                }
                 self.inflight = Some((self.tag, Op::MmioRd(off), now));
             }
             Op::MmioRdPoll(off, n) => {

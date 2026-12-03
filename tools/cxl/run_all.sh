@@ -242,11 +242,13 @@ RUNS=(
   "d68s|FAIL:CXL-ID1|+CXL_PROG=3 +CXL_IDE=skid +FAULT=85"
   "io68c|PASS|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_IDE=contain|cfg>=30,mem_wr>=13,mem_rd>=18,mailbox>=1"
   "io68c|PASS|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_IDE=contain +CXL_CORRUPT_UP=70,71,72 +CXL_CORRUPT_DN=70,71,72|cfg>=30,mem_wr>=13,mem_rd>=18,mailbox>=1"
-  "sw|PASS||enum_ok>=7,cfg_ur>=1,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8"
+  "sw|PASS||enum_ok>=7,cfg_ur>=1,prog>=3,mem_ur>=1,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8"
   "sw|FAIL:CXL-SW1|+CXL_SW_FAULT=wrong_way"
   "sw|FAIL:CXL-SW2|+CXL_SW_FAULT=tag_changed"
   "sw|FAIL:CXL-SW3|+CXL_SW_FAULT=forward_miss"
   "sw|FAIL:CXL-SW4|+CXL_SW_FAULT=cfg_out_of_range"
+  "sw|FAIL:CXL-SW5|+CXL_SW_FAULT=mem_wrong_port"
+  "sw|FAIL:CXL-SW6|+CXL_SW_FAULT=mem_forward_miss"
 )
 
 SEL=("$@")

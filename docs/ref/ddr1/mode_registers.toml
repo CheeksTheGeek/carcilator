@@ -1,0 +1,52 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79F for internal use; the specification itself is not reproduced.
+unresolved = [
+  "BA1:BA0 = 00 selects the Mode Register and 01 the Extended Mode Register; 1x is reserved (Figures 4, 6). Every address bit not listed must be 0 (A2 of the EMR 'for compatibility with early DDR devices').",
+  "MR CL codes: 010 = 2, 110 = 2.5 for every grade; 011 = 3 is optional for DDR200 - DDR333 and the DDR400 standard latency; 101 = 1.5 is optional (not catalogued); 000, 001, 100 and 111 are reserved.",
+  "The mode register has no defined power-up value; it must be written during initialization. A DLL reset (A8 = 1) must be followed by a MODE REGISTER SET with A8 = 0.",
+  "A8 A7 = 01 is vendor specific (test): the model treats it as reserved (defined here).",
+]
+
+[meta]
+source = "JESD79F Figures 4 and 6"
+mr_select = { MR = "00", EMR = "01" }
+
+[[mr]]
+name = "MR"
+ba = "000"
+src = "JESD79F Figure 4 (p.8)"
+
+[[mr.field]]
+name = "BL"
+bits = ["A2", "A1", "A0"]
+codes = { 001 = "2", 010 = "4", 011 = "8" }
+
+[[mr.field]]
+name = "BT"
+bits = ["A3"]
+codes = { 0 = "sequential", 1 = "interleave" }
+
+[[mr.field]]
+name = "CL"
+bits = ["A6", "A5", "A4"]
+codes = { 010 = "2", 011 = "3", 101 = "1.5", 110 = "2.5" }
+
+[[mr.field]]
+name = "OPMODE"
+bits = ["A8", "A7"]
+codes = { 00 = "normal operation", 10 = "normal operation, DLL reset", 01 = "vendor specific" }
+
+[[mr]]
+name = "EMR"
+ba = "001"
+src = "JESD79F Figure 6 (p.11)"
+
+[[mr.field]]
+name = "DLL"
+bits = ["A0"]
+codes = { 0 = "enable", 1 = "disable" }
+
+[[mr.field]]
+name = "DS"
+bits = ["A1"]
+codes = { 0 = "normal", 1 = "weak (optional)" }
+

@@ -1,0 +1,2858 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-2F for internal use; the specification itself is not reproduced.
+unresolved = [
+  "Table 42 / 43 pages are rotated; rows are attributed to the table's page range, cell counts checked against the page text.",
+  "DDR2-400/533 list tCK and tCH / tCL as absolute limits; DDR2-667/800 list tCK(avg) / tCH(avg) / tCL(avg) (specific notes 34-36). The row name is tCK / tCH / tCL for every grade; the unit semantics follow the grade.",
+  "The jitter table (specific note 35) exists only for DDR2-667/800; the model bounds the period of every edge to tCK +- tJIT(per) for those grades and to [tCK(min), 8000 ps] for DDR2-400/533 (defined here).",
+  "tDS1 / tDH1 (single-ended strobe) are printed only for DDR2-400/533; DDR2-667/800 print one tDS / tDH row (specific notes 8, 28, 31): the base values are used with either strobe form.",
+  "tIS / tIH / tDS / tDH are the base values at the reference slew rate; the derating Tables 44-48 and tVAC cannot be checked on a digital pin and are not modelled (defined here: ideal step, base value).",
+  "tXSNR = tRFC + 10 ns, tDAL = WR + tnRP, tXARDS = n - AL, tDelay, tAON / tAONPD / tAOF / tAOFPD are expressions; the structured expr string is authoritative.",
+  "tRFC(min) has one column per density and no per-speed-bin variation; repeated for every grade. 128 Mb is not a catalogued density here.",
+  "tREFI 3.9 us is the extended-temperature (85 C < TCASE <= 95 C) optional value (Table 40 note 2).",
+  "tFAW is printed as two rows (1 KB and 2 KB page) with no unit-notes; the rows are recorded with a `page` key.",
+  "tINIT_* rows are the section 3.3.1 sequence waits (200 us stable clock before CKE high, 400 ns before the first PRECHARGE ALL, 200 clocks after the DLL reset before OCD), repeated per grade.",
+  "tDLLK is not a Table 42 / 43 row; the 200 clocks after DLL enable / reset come from 3.4.2.2 (p.20) and the 200-clock tXSRD.",
+  "tAON / tAOF / tAONPD / tAOFPD are produced by the device model (ODT turn-on / off windows) and are never checked on the controller's pins.",
+]
+
+[meta]
+source = "JEDEC JESD79-2F (November 2009): section 6 Tables 40-43, section 3.3.1, 3.4"
+grades = ["DDR2-400", "DDR2-533", "DDR2-667", "DDR2-800"]
+row_schema = "one [[param]] per (name, grade, variant); keys: name, desc, group, grade, [page | density | temp], min, max, unit, notes, src"
+absent_min_max = "a missing min or max key means the cell printed a dash (no limit / not specified)"
+
+[[param]]
+name = "tCK"
+desc = "Clock cycle time (DDR2-400/533: absolute; DDR2-667/800: tCK(avg))"
+group = "clock"
+grade = "DDR2-400"
+min = { value = 5000 }
+max = { value = 8000 }
+unit = "ps"
+notes = [15, 35, 36]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCK"
+desc = "Clock cycle time (DDR2-400/533: absolute; DDR2-667/800: tCK(avg))"
+group = "clock"
+grade = "DDR2-533"
+min = { value = 3750 }
+max = { value = 8000 }
+unit = "ps"
+notes = [15, 35, 36]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCK"
+desc = "Clock cycle time (DDR2-400/533: absolute; DDR2-667/800: tCK(avg))"
+group = "clock"
+grade = "DDR2-667"
+min = { value = 3000 }
+max = { value = 8000 }
+unit = "ps"
+notes = [15, 35, 36]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCK"
+desc = "Clock cycle time (DDR2-400/533: absolute; DDR2-667/800: tCK(avg))"
+group = "clock"
+grade = "DDR2-800"
+min = { value = 2500 }
+max = { value = 8000 }
+unit = "ps"
+notes = [15, 35, 36]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCH"
+desc = "CK HIGH pulse width (DDR2-667/800: tCH(avg))"
+group = "clock"
+grade = "DDR2-400"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCH"
+desc = "CK HIGH pulse width (DDR2-667/800: tCH(avg))"
+group = "clock"
+grade = "DDR2-533"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCH"
+desc = "CK HIGH pulse width (DDR2-667/800: tCH(avg))"
+group = "clock"
+grade = "DDR2-667"
+min = { value = 0.48 }
+max = { value = 0.52 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCH"
+desc = "CK HIGH pulse width (DDR2-667/800: tCH(avg))"
+group = "clock"
+grade = "DDR2-800"
+min = { value = 0.48 }
+max = { value = 0.52 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCL"
+desc = "CK LOW pulse width (DDR2-667/800: tCL(avg))"
+group = "clock"
+grade = "DDR2-400"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCL"
+desc = "CK LOW pulse width (DDR2-667/800: tCL(avg))"
+group = "clock"
+grade = "DDR2-533"
+min = { value = 0.45 }
+max = { value = 0.55 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCL"
+desc = "CK LOW pulse width (DDR2-667/800: tCL(avg))"
+group = "clock"
+grade = "DDR2-667"
+min = { value = 0.48 }
+max = { value = 0.52 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCL"
+desc = "CK LOW pulse width (DDR2-667/800: tCL(avg))"
+group = "clock"
+grade = "DDR2-800"
+min = { value = 0.48 }
+max = { value = 0.52 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (DDR2-667/800 only; 400/533 bound tCK absolutely)"
+group = "clock"
+grade = "DDR2-400"
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (DDR2-667/800 only; 400/533 bound tCK absolutely)"
+group = "clock"
+grade = "DDR2-533"
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (DDR2-667/800 only; 400/533 bound tCK absolutely)"
+group = "clock"
+grade = "DDR2-667"
+min = { value = -125 }
+max = { value = 125 }
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tJIT(per)"
+desc = "Clock period jitter (DDR2-667/800 only; 400/533 bound tCK absolutely)"
+group = "clock"
+grade = "DDR2-800"
+min = { value = -100 }
+max = { value = 100 }
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tJIT(cc)"
+desc = "Cycle to cycle clock period jitter (DDR2-667/800 only)"
+group = "clock"
+grade = "DDR2-400"
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tJIT(cc)"
+desc = "Cycle to cycle clock period jitter (DDR2-667/800 only)"
+group = "clock"
+grade = "DDR2-533"
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tJIT(cc)"
+desc = "Cycle to cycle clock period jitter (DDR2-667/800 only)"
+group = "clock"
+grade = "DDR2-667"
+min = { value = -250 }
+max = { value = 250 }
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tJIT(cc)"
+desc = "Cycle to cycle clock period jitter (DDR2-667/800 only)"
+group = "clock"
+grade = "DDR2-800"
+min = { value = -200 }
+max = { value = 200 }
+unit = "ps"
+notes = [35]
+src = "JESD79-2F 6 Specific Note 35 table (p.102)"
+
+[[param]]
+name = "tDQSS"
+desc = "DQS latching rising transition to associated clock edge"
+group = "strobe"
+grade = "DDR2-400"
+min = { value = -0.25 }
+max = { value = 0.25 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSS"
+desc = "DQS latching rising transition to associated clock edge"
+group = "strobe"
+grade = "DDR2-533"
+min = { value = -0.25 }
+max = { value = 0.25 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSS"
+desc = "DQS latching rising transition to associated clock edge"
+group = "strobe"
+grade = "DDR2-667"
+min = { value = -0.25 }
+max = { value = 0.25 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSS"
+desc = "DQS latching rising transition to associated clock edge"
+group = "strobe"
+grade = "DDR2-800"
+min = { value = -0.25 }
+max = { value = 0.25 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR2-400"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR2-533"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR2-667"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDSS"
+desc = "DQS falling edge to CK setup time"
+group = "strobe"
+grade = "DDR2-800"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR2-400"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR2-533"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR2-667"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDSH"
+desc = "DQS falling edge hold time from CK"
+group = "strobe"
+grade = "DDR2-800"
+min = { value = 0.2 }
+unit = "tCK"
+notes = [30]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input HIGH pulse width"
+group = "strobe"
+grade = "DDR2-400"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input HIGH pulse width"
+group = "strobe"
+grade = "DDR2-533"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input HIGH pulse width"
+group = "strobe"
+grade = "DDR2-667"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSH"
+desc = "DQS input HIGH pulse width"
+group = "strobe"
+grade = "DDR2-800"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input LOW pulse width"
+group = "strobe"
+grade = "DDR2-400"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input LOW pulse width"
+group = "strobe"
+grade = "DDR2-533"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input LOW pulse width"
+group = "strobe"
+grade = "DDR2-667"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSL"
+desc = "DQS input LOW pulse width"
+group = "strobe"
+grade = "DDR2-800"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble"
+group = "strobe"
+grade = "DDR2-400"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble"
+group = "strobe"
+grade = "DDR2-533"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble"
+group = "strobe"
+grade = "DDR2-667"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWPRE"
+desc = "Write preamble"
+group = "strobe"
+grade = "DDR2-800"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR2-400"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [10]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR2-533"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [10]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR2-667"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [10]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWPST"
+desc = "Write postamble"
+group = "strobe"
+grade = "DDR2-800"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [10]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (reference slew rate)"
+group = "ca"
+grade = "DDR2-400"
+min = { value = 350 }
+unit = "ps"
+notes = [5, 7, 9, 22]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (reference slew rate)"
+group = "ca"
+grade = "DDR2-533"
+min = { value = 250 }
+unit = "ps"
+notes = [5, 7, 9, 22]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (reference slew rate)"
+group = "ca"
+grade = "DDR2-667"
+min = { value = 200 }
+unit = "ps"
+notes = [5, 7, 9, 22]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tIS(base)"
+desc = "Address and control input setup time (reference slew rate)"
+group = "ca"
+grade = "DDR2-800"
+min = { value = 175 }
+unit = "ps"
+notes = [5, 7, 9, 22]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (reference slew rate)"
+group = "ca"
+grade = "DDR2-400"
+min = { value = 475 }
+unit = "ps"
+notes = [5, 7, 9, 23]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (reference slew rate)"
+group = "ca"
+grade = "DDR2-533"
+min = { value = 375 }
+unit = "ps"
+notes = [5, 7, 9, 23]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (reference slew rate)"
+group = "ca"
+grade = "DDR2-667"
+min = { value = 275 }
+unit = "ps"
+notes = [5, 7, 9, 23]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tIH(base)"
+desc = "Address and control input hold time (reference slew rate)"
+group = "ca"
+grade = "DDR2-800"
+min = { value = 250 }
+unit = "ps"
+notes = [5, 7, 9, 23]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR2-400"
+min = { value = 0.6 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR2-533"
+min = { value = 0.6 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR2-667"
+min = { value = 0.6 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tIPW"
+desc = "Control and address input pulse width for each input"
+group = "ca"
+grade = "DDR2-800"
+min = { value = 0.6 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-400"
+min = { value = 150 }
+unit = "ps"
+notes = [6, 7, 8, 20, 28]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-533"
+min = { value = 100 }
+unit = "ps"
+notes = [6, 7, 8, 20, 28]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-667"
+min = { value = 100 }
+unit = "ps"
+notes = [6, 7, 8, 20, 28]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDS(base)"
+desc = "DQ and DM input setup time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-800"
+min = { value = 50 }
+unit = "ps"
+notes = [6, 7, 8, 20, 28]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-400"
+min = { value = 275 }
+unit = "ps"
+notes = [6, 7, 8, 21, 28]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-533"
+min = { value = 225 }
+unit = "ps"
+notes = [6, 7, 8, 21, 28]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-667"
+min = { value = 175 }
+unit = "ps"
+notes = [6, 7, 8, 21, 28]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDH(base)"
+desc = "DQ and DM input hold time (differential strobe, reference slew rate)"
+group = "data"
+grade = "DDR2-800"
+min = { value = 125 }
+unit = "ps"
+notes = [6, 7, 8, 21, 28]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDS1(base)"
+desc = "DQ and DM input setup time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-400"
+min = { value = 25 }
+unit = "ps"
+notes = [6, 7, 8, 25]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDS1(base)"
+desc = "DQ and DM input setup time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-533"
+min = { value = -25 }
+unit = "ps"
+notes = [6, 7, 8, 25]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDS1(base)"
+desc = "DQ and DM input setup time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-667"
+unit = "ps"
+notes = [6, 7, 8, 25]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDS1(base)"
+desc = "DQ and DM input setup time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-800"
+unit = "ps"
+notes = [6, 7, 8, 25]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDH1(base)"
+desc = "DQ and DM input hold time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-400"
+min = { value = 25 }
+unit = "ps"
+notes = [6, 7, 8, 26]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDH1(base)"
+desc = "DQ and DM input hold time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-533"
+min = { value = -25 }
+unit = "ps"
+notes = [6, 7, 8, 26]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDH1(base)"
+desc = "DQ and DM input hold time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-667"
+unit = "ps"
+notes = [6, 7, 8, 26]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDH1(base)"
+desc = "DQ and DM input hold time (single-ended strobe; only DDR2-400/533 list it)"
+group = "data"
+grade = "DDR2-800"
+unit = "ps"
+notes = [6, 7, 8, 26]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR2-400"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR2-533"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR2-667"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDIPW"
+desc = "DQ and DM input pulse width for each input"
+group = "data"
+grade = "DDR2-800"
+min = { value = 0.35 }
+unit = "tCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR2-400"
+min = { value = -600 }
+max = { value = 600 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR2-533"
+min = { value = -500 }
+max = { value = 500 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR2-667"
+min = { value = -450 }
+max = { value = 450 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAC"
+desc = "DQ output access time from CK/CK#"
+group = "output"
+grade = "DDR2-800"
+min = { value = -400 }
+max = { value = 400 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK#"
+group = "output"
+grade = "DDR2-400"
+min = { value = -500 }
+max = { value = 500 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK#"
+group = "output"
+grade = "DDR2-533"
+min = { value = -450 }
+max = { value = 450 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK#"
+group = "output"
+grade = "DDR2-667"
+min = { value = -400 }
+max = { value = 400 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSCK"
+desc = "DQS output access time from CK/CK#"
+group = "output"
+grade = "DDR2-800"
+min = { value = -350 }
+max = { value = 350 }
+unit = "ps"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew"
+group = "output"
+grade = "DDR2-400"
+max = { value = 350 }
+unit = "ps"
+notes = [13]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew"
+group = "output"
+grade = "DDR2-533"
+max = { value = 300 }
+unit = "ps"
+notes = [13]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew"
+group = "output"
+grade = "DDR2-667"
+max = { value = 240 }
+unit = "ps"
+notes = [13]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDQSQ"
+desc = "DQS-DQ skew"
+group = "output"
+grade = "DDR2-800"
+max = { value = 200 }
+unit = "ps"
+notes = [13]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tQHS"
+desc = "DQ hold skew factor"
+group = "output"
+grade = "DDR2-400"
+max = { value = 450 }
+unit = "ps"
+notes = [12, 38]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tQHS"
+desc = "DQ hold skew factor"
+group = "output"
+grade = "DDR2-533"
+max = { value = 400 }
+unit = "ps"
+notes = [12, 38]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tQHS"
+desc = "DQ hold skew factor"
+group = "output"
+grade = "DDR2-667"
+max = { value = 340 }
+unit = "ps"
+notes = [12, 38]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tQHS"
+desc = "DQ hold skew factor"
+group = "output"
+grade = "DDR2-800"
+max = { value = 300 }
+unit = "ps"
+notes = [12, 38]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble"
+group = "output"
+grade = "DDR2-400"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble"
+group = "output"
+grade = "DDR2-533"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble"
+group = "output"
+grade = "DDR2-667"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRPRE"
+desc = "Read preamble"
+group = "output"
+grade = "DDR2-800"
+min = { value = 0.9 }
+max = { value = 1.1 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR2-400"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR2-533"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR2-667"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRPST"
+desc = "Read postamble"
+group = "output"
+grade = "DDR2-800"
+min = { value = 0.4 }
+max = { value = 0.6 }
+unit = "tCK"
+notes = [19]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tHZ"
+desc = "Data-out high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-400"
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tHZ"
+desc = "Data-out high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-533"
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tHZ"
+desc = "Data-out high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-667"
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tHZ"
+desc = "Data-out high-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-800"
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-400"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-533"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-667"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tLZ(DQS)"
+desc = "DQS low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-800"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tLZ(DQ)"
+desc = "DQ low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-400"
+min = { expr = "2 x tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tLZ(DQ)"
+desc = "DQ low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-533"
+min = { expr = "2 x tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tLZ(DQ)"
+desc = "DQ low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-667"
+min = { expr = "2 x tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tLZ(DQ)"
+desc = "DQ low-impedance time from CK/CK#"
+group = "output"
+grade = "DDR2-800"
+min = { expr = "2 x tAC(min)" }
+max = { expr = "tAC(max)" }
+unit = "ps"
+notes = [18]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-400"
+page = "1K"
+min = { value = 7.5 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-533"
+page = "1K"
+min = { value = 7.5 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-667"
+page = "1K"
+min = { value = 7.5 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-800"
+page = "1K"
+min = { value = 7.5 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-400"
+page = "2K"
+min = { value = 10 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-533"
+page = "2K"
+min = { value = 10 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-667"
+page = "2K"
+min = { value = 10 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRRD"
+desc = "Activate to activate command period"
+group = "bank"
+grade = "DDR2-800"
+page = "2K"
+min = { value = 10 }
+unit = "ns"
+notes = [4]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-400"
+page = "1K"
+min = { value = 37.5 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-533"
+page = "1K"
+min = { value = 37.5 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-667"
+page = "1K"
+min = { value = 37.5 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-800"
+page = "1K"
+min = { value = 35 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-400"
+page = "2K"
+min = { value = 50 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-533"
+page = "2K"
+min = { value = 50 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-667"
+page = "2K"
+min = { value = 50 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tFAW"
+desc = "Four activate window"
+group = "bank"
+grade = "DDR2-800"
+page = "2K"
+min = { value = 45 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS to CAS command delay"
+group = "bank"
+grade = "DDR2-400"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS to CAS command delay"
+group = "bank"
+grade = "DDR2-533"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS to CAS command delay"
+group = "bank"
+grade = "DDR2-667"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCCD"
+desc = "CAS to CAS command delay"
+group = "bank"
+grade = "DDR2-800"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "bank"
+grade = "DDR2-400"
+min = { value = 15 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "bank"
+grade = "DDR2-533"
+min = { value = 15 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "bank"
+grade = "DDR2-667"
+min = { value = 15 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWR"
+desc = "Write recovery time"
+group = "bank"
+grade = "DDR2-800"
+min = { value = 15 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time"
+group = "bank"
+grade = "DDR2-400"
+min = { expr = "WR + tnRP" }
+unit = "nCK"
+notes = [14, 33]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time"
+group = "bank"
+grade = "DDR2-533"
+min = { expr = "WR + tnRP" }
+unit = "nCK"
+notes = [14, 33]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time"
+group = "bank"
+grade = "DDR2-667"
+min = { expr = "WR + tnRP" }
+unit = "nCK"
+notes = [14, 33]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDAL"
+desc = "Auto precharge write recovery + precharge time"
+group = "bank"
+grade = "DDR2-800"
+min = { expr = "WR + tnRP" }
+unit = "nCK"
+notes = [14, 33]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR2-400"
+min = { value = 10 }
+unit = "ns"
+notes = [24]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR2-533"
+min = { value = 7.5 }
+unit = "ns"
+notes = [24]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR2-667"
+min = { value = 7.5 }
+unit = "ns"
+notes = [24]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tWTR"
+desc = "Internal write to read command delay"
+group = "bank"
+grade = "DDR2-800"
+min = { value = 7.5 }
+unit = "ns"
+notes = [24]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal read to precharge command delay"
+group = "bank"
+grade = "DDR2-400"
+min = { value = 7.5 }
+unit = "ns"
+notes = [3]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal read to precharge command delay"
+group = "bank"
+grade = "DDR2-533"
+min = { value = 7.5 }
+unit = "ns"
+notes = [3]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal read to precharge command delay"
+group = "bank"
+grade = "DDR2-667"
+min = { value = 7.5 }
+unit = "ns"
+notes = [3]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tRTP"
+desc = "Internal read to precharge command delay"
+group = "bank"
+grade = "DDR2-800"
+min = { value = 7.5 }
+unit = "ns"
+notes = [3]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width (HIGH and LOW pulse width)"
+group = "pd"
+grade = "DDR2-400"
+min = { value = 3 }
+unit = "nCK"
+notes = [27]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width (HIGH and LOW pulse width)"
+group = "pd"
+grade = "DDR2-533"
+min = { value = 3 }
+unit = "nCK"
+notes = [27]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width (HIGH and LOW pulse width)"
+group = "pd"
+grade = "DDR2-667"
+min = { value = 3 }
+unit = "nCK"
+notes = [27]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tCKE"
+desc = "CKE minimum pulse width (HIGH and LOW pulse width)"
+group = "pd"
+grade = "DDR2-800"
+min = { value = 3 }
+unit = "nCK"
+notes = [27]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to a non-read command"
+group = "sr"
+grade = "DDR2-400"
+min = { expr = "tRFC(min) + 10" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to a non-read command"
+group = "sr"
+grade = "DDR2-533"
+min = { expr = "tRFC(min) + 10" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to a non-read command"
+group = "sr"
+grade = "DDR2-667"
+min = { expr = "tRFC(min) + 10" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXSNR"
+desc = "Exit self refresh to a non-read command"
+group = "sr"
+grade = "DDR2-800"
+min = { expr = "tRFC(min) + 10" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to a read command"
+group = "sr"
+grade = "DDR2-400"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to a read command"
+group = "sr"
+grade = "DDR2-533"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to a read command"
+group = "sr"
+grade = "DDR2-667"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXSRD"
+desc = "Exit self refresh to a read command"
+group = "sr"
+grade = "DDR2-800"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXP"
+desc = "Exit precharge power down to any non-read command"
+group = "pd"
+grade = "DDR2-400"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXP"
+desc = "Exit precharge power down to any non-read command"
+group = "pd"
+grade = "DDR2-533"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXP"
+desc = "Exit precharge power down to any non-read command"
+group = "pd"
+grade = "DDR2-667"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXP"
+desc = "Exit precharge power down to any non-read command"
+group = "pd"
+grade = "DDR2-800"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXARD"
+desc = "Exit active power down to read command (fast exit)"
+group = "pd"
+grade = "DDR2-400"
+min = { value = 2 }
+unit = "nCK"
+notes = [1]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXARD"
+desc = "Exit active power down to read command (fast exit)"
+group = "pd"
+grade = "DDR2-533"
+min = { value = 2 }
+unit = "nCK"
+notes = [1]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXARD"
+desc = "Exit active power down to read command (fast exit)"
+group = "pd"
+grade = "DDR2-667"
+min = { value = 2 }
+unit = "nCK"
+notes = [1]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXARD"
+desc = "Exit active power down to read command (fast exit)"
+group = "pd"
+grade = "DDR2-800"
+min = { value = 2 }
+unit = "nCK"
+notes = [1]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXARDS"
+desc = "Exit active power down to read command (slow exit)"
+group = "pd"
+grade = "DDR2-400"
+min = { expr = "6 - AL" }
+unit = "nCK"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXARDS"
+desc = "Exit active power down to read command (slow exit)"
+group = "pd"
+grade = "DDR2-533"
+min = { expr = "6 - AL" }
+unit = "nCK"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tXARDS"
+desc = "Exit active power down to read command (slow exit)"
+group = "pd"
+grade = "DDR2-667"
+min = { expr = "7 - AL" }
+unit = "nCK"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tXARDS"
+desc = "Exit active power down to read command (slow exit)"
+group = "pd"
+grade = "DDR2-800"
+min = { expr = "8 - AL" }
+unit = "nCK"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tANPD"
+desc = "ODT to power down entry latency"
+group = "odt"
+grade = "DDR2-400"
+min = { value = 3 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tANPD"
+desc = "ODT to power down entry latency"
+group = "odt"
+grade = "DDR2-533"
+min = { value = 3 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tANPD"
+desc = "ODT to power down entry latency"
+group = "odt"
+grade = "DDR2-667"
+min = { value = 3 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tANPD"
+desc = "ODT to power down entry latency"
+group = "odt"
+grade = "DDR2-800"
+min = { value = 3 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAXPD"
+desc = "ODT power down exit latency"
+group = "odt"
+grade = "DDR2-400"
+min = { value = 8 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAXPD"
+desc = "ODT power down exit latency"
+group = "odt"
+grade = "DDR2-533"
+min = { value = 8 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAXPD"
+desc = "ODT power down exit latency"
+group = "odt"
+grade = "DDR2-667"
+min = { value = 8 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAXPD"
+desc = "ODT power down exit latency"
+group = "odt"
+grade = "DDR2-800"
+min = { value = 8 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDelay"
+desc = "Minimum time clocks remain ON after CKE asynchronously drops LOW"
+group = "pd"
+grade = "DDR2-400"
+min = { expr = "tIS + tCK + tIH" }
+unit = "ns"
+notes = [15]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDelay"
+desc = "Minimum time clocks remain ON after CKE asynchronously drops LOW"
+group = "pd"
+grade = "DDR2-533"
+min = { expr = "tIS + tCK + tIH" }
+unit = "ns"
+notes = [15]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tDelay"
+desc = "Minimum time clocks remain ON after CKE asynchronously drops LOW"
+group = "pd"
+grade = "DDR2-667"
+min = { expr = "tIS + tCK + tIH" }
+unit = "ns"
+notes = [15]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDelay"
+desc = "Minimum time clocks remain ON after CKE asynchronously drops LOW"
+group = "pd"
+grade = "DDR2-800"
+min = { expr = "tIS + tCK + tIH" }
+unit = "ns"
+notes = [15]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOND"
+desc = "ODT turn-on delay"
+group = "odt"
+grade = "DDR2-400"
+min = { value = 2 }
+max = { value = 2 }
+unit = "nCK"
+notes = [16]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOND"
+desc = "ODT turn-on delay"
+group = "odt"
+grade = "DDR2-533"
+min = { value = 2 }
+max = { value = 2 }
+unit = "nCK"
+notes = [16]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOND"
+desc = "ODT turn-on delay"
+group = "odt"
+grade = "DDR2-667"
+min = { value = 2 }
+max = { value = 2 }
+unit = "nCK"
+notes = [16]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOND"
+desc = "ODT turn-on delay"
+group = "odt"
+grade = "DDR2-800"
+min = { value = 2 }
+max = { value = 2 }
+unit = "nCK"
+notes = [16]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOFD"
+desc = "ODT turn-off delay"
+group = "odt"
+grade = "DDR2-400"
+min = { value = 2.5 }
+max = { value = 2.5 }
+unit = "nCK"
+notes = [17, 44, 45]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOFD"
+desc = "ODT turn-off delay"
+group = "odt"
+grade = "DDR2-533"
+min = { value = 2.5 }
+max = { value = 2.5 }
+unit = "nCK"
+notes = [17, 44, 45]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOFD"
+desc = "ODT turn-off delay"
+group = "odt"
+grade = "DDR2-667"
+min = { value = 2.5 }
+max = { value = 2.5 }
+unit = "nCK"
+notes = [17, 44, 45]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOFD"
+desc = "ODT turn-off delay"
+group = "odt"
+grade = "DDR2-800"
+min = { value = 2.5 }
+max = { value = 2.5 }
+unit = "nCK"
+notes = [17, 44, 45]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAON"
+desc = "ODT turn-on"
+group = "odt"
+grade = "DDR2-400"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 1" }
+unit = "ns"
+notes = [16]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAON"
+desc = "ODT turn-on"
+group = "odt"
+grade = "DDR2-533"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 1" }
+unit = "ns"
+notes = [16]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAON"
+desc = "ODT turn-on"
+group = "odt"
+grade = "DDR2-667"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 0.7" }
+unit = "ns"
+notes = [16]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAON"
+desc = "ODT turn-on"
+group = "odt"
+grade = "DDR2-800"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 0.7" }
+unit = "ns"
+notes = [16]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAONPD"
+desc = "ODT turn-on (power-down mode)"
+group = "odt"
+grade = "DDR2-400"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAONPD"
+desc = "ODT turn-on (power-down mode)"
+group = "odt"
+grade = "DDR2-533"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAONPD"
+desc = "ODT turn-on (power-down mode)"
+group = "odt"
+grade = "DDR2-667"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAONPD"
+desc = "ODT turn-on (power-down mode)"
+group = "odt"
+grade = "DDR2-800"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOF"
+desc = "ODT turn-off"
+group = "odt"
+grade = "DDR2-400"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 0.6" }
+unit = "ns"
+notes = [17, 43, 44, 45]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOF"
+desc = "ODT turn-off"
+group = "odt"
+grade = "DDR2-533"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 0.6" }
+unit = "ns"
+notes = [17, 43, 44, 45]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOF"
+desc = "ODT turn-off"
+group = "odt"
+grade = "DDR2-667"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 0.6" }
+unit = "ns"
+notes = [17, 43, 44, 45]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOF"
+desc = "ODT turn-off"
+group = "odt"
+grade = "DDR2-800"
+min = { expr = "tAC(min)" }
+max = { expr = "tAC(max) + 0.6" }
+unit = "ns"
+notes = [17, 43, 44, 45]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOFPD"
+desc = "ODT turn-off (power-down mode)"
+group = "odt"
+grade = "DDR2-400"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2.5 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOFPD"
+desc = "ODT turn-off (power-down mode)"
+group = "odt"
+grade = "DDR2-533"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2.5 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tAOFPD"
+desc = "ODT turn-off (power-down mode)"
+group = "odt"
+grade = "DDR2-667"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2.5 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tAOFPD"
+desc = "ODT turn-off (power-down mode)"
+group = "odt"
+grade = "DDR2-800"
+min = { expr = "tAC(min) + 2" }
+max = { expr = "2.5 x tCK + tAC(max) + 1" }
+unit = "ns"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tMRD"
+desc = "Mode register set command cycle time"
+group = "mrs"
+grade = "DDR2-400"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tMRD"
+desc = "Mode register set command cycle time"
+group = "mrs"
+grade = "DDR2-533"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tMRD"
+desc = "Mode register set command cycle time"
+group = "mrs"
+grade = "DDR2-667"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tMRD"
+desc = "Mode register set command cycle time"
+group = "mrs"
+grade = "DDR2-800"
+min = { value = 2 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tMOD"
+desc = "MRS command to ODT update delay"
+group = "mrs"
+grade = "DDR2-400"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tMOD"
+desc = "MRS command to ODT update delay"
+group = "mrs"
+grade = "DDR2-533"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tMOD"
+desc = "MRS command to ODT update delay"
+group = "mrs"
+grade = "DDR2-667"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tMOD"
+desc = "MRS command to ODT update delay"
+group = "mrs"
+grade = "DDR2-800"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tOIT"
+desc = "OCD drive mode output delay"
+group = "mrs"
+grade = "DDR2-400"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tOIT"
+desc = "OCD drive mode output delay"
+group = "mrs"
+grade = "DDR2-533"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 42 (pp.79-80)"
+
+[[param]]
+name = "tOIT"
+desc = "OCD drive mode output delay"
+group = "mrs"
+grade = "DDR2-667"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tOIT"
+desc = "OCD drive mode output delay"
+group = "mrs"
+grade = "DDR2-800"
+min = { value = 0 }
+max = { value = 12 }
+unit = "ns"
+notes = [32]
+src = "JESD79-2F 6 Table 43 (pp.81-82)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after DLL enable / reset before a READ"
+group = "mrs"
+grade = "DDR2-400"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.4.2.2 (p.20)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after DLL enable / reset before a READ"
+group = "mrs"
+grade = "DDR2-533"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.4.2.2 (p.20)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after DLL enable / reset before a READ"
+group = "mrs"
+grade = "DDR2-667"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.4.2.2 (p.20)"
+
+[[param]]
+name = "tDLLK"
+desc = "Clocks after DLL enable / reset before a READ"
+group = "mrs"
+grade = "DDR2-800"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.4.2.2 (p.20)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-400"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-533"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-667"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-800"
+density = "256Mb"
+min = { value = 75 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-400"
+density = "512Mb"
+min = { value = 105 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-533"
+density = "512Mb"
+min = { value = 105 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-667"
+density = "512Mb"
+min = { value = 105 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-800"
+density = "512Mb"
+min = { value = 105 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-400"
+density = "1Gb"
+min = { value = 127.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-533"
+density = "1Gb"
+min = { value = 127.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-667"
+density = "1Gb"
+min = { value = 127.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-800"
+density = "1Gb"
+min = { value = 127.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-400"
+density = "2Gb"
+min = { value = 195 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-533"
+density = "2Gb"
+min = { value = 195 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-667"
+density = "2Gb"
+min = { value = 195 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-800"
+density = "2Gb"
+min = { value = 195 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-400"
+density = "4Gb"
+min = { value = 327.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-533"
+density = "4Gb"
+min = { value = 327.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-667"
+density = "4Gb"
+min = { value = 327.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tRFC(min)"
+desc = "Refresh to active / refresh command time"
+group = "refresh"
+grade = "DDR2-800"
+density = "4Gb"
+min = { value = 327.5 }
+unit = "ns"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-400"
+temp = "normal"
+max = { value = 7.8 }
+unit = "us"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-400"
+temp = "extended"
+max = { value = 3.9 }
+unit = "us"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-533"
+temp = "normal"
+max = { value = 7.8 }
+unit = "us"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-533"
+temp = "extended"
+max = { value = 3.9 }
+unit = "us"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-667"
+temp = "normal"
+max = { value = 7.8 }
+unit = "us"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-667"
+temp = "extended"
+max = { value = 3.9 }
+unit = "us"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-800"
+temp = "normal"
+max = { value = 7.8 }
+unit = "us"
+notes = [1]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tREFI"
+desc = "Average periodic refresh interval"
+group = "refresh"
+grade = "DDR2-800"
+temp = "extended"
+max = { value = 3.9 }
+unit = "us"
+notes = [1, 2]
+src = "JESD79-2F 6 Table 40 (p.78)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before CKE HIGH"
+group = "init"
+grade = "DDR2-400"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_PALL"
+desc = "Minimum NOP / deselect time after CKE HIGH before the first PRECHARGE ALL"
+group = "init"
+grade = "DDR2-400"
+min = { value = 400 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_OCD"
+desc = "Minimum clocks after the DLL reset before OCD calibration / the OCD exit"
+group = "init"
+grade = "DDR2-400"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before CKE HIGH"
+group = "init"
+grade = "DDR2-533"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_PALL"
+desc = "Minimum NOP / deselect time after CKE HIGH before the first PRECHARGE ALL"
+group = "init"
+grade = "DDR2-533"
+min = { value = 400 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_OCD"
+desc = "Minimum clocks after the DLL reset before OCD calibration / the OCD exit"
+group = "init"
+grade = "DDR2-533"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before CKE HIGH"
+group = "init"
+grade = "DDR2-667"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_PALL"
+desc = "Minimum NOP / deselect time after CKE HIGH before the first PRECHARGE ALL"
+group = "init"
+grade = "DDR2-667"
+min = { value = 400 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_OCD"
+desc = "Minimum clocks after the DLL reset before OCD calibration / the OCD exit"
+group = "init"
+grade = "DDR2-667"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_CK"
+desc = "Minimum time of stable power and clock before CKE HIGH"
+group = "init"
+grade = "DDR2-800"
+min = { value = 200 }
+unit = "us"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_PALL"
+desc = "Minimum NOP / deselect time after CKE HIGH before the first PRECHARGE ALL"
+group = "init"
+grade = "DDR2-800"
+min = { value = 400 }
+unit = "ns"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tINIT_OCD"
+desc = "Minimum clocks after the DLL reset before OCD calibration / the OCD exit"
+group = "init"
+grade = "DDR2-800"
+min = { value = 200 }
+unit = "nCK"
+notes = []
+src = "JESD79-2F 3.3.1 steps c, d, l (pp.17-18)"
+
+[[param]]
+name = "tRAS(max)"
+desc = "ACT to PRE command period maximum"
+group = "bank"
+grade = "DDR2-400"
+max = { value = 70000 }
+unit = "ns"
+notes = [2, 3]
+src = "JESD79-2F 6 Table 41 (p.79)"
+
+[[param]]
+name = "tRAS(max)"
+desc = "ACT to PRE command period maximum"
+group = "bank"
+grade = "DDR2-533"
+max = { value = 70000 }
+unit = "ns"
+notes = [2, 3]
+src = "JESD79-2F 6 Table 41 (p.79)"
+
+[[param]]
+name = "tRAS(max)"
+desc = "ACT to PRE command period maximum"
+group = "bank"
+grade = "DDR2-667"
+max = { value = 70000 }
+unit = "ns"
+notes = [2, 3]
+src = "JESD79-2F 6 Table 41 (p.79)"
+
+[[param]]
+name = "tRAS(max)"
+desc = "ACT to PRE command period maximum"
+group = "bank"
+grade = "DDR2-800"
+max = { value = 70000 }
+unit = "ns"
+notes = [2, 3]
+src = "JESD79-2F 6 Table 41 (p.79)"
+

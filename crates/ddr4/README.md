@@ -312,3 +312,6 @@ fails the generator.
   to fail.
 
 Build with `CARGO_TARGET_DIR` outside the repository; `cargo clippy -p ddr4 --all-targets -- -D warnings` is clean.
+
+## 3DS addendum (optional, add-only)
+`stack::Stack3ds` (JESD79-4-1B 3D stacked DDR4, 2H/4H/8H, chip ID C[2:0]) with its own `StackRule` registry (tRRD_dlr, tFAW_dlr, tCCD_dlr, tRFC_dlr, chip ID range); the planar `Rule` catalogue is unchanged. See `docs/ref/ddr4/3ds.md`, `tests/stack3ds.rs`, `tools/ddr4/gen_3ds.py`.

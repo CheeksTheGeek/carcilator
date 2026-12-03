@@ -118,3 +118,9 @@ crates/usbclass-carc/Cargo.toml
 crates/usbclass-carc/Cargo.lock
 crates/eth-carc/Cargo.toml
 crates/eth-carc/Cargo.lock
+crates/ddr2-carc/Cargo.toml
+crates/ddr2-carc/Cargo.lock
+tools/ddr2/__pycache__/
+crates/ddr1-carc/Cargo.toml
+crates/ddr1-carc/Cargo.lock
+tools/ddr1/__pycache__/

@@ -1,0 +1,112 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-2F for internal use; the specification itself is not reproduced.
+unresolved = [
+  "EMR(2) A7 (SRF) is the only defined EMR(2) field (high-temperature self-refresh, optional); every other EMR(2) bit and all of EMR(3) are RFU and must be 0 (Figure 17 / 18 notes).",
+  "The default value of every register is not defined (3.4.1, 3.4.2.3): all four must be written during initialization (3.3.1, 'Users must initialize all four Mode Registers').",
+  "MR CL code 010 (CL 2) is marked Optional, 011 / 101 / 110 (CL 3, 5, 6) 'speed bin determined'; WR codes follow Figure 15 (000 and 110 / 111 reserved).",
+  "EMR(1) Rtt 50 ohm (A6 A2 = 11) is optional for DDR2-400/533/667 and mandatory for DDR2-800; Additive latency 5 is optional.",
+]
+
+[meta]
+source = "JESD79-2F 3.4 Figures 15-18, Tables 8-9"
+mr_select = { MR = "00", EMR1 = "01", EMR2 = "10", EMR3 = "11" }
+
+[[mr]]
+name = "MR"
+ba = "000"
+src = "JESD79-2F 3.4.1 Figure 15 (p.19)"
+
+[[mr.field]]
+name = "BL"
+bits = ["A2", "A1", "A0"]
+codes = { 010 = "BL4", 011 = "BL8" }
+
+[[mr.field]]
+name = "BT"
+bits = ["A3"]
+codes = { 0 = "sequential", 1 = "interleave" }
+
+[[mr.field]]
+name = "CL"
+bits = ["A6", "A5", "A4"]
+codes = { 010 = "2", 011 = "3", 100 = "4", 101 = "5", 110 = "6" }
+
+[[mr.field]]
+name = "TM"
+bits = ["A7"]
+codes = { 0 = "normal", 1 = "test" }
+
+[[mr.field]]
+name = "DLL_RESET"
+bits = ["A8"]
+codes = { 0 = "no", 1 = "yes" }
+
+[[mr.field]]
+name = "WR"
+bits = ["A11", "A10", "A9"]
+codes = { 001 = "2", 010 = "3", 011 = "4", 100 = "5", 101 = "6" }
+
+[[mr.field]]
+name = "PD"
+bits = ["A12"]
+codes = { 0 = "fast exit (tXARD)", 1 = "slow exit (tXARDS)" }
+
+[[mr]]
+name = "EMR1"
+ba = "001"
+src = "JESD79-2F 3.4.2.3 Figure 16 (p.21)"
+
+[[mr.field]]
+name = "DLL"
+bits = ["A0"]
+codes = { 0 = "enable", 1 = "disable" }
+
+[[mr.field]]
+name = "DIC"
+bits = ["A1"]
+codes = { 0 = "full strength", 1 = "reduced strength" }
+
+[[mr.field]]
+name = "RTT"
+bits = ["A6", "A2"]
+codes = { 00 = "disabled", 01 = "75 ohm", 10 = "150 ohm", 11 = "50 ohm" }
+
+[[mr.field]]
+name = "AL"
+bits = ["A5", "A4", "A3"]
+codes = { 000 = "0", 001 = "1", 010 = "2", 011 = "3", 100 = "4", 101 = "5" }
+
+[[mr.field]]
+name = "OCD"
+bits = ["A9", "A8", "A7"]
+codes = { 000 = "exit", 001 = "drive(1)", 010 = "drive(0)", 100 = "adjust", 111 = "default" }
+
+[[mr.field]]
+name = "DQS"
+bits = ["A10"]
+codes = { 0 = "enable (differential)", 1 = "disable (single-ended)" }
+
+[[mr.field]]
+name = "RDQS"
+bits = ["A11"]
+codes = { 0 = "disable", 1 = "enable" }
+
+[[mr.field]]
+name = "QOFF"
+bits = ["A12"]
+codes = { 0 = "output buffer enabled", 1 = "output buffer disabled" }
+
+[[mr]]
+name = "EMR2"
+ba = "010"
+src = "JESD79-2F 3.4.2.5 Figure 17 (p.25)"
+
+[[mr.field]]
+name = "SRF"
+bits = ["A7"]
+codes = { 0 = "1x refresh rate (TCASE <= 85 C)", 1 = "2x refresh rate (high temperature)" }
+
+[[mr]]
+name = "EMR3"
+ba = "011"
+src = "JESD79-2F 3.4.2.7 Figure 18 (p.26)"
+

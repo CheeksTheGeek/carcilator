@@ -1,0 +1,152 @@
+tANPD	rule:tANPD:+1	killed	chk::chk_every_core_rule 
+tCCD	rule:tCCD:+1	killed	chk::chk_every_core_rule 
+tFAW	rule:tFAW:+1	killed	chk::chk_every_core_rule 
+tRAS	rule:tRAS:+1	killed	chk::chk_every_core_rule 
+tRCD	rule:tRCD:+1	killed	chk::chk_every_core_rule 
+tRRD	rule:tRRD:+1	killed	chk::chk_every_core_rule 
+tRTW	rule:tRTW:+1	killed	chk::chk_every_core_rule 
+tWTR	rule:tWTR:+1	killed	chk::chk_every_core_rule 
+tXARDS	rule:tXARDS:+1	killed	chk::chk_every_core_rule 
+tXSNR	rule:tXSNR:+1	killed	chk::chk_every_core_rule 
+tRAS(max)	rule:tRAS(max):+1	killed	chk::chk_every_core_rule 
+tAOFD	param:tAOFD:min:+1	killed-stage2	feat::odt_synchronous_timing 
+tAXPD	param:tAXPD:min:+1	killed	chk::chk_every_core_rule 
+tCKE	param:tCKE:min:+1	killed	chk::chk_every_core_rule 
+tDLLK	param:tDLLK:min:+1	killed	chk::chk_every_core_rule 
+tFAW	param:tFAW:min:+1	killed	chk::chk_every_core_rule 
+tINIT_OCD	param:tINIT_OCD:min:+1	killed	chk::chk_every_core_rule 
+tMRD	param:tMRD:min:+1	killed	chk::chk_every_core_rule 
+tRTP	param:tRTP:min:+1	killed	chk::chk_every_core_rule 
+tWTR	param:tWTR:min:+1	killed	chk::chk_every_core_rule 
+tXP	param:tXP:min:+1	killed	chk::chk_every_core_rule 
+tXSRD	param:tXSRD:min:+1	killed	chk::chk_every_core_rule 
+tDIPW	param:tDIPW:min:+1	killed	chk::chk_every_core_rule 
+tDQSH	param:tDQSH:min:+1	killed	chk::chk_every_core_rule 
+tDQSL	param:tDQSL:min:+1	killed	chk::chk_every_core_rule 
+tDQSS	param:tDQSS:min:+1	killed	chk::chk_every_core_rule 
+tDSH	param:tDSH:min:+1	killed	chk::chk_every_core_rule 
+tDSS	param:tDSS:min:+1	killed	chk::chk_every_core_rule 
+tIPW	param:tIPW:min:+1	killed	chk::chk_every_core_rule 
+tWPRE	param:tWPRE:min:+1	killed	chk::chk_every_core_rule 
+tWPST	param:tWPST:min:+1	killed	chk::chk_every_core_rule 
+init.clock_ps	lit:init.clock_ps:+1	killed	chk::chk_every_core_rule 
+init.pall_ps	lit:init.pall_ps:+1	killed	chk::chk_every_core_rule 
+tREFI(postpone)	lit:tREFI(postpone):+1	killed	chk::chk_every_core_rule 
+tRCD	param:tRCD:min:+1	killed	chk::chk_every_core_rule 
+tRC	param:tRC:min:+1	killed	chk::chk_every_core_rule 
+tRAS(max)	param:tRAS(max):max:+1	killed	chk::chk_every_core_rule 
+tCK(abs)	param:tJIT(per):min:+1	killed	chk::chk_every_core_rule 
+tANPD	rule:tANPD:-1	killed	chk::chk_every_core_rule 
+tCCD	rule:tCCD:-1	killed	chk::chk_every_core_rule 
+tFAW	rule:tFAW:-1	killed	chk::chk_every_core_rule 
+tRAS	rule:tRAS:-1	killed	chk::chk_every_core_rule 
+tRCD	rule:tRCD:-1	killed	chk::chk_every_core_rule 
+tRRD	rule:tRRD:-1	killed	chk::chk_every_core_rule 
+tRTW	rule:tRTW:-1	killed	chk::chk_every_core_rule 
+tWTR	rule:tWTR:-1	killed	chk::chk_every_core_rule 
+tXARDS	rule:tXARDS:-1	killed	chk::chk_every_core_rule 
+tXSNR	rule:tXSNR:-1	killed	chk::chk_every_core_rule 
+tRAS(max)	rule:tRAS(max):-1	killed	chk::chk_every_core_rule 
+tAOFD	param:tAOFD:min:-1	killed-stage2	feat::odt_synchronous_timing 
+tAXPD	param:tAXPD:min:-1	killed	chk::chk_every_core_rule 
+tCKE	param:tCKE:min:-1	killed	chk::chk_every_core_rule 
+tDLLK	param:tDLLK:min:-1	killed	chk::chk_every_core_rule 
+tFAW	param:tFAW:min:-1	killed	chk::chk_every_core_rule 
+tINIT_OCD	param:tINIT_OCD:min:-1	killed	chk::chk_every_core_rule 
+tMRD	param:tMRD:min:-1	killed	chk::chk_every_core_rule 
+tRTP	param:tRTP:min:-1	killed	chk::chk_every_core_rule 
+tWTR	param:tWTR:min:-1	killed	chk::chk_every_core_rule 
+tXP	param:tXP:min:-1	killed	chk::chk_every_core_rule 
+tXSRD	param:tXSRD:min:-1	killed	chk::chk_every_core_rule 
+tDIPW	param:tDIPW:min:-1	killed	chk::chk_every_core_rule 
+tDQSH	param:tDQSH:min:-1	killed	chk::chk_every_core_rule 
+tDQSL	param:tDQSL:min:-1	killed	chk::chk_every_core_rule 
+tDQSS	param:tDQSS:min:-1	killed-stage2	edge::tdqss_early_side_is_ps_exact 
+tDSH	param:tDSH:min:-1	killed	chk::chk_every_core_rule 
+tDSS	param:tDSS:min:-1	killed	chk::chk_every_core_rule 
+tIPW	param:tIPW:min:-1	killed	chk::chk_every_core_rule 
+tWPRE	param:tWPRE:min:-1	killed	chk::chk_every_core_rule 
+tWPST	param:tWPST:min:-1	killed	chk::chk_every_core_rule 
+init.clock_ps	lit:init.clock_ps:-1	killed-stage2	edge::init_clock_wait_is_ps_exact 
+init.pall_ps	lit:init.pall_ps:-1	killed-stage2	edge::init_pall_wait_is_ps_exact 
+tREFI(postpone)	lit:tREFI(postpone):-1	killed	chk::chk_every_core_rule 
+tRCD	param:tRCD:min:-1	killed	chk::chk_every_core_rule 
+tRC	param:tRC:min:-1	killed	chk::chk_every_core_rule 
+tRAS(max)	param:tRAS(max):max:-1	killed	chk::chk_every_core_rule 
+tCK(abs)	param:tJIT(per):min:-1	killed	chk::chk_every_core_rule 
+tAXPD	rule:tAXPD:+1	killed	chk::chk_every_core_rule 
+tCKE	rule:tCKE:+1	killed	chk::chk_every_core_rule 
+tMRD	rule:tMRD:+1	killed	chk::chk_every_core_rule 
+tRC	rule:tRC:+1	killed	chk::chk_every_core_rule 
+tRFC	rule:tRFC:+1	killed	chk::chk_every_core_rule 
+tRTP	rule:tRTP:+1	killed	chk::chk_every_core_rule 
+tWR	rule:tWR:+1	killed	chk::chk_every_core_rule 
+tXARD	rule:tXARD:+1	killed	chk::chk_every_core_rule 
+tXP	rule:tXP:+1	killed	chk::chk_every_core_rule 
+tXSRD	rule:tXSRD:+1	killed	chk::chk_every_core_rule 
+tANPD	param:tANPD:min:+1	killed	chk::chk_every_core_rule 
+tAOND	param:tAOND:min:+1	killed-stage2	feat::odt_synchronous_timing 
+tCCD	param:tCCD:min:+1	killed	chk::chk_every_core_rule 
+tDH(base)	param:tDH(base):min:+1	killed	chk::chk_every_core_rule 
+tDS(base)	param:tDS(base):min:+1	killed	chk::chk_every_core_rule 
+tIH(base)	param:tIH(base):min:+1	killed	chk::chk_every_core_rule 
+tIS(base)	param:tIS(base):min:+1	killed	chk::chk_every_core_rule 
+tRRD	param:tRRD:min:+1	killed	chk::chk_every_core_rule 
+tWR	param:tWR:min:+1	killed	chk::chk_every_core_rule 
+tXARD	param:tXARD:min:+1	killed	chk::chk_every_core_rule 
+tXSNR	param:tXSNR:min:+1	killed	chk::chk_every_core_rule 
+tMOD	param:tMOD:max:+1	killed	chk::chk_every_core_rule 
+tDIPW	param:tDIPW:max:+1	na	
+tDQSH	param:tDQSH:max:+1	na	
+tDQSL	param:tDQSL:max:+1	na	
+tDQSS	param:tDQSS:max:+1	killed	chk::chk_every_core_rule 
+tDSH	param:tDSH:max:+1	na	
+tDSS	param:tDSS:max:+1	na	
+tIPW	param:tIPW:max:+1	na	
+tWPRE	param:tWPRE:max:+1	na	
+tWPST	param:tWPST:max:+1	killed-stage2	edge::write_postamble_maximum_is_ps_exact 
+init.ocd_clocks	lit:init.ocd_clocks:+1	killed	chk::chk_every_core_rule 
+tDLLK	lit:tDLLK:+1	killed	chk::chk_every_core_rule 
+tXSRD	lit:tXSRD:+1	killed	chk::chk_every_core_rule 
+tRP	param:tRP:min:+1	killed	chk::chk_every_core_rule 
+tRAS	param:tRAS:min:+1	killed	chk::chk_every_core_rule 
+tRFC(min)	param:tRFC(min):min:+1	killed	chk::chk_every_core_rule 
+tCK(abs)	param:tJIT(per):max:+1	killed-stage2	edge::clock_period_maximum_at_ddr2_400 
+tAXPD	rule:tAXPD:-1	killed	chk::chk_every_core_rule 
+tCKE	rule:tCKE:-1	killed	chk::chk_every_core_rule 
+tMRD	rule:tMRD:-1	killed	chk::chk_every_core_rule 
+tRC	rule:tRC:-1	killed	chk::chk_every_core_rule 
+tRFC	rule:tRFC:-1	killed	chk::chk_every_core_rule 
+tRTP	rule:tRTP:-1	killed	chk::chk_every_core_rule 
+tWR	rule:tWR:-1	killed	chk::chk_every_core_rule 
+tXARD	rule:tXARD:-1	killed	chk::chk_every_core_rule 
+tXP	rule:tXP:-1	killed	chk::chk_every_core_rule 
+tXSRD	rule:tXSRD:-1	killed	chk::chk_every_core_rule 
+tANPD	param:tANPD:min:-1	killed	chk::chk_every_core_rule 
+tAOND	param:tAOND:min:-1	killed-stage2	feat::odt_synchronous_timing 
+tCCD	param:tCCD:min:-1	killed	chk::chk_every_core_rule 
+tDH(base)	param:tDH(base):min:-1	killed	chk::chk_every_core_rule 
+tDS(base)	param:tDS(base):min:-1	killed	chk::chk_every_core_rule 
+tIH(base)	param:tIH(base):min:-1	killed	chk::chk_every_core_rule 
+tIS(base)	param:tIS(base):min:-1	killed	chk::chk_every_core_rule 
+tRRD	param:tRRD:min:-1	killed	chk::chk_every_core_rule 
+tWR	param:tWR:min:-1	killed	chk::chk_every_core_rule 
+tXARD	param:tXARD:min:-1	killed	chk::chk_every_core_rule 
+tXSNR	param:tXSNR:min:-1	killed	chk::chk_every_core_rule 
+tMOD	param:tMOD:max:-1	killed	chk::chk_every_core_rule 
+tDIPW	param:tDIPW:max:-1	na	
+tDQSH	param:tDQSH:max:-1	na	
+tDQSL	param:tDQSL:max:-1	na	
+tDQSS	param:tDQSS:max:-1	killed	chk::chk_every_core_rule 
+tDSH	param:tDSH:max:-1	na	
+tDSS	param:tDSS:max:-1	na	
+tIPW	param:tIPW:max:-1	na	
+tWPRE	param:tWPRE:max:-1	na	
+tWPST	param:tWPST:max:-1	killed-stage2	edge::write_postamble_maximum_is_ps_exact 
+init.ocd_clocks	lit:init.ocd_clocks:-1	killed	chk::chk_every_core_rule 
+tDLLK	lit:tDLLK:-1	killed	chk::chk_every_core_rule 
+tXSRD	lit:tXSRD:-1	killed	chk::chk_every_core_rule 
+tRP	param:tRP:min:-1	killed	chk::chk_every_core_rule 
+tRAS	param:tRAS:min:-1	killed	chk::chk_every_core_rule 
+tRFC(min)	param:tRFC(min):min:-1	killed	chk::chk_every_core_rule 
+tCK(abs)	param:tJIT(per):max:-1	killed-stage2	edge::clock_period_limits_at_ddr2_800_are_shadowed_by_the_pulse_limits edge::clock_period_maximum_at_ddr2_400 

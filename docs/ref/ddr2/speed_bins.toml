@@ -1,0 +1,374 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD79-2F for internal use; the specification itself is not reproduced.
+unresolved = [
+  "Table 41 is column-shattered by the text extraction (the tRCD / tRP rows); the values were cross-checked against the printed bin names (CL-tRCD-tRP) and the 1 x tCK steps of the JEDEC grades.",
+  "Cells printed 'Optional' carry no tCK limit; this model accepts an optional CL only at a tCK of at least the bin's smallest specified tCK min and records the cell with optional = true, tck_min_ps = that value (defined here).",
+  "tRCD = tRP (the table prints tRCD and tRP separately with equal values); tRPall for an 8-bank device is tRP + 1 tCK (Table 41 note 1).",
+  "tRAS max 70000 ns is printed in the same table; DDR2-400B tRAS min is 40 ns, every other bin 45 ns.",
+  "DDR2-533B / 533C CL=5 and DDR2-667 / 800 CL=2, 3 and CL=6 where not printed numerically are 'Optional'.",
+]
+
+[meta]
+source = "JESD79-2F section 6 Table 41 (pp.78-79)"
+tRAS_max_ns = 70000
+bins_present = ["DDR2-800C", "DDR2-800D", "DDR2-800E", "DDR2-667C", "DDR2-667D", "DDR2-533B", "DDR2-533C", "DDR2-400B", "DDR2-400C"]
+
+[[bin]]
+name = "DDR2-800C"
+grade = "DDR2-800"
+cl_trcd_trp = "4-4-4"
+tRCD_ps = 10000
+tRP_ps = 10000
+tRC_ps = 55000
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-800C"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-800C"
+cl = 3
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-800C"
+cl = 4
+tck_min_ps = 2500
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-800C"
+cl = 5
+tck_min_ps = 2500
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-800C"
+cl = 6
+tck_min_ps = 0
+optional = true
+
+[[bin]]
+name = "DDR2-800D"
+grade = "DDR2-800"
+cl_trcd_trp = "5-5-5"
+tRCD_ps = 12500
+tRP_ps = 12500
+tRC_ps = 57500
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-800D"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-800D"
+cl = 3
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-800D"
+cl = 4
+tck_min_ps = 3750
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-800D"
+cl = 5
+tck_min_ps = 2500
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-800D"
+cl = 6
+tck_min_ps = 0
+optional = true
+
+[[bin]]
+name = "DDR2-800E"
+grade = "DDR2-800"
+cl_trcd_trp = "6-6-6"
+tRCD_ps = 15000
+tRP_ps = 15000
+tRC_ps = 60000
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-800E"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-800E"
+cl = 3
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-800E"
+cl = 4
+tck_min_ps = 3750
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-800E"
+cl = 5
+tck_min_ps = 3000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-800E"
+cl = 6
+tck_min_ps = 2500
+optional = false
+
+[[bin]]
+name = "DDR2-667C"
+grade = "DDR2-667"
+cl_trcd_trp = "4-4-4"
+tRCD_ps = 12000
+tRP_ps = 12000
+tRC_ps = 57000
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-667C"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-667C"
+cl = 3
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-667C"
+cl = 4
+tck_min_ps = 3000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-667C"
+cl = 5
+tck_min_ps = 3000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-667C"
+cl = 6
+tck_min_ps = 0
+optional = true
+
+[[bin]]
+name = "DDR2-667D"
+grade = "DDR2-667"
+cl_trcd_trp = "5-5-5"
+tRCD_ps = 15000
+tRP_ps = 15000
+tRC_ps = 60000
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-667D"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-667D"
+cl = 3
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-667D"
+cl = 4
+tck_min_ps = 3750
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-667D"
+cl = 5
+tck_min_ps = 3000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-667D"
+cl = 6
+tck_min_ps = 0
+optional = true
+
+[[bin]]
+name = "DDR2-533B"
+grade = "DDR2-533"
+cl_trcd_trp = "3-3-3"
+tRCD_ps = 11250
+tRP_ps = 11250
+tRC_ps = 56250
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-533B"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-533B"
+cl = 3
+tck_min_ps = 3750
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-533B"
+cl = 4
+tck_min_ps = 3750
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-533B"
+cl = 5
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-533B"
+cl = 6
+tck_min_ps = 0
+optional = true
+
+[[bin]]
+name = "DDR2-533C"
+grade = "DDR2-533"
+cl_trcd_trp = "4-4-4"
+tRCD_ps = 15000
+tRP_ps = 15000
+tRC_ps = 60000
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-533C"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-533C"
+cl = 3
+tck_min_ps = 5000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-533C"
+cl = 4
+tck_min_ps = 3750
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-533C"
+cl = 5
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-533C"
+cl = 6
+tck_min_ps = 0
+optional = true
+
+[[bin]]
+name = "DDR2-400B"
+grade = "DDR2-400"
+cl_trcd_trp = "3-3-3"
+tRCD_ps = 15000
+tRP_ps = 15000
+tRC_ps = 55000
+tRAS_ps = 40000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-400B"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-400B"
+cl = 3
+tck_min_ps = 5000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-400B"
+cl = 4
+tck_min_ps = 5000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-400B"
+cl = 5
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-400B"
+cl = 6
+tck_min_ps = 0
+optional = true
+
+[[bin]]
+name = "DDR2-400C"
+grade = "DDR2-400"
+cl_trcd_trp = "4-4-4"
+tRCD_ps = 20000
+tRP_ps = 20000
+tRC_ps = 65000
+tRAS_ps = 45000
+src = "JESD79-2F 6 Table 41 (pp.78-79)"
+
+[[cl_cell]]
+bin = "DDR2-400C"
+cl = 2
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-400C"
+cl = 3
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-400C"
+cl = 4
+tck_min_ps = 5000
+optional = false
+
+[[cl_cell]]
+bin = "DDR2-400C"
+cl = 5
+tck_min_ps = 0
+optional = true
+
+[[cl_cell]]
+bin = "DDR2-400C"
+cl = 6
+tck_min_ps = 0
+optional = true
+

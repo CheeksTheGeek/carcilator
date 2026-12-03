@@ -290,6 +290,10 @@ pub struct Device {
     pub(crate) eye_total: (i64, i64),
     /// Debug trace of decoded commands (`enable_trace`).
     pub(crate) trace: Option<Vec<String>>,
+    /// Addendum state (`crate::addenda`): the supply voltage, the specification version that applies at it, the addendum violations.
+    pub(crate) supply_mv: Option<i64>,
+    pub(crate) active_std: crate::addenda::Standard,
+    pub(crate) add_viol: Vec<crate::addenda::AddViolation>,
 }
 
 impl Device {
@@ -369,6 +373,9 @@ impl Device {
             eye: None,
             eye_total: (0, 0),
             trace: None,
+            supply_mv: None,
+            active_std: cfg.options.standard,
+            add_viol: Vec::new(),
             cfg,
         };
         d.recompute_latency();

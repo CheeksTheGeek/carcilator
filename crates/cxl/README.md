@@ -13,10 +13,29 @@ independent. The specification text is licensed and is not committed; citations 
 | `msg` | CXL.cache / CXL.mem messages (field widths of Tables 4-7, 4-8, 4-14, 4-15) and their slot packing |
 | `flit68`, `ll`, `llchk`, `link68` | 68B flit (header, slot formats, all-data flits, control flits, CRC-16 1F053h, Protocol IDs), the CXL.cachemem link layer endpoint (packing with rollover, credits, initialisation, Acks, LLCRD forcing, Link Layer Retry with LRSM / RRSM), its checker, a back-to-back link |
 | `armux`, `amlink` | ARB/MUX: ALMPs, vLSMs (entry to Active, PM entry / refusal / abort, Status Synchronisation, L0p), Tables 5-2 / 5-3 / 5-4, a word-level framer, the checker |
+| `port`, `mon` | a complete port at the Flex Bus link interface (training, SDS, ARB/MUX, the link layers of the negotiated flit mode, a CXL.io TLP stream in 256B flits) for a host (Downstream) or a device (Upstream) role; the monitor that judges both directions with every checker below |
+| `cfg`, `iochk` | CXL.io: the configuration space of a CXL device (Type 1 / 2 / 3: the DVSEC for CXL Devices, the DVSEC for Flex Bus Port, the Register Locator, attribute behaviour RO / RWL / RW1CS / RWO / strobes) and the CXL.io checker |
+| `tl` | CXL.cache and CXL.mem transaction layers: opcode tables 3-20 to 3-53, request / response mapping, snoop ordering, BI, meta field rules |
+| `hdm` | the CXL.cachemem component register block (capability array, HDM Decoder Capability structure with the commit flow, Lock On Commit, interleave arithmetic of 9.13.1 with 3 / 6 / 12 way, DPA skip), the memory device registers with a mailbox (Identify Memory Device), and the checker |
+| `faults` | the named fault configurations of a port (used by the Carcilator fault runs and the port tests) |
 | `flit256`, `chk256`, `link256` | 256B flit (standard and Latency-Optimized): header, G / H / HS slot formats, CRD return field, Empty flits, a link layer endpoint, the checker |
 
 Tests: `negatives` (one scenario per rule, an exhaustive `match`: a rule without one cannot exist; each reports exactly its own ID), `limits` (timed and counted limits as
-at-limit / one-beyond pairs), `link68`, `link256`, `armux` (clean runs: zero violations), `catalogue` (gate on `docs/ref/cxl/rules.md` and the history).
+at-limit / one-beyond pairs), `maxmsg` (the per-flit and per-128B-group message maxima for every kind, generated from the format tables), `cleanflows` (legal runs that
+reach checks the negatives only exercise failing), `link68`, `link256`, `armux`, `port`, `io`, `tl`, `hdm` (clean runs: zero violations), `catalogue` (gates on
+`docs/ref/cxl/rules.md`, the history and the compliance map `compliance.tsv`). `tools/cxl/test.sh` runs everything, `tools/cxl/mutate.sh` the mutation run
+(`docs/ref/cxl/mutation.md`), `tools/cxl/run_all.sh` the Carcilator runs.
+
+## Carcilator runs (`crates/cxl-carc`, `rtl/cxl_ref`, `tools/cxl/run_all.sh`)
+
+The link interface is one 32-bit beat per clock per direction (`v`, `k`, `s`, `d`; kind 1 = ordered set block of 4 beats, 2 = 68B frame of 17 beats, 3 = 256B body of 61 beats).
+`cxl-carc` is a Carcilator foreign module that plays either role of the port model and runs a scenario program (`+CXL_PROG`): 0 link up, 1 CXL.mem reads, 2 the whole stack (enumeration
+with configuration TLPs, BAR assignment, component registers over memory TLPs, HDM decoder programming and commit, CXL.mem writes and reads through the decoders with the
+data checked, a mailbox command, CXL.cache flows), 3 CXL.mem through pre-programmed decoders. Two testbenches: Rust host + the SystemVerilog reference device `rtl/cxl_ref/cxl_dev.sv`
+(configurations `m68 s256 l256`: training, SDS, ARB/MUX in all three flit modes; `s256` also CXL.mem through two fixed HDM decoders, a second implementation of the interleave
+arithmetic and of the 256B slot formats) and the Rust model on both sides (`rr68 rr256 rrl256`: every layer, including CXL.io and the registers). `+CXL_FAULT_DN/UP=<name>` arms a
+named fault on one side, `+FAULT=n` an RTL fault; each fault run must end in `FAIL` with the rule IDs of exactly its rule (`tools/cxl/run_all.sh` compares the sets). `+CXL_CORRUPT_UP/DN=n`
+corrupts the n-th 68B frame (recovered by retry: a PASS run).
 
 ## KNOWN_GAPS
 
@@ -28,9 +47,16 @@ at-limit / one-beyond pairs), `link68`, `link256`, `armux` (clean runs: zero vio
    trailers (TRP / BEP byte-enable and extended-metadata slots), 68B multi-data-header slots on the transmit side, and IDE are not generated; the 68B checker accepts MDH.
 3. The PCIe LTSSM and the electrical layer are not modelled; link training is the Flex Bus alternate protocol negotiation in Configuration (modified TS1 / TS2 exchange) plus
    events for the states it touches. The Alternate Protocol Negotiation Status encodings 00b / 10b are defined here (01b "not supported" is the specification's).
-4. CXL.io in 68B Flit mode (PCIe framing tokens in the 512-bit payload, the PCIe data link layer) and the PM / power-state flows beyond the vLSM handshakes are out of this
-   crate's first item; see the later items.
+4. CXL.io in 68B Flit mode (PCIe framing tokens in the 512-bit payload, the PCIe data link layer) is not modelled: the CXL.io path (configuration space, MMIO, HDM programming)
+   runs in 256B flit modes, and the 68B runs carry CXL.cachemem only. The PM / power-state flows beyond the vLSM handshakes, CXL.io IDE, TSP, GPF, viral propagation, switches
+   (HBR / PBR, FM API), MLD and DOE are not modelled (see `docs/ref/cxl/compliance.md`: 159 of the 263 headings of chapter 14 are out of scope, each with its reason).
 5. Limits marked "defined here" in `rules.rs`: TIMEOUT 4096 flits, MAX_NUM_RETRY / MAX_NUM_PHY_REINIT 10 (suggested minimums by the specification), the LLCRD force window
    (8 flit times), the credit counter saturation (255), the Atomic wording of "defined here" for retry buffer size mapping (wrap value >= 21 for 22 entries).
 6. The revision history is evidence from one anchor phrase per rule: a rule whose wording was edited between revisions shows the revision of the new wording; errata and
    ECN documents are not searched.
+7. The RTL reference device has no CXL.io (its HDM decoders are fixed): CXL.io, the component registers, the mailbox and the CXL.cache agent run Rust <-> Rust. It implements training, ARB/MUX
+   in all flit modes and CXL.mem in standard 256B flit mode (not Latency-Optimized: slot 8 of that mode is not parsed).
+8. Link-layer retry is exercised by corrupting 68B frames after the link layers have initialised (frame index >= 8); the ALMP exchange and INIT.Param precede the retry domain of the
+   model and a corrupted ALMP is not recovered. 256B flits have no CRC in the model, so no 256B retry. `RT7 / RT8` (timeout, escalation) are checker-level negatives and at-limit
+   pairs, not on-wire Carcilator runs: the on-wire RT run is RT5 (RETRY.Ack echo) with a corrupted frame.
+9. Mutation: 10 equivalent mutants and 30 `:on` mutants of fail-only rules, each explained in `docs/ref/cxl/mutation.md`.

@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ddr5mod"
+description = "DDR5 module ecosystem: RCD (JESD82-511..516), data buffer (JESD82-521), SPD hub / SPD contents / sideband bus (JESD300-5, JESD400-5, JESD403-1), PMIC and thermal sensor, CKD, module integration"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+ddr5 = { path = "../ddr5" }
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/ddr5mod/mutate.sh): offsets one named limit of the checkers by an integer when
+# DDR5MOD_MUTATE names it. Off by default; never enable it in a normal build.
+mutation = []

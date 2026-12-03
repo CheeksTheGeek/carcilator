@@ -25,3 +25,4 @@ pub mod ioneg;
 pub mod tlneg;
 
 pub mod hdmneg;
+pub mod swneg;

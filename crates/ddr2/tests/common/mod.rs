@@ -152,9 +152,10 @@ impl Harness {
         cycle * self.tck
     }
 
-    fn eval_now(&mut self) {
+    /// Evaluate the device; the data it drives is recorded only at clock edges (its outputs change only there).
+    fn eval_now(&mut self, edge: bool) {
         let o = self.dev.eval(self.t, &self.p);
-        if o.dq_oe != 0 {
+        if edge && o.dq_oe != 0 {
             self.reads.push((self.t, o.dq));
         }
     }
@@ -189,11 +190,11 @@ impl Harness {
                 self.p.ck_c = Bits::known(0);
             }
             self.next_fall = !self.next_fall;
-            self.eval_now();
+            self.eval_now(true);
         }
         self.t = t;
         f(&mut self.p);
-        self.eval_now();
+        self.eval_now(false);
     }
 
     pub fn set_cke(&mut self, t: u64, v: bool) {

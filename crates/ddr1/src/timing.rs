@@ -180,7 +180,7 @@ impl Timings {
             return;
         }
         let tck = self.tck;
-        let (nck, ps, micro) = if s.kind == "paramk" { (s.delta, s.delta * tck, s.delta * 1_000_000) } else { (s.delta.signum(), s.delta, s.delta * 1_000_000 / tck) };
+        let (nck, ps, micro) = if s.kind == "paramk" { (s.delta, s.delta * tck, s.delta * 1_000_000) } else { (s.delta.signum(), s.delta, s.delta.signum() * ((s.delta.abs() * 1_000_000 + tck - 1) / tck)) };
         match s.name.as_str() {
             "tRCD" => self.trcd_ps += nck * tck,
             "tRP" => self.trp_ps += nck * tck,

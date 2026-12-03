@@ -7,8 +7,9 @@
 //! of the 1.4 catalogue (`HDMI-*`, `CEC-*`, `I2C-*`) are 1.4; `HDMI2-*` rules are 2.0; `HDMI21-*` rules are 2.1.
 
 /// An HDMI specification revision, ordered by age.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rev {
+    #[default]
     V14,
     V20,
     V21,
@@ -27,12 +28,6 @@ impl Rev {
     /// Does a checker held to `self` apply a rule that first appeared in `since`?
     pub fn applies(self, since: Rev) -> bool {
         self >= since
-    }
-}
-
-impl Default for Rev {
-    fn default() -> Rev {
-        Rev::V14
     }
 }
 

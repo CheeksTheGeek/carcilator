@@ -316,9 +316,9 @@ impl Descr {
         } else {
             let n0 = tmds::decode_terc4(raw[0]).map(|n| (n ^ mask4(lf[0])) & 0xF);
             ok &= matches!(n0, Some(n) if n & 0xC == 0xC);
-            for ch in 1..3 {
+            for (ch, &c) in raw.iter().enumerate().skip(1) {
                 ok &= dec(ch) == ISLAND_GUARD8;
-                self.track(ch, raw[ch]);
+                self.track(ch, c);
             }
             let n = n0.unwrap_or(0xC);
             item.tri = [tmds::island_guard_ch0(n & 1 != 0, n & 2 != 0), tmds::ISLAND_GUARD, tmds::ISLAND_GUARD];

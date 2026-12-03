@@ -57,7 +57,14 @@ fn host_side_rules() {
 
 #[test]
 fn stab02_rule_both_modes() {
-    all(&[RcdRule::I8], &[(Gen::R01, 416, true), (Gen::R01, 416, false)]);
+    // 500 ps in SDR mode puts a rising edge exactly on the end of tSTAB02 (25 us = 50000 cycles): the neg twin is 1 ps early
+    all(&[RcdRule::I8], &[(Gen::R01, 416, true), (Gen::R01, 416, false), (Gen::R01, 500, false)]);
+}
+
+#[test]
+fn pdex_rule_where_each_term_dominates() {
+    // tPDEX = max(16 nCK, 10 ns): at 500 ps the ns term (20 nCK, exact) dominates, at 303 ps it is 33.003 -> 34 nCK, at 1000 ps the nCK term
+    all(&[RcdRule::I12], &[(Gen::R01, 500, true), (Gen::R04, 303, true), (Gen::R01, 1000, true)]);
 }
 
 #[test]

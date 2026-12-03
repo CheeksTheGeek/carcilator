@@ -62,3 +62,16 @@ fn crc_kats() {
     assert_eq!(crc8(b"123456789"), 0xF4);
     assert!(t_bit(0x00) && !t_bit(0x01) && t_bit(0x03));
 }
+
+#[test]
+fn hub_write_recovery_window_is_ps_exact() {
+    use ddr5mod::sb::SbDev;
+    use ddr5mod::spd5118::{Hub, TWC_PS};
+    let mut h = Hub::new(0);
+    assert!(h.select(0, false));
+    h.wr(0, 0x80 | 0x07);
+    h.wr(0, 0x11);
+    h.stop(1000); // the write cycle starts at the STOP
+    assert!(!h.select(1000 + TWC_PS - 1, false), "one ps before the write cycle ends");
+    assert!(h.select(1000 + TWC_PS, false), "at the end of the write cycle");
+}

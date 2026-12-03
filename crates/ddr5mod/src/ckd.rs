@@ -98,8 +98,8 @@ impl Ckd {
             if let Some(prev) = self.last_rise {
                 let per = t - prev;
                 let any_on = (0..4).any(|i| self.rw00 & (0x10 << i) == 0);
-                if per > 0 && per < 4 * lim("ckd_pmax", 1000) && !reset && any_on && (per < lim("ckd_pmin", 217) || per > lim("ckd_pmax", 1000)) {
-                    self.findings.push(Fnd { rule: CkdRule::I2, t_ps: t, msg: format!("input clock period {per} ps outside 217 ~ 1000 ps (1000 ~ 4600 MHz)") });
+                if per > 0 && per < 4 * lim("ckd_pmax", 1000) && !reset && any_on && (per < lim("ckd_pmin", 218) || per > lim("ckd_pmax", 1000)) {
+                    self.findings.push(Fnd { rule: CkdRule::I2, t_ps: t, msg: format!("input clock period {per} ps outside 218 ~ 1000 ps (1000 ~ 4600 MHz)") });
                 }
             } else {
                 self.clk_since = Some(t);

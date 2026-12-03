@@ -18,3 +18,23 @@ fn output_rules_clean_and_faulted() {
         assert_eq!(run(r, Some(f), false), vec![r], "{} with {name}", r.id());
     }
 }
+
+#[test]
+fn clock_period_limits_are_ps_exact() {
+    use ddr5::Bits;
+    use ddr5mod::ckd::{Ckd, CkdIn};
+    let run = |per: i64| {
+        let mut c = Ckd::new(416);
+        let hi = |a: bool| CkdIn { dck: [Bits::bit(a), Bits::bit(false), Bits::bit(false), Bits::bit(false)], drst_n: Bits::bit(true) };
+        for k in 0..4 {
+            c.eval(1000 + k * per, &hi(true));
+            c.eval(1000 + k * per + per / 2, &hi(false));
+        }
+        c.take_findings().len()
+    };
+    // 1000 MHz (1000 ps) and 4600 MHz (217.39 ps -> 218 ps is the first period at or below 4600 MHz)
+    assert_eq!(run(1000), 0);
+    assert_eq!(run(1001), 3);
+    assert_eq!(run(218), 0);
+    assert_eq!(run(217), 3);
+}

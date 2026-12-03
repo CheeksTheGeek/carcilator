@@ -169,8 +169,13 @@ pub fn build(rule: RcdRule, kind: &str, rev: Gen, tck: i64, ddr: bool) -> Option
                     k0 += 1;
                 }
             }
-            let k = if neg { k0 - 1 } else { k0 };
+            // when a rising edge sits exactly on `until`, the neg twin moves that edge 1 ps early; otherwise the cycle before it is used
+            let exact = h.rise_of(k0) == until;
+            let k = if neg && !exact { k0 - 1 } else { k0 };
             h.idle(k - h.cyc);
+            if neg && exact {
+                h.next_rise -= 1;
+            }
             h.nop(0, 1);
             h.idle(50);
             mk(h, None, neg.then_some(rule))

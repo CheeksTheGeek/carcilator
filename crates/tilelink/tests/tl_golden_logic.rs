@@ -174,6 +174,10 @@ fn flush_check_compares_memory_and_directory_with_the_golden_and_the_clients_rep
     g.store(1, 2, 0xdef);
     let e = g.flush_check(3, &mem, &dir_n);
     assert_eq!(e, vec![format!("line 1: memory word 2 = {:#x}, golden 0xdef with no dirty copy", init_word(1, 2))]);
+    // word 0 alone differs: it is the first word compared
+    let g0 = Golden::new(1, 1);
+    g0.store(0, 0, 0x55);
+    assert_eq!(g0.flush_check(1, &mem, &dir_n), vec![format!("line 0: memory word 0 = {:#x}, golden 0x55 with no dirty copy", init_word(0, 0))]);
     // a dirty copy reported by a client: the memory may differ
     let mut l = g.line(1);
     l[0] = l[0];

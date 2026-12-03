@@ -553,12 +553,12 @@ fn hierarchy_flush_check_covers_every_hub_line_and_client() {
         assert!(r.clean());
         let dirty: Vec<usize> = (0..4).filter(|&l| (0..3).any(|c| s.caches[c].dirty(l))).collect();
         let clean_held: Vec<usize> = (0..4).filter(|&l| (0..3).any(|c| s.caches[c].perm(l) == Perm::B) && !dirty.contains(&l)).collect();
-        if !dirty.is_empty() && !clean_held.is_empty() && dirty.iter().any(|l| *l >= 2) && clean_held.iter().any(|l| *l >= 2) {
+        if dirty.contains(&0) && dirty.iter().any(|l| *l >= 2) && clean_held.iter().any(|l| *l < 2) && clean_held.iter().any(|l| *l >= 2) {
             found = Some((s, dirty, clean_held));
             break;
         }
     }
-    let (s, dirty, clean_held) = found.expect("a seed with a dirty and a Branch-held block in the second hub");
+    let (s, dirty, clean_held) = found.expect("a seed with a dirty block 0, a dirty block of the second hub and Branch-held blocks in both hubs");
     assert!(s.flush_check().is_empty());
     for &l in &dirty {
         let was = s.golden.word(l, 2);

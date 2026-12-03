@@ -144,6 +144,11 @@ impl Stream2Rx {
         self.buf.extend(data.iter().copied());
     }
 
+    /// Is the stream in its middle: bytes of a flit are buffered or the last 256B boundary is not reached (false after a PDS token and before the first flit)?
+    pub fn mid_stream(&self) -> bool {
+        !self.buf.is_empty() || self.off != 0
+    }
+
     /// Forget a partial flit: "the Adapter must discard any partially received 68B Flits after state change" (3.3.2.1, Retrain).
     pub fn clear(&mut self) {
         self.buf.clear();

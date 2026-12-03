@@ -183,11 +183,10 @@ struct Side {
     acked: u8,
     replay_next: Option<u8>,
     nak_wait: Option<(u8, u32)>,
-    /// Format 2 deframer, Format 1 word reassembly, whether the last thing on the Format 2 stream was a PDS token.
+    /// Format 2 deframer, Format 1 word reassembly.
     r2: Stream2Rx,
     raw_buf: Vec<u8>,
     raw_n: u64,
-    after_pds: bool,
     /// PM: the PM request of this module not yet answered (kind, tick), the PM response it sent / received, the tick of the last PMNAK it received.
     pm_req: Option<(u8, u64)>,
     pm_rsp_sent: bool,
@@ -259,7 +258,6 @@ impl Side {
             r2: Stream2Rx::new(true),
             raw_buf: Vec::new(),
             raw_n: 0,
-            after_pds: true,
             pm_req: None,
             pm_rsp_sent: false,
             pm_rsp_rx: false,
@@ -437,7 +435,6 @@ impl Checker {
                 s.r2.clear();
                 s.raw_buf.clear();
                 s.raw_n = 0;
-                s.after_pds = true;
                 s.adv = None;
                 s.fin = None;
             }
@@ -472,7 +469,6 @@ impl Checker {
                 s.chunks.clear();
                 s.r2.clear();
                 s.raw_buf.clear();
-                s.after_pds = true;
             }
             if st == S_TRAINERROR {
                 // keep te_hs for the check above; cleared on RESET
@@ -1146,9 +1142,8 @@ impl Checker {
             vs.push((Rule::TrValid, format!("module {i}: data lanes not low during VALTRAIN")));
         }
         // a pause in the middle of a 68B data stream (3.3.2.1: lp_valid is not de-asserted before the PDS token and its padding are through)
-        if st == S_ACTIVE && self.flit_mode && s.frame.is_none() && !s.after_pds && d2d::fmt_of(s.fin.unwrap_or(0)) == 2 && s.edges_after_frame == lim_ui("f2_idle_ui", 16) {
+        if st == S_ACTIVE && self.flit_mode && s.frame.is_none() && s.r2.mid_stream() && d2d::fmt_of(s.fin.unwrap_or(0)) == 2 && s.edges_after_frame == lim_ui("f2_idle_ui", 16) {
             vs.push((Rule::PdsIdle, format!("module {i}: no data for {} UI in the middle of a 68B stream", s.edges_after_frame)));
-            s.after_pds = true;
         }
         if !in_frame {
             return;
@@ -1283,7 +1278,6 @@ impl Checker {
                     self.flits += 1;
                     self.f2_flits += 1;
                     self.flit2(i, &f, off_flit);
-                    self.s[i].after_pds = false;
                 }
                 Ev2::Pds { hdr, body, .. } => {
                     self.pds_tokens += 1;
@@ -1300,7 +1294,6 @@ impl Checker {
                         PdsBody::NonZero => self.report(Rule::PdsZero, format!("module {i}: nonzero byte in a PDS token")),
                         PdsBody::Zero => {}
                     }
-                    self.s[i].after_pds = true;
                 }
             }
         }

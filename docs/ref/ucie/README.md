@@ -101,7 +101,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 5. Runs
 
-`tools/ucie/run_all.sh` builds 8 testbenches and runs 100 runs (64 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
+`tools/ucie/run_all.sh` builds 8 testbenches and runs 99 runs (64 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
 
 * `quick`: the reference module trains with the Rust die (sideband init, MBINIT, MBTRAIN, LINKINIT, ACTIVE), parameter exchange and FDI bring-up, then 200 payload flits each way;
   a run with bit errors injected on the line in both directions (CRC errors, Naks, replays, no data lost); the fault runs of the module (section 6 table).

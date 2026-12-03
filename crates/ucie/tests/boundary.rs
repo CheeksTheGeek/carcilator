@@ -142,8 +142,10 @@ fn pl_trdy_in_linkerror_only_during_the_stall_handshake() {
     assert_eq!(run(true, true), vec!["UC-RD4"]);
 }
 
-/// The 68B stream is not paused in its middle (3.3.2.1): the transmitter withholds the PDS for `ticks` ticks; the PHY's block queue drains first, so the gap on the pins is shorter
-/// than `ticks`. The checker's limit is 16 UI (defined here): `PDS_GAP_OK_TICKS` is the longest withholding that leaves a gap of at most 16 UI, one tick more is UC-AD15.
+/// The 68B stream is not paused in its middle (3.3.2.1): the transmitter withholds the PDS for `ticks` ticks; the PHY's block queue drains first and Valid frames stay on the
+/// 8 UI grid (UC-MB1), so a withholding of up to `PDS_GAP_OK_TICKS` ticks leaves a gap of 8 UI on the pins at most and one tick more a gap of 16 UI. The checker reports a gap of
+/// at least 16 UI (defined here): the limit is observable only above 16 (a limit of 9 .. 16 reports the same gaps, because gaps come in multiples of 8 UI), which the +1 mutant of
+/// `f2_idle_ui` shows; the -1 mutant is an equivalent mutant (mutation-report.md).
 fn nopds_run(ticks: u64) -> Vec<&'static str> {
     use ucie::d2d::{Adapter, F2Flt};
     let (a, b) = cfgs(Geometry::STD16);
@@ -160,7 +162,7 @@ const PDS_GAP_OK_TICKS: u64 = 111;
 #[test]
 fn a_gap_in_a_68b_stream_is_allowed_up_to_16_ui() {
     assert_eq!(nopds_run(10), Vec::<&str>::new());
-    // the offset between the withholding and the gap on the pins (the PHY queue and the pipeline) was calibrated: 111 ticks leave exactly 16 UI
+    // calibrated: 111 ticks of withholding leave a gap of 8 UI on the pins, 112 ticks a gap of 16 UI
     assert_eq!(nopds_run(PDS_GAP_OK_TICKS), Vec::<&str>::new());
     assert_eq!(nopds_run(PDS_GAP_OK_TICKS + 1), vec!["UC-AD15"]);
 }

@@ -208,7 +208,7 @@ RUNS=(
   "rr68|PASS|+CXL_PROG=1 +CXL_IDE=skid +CXL_IDE_REFRESH=20|reads>=48"
   "rr68|PASS|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_IDE=contain|cfg>=30,mem_wr>=13,mem_rd>=18,mailbox>=1"
   "rr68|FAIL:CXL-ID1|+CXL_PROG=1 +CXL_IDE=contain +CXL_FAULT_UP=ide_bad_mac"
-  "rr68|FAIL:CXL-ID1|+CXL_PROG=1 +CXL_IDE=skid +CXL_FAULT_UP=ide_bad_mac"
+  "rr68|FAIL:CXL-ID1|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_IDE=skid +CXL_FAULT_UP=ide_bad_mac"
   "rr68|FAIL:CXL-ID2|+CXL_PROG=1 +CXL_IDE=contain +CXL_FAULT_UP=ide_empty_tmac"
   "rr68|FAIL:CXL-ID3|+CXL_PROG=1 +CXL_IDE=contain +CXL_FAULT_UP=ide_late_mac"
   "rr68|FAIL:CXL-ID4|+CXL_PROG=1 +CXL_IDE=contain +CXL_IDE_REFRESH=20 +CXL_FAULT_UP=ide_no_idle"

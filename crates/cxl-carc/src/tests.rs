@@ -15,9 +15,17 @@ pub fn run(prog: u32, pcie_flit: bool, fault_dn: &str, fault_up: &str, cycles: u
 /// `run` with a seed and with the n-th 68B cachemem frame the host sends / receives corrupted.
 #[allow(clippy::too_many_arguments)]
 pub fn run_c(seed: u64, prog: u32, pcie_flit: bool, fault_dn: &str, fault_up: &str, cycles: u64, corrupt_dn: &[u64], corrupt_up: &[u64]) -> (bool, bool, Vec<&'static str>, String) {
+    run_i(seed, prog, pcie_flit, fault_dn, fault_up, cycles, corrupt_dn, corrupt_up, None)
+}
+
+/// `run_c` with Link IDE for CXL.cachemem on both ends.
+#[allow(clippy::too_many_arguments)]
+pub fn run_i(seed: u64, prog: u32, pcie_flit: bool, fault_dn: &str, fault_up: &str, cycles: u64, corrupt_dn: &[u64], corrupt_up: &[u64], ide: Option<cxl::ide::IdeMode>) -> (bool, bool, Vec<&'static str>, String) {
     let caps = bits::IO | bits::MEM | bits::CACHE | bits::CXL68;
     let ctx = Ctx { pcie_flit, ..Ctx::default() };
     let mut cfgs = [PortCfg::new(Dir::Dn, caps, ctx), PortCfg::new(Dir::Up, caps, ctx)];
+    cfgs[0].ide = ide;
+    cfgs[1].ide = ide;
     let mut scen = [Scenario::new(prog, seed), Scenario::new(prog, seed)];
     let names = [fault_dn, fault_up];
     for i in 0..2 {
@@ -75,6 +83,17 @@ fn stack_clean_for_type_1_and_type_3() {
 fn stack_clean_in_68b_for_type_3() {
     let (fin, ok, ids, st) = run(2, false, "devtype_3", "devtype_3", 2_500_000);
     assert!(fin && ok && ids.is_empty(), "finished {fin} ok {ok} ids {ids:?} {st}");
+}
+
+/// Link IDE on a whole stack run (the Carcilator `rr68` IDE runs, in process): the mirror in the monitor and the receiving port agree with the transmitter.
+#[test]
+fn stack_clean_with_link_ide() {
+    for mode in [cxl::ide::IdeMode::Containment, cxl::ide::IdeMode::Skid] {
+        for prog in [1, 2] {
+            let (fin, ok, ids, st) = run_i(1, prog, false, if prog == 2 { "devtype_3" } else { "" }, if prog == 2 { "devtype_3" } else { "" }, 2_500_000, &[], &[], Some(mode));
+            assert!(fin && ok && ids.is_empty(), "{mode:?} prog {prog}: finished {fin} ok {ok} ids {ids:?} {st}");
+        }
+    }
 }
 
 #[test]

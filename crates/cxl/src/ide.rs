@@ -187,7 +187,8 @@ impl IdeTx {
 
     /// Early MAC termination (11.3.6): the MAC of the truncated epoch (fewer than N flits) for an IDE.TMAC flit.
     pub fn truncate(&mut self) -> Option<[u8; 12]> {
-        if self.ep.n == 0 || self.ep.n >= self.mode.n() {
+        // a finished epoch's MAC goes first: the MACs are consumed in epoch order
+        if self.ep.n == 0 || self.ep.n >= self.mode.n() || !self.macs.is_empty() {
             return None;
         }
         if self.f.late_mac.is_some_and(|n| self.n_epochs >= n) {

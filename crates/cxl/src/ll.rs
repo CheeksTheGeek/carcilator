@@ -524,6 +524,10 @@ impl Ll {
                 if let Some(mac) = ide.truncate() {
                     return Some(self.retryable_ctl(Ctl::new(CtlKind::Ide(crate::ide::SUB_TMAC, mac))));
                 }
+                if ide.mac_pending() {
+                    // the MAC of the finished epoch goes out first (in a flit of the protocol stream)
+                    return None;
+                }
             }
             self.ide_refresh_req = false;
             let ide = self.ide_tx.as_mut()?;

@@ -362,3 +362,84 @@ fn the_cl0s_exit_lfps_is_whole_cycles_and_the_late_defect_adds_5_us() {
     let extra = (late - clean) * U;
     assert!(extra >= 5 * US - 40 * NS && extra <= 5 * US + 80 * NS, "{extra} ps");
 }
+
+// ---- the Port's own warm-up, response and watchdog times at Gen 4 -----------------------------------------------------------------------------------------------
+
+#[test]
+fn a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    for (cl2, w) in [(false, 10 * US), (true, 100 * US)] {
+        let mut p = clx_pair(cl2, cl2);
+        p.a.cfg.clx_exit_delay = Some(80 * US);
+        let starts: Rc<RefCell<(bool, Vec<u64>)>> = Rc::new(RefCell::new((false, Vec::new())));
+        let s2 = starts.clone();
+        p.tap = Some(Box::new(move |t, d, pins| {
+            if d == 1 {
+                let mut s = s2.borrow_mut();
+                let on = pins.lane[0].kind == Kind::Lfps;
+                if on && !s.0 {
+                    s.1.push(t);
+                }
+                s.0 = on;
+            }
+        }));
+        assert!(p.run_until(|p| log_time(&p.b, "CLx exit (LFPS)").is_some() && starts.borrow().1.iter().any(|&t| t > log_time(&p.b, "CLx exit (LFPS)").unwrap()), 20 * MS), "{}", p.dump());
+        let tx = log_time(&p.b, "CLx exit (LFPS)").unwrap();
+        let first = *starts.borrow().1.iter().find(|&&t| t > tx).unwrap();
+        assert!(first - tx >= w && first - tx <= w + 2 * U, "CL2 {cl2}: {} ps", first - tx);
+    }
+}
+
+#[test]
+fn a_slow_cl0s_responder_answers_20_us_late() {
+    let burst = |fb: u32| {
+        let mut p = common::gen4_lp(Some(20 * US), Some(0), None, 0, fb);
+        assert!(p.run_until(|p| log_time(&p.a, "CL0s exit: TS1").is_some(), 14 * MS), "{}", p.dump());
+        log_time(&p.a, "CL0s exit: TS1").unwrap() - log_time(&p.a, "CL0s exit: LFPS").unwrap()
+    };
+    let clean = burst(0);
+    let slow = burst(fault::X0S_RESP_SLOW);
+    let extra = slow - clean;
+    // the Phase 00t that the clean responder sends within 0.5 us of the LFPS comes 20 us after the LFPS instead
+    assert!(extra >= 19 * US && extra <= 19_900 * NS, "{extra} ps");
+}
+
+#[test]
+fn the_gen_4_exit_watchdog_runs_the_recovery_after_the_training_error_time_or_disconnects_after_tabort2() {
+    // A exits CL1 / CL2 by itself; B's fault `fb` stalls its side of the exit, so A's watchdog is the one that runs
+    let stalled = |recovery: bool, fa: u32, fb: u32, run: u64| {
+        let (mut a, mut b) = g4_cfgs(20);
+        for c in [&mut a, &mut b] {
+            c.ll.cl1_enable = true;
+            c.ll.cl2_enable = true;
+            c.ll.enable_gen4_recovery = recovery;
+        }
+        a.clx_delay = Some(20 * US);
+        b.clx_delay = Some(25 * US);
+        a.clx_exit_delay = Some(80 * US);
+        a.fault = fa;
+        b.fault = fb;
+        let mut p = Pair::new(a, b);
+        p.run_until(|p| p.a.disconnects > 0 || log_time(&p.a, "Link Recovery initiated (exit timeout)").is_some(), run);
+        p
+    };
+    // an exit that works is never cut by either watchdog
+    let ok = stalled(false, 0, 0, 14 * MS);
+    assert_eq!(ok.a.disconnects + ok.b.disconnects, 0, "{}", ok.dump());
+    // recovery enabled: A starts the Link Recovery tTrainingError after the exit began (490 us; the defect TE_EARLY: 300 us)
+    for (fa, want) in [(0u32, 490 * US), (fault::TE_EARLY, 300 * US)] {
+        let p = stalled(true, fa, fault::EXIT_STALL, 14 * MS);
+        let t_exit = log_time(&p.a, "CLx exit (internal)").unwrap();
+        let t_rec = log_time(&p.a, "Link Recovery initiated (exit timeout)").expect(&p.dump());
+        assert!(t_rec - t_exit >= want && t_rec - t_exit <= want + 2 * U, "fault {fa}: {} ps", t_rec - t_exit);
+    }
+    // recovery disabled: tTrainingAbort2 (100 ms, 5 ms at time scale 20) ends in a Disconnect; the defect NO_ABORT never disconnects
+    let d = stalled(false, 0, fault::EXIT_STALL, 14 * MS);
+    assert!(d.a.disconnects > 0, "{}", d.dump());
+    let t_exit = log_time(&d.a, "CLx exit (internal)").unwrap();
+    let t_abort = log_time(&d.a, "tTrainingAbort2 expired").unwrap();
+    assert!(t_abort - t_exit >= 5 * MS && t_abort - t_exit <= 5 * MS + 2 * U, "{} ps", t_abort - t_exit);
+    let n = stalled(false, fault::NO_ABORT, fault::EXIT_STALL, 14 * MS);
+    assert_eq!(n.a.disconnects, 0);
+}

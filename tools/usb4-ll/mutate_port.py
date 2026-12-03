@@ -121,13 +121,13 @@ def main():
     ap.add_argument("--full", action="store_true", help="stage 2 runs the whole suite (default: every test binary that instantiates a Port)")
     ap.add_argument("--resume", help="a previous out.tsv: skip its KILLED / CFAIL rows (rerun the rest: SURVIVED, TIMEOUT and never run)")
     ap.add_argument("--new-only", help="a previous out.tsv: skip every mutant that has a row in it (run only what it never ran)")
-    ap.add_argument("--only", help="a previous out.tsv: rerun only its SURVIVED / TIMEOUT rows")
+    ap.add_argument("--only", help="a previous out.tsv: rerun only its SURVIVED / SURVIVED1 / TIMEOUT rows")
     a = ap.parse_args()
     allm = []
     for f in a.files:
         allm += gen(f)
     if a.only:
-        keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[3:4] in (["SURVIVED"], ["TIMEOUT"])}
+        keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[3:4] in (["SURVIVED"], ["TIMEOUT"], ["SURVIVED1"])}
         allm = [m for m in allm if m[0] in keep]
     if a.new_only:
         seen = {l.split("\t")[0] for l in open(a.new_only)}

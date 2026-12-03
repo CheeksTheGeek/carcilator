@@ -37,12 +37,19 @@ PKG = {
 }
 # files whose mutants need fewer test binaries than the package default (the others never link the module)
 FILE_FAST = {
-    "crates/avalon/src/mm/host.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
-    "crates/avalon/src/mm/agent.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
-    "crates/avalon/src/mm/check.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
-    "crates/avalon/src/mm/mod.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
-    "crates/avalon/src/mm/harness.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_chk --test av_rules",
-    "crates/amba/src/chi_fabric.rs": "--lib --test chi_pins --test chi_system --test chi_rules",
+    "crates/avalon/src/mm/host.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_mm3 --test av_logic_mm4 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/agent.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_mm3 --test av_logic_mm4 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/check.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_mm3 --test av_logic_mm4 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/mod.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_mm3 --test av_logic_mm4 --test av_logic_chk --test av_rules",
+    "crates/avalon/src/mm/harness.rs": "--lib --test av_models --test av_logic --test av_logic_mm --test av_logic_mm2 --test av_logic_mm3 --test av_logic_mm4 --test av_logic_chk --test av_rules",
+    "crates/amba/src/chi_fabric.rs": "--lib --test chi_rni_logic --test chi_pins --test chi_system --test chi_rules",
+    # the monitors
+    "crates/amba/src/check.rs": "--lib --test check_rules --test models --test bridges --test bridge_logic --test bridge_logic_lite --test bridge_logic_axiahb --test ace_rules --test ahb_models",
+    "crates/amba/src/ahb/check.rs": "--lib --test ahb_rules --test ahb_models --test ahb_ic_logic --test ahb_addr --test ahb_addr_exact --test bridge_logic --test bridge_logic_axiahb --test bridges",
+    "crates/amba/src/apb.rs": "--lib --test apb_rules --test apb_models --test bridge_logic --test bridge_logic_lite --test bridges",
+    "crates/amba/src/stream.rs": "--lib --test stream_tests",
+    "crates/tilelink/src/check.rs": "--lib --test tl_rules --test tl_models --test tl_bridges --test tl_net --test tl_uncached --test tl_logic_a --test tl_logic_b",
+    "crates/wishbone/src/check.rs": "--lib --test wb_rules --test wb_models --test wb_logic_w2a --test wb_logic_a2w --test wb_logic_x --test wb_intercon",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
 }
@@ -62,6 +69,25 @@ FILES = {
     "crates/avalon/src/mm/mod.rs": "avalon",
     "crates/avalon/src/mm/harness.rs": "avalon",
     "crates/amba/src/chi_fabric.rs": "amba",
+    # the monitors (the rule-raising code and the state it keeps): see docs/ref/bridges/mutation-report.md
+    "crates/amba/src/check.rs": "amba",
+    "crates/amba/src/ahb/check.rs": "amba",
+    "crates/amba/src/apb.rs": "amba",
+    "crates/amba/src/stream.rs": "amba",
+    "crates/tilelink/src/check.rs": "tilelink",
+    "crates/wishbone/src/check.rs": "wishbone",
+}
+# files that hold a monitor next to models: only the 1-based line range of the monitor is mutated
+RANGES = {
+    "crates/amba/src/apb.rs": (205, 380),
+    "crates/amba/src/stream.rs": (181, 296),
+}
+# packages whose tests also judge a mutant of a monitor (the monitors are used by the bridges and models of the other crates): the second, full pass runs them
+EXTRA_PKGS = {
+    "crates/amba/src/check.rs": ["wishbone", "avalon", "tilelink"],
+    "crates/amba/src/ahb/check.rs": [],
+    "crates/amba/src/apb.rs": [],
+    "crates/amba/src/stream.rs": [],
 }
 
 SKIP = re.compile(r"^\s*(//|#\[|use |pub use |mod |assert|debug_assert|panic!|unreachable!|println!|eprintln!|write!|writeln!|format!)")
@@ -88,8 +114,11 @@ def gen_file(path):
             end = i; break
     out = []
     in_doc_struct = False
+    lo, hi = RANGES.get(path, (1, 10**9))
     for i in range(end):
         raw = lines[i]
+        if not lo <= i + 1 <= hi:
+            continue
         if not raw.strip() or SKIP.match(raw):
             continue
         msk = mask_strings(raw)
@@ -210,11 +239,14 @@ def main():
         core = cores[w % len(cores)]
         pk = {FILES[f] for f in a.files}  # baseline of the packages whose files are being mutated
         base = ["taskset", "-c", core, "prlimit", "--as=8589934592", "cargo", "test", "-j4", "--release"]  # every mutant process under an 8 GB address-space cap
-        sel = lambda f: ["-p", FILES[f]] + ([] if a.full else (FILE_FAST.get(f) or PKG[FILES[f]]).split())
-        for p in sorted(pk):
-            rc, out, _ = run(base + ["-p", p] + ([] if a.full else PKG[p].split()), d, env, 3600)
+        def sel(f):
+            if a.full:  # every binary of the package of the file and of the packages that use it
+                return sum([["-p", q] for q in [FILES[f]] + EXTRA_PKGS.get(f, [])], [])
+            return ["-p", FILES[f]] + (FILE_FAST.get(f) or PKG[FILES[f]]).split()
+        for sl in sorted({tuple(sel(f)) for f in a.files}):  # baseline of every distinct judging set
+            rc, out, _ = run(base + list(sl), d, env, 3600)
             if rc != 0:
-                print(f"worker {w}: baseline of {p} FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
+                print(f"worker {w}: baseline of {' '.join(sl)} FAILED\n{out[-3000:]}", file=sys.stderr); os._exit(2)
         while True:
             with qlock:
                 if not q: return

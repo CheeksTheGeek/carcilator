@@ -585,6 +585,11 @@ impl Checker {
                     None => self.expect_no_reply = true,
                     Some(req) => {
                         self.check_req(&req);
+                        // TRAINING_PATTERN_SET written to 00h: the source switches to the idle pattern as soon as the reply arrives, which is before the reply burst reaches this checker,
+                        // so the receiver learns that the training pattern is over from the request
+                        if req.is_native() && req.is_write() && req.addr == 0x102 && let Some(&b) = req.data.first() {
+                            self.rx.train_over = b & 0xf == 0;
+                        }
                         self.pwr.request(&req, b.start);
                         self.drain_pwr();
                         self.pending = Some((req, b.start, b.end));

@@ -37,7 +37,7 @@ module tb;
     .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en), .pwr_v(pwr_v), .done(done), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .tmds_en(tmds_en), .tmds_ref(tmds_ref), .tmds_khz(32'd0), .aux_i(aux_i), .aux_ie(aux_ie),
     .ca_det_mv(ca_det_mv), .scl_i(scl_i), .sda_i(sda_i), .pin13(pin13), .pin14(pin14));
 
-  dp_dm dut (
+  dp_dm #(.TMDS_KHZ(0)) dut (
     .clk(clk), .role(role), .fault(fault), .ca_det_mv(ca_det_mv), .scl_i(scl_i), .sda_i(sda_i), .pin13(pin13), .pin14(pin14), .aux_i(aux_i), .aux_ie(aux_ie), .scl_lo(scl_lo), .sda_lo(sda_lo), .ddc_en(ddc_en), .aux_en(aux_en),
     .mode(mode), .mode_v(mode_v), .pwr_mv(pwr_mv), .pull_mv(pull_mv), .term_mv(term_mv), .cap_pf(cap_pf), .lane_map(lane_map), .aux_map(aux_map), .hpd(hpd), .pwr_en(pwr_en),
     .pwr_v(pwr_v), .auxs_o(auxs_o), .auxs_oe(auxs_oe), .tmds_en(tmds_en), .tmds_ref(tmds_ref), .done(done));

@@ -99,6 +99,26 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   Flit Mode an L2 exit (`+UCIE_CXL=2 +UCIE_PM=3`, `tests/cxl_pm.rs`) costs a burst of CRC errors and replays at the restart of the byte stream (the first deframer window is shifted by a
   few bytes; the cause was not found); the Rust-to-Rust link recovers with no rule violation, but the Carcilator run with the SV module hits the watchdog, so only L1 is run for CXL 68B
   (`+UCIE_CXL=2 +UCIE_PM=1`). CXL 256B across L1 and L2 is clean.
+* **Management Transport** (item 5 of round 3; UCIe 4.0 8.1, 8.2, 7.1.2.4, 7.1.2.5; `mpg.rs`, `mgchk.rs`): the Management Port Gateway as a transport independent engine
+  (`Mpg`) and two transports. *Formats*: the sideband Management Port Messages (opcodes 10111b without and 11000b with data, srcid 011b, dstid 111b; msgcode 01h Capabilities, 02h Credit Return, 03h
+  Init Done, 01h Encapsulated MTP; header bit positions read from Figures 7-5 .. 7-10 on the rendered pages 323 .. 325: opcode [4:0], length [13:6], msgcode [21:14], vc [24:22], resp [25],
+  rxqid DW1[0], Credit Return fields cr_ret_a / b [23:14] / [13:4] of DW1 and the VC / resp fields in DW0; Data Parity over all payload QWORDs, at most 8 QWORDs per MPM, 8.2.5.1.2) and the
+  mainband MPM header (Figures 8-37 .. 8-42), the NOP QWORD and the Credit Return DWORD CRD of Figure 8-54 (page 423: rxqid [0], cr_ret_b [11:2], vc_b [14:12], resp_b [15], cr_ret_a [27:18],
+  vc_a [30:28], resp_a [31]). *Gateway*: initialization phase (Capabilities with NumVC and Port ID once, then credit returns for every enabled VC x response type, MIN{NumVC} + 1 VCs, then Init
+  Done), credits in QWORDs per VC and response type (the stub advertises 12; "minimum three"), a stub MTP source / sink (`mtp_qword`, defined here) that sends only with credits and a receive
+  queue that returns credits `drain` ticks after an MTP arrived, the credits of an Encapsulated MTP are its MPM payload QWORDs (defined here; the MPM header QWORD is not stored). *Mainband*:
+  bit 31 "Management Transport Protocol" of the Adapter capabilities (`FIN_MGMT`, both advertise it; Formats 3 .. 6 only, with Format 1 / 2 the protocol is disabled, 8.2.5.2.3), Management flits
+  (flit type 10b, protocol identifier 01b; layouts of Figures 3-16, 3-19, 3-22, 3-26 in `flit256::Class::Mgmt`, 29 QWORD slots in Formats 3 .. 5 and 30 in Format 6, MPMs start at QWORD slots,
+  every other slot is a NOP QWORD, CRD at 238 / 238 / 240 / 250), Management flits alternate with other flits and go through the Tx Retry buffer with sequence numbers like payload flits, the
+  gateway starts when FDI goes from Reset to Active. *Sideband*: the MPMs are sideband packets (`Phy::push_sideband_mpm`, `Phy::mpm_in`); **the SBFE / SFES negotiation of MBINIT.PARAM and
+  SB_MGMT_UP are not modelled**: the harness declares the path negotiated (`Adapter::with_sb_mgmt`, `Checker::sb_mgmt`, `+UCIE_SBMGMT=<vcs>`), the initialization runs when the RDI is Active, not in
+  MBINIT.PARAM, and rule UC-MT1 (an MPM without that declaration) is the negative of the missing negotiation. *Rules*: UC-MG1 (message format, reserved bits, NOP fill, CRD reserved bits),
+  UC-MG2 (initialization order: Capabilities first and once, credit returns before Init Done, a zero CRD in the Capabilities flit, MTPs after the partner's Init Done), UC-MG3 (credits cover the
+  payload QWORDs; 3FFh infinite credits only during initialization), UC-MG4 (VC below MIN{NumVC} + 1, RxQ-ID 0), UC-MT1 / UC-MT2 as above; the checker judges the first transmission of a Management
+  flit only (a replay repeats its messages). The SV module does not implement Management Transport (it never advertises bit 31); the runs are Rust-to-Rust (`SELF=1`, config `mgmt`: 18 runs, 10
+  fault runs on the gateway of die B: `+UCIE_MGFAULT=` / `+UCIE_SBFAULT=` init, overdraw, badvc, reserved, infinite). Not modelled: segmentation (the s / p bits), several RxQ-IDs (two stacks or modules),
+  vendor-defined gateway messages, the PM messages of the sideband path, the Heartbeat timeout, the MTP contents of 8.1 (the stub MTP is opaque QWORDs with its own pattern). Found on the way:
+  the PHY and the checker treated the data word of a sideband message as a header when its low bits looked like an MPM opcode.
 * **Retry** (3.8): 8-bit sequence numbers 1..255 (0 reserved), Explicit Sequence Number in payload flits, Ack / Nak in NOP flits (Nak carries N-1, 255 for N = 1), retry buffer of 64
   flits, replay on Nak and on a replay timeout, duplicate / gap discard. **Sequence Number Handshake Phase** (item 1 of round 3; UCIe 4.0 3.8 and 10.2.8 say the phase is performed "as with
   PCIe" at every FDI Active entry, PCIe Base 6.0 4.2.3.4.2.1.2 defines it): after FDI Active (the first time and after every return of the RDI from Retrain, so after an L1 exit and after

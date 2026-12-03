@@ -30,8 +30,8 @@ module tb;
     if (SELF == 0) rst_n = 1'b1;
   end
 
-  wire        d_sb_d, d_sb_ck, d_vld, d_ckp, d_ckn, d_trk, d_data_oe, d_vld_oe, d_ck_oe, d_trk_oe;
-  wire [15:0] d_data;
+  wire        d_sb_d, d_sb_ck, d_vld, d_ckp, d_ckn, d_trk, d_vld_oe, d_ck_oe, d_trk_oe;
+  wire [15:0] d_data, d_data_oe;
   wire [7:0]  d_state;
   wire [31:0] d_btx, d_brx, d_bbad, d_crc, d_rep, d_ftx;
   wire [23:0] d_ifc;

@@ -17,6 +17,8 @@ pub enum Class {
     Stream,
     Cache,
     Io,
+    /// Management Flits (flit type 10b; Figures 3-16, 3-19, 3-22, 3-26): the Management Transport Credit Return DWORD (CRD) sits at the DLP position or the end of chunk 3.
+    Mgmt,
 }
 
 /// A byte range of a flit: start and length.
@@ -35,6 +37,8 @@ pub struct Layout {
     pub rsvd: &'static [Range],
     /// The four DLP bytes (DLP B2 .. B5) of CXL.io flits that the Adapter fills and the receiving Adapter forwards on the DLLP interface (empty for the other classes).
     pub dlp: &'static [Range],
+    /// The 4 bytes of the Credit Return DWORD of a Management flit (empty for the other classes).
+    pub crd: &'static [Range],
     /// CRC0 covers `crc0` and sits at `c0_at` (byte 0 low, byte 1 high), CRC1 covers `crc1` and sits at `c1_at`.
     pub crc0: Range,
     pub crc1: Range,
@@ -69,15 +73,39 @@ const DLP_122: &[Range] = &[(122, 4)];
 const F6_IO_PAY: &[Range] = &[(2, 120), (128, 64), (192, 56), (250, 4)];
 const F6_IO_RSVD: &[Range] = &[(248, 2)];
 
+// Management flits: Figure 3-16 (Format 3: 40B of chunk 3, 4B reserved at 232..235, FH, CRD at 238..241), Figure 3-19 (Format 4: 42B of chunk 3, 4B reserved at 234..237, CRD at
+// 238..241), Figure 3-22 (Format 5: 4B reserved at 122..125, 48B of chunk 3, CRD at 240..243, 10B reserved), Figure 3-26 (Format 6: 52B of chunk 3, 6B reserved at 244..249, CRD at 250..253).
+const F3_MG_PAY: &[Range] = &[(0, 232)];
+const F3_MG_RSVD: &[Range] = &[(232, 4), (242, 10)];
+const F4_MG_PAY: &[Range] = &[(2, 232)];
+const F4_MG_RSVD: &[Range] = &[(234, 4), (242, 10)];
+const F5_MG_PAY: &[Range] = &[(2, 120), (128, 64), (192, 48)];
+const F5_MG_RSVD: &[Range] = &[(122, 4), (244, 10)];
+const F6_MG_PAY: &[Range] = &[(2, 124), (128, 64), (192, 52)];
+const F6_MG_RSVD: &[Range] = &[(244, 6)];
+const CRD_238: &[Range] = &[(238, 4)];
+const CRD_240: &[Range] = &[(240, 4)];
+const CRD_250: &[Range] = &[(250, 4)];
+
 /// The layout of `fmt` (3 .. 6) for `class`; `None` for the other formats.
 pub fn layout(fmt: u8, class: Class) -> Option<Layout> {
+    if class == Class::Mgmt {
+        let none: &'static [Range] = &[];
+        return match fmt {
+            3 => Some(Layout { fmt, fh: 236, pay: F3_MG_PAY, rsvd: F3_MG_RSVD, dlp: none, crd: CRD_238, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 }),
+            4 => Some(Layout { fmt, fh: 0, pay: F4_MG_PAY, rsvd: F4_MG_RSVD, dlp: none, crd: CRD_238, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 }),
+            5 => Some(Layout { fmt, fh: 0, pay: F5_MG_PAY, rsvd: F5_MG_RSVD, dlp: none, crd: CRD_240, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 }),
+            6 => Some(Layout { fmt, fh: 0, pay: F6_MG_PAY, rsvd: F6_MG_RSVD, dlp: none, crd: CRD_250, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 }),
+            _ => None,
+        };
+    }
     let io = class == Class::Io;
     let none: &'static [Range] = &[];
     let l = match fmt {
-        3 => Layout { fmt, fh: 236, pay: if io { F3_IO_PAY } else { F3_PAY }, rsvd: F3_RSVD, dlp: if io { DLP_238 } else { none }, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
-        4 => Layout { fmt, fh: 0, pay: if io { F4_IO_PAY } else { F4_PAY }, rsvd: F4_RSVD, dlp: if io { DLP_238 } else { none }, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
-        5 => Layout { fmt, fh: 0, pay: if io { F5_IO_PAY } else { F5_PAY }, rsvd: if io { F5_IO_RSVD } else { F5_RSVD }, dlp: if io { DLP_122 } else { none }, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
-        6 => Layout { fmt, fh: 0, pay: if io { F6_IO_PAY } else { F6_PAY }, rsvd: if io { F6_IO_RSVD } else { F6_RSVD }, dlp: if io { DLP_122 } else { none }, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
+        3 => Layout { fmt, fh: 236, pay: if io { F3_IO_PAY } else { F3_PAY }, rsvd: F3_RSVD, dlp: if io { DLP_238 } else { none }, crd: none, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
+        4 => Layout { fmt, fh: 0, pay: if io { F4_IO_PAY } else { F4_PAY }, rsvd: F4_RSVD, dlp: if io { DLP_238 } else { none }, crd: none, crc0: (0, 128), crc1: (128, 114), c0_at: 252, c1_at: 254 },
+        5 => Layout { fmt, fh: 0, pay: if io { F5_IO_PAY } else { F5_PAY }, rsvd: if io { F5_IO_RSVD } else { F5_RSVD }, dlp: if io { DLP_122 } else { none }, crd: none, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
+        6 => Layout { fmt, fh: 0, pay: if io { F6_IO_PAY } else { F6_PAY }, rsvd: if io { F6_IO_RSVD } else { F6_RSVD }, dlp: if io { DLP_122 } else { none }, crd: none, crc0: (0, 126), crc1: (128, 126), c0_at: 126, c1_at: 254 },
         _ => return None,
     };
     Some(l)
@@ -130,6 +158,19 @@ impl Layout {
     /// The DLP bytes of a CXL.io flit match the stub pattern of `seq` (vacuously true without DLP bytes).
     pub fn dlp_ok(&self, f: &[u8; FLIT], seq: u8) -> bool {
         self.dlp.iter().flat_map(|&(s, n)| s..s + n).enumerate().all(|(k, p)| f[p] == dlp_byte(seq, k))
+    }
+
+    /// The Credit Return DWORD of a Management flit (little endian), `None` without CRD bytes.
+    pub fn crd(&self, f: &[u8; FLIT]) -> Option<u32> {
+        let &(s, _) = self.crd.first()?;
+        Some(u32::from_le_bytes([f[s], f[s + 1], f[s + 2], f[s + 3]]))
+    }
+
+    /// Write the Credit Return DWORD.
+    pub fn put_crd(&self, f: &mut [u8; FLIT], d: u32) {
+        if let Some(&(s, _)) = self.crd.first() {
+            f[s..s + 4].copy_from_slice(&d.to_le_bytes());
+        }
     }
 
     /// The reserved bytes of a flit are all zero.

@@ -170,8 +170,11 @@ pub fn faults(h: u64, data: Option<u64>) -> Vec<Fault> {
     }
     // reserved bits: Phase 0 [28:27] and [13:6] (messages also [26:22] and [5]), Phase 1 [28:27]; completions Phase 1 [23:3]; 32-bit requests BE[7:4] and addr[1:0]
     let mut rsvd: u64 = 3 << 27 | 3 << 59;
-    if is_msg(op) || op == OP_MPM || op == OP_MPM_DATA {
+    if is_msg(op) {
         rsvd |= 0x1f << 22 | 0x1ff << 5;
+    } else if op == OP_MPM || op == OP_MPM_DATA {
+        // Management Port Messages (Figures 7-5, 7-8): bits 28:26 and 61:59 are reserved in both; the other reserved bits are message specific (`mpg::sb_decode`)
+        rsvd |= 1 << 26 | 1 << 61;
     } else if is_reg_req(op) {
         rsvd |= 0xff << 6;
         if is_64(op) {

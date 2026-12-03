@@ -12,6 +12,8 @@
 pub mod lane;
 pub mod link;
 pub mod mb;
+pub mod mgchk;
+pub mod mpg;
 pub mod msg;
 pub mod msg_table;
 pub mod mutation;

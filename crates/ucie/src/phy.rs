@@ -151,6 +151,9 @@ pub struct Phy {
     pub adapter_in: VecDeque<RxMsg>,
     /// Register access requests and completions (headers and data words), for the Adapter.
     pub adapter_pkts: VecDeque<(u64, Option<u64>)>,
+    /// Management Port Messages received on the sideband (header, payload QWORDs) for the Management Port Gateway of the Adapter, and the MPM whose payload is still arriving.
+    pub mpm_in: VecDeque<(u64, Vec<u64>)>,
+    mpm_rx: Option<(u64, Vec<u64>, usize)>,
     deferred: Vec<(RxMsg, u64)>,
     out: Option<Out>,
     pc: usize,
@@ -227,6 +230,8 @@ impl Phy {
             inbox: VecDeque::new(),
             adapter_in: VecDeque::new(),
             adapter_pkts: VecDeque::new(),
+            mpm_in: VecDeque::new(),
+            mpm_rx: None,
             deferred: Vec::new(),
             out: None,
             pc: 0,
@@ -352,6 +357,20 @@ impl Phy {
         self.stats.msgs_tx += 1;
     }
 
+    /// Queue a Management Port Message: the header word and its payload QWORDs, each a serial word with the minimum gap.
+    pub fn push_sideband_mpm(&mut self, h: u64, payload: &[u64]) {
+        self.sbtx.push_word(h, sb::MIN_GAP_UI);
+        for w in payload {
+            self.sbtx.push_word(*w, sb::MIN_GAP_UI);
+        }
+        self.stats.msgs_tx += 1;
+    }
+
+    /// The sideband transmitter has nothing queued.
+    pub fn sb_idle(&self) -> bool {
+        self.sbtx.is_idle()
+    }
+
     fn send(&mut self, name: &str, info: u16, data: Option<u64>) {
         self.send_m(msg::by_name(name), info, data);
     }
@@ -379,11 +398,33 @@ impl Phy {
             return;
         }
         self.sbi.pat_rx = 0;
+        // a Management Port Message with data: the payload QWORDs follow the header back to back
+        if let Some((h, mut v, n)) = self.mpm_rx.take() {
+            v.push(w);
+            if v.len() == n {
+                self.mpm_in.push_back((h, v));
+            } else {
+                self.mpm_rx = Some((h, v, n));
+            }
+            return;
+        }
+        // the data word of a message with data is not a header, whatever its low bits are
         if let Some((h, ts)) = self.hdr.take()
             && self.t - ts < 4000
         {
             self.on_packet(h, Some(w));
             return;
+        }
+        match sb::opcode(w) {
+            sb::OP_MPM => {
+                self.mpm_in.push_back((w, Vec::new()));
+                return;
+            }
+            sb::OP_MPM_DATA => {
+                self.mpm_rx = Some((w, Vec::new(), crate::mpg::sb_payload_len(w).unwrap_or(1)));
+                return;
+            }
+            _ => {}
         }
         match sb::has_data(sb::opcode(w)) {
             Some(true) => self.hdr = Some((w, self.t)),

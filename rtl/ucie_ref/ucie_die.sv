@@ -61,7 +61,7 @@ module ucie_die #(
   output reg          tx_ckp,
   output reg          tx_ckn,
   output reg          tx_trk,
-  output reg          tx_data_oe,
+  output reg  [N-1:0] tx_data_oe,   // per-lane output enable: 0 = the lane is tri-stated (Z)
   output reg          tx_vld_oe,
   output reg          tx_ck_oe,
   output reg          tx_trk_oe,
@@ -165,6 +165,9 @@ module ucie_die #(
   integer MUX; initial if (!$value$plusargs("UCIE_MUX=%d", MUX)) MUX = 0;
   reg mux_on, s1_req_sent, s1_rsp_rx, s1_peer_req, s1_rsp_sent, bf_hs, bf_ps, f130, f131, f132; integer s1_peer_req_t, ptx_s0, ptx_s1, stk_last, stk_rr, cur_stk;
   reg [1:0] stk_of [0:255];
+  // Standard Package width degrade (UCIe 4.0 4.5.3.3.6, Table 4-9): the functional logical lanes of the Transmitter and of the Receiver (lane map codes 001b lanes 0..7, 010b lanes 8..15,
+  // 011b all, 000b none), the codes, the step 3 handshake state; `nf` / `nr` are the numbers of functional Tx / Rx lanes (bytes per RDI transfer); `oe_s` enables the Transmitter
+  reg [N-1:0] tx_func, rx_func, fphys; reg [2:0] my_code, rx_code; reg [5:0] prev_pair; reg deg_mine_done, deg_peer_seen, oe_s, f140; integer deg_pc, nf, nr, rk;
   // CXL (UCIe 4.0 3.2.1.2, 3.3.2 .. 3.3.4): +UCIE_CXL=1 CXL 256B and 68B Flit Mode, 2 68B only, 3 256B with CXL_LatOpt_Fmt5, 4 256B with CXL_LatOpt_Fmt6; +UCIE_CXLTYPE=0 CXL.io only,
   // 1 io + cache, 2 io + cache + mem (default), 3 io + mem; +UCIE_ROLE=up: this module is the Upstream Port (it waits for the Downstream Port, which sends {FinCap.*})
   integer CXL, CXLT; reg role_up;
@@ -345,10 +348,42 @@ module ucie_die #(
     integer p; reg [63:0] r;
     begin
       r = 64'd0;
-      for (p = 0; p < N; p = p + 1) r[p] = idp ? (id_best[p] >= 16) : (lane_err[p] == 0);
+      // lanes the Receiver disabled by a width degrade report no failure ("they will ignore the information related to the disabled Lanes", 4.5.3.3.6)
+      for (p = 0; p < N; p = p + 1) r[p] = !rx_func[p] || (idp ? (id_best[p] >= 16) : (lane_err[p] == 0));
       lane_results = r;
     end
   endfunction
+
+  // Table 4-9 for a Standard Package x16 module: the functional lanes of a lane map code, and the code for a set of failed lanes (none failed: all 16; failures only in the lower
+  // half: lanes 8..15; only in the upper half: lanes 0..7; both halves: degrade not possible)
+  function automatic [N-1:0] codemask(input [2:0] c);
+    codemask = (c == 3'd1) ? {{(N/2){1'b0}}, {(N/2){1'b1}}} : (c == 3'd2) ? {{(N/2){1'b1}}, {(N/2){1'b0}}} : (c == 3'd3) ? {N{1'b1}} : {N{1'b0}};
+  endfunction
+  function automatic [2:0] std_code(input [N-1:0] fl);
+    std_code = (fl == {N{1'b0}}) ? 3'd3 : ((fl & {{(N/2){1'b1}}, {(N/2){1'b0}}}) == {N{1'b0}}) ? 3'd2 : ((fl & {{(N/2){1'b0}}, {(N/2){1'b1}}}) == {N{1'b0}}) ? 3'd1 : 3'd0;
+  endfunction
+  function automatic integer popn(input [N-1:0] m);
+    integer q2;
+    begin popn = 0; for (q2 = 0; q2 < N; q2 = q2 + 1) popn = popn + m[q2]; end
+  endfunction
+  function automatic [N-1:0] revn(input [N-1:0] m);
+    integer q3;
+    begin for (q3 = 0; q3 < N; q3 = q3 + 1) revn[q3] = m[N - 1 - q3]; end
+  endfunction
+
+  // after both apply degrade handshakes: the new widths; the test of step 2 is repeated when the width of either direction changed
+  task deg_decide;
+    reg [2:0] rx_eff; reg ch;
+    begin
+      rx_eff = (rx_code != 3'd3) ? rx_code : my_code;
+      tx_func = codemask(my_code); rx_func = codemask(rx_eff);
+      nf = popn(tx_func); nr = popn(rx_func);
+      ch = ({my_code, rx_eff} != prev_pair);
+      prev_pair = {my_code, rx_eff};
+      deg_mine_done = 0; deg_peer_seen = 0;
+      deg_pc = ch ? L_RMB_TEST : L_RMB_END;
+    end
+  endtask
 
   function automatic [7:0] state_final_dummy(input [7:0] s);
     state_final_dummy = s;
@@ -831,7 +866,7 @@ module ucie_die #(
     integer g; reg stop;
     begin
       g = 0; stop = 0;
-      while (!stop && (txs_t - txs_h) < N && g < 8) begin
+      while (!stop && (txs_t - txs_h) < nf && g < 8) begin
         g = g + 1; need_pds = 0;
         ad_pick();
         if (need_pds) f2_pds();
@@ -1083,7 +1118,11 @@ module ucie_die #(
           cmp_lfsr = 0;
         end
         16'h8504: cmp_lfsr = 0;
-        16'hA514: begin end
+        16'hA514: begin
+          // 4.5.3.3.6 step 3: the partner's functional lanes; the Receiver follows them, the answer follows the settings
+          rx_code = info[2:0]; deg_peer_seen = 1;
+          if (deg_mine_done) begin deg_decide(); pc = deg_pc; end
+        end
         default: begin end
       endcase
       send(rcode, sub, rinfo, rhas, rdata);
@@ -1153,11 +1192,16 @@ module ucie_die #(
         end
         P_RMB_RESULT: test_results = data;
         P_RMB_DECIDE: begin
-          if (test_results[N-1:0] != {N{1'b1}}) to_trainerror(); else nxt = L_RMB_DEGRADE;
+          // failures among the lanes in use give the lane map code of this Transmitter; "Degrade not possible" ends in TRAINERROR
+          if (((~test_results[N-1:0]) & tx_func) != {N{1'b0}}) my_code = std_code((~test_results[N-1:0]) & tx_func);
+          if (my_code == 3'd0) to_trainerror(); else nxt = L_RMB_DEGRADE;
         end
-        P_DEGRADE: nxt = L_RMB_END;
+        P_DEGRADE: begin
+          deg_mine_done = 1;
+          if (deg_peer_seen) begin deg_decide(); nxt = deg_pc; end else nxt = PROG_LEN;
+        end
         P_SPEED: begin rate = neg_rate; ui_ticks = (neg_rate == 1) ? 1 : 2; end
-        P_LS_RESULT: begin ls_ok = (data[N-1:0] == {N{1'b1}}); test_results = data; end
+        P_LS_RESULT: begin ls_ok = ((data[N-1:0] | ~tx_func) == {N{1'b1}}); test_results = data; end
         P_LS_DECIDE: if (!ls_ok) to_trainerror();
         default: begin end
       endcase
@@ -1200,6 +1244,8 @@ module ucie_die #(
       afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
       pm_ph = 0; pm_kind = 4; pm_round = 0; pm_quiet = 0; pm_hold = 0; pm_peer_t = 0; pm_retry_t = 0; tot_now = TOTAL; pm_peer_req = 0; pm_peer_kind8 = 0; pm_rsp_sent_sv = 0; pm_rsp_rx_sv = 0; pm_nak_rx = 0; pm_wake_sent = 0; f100 = 0; f101 = 0; f102 = 0; f103 = 0;
+      tx_func = {N{1'b1}}; rx_func = {N{1'b1}}; fphys = {N{1'b1}}; my_code = 3'd3; rx_code = 3'd3; prev_pair = {3'd3, 3'd3}; deg_mine_done = 0; deg_peer_seen = 0; deg_pc = 0;
+      nf = N; nr = N; oe_s = 0; f140 = 0;
       cxl_on = (CXL != 0); kio = 1; kcm = 0; karb = 0; peer_cxl_adv_v = 0; peer_cxl_fin_v = 0; peer_cxl_adv = 0; peer_cxl_fin = 0; cxl_adv_sent_sv = 0; cxl_fin_done = 0;
       f133 = 0; f134 = 0; f136 = 0; f137 = 0; krr[0] = 0; krr[1] = 0; dlp_bad_sv = 0;
       for (i = 0; i < 6; i = i + 1) ptx_k[i] = 0;
@@ -1378,6 +1424,7 @@ module ucie_die #(
         S_TRAINERROR: begin
           if (!tx_act && txq_n == 0 && ph_age > 16) begin
             rev_tried = 0; tx_rev = 0; rate = 0; ui_ticks = 2; out_valid = 0; def_valid = 0; pc = 0; next_valid = 0; pat_wait = 0;
+            tx_func = {N{1'b1}}; rx_func = {N{1'b1}}; my_code = 3'd3; rx_code = 3'd3; prev_pair = {3'd3, 3'd3}; deg_mine_done = 0; deg_peer_seen = 0; nf = N; nr = N;
             for (i = 0; i < 1; i = i + 1) begin end
             enter(S_RESET);
           end
@@ -1463,22 +1510,34 @@ module ucie_die #(
               default: begin
                 if (afmt >= 3'd3) begin
                   if (!fl_act && q_n < 2) ad_pick();
-                  if (fl_act && q_n < 2 && fl_k * N < 256) begin
+                  if (fl_act && q_n < 2 && fl_k * nf < 256) begin
+                    rk = 0;
                     for (lane = 0; lane < N; lane = lane + 1) begin
-                      if (q_n == 0) bq0[8*lane +: 8] = fl_tx[fl_k * N + lane]; else bq1[8*lane +: 8] = fl_tx[fl_k * N + lane];
+                      if (tx_func[lane]) begin
+                        if (q_n == 0) bq0[8*lane +: 8] = fl_tx[fl_k * nf + rk]; else bq1[8*lane +: 8] = fl_tx[fl_k * nf + rk];
+                        rk = rk + 1;
+                      end else begin
+                        if (q_n == 0) bq0[8*lane +: 8] = 8'd0; else bq1[8*lane +: 8] = 8'd0;
+                      end
                     end
                     q_n = q_n + 1; fl_k = fl_k + 1; ifc_rdi_irdy = 1;
-                    if (fl_k * N >= 256) fl_act = 0;
+                    if (fl_k * nf >= 256) fl_act = 0;
                   end
                 end else begin
-                  if (q_n < 2 && (txs_t - txs_h) < N) begin
+                  if (q_n < 2 && (txs_t - txs_h) < nf) begin
                     if (afmt == 3'd2) f2_gen(); else raw_gen();
                   end
-                  if (q_n < 2 && (txs_t - txs_h) >= N) begin
+                  if (q_n < 2 && (txs_t - txs_h) >= nf) begin
+                    rk = 0;
                     for (lane = 0; lane < N; lane = lane + 1) begin
-                      if (q_n == 0) bq0[8*lane +: 8] = txs[(txs_h + lane) % 1024]; else bq1[8*lane +: 8] = txs[(txs_h + lane) % 1024];
+                      if (tx_func[lane]) begin
+                        if (q_n == 0) bq0[8*lane +: 8] = txs[(txs_h + rk) % 1024]; else bq1[8*lane +: 8] = txs[(txs_h + rk) % 1024];
+                        rk = rk + 1;
+                      end else begin
+                        if (q_n == 0) bq0[8*lane +: 8] = 8'd0; else bq1[8*lane +: 8] = 8'd0;
+                      end
                     end
-                    txs_h = txs_h + N; q_n = q_n + 1; ifc_rdi_irdy = 1;
+                    txs_h = txs_h + nf; q_n = q_n + 1; ifc_rdi_irdy = 1;
                   end
                 end
                 st_blocks_tx = payload_tx; st_blocks_rx = payload_rx_ok; st_blocks_bad = payload_bad; st_flits_tx = flits_tx;
@@ -1523,7 +1582,7 @@ module ucie_die #(
                 out_pc = -2;
               end
               if (pr_c[7]) begin end
-              send(pr_c[21:14], pr_c[13:6], ({pr_c[21:14], pr_c[13:6]} == 16'hA514) ? 16'h0003 : 16'h0000, pr_c[5], req_data(pr_c[21:14], pr_c[13:6], st));
+              send(pr_c[21:14], pr_c[13:6], ({pr_c[21:14], pr_c[13:6]} == 16'hA514) ? {13'd0, my_code} : 16'h0000, pr_c[5], req_data(pr_c[21:14], pr_c[13:6], st));
               if (pr_c[21:6] == 16'hA500) begin end
               out_valid = 1; out_pc = pc; out_code = pr_c[21:14]; out_sub = pr_c[13:6];
               if (FAULT == 12 && st == S_MBINIT_CAL) begin end
@@ -1613,12 +1672,14 @@ module ucie_die #(
       if (ADAPTER != 0) begin
         if (ad_st != 0) begin
           if (afmt >= 3'd3) begin
-            for (p = 0; p < N; p = p + 1) fl_rx[fl_rxn * N + p] = rblk_b[p];
+            rk = 0;
+            for (p = 0; p < N; p = p + 1) if (rx_func[p]) begin fl_rx[fl_rxn * nr + rk] = rblk_b[p]; rk = rk + 1; end
             fl_rxn = fl_rxn + 1;
-            if (fl_rxn * N >= 256) begin fl_rxn = 0; ad_rx_flit(); end
+            if (fl_rxn * nr >= 256) begin fl_rxn = 0; ad_rx_flit(); end
           end else begin
-            for (p = 0; p < N; p = p + 1) rxs[(rxs_t + p) % 1024] = rblk_b[p];
-            rxs_t = rxs_t + N;
+            rk = 0;
+            for (p = 0; p < N; p = p + 1) if (rx_func[p]) begin rxs[(rxs_t + rk) % 1024] = rblk_b[p]; rk = rk + 1; end
+            rxs_t = rxs_t + nr;
             if (afmt == 3'd2) f2_rx_parse(); else raw_rx_parse();
           end
         end
@@ -1639,8 +1700,12 @@ module ucie_die #(
       aligned = (!grid_set) || (((ui_count - grid) % 8) == 0);
       flit = blk_on || (q_n > 0 && aligned);
       // idle drive
-      tx_data_oe = (tidle == 3) || (tidle == 2); tx_vld_oe = (tidle == 3) || (job != J_NONE && job != J_CLK); tx_ck_oe = (tidle != 0); tx_trk_oe = (tidle != 0 && tidle != 2);
-      if (tidle == 0 && FAULT == 20 && st == S_RESET) begin tx_data_oe = 1; tx_data = 0; end
+      fphys = tx_rev ? revn(tx_func) : tx_func;
+      tx_data_oe = ((tidle == 3) || (tidle == 2)) ? fphys : {N{1'b0}};
+      // the defect: after a width degrade the lanes outside the functional set are still driven (UC-LN3)
+      if (FAULT == 140 && tx_func != {N{1'b1}} && tidle == 3) tx_data_oe = {N{1'b1}};
+      tx_vld_oe = (tidle == 3) || (job != J_NONE && job != J_CLK); tx_ck_oe = (tidle != 0); tx_trk_oe = (tidle != 0 && tidle != 2);
+      if (tidle == 0 && FAULT == 20 && st == S_RESET) begin tx_data_oe = {N{1'b1}}; tx_data = 0; end
       if (tidle == 0 && job == J_NONE) begin clk_st = 0; ckp_r = 0; tx_ckp = 0; tx_ckn = 0; tx_vld = 0; tx_trk = 0; end
       else begin
         if (tidle == 3 || tidle == 2) tx_data = (tidle == 3) ? last_bits : {N{1'b0}};
@@ -1688,6 +1753,7 @@ module ucie_die #(
               job_pos = job_pos + 1; job_left = job_left - 1;
               if (job_left == 0) job = J_NONE;
               post_left = (FAULT == 31) ? 8 : 16;
+              lane_bits = lane_bits & fphys;
               tx_data = lane_bits; tx_vld = vld_b; last_bits = lane_bits;
             end else if (flit) begin
               if (!blk_on) begin
@@ -1700,6 +1766,7 @@ module ucie_die #(
                 lane_bits[tx_rev ? (N - 1 - p) : p] = blk_b[p][blk_pos] ^ tlf[p][22];
                 tlf[p] = lf_next(tlf[p]);
               end
+              lane_bits = lane_bits & fphys;
               tx_data = lane_bits; tx_vld = (blk_pos < ((FAULT == 30) ? 5 : 4)); last_bits = lane_bits;
               blk_pos = blk_pos + 1;
               if (blk_pos == 8) begin blk_on = 0; st_blocks_tx = st_blocks_tx + 1; end

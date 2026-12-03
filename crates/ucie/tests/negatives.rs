@@ -74,6 +74,34 @@ fn lane_case(g: Geometry, pre: impl Fn(&mut Checker), tune: impl Fn(&mut MbTx)) 
     chk.rule_ids()
 }
 
+/// Streaming Adapters with the mainband Management Transport (two VCs); `early` sets defects of the gateways before the run.
+fn ad_case_mg(early: impl FnOnce(&mut Adapter, &mut Adapter)) -> Vec<&'static str> {
+    let (a, b) = cfgs(Geometry::STD16);
+    let mut l = Link::new(a, b, false);
+    let (mut aa, mut ab) = (Adapter::new(100).with_mgmt(ucie::mpg::MpgCfg::new(2)), Adapter::new(100).with_mgmt(ucie::mpg::MpgCfg::new(2)));
+    early(&mut aa, &mut ab);
+    l.ada = Some(aa);
+    l.adb = Some(ab);
+    l.a.rdi_req = ucie::phy::RDI_ACTIVE;
+    l.b.rdi_req = ucie::phy::RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    let mut first_v: Option<u64> = None;
+    for _ in 0..1_500_000u64 {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if !chk.v.is_empty() && first_v.is_none() {
+            first_v = Some(l.t);
+        }
+        if first_v.is_some_and(|t| l.t > t + 20_000) || (l.ada.as_ref().is_some_and(|a| a.done()) && l.adb.as_ref().is_some_and(|a| a.done())) {
+            break;
+        }
+    }
+    if std::env::var_os("UCIE_NEG_DEBUG").is_some() {
+        eprintln!("{}", chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"));
+    }
+    chk.rule_ids()
+}
+
 /// A CXL Adapter pair (module 0 is the Downstream Port): 256B and 68B Flit Mode, CXL.io and CXL.cachemem (CXL.cache and CXL.mem), so that all three kinds of flits occur.
 fn ad_case_cxl(early: impl FnOnce(&mut Adapter, &mut Adapter)) -> Vec<&'static str> {
     let cfg = |dp| d2d::CxlCfg { mode256: true, mode68: true, lat5: false, lat6: false, io: true, cache: true, mem: true, dp };
@@ -374,6 +402,10 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::PrFormat => ad_case(|a, _| a.flt_pid_at = Some(60)),
         Rule::PrStack => ad_case(|a, _| a.flt_stack_at = Some(60)),
         Rule::MtFlit => ad_case(|a, _| a.flt_mgmt_at = Some(60)),
+        Rule::MpmFormat => ad_case_mg(|a, _| a.flt_mpg = Some(ucie::mpg::MpgFlt::Reserved)),
+        Rule::MpgInit => ad_case_mg(|a, _| a.flt_mpg = Some(ucie::mpg::MpgFlt::InitFirst)),
+        Rule::MpgCredit => ad_case_mg(|a, _| a.flt_mpg = Some(ucie::mpg::MpgFlt::Overdraw)),
+        Rule::MpgVc => ad_case_mg(|a, _| a.flt_mpg = Some(ucie::mpg::MpgFlt::BadVc)),
         Rule::CxlOrder => ad_case_cxl(|_, b| b.flt_cxl = Some(d2d::CxlFlt::UpEarly)),
         Rule::CxlFin => ad_case_cxl(|a, _| a.flt_cxl = Some(d2d::CxlFlt::FinBad)),
         Rule::CxlDlp => ad_case_cxl(|a, _| a.flt_cxl = Some(d2d::CxlFlt::DlpBad)),

@@ -6,6 +6,8 @@
 
 use crate::d2d::{self, FLIT, Hdr};
 use crate::flit256::{self, Class};
+use crate::mgchk::{Finding, MgPath};
+use crate::mpg::{self, Mpm};
 use crate::fmt2::{self, Ev2, F2_FLIT, PdsBody, Stream2Rx};
 use crate::lane::{self, LaneMap, Lfsr};
 use crate::msg::{self, Msg};
@@ -202,6 +204,8 @@ struct Side {
     /// A 68B payload flit was seen since the last PDS token: a replay that starts at a stream offset other than 0 is then a missing PDS (UC-AD14); NOP flits that follow the PDS
     /// (stack multiplexing inserts them in front of a replayed flit) do not count.
     pay_since_pds: bool,
+    /// The Management Port Message whose payload QWORDs are still arriving on the sideband: header, payload so far, QWORDs expected.
+    mpm: Option<(u64, Vec<u64>, usize)>,
     /// {AdvCap.CXL} data of this module and whether it sent {FinCap.Adapter}.
     cxl_adv: Option<u64>,
     fin_adapter_sent: bool,
@@ -294,6 +298,7 @@ impl Side {
             hs: Hs::default(),
             last_stack: None,
             pay_since_pds: false,
+            mpm: None,
             cxl_adv: None,
             fin_adapter_sent: false,
             adv_t: 0,
@@ -332,6 +337,14 @@ pub struct Checker {
     pub pm_l2_out: u64,
     /// Sequence Number Handshake Phases completed (as observed: 9 Explicit flits and 3 Ack flits).
     pub shp_exits: u64,
+    /// The Management Transport paths: 0 sideband, 1 mainband. `sb_mgmt`: the sideband path is declared negotiated by the harness (the SBFE negotiation of MBINIT.PARAM is not modelled).
+    pub sb_mgmt: bool,
+    mg: [MgPath; 2],
+    /// Width degrades announced ({apply degrade req} with a lane map code other than all lanes).
+    pub degrades: u64,
+    /// Management flits and sideband Management Port Messages seen.
+    pub mg_flits: u64,
+    pub mg_sb_msgs: u64,
     /// {FinCap.CXL} as observed (the protocols of the CXL stack).
     cxl_fin: Option<u64>,
     /// CXL flits seen per protocol identifier (CXL.io, CXL.cachemem, ARB/MUX).
@@ -367,7 +380,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -478,6 +491,8 @@ impl Checker {
                 s.fin = None;
                 s.cxl_adv = None;
                 s.fin_adapter_sent = false;
+                self.mg[0].reset();
+                self.mg[1].reset();
             }
             if st == S_ACTIVE {
                 // every ACTIVE entry is an FDI Active entry: the Sequence Number Handshake Phase starts
@@ -700,9 +715,31 @@ impl Checker {
         }
         self.s[i].pat_start = None;
         self.s[i].pat_prev_start = None;
+        // a Management Port Message: the payload QWORDs follow the header
+        if let Some((h, mut v, n)) = self.s[i].mpm.take() {
+            v.push(w);
+            if v.len() == n {
+                self.mpm_packet(i, h, &v);
+            } else {
+                self.s[i].mpm = Some((h, v, n));
+            }
+            return;
+        }
+        // the data word of a message with data is not a header, whatever its low bits are
         if let Some((h, _)) = self.s[i].hdr.take() {
             self.packet(i, h, Some(w));
             return;
+        }
+        match sb::opcode(w) {
+            sb::OP_MPM => {
+                self.mpm_packet(i, w, &[]);
+                return;
+            }
+            sb::OP_MPM_DATA => {
+                self.s[i].mpm = Some((w, Vec::new(), mpg::sb_payload_len(w).unwrap_or(1)));
+                return;
+            }
+            _ => {}
         }
         if sb::has_data(sb::opcode(w)) == Some(true) {
             self.s[i].hdr = Some((w, t));
@@ -775,10 +812,6 @@ impl Checker {
             self.cpl(i, h, op, d);
             return;
         }
-        if op == sb::OP_MPM || op == sb::OP_MPM_DATA {
-            self.report(Rule::MtOpcode, format!("module {i}: Management Port Message opcode {op:05b}"));
-            return;
-        }
         if !sb::is_msg(op) {
             return;
         }
@@ -787,6 +820,35 @@ impl Checker {
             return;
         };
         self.msg(i, m, sb::msginfo(h), d.unwrap_or(0), t);
+    }
+
+    /// A Management Port Message of module `i` on the sideband (header and payload QWORDs): the packet format (Parity, Ids, reserved bits), UC-MT1 when the path was not negotiated, else
+    /// UC-MG1 for the message format and the Management Transport rules of `MgPath`.
+    fn mpm_packet(&mut self, i: usize, h: u64, payload: &[u64]) {
+        self.msgs += 1;
+        self.mg_sb_msgs += 1;
+        let d = if payload.is_empty() { None } else { Some(payload.iter().fold(0, |a, w| a ^ w)) };
+        for f in sb::faults(h, d) {
+            let (r, m) = match f {
+                sb::Fault::ControlParity => (Rule::SbCp, "control parity"),
+                sb::Fault::DataParity => (Rule::SbDp, "data parity"),
+                sb::Fault::ReservedOpcode => (Rule::SbOpcode, "opcode"),
+                sb::Fault::ReservedBits => (Rule::SbReserved, "reserved bits"),
+                sb::Fault::Ids => (Rule::SbIds, "srcid / dstid"),
+            };
+            self.report(r, format!("module {i}: {m} of header {h:016x}"));
+        }
+        if !self.sb_mgmt {
+            self.report(Rule::MtOpcode, format!("module {i}: Management Port Message opcode {:05b}", sb::opcode(h)));
+            return;
+        }
+        let found: Vec<Finding> = match mpg::sb_decode(h, payload) {
+            Ok(m) => self.mg[0].mpm(i, &m),
+            Err(b) => vec![(Rule::MpmFormat, format!("module {i}: Management Port Message {h:016x}: {b:?}"))],
+        };
+        for (r, m) in found {
+            self.report(r, m);
+        }
     }
 
     /// A completion from module `i` answers a register access request of the other module.
@@ -1023,7 +1085,12 @@ impl Checker {
                 }
                 self.s[i].bad = bad;
             }
-            "MBINIT.REPAIRMB apply degrade req" | "MBTRAIN.REPAIR Apply degrade req" => self.s[i].code = (info & 7) as u8,
+            "MBINIT.REPAIRMB apply degrade req" | "MBTRAIN.REPAIR Apply degrade req" => {
+                self.s[i].code = (info & 7) as u8;
+                if info & 7 != u16::from(lane::LM_ALL16) {
+                    self.degrades += 1;
+                }
+            }
             _ => {}
         }
         if m.resp_of_req().is_some() {
@@ -1407,11 +1474,14 @@ impl Checker {
     fn flit(&mut self, i: usize, f: &[u8; FLIT]) {
         let fin = self.s[i].fin.or(self.s[1 - i].fin).unwrap_or(0);
         let cxl = self.is_cxl(i);
+        let mg_on = self.mgmt_main(i);
         let lay = self.caps(i).and_then(|c| flit256::layout(d2d::fmt_of(c), Class::Stream)).unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
         let (b0, b1) = lay.header(f);
         let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
         // CXL.io flits have the DLP bytes (Figures 3-18, 3-20, 3-23): the class of the flit follows from its protocol identifier
         let lay = if cxl && h.pid == 1 { flit256::layout(lay.fmt, Class::Io).unwrap_or(lay) } else { lay };
+        // Management flits (flit type 10b) have their own layout with the CRD bytes
+        let lay = if mg_on && h.ftype == d2d::FT_MGMT { flit256::layout(lay.fmt, Class::Mgmt).unwrap_or(lay) } else { lay };
         if !lay.crc_ok(f) {
             self.report(Rule::AdCrc, format!("module {i}: Format {} flit CRC", lay.fmt));
         }
@@ -1430,9 +1500,60 @@ impl Checker {
             self.report(Rule::AdHeader, format!("module {i}: Format {} flit header / reserved bytes {b0:02x}{b1:02x}", lay.fmt));
         }
         let pay = lay.payload(f);
+        // a replayed Management flit repeats messages the checker has already seen: only the first transmission counts
+        let next_new = if self.s[i].last_new == 0 { 1 } else { d2d::next_seq(self.s[i].last_new) };
+        if mg_on && h.ftype == d2d::FT_MGMT && h.an == d2d::AN_EXPLICIT && h.seq == next_new {
+            self.mg_flit(i, &lay, f);
+        }
         self.stack_route(i, h, &pay);
         let zero = pay.iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, None);
+    }
+
+    /// Management Transport negotiated on the mainband: the Management Transport bit of the Adapter capabilities and a 256B flit format (8.2.5.2.3).
+    fn mgmt_main(&self, i: usize) -> bool {
+        self.caps(i).is_some_and(|c| c & d2d::FIN_MGMT != 0 && matches!(d2d::fmt_of(c), 3..=6))
+    }
+
+    /// The Management Port Messages and the Credit Return DWORD of a Management flit of module `i` (valid CRC).
+    fn mg_flit(&mut self, i: usize, lay: &flit256::Layout, f: &[u8; FLIT]) {
+        self.mg_flits += 1;
+        let bytes = lay.payload(f);
+        let qws: Vec<u64> = bytes.chunks_exact(8).map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect();
+        let mut found: Vec<Finding> = Vec::new();
+        let mut msgs: Vec<Mpm> = Vec::new();
+        let mut k = 0;
+        while k < qws.len() {
+            match mpg::mb_decode(&qws[k..]) {
+                Ok(None) => k += 1,
+                Ok(Some((m, n))) => {
+                    msgs.push(m);
+                    k += n;
+                }
+                Err(b) => {
+                    found.push((Rule::MpmFormat, format!("module {i}: Management flit QWORD {k} {:016x}: {b:?}", qws[k])));
+                    break;
+                }
+            }
+        }
+        let crd = lay.crd(f).unwrap_or(0);
+        let (rxq, a, b, rsvd_ok) = mpg::crd_decode(crd);
+        if !rsvd_ok {
+            found.push((Rule::MpmFormat, format!("module {i}: Credit Return DWORD {crd:08x} has reserved bits set")));
+        }
+        if (a.is_some() || b.is_some()) && msgs.iter().any(|m| matches!(m, Mpm::Cap { .. })) {
+            found.push((Rule::MpgInit, format!("module {i}: Credit Return DWORD {crd:08x} in the flit of the Capabilities message")));
+        }
+        // the credits of the CRD come with the flit: they are processed before the messages of the same flit (Init Done may carry the last credits)
+        if a.is_some() || b.is_some() {
+            found.extend(self.mg[1].credit(i, rxq, a, b));
+        }
+        for m in &msgs {
+            found.extend(self.mg[1].mpm(i, m));
+        }
+        for (r, m) in found {
+            self.report(r, m);
+        }
     }
 
     /// CXL 68B or 256B Flit Mode was negotiated.
@@ -1491,7 +1612,7 @@ impl Checker {
         let j = 1 - i;
         let fin = self.s[i].fin.or(self.s[j].fin).unwrap_or(0);
         let nop = h.is_nop();
-        if h.ftype == d2d::FT_MGMT {
+        if h.ftype == d2d::FT_MGMT && !self.mgmt_main(i) {
             self.report(Rule::MtFlit, format!("module {i}: Management flit"));
             return;
         }
@@ -1519,7 +1640,7 @@ impl Checker {
             return;
         }
         // payload flit
-        let pid_bad = if self.is_cxl(i) { !self.cxl_pid_ok(h.pid) } else { h.pid != d2d::pid_of(fin) || h.pid == d2d::PID_NOP };
+        let pid_bad = if h.ftype == d2d::FT_MGMT { h.pid != 1 } else if self.is_cxl(i) { !self.cxl_pid_ok(h.pid) } else { h.pid != d2d::pid_of(fin) || h.pid == d2d::PID_NOP };
         if pid_bad {
             self.report(Rule::PrFormat, format!("module {i}: protocol identifier {} for FinCap {fin:08x}", h.pid));
         }

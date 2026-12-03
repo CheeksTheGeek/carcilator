@@ -14,6 +14,7 @@
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use ucie::chk::Checker;
+use ucie::mpg::{MpgCfg, MpgFlt};
 use ucie::d2d::Adapter;
 use ucie::ifc::{self, IfcChecker, Kind};
 use ucie::link::{Channel, Link, wire};
@@ -65,6 +66,9 @@ pub struct UcieEnv {
     phy: Phy,
     chk: Checker,
     ch: Channel,
+    /// The channel from the Rust die to the module (`ch` is the one from the module to the Rust die); `+UCIE_STUCKSV=n` / `+UCIE_STUCKRUST=n` stick lane n of the module's /
+    /// the Rust die's Transmitter high (Standard Package width degrade runs).
+    ch2: Channel,
     t: u64,
     settle: u64,
     run: u64,
@@ -176,17 +180,24 @@ impl UcieEnv {
     fn sv_dir(&self, io: &Io<'_>) -> Dir {
         let mask = self.g.mask();
         let oe = |i: usize| lvl(io, i);
-        let (od, ov, oc, ot) = (oe(self.p.oe_data), oe(self.p.oe_vld), oe(self.p.oe_ck), oe(self.p.oe_trk));
+        let (ov, oc, ot) = (oe(self.p.oe_vld), oe(self.p.oe_ck), oe(self.p.oe_trk));
         let gate = |l: Level, on: Level| match on {
             Level::Hi => l,
             Level::Lo => Level::Z,
             _ => Level::X,
         };
+        // the output enable of the module is one bit per lane: 0 is Z, a bit that is unknown is X
         let mut data = vec(io, self.p.sv_data, mask);
-        match od {
-            Level::Hi => {}
-            Level::Lo => data = Lv::all_z(self.g.lanes()),
-            _ => data = Lv::all_x(self.g.lanes()),
+        let oev = vec(io, self.p.oe_data, mask);
+        for lane in 0..self.g.lanes() {
+            let (o, u) = ((oev.v >> lane) & 1 != 0, (oev.u >> lane) & 1 != 0);
+            if u {
+                data.v &= !(1u128 << lane);
+                data.u |= 1u128 << lane;
+            } else if !o {
+                data.v |= 1u128 << lane;
+                data.u |= 1u128 << lane;
+            }
         }
         Dir {
             sb_d: lvl(io, self.p.sv_sb_d),
@@ -232,16 +243,22 @@ impl UcieEnv {
                 let c = self.ad.as_ref().map(|a| a.cnt.clone()).unwrap_or_default();
                 if self.link.is_some() {
                     let (ptx, prx, crc, rep, nbad, nlanes) = self.phy_stats_self;
-                    io.print(&format!("UCIE E2E PASS [{inst}] active=1 self_a_payload_tx={ptx} self_a_payload_rx={prx} self_b_payload_rx={} self_a_crc_err={crc} self_a_replays={rep} repaired_lanes={nbad} functional_lanes={nlanes} msgs={} frames={} id_windows={} lfsr_windows={} flits={}\n", self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.chk.flits));
+                    let mg_mtp = self.link.as_ref().map_or((0, 0), |l| {
+                        let (a, b) = (l.ada.as_ref(), l.adb.as_ref());
+                        let main = a.and_then(|x| x.mpg.as_ref()).map_or(0, |m| m.mtp_rx) + b.and_then(|x| x.mpg.as_ref()).map_or(0, |m| m.mtp_rx);
+                        let sb = a.and_then(|x| x.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx) + b.and_then(|x| x.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx);
+                        (main, sb)
+                    });
+                    io.print(&format!("UCIE E2E PASS [{inst}] active=1 self_a_payload_tx={ptx} self_a_payload_rx={prx} self_b_payload_rx={} self_a_crc_err={crc} self_a_replays={rep} repaired_lanes={nbad} functional_lanes={nlanes} msgs={} frames={} id_windows={} lfsr_windows={} flits={} mg_mtp_rx={} mg_sb_mtp_rx={} mg_flits={} mg_sb_msgs={}\n", self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.chk.flits, mg_mtp.0, mg_mtp.1, self.chk.mg_flits, self.chk.mg_sb_msgs));
                     io.print(&format!("UCIE RULES [{inst}] \n"));
                     io.finish();
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades
                 )
             }
         };
@@ -291,7 +308,14 @@ impl Foreign for UcieEnv {
         cfg.cont = init.param_int("CONT").unwrap_or(0) != 0;
         let mut phy = Phy::new(cfg);
         phy.rdi_req = RDI_ACTIVE;
-        let ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
+        let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, stuck: Vec::new(), flips: Vec::new() };
+        let mut ch2 = ch.clone();
+        if let Some(l) = init.plusarg("UCIE_STUCKSV=").and_then(|v| v.parse::<usize>().ok()) {
+            ch.stuck.push((l, Level::Hi));
+        }
+        if let Some(l) = init.plusarg("UCIE_STUCKRUST=").and_then(|v| v.parse::<usize>().ok()) {
+            ch2.stuck.push((l, Level::Hi));
+        }
         let num = |n: &str, d: u64| init.plusarg(n).and_then(|s| s.parse().ok()).unwrap_or(d);
         let (mut start_at, mut seed_flips_sv, mut seed_flips_rust) = (None, Vec::new(), Vec::new());
         if let Some(seed) = init.plusarg("UCIE_SEED=").and_then(|v| v.parse::<u64>().ok()) {
@@ -318,9 +342,12 @@ impl Foreign for UcieEnv {
                 let mut c = Checker::new(g, ms);
                 c.strict_initial_reset = true;
                 c.flit_mode = init.param_int("ADAPTER").unwrap_or(1) != 0 || init.param_int("SELF").unwrap_or(0) != 0;
+                // `+UCIE_SBMGMT=<vcs>`: the sideband Management Transport path is declared negotiated (SELF runs)
+                c.sb_mgmt = init.plusarg("UCIE_SBMGMT=").is_some() && !init.test_plusarg("UCIE_SBUNDECL");
                 c
             },
             ch,
+            ch2,
             t: 0,
             settle: num("UCIE_SETTLE=", 6000),
             run: num("UCIE_RUN=", 30_000),
@@ -349,8 +376,33 @@ impl Foreign for UcieEnv {
                 if bad >= 0 {
                     l.a_to_b.stuck.push((bad as usize, Level::Hi));
                 }
-                l.ada = Some(Adapter::with_format(init.param_int("TOTAL").unwrap_or(200) as u64, init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3)));
-                l.adb = Some(Adapter::with_format(init.param_int("TOTAL").unwrap_or(200) as u64, init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3)));
+                let (total, fmt) = (init.param_int("TOTAL").unwrap_or(200) as u64, init.plusarg("UCIE_FORMAT=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3));
+                let (mut aa, mut ab) = (Adapter::with_format(total, fmt), Adapter::with_format(total, fmt));
+                // Management Transport: `+UCIE_MGMT=<vcs>` on the mainband (Management flits), `+UCIE_SBMGMT=<vcs>` on the sideband; defects of the gateway of die B by name:
+                // `+UCIE_MGFAULT=init|overdraw|badvc|reserved` (mainband) and `+UCIE_SBFAULT=...` (sideband)
+                let vcs = |n: &str| init.plusarg(n).and_then(|v| v.parse::<u8>().ok()).map(|v| v.clamp(1, 8));
+                if let Some(v) = vcs("UCIE_MGMT=") {
+                    aa = aa.with_mgmt(MpgCfg::new(v));
+                    ab = ab.with_mgmt(MpgCfg::new(v));
+                }
+                if let Some(v) = vcs("UCIE_SBMGMT=") {
+                    aa = aa.with_sb_mgmt(MpgCfg::new(v));
+                    ab = ab.with_sb_mgmt(MpgCfg::new(v));
+                }
+                let flt = |n: &str| {
+                    init.plusarg(n).and_then(|v| match v {
+                        "init" => Some(MpgFlt::InitFirst),
+                        "overdraw" => Some(MpgFlt::Overdraw),
+                        "badvc" => Some(MpgFlt::BadVc),
+                        "reserved" => Some(MpgFlt::Reserved),
+                        "infinite" => Some(MpgFlt::InfiniteLate),
+                        _ => None,
+                    })
+                };
+                ab.flt_mpg = flt("UCIE_MGFAULT=");
+                ab.flt_mpg_sb = flt("UCIE_SBFAULT=");
+                l.ada = Some(aa);
+                l.adb = Some(ab);
                 Some(l)
             } else {
                 None
@@ -462,7 +514,7 @@ impl Foreign for UcieEnv {
             self.last_states = (self.phy.st, self.sv_state);
             io.print(&format!("UCIE STATE t={} rust={:02x} sv={:02x}\n", self.t, self.phy.st, self.sv_state));
         }
-        let mut rx_pins = wire(self.g, &out, &self.ch);
+        let mut rx_pins = wire(self.g, &out, &self.ch2);
         if let (Some(a), Some(n)) = (self.active_since, self.flip_rust)
             && self.t - a >= n
             && (self.t - a - n).is_multiple_of(997)

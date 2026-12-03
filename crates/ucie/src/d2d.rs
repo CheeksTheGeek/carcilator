@@ -8,6 +8,7 @@
 use crate::flit256::{self, Class, Layout};
 use crate::fmt2::{self, Ev2, F2_FLIT, F2_PAYLOAD, Hdr2, PdsBody, Stream2Rx};
 use crate::ifc;
+use crate::mpg::{self, Mpg, MpgCfg, MpgFlt, Mpm};
 use crate::regs::{self, RegFile};
 use crate::phy::{Phy, RDI_ACTIVE, RDI_L1, RDI_PMNAK, RDI_RESET};
 use crate::sb;
@@ -174,12 +175,12 @@ pub fn resolve(a: u64, b: u64) -> u64 {
     // 3.2.1.2: both stacks are enabled when both partners advertise Multi_Protocol_Enable (3.1: mutually exclusive with Raw Format); otherwise Stack 0 is selected
     let stacks = if c & ADV_MULTI != 0 && c & ADV_STACK0 != 0 && c & ADV_STACK1 != 0 && c & ADV_RAW == 0 { ADV_MULTI | ADV_STACK0 | ADV_STACK1 } else { c & ADV_STACK0 };
     if c & ADV_RAW != 0 {
-        return proto | ADV_RAW | stacks;
+        return proto | ADV_RAW | stacks | (c & FIN_MGMT);
     }
     // CXL (Tables 3-8, 3-9): "CXL 256B Flit Mode" and "68B Flit Mode" are set when both advertised, Retry, the stacks and the LatOpt bits likewise (the format follows `fmt_of`)
     if c & (ADV_STREAM | ADV_PCIE) == 0 && c & (ADV_CXL256 | ADV_68B) != 0 {
         let lat = if c & ADV_CXL256 != 0 { c & (ADV_LAT5 | ADV_LAT6) } else { 0 };
-        return (c & (ADV_68B | ADV_CXL256)) | (c & ADV_RETRY) | stacks | lat;
+        return (c & (ADV_68B | ADV_CXL256)) | (c & ADV_RETRY) | stacks | lat | (c & FIN_MGMT);
     }
     // Table 3-10 (Streaming): Format 6 has the highest priority, then Format 4 over Format 3, then Format 2, Format 5 the lowest; Table 3-9 (PCIe): Format 3 (or 2 for 68B)
     let fmt = if proto != ADV_PCIE && c & FIN_LATOPT_OPT != 0 {
@@ -195,8 +196,11 @@ pub fn resolve(a: u64, b: u64) -> u64 {
     } else {
         0
     };
-    proto | (c & ADV_RETRY) | stacks | fmt
+    proto | (c & ADV_RETRY) | stacks | fmt | (c & FIN_MGMT)
 }
+
+/// The kind value of a retry buffer entry that is a Management flit (the protocol identifier values 1 .. 3 are the CXL kinds).
+const KIND_MGMT: u8 = 8;
 
 /// The payload pattern base of the Protocol Layer stub of stack `stack` for sequence number `seq` (defined here: stack 1 uses the bitwise complement pattern 0x5a so that a flit
 /// routed to the wrong stack is recognised from its payload).
@@ -613,6 +617,19 @@ pub struct Adapter {
     kinds: [bool; 3],
     kr: [usize; 2],
     pub flt_cxl: Option<CxlFlt>,
+    /// Management Transport (UCIe 8.1 / 8.2): the gateway of the mainband path (created when Management Transport was negotiated in the Adapter capabilities) and of the sideband
+    /// path (created by `with_sb_mgmt`, the negotiation is declared by the harness), configurations, defects and counters.
+    pub mpg: Option<Mpg>,
+    pub mpg_sb: Option<Mpg>,
+    mg_cfg: Option<MpgCfg>,
+    sb_cfg: Option<MpgCfg>,
+    pub flt_mpg: Option<MpgFlt>,
+    pub flt_mpg_sb: Option<MpgFlt>,
+    sb_started: bool,
+    mg_last: bool,
+    pub mg_flits_tx: u64,
+    pub mg_flits_rx: u64,
+    pub mg_rx_bad: u64,
     last_stack: Option<u8>,
     rr: u8,
     s1: S1,
@@ -727,6 +744,17 @@ impl Adapter {
             kinds: [true, false, false],
             kr: [0, 0],
             flt_cxl: None,
+            mpg: None,
+            mpg_sb: None,
+            mg_cfg: None,
+            sb_cfg: None,
+            flt_mpg: None,
+            flt_mpg_sb: None,
+            sb_started: false,
+            mg_last: false,
+            mg_flits_tx: 0,
+            mg_flits_rx: 0,
+            mg_rx_bad: 0,
             last_stack: None,
             rr: 0,
             s1: S1::default(),
@@ -755,6 +783,20 @@ impl Adapter {
         a.cxl_adv = (if cfg.io { CXL_IO } else { 0 }) | (if cfg.cache { CXL_CACHE } else { 0 }) | (if cfg.mem { CXL_MEM } else { 0 }) | CXL_68B_VH;
         a.cxl = Some(cfg);
         a
+    }
+
+    /// This Adapter advertises the Management Transport protocol (bit 31 of the capabilities); with a 256B flit format both ends then run the mainband management path with `cfg`.
+    pub fn with_mgmt(mut self, cfg: MpgCfg) -> Adapter {
+        self.adv |= FIN_MGMT;
+        self.mg_cfg = Some(cfg);
+        self
+    }
+
+    /// The sideband management path is up (declared negotiated by the harness: the SBFE negotiation of MBINIT.PARAM is not modelled) with the gateway configuration `cfg`.
+    pub fn with_sb_mgmt(mut self, cfg: MpgCfg) -> Adapter {
+        self.sb_cfg = Some(cfg);
+        self.mpg_sb = Some(Mpg::new(cfg));
+        self
     }
 
     /// The layout of the flits with protocol identifier `pid` (CXL.io flits have the DLP bytes, everything else the Streaming / CXL.cachemem positions).
@@ -786,6 +828,34 @@ impl Adapter {
         self.total * self.nst() * self.nkinds()
     }
 
+    /// The sideband management path: Management Port Messages from the Physical Layer to the gateway, the gateway's messages to the sideband (one at a time, when the sideband
+    /// transmitter is idle). It starts when the RDI is Active.
+    fn sb_mgmt_step(&mut self, phy: &mut Phy) {
+        let Some(m) = self.mpg_sb.as_mut() else { return };
+        if !self.sb_started && phy.rdi_sts == RDI_ACTIVE {
+            self.sb_started = true;
+            m.flt = self.flt_mpg_sb;
+            m.start();
+        }
+        while let Some((h, pl)) = phy.mpm_in.pop_front() {
+            match mpg::sb_decode(h, &pl) {
+                Ok(msg) => m.on_mpm(&msg, self.tk),
+                Err(_) => self.mg_rx_bad += 1,
+            }
+        }
+        m.step(self.tk);
+        if phy.sb_idle()
+            && let Some(msg) = m.take()
+        {
+            let (mut h, pl) = mpg::sb_encode(&msg);
+            if self.flt_mpg_sb == Some(MpgFlt::Reserved) && matches!(msg, Mpm::Mtp { .. }) {
+                h |= 1 << 5;
+            }
+            let d = if pl.is_empty() { None } else { Some(pl.iter().fold(0, |a, w| a ^ w)) };
+            phy.push_sideband_mpm(sb::seal(h, d), &pl);
+        }
+    }
+
     /// The Finalized Configuration of the Adapter: protocol and format, layout, stacks, Retry.
     fn set_fin(&mut self, fin: u64) {
         self.fin = fin;
@@ -793,6 +863,15 @@ impl Adapter {
         self.lay = flit256::layout(self.fmt, Class::Stream);
         self.mux = fin & ADV_MULTI != 0;
         self.rx2.retry = fin & ADV_RETRY != 0;
+        // Management Transport on the mainband works over the 256B formats only (8.2.5.2.3: with Format 1 or 2 the management protocol is disabled)
+        self.mpg = match self.mg_cfg {
+            Some(cfg) if fin & FIN_MGMT != 0 && matches!(self.fmt, 3..=6) => {
+                let mut m = Mpg::new(cfg);
+                m.flt = self.flt_mpg;
+                Some(m)
+            }
+            _ => None,
+        };
     }
 
     /// The {FinCap.CXL} is known: the flit kinds the CXL stub sends (CXL.io when CXL.io is enabled, CXL.cachemem when CXL.cache or CXL.mem is, ARB/MUX when both).
@@ -835,7 +914,13 @@ impl Adapter {
 
     /// The traffic of the current batch is through (sent, acknowledged, received).
     pub fn batch_done(&self) -> bool {
-        self.is_active() && self.cnt.payload_tx >= self.tot() && self.tx.window.is_empty() && self.txq.is_empty() && self.cnt.payload_rx_ok >= self.tot()
+        self.is_active()
+            && self.cnt.payload_tx >= self.tot()
+            && self.tx.window.is_empty()
+            && self.txq.is_empty()
+            && self.cnt.payload_rx_ok >= self.tot()
+            && self.mpg.as_ref().is_none_or(|m| m.idle())
+            && self.mpg_sb.as_ref().is_none_or(|m| m.idle())
     }
 
     fn send_msg(phy: &mut Phy, name: &str, info: u16, data: Option<u64>) {
@@ -854,6 +939,12 @@ impl Adapter {
             self.reinit();
         }
         self.pm(phy);
+        self.sb_mgmt_step(phy);
+        if self.lsm == Lsm::Active
+            && let Some(m) = self.mpg.as_mut()
+        {
+            m.step(self.tk);
+        }
         // every return of the RDI to Active from Retrain is an FDI Active entry: the Sequence Number Handshake Phase runs again (the sequence numbers and the retry buffer go on)
         if self.lsm == Lsm::Active && phy.rdi_sts == RDI_ACTIVE && self.prev_rdi == crate::phy::RDI_RETRAIN {
             self.shp_start();
@@ -955,11 +1046,8 @@ impl Adapter {
                 if let Some(pa) = self.peer_adv
                     && !self.fin_sent
                 {
-                    self.fin = resolve(self.adv, pa);
-                    self.fmt = fmt_of(self.fin);
-                    self.lay = flit256::layout(self.fmt, Class::Stream);
-                    self.mux = self.fin & ADV_MULTI != 0;
-                    self.rx2.retry = self.fin & ADV_RETRY != 0;
+                    let fin = resolve(self.adv, pa);
+                    self.set_fin(fin);
                     // Streaming: no {FinCap.Adapter} is exchanged, each side resolves from the two AdvCaps (3.2.1.2, Table 3-10)
                     if self.fin & ADV_STREAM == 0 || self.flt_fin.is_some() {
                         Self::send_msg(phy, "FinCap.Adapter", 0, Some(self.flt_fin.unwrap_or(self.fin)));
@@ -987,6 +1075,10 @@ impl Adapter {
                 if self.rsp_sent && self.rsp_rx && self.req_sent && s1_up {
                     self.lsm = Lsm::Active;
                     self.shp_start();
+                    if let Some(m) = self.mpg.as_mut() {
+                        // 8.2.3.2.2: the Management Port Gateway starts its initialization when FDI goes from Reset to Active
+                        m.start();
+                    }
                 }
             }
             Lsm::Active => {}
@@ -1000,6 +1092,7 @@ impl Adapter {
         let (tk, fdi_ov) = (self.tk, self.fdi_ov);
         let (flt2, stub_gap, fmt_adv, flt_shp, shp_x, flt_stack) = (self.flt2, self.stub_gap, self.adv, self.flt_shp, (self.shp_exits, self.shp_timeouts), self.flt_stack);
         let (cxl, cxl_adv, flt_cxl) = (self.cxl, self.cxl_adv, self.flt_cxl);
+        let (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started, mgx) = (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb.take(), self.sb_started, (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad));
         let reg_results = std::mem::take(&mut self.reg_results);
         *self = Adapter::with_format(keep.1, fmt_of(fmt_adv));
         self.adv = keep.0;
@@ -1015,6 +1108,8 @@ impl Adapter {
         self.flt_shp = flt_shp;
         self.flt_stack = flt_stack;
         (self.cxl, self.cxl_adv, self.flt_cxl) = (cxl, cxl_adv, flt_cxl);
+        (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb, self.sb_started) = (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started);
+        (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad) = mgx;
         (self.shp_exits, self.shp_timeouts) = shp_x;
         self.stub_gap = stub_gap;
         self.reg_results = reg_results;
@@ -1189,7 +1284,65 @@ impl Adapter {
     }
 
     fn pay_hdr(&self, s: u8, pid: u8) -> Hdr {
+        if pid == KIND_MGMT {
+            // a Management flit: protocol identifier 01b, flit type 10b (Table 3-5)
+            return Hdr { pid: 1, stack: false, dlp_kind: false, ftype: FT_MGMT, an: AN_EXPLICIT, seq: s };
+        }
         Hdr { pid, stack: false, dlp_kind: false, ftype: FT_PAYLOAD, an: AN_EXPLICIT, seq: s }
+    }
+
+    /// A Management flit when the gateway has messages: the QWORD slots of the Management layout filled with MPMs and NOPs, the Credit Return DWORD with the credits of the next
+    /// Credit message (not in the flit of the Capabilities message). Management flits alternate with other flits and go through the Tx Retry buffer like payload flits.
+    fn mgmt_pick(&mut self) -> Option<Pick> {
+        let lay = flit256::layout(self.fmt, Class::Mgmt)?;
+        let m = self.mpg.as_mut()?;
+        if self.mg_last || !m.has_out() || self.tx.window.len() >= RETRY_WINDOW {
+            return None;
+        }
+        let cap = lay.payload_len() / 8;
+        let mut qws: Vec<u64> = Vec::new();
+        let (mut crd, mut has_cap) = (0u32, false);
+        let rsv = self.flt_mpg == Some(MpgFlt::Reserved) && self.mg_flits_tx >= 4;
+        let mut rsv_done = false;
+        while let Some(front) = m.peek() {
+            match front {
+                Mpm::Credit { rxq, a, b } => {
+                    if crd != 0 || has_cap {
+                        break;
+                    }
+                    crd = mpg::crd_encode(*rxq, *a, *b);
+                    m.take();
+                }
+                other => {
+                    let mut w = mpg::mb_encode(other);
+                    if qws.len() + w.len() > cap {
+                        break;
+                    }
+                    if rsv && !rsv_done && matches!(other, Mpm::Mtp { .. }) {
+                        // the defect: a reserved bit of the MPM header is set
+                        w[0] |= 1 << 5;
+                        rsv_done = true;
+                    }
+                    has_cap |= matches!(other, Mpm::Cap { .. });
+                    qws.extend(w);
+                    m.take();
+                }
+            }
+        }
+        if rsv_done {
+            self.flt_mpg = None;
+        }
+        if qws.is_empty() && crd == 0 {
+            return None;
+        }
+        let mut p: Vec<u8> = qws.iter().flat_map(|q| q.to_le_bytes()).collect();
+        p.resize(lay.payload_len(), 0);
+        p.extend_from_slice(&crd.to_le_bytes());
+        let s = self.tx.next;
+        self.tx.next = next_seq(s);
+        self.tx.window.push_back((s, p.clone(), 0, KIND_MGMT));
+        self.mg_flits_tx += 1;
+        Some(Pick::Flit(p, self.pay_hdr(s, KIND_MGMT)))
     }
 
     /// The next flit of a running replay (or the PDS a replay in a 68B stream needs first); `None` when no replay is running or it has ended.
@@ -1288,6 +1441,7 @@ impl Adapter {
         let r = self.pick_inner();
         if let Some(Pick::Flit(_, h)) = &r {
             self.last_stack = if h.is_nop() { None } else { Some(u8::from(h.stack)) };
+            self.mg_last = h.ftype == FT_MGMT;
         }
         r
     }
@@ -1316,6 +1470,9 @@ impl Adapter {
             }
             let (p, h) = self.ctl_flit(AN_ACK, s);
             return Some(Pick::Flit(p, h));
+        }
+        if let Some(p) = self.mgmt_pick() {
+            return Some(p);
         }
         self.new_payload()
     }
@@ -1430,12 +1587,57 @@ impl Adapter {
         let (b0, b1) = lay.header(f);
         let h = Hdr { pid: b0 >> 6, stack: b0 & 0x20 != 0, dlp_kind: b0 & 0x10 != 0, ftype: b1 >> 6, an: (b1 >> 4) & 3, seq: (b0 & 0xf) << 4 | (b1 & 0xf) };
         // the class of the flit follows from its protocol identifier (CXL.io flits have DLP bytes)
+        if h.ftype == FT_MGMT {
+            self.on_mgmt_flit(&lay, f, h);
+            return;
+        }
         let lay = self.lay_for(h.pid).unwrap_or(lay);
         let pay = lay.payload(f);
         if !h.is_nop() && h.an == AN_EXPLICIT && !lay.dlp_ok(f, h.seq) {
             self.cnt.dlp_bad += 1;
         }
         self.rx_hdr(h, &|s, st, pid| pay.iter().enumerate().all(|(j, b)| *b == stub_byte(stub_base(st, s) ^ kind_mask(pid), j)));
+    }
+
+    /// A Management flit: it is accepted like a payload flit (sequence number, retry); its messages and credits reach the gateway when it is accepted.
+    fn on_mgmt_flit(&mut self, base: &Layout, f: &[u8; FLIT], h: Hdr) {
+        let lay = flit256::layout(base.fmt, Class::Mgmt).unwrap_or(*base);
+        let mut msgs: Vec<Mpm> = Vec::new();
+        let mut ok = self.mpg.is_some();
+        if let Some(_m) = self.mpg.as_ref() {
+            let qws: Vec<u64> = lay.payload(f).chunks_exact(8).map(|c| u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).collect();
+            let mut k = 0;
+            while k < qws.len() {
+                match mpg::mb_decode(&qws[k..]) {
+                    Ok(None) => k += 1,
+                    Ok(Some((m, n))) => {
+                        msgs.push(m);
+                        k += n;
+                    }
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            let (rxq, a, b, rsvd_ok) = mpg::crd_decode(lay.crd(f).unwrap_or(0));
+            ok &= rsvd_ok;
+            if a.is_some() || b.is_some() {
+                msgs.insert(0, Mpm::Credit { rxq, a, b });
+            }
+        }
+        let accepted = self.rx_hdr(h, &|_, _, _| ok);
+        if accepted && ok {
+            self.mg_flits_rx += 1;
+            let now = self.tk;
+            if let Some(m) = self.mpg.as_mut() {
+                for msg in &msgs {
+                    m.on_mpm(msg, now);
+                }
+            }
+        } else if accepted {
+            self.mg_rx_bad += 1;
+        }
     }
 
     fn on_flit2(&mut self, f: &[u8; F2_FLIT]) {
@@ -1449,7 +1651,7 @@ impl Adapter {
     }
 
     /// A good flit (CRC passed): Ack / Nak handling and the sequence number check; `payload_ok(s)` compares the payload with the stub's bytes of sequence number `s`.
-    fn rx_hdr(&mut self, h: Hdr, payload_ok: &dyn Fn(u8, u8, u8) -> bool) {
+    fn rx_hdr(&mut self, h: Hdr, payload_ok: &dyn Fn(u8, u8, u8) -> bool) -> bool {
         if h.is_nop() {
             match h.an {
                 AN_ACK if h.seq != 0 => {
@@ -1470,14 +1672,19 @@ impl Adapter {
                     self.shp.rx_expl |= h.seq != 0;
                 }
             }
-            return;
+            return false;
         }
         if h.an != AN_EXPLICIT {
-            return;
+            return false;
         }
         self.shp.rx_expl |= h.seq != 0;
         if h.seq == self.rx_exp {
-            if payload_ok(h.seq, u8::from(h.stack), h.pid) {
+            if h.ftype == FT_MGMT {
+                // Management flits are not payload flits of a Protocol Layer: counted by the gateway
+                if !payload_ok(h.seq, 0, h.pid) {
+                    self.cnt.payload_bad += 1;
+                }
+            } else if payload_ok(h.seq, u8::from(h.stack), h.pid) {
                 self.cnt.payload_rx_ok += 1;
                 self.cnt.stack_rx[usize::from(h.stack)] += 1;
                 if (1..=3).contains(&h.pid) {
@@ -1502,7 +1709,9 @@ impl Adapter {
                 self.nak_pending = Some(self.rx_exp);
                 self.nak_sched = true;
             }
+            return false;
         }
+        true
     }
 
     /// Bytes of the Physical Layer in ACTIVE: Format 1 (64B words of the Protocol Layer stub), Format 2 (byte stream: 68B flits and PDS tokens), Format 3 (256B flits).
@@ -1686,9 +1895,18 @@ impl Adapter {
         let mut lay = lay0;
         if let Some(Pick::Flit(p, h)) = self.pick() {
             lay = self.lay_for(h.pid).unwrap_or(lay0);
-            let mut f = lay.put_payload(&p);
-            if !h.is_nop() {
-                lay.put_dlp(&mut f, h.seq);
+            let mut f;
+            if h.ftype == FT_MGMT {
+                let ml = flit256::layout(self.fmt, Class::Mgmt).unwrap_or(lay);
+                lay = ml;
+                let n = ml.payload_len();
+                f = ml.put_payload(&p[..n]);
+                ml.put_crd(&mut f, u32::from_le_bytes([p[n], p[n + 1], p[n + 2], p[n + 3]]));
+            } else {
+                f = lay.put_payload(&p);
+                if !h.is_nop() {
+                    lay.put_dlp(&mut f, h.seq);
+                }
             }
             lay.set_header(&mut f, h.pid << 6 | u8::from(h.stack) << 5 | u8::from(h.dlp_kind) << 4 | (h.seq >> 4), h.ftype << 6 | h.an << 4 | (h.seq & 0xf));
             lay.seal(&mut f);

@@ -78,11 +78,11 @@ fn ids(r: &Reporter) -> Vec<&'static str> {
     r.ids()
 }
 
-fn tx(c: &mut LlChecker, d: Dir, f: [u8; 66]) {
+pub fn tx(c: &mut LlChecker, d: Dir, f: [u8; 66]) {
     c.feed(LlEv::Tx(d, f));
 }
 
-fn default_init() -> LlChecker {
+pub fn default_init() -> LlChecker {
     init_checker(LlChkCfg::default(), 31).0
 }
 
@@ -92,7 +92,7 @@ fn frames(c: &mut LlChecker, d: Dir, n: usize) {
     }
 }
 
-fn hdr() -> Hdr {
+pub fn hdr() -> Hdr {
     Hdr { sz: true, ..Hdr::default() }
 }
 
@@ -373,18 +373,18 @@ pub fn ll_neg(rule: Rule) -> Vec<&'static str> {
 // ARB/MUX
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-fn up_link(f256: bool) -> AmLink {
+pub fn up_link(f256: bool) -> AmLink {
     let mut l = AmLink::new(f256);
     l.bring_up();
     assert!(l.active() && l.chk.r.is_clean());
     l
 }
 
-fn req(state: u8, inst: u8) -> [u8; 4] {
+pub fn req(state: u8, inst: u8) -> [u8; 4] {
     Almp::Vlsm { req: true, state, inst }.bytes()
 }
 
-fn st(state: u8, inst: u8) -> [u8; 4] {
+pub fn st(state: u8, inst: u8) -> [u8; 4] {
     Almp::Vlsm { req: false, state, inst }.bytes()
 }
 
@@ -581,7 +581,7 @@ pub fn am_neg(rule: Rule) -> Vec<&'static str> {
 // 256B
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-fn x2slots(dir: Dir) -> Vec<f2::Slot> {
+pub fn x2slots(dir: Dir) -> Vec<f2::Slot> {
     (0..15).map(|_| f2::Slot::Msgs(f2::empty_fmt(dir), vec![])).collect()
 }
 
@@ -592,7 +592,7 @@ pub fn x2flit(dir: Dir, ty: f2::FlitType, prior: bool, slots: Vec<f2::Slot>, crd
 }
 
 /// A 256B checker that has seen the initial credit returns of both directions (16 of every channel).
-fn x2_init() -> Chk256 {
+pub fn x2_init() -> Chk256 {
     let mut c = Chk256::new(false);
     // Up flit returns H2D credits (req idx 0 count 16 = 0x08, data 0x08, rsp 0x08); Dn flit returns D2H credits (0x0D)
     let up = 0x08u16 | 0x08 << 5 | 0x08 << 10;

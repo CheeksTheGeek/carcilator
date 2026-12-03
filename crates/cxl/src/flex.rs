@@ -409,8 +409,8 @@ impl FlexPort {
             enables: None,
             ts2_sent: 0,
             ts2_match: 0,
-            ts2_count: th("CXL-FB4", 0, 16) as u8,
-            match_count: th("CXL-FB5", 0, 8) as u8,
+            ts2_count: 16,
+            match_count: 8,
             outcome: None,
             logged_mismatch: false,
         }
@@ -712,10 +712,10 @@ impl FlexChecker {
             self.io_window[i].remove(0);
         }
         let ioc = self.io_window[i].iter().filter(|x| **x).count();
-        let bad64 = speed == 640 && self.io_run[i] >= 2;
-        let bad128 = speed == 1280 && ioc >= 2;
-        let (b64, b128) = (th("CXL-FB21", 0, bad64 as i64) != 0, th("CXL-FB21", 1, bad128 as i64) != 0);
-        self.r.chk(Rule::IoThrottle, !(b64 || b128), || format!("consecutive CXL.io flits at {speed} (x0.1 GT/s) though the Upstream Port required throttling"));
+        // 64 GT/s: no two consecutive CXL.io flits; 128 GT/s: at most one CXL.io flit in any four consecutive flits
+        let bad64 = speed == 640 && self.io_run[i] as i64 >= th("CXL-FB21", 0, 2);
+        let bad128 = speed == 1280 && ioc as i64 >= th("CXL-FB21", 1, 2);
+        self.r.chk(Rule::IoThrottle, !(bad64 || bad128), || format!("consecutive CXL.io flits at {speed} (x0.1 GT/s) though the Upstream Port required throttling"));
     }
 
     fn ts(&mut self, d: Dir, t: &ModTs) {
@@ -805,11 +805,11 @@ impl FlexChecker {
     }
 
     fn config_idle(&mut self) {
-        let need = th("CXL-FB4", 1, 16) as usize;
+        let need = th("CXL-FB4", 0, 16) as usize;
         let n = self.dn_ts2.len();
         let last: &[u32] = if n >= need { &self.dn_ts2[n - need..] } else { &self.dn_ts2[..] };
         self.r.chk(Rule::DpTs2Stable, n >= need && last.iter().all(|x| *x == last[0]), || format!("Configuration.Idle after {n} modified TS2 (16 consecutive with identical bits required)"));
-        let m = th("CXL-FB5", 1, 8) as usize;
+        let m = th("CXL-FB5", 0, 8) as usize;
         let u = self.up_ts2.len();
         let en = self.enables.unwrap_or(0) & bits::ENABLES;
         let ok = u >= m && self.up_ts2[u - m..].iter().all(|x| x & bits::ENABLES == en);

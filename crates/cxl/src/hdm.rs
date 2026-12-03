@@ -252,7 +252,7 @@ impl CompRegs {
     /// Time passes: pending commits complete.
     pub fn tick(&mut self, now: Ps) {
         self.now = now;
-        let delay = if self.f.commit_late { th("CXL-DV4", 0, 12_000_000_000) as Ps } else { self.commit_delay };
+        let delay = if self.f.commit_late { 12_000_000_000 } else { self.commit_delay };
         for n in 0..self.n_dec {
             let Some(t) = self.dec[n].commit_at else { continue };
             if now < t + delay {
@@ -577,7 +577,7 @@ impl HdmChecker {
             && !committed
             && !err
         {
-            let lim = th("CXL-DV4", 1, 10_000_000_000) as Ps;
+            let lim = th("CXL-DV4", 0, 10_000_000_000) as Ps;
             self.r.chk(Rule::CommitTime, now <= t + lim, || format!("decoder {n}: no Committed / Error Not Committed {} ps after the Commit write", now - t));
         }
         if committed || err {

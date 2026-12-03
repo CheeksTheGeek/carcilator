@@ -77,6 +77,31 @@ fn clean_programming_and_decode() {
 }
 
 #[test]
+fn legal_flows_reach_every_check() {
+    // CXL-DV5: a decoder committed with Lock On Commit reads back unchanged on every read
+    let mut h = H::new(HdmFaults::default());
+    h.walk(true);
+    h.enable();
+    h.program(0, 0x1000_0000, 0x1000_0000, 0, 0, 0, true);
+    h.t += MS;
+    let a = h.read_back(0);
+    let b = h.read_back(0);
+    assert_eq!(a, b);
+    // a write to a locked decoder is ignored: the next read is unchanged
+    h.wr(H::dec_off(0, 0x00), 0x4000_0000);
+    assert_eq!(h.read_back(0), a);
+    // CXL-DV9: an illegal Interleave Ways encoding is not committed (Error Not Committed)
+    h.program(1, 0x2000_0000, 0x1000_0000, 0, 5, 0, false);
+    h.t += MS;
+    let c = h.read_back(1);
+    assert!(c & C_COMMITTED == 0 && c & C_ERR != 0);
+    // CXL-DV16: the mailbox reports the memory device command set
+    let v = h.regs.dev_read32(MBOX_BASE);
+    h.chk.feed(HdmEv::DevRd(MBOX_BASE, v));
+    assert!(h.chk.r.is_clean(), "{:?}", h.chk.r.v);
+}
+
+#[test]
 fn commit_time_limit_pair() {
     // the device completes the commit exactly 12 ms after the write (late fault): a read at 10 ms passes, one ps later fails
     for (dt, want) in [(10 * MS, vec![]), (10 * MS + 1, vec!["CXL-DV4"])] {

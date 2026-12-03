@@ -70,6 +70,29 @@ fn flex_bus_ts2_counts() {
 }
 
 #[test]
+fn io_throttle_limits() {
+    let ctx = Ctx { pcie_flit: false, ..Ctx::default() };
+    let dev = DEV_CAPS & !(bits::LOPT | bits::PBR);
+    let cases: [(u16, &[bool], Vec<&str>); 6] = [
+        // 64 GT/s: alternating CXL.io and other flits pass; two CXL.io flits in a row do not
+        (640, &[true, false, true, false, true], vec![]),
+        (640, &[true, true], vec!["CXL-FB21"]),
+        // 128 GT/s: one CXL.io flit in any four flits passes, two within four do not
+        (1280, &[true, false, false, false, true, false, false, false], vec![]),
+        (1280, &[true, false, false, true], vec!["CXL-FB21"]),
+        (1280, &[true, false, false, false, false, true], vec![]),
+        (1280, &[true, true], vec!["CXL-FB21"]),
+    ];
+    for (speed, flits, want) in cases {
+        let (mut c, _, _) = train(dev, dev | bits::IO_THROTTLE, ctx, FlexFaults::default());
+        for io in flits {
+            c.feed(FlexEv::Flit(Dir::Dn, *io, speed));
+        }
+        assert_eq!(c.r.ids(), want, "{speed} {flits:?}");
+    }
+}
+
+#[test]
 fn ack_granularity_and_buffer_room() {
     let dn = Dir::Dn;
     let up = Dir::Up;
@@ -91,6 +114,9 @@ fn ack_granularity_and_buffer_room() {
     assert!(c.r.is_clean(), "{:?}", c.r.v);
     c.feed(LlEv::Tx(dn, llcrd(1, false, 0, 0, 0)));
     assert!(c.r.is_clean(), "an LLCRD with Full_Ack 1 is allowed with NumFreeBuf = 2: {:?}", c.r.v);
+    // with NumFreeBuf = 1 even a flit that returns an Ack is not allowed
+    c.feed(LlEv::Tx(dn, llcrd(1, false, 0, 0, 0)));
+    assert_eq!(c.r.ids(), vec!["CXL-LL10"], "an LLCRD with Full_Ack 1 is sent with NumFreeBuf = 1");
     let (mut c, _) = init_checker(LlChkCfg::default(), 21);
     for _ in 0..18 {
         c.feed(LlEv::Tx(dn, proto(dn, Hdr { sz: true, ..Hdr::default() }, empty_slots(dn))));
@@ -187,6 +213,23 @@ fn almp_times() {
         c.feed(AmEv::Tx(dn, st(enc::PMNAK, 1), true));
         assert_eq!(c.r.ids(), want, "PMNAK after {age} ps");
     }
+    // 256B: a PM request is answered within 10 us: by a Status ALMP of the requested state (accepted) or silence until the tick of the checker (unanswered)
+    for (age, want) in [(10_000_000u64, vec![]), (10_000_001, vec!["CXL-AM10"])] {
+        let mut c = active_checker(true);
+        c.r.now = 100_000_000;
+        c.feed(AmEv::Tx(up, req(enc::L1_0, 1), true));
+        c.feed(AmEv::Rx(up, req(enc::L1_0, 1), true));
+        c.r.now = 100_000_000 + age;
+        c.feed(AmEv::Tx(dn, st(enc::L1_0, 1), true));
+        assert_eq!(c.r.ids(), want, "PM Status after {age} ps");
+        let mut c = active_checker(true);
+        c.r.now = 100_000_000;
+        c.feed(AmEv::Tx(up, req(enc::L1_0, 1), true));
+        c.feed(AmEv::Rx(up, req(enc::L1_0, 1), true));
+        c.r.now = 100_000_000 + age;
+        c.feed(AmEv::Tick);
+        assert_eq!(c.r.ids(), want, "PM request unanswered at {age} ps");
+    }
     // 68B PM retry: after exactly 1 ms, not sooner
     for (age, want) in [(1_000_000_000u64, vec![]), (999_999_999, vec!["CXL-AM11"])] {
         let mut c = active_checker(false);
@@ -224,4 +267,29 @@ fn data_header_in_h_slot_limit() {
     // 16 -> pass is the F4 flit of the negative (owed 16 at the start), the 18 -> fail is its F5
     let ids = linkneg::x2_neg(Rule::DhInHSlot);
     assert_eq!(ids, vec!["CXL-XF6"]);
+    // the owed count at the header decides: 16 passes (the pair above), 17 does not. F1 leaves 13 owed (four headers in slot 11, three data slots follow it), F2 (four
+    // headers in the H-slot, 14 data slots) 15, F3 17: F4 then starts with 17 owed and puts a header in its H-slot
+    use cxl::flit256 as f2;
+    let dn = Dir::Dn;
+    let up = Dir::Up;
+    let mut c = linkneg::x2_init();
+    let flit = |c: &mut cxl::chk256::Chk256, s: Vec<f2::Slot>| c.feed(cxl::chk256::X2Ev::Flit(up, cxl::chk256::Src::CacheMem, linkneg::x2flit(up, f2::FlitType::CacheMem, true, s, 0)));
+    c.feed(cxl::chk256::X2Ev::Flit(dn, cxl::chk256::Src::CacheMem, linkneg::x2flit(dn, f2::FlitType::CacheMem, true, linkneg::x2slots(dn), 0x0D << 5)));
+    let dh = |i: u16| Some(msg(cxl::msg::Kind::D2hDh, i));
+    let mut s1 = linkneg::x2slots(up);
+    s1[11] = f2::Slot::Msgs(13, vec![dh(1), dh(2), dh(3), dh(4)]);
+    for slot in s1.iter_mut().skip(12) {
+        *slot = f2::Slot::Data([7; 16]);
+    }
+    flit(&mut c, s1);
+    for k in 0..2u16 {
+        let mut s: Vec<f2::Slot> = (0..15).map(|_| f2::Slot::Data([7; 16])).collect();
+        s[0] = f2::Slot::Msgs(13, vec![dh(10 + 4 * k), dh(11 + 4 * k), dh(12 + 4 * k), dh(13 + 4 * k)]);
+        flit(&mut c, s);
+    }
+    assert!(c.r.is_clean(), "{:?}", c.r.v);
+    let mut s: Vec<f2::Slot> = (0..15).map(|_| f2::Slot::Data([7; 16])).collect();
+    s[0] = f2::Slot::Msgs(13, vec![dh(30), None, None, None]);
+    flit(&mut c, s);
+    assert_eq!(c.r.ids(), vec!["CXL-XF6"], "a header in the H-slot with 17 data slots owed");
 }

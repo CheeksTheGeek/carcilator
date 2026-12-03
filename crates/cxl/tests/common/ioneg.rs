@@ -97,7 +97,7 @@ impl Host {
     }
 }
 
-fn adv_of(ctrl: u16) -> u32 {
+pub fn adv_of(ctrl: u16) -> u32 {
     let mut a = 0;
     if ctrl & flex::CTL_CACHE != 0 {
         a |= bits::CACHE;

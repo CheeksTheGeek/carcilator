@@ -822,6 +822,9 @@ impl HostSide {
                     self.dn_frames += 1;
                 }
             }
+            if self.trace_n >= 30 && self.trace_n < 36 && tx.k == 2 && self.dn_beat < 17 {
+                eprintln!("TB t={now} DN beat{} d={:08x}", self.dn_beat, tx.d);
+            }
             if self.dn_flip && self.dn_beat == 5 || self.dn_hard && self.dn_beat == 8 {
                 tx.d ^= 1 << 7;
             }

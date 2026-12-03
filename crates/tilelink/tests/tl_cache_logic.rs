@@ -17,6 +17,7 @@ struct Tb {
     a: Vec<Beat>,
     cc: Vec<Beat>,
     e: Vec<Beat>,
+    a_ready: bool,
 }
 
 fn tlcfg(w: usize) -> TlCfg {
@@ -44,13 +45,13 @@ impl Tb {
         let golden = Golden::new(lines, 2);
         let mut c = Cache::new(cfg(id, lines, f), golden.clone());
         c.clock(true, &SOut::default());
-        Tb { c, golden, qb: VecDeque::new(), qd: VecDeque::new(), a: Vec::new(), cc: Vec::new(), e: Vec::new() }
+        Tb { c, golden, qb: VecDeque::new(), qd: VecDeque::new(), a: Vec::new(), cc: Vec::new(), e: Vec::new(), a_ready: true }
     }
 
     fn step(&mut self) {
         let front = |q: &VecDeque<Beat>| q.front().map_or(Out::default(), |b| Out { valid: true, beat: b.clone() });
-        let s = SOut { b: front(&self.qb), d: front(&self.qd), a_ready: true, c_ready: true, e_ready: true };
-        if self.c.out.a.valid {
+        let s = SOut { b: front(&self.qb), d: front(&self.qd), a_ready: self.a_ready, c_ready: true, e_ready: true };
+        if self.c.out.a.valid && self.a_ready {
             self.a.push(self.c.out.a.beat.clone());
         }
         if self.c.out.c.valid {
@@ -343,4 +344,275 @@ fn an_eviction_releases_and_a_probe_crossing_it_waits_for_the_release_ack() {
         }
     }
     assert!(kept > 0 && dropped > 0, "both kinds of release were exercised: kept {kept} dropped {dropped}");
+}
+
+/// A whole-line store on a block not held asks for permission only (AcquirePerm NtoT: the block will be overwritten); the Grant carries no data and
+/// the eight words are stored at once; on a Branch copy it is AcquirePerm BtoT.
+#[test]
+fn a_whole_line_store_uses_acquire_perm_and_overwrites_every_word() {
+    for held_b in [false, true] {
+        let mut t = Tb::new(0, 1, |c| {
+            c.storeline_pct = 100;
+            c.n_ops = 1;
+        });
+        if held_b {
+            // first a load: n_ops 1 with no store knobs
+            t.c.cfg.storeline_pct = 0;
+            t.run(6);
+            t.take_a();
+            t.grant_data(CAP_TOB, 0, 0, 0, &init_line(0));
+            t.run(20);
+            t.take_e();
+            assert_eq!(t.c.perm(0), Perm::B);
+            t.c.cfg.storeline_pct = 100;
+            t.c.cfg.n_ops = 2;
+        }
+        t.run(6);
+        let a = t.take_a();
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].opcode, a[0].param), (A_ACQUIRE_PERM, if held_b { GROW_BTOT } else { GROW_NTOT }), "held_b {held_b}");
+        t.grant(CAP_TOT, a[0].source, 6, 0);
+        t.run(20);
+        let e = t.take_e();
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].sink, 6);
+        assert_eq!(t.c.perm(0), Perm::T);
+        assert!(t.c.dirty(0));
+        let d = t.c.line_data(0);
+        for w in 0..WORDS {
+            assert_eq!(d[w], (1u64 << 48) | (w as u64 + 1), "word {w}: the stores are numbered 1, 2, ... with the client's tag in the top bits");
+            assert_eq!(t.golden.word(0, w), d[w]);
+        }
+        assert_eq!(t.c.stats.store_lines, 1);
+        assert_eq!(t.c.stats.acquire_perm, 1);
+        assert_eq!(t.c.stats.btot, u64::from(held_b));
+        assert!(t.c.done());
+    }
+}
+
+/// A store to a Branch copy upgrades it with AcquireBlock BtoT (the grant may carry data or not).
+#[test]
+fn a_store_to_a_branch_copy_asks_for_btot() {
+    let mut t = Tb::new(1, 1, |c| c.n_ops = 1);
+    t.run(6);
+    t.take_a();
+    t.grant_data(CAP_TOB, 0, 0, 0, &init_line(0));
+    t.run(20);
+    t.take_e();
+    t.c.cfg.store_pct = 100;
+    t.c.cfg.n_ops = 2;
+    t.run(6);
+    let a = t.take_a();
+    assert_eq!((a[0].opcode, a[0].param, a[0].source), (A_ACQUIRE_BLOCK, GROW_BTOT, 0));
+    t.grant(CAP_TOT, 0, 3, 0);
+    t.run(20);
+    assert_eq!(t.c.perm(0), Perm::T);
+    assert_eq!(t.c.stats.stores, 1);
+    assert_eq!(t.c.stats.grants, 1);
+    assert_eq!(t.c.stats.grant_data, 1);
+    assert_eq!(t.c.stats.btot, 1);
+}
+
+/// An Acquire for Branch -> Trunk that is not on the wire yet is rewritten to None -> Trunk when a Probe takes the copy away meanwhile (TL 8.2).
+#[test]
+fn a_probe_turns_a_queued_btot_acquire_into_ntot() {
+    let mut t = Tb::new(1, 1, |c| c.n_ops = 1);
+    t.run(6);
+    t.take_a();
+    t.grant_data(CAP_TOB, 0, 0, 0, &init_line(0));
+    t.run(20);
+    t.take_e();
+    t.a_ready = false;
+    t.c.cfg.store_pct = 100;
+    t.c.cfg.n_ops = 2;
+    t.run(6);
+    assert!(t.c.out.a.valid, "the Acquire is offered");
+    assert_eq!(t.c.out.a.beat.param, GROW_BTOT);
+    t.probe(B_PROBE_BLOCK, CAP_TON, 2, 0);
+    t.run(8);
+    assert_eq!(t.c.perm(0), Perm::N);
+    assert_eq!(t.c.out.a.beat.param, GROW_NTOT, "the beat on the wire (not accepted) now starts from None");
+    t.a_ready = true;
+    t.run(4);
+    let a = t.take_a();
+    assert_eq!(a.last().map(|b| b.param), Some(GROW_NTOT));
+    assert_eq!(t.c.stats.probes_while_acquiring, 1);
+}
+
+/// A probe while the Acquire is on the wire is answered with the permissions the cache has now; a Grant that arrives later installs the granted ones.
+#[test]
+fn a_probe_while_acquiring_is_answered_at_once() {
+    let mut t = Tb::new(0, 1, |c| c.n_ops = 1);
+    t.run(6);
+    let a = t.take_a();
+    assert_eq!(a.len(), 1);
+    t.probe(B_PROBE_BLOCK, CAP_TOB, 3, 0);
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!((c[0].opcode, c[0].param, c[0].source), (C_PROBE_ACK, REPORT_NTON, 3));
+    assert_eq!((t.c.stats.probes, t.c.stats.probes_while_acquiring), (1, 1));
+    t.grant_data(CAP_TOB, a[0].source, 0, 0, &init_line(0));
+    t.run(20);
+    assert_eq!(t.c.perm(0), Perm::B);
+}
+
+/// One Acquire at a time (an operation completes with its Grant) with source 0; at most eight Releases are outstanding (sources 8..16): an eviction that
+/// finds no free source does nothing, and a ReleaseAck frees its source again.
+#[test]
+fn acquire_uses_source_zero_and_releases_use_the_sources_eight_to_fifteen() {
+    let mut t = Tb::new(0, 10, |c| c.n_ops = 10);
+    for _ in 0..4000 {
+        t.step();
+        for a in t.take_a() {
+            assert_eq!((a.source, a.opcode, a.param), (0, A_ACQUIRE_BLOCK, GROW_NTOB));
+            let line = ((a.address - BASE) / 64) as usize;
+            t.grant_data(CAP_TOB, 0, 1, line, &init_line(line));
+        }
+        t.take_e();
+        if t.c.done() {
+            break;
+        }
+    }
+    assert!(t.c.done());
+    let held: Vec<usize> = (0..10).filter(|&l| t.c.perm(l) == Perm::B).collect();
+    assert!(held.len() >= 5, "{held:?}");
+    t.c.cfg.n_ops = 10 + 40;
+    t.c.cfg.evict_pct = 100;
+    t.run(200);
+    let c = t.take_c();
+    let mut src: Vec<u32> = c.iter().map(|b| b.source).collect();
+    src.sort_unstable();
+    let n_rel = held.len().min(8);
+    assert_eq!(src, (8..8 + n_rel as u32).collect::<Vec<u32>>(), "one Release per source 8..16, no more than eight");
+    assert_eq!(t.c.stats.releases, n_rel as u64);
+    if held.len() > 8 {
+        assert_eq!((0..10).filter(|&l| t.c.perm(l) == Perm::B).count(), held.len() - 8, "the evictions that found no free source did nothing");
+        // a ReleaseAck frees its source: the next eviction uses it
+        t.c.cfg.n_ops += 20;
+        t.release_ack(8, ((c[0].address - BASE) / 64) as usize);
+        t.run(60);
+        let c2 = t.take_c();
+        assert_eq!(c2.iter().map(|b| b.source).collect::<Vec<_>>(), vec![8]);
+    }
+}
+
+/// TL 8.4: an access forwarded on channel B to a copy held in Trunk is performed on the copy (the golden follows) and answered on channel C; a Get reads
+/// the byte lanes of its address, a PutFull / PutPartial writes the masked lanes, atomics return the old value and store the new one; a 64-byte Put arrives
+/// as four B beats and is answered once; Intent is answered with HintAck.
+#[test]
+fn forwarded_accesses_are_performed_on_a_trunk_copy_and_answered_on_channel_c() {
+    let mut t = Tb::new(1, 1, |c| {
+        c.store_pct = 100;
+        c.n_ops = 1;
+    });
+    t.run(6);
+    t.take_a();
+    t.grant_data(CAP_TOT, 0, 1, 0, &init_line(0));
+    t.run(30);
+    t.take_e();
+    let before = t.c.line_data(0);
+    let bytes = line_bytes(&before);
+    // Get of 8 bytes at offset 24
+    t.qb.push_back(Beat { opcode: A_GET, size: 3, source: 5, address: BASE + 24, mask: 0xff00, data: vec![0; 16], ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!(c.len(), 1);
+    assert_eq!((c[0].opcode, c[0].size, c[0].source, c[0].address, c[0].corrupt), (C_ACCESS_ACK_DATA, 3, 5, BASE + 24, false));
+    assert_eq!(&c[0].data[8..16], &bytes[24..32], "the read data is in the lanes of its address");
+    assert_eq!(&c[0].data[..8], &[0u8; 8]);
+    assert_eq!(t.c.stats.updates, 1);
+    // PutPartial: only the masked lanes (offset 32: lanes 0 and 2) change
+    let mut d = vec![0u8; 16];
+    d[0] = 0xa1;
+    d[2] = 0xa3;
+    t.qb.push_back(Beat { opcode: A_PUT_PARTIAL, size: 2, source: 6, address: BASE + 32, mask: 0b0101, data: d, ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!((c.len(), c[0].opcode, c[0].source, c[0].size), (1, C_ACCESS_ACK, 6, 2));
+    let now = line_bytes(&t.c.line_data(0));
+    assert_eq!((now[32], now[33], now[34], now[35]), (0xa1, bytes[33], 0xa3, bytes[35]));
+    assert_eq!(&line_bytes(&t.golden.line(0))[32..36], &now[32..36], "the golden follows the access");
+    assert!(t.c.dirty(0));
+    // atomic add of 8 bytes at offset 8 (lanes 8..16): returns the old value
+    let old = u64::from_le_bytes(now[8..16].try_into().unwrap());
+    let mut d = vec![0u8; 16];
+    d[8..].copy_from_slice(&5u64.to_le_bytes());
+    t.qb.push_back(Beat { opcode: A_ARITH, param: ARITH_ADD, size: 3, source: 7, address: BASE + 8, mask: 0xff00, data: d, ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!((c[0].opcode, c[0].source), (C_ACCESS_ACK_DATA, 7));
+    assert_eq!(&c[0].data[8..], &old.to_le_bytes());
+    assert_eq!(u64::from_le_bytes(line_bytes(&t.c.line_data(0))[8..16].try_into().unwrap()), old.wrapping_add(5));
+    // logical XOR of 4 bytes at offset 4
+    let old4 = u32::from_le_bytes(line_bytes(&t.c.line_data(0))[4..8].try_into().unwrap());
+    let mut d = vec![0u8; 16];
+    d[4..8].copy_from_slice(&0xf0f0_f0f0u32.to_le_bytes());
+    t.qb.push_back(Beat { opcode: A_LOGIC, param: LOGIC_XOR, size: 2, source: 1, address: BASE + 4, mask: 0x00f0, data: d, ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!(&c[0].data[4..8], &old4.to_le_bytes());
+    assert_eq!(u32::from_le_bytes(line_bytes(&t.c.line_data(0))[4..8].try_into().unwrap()), old4 ^ 0xf0f0_f0f0);
+    // a 64-byte PutFull arrives as four beats of channel B and is answered once, after the last
+    for i in 0..4usize {
+        t.qb.push_back(Beat { opcode: A_PUT_FULL, size: 6, source: 2, address: BASE, mask: 0xffff, data: vec![0x30 + i as u8; 16], ..Default::default() });
+    }
+    t.run(3);
+    assert!(t.take_c().is_empty(), "not answered before the last beat");
+    t.run(12);
+    let c = t.take_c();
+    assert_eq!((c.len(), c[0].opcode, c[0].size), (1, C_ACCESS_ACK, 6));
+    let now = line_bytes(&t.c.line_data(0));
+    for i in 0..4usize {
+        assert!(now[16 * i..16 * i + 16].iter().all(|&b| b == 0x30 + i as u8), "beat {i}");
+    }
+    assert_eq!(line_bytes(&t.golden.line(0)), now);
+    // Intent: HintAck, no effect
+    t.qb.push_back(Beat { opcode: A_INTENT, size: 3, source: 3, address: BASE, mask: 0xff, data: vec![0; 16], ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!((c[0].opcode, c[0].source), (C_HINT_ACK, 3));
+    assert_eq!(t.c.stats.updates, 5, "the Intent is not counted: it changes nothing");
+    assert_eq!(t.c.stats.updates_not_performed, 0);
+}
+
+/// A forwarded access that finds the copy released (not in Trunk) is answered without effect: AccessAckData with every beat corrupt, AccessAck, HintAck.
+#[test]
+fn a_forwarded_access_to_a_block_not_held_is_answered_as_not_performed() {
+    let mut t = Tb::new(1, 1, |_| {});
+    t.qb.push_back(Beat { opcode: A_GET, size: 6, source: 5, address: BASE, mask: 0xffff, data: vec![0; 16], ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!(c.len(), 4, "a 64-byte read: four beats");
+    for b in &c {
+        assert_eq!((b.opcode, b.size, b.source, b.corrupt), (C_ACCESS_ACK_DATA, 6, 5, true));
+    }
+    let mut d = vec![0u8; 16];
+    d[0] = 1;
+    t.qb.push_back(Beat { opcode: A_PUT_FULL, size: 0, source: 6, address: BASE + 1, mask: 0b10, data: d, ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!((c.len(), c[0].opcode, c[0].corrupt), (1, C_ACCESS_ACK, false));
+    t.qb.push_back(Beat { opcode: A_INTENT, size: 3, source: 7, address: BASE, mask: 0xff, data: vec![0; 16], ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!((c[0].opcode, c[0].source), (C_HINT_ACK, 7));
+    assert_eq!(t.c.stats.updates, 0);
+    assert_eq!(t.c.stats.updates_not_performed, 2, "the Get and the Put; the Intent is not counted");
+    assert_eq!(t.golden.line(0), init_line(0), "nothing was written");
+}
+
+/// A forwarded access to a Branch copy is not performed either (only Trunk is the authoritative copy).
+#[test]
+fn a_forwarded_access_to_a_branch_copy_is_not_performed() {
+    let mut t = Tb::new(0, 1, |c| c.n_ops = 1);
+    t.run(6);
+    t.take_a();
+    t.grant_data(CAP_TOB, 0, 0, 0, &init_line(0));
+    t.run(20);
+    t.take_e();
+    t.qb.push_back(Beat { opcode: A_GET, size: 3, source: 5, address: BASE, mask: 0xff, data: vec![0; 16], ..Default::default() });
+    t.run(8);
+    let c = t.take_c();
+    assert_eq!((c.len(), c[0].corrupt), (1, true));
+    assert_eq!(t.c.stats.updates_not_performed, 1);
 }

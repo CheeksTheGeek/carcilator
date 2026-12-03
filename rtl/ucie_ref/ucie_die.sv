@@ -35,6 +35,9 @@
 // 140 UC-LN3   after a width degrade the lanes outside the functional set keep driving their Per Lane ID pattern (+UCIE_STUCKSV=n, a stuck lane of the module's Transmitter)
 // 120 UC-SH1   two Explicit Sequence Number Flits in a row in the handshake phase  121 UC-SH2 a NOP Explicit flit carries NEXT_TX_FLIT_SEQ_NUM  122 UC-SH3 Ack flits with number 0, the phase never ends
 // 123 UC-SH1   the handshake phase is skipped                        124 UC-SH1 the phase is skipped after the L1 exit (+UCIE_PM=1)
+// 150 UC-LT10  {PHYRETRAIN.retrain start resp} carries another encoding than the resolution of Tables 4-10 .. 4-12 (needs a retrain: +UCIE_SHPMUTE=1)
+// 151 UC-LT2   {PHYRETRAIN.retrain start req} sent in ACTIVE, before the Link is in PHYRETRAIN (+UCIE_SHPMUTE=1)   153 UC-LT1 PHYRETRAIN exits to MBTRAIN.RXCLKCAL (+UCIE_SHPMUTE=1)
+// 152 UC-SB13  a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
 // 110 UC-RG2   a write changes read-only / reserved bits               111 UC-RG3 a write of 1 sets a write-1-to-clear bit
 // 112 UC-RG1   writes to read / write bits are dropped                  113 UC-RG4 a dword no register covers reads nonzero
 //  60 UC-RD2   lp_state_req Active without NOP first                  61 UC-RD3 lp_irdy while Reset          62 UC-RD4 pl_trdy while Reset
@@ -121,9 +124,9 @@ module ucie_die #(
   reg [7:0] peer_req_rate; reg peer_req_cont;
 
   // sideband transmit queue
-  reg [63:0] txw [0:7];
-  integer txg [0:7];
-  reg [7:0] txf [0:7];          // per-word fault flags: bit0 truncate (63 pulses), bit1 data high in the gap, bit2 long clock pulse
+  reg [63:0] txw [0:63];     // 64 entries: the register responder can queue completions faster than the line drains them (8 lost words once, a data word then parsed as a header)
+  integer txg [0:63];
+  reg [7:0] txf [0:63];          // per-word fault flags: bit0 truncate (63 pulses), bit1 data high in the gap, bit2 long clock pulse
   integer txq_n;
   reg tx_act; reg [63:0] tx_cur; integer tx_gap; integer tx_ui, tx_tk; reg [7:0] tx_fl;
   integer i, k;
@@ -166,6 +169,13 @@ module ucie_die #(
   // Sequence Number Handshake Phase (UCIe 4.0 3.8, PCIe Base 6.0 4.2.3.4.2.1.2): Explicit Sequence Number Flits and Ack / Nak Flits alternate until 9 Explicit and 3 Ack flits
   // (non-zero numbers, after an Explicit flit was received) went out; 128 flits without leaving the phase would be a timeout to Retrain (this module has no PHYRETRAIN: it stops)
   reg shp_on, shp_last_e, shp_rx_expl, shp_to, f120, f121, f122, f123; integer shp_expl, shp_acks, shp_sent, shp_exits;
+  // PHYRETRAIN (UCIe 4.0 4.5.3.7.1 / 4.5.3.7.2, Tables 4-10 .. 4-12): the Adapter's Retrain request after the handshake phase timed out, or the partner's request, then the
+  // {PHYRETRAIN.retrain start req / resp} exchange (encodings 001b Tx self calibration, 010b speed idle, 100b repair; resolution: speed idle, then repair, then Tx self calibration)
+  // and the exit to the training state of the resolved encoding. +UCIE_SHPMUTE=1 mutes the Rust die in its first handshake phase, =2 mutes this module (a silent partner of the
+  // other one: it times out after 128 flits and requests Retrain).
+  integer SHPMUTE, shp_phase_no, rt_req_t;
+  initial if (!$value$plusargs("UCIE_SHPMUTE=%d", SHPMUTE)) SHPMUTE = 0;
+  reg rt_flow, rt_req_out, rt_sent, rt_peer_v, rt_resp_rx, rt_resp_sent, f150, f151, f152, f153; reg [2:0] rt_mine, rt_peer, rt_enc, rt_resolved;
   // stack multiplexing (UCIe 4.0 3.1): +UCIE_MUX=1 advertises Multi_Protocol_Enable; two identical Streaming stacks, round robin per flit, never two consecutive flits of one stack
   integer MUX; initial if (!$value$plusargs("UCIE_MUX=%d", MUX)) MUX = 0;
   reg mux_on, s1_req_sent, s1_rsp_rx, s1_peer_req, s1_rsp_sent, bf_hs, bf_ps, f130, f131, f132; integer s1_peer_req_t, ptx_s0, ptx_s1, stk_last, stk_rr, cur_stk;
@@ -320,7 +330,7 @@ module ucie_die #(
         S_MBINIT_REPAIRVAL: tidle = 2;
         default: tidle = 3;
       endcase
-      if (s == S_RESET || s == S_TRAINERROR) cont_run = 0;
+      if (s == S_RESET || s == S_TRAINERROR || s == S_PHYRETRAIN) cont_run = 0;
       if (s == S_MBTRAIN_RXCLKCAL) cont_run = cont_neg;
       alt_park = (s == S_ACTIVE);
       grid_set = 0;
@@ -685,6 +695,7 @@ module ucie_die #(
   // the phase starts at every FDI Active entry when Retry is enabled (not Raw Format); fault 123 skips it
   task shp_start;
     begin
+      shp_phase_no = shp_phase_no + 1;
       shp_on = (afmt != 3'd1) && FAULT != 123 && !(FAULT == 124 && pm_round >= 1); shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
     end
   endtask
@@ -698,8 +709,9 @@ module ucie_die #(
     reg [7:0] sv; integer fhv;
     begin
       fl_act = 0; cur_stk = 2;
-      if (shp_on) begin
-        if (shp_sent >= 128 && FAULT != 122) shp_to = 1;      // 128 flits without leaving the phase: stop (Retrain is requested by a module that has a PHYRETRAIN)
+      if (shp_on && SHPMUTE == 2 && shp_phase_no <= 1) begin end   // silent in the first phase: no flit at all (the partner times out)
+      else if (shp_on) begin
+        if (shp_sent >= 128 && FAULT != 122) shp_to = 1;      // 128 flits without leaving the phase: stop and request Retrain (S_ACTIVE)
         else if (shp_last_e && !(FAULT == 120 && !f120 && shp_sent == 5)) begin
           // Ack / Nak slot
           shp_last_e = 0;
@@ -1177,6 +1189,15 @@ module ucie_die #(
   endtask
 
   // a message arrived (header fields decoded, parity checked)
+  // the Link goes to PHYRETRAIN: the RDI status becomes Retrain; training messages of the previous state are over
+  task rt_begin;
+    begin
+      rt_flow = 1; rt_req_out = 0; rt_sent = 0; rt_peer_v = 0; rt_resp_rx = 0; rt_resp_sent = 0; rt_enc = 3'b001; rt_mine = 3'b001;
+      out_valid = 0; def_valid = 0; next_valid = 0; pat_wait = 0;
+      enter(S_PHYRETRAIN);
+    end
+  endtask
+
   task msg_arrive(input [7:0] code, input [7:0] sub, input [15:0] info, input has, input [63:0] data);
     reg [7:0] ow; reg isreq;
     begin
@@ -1201,6 +1222,17 @@ module ucie_die #(
       else if (code == 8'h02 && sub == 8'h02 && !has) pm_nak_rx = 1;                                                                                 // {LinkMgmt.RDI.Rsp.PMNAK}
       else if (code == 8'h01 && sub == 8'h01 && !has) peer_req_active = 1;     // {LinkMgmt.RDI.Req.Active}
       else if (code == 8'h02 && sub == 8'h01 && !has) rsp_active_rx = 1;       // {LinkMgmt.RDI.Rsp.Active}
+      else if (code == 8'h01 && sub == 8'h0B && !has) begin                    // {LinkMgmt.RDI.Req.Retrain}
+        if (ADAPTER != 0 && (st == S_ACTIVE || st == S_PHYRETRAIN)) begin
+          send(8'h02, 8'h0B, 16'h0, 1'b0, 64'd0);
+          if (st == S_ACTIVE) rt_begin();
+        end
+      end
+      else if (code == 8'h02 && sub == 8'h0B && !has) begin                    // {LinkMgmt.RDI.Rsp.Retrain}
+        if (rt_req_out && st == S_ACTIVE) begin rt_req_out = 0; rt_begin(); end
+      end
+      else if ({code, sub} == 16'hC501 && !has) begin rt_peer = info[2:0]; rt_peer_v = 1; end    // {PHYRETRAIN.retrain start req}
+      else if ({code, sub} == 16'hCA01 && !has) begin rt_enc = info[2:0]; rt_resp_rx = 1; end    // {PHYRETRAIN.retrain start resp}
       else if (code[3:0] == 4'h5 || code[3:0] == 4'hA) begin
         ow = own(code, sub);
         if (ow != 8'hFF) begin
@@ -1298,6 +1330,7 @@ module ucie_die #(
       for (i = 0; i < 6; i = i + 1) ptx_k[i] = 0;
       mux_on = 0; s1_req_sent = 0; s1_rsp_rx = 0; s1_peer_req = 0; s1_rsp_sent = 0; s1_peer_req_t = 0; ptx_s0 = 0; ptx_s1 = 0; stk_last = 2; stk_rr = 0; cur_stk = 2;
       bf_hs = 0; bf_ps = 0; f130 = 0; f131 = 0; f132 = 0;
+      shp_phase_no = 0; rt_flow = 0; rt_req_out = 0; rt_req_t = 0; rt_sent = 0; rt_peer_v = 0; rt_resp_rx = 0; rt_resp_sent = 0; f150 = 0; f151 = 0; f152 = 0; f153 = 0; rt_mine = 0; rt_peer = 0; rt_enc = 0; rt_resolved = 0;
       shp_on = 0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0; shp_exits = 0; f120 = 0; f121 = 0; f122 = 0; f123 = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
     end
@@ -1404,7 +1437,8 @@ module ucie_die #(
           block_ui(rblk_k);
           if (rblk_k == 7) begin
             rblk_on = 0;
-            if (st == S_ACTIVE) block_done();
+            // the partner may transmit as soon as it has seen this module's {LinkMgmt.RDI.Rsp.Active} (10.2.7 Rx_active handshake): the receive path starts with that message, not with ACTIVE
+            if (st == S_ACTIVE || (st == S_LINKINIT && rsp_active_sent && ADAPTER != 0 && rt_flow)) block_done();
           end
         end
       end
@@ -1488,6 +1522,34 @@ module ucie_die #(
             else soft_l2_reset();
           end
         end
+        S_PHYRETRAIN: begin
+          if (!rt_sent) begin
+            rt_sent = 1; rt_mine = rt_enc;
+            send(8'hC5, 8'h01, {13'd0, rt_enc}, 1'b0, 64'd0);
+          end
+          if (rt_peer_v) begin
+            rt_peer_v = 0;
+            // Table 4-10 .. 4-12: speed idle (010b) wins, then repair (100b), else Tx self calibration (001b)
+            if (rt_mine == 3'b010 || rt_peer == 3'b010) rt_resolved = 3'b010;
+            else if (rt_mine == 3'b100 || rt_peer == 3'b100) rt_resolved = 3'b100;
+            else rt_resolved = 3'b001;
+            send(8'hCA, 8'h01, {13'd0, (FAULT == 150 && !f150) ? 3'b100 : rt_resolved}, 1'b0, 64'd0);
+            if (FAULT == 150) f150 = 1;
+            rt_resp_sent = 1;
+          end
+          if (rt_resp_rx && rt_resp_sent && !tx_act && txq_n == 0) begin
+            out_valid = 0; def_valid = 0; next_valid = 0; pat_wait = 0;
+            if (FAULT == 153 && !f153) begin f153 = 1; pc = 26; enter(S_MBTRAIN_RXCLKCAL); end
+            else case (rt_resolved)
+              3'b010: begin
+                if (neg_rate == 4'd0) to_trainerror();
+                else begin neg_rate = neg_rate - 4'd1; pc = L_SPEEDIDLE; enter(S_MBTRAIN_SPEEDIDLE); end
+              end
+              3'b100: begin pc = L_REPAIR; enter(S_MBTRAIN_REPAIR); end
+              default: begin pc = L_TXSELFCAL; enter(S_MBTRAIN_TXSELFCAL); end
+            endcase
+          end
+        end
         S_LINKINIT: begin
           if (!req_active_sent) begin send(8'h01, 8'h01, 16'h0, 1'b0, 64'd0); req_active_sent = 1; end
           if (peer_req_active && !rsp_active_sent) begin send(8'h02, 8'h01, 16'h0, 1'b0, 64'd0); rsp_active_sent = 1; end
@@ -1503,6 +1565,14 @@ module ucie_die #(
             end
           end else begin
             ad_t = ad_t + 1;
+            if (rt_flow && ad_st == 3) begin rt_flow = 0; shp_start(); end   // every return of the RDI to Active from Retrain is an FDI Active entry: the handshake phase runs again
+            if (FAULT == 152 && !f152 && ad_st == 3 && !rt_flow && shp_sent >= 5) begin f152 = 1; send(8'h02, 8'h0B, 16'h0, 1'b0, 64'd0); end   // the defect: a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
+            if (shp_to && !rt_req_out && !rt_flow) begin
+              // 3.8: after 128 flits the Adapter stops and requests Link Retrain (4.5.3.7.1: {LinkMgmt.RDI.Req.Retrain})
+              send(8'h01, 8'h0B, 16'h0, 1'b0, 64'd0); rt_req_out = 1; rt_req_t = t;
+              if (FAULT == 151 && !f151) begin f151 = 1; send(8'hC5, 8'h01, 16'h1, 1'b0, 64'd0); end
+            end
+            if (rt_req_out && (t - rt_req_t) >= 8 * MS) begin rt_req_out = 0; to_trainerror(); end
             if (pm_ph == 4'd3 && ad_st == 3) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; shp_start(); end
             if (ad_st == 3) pm_step();
             case (ad_st)
@@ -1659,6 +1729,11 @@ module ucie_die #(
         mon_ifc[17:14] = (pm_kind == 4'd4) ? ((st == S_ACTIVE) ? 4'd1 : 4'd11) : ((st == S_ACTIVE && ad_st == 3) ? 4'd1 : 4'd0);
         if (pm_kind == 4'd4 && st != S_ACTIVE) mon_ifc[7:4] = 4'd11;
       end
+      if (rt_flow && ad_st >= 2) begin
+        // RDI Retrain from the Retrain handshake until the Link is Active again; the FDI stays Active
+        mon_ifc[3:0] = 4'd1; mon_ifc[13:10] = 4'd1; mon_ifc[17:14] = (ad_st == 3) ? 4'd1 : 4'd0;
+        if (st != S_ACTIVE) mon_ifc[7:4] = 4'd11;
+      end
       if (FAULT == 65 && st == S_ACTIVE) mon_ifc[17:14] = 4'd4;
       mon_ifc[18] = ad_peer_req;
       mon_ifc[19] = ad_rsp_sent || (FAULT == 63 && st == S_ACTIVE && ad_st == 1);
@@ -1667,7 +1742,7 @@ module ucie_die #(
       // ================= sideband transmit =================
       if (!tx_act && txq_n > 0) begin
         tx_cur = txw[0]; tx_gap = txg[0]; tx_fl = txf[0];
-        for (i = 0; i < 7; i = i + 1) begin txw[i] = txw[i+1]; txg[i] = txg[i+1]; txf[i] = txf[i+1]; end
+        for (i = 0; i < 63; i = i + 1) begin txw[i] = txw[i+1]; txg[i] = txg[i+1]; txf[i] = txf[i+1]; end
         txq_n = txq_n - 1; tx_act = 1; tx_ui = 0; tx_tk = 0;
       end
       sbd_n = 1'b0; sbck_n = 1'b0;
@@ -1686,7 +1761,7 @@ module ucie_die #(
           if (tx_ui == 64 + tx_gap) begin
             if (txq_n > 0) begin
               tx_cur = txw[0]; tx_gap = txg[0]; tx_fl = txf[0];
-              for (i = 0; i < 7; i = i + 1) begin txw[i] = txw[i+1]; txg[i] = txg[i+1]; txf[i] = txf[i+1]; end
+              for (i = 0; i < 63; i = i + 1) begin txw[i] = txw[i+1]; txg[i] = txg[i+1]; txf[i] = txf[i+1]; end
               txq_n = txq_n - 1; tx_ui = 0;
             end else tx_act = 0;
           end

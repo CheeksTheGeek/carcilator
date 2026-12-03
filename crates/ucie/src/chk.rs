@@ -142,6 +142,8 @@ struct Side {
     got_final: bool,
     exit_hs: bool,
     te_req_t: Option<u64>,
+    /// The retrain encoding of the {PHYRETRAIN.retrain start req} this module sent in the current PHYRETRAIN visit.
+    rt_req: Option<u8>,
     te_hs: bool,
     req_rate: u8,
     req_cont: bool,
@@ -251,6 +253,7 @@ impl Side {
             got_final: false,
             exit_hs: false,
             te_req_t: None,
+            rt_req: None,
             te_hs: false,
             req_rate: 0,
             req_cont: false,
@@ -340,6 +343,8 @@ pub struct Checker {
     pub raw_words: u64,
     /// L1 / L2 entries and exits seen on the pins (LTSM states).
     pub pm_l1_in: u64,
+    /// Entries of either module into PHYRETRAIN.
+    pub retrains: u64,
     pub pm_l1_out: u64,
     pub pm_l2_in: u64,
     pub pm_l2_out: u64,
@@ -388,7 +393,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -440,6 +445,9 @@ impl Checker {
         if st != self.s[i].st {
             let old = self.s[i].st;
             let age = t - self.s[i].st_t0;
+            if st == S_PHYRETRAIN {
+                self.retrains += 1;
+            }
             if !arc_ok(old, st) {
                 self.report(Rule::LtGraph, format!("module {i}: {} -> {}", state_name(old), state_name(st)));
             }
@@ -534,6 +542,9 @@ impl Checker {
             s.id_done_in_state = false;
             if st == S_ACTIVE {
                 s.first_frame_t = None;
+            }
+            if st == S_PHYRETRAIN {
+                s.rt_req = None;
             }
             if st == S_LINKINIT {
                 s.act_lfsr = (0..68).map(Lfsr::seeded).collect();
@@ -792,7 +803,7 @@ impl Checker {
         self.msgs += 1;
         let op = sb::opcode(h);
         if op == 0b11110 || op == 0b11111 {
-            self.report(Rule::SbPriority, format!("module {i}: priority packet opcode {op:05b}"));
+            self.report(Rule::SbPriority, format!("module {i}: priority packet opcode {op:05b} (word {h:016x})"));
             return;
         }
         for f in sb::faults(h, d) {
@@ -983,6 +994,15 @@ impl Checker {
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         self.pm_msg(i, m, t);
+        if m.name == "PHYRETRAIN.retrain start resp"
+            && let (Some(mine), Some(peer)) = (self.s[i].rt_req, self.s[j].rt_req)
+        {
+            // 4.5.3.7.1 step 5: the response carries the encoding resolved from the two requests (Tables 4-10 .. 4-12)
+            let want = crate::phy::resolve_retrain(mine, peer);
+            if (info & 7) as u8 != want {
+                self.report(Rule::RtResolve, format!("module {i}: {{PHYRETRAIN.retrain start resp}} with encoding {:03b}, requests {mine:03b} / {peer:03b} resolve to {want:03b}", info & 7));
+            }
+        }
         if m.is_resp() {
             let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")));
             match pos {
@@ -1098,6 +1118,7 @@ impl Checker {
         }
         match m.name {
             "TRAINERROR Entry req" => self.s[i].te_req_t = Some(t),
+            "PHYRETRAIN.retrain start req" => self.s[i].rt_req = Some((info & 7) as u8),
             "MBINIT.PARAM configuration req" => {
                 self.s[i].req_rate = (data & 0xf) as u8;
                 self.s[i].req_cont = data >> 9 & 1 != 0;

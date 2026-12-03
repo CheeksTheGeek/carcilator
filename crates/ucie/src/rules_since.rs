@@ -30,6 +30,7 @@ impl Rule {
             Rule::LtPattern => "1.1",
             Rule::LtTrainerror => "1.0",
             Rule::LtParam => "1.0",
+            Rule::RtResolve => "1.0",
             Rule::PnTri => "1.0",
             Rule::PnX => "1.0",
             Rule::PnTrack => "1.1",

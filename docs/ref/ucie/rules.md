@@ -30,6 +30,7 @@ Generated from the `ucie::rules::Rule` enum by `crates/ucie/tests/catalogue.rs` 
 | UC-LT7 | LtPattern | 1.1 | UCIe 4.0 4.5.3.2 steps 1, 5 | in SBINIT the clock pattern is sent for 1 ms and held low for 1 ms alternately: a burst of pattern words lasts at most 1 ms (plus one word) and the next one starts no earlier than 2 ms after the previous burst began |
 | UC-LT8 | LtTrainerror | 1.0 | UCIe 4.0 4.5.3.8 | TRAINERROR is entered from any state but RESET / SBINIT through the TRAINERROR Entry req / resp handshake (or after 8 ms without a response) |
 | UC-LT9 | LtParam | 1.0 | UCIe 4.0 4.5.3.3.1 | the {MBINIT.PARAM configuration resp} carries the highest data rate both modules support and echoes the requested clock mode |
+| UC-LT10 | RtResolve | 1.0 | UCIe 4.0 4.5.3.7.1, 4.5.3.7.2, Tables 4-10 .. 4-12 | the {PHYRETRAIN.retrain start resp} carries the retrain encoding resolved from the two {PHYRETRAIN.retrain start req} encodings (speed idle, then repair, then Tx self calibration) |
 | UC-PN1 | PnTri | 1.0 | UCIe 4.0 4.5.3.1, 4.5.3.2, 4.5.3.3.1, 4.5.3.3.2, 4.5.3.8, 4.5.3.9 | in RESET, SBINIT, MBINIT.PARAM, MBINIT.CAL, TRAINERROR and L1 / L2 every mainband Transmitter (data, Valid, clock, track) is tri-stated |
 | UC-PN2 | PnX | 1.0 | UCIe 4.0 chapter 5 (signalling) | no sideband pin and no mainband pin that is driven is unknown (X) |
 | UC-PN3 | PnTrack | 1.1 | UCIe 4.0 4.5.3.3.5 .. 4.5.3.7 | the Track Transmitter is held low from MBINIT.REVERSALMB to PHYRETRAIN (outside MBINIT.REPAIRCLK and Runtime Recalibration) |

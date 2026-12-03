@@ -43,6 +43,7 @@ P = {
     'LtPattern': ['holding low for 1 ms'],
     'LtTrainerror': ['TRAINERROR Entry req'],
     'LtParam': ['Maximum Data Rate'],
+    'RtResolve': ['must resolve according to'],
     'PnTri': ['tri-stated'],
     'PnX': ['Transmitters are tri-stated'],
     'PnTrack': ['Track Transmitter is held low'],

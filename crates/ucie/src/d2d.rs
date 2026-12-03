@@ -429,6 +429,8 @@ pub enum ShpFlt {
     ZeroAck,
     /// The Adapter sends no flit in the phase (a silent partner for the timeout test of the other Adapter; no rule is violated).
     Mute,
+    /// Like `Mute` in the first Sequence Number Handshake Phase only; the phases after a Retrain run normally (the partner times out, requests Retrain and the link recovers).
+    MuteOnce,
 }
 
 /// State of the Sequence Number Handshake Phase of one Adapter (UCIe 4.0 3.8, PCIe Base 6.0 4.2.3.4.2.1.2).
@@ -690,6 +692,7 @@ pub struct Adapter {
     flt_stack_done: bool,
     pub flt_shp: Option<ShpFlt>,
     flt_shp_done: bool,
+    shp_phase_no: u32,
     pub shp_exits: u64,
     pub shp_timeouts: u64,
     shp_retrain: bool,
@@ -825,6 +828,7 @@ impl Adapter {
             flt_stack_done: false,
             flt_shp: None,
             flt_shp_done: false,
+            shp_phase_no: 0,
             shp_exits: 0,
             shp_timeouts: 0,
             shp_retrain: false,
@@ -963,6 +967,7 @@ impl Adapter {
 
     /// Start the phase: at every FDI Active entry (3.8: "must be performed as part of every FDI Active Entry Handshake").
     fn shp_start(&mut self) {
+        self.shp_phase_no += 1;
         // an Explicit flit the partner sent before this Adapter's FDI Active entry counts (the receive path is up from the Rx_active response on)
         self.shp = Shp { on: self.shp_applies() && self.flt_shp != Some(ShpFlt::NoPhase), rx_expl: self.shp.rx_expl, ..Shp::default() };
     }
@@ -1680,7 +1685,7 @@ impl Adapter {
     /// PCIe Base 6.0 4.2.3.4.2.1.2: the phase is left after 9 Explicit Sequence Number Flits and 3 Ack Flits, a replay starts only in an Explicit slot, a NOP Flit that is an Explicit
     /// Sequence Number Flit carries NEXT_TX_FLIT_SEQ_NUM - 1, which is 255 before the first payload flit; 3.8: "If there are no Payload flits to send, the Adapter must generate NOP flits").
     fn pick_shp(&mut self) -> Option<Pick> {
-        if self.shp.timed_out || self.flt_shp == Some(ShpFlt::Mute) {
+        if self.shp.timed_out || self.flt_shp == Some(ShpFlt::Mute) || (self.flt_shp == Some(ShpFlt::MuteOnce) && self.shp_phase_no <= 1) {
             return None;
         }
         let zero_ack = self.flt_shp == Some(ShpFlt::ZeroAck);

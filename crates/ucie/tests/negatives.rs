@@ -340,6 +340,17 @@ fn case(r: Rule) -> Vec<&'static str> {
             s.state(8000, 0, S_MBINIT_CAL, false).state(8000, 1, S_MBINIT_CAL, false);
             s.run(9000)
         }
+        Rule::RtResolve => {
+            let mut s = assumed(0, S_PHYRETRAIN);
+            s.state(5, 1, S_PHYRETRAIN, true);
+            let (rq, rs) = (msg::by_name("PHYRETRAIN.retrain start req"), msg::by_name("PHYRETRAIN.retrain start resp"));
+            let hdr = |m: &msg::Msg, info: u16| sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, m.code, m.sub, info, None);
+            // module 0 requests Tx self calibration, module 1 speed idle; module 0 answers with the resolution (speed idle), module 1 answers with Tx self calibration
+            s.pkt(100, 0, hdr(rq, 1), None).pkt(100, 1, hdr(rq, 2), None);
+            s.pkt(2000, 0, hdr(rs, 2), None).pkt(2000, 1, hdr(rs, 1), None);
+            s.tweak(|_, _, d| d.trk = Level::Lo);
+            s.run(4000)
+        }
         Rule::PnTri => tx_fault(|f| f.tri_leak = true),
         Rule::PnX => tx_fault(|f| f.x_lane = true),
         Rule::PnTrack => tx_fault(|f| f.trk_high = true),

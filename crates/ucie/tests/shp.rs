@@ -220,3 +220,28 @@ fn a_phase_without_a_partner_times_out_after_128_flits_and_requests_retrain() {
     assert!(l.b.stats.retrains > 0, "the Adapter requested Retrain");
     assert!(chk.rule_ids().is_empty(), "{:?}", chk.rule_ids());
 }
+
+#[test]
+fn after_the_timeout_retrain_the_next_phase_completes() {
+    let mut mute = Adapter::new(200);
+    mute.flt_shp = Some(ShpFlt::MuteOnce);
+    let (ca, cb) = cfgs(Geometry::STD16);
+    let mut l = Link::new(ca, cb, false);
+    l.ada = Some(mute);
+    l.adb = Some(Adapter::new(200));
+    l.a.rdi_req = ucie::phy::RDI_ACTIVE;
+    l.b.rdi_req = ucie::phy::RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    for _ in 0..4_000_000u64 {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+        if a.shp_exits > 0 && b.shp_exits > 0 {
+            break;
+        }
+    }
+    let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+    assert!(a.shp_exits > 0 && b.shp_exits > 0, "exits {} {} timeouts {} {} retrains {}", a.shp_exits, b.shp_exits, a.shp_timeouts, b.shp_timeouts, l.b.stats.retrains);
+    assert_eq!((a.shp_timeouts, b.shp_timeouts), (0, 1));
+    assert!(chk.rule_ids().is_empty(), "{:?}", chk.rule_ids());
+}

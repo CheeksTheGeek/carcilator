@@ -26,11 +26,11 @@ fn emit(s: &mut String, last: &mut std::collections::HashMap<String, String>, t:
     writeln!(s, "{t} {line}").unwrap();
 }
 
-/// The clock segments: `<first rising edge ps> <cycles>` per line (the testbench generates the clock).
-fn write_segs(path: &str, segs: &[(i64, i64)]) {
+/// The clock segments: `<first rising edge ps> <cycles> <period ps>` per line (the testbench generates the clock).
+fn write_segs(path: &str, segs: &[(i64, i64)], tck: i64) {
     let mut s = String::new();
     for (start, n) in segs {
-        writeln!(s, "{start} {n}").unwrap();
+        writeln!(s, "{start} {n} {tck}").unwrap();
     }
     std::fs::write(path, s).unwrap();
 }
@@ -87,7 +87,7 @@ fn main() {
             let end = c.host.next_rise + 20 * tck;
             writeln!(s, "{end} end 0 0 0").unwrap();
             std::fs::write(&a[6], s).unwrap();
-            write_segs(&format!("{}.clk", a[6]), &c.host.segs);
+            write_segs(&format!("{}.clk", a[6]), &c.host.segs, c.host.tck);
             match c.expect {
                 Some(r) => println!("EXPECT {}", r.id()),
                 None => println!("EXPECT PASS"),
@@ -116,7 +116,7 @@ fn main() {
             }
             writeln!(s, "{} end 0 0 0", c.host.next_rise + 20 * tck).unwrap();
             std::fs::write(&a[4], s).unwrap();
-            write_segs(&format!("{}.clk", a[4]), &c.host.segs);
+            write_segs(&format!("{}.clk", a[4]), &c.host.segs, c.host.tck);
             match c.expect {
                 Some(r) => println!("EXPECT {}", r.id()),
                 None => println!("EXPECT PASS"),

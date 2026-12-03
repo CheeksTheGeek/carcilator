@@ -36,24 +36,24 @@ module tb;
     .derr_n(derr_n), .sb_seq(sb_seq), .sb_c(sb_c), .sb_rw(sb_rw), .sb_op(sb_op),
     .po0(po0), .po1(po1), .po2(po2), .do0(do0), .do1(do1), .do2(do2), .viol(viol));
 
-  // the clock: segments (`<first rising edge ps> <cycles>`, +CLKSEG=<file>) generated here, so the pin script holds no clock events
+  // the clock: segments (`<first rising edge ps> <cycles> <period ps>`, +CLKSEG=<file>) generated here, so the pin script holds no clock events
   string cfile;
   integer cfd, cn;
   longint cstart;
-  integer ccount;
+  integer ccount, cper;
   initial begin
     if ($value$plusargs("CLKSEG=%s", cfile)) begin
       cfd = $fopen(cfile, "r");
-      cn = $fscanf(cfd, "%d %d\n", cstart, ccount);
-      while (cn == 2) begin
+      cn = $fscanf(cfd, "%d %d %d\n", cstart, ccount, cper);
+      while (cn == 3) begin
         if (cstart > $time) #(cstart - $time);
         repeat (ccount) begin
           dck = 1'b1;
-          #(TCK_PS / 2);
+          #(cper / 2);
           dck = 1'b0;
-          #(TCK_PS - TCK_PS / 2);
+          #(cper - cper / 2);
         end
-        cn = $fscanf(cfd, "%d %d\n", cstart, ccount);
+        cn = $fscanf(cfd, "%d %d %d\n", cstart, ccount, cper);
       end
     end
   end

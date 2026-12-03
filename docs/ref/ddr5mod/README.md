@@ -54,8 +54,9 @@ and compare the zero-delay "core" outputs after each launching edge and the dela
   DEVCTRL) is transaction-level only; the I3C packet layout equals the I2C one and PEC is CRC-8 (0x07), both "defined here".
 * PMIC / TS: the register maps are the host region subset that drives the timeline and the status; PWR_GOOD delay (4 ms), step per switch
   (1 ms) and the 1.8 V / 1.0 V / management times inside their limits are model values; secure mode, PMIC power-up configuration timings
-  other than the sequence order, and the vendor region are not modelled. The PMIC / TS / hub-device rules and the CKD / MRDIMM rules run at
-  Rust level (scoreboards with the device defects); only the RCD, DB and SPD5 hub contents have Carcilator fault runs.
+  other than the sequence order, and the vendor region are not modelled. The PMIC, TS, CKD and MRDIMM rules and the CCC / I3C-mode / NVM-corrupting
+  hub rules (SPD5118-O7, O8, O9, O10, O12) run at Rust level only (scoreboards with the device defects: NOT done under Carcilator); the
+  Carcilator fault runs cover the RCD, the data buffer, the SPD5 contents rules and the hub's I2C-mode rules O1~O6 and O11 (host probe).
 * CKD: PLL behaviour, ICT / driver / delay words and the ID words are not modelled; tSTAB of the PLL modes and the propagation delay are
   "defined here" (the numeric value is in a table the text extraction does not show).
 * MRDIMM: provided are the MRCD fCLOCK matrix and the module-type check. Not modelled, with reasons: the MRCD control-word and CA / CS
@@ -66,7 +67,7 @@ and compare the zero-delay "core" outputs after each launching edge and the dela
   cycle by cycle with the RCD's outputs: the RCD -> DRAM link is slot aligned (QCK = DCK delayed by the same tPDM), the picosecond delay is
   judged by the RCD monitor. The multi-cycle-CS MPCs of the DRAM initialization (DLL reset, ZQ start / latch) are issued DRAM-side by the
   Bench because the RCD forwards them only in CA pass-through mode; the mode-register writes, SET_1N and all traffic go through the RCD.
-  The reference RTL controller `rtl/ddr5_ref_ctrl` is not wrapped (no multi-rank DRAM shell exists: docs of `ddr5-carc`).
+  The module run is not a Carcilator run: the SV reference controller `rtl/ddr5_ref_ctrl` is not wrapped around the module (the `ddr5-carc` README lists multi-rank shells as a gap; instantiating two `ddr5_comp` behind the foreign RCD was not tried here), so the end-to-end module bring-up and its 20-seed sweep run at Rust level (`tests/module_e2e.rs`, `tests/module_sweep.rs`).
 
 ## Carcilator runs
 

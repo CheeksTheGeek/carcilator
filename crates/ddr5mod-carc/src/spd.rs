@@ -143,6 +143,7 @@ fn build_probe(addr: u8, temp: f64) -> VecDeque<Step> {
     VecDeque::from(vec![
         Tx(Txn::write_read(addr, &[0x00], 7), "id"),
         Tx(Txn::write(addr, &[0x80 | 0x03, 0x5A]), "wpw"),
+        Poll(vec![0x80 | 0x03]),
         Tx(Txn::write(addr, &[0x0C, 0x00]), "-"),
         Tx(Txn::write_read(addr, &[0x0C], 1), "wpr"),
         Tx(Txn::write_read(addr, &[0x34], 1), "m52a"),
@@ -216,23 +217,18 @@ impl Foreign for Spd5Host {
         if t >= self.start_ps {
             if !self.pushed {
                 self.pushed = true;
-                // pass 1: pages 0..7 in order (select page through MR11, then 128 bytes from NVM offset 0); the protect registers
-                // MR12 / MR13; pass 2: the pages in the shuffled order
-                let mut n = 0;
-                for pass in 0..2 {
-                    for k in 0..8 {
-                        let page = if pass == 0 { k } else { self.page_order[k as usize] };
-                        self.ctrl.push(Txn::write(self.addr, &[0x0B, page]));
-                        self.ctrl.push(Txn::write_read(self.addr, &[0x80], 128));
-                        n += 2;
-                    }
-                    if pass == 0 {
-                        self.ctrl.push(Txn::write_read(self.addr, &[0x0C], 2));
-                        n += 1;
-                    }
+                // two-byte addressing (MR11[3] = 1): the image is read in 128-byte units from block 2p (second address byte p), pass 1 in
+                // order, then the protect registers MR12 / MR13, then pass 2 in the shuffled order; MR11 is restored at the end
+                self.ctrl.push(Txn::write(self.addr, &[0x0B, 0x08]));
+                for p in 0..8u8 {
+                    self.ctrl.push(Txn::write_read(self.addr, &[0x80, p], 128));
                 }
-                self.ctrl.push(Txn::write(self.addr, &[0x0B, 0]));
-                self.n_txn = n + 1;
+                self.ctrl.push(Txn::write_read(self.addr, &[0x0C, 0x00], 2));
+                for k in 0..8 {
+                    self.ctrl.push(Txn::write_read(self.addr, &[0x80, self.page_order[k]], 128));
+                }
+                self.ctrl.push(Txn::write(self.addr, &[0x0B, 0x00, 0x00]));
+                self.n_txn = 1 + 8 + 1 + 8 + 1;
             }
             drive = self.ctrl.eval(t, bus);
             if !self.judged && self.ctrl.results.len() >= self.n_txn && self.n_txn > 0 {
@@ -350,20 +346,14 @@ impl Spd5Host {
     fn judge(&mut self, io: &mut Io<'_>, t: i64) {
         let r = &self.ctrl.results;
         let mut img = Vec::new();
-        let mut idx = 0;
-        for _ in 0..8 {
-            idx += 1; // the MR11 write
-            img.extend_from_slice(&r[idx].data);
-            idx += 1;
+        for k in 0..8 {
+            img.extend_from_slice(&r[1 + k].data);
         }
-        let wp = &r[idx].data;
-        idx += 1;
+        let wp = &r[9].data;
         let mut img2 = vec![0u8; LEN];
         for k in 0..8 {
-            idx += 1;
             let page = usize::from(self.page_order[k]);
-            let d = &r[idx].data;
-            idx += 1;
+            let d = &r[10 + k].data;
             if d.len() == 128 {
                 img2[page * 128..page * 128 + 128].copy_from_slice(d);
             }

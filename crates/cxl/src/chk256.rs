@@ -121,12 +121,12 @@ impl Chk256 {
                     }
                 }
                 Slot::Msgs(f, ms) => {
-                    let valid_fmt = format(d, *f, h).is_some() && !((*f == 8 || (9..=11).contains(f)) && !h);
+                    let valid_fmt = slot_format(d, *f, s, self.lopt).is_some() && !((*f == 8 || (9..=11).contains(f)) && !h);
                     if !valid_fmt {
                         self.r.fail(Rule::SlotFormat256, || format!("{d:?} slot {s} format {f} is not defined for this direction / slot"));
                         continue;
                     }
-                    let fmt = format(d, *f, h).expect("fmt");
+                    let fmt = slot_format(d, *f, s, self.lopt).expect("fmt");
                     let g = s / 4;
                     let owed_before = owed_run;
                     for (pos, k) in fmt.iter().enumerate() {

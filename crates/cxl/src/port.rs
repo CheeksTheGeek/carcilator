@@ -1,0 +1,552 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! A CXL port (host root port / Downstream Port, or device / Upstream Port) at the Flex Bus link interface: link training, ARB/MUX, the CXL.cachemem link layer of the
+//! negotiated flit mode and a CXL.io transaction stream. The same model is the host side of the Carcilator runs and the device side of the back-to-back tests.
+
+use crate::armux::*;
+use crate::flex::*;
+use crate::flit256::{self, BODY};
+use crate::flit68::{self, pid};
+use crate::ll::{Ll, LlCfg};
+use crate::mon::*;
+use pcie_flit::tlp::FmTlp;
+use periph::Ps;
+use std::collections::VecDeque;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum St {
+    Train,
+    /// Configuration.Idle reached: waiting at 2.5 GT/s.
+    Idle(u32),
+    /// Speed change.
+    Speed(u32),
+    Sds,
+    Data,
+    /// Negotiation ended without CXL mode.
+    NoCxl,
+    Detect,
+}
+
+/// Events for the monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PEv {
+    ConfigIdle,
+    L0(u16),
+    LinkUp,
+    Mode(Mode),
+    Rx68(Dir, [u8; 68]),
+    RxCrcError(Dir),
+    RxAlmp256(Dir, [u8; 4]),
+    Vlsm(Dir, u8, Vlsm),
+    Detect,
+}
+
+pub struct PortCfg {
+    pub role: Dir,
+    pub caps: u32,
+    pub ctx: Ctx,
+    /// Idle beats before the Downstream Port starts training.
+    pub start_delay: u32,
+    /// Beats at 2.5 GT/s in L0 and in the speed change (defined here).
+    pub l0_beats: u32,
+    pub speed_beats: u32,
+    pub ll: LlCfg,
+    pub rx_credits: [u32; 12],
+    pub faults: crate::flex::FlexFaults,
+}
+
+impl PortCfg {
+    pub fn new(role: Dir, caps: u32, ctx: Ctx) -> PortCfg {
+        PortCfg { role, caps, ctx, start_delay: 8, l0_beats: 64, speed_beats: 32, ll: LlCfg::new(role), rx_credits: [16; 12], faults: FlexFaults::default() }
+    }
+}
+
+pub struct Port {
+    pub role: Dir,
+    pub cfg_caps: u32,
+    pub flex: FlexPort,
+    pub st: St,
+    delay: u32,
+    cfg_l0: u32,
+    cfg_speed: u32,
+    txq: VecDeque<(u8, Vec<u32>)>,
+    cur: Option<(u8, Vec<u32>, usize)>,
+    framer: Framer,
+    rep: crate::report::Reporter,
+    rx_ts: Option<ModTs>,
+    rx_sds: bool,
+    pub mode: Option<Mode>,
+    pub am: ArbMux,
+    pub ll68: Ll,
+    pub ll256: flit256::Ll256,
+    pub io_tx: VecDeque<Vec<u8>>,
+    pub io_rx: VecDeque<Vec<u8>>,
+    prior_payload: bool,
+    owed_rx: usize,
+    null_sent: bool,
+    sent_cxl_flit: bool,
+    idle_ev_pending: bool,
+    last_v: [Vlsm; 2],
+    pub ev: Vec<PEv>,
+    pub now: Ps,
+    pub flits_rx: u64,
+    pub crc_errors: u64,
+    pub speed_x10: u16,
+}
+
+fn words_of(b: &[u8]) -> Vec<u32> {
+    b.chunks(4).map(|c| {
+        let mut w = [0u8; 4];
+        w[..c.len()].copy_from_slice(c);
+        u32::from_le_bytes(w)
+    }).collect()
+}
+
+impl Port {
+    pub fn new(cfg: PortCfg) -> Port {
+        let mut flex = FlexPort::new(cfg.role, cfg.caps, cfg.ctx);
+        flex.faults = cfg.faults;
+        let mut ll = cfg.ll.clone();
+        ll.tx_dir = cfg.role;
+        Port {
+            role: cfg.role,
+            cfg_caps: cfg.caps,
+            flex,
+            st: St::Train,
+            delay: if cfg.role == Dir::Dn { cfg.start_delay } else { 0 },
+            cfg_l0: cfg.l0_beats,
+            cfg_speed: cfg.speed_beats,
+            txq: VecDeque::new(),
+            cur: None,
+            framer: Framer::new(),
+            rep: crate::report::Reporter::new(),
+            rx_ts: None,
+            rx_sds: false,
+            mode: None,
+            am: ArbMux::new(cfg.role, false),
+            ll68: Ll::new(ll),
+            ll256: flit256::Ll256::new(cfg.role, false, cfg.rx_credits),
+            io_tx: VecDeque::new(),
+            io_rx: VecDeque::new(),
+            prior_payload: false,
+            owed_rx: 0,
+            null_sent: false,
+            sent_cxl_flit: false,
+            idle_ev_pending: false,
+            last_v: [Vlsm::Reset; 2],
+            ev: vec![],
+            now: 0,
+            flits_rx: 0,
+            crc_errors: 0,
+            speed_x10: 25,
+        }
+    }
+
+    pub fn f256(&self) -> bool {
+        self.mode.is_some_and(|m| m.flit.is_256())
+    }
+
+    pub fn in_data(&self) -> bool {
+        self.st == St::Data
+    }
+
+    /// One clock: the beat received, returns the beat transmitted.
+    pub fn beat(&mut self, rx: Beat, now: Ps) -> Beat {
+        self.now = now;
+        self.am.now = now;
+        if let Some((kind, words)) = self.framer.beat(&mut self.rep, self.role.other(), if rx.v { rx.k } else { 0 }, rx.s, rx.d) {
+            self.rx_block(kind, words);
+        }
+        self.sched();
+        // a continuing / new block
+        if self.cur.is_none() {
+            if let Some((k, w)) = self.txq.pop_front() {
+                self.cur = Some((k, w, 0));
+            }
+        }
+        let out = if let Some((k, w, i)) = self.cur.as_mut() {
+            let b = Beat { v: true, k: *k, s: *i == 0, d: w[*i] };
+            *i += 1;
+            if *i == w.len() {
+                self.cur = None;
+            }
+            b
+        } else {
+            Beat::IDLE
+        };
+        // vLSM state changes for the monitor
+        for i in 0..2 {
+            if self.am.v[i] != self.last_v[i] {
+                self.last_v[i] = self.am.v[i];
+                self.ev.push(PEv::Vlsm(self.role, if i == 0 { INST_IO } else { INST_CACHEMEM }, self.am.v[i]));
+            }
+        }
+        out
+    }
+
+    fn rx_block(&mut self, kind: BlockKind, words: Vec<u32>) {
+        match kind {
+            BlockKind::Os => {
+                let ts = ModTs::from_words([words[0], words[1], words[2], words[3]]);
+                if ts.sym[0] == COM {
+                    self.rx_ts = Some(ts);
+                } else if ts.sym[0] == SDS_SYM0 {
+                    self.rx_sds = true;
+                }
+            }
+            BlockKind::F68 => {
+                let mut f = [0u8; 68];
+                for (i, w) in words.iter().enumerate() {
+                    f[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
+                }
+                self.rx68(f);
+            }
+            BlockKind::F256 => {
+                let mut b = [0u8; BODY];
+                for (i, w) in words.iter().enumerate() {
+                    let le = w.to_le_bytes();
+                    for j in 0..4 {
+                        if 4 * i + j < BODY {
+                            b[4 * i + j] = le[j];
+                        }
+                    }
+                }
+                self.rx256(b);
+            }
+        }
+    }
+
+    fn rx68(&mut self, f: [u8; 68]) {
+        if !self.rx_sds || self.mode.is_none() {
+            return;
+        }
+        self.flits_rx += 1;
+        let p = f[0] as u16 | (f[1] as u16) << 8;
+        let mut flit = [0u8; 66];
+        flit.copy_from_slice(&f[2..]);
+        let d = self.role.other();
+        match p {
+            pid::ALMP => {
+                let mut c = [[0u8; 4]; 4];
+                for k in 0..4 {
+                    c[k].copy_from_slice(&f[2 + 4 * k..6 + 4 * k]);
+                }
+                if c.iter().all(|x| *x == c[0]) {
+                    if let Ok(a) = Almp::decode(c[0]) {
+                        self.ev.push(PEv::Rx68(d, f));
+                        self.am.seen_nonphy = true;
+                        self.am.rx_almp(a);
+                    }
+                }
+            }
+            pid::CACHEMEM | pid::CACHEMEM_EDS => {
+                if flit68::crc_ok(&flit) {
+                    self.ev.push(PEv::Rx68(d, f));
+                    self.ll68.rx_flit(Some(&flit));
+                } else {
+                    self.crc_errors += 1;
+                    self.ev.push(PEv::RxCrcError(d));
+                    self.ll68.rx_flit(None);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn rx256(&mut self, b: [u8; BODY]) {
+        if !self.rx_sds || self.mode.is_none() {
+            return;
+        }
+        self.flits_rx += 1;
+        let d = self.role.other();
+        let lopt = self.mode.is_some_and(|m| m.flit == FlitMode::Lopt256);
+        match b[0] >> 6 {
+            3 => {
+                let mut a = [0u8; 4];
+                a.copy_from_slice(&b[2..6]);
+                if let Ok(al) = Almp::decode(a) {
+                    self.ev.push(PEv::RxAlmp256(d, a));
+                    self.am.seen_nonphy = true;
+                    self.am.rx_almp(al);
+                }
+            }
+            2 => {
+                let (fl, owed) = flit256::Flit::decode(&b, d, lopt, self.owed_rx);
+                self.owed_rx = owed;
+                self.ll256.rx_flit(&fl);
+            }
+            1 => {
+                // CXL.io: TLPs from byte 2 of the 236-byte TLP area
+                let area = &b[2..238];
+                let mut i = 0;
+                while i + 4 <= area.len() {
+                    let dw0 = [area[i], area[i + 1], area[i + 2], area[i + 3]];
+                    let n = pcie_flit::typetab::tlp_len_dw(dw0) * 4;
+                    if dw0[0] == 0 {
+                        i += 4;
+                        continue;
+                    }
+                    if i + n > area.len() {
+                        break;
+                    }
+                    self.io_rx.push_back(area[i..i + n].to_vec());
+                    i += n;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn enqueue(&mut self, kind: u8, words: Vec<u32>) {
+        self.txq.push_back((kind, words));
+    }
+
+    fn enqueue_68(&mut self, p: u16, flit: &[u8; 66]) {
+        let f = flit68::frame(p, flit);
+        let w: Vec<u32> = flit68::words(&f).to_vec();
+        self.enqueue(2, w);
+    }
+
+    fn sched(&mut self) {
+        if !self.txq.is_empty() || self.cur.is_some() {
+            return;
+        }
+        match self.st {
+            St::Train => {
+                if self.delay > 0 {
+                    self.delay -= 1;
+                    return;
+                }
+                let rx = self.rx_ts.take();
+                let tx = self.flex.step(rx.as_ref());
+                if let Some(ts) = tx {
+                    self.enqueue(1, ts.words().to_vec());
+                }
+                match self.flex.phase {
+                    Phase::Done => {
+                        // Configuration.Idle is reported once the last TS2 block has left the port
+                        self.idle_ev_pending = self.role == Dir::Dn;
+                        let o = self.flex.outcome;
+                        match o {
+                            Some(Outcome::Cxl(m)) => {
+                                self.mode = Some(m);
+                                self.init_link(m);
+                                self.ev.push(PEv::Mode(m));
+                                self.st = St::Idle(self.cfg_l0);
+                                self.ev.push(PEv::L0(25));
+                            }
+                            _ if self.role == Dir::Up => {
+                                // the Upstream Port learns the mode from the Downstream Port's TS2
+                                let en = self.flex.enables.unwrap_or(0);
+                                if en & bits::PCIE != 0 && en & (bits::IO) == 0 {
+                                    self.st = St::NoCxl;
+                                } else {
+                                    let m = self.mode_from_enables(en);
+                                    self.mode = Some(m);
+                                    self.init_link(m);
+                                    self.ev.push(PEv::Mode(m));
+                                    self.st = St::Idle(self.cfg_l0);
+                                    self.ev.push(PEv::L0(25));
+                                }
+                            }
+                            _ => self.st = St::NoCxl,
+                        }
+                    }
+                    Phase::Detect => {
+                        self.st = St::Detect;
+                        self.ev.push(PEv::Detect);
+                    }
+                    _ => {}
+                }
+            }
+            St::Idle(n) => {
+                if self.idle_ev_pending {
+                    self.idle_ev_pending = false;
+                    self.ev.push(PEv::ConfigIdle);
+                }
+                if n == 0 {
+                    self.st = St::Speed(self.cfg_speed);
+                } else {
+                    self.st = St::Idle(n - 1);
+                    // keep sending TS2 / idle: nothing
+                }
+            }
+            St::Speed(n) => {
+                if n == 0 {
+                    let target = self.flex.ctx.speed_x10;
+                    self.speed_x10 = target;
+                    self.ev.push(PEv::L0(target));
+                    self.st = St::Sds;
+                } else {
+                    self.st = St::Speed(n - 1);
+                }
+            }
+            St::Sds => {
+                self.enqueue(1, sds_words().to_vec());
+                self.st = St::Data;
+                self.am.link_ready = true;
+                self.am.now = self.now;
+                self.ev.push(PEv::LinkUp);
+            }
+            St::Data => self.sched_data(),
+            _ => {}
+        }
+    }
+
+    /// Create the ARB/MUX and the link layers of the negotiated mode (the Upstream Port may receive flits right after the Downstream Port's SDS).
+    fn init_link(&mut self, m: Mode) {
+        let f256 = m.flit.is_256();
+        self.am = ArbMux::new(self.role, f256);
+        self.am.ll_request(0, Want::Active);
+        if m.mem || m.cache {
+            self.am.ll_request(1, Want::Active);
+        }
+        if f256 {
+            self.ll256 = flit256::Ll256::new(self.role, m.flit == FlitMode::Lopt256, [16u32; 12]);
+        } else {
+            let mut c = self.ll68.cfg.clone();
+            c.cache = m.cache;
+            c.mem = m.mem;
+            self.ll68 = Ll::new(c);
+        }
+    }
+
+    /// The rx side needs the enables only (the UP knows the DP's decision from the TS2 enables).
+    fn mode_from_enables(&self, en: u32) -> Mode {
+        let flit = if en & bits::CXL68 != 0 || !self.flex.ctx.pcie_flit { FlitMode::F68 } else if en & bits::PBR != 0 { FlitMode::Pbr256 } else if en & bits::LOPT != 0 { FlitMode::Lopt256 } else { FlitMode::Std256 };
+        Mode { io: en & bits::IO != 0, mem: en & bits::MEM != 0, cache: en & bits::CACHE != 0, flit, vh: en & bits::CXL68 != 0 || self.flex.ctx.pcie_flit, mld: en & bits::MLD != 0, shb: en & bits::SHB != 0 }
+    }
+
+    fn sched_data(&mut self) {
+        let m = self.mode.expect("mode");
+        let f256 = m.flit.is_256();
+        if let Some(a) = self.am.tx_almp() {
+            if f256 {
+                let mut b = a.flit256();
+                b[0] |= (self.prior_payload as u8) << 5;
+                self.prior_payload = true;
+                self.enqueue(3, words_of(&b));
+            } else {
+                self.enqueue_68(pid::ALMP, &a.flit68());
+            }
+            return;
+        }
+        let cm = m.mem || m.cache;
+        if cm && self.am.can_send(1) {
+            if f256 {
+                if self.ll256.has_work() {
+                    let mut f = self.ll256.tx_flit();
+                    f.hdr.prior_payload = self.prior_payload;
+                    self.prior_payload = true;
+                    let body = f.encode(self.role, m.flit == FlitMode::Lopt256);
+                    self.enqueue(3, words_of(&body));
+                    return;
+                }
+            } else if let Some(t) = self.ll68.tx_next() {
+                self.sent_cxl_flit = true;
+                self.enqueue_68(pid::CACHEMEM, &t.bytes);
+                return;
+            }
+        }
+        if f256 && self.am.can_send(0) && !self.io_tx.is_empty() {
+            let mut body = [0u8; BODY];
+            let mut h = flit256::Hdr::new(flit256::FlitType::IoPayload);
+            h.prior_payload = self.prior_payload;
+            self.prior_payload = true;
+            body[..2].copy_from_slice(&h.pack());
+            let mut at = 2;
+            while let Some(t) = self.io_tx.front() {
+                if at + t.len() > 238 {
+                    break;
+                }
+                body[at..at + t.len()].copy_from_slice(t);
+                at += t.len();
+                self.io_tx.pop_front();
+            }
+            self.enqueue(3, words_of(&body));
+            return;
+        }
+        if !f256 && self.role == Dir::Dn && !self.null_sent {
+            self.null_sent = true;
+            self.enqueue_68(pid::NULL, &[0u8; 66]);
+        }
+    }
+
+    /// Queue a TLP (FM encoding) for CXL.io.
+    pub fn send_tlp(&mut self, t: &FmTlp) {
+        self.io_tx.push_back(t.encode().expect("tlp"));
+    }
+
+    pub fn recv_tlp(&mut self) -> Option<FmTlp> {
+        let b = self.io_rx.pop_front()?;
+        FmTlp::decode(&b).ok().map(|x| x.0)
+    }
+}
+
+/// A host and a device port back to back with the monitor attached.
+pub struct PortPair {
+    pub dn: Port,
+    pub up: Port,
+    pub mon: Monitor,
+    wire_dn: Beat,
+    wire_up: Beat,
+    pub t: Ps,
+    pub period: Ps,
+}
+
+impl PortPair {
+    pub fn new(dn: PortCfg, up: PortCfg) -> PortPair {
+        let mon = Monitor::new(dn.ctx, dn.caps);
+        PortPair { dn: Port::new(dn), up: Port::new(up), mon, wire_dn: Beat::IDLE, wire_up: Beat::IDLE, t: 0, period: 1000 }
+    }
+
+    /// One clock.
+    pub fn step(&mut self) {
+        self.t += self.period;
+        let a = self.dn.beat(self.wire_up, self.t);
+        let b = self.up.beat(self.wire_dn, self.t);
+        self.mon.beat(Dir::Dn, a, self.t);
+        self.mon.beat(Dir::Up, b, self.t);
+        self.wire_dn = a;
+        self.wire_up = b;
+        self.mon.tick(self.t);
+        for p in [&mut self.dn, &mut self.up] {
+            for e in std::mem::take(&mut p.ev) {
+                match e {
+                    PEv::ConfigIdle => self.mon.config_idle(self.t),
+                    PEv::L0(s) => self.mon.l0(s, self.t),
+                    PEv::LinkUp => self.mon.link_up(self.t),
+                    PEv::Mode(m) => {
+                        if p.role == Dir::Dn {
+                            self.mon.set_mode(m);
+                        }
+                    }
+                    PEv::Rx68(d, f) => self.mon.rx_frame68(d, &f, self.t),
+                    PEv::RxCrcError(d) => self.mon.rx_error(d, self.t),
+                    PEv::RxAlmp256(d, a) => self.mon.rx_almp256(d, a, self.t),
+                    PEv::Vlsm(d, inst, s) => self.mon.am.feed(AmEv::State(d, inst, s)),
+                    PEv::Detect => self.mon.flex.feed(FlexEv::Detect),
+                }
+            }
+        }
+    }
+
+    pub fn run(&mut self, n: usize) {
+        for _ in 0..n {
+            self.step();
+        }
+    }
+
+    pub fn run_until(&mut self, max: usize, f: impl Fn(&PortPair) -> bool) -> bool {
+        for _ in 0..max {
+            if f(self) {
+                return true;
+            }
+            self.step();
+        }
+        f(self)
+    }
+
+    pub fn link_active(&self) -> bool {
+        self.dn.st == St::Data && self.up.st == St::Data && self.dn.am.v[0] == Vlsm::Active && self.up.am.v[0] == Vlsm::Active
+    }
+}

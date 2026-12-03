@@ -90,6 +90,23 @@ pub fn format(dir: Dir, f: u8, h: bool) -> Option<&'static [Kind]> {
     })
 }
 
+/// HS-slot formats (slot 8 of a Latency-Optimized flit, 92 bits, Table 4-16); the zero-extended HS4 and HS14 are not supported (README KNOWN_GAPS).
+pub fn format_hs(dir: Dir, f: u8) -> Option<&'static [Kind]> {
+    use Kind::*;
+    match (dir, f) {
+        (Dir::Up, 2) => Some(&[D2hReq]),
+        (Dir::Up, 3) => Some(&[D2hRsp, D2hRsp, D2hRsp]),
+        (Dir::Dn, 4) | (Dir::Dn, 14) => None,
+        (Dir::Up, 13) => Some(&[D2hDh, D2hDh, D2hDh]),
+        _ => format(dir, f, true),
+    }
+}
+
+/// The message kinds of slot  in format : the H-slot subset in slot 0, the HS subset in slot 8 of a Latency-Optimized flit, the G-slot formats elsewhere.
+pub fn slot_format(dir: Dir, f: u8, s: usize, lopt: bool) -> Option<&'static [Kind]> {
+    if lopt && s == 8 { format_hs(dir, f) } else { format(dir, f, s == 0) }
+}
+
 pub const FMT_LLCTRL: u8 = 8;
 
 /// A format an empty slot (all valid bits clear) uses: G0 downstream, G2 upstream.
@@ -191,7 +208,7 @@ impl Flit {
                 Slot::Msgs(f, ms) => {
                     let mut w = Bits::new(&mut b[start..start + room], 0);
                     w.put(*f as u128, 4);
-                    if let Some(fmt) = format(dir, *f, s == 0 || (lopt && s == 8)) {
+                    if let Some(fmt) = slot_format(dir, *f, s, lopt) {
                         for (pos, k) in fmt.iter().enumerate() {
                             match ms.get(pos).copied().flatten() {
                                 Some(m) => {
@@ -245,8 +262,7 @@ impl Flit {
                 slots.push(Slot::LlCtrl(sub, p));
                 continue;
             }
-            let h = s == 0 || (lopt && s == 8);
-            match format(dir, f, h) {
+            match slot_format(dir, f, s, lopt) {
                 Some(fmt) => {
                     let mut ms = vec![];
                     for k in fmt {
@@ -307,6 +323,8 @@ pub struct Ll256 {
     prior_payload: bool,
     pub seq: u16,
     pub stats: (u64, u64, u64),
+    /// Messages per kind in slots 12 to 14 of the previous flit (the DA window of Table 4-18).
+    prev_d: [usize; 12],
 }
 
 /// Max messages of a kind per 128B group (Table 4-18).
@@ -355,6 +373,7 @@ impl Ll256 {
             prior_payload: false,
             seq: 0,
             stats: (0, 0, 0),
+            prev_d: [0; 12],
         }
     }
 
@@ -370,8 +389,20 @@ impl Ll256 {
         Some(r)
     }
 
+    /// Is there anything worth a flit: a message with a credit, data rolling over, credits to return?
+    pub fn has_work(&self) -> bool {
+        !self.roll_tx.is_empty() || self.to_return.iter().any(|x| *x > 0) || Kind::ALL.iter().any(|k| self.avail(*k, 0))
+    }
+
     fn avail(&self, k: Kind, already: usize) -> bool {
         self.q[k as usize].len() > already && (self.faults.ignore_credits || self.credits[k as usize] as usize > already)
+    }
+
+    /// May one more message of kind  go into group  without exceeding the maximum of any rolling 128B window containing it (AB, BC, CD, DA)?
+    fn window_room(&self, k: Kind, g: usize, counts: &[[usize; 12]; 4], taken: usize) -> bool {
+        let ki = k as usize;
+        let before = if g > 0 { counts[g - 1][ki] } else { self.prev_d[ki] };
+        before + counts[g][ki] + taken < max_group(k)
     }
 
     fn crd_field(&mut self, class: usize) -> u8 {
@@ -418,12 +449,12 @@ impl Ll256 {
             let order: &[u8] = &[12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7];
             let mut best: Option<(u8, usize)> = None;
             for f in order {
-                let Some(fmt) = format(dir, *f, h) else { continue };
+                let Some(fmt) = slot_format(dir, *f, s, self.lopt) else { continue };
                 let mut n = 0;
                 let mut take = [0usize; 12];
                 for k in fmt {
                     let g = group_of(s);
-                    if self.avail(*k, take[*k as usize]) && counts[g][*k as usize] + take[*k as usize] < max_group(*k) {
+                    if self.avail(*k, take[*k as usize]) && self.window_room(*k, g, &counts, take[*k as usize]) {
                         take[*k as usize] += 1;
                         n += 1;
                     }
@@ -440,12 +471,12 @@ impl Ll256 {
                 s += 1;
                 continue;
             };
-            let fmt = format(dir, f, h).expect("fmt");
+            let fmt = slot_format(dir, f, s, self.lopt).expect("fmt");
             let mut ms = vec![];
             let mut dh_here: Option<[u8; 64]> = None;
             for (pos, k) in fmt.iter().enumerate() {
                 let g = group_of(s);
-                if self.avail(*k, 0) && counts[g][*k as usize] < max_group(*k) && !(k.is_dh() && (dh_sent || dh_here.is_some() || (pos > 0 && is_dh_format(f)))) {
+                if self.avail(*k, 0) && self.window_room(*k, g, &counts, 0) && !(k.is_dh() && (dh_sent || dh_here.is_some() || (pos > 0 && is_dh_format(f)))) {
                     let (m, d) = self.q[*k as usize].pop_front().expect("msg");
                     if !self.faults.ignore_credits {
                         self.credits[*k as usize] -= 1;
@@ -476,6 +507,7 @@ impl Ll256 {
         }
         // data that did not fit rolls over
         self.roll_tx = pending_chunks;
+        self.prev_d = counts[3];
         let mut crd = self.crd_field(0) as u16 | (self.crd_field(1) as u16) << 5 | (self.crd_field(2) as u16) << 10;
         if !any && crd == 0 {
             // Empty flit

@@ -28,6 +28,10 @@
 //  86 UC-AD14  replay without a PDS before it (needs +UCIE_FLIPRUST)  87 UC-AD15 stream paused for 200 ticks without PDS  88 UC-AD16 Raw word with a wrong byte (+UCIE_FORMAT=1)
 // 100 UC-PM1   PM request while flits are unacknowledged (+UCIE_PM=1)  101 UC-PM2 a PM request is never answered (+UCIE_PM=1)
 // 102 UC-PM3   L1 entered right after the request, before any response  103 UC-PM4 {Rsp.Active} sent in L1 before the retraining
+// 125 UC-AD1   CRC1 over 128..241 only in Formats 5 / 6              130 UC-ST1 two consecutive flits of one stack (+UCIE_MUX=1)    131 UC-ST3 Stack Identifier 1 on stack 0's payload (+UCIE_MUX=1)
+// 132 UC-ST2   {LinkMgmt.Adapter1.Req.Active} without Multi_Protocol_Enable   133 UC-CX3 wrong DLP byte (+UCIE_CXL=1)   134 UC-CX4 CXL.io flit with protocol identifier 10b
+// 135 UC-CX2   {FinCap.CXL} with the PCIe bit set (the module is the DP)      136 UC-CX1 Upstream Port sends {AdvCap.Adapter} first (+UCIE_ROLE=up)   137 UC-CX3 reserved header bit 4 in a CXL.cachemem flit
+// 140 UC-LN3   after a width degrade the lanes outside the functional set keep driving their Per Lane ID pattern (+UCIE_STUCKSV=n, a stuck lane of the module's Transmitter)
 // 120 UC-SH1   two Explicit Sequence Number Flits in a row in the handshake phase  121 UC-SH2 a NOP Explicit flit carries NEXT_TX_FLIT_SEQ_NUM  122 UC-SH3 Ack flits with number 0, the phase never ends
 // 123 UC-SH1   the handshake phase is skipped                        124 UC-SH1 the phase is skipped after the L1 exit (+UCIE_PM=1)
 // 110 UC-RG2   a write changes read-only / reserved bits               111 UC-RG3 a write of 1 sets a write-1-to-clear bit
@@ -373,13 +377,16 @@ module ucie_die #(
 
   // after both apply degrade handshakes: the new widths; the test of step 2 is repeated when the width of either direction changed
   task deg_decide;
-    reg [2:0] rx_eff; reg ch;
+    reg [2:0] rx_eff, tx_eff; reg ch;
     begin
+      // the Receiver follows the partner's functional lanes (or this Transmitter's code when the partner says all lanes); the Transmitter takes the partner's width when its own code
+      // is all lanes, so that the data of both directions meet (crates/ucie/src/phy.rs `degrade_decide`)
       rx_eff = (rx_code != 3'd3) ? rx_code : my_code;
-      tx_func = codemask(my_code); rx_func = codemask(rx_eff);
+      tx_eff = (my_code != 3'd3) ? my_code : rx_code;
+      tx_func = codemask(tx_eff); rx_func = codemask(rx_eff);
       nf = popn(tx_func); nr = popn(rx_func);
-      ch = ({my_code, rx_eff} != prev_pair);
-      prev_pair = {my_code, rx_eff};
+      ch = ({tx_eff, rx_eff} != prev_pair);
+      prev_pair = {tx_eff, rx_eff};
       deg_mine_done = 0; deg_peer_seen = 0;
       deg_pc = ch ? L_RMB_TEST : L_RMB_END;
     end
@@ -1702,8 +1709,8 @@ module ucie_die #(
       // idle drive
       fphys = tx_rev ? revn(tx_func) : tx_func;
       tx_data_oe = ((tidle == 3) || (tidle == 2)) ? fphys : {N{1'b0}};
-      // the defect: after a width degrade the lanes outside the functional set are still driven (UC-LN3)
-      if (FAULT == 140 && tx_func != {N{1'b1}} && tidle == 3) tx_data_oe = {N{1'b1}};
+      // the defect: after a width degrade the lanes outside the functional set keep driving their Per Lane ID pattern (UC-LN3)
+      if (FAULT == 140 && tx_func != {N{1'b1}} && tidle == 3 && job == J_ID) tx_data_oe = {N{1'b1}};
       tx_vld_oe = (tidle == 3) || (job != J_NONE && job != J_CLK); tx_ck_oe = (tidle != 0); tx_trk_oe = (tidle != 0 && tidle != 2);
       if (tidle == 0 && FAULT == 20 && st == S_RESET) begin tx_data_oe = {N{1'b1}}; tx_data = 0; end
       if (tidle == 0 && job == J_NONE) begin clk_st = 0; ckp_r = 0; tx_ckp = 0; tx_ckn = 0; tx_vld = 0; tx_trk = 0; end
@@ -1734,6 +1741,7 @@ module ucie_die #(
             ckp_r = ~ckp_r; tx_ckp = ckp_r; tx_ckn = (FAULT == 32) ? ckp_r : ~ckp_r;
             lane_bits = {N{1'b0}}; vld_b = 0;
             if (job != J_NONE) begin
+              f140 = (job == J_ID);
               case (job)
                 J_VAL: vld_b = ((job_pos % 8) < ((FAULT == 30) ? 5 : 4));
                 J_ID: begin
@@ -1753,7 +1761,7 @@ module ucie_die #(
               job_pos = job_pos + 1; job_left = job_left - 1;
               if (job_left == 0) job = J_NONE;
               post_left = (FAULT == 31) ? 8 : 16;
-              lane_bits = lane_bits & fphys;
+              if (!(FAULT == 140 && f140)) lane_bits = lane_bits & fphys;
               tx_data = lane_bits; tx_vld = vld_b; last_bits = lane_bits;
             end else if (flit) begin
               if (!blk_on) begin

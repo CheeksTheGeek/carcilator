@@ -32,7 +32,9 @@ fn std16_with_a_failed_lane_degrades_to_x8() {
     assert!(go(&mut l), "a={:x?}", &l.a.trace[l.a.trace.len().saturating_sub(12)..]);
     assert_eq!(l.a.mbtx.map.functional, (8..16).collect::<Vec<_>>());
     assert_eq!(l.b.mbrx.functional, (8..16).collect::<Vec<_>>());
-    assert_eq!(l.b.mbtx.map.functional.len(), 16);
+    // the link runs at x8 in both directions: the partner of the degraded Transmitter takes its width (`Phy::degrade_decide`)
+    assert_eq!(l.b.mbtx.map.functional, (8..16).collect::<Vec<_>>());
+    assert_eq!(l.a.mbrx.functional, (8..16).collect::<Vec<_>>());
 }
 
 #[test]

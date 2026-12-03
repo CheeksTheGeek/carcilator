@@ -119,6 +119,17 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
   fault runs on the gateway of die B: `+UCIE_MGFAULT=` / `+UCIE_SBFAULT=` init, overdraw, badvc, reserved, infinite). Not modelled: segmentation (the s / p bits), several RxQ-IDs (two stacks or modules),
   vendor-defined gateway messages, the PM messages of the sideband path, the Heartbeat timeout, the MTP contents of 8.1 (the stub MTP is opaque QWORDs with its own pattern). Found on the way:
   the PHY and the checker treated the data word of a sideband message as a header when its low bits looked like an MPM opcode.
+* **Standard Package width degrade against the SV module** (item 6 of round 3; UCIe 4.0 4.5.3.3.6, Table 4-9): the reference module now has a per-lane output enable (`tx_data_oe[N-1:0]`, 0 = Z;
+  `gen_shell.py`, `tb_ucie.sv` and `ucie-carc` rebuild Z per lane) and the degrade engine of step 3: the Transmitter's lane map code from the failed lanes of the partner's results (failures only in
+  the lower half: 010b lanes 8..15, only in the upper half: 001b lanes 0..7, both: 000b "Degrade not possible" ends in TRAINERROR), `{MBINIT.REPAIRMB apply degrade req}` with the code, the
+  Receiver follows the partner's code, the test of step 2 repeats when a width changed, `lane_results` report no failure for disabled Receiver lanes, the LINKSPEED result is judged on the lanes
+  in use, flits and 68B byte streams run at `nf` / `nr` bytes per transfer over the functional lanes (`bq` packing by lane rank). **Semantic found necessary and applied to the Rust PHY, the SV
+  module and the checker**: the width of the two directions meets (`Phy::degrade_decide`, `Checker::tx_code`): the Receiver follows the partner's code (or this Transmitter's code when the
+  partner says all lanes, as the text says), and the Transmitter takes the partner's width when its own code is all lanes (without that the partner of a degraded Transmitter sends x16 into a
+  x8 Receiver: the earlier README said data over unequal degrade was not claimed; it now flows, `tests/degrade.rs` and the runs below). Carcilator runs: `+UCIE_STUCKSV=n` / `+UCIE_STUCKRUST=n`
+  stick lane n of the module's / the Rust die's Transmitter high (both directions: `+UCIE_STUCKSV=2 +UCIE_STUCKRUST=13`, an x8 link with unequal halves), in Formats 3, 2, 6, with CXL and with
+  two stacks; fault run 140 (UC-LN3: the lanes outside the functional set keep driving their Per Lane ID pattern) is caught by UC-LN3 alone. x4 codes (100b, 101b: SPMW / UCIe-S x8) are not
+  modelled by the module (x16 Standard Package only); REPAIRMB degrade is exercised, MBTRAIN.REPAIR degrade between the module and the Rust die is not.
 * **Retry** (3.8): 8-bit sequence numbers 1..255 (0 reserved), Explicit Sequence Number in payload flits, Ack / Nak in NOP flits (Nak carries N-1, 255 for N = 1), retry buffer of 64
   flits, replay on Nak and on a replay timeout, duplicate / gap discard. **Sequence Number Handshake Phase** (item 1 of round 3; UCIe 4.0 3.8 and 10.2.8 say the phase is performed "as with
   PCIe" at every FDI Active entry, PCIe Base 6.0 4.2.3.4.2.1.2 defines it): after FDI Active (the first time and after every return of the RDI from Retrain, so after an L1 exit and after

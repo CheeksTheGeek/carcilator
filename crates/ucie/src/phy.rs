@@ -844,14 +844,18 @@ impl Phy {
 
     /// The decision after an apply degrade exchange (4.5.3.3.6 step 3): once the partner's request has been answered, a changed width on either side repeats the test.
     fn degrade_decide(&mut self) {
+        // 4.5.3.3.6 step 3: the Receiver follows the partner's functional lanes; when the partner says all lanes are functional the Receiver takes the width of this Transmitter's
+        // code, and the Transmitter, so that the data of the two directions meet, takes the partner's width when its own code is all lanes (the link runs at one width in the
+        // direction that has a degrade)
         let rx_eff = if self.rx_code != LM_ALL16 { self.rx_code } else { self.my_code };
-        if let Some((f, c)) = lane::std_map_lanes(self.my_code) {
+        let tx_eff = if self.my_code != LM_ALL16 { self.my_code } else { self.rx_code };
+        if let Some((f, c)) = lane::std_map_lanes(tx_eff) {
             self.mbtx.map.functional = (f..f + c).filter(|l| *l < self.cfg.g.n).collect();
         }
         if let Some((f, c)) = lane::std_map_lanes(rx_eff) {
             self.mbrx.functional = (f..f + c).filter(|l| *l < self.cfg.g.n).collect();
         }
-        let pair = (self.my_code, rx_eff);
+        let pair = (tx_eff, rx_eff);
         let changed = pair != self.prev_pair;
         self.prev_pair = pair;
         self.pending_degrade = false;

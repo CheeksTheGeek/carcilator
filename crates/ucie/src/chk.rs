@@ -1243,7 +1243,14 @@ impl Checker {
         self.s[i].ckp_prev = d.ckp;
     }
 
+    /// The functional lanes of the Transmitter of module `i` after a width degrade: its own lane map code, or the partner's when its own is all lanes (the link runs at the width of
+    /// the degraded direction, `Phy::degrade_decide`).
+    fn tx_code(&self, i: usize) -> u8 {
+        if self.s[i].code != lane::LM_ALL16 { self.s[i].code } else { self.s[1 - i].code }
+    }
+
     fn frame_ui(&mut self, i: usize, d: &Dir, vs: &mut Vec<(Rule, String)>) {
+        let tcode = self.tx_code(i);
         let t = self.t;
         let g = self.g;
         let u = self.ui_ticks(i);
@@ -1369,7 +1376,7 @@ impl Checker {
         }
         if st == S_ACTIVE && self.flit_mode {
             let kpos = if fpos_start { 0 } else { fpos };
-            let func: Vec<usize> = match lane::std_map_lanes(s.code) {
+            let func: Vec<usize> = match lane::std_map_lanes(tcode) {
                 Some((f, c)) if !g.adv() => (f..f + c).filter(|l| *l < g.n).collect(),
                 _ => (0..g.n).collect(),
             };
@@ -1808,7 +1815,7 @@ impl Checker {
         let n = g.n;
         let st = self.s[i].st;
         let id: Vec<Option<usize>> = (0..g.lanes()).map(|p| if w.zlane[p] { None } else { w.first[p].map(|c| ((c >> 4) & 0xff) as usize) }).collect();
-        let functional: Vec<usize> = match lane::std_map_lanes(self.s[i].code) {
+        let functional: Vec<usize> = match lane::std_map_lanes(self.tx_code(i)) {
             Some((f, c)) if !g.adv() => (f..f + c).filter(|l| *l < g.n).collect(),
             _ => (0..n).collect(),
         };
@@ -1850,7 +1857,7 @@ impl Checker {
                 // not the normal or the reversed mapping: the rule broken depends on what the module announced (a repair, a degrade) before the pattern
                 let rule = if !self.s[i].bad.is_empty() {
                     Rule::LnRepair
-                } else if self.s[i].code != lane::LM_ALL16 {
+                } else if self.tx_code(i) != lane::LM_ALL16 {
                     Rule::LnDegrade
                 } else {
                     Rule::LnReversal

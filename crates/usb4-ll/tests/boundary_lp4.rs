@@ -352,3 +352,26 @@ fn h8_only_the_first_lfps_of_the_responder_is_timed() {
     c.lp_lfps_rise(1, T0 + 100 * T_WARMUP_CL1_MAX);
     assert!(!has(&c, "U4L-H8"));
 }
+
+// ---- H8 through a Re-timer: the answer is timed from the LFPS that arrived, not from the one the partner drove -----------------------------------------------
+
+#[test]
+fn h8_with_a_retimer_the_first_lfps_of_the_responder_is_timed_from_the_lfps_that_arrived_at_it() {
+    for (kind, lim) in [(1u8, T_WARMUP_CL1_MAX), (2, T_WARMUP_CL2_MAX)] {
+        for (dt, bad) in [(lim, false), (lim + 1, true)] {
+            let mut c = Checker::new(CheckCfg { tscale: 1000, a_is_dfp: true, tol: 0, retimers: 1, ..CheckCfg::default() });
+            c.assume_gen(0, Gen::G4);
+            c.assume_gen(1, Gen::G4);
+            c.lp_set_off(0, T0 - 1_000_000, kind);
+            c.lp_set_off(1, T0 - 1_000_000, kind);
+            c.lp_lfps_rise(0, T0);
+            // the Re-timer forwards the LFPS: it arrives at Port B 9 us after Port A drove it
+            let arrive = T0 + 9 * US;
+            let mut at_b = Pins::IDLE;
+            at_b.lane[0] = Word::lfps(true);
+            c.feed_arrival(arrive, &Pins::IDLE, &at_b);
+            c.lp_lfps_rise(1, arrive + dt);
+            assert_eq!(has(&c, "U4L-H8"), bad, "kind {kind} dt {dt}");
+        }
+    }
+}

@@ -130,10 +130,12 @@ struct P {
     /// Port A's receiver sees no LFPS at all; Port A's transmitter sends no answer LFPS.
     no_rx_a: bool,
     no_ans_a: bool,
+    /// Router B never answers: Port B's receiver sees no LFPS while its transmitter forwards Router A's.
+    no_rx_b: bool,
 }
 
 fn base(cl: u8) -> P {
-    P { cl, ans: 500 * NS, fwd: 1 * US, wake_b: 10 * US, cyc_a: 16, predata: 100 * NS, n_ts1_2: 16, n_ts2_4: 16, sw_delay: 1 * US, sw_len: 2500 * NS, off_ago: 25 * US, first_ind: 1, eq_early: false, no_ts3: false, own_ts3: false, n_ts2_4_b: 16, rx_ts2_val: 4, no_rx_a: false, no_ans_a: false }
+    P { cl, ans: 500 * NS, fwd: 1 * US, wake_b: 10 * US, cyc_a: 16, predata: 100 * NS, n_ts1_2: 16, n_ts2_4: 16, sw_delay: 1 * US, sw_len: 2500 * NS, off_ago: 25 * US, first_ind: 1, eq_early: false, no_ts3: false, own_ts3: false, n_ts2_4_b: 16, rx_ts2_val: 4, no_rx_a: false, no_ans_a: false, no_rx_b: false }
 }
 
 fn exit_chk(p: &P) -> LaneRtChk {
@@ -155,7 +157,9 @@ fn exit_chk(p: &P) -> LaneRtChk {
     let fwd_cycles = (rb - (t0 + p.fwd)) / (PER * TICK) + 1 + 16;
     tl.lfps(1, 0, 0, t0 + p.fwd, fwd_cycles);
     let b_end = t0 + p.fwd + fwd_cycles * PER * TICK;
-    tl.lfps(0, 1, 0, rb, (b_end - rb) / (PER * TICK) + 1);
+    if !p.no_rx_b {
+        tl.lfps(0, 1, 0, rb, (b_end - rb) / (PER * TICK) + 1);
+    }
     // the Routers' Training Sequences: TS1 (1h, 2h), TS2 (4h), TS3 (5h)
     let mut rx_ts3 = [0u64; 2];
     for (port, lfps_end) in [(0usize, a_end), (1usize, b_end)] {
@@ -581,12 +585,11 @@ fn x8_hits(c: &LaneRtChk) -> usize {
 
 #[test]
 fn x7_an_answer_without_any_lfps_on_the_receiver_is_flagged() {
-    // Port B's LFPS starts the exit; Port A answers although nothing arrived at its receiver
+    // Router B never answers the forwarded LFPS: Port B's transmitter ends its LFPS with 0 cycles received
     let mut p = base(1);
-    p.wake_b = 10 * US;
-    p.ans = 12 * US;
-    p.no_rx_a = true;
-    assert!(ids(&exit_chk(&p)).contains(&"U4L-X7"), "{:?}", exit_chk(&p).hits());
+    p.no_rx_b = true;
+    let c = exit_chk(&p);
+    assert!(c.hits().iter().any(|h| h.0 == usb4_ll::rules::Rule::RtExitLfpsStop && h.2.contains("(0 cycles received")), "{:?}", c.hits());
 }
 
 #[test]

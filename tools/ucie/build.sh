@@ -31,7 +31,7 @@ export CARGO_PROFILE_RELEASE_DEBUG=0
 mkdir -p "$TMPDIR"
 python3 -I "$HERE/tools/ucie/gen_shell.py" --out "$OUT/shell.sv"
 RTL="$HERE/rtl/ucie_ref"
-export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${UCIE_TARGET_ROOT:-/mnt/bulk/carc-target}/ucie2-$NAME}
+export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-${UCIE_TARGET_ROOT:-/mnt/bulk/carc-target}/${UCIE_TAG:-ucie2}-$NAME}
 cd "$OUT"
 # shellcheck disable=SC2086
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal "${GARGS[@]}" "$@" -I"$RTL" \

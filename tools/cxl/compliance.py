@@ -19,13 +19,18 @@ C, P, O = 'covered', 'partial', 'oos'
 RUN_LINK = 'tests/negatives.rs; run_all.sh rr68 rr256 rrl256'
 RUN_STACK = 'tests/negatives.rs; run_all.sh rr256 (program 2)'
 NO_SWITCH = 'no switch model: the library models a host port and a device (Single Host, Direct Attached)'
+SW_ROUTE = 'a single-level HBR switch model (vPPB binding, HDM Target List routing, CXL-SW1..SW3) with a two-device topology over three full ports: tests/switch.rs'
+NO_SWITCH2 = 'the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled'
+GPF_RUNS = 'run_all.sh io256 rr256 (FAIL:CXL-GP1..GP5)'
+VIRAL_RUNS = 'run_all.sh d68 rr68 (FAIL:CXL-VR1, FAIL:CXL-VR2)'
 NO_SEC = 'security (IDE, CMA/SPDM, TSP) is not modelled; only the TSP opcode variants of CXL.mem are accepted (cfg.tsp)'
 
 # prefix -> (status, [rule ids], evidence, reason)
 MAP = {
     '14.0': (C, [], 'README.md', 'chapter introduction; no behaviour of its own'),
     '14.1': (C, ['CXL-DV18', 'CXL-DV19'], 'tests/hdm.rs device_types_clean', 'the DUT kinds: host port, Type 1 / 2 / 3 devices (host-side and device-side models)'),
-    '14.2': (P, [], 'run_all.sh', 'SHDA (single host, direct attached) is the topology of every run; ' + NO_SWITCH),
+    '14.2': (P, [], 'run_all.sh', 'SHDA (single host, direct attached) is the topology of every run; one switch-attached topology (SHSW) runs in tests/switch.rs'),
+    '14.2.1.2': (P, ['CXL-SW1', 'CXL-SW2', 'CXL-SW3'], 'tests/switch.rs', 'Single Host, Switch Attached SLD EP: the host-side checkers of three full-port links around one single-level switch; CXL.io enumeration through the switch is not modelled'),
     '14.2.1.1': (C, [], 'run_all.sh rr68 rr256 rrl256, m68 s256 l256', 'Single Host, Direct Attached SLD EP is the topology of the runs'),
     '14.3': (P, ['CXL-CA1', 'CXL-CA2', 'CXL-CA3', 'CXL-CA4', 'CXL-CA5', 'CXL-CA6', 'CXL-CA7', 'CXL-CA8', 'CXL-CA9', 'CXL-CA10', 'CXL-CA11', 'CXL-CA12', 'CXL-CA13', 'CXL-CA14'],
             RUN_STACK + ' (cache flows: RdShared, ItoMWr, snoop)', 'the message rules the algorithms exercise are checked; the algorithms are traffic generators and are not reproduced: program 2 runs their directed subset'),
@@ -73,7 +78,15 @@ MAP = {
     '14.6.11': (C, ['CXL-FB17', 'CXL-FB10', 'CXL-XF1', 'CXL-XF2'], 'run_all.sh rr256 s256', 'link initialization in standard 256B flit mode'),
     '14.6.12': (C, ['CXL-FB10', 'CXL-FB17', 'CXL-XF11'], 'run_all.sh rrl256 l256', 'link initialization in latency-optimized 256B flit mode'),
     '14.6.13': (C, ['CXL-FB12', 'CXL-FB20'], 'tests/negatives.rs', 'Sync Header bypass'),
-    '14.7': (O, [], '', NO_SWITCH),
+    '14.7': (P, ['CXL-SW1', 'CXL-SW2', 'CXL-SW3'], 'tests/switch.rs', SW_ROUTE),
+    '14.7.1': (O, [], '', NO_SWITCH2),
+    '14.7.2': (O, [], '', NO_SWITCH2),
+    '14.7.3': (P, ['CXL-SW1', 'CXL-SW2', 'CXL-SW3'], 'tests/switch.rs', 'unmanaged HBR switch: CXL.mem routing by the HDM decoder of the Upstream Port and port binding; configuration through bridge headers is not modelled'),
+    '14.7.4': (O, [], '', NO_SWITCH2),
+    '14.7.5': (O, [], '', NO_SWITCH2),
+    '14.7.6': (O, [], '', NO_SWITCH2),
+    '14.7.7': (P, ['CXL-SW1'], 'tests/switch.rs port_binding_decides_reachability', 'bind / unbind of a vPPB to a Downstream Port decides reachability; the FM API commands are not modelled'),
+    '14.7.8': (O, [], '', NO_SWITCH2),
     '14.8': (P, ['CXL-IO1', 'CXL-IO2', 'CXL-IO3'], RUN_STACK, 'configuration space registers of an endpoint'),
     '14.8.1': (C, ['CXL-IO22'], 'tests/io.rs', 'device presence: function 0 carries the DVSECs'),
     '14.8.2': (C, ['CXL-IO2', 'CXL-IO3', 'CXL-IO4', 'CXL-IO5'], 'tests/io.rs; run_all.sh rr256 (FAIL:CXL-IO3)', 'CXL device capabilities'),
@@ -86,11 +99,11 @@ MAP = {
     '14.8.9': (O, [], '', 'Non-CXL Function Map DVSEC: single-function devices only'),
     '14.8.10': (O, [], '', 'CXL Extensions DVSEC for Ports: port registers (the library models endpoints)'),
     '14.8.11': (O, [], '', 'port control override: port register'),
-    '14.8.12': (O, [], '', 'GPF is not modelled'),
-    '14.8.13': (O, [], '', 'GPF is not modelled'),
-    '14.8.14': (O, [], '', 'GPF is not modelled'),
-    '14.8.15': (O, [], '', 'GPF is not modelled'),
-    '14.8.16': (O, [], '', 'GPF is not modelled'),
+    '14.8.12': (O, [], '', 'the GPF DVSEC registers are not modelled (the GPF PM VDM flow is: 14.9.8)'),
+    '14.8.13': (O, [], '', 'the GPF DVSEC registers are not modelled (the GPF PM VDM flow is: 14.9.8)'),
+    '14.8.14': (O, [], '', 'the GPF DVSEC registers are not modelled (the GPF PM VDM flow is: 14.9.8)'),
+    '14.8.15': (O, [], '', 'the GPF DVSEC registers are not modelled (the GPF PM VDM flow is: 14.9.8)'),
+    '14.8.16': (O, [], '', 'the GPF DVSEC registers are not modelled (the GPF PM VDM flow is: 14.9.8)'),
     '14.8.17': (C, ['CXL-IO14'], 'tests/io.rs', 'DVSEC Flex Bus Port capability header'),
     '14.8.18': (C, ['CXL-IO15', 'CXL-IO16'], 'tests/io.rs', 'DVSEC Flex Bus Port capability / control / status'),
     '14.8.19': (C, ['CXL-IO17', 'CXL-IO18', 'CXL-IO19', 'CXL-IO20', 'CXL-IO21'], 'tests/io.rs; run_all.sh rr256 (FAIL:CXL-IO17)', 'Register Locator'),
@@ -107,10 +120,10 @@ MAP = {
     '14.9.5': (C, ['CXL-IO12', 'CXL-IO13'], 'tests/io.rs (at-limit pairs)', 'CXL range setup time (Memory_Info_Valid within 1 s)'),
     '14.9.6': (O, [], '', 'FLR memory: FLR is not modelled'),
     '14.9.7': (C, ['CXL-IO9', 'CXL-IO11'], 'tests/io.rs', 'CXL_Reset'),
-    '14.9.8': (O, [], '', 'GPF is not modelled'),
+    '14.9.8': (P, ['CXL-GP1', 'CXL-GP2', 'CXL-GP3', 'CXL-GP4', 'CXL-GP5'], GPF_RUNS, 'the GPF PM VDM flow (Phase 1, barrier, Phase 2, responses, quiesce) on the link; the GPF DVSEC registers, the cache write back content and persistence are not modelled'),
     '14.9.9': (O, [], '', 'hot plug is platform behaviour'),
-    '14.9.10': (O, [], '', 'viral injection: viral propagation is not modelled (only Viral_Capable, CXL-IO4)'),
-    '14.9.11': (O, [], '', 'viral injection: viral propagation is not modelled (only Viral_Capable, CXL-IO4)'),
+    '14.9.10': (P, ['CXL-VR1', 'CXL-VR2', 'CXL-IO4'], VIRAL_RUNS, 'viral from the device in 68B Flit mode: forced CRC error, RETRY.Ack viral status; the 256B injection flow (flit replay) and the host-side containment actions are not modelled'),
+    '14.9.11': (P, ['CXL-VR1', 'CXL-VR2', 'CXL-IO4'], VIRAL_RUNS, 'viral from the device in 68B Flit mode (the link layer is common to CXL.cache and CXL.mem); the 256B injection flow is not modelled'),
     '14.10': (P, ['CXL-IO25'], 'tests/io.rs PmVdmFormat', 'Pkg-C entry: the format of the power management VDMs is checked; the host power state machine is platform behaviour'),
     '14.11': (O, [], '', NO_SEC),
     '14.12': (P, ['CXL-RT1', 'CXL-RT2', 'CXL-RT3', 'CXL-RT5', 'CXL-FL1'], RUN_LINK + ' (corrupted frames recover by retry)', 'link CRC injection is covered (+CXL_CORRUPT_UP / DN runs); AER, poison, viral, media and LSA error injection are not modelled'),

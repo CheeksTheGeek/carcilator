@@ -19,6 +19,9 @@ independent. The specification text is licensed and is not committed; citations 
 | `hdm` | the CXL.cachemem component register block (capability array, HDM Decoder Capability structure with the commit flow, Lock On Commit, interleave arithmetic of 9.13.1 with 3 / 6 / 12 way, DPA skip), the memory device registers with a mailbox (Identify Memory Device), and the checker |
 | `faults` | the named fault configurations of a port (used by the Carcilator fault runs and the port tests) |
 | `flit256`, `chk256`, `link256` | 256B flit (standard and Latency-Optimized): header, G / H / HS slot formats, CRD return field, Empty flits, a link layer endpoint, the checker |
+| `phy256` | the 256B flit coding written from the PCIe 6.0 text (4.2.3.4.3 / 4.2.3.4.4, Appendix J / K sample RTL, no code from the GPL crates): 8-byte CRC, the two 6-byte CRCs of the Latency-Optimized flit (CXL 6.2.3.1.2.1), the 3-way interleaved FEC with single-byte correction, the physical position of every byte; checked by `chk256` (CXL-XF13 / XF14, inverted CRC accepted as containment 6.2.3.2) |
+| `switch` | a single-level switch: vPPB to Downstream Port binding, HDM Target List routing, `SwChecker` (CXL-SW1..SW3); `tests/switch.rs` runs host, switch and two devices over three full ports |
+| GPF, viral | CXL-GP1..GP5 in `iochk` / `tl` (GPF PM VDM flow, 9.8) and CXL-VR1 / VR2 in `llchk` (viral in the 68B link layer, 4.2.9; the endpoint forces a CRC error and reports the status in the RETRY.Ack) |
 
 Tests: `negatives` (one scenario per rule, an exhaustive `match`: a rule without one cannot exist; each reports exactly its own ID), `limits` (timed and counted limits as
 at-limit / one-beyond pairs), `maxmsg` (the per-flit and per-128B-group message maxima for every kind, generated from the format tables), `cleanflows` (legal runs that
@@ -28,38 +31,44 @@ reach checks the negatives only exercise failing), `link68`, `link256`, `armux`,
 
 ## Carcilator runs (`crates/cxl-carc`, `rtl/cxl_ref`, `tools/cxl/run_all.sh`)
 
-The link interface is one 32-bit beat per clock per direction (`v`, `k`, `s`, `d`; kind 1 = ordered set block of 4 beats, 2 = 68B frame of 17 beats, 3 = 256B body of 61 beats).
+The link interface is one 32-bit beat per clock per direction (`v`, `k`, `s`, `d`; kind 1 = ordered set block of 4 beats, 2 = 68B frame of 17 beats, 3 = 256B flit of 64 beats: the 242-byte body, 8 B CRC, 6 B FEC).
 `cxl-carc` is a Carcilator foreign module that plays either role of the port model and runs a scenario program (`+CXL_PROG`): 0 link up, 1 CXL.mem reads, 2 the whole stack (enumeration
-with configuration TLPs, BAR assignment, component registers over memory TLPs, HDM decoder programming and commit, CXL.mem writes and reads through the decoders with the
-data checked, a mailbox command, CXL.cache flows), 3 CXL.mem through pre-programmed decoders. Two testbenches: Rust host + the SystemVerilog reference device `rtl/cxl_ref/cxl_dev.sv`
-(configurations `m68 s256 l256`: training, SDS, ARB/MUX in all three flit modes; `s256` also CXL.mem through two fixed HDM decoders, a second implementation of the interleave
-arithmetic and of the 256B slot formats) and the Rust model on both sides (`rr68 rr256 rrl256`: every layer, including CXL.io and the registers). `+CXL_FAULT_DN/UP=<name>` arms a
-named fault on one side, `+FAULT=n` an RTL fault; each fault run must end in `FAIL` with the rule IDs of exactly its rule (`tools/cxl/run_all.sh` compares the sets). `+CXL_CORRUPT_UP/DN=n`
-corrupts the n-th 68B frame (recovered by retry: a PASS run).
+with configuration TLPs, BAR assignment, component registers over memory TLPs, HDM decoder programming and commit, CXL.mem writes and reads through the decoders with the data checked, a mailbox command,
+CXL.cache flows, GPF), 3 CXL.mem through pre-programmed decoders. The SystemVerilog reference device `rtl/cxl_ref` is written from the specification independently of the Rust model:
+`cxl_dev.sv` (training, SDS, ARB/MUX, the CXL.cachemem layers), `cxl_phy256.svh` (256B CRC / FEC, encoder and decoder with correction), `cxl_regs.svh` (CXL.io: configuration space with the three DVSECs, BAR0, component
+registers with the capability array and the HDM decoders with the commit flow, memory device registers with a mailbox), `cxl_ll68.svh` (the 68B link layer: INIT.Param, credits, Ack, CRC-16, retry buffer with replay, viral),
+`tb_cxl.sv` (Rust host + RTL device), `tb_rr.sv` (the Rust model on both sides). Builds: `m68 s256 l256` (training and ARB/MUX; `s256` also CXL.mem through two fixed decoders), `io256 iol256 io256t1 io256t3` (the
+whole stack against Type 2 / 1 / 3 devices in standard and Latency-Optimized flit mode: CXL.io TLPs, CXL.mem, the CXL.cache agent, GPF), `d68` (CXL.mem in 68B flit mode with the retry machinery), `rr68 rr256 rrl256` (Rust on both sides).
+`+CXL_FAULT_DN/UP=<name>` arms a named fault of the Rust model, `+FAULT=n` an RTL fault (the numbers are listed in the headers of `cxl_dev.sv`, `cxl_regs.svh`, `cxl_ll68.svh`); each fault run must end in `FAIL` with the rule IDs of exactly
+its rule (`tools/cxl/run_all.sh` compares the sets; a watchdog is never a pass). `+CXL_CORRUPT_UP/DN=n,m` corrupts the n-th frame / flit of a direction in the channel (a 68B frame is recovered by retry, a 256B flit by the FEC
+when one byte per ECC group is wrong). `+CXL_HOLD=<ps>` holds the host's transmitter after the link layer is up (the ordering knob that makes CXL-AM4 deterministic). `+CXL_VIRAL_UP/DN=<ps>` (and `+VIRAL_PS` for the RTL
+device) raise viral in an agent.
 
 ## KNOWN_GAPS
 
 1. Slot bit layouts. The slot FORMAT of every slot (which messages in which order), every size and capacity, the flit header and the control flits are the specification's.
-   The bit positions of message fields inside a slot are packed contiguously in the order of `msg::layout`; the figures of the specification interleave the fields of
-   neighbouring messages at bit level in several formats (68B D2H / S2M formats, 256B formats). A bit-level comparison with a real device needs the figure-exact tables.
-2. 256B flits: CRC (8 B, and the Latency-Optimized 6 B Reed-Solomon halves) and FEC belong to the physical layer and are not computed (as in `pcie-flit`'s `FlitPhy`); the
-   body is the 242 bytes FlitHdr + 240 B of data. The CRD field is modelled as the last two data bytes. PBR flits and PBR slot formats, the zero-extended formats HS4 / HS14,
-   trailers (TRP / BEP byte-enable and extended-metadata slots), 68B multi-data-header slots on the transmit side, and IDE are not generated; the 68B checker accepts MDH.
-3. The PCIe LTSSM and the electrical layer are not modelled; link training is the Flex Bus alternate protocol negotiation in Configuration (modified TS1 / TS2 exchange) plus
-   events for the states it touches. The Alternate Protocol Negotiation Status encodings 00b / 10b are defined here (01b "not supported" is the specification's).
-4. CXL.io in 68B Flit mode (PCIe framing tokens in the 512-bit payload, the PCIe data link layer) is not modelled: the CXL.io path (configuration space, MMIO, HDM programming)
-   runs in 256B flit modes, and the 68B runs carry CXL.cachemem only. The PM / power-state flows beyond the vLSM handshakes, CXL.io IDE, TSP, GPF, viral propagation, switches
-   (HBR / PBR, FM API), MLD and DOE are not modelled (see `docs/ref/cxl/compliance.md`: 161 of the 263 headings of chapter 14 are out of scope, each with its reason).
-5. Limits marked "defined here" in `rules.rs`: TIMEOUT 4096 flits, MAX_NUM_RETRY / MAX_NUM_PHY_REINIT 10 (suggested minimums by the specification), the LLCRD force window
-   (8 flit times), the credit counter saturation (255), the Atomic wording of "defined here" for retry buffer size mapping (wrap value >= 21 for 22 entries).
-6. The revision history is evidence from one anchor phrase per rule: a rule whose wording was edited between revisions shows the revision of the new wording; errata and
-   ECN documents are not searched.
-7. The RTL reference device has no CXL.io (its HDM decoders are fixed): CXL.io, the component registers, the mailbox and the CXL.cache agent run Rust <-> Rust. It implements training, ARB/MUX
-   in all flit modes and CXL.mem in standard 256B flit mode (not Latency-Optimized: slot 8 of that mode is not parsed).
-8. Link-layer retry is exercised by corrupting 68B frames after the link layers have initialised (frame index >= 8); the ALMP exchange and INIT.Param precede the retry domain of the
-   model and a corrupted ALMP is not recovered. 256B flits have no CRC in the model, so no 256B retry. `RT7 / RT8` (timeout, escalation) are checker-level negatives and at-limit
-   pairs, not on-wire Carcilator runs: the on-wire RT run is RT5 (RETRY.Ack echo) with a corrupted frame.
-9. Mutation: 10 equivalent mutants and 30 `:on` mutants of fail-only rules, each explained in `docs/ref/cxl/mutation.md`.
-10. On-wire coverage by rule family: every family has Carcilator fault runs except that CXL-AM4 (Upstream Port speaks first) races the host and is a checker-level negative only, and
-    the RTL device itself only originates faults of FB (1), AM (3), DV / CM / XF (5 to 10); the IO, CA, LL, FL, RT, DV18 runs inject the fault in the Rust model on the other
-    side. The seed (+SEED) moves the addresses, chunks and data of the programs and the corrupted frames of the seed sweep in the Rust tests; the RTL link-up runs ignore it.
+   The bit positions of message fields inside a slot are packed contiguously in the order of `msg::layout`; the figures of the specification (Figures 4-8 to 4-36 for the 68B formats and the 256B formats of 4.3) interleave the fields of
+   neighbouring messages at bit level. NOT DONE in round 2: the figure-exact tables of all 28 + 256B formats (the RTL device and the Rust model agree on the packed layout, so every run is self-consistent but not comparable with a
+   real device at the bit level).
+2. 256B flits: CRC and FEC are generated, checked and corrected (`phy256`, in the model, the monitor and the RTL device); replay of 256B flits (the Ack / Nak / Replay Command of the flit header) is NOT modelled: a flit that is bad after
+   the FEC is dropped and counted, so uncorrectable corruption is exercised on the library level, not in a run. PBR flits and PBR slot formats, the zero-extended formats HS4 / HS14, trailers (TRP / BEP), 68B multi-data-header slots on the transmit side
+   are not generated. The 6-byte CRC byte order and the Latency-Optimized FEC input (the 250 non-FEC bytes in order) are "defined here" (`phy256.rs` header); the 8-byte CRC and the FEC were checked against the generator matrix and the
+   sample RTL of the PCIe 6.0 text, the 6-byte CRC against the direct Reed-Solomon division the text describes.
+3. The PCIe LTSSM and the electrical layer are not modelled; link training is the Flex Bus alternate protocol negotiation in Configuration (modified TS1 / TS2 exchange) plus events for the states it touches. The Alternate Protocol
+   Negotiation Status encodings 00b / 10b are defined here (01b "not supported" is the specification's).
+4. NOT DONE in round 2: CXL.io in 68B Flit mode (the PCIe non-flit data link layer: STP / EDS tokens, sequence numbers, LCRC, DLLPs, non-flit TLP headers) and link IDE / IDE for CXL.io and CXL.cachemem (AES-GCM MAC computation, MAC
+   aggregation, containment / skid modes, key management): the CXL.io path runs in 256B flit modes only, the 68B runs carry CXL.cachemem only, and `docs/ref/cxl/compliance.md` keeps those chapter 14 headings out of scope with the reason. Also not
+   modelled: PM / power-state flows beyond the vLSM handshakes and GPF, TSP, MLD, DOE, the FM API, PBR / multi-level switches, CXL.io enumeration through a switch (bridge headers, bus numbers).
+5. Limits marked "defined here" in `rules.rs`: TIMEOUT 4096 flits, MAX_NUM_RETRY / MAX_NUM_PHY_REINIT 10 (suggested minimums by the specification), the LLCRD force window (8 flit times), the credit counter saturation (255), the
+   Atomic wording of "defined here" for retry buffer size mapping (wrap value >= 21 for 22 entries), the GPF timeout of the runs (20 us), the viral window (3 flits), the switch miss behaviour.
+6. The revision history is evidence from one anchor phrase per rule: a rule whose wording was edited between revisions shows the revision of the new wording; errata and ECN documents are not searched.
+7. The RTL device implements: training, ARB/MUX in all flit modes, CXL.io (config space, DVSECs, component registers, HDM decoders, mailbox, GPF message), the CXL.cache agent (RdShared, ItoMWr, snoop response, data) in 256B modes, CXL.mem in
+   256B (standard and Latency-Optimized) and in 68B mode, the 68B link layer with retry and viral. Its CXL.cache agent has no 68B flit packing, it never generates an HS slot (it parses one), and it parses only OHC-A, single-DWORD writes
+   and the TLP types the host program sends (CfgRd0 / CfgWr0, MRd / MWr 32 and 64 bit, PM VDMs).
+8. Retry in the 256B modes is not exercised on the wire (item 2); the 68B retry runs corrupt frames after the link layers have initialised (frame index >= 8); the ALMP exchange and INIT.Param precede the retry domain of the model and a
+   corrupted ALMP is not recovered. `RT7 / RT8` (timeout, escalation) are checker-level negatives and at-limit pairs, not on-wire Carcilator runs: the on-wire RT run is RT5 (RETRY.Ack Eseq) with a corrupted frame.
+9. Mutation: the equivalent and fail-only mutants are explained in `docs/ref/cxl/mutation.md`.
+10. On-wire coverage by rule family: every family has Carcilator fault runs; the RTL device itself originates faults of FB, AM (including AM4), IO, DV (including DV18), CM, XF, CA, LL, FL, RT, GP and VR; the switch family (SW) is covered by the
+    topology run in `tests/switch.rs` (Rust model on all four nodes), not under Carcilator. The seed (+SEED) moves the addresses, chunks and data of the programs and the corrupted frames of the seed sweep in the Rust tests; the RTL
+    link-up runs ignore it.
+11. `pcie_flit::tlp::FmTlp::cfg_request` packs the configuration write DWORD big endian; PCIe 6.0 2.2 puts byte 0 of the payload at bits 7:0, so `cxl-carc` rewrites the payload little endian (the library is not touched).

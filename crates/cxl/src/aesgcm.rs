@@ -137,12 +137,31 @@ pub struct Gcm {
 
 impl Gcm {
     pub fn new(key: &[u8; 32], iv: &[u8; 12]) -> Gcm {
+        Gcm::new_iv(key, iv)
+    }
+
+    /// Any IV length (SP 800-38D 7.1 step 2: a 96-bit IV gives `IV || 0^31 || 1`, any other length is hashed). CXL IDE uses 96 bits; the other lengths exist for the NIST CAVP vectors.
+    pub fn new_iv(key: &[u8; 32], iv: &[u8]) -> Gcm {
+        assert!(!iv.is_empty(), "empty IV");
         let aes = Aes256::new(key);
         let h = u128::from_be_bytes(aes.encrypt_block(&[0u8; 16]));
         let mut j0 = [0u8; 16];
-        j0[..12].copy_from_slice(iv);
-        j0[15] = 1;
-        Gcm { aes, h, ghash: 0, j0, ctr: 1, aad_len: 0, c_len: 0, buf: vec![], ks: vec![], in_aad: true }
+        if iv.len() == 12 {
+            j0[..12].copy_from_slice(iv);
+            j0[15] = 1;
+        } else {
+            let mut g = 0u128;
+            for c in iv.chunks(16) {
+                let mut b = [0u8; 16];
+                b[..c.len()].copy_from_slice(c);
+                g = gmul(g ^ u128::from_be_bytes(b), h);
+            }
+            g = gmul(g ^ (iv.len() as u128 * 8), h);
+            j0 = g.to_be_bytes();
+        }
+        // the counter of the first data block is inc32(J0)
+        let ctr = u32::from_be_bytes([j0[12], j0[13], j0[14], j0[15]]);
+        Gcm { aes, h, ghash: 0, j0, ctr, aad_len: 0, c_len: 0, buf: vec![], ks: vec![], in_aad: true }
     }
 
     fn absorb(&mut self, blocks: &[u8]) {

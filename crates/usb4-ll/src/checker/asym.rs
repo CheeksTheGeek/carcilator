@@ -132,7 +132,7 @@ impl Checker {
     /// An LFPS reached Port `p` on lane `l` (arrival view, `feed_arrival`) after the LT_SwitchAck of the transition that Port initiated. The CL0s exit of the new lane starts with the
     /// first LFPS the answering Port receives, wherever it comes from: with a Re-timer on the Link that LFPS can come before the responder's own (a Re-timer that activates the new
     /// lane early, Re-Timer Specification 4.4.1, is the Re-timer observer's U4L-X10), and the Port answers it with CL0s_EXIT Ordered Sets at once.
-    pub(super) fn asym_arrival(&mut self, p: usize, l: usize, t: u64) {
+    pub(super) fn asym_arrival(&mut self, p: usize, t: u64) {
         let a = &self.ext.asym;
         if !a.active || a.stage != 4 || p != a.init || self.ext.lp.ex.active {
             return;

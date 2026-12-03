@@ -593,3 +593,10 @@ impl Port {
         self.pending_shares[0] = Some(Vec::new());
     }
 }
+
+impl Port {
+    #[doc(hidden)]
+    pub fn test_clx4_tick(&mut self, rx: &Pins) {
+        self.clx4_tick(rx);
+    }
+}

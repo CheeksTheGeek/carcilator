@@ -207,3 +207,34 @@ impl Port {
         self.sb.send(&Txn::elt(EltKind::Recovery));
     }
 }
+
+impl Port {
+    #[doc(hidden)]
+    pub fn test_rec_tick(&mut self) {
+        self.rec_tick();
+    }
+
+    #[doc(hidden)]
+    pub fn test_set_rec_err_at(&mut self, at: Option<u64>) {
+        self.rec_err_at = at;
+    }
+}
+
+impl Port {
+    #[doc(hidden)]
+    pub fn test_link_error4(&mut self, e: LlErr) {
+        self.link_error4(e);
+    }
+
+    #[doc(hidden)]
+    pub fn test_rec_err_at(&self) -> Option<u64> {
+        self.rec_err_at
+    }
+}
+
+impl Port {
+    #[doc(hidden)]
+    pub fn test_start_recovery_from_training(&mut self) {
+        self.start_recovery_from_training();
+    }
+}

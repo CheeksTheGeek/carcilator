@@ -1136,3 +1136,131 @@ fn the_exit_watchdog_acts_at_exactly_tTrainingError_or_tTrainingAbort2_and_only_
         assert_eq!(s.a.disconnects > 0, hit);
     }
 }
+
+// ---- the Port's own timers at the exact instant (the comparison is `at or after`) ---------------------------------------------------------------------------------
+
+#[test]
+fn the_cl0s_exit_lfps_starts_tenter_lfps1_after_the_transmitters_went_off_to_the_picosecond() {
+    for (dt, to_init) in [(T_ENTER_LFPS1_MAX_G23 - 1, false), (T_ENTER_LFPS1_MAX_G23, true)] {
+        let mut p = g4_up(0, 0);
+        p.a.cfg.clx_exit_delay = Some(0);
+        let since = p.a.t_now;
+        p.a.c4 = C4St::Cl0sTx { kind: 1, since };
+        p.a.t_now = since + dt;
+        p.a.test_clx4_tick(&no_pins());
+        assert_eq!(p.a.c4 == C4St::X0sInit, to_init, "{dt} ps after the transmitters went off");
+    }
+}
+
+#[test]
+fn the_recovery_timers_fire_at_exactly_their_time() {
+    // an error whose recovery was delayed (the defect REC_ERR_SLOW): due at `at`
+    for (dt, hit) in [(1u64, false), (0, true)] {
+        let mut p = g4_up(0, 0);
+        let now = p.a.t_now;
+        p.a.test_set_rec_err_at(Some(now + dt));
+        p.a.test_rec_tick();
+        assert_eq!(p.a.rec.is_some(), hit, "error due {dt} ps ahead");
+    }
+    // the response ELT_Recovery, the transmitters off, and tRecoveryAbort
+    for (dt, hit) in [(1u64, false), (0, true)] {
+        let mut p = g4_up(0, 0);
+        let now = p.a.t_now;
+        p.a.initiate_recovery();
+        let sent = p.a.rec.unwrap().sent_q;
+        let mut r = p.a.rec.unwrap();
+        r.resp_at = Some(now + dt);
+        p.a.rec = Some(r);
+        p.a.test_rec_tick();
+        assert_eq!(p.a.rec.unwrap().resp_at.is_none(), hit, "response due {dt} ps ahead");
+        let _ = sent;
+    }
+    for (dt, hit) in [(1u64, false), (0, true)] {
+        let mut p = g4_up(0, 0);
+        let now = p.a.t_now;
+        p.a.initiate_recovery();
+        let mut r = p.a.rec.unwrap();
+        r.tx_off_at = Some(now + dt);
+        p.a.rec = Some(r);
+        p.a.test_rec_tick();
+        assert_eq!(p.a.rec.unwrap().tx_off, hit, "transmitters due off {dt} ps ahead");
+    }
+    for (dt, hit) in [(1u64, false), (0, true)] {
+        let mut p = g4_up(0, 0);
+        let lim = p.a.cfg.scaled(T_RECOVERY_ABORT_MAX);
+        p.a.initiate_recovery();
+        let now = p.a.t_now.max(10 * SEC);
+        p.a.t_now = now;
+        let mut r = p.a.rec.unwrap();
+        r.sent_done = Some(now + dt - lim);
+        p.a.rec = Some(r);
+        p.a.test_rec_tick();
+        assert_eq!(p.a.disconnects > 0, hit, "abort due {dt} ps ahead");
+    }
+}
+
+#[test]
+fn the_cl0s_exit_loads_prts7_only_into_the_lanes_of_its_mask() {
+    let mut p = g4_up(0, 0);
+    p.a.c4 = C4St::X0sInit;
+    p.a.x0s = Default::default();
+    p.a.x0s.mask = 0b01;
+    p.a.x0s.st = 3;
+    // lane 1 is not in the exit: its Training Sequence generator keeps its state
+    p.a.lane[1].tx4.ts.ts(TsKind::Ts2, 0);
+    let want = p.a.lane[1].tx4.ts.clone().ts(TsKind::Ts2, 1);
+    p.a.test_x0s_on_phase(1);
+    assert_eq!(p.a.x0s.st, 4);
+    assert_eq!(p.a.lane[1].tx4.ts.clone().ts(TsKind::Ts2, 1), want);
+}
+
+#[test]
+fn a_link_error_starts_a_recovery_only_on_a_gen_4_link_without_one_and_is_logged_in_every_case() {
+    // the delayed recovery of the defect is armed only when the error would have started one at once
+    let mut p = g4_up(fault::REC_ERR_SLOW, 0);
+    p.a.cfg.fault = fault::REC_ERR_SLOW;
+    let now = p.a.t_now;
+    p.a.test_link_error4(LlErr::Rde);
+    assert_eq!(p.a.test_rec_err_at(), Some(now + 200 * US));
+    assert!(p.a.err_log.contains(&LlErr::Rde));
+    let mut q = g4_up(fault::REC_ERR_SLOW, 0);
+    q.a.cfg.fault = fault::REC_ERR_SLOW;
+    q.a.initiate_recovery();
+    q.a.test_link_error4(LlErr::Rde);
+    assert_eq!(q.a.test_rec_err_at(), None, "a recovery runs already");
+    assert!(q.a.err_log.contains(&LlErr::Rde));
+    let (a, b) = g3_cfgs(20);
+    let mut r = Pair::new(a, b);
+    assert!(r.run_until(up, 100 * MS), "{}", r.dump());
+    r.a.cfg.fault = fault::REC_ERR_SLOW;
+    r.a.test_link_error4(LlErr::Rde);
+    assert_eq!(r.a.test_rec_err_at(), None, "Gen 3 has no Link Recovery");
+    assert!(r.a.err_log.contains(&LlErr::Rde));
+    // the defect that ignores the error starts nothing, and a clean Port starts the recovery at once
+    let mut s = g4_up(fault::REC_ERR_IGNORED, 0);
+    s.a.cfg.fault = fault::REC_ERR_IGNORED;
+    s.a.test_link_error4(LlErr::Rde);
+    assert!(s.a.rec.is_none() && s.a.test_rec_err_at().is_none());
+    let mut t = g4_up(0, 0);
+    t.a.test_link_error4(LlErr::Rde);
+    assert!(t.a.rec.is_some());
+}
+
+#[test]
+fn a_recovery_from_training_starts_only_at_gen_4_in_the_lanes_phase_when_none_runs() {
+    let mut p = g4_up(0, 0);
+    p.a.gn = Gen::G3;
+    p.a.test_start_recovery_from_training();
+    assert!(p.a.rec.is_none(), "Gen 3");
+    p.a.gn = Gen::G4;
+    p.a.phase = usb4_ll::port::Phase::P4;
+    p.a.test_start_recovery_from_training();
+    assert!(p.a.rec.is_none(), "not in the Lanes phase");
+    p.a.phase = usb4_ll::port::Phase::Lanes;
+    p.a.test_start_recovery_from_training();
+    assert!(p.a.rec.is_some());
+    let sent = p.a.rec.unwrap().sent_q;
+    p.a.t_now += 5 * US;
+    p.a.test_start_recovery_from_training();
+    assert_eq!(p.a.rec.unwrap().sent_q, sent, "a second start leaves the running recovery alone");
+}

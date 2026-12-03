@@ -79,3 +79,35 @@ X / Z on a monitored pin after the interface left reset is rule ETH-U1 and the v
 
 The SystemVerilog references: `eth_xmii_tx.sv` (GMII / MII transmitter, launch delay by plusarg), `eth_mdio_sta.sv` (the station), `eth_mac.sv` (RS with both start alignment methods); each fault
 (`+FAULT=n`, `+TX_DLY_PS`, `+CLK_HI_PS`, `+STA_D_PS`, ...) is listed at the head of its testbench and broken by exactly one rule in `tools/eth/run_all.sh`.
+
+## 3. 10GBASE-R PCS (Clause 49)
+
+The PCS is modelled at the PMA service interface as one 66-bit block per clock (156.25 MHz x 66 = 10.3125 Gb/s, the ratio of 49.2.5 without rate adaptation; the 16-bit gearbox of 49.2.7
+is a bit queue in the testbench source). `Block { hdr, payload }`: `hdr` holds the two sync header bits with bit 0 the first on the wire, so a data block (`01`) is 0b10 and a control
+block (`10`) is 0b01; `payload` bit 0 is the first payload bit sent (a field is placed with its least significant bit lowest, 49.2.4.3).
+
+* **Blocks** (Figure 49-7): data `D0..D7`; control types 0x1E (eight 7-bit C codes), 0x2D (C0..C3 O4 D5..D7), 0x33 (C0..C3 S4 D5..D7), 0x66 (O0 D1..D3 S4 D5..D7), 0x55 (two ordered sets),
+  0x78 (S0 D1..D7), 0x4B (O0 D1..D3 C4..C7) and the eight Terminate blocks 0x87 .. 0xFF (T in lane k: k data octets, 7 - k blank bits, then the C codes of the lanes after it). The blank and
+  single-bit fields are sent as zero (ETH-P6). Table 49-1: Idle 0x07 <-> 0x00, Error 0xFE <-> 0x1E, the six reserved XGMII codes 0x1C 0x3C 0x7C 0xBC 0xDC 0xF7 <-> 0x2D 0x33 0x4B 0x55 0x66 0x78;
+  O code 0x0 is Sequence, 0xF (signal ordered set) is invalid on an Ethernet PHY (49.2.4.6 d: ETH-P4). A column that fits no format is the error block (EBLOCK_T), an invalid
+  received block decodes to eight /E/ (EBLOCK_R); /E/ inside a 0x1E block of "valid control characters" is not valid (R_BLOCK_TYPE C excludes it). **LPI / EEE is not supported** (defined
+  here): 0x06 is not a valid code and T_TYPE / R_TYPE classify a vector with /LI/ as E.
+* **Scrambler** (49.2.6): self-synchronising, `out(n) = in(n) ^ out(n-39) ^ out(n-58)`, payload only, run continuously; the descrambler's register takes the received bits, so a descrambler
+  with any initial state is right after 58 bits. A checker that joins a stream judges from the third block on (defined here). ETH-P7 reports a scrambler that does not match: a block with a
+  wrong scrambler decodes to garbage, so **8 invalid blocks within 16 consecutive blocks** are one violation and replace the individual reports (defined here; a wrong block still decodes
+  in a few percent of the cases and a Start or Terminate block accepts any data, so the run need not be unbroken); fewer are reported one by one.
+* **Block sequence** (ETH-P5, Figures 49-16 / 49-17 on block types): a Start block opens a frame, only data blocks follow until the Terminate block, a control block follows it; no data or
+  Terminate block outside a frame, no control or Start block inside one. After an invalid block the state is unknown until the next control block.
+* **Lock** (Figure 49-14, `BlockLock`): not locked, an invalid header slips at once; 64 valid headers with no invalid one give `rx_block_lock`; locked, 16 invalid headers within 64 lose it,
+  fewer do not and the count restarts every 64 headers. **BER monitor** (Figure 49-15, `BerMon`): 16 invalid sync headers within the 125 us window set `hi_ber` at the 16th, it is cleared at the
+  end of the first window with fewer; the window is 125 us = 19 531 blocks (6.4 ns each), the timer tolerance +1% / -25% gives 14 648 .. 19 726 (checker parameter within it). The reference
+  receiver asserts `bitslip` for one clock and waits SLIP_WAIT = 4 clocks (the `slip_done` of the diagram); the source holds a cycle exact model of exactly that and compares block_lock, bitslip
+  and hi_ber on every clock (ETH-P8, ETH-P9).
+* **Test patterns** (49.2.8, 49.2.12): the pseudo-random pattern loads the scrambler with Seed A, Seed A inverted, Seed B, Seed B inverted in turn at the start of every 128 blocks (58-bit seeds, MDIO
+  3.34 .. 3.41), the scrambler input is 64 zeros (3.42.0 = 1) or the 64-bit encoding of two Local Fault ordered sets (LBLOCK_T: 0x55, D3 = 0x01, D7 = 0x01), inverted after an inverted seed,
+  with control sync headers. The checker descrambles normally and counts the blocks that differ from the pattern or its inverse, except the first mismatch of each 128-block window (that is the
+  seed load: ETH-P10). The square wave (n ones, n zeros, n = 4 .. 11) is `pcs::square_wave`; PRBS9 / PRBS31 are optional in 49.2.8 and not implemented.
+
+References: `rtl/eth_ref/eth_pcs_tx.sv` (encoder + scrambler, faults 40 .. 46), `eth_pcs_rx.sv` (lock, BER monitor, descrambler, decoder, test pattern checker, faults 50 .. 52),
+`eth_pcs_fn.svh` (the block functions), testbenches `tb_pcs.sv` (transmit side against `EthPcsMon`) and `tb_pcsrx.sv` (receive side against `EthPcsSrc`). The lock / BER limits are tested at the
+limit and one outside both in `crates/eth/tests/pcs.rs` (63 / 64 valid headers, 15 / 16 invalid in 64, 15 / 16 per window) and under Carcilator (`pcslose`, `pcskeep`, `pcsber`, `pcsber15`).

@@ -123,3 +123,19 @@ rule_enum! {
         MdcHighLow => ("ETH-D8", "22.2.2.13", "MDC is high for at least 160 ns and low for at least 160 ns"),
     }
 }
+
+rule_enum! {
+    /// A 10GBASE-R PCS rule (IDs `ETH-P`), Clause 49, on the block stream at the PMA service interface (P1 .. P7 judge a transmitting PCS, P8 .. P10 a receiving one).
+    pub enum PcsRule {
+        SyncHeader => ("ETH-P1", "49.2.4.3, 49.2.4.6 a)", "the sync header of a block is 01 (data) or 10 (control); 00 and 11 are invalid"),
+        BlockType => ("ETH-P2", "49.2.4.3 Figure 49-7, 49.2.4.6 b)", "the block type field of a control block is one of 0x1E, 0x2D, 0x33, 0x4B, 0x55, 0x66, 0x78, 0x87, 0x99, 0xAA, 0xB4, 0xCC, 0xD2, 0xE1, 0xFF; all other values are reserved"),
+        ControlCode => ("ETH-P3", "49.2.4.4 Table 49-1, 49.2.4.6 c)", "every 7-bit control code of a control block is one of Table 49-1 (idle 0x00, error 0x1E and the reserved codes; /E/ is not sent inside a block of valid control characters; LPI 0x06 needs EEE, not supported here: defined here)"),
+        OrderedSet => ("ETH-P4", "49.2.4.5, Table 49-1, 49.2.4.6 d)", "the O code of an ordered set is 0x0 (Sequence); 0xF (signal ordered set) is invalid on an Ethernet PHY"),
+        BlockSequence => ("ETH-P5", "49.2.13.3 Figures 49-16 and 49-17, 49.2.4.9", "blocks follow the transmit state diagram: a Start block opens a frame, only data blocks follow until the Terminate block, which is followed by a control block; no data or Terminate block outside a frame, no control or Start block inside one"),
+        Reserved => ("ETH-P6", "49.2.4.3", "the single-bit and blank fields of a control block (the 4 bits after the control codes of 0x33 and 0x66, the bits of the Terminate position) are sent as zero"),
+        Scrambler => ("ETH-P7", "49.2.6 Figure 49-8 (a run of 8 undecodable blocks as the symptom: defined here)", "the payload is scrambled with 1 + x^39 + x^58: eight consecutive blocks that do not decode after descrambling are one scrambler violation, not eight bad blocks"),
+        BlockLock => ("ETH-P8", "49.2.13.3 Figure 49-14, 49.2.9", "block_lock and the SLIP requests follow the lock state diagram: lock after 64 valid sync headers without an invalid one, no lock while invalid headers hunt, loss of lock at 16 invalid headers of 64 (judged against the state diagram model on the same headers)"),
+        HiBer => ("ETH-P9", "49.2.13.3 Figure 49-15, 49.2.13.2.5", "hi_ber is set when 16 invalid sync headers are counted within a 125 us window and cleared at the end of the first window with fewer (judged against the state diagram model on the same headers, window length checker parameter)"),
+        TestPattern => ("ETH-P10", "49.2.12, 49.2.8", "in pseudo-random test pattern mode the test-pattern error counter counts blocks that differ from the data pattern or its inverse, except the first of each 128-block window"),
+    }
+}

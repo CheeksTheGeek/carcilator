@@ -15,6 +15,7 @@ pub mod mac;
 pub mod mdio;
 pub mod mii;
 pub mod mutation;
+pub mod pcs;
 pub mod rules;
 pub mod sched;
 pub mod xgmii;

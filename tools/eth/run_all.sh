@@ -31,6 +31,16 @@ CONFIGS=(
   "mii10|tb_xmii|-G IFK=1 -G RATE=10"
   "miirx|tb_xmii|-G IFK=1 -G RATE=100 -G SIDE=1"
   "mdio|tb_mdio|"
+  "pcs|tb_pcs|"
+  "pcsidle|tb_pcs|-G FRAMES=0"
+  "pcsrx|tb_pcsrx|-G MISALIGN=17 -G BLOCKS=3000"
+  "pcsrx0|tb_pcsrx|-G MISALIGN=0 -G BLOCKS=3000"
+  "pcsber|tb_pcsrx|-G MISALIGN=5 -G BLOCKS=30000 -G INJECT_AT=2000 -G INJECT_N=16 -G INJECT_STEP=3"
+  "pcsber15|tb_pcsrx|-G MISALIGN=5 -G BLOCKS=30000 -G INJECT_AT=2000 -G INJECT_N=15 -G INJECT_STEP=3"
+  "pcslose|tb_pcsrx|-G MISALIGN=5 -G BLOCKS=6000 -G INJECT_AT=2000 -G INJECT_N=16 -G INJECT_STEP=1 -G INJECT_ALIGN=1"
+  "pcskeep|tb_pcsrx|-G MISALIGN=5 -G BLOCKS=6000 -G INJECT_AT=2000 -G INJECT_N=15 -G INJECT_STEP=1 -G INJECT_ALIGN=1"
+  "pcstp|tb_pcsrx|-G TP=1 -G TPZ=1 -G BLOCKS=3000 -G INJECT_KIND=1 -G INJECT_AT=1000 -G INJECT_N=5 -G INJECT_STEP=7"
+  "pcstp2|tb_pcsrx|-G TP=1 -G TPZ=0 -G MISALIGN=0 -G BLOCKS=3000 -G INJECT_KIND=1 -G INJECT_AT=700 -G INJECT_N=9 -G INJECT_STEP=100"
 )
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated) | extra grep -E pattern
@@ -109,6 +119,26 @@ RUNS=(
   "mdio|FAIL:ETH-D6|+PHY_D_PS=300001"
   "mdio|FAIL:ETH-D7|+MDC_HIGH_PS=200000 +MDC_LOW_PS=199999"
   "mdio|FAIL:ETH-D8|+MDC_HIGH_PS=159999 +MDC_LOW_PS=240001"
+  "pcs|PASS||frames>=16,blocks>=1000"
+  "pcs|FAIL:ETH-P1|+FAULT=40"
+  "pcs|FAIL:ETH-P2|+FAULT=41"
+  "pcs|FAIL:ETH-P3|+FAULT=42"
+  "pcs|FAIL:ETH-P4|+FAULT=43"
+  "pcs|FAIL:ETH-P5|+FAULT=44"
+  "pcs|FAIL:ETH-P6|+FAULT=45"
+  "pcsidle|PASS||blocks>=300"
+  "pcsidle|FAIL:ETH-P7|+FAULT=46"
+  "pcsrx|PASS||locks>=1,slips>=1,col_cmp>=2000"
+  "pcsrx|FAIL:ETH-P8|+FAULT=50"
+  "pcsrx0|PASS||locks>=1,col_cmp>=2000"
+  "pcsber|PASS||locks>=1,hi_ber>=1,col_cmp>=1000"
+  "pcsber15|PASS||locks>=1,col_cmp>=1000"
+  "pcsber15|FAIL:ETH-P9|+FAULT=51"
+  "pcslose|PASS||locks>=2,slips>=5"
+  "pcskeep|PASS||locks>=1,col_cmp>=1000"
+  "pcstp|PASS||blocks>=3000"
+  "pcstp|FAIL:ETH-P10|+FAULT=52"
+  "pcstp2|PASS||blocks>=3000"
 )
 
 want=("$@")

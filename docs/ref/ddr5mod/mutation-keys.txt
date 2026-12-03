@@ -2,6 +2,8 @@
 alert_clear_nck
 alert_pw_max
 alert_pw_min
+db_tpdm_max
+db_tpdm_min
 key
 tckoff_ps
 tcsalt

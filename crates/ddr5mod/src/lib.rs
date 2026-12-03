@@ -3,6 +3,8 @@
 //! integration. Rule tables with their clause sources: `docs/ref/ddr5mod/rules.md`.
 
 pub mod catalogue;
+pub mod db;
+pub mod db_tb;
 pub mod mutation;
 pub mod rcd;
 pub mod rule;

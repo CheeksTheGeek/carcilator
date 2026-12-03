@@ -16,6 +16,8 @@ pub fn rules_md() -> String {
     );
     s += "## RCD (JESD82-511..516)\n\n| ID | Statement | Source |\n|---|---|---|\n";
     s += &rows(RcdRule::ALL, |r| r.text(), |r| r.src());
+    s += "\n## Data buffer DDR5DB01 (JESD82-521)\n\n| ID | Statement | Source |\n|---|---|---|\n";
+    s += &rows(crate::db::DbRule::ALL, |r| r.text(), |r| r.src());
     s
 }
 

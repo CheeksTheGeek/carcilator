@@ -49,3 +49,21 @@ open). `I*` rules judge the host side of a device, `O*` rules judge a device's o
 | RCD-O19 | self refresh with clock stop: QCS driven LOW and the other outputs high-Z; exit restores QCS HIGH on the NOP (SRX) | JESD82-511 4.2.1, 4.2.2; Table 191 (tQDIS) |
 | RCD-O20 | error log RW20..RW24 holds the offending command's CA / DPAR / CS bits and the parity-error status bits | JESD82-511 8.14 Tables 128, 129 |
 | RCD-O21 | a CA parity error blocks later commands (no QCS) until Clear CA Parity Error | JESD82-511 3.5, 8.6.2 notes 4, 5; defined here for the blocking after the first error |
+
+## Data buffer DDR5DB01 (JESD82-521)
+
+| ID | Statement | Source |
+|---|---|---|
+| DB-I1 | a BCOM command (BCS_n low) inside the data cycles of the previous command sequence (MRW 7, MRR 4, MPC 3, WR / RD / PDE 1 data cycles) | JESD82-521 5.3, Tables 17~25 |
+| DB-I2 | the reserved command encoding BCOM[2:0] = 100 used | JESD82-521 5.2.1 Table 12 |
+| DB-I3 | a reserved (RFU) BCOM bit driven HIGH in a data cycle (MRW DAT0[2:1], DAT1[2], DAT4[2]; WR / RD / PDE DAT0[2]; MPC DAT0[2]) | JESD82-521 5.3.4~5.3.9 Tables 17, 22~25 |
+| DB-I4 | an unknown (X / Z) BCS_n or BCOM value at a BCK rising edge | defined here: four-state pin model |
+| DB-I5 | a command other than NOP / PDX while the buffer is in power down | JESD82-521 4.1, 5.3.10 |
+| DB-O1 | write: the DRAM-side driver window opens DB_WL = CWL + DWL(R) - BCOML after the second cycle of the WR command (per nibble, training words PG[R]RWE1 / E8 / E9) | JESD82-521 5.3.1 (DB_WL equation), 5.3.6 |
+| DB-O2 | read: the host-side driver window opens DB_RL = CL + MRE(R) - BCOML after the second cycle of the RD command (per nibble, PG[R]RWE0 / E2 / E3), plus tPDM_RD | JESD82-521 5.3.1 (DB_RL equation), 5.3.7 |
+| DB-O3 | the window length follows the burst length: BL16 fixed 16, BC8 / BL16 on-the-fly from WR / RD DAT0[0], BL32 fixed 32 (UI), one nCK = two UI, plus the postamble | JESD82-521 5.3.2 Table 14 |
+| DB-O4 | BCS_n low in two consecutive cycles after a WR: non-target termination (RTT_NOM_WR), no data transfer | JESD82-521 5.3.6 |
+| DB-O5 | after PDE the drivers are off until NOP / PDX; PDX ends the power-down state | JESD82-521 4.1, 5.3.8, 5.3.10 |
+| DB-O6 | BCOM training mode (entered by BCOM = 001 at the BRST_n rising edge, left by 010): DQ = (x0 | !x1) | (x2 | !x3) of each group of four XOR(BCOM[2:0], BCS_n) samples; functional commands blocked | JESD82-521 6.1, 6.3, 6.4 Tables 28~30 |
+| DB-O7 | tPDM_RD / tPDM_WR: the delayed outputs follow the core window edge within 1.1 + tCK/4 ... 1.62 + tCK/4 ns (read, host side) | JESD82-521 Table 156 (tPDM_RD, tPDM_WR) |
+| DB-O8 | a snooped DRAM MR0 write (MRW with CW = 0) updates CL and the burst-length type used by the latency equations | JESD82-521 5.3.1, 5.3.2 (MR0 snooping) |

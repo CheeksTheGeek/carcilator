@@ -104,9 +104,8 @@ impl Opts {
         l.tscale = self.tscale;
         l.fault[0] = self.llfault;
         if self.clx {
-            // CL0s at Gen 4 only: on a bonded RS-FEC Gen 2 / Gen 3 Link the Port model sends an undefined Ordered Set on Lane 1 in its CL0s ACK (the Carcilator CL0s runs are single lane; found
-            // by this integration, recorded in docs/ref/usb4-int/README.md)
-            l.cl0s = self.gen4;
+            // CL0s on every generation: a Router that holds a packet objects to CL1 / CL2 and the Port answers a request with CL0s_ACK (or CL_NACK)
+            l.cl0s = true;
             l.cl1 = true;
             l.cl2 = true;
             // a Port requests CLx after 20 us in CL0 and only on a Link with no Transport Layer packet for 40 us (defined here: the specification leaves the policy to the implementation)

@@ -38,8 +38,6 @@ use usb4_ll::port::{Cfg, Phase, Port};
 pub const POLL_PS: u64 = 100_000;
 /// The Port's byte queue is refilled when it holds fewer bytes than this.
 pub const REFILL_BYTES: usize = 16;
-/// A Link that just left a low power state sends no packet for this long (defined here: the partner's receiver is not necessarily enabled the moment this end reaches CL0).
-pub const RESUME_SETTLE_PS: u64 = 5_000_000;
 const IDLE_DW: u32 = u32::from_le_bytes(IDLE_PACKET);
 
 /// One Link of the Domain: what both Ports are configured as.
@@ -88,8 +86,8 @@ impl LinkSpec {
         c.ll.cl0s_enable = self.cl0s;
         c.ll.cl1_enable = self.cl1;
         c.ll.cl2_enable = self.cl2;
-        // only the DFP requests entry (defined here): requests that cross are a corner of the Port model that the integration does not drive; the exit can come from either side
-        c.clx_delay = if dfp { self.clx_delay } else { None };
+        // either end requests entry; requests that cross are resolved by the PM Secondary bit and the CL1 / CL2 rules of 4.2.1.6.1.2; the exit can come from either side
+        c.clx_delay = self.clx_delay;
         c.clx_exit_delay = self.clx_exit_delay;
         c.fault = self.fault[if dfp { 0 } else { 1 }];
         c
@@ -131,10 +129,6 @@ pub struct LlEnd {
     pub rx_hdr_pos: Vec<u64>,
     pub objecting: bool,
     want_obj: bool,
-    active_since: u64,
-    /// Pass the Transport Layer's objections to CL1 / CL2 on to the Port (off: a queued packet wakes the Link instead; a Port that rejects a request with CL_NACK while Transport Layer data
-    /// is in flight sends an undefined Ordered Set on Lane 1 of a bonded RS-FEC Gen 3 Link, found by this integration).
-    pub object: bool,
     /// Packet pulls while the transmitter was off (a diagnostic).
     pub lp_pulls: u64,
 }
@@ -170,7 +164,7 @@ impl LogicalPort for LlEnd {
 
 impl LlEnd {
     pub fn new(cfg: Cfg) -> LlEnd {
-        LlEnd { port: Port::new(cfg), rx: vec![], up: false, lp: None, last_poll: 0, dirty: true, requests: vec![], rx_packets: 0, rx_idles: 0, tx_packets: 0, retrain_requests: 0, wakes: 0, unplugs: 0, lp_entries: 0, held: None, saved_exit: None, idle_ps: 0, tx_off: false, tx_off_events: vec![], rx_active: false, stream_pos: 0, last_hdr_pos: u64::MAX, rx_off: 0, rx_hdr_pos: vec![], objecting: false, want_obj: false, active_since: 0, object: false, lp_pulls: 0 }
+        LlEnd { port: Port::new(cfg), rx: vec![], up: false, lp: None, last_poll: 0, dirty: true, requests: vec![], rx_packets: 0, rx_idles: 0, tx_packets: 0, retrain_requests: 0, wakes: 0, unplugs: 0, lp_entries: 0, held: None, saved_exit: None, idle_ps: 0, tx_off: false, tx_off_events: vec![], rx_active: false, stream_pos: 0, last_hdr_pos: u64::MAX, rx_off: 0, rx_hdr_pos: vec![], objecting: false, want_obj: false, lp_pulls: 0 }
     }
 
     /// The Link state the Port is in, as the Transport Layer sees it.
@@ -266,8 +260,7 @@ impl LlEnd {
         // the transmitter may send in CL0 and in CL0s (RX) (its own transmitter is on there)
         // no new packet while a CLx entry is in progress: its Ordered Sets replace the data and what is still queued waits for the exit
         let entering = !matches!(self.port.clx.st, usb4_ll::port::ClxSt::None | usb4_ll::port::ClxSt::Low { .. }) || matches!(self.port.c4, usb4_ll::port::C4St::Entering { .. });
-        let settled = t >= self.active_since + RESUME_SETTLE_PS;
-        let can_tx = self.up && !entering && settled && (st == LinkState::Active || (st == LinkState::LowPower && self.port.lane[0].tx_on));
+        let can_tx = self.up && !entering && (st == LinkState::Active || (st == LinkState::LowPower && self.port.lane[0].tx_on));
         if can_tx {
             if let Some(d) = self.held.take() {
                 self.append(&d);
@@ -320,7 +313,7 @@ impl LlEnd {
         }
         self.apply_requests();
         // an objection raised after a request Ordered Set went out is ignored until the Link is in a CLx state or got a CL_NACK (4.2.1.6.3): it takes effect when no entry is in progress
-        if self.object && self.port.clx.st == usb4_ll::port::ClxSt::None && self.port.c4 == usb4_ll::port::C4St::None {
+        if self.port.clx.st == usb4_ll::port::ClxSt::None && self.port.c4 == usb4_ll::port::C4St::None {
             self.port.cfg.ll.object_cl1 = self.want_obj;
             self.port.cfg.ll.object_cl2 = self.want_obj;
         }
@@ -340,7 +333,6 @@ impl LlEnd {
                     }
                     tp.link_event(t, LinkEvent::Cl0(self.info()));
                 } else if self.lp.take().is_some() {
-                    self.active_since = t;
                     tp.link_event(t, LinkEvent::State(TLinkState::Active));
                 }
             }
@@ -409,7 +401,7 @@ pub struct LlLink {
 impl LlLink {
     fn new(spec: &LinkSpec) -> LlLink {
         let (ca, cb) = (spec.cfg(true), spec.cfg(false));
-        let cc = CheckCfg { tscale: spec.tscale, a_is_dfp: true, cable_gen3: true, cable_gen4: spec.gen4, cable_asym: false, tol: 2 * 1094, tl_idle_only: false, ..CheckCfg::default() };
+        let cc = CheckCfg { tscale: spec.tscale, a_is_dfp: true, cable_gen3: true, cable_gen4: spec.gen4, cable_asym: false, tol: 2 * 1094, tl_idle_only: false, pms: Some([ca.ll.pm_secondary, cb.ll.pm_secondary]), ..CheckCfg::default() };
         let (mut ea, mut eb) = (LlEnd::new(ca), LlEnd::new(cb));
         ea.idle_ps = spec.clx_idle_ps;
         eb.idle_ps = spec.clx_idle_ps;

@@ -177,6 +177,16 @@ pub mod fault {
     pub const RXC_EARLY2: u32 = 70;
     /// A Gen 4 Port in RX Compliance mode still runs the LFPS handshake (U4L-K5).
     pub const RXC_LFPS: u32 = 71;
+    /// The PM primary answers a crossing request of its own state with a CLx_ACK instead of CL_NACK (U4L-L10).
+    pub const CROSS_PRIMARY_ACKS: u32 = 72;
+    /// The PM secondary answers a crossing request of its own state with CL_NACK instead of accepting it (U4L-L11).
+    pub const CROSS_SECONDARY_NACKS: u32 = 73;
+    /// The PM primary rejects a crossing request with 16 CL_NACK and not for as long as the partner's request arrives (U4L-L10).
+    pub const CROSS_NACK_SHORT: u32 = 74;
+    /// A Port that sent CL2_REQ answers the partner's CL1_REQ with CL_NACK, and one that sent CL1_REQ answers the partner's CL2_REQ with CL2_ACK (U4L-L12).
+    pub const CROSS_KIND_WRONG: u32 = 75;
+    /// The PM secondary answers a crossing request of its own state 1 us late, sends its request and hears nothing meanwhile (not a defect of its own: the stimulus of the U4L-L10 tests, a partner whose request outlasts a short CL_NACK).
+    pub const CROSS_SECONDARY_SLOW: u32 = 76;
 }
 
 #[derive(Clone, Debug)]
@@ -512,6 +522,7 @@ pub struct Port {
     clx_slow: Option<(u64, ClxSt)>,
     clx_cnt: u32,
     clx_slow_off: Option<(u64, ClxSt)>,
+    clx_cross_slow: Option<(u64, ClxSt)>,
     pub rec: Option<Rec>,
     rec_restarted: bool,
     pub recoveries: u32,
@@ -651,6 +662,7 @@ impl Port {
             clx_slow: None,
             clx_cnt: 0,
             clx_slow_off: None,
+            clx_cross_slow: None,
             rec: None,
             rec_restarted: false,
             recoveries: 0,
@@ -1518,7 +1530,7 @@ a.lat = [0; 8];
             && self.lane[0].st == AdapterState::Cl0
             && self.lane[1].st == AdapterState::Cl0
             && self.clx.x0s == 0
-            && matches!(self.clx.st, ClxSt::None | ClxSt::Req(_) | ClxSt::Ack { .. } | ClxSt::Off { .. })
+            && matches!(self.clx.st, ClxSt::None | ClxSt::Req(_) | ClxSt::NackReq(_) | ClxSt::Ack { .. } | ClxSt::Off { .. })
     }
 
     fn comp_word(&mut self, l: usize) -> Option<Word> {
@@ -2120,6 +2132,22 @@ impl Port {
                 self.clx_slow = None;
                 self.clx.requested = Some(255);
                 self.clx.st = st;
+            }
+        }
+        if let Some((t, st)) = self.clx_cross_slow {
+            if now >= t && matches!(self.clx.st, ClxSt::Req(_)) {
+                self.clx_cross_slow = None;
+                self.clx.requested = Some(255);
+                self.clx.st = st;
+            }
+        }
+        if let ClxSt::NackReq(k) = self.clx.st {
+            // the partner's request is no longer arriving: the rejection is over and this Port may request again (4.2.1.6.1.2)
+            if now > self.clx.req_rx_t + T_CLX_CROSS_QUIET {
+                self.clx.st = ClxSt::Req(k);
+                self.clx.req_produced = false;
+                self.clx.requested = Some(k);
+                self.clx_note(format!("partner request ended: CL{k}_REQ again"));
             }
         }
         if self.lane[0].st == AdapterState::Cl0 {

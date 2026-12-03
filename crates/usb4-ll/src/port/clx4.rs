@@ -143,7 +143,8 @@ impl Port {
             }
             C4St::Low { since, .. } => {
                 let lfps = rx.lane[0].kind == Kind::Lfps;
-                let own = matches!(self.cfg.clx_exit_delay, Some(d) if now >= since + d);
+                // LFPS may be enabled tEnterLFPS1 (400 ns .. 500 ns) after the transmitters went off (4.2.1.6.2.2), also for an exit this Port starts at once
+                let own = matches!(self.cfg.clx_exit_delay, Some(d) if now >= since + d) && now >= self.c4_off_t + T_ENTER_LFPS1_MAX_G23;
                 if lfps || own {
                     self.clx4_exit(lfps);
                 }

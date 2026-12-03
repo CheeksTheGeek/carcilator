@@ -41,13 +41,17 @@ pub struct CheckCfg {
     pub tol: u64,
     /// The Pattern field of a SET_TX_COMPLIANCE given to the Ports under test: the Raw units are then checked as that pattern (rule U4L-K1).
     pub comp: Option<u8>,
+    /// The PM Secondary bit of the Lane 0 Adapter of Port A / Port B, when the observer knows it (a register, not a pin): the crossing-request rules U4L-L10 / L11 need it.
+    pub pms: Option<[bool; 2]>,
+    /// Neither Port objects to any CLx state (the observer cannot see objections): a Port that is asked and has no objection answers with the CLx_ACK, never CL_NACK (U4L-L11).
+    pub no_objection: bool,
     /// Maximum violations kept per rule.
     pub per_rule_cap: usize,
 }
 
 impl Default for CheckCfg {
     fn default() -> CheckCfg {
-        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, recovery_expected: true, recovery_enabled: true, tol: 0, comp: None, per_rule_cap: 8 }
+        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, recovery_expected: true, recovery_enabled: true, tol: 0, comp: None, pms: None, no_objection: false, per_rule_cap: 8 }
     }
 }
 
@@ -1452,6 +1456,14 @@ struct ClDir {
     burst_t0: u64,
     clx_end_t: u64,
     clx_run_done: bool,
+    /// The last request run of this direction: its Ordered Set, first and last time.
+    req_kind: Option<Os>,
+    req_start: u64,
+    req_end: u64,
+    /// The CL_NACK run in progress replaced a request of this Port (crossing requests).
+    cross_nack: bool,
+    /// The end of the last such run of the PM primary: checked against the end of the partner's request run when that run closes.
+    cross_nack_end: Option<u64>,
     bursts: u32,
     exit_dir_first: bool,
 }
@@ -1475,6 +1487,9 @@ impl Checker {
         match cur {
             Some((ro, n, t0)) if ro == o => {
                 self.cl[d].run = Some((ro, n + 1, t0));
+                if matches!(o, Os::Cl1Req | Os::Cl2Req) {
+                    self.cl[d].req_end = t;
+                }
             }
             _ => {
                 self.cl_close(d, t);
@@ -1482,6 +1497,9 @@ impl Checker {
                 // start of a run
                 match o {
                     Os::Cl1Req | Os::Cl2Req => {
+                        self.cl[d].req_kind = Some(o);
+                        self.cl[d].req_start = t;
+                        self.cl[d].req_end = t;
                         // a new request starts a new exchange: the response of the previous one no longer counts
                         self.cl[1 - d].ack_first = 0;
                         let nack = self.cl[1 - d].nack_last;
@@ -1490,6 +1508,7 @@ impl Checker {
                         }
                     }
                     Os::Cl1Ack | Os::Cl2Ack | Os::Cl0sAck | Os::ClNack => {
+                        self.cl_cross(d, t, o);
                         // the first response within tCLxRequest of the (last) request received
                         let req = self.cl[1 - d].req_last;
                         let host = (d == 0) == self.cfg.a_is_dfp;
@@ -1516,6 +1535,33 @@ impl Checker {
         self.cl[d].last_t = t;
     }
 
+    /// A response run starts in direction `d` right after this Port's own request run, while the partner's request was in the air too: crossing requests (4.2.1.6.1.2).
+    fn cl_cross(&mut self, d: usize, t: u64, o: Os) {
+        let (me, pr) = (&self.cl[d], &self.cl[1 - d]);
+        let (Some(own), Some(par)) = (me.req_kind, pr.req_kind) else { return };
+        // this Port's request was replaced by the response (nothing else in between), and the partner's request overlapped it
+        if t > me.req_end + 40 * TICK_G23_PS + self.cfg.tol || pr.req_end + US < me.req_start || pr.req_start > t {
+            return;
+        }
+        let pms = self.cfg.pms.map(|p| p[d]);
+        let msg = |what: &str| format!("dir {d}: {what} after sending {} and receiving {}", own.name(), par.name());
+        if own == par {
+            self.cl[d].cross_nack = o == Os::ClNack;
+            if pms == Some(false) && o != Os::ClNack {
+                self.flag(Rule::ClCrossPrimary, t, msg(&format!("the PM primary answers {}", o.name())));
+            }
+            if pms == Some(true) && self.cfg.no_objection && o == Os::ClNack {
+                self.flag(Rule::ClCrossSecondary, t, msg("the PM secondary rejects"));
+            }
+        } else if own == Os::Cl2Req {
+            if o != Os::Cl1Ack {
+                self.flag(Rule::ClCrossKinds, t, msg(&format!("{} instead of CL1_ACK", o.name())));
+            }
+        } else {
+            self.flag(Rule::ClCrossKinds, t, msg(&format!("{} instead of going on with CL1_REQ", o.name())));
+        }
+    }
+
     /// The run of CLx Ordered Sets ends (any other item, idle or LFPS): its length is checked.
     fn cl_close(&mut self, d: usize, t: u64) {
         let Some((o, n, _t0)) = self.cl[d].run.take() else { return };
@@ -1528,15 +1574,31 @@ impl Checker {
                 }
             }
             Os::Cl0sAck | Os::ClNack => {
-                if n != 16 {
+                let primary_cross = o == Os::ClNack && self.cl[d].cross_nack && self.cfg.pms.is_some_and(|p| !p[d]);
+                if primary_cross {
+                    // the rejection of a crossing request lasts as long as the partner's request arrives (U4L-L10)
+                    let (end, pend) = (self.cl[d].last_t, self.cl[1 - d].req_end);
+                    self.cl[d].cross_nack_end = Some(end);
+                    if end > pend + 2 * US + self.cfg.tol {
+                        self.flag(Rule::ClCrossPrimary, t, format!("dir {d}: the CL_NACK went on {} ps after the partner's request ended", end - pend));
+                    }
+                } else if n != 16 {
                     self.flag(Rule::ClAckCount, t, format!("dir {d}: {} sent {n} times (16 required)", o.name()));
                 }
                 if o == Os::ClNack {
                     self.cl[d].nack_last = t;
+                    self.cl[d].cross_nack = false;
                 }
             }
             Os::Cl1Req | Os::Cl2Req => {
-                // REQ ends when the response arrives (the requester then sends CL_OFF) or on an error
+                // REQ ends when the response arrives (the requester then sends CL_OFF) or on an error. A request that a PM primary rejected with CL_NACK (crossing requests) must
+                // not outlast that CL_NACK: the primary rejects for as long as the request arrives (U4L-L10)
+                if let Some(nend) = self.cl[1 - d].cross_nack_end.take() {
+                    let (start, last) = (self.cl[d].req_start, self.cl[d].last_t);
+                    if start <= nend && nend + self.cfg.tol + 2 * TICK_G23_PS < last {
+                        self.flag(Rule::ClCrossPrimary, t, format!("dir {}: the CL_NACK ended {} ps before the partner's request did", 1 - d, last - nend));
+                    }
+                }
             }
             _ => {}
         }

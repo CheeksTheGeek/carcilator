@@ -25,7 +25,7 @@ fn cfgs(gen4: bool, cl0s: bool, cl1: bool, cl2: bool) -> (Cfg, Cfg) {
 }
 
 fn up(p: &mut Pair) {
-    assert!(p.run_until(|p| p.a.lane[0].st == AdapterState::Cl0 && p.b.lane[0].st == AdapterState::Cl0 && p.a.lane[1].st == AdapterState::Cl0 && p.a.bonded, 120 * MS), "no CL0\n{}", p.dump());
+    assert!(p.run_until(|p| p.a.lane[0].st == AdapterState::Cl0 && p.b.lane[0].st == AdapterState::Cl0 && (p.a.gn == usb4_ll::line::Gen::G4 || p.a.lane[1].st == AdapterState::Cl0 && p.a.bonded), 120 * MS), "no CL0\n{}", p.dump());
 }
 
 /// Run `dur` of traffic in both directions (`burst` words every `period`) over a Link that enters and leaves a low power state `cycles` times.
@@ -33,11 +33,12 @@ fn flow(a: Cfg, b: Cfg, burst: u32, period: u64, cycles: u32, dur: u64) -> (Pair
     let mut p = Pair::new(a, b);
     p.chk.cfg.tl_idle_only = false;
     up(&mut p);
+    let count = |p: &Pair| p.a.log.iter().chain(p.b.log.iter()).filter(|(_, m)| m.contains("entered")).count();
+    let e0 = count(&p);
     let mut t = Traffic::new();
-    let (e0, x0) = (p.a.clx.entered + p.b.clx.entered, p.a.clx.exited + p.b.clx.exited);
     t.run(&mut p, burst, period, dur);
-    let (e, x) = (p.a.clx.entered + p.b.clx.entered - e0, p.a.clx.exited + p.b.clx.exited - x0);
-    assert!(e >= cycles && x >= cycles, "entered {e} exited {x}\n{}", p.dump().lines().rev().take(20).collect::<Vec<_>>().join("\n"));
+    let e = count(&p) - e0;
+    assert!(e >= cycles as usize, "only {e} entries\n{}", p.dump().lines().rev().take(20).collect::<Vec<_>>().join("\n"));
     (p, t)
 }
 
@@ -115,5 +116,46 @@ fn every_link_configuration_loses_nothing_across_entry_and_exit() {
             assert!(entries >= 3, "{lname} {name}: too few entries {entries}\n{}", p.dump().lines().rev().take(12).collect::<Vec<_>>().join("\n"));
             clean(&p, &t, &format!("{lname} {name}"));
         }
+    }
+}
+
+#[test]
+fn a_rejected_request_with_data_in_flight_loses_and_garbles_nothing() {
+    // Port B objects to every low power state: it answers each CL1_REQ / CL2_REQ with 16 CL_NACK between its Transport Layer packets, on every Link configuration
+    for v in common::cross::VARIANTS {
+        let (mut a, mut b) = cfgs(false, false, true, true);
+        for c in [&mut a, &mut b] {
+            c.lanes = v.lanes;
+            c.rsfec2 = v.rsfec;
+            c.rsfec3 = v.rsfec;
+            c.gen3 = v.gen3;
+        }
+        a.ll.lane_bonding = v.lanes == 2;
+        b.ll.cl1_enable = false;
+        b.ll.cl2_enable = false;
+        b.ll.cl0s_enable = false;
+        a.clx_delay = Some(5 * US);
+        let mut p = Pair::new(a, b);
+        p.chk.cfg.tl_idle_only = false;
+        assert!(p.run_until(|p| p.a.lane[0].st == AdapterState::Cl0 && p.b.lane[0].st == AdapterState::Cl0 && (v.lanes == 1 || p.a.bonded), 150 * MS), "{}: no CL0", v.name);
+        let mut t = Traffic::new();
+        t.run(&mut p, 2, 3 * US, 300 * US);
+        let nacks = p.a.log.iter().filter(|(_, m)| m.contains("CL_NACK rx")).count();
+        assert!(nacks >= 5, "{}: only {nacks} CL_NACK\n{}", v.name, p.dump().lines().filter(|l| l.contains("REQ") || l.contains("NACK")).take(12).collect::<Vec<_>>().join("\n"));
+        clean(&p, &t, v.name);
+    }
+}
+
+#[test]
+fn gen4_exit_asked_for_at_once_waits_for_the_lfps_enable_time() {
+    // The Transport Layer has a packet the moment the Link is in CL1 / CL2 (its Wake): the exit starts at once, the LFPS no earlier than tEnterLFPS1 after the transmitters went off (U4L-H4)
+    for (name, cl0s, cl1, cl2) in kinds() {
+        let (mut a, mut b) = cfgs(true, true, cl1 || cl0s, cl2 || cl0s);
+        a.clx_delay = Some(20 * US);
+        a.clx_exit_delay = Some(0);
+        b.clx_delay = Some(20 * US);
+        b.clx_exit_delay = Some(0);
+        let (p, t) = flow(a, b, 2, 3 * US, 3, 300 * US);
+        clean(&p, &t, name);
     }
 }

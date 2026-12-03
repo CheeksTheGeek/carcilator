@@ -253,27 +253,130 @@ fn dev2(max: u8) -> AdaptorDdc {
     AdaptorDdc::new(Adaptor::Hdmi, false, &edid).type2(max)
 }
 
+fn dev_id(id: u8, max: u8) -> AdaptorDdc {
+    let edid: Vec<u8> = (0..128u32).map(|i| (i * 3) as u8).collect();
+    AdaptorDdc::new(Adaptor::Hdmi, false, &edid).with_adaptor_id(id, max)
+}
+
+/// The data of a one byte read of register `r` of the adaptor (Linux drm_dp_dual_mode_helper: a one byte sub-address, then the read).
+fn regs(dev: AdaptorDdc, r: &[u8]) -> Vec<u8> {
+    let res = ddc_dev(dev, r.iter().map(|&x| Txn::write_read(ID_ADDR7, &[x], 1)).collect());
+    res.iter().map(|t| t.data[0]).collect()
+}
+
+#[test]
+fn the_register_constants_are_the_linux_header_values() {
+    assert_eq!((ID_ADDR7, REG_ADAPTOR_ID, REG_MAX_TMDS, REG_TMDS_OEN), (0x40, 0x10, 0x1d, 0x20));
+    assert_eq!((ADAPTOR_ID_TYPE2, ADAPTOR_ID_LSPCON, REG_LSPCON_CHANGE, REG_LSPCON_MODE), (0xa0, 0xa8, 0x40, 0x41));
+    assert_eq!(MAX_TMDS_UNIT_KHZ, 2_500);
+    assert_eq!(ID, *b"DP-HDMI ADAPTOR\x04");
+}
+
 #[test]
 fn the_adaptor_registers_behind_the_id() {
-    // a type 1 adaptor: adaptor ID 00h, no maximum clock register, the TMDS outputs disabled until the source enables them
     let edid: Vec<u8> = (0..128u32).map(|i| (i * 3) as u8).collect();
+    // a type 1 adaptor: adaptor ID 00h, no maximum clock register, no TMDS_OEN register (the outputs are always enabled: it reads 0 and a write is a no-op)
     let r = ddc_dev(
         AdaptorDdc::new(Adaptor::Hdmi, false, &edid),
-        vec![Txn::write_read(ID_ADDR7, &[REG_ADAPTOR_ID], 1), Txn::write_read(ID_ADDR7, &[REG_MAX_TMDS], 1), Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1)],
-    );
-    assert_eq!((r[0].data.clone(), r[1].data.clone(), r[2].data.clone()), (vec![0x00], vec![0], vec![1]));
-    // a type 2 adaptor reporting 300 MHz (60 x 5 MHz); the source writes 0 to the output disable register and reads it back; the ID is unchanged
-    let r = ddc_dev(
-        dev2(60),
         vec![
             Txn::write_read(ID_ADDR7, &[REG_ADAPTOR_ID], 1),
             Txn::write_read(ID_ADDR7, &[REG_MAX_TMDS], 1),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+            Txn::write(ID_ADDR7, &[REG_TMDS_OEN, 1]),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+        ],
+    );
+    assert_eq!((r[0].data.clone(), r[1].data.clone(), r[2].data.clone(), r[4].data.clone()), (vec![0x00], vec![0], vec![0], vec![0]));
+    // a type 2 adaptor reporting 300 MHz (120 x 2.5 MHz): TMDS_OEN resets to 1 (disabled); the source writes 0 (enabled) and reads it back; the ID is unchanged
+    let r = ddc_dev(
+        dev2(120),
+        vec![
+            Txn::write_read(ID_ADDR7, &[REG_ADAPTOR_ID], 1),
+            Txn::write_read(ID_ADDR7, &[REG_MAX_TMDS], 1),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
             Txn::write(ID_ADDR7, &[REG_TMDS_OEN, 0]),
             Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
             Txn::write_read(ID_ADDR7, &[0], 16),
         ],
     );
-    assert_eq!((r[0].data.clone(), r[1].data.clone(), r[3].data.clone(), r[4].data.clone()), (vec![ADAPTOR_ID_TYPE2], vec![60], vec![0], ID.to_vec()));
+    assert_eq!((r[0].data.clone(), r[1].data.clone(), r[2].data.clone(), r[4].data.clone(), r[5].data.clone()), (vec![ADAPTOR_ID_TYPE2], vec![120], vec![1], vec![0], ID.to_vec()));
+}
+
+#[test]
+fn tmds_oen_bit_0_is_the_disable_bit() {
+    // 1 = disabled, 0 = enabled; only bit 0 counts
+    let r = ddc_dev(
+        dev2(0x42),
+        vec![
+            Txn::write(ID_ADDR7, &[REG_TMDS_OEN, 0]),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+            Txn::write(ID_ADDR7, &[REG_TMDS_OEN, 1]),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+            Txn::write(ID_ADDR7, &[REG_TMDS_OEN, 0xfe]),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+            Txn::write(ID_ADDR7, &[REG_TMDS_OEN, 0xff]),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+        ],
+    );
+    assert_eq!((r[1].data[0], r[3].data[0], r[5].data[0], r[7].data[0]), (0, 1, 0, 1));
+    // the checker: a source that starts TMDS with TMDS_DISABLE = 1 is DP-E8, with 0 it is not
+    let mut c = DmChk::new(Some(Adaptor::Hdmi));
+    c.tmds_output(0, false);
+    assert!(c.viol.is_empty());
+    c.tmds_output(1, true);
+    assert_eq!(rules(&c), [Rule::DmTmdsClock].into_iter().collect());
+    // the device's own view: reset 1, a write of 0 enables, a write of 1 disables again
+    let mut d = dev2(0x42);
+    assert!(d.id.beh.tmds_disabled());
+    d.id.beh.tmds_off = false;
+    assert!(!d.id.beh.tmds_disabled());
+}
+
+#[test]
+fn the_adaptor_id_is_classified_exactly() {
+    // A0h exactly is type 2, A8h an LSPCON, 00h and FFh type 1; every other value is unexpected and treated as type 1
+    assert_eq!((classify(0xa0), classify(0xa8), classify(0x00), classify(0xff)), (AdaptorType::Type2, AdaptorType::Lspcon, AdaptorType::Type1, AdaptorType::Type1));
+    for id in 0..=255u8 {
+        let want = match id {
+            0xa0 => AdaptorType::Type2,
+            0xa8 => AdaptorType::Lspcon,
+            _ => AdaptorType::Type1,
+        };
+        assert_eq!(classify(id), want, "id {id:02x}");
+    }
+    // the neighbours of A0h / A8h, the revision bits and the HAS_DPCD bit alone are no type 2
+    for id in [0xa1, 0xa2, 0xa4, 0xa9, 0xaa, 0xb0, 0xe0, 0x20, 0x80, 0x08, 0x01, 0xfe] {
+        assert_eq!(classify(id), AdaptorType::Type1, "id {id:02x}");
+        // and a wrong ID gives the type 1 limit even with a big register value
+        assert_eq!(adaptor_limit_khz(classify(id), 0x88), 165_000, "id {id:02x}");
+    }
+    // the same on the bus: the register reads back what the adaptor was built with, a wrong ID adaptor has no OEN register and no LSPCON registers
+    assert_eq!(regs(dev_id(0xa1, 0x88), &[REG_ADAPTOR_ID, REG_MAX_TMDS, REG_TMDS_OEN]), vec![0xa1, 0x88, 0]);
+    assert_eq!(regs(dev_id(0xff, 0x88), &[REG_ADAPTOR_ID]), vec![0xff]);
+}
+
+#[test]
+fn an_lspcon_has_the_mode_registers() {
+    let edid: Vec<u8> = (0..128u32).map(|i| (i * 3) as u8).collect();
+    let r = ddc_dev(
+        AdaptorDdc::new(Adaptor::Hdmi, false, &edid).lspcon(0x88),
+        vec![
+            Txn::write_read(ID_ADDR7, &[REG_ADAPTOR_ID], 1),
+            Txn::write_read(ID_ADDR7, &[REG_MAX_TMDS], 1),
+            Txn::write_read(ID_ADDR7, &[REG_LSPCON_MODE], 1),
+            Txn::write(ID_ADDR7, &[REG_LSPCON_CHANGE, 1]),
+            Txn::write_read(ID_ADDR7, &[REG_LSPCON_MODE], 1),
+            Txn::write(ID_ADDR7, &[REG_LSPCON_CHANGE, 0]),
+            Txn::write_read(ID_ADDR7, &[REG_LSPCON_MODE], 1),
+            Txn::write_read(ID_ADDR7, &[REG_TMDS_OEN], 1),
+        ],
+    );
+    let d: Vec<u8> = r.iter().map(|t| t.data.first().copied().unwrap_or(0xee)).collect();
+    // LS (0) after reset, PCON (1) after a write of 1 to 40h, LS again after a write of 0; TMDS_OEN resets to 1
+    assert_eq!((d[0], d[1], d[2], d[4], d[6], d[7]), (0xa8, 0x88, 0, 1, 0, 1));
+    // a type 2 adaptor has no mode register: 41h reads 0 and 40h is ignored
+    let r = ddc_dev(dev2(0x88), vec![Txn::write(ID_ADDR7, &[REG_LSPCON_CHANGE, 1]), Txn::write_read(ID_ADDR7, &[REG_LSPCON_MODE], 1)]);
+    assert_eq!(r[1].data, vec![0]);
 }
 
 fn tmds(ty: AdaptorType, reg: u8, khz: u64) -> BTreeSet<Rule> {
@@ -286,21 +389,50 @@ fn tmds(ty: AdaptorType, reg: u8, khz: u64) -> BTreeSet<Rule> {
 fn the_tmds_clock_limit_of_each_adaptor_type_to_the_last_good_khz() {
     let e8: BTreeSet<Rule> = [Rule::DmTmdsClock].into_iter().collect();
     let none = BTreeSet::new();
-    // type 1: 165 MHz (single-link DVI / HDMI, DPIG 1.1 section 1, HDMI 1.4 4.1)
+    // type 1: 165 MHz (single-link DVI / HDMI, DPIG 1.1 section 1, HDMI 1.4 4.1), whatever the register holds (it is not read)
     assert_eq!(adaptor_limit_khz(AdaptorType::Type1, 0), 165_000);
     assert_eq!((tmds(AdaptorType::Type1, 0, 25_200), tmds(AdaptorType::Type1, 0, 165_000), tmds(AdaptorType::Type1, 0, 165_001)), (none.clone(), none.clone(), e8.clone()));
-    // a type 1 adaptor ignores a stray register value
-    assert_eq!(tmds(AdaptorType::Type1, 60, 165_001), e8);
-    // type 2 reporting 300 MHz
-    assert_eq!((tmds(AdaptorType::Type2, 60, 300_000), tmds(AdaptorType::Type2, 60, 300_001)), (none.clone(), e8.clone()));
-    // type 2 reporting 250 MHz, 5 MHz (one unit)
-    assert_eq!((tmds(AdaptorType::Type2, 50, 250_000), tmds(AdaptorType::Type2, 50, 250_001)), (none.clone(), e8.clone()));
-    assert_eq!((tmds(AdaptorType::Type2, 1, 5_000), tmds(AdaptorType::Type2, 1, 5_001)), (none.clone(), e8.clone()));
-    // a type 2 adaptor that reports no limit (0) has the type 1 limit
-    assert_eq!((tmds(AdaptorType::Type2, 0, 165_000), tmds(AdaptorType::Type2, 0, 165_001)), (none.clone(), e8.clone()));
-    // nothing passes more than 340 MHz, whatever the register says (HDMI 1.4 4.2.6)
-    assert_eq!(adaptor_limit_khz(AdaptorType::Type2, 255), 340_000);
-    assert_eq!((tmds(AdaptorType::Type2, 68, 340_000), tmds(AdaptorType::Type2, 69, 340_000), tmds(AdaptorType::Type2, 100, 340_001)), (none, BTreeSet::new(), e8));
+    assert_eq!(tmds(AdaptorType::Type1, 0x88, 165_001), e8);
+    // the 2.5 MHz grid: 0x42 = 66 x 2.5 = 165 MHz, 0x88 = 136 x 2.5 = 340 MHz
+    for ty in [AdaptorType::Type2, AdaptorType::Lspcon] {
+        assert_eq!(adaptor_limit_khz(ty, 0x42), 165_000);
+        assert_eq!((tmds(ty, 0x42, 165_000), tmds(ty, 0x42, 165_001)), (none.clone(), e8.clone()));
+        assert_eq!(adaptor_limit_khz(ty, 0x41), 162_500);
+        assert_eq!((tmds(ty, 0x41, 162_500), tmds(ty, 0x41, 162_501)), (none.clone(), e8.clone()));
+        assert_eq!(adaptor_limit_khz(ty, 0x43), 167_500);
+        assert_eq!((tmds(ty, 0x43, 167_500), tmds(ty, 0x43, 167_501)), (none.clone(), e8.clone()));
+        assert_eq!(adaptor_limit_khz(ty, 0x88), 340_000);
+        assert_eq!((tmds(ty, 0x88, 340_000), tmds(ty, 0x88, 340_001)), (none.clone(), e8.clone()));
+        // one unit is 2.5 MHz (not 5)
+        assert_eq!((tmds(ty, 1, 2_500), tmds(ty, 1, 2_501)), (none.clone(), e8.clone()));
+        // 300 MHz is 120 units, 5 MHz per unit would be 60: the old reading is refused
+        assert_eq!((tmds(ty, 120, 300_000), tmds(ty, 120, 300_001), tmds(ty, 60, 300_000)), (none.clone(), e8.clone(), e8.clone()));
+        // 00h and FFh: no limit reported, 165 MHz
+        for r in [0x00, 0xff] {
+            assert_eq!(adaptor_limit_khz(ty, r), 165_000, "reg {r:02x}");
+            assert_eq!((tmds(ty, r, 165_000), tmds(ty, r, 165_001)), (none.clone(), e8.clone()));
+        }
+        // 0xFE (635 MHz) and 0x89 (342.5 MHz): never above the 340 MHz of HDMI 1.4 4.2.6
+        assert_eq!((adaptor_limit_khz(ty, 0x89), adaptor_limit_khz(ty, 0xfe)), (340_000, 340_000));
+        assert_eq!((tmds(ty, 0x89, 340_000), tmds(ty, 0x89, 340_001), tmds(ty, 0xfe, 340_001)), (none.clone(), e8.clone(), e8.clone()));
+    }
+}
+
+#[test]
+fn the_tmds_clock_limit_of_a_wrong_id_is_the_type_1_limit() {
+    let e8: BTreeSet<Rule> = [Rule::DmTmdsClock].into_iter().collect();
+    // an adaptor whose REG_ADAPTOR_ID is neither A0h nor A8h is taken for type 1, however big its REG_MAX_TMDS
+    for id in [0xa1u8, 0xb0, 0xe0, 0x80, 0xff, 0x00] {
+        let mk = |khz: u64| {
+            let mut c = DmChk::new(Some(Adaptor::Hdmi)).with_adaptor_id(id, 0x88);
+            c.tmds_clock(0, khz);
+            rules(&c)
+        };
+        assert_eq!((mk(165_000), mk(165_001), mk(297_000)), (BTreeSet::new(), e8.clone(), e8.clone()), "id {id:02x}");
+    }
+    let mut c = DmChk::new(Some(Adaptor::Hdmi)).with_adaptor_id(0xa0, 0x88);
+    c.tmds_clock(0, 297_000);
+    assert!(c.viol.is_empty());
 }
 
 #[test]

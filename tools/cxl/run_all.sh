@@ -32,6 +32,7 @@ CONFIGS=(
   "io256t3|-G CAPS=30 -G PCIE_FLIT=1 -G PROGRAMMABLE=1 -G DEVTYPE=3 -G WATCH=3000000"
   "io256t1|-G CAPS=30 -G PCIE_FLIT=1 -G PROGRAMMABLE=1 -G DEVTYPE=1 -G WATCH=3000000"
   "rr68|-G CAPS=30 -G WATCH=3000000"
+  "sw|-G WATCH=2500000"
   "io68|-G CAPS=30 -G LL68=1 -G PROGRAMMABLE=1 -G DEVTYPE=3 -G WATCH=4000000"
   "rr256|-G CAPS=30 -G PCIE_FLIT=1 -G WATCH=3000000"
   "rrl256|-G CAPS=2078 -G PCIE_FLIT=1 -G WATCH=3000000"
@@ -212,6 +213,11 @@ RUNS=(
   "rr68|FAIL:CXL-ID3|+CXL_PROG=1 +CXL_IDE=contain +CXL_FAULT_UP=ide_late_mac"
   "rr68|FAIL:CXL-ID4|+CXL_PROG=1 +CXL_IDE=contain +CXL_IDE_REFRESH=20 +CXL_FAULT_UP=ide_no_idle"
   "rr68|FAIL:CXL-ID4|+CXL_PROG=1 +CXL_IDE=contain +CXL_IDE_REFRESH=20 +CXL_FAULT_UP=ide_start_mid_epoch"
+  "sw|PASS||enum_ok>=8,cfg_ur>=1,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8"
+  "sw|FAIL:CXL-SW1|+CXL_SW_FAULT=wrong_way"
+  "sw|FAIL:CXL-SW2|+CXL_SW_FAULT=tag_changed"
+  "sw|FAIL:CXL-SW3|+CXL_SW_FAULT=forward_miss"
+  "sw|FAIL:CXL-SW4|+CXL_SW_FAULT=cfg_out_of_range"
 )
 
 SEL=("$@")
@@ -223,7 +229,7 @@ build() {
   [ "${SKIP_BUILD:-0}" = 1 ] && return 0
   mkdir -p "$OUT_ROOT/$name"
   rm -rf "$OUT_ROOT/$name/obj"
-  local tb=""; case $name in rr*) tb=rr ;; esac
+  local tb=""; case $name in rr*) tb=rr ;; sw*) tb=sw ;; esac
   CXL_TB=$tb CPUS=$CPUS "$HERE/tools/cxl/build.sh" "$name" "$OUT_ROOT/$name" "${args[@]}" > "$OUT_ROOT/$name/build.log" 2>&1 || { echo "BUILD FAIL $name (see $OUT_ROOT/$name/build.log)" | tee -a "$SUMMARY"; return 1; }
 }
 

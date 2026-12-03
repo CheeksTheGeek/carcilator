@@ -30,6 +30,19 @@ pub fn sw_neg(rule: Rule) -> Vec<&'static str> {
             c.feed(SwEv::UspReq { tag: 4, hpa: 0x9000_0000 });
             c.feed(SwEv::DspReq { tag: 4, port: 1 });
         }
+        Rule::SwCfgRoute => {
+            use cxl::swcfg::*;
+            let mut k = SwCfgChecker::new(2);
+            k.feed(SwCfgEv::Program(None, Type1 { pri: 0, sec: 1, sub: 3, ..Default::default() }));
+            k.feed(SwCfgEv::Program(Some(0), Type1 { pri: 1, sec: 2, sub: 2, ..Default::default() }));
+            k.feed(SwCfgEv::Program(Some(1), Type1 { pri: 1, sec: 3, sub: 3, ..Default::default() }));
+            k.feed(SwCfgEv::Req { type1: true, bus: 2, dev: 0, did: CfgRoute::Down(0, true) });
+            k.feed(SwCfgEv::Req { type1: true, bus: 3, dev: 0, did: CfgRoute::Down(1, true) });
+            assert!(k.r.is_clean(), "{:?}", k.r.ids());
+            // bus 5 is in no range: forwarded on port 0 (the defect)
+            k.feed(SwCfgEv::Req { type1: true, bus: 5, dev: 0, did: CfgRoute::Down(0, false) });
+            return k.r.ids();
+        }
         _ => unreachable!("not a switch rule: {rule:?}"),
     }
     c.r.ids()

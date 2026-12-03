@@ -56,3 +56,4 @@ pub mod tl;
 pub mod hdm;
 pub mod faults;
 pub mod switch;
+pub mod swcfg;

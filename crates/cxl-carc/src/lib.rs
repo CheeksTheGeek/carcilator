@@ -20,7 +20,9 @@ use cxl::port::*;
 
 mod scenario;
 mod stack;
+mod swtop;
 use scenario::Scenario;
+pub use swtop::CxlSwitch;
 
 const PRINT_LIMIT: usize = 40;
 

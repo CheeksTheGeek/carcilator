@@ -237,7 +237,9 @@ asymmetric transition too); `U4L-X6` .. `U4L-X10`, section 18. Tests `neg_rtlane
   Port arrived, idles tPreData, sends TS1 and, once Phase 01t arrived, TS2, and switches on TS3 as above; the other lanes and the opposite direction are forwarded untouched. Same rules `U4L-X6 .. X9`.
 * **Asymmetric transition** (4.4.1): on UNBOND the Re-timer watches Lane 1 / 2 for its CL_OFF Index and shuts that lane down tRtTxOff later (`U4L-X5`; a Re-timer further down closes when the upstream transmitter stops); the
   LT_SwitchRx2Tx / LT_SwitchAck Transactions reach the Re-timer through `Port::lt_log` (the harness stands in for the sideband forwarding); the new lane of the other direction carries LFPS only when its receiver detected LFPS and
-  tActivateNewTx elapsed since the LT_SwitchAck (`U4L-X10`). Needs three lane pins per direction (`LaneRt::new(.., lanes = 3, ..)`).
+  tActivateNewTx elapsed since the LT_SwitchAck (`U4L-X10`). Needs three lane pins per direction (`LaneRt::new(.., lanes = 3, ..)`). The Carcilator run of the defect (`+U4L_RTFAULT=36`, 5 us before
+  tActivateNewTx) lists two rules, `U4L-H5 U4L-X10`: the initiating Port answers the premature LFPS with CL0s_EXIT Ordered Sets at once, before the responder's own LFPS (the one that starts the CL0s exit the checker follows
+  on that lane) has been sent, so H5 reports them as outside an exit; the negative test `neg_rtasym.rs::x10_..` checks the Re-timer observer's rules (X10 only).
 * **Defined here**: the Re-timer's own timings (1 us / 5 us forward, 500 ns answer, 1 us to the clock switch, 2.5 us of TS2.clksw), equalization finished = a TS2 on every lane, a Re-timer works on a Link of two lanes (three pins for
   an asymmetric Link), the Ports count an OSE where the clock switch changes the pseudo-random sequence of the Training Sequences they receive (optional, Table 4-67).
 * **SystemVerilog partner at Gen 4** (`usb4_ll_g4.sv`, `usb4_ll_ref.sv` with `GEN4 = 1`): written from the specification, not from the Rust code. `tools/usb4-ll/sv_vectors.sh` is a gate: 51 known answers of the Gen 4 coding (Training

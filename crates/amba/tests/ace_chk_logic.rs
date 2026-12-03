@@ -532,3 +532,216 @@ fn seeded_event_streams_pin_every_violation() {
     assert!(total > 500);
     pin("streams", h.0);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// sweeps: one event (or one short exchange) per fresh checker, fields drawn from the interesting values of each
+
+fn fresh(snoop_filter: bool, barriers: bool) -> Checker {
+    let mut c = AceCfg::new(vec![Class::Ace, Class::Lite, Class::Ace5Lite, Class::Ace], 16, 64);
+    c.snoop_filter = snoop_filter;
+    c.barriers = barriers;
+    Checker::new(c)
+}
+
+fn digest_ck(h: &mut Fnv, ck: &Checker) {
+    h.feed(&ck.violations.iter().map(|v| (v.cycle, v.rule, v.mgr, v.msg.clone())).collect::<Vec<_>>());
+}
+
+fn areq_of(rng: &mut Rng, mgr: usize, id: u32) -> (AReq, Kind) {
+    let write = rng.pct(45);
+    let kinds: Vec<Kind> = ALL_KINDS.iter().copied().filter(|k| k.is_write() == write).collect();
+    let kind = rng.pick(&kinds);
+    let (bar0, mut snoop) = if write { encode_write(kind) } else { encode_read(kind) };
+    let mut domain = rng.pick(&[0u8, 1, 2, 3, 1, 2]);
+    if rng.pct(50) {
+        domain = if matches!(kind, Kind::ReadNoSnoop | Kind::WriteNoSnoop) { rng.pick(&[0u8, 3]) } else { rng.pick(&[1u8, 2]) };
+    }
+    let len = rng.pick(&[0u8, 0, 1, 1, 2, 3, 3, 3, 4, 5, 6, 7, 7, 8, 14, 15, 15, 16, 17, 31, 255]);
+    let size = rng.pick(&[0u8, 1, 2, 3, 4, 4, 4, 5, 6, 7]);
+    let burst = rng.pick(&[INCR, INCR, WRAP, FIXED, 3]);
+    let cache = rng.pick(&[0b0000u8, 0b0001, 0b0010, 0b0011, 0b0110, 0b0111, 0b1010, 0b1011, 0b1110, 0b1111, 0b1111]);
+    let addr = rng.pick(&[0x1000u64, 0x1004, 0x1008, 0x1010, 0x1020, 0x1030, 0x103f, 0x0fc0, 0x0ff8, 0x1fff, 0x2000, 0x1ff0, 0x1040, 0x1c0, 0x8000_0000, 0x8000_0010]);
+    let mut r = AReq { mgr, write, id, addr, len, size, burst, lock: rng.pct(15), cache, prot: rng.below(8) as u8, domain, bar: u8::from(bar0), snoop, unique: rng.pct(25) };
+    match rng.below(10) {
+        0 => r.bar = rng.below(4) as u8,
+        1 => snoop = rng.below(16) as u8,
+        _ => {}
+    }
+    r.snoop = snoop;
+    (r, kind)
+}
+
+#[test]
+fn request_field_sweep_pins_every_violation() {
+    let mut h = Fnv::new();
+    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut fired = std::collections::BTreeSet::new();
+    for i in 0..1_000_000u32 {
+        let mut ck = fresh(i % 3 != 0, i % 5 != 0);
+        let mgr = (rng.below(4)) as usize;
+        let id0 = rng.below(4) as u32;
+        let (r, _) = areq_of(&mut rng, mgr, id0);
+        let second = rng.pct(30);
+        ck.event(1, Ev::Req(r.clone()));
+        if second {
+            // a second request: same id (id reuse), the other channel, a DVM second part, a barrier pair
+            let id1 = if rng.pct(50) { r.id } else { r.id + 1 };
+            let (mut r2, _) = areq_of(&mut rng, mgr, id1);
+            if rng.pct(30) {
+                r2.write = !r.write;
+            }
+            ck.event(2, Ev::Req(r2));
+        }
+        ck.finish();
+        fired.extend(ck.violations.iter().map(|v| v.rule));
+        digest_ck(&mut h, &ck);
+        if i % 20_000 == 19_999 {
+            cp("req_sweep", i / 20_000, &h);
+        }
+    }
+    assert!(fired.len() >= 20, "{}", fired.len());
+    pin("req_sweep", h.0);
+}
+
+#[test]
+fn response_sweep_pins_every_violation() {
+    let mut h = Fnv::new();
+    let mut n_cp = 0;
+    for (ki, &kind) in ALL_KINDS.iter().enumerate() {
+        for class_idx in [0usize, 1, 2] {
+            for (len, size) in [(3u8, 4u8), (0, 4), (1, 4), (7, 3)] {
+                for burst in [INCR, WRAP] {
+                    for nbeats in [1u32, 2, 3, 4, 5, 8] {
+                        for resp in 0..16u8 {
+                            let mut ck = fresh(true, true);
+                            let write = kind.is_write();
+                            let (bar0, snoop) = if write { encode_write(kind) } else { encode_read(kind) };
+                            let domain = if matches!(kind, Kind::ReadNoSnoop | Kind::WriteNoSnoop) { 0 } else { 2 };
+                            let barrier = kind.is_barrier();
+                            let r = AReq { mgr: class_idx, write, id: 1, addr: if barrier { 0 } else { 0x1000 }, len: if barrier { 0 } else { len }, size, burst, lock: resp & 8 != 0 && !write, cache: if barrier { 0b0010 } else { 0b1111 }, prot: 0, domain, bar: u8::from(bar0), snoop, unique: kind == Kind::WriteEvict };
+                            ck.event(1, Ev::Req(r));
+                            if write {
+                                ck.event(2, Ev::B { mgr: class_idx, id: 1, resp: resp & 3 });
+                                if class_idx == 0 && resp & 4 == 0 {
+                                    ck.event(3, Ev::Wack { mgr: class_idx });
+                                }
+                            } else {
+                                for b in 0..nbeats {
+                                    ck.event(2 + u64::from(b), Ev::R { mgr: class_idx, id: 1, last: b == nbeats - 1, resp });
+                                }
+                                if class_idx == 0 && resp & 4 != 0 || resp == 3 {
+                                    ck.event(20, Ev::Rack { mgr: class_idx });
+                                }
+                            }
+                            ck.finish();
+                            digest_ck(&mut h, &ck);
+                        }
+                    }
+                }
+            }
+        }
+        n_cp += 1;
+        cp("resp_sweep", n_cp, &h);
+        let _ = ki;
+    }
+    pin("resp_sweep", h.0);
+}
+
+#[test]
+fn snoop_sweep_pins_every_violation() {
+    let mut h = Fnv::new();
+    let mut n_cp = 0;
+    // prime a line so that the checker holds a state set for the snooped manager
+    let primes: [Option<(Kind, u8)>; 6] = [None, Some((Kind::ReadUnique, 0b0000)), Some((Kind::ReadShared, 0b1000)), Some((Kind::ReadShared, 0b0100)), Some((Kind::ReadClean, 0b0000)), Some((Kind::ReadNotSharedDirty, 0b1100))];
+    for snoop_code in 0..16u8 {
+        for prime in primes {
+            for mgr in [0usize, 1, 3] {
+                for addr in [0x1000u64, 0x1008, 0x2000] {
+                    for cr in 0..32u8 {
+                        for cd in [0u32, 1, 2, 4, 5] {
+                            let mut ck = fresh(true, true);
+                            let mut c = 0u64;
+                            let mut ev = |ck: &mut Checker, e: Ev| {
+                                c += 1;
+                                ck.event(c, e);
+                            };
+                            if let Some((k, resp)) = prime {
+                                let (b, s) = encode_read(k);
+                                let r = AReq { mgr, write: false, id: 1, addr: 0x1000, len: 3, size: 4, burst: INCR, lock: false, cache: 0b1111, prot: 0, domain: 2, bar: u8::from(b), snoop: s, unique: false };
+                                ev(&mut ck, Ev::Req(r));
+                                for b in 0..4 {
+                                    ev(&mut ck, Ev::R { mgr, id: 1, last: b == 3, resp });
+                                }
+                                if mgr == 0 || mgr == 3 {
+                                    ev(&mut ck, Ev::Rack { mgr });
+                                }
+                            }
+                            ev(&mut ck, Ev::Ac { mgr, addr, snoop: snoop_code });
+                            ev(&mut ck, Ev::Cr { mgr, resp: cr });
+                            for b in 0..cd {
+                                ev(&mut ck, Ev::Cd { mgr, last: b == cd - 1 });
+                            }
+                            ck.finish();
+                            digest_ck(&mut h, &ck);
+                        }
+                    }
+                }
+            }
+        }
+        n_cp += 1;
+        cp("snoop_sweep", n_cp, &h);
+    }
+    pin("snoop_sweep", h.0);
+}
+
+#[test]
+fn state_report_sweep_pins_every_violation() {
+    let mut h = Fnv::new();
+    let mut n_cp = 0;
+    let primes: [Option<(Kind, u8)>; 7] = [None, Some((Kind::ReadUnique, 0b0000)), Some((Kind::ReadShared, 0b1000)), Some((Kind::ReadShared, 0b0100)), Some((Kind::ReadClean, 0b0000)), Some((Kind::ReadNotSharedDirty, 0b1100)), Some((Kind::CleanUnique, 0b0000))];
+    for sf in [true, false] {
+        for prime in primes {
+            for from in St::ALL {
+                for to in St::ALL {
+                    let mut whys: Vec<Why> = vec![Why::Store, Why::Drop];
+                    for k in ALL_KINDS {
+                        for sh in [false, true] {
+                            for pd in [false, true] {
+                                whys.push(Why::Read { kind: k, is_shared: sh, pass_dirty: pd });
+                            }
+                            whys.push(Why::Write { kind: k, shareable: sh });
+                        }
+                    }
+                    for k in [Kind::ReadOnce, Kind::ReadShared, Kind::ReadClean, Kind::ReadNotSharedDirty, Kind::ReadUnique, Kind::CleanShared, Kind::CleanInvalid, Kind::MakeInvalid] {
+                        for resp in 0..32u8 {
+                            whys.push(Why::Snoop { kind: k, resp });
+                        }
+                    }
+                    for why in whys {
+                        let mut ck = fresh(sf, true);
+                        let mut c = 0u64;
+                        if let Some((k, resp)) = prime {
+                            let (b, s) = encode_read(k);
+                            let r = AReq { mgr: 0, write: false, id: 1, addr: 0x1000, len: if k == Kind::CleanUnique { 0 } else { 3 }, size: 4, burst: INCR, lock: false, cache: 0b1111, prot: 0, domain: 2, bar: u8::from(b), snoop: s, unique: false };
+                            c += 1;
+                            ck.event(c, Ev::Req(r));
+                            for b in 0..(if k == Kind::CleanUnique { 1 } else { 4 }) {
+                                c += 1;
+                                ck.event(c, Ev::R { mgr: 0, id: 1, last: b == 3 || k == Kind::CleanUnique, resp });
+                            }
+                            c += 1;
+                            ck.event(c, Ev::Rack { mgr: 0 });
+                        }
+                        c += 1;
+                        ck.event(c, Ev::Trans { mgr: 0, addr: 0x1000, from, to, why });
+                        ck.finish();
+                        digest_ck(&mut h, &ck);
+                    }
+                }
+            }
+            n_cp += 1;
+            cp("state_sweep", n_cp, &h);
+        }
+    }
+    pin("state_sweep", h.0);
+}

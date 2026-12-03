@@ -66,6 +66,7 @@ function automatic [4:0] fcp_nf(input [10:0] l);
 endfunction
 
 // ---- state
+logic          io_turn;                  // CXL.io and CXL.cachemem frames alternate while both have work (neither starves the other)
 integer        d_st;                     // 0 DL_Inactive, 1 FC_INIT1, 2 FC_INIT2, 3 DL_Active
 logic [2:0]    d_fi1;
 logic          d_fc2seen;
@@ -97,6 +98,7 @@ integer        d_txn;
 
 task automatic io68_reset;
   begin
+    io_turn = 1'b0;
     d_st = 0; d_early = 1'b0; d_fc2seen = 1'b0; d_fi1 = 3'd0; d_fck = 0; d_fc2r = 0; d_ntx = 12'd0; d_ackd = 12'hFFF; d_nrcv = 12'd0;
     d_nak_sch = 1'b0; d_nak_due = 1'b0; d_ack_now = 1'b0; d_ack_run = 1'b0; d_rep_run = 1'b0; d_ack_t = 0; d_rep_t = 0;
     d_ibuf = 2048'd0; d_ilen = 0; d_tbuf = 1024'd0; d_thave = 0; d_twant = 0; d_tbusy = 1'b0; d_obuf = 1024'd0; d_olen = 0;

@@ -795,9 +795,11 @@ module cxl_dev #(
                 4'd3: begin sent_st[1] <= 1'b1; rxreq[1] <= 1'b0; end
                 default: sent_req[1] <= 1'b1;
               endcase
-            end else if (LL68 != 0 && PROGRAMMABLE != 0 && !f256 && act[0] && io68_work(0)) begin
+            end else if (LL68 != 0 && PROGRAMMABLE != 0 && !f256 && act[0] && io68_work(0) && (io_turn || !(want_cm && act[1]))) begin
+              io_turn = 1'b0;
               io68_tx_step();
             end else if (LL68 != 0 && !f256 && want_cm && act[1]) begin
+              io_turn = 1'b1;
               tx68_step();
             end else if (f256 && PROGRAMMABLE != 0 && act[0] && ih != io_tail) begin
               // a CXL.io flit: the queued completions (Flex Bus flit-mode TLP encoding), the Prior Flit Type bit as for every payload flit

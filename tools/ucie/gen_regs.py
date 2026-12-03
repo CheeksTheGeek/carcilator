@@ -63,7 +63,7 @@ def parse(spec):
 COMPL_CAP = re.compile(r'^Table 9-(\d+)\.\s+(.+?)\s*\((Offsets?)\s+([0-9A-Fa-f]+)h(?:[^)]*?from\s+(D2DOFF|PHYOFF))?')
 COMPL_HEAD = re.compile(r'^9\.5\.4\.\d+(?:\.\d+)*\s+(.+?)\s*\((Offsets?)\s+([0-9A-Fa-f]+)h(?:[^)]*?from\s+(D2DOFF|PHYOFF))?')
 # the Test/Compliance Register Block (9.5.4, block 2, 8 KB): the D2D Adapter registers start at D2DOFF = 0 and the PHY registers at PHYOFF = 1 (4 KB), the offsets 9.5.4.2 and 9.5.4.3
-# give; the PHY registers are listed for the first module (offsets 000h, 008h, 010h ..): the instances at 400h, 800h and C00h are not modelled (undefined dwords read 0)
+# give; the PHY registers exist for every module instance (offsets 000h, 008h, 010h .. and the same +400h, +800h, +C00h: `parse_compl` replicates them)
 PHYOFF_BYTES = 0x1000
 
 
@@ -97,7 +97,13 @@ def parse_compl(spec):
             cur['fields'].append({'hi': hi, 'lo': lo, 'attr': r.group(3), 'desc': r.group(4)})
         elif cur is not None and cur['fields'] and l.strip() and not l.startswith('UCIe Specification') and not l.startswith('November') and not l.strip().startswith('Table '):
             cur['fields'][-1]['desc'] += ' ' + l.strip()
-    return regs
+    # the PHY registers exist once per module instance: "Offsets 000h, 400h, 800h, and C00h from PHYOFF" (9.5.4.5.1 .. 9.5.4.5.5); the instances have the fields of the first one
+    inst = []
+    for r in regs:
+        if r['off'] >= PHYOFF_BYTES:
+            for k in (1, 2, 3):
+                inst.append({**r, 'off': r['off'] + 0x400 * k, 'name': r['name'] + f' (module {k})', 'fields': [dict(f) for f in r['fields']]})
+    return regs + inst
 
 
 def default_of(f):

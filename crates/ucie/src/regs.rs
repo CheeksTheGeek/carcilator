@@ -73,6 +73,8 @@ pub fn in_block(blk: u8, off: u32) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct RegFile {
     v: BTreeMap<(u8, u32), u32>,
+    /// Values of read-only bits the hardware drives (status registers of the Test/Compliance Register Block).
+    ro: BTreeMap<(u8, u32), u32>,
 }
 
 impl RegFile {
@@ -85,7 +87,15 @@ impl RegFile {
         let Some(d) = dword(blk, off) else { return 0 };
         let stored = self.v.get(&(blk, off)).copied().unwrap_or(d.reset);
         let live = d.rw | d.w1c;
-        (stored & live) | (d.reset & !live & !d.rsvd)
+        let ro_bits = !live & !d.rsvd & d.def;
+        let hw = self.ro.get(&(blk, off)).copied().unwrap_or(0);
+        (stored & live) | (d.reset & !live & !d.rsvd) | (hw & ro_bits)
+    }
+
+    /// The hardware drives read-only bits: the bits of `mask` (read-only ones only) read `val`.
+    pub fn hw_ro(&mut self, blk: u8, off: u32, mask: u32, val: u32) {
+        let e = self.ro.entry((blk, off)).or_insert(0);
+        *e = (*e & !mask) | (val & mask);
     }
 
     /// A write by the hardware (a mailbox completion): the bits of `mask` take `val` whatever their attribute.

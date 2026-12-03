@@ -201,6 +201,40 @@ pub fn resolve(a: u64, b: u64) -> u64 {
 
 /// The kind value of a retry buffer entry that is a Management flit (the protocol identifier values 1 .. 3 are the CXL kinds).
 const KIND_MGMT: u8 = 8;
+const KIND_TEST: u8 = 9;
+
+/// Registers of the Test/Compliance Register Block (9.5.4.4, block 2): offsets from D2DOFF = 0.
+pub const CI_FLIT_TX: u32 = 0x28;
+pub const CI_TEST_STATUS: u32 = 0x30;
+pub const CI_RETRY: u32 = 0x40;
+
+/// State of the register-driven injection of the Test/Compliance Register Block: Flit Tx Injection Control (9.5.4.4.2), Retry Injection Control (9.5.4.4.6) and the bits of the Adapter
+/// Test Status (9.5.4.4.3) they drive. Defined here: the 32-bit LFSR is x^32 + x^22 + x^2 + x + 1 (Galois), "Flit Byte Offset" counts payload bytes, a Tx Retry Error Threshold of 0
+/// means no threshold.
+#[derive(Clone, Debug, Default)]
+pub struct CompInj {
+    fti_en: bool,
+    fti_sent: u64,
+    fti_done: bool,
+    last_inj: bool,
+    cur_inj: bool,
+    alt_test: bool,
+    lfsr: u32,
+    ri_en: bool,
+    ri_since: u64,
+    ri_next: u64,
+    ri_errs: u64,
+    ri_seq: Option<u8>,
+    retry_events: u64,
+    retrain_req: bool,
+    /// Adapter NOP flits and Test flits injected, Test flits received without CRC error, errors injected, the retry threshold was exceeded.
+    pub inj_nop: u64,
+    pub inj_test: u64,
+    pub test_rx: u64,
+    pub err_inj: u64,
+    pub thr_hit: u64,
+}
+
 
 /// The payload pattern base of the Protocol Layer stub of stack `stack` for sequence number `seq` (defined here: stack 1 uses the bitwise complement pattern 0x5a so that a flit
 /// routed to the wrong stack is recognised from its payload).
@@ -596,6 +630,9 @@ pub struct Adapter {
     /// The register file the Adapter serves to the partner's sideband accesses: the UCIe Link DVSEC (configuration accesses, block 0) and the D2D/PHY Register Block (memory
     /// accesses, block 1) of chapter 9 (`regs`); everything else is an Unsupported Request.
     pub regs: RegFile,
+    pub ci: CompInj,
+    /// The harness sets the injection registers of this die itself (no sideband write the checker could see).
+    pub ci_script: bool,
     pub flt_reg: Option<RegFlt>,
     reg_ov: std::collections::BTreeMap<(u8, u32), u32>,
     reg_q: VecDeque<RegOp>,
@@ -748,6 +785,8 @@ impl Adapter {
             flt_mgmt_at: None,
             mgmt_done: false,
             regs: RegFile::new(),
+            ci: CompInj { lfsr: 0xace1_2345, ..CompInj::default() },
+            ci_script: false,
             flt_reg: None,
             reg_ov: std::collections::BTreeMap::new(),
             reg_q: VecDeque::new(),
@@ -1006,6 +1045,13 @@ impl Adapter {
     /// Process adapter messages and the Adapter LSM. Called every tick.
     pub fn msgs(&mut self, phy: &mut Phy) {
         self.tk += 1;
+        self.comp_poll();
+        if std::mem::take(&mut self.ci.retrain_req) {
+            phy.want_retrain = Some(crate::phy::RT_TXSELFCAL);
+        }
+        if phy.rdi_sts == crate::phy::RDI_RETRAIN {
+            self.ci.retry_events = 0;
+        }
         // the Adapter asks the Physical Layer for Active once it reports the Link trained (RDI bring-up: NOP, then Active)
         phy.rdi_req = if !phy.inband_pres { 0 } else { self.pm_req.unwrap_or(RDI_ACTIVE) };
         if self.lsm != Lsm::Reset && phy.rdi_sts == RDI_RESET && self.tk > 1 && phy.st == crate::seq_table::S_RESET {
@@ -1492,6 +1538,10 @@ impl Adapter {
     }
 
     fn pay_hdr(&self, s: u8, pid: u8) -> Hdr {
+        if pid == KIND_TEST {
+            // a Test flit: flit type 01b in bits [7:6] of byte 1 (Table 3-5, 11.2)
+            return Hdr { pid: 1, stack: false, dlp_kind: false, ftype: FT_TEST, an: AN_EXPLICIT, seq: s };
+        }
         if pid == KIND_MGMT {
             // a Management flit: protocol identifier 01b, flit type 10b (Table 3-5)
             return Hdr { pid: 1, stack: false, dlp_kind: false, ftype: FT_MGMT, an: AN_EXPLICIT, seq: s };
@@ -1644,12 +1694,188 @@ impl Adapter {
         Some(Pick::Flit(p, h))
     }
 
+    fn ci_regs(&self) -> (u64, u64) {
+        let r = |off: u32| u64::from(self.regs.read(2, off)) | u64::from(self.regs.read(2, off + 4)) << 32;
+        (r(CI_FLIT_TX), r(CI_RETRY))
+    }
+
+    /// Edges of the injection enables (status fields cleared on 0b -> 1b, "stopped early" on 1b -> 0b) and the retry threshold (9.5.4.4.3, 9.5.4.4.6).
+    fn comp_poll(&mut self) {
+        let (fti, ri) = self.ci_regs();
+        let en = fti & 1 != 0;
+        if en && !self.ci.fti_en {
+            self.ci.fti_sent = 0;
+            self.ci.fti_done = false;
+            self.regs.hw_ro(2, CI_TEST_STATUS, 0x6, 0);
+        } else if !en && self.ci.fti_en {
+            let st = self.regs.read(2, CI_TEST_STATUS) >> 1 & 3;
+            if st == 1 {
+                self.regs.hw_ro(2, CI_TEST_STATUS, 0x6, 3 << 1);
+            }
+        }
+        self.ci.fti_en = en;
+        let ren = ri & 1 != 0;
+        if ren && !self.ci.ri_en {
+            self.ci.ri_since = 0;
+            self.ci.ri_next = 0;
+            self.ci.ri_errs = 0;
+            self.regs.hw_ro(2, CI_TEST_STATUS, 0xe00, 0);
+        }
+        self.ci.ri_en = ren;
+        let thr = ri >> 32 & 0xf;
+        if ren && thr != 0 && self.ci.retry_events > thr && self.regs.read(2, CI_TEST_STATUS) & 0x800 == 0 {
+            // 9.5.4.4.6: more independent retry events than the threshold are logged and trigger Retrain on the RDI
+            self.regs.hw_ro(2, CI_TEST_STATUS, 0x800, 0x800);
+            self.ci.retrain_req = true;
+            self.ci.thr_hit += 1;
+        }
+    }
+
+    fn ci_lfsr(&mut self) -> u32 {
+        let l = self.ci.lfsr;
+        self.ci.lfsr = (l >> 1) ^ if l & 1 != 0 { 0x8040_0003 } else { 0 };
+        self.ci.lfsr
+    }
+
+    /// The payload of a Test flit (9.5.4.4.2 "Payload Type").
+    fn test_payload(&mut self, n: usize, fti: u64) -> Vec<u8> {
+        let (ptype, off, rep, fixed) = ((fti >> 14 & 0xf) as u8, (fti >> 18 & 0xff) as usize, (fti >> 26 & 0x3f) as usize, (fti >> 32) as u32);
+        let mut p = vec![0u8; n];
+        fn put(p: &mut [u8], at: usize, w: u32) {
+            for k in 0..4 {
+                if at + k < p.len() {
+                    p[at + k] = (w >> (8 * k)) as u8;
+                }
+            }
+        }
+        match ptype {
+            0 | 1 => {
+                let w = if ptype == 0 { fixed } else { self.ci.lfsr };
+                for c in 0..n.div_ceil(4) {
+                    put(&mut p, c * 4, w);
+                }
+                if ptype == 1 {
+                    self.ci_lfsr();
+                }
+            }
+            2 | 3 => {
+                let w = if ptype == 2 { fixed } else { self.ci_lfsr() };
+                put(&mut p, off, w);
+            }
+            4 | 5 => {
+                let mut at = off;
+                while at < n {
+                    let w = if ptype == 4 { fixed } else { self.ci_lfsr() };
+                    put(&mut p, at, w);
+                    at += if rep <= 1 { n } else { rep };
+                }
+            }
+            _ => {}
+        }
+        p
+    }
+
+    /// Flit Tx Injection (9.5.4.4.2): Adapter NOP flits (bypass the Tx Retry buffer) or Test flits (through it), continuous, a number contiguously, or a number interleaved with protocol
+    /// flits.
+    fn inject_pick(&mut self) -> Option<Pick> {
+        let (fti, _) = self.ci_regs();
+        if fti & 1 == 0 || self.ci.fti_done || self.fmt < 3 || self.lay.is_none() {
+            return None;
+        }
+        let (ftype, mode, num) = ((fti >> 1 & 7) as u8, (fti >> 4 & 3) as u8, fti >> 6 & 0xff);
+        if ftype > 2 || mode == 3 {
+            return None;
+        }
+        if mode != 0 && self.ci.fti_sent >= num {
+            self.ci.fti_done = true;
+            self.regs.hw_ro(2, CI_TEST_STATUS, 0x6, 2 << 1);
+            return None;
+        }
+        if mode == 2 && self.ci.last_inj && self.cnt.payload_tx < self.tot() && self.tx.window.len() < RETRY_WINDOW && self.stub_ready() {
+            return None;
+        }
+        let test = ftype == 1 || (ftype == 2 && self.ci.alt_test);
+        if test && self.tx.window.len() >= RETRY_WINDOW {
+            return None;
+        }
+        self.ci.alt_test = !self.ci.alt_test;
+        self.ci.fti_sent += 1;
+        self.ci.cur_inj = true;
+        self.regs.hw_ro(2, CI_TEST_STATUS, 0x6, 1 << 1);
+        if mode != 0 && self.ci.fti_sent >= num {
+            self.ci.fti_done = true;
+            self.regs.hw_ro(2, CI_TEST_STATUS, 0x6, 2 << 1);
+        }
+        if test {
+            let s = self.tx.next;
+            self.tx.next = next_seq(s);
+            let n = self.plen(1);
+            let p = self.test_payload(n, fti);
+            self.tx.window.push_back((s, p.clone(), 0, KIND_TEST));
+            self.ci.inj_test += 1;
+            Some(Pick::Flit(p, self.pay_hdr(s, KIND_TEST)))
+        } else {
+            self.ci.inj_nop += 1;
+            self.cnt.acks_tx += 1;
+            let s = prev_seq(self.rx_exp);
+            let (p, h) = self.ctl_flit(AN_ACK, s);
+            Some(Pick::Flit(p, h))
+        }
+    }
+
+    /// Retry Injection (9.5.4.4.6): bit errors in byte `Byte Offset` of transmitted flits (after the CRC was computed, so the partner sees a CRC error and Naks), every N flits, a number of
+    /// times, on the flit types the register names.
+    fn retry_inject(&mut self, f: &mut [u8; FLIT], h: &Hdr) {
+        let (_, ri) = self.ci_regs();
+        if ri & 1 == 0 {
+            return;
+        }
+        let (etype, boff, gap, count, ftype) = ((ri >> 1 & 7) as u32, (ri >> 4 & 0xff) as usize, ri >> 12 & 0xff, ri >> 20 & 0xff, (ri >> 28 & 7) as u8);
+        if etype == 0 || etype > 3 || (count != 0 && self.ci.ri_errs >= count) {
+            return;
+        }
+        let kind_ok = match ftype {
+            0 => true,
+            1 => h.is_nop(),
+            2 | 4 => !h.is_nop(),
+            3 => !h.is_nop() && h.ftype == FT_TEST,
+            _ => false,
+        };
+        if !kind_ok {
+            return;
+        }
+        // 100b: the errors go on the same sequence number again and again (the gap is ignored); otherwise every `gap` flits (0: a pseudo-random 1 .. 31 from the LFSR)
+        let hit = if ftype == 4 {
+            self.ci.ri_seq.is_none_or(|s| s == h.seq)
+        } else {
+            self.ci.ri_since += 1;
+            if self.ci.ri_next == 0 {
+                self.ci.ri_next = if gap != 0 { gap } else { u64::from(self.ci_lfsr() % 31) + 1 };
+            }
+            self.ci.ri_since >= self.ci.ri_next
+        };
+        if !hit {
+            return;
+        }
+        if ftype == 4 {
+            self.ci.ri_seq = Some(h.seq);
+        }
+        self.ci.ri_since = 0;
+        self.ci.ri_next = 0;
+        self.ci.ri_errs += 1;
+        self.ci.err_inj += 1;
+        f[boff.min(FLIT - 1)] ^= (1u8 << etype) - 1;
+        let done = count != 0 && self.ci.ri_errs >= count;
+        self.regs.hw_ro(2, CI_TEST_STATUS, 0x600, if done { 2 << 9 } else { 1 << 9 });
+    }
+
     /// Choose the next flit to send, if any; remembers the stack of a payload flit (a NOP flit ends the adjacency).
     fn pick(&mut self) -> Option<Pick> {
         let r = self.pick_inner();
         if let Some(Pick::Flit(_, h)) = &r {
             self.last_stack = if h.is_nop() { None } else { Some(u8::from(h.stack)) };
             self.mg_last = h.ftype == FT_MGMT;
+            self.ci.last_inj = std::mem::take(&mut self.ci.cur_inj);
         }
         r
     }
@@ -1678,6 +1904,9 @@ impl Adapter {
             }
             let (p, h) = self.ctl_flit(AN_ACK, s);
             return Some(Pick::Flit(p, h));
+        }
+        if let Some(p) = self.inject_pick() {
+            return Some(p);
         }
         if let Some(p) = self.mgmt_pick() {
             return Some(p);
@@ -1753,6 +1982,7 @@ impl Adapter {
 
     /// Start a replay of the retry buffer (a Nak or the replay timeout).
     fn start_replay(&mut self) {
+        self.ci.retry_events += 1;
         self.tx.replay = Some(0);
         self.replay_first = true;
     }
@@ -1797,6 +2027,14 @@ impl Adapter {
         // the class of the flit follows from its protocol identifier (CXL.io flits have DLP bytes)
         if h.ftype == FT_MGMT {
             self.on_mgmt_flit(&lay, f, h);
+            return;
+        }
+        if h.ftype == FT_TEST {
+            // a Test flit (CRC passed): sequence number and retry like a payload flit; Flit Rx Status 01b "at least one Test Flit without CRC error"
+            if self.rx_hdr(h, &|_, _, _| true) {
+                self.ci.test_rx += 1;
+                self.regs.hw_write(2, CI_TEST_STATUS, 0x18, 0x08);
+            }
             return;
         }
         let lay = self.lay_for(h.pid).unwrap_or(lay);
@@ -1887,8 +2125,8 @@ impl Adapter {
         }
         self.shp.rx_expl |= h.seq != 0;
         if h.seq == self.rx_exp {
-            if h.ftype == FT_MGMT {
-                // Management flits are not payload flits of a Protocol Layer: counted by the gateway
+            if h.ftype == FT_MGMT || h.ftype == FT_TEST {
+                // Management flits are not payload flits of a Protocol Layer: counted by the gateway; Test flits carry the injected pattern
                 if !payload_ok(h.seq, 0, h.pid) {
                     self.cnt.payload_bad += 1;
                 }
@@ -2182,6 +2420,7 @@ impl Adapter {
             if self.flt_crc_at == Some(n) {
                 f[lay.c0_at] ^= 1;
             }
+            self.retry_inject(&mut f, &h);
             self.txq.extend(f);
             self.idle_ticks = 0;
         } else if self.flt_mgmt_at.is_some_and(|m| self.cnt.flits_tx >= m) && !self.mgmt_done {

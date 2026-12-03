@@ -365,6 +365,10 @@ pub struct Checker {
     pub sb_mgmt: bool,
     /// The mailbox registers of module i are written by a script on that module itself (no sideband write the checker could see): an access without a trigger write is not a violation there.
     pub mbx_local: [bool; 2],
+    /// The Test/Compliance injection registers of module i are set by the harness on that module itself (no sideband write to see): Test flits and CRC errors it injects are legal.
+    pub inj_local: [bool; 2],
+    /// Test flits seen (legal ones).
+    pub test_flits: u64,
     mg: [MgPath; 2],
     /// Width degrades announced ({apply degrade req} with a lane map code other than all lanes).
     pub degrades: u64,
@@ -406,7 +410,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -958,7 +962,7 @@ impl Checker {
             });
             sh.hw_write(0, d2d::MBX_CONTROL, 1, 0);
         }
-        let volatile = blk == 0 && (d2d::MBX_DATA_LOW..=d2d::MBX_STATUS).contains(&off) && (self.s[i].mbx_t >= rt || self.s[i].mbx.is_some() || self.s[i].mbx_tag.is_some());
+        let volatile = blk == 0 && (d2d::MBX_DATA_LOW..=d2d::MBX_STATUS).contains(&off) && (self.s[i].mbx_t >= rt || self.s[i].mbx.is_some() || self.s[i].mbx_tag.is_some()) || (blk == 2 && off == d2d::CI_TEST_STATUS);   // the Adapter Test Status is driven by the hardware
         if blk != 9 && !volatile && st == sb::ST_SC && matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32) && op == sb::OP_CPL32 {
             let expect = self.s[i].shadow.read(blk, off);
             let got = d.unwrap_or(0) as u32;
@@ -1602,7 +1606,7 @@ impl Checker {
         let lay = if cxl && h.pid == 1 { flit256::layout(lay.fmt, Class::Io).unwrap_or(lay) } else { lay };
         // Management flits (flit type 10b) have their own layout with the CRD bytes
         let lay = if mg_on && h.ftype == d2d::FT_MGMT { flit256::layout(lay.fmt, Class::Mgmt).unwrap_or(lay) } else { lay };
-        if !lay.crc_ok(f) {
+        if !lay.crc_ok(f) && !self.ri_ok(i) {
             self.report(Rule::AdCrc, format!("module {i}: Format {} flit CRC", lay.fmt));
         }
         if cxl && !h.is_nop() && h.an == d2d::AN_EXPLICIT && h.ftype == d2d::FT_PAYLOAD {
@@ -1616,8 +1620,11 @@ impl Checker {
                 self.report(Rule::CxlDlp, format!("module {i}: Flit Header byte 0 bit 4 set in a CXL.cachemem / ARB/MUX flit"));
             }
         }
-        if !lay.rsvd_zero(f) || h.an == 3 || h.ftype == d2d::FT_TEST || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
+        if !lay.rsvd_zero(f) || h.an == 3 || (h.ftype == d2d::FT_TEST && !self.test_ok(i)) || (h.ftype == 3) || (fin & d2d::ADV_STREAM != 0 && h.dlp_kind) {
             self.report(Rule::AdHeader, format!("module {i}: Format {} flit header / reserved bytes {b0:02x}{b1:02x}", lay.fmt));
+        }
+        if h.ftype == d2d::FT_TEST && self.test_ok(i) {
+            self.test_flits += 1;
         }
         let pay = lay.payload(f);
         // a replayed Management flit repeats messages the checker has already seen: only the first transmission counts
@@ -1628,6 +1635,18 @@ impl Checker {
         self.stack_route(i, h, &pay);
         let zero = pay.iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, None);
+    }
+
+    /// Test flits are legal from a module whose Flit Tx Injection Control (9.5.4.4.2) the checker saw enabled with Flit Type 001b / 010b, or whose registers the harness sets itself.
+    fn test_ok(&self, i: usize) -> bool {
+        let v = self.s[i].shadow.read(2, d2d::CI_FLIT_TX);
+        self.inj_local[i] || (v & 1 != 0 && matches!(v >> 1 & 7, 1 | 2))
+    }
+
+    /// Flit CRC errors are legal from a module with Retry Injection (9.5.4.4.6) enabled (error type nonzero).
+    fn ri_ok(&self, i: usize) -> bool {
+        let v = self.s[i].shadow.read(2, d2d::CI_RETRY);
+        self.inj_local[i] || (v & 1 != 0 && (v >> 1 & 7) != 0)
     }
 
     /// Management Transport negotiated on the mainband: the Management Transport bit of the Adapter capabilities and a 256B flit format (8.2.5.2.3).

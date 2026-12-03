@@ -2,7 +2,7 @@
 
 Command: `CARGO_TARGET_DIR=<outside the repo> tools/ucie/mutate.sh out.tsv "1 2 3 4"` (every mutant run under `prlimit --as=8589934592 -- timeout 900`).
 
-Mutants: 19 numeric limits hooked with `limu` / `lim_ui` (`docs/ref/ucie/limits.tsv`), each shifted by +1 and -1 (38), plus every one of the 80 rules switched off (80): **118 mutants, 116 killed, 2 survived, 0 not reached**. The census (every test binary passes without a mutation) ran first; every mutant ran under `prlimit --as=8589934592 -- timeout 900` on four worker cores.
+Mutants: 23 numeric limits hooked with `limu` / `lim_ui` (`docs/ref/ucie/limits.tsv`), each shifted by +1 and -1 (46), plus every one of the 95 rules switched off (95): **141 mutants, 139 killed, 2 survived, 0 not reached**. The census (every test binary passes without a mutation) ran first; every mutant ran under `prlimit --as=8589934592 -- timeout 900` on four worker cores. The four limits added in round 3 (`shp_flits`, `shp_consec`, `shp_expl`, `shp_acks`) and the rules UC-SH, ST, CX, MG, MX are all killed; the two survivors are the same equivalent mutants as before.
 
 A mutated-limit mutant that no test reached would be reported `na`; there are none.
 

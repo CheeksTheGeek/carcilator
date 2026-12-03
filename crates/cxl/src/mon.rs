@@ -251,7 +251,7 @@ impl Monitor {
                 let mut flit = [0u8; 66];
                 flit.copy_from_slice(&f[2..]);
                 match p {
-                    pid::CACHEMEM | pid::CACHEMEM_EDS => self.ll.feed(LlEv::Rx(d, if corrupted { None } else { Some(flit) })),
+                    pid::CACHEMEM | pid::CACHEMEM_EDS => self.ll.feed(LlEv::Rx(d, if corrupted || !crate::flit68::crc_ok(&flit) { None } else { Some(flit) })),
                     pid::ALMP if !corrupted => {
                         let mut a = [0u8; 4];
                         a.copy_from_slice(&f[2..6]);

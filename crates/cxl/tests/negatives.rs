@@ -171,6 +171,8 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::RetryAckSent
         | Rule::ReplayContent
         | Rule::RetryTimeout
+        | Rule::ViralCrcError
+        | Rule::ViralInRetryAck
         | Rule::RetryEscalation => linkneg::ll_neg(rule),
         Rule::AlmpFormat
         | Rule::AlmpEncoding

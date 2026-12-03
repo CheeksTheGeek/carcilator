@@ -36,6 +36,7 @@ module cxl_dev #(
   input  logic        clk,
   input  logic        rst_n,
   input  logic [7:0]  fault,
+  input  logic        viral,
   input  logic        rx_v,
   input  logic [1:0]  rx_k,
   input  logic        rx_s,
@@ -368,6 +369,7 @@ module cxl_dev #(
     end else begin
       // CXL.mem queue / credit counters: updated with blocking assignments during the cycle (receive adds, transmit consumes), written back at the end
       regs_tick();
+      if (viral && !l_viral) begin l_viral = 1'b1; l_viral_pend = 1'b1; end
       // CXL.cache agent: once the link is up (and, on a Type 2 device, the HDM decoder 1 is committed) the first request is sent 2000 clocks later
       if (ca_st == 3'd0 && PROGRAMMABLE != 0 && act[1] && (DEVTYPE != 3 || fault == 8'd30)) begin
         if (ca_wait < 16'd2000) ca_wait = ca_wait + 16'd1;

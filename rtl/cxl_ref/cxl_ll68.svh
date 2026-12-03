@@ -7,7 +7,8 @@
 // the flush timer (8 transmit opportunities), the number of RETRY.Frame flits before a RETRY.Req / RETRY.Ack (5).
 //
 // +FAULT knobs: 50 an INIT.Param is sent twice (LL3), 51 a protocol flit is sent before INIT.Param (LL1), 52 the Ak bit is set after one received flit (LL8),
-// 53 the second byte of the Protocol ID of a CXL.cachemem frame differs from the first (FL12), 54 the RETRY.Ack carries the wrong Eseq (RT5)
+// 53 the second byte of the Protocol ID of a CXL.cachemem frame differs from the first (FL12), 54 the RETRY.Ack carries the wrong Eseq (RT5),
+// 55 viral is raised but no CRC error is forced (VR1), 56 the RETRY.Ack omits the viral status (VR2); the input `viral` (testbench stimulus, +VIRAL_PS) raises viral
 
 localparam integer LLR_SIZE = 22;
 
@@ -15,6 +16,7 @@ logic [527:0] llrb [0:21];
 integer l_wr, l_rd, l_free, l_replay_left, l_replay_from, l_req_seq, l_ack_seq;
 integer l_eseq, l_wrap_peer, l_numack, l_initst, l_lrsm, l_nretry, l_last_nr, l_peer_nr, l_rxroll, l_txroll, l_flush;
 logic   l_saw_rx, l_init_rx, l_prev_frame, l_rrsm_ack, l_init2_sent;
+logic   l_viral, l_viral_pend;
 integer l_cred_req, l_cred_data;               // credits owed to the host: M2S Req, M2S RwD
 logic [127:0] l_roll [0:3];
 integer l_dq_h, l_dq_t;                        // RwD headers awaiting their data chunks
@@ -95,13 +97,22 @@ task automatic send68(input [511:0] flit, input retryable);
     c = crc16_68(flit);
     l_img = {c, flit};
     pid = (fault == 8'd53) ? 16'h5545 : 16'h5555;
-    if (retryable) begin
+    if (retryable && l_viral_pend && fault != 8'd55) begin
+      // 4.2.9: the flit is sent with a CRC error; the retry buffer holds the good one
       llrb[l_wr] = l_img;
       l_wr = (l_wr + 1) % LLR_SIZE;
       l_rd = l_wr;
       if (l_free > 0) l_free = l_free - 1;
-    end
-    put68(l_img, pid);
+      l_viral_pend = 1'b0;
+      put68({~l_img[527:512], l_img[511:0]}, pid);
+    end else if (retryable) begin
+      if (l_viral_pend) l_viral_pend = 1'b0;
+      llrb[l_wr] = l_img;
+      l_wr = (l_wr + 1) % LLR_SIZE;
+      l_rd = l_wr;
+      if (l_free > 0) l_free = l_free - 1;
+      put68(l_img, pid);
+    end else put68(l_img, pid);
   end
 endtask
 
@@ -143,6 +154,7 @@ task automatic send_retry_seq;
       es = (fault == 8'd54) ? (l_replay_from[7:0] + 8'd1) : l_replay_from[7:0];
       pay = 64'd0;
       pay[0]      = (n == 0);
+      pay[1]      = l_viral && fault != 8'd56;
       pay[7:3]    = l_peer_nr[4:0];
       pay[15:8]   = l_wr[7:0];
       pay[23:16]  = es;
@@ -488,6 +500,11 @@ task automatic tx68_step;
         end
       end
     end
+    if (!l68_sent && l_viral_pend && l_initst == 3 && l_lrsm == 0 && l_replay_left == 0 && l_free > 1) begin
+      // no traffic: an LLCRD flit with a CRC error
+      send68(ctl68(4'd0, 4'd1, 1'b0, 4'd0, 4'd0, 4'd0, 64'd0), 1'b1);
+      l68_sent = 1'b1;
+    end
   end
 endtask
 
@@ -496,6 +513,7 @@ task automatic ll68_reset;
   begin
     l_wr = 0; l_rd = 0; l_free = LLR_SIZE; l_replay_left = 0; l_replay_from = 0; l_req_seq = 0; l_ack_seq = 0;
     l_eseq = 0; l_wrap_peer = LLR_SIZE - 1; l_numack = 0; l_initst = 0; l_lrsm = 0; l_nretry = 0; l_last_nr = 0; l_peer_nr = 0; l_rxroll = 0; l_txroll = 0; l_flush = 0;
+    l_viral = 1'b0; l_viral_pend = 1'b0;
     l_saw_rx = 1'b0; l_init_rx = 1'b0; l_prev_frame = 1'b0; l_rrsm_ack = 1'b0; l_init2_sent = 1'b0;
     l_cred_req = 16; l_cred_data = 16;
     l_dq_h = 0; l_dq_t = 0; l_wchunk = 0;

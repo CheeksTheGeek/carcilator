@@ -75,6 +75,10 @@ pub struct LlFaults {
     pub init_twice: bool,
     pub init_wrap: Option<u8>,
     pub bad_crc_next: bool,
+    /// Viral is raised but no CRC error is forced (VR1).
+    pub viral_no_crc: bool,
+    /// The RETRY.Ack omits the viral status (VR2).
+    pub viral_ack_missing: bool,
     pub rsvd_bit: bool,
     pub no_retry_req: bool,
     pub req_stuck: bool,
@@ -135,6 +139,10 @@ fn pref_g(dir: Dir) -> &'static [u8] {
 /// One endpoint.
 #[derive(Clone, Debug)]
 pub struct Ll {
+    /// This agent is in the viral state (4.2.9) / the peer reported viral in a RETRY.Ack.
+    pub viral: bool,
+    viral_pending: bool,
+    pub peer_viral: bool,
     pub cfg: LlCfg,
     pub faults: LlFaults,
     pub init: InitSt,
@@ -226,6 +234,9 @@ impl Ll {
             rx_out: VecDeque::new(),
             flush_ctr: 0,
             retrain_requested: false,
+            viral: false,
+            viral_pending: false,
+            peer_viral: false,
             link_failed: false,
             stats: LlStats::default(),
             cfg,
@@ -295,7 +306,41 @@ impl Ll {
     // ---------------------------------------------------------------------------------------------------------------
 
     /// The next flit to transmit, if any.
+    /// The agent detects viral (4.2.9): the next outgoing flit goes out with a CRC error (it stays correct in the retry buffer) and the RETRY.Ack carries the status.
+    pub fn raise_viral(&mut self) {
+        self.viral = true;
+        self.viral_pending = true;
+    }
+
+    /// The next flit to transmit, if any.
     pub fn tx_next(&mut self) -> Option<TxFlit> {
+        let mut r = self.tx_next_inner();
+        if self.viral_pending && !self.link_failed {
+            match r.as_mut() {
+                Some(t) if t.retryable && !t.replay => {
+                    self.viral_pending = false;
+                    if !self.faults.viral_no_crc {
+                        t.bytes[64] ^= 0xFF;
+                        t.bytes[65] ^= 0xFF;
+                    }
+                }
+                None if self.init == InitSt::Done && self.lrsm == Lrsm::Normal && self.replay_left == 0 => {
+                    // no traffic: an LLCRD flit with a CRC error
+                    let mut t = self.retryable_ctl(Ctl::llcrd(0, false, 0, 0, 0));
+                    self.viral_pending = false;
+                    if !self.faults.viral_no_crc {
+                        t.bytes[64] ^= 0xFF;
+                        t.bytes[65] ^= 0xFF;
+                    }
+                    r = Some(t);
+                }
+                _ => {}
+            }
+        }
+        r
+    }
+
+    fn tx_next_inner(&mut self) -> Option<TxFlit> {
         if self.link_failed || self.lrsm == Lrsm::Abort {
             return None;
         }
@@ -424,7 +469,7 @@ impl Ll {
             let eseq = if self.faults.ack_wrong_eseq { (self.replay_from as u8).wrapping_add(1) } else { self.replay_from as u8 };
             let n = (self.wr_ptr + size - self.replay_from % size) % size;
             let empty = n == 0;
-            let k = CtlKind::RetryAck { empty, viral: false, num_retry: self.peer_num_retry, wr_ptr: self.wr_ptr as u8, eseq, num_free_buf: self.num_free_buf as u8 };
+            let k = CtlKind::RetryAck { empty, viral: self.viral && !self.faults.viral_ack_missing, num_retry: self.peer_num_retry, wr_ptr: self.wr_ptr as u8, eseq, num_free_buf: self.num_free_buf as u8 };
             self.rd_ptr = self.replay_from % size;
             self.replay_left = n;
             self.control(k)
@@ -659,8 +704,11 @@ impl Ll {
                     self.rrsm = Rrsm::LlrAck;
                     return;
                 }
-                CtlKind::RetryAck { empty, num_retry, .. } if self.prev_frame => {
+                CtlKind::RetryAck { empty, viral, num_retry, .. } if self.prev_frame => {
                     self.prev_frame = false;
+                    if viral {
+                        self.peer_viral = true;
+                    }
                     if self.lrsm == Lrsm::Idle && num_retry == self.last_req_nr {
                         self.lrsm = Lrsm::Normal;
                         self.timeout_ctr = 0;

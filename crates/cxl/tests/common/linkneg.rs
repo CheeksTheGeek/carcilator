@@ -340,6 +340,39 @@ pub fn ll_neg(rule: Rule) -> Vec<&'static str> {
             tx(&mut c, dn, good[2]);
             ids(&c.r)
         }
+        Rule::ViralCrcError | Rule::ViralInRetryAck => {
+            let msgflit = |i: u16| proto(dn, hdr(), {
+                let mut s = empty_slots(dn);
+                s[0] = Slot::Msgs(0, vec![None, Some(msg(Kind::H2dRsp, i))]);
+                s
+            });
+            let mut c = default_init();
+            c.feed(LlEv::Viral(dn));
+            if rule == Rule::ViralCrcError {
+                // a flit with a CRC error within the window is the viral marker (the same flit with a good CRC is not)
+                let mut ok = default_init();
+                ok.feed(LlEv::Viral(dn));
+                let mut bad = msgflit(0);
+                bad[64] ^= 0xFF;
+                tx(&mut ok, dn, bad);
+                assert!(ok.r.is_clean(), "{:?}", ok.r.ids());
+                for i in 0..4 {
+                    tx(&mut c, dn, msgflit(i));
+                }
+            } else {
+                let mut bad = msgflit(0);
+                bad[64] ^= 0xFF;
+                tx(&mut c, dn, bad);
+                // the peer saw the CRC error and asks for a replay; the RETRY.Ack without the viral status
+                for _ in 0..5 {
+                    c.feed(LlEv::Rx(up, Some(ctl(CtlKind::RetryFrame))));
+                }
+                c.feed(LlEv::Rx(up, Some(ctl(CtlKind::RetryReq { eseq: 3, num_retry: 0, num_phy_reinit: 0 }))));
+                frames(&mut c, dn, 5);
+                tx(&mut c, dn, ctl(CtlKind::RetryAck { empty: false, viral: false, num_retry: 0, wr_ptr: 4, eseq: 3, num_free_buf: 0 }));
+            }
+            ids(&c.r)
+        }
         Rule::RetryTimeout => {
             let (mut c, es) = init_checker(LlChkCfg::default(), 31);
             c.feed(LlEv::Rx(up, None));

@@ -20,6 +20,8 @@ pub enum LlEv {
     Rx(Dir, Option<[u8; 66]>),
     /// The endpoint with this transmit direction asked the physical layer to retrain.
     Retrain(Dir),
+    /// The agent whose transmit direction is `Dir` detected viral locally (testbench stimulus).
+    Viral(Dir),
 }
 
 /// Parameters the checker needs from the configuration of the endpoints (both defined here unless the specification gives them).
@@ -72,6 +74,9 @@ struct Ep {
     replay: Vec<[u8; 66]>,
     force_wait: u32,
     tx_count: u64,
+    viral_active: bool,
+    viral_done: bool,
+    viral_start: u64,
     tx_seq: usize,
 }
 
@@ -104,6 +109,9 @@ impl Ep {
             replay: vec![],
             force_wait: 0,
             tx_count: 0,
+            viral_active: false,
+            viral_done: false,
+            viral_start: 0,
             tx_seq: 0,
         }
     }
@@ -141,6 +149,12 @@ impl LlChecker {
         match ev {
             LlEv::Tx(d, f) => self.tx(d, &f),
             LlEv::Rx(d, f) => self.rx(d, f.as_ref()),
+            LlEv::Viral(d) => {
+                let e = &mut self.ep[dix(d)];
+                e.viral_active = true;
+                e.viral_done = false;
+                e.viral_start = e.tx_count;
+            }
             LlEv::Retrain(d) => {
                 let e = &mut self.ep[dix(d)];
                 e.waiting_ack = false;
@@ -153,18 +167,37 @@ impl LlChecker {
     // transmit side
     // ---------------------------------------------------------------------------------------------------------------
 
-    fn tx(&mut self, d: Dir, f: &[u8; 66]) {
+    fn tx(&mut self, d: Dir, f0: &[u8; 66]) {
         self.flits_seen += 1;
         let i = dix(d);
         self.ep[i].tx_count += 1;
         if self.ep[i].waiting_ack {
             self.ep[i].flits_since_req += 1;
         }
-        let ok = crc_ok(f);
-        self.r.chk(Rule::FlitCrc, ok, || format!("{d:?} flit CRC {:02X}{:02X} is not the CRC-16 of the flit", f[65], f[64]));
+        let mut ff = *f0;
+        let mut ok = crc_ok(f0);
+        let mut viral_flit = false;
+        if self.ep[i].viral_active && !self.ep[i].viral_done {
+            // 4.2.9: the first flit after the viral event carries a CRC error on purpose; the checker continues with the flit as it is in the retry buffer
+            if !ok {
+                self.ep[i].viral_done = true;
+                viral_flit = true;
+                let c = crate::flit68::crc16(&f0[..64]);
+                ff[64] = c as u8;
+                ff[65] = (c >> 8) as u8;
+                ok = true;
+            } else if self.ep[i].tx_count - self.ep[i].viral_start > th("CXL-VR1", 0, 3) as u64 {
+                self.ep[i].viral_done = true;
+                self.r.fail(Rule::ViralCrcError, || format!("{d:?} sent {} flits after the viral event without a CRC error", th("CXL-VR1", 0, 3)));
+            }
+        }
+        if !viral_flit {
+            self.r.chk(Rule::FlitCrc, ok, || format!("{d:?} flit CRC {:02X}{:02X} is not the CRC-16 of the flit", f0[65], f0[64]));
+        }
         if !ok {
             return;
         }
+        let f = &ff;
         // retransmission from the retry buffer
         // (RETRY flits are not in the retry buffer: a Req / Ack / Frame / Idle may be sent between retransmitted flits)
         let retry_ctl = f[0] & 1 != 0 && {
@@ -292,7 +325,10 @@ impl LlChecker {
                 }
                 return;
             }
-            CtlKind::RetryAck { num_retry, eseq, .. } => {
+            CtlKind::RetryAck { num_retry, eseq, viral, .. } => {
+                if self.ep[i].viral_active {
+                    self.r.chk(Rule::ViralInRetryAck, viral, || format!("{d:?} RETRY.Ack without the viral status after a viral event"));
+                }
                 let fr = self.ep[i].frames_run;
                 self.r.chk(Rule::RetryFraming, fr == 5, || format!("{d:?} RETRY.Ack preceded by {fr} RETRY.Frame flits"));
                 self.ep[i].frames_run = 0;

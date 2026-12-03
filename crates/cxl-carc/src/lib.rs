@@ -46,6 +46,9 @@ pub struct CxlHost {
     report: bool,
     done: bool,
     instance: String,
+    role: Dir,
+    /// Viral stimulus (ps) of the host (Downstream) and device (Upstream) agent, and whether it was applied.
+    viral: [Option<u64>; 2],
 }
 
 fn idx_in(init: &Init<'_>, n: &str) -> usize {
@@ -127,6 +130,8 @@ impl Foreign for CxlHost {
             report: init.param_int("REPORT").unwrap_or(1) != 0,
             done: false,
             instance: init.instance.to_string(),
+            role,
+            viral: [init.plusarg("CXL_VIRAL_DN=").and_then(|v| v.parse().ok()), init.plusarg("CXL_VIRAL_UP=").and_then(|v| v.parse().ok())],
         }
     }
 
@@ -148,6 +153,20 @@ impl Foreign for CxlHost {
         }
         self.cycles += 1;
         let now = io.time();
+        for (i, d) in [Dir::Dn, Dir::Up].into_iter().enumerate() {
+            if let Some(t) = self.viral[i] {
+                if now >= t {
+                    self.viral[i] = None;
+                    // the agent of this direction detects viral: its link layer raises it; the monitor of the host instance is told about both agents
+                    if self.role == d {
+                        self.side.port.ll68.raise_viral();
+                    }
+                    if self.role == Dir::Dn {
+                        self.side.mon.ll.feed(cxl::llchk::LlEv::Viral(d));
+                    }
+                }
+            }
+        }
         let tx = self.side.step(rx, now);
         self.scen.step(&mut self.side, now);
         self.drive(io, tx);

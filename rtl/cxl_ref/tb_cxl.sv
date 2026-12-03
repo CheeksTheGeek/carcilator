@@ -37,6 +37,11 @@ module tb;
     if (!$value$plusargs("FAULT=%d", fault)) fault = 0;
   end
 
+  integer viral_ps;
+  logic   viral = 1'b0;
+  initial if (!$value$plusargs("VIRAL_PS=%d", viral_ps)) viral_ps = 0;
+  always @(posedge clk) if (viral_ps != 0 && $time >= viral_ps) viral <= 1'b1;
+
   logic        h_v, d_v;
   logic [1:0]  h_k, d_k;
   logic        h_s, d_s;
@@ -50,7 +55,7 @@ module tb;
     .tx_v(h_v), .tx_k(h_k), .tx_s(h_s), .tx_d(h_d));
 
   cxl_dev #(.CAPS(CAPS), .PCIE_FLIT(PCIE_FLIT), .L0_BEATS(L0_BEATS), .SPEED_BEATS(SPEED_BEATS), .DEVTYPE(DEVTYPE), .PROGRAMMABLE(PROGRAMMABLE), .LL68(LL68)) dev (
-    .clk(clk), .rst_n(rst_n), .fault(fault[7:0]),
+    .clk(clk), .rst_n(rst_n), .fault(fault[7:0]), .viral(viral),
     .rx_v(h_v), .rx_k(h_k), .rx_s(h_s), .rx_d(h_d),
     .tx_v(d_v), .tx_k(d_k), .tx_s(d_s), .tx_d(d_d),
     .dbg_state(dbg_state), .dbg_active(dbg_active));

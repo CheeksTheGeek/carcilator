@@ -201,11 +201,14 @@ pub fn resolve(a: u64, b: u64) -> u64 {
 
 /// The kind value of a retry buffer entry that is a Management flit (the protocol identifier values 1 .. 3 are the CXL kinds).
 const KIND_MGMT: u8 = 8;
+/// Kind code of a Test flit in the retry window (defined here: an internal tag next to `KIND_MGMT`; the flit type on the wire is 01b, UCIe 4.0 Table 3-5).
 const KIND_TEST: u8 = 9;
 
-/// Registers of the Test/Compliance Register Block (9.5.4.4, block 2): offsets from D2DOFF = 0.
+/// Flit Tx Injection Control (UCIe 4.0 9.5.4.4.2, Table 9-78, offset 28h from D2DOFF).
 pub const CI_FLIT_TX: u32 = 0x28;
+/// Adapter Test Status (UCIe 4.0 9.5.4.4.3, Table 9-79, offset 30h from D2DOFF).
 pub const CI_TEST_STATUS: u32 = 0x30;
+/// Retry Injection Control (UCIe 4.0 9.5.4.4.6, Table 9-82, offset 40h from D2DOFF).
 pub const CI_RETRY: u32 = 0x40;
 
 /// State of the register-driven injection of the Test/Compliance Register Block: Flit Tx Injection Control (9.5.4.4.2), Retry Injection Control (9.5.4.4.6) and the bits of the Adapter

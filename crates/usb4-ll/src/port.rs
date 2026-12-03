@@ -244,6 +244,9 @@ pub struct Cfg {
     pub clx_at: Option<u64>,
     /// This Port asks for a Time Sync Notification Ordered Set every so often (ps; None: never; defined here: stands for the Router's Time Sync Handshake timer).
     pub tsnos_every: Option<u64>,
+    /// After a Disconnect (driven by this Port: SBTX low for tDisconnectTx, or seen on SBRX for tDisconnectRx) Lane Initialization starts again from Phase 2 (4.1.2; defined here, off: the
+    /// Port stays disconnected, as the negative tests of the training timeouts expect).
+    pub reconnect: bool,
     /// SET_TX_COMPLIANCE: the Pattern field (Table 8-66); every transmitter sends that pattern instead of training (a Port in TX Compliance mode, 8.3.2.2.1).
     pub comp: Option<u8>,
     /// tTrainingError of this Port (any value of 480 us .. 700 us, Table 4-73; defined here `T_TRAINING_ERROR_IMPL`).
@@ -280,6 +283,7 @@ impl Default for Cfg {
             clx_exit_delay: None,
             clx_at: None,
             tsnos_every: None,
+            reconnect: false,
             comp: None,
             t_training_error: T_TRAINING_ERROR_IMPL,
             deskew_buf_ps: LANE_TO_LANE_SKEW_RX_MAX,
@@ -605,6 +609,8 @@ pub struct Port {
     /// The largest lane-to-lane skew this Port's receivers measured at a De-skew Ordered Set / Block (ps).
     pub max_skew_ps: u64,
     pub disconnects: u32,
+    /// Lane Initializations started again after a Disconnect (`Cfg::reconnect`).
+    pub reconnects: u32,
     dsk_t: [u64; 3],
     /// The de-skew Ordered Sets of this lane were measured already: the copies that follow are ignored until another item arrives on the lane.
     dsk_skip: [bool; 3],
@@ -747,6 +753,7 @@ impl Port {
             te_count: 0,
             dbe_count: 0,
             max_skew_ps: 0,
+            reconnects: 0,
             disconnects: 0,
             dsk_t: [0; 3],
             dsk_skip: [false; 3],
@@ -2199,13 +2206,21 @@ impl Port {
 
     pub fn step(&mut self, t: u64, rx: &Pins) -> Pins {
         self.t_now = t;
+        if self.phase == Phase::Disconnecting && self.cfg.reconnect && t >= self.sb.force_low_until {
+            self.reinit();
+        }
         let sbl = rx.sb.unwrap_or(false);
         let out_sb = self.sb.step(t, sbl);
         while let Some(e) = self.sb.pop_event() {
             match e {
                 SbEv::Txn(x) => self.on_txn(x),
                 SbEv::Connect => self.on_connect(),
-                SbEv::Disconnect => self.rx_comp_exit(),
+                SbEv::Disconnect => {
+                    self.rx_comp_exit();
+                    if self.cfg.reconnect && !self.rx_comp && matches!(self.phase, Phase::P3 | Phase::P4 | Phase::Lanes) {
+                        self.reinit();
+                    }
+                }
                 _ => {}
             }
         }
@@ -2312,6 +2327,23 @@ impl Port {
                 self.clx_rx_enable_at = None;
             }
         }
+    }
+
+    /// A Disconnect is over: the Port forgets the Link and starts Lane Initialization again, keeping what a test or the Transport Layer reads (logs, counters, events).
+    fn reinit(&mut self) {
+        let now = self.t_now;
+        let cfg = self.cfg.clone();
+        let (log, events, err_log, tsn_ev) = (std::mem::take(&mut self.log), std::mem::take(&mut self.events), std::mem::take(&mut self.err_log), std::mem::take(&mut self.tsn_ev));
+        let (disc, tsn_tx, tsn_rx, entered, exited, reconn) = (self.disconnects, self.tsn_tx, self.tsn_rx, self.clx.entered, self.clx.exited, self.reconnects);
+        *self = Port::new(cfg);
+        self.log = log;
+        self.events = events;
+        self.err_log = err_log;
+        self.tsn_ev = tsn_ev;
+        (self.disconnects, self.tsn_tx, self.tsn_rx, self.clx.entered, self.clx.exited, self.reconnects) = (disc, tsn_tx, tsn_rx, entered, exited, reconn + 1);
+        self.t_now = now;
+        self.note("Disconnect over: Lane Initialization starts again");
+        self.start(now);
     }
 
     pub fn disconnect(&mut self) {

@@ -43,6 +43,9 @@ pub struct CheckCfg {
     pub comp: Option<u8>,
     /// The PM Secondary bit of the Lane 0 Adapter of Port A / Port B, when the observer knows it (a register, not a pin): the crossing-request rules U4L-L10 / L11 need it.
     pub pms: Option<[bool; 2]>,
+    /// A Disconnect that lasted tDisconnectTx is intended (Router reset, Downstream Port Reset) and the Ports start Lane Initialization again: the checker starts over when SBTX is released
+    /// (violations and counts are kept; defined here, off: the Port stays disconnected and the checker goes on checking that).
+    pub reconnect: bool,
     /// Neither Port objects to any CLx state (the observer cannot see objections): a Port that is asked and has no objection answers with the CLx_ACK, never CL_NACK (U4L-L11).
     pub no_objection: bool,
     /// Maximum violations kept per rule.
@@ -51,7 +54,7 @@ pub struct CheckCfg {
 
 impl Default for CheckCfg {
     fn default() -> CheckCfg {
-        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, recovery_expected: true, recovery_enabled: true, tol: 0, comp: None, pms: None, no_objection: false, per_rule_cap: 8 }
+        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, recovery_expected: true, recovery_enabled: true, tol: 0, comp: None, pms: None, no_objection: false, reconnect: false, per_rule_cap: 8 }
     }
 }
 
@@ -78,6 +81,8 @@ struct SbObs {
     pub high_since: Option<u64>,
     first_high: Option<u64>,
     pend_s1: Option<(u64, String)>,
+    /// A pulse that is not a whole number of UIs and ended in a falling edge: a Disconnect starts there when the low lasts, a framing error otherwise (judged at the next rising edge).
+    pend_s2: Option<(u64, String)>,
     /// The current low period was reported as a Disconnect.
     disc_hooked: bool,
 }
@@ -167,6 +172,9 @@ pub struct Checker {
     l23: [[Lane23; 3]; 2],
     l4: [[Lane4; 3]; 2],
     t_last: u64,
+    restart: bool,
+    /// Intended Disconnects seen (`CheckCfg::reconnect`).
+    pub disconnects: u32,
     both_high_since: Option<u64>,
     p2_done: Option<u64>,
     ssc_prev: [bool; 2],
@@ -281,6 +289,8 @@ impl Checker {
             cyc_at: [0; 2],
             cl: [ClDir::default(), ClDir::default()],
             tsn3: [[0; 2]; 2],
+            restart: false,
+            disconnects: 0,
             tsn3_pend: [0; 2],
             pc: Default::default(),
             rc: RecChk::default(),
@@ -326,6 +336,9 @@ impl Checker {
         }
         self.rec_step(t);
         self.tsn3_tick(t);
+        if std::mem::take(&mut self.restart) {
+            self.restart_after_disconnect(t);
+        }
         self.ext_tick(t);
         // both lines high long enough: Phase 2 is complete (4.1.2.2)
         let both = self.d[0].sb.level == Some(true) && self.d[1].sb.level == Some(true);
@@ -448,12 +461,20 @@ impl Checker {
         if ev {
             self.d[d].sb.disc_hooked = false;
             let (ptime, plvl) = (self.d[d].sb.edge_t, prev);
+            if l && plvl == Some(false) && self.cfg.reconnect && t.saturating_sub(ptime) + tol >= self.cfg.scaled(T_DISCONNECT_TX_MIN) {
+                self.restart = true;
+            }
             if let (Some(_), true) = (plvl, self.d[d].sb.in_sym) {
                 // pulse inside a symbol: an integer number of UIs of 970 .. 1030 ns
                 let dur = t - ptime;
                 let k = ((dur + SB_UI_NOM / 2) / SB_UI_NOM).max(1);
                 if dur + tol < k * SB_UI_MIN || dur > k * SB_UI_MAX + tol {
-                    self.flag(Rule::SbBitTime, t, format!("dir {d}: pulse of {dur} ps is not {k} UI of 970 .. 1030 ns"));
+                    let m = format!("dir {d}: pulse of {dur} ps is not {k} UI of 970 .. 1030 ns");
+                    if self.cfg.reconnect && !l {
+                        self.d[d].sb.pend_s2 = Some((t, m));
+                    } else {
+                        self.flag(Rule::SbBitTime, t, m);
+                    }
                 }
             }
             self.d[d].sb.edge_t = t;
@@ -466,6 +487,11 @@ impl Checker {
                 self.d[d].sb.high_since = None;
             }
             if l {
+                if let Some((tp, m)) = self.d[d].sb.pend_s2.take() {
+                    if t.saturating_sub(tp) <= 10 * SB_UI_MAX + tol {
+                        self.flag(Rule::SbBitTime, tp, m);
+                    }
+                }
                 if let Some((tp, m)) = self.d[d].sb.pend_s1.take() {
                     if t.saturating_sub(self.d[d].sb.sym_t0) <= 10 * SB_UI_MAX + tol {
                         self.flag(Rule::SbFraming, tp, m);
@@ -513,7 +539,7 @@ impl Checker {
                     let stop = (self.d[d].sb.bits >> 9) & 1;
                     self.d[d].sb.in_sym = false;
                     self.d[d].sb.last_end = t0 + 10 * SB_UI_NOM;
-                    if stop == 0 && b == 0 && self.d[d].sb.bits == 0 {
+                    if stop == 0 && (self.cfg.reconnect || (b == 0 && self.d[d].sb.bits == 0)) {
                         // all ten bits low: a Disconnect that has not yet lasted long enough to tell; judged at the next rising edge
                         self.d[d].sb.pend_s1 = Some((t, format!("dir {d}: stop bit of Symbol {b:02x} is 0")));
                     } else if stop == 0 {
@@ -829,6 +855,23 @@ impl Checker {
         if nb < 2 || rxd < 1 || el + self.cfg.tol + 2 * T_CONNECT_RX_MIN < min {
             self.flag(Rule::InitPhase4Gate, t, format!("dir {d}: transmitter start after {el} ps, {nb} Broadcast RT sent, {rxd} received (need {min} ps, 2, 1)"));
         }
+    }
+
+    /// An intended Disconnect is over (SBTX released after tDisconnectTx): both Ports start Lane Initialization again, so does the checker.
+    fn restart_after_disconnect(&mut self, t: u64) {
+        let (v, counts, disc) = (std::mem::take(&mut self.v), std::mem::take(&mut self.counts), self.disconnects + 1);
+        // the sideband levels carry on (a line that is high stays high: the UFP's first rising edge of the new connection is still judged against SBRX)
+        let sb: Vec<_> = self.d.iter().map(|x| (x.sb.level, x.sb.edge_t, x.sb.high_since)).collect();
+        *self = Checker::new(self.cfg.clone());
+        for (d, (lv, et, hs)) in sb.into_iter().enumerate() {
+            self.d[d].sb.level = lv;
+            self.d[d].sb.edge_t = et;
+            self.d[d].sb.high_since = hs;
+        }
+        self.v = v;
+        self.counts = counts;
+        self.disconnects = disc;
+        self.t_last = t;
     }
 
     /// A Gen 2 / Gen 3 TSNOS on lane `l` of direction `d` at `t`: on a Symmetric Link it is on both Lanes in the same unit (4.2.2.2).

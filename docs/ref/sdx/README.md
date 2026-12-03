@@ -107,3 +107,11 @@ The newest SD Host Controller specification (4.20) could not be read: see item 4
 * `tools/sdx/test.sh` cargo test + clippy for `sdx` and `sdx-carc`; `tools/sdx/run_all.sh` builds the testbenches under Carcilator and runs every scenario and fault run
   (exit 1 when a run fails or none ran); `tools/sdx/mutate.sh <out.tsv>` the mutation run.
 * Environment: `CARGO_TARGET_DIR=/mnt/bulk/carc-target/sdx`, Carcilator target dirs `/mnt/bulk/carc-target/sdx-*`, scratch `/mnt/bulk/carc-scratch-models/sdx`.
+
+## Gate record of the final tree
+
+* `cargo test --workspace --release`: 4755 tests, 0 failed; `cargo clippy --workspace --release --all-targets -- -D warnings`: clean; `tools/sdx/test.sh` (sdx + sdx-carc clippy): clean.
+* `tools/periph/test.sh`: pass; existing `tools/periph/run_all.sh` (run in 3 shards): 195 ok in the shards plus `spi_flash_ext.62` / `.61` ok unsharded (phase 2 reads the image of phase 1, so the pair must share an output dir): expectations unchanged, `crates/periph`, `tools/periph`, `tools/oss`, `tools/sd` untouched.
+* `tools/oss/sdc.sh`: PASS (`[SD-T6 SD-X2]`); `tools/oss/sdspi.sh`: PASS.
+* `tools/sdx/run_all.sh`: 91/91 runs ok (PASS runs of every scenario, 2 revision negatives, one `ONLY:<rule>` fault run for each of the 102 faults of `tools/sdx/negs.txt`); exits 1 when no run was selected.
+* `tools/sdx/mutate.sh`: 122 mutants over every limit and rule of the sdx checkers: 89 killed by the negatives, 33 by the exact-limit tests, 0 survived, 0 not applied (`mutation-results/full-run.tsv`).

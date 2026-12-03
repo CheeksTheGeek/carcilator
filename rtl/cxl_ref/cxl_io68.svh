@@ -230,7 +230,7 @@ task automatic io68_item;
 endtask
 
 function automatic io68_work(input integer dummy);
-  io68_work = (d_olen > 0) || d_nak_due || d_ack_now || d_fc2r > 0 || d_st == 1 || d_st == 2 || d_repn > 0
+  io68_work = (d_olen > 0) || d_st == 0 || d_nak_due || d_ack_now || d_fc2r > 0 || d_st == 1 || d_st == 2 || d_repn > 0
            || ((d_st == 3 || (fault == 8'd79 && d_st == 2)) && ih != io_tail && d_rn < 8)
            || (d_ack_run && $time >= d_ack_t + 1000000)
            || (d_rn > 0 && d_rep_run && $time >= d_rep_t + 12000000)

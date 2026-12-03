@@ -192,7 +192,7 @@ fn cap_mqes_of_one_is_legal_zero_is_not() {
         let v = cap(mqes, 0, 4).encode();
         c.rd(0, v as u32);
         c.rd(4, (v >> 32) as u32);
-        assert_eq!(c.rules().iter().any(|r| *r == Rule::CapSanity), bad, "MQES {mqes}");
+        assert_eq!(c.rules().contains(&Rule::CapSanity), bad, "MQES {mqes}");
     }
 }
 
@@ -211,7 +211,7 @@ fn rdy_may_take_the_whole_window_plus_the_settle_margin() {
         c.wr(CC, cc::build(true, 0, 0, 0, 0, 6, 4));
         at(&mut c, 100 + dt);
         c.rd(CSTS, 0);
-        assert_eq!(c.rules().iter().any(|r| *r == Rule::RdyWithinTo), bad, "delay {dt}");
+        assert_eq!(c.rules().contains(&Rule::RdyWithinTo), bad, "delay {dt}");
     }
 }
 
@@ -223,7 +223,7 @@ fn admin_queue_of_two_entries_is_legal_one_is_not() {
         c.wr(ASQ, ASQ_B as u32);
         c.wr(ACQ, ACQ_B as u32);
         c.wr(CC, cc::build(true, 0, 0, 0, 0, 6, 4));
-        assert_eq!(c.rules().iter().any(|r| *r == Rule::AdminQueueSize), bad, "{n} entries");
+        assert_eq!(c.rules().contains(&Rule::AdminQueueSize), bad, "{n} entries");
     }
 }
 
@@ -232,7 +232,7 @@ fn memory_page_size_between_min_and_max_is_legal() {
     // MPSMIN 1, MPSMAX 4: MPS 1 and 4 legal, 0 and 5 not (the admin queues are 128 KiB aligned for every value)
     for (mps, bad) in [(0u32, true), (1, false), (4, false), (5, true)] {
         let h = H::with(cap(63, 1, 4), N, mps);
-        assert_eq!(h.c.rules().iter().any(|r| *r == Rule::MpsRange), bad, "MPS {mps}");
+        assert_eq!(h.c.rules().contains(&Rule::MpsRange), bad, "MPS {mps}");
     }
 }
 
@@ -390,16 +390,16 @@ fn a_dataset_management_range_may_end_at_the_namespace_end() {
 
 #[test]
 fn sq_head_pointer_below_the_queue_size_and_up_to_the_tail() {
-    let mut h = H::with_io(3, 0x0d, 2048);
-    for _ in 0..15 {
-        h.io(rw(nop::FLUSH, 0, 1));
+    // 15 commands submitted: SQHD 15 is the tail (legal); SQHD 16 is beyond the 16 entry queue (fresh controller: only the size limit sees it)
+    for (sqhd, bad) in [(15u16, false), (16, true)] {
+        let mut h = H::with_io(3, 0x0d, 2048);
+        for _ in 0..15 {
+            h.io(rw(nop::FLUSH, 0, 1));
+        }
+        h.clear();
+        h.io_cqe(h.cid - 15, sqhd);
+        assert_eq!(h.rules().contains(&"NVME-C4"), bad, "SQHD {sqhd}");
     }
-    h.clear();
-    // 15 commands submitted: SQHD 15 is the tail (legal); a completion with SQHD 16 is beyond the queue
-    h.io_cqe(h.cid - 15, 15);
-    assert_eq!(h.rules().contains(&"NVME-C4"), false);
-    h.io_cqe(h.cid - 14, 16);
-    assert_eq!(h.rules().contains(&"NVME-C4"), true);
 }
 
 #[test]

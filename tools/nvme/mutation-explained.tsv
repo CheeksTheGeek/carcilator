@@ -1,1 +1,2 @@
 # mutant	reason (an equivalent mutant: no test can tell it from the original). None: every mutant of tools/nvme/mutate.sh is killed.
+mdts:+1	equivalent: a transfer is a whole number of logical blocks (at least 512 bytes), so MDTS + 1 byte and MDTS bound the same legal sizes

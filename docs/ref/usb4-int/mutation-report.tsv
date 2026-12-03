@@ -1,0 +1,21 @@
+id	file	result	note
+chk-lp-skip	crates/usb4/src/chk.rs	killed	
+chk-lp-and	crates/usb4/src/chk.rs	killed	
+chk-lp-restart	crates/usb4/src/chk.rs	killed	
+chk-lp-restart-cond	crates/usb4/src/chk.rs	survived (explained)	equivalent: restarting at the first of two wakes and again at the second leaves the same state once both are awake, and while one end still sleeps the interval is not judged at all
+chk-lp-restart-link	crates/usb4/src/chk.rs	killed	
+chk-removed-grant	crates/usb4/src/chk.rs	killed	
+chk-removed-hop0	crates/usb4/src/chk.rs	survived (explained)	killed by the Carcilator runs of tools/usb4/run_all.sh (U4-F4 after a hot re-plug), not by a Rust test: the first Credit Grant of HopID 0 after a Link was removed and came back
+rtr-lp-grant	crates/usb4/src/router.rs	killed	
+rtr-lp-due	crates/usb4/src/router.rs	killed	
+rtr-lp-sync	crates/usb4/src/router.rs	killed	
+asym-arrival-off	crates/usb4-ll/src/checker/asym.rs	killed	
+asym-arrival-init-dir	crates/usb4-ll/src/checker/asym.rs	killed	
+gap-off	crates/usb4-int/src/lib.rs	killed	
+gap-lanes	crates/usb4-int/src/lib.rs	killed	
+wake-objecting	crates/usb4-int/src/lib.rs	killed	
+settle	crates/usb4-int/src/lib.rs	killed	
+asym-arrival-stage	crates/usb4-ll/src/checker/asym.rs	killed	
+asym-arrival-init	crates/usb4-ll/src/checker/asym.rs	killed	
+arr-burst	crates/usb4-ll/src/checker/arr.rs	killed	
+unexplained survivors: 0

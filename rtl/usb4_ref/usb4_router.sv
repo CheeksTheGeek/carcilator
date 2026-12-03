@@ -14,13 +14,23 @@
 //   10 Notification retransmissions come after 3x the timeout (U4-N2) 11 ROP_CMPLT is not sent after a Router Operation (U4-O1) 12 Hot Plug Events are not alternating: a Hot Plug is repeated (U4-N7)
 //   13 the Sq bit never flips (U4-N8)                               14 a Write Request with a wrong Length is answered with a Write Response (U4-R2)
 //   15 the Lock bit of a Downstream Facing Port is ignored (U4-R4)  16 a new Hot Plug Event is sent while one is pending (U4-N6)  17 Get PCIe Downstream Entry Mapping does not restart at index 0 (U4-O4)
+//   19 the Host Controller Ack bit of the USB3 bandwidth negotiation comes 101 ms after the Request (U4-U5)  20 the Consumed Bandwidth exceeds the Allocated Bandwidth (U4-U8)
+//   21 the Host Controller Ack bit is set without a Request (U4-U6)
+//   27 the DPTX request / enable is not signalled with a DP_BW Notification Packet (U4-G6)  28 DPTX Req is cleared before the Connection Manager set CM Ack (U4-G8)
+//   22 Time Posting is applied at once, before the Host Router Time reached the Post Time (U4-T8)  24 LocalTime after Time Posting is 200 ms too late (U4-T9)
+//   25 PCIE_WAKE is sent although the Enumerated State PCIe Wake bit is 0 (U4-N10)  26 a PCIe Wake event is not signalled with PCIE_WAKE (U4-N11)
+//   18 a Tunneled Packet is sent when PCL - PCC = 0, one packet beyond the credits (credit counter overflow, needs credit limited traffic) (U4-F1)
+// Back pressure: `rx_rdy[a]` of a Protocol Adapter / Host Interface Adapter stream is 1 while at least FREE_RES packet buffers are free and the Adapter holds fewer than PA_MAX packets;
+// a stream starts a packet only while it is 1 (a packet already started is accepted whole).
 `timescale 1ps/1ps
 
 module usb4_router #(
   parameter integer HOST    = 0,
   parameter integer NADP    = 7,                       // Adapters including Control Adapter 0
   parameter integer CLK_PS  = 3200,
-  parameter integer NSLOT   = 24,                      // packet buffers
+  parameter integer NSLOT   = 160,                     // packet buffers (Lane Adapter credits: 2 Lane 0 Adapters x (24 + 4) + Control Packets, the rest is for the Protocol Adapters)
+  parameter integer FREE_RES = 72,                     // free packet buffers kept back from the Protocol Adapter streams (back pressure, `rx_rdy`)
+  parameter integer PA_MAX  = 40,                      // packets one Protocol Adapter may hold
   parameter integer UPSTREAM = 1,
   parameter integer HASDROM = 1,
   parameter integer MAXHOP  = 31,
@@ -41,6 +51,9 @@ module usb4_router #(
   input  wire [NADP-1:0]      link_up,                 // a Router is connected and the Link is in CL0 (Lane 0 Adapters)
   input  wire [NADP-1:0]      rx_v, rx_sop, rx_eop,
   input  wire [NADP*32-1:0]   rx_d,
+  input  wire [15:0]          dptx_i,                  // the DPTX of a DP IN Adapter acts (10.7.2): valid[15], request[14] (else: enable the mode), DP IN Adapter index[12], REQUESTED_BW[7:0]
+  input  wire                 wake_i,                  // a PCIe Wake event from the PCIe device behind the Upstream PCIe Adapter (11.1.4.2)
+  output reg  [NADP-1:0]      rx_rdy,                  // back pressure: a Protocol Adapter stream starts a packet only while its bit is 1 (Lane Adapters: always 1)
   output reg  [NADP-1:0]      tx_v, tx_sop, tx_eop,
   output reg  [NADP*32-1:0]   tx_d,
   output reg  [31:0]          n_fwd, n_ctrl, n_drop, n_grants, n_syncs,
@@ -89,6 +102,15 @@ module usb4_router #(
   reg        efcf [0:NADP*HS-1];
   reg [31:0] drr  [0:NADP*NADP*HS-1];
   reg [63:0] fu_t [0:NADP-1];                          // time of the last Follow-Up Packet of a Downstream Facing Port
+  reg [63:0] lt_off;                                  // LocalTime = simulation time + lt_off (ns), moved by Time Posting (7.6.3)
+  reg        pt_act;                                  // Post Time High was written
+  reg        wake_q, dptx_q;
+  integer    dn, da;
+  reg [79:0] lt80;
+  reg [63:0] sim_ns, hr_ns, ptv;
+  reg        hca_p [0:NADP-1];                         // USB3 Request seen, Ack pending
+  reg [63:0] hca_t [0:NADP-1];
+  reg [31:0] bwc;
   reg [31:0] fu_n [0:NADP-1];
 
   // ingress assembly
@@ -128,6 +150,8 @@ module usb4_router #(
   reg        rop_done;
   reg        stim_a, stim_b;
   integer    i, j, a, h, k, n, e, s;
+  integer    nq, nfree;
+  integer    pa_n [0:NADP-1];
   reg        found;
 
   // ---------------------------------------------------------------------------------------------------------------------------------
@@ -195,6 +219,15 @@ module usb4_router #(
     begin
       d = lim - used;
       window = (d != 0) && (d < 8'd128);
+    end
+  endfunction
+
+  function winp;                                      // the same window for a tunneled packet; defect 18 accepts PCL - PCC = 0 (one packet beyond the credits: credit counter overflow)
+    input [7:0] lim; input [7:0] used;
+    reg [7:0] d;
+    begin
+      d = lim - used;
+      winp = fa(18) ? (d < 8'd128) : window(lim, used);
     end
   endfunction
 
@@ -408,9 +441,20 @@ module usb4_router #(
         rcs[dw] = nw;
         if (dw == 5 && nw[31] && !old[31] && HOST == 0) begin rcs[6] = rcs[6] | 32'h02000000; post_event(1'b0, 8'd33, 8'd2); end
         if (dw == 26 && nw[31] && !old[31]) do_op;
+        if (dw == 52) pt_act = 1;                      // TMU_RTR_CS_25: Time Posting is activated when Post Time High is written
       end else if (cs == 2'd1) begin
         old = acs[aidx(ad, dw)];
         acs[aidx(ad, dw)] = wmerge(old, v, arw[aidx(ad, dw)], awclr[aidx(ad, dw)]);
+        // DP BW Allocation Mode: CM Ack (ADP_DP_CS_2 bit 10) set by the Connection Manager clears DPTX Req (10.7.3 step 4)
+        if (HOST != 0 && kind[ad] == 8 && dw == 11 && acs[aidx(ad, 11)][10] && !old[10]) acs[aidx(ad, 17)] = acs[aidx(ad, 17)] & ~32'h8000_0000;
+        // USB3 bandwidth negotiation (9.1.2, Figure 9-12) of the Host Router's USB3 Gen X Downstream Adapter: the Request bit (ADP_USB3_GX_CS_2 bit 31) starts the Ack, clearing it clears the Ack
+        if (HOST != 0 && kind[ad] == 11 && dw == 11) begin
+          if (acs[aidx(ad, dw)][31] && !old[31]) begin hca_p[ad] = 1; hca_t[ad] = cyc; end
+          if (!acs[aidx(ad, dw)][31] && old[31]) begin
+            hca_p[ad] = 0;
+            if (!fa(21)) acs[aidx(ad, 10)] = acs[aidx(ad, 10)] & ~32'h8000_0000;
+          end
+        end
       end else if (cs == 2'd0) begin
         q = dw / 2;
         if (path_ok(ad, q)) begin
@@ -568,6 +612,11 @@ module usb4_router #(
           else begin
             cw[2] = (fa(9) && cs == 2'd2) ? ({d3[31:13], 13'd1}) : d3;
             if (cs == 2'd2) cw[2][24:19] = ad;
+            // LocalTime (TMU_RTR_CS_1..3): reading the Low DW latches the 80 bit counter (Register Locking Mechanism, 8.2.1.2.1); nanoseconds in bits 79:16
+            if (cs == 2'd2 && addr <= 28 && addr + size > 28) begin
+              lt80 = {16'h0, (cyc * CLK_PS * 65536) / 1000} + {lt_off, 16'h0};
+              rcs[28] = lt80[31:0]; rcs[29] = lt80[63:32]; rcs[30] = {rcs[30][31:16], lt80[79:64]};
+            end
             for (p = 0; p < size; p = p + 1) cw[3 + p] = read_dw(cs, ap, addr + p);
             // R/Clr bits
             if (cs == 2'd1) for (p = 0; p < size; p = p + 1) acs[aidx(ap, addr + p)] = acs[aidx(ap, addr + p)] & ~arclr[aidx(ap, addr + p)];
@@ -695,7 +744,7 @@ module usb4_router #(
               for (r = 0; r < NSLOT; r = r + 1)
                 if (r != q && s_v[r] && s_kind[r] == 2 && s_in[r] == s_in[q] && s_hop[r] == s_hop[q] && s_seq[r] < s_seq[q]) older = 1;
               oh = pe0[6:0];
-              ok = !is_lane(ad) || fa(4) || !pe1[25] || window(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
+              ok = !is_lane(ad) || fa(4) || !pe1[25] || winp(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
               if (!older && ok && pe1[10:8] < bestp) begin bestp = pe1[10:8]; end
             end
           end
@@ -711,7 +760,7 @@ module usb4_router #(
                   for (j = 0; j < NSLOT; j = j + 1)
                     if (j != q && s_v[j] && s_kind[j] == 2 && s_in[j] == s_in[q] && s_hop[j] == s_hop[q] && s_seq[j] < s_seq[q]) older = 1;
                   oh = pe0[6:0];
-                  ok = !is_lane(ad) || fa(4) || !pe1[25] || window(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
+                  ok = !is_lane(ad) || fa(4) || !pe1[25] || winp(epcl[pidx(ad, oh)], epcc[pidx(ad, oh)]);
                   if (!older && ok && bests < 0 && drr[(ad * NADP + s_in[q]) * HS + s_hop[q]] >= (s_len[q] * 4)) bests = q;
                 end
               end
@@ -748,12 +797,15 @@ module usb4_router #(
     for (i = 0; i < NADP * NADP * HS; i = i + 1) drr[i] = 0;
     for (i = 0; i < NADP; i = i + 1) begin eg_b[i] = 0; sta[i] = 0; stn[i] = 0; eg_gap[i] = 0; fu_t[i] = 0; fu_n[i] = 0; end
     for (i = 0; i < 8; i = i + 1) caps[i] = 0;
+    for (i = 0; i < NADP; i = i + 1) begin hca_p[i] = 0; hca_t[i] = 0; end
+    lt_off = 0; pt_act = 0; wake_q = 0; dptx_q = 0;
     // Path 0 of every Lane Adapter: 4 credits
     for (i = 1; i < NADP; i = i + 1) pt0[pidx(i, 0)] = 32'h0000_0000 | (32'd4 << 17);
     stim_a = 0; stim_b = 0;
     enumerated = 0; retry_limit = 0; idx_pcie = 0; evq_n = 0; pn_v = 0; ph_v = 0; sq_cur = 0; cyc = 0; seqc = 1; rr_a = 0; lu_q = 0; hp_last_ev = 0; rop_done = 0;
     n_fwd = 0; n_ctrl = 0; n_drop = 0; n_grants = 0; n_syncs = 0; n_deliv = 0;
-    tx_v = 0; tx_sop = 0; tx_eop = 0; tx_d = 0;
+    tx_v = 0; tx_sop = 0; tx_eop = 0; tx_d = 0; rx_rdy = {NADP{1'b1}};
+    for (i = 0; i < NADP; i = i + 1) pa_n[i] = 0;
     if (HOST) enumerated = 0;
   end
 
@@ -786,6 +838,48 @@ module usb4_router #(
       end
     end
     lu_q = link_up;
+    // ---- Time Posting (7.6.3): when Post Time > 0 and <= the Host Router Time (a Device Router follows simulation time) LocalTime takes the Post Local Time and Post Time clears
+    sim_ns = (cyc * CLK_PS) / 1000;
+    if (pt_act) begin
+      ptv = {rcs[52], rcs[51]};
+      hr_ns = (HOST != 0) ? (sim_ns + lt_off) : sim_ns;
+      if (ptv != 0 && (ptv <= hr_ns || fa(22))) begin
+        lt_off = {rcs[50], rcs[49]} - sim_ns + (fa(24) ? 64'd200000000 : 64'd0);
+        rcs[51] = 0; rcs[52] = 0; pt_act = 0;
+      end
+    end
+    // ---- DP BW Allocation Mode (10.7): the DPTX enables the mode / writes REQUESTED_BW; the DP IN Adapter reflects it in ADP_DP_CS_8 (DPME bit 30, DPTX Req bit 31, Requested BW 7:0) and sends a
+    // DP_BW Notification Packet with its Adapter Number
+    if (HOST != 0 && dptx_i[15] && !dptx_q) begin
+      dn = 0; da = 0;
+      for (a = 1; a < NADP; a = a + 1) if (kind[a] == 8) begin if (dn == dptx_i[12]) da = a; dn = dn + 1; end
+      if (da != 0) begin
+        if (!dptx_i[14]) begin
+          acs[aidx(da, 17)] = acs[aidx(da, 17)] | 32'h4000_0000;
+          if (!fa(27)) post_event(1'b0, 8'd32, da);
+        end else begin
+          acs[aidx(da, 17)] = (acs[aidx(da, 17)] & 32'h4000_0000) | 32'h8000_0000 | dptx_i[7:0];
+          if (!fa(27)) post_event(1'b0, 8'd32, da);
+          if (fa(28)) acs[aidx(da, 17)] = acs[aidx(da, 17)] & ~32'h8000_0000;
+        end
+      end
+    end
+    dptx_q = dptx_i[15];
+    // ---- PCIe Wake in the Enumerated state (11.1.4.2): Enumerated State PCIe Wake (ROUTER_CS_5 bit 4) set and Sleep Ready (ROUTER_CS_6 bit 0) clear
+    if (wake_i && !wake_q && enumerated && HOST == 0 && !fa(26) && (fa(25) || (rcs[5][4] && !rcs[6][0]))) post_event(1'b0, 8'd35, 8'd0);
+    wake_q = wake_i;
+    // ---- the Internal USB3 Host Controller of the Host Router: Ack after the Request (within tSetHCA; defect 19 takes 101 ms), Consumed Bandwidth while the Ack bit is 0: what it needs (up 300,
+    // down 500 units) at most the Allocated Bandwidth (defect 20 does not limit it); defect 21 raises the Ack bit without a Request
+    for (a = 1; a < NADP; a = a + 1) if (HOST != 0 && kind[a] == 11) begin
+      if (hca_p[a] && cyc >= hca_t[a] + (fa(19) ? 101000 : 20) * US) begin hca_p[a] = 0; acs[aidx(a, 10)] = acs[aidx(a, 10)] | 32'h8000_0000; end
+      if (fa(21) && cyc > 5000 * US) acs[aidx(a, 10)] = acs[aidx(a, 10)] | 32'h8000_0000;
+      if (!acs[aidx(a, 10)][31]) begin
+        bwc = 0;
+        bwc[11:0]  = (fa(20) || acs[aidx(a, 11)][11:0] > 300) ? 12'd300 : acs[aidx(a, 11)][11:0];
+        bwc[23:12] = (fa(20) || acs[aidx(a, 11)][23:12] > 500) ? 12'd500 : acs[aidx(a, 11)][23:12];
+        acs[aidx(a, 10)] = bwc;
+      end
+    end
     // ---- ingress assembly
     for (a = 1; a < NADP; a = a + 1) begin
       if (rx_v[a]) begin
@@ -843,6 +937,8 @@ module usb4_router #(
       end else ph_v = 0;
     end
     // ---- egress
+    nq = 0;
+    for (s = 0; s < NSLOT; s = s + 1) if (s_v[s]) nq = nq + 1;
     for (e = 1; e < NADP; e = e + 1) begin
       if (eg_b[e]) begin
         // next DW of the packet in flight
@@ -894,7 +990,7 @@ module usb4_router #(
           tx_v[e] <= 1; tx_sop[e] <= 1; tx_eop[e] <= (eg_n[e] == 1); tx_d[e*32 +: 32] <= eg_w[e*SW];
           eg_i[e] = 1; if (eg_n[e] == 1) eg_b[e] = 0;
         end else begin
-          pick(e);
+          if (nq != 0) pick(e); else begin pick_slot = -1; pick_cls = 0; end
           if (pick_slot >= 0) begin
             s = pick_slot;
             for (j = 0; j < s_len[s]; j = j + 1) eg_w[e*SW + j] = sbuf[s*SW + j];
@@ -923,6 +1019,15 @@ module usb4_router #(
         end
       end
     end
+    // ---- back pressure on the Protocol Adapter and Host Interface streams: a stream may start a packet only while enough packet buffers are free (the buffers the Lane
+    // Adapters were granted credits for are kept back) and the Adapter holds fewer than PA_MAX packets
+    nfree = 0;
+    for (a = 0; a < NADP; a = a + 1) pa_n[a] = 0;
+    for (s = 0; s < NSLOT; s = s + 1) begin
+      if (!s_v[s]) nfree = nfree + 1;
+      else if ((s_kind[s] == 1 || s_kind[s] == 2) && !is_lane(s_in[s])) pa_n[s_in[s]] = pa_n[s_in[s]] + 1;
+    end
+    for (a = 0; a < NADP; a = a + 1) rx_rdy[a] <= is_lane(a) || (nfree >= FREE_RES && pa_n[a] < PA_MAX);
   end
   reg [31:0] pe0_t;
 

@@ -13,6 +13,7 @@ use std::collections::VecDeque;
 pub type Ps = u64;
 pub const US: Ps = 1_000_000;
 pub const MS: Ps = 1_000_000_000;
+pub const NS: Ps = 1_000;
 /// tCredits, tSync, tCPResponse, tCPForward (Tables 5-16, 6-13).
 pub const T_CREDITS: Ps = 200 * US;
 pub const T_SYNC: Ps = 64 * MS;
@@ -102,6 +103,8 @@ pub struct Adapter {
     pub delivered: Vec<(Ps, Tlp)>,
     /// Packets that failed on ingress and why (statistics for tests).
     pub dropped: Vec<&'static str>,
+    /// Lane Adapter: the Link is in a Low Power state (Table 5-11): no periodic Credit Grant or Credit Sync Packets, a Credit Grant only after a dequeue.
+    pub low_power: bool,
 }
 
 /// A pending event that needs an acknowledgement from the connection manager (6.6, 6.8).
@@ -142,6 +145,22 @@ pub struct Router {
     pub retx: u32,
     /// Fault injection: extra delay of every response (for the response timing rule).
     pub fault_response_delay: Ps,
+    /// USB3 bandwidth negotiation (9.1.2): the time the Router takes to set the Host Controller Ack bit after the Connection Manager Request bit, per Adapter the time the Request was set.
+    pub hca_delay: Ps,
+    hca_req: Vec<Option<Ps>>,
+    /// What the Internal USB3 Host Controller would consume (upstream, downstream) in units of the bandwidth fields.
+    pub usb3_demand: (u32, u32),
+    /// Time Posting (7.6.3): the LocalTime counter is the Router's time plus this offset in ns; `post_armed` after the write of Post Time High. Defect `post_early`: the Post Time is
+    /// applied at once, whatever the Host Router Time.
+    pub lt_off: i64,
+    post_armed: bool,
+    pub post_early: bool,
+    /// Defect: the Router never applies a Post Time (U4-T10).
+    pub post_never: bool,
+    pub wake_ignored: bool,
+    pub wake_always: bool,
+    pub dp_bw_silent: bool,
+    pub dp_dr_early: bool,
     pub stats: Stats,
 }
 
@@ -164,7 +183,7 @@ fn mkvec<T: Clone>(v: T) -> Vec<T> {
 impl Adapter {
     fn new(kind: Kind, number: u8, spec: &RouterSpec) -> Adapter {
         let max_in = spec.max_in_hopid;
-        let p = AdpParams { kind, number, max_in_hopid: max_in, max_out_hopid: max_in, total_buffers: spec.buffers, counter_sets: if kind.is_lane() { spec.counter_sets } else { 0 } };
+        let p = AdpParams { kind, number, max_in_hopid: max_in, max_out_hopid: max_in, total_buffers: spec.buffers, counter_sets: if kind.is_lane() { spec.counter_sets } else { 0 }, host: spec.host };
         let cs = adapter_space(&p);
         let mut paths = PathSpace::new(kind, max_in);
         if paths.has_path0 {
@@ -199,6 +218,7 @@ impl Adapter {
             rr: 0,
             delivered: vec![],
             dropped: vec![],
+            low_power: false,
         }
     }
 
@@ -303,6 +323,17 @@ impl Router {
             crc_drops: 0,
             retx: 0,
             fault_response_delay: 0,
+            hca_delay: 20 * US,
+            hca_req: vec![None; n_adp],
+            usb3_demand: (300, 500),
+            lt_off: 0,
+            post_armed: false,
+            post_early: false,
+            post_never: false,
+            wake_ignored: false,
+            wake_always: false,
+            dp_bw_silent: false,
+            dp_dr_early: false,
             stats: Stats::default(),
         };
         r.reset_cs_defaults();
@@ -406,6 +437,53 @@ impl Router {
                 self.disconnect_upstream();
             }
         }
+    }
+
+    /// The Link of Lane Adapter `n` entered (`on`) or left a Low Power state (Table 5-11).
+    pub fn set_low_power(&mut self, n: u8, on: bool, now: Ps) {
+        self.now = now;
+        if let Some(a) = self.adapters.get_mut(n as usize) {
+            a.low_power = on;
+        }
+    }
+
+    /// Host Router Reset (6.10): the Host Router goes to the Uninitialized Plugged state, discards its packets, removes every Path and restores every Configuration Space to its
+    /// defaults, except the Target Link Speed field and the Request RS-FEC Gen 2 / Gen 3 bits, which keep their value.
+    pub fn host_router_reset(&mut self) {
+        let keep: Vec<(usize, u32, u32)> = self
+            .adapters
+            .iter()
+            .filter(|a| a.is_lane0())
+            .map(|a| {
+                let lc = a.lane_cap();
+                let pc = a.port_cap();
+                (a.number as usize, a.cs.peek(lc + lane::CS_1) & 0xf, pc.map_or(0, |p| a.cs.peek(p + port::CS_19) & (port::RS2 | port::RS3)))
+            })
+            .collect();
+        let up_nums: Vec<(u8, bool, bool)> = self.adapters.iter().map(|a| (a.number, a.link_up, a.peer)).collect();
+        let fresh = Router::new(self.spec.clone());
+        let drom = std::mem::take(&mut self.drom);
+        let nvm = std::mem::take(&mut self.nvm);
+        *self = Router { drom, nvm, now: self.now, ..fresh };
+        let now = self.now;
+        for (n, up, peer) in up_nums {
+            self.adapters[n as usize].link_up = up;
+            self.adapters[n as usize].peer = peer;
+            // the Links stay up in this model: the Lane Adapters detect the Router at the far end again (Plugged), the first Credit Grant for HopID 0 follows (5.3.2.1.2). 6.10 also
+            // disconnects each Downstream Facing Port (SBTX low for tDisconnectTx); the Logical Layer Port model has no reconnect, so `usb4-int` does not drive it (README usb4-int)
+            if up && self.adapters[n as usize].is_lane0() {
+                self.adapters[n as usize].link_up = false;
+                self.link_event(n, true, now);
+            }        }
+        for (n, tls, fec) in keep {
+            let a = &mut self.adapters[n];
+            let lc = a.lane_cap();
+            a.cs.regs[lc + lane::CS_1] = (a.cs.regs[lc + lane::CS_1] & !0xf) | tls;
+            if let Some(p) = a.port_cap() {
+                a.cs.regs[p + port::CS_19] = (a.cs.regs[p + port::CS_19] & !(port::RS2 | port::RS3)) | fec;
+            }
+        }
+        self.state = Rstate::UninitPlugged;
     }
 
     /// The Upstream Facing Port is disconnected (6.3.1): remove all Paths, restore the configuration spaces.
@@ -854,9 +932,29 @@ impl Router {
         }
     }
 
+    /// LocalTime in ns with a 16 bit fraction (80 bits): the Router's clock is simulation time, shifted by Time Posting.
+    fn local_time(&self) -> u128 {
+        (((self.now as u128 * 65536) / 1000) as i128 + ((self.lt_off as i128) << 16)) as u128 & ((1u128 << 80) - 1)
+    }
+
+    /// The Host Router Time in ns: the Host Router's own LocalTime; a Device Router follows the Host Router's clock.
+    fn hr_time_ns(&self) -> u64 {
+        if self.spec.host { (self.local_time() >> 16) as u64 } else { self.now / 1000 }
+    }
+
     pub fn read_space(&mut self, cs: Cs, adp_num: u8, dw: usize) -> u32 {
         match cs {
-            Cs::Router => self.cs.read(dw).unwrap_or(0),
+            Cs::Router => {
+                if dw == rtr::TMU_CAP + tmur::LOCAL_LOW {
+                    // Register Locking Mechanism (8.2.1.2.1): reading the Low DW latches the three DWs of the counter
+                    let lt = self.local_time();
+                    let h = rtr::TMU_CAP + tmur::LOCAL_HIGH_TSPI;
+                    self.cs.regs[rtr::TMU_CAP + tmur::LOCAL_LOW] = lt as u32;
+                    self.cs.regs[rtr::TMU_CAP + tmur::LOCAL_MID] = (lt >> 32) as u32;
+                    self.cs.regs[h] = (self.cs.regs[h] & 0xffff_0000) | ((lt >> 64) as u32 & 0xffff);
+                }
+                self.cs.read(dw).unwrap_or(0)
+            }
             Cs::Adapter => self.adapters[adp_num as usize].cs.read(dw).unwrap_or(0),
             Cs::Path => self.adapters[adp_num as usize].paths.read(dw).unwrap_or(0),
             Cs::Counters => self.adapters[adp_num as usize].counters.read(dw).unwrap_or(0),
@@ -912,6 +1010,7 @@ impl Router {
                     self.exec_op();
                 }
             }
+            d if d == rtr::TMU_CAP + tmur::POST_TIME_LOW + 1 => self.post_armed = true,
             _ => {}
         }
     }
@@ -934,10 +1033,67 @@ impl Router {
         }
     }
 
-    fn write_adapter_dw(&mut self, n: u8, dw: usize, v: u32) {
+    /// DP BW Allocation Mode (10.7): the DPTX enabled the mode (DPCD DP_Display_Driver_BW_Allocation_Mode_Enable): ADP_DP_CS_8.DPME is set and a DP_BW Notification Packet follows (10.7.1).
+    pub fn dptx_enable(&mut self, adp: u8) {
+        let c = adp::CAPS + dpa::CS_8;
+        self.adapters[adp as usize].cs.regs[c] |= dpa::DPME;
+        self.notify(ev::DP_BW, adp);
+    }
+
+    /// The DPTX wrote the DPCD REQUESTED_BW register (10.7.3): the DP IN Adapter reflects it in ADP_DP_CS_8, sets DPTX Req and sends a DP_BW Notification Packet. Defects:
+    /// `dp_bw_silent` sends no Notification, `dp_dr_early` clears DPTX Req before the Connection Manager acknowledged.
+    pub fn dptx_request(&mut self, adp: u8, units: u8) {
+        let c = adp::CAPS + dpa::CS_8;
+        let r = &mut self.adapters[adp as usize].cs.regs[c];
+        *r = (*r & dpa::DPME) | dpa::DR | units as u32;
+        if !self.dp_bw_silent {
+            self.notify(ev::DP_BW, adp);
+        }
+        if self.dp_dr_early {
+            self.adapters[adp as usize].cs.regs[c] &= !dpa::DR;
+        }
+    }
+
+    /// Bandwidth registers written by the Connection Manager: DP IN Adapter CM Ack (10.7.3), and the USB3 bandwidth negotiation (9.1.2, Figure 9-12) of a Host Router's USB3 Gen X
+    /// Downstream Adapter: the Request bit starts the Router's Ack, clearing it clears the Ack and the Internal Host Controller consumes what the Allocated Bandwidth leaves it.
+    fn bw_hook(&mut self, n: u8, dw: usize, old: u32) {
+        if matches!(self.adapters[n as usize].kind, Kind::DpIn) && dw == adp::CAPS + dpa::CS_2 {
+            // the Connection Manager acknowledged the bandwidth allocation: the DP IN Adapter clears DPTX Req (10.7.3 step 4)
+            let new = self.adapters[n as usize].cs.regs[dw];
+            if new & dpa::ACK != 0 && old & dpa::ACK == 0 {
+                self.adapters[n as usize].cs.regs[adp::CAPS + dpa::CS_8] &= !dpa::DR;
+            }
+        }
+        if !self.spec.host || !matches!(self.adapters[n as usize].kind, Kind::Usb3GxDown) || dw != adp::CAPS + usb3::CS_2 {
+            return;
+        }
+        let new = self.adapters[n as usize].cs.regs[dw];
+        if new & usb3::CMR != 0 && old & usb3::CMR == 0 {
+            self.hca_req[n as usize] = Some(self.now);
+        }
+        if new & usb3::CMR == 0 && old & usb3::CMR != 0 {
+            self.hca_req[n as usize] = None;
+            self.adapters[n as usize].cs.regs[adp::CAPS + usb3::CS_1] &= !usb3::HCA;
+            self.usb3_consume(n);
+        }
+    }
+
+    /// The Internal USB3 Host Controller updates the Consumed Bandwidth fields while the Ack bit is 0: what it needs, at most what is allocated (9.1.2).
+    fn usb3_consume(&mut self, n: u8) {
+        let (du, dd) = self.usb3_demand;
         let a = &mut self.adapters[n as usize];
-        let old = a.cs.write(dw, v);
+        let al = a.cs.regs[adp::CAPS + usb3::CS_2];
+        let c = &mut a.cs.regs[adp::CAPS + usb3::CS_1];
+        if *c & usb3::HCA == 0 {
+            *c = (du.min(al & 0xfff)) | (dd.min((al >> 12) & 0xfff) << 12);
+        }
+    }
+
+    fn write_adapter_dw(&mut self, n: u8, dw: usize, v: u32) {
+        let old = self.adapters[n as usize].cs.write(dw, v);
         let Some(old) = old else { return };
+        self.bw_hook(n, dw, old);
+        let a = &mut self.adapters[n as usize];
         if a.kind.is_lane() && a.is_lane0() {
             let pc = a.port_cap().unwrap();
             if dw == pc + port::CS_19 && old & port::DPR == 0 && a.cs.regs[dw] & port::DPR != 0 {
@@ -1010,6 +1166,16 @@ impl Router {
 
     // ---- notifications and hot plug ---------------------------------------------------------------------------------
 
+    /// A PCIe Wake event from the PCIe device behind the Upstream PCIe Adapter (11.1.4.2): a Router in the Enumerated state with the Enumerated State PCIe Wake bit set and Sleep Ready
+    /// clear sends a PCIE_WAKE Notification Packet. Defects: `wake_ignored` never sends it, `wake_always` sends it whatever the bits say.
+    pub fn pcie_wake(&mut self) {
+        let en = self.cs.regs[rtr::CS_5] & 0x10 != 0;
+        let ready = self.cs.regs[rtr::CS_6] & rtr::SLPR != 0;
+        if self.state == Rstate::Enumerated && !self.spec.host && !self.wake_ignored && ((en && !ready) || self.wake_always) {
+            self.notify(ev::PCIE_WAKE, 0);
+        }
+    }
+
     /// Send a Notification Packet upstream (6.5); events that need an acknowledgement wait for their turn (6.6).
     pub fn notify(&mut self, code: u8, info: u8) {
         let up = self.upstream;
@@ -1043,6 +1209,32 @@ impl Router {
     /// Time-driven work: retransmission, credit grants, credit sync. Call regularly (the model is correct for any call rate up to the periods used).
     pub fn tick(&mut self, now: Ps) {
         self.now = now;
+        if self.post_armed {
+            // Time Posting (7.6.3): when Post Time > 0 and <= the Nanoseconds field of the Host Router Time, LocalTime takes the Post Local Time and Post Time clears
+            let c = rtr::TMU_CAP + tmur::POST_TIME_LOW;
+            let pt = ((self.cs.regs[c + 1] as u64) << 32) | self.cs.regs[c] as u64;
+            if pt > 0 && !self.post_never && (pt <= self.hr_time_ns() || self.post_early) {
+                let local = (((self.cs.regs[rtr::TMU_CAP + tmur::POST_LOCAL_LOW + 1] as u64) << 32) | self.cs.regs[rtr::TMU_CAP + tmur::POST_LOCAL_LOW] as u64) as i64;
+                self.lt_off = local.wrapping_sub((now / 1000) as i64);
+                self.cs.regs[c] = 0;
+                self.cs.regs[c + 1] = 0;
+                self.post_armed = false;
+            }
+        }
+        if self.spec.host {
+            for n in 1..self.adapters.len() {
+                if !matches!(self.adapters[n].kind, Kind::Usb3GxDown) {
+                    continue;
+                }
+                if let Some(t0) = self.hca_req[n]
+                    && now >= t0 + self.hca_delay
+                {
+                    self.hca_req[n] = None;
+                    self.adapters[n].cs.regs[adp::CAPS + usb3::CS_1] |= usb3::HCA;
+                }
+                self.usb3_consume(n as u8);
+            }
+        }
         let timeout = self.notif_timeout_ps().max(MS);
         let up = self.upstream as usize;
         // pending events (one Hot Plug and one acknowledged Notification at a time)
@@ -1104,13 +1296,13 @@ impl Router {
                 if !ifc {
                     continue;
                 }
-                if a.grant_due[h] || now >= a.last_grant[h] + GRANT_PERIOD {
+                if a.grant_due[h] || (!a.low_power && now >= a.last_grant[h] + GRANT_PERIOD) {
                     recs.push(GrantRec::path(h as u8, a.pca[h]));
                     a.grant_due[h] = false;
                     a.last_grant[h] = now;
                 }
             }
-            if a.paths.entries.iter().any(|p| p.valid && p.ise) && (a.shared_due || now >= a.last_grant[127].max(a.last_shared_sync) + GRANT_PERIOD) {
+            if a.paths.entries.iter().any(|p| p.valid && p.ise) && (a.shared_due || (!a.low_power && now >= a.last_grant[127].max(a.last_shared_sync) + GRANT_PERIOD)) {
                 recs.push(GrantRec::shared(a.sca));
                 a.shared_due = false;
             }
@@ -1120,7 +1312,7 @@ impl Router {
             }
         }
         for ai in 0..n_adp {
-            if !self.adapters[ai].kind.is_lane() || !self.adapters[ai].link_up {
+            if !self.adapters[ai].kind.is_lane() || !self.adapters[ai].link_up || self.adapters[ai].low_power {
                 continue;
             }
             let mut syncs = vec![];
@@ -1283,6 +1475,32 @@ impl Router {
                 }
             }
         }
+    }
+
+    /// Egress credit state of Lane Adapter `e` for the Path with egress HopID `h` (a diagnostic): (limit, count, window open, flow control on).
+    pub fn credit_dbg(&self, e: u8, h: u8) -> (u8, u8, bool, bool) {
+        let a = &self.adapters[e as usize];
+        let (efc, _) = self.egress_flow(e, h);
+        (a.pcl[h as usize], a.pcc[h as usize], tlp::credit_window_open(a.pcl[h as usize], a.pcc[h as usize]), efc)
+    }
+
+    /// What is queued where (a diagnostic): (adapter, queue name, HopID, packets).
+    pub fn queued(&self) -> Vec<(u8, &'static str, usize, usize)> {
+        let mut v = vec![];
+        for a in &self.adapters {
+            if !a.lm_q.is_empty() {
+                v.push((a.number, "lm", 0, a.lm_q.len()));
+            }
+            if !a.ctrl_q.is_empty() {
+                v.push((a.number, "ctrl", 0, a.ctrl_q.len()));
+            }
+            for (h, q) in a.inq.iter().enumerate() {
+                if !q.is_empty() {
+                    v.push((a.number, "in", h, q.len()));
+                }
+            }
+        }
+        v
     }
 
     /// Does any Adapter still hold packets for transmission?

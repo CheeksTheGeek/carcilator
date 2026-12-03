@@ -103,6 +103,8 @@ pub struct RouterPort<'a> {
     pub router: &'a mut Router,
     pub adapter: u8,
     pub requests: Vec<LowerRequest>,
+    /// The Router has asked the Logical Layer not to enter CL1 / CL2 (a Transport Layer Packet is queued, 4.2.1.6.3): what was last sent as `ObjectClx`.
+    pub objecting: bool,
 }
 
 impl TransportPort for RouterPort<'_> {
@@ -123,11 +125,19 @@ impl TransportPort for RouterPort<'_> {
         match ev {
             LinkEvent::Cl0(_) => self.router.link_event(self.adapter, true, now),
             LinkEvent::Unplug | LinkEvent::State(LinkState::Inactive) => self.router.link_event(self.adapter, false, now),
+            LinkEvent::State(LinkState::LowPower(_)) => self.router.set_low_power(self.adapter, true, now),
+            LinkEvent::State(LinkState::Active) => self.router.set_low_power(self.adapter, false, now),
             _ => {}
         }
     }
 
     fn lower_request(&mut self) -> Option<LowerRequest> {
+        // an Adapter that holds a packet objects to a Low Power state until it is sent (4.2.1.6.3, note after the request rules)
+        let busy = !self.router.idle();
+        if busy != self.objecting {
+            self.objecting = busy;
+            self.requests.push(LowerRequest::ObjectClx(busy));
+        }
         if self.requests.is_empty() { None } else { Some(self.requests.remove(0)) }
     }
 

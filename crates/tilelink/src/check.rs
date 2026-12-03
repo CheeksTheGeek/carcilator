@@ -75,7 +75,7 @@ const TABLE: &[(Rule, &str, &str)] = &[
     (Rule::BSizeRange, "B-1", "TL 5.3, 8.3.3"),
     (Rule::BParam, "B-2", "TL 8.3.3, 8.3.4"),
     (Rule::BAlign, "B-3", "TL 4.6, 8.3.3"),
-    (Rule::BMask, "B-4", "TL 4.6, 8.3.3"),
+    (Rule::BMask, "B-4", "TL 4.6, 8.3.3, 8.4"),
     (Rule::BProbeInflight, "B-5", "TL 5.4"),
     (Rule::BCorruptReserved, "B-6", "TL 8.3.3, 8.3.4"),
     (Rule::COpcode, "C-1", "TL 5.2 Table 5.3, 8.2"),

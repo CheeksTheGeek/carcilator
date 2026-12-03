@@ -30,7 +30,6 @@ pub struct RniCfg {
 struct ROp {
     op: u8,
     line: usize,
-    txn: u16,
     flit: Flit,
     store: Option<(u8, Line)>,
     dbid: Option<u16>,
@@ -48,7 +47,6 @@ pub struct ChiRni {
     rng: Rng,
     pub out: LinkOut,
     ep: Ep,
-    cyc: u64,
     op: Option<ROp>,
     txn_ctr: u16,
     grants: [u32; 16],
@@ -87,7 +85,6 @@ impl ChiRni {
                 }
                 e
             },
-            cyc: 0,
             op: None,
             txn_ctr: 0,
             grants: [0; 16],
@@ -156,7 +153,7 @@ impl ChiRni {
             flit.addr += if mask & 0xF0 != 0 { 0x20 } else { 0 };
         }
         self.ep.send(flit.clone());
-        self.op = Some(ROp { op, line, txn, flit, store, dbid: None, dbid_src: HN, comp: false, wdata_sent: false, beats: 0, data: [0; 8], xd: [0; 8], retry: None });
+        self.op = Some(ROp { op, line, flit, store, dbid: None, dbid_src: HN, comp: false, wdata_sent: false, beats: 0, data: [0; 8], xd: [0; 8], retry: None });
     }
 
     fn issue(&mut self) {
@@ -301,7 +298,6 @@ impl ChiRni {
             *self = ChiRni::new(cfg);
             return;
         }
-        self.cyc += 1;
         self.ep.clock(inp, self.deact);
         // receive
         if let Some(f) = self.ep.pop(Ch::Rsp) {
@@ -321,7 +317,6 @@ impl ChiRni {
                 self.txn_ctr = (txn + 1) & 0x3FF;
                 let o = self.op.as_mut().unwrap();
                 o.retry = None;
-                o.txn = txn;
                 o.flit.txn = txn;
                 o.flit.allow_retry = false;
                 o.flit.pcrd = p;

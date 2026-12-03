@@ -13,7 +13,7 @@ Rule IDs are those of `rules.md`; evidence names the negative-test gate (`tests/
 | 14.2 | Starting Configuration/Topology (Common for All Tests) | partial |  | run_all.sh | SHDA (single host, direct attached) is the topology of every run; one switch-attached topology (SHSW) runs in tests/switch.rs |
 | 14.2.1 | Test Topologies | partial |  | run_all.sh | SHDA (single host, direct attached) is the topology of every run; one switch-attached topology (SHSW) runs in tests/switch.rs |
 | 14.2.1.1 | Single Host, Direct Attached SLD EP (SHDA) | covered |  | run_all.sh rr68 rr256 rrl256, m68 s256 l256 | Single Host, Direct Attached SLD EP is the topology of the runs |
-| 14.2.1.2 | Single Host, Switch Attached SLD EP (SHSW) | partial | CXL-SW1 CXL-SW2 CXL-SW3 | tests/switch.rs | Single Host, Switch Attached SLD EP: the host-side checkers of three full-port links around one single-level switch; CXL.io enumeration through the switch is not modelled |
+| 14.2.1.2 | Single Host, Switch Attached SLD EP (SHSW) | partial | CXL-SW1 CXL-SW2 CXL-SW3 CXL-SW4 | run_all.sh sw (FAIL:CXL-SW1..SW4) | Single Host, Switch Attached SLD EP: the host-side checkers of three full-port links around one single-level switch; CXL.io enumeration through the switch (bus numbers, IDs, the DVSEC) under Carcilator |
 | 14.2.1.3 | Single Host, Fabric Managed, | partial |  | run_all.sh | SHDA (single host, direct attached) is the topology of every run; one switch-attached topology (SHSW) runs in tests/switch.rs |
 | 14.2.1.4 | Dual Host, Fabric Managed, | partial |  | run_all.sh | SHDA (single host, direct attached) is the topology of every run; one switch-attached topology (SHSW) runs in tests/switch.rs |
 | 14.2.1.5 | Dual Host, Fabric Managed, | partial |  | run_all.sh | SHDA (single host, direct attached) is the topology of every run; one switch-attached topology (SHSW) runs in tests/switch.rs |
@@ -53,7 +53,7 @@ Rule IDs are those of `rules.md`; evidence names the negative-test gate (`tests/
 | 14.6.1 | Tests Applicable to 68B Flit Mode | covered | CXL-FL12 CXL-FL13 | run_all.sh rr68 (FAIL:CXL-FL12) | tests applicable to 68B flit mode |
 | 14.6.1.1 | Protocol ID Checks | covered | CXL-FL12 | run_all.sh rr68 (FAIL:CXL-FL12) | Protocol ID checks |
 | 14.6.1.2 | NULL Flit | covered | CXL-FL13 | tests/negatives.rs NullFlit | NULL flit |
-| 14.6.1.3 | EDS Token | partial | CXL-FL12 | tests/negatives.rs ProtocolId | EDS token: the EDS Protocol IDs are accepted; the token itself belongs to IDE (not modelled) |
+| 14.6.1.3 | EDS Token | partial | CXL-FL12 | tests/negatives.rs ProtocolId | EDS token: the EDS Protocol IDs are accepted; the PCIe EDS framing token of the CXL.io stream is parsed (CXL-DL1) |
 | 14.6.1.4 | Correctable Protocol ID Error | partial | CXL-FL12 | tests/negatives.rs ProtocolId | correctable Protocol ID error: single-bit Protocol ID correction is a physical layer function (the 8-bit encoding is replicated) |
 | 14.6.1.5 | Uncorrectable Protocol ID Error | covered | CXL-FL12 | tests/negatives.rs ProtocolId | uncorrectable Protocol ID error |
 | 14.6.1.6 | Unexpected Protocol ID | covered | CXL-FL12 | tests/negatives.rs ProtocolId | unexpected Protocol ID |
@@ -73,12 +73,12 @@ Rule IDs are those of `rules.md`; evidence names the negative-test gate (`tests/
 | 14.6.11 | Link Initialization in Standard 256B Flit Mode | covered | CXL-FB17 CXL-FB10 CXL-XF1 CXL-XF2 | run_all.sh rr256 s256 | link initialization in standard 256B flit mode |
 | 14.6.12 | Link Initialization in Latency-Optimized 256B Flit Mode | covered | CXL-FB10 CXL-FB17 CXL-XF11 | run_all.sh rrl256 l256 | link initialization in latency-optimized 256B flit mode |
 | 14.6.13 | Sync Header Bypass (If Applicable) | covered | CXL-FB12 CXL-FB20 | tests/negatives.rs | Sync Header bypass |
-| 14.7 | Switch Tests | partial | CXL-SW1 CXL-SW2 CXL-SW3 | tests/switch.rs | a single-level HBR switch model (vPPB binding, HDM Target List routing, CXL-SW1..SW3) with a two-device topology over three full ports: tests/switch.rs |
+| 14.7 | Switch Tests | partial | CXL-SW1 CXL-SW2 CXL-SW3 CXL-SW4 | tests/switch.rs, run_all.sh sw | a single-level HBR switch model (vPPB binding, HDM Target List routing, CXL-SW1..SW4) with a two-device topology over three full ports, CXL.io enumeration through the switch by bus number: tests/switch.rs, run_all.sh sw |
 | 14.7.1 | Introduction to Switch Types | oos |  |  | the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled |
 | 14.7.2 | Compliance Testing | oos |  |  | the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled |
 | 14.7.2.1 | HBR Switch Assumptions | oos |  |  | the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled |
 | 14.7.2.2 | PBR Switch Assumptions | oos |  |  | the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled |
-| 14.7.3 | Unmanaged HBR Switch | partial | CXL-SW1 CXL-SW2 CXL-SW3 | tests/switch.rs | unmanaged HBR switch: CXL.mem routing by the HDM decoder of the Upstream Port and port binding; configuration through bridge headers is not modelled |
+| 14.7.3 | Unmanaged HBR Switch | partial | CXL-SW1 CXL-SW2 CXL-SW3 CXL-SW4 | tests/switch.rs, run_all.sh sw | unmanaged HBR switch: CXL.mem routing by the HDM decoder of the Upstream Port, port binding, configuration routing by bus number through the bridge headers (memory windows and the HDM programming by memory TLPs are not modelled) |
 | 14.7.4 | Reset Propagation | oos |  |  | the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled |
 | 14.7.4.1 | Host PERST# Propagation | oos |  |  | the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled |
 | 14.7.4.2 | LTSSM Hot Reset | oos |  |  | the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled |

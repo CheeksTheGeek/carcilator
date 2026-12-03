@@ -72,6 +72,7 @@ impl LinkSpec {
         LinkSpec { gen4: true, ..LinkSpec::gen3() }
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     fn cfg(&self, dfp: bool) -> Cfg {
         let mut c = Cfg::default();
         c.dfp = dfp;
@@ -304,10 +305,10 @@ impl LlEnd {
             self.port.tl_busy_until = t + self.idle_ps;
         }
         self.rx_active = false;
-        if st == LinkState::Active {
-            if let Some(s) = self.saved_exit.take() {
-                self.port.cfg.clx_exit_delay = s;
-            }
+        if st == LinkState::Active
+            && let Some(s) = self.saved_exit.take()
+        {
+            self.port.cfg.clx_exit_delay = s;
         }
         let off = self.up && st == LinkState::LowPower && !self.port.lane[0].tx_on;
         if off != self.tx_off {

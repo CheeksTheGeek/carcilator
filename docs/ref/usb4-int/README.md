@@ -33,6 +33,9 @@ CL1 / CL2 with nothing pending are not stepped (the 500 ms and 10 s runs): a Tra
   `RouterPort` forwards the Link state; a Router that holds a packet objects to CL1 / CL2 (`LowerRequest::ObjectClx`); a queued packet wakes the Link (Table 5-11: Tunneled and Control
   Packets trigger the transition to Active even when they wait for credits).
 * Host Router Reset kept the Links up but lost the Plugged / Router Detected bits and the first Credit Grant: the Router now detects the far end again (`link_event`), as after a plug.
+  6.10 also disconnects each Downstream Facing Port (SBTX low for tDisconnectTx) and the Device Routers behind it are reset with their Upstream Facing Port. NOT done: `Port::disconnect`
+  leaves the Port in `Phase::Disconnecting` for good (no reconnect), and the Link checker has no notion of an intended Disconnect (its sideband rules report it), so the Link is not
+  retrained, the credit counters of the two ends are out of step afterwards and the Domain is not enumerated again in the `hrr` run. This is an open gap of the Logical Layer model.
 * Transport Layer checker: U4-F3 counts while the Link is Active (restarts when it is Active again), a Credit Grant for a Path that was just torn down starts no obligation (the egress
   Adapter drops it, 5.3.2.1.3); tests `crates/usb4/tests/boundary_lp.rs`, `router_lp.rs`.
 * Logical Layer Port: CL0s on a bonded RS-FEC Gen 2 / Gen 3 Link sends an undefined Ordered Set on Lane 1 in its ACK / NACK while Transport Layer data is in flight (the Carcilator CL0s
@@ -45,8 +48,8 @@ CL1 / CL2 with nothing pending are not stepped (the 500 ms and 10 s runs): a Tra
 
 `tools/usb4-int/run_all.sh` builds one Carcilator testbench per configuration (`rtl/usb4_int/tb_usb4_int.sv`, foreign module `usb4_int_carc::Usb4IntEnv`) and runs: `long3` / `long4` (the four Router
 scenario over Gen 3 RS-FEC / Gen 4 PAM3: PCIe, two DP, USB3 tunnels, Time Posting, TMU, DP BW), `short3` / `short4`, `clx3` / `clx4` (CL1 / CL2, CL0s at Gen 4, Wake under traffic),
-`idom` (Inter-Domain handshake of two Host Routers across a Link: UUID and Properties Block both ways, Inter-Domain Service specification 2, 4), `hrr` (Host Router Reset of the
-full tHRReset = 500 ms, then enumeration again over the same Link), `post` (Time Posting 10 s ahead over a Link that sleeps). Fault runs: a traffic defect (U4-X1, U4-U2, U4-U3, U4-G2),
+`idom` (Inter-Domain handshake of two Host Routers across a Link: UUID and Properties Block both ways, Inter-Domain Service specification 2, 4), `hrr` (Host Router Reset with the
+full tHRReset = 500 ms: the Router is Uninitialized Plugged afterwards; the Link stays up, see section 2), `post` (Time Posting 10 s ahead over a Link that sleeps). Fault runs: a traffic defect (U4-X1, U4-U2, U4-U3, U4-G2),
 a Host Interface defect (U4-I10 at 500 ms), a Router that never applies a Post Time (U4-T10 at 2 s after the 10 s), an Inter-Domain response with the wrong Sequence Number (U4-S2). A fault
 run counts only when exactly its own rule ID is listed. `sweep` runs the seeds. The rules of the Transport Layer (`U4-*`) and of the Logical Layer (`U4L-*`) are both listed in the RULES line.
 

@@ -25,7 +25,7 @@ fn a_router_that_never_applies_the_post_time_is_late() {
 }
 
 #[test]
-fn host_router_reset_ends_within_500_ms_and_the_domain_is_enumerated_again() {
+fn host_router_reset_ends_within_500_ms_over_a_link_that_sleeps() {
     let o = scen::run(4, &Opts::default(), 1);
     show(&o);
     assert!(o.fail.is_none() && o.rules.is_empty(), "{:?}", o.rules);

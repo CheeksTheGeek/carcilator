@@ -497,7 +497,7 @@ impl Env for IntEnv {
                 return false;
             }
             self.tick();
-            if std::env::var("U4I_TRACE").is_ok() && self.net.d.now % (2 * MS) == 0 {
+            if std::env::var("U4I_TRACE").is_ok() && self.net.d.now.is_multiple_of(2 * MS) {
                 eprintln!("[{} us] waiting for traffic {id}: {} viol {} {} dropped: {} {:?} {}", self.net.d.now / US, self.traffic.counters(), self.chk.viol.len(), self.traffic.status(), self.dropped(), self.chk.viol.iter().take(3).map(|v| format!("{} {}", v.rule.id(), v.msg)).collect::<Vec<_>>(), self.links_dbg());
             }
         }

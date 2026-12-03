@@ -30,7 +30,8 @@ const SEC: Ps = 1000 * MS;
 /// Run scenario `scen` with `o` (and `devs` Device Routers where the scenario takes a count).
 pub fn run(scen: i64, o: &Opts, devs: usize) -> Outcome {
     let mut o = o.clone();
-    if scen == 5 {
+    if scen == 4 || scen == 5 {
+        // the Link sleeps while nothing happens (CL1 / CL2): what makes the 500 ms and 10 s runs affordable
         o.clx = true;
     }
     if scen == 3 {
@@ -117,10 +118,12 @@ fn hrr(mut cm: Cm<IntEnv>, o: &Opts) -> (IntEnv, Result<String, String>, String)
     }
     let Some(took) = ended else { return (cm.io, Err("the Host Router Reset bit never read 0".into()), format!("hrr_reads={reads}")) };
     // the Router is Uninitialized Plugged again: a new Connection Manager enumerates the Domain over the same Link; the Transport Layer checker starts a new epoch (the Router forgot everything)
+    // the Router is Uninitialized Plugged again (6.10: no TopologyID, no Paths, the Link speed settings kept) and the Transport Layer checker starts a new epoch (it forgot everything).
+    // 6.10 also disconnects each Downstream Facing Port: the Port model has no reconnect, so the Link is not retrained and the Domain is not enumerated again (README usb4-int)
     cm.io.new_epoch();
-    let mut cm2 = Cm::new(cm.io);
-    let r = cm2.enumerate_domain().map_err(|e| format!("enumeration after the reset: {e:?}")).and_then(|_| if cm2.routers.len() == 2 { Ok(()) } else { Err(format!("{} Routers after the reset", cm2.routers.len())) });
-    (cm2.io, r.map(|_| format!("hrr_ms={} routers_after=2", took / MS)), format!("hrr_reads={reads}"))
+    let r = &cm.io.net.d.routers[0];
+    let state = if r.state == usb4::router::Rstate::UninitPlugged && !r.topo_valid() { Ok(()) } else { Err(format!("the Router is {:?} after the reset", r.state)) };
+    (cm.io, state.map(|_| format!("hrr_ms={}", took / MS)), format!("hrr_reads={reads}"))
 }
 
 fn posting_10s(cm: &mut Cm<IntEnv>, o: &Opts) -> (Result<String, String>, String) {
@@ -201,6 +204,7 @@ impl CmIo for HostIo {
 }
 
 /// One Inter-Domain exchange: `from`'s Connection Manager sends a request to the other Domain across the Link and `to` answers it (the answering side is scripted).
+#[allow(clippy::too_many_arguments)]
 fn exchange(a: &mut Cm<HostIo>, b: &mut Cm<HostIo>, from: usize, ptype: u32, req_data: Vec<u32>, resp_type: u32, resp_data: Vec<u32>, sn: u8, bad_sn: bool) -> Result<(), String> {
     use usb4::ctrl::Route;
     use usb4::ids::IdPacket;

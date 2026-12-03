@@ -469,12 +469,12 @@ impl Router {
         for (n, up, peer) in up_nums {
             self.adapters[n as usize].link_up = up;
             self.adapters[n as usize].peer = peer;
-            // the Links stay up: the Lane Adapters detect the Router at the far end again (Plugged), the first Credit Grant for HopID 0 follows (5.3.2.1.2)
+            // the Links stay up in this model: the Lane Adapters detect the Router at the far end again (Plugged), the first Credit Grant for HopID 0 follows (5.3.2.1.2). 6.10 also
+            // disconnects each Downstream Facing Port (SBTX low for tDisconnectTx); the Logical Layer Port model has no reconnect, so `usb4-int` does not drive it (README usb4-int)
             if up && self.adapters[n as usize].is_lane0() {
                 self.adapters[n as usize].link_up = false;
                 self.link_event(n, true, now);
-            }
-        }
+            }        }
         for (n, tls, fec) in keep {
             let a = &mut self.adapters[n];
             let lc = a.lane_cap();

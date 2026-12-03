@@ -14,12 +14,14 @@
 //! then `$finish`.
 
 pub mod common;
+pub mod lf;
 pub mod link;
 pub mod mdio;
 pub mod nic;
 pub mod pcs;
 pub mod xmii;
 
+pub use lf::EthLfMon;
 pub use link::EthXgmiiLink;
 pub use mdio::{EthMdioMon, EthMdioPhy};
 pub use nic::EthNicPartner;

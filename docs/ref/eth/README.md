@@ -61,7 +61,7 @@ X / Z on a monitored pin after the interface left reset is rule ETH-U1 and the v
   counts, 46.2.1), DIC = max(0, DIC + 12 - IFG) must stay at most 3 (ETH-X7); a receiving RS accepts a gap of 5 octets (ETH-X8). The reference RS implements both alignment methods
   (always insert idles, or DIC). **Link fault signalling** (46.3.4, Figure 46-11) is the `LinkFaultFsm` (four same-type sequence sets set link_fault, 128 columns without a fault sequence
   clear it) with the transmit response rules ETH-X9 (Local Fault: continuous Remote Fault sets) and ETH-X10 (Remote Fault / Link Interruption: idles only), after a reaction window of 8
-  transfers (defined here: the specification gives none); these two are covered by unit tests only, not by a Carcilator run.
+  transfers (defined here: the specification gives none); the Carcilator runs `lf`, `lf127`, `lf128` (rtl/eth_ref/tb_lf.sv, eth_rs_lf.sv, crate eth-carc `EthLfMon`) drive Local Fault, Remote Fault and Link Interruption windows into a reference RS and catch +FAULT=70 as ETH-X9 and 71 / 72 as ETH-X10; GAPT = 127 transfers keeps link_fault, 128 clears it (46.3.4 the 128-column limit).
 * **GMII** (Clause 35, full duplex): Table 35-8 gives tPERIOD 7.50 .. 8.50 ns (ETH-G1), fFREQ 125 MHz +- 100 ppm (ETH-G2: judged on a window of 256 periods so a ps-resolution clock
   can express 100 ppm), tHIGH / tLOW 2.50 ns (G3), tSETUP 2.50 ns (G4), tHOLD 0.50 ns (G5). TX_ER with TX_EN low is never used: the reserved codes, LPI (EEE) and carrier extend
   (half duplex) are all out of scope (ETH-G6, defined here).
@@ -163,7 +163,7 @@ pattern ok`) and was echoed back (`echoed #1: 1028 octets`).
 
 * **Catalogue**: `docs/ref/eth/rules.md` is generated from the rule enums (`ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue`) and gated; every rule has a negative in `crates/eth/tests/*.rs`
   (the per-layer files iterate `ALL` of their enum with an exhaustive match) and, where the SystemVerilog reference can break it, a fault run in `tools/eth/run_all.sh` that must fail with exactly that
-  rule id (a timeout never counts). Link fault signalling (ETH-X9, X10), the receive-side gap of a Carcilator link that judges a transmitter (X8 with RXB) and the 1 ps / window limits of PTP are
+  rule id (a timeout never counts). The receive-side gap of a Carcilator link that judges a transmitter (X8 with RXB) and the 1 ps / window limits of PTP are
   covered by the unit tests; `ETH-U1` (X on a pin) by `link +FAULT=30` and the unit tests.
 * **Mutation** (`tools/eth/mutate.sh`, `crates/eth/src/mutation.rs`, results `docs/ref/eth/mutation-results/mutation.tsv`): every numeric limit read through `lim()` is moved by +1 and -1 and every
   rule is switched off, one mutant at a time, each under `prlimit --as=8589934592 -- timeout 600`, against every test binary of the crate. 154 mutants: 151 killed, 0 survived, 3 not applicable. The

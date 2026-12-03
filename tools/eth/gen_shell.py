@@ -19,6 +19,8 @@ MODULES = {
     'eth_xgmii_link': ('EthXgmiiLink', 'clk',
         {'FRAMES_A': 1, 'FRAMES_B': 1, 'MAXSZ': 2, 'RXB': 0, 'PTP': 0, 'COOL': 400},
         [('input', 'clk', 1), ('input', 'ext_done', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_lf_mon': ('EthLfMon', 'clk', {'COOL': 100},
+        [('input', 'clk', 1), ('input', 'rx_d', 64), ('input', 'rx_c', 8), ('input', 'tx_d', 64), ('input', 'tx_c', 8), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
     'eth_gmii_mon': ('EthGmiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40, 'PTP': 0},
         [('input', 'clk', 1), ('input', 'en', 1), ('input', 'er', 1), ('input', 'd', 8), ('output', 'viol', 32), ('output', 'done', 1)]),
     'eth_mii_mon': ('EthMiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40, 'RATE': 100, 'SIDE': 0, 'PTP': 0},

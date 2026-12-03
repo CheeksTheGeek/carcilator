@@ -59,3 +59,14 @@ TD 5.102 Minimum Headers Gap (`tests/gap.rs`, Gen 3 Symmetric and single lane, m
 with reasons: 5.103, 5.104, 5.105 (connector level timing: the Port's interface is byte level, so tCGtoPkt / tPktFwd cannot be measured at the connector), 7.044 / 7.045 (two single-lane
 Links between the same two Routers: the Router model has one Link per Lane 0 Adapter). The TMU accuracy requirements of 7.5 (tHiAccuracy 2 ns, tLowAccuracy 4 ns) are not covered: the Port
 sends no Time Sync Notification Ordered Set and its line grid is 6.6 ns (Gen 3) / 1.094 ns (Gen 4).
+
+## 5. Gates on the final tree
+
+`cargo test --workspace --release` and `cargo clippy --workspace --all-targets -- -D warnings` (the workspace test ran before the last three small commits; `tools/usb4/test.sh`, `tools/usb4-ll/test.sh`,
+`tools/usb4-int/test.sh` (cargo test, clippy of the crate and of the out-of-workspace Carcilator crate) ran on the final tree). Carcilator: `tools/usb4/run_all.sh` 120 runs, `tools/usb4-ll/run_all.sh` in
+three partitions (37 + 36 + 48 runs, the asymmetric configurations rerun on the final checker: 16 runs) and its seed sweep (240 + 240 + the third partition), `tools/usb4-int/run_all.sh` 17 runs and the seed sweep
+(10 seeds of each traffic configuration), all matching; `carcilator-runs.txt`. Mutation (`tools/usb4-int/mutate.py`, `mutation-report.tsv`): 19 mutants of the new checker and interface code, every
+one killed or explained, 0 unexplained. The Carcilator runs of `tools/usb4/run_all.sh` caught a regression (U4-F4 after a hot re-plug) that no Rust test did; it is fixed and `chk-removed-hop0` records it.
+
+Not done: the TMU accuracy requirements of 7.5 (see section 4), the CTS rows 5.103 / 5.104 / 5.105 / 7.044 / 7.045 and the Logical Layer rows that need a CM driven Lane Disable / Enable or an
+invalid-index sideband negative, the reconnect after a Host Router Reset (section 2).

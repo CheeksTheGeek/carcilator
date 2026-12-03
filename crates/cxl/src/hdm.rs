@@ -85,14 +85,14 @@ pub enum Decode {
     Miss,
 }
 
-/// HPA to DPA with interleaving (9.13.1): `None` when this device's set position does not own the chunk.
+/// HPA to DPA (8.2.4.20.13, Device Decode Logic): the device removes the interleave bits (IW bits at position IG + 8, a divide by 3 for 3 / 6 / 12 way) from every HPA a
+/// committed decoder positively decodes; it does not check which way the chunk belongs to (that is routing done upstream). `skip` is the DPA base of the decoder (defined here:
+/// the model takes the DPA Skip register as the accumulated DPABase). `isp` is accepted for the callers' symmetry and unused.
 pub fn hpa_to_dpa(hpa: u64, base: u64, ig: u32, ways: u64, isp: u64, skip: u64) -> Option<u64> {
+    let _ = isp;
     let off = hpa - base;
     let gran = 256u64 << ig;
     let chunk = off / gran;
-    if chunk % ways != isp {
-        return None;
-    }
     Some(skip + (chunk / ways) * gran + off % gran)
 }
 

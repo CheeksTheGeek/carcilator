@@ -17,7 +17,7 @@
 //   10  (256B CXL.mem) a flit that returns credits is marked Empty                                   CXL-XF4
 //
 // 256B CXL.mem (Type 3 style): the device decodes M2S Req / RwD with two fixed HDM decoders (a second implementation of the interleave arithmetic of 9.13.1: decoder 0 =
-// 256 MB at 0x1000_0000, 2-way at 256 B, position 1; decoder 1 = 768 MB at 0x4000_0000, 3-way at 512 B, position 0, DPA skip 128 MB), backs them with a small written-lines
+// 256 MB at 0x1000_0000, 2-way at 256 B; decoder 1 = 768 MB at 0x4000_0000, 3-way at 512 B, DPA base 128 MB), backs them with a small written-lines
 // table (an unwritten line holds a function of its DPA), answers with S2M DRS (+ 4 data slots) / NDR, one per flit, and returns request credits. It has no CXL.io: the
 // registers of the real device are covered Rust <-> Rust (tools/cxl/run_all.sh rr256).
 `timescale 1ps/1ps
@@ -112,17 +112,13 @@ module cxl_dev #(
       if (hpa >= 64'h1000_0000 && hpa < 64'h2000_0000) begin
         off = hpa - 64'h1000_0000;
         chunk = off >> 8;
-        if ((chunk % 64'd2) == 64'd1) begin
-          hit = 1'b1;
-          dpa = ((chunk / 64'd2) << 8) | (off & 64'hFF);
-        end
+        hit = 1'b1;
+        dpa = ((chunk / 64'd2) << 8) | (off & 64'hFF);
       end else if (hpa >= 64'h4000_0000 && hpa < 64'h7000_0000) begin
         off = hpa - 64'h4000_0000;
         chunk = off >> 9;
-        if ((chunk % 64'd3) == 64'd0) begin
-          hit = 1'b1;
-          dpa = 64'h0800_0000 + ((chunk / 64'd3) << 9) + (off & 64'h1FF);
-        end
+        hit = 1'b1;
+        dpa = 64'h0800_0000 + ((chunk / 64'd3) << 9) + (off & 64'h1FF);
       end
       hdm_decode = {hit, dpa};
     end

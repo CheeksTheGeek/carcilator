@@ -31,7 +31,7 @@ fn dpa_line(dpa: u64) -> [u8; 64] {
     line_of(dpa ^ 0x5A5A_0000)
 }
 
-/// Expected DPA of an HPA under the two decoders the host programs (device position 1 of 2 at 256 B; position 0 of 3 at 512 B behind it, DPA skip 128 MB).
+/// Expected DPA of an HPA under the two decoders the host programs (2-way at 256 B; 3-way at 512 B behind it, DPA base 128 MB): every HPA of a decoder range decodes.
 pub fn expected_dpa(hpa: u64) -> Option<u64> {
     if (HPA0..HPA0 + SIZE0).contains(&hpa) {
         return hpa_to_dpa(hpa, HPA0, 0, 2, 1, 0);
@@ -299,13 +299,13 @@ impl Host {
         // lines nobody wrote: their content is a function of the DPA
         s.push(Item::Mem(HPA0 + 256 * (31 + 2 * sk), false));
         s.push(Item::Mem(HPA1 + 512 * (300 + 3 * sk), false));
-        // misses: a chunk another device owns, an address outside every decoder; reads return all ones, then (Poison On Decode Error Enable) poison
-        s.push(Item::Mem(HPA0 + 256 * 2, false));
-        s.push(Item::Mem(HPA0 + 256 * 2, true));
+        // misses: addresses outside every decoder (a device translates every HPA of a decoder range; the way is not its business); reads return all ones, then (Poison On Decode Error Enable) poison
+        s.push(Item::Mem(0x2800_0000, false));
+        s.push(Item::Mem(0x2800_0000, true));
         s.push(Item::Mem(0x9000_0000, false));
         s.push(Item::Poison(true));
         s.push(Item::Mem(0x9000_0000, false));
-        s.push(Item::Mem(HPA0 + 256 * 4, false));
+        s.push(Item::Mem(0x3000_0000, false));
         s.push(Item::Mailbox);
         if self.stat {
             s.retain(|i| matches!(i, Item::Mem(..)));

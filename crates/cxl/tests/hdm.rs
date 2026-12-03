@@ -8,38 +8,23 @@ use common::hdmneg::*;
 use cxl::hdm::*;
 
 #[test]
-fn interleave_is_a_bijection_for_every_way_count_and_granularity() {
+fn interleave_removes_the_way_bits_for_every_way_count_and_granularity() {
+    // for every way count and granularity: the DPAs of the chunks of one way are dense and increasing, and the offset in the chunk survives
     for ways in [1u64, 2, 3, 4, 6, 8, 12, 16] {
         for ig in 0..=6u32 {
             let gran = 256u64 << ig;
             let base = 0x1000_0000u64;
-            // 64 chunks per way, every HPA byte of a window is owned by exactly one set position, DPAs of one position are dense and increasing
-            let total = ways * 64 * gran;
-            let mut next = vec![0u64; ways as usize];
-            let mut hpa = base;
-            while hpa < base + total {
-                let mut owners = 0;
-                for isp in 0..ways {
-                    if let Some(dpa) = hpa_to_dpa(hpa, base, ig, ways, isp, 0) {
-                        owners += 1;
-                        assert_eq!(dpa, next[isp as usize], "ways {ways} ig {ig} hpa {hpa:#x} isp {isp}");
-                        next[isp as usize] += 1;
-                    }
-                }
-                assert_eq!(owners, 1);
-                hpa += 1;
-                if hpa - base > 4 * gran * ways {
-                    break;
+            for chunk in 0..(ways * 8) {
+                for o in [0, 1, gran - 1] {
+                    let dpa = hpa_to_dpa(base + chunk * gran + o, base, ig, ways, 0, 0).expect("decoded");
+                    assert_eq!(dpa, (chunk / ways) * gran + o, "ways {ways} ig {ig} chunk {chunk}");
                 }
             }
         }
     }
-    // a worked example: 4-way at 1 KB (IG 2), HPA 16 TB + 5 KB + 0x34: chunk 5 -> position 1, DPA chunk 1
-    let base = 16u64 << 40;
-    assert_eq!(hpa_to_dpa(base + 5 * 1024 + 0x34, base, 2, 4, 1, 0), Some(1024 + 0x34));
-    assert_eq!(hpa_to_dpa(base + 5 * 1024 + 0x34, base, 2, 4, 0, 0), None);
-    // 3-way
-    assert_eq!(hpa_to_dpa(base + 7 * 256 + 9, base, 0, 3, 1, 0), Some(2 * 256 + 9));
+    // the worked example of 8.2.4.20.13: HPA = 128 GB + 1 GB + 1028, IW = 3 (8 way), IG = 1 (512 B), DPABase 4 GB: DPA = 1_0800_0004h
+    let gb = 1u64 << 30;
+    assert_eq!(hpa_to_dpa(129 * gb + 1028, 128 * gb, 1, 8, 0, 4 * gb), Some(0x1_0800_0004));
 }
 
 #[test]

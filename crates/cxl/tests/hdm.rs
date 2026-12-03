@@ -27,7 +27,7 @@ fn interleave_is_a_bijection_for_every_way_count_and_granularity() {
                     }
                 }
                 assert_eq!(owners, 1);
-                hpa += 1 + (gran / 7).max(1) * 0; // every byte of the first chunks, then sparse below
+                hpa += 1;
                 if hpa - base > 4 * gran * ways {
                     break;
                 }

@@ -157,6 +157,10 @@ pub struct Router {
     pub post_early: bool,
     /// Defect: the Router never applies a Post Time (U4-T10).
     pub post_never: bool,
+    /// Host Router Reset also disconnects every Downstream Facing Port whose Link is up (6.10: SBTX low for tDisconnectTx): the Link is taken down and `pending_disconnect` names the Adapters
+    /// whose Logical Layer is asked to disconnect (`LowerRequest::Disconnect`); off: the Links stay up and the Router detects the far end again at once (the direct Domain).
+    pub disconnect_on_hrr: bool,
+    pub pending_disconnect: Vec<u8>,
     pub wake_ignored: bool,
     pub wake_always: bool,
     pub dp_bw_silent: bool,
@@ -330,6 +334,8 @@ impl Router {
             post_armed: false,
             post_early: false,
             post_never: false,
+            disconnect_on_hrr: false,
+            pending_disconnect: Vec::new(),
             wake_ignored: false,
             wake_always: false,
             dp_bw_silent: false,
@@ -464,11 +470,20 @@ impl Router {
         let fresh = Router::new(self.spec.clone());
         let drom = std::mem::take(&mut self.drom);
         let nvm = std::mem::take(&mut self.nvm);
-        *self = Router { drom, nvm, now: self.now, ..fresh };
+        let dis = self.disconnect_on_hrr;
+        *self = Router { drom, nvm, now: self.now, disconnect_on_hrr: dis, ..fresh };
         let now = self.now;
         for (n, up, peer) in up_nums {
             self.adapters[n as usize].link_up = up;
             self.adapters[n as usize].peer = peer;
+            if dis && up && self.adapters[n as usize].is_lane0() && !matches!(self.adapters[n as usize].kind, Kind::Lane { upstream: true, .. }) {
+                // the Downstream Facing Port disconnects: the Link goes down (the Logical Layer reports the Unplug) and comes back when it trained again
+                self.adapters[n as usize].link_up = false;
+                self.adapters[n as usize].peer = false;
+                self.adapters[n as usize].set_lane_state(false);
+                self.pending_disconnect.push(n);
+                continue;
+            }
             // the Links stay up in this model: the Lane Adapters detect the Router at the far end again (Plugged), the first Credit Grant for HopID 0 follows (5.3.2.1.2). 6.10 also
             // disconnects each Downstream Facing Port (SBTX low for tDisconnectTx); the Logical Layer Port model has no reconnect, so `usb4-int` does not drive it (README usb4-int)
             if up && self.adapters[n as usize].is_lane0() {

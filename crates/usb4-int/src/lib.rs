@@ -89,6 +89,8 @@ impl LinkSpec {
         // either end requests entry; requests that cross are resolved by the PM Secondary bit and the CL1 / CL2 rules of 4.2.1.6.1.2; the exit can come from either side
         c.clx_delay = self.clx_delay;
         c.clx_exit_delay = self.clx_exit_delay;
+        // a Disconnect (Host Router Reset, Downstream Port Reset) is followed by Lane Initialization again (4.1.2)
+        c.reconnect = true;
         c.fault = self.fault[if dfp { 0 } else { 1 }];
         c
     }
@@ -401,7 +403,7 @@ pub struct LlLink {
 impl LlLink {
     fn new(spec: &LinkSpec) -> LlLink {
         let (ca, cb) = (spec.cfg(true), spec.cfg(false));
-        let cc = CheckCfg { tscale: spec.tscale, a_is_dfp: true, cable_gen3: true, cable_gen4: spec.gen4, cable_asym: false, tol: 2 * 1094, tl_idle_only: false, pms: Some([ca.ll.pm_secondary, cb.ll.pm_secondary]), ..CheckCfg::default() };
+        let cc = CheckCfg { tscale: spec.tscale, a_is_dfp: true, cable_gen3: true, cable_gen4: spec.gen4, cable_asym: false, tol: 2 * 1094, tl_idle_only: false, pms: Some([ca.ll.pm_secondary, cb.ll.pm_secondary]), reconnect: true, ..CheckCfg::default() };
         let (mut ea, mut eb) = (LlEnd::new(ca), LlEnd::new(cb));
         ea.idle_ps = spec.clx_idle_ps;
         eb.idle_ps = spec.clx_idle_ps;

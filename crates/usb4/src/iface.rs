@@ -133,6 +133,10 @@ impl TransportPort for RouterPort<'_> {
 
     fn lower_request(&mut self) -> Option<LowerRequest> {
         // an Adapter that holds a packet objects to a Low Power state until it is sent (4.2.1.6.3, note after the request rules)
+        if let Some(i) = self.router.pending_disconnect.iter().position(|&a| a == self.adapter) {
+            self.router.pending_disconnect.remove(i);
+            self.requests.push(LowerRequest::Disconnect);
+        }
         let busy = !self.router.idle();
         if busy != self.objecting {
             self.objecting = busy;

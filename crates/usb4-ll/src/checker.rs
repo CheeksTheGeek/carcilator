@@ -461,7 +461,7 @@ impl Checker {
         if ev {
             self.d[d].sb.disc_hooked = false;
             let (ptime, plvl) = (self.d[d].sb.edge_t, prev);
-            if l && plvl == Some(false) && self.cfg.reconnect && t.saturating_sub(ptime) + tol >= self.cfg.scaled(T_DISCONNECT_TX_MIN) {
+            if l && plvl == Some(false) && self.cfg.reconnect && t.saturating_sub(ptime) + tol + 2 * TICK_G23_PS >= self.cfg.scaled(T_DISCONNECT_TX_MIN) {
                 self.restart = true;
             }
             if let (Some(_), true) = (plvl, self.d[d].sb.in_sym) {

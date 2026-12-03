@@ -101,6 +101,7 @@ fn hrr(mut cm: Cm<IntEnv>, o: &Opts) -> (IntEnv, Result<String, String>, String)
     let t0 = cm.io.now();
     cm.io.chk.nhi_bar(t0, true, nr::HRR, 1);
     regs.write(t0, nr::HRR, 1);
+    cm.io.net.d.routers[0].disconnect_on_hrr = true;
     cm.io.net.d.routers[0].host_router_reset();
     let mut reads = 0;
     let mut ended = None;
@@ -120,10 +121,21 @@ fn hrr(mut cm: Cm<IntEnv>, o: &Opts) -> (IntEnv, Result<String, String>, String)
     // the Router is Uninitialized Plugged again: a new Connection Manager enumerates the Domain over the same Link; the Transport Layer checker starts a new epoch (the Router forgot everything)
     // the Router is Uninitialized Plugged again (6.10: no TopologyID, no Paths, the Link speed settings kept) and the Transport Layer checker starts a new epoch (it forgot everything).
     // 6.10 also disconnects each Downstream Facing Port: the Port model has no reconnect, so the Link is not retrained and the Domain is not enumerated again (README usb4-int)
-    cm.io.new_epoch();
-    let r = &cm.io.net.d.routers[0];
-    let state = if r.state == usb4::router::Rstate::UninitPlugged && !r.topo_valid() { Ok(()) } else { Err(format!("the Router is {:?} after the reset", r.state)) };
-    (cm.io, state.map(|_| format!("hrr_ms={}", took / MS)), format!("hrr_reads={reads}"))
+    // 6.10 also disconnected the Downstream Facing Port (SBTX low for tDisconnectTx): the Device Router behind it was reset with its Upstream Facing Port, both Ports ran Lane
+    // Initialization and training again, and a new Connection Manager enumerates the Domain over the retrained Link
+    let mut io = cm.io;
+    if !io.link_up(100 * MS) {
+        return (io, Err("the Link did not train again after the Host Router Reset".into()), format!("hrr_reads={reads}"));
+    }
+    io.new_epoch();
+    let reconnects = io.net.h.with(|s| s.links.iter().map(|l| l.a.port.reconnects + l.b.port.reconnects).sum::<u32>());
+    let mut cm2 = Cm::new(io);
+    let state = match cm2.enumerate_domain() {
+        Ok(_) if cm2.routers.len() == 2 && reconnects >= 2 => Ok(()),
+        Ok(_) => Err(format!("{} routers enumerated, {reconnects} Port reconnects", cm2.routers.len())),
+        Err(e) => Err(format!("enumeration after the reset: {e:?}")),
+    };
+    (cm2.io, state.map(|_| format!("hrr_ms={} reconnects={reconnects}", took / MS)), format!("hrr_reads={reads}"))
 }
 
 fn posting_10s(cm: &mut Cm<IntEnv>, o: &Opts) -> (Result<String, String>, String) {

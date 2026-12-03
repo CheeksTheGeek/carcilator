@@ -204,7 +204,8 @@ task automatic rx68_req(input [127:0] sl, input hdr);
     rsp_k[q % 32]   <= 1'b0;
     rsp_tag[q % 32] <= hdr ? g68_dn_H5_m0_Id(sl) : g68_dn_G4_m0_Id(sl);
     rsp_dat[q % 32] <= ld;
-    rsp_poi[q % 32] <= 1'b0;
+    // a read no decoder decodes: poison when Poison On Decode Error Enable is set (8.2.4.20.2), all ones otherwise
+    rsp_poi[q % 32] <= !d68[64] && (PROGRAMMABLE != 0) && r_hglob[0];
     q = q + 1;
     l_cred_req = l_cred_req + 1;
   end
@@ -455,7 +456,7 @@ task automatic tx68_step;
             if (rsp_k[lh % 32] == 1'b0 && ldrs != 6'd0) begin
               // S2M DRS in H3 [S2mDrs, S2mNdr] (Figure 4-25 message 0); data chunks in the free slots, the rest rolls over
               fl[7:5] = 3'd3;
-              simg = p68_up_H3_m0_Val(1'b1) | p68_up_H3_m0_Id((fault == 8'd7) ? (rsp_tag[lh % 32] + 16'd1000) : rsp_tag[lh % 32]);
+              simg = p68_up_H3_m0_Val(1'b1) | p68_up_H3_m0_Id((fault == 8'd7) ? (rsp_tag[lh % 32] + 16'd1000) : rsp_tag[lh % 32]) | p68_up_H3_m0_Poison(rsp_poi[lh % 32]);
               fl[127:32] = fl[127:32] | simg[127:32];
               fl[4] = 1'b1;                                                   // Sz: 64 B of data
               for (l_s = 0; l_s < 4; l_s = l_s + 1) begin

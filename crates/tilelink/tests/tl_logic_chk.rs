@@ -3,7 +3,7 @@
 //! lookup, the permission bookkeeping, the in-flight accounting, the statistics, the reset handling and the watchdog. Oracle: `docs/ref/tilelink/rules.md`
 //! and the TileLink 1.8 tables it cites (restated in the comments).
 
-#![allow(clippy::field_reassign_with_default)]
+#![allow(clippy::field_reassign_with_default, clippy::type_complexity)]
 
 use tilelink::check::*;
 use tilelink::*;

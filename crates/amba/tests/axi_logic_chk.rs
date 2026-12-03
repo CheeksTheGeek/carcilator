@@ -3,6 +3,8 @@
 //! outstanding-transaction bookkeeping (writes, reads, pending write data, locked sequences, atomic IDs, read-data ownership) and the conditions of the
 //! request rules, each isolated. Oracle: IHI0022 (H) and IHI0051 (L) as cited in the monitor's rule table.
 
+#![allow(clippy::type_complexity)]
+
 use amba::check::{Checker, Rule};
 use amba::types::*;
 

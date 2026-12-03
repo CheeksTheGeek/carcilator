@@ -213,10 +213,10 @@ fn read_modify_write_takes_the_value_of_its_own_read_with_other_reads_in_flight(
         let mut ops = vec![wr(0x10, 4, 0x80, 1), wr(0x20, 4, 0x11, 2)];
         ops.push(rd(0x20, 4, 3, 0xf));
         ops.push(AvOp::Rmw { addr: 0x10, k });
-        let (mut host, mut ag) = scripted(&c, ops);
+        let (mut host, _) = scripted(&c, ops);
         let mut a = quiet(&c);
         a.lat = (2, 2);
-        ag = Agent::new(a);
+        let mut ag = Agent::new(a);
         let mut cmds = Vec::new();
         run(&mut host, &mut ag, |_, _| {}, |_, m, s| {
             if (m.read || m.write) && !s.waitrequest {
@@ -373,9 +373,7 @@ fn mirror(c: &AvmCfg, h: &HostCfg, ops: usize) -> Vec<(u64, u32, u128)> {
         }
         let wrt = r.pct(h.write_pct);
         assert!(!wrt);
-        let be = if n > 1 {
-            c.be_mask()
-        } else if !c.byteenable || r.pct(40) {
+        let be = if n > 1 || !c.byteenable || r.pct(40) {
             c.be_mask()
         } else {
             let lo = r.below(c.data_bytes as u64) as usize;

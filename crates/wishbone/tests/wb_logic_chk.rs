@@ -3,6 +3,8 @@
 //! one sample late is told from the original; plus the statistics, the watchdog, the reset handling and the interconnect rules. The oracle is
 //! `docs/ref/wishbone/rules.md` (restated in the comments).
 
+#![allow(clippy::type_complexity)]
+
 use wishbone::check::{Checker, IcSample, Rule};
 use wishbone::types::*;
 
@@ -600,25 +602,25 @@ fn interconnect_rules() {
         assert_eq!(count(&c, Rule::RouteMismatch), 1, "{what}: {:?}", names(&c));
     }
     let mut c = Checker::new(cfg());
-    c.sample_ic(&ic(&[base.clone()], &[none()], &[base.clone()], &[1], false));
+    c.sample_ic(&ic(std::slice::from_ref(&base), &[none()], std::slice::from_ref(&base), &[1], false));
     assert!(c.violations.is_empty());
     // the write data of a read is not compared; a slave that sees CYC without STB is not compared
     let rd = WbM { dat: 1, ..req(4, false) };
     let mut c = Checker::new(cfg());
-    c.sample_ic(&ic(&[rd.clone()], &[none()], &[WbM { dat: 2, ..rd.clone() }], &[1], false));
+    c.sample_ic(&ic(std::slice::from_ref(&rd), &[none()], &[WbM { dat: 2, ..rd.clone() }], &[1], false));
     assert!(c.violations.is_empty(), "{:?}", names(&c));
     let mut c = Checker::new(cfg());
-    c.sample_ic(&ic(&[rd.clone()], &[none()], &[WbM { adr: 9, stb: false, ..rd.clone() }], &[1], false));
+    c.sample_ic(&ic(std::slice::from_ref(&rd), &[none()], &[WbM { adr: 9, stb: false, ..rd.clone() }], &[1], false));
     assert!(c.violations.is_empty(), "{:?}", names(&c));
     // ARB-1: a started locked cycle keeps its grant
     let lk = WbM { lock: true, ..req(4, false) };
     let mut c = Checker::new(cfg());
-    c.sample_ic(&ic(&[lk.clone(), rq(4)], &[none(), none()], &[lk.clone()], &[0b01], false));
+    c.sample_ic(&ic(&[lk.clone(), rq(4)], &[none(), none()], std::slice::from_ref(&lk), &[0b01], false));
     c.sample_ic(&ic(&[lk.clone(), rq(4)], &[none(), none()], &[rq(4)], &[0b10], false));
     assert_eq!(count(&c, Rule::LockInterrupted), 1, "{:?}", names(&c));
     // the lock ended (LOCK negated): the grant may move
     let mut c = Checker::new(cfg());
-    c.sample_ic(&ic(&[lk.clone(), rq(4)], &[none(), none()], &[lk.clone()], &[0b01], false));
+    c.sample_ic(&ic(&[lk.clone(), rq(4)], &[none(), none()], std::slice::from_ref(&lk), &[0b01], false));
     c.sample_ic(&ic(&[rq(4), rq(4)], &[none(), none()], &[rq(4)], &[0b10], false));
     assert_eq!(count(&c, Rule::LockInterrupted), 0, "{:?}", names(&c));
     // a lock without STB has not started

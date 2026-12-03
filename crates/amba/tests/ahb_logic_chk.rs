@@ -2,6 +2,8 @@
 //! Directed tests of the AHB monitor (`amba::ahb::check`): the wait-state rules over every pair of transfer types, the data-phase bookkeeping (statistics, exclusive
 //! reservations, locked sequences), the burst tracker, the reset handling and the watchdog. Oracle: `docs/ref/ahb/rules.md` and IHI0033 Issue C (cited in the comments).
 
+#![allow(clippy::type_complexity)]
+
 use amba::ahb::check::{Checker, Rule};
 use amba::ahb::*;
 
@@ -21,10 +23,6 @@ fn ready() -> AhbS {
 
 fn wait() -> AhbS {
     AhbS { hready: false, ..Default::default() }
-}
-
-fn ok_resp() -> AhbS {
-    AhbS { hexokay: false, ..Default::default() }
 }
 
 fn smp(c: &mut Checker, m: &AhbM, s: &AhbS) {

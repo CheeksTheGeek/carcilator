@@ -2,6 +2,8 @@
 //! Directed tests of the APB monitor (`amba::apb`): the transfer state machine over every pair of consecutive samples, the stability rules of each signal,
 //! the configuration checks, the reset handling, `finish` and the statistics. Oracle: IHI0024 (APB) as cited in `docs/ref/apb/rules.md`.
 
+#![allow(clippy::type_complexity)]
+
 use amba::apb::*;
 
 const X: ApbXf = ApbXf { sel: false, enable: false, ready: false, ctl: false, wdata: false, rdata: false, err: false };

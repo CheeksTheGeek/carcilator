@@ -45,7 +45,7 @@ E_term_lo:-1	E_term_lo	killed	dual:supply_voltages_and_capacitance_to_the_last_g
 E_tmds_cap:+1	E_tmds_cap	killed	dual:the_tmds_clock_limit_of_each_adaptor_type_to_the_last_good_khz
 E_tmds_cap:-1	E_tmds_cap	killed	dual:the_tmds_clock_limit_of_each_adaptor_type_to_the_last_good_khz
 E_tmds_khz:+1	E_tmds_khz	killed	negatives:every_rule_is_caught_by_itself_alone
-E_tmds_khz:-1	E_tmds_khz	killed	dual:the_tmds_clock_limit_of_each_adaptor_type_to_the_last_good_khz
+E_tmds_khz:-1	E_tmds_khz	killed	dual:the_tmds_clock_limit_of_a_wrong_id_is_the_type_1_limit
 E_vih:+1	E_vih	killed	dual:ca_det_thresholds_are_exact
 E_vih:-1	E_vih	killed	dual:ca_det_thresholds_are_exact
 E_vil:+1	E_vil	killed	dual:ca_det_thresholds_are_exact

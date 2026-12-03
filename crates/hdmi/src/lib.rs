@@ -22,6 +22,7 @@ pub mod infoframe;
 pub mod link;
 pub mod mutation;
 pub mod packet;
+pub mod rev;
 pub mod rules;
 pub mod sink;
 pub mod source;

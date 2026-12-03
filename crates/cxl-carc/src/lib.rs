@@ -41,6 +41,9 @@ pub struct CxlHost {
     watch: u64,
     settle: u64,
     first_violation_at: Option<u64>,
+    /// `+CXL_LINGER=n`: the verdict is printed n clocks after the scenario finished (a rule about silence needs time to elapse, CXL-DL9).
+    linger: u64,
+    fin_at: Option<u64>,
     printed: usize,
     quiet: bool,
     report: bool,
@@ -125,6 +128,8 @@ impl Foreign for CxlHost {
             watch: init.param_int("WATCH").unwrap_or(200_000) as u64,
             settle: init.param_int("SETTLE").unwrap_or(4000) as u64,
             first_violation_at: None,
+            linger: init.plusarg("CXL_LINGER=").and_then(|v| v.parse().ok()).unwrap_or(0),
+            fin_at: None,
             printed: 0,
             quiet: init.test_plusarg("CXL_QUIET") || init.param_int("REPORT").unwrap_or(1) == 0,
             report: init.param_int("REPORT").unwrap_or(1) != 0,
@@ -181,7 +186,11 @@ impl Foreign for CxlHost {
             }
         }
         let end_violation = self.first_violation_at.is_some_and(|c| self.cycles >= c + self.settle);
-        if self.report && (self.scen.finished() || end_violation || self.cycles >= self.watch) {
+        if self.scen.finished() && self.fin_at.is_none() {
+            self.fin_at = Some(self.cycles);
+        }
+        let end_fin = self.fin_at.is_some_and(|c| self.cycles >= c + self.linger);
+        if self.report && (end_fin || end_violation || self.cycles >= self.watch) {
             self.finish(io, end_violation);
         }
     }

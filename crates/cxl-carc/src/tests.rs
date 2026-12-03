@@ -70,6 +70,13 @@ fn stack_clean_for_type_1_and_type_3() {
     }
 }
 
+/// The whole stack of a Type 3 device in 68B Flit mode: CXL.io enumeration, BAR, HDM decoder programming, mailbox and GPF over the PCIe non-Flit data link layer, CXL.mem in 68B flits.
+#[test]
+fn stack_clean_in_68b_for_type_3() {
+    let (fin, ok, ids, st) = run(2, false, "devtype_3", "devtype_3", 2_500_000);
+    assert!(fin && ok && ids.is_empty(), "finished {fin} ok {ok} ids {ids:?} {st}");
+}
+
 #[test]
 fn mem_reads_clean_in_68b_and_256b() {
     for pf in [false, true] {

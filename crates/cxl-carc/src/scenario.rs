@@ -67,6 +67,7 @@ impl Scenario {
 
     pub fn counters(&self, h: &HostSide) -> String {
         let mut s = format!("flits_dn={} flits_up={} almps_dn={} almps_up={} reads={} bad={} fec_fixed={} dropped={} viral_peer={}", h.mon.flits[0], h.mon.flits[1], h.mon.almps[0], h.mon.almps[1], self.got, self.bad, h.port.fec_fixed, h.port.flits_dropped, h.port.ll68.peer_viral as u8);
+        s.push_str(&format!(" dll={:?} dll_tx={} dll_rx={} dll_replays={} dll_bad={} dll_naks={}", h.port.dll.st, h.port.dll.n_tlp_tx, h.port.dll.n_tlp_rx, h.port.dll.n_replays, h.port.dll.n_bad, h.port.dll.n_naks_tx));
         if let Some(st) = &self.stack {
             s.push(' ');
             s.push_str(&st.counters());

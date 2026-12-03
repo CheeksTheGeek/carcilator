@@ -231,7 +231,7 @@ impl CxlHost {
                 format!("scenario failed: {}", self.scen.status(&self.side))
             };
             let _ = violated;
-            io.print(&format!("CXL E2E FAIL [{inst}]: {why}\n"));
+            io.print(&format!("CXL E2E FAIL [{inst}]: {why} || {}\n", self.scen.counters(&self.side)));
         }
         io.print(&format!("CXL RULES [{inst}] {}\n", ids.join(" ")));
         let _ = self.clk_ps;

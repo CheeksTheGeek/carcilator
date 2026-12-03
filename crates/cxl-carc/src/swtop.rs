@@ -364,7 +364,7 @@ impl CxlSwitch {
                 let port = self.sw.dsp_ports[i];
                 self.chk.feed(SwEv::DspRsp { tag: m.id, port });
                 let mut m2 = m;
-                if self.sw.f.tag_changed {
+                if self.sw.f.tag_changed && m.kind == Kind::S2mDrs {
                     m2.id ^= 1;
                 }
                 self.chk.feed(SwEv::UspRsp { tag: m2.id });

@@ -71,16 +71,10 @@ impl RetryChecker {
                 self.refrx[o].ack_sent_hint();
                 self.acked_thru[o] = h.seq;
                 self.ack_due[o] = None;
-                let t = &mut self.tx[o];
-                if let Some(pos) = t.sent.iter().position(|(x, _)| *x == h.seq) {
-                    t.sent.drain(..=pos);
-                }
+                // the acknowledged flits leave the transmitter's retry buffer when the Ack / Nak ARRIVES intact (`rx`): a lost one frees nothing
                 if nak {
                     self.nak_due[o] = None;
                     self.refrx[o].nak_sent_hint();
-                    if !t.sent.is_empty() {
-                        t.nak_at = Some(now);
-                    }
                 }
             }
             return false;
@@ -136,6 +130,20 @@ impl RetryChecker {
         self.now = now;
         self.r.now = now;
         let i = d.idx();
+        if let Some(b) = b {
+            // an Ack / Nak flit that arrived intact frees the flits of the other direction's retry buffer
+            let h = Hdr::unpack(&b[..2]);
+            if h.ty == FlitType::Nop && (h.replay_cmd == 1 || h.replay_cmd == 2) {
+                let o = d.other().idx();
+                let t = &mut self.tx[o];
+                if let Some(pos) = t.sent.iter().position(|(x, _)| *x == h.seq) {
+                    t.sent.drain(..=pos);
+                }
+                if h.replay_cmd == 2 && !t.sent.is_empty() {
+                    t.nak_at = Some(now);
+                }
+            }
+        }
         let before_naks = self.refrx[i].discarded;
         let before_last = self.refrx[i].last_valid();
         self.refrx[i].rx(b);

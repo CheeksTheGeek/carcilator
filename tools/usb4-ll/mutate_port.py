@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-"""Mutation driver of the usb4-ll Port timer / state code (crates/usb4-ll/src/port/{train,asym,rxc,rec,clx4}.rs).
+"""Mutation driver of the usb4-ll Port timer / state code (crates/usb4-ll/src/port/{train,asym,rxc,rec,clx,clx4}.rs and crates/usb4-ll/src/port.rs).
 
 `tools/mutate/mutate.py` mutates the sites around `flag(Rule::X, ..)` statements, which a Port has none of. This driver mutates every line of the named Port files that
 holds a comparison, a boolean connective or a time literal (`N * US` / `NS` / `MS`):
@@ -28,6 +28,8 @@ STAGE1 = {
     "port/rxc.rs": ["boundary_port", "neg_rxc"],
     "port/rec.rs": ["boundary_port", "neg_rec", "neg_rec2"],
     "port/clx4.rs": ["boundary_port", "boundary_clx23", "clx4_lp", "neg_clx4b", "neg_clx4", "clx_inflight"],
+    # the Port core (Lane Initialization, the Gen 2 / Gen 3 and Gen 4 lane machines, bonding, the sideband glue)
+    "port.rs": ["init", "gen4_init", "boundary_init", "boundary_g23", "boundary_g4", "boundary_g4b", "boundary_order", "boundary_extra", "boundary_port", "clean", "iface", "reconnect"],
     "port/clx.rs": ["boundary_clx23", "clx23", "neg_clx", "clx_cross", "neg_clx_cross", "clx_inflight"],
 }
 # Stage 2 runs every test binary that instantiates a Port, without the Re-timer suites (the codec known answers, the synthetic checker boundary tests and the Re-timer
@@ -122,6 +124,7 @@ def main():
     ap.add_argument("--full", action="store_true", help="stage 2 runs the whole suite (default: every test binary that instantiates a Port)")
     ap.add_argument("--resume", help="a previous out.tsv: skip its KILLED / CFAIL rows (rerun the rest: SURVIVED, TIMEOUT and never run)")
     ap.add_argument("--new-only", help="a previous out.tsv: skip every mutant that has a row in it (run only what it never ran)")
+    ap.add_argument("--shard", help="K/N: run every N-th mutant starting at K (0-based), so that N processes on disjoint cores split one file")
     ap.add_argument("--only", help="a previous out.tsv: rerun only its SURVIVED / SURVIVED1 / TIMEOUT rows")
     a = ap.parse_args()
     allm = []
@@ -136,6 +139,9 @@ def main():
     if a.resume:
         done = {l.split("\t")[0] for l in open(a.resume) if l.rstrip("\n").split("\t")[3:4] in (["KILLED"], ["CFAIL"])}
         allm = [m for m in allm if m[0] not in done]
+    if a.shard:
+        k, n = (int(x) for x in a.shard.split("/"))
+        allm = allm[k::n]
     if a.list:
         for m in allm:
             print(m[0], m[4], sep="\t")

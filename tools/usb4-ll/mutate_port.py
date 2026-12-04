@@ -27,13 +27,13 @@ STAGE1 = {
     "port/asym.rs": ["boundary_port", "asym", "neg_asym"],
     "port/rxc.rs": ["boundary_port", "neg_rxc"],
     "port/rec.rs": ["boundary_port", "neg_rec", "neg_rec2"],
-    "port/clx4.rs": ["boundary_port", "clx4_lp", "neg_clx4b", "neg_clx4", "clx_inflight"],
-    "port/clx.rs": ["clx23", "neg_clx", "clx_cross", "neg_clx_cross", "clx_inflight"],
+    "port/clx4.rs": ["boundary_port", "boundary_clx23", "clx4_lp", "neg_clx4b", "neg_clx4", "clx_inflight"],
+    "port/clx.rs": ["boundary_clx23", "clx23", "neg_clx", "clx_cross", "neg_clx_cross", "clx_inflight"],
 }
 # Stage 2 runs every test binary that instantiates a Port, without the Re-timer suites (the codec known answers, the synthetic checker boundary tests and the Re-timer
 # suites cannot see a Port timer that no other test sees); `--full` runs the whole suite.
 STAGE2 = ["init", "gen4_init", "clean", "clx23", "iface", "clx4_lp", "asym", "skew_rx", "neg", "neg_clx", "neg_clx4", "neg_clx4b", "neg_rec", "neg_rec2", "neg_comp",
-          "neg_train", "neg_asym", "neg_rxc", "boundary_train", "boundary_port", "clx_cross", "neg_clx_cross", "clx_inflight", "tsnos", "neg_tsnos", "reconnect"]
+          "neg_train", "neg_asym", "neg_rxc", "boundary_train", "boundary_port", "clx_cross", "neg_clx_cross", "clx_inflight", "tsnos", "neg_tsnos", "reconnect", "boundary_clx23"]
 CMP = re.compile(r"(<=|>=|==|!=| < | > )")
 TWIN = {"<=": "<", ">=": ">", "==": "!=", "!=": "==", " < ": " <= ", " > ": " >= "}
 LOGIC = re.compile(r"(&&|\|\|)")

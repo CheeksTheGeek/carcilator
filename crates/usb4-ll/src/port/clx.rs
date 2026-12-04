@@ -684,3 +684,60 @@ impl Port {
         self.clx_note("exit: Training.LOCK1".into());
     }
 }
+
+impl Port {
+    /// Test hooks (`#[doc(hidden)]`): the boundary tests of `tests/boundary_clx23.rs` drive the entry / exit machine at chosen instants, which the line unit grid never lands on.
+    #[doc(hidden)]
+    pub fn test_clx_tick(&mut self) {
+        self.clx_tick();
+    }
+
+    #[doc(hidden)]
+    pub fn test_clx_step(&mut self, rx: &Pins) {
+        self.clx_step(rx);
+    }
+
+    #[doc(hidden)]
+    pub fn test_clx_low_tick(&mut self, rx: &Pins) {
+        self.clx_low_tick(rx);
+    }
+
+    #[doc(hidden)]
+    pub fn test_clx_refill23(&mut self, l: usize) -> bool {
+        self.clx_refill23(l)
+    }
+
+    #[doc(hidden)]
+    pub fn test_clx_on_item23(&mut self, l: usize, it: &Rx23) {
+        self.clx_on_item23(l, it);
+    }
+
+    #[doc(hidden)]
+    pub fn test_clx_x0s_on_item(&mut self, l: usize, it: &Rx23) {
+        self.clx_x0s_on_item(l, it);
+    }
+
+    /// The Transport Layer hold of the TXOFF_LATE defect: (end instant, CLx kind).
+    #[doc(hidden)]
+    pub fn test_clx_hold(&self) -> Option<(u64, u8)> {
+        self.clx_hold
+    }
+
+    /// The instant the receivers are switched on again after an exit LFPS.
+    #[doc(hidden)]
+    pub fn test_clx_rx_enable_at(&self) -> Option<u64> {
+        self.clx_rx_enable_at
+    }
+
+    /// The delayed response of the SLOW_ACK defect: (instant, state).
+    #[doc(hidden)]
+    pub fn test_clx_slow(&self) -> Option<(u64, ClxSt)> {
+        self.clx_slow
+    }
+
+    /// The delayed first CL_OFF of the SLOW_OFF defect: (instant, state).
+    #[doc(hidden)]
+    pub fn test_clx_slow_off(&self) -> Option<(u64, ClxSt)> {
+        self.clx_slow_off
+    }
+}

@@ -601,3 +601,11 @@ impl Port {
         self.clx4_tick(rx);
     }
 }
+
+impl Port {
+    /// The instant the transmitters of the Gen 4 CLx entry went off.
+    #[doc(hidden)]
+    pub fn test_c4_off_t(&self) -> u64 {
+        self.c4_off_t
+    }
+}

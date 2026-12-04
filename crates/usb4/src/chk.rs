@@ -245,6 +245,15 @@ impl Checker {
     pub fn low_power(&mut self, t: Ps, link: usize, dir: Dir, on: bool) {
         self.t = t;
         self.link(link).low_power[dir_i(dir)] = on;
+        let lp = self.link(link).low_power;
+        if !on && !lp[0] && !lp[1] {
+            // back in the Active state: the tCredits interval starts again
+            for (k, h) in self.hops.iter_mut() {
+                if k.0 == link && h.last_grant != 0 {
+                    h.last_grant = t;
+                }
+            }
+        }
     }
 
     /// A Time Sync Notification Ordered Set (Delay Request / Delay Response) crossed `link` in `dir` at `t`.
@@ -416,8 +425,13 @@ impl Checker {
         }
         let t = self.t;
         let ddir = rev(gdir);
+        // a Credit Grant for a Path the Connection Manager just tore down (a dequeue before the teardown, the grant delayed by a Link that was asleep: Table 5-11) is dropped by the
+        // egress Adapter (5.3.2.1.3) and starts no obligation
         if r.hop == 0 {
             self.link(link).first_grant_seen[dir_i(gdir)] = true;
+        }
+        if r.hop != 0 && self.hops.get(&(link, ddir, r.hop)).is_some_and(|h| h.removed) {
+            return;
         }
         let received = self.hops.get(&(link, ddir, r.hop)).map(|h| h.sent).unwrap_or(0);
         let hs = self.hops.entry((link, ddir, r.hop)).or_default();
@@ -566,6 +580,10 @@ impl Checker {
             }
             let l = self.links.get(&k.0);
             if l.is_some_and(|l| !l.active) {
+                continue;
+            }
+            // 5.3.2.1.2: the interval counts while the Link is Active; in a Low Power state a Credit Grant follows a dequeue only (Table 5-11)
+            if l.is_some_and(|l| l.low_power[0] || l.low_power[1]) {
                 continue;
             }
             // k = (link, data dir, hop): the grants travel the other way

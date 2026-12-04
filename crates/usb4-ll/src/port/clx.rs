@@ -12,6 +12,9 @@ pub enum ClxSt {
     Req(u8),
     /// Responding: sending `ack` `left` more times; `off` = after the last one the transmitter shuts down (CL1 / CL2).
     Ack { ack: Os, left: u32, off: bool, kind: u8 },
+    /// Crossing requests, this Port is the PM primary: it sent a request and received the same one. It rejects with CL_NACK for as long as the partner's request arrives (4.2.1.6.1.2);
+    /// the partner's CLx_ACK in the meantime is the answer to this Port's own request.
+    NackReq(u8),
     /// Requesting side after a CLx_ACK: sending CL_OFF `left` more times, then the transmitter shuts down; `kind` 0 = CL0s.
     Off { left: u32, kind: u8 },
     /// Low power: `until` is the time LFPS may be enabled.
@@ -40,6 +43,13 @@ pub struct Clx {
     pub entered: u32,
     pub exited: u32,
     pub nack_t: u64,
+    /// Time of the last CL1_REQ / CL2_REQ received and its kind.
+    pub req_rx_t: u64,
+    pub req_rx_kind: u8,
+    /// Time between the last two request Ordered Sets received: a request after a gap of `T_CLX_CROSS_QUIET` starts a new exchange.
+    pub req_gap: u64,
+    /// The request of this Port reached the transmit queue (a request that is still behind queued data has not been sent: a request that arrives first is simply answered).
+    pub req_produced: bool,
     pub half: u64,
     pub lfps_tick: u64,
     pub exit_slos_t: u64,
@@ -65,6 +75,10 @@ impl Clx {
             entered: 0,
             exited: 0,
             nack_t: 0,
+            req_rx_t: 0,
+            req_rx_kind: 0,
+            req_gap: 0,
+            req_produced: false,
             half: 3,
             lfps_tick: 0,
             exit_slos_t: 0,
@@ -80,7 +94,7 @@ impl Port {
         matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::ExitIdle { .. } | ClxSt::RespWarm { .. } | ClxSt::RespLfps { .. })
     }
 
-    fn clx_note(&mut self, s: String) {
+    pub(super) fn clx_note(&mut self, s: String) {
         self.log.push((self.t_now, s));
     }
 
@@ -110,7 +124,10 @@ impl Port {
             self.clx.t_cl0 = enter;
         }
         let Some(delay) = self.cfg.clx_delay else { return };
-        if self.clx.st != ClxSt::None {
+        if self.clx.st != ClxSt::None || self.t_now < self.tl_busy_until || (self.tl_busy_until != 0 && !self.tl_tx.is_empty()) {
+            return;
+        }
+        if self.cfg.clx_at.is_some_and(|at| self.t_now < at) {
             return;
         }
         let fast = self.cfg.fault == fault::RETRY_FAST && self.clx.nack_t != 0;
@@ -128,6 +145,7 @@ impl Port {
             return;
         };
         self.clx.st = ClxSt::Req(kind);
+        self.clx.req_produced = false;
         self.clx.requested = Some(kind);
         self.clx_note(format!("CL{kind}_REQ start"));
     }
@@ -136,16 +154,22 @@ impl Port {
         if kind == 2 { Os::Cl2Req } else { Os::Cl1Req }
     }
 
-    /// Transmit side: returns `true` when this refill of lane `l` was produced by the CLx machine.
+    /// Transmit side: returns `true` when this refill of lane `l` was produced by the CLx machine. On a bonded pair the Ordered Sets of the entry flow are produced
+    /// for both Lanes together by the call for Lane 0, like the Data Symbols (`bonded_pair`): the two Lanes carry the same number of request / response Ordered Sets
+    /// and the end of the flow falls on the same Symbol of both, so Lane 1 never has to produce Data Symbols of the bonded stream on its own (4.3.1.1).
     pub(super) fn clx_refill23(&mut self, l: usize) -> bool {
         let n = self.lanes_en();
-        let fec = self.rsfec && self.lane[l].tx23.fec;
+        let pair = self.bonded_pair();
+        let ls: Vec<usize> = if pair { (0..n).collect() } else { vec![l] };
+        let last = pair || l + 1 == n;
         if let Some((until, kind)) = self.clx_hold {
             // TXOFF_LATE: Transport Layer data keeps going before the transmitter idles
             if self.t_now < until {
-                let sym = self.lane[l].tx23.data_bytes();
-                let bytes = self.idle_bytes(sym);
-                self.lane[l].tx23.data_sym(&bytes);
+                for &k in &ls {
+                    let sym = self.lane[k].tx23.data_bytes();
+                    let bytes = self.idle_bytes(sym);
+                    self.lane[k].tx23.data_sym(&bytes);
+                }
                 return true;
             }
             if l == 0 {
@@ -157,21 +181,34 @@ impl Port {
         match self.clx.st {
             ClxSt::None | ClxSt::Low { .. } => false,
             ClxSt::Req(k) => {
+                self.clx.req_produced = true;
                 if self.cfg.fault == fault::REQ_DATA && l == 0 {
                     self.clx_cnt += 1;
                     if self.clx_cnt % 2 == 1 {
-                        let sym = self.lane[l].tx23.data_bytes();
-                        let bytes = self.idle_bytes(sym);
-                        self.lane[l].tx23.data_sym(&bytes);
+                        for &q in &ls {
+                            let sym = self.lane[q].tx23.data_bytes();
+                            let bytes = self.idle_bytes(sym);
+                            self.lane[q].tx23.data_sym(&bytes);
+                        }
                         return true;
                     }
                 }
-                self.lane[l].tx23.os(Self::req_os(k));
+                for &q in &ls {
+                    self.lane[q].tx23.os(Self::req_os(k));
+                }
+                true
+            }
+            ClxSt::NackReq(_) => {
+                for &q in &ls {
+                    self.lane[q].tx23.os(Os::ClNack);
+                }
                 true
             }
             ClxSt::Ack { ack, left, off, kind } => {
-                self.lane[l].tx23.os(ack);
-                if l + 1 == n {
+                for &q in &ls {
+                    self.lane[q].tx23.os(ack);
+                }
+                if last {
                     let nl = left - 1;
                     if nl == 0 {
                         if off {
@@ -191,12 +228,13 @@ impl Port {
                         self.clx.st = ClxSt::Ack { ack, left: nl, off, kind };
                     }
                 }
-                let _ = fec;
                 true
             }
             ClxSt::Off { left, kind } => {
-                self.lane[l].tx23.os(Os::ClOff);
-                if l + 1 == n {
+                for &q in &ls {
+                    self.lane[q].tx23.os(Os::ClOff);
+                }
+                if last {
                     if left == 1 {
                         if self.cfg.fault == fault::TXOFF_LATE {
                             self.clx_hold = Some((self.t_now + 300 * NS, kind));
@@ -253,9 +291,17 @@ impl Port {
         }
         let o = *o;
         match o {
-            Os::Cl1Req | Os::Cl2Req => self.clx_on_req(if o == Os::Cl2Req { 2 } else { 1 }),
+            Os::Cl1Req | Os::Cl2Req => {
+                let k = if o == Os::Cl2Req { 2 } else { 1 };
+                self.clx.req_gap = self.t_now.saturating_sub(self.clx.req_rx_t);
+                self.clx.req_rx_t = self.t_now;
+                self.clx.req_rx_kind = k;
+                self.clx_on_req(k)
+            }
             Os::Cl2Ack | Os::Cl1Ack | Os::Cl0sAck => {
-                if let ClxSt::Req(_) = self.clx.st {
+                if let ClxSt::Req(_) | ClxSt::NackReq(_) = self.clx.st
+                    && self.clx_cross_slow.is_none()
+                {
                     let off_n = if self.cfg.fault == fault::OFF_SHORT { 300 } else { 375 };
                     let (k, left) = match o {
                         Os::Cl2Ack => (2, off_n),
@@ -283,7 +329,9 @@ impl Port {
                 }
             }
             Os::ClNack => {
-                if let ClxSt::Req(_) = self.clx.st {
+                                if let ClxSt::Req(_) | ClxSt::NackReq(_) = self.clx.st
+                    && self.clx_cross_slow.is_none()
+                {
                     self.clx_note("CL_NACK rx".into());
                     self.clx.st = ClxSt::None;
                     self.clx.t_cl0 = self.t_now;
@@ -322,31 +370,68 @@ impl Port {
         self.clx_note("entered CL0s (RX)".into());
     }
 
+    /// The response of a Port without a request of its own outstanding (or one that yields) to a request of `kind`: CLx_ACK, CL0s_ACK or CL_NACK (4.2.1.6.1.2).
+    fn clx_response(&self, kind: u8) -> ClxSt {
+        let ack_n = if self.cfg.fault == fault::ACK_SHORT { 300 } else { 375 };
+        if kind == 2 && !self.objects(2) {
+            ClxSt::Ack { ack: Os::Cl2Ack, left: ack_n, off: true, kind: 2 }
+        } else if !self.objects(1) {
+            ClxSt::Ack { ack: Os::Cl1Ack, left: ack_n, off: true, kind: 1 }
+        } else if self.cfg.ll.cl0s_enable {
+            ClxSt::Ack { ack: Os::Cl0sAck, left: 16, off: false, kind: 0 }
+        } else {
+            ClxSt::Ack { ack: Os::ClNack, left: 16, off: false, kind: 0 }
+        }
+    }
+
     fn clx_on_req(&mut self, kind: u8) {
         match self.clx.st {
+            ClxSt::Req(_) if !self.clx.req_produced => {
+                // this Port's own request is still behind the data in its transmit queue: it has sent none (4.2.1.6.1.2: "has already sent a request"), so the partner's request
+                // is answered like any other and the unsent one is withdrawn
+                self.clx.st = ClxSt::None;
+                self.clx.requested = None;
+                self.clx_note(format!("CL{kind}_REQ rx before this Port's request left: withdrawn"));
+                self.clx_on_req(kind);
+            }
             ClxSt::Req(mine) => {
-                if mine == kind && !self.cfg.ll.pm_secondary {
-                    // both requested the same state and this Port is not the secondary: reject
-                    self.clx.st = ClxSt::Ack { ack: Os::ClNack, left: 16, off: false, kind: 0 };
+                let nack16 = ClxSt::Ack { ack: Os::ClNack, left: 16, off: false, kind: 0 };
+                if mine == kind && !self.cfg.ll.pm_secondary && self.cfg.fault != fault::CROSS_PRIMARY_ACKS {
+                    // both requested the same state and this Port is not the secondary: reject, for as long as the partner's request arrives (4.2.1.6.1.2)
+                    self.clx.st = if self.cfg.fault == fault::CROSS_NACK_SHORT { nack16 } else { ClxSt::NackReq(mine) };
+                    self.clx_note(format!("CL{kind}_REQ rx while requesting CL{mine}: PM primary rejects"));
+                } else if mine == kind {
+                    // the secondary does not reject: it answers like any Port that is asked (acceptance when it has no objection)
+                    let st = if self.cfg.fault == fault::CROSS_SECONDARY_NACKS { nack16 } else { self.clx_response(kind) };
+                    if let ClxSt::Ack { ack, .. } = st {
+                        self.clx_note(format!("CL{kind}_REQ rx while requesting CL{mine}: PM secondary answers {}", ack.name()));
+                    }
+                    if self.cfg.fault == fault::CROSS_SECONDARY_SLOW {
+                        if self.clx_cross_slow.is_none() {
+                            self.clx_cross_slow = Some((self.t_now + US, st));
+                        }
+                        return;
+                    }
+                    self.clx.requested = Some(255);
+                    self.clx.st = st;
                 } else if mine == 2 && kind == 1 {
-                    self.clx.st = ClxSt::Ack { ack: Os::Cl1Ack, left: 375, off: true, kind: 1 };
+                    self.clx.st = if self.cfg.fault == fault::CROSS_KIND_WRONG { nack16 } else { ClxSt::Ack { ack: Os::Cl1Ack, left: 375, off: true, kind: 1 } };
                     self.clx_note("CL1_REQ rx while requesting CL2: accept".into());
+                } else if mine == 1 && kind == 2 && self.cfg.fault == fault::CROSS_KIND_WRONG {
+                    self.clx.st = ClxSt::Ack { ack: Os::Cl2Ack, left: 375, off: true, kind: 2 };
                 }
+                // a CL2_REQ while requesting CL1: no response, the CL1_REQ goes on
             }
             ClxSt::None => {
                 if self.clx.requested == Some(255) {
-                    return;
+                    // an exchange this Port answered: the request Ordered Sets that are still arriving belong to it; one after a pause is a new request (a CL_NACK was not followed
+                    // by a CL_OFF, so nothing else cleared the mark)
+                    if self.clx.req_gap < T_CLX_CROSS_QUIET {
+                        return;
+                    }
+                    self.clx.requested = None;
                 }
-                let ack_n = if self.cfg.fault == fault::ACK_SHORT { 300 } else { 375 };
-                let st = if kind == 2 && !self.objects(2) {
-                    ClxSt::Ack { ack: Os::Cl2Ack, left: ack_n, off: true, kind: 2 }
-                } else if !self.objects(1) {
-                    ClxSt::Ack { ack: Os::Cl1Ack, left: ack_n, off: true, kind: 1 }
-                } else if self.cfg.ll.cl0s_enable {
-                    ClxSt::Ack { ack: Os::Cl0sAck, left: 16, off: false, kind: 0 }
-                } else {
-                    ClxSt::Ack { ack: Os::ClNack, left: 16, off: false, kind: 0 }
-                };
+                let st = self.clx_response(kind);
                 if let ClxSt::Ack { ack, .. } = st {
                     if self.cfg.fault == fault::SLOW_ACK {
                         if self.clx_slow.is_none() { self.clx_slow = Some((self.t_now + 20 * US, st)) }
@@ -354,10 +439,6 @@ impl Port {
                     }
                     self.clx_note(format!("REQ rx -> {}", ack.name()));
                     self.clx.requested = Some(255);
-                }
-                // the first ACK goes out within tCLxRequest: drop the idle data already queued
-                for _ll in 0..self.lanes_en() {
-                    
                 }
                 self.clx.st = st;
             }
@@ -408,6 +489,7 @@ impl Port {
                         self.clx.st = ClxSt::None;
                         self.clx.x0s = 3;
                         self.clx.x0s_sent = 0;
+                        self.arm_deskew_rx();
                         for ll in 0..self.lanes_en() {
                             self.lane[ll].lat = [0; 8];
                             self.lane[ll].run = [0; 8];
@@ -487,6 +569,19 @@ impl Port {
         }
     }
 
+    /// The receivers of a bonded pair expect the De-skew Ordered Set that ends the CL0s exit and load the lane seeds with it (4.3.1.5 item 3).
+    fn arm_deskew_rx(&mut self) {
+        if !(self.bonded && self.lanes_en() == 2) {
+            return;
+        }
+        for l in 0..2 {
+            let a = &mut self.lane[l];
+            a.rx23.deskew_seed = Some(if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+            a.rx23.deskew_need = if self.gn == Gen::G3 { 2 } else { 1 };
+            a.rx23.deskew_cnt = 0;
+        }
+    }
+
     fn clx_start_x0s(&mut self, _l: usize) {
         for k in 0..self.lanes_en() {
             self.lane[k].tx_on = true;
@@ -496,6 +591,7 @@ impl Port {
             self.lane[k].rx23.seeded = true;
         }
         self.clx.st = ClxSt::None;
+        self.arm_deskew_rx();
         self.clx.x0s = 1;
         self.clx.x0s_t = self.t_now;
         self.clx.x0s_sent = 0;
@@ -562,6 +658,8 @@ impl Port {
                 self.lane[k].st = AdapterState::Cl0;
                 self.lane[k].tx_on = true;
                 self.lane[k].rx_on = true;
+                // a Symmetric Link sends the De-skew Ordered Set after the last TS2 and loads the lane seeds (4.2.1.6.5.1.1 step 5, 4.4.4, 4.3.1.5)
+                self.lane[k].deskew_sent = false;
             }
             self.clx_note("CL0s exit: CL0".into());
         }

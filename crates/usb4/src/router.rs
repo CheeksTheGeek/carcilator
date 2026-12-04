@@ -103,6 +103,8 @@ pub struct Adapter {
     pub delivered: Vec<(Ps, Tlp)>,
     /// Packets that failed on ingress and why (statistics for tests).
     pub dropped: Vec<&'static str>,
+    /// Lane Adapter: the Link is in a Low Power state (Table 5-11): no periodic Credit Grant or Credit Sync Packets, a Credit Grant only after a dequeue.
+    pub low_power: bool,
 }
 
 /// A pending event that needs an acknowledgement from the connection manager (6.6, 6.8).
@@ -153,6 +155,12 @@ pub struct Router {
     pub lt_off: i64,
     post_armed: bool,
     pub post_early: bool,
+    /// Defect: the Router never applies a Post Time (U4-T10).
+    pub post_never: bool,
+    /// Host Router Reset also disconnects every Downstream Facing Port whose Link is up (6.10: SBTX low for tDisconnectTx): the Link is taken down and `pending_disconnect` names the Adapters
+    /// whose Logical Layer is asked to disconnect (`LowerRequest::Disconnect`); off: the Links stay up and the Router detects the far end again at once (the direct Domain).
+    pub disconnect_on_hrr: bool,
+    pub pending_disconnect: Vec<u8>,
     pub wake_ignored: bool,
     pub wake_always: bool,
     pub dp_bw_silent: bool,
@@ -214,6 +222,7 @@ impl Adapter {
             rr: 0,
             delivered: vec![],
             dropped: vec![],
+            low_power: false,
         }
     }
 
@@ -324,6 +333,9 @@ impl Router {
             lt_off: 0,
             post_armed: false,
             post_early: false,
+            post_never: false,
+            disconnect_on_hrr: false,
+            pending_disconnect: Vec::new(),
             wake_ignored: false,
             wake_always: false,
             dp_bw_silent: false,
@@ -433,6 +445,14 @@ impl Router {
         }
     }
 
+    /// The Link of Lane Adapter `n` entered (`on`) or left a Low Power state (Table 5-11).
+    pub fn set_low_power(&mut self, n: u8, on: bool, now: Ps) {
+        self.now = now;
+        if let Some(a) = self.adapters.get_mut(n as usize) {
+            a.low_power = on;
+        }
+    }
+
     /// Host Router Reset (6.10): the Host Router goes to the Uninitialized Plugged state, discards its packets, removes every Path and restores every Configuration Space to its
     /// defaults, except the Target Link Speed field and the Request RS-FEC Gen 2 / Gen 3 bits, which keep their value.
     pub fn host_router_reset(&mut self) {
@@ -450,11 +470,26 @@ impl Router {
         let fresh = Router::new(self.spec.clone());
         let drom = std::mem::take(&mut self.drom);
         let nvm = std::mem::take(&mut self.nvm);
-        *self = Router { drom, nvm, now: self.now, ..fresh };
+        let dis = self.disconnect_on_hrr;
+        *self = Router { drom, nvm, now: self.now, disconnect_on_hrr: dis, ..fresh };
+        let now = self.now;
         for (n, up, peer) in up_nums {
             self.adapters[n as usize].link_up = up;
             self.adapters[n as usize].peer = peer;
-        }
+            if dis && up && self.adapters[n as usize].is_lane0() && !matches!(self.adapters[n as usize].kind, Kind::Lane { upstream: true, .. }) {
+                // the Downstream Facing Port disconnects: the Link goes down (the Logical Layer reports the Unplug) and comes back when it trained again
+                self.adapters[n as usize].link_up = false;
+                self.adapters[n as usize].peer = false;
+                self.adapters[n as usize].set_lane_state(false);
+                self.pending_disconnect.push(n);
+                continue;
+            }
+            // the Links stay up in this model: the Lane Adapters detect the Router at the far end again (Plugged), the first Credit Grant for HopID 0 follows (5.3.2.1.2). 6.10 also
+            // disconnects each Downstream Facing Port (SBTX low for tDisconnectTx); the Logical Layer Port model has no reconnect, so `usb4-int` does not drive it (README usb4-int)
+            if up && self.adapters[n as usize].is_lane0() {
+                self.adapters[n as usize].link_up = false;
+                self.link_event(n, true, now);
+            }        }
         for (n, tls, fec) in keep {
             let a = &mut self.adapters[n];
             let lc = a.lane_cap();
@@ -1193,7 +1228,7 @@ impl Router {
             // Time Posting (7.6.3): when Post Time > 0 and <= the Nanoseconds field of the Host Router Time, LocalTime takes the Post Local Time and Post Time clears
             let c = rtr::TMU_CAP + tmur::POST_TIME_LOW;
             let pt = ((self.cs.regs[c + 1] as u64) << 32) | self.cs.regs[c] as u64;
-            if pt > 0 && (pt <= self.hr_time_ns() || self.post_early) {
+            if pt > 0 && !self.post_never && (pt <= self.hr_time_ns() || self.post_early) {
                 let local = (((self.cs.regs[rtr::TMU_CAP + tmur::POST_LOCAL_LOW + 1] as u64) << 32) | self.cs.regs[rtr::TMU_CAP + tmur::POST_LOCAL_LOW] as u64) as i64;
                 self.lt_off = local.wrapping_sub((now / 1000) as i64);
                 self.cs.regs[c] = 0;
@@ -1276,13 +1311,13 @@ impl Router {
                 if !ifc {
                     continue;
                 }
-                if a.grant_due[h] || now >= a.last_grant[h] + GRANT_PERIOD {
+                if a.grant_due[h] || (!a.low_power && now >= a.last_grant[h] + GRANT_PERIOD) {
                     recs.push(GrantRec::path(h as u8, a.pca[h]));
                     a.grant_due[h] = false;
                     a.last_grant[h] = now;
                 }
             }
-            if a.paths.entries.iter().any(|p| p.valid && p.ise) && (a.shared_due || now >= a.last_grant[127].max(a.last_shared_sync) + GRANT_PERIOD) {
+            if a.paths.entries.iter().any(|p| p.valid && p.ise) && (a.shared_due || (!a.low_power && now >= a.last_grant[127].max(a.last_shared_sync) + GRANT_PERIOD)) {
                 recs.push(GrantRec::shared(a.sca));
                 a.shared_due = false;
             }
@@ -1292,7 +1327,7 @@ impl Router {
             }
         }
         for ai in 0..n_adp {
-            if !self.adapters[ai].kind.is_lane() || !self.adapters[ai].link_up {
+            if !self.adapters[ai].kind.is_lane() || !self.adapters[ai].link_up || self.adapters[ai].low_power {
                 continue;
             }
             let mut syncs = vec![];
@@ -1455,6 +1490,32 @@ impl Router {
                 }
             }
         }
+    }
+
+    /// Egress credit state of Lane Adapter `e` for the Path with egress HopID `h` (a diagnostic): (limit, count, window open, flow control on).
+    pub fn credit_dbg(&self, e: u8, h: u8) -> (u8, u8, bool, bool) {
+        let a = &self.adapters[e as usize];
+        let (efc, _) = self.egress_flow(e, h);
+        (a.pcl[h as usize], a.pcc[h as usize], tlp::credit_window_open(a.pcl[h as usize], a.pcc[h as usize]), efc)
+    }
+
+    /// What is queued where (a diagnostic): (adapter, queue name, HopID, packets).
+    pub fn queued(&self) -> Vec<(u8, &'static str, usize, usize)> {
+        let mut v = vec![];
+        for a in &self.adapters {
+            if !a.lm_q.is_empty() {
+                v.push((a.number, "lm", 0, a.lm_q.len()));
+            }
+            if !a.ctrl_q.is_empty() {
+                v.push((a.number, "ctrl", 0, a.ctrl_q.len()));
+            }
+            for (h, q) in a.inq.iter().enumerate() {
+                if !q.is_empty() {
+                    v.push((a.number, "in", h, q.len()));
+                }
+            }
+        }
+        v
     }
 
     /// Does any Adapter still hold packets for transmission?

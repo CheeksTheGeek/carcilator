@@ -30,6 +30,23 @@ pub struct Link {
     pub connected: bool,
 }
 
+/// What a `Carrier` sees of the Domain when it moves packets: the Routers, the Links, the wire history and the Link up / down log.
+pub struct CarryCtx<'a> {
+    pub routers: &'a mut [Router],
+    pub links: &'a [Link],
+    pub wire: &'a mut Vec<Wire>,
+    pub link_log: &'a mut Vec<(Ps, usize, bool)>,
+    /// Transmitter of `(link, dir)` entered (true) or left (false) a Low Power state, for the checker's `low_power`.
+    pub lp_log: &'a mut Vec<(Ps, usize, Dir, bool)>,
+}
+
+/// An alternative to the direct links of the Domain: something that moves the packets of every Link up to time `now`, for instance the Logical Layer (`usb4-int`). With a Carrier
+/// installed (`Domain::carrier`) `Domain::tick` does not move packets itself; the Carrier pulls them from the Routers (`Router::poll_tx`), delivers them (`Router::rx_dws`), raises
+/// the Link events and records every packet on `wire`. Without one nothing changes.
+pub trait Carrier: Send {
+    fn carry(&mut self, ctx: &mut CarryCtx<'_>, now: Ps);
+}
+
 /// The Domain: Router 0 is the Host Router.
 pub struct Domain {
     pub routers: Vec<Router>,
@@ -44,6 +61,8 @@ pub struct Domain {
     /// Every Control Packet at the boundary to the Connection Manager (`Down`: from it, `Up`: to it) and Link up / down events, for the checker.
     pub hi_log: Vec<(Ps, Dir, Vec<u32>)>,
     pub link_log: Vec<(Ps, usize, bool)>,
+    /// Low power transitions of the transmitters (`CarryCtx::lp_log`).
+    pub lp_log: Vec<(Ps, usize, Dir, bool)>,
     /// PCIe Wake events injected at the Upstream PCIe Adapter of a Router: (time, TopologyID).
     pub wake_log: Vec<(Ps, u64)>,
     /// What the DPTX behind a DP IN Adapter did: (time, TopologyID, Adapter Number, event).
@@ -52,13 +71,26 @@ pub struct Domain {
     pub corrupt: Option<(usize, u8, u32, u32)>,
     /// Drop the next `n` packets sent by `(router, adapter)` when the HopID is `hop` (a lost packet, to exercise credit sync).
     pub lose: Option<(usize, u8, u8, u32)>,
+    /// Moves the packets instead of the direct links (see `Carrier`).
+    pub carrier: Option<Box<dyn Carrier>>,
 }
 
 impl Domain {
     pub fn new(host: RouterSpec) -> Domain {
         let mut host = host;
         host.host = true;
-        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], hi_log: vec![], link_log: vec![], wake_log: vec![], dptx_log: vec![], corrupt: None, lose: None }
+        Domain { routers: vec![Router::new(host)], links: vec![], now: 0, wire: vec![], step: US, cm_rx: vec![], hi_log: vec![], link_log: vec![], lp_log: vec![], wake_log: vec![], dptx_log: vec![], corrupt: None, lose: None, carrier: None }
+    }
+
+    /// Like `plug`, for a Domain with a `Carrier`: the Link exists but reaches CL0 only when the Carrier says so (it raises the Link events itself).
+    pub fn plug_carried(&mut self, parent: usize, dfp: u8, spec: RouterSpec) -> usize {
+        let idx = self.routers.len();
+        let mut spec = spec;
+        spec.host = false;
+        self.routers.push(Router::new(spec));
+        let up = self.routers[idx].upstream;
+        self.links.push(Link { down: (parent, dfp), up: (idx, up), connected: true });
+        idx
     }
 
     /// Plug a Device Router into Lane 0 Adapter `dfp` (an Adapter Number) of Router `parent`; returns its index. The Link reaches CL0 in both Routers.
@@ -99,7 +131,14 @@ impl Domain {
         for r in self.routers.iter_mut() {
             r.tick(now);
         }
-        for _ in 0..2000 {
+        if let Some(mut c) = self.carrier.take() {
+            c.carry(&mut CarryCtx { routers: &mut self.routers, links: &self.links, wire: &mut self.wire, link_log: &mut self.link_log, lp_log: &mut self.lp_log }, now);
+            self.carrier = Some(c);
+            for r in self.routers.iter_mut() {
+                r.drain_local(now);
+            }
+        }
+        for _ in 0..if self.carrier.is_some() { 0 } else { 2000 } {
             let mut moved = false;
             for li in 0..self.links.len() {
                 if !self.links[li].connected {
@@ -208,6 +247,7 @@ impl Domain {
     pub fn replay(&self, chk: &mut crate::chk::Checker) {
         enum E<'a> {
             Link(usize, bool),
+            Lp(usize, Dir, bool),
             Wire(&'a Wire),
             Hi(Dir, &'a [u32]),
             Wake(u64),
@@ -216,6 +256,9 @@ impl Domain {
         let mut ev: Vec<(Ps, u8, E)> = vec![];
         for (t, l, up) in &self.link_log {
             ev.push((*t, 0, E::Link(*l, *up)));
+        }
+        for (t, l, d, on) in &self.lp_log {
+            ev.push((*t, 0, E::Lp(*l, *d, *on)));
         }
         for w in &self.wire {
             ev.push((w.t, 1, E::Wire(w)));
@@ -233,6 +276,7 @@ impl Domain {
         for (t, _, e) in ev {
             match e {
                 E::Link(l, up) => chk.link_active(t, l, up),
+                E::Lp(l, d, on) => chk.low_power(t, l, d, on),
                 E::Wire(w) => chk.pkt(t, w.link, w.dir, &w.dws),
                 E::Hi(d, w) => chk.hi(t, d, w),
                 E::Wake(topo) => chk.wake_event(t, topo),

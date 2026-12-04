@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Gate of docs/ref/usb4/cts-map.tsv: every test description of the compliance test specifications appears in it exactly once (when the specifications are available), every
-`rule:` target is a rule of docs/ref/usb4/rules.md, every `test:` target is a test function of crates/usb4/tests, every `run:` target is a plusarg field of a run of
+`rule:` target is a rule of docs/ref/usb4/rules.md, every `test:` target is a test function of crates/usb4/tests or crates/usb4-int/tests, every `run:` target is a plusarg field of a run of
 tools/usb4/run_all.sh, every `na:` has a reason. Prints the counts.
 
 Usage: cts_check.py [--specs DIR]
@@ -25,7 +25,7 @@ def main():
     rows = [l.rstrip('\n').split('\t') for l in open(os.path.join(ROOT, 'docs/ref/usb4/cts-map.tsv'))][1:]
     rules = set(re.findall(r'^\| (U4-[A-Z]+\d+) ', open(os.path.join(ROOT, 'docs/ref/usb4/rules.md')).read(), re.M))
     tests = set()
-    for f in glob.glob(os.path.join(ROOT, 'crates/usb4/tests/*.rs')) + glob.glob(os.path.join(ROOT, 'crates/usb4/tests/*/*.rs')):
+    for f in glob.glob(os.path.join(ROOT, 'crates/usb4/tests/*.rs')) + glob.glob(os.path.join(ROOT, 'crates/usb4/tests/*/*.rs')) + glob.glob(os.path.join(ROOT, 'crates/usb4-int/tests/*.rs')):
         tests |= set(re.findall(r'fn (\w+)\s*\(', open(f).read()))
     runs = open(os.path.join(ROOT, 'tools/usb4/run_all.sh')).read()
     run_fields = set()

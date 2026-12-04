@@ -41,13 +41,20 @@ pub struct CheckCfg {
     pub tol: u64,
     /// The Pattern field of a SET_TX_COMPLIANCE given to the Ports under test: the Raw units are then checked as that pattern (rule U4L-K1).
     pub comp: Option<u8>,
+    /// The PM Secondary bit of the Lane 0 Adapter of Port A / Port B, when the observer knows it (a register, not a pin): the crossing-request rules U4L-L10 / L11 need it.
+    pub pms: Option<[bool; 2]>,
+    /// A Disconnect that lasted tDisconnectTx is intended (Router reset, Downstream Port Reset) and the Ports start Lane Initialization again: the checker starts over when SBTX is released
+    /// (violations and counts are kept; defined here, off: the Port stays disconnected and the checker goes on checking that).
+    pub reconnect: bool,
+    /// Neither Port objects to any CLx state (the observer cannot see objections): a Port that is asked and has no objection answers with the CLx_ACK, never CL_NACK (U4L-L11).
+    pub no_objection: bool,
     /// Maximum violations kept per rule.
     pub per_rule_cap: usize,
 }
 
 impl Default for CheckCfg {
     fn default() -> CheckCfg {
-        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, recovery_expected: true, recovery_enabled: true, tol: 0, comp: None, per_rule_cap: 8 }
+        CheckCfg { tscale: 1, a_is_dfp: true, cable_gen3: true, cable_gen4: false, cable_asym: false, tl_idle_only: true, retimers: 0, recovery_expected: true, recovery_enabled: true, tol: 0, comp: None, pms: None, no_objection: false, reconnect: false, per_rule_cap: 8 }
     }
 }
 
@@ -74,6 +81,8 @@ struct SbObs {
     pub high_since: Option<u64>,
     first_high: Option<u64>,
     pend_s1: Option<(u64, String)>,
+    /// A pulse that is not a whole number of UIs and ended in a falling edge: a Disconnect starts there when the low lasts, a framing error otherwise (judged at the next rising edge).
+    pend_s2: Option<(u64, String)>,
     /// The current low period was reported as a Disconnect.
     disc_hooked: bool,
 }
@@ -96,6 +105,8 @@ struct Lane23 {
     first_data_t: u64,
     first_active_t: u64,
     deskew_seen: u32,
+    /// A De-skew Ordered Set was sent on this lane since the last TS1: a Symmetric Link.
+    sym: bool,
     data_first_bytes: Vec<u8>,
     wake: bool,
     /// The lane saw LFPS before this sequence (a CLx exit): TS2 may follow SLOS1 directly (CL0s exit, 4.2.1.6.5.1.1 step 4).
@@ -161,6 +172,9 @@ pub struct Checker {
     l23: [[Lane23; 3]; 2],
     l4: [[Lane4; 3]; 2],
     t_last: u64,
+    restart: bool,
+    /// Intended Disconnects seen (`CheckCfg::reconnect`).
+    pub disconnects: u32,
     both_high_since: Option<u64>,
     p2_done: Option<u64>,
     ssc_prev: [bool; 2],
@@ -172,6 +186,9 @@ pub struct Checker {
     /// LFPS cycles this direction had sent when the partner's first LFPS cycle appeared.
     cyc_at: [u32; 2],
     cl: [ClDir; 2],
+    /// Time (ps) of the last Gen 2 / Gen 3 TSNOS per direction and lane, and the one of lane 0 not yet matched on lane 1.
+    tsn3: [[u64; 2]; 2],
+    tsn3_pend: [u64; 2],
     pc: [[Option<crate::comp::PatCheck>; 3]; 2],
     rc: RecChk,
     cl4_state: [u8; 2],
@@ -209,6 +226,7 @@ fn new_l23(_l: usize) -> Lane23 {
         first_data_t: 0,
         first_active_t: 0,
         deskew_seen: 0,
+        sym: false,
         data_first_bytes: Vec::new(),
         wake: false,
         after_lfps: false,
@@ -270,6 +288,10 @@ impl Checker {
             counts: Default::default(),
             cyc_at: [0; 2],
             cl: [ClDir::default(), ClDir::default()],
+            tsn3: [[0; 2]; 2],
+            restart: false,
+            disconnects: 0,
+            tsn3_pend: [0; 2],
             pc: Default::default(),
             rc: RecChk::default(),
             cl4_state: [0; 2],
@@ -313,6 +335,10 @@ impl Checker {
             self.feed_ssc(d, t, p.ssc);
         }
         self.rec_step(t);
+        self.tsn3_tick(t);
+        if std::mem::take(&mut self.restart) {
+            self.restart_after_disconnect(t);
+        }
         self.ext_tick(t);
         // both lines high long enough: Phase 2 is complete (4.1.2.2)
         let both = self.d[0].sb.level == Some(true) && self.d[1].sb.level == Some(true);
@@ -435,12 +461,20 @@ impl Checker {
         if ev {
             self.d[d].sb.disc_hooked = false;
             let (ptime, plvl) = (self.d[d].sb.edge_t, prev);
+            if l && plvl == Some(false) && self.cfg.reconnect && t.saturating_sub(ptime) + tol + 2 * TICK_G23_PS >= self.cfg.scaled(T_DISCONNECT_TX_MIN) {
+                self.restart = true;
+            }
             if let (Some(_), true) = (plvl, self.d[d].sb.in_sym) {
                 // pulse inside a symbol: an integer number of UIs of 970 .. 1030 ns
                 let dur = t - ptime;
                 let k = ((dur + SB_UI_NOM / 2) / SB_UI_NOM).max(1);
                 if dur + tol < k * SB_UI_MIN || dur > k * SB_UI_MAX + tol {
-                    self.flag(Rule::SbBitTime, t, format!("dir {d}: pulse of {dur} ps is not {k} UI of 970 .. 1030 ns"));
+                    let m = format!("dir {d}: pulse of {dur} ps is not {k} UI of 970 .. 1030 ns");
+                    if self.cfg.reconnect && !l {
+                        self.d[d].sb.pend_s2 = Some((t, m));
+                    } else {
+                        self.flag(Rule::SbBitTime, t, m);
+                    }
                 }
             }
             self.d[d].sb.edge_t = t;
@@ -453,6 +487,11 @@ impl Checker {
                 self.d[d].sb.high_since = None;
             }
             if l {
+                if let Some((tp, m)) = self.d[d].sb.pend_s2.take() {
+                    if t.saturating_sub(tp) <= 10 * SB_UI_MAX + tol {
+                        self.flag(Rule::SbBitTime, tp, m);
+                    }
+                }
                 if let Some((tp, m)) = self.d[d].sb.pend_s1.take() {
                     if t.saturating_sub(self.d[d].sb.sym_t0) <= 10 * SB_UI_MAX + tol {
                         self.flag(Rule::SbFraming, tp, m);
@@ -500,7 +539,7 @@ impl Checker {
                     let stop = (self.d[d].sb.bits >> 9) & 1;
                     self.d[d].sb.in_sym = false;
                     self.d[d].sb.last_end = t0 + 10 * SB_UI_NOM;
-                    if stop == 0 && b == 0 && self.d[d].sb.bits == 0 {
+                    if stop == 0 && (self.cfg.reconnect || (b == 0 && self.d[d].sb.bits == 0)) {
                         // all ten bits low: a Disconnect that has not yet lasted long enough to tell; judged at the next rising edge
                         self.d[d].sb.pend_s1 = Some((t, format!("dir {d}: stop bit of Symbol {b:02x} is 0")));
                     } else if stop == 0 {
@@ -818,12 +857,59 @@ impl Checker {
         }
     }
 
+    /// An intended Disconnect is over (SBTX released after tDisconnectTx): both Ports start Lane Initialization again, so does the checker.
+    fn restart_after_disconnect(&mut self, t: u64) {
+        let (v, counts, disc) = (std::mem::take(&mut self.v), std::mem::take(&mut self.counts), self.disconnects + 1);
+        // the sideband levels carry on (a line that is high stays high: the UFP's first rising edge of the new connection is still judged against SBRX)
+        let sb: Vec<_> = self.d.iter().map(|x| (x.sb.level, x.sb.edge_t, x.sb.high_since)).collect();
+        *self = Checker::new(self.cfg.clone());
+        for (d, (lv, et, hs)) in sb.into_iter().enumerate() {
+            self.d[d].sb.level = lv;
+            self.d[d].sb.edge_t = et;
+            self.d[d].sb.high_since = hs;
+        }
+        self.v = v;
+        self.counts = counts;
+        self.disconnects = disc;
+        self.t_last = t;
+    }
+
+    /// A Gen 2 / Gen 3 TSNOS on lane `l` of direction `d` at `t`: on a Symmetric Link it is on both Lanes in the same unit (4.2.2.2).
+    fn tsn3_item(&mut self, d: usize, l: usize, t: u64) {
+        if l > 1 || !self.l23[d][0].sym {
+            return;
+        }
+        self.tsn3[d][l] = t;
+        if l == 0 {
+            self.tsn3_pend[d] = t;
+        } else if self.tsn3_pend[d] != 0 {
+            let t0 = self.tsn3_pend[d];
+            if t.abs_diff(t0) > self.cfg.tol {
+                self.flag(Rule::TsnosLanes, t, format!("dir {d}: TSNOS on lane 1 {} ps after lane 0", t as i64 - t0 as i64));
+            }
+            self.tsn3_pend[d] = 0;
+        }
+    }
+
+    fn tsn3_tick(&mut self, t: u64) {
+        for d in 0..2 {
+            let p = self.tsn3_pend[d];
+            if p != 0 && t > p + 4 * TICK_G23_PS + self.cfg.tol && self.tsn3[d][1] < p {
+                self.tsn3_pend[d] = 0;
+                self.flag(Rule::TsnosLanes, t, format!("dir {d}: TSNOS on lane 0 at {p} ps but none on lane 1"));
+            }
+        }
+    }
+
     /// Electrical idle or LFPS on a lane ends whatever sequence ran there: a new Training (or CLx exit) starts from a clean slate.
     fn lane_idle(&mut self, d: usize, l: usize, _t: u64) {
         let ln = &mut self.l23[d][l];
         if ln.mode != 0 || ln.active {
             let g = ln.gn.unwrap_or(Gen::G3);
+            // a Symmetric Link stays one through a CL0s exit (the lane's transmitter was off, its De-skew Ordered Set is still due again)
+            let sym = ln.sym;
             *ln = new_l23(l);
+            ln.sym = sym;
             ln.after_lfps = false;
             ln.gn = Some(g);
             ln.rx = LaneRx23::new(g);
@@ -963,6 +1049,7 @@ impl Checker {
                     }
                     Os::Deskew => {
                         ln.deskew_seen += 1;
+                        ln.sym = true;
                         ln.mode = 6;
                         let need = if g == Gen::G3 { 2 } else { 1 };
                         let seen = ln.deskew_seen;
@@ -971,6 +1058,9 @@ impl Checker {
                         }
                     }
                     _ => ln.mode = 6,
+                }
+                if o == Os::Tsnos {
+                    self.tsn3_item(d, l, t);
                 }
             }
             Rx23::BadOs => {
@@ -1055,6 +1145,7 @@ impl Checker {
             ln.ts1 += 1;
             ln.mode = 3;
             ln.deskew_seen = 0;
+            ln.sym = false;
         } else {
             if prev != 4 {
                 if prev == 3 {
@@ -1065,9 +1156,18 @@ impl Checker {
                 } else if prev == 2 || (prev == 1 && !self.l23[d][l].after_lfps) || prev == 0 {
                     self.flag(Rule::TrainOrder, t, format!("dir {d} lane {l}: TS2 after mode {prev}"));
                 }
+                let g3 = self.gnr[d] == Some(Gen::G3);
                 let ln = &mut self.l23[d][l];
                 ln.ts2 = 0;
                 ln.saw_ts2_run = false;
+                if ln.sym && lbt == 0 {
+                    // a TS2 run on a lane of a Symmetric Link that already sent its De-skew Ordered Set, without Lane Bonding Target: the CL0s exit (4.2.1.6.5.1.1); the Link resumes
+                    // Symmetric operation whatever the TS2 says, ends with the De-skew Ordered Set again and loads the lane seeds with it
+                    ln.deskew_seen = 0;
+                    ln.rx.deskew_seed = Some(if l == 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+                    ln.rx.deskew_need = if g3 { 2 } else { 1 };
+                    ln.rx.deskew_cnt = 0;
+                }
             }
             let ln = &mut self.l23[d][l];
             ln.ts2 += 1;
@@ -1399,8 +1499,22 @@ impl Checker {
             self.asym_unbond_block(d, t, k, n);
         }
         self.asym_block(d, t, n, all);
+        // Gen 4 TSNOS (7.2.2): 24 Sets of three TSNOS Control Symbols and the Symbols Delay Data Symbol at the start of the block, one Symbols Delay (at most 1000) in all of them
+        let mut tsn_sets = 0;
+        if all[0].1 && Ctl::from_trits(gen4::sym_to_trits(all[0].0, true)) == Some(Ctl::Tsnos) {
+            let sets: Vec<&[(u16, bool)]> = all.chunks(4).take(gen4::BLOCK_PAYLOAD_SETS).collect();
+            tsn_sets = sets.iter().take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == all[0].0) && !g[3].1).count();
+            let d0 = all[3].0;
+            if tsn_sets != 24 {
+                self.flag(Rule::TsnosGen4, t, format!("dir {d}: {tsn_sets} TSNOS Sets at the start of the block (24 required)"));
+            } else if sets.iter().take(24).any(|g| g[3].0 != d0) {
+                self.flag(Rule::TsnosGen4, t, format!("dir {d}: the Symbols Delay differs between the 24 TSNOS"));
+            } else if d0 > 1000 {
+                self.flag(Rule::TsnosGen4, t, format!("dir {d}: Symbols Delay {d0} above 1000"));
+            }
+        }
         // control Symbols must be known and an Ordered Set is four identical control Symbols
-        for (j, s) in all.iter().take(480).collect::<Vec<_>>().chunks(4).enumerate() {
+        for (j, s) in all.iter().take(480).collect::<Vec<_>>().chunks(4).enumerate().skip(tsn_sets) {
             let ctl: Vec<bool> = s.iter().map(|x| x.1).collect();
             if ctl.iter().any(|&c| c) {
                 let ok = ctl.iter().all(|&c| c) && s.iter().all(|x| x.0 == s[0].0) && Ctl::from_trits(gen4::sym_to_trits(s[0].0, true)).is_some();
@@ -1452,6 +1566,14 @@ struct ClDir {
     burst_t0: u64,
     clx_end_t: u64,
     clx_run_done: bool,
+    /// The last request run of this direction: its Ordered Set, first and last time.
+    req_kind: Option<Os>,
+    req_start: u64,
+    req_end: u64,
+    /// The CL_NACK run in progress replaced a request of this Port (crossing requests).
+    cross_nack: bool,
+    /// The end of the last such run of the PM primary: checked against the end of the partner's request run when that run closes.
+    cross_nack_end: Option<u64>,
     bursts: u32,
     exit_dir_first: bool,
 }
@@ -1475,6 +1597,9 @@ impl Checker {
         match cur {
             Some((ro, n, t0)) if ro == o => {
                 self.cl[d].run = Some((ro, n + 1, t0));
+                if matches!(o, Os::Cl1Req | Os::Cl2Req) {
+                    self.cl[d].req_end = t;
+                }
             }
             _ => {
                 self.cl_close(d, t);
@@ -1482,6 +1607,9 @@ impl Checker {
                 // start of a run
                 match o {
                     Os::Cl1Req | Os::Cl2Req => {
+                        self.cl[d].req_kind = Some(o);
+                        self.cl[d].req_start = t;
+                        self.cl[d].req_end = t;
                         // a new request starts a new exchange: the response of the previous one no longer counts
                         self.cl[1 - d].ack_first = 0;
                         let nack = self.cl[1 - d].nack_last;
@@ -1490,6 +1618,7 @@ impl Checker {
                         }
                     }
                     Os::Cl1Ack | Os::Cl2Ack | Os::Cl0sAck | Os::ClNack => {
+                        self.cl_cross(d, t, o);
                         // the first response within tCLxRequest of the (last) request received
                         let req = self.cl[1 - d].req_last;
                         let host = (d == 0) == self.cfg.a_is_dfp;
@@ -1516,6 +1645,33 @@ impl Checker {
         self.cl[d].last_t = t;
     }
 
+    /// A response run starts in direction `d` right after this Port's own request run, while the partner's request was in the air too: crossing requests (4.2.1.6.1.2).
+    fn cl_cross(&mut self, d: usize, t: u64, o: Os) {
+        let (me, pr) = (&self.cl[d], &self.cl[1 - d]);
+        let (Some(own), Some(par)) = (me.req_kind, pr.req_kind) else { return };
+        // this Port's request was replaced by the response (nothing else in between), and the partner's request overlapped it
+        if t > me.req_end + 40 * TICK_G23_PS + self.cfg.tol || pr.req_end + US < me.req_start || pr.req_start > t {
+            return;
+        }
+        let pms = self.cfg.pms.map(|p| p[d]);
+        let msg = |what: &str| format!("dir {d}: {what} after sending {} and receiving {}", own.name(), par.name());
+        if own == par {
+            self.cl[d].cross_nack = o == Os::ClNack;
+            if pms == Some(false) && o != Os::ClNack {
+                self.flag(Rule::ClCrossPrimary, t, msg(&format!("the PM primary answers {}", o.name())));
+            }
+            if pms == Some(true) && self.cfg.no_objection && o == Os::ClNack {
+                self.flag(Rule::ClCrossSecondary, t, msg("the PM secondary rejects"));
+            }
+        } else if own == Os::Cl2Req {
+            if o != Os::Cl1Ack {
+                self.flag(Rule::ClCrossKinds, t, msg(&format!("{} instead of CL1_ACK", o.name())));
+            }
+        } else {
+            self.flag(Rule::ClCrossKinds, t, msg(&format!("{} instead of going on with CL1_REQ", o.name())));
+        }
+    }
+
     /// The run of CLx Ordered Sets ends (any other item, idle or LFPS): its length is checked.
     fn cl_close(&mut self, d: usize, t: u64) {
         let Some((o, n, _t0)) = self.cl[d].run.take() else { return };
@@ -1528,15 +1684,31 @@ impl Checker {
                 }
             }
             Os::Cl0sAck | Os::ClNack => {
-                if n != 16 {
+                let primary_cross = o == Os::ClNack && self.cl[d].cross_nack && self.cfg.pms.is_some_and(|p| !p[d]);
+                if primary_cross {
+                    // the rejection of a crossing request lasts as long as the partner's request arrives (U4L-L10)
+                    let (end, pend) = (self.cl[d].last_t, self.cl[1 - d].req_end);
+                    self.cl[d].cross_nack_end = Some(end);
+                    if end > pend + 2 * US + self.cfg.tol {
+                        self.flag(Rule::ClCrossPrimary, t, format!("dir {d}: the CL_NACK went on {} ps after the partner's request ended", end - pend));
+                    }
+                } else if n != 16 {
                     self.flag(Rule::ClAckCount, t, format!("dir {d}: {} sent {n} times (16 required)", o.name()));
                 }
                 if o == Os::ClNack {
                     self.cl[d].nack_last = t;
+                    self.cl[d].cross_nack = false;
                 }
             }
             Os::Cl1Req | Os::Cl2Req => {
-                // REQ ends when the response arrives (the requester then sends CL_OFF) or on an error
+                // REQ ends when the response arrives (the requester then sends CL_OFF) or on an error. A request that a PM primary rejected with CL_NACK (crossing requests) must
+                // not outlast that CL_NACK: the primary rejects for as long as the request arrives (U4L-L10)
+                if let Some(nend) = self.cl[1 - d].cross_nack_end.take() {
+                    let (start, last) = (self.cl[d].req_start, self.cl[d].last_t);
+                    if start <= nend && nend + self.cfg.tol + 2 * TICK_G23_PS < last {
+                        self.flag(Rule::ClCrossPrimary, t, format!("dir {}: the CL_NACK ended {} ps before the partner's request did", 1 - d, last - nend));
+                    }
+                }
             }
             _ => {}
         }

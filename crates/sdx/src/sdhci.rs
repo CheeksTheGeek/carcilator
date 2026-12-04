@@ -1,0 +1,848 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! An SD Host Controller (SDHCI) behavioural model and its driver program. The controller has the standard register interface of the SD Host
+//! Controller Simplified Specification **3.00** (register map Table 2-1; the 4.20 PDF of the task is an empty file and the sdcard.org download is
+//! a form, see `docs/ref/sdx/README.md`): command flow (Argument 1, Transfer Mode, Command), response registers, PIO reads through the Buffer Data
+//! Port, SDMA, **ADMA2** (32-bit descriptor lines, Nop / Tran / Link, Valid / End / Int, ADMA Error), interrupt status / enable / signal, software
+//! reset, clock control and the Present State inhibits. It drives the SD bus through `crate::eng::HostEng` against any card model. **ADMA3 and the
+//! Version 4 registers are not modelled: they exist only in 4.00 / 4.20, which could not be read.**
+//!
+//! The rules `SDX-H*` are checked inside the model (the register interface and the descriptor tables are visible to it): host rules on what the
+//! driver wrote, controller rules on what the model itself did.
+
+use crate::eng::*;
+use crate::fault::HFault;
+use crate::rules::Rule;
+use crate::wire::*;
+use periph::Violation;
+use std::collections::VecDeque;
+
+pub const SDMA_ADDR: u32 = 0x00;
+pub const BLK_SIZE: u32 = 0x04;
+pub const BLK_COUNT: u32 = 0x06;
+pub const ARG1: u32 = 0x08;
+pub const XFER_MODE: u32 = 0x0C;
+pub const COMMAND: u32 = 0x0E;
+pub const RESPONSE: u32 = 0x10;
+pub const BUF_PORT: u32 = 0x20;
+pub const PRESENT: u32 = 0x24;
+pub const HOST_CTRL1: u32 = 0x28;
+pub const POWER: u32 = 0x29;
+pub const CLOCK: u32 = 0x2C;
+pub const TIMEOUT: u32 = 0x2E;
+pub const SW_RESET: u32 = 0x2F;
+pub const NINT: u32 = 0x30;
+pub const EINT: u32 = 0x32;
+pub const NINT_EN: u32 = 0x34;
+pub const EINT_EN: u32 = 0x36;
+pub const NINT_SIG: u32 = 0x38;
+pub const EINT_SIG: u32 = 0x3A;
+pub const CAPS: u32 = 0x40;
+pub const ADMA_ERR: u32 = 0x54;
+pub const ADMA_ADDR: u32 = 0x58;
+pub const VERSION: u32 = 0xFE;
+
+pub const N_CMD_DONE: u16 = 1;
+pub const N_XFER_DONE: u16 = 1 << 1;
+pub const N_DMA: u16 = 1 << 3;
+pub const N_BUF_RD: u16 = 1 << 5;
+pub const N_ERR: u16 = 1 << 15;
+pub const E_CMD_TIMEOUT: u16 = 1;
+pub const E_DATA_CRC: u16 = 1 << 5;
+pub const E_ADMA: u16 = 1 << 9;
+
+const PS_CMD_INH: u32 = 1;
+const PS_DAT_INH: u32 = 2;
+const PS_BUF_RD: u32 = 1 << 11;
+
+/// Host memory of the model (a flat byte array).
+pub struct Mem {
+    pub d: Vec<u8>,
+}
+
+impl Mem {
+    pub fn rd(&self, a: u32, n: usize) -> Vec<u8> {
+        (0..n).map(|i| self.d.get(a as usize + i).copied().unwrap_or(0)).collect()
+    }
+    pub fn wr(&mut self, a: u32, b: &[u8]) {
+        for (i, &x) in b.iter().enumerate() {
+            if let Some(m) = self.d.get_mut(a as usize + i) {
+                *m = x;
+            }
+        }
+    }
+}
+
+/// One ADMA2 descriptor line (8 bytes: attribute, length, address).
+#[derive(Clone, Copy, Debug)]
+pub struct Line {
+    pub valid: bool,
+    pub end: bool,
+    pub int: bool,
+    pub act: u8,
+    pub len: u32,
+    pub addr: u32,
+}
+
+pub fn line_bytes(l: &Line) -> [u8; 8] {
+    let attr: u16 = u16::from(l.valid) | u16::from(l.end) << 1 | u16::from(l.int) << 2 | u16::from(l.act & 3) << 4;
+    let len = if l.len >= 65536 { 0 } else { l.len as u16 };
+    let mut b = [0u8; 8];
+    b[0..2].copy_from_slice(&attr.to_le_bytes());
+    b[2..4].copy_from_slice(&len.to_le_bytes());
+    b[4..8].copy_from_slice(&l.addr.to_le_bytes());
+    b
+}
+
+pub struct Sdhci {
+    pub fault: HFault,
+    pub mem: Mem,
+    eng: Option<HostEng>,
+    t: Ps,
+    sdma: u32,
+    bsz: u16,
+    bcnt: u16,
+    arg1: u32,
+    tmode: u16,
+    cmd: u16,
+    resp: [u32; 4],
+    ps: u32,
+    hc1: u8,
+    pwr: u8,
+    clk: u16,
+    tout: u8,
+    nint: u16,
+    eint: u16,
+    nint_en: u16,
+    eint_en: u16,
+    nint_sig: u16,
+    eint_sig: u16,
+    adma_err: u8,
+    adma_addr: u32,
+    reset_at: Option<Ps>,
+    clk_ready_at: Option<Ps>,
+    inflight: Option<(u16, bool)>,
+    pio: VecDeque<Vec<u8>>,
+    auto12_pending: bool,
+    auto12_inflight: bool,
+    pub v: Vec<Violation<Rule>>,
+    fired: bool,
+}
+
+impl Sdhci {
+    pub fn new(fault: HFault) -> Sdhci {
+        Sdhci {
+            fault,
+            mem: Mem { d: vec![0; 1 << 20] },
+            eng: None,
+            t: 0,
+            sdma: 0,
+            bsz: 0,
+            bcnt: 0,
+            arg1: 0,
+            tmode: 0,
+            cmd: 0,
+            resp: [0; 4],
+            ps: 1 << 16,
+            hc1: 0,
+            pwr: 0,
+            clk: 0,
+            tout: 0,
+            nint: 0,
+            eint: 0,
+            nint_en: 0,
+            eint_en: 0,
+            nint_sig: 0,
+            eint_sig: 0,
+            adma_err: 0,
+            adma_addr: 0,
+            reset_at: None,
+            clk_ready_at: None,
+            inflight: None,
+            pio: VecDeque::new(),
+            auto12_pending: false,
+            auto12_inflight: false,
+            v: Vec::new(),
+            fired: false,
+        }
+    }
+
+    fn viol(&mut self, rule: Rule, msg: String) {
+        if !crate::mutation::rule_off(rule.id()) {
+            self.v.push(Violation { rule, t: self.t, msg });
+        }
+    }
+
+    fn hit(&mut self, f: HFault) -> bool {
+        self.fault == f && !std::mem::replace(&mut self.fired, true)
+    }
+
+    pub fn ids(&self) -> Vec<&'static str> {
+        let mut v: Vec<&'static str> = self.v.iter().map(|x| x.rule.id()).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The interrupt line: status & signal enable.
+    pub fn irq(&self) -> bool {
+        self.nint & self.nint_sig != 0 || self.eint & self.eint_sig != 0
+    }
+
+    fn set_nint(&mut self, b: u16) {
+        if self.nint_en & b != 0 || b == N_ERR {
+            self.nint |= b;
+        }
+    }
+
+    fn set_eint(&mut self, b: u16) {
+        if self.eint_en & b != 0 {
+            self.eint |= b;
+            self.nint |= N_ERR;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ registers
+
+    pub fn reg_read(&mut self, off: u32, size: u8) -> u32 {
+        let word = |s: &Sdhci, o: u32| -> u32 {
+            match o {
+                SDMA_ADDR => s.sdma,
+                BLK_SIZE => u32::from(s.bsz) | u32::from(s.bcnt) << 16,
+                ARG1 => s.arg1,
+                XFER_MODE => u32::from(s.tmode) | u32::from(s.cmd) << 16,
+                0x10 => s.resp[0],
+                0x14 => s.resp[1],
+                0x18 => s.resp[2],
+                0x1C => s.resp[3],
+                PRESENT => s.ps,
+                HOST_CTRL1 => u32::from(s.hc1) | u32::from(s.pwr) << 8,
+                CLOCK => u32::from(s.clk) | u32::from(s.tout) << 16 | u32::from(s.reset_at.is_some()) << 24,
+                NINT => u32::from(s.nint) | u32::from(s.eint) << 16,
+                NINT_EN => u32::from(s.nint_en) | u32::from(s.eint_en) << 16,
+                NINT_SIG => u32::from(s.nint_sig) | u32::from(s.eint_sig) << 16,
+                CAPS => 1 << 19 | 1 << 22 | 1 << 24 | 50 << 8,
+                ADMA_ERR => u32::from(s.adma_err),
+                ADMA_ADDR => s.adma_addr,
+                0xFC => 0x0002_0000,
+                _ => 0,
+            }
+        };
+        if off == BUF_PORT {
+            return self.buf_port_read();
+        }
+        let w = word(self, off & !3);
+        let sh = (off & 3) * 8;
+        match size {
+            1 => (w >> sh) & 0xff,
+            2 => (w >> sh) & 0xffff,
+            _ => w,
+        }
+    }
+
+    fn buf_port_read(&mut self) -> u32 {
+        let Some(b) = self.pio.front_mut() else { return 0 };
+        let w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        b.drain(0..4);
+        if b.is_empty() {
+            self.pio.pop_front();
+            if self.pio.is_empty() {
+                self.ps &= !PS_BUF_RD;
+                self.ps &= !PS_DAT_INH;
+                self.set_nint(N_XFER_DONE);
+                self.inflight = None;
+            } else {
+                self.set_nint(N_BUF_RD);
+            }
+        }
+        w
+    }
+
+    pub fn reg_write(&mut self, off: u32, size: u8, v: u32) {
+        match (off, size) {
+            (SDMA_ADDR, _) => self.sdma = v,
+            (BLK_SIZE, 2) => self.bsz = v as u16,
+            (BLK_COUNT, 2) => self.bcnt = v as u16,
+            (BLK_SIZE, _) => {
+                self.bsz = v as u16;
+                self.bcnt = (v >> 16) as u16;
+            }
+            (ARG1, _) => self.arg1 = v,
+            (XFER_MODE, 2) => self.tmode = v as u16,
+            (XFER_MODE, _) => {
+                self.tmode = v as u16;
+                self.command(((v >> 16) & 0xffff) as u16);
+            }
+            (COMMAND, 2) => self.command(v as u16),
+            (HOST_CTRL1, 1) => self.hc1 = v as u8,
+            (POWER, 1) => self.pwr = v as u8,
+            (CLOCK, 2) => self.set_clock(v as u16),
+            (TIMEOUT, 1) => self.tout = v as u8,
+            (SW_RESET, 1) => {
+                if v & 1 != 0 {
+                    *self = Sdhci { mem: std::mem::replace(&mut self.mem, Mem { d: Vec::new() }), v: std::mem::take(&mut self.v), reset_at: Some(self.t), fault: self.fault, fired: self.fired, ..Sdhci::new(self.fault) };
+                } else if v & 6 != 0 {
+                    self.reset_at = Some(self.t);
+                    self.pio.clear();
+                    self.ps &= !(PS_CMD_INH | PS_DAT_INH | PS_BUF_RD);
+                    self.inflight = None;
+                } 
+            }
+            (NINT, 2) => {
+                // RW1C
+                let before = self.nint;
+                let clr = if self.fault == HFault::IntClearsOnZero && self.hit(HFault::IntClearsOnZero) { !v as u16 } else { v as u16 };
+                self.nint &= !clr;
+                if self.eint != 0 {
+                    self.nint |= N_ERR;
+                }
+                let expect = (before & !(v as u16) & !N_ERR) | if self.eint != 0 { N_ERR } else { 0 };
+                if self.nint != expect {
+                    self.viol(Rule::HcIntClear, format!("Normal Interrupt Status {before:#06x} written {:#06x} reads {:#06x}", v as u16, self.nint));
+                }
+            }
+            (EINT, 2) => {
+                self.eint &= !(v as u16);
+                if self.eint == 0 {
+                    self.nint &= !N_ERR;
+                }
+            }
+            (NINT_EN, 2) => self.nint_en = v as u16,
+            (EINT_EN, 2) => self.eint_en = v as u16,
+            (NINT_SIG, 2) => self.nint_sig = v as u16,
+            (EINT_SIG, 2) => self.eint_sig = v as u16,
+            (ADMA_ADDR, _) => self.adma_addr = v,
+            (NINT, _) => {
+                self.reg_write(NINT, 2, v & 0xffff);
+                self.reg_write(EINT, 2, v >> 16);
+            }
+            (NINT_EN, _) => {
+                self.nint_en = v as u16;
+                self.eint_en = (v >> 16) as u16;
+            }
+            (NINT_SIG, _) => {
+                self.nint_sig = v as u16;
+                self.eint_sig = (v >> 16) as u16;
+            }
+            _ => {}
+        }
+    }
+
+    fn set_clock(&mut self, v: u16) {
+        let was_int = self.clk & 1 != 0;
+        // Internal Clock Stable follows Internal Clock Enable after 20 us (defined here)
+        if v & 1 != 0 && !was_int {
+            self.clk_ready_at = Some(self.t + 20_000_000);
+        }
+        if v & 1 == 0 {
+            self.clk_ready_at = None;
+        }
+        let stable = self.clk & 2;
+        if v & 4 != 0 && self.clk & 4 == 0 && stable == 0 {
+            self.viol(Rule::ClockStable, "SD Clock Enable set while Internal Clock Stable is 0".into());
+        }
+        self.clk = (v & !2) | stable;
+        if v & 4 != 0 && self.eng.is_none() {
+            let mut e = HostEng::new(HostCfg::new(20_000));
+            e.cfg.ncc = 8;
+            self.eng = Some(e);
+        }
+        if v & 4 == 0 {
+            self.eng = None;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------ commands
+
+    /// Walk a descriptor table; returns the lines (bounded) and the total Tran length. Checks SDX-H3 / SDX-H4 when `check` is set.
+    fn walk(&mut self, check: bool) -> (Vec<Line>, u32, bool) {
+        let mut a = self.adma_addr;
+        let mut lines = Vec::new();
+        let mut total = 0u32;
+        let mut invalid = false;
+        for _ in 0..256 {
+            let b = self.mem.rd(a, 8);
+            let attr = u16::from_le_bytes([b[0], b[1]]);
+            let len = u32::from(u16::from_le_bytes([b[2], b[3]]));
+            let l = Line { valid: attr & 1 != 0, end: attr & 2 != 0, int: attr & 4 != 0, act: ((attr >> 4) & 3) as u8, len: if len == 0 { 65536 } else { len }, addr: u32::from_le_bytes([b[4], b[5], b[6], b[7]]) };
+            lines.push(l);
+            if !l.valid {
+                invalid = true;
+                break;
+            }
+            match l.act {
+                2 => {
+                    total += l.len;
+                    if check && l.addr & 3 != 0 {
+                        self.viol(Rule::AdmaAlign, format!("Tran line address {:#x} is not 32-bit aligned", l.addr));
+                    }
+                }
+                3 => {
+                    if check && l.addr & 3 != 0 {
+                        self.viol(Rule::AdmaAlign, format!("Link line address {:#x} is not 32-bit aligned", l.addr));
+                    }
+                    a = l.addr;
+                    if l.end {
+                        break;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if l.end {
+                break;
+            }
+            a += 8;
+        }
+        (lines, total, invalid)
+    }
+
+    fn command(&mut self, cmd: u16) {
+        if self.ps & PS_CMD_INH != 0 {
+            self.viol(Rule::CmdInhibit, "Command register written while Command Inhibit (CMD) is set".into());
+            return;
+        }
+        self.cmd = cmd;
+        let (idx, rtype, data) = (((cmd >> 8) & 0x3f) as u8, cmd & 3, cmd & 0x20 != 0);
+        let kind = match rtype {
+            0 => RespKind::None,
+            1 => RespKind::R2,
+            3 => RespKind::R1b,
+            _ => {
+                if idx == 41 { RespKind::R3 } else if idx == 8 { RespKind::R7 } else if idx == 3 { RespKind::R6 } else { RespKind::R1 }
+            }
+        };
+        let mut t = Txn::new(idx, self.arg1, kind);
+        let (bs, bc) = (usize::from(self.bsz & 0xfff), if self.tmode & 2 != 0 { u32::from(self.bcnt) } else { 1 });
+        let read = self.tmode & 0x10 != 0;
+        let dma = self.tmode & 1 != 0;
+        let adma = dma && (self.hc1 >> 3) & 3 >= 2;
+        self.ps |= PS_CMD_INH;
+        if data || kind == RespKind::R1b {
+            self.ps |= PS_DAT_INH;
+        }
+        if data {
+            let bc = bc.max(1);
+            if adma {
+                let (_, total, invalid) = self.walk(true);
+                if !invalid && self.tmode & 2 != 0 && total != bs as u32 * bc {
+                    self.viol(Rule::AdmaLen, format!("descriptor table moves {total} bytes, block size x count is {}", bs as u32 * bc));
+                }
+            }
+            if read {
+                t.data = Dd::Rd { len: bs, blocks: bc };
+            } else {
+                // gather the write data: SDMA from the system address, ADMA2 through the table
+                let mut buf: Vec<u8> = Vec::new();
+                if adma {
+                    let (lines, _, _) = self.walk(false);
+                    for l in lines.iter().filter(|l| l.valid && l.act == 2) {
+                        buf.extend(self.mem.rd(l.addr, l.len as usize));
+                    }
+                } else {
+                    buf = self.mem.rd(self.sdma, bs * bc as usize);
+                }
+                buf.resize(bs * bc as usize, 0);
+                t.data = Dd::Wr { blocks: buf.chunks(bs).map(<[u8]>::to_vec).collect(), bad_crc: vec![] };
+            }
+        }
+        self.inflight = Some((cmd, data));
+        self.auto12_pending = data && (self.tmode >> 2) & 3 == 1 && bc > 1;
+        if let Some(e) = self.eng.as_mut() {
+            e.cfg.wide = self.hc1 & 2 != 0;
+            e.submit(t);
+        } else {
+            // no SD clock: the command times out
+            self.finish_cmd(None);
+        }
+    }
+
+    /// The data of a DMA transfer is moved: Transfer Complete now, or after the Auto CMD12 (Present State keeps the inhibits until then).
+    fn xfer_done(&mut self) {
+        if self.auto12_pending {
+            self.auto12_pending = false;
+            self.auto12_inflight = true;
+            self.ps |= PS_CMD_INH | PS_DAT_INH;
+            if let Some(e) = self.eng.as_mut() {
+                e.submit(Txn::new(12, 0, RespKind::R1b));
+            }
+            return;
+        }
+        self.ps &= !PS_DAT_INH;
+        self.set_nint(N_XFER_DONE);
+        self.inflight = None;
+    }
+
+    fn finish_cmd(&mut self, d: Option<Done>) {
+        let Some((cmd, data)) = self.inflight else { return };
+        let Some(d) = d.filter(|d| d.timeout.is_none()) else {
+            self.set_eint(E_CMD_TIMEOUT);
+            self.ps &= !(PS_CMD_INH | PS_DAT_INH);
+            self.inflight = None;
+            return;
+        };
+        if cmd & 3 == 1 {
+            // R2: the response register holds bits 127:8 of the register
+            let r = d.r2 >> 8;
+            self.resp = [r as u32, (r >> 32) as u32, (r >> 64) as u32, (r >> 96) as u32];
+        } else {
+            self.resp = [d.arg, 0, 0, 0];
+        }
+        if self.fault != HFault::InhibitStuck {
+            self.ps &= !PS_CMD_INH;
+        }
+        self.set_nint(N_CMD_DONE);
+        if self.ps & PS_CMD_INH != 0 {
+            self.viol(Rule::InhibitClear, "Command Inhibit (CMD) still 1 at Command Complete".into());
+            self.ps &= !PS_CMD_INH;
+        }
+        if !data {
+            self.ps &= !PS_DAT_INH;
+            if cmd & 3 == 3 {
+                self.set_nint(N_XFER_DONE);
+            }
+            self.inflight = None;
+            return;
+        }
+        let read = self.tmode & 0x10 != 0;
+        let adma = self.tmode & 1 != 0 && (self.hc1 >> 3) & 3 >= 2;
+        if !read {
+            if self.tmode & 1 != 0 {
+                self.xfer_done();
+            }
+            return;
+        }
+        if d.blocks.is_empty() || !d.blocks_crc_ok {
+            self.set_eint(E_DATA_CRC);
+            self.ps &= !PS_DAT_INH;
+            self.inflight = None;
+            return;
+        }
+        if self.tmode & 1 == 0 {
+            // PIO: a block at a time through the Buffer Data Port
+            self.pio = d.blocks.into_iter().collect();
+            self.ps |= PS_BUF_RD;
+            self.set_nint(N_BUF_RD);
+        } else if adma {
+            let (lines, _, invalid) = self.walk(false);
+            let mut data: VecDeque<u8> = d.blocks.concat().into();
+            let ignore = self.fault == HFault::AdmaIgnoresValid;
+            for l in &lines {
+                if !l.valid && !ignore {
+                    break;
+                }
+                if l.act == 2 {
+                    let n = (l.len as usize).min(data.len());
+                    let chunk: Vec<u8> = data.drain(..n).collect();
+                    self.mem.wr(l.addr, &chunk);
+                }
+            }
+            if invalid && !ignore {
+                self.adma_err = 1;
+                self.set_eint(E_ADMA);
+                self.auto12_pending = false;
+                self.ps &= !PS_DAT_INH;
+                self.inflight = None;
+            } else {
+                if invalid {
+                    self.viol(Rule::AdmaValid, "a descriptor line with Valid = 0 did not raise the ADMA Error interrupt".into());
+                }
+                self.xfer_done();
+            }
+        } else {
+            let all = d.blocks.concat();
+            let a = self.sdma;
+            self.mem.wr(a, &all);
+            self.sdma = a + all.len() as u32;
+            self.xfer_done();
+        }
+    }
+
+    /// Time driven evaluation: the SD bus engine, the reset and clock timers.
+    pub fn eval(&mut self, t: Ps, bus: &Bus) -> (bool, Drive) {
+        self.t = t;
+        if let Some(r) = self.reset_at {
+            let dt = t.saturating_sub(r);
+            if self.fault != HFault::ResetStuck && dt >= 2_000_000 {
+                self.reset_at = None;
+            } else if dt > crate::mutation::lim("reset_ps", 10_000_000) {
+                self.viol(Rule::ResetSelf, "Software Reset bit still set 10 us after the write".into());
+                self.reset_at = None;
+            }
+        }
+        if self.clk_ready_at.is_some_and(|c| t >= c) {
+            self.clk |= 2;
+            self.clk_ready_at = None;
+        }
+        let Some(e) = self.eng.as_mut() else { return (false, Drive { cmd: true, cmd_oe: false, dat: 0xf, dat_oe: 0 }) };
+        let r = e.eval(t, bus);
+        if let Some(d) = e.done.pop_front() {
+            if self.auto12_inflight && d.idx == 12 {
+                self.auto12_inflight = false;
+                self.ps &= !(PS_CMD_INH | PS_DAT_INH);
+                self.set_nint(N_XFER_DONE);
+                self.inflight = None;
+            } else {
+                self.finish_cmd(Some(d));
+            }
+        }
+        r
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------ driver
+
+/// What the driver program can do.
+pub trait RegIf {
+    fn wr(&mut self, off: u32, size: u8, v: u32);
+    fn rd(&mut self, off: u32, size: u8) -> u32;
+    fn mem_wr(&mut self, a: u32, b: &[u8]);
+    fn mem_rd(&mut self, a: u32, n: usize) -> Vec<u8>;
+    /// Wait (the SD clock keeps running) for `ps`.
+    fn wait(&mut self, ps: Ps);
+}
+
+pub struct Driver<'a> {
+    pub r: &'a mut dyn RegIf,
+    pub errs: Vec<String>,
+    f: HFault,
+    fired: bool,
+    rca: u32,
+}
+
+const US: Ps = 1_000_000;
+
+impl<'a> Driver<'a> {
+    pub fn new(r: &'a mut dyn RegIf, f: HFault) -> Driver<'a> {
+        Driver { r, errs: Vec::new(), f, fired: false, rca: 0 }
+    }
+
+    fn fault(&mut self, f: HFault) -> bool {
+        self.f == f && !std::mem::replace(&mut self.fired, true)
+    }
+
+    fn check(&mut self, ok: bool, m: &str) {
+        if !ok {
+            self.errs.push(m.to_string());
+        }
+    }
+
+    fn poll(&mut self, off: u32, size: u8, mask: u32, want: u32, max_us: u64) -> bool {
+        for _ in 0..max_us {
+            if self.r.rd(off, size) & mask == want {
+                return true;
+            }
+            self.r.wait(US);
+        }
+        false
+    }
+
+    /// Wait for a normal interrupt status bit (or an error), clear it; returns the bits seen.
+    fn wait_nint(&mut self, bit: u16, max_us: u64) -> u16 {
+        for _ in 0..max_us {
+            let s = self.r.rd(NINT, 2) as u16;
+            if s & (bit | N_ERR) != 0 {
+                self.r.wr(NINT, 2, u32::from(s & bit));
+                return s;
+            }
+            self.r.wait(US);
+        }
+        0
+    }
+
+    fn cmd(&mut self, idx: u8, arg: u32, rtype: u16, extra: u16) -> u32 {
+        self.poll(PRESENT, 4, PS_CMD_INH, 0, 2000);
+        self.r.wr(ARG1, 4, arg);
+        let c = u16::from(idx) << 8 | rtype | extra;
+        self.r.wr(COMMAND, 2, u32::from(c));
+        if self.fault(HFault::CmdWhileInhibit) {
+            // a second command written at once, while the first one is in progress
+            self.r.wr(COMMAND, 2, u32::from(c));
+        }
+        let s = self.wait_nint(N_CMD_DONE, 2000);
+        self.check(s & N_CMD_DONE != 0, &format!("CMD{idx} never completed"));
+        self.r.rd(RESPONSE, 4)
+    }
+
+    fn acmd(&mut self, idx: u8, arg: u32, rtype: u16, extra: u16) -> u32 {
+        self.cmd(55, self.rca << 16, 2, 0);
+        self.cmd(idx, arg, rtype, extra)
+    }
+
+    fn adma_table(&mut self, base: u32, lines: &[Line]) {
+        let mut v = Vec::new();
+        for l in lines {
+            v.extend_from_slice(&line_bytes(l));
+        }
+        self.r.mem_wr(base, &v);
+    }
+
+    pub fn run(&mut self) -> Vec<String> {
+        // reset, power, clock
+        self.r.wr(SW_RESET, 1, 1);
+        {
+            let ok = self.poll(SW_RESET, 1, 1, 0, 100);
+            self.check(ok, "software reset never completed");
+        }
+        self.r.wr(POWER, 1, 0x0f);
+        self.r.wr(CLOCK, 2, 0x0101);
+        if self.fault(HFault::ClockEarly) {
+            self.r.wr(CLOCK, 2, 0x0105);
+        } else {
+            {
+            let ok = self.poll(CLOCK, 2, 2, 2, 1000);
+            self.check(ok, "internal clock never stable");
+        }
+            self.r.wr(CLOCK, 2, 0x0105);
+        }
+        self.r.wait(5 * US);
+        self.r.wr(NINT_EN, 4, 0xffff_ffff);
+        self.r.wr(NINT_SIG, 4, 0);
+        self.r.wr(HOST_CTRL1, 1, 0x10); // ADMA2, 32-bit
+        // initialisation of the card through the command path
+        self.cmd(0, 0, 0, 0);
+        let r = self.cmd(8, 0x1aa, 2, 0);
+        self.check(r & 0xfff == 0x1aa, "CMD8 echo");
+        let mut ready = false;
+        for _ in 0..16 {
+            let o = self.acmd(41, 0x40ff_8000, 2, 0);
+            if o >> 31 != 0 {
+                ready = true;
+                break;
+            }
+        }
+        self.check(ready, "ACMD41 never completed");
+        self.cmd(2, 0, 1, 0);
+        let r = self.cmd(3, 0, 2, 0);
+        self.rca = r >> 16;
+        self.cmd(7, self.rca << 16, 3, 0);
+        self.wait_nint(N_XFER_DONE, 2000);
+        self.cmd(16, 512, 2, 0);
+        // write 2 blocks by ADMA2 (a table of two Tran lines and a Link): CMD25 at block 0x20
+        let src = 0x1000u32;
+        let data: Vec<u8> = (0..1024u32).map(|i| (i * 13 + 7) as u8).collect();
+        self.r.mem_wr(src, &data);
+        let mut a1 = src;
+        if self.fault(HFault::AdmaMisaligned) {
+            a1 += 2;
+        }
+        let mut l2 = 512u32;
+        if self.f == HFault::AdmaTotalMismatch {
+            l2 = 256;
+        }
+        let tbl = 0x4000u32;
+        self.adma_table(tbl, &[Line { valid: true, end: false, int: false, act: 2, len: 512, addr: a1 }, Line { valid: true, end: true, int: false, act: 2, len: l2, addr: src + 512 }]);
+        self.r.wr(ADMA_ADDR, 4, tbl);
+        self.r.wr(BLK_SIZE, 4, 512 | 2 << 16);
+        // transfer mode: DMA, block count enable, multi block, write; Auto CMD12 off; Auto CMD23 not used
+        self.r.wr(XFER_MODE, 2, 0x0023);
+        self.cmd(25, 0x20, 2, 0x20);
+        {
+            let ok = self.wait_nint(N_XFER_DONE, 5000) & N_XFER_DONE != 0;
+            self.check(ok, "write transfer never completed");
+        }
+        self.cmd(12, 0, 3, 0);
+        self.wait_nint(N_XFER_DONE, 2000);
+        // read them back by SDMA: CMD18 at 0x20 into 0x8000, Auto CMD12
+        self.r.wr(SDMA_ADDR, 4, 0x8000);
+        self.r.wr(HOST_CTRL1, 1, 0x00);
+        self.r.wr(BLK_SIZE, 4, 512 | 2 << 16);
+        self.r.wr(XFER_MODE, 2, 0x0037);
+        self.cmd(18, 0x20, 2, 0x20);
+        {
+            let ok = self.wait_nint(N_XFER_DONE, 5000) & N_XFER_DONE != 0;
+            self.check(ok, "SDMA read never completed");
+        }
+        let got = self.r.mem_rd(0x8000, 1024);
+        if self.f == HFault::None || self.f == HFault::IntClearsOnZero || self.f == HFault::InhibitStuck {
+            self.check(got == data, "SDMA read-back");
+        }
+        // PIO: read block 0x20 through the Buffer Data Port
+        self.r.wr(BLK_SIZE, 4, 512 | 1 << 16);
+        self.r.wr(XFER_MODE, 2, 0x0010);
+        self.cmd(17, 0x20, 2, 0x20);
+        let s = self.wait_nint(N_BUF_RD, 5000);
+        self.check(s & N_BUF_RD != 0, "Buffer Read Ready never set");
+        let mut pio = Vec::new();
+        for _ in 0..128 {
+            pio.extend_from_slice(&self.r.rd(BUF_PORT, 4).to_le_bytes());
+        }
+        self.check(pio == data[..512], "PIO read-back");
+        {
+            let ok = self.wait_nint(N_XFER_DONE, 2000) & N_XFER_DONE != 0;
+            self.check(ok, "PIO transfer never completed");
+        }
+        // ADMA2 with an invalid line (Valid = 0): the controller raises the ADMA Error interrupt
+        self.r.wr(HOST_CTRL1, 1, 0x10);
+        self.adma_table(tbl, &[Line { valid: false, end: true, int: false, act: 2, len: 512, addr: 0x9000 }]);
+        self.r.wr(ADMA_ADDR, 4, tbl);
+        self.r.wr(BLK_SIZE, 4, 512 | 1 << 16);
+        self.r.wr(XFER_MODE, 2, 0x0013);
+        self.cmd(17, 0x20, 2, 0x20);
+        for _ in 0..4000 {
+            let s = self.r.rd(NINT, 4);
+            if s & 0x8002 != 0 {
+                break;
+            }
+            self.r.wait(US);
+        }
+        let e = self.r.rd(EINT, 2) as u16;
+        self.r.wr(EINT, 2, u32::from(e));
+        self.r.wr(NINT, 2, 0xffff);
+        std::mem::take(&mut self.errs)
+    }
+}
+
+/// The synchronous bench: the controller, a card model and the driver program run against each other.
+pub struct SyncRegIf<D: Dev> {
+    pub hc: Sdhci,
+    pub card: CardEng<D>,
+    pub t: Ps,
+    bus: Bus,
+    hd: Drive,
+    cd: Drive,
+}
+
+impl<D: Dev> SyncRegIf<D> {
+    pub fn new(hc: Sdhci, dev: D) -> SyncRegIf<D> {
+        SyncRegIf {
+            hc,
+            card: CardEng::new(dev),
+            t: 1000 * NS,
+            bus: Bus::default(),
+            hd: Drive { cmd: true, cmd_oe: false, dat: 0xf, dat_oe: 0 },
+            cd: Drive { cmd: true, cmd_oe: false, dat: 0xf, dat_oe: 0 },
+        }
+    }
+
+    pub fn step(&mut self) {
+        let (clk, hd) = self.hc.eval(self.t, &self.bus);
+        self.hd = hd;
+        let (cmd, dat) = periph::sd::resolve(&self.hd, &self.cd);
+        let cd = self.card.eval(self.t, &Bus { clk, cmd, dat });
+        self.cd = cd;
+        let (cmd, dat) = periph::sd::resolve(&self.hd, &self.cd);
+        self.bus = Bus { clk, cmd, dat };
+        self.t += NS;
+    }
+}
+
+impl<D: Dev> RegIf for SyncRegIf<D> {
+    fn wr(&mut self, off: u32, size: u8, v: u32) {
+        self.hc.reg_write(off, size, v);
+    }
+    fn rd(&mut self, off: u32, size: u8) -> u32 {
+        self.hc.reg_read(off, size)
+    }
+    fn mem_wr(&mut self, a: u32, b: &[u8]) {
+        self.hc.mem.wr(a, b);
+    }
+    fn mem_rd(&mut self, a: u32, n: usize) -> Vec<u8> {
+        self.hc.mem.rd(a, n)
+    }
+    fn wait(&mut self, ps: Ps) {
+        let end = self.t + ps;
+        while self.t < end {
+            self.step();
+        }
+    }
+}

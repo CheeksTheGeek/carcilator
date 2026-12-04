@@ -1,0 +1,112 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! One-step faults of the Physical Layer scenario: a fault is injected once (the first time its trigger occurs) by the host program
+//! (`host`) or by the card model (`card`) and must be reported by exactly one rule ([`PFault::rule`]). The negative unit tests
+//! (`tests/phys_rules.rs`) and the Carcilator fault runs (`+SDX_FAULT=<name>`, `tools/sdx/phys_negs.txt`) are built on this table.
+
+use crate::rules::Rule;
+
+macro_rules! faults {
+    ($En:ident; $($v:ident => ($name:literal, $side:literal, $rule:ident)),* $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $En { None, $($v),* }
+        impl $En {
+            pub const ALL: &'static [$En] = &[$($En::$v),*];
+            pub fn name(self) -> &'static str { match self { $En::None => "none", $($En::$v => $name),* } }
+            /// `host` or `card`: which model injects it.
+            pub fn side(self) -> &'static str { match self { $En::None => "", $($En::$v => $side),* } }
+            pub fn rule(self) -> Option<Rule> { match self { $En::None => None, $($En::$v => Some(Rule::$rule)),* } }
+            pub fn parse(s: &str) -> Option<$En> { match s { "none" => Some($En::None), $($name => Some($En::$v),)* _ => None } }
+        }
+    };
+}
+
+faults! { PFault;
+    SducReadyNoHost => ("sduc_ready_nohost", "card", AcmdSducReady),
+    Co2tNoCcs => ("co2t_no_ccs", "card", Co2tCcs),
+    Ho2tNoHcs => ("ho2t_no_hcs", "host", Ho2tHcs),
+    Cmd22ArgRsvd => ("cmd22_arg_rsvd", "host", Cmd22Arg),
+    Cmd22Busy => ("cmd22_busy", "card", Cmd22Busy),
+    Cmd22Missing => ("cmd22_missing", "host", Cmd22Missing),
+    Cmd22AfterCmd23 => ("cmd22_before_cmd23", "host", Cmd22Order),
+    NoAddrErrAfter22 => ("no_addr_err_after22", "card", AddrErrAfter22),
+    Acmd22Short => ("acmd22_short", "card", Acmd22Block),
+    Acmd23Error => ("acmd23_error", "card", Acmd23Sduc),
+    Cmd12TranIgnored => ("cmd12_tran_ignored", "card", Cmd12Tran),
+    CsdV2ForSduc => ("csd_v2_for_sduc", "card", CsdV3),
+    NoOutOfRange => ("no_out_of_range", "card", OutOfRange),
+    ExtRsvdBit => ("ext_rsvd_bit", "host", ExtRsvd),
+    ExtIoFnoBit => ("ext_io_fno_bit", "host", ExtIoFno),
+    ExtCrossPage => ("ext_cross_page", "host", ExtPage),
+    ExtMaskLen => ("ext_mask_len", "host", ExtMask),
+    ExtReadSlow => ("ext_read_slow", "card", ExtReadTime),
+    ExtBusyLong => ("ext_busy_long", "card", ExtWriteBusy),
+    Q44Respond => ("q44_respond", "card", Q44Invalid),
+    Q45Respond => ("q45_respond", "card", Q45NotImmediate),
+    Q46Respond => ("q46_respond", "card", Q4647Invalid),
+    QDisabledRespond => ("q_disabled_respond", "card", QDisabled),
+    QEnabledRespond => ("q_enabled_respond", "card", QEnabledIllegal),
+    QStateWrong => ("q_state_wrong", "card", QState),
+    QNeverReady => ("q_never_ready", "card", QReady),
+    QReadSlow => ("q_read_slow", "card", QReadStart),
+    QWriteBusyLong => ("q_write_busy_long", "card", QWriteBusy),
+    QAbortNoError => ("q_abort_noerror", "card", QAbortOp),
+    CqWithoutCache => ("cq_without_cache", "host", QNeedsCache),
+    Cmd20Rsvd => ("cmd20_rsvd", "host", Cmd20Fields),
+    Cmd20BusyLong => ("cmd20_busy_long", "card", Cmd20Busy),
+    SdStatusWidth => ("sdstatus_width", "card", SdStatus),
+    Cmd8Rsvd => ("cmd8_rsvd", "host", Cmd8Rsvd),
+    Cmd8NoEcho => ("cmd8_no_echo", "card", Cmd8Echo),
+    FlushSlow => ("flush_slow", "card", FlushTime),
+    CacheReadback => ("cache_readback", "card", CfgReadback),
+}
+
+faults! { SFault;
+    CccrRevReserved => ("cccr_rev_reserved", "card", CccrVersions),
+    CccrRfuSet => ("cccr_rfu_set", "card", RfuReadZero),
+    ResetNonzero => ("reset_nonzero", "card", ResetZero),
+    IorNever => ("ior_never", "card", IorTimeout),
+    IrqDisabled => ("irq_disabled", "card", IntEnable),
+    IrqReleasedEarly => ("irq_released_early", "card", IntHeld),
+    IrqClearSlow => ("irq_clear_slow", "card", IntClear),
+    AccessSlow => ("access_slow", "card", AccessTime),
+    AccessBusyLong => ("access_busy_long", "card", AccessTime),
+    R5Rfu => ("r5_rfu", "card", R5Flags),
+    R5RawWrong => ("r5_raw_wrong", "card", R5Raw),
+    FnErrorMissing => ("fn_error_missing", "card", FnError),
+    R4Stuff => ("r4_stuff", "card", R4Fields),
+    Cmd5Stuff => ("cmd5_stuff", "host", Cmd5Fields),
+    Cmd52Stuff => ("cmd52_stuff", "host", Cmd52Fields),
+    Cmd53BlockNoSize => ("cmd53_block_nosize", "host", Cmd53Block),
+    CisBadChain => ("cis_bad_chain", "card", CisChain),
+    CisNoFuncid => ("cis_no_funcid", "card", CisTuples),
+    SuspendIgnored => ("suspend_ignored", "card", SuspendHalt),
+    Fn0Suspended => ("fn0_suspended", "card", Fn0Suspend),
+    AbortIgnored => ("abort_ignored", "card", AbortHalt),
+}
+
+faults! { UFault;
+    HdrTypReserved => ("hdr_typ_reserved", "host", HeaderFields),
+    Broadcast => ("broadcast_dcmd", "host", Broadcast),
+    MsgCtgReserved => ("msg_ctg_reserved", "card", MsgFormat),
+    MsgNotDup => ("msg_not_dup", "card", MsgDup),
+    CcmdLenMismatch => ("ccmd_len_mismatch", "host", CcmdLen),
+    ResEchoWrong => ("res_echo_wrong", "card", ResFormat),
+    NackEcodeReserved => ("nack_ecode_reserved", "card", NackEcode),
+    BadCrc => ("bad_crc", "host", FrameCrc),
+    FramingInside => ("framing_inside", "host", Framing),
+    EnumWrongSid => ("enum_wrong_sid", "card", EnumNodeId),
+    DormantTraffic => ("dormant_traffic", "card", DormantQuiet),
+    EidlShort => ("eidl_short", "host", EidlLength),
+    DataBeforeFcrdy => ("data_before_fcrdy", "host", DataFlow),
+}
+
+faults! { HFault;
+    CmdWhileInhibit => ("cmd_while_inhibit", "host", CmdInhibit),
+    AdmaIgnoresValid => ("adma_ignores_valid", "card", AdmaValid),
+    AdmaTotalMismatch => ("adma_total_mismatch", "host", AdmaLen),
+    AdmaMisaligned => ("adma_misaligned", "host", AdmaAlign),
+    IntClearsOnZero => ("int_clears_on_zero", "card", HcIntClear),
+    ResetStuck => ("reset_stuck", "card", ResetSelf),
+    ClockEarly => ("clock_early", "host", ClockStable),
+    InhibitStuck => ("inhibit_stuck", "card", InhibitClear),
+}

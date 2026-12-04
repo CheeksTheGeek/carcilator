@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "sdx"
+description = "SD full specification set models: Physical Layer 9.10 deltas (SDUC, extension registers, command queue, cache), SDIO 3.00, UHS-II link, SD Host Controller (SDHCI) behavioural model; checkers and drivers"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only mutation hook of the sdx checkers (src/mutation.rs, tools/sdx/mutate.sh)
+sdx-mutation = []
+
+[dependencies]
+periph = { path = "../periph" }

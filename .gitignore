@@ -23,6 +23,8 @@ crates/ddr4-carc/Cargo.lock
 tools/ddr4/__pycache__/
 crates/periph-carc/Cargo.toml
 crates/periph-carc/Cargo.lock
+crates/sdx-carc/Cargo.toml
+crates/sdx-carc/Cargo.lock
 tools/periph/__pycache__/
 crates/ddr4-mig-carc/Cargo.toml
 crates/ddr4-mig-carc/Cargo.lock

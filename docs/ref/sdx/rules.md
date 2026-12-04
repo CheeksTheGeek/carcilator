@@ -1,0 +1,132 @@
+<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
+# sdx rule catalogue
+
+Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALOGUE=1`); the test fails if this file and the enum disagree.
+`PD` = SD Physical Layer Simplified Specification 9.10; `since` = the Physical Layer revision that introduced the rule (`sdx::rev`); `side` = whose behaviour the rule checks. [README.md](README.md) lists every `defined here` choice.
+
+## Physical Layer 9.10: SDUC (over 2 TB)
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-U1 | AcmdSducReady | PD 4.20.2, Figure 4-75 | 7.10 | card | an SDUC card completes ACMD41 (busy bit 1, CO2T = 1) only for a host that sent HCS = 1 and HO2T = 1 |
+| SDX-U2 | Co2tCcs | PD 4.20.2, Figure 4-75 (CCS/CO2T = 01b is not used) | 7.10 | card | a completed ACMD41 response with CO2T = 1 also has CCS = 1 |
+| SDX-U3 | Ho2tHcs | PD 4.20.2, Figure 4-75 (HCS/HO2T = 01b is not used) | 7.10 | host | a host does not send ACMD41 with HO2T = 1 and HCS = 0 |
+| SDX-U4 | Cmd22Arg | PD 4.20.3, Figure 4-76 | 7.10 | host | the argument of CMD22 is the 6-bit address extension in bits 5:0, bits 31:6 are zero |
+| SDX-U5 | Cmd22Busy | PD 4.20.3 (the response type of CMD22 is R1, no busy is indicated) | 7.10 | card | the card does not signal busy on DAT0 after the response to CMD22 |
+| SDX-U6 | Cmd22Missing | PD 4.20.3 (CMD22 shall always precede a memory read/write command) | 7.10 | host | a host sends CMD22 before every CMD17, CMD18, CMD24, CMD25, CMD32, CMD33 and CMD20 (Set Free AU) to an SDUC card |
+| SDX-U7 | Cmd22Order | PD 4.20.3 (CMD23 shall precede CMD22) | 7.10 | host | a host does not send CMD23 between CMD22 and the memory command it extends |
+| SDX-U8 | AddrErrAfter22 | PD 4.20.3 | 7.10 | card | after CMD22 a command other than CMD12, CMD13, CMD17, CMD18, CMD20, CMD23, CMD24, CMD25, CMD32, CMD33 is answered with ADDRESS_ERROR in R1 |
+| SDX-U9 | Acmd22Block | PD 4.20.4.1, Figure 4-79 | 7.10 | card | ACMD22 of an SDUC card returns one data block of 64 bits and a valid CRC16 |
+| SDX-U10 | Acmd23Sduc | PD 4.20.4.2 | 7.10 | card | an SDUC card either gives no response to ACMD23 (ILLEGAL_COMMAND in the next R1) or answers with no error bit set |
+| SDX-U11 | Cmd12Tran | PD 4.20.6, Table 4-77 | 7.10 | card | an SDUC card accepts CMD12 in the transfer state and answers with R1 (state tran) |
+| SDX-U12 | CsdV3 | PD 4.20.1 (2), 5.3.4 (CSD Version 3.0) | 7.10 | card | the CSD of an SDUC card has CSD_STRUCTURE = 2 and a valid CRC7 |
+| SDX-U13 | OutOfRange | PD 4.20.3, Table 4-42 OUT_OF_RANGE | 7.10 | card | a memory command whose 38-bit address is beyond the capacity is answered with OUT_OF_RANGE in its R1 or in the R1 of the next command, and moves no data |
+
+## Physical Layer 9.10: extension registers (CMD48 / CMD49 / CMD58 / CMD59)
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-E1 | ExtRsvd | PD 5.7.2.1, Figure 5-4 | 4.10 | host | bit 26 of the CMD48 argument is zero |
+| SDX-E2 | ExtIoFno | PD 5.7.2.1, Figure 5-4 (I/O space: FNO is 3 bits, bit 35 = 0) | 4.10 | host | with MIO = 1 argument bit 27 (frame bit 35) of CMD48 / CMD49 / CMD58 / CMD59 is zero (the FNO of the I/O space is bits 38:36) |
+| SDX-E3 | ExtPage | PD 5.7.1, 5.7.2.1, 5.7.2.2 (CMD48/49 cannot access data across a page boundary) | 4.10 | host | the page offset (ADDR[8:0]) plus LEN plus 1 of a CMD48 / CMD49 register access does not exceed 512 |
+| SDX-E4 | ExtMask | PD 5.7.2.2, Figure 5-7 (MW = 1: the mask is bits 15:8, the length is fixed to 1) | 4.10 | host | a CMD49 with MW = 1 has bit 16 of the argument zero |
+| SDX-E5 | ExtReadTime | PD 5.7.2.1, 5.7.2.3 (3) | 4.10 | card | the data of CMD48 starts within 1 second of the end bit of the command |
+| SDX-E6 | ExtWriteBusy | PD 5.7.2.2, 5.7.2.3 (3) | 4.10 | card | the busy period of CMD49 is at most 1 second |
+
+## Physical Layer 9.10: command queue
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-Q1 | Q44Invalid | PD 4.19.5, Table 4.19.9-1 | 6.00 | card | a CMD44 with a task ID that is already queued, larger than the queue depth, or with zero blocks gets no response |
+| SDX-Q2 | Q45NotImmediate | PD 4.19.5, Table 4.19.9-1 | 6.00 | card | a CMD45 that does not immediately follow a valid CMD44 gets no response |
+| SDX-Q3 | Q4647Invalid | PD 4.19.7, Table 4.19.9-1 | 6.00 | card | a CMD46 / CMD47 for a task that is not queued, has the other data direction, is not ready (voluntary mode) or is out of order (sequential mode) gets no response |
+| SDX-Q4 | QDisabled | PD 4.19.1, 4.19.2, Table 4-74 | 6.00 | card | with command queue disabled the class 1 commands CMD43 .. CMD47 get no response |
+| SDX-Q5 | QEnabledIllegal | PD 4.19.2, Table 4-74 | 6.00 | card | with command queue enabled a command outside the list of Table 4-74 gets no response |
+| SDX-Q6 | QState | PD 4.19.3, 4.19.4, Tables 4-75 and 4.19.4-1 | 6.00 | card | in command queue mode CURRENT_STATE of R1 is CQ tran (4) when idle, Rdt (5) during a task read, Wdt (6) during a task write and Bsy (7) while busy |
+| SDX-Q7 | QReady | PD 4.19.6 | 6.00 | card | at least one task is ready (task status) within 250 ms of the R1 of a successful task submission |
+| SDX-Q8 | QReadStart | PD 4.19.7 | 6.00 | card | the data of CMD46 starts within 100 ms of the R1 |
+| SDX-Q9 | QWriteBusy | PD 4.19.7 | 6.00 | card | the busy time per block of a CMD47 write is at most 250 ms (500 ms for SDXC and SDUC) |
+| SDX-Q10 | QAbortOp | PD 4.19.8, Table 4.19.9-1 | 6.00 | card | CMD43 with an operation code other than 0001b / 0010b sets ERROR in R1; with an empty queue or an unknown task ID it sets no error |
+| SDX-Q11 | QNeedsCache | PD 4.19.1 (Cache Feature should be enabled before enabling Command Queue) | 6.00 | host | a host does not enable command queue while the cache is disabled |
+
+## Physical Layer 9.10: speed classes (CMD20, SD Status)
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-V1 | Cmd20Fields | PD 4.13.4.7.1, Figure 4-62 | 5.10 | host | CMD20 with VSC = 1 has bits 23:22 zero and a defined SCC value (0000b, 0001b, 0100b .. 1000b) |
+| SDX-V2 | Cmd20Busy | PD 4.13.4.7.2.3, 4.13.4.7.7.3, 4.13.4.7.8.3 | 5.10 | card | the busy of CMD20 is at most 1 s for Start Recording, 250 ms for Set Free AU and 50 ms for Release DIR |
+| SDX-V3 | SdStatus | PD 4.10.2 (Table 4.10.2-1: DAT_BUS_WIDTH, SPEED_CLASS) | 5.10 | card | the SD Status block (ACMD13) reports DAT_BUS_WIDTH as the selected bus width (00b / 10b) and a SPEED_CLASS code of at most 04h |
+
+## Physical Layer 9.10: SD Express
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-X1 | Cmd8Rsvd | PD 4.3.13, Table 4-18 | 7.10 | host | the reserved bits 31:14 of the CMD8 argument are zero |
+| SDX-X2 | Cmd8Echo | PD 4.3.13 | 7.10 | card | the R7 response to CMD8 echoes the voltage supplied and the check pattern (argument bits 11:0) |
+| SDX-X3 | PvCrl | PD 3.7, Table 3-13 TPVCRL, Figure 3-25 | 7.10 | card | the card asserts CLKREQ# within TPVCRL = 1 ms of power valid on VDD2 / VDD3 |
+| SDX-X4 | PerstClk | PD 3.7, Table 3-13 TPERST-CLK | 7.10 | host | PERST# is de-asserted at least TPERST-CLK = 100 us after REFCLK is stable |
+| SDX-X5 | PcieSdClk | PD 3.7 (SD CLK shall only be provided when the host is entering SD mode) | 7.10 | host | the host provides no SD CLK while the interface is in PCIe mode |
+| SDX-X6 | PcieDrive | PD 3.6 (an SD Express card shall not drive unused lines of the SD interface in PCIe mode) | 7.10 | card | the card does not drive CMD, DAT0 and DAT1 while the interface is in PCIe mode |
+
+## Physical Layer 9.10: performance enhancement (cache)
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-P1 | FlushTime | PD 5.8.2.2, Table 5-30 byte 261 | 6.00 | card | the card clears Flush Cache within 1 second of it being set |
+| SDX-P2 | CfgReadback | PD 5.8.2.2, Table 5-30 bytes 260 and 262 (R/W) | 6.00 | card | a read of the Cache Enable or Enable CQ bit returns the value last written when the feature is supported |
+
+## SDIO 3.00
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-S1 | CccrVersions | SDIO 6.9, Table 6-1 (00h, 01h) and the version code tables | 4.10 | card | the CCCR/FBR format version reads at most 03h, the SDIO revision at most 04h and the SD format version at most 03h with bits 7:4 of 01h zero |
+| SDX-S2 | RfuReadZero | SDIO 6.9 (RFU bits are read-only and return 0; bits of functions that do not exist read 0), Table 6-1 | 4.10 | card | the reserved bits of a CCCR register and the bits of IOE, IOR, IEN and INT for functions the card does not have read as 0 |
+| SDX-S3 | ResetZero | SDIO 6.9 (all writable bits are set to 0 after power-up or reset), 06h RES | 4.10 | card | after the I/O card reset (CCCR 06h RES) the I/O enable and interrupt enable registers read 0 |
+| SDX-S4 | IorTimeout | SDIO 6.9 03h IORx, 16.7.4 TPLFE_ENABLE_TIMEOUT_VAL (10 ms steps) | 4.10 | card | IORx is set within TPLFE_ENABLE_TIMEOUT_VAL x 10 ms after IOEx was set |
+| SDX-S5 | IntEnable | SDIO 6.3 (an interrupt is signalled only if the function's enable and the master enable are set) | 4.10 | card | the card signals an interrupt on DAT1 only while IENM and an IENx are set |
+| SDX-S6 | IntHeld | SDIO 6.3 (level sensitive: the function shall not release the interrupt until the cause is removed or commanded by the host) | 4.10 | card | an interrupt on DAT1 is not released before the host accessed a function or the enable registers |
+| SDX-S7 | IntClear | SDIO 6.3, 8.1.7 (the card removes the interrupt after the cause is cleared), 16 clocks defined here | 4.10 | card | DAT1 is released within 16 clocks of a read of INTx that shows no interrupt pending |
+| SDX-S8 | AccessTime | SDIO 6.2 (register read and write transfers complete in less than one second) | 4.10 | card | the read data of CMD53 starts, and the busy of a CMD53 write ends, within 1 second |
+| SDX-S9 | R5Flags | SDIO 5.2.1, Figure 5-2, Table 5-1 | 4.10 | card | an R5 has the 16 stuff bits and the RFU flag bit 2 clear; for CMD53 the data field is 00h |
+| SDX-S10 | R5Raw | SDIO 5.2.1 (a write without RAW returns the data of the command) | 4.10 | card | the R5 of a CMD52 write with RAW = 0 returns the byte that was written |
+| SDX-S11 | FnError | SDIO 5.2.1, Table 5-1 FUNCTION_NUMBER | 4.10 | card | a CMD52 / CMD53 to a function number above the number of functions sets FUNCTION_NUMBER in R5 |
+| SDX-S12 | R4Fields | SDIO 3.3, Figure 3-5, Table 3-1 | 4.10 | card | R4 has its stuff bits and the reserved I/O OCR bits 7:0 clear, and C stays set once it was set until the next reset |
+| SDX-S13 | Cmd5Fields | SDIO 3.2, Figure 3-4 | 4.10 | host | the stuff bits (31:25) of CMD5 are zero |
+| SDX-S14 | Cmd52Fields | SDIO 5.1, Figure 5-1 | 4.10 | host | CMD52 has bits 26 and 8 clear, and the write data field clear for a read |
+| SDX-S15 | Cmd53Block | SDIO 5.3, 6.13, Table 6-2 SMB | 4.10 | host | CMD53 in block mode is sent only to a card with SMB set and after the block size of the function was written (non-zero) |
+| SDX-S16 | CisChain | SDIO 16.2 (tuple chain, link field, FFh terminators, 257-byte limit), 6.11 (CIS space of function 0) | 4.10 | card | the tuple chain of a CIS lies inside the CIS space (001000h - 017FFFh), each tuple's link stays inside it and the chain ends with CISTPL_END or a link of FFh |
+| SDX-S17 | CisTuples | SDIO 16.5 Table 16-2, 16.6, 16.7.1 - 16.7.4 | 4.10 | card | the common CIS has CISTPL_MANFID, CISTPL_FUNCID (0Ch) and CISTPL_FUNCE type 00h; every function CIS has CISTPL_FUNCID (0Ch) immediately followed by CISTPL_FUNCE type 01h; the maximum block sizes are not zero |
+| SDX-S18 | SuspendHalt | SDIO 6.9 0Ch BR / BS, 6.4 | 4.10 | card | after the card reports a function suspended (BS and BR clear) no data block of that transfer starts |
+| SDX-S19 | Fn0Suspend | SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1) | 4.10 | card | a bus release request for a transfer of function 0 leaves BS set |
+| SDX-S20 | AbortHalt | SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted) | 4.10 | card | no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers |
+
+## UHS-II 1.02 link
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-L1 | HeaderFields | UHS2 5.2.3 (Figure 5-2, Table 5-3), 6.2.2.8 | 4.10 | host | a packet header has a defined packet type (CCMD 000b, DCMD 001b, RES 010b, DATA 011b, MSG 111b), the reserved bit clear and NP = 1 in a MSG |
+| SDX-L2 | Broadcast | UHS2 5.2.3 (broadcast packets are applicable only for CCMD), 6.2.2.3 | 4.10 | host | a packet with SID = DID is a CCMD |
+| SDX-L3 | MsgFormat | UHS2 5.2.4.1, Table 5-4, 5.2.4.2, Tables 5-5 and 5-6 | 4.10 | card | a MSG is 4 bytes with CTG = LMSG (000b), IDX FCREQ (0), FCRDY (1) or STAT (2), and the reserved bits of the index and code bytes clear |
+| SDX-L4 | MsgDup | UHS2 5.2.4.3 | 4.10 | card | every MSG is sent twice with the same content and no gap between the two packets |
+| SDX-L5 | CcmdLen | UHS2 6.2.2.2, Table 6-2 | 4.10 | host | a write CCMD carries a payload of the length PLEN gives (0, 4, 8 or 16 bytes), a read CCMD none, and the reserved bit is clear |
+| SDX-L6 | ResFormat | UHS2 6.2.2.5 | 4.10 | card | a RES (NACK = 0) echoes bits 6:0 of byte 2 and byte 3 of its CCMD and carries the PLEN payload of a read CCMD (and none for a write) |
+| SDX-L7 | NackEcode | UHS2 6.2.2.6, Table 6-4 | 4.10 | card | a RES (NACK = 1) is 4 bytes with ECODE COND_ERR (001b), ARG_ERR (010b) or GEN_ERR (011b) and the reserved bits clear |
+| SDX-L8 | FrameCrc | UHS2 5.2.1, 6.2.2 (all TLPs are added CRC16 in the Link Layer); polynomial defined here | 4.10 | host | every framed packet carries a valid CRC16 |
+| SDX-L9 | Framing | UHS2 5.2.1, 5.2.6 (packets are framed with SOP and EOP) | 4.10 | host | only data symbols lie between SOP and EOP and a frame holds at least a header and its CRC16 |
+| SDX-L10 | EnumNodeId | UHS2 5.2.3 (Node ID 15 after power cycle or FULL_RESET), 6.2.7 | 4.10 | card | a Device answers with SID 15 before ENUMERATE and with the first node ID of the ENUMERATE command after it |
+| SDX-L11 | DormantQuiet | UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL) | 4.10 | card | after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up |
+| SDX-L12 | EidlLength | UHS2 4.7 (Time A: EIDL Length 200 us min.) | 4.10 | host | a Lane stays in EIDL at least 200 us before the wakeup STB.L |
+| SDX-L13 | DataFlow | UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2 | 4.10 | host | a DATA packet is sent only after the receiver of the DATA has sent FCRDY |
+
+## SD Host Controller
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-H1 | CmdInhibit | SDHC 3.00 2.2.6 (the Host Driver shall check Command Inhibit (DAT) and Command Inhibit (CMD) before writing the Command register), 2.2.9 | 4.10 | host | the Command register is written only while Command Inhibit (CMD) in Present State is 0 |
+| SDX-H2 | AdmaValid | SDHC 3.00 1.13.4 (Valid = 0 generates ADMA Error Interrupt and stops ADMA) | 4.10 | card | a descriptor line with Valid = 0 raises the ADMA Error interrupt (Error Interrupt Status bit 9) and stops the transfer |
+| SDX-H3 | AdmaLen | SDHC 3.00 1.13.3 (total length of the descriptor table is a multiple of the block size; equal to block size x block count when Block Count Enable is set) | 4.10 | host | the Tran lines of a descriptor table add up to block size x block count |
+| SDX-H4 | AdmaAlign | SDHC 3.00 1.13.3, 1.13.4 (the minimum unit of address is 4 bytes; the address of a 32-bit descriptor line is on a 32-bit boundary) | 4.10 | host | the address of a Tran or Link descriptor line has its lower two bits clear |
+| SDX-H5 | HcIntClear | SDHC 3.00 2.2.17 / 2.2.18 (status bits are RW1C: written 1 clears, written 0 leaves) | 4.10 | card | writing the Normal / Error Interrupt Status register clears exactly the bits written as 1 |
+| SDX-H6 | ResetSelf | SDHC 3.00 2.2.16, Table 2-22 (the Host Controller resets the Software Reset bits when the reset is done) | 4.10 | card | the Software Reset bits read 0 within 10 microseconds of the write |
+| SDX-H7 | ClockStable | SDHC 3.00 2.2.14 (the Host Driver shall wait to set SD Clock Enable until Internal Clock Stable is 1) | 4.10 | host | SD Clock Enable is set only while Internal Clock Stable reads 1 |
+| SDX-H8 | InhibitClear | SDHC 3.00 2.2.9, Figures 2-11 to 2-13 (Command Inhibit (CMD) timing) | 4.10 | card | Command Inhibit (CMD) reads 0 when Command Complete is set |

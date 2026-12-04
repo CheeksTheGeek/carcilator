@@ -1,5 +1,0 @@
-port.rs:356#cmp0	port.rs	356	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if a & lc::GEN3 == 0 && b & lc::GEN3 != 0 && cable_gen3 {
-port.rs:366#cmp3	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
-port.rs:368#logic0	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if gn == Gen::G4 || cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
-port.rs:806#cmp0	port.rs	806	KILLED	stage1 a_recovery_is_not_started_at_gen_3_and_not_twice	cmp ==	self.sb.idle_level = self.cfg.dfp || self.cfg.fault != fault::UFP_EARLY_HIGH;
-port.rs:856#cmp0	port.rs	856	SURVIVED1		cmp ==	} else if stx & 1 != 1 && (stx >> 1) & 0xF == 0 {

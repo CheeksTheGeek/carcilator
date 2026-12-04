@@ -1,7 +1,0 @@
-port.rs:907#cmp3	port.rs	907	KILLED	cov golden_port::defect_g4_9	cmp ==	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn != Gen::G4 {
-port.rs:990#lit0p	port.rs	990	KILLED	cov golden_port::defect_g2_8	lit 1+1	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 2 * MS 
-port.rs:1125#inv	port.rs	1125	KILLED	cov golden_port::defect_g2_49	invert if	if !(rxb & 0x10 != 0) {
-port.rs:1177#inv	port.rs	1177	KILLED	cov golden_port::defect_g4_9	invert if	if !(st & 0x80 != 0 && !fl.req_sent) {
-port.rs:1241#inv	port.rs	1241	SURVIVED	190 covering tests	invert if	if !(self.bonded && self.dec.bonding) {
-port.rs:1341#cmp0	port.rs	1341	SURVIVED	118 covering tests	cmp >=	} else if a.lat[5] > 2 && a.sent >= n_ts2 {
-port.rs:1424#cmp2	port.rs	1424	SURVIVED	248 covering tests	cmp ==	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding

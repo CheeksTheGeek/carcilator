@@ -1,0 +1,711 @@
+port.rs:278#lit0p	port.rs	278	KILLED	cov boundary_core::the_time_scale_divides_only_timers_of_1_ms_and_above	lit 2+1	t_lane_params: 3 * MS,
+port.rs:278#lit0m	port.rs	278	KILLED	cov boundary_core::the_time_scale_divides_only_timers_of_1_ms_and_above	lit 2-1	t_lane_params: 1 * MS,
+port.rs:297#cmp0	port.rs	297	KILLED	cov boundary_core::the_time_scale_divides_only_timers_of_1_ms_and_above	cmp >=	if ps > MS { ps / self.tscale.max(1) } else { ps }
+port.rs:303#cmp0	port.rs	303	KILLED	stage1 gen4_single_lane_reaches_cl0	cmp <	if l <= self.lanes && !self.ll.lane_disable[l] && (l == 0 || !self.ll.lane_disable[0]) {
+port.rs:303#cmp1	port.rs	303	KILLED	cov boundary_core::a_lane_requests_enable_only_when_it_exists_and_is_not_disabled_and_lane_1_needs_lane_0	cmp ==	if l < self.lanes && !self.ll.lane_disable[l] && (l != 0 || !self.ll.lane_disable[0]) {
+port.rs:303#logic0	port.rs	303	KILLED	stage1 gen4_single_lane_reaches_cl0	logic &&	if l < self.lanes || !self.ll.lane_disable[l] && (l == 0 || !self.ll.lane_disable[0]) {
+port.rs:303#logic1	port.rs	303	KILLED	stage1 gen4_single_lane_reaches_cl0	logic &&	if l < self.lanes && !self.ll.lane_disable[l] || (l == 0 || !self.ll.lane_disable[0]) {
+port.rs:303#logic2	port.rs	303	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	logic ||	if l < self.lanes && !self.ll.lane_disable[l] && (l == 0 && !self.ll.lane_disable[0]) {
+port.rs:303#inv	port.rs	303	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	invert if	if !(l < self.lanes && !self.ll.lane_disable[l] && (l == 0 || !self.ll.lane_disable[0])) {
+port.rs:304#cmp0	port.rs	304	KILLED	stage1 gen4_single_lane_reaches_cl0	cmp ==	v |= if l != 0 { lc::EN_REQ_L0 } else { lc::EN_REQ_L1 };
+port.rs:307#inv	port.rs	307	KILLED	stage1 the_transmit_skew_fault_delays_lanes_1_and_2_by_33_ns_rounded_up_to_the_line_unit	invert if	if !(self.bonding) {
+port.rs:310#inv	port.rs	310	KILLED	stage1 gen4_single_lane_reaches_cl0	invert if	if !(self.gen3) {
+port.rs:313#inv	port.rs	313	KILLED	cov boundary_core::the_link_configuration_register_carries_each_capability_in_its_own_bit	invert if	if !(self.rsfec2) {
+port.rs:316#inv	port.rs	316	KILLED	stage1 the_transmit_skew_fault_delays_lanes_1_and_2_by_33_ns_rounded_up_to_the_line_unit	invert if	if !(self.rsfec3) {
+port.rs:319#inv	port.rs	319	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	invert if	if !(self.gen4) {
+port.rs:322#inv	port.rs	322	KILLED	cov boundary_core::the_link_configuration_register_carries_each_capability_in_its_own_bit	invert if	if !(self.asym3tx) {
+port.rs:325#inv	port.rs	325	KILLED	cov boundary_core::the_link_configuration_register_carries_each_capability_in_its_own_bit	invert if	if !(self.asym3rx) {
+port.rs:328#inv	port.rs	328	KILLED	cov boundary_core::the_link_configuration_register_carries_each_capability_in_its_own_bit	invert if	if !(self.req_asym_tx) {
+port.rs:331#inv	port.rs	331	KILLED	cov boundary_core::the_link_configuration_register_carries_each_capability_in_its_own_bit	invert if	if !(self.req_asym_rx) {
+port.rs:351#cmp0	port.rs	351	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp !=	let en = [a & lc::EN_REQ_L0 == 0 && b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ
+port.rs:351#cmp1	port.rs	351	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp !=	let en = [a & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L0 == 0, a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ
+port.rs:351#cmp2	port.rs	351	KILLED	stage1 a_slow_error_reaction_starts_the_recovery_200_us_after_the_error the_link_enters_the_lower_clx_state_of_the_two_and_the_adapters_follow the_receiver_state_needs_every_pam2_input_and_the_transmitter_state_of_the_operation	cmp !=	let en = [a & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 == 0 && b & lc::EN_REQ
+port.rs:351#cmp3	port.rs	351	KILLED	stage1 a_slow_error_reaction_starts_the_recovery_200_us_after_the_error the_link_enters_the_lower_clx_state_of_the_two_and_the_adapters_follow the_receiver_state_needs_every_pam2_input_and_the_transmitter_state_of_the_operation	cmp !=	let en = [a & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ
+port.rs:351#logic0	port.rs	351	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let en = [a & lc::EN_REQ_L0 != 0 || b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ
+port.rs:351#logic1	port.rs	351	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let en = [a & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 || b & lc::EN_REQ
+port.rs:352#cmp0	port.rs	352	KILLED	stage1 i5_the_broadcast_rt_is_the_decision_of_table_4_30_bit_by_bit	cmp !=	let both_req = a & lc::EN_REQ_L0 == 0 && a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 != 0 && b & lc:
+port.rs:352#cmp1	port.rs	352	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp !=	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 == 0 && b & lc::EN_REQ_L0 != 0 && b & lc:
+port.rs:352#cmp2	port.rs	352	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp !=	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 == 0 && b & lc:
+port.rs:352#cmp3	port.rs	352	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp !=	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 != 0 && b & lc:
+port.rs:352#logic0	port.rs	352	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let both_req = a & lc::EN_REQ_L0 != 0 || a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 != 0 && b & lc:
+port.rs:352#logic1	port.rs	352	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 || b & lc::EN_REQ_L0 != 0 && b & lc:
+port.rs:352#logic2	port.rs	352	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 != 0 || b & lc:
+port.rs:353#cmp0	port.rs	353	KILLED	stage1 the_transmit_skew_fault_delays_lanes_1_and_2_by_33_ns_rounded_up_to_the_line_unit	cmp !=	let bonding = both_req && a & lc::BONDING == 0 && b & lc::BONDING != 0;
+port.rs:353#cmp1	port.rs	353	KILLED	stage1 the_transmit_skew_fault_delays_lanes_1_and_2_by_33_ns_rounded_up_to_the_line_unit	cmp !=	let bonding = both_req && a & lc::BONDING != 0 && b & lc::BONDING == 0;
+port.rs:353#logic0	port.rs	353	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let bonding = both_req || a & lc::BONDING != 0 && b & lc::BONDING != 0;
+port.rs:353#logic1	port.rs	353	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let bonding = both_req && a & lc::BONDING != 0 || b & lc::BONDING != 0;
+port.rs:354#cmp0	port.rs	354	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let gn = if a & lc::GEN4 == 0 && b & lc::GEN4 != 0 && cable_gen4 && both_req {
+port.rs:354#cmp1	port.rs	354	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp !=	let gn = if a & lc::GEN4 != 0 && b & lc::GEN4 == 0 && cable_gen4 && both_req {
+port.rs:354#logic0	port.rs	354	KILLED	stage1 gen4_single_lane_reaches_cl0	logic &&	let gn = if a & lc::GEN4 != 0 || b & lc::GEN4 != 0 && cable_gen4 && both_req {
+port.rs:354#logic1	port.rs	354	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let gn = if a & lc::GEN4 != 0 && b & lc::GEN4 != 0 || cable_gen4 && both_req {
+port.rs:354#logic2	port.rs	354	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let gn = if a & lc::GEN4 != 0 && b & lc::GEN4 != 0 && cable_gen4 || both_req {
+port.rs:356#cmp0	port.rs	356	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if a & lc::GEN3 == 0 && b & lc::GEN3 != 0 && cable_gen3 {
+port.rs:356#cmp1	port.rs	356	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if a & lc::GEN3 != 0 && b & lc::GEN3 == 0 && cable_gen3 {
+port.rs:356#logic0	port.rs	356	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if a & lc::GEN3 != 0 || b & lc::GEN3 != 0 && cable_gen3 {
+port.rs:356#logic1	port.rs	356	KILLED	cov boundary_clx23::the_cl0s_exit_initiator_leaves_slos1_on_the_second_ts2_and_keeps_it_ttxslos	logic &&	} else if a & lc::GEN3 != 0 && b & lc::GEN3 != 0 || cable_gen3 {
+port.rs:356#inv	port.rs	356	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	invert if	} else if !(a & lc::GEN3 != 0 && b & lc::GEN3 != 0 && cable_gen3) {
+port.rs:362#cmp0	port.rs	362	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	Gen::G2 => a & lc::RSFEC_G2 == 0 && b & lc::RSFEC_G2 != 0,
+port.rs:362#cmp1	port.rs	362	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	Gen::G2 => a & lc::RSFEC_G2 != 0 && b & lc::RSFEC_G2 == 0,
+port.rs:362#logic0	port.rs	362	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	Gen::G2 => a & lc::RSFEC_G2 != 0 || b & lc::RSFEC_G2 != 0,
+port.rs:363#cmp0	port.rs	363	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	Gen::G3 => a & lc::RSFEC_G3 == 0 && b & lc::RSFEC_G3 != 0,
+port.rs:363#cmp1	port.rs	363	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	Gen::G3 => a & lc::RSFEC_G3 != 0 && b & lc::RSFEC_G3 == 0,
+port.rs:363#logic0	port.rs	363	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	Gen::G3 => a & lc::RSFEC_G3 != 0 || b & lc::RSFEC_G3 != 0,
+port.rs:366#cmp0	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp ==	let asym = if gn != Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:366#cmp1	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX == 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:366#cmp2	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX == 0 && a & lc:
+port.rs:366#cmp3	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:366#cmp4	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:366#logic0	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let asym = if gn == Gen::G4 || cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:366#logic1	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let asym = if gn == Gen::G4 && cable_asym || a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:366#logic2	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 || b & lc::ASYM3RX != 0 && a & lc:
+port.rs:366#logic3	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 || a & lc:
+port.rs:366#logic4	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:368#cmp0	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp ==	} else if gn != Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#cmp1	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX == 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#cmp2	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX == 0 && a & lc::REQ
+port.rs:368#cmp3	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#cmp4	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#logic0	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if gn == Gen::G4 || cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#logic1	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if gn == Gen::G4 && cable_asym || a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#logic2	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 || b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#logic3	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 || a & lc::REQ
+port.rs:368#logic4	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:368#inv	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	invert if	} else if !(gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::R
+port.rs:650#cmp0	port.rs	650	KILLED	stage1 the_initiator_uses_the_new_receiver_only_when_it_trains_it_and_the_ts4_of_the_new_lane_arrived	cmp >=	let nl = if cfg.gen4 && cfg.lanes > 2 { 3 } else { cfg.lanes.max(1) };
+port.rs:650#logic0	port.rs	650	KILLED	cov boundary_core2::the_lanes_of_a_port_and_the_enabled_lane_count	logic &&	let nl = if cfg.gen4 || cfg.lanes >= 2 { 3 } else { cfg.lanes.max(1) };
+port.rs:790#inv	port.rs	790	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	invert if	if !(self.tsn_req.is_none()) {
+port.rs:796#cmp0	port.rs	796	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us	cmp ==	if self.phase != Phase::Lanes || self.phase == Phase::P4 { self.gn.tick_ps() } else { TICK_G23_PS }
+port.rs:796#cmp1	port.rs	796	KILLED	cov golden_port::defect_g4_9	cmp ==	if self.phase == Phase::Lanes || self.phase != Phase::P4 { self.gn.tick_ps() } else { TICK_G23_PS }
+port.rs:796#logic0	port.rs	796	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us	logic ||	if self.phase == Phase::Lanes && self.phase == Phase::P4 { self.gn.tick_ps() } else { TICK_G23_PS }
+port.rs:806#cmp0	port.rs	806	KILLED	stage1 a_recovery_is_not_started_at_gen_3_and_not_twice	cmp ==	self.sb.idle_level = self.cfg.dfp || self.cfg.fault != fault::UFP_EARLY_HIGH;
+port.rs:806#logic0	port.rs	806	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	logic ||	self.sb.idle_level = self.cfg.dfp && self.cfg.fault == fault::UFP_EARLY_HIGH;
+port.rs:820#inv	port.rs	820	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	invert if	if !(self.at_pending.is_none()) {
+port.rs:827#cmp0	port.rs	827	KILLED	cov boundary_core2::an_at_command_is_reissued_after_tattimeout_or_after_two_commands_of_the_partner	cmp >=	if self.t_now - t0 > self.cfg.scaled(T_AT_TIMEOUT_MIN) || self.at_cmds_rx_while_waiting >= 2 {
+port.rs:827#cmp1	port.rs	827	KILLED	cov boundary_core2::an_at_command_is_reissued_after_tattimeout_or_after_two_commands_of_the_partner	cmp >=	if self.t_now - t0 >= self.cfg.scaled(T_AT_TIMEOUT_MIN) || self.at_cmds_rx_while_waiting > 2 {
+port.rs:827#logic0	port.rs	827	KILLED	cov boundary_core2::an_at_command_is_reissued_after_tattimeout_or_after_two_commands_of_the_partner	logic ||	if self.t_now - t0 >= self.cfg.scaled(T_AT_TIMEOUT_MIN) && self.at_cmds_rx_while_waiting >= 2 {
+port.rs:827#inv	port.rs	827	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	invert if	if !(self.t_now - t0 >= self.cfg.scaled(T_AT_TIMEOUT_MIN) || self.at_cmds_rx_while_waiting >= 2) {
+port.rs:838#cmp0	port.rs	838	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	cmp ==	if stx & 1 != 1 {
+port.rs:838#inv	port.rs	838	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	invert if	if !(stx & 1 == 1) {
+port.rs:840#inv	port.rs	840	KILLED	cov boundary_core2::the_commands_received_while_an_at_command_waits_are_counted_and_the_response_ends_the_wait	invert if	if !(self.at_pending.is_some()) {
+port.rs:853#cmp0	port.rs	853	KILLED	cov clx23::cl1_entry_and_exit	cmp !=	if stx & 0x20 == 0 {
+port.rs:853#inv	port.rs	853	KILLED	stage1 clean_gen2	invert if	if !(stx & 0x20 != 0) {
+port.rs:856#cmp0	port.rs	856	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	cmp ==	} else if stx & 1 != 1 && (stx >> 1) & 0xF == 0 {
+port.rs:856#cmp1	port.rs	856	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	cmp ==	} else if stx & 1 == 1 && (stx >> 1) & 0xF != 0 {
+port.rs:856#logic0	port.rs	856	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	logic &&	} else if stx & 1 == 1 || (stx >> 1) & 0xF == 0 {
+port.rs:856#inv	port.rs	856	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	invert if	} else if !(stx & 1 == 1 && (stx >> 1) & 0xF == 0) {
+port.rs:862#cmp0	port.rs	862	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	cmp ==	} else if stx & 1 != 0 {
+port.rs:862#inv	port.rs	862	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	invert if	} else if !(stx & 1 == 0) {
+port.rs:878#logic0	port.rs	878	KILLED	cov boundary_core2::an_lt_fall_takes_every_lane_to_cld_on_either_port_and_an_lt_resume_names_only_an_existing_lane	logic ||	if !self.cfg.dfp && true {
+port.rs:878#inv	port.rs	878	KILLED	cov boundary_core2::an_lt_fall_takes_every_lane_to_cld_on_either_port_and_an_lt_resume_names_only_an_existing_lane	invert if	if !(!self.cfg.dfp || true) {
+port.rs:883#cmp0	port.rs	883	KILLED	cov boundary_core2::an_lt_fall_takes_every_lane_to_cld_on_either_port_and_an_lt_resume_names_only_an_existing_lane	cmp <	if lane <= self.lane.len() {
+port.rs:883#inv	port.rs	883	KILLED	cov golden_port::defect_g2_49	invert if	if !(lane < self.lane.len()) {
+port.rs:901#cmp0	port.rs	901	KILLED	cov neg_train::d2_gen_4_link_recovery_for_a_skew_within_the_tolerance	cmp ==	if (els >> 4) & 3 != EltKind::Recovery as u8 {
+port.rs:901#inv	port.rs	901	KILLED	cov neg_train::d2_gen_4_link_recovery_for_a_skew_within_the_tolerance	invert if	if !((els >> 4) & 3 == EltKind::Recovery as u8) {
+port.rs:907#cmp0	port.rs	907	KILLED	cov boundary_core2::a_write_of_the_gen_4_txffe_register_makes_a_gen_4_port_react_and_nothing_else_does	cmp >=	if data.len() > 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
+port.rs:907#cmp1	port.rs	907	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	cmp !=	if data.len() >= 2 && data[1] & 0x80 == 0 && data[0] == 14 && self.gn == Gen::G4 {
+port.rs:907#cmp2	port.rs	907	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	cmp ==	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] != 14 && self.gn == Gen::G4 {
+port.rs:907#cmp3	port.rs	907	KILLED	cov gen4_init::gen4_two_lanes_reach_cl0	cmp ==	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn != Gen::G4 {
+port.rs:907#logic0	port.rs	907	KILLED	cov boundary_core2::a_write_of_the_gen_4_txffe_register_makes_a_gen_4_port_react_and_nothing_else_does	logic &&	if data.len() >= 2 || data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
+port.rs:907#logic1	port.rs	907	KILLED	cov boundary_core2::a_write_of_the_gen_4_txffe_register_makes_a_gen_4_port_react_and_nothing_else_does	logic &&	if data.len() >= 2 && data[1] & 0x80 != 0 || data[0] == 14 && self.gn == Gen::G4 {
+port.rs:907#logic2	port.rs	907	KILLED	cov boundary_core2::a_write_of_the_gen_4_txffe_register_makes_a_gen_4_port_react_and_nothing_else_does	logic &&	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 || self.gn == Gen::G4 {
+port.rs:907#inv	port.rs	907	KILLED	cov gen4_init::gen4_two_lanes_reach_cl0	invert if	if !(data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4) {
+port.rs:916#cmp0	port.rs	916	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	cmp >=	if data.len() > 5 && data[0] == 12 && data[1] == 3 {
+port.rs:916#cmp1	port.rs	916	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	cmp ==	if data.len() >= 5 && data[0] != 12 && data[1] == 3 {
+port.rs:916#cmp2	port.rs	916	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	cmp ==	if data.len() >= 5 && data[0] == 12 && data[1] != 3 {
+port.rs:916#logic0	port.rs	916	KILLED	cov boundary_core2::the_link_configuration_response_is_valid_only_with_the_register_number_and_length_and_5_bytes_else_the_read_is_repeated	logic &&	if data.len() >= 5 || data[0] == 12 && data[1] == 3 {
+port.rs:916#logic1	port.rs	916	KILLED	cov boundary_core2::the_link_configuration_response_is_valid_only_with_the_register_number_and_length_and_5_bytes_else_the_read_is_repeated	logic &&	if data.len() >= 5 && data[0] == 12 || data[1] == 3 {
+port.rs:916#inv	port.rs	916	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(data.len() >= 5 && data[0] == 12 && data[1] == 3) {
+port.rs:939#inv	port.rs	939	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	invert if	if !(d.en[0]) {
+port.rs:942#inv	port.rs	942	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	invert if	if !(d.en[1]) {
+port.rs:945#cmp0	port.rs	945	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	cmp ==	if d.asym != 1 {
+port.rs:945#inv	port.rs	945	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	invert if	if !(d.asym == 1) {
+port.rs:948#cmp0	port.rs	948	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	cmp ==	if d.asym != 2 {
+port.rs:948#inv	port.rs	948	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	invert if	if !(d.asym == 2) {
+port.rs:961#cmp0	port.rs	961	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	cmp ==	let b2 = 0x01 | if self.rsfec { 0x04 } else { 0 } | if self.gn != Gen::G4 { 0 } else { 0x08 };
+port.rs:964#cmp0	port.rs	964	KILLED	cov neg_clx::l1_request_back_to_back	cmp ==	Gen::G3 => if self.cfg.fault != fault::WRONG_GEN_BCAST { 1 } else { 2 },
+port.rs:967#cmp0	port.rs	967	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	let b3 = (g << 4) | ((self.dec.asym != 1) as u8) << 3 | ((self.dec.asym == 2) as u8) << 2 | (self.de
+port.rs:967#cmp1	port.rs	967	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	let b3 = (g << 4) | ((self.dec.asym == 1) as u8) << 3 | ((self.dec.asym != 2) as u8) << 2 | (self.de
+port.rs:977#cmp0	port.rs	977	KILLED	cov boundary_core2::phase_3_starts_at_the_instant_the_ufp_wait_ends_and_a_dfp_goes_on_at_once	cmp >=	if now > t {
+port.rs:977#inv	port.rs	977	KILLED	cov neg_clx::l1_request_back_to_back	invert if	if !(now >= t) {
+port.rs:983#logic0	port.rs	983	EQUIVALENT	the body of the `if` is a comment only (the UFP handshake is handled by the Connect event): any condition does the same	logic &&	if !self.cfg.dfp || !self.sb_hi_sent {
+port.rs:983#inv	port.rs	983	EQUIVALENT	the body of the `if` is a comment only (the UFP handshake is handled by the Connect event): negating the condition changes nothing	invert if	if !(!self.cfg.dfp && !self.sb_hi_sent) {
+port.rs:990#cmp0	port.rs	990	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if self.last_bcast != 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 1 * MS 
+port.rs:990#cmp1	port.rs	990	KILLED	cov boundary_core2::the_broadcast_rt_is_sent_every_tlaneparams_but_not_below_250_us_and_phase_4_ends_on_its_three_conditions	cmp >=	if self.last_bcast == 0 || now - self.last_bcast > if self.cfg.fault == fault::FAST_BCAST { 1 * MS }
+port.rs:990#cmp2	port.rs	990	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault != fault::FAST_BCAST { 1 * MS 
+port.rs:990#logic0	port.rs	990	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	logic ||	if self.last_bcast == 0 && now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 1 * MS 
+port.rs:990#lit0p	port.rs	990	KILLED	cov golden_port::defect_g2_8	lit 1+1	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 2 * MS 
+port.rs:990#lit0m	port.rs	990	KILLED	cov golden_port::defect_g2_8	lit 1-1	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 0 * MS 
+port.rs:990#lit1p	port.rs	990	KILLED	cov golden_port::clean_gen2	lit 250+1	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 1 * MS 
+port.rs:990#lit1m	port.rs	990	KILLED	cov golden_port::clean_gen2	lit 250-1	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 1 * MS 
+port.rs:990#inv	port.rs	990	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 1 * M
+port.rs:996#cmp0	port.rs	996	KILLED	cov boundary_core2::the_broadcast_rt_is_sent_every_tlaneparams_but_not_below_250_us_and_phase_4_ends_on_its_three_conditions	cmp >=	let min_elapsed = now - self.t_phase2_done > self.cfg.scaled(T_LT_PHASE4_MIN) || self.cfg.fault == f
+port.rs:996#cmp1	port.rs	996	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	let min_elapsed = now - self.t_phase2_done >= self.cfg.scaled(T_LT_PHASE4_MIN) || self.cfg.fault != 
+port.rs:996#logic0	port.rs	996	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	logic ||	let min_elapsed = now - self.t_phase2_done >= self.cfg.scaled(T_LT_PHASE4_MIN) && self.cfg.fault == 
+port.rs:997#cmp0	port.rs	997	KILLED	cov boundary_core2::the_broadcast_rt_is_sent_every_tlaneparams_but_not_below_250_us_and_phase_4_ends_on_its_three_conditions	cmp >=	if min_elapsed && self.bcast_tx > 2 && self.bcast_rx >= 1 && !self.lanes_started {
+port.rs:997#cmp1	port.rs	997	KILLED	cov boundary_core2::the_broadcast_rt_is_sent_every_tlaneparams_but_not_below_250_us_and_phase_4_ends_on_its_three_conditions	cmp >=	if min_elapsed && self.bcast_tx >= 2 && self.bcast_rx > 1 && !self.lanes_started {
+port.rs:997#logic0	port.rs	997	KILLED	cov clx23::cl1_entry_and_exit	logic &&	if min_elapsed || self.bcast_tx >= 2 && self.bcast_rx >= 1 && !self.lanes_started {
+port.rs:997#logic1	port.rs	997	KILLED	cov clx23::cl1_entry_and_exit	logic &&	if min_elapsed && self.bcast_tx >= 2 || self.bcast_rx >= 1 && !self.lanes_started {
+port.rs:997#logic2	port.rs	997	KILLED	cov clx23::cl1_entry_and_exit	logic &&	if min_elapsed && self.bcast_tx >= 2 && self.bcast_rx >= 1 || !self.lanes_started {
+port.rs:997#inv	port.rs	997	KILLED	cov clx23::cl1_entry_and_exit	invert if	if !(min_elapsed && self.bcast_tx >= 2 && self.bcast_rx >= 1 && !self.lanes_started) {
+port.rs:1009#cmp0	port.rs	1009	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.cfg.fault != fault::SKIP_READ12 {
+port.rs:1009#inv	port.rs	1009	KILLED	cov clx23::cl1_entry_and_exit	invert if	if !(self.cfg.fault == fault::SKIP_READ12) {
+port.rs:1019#cmp0	port.rs	1019	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	cmp ==	if self.phase != Phase::P2 {
+port.rs:1019#inv	port.rs	1019	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(self.phase == Phase::P2) {
+port.rs:1020#logic0	port.rs	1020	KILLED	cov golden_port::clean_gen2	logic &&	if !self.cfg.dfp || !self.sb_hi_sent {
+port.rs:1020#inv	port.rs	1020	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(!self.cfg.dfp && !self.sb_hi_sent) {
+port.rs:1046#cmp0	port.rs	1046	KILLED	cov boundary_core2::the_lanes_of_a_port_and_the_enabled_lane_count	cmp >	if self.dec.en[1] && self.lane.len() >= 1 { 2 } else { 1 }
+port.rs:1046#logic0	port.rs	1046	KILLED	cov boundary_core2::the_lanes_of_a_port_and_the_enabled_lane_count	logic &&	if self.dec.en[1] || self.lane.len() > 1 { 2 } else { 1 }
+port.rs:1053#cmp0	port.rs	1053	KILLED	cov neg_train::d4_no_timeout_error	cmp !=	self.train_from_cld = !self.rec_restarted && self.c4 == C4St::Exiting;
+port.rs:1053#logic0	port.rs	1053	KILLED	cov boundary_core2::the_lanes_start_from_cld_only_when_no_recovery_or_clx_exit_brought_them_here	logic &&	self.train_from_cld = !self.rec_restarted || self.c4 != C4St::Exiting;
+port.rs:1079#cmp0	port.rs	1079	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if g != Gen::G4 {
+port.rs:1079#inv	port.rs	1079	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(g == Gen::G4) {
+port.rs:1081#cmp0	port.rs	1081	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	cmp !=	if self.rx_comp && self.cfg.fault == fault::RXC_LFPS {
+port.rs:1081#logic0	port.rs	1081	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	logic &&	if self.rx_comp || self.cfg.fault != fault::RXC_LFPS {
+port.rs:1081#inv	port.rs	1081	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	invert if	if !(self.rx_comp && self.cfg.fault != fault::RXC_LFPS) {
+port.rs:1086#inv	port.rs	1086	KILLED	cov golden_port::clean_gen4	invert if	if !(!self.rec_restarted) {
+port.rs:1096#cmp0	port.rs	1096	KILLED	cov neg_train::d2_a_line_error_is_a_cause_for_a_restart	cmp !=	if self.cfg.fault == fault::NO_LT_RESUME {
+port.rs:1096#inv	port.rs	1096	KILLED	cov neg_train::d2_a_line_error_is_a_cause_for_a_restart	invert if	if !(self.cfg.fault != fault::NO_LT_RESUME) {
+port.rs:1118#cmp0	port.rs	1118	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp >=	if data.len() > 6 && data[0] == 13 && data[1] == 4 {
+port.rs:1118#cmp1	port.rs	1118	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if data.len() >= 6 && data[0] != 13 && data[1] == 4 {
+port.rs:1118#cmp2	port.rs	1118	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if data.len() >= 6 && data[0] == 13 && data[1] != 4 {
+port.rs:1118#logic0	port.rs	1118	KILLED	cov boundary_core2::the_txffe_poll_answer_locks_the_receiver_only_for_the_register_the_tx_active_bit_and_an_unlocked_receiver	logic &&	if data.len() >= 6 || data[0] == 13 && data[1] == 4 {
+port.rs:1118#logic1	port.rs	1118	KILLED	cov boundary_core2::the_txffe_poll_answer_locks_the_receiver_only_for_the_register_the_tx_active_bit_and_an_unlocked_receiver	logic &&	if data.len() >= 6 && data[0] == 13 || data[1] == 4 {
+port.rs:1118#inv	port.rs	1118	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(data.len() >= 6 && data[0] == 13 && data[1] == 4) {
+port.rs:1120#cmp0	port.rs	1120	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp !=	if txb & 0x80 == 0 && !self.lane[l].rx_locked {
+port.rs:1120#logic0	port.rs	1120	KILLED	cov boundary_core2::the_txffe_poll_answer_locks_the_receiver_only_for_the_register_the_tx_active_bit_and_an_unlocked_receiver	logic &&	if txb & 0x80 != 0 || !self.lane[l].rx_locked {
+port.rs:1120#inv	port.rs	1120	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(txb & 0x80 != 0 && !self.lane[l].rx_locked) {
+port.rs:1125#cmp0	port.rs	1125	KILLED	cov golden_port::clean_gen2	cmp !=	if rxb & 0x10 == 0 {
+port.rs:1125#inv	port.rs	1125	KILLED	cov golden_port::defect_g2_49	invert if	if !(rxb & 0x10 != 0) {
+port.rs:1129#logic0	port.rs	1129	KILLED	cov golden_port::clean_gen2	logic &&	if !(self.lane[l].rx_locked || self.lane[l].partner_rx_locked) {
+port.rs:1129#inv	port.rs	1129	KILLED	cov golden_port::clean_gen2	invert if	if !(!(self.lane[l].rx_locked && self.lane[l].partner_rx_locked)) {
+port.rs:1137#cmp0	port.rs	1137	KILLED	cov boundary_core2::the_txffe_poll_is_sent_when_due_and_nothing_else_is_waiting	cmp >=	if self.t_now > t && self.at_pending.is_none() && self.at_queue.is_empty() {
+port.rs:1137#logic0	port.rs	1137	KILLED	cov golden_port::clean_gen2	logic &&	if self.t_now >= t || self.at_pending.is_none() && self.at_queue.is_empty() {
+port.rs:1137#logic1	port.rs	1137	KILLED	cov golden_port::clean_gen2	logic &&	if self.t_now >= t && self.at_pending.is_none() || self.at_queue.is_empty() {
+port.rs:1137#inv	port.rs	1137	KILLED	cov golden_port::clean_gen2	invert if	if !(self.t_now >= t && self.at_pending.is_none() && self.at_queue.is_empty()) {
+port.rs:1166#cmp0	port.rs	1166	KILLED	cov golden_port::clean_gen4	cmp !=	if req & 0x80 == 0 && out_tx & 0x40 == 0 {
+port.rs:1166#cmp1	port.rs	1166	KILLED	cov golden_port::clean_gen4	cmp ==	if req & 0x80 != 0 && out_tx & 0x40 != 0 {
+port.rs:1166#logic0	port.rs	1166	KILLED	cov golden_port::clean_gen4	logic &&	if req & 0x80 != 0 || out_tx & 0x40 == 0 {
+port.rs:1166#inv	port.rs	1166	KILLED	cov gen4_init::gen4_two_lanes_reach_cl0	invert if	if !(req & 0x80 != 0 && out_tx & 0x40 == 0) {
+port.rs:1170#cmp0	port.rs	1170	KILLED	cov golden_port::clean_gen4	cmp ==	} else if req & 0x80 != 0 && out_tx & 0x40 != 0 {
+port.rs:1170#cmp1	port.rs	1170	KILLED	cov golden_port::clean_gen4	cmp !=	} else if req & 0x80 == 0 && out_tx & 0x40 == 0 {
+port.rs:1170#logic0	port.rs	1170	KILLED	cov golden_port::clean_gen4	logic &&	} else if req & 0x80 == 0 || out_tx & 0x40 != 0 {
+port.rs:1170#inv	port.rs	1170	KILLED	cov golden_port::clean_gen4	invert if	} else if !(req & 0x80 == 0 && out_tx & 0x40 != 0) {
+port.rs:1177#cmp0	port.rs	1177	KILLED	cov golden_port::clean_gen4	cmp !=	if st & 0x80 == 0 && !fl.req_sent {
+port.rs:1177#logic0	port.rs	1177	KILLED	cov golden_port::clean_gen4	logic &&	if st & 0x80 != 0 || !fl.req_sent {
+port.rs:1177#inv	port.rs	1177	KILLED	cov golden_port::defect_g4_9	invert if	if !(st & 0x80 != 0 && !fl.req_sent) {
+port.rs:1181#cmp0	port.rs	1181	KILLED	cov golden_port::clean_gen4	cmp !=	} else if fl.req_sent && !fl.done_seen && st & 0x40 == 0 && st & 0x3F == 7 {
+port.rs:1181#cmp1	port.rs	1181	KILLED	cov golden_port::clean_gen4	cmp ==	} else if fl.req_sent && !fl.done_seen && st & 0x40 != 0 && st & 0x3F != 7 {
+port.rs:1181#logic0	port.rs	1181	KILLED	cov golden_port::clean_gen4	logic &&	} else if fl.req_sent || !fl.done_seen && st & 0x40 != 0 && st & 0x3F == 7 {
+port.rs:1181#logic1	port.rs	1181	KILLED	cov golden_port::clean_gen4	logic &&	} else if fl.req_sent && !fl.done_seen || st & 0x40 != 0 && st & 0x3F == 7 {
+port.rs:1181#logic2	port.rs	1181	KILLED	cov gen4_init::gen4_two_lanes_reach_cl0	logic &&	} else if fl.req_sent && !fl.done_seen && st & 0x40 != 0 || st & 0x3F == 7 {
+port.rs:1181#inv	port.rs	1181	KILLED	cov golden_port::clean_gen4	invert if	} else if !(fl.req_sent && !fl.done_seen && st & 0x40 != 0 && st & 0x3F == 7) {
+port.rs:1185#cmp0	port.rs	1185	KILLED	cov golden_port::clean_gen4	cmp ==	} else if fl.req_sent && fl.done_seen && st & 0x40 != 0 && !fl.complete {
+port.rs:1185#logic0	port.rs	1185	KILLED	cov golden_port::clean_gen4	logic &&	} else if fl.req_sent || fl.done_seen && st & 0x40 == 0 && !fl.complete {
+port.rs:1185#logic1	port.rs	1185	KILLED	cov golden_port::clean_gen4	logic &&	} else if fl.req_sent && fl.done_seen || st & 0x40 == 0 && !fl.complete {
+port.rs:1185#logic2	port.rs	1185	KILLED	cov golden_port::clean_gen4	logic &&	} else if fl.req_sent && fl.done_seen && st & 0x40 == 0 || !fl.complete {
+port.rs:1185#inv	port.rs	1185	KILLED	cov golden_port::clean_gen4	invert if	} else if !(fl.req_sent && fl.done_seen && st & 0x40 == 0 && !fl.complete) {
+port.rs:1190#inv	port.rs	1190	KILLED	cov golden_port::clean_gen4	invert if	if !(changed) {
+port.rs:1203#cmp0	port.rs	1203	KILLED	cov boundary_core2::the_idle_symbol_takes_transport_layer_bytes_unless_paused_or_the_resumed_bonding_holds_them	cmp !=	if self.resume_bond && self.resume_bond_dl == 0 && self.t_now >= self.resume_bond_dl {
+port.rs:1203#cmp1	port.rs	1203	KILLED	cov boundary_core2::the_idle_symbol_takes_transport_layer_bytes_unless_paused_or_the_resumed_bonding_holds_them	cmp >=	if self.resume_bond && self.resume_bond_dl != 0 && self.t_now > self.resume_bond_dl {
+port.rs:1203#logic0	port.rs	1203	KILLED	cov clx_inflight::bonded_gen3_exit_started_by_the_other_end_with_data_in_flight	logic &&	if self.resume_bond || self.resume_bond_dl != 0 && self.t_now >= self.resume_bond_dl {
+port.rs:1203#logic1	port.rs	1203	KILLED	cov clx_inflight::bonded_gen3_exit_started_by_the_other_end_with_data_in_flight	logic &&	if self.resume_bond && self.resume_bond_dl != 0 || self.t_now >= self.resume_bond_dl {
+port.rs:1203#inv	port.rs	1203	KILLED	cov clx_inflight::bonded_gen3_exit_started_by_the_other_end_with_data_in_flight	invert if	if !(self.resume_bond && self.resume_bond_dl != 0 && self.t_now >= self.resume_bond_dl) {
+port.rs:1207#cmp0	port.rs	1207	KILLED	cov iface::single_lane_gen3	cmp !=	let paused = self.tl_pause_at == 0 && self.t_now >= self.tl_pause_at;
+port.rs:1207#cmp1	port.rs	1207	KILLED	cov boundary_core2::the_idle_symbol_takes_transport_layer_bytes_unless_paused_or_the_resumed_bonding_holds_them	cmp >=	let paused = self.tl_pause_at != 0 && self.t_now > self.tl_pause_at;
+port.rs:1207#logic0	port.rs	1207	KILLED	cov iface::single_lane_gen3	logic &&	let paused = self.tl_pause_at != 0 || self.t_now >= self.tl_pause_at;
+port.rs:1208#logic0	port.rs	1208	KILLED	cov iface::single_lane_gen3	logic &&	let hold = self.resume_bond || !self.bonded;
+port.rs:1209#cmp0	port.rs	1209	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen (timeout / cap)	cmp <	while v.len() <= n {
+port.rs:1221#cmp0	port.rs	1221	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	cmp ==	if self.train_t_enter != 0 {
+port.rs:1221#inv	port.rs	1221	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	invert if	if !(self.train_t_enter == 0) {
+port.rs:1241#logic0	port.rs	1241	KILLED	cov boundary_core2::a_lane_that_leaves_cl0_for_training_of_a_bonded_link_holds_the_transport_layer_until_it_is_bonded_again	logic &&	if self.bonded || self.dec.bonding {
+port.rs:1241#inv	port.rs	1241	KILLED	cov boundary_core2::a_lane_that_leaves_cl0_for_training_of_a_bonded_link_holds_the_transport_layer_until_it_is_bonded_again	invert if	if !(self.bonded && self.dec.bonding) {
+port.rs:1261#cmp0	port.rs	1261	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if sub != 2 {
+port.rs:1261#inv	port.rs	1261	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(sub == 2) {
+port.rs:1264#inv	port.rs	1264	KILLED	cov boundary_clx23::the_back_to_back_defect_sends_data_first_and_alternates	invert if	if !(fec) {
+port.rs:1267#cmp0	port.rs	1267	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.cfg.fault != fault::NO_FEC_START {
+port.rs:1267#inv	port.rs	1267	KILLED	cov clx23::cl1_entry_and_exit	invert if	if !(self.cfg.fault == fault::NO_FEC_START) {
+port.rs:1279#inv	port.rs	1279	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(!self.rsfec) {
+port.rs:1283#cmp0	port.rs	1283	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	(0..3).all(|j| j != l || self.fec_grid[j].is_none_or(|g| (e.wrapping_sub(g) / TICK_G23_PS) % 25 == 0
+port.rs:1283#cmp1	port.rs	1283	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	(0..3).all(|j| j == l || self.fec_grid[j].is_none_or(|g| (e.wrapping_sub(g) / TICK_G23_PS) % 25 != 0
+port.rs:1283#logic0	port.rs	1283	KILLED	cov gen4_init::gen4_single_lane_reaches_cl0	logic ||	(0..3).all(|j| j == l && self.fec_grid[j].is_none_or(|g| (e.wrapping_sub(g) / TICK_G23_PS) % 25 == 0
+port.rs:1283#logic1	port.rs	1283	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic ||	(0..3).all(|j| j == l || self.fec_grid[j].is_none_or(|g| (e.wrapping_sub(g) / TICK_G23_PS) % 25 == 0
+port.rs:1288#cmp0	port.rs	1288	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	cmp ==	let (mut n_ts1, mut n_ts2) = if g != Gen::G2 { (32, 16) } else { (16, 8) };
+port.rs:1289#cmp0	port.rs	1289	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.cfg.fault != fault::FEW_TS1 {
+port.rs:1289#inv	port.rs	1289	KILLED	cov clx23::cl1_entry_and_exit	invert if	if !(self.cfg.fault == fault::FEW_TS1) {
+port.rs:1292#cmp0	port.rs	1292	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.cfg.fault != fault::FEW_TS2 {
+port.rs:1292#inv	port.rs	1292	KILLED	cov clx23::cl1_entry_and_exit	invert if	if !(self.cfg.fault == fault::FEW_TS2) {
+port.rs:1299#cmp0	port.rs	1299	KILLED	cov boundary_core2::lock1_ends_on_2_slos_received_2_sent_and_the_receiver_locked	cmp >=	if a.lat[0] > 2 && (a.sent >= 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1299#cmp1	port.rs	1299	KILLED	cov golden_port::clean_gen2	cmp >=	if a.lat[0] >= 2 && (a.sent > 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1299#cmp2	port.rs	1299	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if a.lat[0] >= 2 && (a.sent >= 2 && a.rx_locked || self.cfg.fault != fault::LOCK_FAST) {
+port.rs:1299#logic0	port.rs	1299	KILLED	cov clx23::cl1_entry_and_exit	logic &&	if a.lat[0] >= 2 || (a.sent >= 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1299#logic1	port.rs	1299	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic &&	if a.lat[0] >= 2 && (a.sent >= 2 || a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1299#logic2	port.rs	1299	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic ||	if a.lat[0] >= 2 && (a.sent >= 2 && a.rx_locked && self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1299#inv	port.rs	1299	KILLED	cov clx23::cl1_entry_and_exit	invert if	if !(a.lat[0] >= 2 && (a.sent >= 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST)) {
+port.rs:1304#cmp0	port.rs	1304	KILLED	cov boundary_core2::lock2_ends_on_2_slos2_received_and_2_sent	cmp >=	if a.lat[2] > 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1304#cmp1	port.rs	1304	KILLED	cov golden_port::clean_gen2	cmp >=	if a.lat[2] >= 2 && (a.sent > 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1304#cmp2	port.rs	1304	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if a.lat[2] >= 2 && (a.sent >= 2 || (self.cfg.fault != fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1304#cmp3	port.rs	1304	KILLED	cov golden_port::defect_g2_33	cmp >=	if a.lat[2] >= 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent > 1)) {
+port.rs:1304#logic0	port.rs	1304	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if a.lat[2] >= 2 || (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1304#logic1	port.rs	1304	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic ||	if a.lat[2] >= 2 && (a.sent >= 2 && (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1304#logic2	port.rs	1304	KILLED	cov clx23::cl1_entry_and_exit	logic &&	if a.lat[2] >= 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST || a.sent >= 1)) {
+port.rs:1304#inv	port.rs	1304	KILLED	cov gen4_init::gen4_single_lane_reaches_cl0	invert if	if !(a.lat[2] >= 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1))) {
+port.rs:1305#inv	port.rs	1305	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(self.fec_aligned(l)) {
+port.rs:1313#cmp0	port.rs	1313	KILLED	cov boundary_core2::ts1_ends_on_2_ts1_received_and_16_sent_at_gen_3_32_at_gen_2	cmp >=	if a.lat[3] > 2 {
+port.rs:1313#inv	port.rs	1313	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(a.lat[3] >= 2) {
+port.rs:1315#cmp0	port.rs	1315	KILLED	cov golden_port::clean_gen2	cmp >=	} else if a.lat[4] > 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cfg
+port.rs:1315#cmp1	port.rs	1315	KILLED	cov golden_port::clean_gen2	cmp >=	} else if a.lat[4] >= 2 && a.sent > n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cfg
+port.rs:1315#cmp2	port.rs	1315	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault != fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#cmp3	port.rs	1315	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#cmp4	port.rs	1315	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	cmp ==	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#cmp5	port.rs	1315	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#logic0	port.rs	1315	KILLED	cov neg_rec::r3_elt_recovery_on_a_gen_3_link	logic &&	} else if a.lat[4] >= 2 || a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#logic1	port.rs	1315	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	} else if a.lat[4] >= 2 && a.sent >= n_ts1 || !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#logic2	port.rs	1315	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	logic ||	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 && (self.cf
+port.rs:1315#logic3	port.rs	1315	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#logic4	port.rs	1315	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#logic5	port.rs	1315	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	logic ||	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#logic6	port.rs	1315	KILLED	cov clx23::cl1_entry_and_exit	logic &&	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1315#inv	port.rs	1315	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	} else if !(a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.
+port.rs:1320#cmp0	port.rs	1320	KILLED	cov boundary_core2::ts2_ends_on_2_ts2_received_and_8_sent_at_gen_3_16_at_gen_2	cmp >=	if slos_run > 2 {
+port.rs:1320#inv	port.rs	1320	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(slos_run >= 2) {
+port.rs:1322#cmp0	port.rs	1322	KILLED	cov golden_port::clean_gen2	cmp >=	} else if a.lat[5] > 2 && a.sent >= n_ts2 {
+port.rs:1322#cmp1	port.rs	1322	KILLED	cov golden_port::clean_gen2	cmp >=	} else if a.lat[5] >= 2 && a.sent > n_ts2 {
+port.rs:1322#logic0	port.rs	1322	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic &&	} else if a.lat[5] >= 2 || a.sent >= n_ts2 {
+port.rs:1322#inv	port.rs	1322	KILLED	cov clx23::cl1_entry_and_exit	invert if	} else if !(a.lat[5] >= 2 && a.sent >= n_ts2) {
+port.rs:1327#cmp0	port.rs	1327	KILLED	cov boundary_core2::ts1_ends_on_2_ts1_received_and_16_sent_at_gen_3_32_at_gen_2	cmp >=	if a.lat[3] > 2 {
+port.rs:1327#inv	port.rs	1327	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	invert if	if !(a.lat[3] >= 2) {
+port.rs:1330#cmp0	port.rs	1330	KILLED	cov boundary_core2::ts1_ends_on_2_ts1_received_and_16_sent_at_gen_3_32_at_gen_2	cmp >=	} else if a.lat[4] > 2 && a.sent >= n_ts1 {
+port.rs:1330#cmp1	port.rs	1330	KILLED	cov boundary_core2::ts1_ends_on_2_ts1_received_and_16_sent_at_gen_3_32_at_gen_2	cmp >=	} else if a.lat[4] >= 2 && a.sent > n_ts1 {
+port.rs:1330#logic0	port.rs	1330	KILLED	cov init::gen2_trains_and_bonds	logic &&	} else if a.lat[4] >= 2 || a.sent >= n_ts1 {
+port.rs:1330#inv	port.rs	1330	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	invert if	} else if !(a.lat[4] >= 2 && a.sent >= n_ts1) {
+port.rs:1338#cmp0	port.rs	1338	KILLED	cov boundary_core2::ts2_ends_on_2_ts2_received_and_8_sent_at_gen_3_16_at_gen_2	cmp >=	if slos_run > 2 {
+port.rs:1338#inv	port.rs	1338	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	invert if	if !(slos_run >= 2) {
+port.rs:1341#cmp0	port.rs	1341	KILLED	cov boundary_core2::ts2_ends_on_2_ts2_received_and_8_sent_at_gen_3_16_at_gen_2	cmp >=	} else if a.lat[5] > 2 && a.sent >= n_ts2 {
+port.rs:1341#cmp1	port.rs	1341	KILLED	cov boundary_train23::a_gen_2_lane_sends_16_ts2_and_a_gen_3_lane_8_before_it_enters_cl0	cmp >=	} else if a.lat[5] >= 2 && a.sent > n_ts2 {
+port.rs:1341#logic0	port.rs	1341	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	logic &&	} else if a.lat[5] >= 2 || a.sent >= n_ts2 {
+port.rs:1341#inv	port.rs	1341	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	} else if !(a.lat[5] >= 2 && a.sent >= n_ts2) {
+port.rs:1350#cmp0	port.rs	1350	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	cmp ==	let was_bonding = self.lane[l].st != AdapterState::Bonding;
+port.rs:1358#inv	port.rs	1358	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	invert if	if !(was_bonding) {
+port.rs:1360#logic0	port.rs	1360	KILLED	cov golden_port::clean_gen2_two_lanes	logic &&	if self.bond_done[0] || self.bond_done[1] {
+port.rs:1360#inv	port.rs	1360	KILLED	cov golden_port::clean_gen2_two_lanes	invert if	if !(self.bond_done[0] && self.bond_done[1]) {
+port.rs:1366#cmp0	port.rs	1366	KILLED	cov boundary_core2::the_first_lane_of_a_resumed_link_in_cl0_sets_the_bonding_deadline_and_a_dfp_reports_it	cmp ==	if self.resume_bond && self.resume_bond_dl != 0 {
+port.rs:1366#logic0	port.rs	1366	KILLED	cov boundary_core2::the_first_lane_of_a_resumed_link_in_cl0_sets_the_bonding_deadline_and_a_dfp_reports_it	logic &&	if self.resume_bond || self.resume_bond_dl == 0 {
+port.rs:1366#inv	port.rs	1366	KILLED	cov boundary_core2::the_first_lane_of_a_resumed_link_in_cl0_sets_the_bonding_deadline_and_a_dfp_reports_it	invert if	if !(self.resume_bond && self.resume_bond_dl == 0) {
+port.rs:1370#inv	port.rs	1370	KILLED	cov boundary_core2::the_first_lane_of_a_resumed_link_in_cl0_sets_the_bonding_deadline_and_a_dfp_reports_it	invert if	if !(self.cfg.dfp) {
+port.rs:1378#cmp0	port.rs	1378	KILLED	cov golden_port::clean_gen2	cmp ==	if l != 0 {
+port.rs:1378#inv	port.rs	1378	KILLED	cov tsnos::every_port_sends_time_sync_notifications_and_the_partner_stamps_them	invert if	if !(l == 0) {
+port.rs:1379#inv	port.rs	1379	KILLED	cov golden_port::clean_gen2	invert if	if !(matches!(it, Rx23::Os(Os::Tsnos))) {
+port.rs:1381#cmp0	port.rs	1381	KILLED	cov boundary_core2::the_time_stamp_point_of_a_tsnos_is_the_first_of_back_to_back_ones	cmp <	if self.tsn_prev_rx + 2 * self.gn.tick_ps() <= self.t_now || self.tsn_prev_rx == 0 {
+port.rs:1381#cmp1	port.rs	1381	KILLED	cov boundary_core2::the_time_stamp_point_of_a_tsnos_is_the_first_of_back_to_back_ones	cmp ==	if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now || self.tsn_prev_rx != 0 {
+port.rs:1381#logic0	port.rs	1381	KILLED	cov boundary_core2::the_time_stamp_point_of_a_tsnos_is_the_first_of_back_to_back_ones	logic ||	if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now && self.tsn_prev_rx == 0 {
+port.rs:1381#inv	port.rs	1381	KILLED	cov golden_port::clean_gen2	invert if	if !(self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now || self.tsn_prev_rx == 0) {
+port.rs:1388#inv	port.rs	1388	KILLED	cov boundary_core2::the_time_stamp_point_of_a_tsnos_is_the_first_of_back_to_back_ones	invert if	} else if !(!matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec)) {
+port.rs:1393#inv	port.rs	1393	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(matches!(it, Rx23::Os(Os::Deskew))) {
+port.rs:1394#cmp0	port.rs	1394	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	if self.lanes_en() != 2 && !self.dsk_skip[l] {
+port.rs:1394#logic0	port.rs	1394	KILLED	cov clx_inflight::bonded_gen3_exit_started_by_the_other_end_with_data_in_flight	logic &&	if self.lanes_en() == 2 || !self.dsk_skip[l] {
+port.rs:1394#inv	port.rs	1394	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(self.lanes_en() == 2 && !self.dsk_skip[l]) {
+port.rs:1409#inv	port.rs	1409	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(!matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec)) {
+port.rs:1411#logic0	port.rs	1411	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic &&	r[2] = if is_slos || two { r[2] + 1 } else { 0 };
+port.rs:1412#logic0	port.rs	1412	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	r[3] = if is_slos || !two { r[3] + 1 } else { 0 };
+port.rs:1424#cmp0	port.rs	1424	KILLED	cov clx_cross::the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp >=	let partner_in_cl0 = a.lat[5] > 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding)
+port.rs:1424#cmp1	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	cmp >=	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1424#cmp2	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	cmp ==	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1424#cmp3	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	cmp ==	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1424#logic0	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	logic &&	let partner_in_cl0 = a.lat[5] >= 2 || (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1424#logic1	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	logic &&	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1424#logic2	port.rs	1424	KILLED	cov clx_cross::the_primary_rejects_for_as_long_as_the_slow_secondary_requests	logic ||	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1424#logic3	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	logic ||	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1426#logic0	port.rs	1426	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic ||	if matches!(a.st, AdapterState::Cl0 | AdapterState::Cl0s) && partner_in_cl0 {
+port.rs:1426#inv	port.rs	1426	KILLED	cov init::gen3_single_lane_trains_to_cl0	invert if	if !(matches!(a.st, AdapterState::Cl0 | AdapterState::Cl0s) || partner_in_cl0) {
+port.rs:1433#cmp0	port.rs	1433	KILLED	cov boundary_core2::an_rs_fec_or_sync_error_in_cl0_restarts_training_in_no_other_state	cmp ==	if self.lane[l].st != AdapterState::Cl0 {
+port.rs:1433#inv	port.rs	1433	KILLED	cov boundary_core2::an_rs_fec_or_sync_error_in_cl0_restarts_training_in_no_other_state	invert if	if !(self.lane[l].st == AdapterState::Cl0) {
+port.rs:1440#cmp0	port.rs	1440	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	cmp ==	if self.lane[l].st != AdapterState::Cl0 {
+port.rs:1440#inv	port.rs	1440	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	invert if	if !(self.lane[l].st == AdapterState::Cl0) {
+port.rs:1451#cmp0	port.rs	1451	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if self.lane[l].st != AdapterState::Cl0 && self.clx.x0s == 0 {
+port.rs:1451#cmp1	port.rs	1451	KILLED	cov clx23::cl0s_entry_and_exit	cmp ==	if self.lane[l].st == AdapterState::Cl0 && self.clx.x0s != 0 {
+port.rs:1451#logic0	port.rs	1451	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if self.lane[l].st == AdapterState::Cl0 || self.clx.x0s == 0 {
+port.rs:1451#inv	port.rs	1451	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.lane[l].st == AdapterState::Cl0 && self.clx.x0s == 0) {
+port.rs:1452#cmp0	port.rs	1452	KILLED	cov boundary_core2::in_cl0_two_slos_start_training_and_three_ts1_start_lane_bonding	cmp >=	if self.lane[l].run[0] > 2 {
+port.rs:1452#inv	port.rs	1452	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.lane[l].run[0] >= 2) {
+port.rs:1453#cmp0	port.rs	1453	KILLED	cov boundary_core2::in_cl0_two_slos_start_training_and_three_ts1_start_lane_bonding	cmp >=	let two = self.lane[l].run[2] > 2;
+port.rs:1455#inv	port.rs	1455	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	invert if	if !(two) {
+port.rs:1458#cmp0	port.rs	1458	KILLED	cov boundary_core2::in_cl0_two_slos_start_training_and_three_ts1_start_lane_bonding	cmp >=	} else if self.lane[l].run[4] > 3 && self.lanes_en() == 2 && self.dec.bonding && !self.bonded && !se
+port.rs:1458#cmp1	port.rs	1458	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	} else if self.lane[l].run[4] >= 3 && self.lanes_en() != 2 && self.dec.bonding && !self.bonded && !s
+port.rs:1458#logic0	port.rs	1458	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	} else if self.lane[l].run[4] >= 3 || self.lanes_en() == 2 && self.dec.bonding && !self.bonded && !s
+port.rs:1458#logic1	port.rs	1458	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	} else if self.lane[l].run[4] >= 3 && self.lanes_en() == 2 || self.dec.bonding && !self.bonded && !s
+port.rs:1458#logic2	port.rs	1458	KILLED	cov boundary_clx23::the_entry_after_a_cl_nack_waits_tclxretry_and_the_retry_defect_300_ns	logic &&	} else if self.lane[l].run[4] >= 3 && self.lanes_en() == 2 && self.dec.bonding || !self.bonded && !s
+port.rs:1458#logic3	port.rs	1458	KILLED	cov boundary_clx23::the_entry_after_a_cl_nack_waits_tclxretry_and_the_retry_defect_300_ns	logic &&	} else if self.lane[l].run[4] >= 3 && self.lanes_en() == 2 && self.dec.bonding && !self.bonded || !s
+port.rs:1458#inv	port.rs	1458	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	} else if !(self.lane[l].run[4] >= 3 && self.lanes_en() == 2 && self.dec.bonding && !self.bonded && 
+port.rs:1462#cmp0	port.rs	1462	KILLED	cov clx23::cl0s_entry_and_exit	cmp !=	if self.clx.x0s == 0 {
+port.rs:1462#inv	port.rs	1462	KILLED	cov clx23::cl0s_entry_and_exit	invert if	if !(self.clx.x0s != 0) {
+port.rs:1474#cmp0	port.rs	1474	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	a.rx23.deskew_seed = Some(if l != 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+port.rs:1475#cmp0	port.rs	1475	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	a.rx23.deskew_need = if self.gn != Gen::G3 { 2 } else { 1 };
+port.rs:1494#cmp0	port.rs	1494	KILLED	cov clx23::cl0s_entry_and_exit	cmp !=	if self.clx.x0s == 0 && self.clx_x0s_refill(l) {
+port.rs:1494#logic0	port.rs	1494	KILLED	cov clx23::cl0s_entry_and_exit	logic &&	if self.clx.x0s != 0 || self.clx_x0s_refill(l) {
+port.rs:1494#inv	port.rs	1494	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.clx.x0s != 0 && self.clx_x0s_refill(l)) {
+port.rs:1497#cmp0	port.rs	1497	KILLED	cov neg_clx::l1_request_back_to_back	cmp !=	if self.clx.st == ClxSt::None && !matches!(self.clx.st, ClxSt::Low { .. }) && self.clx_refill23(l) {
+port.rs:1497#logic0	port.rs	1497	KILLED	cov neg_clx::l1_request_back_to_back	logic &&	if self.clx.st != ClxSt::None || !matches!(self.clx.st, ClxSt::Low { .. }) && self.clx_refill23(l) {
+port.rs:1497#logic1	port.rs	1497	KILLED	cov neg_clx::l1_request_back_to_back	logic &&	if self.clx.st != ClxSt::None && !matches!(self.clx.st, ClxSt::Low { .. }) || self.clx_refill23(l) {
+port.rs:1497#inv	port.rs	1497	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.clx.st != ClxSt::None && !matches!(self.clx.st, ClxSt::Low { .. }) && self.clx_refill23(l)
+port.rs:1505#cmp0	port.rs	1505	KILLED	cov boundary_core2::the_first_slos_instant_and_the_slos2_count_of_gen_2_gen_3_lock	cmp ==	if self.lane[l].t_first_slos != 0 {
+port.rs:1505#inv	port.rs	1505	KILLED	cov boundary_core2::the_first_slos_instant_and_the_slos2_count_of_gen_2_gen_3_lock	invert if	if !(self.lane[l].t_first_slos == 0) {
+port.rs:1508#cmp0	port.rs	1508	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.cfg.fault != fault::SKIP_IN_LOCK && self.lane[l].sent == 3 {
+port.rs:1508#cmp1	port.rs	1508	KILLED	cov golden_port::defect_g2_19	cmp ==	if self.cfg.fault == fault::SKIP_IN_LOCK && self.lane[l].sent != 3 {
+port.rs:1508#logic0	port.rs	1508	KILLED	cov clx23::cl1_entry_and_exit	logic &&	if self.cfg.fault == fault::SKIP_IN_LOCK || self.lane[l].sent == 3 {
+port.rs:1508#inv	port.rs	1508	KILLED	cov clx23::cl1_entry_and_exit	invert if	if !(self.cfg.fault == fault::SKIP_IN_LOCK && self.lane[l].sent == 3) {
+port.rs:1513#cmp0	port.rs	1513	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	cmp ==	if self.train_t_slos1 != 0 {
+port.rs:1513#inv	port.rs	1513	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	invert if	if !(self.train_t_slos1 == 0) {
+port.rs:1518#logic0	port.rs	1518	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if self.lane[l].ts1_ready || self.fec_aligned(l) {
+port.rs:1518#inv	port.rs	1518	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.lane[l].ts1_ready && self.fec_aligned(l)) {
+port.rs:1525#cmp0	port.rs	1525	KILLED	cov boundary_core2::the_first_slos_instant_and_the_slos2_count_of_gen_2_gen_3_lock	cmp >=	if self.lane[l].lat[2] > 2 {
+port.rs:1525#inv	port.rs	1525	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.lane[l].lat[2] >= 2) {
+port.rs:1530#cmp0	port.rs	1530	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	let ln = if self.cfg.fault != fault::TS1_WRONG_LANE { 1 - l as u8 } else { l as u8 };
+port.rs:1531#cmp0	port.rs	1531	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	self.lane[l].tx23.ts(Ts::new(self.cfg.fault != fault::TS2_FIRST, lbt, ln));
+port.rs:1539#logic0	port.rs	1539	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic &&	if self.was_bonding || !self.bonded {
+port.rs:1539#inv	port.rs	1539	KILLED	cov init::gen3_single_lane_trains_to_cl0	invert if	if !(self.was_bonding && !self.bonded) {
+port.rs:1545#cmp0	port.rs	1545	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	let bonded = self.bonded && self.lanes_en() != 2;
+port.rs:1545#logic0	port.rs	1545	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic &&	let bonded = self.bonded || self.lanes_en() == 2;
+port.rs:1546#logic0	port.rs	1546	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if bonded || !self.lane[0].deskew_sent {
+port.rs:1546#inv	port.rs	1546	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(bonded && !self.lane[0].deskew_sent) {
+port.rs:1547#logic0	port.rs	1547	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	logic &&	if !self.rsfec || !self.lane[1].tx23.q.is_empty() {
+port.rs:1547#inv	port.rs	1547	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	invert if	if !(!self.rsfec && !self.lane[1].tx23.q.is_empty()) {
+port.rs:1552#inv	port.rs	1552	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(self.rsfec) {
+port.rs:1561#cmp0	port.rs	1561	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	let (e0, e1) = (self.lane[0].tx23.q.len() + usize::from(self.cur_lane != 1), self.lane[1].tx23.q.len
+port.rs:1562#cmp0	port.rs	1562	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp !=	if e0 == e1 {
+port.rs:1562#inv	port.rs	1562	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(e0 != e1) {
+port.rs:1563#cmp0	port.rs	1563	EQUIVALENT	the line is inside `if e0 != e1 {`: `e0 < e1` and `e0 <= e1` are the same there	cmp <	let (short, diff) = if e0 <= e1 { (0, e1 - e0) } else { (1, e0 - e1) };
+port.rs:1564#cmp0	port.rs	1564	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	if diff % 25 != 0 {
+port.rs:1564#inv	port.rs	1564	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(diff % 25 == 0) {
+port.rs:1572#cmp0	port.rs	1572	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	let times = if g != Gen::G3 { 2 } else { 1 };
+port.rs:1575#cmp0	port.rs	1575	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp !=	if self.cfg.fault == fault::NO_DESKEW {
+port.rs:1575#inv	port.rs	1575	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	invert if	if !(self.cfg.fault != fault::NO_DESKEW) {
+port.rs:1580#cmp0	port.rs	1580	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	let seed = if k != 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 };
+port.rs:1585#cmp0	port.rs	1585	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.tsn_req.is_some() && l != 0 && self.clx.st == ClxSt::None && self.clx.x0s == 0 && (!bonded |
+port.rs:1585#cmp1	port.rs	1585	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.tsn_req.is_some() && l == 0 && self.clx.st != ClxSt::None && self.clx.x0s == 0 && (!bonded |
+port.rs:1585#cmp2	port.rs	1585	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None && self.clx.x0s != 0 && (!bonded |
+port.rs:1585#logic0	port.rs	1585	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic &&	if self.tsn_req.is_some() || l == 0 && self.clx.st == ClxSt::None && self.clx.x0s == 0 && (!bonded |
+port.rs:1585#logic1	port.rs	1585	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic &&	if self.tsn_req.is_some() && l == 0 || self.clx.st == ClxSt::None && self.clx.x0s == 0 && (!bonded |
+port.rs:1585#logic2	port.rs	1585	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic &&	if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None || self.clx.x0s == 0 && (!bonded |
+port.rs:1585#logic3	port.rs	1585	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic &&	if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None && self.clx.x0s == 0 || (!bonded |
+port.rs:1585#logic4	port.rs	1585	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	logic ||	if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None && self.clx.x0s == 0 && (!bonded &
+port.rs:1585#inv	port.rs	1585	KILLED	cov init::gen3_single_lane_trains_to_cl0	invert if	if !(self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None && self.clx.x0s == 0 && (!bonded
+port.rs:1590#logic0	port.rs	1590	KILLED	cov boundary_core2::a_gen_3_tsnos_time_stamp_point_counts_the_units_still_queued_and_the_rs_fec_symbols_pending	logic &&	let first = self.t_now + if self.rsfec || self.lane[0].tx23.fec { (q + 2 * idx) * tick } else { q * 
+port.rs:1592#inv	port.rs	1592	KILLED	cov golden_port::clean_gen2	invert if	if !(bonded) {
+port.rs:1593#cmp0	port.rs	1593	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.cfg.fault != fault::TSNOS_LANE1_MISSING {
+port.rs:1593#inv	port.rs	1593	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	invert if	if !(self.cfg.fault == fault::TSNOS_LANE1_MISSING) {
+port.rs:1604#inv	port.rs	1604	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(bonded) {
+port.rs:1605#cmp0	port.rs	1605	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	if l != 0 {
+port.rs:1605#inv	port.rs	1605	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	invert if	if !(l == 0) {
+port.rs:1614#cmp0	port.rs	1614	KILLED	cov init::gen3_single_lane_trains_to_cl0	cmp ==	if self.cfg.fault != fault::BAD_START_DATA && !self.lane[l].data_started {
+port.rs:1614#logic0	port.rs	1614	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic &&	if self.cfg.fault == fault::BAD_START_DATA || !self.lane[l].data_started {
+port.rs:1614#inv	port.rs	1614	KILLED	cov init::gen3_single_lane_trains_to_cl0	invert if	if !(self.cfg.fault == fault::BAD_START_DATA && !self.lane[l].data_started) {
+port.rs:1628#cmp0	port.rs	1628	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	&& self.lanes_en() != 2
+port.rs:1628#logic0	port.rs	1628	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	|| self.lanes_en() == 2
+port.rs:1629#cmp0	port.rs	1629	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	&& self.lane[0].st != AdapterState::Cl0
+port.rs:1629#logic0	port.rs	1629	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	|| self.lane[0].st == AdapterState::Cl0
+port.rs:1630#cmp0	port.rs	1630	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	&& self.lane[1].st != AdapterState::Cl0
+port.rs:1630#logic0	port.rs	1630	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	|| self.lane[1].st == AdapterState::Cl0
+port.rs:1631#cmp0	port.rs	1631	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	&& self.clx.x0s != 0
+port.rs:1631#logic0	port.rs	1631	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	|| self.clx.x0s == 0
+port.rs:1632#logic0	port.rs	1632	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	|| matches!(self.clx.st, ClxSt::None | ClxSt::Req(_) | ClxSt::NackReq(_) | ClxSt::Ack { .. } | ClxSt
+port.rs:1636#cmp0	port.rs	1636	KILLED	cov boundary_core2::the_compliance_pattern_word_is_a_gen_4_set_at_gen_4_and_a_gen_2_3_unit_otherwise	cmp ==	let g4 = self.gn != Gen::G4;
+port.rs:1647#logic0	port.rs	1647	KILLED	cov boundary_core2::the_gen_2_gen_3_lane_decodes_only_with_the_receiver_on	logic &&	if self.lane[l].rx_on || matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw) {
+port.rs:1647#inv	port.rs	1647	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.lane[l].rx_on && matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw)) {
+port.rs:1652#inv	port.rs	1652	KILLED	cov boundary_core2::the_tsnos_inside_an_rs_fec_block_is_stamped_with_the_position_of_its_symbol	invert if	if !(!matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec)) {
+port.rs:1659#logic0	port.rs	1659	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if !self.lane[l].tx_on || !exiting {
+port.rs:1659#inv	port.rs	1659	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(!self.lane[l].tx_on && !exiting) {
+port.rs:1666#cmp0	port.rs	1666	EQUIVALENT	the loop ends when `refill23` has queued a unit: with RS-FEC a block is released by the 12th Symbol (at most 12 iterations, 25 is never reached) and a `refill23` that queues nothing has no effect on the Port (its `match` falls to `_ => {}`), so the 26th and 27th iteration are the same no-op	cmp <	while self.lane[l].tx23.q.is_empty() && guard <= 2 * enc23::FEC_SYMS + 2 {
+port.rs:1666#logic0	port.rs	1666	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	while self.lane[l].tx23.q.is_empty() || guard < 2 * enc23::FEC_SYMS + 2 {
+port.rs:1668#cmp0	port.rs	1668	KILLED	cov clx_inflight::bonded_cl0s_exit_ends_with_the_deskew_ordered_set	cmp ==	if pair && l != 1 && !self.lane[0].deskew_sent && !self.rsfec {
+port.rs:1668#logic0	port.rs	1668	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	if pair || l == 1 && !self.lane[0].deskew_sent && !self.rsfec {
+port.rs:1668#logic1	port.rs	1668	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if pair && l == 1 || !self.lane[0].deskew_sent && !self.rsfec {
+port.rs:1668#logic2	port.rs	1668	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if pair && l == 1 && !self.lane[0].deskew_sent || !self.rsfec {
+port.rs:1668#inv	port.rs	1668	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(pair && l == 1 && !self.lane[0].deskew_sent && !self.rsfec) {
+port.rs:1681#cmp0	port.rs	1681	KILLED	cov init::gen2_trains_and_bonds	cmp ==	if self.bonded && self.lanes_en() != 2 {
+port.rs:1681#logic0	port.rs	1681	KILLED	cov init::gen2_trains_and_bonds	logic &&	if self.bonded || self.lanes_en() == 2 {
+port.rs:1681#inv	port.rs	1681	KILLED	cov init::gen3_single_lane_trains_to_cl0	invert if	if !(self.bonded && self.lanes_en() == 2) {
+port.rs:1682#logic0	port.rs	1682	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	logic &&	while !self.rx_buf[0].is_empty() || !self.rx_buf[1].is_empty() {
+port.rs:1711#inv	port.rs	1711	KILLED	cov golden_port::clean_gen4	invert if	if !(!body_ok) {
+port.rs:1715#cmp0	port.rs	1715	KILLED	cov golden_port::clean_gen4	cmp ==	if self.c4 != C4St::X0sResp {
+port.rs:1715#inv	port.rs	1715	KILLED	cov golden_port::clean_gen4	invert if	if !(self.c4 == C4St::X0sResp) {
+port.rs:1726#cmp0	port.rs	1726	KILLED	cov golden_port::clean_gen4	cmp ==	if kind != TsKind::Ts1 && value == 2 {
+port.rs:1726#cmp1	port.rs	1726	KILLED	cov boundary_core2::a_training_sequence_marks_its_kind_and_the_indication_it_carries	cmp ==	if kind == TsKind::Ts1 && value != 2 {
+port.rs:1726#logic0	port.rs	1726	KILLED	cov boundary_core2::a_training_sequence_marks_its_kind_and_the_indication_it_carries	logic &&	if kind == TsKind::Ts1 || value == 2 {
+port.rs:1726#inv	port.rs	1726	KILLED	cov boundary_core2::a_training_sequence_marks_its_kind_and_the_indication_it_carries	invert if	if !(kind == TsKind::Ts1 && value == 2) {
+port.rs:1729#cmp0	port.rs	1729	KILLED	cov golden_port::clean_gen4	cmp ==	if kind != TsKind::Ts2 && value == 4 {
+port.rs:1729#cmp1	port.rs	1729	KILLED	cov golden_port::clean_gen4	cmp ==	if kind == TsKind::Ts2 && value != 4 {
+port.rs:1729#logic0	port.rs	1729	KILLED	cov golden_port::clean_gen4	logic &&	if kind == TsKind::Ts2 || value == 4 {
+port.rs:1729#inv	port.rs	1729	KILLED	cov golden_port::clean_gen4	invert if	if !(kind == TsKind::Ts2 && value == 4) {
+port.rs:1732#cmp0	port.rs	1732	KILLED	cov golden_port::clean_gen4	cmp ==	if kind != TsKind::Ts3 && value == 6 {
+port.rs:1732#cmp1	port.rs	1732	KILLED	cov golden_port::perturbed_g4_4	cmp ==	if kind == TsKind::Ts3 && value != 6 {
+port.rs:1732#logic0	port.rs	1732	KILLED	cov boundary_core2::a_training_sequence_marks_its_kind_and_the_indication_it_carries	logic &&	if kind == TsKind::Ts3 || value == 6 {
+port.rs:1732#inv	port.rs	1732	KILLED	cov boundary_core2::a_training_sequence_marks_its_kind_and_the_indication_it_carries	invert if	if !(kind == TsKind::Ts3 && value == 6) {
+port.rs:1735#cmp0	port.rs	1735	KILLED	cov golden_port::clean_gen4	cmp ==	if kind != TsKind::Ts4 && value == 15 {
+port.rs:1735#cmp1	port.rs	1735	KILLED	cov golden_port::clean_gen4	cmp ==	if kind == TsKind::Ts4 && value != 15 {
+port.rs:1735#logic0	port.rs	1735	KILLED	cov golden_port::clean_gen4	logic &&	if kind == TsKind::Ts4 || value == 15 {
+port.rs:1735#inv	port.rs	1735	KILLED	cov golden_port::clean_gen4	invert if	if !(kind == TsKind::Ts4 && value == 15) {
+port.rs:1745#cmp0	port.rs	1745	KILLED	cov golden_port::clean_gen4	cmp ==	if n != 1 {
+port.rs:1745#inv	port.rs	1745	KILLED	cov golden_port::clean_gen4	invert if	if !(n == 1) {
+port.rs:1750#inv	port.rs	1750	KILLED	cov golden_port::clean_gen4	invert if	if !((0..n).all(|k| self.pending_shares[k].is_some())) {
+port.rs:1755#cmp0	port.rs	1755	KILLED	cov neg_train::d2_gen_4_link_recovery_for_a_skew_within_the_tolerance	cmp ==	let buf = if self.cfg.fault != fault::DESKEW_SMALL { 20 * NS } else { self.cfg.deskew_buf_ps };
+port.rs:1755#lit0p	port.rs	1755	KILLED	cov boundary_core2::the_de_skew_buffer_error_needs_a_skew_beyond_the_buffer_and_the_defect_buffer_is_20_ns	lit 20+1	let buf = if self.cfg.fault == fault::DESKEW_SMALL { 21 * NS } else { self.cfg.deskew_buf_ps };
+port.rs:1755#lit0m	port.rs	1755	KILLED	cov boundary_core2::the_de_skew_buffer_error_needs_a_skew_beyond_the_buffer_and_the_defect_buffer_is_20_ns	lit 20-1	let buf = if self.cfg.fault == fault::DESKEW_SMALL { 19 * NS } else { self.cfg.deskew_buf_ps };
+port.rs:1756#cmp0	port.rs	1756	KILLED	cov boundary_core2::the_de_skew_buffer_error_needs_a_skew_beyond_the_buffer_and_the_defect_buffer_is_20_ns	cmp >	if mx - mn >= buf {
+port.rs:1756#inv	port.rs	1756	KILLED	cov golden_port::clean_gen4	invert if	if !(mx - mn > buf) {
+port.rs:1766#inv	port.rs	1766	KILLED	cov golden_port::clean_gen4	invert if	if !(std::mem::take(&mut self.rx_inject)) {
+port.rs:1774#cmp0	port.rs	1774	KILLED	cov golden_port::clean_gen4	cmp >	if c >= 0 {
+port.rs:1774#inv	port.rs	1774	KILLED	cov golden_port::clean_gen4	invert if	if !(c > 0) {
+port.rs:1791#cmp0	port.rs	1791	KILLED	cov golden_port::clean_gen4	cmp ==	if index != 0 && !self.asym_on_cl_off(l) && l == 0 {
+port.rs:1791#cmp1	port.rs	1791	KILLED	cov golden_port::clean_gen4	cmp ==	if index == 0 && !self.asym_on_cl_off(l) && l != 0 {
+port.rs:1791#logic0	port.rs	1791	KILLED	cov golden_port::clean_gen4	logic &&	if index == 0 || !self.asym_on_cl_off(l) && l == 0 {
+port.rs:1791#logic1	port.rs	1791	KILLED	cov golden_port::clean_gen4	logic &&	if index == 0 && !self.asym_on_cl_off(l) || l == 0 {
+port.rs:1791#inv	port.rs	1791	KILLED	cov golden_port::clean_gen4	invert if	if !(index == 0 && !self.asym_on_cl_off(l) && l == 0) {
+port.rs:1807#inv	port.rs	1807	KILLED	cov golden_port::clean_gen4	invert if	if !(syms[0].1) {
+port.rs:1823#cmp0	port.rs	1823	KILLED	cov boundary_core2::a_gen_4_tsnos_block_skips_exactly_its_tsnos_sets_in_the_transport_layer_data	cmp ==	let sets = syms.chunks(4).take_while(|g| g.len() != 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1823#cmp1	port.rs	1823	KILLED	cov boundary_core2::a_gen_4_tsnos_block_skips_exactly_its_tsnos_sets_in_the_transport_layer_data	cmp ==	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 != syms[0]
+port.rs:1823#logic0	port.rs	1823	KILLED	cov boundary_core2::a_gen_4_tsnos_block_skips_exactly_its_tsnos_sets_in_the_transport_layer_data	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 || g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1823#logic1	port.rs	1823	KILLED	cov boundary_core2::a_gen_4_tsnos_block_skips_exactly_its_tsnos_sets_in_the_transport_layer_data	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 || s.0 == syms[0]
+port.rs:1823#logic2	port.rs	1823	KILLED	cov tsnos::every_port_sends_time_sync_notifications_and_the_partner_stamps_them	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1849#cmp0	port.rs	1849	KILLED	cov golden_port::clean_gen4	cmp >=	if self.g4_all(|x| x.run[1] > 1 || x.run[2] >= 1) { 2 } else { 1 }
+port.rs:1849#cmp1	port.rs	1849	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	cmp >=	if self.g4_all(|x| x.run[1] >= 1 || x.run[2] > 1) { 2 } else { 1 }
+port.rs:1849#logic0	port.rs	1849	KILLED	cov golden_port::clean_gen4	logic ||	if self.g4_all(|x| x.run[1] >= 1 && x.run[2] >= 1) { 2 } else { 1 }
+port.rs:1855#cmp0	port.rs	1855	KILLED	cov golden_port::clean_gen4	cmp >=	if self.g4_all(|x| x.run[3] > 1 || x.run[4] >= 1) { 6 } else { 5 }
+port.rs:1855#cmp1	port.rs	1855	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	cmp >=	if self.g4_all(|x| x.run[3] >= 1 || x.run[4] > 1) { 6 } else { 5 }
+port.rs:1855#logic0	port.rs	1855	KILLED	cov golden_port::clean_gen4	logic ||	if self.g4_all(|x| x.run[3] >= 1 && x.run[4] >= 1) { 6 } else { 5 }
+port.rs:1862#cmp0	port.rs	1862	KILLED	cov golden_port::clean_gen4	cmp ==	if self.cfg.fault != fault::EXIT_STALL && self.exit_to == 0 && self.c4 == C4St::Exiting {
+port.rs:1862#cmp1	port.rs	1862	KILLED	cov golden_port::defect_g4_56	cmp ==	if self.cfg.fault == fault::EXIT_STALL && self.exit_to != 0 && self.c4 == C4St::Exiting {
+port.rs:1862#cmp2	port.rs	1862	KILLED	cov golden_port::defect_g4_56	cmp ==	if self.cfg.fault == fault::EXIT_STALL && self.exit_to == 0 && self.c4 != C4St::Exiting {
+port.rs:1862#logic0	port.rs	1862	KILLED	cov golden_port::clean_gen4	logic &&	if self.cfg.fault == fault::EXIT_STALL || self.exit_to == 0 && self.c4 == C4St::Exiting {
+port.rs:1862#logic1	port.rs	1862	KILLED	cov golden_port::clean_gen4	logic &&	if self.cfg.fault == fault::EXIT_STALL && self.exit_to == 0 || self.c4 == C4St::Exiting {
+port.rs:1862#inv	port.rs	1862	KILLED	cov golden_port::clean_gen4	invert if	if !(self.cfg.fault == fault::EXIT_STALL && self.exit_to == 0 && self.c4 == C4St::Exiting) {
+port.rs:1866#cmp0	port.rs	1866	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	cmp ==	let need = if self.cfg.fault != fault::G4_FEW_TS1 && self.lane[0].sub == 0 { 4 } else { 16 };
+port.rs:1866#cmp1	port.rs	1866	KILLED	cov golden_port::defect_g4_13	cmp ==	let need = if self.cfg.fault == fault::G4_FEW_TS1 && self.lane[0].sub != 0 { 4 } else { 16 };
+port.rs:1866#logic0	port.rs	1866	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	logic &&	let need = if self.cfg.fault == fault::G4_FEW_TS1 || self.lane[0].sub == 0 { 4 } else { 16 };
+port.rs:1869#cmp0	port.rs	1869	KILLED	cov golden_port::clean_gen4	cmp >=	let sent_ok = (0..self.n_lanes()).all(|l| self.lane[l].sent_ind > need && self.lane[l].ts_indication
+port.rs:1869#cmp1	port.rs	1869	KILLED	cov golden_port::clean_gen4	cmp ==	let sent_ok = (0..self.n_lanes()).all(|l| self.lane[l].sent_ind >= need && self.lane[l].ts_indicatio
+port.rs:1869#logic0	port.rs	1869	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	logic &&	let sent_ok = (0..self.n_lanes()).all(|l| self.lane[l].sent_ind >= need || self.lane[l].ts_indicatio
+port.rs:1872#cmp0	port.rs	1872	KILLED	cov golden_port::clean_gen4	cmp ==	if self.sub4_ind() != 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1) {
+port.rs:1872#cmp1	port.rs	1872	KILLED	cov golden_port::clean_gen4	cmp >=	if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] > 1 || x.run[2] >= 1) {
+port.rs:1872#cmp2	port.rs	1872	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	cmp >=	if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] > 1) {
+port.rs:1872#logic0	port.rs	1872	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	logic &&	if self.sub4_ind() == 2 || sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1) {
+port.rs:1872#logic1	port.rs	1872	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	logic &&	if self.sub4_ind() == 2 && sent_ok || self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1) {
+port.rs:1872#logic2	port.rs	1872	KILLED	cov golden_port::clean_gen4	logic ||	if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 && x.run[2] >= 1) {
+port.rs:1872#inv	port.rs	1872	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1)) {
+port.rs:1877#cmp0	port.rs	1877	KILLED	cov golden_port::clean_gen4	cmp ==	if self.sub4_ind() != 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 || x.run[4] >= 
+port.rs:1877#cmp1	port.rs	1877	KILLED	cov golden_port::clean_gen4	cmp >=	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] > 1 || x.run[3] >= 1 || x.run[4] >= 1
+port.rs:1877#cmp2	port.rs	1877	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	cmp >=	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] > 1 || x.run[4] >= 1
+port.rs:1877#cmp3	port.rs	1877	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	cmp >=	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 || x.run[4] > 1
+port.rs:1877#logic0	port.rs	1877	KILLED	cov golden_port::clean_gen4	logic &&	if self.sub4_ind() == 4 || sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 || x.run[4] >= 
+port.rs:1877#logic1	port.rs	1877	KILLED	cov golden_port::clean_gen4	logic &&	if self.sub4_ind() == 4 && sent_ok || self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 || x.run[4] >= 
+port.rs:1877#logic2	port.rs	1877	KILLED	cov golden_port::clean_gen4	logic ||	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 && x.run[3] >= 1 || x.run[4] >= 
+port.rs:1877#logic3	port.rs	1877	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	logic ||	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 && x.run[4] >= 
+port.rs:1877#inv	port.rs	1877	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 || x.run[4] >
+port.rs:1882#cmp0	port.rs	1882	KILLED	cov golden_port::clean_gen4	cmp ==	if self.sub4_ind() != 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] >= 1) {
+port.rs:1882#cmp1	port.rs	1882	KILLED	cov golden_port::clean_gen4	cmp >=	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] > 1 || x.run[4] >= 1) {
+port.rs:1882#cmp2	port.rs	1882	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	cmp >=	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] > 1) {
+port.rs:1882#logic0	port.rs	1882	KILLED	cov golden_port::clean_gen4	logic &&	if self.sub4_ind() == 6 || sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] >= 1) {
+port.rs:1882#logic1	port.rs	1882	KILLED	cov golden_port::clean_gen4	logic &&	if self.sub4_ind() == 6 && sent_ok || self.g4_all(|x| x.run[7] >= 1 || x.run[4] >= 1) {
+port.rs:1882#logic2	port.rs	1882	KILLED	cov golden_port::clean_gen4	logic ||	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 && x.run[4] >= 1) {
+port.rs:1882#inv	port.rs	1882	KILLED	cov golden_port::clean_gen4	invert if	if !(self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] >= 1)) {
+port.rs:1898#cmp0	port.rs	1898	KILLED	cov golden_port::clean_gen4	cmp ==	if sub != 1 {
+port.rs:1898#inv	port.rs	1898	KILLED	cov golden_port::clean_gen4	invert if	if !(sub == 1) {
+port.rs:1901#cmp0	port.rs	1901	KILLED	cov boundary_core2::the_ts4_state_is_reset_on_entry_and_a_training_sequence_counts_only_before_ts4	cmp ==	if sub != 3 {
+port.rs:1901#inv	port.rs	1901	KILLED	cov boundary_core2::the_ts4_state_is_reset_on_entry_and_a_training_sequence_counts_only_before_ts4	invert if	if !(sub == 3) {
+port.rs:1912#cmp0	port.rs	1912	KILLED	cov golden_port::clean_gen4	cmp ==	if l != 0 && self.lane[0].st == AdapterState::Training && self.lane[0].sub == 3 && self.lane[0].ts4_
+port.rs:1912#cmp1	port.rs	1912	KILLED	cov golden_port::clean_gen4	cmp ==	if l == 0 && self.lane[0].st != AdapterState::Training && self.lane[0].sub == 3 && self.lane[0].ts4_
+port.rs:1912#cmp2	port.rs	1912	KILLED	cov golden_port::clean_gen4	cmp ==	if l == 0 && self.lane[0].st == AdapterState::Training && self.lane[0].sub != 3 && self.lane[0].ts4_
+port.rs:1912#logic0	port.rs	1912	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	logic &&	if l == 0 || self.lane[0].st == AdapterState::Training && self.lane[0].sub == 3 && self.lane[0].ts4_
+port.rs:1912#logic1	port.rs	1912	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	logic &&	if l == 0 && self.lane[0].st == AdapterState::Training || self.lane[0].sub == 3 && self.lane[0].ts4_
+port.rs:1912#logic2	port.rs	1912	KILLED	cov golden_port::clean_gen4	logic &&	if l == 0 && self.lane[0].st == AdapterState::Training && self.lane[0].sub == 3 || self.lane[0].ts4_
+port.rs:1912#inv	port.rs	1912	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	invert if	if !(l == 0 && self.lane[0].st == AdapterState::Training && self.lane[0].sub == 3 && self.lane[0].ts
+port.rs:1918#cmp0	port.rs	1918	KILLED	cov golden_port::clean_gen4	cmp ==	if self.lane[l].st != AdapterState::Training {
+port.rs:1918#inv	port.rs	1918	KILLED	cov golden_port::clean_gen4	invert if	if !(self.lane[l].st == AdapterState::Training) {
+port.rs:1922#cmp0	port.rs	1922	KILLED	cov golden_port::clean_gen4	cmp !=	if self.lane[l].ts_indication == ind {
+port.rs:1922#inv	port.rs	1922	KILLED	cov golden_port::clean_gen4	invert if	if !(self.lane[l].ts_indication != ind) {
+port.rs:1932#cmp0	port.rs	1932	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp ==	if l != 0 {
+port.rs:1932#inv	port.rs	1932	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	invert if	if !(l == 0) {
+port.rs:1933#inv	port.rs	1933	KILLED	cov golden_port::clean_gen4	invert if	if !(!self.lane[0].ts4_started) {
+port.rs:1937#cmp0	port.rs	1937	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp >=	if !self.ssc && self.t_now > self.ssc_t + 2 * US {
+port.rs:1937#logic0	port.rs	1937	KILLED	cov golden_port::clean_gen4	logic &&	if !self.ssc || self.t_now >= self.ssc_t + 2 * US {
+port.rs:1937#lit0p	port.rs	1937	KILLED	cov golden_port::clean_gen4	lit 2+1	if !self.ssc && self.t_now >= self.ssc_t + 3 * US {
+port.rs:1937#lit0m	port.rs	1937	KILLED	cov golden_port::clean_gen4	lit 2-1	if !self.ssc && self.t_now >= self.ssc_t + 1 * US {
+port.rs:1937#inv	port.rs	1937	KILLED	cov golden_port::clean_gen4	invert if	if !(!self.ssc && self.t_now >= self.ssc_t + 2 * US) {
+port.rs:1944#cmp0	port.rs	1944	KILLED	cov golden_port::clean_gen4	cmp ==	if c != 15 {
+port.rs:1944#inv	port.rs	1944	KILLED	cov golden_port::clean_gen4	invert if	if !(c == 15) {
+port.rs:1947#cmp0	port.rs	1947	KILLED	cov golden_port::clean_gen4	cmp ==	let dwell = if self.cfg.fault != fault::G4_SSC_EARLY { 500 * NS } else { 3 * US };
+port.rs:1947#lit0p	port.rs	1947	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	lit 500+1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 501 * NS } else { 3 * US };
+port.rs:1947#lit0m	port.rs	1947	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	lit 500-1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 499 * NS } else { 3 * US };
+port.rs:1947#lit1p	port.rs	1947	KILLED	cov golden_port::clean_gen4	lit 3+1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 500 * NS } else { 4 * US };
+port.rs:1947#lit1m	port.rs	1947	KILLED	cov golden_port::clean_gen4	lit 3-1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 500 * NS } else { 2 * US };
+port.rs:1948#cmp0	port.rs	1948	KILLED	cov golden_port::clean_gen4	cmp ==	if l + 1 != n && self.ssc && self.t_now >= self.ssc_on_t + dwell && c < 15 {
+port.rs:1948#cmp1	port.rs	1948	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp >=	if l + 1 == n && self.ssc && self.t_now > self.ssc_on_t + dwell && c < 15 {
+port.rs:1948#cmp2	port.rs	1948	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp <	if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell && c <= 15 {
+port.rs:1948#logic0	port.rs	1948	KILLED	cov golden_port::clean_gen4	logic &&	if l + 1 == n || self.ssc && self.t_now >= self.ssc_on_t + dwell && c < 15 {
+port.rs:1948#logic1	port.rs	1948	KILLED	cov golden_port::clean_gen4	logic &&	if l + 1 == n && self.ssc || self.t_now >= self.ssc_on_t + dwell && c < 15 {
+port.rs:1948#logic2	port.rs	1948	KILLED	cov golden_port::clean_gen4	logic &&	if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell || c < 15 {
+port.rs:1948#inv	port.rs	1948	KILLED	cov golden_port::clean_gen4	invert if	if !(l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell && c < 15) {
+port.rs:1950#cmp0	port.rs	1950	KILLED	cov golden_port::clean_gen4	cmp ==	let nc = if self.cfg.fault != fault::G4_TS4_SKIP && c == 3 { 5 } else { c + 1 };
+port.rs:1950#cmp1	port.rs	1950	KILLED	cov golden_port::defect_g4_14	cmp ==	let nc = if self.cfg.fault == fault::G4_TS4_SKIP && c != 3 { 5 } else { c + 1 };
+port.rs:1950#logic0	port.rs	1950	KILLED	cov golden_port::clean_gen4	logic &&	let nc = if self.cfg.fault == fault::G4_TS4_SKIP || c == 3 { 5 } else { c + 1 };
+port.rs:1957#cmp0	port.rs	1957	KILLED	cov boundary_core2::the_ts4_state_is_reset_on_entry_and_a_training_sequence_counts_only_before_ts4	cmp <	if sub <= 3 {
+port.rs:1957#inv	port.rs	1957	KILLED	cov golden_port::clean_gen4	invert if	if !(sub < 3) {
+port.rs:1964#cmp0	port.rs	1964	KILLED	cov golden_port::clean_gen4	cmp ==	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l != 
+port.rs:1964#cmp1	port.rs	1964	KILLED	cov boundary_core2::a_gen_4_lane_in_cl0_builds_the_block_only_in_cl0_or_cl0s_with_the_transmitter_on_and_lane_0_or_a_single_transmitter	cmp ==	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l == 
+port.rs:1964#logic0	port.rs	1964	KILLED	cov boundary_core2::a_gen_4_lane_in_cl0_builds_the_block_only_in_cl0_or_cl0s_with_the_transmitter_on_and_lane_0_or_a_single_transmitter	logic &&	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) || self.lane[l].tx_on && (l == 
+port.rs:1964#logic1	port.rs	1964	KILLED	cov boundary_core2::a_gen_4_lane_in_cl0_builds_the_block_only_in_cl0_or_cl0s_with_the_transmitter_on_and_lane_0_or_a_single_transmitter	logic &&	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on || (l == 
+port.rs:1964#logic2	port.rs	1964	KILLED	cov golden_port::clean_gen4	logic ||	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l == 
+port.rs:1964#inv	port.rs	1964	KILLED	cov golden_port::clean_gen4	invert if	if !(matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l =
+port.rs:1967#cmp0	port.rs	1967	KILLED	cov boundary_core2::a_cl0s_exit_block_follows_the_de_skew_block_and_waits_for_its_instant	cmp >=	let os = if self.lane[0].deskew_sent && self.t_now > self.x0s_os_from { self.x0s_os.take() } else { 
+port.rs:1967#logic0	port.rs	1967	KILLED	cov neg_clx4b::h6_the_first_cl0s_exit_comes_20_us_late	logic &&	let os = if self.lane[0].deskew_sent || self.t_now >= self.x0s_os_from { self.x0s_os.take() } else {
+port.rs:1968#cmp0	port.rs	1968	KILLED	cov golden_port::clean_gen4	cmp ==	let unbond = self.asym_st != AsymSt::IUnbond && self.lane[0].deskew_sent;
+port.rs:1968#logic0	port.rs	1968	KILLED	cov golden_port::clean_gen4	logic &&	let unbond = self.asym_st == AsymSt::IUnbond || self.lane[0].deskew_sent;
+port.rs:1972#cmp0	port.rs	1972	KILLED	cov golden_port::clean_gen4	cmp ==	let cnt = if self.cfg.fault != fault::ASYM_NO_UNBOND { 100 } else { gen4::BLOCK_PAYLOAD_SETS };
+port.rs:1976#inv	port.rs	1976	KILLED	cov golden_port::clean_gen4	invert if	} else if !(deskew_all) {
+port.rs:1977#cmp0	port.rs	1977	KILLED	cov neg_asym::a3_lt_switch_ack_before_tswitchack	cmp ==	n_dist = if self.cfg.fault != fault::ASYM_LONE_DESKEW { nt } else { nt + 1 };
+port.rs:1980#cmp0	port.rs	1980	KILLED	cov neg_clx4b::h4_lfps_before_tEnterLFPS1	cmp ==	let cnt = if self.cfg.fault != fault::X0S_OS_SHORT { 16 } else { 24 };
+port.rs:1995#inv	port.rs	1995	KILLED	cov golden_port::clean_gen4	invert if	} else if !(!self.lane[0].deskew_sent) {
+port.rs:1999#cmp0	port.rs	1999	KILLED	cov golden_port::clean_gen4	cmp ==	if self.cfg.fault != fault::G4_NO_DESKEW {
+port.rs:1999#inv	port.rs	1999	KILLED	cov golden_port::clean_gen4	invert if	if !(self.cfg.fault == fault::G4_NO_DESKEW) {
+port.rs:2003#cmp0	port.rs	2003	KILLED	cov golden_port::clean_gen4	cmp ==	if self.cfg.fault != fault::G4_BAD_CTRL {
+port.rs:2003#inv	port.rs	2003	KILLED	cov golden_port::clean_gen4	invert if	if !(self.cfg.fault == fault::G4_BAD_CTRL) {
+port.rs:2012#cmp0	port.rs	2012	KILLED	cov golden_port::clean_gen4	cmp ==	if self.cfg.fault != fault::TSNOS_DELAY_BIG {
+port.rs:2012#inv	port.rs	2012	KILLED	cov golden_port::clean_gen4	invert if	if !(self.cfg.fault == fault::TSNOS_DELAY_BIG) {
+port.rs:2015#cmp0	port.rs	2015	KILLED	cov golden_port::clean_gen4	cmp ==	let cnt = if self.cfg.fault != fault::TSNOS_FEW { 23 } else { 24 };
+port.rs:2018#cmp0	port.rs	2018	KILLED	cov golden_port::clean_gen4	cmp ==	let d = if self.cfg.fault != fault::TSNOS_DELAY_VARIES { delay + (i % 2) as u16 } else { delay };
+port.rs:2048#inv	port.rs	2048	KILLED	cov golden_port::clean_gen4	invert if	if !(unbond) {
+port.rs:2051#cmp0	port.rs	2051	KILLED	cov golden_port::clean_gen4	cmp ==	let cnt = if self.cfg.fault != fault::ASYM_FEW_OFF { 100 } else { 126 };
+port.rs:2059#inv	port.rs	2059	KILLED	cov golden_port::clean_gen4	invert if	if !(deskew_all) {
+port.rs:2072#cmp0	port.rs	2072	KILLED	cov golden_port::clean_gen4	cmp !=	if self.cfg.fault == fault::G4_NO_SCRAMBLE {
+port.rs:2072#inv	port.rs	2072	KILLED	cov golden_port::clean_gen4	invert if	if !(self.cfg.fault != fault::G4_NO_SCRAMBLE) {
+port.rs:2077#cmp0	port.rs	2077	KILLED	cov golden_port::clean_gen4	cmp ==	if l + 1 != self.n_lanes() {
+port.rs:2077#inv	port.rs	2077	KILLED	cov golden_port::clean_gen4	invert if	if !(l + 1 == self.n_lanes()) {
+port.rs:2078#cmp0	port.rs	2078	KILLED	cov boundary_core2::the_first_gen_4_cl0_reports_the_hot_plug_and_sets_the_lane_counts_only_without_an_asymmetric_link	cmp ==	if self.asym != 0 {
+port.rs:2078#inv	port.rs	2078	KILLED	cov boundary_core2::the_first_gen_4_cl0_reports_the_hot_plug_and_sets_the_lane_counts_only_without_an_asymmetric_link	invert if	if !(self.asym == 0) {
+port.rs:2085#cmp0	port.rs	2085	KILLED	cov boundary_core2::the_first_gen_4_cl0_reports_the_hot_plug_and_sets_the_lane_counts_only_without_an_asymmetric_link	cmp !=	if self.cfg.dfp && !self.rec_restarted && self.c4 == C4St::X0sInit {
+port.rs:2085#logic0	port.rs	2085	KILLED	cov boundary_core2::the_first_gen_4_cl0_reports_the_hot_plug_and_sets_the_lane_counts_only_without_an_asymmetric_link	logic &&	if self.cfg.dfp || !self.rec_restarted && self.c4 != C4St::X0sInit {
+port.rs:2085#logic1	port.rs	2085	KILLED	cov boundary_core2::the_first_gen_4_cl0_reports_the_hot_plug_and_sets_the_lane_counts_only_without_an_asymmetric_link	logic &&	if self.cfg.dfp && !self.rec_restarted || self.c4 != C4St::X0sInit {
+port.rs:2085#inv	port.rs	2085	KILLED	cov boundary_core2::the_first_gen_4_cl0_reports_the_hot_plug_and_sets_the_lane_counts_only_without_an_asymmetric_link	invert if	if !(self.cfg.dfp && !self.rec_restarted && self.c4 != C4St::X0sInit) {
+port.rs:2096#cmp0	port.rs	2096	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	cmp ==	if self.lane[l].st != AdapterState::Training && self.g4_lfps < 3 {
+port.rs:2096#cmp1	port.rs	2096	KILLED	cov golden_port::clean_gen4	cmp <	if self.lane[l].st == AdapterState::Training && self.g4_lfps <= 3 {
+port.rs:2096#logic0	port.rs	2096	KILLED	cov golden_port::clean_gen4	logic &&	if self.lane[l].st == AdapterState::Training || self.g4_lfps < 3 {
+port.rs:2096#inv	port.rs	2096	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(self.lane[l].st == AdapterState::Training && self.g4_lfps < 3) {
+port.rs:2097#cmp0	port.rs	2097	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	cmp ==	if l != 0 {
+port.rs:2097#inv	port.rs	2097	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	invert if	if !(l == 0) {
+port.rs:2103#cmp0	port.rs	2103	KILLED	cov boundary_core2::the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask	cmp >=	if self.t_now > at {
+port.rs:2103#inv	port.rs	2103	KILLED	cov boundary_core2::the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask	invert if	if !(self.t_now >= at) {
+port.rs:2104#cmp0	port.rs	2104	KILLED	cov boundary_core2::the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask	cmp ==	let nk = if self.c4 != C4St::X0sResp { self.lane.len().min(3) } else { n };
+port.rs:2106#cmp0	port.rs	2106	KILLED	cov boundary_core2::the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask	cmp !=	if self.c4 == C4St::X0sResp || self.x0s.rmask & (1 << k) != 0 {
+port.rs:2106#cmp1	port.rs	2106	KILLED	cov boundary_core2::the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask	cmp !=	if self.c4 != C4St::X0sResp || self.x0s.rmask & (1 << k) == 0 {
+port.rs:2106#logic0	port.rs	2106	KILLED	cov boundary_core2::the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask	logic ||	if self.c4 != C4St::X0sResp && self.x0s.rmask & (1 << k) != 0 {
+port.rs:2106#inv	port.rs	2106	KILLED	cov boundary_core2::the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask	invert if	if !(self.c4 != C4St::X0sResp || self.x0s.rmask & (1 << k) != 0) {
+port.rs:2113#cmp0	port.rs	2113	KILLED	cov neg_clx4b::h9_ts2_is_sent_before_the_cl0s_exit_01t_arrived	cmp ==	if l != self.x0s.rlane() {
+port.rs:2113#inv	port.rs	2113	KILLED	cov neg_clx4b::h9_ts2_is_sent_before_the_cl0s_exit_01t_arrived	invert if	if !(l == self.x0s.rlane()) {
+port.rs:2116#inv	port.rs	2116	KILLED	cov golden_port::clean_gen4	invert if	if !(self.lane[l].rx_on) {
+port.rs:2121#cmp0	port.rs	2121	KILLED	cov neg_clx4b::h4_lfps_before_tEnterLFPS1	cmp ==	if self.c4 != C4St::X0sInit {
+port.rs:2121#inv	port.rs	2121	KILLED	cov boundary_core2::the_cl0s_exit_responder_watches_the_lfps_on_the_lowest_lane_of_its_mask_and_the_initiator_drives_its_own	invert if	if !(self.c4 == C4St::X0sInit) {
+port.rs:2126#inv	port.rs	2126	KILLED	cov golden_port::clean_gen4	invert if	if !(!self.lane[l].tx_on) {
+port.rs:2129#logic0	port.rs	2129	KILLED	cov golden_port::clean_gen4	logic &&	if self.lane[l].tx4.q.is_empty() || !matches!(self.c4, C4St::Entering { tx_sent: true, .. }) {
+port.rs:2129#inv	port.rs	2129	KILLED	cov golden_port::clean_gen4	invert if	if !(self.lane[l].tx4.q.is_empty() && !matches!(self.c4, C4St::Entering { tx_sent: true, .. })) {
+port.rs:2137#lit0p	port.rs	2137	KILLED	cov golden_port::clean_gen4	lit 20+1	let half = (21 * NS + tick / 2) / tick; // 20 ns high, 20 ns low: tPeriod 40 ns (Table 3-33: 20 .. 8
+port.rs:2137#lit0m	port.rs	2137	KILLED	cov golden_port::clean_gen4	lit 20-1	let half = (19 * NS + tick / 2) / tick; // 20 ns high, 20 ns low: tPeriod 40 ns (Table 3-33: 20 .. 8
+port.rs:2139#cmp0	port.rs	2139	KILLED	cov golden_port::clean_gen4	cmp ==	if w.kind != Kind::Lfps {
+port.rs:2139#inv	port.rs	2139	KILLED	cov golden_port::clean_gen4	invert if	if !(w.kind == Kind::Lfps) {
+port.rs:2140#cmp0	port.rs	2140	KILLED	cov golden_port::clean_gen4	cmp ==	let lvl = w.d & 1 != 1;
+port.rs:2141#logic0	port.rs	2141	KILLED	cov boundary_core2::the_gen_4_lfps_handshake_counts_cycles_by_rising_edges_and_enables_the_receiver_after_the_burst	logic &&	if lvl || !a.lfps_last {
+port.rs:2141#inv	port.rs	2141	KILLED	cov golden_port::clean_gen4	invert if	if !(lvl && !a.lfps_last) {
+port.rs:2143#cmp0	port.rs	2143	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	cmp ==	if a.lfps_rx_cycles != 1 {
+port.rs:2143#inv	port.rs	2143	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(a.lfps_rx_cycles == 1) {
+port.rs:2150#logic0	port.rs	2150	KILLED	cov boundary_core2::the_gen_4_lfps_handshake_counts_cycles_by_rising_edges_and_enables_the_receiver_after_the_burst	logic &&	} else if a.lfps_rx_seen || self.g4_rx_lfps_end.is_none() {
+port.rs:2150#inv	port.rs	2150	KILLED	cov boundary_core2::the_gen_4_lfps_handshake_counts_cycles_by_rising_edges_and_enables_the_receiver_after_the_burst	invert if	} else if !(a.lfps_rx_seen && self.g4_rx_lfps_end.is_none()) {
+port.rs:2152#lit0p	port.rs	2152	KILLED	cov boundary_core2::the_gen_4_lfps_handshake_counts_cycles_by_rising_edges_and_enables_the_receiver_after_the_burst	lit 20+1	self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 21 * NS);
+port.rs:2152#lit0m	port.rs	2152	KILLED	cov boundary_core2::the_gen_4_lfps_handshake_counts_cycles_by_rising_edges_and_enables_the_receiver_after_the_burst	lit 20-1	self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 19 * NS);
+port.rs:2156#cmp0	port.rs	2156	KILLED	cov boundary_core2::the_gen_4_lfps_starts_at_its_hold_instant_stops_16_cycles_after_the_partners_first_and_waits_tpredata	cmp <	if self.t_now <= self.g4_lfps_hold {
+port.rs:2156#inv	port.rs	2156	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(self.t_now < self.g4_lfps_hold) {
+port.rs:2166#cmp0	port.rs	2166	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	cmp ==	let need = if self.cfg.fault != fault::G4_SHORT_LFPS { 4 } else { 16 };
+port.rs:2167#cmp0	port.rs	2167	KILLED	cov boundary_core2::the_gen_4_lfps_starts_at_its_hold_instant_stops_16_cycles_after_the_partners_first_and_waits_tpredata	cmp >=	let ready = a.lfps_rx_cycles > 1 && a.lfps_tx_cycles >= a.lfps_rx_at_detect + need;
+port.rs:2167#cmp1	port.rs	2167	KILLED	cov golden_port::clean_gen4	cmp >=	let ready = a.lfps_rx_cycles >= 1 && a.lfps_tx_cycles > a.lfps_rx_at_detect + need;
+port.rs:2167#logic0	port.rs	2167	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	logic &&	let ready = a.lfps_rx_cycles >= 1 || a.lfps_tx_cycles >= a.lfps_rx_at_detect + need;
+port.rs:2168#cmp0	port.rs	2168	KILLED	cov golden_port::clean_gen4	cmp ==	if ready && a.lfps_ticks % (2 * half) != 0 {
+port.rs:2168#logic0	port.rs	2168	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	logic &&	if ready || a.lfps_ticks % (2 * half) == 0 {
+port.rs:2168#inv	port.rs	2168	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	invert if	if !(ready && a.lfps_ticks % (2 * half) == 0) {
+port.rs:2176#cmp0	port.rs	2176	KILLED	cov boundary_core2::the_gen_4_lfps_starts_at_its_hold_instant_stops_16_cycles_after_the_partners_first_and_waits_tpredata	cmp >=	if self.t_now > self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 300 * NS } else { 100 * NS
+port.rs:2176#cmp1	port.rs	2176	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	cmp ==	if self.t_now >= self.g4_lfps_t + if self.cfg.fault != fault::G4_PREDATA { 300 * NS } else { 100 * N
+port.rs:2176#lit0p	port.rs	2176	KILLED	cov golden_port::defect_g4_11	lit 300+1	if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 301 * NS } else { 100 * N
+port.rs:2176#lit0m	port.rs	2176	KILLED	cov golden_port::defect_g4_11	lit 300-1	if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 299 * NS } else { 100 * N
+port.rs:2176#lit1p	port.rs	2176	KILLED	cov golden_port::clean_gen4	lit 100+1	if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 300 * NS } else { 101 * N
+port.rs:2176#lit1m	port.rs	2176	KILLED	cov golden_port::clean_gen4	lit 100-1	if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 300 * NS } else { 99 * NS
+port.rs:2176#inv	port.rs	2176	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 300 * NS } else { 100 *
+port.rs:2197#cmp0	port.rs	2197	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	cmp ==	let lvl = if self.cfg.fault != fault::G4_LFPS_DUTY { (t % (2 * half)) < (2 * half) * 3 / 4 } else { 
+port.rs:2197#cmp1	port.rs	2197	KILLED	cov golden_port::defect_g4_12	cmp <	let lvl = if self.cfg.fault == fault::G4_LFPS_DUTY { (t % (2 * half)) <= (2 * half) * 3 / 4 } else {
+port.rs:2197#cmp2	port.rs	2197	KILLED	cov golden_port::clean_gen4	cmp ==	let lvl = if self.cfg.fault == fault::G4_LFPS_DUTY { (t % (2 * half)) < (2 * half) * 3 / 4 } else { 
+port.rs:2199#cmp0	port.rs	2199	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	cmp ==	if lvl && t % (2 * half) != 0 {
+port.rs:2199#logic0	port.rs	2199	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	logic &&	if lvl || t % (2 * half) == 0 {
+port.rs:2199#inv	port.rs	2199	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(lvl && t % (2 * half) == 0) {
+port.rs:2209#cmp0	port.rs	2209	KILLED	cov reconnect::gen3_bonded_link_retrains_after_an_intended_disconnect (timeout / cap)	cmp ==	if self.phase != Phase::Disconnecting && self.cfg.reconnect && t >= self.sb.force_low_until {
+port.rs:2209#cmp1	port.rs	2209	KILLED	cov boundary_core2::a_disconnected_port_that_reconnects_starts_again_at_the_instant_the_low_drive_ends	cmp >=	if self.phase == Phase::Disconnecting && self.cfg.reconnect && t > self.sb.force_low_until {
+port.rs:2209#logic0	port.rs	2209	KILLED	cov reconnect::gen3_bonded_link_retrains_after_an_intended_disconnect (timeout / cap)	logic &&	if self.phase == Phase::Disconnecting || self.cfg.reconnect && t >= self.sb.force_low_until {
+port.rs:2209#logic1	port.rs	2209	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	logic &&	if self.phase == Phase::Disconnecting && self.cfg.reconnect || t >= self.sb.force_low_until {
+port.rs:2209#inv	port.rs	2209	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(self.phase == Phase::Disconnecting && self.cfg.reconnect && t >= self.sb.force_low_until) {
+port.rs:2220#logic0	port.rs	2220	KILLED	cov reconnect::gen3_bonded_link_retrains_after_an_intended_disconnect	logic &&	if self.cfg.reconnect || !self.rx_comp && matches!(self.phase, Phase::P3 | Phase::P4 | Phase::Lanes)
+port.rs:2220#logic1	port.rs	2220	KILLED	cov reconnect::gen3_bonded_link_retrains_after_an_intended_disconnect	logic &&	if self.cfg.reconnect && !self.rx_comp || matches!(self.phase, Phase::P3 | Phase::P4 | Phase::Lanes)
+port.rs:2220#inv	port.rs	2220	KILLED	cov reconnect::gen3_bonded_link_retrains_after_an_intended_disconnect	invert if	if !(self.cfg.reconnect && !self.rx_comp && matches!(self.phase, Phase::P3 | Phase::P4 | Phase::Lane
+port.rs:2231#inv	port.rs	2231	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(matches!(self.phase, Phase::Lanes)) {
+port.rs:2236#cmp0	port.rs	2236	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if self.phase != Phase::Lanes {
+port.rs:2236#inv	port.rs	2236	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.phase == Phase::Lanes) {
+port.rs:2237#cmp0	port.rs	2237	KILLED	cov neg_asym::a4_the_new_transmitter_starts_before_tactivatenewtx	cmp ==	let n = if self.gn != Gen::G4 { self.n_lanes().max(self.ntx_v()).max(self.nrx_v()).max(if self.asym_
+port.rs:2237#cmp1	port.rs	2237	KILLED	cov neg_asym::a4_the_new_transmitter_starts_before_tactivatenewtx	cmp !=	let n = if self.gn == Gen::G4 { self.n_lanes().max(self.ntx_v()).max(self.nrx_v()).max(if self.asym_
+port.rs:2239#cmp0	port.rs	2239	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	out.lane[l] = if self.gn != Gen::G4 { self.step_lane4(l, rx.lane[l]) } else { self.step_lane23(l, rx
+port.rs:2242#cmp0	port.rs	2242	KILLED	cov golden_port::clean_gen2	cmp ==	if self.lane[0].st != AdapterState::Cl0 && self.clx.st == ClxSt::None && self.c4 == C4St::None {
+port.rs:2242#cmp1	port.rs	2242	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.lane[0].st == AdapterState::Cl0 && self.clx.st != ClxSt::None && self.c4 == C4St::None {
+port.rs:2242#cmp2	port.rs	2242	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.lane[0].st == AdapterState::Cl0 && self.clx.st == ClxSt::None && self.c4 != C4St::None {
+port.rs:2242#logic0	port.rs	2242	KILLED	cov golden_port::clean_gen2	logic &&	if self.lane[0].st == AdapterState::Cl0 || self.clx.st == ClxSt::None && self.c4 == C4St::None {
+port.rs:2242#logic1	port.rs	2242	KILLED	cov golden_port::clean_gen2	logic &&	if self.lane[0].st == AdapterState::Cl0 && self.clx.st == ClxSt::None || self.c4 == C4St::None {
+port.rs:2242#inv	port.rs	2242	KILLED	cov golden_port::clean_gen2	invert if	if !(self.lane[0].st == AdapterState::Cl0 && self.clx.st == ClxSt::None && self.c4 == C4St::None) {
+port.rs:2243#cmp0	port.rs	2243	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.tsn_next != 0 {
+port.rs:2243#inv	port.rs	2243	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	invert if	if !(self.tsn_next == 0) {
+port.rs:2245#cmp0	port.rs	2245	KILLED	cov boundary_core2::a_tsnos_is_requested_every_interval_from_the_second_unit_of_cl0	cmp >=	} else if self.t_now > self.tsn_next {
+port.rs:2245#inv	port.rs	2245	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	invert if	} else if !(self.t_now >= self.tsn_next) {
+port.rs:2251#cmp0	port.rs	2251	KILLED	cov neg_clx::l1_request_back_to_back	cmp !=	if self.gn == Gen::G4 {
+port.rs:2251#inv	port.rs	2251	KILLED	cov neg_clx::l1_request_back_to_back	invert if	if !(self.gn != Gen::G4) {
+port.rs:2257#cmp0	port.rs	2257	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	cmp ==	if self.cfg.fault != fault::TX_SKEW {
+port.rs:2257#inv	port.rs	2257	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	invert if	if !(self.cfg.fault == fault::TX_SKEW) {
+port.rs:2266#cmp0	port.rs	2266	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	if self.lanes_en() != 2 && !self.bonded && !self.was_bonding && self.dec.bonding && self.cfg.ll.lane
+port.rs:2266#logic0	port.rs	2266	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic &&	if self.lanes_en() == 2 || !self.bonded && !self.was_bonding && self.dec.bonding && self.cfg.ll.lane
+port.rs:2266#logic1	port.rs	2266	KILLED	cov boundary_clx23::a_two_lane_link_arms_the_de_skew_of_its_receivers_only_when_bonded	logic &&	if self.lanes_en() == 2 && !self.bonded || !self.was_bonding && self.dec.bonding && self.cfg.ll.lane
+port.rs:2266#logic2	port.rs	2266	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	if self.lanes_en() == 2 && !self.bonded && !self.was_bonding || self.dec.bonding && self.cfg.ll.lane
+port.rs:2266#logic3	port.rs	2266	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	if self.lanes_en() == 2 && !self.bonded && !self.was_bonding && self.dec.bonding || self.cfg.ll.lane
+port.rs:2266#logic4	port.rs	2266	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if self.lanes_en() == 2 && !self.bonded && !self.was_bonding && self.dec.bonding && self.cfg.ll.lane
+port.rs:2266#inv	port.rs	2266	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.lanes_en() == 2 && !self.bonded && !self.was_bonding && self.dec.bonding && self.cfg.ll.la
+port.rs:2267#cmp0	port.rs	2267	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	if self.lane.iter().take(2).all(|a| a.st != AdapterState::Cl0) {
+port.rs:2267#inv	port.rs	2267	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	invert if	if !(self.lane.iter().take(2).all(|a| a.st == AdapterState::Cl0)) {
+port.rs:2271#cmp0	port.rs	2271	KILLED	cov boundary_core2::lane_bonding_that_does_not_complete_within_tbonding_disconnects	cmp >	if self.was_bonding && !self.bonded && self.t_now >= self.t_bond + 100 * US {
+port.rs:2271#logic0	port.rs	2271	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	logic &&	if self.was_bonding || !self.bonded && self.t_now > self.t_bond + 100 * US {
+port.rs:2271#logic1	port.rs	2271	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	logic &&	if self.was_bonding && !self.bonded || self.t_now > self.t_bond + 100 * US {
+port.rs:2271#lit0p	port.rs	2271	KILLED	cov boundary_core2::lane_bonding_that_does_not_complete_within_tbonding_disconnects	lit 100+1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 101 * US {
+port.rs:2271#lit0m	port.rs	2271	KILLED	cov boundary_core2::lane_bonding_that_does_not_complete_within_tbonding_disconnects	lit 100-1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 99 * US {
+port.rs:2271#inv	port.rs	2271	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(self.was_bonding && !self.bonded && self.t_now > self.t_bond + 100 * US) {
+port.rs:2281#cmp0	port.rs	2281	KILLED	cov boundary_clx23::the_slow_off_defect_sends_the_first_cl_off_2_us_after_the_ack	cmp >=	if now > t {
+port.rs:2281#inv	port.rs	2281	KILLED	cov boundary_clx23::the_slow_off_defect_sends_the_first_cl_off_2_us_after_the_ack	invert if	if !(now >= t) {
+port.rs:2285#cmp0	port.rs	2285	KILLED	cov boundary_clx23::the_slow_off_defect_sends_the_first_cl_off_2_us_after_the_ack	cmp !=	self.lane[k].rx_on = self.lane[k].rx_on && !matches!(st, ClxSt::Off { kind, .. } if kind == 0);
+port.rs:2285#logic0	port.rs	2285	KILLED	cov boundary_clx23::the_slow_off_defect_sends_the_first_cl_off_2_us_after_the_ack	logic &&	self.lane[k].rx_on = self.lane[k].rx_on || !matches!(st, ClxSt::Off { kind, .. } if kind != 0);
+port.rs:2290#cmp0	port.rs	2290	KILLED	cov boundary_clx23::the_slow_ack_defect_answers_the_request_20_us_late	cmp >=	if now > t && self.clx.st == ClxSt::None {
+port.rs:2290#cmp1	port.rs	2290	KILLED	cov boundary_clx23::the_slow_ack_defect_answers_the_request_20_us_late	cmp ==	if now >= t && self.clx.st != ClxSt::None {
+port.rs:2290#logic0	port.rs	2290	KILLED	cov boundary_clx23::the_slow_ack_defect_answers_the_request_20_us_late	logic &&	if now >= t || self.clx.st == ClxSt::None {
+port.rs:2290#inv	port.rs	2290	KILLED	cov boundary_clx23::the_slow_ack_defect_answers_the_request_20_us_late	invert if	if !(now >= t && self.clx.st == ClxSt::None) {
+port.rs:2297#cmp0	port.rs	2297	KILLED	cov boundary_core2::the_clx_machine_acts_at_the_instants_of_its_delayed_flows	cmp >=	if now > t && matches!(self.clx.st, ClxSt::Req(_)) {
+port.rs:2297#logic0	port.rs	2297	KILLED	cov neg_clx_cross::l10_primary_stops_rejecting_before_the_partner_stops_requesting	logic &&	if now >= t || matches!(self.clx.st, ClxSt::Req(_)) {
+port.rs:2297#inv	port.rs	2297	KILLED	cov neg_clx_cross::l10_primary_stops_rejecting_before_the_partner_stops_requesting	invert if	if !(now >= t && matches!(self.clx.st, ClxSt::Req(_))) {
+port.rs:2305#cmp0	port.rs	2305	KILLED	cov boundary_core2::the_clx_machine_acts_at_the_instants_of_its_delayed_flows	cmp >	if now >= self.clx.req_rx_t + T_CLX_CROSS_QUIET {
+port.rs:2305#inv	port.rs	2305	KILLED	cov clx_cross::the_primary_rejects_for_as_long_as_the_slow_secondary_requests	invert if	if !(now > self.clx.req_rx_t + T_CLX_CROSS_QUIET) {
+port.rs:2312#cmp0	port.rs	2312	KILLED	cov neg_clx::l1_request_back_to_back	cmp ==	if self.lane[0].st != AdapterState::Cl0 {
+port.rs:2312#inv	port.rs	2312	KILLED	cov neg_clx::l1_request_back_to_back	invert if	if !(self.lane[0].st == AdapterState::Cl0) {
+port.rs:2315#cmp0	port.rs	2315	EQUIVALENT	`(self.clx.x0s == 0 && false)` is false for either comparison	cmp ==	if matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | ClxSt
+port.rs:2315#logic0	port.rs	2315	KILLED	cov neg_clx::l9_response_lfps	logic ||	if matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | ClxSt
+port.rs:2315#logic1	port.rs	2315	KILLED	cov clx_inflight::bonded_gen3_exit_started_by_the_other_end_with_data_in_flight	logic &&	if matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | ClxSt
+port.rs:2315#inv	port.rs	2315	KILLED	cov neg_clx::l9_response_lfps	invert if	if !(matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | Clx
+port.rs:2318#cmp0	port.rs	2318	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	cmp ==	if self.clx.x0s != 5 && now >= self.clx.x0s_t {
+port.rs:2318#cmp1	port.rs	2318	KILLED	cov boundary_core2::the_clx_machine_acts_at_the_instants_of_its_delayed_flows	cmp >=	if self.clx.x0s == 5 && now > self.clx.x0s_t {
+port.rs:2318#logic0	port.rs	2318	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	logic &&	if self.clx.x0s == 5 || now >= self.clx.x0s_t {
+port.rs:2318#inv	port.rs	2318	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(self.clx.x0s == 5 && now >= self.clx.x0s_t) {
+port.rs:2323#cmp0	port.rs	2323	KILLED	cov boundary_core2::the_clx_machine_acts_at_the_instants_of_its_delayed_flows	cmp >=	if now > at {
+port.rs:2323#inv	port.rs	2323	KILLED	cov boundary_core2::the_clx_machine_acts_at_the_instants_of_its_delayed_flows	invert if	if !(now >= at) {

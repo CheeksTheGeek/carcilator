@@ -1,8 +1,0 @@
-port.rs:1203#cmp1	port.rs	1203	KILLED	cov boundary_core2::the_idle_symbol_takes_transport_layer_bytes_unless_paused_or_the_resumed_bonding_holds_them	cmp >=	if self.resume_bond && self.resume_bond_dl != 0 && self.t_now > self.resume_bond_dl {
-port.rs:1370#inv	port.rs	1370	KILLED	cov boundary_core2::the_first_lane_of_a_resumed_link_in_cl0_sets_the_bonding_deadline_and_a_dfp_reports_it	invert if	if !(self.cfg.dfp) {
-port.rs:1505#cmp0	port.rs	1505	SURVIVED-FAST	1 covering tests	cmp ==	if self.lane[l].t_first_slos != 0 {
-port.rs:1755#lit0m	port.rs	1755	SURVIVED-FAST	0 covering tests in range	lit 20-1	let buf = if self.cfg.fault == fault::DESKEW_SMALL { 19 * NS } else { self.cfg.deskew_buf_ps };
-port.rs:1932#cmp0	port.rs	1932	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp ==	if l != 0 {
-port.rs:2078#inv	port.rs	2078	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.asym == 0) {
-port.rs:2141#logic0	port.rs	2141	SURVIVED-FAST	0 covering tests in range	logic &&	if lvl || !a.lfps_last {
-port.rs:2305#cmp0	port.rs	2305	SURVIVED-FAST	0 covering tests in range	cmp >	if now >= self.clx.req_rx_t + T_CLX_CROSS_QUIET {

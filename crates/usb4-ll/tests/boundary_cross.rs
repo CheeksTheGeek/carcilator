@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-#![allow(clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
+#![allow(dead_code, clippy::needless_range_loop, clippy::field_reassign_with_default, clippy::type_complexity, clippy::manual_range_contains)]
 //! U4L-L10 / U4L-L2 for a PM primary that rejects crossing requests (USB4 4.2.1.6.1.2, responding Port, first bullet) at their limits, on synthetic streams: the CL_NACK of a PM primary
 //! lasts as long as the partner's request arrives, at most 2 us beyond it (defined here), and does not end more than 2 line units before it (defined here); the CL0s_ACK of a PM primary
 //! is 16 Ordered Sets like any other. Written for the survivors of `tools/mutate/mutate.py` on `checker.rs` lines 1658 .. 1709.

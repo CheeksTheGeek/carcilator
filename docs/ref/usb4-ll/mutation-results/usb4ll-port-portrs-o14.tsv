@@ -1,9 +1,0 @@
-port.rs:907#cmp0	port.rs	907	SURVIVED-FAST	3 covering tests	cmp >=	if data.len() > 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
-port.rs:996#cmp0	port.rs	996	KILLED	cov boundary_core2::the_broadcast_rt_is_sent_every_tlaneparams_but_not_below_250_us_and_phase_4_ends_on_its_three_conditions	cmp >=	let min_elapsed = now - self.t_phase2_done > self.cfg.scaled(T_LT_PHASE4_MIN) || self.cfg.fault == f
-port.rs:1304#cmp0	port.rs	1304	SURVIVED-FAST	1 covering tests	cmp >=	if a.lat[2] > 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
-port.rs:1424#cmp1	port.rs	1424	SURVIVED-FAST	0 covering tests in range	cmp >=	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
-port.rs:1636#cmp0	port.rs	1636	SURVIVED-FAST	1 covering tests	cmp ==	let g4 = self.gn != Gen::G4;
-port.rs:1823#logic1	port.rs	1823	SURVIVED-FAST	0 covering tests in range	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 || s.0 == syms[0]
-port.rs:1948#cmp1	port.rs	1948	SURVIVED-FAST	0 covering tests in range	cmp >=	if l + 1 == n && self.ssc && self.t_now > self.ssc_on_t + dwell && c < 15 {
-port.rs:2103#cmp0	port.rs	2103	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.t_now > at {
-port.rs:2156#cmp0	port.rs	2156	SURVIVED-FAST	0 covering tests in range	cmp <	if self.t_now <= self.g4_lfps_hold {

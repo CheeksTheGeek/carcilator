@@ -1,9 +1,0 @@
-port.rs:907#cmp0	port.rs	907	SURVIVED-FAST	48 covering tests	cmp >=	if data.len() > 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
-port.rs:996#cmp0	port.rs	996	SURVIVED-FAST	48 covering tests	cmp >=	let min_elapsed = now - self.t_phase2_done > self.cfg.scaled(T_LT_PHASE4_MIN) || self.cfg.fault == f
-port.rs:1304#cmp0	port.rs	1304	SURVIVED-FAST	40 covering tests	cmp >=	if a.lat[2] > 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
-port.rs:1424#cmp1	port.rs	1424	SURVIVED-FAST	40 covering tests	cmp >=	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
-port.rs:1636#cmp0	port.rs	1636	SURVIVED-FAST	48 covering tests	cmp ==	let g4 = self.gn != Gen::G4;
-port.rs:1823#logic0	port.rs	1823	SURVIVED-FAST	8 covering tests	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 || g[..3].iter().all(|s| s.1 && s.0 == syms[0]
-port.rs:1947#lit0m	port.rs	1947	SURVIVED-FAST	8 covering tests	lit 500-1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 499 * NS } else { 3 * US };
-port.rs:2085#inv	port.rs	2085	SURVIVED-FAST	8 covering tests	invert if	if !(self.cfg.dfp && !self.rec_restarted && self.c4 != C4St::X0sInit) {
-port.rs:2152#lit0m	port.rs	2152	SURVIVED-FAST	8 covering tests	lit 20-1	self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 19 * NS);

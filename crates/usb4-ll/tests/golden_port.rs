@@ -121,7 +121,7 @@ fn cfgs(b: Base, fa: u32, fb: u32) -> (Cfg, Cfg) {
 fn perturb(p: &mut Pair, k: u8, up_hint: u64) {
     use std::collections::VecDeque;
     match k {
-        1 | 2 | 3 => {
+        1..=3 => {
             let (da, db) = match k {
                 1 => (5usize, 0usize),
                 2 => (0, 11),

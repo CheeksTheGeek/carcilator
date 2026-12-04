@@ -1,8 +1,0 @@
-port.rs:983#logic0	port.rs	983	SURVIVED-FAST	2 covering tests	logic &&	if !self.cfg.dfp || !self.sb_hi_sent {
-port.rs:1366#cmp0	port.rs	1366	KILLED	cov boundary_core2::the_first_lane_of_a_resumed_link_in_cl0_sets_the_bonding_deadline_and_a_dfp_reports_it	cmp ==	if self.resume_bond && self.resume_bond_dl != 0 {
-port.rs:1452#cmp0	port.rs	1452	KILLED	cov boundary_core2::in_cl0_two_slos_start_training_and_three_ts1_start_lane_bonding	cmp >=	if self.lane[l].run[0] > 2 {
-port.rs:1732#inv	port.rs	1732	KILLED	cov boundary_core2::a_training_sequence_marks_its_kind_and_the_indication_it_carries	invert if	if !(kind == TsKind::Ts3 && value == 6) {
-port.rs:1882#cmp2	port.rs	1882	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	cmp >=	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] > 1) {
-port.rs:1977#cmp0	port.rs	1977	SURVIVED-FAST	0 covering tests in range	cmp ==	n_dist = if self.cfg.fault != fault::ASYM_LONE_DESKEW { nt } else { nt + 1 };
-port.rs:2113#inv	port.rs	2113	SURVIVED-FAST	0 covering tests in range	invert if	if !(l == self.x0s.rlane()) {
-port.rs:2271#lit0p	port.rs	2271	SURVIVED-FAST	1 covering tests	lit 100+1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 101 * US {

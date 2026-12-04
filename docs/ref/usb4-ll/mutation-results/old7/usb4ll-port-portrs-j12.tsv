@@ -1,1 +1,0 @@
-port.rs:901#cmp0	port.rs	901	KILLED	cov golden_port::defect_g4_9	cmp ==	if (els >> 4) & 3 != EltKind::Recovery as u8 {

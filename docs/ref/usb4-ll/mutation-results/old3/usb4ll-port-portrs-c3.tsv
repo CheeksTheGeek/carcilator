@@ -1,4 +1,0 @@
-port.rs:303#cmp1	port.rs	303	KILLED	cov boundary_core::a_lane_requests_enable_only_when_it_exists_and_is_not_disabled_and_lane_1_needs_lane_0	cmp ==	if l < self.lanes && !self.ll.lane_disable[l] && (l != 0 || !self.ll.lane_disable[0]) {
-port.rs:790#inv	port.rs	790	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	invert if	if !(self.tsn_req.is_none()) {
-port.rs:862#inv	port.rs	862	UNCOVERED	no test executes this line	invert if	} else if !(stx & 1 == 0) {
-port.rs:907#inv	port.rs	907	KILLED	cov gen4_init::gen4_two_lanes_reach_cl0	invert if	if !(data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4) {

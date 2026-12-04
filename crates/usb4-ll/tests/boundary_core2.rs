@@ -6,7 +6,7 @@
 mod common;
 use common::Pair;
 use usb4_ll::enc23::Os;
-use usb4_ll::gen4::TsKind;
+use usb4_ll::gen4::{self, TsKind};
 use usb4_ll::lane::{Rx23, Rx4};
 use usb4_ll::line::*;
 use usb4_ll::port::{decide, fault, Cfg, C4St, Phase, Port};
@@ -737,7 +737,7 @@ fn the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_
         let cat = |a: Vec<(usize, usize, u8)>, b: Vec<(usize, usize, u8)>| [a, b].concat();
         let go = lacking.is_none();
         // sub 0: Indication 2 needs TS1 or TS2 on every lane; the transition TS1(2) or TS2
-        assert_eq!(g4_sub(0, &both(1), 16, 2, [false; 2]), (if go { 0 } else { 0 }, if go { 2 } else { 1 }), "ind sub 0 via TS1");
+        assert_eq!(g4_sub(0, &both(1), 16, 2, [false; 2]), (0, if go { 2 } else { 1 }), "ind sub 0 via TS1");
         assert_eq!(g4_sub(0, &both(2), 16, 2, [false; 2]).1, if go { 2 } else { 1 });
         assert_eq!(g4_sub(0, &cat(both(1), both(5)), 16, 2, [false; 2]).0, if go { 1 } else { 0 }, "TS1 and TS1(2)");
         assert_eq!(g4_sub(0, &cat(both(1), both(2)), 16, 2, [false; 2]).0, if go { 1 } else { 0 }, "TS1 and TS2");
@@ -865,4 +865,603 @@ fn the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc
     s.t_now = 10 * US;
     s.test_refill4(1);
     assert_eq!(s.lane[0].ts4_counter, 5, "G4_TS4_SKIP skips 4");
+}
+
+// ---- the Gen 4 TxFFE register write, Gen 2 / Gen 3 transmit state, Gen 4 receive blocks --------------------------------------------------------------------
+
+#[test]
+fn a_write_of_the_gen_4_txffe_register_makes_a_gen_4_port_react_and_nothing_else_does() {
+    // 4.1.2.5.1.1.2 / 4.1.2.5.1.2.2, Tables 4-21 .. 4-23: a Write of register 14 with a New Request bit set makes the transmitter load the requested Preset and report Request Done; a
+    // write of another register, a short one, one without the bit, or at another speed does not
+    let react = |gen4: bool, data: &[u8]| {
+        let mut c = cfg(true);
+        c.gen4 = true;
+        c.lanes = 2;
+        let mut p = Port::new(c);
+        p.gn = if gen4 { Gen::G4 } else { Gen::G3 };
+        p.dec.en = [true, true];
+        p.regs.set_byte(14, 0, 0x85);
+        p.test_after_reg_write(data);
+        p.test_get("g4_out2")
+    };
+    assert_eq!(react(true, &[14, 0x84]), 0xC5, "the register 14 write at Gen 4");
+    assert_eq!(react(true, &[14, 0x04]), 0, "a read");
+    assert_eq!(react(true, &[13, 0x84]), 0, "register 13");
+    assert_eq!(react(true, &[14]), 0, "too short");
+    assert_eq!(react(false, &[14, 0x84]), 0, "Gen 3");
+    assert_eq!(react(true, &[14, 0x84, 1, 2]), 0xC5);
+}
+
+#[test]
+fn the_first_slos_instant_and_the_slos2_count_of_gen_2_gen_3_lock() {
+    // Table 4-32: Training.LOCK1 sends SLOS1 until 2 SLOS received; the first one's instant is kept (`t_first_slos`, tTrainingAbort bookkeeping); LOCK2 counts a sent SLOS2 only after 2
+    // SLOS2 were received (transition 2)
+    let mut p = lane_port(Gen::G3, TR, 0);
+    p.lane[0].tx_on = true;
+    p.t_now = 5_000;
+    p.test_refill23(0);
+    assert_eq!((p.lane[0].t_first_slos, p.lane[0].sent), (5_000, 1));
+    p.t_now = 9_000;
+    p.lane[0].tx23.q.clear();
+    p.test_refill23(0);
+    assert_eq!((p.lane[0].t_first_slos, p.lane[0].sent), (5_000, 2), "the first instant is kept");
+    for (lat2, counted) in [(0u32, false), (1, false), (2, true), (3, true)] {
+        let mut q = lane_port(Gen::G3, TR, 1);
+        q.lane[0].tx_on = true;
+        q.lane[0].lat[2] = lat2;
+        q.test_refill23(0);
+        assert_eq!(q.lane[0].sent == 1, counted, "lat2 {lat2}");
+    }
+}
+
+#[test]
+fn a_gen_3_tsnos_time_stamp_point_counts_the_units_still_queued_and_the_rs_fec_symbols_pending() {
+    // 7.2.1: the Time Stamp Point is the first bit of the TSNOS: the instant its unit leaves the transmitter; with RS-FEC the Symbols of the block that are not complete add 2 units each
+    let tick = TICK_G23_PS;
+    for (rsfec, fec, pending, want_units) in [(false, true, 3usize, 0u64), (true, false, 3, 0), (true, true, 3, 6), (false, false, 0, 0)] {
+        let mut p = lane_port(Gen::G3, AdapterState::Cl0, 0);
+        p.dec.en = [true, false];
+        p.lane[0].tx_on = true;
+        p.rsfec = rsfec;
+        p.lane[0].tx23.fec = fec;
+        for _ in 0..pending {
+            p.lane[0].tx23.data_sym(&[0u8; 16]);
+        }
+        p.t_now = 1_000_000;
+        p.lane[0].tx23.q.clear();
+        p.request_tsnos();
+        p.test_refill23(0);
+        let ev = p.tsn_ev.last().expect("a TSNOS was sent");
+        assert!(ev.tx);
+        assert_eq!(ev.first_bit_ps, 1_000_000 + want_units * tick, "rsfec {rsfec} tx fec {fec} pending {pending}");
+    }
+}
+
+#[test]
+fn a_gen_4_tsnos_block_skips_exactly_its_tsnos_sets_in_the_transport_layer_data() {
+    // 7.2.2 / 4.3.2.6.5: 24 TSNOS Sets (three TSNOS Control Symbols and the Symbols Delay Data Symbol each) open the block; its Transport Layer data starts after them
+    let ts = gen4::Ctl::Tsnos.binary();
+    let other = gen4::Ctl::Deskew(0).binary();
+    let build = |sets: usize, tweak: &dyn Fn(usize, &mut Vec<(u16, bool)>)| -> Vec<(u16, bool)> {
+        let mut v: Vec<(u16, bool)> = Vec::new();
+        for i in 0..sets {
+            v.extend([(ts, true), (ts, true), (ts, true), (5, false)]);
+            tweak(i, &mut v);
+        }
+        while v.len() < 504 {
+            v.push((0x2AB, false));
+        }
+        v
+    };
+    let bytes = |v: &[(u16, bool)]| {
+        let mut p = g4_port();
+        p.test_handle_block(v);
+        p.tl_rx.len()
+    };
+    // the data Symbols hold 11 bits each: the bytes delivered tell how many Symbols were skipped
+    let full = bytes(&build(24, &|_, _| {}));
+    assert_eq!(full, (480 - 96) * 11 / 8, "24 sets skipped");
+    assert_eq!(tsn_sets_skipped(&build(5, &|_, _| {})), 5);
+    // a Set whose fourth Symbol is a control Symbol ends the run; so does one whose first three differ
+    assert_eq!(tsn_sets_skipped(&build(24, &|i, v| {
+        if i == 6 {
+            let n = v.len();
+            v[n - 1].1 = true;
+        }
+    })), 6);
+    assert_eq!(tsn_sets_skipped(&build(24, &|i, v| {
+        if i == 9 {
+            let n = v.len();
+            v[n - 2].0 = other;
+        }
+    })), 9);
+    assert_eq!(tsn_sets_skipped(&build(24, &|i, v| {
+        if i == 3 {
+            let n = v.len();
+            v[n - 3].1 = false;
+        }
+    })), 3);
+}
+
+fn tsn_sets_skipped(v: &[(u16, bool)]) -> usize {
+    let mut p = g4_port();
+    p.test_handle_block(v);
+    let data_syms = p.tl_rx.len() * 8 / 11;
+    // 480 payload Symbols less the skipped Sets of 4 Symbols less those that are control Symbols inside the run (none counted as data)
+    let ctl = v.iter().take(480).filter(|s| s.1).count();
+    let _ = ctl;
+    let delivered_bits = p.tl_rx.len() * 8;
+    let data_total = v.iter().take(480).filter(|s| !s.1).count();
+    let skipped_data = data_total - delivered_bits.div_ceil(11).min(data_total);
+    let _ = data_syms;
+    skipped_data
+}
+
+#[test]
+fn the_de_skew_buffer_error_needs_a_skew_beyond_the_buffer_and_the_defect_buffer_is_20_ns() {
+    // 4.4.4 / Table 3-22 (LANE_TO_LANE_SKEW): a block whose shares complete more than the buffer apart is a De-skew Buffer Error (U4L-D3); the DESKEW_SMALL defect has a 20 ns buffer
+    let share: Vec<(u16, bool)> = (0..252).map(|_| (0x2AB, false)).collect();
+    let skew_err = |fault: u32, skew: u64| {
+        let mut p = g4_port();
+        p.cfg.fault = fault;
+        p.t_now = 1_000_000;
+        p.test_on_rx4(0, Rx4::Block { syms: share.clone(), corrected: 0 });
+        p.t_now = 1_000_000 + skew;
+        p.test_on_rx4(1, Rx4::Block { syms: share.clone(), corrected: 0 });
+        p.dbe_count
+    };
+    let buf = Cfg::default().deskew_buf_ps;
+    assert_eq!(skew_err(0, buf), 0, "exactly the buffer");
+    assert_eq!(skew_err(0, buf + 1), 1, "1 ps more");
+    assert_eq!(skew_err(fault::DESKEW_SMALL, 20 * NS - 1), 0);
+    assert_eq!(skew_err(fault::DESKEW_SMALL, 20 * NS), 0, "exactly 20 ns");
+    assert_eq!(skew_err(fault::DESKEW_SMALL, 20 * NS + 1), 1);
+    assert_eq!(skew_err(fault::DESKEW_SMALL, 19 * NS + 500), 0, "19.5 ns is inside 20 ns");
+    assert_eq!(skew_err(fault::DESKEW_SMALL, 20 * NS + 500), 1, "20.5 ns is beyond it");
+}
+
+#[test]
+fn the_ts4_state_is_reset_on_entry_and_a_training_sequence_counts_only_before_ts4() {
+    // 4.2.1.3.2.2: entering Training.TS4 restarts the counter; the 16 TS of TS1 .. TS3 are counted per Indication, TS4 is not
+    let mut p = g4_port();
+    for l in 0..2 {
+        p.lane[l].ts4_counter = 9;
+        p.lane[l].ts4_started = true;
+        p.lane[l].ts4_last = true;
+    }
+    p.test_set_sub4(2);
+    assert!(p.lane[0].ts4_started && p.lane[0].ts4_last && p.lane[0].ts4_counter == 9, "not TS4: nothing reset");
+    p.test_set_sub4(3);
+    for l in 0..2 {
+        assert_eq!((p.lane[l].ts4_counter, p.lane[l].ts4_started, p.lane[l].ts4_last, p.lane[l].sub), (0, false, false, 3));
+    }
+    for (sub, counted) in [(0u8, true), (1, true), (2, true), (3, false)] {
+        let mut q = g4_port();
+        q.lane[0].sub = sub;
+        q.lane[0].sent_ind = 0;
+        q.test_refill4(0);
+        assert_eq!(q.lane[0].sent_ind > 0, counted, "sub {sub}");
+    }
+}
+
+#[test]
+fn the_gen_2_gen_3_lane_decodes_only_with_the_receiver_on() {
+    // 4.2.1.6.1.2: a lane with its receiver off (CL1 / CL2, 4.2.1.6.2) does not decode what arrives
+    let tick = TICK_G23_PS;
+    let mut tx = usb4_ll::lane::LaneTx23::new(Gen::G3);
+    tx.os(Os::Tsnos);
+    let w = tx.q.pop_front().unwrap();
+    for (rx_on, want) in [(false, 0u32), (true, 1)] {
+        let mut p = lane_port(Gen::G3, AdapterState::Cl0, 0);
+        p.lane[0].rx_on = rx_on;
+        p.lane[0].rx23.seeded = true;
+        p.lane[0].tx_on = true;
+        p.t_now = 10 * tick;
+        p.test_step_lane23(0, w);
+        assert_eq!(p.tsn_rx, want, "rx_on {rx_on}");
+    }
+    // a lane that is not receiving and does not transmit sends nothing but what is queued
+    let mut p = lane_port(Gen::G3, AdapterState::Cl0, 0);
+    p.lane[0].tx_on = false;
+    assert_eq!(p.test_step_lane23(0, Word::EI).kind, Kind::Ei);
+}
+
+// ---- timers of the Port step (4.2.2.2 tBonding, 7.2 TSNOS interval, the clock of the CLx machine) ------------------------------------------------------------
+
+fn up_link(lanes: usize, bond: bool) -> Pair {
+    let (mut a, mut b) = Pair::default_cfgs(20);
+    for c in [&mut a, &mut b] {
+        c.lanes = lanes;
+        c.rsfec3 = true;
+        c.rsfec2 = true;
+        c.ll.cl1_enable = true;
+    }
+    a.ll.lane_bonding = bond;
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(|p| (0..lanes).all(|l| p.a.lane[l].st == AdapterState::Cl0 && p.b.lane[l].st == AdapterState::Cl0) && (!bond || p.a.bonded), 150 * MS));
+    p.run_until(|_| false, 5 * US);
+    p
+}
+
+#[test]
+fn lane_bonding_that_does_not_complete_within_tbonding_disconnects() {
+    // 4.2.2.2: Lane Bonding must complete within tBonding (100 us); otherwise the Port disconnects
+    for (dt, expired) in [(100 * US, false), (100 * US + 1, true), (99 * US + 500 * NS, false), (100 * US + 500 * NS, true), (101 * US, true)] {
+        let mut p = up_link(1, false);
+        let a = &mut p.a;
+        let t = a.t_now + 10_000;
+        a.test_set("was_bonding", 1);
+        a.test_set("bonded", 0);
+        a.test_set("t_bond", t);
+        a.step(t + dt, &Pins::IDLE);
+        assert_eq!(a.log.iter().any(|(_, m)| m.contains("tBonding expired")), expired, "{dt} ps after the start of bonding");
+    }
+}
+
+#[test]
+fn a_tsnos_is_requested_every_interval_from_the_second_unit_of_cl0() {
+    // 7.2.1: the Transport Layer's Time Sync Notification: the Port asks for one every `tsnos_every` (defined here, the test configuration) while in CL0 with no CLx flow
+    let mut p = up_link(1, false);
+    let a = &mut p.a;
+    a.cfg.tsnos_every = Some(7 * US);
+    a.test_set("tsn_next", 0);
+    let t = a.t_now + 1_000;
+    a.step(t, &Pins::IDLE);
+    assert_eq!(a.test_get("tsn_next"), t + 7 * US, "armed at the first unit");
+    assert_eq!(a.test_get("tsn_req"), 0);
+    a.step(t + 7 * US - 1, &Pins::IDLE);
+    assert_eq!(a.test_get("tsn_req"), 0, "1 ps early");
+    a.step(t + 7 * US, &Pins::IDLE);
+    assert_eq!(a.test_get("tsn_next"), t + 14 * US, "due at the instant");
+}
+
+#[test]
+fn a_disconnected_port_that_reconnects_starts_again_at_the_instant_the_low_drive_ends() {
+    // 4.1.2 (Disconnect): SBTX is driven low for tDisconnectTx; with `reconnect` the Port then starts Lane Initialization again
+    for (dt, back) in [(0u64, true), (1, true), (u64::MAX, false)] {
+        let mut p = up_link(1, false);
+        let a = &mut p.a;
+        a.cfg.reconnect = true;
+        a.disconnect();
+        let until = a.sb.force_low_until;
+        let t = if dt == u64::MAX { until - 1 } else { until + dt };
+        a.step(t, &Pins::IDLE);
+        assert_eq!(a.reconnects == 1, back, "t = until + {dt}");
+    }
+}
+
+#[test]
+fn the_clx_machine_acts_at_the_instants_of_its_delayed_flows() {
+    // the SLOW / crossing defects and the rejection of a crossing request (4.2.1.6.1.2) run on timers of the Port's own step
+    use usb4_ll::port::ClxSt;
+    // a crossing request answered 1 us late (CROSS_SECONDARY_SLOW): the answer is sent when the instant is reached
+    let mut p = up_link(1, false);
+    let a = &mut p.a;
+    a.cfg.fault = fault::CROSS_SECONDARY_SLOW;
+    a.cfg.ll.pm_secondary = true;
+    a.clx.st = ClxSt::Req(1);
+    a.clx.req_produced = true;
+    let t = a.t_now + 5_000;
+    a.t_now = t;
+    a.test_clx_on_item23(0, &Rx23::Os(Os::Cl1Req));
+    let at = a.test_get("clx_cross_slow");
+    assert_eq!(at, t + US);
+    a.t_now = at - 1;
+    a.test_clx_step(&Pins::IDLE);
+    assert!(matches!(a.clx.st, ClxSt::Req(1)), "1 ps early");
+    a.t_now = at;
+    a.test_clx_step(&Pins::IDLE);
+    assert!(!matches!(a.clx.st, ClxSt::Req(1)), "at the instant: {:?}", a.clx.st);
+    // the rejection ends T_CLX_CROSS_QUIET after the partner's last request (strictly more)
+    let mut q = up_link(1, false);
+    let a = &mut q.a;
+    a.clx.st = ClxSt::NackReq(1);
+    a.clx.req_rx_t = a.t_now + 3_000;
+    let r = a.clx.req_rx_t;
+    a.t_now = r + T_CLX_CROSS_QUIET;
+    a.test_clx_step(&Pins::IDLE);
+    assert!(matches!(a.clx.st, ClxSt::NackReq(1)), "exactly the quiet time: still rejecting");
+    a.t_now = r + T_CLX_CROSS_QUIET + 1;
+    a.test_clx_step(&Pins::IDLE);
+    assert!(matches!(a.clx.st, ClxSt::Req(1)), "{:?}", a.clx.st);
+    // the CL0s exit: SLOS1 goes on until x0s_t, then the TS2 follow
+    let mut s = up_link(1, false);
+    let a = &mut s.a;
+    a.clx.x0s = 5;
+    a.clx.x0s_t = a.t_now + 9_000;
+    a.t_now = a.clx.x0s_t - 1;
+    a.test_clx_step(&Pins::IDLE);
+    assert_eq!(a.clx.x0s, 5);
+    a.t_now = a.clx.x0s_t;
+    a.test_clx_step(&Pins::IDLE);
+    assert_eq!((a.clx.x0s, a.clx.x0s_sent), (2, 0));
+    // the receiver is enabled at the instant after an exit LFPS
+    let mut u = up_link(1, false);
+    let a = &mut u.a;
+    let s0 = a.t_now + 1_000;
+    a.clx.st = ClxSt::Low { kind: 1, tx_off: true, rx_off: true, since: s0, lfps_ok_at: s0 };
+    a.lane[0].rx_on = false;
+    let mut x = Pins::IDLE;
+    x.lane[0] = Word::lfps(true);
+    a.t_now = s0 + 10_000;
+    a.test_clx_low_tick(&x);
+    let mut lo = Pins::IDLE;
+    lo.lane[0] = Word::lfps(false);
+    a.t_now = s0 + 20_000;
+    a.test_clx_low_tick(&lo);
+    // the second cycle
+    a.t_now = s0 + 30_000;
+    a.test_clx_low_tick(&x);
+    let at = a.test_clx_rx_enable_at().expect("armed by the second cycle");
+    a.t_now = at - 1;
+    a.test_clx_step(&Pins::IDLE);
+    assert!(!a.lane[0].rx_on, "1 ps early");
+    a.t_now = at;
+    a.test_clx_step(&Pins::IDLE);
+    assert!(a.lane[0].rx_on, "at the instant");
+}
+
+// ---- the Gen 4 LFPS handshake of Phase 4 (4.1.2.4 step 4, Table 3-33) and the first CL0 ----------------------------------------------------------------
+
+fn lw(level: bool) -> Word {
+    Word::lfps(level)
+}
+
+#[test]
+fn the_gen_4_lfps_handshake_counts_cycles_by_rising_edges_and_enables_the_receiver_after_the_burst() {
+    // 4.1.2.4 step 4: LFPS cycles of the partner are counted; the receiver is enabled tCLxIdleRx-equivalent (130 ns, defined here: plus 20 ns) after the partner's burst ended
+    let mut p = g4_port();
+    p.lane[0].st = AdapterState::Cld;
+    p.test_set("g4_lfps", 0);
+    p.test_set("g4_lfps_hold", u64::MAX);
+    p.t_now = 1_000;
+    for lvl in [false, true, true, false, true, false] {
+        p.test_g4_lfps_step(lw(lvl));
+    }
+    assert_eq!(p.lane[0].lfps_rx_cycles, 2, "two rising edges");
+    assert!(p.lane[0].lfps_rx_seen);
+    assert_eq!(p.test_get("g4_rx_on_at"), 0, "the burst has not ended");
+    p.t_now = 5_000;
+    p.test_g4_lfps_step(Word::EI);
+    assert_eq!(p.test_get("g4_rx_lfps_end"), 5_000);
+    assert_eq!(p.test_get("g4_rx_on_at"), 5_000 + T_CLX_IDLE_RX_MIN + 20 * NS);
+    p.t_now = 9_000;
+    p.test_g4_lfps_step(Word::EI);
+    assert_eq!((p.test_get("g4_rx_lfps_end"), p.test_get("g4_rx_on_at")), (5_000, 5_000 + T_CLX_IDLE_RX_MIN + 20 * NS), "the end of the burst is kept");
+    // nothing is armed before any LFPS was seen
+    let mut q = g4_port();
+    q.test_set("g4_lfps", 0);
+    q.test_set("g4_lfps_hold", u64::MAX);
+    q.t_now = 100;
+    q.test_g4_lfps_step(Word::EI);
+    assert_eq!((q.test_get("g4_rx_lfps_end"), q.test_get("g4_rx_on_at")), (0, 0));
+}
+
+#[test]
+fn the_gen_4_lfps_starts_at_its_hold_instant_stops_16_cycles_after_the_partners_first_and_waits_tpredata() {
+    // Table 3-33 / 4.1.2.4: the burst starts when the hold ends, ends after 16 cycles beyond those sent at the partner's first (the G4_SHORT_LFPS defect: 4), at a cycle boundary, then
+    // tPreData of electrical idle (100 ns; the G4_PREDATA defect 300 ns) before the Training Sequences
+    let mut p = g4_port();
+    p.test_set("g4_lfps", 0);
+    p.test_set("g4_lfps_hold", 50_000);
+    p.t_now = 49_999;
+    assert_eq!(p.test_g4_lfps_step(Word::EI).kind, Kind::Ei);
+    assert_eq!(p.test_get("g4_lfps"), 0, "1 ps before the hold ends");
+    p.t_now = 50_000;
+    assert_eq!(p.test_g4_lfps_step(Word::EI).kind, Kind::Lfps);
+    assert_eq!(p.test_get("g4_lfps"), 1);
+    // ready: the partner's LFPS seen, `need` cycles sent since it was first seen
+    for (fault_id, need) in [(0u32, 16u32), (fault::G4_SHORT_LFPS, 4)] {
+        for (rx, tx, ready) in [(1u32, need, true), (1, need - 1, false), (0, need + 5, false), (2, need, true)] {
+            let mut q = g4_port();
+            q.cfg.fault = fault_id;
+            q.test_set("g4_lfps", 1);
+            q.lane[0].lfps_rx_cycles = rx;
+            q.lane[0].lfps_rx_at_detect = 0;
+            q.lane[0].lfps_tx_cycles = tx;
+            q.lane[0].lfps_ticks = 0;
+            q.lane[0].lfps_last = true;
+            q.t_now = 70_000;
+            q.test_g4_lfps_step(lw(true));
+            assert_eq!(q.test_get("g4_lfps") == 2, ready, "fault {fault_id} rx {rx} tx {tx}");
+            if ready {
+                assert_eq!(q.test_get("g4_lfps_t"), 70_000);
+            }
+        }
+    }
+    // the idle before the Training Sequences
+    for (fault_id, idle) in [(0u32, 100 * NS), (fault::G4_PREDATA, 300 * NS)] {
+        let mut q = g4_port();
+        q.cfg.fault = fault_id;
+        q.test_set("g4_lfps", 2);
+        q.test_set("g4_lfps_t", 1_000_000);
+        q.t_now = 1_000_000 + idle - 1;
+        assert_eq!(q.test_g4_lfps_step(Word::EI).kind, Kind::Ei);
+        assert_eq!(q.test_get("g4_lfps"), 2, "1 ps before tPreData ({fault_id})");
+        q.t_now = 1_000_000 + idle;
+        q.test_g4_lfps_step(Word::EI);
+        assert_eq!(q.test_get("g4_lfps"), 3, "tPreData over ({fault_id})");
+        assert!(q.lane[0].tx_on);
+    }
+}
+
+#[test]
+fn the_first_gen_4_cl0_reports_the_hot_plug_and_sets_the_lane_counts_only_without_an_asymmetric_link() {
+    // 4.2.1.3.2.2 end of Training / 4.2.2.5: the lanes in use are the Link's lanes unless an asymmetric Link is in force; a DFP reports a hot plug at CL0 (not for a CL0s exit or a recovery)
+    for (dfp, rec, c4, hot) in [(true, false, C4St::None, true), (false, false, C4St::None, false), (true, true, C4St::None, false), (true, false, C4St::X0sInit, false), (true, false, C4St::Exiting, true)] {
+        let mut p = g4_port();
+        p.cfg.dfp = dfp;
+        p.test_set("rec_restarted", rec as u64);
+        p.c4 = c4;
+        p.test_g4_to_cl0(0);
+        assert_eq!(p.events.iter().any(|e| matches!(e, LlEvent::HotPlug { lane: 0, upg: false })), hot, "dfp {dfp} rec {rec} {c4:?}");
+        assert_eq!(p.lane[0].st, AdapterState::Cl0);
+    }
+    for (asym, set) in [(0u8, true), (1, false), (2, false)] {
+        let mut p = g4_port();
+        p.asym = asym;
+        p.test_set("ntx", 7);
+        p.test_set("nrx", 7);
+        p.test_g4_to_cl0(0);
+        assert_eq!(p.test_get("ntx"), 7, "only the last lane sets the counts");
+        p.test_g4_to_cl0(1);
+        assert_eq!(p.test_get("ntx") == 2 && p.test_get("nrx") == 2, set, "asym {asym}");
+    }
+}
+
+#[test]
+fn the_gen_4_receivers_come_on_at_the_instant_after_an_lfps_burst_and_in_a_cl0s_exit_response_only_those_of_the_mask() {
+    // 4.2.1.6.5.1.2 / 4.1.2.4: the receivers of the lanes are enabled when the idle after the partner's LFPS has passed; the CL0s exit responder enables the lanes of its mask only
+    let cases: [(C4St, u8, [bool; 3]); 3] = [(C4St::None, 0, [true, true, false]), (C4St::X0sResp, 0b101, [true, false, true]), (C4St::X0sResp, 0b010, [false, true, false])];
+    for (c4, mask, want) in cases {
+        for (dt, on) in [(-1i64, false), (0, true)] {
+            let mut p = g4_port();
+            for l in 0..3 {
+                p.lane[l].st = AdapterState::Cl0;
+                p.lane[l].rx_on = false;
+            }
+            p.c4 = c4;
+            p.x0s.rmask = mask;
+            p.test_set("g4_rx_on_at", 50_000);
+            p.t_now = (50_000 + dt) as u64;
+            p.test_step_lane4(0, Word::EI);
+            let got = [p.lane[0].rx_on, p.lane[1].rx_on, p.lane[2].rx_on];
+            assert_eq!(got, if on { want } else { [false; 3] }, "{c4:?} mask {mask:#b} dt {dt}");
+            assert_eq!(p.test_get("g4_rx_on_at") == 0, on);
+        }
+    }
+}
+
+#[test]
+fn the_cl0s_exit_responder_watches_the_lfps_on_the_lowest_lane_of_its_mask_and_the_initiator_drives_its_own() {
+    // 4.2.1.6.5.1.2: the responder looks for the end of the partner's LFPS on one lane (the lowest of the lanes it restarts); the initiator sends its LFPS / Training Sequences
+    for (mask, lane, watched) in [(0b100u8, 2usize, true), (0b100, 0, false), (0b010, 1, true), (0b010, 2, false), (0, 0, true)] {
+        let mut p = g4_port();
+        for l in 0..3 {
+            p.lane[l].st = AdapterState::Cl0;
+            p.lane[l].rx_on = false;
+        }
+        p.c4 = C4St::X0sResp;
+        p.x0s.st = 11;
+        p.x0s.rmask = mask;
+        p.x0s.lfps_last_t = 0;
+        p.t_now = 100 * US;
+        p.test_step_lane4(lane, Word::EI);
+        assert_eq!(p.x0s.st == 12, watched, "mask {mask:#b} lane {lane}");
+    }
+    // the initiator: lane 1 of the mask sends its own words
+    let mut q = g4_port();
+    for l in 0..3 {
+        q.lane[l].st = AdapterState::Cl0;
+        q.lane[l].tx_on = true;
+    }
+    q.c4 = C4St::X0sInit;
+    q.x0s.st = 1;
+    q.x0s.mask = 0b11;
+    q.t_now = 1_000;
+    let w = q.test_step_lane4(0, Word::EI);
+    let mut r = g4_port();
+    for l in 0..3 {
+        r.lane[l].st = AdapterState::Cl0;
+        r.lane[l].tx_on = true;
+    }
+    r.c4 = C4St::None;
+    r.t_now = 1_000;
+    let v = r.test_step_lane4(0, Word::EI);
+    assert_eq!(w.kind, Kind::Lfps, "the initiator sends LFPS");
+    assert_ne!(v.kind, Kind::Lfps);
+}
+
+// ---- the Gen 4 transmit block of CL0, the compliance pattern word, RS-FEC symbol index --------------------------------------------------------------
+
+fn cl0_lane_port(st: AdapterState, tx_on: bool, ntx: usize) -> Port {
+    let mut p = g4_port();
+    for l in 0..3 {
+        p.lane[l].st = AdapterState::Training;
+    }
+    for l in 0..2 {
+        p.lane[l].st = st;
+        p.lane[l].tx_on = tx_on;
+    }
+    p.test_set("ntx", ntx as u64);
+    p
+}
+
+#[test]
+fn a_gen_4_lane_in_cl0_builds_the_block_only_in_cl0_or_cl0s_with_the_transmitter_on_and_lane_0_or_a_single_transmitter() {
+    // 4.2.1.3.2.2 / 4.3.2.6.4: the Logical Layer builds the RS-FEC block of the Link on Lane 0 (a Single-Lane Link's transmitter alone); a lane that is off or not in CL0 / CL0s builds none
+    for (st, tx_on, ntx, l, built) in [
+        (AdapterState::Cl0, true, 2usize, 0usize, true),
+        (AdapterState::Cl0s, true, 2, 0, true),
+        (AdapterState::Cld, true, 2, 0, false),
+        (AdapterState::Cl0, false, 2, 0, false),
+        (AdapterState::Cl0, true, 2, 1, false),
+        (AdapterState::Cl0, true, 1, 1, true),
+    ] {
+        let mut p = cl0_lane_port(st, tx_on, ntx);
+        p.t_now = 1_000_000;
+        p.test_refill4(l);
+        assert_eq!(!p.lane[l].tx4.q.is_empty() || !p.lane[0].tx4.q.is_empty(), built, "{st:?} tx_on {tx_on} ntx {ntx} lane {l}");
+    }
+}
+
+#[test]
+fn a_cl0s_exit_block_follows_the_de_skew_block_and_waits_for_its_instant() {
+    // 4.2.1.6.5.1.2: the CL0s_EXIT Ordered Sets are sent in a block after the De-skew Block, at the instant the exit flow set (`>=`)
+    for (sent, dt, taken) in [(true, 0i64, true), (true, -1, false), (false, 5, false), (false, 0, false)] {
+        let mut p = cl0_lane_port(AdapterState::Cl0, true, 2);
+        p.lane[0].deskew_sent = sent;
+        p.lane[1].deskew_sent = sent;
+        p.test_set("x0s_os", 2);
+        p.test_set("x0s_os_from", 50_000);
+        p.t_now = (50_000 + dt) as u64;
+        p.test_refill4(0);
+        assert_eq!(p.test_get("x0s_os") == 0, taken, "deskew_sent {sent} dt {dt}");
+    }
+}
+
+#[test]
+fn the_compliance_pattern_word_is_a_gen_4_set_at_gen_4_and_a_gen_2_3_unit_otherwise() {
+    // 4.1.2.5 Table 4-29 / compliance (SET_TX_COMPLIANCE): the pattern generator drives Gen 4 Sets at Gen 4 and 128-bit units at Gen 2 / Gen 3
+    for gn in [Gen::G3, Gen::G4] {
+        let mut p = if gn == Gen::G4 { g4_port() } else { lane_port(Gen::G3, AdapterState::Cl0, 0) };
+        p.gn = gn;
+        p.lane[0].comp = Some(usb4_ll::comp::PatGen::new(usb4_ll::comp::Pat::Prbs11, 0));
+        let mut reference = usb4_ll::comp::PatGen::new(usb4_ll::comp::Pat::Prbs11, 0);
+        let want = if gn == Gen::G4 { usb4_ll::gen4::pack_set(&reference.set4()) as u128 } else { reference.unit23() };
+        let w = if gn == Gen::G4 { p.test_step_lane4(0, Word::EI) } else { p.test_step_lane23(0, Word::EI) };
+        assert_eq!((w.kind, w.d), (Kind::Raw, want), "{gn:?}");
+    }
+}
+
+#[test]
+fn the_tsnos_inside_an_rs_fec_block_is_stamped_with_the_position_of_its_symbol() {
+    // 7.2.1: with RS-FEC the 12 Symbols of a block arrive together as 25 units; the Time Stamp Point of a TSNOS is the start of its Symbol: 2 units per Symbol before it
+    let tick = TICK_G23_PS;
+    let mut tx = usb4_ll::lane::LaneTx23::new(Gen::G3);
+    tx.start_fec();
+    for k in 0..12 {
+        if k == 5 {
+            tx.os(Os::Tsnos);
+        } else {
+            tx.data_sym(&[k as u8; 16]);
+        }
+    }
+    let words: Vec<Word> = tx.q.drain(..).collect();
+    assert_eq!(words.len(), 1 + 25, "START_RS_FEC and a block");
+    let mut p = lane_port(Gen::G3, AdapterState::Cl0, 0);
+    p.dec.en = [true, false];
+    p.rsfec = true;
+    p.lane[0].rx_on = true;
+    p.lane[0].tx_on = false;
+    let t0 = 1_000_000u64;
+    let mut last = 0;
+    for (i, w) in words.iter().enumerate() {
+        last = t0 + i as u64 * tick;
+        p.t_now = last;
+        p.test_step_lane23(0, *w);
+    }
+    assert_eq!(p.tsn_rx, 1, "one TSNOS decoded");
+    let ev = p.tsn_ev.last().unwrap();
+    assert_eq!(ev.first_bit_ps, last - 24 * tick + 2 * 5 * tick);
 }

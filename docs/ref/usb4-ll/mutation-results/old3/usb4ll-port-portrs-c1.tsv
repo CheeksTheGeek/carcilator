@@ -1,2 +1,0 @@
-port.rs:278#lit0m	port.rs	278	KILLED	cov boundary_core::the_time_scale_divides_only_timers_of_1_ms_and_above	lit 2-1	t_lane_params: 1 * MS,
-port.rs:356#logic1	port.rs	356	KILLED	cov boundary_clx23::the_cl0s_exit_initiator_leaves_slos1_on_the_second_ts2_and_keeps_it_ttxslos	logic &&	} else if a & lc::GEN3 != 0 && b & lc::GEN3 != 0 || cable_gen3 {

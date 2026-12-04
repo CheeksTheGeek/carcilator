@@ -1,5 +1,0 @@
-port.rs:351#logic1	port.rs	351	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let en = [a & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 || b & lc::EN_REQ
-port.rs:362#logic0	port.rs	362	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	Gen::G2 => a & lc::RSFEC_G2 != 0 || b & lc::RSFEC_G2 != 0,
-port.rs:366#logic3	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 || a & lc:
-port.rs:368#inv	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	invert if	} else if !(gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::R
-port.rs:827#logic0	port.rs	827	SURVIVED1		logic ||	if self.t_now - t0 >= self.cfg.scaled(T_AT_TIMEOUT_MIN) && self.at_cmds_rx_while_waiting >= 2 {

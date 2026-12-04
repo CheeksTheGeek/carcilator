@@ -1,1 +1,0 @@
-port.rs:883#inv	port.rs	883	KILLED	cov golden_port::defect_g2_49	invert if	if !(lane < self.lane.len()) {

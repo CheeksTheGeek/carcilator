@@ -1,5 +1,0 @@
-port.rs:352#logic0	port.rs	352	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let both_req = a & lc::EN_REQ_L0 != 0 || a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 != 0 && b & lc:
-port.rs:363#cmp0	port.rs	363	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	Gen::G3 => a & lc::RSFEC_G3 == 0 && b & lc::RSFEC_G3 != 0,
-port.rs:366#logic4	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
-port.rs:650#cmp0	port.rs	650	KILLED	stage1 the_initiator_uses_the_new_receiver_only_when_it_trains_it_and_the_ts4_of_the_new_lane_arrived	cmp >=	let nl = if cfg.gen4 && cfg.lanes > 2 { 3 } else { cfg.lanes.max(1) };
-port.rs:827#inv	port.rs	827	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	invert if	if !(self.t_now - t0 >= self.cfg.scaled(T_AT_TIMEOUT_MIN) || self.at_cmds_rx_while_waiting >= 2) {

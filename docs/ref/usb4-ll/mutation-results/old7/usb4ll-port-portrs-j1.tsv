@@ -1,1 +1,0 @@
-port.rs:796#cmp1	port.rs	796	KILLED	cov golden_port::defect_g4_9	cmp ==	if self.phase == Phase::Lanes || self.phase != Phase::P4 { self.gn.tick_ps() } else { TICK_G23_PS }

@@ -1,3 +1,0 @@
-port.rs:303#cmp0	port.rs	303	KILLED	stage1 gen4_single_lane_reaches_cl0	cmp <	if l <= self.lanes && !self.ll.lane_disable[l] && (l == 0 || !self.ll.lane_disable[0]) {
-port.rs:322#inv	port.rs	322	SURVIVED1		invert if	if !(self.asym3tx) {
-port.rs:352#cmp2	port.rs	352	KILLED	stage1 a_cl1_cl2_exit_is_answered_after_the_port_defined_warm_up_10_us_and_100_us a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp !=	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 == 0 && b & lc:

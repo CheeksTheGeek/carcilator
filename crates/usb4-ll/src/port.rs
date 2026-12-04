@@ -2403,6 +2403,15 @@ impl Port {
             "t_bond" => self.t_bond,
             "rx_buf0" => self.rx_buf[0].len() as u64,
             "ssc" => self.ssc as u64,
+            "tsn_req" => self.tsn_req.is_some() as u64,
+            "x0s_os" => self.x0s_os.map(|v| v as u64 + 1).unwrap_or(0),
+            "g4_lfps" => self.g4_lfps as u64,
+            "g4_lfps_t" => self.g4_lfps_t,
+            "g4_rx_on_at" => self.g4_rx_on_at.unwrap_or(0),
+            "g4_rx_lfps_end" => self.g4_rx_lfps_end.unwrap_or(0),
+            "ntx" => self.ntx as u64,
+            "nrx" => self.nrx as u64,
+            "clx_cross_slow" => self.clx_cross_slow.map(|c| c.0).unwrap_or(0),
             "fl1_req" => self.g4_flow[1].req_sent as u64,
             "fl1_done" => self.g4_flow[1].done_seen as u64,
             "fl1_complete" => self.g4_flow[1].complete as u64,
@@ -2442,6 +2451,14 @@ impl Port {
             "bonded" => self.bonded = v != 0,
             "t_bond" => self.t_bond = v,
             "ssc" => self.ssc = v != 0,
+            "g4_lfps" => self.g4_lfps = v as u8,
+            "x0s_os" => self.x0s_os = if v == 0 { None } else { Some(v as u8 - 1) },
+            "x0s_os_from" => self.x0s_os_from = v,
+            "g4_lfps_t" => self.g4_lfps_t = v,
+            "g4_lfps_hold" => self.g4_lfps_hold = v,
+            "g4_rx_on_at" => self.g4_rx_on_at = if v == 0 { None } else { Some(v) },
+            "ntx" => self.ntx = v as usize,
+            "nrx" => self.nrx = v as usize,
             "fl0_req" => self.g4_flow[0].req_sent = v != 0,
             "fl0_done" => self.g4_flow[0].done_seen = v != 0,
             "fl0_complete" => self.g4_flow[0].complete = v != 0,
@@ -2566,6 +2583,41 @@ impl Port {
     #[doc(hidden)]
     pub fn test_on_rx4(&mut self, l: usize, it: Rx4) {
         self.on_rx4(l, it);
+    }
+
+    #[doc(hidden)]
+    pub fn test_refill23(&mut self, l: usize) {
+        self.refill23(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_handle_block(&mut self, syms: &[(u16, bool)]) {
+        self.handle_block(syms);
+    }
+
+    #[doc(hidden)]
+    pub fn test_set_sub4(&mut self, sub: u8) {
+        self.set_sub4(sub);
+    }
+
+    #[doc(hidden)]
+    pub fn test_step_lane23(&mut self, l: usize, w: Word) -> Word {
+        self.step_lane23(l, w)
+    }
+
+    #[doc(hidden)]
+    pub fn test_g4_lfps_step(&mut self, w: Word) -> Word {
+        self.g4_lfps_step(w)
+    }
+
+    #[doc(hidden)]
+    pub fn test_g4_to_cl0(&mut self, l: usize) {
+        self.g4_to_cl0(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_step_lane4(&mut self, l: usize, w: Word) -> Word {
+        self.step_lane4(l, w)
     }
 
     #[doc(hidden)]

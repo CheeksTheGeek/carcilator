@@ -64,7 +64,7 @@ def gen(rel):
     muts = []
     in_test = False
     for i, raw in enumerate(lines):
-        if raw.strip().startswith("#[cfg(test)]"):
+        if raw.strip().startswith("#[cfg(test)]") or "Test hooks (`#[doc(hidden)]`)" in raw:
             in_test = True
         if in_test:
             continue

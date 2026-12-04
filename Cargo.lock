@@ -165,6 +165,13 @@ name = "lpddr6"
 version = "0.1.0"
 
 [[package]]
+name = "nvme"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "pcie-flit"
 version = "0.1.0"
 dependencies = [

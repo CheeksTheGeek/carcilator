@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "nvme"
+description = "Simulator-independent NVMe models: controller registers, queues, PRP / SGL, Admin and NVM command sets, a behavioural controller, a host driver and a driver-visible rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# `lim("name", v)` hooks of the checker can be shifted by the NVME_MUTATE environment variable (tools/nvme/mutate.sh)
+mutation = []

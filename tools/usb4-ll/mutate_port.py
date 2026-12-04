@@ -15,9 +15,9 @@ Each mutant is built in a private copy of the tree (one per worker) and tested i
 (not counted); SURVIVED: every test passed. Every test binary runs under `prlimit --as=8589934592 -- timeout 1200` (cargo runner).
 
   tools/usb4-ll/mutate_port.py --out out.tsv [--workers 6] [--list] [--files port/train.rs ...]
-Environment: CARGO_TARGET_DIR (prefix, one directory per worker is appended), TMPDIR, MUT_CORES (e.g. "1-2,3-4").
+Environment: CARGO_TARGET_DIR (prefix, one directory per worker is appended), TMPDIR, MUT_CORES (e.g. "1-2,3-4"), MUT_RUNNER (the test-binary runner; default the prlimit / timeout wrapper; a runner that stops at the first failing test makes a kill cheap).
 """
-import argparse, os, re, subprocess, sys, threading, time
+import argparse, json, os, re, subprocess, sys, threading, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 PKG = "usb4-ll"
@@ -29,12 +29,12 @@ STAGE1 = {
     "port/rec.rs": ["boundary_port", "neg_rec", "neg_rec2"],
     "port/clx4.rs": ["boundary_port", "boundary_clx23", "clx4_lp", "neg_clx4b", "neg_clx4", "clx_inflight"],
     # the Port core (Lane Initialization, the Gen 2 / Gen 3 and Gen 4 lane machines, bonding, the sideband glue)
-    "port.rs": ["init", "gen4_init", "boundary_init", "boundary_g23", "boundary_g4", "boundary_g4b", "boundary_order", "boundary_extra", "boundary_port", "clean", "iface", "reconnect"],
+    "port.rs": ["boundary_core", "init", "gen4_init", "boundary_init", "boundary_g23", "boundary_g4", "boundary_g4b", "boundary_order", "boundary_extra", "boundary_port", "clean", "iface", "reconnect"],
     "port/clx.rs": ["boundary_clx23", "clx23", "neg_clx", "clx_cross", "neg_clx_cross", "clx_inflight"],
 }
 # Stage 2 runs every test binary that instantiates a Port, without the Re-timer suites (the codec known answers, the synthetic checker boundary tests and the Re-timer
 # suites cannot see a Port timer that no other test sees); `--full` runs the whole suite.
-STAGE2 = ["init", "gen4_init", "clean", "clx23", "iface", "clx4_lp", "asym", "skew_rx", "neg", "neg_clx", "neg_clx4", "neg_clx4b", "neg_rec", "neg_rec2", "neg_comp",
+STAGE2 = ["boundary_core", "init", "gen4_init", "clean", "clx23", "iface", "clx4_lp", "asym", "skew_rx", "neg", "neg_clx", "neg_clx4", "neg_clx4b", "neg_rec", "neg_rec2", "neg_comp",
           "neg_train", "neg_asym", "neg_rxc", "boundary_train", "boundary_port", "clx_cross", "neg_clx_cross", "clx_inflight", "tsnos", "neg_tsnos", "reconnect", "boundary_clx23"]
 CMP = re.compile(r"(<=|>=|==|!=| < | > )")
 TWIN = {"<=": "<", ">=": ">", "==": "!=", "!=": "==", " < ": " <= ", " > ": " >= "}
@@ -124,6 +124,12 @@ def main():
     ap.add_argument("--full", action="store_true", help="stage 2 runs the whole suite (default: every test binary that instantiates a Port)")
     ap.add_argument("--resume", help="a previous out.tsv: skip its KILLED / CFAIL rows (rerun the rest: SURVIVED, TIMEOUT and never run)")
     ap.add_argument("--new-only", help="a previous out.tsv: skip every mutant that has a row in it (run only what it never ran)")
+    ap.add_argument("--cov", help="cov.json of tools/usb4-ll/cov_map.py: a mutant runs only the tests that execute its line (the others cannot see it); a line no test executes is reported UNCOVERED")
+    ap.add_argument("--max-sec", type=float, default=0, help="with --cov: run only the covering tests that took at most this many seconds in cov_map.py (a mutant that survives them is reported SURVIVED-FAST)")
+    ap.add_argument("--exclude", default="", help="with --cov: regex of test names that do not run")
+    ap.add_argument("--also", default="", help="with --max-sec: regex of test names that run although they are slower")
+    ap.add_argument("--defects", action="store_true", help="with --cov: run only the golden_port `defect_*` tests of the defects the mutated line names (`fault::NAME`)")
+    ap.add_argument("--min-sec", type=float, default=0, help="with --cov: run only the covering tests that took more than this many seconds (the second half of a --max-sec run)")
     ap.add_argument("--shard", help="K/N: run every N-th mutant starting at K (0-based), so that N processes on disjoint cores split one file")
     ap.add_argument("--only", help="a previous out.tsv: rerun only its SURVIVED / SURVIVED1 / TIMEOUT rows")
     a = ap.parse_args()
@@ -131,7 +137,7 @@ def main():
     for f in a.files:
         allm += gen(f)
     if a.only:
-        keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[3:4] in (["SURVIVED"], ["TIMEOUT"], ["SURVIVED1"])}
+        keep = {l.split("\t")[0] for l in open(a.only) if l.rstrip("\n").split("\t")[3:4] in (["SURVIVED"], ["TIMEOUT"], ["SURVIVED1"], ["SURVIVED-FAST"], ["UNCOVERED"])}
         allm = [m for m in allm if m[0] in keep]
     if a.new_only:
         seen = {l.split("\t")[0] for l in open(a.new_only)}
@@ -153,12 +159,24 @@ def main():
     tag = os.path.splitext(os.path.basename(a.out))[0] + "-"
     lock, qlock, q = threading.Lock(), threading.Lock(), list(allm)
     outf = open(a.out, "w")
+    cov = json.load(open(a.cov)) if a.cov else None
+
+    def plan(rel, line):
+        """{test binary: [test names]} of the tests that execute `rel:line`, or None when no test does."""
+        ids = cov["cover"].get(SRC + rel, {}).get(str(line))
+        if not ids:
+            return None
+        by = {}
+        for i in ids:
+            b, n, _ = cov["tests"][i]
+            by.setdefault(b, []).append(n)
+        return by
 
     def worker(w):
         d = os.path.join(scratch, f"w{tag}{w}")
         subprocess.run(["rsync", "-a", "--delete", "--exclude=.git", "--exclude=target", ROOT + "/", d + "/"], check=True)
         env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{tag}{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1",
-                   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="prlimit --as=8589934592 -- timeout 1200")
+                   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=os.environ.get("MUT_RUNNER", "prlimit --as=8589934592 -- timeout 1200"))
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
         base = ["taskset", "-c", core, "cargo", "test", "--release", "-j2", "-p", PKG]
@@ -176,6 +194,57 @@ def main():
             open(fp, "w").write("\n".join(lines))
             try:
                 st, k = "SURVIVED", ""
+                if cov:
+                    pl = plan(rel, li + 1)
+                    if pl is None:
+                        st, k = "UNCOVERED", "no test executes this line"
+                    else:
+                        # build only the covering binaries, then run the covering tests one by one, fastest first, and stop at the first failure
+                        ts = sorted(((cov["tests"][i][2], cov["tests"][i][0], cov["tests"][i][1]) for i in cov["cover"][SRC + rel][str(li + 1)]))
+                        if a.max_sec:
+                            ts = [x for x in ts if x[0] <= a.max_sec or (a.also and re.search(a.also, x[2]))]
+                        if a.exclude:
+                            ts = [x for x in ts if not re.search(a.exclude, x[2])]
+                        if a.defects:
+                            consts = dict(re.findall(r"pub const ([A-Z0-9_]+): u32 = (\d+);", open(os.path.join(d, SRC, "port.rs")).read().split("pub mod fault {")[1].split("\n}\n")[0]))
+                            ids = {consts[t] for t in re.findall(r"fault::([A-Z0-9_]+)", new) if t in consts}
+                            ts = [x for x in ts if x[1] == "golden_port" and x[2].startswith("defect_") and x[2].rsplit("_", 1)[1] in ids]
+                        if a.min_sec:
+                            ts = [x for x in ts if x[0] > a.min_sec]
+                        # a test whose file names a defect constant that the mutated line tests runs first (the negative tests of that defect kill a flipped defect condition at once)
+                        toks = re.findall(r"fault::([A-Z0-9_]+)", new)
+                        if True:
+                            def rel_first(x):
+                                src = open(os.path.join(d, "crates/usb4-ll/tests", x[1] + ".rs")).read() if os.path.exists(os.path.join(d, "crates/usb4-ll/tests", x[1] + ".rs")) else ""
+                                return (0 if x[1] == "golden_port" or any(("fault::" + t) in src or (t in src) for t in toks) else 1, x[0])
+                            ts = sorted(ts, key=rel_first)
+                        build = list(base) + ["--no-run", "--message-format=json"]
+                        for b in sorted({x[1] for x in ts}):
+                            build += ["--lib"] if b == "usb4_ll" else ["--test", b]
+                        rc, out, to = run(build, d, env, 3600) if ts else (0, "", False)
+                        exe = {}
+                        for ln in out.splitlines():
+                            if ln.startswith("{"):
+                                try:
+                                    jj = json.loads(ln)
+                                except ValueError:
+                                    continue
+                                if jj.get("reason") == "compiler-artifact" and jj.get("executable") and jj.get("profile", {}).get("test"):
+                                    exe[jj["target"]["name"]] = jj["executable"]
+                        if not ts:
+                            st, k = ("SURVIVED-FAST" if a.max_sec else "SURVIVED"), "0 covering tests in range"
+                        elif rc != 0 or not exe:
+                            st, k = "CFAIL", ""
+                        else:
+                            st, k = ("SURVIVED-FAST" if a.max_sec else "SURVIVED"), f"{len(ts)} covering tests"
+                            for dur, b, n in ts:
+                                rc, out, to = run(["taskset", "-c", core, "prlimit", "--as=8589934592", "--", "timeout", "900", exe[b], "--exact", n, "--test-threads=1"], os.path.join(d, "crates/usb4-ll"), env, 1000)
+                                if rc != 0 or to:
+                                    st, k = "KILLED", f"cov {b}::{n}" + (" (timeout / cap)" if to or rc == 124 else "")
+                                    break
+                    with lock:
+                        outf.write("\t".join([mid, rel, str(li + 1), st, k, kind, new.strip()[:100]]) + "\n"); outf.flush()
+                    continue
                 s2 = base if a.full else base + sum([["--test", t] for t in STAGE2], [])
                 for stage, cmd in (("1", base + sum([["--test", t] for t in STAGE1[rel]], [])), ("2", s2)):
                     if stage == "2" and a.stage1_only:

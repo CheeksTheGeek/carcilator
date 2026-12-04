@@ -1,0 +1,5 @@
+port.rs:352#logic1	port.rs	352	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 || b & lc::EN_REQ_L0 != 0 && b & lc:
+port.rs:363#cmp1	port.rs	363	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	Gen::G3 => a & lc::RSFEC_G3 != 0 && b & lc::RSFEC_G3 == 0,
+port.rs:368#cmp0	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp ==	} else if gn != Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:650#logic0	port.rs	650	SURVIVED1		logic &&	let nl = if cfg.gen4 || cfg.lanes >= 2 { 3 } else { cfg.lanes.max(1) };
+port.rs:838#cmp0	port.rs	838	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	cmp ==	if stx & 1 != 1 {

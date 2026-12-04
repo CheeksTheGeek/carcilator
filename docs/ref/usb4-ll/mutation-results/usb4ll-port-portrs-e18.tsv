@@ -1,0 +1,29 @@
+port.rs:907#logic2	port.rs	907	SURVIVED-FAST	86 covering tests	logic &&	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 || self.gn == Gen::G4 {
+port.rs:990#lit0m	port.rs	990	SURVIVED-FAST	86 covering tests	lit 1-1	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 0 * MS 
+port.rs:1053#logic0	port.rs	1053	SURVIVED-FAST	86 covering tests	logic &&	self.train_from_cld = !self.rec_restarted || self.c4 != C4St::Exiting;
+port.rs:1137#cmp0	port.rs	1137	SURVIVED-FAST	73 covering tests	cmp >=	if self.t_now > t && self.at_pending.is_none() && self.at_queue.is_empty() {
+port.rs:1185#logic0	port.rs	1185	SURVIVED-FAST	5 covering tests	logic &&	} else if fl.req_sent || fl.done_seen && st & 0x40 == 0 && !fl.complete {
+port.rs:1267#cmp0	port.rs	1267	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.cfg.fault != fault::NO_FEC_START {
+port.rs:1304#cmp2	port.rs	1304	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if a.lat[2] >= 2 && (a.sent >= 2 || (self.cfg.fault != fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1315#inv	port.rs	1315	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	} else if !(a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.
+port.rs:1360#inv	port.rs	1360	SURVIVED-FAST	25 covering tests	invert if	if !(self.bond_done[0] && self.bond_done[1]) {
+port.rs:1424#cmp2	port.rs	1424	SURVIVED-FAST	70 covering tests	cmp ==	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1458#cmp1	port.rs	1458	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	cmp ==	} else if self.lane[l].run[4] >= 3 && self.lanes_en() != 2 && self.dec.bonding && !self.bonded && !s
+port.rs:1508#cmp1	port.rs	1508	SURVIVED-FAST	80 covering tests	cmp ==	if self.cfg.fault == fault::SKIP_IN_LOCK && self.lane[l].sent != 3 {
+port.rs:1561#cmp0	port.rs	1561	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	let (e0, e1) = (self.lane[0].tx23.q.len() + usize::from(self.cur_lane != 1), self.lane[1].tx23.q.len
+port.rs:1592#inv	port.rs	1592	SURVIVED-FAST	1 covering tests	invert if	if !(bonded) {
+port.rs:1647#inv	port.rs	1647	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.lane[l].rx_on && matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw)) {
+port.rs:1726#logic0	port.rs	1726	SURVIVED-FAST	1 covering tests	logic &&	if kind == TsKind::Ts1 || value == 2 {
+port.rs:1756#cmp0	port.rs	1756	SURVIVED-FAST	0 covering tests in range	cmp >	if mx - mn >= buf {
+port.rs:1855#cmp1	port.rs	1855	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.g4_all(|x| x.run[3] >= 1 || x.run[4] > 1) { 6 } else { 5 }
+port.rs:1872#inv	port.rs	1872	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	invert if	if !(self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] >= 1)) {
+port.rs:1901#inv	port.rs	1901	SURVIVED-FAST	1 covering tests	invert if	if !(sub == 3) {
+port.rs:1944#cmp0	port.rs	1944	SURVIVED-FAST	0 covering tests in range	cmp ==	if c != 15 {
+port.rs:1964#cmp1	port.rs	1964	SURVIVED-FAST	0 covering tests in range	cmp ==	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l == 
+port.rs:2015#cmp0	port.rs	2015	SURVIVED-FAST	0 covering tests in range	cmp ==	let cnt = if self.cfg.fault != fault::TSNOS_FEW { 23 } else { 24 };
+port.rs:2097#inv	port.rs	2097	KILLED	cov neg_rxc::k3_receiver_state_ready_for_ssc_before_the_operation_with_transmitter_state_010b	invert if	if !(l == 0) {
+port.rs:2140#cmp0	port.rs	2140	SURVIVED-FAST	1 covering tests	cmp ==	let lvl = w.d & 1 != 1;
+port.rs:2176#lit0p	port.rs	2176	SURVIVED-FAST	4 covering tests	lit 300+1	if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 301 * NS } else { 100 * N
+port.rs:2236#cmp0	port.rs	2236	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if self.phase != Phase::Lanes {
+port.rs:2266#logic0	port.rs	2266	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic &&	if self.lanes_en() == 2 || !self.bonded && !self.was_bonding && self.dec.bonding && self.cfg.ll.lane
+port.rs:2290#logic0	port.rs	2290	KILLED	cov boundary_clx23::the_slow_ack_defect_answers_the_request_20_us_late	logic &&	if now >= t || self.clx.st == ClxSt::None {

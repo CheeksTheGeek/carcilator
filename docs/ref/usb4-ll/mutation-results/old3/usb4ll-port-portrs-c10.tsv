@@ -1,0 +1,1 @@
+port.rs:352#logic2	port.rs	352	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let both_req = a & lc::EN_REQ_L0 != 0 && a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ_L0 != 0 || b & lc:

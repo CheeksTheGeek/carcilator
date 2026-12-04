@@ -1,0 +1,10 @@
+port.rs:862#cmp0	port.rs	862	UNCOVERED	no test executes this line	cmp ==	} else if stx & 1 != 0 {
+port.rs:948#inv	port.rs	948	SURVIVED-FAST	48 covering tests	invert if	if !(d.asym == 2) {
+port.rs:1203#cmp1	port.rs	1203	SURVIVED-FAST	48 covering tests	cmp >=	if self.resume_bond && self.resume_bond_dl != 0 && self.t_now > self.resume_bond_dl {
+port.rs:1370#inv	port.rs	1370	SURVIVED-FAST	40 covering tests	invert if	if !(self.cfg.dfp) {
+port.rs:1505#cmp0	port.rs	1505	SURVIVED-FAST	40 covering tests	cmp ==	if self.lane[l].t_first_slos != 0 {
+port.rs:1755#lit0p	port.rs	1755	SURVIVED-FAST	8 covering tests	lit 20+1	let buf = if self.cfg.fault == fault::DESKEW_SMALL { 21 * NS } else { self.cfg.deskew_buf_ps };
+port.rs:1901#inv	port.rs	1901	SURVIVED-FAST	8 covering tests	invert if	if !(sub == 3) {
+port.rs:2078#cmp0	port.rs	2078	SURVIVED-FAST	8 covering tests	cmp ==	if self.asym != 0 {
+port.rs:2121#inv	port.rs	2121	SURVIVED-FAST	8 covering tests	invert if	if !(self.c4 == C4St::X0sInit) {
+port.rs:2297#cmp0	port.rs	2297	SURVIVED-FAST	0 covering tests in range	cmp >=	if now > t && matches!(self.clx.st, ClxSt::Req(_)) {

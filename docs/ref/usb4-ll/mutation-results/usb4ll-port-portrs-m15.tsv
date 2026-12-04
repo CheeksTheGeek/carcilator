@@ -1,0 +1,10 @@
+port.rs:916#logic1	port.rs	916	SURVIVED-FAST	0 covering tests in range	logic &&	if data.len() >= 5 && data[0] == 12 || data[1] == 3 {
+port.rs:1046#logic0	port.rs	1046	SURVIVED-FAST	0 covering tests in range	logic &&	if self.dec.en[1] || self.lane.len() > 1 { 2 } else { 1 }
+port.rs:1327#cmp0	port.rs	1327	SURVIVED-FAST	0 covering tests in range	cmp >=	if a.lat[3] > 2 {
+port.rs:1424#logic0	port.rs	1424	SURVIVED-FAST	0 covering tests in range	logic &&	let partner_in_cl0 = a.lat[5] >= 2 || (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1726#cmp1	port.rs	1726	SURVIVED-FAST	0 covering tests in range	cmp ==	if kind == TsKind::Ts1 && value != 2 {
+port.rs:1855#cmp1	port.rs	1855	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.g4_all(|x| x.run[3] >= 1 || x.run[4] > 1) { 6 } else { 5 }
+port.rs:1948#cmp1	port.rs	1948	SURVIVED-FAST	0 covering tests in range	cmp >=	if l + 1 == n && self.ssc && self.t_now > self.ssc_on_t + dwell && c < 15 {
+port.rs:2085#inv	port.rs	2085	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.cfg.dfp && !self.rec_restarted && self.c4 != C4St::X0sInit) {
+port.rs:2152#lit0m	port.rs	2152	SURVIVED-FAST	0 covering tests in range	lit 20-1	self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 19 * NS);
+port.rs:2315#cmp0	port.rs	2315	SURVIVED-FAST	0 covering tests in range	cmp ==	if matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | ClxSt

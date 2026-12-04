@@ -1,0 +1,9 @@
+port.rs:840#inv	port.rs	840	SURVIVED-FAST	48 covering tests	invert if	if !(self.at_pending.is_some()) {
+port.rs:939#inv	port.rs	939	SURVIVED-FAST	48 covering tests	invert if	if !(d.en[0]) {
+port.rs:1118#logic0	port.rs	1118	SURVIVED-FAST	40 covering tests	logic &&	if data.len() >= 6 || data[0] == 13 && data[1] == 4 {
+port.rs:1338#cmp0	port.rs	1338	SURVIVED-FAST	16 covering tests	cmp >=	if slos_run > 2 {
+port.rs:1433#cmp0	port.rs	1433	UNCOVERED	no test executes this line	cmp ==	if self.lane[l].st != AdapterState::Cl0 {
+port.rs:1726#inv	port.rs	1726	SURVIVED-FAST	8 covering tests	invert if	if !(kind == TsKind::Ts1 && value == 2) {
+port.rs:1877#cmp2	port.rs	1877	SURVIVED-FAST	8 covering tests	cmp >=	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] > 1 || x.run[4] >= 1
+port.rs:1964#logic1	port.rs	1964	SURVIVED-FAST	8 covering tests	logic &&	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on || (l == 
+port.rs:2106#logic0	port.rs	2106	SURVIVED-FAST	8 covering tests	logic ||	if self.c4 != C4St::X0sResp && self.x0s.rmask & (1 << k) != 0 {

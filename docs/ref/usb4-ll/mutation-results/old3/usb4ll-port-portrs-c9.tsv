@@ -1,0 +1,5 @@
+port.rs:351#logic0	port.rs	351	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let en = [a & lc::EN_REQ_L0 != 0 || b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ
+port.rs:853#cmp0	port.rs	853	KILLED	cov clx23::cl1_entry_and_exit	cmp !=	if stx & 0x20 == 0 {
+port.rs:901#inv	port.rs	901	KILLED	cov neg_train::d2_gen_4_link_recovery_for_a_skew_within_the_tolerance	invert if	if !((els >> 4) & 3 == EltKind::Recovery as u8) {
+port.rs:916#inv	port.rs	916	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(data.len() >= 5 && data[0] == 12 && data[1] == 3) {
+port.rs:977#inv	port.rs	977	KILLED	cov neg_clx::l1_request_back_to_back	invert if	if !(now >= t) {

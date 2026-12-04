@@ -1,0 +1,10 @@
+port.rs:827#logic0	port.rs	827	SURVIVED-FAST	0 covering tests in range	logic ||	if self.t_now - t0 >= self.cfg.scaled(T_AT_TIMEOUT_MIN) && self.at_cmds_rx_while_waiting >= 2 {
+port.rs:945#inv	port.rs	945	SURVIVED-FAST	0 covering tests in range	invert if	if !(d.asym == 1) {
+port.rs:1120#logic0	port.rs	1120	SURVIVED-FAST	0 covering tests in range	logic &&	if txb & 0x80 != 0 || !self.lane[l].rx_locked {
+port.rs:1341#cmp0	port.rs	1341	SURVIVED-FAST	0 covering tests in range	cmp >=	} else if a.lat[5] > 2 && a.sent >= n_ts2 {
+port.rs:1453#cmp0	port.rs	1453	SURVIVED-FAST	0 covering tests in range	cmp >=	let two = self.lane[l].run[2] > 2;
+port.rs:1732#logic0	port.rs	1732	SURVIVED-FAST	0 covering tests in range	logic &&	if kind == TsKind::Ts3 || value == 6 {
+port.rs:1872#cmp2	port.rs	1872	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 || x.run[2] > 1) {
+port.rs:1964#cmp1	port.rs	1964	SURVIVED-FAST	0 covering tests in range	cmp ==	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l == 
+port.rs:2106#cmp0	port.rs	2106	SURVIVED-FAST	0 covering tests in range	cmp !=	if self.c4 == C4St::X0sResp || self.x0s.rmask & (1 << k) != 0 {
+port.rs:2176#lit0p	port.rs	2176	KILLED	cov golden_port::defect_g4_11	lit 300+1	if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 301 * NS } else { 100 * N

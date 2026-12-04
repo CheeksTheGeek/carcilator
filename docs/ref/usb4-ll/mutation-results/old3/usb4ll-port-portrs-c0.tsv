@@ -1,0 +1,2 @@
+port.rs:278#lit0p	port.rs	278	KILLED	cov boundary_core::the_time_scale_divides_only_timers_of_1_ms_and_above	lit 2+1	t_lane_params: 3 * MS,
+port.rs:356#logic0	port.rs	356	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if a & lc::GEN3 != 0 || b & lc::GEN3 != 0 && cable_gen3 {

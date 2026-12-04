@@ -1,0 +1,10 @@
+port.rs:907#logic0	port.rs	907	SURVIVED-FAST	0 covering tests in range	logic &&	if data.len() >= 2 || data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
+port.rs:996#cmp0	port.rs	996	SURVIVED-FAST	3 covering tests	cmp >=	let min_elapsed = now - self.t_phase2_done > self.cfg.scaled(T_LT_PHASE4_MIN) || self.cfg.fault == f
+port.rs:1304#cmp0	port.rs	1304	SURVIVED-FAST	2 covering tests	cmp >=	if a.lat[2] > 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1388#inv	port.rs	1388	SURVIVED-FAST	0 covering tests in range	invert if	} else if !(!matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec)) {
+port.rs:1636#cmp0	port.rs	1636	SURVIVED-FAST	0 covering tests in range	cmp ==	let g4 = self.gn != Gen::G4;
+port.rs:1823#logic0	port.rs	1823	SURVIVED-FAST	0 covering tests in range	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 || g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1932#inv	port.rs	1932	SURVIVED-FAST	0 covering tests in range	invert if	if !(l == 0) {
+port.rs:2078#inv	port.rs	2078	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.asym == 0) {
+port.rs:2141#logic0	port.rs	2141	SURVIVED-FAST	0 covering tests in range	logic &&	if lvl || !a.lfps_last {
+port.rs:2271#lit0p	port.rs	2271	SURVIVED-FAST	0 covering tests in range	lit 100+1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 101 * US {

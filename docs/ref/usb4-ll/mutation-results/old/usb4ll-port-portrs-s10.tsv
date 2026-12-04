@@ -1,0 +1,3 @@
+port.rs:307#inv	port.rs	307	KILLED	stage1 the_transmit_skew_fault_delays_lanes_1_and_2_by_33_ns_rounded_up_to_the_line_unit	invert if	if !(self.bonding) {
+port.rs:351#cmp3	port.rs	351	KILLED	stage1 a_slow_error_reaction_starts_the_recovery_200_us_after_the_error the_link_enters_the_lower_clx_state_of_the_two_and_the_adapters_follow the_receiver_state_needs_every_pam2_input_and_the_transmitter_state_of_the_operation	cmp !=	let en = [a & lc::EN_REQ_L0 != 0 && b & lc::EN_REQ_L0 != 0, a & lc::EN_REQ_L1 != 0 && b & lc::EN_REQ
+port.rs:353#logic0	port.rs	353	SURVIVED1		logic &&	let bonding = both_req || a & lc::BONDING != 0 && b & lc::BONDING != 0;

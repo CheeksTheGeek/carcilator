@@ -1,0 +1,1 @@
+port.rs:907#cmp3	port.rs	907	KILLED	cov gen4_init::gen4_two_lanes_reach_cl0	cmp ==	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn != Gen::G4 {

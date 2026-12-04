@@ -1,0 +1,1 @@
+port.rs:353#logic0	port.rs	353	KILLED	cov boundary_core::phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let bonding = both_req || a & lc::BONDING != 0 && b & lc::BONDING != 0;

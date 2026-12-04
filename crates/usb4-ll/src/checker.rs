@@ -1784,3 +1784,17 @@ impl Checker {
 fn lc_unused() -> u32 {
     lc::EN_REQ_L0
 }
+
+impl Checker {
+    /// Test hooks (`#[doc(hidden)]`) of `tests/boundary_tsn3.rs`: a Gen 2 / Gen 3 TSNOS on lane `l` of direction `d` at `t` (on a Symmetric Link when `symmetric`), and the periodic check.
+    #[doc(hidden)]
+    pub fn test_tsn3_item(&mut self, d: usize, l: usize, t: u64, symmetric: bool) {
+        self.l23[d][0].sym = symmetric;
+        self.tsn3_item(d, l, t);
+    }
+
+    #[doc(hidden)]
+    pub fn test_tsn3_tick(&mut self, t: u64) {
+        self.tsn3_tick(t);
+    }
+}

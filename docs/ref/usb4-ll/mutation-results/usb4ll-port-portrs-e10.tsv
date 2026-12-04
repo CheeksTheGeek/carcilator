@@ -1,0 +1,30 @@
+port.rs:878#inv	port.rs	878	UNCOVERED	no test executes this line	invert if	if !(!self.cfg.dfp || true) {
+port.rs:977#cmp0	port.rs	977	SURVIVED-FAST	86 covering tests	cmp >=	if now > t {
+port.rs:1009#cmp0	port.rs	1009	KILLED	cov clx23::cl1_entry_and_exit	cmp ==	if self.cfg.fault != fault::SKIP_READ12 {
+port.rs:1118#logic1	port.rs	1118	SURVIVED-FAST	73 covering tests	logic &&	if data.len() >= 6 && data[0] == 13 || data[1] == 4 {
+port.rs:1177#logic0	port.rs	1177	SURVIVED-FAST	5 covering tests	logic &&	if st & 0x80 != 0 || !fl.req_sent {
+port.rs:1208#logic0	port.rs	1208	KILLED	cov iface::single_lane_gen3	logic &&	let hold = self.resume_bond || !self.bonded;
+port.rs:1299#cmp1	port.rs	1299	SURVIVED-FAST	71 covering tests	cmp >=	if a.lat[0] >= 2 && (a.sent > 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1315#cmp4	port.rs	1315	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	cmp ==	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 || (self.cf
+port.rs:1338#cmp0	port.rs	1338	SURVIVED-FAST	25 covering tests	cmp >=	if slos_run > 2 {
+port.rs:1393#inv	port.rs	1393	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(matches!(it, Rx23::Os(Os::Deskew))) {
+port.rs:1451#cmp1	port.rs	1451	KILLED	cov clx23::cl0s_entry_and_exit	cmp ==	if self.lane[l].st == AdapterState::Cl0 && self.clx.x0s != 0 {
+port.rs:1494#inv	port.rs	1494	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	invert if	if !(self.clx.x0s != 0 && self.clx_x0s_refill(l)) {
+port.rs:1539#inv	port.rs	1539	KILLED	cov init::gen3_single_lane_trains_to_cl0	invert if	if !(self.was_bonding && !self.bonded) {
+port.rs:1585#cmp2	port.rs	1585	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	cmp ==	if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None && self.clx.x0s != 0 && (!bonded |
+port.rs:1629#logic0	port.rs	1629	KILLED	cov clx23::clx_exit_from_the_other_side_and_bonded	logic &&	|| self.lane[0].st == AdapterState::Cl0
+port.rs:1681#logic0	port.rs	1681	KILLED	cov init::gen2_trains_and_bonds	logic &&	if self.bonded || self.lanes_en() == 2 {
+port.rs:1735#logic0	port.rs	1735	SURVIVED-FAST	1 covering tests	logic &&	if kind == TsKind::Ts4 || value == 15 {
+port.rs:1823#cmp1	port.rs	1823	SURVIVED-FAST	0 covering tests in range	cmp ==	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 != syms[0]
+port.rs:1869#cmp1	port.rs	1869	SURVIVED-FAST	1 covering tests	cmp ==	let sent_ok = (0..self.n_lanes()).all(|l| self.lane[l].sent_ind >= need && self.lane[l].ts_indicatio
+port.rs:1882#cmp2	port.rs	1882	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] > 1) {
+port.rs:1932#cmp0	port.rs	1932	SURVIVED-FAST	0 covering tests in range	cmp ==	if l != 0 {
+port.rs:1948#logic2	port.rs	1948	SURVIVED-FAST	0 covering tests in range	logic &&	if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell || c < 15 {
+port.rs:1980#cmp0	port.rs	1980	SURVIVED-FAST	0 covering tests in range	cmp ==	let cnt = if self.cfg.fault != fault::X0S_OS_SHORT { 16 } else { 24 };
+port.rs:2085#logic0	port.rs	2085	SURVIVED-FAST	0 covering tests in range	logic &&	if self.cfg.dfp || !self.rec_restarted && self.c4 != C4St::X0sInit {
+port.rs:2121#inv	port.rs	2121	SURVIVED-FAST	4 covering tests	invert if	if !(self.c4 == C4St::X0sInit) {
+port.rs:2167#cmp0	port.rs	2167	SURVIVED-FAST	5 covering tests	cmp >=	let ready = a.lfps_rx_cycles > 1 && a.lfps_tx_cycles >= a.lfps_rx_at_detect + need;
+port.rs:2209#cmp1	port.rs	2209	SURVIVED-FAST	86 covering tests	cmp >=	if self.phase == Phase::Disconnecting && self.cfg.reconnect && t > self.sb.force_low_until {
+port.rs:2243#inv	port.rs	2243	KILLED	cov neg_tsnos::m1_gen3_tsnos_on_one_lane_of_a_symmetric_link	invert if	if !(self.tsn_next == 0) {
+port.rs:2271#lit0m	port.rs	2271	SURVIVED-FAST	80 covering tests	lit 100-1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 99 * US {
+port.rs:2315#inv	port.rs	2315	KILLED	cov neg_clx::l9_response_lfps	invert if	if !(matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | Clx

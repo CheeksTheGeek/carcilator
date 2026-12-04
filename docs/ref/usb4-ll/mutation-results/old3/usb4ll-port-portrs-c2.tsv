@@ -1,0 +1,1 @@
+port.rs:297#cmp0	port.rs	297	KILLED	cov boundary_core::the_time_scale_divides_only_timers_of_1_ms_and_above	cmp >=	if ps > MS { ps / self.tscale.max(1) } else { ps }

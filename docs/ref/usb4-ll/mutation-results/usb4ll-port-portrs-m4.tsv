@@ -1,0 +1,10 @@
+port.rs:840#inv	port.rs	840	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.at_pending.is_some()) {
+port.rs:948#cmp0	port.rs	948	SURVIVED-FAST	0 covering tests in range	cmp ==	if d.asym != 2 {
+port.rs:1137#cmp0	port.rs	1137	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.t_now > t && self.at_pending.is_none() && self.at_queue.is_empty() {
+port.rs:1366#cmp0	port.rs	1366	SURVIVED-FAST	0 covering tests in range	cmp ==	if self.resume_bond && self.resume_bond_dl != 0 {
+port.rs:1458#cmp0	port.rs	1458	SURVIVED-FAST	0 covering tests in range	cmp >=	} else if self.lane[l].run[4] > 3 && self.lanes_en() == 2 && self.dec.bonding && !self.bonded && !se
+port.rs:1732#inv	port.rs	1732	SURVIVED-FAST	0 covering tests in range	invert if	if !(kind == TsKind::Ts3 && value == 6) {
+port.rs:1877#cmp2	port.rs	1877	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] > 1 || x.run[4] >= 1
+port.rs:1964#logic0	port.rs	1964	SURVIVED-FAST	0 covering tests in range	logic &&	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) || self.lane[l].tx_on && (l == 
+port.rs:2106#cmp1	port.rs	2106	SURVIVED-FAST	0 covering tests in range	cmp !=	if self.c4 != C4St::X0sResp || self.x0s.rmask & (1 << k) == 0 {
+port.rs:2176#lit0m	port.rs	2176	KILLED	cov golden_port::defect_g4_11	lit 300-1	if self.t_now >= self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 299 * NS } else { 100 * N

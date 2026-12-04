@@ -1,0 +1,10 @@
+port.rs:907#cmp0	port.rs	907	SURVIVED-FAST	0 covering tests in range	cmp >=	if data.len() > 2 && data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
+port.rs:990#lit0m	port.rs	990	KILLED	cov golden_port::defect_g2_8	lit 1-1	if self.last_bcast == 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 0 * MS 
+port.rs:1299#cmp0	port.rs	1299	SURVIVED-FAST	2 covering tests	cmp >=	if a.lat[0] > 2 && (a.sent >= 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1381#logic0	port.rs	1381	SURVIVED-FAST	0 covering tests in range	logic ||	if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now && self.tsn_prev_rx == 0 {
+port.rs:1590#logic0	port.rs	1590	SURVIVED-FAST	0 covering tests in range	logic &&	let first = self.t_now + if self.rsfec || self.lane[0].tx23.fec { (q + 2 * idx) * tick } else { q * 
+port.rs:1823#cmp1	port.rs	1823	SURVIVED-FAST	0 covering tests in range	cmp ==	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 != syms[0]
+port.rs:1932#cmp0	port.rs	1932	SURVIVED-FAST	0 covering tests in range	cmp ==	if l != 0 {
+port.rs:2078#cmp0	port.rs	2078	SURVIVED-FAST	0 covering tests in range	cmp ==	if self.asym != 0 {
+port.rs:2121#inv	port.rs	2121	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.c4 == C4St::X0sInit) {
+port.rs:2271#cmp0	port.rs	2271	SURVIVED-FAST	0 covering tests in range	cmp >	if self.was_bonding && !self.bonded && self.t_now >= self.t_bond + 100 * US {

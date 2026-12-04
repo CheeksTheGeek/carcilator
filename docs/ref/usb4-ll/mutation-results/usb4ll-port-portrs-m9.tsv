@@ -1,0 +1,10 @@
+port.rs:883#cmp0	port.rs	883	SURVIVED-FAST	0 covering tests in range	cmp <	if lane <= self.lane.len() {
+port.rs:990#cmp1	port.rs	990	SURVIVED-FAST	3 covering tests	cmp >=	if self.last_bcast == 0 || now - self.last_bcast > if self.cfg.fault == fault::FAST_BCAST { 1 * MS }
+port.rs:1241#inv	port.rs	1241	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.bonded && self.dec.bonding) {
+port.rs:1381#cmp1	port.rs	1381	SURVIVED-FAST	0 covering tests in range	cmp ==	if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now || self.tsn_prev_rx != 0 {
+port.rs:1563#cmp0	port.rs	1563	SURVIVED-FAST	0 covering tests in range	cmp <	let (short, diff) = if e0 <= e1 { (0, e1 - e0) } else { (1, e0 - e1) };
+port.rs:1823#cmp0	port.rs	1823	SURVIVED-FAST	0 covering tests in range	cmp ==	let sets = syms.chunks(4).take_while(|g| g.len() != 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1901#inv	port.rs	1901	SURVIVED-FAST	0 covering tests in range	invert if	if !(sub == 3) {
+port.rs:1980#cmp0	port.rs	1980	SURVIVED-FAST	0 covering tests in range	cmp ==	let cnt = if self.cfg.fault != fault::X0S_OS_SHORT { 16 } else { 24 };
+port.rs:2121#cmp0	port.rs	2121	SURVIVED-FAST	0 covering tests in range	cmp ==	if self.c4 != C4St::X0sInit {
+port.rs:2245#cmp0	port.rs	2245	SURVIVED-FAST	0 covering tests in range	cmp >=	} else if self.t_now > self.tsn_next {

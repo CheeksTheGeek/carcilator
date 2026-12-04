@@ -1,0 +1,30 @@
+port.rs:901#cmp0	port.rs	901	SURVIVED-FAST	1 covering tests	cmp ==	if (els >> 4) & 3 != EltKind::Recovery as u8 {
+port.rs:990#cmp0	port.rs	990	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	cmp ==	if self.last_bcast != 0 || now - self.last_bcast >= if self.cfg.fault == fault::FAST_BCAST { 1 * MS 
+port.rs:1020#logic0	port.rs	1020	SURVIVED-FAST	86 covering tests	logic &&	if !self.cfg.dfp || !self.sb_hi_sent {
+port.rs:1120#logic0	port.rs	1120	SURVIVED-FAST	73 covering tests	logic &&	if txb & 0x80 != 0 || !self.lane[l].rx_locked {
+port.rs:1181#cmp1	port.rs	1181	SURVIVED-FAST	5 covering tests	cmp ==	} else if fl.req_sent && !fl.done_seen && st & 0x40 != 0 && st & 0x3F != 7 {
+port.rs:1221#inv	port.rs	1221	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	invert if	if !(self.train_t_enter == 0) {
+port.rs:1299#logic1	port.rs	1299	KILLED	cov neg_rtlane::gen_2_link_through_two_retimers	logic &&	if a.lat[0] >= 2 && (a.sent >= 2 || a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1315#logic2	port.rs	1315	KILLED	cov neg_train::d4_timeout_error_restarts_training_and_the_link_recovers	logic ||	} else if a.lat[4] >= 2 && a.sent >= n_ts1 && !(self.cfg.fault == fault::TRAIN_STALL_TS1 && (self.cf
+port.rs:1341#logic0	port.rs	1341	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	logic &&	} else if a.lat[5] >= 2 || a.sent >= n_ts2 {
+port.rs:1394#inv	port.rs	1394	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	invert if	if !(self.lanes_en() == 2 && !self.dsk_skip[l]) {
+port.rs:1452#cmp0	port.rs	1452	SURVIVED-FAST	71 covering tests	cmp >=	if self.lane[l].run[0] > 2 {
+port.rs:1497#logic1	port.rs	1497	KILLED	cov neg_clx::l1_request_back_to_back	logic &&	if self.clx.st != ClxSt::None && !matches!(self.clx.st, ClxSt::Low { .. }) || self.clx_refill23(l) {
+port.rs:1546#logic0	port.rs	1546	KILLED	cov boundary_clx23::a_cl0s_exit_burst_is_16_cycles_and_a_cl1_cl2_exit_burst_ends_16_cycles_after_the_partners_lfps_was_seen	logic &&	if bonded || !self.lane[0].deskew_sent {
+port.rs:1585#logic2	port.rs	1585	KILLED	cov init::gen3_single_lane_trains_to_cl0	logic &&	if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None || self.clx.x0s == 0 && (!bonded |
+port.rs:1631#cmp0	port.rs	1631	KILLED	cov neg_train::d2_a_receiver_that_cannot_hold_the_skew_the_specification_requires	cmp ==	&& self.clx.x0s != 0
+port.rs:1711#inv	port.rs	1711	SURVIVED-FAST	1 covering tests	invert if	if !(!body_ok) {
+port.rs:1745#inv	port.rs	1745	SURVIVED-FAST	0 covering tests in range	invert if	if !(n == 1) {
+port.rs:1823#logic2	port.rs	1823	SURVIVED-FAST	0 covering tests in range	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1872#cmp1	port.rs	1872	SURVIVED-FAST	1 covering tests	cmp >=	if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] > 1 || x.run[2] >= 1) {
+port.rs:1882#logic2	port.rs	1882	SURVIVED-FAST	0 covering tests in range	logic ||	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 && x.run[4] >= 1) {
+port.rs:1937#cmp0	port.rs	1937	SURVIVED-FAST	0 covering tests in range	cmp >=	if !self.ssc && self.t_now > self.ssc_t + 2 * US {
+port.rs:1950#cmp1	port.rs	1950	SURVIVED-FAST	0 covering tests in range	cmp ==	let nc = if self.cfg.fault == fault::G4_TS4_SKIP && c != 3 { 5 } else { c + 1 };
+port.rs:1999#inv	port.rs	1999	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.cfg.fault == fault::G4_NO_DESKEW) {
+port.rs:2096#cmp0	port.rs	2096	KILLED	cov neg_rxc::k4_a_port_that_runs_the_lfps_handshake_is_caught	cmp ==	if self.lane[l].st != AdapterState::Training && self.g4_lfps < 3 {
+port.rs:2129#inv	port.rs	2129	SURVIVED-FAST	4 covering tests	invert if	if !(self.lane[l].tx4.q.is_empty() && !matches!(self.c4, C4St::Entering { tx_sent: true, .. })) {
+port.rs:2168#cmp0	port.rs	2168	SURVIVED-FAST	5 covering tests	cmp ==	if ready && a.lfps_ticks % (2 * half) != 0 {
+port.rs:2209#inv	port.rs	2209	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	invert if	if !(self.phase == Phase::Disconnecting && self.cfg.reconnect && t >= self.sb.force_low_until) {
+port.rs:2251#cmp0	port.rs	2251	KILLED	cov neg_clx::l1_request_back_to_back	cmp !=	if self.gn == Gen::G4 {
+port.rs:2281#inv	port.rs	2281	KILLED	cov boundary_clx23::the_slow_off_defect_sends_the_first_cl_off_2_us_after_the_ack	invert if	if !(now >= t) {
+port.rs:2318#logic0	port.rs	2318	KILLED	cov boundary_port::the_training_error_timer_expires_at_exactly_its_time_and_not_from_cld	logic &&	if self.clx.x0s == 5 || now >= self.clx.x0s_t {

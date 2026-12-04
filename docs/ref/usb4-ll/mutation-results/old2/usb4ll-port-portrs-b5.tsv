@@ -1,0 +1,4 @@
+port.rs:354#logic1	port.rs	354	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	let gn = if a & lc::GEN4 != 0 && b & lc::GEN4 != 0 || cable_gen4 && both_req {
+port.rs:366#cmp1	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX == 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:368#cmp3	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if gn == Gen::G4 && cable_asym && a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:796#cmp1	port.rs	796	SURVIVED1		cmp ==	if self.phase == Phase::Lanes || self.phase != Phase::P4 { self.gn.tick_ps() } else { TICK_G23_PS }

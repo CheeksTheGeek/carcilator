@@ -2358,3 +2358,185 @@ impl Port {
         self.disconnects += 1;
     }
 }
+
+// ====================================================================================================================================================
+// Test hooks (`#[doc(hidden)]`): the boundary tests of `tests/boundary_core2.rs` put the Port in a state set from outside and read the state that no output shows.
+// ====================================================================================================================================================
+
+impl Port {
+    #[doc(hidden)]
+    pub fn test_get(&self, k: &str) -> u64 {
+        match k {
+            "bcast_tx" => self.bcast_tx as u64,
+            "bcast_rx" => self.bcast_rx as u64,
+            "last_bcast" => self.last_bcast,
+            "t_phase2_done" => self.t_phase2_done,
+            "lanes_started" => self.lanes_started as u64,
+            "at_cmds" => self.at_cmds_rx_while_waiting as u64,
+            "sb_hi_sent" => self.sb_hi_sent as u64,
+            "train_from_cld" => self.train_from_cld as u64,
+            "rec_restarted" => self.rec_restarted as u64,
+            "resume_bond" => self.resume_bond as u64,
+            "resume_bond_dl" => self.resume_bond_dl,
+            "tl_pause_at" => self.tl_pause_at,
+            "tsn_prev_rx" => self.tsn_prev_rx,
+            "at_pending" => self.at_pending.is_some() as u64,
+            "at_t0" => self.at_pending.as_ref().map(|p| p.2).unwrap_or(0),
+            "at_queue" => self.at_queue.len() as u64,
+            "p3_at" => self.p3_at.unwrap_or(0),
+            "peer_lc" => self.peer_lc.map(|v| v as u64 + 1).unwrap_or(0),
+            "poll_due0" => self.poll_due[0].unwrap_or(0),
+            "poll_due1" => self.poll_due[1].unwrap_or(0),
+            "t_p4_enter" => self.t_p4_enter,
+            "train_t_enter" => self.train_t_enter,
+            "tsn_next" => self.tsn_next,
+            "ssc_t" => self.ssc_t,
+            "ssc_on_t" => self.ssc_on_t,
+            "g4_out0" => self.g4_out[0] as u64,
+            "g4_out1" => self.g4_out[1] as u64,
+            "g4_out2" => self.g4_out[2] as u64,
+            "g4_out3" => self.g4_out[3] as u64,
+            "fl0_req" => self.g4_flow[0].req_sent as u64,
+            "fl0_done" => self.g4_flow[0].done_seen as u64,
+            "fl0_complete" => self.g4_flow[0].complete as u64,
+            "was_bonding" => self.was_bonding as u64,
+            "t_bond" => self.t_bond,
+            _ => panic!("test_get: unknown key {k}"),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn test_set(&mut self, k: &str, v: u64) {
+        match k {
+            "bcast_tx" => self.bcast_tx = v as u32,
+            "bcast_rx" => self.bcast_rx = v as u32,
+            "last_bcast" => self.last_bcast = v,
+            "t_phase2_done" => self.t_phase2_done = v,
+            "lanes_started" => self.lanes_started = v != 0,
+            "at_cmds" => self.at_cmds_rx_while_waiting = v as u32,
+            "sb_hi_sent" => self.sb_hi_sent = v != 0,
+            "train_from_cld" => self.train_from_cld = v != 0,
+            "rec_restarted" => self.rec_restarted = v != 0,
+            "resume_bond" => self.resume_bond = v != 0,
+            "resume_bond_dl" => self.resume_bond_dl = v,
+            "tl_pause_at" => self.tl_pause_at = v,
+            "tsn_prev_rx" => self.tsn_prev_rx = v,
+            "p3_at" => self.p3_at = if v == 0 { None } else { Some(v) },
+            "poll_due0" => self.poll_due[0] = if v == 0 { None } else { Some(v) },
+            "poll_due1" => self.poll_due[1] = if v == 0 { None } else { Some(v) },
+            "tsn_next" => self.tsn_next = v,
+            "ssc_t" => self.ssc_t = v,
+            "ssc_on_t" => self.ssc_on_t = v,
+            "g4_out0" => self.g4_out[0] = v as u8,
+            "g4_out1" => self.g4_out[1] = v as u8,
+            "g4_out2" => self.g4_out[2] = v as u8,
+            "g4_out3" => self.g4_out[3] = v as u8,
+            "was_bonding" => self.was_bonding = v != 0,
+            "bonded" => self.bonded = v != 0,
+            "t_bond" => self.t_bond = v,
+            "tx23_idle" => {}
+            _ => panic!("test_set: unknown key {k}"),
+        }
+    }
+
+    /// Queue an AT command of purpose 0 = ReadLc, 1 = PollTxffe(l), 2 = Gen4Write.
+    #[doc(hidden)]
+    pub fn test_send_at(&mut self, d: Vec<u8>, why: u8, l: u8) {
+        let p = match why {
+            0 => Purpose::ReadLc,
+            1 => Purpose::PollTxffe(l),
+            _ => Purpose::Gen4Write(0),
+        };
+        self.send_at(d, p);
+    }
+
+    #[doc(hidden)]
+    pub fn test_pump_at(&mut self) {
+        self.pump_at();
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_txn(&mut self, t: Txn) {
+        self.on_txn(t);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_lt(&mut self, lse: u8) {
+        self.on_lt(lse);
+    }
+
+    #[doc(hidden)]
+    pub fn test_after_reg_write(&mut self, data: &[u8]) {
+        self.after_reg_write(data, None);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_at_resp(&mut self, why: u8, l: u8, data: &[u8]) {
+        let p = match why {
+            0 => Purpose::ReadLc,
+            1 => Purpose::PollTxffe(l),
+            _ => Purpose::Gen4Write(0),
+        };
+        self.on_at_resp(p, data);
+    }
+
+    #[doc(hidden)]
+    pub fn test_finish_phase3(&mut self, peer: u32) {
+        self.finish_phase3(peer);
+    }
+
+    #[doc(hidden)]
+    pub fn test_step_init(&mut self) {
+        self.step_init(false);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_connect(&mut self) {
+        self.on_connect();
+    }
+
+    #[doc(hidden)]
+    pub fn test_lanes_en(&self) -> usize {
+        self.lanes_en()
+    }
+
+    #[doc(hidden)]
+    pub fn test_start_lanes(&mut self) {
+        self.start_lanes();
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_txffe_poll(&mut self, l: usize, data: &[u8]) {
+        self.on_txffe_poll(l, data);
+    }
+
+    #[doc(hidden)]
+    pub fn test_pump_polls(&mut self) {
+        self.pump_polls();
+    }
+
+    #[doc(hidden)]
+    pub fn test_g4_react(&mut self) {
+        self.g4_react();
+    }
+
+    #[doc(hidden)]
+    pub fn test_idle_bytes(&mut self, n: usize) -> Vec<u8> {
+        self.idle_bytes(n)
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_rx23(&mut self, l: usize, it: Rx23) {
+        self.on_rx23(l, it);
+    }
+
+    #[doc(hidden)]
+    pub fn test_enter_cl0_23(&mut self, l: usize) {
+        self.enter_cl0_23(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_eval23(&mut self, l: usize) {
+        self.eval23(l);
+    }
+}

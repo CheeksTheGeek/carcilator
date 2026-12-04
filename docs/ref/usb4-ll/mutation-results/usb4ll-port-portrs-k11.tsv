@@ -1,0 +1,21 @@
+port.rs:878#logic0	port.rs	878	UNCOVERED	no test executes this line	logic ||	if !self.cfg.dfp && true {
+port.rs:983#logic0	port.rs	983	SURVIVED-FAST	95 covering tests	logic &&	if !self.cfg.dfp || !self.sb_hi_sent {
+port.rs:1120#logic0	port.rs	1120	SURVIVED-FAST	79 covering tests	logic &&	if txb & 0x80 != 0 || !self.lane[l].rx_locked {
+port.rs:1177#logic0	port.rs	1177	KILLED	cov golden_port::clean_gen4	logic &&	if st & 0x80 != 0 || !fl.req_sent {
+port.rs:1241#inv	port.rs	1241	SURVIVED-FAST	33 covering tests	invert if	if !(self.bonded && self.dec.bonding) {
+port.rs:1341#cmp0	port.rs	1341	SURVIVED-FAST	28 covering tests	cmp >=	} else if a.lat[5] > 2 && a.sent >= n_ts2 {
+port.rs:1424#cmp2	port.rs	1424	SURVIVED-FAST	76 covering tests	cmp ==	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1592#inv	port.rs	1592	KILLED	cov golden_port::clean_gen2	invert if	if !(bonded) {
+port.rs:1732#cmp0	port.rs	1732	KILLED	cov golden_port::clean_gen4	cmp ==	if kind != TsKind::Ts3 && value == 6 {
+port.rs:1766#inv	port.rs	1766	KILLED	cov golden_port::clean_gen4	invert if	if !(std::mem::take(&mut self.rx_inject)) {
+port.rs:1849#logic0	port.rs	1849	KILLED	cov golden_port::clean_gen4	logic ||	if self.g4_all(|x| x.run[1] >= 1 && x.run[2] >= 1) { 2 } else { 1 }
+port.rs:1872#logic2	port.rs	1872	KILLED	cov golden_port::clean_gen4	logic ||	if self.sub4_ind() == 2 && sent_ok && self.g4_all(|x| x.run[5] >= 1 && x.run[2] >= 1) {
+port.rs:1898#cmp0	port.rs	1898	KILLED	cov golden_port::clean_gen4	cmp ==	if sub != 1 {
+port.rs:1937#logic0	port.rs	1937	KILLED	cov golden_port::clean_gen4	logic &&	if !self.ssc || self.t_now >= self.ssc_t + 2 * US {
+port.rs:1948#logic2	port.rs	1948	KILLED	cov golden_port::clean_gen4	logic &&	if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell || c < 15 {
+port.rs:1968#logic0	port.rs	1968	KILLED	cov golden_port::clean_gen4	logic &&	let unbond = self.asym_st == AsymSt::IUnbond || self.lane[0].deskew_sent;
+port.rs:2059#inv	port.rs	2059	KILLED	cov golden_port::clean_gen4	invert if	if !(deskew_all) {
+port.rs:2106#cmp0	port.rs	2106	SURVIVED-FAST	3 covering tests	cmp !=	if self.c4 == C4St::X0sResp || self.x0s.rmask & (1 << k) != 0 {
+port.rs:2140#cmp0	port.rs	2140	KILLED	cov golden_port::clean_gen4	cmp ==	let lvl = w.d & 1 != 1;
+port.rs:2197#cmp1	port.rs	2197	SURVIVED-FAST	11 covering tests	cmp <	let lvl = if self.cfg.fault == fault::G4_LFPS_DUTY { (t % (2 * half)) <= (2 * half) * 3 / 4 } else {
+port.rs:2318#cmp1	port.rs	2318	SURVIVED-FAST	86 covering tests	cmp >=	if self.clx.x0s == 5 && now > self.clx.x0s_t {

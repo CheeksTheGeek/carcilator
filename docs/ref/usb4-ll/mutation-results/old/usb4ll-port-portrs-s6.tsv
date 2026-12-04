@@ -1,0 +1,2 @@
+port.rs:303#logic1	port.rs	303	KILLED	stage1 gen4_single_lane_reaches_cl0	logic &&	if l < self.lanes && !self.ll.lane_disable[l] || (l == 0 || !self.ll.lane_disable[0]) {
+port.rs:331#inv	port.rs	331	SURVIVED1		invert if	if !(self.req_asym_rx) {

@@ -1,0 +1,10 @@
+port.rs:856#inv	port.rs	856	SURVIVED-FAST	0 covering tests in range	invert if	} else if !(stx & 1 == 1 && (stx >> 1) & 0xF == 0) {
+port.rs:983#inv	port.rs	983	SURVIVED-FAST	0 covering tests in range	invert if	if !(!self.cfg.dfp && !self.sb_hi_sent) {
+port.rs:1241#logic0	port.rs	1241	SURVIVED-FAST	0 covering tests in range	logic &&	if self.bonded || self.dec.bonding {
+port.rs:1381#cmp0	port.rs	1381	SURVIVED-FAST	0 covering tests in range	cmp <	if self.tsn_prev_rx + 2 * self.gn.tick_ps() <= self.t_now || self.tsn_prev_rx == 0 {
+port.rs:1525#cmp0	port.rs	1525	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.lane[l].lat[2] > 2 {
+port.rs:1756#cmp0	port.rs	1756	SURVIVED-FAST	0 covering tests in range	cmp >	if mx - mn >= buf {
+port.rs:1901#cmp0	port.rs	1901	SURVIVED-FAST	0 covering tests in range	cmp ==	if sub != 3 {
+port.rs:1977#cmp0	port.rs	1977	SURVIVED-FAST	0 covering tests in range	cmp ==	n_dist = if self.cfg.fault != fault::ASYM_LONE_DESKEW { nt } else { nt + 1 };
+port.rs:2113#inv	port.rs	2113	SURVIVED-FAST	0 covering tests in range	invert if	if !(l == self.x0s.rlane()) {
+port.rs:2237#cmp1	port.rs	2237	SURVIVED-FAST	0 covering tests in range	cmp !=	let n = if self.gn == Gen::G4 { self.n_lanes().max(self.ntx_v()).max(self.nrx_v()).max(if self.asym_

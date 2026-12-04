@@ -1,0 +1,6 @@
+port.rs:356#cmp1	port.rs	356	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	} else if a & lc::GEN3 != 0 && b & lc::GEN3 == 0 && cable_gen3 {
+port.rs:366#cmp4	port.rs	366	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	cmp !=	let asym = if gn == Gen::G4 && cable_asym && a & lc::ASYM3TX != 0 && b & lc::ASYM3RX != 0 && a & lc:
+port.rs:368#logic1	port.rs	368	KILLED	stage1 phase_3_decides_exactly_as_table_4_30_for_every_pair_of_link_configurations	logic &&	} else if gn == Gen::G4 && cable_asym || a & lc::ASYM3RX != 0 && b & lc::ASYM3TX != 0 && a & lc::REQ
+port.rs:806#logic0	port.rs	806	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	logic ||	self.sb.idle_level = self.cfg.dfp && self.cfg.fault == fault::UFP_EARLY_HIGH;
+port.rs:856#cmp1	port.rs	856	SURVIVED1		cmp ==	} else if stx & 1 == 1 && (stx >> 1) & 0xF != 0 {
+port.rs:907#cmp1	port.rs	907	KILLED	stage1 a_cl0s_exit_phase_is_taken_only_by_the_initiator_in_its_exit_and_restarts_the_lane_with_ts4	cmp !=	if data.len() >= 2 && data[1] & 0x80 == 0 && data[0] == 14 && self.gn == Gen::G4 {

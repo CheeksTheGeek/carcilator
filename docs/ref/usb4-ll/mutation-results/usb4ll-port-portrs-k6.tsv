@@ -1,0 +1,21 @@
+port.rs:856#cmp1	port.rs	856	SURVIVED-FAST	95 covering tests	cmp ==	} else if stx & 1 == 1 && (stx >> 1) & 0xF != 0 {
+port.rs:945#cmp0	port.rs	945	SURVIVED-FAST	95 covering tests	cmp ==	if d.asym != 1 {
+port.rs:1046#logic0	port.rs	1046	SURVIVED-FAST	95 covering tests	logic &&	if self.dec.en[1] || self.lane.len() > 1 { 2 } else { 1 }
+port.rs:1170#cmp0	port.rs	1170	KILLED	cov golden_port::clean_gen4	cmp ==	} else if req & 0x80 != 0 && out_tx & 0x40 != 0 {
+port.rs:1190#inv	port.rs	1190	KILLED	cov golden_port::clean_gen4	invert if	if !(changed) {
+port.rs:1322#cmp1	port.rs	1322	KILLED	cov golden_port::clean_gen2	cmp >=	} else if a.lat[5] >= 2 && a.sent > n_ts2 {
+port.rs:1381#cmp1	port.rs	1381	SURVIVED-FAST	6 covering tests	cmp ==	if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now || self.tsn_prev_rx != 0 {
+port.rs:1505#inv	port.rs	1505	SURVIVED-FAST	86 covering tests	invert if	if !(self.lane[l].t_first_slos == 0) {
+port.rs:1726#inv	port.rs	1726	SURVIVED-FAST	3 covering tests	invert if	if !(kind == TsKind::Ts1 && value == 2) {
+port.rs:1755#cmp0	port.rs	1755	SURVIVED-FAST	2 covering tests	cmp ==	let buf = if self.cfg.fault != fault::DESKEW_SMALL { 20 * NS } else { self.cfg.deskew_buf_ps };
+port.rs:1823#logic0	port.rs	1823	SURVIVED-FAST	1 covering tests	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 || g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1869#cmp0	port.rs	1869	KILLED	cov golden_port::clean_gen4	cmp >=	let sent_ok = (0..self.n_lanes()).all(|l| self.lane[l].sent_ind > need && self.lane[l].ts_indication
+port.rs:1882#cmp2	port.rs	1882	SURVIVED-FAST	2 covering tests	cmp >=	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] > 1) {
+port.rs:1922#inv	port.rs	1922	KILLED	cov golden_port::clean_gen4	invert if	if !(self.lane[l].ts_indication != ind) {
+port.rs:1948#cmp0	port.rs	1948	KILLED	cov golden_port::clean_gen4	cmp ==	if l + 1 != n && self.ssc && self.t_now >= self.ssc_on_t + dwell && c < 15 {
+port.rs:1964#logic2	port.rs	1964	KILLED	cov golden_port::clean_gen4	logic ||	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l == 
+port.rs:2012#inv	port.rs	2012	KILLED	cov golden_port::clean_gen4	invert if	if !(self.cfg.fault == fault::TSNOS_DELAY_BIG) {
+port.rs:2096#cmp1	port.rs	2096	KILLED	cov golden_port::clean_gen4	cmp <	if self.lane[l].st == AdapterState::Training && self.g4_lfps <= 3 {
+port.rs:2129#inv	port.rs	2129	KILLED	cov golden_port::clean_gen4	invert if	if !(self.lane[l].tx4.q.is_empty() && !matches!(self.c4, C4St::Entering { tx_sent: true, .. })) {
+port.rs:2176#cmp0	port.rs	2176	SURVIVED-FAST	7 covering tests	cmp >=	if self.t_now > self.g4_lfps_t + if self.cfg.fault == fault::G4_PREDATA { 300 * NS } else { 100 * NS
+port.rs:2271#lit0p	port.rs	2271	SURVIVED-FAST	86 covering tests	lit 100+1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 101 * US {

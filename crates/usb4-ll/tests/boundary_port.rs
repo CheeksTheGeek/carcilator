@@ -1263,3 +1263,52 @@ fn a_recovery_from_training_starts_only_at_gen_4_in_the_lanes_phase_when_none_ru
     p.a.test_start_recovery_from_training();
     assert_eq!(p.a.rec.unwrap().sent_q, sent, "a second start leaves the running recovery alone");
 }
+
+// ---- the Transport Layer hold-off of a Gen 4 CLx entry (`tl_busy_until`, `tl_tx`) ----------------------------------------------------------------------------
+
+fn tl_hold_pair() -> Pair {
+    let (mut a, mut b) = g4_cfgs(20);
+    for c in [&mut a, &mut b] {
+        c.ll.cl1_enable = true;
+        c.ll.cl0s_enable = true;
+    }
+    a.clx_delay = Some(18_282 * U);
+    let mut p = Pair::new(a, b);
+    assert!(p.run_until(up, 20 * MS), "{}", p.dump());
+    p
+}
+
+fn entry_time(p: &Pair) -> Option<u64> {
+    p.a.log.iter().find(|(_, m)| m.contains("entry: CL_OFF sent")).map(|(t, _)| *t)
+}
+
+#[test]
+fn a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it() {
+    let mut p = tl_hold_pair();
+    let t_enter = p.a.lane[0].t_enter;
+    let at = t_enter + 18_282 * U + 50 * U;
+    p.a.tl_busy_until = at;
+    assert!(p.run_until(|p| entry_time(p).is_some(), 4 * MS), "{}", p.dump());
+    assert_eq!(entry_time(&p).unwrap(), at, "the entry starts at the very unit the Transport Layer stops being busy, not before and not a unit after");
+}
+
+#[test]
+fn a_gen_4_clx_entry_does_not_start_while_transport_data_is_queued_after_a_busy_period() {
+    let mut p = tl_hold_pair();
+    let t_enter = p.a.lane[0].t_enter;
+    p.a.tl_busy_until = 1;
+    p.a.tl_tx.extend(std::iter::repeat_n(0x5Au8, 8_000_000));
+    let end = t_enter + 18_282 * U + 100 * US;
+    assert!(p.run_until(|p| p.a.t_now >= end, 4 * MS), "{}", p.dump());
+    assert!(!p.a.tl_tx.is_empty(), "the queue must outlast the window");
+    assert!(entry_time(&p).is_none(), "no entry with Transport Layer data queued");
+}
+
+#[test]
+fn a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set() {
+    let mut p = tl_hold_pair();
+    let t_enter = p.a.lane[0].t_enter;
+    p.a.tl_tx.extend(std::iter::repeat_n(0x5Au8, 8_000_000));
+    assert!(p.run_until(|p| entry_time(p).is_some(), 4 * MS), "{}", p.dump());
+    assert_eq!(entry_time(&p).unwrap(), t_enter + 18_282 * U, "the busy instant 0 means the Transport Layer is not in use: the entry starts one delay after CL0");
+}

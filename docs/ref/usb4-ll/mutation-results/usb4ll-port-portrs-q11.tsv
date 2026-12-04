@@ -1,0 +1,8 @@
+port.rs:1299#cmp0	port.rs	1299	KILLED	cov boundary_core2::lock1_ends_on_2_slos_received_2_sent_and_the_receiver_locked	cmp >=	if a.lat[0] > 2 && (a.sent >= 2 && a.rx_locked || self.cfg.fault == fault::LOCK_FAST) {
+port.rs:1388#inv	port.rs	1388	KILLED	cov boundary_core2::the_time_stamp_point_of_a_tsnos_is_the_first_of_back_to_back_ones	invert if	} else if !(!matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec)) {
+port.rs:1590#logic0	port.rs	1590	SURVIVED-FAST	0 covering tests in range	logic &&	let first = self.t_now + if self.rsfec || self.lane[0].tx23.fec { (q + 2 * idx) * tick } else { q * 
+port.rs:1823#logic0	port.rs	1823	SURVIVED-FAST	0 covering tests in range	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 || g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1947#lit0m	port.rs	1947	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	lit 500-1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 499 * NS } else { 3 * US };
+port.rs:2085#inv	port.rs	2085	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.cfg.dfp && !self.rec_restarted && self.c4 != C4St::X0sInit) {
+port.rs:2152#lit0m	port.rs	2152	SURVIVED-FAST	0 covering tests in range	lit 20-1	self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 19 * NS);
+port.rs:2323#inv	port.rs	2323	SURVIVED-FAST	0 covering tests in range	invert if	if !(now >= at) {

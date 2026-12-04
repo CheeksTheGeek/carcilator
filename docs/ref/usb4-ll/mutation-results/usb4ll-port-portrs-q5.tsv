@@ -1,0 +1,8 @@
+port.rs:983#inv	port.rs	983	SURVIVED-FAST	2 covering tests	invert if	if !(!self.cfg.dfp && !self.sb_hi_sent) {
+port.rs:1366#logic0	port.rs	1366	KILLED	cov boundary_core2::the_first_lane_of_a_resumed_link_in_cl0_sets_the_bonding_deadline_and_a_dfp_reports_it	logic &&	if self.resume_bond || self.resume_bond_dl == 0 {
+port.rs:1453#cmp0	port.rs	1453	KILLED	cov boundary_core2::in_cl0_two_slos_start_training_and_three_ts1_start_lane_bonding	cmp >=	let two = self.lane[l].run[2] > 2;
+port.rs:1755#cmp0	port.rs	1755	SURVIVED-FAST	0 covering tests in range	cmp ==	let buf = if self.cfg.fault != fault::DESKEW_SMALL { 20 * NS } else { self.cfg.deskew_buf_ps };
+port.rs:1901#cmp0	port.rs	1901	SURVIVED-FAST	1 covering tests	cmp ==	if sub != 3 {
+port.rs:1980#cmp0	port.rs	1980	SURVIVED-FAST	0 covering tests in range	cmp ==	let cnt = if self.cfg.fault != fault::X0S_OS_SHORT { 16 } else { 24 };
+port.rs:2121#cmp0	port.rs	2121	SURVIVED-FAST	0 covering tests in range	cmp ==	if self.c4 != C4St::X0sInit {
+port.rs:2271#lit0m	port.rs	2271	SURVIVED-FAST	1 covering tests	lit 100-1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 99 * US {

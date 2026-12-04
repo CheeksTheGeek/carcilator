@@ -2401,6 +2401,13 @@ impl Port {
             "fl0_complete" => self.g4_flow[0].complete as u64,
             "was_bonding" => self.was_bonding as u64,
             "t_bond" => self.t_bond,
+            "rx_buf0" => self.rx_buf[0].len() as u64,
+            "ssc" => self.ssc as u64,
+            "fl1_req" => self.g4_flow[1].req_sent as u64,
+            "fl1_done" => self.g4_flow[1].done_seen as u64,
+            "fl1_complete" => self.g4_flow[1].complete as u64,
+            "bond_done0" => self.bond_done[0] as u64,
+            "bond_done1" => self.bond_done[1] as u64,
             _ => panic!("test_get: unknown key {k}"),
         }
     }
@@ -2434,7 +2441,13 @@ impl Port {
             "was_bonding" => self.was_bonding = v != 0,
             "bonded" => self.bonded = v != 0,
             "t_bond" => self.t_bond = v,
-            "tx23_idle" => {}
+            "ssc" => self.ssc = v != 0,
+            "fl0_req" => self.g4_flow[0].req_sent = v != 0,
+            "fl0_done" => self.g4_flow[0].done_seen = v != 0,
+            "fl0_complete" => self.g4_flow[0].complete = v != 0,
+            "fl1_req" => self.g4_flow[1].req_sent = v != 0,
+            "fl1_done" => self.g4_flow[1].done_seen = v != 0,
+            "fl1_complete" => self.g4_flow[1].complete = v != 0,
             _ => panic!("test_set: unknown key {k}"),
         }
     }
@@ -2533,6 +2546,26 @@ impl Port {
     #[doc(hidden)]
     pub fn test_enter_cl0_23(&mut self, l: usize) {
         self.enter_cl0_23(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_eval4(&mut self) {
+        self.eval4();
+    }
+
+    #[doc(hidden)]
+    pub fn test_sub4_ind(&self) -> u8 {
+        self.sub4_ind()
+    }
+
+    #[doc(hidden)]
+    pub fn test_refill4(&mut self, l: usize) {
+        self.refill4(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_rx4(&mut self, l: usize, it: Rx4) {
+        self.on_rx4(l, it);
     }
 
     #[doc(hidden)]

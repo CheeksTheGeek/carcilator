@@ -1,0 +1,7 @@
+port.rs:1304#cmp0	port.rs	1304	KILLED	cov boundary_core2::lock2_ends_on_2_slos2_received_and_2_sent	cmp >=	if a.lat[2] > 2 && (a.sent >= 2 || (self.cfg.fault == fault::LOCK2_FAST && a.sent >= 1)) {
+port.rs:1424#cmp1	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	cmp >=	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1636#cmp0	port.rs	1636	SURVIVED-FAST	1 covering tests	cmp ==	let g4 = self.gn != Gen::G4;
+port.rs:1823#logic1	port.rs	1823	SURVIVED-FAST	0 covering tests in range	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 || s.0 == syms[0]
+port.rs:1948#cmp1	port.rs	1948	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp >=	if l + 1 == n && self.ssc && self.t_now > self.ssc_on_t + dwell && c < 15 {
+port.rs:2103#cmp0	port.rs	2103	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.t_now > at {
+port.rs:2156#cmp0	port.rs	2156	SURVIVED-FAST	0 covering tests in range	cmp <	if self.t_now <= self.g4_lfps_hold {

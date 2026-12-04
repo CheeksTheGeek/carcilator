@@ -1,0 +1,8 @@
+port.rs:1241#logic0	port.rs	1241	KILLED	cov boundary_core2::a_lane_that_leaves_cl0_for_training_of_a_bonded_link_holds_the_transport_layer_until_it_is_bonded_again	logic &&	if self.bonded || self.dec.bonding {
+port.rs:1381#cmp1	port.rs	1381	KILLED	cov boundary_core2::the_time_stamp_point_of_a_tsnos_is_the_first_of_back_to_back_ones	cmp ==	if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now || self.tsn_prev_rx != 0 {
+port.rs:1525#cmp0	port.rs	1525	SURVIVED-FAST	1 covering tests	cmp >=	if self.lane[l].lat[2] > 2 {
+port.rs:1823#cmp0	port.rs	1823	SURVIVED-FAST	0 covering tests in range	cmp ==	let sets = syms.chunks(4).take_while(|g| g.len() != 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1937#cmp0	port.rs	1937	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp >=	if !self.ssc && self.t_now > self.ssc_t + 2 * US {
+port.rs:2085#logic0	port.rs	2085	SURVIVED-FAST	0 covering tests in range	logic &&	if self.cfg.dfp || !self.rec_restarted && self.c4 != C4St::X0sInit {
+port.rs:2150#inv	port.rs	2150	SURVIVED-FAST	0 covering tests in range	invert if	} else if !(a.lfps_rx_seen && self.g4_rx_lfps_end.is_none()) {
+port.rs:2318#cmp1	port.rs	2318	SURVIVED-FAST	1 covering tests	cmp >=	if self.clx.x0s == 5 && now > self.clx.x0s_t {

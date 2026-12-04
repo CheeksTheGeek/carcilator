@@ -1,0 +1,7 @@
+port.rs:1313#cmp0	port.rs	1313	KILLED	cov boundary_core2::ts1_ends_on_2_ts1_received_and_16_sent_at_gen_3_32_at_gen_2	cmp >=	if a.lat[3] > 2 {
+port.rs:1424#cmp2	port.rs	1424	KILLED	cov boundary_core2::data_symbols_are_delivered_in_cl0_cl0s_or_when_the_partner_is_already_in_cl0	cmp ==	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1647#logic0	port.rs	1647	SURVIVED-FAST	1 covering tests	logic &&	if self.lane[l].rx_on || matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw) {
+port.rs:1823#logic2	port.rs	1823	SURVIVED-FAST	0 covering tests in range	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1948#cmp2	port.rs	1948	KILLED	cov boundary_core2::the_ts4_sequence_starts_ssc_2_us_after_its_start_and_counts_up_3_us_after_ssc_is_on	cmp <	if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell && c <= 15 {
+port.rs:2103#inv	port.rs	2103	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.t_now >= at) {
+port.rs:2167#cmp0	port.rs	2167	SURVIVED-FAST	0 covering tests in range	cmp >=	let ready = a.lfps_rx_cycles > 1 && a.lfps_tx_cycles >= a.lfps_rx_at_detect + need;

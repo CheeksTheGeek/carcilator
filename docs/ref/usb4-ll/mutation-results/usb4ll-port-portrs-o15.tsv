@@ -1,0 +1,9 @@
+port.rs:907#logic0	port.rs	907	SURVIVED-FAST	3 covering tests	logic &&	if data.len() >= 2 || data[1] & 0x80 != 0 && data[0] == 14 && self.gn == Gen::G4 {
+port.rs:997#cmp0	port.rs	997	KILLED	cov boundary_core2::the_broadcast_rt_is_sent_every_tlaneparams_but_not_below_250_us_and_phase_4_ends_on_its_three_conditions	cmp >=	if min_elapsed && self.bcast_tx > 2 && self.bcast_rx >= 1 && !self.lanes_started {
+port.rs:1313#cmp0	port.rs	1313	SURVIVED-FAST	1 covering tests	cmp >=	if a.lat[3] > 2 {
+port.rs:1424#cmp2	port.rs	1424	SURVIVED-FAST	0 covering tests in range	cmp ==	let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1647#logic0	port.rs	1647	SURVIVED-FAST	1 covering tests	logic &&	if self.lane[l].rx_on || matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw) {
+port.rs:1823#logic2	port.rs	1823	SURVIVED-FAST	0 covering tests in range	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0]
+port.rs:1948#cmp2	port.rs	1948	SURVIVED-FAST	0 covering tests in range	cmp <	if l + 1 == n && self.ssc && self.t_now >= self.ssc_on_t + dwell && c <= 15 {
+port.rs:2103#inv	port.rs	2103	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.t_now >= at) {
+port.rs:2167#cmp0	port.rs	2167	SURVIVED-FAST	0 covering tests in range	cmp >=	let ready = a.lfps_rx_cycles > 1 && a.lfps_tx_cycles >= a.lfps_rx_at_detect + need;

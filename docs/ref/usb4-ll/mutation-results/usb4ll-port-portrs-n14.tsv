@@ -6,3 +6,4 @@ port.rs:1636#cmp0	port.rs	1636	SURVIVED-FAST	48 covering tests	cmp ==	let g4 = s
 port.rs:1823#logic0	port.rs	1823	SURVIVED-FAST	8 covering tests	logic &&	let sets = syms.chunks(4).take_while(|g| g.len() == 4 || g[..3].iter().all(|s| s.1 && s.0 == syms[0]
 port.rs:1947#lit0m	port.rs	1947	SURVIVED-FAST	8 covering tests	lit 500-1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 499 * NS } else { 3 * US };
 port.rs:2085#inv	port.rs	2085	SURVIVED-FAST	8 covering tests	invert if	if !(self.cfg.dfp && !self.rec_restarted && self.c4 != C4St::X0sInit) {
+port.rs:2152#lit0m	port.rs	2152	SURVIVED-FAST	8 covering tests	lit 20-1	self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 19 * NS);

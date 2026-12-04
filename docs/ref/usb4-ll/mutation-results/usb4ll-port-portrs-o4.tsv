@@ -1,0 +1,10 @@
+port.rs:840#inv	port.rs	840	KILLED	cov boundary_core2::the_commands_received_while_an_at_command_waits_are_counted_and_the_response_ends_the_wait	invert if	if !(self.at_pending.is_some()) {
+port.rs:939#inv	port.rs	939	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	invert if	if !(d.en[0]) {
+port.rs:1118#logic0	port.rs	1118	KILLED	cov boundary_core2::the_txffe_poll_answer_locks_the_receiver_only_for_the_register_the_tx_active_bit_and_an_unlocked_receiver	logic &&	if data.len() >= 6 || data[0] == 13 && data[1] == 4 {
+port.rs:1338#cmp0	port.rs	1338	SURVIVED-FAST	0 covering tests in range	cmp >=	if slos_run > 2 {
+port.rs:1433#cmp0	port.rs	1433	UNCOVERED	no test executes this line	cmp ==	if self.lane[l].st != AdapterState::Cl0 {
+port.rs:1726#inv	port.rs	1726	SURVIVED-FAST	0 covering tests in range	invert if	if !(kind == TsKind::Ts1 && value == 2) {
+port.rs:1877#cmp3	port.rs	1877	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 || x.run[4] > 1
+port.rs:1967#cmp0	port.rs	1967	SURVIVED-FAST	0 covering tests in range	cmp >=	let os = if self.lane[0].deskew_sent && self.t_now > self.x0s_os_from { self.x0s_os.take() } else { 
+port.rs:2106#inv	port.rs	2106	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.c4 != C4St::X0sResp || self.x0s.rmask & (1 << k) != 0) {
+port.rs:2245#cmp0	port.rs	2245	SURVIVED-FAST	0 covering tests in range	cmp >=	} else if self.t_now > self.tsn_next {

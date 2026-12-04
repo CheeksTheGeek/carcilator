@@ -1,0 +1,8 @@
+port.rs:907#logic2	port.rs	907	SURVIVED-FAST	3 covering tests	logic &&	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 || self.gn == Gen::G4 {
+port.rs:1341#cmp0	port.rs	1341	KILLED	cov boundary_core2::ts2_ends_on_2_ts2_received_and_8_sent_at_gen_3_16_at_gen_2	cmp >=	} else if a.lat[5] > 2 && a.sent >= n_ts2 {
+port.rs:1433#inv	port.rs	1433	KILLED	cov boundary_core2::an_rs_fec_or_sync_error_in_cl0_restarts_training_in_no_other_state	invert if	if !(self.lane[l].st == AdapterState::Cl0) {
+port.rs:1732#logic0	port.rs	1732	KILLED	cov boundary_core2::a_training_sequence_marks_its_kind_and_the_indication_it_carries	logic &&	if kind == TsKind::Ts3 || value == 6 {
+port.rs:1877#logic3	port.rs	1877	KILLED	cov boundary_core2::the_gen_4_training_substates_follow_table_4_34_for_every_combination_of_what_both_lanes_received	logic ||	if self.sub4_ind() == 4 && sent_ok && self.g4_all(|x| x.run[6] >= 1 || x.run[3] >= 1 && x.run[4] >= 
+port.rs:1967#logic0	port.rs	1967	SURVIVED-FAST	0 covering tests in range	logic &&	let os = if self.lane[0].deskew_sent || self.t_now >= self.x0s_os_from { self.x0s_os.take() } else {
+port.rs:2113#cmp0	port.rs	2113	SURVIVED-FAST	0 covering tests in range	cmp ==	if l != self.x0s.rlane() {
+port.rs:2271#cmp0	port.rs	2271	SURVIVED-FAST	1 covering tests	cmp >	if self.was_bonding && !self.bonded && self.t_now >= self.t_bond + 100 * US {

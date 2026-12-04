@@ -1,0 +1,10 @@
+port.rs:878#inv	port.rs	878	KILLED	cov boundary_core2::an_lt_fall_takes_every_lane_to_cld_on_either_port_and_an_lt_resume_names_only_an_existing_lane	invert if	if !(!self.cfg.dfp || true) {
+port.rs:983#inv	port.rs	983	SURVIVED-FAST	2 covering tests	invert if	if !(!self.cfg.dfp && !self.sb_hi_sent) {
+port.rs:1241#inv	port.rs	1241	SURVIVED-FAST	0 covering tests in range	invert if	if !(self.bonded && self.dec.bonding) {
+port.rs:1381#logic0	port.rs	1381	SURVIVED-FAST	0 covering tests in range	logic ||	if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now && self.tsn_prev_rx == 0 {
+port.rs:1563#cmp0	port.rs	1563	SURVIVED-FAST	0 covering tests in range	cmp <	let (short, diff) = if e0 <= e1 { (0, e1 - e0) } else { (1, e0 - e1) };
+port.rs:1823#cmp1	port.rs	1823	SURVIVED-FAST	0 covering tests in range	cmp ==	let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 != syms[0]
+port.rs:1947#lit0p	port.rs	1947	SURVIVED-FAST	0 covering tests in range	lit 500+1	let dwell = if self.cfg.fault == fault::G4_SSC_EARLY { 501 * NS } else { 3 * US };
+port.rs:2085#logic1	port.rs	2085	SURVIVED-FAST	0 covering tests in range	logic &&	if self.cfg.dfp && !self.rec_restarted || self.c4 != C4St::X0sInit {
+port.rs:2152#lit0p	port.rs	2152	SURVIVED-FAST	0 covering tests in range	lit 20+1	self.g4_rx_on_at = Some(self.t_now + T_CLX_IDLE_RX_MIN + 21 * NS);
+port.rs:2323#cmp0	port.rs	2323	SURVIVED-FAST	0 covering tests in range	cmp >=	if now > at {

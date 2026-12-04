@@ -129,6 +129,7 @@ def main():
     ap.add_argument("--exclude", default="", help="with --cov: regex of test names that do not run")
     ap.add_argument("--also", default="", help="with --max-sec: regex of test names that run although they are slower")
     ap.add_argument("--defects", action="store_true", help="with --cov: run only the golden_port `defect_*` tests of the defects the mutated line names (`fault::NAME`)")
+    ap.add_argument("--only-bin", default="", help="with --cov: run only the tests of these test binaries (comma separated)")
     ap.add_argument("--min-sec", type=float, default=0, help="with --cov: run only the covering tests that took more than this many seconds (the second half of a --max-sec run)")
     ap.add_argument("--shard", help="K/N: run every N-th mutant starting at K (0-based), so that N processes on disjoint cores split one file")
     ap.add_argument("--only", help="a previous out.tsv: rerun only its SURVIVED / SURVIVED1 / TIMEOUT rows")
@@ -205,6 +206,8 @@ def main():
                             ts = [x for x in ts if x[0] <= a.max_sec or (a.also and re.search(a.also, x[2]))]
                         if a.exclude:
                             ts = [x for x in ts if not re.search(a.exclude, x[2])]
+                        if a.only_bin:
+                            ts = [x for x in ts if x[1] in a.only_bin.split(",")]
                         if a.defects:
                             consts = dict(re.findall(r"pub const ([A-Z0-9_]+): u32 = (\d+);", open(os.path.join(d, SRC, "port.rs")).read().split("pub mod fault {")[1].split("\n}\n")[0]))
                             ids = {consts[t] for t in re.findall(r"fault::([A-Z0-9_]+)", new) if t in consts}

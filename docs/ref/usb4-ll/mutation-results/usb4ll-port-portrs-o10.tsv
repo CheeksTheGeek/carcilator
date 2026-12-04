@@ -1,0 +1,10 @@
+port.rs:862#inv	port.rs	862	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	invert if	} else if !(stx & 1 == 0) {
+port.rs:977#cmp0	port.rs	977	KILLED	cov boundary_core2::phase_3_starts_at_the_instant_the_ufp_wait_ends_and_a_dfp_goes_on_at_once	cmp >=	if now > t {
+port.rs:1207#cmp1	port.rs	1207	SURVIVED-FAST	1 covering tests	cmp >=	let paused = self.tl_pause_at != 0 && self.t_now > self.tl_pause_at;
+port.rs:1381#cmp0	port.rs	1381	SURVIVED-FAST	0 covering tests in range	cmp <	if self.tsn_prev_rx + 2 * self.gn.tick_ps() <= self.t_now || self.tsn_prev_rx == 0 {
+port.rs:1505#inv	port.rs	1505	SURVIVED-FAST	1 covering tests	invert if	if !(self.lane[l].t_first_slos == 0) {
+port.rs:1756#cmp0	port.rs	1756	SURVIVED-FAST	0 covering tests in range	cmp >	if mx - mn >= buf {
+port.rs:1932#inv	port.rs	1932	SURVIVED-FAST	0 covering tests in range	invert if	if !(l == 0) {
+port.rs:2085#cmp0	port.rs	2085	SURVIVED-FAST	0 covering tests in range	cmp !=	if self.cfg.dfp && !self.rec_restarted && self.c4 == C4St::X0sInit {
+port.rs:2150#logic0	port.rs	2150	SURVIVED-FAST	0 covering tests in range	logic &&	} else if a.lfps_rx_seen || self.g4_rx_lfps_end.is_none() {
+port.rs:2315#cmp0	port.rs	2315	SURVIVED-FAST	1 covering tests	cmp ==	if matches!(self.clx.st, ClxSt::Low { .. } | ClxSt::ExitLfps { .. } | ClxSt::RespWarm { .. } | ClxSt

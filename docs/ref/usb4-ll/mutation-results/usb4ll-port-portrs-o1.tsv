@@ -1,0 +1,10 @@
+port.rs:827#cmp0	port.rs	827	KILLED	cov boundary_core2::an_at_command_is_reissued_after_tattimeout_or_after_two_commands_of_the_partner	cmp >=	if self.t_now - t0 > self.cfg.scaled(T_AT_TIMEOUT_MIN) || self.at_cmds_rx_while_waiting >= 2 {
+port.rs:907#logic2	port.rs	907	SURVIVED-FAST	3 covering tests	logic &&	if data.len() >= 2 && data[1] & 0x80 != 0 && data[0] == 14 || self.gn == Gen::G4 {
+port.rs:1046#cmp0	port.rs	1046	KILLED	cov boundary_core2::the_lanes_of_a_port_and_the_enabled_lane_count	cmp >	if self.dec.en[1] && self.lane.len() >= 1 { 2 } else { 1 }
+port.rs:1327#cmp0	port.rs	1327	SURVIVED-FAST	0 covering tests in range	cmp >=	if a.lat[3] > 2 {
+port.rs:1424#logic0	port.rs	1424	SURVIVED-FAST	0 covering tests in range	logic &&	let partner_in_cl0 = a.lat[5] >= 2 || (matches!(a.st, AdapterState::Training | AdapterState::Bonding
+port.rs:1666#cmp0	port.rs	1666	SURVIVED-FAST	1 covering tests	cmp <	while self.lane[l].tx23.q.is_empty() && guard <= 2 * enc23::FEC_SYMS + 2 {
+port.rs:1855#cmp1	port.rs	1855	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.g4_all(|x| x.run[3] >= 1 || x.run[4] > 1) { 6 } else { 5 }
+port.rs:1964#cmp1	port.rs	1964	SURVIVED-FAST	0 covering tests in range	cmp ==	if matches!(self.lane[l].st, AdapterState::Cl0 | AdapterState::Cl0s) && self.lane[l].tx_on && (l == 
+port.rs:2106#cmp0	port.rs	2106	SURVIVED-FAST	0 covering tests in range	cmp !=	if self.c4 == C4St::X0sResp || self.x0s.rmask & (1 << k) != 0 {
+port.rs:2209#cmp1	port.rs	2209	SURVIVED-FAST	1 covering tests	cmp >=	if self.phase == Phase::Disconnecting && self.cfg.reconnect && t > self.sb.force_low_until {

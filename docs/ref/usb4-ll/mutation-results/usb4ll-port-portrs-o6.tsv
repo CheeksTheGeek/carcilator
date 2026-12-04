@@ -1,0 +1,10 @@
+port.rs:856#cmp1	port.rs	856	KILLED	cov boundary_core2::an_addressed_rt_command_of_index_0_is_answered_a_broadcast_is_counted_and_a_response_answers_the_wait	cmp ==	} else if stx & 1 == 1 && (stx >> 1) & 0xF != 0 {
+port.rs:945#cmp0	port.rs	945	KILLED	cov boundary_core2::phase_3_writes_the_decision_into_the_link_configuration_register	cmp ==	if d.asym != 1 {
+port.rs:1120#logic0	port.rs	1120	KILLED	cov boundary_core2::the_txffe_poll_answer_locks_the_receiver_only_for_the_register_the_tx_active_bit_and_an_unlocked_receiver	logic &&	if txb & 0x80 != 0 || !self.lane[l].rx_locked {
+port.rs:1366#cmp0	port.rs	1366	SURVIVED-FAST	1 covering tests	cmp ==	if self.resume_bond && self.resume_bond_dl != 0 {
+port.rs:1452#cmp0	port.rs	1452	SURVIVED-FAST	1 covering tests	cmp >=	if self.lane[l].run[0] > 2 {
+port.rs:1732#inv	port.rs	1732	SURVIVED-FAST	0 covering tests in range	invert if	if !(kind == TsKind::Ts3 && value == 6) {
+port.rs:1882#cmp2	port.rs	1882	SURVIVED-FAST	0 covering tests in range	cmp >=	if self.sub4_ind() == 6 && sent_ok && self.g4_all(|x| x.run[7] >= 1 || x.run[4] > 1) {
+port.rs:1977#cmp0	port.rs	1977	SURVIVED-FAST	0 covering tests in range	cmp ==	n_dist = if self.cfg.fault != fault::ASYM_LONE_DESKEW { nt } else { nt + 1 };
+port.rs:2113#inv	port.rs	2113	SURVIVED-FAST	0 covering tests in range	invert if	if !(l == self.x0s.rlane()) {
+port.rs:2271#lit0p	port.rs	2271	SURVIVED-FAST	1 covering tests	lit 100+1	if self.was_bonding && !self.bonded && self.t_now > self.t_bond + 101 * US {

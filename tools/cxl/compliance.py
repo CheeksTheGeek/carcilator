@@ -98,7 +98,7 @@ MAP = {
     '14.8.7': (C, ['CXL-IO7', 'CXL-IO8'], 'tests/io.rs', 'DVSEC CXL Lock'),
     '14.8.8': (C, ['CXL-IO9', 'CXL-IO10', 'CXL-IO11'], 'tests/io.rs', 'DVSEC CXL Capability2 / Control2 / Status2'),
     '14.8.9': (O, [], '', 'Non-CXL Function Map DVSEC: single-function devices only'),
-    '14.8.10': (P, ['CXL-SW16'], 'tests/swnew.rs dvsec_for_ports_register_attributes; run_all.sh sw (FAIL:CXL-SW16)', 'CXL Extensions DVSEC for Ports of a switch port: header (Capability ID 0023h, Vendor 1E98h, Length 028h, DVSEC ID 0003h) and the Alternate Bus / Memory / Prefetchable registers; the Port Extension Status, the RCRB registers and the other Port Control Extensions behaviours are not modelled'),
+    '14.8.10': (P, ['CXL-SW16'], 'tests/swnew.rs dvsec_for_ports_register_attributes, cases alt_ctl_stuck and alt_nibble_rw', 'CXL Extensions DVSEC for Ports of a switch port: header (Capability ID 0023h, Vendor 1E98h, Length 028h, DVSEC ID 0003h) and the Alternate Bus / Memory / Prefetchable registers; the Port Extension Status, the RCRB registers and the other Port Control Extensions behaviours are not modelled'),
     '14.8.11': (O, [], '', 'port control override: port register'),
     '14.8.12': (O, [], '', 'the GPF DVSEC registers are not modelled (the GPF PM VDM flow is: 14.9.8)'),
     '14.8.13': (O, [], '', 'the GPF DVSEC registers are not modelled (the GPF PM VDM flow is: 14.9.8)'),

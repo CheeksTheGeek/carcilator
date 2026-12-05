@@ -5,7 +5,7 @@
 #   <ID>:th:<i>:+1|-1   threshold i of the rule moved      <ID>:skip:<i>       sub-condition i of the rule deleted
 # `off` and `on` exist for every rule of the catalogue; th / skip targets are the hook call sites the test suites reach (list mode: every `th` / `skip` call appends
 # `<id> th|skip <i>` to CXL_MUTATE_LIST). For each mutant the fast test binaries run with CXL_MUTATE set: killed = some test fails, survived = all pass,
-# n/a = the marker file shows the mutated spot was never reached.
+# timeout = a suite hit its 300 s limit (never counted as a kill), n/a = the marker file shows the mutated spot was never reached.
 #
 #   tools/cxl/mutate.sh <out.tsv> [worker core list, default "2 3 4 5"]   (list runs are sequential and write whole lines with one write(2); torn lines are refused)
 #   CARGO_TARGET_DIR must point outside the repository. Output: label, status, killed-by (also <out.tsv>.targets). Env: MUT_FILTER (see below).
@@ -46,11 +46,16 @@ MARK=$OUT.mark
 run() {
   local core=$1 spec=$2 s out rc
   RES=""
+  TIMED=0
   rm -f "$MARK.$core"
   for s in $SUITES; do
     out=$(cd "$HERE/crates/cxl" && CXL_MUTATE="$spec" CXL_MUTATE_MARK="$MARK.$core" timeout 300 prlimit --as=8589934592 -- taskset -c "$core" "${BIN[$s]}" --test-threads=1 2>&1)
     rc=$?
-    if [ $rc != 0 ]; then
+    if [ $rc = 124 ]; then
+      # a timeout is NOT a kill (a mutant that only makes a test slow is not caught by any assertion): reported as `timeout`, counted among the unexplained
+      RES+="$s::TIMEOUT"$'\n'; TIMED=1
+      break
+    elif [ $rc != 0 ]; then
       f=$(grep -o 'test [^ ]* \.\.\. FAILED' <<<"$out" | sed 's/test \(.*\) \.\.\. FAILED/\1/' | sed "s/^/$s::/")
       [ -n "$f" ] && RES+="$f"$'\n' || RES+="$s::exit$rc"$'\n'
       break   # the first failing suite is enough: killed
@@ -66,7 +71,8 @@ worker() {
     if [ $((i % n)) = "$idx" ]; then
       run "$core" "$spec"
       k=$(grep -v '^$' <<<"$RES" | tr '\n' ' ')
-      if [ -n "$k" ]; then echo -e "$spec\tkilled\t$k"
+      if [ $TIMED = 1 ]; then echo -e "$spec\ttimeout\t$k"
+      elif [ -n "$k" ]; then echo -e "$spec\tkilled\t$k"
       elif [ $APPLIED = 1 ]; then echo -e "$spec\tsurvived\t"
       else echo -e "$spec\tna\t"; fi >> "$OUT.$idx"
     fi
@@ -82,7 +88,7 @@ wait
 cat "$OUT".[0-9]* | sort > "$OUT"
 # the result has exactly one line per target, each a whole record
 nres=$(wc -l < "$OUT"); ntg=$(wc -l < "$TARGETS")
-badres=$(grep -vcE $'^CXL-[A-Z]+[0-9]+:(off|on|skip:[0-9]+|th:[0-9]+:[+-]1)\t(killed|survived|na)\t' "$OUT")
+badres=$(grep -vcE $'^CXL-[A-Z]+[0-9]+:(off|on|skip:[0-9]+|th:[0-9]+:[+-]1)\t(killed|survived|na|timeout)\t' "$OUT")
 [ "$nres" = "$ntg" ] && [ "$badres" = 0 ] || { echo "result has $nres lines for $ntg targets, $badres malformed"; exit 1; }
 rm -f "$OUT".[0-9]* "$MARK".*
-echo "targets: $(wc -l < "$TARGETS")  killed: $(grep -c $'\tkilled\t' "$OUT")  survived: $(grep -c $'\tsurvived\t' "$OUT")  n/a: $(grep -c $'\tna\t' "$OUT")"
+echo "targets: $(wc -l < "$TARGETS")  killed: $(grep -c $'\tkilled\t' "$OUT")  survived: $(grep -c $'\tsurvived\t' "$OUT")  timeout: $(grep -c $'\ttimeout\t' "$OUT")  n/a: $(grep -c $'\tna\t' "$OUT")"

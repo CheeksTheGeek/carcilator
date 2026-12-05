@@ -117,8 +117,13 @@ fn p7_sfdp_reads_are_4_byte_aligned() {
     let mut r = rig_d8(Profile::P1);
     r.run(&Xfer::op(&d8(), Op::ReadSfdp, 4, &[], 8));
     assert!(rules(&r).is_empty());
-    r.run(&Xfer::op(&d8(), Op::ReadSfdp, 2, &[], 8));
-    assert_eq!(rules(&r), vec![Rule::SfdpAlign]);
+    for a in [1u64, 2, 3, 5, 6] {
+        let mut r = rig_d8(Profile::P1);
+        r.run(&Xfer::op(&d8(), Op::ReadSfdp, a, &[], 8));
+        assert_eq!(rules(&r), vec![Rule::SfdpAlign], "address {a}");
+    }
+    r.run(&Xfer::op(&d8(), Op::ReadSfdp, 8, &[], 8));
+    assert!(rules(&r).is_empty());
 }
 
 #[test]
@@ -137,4 +142,75 @@ fn p8_the_modifier_phase_is_complete() {
     x.phases = vec![x.phases[0].clone(), Phase::Out(vec![0, 0])];
     r.run(&x);
     assert_eq!(rules(&r), vec![Rule::TruncCmd]);
+}
+
+#[test]
+fn p8_is_not_raised_for_clockless_pulses_unknown_commands_and_is_raised_after_one_edge() {
+    use xspi::checker::{Checker, CheckerCfg, Sample};
+    let run = |mode: Mode, f: &dyn Fn(&mut Vec<Sample>)| -> Vec<Rule> {
+        let mut c = Checker::new(CheckerCfg::new(xspi::generated::Grade::X400, mode));
+        let mut v = vec![Sample::idle(0)];
+        f(&mut v);
+        for s in &v {
+            c.eval(s);
+        }
+        let mut r: Vec<Rule> = c.violations().iter().map(|x| x.rule).collect();
+        r.sort();
+        r.dedup();
+        r
+    };
+    // CS# pulse with no clock at all
+    let r = run(Mode::D8, &|v| {
+        let mut s = Sample::idle(100_000);
+        s.cs_n = false;
+        v.push(s);
+        s.t = 200_000;
+        s.cs_n = true;
+        v.push(s);
+    });
+    assert_eq!(r, vec![]);
+    // an unknown 1S opcode (A5h), full byte, then CS# HIGH
+    let r = run(Mode::S1, &|v| {
+        let mut s = Sample::idle(100_000);
+        s.cs_n = false;
+        v.push(s);
+        let mut t = 100_000 + 20_000;
+        for i in (0..8).rev() {
+            s.c_oe = 1;
+            s.io = (0xA5u8 >> i) & 1;
+            s.t = t;
+            v.push(s);
+            s.t = t + 2000;
+            s.ck = true;
+            v.push(s);
+            s.t = t + 7000;
+            s.ck = false;
+            v.push(s);
+            t += 10_000;
+        }
+        s.c_oe = 0;
+        s.t = t + 20_000;
+        v.push(s);
+        s.t += 1000;
+        s.cs_n = true;
+        v.push(s);
+    });
+    assert_eq!(r, vec![]);
+    // exactly one rising edge in 8D (the command byte arrives, the extension would follow on the falling edge), then CS# rises: P8 and K5
+    let r = run(Mode::D8, &|v| {
+        let mut s = Sample::idle(100_000);
+        s.cs_n = false;
+        v.push(s);
+        s.io = 0x06;
+        s.c_oe = 0xFF;
+        s.t = 119_000;
+        v.push(s);
+        s.t = 120_000;
+        s.ck = true;
+        v.push(s);
+        s.t = 122_500;
+        s.cs_n = true;
+        v.push(s);
+    });
+    assert!(r.contains(&Rule::TruncCmd) && r.contains(&Rule::CsEdgeCkHigh), "{r:?}");
 }

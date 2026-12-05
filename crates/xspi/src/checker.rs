@@ -293,17 +293,13 @@ impl Checker {
         if s.cs_n {
             // a CK edge while CS# is HIGH: tCSHCKH from the last CS# rise
             if let Some(r) = self.cs_rise_t {
-                if t - r < self.tm.csh_ckh() && !self.first_rise_seen_after_cs(r) {
+                if t - r < self.tm.csh_ckh() {
                     self.flag(Rule::CsHCkH, t, format!("CK HIGH {} ps after CS# HIGH (tCSHCKH = {})", t - r, self.tm.csh_ckh()));
                 }
             }
             return;
         }
-        if let Some(r) = self.cs_rise_t {
-            if !self.first_rise_seen && self.cs_fall_t.map(|f| f > r).unwrap_or(false) && t - r < self.tm.csh_ckh() {
-                self.flag(Rule::CsHCkH, t, format!("CK HIGH {} ps after CS# HIGH (tCSHCKH = {})", t - r, self.tm.csh_ckh()));
-            }
-        }
+        // tCSHCKH for a CK edge after CS# fell again is implied by tCSLCKH (equal in every grade): only edges while CS# is HIGH are measured above
         if !self.first_rise_seen {
             self.first_rise_seen = true;
             if let Some(f) = self.cs_fall_t {
@@ -334,10 +330,6 @@ impl Checker {
         self.last_rise = Some(t);
         self.edges += 1;
         self.sample_edge(s, true);
-    }
-
-    fn first_rise_seen_after_cs(&self, _r: Ps) -> bool {
-        false
     }
 
     fn ck_fall(&mut self, s: &Sample, _p: &Sample) {
@@ -392,7 +384,7 @@ impl Checker {
         if self.ignore || self.ph == Ph::Done && self.plan.is_none() && self.p2.is_none() {
             return;
         }
-        self.acc = (self.acc << n) | (v as u8 & ((1u16 << n) - 1) as u8);
+        self.acc = self.acc.checked_shl(n).unwrap_or(0) | (v as u8 & ((1u16 << n) - 1) as u8);
         self.nbits += n;
         if self.nbits < 8 {
             return;
@@ -471,7 +463,8 @@ impl Checker {
             return;
         }
         let Some(pl) = self.plan else { return };
-        let addr = self.bytes.iter().fold(0u64, |a, &x| a << 8 | x as u64);
+        // only address bits 1:0 are judged: the last modifier byte
+        let addr = self.bytes.last().copied().unwrap_or(0) as u64;
         let ddr = self.cfg.proto.mode.ddr();
         if ddr && matches!(pl.op, Op::ReadFast | Op::ReadFastWrapped | Op::Program) && addr & 1 != 0 {
             self.flag(Rule::AddrLsb, t, format!("address {addr:#x} has bit 0 set in a DDR mode"));
@@ -490,11 +483,9 @@ impl Checker {
             return;
         }
         let mode = self.cfg.proto.mode;
-        let started = self.edges > 0;
-        let incomplete = started && !self.ignore && matches!(self.ph, Ph::Cmd | Ph::Ext | Ph::Mod) && !(self.p2.is_some() && self.ph == Ph::Done);
-        if incomplete && !(self.ph == Ph::Cmd && self.plan.is_none() && self.p2.is_none() && self.nbits == 0 && self.edges == 0) {
+        // an unknown command (ignore) and a clockless CS# pulse are not truncated commands
+        if self.edges > 0 && !self.ignore && matches!(self.ph, Ph::Cmd | Ph::Ext | Ph::Mod) {
             self.flag(Rule::TruncCmd, t, format!("CS# HIGH in the {:?} phase after {} edges", self.ph, self.edges));
-            self.wel_after(None);
             return;
         }
         if let Some(c) = self.p2 {
@@ -552,8 +543,6 @@ impl Checker {
             }
         }
     }
-
-    fn wel_after(&mut self, _x: Option<bool>) {}
 
     // ------------------------------------------------------------ target outputs
     fn target_outputs(&mut self, s: &Sample, p: &Sample) {

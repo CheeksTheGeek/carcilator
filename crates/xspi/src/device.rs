@@ -359,7 +359,7 @@ impl Device {
         if matches!(self.t.ph, Ph::Lat | Ph::Ignore) || (self.t.ph == Ph::Data && self.t.plan.map(|pl| pl.dir == Dir::In).unwrap_or(false)) || (self.t.ph == Ph::Data && self.t.p2.map(|c| c.read).unwrap_or(false)) {
             return;
         }
-        self.t.acc = (self.t.acc << n) | (v as u8 & ((1u16 << n) - 1) as u8);
+        self.t.acc = self.t.acc.checked_shl(n).unwrap_or(0) | (v as u8 & ((1u16 << n) - 1) as u8);
         self.t.nbits += n;
         if self.t.nbits == 8 {
             let b = self.t.acc;

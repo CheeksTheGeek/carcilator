@@ -562,3 +562,87 @@ fn a_stopped_clock_is_not_a_distorted_cycle() {
         }
     }
 }
+
+#[test]
+fn unrelated_activity_does_not_move_setup_or_hold() {
+    // a pin change that is not a controller IO change (here the target's DS output enable) between the IO change and the CK edge, and between the CK
+    // edge and the next IO change, must not shorten the measured setup or hold
+    for g in G {
+        let tm = Timing::new(g);
+        let p = tm.period_nominal();
+        let mut tl = Tl::new();
+        start(&mut tl, BIG);
+        tl.at(BIG, |s| {
+            s.io = 0x5A;
+            s.c_oe = 0xFF;
+        });
+        tl.at(50, |s| s.t_ds_oe = true);
+        tl.at(tm.isu() + 100 - 50, |s| s.ck = true);
+        tl.at(50, |s| s.t_ds_oe = false);
+        tl.at(tm.ih() + 100 - 50, |s| s.io = 0xA5);
+        tl.at(p / 2 - tm.ih() - 100, |s| s.ck = false);
+        tl.at(BIG, |s| s.c_oe = 0);
+        finish(&mut tl);
+        assert_eq!(check(g, Mode::D8, &tl), vec![], "{}", g.name());
+    }
+}
+
+#[test]
+fn a_ds_that_is_never_released_is_caught_at_the_next_sample_after_tcshdst() {
+    for g in G {
+        let tm = Timing::new(g);
+        let l = tm.csh_dst();
+        // later samples (CK activity while CS# is HIGH) at the limit: no violation yet; the release at the limit passes
+        let mut tl = Tl::new();
+        tl.at(0, |_| {});
+        tl.at(BIG, |s| {
+            s.cs_n = false;
+            s.t_ds_oe = true;
+        });
+        let r = tl.at(BIG, |s| s.cs_n = true);
+        tl.at_abs(r + l / 2, |s| s.ds = true);
+        tl.at_abs(r + l, |s| s.ds = false);
+        tl.at_abs(r + l, |s| s.t_ds_oe = false);
+        assert_eq!(check(g, Mode::D8, &tl), vec![], "{} at the limit", g.name());
+        // a sample one ps past the limit with DS still driven
+        let mut tl2 = Tl::new();
+        tl2.at(0, |_| {});
+        tl2.at(BIG, |s| {
+            s.cs_n = false;
+            s.t_ds_oe = true;
+        });
+        let r = tl2.at(BIG, |s| s.cs_n = true);
+        tl2.at_abs(r + l + 1, |s| s.ck = true);
+        assert_eq!(check(g, Mode::D8, &tl2), vec![Rule::CsHDsT], "{} sample past the limit", g.name());
+        // no later sample at all: the end of the run settles it
+        let mut tl3 = Tl::new();
+        tl3.at(0, |_| {});
+        tl3.at(BIG, |s| {
+            s.cs_n = false;
+            s.t_ds_oe = true;
+        });
+        tl3.at(BIG, |s| s.cs_n = true);
+        assert_eq!(check(g, Mode::D8, &tl3), vec![Rule::CsHDsT], "{} end of run", g.name());
+    }
+}
+
+#[test]
+fn the_last_read_io_change_after_the_final_ds_edge_is_judged_against_trq() {
+    for g in G {
+        let tm = Timing::new(g);
+        for (m, bad) in [(0, false), (tm.rq(), false), (tm.rq() + 1, true)] {
+            let mut tl = ds_prefix();
+            let h = tm.period_nominal() / 2;
+            tl.at(BIG, |s| s.ds = true);
+            tl.at(h, |s| s.ds = false);
+            tl.at(m, |s| {
+                s.t_oe = 0xFF;
+                s.io = 0xA5;
+            });
+            ds_end(&mut tl);
+            let v = check(g, Mode::D8, &tl);
+            assert_eq!(v.contains(&Rule::Rq), bad, "{} lag {m}: {v:?}", g.name());
+            assert!(v.iter().all(|r| *r == Rule::Rq), "{} lag {m}: {v:?}", g.name());
+        }
+    }
+}

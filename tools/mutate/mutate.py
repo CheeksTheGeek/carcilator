@@ -337,6 +337,7 @@ def main():
                     rc, out, to = run(cmd, wd, env, tmo)
             finally:
                 open(fp, "w").write(orig)
+            capk = bool(a.cap_as) and bool(re.search(r"memory allocation of \d+ bytes failed|Cannot allocate memory|SIGABRT", out))
             if a.cap_as and rc == 124: st, k = "KILLED", "cap-timeout"
             elif to: st, k = "TIMEOUT", ""
             elif rc == 0: st, k = "SURVIVED", ""

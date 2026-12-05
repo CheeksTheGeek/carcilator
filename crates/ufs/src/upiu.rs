@@ -394,10 +394,6 @@ impl Upiu {
         u.ehs = b[HDR..HDR + ehs].to_vec();
         let rest = &b[HDR + ehs..];
         u.data = rest[..rest.len().min(u.dsl as usize)].to_vec();
-        if rest.len() > u.dsl as usize {
-            // padding or surplus bytes: kept after the data so that `len_ok` and the padding rule can see them
-            u.data.extend_from_slice(&rest[u.dsl as usize..]);
-        }
         Some(u)
     }
 

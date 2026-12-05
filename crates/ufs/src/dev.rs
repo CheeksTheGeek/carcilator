@@ -57,10 +57,188 @@ impl Default for DevCfg {
 pub enum DevFault {
     #[default]
     None,
+    /// U10: an invalid Transaction Type is not answered with a REJECT UPIU
+    RejectNone,
+    /// U10: a valid UPIU (the first NOP OUT) is answered with a REJECT UPIU
+    RejectSpurious,
+    /// U9: a REJECT UPIU with Flags set
+    RejectFlags,
+    /// U3: a NOP IN UPIU with 4 bytes more than its header announces
+    NopInLong,
+    /// U5: a reserved byte of NOP IN is set
+    NopInReserved,
+    /// U2: the DD bit is set in a RESPONSE UPIU
+    ResponseDd,
+    /// U7: a RESPONSE UPIU with a wrong Task Tag
+    ResponseTag,
+    /// U8: Response field 02h in NOP IN
+    NopInResponse,
+    /// U11: the answer to an incorrect Command Set Type carries a data segment
+    CmdSetData,
+    /// D1: Flags.O and Flags.U both set
+    ResidualBoth,
+    /// D2: CHECK CONDITION without sense data
+    SenseMissing,
+    /// D3: SCSI status 0Ah
+    StatusBogus,
+    /// D4: DATA IN offset off by 4
+    DataInOffset,
+    /// D5: DATA IN of half a logical block
+    DataInHalf,
+    /// D6: DATA IN above bMaxDataInSize
+    DataInBig,
+    /// D7: one byte of READ data flipped
+    ReadFlip,
+    /// D8: Device Information bit 7 set
+    DevInfoBit,
+    /// D9: residual count one too small
+    ResidualOff,
+    /// W5: READY TO TRANSFER above bMaxNumOfRTT
+    RttMany,
+    /// W3: first READY TO TRANSFER of half a logical block
+    RttHalf,
+    /// W4: READY TO TRANSFER above bMaxDataOutSize
+    RttBig,
+    /// W6: RESPONSE of a write before its last DATA OUT
+    ResponseEarly,
+    /// W7: no Flags.D after a DATA OUT mismatch
+    NoDFlag,
+    /// Q3: Query response echoes the wrong IDN
+    QueryEcho,
+    /// Q4: Query Response code 10h
+    QueryCode,
+    /// Q6: a read only flag can be set
+    WriteRoFlag,
+    /// Q7: a write once flag can be written twice
+    WriteOnceTwice,
+    /// Q8: an undefined flag IDN is accepted
+    NoIdnCheck,
+    /// Q9: INDEX not checked
+    NoIndexCheck,
+    /// Q10: SELECTOR not checked
+    NoSelCheck,
+    /// Q11: a write only flag can be read
+    ReadWoFlag,
+    /// Q12: Set Flag does nothing
+    SetFlagNoop,
+    /// Q13: Write Attribute does not store
+    AttrNoStore,
+    /// Q14: a descriptor whose bLength is wrong
+    DescLen,
+    /// Q15: bActiveICCLevel above 0Fh accepted
+    NoValueCheck,
+    /// Q16: wSpecVersion of the other revision
+    SpecVersion,
+    /// Q17: fDeviceInit never clears
+    InitNeverClears,
+    /// Q18: a valid query answered with General failure
+    QueryFails,
+    /// Q2: opcode / function mismatch accepted
+    OpcodeMismatchOk,
+    /// S1: INQUIRY VERSION 05h
+    InquiryVersion,
+    /// S2: READ CAPACITY returns the capacity instead of the last LBA
+    CapacityOff,
+    /// S3: no LBA range check
+    NoRangeCheck,
+    /// S4: no unit attention on LU 1 after power on
+    NoUaLu1,
+    /// S4: unit attention not cleared
+    UaSticky,
+    /// S5: INQUIRY fails with a pending unit attention
+    UaOnInquiry,
+    /// S6: a W-LUN accepts a command outside its list
+    WlunAccepts,
+    /// S7: REPORT LUNS omits the RPMB W-LUN
+    ReportLunsShort,
+    /// S8: a reserved GROUP NUMBER is accepted
+    NoGroupCheck,
+    /// S9: an unsupported opcode succeeds
+    UnsupportedOk,
+    /// P1: START STOP UNIT does not change the power mode
+    SsuNoEffect,
+    /// P2: an invalid power condition is accepted
+    SsuAcceptsAll,
+    /// P4: bCurrentPowerMode reads an undefined value in UFS-Sleep
+    BadPowerMode,
+    /// M3: QUERY TASK answers Function Complete for a present task
+    TmQueryWrong,
+    /// M4: ABORT TASK leaves the task running
+    TmAbortNoStop,
+    /// M1: an undefined task management function is not answered
+    TmNoAnswer,
+    /// T1: a RST_n pulse of 1 us is not detected
+    RstNoDetect,
+    /// T2: a RST_n pulse of 100 ns resets the device
+    RstGlitch,
+    /// T8: a reset leaves the flags as they were
+    ResetKeepsFlags,
+    /// T9: NOP IN after 60 us
+    NopSlow,
 }
 
 impl DevFault {
-    pub const ALL: &'static [DevFault] = &[];
+    pub const ALL: &'static [DevFault] = &[
+        DevFault::RejectNone,
+        DevFault::RejectSpurious,
+        DevFault::RejectFlags,
+        DevFault::NopInLong,
+        DevFault::NopInReserved,
+        DevFault::ResponseDd,
+        DevFault::ResponseTag,
+        DevFault::NopInResponse,
+        DevFault::CmdSetData,
+        DevFault::ResidualBoth,
+        DevFault::SenseMissing,
+        DevFault::StatusBogus,
+        DevFault::DataInOffset,
+        DevFault::DataInHalf,
+        DevFault::DataInBig,
+        DevFault::ReadFlip,
+        DevFault::DevInfoBit,
+        DevFault::ResidualOff,
+        DevFault::RttMany,
+        DevFault::RttHalf,
+        DevFault::RttBig,
+        DevFault::ResponseEarly,
+        DevFault::NoDFlag,
+        DevFault::QueryEcho,
+        DevFault::QueryCode,
+        DevFault::WriteRoFlag,
+        DevFault::WriteOnceTwice,
+        DevFault::NoIdnCheck,
+        DevFault::NoIndexCheck,
+        DevFault::NoSelCheck,
+        DevFault::ReadWoFlag,
+        DevFault::SetFlagNoop,
+        DevFault::AttrNoStore,
+        DevFault::DescLen,
+        DevFault::NoValueCheck,
+        DevFault::SpecVersion,
+        DevFault::InitNeverClears,
+        DevFault::QueryFails,
+        DevFault::OpcodeMismatchOk,
+        DevFault::InquiryVersion,
+        DevFault::CapacityOff,
+        DevFault::NoRangeCheck,
+        DevFault::NoUaLu1,
+        DevFault::UaSticky,
+        DevFault::UaOnInquiry,
+        DevFault::WlunAccepts,
+        DevFault::ReportLunsShort,
+        DevFault::NoGroupCheck,
+        DevFault::UnsupportedOk,
+        DevFault::SsuNoEffect,
+        DevFault::SsuAcceptsAll,
+        DevFault::BadPowerMode,
+        DevFault::TmQueryWrong,
+        DevFault::TmAbortNoStop,
+        DevFault::TmNoAnswer,
+        DevFault::RstNoDetect,
+        DevFault::RstGlitch,
+        DevFault::ResetKeepsFlags,
+        DevFault::NopSlow,
+    ];
 }
 
 /// W-LUN encodings in the UPIU LUN field (Table 10.64).
@@ -116,6 +294,7 @@ pub struct Device {
     seq: u64,
     busy_until: Ps,
     init_done_at: Option<Ps>,
+    rst_fall: Option<Ps>,
     power_mode: u8,
     pm_done_at: Option<(Ps, u8)>,
     pub rpmb: Rpmb,
@@ -150,6 +329,7 @@ impl Device {
             seq: 0,
             busy_until: 0,
             init_done_at: None,
+            rst_fall: None,
             power_mode: pm::ACTIVE,
             pm_done_at: None,
             rpmb: Rpmb::new(),
@@ -172,7 +352,7 @@ impl Device {
         self.stats.resets += 1;
         let power = kind == ResetKind::PowerOn;
         for f in FLAGS {
-            let keep = matches!(f.acc, FAcc::WriteOnce) && !power;
+            let keep = (matches!(f.acc, FAcc::WriteOnce) && !power) || (self.fault == DevFault::ResetKeepsFlags && self.flags.contains_key(&f.idn));
             if !keep {
                 self.flags.insert(f.idn, f.default);
                 self.written.remove(&(0, f.idn));
@@ -197,6 +377,9 @@ impl Device {
         for l in self.lus.iter_mut() {
             l.uac = true;
             l.last_sense = None;
+        }
+        if self.fault == DevFault::NoUaLu1 && power {
+            self.lus[1].uac = false;
         }
         for w in WLUNS {
             self.wl_uac.insert(w, true);
@@ -243,7 +426,7 @@ impl Device {
 
     fn tick(&mut self, t: Ps) {
         if let Some(d) = self.init_done_at {
-            if t >= d {
+            if t >= d && self.fault != DevFault::InitNeverClears {
                 self.flags.insert(0x01, false);
                 self.init_done_at = None;
             }
@@ -257,6 +440,22 @@ impl Device {
         }
     }
 
+    /// RST_n (7.1.2, Table 7.1): a pulse of 1 us or more resets the device, one of 100 ns or less is not detected; the width in between is not
+    /// specified (defined here: not detected). Returns true when the device reset.
+    pub fn rst_pin(&mut self, t: Ps, level: bool) -> bool {
+        if !level {
+            self.rst_fall = Some(t);
+            return false;
+        }
+        let Some(f) = self.rst_fall.take() else { return false };
+        let w = t - f;
+        let hit = (w >= 1_000_000 && self.fault != DevFault::RstNoDetect) || (w <= 100_000 && self.fault == DevFault::RstGlitch);
+        if hit {
+            self.reset(t, ResetKind::Hardware);
+        }
+        hit
+    }
+
     pub fn power_mode(&self) -> u8 {
         self.power_mode
     }
@@ -268,7 +467,19 @@ impl Device {
         let Some(u) = Upiu::parse(bytes) else { return };
         // 10.7.10: a UPIU with an invalid Transaction Type is answered with a REJECT UPIU
         if u.hd() || u.dd() || !u.is_defined() || u.from_target() {
+            if self.fault == DevFault::RejectNone {
+                return;
+            }
             self.stats.rejects += 1;
+            let mut r = Upiu::reject(&u, 0x01);
+            if self.fault == DevFault::RejectFlags {
+                r.flags = 1;
+            }
+            self.emit(t + self.cfg.lat.nop, r);
+            return;
+        }
+        if self.fault == DevFault::RejectSpurious && u.code() == tc::NOP_OUT && self.stats.nops == 0 {
+            self.stats.nops += 1;
             let r = Upiu::reject(&u, 0x01);
             self.emit(t + self.cfg.lat.nop, r);
             return;
@@ -285,8 +496,22 @@ impl Device {
 
     fn nop(&mut self, t: Ps, u: &Upiu) {
         self.stats.nops += 1;
-        let r = Upiu::nop_in(u);
-        self.emit(t + self.cfg.lat.nop, r);
+        let mut r = Upiu::nop_in(u);
+        let mut at = t + self.cfg.lat.nop;
+        match self.fault {
+            DevFault::NopInReserved => r.b7 = 1,
+            DevFault::NopInResponse => r.b6 = 2,
+            DevFault::NopSlow => at = t + 60 * PS_US,
+            DevFault::NopInLong => {
+                self.seq += 1;
+                let mut b = r.to_bytes();
+                b.extend_from_slice(&[0; 4]);
+                self.out.push((at.max(self.now), self.seq, b));
+                return;
+            }
+            _ => {}
+        }
+        self.emit(at, r);
     }
 
     // ---------------------------------------------------------------------------------------------------------------- query (10.7.8, 10.7.9, 14)
@@ -297,9 +522,10 @@ impl Device {
         let is_read_op = matches!(opc, qop::READ_DESC | qop::READ_ATTR | qop::READ_FLAG);
         let is_write_op = matches!(opc, qop::WRITE_DESC | qop::WRITE_ATTR | qop::SET_FLAG | qop::CLEAR_FLAG | qop::TOGGLE_FLAG);
         // the power mode rule of 7.4.1.10.11: outside Active / Idle only bCurrentPowerMode has to be readable
+        let mismatch = opc != qop::NOP && ((func == qf::READ && is_write_op) || (func == qf::WRITE && is_read_op) || !(is_read_op || is_write_op));
         let code = if func != qf::READ && func != qf::WRITE {
             qr::GENERAL_FAILURE
-        } else if opc != qop::NOP && ((func == qf::READ && is_write_op) || (func == qf::WRITE && is_read_op) || !(is_read_op || is_write_op)) {
+        } else if mismatch && self.fault != DevFault::OpcodeMismatchOk {
             qr::INVALID_OPCODE
         } else {
             match opc {
@@ -311,6 +537,12 @@ impl Device {
             }
         };
         r.b7 = code;
+        match self.fault {
+            DevFault::QueryEcho => r.tsf[1] ^= 1,
+            DevFault::QueryCode => r.b7 = 0x10,
+            DevFault::QueryFails if opc == qop::READ_FLAG && idn == 0x04 => r.b7 = qr::GENERAL_FAILURE,
+            _ => {}
+        }
         if code == qr::SUCCESS && opc == qop::READ_FLAG {
             r.tsf[11] = u8::from(*self.flags.get(&idn).unwrap_or(&false));
         }
@@ -324,21 +556,27 @@ impl Device {
     }
 
     fn q_flag(&mut self, opc: u8, idn: u8, idx: u8, sel: u8) -> u8 {
-        let Some(f) = flag_def(idn) else { return qr::INVALID_IDN };
-        if idx != 0 {
+        let Some(f) = flag_def(idn) else {
+            return if self.fault == DevFault::NoIdnCheck { qr::SUCCESS } else { qr::INVALID_IDN };
+        };
+        if idx != 0 && self.fault != DevFault::NoIndexCheck {
             return qr::INVALID_INDEX;
         }
-        if sel != 0 {
+        if sel != 0 && self.fault != DevFault::NoSelCheck {
             return qr::INVALID_SELECTOR;
         }
         if opc == qop::READ_FLAG {
-            return if f.acc == FAcc::WriteOnlyVolatile { qr::NOT_READABLE } else { qr::SUCCESS };
+            return if f.acc == FAcc::WriteOnlyVolatile && self.fault != DevFault::ReadWoFlag { qr::NOT_READABLE } else { qr::SUCCESS };
+        }
+        if self.fault == DevFault::SetFlagNoop && opc == qop::SET_FLAG && idn == 0x05 {
+            return qr::SUCCESS;
         }
         match f.acc {
+            FAcc::ReadOnly if self.fault == DevFault::WriteRoFlag => {}
             FAcc::ReadOnly => return qr::NOT_WRITEABLE,
             FAcc::SetOnly if opc != qop::SET_FLAG => return qr::NOT_WRITEABLE,
             FAcc::WriteOnce | FAcc::PowerOnReset => {
-                if *self.written.get(&(0, idn)).unwrap_or(&false) {
+                if *self.written.get(&(0, idn)).unwrap_or(&false) && self.fault != DevFault::WriteOnceTwice {
                     return qr::ALREADY_WRITTEN;
                 }
                 if f.acc == FAcc::PowerOnReset && idn == 0x03 && self.flags[&idn] && opc != qop::SET_FLAG {
@@ -372,7 +610,11 @@ impl Device {
             if a.acc == AAcc::WriteOnly {
                 return qr::NOT_READABLE;
             }
-            r.set_q_value(self.attrs[&idn]);
+            let mut v = self.attrs[&idn];
+            if idn == ATTR_CURRENT_POWER_MODE && self.fault == DevFault::BadPowerMode && v == u64::from(pm::SLEEP) {
+                v = 0x23;
+            }
+            r.set_q_value(v);
             return qr::SUCCESS;
         }
         match a.acc {
@@ -381,14 +623,16 @@ impl Device {
             _ => {}
         }
         let v = u.q_value();
-        if v > a.max {
+        if v > a.max && !(self.fault == DevFault::NoValueCheck && idn == ATTR_ICC_LEVEL) {
             return qr::INVALID_VALUE;
         }
         if idn == ATTR_MAX_NUM_RTT && self.tasks.iter().any(|t| !t.outstanding.is_empty() || t.cmd.flag_w()) {
             // 10.7.13 rule 2: may be set only when the command queues of all logical units are empty
             return qr::GENERAL_FAILURE;
         }
-        self.attrs.insert(idn, v);
+        if !(self.fault == DevFault::AttrNoStore && idn == ATTR_ICC_LEVEL) {
+            self.attrs.insert(idn, v);
+        }
         if a.acc == AAcc::WriteOnce {
             self.written.insert((1, idn), true);
         }
@@ -432,7 +676,14 @@ impl Device {
             return qr::INVALID_SELECTOR;
         }
         match self.descriptor(idn, idx) {
-            Ok(d) => {
+            Ok(mut d) => {
+                if self.fault == DevFault::DescLen && idn == didn::DEVICE {
+                    d[0] = 0x58;
+                }
+                if self.fault == DevFault::SpecVersion && idn == didn::DEVICE {
+                    let other = if self.cfg.rev == Rev::V40 { Rev::V31 } else { Rev::V40 };
+                    d[0x10..0x12].copy_from_slice(&other.spec_version().to_be_bytes());
+                }
                 let want = u.q_length() as usize;
                 if want == 0 {
                     return qr::INVALID_LENGTH;
@@ -483,8 +734,17 @@ impl Device {
 
     fn respond(&mut self, t: Ps, cmd: &Upiu, status: u8, key: u8, a: (u8, u8), o: bool, uf: bool, residual: u32) {
         let sn = if status == upiu::ST_CHECK { Some(scsi::sense(key, a)) } else { None };
+        let (o, uf) = if self.fault == DevFault::ResidualBoth && (o || uf) { (true, true) } else { (o, uf) };
+        let residual = if self.fault == DevFault::ResidualOff && uf && residual > 0 { residual - 1 } else { residual };
+        let status = if self.fault == DevFault::StatusBogus && self.stats.commands == 3 { 0x0a } else { status };
+        let sn = if self.fault == DevFault::SenseMissing && status == upiu::ST_CHECK { None } else { sn };
         let mut r = Upiu::response(cmd, status, o, uf, residual, sn.as_ref());
-        r.dev_info = u8::from(false);
+        match self.fault {
+            DevFault::DevInfoBit => r.dev_info = 0x80,
+            DevFault::ResponseDd => r.b0 |= 0x40,
+            DevFault::ResponseTag if self.stats.commands == 3 => r.tag ^= 0x10,
+            _ => {}
+        }
         if status == upiu::ST_CHECK {
             self.stats.check_conditions += 1;
             if let LunKind::Unit(l) = self.lun_kind(cmd.lun) {
@@ -506,6 +766,10 @@ impl Device {
         if u.cmd_set_type() != 0 {
             let mut r = Upiu::response(u, upiu::ST_CHECK, false, false, 0, None);
             r.b6 = upiu::RESP_FAILURE;
+            if self.fault == DevFault::CmdSetData {
+                r.dsl = 4;
+                r.data = vec![0; 4];
+            }
             self.emit(start, r);
             return;
         }
@@ -522,8 +786,11 @@ impl Device {
             LunKind::Well(w) => *self.wl_uac.get(&w).unwrap_or(&false),
             LunKind::Bad => false,
         };
-        if uac && !matches!(opc, op::INQUIRY | op::REPORT_LUNS | op::REQUEST_SENSE) {
-            self.clear_uac(kind);
+        let exempt = matches!(opc, op::INQUIRY | op::REPORT_LUNS | op::REQUEST_SENSE) && !(self.fault == DevFault::UaOnInquiry && opc == op::INQUIRY);
+        if uac && !exempt {
+            if self.fault != DevFault::UaSticky {
+                self.clear_uac(kind);
+            }
             self.check(start, u, sk::UNIT_ATTENTION, asc::POWER_ON_RESET);
             return;
         }
@@ -540,11 +807,19 @@ impl Device {
                 _ => &[op::INQUIRY, op::REQUEST_SENSE, op::TEST_UNIT_READY, op::SECURITY_IN, op::SECURITY_OUT],
             };
             if !allowed.contains(&opc) {
+                if self.fault == DevFault::WlunAccepts && w == WLUN_REPORT && opc == op::READ10 {
+                    self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                    return;
+                }
                 self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
                 return;
             }
         }
         if !scsi::is_known(opc) {
+            if self.fault == DevFault::UnsupportedOk {
+                self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                return;
+            }
             self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
             return;
         }
@@ -555,7 +830,7 @@ impl Device {
                 let alloc = u16::from(cdb[3]) << 8 | u16::from(cdb[4]);
                 let mut d = vec![0u8; 36];
                 d[0] = if matches!(kind, LunKind::Well(_)) { 0x1e } else { 0x00 };
-                d[2] = 0x06;
+                d[2] = if self.fault == DevFault::InquiryVersion { 0x05 } else { 0x06 };
                 d[3] = 0x02;
                 d[4] = 31;
                 d[7] = 0x02;
@@ -574,7 +849,7 @@ impl Device {
                     self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
                     return;
                 };
-                let last = self.cfg.lus[i].blocks - 1;
+                let last = self.cfg.lus[i].blocks - u64::from(self.fault != DevFault::CapacityOff);
                 let d = if opc == op::READ_CAPACITY10 {
                     let mut d = Vec::new();
                     d.extend_from_slice(&(last.min(0xffff_ffff) as u32).to_be_bytes());
@@ -599,7 +874,7 @@ impl Device {
                     }
                 }
                 if matches!(cdb[2], 1 | 2) || true {
-                    for w in WLUNS {
+                    for w in WLUNS.iter().copied().take(if self.fault == DevFault::ReportLunsShort { 3 } else { 4 }) {
                         // Table 10.65: W-LUN addressing C1h followed by the W-LUN value
                         ents.push([0xc1, w & 0x7f, 0, 0, 0, 0, 0, 0]);
                     }
@@ -684,11 +959,11 @@ impl Device {
         }
         // GROUP NUMBER (READ / WRITE (10)): reserved values 10000b..11111b fail with ILLEGAL REQUEST (11.3.6.1)
         let group = if matches!(cdb[0], op::READ10 | op::WRITE10) { cdb[6] & 0x1f } else { 0 };
-        if group >= 0x10 {
+        if group >= 0x10 && self.fault != DevFault::NoGroupCheck {
             self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
             return None;
         }
-        if lba + u64::from(n) > self.cfg.lus[i].blocks {
+        if lba + u64::from(n) > self.cfg.lus[i].blocks && self.fault != DevFault::NoRangeCheck {
             self.check(t, u, sk::ILLEGAL_REQUEST, asc::LBA_RANGE);
             return None;
         }
@@ -706,11 +981,14 @@ impl Device {
         let edtl = u.edtl();
         let avail = n * BLOCK;
         let xfer = if u.flag_r() { avail.min(edtl) } else { 0 };
-        let max_in = (self.attrs[&ATTR_MAX_DATA_IN] as u32) * 512;
+        let max_in = if self.fault == DevFault::DataInBig { 2 * (self.attrs[&ATTR_MAX_DATA_IN] as u32) * 512 } else { (self.attrs[&ATTR_MAX_DATA_IN] as u32) * 512 };
+        let mut first = true;
         let mut off = 0u32;
         let mut ts = t;
         while off < xfer {
             let c = (xfer - off).min(max_in);
+            let max_in = max_in;
+            let _ = max_in;
             let mut bytes = Vec::with_capacity(c as usize);
             let mut p = off;
             while p < off + c {
@@ -722,7 +1000,19 @@ impl Device {
                 p += take as u32;
             }
             ts += self.cfg.lat.read_block * u64::from(c.div_ceil(BLOCK));
-            let d = Upiu::data_in(u, off, &bytes);
+            if self.fault == DevFault::ReadFlip && first && !bytes.is_empty() {
+                bytes[0] ^= 0x01;
+            }
+            let mut c = c;
+            if self.fault == DevFault::DataInHalf && first && c > BLOCK / 2 {
+                c = BLOCK / 2;
+                bytes.truncate(c as usize);
+            }
+            let mut d = Upiu::data_in(u, off, &bytes);
+            if self.fault == DevFault::DataInOffset && first {
+                d.tsf[0..4].copy_from_slice(&(off + 4).to_be_bytes());
+            }
+            first = false;
             self.emit(ts, d);
             off += c;
         }
@@ -759,7 +1049,7 @@ impl Device {
     }
 
     fn issue_rtts(&mut self, t: Ps, k: usize) {
-        let max_rtt = self.attrs[&ATTR_MAX_NUM_RTT] as usize;
+        let max_rtt = if self.fault == DevFault::RttMany { usize::MAX } else { self.attrs[&ATTR_MAX_NUM_RTT] as usize };
         let max_out = (self.attrs[&ATTR_MAX_DATA_OUT] as u32) * 512;
         loop {
             let outstanding_all: usize = self.tasks.iter().map(|x| x.outstanding.len()).sum();
@@ -767,7 +1057,13 @@ impl Device {
             if tk.mismatch || tk.next_off >= tk.edtl || outstanding_all >= max_rtt {
                 break;
             }
-            let count = (tk.edtl - tk.next_off).min(max_out);
+            let mut count = (tk.edtl - tk.next_off).min(max_out);
+            if self.fault == DevFault::RttHalf && tk.next_off == 0 && count > BLOCK {
+                count = BLOCK / 2;
+            }
+            if self.fault == DevFault::RttBig && tk.next_off == 0 {
+                count = (tk.edtl - tk.next_off).min(2 * max_out);
+            }
             let r = Upiu::rtt(&tk.cmd, tk.next_off, count);
             tk.outstanding.push((tk.next_off, count));
             tk.next_off += count;
@@ -795,6 +1091,12 @@ impl Device {
             }
         }
         self.issue_rtts(t + self.cfg.lat.cmd, k);
+        if self.fault == DevFault::ResponseEarly && self.tasks[k].got > 0 && !self.tasks[k].outstanding.is_empty() && !self.tasks[k].mismatch {
+            let tk = self.tasks.remove(k);
+            let cmd = tk.cmd.clone();
+            self.respond(t + self.cfg.lat.cmd, &cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            return;
+        }
         let tk = &self.tasks[k];
         if tk.outstanding.is_empty() && (tk.mismatch || tk.got >= tk.edtl) {
             let tk = self.tasks.remove(k);
@@ -808,7 +1110,9 @@ impl Device {
             let mut sn = scsi::sense(sk::ABORTED_COMMAND, asc::NONE);
             sn[2] = sk::ABORTED_COMMAND;
             let mut r = Upiu::response(&cmd, upiu::ST_CHECK, false, false, 0, Some(&sn));
-            r.flags |= 0x10; // Flags.D
+            if self.fault != DevFault::NoDFlag {
+                r.flags |= 0x10; // Flags.D
+            }
             self.stats.check_conditions += 1;
             self.emit(t + self.cfg.lat.cmd, r);
             return;
@@ -852,6 +1156,10 @@ impl Device {
             _ => None,
         };
         let _ = start;
+        if self.fault == DevFault::SsuAcceptsAll && pc > 3 {
+            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            return;
+        }
         let ok = match (self.power_mode, pc) {
             (pm::ACTIVE | pm::IDLE, 1..=3) => true,
             (pm::SLEEP, 1 | 2 | 3) => true,
@@ -862,6 +1170,10 @@ impl Device {
             self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
             return;
         };
+        if self.fault == DevFault::SsuNoEffect {
+            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            return;
+        }
         // 7.4.1.10.11: IMMED = 0: the response is sent when the target power mode is reached
         let done = t + self.cfg.lat.ssu;
         self.power_mode = pre;
@@ -883,6 +1195,9 @@ impl Device {
         let lun = (u.tm_p(0) & 0xff) as u8;
         let tag = (u.tm_p(1) & 0xff) as u8;
         let kind = self.lun_kind(lun);
+        if !tmf::ALL.contains(&func) && self.fault == DevFault::TmNoAnswer {
+            return;
+        }
         let service = if !tmf::ALL.contains(&func) {
             tmf::SR_FAILED
         } else if kind == LunKind::Bad {
@@ -890,7 +1205,9 @@ impl Device {
         } else {
             match func {
                 tmf::ABORT_TASK => {
-                    self.tasks.retain(|x| !(x.lun == lun && x.cmd.tag == tag));
+                    if self.fault != DevFault::TmAbortNoStop {
+                        self.tasks.retain(|x| !(x.lun == lun && x.cmd.tag == tag));
+                    }
                     tmf::SR_COMPLETE
                 }
                 tmf::ABORT_TASK_SET | tmf::CLEAR_TASK_SET => {
@@ -902,7 +1219,7 @@ impl Device {
                     tmf::SR_COMPLETE
                 }
                 tmf::QUERY_TASK => {
-                    if self.tasks.iter().any(|x| x.lun == lun && x.cmd.tag == tag) { tmf::SR_SUCCEEDED } else { tmf::SR_COMPLETE }
+                    if self.tasks.iter().any(|x| x.lun == lun && x.cmd.tag == tag) && self.fault != DevFault::TmQueryWrong { tmf::SR_SUCCEEDED } else { tmf::SR_COMPLETE }
                 }
                 _ => {
                     if self.tasks.iter().any(|x| x.lun == lun) { tmf::SR_SUCCEEDED } else { tmf::SR_COMPLETE }

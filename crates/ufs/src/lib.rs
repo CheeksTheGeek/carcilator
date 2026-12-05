@@ -22,11 +22,19 @@
     clippy::nonminimal_bool
 )]
 
+pub mod chk;
 pub mod desc;
 pub mod dev;
+pub mod drv;
+pub mod hchk;
+pub mod hci;
+pub mod mem;
 pub mod rpmb;
+pub mod rules;
+pub mod scen;
 pub mod scsi;
 pub mod sha;
+pub mod sys;
 pub mod upiu;
 
 pub use periph::{Ps, Violation};

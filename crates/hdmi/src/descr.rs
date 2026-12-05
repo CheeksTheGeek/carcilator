@@ -76,6 +76,8 @@ pub struct Descr {
     st: St,
     run: u32,
     after_sscp: bool,
+    /// Characters of the current island seen so far (the second leading guard band character is a TMDS character, not TERC4 data).
+    isl_n: u32,
     synced: bool,
     usable: bool,
     restart: bool,
@@ -105,6 +107,7 @@ impl Descr {
             st: St::Ctrl,
             run: 0,
             after_sscp: false,
+            isl_n: 0,
             synced: false,
             usable: true,
             restart: false,
@@ -123,6 +126,11 @@ impl Descr {
             self.synced = false;
             self.after_sscp = false;
         }
+    }
+
+    /// False between a defect and the next SSCP (the stream is unusable).
+    pub fn usable(&self) -> bool {
+        self.usable
     }
 
     fn fault(&mut self, t: Ps, f: DFault) {
@@ -244,13 +252,22 @@ impl Descr {
                 let mut tri = raw;
                 if self.scrambled {
                     let lf = self.lfsr;
-                    for ch in 0..3 {
-                        if let Some(n) = tmds::decode_terc4(raw[ch]) {
-                            tri[ch] = tmds::terc4((n ^ mask4(lf[ch])) & 0xF);
+                    if self.isl_n == 1 {
+                        // the second leading guard band character: ch0 TERC4 of the guard nibble, ch1 / ch2 TMDS characters of 0x55
+                        let n0 = tmds::decode_terc4(raw[0]).map_or(0xC, |n| (n ^ mask4(lf[0])) & 0xF);
+                        tri = [tmds::island_guard_ch0(n0 & 1 != 0, n0 & 2 != 0), tmds::ISLAND_GUARD, tmds::ISLAND_GUARD];
+                        self.track(1, raw[1]);
+                        self.track(2, raw[2]);
+                    } else {
+                        for ch in 0..3 {
+                            if let Some(n) = tmds::decode_terc4(raw[ch]) {
+                                tri[ch] = tmds::terc4((n ^ mask4(lf[ch])) & 0xF);
+                            }
                         }
                     }
                     self.advance();
                 }
+                self.isl_n += 1;
                 item.tri = tri;
                 item.valid = self.usable;
             }
@@ -323,6 +340,7 @@ impl Descr {
             let n = n0.unwrap_or(0xC);
             item.tri = [tmds::island_guard_ch0(n & 1 != 0, n & 2 != 0), tmds::ISLAND_GUARD, tmds::ISLAND_GUARD];
             self.st = St::Island;
+            self.isl_n = 1;
         }
         if !ok {
             self.fault(t, DFault::Desync);

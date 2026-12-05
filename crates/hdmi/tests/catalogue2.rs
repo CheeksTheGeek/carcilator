@@ -22,6 +22,11 @@ macro_rules! rows {
 fn sets() -> Vec<(&'static str, &'static str, Vec<Row>)> {
     vec![
         // (title, intro, rows!(Enum)),   one line per slice enum
+        ("TMDS scrambling and clock ratio", "Link checker `hdmi::link20::Link20` (rules of `hdmi::rules20::ScrRule`): scrambling (6.1.2), scrambler status and the TMDS bit clock ratio (6.1.3).", rows!(hdmi::rules20::ScrRule)),
+        ("SCDC", "`hdmi::link20::Link20` (rules of `hdmi::rules20::ScdcRule`) on the register file `hdmi::scdc::Scdc` (10.4.1 .. 10.4.3).", rows!(hdmi::rules20::ScdcRule)),
+        ("SCDC Read Request", "`hdmi::link20::Link20::bus` (rules of `hdmi::rules20::RrRule`), driver `hdmi::scdc::ReadRequest` (10.4.4).", rows!(hdmi::rules20::RrRule)),
+        ("YCbCr 4:2:0", "`hdmi::link20::Link20` (rules of `hdmi::rules20::YccRule`) (7.1).", rows!(hdmi::rules20::YccRule)),
+        ("HF-VSDB (E-EDID)", "`hdmi::hf_vsdb::check` (rules of `hdmi::hf_vsdb::HfRule`) (10.3.2).", rows!(hdmi::hf_vsdb::HfRule)),
     ]
 }
 

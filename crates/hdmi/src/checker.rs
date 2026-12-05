@@ -9,6 +9,7 @@ use crate::deepcolor::Depth;
 use crate::infoframe::{Avi, Vsi};
 use crate::link::{Ev, Fault, Rx};
 use crate::mutation::{enabled, lim};
+use crate::rev::Rev;
 use crate::packet::{AudioSub, Kind, Packet, Raw};
 use crate::rules::Rule;
 use crate::source::fs_of_code;
@@ -40,11 +41,13 @@ pub struct CheckCfg {
     pub avi_required: bool,
     /// Supports_AI of the Sink's HDMI VSDB when known (`Some(false)`: ACP / ISRC packets are a violation, HDMI-M4).
     pub supports_ai: Option<bool>,
+    /// The specification revision the stream is held to (default 1.4; 2.0 / 2.1 accept the 8-bit AVI VIC and Y = 4:2:0).
+    pub rev: Rev,
 }
 
 impl CheckCfg {
     pub fn new(tmds_hz: u64) -> CheckCfg {
-        CheckCfg { mode: LinkMode::Unknown, tmds_hz, ext_gap_chars: tmds_hz / 20, fs_hz: None, nominal_n: None, vs_active_high: false, sink_depths: None, avi_required: true, supports_ai: None }
+        CheckCfg { mode: LinkMode::Unknown, tmds_hz, ext_gap_chars: tmds_hz / 20, fs_hz: None, nominal_n: None, vs_active_high: false, sink_depths: None, avi_required: true, supports_ai: None, rev: Rev::V14 }
     }
 }
 
@@ -89,6 +92,9 @@ pub struct Checker {
     pixels: Vec<[u8; 3]>,
     gamut_cur: Option<u8>,
     isrc_cont_open: bool,
+    /// The data bytes (PB1..PB13) of the last AVI InfoFrame and the CD of the last General Control packet (read by the 2.0 checker).
+    pub last_avi: Option<[u8; 13]>,
+    pub last_cd: u8,
 }
 
 impl Checker {
@@ -129,6 +135,8 @@ impl Checker {
             pixels: Vec::new(),
             gamut_cur: None,
             isrc_cont_open: false,
+            last_avi: None,
+            last_cd: 0,
         }
     }
 
@@ -499,6 +507,7 @@ impl Checker {
         let set = s[0] & 1 != 0;
         let clear = s[0] & 0x10 != 0;
         let cd = s[1] & 0xF;
+        self.last_cd = cd;
         let pp = s[1] >> 4;
         let dp = s[2] & 1 != 0;
         if p.sb.iter().any(|x| *x != s) || s[0] & 0xEE != 0 || s[2] & 0xFE != 0 || s[3..].iter().any(|b| *b != 0) || (set && clear) || p.hb[1] != 0 || p.hb[2] != 0 {
@@ -590,8 +599,11 @@ impl Checker {
                 self.avi_in_field = true;
                 if let Some(a) = Avi::from_packet(p) {
                     self.pr = a.pr;
+                    let mut d = [0u8; 13];
+                    d.copy_from_slice(&body[1..14]);
+                    self.last_avi = Some(d);
                 }
-                let ok = p.hb[1] == Avi::VERSION && len == lim("K5.avi_len", Avi::LENGTH as i64) as usize && body[1] & 0x80 == 0 && body[4] & 0x80 == 0 && tail_zero(14);
+                let ok = p.hb[1] == Avi::VERSION && len == lim("K5.avi_len", Avi::LENGTH as i64) as usize && body[1] & 0x80 == 0 && (body[4] & 0x80 == 0 || self.cfg.rev >= Rev::V20) && tail_zero(14);
                 if !ok {
                     self.flag(Rule::AviFormat, format!("version {}, length {len}", p.hb[1]));
                 }

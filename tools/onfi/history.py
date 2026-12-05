@@ -85,7 +85,7 @@ def unwrap(lines):
     return fixed
 
 
-def generic(L):
+def generic(L, dups=None):
     """The NV-DDR2 / NV-DDR3 tables of a revision whose layout differs from the ONFI 5.2 anchors: the four captions
     'Table N NV-DDR2 [/ NV-DDR3] Timing Parameter Values: <Command and Address | Jitter | Data Input | Data Output>' (printed below their
     table) delimit the tables; each table is cut at its 'Constant Timing Parameter Values' / 'Timing Mode Specific Values' headings and
@@ -110,8 +110,45 @@ def generic(L):
         marks = [i for i in range(s, c) if SEG.search(L[i])] + [c]
         for a, b in zip(marks, marks[1:]):
             const = bool(re.search(r'Constant Timing|Min\s+Max\s+Unit', L[a])) and 'Specific' not in L[a]
-            g.parse(L[a:b], 'ddr', rows, rej, [-1] if const else None)
-    return {(r['name'], r['mode']): (r['min'], r['max'], r['unit']) for r in rows if '=' not in r['name']}
+            # the heading names the modes of a sub-table ("(Modes 4-7)", "(Mode 8)", "(Mode 12-15)"); the column header below it is not
+            # trusted: ONFI 3.2 prints "Mode 4" over its Mode 8 data-output sub-table
+            hm = re.search(r'Specific Values \(Modes?\s+(\d+)(?:-(\d+))?\)', L[a])
+            modes = [-1] if const else (list(range(int(hm.group(1)), int(hm.group(2) or hm.group(1)) + 1)) if hm else None)
+            g.parse(L[a:b], 'ddr', rows, rej, modes)
+    out = {}
+    for r in rows:
+        if '=' in r['name']:
+            continue
+        k, v = (r['name'], r['mode']), (r['min'], r['max'], r['unit'])
+        if k in out and out[k] != v and dups is not None:
+            dups.append((k, out[k], v))
+        out[k] = v
+    return out
+
+
+# Parameters that kept their meaning and value but were renamed when a revision split them by training mode / abs-avg. Applied per revision
+# only where the new name is not printed in that revision (so no printed row is overwritten). tREH(abs) / tRP(abs) (and (avg)) of 3.2 .. 4.0
+# merge into the combined "tREH/tRP" row only where both printed the same cell.
+ALIAS = {'tDS': 'tDS (no training)', 'tDH': 'tDH (no training)', 'tDS_tight': 'tDS_tight (no training)', 'tDH_tight': 'tDH_tight (no training)',
+         'tDS_relaxed': 'tDS_relaxed (no training)', 'tDH_relaxed': 'tDH_relaxed (no training)', 'tDQSH': 'tDQSH (abs)', 'tDQSL': 'tDQSL (abs)'}
+MERGE = {('tREH(abs)', 'tRP(abs)'): 'tREH/tRP(abs) (no training)', ('tREH(avg)', 'tRP(avg)'): 'tREH/tRP(avg) (no training)'}
+
+
+def alias(d):
+    out = dict(d)
+    names = {k[0] for k in out}
+    for old, new in ALIAS.items():
+        if old in names and new not in names:
+            for k in [k for k in out if k[0] == old]:
+                out[(new, k[1])] = out.pop(k)
+    for (a, b), new in MERGE.items():
+        if a in names and b in names and new not in names:
+            ks = [k for k in out if k[0] == a]
+            if all(out.get((b, k[1])) == out[k] for k in ks):
+                for k in ks:
+                    out[(new, k[1])] = out.pop(k)
+                    out.pop((b, k[1]), None)
+    return out
 
 
 def render(title, intro, data, prefix=''):
@@ -123,6 +160,8 @@ def render(title, intro, data, prefix=''):
         hist, last = [], None
         for rev, _ in REVS:
             v = data[rev].get((n, m))
+            if v is None and m >= 0:
+                v = data[rev].get((n, -1))  # a revision that prints the parameter once for every mode (mode -1)
             if v is None:
                 continue
             cell = (v[0], v[1], v[2])
@@ -142,7 +181,7 @@ def main():
     ap.add_argument('--ddr-out', default='docs/ref/onfi/history-ddr.md')
     a = ap.parse_args()
     sdr, nv, d2 = {}, {}, {}
-    unread, generic_revs = [], []
+    unread, generic_revs, dups = [], [], []
     for rev, f in REVS:
         L = open(os.path.join(D, f), encoding='utf-8').read().split('\n')
         t = {}
@@ -152,13 +191,15 @@ def main():
         nv[rev] = table(L, r'NV-DDR Timing Modes\s*$', [0, 1, 2, 3, 4, 5], 'nvddr', 120)
         b = blocks(L)
         if b is None:
-            b = generic(L)
+            b = generic(L, dups)
+            if dups:
+                raise SystemExit('ONFI %s: %d (parameter, mode) cells printed twice with different values: %s' % (rev, len(dups), dups[:4]))
             if b is None:
                 unread.append(rev)
                 b = {}
             else:
                 generic_revs.append(rev)
-        d2[rev] = b
+        d2[rev] = alias(b)
     intro = ['Per parameter and timing mode: the first revision that printed each distinct (min, max) cell pair. Revisions 3.2 4.0 4.1 4.2 5.0 5.1 5.2;',
              'ONFI 6.0 removed the SDR, NV-DDR, NV-DDR2 and NV-DDR3 interfaces (its introduction says so), so 5.2 is the last revision with these tables.',
              'A parameter that is unchanged since 3.2 is listed once with `3.2`. "-" is a dash cell.']
@@ -166,7 +207,7 @@ def main():
     open(a.out, 'w').write('\n'.join(out))
     print('sdr rows', n, 'changed', c)
     intro2 = intro[:2] + ['A parameter that is unchanged since the first revision that printed it is listed once. Mode -1 rows are the constants shared by every NV-DDR2 / NV-DDR3 mode.',
-                          'NV-DDR2 / NV-DDR3 tables: revisions %s were read with the ONFI 5.2 anchors of gen_tables.py, revisions %s with the caption-delimited reader of this script (it reproduces the anchored reader cell for cell where both apply, except the 21 tDIVW / tDIPW cells of 5.1 / 5.2 whose table is split by its caption); revisions the parser cannot read: %s.' % (', '.join(r for r, _ in REVS if r not in generic_revs and r not in unread), ', '.join(generic_revs) or 'none', ', '.join(unread) or 'none'), '', '## NV-DDR (Table "NV-DDR Timing Modes")']
+                          'NV-DDR2 / NV-DDR3 tables: revisions %s were read with the ONFI 5.2 anchors of gen_tables.py, revisions %s with the caption-delimited reader of this script (it reproduces the anchored reader cell for cell where both apply, except 21 tDIVW1 / tDIVW2 / tDIPW cells of 5.1 / 5.2 that it would take from the controller Rx mask table printed after the Data Input caption - the anchored reader skips that table, and for the revisions read here no (parameter, mode) cell is printed twice with different values; the history is keyed by the exact printed name, so a renamed parameter starts a new row: tDQSH -> tDQSH (abs), tREH / tRP -> tREH / tRP (abs) (with training), tDS / tDH -> tDS / tDH (no training), the renames that kept meaning and value are folded into the new name by `ALIAS` / `MERGE` of tools/onfi/history.py: tDS / tDH (also _tight, _relaxed) -> (no training), tDQSH / tDQSL -> (abs), and tREH(abs) = tRP(abs) -> tREH/tRP(abs) (no training)); revisions the parser cannot read: %s.' % (', '.join(r for r, _ in REVS if r not in generic_revs and r not in unread), ', '.join(generic_revs) or 'none', ', '.join(unread) or 'none'), '', '## NV-DDR (Table "NV-DDR Timing Modes")']
     out1, n1, c1 = render('ONFI NV-DDR / NV-DDR2 / NV-DDR3 timing parameters: version history', intro2, nv, 'NV-DDR ')
     out2, n2, c2 = render('', [], d2, 'NV-DDR2/3 ')
     # one document: the NV-DDR section followed by the NV-DDR2/3 section (without a second header)

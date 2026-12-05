@@ -449,6 +449,29 @@ fn nvddr_async_anchored_latencies_ps_exact() {
     assert_eq!(n, 18);
 }
 
+/// A status read issued while the array is busy (after a 30h confirm) still samples SR[6] = 0: the tRR start of a data read that does not wait
+/// for R/B_n must not delay a Read Status.
+#[test]
+fn nvddr_status_during_busy_sees_busy() {
+    for mode in 0..6u32 {
+        let per = NVDDR_TCK_PS[mode as usize] + 2;
+        let mut h = setup(mode, per);
+        reselect(&mut h);
+        h.cmd(0x00);
+        for b in [0u8, 0, 0, 0, 0] {
+            h.addr(b);
+        }
+        h.cmd(0x30);
+        h.cmd(0x70);
+        let sr = h.dout(1)[0];
+        let rise = h.sim.dev.nand.busy.map(|b| b.rise);
+        assert_eq!(sr & 0x40, 0, "mode {mode}: SR = {sr:#04x}, R/B_n high {rise:?}, now {}", h.sim.now);
+        assert!(rise.is_some_and(|r| r > h.sim.now), "mode {mode}: the status read ended after R/B_n rose");
+        h.settle();
+        assert!(h.rules_seen().is_empty(), "mode {mode}: {:?}", h.rules_seen());
+    }
+}
+
 #[test]
 fn nvddr_busy_cmd() {
     for mode in 0..6u32 {

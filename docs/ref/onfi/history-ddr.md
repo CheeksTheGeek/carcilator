@@ -4,7 +4,7 @@
 Per parameter and timing mode: the first revision that printed each distinct (min, max) cell pair. Revisions 3.2 4.0 4.1 4.2 5.0 5.1 5.2;
 ONFI 6.0 removed the SDR, NV-DDR, NV-DDR2 and NV-DDR3 interfaces (its introduction says so), so 5.2 is the last revision with these tables.
 A parameter that is unchanged since the first revision that printed it is listed once. Mode -1 rows are the constants shared by every NV-DDR2 / NV-DDR3 mode.
-NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors of gen_tables.py, revisions 3.2, 4.0, 4.1, 4.2, 5.0 with the caption-delimited reader of this script (it reproduces the anchored reader cell for cell where both apply, except the 21 tDIVW / tDIPW cells of 5.1 / 5.2 whose table is split by its caption); revisions the parser cannot read: none.
+NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors of gen_tables.py, revisions 3.2, 4.0, 4.1, 4.2, 5.0 with the caption-delimited reader of this script (it reproduces the anchored reader cell for cell where both apply, except 21 tDIVW1 / tDIVW2 / tDIPW cells of 5.1 / 5.2 that it would take from the controller Rx mask table printed after the Data Input caption - the anchored reader skips that table, and for the revisions read here no (parameter, mode) cell is printed twice with different values; the history is keyed by the exact printed name, so a renamed parameter starts a new row: tDQSH -> tDQSH (abs), tREH / tRP -> tREH / tRP (abs) (with training), tDS / tDH -> tDS / tDH (no training), the renames that kept meaning and value are folded into the new name by `ALIAS` / `MERGE` of tools/onfi/history.py: tDS / tDH (also _tight, _relaxed) -> (no training), tDQSH / tDQSL -> (abs), and tREH(abs) = tRP(abs) -> tREH/tRP(abs) (no training)); revisions the parser cannot read: none.
 
 ## NV-DDR (Table "NV-DDR Timing Modes")
 
@@ -244,29 +244,29 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | parameter | mode | history (revision: min / max) |
 |---|---|---|
 | NV-DDR2/3 tAC | -1 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
-| NV-DDR2/3 tAC | 0 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 1 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 2 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 3 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 4 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 5 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 6 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 7 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 8 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 9 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 10 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 11 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 12 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 13 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 14 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 15 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 16 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 17 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 18 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 19 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tAC | 20 | 5.1: 1.5 / 25 ns |
-| NV-DDR2/3 tAC | 21 | 5.1: 1.5 / 25 ns |
-| NV-DDR2/3 tAC | 22 | 5.1: 1.5 / 25 ns |
+| NV-DDR2/3 tAC | 0 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 1 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 2 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 3 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 4 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 5 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 6 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 7 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 8 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 9 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 10 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 11 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 12 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 13 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 14 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 15 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 16 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 17 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 18 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 19 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tAC | 20 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns; 5.1: 1.5 / 25 ns |
+| NV-DDR2/3 tAC | 21 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns; 5.1: 1.5 / 25 ns |
+| NV-DDR2/3 tAC | 22 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns; 5.1: 1.5 / 25 ns |
 | NV-DDR2/3 tADL | -1 | 5.0: 400 / — ns |
 | NV-DDR2/3 tADL | 0 | 3.2: 100 / — ns; 4.0: 400 / — ns |
 | NV-DDR2/3 tADL | 1 | 3.2: 100 / — ns; 4.0: 400 / — ns |
@@ -310,28 +310,23 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tCS2 | -1 | 3.2: 40 / — ns |
 | NV-DDR2/3 tCSD | -1 | 3.2: 10 / — ns |
 | NV-DDR2/3 tDBS | -1 | 3.2: 5 / — ns |
-| NV-DDR2/3 tDH | 0 | 3.2: 4 / — ns |
-| NV-DDR2/3 tDH | 1 | 3.2: 3.3 / — ns |
-| NV-DDR2/3 tDH | 2 | 3.2: 2.0 / — ns |
-| NV-DDR2/3 tDH | 3 | 3.2: 1.1 / — ns |
-| NV-DDR2/3 tDH (no training) | 0 | 4.1: 4 / — ns |
-| NV-DDR2/3 tDH (no training) | 1 | 4.1: 3.3 / — ns |
-| NV-DDR2/3 tDH (no training) | 2 | 4.1: 2.0 / — ns |
-| NV-DDR2/3 tDH (no training) | 3 | 4.1: 1.1 / — ns |
-| NV-DDR2/3 tDH_relaxed | 4 | 3.2: 0.9 / — ns |
-| NV-DDR2/3 tDH_relaxed | 5 | 3.2: 0.75 / — ns |
-| NV-DDR2/3 tDH_relaxed | 6 | 3.2: 0.55 / — ns |
-| NV-DDR2/3 tDH_relaxed | 7 | 3.2: 0.40 / — ns |
-| NV-DDR2/3 tDH_relaxed | 8 | 3.2: 0.35 / — ns |
-| NV-DDR2/3 tDH_relaxed | 9 | 4.0: 0.31 / — ns |
-| NV-DDR2/3 tDH_relaxed | 10 | 4.0: 0.26 / — ns |
-| NV-DDR2/3 tDH_relaxed | 11 | 4.1: — / — ns |
-| NV-DDR2/3 tDH_relaxed | 12 | 4.1: — / — ns |
-| NV-DDR2/3 tDH_relaxed (no training) | 8 | 4.2: 0.35 / — ns |
-| NV-DDR2/3 tDH_relaxed (no training) | 9 | 4.2: 0.31 / — ns |
-| NV-DDR2/3 tDH_relaxed (no training) | 10 | 4.2: 0.26 / — ns |
-| NV-DDR2/3 tDH_relaxed (no training) | 11 | 4.2: 0.25 / — ns |
-| NV-DDR2/3 tDH_relaxed (no training) | 12 | 4.2: 0.23 / — ns |
+| NV-DDR2/3 tDH (no training) | 0 | 3.2: 4 / — ns |
+| NV-DDR2/3 tDH (no training) | 1 | 3.2: 3.3 / — ns |
+| NV-DDR2/3 tDH (no training) | 2 | 3.2: 2.0 / — ns |
+| NV-DDR2/3 tDH (no training) | 3 | 3.2: 1.1 / — ns |
+| NV-DDR2/3 tDH_relaxed | 4 | 4.2: 0.9 / — ns |
+| NV-DDR2/3 tDH_relaxed | 5 | 4.2: 0.75 / — ns |
+| NV-DDR2/3 tDH_relaxed | 6 | 4.2: 0.55 / — ns |
+| NV-DDR2/3 tDH_relaxed | 7 | 4.2: 0.40 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 4 | 3.2: 0.9 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 5 | 3.2: 0.75 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 6 | 3.2: 0.55 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 7 | 3.2: 0.40 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 8 | 3.2: 0.35 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 9 | 4.0: 0.31 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 10 | 4.0: 0.26 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 11 | 4.1: — / — ns; 4.2: 0.25 / — ns |
+| NV-DDR2/3 tDH_relaxed (no training) | 12 | 4.1: — / — ns; 4.2: 0.23 / — ns |
 | NV-DDR2/3 tDH_relaxed (no training) | 13 | 4.2: — / — ns |
 | NV-DDR2/3 tDH_relaxed (no training) | 14 | 4.2: — / — ns |
 | NV-DDR2/3 tDH_relaxed (no training) | 15 | 4.2: — / — ns |
@@ -342,20 +337,13 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDH_relaxed (no training) | 20 | 5.1: — / — ns |
 | NV-DDR2/3 tDH_relaxed (no training) | 21 | 5.1: — / — ns |
 | NV-DDR2/3 tDH_relaxed (no training) | 22 | 5.1: — / — ns |
-| NV-DDR2/3 tDH_tight | 4 | 3.2: 0.7 / — ns |
-| NV-DDR2/3 tDH_tight | 5 | 3.2: 0.5 / — ns |
-| NV-DDR2/3 tDH_tight | 6 | 3.2: 0.3 / — ns; 4.0: 0.4 / — ns |
-| NV-DDR2/3 tDH_tight | 7 | 3.2: 0.28 / — ns; 4.0: 0.35 / — ns |
-| NV-DDR2/3 tDH_tight | 8 | 3.2: — / — ns; 4.0: 0.3 / — ns |
-| NV-DDR2/3 tDH_tight | 9 | 4.0: 0.24 / — ns |
-| NV-DDR2/3 tDH_tight | 10 | 4.0: 0.2 / — ns |
-| NV-DDR2/3 tDH_tight (no training) | 4 | 4.1: 0.7 / — ns |
-| NV-DDR2/3 tDH_tight (no training) | 5 | 4.1: 0.5 / — ns |
-| NV-DDR2/3 tDH_tight (no training) | 6 | 4.1: 0.4 / — ns |
-| NV-DDR2/3 tDH_tight (no training) | 7 | 4.1: 0.35 / — ns |
-| NV-DDR2/3 tDH_tight (no training) | 8 | 4.1: 0.3 / — ns |
-| NV-DDR2/3 tDH_tight (no training) | 9 | 4.1: 0.24 / — ns |
-| NV-DDR2/3 tDH_tight (no training) | 10 | 4.1: 0.2 / — ns |
+| NV-DDR2/3 tDH_tight (no training) | 4 | 3.2: 0.7 / — ns |
+| NV-DDR2/3 tDH_tight (no training) | 5 | 3.2: 0.5 / — ns |
+| NV-DDR2/3 tDH_tight (no training) | 6 | 3.2: 0.3 / — ns; 4.0: 0.4 / — ns |
+| NV-DDR2/3 tDH_tight (no training) | 7 | 3.2: 0.28 / — ns; 4.0: 0.35 / — ns |
+| NV-DDR2/3 tDH_tight (no training) | 8 | 3.2: — / — ns; 4.0: 0.3 / — ns |
+| NV-DDR2/3 tDH_tight (no training) | 9 | 4.0: 0.24 / — ns |
+| NV-DDR2/3 tDH_tight (no training) | 10 | 4.0: 0.2 / — ns |
 | NV-DDR2/3 tDH_tight (no training) | 11 | 4.1: 0.190 / — ns |
 | NV-DDR2/3 tDH_tight (no training) | 12 | 4.1: 0.175 / — ns |
 | NV-DDR2/3 tDH_tight (no training) | 13 | 4.2: — / — ns |
@@ -369,29 +357,29 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDH_tight (no training) | 21 | 5.1: — / — ns |
 | NV-DDR2/3 tDH_tight (no training) | 22 | 5.1: — / — ns |
 | NV-DDR2/3 tDIPW | -1 | 4.0: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 0 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 1 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 2 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 3 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 4 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 5 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 6 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 7 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 8 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 9 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 10 | 4.1: 0.31 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 11 | 4.1: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 12 | 4.1: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 13 | 4.2: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 14 | 4.2: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 15 | 4.2: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 16 | 5.0: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 17 | 5.0: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 18 | 5.0: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 19 | 5.0: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 20 | 5.1: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 21 | 5.1: 0.33 / — tDSC(avg) |
-| NV-DDR2/3 tDIPW | 22 | 5.1: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 0 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 1 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 2 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 3 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 4 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 5 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 6 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 7 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 8 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 9 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 10 | 4.0: 0.31 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 11 | 4.0: 0.31 / — tDSC(avg); 4.1: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 12 | 4.0: 0.31 / — tDSC(avg); 4.1: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 13 | 4.0: 0.31 / — tDSC(avg); 4.2: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 14 | 4.0: 0.31 / — tDSC(avg); 4.2: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 15 | 4.0: 0.31 / — tDSC(avg); 4.2: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 16 | 4.0: 0.31 / — tDSC(avg); 5.0: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 17 | 4.0: 0.31 / — tDSC(avg); 5.0: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 18 | 4.0: 0.31 / — tDSC(avg); 5.0: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 19 | 4.0: 0.31 / — tDSC(avg); 5.0: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 20 | 4.0: 0.31 / — tDSC(avg); 5.1: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 21 | 4.0: 0.31 / — tDSC(avg); 5.1: 0.33 / — tDSC(avg) |
+| NV-DDR2/3 tDIPW | 22 | 4.0: 0.31 / — tDSC(avg); 5.1: 0.33 / — tDSC(avg) |
 | NV-DDR2/3 tDIVW1 | 16 | 5.0: — / 0.48 UI |
 | NV-DDR2/3 tDIVW1 | 17 | 5.0: — / 0.48 UI |
 | NV-DDR2/3 tDIVW1 | 18 | 5.0: — / 0.48 UI |
@@ -476,50 +464,30 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDQS2DQ (training) | 21 | 5.1: -0.200 / 0.200 ns |
 | NV-DDR2/3 tDQS2DQ (training) | 22 | 5.1: -0.200 / 0.200 ns |
 | NV-DDR2/3 tDQSD | -1 | 3.2: 5 / 18 ns |
-| NV-DDR2/3 tDQSH | -1 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 0 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 1 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 2 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 3 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 4 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 5 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 6 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 7 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 8 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 9 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 10 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 11 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 12 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 13 | 4.2: 0.448 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 14 | 4.2: 0.445 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 15 | 4.2: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 16 | 5.0: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 17 | 5.0: 0.448 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 18 | 5.0: 0.445 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH | 19 | 5.0: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 0 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 1 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 2 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 3 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 4 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 5 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 6 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 7 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 8 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 9 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 10 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 11 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 12 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 13 | 5.1: 0.448 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 14 | 5.1: 0.445 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 15 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 16 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 17 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 18 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 19 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 20 | 5.1: 0.455 / 0.545 tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 21 | 5.1: 0.455 / 0.545 tDSC(avg) |
-| NV-DDR2/3 tDQSH (abs) | 22 | 5.1: 0.455 / 0.545 tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | -1 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 0 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 1 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 2 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 3 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 4 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 5 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 6 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 7 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 8 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 9 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 10 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 11 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 12 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 13 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 4.2: 0.448 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 14 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 4.2: 0.445 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 15 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 4.2: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 16 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 17 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.0: 0.448 / — tDSC(avg); 5.1: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 18 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.0: 0.445 / — tDSC(avg); 5.1: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 19 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.0: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 20 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.455 / 0.545 tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 21 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.455 / 0.545 tDSC(avg) |
+| NV-DDR2/3 tDQSH (abs) | 22 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.455 / 0.545 tDSC(avg) |
 | NV-DDR2/3 tDQSH (avg) | 0 | 5.1: — / — tDSC(avg) |
 | NV-DDR2/3 tDQSH (avg) | 1 | 5.1: — / — tDSC(avg) |
 | NV-DDR2/3 tDQSH (avg) | 2 | 5.1: — / — tDSC(avg) |
@@ -543,50 +511,30 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDQSH (avg) | 20 | 5.1: 0.475 / 0.525 tDSC(avg) |
 | NV-DDR2/3 tDQSH (avg) | 21 | 5.1: 0.475 / 0.525 tDSC(avg) |
 | NV-DDR2/3 tDQSH (avg) | 22 | 5.1: 0.475 / 0.525 tDSC(avg) |
-| NV-DDR2/3 tDQSL | -1 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 0 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 1 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 2 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 3 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 4 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 5 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 6 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 7 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 8 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 9 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 10 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 11 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 12 | 4.2: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 13 | 4.2: 0.448 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 14 | 4.2: 0.445 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 15 | 4.2: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 16 | 5.0: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 17 | 5.0: 0.448 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 18 | 5.0: 0.445 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL | 19 | 5.0: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 0 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 1 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 2 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 3 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 4 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 5 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 6 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 7 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 8 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 9 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 10 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 11 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 12 | 5.1: 0.45 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 13 | 5.1: 0.448 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 14 | 5.1: 0.445 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 15 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 16 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 17 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 18 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 19 | 5.1: 0.444 / — tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 20 | 5.1: 0.455 / 0.545 tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 21 | 5.1: 0.455 / 0.545 tDSC(avg) |
-| NV-DDR2/3 tDQSL (abs) | 22 | 5.1: 0.455 / 0.545 tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | -1 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 0 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 1 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 2 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 3 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 4 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 5 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 6 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 7 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 8 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 9 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 10 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 11 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 12 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 13 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 4.2: 0.448 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 14 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 4.2: 0.445 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 15 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 4.2: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 16 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 17 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.0: 0.448 / — tDSC(avg); 5.1: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 18 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.0: 0.445 / — tDSC(avg); 5.1: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 19 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.0: 0.444 / — tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 20 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.455 / 0.545 tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 21 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.455 / 0.545 tDSC(avg) |
+| NV-DDR2/3 tDQSL (abs) | 22 | 3.2: 0.43 / — tDSC(avg); 4.1: 0.45 / — tDSC(avg); 5.1: 0.455 / 0.545 tDSC(avg) |
 | NV-DDR2/3 tDQSL (avg) | 0 | 5.1: — / — tDSC(avg) |
 | NV-DDR2/3 tDQSL (avg) | 1 | 5.1: — / — tDSC(avg) |
 | NV-DDR2/3 tDQSL (avg) | 2 | 5.1: — / — tDSC(avg) |
@@ -614,11 +562,11 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDQSQ | 1 | 3.2: — / 2.0 ns |
 | NV-DDR2/3 tDQSQ | 2 | 3.2: — / 1.4 ns |
 | NV-DDR2/3 tDQSQ | 3 | 3.2: — / 1.0 ns |
-| NV-DDR2/3 tDQSQ | 4 | 3.2: — / 0.350 ns; 4.0: — / 0.8 ns |
+| NV-DDR2/3 tDQSQ | 4 | 3.2: — / 0.8 ns |
 | NV-DDR2/3 tDQSQ | 5 | 3.2: — / 0.6 ns |
 | NV-DDR2/3 tDQSQ | 6 | 3.2: — / 0.5 ns |
 | NV-DDR2/3 tDQSQ | 7 | 3.2: — / 0.4 ns |
-| NV-DDR2/3 tDQSQ | 8 | 4.0: — / 0.350 ns |
+| NV-DDR2/3 tDQSQ | 8 | 3.2: — / 0.350 ns |
 | NV-DDR2/3 tDQSQ | 9 | 4.0: — / 0.3 ns |
 | NV-DDR2/3 tDQSQ | 10 | 4.0: — / 0.25 ns |
 | NV-DDR2/3 tDQSQ | 11 | 4.1: — / 0.188 ns |
@@ -634,38 +582,34 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDQSQ | 21 | 5.1: -0.250 / 0.250 ns |
 | NV-DDR2/3 tDQSQ | 22 | 5.1: -0.250 / 0.250 ns |
 | NV-DDR2/3 tDQSRE | -1 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 0 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 1 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 2 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 3 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 4 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 5 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 6 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 7 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 8 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 9 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 10 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 11 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 12 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 13 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 14 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 15 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 16 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 17 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 18 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 19 | 5.1: 2 / 25 ns |
-| NV-DDR2/3 tDQSRE | 20 | 5.1: 1.5 / 25 Ns |
-| NV-DDR2/3 tDQSRE | 21 | 5.1: 1.5 / 25 Ns |
-| NV-DDR2/3 tDQSRE | 22 | 5.1: 1.5 / 25 Ns |
+| NV-DDR2/3 tDQSRE | 0 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 1 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 2 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 3 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 4 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 5 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 6 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 7 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 8 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 9 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 10 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 11 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 12 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 13 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 14 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 15 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 16 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 17 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 18 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 19 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns |
+| NV-DDR2/3 tDQSRE | 20 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns; 5.1: 1.5 / 25 Ns |
+| NV-DDR2/3 tDQSRE | 21 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns; 5.1: 1.5 / 25 Ns |
+| NV-DDR2/3 tDQSRE | 22 | 3.2: 3 / 25 ns; 4.2: 2 / 25 ns; 5.1: 1.5 / 25 Ns |
 | NV-DDR2/3 tDQSRH | -1 | 3.2: 5 / — ns; 5.1: 3 / 5 ns |
-| NV-DDR2/3 tDS | 0 | 3.2: 4 / — ns |
-| NV-DDR2/3 tDS | 1 | 3.2: 3.3 / — ns |
-| NV-DDR2/3 tDS | 2 | 3.2: 2.0 / — ns |
-| NV-DDR2/3 tDS | 3 | 3.2: 1.1 / — ns |
-| NV-DDR2/3 tDS (no training) | 0 | 4.1: 4 / — ns |
-| NV-DDR2/3 tDS (no training) | 1 | 4.1: 3.3 / — ns |
-| NV-DDR2/3 tDS (no training) | 2 | 4.1: 2.0 / — ns |
-| NV-DDR2/3 tDS (no training) | 3 | 4.1: 1.1 / — ns |
+| NV-DDR2/3 tDS (no training) | 0 | 3.2: 4 / — ns |
+| NV-DDR2/3 tDS (no training) | 1 | 3.2: 3.3 / — ns |
+| NV-DDR2/3 tDS (no training) | 2 | 3.2: 2.0 / — ns |
+| NV-DDR2/3 tDS (no training) | 3 | 3.2: 1.1 / — ns |
 | NV-DDR2/3 tDS+tDH (with training) | 4 | 4.1: NA / — ns |
 | NV-DDR2/3 tDS+tDH (with training) | 5 | 4.1: NA / — ns |
 | NV-DDR2/3 tDS+tDH (with training) | 6 | 4.1: NA / — ns |
@@ -708,20 +652,19 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDSC(avg) or tDSC | 20 | 5.1: 0.714 / — ns |
 | NV-DDR2/3 tDSC(avg) or tDSC | 21 | 5.1: 0.625 / — ns |
 | NV-DDR2/3 tDSC(avg) or tDSC | 22 | 5.1: 0.555 / — ns |
-| NV-DDR2/3 tDS_relaxed | 4 | 3.2: 0.9 / — ns |
-| NV-DDR2/3 tDS_relaxed | 5 | 3.2: 0.75 / — ns |
-| NV-DDR2/3 tDS_relaxed | 6 | 3.2: 0.55 / — ns |
-| NV-DDR2/3 tDS_relaxed | 7 | 3.2: 0.40 / — ns |
-| NV-DDR2/3 tDS_relaxed | 8 | 3.2: 0.35 / — ns |
-| NV-DDR2/3 tDS_relaxed | 9 | 4.0: 0.31 / — ns |
-| NV-DDR2/3 tDS_relaxed | 10 | 4.0: 0.26 / — ns |
-| NV-DDR2/3 tDS_relaxed | 11 | 4.1: — / — ns |
-| NV-DDR2/3 tDS_relaxed | 12 | 4.1: — / — ns |
-| NV-DDR2/3 tDS_relaxed (no training) | 8 | 4.2: 0.35 / — ns |
-| NV-DDR2/3 tDS_relaxed (no training) | 9 | 4.2: 0.31 / — ns |
-| NV-DDR2/3 tDS_relaxed (no training) | 10 | 4.2: 0.26 / — ns |
-| NV-DDR2/3 tDS_relaxed (no training) | 11 | 4.2: 0.25 / — ns |
-| NV-DDR2/3 tDS_relaxed (no training) | 12 | 4.2: 0.23 / — ns |
+| NV-DDR2/3 tDS_relaxed | 4 | 4.2: 0.9 / — ns |
+| NV-DDR2/3 tDS_relaxed | 5 | 4.2: 0.75 / — ns |
+| NV-DDR2/3 tDS_relaxed | 6 | 4.2: 0.55 / — ns |
+| NV-DDR2/3 tDS_relaxed | 7 | 4.2: 0.40 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 4 | 3.2: 0.9 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 5 | 3.2: 0.75 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 6 | 3.2: 0.55 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 7 | 3.2: 0.40 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 8 | 3.2: 0.35 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 9 | 4.0: 0.31 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 10 | 4.0: 0.26 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 11 | 4.1: — / — ns; 4.2: 0.25 / — ns |
+| NV-DDR2/3 tDS_relaxed (no training) | 12 | 4.1: — / — ns; 4.2: 0.23 / — ns |
 | NV-DDR2/3 tDS_relaxed (no training) | 13 | 4.2: — / — ns |
 | NV-DDR2/3 tDS_relaxed (no training) | 14 | 4.2: — / — ns |
 | NV-DDR2/3 tDS_relaxed (no training) | 15 | 4.2: — / — ns |
@@ -732,20 +675,13 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tDS_relaxed (no training) | 20 | 5.1: — / — ns |
 | NV-DDR2/3 tDS_relaxed (no training) | 21 | 5.1: — / — ns |
 | NV-DDR2/3 tDS_relaxed (no training) | 22 | 5.1: — / — ns |
-| NV-DDR2/3 tDS_tight | 4 | 3.2: 0.7 / — ns |
-| NV-DDR2/3 tDS_tight | 5 | 3.2: 0.5 / — ns |
-| NV-DDR2/3 tDS_tight | 6 | 3.2: 0.3 / — ns; 4.0: 0.4 / — ns |
-| NV-DDR2/3 tDS_tight | 7 | 3.2: 0.28 / — ns; 4.0: 0.35 / — ns |
-| NV-DDR2/3 tDS_tight | 8 | 3.2: — / — ns; 4.0: 0.3 / — ns |
-| NV-DDR2/3 tDS_tight | 9 | 4.0: 0.24 / — ns |
-| NV-DDR2/3 tDS_tight | 10 | 4.0: 0.2 / — ns |
-| NV-DDR2/3 tDS_tight (no training) | 4 | 4.1: 0.7 / — ns |
-| NV-DDR2/3 tDS_tight (no training) | 5 | 4.1: 0.5 / — ns |
-| NV-DDR2/3 tDS_tight (no training) | 6 | 4.1: 0.4 / — ns |
-| NV-DDR2/3 tDS_tight (no training) | 7 | 4.1: 0.35 / — ns |
-| NV-DDR2/3 tDS_tight (no training) | 8 | 4.1: 0.3 / — ns |
-| NV-DDR2/3 tDS_tight (no training) | 9 | 4.1: 0.24 / — ns |
-| NV-DDR2/3 tDS_tight (no training) | 10 | 4.1: 0.2 / — ns |
+| NV-DDR2/3 tDS_tight (no training) | 4 | 3.2: 0.7 / — ns |
+| NV-DDR2/3 tDS_tight (no training) | 5 | 3.2: 0.5 / — ns |
+| NV-DDR2/3 tDS_tight (no training) | 6 | 3.2: 0.3 / — ns; 4.0: 0.4 / — ns |
+| NV-DDR2/3 tDS_tight (no training) | 7 | 3.2: 0.28 / — ns; 4.0: 0.35 / — ns |
+| NV-DDR2/3 tDS_tight (no training) | 8 | 3.2: — / — ns; 4.0: 0.3 / — ns |
+| NV-DDR2/3 tDS_tight (no training) | 9 | 4.0: 0.24 / — ns |
+| NV-DDR2/3 tDS_tight (no training) | 10 | 4.0: 0.2 / — ns |
 | NV-DDR2/3 tDS_tight (no training) | 11 | 4.1: 0.190 / — ns |
 | NV-DDR2/3 tDS_tight (no training) | 12 | 4.1: 0.175 / — ns |
 | NV-DDR2/3 tDS_tight (no training) | 13 | 4.2: — / — ns |
@@ -882,11 +818,11 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tRC(avg) or tRC | 1 | 3.2: 25 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 2 | 3.2: 15 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 3 | 3.2: 12 / — ns |
-| NV-DDR2/3 tRC(avg) or tRC | 4 | 3.2: 3.75 / — ns; 4.0: 10 / — ns |
+| NV-DDR2/3 tRC(avg) or tRC | 4 | 3.2: 10 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 5 | 3.2: 7.5 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 6 | 3.2: 6 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 7 | 3.2: 5 / — ns |
-| NV-DDR2/3 tRC(avg) or tRC | 8 | 4.0: 3.75 / — ns |
+| NV-DDR2/3 tRC(avg) or tRC | 8 | 3.2: 3.75 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 9 | 4.0: 3 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 10 | 4.0: 2.5 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 11 | 4.1: 1.875 / — ns |
@@ -901,153 +837,151 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tRC(avg) or tRC | 20 | 5.1: 1.111 / — ns; 5.2: 0.714 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 21 | 5.1: 1 / — ns; 5.2: 0.625 / — ns |
 | NV-DDR2/3 tRC(avg) or tRC | 22 | 5.1: 0.909 / — ns; 5.2: 0.555 / — ns |
-| NV-DDR2/3 tREH(abs) | -1 | 3.2: 0.43 / — tRC(avg) |
 | NV-DDR2/3 tREH(abs) (with training) | -1 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 0 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 1 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 2 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 3 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 4 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 5 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 6 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 7 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 8 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 9 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 10 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 11 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 12 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 13 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 14 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 15 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 16 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 17 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 18 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 19 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 20 | 5.1: 0.455 / 0.545 tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 21 | 5.1: 0.455 / 0.545 tRC(avg) |
-| NV-DDR2/3 tREH(abs) (with training) | 22 | 5.1: 0.455 / 0.545 tRC(avg) |
-| NV-DDR2/3 tREH(avg) | -1 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 0 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 1 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 2 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 3 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 4 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 5 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 6 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 7 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 8 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 9 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 10 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 11 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 12 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 13 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 14 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 15 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 16 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 17 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 18 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 19 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 20 | 4.1: 0.43 / — tRC(avg); 5.1: 0.455 / 0.545 tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 21 | 4.1: 0.43 / — tRC(avg); 5.1: 0.455 / 0.545 tRC(avg) |
+| NV-DDR2/3 tREH(abs) (with training) | 22 | 4.1: 0.43 / — tRC(avg); 5.1: 0.455 / 0.545 tRC(avg) |
 | NV-DDR2/3 tREH(avg) (with training) | -1 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 0 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 1 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 2 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 3 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 4 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 5 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 6 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 7 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 8 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 9 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 10 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 11 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 12 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 13 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 14 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 15 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 16 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 17 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 18 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 19 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 20 | 5.1: 0.475 / 0.525 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 21 | 5.1: 0.475 / 0.525 tRC(avg) |
-| NV-DDR2/3 tREH(avg) (with training) | 22 | 5.1: 0.475 / 0.525 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 0 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 1 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 2 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 3 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 4 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 5 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 6 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 7 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 8 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 9 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 10 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 11 | 4.1: 0.45 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 12 | 4.1: 0.45 / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 13 | 4.2: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 14 | 4.2: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 15 | 4.2: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 16 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 17 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 18 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 19 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 20 | 5.1: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 21 | 5.1: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(abs) (no training) | 22 | 5.1: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 0 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 1 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 2 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 3 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 4 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 5 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 6 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 7 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 8 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 9 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 10 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 11 | 4.1: 0.47 / 0.53 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 12 | 4.1: 0.47 / 0.53 tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 13 | 4.2: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 14 | 4.2: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 15 | 4.2: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 16 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 17 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 18 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 19 | 5.0: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 20 | 5.1: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 21 | 5.1: — / — tRC(avg) |
-| NV-DDR2/3 tREH/tRP(avg) (no training) | 22 | 5.1: — / — tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 0 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 1 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 2 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 3 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 4 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 5 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 6 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 7 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 8 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 9 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 10 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 11 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 12 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 13 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 14 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 15 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 16 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 17 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 18 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 19 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 20 | 4.1: 0.45 / 0.55 tRC(avg); 5.1: 0.475 / 0.525 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 21 | 4.1: 0.45 / 0.55 tRC(avg); 5.1: 0.475 / 0.525 tRC(avg) |
+| NV-DDR2/3 tREH(avg) (with training) | 22 | 4.1: 0.45 / 0.55 tRC(avg); 5.1: 0.475 / 0.525 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | -1 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 0 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 1 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 2 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 3 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 4 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 5 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 6 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 7 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 8 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 9 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 10 | 3.2: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 11 | 3.2: 0.43 / — tRC(avg); 4.1: 0.45 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 12 | 3.2: 0.43 / — tRC(avg); 4.1: 0.45 / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 13 | 3.2: 0.43 / — tRC(avg); 4.2: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 14 | 3.2: 0.43 / — tRC(avg); 4.2: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 15 | 3.2: 0.43 / — tRC(avg); 4.2: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 16 | 3.2: 0.43 / — tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 17 | 3.2: 0.43 / — tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 18 | 3.2: 0.43 / — tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 19 | 3.2: 0.43 / — tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 20 | 3.2: 0.43 / — tRC(avg); 5.1: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 21 | 3.2: 0.43 / — tRC(avg); 5.1: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(abs) (no training) | 22 | 3.2: 0.43 / — tRC(avg); 5.1: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | -1 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 0 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 1 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 2 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 3 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 4 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 5 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 6 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 7 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 8 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 9 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 10 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 11 | 3.2: 0.45 / 0.55 tRC(avg); 4.1: 0.47 / 0.53 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 12 | 3.2: 0.45 / 0.55 tRC(avg); 4.1: 0.47 / 0.53 tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 13 | 3.2: 0.45 / 0.55 tRC(avg); 4.2: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 14 | 3.2: 0.45 / 0.55 tRC(avg); 4.2: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 15 | 3.2: 0.45 / 0.55 tRC(avg); 4.2: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 16 | 3.2: 0.45 / 0.55 tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 17 | 3.2: 0.45 / 0.55 tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 18 | 3.2: 0.45 / 0.55 tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 19 | 3.2: 0.45 / 0.55 tRC(avg); 5.0: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 20 | 3.2: 0.45 / 0.55 tRC(avg); 5.1: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 21 | 3.2: 0.45 / 0.55 tRC(avg); 5.1: — / — tRC(avg) |
+| NV-DDR2/3 tREH/tRP(avg) (no training) | 22 | 3.2: 0.45 / 0.55 tRC(avg); 5.1: — / — tRC(avg) |
 | NV-DDR2/3 tRHW | -1 | 3.2: 100 / — ns |
-| NV-DDR2/3 tRP(abs) | -1 | 3.2: 0.43 / — tRC(avg) |
 | NV-DDR2/3 tRP(abs) (with training) | -1 | 4.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 0 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 1 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 2 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 3 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 4 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 5 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 6 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 7 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 8 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 9 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 10 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 11 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 12 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 13 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 14 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 15 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 16 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 17 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 18 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 19 | 5.1: 0.43 / — tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 20 | 5.1: 0.455 / 0.545 tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 21 | 5.1: 0.455 / 0.545 tRC(avg) |
-| NV-DDR2/3 tRP(abs) (with training) | 22 | 5.1: 0.455 / 0.545 tRC(avg) |
-| NV-DDR2/3 tRP(avg) | -1 | 3.2: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 0 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 1 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 2 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 3 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 4 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 5 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 6 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 7 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 8 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 9 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 10 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 11 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 12 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 13 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 14 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 15 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 16 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 17 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 18 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 19 | 4.1: 0.43 / — tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 20 | 4.1: 0.43 / — tRC(avg); 5.1: 0.455 / 0.545 tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 21 | 4.1: 0.43 / — tRC(avg); 5.1: 0.455 / 0.545 tRC(avg) |
+| NV-DDR2/3 tRP(abs) (with training) | 22 | 4.1: 0.43 / — tRC(avg); 5.1: 0.455 / 0.545 tRC(avg) |
 | NV-DDR2/3 tRP(avg) (with training) | -1 | 4.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 0 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 1 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 2 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 3 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 4 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 5 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 6 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 7 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 8 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 9 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 10 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 11 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 12 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 13 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 14 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 15 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 16 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 17 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 18 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 19 | 5.1: 0.45 / 0.55 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 20 | 5.1: 0.475 / 0.525 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 21 | 5.1: 0.475 / 0.525 tRC(avg) |
-| NV-DDR2/3 tRP(avg) (with training) | 22 | 5.1: 0.475 / 0.525 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 0 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 1 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 2 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 3 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 4 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 5 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 6 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 7 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 8 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 9 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 10 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 11 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 12 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 13 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 14 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 15 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 16 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 17 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 18 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 19 | 4.1: 0.45 / 0.55 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 20 | 4.1: 0.45 / 0.55 tRC(avg); 5.1: 0.475 / 0.525 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 21 | 4.1: 0.45 / 0.55 tRC(avg); 5.1: 0.475 / 0.525 tRC(avg) |
+| NV-DDR2/3 tRP(avg) (with training) | 22 | 4.1: 0.45 / 0.55 tRC(avg); 5.1: 0.475 / 0.525 tRC(avg) |
 | NV-DDR2/3 tRPRE | -1 | 3.2: 15 / — ns |
 | NV-DDR2/3 tRPRE2 | -1 | 3.2: 25 / — ns |
 | NV-DDR2/3 tRPSTH | -1 | 3.2: 5 / — ns; 4.0: 15 / — ns |
@@ -1066,4 +1000,4 @@ NV-DDR2 / NV-DDR3 tables: revisions 5.1, 5.2 were read with the ONFI 5.2 anchors
 | NV-DDR2/3 tWTRN | -1 | 4.1: — / 200 µs |
 | NV-DDR2/3 tWW | -1 | 3.2: 100 / — ns |
 
-NV-DDR: 228 rows, 6 changed between revisions. NV-DDR2/3: 822 rows, 63 changed.
+NV-DDR: 228 rows, 6 changed between revisions. NV-DDR2/3: 756 rows, 205 changed.

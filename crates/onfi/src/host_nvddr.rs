@@ -422,11 +422,14 @@ impl Host {
         if let Some(rb) = self.sim.chk.s_rb_rise() {
             fc.push((rb as i128 + m("tRR"), Rule::Trr));
         }
-        if self.last_op == 0x30 {
+        // only a page read awaiting its data: a status read (70h / 78h) during the busy time must still see R/B_n low
+        let read_wait = matches!(self.last_op, 0x30 | 0x31 | 0x32 | 0x35 | 0x3F);
+        if read_wait {
             // let the device see the confirm so that its busy time is known
             self.finish();
         }
         if let Some(b) = self.sim.dev.nand.busy
+            && read_wait
             && b.rise > self.sim.now
         {
             // the host did not wait for R/B_n (it polls the ready time): W/R_n falls tWRCK before the data edge, which is tRR after

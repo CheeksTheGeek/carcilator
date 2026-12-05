@@ -74,7 +74,7 @@ Not landable (a cited argument, not a missing test). Table 4-74 gives tCADf 25 n
 
 tCADf mode 2 (one cycle of 20 .. 30 ns, so 25 ns) and mode 4 (two cycles), tCADs mode 1, 2, 3, 5 land by window; tCADs mode 4 needs three cycles of exactly
 15 ns, one picosecond outside the window, reached by the 300 ps cycle stretch (the tests run it). tRHW (100 ns) in mode 0: the next cycle after a data output also waits tCKWR, counted in whole clocks (n = ceil((tDQSCK(max) 25 ns + tCK) / tCK) = 2 for every
-clock of 50 ns and more, so at least 100 ns), hence any gap below tRHW is also below tCKWR: the two cannot be separated and tRHW is never the
+clock of 50 ns and more, so at least 100 ns), hence any gap below tRHW is also below tCKWR, as this checker compares tCKWR as n x the host period in time (the spec states it as a clock count): the two cannot be separated and tRHW is never the
 only violated rule in that mode. tCKWR itself is a
 whole-clock rule (the clock-count test `nvddr_tckwr_clock_count`).
 

@@ -307,6 +307,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ufs"
+version = "0.1.0"
+dependencies = [
+ "periph",
+]
+
+[[package]]
 name = "usb"
 version = "0.1.0"
 dependencies = [

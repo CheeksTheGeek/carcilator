@@ -175,6 +175,14 @@ pub fn cases() -> Vec<Case> {
         let d = b.up(1, 0xA002_0040, 0, RID1, true);
         b.exp("DSP Memory Target Access: blocked", d, UpDid::Viol(None));
     });
+    case!("dsp_mta_ignored", Rule::AcsDspMta, |b| b.sw.fa.dsp_mta_ignored = true, |b| {
+        b.enhance(1, true, true);
+        b.bar(Some(0), 0xA002_0000);
+        b.acs(1, 2 << 8);
+    }, |b| {
+        let d = b.up(1, 0xA002_0040, 0, RID1, true);
+        b.exp("DSP Memory Target Access: redirected", d, UpDid::Up);
+    });
     case!("dsp_mta_block_redirects", Rule::AcsDspMta, |b| b.sw.fa.dsp_mta_block_redirects = true, |b| {
         b.enhance(1, true, true);
         b.bar(Some(0), 0xA002_0000);

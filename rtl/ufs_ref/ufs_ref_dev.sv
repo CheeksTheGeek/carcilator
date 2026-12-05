@@ -691,9 +691,10 @@ module ufs_ref_dev (
                 else if (x_n + x_lba > ((w_lun == 8'd0) ? 32'd256 : 32'd64)) cc(8'h05, 8'h21);
                 else if (x_n == 32'd0) begin st <= S_RESP; delay <= 16'd50; end
                 else begin
-                  c_total <= ((x_n << 12) < w_edtl) ? (x_n << 12) : w_edtl;
-                  if ((x_n << 12) < w_edtl) begin c_u <= 1'b1; c_resid <= w_edtl - (x_n << 12); end
-                  else if ((x_n << 12) > w_edtl) begin c_o <= 1'b1; c_resid <= (x_n << 12) - w_edtl; end
+                  // a READ without Flags.R moves no data and reports no residual
+                  c_total <= !w_flags[6] ? 32'd0 : ((x_n << 12) < w_edtl) ? (x_n << 12) : w_edtl;
+                  if (w_flags[6] && (x_n << 12) < w_edtl) begin c_u <= 1'b1; c_resid <= w_edtl - (x_n << 12); end
+                  else if (w_flags[6] && (x_n << 12) > w_edtl) begin c_o <= 1'b1; c_resid <= (x_n << 12) - w_edtl; end
                   st <= S_READ; delay <= 16'd50;
                 end
               end
@@ -786,7 +787,9 @@ module ufs_ref_dev (
       end
       S_WDATA: if (rx_pend && (w_type == 6'h02 || w_type == 6'h04)) begin
         consume <= 1'b1; cur_slot <= rd_slot;
-        if (w_type == 6'h02) begin
+        if (w_type == 6'h02 && (w_tag != c_tag || w_lun != c_lun)) begin
+          // a DATA OUT UPIU of another task (a duplicate of an earlier write): not an answer to this READY TO TRANSFER UPIU, ignored
+        end else if (w_type == 6'h02) begin
           wr_open <= 1'b0;
           // 10.7.13 rule 1: a DATA OUT UPIU must repeat the Data Buffer Offset and Data Transfer Count of its READY TO TRANSFER UPIU and carry that many bytes;
           // otherwise the command ends with CHECK CONDITION, ABORTED COMMAND and Flags.D = 1

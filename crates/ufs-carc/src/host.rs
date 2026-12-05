@@ -161,6 +161,8 @@ impl UfsHost {
             }
         }
         self.t = t.max(self.t);
+        // the auto-hibernate rules also judge the time between two events (HCI-X15, HCI-X16)
+        self.hchk.ah8_check(self.t, &self.hci);
     }
 
     fn handle(&mut self, t: Ps, r: Req) {

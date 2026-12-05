@@ -1341,3 +1341,24 @@ fn the_operation_mix_of_the_rn_f_generator_on_lines_that_cannot_be_stored_to() {
     }
     assert_eq!(out.join(" | "), "8001 4529 0 1042 124 1946 | 8001 3642 985 990 167 2459 | 8002 2630 1460 772 193 4846 | 8000 5046 0 1265 123 0", "ops loads stores evicts retries snoops of the four configurations");
 }
+
+/// `DataID[1]` names the 32-byte half of the line a data beat belongs to (`h = (DataID >> 1) * 4`, defined here; E.b 2.10.4 for a 256-bit data channel):
+/// two beats that name the same half do not make a line, the write waits for the other half and completes with it.
+#[test]
+fn two_data_beats_naming_the_same_half_do_not_complete_a_full_line_write() {
+    let mut p = Pins::new(0, 4, 55, 0);
+    p.grant_rx();
+    p.send(rq(WRITE_UNIQUE_FULL, 0x550, 1));
+    p.run(60);
+    let d = dbid_of(&p, 0x550).expect("DBID");
+    p.send(wdata(d, 0, [1, 2, 3, 4], FULLBE));
+    p.send(wdata(d, 1, [5, 6, 7, 8], FULLBE));
+    p.run(100);
+    assert!(p.s.dump().contains("hn0: WriteUniqueFull line 1 phase WaitData"), "the upper half is still missing: {}", p.s.dump());
+    assert!(p.of(Ch::Rsp, COMP).is_empty());
+    p.send(wdata(d, 2, [9, 10, 11, 12], FULLBE));
+    p.run(200);
+    assert!(p.s.quiet(), "{}", p.s.dump());
+    assert_eq!(read_back(&mut p, 0x551, 1), [5, 6, 7, 8, 9, 10, 11, 12], "the later beat of the lower half replaced the earlier one");
+    assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
+}

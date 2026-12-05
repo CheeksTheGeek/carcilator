@@ -119,8 +119,8 @@ e('amba/src/chi_sys.rs', r'let e = t\.snp_partial\.entry\(key\)\.or_insert\(\(0,
   '`snp_partial` collects the two beats of a SnpRespData (`e.0 |= 1 << (data_id >> 1)`, complete at `== 0b11`; `e.1` is overwritten in both halves): the beats arrive in the order 0 then 2 on a FIFO channel, so an initial bit 0 completes at the same beat, and the filler data is overwritten by both beats before it is read',
   r'lit:0->1@60|lit:0->1@64', line=1660)
 e('amba/src/chi_sys.rs', r't\.wbeats \|= 1 << \(f\.data_id >> 1\);', 'EQUIV',
-  '`wbeats` is only used through `count_ones()` (line 1692), and each variant maps the legal `data_id` values (0 and 2: a 256-bit data channel, E.b 2.10.4) to distinct bits (`2 << 0`, `2 << 1`; `1 << 0`, `1 << 2`; `1 << 0`, `1 << 4`), so the number of distinct beats counted is the same',
-  r'lit:1->2@28|lit:1->0@47|arith:>>-><<@43', line=1689)
+  '`wbeats` is only used through `count_ones()` (line 1692); `2 << (data_id >> 1)` is `1 << (data_id >> 1)` shifted one place up (the bits stay distinct for the two halves, DataID 0 / 1 and 2 / 3 map to the same bit exactly as before; `wbeats` is a `u8` and the highest bit used is bit 2), so the number of distinct halves counted is identical for every DataID',
+  r'lit:1->2@28', line=1689)
 e('amba/src/chi_sys.rs', r't\.wmask \|= \(0\.\.4\)\.fold\(0u8, \|m, w\| if f\.be >> \(w \* 8\) \& 0xFF != 0 \{ m ', 'EQUIV',
   '`m | 1 << (w - h)` for h = 4 wraps the `usize` subtraction to 2^64 - 4 + w, and `<<` on `u8` takes its shift amount modulo 8 (overflow checks are off in the release profile of the tests): (w - 4) mod 8 = (w + 4) mod 8, the same bit as `w + h`; for h = 0 both are `w` (in a debug build the subtraction would panic)',
   r'arith:\+->-@95', line=1690)

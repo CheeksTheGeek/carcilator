@@ -6,7 +6,7 @@
   cases (`tests/sdr_rules.rs`), four-state / level rules (`tests/sdr_extra.rs`), functional tests, rule catalogue gate, mutation, SV reference
   host (`rtl/onfi_ref`) end to end under Carcilator with `ONLY:<rule>` fault runs, 20-seed sweep, version history.
 * **NV-DDR2 / NV-DDR3** (`ddr.rs`, `checker_ddr.rs`, `host_ddr.rs`): functional tests (`tests/ddr2_func.rs`, 4 tests, none ignored), rule tests
-  ONFI-D1..D9, V8, V9 in NV-DDR2 modes 0..10 and NV-DDR3 modes 11, 12, limit-1 / limit / limit+1 ps (`tests/ddr2_rules.rs`).
+  ONFI-D1..D9, V8, V9 and the RE_n pulse rules in NV-DDR2 modes 0..10 and NV-DDR3 modes 11..22, limit-1 / limit / limit+1 ps (`tests/ddr2_rules.rs`).
 * **NV-DDR** (`nvddr.rs`, `checker_nvddr.rs`, `host_nvddr.rs`): device, 16 new rules (ONFI-N1..N12, V10..V13), CLK-generating host, functional
   tests in modes 0..5 (`tests/nvddr_func.rs`), rule tests in modes 0..5 (`tests/nvddr_rules.rs`).
 
@@ -19,8 +19,7 @@
 2. NV-DDR rules whose rule test is not ps-exact or not present (see `tests/nvddr_rules.rs`): tCAD(f) in modes 0, 1, 3, 5 (no clock period inside the
    mode's window puts the 25 ns limit on a whole number of cycles), tRHW in mode 0 (tCKWR governs), tWW / tITC / tRR / tCCS / tCS3 in NV-DDR (the
    same code as in SDR, anchored on asynchronous events: not landed on a clock edge). tCKWR is judged in whole clocks.
-3. NV-DDR3 modes 13..22 have tables but only the training windows for data input (no tDS / tDH): only the command / address and RE_n period rules apply.
-   Not exercised by the rule tests (modes 11, 12 are).
+3. NV-DDR3 modes 13..22 have tables but only the training windows for data input (no tDS / tDH): the rule tests run them for the rules that apply (period, pulse, preamble, RE_n rules), not for DQ setup / hold.
 3b. Max sides of the NV-DDR3 mode 20..22 pulse limits (tDQSH / tDQSL (abs), tRP / tREH (abs) with training: 0.545) are not checked (mutation survivors in `mutation-report.md`).
 4. Version history of NV-DDR2/3 tables: only 5.1 and 5.2 could be parsed with the gen_tables anchors (`docs/ref/onfi/history-ddr.md` lists the
    unreadable revisions); NV-DDR history covers 3.2 .. 5.2.
@@ -36,3 +35,11 @@
   by the arrival check (both were the cause of the first-DQS-edge "750 ps after the second RE_n edge" false reports: the timeout ended the burst
   during the 18 ns preamble).
 * `mutate.sh` run twice at once writes one results file twice: check `ps` for an orphaned `nohup` instance before starting another.
+
+## E2E record (Carcilator, `tools/onfi/run_all.sh`, final SV host)
+* SDR (`sdr_m0..5`, one pass after the DDR changes of the SV host): 41 runs ok (6 PASS + 35 `ONLY:<rule>` fault runs), 0 FAIL.
+* NV-DDR2 `ddr2_m0..m10` and NV-DDR3 `ddr3_m0 / m11 / m12`: 280 PASS runs (14 configurations x 20 seeds, `SEEDS="1 .. 20"`), 0 FAIL on the final SV host;
+  15 `ONLY:<rule>` fault runs ok: ONFI-D2, D3, D4, D5, D6, D7, D8, D9, V8, V9 on `ddr2_m3`, D2 / V8 on `ddr2_m0`, D4 on `ddr2_m5`, D6 / V9 on `ddr3_m0`.
+  The sweep ran as separate shards (shard logs under `/mnt/bulk/carc-scratch-models/flash-onfi/{s1..s8,t11,t12,u8,v}`), not as the single pass the
+  task asked for. Earlier shard runs on SV hosts that still had the capture / DQS-idle bugs (fixed in the final host) were discarded and rerun.
+* Not run end to end: NV-DDR (no SV driver), NV-DDR3 modes 1..10 / 13..22, ONFI-D1, V10..V13 fault runs.

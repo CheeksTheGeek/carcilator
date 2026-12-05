@@ -1,0 +1,33 @@
+TUR lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+TUR lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+TUR lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+REQUEST SENSE lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+TUR lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+TUR lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+TUR lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+REQUEST SENSE lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+TUR lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+TUR lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+TUR lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+REQUEST SENSE lun 81: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+TUR lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+TUR lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+TUR lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+REQUEST SENSE lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+TUR lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+TUR lun b0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+TUR lun b0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+REQUEST SENSE lun b0: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+TUR lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+TUR lun c4: ocs 0 status 00 sense - O0 U0 resid 0 data 
+TUR lun c4: ocs 0 status 00 sense - O0 U0 resid 0 data 
+REQUEST SENSE lun c4: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+REQUEST SENSE first lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+REQUEST SENSE again lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+TUR after lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+REQUEST SENSE first lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+REQUEST SENSE again lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+TUR after lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+REQUEST SENSE first lun c4: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+REQUEST SENSE again lun c4: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+TUR after lun c4: ocs 0 status 00 sense - O0 U0 resid 0 data 

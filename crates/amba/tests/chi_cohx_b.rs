@@ -189,11 +189,11 @@ impl Pins {
         }
         for c in [Ch::Req, Ch::Rsp, Ch::Dat] {
             let c = c as usize;
-            if self.credits[c] > 0 {
-                if let Some(f) = self.txq[c].pop_front() {
-                    self.credits[c] -= 1;
-                    self.s.ext_flit_in(f);
-                }
+            if self.credits[c] > 0
+                && let Some(f) = self.txq[c].pop_front()
+            {
+                self.credits[c] -= 1;
+                self.s.ext_flit_in(f);
             }
         }
     }
@@ -998,6 +998,27 @@ fn every_applied_fault_is_detected_over_many_seeds() {
     }
 }
 
+/// `StaleData`: "the Home ignores dirty snoop data for a ReadUnique / ReadShared and returns stale memory". It drops everything the snoops brought: when a
+/// second sharer also answered with (clean) data, that copy must not rescue the read either, or the injected bug would not be a bug.
+#[test]
+fn the_stale_data_fault_drops_every_copy_the_snoops_returned() {
+    let mut n = 0;
+    for (n_rnf, rni, lines, issue, seeds) in [(4usize, false, 2usize, 60u32, &[96u64][..]), (5, false, 2, 80, &[22, 25]), (4, true, 3, 70, &[20, 76, 91]), (6, false, 2, 90, &[12, 55, 87, 117])] {
+        for &seed in seeds {
+            let mut c = ChiSysCfg::new(n_rnf, rni, lines, seed * 1000 + 17);
+            c.issue_pct = issue;
+            c.retry_pct = 0;
+            c.fault = Some(ChiFault::StaleData);
+            let mut s = ChiSystem::new(c);
+            s.run(3000, 300_000);
+            assert!(s.fault_consumed(), "{n_rnf} RN-F seed {seed}: never applied");
+            assert!(s.errors.iter().any(|e| e.contains("stale")), "{n_rnf} RN-F, seed {seed}: the stale data went unnoticed: {:?}", s.errors.iter().take(2).collect::<Vec<_>>());
+            n += 1;
+        }
+    }
+    assert_eq!(n, 10);
+}
+
 struct Seen {
     single: usize,
     two_unique: usize,
@@ -1222,7 +1243,7 @@ fn the_holder_skipped_by_a_missing_snoop_is_either_of_two() {
         }
     }
     assert!(informative >= 12, "{informative} seeds with a two-holder fault");
-    assert!(low > 0 && high > 0, "victim was the lower-numbered holder {low} times and the higher one {high} times");
+    assert!(low >= informative / 4 && high >= informative / 4, "the shuffle is uniform, the victim of two holders is either of them about equally often: victim was the lower-numbered holder {low} times and the higher one {high} times");
 }
 
 // =================================================================================================================================
@@ -1237,6 +1258,7 @@ fn a_shutdown_in_the_middle_of_traffic_still_returns_every_credit() {
         let mut c = ChiSysCfg::new(3, true, 3, 900 + seed);
         c.issue_pct = 80;
         let mut s = ChiSystem::new(c);
+        s.trace = true;
         s.activate_internal();
         for _ in 0..(150 + 17 * seed) {
             s.step();
@@ -1245,6 +1267,21 @@ fn a_shutdown_in_the_middle_of_traffic_still_returns_every_credit() {
         s.ck.finish();
         assert!(!s.ck.fired(Rule::CreditLeak), "seed {seed}: {:?}", s.ck.violations.iter().filter(|v| v.to_string().contains("LNK")).take(3).map(|v| v.to_string()).collect::<Vec<_>>());
         assert!(s.errors.is_empty(), "{:?}", s.errors);
+        // E.b 14.2.1: the receiver issues CAP credits when the link comes up and one for every protocol flit it consumes, not one more (the link flits of the
+        // return sequence consume nothing): per link, direction and channel
+        let mut bal: std::collections::BTreeMap<(usize, String, String), (i64, i64)> = std::collections::BTreeMap::new();
+        for l in &s.log {
+            let key = |l: &str| (after(l, "link: ").parse::<usize>().unwrap(), after(l, "dir: ").to_string(), after(l, "ch: ").to_string());
+            if l.contains(" Lcrd { link: ") {
+                bal.entry(key(l)).or_default().0 += 1;
+            } else if l.contains(" Flit { link: ") && !l.contains("opcode: 0,") {
+                bal.entry(key(l)).or_default().1 += 1;
+            }
+        }
+        assert_eq!(bal.len(), 4 * 2 * 5, "every channel of every link");
+        for (k, (pulses, flits)) in bal {
+            assert_eq!(pulses, i64::from(CAP) + flits, "seed {seed}: {k:?}: credit pulses = CAP + consumed protocol flits");
+        }
     }
 }
 

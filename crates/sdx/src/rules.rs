@@ -76,6 +76,17 @@ periph::rule_enum! {
         SuspendHalt => ("SDX-S18", "SDIO 6.9 0Ch BR / BS, 6.4", "after the card reports a function suspended (BS and BR clear) no data block of that transfer starts"),
         Fn0Suspend => ("SDX-S19", "SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1)", "a bus release request for a transfer of function 0 leaves BS set"),
         AbortHalt => ("SDX-S20", "SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted)", "no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers"),
+        // ---------------------------------------------------------------- SDIO in SPI mode
+        SpiEntry => ("SDX-I1", "SDIO 4.2.1, 3.1 Figure 3-3 (CMD0 with CS low selects SPI mode); PD 7.2.1", "CMD0 sent with CS low is answered with the SPI R1 of the idle state (01h)"),
+        SpiR1Format => ("SDX-I2", "SDIO 3.3 Figure 3-7, 5.2.2 Figure 5-3 (modified R1)", "the modified R1 byte has its start bit (bit 7) and its RFU bits 1 and 5 clear"),
+        SpiNcr => ("SDX-I3", "PD 7.3.2; NCR 0 .. 8 bytes defined here as periph::sd SDP-R2 (PD 7.5 timing diagrams are removed in the Simplified Specification)", "the R1 of a command starts within 8 bytes of the end of the command"),
+        SpiR4 => ("SDX-I4", "SDIO 3.3 Figure 3-6 (R4 in SPI mode)", "the stuff bits (26:24) of the 32 bits after the R1 of CMD5 are zero"),
+        SpiR5 => ("SDX-I5", "SDIO 5.2.2 Figure 5-3, 5.2.1 (RAW = 0 returns the byte written), 5.3 (the CMD53 data field reads 00h)", "the byte after the R1 of a CMD52 write without RAW is the byte written and after the R1 of a CMD53 it is 00h"),
+        SpiIllegal => ("SDX-I6", "SDIO 4.10.2 - 4.10.8 (an I/O only card in SPI mode answers an unsupported command with the invalid command response), Table C-2", "a command outside CMD0 / CMD5 / CMD52 / CMD53 / CMD59 is answered with the illegal command bit of R1 and those commands are not"),
+        SpiFnError => ("SDX-I7", "SDIO 3.3 Figure 3-7 and 5.2.2 Figure 5-3 (function number error)", "CMD52 / CMD53 to a function number above the number of functions sets bit 4 of R1 and to an existing function does not"),
+        SpiData => ("SDX-I8", "PD 7.2.3, 7.2.4, 7.3.3.1, 7.3.3.2", "a read block is the start block token FEh, the data and a valid CRC16; the data response token of a written block is xxx0sss1 with status 010 (accepted)"),
+        SpiIrq => ("SDX-I9", "SDIO 8.1.1 (not selected: no interrupt unless SCSI and ECSI), 6.9 07h", "pin 8 is low only while an interrupt is pending and the card is selected, or while it is not selected with SCSI and ECSI set"),
+        SpiCrc => ("SDX-I10", "SDIO 4.10.8 Note 1, 3.4.5 (CMD59); PD 7.2.8", "with CRC on (CMD59) a command with a bad CRC7 is answered with the com CRC error bit and a good one without it"),
         // ---------------------------------------------------------------- UHS-II 1.02 link and transaction packets
         HeaderFields => ("SDX-L1", "UHS2 5.2.3 (Figure 5-2, Table 5-3), 6.2.2.8", "a packet header has a defined packet type (CCMD 000b, DCMD 001b, RES 010b, DATA 011b, MSG 111b), the reserved bit clear and NP = 1 in a MSG"),
         Broadcast => ("SDX-L2", "UHS2 5.2.3 (broadcast packets are applicable only for CCMD), 6.2.2.3", "a packet with SID = DID is a CCMD"),
@@ -90,6 +101,10 @@ periph::rule_enum! {
         DormantQuiet => ("SDX-L11", "UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL)", "after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up"),
         EidlLength => ("SDX-L12", "UHS2 4.7 (Time A: EIDL Length 200 us min.)", "a Lane stays in EIDL at least 200 us before the wakeup STB.L"),
         DataFlow => ("SDX-L13", "UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2", "a DATA packet is sent only after the receiver of the DATA has sent FCRDY"),
+        CmdPlen => ("SDX-L14", "UHS2 6.2.12, Table 6-20 (PLEN column)", "a native command CCMD (CMD_REG write) has the PLEN of its Table 6-20 row: 00b for FULL_RESET and TRANS_ABORT, 01b (4 bytes) for GO_DORMANT_STATE, DEVICE_INIT and ENUMERATE"),
+        CmdCategory => ("SDX-L15", "UHS2 6.2.12, Table 6-20 (CMD category column)", "DEVICE_INIT and ENUMERATE are broadcast CCMDs (DID = SID) and TRANS_ABORT is a P2P CCMD (DID != SID)"),
+        RoRegWrite => ("SDX-L16", "UHS2 6.2.9.2 (P2P CCMD write to an RO / HwInit register: RES with NACK = 0, the bit value is not changed), Table 6-6", "a CCMD write to a Capabilities or Preset register is answered with RES (NACK = 0) and a later read returns the value read before"),
+        InitState => ("SDX-L17", "UHS2 6.2.6 (DEVICE_INIT is accepted only in Config state), 5.2.9 Figure 5-15, 6.2.9.2.4 Config Completion (Config -> Active)", "DEVICE_INIT is answered with RES (NACK = 0) in the Config state and with a NACK once Config Completion has moved the Device to Active"),
         // ---------------------------------------------------------------- SD Host Controller (register interface)
         CmdInhibit => ("SDX-H1", "SDHC 3.00 2.2.6 (the Host Driver shall check Command Inhibit (DAT) and Command Inhibit (CMD) before writing the Command register), 2.2.9", "the Command register is written only while Command Inhibit (CMD) in Present State is 0"),
         AdmaValid => ("SDX-H2", "SDHC 3.00 1.13.4 (Valid = 0 generates ADMA Error Interrupt and stops ADMA)", "a descriptor line with Valid = 0 raises the ADMA Error interrupt (Error Interrupt Status bit 9) and stops the transfer"),
@@ -99,6 +114,16 @@ periph::rule_enum! {
         ResetSelf => ("SDX-H6", "SDHC 3.00 2.2.16, Table 2-22 (the Host Controller resets the Software Reset bits when the reset is done)", "the Software Reset bits read 0 within 10 microseconds of the write"),
         ClockStable => ("SDX-H7", "SDHC 3.00 2.2.14 (the Host Driver shall wait to set SD Clock Enable until Internal Clock Stable is 1)", "SD Clock Enable is set only while Internal Clock Stable reads 1"),
         InhibitClear => ("SDX-H8", "SDHC 3.00 2.2.9, Figures 2-11 to 2-13 (Command Inhibit (CMD) timing)", "Command Inhibit (CMD) reads 0 when Command Complete is set"),
+        BufWrEnable => ("SDX-H9", "SDHC 3.00 1.7.1 (3), 2.2.9 bit 10 (Buffer Write Enable: data can be written to the buffer only while it is 1)", "the Buffer Data Port is written only while Buffer Write Enable in Present State is 1 (after Buffer Write Ready)"),
+        BufWrReady => ("SDX-H10", "SDHC 3.00 2.2.9 bit 10 (neither Buffer Write Enable nor Buffer Write Ready after the last block data is written)", "Buffer Write Enable and the Buffer Write Ready interrupt are not set once the last block of a PIO write was written"),
+        BufWrFull => ("SDX-H11", "SDHC 3.00 1.7.1 (3), 2.2.9 bit 10 (a change from 1 to 0 occurs when all the block data is written to the buffer)", "Buffer Write Enable reads 0 once a full block (block size bytes) was written to the Buffer Data Port"),
+        Auto23Use => ("SDX-H12", "SDHC 3.00 2.2.5 Auto CMD Enable (2) (only when CMD18 or CMD25 is issued; if DMA is used, it shall be ADMA)", "a host sets Auto CMD23 Enable only for CMD18 / CMD25 and, with DMA, only with ADMA"),
+        AutoCmdRsvd => ("SDX-H13", "SDHC 3.00 2.2.5 Auto CMD Enable (11b is reserved in 3.00; defined as Auto CMD Auto Select from 4.10)", "a host does not write 11b to the Auto CMD Enable field of a Version 3.00 controller"),
+        Auto23Arg => ("SDX-H14", "SDHC 3.00 2.2.1 (2), 2.2.5 Auto CMD Enable (2) (CMD23 first, its argument is the Argument 2 register)", "an Auto CMD23 puts CMD23 on the SD bus before the command of the Command register and its 32-bit argument is the Argument 2 register"),
+        Auto23Inhibit => ("SDX-H15", "SDHC 3.00 2.2.9 Command Inhibit (CMD), 2.2.17 bit 0 (not cleared / not generated by the response of CMD23)", "the response of CMD23 neither clears Command Inhibit (CMD) nor sets Command Complete: they follow the response of the main command"),
+        AutoRespReg => ("SDX-H16", "SDHC 3.00 2.2.7 Table 2-12 (Auto CMD12 / Auto CMD23 response in REP[127:96], the command response in REP[31:0], unmodified bits preserved)", "the response of CMD23 (or Auto CMD12) is stored in REP[127:96] and the response of the main command in REP[31:0]"),
+        Auto23Issue => ("SDX-H17", "SDHC 3.00 2.2.5 Auto CMD Enable (2) (if response errors of CMD23 are detected, the second command is not issued)", "no command is put on the SD bus after a CMD23 whose response had an error"),
+        Auto23Err => ("SDX-H18", "SDHC 3.00 2.2.18 bit 8, 2.2.23 (Auto CMD Timeout Error: no response within 64 SDCLK cycles; D00 and D07 are 0 for Auto CMD23)", "a CMD23 response error sets Auto CMD Error in the Error Interrupt Status and exactly its bit (timeout D01 / CRC D02 / index D04) in the Auto CMD Error Status register; a missing response is a timeout exactly when it is later than 64 SDCLK cycles after the command"),
         // ---------------------------------------------------------------- Performance enhancement: cache
         FlushTime => ("SDX-P1", "PD 5.8.2.2, Table 5-30 byte 261", "the card clears Flush Cache within 1 second of it being set"),
         CfgReadback => ("SDX-P2", "PD 5.8.2.2, Table 5-30 bytes 260 and 262 (R/W)", "a read of the Cache Enable or Enable CQ bit returns the value last written when the feature is supported"),
@@ -115,6 +140,9 @@ impl Rule {
                 | Rule::AdmaLen
                 | Rule::AdmaAlign
                 | Rule::ClockStable
+            | Rule::BufWrEnable
+            | Rule::Auto23Use
+            | Rule::AutoCmdRsvd
                 | Rule::HeaderFields
                 | Rule::CcmdLen
                 | Rule::Broadcast
@@ -122,6 +150,8 @@ impl Rule {
                 | Rule::Framing
                 | Rule::EidlLength
                 | Rule::DataFlow
+            | Rule::CmdPlen
+            | Rule::CmdCategory
                 | Rule::Cmd5Fields
                 | Rule::Cmd52Fields
                 | Rule::Cmd53Block

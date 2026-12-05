@@ -144,7 +144,7 @@ impl SdioDev {
         (1..=self.cfg.nfunc).fold(0u8, |a, f| a | u8::from(self.pend[f as usize]) << f)
     }
 
-    fn irq_level(&self) -> bool {
+    pub fn irq_level(&self) -> bool {
         if self.cfg.fault == SFault::IrqDisabled {
             return self.pending_bits() != 0;
         }

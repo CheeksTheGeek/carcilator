@@ -185,7 +185,8 @@ pub const SDIO_AUDIT: &[(&str, &str, Status)] = &[
     ("Code Storage Area (CSA)", "SDIO 7", Status::NotApplicable("optional per function; the function register map is defined here without a CSA")),
     ("Power control, high speed mode, UHS-I bus speed select registers", "SDIO 11, 12", Status::NotApplicable("analog power budgets and bus timing; the registers read 0 in the model")),
     ("Form factors, voltages, embedded SDIO", "SDIO 13, 14, 17", Status::NotApplicable("mechanical and electrical")),
-    ("SPI mode of an SDIO card", "SDIO 2.2.1, 5.2.2", Status::NotApplicable("the sdx engines are SD bus mode only; the SPI mode of periph::sd covers memory commands only (documented gap)")),
+    ("SPI mode of an SDIO card: mode selection, modified R1, R4 / R5 in SPI format, tokens, interrupt pin, CRC on", "SDIO 2.2.1, 3.3, 4.10, 5.2.2, 8.1.1, Table C-2; PD 7.2, 7.3", Status::Applied(&["SDX-I1", "SDX-I2", "SDX-I3", "SDX-I4", "SDX-I5", "SDX-I6", "SDX-I7", "SDX-I8", "SDX-I9", "SDX-I10"])),
+    ("SPI timing (NCR / NAC in bytes), I/O abort of an SPI write, suspend / resume and read wait in SPI", "PD 7.5, SDIO 6.4, 6.5, 6.9 ASx", Status::NotApplicable("PD 7.5 timing diagrams are removed in the Simplified Specification (NCR = 8 bytes defined here); suspend / resume and read wait do not apply to SPI (SDIO 6.4, 6.5); the abort 'does not work for SPI write operations' (6.9)")),
     ("Standard function application specifications: Bluetooth Type-A, Wireless LAN, iSDIO, NFC interface, Extended Security, ASSD extension, SD Extensions API", "Parts E2, E7, A1, A5 and the Part 1 addenda", Status::NotApplicable("application layers above the SDIO function interface (and file-system / security APIs); the interface under them is this item")),
 ];
 
@@ -196,29 +197,32 @@ pub const UHS2_AUDIT: &[(&str, &str, Status)] = &[
     ("Initialisation flow: PHY wakeup, device initialisation, enumeration, configuration", "UHS2 3.5, 6.2.3, 6.2.6 - 6.2.9", Status::Applied(&["SDX-L10", "SDX-L12"])),
     ("Physical layer: lanes, range definition, electrical specification, eye mask, jitter, return loss, power supply", "UHS2 4.1 - 4.3", Status::NotApplicable("electrical (differential signalling, eye mask); the model works on decoded link symbols")),
     ("EIDL state and wakeup timing", "UHS2 4.4, 4.7 Time A", Status::Applied(&["SDX-L12"])),
-    ("Symbol coding (8b/10b), loopback, PHY test mode", "UHS2 4.5 - 4.7", Status::NotApplicable("8b/10b coding, the symbol table and the test mode sequences are drawings that the Simplified text does not carry; the link symbols are defined here (uhs2.rs)")),
+    ("Symbol coding (8b/10b), loopback, PHY test mode", "UHS2 4.5 - 4.7", Status::NotApplicable("8b/10b coding (4.4, 4.5), the symbol tables 5-1 / 5-2 (5.2.2) and the test mode sequences are BLANK in the Simplified Addendum (checked on the rendered pages, docs/ref/sdx/uhs2-figures.md); the link symbols are defined here (uhs2.rs)")),
     ("Link layer: LSS, packet header, MSG (FCREQ / FCRDY / STAT, duplication), error identifiers, framing, CRC16", "UHS2 5.2.1 - 5.2.6", Status::Applied(&["SDX-L1", "SDX-L2", "SDX-L3", "SDX-L4", "SDX-L8", "SDX-L9"])),
-    ("PLSM, DLSM (dormant, wakeup, config, active)", "UHS2 5.2.8, 5.2.9", Status::Applied(&["SDX-L11", "SDX-L12"])),
+    ("PLSM, DLSM (dormant, wakeup, config, active): Figure 5-13, Table 5-7, Figure 5-15", "UHS2 5.2.8, 5.2.9", Status::Applied(&["SDX-L11", "SDX-L12", "SDX-L17"])),
+    ("I/O address space map, CFG_REG map, native command table (PLEN, category), RO register writes, Config Completion", "UHS2 6.2.1 Table 6-1, 6.2.9.1 Table 6-6, 6.2.9.2.4 Table 6-10, 6.2.12 Table 6-20", Status::Applied(&["SDX-L14", "SDX-L15", "SDX-L16", "SDX-L17"])),
     ("Dormant state, hibernate mode, reset (FULL_RESET)", "UHS2 6.2.4, 6.2.5", Status::Applied(&["SDX-L11"])),
-    ("DATA burst retry, N_FCU, block / byte mode framing, fractional bursts", "UHS2 5.2.6 figures", Status::NotApplicable("the framing figures and the retry procedure are not in the Simplified text; the burst is a plain sequence of DATA packets after FCRDY")),
+    ("DATA burst retry, N_FCU, block / byte mode framing, fractional bursts", "UHS2 5.2.6 figures", Status::NotApplicable("sections 5.2.6 - 5.2.7 (framing figures, retry) are blank in the Simplified Addendum (docs/ref/sdx/uhs2-figures.md); the burst is a plain sequence of DATA packets after FCRDY")),
     ("CFG_REG, ST_REG, INT_REG, CMD_REG register content", "UHS2 6.2.9 - 6.2.12, Appendix D", Status::NotApplicable("only the CFG_REG window and the CMD_REG command addresses are modelled; register field semantics (capability bits, interrupts) are not checked")),
     ("SD-TRAN encapsulation of SD commands (CMD / RES / DATA over UHS-II)", "UHS2 7", Status::NotApplicable("the native DCMD / RES / DATA path is modelled; the SD-TRAN encapsulated command formats are not")),
     ("Boot code loading, UHS-II card interface selection and voltage switching, test mode", "UHS2 3.5.2, 7.2.3, 8, 9", Status::NotApplicable("sequences on the legacy SD pins and boot memory; outside the link model")),
 ];
 
 /// The SD Host Controller Simplified Specification against the model. Revisions of the specification: 1.00, 2.00, 3.00 (archive, read) and 4.20 (the
-/// PDF of the task is a 0-byte file, the sdcard.org download is a form: unread; 4.00 .. 4.20 features are blocked on the missing source).
+/// PDF was a 0-byte file in round 1 and is readable now; ADMA3 and the Version 4 mode are out of scope by the task, so the model stays at 3.00).
 pub const SDHC_AUDIT: &[(&str, &str, Status)] = &[
     ("Register map (offsets 000h .. 0FEh), capabilities, version", "SDHC 3.00 2.1.1, Table 2-1, 2.2.25, 2.2.34", Status::Applied(&["SDX-H5", "SDX-H6"])),
     ("Command flow: Argument 1, Transfer Mode, Command, response registers, Present State inhibits", "SDHC 3.00 2.2.4 - 2.2.9, 3.7", Status::Applied(&["SDX-H1", "SDX-H8"])),
     ("Clock control: Internal Clock Enable / Stable, SD Clock Enable", "SDHC 3.00 2.2.14, 1.12", Status::Applied(&["SDX-H7"])),
     ("Software reset", "SDHC 3.00 2.2.16", Status::Applied(&["SDX-H6"])),
     ("Interrupt status, status enable, signal enable (RW1C)", "SDHC 3.00 2.2.17 - 2.2.22", Status::Applied(&["SDX-H5"])),
-    ("PIO data transfer through the Buffer Data Port (reads), SDMA (system address)", "SDHC 3.00 2.2.8, 1.13 / 3.7", Status::NotApplicable("modelled and exercised by the driver (scoreboard of the data); no rule beyond the register rules above")),
+    ("PIO data transfer through the Buffer Data Port: writes (Buffer Write Enable / Ready, block fill, excess ignored)", "SDHC 3.00 1.7.1, 2.2.8, 2.2.9 bit 10, 3.7.2.1", Status::Applied(&["SDX-H9", "SDX-H10", "SDX-H11"])),
+    ("PIO reads through the Buffer Data Port, SDMA (system address)", "SDHC 3.00 2.2.8, 1.13 / 3.7", Status::NotApplicable("modelled and exercised by the driver (scoreboard of the data); no rule beyond the register rules above")),
     ("ADMA2: descriptor table (Valid / End / Int / Act, Nop / Tran / Link), length field, alignment, ADMA Error", "SDHC 3.00 1.13", Status::Applied(&["SDX-H2", "SDX-H3", "SDX-H4"])),
-    ("Auto CMD12; Auto CMD23, Auto CMD Error Status", "SDHC 3.00 1.11, 2.2.23", Status::NotApplicable("Auto CMD12 is modelled (Transfer Complete after its response); Auto CMD23 and the Auto CMD Error Status register are not")),
-    ("ADMA3 (integrated descriptor), 64-bit addressing of Version 4 mode, Host Version 4 Enable, SDMA changes of 4.00", "SDHC 4.00 - 4.20", Status::NotApplicable("BLOCKED: defined only in the 4.x specifications; the 4.20 PDF is a 0-byte file and the archive set ends at 3.00; nothing is invented")),
+    ("Auto CMD23 (Auto CMD Enable 10b), Argument 2, response in REP[127:96], Auto CMD Error Status", "SDHC 3.00 1.15, 2.2.1, 2.2.5, 2.2.7, 2.2.9, 2.2.17 / 2.2.18, 2.2.23", Status::Applied(&["SDX-H12", "SDX-H13", "SDX-H14", "SDX-H15", "SDX-H16", "SDX-H17", "SDX-H18"])),
+    ("Auto CMD12 (Auto CMD Enable 01b)", "SDHC 3.00 1.11, 2.2.5, 2.2.7", Status::NotApplicable("modelled (Transfer Complete after its response, response in REP[127:96], Auto CMD Error Status bits of its response error); the register placement is SDX-H16, no further rule")),
+    ("ADMA3 (integrated descriptor), 64-bit addressing of Version 4 mode, Host Version 4 Enable, Auto CMD Auto Select (11b), SDMA changes of 4.00", "SDHC 4.00 - 4.20", Status::NotApplicable("OUT OF SCOPE by the task; the 4.20 PDF was a 0-byte file in round 1 and is readable now (13454 lines), nothing of Version 4 is implemented and nothing is invented; 11b of the Auto CMD Enable field is reserved in 3.00 (SDX-H13) and Auto CMD Auto Select from 4.10")),
     ("UHS-I: Host Control 2, tuning, preset values, driver strength, 1.8 V signalling", "SDHC 3.00 2.2.24, 2.2.31, 3.6", Status::NotApplicable("bus speed and signalling selection; the registers read 0 in the model")),
     ("Shared bus, slot interrupt status, wakeup, card detect / write protect, bus power, block gap, test registers", "SDHC 3.00 2.2.11 - 2.2.13, 2.2.32, 2.2.33", Status::NotApplicable("platform features without SD-bus protocol content (single slot, no card detect line in the model)")),
-    ("Open RTL host controllers", "-", Status::NotApplicable("a candidate (nbdd0121/sdhci, SystemVerilog, Apache-2.0, PIO SDHCI register set over a BRAM style interface) was found and pinned; it is not run in this session (docs/ref/sdx/README.md)")),
+    ("Open RTL host controllers", "-", Status::NotApplicable("nbdd0121/sdhci (SystemVerilog, Apache-2.0, pinned) is run unmodified against the sdx card model by tools/oss/sdhci_nbdd.sh; findings in docs/ref/oss-sdhci-nbdd.md")),
 ];

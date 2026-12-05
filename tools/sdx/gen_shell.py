@@ -29,6 +29,11 @@ MODULES = {
         'sdx_card': ('SdxCard', {}, SDBUS_C),
         'sdx_mon': ('SdxMon', {}, SDBUS_M),
     },
+    'nbdd': {
+        'sdhci_nbdd_br': ('NbddBridge', {'START_PS': 5000000},
+                          [('input', 'clk', 1), ('input', 'rddata', 32), ('output', 'en', 1), ('output', 'we', 4), ('output', 'addr', 8),
+                           ('output', 'wrdata', 32), ('output', 'done', 1), ('output', 'fail', 1)]),
+    },
     'uhs2': {
         'sdx_uhs_host': ('UhsHostM', {}, [('input', 'wake', 1), ('input', 'dk', 1), ('input', 'dd', 8), ('output', 'hk', 1), ('output', 'hd', 8),
                                           ('output', 'jump_ps', 64), ('output', 'done', 1), ('output', 'fail', 1)]),

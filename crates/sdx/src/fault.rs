@@ -84,6 +84,20 @@ faults! { SFault;
     AbortIgnored => ("abort_ignored", "card", AbortHalt),
 }
 
+faults! { IFault;
+    NoIdle => ("spi_no_idle", "card", SpiEntry),
+    R1Rfu => ("spi_r1_rfu", "card", SpiR1Format),
+    NcrLong => ("spi_ncr_long", "card", SpiNcr),
+    R4Stuff => ("spi_r4_stuff", "card", SpiR4),
+    R5Data => ("spi_r5_data", "card", SpiR5),
+    NoIllegal => ("spi_no_illegal", "card", SpiIllegal),
+    NoFnError => ("spi_no_fn_error", "card", SpiFnError),
+    NoToken => ("spi_no_token", "card", SpiData),
+    BadRespToken => ("spi_bad_resp_token", "card", SpiData),
+    IrqNoCs => ("spi_irq_no_cs", "card", SpiIrq),
+    CrcIgnored => ("spi_crc_ignored", "card", SpiCrc),
+}
+
 faults! { UFault;
     HdrTypReserved => ("hdr_typ_reserved", "host", HeaderFields),
     Broadcast => ("broadcast_dcmd", "host", Broadcast),
@@ -98,6 +112,11 @@ faults! { UFault;
     DormantTraffic => ("dormant_traffic", "card", DormantQuiet),
     EidlShort => ("eidl_short", "host", EidlLength),
     DataBeforeFcrdy => ("data_before_fcrdy", "host", DataFlow),
+    PlenWrong => ("plen_wrong", "host", CmdPlen),
+    P2pEnumerate => ("p2p_enumerate", "host", CmdCategory),
+    RoWriteApplied => ("ro_write_applied", "card", RoRegWrite),
+    RoWriteNack => ("ro_write_nack", "card", RoRegWrite),
+    InitInActive => ("init_in_active", "card", InitState),
 }
 
 faults! { HFault;
@@ -109,4 +128,14 @@ faults! { HFault;
     ResetStuck => ("reset_stuck", "card", ResetSelf),
     ClockEarly => ("clock_early", "host", ClockStable),
     InhibitStuck => ("inhibit_stuck", "card", InhibitClear),
+    PioWriteEarly => ("pio_write_early", "host", BufWrEnable),
+    BwrAfterLast => ("bwr_after_last", "card", BufWrReady),
+    BufWrStays => ("bufwr_stays", "card", BufWrFull),
+    Auto23Sdma => ("auto23_sdma", "host", Auto23Use),
+    AutoCmd11b => ("auto_cmd_11b", "host", AutoCmdRsvd),
+    Auto23ArgBit => ("auto23_arg_bit", "card", Auto23Arg),
+    Auto23InhibitEarly => ("auto23_inhibit_early", "card", Auto23Inhibit),
+    Auto23RespLost => ("auto23_resp_lost", "card", AutoRespReg),
+    Auto23ErrIssues => ("auto23_err_issues", "card", Auto23Issue),
+    Auto23ErrUnflagged => ("auto23_err_unflagged", "card", Auto23Err),
 }

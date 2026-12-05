@@ -35,3 +35,16 @@ fn every_fault_is_caught_by_exactly_its_rule() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+#[test]
+fn seeds_move_the_end_time_and_stay_clean() {
+    let mut ends = std::collections::BTreeSet::new();
+    for seed in 0..6u64 {
+        let mut ck = UhsChecker::new();
+        let (errs, t) = sdx::uhs2::bench_seeded(UFault::None, UFault::None, seed, |t, h, d| ck.slot(t, h, d));
+        assert!(errs.is_empty(), "seed {seed}: {errs:?}");
+        assert!(ck.ids().is_empty(), "seed {seed}: {:?}", ck.ids());
+        ends.insert(t);
+    }
+    assert!(ends.len() >= 5, "the seeds must perturb the run: {ends:?}");
+}

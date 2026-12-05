@@ -100,6 +100,21 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 | SDX-S19 | Fn0Suspend | SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1) | 4.10 | card | a bus release request for a transfer of function 0 leaves BS set |
 | SDX-S20 | AbortHalt | SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted) | 4.10 | card | no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers |
 
+## SDIO 3.00 in SPI mode
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-I1 | SpiEntry | SDIO 4.2.1, 3.1 Figure 3-3 (CMD0 with CS low selects SPI mode); PD 7.2.1 | 4.10 | card | CMD0 sent with CS low is answered with the SPI R1 of the idle state (01h) |
+| SDX-I2 | SpiR1Format | SDIO 3.3 Figure 3-7, 5.2.2 Figure 5-3 (modified R1) | 4.10 | card | the modified R1 byte has its start bit (bit 7) and its RFU bits 1 and 5 clear |
+| SDX-I3 | SpiNcr | PD 7.3.2; NCR 0 .. 8 bytes defined here as periph::sd SDP-R2 (PD 7.5 timing diagrams are removed in the Simplified Specification) | 4.10 | card | the R1 of a command starts within 8 bytes of the end of the command |
+| SDX-I4 | SpiR4 | SDIO 3.3 Figure 3-6 (R4 in SPI mode) | 4.10 | card | the stuff bits (26:24) of the 32 bits after the R1 of CMD5 are zero |
+| SDX-I5 | SpiR5 | SDIO 5.2.2 Figure 5-3, 5.2.1 (RAW = 0 returns the byte written), 5.3 (the CMD53 data field reads 00h) | 4.10 | card | the byte after the R1 of a CMD52 write without RAW is the byte written and after the R1 of a CMD53 it is 00h |
+| SDX-I6 | SpiIllegal | SDIO 4.10.2 - 4.10.8 (an I/O only card in SPI mode answers an unsupported command with the invalid command response), Table C-2 | 4.10 | card | a command outside CMD0 / CMD5 / CMD52 / CMD53 / CMD59 is answered with the illegal command bit of R1 and those commands are not |
+| SDX-I7 | SpiFnError | SDIO 3.3 Figure 3-7 and 5.2.2 Figure 5-3 (function number error) | 4.10 | card | CMD52 / CMD53 to a function number above the number of functions sets bit 4 of R1 and to an existing function does not |
+| SDX-I8 | SpiData | PD 7.2.3, 7.2.4, 7.3.3.1, 7.3.3.2 | 4.10 | card | a read block is the start block token FEh, the data and a valid CRC16; the data response token of a written block is xxx0sss1 with status 010 (accepted) |
+| SDX-I9 | SpiIrq | SDIO 8.1.1 (not selected: no interrupt unless SCSI and ECSI), 6.9 07h | 4.10 | card | pin 8 is low only while an interrupt is pending and the card is selected, or while it is not selected with SCSI and ECSI set |
+| SDX-I10 | SpiCrc | SDIO 4.10.8 Note 1, 3.4.5 (CMD59); PD 7.2.8 | 4.10 | card | with CRC on (CMD59) a command with a bad CRC7 is answered with the com CRC error bit and a good one without it |
+
 ## UHS-II 1.02 link
 
 | ID | Name | Source | since | side | Rule |
@@ -117,6 +132,10 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 | SDX-L11 | DormantQuiet | UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL) | 4.10 | card | after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up |
 | SDX-L12 | EidlLength | UHS2 4.7 (Time A: EIDL Length 200 us min.) | 4.10 | host | a Lane stays in EIDL at least 200 us before the wakeup STB.L |
 | SDX-L13 | DataFlow | UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2 | 4.10 | host | a DATA packet is sent only after the receiver of the DATA has sent FCRDY |
+| SDX-L14 | CmdPlen | UHS2 6.2.12, Table 6-20 (PLEN column) | 4.10 | host | a native command CCMD (CMD_REG write) has the PLEN of its Table 6-20 row: 00b for FULL_RESET and TRANS_ABORT, 01b (4 bytes) for GO_DORMANT_STATE, DEVICE_INIT and ENUMERATE |
+| SDX-L15 | CmdCategory | UHS2 6.2.12, Table 6-20 (CMD category column) | 4.10 | host | DEVICE_INIT and ENUMERATE are broadcast CCMDs (DID = SID) and TRANS_ABORT is a P2P CCMD (DID != SID) |
+| SDX-L16 | RoRegWrite | UHS2 6.2.9.2 (P2P CCMD write to an RO / HwInit register: RES with NACK = 0, the bit value is not changed), Table 6-6 | 4.10 | card | a CCMD write to a Capabilities or Preset register is answered with RES (NACK = 0) and a later read returns the value read before |
+| SDX-L17 | InitState | UHS2 6.2.6 (DEVICE_INIT is accepted only in Config state), 5.2.9 Figure 5-15, 6.2.9.2.4 Config Completion (Config -> Active) | 4.10 | card | DEVICE_INIT is answered with RES (NACK = 0) in the Config state and with a NACK once Config Completion has moved the Device to Active |
 
 ## SD Host Controller
 
@@ -130,3 +149,13 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 | SDX-H6 | ResetSelf | SDHC 3.00 2.2.16, Table 2-22 (the Host Controller resets the Software Reset bits when the reset is done) | 4.10 | card | the Software Reset bits read 0 within 10 microseconds of the write |
 | SDX-H7 | ClockStable | SDHC 3.00 2.2.14 (the Host Driver shall wait to set SD Clock Enable until Internal Clock Stable is 1) | 4.10 | host | SD Clock Enable is set only while Internal Clock Stable reads 1 |
 | SDX-H8 | InhibitClear | SDHC 3.00 2.2.9, Figures 2-11 to 2-13 (Command Inhibit (CMD) timing) | 4.10 | card | Command Inhibit (CMD) reads 0 when Command Complete is set |
+| SDX-H9 | BufWrEnable | SDHC 3.00 1.7.1 (3), 2.2.9 bit 10 (Buffer Write Enable: data can be written to the buffer only while it is 1) | 4.10 | host | the Buffer Data Port is written only while Buffer Write Enable in Present State is 1 (after Buffer Write Ready) |
+| SDX-H10 | BufWrReady | SDHC 3.00 2.2.9 bit 10 (neither Buffer Write Enable nor Buffer Write Ready after the last block data is written) | 4.10 | card | Buffer Write Enable and the Buffer Write Ready interrupt are not set once the last block of a PIO write was written |
+| SDX-H11 | BufWrFull | SDHC 3.00 1.7.1 (3), 2.2.9 bit 10 (a change from 1 to 0 occurs when all the block data is written to the buffer) | 4.10 | card | Buffer Write Enable reads 0 once a full block (block size bytes) was written to the Buffer Data Port |
+| SDX-H12 | Auto23Use | SDHC 3.00 2.2.5 Auto CMD Enable (2) (only when CMD18 or CMD25 is issued; if DMA is used, it shall be ADMA) | 4.10 | host | a host sets Auto CMD23 Enable only for CMD18 / CMD25 and, with DMA, only with ADMA |
+| SDX-H13 | AutoCmdRsvd | SDHC 3.00 2.2.5 Auto CMD Enable (11b is reserved in 3.00; defined as Auto CMD Auto Select from 4.10) | 4.10 | host | a host does not write 11b to the Auto CMD Enable field of a Version 3.00 controller |
+| SDX-H14 | Auto23Arg | SDHC 3.00 2.2.1 (2), 2.2.5 Auto CMD Enable (2) (CMD23 first, its argument is the Argument 2 register) | 4.10 | card | an Auto CMD23 puts CMD23 on the SD bus before the command of the Command register and its 32-bit argument is the Argument 2 register |
+| SDX-H15 | Auto23Inhibit | SDHC 3.00 2.2.9 Command Inhibit (CMD), 2.2.17 bit 0 (not cleared / not generated by the response of CMD23) | 4.10 | card | the response of CMD23 neither clears Command Inhibit (CMD) nor sets Command Complete: they follow the response of the main command |
+| SDX-H16 | AutoRespReg | SDHC 3.00 2.2.7 Table 2-12 (Auto CMD12 / Auto CMD23 response in REP[127:96], the command response in REP[31:0], unmodified bits preserved) | 4.10 | card | the response of CMD23 (or Auto CMD12) is stored in REP[127:96] and the response of the main command in REP[31:0] |
+| SDX-H17 | Auto23Issue | SDHC 3.00 2.2.5 Auto CMD Enable (2) (if response errors of CMD23 are detected, the second command is not issued) | 4.10 | card | no command is put on the SD bus after a CMD23 whose response had an error |
+| SDX-H18 | Auto23Err | SDHC 3.00 2.2.18 bit 8, 2.2.23 (Auto CMD Timeout Error: no response within 64 SDCLK cycles; D00 and D07 are 0 for Auto CMD23) | 4.10 | card | a CMD23 response error sets Auto CMD Error in the Error Interrupt Status and exactly its bit (timeout D01 / CRC D02 / index D04) in the Auto CMD Error Status register; a missing response is a timeout exactly when it is later than 64 SDCLK cycles after the command |

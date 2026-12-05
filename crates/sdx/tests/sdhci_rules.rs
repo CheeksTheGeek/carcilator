@@ -23,6 +23,38 @@ fn clean_run() {
 }
 
 #[test]
+fn pio_only_program_runs_clean_on_the_model() {
+    // the program the open RTL (tools/oss/sdhci_nbdd.sh) runs: init, 4-bit bus, PIO writes (CMD24, CMD25 + Auto CMD12, CMD23 + CMD25) and read-backs
+    let mut b = SyncRegIf::new(Sdhci::new(HFault::None), PhysDev::new(PhysCfg::sdhc()));
+    let errs = Driver::new(&mut b, HFault::None).run_pio();
+    assert!(errs.is_empty(), "driver: {errs:?}");
+    assert!(b.hc.ids().is_empty(), "rules: {:?}", b.hc.ids());
+}
+
+#[test]
+fn identification_clock_program_runs_clean_on_the_model() {
+    // the program of the RTL bench: identification at SDCLK Frequency Select 32, then the transfer rate (the model's SD clock is fixed: the divider is accepted)
+    let mut b = SyncRegIf::new(Sdhci::new(HFault::None), PhysDev::new(PhysCfg::sdhc()));
+    let errs = Driver::new(&mut b, HFault::None).with_id_clock(32).run_pio();
+    assert!(errs.is_empty(), "driver: {errs:?}");
+    assert!(b.hc.ids().is_empty(), "rules: {:?}", b.hc.ids());
+}
+
+#[test]
+fn seeds_move_the_end_time_and_stay_clean() {
+    use sdx::seed::SeedDev;
+    let mut ends = std::collections::BTreeSet::new();
+    for seed in 0..6u64 {
+        let mut b = SyncRegIf::new(Sdhci::new(HFault::None).with_seed(seed), SeedDev::new(PhysDev::new(PhysCfg::sdhc()), seed));
+        let errs = Driver::new(&mut b, HFault::None).with_seed(seed).run();
+        assert!(errs.is_empty(), "seed {seed}: {errs:?}");
+        assert!(b.hc.ids().is_empty(), "seed {seed}: {:?}", b.hc.ids());
+        ends.insert(b.t);
+    }
+    assert!(ends.len() >= 5, "the seeds must perturb the run: {ends:?}");
+}
+
+#[test]
 fn every_fault_is_caught_by_exactly_its_rule() {
     let mut bad = Vec::new();
     for &f in HFault::ALL {

@@ -58,6 +58,11 @@ done < "$HERE/tools/sdx/negs.txt"
   case "$l" in CONFIG:*) CONFIGS+=("${l#CONFIG:}") ;; *) RUNS+=("$l") ;; esac
 done < "$HERE/tools/sdx/runs_extra.txt"
 
+if [ "${SDX_LIST:-}" = 1 ]; then
+  # print "config|expect|plusargs" of every run and exit (tools/sdx/sweep.sh reads this)
+  for r in "${RUNS[@]}"; do echo "$r"; done
+  exit 0
+fi
 FILTER=("$@")
 want() { # does the filter select config $1 / run $2 ?
   [ "${#FILTER[@]}" -eq 0 ] && return 0

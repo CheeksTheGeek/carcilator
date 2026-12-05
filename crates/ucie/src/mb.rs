@@ -80,13 +80,16 @@ pub struct MbFlt {
     pub val_iters: u32,
     pub id_corrupt: bool,
     pub lfsr_flip: bool,
+    /// Physical lanes outside the functional set (after a width degrade) that keep driving, in the LFSR pattern tests / in ACTIVE (UC-LN3).
+    pub stray_lfsr: Vec<usize>,
+    pub stray_active: Vec<usize>,
     /// UI of one iteration of the clock repair pattern (16 cycles on, 8 cycles off: 48).
     pub clk_iter: u32,
 }
 
 impl Default for MbFlt {
     fn default() -> MbFlt {
-        MbFlt { post_ui: POSTAMBLE_UI, valid_hi: 4, ckn_same: false, ui_override: 0, data_glitch: false, tri_leak: false, trk_high: false, park_high: false, no_alt_park: false, x_lane: false, clk_edges: 32, val_iters: ITER, id_corrupt: false, lfsr_flip: false, clk_iter: CLK_ITER_UI }
+        MbFlt { post_ui: POSTAMBLE_UI, valid_hi: 4, ckn_same: false, ui_override: 0, data_glitch: false, tri_leak: false, trk_high: false, park_high: false, no_alt_park: false, x_lane: false, clk_edges: 32, val_iters: ITER, id_corrupt: false, lfsr_flip: false, stray_lfsr: Vec::new(), stray_active: Vec::new(), clk_iter: CLK_ITER_UI }
     }
 }
 
@@ -363,6 +366,15 @@ impl MbTx {
                                 None => data.set(p, Level::Z),
                             }
                         }
+                        if !self.flt.stray_lfsr.is_empty() {
+                            let full = self.map.tx_logical();
+                            for p in self.flt.stray_lfsr.clone() {
+                                if tl[p].is_none() && let Some(l) = full[p] {
+                                    let b = self.lfsr[l].scramble(false);
+                                    data.set(p, Level::from_bool(b));
+                                }
+                            }
+                        }
                         if self.flt.lfsr_flip && pos == 100 {
                             let b = data.bit(0);
                             data.set(0, if b == Level::Hi { Level::Lo } else { Level::Hi });
@@ -399,6 +411,11 @@ impl MbTx {
                             data.set(p, Level::from_bool(b));
                         }
                         None => data.set(p, Level::Z),
+                    }
+                }
+                for p in self.flt.stray_active.clone() {
+                    if tl[p].is_none() {
+                        data.set(p, Level::from_bool(pos % 2 == 0));
                     }
                 }
                 if let Some((_, p)) = self.blk.as_mut() {

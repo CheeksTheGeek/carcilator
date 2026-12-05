@@ -1518,9 +1518,30 @@ impl Checker {
             if !s.lf.on {
                 s.lf = Win { on: true, uis: 0, cur: Vec::new(), first: Vec::new(), zlane: vec![false; n], bad_iter: false };
             }
+            if s.lf.uis == 0 {
+                // the functional set at the start of the window: a Standard Package Transmitter that took a width degrade (in MBINIT.REPAIRMB or in MBTRAIN.REPAIR, so also one
+                // that no Per Lane ID window followed) keeps the lanes outside it tri-stated (UCIe 4.0 4.3.7, 4.5.3.3.6, Table 4-9); `lf.zlane[p]` = lane p must stay tri-stated
+                if !g.adv() && tcode != lane::LM_ALL16 {
+                    let mut m = LaneMap::new(g);
+                    m.reversed = s.orient.unwrap_or(false);
+                    let func: Vec<usize> = lane::std_map_lanes(tcode).map(|(f, c)| (f..f + c).filter(|l| *l < g.n).collect()).unwrap_or_else(|| (0..g.n).collect());
+                    let tl = m.tx_logical();
+                    for p in 0..n {
+                        let off = !tl[p].is_some_and(|l| func.contains(&l));
+                        s.lf.zlane[p] = off;
+                        if off {
+                            s.map_logical[p] = None;
+                        }
+                    }
+                }
+            }
             let tl: Vec<Option<usize>> = s.map_logical.clone();
             for p in 0..n {
                 let b = d.data.bit(p);
+                if s.lf.zlane[p] && b != Level::Z {
+                    vs.push((Rule::LnDegrade, format!("module {i}: lane {p} outside the functional set (lane map code {:03b}) is driven in an LFSR pattern test", tcode)));
+                    s.lf.zlane[p] = false;
+                }
                 let Some(l) = tl[p] else { continue };
                 if !b.known() {
                     continue;
@@ -1544,7 +1565,13 @@ impl Checker {
                 s.act_byte = vec![0; n];
             }
             for p in 0..n {
-                let Some(l) = s.map_logical[p] else { continue };
+                let Some(l) = s.map_logical[p] else {
+                    if s.lf.zlane[p] && d.data.bit(p) != Level::Z {
+                        vs.push((Rule::LnDegrade, format!("module {i}: lane {p} outside the functional set (lane map code {:03b}) is driven in ACTIVE", tcode)));
+                        s.lf.zlane[p] = false;
+                    }
+                    continue;
+                };
                 let b = d.data.bit(p);
                 if !b.known() {
                     continue;

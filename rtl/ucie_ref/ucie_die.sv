@@ -32,7 +32,7 @@
 // 132 UC-ST2   {LinkMgmt.Adapter1.Req.Active} without Multi_Protocol_Enable   133 UC-CX3 wrong DLP byte (+UCIE_CXL=1)   134 UC-CX4 CXL.io flit with protocol identifier 10b
 // 135 UC-CX2   {FinCap.CXL} with the PCIe bit set (the module is the DP)      136 UC-CX1 Upstream Port sends {AdvCap.Adapter} first (+UCIE_ROLE=up)   137 UC-CX3 reserved header bit 4 in a CXL.cachemem flit
 // 141 UC-RG1   the Sideband Mailbox trigger bit does not clear when the access completes (+UCIE_MBX=1)   142 UC-MX1 the mailbox access goes out with another address than its Index registers hold (+UCIE_MBX=1)
-// 140 UC-LN3   after a width degrade the lanes outside the functional set keep driving their Per Lane ID pattern (+UCIE_STUCKSV=n, a stuck lane of the module's Transmitter)
+// 140 UC-LN3   after a width degrade the lanes outside the functional set keep driving their Per Lane ID pattern or LFSR pattern (LFSR tests of MBTRAIN too) (+UCIE_STUCKSV=n, a stuck lane of the module's Transmitter)
 // 120 UC-SH1   two Explicit Sequence Number Flits in a row in the handshake phase  121 UC-SH2 a NOP Explicit flit carries NEXT_TX_FLIT_SEQ_NUM  122 UC-SH3 Ack flits with number 0, the phase never ends
 // 123 UC-SH1   the handshake phase is skipped                        124 UC-SH1 the phase is skipped after the L1 exit (+UCIE_PM=1)
 // 150 UC-LT10  {PHYRETRAIN.retrain start resp} carries another encoding than the resolution of Tables 4-10 .. 4-12 (needs a retrain: +UCIE_SHPMUTE=1)
@@ -2504,7 +2504,7 @@ module ucie_die #(
       fphys = tx_rev ? revn(tx_func) : tx_func;
       tx_data_oe = ((tidle == 3) || (tidle == 2)) ? fphys : {N{1'b0}};
       // the defect: after a width degrade the lanes outside the functional set keep driving their Per Lane ID pattern (UC-LN3)
-      if (FAULT == 140 && tx_func != {N{1'b1}} && tidle == 3 && job == J_ID) tx_data_oe = {N{1'b1}};
+      if (FAULT == 140 && tx_func != {N{1'b1}} && tidle == 3 && (job == J_ID || job == J_LFSR)) tx_data_oe = {N{1'b1}};
       tx_vld_oe = (tidle == 3) || (job != J_NONE && job != J_CLK); tx_ck_oe = (tidle != 0); tx_trk_oe = (tidle != 0 && tidle != 2);
       if (tidle == 0 && FAULT == 20 && st == S_RESET) begin tx_data_oe = {N{1'b1}}; tx_data = 0; end
       if (tidle == 0 && job == J_NONE) begin clk_st = 0; ckp_r = 0; tx_ckp = 0; tx_ckn = 0; tx_vld = 0; tx_trk = 0; end
@@ -2535,7 +2535,7 @@ module ucie_die #(
             ckp_r = ~ckp_r; tx_ckp = ckp_r; tx_ckn = (FAULT == 32) ? ckp_r : ~ckp_r;
             lane_bits = {N{1'b0}}; vld_b = 0;
             if (job != J_NONE) begin
-              f140 = (job == J_ID);
+              f140 = (job == J_ID || job == J_LFSR);
               case (job)
                 J_VAL: vld_b = ((job_pos % 8) < ((FAULT == 30) ? 5 : 4));
                 J_ID: begin

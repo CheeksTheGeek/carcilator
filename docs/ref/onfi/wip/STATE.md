@@ -12,7 +12,8 @@ runs, 20-seed sweep, version history.
    * Device layer written (command / address cycles, DQS data in with doubled Set Features bytes, RE_n / DQS data out with tDQSD / tDQSRE and the
      tDQSQ unknown window, release at the end of the burst), checker rules ONFI-D1..D9, V8, V9 written (listed in `NOT_THROUGH_THE_BAR` in
      `tests/sdr_rules.rs`), host `din_burst` / `dout_ddr2`.
-   * Status: status / ID reads work in the modes tried (0, 3, 7, 10); `ddr2_func` still fails: (a) a `Tdqsre` pairing error at high modes (DQS edge
+   * Update: Set Features in DDR now works (host sent the data WE-latched; it now sends the doubled bytes as a DQS burst) and `ddr2_set_features_doubled_bytes` is un-ignored and passes. Program / read data now round-trips correctly; what remains is the checker: `Tdqsre` (pairing of RE_n edges with DQS edges, first DQS edge appears paired with the second RE_n edge) and `Tdqsd` false reports in `ddr2_status_id_param` / `ddr3_power_up_and_modes` (those 3 tests are `#[ignore]`d with that reason).
+   * Older status: status / ID reads work in the modes tried (0, 3, 7, 10); `ddr2_func` still fails: (a) a `Tdqsre` pairing error at high modes (DQS edge
      reported 750 ps after its RE_n edge at mode 10: the FIFO pairing of RE_n edges and DQS edges is off by one when DQS lags by more than one
      half period, check `Checker::ddr_edges` and how the device schedules `push_dqs`), (b) Set Features data in DDR (the doubled bytes) reads back zeros,
      (c) program / read round trip has a spurious first-byte X at mode 0.

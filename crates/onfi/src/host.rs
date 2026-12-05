@@ -612,14 +612,7 @@ impl Host {
     }
 
     pub fn set_features(&mut self, fa: u8, p: [u8; 4]) {
-        self.cmd(0xEF);
-        self.addr(fa);
-        for b in p {
-            self.din(b);
-        }
-        if fa == 0x01 {
-            self.itc = self.we_rise;
-        }
+        self.set_features_nowait(fa, p);
         self.wait_ready();
     }
 
@@ -647,24 +640,20 @@ impl Host {
     pub fn set_features_nowait(&mut self, fa: u8, p: [u8; 4]) {
         self.cmd(0xEF);
         self.addr(fa);
-        for b in p {
-            self.din(b);
+        if self.iface == Iface::Sdr {
+            for b in p {
+                self.din(b);
+            }
+        } else {
+            // the DDR interfaces send every Set Features byte twice
+            let d: Vec<u8> = p.iter().flat_map(|&b| [b, b]).collect();
+            self.din_burst(&d);
+            // the busy starts tWB after the last DQS edge (ECN 002: the falling edge of P4)
+            self.last_confirm = self.last_in_edge;
         }
         if fa == 0x01 {
-            self.itc = self.we_rise;
+            self.itc = if self.iface == Iface::Sdr { self.we_rise } else { self.last_in_edge };
         }
-    }
-
-    /// Reset FFh issued with SDR timing mode 0 (Section 4.5.1): the host drops to the SDR interface first.
-    pub fn reset_to_sdr(&mut self) {
-        self.iface = Iface::Sdr;
-        self.mode = 0;
-        self.tim = Timing::new(Iface::Sdr, 0);
-        self.cmd(0xFF);
-        self.wait_ready();
-        self.ce_high();
-        self.idle(2_000_000);
-        self.ce_low_now();
     }
 
     pub fn get_features(&mut self, fa: u8) -> Vec<u8> {

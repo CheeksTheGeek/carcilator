@@ -7,7 +7,7 @@
 # and records killed (a test failed) / survived (the mutated value was consulted and nothing failed) / na (the mutated value was never consulted: not reached by any test).
 # Output: label, spec, status, killed-by. Survivors and n/a rows have to be explained by hand (docs/ref/eth/README.md, "Mutation").
 #
-#   tools/eth/mutate.sh <out.tsv> [worker core list, default "2 3"]
+#   tools/eth/mutate.sh <out.tsv> [worker core list, default "2 3"]      (ONLY=<regex> limits the run to the matching target keys)
 #   CARGO_TARGET_DIR must point outside the repository. DELTAS="+1 -1" overrides the directions of the lim targets.
 set -u
 OUT=${1:?out file}
@@ -47,6 +47,8 @@ worker() {
   local core=$1 idx=$2 n=$3 i=0 kind key d
   while IFS='|' read -r kind key; do
     case $kind in '#'*|'') continue ;; esac
+    # ONLY=<regex>: only the targets whose key matches (re-running the survivors of an earlier run)
+    [[ "$key" =~ ${ONLY:-.} ]] || continue
     if [ "$kind" = lim ]; then
       for d in ${DELTAS:-+1 -1}; do
         if [ $((i % n)) = "$idx" ]; then one "$core" "$key" "lim:$key:$d" >>"$OUT.$idx"; fi

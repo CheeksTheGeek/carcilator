@@ -691,6 +691,17 @@ impl PcsChecker {
             // judges from the third block on (defined here)
             return;
         }
+        self.judge(t, &desc);
+    }
+
+    /// One block whose payload is already descrambled (a stream collected from several scrambled flows, 172.2.5.8): judged as `block` judges one past its synchronisation.
+    pub fn block_plain(&mut self, t: Ps, desc: &Block) {
+        self.blocks += 1;
+        self.judge(t, desc);
+    }
+
+    fn judge(&mut self, t: Ps, desc: &Block) {
+        let desc = *desc;
         let (ty, col) = decode(&desc);
         let before = self.pending.len();
         let invalid = self.classify(t, &desc, ty);

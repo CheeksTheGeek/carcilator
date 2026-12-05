@@ -8,6 +8,14 @@ use periph::Violation;
 use periph::rule_enum;
 use periph::rules::HasId;
 
+pub use crate::rules2::*;
+pub use crate::rules3::*;
+pub use crate::rules4::*;
+pub use crate::rules5::*;
+pub use crate::rules6::*;
+pub use crate::rules7::*;
+pub use crate::rules8::*;
+
 /// A violation log: `report` drops the rule when the mutation hook switched it off.
 #[derive(Clone, Debug)]
 pub struct Log<R> {
@@ -146,7 +154,7 @@ rule_enum! {
         Transport => ("ETH-T1", "1588-2019 Annex E.2, E.3 Table E.1", "a PTP message has EtherType 0x88F7 and goes to 01-1B-19-00-00-00 (peer delay messages to 01-80-C2-00-00-0E)"),
         Version => ("ETH-T2", "1588-2019 13.3.2.4, 13.3.2.5", "versionPTP is 2 and minorVersionPTP is 0 or 1"),
         Length => ("ETH-T3", "1588-2019 13.3.2.6, 13.6, 13.7, 13.8 (TLVs: defined here, none are generated)", "messageLength is the fixed length of the message (Sync, Delay_Req, Follow_Up 44 octets, Delay_Resp 54) and does not exceed the client data of the frame"),
-        Fields => ("ETH-T4", "1588-2019 13.3.2.8 Table 37, 13.3.2.10, 13.3.2.13, 13.3.2.14 Table 42", "twoStepFlag only in Sync (and Pdelay_Resp), the reserved flagField bits and the Announce flags zero, messageTypeSpecific and controlField zero, logMessageInterval 0x7F in Delay_Req"),
+        Fields => ("ETH-T4", "1588-2019 13.3.2.8 Table 37, 13.3.2.10, 13.3.2.13, 13.3.2.14 Table 42", "twoStepFlag only in Sync (and Pdelay_Resp), the reserved flagField bits and the Announce flags zero, messageTypeSpecific and controlField zero, logMessageInterval 0x7F in Delay_Req, Pdelay_Resp and Pdelay_Resp_Follow_Up"),
         TimestampRange => ("ETH-T5", "1588-2019 5.3.3", "the nanosecondsField of a Timestamp is below 10^9"),
         OriginTimestamp => ("ETH-T6", "1588-2019 7.3.4.1, 7.3.4.2, 9.5.9, 11.2.2 (one-step)", "a one-step Sync carries originTimestamp + correctionField equal to the time its message timestamp point (the first symbol after the SFD) passed the observation plane, within the tolerance (defined here: 1 ps, the rounding of the correctionField)"),
         TwoStep => ("ETH-T7", "1588-2019 13.3.2.8 Table 37, 13.7, 9.5.10 (window defined here)", "a Sync with twoStepFlag is followed by a Follow_Up of the same sequenceId whose preciseOriginTimestamp is the time the Sync passed its timestamp point; a Follow_Up belongs to such a Sync"),

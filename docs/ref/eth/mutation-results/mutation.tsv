@@ -1,3 +1,37 @@
+A11.six	lim:A11.six:+1	killed	an::a_clean_exchange_and_every_content_rule_negative 
+A11.six	lim:A11.six:-1	killed	an::a_clean_exchange_and_every_content_rule_negative 
+A11.three	lim:A11.three:+1	killed	an::a_clean_exchange_and_every_content_rule_negative 
+A11.three	lim:A11.three:-1	killed	an::a_clean_exchange_and_every_content_rule_negative 
+A14.break	lim:A14.break:+1	killed	arbwin::break_link_timer_window an::arbitration_diagram_and_its_timers 
+A14.break	lim:A14.break:-1	killed	arbwin::break_link_timer_window an::arbitration_diagram_and_its_timers 
+A14.break_max	lim:A14.break_max:+1	killed	arbwin::break_link_timer_window 
+A14.break_max	lim:A14.break_max:-1	killed	arbwin::break_link_timer_window 
+A14.inhibit	lim:A14.inhibit:+1	killed	arbwin::link_fail_inhibit_timer_window an::arbitration_diagram_and_its_timers 
+A14.inhibit	lim:A14.inhibit:-1	killed	arbwin::link_fail_inhibit_timer_window an::arbitration_diagram_and_its_timers 
+A14.inhibit_max	lim:A14.inhibit_max:+1	killed	arbwin::link_fail_inhibit_timer_window 
+A14.inhibit_max	lim:A14.inhibit_max:-1	killed	arbwin::link_fail_inhibit_timer_window 
+A2.max	lim:A2.max:+1	killed	an::one_sided_limits 
+A2.max	lim:A2.max:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A2.min	lim:A2.min:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A2.min	lim:A2.min:-1	killed	an::one_sided_limits 
+A3.max	lim:A3.max:+1	killed	an::one_sided_limits 
+A3.max	lim:A3.max:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond an::one_sided_limits 
+A3.min	lim:A3.min:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond an::one_sided_limits 
+A3.min	lim:A3.min:-1	killed	an::one_sided_limits 
+A4.max	lim:A4.max:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A4.max	lim:A4.max:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A4.min	lim:A4.min:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A4.min	lim:A4.min:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A5.max	lim:A5.max:+1	survived	
+A5.max	lim:A5.max:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond an::pages_decode_back_with_the_right_transition_counts an::structure_and_randomizer_negatives 
+A5.min	lim:A5.min:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond an::pages_decode_back_with_the_right_transition_counts an::structure_and_randomizer_negatives 
+A5.min	lim:A5.min:-1	survived	
+A6.max	lim:A6.max:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A6.max	lim:A6.max:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A6.min	lim:A6.min:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A6.min	lim:A6.min:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A7.span	lim:A7.span:+1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+A7.span	lim:A7.span:-1	killed	an::every_limit_of_table_73_2_to_the_picosecond 
 D1.pre	lim:D1.pre:+1	killed	mdio::preamble_of_32_ones_is_required 
 D1.pre	lim:D1.pre:-1	killed	mdio::preamble_of_32_ones_is_required 
 D4.setup	lim:D4.setup:+1	killed	mdio::station_setup_hold_and_phy_delay_are_exact 
@@ -12,6 +46,45 @@ D8.high	lim:D8.high:+1	killed	mdio::station_setup_hold_and_phy_delay_are_exact
 D8.high	lim:D8.high:-1	killed	mdio::mdc_period_high_and_low_time_are_exact 
 D8.low	lim:D8.low:+1	killed	mdio::mdc_period_high_and_low_time_are_exact 
 D8.low	lim:D8.low:-1	killed	mdio::mdc_period_high_and_low_time_are_exact 
+E1.max	lim:E1.max:+1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E1.max	lim:E1.max:-1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E1.min	lim:E1.min:+1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E1.min	lim:E1.min:-1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E2.max	lim:E2.max:+1	killed	eee::a_request_that_ends_early_leaves_sleep_and_quiet_at_any_time_up_to_the_limit eee::every_limit_of_table_49_2_to_the_picosecond 
+E2.max	lim:E2.max:-1	killed	eee::a_request_that_ends_early_leaves_sleep_and_quiet_at_any_time_up_to_the_limit eee::every_limit_of_table_49_2_to_the_picosecond 
+E2.min	lim:E2.min:+1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E2.min	lim:E2.min:-1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E3.max	lim:E3.max:+1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E3.max	lim:E3.max:-1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E3.min	lim:E3.min:+1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E3.min	lim:E3.min:-1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E4.max	lim:E4.max:+1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E4.max	lim:E4.max:-1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E4.min	lim:E4.min:+1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E4.min	lim:E4.min:-1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+E7.tqr	lim:E7.tqr:+1	killed	judge_edges::e7_tqr_window_two_to_three_ms eee::receive_diagram_at_the_limits_of_table_49_3 
+E7.tqr	lim:E7.tqr:-1	killed	judge_edges::e7_tqr_window_two_to_three_ms eee::receive_diagram_at_the_limits_of_table_49_3 
+E7.tqr_max	lim:E7.tqr_max:+1	killed	judge_edges::e7_tqr_window_two_to_three_ms 
+E7.tqr_max	lim:E7.tqr_max:-1	killed	judge_edges::e7_tqr_window_two_to_three_ms 
+E7.twr	lim:E7.twr:+1	killed	eee::receive_diagram_at_the_limits_of_table_49_3 
+E7.twr	lim:E7.twr:-1	killed	eee::receive_diagram_at_the_limits_of_table_49_3 
+E7.twtf	lim:E7.twtf:+1	killed	eee::receive_diagram_at_the_limits_of_table_49_3 
+E7.twtf	lim:E7.twtf:-1	killed	eee::receive_diagram_at_the_limits_of_table_49_3 
+ETH-A1	off:ETH-A1	killed	an::structure_and_randomizer_negatives 
+ETH-A10	off:ETH-A10	killed	an::a_clean_exchange_and_every_content_rule_negative 
+ETH-A11	off:ETH-A11	killed	an::a_clean_exchange_and_every_content_rule_negative 
+ETH-A12	off:ETH-A12	killed	an::resolution_judge_negatives 
+ETH-A13	off:ETH-A13	killed	an::resolution_judge_negatives 
+ETH-A14	off:ETH-A14	killed	arbwin::break_link_timer_window arbwin::link_fail_inhibit_timer_window an::arbitration_diagram_and_its_timers 
+ETH-A15	off:ETH-A15	killed	an::next_pages 
+ETH-A2	off:ETH-A2	killed	an::every_limit_of_table_73_2_to_the_picosecond an::one_sided_limits 
+ETH-A3	off:ETH-A3	killed	an::every_limit_of_table_73_2_to_the_picosecond an::one_sided_limits 
+ETH-A4	off:ETH-A4	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+ETH-A5	off:ETH-A5	na	
+ETH-A6	off:ETH-A6	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+ETH-A7	off:ETH-A7	killed	an::every_limit_of_table_73_2_to_the_picosecond 
+ETH-A8	off:ETH-A8	killed	an::structure_and_randomizer_negatives 
+ETH-A9	off:ETH-A9	killed	an::a_clean_exchange_and_every_content_rule_negative 
 ETH-D1	off:ETH-D1	killed	mdio::preamble_of_32_ones_is_required 
 ETH-D2	off:ETH-D2	killed	mdio::opcode_and_turnaround 
 ETH-D3	off:ETH-D3	killed	mdio::opcode_and_turnaround 
@@ -20,6 +93,19 @@ ETH-D5	off:ETH-D5	killed	mdio::station_setup_hold_and_phy_delay_are_exact
 ETH-D6	off:ETH-D6	killed	mdio::mdc_period_high_and_low_time_are_exact mdio::station_setup_hold_and_phy_delay_are_exact 
 ETH-D7	off:ETH-D7	killed	mdio::mdc_period_high_and_low_time_are_exact 
 ETH-D8	off:ETH-D8	killed	mdio::mdc_period_high_and_low_time_are_exact 
+ETH-E1	off:ETH-E1	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+ETH-E2	off:ETH-E2	killed	eee::a_request_that_ends_early_leaves_sleep_and_quiet_at_any_time_up_to_the_limit eee::every_limit_of_table_49_2_to_the_picosecond 
+ETH-E3	off:ETH-E3	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+ETH-E4	off:ETH-E4	killed	eee::every_limit_of_table_49_2_to_the_picosecond 
+ETH-E5	off:ETH-E5	killed	eee::every_transmit_rule_has_a_negative 
+ETH-E6	off:ETH-E6	killed	eee::every_transmit_rule_has_a_negative 
+ETH-E7	off:ETH-E7	killed	judge_edges::e7_tqr_window_two_to_three_ms eee::receive_judge_negative 
+ETH-F1	off:ETH-F1	killed	fecchk::every_transmit_rule_has_a_negative 
+ETH-F2	off:ETH-F2	killed	fecchk::every_transmit_rule_has_a_negative 
+ETH-F3	off:ETH-F3	killed	fecchk::every_transmit_rule_has_a_negative 
+ETH-F4	off:ETH-F4	killed	fecchk::receive_judge_negatives 
+ETH-F5	off:ETH-F5	killed	fecchk::receive_judge_negatives 
+ETH-F6	off:ETH-F6	killed	fecchk::receive_judge_negatives 
 ETH-G1	off:ETH-G1	killed	xmii::gmii_clock_rules_are_exact 
 ETH-G2	off:ETH-G2	killed	xmii::gmii_clock_rules_are_exact 
 ETH-G3	off:ETH-G3	killed	xmii::gmii_clock_rules_are_exact 
@@ -33,6 +119,37 @@ ETH-I4	off:ETH-I4	killed	xmii::mii_odd_nibble_and_tx_er_encodings
 ETH-I5	off:ETH-I5	killed	xmii::mii_odd_nibble_and_tx_er_encodings 
 ETH-I6	off:ETH-I6	killed	xmii::mii_receive_setup_and_hold_are_exact 
 ETH-I7	off:ETH-I7	killed	xmii::mii_receive_setup_and_hold_are_exact 
+ETH-K1	off:ETH-K1	killed	train136::k1_marker 
+ETH-K10	off:ETH-K10	killed	train136::k10_initial_condition_process 
+ETH-K11	off:ETH-K11	killed	train136::k11_coefficient_request_process 
+ETH-K12	off:ETH-K12	killed	train136::k12_status_against_the_diagram 
+ETH-K13	off:ETH-K13	killed	train136::k13_handshake_time_limit 
+ETH-K14	off:ETH-K14	killed	train136::k14_frame_lock_diagram_at_its_limits 
+ETH-K15	off:ETH-K15	killed	train136::k15_k22_k23_state_tx_mode_and_precoding_negatives 
+ETH-K16	off:ETH-K16	killed	judge_edges::k16_max_wait_timer_to_the_picosecond train136::k16_max_wait_timer_at_its_limits 
+ETH-K17	off:ETH-K17	killed	judge_edges::k17_holdoff_timer_to_the_picosecond train136::k17_holdoff_timer_at_its_limits 
+ETH-K18	off:ETH-K18	killed	judge_edges::k18_wait_timer_to_the_picosecond train136::k18_wait_timer_at_its_limits 
+ETH-K19	off:ETH-K19	killed	judge_edges::k19_lost_training_lock_to_the_picosecond train136::k19_lost_training_lock_at_its_limit 
+ETH-K2	off:ETH-K2	killed	train136::k2_dme 
+ETH-K20	off:ETH-K20	killed	train136::k20_remote_flags_need_three_consecutive_frames 
+ETH-K21	off:ETH-K21	killed	train136::k21_lock_within_275_ms 
+ETH-K22	off:ETH-K22	killed	train136::k15_k22_k23_state_tx_mode_and_precoding_negatives 
+ETH-K23	off:ETH-K23	killed	train136::k15_k22_k23_state_tx_mode_and_precoding_negatives 
+ETH-K3	off:ETH-K3	killed	train136::k3_control_field_reserved 
+ETH-K4	off:ETH-K4	killed	train136::k4_status_field_reserved 
+ETH-K5	off:ETH-K5	killed	train136::k5_parity 
+ETH-K6	off:ETH-K6	killed	train136::k6_pattern 
+ETH-K7	off:ETH-K7	killed	train136::k7_zero_pad 
+ETH-K8	off:ETH-K8	killed	train136::k8_pattern_mode 
+ETH-K9	off:ETH-K9	killed	train136::k9_frame_lock_bit 
+ETH-L1	off:ETH-L1	killed	mlpcs::every_transmit_rule_has_a_negative 
+ETH-L2	off:ETH-L2	killed	mlpcs::every_transmit_rule_has_a_negative 
+ETH-L3	off:ETH-L3	killed	mlpcs::every_transmit_rule_has_a_negative 
+ETH-L4	off:ETH-L4	killed	mlpcs::every_transmit_rule_has_a_negative 
+ETH-L5	off:ETH-L5	killed	mlpcs::every_transmit_rule_has_a_negative mlpcs::skew_at_the_limit mlpcs::skew_limit_is_exact_in_bit_times 
+ETH-L6	off:ETH-L6	killed	mlpcs::receive_judge_negatives_report_exactly_their_rule 
+ETH-L7	off:ETH-L7	killed	mlpcs::receive_judge_negatives_report_exactly_their_rule 
+ETH-L8	off:ETH-L8	killed	mlpcs::early_block_unlock_reports_l8_alone_not_l6 mlpcs::receive_judge_negatives_report_exactly_their_rule 
 ETH-M1	off:ETH-M1	killed	mac::preamble_and_sfd 
 ETH-M10	off:ETH-M10	killed	mac::mac_control_formats 
 ETH-M11	off:ETH-M11	killed	mac::mac_control_formats 
@@ -51,25 +168,64 @@ ETH-M6	off:ETH-M6	killed	mac::fcs_and_length_type
 ETH-M7	off:ETH-M7	killed	mac::fcs_and_length_type 
 ETH-M8	off:ETH-M8	killed	mac::fcs_and_length_type 
 ETH-M9	off:ETH-M9	killed	mac::gap_is_exact_to_the_picosecond 
+ETH-N1	off:ETH-N1	killed	pcs119::every_rule_has_a_negative 
+ETH-N2	off:ETH-N2	killed	pcs119::every_rule_has_a_negative 
+ETH-N3	off:ETH-N3	killed	pcs119::every_rule_has_a_negative pcs800::the_status_field_of_the_marker_group 
+ETH-N4	off:ETH-N4	killed	pcs119::every_rule_has_a_negative pcs800::the_per_flow_rules_n1_to_n5_apply_with_the_tables_of_172 
+ETH-N5	off:ETH-N5	killed	pcs119::every_rule_has_a_negative 
+ETH-N6	off:ETH-N6	killed	pcs800::n6_the_two_flows_insert_their_marker_group_at_the_same_pair 
+ETH-N7	off:ETH-N7	killed	pcs800::n7_block_distribution_and_collection 
 ETH-P1	off:ETH-P1	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
 ETH-P10	off:ETH-P10	na	
 ETH-P2	off:ETH-P2	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs::scrambler_window_is_sixteen_blocks 
 ETH-P3	off:ETH-P3	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
 ETH-P4	off:ETH-P4	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
-ETH-P5	off:ETH-P5	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
+ETH-P5	off:ETH-P5	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs800::n7_block_distribution_and_collection 
 ETH-P6	off:ETH-P6	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it 
 ETH-P7	off:ETH-P7	killed	pcs::a_wrong_scrambler_is_one_violation_on_an_idle_line pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs::scrambler_window_is_sixteen_blocks 
 ETH-P8	off:ETH-P8	na	
 ETH-P9	off:ETH-P9	na	
-ETH-T1	off:ETH-T1	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-Q1	off:ETH-Q1	killed	rsfec25::every_transmit_rule_has_a_negative 
+ETH-Q2	off:ETH-Q2	killed	rsfec25::every_transmit_rule_has_a_negative 
+ETH-Q3	off:ETH-Q3	killed	rsfec25::every_transmit_rule_has_a_negative 
+ETH-Q4	off:ETH-Q4	killed	rsfec25::every_transmit_rule_has_a_negative 
+ETH-Q5	off:ETH-Q5	killed	rsfec25::receive_judge 
+ETH-R1	off:ETH-R1	killed	train::every_frame_rule_has_a_negative 
+ETH-R2	off:ETH-R2	killed	train::every_frame_rule_has_a_negative 
+ETH-R3	off:ETH-R3	killed	train::every_frame_rule_has_a_negative 
+ETH-R4	off:ETH-R4	killed	train::every_frame_rule_has_a_negative 
+ETH-R5	off:ETH-R5	killed	train::every_frame_rule_has_a_negative 
+ETH-R6	off:ETH-R6	killed	train::handshake_protocol 
+ETH-R7	off:ETH-R7	killed	train::handshake_protocol 
+ETH-R8	off:ETH-R8	killed	train::judge_negatives 
+ETH-R9	off:ETH-R9	killed	judge_edges::r9_max_wait_timer_of_the_ten_gigabit_training train::judge_negatives 
+ETH-S1	off:ETH-S1	killed	rsfec::every_transmit_rule_has_a_negative 
+ETH-S2	off:ETH-S2	killed	rsfec::every_transmit_rule_has_a_negative 
+ETH-S3	off:ETH-S3	killed	rsfec::every_transmit_rule_has_a_negative 
+ETH-S4	off:ETH-S4	killed	rsfec::every_transmit_rule_has_a_negative 
+ETH-S5	off:ETH-S5	killed	rsfec::every_transmit_rule_has_a_negative 
+ETH-S6	off:ETH-S6	killed	rsfec::every_transmit_rule_has_a_negative 
+ETH-S7	off:ETH-S7	killed	rsfec::every_transmit_rule_has_a_negative 
+ETH-S8	off:ETH-S8	killed	rsfec::receive_judge 
+ETH-T1	off:ETH-T1	killed	pdelay_run::peer_delay_messages_pass_the_header_rules_and_t4_checks_the_interval ptp::every_rule_has_a_negative_that_reports_exactly_it 
+ETH-T10	off:ETH-T10	killed	pdelay::every_rule_has_a_negative pdelay::tolerances_at_their_limits 
+ETH-T11	off:ETH-T11	killed	pdelay_run::the_reported_mean_link_delay_is_judged_against_the_messages_to_the_tolerance pdelay::every_rule_has_a_negative pdelay::tolerances_at_their_limits 
+ETH-T12	off:ETH-T12	killed	pdelay::every_rule_has_a_negative 
 ETH-T2	off:ETH-T2	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
-ETH-T3	off:ETH-T3	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
-ETH-T4	off:ETH-T4	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
+ETH-T3	off:ETH-T3	killed	pdelay_run::peer_delay_messages_pass_the_header_rules_and_t4_checks_the_interval ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
+ETH-T4	off:ETH-T4	killed	pdelay_run::peer_delay_messages_pass_the_header_rules_and_t4_checks_the_interval ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::header_field_rules_one_by_one 
 ETH-T5	off:ETH-T5	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it 
 ETH-T6	off:ETH-T6	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::timestamp_tolerance_is_exact_to_the_picosecond 
 ETH-T7	off:ETH-T7	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
 ETH-T8	off:ETH-T8	killed	ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
+ETH-T9	off:ETH-T9	killed	pdelay::every_rule_has_a_negative 
 ETH-U1	off:ETH-U1	killed	mdio::every_rule_is_covered_and_unknown_pins_are_reported xmii::gmii_every_rule_is_covered_and_unknown_pins_are_reported xmii::mii_every_rule_is_covered_and_unknown_pins_are_reported 
+ETH-V1	off:ETH-V1	killed	merge::every_transmit_rule_has_a_negative 
+ETH-V2	off:ETH-V2	killed	merge::every_transmit_rule_has_a_negative 
+ETH-V3	off:ETH-V3	killed	merge::every_transmit_rule_has_a_negative 
+ETH-V4	off:ETH-V4	killed	merge::min_mdata_at_its_limit_and_with_add_frag_size 
+ETH-V5	off:ETH-V5	killed	merge::every_transmit_rule_has_a_negative 
+ETH-V6	off:ETH-V6	killed	merge::verify_handshake_at_its_limits 
 ETH-X1	off:ETH-X1	killed	xgmii::control_codes_of_table_46_3 xgmii::every_rule_has_a_negative_that_reports_exactly_it 
 ETH-X10	off:ETH-X10	killed	xgmii::link_fault_response_of_the_transmitter 
 ETH-X2	off:ETH-X2	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it 
@@ -80,6 +236,10 @@ ETH-X6	off:ETH-X6	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_i
 ETH-X7	off:ETH-X7	killed	xgmii::deficit_idle_count_is_bounded_by_three xgmii::every_rule_has_a_negative_that_reports_exactly_it 
 ETH-X8	off:ETH-X8	killed	xgmii::every_rule_has_a_negative_that_reports_exactly_it xgmii::receive_side_minimum_gap_is_five_octets 
 ETH-X9	off:ETH-X9	killed	xgmii::link_fault_response_of_the_transmitter 
+F5.m	lim:F5.m:+1	killed	fec::fec_lock_acquires_after_four_good_blocks_at_any_offset_and_drops_after_eight_bad fecchk::receive_judge_negatives 
+F5.m	lim:F5.m:-1	killed	fec::fec_lock_acquires_after_four_good_blocks_at_any_offset_and_drops_after_eight_bad fecchk::receive_judge_negatives 
+F5.n	lim:F5.n:+1	killed	fec::fec_lock_acquires_after_four_good_blocks_at_any_offset_and_drops_after_eight_bad fecchk::receive_judge_negatives 
+F5.n	lim:F5.n:-1	killed	fec::fec_lock_acquires_after_four_good_blocks_at_any_offset_and_drops_after_eight_bad fecchk::receive_judge_negatives 
 G1.max	lim:G1.max:+1	killed	xmii::gmii_clock_rules_are_exact 
 G1.max	lim:G1.max:-1	killed	xmii::gmii_clock_rules_are_exact 
 G1.min	lim:G1.min:+1	killed	xmii::gmii_clock_rules_are_exact 
@@ -106,6 +266,48 @@ I6.setup_ps	lim:I6.setup_ps:+1	killed	xmii::mii_receive_setup_and_hold_are_exact
 I6.setup_ps	lim:I6.setup_ps:-1	killed	xmii::mii_receive_setup_and_hold_are_exact 
 I7.hold_ps	lim:I7.hold_ps:+1	killed	xmii::mii_receive_setup_and_hold_are_exact 
 I7.hold_ps	lim:I7.hold_ps:-1	killed	xmii::mii_receive_setup_and_hold_are_exact 
+K12.window	lim:K12.window:+1	killed	train136::k12_status_against_the_diagram 
+K12.window	lim:K12.window:-1	killed	train136::k12_status_against_the_diagram 
+K13.limit	lim:K13.limit:+1	killed	train136::k13_handshake_time_limit 
+K13.limit	lim:K13.limit:-1	killed	train136::k13_handshake_time_limit 
+K14.bad	lim:K14.bad:+1	killed	train136::k14_frame_lock_diagram_at_its_limits 
+K14.bad	lim:K14.bad:-1	killed	train136::k14_frame_lock_diagram_at_its_limits 
+K14.good	lim:K14.good:+1	killed	train136::k14_frame_lock_diagram_at_its_limits 
+K14.good	lim:K14.good:-1	killed	train136::k14_frame_lock_diagram_at_its_limits 
+K16.hi	lim:K16.hi:+1	killed	judge_edges::k16_max_wait_timer_to_the_picosecond train136::k16_max_wait_timer_at_its_limits 
+K16.hi	lim:K16.hi:-1	killed	judge_edges::k16_max_wait_timer_to_the_picosecond 
+K16.lo	lim:K16.lo:+1	killed	judge_edges::k16_max_wait_timer_to_the_picosecond train136::k16_max_wait_timer_at_its_limits 
+K16.lo	lim:K16.lo:-1	killed	judge_edges::k16_max_wait_timer_to_the_picosecond 
+K17.hi	lim:K17.hi:+1	killed	judge_edges::k17_holdoff_timer_to_the_picosecond train136::k17_holdoff_timer_at_its_limits 
+K17.hi	lim:K17.hi:-1	killed	judge_edges::k17_holdoff_timer_to_the_picosecond 
+K17.lo	lim:K17.lo:+1	killed	judge_edges::k17_holdoff_timer_to_the_picosecond train136::k17_holdoff_timer_at_its_limits 
+K17.lo	lim:K17.lo:-1	killed	judge_edges::k17_holdoff_timer_to_the_picosecond 
+K18.hi	lim:K18.hi:+1	killed	judge_edges::k18_wait_timer_to_the_picosecond 
+K18.hi	lim:K18.hi:-1	killed	judge_edges::k18_wait_timer_to_the_picosecond 
+K18.lo	lim:K18.lo:+1	killed	judge_edges::k18_wait_timer_to_the_picosecond 
+K18.lo	lim:K18.lo:-1	killed	judge_edges::k18_wait_timer_to_the_picosecond 
+K19.t	lim:K19.t:+1	killed	judge_edges::k19_lost_training_lock_to_the_picosecond train136::k15_the_diagram_to_send_data_and_the_quiet_paths train136::k19_lost_training_lock_at_its_limit 
+K19.t	lim:K19.t:-1	killed	judge_edges::k19_lost_training_lock_to_the_picosecond 
+K20.n	lim:K20.n:+1	killed	train136::k20_remote_flags_need_three_consecutive_frames 
+K20.n	lim:K20.n:-1	killed	train136::k20_remote_flags_need_three_consecutive_frames 
+K21.limit	lim:K21.limit:+1	killed	train136::k21_lock_within_275_ms 
+K21.limit	lim:K21.limit:-1	killed	train136::k21_lock_within_275_ms 
+L2.period	lim:L2.period:+1	killed	mlpcs::clean_streams_pass_over_three_marker_periods_with_every_lane_order_and_skew mlpcs::every_transmit_rule_has_a_negative 
+L2.period	lim:L2.period:-1	killed	mlpcs::clean_streams_pass_over_three_marker_periods_with_every_lane_order_and_skew mlpcs::every_transmit_rule_has_a_negative 
+L5.skew	lim:L5.skew:+1	killed	mlpcs::skew_limit_is_exact_in_bit_times 
+L5.skew	lim:L5.skew:-1	killed	mlpcs::skew_limit_is_exact_in_bit_times 
+L6.invalid	lim:L6.invalid:+1	killed	mlpcs::alignment_marker_lock_diagram 
+L6.invalid	lim:L6.invalid:-1	killed	mlpcs::alignment_marker_lock_diagram 
+L6.period	lim:L6.period:+1	killed	mlpcs::alignment_marker_lock_diagram mlpcs::early_block_unlock_reports_l8_alone_not_l6 
+L6.period	lim:L6.period:-1	killed	mlpcs::alignment_marker_lock_diagram mlpcs::early_block_unlock_reports_l8_alone_not_l6 
+L7.skew	lim:L7.skew:+1	killed	mlpcs::deskew_status_needs_every_lane_distinct_and_in_limit mlpcs::receive_judge_negatives_report_exactly_their_rule 
+L7.skew	lim:L7.skew:-1	killed	mlpcs::deskew_status_needs_every_lane_distinct_and_in_limit 
+L8.good	lim:L8.good:+1	killed	mlpcs::early_block_unlock_reports_l8_alone_not_l6 mlpcs::lane_block_lock_diagram mlpcs::lane_block_lock_window_boundary mlpcs::receive_judge_negatives_report_exactly_their_rule 
+L8.good	lim:L8.good:-1	killed	mlpcs::early_block_unlock_reports_l8_alone_not_l6 mlpcs::lane_block_lock_diagram mlpcs::lane_block_lock_window_boundary mlpcs::receive_judge_negatives_report_exactly_their_rule 
+L8.invalid	lim:L8.invalid:+1	killed	mlpcs::lane_block_lock_diagram mlpcs::lane_block_lock_window_boundary 
+L8.invalid	lim:L8.invalid:-1	killed	mlpcs::early_block_unlock_reports_l8_alone_not_l6 mlpcs::lane_block_lock_diagram mlpcs::lane_block_lock_window_boundary 
+L8.window	lim:L8.window:+1	killed	mlpcs::lane_block_lock_window_boundary 
+L8.window	lim:L8.window:-1	killed	mlpcs::lane_block_lock_window_boundary 
 M1.len	lim:M1.len:+1	killed	mac::clean_frames_of_every_size_class_pass mac::fcs_and_length_type mac::gap_is_exact_to_the_picosecond mac::mac_control_formats mac::pause_window_to_the_picosecond mac::preamble_and_sfd mac::size_limits_at_the_limit mac::vlan_rules 
 M1.len	lim:M1.len:-1	killed	mac::clean_frames_of_every_size_class_pass mac::fcs_and_length_type mac::gap_is_exact_to_the_picosecond mac::mac_control_formats mac::pause_window_to_the_picosecond mac::preamble_and_sfd mac::size_limits_at_the_limit mac::vlan_rules 
 M10.len	lim:M10.len:+1	killed	mac::mac_control_formats mac::pause_window_to_the_picosecond 
@@ -124,6 +326,8 @@ M6.max_len	lim:M6.max_len:+1	killed	mac::fcs_and_length_type
 M6.max_len	lim:M6.max_len:-1	killed	mac::fcs_and_length_type 
 M9.bits	lim:M9.bits:+1	killed	mac::clean_frames_of_every_size_class_pass mac::gap_is_exact_to_the_picosecond 
 M9.bits	lim:M9.bits:-1	killed	mac::gap_is_exact_to_the_picosecond 
+N2.period	lim:N2.period:+1	killed	pcs119::clean_streams_over_three_marker_periods pcs119::every_rule_has_a_negative pcs800::a_clean_800g_stream_passes_every_rule_over_two_marker_periods pcs800::a_single_flow_golden_stream_is_clean_too 
+N2.period	lim:N2.period:-1	killed	pcs119::clean_streams_over_three_marker_periods pcs119::every_rule_has_a_negative pcs800::a_clean_800g_stream_passes_every_rule_over_two_marker_periods pcs800::a_single_flow_golden_stream_is_clean_too 
 P10.first	lim:P10.first:+1	killed	pcs::test_pattern_generator_and_checker 
 P10.first	lim:P10.first:-1	killed	pcs::test_pattern_generator_and_checker 
 P7.run	lim:P7.run:+1	killed	pcs::every_rule_of_the_transmit_side_has_a_negative_that_reports_exactly_it pcs::scrambler_window_is_sixteen_blocks 
@@ -136,10 +340,36 @@ P8.sh_invalid	lim:P8.sh_invalid:+1	killed	pcs::block_lock_state_diagram_at_its_l
 P8.sh_invalid	lim:P8.sh_invalid:-1	killed	pcs::block_lock_state_diagram_at_its_limits 
 P9.ber_cnt	lim:P9.ber_cnt:+1	killed	pcs::ber_monitor_at_its_limits 
 P9.ber_cnt	lim:P9.ber_cnt:-1	killed	pcs::ber_monitor_at_its_limits 
-T3.len	lim:T3.len:+1	killed	ptp::clean_one_step_two_step_and_delay_exchange_checks_clean ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::header_field_rules_one_by_one ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
-T3.len	lim:T3.len:-1	killed	ptp::clean_one_step_two_step_and_delay_exchange_checks_clean ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::header_field_rules_one_by_one ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
+Q4.period	lim:Q4.period:+1	killed	rsfec25::clean_stream_over_three_marker_periods rsfec25::every_transmit_rule_has_a_negative 
+Q4.period	lim:Q4.period:-1	killed	rsfec25::clean_stream_over_three_marker_periods rsfec25::every_transmit_rule_has_a_negative 
+R6.frames	lim:R6.frames:+1	killed	train::handshake_protocol 
+R6.frames	lim:R6.frames:-1	killed	train::handshake_protocol 
+R8.bad	lim:R8.bad:+1	killed	train::frame_lock_diagram 
+R8.bad	lim:R8.bad:-1	killed	train::frame_lock_diagram 
+R8.good	lim:R8.good:+1	killed	train::frame_lock_diagram train::judge_negatives 
+R8.good	lim:R8.good:-1	killed	train::frame_lock_diagram train::judge_negatives 
+R9.maxwait	lim:R9.maxwait:+1	killed	judge_edges::r9_max_wait_timer_of_the_ten_gigabit_training train::training_diagram_and_timers 
+R9.maxwait	lim:R9.maxwait:-1	killed	judge_edges::r9_max_wait_timer_of_the_ten_gigabit_training train::training_diagram_and_timers 
+R9.maxwait_hi	lim:R9.maxwait_hi:+1	killed	judge_edges::r9_max_wait_timer_of_the_ten_gigabit_training 
+R9.maxwait_hi	lim:R9.maxwait_hi:-1	killed	judge_edges::r9_max_wait_timer_of_the_ten_gigabit_training 
+S5.period	lim:S5.period:+1	killed	rsfec::clean_streams_pass_for_both_codes_over_three_marker_periods rsfec::every_transmit_rule_has_a_negative 
+S5.period	lim:S5.period:-1	killed	rsfec::clean_streams_pass_for_both_codes_over_three_marker_periods rsfec::every_transmit_rule_has_a_negative 
+T11.tol	lim:T11.tol:+1	killed	pdelay_run::the_reported_mean_link_delay_is_judged_against_the_messages_to_the_tolerance pdelay::tolerances_at_their_limits 
+T11.tol	lim:T11.tol:-1	killed	pdelay_run::the_reported_mean_link_delay_is_judged_against_the_messages_to_the_tolerance pdelay::tolerances_at_their_limits 
+T12.interval	lim:T12.interval:+1	killed	pdelay::every_rule_has_a_negative 
+T12.interval	lim:T12.interval:-1	killed	pdelay::every_rule_has_a_negative 
+T3.len	lim:T3.len:+1	killed	pdelay_run::peer_delay_messages_pass_the_header_rules_and_t4_checks_the_interval ptp::clean_one_step_two_step_and_delay_exchange_checks_clean ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::header_field_rules_one_by_one ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
+T3.len	lim:T3.len:-1	killed	pdelay_run::peer_delay_messages_pass_the_header_rules_and_t4_checks_the_interval ptp::clean_one_step_two_step_and_delay_exchange_checks_clean ptp::every_rule_has_a_negative_that_reports_exactly_it ptp::follow_up_and_response_windows_are_exact ptp::header_field_rules_one_by_one ptp::timestamp_tolerance_is_exact_to_the_picosecond ptp::two_step_and_response_pairing 
 T6.tol_ps	lim:T6.tol_ps:+1	killed	ptp::timestamp_tolerance_is_exact_to_the_picosecond 
 T6.tol_ps	lim:T6.tol_ps:-1	killed	ptp::timestamp_tolerance_is_exact_to_the_picosecond 
+V4.min	lim:V4.min:+1	killed	merge::a_clean_merged_stream_passes merge::every_transmit_rule_has_a_negative merge::min_mdata_at_its_limit_and_with_add_frag_size 
+V4.min	lim:V4.min:-1	killed	merge::min_mdata_at_its_limit_and_with_add_frag_size 
+V6.hi	lim:V6.hi:+1	killed	merge::verify_handshake_at_its_limits 
+V6.hi	lim:V6.hi:-1	killed	merge::verify_handshake_at_its_limits 
+V6.limit	lim:V6.limit:+1	killed	merge::verify_handshake_at_its_limits 
+V6.limit	lim:V6.limit:-1	killed	merge::verify_handshake_at_its_limits 
+V6.lo	lim:V6.lo:+1	killed	merge::verify_handshake_at_its_limits 
+V6.lo	lim:V6.lo:-1	killed	merge::verify_handshake_at_its_limits 
 X7.dic	lim:X7.dic:+1	killed	xgmii::deficit_idle_count_is_bounded_by_three xgmii::every_rule_has_a_negative_that_reports_exactly_it 
 X7.dic	lim:X7.dic:-1	killed	xgmii::deficit_idle_count_is_bounded_by_three 
 X7.ifg	lim:X7.ifg:+1	killed	xgmii::deficit_idle_count_is_bounded_by_three 

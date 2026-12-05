@@ -88,3 +88,12 @@ pub fn enabled(_id: &str) -> bool {
 
 /// Is the mutation feature compiled in? (the catalogue test asserts it is not a default feature)
 pub const FEATURE_ON: bool = cfg!(feature = "mutation");
+
+/// `within!(value, "KEY", (min, max))`: is `min <= value <= max` with the limits read through [`lim`] as `KEY.min` and `KEY.max` (the mutation targets are generated from the key).
+#[macro_export]
+macro_rules! within {
+    ($d:expr, $k:literal, $r:expr) => {{
+        let (lo, hi) = $r;
+        ($d as i64) >= $crate::mutation::lim(concat!($k, ".min"), lo as i64) && ($d as i64) <= $crate::mutation::lim(concat!($k, ".max"), hi as i64)
+    }};
+}

@@ -3,7 +3,7 @@
 //! `tests/*.rs` (the per-layer test files iterate `ALL` of their enums) and `tools/eth/run_all.sh` catches the injectable ones under Carcilator.
 //! `ETH_WRITE_CATALOGUE=1 cargo test -p eth --test catalogue` regenerates the file from the enums (review the diff).
 
-use eth::rules::{GmiiRule, MacRule, MdioRule, MiiRule, PcsRule, PinRule, PtpRule, XgmiiRule};
+use eth::rules::{AnRule, EeeRule, FecRule, GmiiRule, MacRule, MdioRule, MergeRule, MiiRule, MlRule, Pcs119Rule, PcsRule, PdelayRule, PinRule, PtpRule, Rs25Rule, RsRule, Train136Rule, TrainRule, XgmiiRule};
 
 struct Row {
     id: &'static str,
@@ -27,6 +27,17 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("MDIO", "MDIO management frames and timing (`eth::rules::MdioRule`, `eth::mdio`), Clause 22 and Clause 45.", rows!(MdioRule)),
         ("PCS", "10GBASE-R PCS block stream checker and receive state models (`eth::rules::PcsRule`, `eth::pcs`).", rows!(PcsRule)),
         ("PTP", "IEEE 1588 messages over Ethernet and timestamp correctness at the xMII (`eth::rules::PtpRule`, `eth::ptp`).", rows!(PtpRule)),
+        ("FEC", "BASE-R FEC (Clause 74) block checker and receive judge (`eth::rules::FecRule`, `eth::fec74`, `eth::fecchk`).", rows!(FecRule)),
+        ("MLPCS", "40GBASE-R / 100GBASE-R multi-lane PCS (Clause 82): lanes, alignment markers, BIP, skew, receive diagrams (`eth::rules::MlRule`, `eth::mlpcs`).", rows!(MlRule)),
+        ("RS-FEC", "100GBASE-R RS-FEC (Clause 91): RS(528,514) / RS(544,514) codewords, transcoding, marker mapping (`eth::rules::RsRule`, `eth::rsfec`, `eth::rs`, `eth::trans257`).", rows!(RsRule)),
+        ("RS-FEC 25G", "25GBASE-R RS-FEC (Clause 108): codeword marker and RS(528,514) (`eth::rules::Rs25Rule`, `eth::rsfec25`).", rows!(Rs25Rule)),
+        ("EEE", "Energy-Efficient Ethernet LPI at the 10GBASE-R PCS (Clause 49 with Clause 78): transmit and receive diagrams and timers (`eth::rules::EeeRule`, `eth::eee`).", rows!(EeeRule)),
+        ("MAC Merge", "MAC Merge sublayer (Clause 99): mPackets, SMD, frag_count, mCRC, verify (`eth::rules::MergeRule`, `eth::merge`).", rows!(MergeRule)),
+        ("PTP peer delay", "IEEE 1588-2019 peer delay mechanism (`eth::rules::PdelayRule`, `eth::pdelay`).", rows!(PdelayRule)),
+        ("Auto-negotiation", "Backplane auto-negotiation (Clause 73): DME pages, link codewords, resolution, arbitration (`eth::rules::AnRule`, `eth::an`).", rows!(AnRule)),
+        ("Link training", "10GBASE-KR link training (Clause 72.6.10): frame, control channel, coefficient update protocol, lock and training diagrams (`eth::rules::TrainRule`, `eth::train`).", rows!(TrainRule)),
+        ("PAM4 link training", "PAM4 link training (Clause 136.8.11, variant 162.8.11 / 163.8.11): training frame, PRBS13 patterns, control and status fields, request / status handshake, coefficient update, frame lock and PMD control diagrams with their timers (`eth::rules::Train136Rule`, `eth::train136`).", rows!(Train136Rule)),
+        ("PCS 200G / 400G / 800G", "200GBASE-R / 400GBASE-R PCS lanes (Clause 119) and each flow of 800GBASE-R (Clause 172): marker group, PRBS9 pad, RS(544,514), interleaving (`eth::rules::Pcs119Rule`, `eth::pcs119`).", rows!(Pcs119Rule)),
         ("Pins", "Four-state pin check shared by every monitor (`eth::rules::PinRule`).", rows!(PinRule)),
     ]
 }

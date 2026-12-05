@@ -12,7 +12,7 @@
 set -eu
 . "$(dirname "$0")/common.sh"
 PIN=1ca0151b97af85aa5dd306d74b6bcec65904d2ce
-OUT=${1:-$OSS/out/corundum}
+OUT=${1:-$OSS/out/corundum${ETH_RATE:+_r$ETH_RATE}}
 oss_clone corundum https://github.com/corundum/corundum "$PIN"
 EX=$OSS/corundum/fpga/mqnic/Alveo/fpga_25g
 oss_shell_crates pcie4-carc eth-carc
@@ -22,7 +22,10 @@ python3 -I "$HERE/tools/pcie4/gen_shell.py" "$HERE/tools/oss/cfg/corundum_au250.
 python3 -I "$HERE/tools/eth/gen_shell.py" --out "$OUT/eth_shell.sv"
 # configuration of the design: fpga_AU250_10g/config.tcl's 10 Gb/s operation (the PTP clock is the XGMII clock, 6.4 ns), with the queue managers shrunk (8 TX / 8 RX queues, 4 event queues and
 # interrupts) and one interface of two ports (PORTS_PER_IF=1 makes mqnic_rx_queue_map elaborate a zero-width part-select, docs/ref/oss-corundum.md)
-python3 -I "$HERE/tools/oss/gen_corundum_tb.py" "$EX/rtl/fpga_core.v" "$OUT/shell.sv" "$OUT/tb.sv" EQN_WIDTH=2 TX_QUEUE_INDEX_WIDTH=3 RX_QUEUE_INDEX_WIDTH=3 IF_COUNT=1 PORTS_PER_IF=2 PTP_CLK_PERIOD_NS_NUM=32 PTP_CLK_PERIOD_NS_DENOM=5
+# ETH_RATE=25 (tools/oss/corundum25.sh): the native 25 Gb/s clocks, fpga_core's own PTP clock parameters
+PTPOVR="PTP_CLK_PERIOD_NS_NUM=32 PTP_CLK_PERIOD_NS_DENOM=5"
+[ "${ETH_RATE:-10}" = 25 ] && PTPOVR=""
+python3 -I "$HERE/tools/oss/gen_corundum_tb.py" "$EX/rtl/fpga_core.v" "$OUT/shell.sv" "$OUT/tb.sv" EQN_WIDTH=2 TX_QUEUE_INDEX_WIDTH=3 RX_QUEUE_INDEX_WIDTH=3 IF_COUNT=1 PORTS_PER_IF=2 $PTPOVR
 # the design's own source list (fpga_AU250/Makefile SYN_FILES), minus the board top, the GTY transceiver wrappers (vendor primitives) and the board-only modules; lib/eth's eth_phy_10g is the PCS
 SRCS=$(sed -n 's/^SYN_FILES *+\?= *//p' "$EX/fpga_AU250/Makefile" | grep -v -E "fpga_au200\.v|eth_xcvr_phy_10g_gty|debounce_switch|sync_signal" | sed "s|^|$EX/|")
 export CARCILATOR_TARGET_DIR=${CARCILATOR_TARGET_DIR:-$CARCILATOR_TARGET_ROOT/oss-corundum}

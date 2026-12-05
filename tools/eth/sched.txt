@@ -58,3 +58,26 @@ U 0 0 0
 S 0 0 5
 T 0 0 0
 U 0 0 0
+# [DA] / [DB]: the peer delay run (IEEE 1588-2019 11.4 over Ethernet; A is the requester, B the responder). Kinds (LEN unused, TAGS 0):
+#   X  Pdelay_Req (GAP = idle octets beyond 12 before it; +PD_GAP=n overrides it in the SystemVerilog reference)
+#   Y  Pdelay_Resp to the oldest unanswered Pdelay_Req received (one-step, or two-step per +PDM)       V  Pdelay_Resp_Follow_Up of the Y before it (skipped by a one-step responder, +PDM=1)
+[DA]
+X 0 0 0
+X 0 0 24908
+X 0 0 24908
+X 0 0 24908
+X 0 0 24908
+X 0 0 24908
+[DB]
+Y 0 0 0
+V 0 0 0
+Y 0 0 0
+V 0 0 0
+Y 0 0 0
+V 0 0 0
+Y 0 0 0
+V 0 0 0
+Y 0 0 0
+V 0 0 0
+Y 0 0 0
+V 0 0 0

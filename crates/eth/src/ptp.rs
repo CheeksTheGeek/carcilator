@@ -132,7 +132,7 @@ impl Header {
             src,
             seq,
             control: 0,
-            log_interval: if msg_type == DELAY_REQ { 0x7F } else { 0 },
+            log_interval: if matches!(msg_type, DELAY_REQ | PDELAY_RESP | PDELAY_RESP_FOLLOW_UP) { 0x7F } else { 0 },
         }
     }
 
@@ -336,7 +336,7 @@ impl PtpChecker {
         }
         let fixed = match h.msg_type {
             SYNC | DELAY_REQ | FOLLOW_UP => Some(44u16),
-            DELAY_RESP => Some(54),
+            DELAY_RESP | PDELAY_REQ | PDELAY_RESP | PDELAY_RESP_FOLLOW_UP => Some(54),
             _ => None,
         };
         if let Some(f) = fixed
@@ -344,11 +344,11 @@ impl PtpChecker {
         {
             self.log.report(PtpRule::Length, t, format!("messageLength {} for message type {:x} (fixed length {f}, {} client data octets)", h.len, h.msg_type, p.data.len()));
         }
-        // flagField (Table 37): twoStepFlag only in Sync / Pdelay_Resp, the Announce flags only in Announce, reserved bits zero; controlField 0 (13.3.2.13); Delay_Req interval 0x7F (Table 42)
+        // flagField (Table 37): twoStepFlag only in Sync / Pdelay_Resp, the Announce flags only in Announce, reserved bits zero; controlField 0 (13.3.2.13); Delay_Req, Pdelay_Resp and Pdelay_Resp_Follow_Up interval 0x7F (Table 42)
         let two_step_ok = matches!(h.msg_type, SYNC | PDELAY_RESP);
         let reserved0 = 0b1001_1000u8; // octet 0 bits 3, 4 and 7
         let announce_only = h.msg_type != ANNOUNCE && h.flags[1] != 0;
-        if (h.flags[0] & FLAG_TWO_STEP != 0 && !two_step_ok) || h.flags[0] & reserved0 != 0 || announce_only || h.control != 0 || h.type_specific != 0 || (h.msg_type == DELAY_REQ && h.log_interval != 0x7F) {
+        if (h.flags[0] & FLAG_TWO_STEP != 0 && !two_step_ok) || h.flags[0] & reserved0 != 0 || announce_only || h.control != 0 || h.type_specific != 0 || (matches!(h.msg_type, DELAY_REQ | PDELAY_RESP | PDELAY_RESP_FOLLOW_UP) && h.log_interval != 0x7F) {
             self.log.report(PtpRule::Fields, t, format!("header fields: flagField {:02x?}, controlField {}, messageTypeSpecific {:x}, logMessageInterval {}", h.flags, h.control, h.type_specific, h.log_interval));
         }
         let Some(m) = Msg::parse(&p.data) else { return };

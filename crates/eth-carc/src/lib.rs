@@ -14,14 +14,32 @@
 //! then `$finish`.
 
 pub mod common;
+pub mod fec;
+pub mod hs;
+pub mod lf;
 pub mod link;
 pub mod mdio;
+pub mod p119;
+pub mod pd;
+pub mod rx;
+pub mod rsfec;
+pub mod t136;
+pub mod ml;
 pub mod nic;
 pub mod pcs;
 pub mod xmii;
 
+pub use fec::EthFecMon;
+pub use hs::{EthAnMon, EthEeeMon, EthMergeMon, EthTrainMon};
+pub use lf::EthLfMon;
+pub use p119::EthP119Mon;
+pub use pd::EthPdMon;
+pub use rx::{EthAnRxMon, EthEeeRxMon, EthKrMon, EthMlRxMon4, EthMlRxMon20, EthRsDecMon, EthFecRxMon};
 pub use link::EthXgmiiLink;
 pub use mdio::{EthMdioMon, EthMdioPhy};
+pub use rsfec::{EthRs25Mon, EthRsfecMon};
+pub use ml::{EthMlMon4, EthMlMon20};
 pub use nic::EthNicPartner;
 pub use pcs::{EthPcsMon, EthPcsSrc};
+pub use t136::{EthT136Mon, EthT136Tick};
 pub use xmii::{EthGmiiMon, EthMiiMon};

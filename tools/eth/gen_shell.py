@@ -19,6 +19,55 @@ MODULES = {
     'eth_xgmii_link': ('EthXgmiiLink', 'clk',
         {'FRAMES_A': 1, 'FRAMES_B': 1, 'MAXSZ': 2, 'RXB': 0, 'PTP': 0, 'COOL': 400},
         [('input', 'clk', 1), ('input', 'ext_done', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_lf_mon': ('EthLfMon', 'clk', {'COOL': 100},
+        [('input', 'clk', 1), ('input', 'rx_d', 64), ('input', 'rx_c', 8), ('input', 'tx_d', 64), ('input', 'tx_c', 8), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_fec_mon': ('EthFecMon', 'clk', {'FRAMES': 1, 'COOL': 100, 'MAXB': 400},
+        [('input', 'clk', 1), ('input', 'w_hdr', 2), ('input', 'w_data', 64), ('input', 'start', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_ml_mon4': ('EthMlMon4', 'clk', {'MAXR': 50000, 'UI': 66},
+        [('input', 'clk', 1), ('input', 'hdr', 8), ('input', 'data', 256), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_ml_mon20': ('EthMlMon20', 'clk', {'MAXR': 50000, 'UI': 66},
+        [('input', 'clk', 1), ('input', 'hdr', 40), ('input', 'data', 1280), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_rsfec_mon': ('EthRsfecMon', 'clk', {'N': 528, 'MAXC': 8300},
+        [('input', 'clk', 1), ('input', 'sym', 40), ('input', 'start', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_rs25_mon': ('EthRs25Mon', 'clk', {'CWP': 1024, 'MAXC': 2200},
+        [('input', 'clk', 1), ('input', 'sym', 40), ('input', 'start', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_eee_mon': ('EthEeeMon', 'clk', {'COOL': 100},
+        [('input', 'clk', 1), ('input', 'st', 3), ('input', 'mode', 2), ('input', 'lpi_req', 1), ('input', 'hdr', 2), ('input', 'data', 64), ('input', 'valid', 1), ('input', 'ext_done', 1),
+         ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_merge_mon': ('EthMergeMon', 'clk', {'VERIFY_MS': 1, 'COOL': 300},
+        [('input', 'clk', 1), ('input', 'a_d', 64), ('input', 'a_c', 8), ('input', 'b_d', 64), ('input', 'b_c', 8), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_an_mon': ('EthAnMon', None, {'EXCHANGE': 0},
+        [('input', 'dme_a', 1), ('input', 'dme_b', 1), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_train_mon': ('EthTrainMon', 'clk', {'COOL': 5000},
+        [('input', 'clk', 1), ('input', 'bit_a', 1), ('input', 'bit_b', 1), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_t136_mon': ('EthT136Mon', 'clk', {'V162': 0, 'LANE_A': 0, 'LANE_B': 1, 'COOL': 3000},
+        [('input', 'clk', 1), ('input', 'sym_a', 2), ('input', 'sym_b', 2), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_t136_tick': ('EthT136Tick', 'clk', {'V162': 0, 'COOL': 100},
+        [('input', 'clk', 1), ('input', 'a_ctl', 16), ('input', 'a_sts', 16), ('input', 'a_pm', 32), ('input', 'b_ctl', 16), ('input', 'b_sts', 16), ('input', 'b_pm', 32), ('input', 'restart', 1),
+         ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_pd_mon': ('EthPdMon', 'clk', {'LINK_PS': 12800, 'MININT_PS': 20000000, 'COOL': 400},
+        [('input', 'clk', 1), ('input', 'a_tx_d', 64), ('input', 'a_tx_c', 8), ('input', 'b_rx_d', 64), ('input', 'b_rx_c', 8), ('input', 'b_tx_d', 64), ('input', 'b_tx_c', 8),
+         ('input', 'a_rx_d', 64), ('input', 'a_rx_c', 8), ('input', 'mld', 64), ('input', 'mld_n', 32), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_kr_mon': ('EthKrMon', 'clk', {'COOL': 20},
+        [('input', 'clk', 1), ('input', 'enable', 1), ('input', 'marker_valid', 1), ('input', 'rx_trained', 1), ('input', 'remote_ready', 1), ('input', 'state', 3), ('input', 'frame_lock', 1),
+         ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_anrx_mon': ('EthAnRxMon', 'clk', {'KIND': 0, 'COOL': 40},
+        [('input', 'clk', 1), ('input', 'in0', 64), ('input', 'out0', 64), ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_eeerx_mon': ('EthEeeRxMon', 'clk', {'COOL': 100},
+        [('input', 'clk', 1), ('input', 'energy', 1), ('input', 'lock', 1), ('input', 'li', 1), ('input', 'other', 1), ('input', 'lpi_active', 1), ('input', 'quiet', 1), ('input', 'block_lock', 1),
+         ('input', 'ext_done', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_mlrx_mon4': ('EthMlRxMon4', 'clk', {'MAXR': 100000},
+        [('input', 'clk', 1), ('input', 'hdr', 8), ('input', 'data', 256), ('input', 'bl', 4), ('input', 'aml', 4), ('input', 'align', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_mlrx_mon20': ('EthMlRxMon20', 'clk', {'MAXR': 100000},
+        [('input', 'clk', 1), ('input', 'hdr', 40), ('input', 'data', 1280), ('input', 'bl', 20), ('input', 'aml', 20), ('input', 'align', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_rsdec_mon': ('EthRsDecMon', 'clk', {'N': 528, 'Q25': 0, 'COOL': 20},
+        [('input', 'clk', 1), ('input', 'sent', 5140), ('input', 'rx', 5440), ('input', 'msg', 5140), ('input', 'flagged', 1), ('input', 'valid', 1), ('input', 'ext_done', 1),
+         ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_fecrx_mon': ('EthFecRxMon', 'clk', {'COOL': 20},
+        [('input', 'clk', 1), ('input', 'sent', 2112), ('input', 'rx', 2112), ('input', 'out', 2112), ('input', 'lock', 1), ('input', 'valid', 1), ('input', 'ext_done', 1),
+         ('output', 'viol', 32), ('output', 'done', 1)]),
+    'eth_p119_mon': ('EthP119Mon', 'clk', {'CFG': 1, 'PAIRS': 100, 'PERIOD': 0},
+        [('input', 'clk', 1), ('input', 'sym', 320), ('input', 'start', 1), ('output', 'viol', 32), ('output', 'done', 1)]),
     'eth_gmii_mon': ('EthGmiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40, 'PTP': 0},
         [('input', 'clk', 1), ('input', 'en', 1), ('input', 'er', 1), ('input', 'd', 8), ('output', 'viol', 32), ('output', 'done', 1)]),
     'eth_mii_mon': ('EthMiiMon', None, {'FRAMES': 1, 'MAXSZ': 2, 'COOL': 40, 'RATE': 100, 'SIDE': 0, 'PTP': 0},
@@ -61,13 +110,13 @@ def emit():
 
 def sched_svh(path):
     """The schedule as SV: `ETH_NA` / `ETH_NB` and the task sched_load(who) filling s_kind / s_tags / s_len / s_gap."""
-    rows = {'A': [], 'B': [], 'PA': [], 'PB': [], 'PM': []}
+    rows = {'A': [], 'B': [], 'PA': [], 'PB': [], 'PM': [], 'DA': [], 'DB': []}
     cur = 'A'
     for line in Path(path).read_text().splitlines():
         l = line.strip()
         if not l or l.startswith('#'):
             continue
-        if l in ('[A]', '[B]', '[PA]', '[PB]', '[PM]'):
+        if l in ('[A]', '[B]', '[PA]', '[PB]', '[PM]', '[DA]', '[DB]'):
             cur = l[1:-1]
             continue
         k, t, n, g = l.split()
@@ -77,7 +126,7 @@ def sched_svh(path):
          f'localparam integer ETH_NA = {len(rows["A"])};', f'localparam integer ETH_NB = {len(rows["B"])};',
          'reg [7:0] s_kind [0:63]; integer s_tags [0:63]; integer s_len [0:63]; integer s_gap [0:63]; integer s_n;',
          'task sched_load(input integer who);', '  begin']
-    for n, w in enumerate(['A', 'B', 'PA', 'PB', 'PM']):
+    for n, w in enumerate(['A', 'B', 'PA', 'PB', 'PM', 'DA', 'DB']):
         L.append(f'    if (who == {n}) begin')
         L.append(f'      s_n = {len(rows[w])};')
         for i, (k, t, n, g) in enumerate(rows[w]):

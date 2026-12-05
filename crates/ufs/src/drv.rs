@@ -380,18 +380,18 @@ impl<E: HostEnv> Drv<E> {
     }
 
     // ---------------------------------------------------------------------------------------------------------------- transfer requests (7.2.1)
-    fn next_tag(&mut self) -> u8 {
+    pub fn next_tag(&mut self) -> u8 {
         self.tag = (self.tag + 1) & 0x1f;
         self.tag
     }
 
-    fn free_slot(&mut self) -> Option<u32> {
+    pub fn free_slot(&mut self) -> Option<u32> {
         let db = self.r(reg::UTRLDBR);
         (0..NUTRS).find(|s| db >> s & 1 == 0)
     }
 
     /// Build the UTRD and UCD of one request in `slot`: `cmd_upiu` is the request, `dd` the data direction, `buf_len` the data bytes (PRDT).
-    fn build(&mut self, slot: u32, req: &Upiu, dd: u32, buf_len: u32, interrupt: bool) {
+    pub fn build(&mut self, slot: u32, req: &Upiu, dd: u32, buf_len: u32, interrupt: bool) {
         let ucd = UCD + UCD_SZ * u64::from(slot);
         let fault = self.fault;
         let mut prdt: Vec<(u64, u32)> = Vec::new();

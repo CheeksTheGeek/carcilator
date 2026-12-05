@@ -8,7 +8,7 @@
 #![allow(clippy::too_many_arguments)]
 
 use amba::chi::op::*;
-use amba::chi::{Ch, Dir, Ev, Flit, St, Why};
+use amba::chi::{Ch, Flit, Rule};
 use amba::chi_link::{Ep, LinkIn, LinkOut, PinMon};
 use amba::chi_sys::*;
 use std::collections::VecDeque;
@@ -918,4 +918,309 @@ fn a_read_of_the_rn_i_does_not_make_the_home_believe_the_line_is_shared() {
     }
     assert!(reads > 5, "the RN-F read the line {reads} times");
     assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
+}
+
+// =================================================================================================================================
+// fault injection: when a fault is applied, and that it is always caught by its own detector
+// =================================================================================================================================
+
+fn cyc_of(l: &str) -> u64 {
+    l.split(' ').next().unwrap().parse().unwrap()
+}
+
+fn after<'a>(l: &'a str, key: &str) -> &'a str {
+    let i = l.find(key).unwrap_or_else(|| panic!("`{key}` not in `{l}`")) + key.len();
+    let r = &l[i..];
+    let e = r.find([',', ' ', '}']).unwrap_or(r.len());
+    &r[..e]
+}
+
+fn traced(cfg: ChiSysCfg, ops: u64, max_cycles: u64) -> ChiSystem {
+    let mut s = ChiSystem::new(cfg);
+    s.trace = true;
+    s.run(ops, max_cycles);
+    s
+}
+
+fn fcfg(seed: u64, fault: Option<ChiFault>) -> ChiSysCfg {
+    let mut c = ChiSysCfg::new(2, false, 2, seed * 7919 + 3);
+    c.issue_pct = 70;
+    c.retry_pct = 0;
+    c.fault = fault;
+    c
+}
+
+/// Cycles at which an RN-F sent a `CompAck` to the Home (RSP, opcode 2, RN to Home).
+fn ack_cycles(s: &ChiSystem) -> Vec<u64> {
+    s.log.iter().filter(|l| l.contains(" Flit { link: ") && l.contains("dir: AtoB, flit: Flit { ch: Rsp,") && l.contains("opcode: 2,")).map(|l| cyc_of(l)).collect()
+}
+
+/// "Injected once, after warm-up": the fault is armed at cycle 2000 and applied to the first eligible event after it. A fault-free run and a
+/// `MissingCompAck` run of the same seed are identical up to the first `CompAck` sent at cycle 2001 or later, and that one is the one missing.
+#[test]
+fn a_fault_is_armed_after_cycle_2000_and_applies_to_the_first_eligible_event_after_it() {
+    let (mut at_2000, mut at_2001, mut checked) = (0, 0, 0);
+    for seed in 0..220u64 {
+        let good = traced(fcfg(seed, None), 1_000_000, 2100);
+        let bad = traced(fcfg(seed, Some(ChiFault::MissingCompAck)), 1_000_000, 2100);
+        let acks = ack_cycles(&good);
+        let first = acks.iter().copied().find(|c| *c >= 2001);
+        let div = good.log.iter().zip(bad.log.iter()).position(|(a, b)| a != b).map(|i| cyc_of(&good.log[i]));
+        assert_eq!(div, first, "seed {seed}: the first CompAck after warm-up goes missing, nothing earlier changes (acks near 2000: {:?})", acks.iter().filter(|c| (1990..2010).contains(*c)).collect::<Vec<_>>());
+        at_2000 += usize::from(acks.contains(&2000));
+        at_2001 += usize::from(acks.contains(&2001));
+        checked += usize::from(first.is_some());
+    }
+    assert!(at_2000 > 0 && at_2001 > 0 && checked > 100, "the seeds must put CompAcks right at the edge of the warm-up: {at_2000} at 2000, {at_2001} at 2001, {checked} checked");
+}
+
+/// Every injected fault that was applied is caught by its own detector (data scoreboard, checker rule), over many seeds.
+#[test]
+fn every_applied_fault_is_detected_over_many_seeds() {
+    for seed in 0..24u64 {
+        for f in [ChiFault::StaleData, ChiFault::IllegalState, ChiFault::CreditLeak, ChiFault::MissingCompAck] {
+            let mut c = ChiSysCfg::new(2 + (seed % 3) as usize, seed % 4 != 3, 2 + (seed / 3 % 6) as usize, seed * 104_729 + 7);
+            c.issue_pct = 10 + (seed % 5) as u32 * 15;
+            c.retry_pct = (seed % 3) as u32 * 4;
+            c.fault = Some(f);
+            let mut s = ChiSystem::new(c);
+            s.run(3000, 300_000);
+            assert!(s.fault_consumed(), "seed {seed}: {f:?} was never applied");
+            let ok = match f {
+                ChiFault::StaleData => s.errors.iter().any(|e| e.contains("stale")),
+                ChiFault::IllegalState => s.ck.fired(Rule::ReqEndState),
+                ChiFault::CreditLeak => s.ck.fired(Rule::CreditLeak),
+                ChiFault::MissingCompAck => s.ck.fired(Rule::CompAckMissing),
+                ChiFault::MissingSnoop => unreachable!(),
+            };
+            assert!(ok, "seed {seed}: {f:?} went unnoticed: errors {:?}, violations {:?}", s.errors.iter().take(2).collect::<Vec<_>>(), s.ck.violations.iter().take(2).map(|v| v.to_string()).collect::<Vec<_>>());
+        }
+    }
+}
+
+struct Seen {
+    single: usize,
+    two_unique: usize,
+    dirty2: usize,
+    stale: usize,
+}
+
+/// The scoreboard's contract (module doc): the single-writer invariant on the RN-F states and the data of every valid copy are checked after every
+/// cycle. Replay the cache-state events of the trace and demand a message for every violation visible there, in the cycle it arises.
+fn check_scoreboard_against_the_event_log(s: &ChiSystem, n_rnf: usize) -> Seen {
+    use std::collections::{BTreeMap, BTreeSet};
+    let cap_cycle = if s.errors.len() >= 50 { Some(s.errors[49].split([' ', ':']).nth(1).unwrap().parse::<u64>().unwrap()) } else { None };
+    let mut st: BTreeMap<(u16, u64), String> = BTreeMap::new();
+    let mut seen = Seen { single: 0, two_unique: 0, dirty2: 0, stale: 0 };
+    let log = &s.log;
+    let has = |prefix: &str| s.errors.iter().any(|e| e.starts_with(prefix));
+    let (mut i, mut stores) = (0, 0);
+    while i < log.len() {
+        let c = cyc_of(&log[i]);
+        let mut j = i;
+        let (mut touched, mut stored) = (BTreeSet::new(), Vec::new());
+        while j < log.len() && cyc_of(&log[j]) == c {
+            let l = &log[j];
+            if l.contains(" State { node: ") {
+                let node: u16 = after(l, "node: ").parse().unwrap();
+                let a: u64 = after(l, "addr: ").parse().unwrap();
+                st.insert((node, a), after(l, "to: ").to_string());
+                touched.insert(a);
+                if l.contains("why: Store") {
+                    stored.push((node, a));
+                }
+            }
+            j += 1;
+        }
+        i = j;
+        if cap_cycle.is_some_and(|cc| c >= cc) {
+            continue;
+        }
+        let name = |n: u16, a: u64| st.get(&(n, a)).cloned().unwrap_or_else(|| "I".to_string());
+        for &a in &touched {
+            let line = (a - BASE) / 64;
+            let (mut uniq, mut valid, mut dirty) = (0, 0, 0);
+            for n in 1..=n_rnf as u16 {
+                let s = name(n, a);
+                valid += usize::from(s != "I");
+                uniq += usize::from(matches!(s.as_str(), "UC" | "UCE" | "UD" | "UDP"));
+                dirty += usize::from(matches!(s.as_str(), "UD" | "UDP" | "SD"));
+            }
+            if uniq > 1 || (uniq == 1 && valid > 1) {
+                assert!(has(&format!("cycle {c}: single-writer violation on line {line}:")), "cycle {c}: line {line} has {uniq} unique of {valid} valid copies and the scoreboard is silent");
+                seen.single += 1;
+                seen.two_unique += usize::from(uniq > 1);
+            }
+            if dirty > 1 {
+                assert!(has(&format!("cycle {c}: two dirty owners of line {line}")), "cycle {c}: line {line} has {dirty} dirty copies and the scoreboard is silent");
+                seen.dirty2 += 1;
+            }
+        }
+        for (a_node, a) in stored {
+            let line = (a - BASE) / 64;
+            for n in 1..=n_rnf as u16 {
+                let s = name(n, a);
+                if n != a_node && s != "I" && s != "UCE" {
+                    // the store changed the golden data: every other valid copy is stale
+                    assert!(has(&format!("cycle {c}: rn {} holds stale copy of line {line} in {s}:", n - 1)), "cycle {c}: rn {} holds a copy ({s}) of line {line} that rn {} just overwrote; no stale-copy message", n - 1, a_node - 1);
+                    seen.stale += 1;
+                }
+            }
+            stores += 1;
+        }
+    }
+    assert!(stores > 0);
+    seen
+}
+
+#[test]
+fn the_scoreboard_reports_every_violation_that_the_event_log_shows_in_the_cycle_it_arises() {
+    let mut tot = Seen { single: 0, two_unique: 0, dirty2: 0, stale: 0 };
+    for seed in 0..40u64 {
+        for f in [ChiFault::MissingSnoop, ChiFault::IllegalState] {
+            let n_rnf = 2 + (seed % 3) as usize;
+            let mut c = ChiSysCfg::new(n_rnf, seed % 4 != 3, 2 + (seed / 3 % 4) as usize, seed * 104_729 + 7);
+            c.issue_pct = 30 + (seed % 4) as u32 * 20;
+            c.fault = Some(f);
+            let s = traced(c, 3000, 300_000);
+            let sn = check_scoreboard_against_the_event_log(&s, n_rnf);
+            tot.single += sn.single;
+            tot.two_unique += sn.two_unique;
+            tot.dirty2 += sn.dirty2;
+            tot.stale += sn.stale;
+        }
+    }
+    assert!(tot.single > 20 && tot.two_unique > 0 && tot.dirty2 > 0 && tot.stale > 0, "the seeds must exercise every kind of violation: {} single-writer, {} with two unique copies, {} with two dirty copies, {} stale copies after a store", tot.single, tot.two_unique, tot.dirty2, tot.stale);
+}
+
+// =================================================================================================================================
+// the credit-leak fault never takes the last credit; the order of the snoops; the store masks of the RN-Fs
+// =================================================================================================================================
+
+fn leak_cfg(fault: Option<ChiFault>) -> ChiSysCfg {
+    let mut c = ChiSysCfg::new(8, false, 8, 1234);
+    c.issue_pct = 100;
+    c.retry_pct = 0;
+    c.fault = fault;
+    c
+}
+
+/// `ChiFault::CreditLeak` "loses one L-credit": while armed, the transmitter of link 0 / RSP (RN-F 0 to the Home) gives up one credit at the first cycle in
+/// which it holds more than one (the last credit is left alone, so the link cannot stall). The credits it holds are counted independently from the
+/// checker events of the run (credit pulses minus flits sent, minus the credits already leaked); the fault is re-armed after each leak, so that the
+/// channel is driven down to one credit and the guard is met at 1, 2 and 3 credits.
+#[test]
+fn a_credit_leak_takes_a_credit_exactly_when_the_channel_holds_more_than_one() {
+    let mut s = ChiSystem::new(leak_cfg(Some(ChiFault::CreditLeak)));
+    s.trace = true;
+    s.activate_internal();
+    let (mut seen, mut lc, mut fl, mut leaked) = (0usize, 0i64, 0i64, 0i64);
+    let (mut armed, mut idle_since, mut leaks) = (false, 0u64, 0);
+    let mut at = [0usize; 5];
+    while s.now < 6500 {
+        // the events of the cycles so far
+        while seen < s.log.len() {
+            let l = &s.log[seen];
+            lc += i64::from(l.contains(" Lcrd { link: 0, dir: AtoB, ch: Rsp }"));
+            fl += i64::from(l.contains(" Flit { link: 0, dir: AtoB, flit: Flit { ch: Rsp,"));
+            seen += 1;
+        }
+        let credits = lc - fl - leaked;
+        if !armed && s.now >= 2000 && s.now >= idle_since && leaks < 4 {
+            s.arm_faults();
+            armed = true;
+        }
+        s.step();
+        if armed {
+            at[credits.clamp(0, 4) as usize] += 1;
+            let took = s.fault_consumed();
+            assert_eq!(took, credits > 1, "cycle {}: the channel holds {credits} credits (leak {leaks} of the run) and the leak {} happen", s.now, if took { "did" } else { "did not" });
+            if took {
+                armed = false;
+                leaked += 1;
+                leaks += 1;
+                idle_since = s.now + 30;
+            }
+        }
+    }
+    assert_eq!(leaks, 3, "the channel is driven down to one credit and the last one is left alone: {at:?}");
+    assert!(at[1] > 10 && at[2] > 0 && at[3] > 0, "the guard was met with 1, 2 and 3 credits: {at:?}");
+    // the link was never starved: the Home still finishes its work
+    assert!(s.stats.ops > 2000, "{}", s.stats.ops);
+}
+
+/// The store mask of an RN-F that does not store a whole line is neither empty nor full (`rand_mask`); 0xFE (all words but the first) is a valid one,
+/// so a store whose draw is 0xFE writes exactly words 1..7. The seed is found by replaying the generator the way the system consumes it for the first
+/// request of a lone RN-F (issue draw, line draw, operation draw, the two draws of the mask); the stored words are read back through the pins.
+#[test]
+fn a_store_mask_of_0xfe_writes_words_one_to_seven() {
+    use amba::types::Rng;
+    let mut found = None;
+    for seed in 1..6_000_000u64 {
+        let mut r = Rng::new(seed);
+        r.pct(100);
+        r.below(1);
+        let op = r.below(100);
+        if !(38..62).contains(&op) {
+            continue;
+        }
+        let (a, b) = (r.below(256) as u8, r.below(256) as u8);
+        if a & b == 0xFE {
+            found = Some(seed);
+            break;
+        }
+    }
+    let seed = found.expect("a seed whose first partial store draws 0xFE");
+    let mut cfg = ChiSysCfg::new(1, true, 1, seed);
+    cfg.retry_pct = 0;
+    cfg.issue_pct = 100;
+    let mut p = Pins::with(cfg);
+    p.grant_rx();
+    p.cycle();
+    p.s.set_quiesce(true);
+    p.run(150);
+    let got = read_back(&mut p, 0x600, 0);
+    let mut want = mem_line(0);
+    for (k, w) in want.iter_mut().enumerate().skip(1) {
+        *w = 0x2000_0000 + k as u64;
+    }
+    assert_eq!(got, want, "words 1..7 hold the seven fresh store tokens, word 0 the memory image (seed {seed})");
+    assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
+}
+
+/// The Home snoops the holders of a line in a random order: with `MissingSnoop` the first holder of that order is the one skipped, so with two holders
+/// either may be the victim. A fault-free run and a faulty run of one seed differ at the first missing snoop.
+#[test]
+fn the_holder_skipped_by_a_missing_snoop_is_either_of_two() {
+    let (mut low, mut high, mut informative) = (0, 0, 0);
+    for seed in 0..120u64 {
+        let mk = |f| {
+            let mut c = ChiSysCfg::new(3, false, 2, seed * 31 + 5);
+            c.issue_pct = 70;
+            c.retry_pct = 0;
+            c.fault = f;
+            c
+        };
+        let good = traced(mk(None), 1_000_000, 4000);
+        let bad = traced(mk(Some(ChiFault::MissingSnoop)), 1_000_000, 4000);
+        let Some(i) = good.log.iter().zip(bad.log.iter()).position(|(a, b)| a != b) else { continue };
+        let l = &good.log[i];
+        if !(l.contains("dir: BtoA, flit: Flit { ch: Snp,")) {
+            continue;
+        }
+        let c = cyc_of(l);
+        let snoops: Vec<usize> = good.log.iter().filter(|x| cyc_of(x) == c && x.contains("dir: BtoA, flit: Flit { ch: Snp,")).map(|x| after(x, "link: ").parse().unwrap()).collect();
+        if snoops.len() != 2 {
+            continue;
+        }
+        let victim: usize = after(l, "link: ").parse().unwrap();
+        informative += 1;
+        if victim == *snoops.iter().min().unwrap() {
+            low += 1;
+        } else {
+            high += 1;
+        }
+    }
+    assert!(informative >= 12, "{informative} seeds with a two-holder fault");
+    assert!(low > 0 && high > 0, "victim was the lower-numbered holder {low} times and the higher one {high} times");
 }

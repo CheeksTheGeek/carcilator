@@ -116,7 +116,7 @@ impl Host {
         if let Some(w) = self.we_rise {
             match self.last_op {
                 0x70 | 0x78 | 0x90 => fc.push((w as i128 + m("tWHR"), Rule::Twhr)),
-                0xE0 => fc.push((w as i128 + self.sim.chk.cfg.tccs as i128, Rule::Tccs)),
+                0xE0 => fc.push((w as i128 + self.tccs as i128, Rule::Tccs)),
                 _ => {}
             }
         }

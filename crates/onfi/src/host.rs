@@ -129,6 +129,8 @@ pub struct Host {
     ce_rise: Option<Ps>,
     pub t: Ps,
     pub(crate) last_op: u8,
+    /// The target's tCCS as configured (a copy: the checker's own value may be mutated under the mutation driver)
+    pub tccs: Ps,
     /// Time of the last time the host released DQ
     pub sampled: Vec<u8>,
     q: Vec<(Ps, u64, Box<dyn FnOnce(&mut PinsIn)>)>,
@@ -153,6 +155,7 @@ impl Host {
     pub fn new(cfg: Cfg, chk: ChkCfg, k: Knobs) -> Host {
         let tim = Timing::new(chk.iface, chk.mode);
         let (iface, mode) = (chk.iface, chk.mode);
+        let tccs = chk.tccs;
         let sim = Sim::new(cfg, chk);
         Host {
             sim,
@@ -184,6 +187,7 @@ impl Host {
             ce_rise: None,
             t: 1_000_000,
             last_op: 0,
+            tccs,
             sampled: Vec::new(),
             q: Vec::new(),
             qn: 0,
@@ -545,7 +549,7 @@ impl Host {
                 if let Some(w) = self.we_rise {
                     match self.last_op {
                         0x70 | 0x78 | 0x90 => fc.push((w as i128 + m("tWHR"), Rule::Twhr)),
-                        0xE0 => fc.push((w as i128 + self.sim.chk.cfg.tccs as i128, Rule::Tccs)),
+                        0xE0 => fc.push((w as i128 + self.tccs as i128, Rule::Tccs)),
                         _ => {}
                     }
                 }

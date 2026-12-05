@@ -203,7 +203,7 @@ impl Device {
             self.bump();
             let byte = self.nand.dout(t);
             let trea = self.tim.max("tREA") + self.f1(DevFault::TreaLate);
-            let rloh = if self.fault() == DevFault::TrlohEarly { 0 } else { self.tim.min("tRLOH") };
+            let rloh = if self.fault() == DevFault::TrlohEarly { self.tim.min("tRLOH").saturating_sub(self.nand.cfg.fault_ps) } else { self.tim.min("tRLOH") };
             let hold = self.have_byte && self.out.dq_oe && rloh > 0;
             self.out.dq_oe = true;
             self.out.dq_x = if hold { 0 } else { 0xFF };

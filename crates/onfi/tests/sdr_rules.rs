@@ -94,6 +94,14 @@ fn ce_dout_long(h: &mut Host) {
     h.dout(1);
 }
 
+fn ce_dout_long_status(h: &mut Host) {
+    h.cmd(0x70);
+    h.ce_high();
+    h.idle(2_000_000);
+    h.ce_low();
+    h.dout(1);
+}
+
 fn ce_long_din(h: &mut Host) {
     // CE_n don't care during data input: the burst continues after a long deselect
     h.cmd(0x80);
@@ -257,6 +265,7 @@ pub fn cases() -> Vec<Case> {
         k(Rule::Tceh, ce_cycle, "tCEH"),
         k(Rule::Tcr, ce_dout, "tCR"),
         k(Rule::Tcr2, ce_dout_long, "tCR2"),
+        k(Rule::Tcr2, ce_dout_long_status, "tCR2"),
         k(Rule::Tcs3, ce_long_din, "tCS3"),
         k(Rule::Tww, wp_cmd, "tWW"),
         k(Rule::Titc, itc, "tITC"),

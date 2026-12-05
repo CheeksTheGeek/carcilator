@@ -90,6 +90,7 @@ pub struct Checker {
     p2: Option<P2Cmd>,
     ignore: bool,
     data: Vec<u8>,
+    p2_seq: u8,
 }
 
 impl Checker {
@@ -130,6 +131,7 @@ impl Checker {
             p2: None,
             ignore: false,
             data: vec![],
+            p2_seq: 0,
         }
     }
 
@@ -446,7 +448,7 @@ impl Checker {
                 }
             }
             Ph::Done => {
-                if self.plan.map(|p| p.dir == Dir::Out).unwrap_or(false) {
+                if self.plan.map(|p| p.dir == Dir::Out).unwrap_or(false) || self.p2.map(|c| !c.read).unwrap_or(false) {
                     self.data.push(b);
                 }
             }
@@ -460,7 +462,7 @@ impl Checker {
             if !clean {
                 self.flag(Rule::P2Reserved, t, "Profile 2.0 reserved column address bits 15-3 are not zero".into());
             }
-            self.ignore = true;
+            self.ignore = c.read;
             return;
         }
         let Some(pl) = self.plan else { return };
@@ -485,6 +487,23 @@ impl Checker {
         if incomplete && !(self.ph == Ph::Cmd && self.plan.is_none() && self.p2.is_none() && self.nbits == 0 && self.edges == 0) {
             self.flag(Rule::TruncCmd, t, format!("CS# HIGH in the {:?} phase after {} edges", self.ph, self.edges));
             self.wel_after(None);
+            return;
+        }
+        if let Some(c) = self.p2 {
+            // Profile 2.0: the Enter Default Protocol Mode sequence (register space writes 555/AA, 2AA/55, 555/F5, JESD251D 6.10.3.4)
+            if c.reg && !c.read && self.data.len() >= 2 {
+                let (a, _) = p2_word_addr(&self.bytes);
+                let w = (self.data[0] as u16) << 8 | self.data[1] as u16;
+                self.p2_seq = match (self.p2_seq, a, w) {
+                    (_, 0x555, 0xAA) => 1,
+                    (1, 0x2AA, 0x55) => 2,
+                    (2, 0x555, 0xF5) => {
+                        self.cfg.proto.mode = self.cfg.boot_mode;
+                        0
+                    }
+                    _ => 0,
+                };
+            }
             return;
         }
         let Some(pl) = self.plan else {

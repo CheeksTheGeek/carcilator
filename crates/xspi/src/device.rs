@@ -149,6 +149,7 @@ pub struct Device {
     // Profile 2.0 state
     unlock: u8,
     sren: bool,
+    sfdp_armed: bool,
     word_prog: bool,
     p2_sr: u16,
     in_txn: bool,
@@ -189,6 +190,7 @@ impl Device {
             seq: 0,
             unlock: 0,
             sren: false,
+            sfdp_armed: false,
             word_prog: false,
             p2_sr: 0x80,
             in_txn: false,
@@ -816,7 +818,10 @@ impl Device {
         let wi = n / 2;
         let word = if c.linear { self.t.addr + wi } else { let g = self.p2_wrap_words(); (self.t.addr & !(g - 1)) | ((self.t.addr + wi) & (g - 1)) };
         let hi = n % 2 == 0;
-        let w: u16 = if self.t.cmd == 0xBF && self.sren {
+        let w: u16 = if self.t.cmd == 0xBF && self.sfdp_armed {
+            let a = word as usize * 2;
+            (self.sfdp.get(a).copied().unwrap_or(0xFF) as u16) << 8 | self.sfdp.get(a + 1).copied().unwrap_or(0xFF) as u16
+        } else if self.t.cmd == 0xBF && self.sren {
             self.p2_sr
         } else if c.reg {
             match word {
@@ -838,8 +843,9 @@ impl Device {
             return;
         }
         if c.read {
-            if self.sren && self.t.cmd == 0xBF && self.t.ph == Ph::Data {
+            if self.t.cmd == 0xBF && self.t.ph == Ph::Data {
                 self.sren = false;
+                self.sfdp_armed = false;
             }
             return;
         }
@@ -864,9 +870,12 @@ impl Device {
             return;
         }
         // memory space: the AMD-style command sequences of Table 6 (Write Memory Linear / Wrapped, category 3-5)
-        if self.busy.is_some() && !(addr == 0x555 && word == 0x71) {
+        if self.busy.is_some() && !(addr == 0x555 && (word == 0x71 || word == 0x70)) {
             if word == 0xB0 {
                 self.suspend(t);
+            }
+            if addr == 0x555 && word == 0x70 {
+                self.sren = true;
             }
             return;
         }
@@ -903,6 +912,10 @@ impl Device {
                 self.p2_sr &= !0x80;
                 self.sr |= 1;
                 self.busy = Some(Busy { job: Job::Chip, end: t + self.sf.chip_erase_typ(), apply: vec![], erase: Some((0, self.mem.len())) });
+                self.unlock = 0;
+            }
+            (_, 0x555, 0x90) => {
+                self.sfdp_armed = true;
                 self.unlock = 0;
             }
             (_, 0x555, 0x70) => {

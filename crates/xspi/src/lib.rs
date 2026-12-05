@@ -16,6 +16,7 @@ pub mod generated;
 pub mod mutation;
 pub mod proto;
 pub mod rules;
+pub mod script;
 pub mod sfdp;
 pub mod timing;
 

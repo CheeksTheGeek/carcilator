@@ -28,6 +28,11 @@ fn sets() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("YCbCr 4:2:0", "`hdmi::link20::Link20` (rules of `hdmi::rules20::YccRule`) (7.1).", rows!(hdmi::rules20::YccRule)),
         ("HF-VSDB (E-EDID)", "`hdmi::hf_vsdb::check` (rules of `hdmi::hf_vsdb::HfRule`) (10.3.2).", rows!(hdmi::hf_vsdb::HfRule)),
         ("FRL link (HDMI 2.1 section 6.4.2, 6.5, 6.6)", "Fixed Rate Link: `F` framing / packets / coding, `R` Reed-Solomon, `L` lane lock and character errors, `T` link training. `docs/ref/hdmi/README-frl.md`.", rows!(hdmi::frl::rules::Rule)),
+        ("ALLM / HF-VSIF (HDMI21-L)", "Auto Low-Latency Mode and the HDMI Forum Vendor Specific InfoFrame (2.1 only).", rows!(hdmi::ext::rules::AllmRule)),
+        ("Extended Metadata Packet transport (HDMI21-M)", "EMP framing, data set fields, MTW / FAPA transport (2.1 only).", rows!(hdmi::ext::rules::EmpRule)),
+        ("eARC Common Mode Data Channel (HDMI21-A1..A37)", "eARC discovery, heartbeat, transactions, registers and the Capabilities Data Structure (2.1 only).", rows!(hdmi::earc_rules::EarcRule)),
+        ("eARC Differential Mode Audio Channel (HDMI21-A38..A50)", "eARC audio transport: falling-edge-modulated biphase-mark, IEC 60958 framing, channel status, ECC and U-bit messages (2.1 only).", rows!(hdmi::earc_rules::DmacRule)),
+        ("VRR / FVA / Video Timing EMP (HDMI21-V)", "Variable Refresh Rate, Fast Vactive and the Video Timing data set (2.1 only).", rows!(hdmi::ext::rules::VrrRule)),
     ]
 }
 

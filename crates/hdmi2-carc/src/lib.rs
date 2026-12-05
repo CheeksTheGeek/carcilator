@@ -11,3 +11,8 @@ pub use tmds20::{Hdmi2DdcSink, Hdmi2LinkSink};
 pub mod frl;
 
 pub use frl::Hdmi2FrlSink;
+pub mod earc;
+pub mod ext;
+
+pub use earc::{Hdmi2DmacMon, Hdmi2EarcMon, Hdmi2EarcTx};
+pub use ext::Hdmi2ExtMon;

@@ -675,8 +675,8 @@ fn lock_latency_is_exact_to_the_ps() {
         d.rules()
     };
     assert!(run(0, false).is_empty() && run(0, true).is_empty());
-    assert_eq!(run(1, false), vec!["HDMI21-L2"]);
-    assert_eq!(run(1, true), vec!["HDMI21-L3"]);
+    assert_eq!(run(1, false), vec!["HDMI21-N2"]);
+    assert_eq!(run(1, true), vec!["HDMI21-N3"]);
 }
 
 #[test]

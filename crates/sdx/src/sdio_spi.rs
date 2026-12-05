@@ -92,6 +92,14 @@ impl SpiSdioCard {
 
     /// One byte slot: `mosi` is what the host sends while the card sends the returned byte (DO). CS high: DO is released (reads 1s).
     pub fn byte(&mut self, t: Ps, cs_low: bool, mosi: u8) -> u8 {
+        let out = self.begin_byte(t, cs_low);
+        self.end_byte(cs_low, mosi);
+        out
+    }
+
+    /// The first half of a byte slot: the byte the card sends during it (it does not depend on the host's byte of the same slot). CS high: the card is
+    /// deselected (it forgets a partial command and block) and DO is released. The bit level engine ([`crate::spi_bit`]) calls this when the slot starts.
+    pub fn begin_byte(&mut self, t: Ps, cs_low: bool) -> u8 {
         self.dev.tick(t);
         if !cs_low {
             self.cmd.clear();
@@ -99,7 +107,14 @@ impl SpiSdioCard {
             self.wr = None;
             return 0xff;
         }
-        let out = self.tx.pop_front().unwrap_or(0xff);
+        self.tx.pop_front().unwrap_or(0xff)
+    }
+
+    /// The second half of a byte slot: the card has seen the host's byte `mosi` (CS low only).
+    pub fn end_byte(&mut self, cs_low: bool, mosi: u8) {
+        if !cs_low {
+            return;
+        }
         if self.wr.is_some() {
             self.wr_byte(mosi);
         } else if self.cmd.is_empty() {
@@ -113,7 +128,6 @@ impl SpiSdioCard {
                 self.exec(&c);
             }
         }
-        out
     }
 
     /// The level of the interrupt pin (pin 8): low while an enabled interrupt is pending and the card is selected, or not selected but both SCSI and ECSI are set

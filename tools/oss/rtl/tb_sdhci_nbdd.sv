@@ -66,6 +66,35 @@ module tb;
   always @(posedge clk_i) if (tr_from >= 0 && $time > 5000000 && $time < 5200000)
     $display("NBDD reg t=%0t en=%b we=%b addr=%h wd=%h rd=%h", $time, bram_en, bram_we, bram_addr, bram_wrdata, bram_rddata);
 
+  // FINDING F1 monitor (docs/ref/oss-sdhci-nbdd.md): at an SD clock edge where sd_dat_intf consumes a byte of the write buffer (tx_ready_o, `buffer_read`)
+  // the DAT side read pointer of the controller must advance. It does not when the "empty to not empty" prefetch item of the `unique case (1'b1)` of
+  // sd_host_intf.sv (the line the simulator warns about: "case statement has more than one matching item") is selected as well: the byte is sent twice.
+  // The monitor prints each lost increment with the signals of the cause; the gate script classifies every seed by it. No effect on the design.
+  integer f1_n = 0;
+  always @(posedge sdclk_o) if (rst_ni && dut.buffer_read === 1'b1 && dut.reset_buf_r === 1'b0 && dut.reset_buf_w === 1'b0
+                                && (dut.buffer_dat_ptr_sdclk_d == dut.buffer_dat_ptr_sdclk_q) === 1'b1) begin
+    f1_n = f1_n + 1;
+    if (f1_n <= 40)
+      $display("NBDD FINDING F1 t=%0t dat_ptr=%0d host_ptr_sdclk=%0d empty=%b empty_q=%b w_mode=%b data_count=%0d: byte consumed (tx_ready_o) but the read pointer did not advance",
+        $time, dut.buffer_dat_ptr_sdclk_q, dut.buffer_host_ptr_sdclk, dut.buffer_is_empty_sdclk, dut.buffer_is_empty_sdclk_q, dut.w_mode_sdclk_q,
+        dut.dat_ctrl.dat_intf.data_count);
+  end
+
+  // +NBDD_WT_FROM=<ns> +NBDD_WT_TO=<ns>: the write data path of the controller (DAT engine state, buffer pointers, the prefetch decision) at each SD clock edge
+  // in that window, and every access to the Buffer Data Port (the evidence of docs/ref/oss-sdhci-nbdd.md, finding "buffer pointer")
+  integer wt_from = -1, wt_to = -1;
+  initial begin
+    if ($value$plusargs("NBDD_WT_FROM=%d", wt_from)) begin end
+    if ($value$plusargs("NBDD_WT_TO=%d", wt_to)) begin end
+  end
+  always @(posedge sdclk_o) if (wt_from >= 0 && $time >= wt_from * 1000 && $time <= wt_to * 1000)
+    $display("NBDD wt t=%0t st=%0d dst=%0d cnt=%0d dcnt=%0d txr=%b ptr=%0d hptr_sd=%0d empty=%b empty_q=%b rd=%b rd_q=%b wmode=%b rdata=%h dat_o=%b",
+      $time, dut.dat_ctrl.state_q, dut.dat_ctrl.dat_intf.state, dut.dat_ctrl.dat_intf.count, dut.dat_ctrl.dat_intf.data_count, dut.buffer_read,
+      dut.buffer_dat_ptr_sdclk_q, dut.buffer_host_ptr_sdclk, dut.buffer_is_empty_sdclk, dut.buffer_is_empty_sdclk_q, dut.buffer_read_d, dut.buffer_read_q,
+      dut.w_mode_sdclk_q, dut.buffer_rdata, dat_o);
+  always @(posedge clk_i) if (wt_from >= 0 && $time >= wt_from * 1000 && $time <= wt_to * 1000 && bram_en && bram_addr == 8'h20)
+    $display("NBDD bdp t=%0t we=%b wd=%h hptr=%0d", $time, bram_we, bram_wrdata, dut.buffer_host_ptr_q);
+
   initial begin
     #(WATCH_US * 1000000);
     $display("NBDD: FAIL watchdog (%0d us) done=%b", WATCH_US, done);

@@ -37,8 +37,8 @@ CONFIGS=(
   "ddr2_m9|-G IFACE=2 -G MODE=9 -G N=3 -G WAKE_HALF=250"
   "ddr2_m10|-G IFACE=2 -G MODE=10 -G N=3 -G WAKE_HALF=250"
   "ddr3_m0|-G IFACE=3 -G MODE=0 -G N=3"
-  "ddr3_m11|-G IFACE=3 -G MODE=11 -G N=3 -G WAKE_HALF=125"
-  "ddr3_m12|-G IFACE=3 -G MODE=12 -G N=3 -G WAKE_HALF=125"
+  "ddr3_m11|-G IFACE=3 -G MODE=11 -G N=3 -G WAKE_HALF=250"
+  "ddr3_m12|-G IFACE=3 -G MODE=12 -G N=3 -G WAKE_HALF=250"
 )
 
 # config | expect | plusargs

@@ -79,7 +79,10 @@ mod imp {
         if seen.lock().expect("lock").insert((rule.to_string(), idx, kind == "th"))
             && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
         {
-            let _ = writeln!(f, "{rule} {kind} {idx}");
+            // ONE write(2) of the whole line: `writeln!` on a File issues one write per formatted piece, and two processes appending to the same list then interleave their pieces
+            // (round 5 saw `CXL-FB13CXL-XF7 th 0`); with O_APPEND a single write of a short line is atomic
+            let line = format!("{rule} {kind} {idx}\n");
+            let _ = f.write_all(line.as_bytes());
         }
     }
 

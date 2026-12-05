@@ -7,7 +7,7 @@
 # `<id> th|skip <i>` to CXL_MUTATE_LIST). For each mutant the fast test binaries run with CXL_MUTATE set: killed = some test fails, survived = all pass,
 # n/a = the marker file shows the mutated spot was never reached.
 #
-#   tools/cxl/mutate.sh <out.tsv> [worker core list, default "2 3 4 5"]
+#   tools/cxl/mutate.sh <out.tsv> [worker core list, default "2 3 4 5"]   (list runs are sequential and write whole lines with one write(2); torn lines are refused)
 #   CARGO_TARGET_DIR must point outside the repository. Output: label, status, killed-by (also <out.tsv>.targets). Env: MUT_FILTER (see below).
 set -u
 OUT=${1:?out file}
@@ -27,12 +27,18 @@ for s in $SUITES; do [ -n "${BIN[$s]:-}" ] || { echo "no test binary $s"; exit 1
 LIST=$OUT.list
 : > "$LIST"
 for s in $SUITES; do (cd "$HERE/crates/cxl" && CXL_MUTATE_LIST="$LIST" taskset -c 2 "${BIN[$s]}" --test-threads=4 >/dev/null 2>&1) || { echo "list run of $s failed"; exit 1; }; done
+# every list line must be exactly `CXL-<LETTERS><DIGITS> th|skip <n>`: a torn line (two list writers interleaving) would become a bogus mutant label, so refuse it
+bad=$(grep -vcE '^CXL-[A-Z]+[0-9]+ (th|skip) [0-9]+$' "$LIST")
+[ "$bad" = 0 ] || { echo "malformed lines in $LIST:"; grep -vE '^CXL-[A-Z]+[0-9]+ (th|skip) [0-9]+$' "$LIST"; exit 1; }
 TARGETS=$OUT.targets
 {
   grep -o '"CXL-[A-Z]*[0-9]*"' "$HERE/crates/cxl/src/rules.rs" | tr -d '"' | sort -u | awk '{print $1":off"; print $1":on"}'
   sort -u "$LIST" | awk '$2=="th"{print $1":th:"$3":+1"; print $1":th:"$3":-1"} $2=="skip"{print $1":skip:"$3}'
 } > "$TARGETS"
 # MUT_FILTER (an extended regular expression on the mutant label, e.g. 'CXL-(SW[4-9]|SW1[0-2]|AC)'): run only the mutants of the rules a change touched
+# every label is well formed too, and every worker line is one whole record (checked again on the result below)
+bad=$(grep -vcE '^CXL-[A-Z]+[0-9]+:(off|on|skip:[0-9]+|th:[0-9]+:[+-]1)$' "$TARGETS")
+[ "$bad" = 0 ] || { echo "malformed mutant labels in $TARGETS"; exit 1; }
 if [ -n "${MUT_FILTER:-}" ]; then grep -E "$MUT_FILTER" "$TARGETS" > "$TARGETS.f" && mv "$TARGETS.f" "$TARGETS"; fi
 
 MARK=$OUT.mark
@@ -74,5 +80,9 @@ idx=0
 for c in $CORES; do : > "$OUT.$idx"; worker "$c" "$idx" "$N" & idx=$((idx + 1)); done
 wait
 cat "$OUT".[0-9]* | sort > "$OUT"
+# the result has exactly one line per target, each a whole record
+nres=$(wc -l < "$OUT"); ntg=$(wc -l < "$TARGETS")
+badres=$(grep -vcE $'^CXL-[A-Z]+[0-9]+:(off|on|skip:[0-9]+|th:[0-9]+:[+-]1)\t(killed|survived|na)\t' "$OUT")
+[ "$nres" = "$ntg" ] && [ "$badres" = 0 ] || { echo "result has $nres lines for $ntg targets, $badres malformed"; exit 1; }
 rm -f "$OUT".[0-9]* "$MARK".*
 echo "targets: $(wc -l < "$TARGETS")  killed: $(grep -c $'\tkilled\t' "$OUT")  survived: $(grep -c $'\tsurvived\t' "$OUT")  n/a: $(grep -c $'\tna\t' "$OUT")"

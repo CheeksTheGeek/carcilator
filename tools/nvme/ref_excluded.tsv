@@ -1,0 +1,2 @@
+# driver defect	why the SV reference controller does not run it (the defect needs a controller capability the reference subset lacks)
+MpsAboveMax	the SV reference serves 4 KiB memory pages only: a CC.MPS above CAP.MPSMAX changes the page size the commands are built for

@@ -16,6 +16,8 @@ mps_min:+1	killed	basic:a_correct_session_raises_nothing
 mps_min:-1	killed	boundaries:memory_page_size_between_min_and_max_is_legal
 mqes_min:+1	killed	boundaries:cap_mqes_of_one_is_legal_zero_is_not
 mqes_min:-1	killed	boundaries:cap_mqes_of_one_is_legal_zero_is_not
+msix_unmask:+1	killed	boundaries:a_held_message_may_be_late_by_2048_clocks_after_the_unmask
+msix_unmask:-1	killed	boundaries:a_held_message_may_be_late_by_2048_clocks_after_the_unmask
 nlbaf:+1	killed	boundaries:format_lba_format_one_is_legal_two_is_not
 nlbaf:-1	killed	basic:a_correct_session_raises_nothing
 nsze:+1	killed	basic:a_correct_session_raises_nothing
@@ -46,6 +48,10 @@ off:NVME-I2	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-I3	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-I4	killed	boundaries:an_interrupt_may_be_late_by_the_aggregation_time_plus_the_margin
 off:NVME-I5	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+off:NVME-I6	killed	boundaries:a_message_that_arrives_masked_after_the_completion_was_seen_is_only_nvme_i6
+off:NVME-I7	killed	boundaries:the_pba_bit_of_a_held_vector_must_read_one
+off:NVME-I8	killed	boundaries:a_held_message_may_be_late_by_2048_clocks_after_the_unmask
+off:NVME-I9	killed	boundaries:the_message_address_must_be_programmed_before_the_queue_is_created
 off:NVME-N1	killed	boundaries:a_transfer_may_end_at_the_last_block_of_the_namespace
 off:NVME-N2	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-N3	killed	boundaries:a_dataset_management_range_may_end_at_the_namespace_end
@@ -54,6 +60,7 @@ off:NVME-P1	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-P10	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-P11	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-P12	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+off:NVME-P13	killed	boundaries:a_prp_list_in_the_cmb_is_not_for_a_host_queue
 off:NVME-P2	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-P3	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-P4	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
@@ -64,6 +71,9 @@ off:NVME-P8	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-P9	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-Q1	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-Q10	killed	boundaries:interrupt_vector_below_the_vector_count_is_legal
+off:NVME-Q11	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+off:NVME-Q12	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+off:NVME-Q13	killed	boundaries:a_queue_in_the_cmb_needs_its_support_flag
 off:NVME-Q2	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-Q3	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-Q4	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
@@ -77,6 +87,7 @@ off:NVME-R10	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-R11	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-R12	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-R13	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+off:NVME-R14	killed	boundaries:pmr_memory_is_accessed_only_when_enabled_and_ready
 off:NVME-R2	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-R3	killed	boundaries:admin_queue_of_two_entries_is_legal_one_is_not
 off:NVME-R4	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
@@ -91,7 +102,16 @@ off:NVME-V11	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V12	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V13	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V14	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+off:NVME-V16	killed	boundaries:a_pmr_read_returns_the_last_write
+off:NVME-V17	killed	boundaries:nrdy_may_stay_set_for_pmrto_units_plus_the_slack
+off:NVME-V18	killed	boundaries:cmbloc_and_cmbsz_read_zero_until_cre_is_set
+off:NVME-V19	killed	boundaries:the_cmb_scratch_area_reads_back_what_was_written
 off:NVME-V2	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+off:NVME-V20	killed	boundaries:the_base_address_is_invalid_only_when_the_ranges_overlap
+off:NVME-V21	killed	boundaries:the_controller_type_must_be_reported
+off:NVME-V22	killed	boundaries:the_independent_namespace_structure_has_no_reserved_bits_set
+off:NVME-V23	killed	boundaries:the_supported_lists_name_every_mandatory_entry_and_keep_unsupported_entries_zero
+off:NVME-V24	killed	boundaries:crto_needs_a_nonzero_crwmt_and_a_zero_crimt_without_crims
 off:NVME-V3	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V4	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V5	killed	boundaries:cap_mqes_of_one_is_legal_zero_is_not
@@ -99,6 +119,8 @@ off:NVME-V6	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V7	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V8	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
 off:NVME-V9	killed	rules:every_rule_has_a_negative_that_raises_exactly_it
+pmr_slack:+1	killed	boundaries:nrdy_may_stay_set_for_pmrto_units_plus_the_slack
+pmr_slack:-1	killed	boundaries:nrdy_may_stay_set_for_pmrto_units_plus_the_slack
 qid_max:+1	killed	basic:a_correct_session_raises_nothing
 qid_max:-1	killed	basic:a_correct_session_raises_nothing
 qsize_max:+1	killed	basic:a_correct_session_raises_nothing

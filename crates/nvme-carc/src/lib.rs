@@ -18,6 +18,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use nvme::mem::{Dma, yield_now};
 use nvme::model::{Ctrl, IntrMode, ModelFault, NvmeCfg};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -117,6 +118,11 @@ pub struct NvmeUser {
     dm_gap: u32,
     irq_active: bool,
     irq_gap: u32,
+    /// MSI-X mode (parameter `MSIX`): the controller keeps its own table and sends each message as a posted write on the DMA bus.
+    msix: bool,
+    msgs: VecDeque<(u64, u32)>,
+    dm_is_msg: bool,
+    msg_cur: Option<DmaReq>,
 }
 
 // SAFETY: a simulation instance is created and evaluated by one thread at a time (the generated model owns it; evaluation is
@@ -155,14 +161,19 @@ impl Foreign for NvmeUser {
             irq_ack: i("irq_ack"),
         };
         let d = NvmeCfg::default();
+        let msix = init.param_int("MSIX").unwrap_or(0) != 0;
         let cfg = NvmeCfg {
             dstrd: init.param_int("DSTRD").unwrap_or(d.dstrd as i64) as u8,
             mqes: init.param_int("MQES").unwrap_or(d.mqes as i64) as u16,
             max_ioq: init.param_int("MAX_IOQ").unwrap_or(d.max_ioq as i64) as u16,
             mdts: init.param_int("MDTS").unwrap_or(d.mdts as i64) as u8,
             cqr: init.param_int("CQR").unwrap_or(1) != 0,
-            intr: IntrMode::Msi,
-            nvec: 1,
+            intr: if msix { IntrMode::Msix } else { IntrMode::Msi },
+            nvec: if msix { init.param_int("NVEC").unwrap_or(4) as u16 } else { 1 },
+            msix_table: msix,
+            cmb_kib: init.param_int("CMB_KIB").unwrap_or(0) as u32,
+            cmb_flags: init.param_int("CMB_FLAGS").unwrap_or(31) as u32,
+            pmr_kib: init.param_int("PMR_KIB").unwrap_or(0) as u32,
             ..d
         };
         let mut ctrl = Ctrl::new(cfg);
@@ -176,7 +187,7 @@ impl Foreign for NvmeUser {
             let mut dm = CarcDma(d2);
             Ctrl::run(&c2, &mut dm).await;
         });
-        NvmeUser { p, ctrl, dma, fut, ack_last: false, dm_active: false, dm_gap: 0, irq_active: false, irq_gap: 0 }
+        NvmeUser { p, ctrl, dma, fut, ack_last: false, dm_active: false, dm_gap: 0, irq_active: false, irq_gap: 0, msix, msgs: VecDeque::new(), dm_is_msg: false, msg_cur: None }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
@@ -215,13 +226,18 @@ impl Foreign for NvmeUser {
         }
         // ---- DMA bus: a response ends the request in flight
         if self.dm_active && io.input_u64(p.dm_ack) != 0 {
-            let d = limbs(io.input(p.dm_rdata));
-            let mut b = [0u8; 16];
-            b[0..8].copy_from_slice(&d[0].to_le_bytes());
-            b[8..16].copy_from_slice(&d[1].to_le_bytes());
-            let mut s = self.dma.borrow_mut();
-            s.resp = Some(b);
-            s.req = None;
+            if self.dm_is_msg {
+                self.dm_is_msg = false;
+                self.msg_cur = None;
+            } else {
+                let d = limbs(io.input(p.dm_rdata));
+                let mut b = [0u8; 16];
+                b[0..8].copy_from_slice(&d[0].to_le_bytes());
+                b[8..16].copy_from_slice(&d[1].to_le_bytes());
+                let mut s = self.dma.borrow_mut();
+                s.resp = Some(b);
+                s.req = None;
+            }
             self.dm_active = false;
             self.dm_gap = 1;
         }
@@ -231,19 +247,45 @@ impl Foreign for NvmeUser {
         if let Poll::Ready(()) = self.fut.as_mut().poll(&mut cx) {
             panic!("nvme-carc: the controller engine returned");
         }
+        // ---- MSI-X: the messages the controller owes (its table, Transport 1.4 3.5), each a 4-byte posted write
+        if self.msix {
+            let mut c = self.ctrl.borrow_mut();
+            while let Some(v) = c.irq.pop_front() {
+                if let Some(m) = c.msix_message(v) {
+                    self.msgs.push_back(m);
+                }
+            }
+        }
         // ---- drive the DMA bus
         let req = self.dma.borrow().req;
         if self.dm_gap > 0 {
             self.dm_gap -= 1;
             self.set_dm(io, None);
+        } else if let Some(m) = self.msg_cur {
+            self.set_dm(io, Some(m));
         } else if let Some(r) = req {
             self.dm_active = true;
             self.set_dm(io, Some(r));
+        } else if let Some((a, d)) = self.msgs.pop_front() {
+            let lo = (a & 15) as usize;
+            let mut data = [0u8; 16];
+            data[lo..lo + 4].copy_from_slice(&d.to_le_bytes());
+            let m = DmaReq { we: true, addr: a & !15, data, be: 0xf << lo };
+            self.msg_cur = Some(m);
+            self.dm_active = true;
+            self.dm_is_msg = true;
+            self.set_dm(io, Some(m));
         } else {
             self.set_dm(io, None);
         }
         // ---- interrupts (MSI vector 0)
         let p = &self.p;
+        if self.msix {
+            io.set_output(p.irq, 0);
+            io.set_output(p.rb_ack, u64::from(ack));
+            io.set_output(p.rb_rdata, u64::from(rdata));
+            return;
+        }
         if self.irq_active && io.input_u64(p.irq_ack) != 0 {
             self.irq_active = false;
             self.irq_gap = 3;

@@ -10,7 +10,7 @@ nothing but a few words.
 |------|-------|
 | Crate (pure Rust, simulator independent) | `crates/nvme` |
 | Carcilator foreign modules + PCIe host program `nvme_drv` | `crates/nvme-carc` |
-| Rule catalogue (generated, gated) | `docs/ref/nvme/rules.md` |
+| Rule catalogue (generated, gated) | `docs/ref/nvme/rules.md`; version history `versions.md` (`tools/nvme/versions.py`); 2.x audit `audit-2x.md` |
 | Build / run / gates | `tools/nvme/{build,run_all,test,mutate}.sh`, `tools/nvme/gen_tb.py`, `tools/nvme/faults.tsv` |
 | AXI adapters; the SV reference controller | `rtl/nvme_ref/axi_adapt.sv`, `rtl/nvme_ref/nvme_ref.sv` |
 
@@ -29,20 +29,40 @@ nothing but a few words.
   MDTS and namespace checks and their status codes. One namespace (NSID 1; NSID 2 is valid but inactive), no metadata, no protection information.
 * `driver`: a driver written the way system software follows Base chapter 3 (init, queues, PRP lists, SGLs with Bit Bucket, I/O, shutdown).
   `DrvFault` (57 variants) breaks exactly one rule.
-* `checker`: 76 rules (`NVME-R/V/D/Q/P/C/A/N/I`), cited by figure or section (`rules.md`). A scenario can flag a deliberately invalid command
+* `checker`: 95 rules (`NVME-R/V/D/Q/P/C/A/N/I`), cited by figure or section (`rules.md`). A scenario can flag a deliberately invalid command
   (`HostIf::negative`); the checker then expects the status code the specification names (`NVME-V10`) instead of reporting the host rule.
   `ModelFault` (26 variants) breaks the controller rules.
 * `scenario`: the session both the tests and the Carcilator run execute (init, identify, features, queue creation, data-checked workload
   with PRP lists / SGLs / Bit Bucket / Compare / Write Zeroes / Dataset Management / Flush, ~35 deliberately invalid commands with their statuses,
   asynchronous event and abort, log pages, interrupt tests, Format NVM, shutdown, reset, second life).
 
+## Round 2 (lane nvme2, 2026-12)
+
+New rules cite Base 2.4, PCIe Transport 1.4 and NVM Command Set 1.3 (the round-1 rules keep their Base 2.1 figure numbers; `versions.md` lists both).
+
+* MSI-X under Carcilator (NVME-I6 .. I9): the controller keeps the MSI-X Table (BAR 0 offset 0x4000) and PBA (0x3000) itself and sends each message as a
+  4-byte posted write on its DMA bus, as user logic does behind an AXI Bridge (PG194 Table 11 `pf0_msix_cap_*` advertise the capability; the bridge has no
+  `msix_enable` / function-mask port, so the Function Mask is not visible to the model: a defined limit). Held messages (mask bit) set the PBA and are sent on unmask.
+* Non-contiguous queues (NVME-Q11, Q12): PC = 0 queues are read from the pages of a PRP List in host memory (chained lists included); CAP.CQR = 0 configuration.
+* Controller Memory Buffer and Persistent Memory Region (NVME-R14, Q13, P13, V16 .. V20): registers CMBLOC / CMBSZ / CMBMSC / CMBSTS / CMBEBS / CMBSWTP and PMRCAP / PMRCTL /
+  PMRSTS / PMREBS / PMRSWTP / PMRMSCL / PMRMSCU, the controller address range (CBA, CMSE, CBAI), the CMB in BAR 0 (0x8_0000, 64 KiB) and the PMR in BAR 2
+  (64 KiB), submission and completion queues, PRP Lists and data in the CMB, data buffers in the PMR, Invalid Use of Controller Memory Buffer (12h), PMR readiness,
+  write barriers (PMRSTS read, PMR read) and persistence across Controller Reset, PMR disable and a power cycle (test hook BAR 0 + 0xF04).
+* Mandatory 2.x behaviour the round-1 model left out (`audit-2x.md`; NVME-V21 .. V24): CNTRLTYPE, Identify CNS 08h, log pages 00h, 04h, 05h, 12h, CRTO.
+* The SV reference controller grows to four I/O queue pairs, Compare, Write Zeroes and the identify structures of CNS 03h, 05h .. 08h; the faults it runs come from
+  `tools/nvme/ref_faults.tsv` (computed by `crates/nvme/tests/rules.rs`).
+
 ## Limits (defined here)
 
-* The xdma AXI Bridge has one user interrupt: Carcilator runs use MSI with one vector. Rules NVME-I1, I3, I4, I5 (several vectors,
-  MSI-X aggregation) are exercised in-process only (`tools/nvme/sim_only.tsv`).
-* Memory page size 4 KiB in the SV reference; non-contiguous queues (CAP.CQR = 0) are in the Rust model only (`PC = 0` with CQR = 1 is a rule).
+* The xdma AXI Bridge has one user interrupt: the `model` Carcilator configuration runs MSI with one vector. Several vectors run in the `msix` configuration
+  (the controller's own table, `build.sh --msix`); `tools/nvme/sim_only.tsv` is empty.
+* The bridge master serves single-beat AXI transfers (register accesses of 32 bits; CMB accesses are split at 16-byte beats); BAR 0 is 1 MiB and BAR 2 64 KiB
+  in the `cmb` configuration (`pciebar2axibar_2 = 0x10_0000`); the interrupt messages use a second AXI window at 0xFEE0_0000.
+* Memory page size 4 KiB in the SV reference; the SV reference has no SGLs, Dataset Management, Format NVM, Get Log Page, AER, coalescing, MSI-X, non-contiguous
+  queues or CMB / PMR (the Rust model has them).
 * The DMA bus moves 16 bytes per beat, so Carcilator runs use small transfers (at most 24 blocks).
-* The SV reference controller (`nvme_ref.sv`) is the "min" subset: Admin queue + one I/O pair, PRP, Read / Write / Flush, Identify, a few features.
+* The CMB / PMR sizes are 64 KiB (CMBSZ SZU 4 KiB); PMR persistence needs a write barrier (PMRSTS read or PMR read) before a power cycle (defined here: the
+  model snapshots the PMR at each barrier).
 
 ## Running
 

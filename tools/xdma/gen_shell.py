@@ -124,6 +124,7 @@ def config(c):
     if byp and not bridge:
         bars.append(('byp', sz('axist_bypass_size', 'axist_bypass_scale', (1, 'Megabytes'))))
     idx = {r: i for i, (r, _) in enumerate(bars)}
+    msix_cap = bridge and msix  # the AXI Bridge advertises the MSI-X capability (pf0_msix_cap_*, PG194 Table 11); the table is user logic
     if bridge:
         idx = {'dma': 255}
         lite = byp = msix = False
@@ -150,6 +151,15 @@ def config(c):
         else:
             p[f'BAR{i}_SIZE'] = bars[i][1] if i < len(bars) else 0
             p[f'BAR{i}_FLAGS'] = 0
+    if msix_cap:
+        # PG194 Table 11: pf0_msix_cap_table_size is the PCI Table Size field (N - 1), the BIR / offsets say where the user logic keeps the table
+        bir = lambda k: int(str(c.get(k, 'BAR_0')).replace('BAR_', '').replace('BAR', '') or 0)
+        p['MSIX_ENABLE'] = 1
+        p['MSIX_TABLE_SIZE'] = hexv(c.get('pf0_msix_cap_table_size'), 0) + 1
+        p['MSIX_TABLE_BIR'] = bir('pf0_msix_cap_table_bir')
+        p['MSIX_TABLE_OFFSET'] = hexv(c.get('pf0_msix_cap_table_offset'), 0)
+        p['MSIX_PBA_BIR'] = bir('pf0_msix_cap_pba_bir')
+        p['MSIX_PBA_OFFSET'] = hexv(c.get('pf0_msix_cap_pba_offset'), 0)
     if bridge:
         p['BRIDGE'] = 1
         p['AXIBAR_NUM'] = int(c.get('axibar_num', 1))

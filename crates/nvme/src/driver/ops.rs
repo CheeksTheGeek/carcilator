@@ -73,6 +73,7 @@ impl<H: HostIf> NvmeDriver<H> {
         s.cdw10 = cns as u32;
         s.prp1 = buf;
         let e = self.cmd(0, s).await?;
+        self.h.sync_in(buf, 4096).await;
         let d = if e.status() == Status::SUCCESS { self.h.mread(buf, 4096) } else { Vec::new() };
         Ok((e, d))
     }
@@ -132,6 +133,352 @@ impl<H: HostIf> NvmeDriver<H> {
         Ok(())
     }
 
+    /// Program the MSI-X Table of every vector (address, data) and unmask it (Transport 1.4 3.5).
+    pub async fn program_msix(&mut self) -> R<()> {
+        for v in 0..self.vectors as u64 {
+            let b = MSIX_TABLE + 16 * v;
+            self.w32(b, MSIX_ADDR as u32).await?;
+            self.w32(b + 4, (MSIX_ADDR >> 32) as u32).await?;
+            self.w32(b + 8, MSIX_DATA + v as u32).await?;
+            self.w32(b + 12, 0).await?;
+        }
+        Ok(())
+    }
+
+    /// A PRP List describing `pages` (chained over list pages when they do not fit one), returns the pointer of the first list page.
+    fn build_list(&mut self, pages: &[u64]) -> u64 {
+        let per = (self.page / 8) as usize;
+        let first = self.alloc(self.page, self.page);
+        let (mut cur, mut i) = (first, 0);
+        while i < pages.len() {
+            let more = pages.len() - i > per;
+            let take = if more { per - 1 } else { pages.len() - i };
+            let mut raw = Vec::new();
+            for e in &pages[i..i + take] {
+                raw.extend_from_slice(&e.to_le_bytes());
+            }
+            i += take;
+            if more {
+                let next = self.alloc(self.page, self.page);
+                raw.extend_from_slice(&next.to_le_bytes());
+                self.h.mwrite(cur, &raw);
+                cur = next;
+            } else {
+                self.h.mwrite(cur, &raw);
+            }
+        }
+        first
+    }
+
+    /// The pages of a non-contiguous queue of `bytes` bytes: separate pages with a spare page between neighbours, and the PRP List.
+    fn nc_queue(&mut self, bytes: u64) -> (Vec<u64>, u64) {
+        let n = bytes.div_ceil(self.page) as usize;
+        let mut pages: Vec<u64> = (0..n)
+            .map(|_| {
+                let a = self.alloc(self.page, self.page);
+                self.alloc(self.page, self.page);
+                a
+            })
+            .collect();
+        let mut listed = pages.clone();
+        if n > 1 && self.fault == DrvFault::QueueListEntryOffset {
+            listed[1] += 0x10;
+        }
+        if n > 1 && self.fault == DrvFault::QueueListShort {
+            *listed.last_mut().unwrap() = 0;
+            pages.pop();
+        }
+        (pages, self.build_list(&listed))
+    }
+
+    /// Create an I/O queue pair of non-contiguous queues (PC = 0, CAP.CQR = 0): the submission queue has `sq_entries`, the completion
+    /// queue `cq_entries` entries, each queue spread over separate pages named by a PRP List (Base 2.4 Figures 573, 576).
+    pub async fn create_nc_pair(&mut self, qid: u16, sq_entries: u16, cq_entries: u16, iv: u16, ien: bool) -> R<()> {
+        let (cq_pages, cq_list) = self.nc_queue(cq_entries as u64 * 16);
+        let (sq_pages, sq_list) = self.nc_queue(sq_entries as u64 * 64);
+        let mut s = Sqe::new(aop::CREATE_IOCQ, 0, 0);
+        s.prp1 = cq_list;
+        s.cdw10 = qid as u32 | (cq_entries as u32 - 1) << 16;
+        s.cdw11 = (ien as u32) << 1 | (iv as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create non-contiguous I/O Completion Queue {qid}: {:?}", e.status()));
+        }
+        let mut s = Sqe::new(aop::CREATE_IOSQ, 0, 0);
+        s.prp1 = sq_list;
+        s.cdw10 = qid as u32 | (sq_entries as u32 - 1) << 16;
+        s.cdw11 = (qid as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create non-contiguous I/O Submission Queue {qid}: {:?}", e.status()));
+        }
+        let (sq_base, cq_base) = (sq_pages[0], cq_pages[0]);
+        self.qs.push(Q { qid, sq_base, cq_base, sq_size: sq_entries, cq_size: cq_entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new(), iv, sq_pages, cq_pages });
+        self.stats.queues += 1;
+        self.stats.nc_queues += 1;
+        Ok(())
+    }
+
+    /// Run `n` single-block Reads through queue index `qi` in batches (the queue wraps over its pages), checking each completes.
+    pub async fn nc_traffic(&mut self, qi: usize, n: usize) -> R<()> {
+        let mut left = n;
+        while left > 0 {
+            let k = left.min(16);
+            let reqs: Vec<IoReq> = (0..k).map(|i| IoReq::new(IoKind::Read, ((n - left + i) % 64) as u64, 1)).collect();
+            self.io_batch(qi, &reqs).await?;
+            left -= k;
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------
+    // Controller Memory Buffer and Persistent Memory Region (Base 2.4 3.1.4, 8.2.1, 8.2.5)
+    // ------------------------------------------------------------------------------------------------------------------------
+
+    /// Enable the CMB at controller address `cba` (CMBMSC: CRE, then CMSE) and read CMBLOC, CMBSZ and CMBSTS. False: no CMB.
+    pub async fn cmb_setup(&mut self, cba: u64) -> R<bool> {
+        if !self.cap.cmbs {
+            return Ok(false);
+        }
+        // CMBLOC and CMBSZ read 0 while CMBMSC.CRE is 0
+        let _ = (self.r32(CMBLOC).await?, self.r32(CMBSZ).await?);
+        self.w32(CMBMSC + 4, (cba >> 32) as u32).await?;
+        self.w32(CMBMSC, cba as u32 | 1).await?;
+        let loc = self.r32(CMBLOC).await?;
+        let sz = self.r32(CMBSZ).await?;
+        self.cmbsz = sz;
+        let size = (sz >> 12) as u64 * 4096;
+        if size == 0 || loc >> 12 << 12 != CMB_OFST as u32 {
+            return Err(format!("CMB: CMBLOC {loc:#x} CMBSZ {sz:#x}"));
+        }
+        self.w32(CMBMSC, cba as u32 | 3).await?;
+        let sts = self.r32(CMBSTS).await?;
+        if sts & 1 != 0 {
+            return Err(format!("CMB: CMBSTS {sts:#x} after enabling the controller memory space"));
+        }
+        // the first 4 KiB of the CMB are the scratch area of the register-level readback test (defined here)
+        self.h.cmb_window(cba, CMB_OFST, size);
+        self.cmb = Some((cba, size, 4096));
+        for k in 0..16u64 {
+            self.w32(CMB_OFST + 4 * k, 0xc3b0_0000 | k as u32).await?;
+        }
+        for k in 0..16u64 {
+            let v = self.r32(CMB_OFST + 4 * k).await?;
+            if v != 0xc3b0_0000 | k as u32 {
+                return Err(format!("CMB scratch dword {k} reads {v:#x}"));
+            }
+        }
+        Ok(true)
+    }
+
+    /// With the controller memory space disabled (CMBMSC.CMSE = 0) an address inside the CMB range is host memory: a Write and a Read whose
+    /// data buffer has such an address must move the data through host memory (Base 2.4 8.2.1, Figure 52 CMSE), then the space is enabled again.
+    pub async fn cmb_cmse_test(&mut self, qi: usize) -> R<()> {
+        let Some((cba, size, next)) = self.cmb else { return Ok(()) };
+        self.w32(CMBMSC, cba as u32 | 1).await?;
+        self.h.cmb_window(cba, CMB_OFST, 0);
+        let lbs = 1usize << self.lbads;
+        let buf = cba + 0x3000;
+        let pattern: Vec<u8> = (0..lbs).map(|i| (i * 11 + 3) as u8).collect();
+        self.h.mwrite(buf, &pattern);
+        let mut s = Sqe::new(nop::WRITE, 0, 1);
+        s.cdw10 = 300;
+        s.prp1 = buf;
+        let e = self.cmd(qi, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Write with a CMB-range address and CMSE = 0: {:?}", e.status()));
+        }
+        self.h.mwrite(buf, &vec![0u8; lbs]);
+        let mut s = Sqe::new(nop::READ, 0, 1);
+        s.cdw10 = 300;
+        s.prp1 = buf;
+        let e = self.cmd(qi, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Read with a CMB-range address and CMSE = 0: {:?}", e.status()));
+        }
+        let got = self.h.mread(buf, lbs);
+        self.w32(CMBMSC, cba as u32 | 3).await?;
+        self.h.cmb_window(cba, CMB_OFST, size);
+        self.cmb = Some((cba, size, next));
+        if got != pattern {
+            return Err("data of a CMSE = 0 transfer differs".into());
+        }
+        Ok(())
+    }
+
+    /// `len` bytes of CMB space, `align` aligned: the controller address.
+    pub fn cmb_alloc(&mut self, len: u64, align: u64) -> u64 {
+        let (cba, size, next) = self.cmb.expect("cmb_alloc without a CMB");
+        let off = next.div_ceil(align) * align;
+        assert!(off + len <= size, "CMB exhausted");
+        self.cmb = Some((cba, size, off + len));
+        cba + off
+    }
+
+    /// An I/O queue pair whose Submission Queue (when CMBSZ.SQS) and Completion Queue (when CQS) live in the CMB.
+    pub async fn create_cmb_pair(&mut self, qid: u16, entries: u16, iv: u16, ien: bool) -> R<()> {
+        let sq_in = self.cmbsz & 1 != 0;
+        let cq_in = self.cmbsz & 2 != 0 || self.fault == DrvFault::CmbCqUnsupported;
+        let cq_base = if cq_in { self.cmb_alloc(entries as u64 * 16, self.page) } else { self.alloc(entries as u64 * 16, self.page) };
+        let sq_base = if sq_in { self.cmb_alloc(entries as u64 * 64, self.page) } else { self.alloc(entries as u64 * 64, self.page) };
+        // a Completion Queue starts with every phase tag 0 (Base 4.2.4)
+        self.h.mwrite(cq_base, &vec![0u8; entries as usize * 16]);
+        let mut s = Sqe::new(aop::CREATE_IOCQ, 0, 0);
+        s.prp1 = cq_base;
+        s.cdw10 = qid as u32 | (entries as u32 - 1) << 16;
+        s.cdw11 = 1 | (ien as u32) << 1 | (iv as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create I/O Completion Queue {qid} in the CMB: {:?}", e.status()));
+        }
+        let mut s = Sqe::new(aop::CREATE_IOSQ, 0, 0);
+        s.prp1 = sq_base;
+        s.cdw10 = qid as u32 | (entries as u32 - 1) << 16;
+        s.cdw11 = 1 | (qid as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create I/O Submission Queue {qid} in the CMB: {:?}", e.status()));
+        }
+        self.qs.push(Q { qid, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new(), iv, sq_pages: Vec::new(), cq_pages: Vec::new() });
+        self.stats.queues += 1;
+        Ok(())
+    }
+
+    /// Writes and Reads whose data buffers (and, for the three-page transfer, PRP List) are in the CMB, on queue index `qi`.
+    pub async fn cmb_traffic(&mut self, qi: usize) -> R<()> {
+        let lbs = 1usize << self.lbads;
+        let page = self.page as usize;
+        for (k, blocks) in [1usize, 2, 3 * page / lbs].into_iter().enumerate() {
+            let len = blocks * lbs;
+            let slba = 8 + 64 * k as u64;
+            let buf = self.cmb_alloc(len as u64, self.page);
+            let pattern: Vec<u8> = (0..len).map(|i| (i * 7 + k * 31 + 5) as u8).collect();
+            self.h.mwrite(buf, &pattern);
+            let mut s = Sqe::new(nop::WRITE, 0, 1);
+            s.cdw10 = slba as u32;
+            s.cdw12 = blocks as u32 - 1;
+            self.set_cmb_prp(&mut s, buf, len);
+            let e = self.cmd(qi, s).await?;
+            if e.status() != Status::SUCCESS {
+                return Err(format!("Write from the CMB ({len} bytes): {:?}", e.status()));
+            }
+            // clear the buffer, Read the blocks back into it and compare
+            self.h.mwrite(buf, &vec![0u8; len]);
+            let mut s = Sqe::new(nop::READ, 0, 1);
+            s.cdw10 = slba as u32;
+            s.cdw12 = blocks as u32 - 1;
+            self.set_cmb_prp(&mut s, buf, len);
+            let e = self.cmd(qi, s).await?;
+            if e.status() != Status::SUCCESS {
+                return Err(format!("Read into the CMB ({len} bytes): {:?}", e.status()));
+            }
+            self.h.sync_in(buf, len).await;
+            let got = self.h.mread(buf, len);
+            if got != pattern {
+                return Err(format!("Read into the CMB ({len} bytes at {buf:#x}): data differs from what was written"));
+            }
+            self.stats.cmb_cmds += 2;
+        }
+        Ok(())
+    }
+
+    /// PRP1 / PRP2 of `len` bytes at CMB address `buf`, the PRP List (when needed) in the CMB.
+    fn set_cmb_prp(&mut self, s: &mut Sqe, buf: u64, len: usize) {
+        s.prp1 = buf;
+        let page = self.page;
+        if len as u64 <= page {
+            return;
+        }
+        if len as u64 <= 2 * page {
+            s.prp2 = buf + page;
+            return;
+        }
+        let list = self.cmb_alloc(self.page, self.page);
+        let n = (len as u64).div_ceil(page) - 1;
+        let raw: Vec<u8> = (1..=n).flat_map(|i| (buf + i * page).to_le_bytes()).collect();
+        self.h.mwrite(list, &raw);
+        s.prp2 = list;
+    }
+
+    /// A command of a host memory queue whose PRP List is in the CMB: Invalid Use of Controller Memory Buffer (12h).
+    pub async fn cmb_list_negative(&mut self, qi: usize) -> R<()> {
+        let page = self.page as usize;
+        let len = 3 * page;
+        let host_buf = self.alloc(len as u64, self.page);
+        let list = self.cmb_alloc(self.page, self.page);
+        let raw: Vec<u8> = (1..3u64).flat_map(|i| (host_buf + i * self.page).to_le_bytes()).collect();
+        self.h.mwrite(list, &raw);
+        let mut s = Sqe::new(nop::READ, 0, 1);
+        s.cdw12 = (len / (1usize << self.lbads)) as u32 - 1;
+        s.prp1 = host_buf;
+        s.prp2 = list;
+        self.neg(DrvFault::CmbListInHostQueue, qi, s).await?;
+        Ok(())
+    }
+
+    /// Enable the PMR and wait for PMRSTS.NRDY to clear (a poll limit of twenty PMRCAP.PMRTO windows).
+    pub async fn pmr_enable(&mut self) -> R<()> {
+        let cap = self.r32(PMRCAP).await?;
+        let window = ((cap >> 16 & 0xff) as u64).max(1) * PMR_TO_UNIT_CLKS;
+        self.w32(PMRCTL, 1).await?;
+        let mut waited = 0;
+        loop {
+            let sts = self.r32(PMRSTS).await?;
+            if sts >> 8 & 1 == 0 {
+                return Ok(());
+            }
+            if waited > 20 * window {
+                return Err(format!("PMRSTS.NRDY stayed set for {waited} clocks"));
+            }
+            self.h.wait(16).await;
+            waited += 16;
+        }
+    }
+
+    pub async fn pmr_disable(&mut self) -> R<()> {
+        self.w32(PMRCTL, 0).await?;
+        self.h.wait(64).await;
+        let sts = self.r32(PMRSTS).await?;
+        if sts >> 8 & 1 == 0 {
+            return Err("PMRSTS.NRDY clear after PMRCTL.EN was cleared".into());
+        }
+        Ok(())
+    }
+
+    /// Write 16 dwords of pattern `tag` into the PMR (offset `base`), read PMRSTS (a write barrier), read the dwords back.
+    pub async fn pmr_write_and_check(&mut self, base: u64, tag: u32) -> R<()> {
+        for k in 0..16u64 {
+            self.w32(BAR2_BASE + base + 4 * k, tag ^ k as u32).await?;
+        }
+        let _ = self.r32(PMRSTS).await?;
+        self.pmr_check(base, tag).await
+    }
+
+    pub async fn pmr_check(&mut self, base: u64, tag: u32) -> R<()> {
+        for k in 0..16u64 {
+            let v = self.r32(BAR2_BASE + base + 4 * k).await?;
+            if v != tag ^ k as u32 {
+                return Err(format!("PMR offset {:#x} reads {v:#x}, expected {:#x}", base + 4 * k, tag ^ k as u32));
+            }
+        }
+        self.stats.pmr_checks += 1;
+        Ok(())
+    }
+
+    /// Mask the vector of queue index `qi`, complete one command on it, read the PBA, unmask the vector and let the message arrive.
+    pub async fn msix_mask_test(&mut self, qi: usize) -> R<()> {
+        let v = self.qs[qi].iv as u64;
+        let tbl = MSIX_TABLE + 16 * v + 12;
+        self.w32(tbl, 1).await?;
+        self.io_batch(qi, &[IoReq::new(IoKind::Read, 0, 1)]).await?;
+        self.h.wait(MSIX_SETTLE_CLKS).await; // a message still in flight over the link has arrived (or was never sent) before the PBA is read
+        let _pba = self.r32(MSIX_PBA + 4 * (v / 32)).await?;
+        self.w32(tbl, 0).await?;
+        self.h.wait(MSIX_SETTLE_CLKS).await;
+        self.stats.msix_masks += 1;
+        Ok(())
+    }
+
     /// Create an I/O Completion Queue and an I/O Submission Queue of `entries` entries with the same identifier.
     pub async fn create_io_pair(&mut self, qid: u16, entries: u16, iv: u16, ien: bool) -> R<()> {
         let cq_base = self.alloc(entries as u64 * 16, self.page);
@@ -152,7 +499,7 @@ impl<H: HostIf> NvmeDriver<H> {
         if e.status() != Status::SUCCESS {
             return Err(format!("Create I/O Submission Queue {qid}: {:?}", e.status()));
         }
-        self.qs.push(Q { qid, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new() });
+        self.qs.push(Q { qid, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new(), iv, sq_pages: Vec::new(), cq_pages: Vec::new() });
         self.stats.queues += 1;
         Ok(())
     }
@@ -197,6 +544,7 @@ impl<H: HostIf> NvmeDriver<H> {
         }
         self.stats.logs += 1;
         let e = self.cmd(0, s).await?;
+        self.h.sync_in(buf, bytes).await;
         let d = if e.status() == Status::SUCCESS { self.h.mread(buf, bytes) } else { Vec::new() };
         Ok((e, d))
     }
@@ -320,6 +668,7 @@ impl<H: HostIf> NvmeDriver<H> {
                 }
                 IoKind::Read => {
                     self.stats.reads += 1;
+                    self.h.sync_in(*buf, *len).await;
                     let got = self.h.mread(*buf, *len);
                     for i in 0..r.nlb as u64 {
                         let want = self.exp.blocks.get(&(r.slba + i)).cloned().unwrap_or_else(|| vec![0; lbs]);

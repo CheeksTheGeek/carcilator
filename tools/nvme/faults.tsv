@@ -131,3 +131,9 @@ model	VwcFlushBehaviorWrong	NVME-V43
 model	FnaBroadcastWrong	NVME-V44
 model	AvsccReserved	NVME-V45
 model	OacsFormatClear	NVME-V46
+model	PmrcapReserved	NVME-V47
+model	PmrcapBirWrong	NVME-V47
+model	PmrcapNoBarrier	NVME-V47
+model	PmrcapTuReserved	NVME-V47
+model	PmrebsReserved	NVME-V48
+model	PmrebsUnitReserved	NVME-V48

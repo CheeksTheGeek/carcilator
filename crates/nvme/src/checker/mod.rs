@@ -134,6 +134,8 @@ impl Rule {
             M::CmbIgnoresCmse => Rule::ReadData,
             M::PmrLostOnReset | M::PmrPowerLoss => Rule::PmrReadback,
             M::PmrReadyLate => Rule::PmrReady,
+            M::PmrcapReserved | M::PmrcapBirWrong | M::PmrcapNoBarrier | M::PmrcapTuReserved => Rule::PmrCapabilitiesDefined,
+            M::PmrebsReserved | M::PmrebsUnitReserved => Rule::PmrElasticityDefined,
             M::CntrlTypeNotReported => Rule::CntrlType,
             M::IndependentReserved => Rule::IdentifyIndependent,
             M::IndependentRejected | M::ChangedNsRejected => Rule::StatusForInvalid,
@@ -334,8 +336,9 @@ pub struct Checker {
     mx_reported: std::collections::HashSet<u16>,
     /// Controller Memory Buffer / Persistent Memory Region as the checker sees them: CMBMSC, PMRMSC, the CMBSZ / CMBLOC values read,
     /// PMRCTL.EN and the last NRDY read, the clock PMRCTL.EN was set at, and the dwords the host wrote to the CMB scratch area / PMR.
-    /// `pmr_bytes` is the BAR 2 size (set by whoever builds the checker).
+    /// `pmr_bytes` is the BAR 2 size and `pmr_bar` the BAR the host reached the PMR through (set by whoever builds the checker).
     pub pmr_bytes: u64,
+    pub pmr_bar: u8,
     cmbmsc: u64,
     pmrmsc: u64,
     cmbsz: u32,
@@ -343,7 +346,8 @@ pub struct Checker {
     pmr_en: bool,
     pmr_nrdy: Option<bool>,
     pmr_en_at: Option<u64>,
-    pmrto: u8,
+    /// The clocks PMRCAP promises for NRDY to change (`pmr_window_clks` of the last PMRCAP read).
+    pmr_window: u64,
     cmb_sh: BTreeMap<u64, u32>,
     pmr_sh: BTreeMap<u64, u32>,
     // negative mode
@@ -437,6 +441,7 @@ impl Checker {
             mx_unmask_at: HashMap::new(),
             mx_reported: std::collections::HashSet::new(),
             pmr_bytes: 0,
+            pmr_bar: 2,
             cmbmsc: 0,
             pmrmsc: 0,
             cmbsz: 0,
@@ -444,7 +449,7 @@ impl Checker {
             pmr_en: false,
             pmr_nrdy: None,
             pmr_en_at: None,
-            pmrto: 0,
+            pmr_window: 0,
             cmb_sh: BTreeMap::new(),
             pmr_sh: BTreeMap::new(),
             coal: 0,
@@ -541,12 +546,16 @@ impl Checker {
                     }
                 }
             }
-            PMRCAP => self.pmrto = (v >> 16) as u8,
+            PMRCAP => {
+                self.pmr_window = pmr_window_clks(v);
+                self.check_pmrcap(v);
+            }
+            PMREBS => self.check_pmrebs(v),
             PMRSTS => {
                 let nrdy = v >> 8 & 1 != 0;
                 self.pmr_nrdy = Some(nrdy);
                 if let Some(at) = self.pmr_en_at {
-                    let limit = self.pmrto as i64 * PMR_TO_UNIT_CLKS as i64 + lim("pmr_slack", 64);
+                    let limit = self.pmr_window as i64 + lim("pmr_slack", 64);
                     if !nrdy {
                         self.pmr_en_at = None;
                     } else if self.now as i64 - at as i64 > limit {
@@ -566,7 +575,7 @@ impl Checker {
                 self.pmr_access(o);
                 if let Some(&w) = self.pmr_sh.get(&o) {
                     if w != v && self.pmr_ready() {
-                        self.v(Rule::PmrReadback, format!("PMR offset {:#x} reads {v:#x}, the host wrote {w:#x}", o - BAR2_BASE));
+                        self.v(Rule::PmrReadback, format!("PMR offset {:#x} reads {v:#x}, the host wrote {w:#x}", o - bar2_base(self.pmr_bytes)));
                     }
                 }
             }
@@ -1605,7 +1614,50 @@ impl Checker {
     }
 
     fn pmr_win(&self, o: u64) -> bool {
-        o >= BAR2_BASE && o < BAR2_BASE + self.pmr_bytes
+        let base = bar2_base(self.pmr_bytes);
+        o >= base && o < base + self.pmr_bytes
+    }
+
+    /// NVME-V47: PMRCAP (Figure 58) as read.
+    fn check_pmrcap(&mut self, v: u32) {
+        let mut bad: Vec<String> = Vec::new();
+        for (lo, hi) in [(25, 31), (14, 15), (0, 2)] {
+            if v >> lo & ((1 << (hi - lo + 1)) - 1) != 0 {
+                bad.push(format!("reserved bits {hi}:{lo} are not 0"));
+            }
+        }
+        let tu = i64::from(v >> 8 & 3);
+        if tu > lim("pmrtu_max", 1) {
+            bad.push(format!("PMRTU {tu} is reserved"));
+        }
+        let bir = i64::from(v >> 5 & 7);
+        if bir < lim("pmr_bir_min", 2) || bir > lim("pmr_bir_max", 5) {
+            bad.push(format!("BIR {bir} is not 010b .. 101b"));
+        } else if bir != i64::from(self.pmr_bar) {
+            bad.push(format!("BIR {bir} is not the BAR {} the host used", self.pmr_bar));
+        }
+        let wbm = v >> 10 & 0xf;
+        if wbm == 0 {
+            bad.push("PMRWBM is 0 (at least one write barrier mechanism is required)".into());
+        } else if wbm & 0xc != 0 {
+            bad.push(format!("PMRWBM {wbm:#x} sets reserved bits 3:2"));
+        }
+        if v >> 24 & 1 == 0 && v & 0x18 != 0 {
+            bad.push("RDS / WDS are set while CMSS is clear".into());
+        }
+        for b in bad {
+            self.v(Rule::PmrCapabilitiesDefined, format!("PMRCAP {v:#x}: {b}"));
+        }
+    }
+
+    /// NVME-V48: PMREBS (Figure 61) as read.
+    fn check_pmrebs(&mut self, v: u32) {
+        if v >> 5 & 7 != 0 {
+            self.v(Rule::PmrElasticityDefined, format!("PMREBS {v:#x}: reserved bits 7:5 are not 0"));
+        }
+        if i64::from(v & 0xf) > lim("pmrszu_max", 3) {
+            self.v(Rule::PmrElasticityDefined, format!("PMREBS {v:#x}: PMRSZU {} is reserved", v & 0xf));
+        }
     }
 
     fn pmr_ready(&self) -> bool {
@@ -1614,7 +1666,7 @@ impl Checker {
 
     fn pmr_access(&mut self, o: u64) {
         if !self.pmr_ready() {
-            self.v(Rule::PmrAccessReady, format!("PMR offset {:#x} accessed while PMRCTL.EN is {} and NRDY {:?}", o - BAR2_BASE, u8::from(self.pmr_en), self.pmr_nrdy));
+            self.v(Rule::PmrAccessReady, format!("PMR offset {:#x} accessed while PMRCTL.EN is {} and NRDY {:?}", o - bar2_base(self.pmr_bytes), u8::from(self.pmr_en), self.pmr_nrdy));
         }
     }
 

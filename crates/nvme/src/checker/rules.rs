@@ -99,7 +99,7 @@ rule_enum! {
         MsixUnmask => ("NVME-I8", "Transport 1.4 3.5 (MSI-X Based Behavior); window defined here", "a held MSI-X message is sent when its vector is unmasked, within 2048 clocks (defined here)"),
         MsixProgrammed => ("NVME-I9", "Transport 1.4 3.5 (unique message data per vector); the ordering is defined here", "the MSI-X Table entry (address and data) of a vector is programmed before a Completion Queue that uses the vector is created"),
         PmrReadback => ("NVME-V16", "Base 2.4 Figure 58 (PMRWBM), 8.2.5; Figures 59, 60", "a read of a Persistent Memory Region location returns the data last written, also after a write barrier and a Controller Reset, a PMR disable and enable, or a power cycle"),
-        PmrReady => ("NVME-V17", "Base 2.4 Figure 58 (PMRTO, PMRTU), Figure 60 (NRDY)", "PMRSTS.NRDY clears within PMRCAP.PMRTO (500 ms units; 2048 clocks each, defined here) after PMRCTL.EN is set"),
+        PmrReady => ("NVME-V17", "Base 2.4 Figure 58 (PMRTO, PMRTU), Figure 60 (NRDY)", "PMRSTS.NRDY clears within PMRCAP.PMRTO units of PMRCAP.PMRTU after PMRCTL.EN is set (500 ms units are 2048 clocks each, defined here; a minute is 120 such units, defined here; the slack is 64 clocks, defined here)"),
         CmbRegisters => ("NVME-V18", "Base 2.4 Figure 52 (CMBMSC.CRE), 3.1.4.11, 3.1.4.12", "CMBLOC and CMBSZ read 0 while CMBMSC.CRE is 0"),
         CmbReadback => ("NVME-V19", "Base 2.4 8.2.1", "a read of the Controller Memory Buffer through its BAR returns the data the host last wrote there (the first 4 KiB scratch area, defined here)"),
         CmbBaseInvalid => ("NVME-V20", "Base 2.4 Figure 53 (CMBSTS.CBAI)", "CMBSTS.CBAI reads 1 when CMBMSC.CRE and CMSE are set and the controller base address is invalid, and 0 otherwise"),
@@ -139,5 +139,8 @@ rule_enum! {
         FormatAttributes => ("NVME-V44", "Base 2.4 Figure 338 (FNA); 5.2.11 (Format NVM)", "the reserved bits 7:4 of FNA are 0, FNA.FNVMBS is 0 exactly when Format NVM with NSID FFFFFFFFh succeeds and SENS and FNS are 0 when FNVMBS is 1"),
         IdentifyReserved => ("NVME-V45", "Base 2.4 Figure 338 (reserved bits and bytes, KAS, CQT, CCRL); 5.2.14.2.1", "the reserved bits and bytes of the Identify Controller data structure are 0, and the fields of capabilities this controller does not offer (Keep Alive, command quiesce, cross-controller reset: defined here) are 0"),
         OacsFormat => ("NVME-V46", "Base 2.4 Figure 338 (OACS, FNVMS bit 1); 5.2.11 (Format NVM)", "OACS.FNVMS is 1 exactly when Format NVM is supported (it completes successfully; with the bit clear it is rejected with Invalid Command Opcode)"),
+        // ---- V: Persistent Memory Region properties (Base 2.4 Figures 58, 61) -------------------------------------------------
+        PmrCapabilitiesDefined => ("NVME-V47", "Base 2.4 Figure 58 (PMRCAP: reserved bits, PMRTU, BIR, PMRWBM, CMSS, WDS, RDS)", "PMRCAP has its reserved bits 31:25, 15:14 and 2:0 clear, PMRTU is 00b or 01b, BIR is 010b to 101b and names the BAR the host used, PMRWBM is nonzero with bits 3:2 clear, and RDS and WDS are clear when CMSS is clear"),
+        PmrElasticityDefined => ("NVME-V48", "Base 2.4 Figure 61 (PMREBS: reserved bits 7:5, PMRSZU)", "PMREBS has its reserved bits 7:5 clear and PMRSZU is 0h to 3h (bytes, KiB, MiB, GiB)"),
     }
 }

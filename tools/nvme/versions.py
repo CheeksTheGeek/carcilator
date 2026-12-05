@@ -56,6 +56,8 @@ K = {
     'V44': ('Format NVM Attributes', ''),
     'V45': ('Identify Controller Data Structure', 'the reserved bits and bytes of Figure 338 (2.4)'),
     'V46': ('Optional Admin Command Support', ''),
+    'V47': ('Persistent Memory Region Capabilities', 'PMRCAP is new in 1.4; the PMRTU, BIR and PMRWBM layout of 1.4c is the one of 2.4'),
+    'V48': ('Persistent Memory Region Elasticity Buffer Size', 'PMREBS is new in 1.4'),
     'D1': ('Submission Queue y Tail Doorbell', ''), 'D2': ('Full Queue', ''), 'D3': ('Completion Queue y Head Doorbell', ''), 'D4': ('Empty Queue', ''),
     'D5': ('Submission Queue y Tail Doorbell', ''),
     'Q1': ('Command Identifier', ''), 'Q2': ('PSDT', 'PSDT 11b reserved; 10b / 01b select SGL from 1.1'), 'Q3': ('Create I/O Submission Queue', ''),

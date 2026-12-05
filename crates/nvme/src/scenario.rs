@@ -407,20 +407,34 @@ impl<H: HostIf> NvmeDriver<H> {
     /// Persistent Memory Region: access before enable (a defect), enable, write + barrier + readback, disable / enable, a data buffer.
     async fn pmr_session(&mut self) -> R<()> {
         if self.fault == F::PmrAccessEarly {
-            self.w32(BAR2_BASE, 0x1234_5678).await?;
+            self.w32(self.pmr_base(), 0x1234_5678).await?;
         }
+        // the size of the PMR is the size of BAR 2: every offset below lies inside it, down to a 4 KiB region
+        let size = self.pmr_bytes;
+        // the elasticity buffer size (PMREBS, checked by NVME-V48); the sustained write throughput is 0 (no information)
+        let _ = self.r32(PMREBS).await?;
         self.pmr_enable().await?;
         self.pmr_write_and_check(0, 0x9a00_0000).await?;
         self.pmr_write_and_check(0x100, 0x7700_0000).await?;
+        // the first and the last dword of the region
+        self.pmr_dword_check(0, 0x5a5a_0001).await?;
+        self.pmr_dword_check(size - 4, 0xa5a5_0002).await?;
         // disable / enable: the contents persist
         self.pmr_disable().await?;
         self.pmr_enable().await?;
-        self.pmr_check(0, 0x9a00_0000).await?;
-        // a data buffer in the PMR (PMRMSC: CBA, CMSE): Write host data to the namespace, Read it into the PMR, compare through BAR 2
+        self.pmr_check(0x100, 0x7700_0000).await?;
+        self.pmr_dword_read(0, 0x5a5a_0001).await?;
+        self.pmr_dword_read(size - 4, 0xa5a5_0002).await?;
+        self.pmr_write_and_check(0, 0x9a00_0000).await?;
+        // a data buffer in the PMR (PMRMSC: CBA, CMSE): Write host data to the namespace, Read it into the PMR, compare through BAR 2;
+        // two blocks at 4 KiB, or one block at 2 KiB in a small region, or none when the region is too small (the first 4 KiB and the last dword stay clear)
         self.w32(PMRMSCU, (PMR_CBA >> 32) as u32).await?;
         self.w32(PMRMSCL, PMR_CBA as u32 | 2).await?;
-        let blocks = 2usize;
         let lbs = 1usize << self.lbads;
+        let Some((blocks, boff)) = [(2usize, 0x1000u64), (1, 0x800)].into_iter().find(|&(b, o)| o + (b * lbs) as u64 <= size - 4) else {
+            // no data buffer fits: the power cycle part below still runs
+            return self.pmr_power_cycle_check().await;
+        };
         let pattern: Vec<u8> = (0..blocks * lbs).map(|i| (i * 13 + 7) as u8).collect();
         let host = self.alloc((blocks * lbs) as u64, self.page);
         self.h.mwrite(host, &pattern);
@@ -438,26 +452,32 @@ impl<H: HostIf> NvmeDriver<H> {
         let mut s = Sqe::new(nop::READ, 0, 1);
         s.cdw10 = 200;
         s.cdw12 = blocks as u32 - 1;
-        s.prp1 = PMR_CBA + 0x1000;
-        if (blocks * lbs) as u64 > self.page {
-            s.prp2 = PMR_CBA + 0x1000 + self.page;
+        s.prp1 = PMR_CBA + boff;
+        if boff % self.page + (blocks * lbs) as u64 > self.page {
+            s.prp2 = (PMR_CBA + boff) / self.page * self.page + self.page;
         }
         let e = self.cmd(1, s).await?;
         if e.status() != Status::SUCCESS {
             return Err(format!("Read into the PMR: {:?}", e.status()));
         }
         for (k, c) in pattern.chunks(4).enumerate() {
-            let v = self.r32(BAR2_BASE + 0x1000 + 4 * k as u64).await?;
+            let v = self.r32(self.pmr_base() + boff + 4 * k as u64).await?;
             if v != u32::from_le_bytes(c.try_into().unwrap()) {
                 return Err(format!("PMR data buffer dword {k} reads {v:#x}"));
             }
         }
         self.stats.pmr_checks += 1;
-        // a power cycle after the barrier: the PMR keeps its contents, the host re-enables it
+        self.pmr_power_cycle_check().await
+    }
+
+    /// A power cycle after a write barrier: the PMR keeps its contents, the host re-enables it.
+    async fn pmr_power_cycle_check(&mut self) -> R<()> {
+        let size = self.pmr_bytes;
         let _ = self.r32(PMRSTS).await?;
         self.h.hook(1, 1).await?;
         self.pmr_enable().await?;
         self.pmr_check(0x100, 0x7700_0000).await?;
+        self.pmr_dword_read(size - 4, 0xa5a5_0002).await?;
         Ok(())
     }
 

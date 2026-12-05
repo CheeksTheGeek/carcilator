@@ -418,10 +418,12 @@ impl<H: HostIf> NvmeDriver<H> {
         Ok(())
     }
 
-    /// Enable the PMR and wait for PMRSTS.NRDY to clear (a poll limit of twenty PMRCAP.PMRTO windows).
+    /// Enable the PMR and wait for PMRSTS.NRDY to clear (a poll limit of twenty PMRCAP windows, PMRTO times PMRTU; a poll every 16
+    /// clocks, or every 1/256 of the window when that is longer).
     pub async fn pmr_enable(&mut self) -> R<()> {
         let cap = self.r32(PMRCAP).await?;
-        let window = ((cap >> 16 & 0xff) as u64).max(1) * PMR_TO_UNIT_CLKS;
+        let window = pmr_window_clks(cap).max(PMR_TO_UNIT_CLKS);
+        let step = (window / 256).max(16);
         self.w32(PMRCTL, 1).await?;
         let mut waited = 0;
         loop {
@@ -432,8 +434,8 @@ impl<H: HostIf> NvmeDriver<H> {
             if waited > 20 * window {
                 return Err(format!("PMRSTS.NRDY stayed set for {waited} clocks"));
             }
-            self.h.wait(16).await;
-            waited += 16;
+            self.h.wait(step).await;
+            waited += step;
         }
     }
 
@@ -450,7 +452,7 @@ impl<H: HostIf> NvmeDriver<H> {
     /// Write 16 dwords of pattern `tag` into the PMR (offset `base`), read PMRSTS (a write barrier), read the dwords back.
     pub async fn pmr_write_and_check(&mut self, base: u64, tag: u32) -> R<()> {
         for k in 0..16u64 {
-            self.w32(BAR2_BASE + base + 4 * k, tag ^ k as u32).await?;
+            self.w32(self.pmr_base() + base + 4 * k, tag ^ k as u32).await?;
         }
         let _ = self.r32(PMRSTS).await?;
         self.pmr_check(base, tag).await
@@ -458,10 +460,27 @@ impl<H: HostIf> NvmeDriver<H> {
 
     pub async fn pmr_check(&mut self, base: u64, tag: u32) -> R<()> {
         for k in 0..16u64 {
-            let v = self.r32(BAR2_BASE + base + 4 * k).await?;
+            let v = self.r32(self.pmr_base() + base + 4 * k).await?;
             if v != tag ^ k as u32 {
                 return Err(format!("PMR offset {:#x} reads {v:#x}, expected {:#x}", base + 4 * k, tag ^ k as u32));
             }
+        }
+        self.stats.pmr_checks += 1;
+        Ok(())
+    }
+
+    /// Write the dword at PMR offset `off`, read PMRSTS (a write barrier) and read it back.
+    pub async fn pmr_dword_check(&mut self, off: u64, v: u32) -> R<()> {
+        self.w32(self.pmr_base() + off, v).await?;
+        let _ = self.r32(PMRSTS).await?;
+        self.pmr_dword_read(off, v).await
+    }
+
+    /// Read the dword at PMR offset `off`: it must be `v`.
+    pub async fn pmr_dword_read(&mut self, off: u64, v: u32) -> R<()> {
+        let got = self.r32(self.pmr_base() + off).await?;
+        if got != v {
+            return Err(format!("PMR offset {off:#x} reads {got:#x}, expected {v:#x}"));
         }
         self.stats.pmr_checks += 1;
         Ok(())

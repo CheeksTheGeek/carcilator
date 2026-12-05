@@ -32,7 +32,8 @@ USER_PORTS = [
     ('input', 'dm_ack', 1), ('input', 'dm_rdata', 128),
     ('output', 'irq', 1), ('input', 'irq_ack', 1),
 ]
-PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1, 'MSIX': 0, 'NVEC': 4, 'CMB_KIB': 0, 'PMR_KIB': 0, 'CMB_FLAGS': 31}
+PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1, 'MSIX': 0, 'NVEC': 4, 'CMB_KIB': 0, 'PMR_KIB': 0, 'CMB_FLAGS': 31,
+          'PMR_TO': 1, 'PMR_TU': 0, 'PMR_READY_CLKS': 8, 'PMR_EBS_BASE': 4, 'PMR_EBS_UNIT': 1}
 
 
 def decl(d, w, n):

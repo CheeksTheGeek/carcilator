@@ -174,6 +174,11 @@ impl Foreign for NvmeUser {
             cmb_kib: init.param_int("CMB_KIB").unwrap_or(0) as u32,
             cmb_flags: init.param_int("CMB_FLAGS").unwrap_or(31) as u32,
             pmr_kib: init.param_int("PMR_KIB").unwrap_or(0) as u32,
+            pmr_to: init.param_int("PMR_TO").unwrap_or(d.pmr_to as i64) as u8,
+            pmr_tu: init.param_int("PMR_TU").unwrap_or(d.pmr_tu as i64) as u8,
+            pmr_ready_clks: init.param_int("PMR_READY_CLKS").unwrap_or(d.pmr_ready_clks as i64) as u64,
+            pmr_ebs_base: init.param_int("PMR_EBS_BASE").unwrap_or(d.pmr_ebs_base as i64) as u32,
+            pmr_ebs_unit: init.param_int("PMR_EBS_UNIT").unwrap_or(d.pmr_ebs_unit as i64) as u8,
             ..d
         };
         let mut ctrl = Ctrl::new(cfg);

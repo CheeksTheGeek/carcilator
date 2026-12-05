@@ -127,3 +127,5 @@ citation" is the Source the rule carried in round 1, in the numbering of Base 2.
 | NVME-V44 | FormatAttributes | 1.0e | 2.4 |  |  |
 | NVME-V45 | IdentifyReserved | 1.0e | 2.4 |  | the reserved bits and bytes of Figure 338 (2.4) |
 | NVME-V46 | OacsFormat | 1.0e | 2.4 |  |  |
+| NVME-V47 | PmrCapabilitiesDefined | 1.4c | 2.4 |  | PMRCAP is new in 1.4; the PMRTU, BIR and PMRWBM layout of 1.4c is the one of 2.4 |
+| NVME-V48 | PmrElasticityDefined | 1.4c | 2.4 |  | PMREBS is new in 1.4 |

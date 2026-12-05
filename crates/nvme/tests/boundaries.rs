@@ -636,14 +636,41 @@ fn the_cmb_scratch_area_reads_back_what_was_written() {
     assert!(!ids(&c).contains(&"NVME-V19"));
 }
 
-/// A checker that enabled the PMR at clock `t_en` and read NRDY = 0 (ready) when `ready_at` is `Some`.
-fn pmr_checker(t_en: u64) -> Checker {
+/// A legal PMRCAP (Figure 58): CMSS, PMRTO `to`, PMRWBM = CMR | CPMTSTSR, PMRTU `tu`, BIR 2, WDS, RDS.
+fn pmrcap(to: u32, tu: u32) -> u32 {
+    1 << 24 | to << 16 | 3 << 10 | tu << 8 | 2 << 5 | 1 << 4 | 1 << 3
+}
+
+/// A checker that read PMRCAP (`cap`) of a PMR of `bytes` in BAR `bar`, enabled the PMR at clock `t_en` and has not read NRDY.
+fn pmr_checker_with(cap: u32, bytes: u64, t_en: u64) -> Checker {
     let mut c = Checker::new();
-    c.pmr_bytes = 64 * 1024;
-    c.rd(PMRCAP, 1 << 16);
+    c.pmr_bytes = bytes;
+    c.rd(PMRCAP, cap);
     at(&mut c, t_en);
     c.wr(PMRCTL, 1);
     c
+}
+
+/// A checker that enabled the PMR (64 KiB, PMRTO = 1 of 500 ms) at clock `t_en`.
+fn pmr_checker(t_en: u64) -> Checker {
+    pmr_checker_with(pmrcap(1, 0), 64 * 1024, t_en)
+}
+
+/// The rules a PMRCAP read of `v` raises when the host reached the PMR through BAR `bar`.
+fn pmrcap_ids(v: u32, bar: u8) -> Vec<&'static str> {
+    let mut c = Checker::new();
+    c.pmr_bytes = 64 * 1024;
+    c.pmr_bar = bar;
+    c.rd(PMRCAP, v);
+    ids(&c)
+}
+
+/// The rules a PMREBS read of `v` raises.
+fn pmrebs_ids(v: u32) -> Vec<&'static str> {
+    let mut c = Checker::new();
+    c.pmr_bytes = 64 * 1024;
+    c.rd(PMREBS, v);
+    ids(&c)
 }
 
 #[test]
@@ -657,6 +684,110 @@ fn nrdy_may_stay_set_for_pmrto_units_plus_the_slack() {
         if bad {
             assert_eq!(c.viol[0].t, (1000 + dt) * c.ps_per_clock);
         }
+    }
+}
+
+/// NRDY read `dt` clocks after PMRCTL.EN was set, with PMRCAP of PMRTO `to` and PMRTU `tu`: is NVME-V17 raised, and when (picoseconds)?
+fn nrdy_read_after(to: u32, tu: u32, dt: u64) -> (bool, Option<u64>) {
+    let mut c = pmr_checker_with(pmrcap(to, tu), 64 * 1024, 1000);
+    at(&mut c, 1000 + dt);
+    c.rd(PMRSTS, 1 << 8);
+    let v = c.viol.iter().find(|v| v.rule == Rule::PmrReady).map(|v| v.t);
+    (v.is_some(), v)
+}
+
+#[test]
+fn the_nrdy_window_is_pmrto_units_of_pmrtu_to_the_picosecond() {
+    // (PMRTO, PMRTU, window in clocks): 500 ms units are 2048 clocks, a minute is 120 of them; the slack is 64 clocks; ps_per_clock is 4000
+    let cases = [
+        (1u32, 0u32, 2048u64),
+        (2, 0, 2 * 2048),
+        (255, 0, 255 * 2048),
+        (1, 1, 120 * 2048),
+        (2, 1, 2 * 120 * 2048),
+        (255, 1, 255 * 120 * 2048),
+        // a reserved PMRTU counts as 500 ms (NVME-V47 reports the value)
+        (3, 2, 3 * 2048),
+        (3, 3, 3 * 2048),
+    ];
+    for (to, tu, window) in cases {
+        let (late, _) = nrdy_read_after(to, tu, window + 64);
+        assert!(!late, "PMRTO {to} PMRTU {tu}: NRDY read at the limit {} is legal", window + 64);
+        let (late, t) = nrdy_read_after(to, tu, window + 65);
+        assert!(late, "PMRTO {to} PMRTU {tu}: NRDY still set one clock past the limit {}", window + 64);
+        assert_eq!(t, Some((1000 + window + 65) * 4000), "PMRTO {to} PMRTU {tu}: the report is stamped with the clock of the read, to the picosecond");
+        // NRDY already clear at the limit: legal at any time
+        let mut c = pmr_checker_with(pmrcap(to, tu), 64 * 1024, 1000);
+        at(&mut c, 1000 + window + 1000);
+        c.rd(PMRSTS, 0);
+        assert!(!ids(&c).contains(&"NVME-V17"), "PMRTO {to} PMRTU {tu}: NRDY clear late is no late NRDY");
+    }
+}
+
+#[test]
+fn pmrcap_names_each_reserved_bit_and_accepts_every_timeout() {
+    assert_eq!(pmrcap_ids(pmrcap(1, 0), 2), Vec::<&str>::new());
+    // reserved bits 31:25, 15:14, 2:0: every one is reported on its own, no other bit is
+    for bit in (25..=31).chain(14..=15).chain(0..=2) {
+        assert_eq!(pmrcap_ids(pmrcap(1, 0) | 1 << bit, 2), vec!["NVME-V47"], "reserved bit {bit}");
+    }
+    // every other bit of the register is defined: PMRTO takes every value (a PMR may promise any timeout), CMSS / WDS / RDS together
+    for to in 0..=255u32 {
+        assert_eq!(pmrcap_ids(pmrcap(to, 0), 2), Vec::<&str>::new(), "PMRTO {to}");
+        assert_eq!(pmrcap_ids(pmrcap(to, 1), 2), Vec::<&str>::new(), "PMRTO {to} in minutes");
+    }
+}
+
+#[test]
+fn pmrtu_is_500_ms_or_minutes() {
+    for (tu, bad) in [(0u32, false), (1, false), (2, true), (3, true)] {
+        assert_eq!(pmrcap_ids(pmrcap(1, tu), 2), if bad { vec!["NVME-V47"] } else { vec![] }, "PMRTU {tu}");
+    }
+}
+
+#[test]
+fn bir_is_one_of_the_four_valid_bars_and_names_the_bar_the_host_used() {
+    let with_bir = |bir: u32| pmrcap(1, 0) & !(7 << 5) | bir << 5;
+    for bar in 0..=7u8 {
+        for bir in 0..=7u32 {
+            let valid = (2..=5).contains(&bir);
+            let want = if valid && u32::from(bar) == bir { vec![] } else { vec!["NVME-V47"] };
+            assert_eq!(pmrcap_ids(with_bir(bir), bar), want, "BIR {bir}, host used BAR {bar}");
+        }
+    }
+}
+
+#[test]
+fn pmrwbm_has_one_mechanism_and_no_reserved_bits() {
+    for wbm in 0..16u32 {
+        let v = pmrcap(1, 0) & !(15 << 10) | wbm << 10;
+        let bad = wbm == 0 || wbm & 0xc != 0;
+        assert_eq!(pmrcap_ids(v, 2), if bad { vec!["NVME-V47"] } else { vec![] }, "PMRWBM {wbm:#x}");
+    }
+}
+
+#[test]
+fn rds_and_wds_need_the_controller_memory_space() {
+    for cmss in 0..2u32 {
+        for (wds, rds) in [(0u32, 0u32), (1, 0), (0, 1), (1, 1)] {
+            let v = pmrcap(1, 0) & !(1 << 24 | 3 << 3) | cmss << 24 | wds << 4 | rds << 3;
+            let bad = cmss == 0 && (wds | rds) != 0;
+            assert_eq!(pmrcap_ids(v, 2), if bad { vec!["NVME-V47"] } else { vec![] }, "CMSS {cmss} WDS {wds} RDS {rds}");
+        }
+    }
+}
+
+#[test]
+fn pmrebs_reserved_bits_and_units() {
+    // PMRWBZ takes every value, PMRRBB (bit 4) either, PMRSZU 0 .. 3 (bytes, KiB, MiB, GiB); 4h to Fh and bits 7:5 are reserved
+    assert_eq!(pmrebs_ids(0), Vec::<&str>::new(), "no information");
+    assert_eq!(pmrebs_ids(0xff_ffff << 8 | 3), Vec::<&str>::new(), "the largest value");
+    assert_eq!(pmrebs_ids(4 << 8 | 1 | 1 << 4), Vec::<&str>::new(), "read bypass behaviour");
+    for szu in 0..16u32 {
+        assert_eq!(pmrebs_ids(4 << 8 | szu), if szu > 3 { vec!["NVME-V48"] } else { vec![] }, "PMRSZU {szu}");
+    }
+    for bit in 5..=7 {
+        assert_eq!(pmrebs_ids(4 << 8 | 1 | 1 << bit), vec!["NVME-V48"], "reserved bit {bit}");
     }
 }
 
@@ -678,6 +809,41 @@ fn pmr_memory_is_accessed_only_when_enabled_and_ready() {
     c.wr(PMRCTL, 0);
     c.wr(BAR2_BASE, 1);
     assert!(ids(&c).contains(&"NVME-R14"), "after PMRCTL.EN is cleared");
+}
+
+#[test]
+fn the_pmr_window_is_exactly_the_bar_at_every_size() {
+    // (size in KiB, offset BAR 2 starts at on the register bus): the base is 1 MiB up to 1 MiB, then the size (the bridge aligns BAR 2)
+    for (kib, base) in [(4u64, 0x10_0000u64), (8, 0x10_0000), (64, 0x10_0000), (512, 0x10_0000), (1024, 0x10_0000), (2048, 0x20_0000), (4096, 0x40_0000), (8192, 0x80_0000)] {
+        let bytes = kib * 1024;
+        assert_eq!(bar2_base(bytes), base, "{kib} KiB");
+        assert!(base + bytes <= 0x100_0000, "{kib} KiB fits the 24-bit register bus");
+        let raised = |off: u64, ready: bool| {
+            let mut c = pmr_checker_with(pmrcap(1, 0), bytes, 0);
+            if ready {
+                c.rd(PMRSTS, 0);
+            }
+            c.wr(off, 1);
+            ids(&c).contains(&"NVME-R14")
+        };
+        // not ready: an access inside the region is NVME-R14, one outside is not
+        assert!(!raised(base - 4, false), "{kib} KiB: the dword before BAR 2");
+        assert!(raised(base, false), "{kib} KiB: the first dword");
+        assert!(raised(base + bytes - 4, false), "{kib} KiB: the last dword");
+        assert!(!raised(base + bytes, false), "{kib} KiB: the dword after BAR 2");
+        // ready: nothing is raised anywhere in the region
+        assert!(!raised(base, true) && !raised(base + bytes - 4, true), "{kib} KiB: ready");
+        // the readback of the first and the last dword
+        for off in [base, base + bytes - 4] {
+            for (v, bad) in [(9u32, false), (8, true)] {
+                let mut c = pmr_checker_with(pmrcap(1, 0), bytes, 0);
+                c.rd(PMRSTS, 0);
+                c.wr(off, 9);
+                c.rd(off, v);
+                assert_eq!(ids(&c).contains(&"NVME-V16"), bad, "{kib} KiB offset {off:#x} reads {v}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -24,13 +24,16 @@ SUMMARY="$OUT_ROOT/summary.txt"
 : > "$SUMMARY"
 
 # name | build arguments (model: MSI, one vector; msix: the controller keeps an MSI-X table of 4 vectors; nc: CAP.CQR = 0 and MQES 511 for
-# non-contiguous queues; cmb: Controller Memory Buffer in BAR 0 and Persistent Memory Region in BAR 2; cmbnocq: a CMB without CQ support)
+# non-contiguous queues; cmb: Controller Memory Buffer in BAR 0 and Persistent Memory Region in BAR 2; cmbnocq: a CMB without CQ support;
+# pmr4k: the smallest PMR, 4 KiB; pmr8m: the largest, 8 MiB, with PMRCAP.PMRTO 255)
 CONFIGS=(
   "model|--user model"
   "msix|--user model --msix"
   "nc|--user model --param CQR=0 --param MQES=511"
   "cmb|--user model --cmb"
   "cmbnocq|--user model --cmb --param CMB_FLAGS=29"
+  "pmr4k|--user model --pmr-kib 4"
+  "pmr8m|--user model --pmr-kib 8192 --pmr-to 255"
   "ref|--user ref"
 )
 
@@ -47,10 +50,14 @@ for s in $(seq 1 "$SEEDS"); do
   RUNS+=("msix|PASS|+NVME_MSIX +NVME_SEED=$s|$CNT,msix_masks")
   RUNS+=("nc|PASS|+NVME_NC +NVME_SEED=$s|$CNT,nc_queues")
   RUNS+=("cmb|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
+  RUNS+=("pmr4k|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
+  RUNS+=("pmr8m|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
 done
 RUNS+=("msix|PASS|+NVME_MSIX +NVME_IRQ +NVME_SEED=3|$CNT,msix_masks,irqs")
 RUNS+=("nc|PASS|+NVME_NC +NVME_IRQ +NVME_SEED=3|$CNT,nc_queues,irqs")
 RUNS+=("cmb|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
+RUNS+=("pmr4k|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
+RUNS+=("pmr8m|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
 SIMONLY=$(grep -v '^#' "$HERE/tools/nvme/sim_only.tsv" | cut -f1 | tr '\n' ' ')
 n=0
 while IFS=$'\t' read -r kind name rule; do

@@ -17,6 +17,8 @@ pub mod cec;
 pub mod checker;
 pub mod ddc;
 pub mod deepcolor;
+pub mod earc;
+pub mod earc_rules;
 pub mod edid;
 pub mod ext;
 pub mod hf_vsdb;

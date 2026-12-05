@@ -8,8 +8,8 @@ Rule catalogue = the enums (`crates/hdmi/src/ext/rules.rs`, later `earc_rules.rs
 | step | status |
 |------|--------|
 | 1-3 ALLM / EMP / VRR models, rules (HDMI21-L1..4, M1..15, V1..19), tests (tests/ext_neg.rs) | DONE (commit "ext: ...") |
-| 1-3 eARC common-mode (CMDC) | TODO |
-| 1-3 eARC differential (DMAC), CDS, channel status | TODO |
+| 1-3 eARC common-mode (CMDC): earc.rs, earc/nodes.rs, earc/cds.rs, HDMI21-A1..A37 (A6 unused: the RX timeout is not observable, see README-ext), tests/earc_neg.rs | DONE |
+| 1-3 eARC differential (DMAC), channel status, ECC, U-bits: earc/dmac.rs, HDMI21-A38..A50, tests/dmac_neg.rs | DONE |
 | 4 SV + Carcilator E2E (ext) | TODO |
 | 4 SV + Carcilator E2E (earc) | TODO |
 | 5 mutation (tools/hdmi2/mutate.sh) | TODO |

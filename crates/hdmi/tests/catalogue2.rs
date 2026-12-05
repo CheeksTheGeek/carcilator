@@ -24,6 +24,8 @@ fn sets() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         // (title, intro, rows!(Enum)),   one line per slice enum
         ("ALLM / HF-VSIF (HDMI21-L)", "Auto Low-Latency Mode and the HDMI Forum Vendor Specific InfoFrame (2.1 only).", rows!(hdmi::ext::rules::AllmRule)),
         ("Extended Metadata Packet transport (HDMI21-M)", "EMP framing, data set fields, MTW / FAPA transport (2.1 only).", rows!(hdmi::ext::rules::EmpRule)),
+        ("eARC Common Mode Data Channel (HDMI21-A1..A37)", "eARC discovery, heartbeat, transactions, registers and the Capabilities Data Structure (2.1 only).", rows!(hdmi::earc_rules::EarcRule)),
+        ("eARC Differential Mode Audio Channel (HDMI21-A38..A50)", "eARC audio transport: falling-edge-modulated biphase-mark, IEC 60958 framing, channel status, ECC and U-bit messages (2.1 only).", rows!(hdmi::earc_rules::DmacRule)),
         ("VRR / FVA / Video Timing EMP (HDMI21-V)", "Variable Refresh Rate, Fast Vactive and the Video Timing data set (2.1 only).", rows!(hdmi::ext::rules::VrrRule)),
     ]
 }

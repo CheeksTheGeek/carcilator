@@ -5,6 +5,8 @@
 * **SDR** (all six timing modes, common and device rules): model, checker, host with per-gap knobs, 39 rules with negative / at-limit / ps-exact
   cases (`tests/sdr_rules.rs`), four-state / level rules (`tests/sdr_extra.rs`), functional tests, rule catalogue gate, mutation, SV reference
   host (`rtl/onfi_ref`) end to end under Carcilator with `ONLY:<rule>` fault runs, 20-seed sweep, version history.
+* **Rust-only closing work (this lane, 2026-12)**: maximum side of tDQSH / tDQSL (abs) and tRP / tREH (abs) with training in NV-DDR3 modes 20..22 (checker_ddr.rs
+  `chk_max`, `Host::nv_clk_max` knob in host_ddr.rs, `ddr3_pulse_maximum_ps_exact`); mutation survivors 16 -> 8 (all equivalent); NV-DDR latency rules ps-exact; DDR2/3 history 3.2..5.0.
 * **NV-DDR2 / NV-DDR3** (`ddr.rs`, `checker_ddr.rs`, `host_ddr.rs`): functional tests (`tests/ddr2_func.rs`, 4 tests, none ignored), rule tests
   ONFI-D1..D9, V8, V9 and the RE_n pulse rules in NV-DDR2 modes 0..10 and NV-DDR3 modes 11..22, limit-1 / limit / limit+1 ps (`tests/ddr2_rules.rs`).
 * **NV-DDR** (`nvddr.rs`, `checker_nvddr.rs`, `host_nvddr.rs`): device, 16 new rules (ONFI-N1..N12, V10..V13), CLK-generating host, functional
@@ -16,13 +18,10 @@
    `ONLY:<rule>` fault runs (host faults 30..37 = ONFI-D2..D9, device faults tdqsd / tdqsre). Not done: an NV-DDR (CLK, W/R_n) driver in the SV host
    (needs a CLK generator, CLE / ALE / W/R_n sampled on CLK edges, DQS bursts: the Rust host `host_nvddr.rs` is the template), NV-DDR3 modes 1..10
    and 13..22 end to end, an ONFI-D1 (tDSC) host fault, device faults for ONFI-V10..V13 in the SV runs (`fault_of` knows them already).
-2. NV-DDR rules whose rule test is not ps-exact or not present (see `tests/nvddr_rules.rs`): tCAD(f) in modes 0, 1, 3, 5 (no clock period inside the
-   mode's window puts the 25 ns limit on a whole number of cycles), tRHW in mode 0 (tCKWR governs), tWW / tITC / tRR / tCCS / tCS3 in NV-DDR (the
-   same code as in SDR, anchored on asynchronous events: not landed on a clock edge). tCKWR is judged in whole clocks.
+2. NV-DDR ps-exact coverage (`tests/nvddr_rules.rs`, `README.md` section "NV-DDR latency rules"): tWW, tITC, tRR, tCCS, tCS3 are now ps-exact in all six
+   modes; tCAD(f) modes 0, 1, 3, 5, tCAD(s) mode 0 and tRHW mode 0 are provably not landable (cited arithmetic in the README), tCKWR is judged in whole clocks.
 3. NV-DDR3 modes 13..22 have tables but only the training windows for data input (no tDS / tDH): the rule tests run them for the rules that apply (period, pulse, preamble, RE_n rules), not for DQ setup / hold.
-3b. Max sides of the NV-DDR3 mode 20..22 pulse limits (tDQSH / tDQSL (abs), tRP / tREH (abs) with training: 0.545) are not checked (mutation survivors in `mutation-report.md`).
-4. Version history of NV-DDR2/3 tables: only 5.1 and 5.2 could be parsed with the gen_tables anchors (`docs/ref/onfi/history-ddr.md` lists the
-   unreadable revisions); NV-DDR history covers 3.2 .. 5.2.
+4. Version history: `history-ddr.md` now covers NV-DDR2/3 in every revision 3.2 .. 5.2 (caption-delimited reader in `tools/onfi/history.py`; 5.1 / 5.2 keep the anchored reader; the two agree except 21 tDIVW / tDIPW cells split by a caption).
 5. `tools/onfi/test.sh` does not run the Carcilator clippy of `crates/onfi-carc` in CI form (run it by hand: it needs the generated Cargo.toml).
 
 ## Hazards learnt
@@ -43,3 +42,11 @@
   The sweep ran as separate shards (shard logs under `/mnt/bulk/carc-scratch-models/flash-onfi/{s1..s8,t11,t12,u8,v}`), not as the single pass the
   task asked for. Earlier shard runs on SV hosts that still had the capture / DQS-idle bugs (fixed in the final host) were discarded and rerun.
 * Not run end to end: NV-DDR (no SV driver), NV-DDR3 modes 1..10 / 13..22, ONFI-D1, V10..V13 fault runs.
+
+## For the SV / E2E agent (what the Rust changes mean for rtl/onfi_ref)
+* ONFI-D2 / ONFI-D3 (tDQSH / tDQSL abs) and ONFI-S10 / ONFI-S11-style RE_n pulse rules in NV-DDR3 modes 20..22 now also reject pulses LONGER than 0.545 of the
+  average period (0.455 .. 0.545). An SV host in modes 20..22 must toggle DQS / RE_n with 50 % duty (it does if it uses a half-period); the RE_n read preamble (first low
+  pulse) is excluded from the maximum.
+* NV-DDR host (`host_nvddr.rs`) changes a Carcilator-side NV-DDR driver would mirror: a data-input burst after a deselect lowers CE_n tCS3 (> 1 us deselect) / tCS before its first
+  CLK edge; a read data output may start before R/B_n rises (W/R_n falls tWRCK before the data edge, which is >= tRR after R/B_n rises).
+* Still not run end to end (unchanged): NV-DDR (no SV driver), NV-DDR3 modes 1..10 and 13..22, ONFI-D1, V10..V13 fault runs. `tools/onfi/run_all.sh` and `rtl/` were not touched.

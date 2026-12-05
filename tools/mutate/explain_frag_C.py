@@ -119,6 +119,8 @@ e(F, q("let n = if kind.single_beat() { 1 } else if kind.is_write() { 0 } else {
 e(F, q("bar_fault: 0 }, w.clone()))"), "EQUIV",
   "`LiteCfg::bar_fault` is read only in `start_barrier` (1216, 1221), which runs only if `barrier_pct > 0` (1205); `AceBench::new` builds `barrier_pct: 0` and the only function that changes `barrier_pct` of a built bench, `with_barriers`, assigns `bar_fault` together with it (2346-2347); the lite `cfg` is private", r"lit:0->1@215", 2299)
 
+e(F, q("c.snoop_filter = true;"), "EQUIV",
+  "`AceCfg::new` (ace.rs 485) already builds `snoop_filter: true` and `c` is not touched between its construction (2184) and this line", r"delete:delete", 2185)
 e(F, q("m.arsnoop = sn;"), "EQUIV",
   "the ACE-Lite manager's read is always `Kind::ReadOnce` (issue, 1307 / 1309) and `encode_read(ReadOnce)` is `(false, 0)` (ace.rs 370): `sn` is 0, the value `m.arsnoop` has in the fresh `AceM::default()` (1230)", r"delete:delete", 1243)
 for ln, txt in [(1272, "m.araddr = 0;"), (1273, "m.arlen = 0;"), (1278, "m.arsnoop = 0;"), (1284, "m.awaddr = 0;"), (1285, "m.awlen = 0;"), (1290, "m.awsnoop = 0;")]:

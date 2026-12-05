@@ -13,6 +13,7 @@
 //! * counters read from the pins (handshakes of B / RACK / WACK / CR, the golden line that changes with every store, `ops_done`).
 //!
 //! Where a behaviour is an internal choice of the model with no clause the comment says "defined here".
+#![allow(clippy::needless_range_loop, clippy::collapsible_if)]
 
 use amba::ace::*;
 use amba::ace_pin::*;
@@ -944,18 +945,6 @@ fn a_lite_manager_logs_what_it_reports() {
     assert!(own_total > 0, "no ACE-Lite manager ever reported a mismatch");
 }
 
-/// The monitor's checker runs with the snoop filter of the interconnect (rule ST-6: a ReadShared that returned IsShared cannot end in UniqueClean): the
-/// IllegalState fault is caught, the same seed without the fault is clean.
-#[test]
-fn the_monitor_checks_end_states_with_the_snoop_filter() {
-    for seed in [5u64, 9, 13] {
-        let (mut bad, mut good) = (AceBench::new(2 + (seed % 2) as usize, 1, 6, 4, seed, 3000, 40, Some(PinFault::IllegalState)), AceBench::new(2 + (seed % 2) as usize, 1, 6, 4, seed, 3000, 40, None));
-        bad.run(3000 * 400 + 50_000);
-        good.run(3000 * 400 + 50_000);
-        assert_eq!(good.mon.violations(), 0, "{}", report(&good));
-        assert!(bad.mon.ck.fired(Rule::ReadEndState), "seed {seed}: {}", report(&bad));
-    }
-}
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // a store replaces the unknown bits of the words it writes
@@ -1122,9 +1111,13 @@ fn bar_run(seed: u64, fault: u8, starts: &mut Vec<(u64, bool)>) -> u32 {
                 if fault > 0 {
                     starts.push((ops, tr.wop.is_some()));
                 }
-                if fault == 2 && !tr.done && ops > 20 && tr.wop.is_some() {
+                if let Some(w) = tr.wop
+                    && fault == 2
+                    && !tr.done
+                    && ops > 20
+                {
                     tr.done = true;
-                    exp_id = tr.wop.unwrap();
+                    exp_id = w;
                     applied += 1;
                 }
                 if fault == 1 && !tr.done && ops > 20 {

@@ -69,4 +69,17 @@ The sink capabilities are the lead's `hdmi::hf_vsdb::HfVsdb`; HF-VSDB framing an
 * eARC: all electrical parameters (Tables 9-20, 9-21, 9-30: voltages, rise / fall times, jitter, eye), HEC / H14b ARC interplay, content protection, audio latency adjustment
   accuracy of the RX (TERX_LAT_ADJ), the rule that a TX only sends audio the Capabilities Data Structure allows, Compressed Layout B zero padding, channel status sample-rate
   bits and the Table 9-28 InfoFrame bytes, ACP / ISRC packet content inside the U-bit messages, and the A32 side channel (`note_cap_update` / `note_latency_update`) has no RTL source.
-* End-to-end fault runs exist for the rules the reference RTL can inject; the rest are covered by the unit negatives and at-limit tests (listed in the report).
+* End-to-end fault runs exist for the rules the reference RTL can inject; the rest are covered by the unit negatives and at-limit tests (see the next section).
+
+## End-to-end (Carcilator) coverage
+
+`tools/hdmi2/run_all.sh ext earc_cm dmac` (one build per bench, scenarios and sink capabilities by plusarg; `EARC_SHARD=i/n` splits the long eARC runs over several instances sharing one
+build). Final runs: `ext` 37 of 37 runs match their expectation, `dmac` 17 of 17, `earc_cm` 23 of 23 (a fault run expects the `HDMI RULES` line to be exactly the injected rule; every PASS run
+has positive counters and an empty rule line). Every testbench takes `+SEED=n`; the PASS line carries a stream hash that differs between seeds (ext seeds 1 / 2: `7a55feccf0538beb` /
+`ff6ba1fb7bcd562e`; dmac `a9e26fa706698cce` / `f5d80760f784780e`; eARC `36ee278f331428df` / `33a79871e7dc7233`).
+
+* Rules with an RTL fault run: `L1 L2 L3 L4`, `M1 M2 M3 M4 M5 M7 M9 M10 M11 M12 M14 M15`, `V1 V2 V6 V7 V8 V9 V10 V12 V13 V14 V18 V19`, `A1 A2 A4 A5 A8 A13 A14 A15 A16 A17 A18 A19 A20 A22 A23 A24 A25
+  A27 A35 A36 A37`, `A38 .. A50`.
+* Unit negatives, at-limit and picosecond tests only (the reference RTL has no such defect): `M6 M8 M13`, `V3 V4 V5 V11 V15 V16 V17`, `A3 A7 A9 A10 A11 A12 A21 A26 A28 A29 A30 A31 A32
+  A33 A34` (A3 and A7 are ps-exact in `earc_neg.rs`; the 12-interval run needs a TX that never answers, which the Rust TX model does only through `HEARTBEATS=0` in the unit bench).
+* The eARC reference RTL is the RX; the TX in the end-to-end bench is the Rust node (`EarcTx`), the audio source in the DMAC bench is `dmac_src.sv`. There is no reference RTL for the eARC TX.

@@ -234,11 +234,13 @@ pub struct Drv<E: HostEnv> {
     pub cst: u8,
     /// 1 ms supply ramps (the Carcilator runs; the ramp rules use the specification times)
     pub fast_power: bool,
+    /// EHS to put into the next COMMAND UPIU (an Advanced RPMB request, JESD220 12.4.5)
+    pub ehs: Option<Vec<u8>>,
 }
 
 impl<E: HostEnv> Drv<E> {
     pub fn new(e: E, seed: u64) -> Drv<E> {
-        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0, fast_power: false }
+        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0, fast_power: false, ehs: None }
     }
 
     pub fn rnd(&mut self) -> u64 {
@@ -630,6 +632,10 @@ impl<E: HostEnv> Drv<E> {
             _ => {}
         }
         u.b4 |= self.cst;
+        if let Some(e) = self.ehs.take() {
+            u.ehs_len = (e.len() / 32) as u8;
+            u.ehs = e;
+        }
         if self.fault == DrvFault::TagReuse && cdb[0] == scsi::op::INQUIRY {
             self.fault = DrvFault::None;
             let s2 = self.free_slot_after(&[slot]).ok_or("no free slot")?;
@@ -726,7 +732,7 @@ impl<E: HostEnv> Drv<E> {
             return Err(format!("SECURITY PROTOCOL OUT failed: status {:?}", r.status()));
         }
         let typ = crate::rpmb::get16(&req[0], crate::rpmb::OFF_TYPE);
-        if matches!(typ, crate::rpmb::req::KEY | crate::rpmb::req::WRITE) {
+        if matches!(typ, crate::rpmb::req::KEY | crate::rpmb::req::WRITE | crate::rpmb::req::SWP_WRITE) {
             let mut f = crate::rpmb::frame();
             crate::rpmb::set16(&mut f, crate::rpmb::OFF_TYPE, crate::rpmb::req::RESULT);
             let r = self.rpmb_out(&[f])?;
@@ -735,6 +741,80 @@ impl<E: HostEnv> Drv<E> {
             }
         }
         self.rpmb_in(resp_frames)
+    }
+
+    /// One RPMB exchange of Normal mode as a message: a single frame (a write of several blocks is not used here), signed with `key` when the request
+    /// is an authenticated write type. The response frames are returned as a message.
+    pub fn rpmb_normal(&mut self, key: &[u8; 32], m: &crate::rpmb::Msg) -> Result<crate::rpmb::Msg, String> {
+        use crate::rpmb::{self, req};
+        let mut f = rpmb::frame();
+        rpmb::set16(&mut f, rpmb::OFF_TYPE, m.typ);
+        f[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16].copy_from_slice(&m.nonce);
+        rpmb::set32(&mut f, rpmb::OFF_COUNTER, m.counter);
+        rpmb::set16(&mut f, rpmb::OFF_ADDR, m.addr);
+        rpmb::set16(&mut f, rpmb::OFF_COUNT, m.count);
+        let n = m.data.len().min(256);
+        f[rpmb::OFF_DATA..rpmb::OFF_DATA + n].copy_from_slice(&m.data[..n]);
+        if m.typ == req::KEY {
+            f[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&m.mac);
+        } else if matches!(m.typ, req::WRITE | req::SWP_WRITE | req::PURGE) {
+            let mut mc = rpmb::mac(key, &[f]);
+            if m.mac[0] != 0 {
+                mc[5] ^= 0x10;
+            }
+            f[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&mc);
+        }
+        let want = if m.typ == req::READ { usize::from(m.count.max(1)) } else { 1 };
+        let rsp = self.rpmb_call(&[f], want)?;
+        let l = &rsp[rsp.len() - 1];
+        Ok(rpmb::Msg {
+            typ: rpmb::get16(&rsp[0], rpmb::OFF_TYPE),
+            nonce: rsp[0][rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16].try_into().unwrap(),
+            counter: rpmb::get32(&rsp[0], rpmb::OFF_COUNTER),
+            addr: rpmb::get16(&rsp[0], rpmb::OFF_ADDR),
+            count: rpmb::get16(&rsp[0], rpmb::OFF_COUNT),
+            result: rpmb::get16(&rsp[0], rpmb::OFF_RESULT),
+            mac: l[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].try_into().unwrap(),
+            data: rsp.iter().flat_map(|x| x[rpmb::OFF_DATA..rpmb::OFF_DATA + 256].iter().copied()).collect(),
+        })
+    }
+
+    /// One Advanced RPMB exchange (12.4.5, 12.4.7.4): the request in the EHS of a SECURITY PROTOCOL OUT / IN, data in the DATA OUT / DATA IN
+    /// UPIUs, the response in the EHS of the RESPONSE UPIU. `key` signs the request types that carry a MAC (`m.mac[0] != 0` spoils it).
+    pub fn rpmb_adv(&mut self, key: &[u8; 32], m: &crate::rpmb::Msg) -> Result<crate::rpmb::Msg, String> {
+        use crate::rpmb::{self, req};
+        let mut q = m.clone();
+        if matches!(q.typ, req::WRITE | req::SWP_WRITE | req::PURGE) {
+            let spoil = q.mac[0] != 0;
+            q.mac = rpmb::adv_mac(key, &q.data, &q.meta());
+            if spoil {
+                q.mac[5] ^= 0x10;
+            }
+        }
+        let out = matches!(q.typ, req::KEY | req::WRITE | req::SWP_WRITE | req::PURGE);
+        let blocks = if q.typ == req::READ { usize::from(q.count.max(1)) } else { 1 };
+        let alloc = match q.typ {
+            req::COUNTER => 0,
+            req::READ => blocks * rpmb::ADV_BLOCK,
+            _ => rpmb::ADV_BLOCK,
+        };
+        self.ehs = Some(rpmb::adv_ehs(&q));
+        let r = if out {
+            let n = q.data.len();
+            self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_OUT, n as u32), if n > 0 { Some(&q.data) } else { None }, 0)?
+        } else {
+            self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_IN, alloc as u32), None, alloc as u32)?
+        };
+        if !r.good() {
+            return Err(format!("Advanced RPMB command failed: status {:?}", r.status()));
+        }
+        let resp = r.resp.ok_or("no RESPONSE UPIU")?;
+        rpmb::adv_from_ehs(&resp.ehs, r.data).ok_or_else(|| "the RESPONSE UPIU carries no Advanced RPMB EHS".to_string())
+    }
+
+    /// An RPMB message in the mode of the device.
+    pub fn rpmb_msg(&mut self, adv: bool, key: &[u8; 32], m: &crate::rpmb::Msg) -> Result<crate::rpmb::Msg, String> {
+        if adv { self.rpmb_adv(key, m) } else { self.rpmb_normal(key, m) }
     }
 
     pub fn tur(&mut self, lun: u8) -> Result<CmdResult, String> {

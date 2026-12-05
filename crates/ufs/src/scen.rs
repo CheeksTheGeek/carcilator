@@ -19,11 +19,15 @@ pub struct Opts {
     pub resets: bool,
     pub tm: bool,
     pub power: bool,
+    /// the device is in Advanced RPMB mode (the Normal mode RPMB steps are replaced by the Advanced ones)
+    pub rpmb_adv: bool,
+    /// the RPMB steps of round 2: Secure Write Protect, RPMB Purge and the wrong mode request (the SV reference device implements the Normal mode ones)
+    pub rpmb_ext: bool,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true }
+        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true, rpmb_adv: false, rpmb_ext: true }
     }
 }
 
@@ -267,7 +271,7 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         }
     }
     // ---- RPMB (clause 12.4): key programming, counter, authenticated write / read and the failure results
-    if !o.min {
+    if !o.min && !o.rpmb_adv {
         use crate::rpmb::{self, req, res};
         let r = d.scsi(crate::dev::WLUN_RPMB, &scsi::request_sense(18), None, 18)?;
         want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN C4 with UAC")?;
@@ -326,6 +330,9 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         want(result(&rsp[0]) == res::GENERAL, "second RPMB key programming")?;
         let rsp = d.rpmb_call(&[mk(req::COUNTER, 5)], 1)?;
         want(result(&rsp[0]) == res::OK && rpmb::get32(&rsp[0], rpmb::OFF_COUNTER) == 1, "RPMB write counter after the failed requests")?;
+    }
+    if !o.min && (o.rpmb_ext || o.rpmb_adv) {
+        rpmb_ext(d, o, v40)?;
     }
     // ---- power modes
     if o.power && !o.min {
@@ -405,5 +412,224 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         want(r.ocs == 0, "NOP after leaving UFS-DeepSleep")?;
     }
     let _ = blocks_done;
+    Ok(())
+}
+
+/// RPMB steps that run in both modes (as messages): Secure Write Protect Configuration Block (12.4.7.3.5 / 12.4.7.3.6 and the Advanced forms),
+/// its effect on writes (12.4.3.1 e), the reset behaviour of the entry types (Table 12.4), RPMB Purge (12.4.7.3.7 / 12.4.7.3.8) and a request of the
+/// other RPMB mode (12.4.1). In Advanced mode it also programs the key and does the authenticated data write / read.
+fn rpmb_ext<E: HostEnv>(d: &mut Drv<E>, o: &Opts, v40: bool) -> Result<(), String> {
+    use crate::rpmb::{self, req, res, wpt, Msg, SwpEntry};
+    let adv = o.rpmb_adv;
+    let mut key = [0u8; 32];
+    for (i, b) in key.iter_mut().enumerate() {
+        *b = (o.seed as u8).wrapping_mul(7).wrapping_add(i as u8 * 3 + 1);
+    }
+    let bs = if adv { rpmb::ADV_BLOCK } else { 256 };
+    let nonce = |n: u8| -> [u8; 16] { std::array::from_fn(|i| n.wrapping_add(i as u8)) };
+    let mk = |typ: u16, n: u8, counter: u32| {
+        let mut m = Msg::new(typ);
+        m.nonce = nonce(n);
+        m.counter = counter;
+        m
+    };
+    let r7 = |m: &Msg| m.result & 0x7f;
+    if adv {
+        // the first RPMB command of the Advanced device meets the unit attention of the W-LUN
+        let r = d.scsi(crate::dev::WLUN_RPMB, &scsi::request_sense(18), None, 18)?;
+        want(r.good(), "REQUEST SENSE W-LUN C4")?;
+        let rsp = d.rpmb_msg(true, &key, &mk(req::COUNTER, 1, 0))?;
+        want(r7(&rsp) == res::NO_KEY && rsp.typ == 0x0200, "Advanced RPMB counter read before the key is programmed")?;
+        let mut k = mk(req::KEY, 2, 0);
+        k.mac = key;
+        let rsp = d.rpmb_msg(true, &key, &k)?;
+        want(rsp.typ == 0x0100 && r7(&rsp) == res::OK, "Advanced RPMB key programming")?;
+        let rsp = d.rpmb_msg(true, &key, &k)?;
+        want(r7(&rsp) == res::GENERAL, "second Advanced RPMB key programming")?;
+    }
+    let rsp = d.rpmb_msg(adv, &key, &mk(req::COUNTER, 3, 0))?;
+    want(r7(&rsp) == res::OK && rsp.nonce == nonce(3), "RPMB counter read")?;
+    let mut counter = rsp.counter;
+    let write = |addr: u16, counter: u32, fill: u8, bad_mac: bool| {
+        let mut m = mk(req::WRITE, 4, counter);
+        m.addr = addr;
+        m.count = 1;
+        m.data = vec![fill; bs];
+        if bad_mac {
+            m.mac[0] = 1;
+        }
+        m
+    };
+    if adv {
+        let rsp = d.rpmb_msg(true, &key, &write(1, counter, 0x6d, false))?;
+        want(r7(&rsp) == res::OK && rsp.counter == counter + 1 && rsp.nonce == nonce(4), "Advanced RPMB authenticated data write")?;
+        counter += 1;
+        let mut rq = mk(req::READ, 5, 0);
+        rq.addr = 1;
+        rq.count = 1;
+        let rsp = d.rpmb_msg(true, &key, &rq)?;
+        want(r7(&rsp) == res::OK && rsp.data.len() == rpmb::ADV_BLOCK && rsp.data.iter().all(|&b| b == 0x6d), "Advanced RPMB authenticated data read")?;
+        rq.count = 2;
+        rq.addr = 6;
+        let rsp = d.rpmb_msg(true, &key, &rq)?;
+        want(r7(&rsp) == res::OK && rsp.data.len() == 2 * rpmb::ADV_BLOCK, "Advanced RPMB read of two blocks")?;
+        let rsp = d.rpmb_msg(true, &key, &write(2, counter, 0x11, true))?;
+        want(r7(&rsp) == res::AUTH, "Advanced RPMB write with a wrong MAC")?;
+        let rsp = d.rpmb_msg(true, &key, &write(2, counter + 1, 0x11, false))?;
+        want(r7(&rsp) == res::COUNTER, "Advanced RPMB write with a stale write counter")?;
+        let rsp = d.rpmb_msg(true, &key, &write(rpmb::ADV_BLOCKS, counter, 0x11, false))?;
+        want(r7(&rsp) == res::ADDRESS, "Advanced RPMB write beyond the region")?;
+        let mut w2 = write(rpmb::ADV_BLOCKS - 1, counter, 0x11, false);
+        w2.count = 2;
+        w2.data = vec![0x11; 2 * rpmb::ADV_BLOCK];
+        let rsp = d.rpmb_msg(true, &key, &w2)?;
+        want(r7(&rsp) == res::ADDRESS, "Advanced RPMB write across the end of the region")?;
+        let rsp = d.rpmb_msg(true, &key, &mk(req::COUNTER, 6, 0))?;
+        want(rsp.counter == counter, "Advanced RPMB write counter after the failed requests")?;
+    }
+    // ---- Secure Write Protect Configuration Block
+    let swp_w = |lun: u8, ents: &[SwpEntry], counter: u32, len: Option<u8>| {
+        let mut m = mk(req::SWP_WRITE, 7, counter);
+        m.count = 1;
+        m.data = rpmb::swp_block(lun, ents, bs);
+        if let Some(l) = len {
+            m.data[1] = l;
+        }
+        m
+    };
+    let swp_r = |lun: u8| {
+        let mut m = mk(req::SWP_READ, 8, 0);
+        m.count = 1;
+        if adv {
+            m.addr = u16::from(lun);
+        } else {
+            m.data = vec![lun];
+        }
+        m
+    };
+    let e = |t: u8, wpf: bool, lba: u64, n: u32| SwpEntry { wpt: t, wpf, lba, n };
+    let rsp = d.rpmb_msg(adv, &key, &swp_r(0))?;
+    want(r7(&rsp) == res::OK && rsp.data == rpmb::swp_block(0, &[], bs), "Secure Write Protect Configuration Block read of an unconfigured unit")?;
+    let rsp = d.rpmb_msg(adv, &key, &swp_r(9))?;
+    want(r7(&rsp) == res::SWP_PARAM, "Secure Write Protect Configuration Block read of an invalid LUN")?;
+    let ents = [e(wpt::NV, true, 8, 4), e(wpt::P, true, 16, 4), e(wpt::NV_AWP, false, 32, 4)];
+    let rsp = d.rpmb_msg(adv, &key, &swp_w(0, &ents, counter, None))?;
+    want(r7(&rsp) == res::OK && rsp.counter == counter + 1, "Secure Write Protect Configuration Block write")?;
+    counter += 1;
+    let rsp = d.rpmb_msg(adv, &key, &swp_r(0))?;
+    want(r7(&rsp) == res::OK && rsp.data == rpmb::swp_block(0, &ents, bs), "Secure Write Protect Configuration Block read back")?;
+    // invalid parameters change nothing and do not count
+    let bad: Vec<(&str, Msg)> = vec![
+        ("an invalid LUN", swp_w(9, &ents[..1], counter, None)),
+        ("a DATA LENGTH of 17", swp_w(1, &ents[..1], counter, Some(17))),
+        ("an LBA beyond the unit", swp_w(1, &[e(wpt::NV, true, 64, 1)], counter, None)),
+        ("an area beyond the unit", swp_w(1, &[e(wpt::NV, true, 60, 5)], counter, None)),
+        ("overlapping entries", swp_w(1, &[e(wpt::NV, true, 4, 8), e(wpt::NV, false, 8, 8)], counter, None)),
+        ("too many areas", swp_w(1, &[e(wpt::NV, true, 0, 2), e(wpt::NV, true, 4, 2)], counter, None)),
+        ("a reserved write protect type", swp_w(1, &[e(3, true, 0, 2)], counter, None)),
+    ];
+    for (what, m) in bad {
+        let rsp = d.rpmb_msg(adv, &key, &m)?;
+        want(r7(&rsp) == res::SWP_PARAM && rsp.counter == counter, &format!("Secure Write Protect Configuration Block write with {what}"))?;
+    }
+    let rsp = d.rpmb_msg(adv, &key, &swp_w(1, &[e(wpt::NV, true, 0, 2)], counter + 1, None))?;
+    want(r7(&rsp) == res::COUNTER, "Secure Write Protect Configuration Block write with a stale write counter")?;
+    let mut sp = swp_w(1, &[e(wpt::NV, true, 0, 2)], counter, None);
+    sp.mac[0] = 1;
+    let rsp = d.rpmb_msg(adv, &key, &sp)?;
+    want(r7(&rsp) == res::AUTH, "Secure Write Protect Configuration Block write with a wrong MAC")?;
+    let rsp = d.rpmb_msg(adv, &key, &swp_r(1))?;
+    want(r7(&rsp) == res::OK && rsp.data == rpmb::swp_block(1, &[], bs), "LU 1 is still unconfigured after the failed writes")?;
+    // enforcement: a write inside a protected area (WPF = 1) fails with DATA PROTECT, one outside or inside a WPF = 0 area does not
+    let blk = pattern(o.seed ^ 5, BLOCK as usize);
+    let protect = |d: &mut Drv<E>, lun: u8, lba: u32| -> Result<bool, String> {
+        let r = d.write_blocks(lun, lba, &blk)?;
+        if r.good() {
+            return Ok(false);
+        }
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::DATA_PROTECT), &format!("WRITE LUN {lun} LBA {lba}: failed with something else than DATA PROTECT (status {:?}, key {:?}, ocs {})", r.status(), r.sense_key(), r.ocs))?;
+        Ok(true)
+    };
+    want(protect(d, 0, 9)?, "WRITE inside a write protected area (NV, WPF 1)")?;
+    want(protect(d, 0, 6)? == false && protect(d, 0, 12)? == false, "WRITE next to a write protected area")?;
+    want(protect(d, 0, 7)? == false, "WRITE just below a write protected area")?;
+    want(protect(d, 0, 17)?, "WRITE inside a write protected area (P-type, WPF 1)")?;
+    want(protect(d, 0, 33)? == false, "WRITE inside an area with WPF 0 (NV-AWP)")?;
+    want(protect(d, 1, 9)? == false, "WRITE to another logical unit")?;
+    let r = d.write_blocks(0, 6, &pattern(1, 3 * BLOCK as usize))?;
+    want(r.status() == Some(2) && r.sense_key() == Some(sk::DATA_PROTECT), "WRITE of three blocks that reach into a protected area")?;
+    let r = d.read_blocks(0, 9, 1)?;
+    want(r.good(), "READ of a write protected area")?;
+    // a hardware reset: P-type loses WPF, NV-AWP gains it, NV keeps it (Table 12.4)
+    d.hw_reset(2_000_000);
+    d.link_startup()?;
+    first_command(d, 0)?;
+    first_command(d, 1)?;
+    first_command(d, crate::dev::WLUN_DEVICE)?;
+    let r = d.scsi(crate::dev::WLUN_RPMB, &scsi::request_sense(18), None, 18)?;
+    want(r.good(), "REQUEST SENSE W-LUN C4 after the reset")?;
+    let rsp = d.rpmb_msg(adv, &key, &swp_r(0))?;
+    let after = [e(wpt::NV, true, 8, 4), e(wpt::P, false, 16, 4), e(wpt::NV_AWP, true, 32, 4)];
+    want(r7(&rsp) == res::OK && rsp.data == rpmb::swp_block(0, &after, bs), "Secure Write Protect Configuration Block after the hardware reset")?;
+    want(protect(d, 0, 9)?, "NV entry keeps WPF over the reset")?;
+    want(protect(d, 0, 17)? == false, "P-type entry has WPF 0 after the reset")?;
+    want(protect(d, 0, 33)?, "NV-AWP entry has WPF 1 after the reset")?;
+    // remove the entries again (DATA LENGTH 0), then the unit is writable
+    let rsp = d.rpmb_msg(adv, &key, &swp_w(0, &[], counter, None))?;
+    want(r7(&rsp) == res::OK && rsp.counter == counter + 1, "Secure Write Protect Configuration Block write without entries")?;
+    counter += 1;
+    want(protect(d, 0, 9)? == false && protect(d, 0, 33)? == false, "WRITE after the entries were removed")?;
+    // an entry covering a whole unit (NUMBER OF LOGICAL BLOCKS 0)
+    let rsp = d.rpmb_msg(adv, &key, &swp_w(1, &[e(wpt::NV, true, 0, 0)], counter, None))?;
+    want(r7(&rsp) == res::OK, "Secure Write Protect Configuration Block write of a whole unit")?;
+    counter += 1;
+    want(protect(d, 1, 40)?, "WRITE to a unit protected as a whole")?;
+    let rsp = d.rpmb_msg(adv, &key, &swp_w(1, &[], counter, None))?;
+    want(r7(&rsp) == res::OK, "Secure Write Protect Configuration Block write removing the whole unit entry")?;
+    counter += 1;
+    if !v40 {
+        // RPMB Purge and Advanced RPMB (the EHS) are new in UFS 4.0 (Annex E.1.1)
+        return Ok(());
+    }
+    // ---- RPMB Purge
+    let rsp = d.rpmb_msg(adv, &key, &mk(req::PURGE_STATUS, 10, 0))?;
+    want(r7(&rsp) == res::OK && rsp.data[0] == 0 && rsp.data[1] <= 0x0b, "RPMB Purge Status Read before a purge")?;
+    let mut pb = mk(req::PURGE, 11, counter + 1);
+    pb.mac[0] = 0;
+    let rsp = d.rpmb_msg(adv, &key, &pb)?;
+    want(r7(&rsp) == res::COUNTER, "RPMB Purge Enable with a stale write counter")?;
+    let mut pb = mk(req::PURGE, 11, counter);
+    pb.mac[0] = 1;
+    let rsp = d.rpmb_msg(adv, &key, &pb)?;
+    want(r7(&rsp) == res::AUTH, "RPMB Purge Enable with a wrong MAC")?;
+    let rsp = d.rpmb_msg(adv, &key, &mk(req::PURGE, 11, counter))?;
+    want(r7(&rsp) == res::OK && rsp.typ == 0x0800 && rsp.counter == counter + 1, "RPMB Purge Enable")?;
+    counter += 1;
+    let rsp = d.rpmb_msg(adv, &key, &mk(req::PURGE_STATUS, 12, 0))?;
+    want(r7(&rsp) == res::OK && rsp.data[0] == 1, "RPMB Purge Status Read: in progress")?;
+    let rsp = d.rpmb_msg(adv, &key, &write(3, counter, 0x22, false))?;
+    want(r7(&rsp) == res::PURGING && rsp.counter == counter, "authenticated data write while a purge is in progress")?;
+    let mut rq = mk(req::READ, 13, 0);
+    rq.addr = 1;
+    rq.count = 1;
+    let rsp = d.rpmb_msg(adv, &key, &rq)?;
+    want(r7(&rsp) == res::PURGING, "authenticated data read while a purge is in progress")?;
+    d.e.wait(rpmb::PURGE_PS + 500_000_000);
+    let rsp = d.rpmb_msg(adv, &key, &mk(req::PURGE_STATUS, 14, 0))?;
+    want(r7(&rsp) == res::OK && rsp.data[0] == 2, "RPMB Purge Status Read: completed")?;
+    let rsp = d.rpmb_msg(adv, &key, &mk(req::PURGE_STATUS, 15, 0))?;
+    want(r7(&rsp) == res::OK && rsp.data[0] == 0, "RPMB Purge Status Read: back to not initiated")?;
+    let rsp = d.rpmb_msg(adv, &key, &write(3, counter, 0x22, false))?;
+    want(r7(&rsp) == res::OK && rsp.counter == counter + 1, "authenticated data write after the purge")?;
+    // ---- a request of the other mode: ILLEGAL REQUEST
+    let r = if adv {
+        d.rpmb_out(&[rpmb::frame()])?
+    } else {
+        let mut m = Msg::new(req::COUNTER);
+        m.nonce = nonce(20);
+        d.ehs = Some(rpmb::adv_ehs(&m));
+        d.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_IN, 0), None, 0)?
+    };
+    want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "RPMB request of the other mode")?;
     Ok(())
 }

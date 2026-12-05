@@ -32,7 +32,7 @@ pub struct Sys {
 
 impl Sys {
     pub fn new(cfg: DevCfg) -> Sys {
-        let chk = LinkChk::new(ChkCfg { rev: cfg.rev, lus: cfg.lus.clone() });
+        let chk = LinkChk::new(ChkCfg { rev: cfg.rev, lus: cfg.lus.clone(), rpmb_adv: cfg.rpmb_adv });
         Sys {
             t: 0,
             hci: Hci::new(),

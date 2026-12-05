@@ -9,6 +9,9 @@
 use crate::desc::*;
 use crate::dev::{WLUNS, WLUN_BOOT, WLUN_DEVICE, WLUN_REPORT, WLUN_RPMB};
 use crate::rpmb::{self, Frame};
+
+#[path = "chk_rpmb.rs"]
+mod chk_rpmb;
 use crate::rules::Rule;
 use crate::scsi::{self, op, sk};
 use crate::upiu::{self, qf, qop, qr, tc, tmf, Upiu};
@@ -85,11 +88,13 @@ pub enum Rail {
 pub struct ChkCfg {
     pub rev: Rev,
     pub lus: Vec<LuCfg>,
+    /// the device is configured for Advanced RPMB (12.4.1)
+    pub rpmb_adv: bool,
 }
 
 impl Default for ChkCfg {
     fn default() -> ChkCfg {
-        ChkCfg { rev: Rev::V40, lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }] }
+        ChkCfg { rev: Rev::V40, lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }], rpmb_adv: false }
     }
 }
 
@@ -181,6 +186,14 @@ pub struct LinkChk {
     pub power_mode: u8,
     aborted: BTreeSet<(u8, u8, u8)>,
     rpmb: RpmbShadow,
+    /// the ideal RPMB engine (round 2 rules), the time its purge started, whether the write protect flags may have changed by a reset, whether
+    /// the monitor lost track of the device's RPMB state after a reported violation, the response a Normal mode request of type 0006h - 0009h requires
+    ideal: rpmb::Rpmb,
+    purge_t: Option<Ps>,
+    purge_pend: Option<Ps>,
+    swp_dirty: bool,
+    desync: bool,
+    want_ext: Option<(u16, Vec<Frame>)>,
 }
 
 /// What the monitor knows of the RPMB region from the messages that crossed the link.
@@ -199,6 +212,7 @@ fn key(u: &Upiu) -> (u8, u8, u8) {
 
 impl LinkChk {
     pub fn new(cfg: ChkCfg) -> LinkChk {
+        let caps: Vec<u64> = cfg.lus.iter().map(|l| if l.enabled { l.blocks } else { 0 }).collect();
         let mut c = LinkChk {
             cfg,
             rep: Rep::default(),
@@ -224,6 +238,18 @@ impl LinkChk {
             power_mode: pm::ACTIVE,
             aborted: BTreeSet::new(),
             rpmb: RpmbShadow { data: vec![[0u8; 256]; rpmb::BLOCKS as usize], ..RpmbShadow::default() },
+            ideal: {
+                let mut e = rpmb::Rpmb::new();
+                e.set_lus(caps);
+                // the monitor decides the purge phases itself (guard band), the engine must not
+                e.d.purge_auth_allowed = true;
+                e
+            },
+            purge_t: None,
+            purge_pend: None,
+            swp_dirty: false,
+            desync: false,
+            want_ext: None,
         };
         c.reset_shadow(true);
         c.arm_ua(Why::Power);
@@ -296,6 +322,7 @@ impl LinkChk {
         }
         self.power_mode = pm::ACTIVE;
         self.init_set_at = None;
+        self.rpmb_reset();
     }
 
     fn reset_event(&mut self, why: Why) {
@@ -416,6 +443,8 @@ impl LinkChk {
 
     fn push(&mut self, t: Ps, u: Upiu) {
         self.done.remove(&key(&u));
+        // a new request may reuse the tag of an aborted task (the task tag space is 8 bits wide per initiator and logical unit)
+        self.aborted.remove(&key(&u));
         self.reqs.push(Req { u, t, in_next: 0, data_in: Vec::new(), rtts: Vec::new(), sent: Vec::new(), mismatch_sent: false });
     }
 
@@ -820,6 +849,12 @@ impl LinkChk {
                     if outside != is_cc_ir(is_cc, key_) {
                         self.rep.flag(t, Rule::LbaRange, format!("LBA {lba} blocks {n} of {cap}: status {status:02x}"));
                     }
+                    if scsi::is_write(opc) && !outside && n > 0 {
+                        let want = self.ideal.write_protected(lun as usize, lba, u64::from(n));
+                        if want != (is_cc && key_ == Some(sk::DATA_PROTECT)) {
+                            self.rep.flag(t, Rule::RpmbSwpEnforce, format!("write of {n} blocks at LBA {lba} of LU {lun}: Secure Write Protect says {want}, status {status:02x}"));
+                        }
+                    }
                 }
                 if status == upiu::ST_GOOD && scsi::is_write(opc) {
                     self.counts.writes += 1;
@@ -884,8 +919,17 @@ impl LinkChk {
                     self.rep.flag(t, Rule::ReportLuns, format!("REPORT LUNS data {} bytes, expected {}", d.len(), exp.len()));
                 }
             }
-            op::SECURITY_OUT if lun == WLUN_RPMB && status == upiu::ST_GOOD => self.rpmb_request(t, r),
-            op::SECURITY_IN if lun == WLUN_RPMB && status == upiu::ST_GOOD => self.rpmb_response(t, r),
+            op::SECURITY_OUT | op::SECURITY_IN if lun == WLUN_RPMB => {
+                if self.rpmb_mode(t, r, is_cc, key_) && status == upiu::ST_GOOD {
+                    if self.cfg.rpmb_adv {
+                        self.rpmb_adv(t, r, u);
+                    } else if opc == op::SECURITY_OUT {
+                        self.rpmb_request(t, r);
+                    } else {
+                        self.rpmb_response(t, r);
+                    }
+                }
+            }
             op::START_STOP_UNIT if lun == WLUN_DEVICE => {
                 let pc = cdb[4] >> 4;
                 let immed = cdb[1] & 1 != 0;
@@ -915,7 +959,7 @@ impl LinkChk {
     }
 
     /// A request message (SECURITY PROTOCOL OUT): work out the result the specification requires and update the shadow region.
-    fn rpmb_request(&mut self, _t: Ps, r: &Req) {
+    fn rpmb_request(&mut self, t: Ps, r: &Req) {
         let mut buf = vec![0u8; r.u.edtl() as usize];
         for (o, d) in &r.sent {
             let o = *o as usize;
@@ -925,7 +969,14 @@ impl LinkChk {
         }
         let frames = Self::frames_of(&buf);
         let Some(f0) = frames.first() else { return };
+        if self.rpmb_ext_request(t, &frames) {
+            return;
+        }
         let typ = rpmb::get16(f0, rpmb::OFF_TYPE);
+        if typ != rpmb::req::RESULT {
+            self.want_ext = None;
+        }
+        let phase_busy = self.rpmb_purge_busy(t);
         let mut nonce = [0u8; 16];
         nonce.copy_from_slice(&f0[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16]);
         let (addr, n) = (rpmb::get16(f0, rpmb::OFF_ADDR), rpmb::get16(f0, rpmb::OFF_COUNT));
@@ -946,6 +997,7 @@ impl LinkChk {
             rpmb::req::WRITE => {
                 let res = match sh.key {
                     None => rpmb::res::NO_KEY,
+                    Some(_) if phase_busy => rpmb::res::PURGING,
                     Some(k) => {
                         if n == 0 || frames.len() != n as usize {
                             rpmb::res::GENERAL
@@ -970,7 +1022,7 @@ impl LinkChk {
             }
             rpmb::req::READ => {
                 let n = n.max(1);
-                let res = if sh.key.is_none() { rpmb::res::NO_KEY } else if u32::from(addr) + u32::from(n) <= u32::from(rpmb::BLOCKS) { rpmb::res::OK } else { rpmb::res::ADDRESS };
+                let res = if sh.key.is_none() { rpmb::res::NO_KEY } else if phase_busy { rpmb::res::PURGING } else if u32::from(addr) + u32::from(n) <= u32::from(rpmb::BLOCKS) { rpmb::res::OK } else { rpmb::res::ADDRESS };
                 sh.want = Some((typ, res, nonce, addr, n));
             }
             _ => {}
@@ -980,6 +1032,10 @@ impl LinkChk {
     /// A response message (SECURITY PROTOCOL IN): compare it with what the last request requires.
     fn rpmb_response(&mut self, t: Ps, r: &Req) {
         let frames = Self::frames_of(&r.data_in);
+        if self.want_ext.is_some() && !frames.is_empty() {
+            self.rpmb_ext_response(t, &frames);
+            return;
+        }
         let (Some((typ, res, nonce, addr, n)), Some(last)) = (self.rpmb.want, frames.last()) else { return };
         let f0 = &frames[0];
         let rtype = rpmb::get16(f0, rpmb::OFF_TYPE);
@@ -999,6 +1055,7 @@ impl LinkChk {
                 rpmb::res::AUTH => Rule::RpmbAuth,
                 rpmb::res::COUNTER => Rule::RpmbReplay,
                 rpmb::res::ADDRESS => Rule::RpmbAddress,
+                rpmb::res::PURGING => Rule::RpmbPurgeBusy,
                 _ => Rule::RpmbKeyOnce,
             };
             self.rep.flag(t, rule, format!("RPMB result {got:04x}, expected {res:04x} for request {typ:04x}"));

@@ -101,6 +101,14 @@ dev	RpmbAcceptsStale	UFS-R5
 dev	RpmbNoAddressCheck	UFS-R6
 dev	RpmbKeyTwice	UFS-R7
 dev	RpmbReadStale	UFS-R8
+dev	RpmbSwpAcceptsInvalid	UFS-R9
+dev	RpmbSwpReadWrong	UFS-R10
+dev	RpmbSwpNotEnforced	UFS-R11
+dev	RpmbSwpPtypeKept	UFS-R12
+dev	RpmbPurgeInstant	UFS-R13
+dev	RpmbPurgeAuthAllowed	UFS-R14
+dev	RpmbModeAccepted	UFS-R15
+dev	RpmbAdvEhsBad	UFS-R16
 hci	HceSlow	HCI-X1
 hci	OcsWrong	HCI-X2
 hci	NoCnr	HCI-X3

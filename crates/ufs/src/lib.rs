@@ -31,6 +31,7 @@ pub mod hci;
 pub mod mem;
 pub mod rev;
 pub mod rpmb;
+pub mod rpmb_adv;
 pub mod rules;
 pub mod scen;
 pub mod scsi;

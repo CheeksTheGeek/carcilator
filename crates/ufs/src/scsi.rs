@@ -84,6 +84,7 @@ pub mod asc {
     pub const LBA_RANGE: (u8, u8) = (0x21, 0x00);
     pub const INVALID_FIELD_CDB: (u8, u8) = (0x24, 0x00);
     pub const POWER_ON_RESET: (u8, u8) = (0x29, 0x00);
+    pub const WRITE_PROTECTED: (u8, u8) = (0x27, 0x00);
 }
 
 pub fn sense(key: u8, a: (u8, u8)) -> [u8; 18] {

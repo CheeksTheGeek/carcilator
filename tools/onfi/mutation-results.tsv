@@ -1,0 +1,144 @@
+tADL:min:-1	KILLED
+tADL:min:1	KILLED
+tADL:max:*	NA (the tables give no max for this limit)
+tALH:min:-1	KILLED
+tALH:min:1	KILLED
+tALH:max:*	NA (the tables give no max for this limit)
+tALS:min:-1	KILLED
+tALS:min:1	KILLED
+tALS:max:*	NA (the tables give no max for this limit)
+tAR:min:-1	KILLED
+tAR:min:1	SURVIVED
+tAR:max:*	NA (the tables give no max for this limit)
+tCEH:min:-1	KILLED
+tCEH:min:1	KILLED
+tCEH:max:*	NA (the tables give no max for this limit)
+tCH:min:-1	KILLED
+tCH:min:1	KILLED
+tCH:max:*	NA (the tables give no max for this limit)
+tCHZ:min:*	NA (the tables give no min for this limit)
+tCHZ:max:-1	KILLED
+tCHZ:max:1	KILLED
+tCLH:min:-1	KILLED
+tCLH:min:1	KILLED
+tCLH:max:*	NA (the tables give no max for this limit)
+tCLR:min:-1	KILLED
+tCLR:min:1	KILLED
+tCLR:max:*	NA (the tables give no max for this limit)
+tCLS:min:-1	KILLED
+tCLS:min:1	KILLED
+tCLS:max:*	NA (the tables give no max for this limit)
+tCR:min:-1	KILLED
+tCR:min:1	KILLED
+tCR:max:*	NA (the tables give no max for this limit)
+tCR2:min:-1	KILLED
+tCR2:min:1	KILLED
+tCR2:max:*	NA (the tables give no max for this limit)
+tCR2 (Read ID):min:-1	KILLED
+tCR2 (Read ID):min:1	KILLED
+tCR2 (Read ID):max:*	NA (the tables give no max for this limit)
+tCS:min:-1	KILLED
+tCS:min:1	KILLED
+tCS:max:*	NA (the tables give no max for this limit)
+tCS3:min:-1	KILLED
+tCS3:min:1	KILLED
+tCS3:max:*	NA (the tables give no max for this limit)
+tDH:min:-1	KILLED
+tDH:min:1	KILLED
+tDH:max:*	NA (the tables give no max for this limit)
+tDS:min:-1	KILLED
+tDS:min:1	KILLED
+tDS:max:*	NA (the tables give no max for this limit)
+tFEAT:min:*	NA (the tables give no min for this limit)
+tFEAT:max:-1	KILLED
+tFEAT:max:1	KILLED
+tITC:min:*	NA (the tables give no min for this limit)
+tITC:max:-1	KILLED
+tITC:max:1	KILLED
+tRC:min:-1	KILLED
+tRC:min:1	KILLED
+tRC:max:*	NA (the tables give no max for this limit)
+tREA:min:*	NA (the tables give no min for this limit)
+tREA:max:-1	KILLED
+tREA:max:1	KILLED
+tREH:min:-1	KILLED
+tREH:min:1	KILLED
+tREH:max:*	NA (the tables give no max for this limit)
+tRHW:min:-1	KILLED
+tRHW:min:1	KILLED
+tRHW:max:*	NA (the tables give no max for this limit)
+tRHZ:min:*	NA (the tables give no min for this limit)
+tRHZ:max:-1	KILLED
+tRHZ:max:1	KILLED
+tRLOH:min:-1	KILLED
+tRLOH:min:1	KILLED
+tRLOH:max:*	NA (the tables give no max for this limit)
+tRP:min:-1	KILLED
+tRP:min:1	KILLED
+tRP:max:*	NA (the tables give no max for this limit)
+tRR:min:-1	KILLED
+tRR:min:1	KILLED
+tRR:max:*	NA (the tables give no max for this limit)
+tRST:min:*	NA (the tables give no min for this limit)
+tRST:max:*	NA (the tables give no max for this limit)
+tWB:min:*	NA (the tables give no min for this limit)
+tWB:max:-1	KILLED
+tWB:max:1	KILLED
+tWC:min:-1	KILLED
+tWC:min:1	KILLED
+tWC:max:*	NA (the tables give no max for this limit)
+tWH:min:-1	KILLED
+tWH:min:1	KILLED
+tWH:max:*	NA (the tables give no max for this limit)
+tWHR:min:-1	KILLED
+tWHR:min:1	KILLED
+tWHR:max:*	NA (the tables give no max for this limit)
+tWP:min:-1	KILLED
+tWP:min:1	KILLED
+tWP:max:*	NA (the tables give no max for this limit)
+tWW:min:-1	KILLED
+tWW:min:1	KILLED
+tWW:max:*	NA (the tables give no max for this limit)
+tCCS:min:-1	KILLED
+tRST:max:-1	KILLED
+tCCS:min:1	KILLED
+tRST:max:1	KILLED
+off:ONFI-C1:0	KILLED
+off:ONFI-C10:0	KILLED
+off:ONFI-C11:0	KILLED
+off:ONFI-C12:0	KILLED
+off:ONFI-C13:0	KILLED
+off:ONFI-C14:0	KILLED
+off:ONFI-C2:0	KILLED
+off:ONFI-C3:0	KILLED
+off:ONFI-C4:0	KILLED
+off:ONFI-C5:0	KILLED
+off:ONFI-C6:0	KILLED
+off:ONFI-C7:0	KILLED
+off:ONFI-C8:0	KILLED
+off:ONFI-C9:0	KILLED
+off:ONFI-S1:0	KILLED
+off:ONFI-S10:0	KILLED
+off:ONFI-S11:0	KILLED
+off:ONFI-S12:0	KILLED
+off:ONFI-S13:0	KILLED
+off:ONFI-S14:0	KILLED
+off:ONFI-S15:0	KILLED
+off:ONFI-S16:0	KILLED
+off:ONFI-S2:0	KILLED
+off:ONFI-S3:0	KILLED
+off:ONFI-S4:0	KILLED
+off:ONFI-S5:0	KILLED
+off:ONFI-S6:0	KILLED
+off:ONFI-S7:0	KILLED
+off:ONFI-S8:0	KILLED
+off:ONFI-S9:0	KILLED
+off:ONFI-V1:0	KILLED
+off:ONFI-V2:0	KILLED
+off:ONFI-V3:0	KILLED
+off:ONFI-V4:0	KILLED
+off:ONFI-V5:0	KILLED
+off:ONFI-V6:0	KILLED
+off:ONFI-V7:0	KILLED
+off:ONFI-X1:0	KILLED
+off:ONFI-X2:0	KILLED

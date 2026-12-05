@@ -1,0 +1,646 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The ONFI timing and protocol checker. It observes the bus (host pins and the target's outputs), knows the data interface and
+//! timing mode (it decodes Set Features of address 01h and Reset itself, independently of the device model) and reports every
+//! rule break as a named, cited [`Rule`].
+//!
+//! Every limit is a table value (`crate::spec`), compared in femtoseconds so relative limits are exact; a gap of `d` ps violates a
+//! minimum iff `d * 1000 < min`. Deadline rules (an output that must have happened by a time) are evaluated at the deadline
+//! itself, so the caller must call `eval` at `wake()` (the `Sim` helper and the Carcilator wrappers do).
+
+use crate::Ps;
+use crate::pins::{PinsIn, PinsOut};
+use crate::rule_enum;
+use crate::rules::Violation;
+use crate::spec::{Iface, Timing};
+
+rule_enum! {
+    /// Every checked rule. IDs are stable; `docs/ref/onfi/rules.md` is generated from this table.
+    pub enum Rule {
+        BusyCmd => ("ONFI-C1", "ONFI 5.2 Table 6-1 (acceptable while busy)", "a cycle other than Read Status, Read Status Enhanced or a reset is latched while R/B_n is low"),
+        Twb => ("ONFI-C2", "ONFI 5.2 Table 4-63 note 4 (tWB)", "a command cycle starts before tWB has elapsed after a busy-starting confirm"),
+        Tww => ("ONFI-C3", "ONFI 5.2 Table 4-63 (tWW)", "WP_n changes less than tWW before a command cycle"),
+        Tceh => ("ONFI-C4", "ONFI 5.2 Table 4-72/4-73/4-74/4-75 (tCEH)", "CE_n high time below tCEH"),
+        Tch => ("ONFI-C5", "ONFI 5.2 Table 4-72/4-73/4-75 (tCH)", "CE_n released less than tCH after a latch edge"),
+        Tcs => ("ONFI-C6", "ONFI 5.2 Table 4-72/4-73/4-75 (tCS)", "latch edge less than tCS after CE_n fell"),
+        Tadl => ("ONFI-C7", "ONFI 5.2 Table 4-63 note 2 (tADL), defined here: to the first data cycle", "data input starts less than tADL after the last address cycle"),
+        Twhr => ("ONFI-C8", "ONFI 5.2 Table 4-63 note 2 (tWHR)", "data output starts less than tWHR after a Read ID / Read Status / Read Status Enhanced cycle"),
+        Tccs => ("ONFI-C9", "ONFI 5.2 Table 4-63 (tCCS), Table 4-64; value defined here (500 ns)", "data output starts less than tCCS after a Change Read Column confirm"),
+        Trr => ("ONFI-C10", "ONFI 5.2 Table 4-72/4-73/4-74 (tRR)", "data output starts less than tRR after R/B_n rose"),
+        Trhw => ("ONFI-C11", "ONFI 5.2 Table 4-72/4-73 (tRHW)", "a command / address / data-in cycle starts less than tRHW after the last data output cycle"),
+        Tcs3 => ("ONFI-C12", "ONFI 5.2 Table 4-68 (tCS3)", "data input starts less than tCS3 after CE_n fell when CE_n had been high longer than 1 us"),
+        Titc => ("ONFI-C13", "ONFI 5.2 Table 4-63 (tITC), Section 4.5", "a cycle starts less than tITC after the Set Features that changes the interface"),
+        CtlX => ("ONFI-X1", "ONFI 5.2 Section 4.20 (all control signals driven when CE_n is low); four-state rule defined here", "a control pin is unknown (X/Z) while CE_n is low"),
+        DqX => ("ONFI-X2", "defined here (four-state)", "DQ is unknown at a command or address latch edge"),
+        Bus => ("ONFI-C14", "defined here (bus contention)", "host and target drive DQ at the same time"),
+        TwbDev => ("ONFI-V1", "ONFI 5.2 Table 4-63 (tWB)", "R/B_n does not fall within tWB of a busy-starting confirm"),
+        Tfeat => ("ONFI-V2", "ONFI 5.2 Table 4-63 note 1 (tFEAT)", "Set / Get Features busy longer than tFEAT"),
+        Trst => ("ONFI-V3", "ONFI 5.2 Table 4-63, Tables 4-72..4-75 (tRST)", "reset busy longer than tRST for the operation it interrupted"),
+        Trea => ("ONFI-V4", "ONFI 5.2 Table 4-72/4-73 (tREA)", "DQ not valid tREA after RE_n fell (SDR)"),
+        Trhz => ("ONFI-V5", "ONFI 5.2 Table 4-72/4-73 (tRHZ)", "DQ still driven tRHZ after RE_n rose (SDR)"),
+        Tchz => ("ONFI-V6", "ONFI 5.2 Table 4-72/4-73/4-75 (tCHZ)", "DQ still driven tCHZ after CE_n rose"),
+        Trloh => ("ONFI-V7", "ONFI 5.2 Table 4-72/4-73 (tRLOH)", "DQ unknown less than tRLOH after RE_n fell (SDR)"),
+        Tcls => ("ONFI-S1", "ONFI 5.2 Table 4-72/4-73 (tCLS)", "CLE setup before the WE_n rising edge below tCLS"),
+        Tclh => ("ONFI-S2", "ONFI 5.2 Table 4-72/4-73 (tCLH)", "CLE hold after the WE_n rising edge below tCLH"),
+        Tals => ("ONFI-S3", "ONFI 5.2 Table 4-72/4-73 (tALS)", "ALE setup before the WE_n rising edge below tALS"),
+        Talh => ("ONFI-S4", "ONFI 5.2 Table 4-72/4-73 (tALH)", "ALE hold after the WE_n rising edge below tALH"),
+        Twp => ("ONFI-S5", "ONFI 5.2 Table 4-72/4-73 (tWP)", "WE_n low pulse below tWP"),
+        Twh => ("ONFI-S6", "ONFI 5.2 Table 4-72/4-73 (tWH)", "WE_n high time below tWH"),
+        Twc => ("ONFI-S7", "ONFI 5.2 Table 4-72/4-73 (tWC)", "WE_n cycle time below tWC"),
+        Tds => ("ONFI-S8", "ONFI 5.2 Table 4-72/4-73 (tDS)", "DQ setup before the WE_n rising edge below tDS"),
+        Tdh => ("ONFI-S9", "ONFI 5.2 Table 4-72/4-73 (tDH)", "DQ hold after the WE_n rising edge below tDH"),
+        Trp => ("ONFI-S10", "ONFI 5.2 Table 4-72/4-73 (tRP)", "RE_n low pulse below tRP"),
+        Treh => ("ONFI-S11", "ONFI 5.2 Table 4-72/4-73 (tREH)", "RE_n high time below tREH"),
+        Trc => ("ONFI-S12", "ONFI 5.2 Table 4-72/4-73 (tRC)", "RE_n cycle time below tRC"),
+        Tar => ("ONFI-S13", "ONFI 5.2 Table 4-72/4-73 (tAR)", "RE_n falls less than tAR after ALE fell"),
+        Tclr => ("ONFI-S14", "ONFI 5.2 Table 4-72/4-73 (tCLR)", "RE_n falls less than tCLR after CLE fell"),
+        Tcr => ("ONFI-S15", "ONFI 5.2 Table 4-72/4-73 (tCR)", "RE_n falls less than tCR after CE_n fell"),
+        Tcr2 => ("ONFI-S16", "ONFI 5.2 Table 4-72/4-73 (tCR2, Read ID: 150 ns)", "RE_n falls less than tCR2 after CE_n fell when CE_n had been high longer than 1 us"),
+        Tdsc => ("ONFI-D1", "ONFI 5.2 Table 4-77 (tDSC(abs))", "DQS rising-to-rising period below tDSC(abs) during a data input burst"),
+        Tdqsh => ("ONFI-D2", "ONFI 5.2 Table 4-77 (tDQSH(abs))", "DQS high pulse below tDQSH(abs) during a data input burst"),
+        Tdqsl => ("ONFI-D3", "ONFI 5.2 Table 4-77 (tDQSL(abs))", "DQS low pulse below tDQSL(abs) during a data input burst"),
+        TdsDq => ("ONFI-D4", "ONFI 5.2 Table 4-77 (tDS_relaxed / tDS)", "DQ setup before a DQS edge below tDS (data input burst)"),
+        TdhDq => ("ONFI-D5", "ONFI 5.2 Table 4-77 (tDH_relaxed / tDH)", "DQ hold after a DQS edge below tDH (data input burst)"),
+        Twpre => ("ONFI-D6", "ONFI 5.2 Section 4.18.4 (tWPRE); 15 ns from ONFI 4.2 Table 4-78 (absent from the 5.2 table print), defined here", "DQS write preamble (low before the first rising edge) below tWPRE"),
+        Twpst => ("ONFI-D7", "ONFI 5.2 Table 4-75 (tWPST)", "DQS held low less than tWPST after the last data edge before the burst ends"),
+        Twpsth => ("ONFI-D8", "ONFI 5.2 Table 4-75 (tWPSTH), Table 4-70 note 3", "a confirm command's WE_n falls less than tWPSTH after the last DQS edge of a data input burst"),
+        Tdbs => ("ONFI-D9", "ONFI 5.2 Table 4-70 (tDBS)", "DQS and RE_n not high tDBS before CLE, ALE and CE_n all low at the start of a data burst"),
+        Tdqsd => ("ONFI-V8", "ONFI 5.2 Table 4-79 (tDQSD)", "the target drives DQS outside tDQSD (min..max) after RE_n fell"),
+        Tdqsre => ("ONFI-V9", "ONFI 5.2 Table 4-79 (tDQSRE)", "a DQS edge of the target is outside tDQSRE (min..max) after its RE_n edge"),
+    }
+}
+
+/// What the checker needs to know besides the pins.
+#[derive(Clone, Debug)]
+pub struct ChkCfg {
+    pub iface: Iface,
+    pub mode: u32,
+    /// Actual average host period for relative limits (None: the nominal mode period).
+    pub host_period: Option<Ps>,
+    /// tCCS of the target (vendor value, defined here).
+    pub tccs: Ps,
+}
+
+impl Default for ChkCfg {
+    fn default() -> Self {
+        ChkCfg { iface: Iface::Sdr, mode: 0, host_period: None, tccs: 500_000 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dl {
+    Wb(Ps),
+    Feat,
+    Rst(Ps),
+    Rea(Ps),
+    Rhz,
+    Chz,
+    Dqsd(Ps),
+    Dqsre(Ps),
+}
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Stamps {
+    pub ce_fall: Option<Ps>,
+    pub ce_rise: Option<Ps>,
+    pub cle_rise: Option<Ps>,
+    pub cle_fall: Option<Ps>,
+    pub ale_rise: Option<Ps>,
+    pub ale_fall: Option<Ps>,
+    pub we_fall: Option<Ps>,
+    pub we_rise: Option<Ps>,
+    pub re_fall: Option<Ps>,
+    pub re_rise: Option<Ps>,
+    pub wp_chg: Option<Ps>,
+    pub dq_chg: Option<Ps>,
+    pub rb_fall: Option<Ps>,
+    pub rb_rise: Option<Ps>,
+    pub addr_rise: Option<Ps>,
+    pub confirm_rise: Option<Ps>,
+    pub last_re_cycle: Option<Ps>,
+    pub itc_start: Option<Ps>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cyc {
+    Cmd,
+    Addr,
+    Din,
+}
+
+pub struct Checker {
+    pub cfg: ChkCfg,
+    pub tim: Timing,
+    pub(crate) prev: Option<(PinsIn, PinsOut)>,
+    pub(crate) s: Stamps,
+    pub(crate) v: Vec<Violation<Rule>>,
+    pub(crate) dls: Vec<(Ps, Dl)>,
+    pub(crate) last_cyc: Option<Cyc>,
+    pub(crate) last_op: u8,
+    pub(crate) op_addr_cnt: u32,
+    pub(crate) op_data_cnt: u32,
+    pub(crate) feat_addr: u8,
+    pub(crate) feat_bytes: [u8; 4],
+    pub(crate) pending: Option<(Iface, u32)>,
+    pub(crate) busy_class: Option<usize>,
+    pub(crate) dq_valid_since_fall: bool,
+    pub(crate) ce_high_long: bool,
+    pub(crate) ddr: crate::checker_ddr::DdrChk,
+    off: Option<Rule>,
+    pub(crate) rst_tweak: i64,
+}
+
+impl Checker {
+    pub fn new(cfg: ChkCfg) -> Checker {
+        let mut tim = Timing::new(cfg.iface, cfg.mode);
+        if let Some(p) = cfg.host_period {
+            tim = tim.at_period(p);
+        }
+        #[allow(unused_mut)]
+        let mut c = Checker {
+            cfg,
+            tim,
+            prev: None,
+            s: Stamps::default(),
+            v: Vec::new(),
+            dls: Vec::new(),
+            last_cyc: None,
+            last_op: 0,
+            op_addr_cnt: 0,
+            op_data_cnt: 0,
+            feat_addr: 0,
+            feat_bytes: [0; 4],
+            pending: None,
+            busy_class: None,
+            dq_valid_since_fall: false,
+            ce_high_long: false,
+            ddr: Default::default(),
+            off: None,
+            rst_tweak: 0,
+        };
+        #[cfg(feature = "mutation")]
+        c.apply_mutation();
+        c
+    }
+
+    #[cfg(feature = "mutation")]
+    fn apply_mutation(&mut self) {
+        // ONFI_MUTATE = "<name>:<min|max>:<ps>" offsets one limit; "off:<ID>" switches one rule off
+        if let Ok(m) = std::env::var("ONFI_MUTATE") {
+            let p: Vec<&str> = m.split(':').collect();
+            if p.len() == 3 && p[0] == "off" {
+                self.off = Rule::ALL.iter().copied().find(|r| r.id() == p[1]);
+            } else if p.len() == 3 && p[0] == "tCCS" {
+                // the vendor tCCS of the checker configuration (a limit "defined here")
+                let d: i64 = p[2].parse().unwrap_or(0);
+                self.cfg.tccs = (self.cfg.tccs as i64 + d) as u64;
+            } else if p.len() == 3 && p[0] == "tRST" {
+                self.rst_tweak = p[2].parse().unwrap_or(0);
+            } else if p.len() == 3 {
+                let name: &'static str = Box::leak(p[0].to_string().into_boxed_str());
+                self.tim.tweak = Some((name, p[1] == "max", p[2].parse().unwrap_or(0)));
+            }
+        }
+    }
+
+    pub fn s_rb_rise(&self) -> Option<Ps> {
+        self.s.rb_rise
+    }
+
+    pub fn s_ce_fall(&self) -> Option<Ps> {
+        self.s.ce_fall
+    }
+
+    pub fn s_ce_high_long(&self) -> bool {
+        self.ce_high_long
+    }
+
+    pub fn take_violations(&mut self) -> Vec<Violation<Rule>> {
+        std::mem::take(&mut self.v)
+    }
+
+    pub fn violations(&self) -> &[Violation<Rule>] {
+        &self.v
+    }
+
+    pub(crate) fn report(&mut self, rule: Rule, t: Ps, msg: String) {
+        if self.off == Some(rule) {
+            return;
+        }
+        self.v.push(Violation { rule, t, msg });
+    }
+
+    /// `gap` ps against the minimum `name`; reports `rule` when below.
+    pub(crate) fn chk_min(&mut self, rule: Rule, name: &str, t: Ps, since: Option<Ps>, what: &str) {
+        if let Some(s) = since
+            && t >= s
+            && self.tim.below_min(name, t - s)
+        {
+            let m = self.tim.min_fs(name).unwrap_or(0);
+            self.report(rule, t, format!("{what}: {} ps < {name} min {} fs", t - s, m));
+        }
+    }
+
+    pub(crate) fn chk_min_v(&mut self, rule: Rule, name: &str, limit_fs: i64, t: Ps, since: Option<Ps>, what: &str) {
+        if let Some(s) = since
+            && t >= s
+            && ((t - s) as i64) * 1000 < limit_fs
+        {
+            self.report(rule, t, format!("{what}: {} ps < {name} min {limit_fs} fs", t - s));
+        }
+    }
+
+    /// Earliest armed deadline after `t`.
+    pub fn wake(&self, t: Ps) -> Option<Ps> {
+        self.dls.iter().map(|d| d.0).filter(|&x| x > t).min()
+    }
+
+    fn arm(&mut self, at: Ps, d: Dl) {
+        self.dls.push((at, d));
+    }
+
+    pub fn eval(&mut self, t: Ps, p: &PinsIn, o: &PinsOut) {
+        // deadlines first (an output due by time D is judged at D, or at the first call after D)
+        let mut due: Vec<(Ps, Dl)> = Vec::new();
+        self.dls.retain(|d| {
+            if d.0 <= t {
+                due.push(*d);
+                false
+            } else {
+                true
+            }
+        });
+        due.sort_by_key(|d| d.0);
+        for (at, d) in due {
+            self.deadline(t, at, d, p, o);
+        }
+        let Some((q, qo)) = self.prev else {
+            self.prev = Some((*p, *o));
+            self.init_levels(t, p, o);
+            return;
+        };
+        if p.ctl_x != 0 && !p.ce_n {
+            self.report(Rule::CtlX, t, format!("control pins unknown: mask {:#x}", p.ctl_x));
+        }
+        // level changes: stamps first
+        if q.ce_n && !p.ce_n {
+            self.ce_fall(t);
+        }
+        if !q.ce_n && p.ce_n {
+            self.s.ce_rise = Some(t);
+        }
+        if !q.cle && p.cle {
+            self.s.cle_rise = Some(t);
+        }
+        if q.cle && !p.cle {
+            self.s.cle_fall = Some(t);
+        }
+        if !q.ale && p.ale {
+            self.s.ale_rise = Some(t);
+        }
+        if q.ale && !p.ale {
+            self.s.ale_fall = Some(t);
+        }
+        if q.wp_n != p.wp_n {
+            self.s.wp_chg = Some(t);
+        }
+        let dq_changed = (q.host_dq_oe || p.host_dq_oe) && (q.dq != p.dq || q.dq_x != p.dq_x || q.host_dq_oe != p.host_dq_oe);
+        if dq_changed && p.host_dq_oe {
+            self.s.dq_chg = Some(t);
+        }
+        if q.host_dq_oe && o.dq_oe && p.host_dq_oe {
+            self.report(Rule::Bus, t, "DQ driven by host and target".into());
+        }
+        if qo.rb_n && !o.rb_n {
+            self.s.rb_fall = Some(t);
+            if self.last_op == 0xEF || self.last_op == 0xEE {
+                self.arm_feat(t);
+            }
+        }
+        if !qo.rb_n && o.rb_n {
+            self.s.rb_rise = Some(t);
+            self.busy_class = None;
+        }
+        match self.cfg.iface {
+            Iface::Sdr => self.sdr_edges(t, &q, p, &qo, o),
+            _ => self.ddr_edges(t, &q, p, &qo, o),
+        }
+        // hold checks of level changes against the last latch edge
+        self.hold_checks(t, &q, p, dq_changed);
+        if !q.ce_n && p.ce_n {
+            // cycle-to-cycle rules do not span a deselect (defined here)
+            self.s.we_rise = None;
+            self.s.we_fall = None;
+            self.s.re_fall = None;
+            self.s.re_rise = None;
+            self.s.last_re_cycle = None;
+        }
+        self.prev = Some((*p, *o));
+    }
+
+    fn init_levels(&mut self, t: Ps, p: &PinsIn, o: &PinsOut) {
+        if !p.ce_n {
+            self.s.ce_fall = Some(t);
+        }
+        if !o.rb_n {
+            self.s.rb_fall = Some(t);
+        }
+    }
+
+    fn ce_fall(&mut self, t: Ps) {
+        self.chk_min(Rule::Tceh, "tCEH", t, self.s.ce_rise, "CE_n high time");
+        self.ce_high_long = self.s.ce_rise.is_some_and(|r| t - r > 1_000_000);
+        self.s.ce_fall = Some(t);
+        // the interface selected by Set Features / Reset applies when CE_n falls (Section 4.5)
+        if let Some((i, m)) = self.pending.take() {
+            self.set_mode(i, m);
+        }
+    }
+
+    pub(crate) fn set_mode(&mut self, i: Iface, m: u32) {
+        let m = m.min(i.modes() - 1);
+        self.cfg.iface = i;
+        self.cfg.mode = m;
+        let mut tim = Timing::new(i, m);
+        if let Some(p) = self.cfg.host_period {
+            tim = tim.at_period(p);
+        }
+        tim.tweak = self.tim.tweak;
+        self.tim = tim;
+    }
+
+    fn arm_feat(&mut self, t: Ps) {
+        let d = self.tim.max("tFEAT");
+        self.arm(t + d, Dl::Feat);
+    }
+
+    fn deadline(&mut self, t: Ps, at: Ps, d: Dl, p: &PinsIn, o: &PinsOut) {
+        match d {
+            Dl::Wb(conf) => {
+                if o.rb_n && self.s.rb_fall.is_none_or(|f| f < conf) {
+                    self.report(Rule::TwbDev, t, format!("R/B_n still high {} ps after the confirm at {conf}", t - conf));
+                }
+            }
+            Dl::Feat => {
+                if !o.rb_n {
+                    self.report(Rule::Tfeat, t, "R/B_n still low after tFEAT".into());
+                }
+            }
+            Dl::Rst(_) => {
+                if !o.rb_n {
+                    self.report(Rule::Trst, t, "R/B_n still low after tRST".into());
+                }
+            }
+            Dl::Rea(fall) => {
+                if self.s.re_fall == Some(fall) && !p.ce_n && (o.dq_x != 0 || !o.dq_oe) {
+                    self.report(Rule::Trea, t, format!("DQ not valid {} ps after RE_n fell", at - fall));
+                }
+            }
+            Dl::Rhz => {
+                if p.re_n && !p.ce_n && o.dq_oe && self.s.re_rise == Some(at - self.tim.max("tRHZ")) {
+                    self.report(Rule::Trhz, t, "DQ still driven after tRHZ".into());
+                }
+            }
+            Dl::Dqsd(_) | Dl::Dqsre(_) => self.ddr_deadline(t, d, o),
+            Dl::Chz => {
+                if p.ce_n && o.dq_oe && self.s.ce_rise == Some(at - self.tim.max("tCHZ")) {
+                    self.report(Rule::Tchz, t, "DQ still driven after tCHZ".into());
+                }
+            }
+        }
+    }
+
+    /// A WE_n latch edge (SDR) or its equivalent: classify, track the opcode state, return the cycle kind.
+    pub(crate) fn note_cycle(&mut self, t: Ps, kind: Cyc, v: u8) {
+        self.last_cyc = Some(kind);
+        match kind {
+            Cyc::Cmd => {
+                self.last_op = v;
+                self.op_addr_cnt = 0;
+                self.op_data_cnt = 0;
+                match v {
+                    0x30 | 0x31 | 0x32 | 0x35 | 0x3F => {
+                        self.s.confirm_rise = Some(t);
+                        self.busy_class = Some(0);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                    }
+                    0x10 | 0x11 | 0x15 => {
+                        self.s.confirm_rise = Some(t);
+                        self.busy_class = Some(1);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                    }
+                    0xD0 | 0xD1 => {
+                        self.s.confirm_rise = Some(t);
+                        self.busy_class = Some(2);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                    }
+                    0xFF | 0xFC | 0xFA => {
+                        self.s.confirm_rise = Some(t);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                        // tRST by the operation that was running (measured from the latest legal R/B_n fall: defined here)
+                        if let Some(c) = self.busy_class {
+                            let m = crate::spec::trst_max(self.cfg.iface, self.cfg.mode)[c];
+                            self.arm((t + self.tim.max("tWB") + m).saturating_add_signed(self.rst_tweak), Dl::Rst(t));
+                        }
+                        self.pending = if v == 0xFF && self.cfg.iface != Iface::NvDdr3 { Some((Iface::Sdr, 0)) } else { self.pending };
+                        // the class of the interrupted operation stays in rst_class
+                    }
+                    0xD9 | 0xF9 => {
+                        self.s.confirm_rise = Some(t);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                    }
+                    _ => {}
+                }
+            }
+            Cyc::Addr => {
+                self.op_addr_cnt += 1;
+                self.s.addr_rise = Some(t);
+                match self.last_op {
+                    0xEC | 0xEE => {
+                        self.s.confirm_rise = Some(t);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                    }
+                    0xEF => self.feat_addr = v,
+                    _ => {}
+                }
+            }
+            Cyc::Din => {
+                if self.last_op == 0xEF {
+                    let dup = if self.cfg.iface == Iface::Sdr { 1 } else { 2 };
+                    if self.op_data_cnt % dup == 0 && self.op_data_cnt / dup < 4 {
+                        self.feat_bytes[(self.op_data_cnt / dup) as usize] = v;
+                    }
+                    self.op_data_cnt += 1;
+                    if self.op_data_cnt == 4 * dup {
+                        self.s.confirm_rise = Some(t);
+                        self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
+                        if self.feat_addr == 0x01 {
+                            let p1 = self.feat_bytes[0];
+                            let mode = (p1 & 0x0F) as u32 | (((p1 >> 7) & 1) as u32) << 4;
+                            let iface = match (p1 >> 4) & 3 {
+                                0 => Iface::Sdr,
+                                1 => Iface::NvDdr,
+                                2 => Iface::NvDdr2,
+                                _ => Iface::NvDdr3,
+                            };
+                            self.pending = Some((iface, mode));
+                            self.s.itc_start = Some(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn hold_checks(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, dq_changed: bool) {
+        let ddr = self.cfg.iface != Iface::Sdr;
+        let we = self.s.we_rise;
+        if q.cle != p.cle {
+            self.chk_min(Rule::Tclh, if ddr { "tCALH" } else { "tCLH" }, t, we, "CLE hold");
+        }
+        if q.ale != p.ale {
+            self.chk_min(Rule::Talh, if ddr { "tCALH" } else { "tALH" }, t, we, "ALE hold");
+        }
+        if !q.ce_n && p.ce_n {
+            self.chk_min(Rule::Tch, "tCH", t, we, "CE_n hold");
+            // outputs must reach Hi-Z within tCHZ
+            let d = self.tim.max("tCHZ");
+            self.arm(t + d, Dl::Chz);
+        }
+        if dq_changed {
+            self.chk_min(Rule::Tdh, if ddr { "tCAH" } else { "tDH" }, t, we, "DQ hold");
+        }
+        if ddr {
+            self.ddr_hold(t, q, p, dq_changed);
+        }
+    }
+
+    pub(crate) fn we_edges(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, o: &PinsOut) {
+        let ddr = self.cfg.iface != Iface::Sdr;
+        let (n_cls, n_clh, n_als, n_alh, n_ds) = if ddr { ("tCALS", "tCALH", "tCALS", "tCALH", "tCAS") } else { ("tCLS", "tCLH", "tALS", "tALH", "tDS") };
+        let _ = (n_clh, n_alh);
+        let sel = !p.ce_n;
+        if q.we_n && !p.we_n {
+            // WE_n falls: a cycle starts
+            if sel {
+                self.chk_min(Rule::Twh, "tWH", t, self.s.we_rise, "WE_n high time");
+                self.chk_min(Rule::Trhw, "tRHW", t, self.s.last_re_cycle, "data out to WE_n");
+                self.chk_min(Rule::Tww, "tWW", t, self.s.wp_chg, "WP_n to command");
+                if let Some(c) = self.s.confirm_rise {
+                    self.chk_min_v(Rule::Twb, "tWB", self.tim.max_fs("tWB").unwrap_or(0) + 0, t, Some(c), "after confirm");
+                }
+                if let Some(i) = self.s.itc_start {
+                    let l = self.tim.max_fs("tITC").unwrap_or(0);
+                    self.chk_min_v(Rule::Titc, "tITC", l, t, Some(i), "after interface change");
+                }
+            }
+            self.s.we_fall = Some(t);
+        }
+        if !q.we_n && p.we_n && sel {
+            // latch edge
+            let kind = if p.cle && !p.ale {
+                Some(Cyc::Cmd)
+            } else if p.ale && !p.cle {
+                Some(Cyc::Addr)
+            } else if !p.ale && !p.cle && !ddr {
+                Some(Cyc::Din)
+            } else {
+                None
+            };
+            self.chk_min(Rule::Twp, "tWP", t, self.s.we_fall, "WE_n low pulse");
+            self.chk_min(Rule::Tcs, "tCS", t, self.s.ce_fall, "CE_n setup");
+            self.chk_min(Rule::Twc, "tWC", t, self.s.we_rise.filter(|&r| self.s.ce_rise.is_none_or(|c| c < r)), "WE_n cycle");
+            self.chk_min(Rule::Tds, n_ds, t, self.s.dq_chg, "DQ setup");
+            match kind {
+                Some(Cyc::Cmd) => {
+                    self.chk_min(Rule::Tcls, n_cls, t, self.s.cle_rise, "CLE setup");
+                    if p.dq_x != 0 {
+                        self.report(Rule::DqX, t, "DQ unknown at a command latch".into());
+                    }
+                }
+                Some(Cyc::Addr) => {
+                    self.chk_min(Rule::Tals, n_als, t, self.s.ale_rise, "ALE setup");
+                    if p.dq_x != 0 {
+                        self.report(Rule::DqX, t, "DQ unknown at an address latch".into());
+                    }
+                }
+                Some(Cyc::Din) => {
+                    self.chk_min(Rule::Tcls, n_cls, t, self.s.cle_fall, "CLE low setup");
+                    self.chk_min(Rule::Tals, n_als, t, self.s.ale_fall, "ALE low setup");
+                    if self.ce_high_long {
+                        self.chk_min(Rule::Tcs3, "tCS3", t, self.s.ce_fall, "CE_n setup (data input)");
+                    }
+                    if self.last_cyc == Some(Cyc::Addr) {
+                        // tADL: from the last address cycle's WE_n rise to the WE_n fall of the first data cycle (defined here)
+                        if let (Some(a), Some(f)) = (self.s.addr_rise, self.s.we_fall) {
+                            self.chk_min(Rule::Tadl, "tADL", f, Some(a), "address to data");
+                        }
+                    }
+                }
+                None => {}
+            }
+            if let Some(k) = kind {
+                let latched_busy = !o.rb_n && !matches!((k, p.dq), (Cyc::Cmd, 0x70 | 0x78 | 0xFF | 0xFC | 0xFA));
+                if latched_busy {
+                    self.report(Rule::BusyCmd, t, format!("cycle {k:?} {:#04x} while R/B_n low", p.dq));
+                }
+                self.note_cycle(t, k, p.dq);
+            }
+            self.s.we_rise = Some(t);
+        }
+    }
+
+    /// Checks of the first RE_n fall of a data output sequence (shared by every interface).
+    pub(crate) fn re_start_checks(&mut self, t: Ps) {
+        self.chk_min(Rule::Tclr, "tCLR", t, self.s.cle_fall, "CLE to RE_n");
+            self.chk_min(Rule::Tar, "tAR", t, self.s.ale_fall, "ALE to RE_n");
+            let rid = self.last_op == 0x90;
+            if self.ce_high_long {
+                let name = if rid { "tCR2 (Read ID)" } else { "tCR2" };
+                self.chk_min(Rule::Tcr2, name, t, self.s.ce_fall, "CE_n to RE_n (after >1 us high)");
+            } else {
+                self.chk_min(Rule::Tcr, "tCR", t, self.s.ce_fall, "CE_n to RE_n");
+            }
+            self.chk_min(Rule::Trr, "tRR", t, self.s.rb_rise, "R/B_n to RE_n");
+            match self.last_op {
+                0x70 | 0x78 | 0x90 if self.last_cyc != Some(Cyc::Din) => {
+                    self.chk_min(Rule::Twhr, "tWHR", t, self.s.we_rise, "WE_n to RE_n");
+                }
+                0xE0 => {
+                    let l = self.cfg.tccs as i64 * 1000;
+                    self.chk_min_v(Rule::Tccs, "tCCS", l, t, self.s.we_rise, "WE_n to RE_n");
+                }
+                _ => {}
+            }
+    }
+
+    fn sdr_edges(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, _qo: &PinsOut, o: &PinsOut) {
+        let sel = !p.ce_n;
+        self.we_edges(t, q, p, o);
+        if q.re_n && !p.re_n && sel {
+            self.chk_min(Rule::Trc, "tRC", t, self.s.re_fall, "RE_n cycle");
+            self.chk_min(Rule::Treh, "tREH", t, self.s.re_rise, "RE_n high time");
+            self.re_start_checks(t);
+            self.s.re_fall = Some(t);
+            self.arm(t + self.tim.max("tREA"), Dl::Rea(t));
+            self.dq_valid_since_fall = false;
+            self.s.last_re_cycle = None;
+        }
+        if !q.re_n && p.re_n && sel {
+            self.chk_min(Rule::Trp, "tRP", t, self.s.re_fall, "RE_n low pulse");
+            self.s.re_rise = Some(t);
+            self.s.last_re_cycle = Some(t);
+            let d = self.tim.max("tRHZ");
+            self.arm(t + d, Dl::Rhz);
+        }
+        // data-out validity: DQ must not go unknown before tRLOH(min) after RE_n fell
+        if let Some(f) = self.s.re_fall
+            && !p.ce_n
+            && !p.re_n
+            && _qo.dq_oe
+            && _qo.dq_x == 0
+            && o.dq_x != 0
+        {
+            self.chk_min(Rule::Trloh, "tRLOH", t, Some(f), "DQ hold after RE_n fall");
+        }
+    }
+}

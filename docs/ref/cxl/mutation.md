@@ -10,8 +10,8 @@ cleanflows link68 link256 armux port io tl hdm`). The mutants (`src/mutation.rs`
 | `<ID>:th:<i>:+1/-1` | threshold `i` of the rule (a `th(...)` hook: a timed limit, a count, a table entry) is moved by one |
 | `<ID>:skip:<i>` | sub-condition `i` of the rule is deleted |
 
-Result of the last run (round 4, 501 mutants: the rules CXL-SW5 and SW6 added, `chkretry` Nak / Ack timing; the suites include `switch`, the 68B CXL.io DLL, 256B retry and Link IDE): **447 killed, 10 survived, 44 not applicable, 0 unexplained** (the same 10 survivors and 44 n/a as round 3; each mutant ran under `prlimit --as=8589934592 -- timeout 300`). Round 2 added the rules XF13 XF14 GP1..GP5 VR1 VR2 SW1..SW3 (and the hooks `th(CXL-VR1)`, `th(CXL-GP3)`, `skip(CXL-XF13)`); the pairs `viral_window_limit`, `gpf_timeout_limit`, `clean_gpf_and_viral_flows` in `tests/limits.rs` kill their threshold and `:on` mutants. Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
-is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 54 others are explained here, and each explanation is a property the tests prove, not an assertion.
+Result of the last run (round 5, 561 mutants: the rules CXL-SW7 .. SW12 and CXL-AC1 .. AC9 added, with `th` hooks on the window bases and limits, the BAR size, the Address Type, the Egress Control Vector port index and `skip` hooks on the Bus Master Enable gate, the Source Validation lower bound, Completion Redirect's Relaxed Ordering exemption and Upstream Forwarding; the suites now include `swwin` and `swacs`; `tools/cxl/mutate.sh` takes `MUT_FILTER`, a regular expression on the mutant label, to run only the rules a change touched): **505 killed, 12 survived, 44 not applicable, 0 unexplained**: the 10 survivors and 44 n/a of round 4 (unchanged) and the two new survivors `CXL-AC1:on` and `CXL-AC2:on` explained below. The 64 mutants of CXL-SW4 .. SW12 and CXL-AC1 .. AC9 alone (the filtered run) give 62 killed and the same two survivors. Previous round: (round 4, 501 mutants: the rules CXL-SW5 and SW6 added, `chkretry` Nak / Ack timing; the suites include `switch`, the 68B CXL.io DLL, 256B retry and Link IDE): **447 killed, 10 survived, 44 not applicable, 0 unexplained** (the same 10 survivors and 44 n/a as round 3; each mutant ran under `prlimit --as=8589934592 -- timeout 300`). Round 2 added the rules XF13 XF14 GP1..GP5 VR1 VR2 SW1..SW3 (and the hooks `th(CXL-VR1)`, `th(CXL-GP3)`, `skip(CXL-XF13)`); the pairs `viral_window_limit`, `gpf_timeout_limit`, `clean_gpf_and_viral_flows` in `tests/limits.rs` kill their threshold and `:on` mutants. Every `:off`, every `:skip` and every `th` mutant of a timed or counted limit
+is killed (the at-limit pairs of `tests/limits.rs`, `tests/maxmsg.rs`). The 56 others (12 survivors, 44 not applicable) are explained here, and each explanation is a property the tests prove, not an assertion.
 
 ## Not applicable (44): `:on` of a rule that only reports through `fail`
 
@@ -20,7 +20,7 @@ marker file shows the mutated spot was never reached. Their `:off` mutants are k
 reached by it (checked by grep: none of the 44 has a `chk(Rule::<Name>, ...)` site in `src/`):
 `AM7 AM8 AM12 AM14 AM18 AM19 AM20 AM22 AM23 CA14 CM9 DV3 DV6 DV7 FL3 FL7 FL8 FL9 FL11 LL1 LL2 LL3 LL4 LL11 RT2 RT8 XF5 XF8 XF9 XF12`, and from round 2 `GP3 GP5 SW3 VR1` (GP3 and VR1 report through `fail` at a timeout / window site, GP5 and SW3 are single `fail` sites), and from round 3 `FL14 DL7 DL8 DL9 XF17 XF19 ID1 ID2 ID3 ID4` (single `fail` sites; ID1..ID3 report through the message-to-rule mapping of the Link IDE checker). Their `:off` mutants are killed by the `dllneg`, `retryneg` and `idneg` negatives.
 
-## Equivalent mutants (10 survivors)
+## Equivalent mutants (12 survivors)
 
 * **`CXL-AM15:on`** (Status Synchronisation resolution). The check `res == Active` is evaluated only when a vLSM becomes Active after a Status exchange that Table 5-4
   resolved to a state other than Active: `maybe_resolve` sets the vLSM to the resolved state itself, so when the resolution is Active the later transition event finds the vLSM
@@ -32,6 +32,13 @@ reached by it (checked by grep: none of the 44 has a `chk(Rule::<Name>, ...)` si
 * **`CXL-XF7:th:{2,5,7,9}:+1`** (256B maximum per 128B group, kinds D2H DH, H2D DH, M2S RwD, S2M DRS). Data headers of one kind are at least 4n + 1 slots apart (n headers, 4n
   data slots), so no 8-slot window (AB, BC, CD, DA) holds more than the limit: for M2S RwD (limit 2) the headers are five slots apart and a third one would be ten away.
   `tests/maxmsg.rs` asserts that exactly these four kinds cannot exceed their limit and that every other kind reports `CXL-XF7` at limit + 1 and is clean at the limit.
+
+* **`CXL-AC1:on`, `CXL-AC2:on`** (Source Validation, Translation Blocking). Both rules govern only decisions whose prescription is an ACS Violation (`swref::want_up_req` returns `AcsSrcVal` /
+  `AcsTransBlock` only together with `UpDid::Viol`). `SwCfgChecker::judge_up` handles a matching violation (prescribed and done) in its own branch, which reports `CXL-AC9` when the handling
+  (status, silence) is wrong, and returns before the generic `chk(gov, want == did)`. The generic check is therefore reached for these two rules only when the switch did NOT declare a violation
+  (the kinds differ), where `want == did` is false and the rule already reports; forcing the condition false changes nothing. The three outcomes are all exercised: the negative scenarios
+  (`AcsSrcVal`, `AcsTransBlock`), the fault runs `sv_ignored`, `tb_ignored` (reports exactly this rule) and the matching case with a wrong status (reports `CXL-AC9` only, `tests/swacs.rs`
+  `violation_handling`, `each_fault_is_caught_by_exactly_its_rule`).
 
 ## What the survivors of the first run taught
 

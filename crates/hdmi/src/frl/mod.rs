@@ -22,6 +22,7 @@ pub mod rs;
 pub mod scr;
 pub mod stream;
 pub mod superblock;
+pub mod train;
 
 use crate::Ps;
 

@@ -207,7 +207,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 6. Rules and negatives
 
-`rules.md` is the catalogue (103 rules: SB 15, LT 9, PN 4, MB 8, TR 4, LN 3, AD 16, PR 2, MT 2, RD 5, FD 3, RG 4, PM 5, SH 3, ST 3, CX 4, MG 4, MX 1, CP 5). `tests/negatives.rs` has one scenario per rule whose `match` over
+`rules.md` is the catalogue (106 rules: SB 15, LT 10, PN 4, MB 8, TR 4, LN 3, AD 16, PR 2, MT 4, RD 5, FD 3, RG 4, PM 5, SH 3, ST 3, CX 4, MG 4, MX 1, CP 6, LD 2). `tests/negatives.rs` has one scenario per rule whose `match` over
 `Rule` is exhaustive; each must report exactly the rule's ID. Sideband / LTSM rules use a synthetic timeline, mainband rules a defect of the transmitter model (`mb::MbFlt`) in a run of two
 modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface rules synthetic samples. `tests/boundary.rs` pins the one-sided limits (gap 31 / 32 UI, 12 ms
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard
@@ -215,7 +215,7 @@ x16 / x8 and Advanced x64 / x32 packages, strobe and continuous clock, straight 
 
 Fault runs of the reference module (`+FAULT=n`, header of `ucie_die.sv`): SB 5, 6, 8, 9, 10, 2, 1, 3, 4, 11, 12, 14, 15; LT 6, 9, 3; PN 1, 3, 4, 2; MB 1, 4, 2, 3, 6, 7; TR 1 .. 4; AD 1, 2, 3, 4, 6, 7;
 PR 1, 2; MT 2; AD 5 (with a line error); AD 8 .. 16 (`+UCIE_FORMAT=2` / `1`, faults 80 .. 88); PM 1 .. 4 (`+UCIE_PM=1`, faults 100 .. 103); RG 1 .. 4 (faults 110 .. 113); RD 2, 3, 4; FD 2, 3, 1; round 3: SH 1 .. 3 (faults 120 .. 124, `+UCIE_ADV_*`), AD 1 in Formats 5 / 6 (fault 125), ST 1 .. 3 (faults 130 .. 132, `+UCIE_MUX=1`),
-CX 1 .. 4 (faults 133 .. 137, `+UCIE_CXL=1`), LN 3 (fault 140, `+UCIE_STUCKSV=n`), RG 1 (fault 141) and MX 1 (fault 142) with `+UCIE_MBX=1`; the Management Transport rules MG 1 .. MG 4 run Rust-to-Rust
+CX 1 .. 4 (faults 133 .. 137, `+UCIE_CXL=1`), LN 3 (fault 140, `+UCIE_STUCKSV=n` and, since round 5, `+UCIE_LATESV=n` / `+UCIE_LATERUST=n`), round 5: CP 6 (fault 180), CP 2 (181, after a Force Link Reset), RG 1 (182, 183, registers reset by a Force Link Reset), LD 1 (190), LD 2 (191), SB 13 (192) with `+UCIE_COMP=5 / 6` and `+UCIE_LD=1 .. 4`, RG 1 (fault 141) and MX 1 (fault 142) with `+UCIE_MBX=1`; the Management Transport rules MG 1 .. MG 4 run Rust-to-Rust
 (`mgmt` config, `+UCIE_MGFAULT=` / `+UCIE_SBFAULT=`). Not run under Carcilator (negatives only): UC-PM5 (PMNAK retry), UC-SB15 (priority packets), UC-LT2, LT4, LT5, LT7, LT8 (their defects need a partner that does not time out first: the Rust partner's own 8 ms timer always fires before the checker's 12 ms), UC-MT1, UC-LN1, UC-LN2 (the
 reference module has no repair; its degrade is what UC-LN3 now exercises), UC-RD1, UC-RD5.
 

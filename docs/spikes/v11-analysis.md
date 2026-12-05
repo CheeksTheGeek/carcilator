@@ -429,3 +429,10 @@ and the four-state X cost on gnet is about 20x the two-state model (377 / 19.5 s
 Open: our current models print one `0 MSEQ: ERROR: Unsupported command in master sequencer.` line that Verilator and the 11-19 binary
 do not (the LRM `always @*` rule since a02aefb9 leaves a command X at the sequencer's first edge); whether that is the LRM's output
 needs an interpreter run of NVDLA. The 20x X cost of gnet is the next NVDLA target.
+
+Resolved 2026-12-05: it is the LRM's output. `csb_master_seq` has `reg [7:0] cs = MSEQ_BOOT_1;` and computes `ns` in an `always @*`;
+the declaration initializer runs before any process starts (6.8) and so is no event, and `always @*` waits for one before its first
+run (9.2.2.2.1), so `ns` is X until a read input changes; the first `cs <= ns` with `reset` high loads X and the `default` arm prints.
+A reduction (the real `csb_master_seq.v` under a minimal `tb_top` with the gnet `input.txn.raw` / `slave_mem.cfg`) prints the line
+in the interpreter (`--interp`) and in the native model alike (`20 MSEQ: ERROR cs=xxxxxxxx reset=1 ns=xxxxxxxx`); iverilog and
+Verilator settle combinational blocks at time 0 and do not. `--legacy-change-init` reproduces their output.

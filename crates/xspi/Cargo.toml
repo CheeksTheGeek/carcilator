@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "xspi"
+description = "Simulator-independent JEDEC xSPI (JESD251D, JESD251-1.01) NOR flash device model at the pins (1S-1S-1S, 8D-8D-8D Profile 1.0 and 2.0, 4S-4D-4D), SFDP (JESD216H) database, controller driver and cited-rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only mutation hook: XSPI_MUTATE offsets one named table limit by +-1 ps (tools/xspi/mutate.sh)
+mutation = []

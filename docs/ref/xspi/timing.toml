@@ -1,0 +1,592 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD251D for internal use; the specification itself is not reproduced.
+unresolved = [
+ "Table 23 and 24 print the speed grades as xSPI400 / 333 / 266 / 200 (MT/s); the clock is half the transfer rate (200 / 167 / 133 / 100 MHz). tPERIOD is a minimum (the grade is the fastest clock).",
+ "tDSLCSH is printed as 80 % of tPERIOD (Table 25); the model applies 0.8 x the grade tPERIOD minimum (defined here: the table gives no measured-period reference). It is computed in code, not a row.",
+ "Table 24 prints tRQ and tRQH under the Max columns (reading of the extracted layout); Figure 35 shows the valid window starting tRQ after and ending tRQH before a DS edge. tRQ = latest IO transition after a DS edge, tRQH = earliest IO transition before the next DS edge (defined here).",
+ "tCKDCD is not given a formula; the checker measures |high - low| / 2 of a CK cycle (rising edge to rising edge) against tCKDCD (defined here). tDSDCD is allowed on top of tCKDCD: the DS limit is tCKDCD + tDSDCD (verified: tDSMPW = tPERIOD/2 - tCKDCD - tDSDCD and tCKMPW = tPERIOD/2 - tCKDCD in every grade).",
+ "tCSHDST max is printed as the symbol tPERIOD (Table 25); the grade tPERIOD minimum is used.",
+ "Table 23 gives only tISUddr / tIHddr: no SDR (1S) setup or hold is specified; the checker applies the same limits to SDR phases (defined here). The slew-rate rows (SR) and the clock threshold levels (Table 22) are electrical and not modelled.",
+ "No CK-to-DS or CK-to-IO output delay is specified (Figure 35 note: IO and DS edges follow their CK edge): the model delay is a configuration value, default 0 (defined here).",
+ "JESD251-1.01 (x4) states 100 to 200 MT/s with a 100 to 200 MHz clock; the x4 option uses the CK-based limits of the grade whose clock it runs at (defined here), it has no AC table of its own.",
+]
+
+[meta]
+source = "JEDEC JESD251D clause 8.7: Tables 23, 24, 25; JESD251-1.01"
+grades = ["xSPI400", "xSPI333", "xSPI266", "xSPI200"]
+row_schema = "one [[param]] per (name, grade); min or max in ps"
+
+[[param]]
+name = "tPERIOD"
+desc = "CK cycle time (rising edge to rising edge), data transfer mode"
+group = "clock"
+grade = "xSPI400"
+min = 5000
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tPERIOD"
+desc = "CK cycle time (rising edge to rising edge), data transfer mode"
+group = "clock"
+grade = "xSPI333"
+min = 6000
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tPERIOD"
+desc = "CK cycle time (rising edge to rising edge), data transfer mode"
+group = "clock"
+grade = "xSPI266"
+min = 7500
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tPERIOD"
+desc = "CK cycle time (rising edge to rising edge), data transfer mode"
+group = "clock"
+grade = "xSPI200"
+min = 10000
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKDCD"
+desc = "CK duty cycle distortion, allowable deviation from an ideal 50 % duty cycle"
+group = "clock"
+grade = "xSPI400"
+max = 250
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKDCD"
+desc = "CK duty cycle distortion, allowable deviation from an ideal 50 % duty cycle"
+group = "clock"
+grade = "xSPI333"
+max = 300
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKDCD"
+desc = "CK duty cycle distortion, allowable deviation from an ideal 50 % duty cycle"
+group = "clock"
+grade = "xSPI266"
+max = 375
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKDCD"
+desc = "CK duty cycle distortion, allowable deviation from an ideal 50 % duty cycle"
+group = "clock"
+grade = "xSPI200"
+max = 500
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKMPW"
+desc = "CK minimum pulse width"
+group = "clock"
+grade = "xSPI400"
+min = 2250
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKMPW"
+desc = "CK minimum pulse width"
+group = "clock"
+grade = "xSPI333"
+min = 2700
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKMPW"
+desc = "CK minimum pulse width"
+group = "clock"
+grade = "xSPI266"
+min = 3375
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tCKMPW"
+desc = "CK minimum pulse width"
+group = "clock"
+grade = "xSPI200"
+min = 4500
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tISUddr"
+desc = "input setup time, IO to CK edge"
+group = "input"
+grade = "xSPI400"
+min = 500
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tISUddr"
+desc = "input setup time, IO to CK edge"
+group = "input"
+grade = "xSPI333"
+min = 600
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tISUddr"
+desc = "input setup time, IO to CK edge"
+group = "input"
+grade = "xSPI266"
+min = 800
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tISUddr"
+desc = "input setup time, IO to CK edge"
+group = "input"
+grade = "xSPI200"
+min = 1000
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tIHddr"
+desc = "input hold time, IO from CK edge"
+group = "input"
+grade = "xSPI400"
+min = 500
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tIHddr"
+desc = "input hold time, IO from CK edge"
+group = "input"
+grade = "xSPI333"
+min = 600
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tIHddr"
+desc = "input hold time, IO from CK edge"
+group = "input"
+grade = "xSPI266"
+min = 800
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tIHddr"
+desc = "input hold time, IO from CK edge"
+group = "input"
+grade = "xSPI200"
+min = 1000
+unit = "ps"
+src = "JESD251D Table 23"
+
+[[param]]
+name = "tDSDCD"
+desc = "DS duty cycle distortion, allowable deviation from the input clock distortion tCKDCD"
+group = "output"
+grade = "xSPI400"
+max = 200
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tDSDCD"
+desc = "DS duty cycle distortion, allowable deviation from the input clock distortion tCKDCD"
+group = "output"
+grade = "xSPI333"
+max = 240
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tDSDCD"
+desc = "DS duty cycle distortion, allowable deviation from the input clock distortion tCKDCD"
+group = "output"
+grade = "xSPI266"
+max = 300
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tDSDCD"
+desc = "DS duty cycle distortion, allowable deviation from the input clock distortion tCKDCD"
+group = "output"
+grade = "xSPI200"
+max = 400
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tDSMPW"
+desc = "DS minimum pulse width"
+group = "output"
+grade = "xSPI400"
+min = 2050
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tDSMPW"
+desc = "DS minimum pulse width"
+group = "output"
+grade = "xSPI333"
+min = 2460
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tDSMPW"
+desc = "DS minimum pulse width"
+group = "output"
+grade = "xSPI266"
+min = 3075
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tDSMPW"
+desc = "DS minimum pulse width"
+group = "output"
+grade = "xSPI200"
+min = 4100
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQ"
+desc = "output skew, IO valid after the DS edge"
+group = "output"
+grade = "xSPI400"
+max = 400
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQ"
+desc = "output skew, IO valid after the DS edge"
+group = "output"
+grade = "xSPI333"
+max = 480
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQ"
+desc = "output skew, IO valid after the DS edge"
+group = "output"
+grade = "xSPI266"
+max = 600
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQ"
+desc = "output skew, IO valid after the DS edge"
+group = "output"
+grade = "xSPI200"
+max = 800
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQH"
+desc = "output hold skew, IO held to the next DS edge"
+group = "output"
+grade = "xSPI400"
+max = 400
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQH"
+desc = "output hold skew, IO held to the next DS edge"
+group = "output"
+grade = "xSPI333"
+max = 480
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQH"
+desc = "output hold skew, IO held to the next DS edge"
+group = "output"
+grade = "xSPI266"
+max = 600
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tRQH"
+desc = "output hold skew, IO held to the next DS edge"
+group = "output"
+grade = "xSPI200"
+max = 800
+unit = "ps"
+src = "JESD251D Table 24"
+
+[[param]]
+name = "tCKLCSL"
+desc = "clock LOW to CS LOW"
+group = "select"
+grade = "xSPI400"
+min = 4000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCKLCSL"
+desc = "clock LOW to CS LOW"
+group = "select"
+grade = "xSPI333"
+min = 4800
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCKLCSL"
+desc = "clock LOW to CS LOW"
+group = "select"
+grade = "xSPI266"
+min = 6000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCKLCSL"
+desc = "clock LOW to CS LOW"
+group = "select"
+grade = "xSPI200"
+min = 8000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSLCKH"
+desc = "CS LOW to clock HIGH"
+group = "select"
+grade = "xSPI400"
+min = 4000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSLCKH"
+desc = "CS LOW to clock HIGH"
+group = "select"
+grade = "xSPI333"
+min = 4800
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSLCKH"
+desc = "CS LOW to clock HIGH"
+group = "select"
+grade = "xSPI266"
+min = 6000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSLCKH"
+desc = "CS LOW to clock HIGH"
+group = "select"
+grade = "xSPI200"
+min = 8000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCKLCSH"
+desc = "clock LOW to CS HIGH"
+group = "select"
+grade = "xSPI400"
+min = 4000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCKLCSH"
+desc = "clock LOW to CS HIGH"
+group = "select"
+grade = "xSPI333"
+min = 4800
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCKLCSH"
+desc = "clock LOW to CS HIGH"
+group = "select"
+grade = "xSPI266"
+min = 6000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCKLCSH"
+desc = "clock LOW to CS HIGH"
+group = "select"
+grade = "xSPI200"
+min = 8000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSHCKH"
+desc = "CS HIGH to clock HIGH"
+group = "select"
+grade = "xSPI400"
+min = 4000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSHCKH"
+desc = "CS HIGH to clock HIGH"
+group = "select"
+grade = "xSPI333"
+min = 4800
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSHCKH"
+desc = "CS HIGH to clock HIGH"
+group = "select"
+grade = "xSPI266"
+min = 6000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSHCKH"
+desc = "CS HIGH to clock HIGH"
+group = "select"
+grade = "xSPI200"
+min = 8000
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSHDST"
+desc = "CS HIGH to DS tri-state"
+group = "select"
+grade = "xSPI400"
+max = 5000
+unit = "ps"
+src = "JESD251D Table 25 (min 0, max tPERIOD)"
+
+[[param]]
+name = "tCSHDST"
+desc = "CS HIGH to DS tri-state"
+group = "select"
+grade = "xSPI333"
+max = 6000
+unit = "ps"
+src = "JESD251D Table 25 (min 0, max tPERIOD)"
+
+[[param]]
+name = "tCSHDST"
+desc = "CS HIGH to DS tri-state"
+group = "select"
+grade = "xSPI266"
+max = 7500
+unit = "ps"
+src = "JESD251D Table 25 (min 0, max tPERIOD)"
+
+[[param]]
+name = "tCSHDST"
+desc = "CS HIGH to DS tri-state"
+group = "select"
+grade = "xSPI200"
+max = 10000
+unit = "ps"
+src = "JESD251D Table 25 (min 0, max tPERIOD)"
+
+[[param]]
+name = "tCSLDSL"
+desc = "CS LOW to DS LOW"
+group = "select"
+grade = "xSPI400"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSLDSL"
+desc = "CS LOW to DS LOW"
+group = "select"
+grade = "xSPI333"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSLDSL"
+desc = "CS LOW to DS LOW"
+group = "select"
+grade = "xSPI266"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tCSLDSL"
+desc = "CS LOW to DS LOW"
+group = "select"
+grade = "xSPI200"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tDSTCSL"
+desc = "DS tri-state to CS LOW"
+group = "select"
+grade = "xSPI400"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tDSTCSL"
+desc = "DS tri-state to CS LOW"
+group = "select"
+grade = "xSPI333"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tDSTCSL"
+desc = "DS tri-state to CS LOW"
+group = "select"
+grade = "xSPI266"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"
+
+[[param]]
+name = "tDSTCSL"
+desc = "DS tri-state to CS LOW"
+group = "select"
+grade = "xSPI200"
+min = 0
+unit = "ps"
+src = "JESD251D Table 25"

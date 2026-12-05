@@ -1,0 +1,1271 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD251D / JESD251-1.01 for internal use; the specification itself is not reproduced.
+unresolved = [
+  "Table 4/5 list command codes with a trailing 'SFDP' option (the device-specific code is read from the SFDP xSPI Profile 1.0 table, JESD216H 6.8.3/6.8.4): the `sfdp` flag marks those rows; `codes` lists the codes the standard names.",
+  "Erase 64+Kbytes (D8/DC) block size is device specific (SFDP); the model uses the SFDP basic table erase type with the matching instruction.",
+  "Table 4 prints Read Status Register's modifier bytes as 0 / 4 / SFDP and latency 4 / 8 / SFDP: stored as the strings '0/4/SFDP' and '4/8/SFDP'.",
+  "JESD251-1.01 Tables 2/3 (4S-4D-4D) have no command-extension column and its figures (Format 3.x) transfer the 8-bit command as two nibbles inside one CK cycle (HNib then LNib) although the text calls the command phase SDR: the model follows the figures (defined here: HNib on the rising edge, LNib on the falling edge).",
+  "JESD251D 6.10.3.4 says Enter Default Protocol Mode is three Write Register Linear commands; Table 6 lists it as command 3F (a Write Memory Linear opcode, category 4). The model accepts the three-write sequence in register space (text) and treats Table 6's 3F row as the same sequence in memory space (defined here).",
+  "Profile 2.0 Table 6 gives categories 3-6 with additional modifier bytes = 5; the 'SA' sector address and 'WC' word count entries are variable (addr = -1 below).",
+  "Commands the standard lists but this model does not decode (gaps): Read Fast Wrapped / Setup Read Wrap are modelled; Read Configuration Register (15), Write Volatile/NV Register variants beyond the register map defined here, and the Profile 2.0 Write-to-Buffer / Configuration Register Load/Read/Program/Erase rows are listed in the table (decode exists) but only the register map in docs/ref/xspi/README.md is behavioural.",
+]
+
+[meta]
+source = "JEDEC JESD251D Tables 3, 4, 5, 6, 12; JESD251-1.01 Tables 2, 3"
+row_schema = "mode: 1S | 8D1 (8D-8D-8D Profile 1.0) | 4S (4S-4D-4D Profile 1.0) | 8D2 (Profile 2.0); cat: command category; ext: NA | RI | hex string; mod/lat/data: strings as printed; addr/val: Profile 2.0 fixed command-modifier word address and data word (-1: variable)"
+
+# ---------------- 1S-1S-1S (Table 3) ----------------
+[[cmd]]
+id = "1S_READ_SFDP"
+mode = "1S"
+table = "JESD251D Table 3"
+name = "Read SFDP"
+codes = [0x5A]
+sfdp = false
+cat = 0
+ext = "NA"
+mod = "3"
+lat = "8"
+data = "1+"
+fmt = "0.E"
+req = true
+maxmhz = 50
+
+[[cmd]]
+id = "1S_READ_ZERO"
+mode = "1S"
+table = "JESD251D Table 3"
+name = "Read Zero Latency"
+codes = [0x03]
+sfdp = false
+cat = 0
+ext = "NA"
+mod = "3"
+lat = "0"
+data = "1+"
+fmt = "0.C"
+req = true
+maxmhz = 50
+
+# ---------------- Profile 1.0 8D-8D-8D required (Table 4) ----------------
+[[cmd]]
+id = "P1_READ_FAST"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Read Fast"
+codes = [0x0B, 0xEE]
+sfdp = true
+cat = 1
+ext = "RI"
+mod = "4"
+lat = "1+"
+data = "2+"
+fmt = "1.B"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "P1_WREN"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Write Enable (WREN)"
+codes = [0x06]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "P1_WRDI"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Write Disable"
+codes = [0x04]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "P1_PROGRAM"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Program"
+codes = [0x02, 0x12]
+sfdp = true
+cat = 2
+ext = "RI"
+mod = "4"
+lat = "0"
+data = "2+"
+fmt = "1.D"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "P1_ERASE64"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Erase 64+Kbytes"
+codes = [0xD8, 0xDC]
+sfdp = true
+cat = 2
+ext = "RI"
+mod = "4"
+lat = "0"
+data = "0"
+fmt = "1.C"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "P1_SUSPEND"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Program / Erase Suspend"
+codes = [0xB0, 0x75]
+sfdp = true
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "P1_RESUME"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Program / Erase Resume"
+codes = [0x30, 0x7A, 0xD0]
+sfdp = true
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "P1_RDSR"
+mode = "8D1"
+table = "JESD251D Table 4"
+name = "Read Status Register"
+codes = [0x05]
+sfdp = true
+cat = 1
+ext = "RI"
+mod = "0/4/SFDP"
+lat = "4/8/SFDP"
+data = "1"
+fmt = "1.B"
+req = true
+maxmhz = 0
+
+# ---------------- Profile 1.0 8D-8D-8D optional (Table 5) ----------------
+[[cmd]]
+id = "P1_READ_SFDP"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Read SFDP 8D-8D-8D"
+codes = [0x5A]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "3/4"
+lat = "8/20"
+data = "2+"
+fmt = "1.B"
+req = false
+maxmhz = 50
+
+[[cmd]]
+id = "P1_READ_FAST_WRAPPED"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Read Fast Wrapped"
+codes = [0x0C]
+sfdp = true
+cat = 1
+ext = "RI"
+mod = "4"
+lat = "1+"
+data = "2+"
+fmt = "1.B"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_SETUP_WRAP"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Setup Read Wrap"
+codes = [0xC0]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "4"
+lat = "0"
+data = "2+"
+fmt = "1.D"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_ERASE4"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Erase 4Kbytes"
+codes = [0x20, 0x21]
+sfdp = true
+cat = 2
+ext = "RI"
+mod = "4"
+lat = "0"
+data = "0"
+fmt = "1.C"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_ERASE32"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Erase 32Kbytes"
+codes = [0x52, 0x53]
+sfdp = true
+cat = 2
+ext = "RI"
+mod = "4"
+lat = "0"
+data = "0"
+fmt = "1.C"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_ERASE_CHIP"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Erase Chip"
+codes = [0xC7]
+sfdp = false
+cat = 2
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_RDCR"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Read Configuration Register"
+codes = [0x15]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "4"
+lat = "4"
+data = "1"
+fmt = "1.B"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_RDFSR"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Read Flag Status Register"
+codes = [0x70]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "8"
+data = "1"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_READ_REG"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Read Register"
+codes = [0x65]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "1/4/SFDP"
+lat = "1+"
+data = "1+"
+fmt = "1.B"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_READ_VREG"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Read Volatile Register"
+codes = [0x85, 0x71]
+sfdp = true
+cat = 1
+ext = "RI"
+mod = "4"
+lat = "4/8/SFDP"
+data = "1"
+fmt = "1.B"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_READ_NVREG"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Read NV Register"
+codes = [0xB5, 0x15, 0x65]
+sfdp = true
+cat = 1
+ext = "RI"
+mod = "4"
+lat = "4/8/SFDP"
+data = "1"
+fmt = "1.B"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_WRSR"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Write Status-Configuration Register"
+codes = [0x01]
+sfdp = false
+cat = 2
+ext = "RI"
+mod = "0/4/SFDP"
+lat = "0"
+data = "1+"
+fmt = "1.D"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_CLFSR"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Clear Flag Status Register"
+codes = [0x50]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_WRITE_REG"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Write Register"
+codes = [0x71]
+sfdp = true
+cat = 2
+ext = "RI"
+mod = "1/4/SFDP"
+lat = "0"
+data = "1/2"
+fmt = "1.D"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_WRITE_VREG"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Write Volatile Register"
+codes = [0x81, 0x72, 0x71]
+sfdp = true
+cat = 2
+ext = "RI"
+mod = "4"
+lat = "0"
+data = "1"
+fmt = "1.D"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_WRITE_NVREG"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Write NV Register"
+codes = [0xB1, 0x01, 0x71]
+sfdp = true
+cat = 2
+ext = "RI"
+mod = "4"
+lat = "0"
+data = "1"
+fmt = "1.D"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_DPD_ENTER"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Enter Deep Power Down"
+codes = [0xB9]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_DPD_EXIT"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Exit Deep Power Down"
+codes = [0xAB]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_SOFT_RESET"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Soft Reset"
+codes = [0xF0]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "1"
+lat = "0"
+data = "0"
+fmt = "1.B"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_RESET_ENABLE"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Reset Enable"
+codes = [0x66]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_RESET_ENTER_DEFAULT"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Soft Reset and Enter default protocol mode"
+codes = [0x99]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "P1_ENTER_DEFAULT"
+mode = "8D1"
+table = "JESD251D Table 5"
+name = "Enter default protocol mode"
+codes = [0xFF]
+sfdp = false
+cat = 1
+ext = "RI"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+# ---------------- Profile 2.0 (Table 6; Table 12 uses the 3-bit command field C0-DF etc.) ----------------
+[[cmd]]
+id = "P2_READ_REG_WRAPPED"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Read Register Wrapped"
+codes = [0xDF]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "1+"
+data = "2+"
+fmt = "2.A"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_READ_REG_LINEAR"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Read Register Linear"
+codes = [0xFF]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "1+"
+data = "2+"
+fmt = "2.A"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_READ_MEM_WRAPPED"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Read Memory Wrapped"
+codes = [0x9F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "1+"
+data = "2+"
+fmt = "2.A"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_READ_MEM_LINEAR"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Read Memory Linear"
+codes = [0xBF]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "1+"
+data = "2+"
+fmt = "2.A"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_WRITE_REG_WRAPPED"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Write Register Wrapped"
+codes = [0x5F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2+"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_WRITE_REG_LINEAR"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Write Register Linear"
+codes = [0x7F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2+"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_WRITE_MEM_WRAPPED"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Write Memory Wrapped"
+codes = [0x1F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2+"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_WRITE_MEM_LINEAR"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Write Memory Linear"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2+"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_WREN1"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Write Enable 1 (WREN1)"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0xAA
+
+[[cmd]]
+id = "P2_WREN2"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Write Enable 2 (WREN2)"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x2AA
+val = 0x55
+
+[[cmd]]
+id = "P2_SREN"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Status Register Enable"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "1+"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0x70
+
+[[cmd]]
+id = "P2_SR_READ"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Status Register Read"
+codes = [0xBF]
+sfdp = false
+cat = 6
+ext = "0"
+mod = "5"
+lat = "1+"
+data = "2"
+fmt = "2.A"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_SR_CLEAR"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Status Register Clear"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0x71
+
+[[cmd]]
+id = "P2_DPD"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Enter Deep Power Down Mode"
+codes = [0x3F]
+sfdp = false
+cat = 4
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0xB9
+
+[[cmd]]
+id = "P2_WORD_PROGRAM"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Word Program"
+codes = [0x3F]
+sfdp = false
+cat = 4
+ext = "1"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0xA0
+
+[[cmd]]
+id = "P2_SECTOR_ERASE"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Sector Erase"
+codes = [0x3F]
+sfdp = false
+cat = 4
+ext = "1"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0x80
+
+[[cmd]]
+id = "P2_SECTOR_ERASE_EXT3"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Sector Erase - Extension 3"
+codes = [0x3F]
+sfdp = false
+cat = 5
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = 0x30
+
+[[cmd]]
+id = "P2_CHIP_ERASE"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Chip Erase"
+codes = [0x3F]
+sfdp = false
+cat = 4
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0x80
+
+[[cmd]]
+id = "P2_CHIP_ERASE_EXT3"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Chip Erase - Extension 3"
+codes = [0x3F]
+sfdp = false
+cat = 5
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0x10
+
+[[cmd]]
+id = "P2_ERASE_SUSPEND"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Erase Suspend"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = 0xB0
+
+[[cmd]]
+id = "P2_ERASE_RESUME"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Erase Resume"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0+"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = 0x30
+
+[[cmd]]
+id = "P2_PROGRAM_SUSPEND"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Program Suspend"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = 0x51
+
+[[cmd]]
+id = "P2_PROGRAM_RESUME"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Program Resume"
+codes = [0x3F]
+sfdp = false
+cat = 3
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = -1
+val = 0x50
+
+[[cmd]]
+id = "P2_READ_SFDP"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Read SFDP"
+codes = [0x3F]
+sfdp = false
+cat = 4
+ext = "1"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0x90
+
+[[cmd]]
+id = "P2_READ_SFDP_EXT"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Read SFDP - Extension"
+codes = [0xBF]
+sfdp = false
+cat = 5
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2+"
+fmt = "2.A"
+req = false
+maxmhz = 0
+addr = -1
+val = -1
+
+[[cmd]]
+id = "P2_ENTER_DEFAULT"
+mode = "8D2"
+table = "JESD251D Table 6/12"
+name = "Enter Default Protocol Mode"
+codes = [0x3F]
+sfdp = false
+cat = 4
+ext = "0"
+mod = "5"
+lat = "0"
+data = "2"
+fmt = "2.B"
+req = false
+maxmhz = 0
+addr = 0x555
+val = 0xF5
+
+# ---------------- JESD251-1.01 4S-4D-4D Profile 1.0 (Tables 2, 3): same commands, no extension byte ----------------
+[[cmd]]
+id = "X4_READ_FAST"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Read Fast"
+codes = [0x0B, 0xEE]
+sfdp = true
+cat = 1
+ext = "NA"
+mod = "4"
+lat = "1+"
+data = "2+"
+fmt = "1.B"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_WREN"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Write Enable (WREN)"
+codes = [0x06]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_WRDI"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Write Disable"
+codes = [0x04]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_PROGRAM"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Program"
+codes = [0x02, 0x12]
+sfdp = true
+cat = 2
+ext = "NA"
+mod = "4"
+lat = "0"
+data = "2+"
+fmt = "1.D"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_ERASE64"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Erase 64+Kbytes"
+codes = [0xD8, 0xDC]
+sfdp = true
+cat = 2
+ext = "NA"
+mod = "4"
+lat = "0"
+data = "0"
+fmt = "1.C"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_SUSPEND"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Program / Erase Suspend"
+codes = [0xB0, 0x75]
+sfdp = true
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_RESUME"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Program / Erase Resume"
+codes = [0x30, 0x7A, 0xD0]
+sfdp = true
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_RDSR"
+mode = "4S"
+table = "JESD251-1.01 Table 2"
+name = "Read Status Register"
+codes = [0x05]
+sfdp = true
+cat = 1
+ext = "NA"
+mod = "0/4/SFDP"
+lat = "4/8/SFDP"
+data = "1"
+fmt = "1.B"
+req = true
+maxmhz = 0
+
+[[cmd]]
+id = "X4_READ_SFDP"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Read SFDP 4S-4D-4D"
+codes = [0x5A]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "3/4"
+lat = "8/20"
+data = "2+"
+fmt = "1.B"
+req = false
+maxmhz = 50
+
+[[cmd]]
+id = "X4_ERASE4"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Erase 4Kbytes"
+codes = [0x20, 0x21]
+sfdp = true
+cat = 2
+ext = "NA"
+mod = "4"
+lat = "0"
+data = "0"
+fmt = "1.C"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "X4_ERASE_CHIP"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Erase Chip"
+codes = [0xC7]
+sfdp = false
+cat = 2
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "X4_RDFSR"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Read Flag Status Register"
+codes = [0x70]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "8"
+data = "1"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "X4_CLFSR"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Clear Flag Status Register"
+codes = [0x50]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "X4_SOFT_RESET"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Soft Reset"
+codes = [0xF0]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "1"
+lat = "0"
+data = "0"
+fmt = "1.B"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "X4_RESET_ENABLE"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Reset Enable"
+codes = [0x66]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "X4_RESET_ENTER_DEFAULT"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Soft Reset and Enter default protocol mode"
+codes = [0x99]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0
+
+[[cmd]]
+id = "X4_ENTER_DEFAULT"
+mode = "4S"
+table = "JESD251-1.01 Table 3"
+name = "Enter default protocol mode"
+codes = [0xFF]
+sfdp = false
+cat = 1
+ext = "NA"
+mod = "0"
+lat = "0"
+data = "0"
+fmt = "1.A"
+req = false
+maxmhz = 0

@@ -381,3 +381,7 @@ dependencies = [
  "amba",
  "busmut",
 ]
+
+[[package]]
+name = "xspi"
+version = "0.1.0"

@@ -1,0 +1,1428 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Data extracted from JEDEC JESD216H for internal use; the specification itself is not reproduced.
+unresolved = [
+ "Only the DWORDs this model drives are listed per table; every other bit of a BFPT DWORD not listed here (fast-read DWORDs 3-7, 12, 13, 15, 17, 20-23, DWORD 16 other than soft reset) is zero, i.e. the feature is declared unsupported (defined here).",
+ "JESD216H 6.9.3 (Profile 2.0 DWORD 1) prints bit 24 as 'Memory Wrapped' and bit 26 without its number: read as Write Memory Linear (bit 24) and Write Register Wrapped (bit 26) by position (defined here), the layout follows the order of Table 6.",
+ "JESD216H 6.8.1 prints the Profile 1.0 table length as 6; 6.9.1 does not print the Profile 2.0 length: 3 DWORDs (6.9.3 to 6.9.5).",
+ "The SFDP minor revision (0Ch for JESD216H) and BFPT minor revision (09h) are used as printed.",
+ "The 4-byte Address Instruction table (6.7), sector map (6.5), RPMC, SCCR and GRAM tables are not modelled (gaps).",
+]
+
+[meta]
+source = "JEDEC JESD216H clauses 6.2 - 6.4, 6.8, 6.9, 6.19"
+row_schema = "field rows: table, dw (1-based DWORD), hi/lo bit positions, name, clause, default; header rows: table, id_lsb, id_msb, length, major, minor"
+
+[[header]]
+table = "bfpt"
+id_lsb = 0
+id_msb = 255
+length = 23
+major = 1
+minor = 9
+clause = "JESD216H 6.4.1 / 6.4.2 (length 23, major 01h, minor 09h)"
+
+[[header]]
+table = "xspi1"
+id_lsb = 5
+id_msb = 255
+length = 6
+major = 1
+minor = 1
+clause = "JESD216H 6.8.1 / 6.8.2 (length 6, 01h, 01h)"
+
+[[header]]
+table = "xspi2"
+id_lsb = 6
+id_msb = 255
+length = 3
+major = 1
+minor = 0
+clause = "JESD216H 6.9.1 / 6.9.2 (length per table; 01h, 00h)"
+
+[[header]]
+table = "crc"
+id_lsb = 17
+id_msb = 255
+length = 1
+major = 1
+minor = 0
+clause = "JESD216H 6.19.1 / 6.19.2 (length 1, 01h, 00h)"
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 31
+lo = 23
+name = "unused_hi"
+clause = "JESD216H 6.4.4"
+default = 511
+note = "contains FFh and can never be changed (9 bits)"
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 22
+lo = 22
+name = "fr_1s_1s_4s"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 21
+lo = 21
+name = "fr_1s_4s_4s"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 20
+lo = 20
+name = "fr_1s_2s_2s"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 19
+lo = 19
+name = "dtr"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 18
+lo = 17
+name = "addr_bytes"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 16
+lo = 16
+name = "fr_1s_1s_2s"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 15
+lo = 8
+name = "erase4k_instr"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 7
+lo = 5
+name = "unused_lo"
+clause = "JESD216H 6.4.4"
+default = 7
+note = "contains 111b and can never be changed"
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 4
+lo = 4
+name = "vsr_we_select"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 3
+lo = 3
+name = "vsr_block_protect"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 2
+lo = 2
+name = "write_granularity"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 1
+hi = 1
+lo = 0
+name = "erase4k_support"
+clause = "JESD216H 6.4.4"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 2
+hi = 31
+lo = 0
+name = "density"
+clause = "JESD216H 6.4.5"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 8
+hi = 7
+lo = 0
+name = "erase1_size"
+clause = "JESD216H 6.4.11"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 8
+hi = 15
+lo = 8
+name = "erase1_instr"
+clause = "JESD216H 6.4.11"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 8
+hi = 23
+lo = 16
+name = "erase2_size"
+clause = "JESD216H 6.4.11"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 8
+hi = 31
+lo = 24
+name = "erase2_instr"
+clause = "JESD216H 6.4.11"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 9
+hi = 7
+lo = 0
+name = "erase3_size"
+clause = "JESD216H 6.4.12"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 9
+hi = 15
+lo = 8
+name = "erase3_instr"
+clause = "JESD216H 6.4.12"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 9
+hi = 23
+lo = 16
+name = "erase4_size"
+clause = "JESD216H 6.4.12"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 9
+hi = 31
+lo = 24
+name = "erase4_instr"
+clause = "JESD216H 6.4.12"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 3
+lo = 0
+name = "erase_max_mult"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 10
+lo = 9
+name = "erase1_time_units"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 8
+lo = 4
+name = "erase1_time_count"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 17
+lo = 16
+name = "erase2_time_units"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 15
+lo = 11
+name = "erase2_time_count"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 24
+lo = 23
+name = "erase3_time_units"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 22
+lo = 18
+name = "erase3_time_count"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 31
+lo = 30
+name = "erase4_time_units"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 10
+hi = 29
+lo = 25
+name = "erase4_time_count"
+clause = "JESD216H 6.4.13"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 31
+lo = 31
+name = "dw11_reserved"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 30
+lo = 29
+name = "chip_erase_units"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 28
+lo = 24
+name = "chip_erase_count"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 23
+lo = 23
+name = "byte_add_units"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 22
+lo = 19
+name = "byte_add_count"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 18
+lo = 18
+name = "byte_first_units"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 17
+lo = 14
+name = "byte_first_count"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 13
+lo = 13
+name = "page_prog_units"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 12
+lo = 8
+name = "page_prog_count"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 7
+lo = 4
+name = "page_size_log2"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 11
+hi = 3
+lo = 0
+name = "prog_max_mult"
+clause = "JESD216H 6.4.14"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 14
+hi = 31
+lo = 31
+name = "dpd_unsupported"
+clause = "JESD216H 6.4.17"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 14
+hi = 30
+lo = 23
+name = "dpd_enter_instr"
+clause = "JESD216H 6.4.17"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 14
+hi = 22
+lo = 15
+name = "dpd_exit_instr"
+clause = "JESD216H 6.4.17"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 14
+hi = 14
+lo = 13
+name = "dpd_delay_units"
+clause = "JESD216H 6.4.17"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 14
+hi = 12
+lo = 8
+name = "dpd_delay_count"
+clause = "JESD216H 6.4.17"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 14
+hi = 7
+lo = 2
+name = "busy_poll_methods"
+clause = "JESD216H 6.4.17"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 16
+hi = 13
+lo = 8
+name = "soft_reset_methods"
+clause = "JESD216H 6.4.19"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 18
+hi = 31
+lo = 31
+name = "byte_order_swapped"
+clause = "JESD216H 6.4.21"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 18
+hi = 30
+lo = 29
+name = "cmd_ext"
+clause = "JESD216H 6.4.21"
+default = 0
+note = "00 same, 01 inverse, 11 16-bit command word"
+
+[[field]]
+table = "bfpt"
+dw = 18
+hi = 27
+lo = 27
+name = "ds_qpi_dtr"
+clause = "JESD216H 6.4.21"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 18
+hi = 26
+lo = 26
+name = "ds_qpi_str"
+clause = "JESD216H 6.4.21"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 18
+hi = 25
+lo = 24
+name = "ds_str_waveform"
+clause = "JESD216H 6.4.21"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 18
+hi = 23
+lo = 23
+name = "inband_reset"
+clause = "JESD216H 6.4.21"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 18
+hi = 22
+lo = 18
+name = "driver_strength"
+clause = "JESD216H 6.4.21"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 19
+hi = 22
+lo = 20
+name = "octal_enable_req"
+clause = "JESD216H 6.4.22"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 19
+hi = 8
+lo = 4
+name = "mode_8s_enable"
+clause = "JESD216H 6.4.22"
+default = 0
+
+[[field]]
+table = "bfpt"
+dw = 19
+hi = 3
+lo = 0
+name = "mode_8s_disable"
+clause = "JESD216H 6.4.22"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 31
+lo = 31
+name = "sfdp_addr_left_adjusted"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 30
+lo = 30
+name = "sfdp_dummy_20"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 29
+lo = 29
+name = "rdsr_mod4"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 28
+lo = 28
+name = "rdsr_lat8"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 27
+lo = 27
+name = "rdreg_mod4"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 26
+lo = 26
+name = "rdvreg_lat8"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 25
+lo = 25
+name = "rdnvreg_lat8"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 24
+lo = 24
+name = "wrsr_mod4"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 23
+lo = 23
+name = "wrreg_mod4"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 22
+lo = 22
+name = "wrreg_data2"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 21
+lo = 16
+name = "reserved"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 15
+lo = 8
+name = "read_fast_instr"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 1
+hi = 7
+lo = 0
+name = "read_fast_wrapped_instr"
+clause = "JESD216H 6.8.3"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 2
+hi = 31
+lo = 24
+name = "rdvreg_instr"
+clause = "JESD216H 6.8.4"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 2
+hi = 23
+lo = 16
+name = "rdnvreg_instr"
+clause = "JESD216H 6.8.4"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 2
+hi = 15
+lo = 8
+name = "wrvreg_instr"
+clause = "JESD216H 6.8.4"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 2
+hi = 7
+lo = 0
+name = "wrnvreg_instr"
+clause = "JESD216H 6.8.4"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 31
+lo = 31
+name = "sup_read_sfdp_8d"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 30
+lo = 30
+name = "sup_read_fast_wrapped"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 29
+lo = 29
+name = "sup_setup_read_wrap"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 28
+lo = 28
+name = "sup_erase4k"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 27
+lo = 27
+name = "sup_erase32k"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 26
+lo = 26
+name = "sup_erase_chip"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 25
+lo = 25
+name = "sup_read_cfg_reg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 24
+lo = 24
+name = "sup_read_flag_status"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 23
+lo = 23
+name = "sup_read_reg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 22
+lo = 22
+name = "sup_read_vreg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 21
+lo = 21
+name = "sup_read_nvreg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 20
+lo = 20
+name = "sup_write_status_cfg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 19
+lo = 19
+name = "sup_clear_flag_status"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 18
+lo = 18
+name = "sup_write_reg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 17
+lo = 17
+name = "sup_write_vreg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 16
+lo = 16
+name = "sup_write_nvreg"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 15
+lo = 15
+name = "sup_dpd_enter"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 14
+lo = 14
+name = "sup_dpd_exit"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 13
+lo = 13
+name = "sup_soft_reset"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 12
+lo = 12
+name = "sup_reset_enable"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 11
+lo = 11
+name = "sup_reset_enter_default"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 10
+lo = 10
+name = "sup_enter_default"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 3
+hi = 9
+lo = 0
+name = "reserved"
+clause = "JESD216H 6.8.5"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 4
+hi = 31
+lo = 12
+name = "reserved_hi"
+clause = "JESD216H 6.8.6"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 4
+hi = 11
+lo = 7
+name = "dummy_200"
+clause = "JESD216H 6.8.6"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 4
+hi = 6
+lo = 2
+name = "pattern_200"
+clause = "JESD216H 6.8.6"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 4
+hi = 1
+lo = 0
+name = "reserved_lo"
+clause = "JESD216H 6.8.6"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 5
+hi = 31
+lo = 27
+name = "dummy_166"
+clause = "JESD216H 6.8.7"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 5
+hi = 26
+lo = 22
+name = "pattern_166"
+clause = "JESD216H 6.8.7"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 5
+hi = 21
+lo = 17
+name = "dummy_133"
+clause = "JESD216H 6.8.7"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 5
+hi = 16
+lo = 12
+name = "pattern_133"
+clause = "JESD216H 6.8.7"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 5
+hi = 11
+lo = 7
+name = "dummy_100"
+clause = "JESD216H 6.8.7"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 5
+hi = 6
+lo = 2
+name = "pattern_100"
+clause = "JESD216H 6.8.7"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 5
+hi = 1
+lo = 0
+name = "reserved_lo"
+clause = "JESD216H 6.8.7"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 6
+hi = 31
+lo = 10
+name = "reserved"
+clause = "JESD216H 6.8.8"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 6
+hi = 9
+lo = 5
+name = "dummy_8s_por"
+clause = "JESD216H 6.8.8"
+default = 0
+
+[[field]]
+table = "xspi1"
+dw = 6
+hi = 4
+lo = 0
+name = "dummy_8d_por"
+clause = "JESD216H 6.8.8"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 31
+lo = 31
+name = "sup_xspi_support"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 30
+lo = 30
+name = "sup_read_reg_wrapped"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 29
+lo = 29
+name = "sup_read_reg_linear"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 28
+lo = 28
+name = "sup_read_mem_wrapped"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 27
+lo = 27
+name = "sup_read_mem_linear"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 26
+lo = 26
+name = "sup_write_reg_wrapped"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 25
+lo = 25
+name = "sup_write_reg_linear"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 24
+lo = 24
+name = "sup_write_mem_linear"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 23
+lo = 23
+name = "sup_write_mem_wrapped"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 22
+lo = 22
+name = "sup_wren1"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 21
+lo = 21
+name = "sup_wren2"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 20
+lo = 20
+name = "sup_sren"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 19
+lo = 19
+name = "sup_sr_read"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 18
+lo = 18
+name = "sup_sr_clear"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 17
+lo = 17
+name = "sup_cfg_read"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 16
+lo = 16
+name = "sup_cfg_load"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 15
+lo = 15
+name = "sup_dpd"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 14
+lo = 14
+name = "sup_word_program"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 13
+lo = 13
+name = "sup_sector_erase"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 12
+lo = 12
+name = "sup_chip_erase"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 11
+lo = 11
+name = "sup_erase_suspend"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 10
+lo = 10
+name = "sup_erase_resume"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 9
+lo = 9
+name = "sup_write_to_buffer"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 8
+lo = 8
+name = "sup_program_write_to_buffer"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 7
+lo = 7
+name = "sup_program_suspend"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 6
+lo = 6
+name = "sup_program_resume"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 5
+lo = 5
+name = "sup_enter_spi"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 1
+hi = 4
+lo = 0
+name = "reserved"
+clause = "JESD216H 6.9.3"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 2
+hi = 31
+lo = 12
+name = "reserved_hi"
+clause = "JESD216H 6.9.4"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 2
+hi = 11
+lo = 7
+name = "dummy_200"
+clause = "JESD216H 6.9.4"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 2
+hi = 6
+lo = 2
+name = "pattern_200"
+clause = "JESD216H 6.9.4"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 2
+hi = 1
+lo = 0
+name = "reserved_lo"
+clause = "JESD216H 6.9.4"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 3
+hi = 31
+lo = 27
+name = "dummy_166"
+clause = "JESD216H 6.9.5"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 3
+hi = 26
+lo = 22
+name = "pattern_166"
+clause = "JESD216H 6.9.5"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 3
+hi = 21
+lo = 17
+name = "dummy_133"
+clause = "JESD216H 6.9.5"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 3
+hi = 16
+lo = 12
+name = "pattern_133"
+clause = "JESD216H 6.9.5"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 3
+hi = 11
+lo = 7
+name = "dummy_100"
+clause = "JESD216H 6.9.5"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 3
+hi = 6
+lo = 2
+name = "pattern_100"
+clause = "JESD216H 6.9.5"
+default = 0
+
+[[field]]
+table = "xspi2"
+dw = 3
+hi = 1
+lo = 0
+name = "reserved_lo"
+clause = "JESD216H 6.9.5"
+default = 0
+
+[[field]]
+table = "crc"
+dw = 1
+hi = 31
+lo = 0
+name = "crc32"
+clause = "JESD216H 6.19.3"
+default = 0

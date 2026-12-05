@@ -15,8 +15,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 enum Req {
     Wr(u32, u8, u32),
     Rd(u32, u8),
-    MemWr(u32, Vec<u8>),
-    MemRd(u32, usize),
+    MemWr(u64, Vec<u8>),
+    MemRd(u64, usize),
     Wait(Ps),
     Fin(Vec<String>),
 }
@@ -44,11 +44,11 @@ impl RegIf for ThreadRegs {
             _ => panic!("unexpected response"),
         }
     }
-    fn mem_wr(&mut self, a: u32, b: &[u8]) {
+    fn mem_wr(&mut self, a: u64, b: &[u8]) {
         self.tx.send(Req::MemWr(a, b.to_vec())).expect("module gone");
         self.rx.recv().expect("module gone");
     }
-    fn mem_rd(&mut self, a: u32, n: usize) -> Vec<u8> {
+    fn mem_rd(&mut self, a: u64, n: usize) -> Vec<u8> {
         self.tx.send(Req::MemRd(a, n)).expect("module gone");
         match self.rx.recv().expect("module gone") {
             Rsp::Bytes(b) => b,

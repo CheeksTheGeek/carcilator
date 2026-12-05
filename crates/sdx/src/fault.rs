@@ -138,4 +138,51 @@ faults! { HFault;
     Auto23RespLost => ("auto23_resp_lost", "card", AutoRespReg),
     Auto23ErrIssues => ("auto23_err_issues", "card", Auto23Issue),
     Auto23ErrUnflagged => ("auto23_err_unflagged", "card", Auto23Err),
+    A64NoCap => ("a64_no_cap", "host", A64Cap),
+    DmaSel01 => ("dmasel_01", "host", DmaSel01),
+    V410OnV400 => ("v410_on_v400", "host", Ver410Feat),
+    A3Unselected => ("a3_unselected", "host", A3Select),
+    A3Infinite => ("a3_infinite", "host", A3Infinite),
+    A3Count16 => ("a3_count16", "host", A3Count),
+    A3Bsize0 => ("a3_bsize0", "host", A3NoData),
+    A3Auto12 => ("a3_auto12", "host", A3AutoSel),
+    A3RespCheckOff => ("a3_resp_check_off", "host", A3RespChk),
+    A3NoDataLast => ("a3_nodata_last_v410", "host", A3Last),
+    V4SdmaOldReg => ("v4_sdma_old_reg", "card", V4Sdma),
+    V4BlkCntSel => ("v4_blkcnt_sel", "card", V4BlkCnt),
+    V4Desc96 => ("v4_desc96", "card", V4Desc128),
+    V4Len16Only => ("v4_len16only", "card", V4Len26),
+    AutoSelectInverted => ("auto_select_inverted", "card", AutoSelect),
+    V4Auto12Count16 => ("v4_auto12_count16", "card", V4Auto12),
+    A3TriggerEarly => ("a3_trigger_early", "card", A3Trigger),
+    A3CmdStaleArg => ("a3_cmd_stale_arg", "card", A3CmdWrite),
+    A3Adma2AddrOff => ("a3_adma2_addr_off", "card", A3Adma2Addr),
+    A3IgnoresValid => ("a3_ignores_valid", "card", A3Valid),
+    A3XferEach => ("a3_xfer_each", "card", A3Complete),
+    A3CdendContinues => ("a3_cdend_continues", "card", A3Cdend),
+    RespIntNotDisabled => ("resp_int_not_disabled", "card", RespIntDis),
+    RespErrMissed => ("resp_err_missed", "card", RespErr),
+    InhibitReleasedEarly => ("inhibit_released_early", "card", InhibitHold),
+    SubCmdStatusStuck => ("subcmd_status_stuck", "card", SubCmd),
+}
+
+impl HFault {
+    /// The Host Controller Version a fault of Version 4 mode / ADMA3 is run on (`None`: a Version 3.00 fault of the earlier program). The faults that need an older
+    /// controller: a 4.10 field on a 4.00 controller, and the no-data last Command Descriptor on a 4.10 controller (allowed from 4.20).
+    pub fn v4_version(self) -> Option<&'static str> {
+        use HFault::*;
+        match self {
+            V410OnV400 => Some("4.00"),
+            A3NoDataLast => Some("4.10"),
+            A64NoCap | DmaSel01 | A3Unselected | A3Infinite | A3Count16 | A3Bsize0 | A3Auto12 | A3RespCheckOff | V4SdmaOldReg | V4BlkCntSel | V4Desc96 | V4Len16Only
+            | AutoSelectInverted | V4Auto12Count16 | A3TriggerEarly | A3CmdStaleArg | A3Adma2AddrOff | A3IgnoresValid | A3XferEach | A3CdendContinues | RespIntNotDisabled
+            | RespErrMissed | InhibitReleasedEarly | SubCmdStatusStuck => Some("4.20"),
+            _ => Option::None,
+        }
+    }
+
+    /// Does the controller of the fault run report 64-bit System Address Support for V4 (`false` only for the fault that sets 64-bit Addressing without it)?
+    pub fn cap_a64(self) -> bool {
+        self != HFault::A64NoCap
+    }
 }

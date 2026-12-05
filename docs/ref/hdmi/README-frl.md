@@ -79,6 +79,10 @@ of the character and symbol errors, the Super Block that +FAULT=11 damages) depe
 stream both sides use is the description at the top of `frl_src.sv`. Retraining from LTS:P (the sink asks for it) is covered by the Rust Bench test `retraining_from_lts_p_goes_back_through_lts_3_and_returns_to_lts_p_without_a_violation`;
 no end-to-end run exercises it (the foreign sink never requests it).
 
+Result (this tree): `tools/hdmi2/run_all.sh frl4 frl4fb frl4ffe frl4end frl3` = 36 runs (7 PASS, 29 FAIL), "runs matching their expectation: 36, not: 0"; `tools/hdmi2/sweep.sh 3` over the same configurations (seeds 1 .. 3): 108 runs, 0 mismatches. Two seeds differ:
+the PASS lines of `frl3 +FAULT=40` are `tribytes=50944 gaps=6877` for seed 1 and `tribytes=50924 gaps=6911` for seed 2 (the gap policy, the packet cuts, the video bytes and the error position are seeded). The 20-seed sweep is for the lead to run
+(`OUT_ROOT=/mnt/bulk/carc-scratch-models/hdmi2f/out HDMI_TARGET_PREFIX=hdmi2f SKIP_BUILD=1 tools/hdmi2/sweep.sh 20`, the five builds exist there).
+
 ## 6. Gaps (explicitly out of scope or not done)
 
 * **6.5.6 Data Flow Metering and the capacity computations (Tables 6-38 ...)**, Section 7.8: not modelled; `FrlSource` inserts gaps by a seeded policy, not by the metering rule.

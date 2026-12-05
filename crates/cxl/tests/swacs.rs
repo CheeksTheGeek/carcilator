@@ -182,7 +182,7 @@ fn gate_order_is_defined() {
 #[test]
 fn capability_registers() {
     let mut b = Bench::standard();
-    assert_eq!(b.rd(Some(0), OFF), 0x0001_000D, "capability ID 000Dh, version 1, no next capability");
+    assert_eq!(b.rd(Some(0), OFF), 0x1401_000D, "capability ID 000Dh, version 1, next capability (AER) at 140h");
     assert_eq!(b.rd(Some(0), OFF + 4), 0x0000_087F, "Capability Register: bits 0..6 and Egress Control Vector Size 8");
     // every control bit that is implemented is writable, the Enhanced Capability bits (7..12) and 15:13 are RsvdP
     b.wr(Some(0), OFF + 4, 0xFFFF_FFFF);

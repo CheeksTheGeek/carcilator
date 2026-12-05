@@ -1,0 +1,159 @@
+crates/amba/src/chi_nodes.rs:1646:lit:0->1@47	crates/amba/src/chi_nodes.rs	1646	lit	let (mut so, dngsd) = snoop.unwrap_or((0, false));	SURVIVED	
+crates/amba/src/chi_nodes.rs:1646:bool:false->true@50	crates/amba/src/chi_nodes.rs	1646	bool	let (mut so, dngsd) = snoop.unwrap_or((0, false));	SURVIVED	
+crates/amba/src/chi_nodes.rs:1654:cmp:<-><=@19	crates/amba/src/chi_nodes.rs	1654	cmp	&& link < self.cfg.n_rnf	KILLED	no_forwarding_snoop_for_a_request_node_without_cache
+crates/amba/src/chi_nodes.rs:1655:arith:&->|@46	crates/amba/src/chi_nodes.rs	1655	arith	&& self.cfg.fwd_mask >> targets[0] & 1 != 0	KILLED	forwarding_snoops_follow_the_forward_mask
+crates/amba/src/chi_nodes.rs:1656:lit:0->1@34	crates/amba/src/chi_nodes.rs	1656	lit	&& self.cfg.dct_pct > 0	KILLED	one_percent_selects_the_direct_transfers_sometimes
+crates/amba/src/chi_nodes.rs:1685:delete:delete	crates/amba/src/chi_nodes.rs	1685	delete	t.targets = targets;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1686:delete:delete	crates/amba/src/chi_nodes.rs	1686	delete	t.phase = Ph::Snoop;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1736:delete:delete	crates/amba/src/chi_nodes.rs	1736	delete	t.any = None;	KILLED	the_stale_data_fault_drops_every_snoop_copy_not_only_the_dirty_one
+crates/amba/src/chi_nodes.rs:1743:lit:0x28->39@12	crates/amba/src/chi_nodes.rs	1743	lit	0x28..=0x39 => !t.far && have.is_none(),	KILLED	opcodes_next_to_the_atomic_range_are_not_served
+crates/amba/src/chi_nodes.rs:1743:lit:0x39->58@19	crates/amba/src/chi_nodes.rs	1743	lit	0x28..=0x39 => !t.far && have.is_none(),	KILLED	opcodes_next_to_the_atomic_range_are_not_served
+crates/amba/src/chi_nodes.rs:1757:bool:false->true@21	crates/amba/src/chi_nodes.rs	1757	bool	_ => false,	KILLED	only_copy_taking_reads_use_direct_memory_transfer
+crates/amba/src/chi_nodes.rs:1759:lit:0->1@58	crates/amba/src/chi_nodes.rs	1759	lit	if eligible && (forced || (self.cfg.dmt_pct > 0 && self.rng.pct(self.cfg.dmt_pct	KILLED	one_percent_selects_the_direct_transfers_sometimes
+crates/amba/src/chi_nodes.rs:1790:cmp:<-><=@30	crates/amba/src/chi_nodes.rs	1790	cmp	if fs & 3 != 0 && link < self.cfg.n_rnf {	SURVIVED	
+crates/amba/src/chi_nodes.rs:1790:logic:&&->||@23	crates/amba/src/chi_nodes.rs	1790	logic	if fs & 3 != 0 && link < self.cfg.n_rnf {	KILLED	direct_cache_transfer_tracks_the_requester_copy_by_fwd_state
+crates/amba/src/chi_nodes.rs:1790:arith:&->|@13	crates/amba/src/chi_nodes.rs	1790	arith	if fs & 3 != 0 && link < self.cfg.n_rnf {	KILLED	direct_cache_transfer_tracks_the_requester_copy_by_fwd_state
+crates/amba/src/chi_nodes.rs:1793:lit:1->2@23	crates/amba/src/chi_nodes.rs	1793	lit	w.stats.dct += 1;	KILLED	direct_cache_transfer_tracks_the_requester_copy_by_fwd_state
+crates/amba/src/chi_nodes.rs:1793:lit:1->0@23	crates/amba/src/chi_nodes.rs	1793	lit	w.stats.dct += 1;	KILLED	direct_cache_transfer_tracks_the_requester_copy_by_fwd_state one_percent_selects_the_direct_transfers_sometimes
+crates/amba/src/chi_nodes.rs:1793:delete:delete	crates/amba/src/chi_nodes.rs	1793	delete	w.stats.dct += 1;	KILLED	direct_cache_transfer_tracks_the_requester_copy_by_fwd_state one_percent_selects_the_direct_transfers_sometimes
+crates/amba/src/chi_nodes.rs:1822:lit:1->2@23	crates/amba/src/chi_nodes.rs	1822	lit	w.stats.dmt += 1;	KILLED	a_request_node_without_cache_is_not_tracked_by_the_directory only_copy_taking_reads_use_direct_memory_transfer
+crates/amba/src/chi_nodes.rs:1814:cmp:<-><=@15	crates/amba/src/chi_nodes.rs	1814	cmp	if link < self.cfg.n_rnf {	KILLED	a_request_node_without_cache_is_not_tracked_by_the_directory
+crates/amba/src/chi_nodes.rs:1822:delete:delete	crates/amba/src/chi_nodes.rs	1822	delete	w.stats.dmt += 1;	KILLED	a_request_node_without_cache_is_not_tracked_by_the_directory one_percent_selects_the_direct_transfers_sometimes only_copy_taking_reads_use_direct_memory_transfer
+crates/amba/src/chi_nodes.rs:1822:lit:1->0@23	crates/amba/src/chi_nodes.rs	1822	lit	w.stats.dmt += 1;	KILLED	a_request_node_without_cache_is_not_tracked_by_the_directory one_percent_selects_the_direct_transfers_sometimes only_copy_taking_reads_use_direct_memory_transfer
+crates/amba/src/chi_nodes.rs:1835:bool:true->false@22	crates/amba/src/chi_nodes.rs	1835	bool	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1835:delete:delete	crates/amba/src/chi_nodes.rs	1835	delete	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1839:lit:1->2@23	crates/amba/src/chi_nodes.rs	1839	lit	w.stats.dwt += 1;	KILLED	a_direct_write_dbid_is_remembered_for_its_own_requester
+crates/amba/src/chi_nodes.rs:1839:lit:1->0@23	crates/amba/src/chi_nodes.rs	1839	lit	w.stats.dwt += 1;	KILLED	a_direct_write_dbid_is_remembered_for_its_own_requester one_percent_selects_the_direct_transfers_sometimes
+crates/amba/src/chi_nodes.rs:1839:delete:delete	crates/amba/src/chi_nodes.rs	1839	delete	w.stats.dwt += 1;	KILLED	a_direct_write_dbid_is_remembered_for_its_own_requester one_percent_selects_the_direct_transfers_sometimes
+crates/amba/src/chi_nodes.rs:1878:bool:true->false@41	crates/amba/src/chi_nodes.rs	1878	bool	t.pending_pd_write = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1878:delete:delete	crates/amba/src/chi_nodes.rs	1878	delete	t.pending_pd_write = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1879:delete:delete	crates/amba/src/chi_nodes.rs	1879	delete	t.phase = Ph::SnWr;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1884:bool:false->true@37	crates/amba/src/chi_nodes.rs	1884	bool	self.hn_reply(w, id, false);	SURVIVED	
+crates/amba/src/chi_nodes.rs:1886:bool:false->true@63	crates/amba/src/chi_nodes.rs	1886	bool	MAKE_UNIQUE | MAKE_INVALID => self.hn_reply(w, id, false),	SURVIVED	
+crates/amba/src/chi_nodes.rs:1896:bool:true->false@34	crates/amba/src/chi_nodes.rs	1896	bool	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1889:lit:0->1@130	crates/amba/src/chi_nodes.rs	1889	lit	let dwt = matches!(op, WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) && !t.exp_ack && !	KILLED	one_percent_selects_the_direct_transfers_sometimes
+crates/amba/src/chi_nodes.rs:1896:delete:delete	crates/amba/src/chi_nodes.rs	1896	delete	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1905:lit:0x28->39@12	crates/amba/src/chi_nodes.rs	1905	lit	0x28..=0x39 => {	KILLED	opcodes_next_to_the_atomic_range_are_not_served
+crates/amba/src/chi_nodes.rs:1905:lit:0x39->58@19	crates/amba/src/chi_nodes.rs	1905	lit	0x28..=0x39 => {	KILLED	opcodes_next_to_the_atomic_range_are_not_served
+crates/amba/src/chi_nodes.rs:1915:bool:true->false@30	crates/amba/src/chi_nodes.rs	1915	bool	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1915:delete:delete	crates/amba/src/chi_nodes.rs	1915	delete	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1917:delete:delete	crates/amba/src/chi_nodes.rs	1917	delete	t.phase = Ph::WaitData;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1934:bool:true->false@22	crates/amba/src/chi_nodes.rs	1934	bool	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1934:delete:delete	crates/amba/src/chi_nodes.rs	1934	delete	t.sent_dbid = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1961:arith:^->|@61	crates/amba/src/chi_nodes.rs	1961	arith	[&payload[pc..pc + n_in], &payload[pc ^ n_in..(pc ^ n_in) + n_in]].concat()	SURVIVED	
+crates/amba/src/chi_nodes.rs:1935:delete:delete	crates/amba/src/chi_nodes.rs	1935	delete	t.phase = Ph::SnWr;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1968:lit:0->1@30	crates/amba/src/chi_nodes.rs	1968	lit	(t.mem.unwrap_or([0; WORDS]), t.mem_x)	SURVIVED	
+crates/amba/src/chi_nodes.rs:1996:delete:delete	crates/amba/src/chi_nodes.rs	1996	delete	tm.phase = Ph::SnWr;	SURVIVED	
+crates/amba/src/chi_nodes.rs:1997:delete:delete	crates/amba/src/chi_nodes.rs	1997	delete	tm.pending_pd_write = false;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2016:delete:delete	crates/amba/src/chi_nodes.rs	2016	delete	g.home_nid = HN;	KILLED	a_far_atomic_data_leaves_the_home_with_the_home_node_id
+crates/amba/src/chi_nodes.rs:2018:delete:delete	crates/amba/src/chi_nodes.rs	2018	delete	g.resp = 0b010;	KILLED	the_atomic_response_fault_acts_on_the_home_when_it_forwards_the_data
+crates/amba/src/chi_nodes.rs:2079:cmp:<-><=@124	crates/amba/src/chi_nodes.rs	2079	cmp	if matches!(op, READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE |	KILLED	a_request_node_without_cache_is_not_tracked_by_the_directory
+crates/amba/src/chi_nodes.rs:2035:lit:0->1@30	crates/amba/src/chi_nodes.rs	2035	lit	(t.mem.unwrap_or([0; WORDS]), t.mem_x)	SURVIVED	
+crates/amba/src/chi_nodes.rs:2115:arith:&->|@75	crates/amba/src/chi_nodes.rs	2115	arith	self.htx[id].as_mut().unwrap().fwded = Some(f.fwd_state & 7);	KILLED	direct_cache_transfer_tracks_the_requester_copy_by_fwd_state
+crates/amba/src/chi_nodes.rs:2121:logic:&&->||@96	crates/amba/src/chi_nodes.rs	2121	logic	let found = self.htx.iter().position(|t| t.as_ref().is_some_and(|t| t.link == l 	KILLED	a_comp_ack_ends_the_transaction_of_its_dbid_only
+crates/amba/src/chi_nodes.rs:2128:bool:true->false@34	crates/amba/src/chi_nodes.rs	2128	bool	t.acked = true;	KILLED	a_comp_ack_before_the_forwarding_snoop_response_still_ends_the_transaction
+crates/amba/src/chi_nodes.rs:2128:delete:delete	crates/amba/src/chi_nodes.rs	2128	delete	t.acked = true;	KILLED	a_comp_ack_before_the_forwarding_snoop_response_still_ends_the_transaction
+crates/amba/src/chi_nodes.rs:2140:lit:11->12@30	crates/amba/src/chi_nodes.rs	2140	lit	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2140:lit:7->8@36	crates/amba/src/chi_nodes.rs	2140	lit	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2140:lit:11->10@30	crates/amba/src/chi_nodes.rs	2140	lit	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2140:lit:7->6@36	crates/amba/src/chi_nodes.rs	2140	lit	let sync = (f.addr >> 11) & 7 == 4;	KILLED	dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2140:lit:4->5@41	crates/amba/src/chi_nodes.rs	2140	lit	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2140:lit:4->3@41	crates/amba/src/chi_nodes.rs	2140	lit	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2140:cmp:==->!=@38	crates/amba/src/chi_nodes.rs	2140	cmp	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2140:arith:>>-><<@26	crates/amba/src/chi_nodes.rs	2140	arith	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2141:bool:false->true@115	crates/amba/src/chi_nodes.rs	2141	bool	self.dvm.insert(dbid, DvmOp { link: l, txn: f.txn, addr: f.addr, sync, pending: 	SURVIVED	
+crates/amba/src/chi_nodes.rs:2140:arith:&->|@33	crates/amba/src/chi_nodes.rs	2140	arith	let sync = (f.addr >> 11) & 7 == 4;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2150:delete:delete	crates/amba/src/chi_nodes.rs	2150	delete	op.data = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2150:bool:true->false@18	crates/amba/src/chi_nodes.rs	2150	bool	op.data = true;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2158:lit:0xF->14@29	crates/amba/src/chi_nodes.rs	2158	lit	let p1 = addr & !0xF;	KILLED	dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2153:arith:&->|@101	crates/amba/src/chi_nodes.rs	2153	arith	let targets: Vec<usize> = (0..self.cfg.n_rnf).filter(|&r| r != link && self.cfg.	KILLED	dvm_goes_to_the_masked_request_nodes_only
+crates/amba/src/chi_nodes.rs:2159:lit:0xFFFF_FFFF_FFF0->281474976710641@36	crates/amba/src/chi_nodes.rs	2159	lit	let mut p2 = (payload & 0xFFFF_FFFF_FFF0) | 8;	KILLED	dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2159:lit:8->9@56	crates/amba/src/chi_nodes.rs	2159	lit	let mut p2 = (payload & 0xFFFF_FFFF_FFF0) | 8;	KILLED	dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2177:bool:false->true@38	crates/amba/src/chi_nodes.rs	2177	bool	self.hn_dvm_comp(w, dbid, false);	KILLED	dvm_goes_to_the_masked_request_nodes_only
+crates/amba/src/chi_nodes.rs:2175:bool:true->false@38	crates/amba/src/chi_nodes.rs	2175	bool	self.hn_dvm_comp(w, dbid, true);	KILLED	dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2195:bool:true->false@27	crates/amba/src/chi_nodes.rs	2195	bool	op.comp_sent = true;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2186:bool:false->true@38	crates/amba/src/chi_nodes.rs	2186	bool	self.hn_dvm_comp(w, dbid, false);	KILLED	dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2195:delete:delete	crates/amba/src/chi_nodes.rs	2195	delete	op.comp_sent = true;	KILLED	an_early_dvm_comp_is_not_repeated dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2198:lit:1->2@27	crates/amba/src/chi_nodes.rs	2198	lit	w.stats.dvm += 1;	KILLED	an_early_dvm_comp_is_not_repeated dvm_goes_to_the_masked_request_nodes_only dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2198:lit:1->0@27	crates/amba/src/chi_nodes.rs	2198	lit	w.stats.dvm += 1;	KILLED	an_early_dvm_comp_is_not_repeated dvm_goes_to_the_masked_request_nodes_only dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2198:delete:delete	crates/amba/src/chi_nodes.rs	2198	delete	w.stats.dvm += 1;	KILLED	an_early_dvm_comp_is_not_repeated dvm_goes_to_the_masked_request_nodes_only dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2200:invert:if !(!early)	crates/amba/src/chi_nodes.rs	2200	invert	if !early {	KILLED	dvm_goes_to_the_masked_request_nodes_only dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_response
+crates/amba/src/chi_nodes.rs:2206:lit:0x800->2049@57	crates/amba/src/chi_nodes.rs	2206	lit	if f.opcode == NON_COPY_BACK_WR_DATA && f.txn >= 0x800 {	KILLED	write_data_below_the_dvm_dbid_range_is_routed_and_from_it_is_not
+crates/amba/src/chi_nodes.rs:2206:lit:0x800->2047@57	crates/amba/src/chi_nodes.rs	2206	lit	if f.opcode == NON_COPY_BACK_WR_DATA && f.txn >= 0x800 {	KILLED	write_data_below_the_dvm_dbid_range_is_routed_and_from_it_is_not
+crates/amba/src/chi_nodes.rs:2206:cmp:>=->>@54	crates/amba/src/chi_nodes.rs	2206	cmp	if f.opcode == NON_COPY_BACK_WR_DATA && f.txn >= 0x800 {	KILLED	write_data_below_the_dvm_dbid_range_is_routed_and_from_it_is_not
+crates/amba/src/chi_nodes.rs:2217:cmp:<-><=@17	crates/amba/src/chi_nodes.rs	2217	cmp	if to < self.cfg.n_rn && to != l {	KILLED	comp_data_for_a_missing_or_own_node_is_not_routed
+crates/amba/src/chi_nodes.rs:2217:logic:&&->||@34	crates/amba/src/chi_nodes.rs	2217	logic	if to < self.cfg.n_rn && to != l {	KILLED	comp_data_for_a_missing_or_own_node_is_not_routed
+crates/amba/src/chi_nodes.rs:2223:cmp:<-><=@55	crates/amba/src/chi_nodes.rs	2223	cmp	NON_COPY_BACK_WR_DATA if usize::from(f.txn) < TRACKERS && self.htx[usize::from(f	KILLED	stray_data_flits_are_ignored
+crates/amba/src/chi_nodes.rs:2228:lit:0->1@60	crates/amba/src/chi_nodes.rs	2228	lit	let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS], [0; WORDS]));	KILLED	snoop_data_beats_in_reverse_order_are_assembled
+crates/amba/src/chi_nodes.rs:2228:lit:0->1@64	crates/amba/src/chi_nodes.rs	2228	lit	let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS], [0; WORDS]));	SURVIVED	
+crates/amba/src/chi_nodes.rs:2228:lit:0->1@76	crates/amba/src/chi_nodes.rs	2228	lit	let e = t.snp_partial.entry(key).or_insert((0, [0; WORDS], [0; WORDS]));	SURVIVED	
+crates/amba/src/chi_nodes.rs:2238:arith:&->|@50	crates/amba/src/chi_nodes.rs	2238	arith	t.fwded = Some(f.fwd_state & 7);	KILLED	direct_cache_transfer_tracks_the_requester_copy_by_fwd_state
+crates/amba/src/chi_nodes.rs:2248:lit:0x28->39@141	crates/amba/src/chi_nodes.rs	2248	lit	let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN	SURVIVED	
+crates/amba/src/chi_nodes.rs:2248:lit:0x39->58@148	crates/amba/src/chi_nodes.rs	2248	lit	let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN	SURVIVED	
+crates/amba/src/chi_nodes.rs:2263:cmp:>=->>@22	crates/amba/src/chi_nodes.rs	2263	cmp	if id >= TRACKERS || self.htx[id].is_none() {	KILLED	stray_data_flits_are_ignored
+crates/amba/src/chi_nodes.rs:2263:logic:||->&&@34	crates/amba/src/chi_nodes.rs	2263	logic	if id >= TRACKERS || self.htx[id].is_none() {	KILLED	stray_data_flits_are_ignored
+crates/amba/src/chi_nodes.rs:2270:lit:1->2@28	crates/amba/src/chi_nodes.rs	2270	lit	t.wbeats |= 1 << (f.data_id >> 1);	SURVIVED	
+crates/amba/src/chi_nodes.rs:2270:lit:1->0@47	crates/amba/src/chi_nodes.rs	2270	lit	t.wbeats |= 1 << (f.data_id >> 1);	SURVIVED	
+crates/amba/src/chi_nodes.rs:2270:arith:>>-><<@43	crates/amba/src/chi_nodes.rs	2270	arith	t.wbeats |= 1 << (f.data_id >> 1);	SURVIVED	
+crates/amba/src/chi_nodes.rs:2271:lit:4->5@31	crates/amba/src/chi_nodes.rs	2271	lit	t.wmask |= (0..4).fold(0u8, |m, k| if f.be >> (k * 8) & 0xFF != 0 { m | 1 << (k 	SURVIVED	
+crates/amba/src/chi_nodes.rs:2271:lit:0xFF->254@72	crates/amba/src/chi_nodes.rs	2271	lit	t.wmask |= (0..4).fold(0u8, |m, k| if f.be >> (k * 8) & 0xFF != 0 { m | 1 << (k 	KILLED	a_partial_non_snooped_write_zero_fills_the_line a_partial_write_changes_exactly_the_words_with_an_enabled_byte
+crates/amba/src/chi_nodes.rs:2271:arith:+->-@95	crates/amba/src/chi_nodes.rs	2271	arith	t.wmask |= (0..4).fold(0u8, |m, k| if f.be >> (k * 8) & 0xFF != 0 { m | 1 << (k 	SURVIVED	
+crates/amba/src/chi_nodes.rs:2317:lit:0->1@48	crates/amba/src/chi_nodes.rs	2317	lit	WRITE_UNIQUE_PTL => base.unwrap_or([0; WORDS]),	SURVIVED	
+crates/amba/src/chi_nodes.rs:2292:lit:0->1@19	crates/amba/src/chi_nodes.rs	2292	lit	if resp == 0 {	SURVIVED	
+crates/amba/src/chi_nodes.rs:2318:lit:0->1@18	crates/amba/src/chi_nodes.rs	2318	lit	_ => [0; WORDS],	KILLED	a_partial_non_snooped_write_zero_fills_the_line
+crates/amba/src/chi_nodes.rs:2320:lit:0->1@73	crates/amba/src/chi_nodes.rs	2320	lit	let mut merged_x = if op == WRITE_UNIQUE_PTL { t.mem_x } else { [0; WORDS] };	KILLED	a_partial_non_snooped_write_zero_fills_the_line
+crates/amba/src/chi_nodes.rs:2335:delete:delete	crates/amba/src/chi_nodes.rs	2335	delete	tm.phase = Ph::SnWr;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2336:delete:delete	crates/amba/src/chi_nodes.rs	2336	delete	tm.pending_pd_write = false;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2351:delete:delete	crates/amba/src/chi_nodes.rs	2351	delete	t.phase = Ph::WaitData;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2363:logic:&&->||@78	crates/amba/src/chi_nodes.rs	2363	logic	if let Some(t) = self.htx.iter_mut().flatten().find(|t| t.dwt && t.link == l && 	KILLED	a_direct_write_dbid_is_remembered_for_its_own_requester
+crates/amba/src/chi_nodes.rs:2362:cmp:<-><=@16	crates/amba/src/chi_nodes.rs	2362	cmp	if l < self.cfg.n_rn {	SURVIVED	
+crates/amba/src/chi_nodes.rs:2404:bool:false->true@62	crates/amba/src/chi_nodes.rs	2404	bool	self.htx[id].as_mut().unwrap().pending_pd_write = false;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2404:delete:delete	crates/amba/src/chi_nodes.rs	2404	delete	self.htx[id].as_mut().unwrap().pending_pd_write = false;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2405:delete:delete	crates/amba/src/chi_nodes.rs	2405	delete	self.htx[id].as_mut().unwrap().pd = None;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2427:cmp:<-><=@16	crates/amba/src/chi_nodes.rs	2427	cmp	if l < self.cfg.n_rn {	KILLED	subordinate_data_for_a_missing_request_node_is_dropped
+crates/amba/src/chi_nodes.rs:2428:logic:&&->||@96	crates/amba/src/chi_nodes.rs	2428	logic	if let Some(snap) = self.htx.iter().flatten().find(|t| t.ack_id == Some(f.dbid) 	KILLED	direct_memory_transfer_snapshots_belong_to_their_own_line
+crates/amba/src/chi_nodes.rs:2446:lit:0->1@26	crates/amba/src/chi_nodes.rs	2446	lit	t.mem_beats = 0;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2440:lit:0->1@39	crates/amba/src/chi_nodes.rs	2440	lit	let mem = t.mem.get_or_insert([0; WORDS]);	SURVIVED	
+crates/amba/src/chi_nodes.rs:2515:arith:^->|@61	crates/amba/src/chi_nodes.rs	2515	arith	[&payload[pc..pc + n_in], &payload[pc ^ n_in..(pc ^ n_in) + n_in]].concat()	SURVIVED	
+crates/amba/src/chi_nodes.rs:2446:delete:delete	crates/amba/src/chi_nodes.rs	2446	delete	t.mem_beats = 0;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2545:lit:2->3@34	crates/amba/src/chi_nodes.rs	2545	lit	let total = cfg.n_lines + 2;	SURVIVED	
+crates/amba/src/chi_nodes.rs:2561:logic:&&->||@44	crates/amba/src/chi_nodes.rs	2561	logic	self.tx.iter().all(Option::is_none) && self.ep.quiet()	KILLED	the_subordinate_is_busy_from_its_request_until_its_data_is_gone
+crates/amba/src/chi_nodes.rs:2594:lit:0->1@100	crates/amba/src/chi_nodes.rs	2594	lit	self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORD	SURVIVED	
+crates/amba/src/chi_nodes.rs:2594:lit:0->1@85	crates/amba/src/chi_nodes.rs	2594	lit	self.tx[slot] = Some(SnTx { kind, line, src_txn: f.txn, beats: 0, data: [0; WORD	SURVIVED	
+crates/amba/src/chi_nodes.rs:2648:cmp:>=->>@68	crates/amba/src/chi_nodes.rs	2648	cmp	if is_atomic(t.kind) && t.operand.is_some() && self.cyc >= t.delay && self.pendi	KILLED	a_subordinate_atomic_runs_at_its_delay_clock
+crates/amba/src/chi_nodes.rs:2718:lit:0->1@23	crates/amba/src/chi_nodes.rs	2718	lit	last_flit: 0,	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2724:lit:0->1@17	crates/amba/src/chi_nodes.rs	2724	lit	ops: 0,	KILLED	the_cycle_limit_ends_a_stuck_run the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2736:logic:||->&&@30	crates/amba/src/chi_nodes.rs	2736	logic	if f.opcode == DVM_OP || f.addr < BASE {	KILLED	the_exclusive_scoreboard_looks_only_at_valid_protocol_flits_of_memory_requests
+crates/amba/src/chi_nodes.rs:2776:lit:0x28->41@164	crates/amba/src/chi_nodes.rs	2776	lit	READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL 	KILLED	the_exclusive_scoreboard_resets_a_line_on_atomics_and_only_on_atomics
+crates/amba/src/chi_nodes.rs:2776:lit:0x28->39@164	crates/amba/src/chi_nodes.rs	2776	lit	READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL 	KILLED	the_exclusive_scoreboard_resets_a_line_on_atomics_and_only_on_atomics
+crates/amba/src/chi_nodes.rs:2776:lit:0x39->58@171	crates/amba/src/chi_nodes.rs	2776	lit	READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL 	KILLED	the_exclusive_scoreboard_resets_a_line_on_atomics_and_only_on_atomics
+crates/amba/src/chi_nodes.rs:2789:arith:+->-@32	crates/amba/src/chi_nodes.rs	2789	arith	self.ck.violations.len() + w.errors.len()	KILLED	violations_add_the_checker_and_the_scoreboard
+crates/amba/src/chi_nodes.rs:2776:lit:0x39->56@171	crates/amba/src/chi_nodes.rs	2776	lit	READ_UNIQUE | CLEAN_UNIQUE | MAKE_UNIQUE | WRITE_UNIQUE_PTL | WRITE_UNIQUE_FULL 	KILLED	the_exclusive_scoreboard_resets_a_line_on_atomics_and_only_on_atomics
+crates/amba/src/chi_nodes.rs:2824:logic:&&->||@24	crates/amba/src/chi_nodes.rs	2824	logic	if rq.v && rq.flit.opcode != 0 {	KILLED	the_exclusive_scoreboard_looks_only_at_valid_protocol_flits_of_memory_requests
+crates/amba/src/chi_nodes.rs:2829:lit:0->1@47	crates/amba/src/chi_nodes.rs	2829	lit	if d.v && d.flit.opcode != 0 {	KILLED	the_exclusive_scoreboard_looks_only_at_valid_protocol_flits_of_memory_requests
+crates/amba/src/chi_nodes.rs:2829:logic:&&->||@27	crates/amba/src/chi_nodes.rs	2829	logic	if d.v && d.flit.opcode != 0 {	KILLED	the_exclusive_scoreboard_looks_only_at_valid_protocol_flits_of_memory_requests
+crates/amba/src/chi_nodes.rs:2836:cmp:<-><=@16	crates/amba/src/chi_nodes.rs	2836	cmp	if l < n_rn && d.v && d.flit.opcode == COMP_DATA && w.atomic_exp.contains_key(&(	KILLED	the_data_scoreboard_is_per_request_link_and_per_beat
+crates/amba/src/chi_nodes.rs:2840:lit:32->33@39	crates/amba/src/chi_nodes.rs	2840	lit	let got: Vec<u8> = (0..32).filter(|k| d.flit.be >> k & 1 != 0).map(|k| bytes[k])	SURVIVED	
+crates/amba/src/chi_nodes.rs:2845:lit:0->1@69	crates/amba/src/chi_nodes.rs	2845	lit	let e = self.reads.entry((l, d.flit.txn)).or_insert((0, [0; WORDS]));	KILLED	the_data_scoreboard_is_per_request_link_and_per_beat
+crates/amba/src/chi_nodes.rs:2845:lit:0->1@73	crates/amba/src/chi_nodes.rs	2845	lit	let e = self.reads.entry((l, d.flit.txn)).or_insert((0, [0; WORDS]));	SURVIVED	
+crates/amba/src/chi_nodes.rs:2861:lit:1->2@35	crates/amba/src/chi_nodes.rs	2861	lit	self.ops += w.take_ops(c - 1);	KILLED	the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2861:lit:1->0@35	crates/amba/src/chi_nodes.rs	2861	lit	self.ops += w.take_ops(c - 1);	KILLED	the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2861:arith:-->+@32	crates/amba/src/chi_nodes.rs	2861	arith	self.ops += w.take_ops(c - 1);	KILLED	the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2866:cmp:>=->>@28	crates/amba/src/chi_nodes.rs	2866	cmp	if self.ops >= self.cfg.ops_target && rtl_done {	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2867:lit:1->0@39	crates/amba/src/chi_nodes.rs	2867	lit	w.quiesce_at = c + 1;	KILLED	the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2867:arith:+->-@36	crates/amba/src/chi_nodes.rs	2867	arith	w.quiesce_at = c + 1;	KILLED	the_run_controller_counts_edges_exactly
+crates/amba/src/chi_nodes.rs:2874:lit:1->0@44	crates/amba/src/chi_nodes.rs	2874	lit	w.epilogue_at = c + 1;	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2874:arith:+->-@41	crates/amba/src/chi_nodes.rs	2874	arith	w.epilogue_at = c + 1;	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2875:delete:delete	crates/amba/src/chi_nodes.rs	2875	delete	self.phase = Phase::Epilogue;	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2876:delete:delete	crates/amba/src/chi_nodes.rs	2876	delete	self.last_flit = c;	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2884:lit:4->5@91	crates/amba/src/chi_nodes.rs	2884	lit	if (w.epilogue_done_at < c && quiet_for >= self.cfg.quiet) || quiet_for >= 4 * s	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2884:lit:4->3@91	crates/amba/src/chi_nodes.rs	2884	lit	if (w.epilogue_done_at < c && quiet_for >= self.cfg.quiet) || quiet_for >= 4 * s	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2884:cmp:<-><=@38	crates/amba/src/chi_nodes.rs	2884	cmp	if (w.epilogue_done_at < c && quiet_for >= self.cfg.quiet) || quiet_for >= 4 * s	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2884:cmp:>=->>@88	crates/amba/src/chi_nodes.rs	2884	cmp	if (w.epilogue_done_at < c && quiet_for >= self.cfg.quiet) || quiet_for >= 4 * s	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2884:arith:*->+@92	crates/amba/src/chi_nodes.rs	2884	arith	if (w.epilogue_done_at < c && quiet_for >= self.cfg.quiet) || quiet_for >= 4 * s	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2885:lit:1->0@37	crates/amba/src/chi_nodes.rs	2885	lit	w.deact_at = c + 1;	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2905:cmp:!=->==@22	crates/amba/src/chi_nodes.rs	2905	cmp	if self.phase != Phase::Done && c > self.cfg.max_cycles {	KILLED	the_cycle_limit_ends_a_stuck_run
+crates/amba/src/chi_nodes.rs:2885:arith:+->-@34	crates/amba/src/chi_nodes.rs	2885	arith	w.deact_at = c + 1;	KILLED	the_epilogue_of_the_missing_comp_ack_fault_is_timed_exactly
+crates/amba/src/chi_nodes.rs:2906:delete:delete	crates/amba/src/chi_nodes.rs	2906	delete	self.stalled = Some(format!("cycle limit reached in phase {:?} (RN-F ops {})", s	KILLED	the_cycle_limit_ends_a_stuck_run
+crates/amba/src/chi_nodes.rs:2905:cmp:>->>=@41	crates/amba/src/chi_nodes.rs	2905	cmp	if self.phase != Phase::Done && c > self.cfg.max_cycles {	KILLED	the_cycle_limit_ends_a_stuck_run
+crates/amba/src/chi_nodes.rs:2908:delete:delete	crates/amba/src/chi_nodes.rs	2908	delete	self.phase = Phase::Done;	KILLED	the_cycle_limit_ends_a_stuck_run

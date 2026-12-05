@@ -68,17 +68,17 @@ impl Scr {
             Some(s) => s.out.clone(),
             None => self.fsn.out.clone(),
         };
-        for l in 0..=n {
-            tap(&mut self.log, self.cyc, &hn_out[l], l, true);
+        for (l, o) in hn_out.iter().enumerate() {
+            tap(&mut self.log, self.cyc, o, l, true);
         }
-        for l in 0..n {
-            tap(&mut self.log, self.cyc, &rn_out[l], l, false);
+        for (l, o) in rn_out.iter().enumerate() {
+            tap(&mut self.log, self.cyc, o, l, false);
         }
         tap(&mut self.log, self.cyc, &sn_out, n, false);
         let mut ins: Vec<LinkIn> = rn_out.iter().map(LinkIn::from_peer).collect();
         ins.push(LinkIn::from_peer(&sn_out));
-        for l in 0..n {
-            self.rn[l].clock(&LinkIn::from_peer(&hn_out[l]), false);
+        for (e, o) in self.rn.iter_mut().zip(&hn_out) {
+            e.clock(&LinkIn::from_peer(o), false);
         }
         self.hn.clock(&mut self.w, true, &ins);
         match &mut self.sn {
@@ -770,6 +770,7 @@ fn snoop_data_beats_in_reverse_order_are_assembled() {
 /// A percentage of one selects the direct transfers about once in a hundred eligible requests: over a long deterministic run each of DMT, DWT and DCT happens at
 /// least once (`HnFCfg` percentages, defined here).
 #[test]
+#[allow(clippy::needless_range_loop)]
 fn one_percent_selects_the_direct_transfers_sometimes() {
     // DMT
     let mut s = Scr::new(2, 3, 0, false, |c| c.dmt_pct = 1);

@@ -86,3 +86,18 @@ tools/ufs/test.sh                                  # cargo test + clippy -D warn
 tools/ufs/run_all.sh                               # builds model + ref configurations, runs the E2E table (SEEDS=20)
 tools/ufs/mutate.sh out.tsv "1 2 3 4 5 6"          # CARGO_TARGET_DIR=/mnt/bulk/carc-target/ufs-mut
 ```
+
+## Results (tree of commit 406db022, mutation results of 9a42cd4c)
+
+* `cargo test --release -p ufs`: 34 tests (8 unit, 1 basic, 19 boundaries, 2 catalogue, 4 rules); `cargo clippy --release -p ufs --all-targets -D warnings` and the same for `ufs-carc`: clean.
+* `tools/ufs/run_all.sh`: 193 runs match their expectation, 0 do not: Rust device 139 (20 seeds + a full power-up run + a UFS 3.1 run + 117 defects, each
+  `FAIL:<its rule>` and nothing else), SV reference 54 (20 seeds + 21 host software defects + 13 controller defects).
+* `tools/ufs/mutate.sh`: 140 mutants (15 limits +1 / -1, 110 rules off), 140 killed, 0 survived, 0 unexplained.
+* Defects found by the checkers in the models while building them (fixed): `Sys` looped forever when fDeviceInit never cleared (a stale event time);
+  `HciChk` missed completions that happen before its first snapshot (doorbell write and UIC command not recorded) and counted a software cleared
+  slot twice; PRDT byte counts of 255 / 18 bytes violated the Dword granularity (the driver now rounds up); the SV reference device accepted a
+  DATA OUT whose offset / count differ from its READY TO TRANSFER UPIU (10.7.13 rule 1; found by the `DataOutCount` run, fixed: CHECK CONDITION,
+  ABORTED COMMAND, Flags.D); the device and the checker accepted every power condition 4h as invalid (Table 7.5 accepts UFS-DeepSleep) and treated
+  every IDN outside the modelled ones as undefined (Table 14.26 / 14.28 list reserved IDNs; the others fail with General failure in the model and are
+  not constrained by the checker); REPORT LUNS ignored SELECT REPORT; fPhyResourceRemoval was volatile.
+* `ufs-carc` is outside the workspace (like `nvme-carc`): its `Cargo.toml` is generated from `Cargo.toml.in` with the Carcilator runtime path.

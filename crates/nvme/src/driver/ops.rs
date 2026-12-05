@@ -271,6 +271,41 @@ impl<H: HostIf> NvmeDriver<H> {
         Ok(true)
     }
 
+    /// With the controller memory space disabled (CMBMSC.CMSE = 0) an address inside the CMB range is host memory: a Write and a Read whose
+    /// data buffer has such an address must move the data through host memory (Base 2.4 8.2.1, Figure 52 CMSE), then the space is enabled again.
+    pub async fn cmb_cmse_test(&mut self, qi: usize) -> R<()> {
+        let Some((cba, size, next)) = self.cmb else { return Ok(()) };
+        self.w32(CMBMSC, cba as u32 | 1).await?;
+        self.h.cmb_window(cba, CMB_OFST, 0);
+        let lbs = 1usize << self.lbads;
+        let buf = cba + 0x3000;
+        let pattern: Vec<u8> = (0..lbs).map(|i| (i * 11 + 3) as u8).collect();
+        self.h.mwrite(buf, &pattern);
+        let mut s = Sqe::new(nop::WRITE, 0, 1);
+        s.cdw10 = 300;
+        s.prp1 = buf;
+        let e = self.cmd(qi, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Write with a CMB-range address and CMSE = 0: {:?}", e.status()));
+        }
+        self.h.mwrite(buf, &vec![0u8; lbs]);
+        let mut s = Sqe::new(nop::READ, 0, 1);
+        s.cdw10 = 300;
+        s.prp1 = buf;
+        let e = self.cmd(qi, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Read with a CMB-range address and CMSE = 0: {:?}", e.status()));
+        }
+        let got = self.h.mread(buf, lbs);
+        self.w32(CMBMSC, cba as u32 | 3).await?;
+        self.h.cmb_window(cba, CMB_OFST, size);
+        self.cmb = Some((cba, size, next));
+        if got != pattern {
+            return Err("data of a CMSE = 0 transfer differs".into());
+        }
+        Ok(())
+    }
+
     /// `len` bytes of CMB space, `align` aligned: the controller address.
     pub fn cmb_alloc(&mut self, len: u64, align: u64) -> u64 {
         let (cba, size, next) = self.cmb.expect("cmb_alloc without a CMB");

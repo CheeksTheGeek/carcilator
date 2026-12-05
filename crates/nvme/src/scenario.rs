@@ -387,6 +387,7 @@ impl<H: HostIf> NvmeDriver<H> {
             self.w32(PMRMSCL, 0).await?;
             let _ = self.r32(CMBSTS).await?;
         }
+        self.cmb_cmse_test(1).await?;
         let (iv, ien) = self.ioq_params(o, qid);
         let entries = 16u16.min(self.cap.mqes + 1);
         self.create_cmb_pair(qid, entries, iv, ien).await?;

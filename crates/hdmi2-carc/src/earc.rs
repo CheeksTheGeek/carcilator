@@ -42,6 +42,9 @@ impl Foreign for Hdmi2EarcTx {
             cfg.hb_period = 46 * MS + r.below(8) * MS;
             cfg.latency_req = Some(r.below(251) as u8);
         }
+        cfg.probe_bad_device = arg(init, "PROBE_DEV", 0) != 0;
+        let hb = arg(init, "HEARTBEATS", 0);
+        cfg.heartbeats = (hb > 0).then_some(hb as u32);
         Hdmi2EarcTx { tx: EarcTx::new(cfg), tb: TimeBase::new(init), wake: idx_in(init, "wake"), line: idx_in(init, "line"), o_hpd: idx_out(init, "hpd"), o_en: idx_out(init, "m_en"), o_lvl: idx_out(init, "m_lvl") }
     }
 

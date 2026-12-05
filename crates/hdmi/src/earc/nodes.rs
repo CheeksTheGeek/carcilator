@@ -474,6 +474,8 @@ pub struct TxCfg {
     pub no_conf_copy: bool,
     /// Read the capabilities this much later than allowed (test of TEARC_CDS_RD_MAX): None = read at once.
     pub cds_delay: Option<Ps>,
+    /// Once: <eARC_READ> with an unsupported Device ID (the Slave has to answer <NACK>, 9.5.3.3.4).
+    pub probe_bad_device: bool,
 }
 
 impl Default for TxCfg {
@@ -496,6 +498,7 @@ impl Default for TxCfg {
             hdmi_hpd_pulse: None,
             no_conf_copy: false,
             cds_delay: None,
+            probe_bad_device: false,
         }
     }
 }
@@ -504,6 +507,8 @@ impl Default for TxCfg {
 enum Resp {
     Ack,
     Data,
+    /// <ACK> or <NACK>.
+    AckNack,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -548,6 +553,7 @@ pub struct EarcTx {
     hdmi_hpd: bool,
     cds_todo: Option<Ps>,
     lat_todo: bool,
+    probe_todo: bool,
     last_hb_start: Ps,
     pub latency_seen: Option<u8>,
     pub cds_reads: u32,
@@ -557,6 +563,7 @@ impl EarcTx {
     pub fn new(cfg: TxCfg) -> EarcTx {
         EarcTx {
             lat_todo: cfg.latency_req.is_some(),
+            probe_todo: cfg.probe_bad_device,
             cfg,
             tx: Tx::default(),
             rcv: Rcv::default(),
@@ -702,6 +709,11 @@ impl EarcTx {
                     self.lat_todo = false;
                     let st = Self::seq_write(DEV_STATUS, REG_LATENCY_REQ, &[self.cfg.latency_req.unwrap_or(0)]);
                     self.start(t + self.cfg.gap, 4, st);
+                } else if self.probe_todo {
+                    self.probe_todo = false;
+                    let s = |pkt, resp| Step { pkt, resp };
+                    let st = vec![s(Pkt::cmd(OP_READ), Resp::Ack), s(Pkt::data(0x55), Resp::AckNack)];
+                    self.start(t + self.cfg.gap, 6, st);
                 } else if self.stat_conf {
                     self.stat_conf = false;
                     let st = Self::seq_read(DEV_STATUS, REG_LATENCY, 1);
@@ -816,6 +828,7 @@ impl EarcTx {
                 let good = p.is_some_and(|p| match step.resp {
                     Resp::Ack => p.cd && p.payload == OP_ACK,
                     Resp::Data => !p.cd,
+                    Resp::AckNack => p.cd && (p.payload == OP_ACK || p.payload == OP_NACK),
                 });
                 if good {
                     if step.resp == Resp::Data {

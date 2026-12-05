@@ -46,6 +46,7 @@ module earc_rx #(
   integer pend_at;
   integer resp_n;
   integer pairs_target;
+  logic f12_done;
 
   function automatic [4:0] ecc5(input logic cd, input logic rsvd, input logic [7:0] p);
     logic [14:0] r; integer i;
@@ -81,7 +82,7 @@ module earc_rx #(
     begin
       op_cd = cd; pl = payload;
       if (fault == 8'd11 && cd) pl = 8'h03;               // A19: unknown op code
-      if (fault == 8'd12 && cd && payload == 8'h04 && resp_n == 3) pl = 8'h10;  // A20: a Master command from the Slave
+      if (fault == 8'd12 && cd && payload == 8'h04 && clkc > 3000000 && !f12_done) begin pl = 8'h10; f12_done = 1'b1; end  // A20: a Master command from the Slave (once, after 300 ms)
       e = ecc5(op_cd, 1'b0, pl);
       if (fault == 8'd9 && resp_n == 20) e = e ^ 5'b00001;    // A17
       par = op_cd ^ (^pl) ^ (^e);
@@ -190,7 +191,7 @@ module earc_rx #(
     if (!rst_n) begin
       st = IDLE1; clkc = 0; last_edge = 0; ne = 0; lp = 1'b1; hp = 1'b0; own1 = 1'b0; own2 = 1'b0; s_en <= 1'b0; s_lvl <= 1'b1;
       rx_stat = 8'h00; tx_stat = 8'h00; lat = 8'd40; lat_req = 8'h00; ph = 0; dev = 0; off = 0; idx = 0; rd = 1'b0;
-      tact = 1'b0; pend = 1'b0; resp_n = 0; comma_on = 1'b0; pair_c = 0; conn_c = 0; on_c = 0; off_c = 0; disc_c = 0; lost_c = 0; tn = 0; tcnt = 0; hb_cnt <= 32'd0;
+      tact = 1'b0; pend = 1'b0; resp_n = 0; f12_done = 1'b0; comma_on = 1'b0; pair_c = 0; conn_c = 0; on_c = 0; off_c = 0; disc_c = 0; lost_c = 0; tn = 0; tcnt = 0; hb_cnt <= 32'd0;
       // capabilities data structure: version 1, a CTA data block (id 1, 3 bytes), the audio stream layout block (id 3), end marker
       cds[0] = (fault == 8'd20) ? 8'h02 : 8'h01;
       cds[1] = 8'h01; cds[2] = 8'h03; cds[3] = 8'h09; cds[4] = 8'h07; cds[5] = 8'h07;
@@ -220,7 +221,7 @@ module earc_rx #(
       case (st)
         WAITS: begin
           conn_c = conn_c + 1;
-          if (conn_c >= ((fault == 8'd5) ? CONN_START + 10 + 1 : CONN_START)) begin
+          if (conn_c >= ((fault == 8'd5) ? 2010000 : CONN_START)) begin
             st = DISC; pair_c = 0; on_c = 0; off_c = 0; disc_c = 0; comma_on = 1'b1; tcnt = 0; pairs_target = (fault == 8'd3) ? 12 : PAIRS;
           end
         end

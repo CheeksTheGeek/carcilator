@@ -288,6 +288,8 @@ enum Ph {
 struct Expect {
     end: Ps,
     responded: bool,
+    /// The absence of a response was already reported (a later start is then only a late response, judged at its start).
+    late: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -512,6 +514,13 @@ impl CmChecker {
             self.ph = Ph::Idle;
         } else if let Some(e) = self.expect
             && !e.responded
+            && e.late
+        {
+            // the Master gave up waiting for a Slave that never answered
+            self.expect = None;
+            self.ph = Ph::Idle;
+        } else if let Some(e) = self.expect
+            && !e.responded
             && t as i64 <= e.end as i64 + lim("V21.cm_response.max", 27 * US as i64)
         {
             self.flag(EarcRule::MasterQuiet, "Master starts inside the Slave response window".into());
@@ -529,7 +538,9 @@ impl CmChecker {
             if !e.responded {
                 e.responded = true;
                 let end = e.end;
-                if (t as i64) < end as i64 + lim("V21.cm_turnover.min", 7 * US as i64) {
+                if e.late {
+                    // reported when the window closed
+                } else if (t as i64) < end as i64 + lim("V21.cm_turnover.min", 7 * US as i64) {
                     self.flag(EarcRule::Turnover, format!("response {} ps after the parity bit", t - end));
                 } else if t as i64 > end as i64 + lim("V21.cm_response.max", 27 * US as i64) {
                     self.flag(EarcRule::Response, format!("response {} ps after the parity bit", t - end));
@@ -613,13 +624,13 @@ impl CmChecker {
     }
 
     fn deadlines(&mut self, t: Ps) {
-        if let Some(e) = self.expect
+        if let Some(e) = &mut self.expect
             && !e.responded
+            && !e.late
             && t as i64 > e.end as i64 + lim("V21.cm_response.max", 27 * US as i64)
         {
+            e.late = true;
             self.flag(EarcRule::Response, "no response from the Slave".into());
-            self.expect = None;
-            self.ph = Ph::Idle;
         }
         // end of a discovery attempt without heartbeat: the number of intervals sent
         if self.att.open && !self.linked && !self.s.open && t as i64 > self.att.last_on_end as i64 + 50 * MS as i64 {
@@ -761,7 +772,7 @@ impl CmChecker {
             self.expect = None;
             return;
         }
-        self.expect = Some(Expect { end: t_end, responded: false });
+        self.expect = Some(Expect { end: t_end, responded: false, late: false });
     }
 
     fn slave_pkt(&mut self, _t0: Ps, t_end: Ps, p: Pkt) {

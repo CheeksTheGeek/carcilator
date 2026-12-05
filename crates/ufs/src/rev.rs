@@ -11,7 +11,7 @@ use crate::rules::Rule;
 pub fn since(r: Rule) -> &'static str {
     use Rule::*;
     match r {
-        HceFirst | UicReady | RunStopReady | DoorbellRunning | ListBaseAlign | UcdbaAlign | UtrdCt | UtrdOcsInit | PrdtDirection | PrdtEntry | RespOffset | IaWrite | DoorbellSlot
+        HceFirst | Ah8Write | Ah8Enter | Ah8Late | Ah8Exit | UicReady | RunStopReady | DoorbellRunning | ListBaseAlign | UcdbaAlign | UtrdCt | UtrdOcsInit | PrdtDirection | PrdtEntry | RespOffset | IaWrite | DoorbellSlot
         | HceReady | OcsReport | CompletionBits | IaTimer | IaCount | InterruptCmd | DispatchOrder | ResponseStored | DataInPlaced | DataOutBuilt | UicComplete | NoCountQuery
         | TmComplete => "UFSHCI 2.1",
         RpmbPurgeStatus | RpmbPurgeBusy | RpmbMode | RpmbAdvEhs => "UFS 4.0",

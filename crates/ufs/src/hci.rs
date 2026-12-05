@@ -105,6 +105,10 @@ pub mod ocs {
     pub const INVALID: u8 = 0x0f;
 }
 
+/// Auto-hibernate (5.2.7, AHIT): the exit time of the controller (defined here) and the timer scales of AHIT.TS (000b - 101b).
+pub const AH8_EXIT_PS: Ps = 10_000_000;
+pub const AH8_SCALE_PS: [Ps; 6] = [1_000_000, 10_000_000, 100_000_000, 1_000_000_000, 10_000_000_000, 100_000_000_000];
+
 pub const NUTRS: u32 = 32;
 pub const NUTMRS: u32 = 8;
 pub const UTRD_BYTES: u64 = 32;
@@ -112,6 +116,8 @@ pub const UTMRD_BYTES: u64 = 80;
 
 #[derive(Clone, Copy, Debug)]
 pub struct HciLat {
+    /// the time the controller needs to bring the link out of an auto-hibernate state (defined here)
+    pub ah8_exit: Ps,
     pub mmio: Ps,
     pub hce: Ps,
     pub uic: Ps,
@@ -121,7 +127,7 @@ pub struct HciLat {
 
 impl Default for HciLat {
     fn default() -> HciLat {
-        HciLat { mmio: 100_000, hce: 2_000_000, uic: 5_000_000, link_startup: 100_000_000, fetch: 500_000 }
+        HciLat { ah8_exit: AH8_EXIT_PS, mmio: 100_000, hce: 2_000_000, uic: 5_000_000, link_startup: 100_000_000, fetch: 500_000 }
     }
 }
 
@@ -160,6 +166,12 @@ pub enum HciFault {
     DataOutExtra,
     /// W2: Data Transfer Count of a DATA OUT UPIU 4 bytes above its Data Segment Length
     DataOutCount,
+    /// X14: auto-hibernate starts 1 ps before the idle timer ran out
+    Ah8Early,
+    /// X15: the idle timer runs out and the link stays up
+    Ah8Never,
+    /// X16: a request in auto-hibernate does not bring the link up
+    Ah8NoExit,
 }
 
 impl HciFault {
@@ -179,6 +191,9 @@ impl HciFault {
         HciFault::TmNoStore,
         HciFault::DataOutExtra,
         HciFault::DataOutCount,
+        HciFault::Ah8Early,
+        HciFault::Ah8Never,
+        HciFault::Ah8NoExit,
     ];
 }
 
@@ -233,6 +248,11 @@ pub struct Hci {
     mib: std::collections::BTreeMap<u32, u32>,
     pub hibernated: bool,
     pub link_up: bool,
+    /// auto-hibernate: AHIT, whether the link is in the auto-hibernate state, the times it entered and left it
+    pub ahit: u32,
+    pub ah8_in: bool,
+    pub ah8_enters: Vec<Ps>,
+    pub ah8_exits: Vec<Ps>,
     pub stats: HciStats,
     pub utpec: u32,
     /// test hooks of the controller (not defects): hold back DATA OUT generation, send one DATA OUT whose offset differs from its RTT
@@ -261,11 +281,12 @@ enum Ev {
     DispatchTm(u32),
     UicDone,
     IaTimer,
+    Ah8Enter,
 }
 
 impl Hci {
     pub fn new() -> Hci {
-        let cap = (NUTMRS - 1) << 16 | (NUTRS - 1) | 1 << 24 | 1 << 29; // 64AS, LSDBS
+        let cap = (NUTMRS - 1) << 16 | (NUTRS - 1) | 1 << 24 | 1 << 23; // 64AS, AUTOH8 (CAP bit 29 = 0: legacy single doorbell supported)
         Hci {
             fault: HciFault::None,
             lat: HciLat::default(),
@@ -301,6 +322,10 @@ impl Hci {
             mib: std::collections::BTreeMap::new(),
             hibernated: false,
             link_up: false,
+            ahit: 0,
+            ah8_in: false,
+            ah8_enters: Vec::new(),
+            ah8_exits: Vec::new(),
             stats: HciStats::default(),
             utpec: 0,
             hold_data_out: false,
@@ -325,7 +350,9 @@ impl Hci {
     }
 
     // ---------------------------------------------------------------------------------------------------------------- registers
-    pub fn mmio_read(&mut self, _t: Ps, off: u32) -> u32 {
+    pub fn mmio_read(&mut self, t: Ps, off: u32) -> u32 {
+        // 5.2.7: the idle timer is stopped by software accesses to the host controller registers
+        self.ah8_arm(t);
         match off {
             reg::CAP => self.cap,
             reg::MCQCAP => 0,
@@ -333,7 +360,7 @@ impl Hci {
             reg::EXT_CAP => 0,
             reg::HCPID => 0x5546_0001,
             reg::HCMID => 0x0000_0c4c,
-            reg::AHIT => 0,
+            reg::AHIT => self.ahit,
             reg::IS => self.is,
             reg::IE => self.ie,
             reg::HCS => self.hcs | (self.utpec << 12),
@@ -359,6 +386,8 @@ impl Hci {
 
     pub fn mmio_write(&mut self, t: Ps, off: u32, v: u32) {
         let ready = self.hce;
+        let wake = ready && (matches!(off, reg::UTRLDBR | reg::UTMRLDBR) && v != 0 || off == reg::UICCMD) && self.ah8_in;
+        let extra = if wake { self.ah8_wake(t) } else { 0 };
         match off {
             reg::HCE => {
                 let en = v & 1 != 0;
@@ -369,6 +398,7 @@ impl Hci {
                     self.ev(t + self.lat.hce, Ev::HceDown);
                 }
             }
+            reg::AHIT if ready => self.ahit = v & 0x1fff,
             reg::IS if ready => self.is &= !v,
             reg::IE if ready => self.ie = v & 0x3_1fff,
             reg::UTRIACR if ready => {
@@ -406,7 +436,7 @@ impl Hci {
                     if new >> s & 1 != 0 {
                         // the controller dispatches in slot order (5.4.3)
                         let k = if self.fault == HciFault::DispatchReverse { 32 - s } else { s + 1 };
-                        self.ev(t + self.lat.fetch * u64::from(k), Ev::Dispatch(s));
+                        self.ev(t + extra + self.lat.fetch * u64::from(k), Ev::Dispatch(s));
                     }
                 }
             }
@@ -415,7 +445,7 @@ impl Hci {
                 self.utmrldbr |= new;
                 for s in 0..NUTMRS {
                     if new >> s & 1 != 0 {
-                        self.ev(t + self.lat.fetch * u64::from(s + 1), Ev::DispatchTm(s));
+                        self.ev(t + extra + self.lat.fetch * u64::from(s + 1), Ev::DispatchTm(s));
                     }
                 }
             }
@@ -447,13 +477,53 @@ impl Hci {
                     uic::DME_LINKSTARTUP => self.lat.link_startup,
                     _ => self.lat.uic,
                 };
-                self.ev(t + d, Ev::UicDone);
+                self.ev(t + extra + d, Ev::UicDone);
             }
             reg::UCMDARG1 if ready => self.ucmdarg[0] = v,
             reg::UCMDARG2 if ready => self.ucmdarg[1] = v,
             reg::UCMDARG3 if ready => self.ucmdarg[2] = v,
             _ => {}
         }
+        self.ah8_arm(t);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- auto-hibernate (5.2.7)
+    /// The idle timer value in ps: AHIT.AH8ITV x the scale of AHIT.TS; None when disabled (AH8ITV 0, reserved scale).
+    pub fn ah8_timer(&self) -> Option<Ps> {
+        let (itv, ts) = (u64::from(self.ahit & 0x3ff), (self.ahit >> 10 & 7) as usize);
+        (itv != 0 && ts < AH8_SCALE_PS.len()).then(|| itv * AH8_SCALE_PS[ts])
+    }
+
+    /// The conditions that start the idle timer: no task management request, no UIC command, no transfer request outstanding (legacy mode).
+    pub fn ah8_idle(&self) -> bool {
+        self.utmrldbr == 0 && self.utrldbr == 0 && self.hcs & hcsb::UCRDY != 0 && self.hce && self.mcq_idle()
+    }
+
+    /// (Re)start the idle timer at `t` when the idle conditions hold (any register access restarts it), cancel it otherwise.
+    fn ah8_arm(&mut self, t: Ps) {
+        self.events.retain(|e| !matches!(e.2, Ev::Ah8Enter));
+        if self.ah8_in || self.hibernated || !self.link_up || !self.ah8_idle() || self.fault == HciFault::Ah8Never {
+            return;
+        }
+        if let Some(d) = self.ah8_timer() {
+            let at = if self.fault == HciFault::Ah8Early { t + d - 1 } else { t + d };
+            self.ev(at, Ev::Ah8Enter);
+        }
+    }
+
+    /// A request or a UIC command while in auto-hibernate: the link comes up first (the extra time is the controller's exit latency).
+    fn ah8_wake(&mut self, t: Ps) -> Ps {
+        if self.fault == HciFault::Ah8NoExit {
+            return 1 << 60;
+        }
+        self.ah8_in = false;
+        self.ah8_exits.push(t + self.lat.ah8_exit);
+        self.lat.ah8_exit
+    }
+
+    /// Idle in multi-circular queue mode (see `mcq.rs`).
+    fn mcq_idle(&self) -> bool {
+        true
     }
 
     fn set_is(&mut self, bits: u32) {
@@ -479,6 +549,12 @@ impl Hci {
                 Ev::UicDone => self.uic_done(et),
                 Ev::Dispatch(s) => self.dispatch(et, s, mem),
                 Ev::DispatchTm(s) => self.dispatch_tm(et, s, mem),
+                Ev::Ah8Enter => {
+                    if self.ah8_idle() && self.ah8_timer().is_some() {
+                        self.ah8_in = true;
+                        self.ah8_enters.push(et);
+                    }
+                }
                 Ev::IaTimer => {
                     self.ia_timer_at = None;
                     self.stats.ia_timer_fires += 1;
@@ -511,10 +587,12 @@ impl Hci {
         self.tm_dispatched = 0;
         self.link_up = false;
         self.utpec = 0;
+        self.ahit = 0;
+        self.ah8_in = false;
         self.events.retain(|e| matches!(e.2, Ev::HceUp | Ev::HceDown));
     }
 
-    fn uic_done(&mut self, _t: Ps) {
+    fn uic_done(&mut self, t: Ps) {
         let op = (self.uiccmd & 0xff) as u8;
         let a1 = self.ucmdarg[0];
         let mut code = 0u32;
@@ -551,6 +629,7 @@ impl Hci {
         if self.fault != HciFault::UicNoUccs {
             self.set_is(isb::UCCS);
         }
+        self.ah8_arm(t);
     }
 
     fn read_prdt(&self, mem: &Mem, ucd: u64, prdto: u32, prdtl: u32) -> Vec<(u64, u32)> {
@@ -566,6 +645,11 @@ impl Hci {
     }
 
     fn complete(&mut self, t: Ps, a: &Active, mem: &mut Mem, regular: bool, ocs_v: u8) {
+        self.complete_inner(t, a, mem, regular, ocs_v);
+        self.ah8_arm(t);
+    }
+
+    fn complete_inner(&mut self, t: Ps, a: &Active, mem: &mut Mem, regular: bool, ocs_v: u8) {
         if a.tm {
             let b = self.utmrlba + UTMRD_BYTES * u64::from(a.slot);
             let dw2 = mem.r32(b + 8) & !0xff | u32::from(ocs_v);

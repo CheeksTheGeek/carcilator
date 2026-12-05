@@ -126,6 +126,7 @@ rule_enum! {
         RespOffset => ("HCI-H11", "HCI 6.1.1 (RUO, RUL, PRDTO)", "the Response UPIU offset and the PRDT offset are even Dword offsets and the Response UPIU does not overlap the Command UPIU or the PRDT"),
         IaWrite => ("HCI-H12", "HCI 5.3.11 (IAPWEN, IACTH, IATOVAL); 7.1.1 note", "IACTH and IATOVAL are written only with IAPWEN = 1 and only while no transfer request is outstanding"),
         DoorbellSlot => ("HCI-H13", "HCI 7.2.1 steps 1, 13; 5.4.3", "the host rings the doorbell only for slots whose bit is 0 and writes 1 only to the bit of the new slot"),
+        Ah8Write => ("HCI-H14", "HCI 5.2.7 (AHIT)", "AHIT is written with a defined timer scale (000b - 101b) and zero reserved bits"),
         // ---- X: host controller behaviour ----------------------------------------------------------------------------------------------
         HceReady => ("HCI-X1", "HCI 5.3.5 (HCE); 7.1.1 step 2, 3", "HCE reads 1 within the enable time (defined here) after the host wrote 1 and reads 0 before"),
         OcsReport => ("HCI-X2", "HCI 6.1.1 (OCS); 7.2.3", "a successful request completes with OCS = 0h and a request with an invalid command type or PRDT with the OCS that names it"),
@@ -139,6 +140,9 @@ rule_enum! {
         DataOutBuilt => ("HCI-X10", "HCI 7.2.2.2 Table 2; 7.2.2.4 Table 5", "a DATA OUT UPIU repeats the Data Buffer Offset and Data Transfer Count of its READY TO TRANSFER UPIU and carries the data the PRDT describes"),
         UicComplete => ("HCI-X11", "HCI 5.3.1 (UCCS); 5.3.4 (UCRDY); 7.1.1 steps 7, 8", "a UIC command completion sets IS.UCCS and HCS.UCRDY and DME_LINKSTARTUP success sets HCS.DP"),
         NoCountQuery => ("HCI-X12", "HCI 5.3.11 notes; 6.1.1 (I) notes", "NOP IN and QUERY RESPONSE completions are not counted towards interrupt aggregation"),
+        Ah8Enter => ("HCI-X14", "HCI 5.2.7 (AH8ITV, TS)", "the controller puts the link into Hibernate on its own only when the idle conditions (no task management request, no UIC command, no transfer request) have held and no register was accessed for AH8ITV x the timer scale, and AH8ITV is not 0"),
+        Ah8Late => ("HCI-X15", "HCI 5.2.7 (AH8ITV)", "when the idle timer ran out the link is in Hibernate within 1 us (defined here)"),
+        Ah8Exit => ("HCI-X16", "HCI 5.2.7 (AH8ITV)", "a request or UIC command while the link is in auto-hibernate brings the link out of Hibernate within 100 us (defined here)"),
         TmComplete => ("HCI-X13", "HCI 6.3.1; 7.3", "a task management request completes with OCS = 0h, the response UPIU stored in the descriptor and UTMRLDBR cleared"),
     }
 }

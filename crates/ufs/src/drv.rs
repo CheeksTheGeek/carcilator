@@ -116,6 +116,8 @@ pub enum DrvFault {
     RuoOdd,
     /// H12: UTRIACR parameters written with a request outstanding
     IaWhileBusy,
+    /// H14: AHIT written with the reserved timer scale 110b
+    Ah8Reserved,
     /// H13: the doorbell of a busy slot rung again
     DoorbellBusySlot,
 }
@@ -156,6 +158,7 @@ impl DrvFault {
         DrvFault::PrdtOdd,
         DrvFault::RuoOdd,
         DrvFault::IaWhileBusy,
+        DrvFault::Ah8Reserved,
         DrvFault::DoorbellBusySlot,
     ];
 }
@@ -355,6 +358,12 @@ impl<E: HostEnv> Drv<E> {
     }
 
     /// Interrupt aggregation: enable with a counter threshold and a timeout (5.3.11).
+    /// Auto-hibernate idle timer (5.2.7): AH8ITV `itv` x the scale `ts` (0 = 1 us .. 5 = 100 ms); `itv` 0 disables.
+    pub fn set_ah8(&mut self, itv: u32, ts: u32) {
+        let ts = if self.fault == DrvFault::Ah8Reserved { 6 } else { ts };
+        self.w(reg::AHIT, ts << 10 | itv);
+    }
+
     pub fn set_ia(&mut self, thr: u32, val: u32) {
         if self.fault == DrvFault::IaWhileBusy {
             if let Some(slot) = self.free_slot() {

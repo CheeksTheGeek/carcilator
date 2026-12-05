@@ -46,6 +46,7 @@ pub fn rule_of_drv(f: D) -> Rule {
         D::DirectionMismatch => R::PrdtDirection,
         D::PrdtOdd => R::PrdtEntry,
         D::RuoOdd => R::RespOffset,
+        D::Ah8Reserved => R::Ah8Write,
         D::IaWhileBusy => R::IaWrite,
         D::DoorbellBusySlot => R::DoorbellSlot,
     }
@@ -150,6 +151,9 @@ pub fn rule_of_hci(f: H) -> Rule {
         H::TmNoStore => R::TmComplete,
         H::DataOutExtra => R::RttBeforeData,
         H::DataOutCount => R::DataOutShape,
+        H::Ah8Early => R::Ah8Enter,
+        H::Ah8Never => R::Ah8Late,
+        H::Ah8NoExit => R::Ah8Exit,
     }
 }
 

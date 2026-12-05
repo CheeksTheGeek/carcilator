@@ -129,6 +129,7 @@ impl Sys {
         }
         self.t = target.max(self.t);
         self.chk.tick(self.t);
+        self.hchk.ah8_check(self.t, &self.hci);
     }
 
     pub fn idle(&mut self, ps: Ps) {

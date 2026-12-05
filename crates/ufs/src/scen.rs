@@ -23,11 +23,13 @@ pub struct Opts {
     pub rpmb_adv: bool,
     /// the RPMB steps of round 2: Secure Write Protect, RPMB Purge and the wrong mode request (the SV reference device implements the Normal mode ones)
     pub rpmb_ext: bool,
+    /// the auto-hibernate steps (UFSHCI 5.2.7)
+    pub ah8: bool,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true, rpmb_adv: false, rpmb_ext: true }
+        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true, rpmb_adv: false, rpmb_ext: true, ah8: true }
     }
 }
 
@@ -380,6 +382,30 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         d.ia_service(1_000_000_000)?;
         d.regular = false;
         d.w(crate::hci::reg::UTRIACR, 1 << 24);
+    }
+    // ---- auto-hibernate (UFSHCI 5.2.7): the idle timer, the wake up by a request and by a UIC command, register polling keeps the link up
+    if o.ah8 && !o.min {
+        d.set_ah8(200, 0);
+        d.e.wait(400_000_000);
+        let r = d.tur(0)?;
+        want(r.good(), "TUR after the link went into auto-hibernate (200 us)")?;
+        d.set_ah8(3, 3);
+        d.e.wait(5_000_000_000);
+        let (_, _) = d.uic_cmd(crate::hci::uic::DME_GET, 0x1500 << 16, 0, 0)?;
+        for _ in 0..30 {
+            // reading a register every 100 us keeps the idle timer from running out
+            let _ = d.r(crate::hci::reg::HCS);
+            d.e.wait(100_000_000);
+        }
+        let r = d.nop()?;
+        want(r.ocs == 0, "NOP OUT with the idle timer of 3 ms")?;
+        d.e.wait(4_000_000_000);
+        let r = d.tur(1)?;
+        want(r.good(), "TUR after the second auto-hibernate")?;
+        d.set_ah8(0, 0);
+        d.e.wait(5_000_000_000);
+        let r = d.tur(0)?;
+        want(r.good(), "TUR with auto-hibernate disabled")?;
     }
     // ---- resets
     if o.resets && !o.min {

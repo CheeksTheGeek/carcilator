@@ -18,6 +18,7 @@ page|lim:page
 q_rd|lim:q_rd
 q_ready|lim:q_ready
 reset_ps|lim:reset_ps
+spi_ncr|lim:spi_ncr
 tperst_clk|lim:tperst_clk
 tpvcrl|lim:tpvcrl
 SDX-U1|off:SDX-U1
@@ -79,6 +80,16 @@ SDX-S17|off:SDX-S17
 SDX-S18|off:SDX-S18
 SDX-S19|off:SDX-S19
 SDX-S20|off:SDX-S20
+SDX-I1|off:SDX-I1
+SDX-I2|off:SDX-I2
+SDX-I3|off:SDX-I3
+SDX-I4|off:SDX-I4
+SDX-I5|off:SDX-I5
+SDX-I6|off:SDX-I6
+SDX-I7|off:SDX-I7
+SDX-I8|off:SDX-I8
+SDX-I9|off:SDX-I9
+SDX-I10|off:SDX-I10
 SDX-L1|off:SDX-L1
 SDX-L2|off:SDX-L2
 SDX-L3|off:SDX-L3

@@ -57,6 +57,17 @@ sdio|cis_no_funcid|card|SDX-S17
 sdio|suspend_ignored|card|SDX-S18
 sdio|fn0_suspended|card|SDX-S19
 sdio|abort_ignored|card|SDX-S20
+sdio_spi|spi_no_idle|card|SDX-I1
+sdio_spi|spi_r1_rfu|card|SDX-I2
+sdio_spi|spi_ncr_long|card|SDX-I3
+sdio_spi|spi_r4_stuff|card|SDX-I4
+sdio_spi|spi_r5_data|card|SDX-I5
+sdio_spi|spi_no_illegal|card|SDX-I6
+sdio_spi|spi_no_fn_error|card|SDX-I7
+sdio_spi|spi_no_token|card|SDX-I8
+sdio_spi|spi_bad_resp_token|card|SDX-I8
+sdio_spi|spi_irq_no_cs|card|SDX-I9
+sdio_spi|spi_crc_ignored|card|SDX-I10
 hc|cmd_while_inhibit|host|SDX-H1
 hc|adma_ignores_valid|card|SDX-H2
 hc|adma_total_mismatch|host|SDX-H3

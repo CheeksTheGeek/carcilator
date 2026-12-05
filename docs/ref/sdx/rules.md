@@ -100,6 +100,21 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 | SDX-S19 | Fn0Suspend | SDIO 6.9 0Ch BS (an access to the CIA cannot be suspended: BS stays 1) | 4.10 | card | a bus release request for a transfer of function 0 leaves BS set |
 | SDX-S20 | AbortHalt | SDIO 6.9 06h ASx (the addressed function returns to the CMD state, pending data transfer is halted) | 4.10 | card | no data block starts after the response to an I/O abort (CCCR 06h ASx) of the function that transfers |
 
+## SDIO 3.00 in SPI mode
+
+| ID | Name | Source | since | side | Rule |
+|----|------|--------|-------|------|------|
+| SDX-I1 | SpiEntry | SDIO 4.2.1, 3.1 Figure 3-3 (CMD0 with CS low selects SPI mode); PD 7.2.1 | 4.10 | card | CMD0 sent with CS low is answered with the SPI R1 of the idle state (01h) |
+| SDX-I2 | SpiR1Format | SDIO 3.3 Figure 3-7, 5.2.2 Figure 5-3 (modified R1) | 4.10 | card | the modified R1 byte has its start bit (bit 7) and its RFU bits 1 and 5 clear |
+| SDX-I3 | SpiNcr | PD 7.3.2; NCR 0 .. 8 bytes defined here as periph::sd SDP-R2 (PD 7.5 timing diagrams are removed in the Simplified Specification) | 4.10 | card | the R1 of a command starts within 8 bytes of the end of the command |
+| SDX-I4 | SpiR4 | SDIO 3.3 Figure 3-6 (R4 in SPI mode) | 4.10 | card | the stuff bits (26:24) of the 32 bits after the R1 of CMD5 are zero |
+| SDX-I5 | SpiR5 | SDIO 5.2.2 Figure 5-3, 5.2.1 (RAW = 0 returns the byte written), 5.3 (the CMD53 data field reads 00h) | 4.10 | card | the byte after the R1 of a CMD52 write without RAW is the byte written and after the R1 of a CMD53 it is 00h |
+| SDX-I6 | SpiIllegal | SDIO 4.10.2 - 4.10.8 (an I/O only card in SPI mode answers an unsupported command with the invalid command response), Table C-2 | 4.10 | card | a command outside CMD0 / CMD5 / CMD52 / CMD53 / CMD59 is answered with the illegal command bit of R1 and those commands are not |
+| SDX-I7 | SpiFnError | SDIO 3.3 Figure 3-7 and 5.2.2 Figure 5-3 (function number error) | 4.10 | card | CMD52 / CMD53 to a function number above the number of functions sets bit 4 of R1 and to an existing function does not |
+| SDX-I8 | SpiData | PD 7.2.3, 7.2.4, 7.3.3.1, 7.3.3.2 | 4.10 | card | a read block is the start block token FEh, the data and a valid CRC16; the data response token of a written block is xxx0sss1 with status 010 (accepted) |
+| SDX-I9 | SpiIrq | SDIO 8.1.1 (not selected: no interrupt unless SCSI and ECSI), 6.9 07h | 4.10 | card | pin 8 is low only while an interrupt is pending and the card is selected, or while it is not selected with SCSI and ECSI set |
+| SDX-I10 | SpiCrc | SDIO 4.10.8 Note 1, 3.4.5 (CMD59); PD 7.2.8 | 4.10 | card | with CRC on (CMD59) a command with a bad CRC7 is answered with the com CRC error bit and a good one without it |
+
 ## UHS-II 1.02 link
 
 | ID | Name | Source | since | side | Rule |

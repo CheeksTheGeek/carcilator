@@ -185,7 +185,8 @@ pub const SDIO_AUDIT: &[(&str, &str, Status)] = &[
     ("Code Storage Area (CSA)", "SDIO 7", Status::NotApplicable("optional per function; the function register map is defined here without a CSA")),
     ("Power control, high speed mode, UHS-I bus speed select registers", "SDIO 11, 12", Status::NotApplicable("analog power budgets and bus timing; the registers read 0 in the model")),
     ("Form factors, voltages, embedded SDIO", "SDIO 13, 14, 17", Status::NotApplicable("mechanical and electrical")),
-    ("SPI mode of an SDIO card", "SDIO 2.2.1, 5.2.2", Status::NotApplicable("the sdx engines are SD bus mode only; the SPI mode of periph::sd covers memory commands only (documented gap)")),
+    ("SPI mode of an SDIO card: mode selection, modified R1, R4 / R5 in SPI format, tokens, interrupt pin, CRC on", "SDIO 2.2.1, 3.3, 4.10, 5.2.2, 8.1.1, Table C-2; PD 7.2, 7.3", Status::Applied(&["SDX-I1", "SDX-I2", "SDX-I3", "SDX-I4", "SDX-I5", "SDX-I6", "SDX-I7", "SDX-I8", "SDX-I9", "SDX-I10"])),
+    ("SPI timing (NCR / NAC in bytes), I/O abort of an SPI write, suspend / resume and read wait in SPI", "PD 7.5, SDIO 6.4, 6.5, 6.9 ASx", Status::NotApplicable("PD 7.5 timing diagrams are removed in the Simplified Specification (NCR = 8 bytes defined here); suspend / resume and read wait do not apply to SPI (SDIO 6.4, 6.5); the abort 'does not work for SPI write operations' (6.9)")),
     ("Standard function application specifications: Bluetooth Type-A, Wireless LAN, iSDIO, NFC interface, Extended Security, ASSD extension, SD Extensions API", "Parts E2, E7, A1, A5 and the Part 1 addenda", Status::NotApplicable("application layers above the SDIO function interface (and file-system / security APIs); the interface under them is this item")),
 ];
 

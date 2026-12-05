@@ -39,7 +39,7 @@ taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile ${OSS_CARC_ARGS:-}
   --rust-dep periph-carc="$HERE/crates/periph-carc" --rust-dep sdx-carc="$HERE/crates/sdx-carc" > build.log 2>&1 \
   || { tail -40 build.log; echo "OSS sdhci_nbdd: FAIL (build)"; exit 1; }
 set +e
-timeout "${RUN_TIMEOUT:-1500}" taskset -c "$CPUS" prlimit --as=$((16 * 1024 * 1024 * 1024)) ./obj/Vtb +PERIPH_PER_RULE=2 > run.log 2>&1
+timeout "${RUN_TIMEOUT:-1500}" taskset -c "$CPUS" prlimit --as=$((16 * 1024 * 1024 * 1024)) ./obj/Vtb +PERIPH_PER_RULE=2 ${NBDD_ARGS:-} > run.log 2>&1
 rc=$?
 set -e
 grep -E "^NBDD" run.log | head -40

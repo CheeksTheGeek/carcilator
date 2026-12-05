@@ -5,7 +5,7 @@
 //! for consistency: every rule ID it names exists, every Physical Layer rule is named by some applied item.
 
 use sdx::Rule;
-use sdx::fault::{HFault, PFault, SFault, UFault};
+use sdx::fault::{HFault, IFault, PFault, SFault, UFault};
 use sdx::rev::{AUDIT, SDHC_AUDIT, SDIO_AUDIT, SdRev, SdioRev, Status, UHS2_AUDIT};
 use sdx::sx::SxFault;
 
@@ -17,6 +17,7 @@ const GROUPS: &[(char, &str)] = &[
     ('X', "Physical Layer 9.10: SD Express"),
     ('P', "Physical Layer 9.10: performance enhancement (cache)"),
     ('S', "SDIO 3.00"),
+    ('I', "SDIO 3.00 in SPI mode"),
     ('L', "UHS-II 1.02 link"),
     ('H', "SD Host Controller"),
 ];
@@ -111,6 +112,9 @@ fn negs_txt() -> String {
     for f in SFault::ALL {
         s.push_str(&format!("sdio|{}|{}|{}\n", f.name(), f.side(), f.rule().unwrap().id()));
     }
+    for f in IFault::ALL {
+        s.push_str(&format!("sdio_spi|{}|{}|{}\n", f.name(), f.side(), f.rule().unwrap().id()));
+    }
     for f in HFault::ALL {
         s.push_str(&format!("hc|{}|{}|{}\n", f.name(), f.side(), f.rule().unwrap().id()));
     }
@@ -200,7 +204,7 @@ fn sdio_audit_names_every_sdio_rule() {
         }
     }
     for r in Rule::ALL {
-        if group_of(*r) == 'S' {
+        if matches!(group_of(*r), 'S' | 'I') {
             assert!(named.contains(&r.id()), "{} is in no applied SDIO audit item", r.id());
         }
     }

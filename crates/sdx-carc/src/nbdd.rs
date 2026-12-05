@@ -92,7 +92,9 @@ pub struct NbddBridge {
     clk: usize,
     rddata: usize,
     o: [usize; 6],
+    out: [u64; 6],
     accesses: u64,
+    log: bool,
 }
 
 impl Foreign for NbddBridge {
@@ -131,7 +133,9 @@ impl Foreign for NbddBridge {
             clk: idx_in(init, "clk"),
             rddata: idx_in(init, "rddata"),
             o: [idx_out(init, "en"), idx_out(init, "we"), idx_out(init, "addr"), idx_out(init, "wrdata"), idx_out(init, "done"), idx_out(init, "fail")],
+            out: [0; 6],
             accesses: 0,
+            log: init.test_plusarg("NBDD_LOG"),
         }
     }
 
@@ -142,6 +146,16 @@ impl Foreign for NbddBridge {
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
+        self.step(io);
+        // every output is driven on every evaluation (an output left unset reads X in the testbench)
+        for i in 0..6 {
+            io.set_output(self.o[i], self.out[i]);
+        }
+    }
+}
+
+impl NbddBridge {
+    fn step(&mut self, io: &mut Io<'_>) {
         let clk = bit(io, self.clk, false);
         let falling = self.prev_clk == Some(true) && !clk;
         self.prev_clk = Some(clk);
@@ -149,11 +163,14 @@ impl Foreign for NbddBridge {
             return;
         }
         let t: Ps = self.tb.ps(io);
+        if self.log && t > 5_000_000 && t < 5_200_000 {
+            io.print(&format!("NBDD edge t={t} cur={} rddata={:#x} x={}\n", self.cur.is_some(), val(io, self.rddata), io.input_has_x(self.rddata)));
+        }
         // the access that was on the port during the last cycle is complete: sample the read data, release the port
         if let Some(a) = self.cur.take() {
             self.accesses += 1;
-            io.set_output(self.o[0], 0);
-            io.set_output(self.o[1], 0);
+            self.out[0] = 0;
+            self.out[1] = 0;
             if a.read {
                 let w = if io.input_has_x(self.rddata) { 0xdead_beef } else { val(io, self.rddata) as u32 };
                 let sh = (a.off & 3) * 8;
@@ -162,6 +179,9 @@ impl Foreign for NbddBridge {
                     2 => (w >> sh) & 0xffff,
                     _ => w,
                 };
+                if self.log && self.accesses < 600 {
+                    io.print(&format!("NBDD log t={t} rd {:#x}/{} = {v:#x}\n", a.off, a.size));
+                }
                 self.tx.send(Rsp::Val(v)).expect("driver gone");
             } else {
                 self.tx.send(Rsp::Ack).expect("driver gone");
@@ -188,20 +208,23 @@ impl Foreign for NbddBridge {
             }
             match self.rx.recv() {
                 Ok(Req::Wr(off, size, v)) => {
+                    if self.log && self.accesses < 600 {
+                        io.print(&format!("NBDD log t={t} wr {off:#x}/{size} = {v:#x}\n"));
+                    }
                     let we = ((1u32 << size) - 1) << (off & 3);
                     let m = if size >= 4 { u32::MAX } else { (1u32 << (8 * u32::from(size))) - 1 };
-                    io.set_output(self.o[0], 1);
-                    io.set_output(self.o[1], u64::from(we & 0xf));
-                    io.set_output(self.o[2], u64::from(off & 0xfc));
-                    io.set_output(self.o[3], u64::from((v & m) << ((off & 3) * 8)));
+                    self.out[0] = 1;
+                    self.out[1] = u64::from(we & 0xf);
+                    self.out[2] = u64::from(off & 0xfc);
+                    self.out[3] = u64::from((v & m) << ((off & 3) * 8));
                     self.cur = Some(Access { read: false, off, size });
                     return;
                 }
                 Ok(Req::Rd(off, size)) => {
-                    io.set_output(self.o[0], 1);
-                    io.set_output(self.o[1], 0);
-                    io.set_output(self.o[2], u64::from(off & 0xfc));
-                    io.set_output(self.o[3], 0);
+                    self.out[0] = 1;
+                    self.out[1] = 0;
+                    self.out[2] = u64::from(off & 0xfc);
+                    self.out[3] = 0;
                     self.cur = Some(Access { read: true, off, size });
                     return;
                 }
@@ -234,8 +257,8 @@ impl Foreign for NbddBridge {
                     }
                 }
             }
-            io.set_output(self.o[4], 1);
-            io.set_output(self.o[5], u64::from(!errs.is_empty()));
+            self.out[4] = 1;
+            self.out[5] = u64::from(!errs.is_empty());
         }
     }
 }

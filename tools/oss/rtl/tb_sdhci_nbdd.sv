@@ -63,6 +63,9 @@ module tb;
   always @(posedge sdclk_o) if (tr_from >= 0 && $time >= tr_from * 1000 && $time <= tr_to * 1000)
     $display("NBDD trace t=%0t cmd=%b dat=%b host_oe=%b%b", $time, cmd, dat, ~cmd_t_d, ~dat_t_d);
 
+  always @(posedge clk_i) if (tr_from >= 0 && $time > 5000000 && $time < 5200000)
+    $display("NBDD reg t=%0t en=%b we=%b addr=%h wd=%h rd=%h", $time, bram_en, bram_we, bram_addr, bram_wrdata, bram_rddata);
+
   initial begin
     #(WATCH_US * 1000000);
     $display("NBDD: FAIL watchdog (%0d us) done=%b", WATCH_US, done);

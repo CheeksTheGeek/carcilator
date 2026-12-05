@@ -29,6 +29,7 @@ pub mod uhs2_tab;
 pub mod sdio;
 pub mod sdio_chk;
 pub mod sdio_scen;
+pub mod sdio_spi;
 pub mod sx;
 pub mod wire;
 

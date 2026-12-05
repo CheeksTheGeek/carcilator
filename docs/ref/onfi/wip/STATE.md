@@ -11,18 +11,17 @@
   tests in modes 0..5 (`tests/nvddr_func.rs`), rule tests in modes 0..5 (`tests/nvddr_rules.rs`).
 
 ## NOT through the bar (resume here)
-1. **SV host DDR driver (task step 5)**: `rtl/onfi_ref/onfi_host_ref.sv` only drives SDR; `tb_onfi.sv` ties `dqs` to 1 and `h_dqs_oe` to 0, and
-   `tools/onfi/run_all.sh` has SDR configurations only. To do: DQS pin on the testbench bus (host drive / target drive resolve), NV-DDR2/3 command /
-   address latch on WE_n with DQS idle high, data input bursts on DQS (tWPRE / tWPST / tDQSS ...), data output with RE_n toggling and DQS capture;
-   NV-DDR with a CLK generator and CLE/ALE/W/R_n sampling; constants typed in independently of the Rust tables; `run_all.sh` configurations
-   `nvddr_m0..5`, `ddr2_m0..10`, `ddr3_m0 / m11 / m12` (+ `-G` parameters for the interface), 20 seeds each, and `ONLY:<rule>` fault runs for the
-   DDR rules (host faults via `+FAULT=n`, device faults via `+ONFI_DEV_FAULT=` : tdqsd, tdqsre, tdqsck, tdqsq, tqh, tdqshz are in `DevFault` but not
-   yet mapped in `crates/onfi-carc/src/nand.rs::fault_of`).
+1. **SV host NV-DDR driver (task step 5, NV-DDR only)**: `rtl/onfi_ref/onfi_host_ref.sv` now drives SDR, NV-DDR2 (`-G IFACE=2`) and NV-DDR3
+   (`-G IFACE=3`, VccQ 1.2 V power-up); `tools/onfi/run_all.sh` has `ddr2_m0..10`, `ddr3_m0 / m11 / m12` configurations with PASS runs and
+   `ONLY:<rule>` fault runs (host faults 30..37 = ONFI-D2..D9, device faults tdqsd / tdqsre). Not done: an NV-DDR (CLK, W/R_n) driver in the SV host
+   (needs a CLK generator, CLE / ALE / W/R_n sampled on CLK edges, DQS bursts: the Rust host `host_nvddr.rs` is the template), NV-DDR3 modes 1..10
+   and 13..22 end to end, an ONFI-D1 (tDSC) host fault, device faults for ONFI-V10..V13 in the SV runs (`fault_of` knows them already).
 2. NV-DDR rules whose rule test is not ps-exact or not present (see `tests/nvddr_rules.rs`): tCAD(f) in modes 0, 1, 3, 5 (no clock period inside the
    mode's window puts the 25 ns limit on a whole number of cycles), tRHW in mode 0 (tCKWR governs), tWW / tITC / tRR / tCCS / tCS3 in NV-DDR (the
    same code as in SDR, anchored on asynchronous events: not landed on a clock edge). tCKWR is judged in whole clocks.
 3. NV-DDR3 modes 13..22 have tables but only the training windows for data input (no tDS / tDH): only the command / address and RE_n period rules apply.
    Not exercised by the rule tests (modes 11, 12 are).
+3b. Max sides of the NV-DDR3 mode 20..22 pulse limits (tDQSH / tDQSL (abs), tRP / tREH (abs) with training: 0.545) are not checked (mutation survivors in `mutation-report.md`).
 4. Version history of NV-DDR2/3 tables: only 5.1 and 5.2 could be parsed with the gen_tables anchors (`docs/ref/onfi/history-ddr.md` lists the
    unreadable revisions); NV-DDR history covers 3.2 .. 5.2.
 5. `tools/onfi/test.sh` does not run the Carcilator clippy of `crates/onfi-carc` in CI form (run it by hand: it needs the generated Cargo.toml).

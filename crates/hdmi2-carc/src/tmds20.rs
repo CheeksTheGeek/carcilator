@@ -316,6 +316,7 @@ pub struct Hdmi2LinkSink {
     locked: bool,
     status_on: bool,
     err_chars: u64,
+    trace: bool,
 }
 
 impl Foreign for Hdmi2LinkSink {
@@ -342,6 +343,7 @@ impl Foreign for Hdmi2LinkSink {
             locked: false,
             status_on: false,
             err_chars: 0,
+            trace: init.test_plusarg("SCDC_TRACE"),
         }
     }
 
@@ -444,6 +446,11 @@ impl Hdmi2LinkSink {
             why.push(format!("only {} SSCPs for {} frames", hub.link.descr.sscps.len(), self.frames_wanted));
         }
         let scdc = hub.scdc.lock().unwrap();
+        if self.trace {
+            for e in scdc.log.iter().filter(|e| e.2 == 0x10 || e.2 == 0x21) {
+                io.print(&format!("SCDC TRACE t={} {} off={:#04x} v={:#04x}\n", e.0, if e.1 { "W" } else { "R" }, e.2, e.3));
+            }
+        }
         let counters = format!(
             "frames={} pix_compared={} pix_mismatch={} sscps={} scrambled={} scdc_reads={} scdc_writes={} flags_cleared={} rr_serviced={} char_rate={} clocks={} rules=[{}]",
             s.frames_done(),

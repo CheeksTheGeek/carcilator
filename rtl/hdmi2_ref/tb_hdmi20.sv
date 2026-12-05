@@ -97,6 +97,9 @@ module tb;
     if (fault == 8'd3) begin
       #120000000000;
       force_done = 1'b1;
+    end else if (fault == 8'd6 || fault == 8'd1) begin
+      #8000000000;
+      force_done = 1'b1;
     end else if (fault == 8'd19) begin
       #25000000000;
       force_done = 1'b1;

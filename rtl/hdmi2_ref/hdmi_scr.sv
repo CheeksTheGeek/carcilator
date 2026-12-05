@@ -225,7 +225,7 @@ module hdmi_scr #(
       end
       // ---- SSCP
       sscp_start = 1'b0;
-      if (kind_ctl && en && sscp_left == 0 && vs_act(c0) && !prev_vs_act && all_ctl(8) && !(fault == 8'd6 && field >= 1)) begin
+      if (kind_ctl && en && sscp_left == 0 && vs_act(c0) && !prev_vs_act && all_ctl(8) && !(fault == 8'd6 && active)) begin
         sscp_start = 1'b1;
         sscp_left = (fault == 8'd4 && field >= 1 && !done_fault) ? 7 : 8;
         if (fault == 8'd4 && field >= 1) done_fault <= 1'b1;

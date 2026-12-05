@@ -196,7 +196,7 @@ module scdc_master #(
               S_VER: sq <= (RR != 0 || fault == 8'd12) ? S_RRE : S_CLKOFF;
               S_RRE: sq <= S_CLKOFF;
               S_CFG: begin sq <= S_GAP; cfg_done <= 1'b1; scr_en <= (SCR != 0 && fault != 8'd3 && fault != 8'd1); wait_c <= 0; end
-              S_WB: sq <= S_POLL_WAIT;
+              S_WB: sq <= S_STAT;
               default: ;
             endcase
           end

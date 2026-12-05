@@ -1279,3 +1279,28 @@ fn a_quiet_system_stays_quiet() {
     }
     assert_eq!(quiet_seen, 40);
 }
+
+// =================================================================================================================================
+// the operation mix of the RN-F traffic generator (defined here: `rn_issue_f`)
+// =================================================================================================================================
+
+/// `rn_issue_f` draws `r` in 0..100: 0..38 load, 38..74 store, 74..92 evict / write back, 92..100 clean / invalidate; on the lines an RN-F may not
+/// store to (`rnf_store_lines`) the store band reads as a load. The exact operation counts of seeded runs are the documented mix (the mutants of the
+/// band edges move one draw in a hundred from one operation to another).
+#[test]
+fn the_operation_mix_of_the_rn_f_generator_on_lines_that_cannot_be_stored_to() {
+    let mut out = Vec::new();
+    for (i, (n_rnf, n_lines, store_lines, seed)) in [(2usize, 3usize, 0usize, 801u64), (2, 3, 1, 802), (3, 4, 2, 803), (1, 1, 0, 804)].into_iter().enumerate() {
+        let mut c = ChiSysCfg::new(n_rnf, false, n_lines, seed);
+        c.issue_pct = 60;
+        c.rnf_store_lines = store_lines;
+        let mut s = ChiSystem::new(c);
+        s.run(8000, 2_000_000);
+        assert!(s.errors.is_empty() && s.ck.violations.is_empty(), "config {i}: {:?}", s.errors.iter().take(2).collect::<Vec<_>>());
+        if store_lines == 0 {
+            assert_eq!(s.stats.stores, 0, "config {i}: no line may be stored to");
+        }
+        out.push(format!("{} {} {} {} {} {}", s.stats.ops, s.stats.loads, s.stats.stores, s.stats.evicts, s.stats.retries, s.stats.snoops));
+    }
+    assert_eq!(out.join(" | "), "8001 4529 0 1042 124 1946 | 8001 3642 985 990 167 2459 | 8002 2630 1460 772 193 4846 | 8000 5046 0 1265 123 0", "ops loads stores evicts retries snoops of the four configurations");
+}

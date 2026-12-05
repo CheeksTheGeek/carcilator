@@ -533,7 +533,7 @@ fn the_message_address_must_be_programmed_before_the_queue_is_created() {
 
 // ---- Controller Memory Buffer and Persistent Memory Region (NVME-R14, Q13, P13, V16 .. V20) ----------------------------------
 
-const CBA: u64 = 0x6000_0000;
+const CBA: u64 = 0x0800_0000;
 
 fn ids(c: &Checker) -> Vec<&'static str> {
     c.rules().iter().map(|r| r.id()).collect()
@@ -776,4 +776,22 @@ fn crto_needs_a_nonzero_crwmt_and_a_zero_crimt_without_crims() {
         c.rd(CRTO, crto);
         assert_eq!(ids(&c).contains(&"NVME-V24"), bad, "CRTO {crto:#x}");
     }
+}
+
+#[test]
+fn a_message_that_arrives_masked_after_the_completion_was_seen_is_only_nvme_i6() {
+    // the completion is seen first, the message follows over the link: the vector is masked, so it is NVME-I6; nothing is held back
+    // (no NVME-I7 for the PBA, no NVME-I8 after the later unmask)
+    let mut h = mx_with_io();
+    h.io(rw(nop::FLUSH, 0, 1));
+    let cid = h.cid - 1;
+    h.io_cqe(cid, h.io_tail);
+    h.c.irq(1);
+    h.c.rd(MSIX_PBA, 0);
+    at(&mut h.c, 1000);
+    h.c.wr(MSIX_TABLE + 16 + 12, 0);
+    at(&mut h.c, 1000 + 4000);
+    h.c.tick();
+    let got: Vec<&str> = h.rules().into_iter().filter(|r| r.starts_with("NVME-I6") || r.starts_with("NVME-I7") || r.starts_with("NVME-I8")).collect();
+    assert_eq!(got, vec!["NVME-I6"]);
 }

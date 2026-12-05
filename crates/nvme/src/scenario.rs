@@ -9,9 +9,9 @@ use crate::driver::{DrvFault as F, Dptr, NvmeDriver, R, Stats};
 use crate::mem::HostIf;
 use crate::regs::*;
 
-/// Controller addresses the driver gives the CMB and the PMR (defined here: outside the host memory arena and the BAR windows).
-const CMB_CBA: u64 = 0x6000_0000;
-const PMR_CBA: u64 = 0x7000_0000;
+/// Controller addresses the driver gives the CMB and the PMR (defined here: outside the host memory arena, inside the 256 MiB AXI window of the bridge so that a transfer with CMSE = 0 reaches host memory).
+const CMB_CBA: u64 = 0x0800_0000;
+const PMR_CBA: u64 = 0x0900_0000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {

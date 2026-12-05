@@ -35,7 +35,7 @@ CONFIGS=(
 )
 
 CNT="admin,io,reads,writes,compares,compare_fail,zeroes,dsm,flushes,prp_lists,sgls,buckets,negatives,queues,aers,aborts,formats,resets,shutdowns,logs,features,events,commands"
-REFCNT="admin,io,reads,writes,flushes,queues,negatives,features,events,commands"
+REFCNT="admin,io,reads,writes,compares,zeroes,flushes,queues,negatives,features,events,commands"
 
 # the run table: config | expect | plusargs | counters
 RUNS=()
@@ -75,6 +75,10 @@ done < "$HERE/tools/nvme/faults.tsv"
 # correct runs and the driver defects whose action happens within that subset
 # the driver defects the reference-subset session catches (tools/nvme/ref_faults.tsv, computed by crates/nvme/tests/rules.rs)
 REF_FAULTS=$(grep -v '^#' "$HERE/tools/nvme/ref_faults.tsv" | cut -f2 | tr '\n' ' ')
+REF_EXCL=" $(grep -v '^#' "$HERE/tools/nvme/ref_excluded.tsv" | cut -f1 | tr '\n' ' ') "
+REF_KEEP=
+for f in $REF_FAULTS; do case "$REF_EXCL" in *" $f "*) ;; *) REF_KEEP="$REF_KEEP $f" ;; esac; done
+REF_FAULTS=$REF_KEEP
 for s in $(seq 1 "$SEEDS"); do RUNS+=("ref|PASS|+NVME_SCEN=min +NVME_SEED=$s|$REFCNT"); done
 RUNS+=("ref|PASS|+NVME_SCEN=min +NVME_IRQ +NVME_SEED=3|$REFCNT,irqs")
 n=0

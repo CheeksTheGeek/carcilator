@@ -1607,6 +1607,8 @@ impl Checker {
             }
             self.mx_irq.insert(vector);
             self.mx_unmask_at.remove(&vector);
+            // the message the host expected to be held (it saw the completion) arrived: nothing is held for this vector any more
+            self.mx_held.remove(&vector);
         }
         let using: Vec<bool> = self.cqs.values().filter(|q| q.iv == vector).map(|q| q.ien).collect();
         if using.is_empty() {

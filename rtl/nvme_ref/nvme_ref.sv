@@ -22,11 +22,19 @@
 //   and with MSIX = 1 the MSI-X Table / PBA in BAR 0 (defined here: PBA 3000h, Table 4000h) with per-vector masking, interrupt
 //   coalescing (Feature 08h; one aggregation time unit is 16 clocks, defined here) and the coalescing disable bit of Feature 09h.
 //   An MSI-X message is a 4-byte posted write on the DMA bus.
-// NOT implemented: non-contiguous queues (CAP.CQR = 0 with PC = 0 completes with Invalid Field), CMB, PMR.
+// * Non-contiguous queues (CAP.CQR = 0, PC = 0): the queue's PRP List (chained over list pages) is read when the queue is created.
+// * Controller Memory Buffer (CMB_KIB, CMB_FLAGS; BAR 0 at 8_0000h) with CMBLOC / CMBSZ / CMBMSC / CMBSTS.CBAI, and Persistent Memory
+//   Region (PMR_KIB, PMR_TO, PMR_TU, PMR_EBS_*; BAR 2) with PMRCAP / PMRCTL / PMRSTS (NRDY, CBAI) / PMREBS / PMRMSC, write barriers
+//   (PMRSTS read, PMR read) and persistence across Controller Reset and the power-cycle hook. One address redirect serves every
+//   engine access inside the enabled CMB / PMR controller address range from the controller's memory, so queues, PRP Lists and data
+//   may live there; a PRP List in the CMB for a command of a host-memory queue is Invalid Use of Controller Memory Buffer.
+// * Identify Controller: every field Base 2.4 Figure 338 marks mandatory for an I/O controller (docs/ref/nvme/audit-2x.md).
 module nvme_ref #(
   parameter integer DSTRD = 1, parameter integer MQES = 63, parameter integer MAX_IOQ = 4, parameter integer MDTS = 3,
   parameter integer CQR = 1, parameter integer MSIX = 0, parameter integer NVEC = 4, parameter integer CMB_KIB = 0,
-  parameter integer PMR_KIB = 0, parameter integer CMB_FLAGS = 31
+  parameter integer PMR_KIB = 0, parameter integer CMB_FLAGS = 31,
+  // PMRCAP.PMRTO / PMRTU and PMREBS.PMRWBZ / PMRSZU (Base 2.4 Figures 58, 61)
+  parameter integer PMR_TO = 1, parameter integer PMR_TU = 0, parameter integer PMR_EBS_BASE = 0, parameter integer PMR_EBS_UNIT = 0
 ) (
   input  wire         clk, input wire rstn,
   input  wire         rb_req, input wire rb_we, input wire [23:0] rb_addr, input wire [31:0] rb_wdata, input wire [3:0] rb_be,
@@ -41,7 +49,7 @@ module nvme_ref #(
 
   // status as {SCT[2:0], SC[7:0]} (Base Figures 102, 103; NVM Figure 17)
   localparam [10:0] ST_OK = 11'h000, ST_INV_OPC = 11'h001, ST_INV_FIELD = 11'h002, ST_ABORT_REQ = 11'h007, ST_INV_NS = 11'h00b,
-                    ST_SEQ_ERR = 11'h00c, ST_SGL_SEG = 11'h00d, ST_SGL_LEN = 11'h00f, ST_SGL_TYPE = 11'h011, ST_PRP_OFF = 11'h013,
+                    ST_SEQ_ERR = 11'h00c, ST_SGL_SEG = 11'h00d, ST_SGL_LEN = 11'h00f, ST_SGL_TYPE = 11'h011, ST_INV_CMB = 11'h012, ST_PRP_OFF = 11'h013,
                     ST_LBA_RANGE = 11'h080,
                     ST_CQ_INVALID = 11'h100, ST_INV_QID = 11'h101, ST_INV_QSIZE = 11'h102, ST_AER_LIMIT = 11'h105, ST_INV_IV = 11'h108,
                     ST_INV_LOG = 11'h109, ST_INV_FMT = 11'h10a, ST_INV_QDEL = 11'h10c, ST_NOT_SAVEABLE = 11'h10d,
@@ -88,6 +96,14 @@ module nvme_ref #(
   reg        cq_ien  [0:NQ-1];
   reg [15:0] cq_iv   [0:NQ-1];
   reg [31:0] cq_agg  [0:NQ-1];   // completions aggregated since the last interrupt of the queue's vector
+  // non-contiguous queues (CAP.CQR = 0, PC = 0): the memory pages of the queue from its PRP List (Base 4.3.1; Figures 473, 477)
+  localparam integer MAXPG = ((MQES + 1) * 64 + 4095) / 4096;
+  reg        sq_pc   [0:NQ-1];
+  reg        cq_pc   [0:NQ-1];
+  reg [63:0] sq_pg   [0:NQ*MAXPG-1];
+  reg [63:0] cq_pg   [0:NQ*MAXPG-1];
+  reg [63:0] ql_tmp  [0:MAXPG-1];
+  reg [31:0] ql_n, ql_got;
 
   // ---- features (Base 5.1.25)
   reg [31:0] f_arb, f_pow, f_temp, f_err, f_vwc, f_coal, f_wa, f_aec;
@@ -144,6 +160,40 @@ module nvme_ref #(
   reg [4:0]  mq_wp, mq_rp;
   wire [4:0] mq_n = mq_wp - mq_rp;
 
+  // ---- Controller Memory Buffer (BAR 0 at 8_0000h, defined here) and Persistent Memory Region (BAR 2 = register bus 10_0000h)
+  localparam [64:0] CMB_BYTES = CMB_KIB * 1024;
+  localparam [64:0] PMR_BYTES = PMR_KIB * 1024;
+  localparam integer CMB_W = (CMB_KIB > 0) ? CMB_KIB * 64 : 1;   // 16-byte words
+  localparam integer PMR_W = (PMR_KIB > 0) ? PMR_KIB * 64 : 1;
+  localparam [23:0] CMB_OFST = 24'h08_0000, BAR2_BASE = 24'h10_0000;
+  reg [127:0] cmb_mem [0:CMB_W-1];
+  reg [127:0] pmr_mem [0:PMR_W-1];
+  reg [127:0] pmr_syn [0:PMR_W-1];   // the persistent value of a word written since the last write barrier
+  reg [PMR_W-1:0] pmr_dirty;
+  reg [63:0]  cmbmsc, pmrmsc;
+  reg         pmrctl, pmr_nrdy, pmr_nrdy_to;
+  reg [7:0]   pmr_cnt;
+  reg         sq_incmb [0:NQ-1];
+  wire [64:0] cmb_cba = {1'b0, cmbmsc[63:12], 12'd0};
+  wire [64:0] pmr_cba = {1'b0, pmrmsc[63:12], 12'd0};
+  wire [64:0] cmb_end = cmb_cba + CMB_BYTES;
+  wire [64:0] pmr_end = pmr_cba + PMR_BYTES;
+  wire        cmb_pmr_overlap = cmb_cba < pmr_end && pmr_cba < cmb_end;
+  // the controller base address is invalid when the range passes 2^64 - 1 or overlaps the other enabled range (Figures 53, 60)
+  wire        cbai_cmb = cmb_end[64] || (pmrmsc[1] && PMR_KIB != 0 && cmb_pmr_overlap);
+  wire        cbai_pmr = pmr_end[64] || (cmbmsc[1:0] == 2'b11 && CMB_KIB != 0 && cmb_pmr_overlap);
+  wire        cmb_on = CMB_KIB != 0 && cmbmsc[1:0] == 2'b11 && !cbai_cmb;
+  wire        pmr_ready = pmrctl && !pmr_nrdy;
+  wire        pmr_on = PMR_KIB != 0 && pmrmsc[1] && !cbai_pmr && pmr_ready;
+  integer mi;
+  initial begin
+    for (mi = 0; mi < CMB_W; mi = mi + 1) cmb_mem[mi] = 128'd0;
+    for (mi = 0; mi < PMR_W; mi = mi + 1) begin pmr_mem[mi] = 128'd0; pmr_syn[mi] = 128'd0; end
+  end
+  function automatic in_rng(input [63:0] a, input [31:0] n, input [64:0] b, input [64:0] e);
+    begin in_rng = {1'b0, a} >= b && {1'b0, a} + {33'd0, n} <= e; end
+  endfunction
+
   // ---- the DMA port: engine requests and MSI-X messages
   reg         dm_busy, port_eng, eng_req, eng_done, eng_we;
   reg [31:0]  eng_addr;
@@ -156,7 +206,8 @@ module nvme_ref #(
   localparam [5:0] S_IDLE = 0, S_FETCH = 1, S_FETCH_D = 2, S_EXEC = 3, S_DWAIT = 4, S_CPL = 5, S_CPL2 = 6, S_CPL_W = 7, S_X0 = 8,
                    S_PRP0 = 9, S_PRP1 = 10, S_PLIST = 11, S_PENT = 12, S_PENT_D = 13, S_PNXT_D = 14, S_GDESC = 15, S_GSEG = 16,
                    S_GSEG_D = 17, S_GDATA = 18, S_GEND = 19, S_R16A = 20, S_R16B = 21, S_R16C = 22, S_SEG = 23, S_SEG_D = 24,
-                   S_XPASS = 25, S_POST = 26, S_DSM = 27, S_DSM_D = 28;
+                   S_XPASS = 25, S_POST = 26, S_DSM = 27, S_DSM_D = 28, S_QLP = 29, S_QLE = 30, S_QLE_D = 31, S_QLN_D = 32,
+                   S_QCR = 33;
   // data transfer kinds: controller to host (namespace / generated structure), host to controller (namespace / compare / DSM ranges)
   localparam [2:0] K_ROUT = 0, K_SOUT = 1, K_RIN = 2, K_CMP = 3, K_DSM = 4;
   // generated structures
@@ -217,6 +268,9 @@ module nvme_ref #(
   // ================================================================================================================================
   // generated data structures
   // ================================================================================================================================
+  localparam [15:0]     CNTLID = 16'd1;                // defined here
+  localparam [7:0]      RTD3_US = 8'd2;                // defined here
+  localparam [7:0]      AERL = 8'd3;                   // 0's based: four outstanding Asynchronous Event Requests
   localparam [8*8-1:0]  SN_S = "CARC0002";
   localparam [8*19-1:0] MN_S = "Carcilator NVMe ref";
   localparam [8*3-1:0]  FR_S = "1.0";
@@ -232,15 +286,28 @@ module nvme_ref #(
       else case (a)
         12'd0, 12'd1, 12'd2, 12'd3: ctrl_byte = 8'h1d;   // VID, SSVID
         12'd72:  ctrl_byte = 8'd6;                         // RAB
-        12'd77:  ctrl_byte = MDTS & 8'hff;                    // MDTS
-        12'd81:  ctrl_byte = 8'h01;                        // VER 2.1.0 (0x00020100)
+        12'd73:  ctrl_byte = 8'h5e;                        // IEEE OUI (an unregistered placeholder, defined here)
+        12'd74:  ctrl_byte = 8'ha3;
+        12'd75:  ctrl_byte = 8'hc4;
+        12'd77:  ctrl_byte = MDTS & 8'hff;                 // MDTS
+        12'd78:  ctrl_byte = CNTLID[7:0];                  // CNTLID (defined here; outside FFF0h .. FFFFh)
+        12'd79:  ctrl_byte = CNTLID[15:8];
+        12'd81:  ctrl_byte = 8'h01;                        // VER = VS = 2.1.0 (0x00020100)
         12'd82:  ctrl_byte = 8'h02;
+        12'd84:  ctrl_byte = RTD3_US;                      // RTD3R in microseconds (defined here; RDY rises after 40 clocks)
+        12'd88:  ctrl_byte = RTD3_US;                      // RTD3E in microseconds (defined here; SHST reaches 10b after 30 clocks)
+        12'd93:  ctrl_byte = 8'h01;                        // OAES bit 8: Namespace Attribute Notices
+        12'd102: ctrl_byte = 8'h01;                        // RPMBBPWPS 01b: RPMB Boot Partition Write Protection not supported
         12'd111: ctrl_byte = 8'd1;                         // CNTRLTYPE: I/O controller
         12'd256: ctrl_byte = 8'h02;                        // OACS: Format NVM
         12'd258: ctrl_byte = 8'd3;                         // ACL
-        12'd259: ctrl_byte = 8'd3;                         // AERL
+        12'd259: ctrl_byte = AERL;                         // AERL (0's based)
         12'd260: ctrl_byte = 8'h02;                        // FRMW: one slot
-        12'd261: ctrl_byte = 8'h04;                        // LPA: extended data for Get Log Page (offset, NUMDU)
+        12'd261: ctrl_byte = 8'h26;                        // LPA: MLPS (5), CSES (2), LPEDS (1: offset and NUMDU)
+        12'd2048: ctrl_byte = 8'h84;                       // PSD0 MP = 900 (9.00 W, MXPS = 0)
+        12'd2049: ctrl_byte = 8'h03;
+        12'd2052: ctrl_byte = 8'd1;                        // PSD0 ENLAT = 1 us
+        12'd2056: ctrl_byte = 8'd1;                        // PSD0 EXLAT = 1 us
         12'd262: ctrl_byte = 8'd63;                        // ELPE
         12'd266: ctrl_byte = 8'h57;                        // WCTEMP 343 K
         12'd267: ctrl_byte = 8'h01;
@@ -250,7 +317,7 @@ module nvme_ref #(
         12'd513: ctrl_byte = 8'h44;                        // CQES
         12'd516: ctrl_byte = 8'd2;                         // NN
         12'd520: ctrl_byte = 8'h0d;                        // ONCS: Compare, Dataset Management, Write Zeroes
-        12'd525: ctrl_byte = 8'd1;                         // VWC
+        12'd525: ctrl_byte = 8'h07;                        // VWC: present, FB = 11b (Flush accepts NSID FFFFFFFFh); FNA (524) = 0
         12'd536: ctrl_byte = 8'h02;                        // SGLS: SGLs with dword alignment
         12'd538: ctrl_byte = 8'h05;                        // SGLS: Bit Bucket (16), length larger than the data (18)
         default: ctrl_byte = 8'h00;
@@ -333,7 +400,8 @@ module nvme_ref #(
         SEL_CTRL: bb = ctrl_byte(bi[11:0]);
         SEL_NS1:  bb = ns_byte(bi[11:0], fmt);
         SEL_LIST: bb = (bi == 0) ? 8'd1 : 8'd0;
-        SEL_CS:   bb = (bi == 0) ? 8'd1 : 8'd0;
+        // a Controller List (Base 4.6.1): the number of identifiers, then this controller
+        SEL_CS:   bb = (bi == 0) ? 8'd1 : (bi == 2) ? CNTLID[7:0] : (bi == 3) ? CNTLID[15:8] : 8'd0;
         SEL_DESC: bb = (bi == 0) ? 8'd1 : (bi == 1) ? 8'd8 : (bi == 4) ? 8'h01 : (bi == 8) ? 8'hde : (bi == 9) ? 8'hc0 : 8'd0;
         SEL_LERR: begin
           // Error Information log entries (Base Figure 205), newest first
@@ -388,8 +456,13 @@ module nvme_ref #(
   end
 
   wire [15:0] cpl_cq = (cpl_sq < NQ) ? sq_cq[cpl_sq] : 16'd0;
-  wire [31:0] sq_ent_addr = sq_base[cur][31:0] + ({16'd0, sq_head[cur]} << 6);
-  wire [31:0] cq_ent_addr = cq_base[cpl_cq][31:0] + ({16'd0, cq_tail[cpl_cq]} << 4);
+  // queue entry addresses: base + index * entry size, or the page of a non-contiguous queue that holds the entry
+  wire [63:0] sq_byte = {48'd0, sq_head[cur]} << 6;
+  wire [63:0] cq_byte = {48'd0, cq_tail[cpl_cq]} << 4;
+  wire [63:0] sq_ent64 = sq_pc[cur] ? sq_base[cur] + sq_byte : sq_pg[cur * MAXPG + (sq_byte >> pshift)] + (sq_byte & pmask);
+  wire [63:0] cq_ent64 = cq_pc[cpl_cq] ? cq_base[cpl_cq] + cq_byte : cq_pg[cpl_cq * MAXPG + (cq_byte >> pshift)] + (cq_byte & pmask);
+  wire [31:0] sq_ent_addr = sq_ent64[31:0];
+  wire [31:0] cq_ent_addr = cq_ent64[31:0];
   wire [127:0] cqe_word = {4'd0, stat[10:8], stat[7:0], cq_phase[cpl_cq], cpl_cid, cpl_sq, cpl_sqhd, 32'd0, dw0v};
 
   // ---- register read values (Base 3.1.4)
@@ -419,8 +492,26 @@ module nvme_ref #(
       24'h0030: rd_val = acq[31:0];
       24'h0034: rd_val = acq[63:32];
       24'h0068: rd_val = 32'd1;          // CRTO: CRWMT = CAP.TO (CAP.CRMS.CRWMS = 1), CRIMT = 0
+      // CMBLOC (OFST in 4 KiB units, BIR 0) and CMBSZ (SZU 4 KiB, SZ, the support flags) read 0 until CMBMSC.CRE is set (Figures 47, 48)
+      24'h0038: rd_val = (CMB_KIB != 0 && cmbmsc[0]) ? {8'd0, CMB_OFST} : 32'd0;
+      24'h003c: rd_val = (CMB_KIB != 0 && cmbmsc[0]) ? (((CMB_KIB / 4) << 12) | (CMB_FLAGS & 32'h1f)) : 32'd0;
+      24'h0050: rd_val = (CMB_KIB != 0) ? cmbmsc[31:0] : 32'd0;
+      24'h0054: rd_val = (CMB_KIB != 0) ? cmbmsc[63:32] : 32'd0;
+      24'h0058: rd_val = (CMB_KIB != 0) ? {31'd0, cmbmsc[1:0] == 2'b11 && cbai_cmb} : 32'd0;   // CMBSTS.CBAI
+      // PMRCAP: CMSS, PMRTO, PMRWBM = CPMTSTSR | CMR, PMRTU, BIR 2, WDS, RDS (Figure 58)
+      24'h0e00: rd_val = (PMR_KIB != 0) ? ((32'd1 << 24) | ((PMR_TO & 32'hff) << 16) | (32'd3 << 10) | ((PMR_TU & 32'h3) << 8) |
+                                           (32'd2 << 5) | (32'd1 << 4) | (32'd1 << 3)) : 32'd0;
+      24'h0e04: rd_val = {31'd0, pmrctl};
+      24'h0e08: rd_val = (PMR_KIB != 0) ? {19'd0, cbai_pmr && pmrmsc[1], 3'd0, pmr_nrdy || !pmrctl, 8'd0} : 32'd0;   // PMRSTS
+      24'h0e0c: rd_val = (PMR_KIB != 0) ? (((PMR_EBS_BASE & 32'hff_ffff) << 8) | (PMR_EBS_UNIT & 32'hf)) : 32'd0;    // PMREBS
+      24'h0e14: rd_val = (PMR_KIB != 0) ? pmrmsc[31:0] : 32'd0;
+      24'h0e18: rd_val = (PMR_KIB != 0) ? pmrmsc[63:32] : 32'd0;
       default: begin
-        if (MSIX != 0 && ra >= 24'h3000 && ra < 24'h3000 + 8 * ((NV + 63) / 64)) rd_val = ra[2] ? pba[63:32] : pba[31:0];
+        if (CMB_KIB != 0 && ra >= CMB_OFST && {41'd0, ra} < {41'd0, CMB_OFST} + CMB_BYTES)
+          rd_val = cmb_mem[(ra - CMB_OFST) >> 4][32*ra[3:2] +: 32];
+        else if (PMR_KIB != 0 && ra >= BAR2_BASE && {41'd0, ra} < {41'd0, BAR2_BASE} + PMR_BYTES)
+          rd_val = pmr_ready ? pmr_mem[(ra - BAR2_BASE) >> 4][32*ra[3:2] +: 32] : 32'hffff_ffff;
+        else if (MSIX != 0 && ra >= 24'h3000 && ra < 24'h3000 + 8 * ((NV + 63) / 64)) rd_val = ra[2] ? pba[63:32] : pba[31:0];
         else if (ra >= 24'h1000) rd_val = 32'd0;
         else if (ra >= 24'h0f00 && ra < 24'h0f10) rd_val = hooks[ra[3:2]];
       end
@@ -453,6 +544,9 @@ module nvme_ref #(
   // the clocked logic
   // ================================================================================================================================
   reg         rb_busy;
+  reg         rs_valid;
+  reg [23:0]  rs_last;
+  reg [127:0] rs_data;
   integer     i, j, v, q;
   reg [63:0]  t64, n64, e64, a64;
   reg [64:0]  t65;
@@ -471,8 +565,12 @@ module nvme_ref #(
       for (i = 0; i < NQ; i = i + 1) begin
         sq_size[i] <= 0; sq_head[i] <= 0; sq_tail[i] <= 0; sq_base[i] <= 0; sq_cq[i] <= 0; sq_on[i] <= 0; sq_dead[i] <= 0;
         cq_size[i] <= 0; cq_tail[i] <= 0; cq_head[i] <= 0; cq_base[i] <= 0; cq_phase[i] <= 1; cq_on[i] <= 0; cq_ien[i] <= 0;
-        cq_iv[i] <= 0; cq_agg[i] <= 0;
+        cq_iv[i] <= 0; cq_agg[i] <= 0; sq_pc[i] <= 1; cq_pc[i] <= 1;
       end
+      ql_n <= 0; ql_got <= 0;
+      cmbmsc <= 0; pmrmsc <= 0; pmrctl <= 0; pmr_nrdy <= 0; pmr_nrdy_to <= 0; pmr_cnt <= 0; pmr_dirty <= 0;
+      for (i = 0; i < NQ; i = i + 1) sq_incmb[i] <= 0;
+      for (i = 0; i < MAXPG; i = i + 1) ql_tmp[i] <= 0;
       f_arb <= 0; f_pow <= 0; f_temp <= 32'h0157; f_err <= 0; f_vwc <= 1; f_coal <= 0; f_wa <= 0; f_aec <= 0;
       f_nsq <= MAX_IOQ - 1; f_ncq <= MAX_IOQ - 1; f_nqset <= 0;
       for (i = 0; i < NV; i = i + 1) begin
@@ -488,7 +586,7 @@ module nvme_ref #(
       covered <= 0; x_sb <= 0; x_nsb <= 0; x_list <= 0; x_qa <= 0; x_k <= 0; x_take <= 0; x_desc <= 0; x_next <= 0; x_e <= 0;
       r16_lo <= 0; x_nv <= 0; x_last <= 0; x_sa <= 0; r16_a <= 0; x_sn <= 0; x_si <= 0; g_ret <= 0; r16_ret <= 0; seg_ret <= 0;
       seg_a <= 0; seg_n <= 0; seg_bkt <= 0; seg_nb <= 0; x_nr <= 0; x_ad <= 0;
-      rb_ack <= 0; rb_rdata <= 0; rb_busy <= 0;
+      rb_ack <= 0; rb_rdata <= 0; rb_busy <= 0; rs_valid <= 0; rs_last <= 0; rs_data <= 0;
     end else begin
       now <= now + 64'd1;
       rb_ack <= 0;
@@ -500,6 +598,11 @@ module nvme_ref #(
       if (shn_cnt != 0) begin
         shn_cnt <= shn_cnt - 1;
         if (shn_cnt == 1) shst <= 2;
+      end
+      // PMRSTS.NRDY follows PMRCTL.EN after 8 clocks (defined here; within any PMRCAP.PMRTO)
+      if (pmr_cnt != 0) begin
+        pmr_cnt <= pmr_cnt - 1;
+        if (pmr_cnt == 1) pmr_nrdy <= pmr_nrdy_to;
       end
 
       // ---- MSI: one message whenever the interrupt status gains a vector, or loses one while others stay pending (Transport 3.5.1)
@@ -553,8 +656,25 @@ module nvme_ref #(
         dm_be <= 16'h000f << mq_a[mq_rp[3:0]][3:0];
         mq_rp <= mq_rp + 1;
       end else if (eng_req) begin
-        dm_req <= 1; dm_we <= eng_we; dm_addr <= eng_addr; dm_wdata <= eng_wdata; dm_be <= eng_be; dm_busy <= 1; port_eng <= 1;
         eng_req <= 0;
+        // one address redirect for every engine access: inside the enabled CMB / PMR controller address range the controller's own
+        // memory answers (Base 2.4 8.2.1, 8.2.5), everything else goes to the host over the bus
+        bm = bits_of({16'd0, eng_be});
+        if (cmb_on && in_rng({32'd0, eng_addr}, 32'd16, cmb_cba, cmb_end)) begin
+          t32 = (eng_addr - cmb_cba[31:0]) >> 4;
+          if (eng_we) cmb_mem[t32] <= (cmb_mem[t32] & ~bm[127:0]) | (eng_wdata & bm[127:0]);
+          else rd_data <= cmb_mem[t32];
+          eng_done <= 1;
+        end else if (pmr_on && in_rng({32'd0, eng_addr}, 32'd16, pmr_cba, pmr_end)) begin
+          t32 = (eng_addr - pmr_cba[31:0]) >> 4;
+          if (eng_we) begin
+            if (!pmr_dirty[t32]) begin pmr_syn[t32] <= pmr_mem[t32]; pmr_dirty[t32] <= 1'b1; end
+            pmr_mem[t32] <= (pmr_mem[t32] & ~bm[127:0]) | (eng_wdata & bm[127:0]);
+          end else rd_data <= pmr_mem[t32];
+          eng_done <= 1;
+        end else begin
+          dm_req <= 1; dm_we <= eng_we; dm_addr <= eng_addr; dm_wdata <= eng_wdata; dm_be <= eng_be; dm_busy <= 1; port_eng <= 1;
+        end
       end
 
       // ============================================================================================================================
@@ -590,7 +710,12 @@ module nvme_ref #(
           cpl_cid <= cid; cpl_log <= 1;
           stat = ST_OK; dw0v = 32'd0; x_pass <= 0; cmp_fail <= 0; x_sb <= 0; x_nsb <= 0;
           st <= S_CPL;
-          if (cur == 0) begin
+          // a Read / Write / Compare of a Submission Queue in host memory whose PRP List is in the CMB: Invalid Use of Controller
+          // Memory Buffer (Base 2.4 8.2.1; CMBLOC.CDPCILS is cleared)
+          t64 = ({48'd0, cdw12[15:0]} + 64'd1) << lbads;
+          if (cmb_on && cur != 0 && psdt == 0 && (opc == 8'h01 || opc == 8'h02 || opc == 8'h05) && !sq_incmb[cur] &&
+              t64 > (pg - (prp1 & pmask)) + pg && in_rng(prp2, 32'd8, cmb_cba, cmb_end)) stat = ST_INV_CMB;
+          else if (cur == 0) begin
             case (opc)
               8'h06: begin  // Identify (Base 5.1.13)
                 x_kind <= K_SOUT; x_len <= 32'd4096;
@@ -610,38 +735,19 @@ module nvme_ref #(
                          else begin x_sel <= (nsid == 0) ? SEL_LIST : SEL_ZERO; st <= S_X0; end
                   8'h08: if (nsid == 0 || (nsid > 2 && nsid != 32'hffff_ffff)) stat = ST_INV_NS;
                          else begin x_sel <= SEL_ZERO; st <= S_X0; end
-                  8'h12, 8'h13: begin x_sel <= SEL_CS; st <= S_X0; end
+                  // Controller Lists of the controllers with an identifier at or above CDW10.CNTID (Base 5.2.14.2.11, 5.2.14.2.12)
+                  8'h12, 8'h13: begin x_sel <= (CNTLID >= cdw10[31:16]) ? SEL_CS : SEL_ZERO; st <= S_X0; end
                   default: stat = ST_INV_FIELD;
                 endcase
               end
-              8'h05: begin  // Create I/O Completion Queue (Base 5.2.2)
-                qid = cdw10[15:0]; qsz = cdw10[31:16]; iv16 = cdw11[31:16];
-                if (qid == 0 || {16'd0, qid} > {16'd0, f_ncq} + 1 || (qid < NQ && cq_on[qid])) stat = ST_INV_QID;
-                else if (qsz == 0 || qsz > MQES || cc[23:20] != 4'd4) stat = ST_INV_QSIZE;
-                else if (iv16 >= NV) stat = ST_INV_IV;
-                else if (!cdw11[0] && CQR != 0) stat = ST_INV_FIELD;
-                else if ((prp1 & pmask) != 0) stat = ST_PRP_OFF;
-                else if (!cdw11[0]) stat = ST_INV_FIELD;   // non-contiguous queues: not in this controller
-                else if (qid > MAX_IOQ) stat = ST_INV_QID;
-                else begin
-                  cq_on[qid] <= 1; cq_base[qid] <= prp1; cq_size[qid] <= {1'b0, qsz} + 17'd1; cq_tail[qid] <= 0; cq_head[qid] <= 0;
-                  cq_phase[qid] <= 1; cq_ien[qid] <= cdw11[1]; cq_iv[qid] <= iv16; cq_agg[qid] <= 0;
-                end
-              end
-              8'h01: begin  // Create I/O Submission Queue (Base 5.2.3)
-                qid = cdw10[15:0]; qsz = cdw10[31:16]; iv16 = cdw11[31:16];
-                if (qid == 0 || {16'd0, qid} > {16'd0, f_nsq} + 1 || (qid < NQ && sq_on[qid])) stat = ST_INV_QID;
-                else if (iv16 == 0 || {16'd0, iv16} > {16'd0, f_ncq} + 1) stat = ST_INV_QID;
-                else if (!(iv16 < NQ && cq_on[iv16])) stat = ST_CQ_INVALID;
-                else if (qsz == 0 || qsz > MQES || cc[19:16] != 4'd6) stat = ST_INV_QSIZE;
-                else if (!cdw11[0] && CQR != 0) stat = ST_INV_FIELD;
-                else if ((prp1 & pmask) != 0) stat = ST_PRP_OFF;
-                else if (!cdw11[0]) stat = ST_INV_FIELD;
-                else if (qid > MAX_IOQ) stat = ST_INV_QID;
-                else begin
-                  sq_on[qid] <= 1; sq_dead[qid] <= 0; sq_base[qid] <= prp1; sq_size[qid] <= {1'b0, qsz} + 17'd1; sq_head[qid] <= 0;
-                  sq_tail[qid] <= 0; sq_cq[qid] <= iv16;
-                end
+              8'h05, 8'h01: begin
+                // Create I/O Completion / Submission Queue (Base 5.2.2, 5.2.3). A non-contiguous queue (PC = 0 with CAP.CQR = 0)
+                // whose size and PRP1 are valid has its PRP List read first: one page entry per memory page of the queue
+                qsz = cdw10[31:16];
+                ql_got <= 0; x_list <= prp1;
+                ql_n <= ((({16'd0, qsz} + 32'd1) << ((opc == 8'h05) ? 4 : 6)) + pmask[31:0]) >> pshift;
+                if (!cdw11[0] && CQR == 0 && qsz != 0 && qsz <= MQES && (prp1 & pmask) == 0) st <= S_QLP;
+                else st <= S_QCR;
               end
               8'h04: begin  // Delete I/O Completion Queue (Base 5.2.4)
                 qid = cdw10[15:0];
@@ -742,8 +848,8 @@ module nvme_ref #(
                   end else dw0v = 32'd1;
                 end
               end
-              8'h0c: begin  // Asynchronous Event Request (Base 5.1.2): AERL = 3
-                if (aer_n >= 4) stat = ST_AER_LIMIT;
+              8'h0c: begin  // Asynchronous Event Request (Base 5.1.2): at most AERL + 1 outstanding
+                if (aer_n > AERL) stat = ST_AER_LIMIT;
                 else begin aer_cid[aer_n] <= cid; aer_n <= aer_n + 1; st <= S_IDLE; end
               end
               8'h80: begin  // Format NVM (NVM Command Set 4.1.2)
@@ -944,6 +1050,63 @@ module nvme_ref #(
         end
 
         // ---------------------------------------------------------------------------------------------------------------------------
+        // the PRP List of a non-contiguous queue: page entries; the last entry of a full list page points at the next list page
+        S_QLP: begin
+          t64 = pg >> 3;                                              // entries per list page
+          n32 = ql_n - ql_got;
+          x_take <= ({32'd0, n32} > t64) ? t64[31:0] - 32'd1 : n32;
+          x_k <= 0; st <= S_QLE;
+        end
+        S_QLE: begin
+          if (x_k < x_take) begin a64 = x_list + {x_k, 3'b000}; x_qa <= a64; dma_rd({a64[31:4], 4'd0}, S_QLE_D); end
+          else if (ql_got < ql_n) begin a64 = x_list + {x_take, 3'b000}; x_qa <= a64; dma_rd({a64[31:4], 4'd0}, S_QLN_D); end
+          else st <= S_QCR;
+        end
+        S_QLE_D: begin
+          e64 = x_qa[3] ? rd_data[127:64] : rd_data[63:0];
+          if ((e64 & pmask) != 0) x_err(ST_PRP_OFF);
+          else begin ql_tmp[ql_got] <= e64; ql_got <= ql_got + 1; x_k <= x_k + 1; st <= S_QLE; end
+        end
+        S_QLN_D: begin
+          e64 = x_qa[3] ? rd_data[127:64] : rd_data[63:0];
+          if ((e64 & pmask) != 0) x_err(ST_PRP_OFF);
+          else begin x_list <= e64; st <= S_QLP; end
+        end
+        S_QCR: begin
+          st <= S_CPL;
+          qid = cdw10[15:0]; qsz = cdw10[31:16]; iv16 = cdw11[31:16];
+          if (opc == 8'h05) begin
+            // Create I/O Completion Queue
+            if (qid == 0 || {16'd0, qid} > {16'd0, f_ncq} + 1 || (qid < NQ && cq_on[qid])) stat = ST_INV_QID;
+            else if (qsz == 0 || qsz > MQES || cc[23:20] != 4'd4) stat = ST_INV_QSIZE;
+            else if (iv16 >= NV) stat = ST_INV_IV;
+            else if (!cdw11[0] && CQR != 0) stat = ST_INV_FIELD;
+            else if ((prp1 & pmask) != 0) stat = ST_PRP_OFF;
+            else if (qid > MAX_IOQ) stat = ST_INV_QID;
+            else begin
+              cq_on[qid] <= 1; cq_base[qid] <= prp1; cq_size[qid] <= {1'b0, qsz} + 17'd1; cq_tail[qid] <= 0; cq_head[qid] <= 0;
+              cq_phase[qid] <= 1; cq_ien[qid] <= cdw11[1]; cq_iv[qid] <= iv16; cq_agg[qid] <= 0; cq_pc[qid] <= cdw11[0];
+              for (i = 0; i < MAXPG; i = i + 1) cq_pg[qid * MAXPG + i] <= ql_tmp[i];
+            end
+          end else begin
+            // Create I/O Submission Queue (its completion queue: CDW11.CQID)
+            if (qid == 0 || {16'd0, qid} > {16'd0, f_nsq} + 1 || (qid < NQ && sq_on[qid])) stat = ST_INV_QID;
+            else if (iv16 == 0 || {16'd0, iv16} > {16'd0, f_ncq} + 1) stat = ST_INV_QID;
+            else if (!(iv16 < NQ && cq_on[iv16])) stat = ST_CQ_INVALID;
+            else if (qsz == 0 || qsz > MQES || cc[19:16] != 4'd6) stat = ST_INV_QSIZE;
+            else if (!cdw11[0] && CQR != 0) stat = ST_INV_FIELD;
+            else if ((prp1 & pmask) != 0) stat = ST_PRP_OFF;
+            else if (qid > MAX_IOQ) stat = ST_INV_QID;
+            else begin
+              sq_on[qid] <= 1; sq_dead[qid] <= 0; sq_base[qid] <= prp1; sq_size[qid] <= {1'b0, qsz} + 17'd1; sq_head[qid] <= 0;
+              sq_tail[qid] <= 0; sq_cq[qid] <= iv16; sq_pc[qid] <= cdw11[0];
+              sq_incmb[qid] <= cmb_on && in_rng(cdw11[0] ? prp1 : ql_tmp[0], 32'd1, cmb_cba, cmb_end);
+              for (i = 0; i < MAXPG; i = i + 1) sq_pg[qid * MAXPG + i] <= ql_tmp[i];
+            end
+          end
+        end
+
+        // ---------------------------------------------------------------------------------------------------------------------------
         // completion: the Error Information log entry of a failed command, then the completion queue entry (Base 4.2, Figure 96)
         S_CPL: begin
           if (cpl_log && stat != ST_OK) begin
@@ -998,8 +1161,28 @@ module nvme_ref #(
         rb_busy <= 0;
       end else if (rb_req) begin
         rb_busy <= 1; rb_ack <= 1;
-        if (!rb_we) rb_rdata <= rd_val;
-        else begin
+        rs_last <= ra;
+        if (!rb_we) begin
+          rb_rdata <= rd_val;
+          // A memory read of the CMB is served as one access per 16 bytes: the bridge adapter splits the host's read of a 16-byte
+          // CMB word (one PCIe read request, e.g. a completion queue entry) into consecutive dword reads, and an engine write to the
+          // word between them would hand the host a mix of the old and new entry. The word is captured at the first dword and the
+          // following dwords of the same request come from the capture (defined here).
+          if (CMB_KIB != 0 && ra >= CMB_OFST && {41'd0, ra} < {41'd0, CMB_OFST} + CMB_BYTES) begin
+            if (rs_valid && ra[23:4] == rs_last[23:4] && ra[3:2] == rs_last[3:2] + 2'd1) begin
+              rb_rdata <= rs_data[32*ra[3:2] +: 32];
+              if (rs_data[32*ra[3:2] +: 32] != rd_val) $display("NVMEREF: CMB read of %h served from the 16-byte capture (the word changed)", ra);
+            end else begin
+              rs_data <= cmb_mem[(ra - CMB_OFST) >> 4];
+            end
+            rs_valid <= 1;
+          end else rs_valid <= 0;
+          // write barriers (PMRCAP.PMRWBM): the completion of a PMRSTS read, or of a read of the ready PMR, makes every prior PMR
+          // write persistent
+          if (PMR_KIB != 0 && (ra == 24'h0e08 || (pmr_ready && ra >= BAR2_BASE && {41'd0, ra} < {41'd0, BAR2_BASE} + PMR_BYTES)))
+            pmr_dirty <= 0;
+        end else begin
+          rs_valid <= 0;
           if (MSIX != 0 && ra >= 24'h4000 && ra < 24'h4000 + 16 * NV) begin
             // MSI-X Table (Transport 1.4 3.5): unmasking a vector with a held message sends it and clears its PBA bit
             case (ra[3:2])
@@ -1021,7 +1204,7 @@ module nvme_ref #(
                 shst <= 0; shn_cnt <= 0; rdy_cnt <= 8'd40; rdy_to <= 1;
                 for (i = 0; i < NQ; i = i + 1) begin sq_on[i] <= 0; cq_on[i] <= 0; end
                 sq_on[0] <= 1; sq_dead[0] <= 0; sq_base[0] <= asq; sq_size[0] <= {5'd0, aqa[11:0]} + 17'd1; sq_head[0] <= 0;
-                sq_tail[0] <= 0; sq_cq[0] <= 0;
+                sq_tail[0] <= 0; sq_cq[0] <= 0; sq_pc[0] <= 1; cq_pc[0] <= 1;
                 cq_on[0] <= 1; cq_base[0] <= acq; cq_size[0] <= {5'd0, aqa[27:16]} + 17'd1; cq_tail[0] <= 0; cq_head[0] <= 0;
                 cq_phase[0] <= 1; cq_ien[0] <= 1; cq_iv[0] <= 0; cq_agg[0] <= 0;
               end else if (cc[0] && !wv[0]) begin
@@ -1036,17 +1219,40 @@ module nvme_ref #(
                 f_nsq <= MAX_IOQ - 1; f_ncq <= MAX_IOQ - 1; f_nqset <= 0;
                 for (i = 0; i < NV; i = i + 1) begin f_cd[i] <= 0; tm_on[i] <= 0; end
                 aer_n <= 0; ev_rp <= ev_wp; ab_n <= 0; is_reg <= 0; msi_n <= 0; fire_req <= 0; irq_rc <= 0;
+                // the CMB contents do not survive a Controller Reset; the PMR (and PMRCTL / PMRMSC) are not reset (Figures 59, 60)
+                for (i = 0; i < CMB_W; i = i + 1) cmb_mem[i] <= 128'd0;
               end
               // shutdown notification (Base 3.6.1)
               if (wv[15:14] != 0 && wv[0] && cc[15:14] == 0 && (shst == 0 || (!cc[0] && wv[0]))) begin shst <= 1; shn_cnt <= 8'd30; end
             end
+            // CMBMSC (Figure 52): CMSE is cleared while CRE is 0
+            24'h0050: if (CMB_KIB != 0) cmbmsc[31:0] <= {wv[31:12], 10'd0, wv[1] & wv[0], wv[0]};
+            24'h0054: if (CMB_KIB != 0) cmbmsc[63:32] <= wv;
+            24'h0e04: if (PMR_KIB != 0) begin
+              // PMRCTL.EN: NRDY is set at once and clears when the region is ready; disabling sets NRDY when it is ready again
+              pmrctl <= wv[0];
+              if (wv[0] && !pmrctl) begin pmr_nrdy <= 1; pmr_nrdy_to <= 0; pmr_cnt <= 8'd8; end
+              else if (!wv[0] && pmrctl) begin pmr_nrdy_to <= 1; pmr_cnt <= 8'd8; end
+            end
+            24'h0e14: if (PMR_KIB != 0) pmrmsc[31:0] <= {wv[31:12], 10'd0, wv[1:0]};
+            24'h0e18: if (PMR_KIB != 0) pmrmsc[63:32] <= wv;
             24'h0024: aqa <= wv & 32'h0fff_0fff;
             24'h0028: asq[31:0] <= {wv[31:12], 12'd0};
             24'h002c: asq[63:32] <= wv;
             24'h0030: acq[31:0] <= {wv[31:12], 12'd0};
             24'h0034: acq[63:32] <= wv;
             default: begin
-              if (MSIX != 0 && ra >= 24'h3000 && ra < 24'h3000 + 8 * ((NV + 63) / 64)) begin
+              if (CMB_KIB != 0 && ra >= CMB_OFST && {41'd0, ra} < {41'd0, CMB_OFST} + CMB_BYTES) begin
+                // the host's own access to the CMB through BAR 0 (independent of CMBMSC)
+                cmb_mem[(ra - CMB_OFST) >> 4][32*ra[3:2] +: 32] <= wv;
+              end else if (PMR_KIB != 0 && ra >= BAR2_BASE && {41'd0, ra} < {41'd0, BAR2_BASE} + PMR_BYTES) begin
+                // a PMR write through BAR 2 takes effect only while the PMR is ready
+                if (pmr_ready) begin
+                  t32 = (ra - BAR2_BASE) >> 4;
+                  if (!pmr_dirty[t32]) begin pmr_syn[t32] <= pmr_mem[t32]; pmr_dirty[t32] <= 1'b1; end
+                  pmr_mem[t32][32*ra[3:2] +: 32] <= wv;
+                end
+              end else if (MSIX != 0 && ra >= 24'h3000 && ra < 24'h3000 + 8 * ((NV + 63) / 64)) begin
                 // the PBA is read-only
               end else if (db_hit) begin
                 // doorbells (Transport 3.1.2): a value beyond the queue is an Invalid Doorbell Write Value error event
@@ -1075,7 +1281,16 @@ module nvme_ref #(
                 // test hooks (defined here): F00h = 1 a Namespace Attribute Changed notice (event type 2, log page 04h);
                 // F04h = 1 a power cycle (nothing to lose without CMB / PMR)
                 hooks[ra[3:2]] <= wv;
-                if (ra == 24'h0f00 && wv == 1 && ev_n < 8) begin ev_q[ev_wp[2:0]] <= 32'h0004_0002; ev_wp <= ev_wp + 1; end
+                if (ra == 24'h0f04 && wv == 1) begin
+                  // a power cycle: the CMB and its space control are lost; the PMR keeps what a write barrier made persistent and
+                  // comes back disabled (Base 2.4 8.2.5)
+                  for (i = 0; i < CMB_W; i = i + 1) cmb_mem[i] <= 128'd0;
+                  for (i = 0; i < PMR_W; i = i + 1) if (pmr_dirty[i]) pmr_mem[i] <= pmr_syn[i];
+                  pmr_dirty <= 0; cmbmsc <= 0; pmrmsc <= 0; pmrctl <= 0; pmr_nrdy <= 0; pmr_cnt <= 0;
+                end
+                // the notice is optional: sent only once the host enabled it (Asynchronous Event Configuration bit 8, Base 2.4
+                // Figure 474; OAES bit 8)
+                if (ra == 24'h0f00 && wv == 1 && f_aec[8] && ev_n < 8) begin ev_q[ev_wp[2:0]] <= 32'h0004_0002; ev_wp <= ev_wp + 1; end
               end
             end
           endcase

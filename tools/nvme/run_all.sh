@@ -38,10 +38,13 @@ CONFIGS=(
   "cmbnocq|--user model --cmb --param CMB_FLAGS=29"
   "ref|--user ref"
   "refmsix|--user ref --msix"
+  "refnc|--user ref --param CQR=0 --param MQES=511"
+  "refcmb|--user ref --cmb"
+  "refcmbnocq|--user ref --cmb --param CMB_FLAGS=29"
 )
 # the SV reference controller variants that exist (rtl/nvme_ref/nvme_ref.sv); a driver defect whose configuration is another ref variant
 # (refnc, refcmb, refcmbnocq) must be listed in tools/nvme/ref_excluded.tsv with its reason
-REF_CONFIGS=" ref refmsix "
+REF_CONFIGS=" ref refmsix refnc refcmb refcmbnocq "
 
 CNT="admin,io,reads,writes,compares,compare_fail,zeroes,dsm,flushes,prp_lists,sgls,buckets,negatives,queues,aers,aborts,formats,resets,shutdowns,logs,features,events,commands"
 
@@ -64,9 +67,13 @@ SIMONLY=$(grep -v '^#' "$HERE/tools/nvme/sim_only.tsv" | cut -f1 | tr '\n' ' ')
 for s in $(seq 1 "$SEEDS"); do
   RUNS+=("ref|PASS|+NVME_SEED=$s|$CNT")
   RUNS+=("refmsix|PASS|+NVME_MSIX +NVME_SEED=$s|$CNT,msix_masks")
+  RUNS+=("refnc|PASS|+NVME_NC +NVME_SEED=$s|$CNT,nc_queues")
+  RUNS+=("refcmb|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
 done
+RUNS+=("refcmb|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
 RUNS+=("ref|PASS|+NVME_IRQ +NVME_SEED=3|$CNT,irqs")
 RUNS+=("refmsix|PASS|+NVME_MSIX +NVME_IRQ +NVME_SEED=3|$CNT,msix_masks,irqs")
+RUNS+=("refnc|PASS|+NVME_NC +NVME_IRQ +NVME_SEED=3|$CNT,nc_queues,irqs")
 REF_EXCL=" $(grep -v '^#' "$HERE/tools/nvme/ref_excluded.tsv" | cut -f1 | tr '\n' ' ') "
 n_drv=0; n_excl=0; n_ref=0
 n=0

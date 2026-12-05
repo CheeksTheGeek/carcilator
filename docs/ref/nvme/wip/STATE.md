@@ -1,36 +1,31 @@
-# nvme SV reference controller: state (lane nvme3, SV sub-task)
+# nvme SV reference controller: state (lane nvme3, SV sub-task, round 2)
 
-Brief: /mnt/bulk/carc-scratch-models/nvme3/SV-BRIEF.md. Increments 1 (params + plumbing + full engine with MSI) and 2 (coalescing +
-MSI-X) are implemented in rtl/nvme_ref/nvme_ref.sv; increments 3 (non-contiguous queues), 4 (CMB + PMR) are NOT.
+Brief: /mnt/bulk/carc-scratch-models/nvme3/SV-BRIEF.md plus the parent's round-2 message: (A) Identify Controller V25..V46, (B)
+non-contiguous queues (`refnc`), (C) CMB + PMR (`refcmb`, `refcmbnocq`), (D) report.
 
-## What is in nvme_ref.sv
-* Parameters DSTRD MQES MAX_IOQ MDTS CQR MSIX NVEC CMB_KIB PMR_KIB CMB_FLAGS (gen_tb.py now passes them to `nvme_ref` too).
-* Registers, enable / reset / shutdown, doorbells with stride and the invalid-doorbell event, test hooks F00h / F04h.
-* Admin queue + I/O queues 1..MAX_IOQ (SQ -> any CQ), round robin with CQ flow control.
-* Identify CNS 00 01 02 03 05 06 07 08 10 11 12 13; Create / Delete queues with every status of the Rust model's order; Get / Set
-  Features 01 02 04-0B (sel 0/1/3); Get Log Page 00 01 02 03 04 05 12 (offset, NUMD, error log with 64 entries); Abort; AER (AERL 3);
-  Format NVM (512 B / 4 KiB).
-* Read Write Flush Compare Write Zeroes DSM on a 1 MiB namespace (written-sector map: unwritten / deallocated reads zero).
-* PRP for any CC.MPS, SGL Data Block / Bit Bucket / Segment / Last Segment; two passes (validate, then move) so an invalid pointer
-  touches nothing; byte-granular lane shifter with dm_be.
-* MSI from the interrupt status (INTMS / INTMC), MSI-X table 4000h / PBA 3000h, mask / held / unmask, coalescing (thr, time x 16
-  clocks, CD per vector).
+## What is in rtl/nvme_ref/nvme_ref.sv
+* Round 1: parameters, registers, Admin + I/O queues, Identify / Features / Log Pages / Abort / AER / Format, NVM I/O incl. DSM,
+  PRP + SGL (two-pass, byte-lane shifter), MSI, MSI-X + coalescing.
+* (A) Identify Controller: every Figure 338 field of docs/ref/nvme/audit-2x.md (OUI 5E A3 C4, CNTLID 1, VER = VS, RTD3R = RTD3E =
+  2 us, OAES bit 8, RPMBBPWPS 01b, LPA 26h, VWC 07h, FNA 0, AERL 3, PSD0 MP 900 / ENLAT / EXLAT 1 us, SUBNQN NUL padded);
+  Controller Lists of CNS 12h / 13h name CNTLID when it is >= CDW10.CNTID; the hook's Namespace Attribute Changed notice is sent
+  only after Set Features 0Bh bit 8; the AER limit is AERL + 1.
+* (B) CQR = 0, PC = 0: the queue's PRP List (chained over list pages) is read before the create checks (as the model does);
+  entries with a page offset are PRP Offset Invalid; entries are addressed page by page.
+* (C) CMB (CMBLOC / CMBSZ only with CRE, CMBMSC, CMBSTS.CBAI, BAR 0 window 8_0000h, cleared by Controller Reset and the power
+  cycle hook) and PMR (PMRCAP with parameters PMR_TO / PMR_TU, PMRCTL / PMRSTS NRDY after 8 clocks, CBAI, PMREBS from
+  PMR_EBS_BASE / PMR_EBS_UNIT, PMRMSC, BAR 2 window, write barriers on PMRSTS / PMR reads with a dirty-word set so the
+  power-cycle hook restores the last persistent contents, kept across Controller Reset); one DMA redirect serves engine
+  accesses inside the enabled ranges; Invalid Use of CMB (12h) for a host-queue command with its PRP List in the CMB.
+* A 16-byte CMB BAR read is served atomically (see the note below).
 
-## Not done (next increments)
-* CQR = 0 non-contiguous queues (PC = 0 completes Invalid Field today): refnc.
-* CMB / PMR (registers read 0): refcmb, refcmbnocq.
-* tools/nvme/ref_excluded.tsv lists the 5 driver defects that need those variants.
-* tools/nvme/ref_faults.tsv (the old +NVME_SCEN=min subset list) is no longer read by run_all.sh but is asserted by
-  crates/nvme/tests/rules.rs (crates/nvme is the parent's): the parent should drop that test and the file.
+## Note: torn reads of a CMB completion queue entry (harness, not a controller rule)
+rtl/nvme_ref/axi_adapt.sv splits one 16-byte AXI read of BAR 0 into four 32-bit register reads. With the Completion Queue in the
+CMB the controller's CQE write can land between them; the host then sees the new phase and CID with the old SQID / SQHD
+(refcmb seed 1, before the fix: NVME-C2 + NVME-C4). nvme_ref.sv captures the 16-byte word at the first dword and serves the
+following dwords of the same request from it (prints `NVMEREF: CMB read ... served from the 16-byte capture` when that
+mattered). The Rust foreign module (crates/nvme-carc) reads each dword live too, so the same race exists for the model; it has
+not shown up in its runs. Owner of crates/nvme-carc: consider the same capture there, or a 16-byte atomic read in the adapter.
 
-## Results (2026-12-05, Carcilator models-bin-e97c, OUT_ROOT=/mnt/bulk/carc-scratch-models/nvme3-sv/out)
-Build: `tools/nvme/build.sh ref <out>/ref --user ref`, `tools/nvme/build.sh refmsix <out>/refmsix --user ref --msix`.
-Run: `SKIP_BUILD=1 OUT_ROOT=... CPUS=9-15,25-31 tools/nvme/run_all.sh ref` / `... refmsix`.
-* run_all prints `ref fault runs: 58 of 63 driver defects (5 excluded in tools/nvme/ref_excluded.tsv)`.
-* ref: 77 / 77 runs match (20 seeds PASS with the full CNT counters, +NVME_IRQ seed 3 PASS with irqs, 56 driver defects each FAIL with
-  exactly its own rule, MpsAboveMax included: the SV honours CC.MPS).
-* refmsix: 23 / 23 match (20 seeds PASS with CNT + msix_masks, +NVME_IRQ PASS, IntmsInMsix -> NVME-I5, MsixLateProgram -> NVME-I9).
-* Negative self-test: an SV mutant whose coalescing timer never fires (refmsix, seed 1) fails with exactly NVME-I4.
-* No Rust-model or checker bug found: every SV / Rust difference met was a timing difference the checker tolerates.
-  Observation only (not a rule): the Rust Identify Controller pads SUBNQN with spaces; Base Figure 312 describes SUBNQN as a
-  NUL-terminated string (the SV writes it NUL-terminated).
+## Results
+(see the bottom of this file; updated as the sweeps complete)

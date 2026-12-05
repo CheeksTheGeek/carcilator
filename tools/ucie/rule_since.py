@@ -40,6 +40,8 @@ P = {
     'CpRsp': ['Link State Injection Control'],
     'CpMode': ['PHY only Link Training'],
     'CpFlr': ['Force Link Reset'],
+    'LdOrder': ['LinkReset or Disabled'],
+    'LdDown': ['Disabled transition takes priority'],
     'LtGraph': ['Link Training State Machine', 'TRAINERROR'],
     'LtOwner': ['MBINIT.REPAIRMB'],
     'LtOrder': ['MBINIT.REPAIRVAL result req'],

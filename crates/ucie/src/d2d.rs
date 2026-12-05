@@ -10,7 +10,7 @@ use crate::fmt2::{self, Ev2, F2_FLIT, F2_PAYLOAD, Hdr2, PdsBody, Stream2Rx};
 use crate::ifc;
 use crate::mpg::{self, Mpg, MpgCfg, MpgFlt, Mpm};
 use crate::regs::{self, RegFile};
-use crate::phy::{Phy, RDI_ACTIVE, RDI_L1, RDI_PMNAK, RDI_RESET};
+use crate::phy::{Phy, RDI_ACTIVE, RDI_DISABLED, RDI_L1, RDI_LINKRESET, RDI_PMNAK, RDI_RESET};
 use crate::sb;
 use std::collections::VecDeque;
 
@@ -489,6 +489,8 @@ pub const SHP_STUB_DELAY: u32 = 4;
 pub const PM_QUIET_TICKS: u64 = 300;
 /// Ticks the Adapter stays in L1 / L2 before it asks for Active again (defined here).
 pub const PM_HOLD_TICKS: u64 = 12_000;
+/// Ticks the stub Protocol Layer holds the FDI in LinkReset / Disabled before it asks for Active again (defined here).
+pub const LD_HOLD_TICKS: u64 = 3_000;
 
 
 
@@ -725,6 +727,17 @@ pub struct Adapter {
     pub acm: u8,
     pub lsi: [Lsi; 2],
     acm_flr: bool,
+    /// Adapter LSM LinkReset / Disabled negotiation of stack 0 (UCIe 4.0 3.5, 10.3.3.5, 10.3.3.6, 10.3.3.8): the state this die asks for after its batch (RDI_LINKRESET /
+    /// RDI_DISABLED, 0 = none), the phase (0 idle, 1 request sent, 2 FDI in the state and RDI requested, 3 RDI in the state, held, then Active is asked again), the state, the
+    /// tick of the phase, the partner's request and response, the batch that follows the Link coming back, and whether the plan ran.
+    ld_plan: u8,
+    ld_phase: u8,
+    ld_kind: u8,
+    ld_t0: u64,
+    ld_quiet: u64,
+    ld_peer: Option<u8>,
+    ld_rsp_rx: bool,
+    pub ld_done: bool,
     acm_fin: Option<u64>,
     pub flt_comp: Option<CompFlt>,
     flt_comp_done: bool,
@@ -973,6 +986,14 @@ impl Adapter {
             acm: 0,
             lsi: [Lsi::default(), Lsi::default()],
             acm_flr: false,
+            ld_plan: 0,
+            ld_phase: 0,
+            ld_kind: 0,
+            ld_t0: 0,
+            ld_quiet: 0,
+            ld_peer: None,
+            ld_rsp_rx: false,
+            ld_done: false,
             acm_fin: None,
             flt_comp: None,
             flt_comp_done: false,
@@ -1168,7 +1189,13 @@ impl Adapter {
             }
         }
         // the Adapter asks the Physical Layer for Active once it reports the Link trained (RDI bring-up: NOP, then Active)
-        phy.rdi_req = if !phy.inband_pres { 0 } else { self.pm_req.unwrap_or(RDI_ACTIVE) };
+        phy.rdi_req = match self.ld_phase {
+            2 => self.ld_kind,
+            3 if self.tk - self.ld_t0 >= LD_HOLD_TICKS => RDI_ACTIVE,
+            3 => self.ld_kind,
+            _ if !phy.inband_pres => 0,
+            _ => self.pm_req.unwrap_or(RDI_ACTIVE),
+        };
         // the RDI is in LinkError (TRAINERROR): the Adapter LSM follows (10.3.3.7: RDI before the Adapter LSM), the FDI status goes through LinkError to Reset
         if phy.rdi_sts == crate::phy::RDI_LINKERROR && self.lsm != Lsm::Reset && self.acm == 0 {
             self.fdi_ov = Some(ifc::LINKERROR);
@@ -1177,6 +1204,7 @@ impl Adapter {
             self.reinit();
         }
         self.pm(phy);
+        self.ld_step(phy);
         self.sb_mgmt_step(phy);
         if self.lsm == Lsm::Active
             && let Some(m) = self.mpg.as_mut()
@@ -1206,6 +1234,9 @@ impl Adapter {
                     self.peer_req_tk = self.tk;
                 }
                 "LinkMgmt.Adapter0.Rsp.Active" => self.rsp_rx = true,
+                "LinkMgmt.Adapter0.Req.LinkReset" => self.ld_peer = Some(RDI_LINKRESET),
+                "LinkMgmt.Adapter0.Req.Disable" => self.ld_peer = Some(RDI_DISABLED),
+                "LinkMgmt.Adapter0.Rsp.LinkReset" | "LinkMgmt.Adapter0.Rsp.Disable" => self.ld_rsp_rx = true,
                 "AdvCap.CXL" => self.peer_cxl_adv = Some(r.data),
                 "FinCap.CXL" => self.peer_cxl_fin = Some(r.data),
                 "LinkMgmt.Adapter1.Req.Active" => {
@@ -1348,6 +1379,7 @@ impl Adapter {
         let (cxl, cxl_adv, flt_cxl) = (self.cxl, self.cxl_adv, self.flt_cxl);
         let (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started, mgx) = (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb.take(), self.sb_started, (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad));
         let reg_results = std::mem::take(&mut self.reg_results);
+        let (ld_plan, ld_was_down, ld_done) = (self.ld_plan, self.ld_phase >= 2, self.ld_done);
         // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): the registers are kept when the Compliance Mode FIELD (the
         // value last written) is 01b or 10b, and a Force Link Reset with the field 00b "reinitializes to normal mode"; the Adapter does not repeat the parameter exchange when the
         // mode it entered at its last Retrain is a compliance mode and the field still names one
@@ -1378,6 +1410,12 @@ impl Adapter {
         self.fdi_ov = fdi_ov;
         self.fdi_ov = None;
         self.comp = script;
+        self.ld_plan = ld_plan;
+        self.ld_done = ld_done || ld_was_down;
+        if ld_was_down {
+            // the Link came back from LinkReset / Disabled: another batch runs over it
+            self.total += self.batch;
+        }
         if let Some((acm, regs, fin, lsi, flt, done, flr)) = comp {
             (self.acm, self.regs, self.acm_fin, self.lsi, self.flt_comp, self.flt_comp_done, self.acm_flr) = (acm, regs, (acm != 0).then_some(fin), lsi, flt, done, flr);
             if acm != 0 {
@@ -1443,6 +1481,74 @@ impl Adapter {
                     self.pm_phase = 0;
                 }
             }
+        }
+    }
+
+    /// Ask the Link to go through LinkReset (`kind` = `RDI_LINKRESET`) or Disabled (`RDI_DISABLED`) once the batch is through: the Protocol Layer stub of this die requests the state
+    /// on the FDI, the Adapter LSMs negotiate it with {LinkMgmt.Adapter0.Req / Rsp.*}, the RDI follows, the Link goes down; after a hold the stub asks for Active again and a second
+    /// batch runs over the retrained Link.
+    pub fn with_link_down(mut self, kind: u8) -> Adapter {
+        self.ld_plan = kind;
+        self
+    }
+
+    /// The Adapter LSM LinkReset / Disabled negotiation (see `ld_plan`), once per tick.
+    fn ld_step(&mut self, phy: &mut Phy) {
+        let fdi = |k: u8| if k == RDI_LINKRESET { ifc::LINKRESET } else { ifc::DISABLED };
+        let name = |k: u8, rsp: bool| match (k == RDI_LINKRESET, rsp) {
+            (true, false) => "LinkMgmt.Adapter0.Req.LinkReset",
+            (true, true) => "LinkMgmt.Adapter0.Rsp.LinkReset",
+            (false, false) => "LinkMgmt.Adapter0.Req.Disable",
+            (false, true) => "LinkMgmt.Adapter0.Rsp.Disable",
+        };
+        match self.ld_phase {
+            0 => {
+                if let Some(k) = self.ld_peer
+                    && self.lsm == Lsm::Active
+                    && phy.rdi_sts == RDI_ACTIVE
+                {
+                    // the partner's request: answer it and take the FDI to the state ("must be once the corresponding response has been sent / received", 10.3.3.6)
+                    Self::send_msg(phy, name(k, true), 0, None);
+                    self.ld_peer = None;
+                    self.ld_kind = k;
+                    self.fdi_ov = Some(fdi(k));
+                    self.ld_phase = 2;
+                    self.ld_t0 = self.tk;
+                    return;
+                }
+                if self.ld_plan == 0 || self.ld_done || self.acm != 0 {
+                    return;
+                }
+                let idle = self.reg_done() && self.txq.is_empty() && !self.s_live && self.tx.window.is_empty() && !self.ack_pending && self.nak_pending.is_none() && self.tx.replay.is_none() && self.rx_since_ack == 0;
+                self.ld_quiet = if self.batch_done() && idle && phy.rdi_sts == RDI_ACTIVE && self.pm_phase == 0 && self.pm_stage >= self.pm_plan.len() { self.ld_quiet + 1 } else { 0 };
+                if self.ld_quiet >= PM_QUIET_TICKS {
+                    self.ld_kind = self.ld_plan;
+                    Self::send_msg(phy, name(self.ld_kind, false), 0, None);
+                    self.ld_rsp_rx = false;
+                    self.ld_phase = 1;
+                    self.ld_t0 = self.tk;
+                }
+            }
+            1 => {
+                if self.ld_rsp_rx {
+                    self.ld_rsp_rx = false;
+                    self.fdi_ov = Some(fdi(self.ld_kind));
+                    self.ld_phase = 2;
+                    self.ld_t0 = self.tk;
+                } else if self.tk - self.ld_t0 >= 8 * phy.cfg.ms {
+                    // no response within 8 ms: LinkError
+                    self.ld_phase = 0;
+                    self.ld_done = true;
+                    phy.force_link_error();
+                }
+            }
+            2 => {
+                if phy.rdi_sts == self.ld_kind {
+                    self.ld_phase = 3;
+                    self.ld_t0 = self.tk;
+                }
+            }
+            _ => {}
         }
     }
 

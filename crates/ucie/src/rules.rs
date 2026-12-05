@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The UCIe rule catalogue. Prefixes: `SB` sideband link and packets (UCIe 4.0 4.1.5, 5.13, 7.1), `LT` link training state machine (4.5), `PN` pin states (4.5.3, 5.11, 5.12),
 //! `MB` mainband framing and clocking (4.1, 5.11), `TR` training patterns (4.4, 4.5.3.3), `LN` lane reversal / repair / degrade (4.2, 4.3, 4.5.3.3.5, 4.5.3.3.6), `AD` Die-to-Die
-//! adapter (chapter 3), `RD` RDI (10.1, 10.3), `FD` FDI (10.2, 10.3), `PR` protocol mappings (chapter 2, 3.3), `MT` management transport (3.0+, 8.2), `CP` Adapter compliance (11.2, 9.5.4.4).
+//! adapter (chapter 3), `RD` RDI (10.1, 10.3), `FD` FDI (10.2, 10.3), `PR` protocol mappings (chapter 2, 3.3), `MT` management transport (3.0+, 8.2), `CP` Adapter compliance (11.2, 9.5.4.4), `LD` LinkReset / Disabled (3.5, 10.3.3).
 //! `docs/ref/ucie/rules.md` is generated from this enum by `tests/catalogue.rs` and gated against it. "UCIe 4.0 n" is the specification of November 12, 2026 (base rules are cited
 //! at 4.0 and 3.0 and the revision of the first appearance is the `since` column, found by the text search of `tools/ucie/gen_msgs.py` / the README table); "defined here" marks a
 //! number or a choice the specification leaves open (README section 2).
@@ -90,6 +90,9 @@ rule_enum! {
         CpRsp => ("UC-CP4", "UCIe 4.0 9.5.4.4.4, 9.5.4.4.5, 11.2", "a Link State response ({LinkMgmt.Adapter0 / 1.Rsp.*}) leaves a module in Adapter Compliance Mode (10b) only with Injection Type 1b enabled, once for each received request that matches the Link Request field, and is the response of the Link Response field"),
         CpMode => ("UC-CP5", "UCIe 4.0 9.5.4.4.1", "in PHY only Link Training or Retraining (Adapter Compliance Control 01b) the Adapter performs no injection: no Link State message and no Test flit leaves the module"),
         CpFlr => ("UC-CP6", "UCIe 4.0 9.5.4.4.1, 4.5.3.8", "a write of 1 to Force Link Reset (Adapter Compliance Control bit 2) makes the Adapter take the RDI to LinkError: the module's Link goes through TRAINERROR within 8 ms (defined here: the TRAINERROR handshake timeout of 4.5.3.8)"),
+        // ---- LD: Adapter LSM / RDI LinkReset and Disabled ----------------------------------------------------------------------------
+        LdOrder => ("UC-LD1", "UCIe 4.0 3.5, 10.3.3.5, 10.3.3.6, 10.3.3.8", "the RDI is taken to LinkReset / Disabled only after the Adapter LSM handshake of that state is through: {LinkMgmt.RDI.Req.LinkReset / Disable} of a module follows the {LinkMgmt.Adapter0.Rsp.LinkReset / Disable} of its Adapter LSMs (\"LinkReset or Disabled is propagated to RDI SM only if all the Adapter LSMs associated with it transition\")"),
+        LdDown => ("UC-LD2", "UCIe 4.0 10.3.3.5, 10.3.3.6, 10.3.3.8, 4.5.3.1", "once the RDI LinkReset / Disabled handshake is through (both {LinkMgmt.RDI.Rsp.*} of the state sent) the Link is down: the module's LTSM is in RESET within 8 ms (defined here: the timeout of the handshake, 10.3.3.8)"),
         // ---- RD / FD: RDI and FDI -----------------------------------------------------------------------------------------
         RdState => ("UC-RD1", "UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4", "the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError)"),
         RdEntry => ("UC-RD2", "UCIe 4.0 10.3.3.1", "RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active"),

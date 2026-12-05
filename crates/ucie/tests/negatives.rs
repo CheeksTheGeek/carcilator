@@ -568,6 +568,29 @@ fn case(r: Rule) -> Vec<&'static str> {
             creg(l, c, 0, d2d::CI_ACM, 2 | 4);
             comp_steps(l, c, 8 * MS + 100);
         }),
+        Rule::LdOrder => {
+            let g = Geometry::STD16;
+            let mut c = Checker::new(g, MS);
+            c.assume_state(0, S_ACTIVE);
+            c.inject(0, "LinkMgmt.RDI.Req.LinkReset", 0, 0);
+            c.rule_ids()
+        }
+        Rule::LdDown => {
+            // die A asks for Disabled, the RDI handshake completes and A's Link stays in ACTIVE (and ignores the partner's TRAINERROR request)
+            let (a, b) = cfgs(Geometry::STD16);
+            let mut l = Link::new(a, b, false);
+            l.ada = Some(Adapter::new(100).with_link_down(ucie::phy::RDI_DISABLED));
+            l.adb = Some(Adapter::new(100));
+            l.a.rdi_req = ucie::phy::RDI_ACTIVE;
+            l.b.rdi_req = ucie::phy::RDI_ACTIVE;
+            l.a.flt_ld_stay = true;
+            let mut chk = Checker::new(l.g, MS);
+            for _ in 0..2_400_000u64 {
+                l.step();
+                chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+            }
+            chk.rule_ids()
+        }
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),

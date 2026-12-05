@@ -144,6 +144,12 @@ struct Side {
     te_req_t: Option<u64>,
     /// Tick of the write of 1 to Force Link Reset that the module has not yet answered with TRAINERROR (UC-CP6).
     flr_t: Option<u64>,
+    /// LinkReset / Disabled (UC-LD1, UC-LD2): the state (RDI encoding) of the Adapter LSM handshake that is through, this module's {LinkMgmt.RDI.Rsp.*} sent / received, and the tick
+    /// at which the RDI handshake was complete.
+    ld_adapter: Option<u8>,
+    ld_rsp_sent: bool,
+    ld_rsp_got: bool,
+    ld_down_t: Option<u64>,
     /// The retrain encoding of the {PHYRETRAIN.retrain start req} this module sent in the current PHYRETRAIN visit.
     rt_req: Option<u8>,
     /// Sideband Feature Extensions: SFES / MTP bits of the requests this module sent, and whether its transmit direction negotiated Management Port Messages.
@@ -273,6 +279,10 @@ impl Side {
             exit_hs: false,
             te_req_t: None,
             flr_t: None,
+            ld_adapter: None,
+            ld_rsp_sent: false,
+            ld_rsp_got: false,
+            ld_down_t: None,
             rt_req: None,
             sfes_req: false,
             sfes_resp: false,
@@ -501,7 +511,9 @@ impl Checker {
                 self.report(Rule::LtResetDwell, format!("module {i}: RESET for {age} ticks"));
             }
             if st == S_TRAINERROR && !matches!(old, S_SBINIT | S_RESET) {
-                let timed_out = self.s[i].te_req_t.is_some_and(|t0| t - t0 >= limu("timeout_ms", 8) * ms);
+                // the requester counts the 8 ms from the start of its request word, the checker sees the word one sideband word later: that word time is allowed on top
+                let word = u64::from(lim_ui("sb_word_ui", 64)) * 10;
+                let timed_out = self.s[i].te_req_t.is_some_and(|t0| t + word - t0 >= limu("timeout_ms", 8) * ms);
                 if !self.s[i].te_hs && !timed_out {
                     self.report(Rule::LtTrainerror, format!("module {i}: {} -> TRAINERROR without the handshake", state_name(old)));
                 }
@@ -550,6 +562,10 @@ impl Checker {
                     s.lsi_sent = [0; 2];
                 }
                 s.flr_t = None;
+                s.ld_adapter = None;
+                s.ld_rsp_sent = false;
+                s.ld_rsp_got = false;
+                s.ld_down_t = None;
                 let keep_fmt = keep && s.acm != 0;
                 // the Link goes through RESET (L2 exit, TRAINERROR): the Adapters start again with sequence number 1 and a new parameter exchange
                 s.last_new = 0;
@@ -656,6 +672,14 @@ impl Checker {
                 self.report(Rule::SbTimeout, format!("module {i}: register access unanswered for more than 12 ms"));
                 self.s[i].regs.retain(|r| t - r.2 <= limit);
             }
+            if let Some(t0) = self.s[i].ld_down_t {
+                if st == S_RESET {
+                    self.s[i].ld_down_t = None;
+                } else if t - t0 > limu("ld_ms", 8) * ms {
+                    self.s[i].ld_down_t = None;
+                    self.report(Rule::LdDown, format!("module {i}: the RDI LinkReset / Disabled handshake is through {} ticks ago and the Link is still in {}", t - t0, state_name(st)));
+                }
+            }
             if let Some(t0) = self.s[i].flr_t {
                 if st == S_TRAINERROR {
                     self.s[i].flr_t = None;
@@ -676,6 +700,35 @@ impl Checker {
                 self.report(Rule::SbTimeout, format!("module {i}: `{n}` unanswered for more than 12 ms"));
                 self.s[i].out.retain(|o| t - o.t <= limit);
             }
+        }
+    }
+
+    /// LinkReset / Disabled (UC-LD1, UC-LD2): the Adapter LSM handshake ({LinkMgmt.Adapter0.Rsp.LinkReset / Disable}) must precede the RDI handshake of the same state, and a completed
+    /// RDI handshake takes the Link down.
+    fn ld_msg(&mut self, i: usize, m: &'static Msg, t: u64) {
+        let j = 1 - i;
+        let kind = |n: &str| if n.ends_with(".LinkReset") { Some(crate::phy::RDI_LINKRESET) } else if n.ends_with(".Disable") { Some(crate::phy::RDI_DISABLED) } else { None };
+        match m.name {
+            "LinkMgmt.Adapter0.Rsp.LinkReset" | "LinkMgmt.Adapter0.Rsp.Disable" => {
+                let k = kind(m.name);
+                self.s[0].ld_adapter = k;
+                self.s[1].ld_adapter = k;
+            }
+            "LinkMgmt.RDI.Req.LinkReset" | "LinkMgmt.RDI.Req.Disable" => {
+                if self.s[i].ld_adapter != kind(m.name) {
+                    self.report(Rule::LdOrder, format!("module {i}: `{}` before the Adapter LSM handshake of that state", m.name));
+                }
+            }
+            "LinkMgmt.RDI.Rsp.LinkReset" | "LinkMgmt.RDI.Rsp.Disable" => {
+                self.s[i].ld_rsp_sent = true;
+                self.s[j].ld_rsp_got = true;
+                for x in [i, j] {
+                    if self.s[x].ld_rsp_sent && self.s[x].ld_rsp_got && self.s[x].ld_down_t.is_none() {
+                        self.s[x].ld_down_t = Some(t);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1092,6 +1145,7 @@ impl Checker {
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         self.pm_msg(i, m, t);
+        self.ld_msg(i, m, t);
         self.comp_msg(i, m);
         match m.name {
             "MBINIT.PARAM configuration req" => self.s[i].sfes_req = data >> 14 & 1 != 0,

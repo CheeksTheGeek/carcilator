@@ -40,6 +40,8 @@
 // 152 UC-SB13  a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
 // 180 UC-CP6   a write of 1 to Force Link Reset is ignored (+UCIE_COMP=5 or 6)    181 UC-CP2 {AdvCap.Adapter} after a Force Link Reset in Adapter Compliance Mode (+UCIE_COMP=6)
 // 182 UC-RG1   a Force Link Reset in normal mode leaves the registers unreset (+UCIE_COMP=5)    183 UC-RG1 a Force Link Reset in Adapter Compliance Mode resets the Compliance Control (+UCIE_COMP=6)
+// 190 UC-LD1   the module sends {LinkMgmt.RDI.Req.LinkReset / Disable} together with its Adapter request (+UCIE_LD=3|4)    191 UC-LD2 the Link stays in ACTIVE after the RDI handshake (+UCIE_LD=1..4)
+// 192 UC-SB13  the Adapter response is of the other state ({Rsp.Disable} for {Req.LinkReset}) (+UCIE_LD=1)
 // 170 UC-CP1   a new protocol flit in Adapter Compliance Mode        171 UC-CP2 {AdvCap.Adapter} in a compliance mode        172 UC-CP3 the injected Link State request is not the Link Request field
 // 173 UC-CP4   the injected response is not the Link Response field  174 UC-CP4 a response nobody asked for                  175 UC-CP5 a Test flit in PHY only Link Training mode (170 .. 175 need the compliance script of the Rust die: +UCIE_COMP=n)
 // 160 UC-MG2   Init Done before the Capabilities message             161 UC-MG3 an MTP without credits               162 UC-MG4 an MTP on a VC that was not negotiated
@@ -229,6 +231,11 @@ module ucie_die #(
   reg lsi_en_q [0:1]; reg lsi_aw [0:1]; reg [7:0] lsi_awsub [0:1]; integer lsi_awt [0:1];
   integer inj_test_n, inj_nop_n, err_inj_n, lsi_req_n, lsi_rsp_n, lsi_disc_n, lsi_to_n, test_rx_n;
   reg f170, f171, f172, f173, f174, f181, f183, flr_q, flr_c, keep_regs, rdi_up_q, fdi_up_q;
+  // Adapter LSM / RDI LinkReset and Disabled (UCIe 4.0 3.5, 10.3.3.5, 10.3.3.6, 10.3.3.8): +UCIE_LD=3 / 4 the module asks for LinkReset / Disabled after its batch (1 / 2: the Rust die does and
+  // the module answers). ld_ph: 0 idle, 1 Adapter request sent, 2 Adapter LSM in the state and the RDI handshake runs, 3 RDI in the state (the Link goes down through TRAINERROR); ld_hold: the
+  // Link is in RESET with the status LinkReset / Disabled until the stub asks for Active again 3000 ticks later.
+  integer LD; initial if (!$value$plusargs("UCIE_LD=%d", LD)) LD = 0;
+  reg [3:0] ld_k, ld_pk, rl_pk; integer ld_ph, ld_t0, ld_q, rl_t0, ld_ht; reg ld_pv, ld_rrx, ld_done, ld_hold, rl_sent, rl_pv, rl_rsp_sent, rl_got, f190, f191, f192;
   reg [3:0] ms_ok, ms_bad; integer ms_t; reg ms_w; reg [31:0] ms_il, ms_dexp; reg [1:0] ms_sexp; reg ms_chk;
   integer reg_step; reg reg_dropped; reg [4:0] reg_tag_w; reg [63:0] reg_hdr; reg [31:0] reg_data32;
 
@@ -1853,7 +1860,7 @@ module ucie_die #(
       isreq = (code[3:0] == 4'h5);
       if (code == 8'h91) begin sbi_oor_rx = 1; end
       else if ({code, sub} == 16'hE500) begin
-        if (st != S_RESET && st != S_TRAINERROR) begin send(8'hEA, 8'h00, 16'h0, 1'b0, 64'd0); te_resp_pending = 1; end
+        if (st != S_RESET && st != S_TRAINERROR && !(FAULT == 191 && ld_ph == 3)) begin send(8'hEA, 8'h00, 16'h0, 1'b0, 64'd0); te_resp_pending = 1; end
       end
       else if ({code, sub} == 16'hEA00) begin
         if (te_out) begin te_out = 0; enter(S_TRAINERROR); out_valid = 0; te_resp_pending = 0; end
@@ -1867,6 +1874,10 @@ module ucie_die #(
       else if ({code, sub} == 16'h0501 && !has) begin s1_peer_req = 1; s1_peer_req_t = ad_t; end    // {LinkMgmt.Adapter1.Req.Active}
       else if ({code, sub} == 16'h0601 && !has) s1_rsp_rx = 1;                                       // {LinkMgmt.Adapter1.Rsp.Active}
       else if ({code, sub} == 16'h0401 && !has) ad_rsp_rx = 1;                                       // {LinkMgmt.Adapter0.Rsp.Active}
+      else if (code == 8'h03 && (sub == 8'h09 || sub == 8'h0C) && !has) begin ld_pv = 1; ld_pk = (sub == 8'h09) ? 4'd9 : 4'd12; end          // {LinkMgmt.Adapter0.Req.LinkReset / Disable}
+      else if (code == 8'h04 && (sub == 8'h09 || sub == 8'h0C) && !has) ld_rrx = 1;                                                           // {LinkMgmt.Adapter0.Rsp.LinkReset / Disable}
+      else if (code == 8'h01 && (sub == 8'h09 || sub == 8'h0C) && !has) begin rl_pv = 1; rl_pk = (sub == 8'h09) ? 4'd9 : 4'd12; end          // {LinkMgmt.RDI.Req.LinkReset / Disable}
+      else if (code == 8'h02 && (sub == 8'h09 || sub == 8'h0C) && !has) rl_got = 1;                                                           // {LinkMgmt.RDI.Rsp.LinkReset / Disable}
       else if (code == 8'h01 && (sub == 8'h04 || sub == 8'h08) && !has) begin pm_peer_req = 1; pm_peer_kind8 = (sub == 8'h08); pm_peer_t = t; end   // {LinkMgmt.RDI.Req.L1 / L2}
       else if (code == 8'h02 && (sub == 8'h04 || sub == 8'h08) && !has) pm_rsp_rx_sv = 1;                                                           // {LinkMgmt.RDI.Rsp.L1 / L2}
       else if (code == 8'h02 && sub == 8'h02 && !has) pm_nak_rx = 1;                                                                                 // {LinkMgmt.RDI.Rsp.PMNAK}
@@ -1984,6 +1995,7 @@ module ucie_die #(
         flr_q = 0; f181 = 0; f183 = 0; flr_c = 0;
       end
       rdi_up_q = 0; fdi_up_q = 0;
+      ld_k = 0; ld_pk = 0; rl_pk = 0; ld_ph = 0; ld_t0 = 0; ld_q = 0; rl_t0 = 0; ld_ht = 0; ld_pv = 0; ld_rrx = 0; ld_done = 0; ld_hold = 0; rl_sent = 0; rl_pv = 0; rl_rsp_sent = 0; rl_got = 0; f190 = 0; f191 = 0; f192 = 0;
       mbx_go = 0; mbx_busy = 0; mbx_tag_w = 0; mbx_seq = 0; ms_ok = 0; ms_bad = 0; ms_t = 0; ms_w = 0; ms_il = 0; ms_dexp = 0; ms_sexp = 0; ms_chk = 0;
       reg_step = 0; reg_dropped = 0; reg_tag_w = 0; reg_hdr = 0; reg_data32 = 0; st_reg = 0;
       afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
@@ -2005,19 +2017,62 @@ module ucie_die #(
     end
   endtask
 
+  // the Adapter LSM LinkReset / Disabled negotiation and the RDI handshake that follows it (once per tick while the Link is ACTIVE and the Adapter is up)
+  task ld_step;
+    reg [7:0] sub;
+    begin
+      sub = (ld_k == 4'd9) ? 8'h09 : 8'h0C;
+      case (ld_ph)
+        0: begin
+          if (ld_pv) begin
+            // the partner's request: answer it and take the FDI to the state (the status follows the response, 10.3.3.6)
+            ld_k = ld_pk; sub = (ld_pk == 4'd9) ? 8'h09 : 8'h0C;
+            ad_msg(8'h04, (FAULT == 192 && !f192) ? (sub == 8'h09 ? 8'h0C : 8'h09) : sub, 16'h0, 1'b0, 64'd0); if (FAULT == 192) f192 = 1;
+            ld_pv = 0; ld_ph = 2; ld_t0 = t; rl_sent = 0; rl_rsp_sent = 0; rl_got = 0;
+          end else if ((LD == 3 || LD == 4) && !ld_done) begin
+            ld_q = pm_idle ? ld_q + 1 : 0;
+            if (ld_q >= 300) begin
+              ld_k = (LD == 3) ? 4'd9 : 4'd12; sub = (LD == 3) ? 8'h09 : 8'h0C;
+              ad_msg(8'h03, sub, 16'h0, 1'b0, 64'd0);
+              if (FAULT == 190 && !f190) begin f190 = 1; send(8'h01, sub, 16'h0, 1'b0, 64'd0); rl_sent = 1; rl_t0 = t; end
+              ld_rrx = 0; ld_ph = 1; ld_t0 = t; ld_q = 0; if (!rl_sent) begin rl_rsp_sent = 0; rl_got = 0; end
+            end
+          end
+        end
+        1: begin
+          if (ld_rrx) begin ld_rrx = 0; ld_ph = 2; ld_t0 = t; end
+          else if (t - ld_t0 >= 8 * MS) begin ld_done = 1; ld_ph = 0; to_trainerror(); end
+        end
+        2: begin
+          // the RDI handshake: each Physical Layer sends its request, answers the partner's when its own Adapter asks for the same state, and the Link goes down once both are through
+          if (!rl_sent) begin send(8'h01, sub, 16'h0, 1'b0, 64'd0); rl_sent = 1; rl_t0 = t; end
+          if (rl_pv && rl_pk == ld_k && !rl_rsp_sent) begin send(8'h02, sub, 16'h0, 1'b0, 64'd0); rl_rsp_sent = 1; rl_pv = 0; end
+          if (rl_sent && rl_got && rl_rsp_sent && !tx_act && txq_n == 0) begin
+            ld_ph = 3;
+            if (FAULT != 191) to_trainerror();
+          end else if (rl_sent && !rl_got && (t - rl_t0) >= 8 * MS) begin ld_done = 1; ld_ph = 0; to_trainerror(); end
+        end
+        default: begin end
+      endcase
+    end
+  endtask
+
   // Link Reset (TRAINERROR to RESET) of an Adapter that was up, from Force Link Reset or from the partner's TRAINERROR: "Any RDI transition to LINKERROR when [the Compliance Mode] field
   // is either 01b or 10b does not reset any registers" (9.5.4.4.1); with 00b the Adapter reinitialises to normal mode (registers at their reset values, a new parameter exchange and a
   // second batch of flits). In Adapter Compliance Mode (the mode taken at the last Retrain) the negotiated format is kept and the parameter exchange is not repeated.
   task flr_reinit;
-    reg [31:0] fld; reg keep, was_comp; reg [2:0] v_ad, v_fmt; reg v_as, v_fs, v_arq, v_arr, v_ars, v_pav, v_pfv, v_mux, v_mgm; reg [63:0] v_padv, v_pfin;
+    reg [31:0] fld; reg keep, was_comp, was_ld, v_ldd, v_f190, v_f191, v_f192; reg [3:0] v_ldk; reg [2:0] v_ad, v_fmt; reg v_as, v_fs, v_arq, v_arr, v_ars, v_pav, v_pfv, v_mux, v_mgm; reg [63:0] v_padv, v_pfin;
     begin
       fld = sv_rg_read(2'd2, 16'h0020);
       keep = (fld[1:0] == 2'd1) || (fld[1:0] == 2'd2) || (FAULT == 182 && acm_sv == 2'd0);
       was_comp = keep && (acm_sv != 2'd0);
       v_ad = ad_st; v_fmt = afmt; v_as = adv_sent; v_fs = fin_sent; v_arq = ad_req_sent; v_arr = ad_rsp_rx; v_ars = ad_rsp_sent; v_pav = peer_adv_v; v_pfv = peer_fin_v;
       v_mux = mux_on; v_mgm = mg_mb_on; v_padv = peer_adv; v_pfin = peer_fin;
+      was_ld = (ld_ph >= 2); v_ldk = ld_k; v_ldd = ld_done; v_f190 = f190; v_f191 = f191; v_f192 = f192;
       keep_regs = keep;
       soft_l2_reset();
+      ld_done = v_ldd || was_ld; ld_k = v_ldk; f190 = v_f190; f191 = v_f191; f192 = v_f192;
+      if (was_ld) begin ld_hold = 1; ld_ht = 0; end
       if (was_comp) begin
         ad_st = v_ad; afmt = v_fmt; adv_sent = v_as; fin_sent = v_fs; ad_req_sent = v_arq; ad_rsp_rx = v_arr; ad_rsp_sent = v_ars; peer_adv_v = v_pav; peer_fin_v = v_pfv;
         mux_on = v_mux; mg_mb_on = v_mgm; peer_adv = v_padv; peer_fin = v_pfin; acm_fdi_ph = 2; flr_c = 1;
@@ -2154,7 +2209,8 @@ module ucie_die #(
       if (final_pending && !tx_act && txq_n == 0) begin final_pending = 0; final_answered = 1; end
       case (st)
         S_RESET: begin
-          if (ph_age >= ((FAULT == 10) ? 3 * MS : 4 * MS) && attempts_left > 0) begin
+          if (ld_hold) begin ld_ht = ld_ht + 1; if (ld_ht >= 3000) ld_hold = 0; end
+          if (ph_age >= ((FAULT == 10) ? 3 * MS : 4 * MS) && attempts_left > 0 && !ld_hold) begin
             attempts_left = attempts_left - 1;
             sbi_phase = 0; sbi_oor_sent = 0; sbi_oor_rx = 0; sbi_done_sent = 0; sbi_extra = 0;
             enter(S_SBINIT);
@@ -2274,6 +2330,7 @@ module ucie_die #(
             if (rt_req_out && (t - rt_req_t) >= 8 * MS) begin rt_req_out = 0; to_trainerror(); end
             if (pm_ph == 4'd3 && ad_st == 3) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; shp_start(); end
             if (ad_st == 3) pm_step();
+            if (ad_st == 3 && PM == 0) ld_step();
             // Management Transport: the sideband path once SBFE was negotiated in both directions, the mainband path once the Adapter is Active
             if (ad_st == 3 && SBMGMT != 0 && sb_mgmt_up) begin
               if (!mg_started[0]) mg_start(0);
@@ -2450,6 +2507,9 @@ module ucie_die #(
       else if (st == S_RESET) begin rdi_up_q = 0; fdi_up_q = 0; end
       if (st == S_TRAINERROR && rdi_up_q) mon_ifc[7:4] = 4'd10;
       if (st == S_TRAINERROR && fdi_up_q) mon_ifc[17:14] = 4'd10;
+      // LinkReset / Disabled: the FDI status follows the Adapter LSM handshake, the RDI status the RDI handshake; both stay until the stub asks for Active again
+      if (ld_ph >= 2 && st == S_ACTIVE) mon_ifc[17:14] = ld_k;
+      if ((ld_ph == 3 && st != S_ACTIVE) || ld_hold) begin mon_ifc[7:4] = ld_k; mon_ifc[17:14] = ld_k; end
       st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad + ms_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), ms_ok, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
       mon_ifc[18] = ad_peer_req;
       mon_ifc[19] = ad_rsp_sent || (FAULT == 63 && st == S_ACTIVE && ad_st == 1);

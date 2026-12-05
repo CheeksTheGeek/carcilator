@@ -483,6 +483,12 @@ impl Foreign for UcieEnv {
                 if let Some(k) = init.plusarg("UCIE_COMP=").and_then(|v| v.parse::<u8>().ok()) {
                     a = a.with_comp_script(k);
                 }
+                // `+UCIE_LD=1|2`: the Rust die asks for LinkReset / Disabled after its batch (3 / 4: the module does, `ucie_die.sv`); the Link goes down and comes back with a second batch
+                match init.plusarg("UCIE_LD=").and_then(|v| v.parse::<u8>().ok()) {
+                    Some(1) => a = a.with_link_down(ucie::phy::RDI_LINKRESET),
+                    Some(2) => a = a.with_link_down(ucie::phy::RDI_DISABLED),
+                    _ => {}
+                }
                 // `+UCIE_SHPMUTE=1`: the Rust die sends no flit in its first Sequence Number Handshake Phase (the module times out after 128 flits and requests Retrain, 3.8)
                 if init.plusarg("UCIE_SHPMUTE=").is_some_and(|v| v == "1") {
                     a.flt_shp = Some(ucie::d2d::ShpFlt::MuteOnce);

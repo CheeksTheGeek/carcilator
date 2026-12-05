@@ -576,11 +576,11 @@ module onfi_host #(
     if (fault == 22) cmd(8'h70);
     wait_ready();
     ce_high();
+    if (IFACE >= 2) begin dqs_o = 1'b1; dqs_oe = 1'b1; dqs_low = 1'b0; end      // DQS idles high while CE_n is high (tDBS before the next selection)
     idle(2000000);
     m = nm;
     ifc = IFACE;
     t_itc = 0;
-    if (ifc >= 2) begin dqs_o = 1'b1; dqs_oe = 1'b1; dqs_low = 1'b0; end
     ce_low();
   endtask
 

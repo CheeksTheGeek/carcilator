@@ -1908,6 +1908,42 @@ fn trig_source(cur: &str) -> Option<usize> {
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
+        if let Some(r) = cur[i..].strip_prefix("w_get(&s.v") {
+            // a bit of a wide variable, or of one half of a two-plane one (value `[..K]`, unknown `[K..]`):
+            // `w_get(&s.vN[..K], W, B, 1)`; a pure function of the variable (`CARC_NO_WTRIG_MARK=1` leaves it unmarked)
+            if std::env::var_os("CARC_NO_WTRIG_MARK").is_some() {
+                return None;
+            }
+            let n = r.bytes().take_while(u8::is_ascii_digit).count();
+            let v: usize = r[..n].parse().ok()?;
+            if var.replace(v).is_some_and(|o| o != v) {
+                return None;
+            }
+            let mut r = &r[n..];
+            if let Some(h) = r.strip_prefix('[') {
+                let e = h.find(']')?;
+                let (lo, hi) = h[..e].split_once("..")?;
+                if !(lo.is_empty() ^ hi.is_empty())
+                    || !lo.bytes().chain(hi.bytes()).all(|c| c.is_ascii_digit())
+                {
+                    return None;
+                }
+                r = &h[e + 1..];
+            }
+            let r = r.strip_prefix(", ")?;
+            let e = r.find(')')?;
+            let mut it = r[..e].split(", ");
+            for _ in 0..3 {
+                if !it.next()?.bytes().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
+            }
+            if it.next().is_some() {
+                return None;
+            }
+            i = cur.len() - (r.len() - e - 1);
+            continue;
+        }
         if c == b's' {
             if !cur[i..].starts_with("s.v") {
                 return None;
@@ -1944,7 +1980,7 @@ fn trig_source(cur: &str) -> Option<usize> {
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;
             }
-        } else if matches!(c, b'(' | b')' | b'&' | b'>' | b' ') {
+        } else if matches!(c, b'(' | b')' | b'&' | b'>' | b'<' | b'|' | b' ') {
             i += 1;
         } else {
             return None;
@@ -16158,7 +16194,24 @@ fn wk_cmp(cur: &[u8], last: &[u8], iv: &[(u64, u64)]) -> u8 {{
     );
     let round = match sparse_round {
         Some(sp) => {
-            format!("        if s.sp {{\n{sp}        }} else {{\n{dense_round}        }}\n")
+            // The dense round is only the run-time fallback (`CARC_NO_SPARSE_TRIG=1`), but its locals are in this function's frame:
+            // in a crate built at opt-level 0 (huge functions) nothing reuses a stack slot, and NVDLA's 58 000-line dense round made
+            // `static_eval` a 19 MB frame whose stack probe touched every page on every call (39 % of gnet). A closure called at
+            // once is its own function at opt-level 0 (its frame exists only when it runs) and is inlined back above it. Its one
+            // `break` becomes `return true`; any other exit keeps the round inline. `CARC_NO_DENSE_CLOSURE=1` keeps it inline.
+            let body = dense_round.replacen("{ break; }", "{ return true; }", 1);
+            // (`?` is not searched: it occurs in generated string literals; the generated statements use no `?` operator)
+            let exits = body == dense_round
+                || ["break", "continue", "return"]
+                    .iter()
+                    .any(|w| body.matches(w).count() != usize::from(*w == "return"));
+            if exits || std::env::var_os("CARC_NO_DENSE_CLOSURE").is_some() {
+                format!("        if s.sp {{\n{sp}        }} else {{\n{dense_round}        }}\n")
+            } else {
+                format!(
+                    "        if s.sp {{\n{sp}        }} else {{\n        let brk = (|| -> bool {{\n{body}        false\n        }})();\n        if brk {{ break; }}\n        }}\n"
+                )
+            }
         }
         None => dense_round,
     };

@@ -457,6 +457,33 @@ pub(crate) fn rewrite_in(src: &str, vm: &BTreeMap<usize, u32>) -> Result<String,
                 pos = end;
                 continue;
             }
+            // `&R.v<N>[..K]` / `&R.v<N>[K..]` of a wide variable (`K` words a plane: the value half and the unknown half of the
+            // packed value, read by a bit select such as a trigger on one bit) is that plane: no packed copy of the whole variable
+            // (NVDLA's per-bit gated clocks built a 512-bit copy four times per bit). `CARC_NO_HALF_PLANE=1` keeps the copy.
+            if qw > MAX_QUAD
+                && src[..r0].ends_with('&')
+                && !src[..r0].ends_with("&&")
+                && std::env::var_os("CARC_NO_HALF_PLANE").is_none()
+            {
+                let k = kw(qw);
+                let (pv, px) = if sh { ("nv", "nx") } else { ("qv", "qx") };
+                let lo = format!("[..{k}]");
+                let hi = format!("[{k}..]");
+                let plane = if src[end..].starts_with(&lo) {
+                    Some((pv, lo.len()))
+                } else if src[end..].starts_with(&hi) {
+                    Some((px, hi.len()))
+                } else {
+                    None
+                };
+                if let Some((p, l)) = plane {
+                    out.push_str(&src[last..r0]);
+                    out.push_str(&format!("{recv}.{p}{n}[..{k}]"));
+                    last = end + l;
+                    pos = last;
+                    continue;
+                }
+            }
             // `P = R.v<N>;` of a wide variable (the told copy `np` of a store): the planes are copied to `P`, no temporary
             if qw > MAX_QUAD
                 && !sh
@@ -536,6 +563,26 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_half_of_a_wide_packed_read_is_its_plane() {
+        // 256 bits: four words a plane; the value half and the unknown half of the packed value are the planes themselves
+        let v = [(7usize, 256u32)];
+        let src = "let c = (w_get(&s.v7[..4], 256, 62, 1)) | ((w_get(&s.v7[4..], 256, 62, 1)) << 1u32); let d = s.v7[..4].len(); let e = w_get(&s.v7[..2], 256, 3, 1);";
+        let out = rewrite(src, &v).unwrap();
+        assert!(
+            out.contains("let c = (w_get(&s.qv7[..4], 256, 62, 1)) | ((w_get(&s.qx7[..4], 256, 62, 1)) << 1u32);"),
+            "{out}"
+        );
+        // not after a `&`, or not exactly one half: the packed copy as before
+        assert!(
+            out.contains(
+                "let d = carcilator_rt::native::quad::qpack::<8>(&s.qv7, &s.qx7)[..4].len();"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("let e = w_get(&carcilator_rt::native::quad::qpack::<8>(&s.qv7, &s.qx7)[..2], 256, 3, 1);"), "{out}");
+    }
 
     #[test]
     fn reads_become_the_composite_and_statements_split() {

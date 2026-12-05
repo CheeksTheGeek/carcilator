@@ -13,7 +13,7 @@ fn env_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn elaborate_file(path: &std::path::Path) -> carc_ir::Design {
+fn elaborate_file(path: &std::path::Path, four_state: bool) -> carc_ir::Design {
     let opts = carc_options::options::Options::parse(&[
         "--binary".to_string(),
         path.display().to_string(),
@@ -22,7 +22,14 @@ fn elaborate_file(path: &std::path::Path) -> carc_ir::Design {
     let mut diag = carc_util::Diag::new_buffered();
     let sd = carc_front::compile(&opts, &mut diag).expect("slang design");
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
-    let mut d = carc_elab::elaborate(&sd, &mut diag);
+    let mut d = carc_elab::elaborate_with(
+        &sd,
+        &mut diag,
+        carc_elab::ElabOptions {
+            four_state,
+            ..Default::default()
+        },
+    );
     assert_eq!(diag.error_count(), 0, "{}", diag.take_output());
     carc_opt::optimize(&mut d, &carc_opt::Options::default());
     carc_ir::verify(&d).expect("optimised design verifies");
@@ -36,6 +43,10 @@ fn sv(name: &str) -> PathBuf {
 }
 
 fn check(file: &str, tag: &str, sparse: bool) -> String {
+    check_mode(file, tag, sparse, false)
+}
+
+fn check_mode(file: &str, tag: &str, sparse: bool, four_state: bool) -> String {
     let _env = env_lock();
     unsafe {
         std::env::set_var("CARC_SPARSE_MIN", "1");
@@ -46,7 +57,7 @@ fn check(file: &str, tag: &str, sparse: bool) -> String {
             std::env::set_var("CARC_NO_SPARSE_TRIG", "1");
         }
     }
-    let d = elaborate_file(&sv(file));
+    let d = elaborate_file(&sv(file), four_state);
     let want = interp(&d);
     let got = run_generated(&d, tag);
     let src = last_source();
@@ -77,6 +88,12 @@ fn derived_clocks_run_the_sparse_round() {
 fn mixed_straight_and_dispatching_groups_keep_their_order() {
     let src = check("sparse_mix.sv", "sp_mix", true);
     assert!(src.contains("fn sp_commit("), "the round is still dense");
+    // the run-time dense fallback is its own function body (a closure), so its locals do not enlarge `static_eval`'s frame
+    // (an opt-level-0 crate reuses no stack slot: NVDLA's dense round made a 19 MB frame probed on every call)
+    assert!(
+        src.contains("let brk = (|| -> bool {") && src.contains("{ return true; }"),
+        "the dense fallback round is inline in static_eval"
+    );
 }
 
 /// Bits of a 288-bit vector and of a 16-bit one are trigger sources: the writers of the vector set its
@@ -92,6 +109,22 @@ fn bits_of_wide_vectors_are_marked() {
     assert!(
         src.contains("w_get(&s.v"),
         "no trigger samples a bit of a wide variable"
+    );
+    assert!(
+        !src.contains("fn tsp_r0("),
+        "a trigger has no mark and is sampled every round"
+    );
+}
+
+/// The same triggers in a four-state design (NVDLA's per-bit gated clocks of 256-bit vectors): a bit of a wide two-plane
+/// variable reads both halves of the packed value (`w_get(&s.vN[..K], ..) | (w_get(&s.vN[K..], ..) << 1)`), still a function of
+/// the one variable, so it has a mark too. Unmarked, NVDLA sampled ~17 000 of them every round (27 % of gnet).
+#[test]
+fn bits_of_wide_four_state_vectors_are_marked() {
+    let src = check_mode("sparse_wide4.sv", "sp_wide4", true, true);
+    assert!(
+        src.contains("fn trig_sample_sp("),
+        "the round is still dense"
     );
     assert!(
         !src.contains("fn tsp_r0("),

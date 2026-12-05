@@ -193,7 +193,7 @@ impl RefPort {
     /// The non-prefetchable memory window: Address[31:20] from the registers, Address[19:0] of the base 0 and of the limit F FFFFh (7.5.1.3.8); empty when limit < base.
     pub fn np(&self) -> Option<(u64, u64)> {
         let (b, l) = ((self.mem_base as u64) << 16, ((self.mem_limit as u64) << 16) | 0xF_FFFF);
-        let l = th("CXL-SW5", 0, l as i64) as u64;
+        let (b, l) = (th("CXL-SW5", 2, b as i64) as u64, th("CXL-SW5", 0, l as i64) as u64);
         (b <= l).then_some((b, l))
     }
 
@@ -204,7 +204,7 @@ impl RefPort {
         }
         let b = (self.pf_base_up as u64) << 32 | (self.pf_base as u64) << 16;
         let l = (self.pf_limit_up as u64) << 32 | (self.pf_limit as u64) << 16 | 0xF_FFFF;
-        let l = th("CXL-SW7", 0, l as i64) as u64;
+        let (b, l) = (th("CXL-SW7", 2, b as i64) as u64, th("CXL-SW7", 0, l as i64) as u64);
         (b <= l).then_some((b, l))
     }
 
@@ -216,7 +216,7 @@ impl RefPort {
         let (ub, ul) = if self.io32 { (self.io_base_up as u64, self.io_limit_up as u64) } else { (0, 0) };
         let b = ub << 16 | (self.io_base as u64) << 8;
         let l = ul << 16 | (self.io_limit as u64) << 8 | 0xFFF;
-        let l = th("CXL-SW8", 0, l as i64) as u64;
+        let (b, l) = (th("CXL-SW8", 2, b as i64) as u64, th("CXL-SW8", 0, l as i64) as u64);
         (b <= l).then_some((b, l))
     }
 
@@ -326,21 +326,21 @@ pub fn want_up_req(usp: &RefPort, dsp: &[RefPort], ingress: usize, io: bool, add
     if ctl & acs::SV != 0 && !(lo_ok && (bus as i64) <= hi) {
         return Some((viol, Rule::AcsSrcVal));
     }
-    if !io && ctl & acs::TB != 0 && at != 0 {
+    if !io && ctl & acs::TB != 0 && at as i64 != th("CXL-AC2", 0, 0) {
         return Some((viol, Rule::AcsTransBlock));
     }
     let tgt = if io { target_io(dsp, addr) } else { target_mem(usp, dsp, addr) };
     match tgt {
         Tgt::Up => Some((UpDid::Up, Rule::SwUpRoute)),
         Tgt::Usp => Some((UpDid::Usp, Rule::SwUpRoute)),
-        Tgt::Dsp(j) if j == ingress => (ctl & acs::UF != 0).then_some((UpDid::Up, Rule::AcsUpFwd)),
+        Tgt::Dsp(j) if j == ingress => (skip("CXL-AC5", 0) || ctl & acs::UF != 0).then_some((UpDid::Up, Rule::AcsUpFwd)),
         Tgt::Dsp(j) => {
             if !io && ctl & acs::DT != 0 && at as i64 == th("CXL-AC7", 0, 2) {
                 return Some((UpDid::Peer(j), Rule::AcsDirectTrans));
             }
             let e = ctl & acs::EG != 0;
             let r = ctl & acs::RR != 0;
-            let n = dsp[j].number as u32;
+            let n = th("CXL-AC6", 0, dsp[j].number as i64) as u32;
             let v = n < 32 && p.ecv >> n & 1 != 0;
             Some(match (e, r, v) {
                 // Table 6-11: with Egress Control off Request Redirect alone decides (AC3); with it on the Egress Control Vector bit decides in all four rows (AC6)
@@ -375,7 +375,7 @@ pub fn want_up_cpl(dsp: &[RefPort], ingress: usize, dest: u16, ro: bool) -> Opti
     let ctl = dsp[ingress].acs_ctl;
     match dsp.iter().position(|d| d.sec != 0 && bus >= d.sec && bus <= d.sub) {
         None => Some((UpDid::Up, Rule::SwUpRoute)),
-        Some(j) if j == ingress => (ctl & acs::UF != 0).then_some((UpDid::Up, Rule::AcsUpFwd)),
+        Some(j) if j == ingress => (skip("CXL-AC5", 1) || ctl & acs::UF != 0).then_some((UpDid::Up, Rule::AcsUpFwd)),
         Some(j) => {
             // with Completion Redirect enabled the rule decides both ways: a non-RO Completion goes Upstream, an RO one is routed normally (6.12.1.1)
             if ctl & acs::CR != 0 {

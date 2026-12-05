@@ -820,11 +820,10 @@ fn program(p: &Plan) -> VecDeque<Step> {
     out.push_back(Step::Cfg(Op::MRdAny(p.lo_pf + 0xF_FFFC)));
     out.push_back(Step::Cfg(Op::MUr(p.lo_pf + 0x1_0000_0000 + 8)));
     out.push_back(Step::Cfg(Op::MUr(p.lo_pf + 0x10_0000)));
-    for (port, lo, hi) in [(0u8, p.lo_pf, p.lo_pf + 0xF_FFFF)] {
-        let (a, b) = (win_regs(lo, hi) & 0xFFFF | 1, win_regs(lo, hi) >> 16 | 1);
-        out.push_back(Step::Cfg(Op::Rd(true, 1, port, 0x24, Some(a | b << 16))));
-        out.push_back(Step::Cfg(Op::Rd(true, 1, port, 0x28, Some(0))));
-    }
+    // the Prefetchable Base / Limit registers of port 0 read the window with the 64-bit capability nibble
+    let w = win_regs(p.lo_pf, p.lo_pf + 0xF_FFFF);
+    out.push_back(Step::Cfg(Op::Rd(true, 1, 0, 0x24, Some((w & 0xFFFF | 1) | (w >> 16 | 1) << 16))));
+    out.push_back(Step::Cfg(Op::Rd(true, 1, 0, 0x28, Some(0))));
     // ---- I/O: port 0 has a 32-bit I/O window (above 1 MB), port 1 a 16-bit one; the Upstream Port's window spans both and a megabyte more above port 0's
     let (io0, io1) = (p.io0, p.io1);
     let ioops = |t1: bool, b: u8, dv: u8, lo: u32, hi: u32, up: bool| -> Vec<Step> {
@@ -1101,9 +1100,6 @@ impl CxlSwitch {
                 }
             }
             (Pend::UpReq { i, tlp, rid, .. }, Dec::Up(u)) => {
-                if std::env::var_os("SW_DEBUG").is_some() {
-                    eprintln!("clock {} UpReq from port {i} typ {} {:?} -> {u:?}", self.cycles, tlp.typ, tlp.base);
-                }
                 let tag = match tlp.base {
                     Base::Mem { tag, .. } | Base::Io { tag, .. } => tag,
                     _ => 0,

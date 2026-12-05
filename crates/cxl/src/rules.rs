@@ -7,6 +7,9 @@
 //! Families: `FB` Flex Bus link training (6.4), `F6` 68B flit and CRC (4.2, 6.2.2), `LL` CXL.cachemem link layer: credits, init, packing (4.2), `RT` link layer retry (4.2.8),
 //! `AM` ARB/MUX and ALMPs (5), `F2` 256B flits (4.3, 6.2.3), `IO` CXL.io on PCIe Flit Mode (3.1, 8.1), `CA` CXL.cache (3.2), `CM` CXL.mem (3.3), `DV` device types, HDM
 //! decoders and component registers (2, 8.2, 9.13).
+//! `SW` switch: HDM routing (SW1..SW3), configuration routing (SW4), Type 1 memory / prefetchable / I/O windows and Upstream routing of a Switch (SW5..SW12, PCIe 6.0 7.5.1.3), `AC` ACS in a Switch
+//! Downstream Port (AC1..AC9, PCIe 6.0 6.12 / 7.7.11). A citation that starts `PCIe` marks a rule taken from the PCI Express Base Specification: its revision history is over the
+//! PCIe Base revisions (`PHIST`), not the CXL ones.
 
 /// Define the rule enum with stable IDs, citations, statements and revision-history anchors.
 #[macro_export]

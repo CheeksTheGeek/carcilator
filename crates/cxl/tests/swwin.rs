@@ -10,6 +10,7 @@ use cxl::Rule;
 use cxl::swcfg::*;
 
 type Sc = fn(&mut Bench);
+type Case = (&'static str, Sc, Sc, &'static str);
 
 fn expect(b: &mut Bench, addr: u64, want: MemRoute) {
     let got = b.mem(addr);
@@ -267,7 +268,7 @@ fn wide_request_below_4g_is_not_judged() {
 /// Every fault of the model is caught by exactly its own rule (the scenario passes clean without it).
 #[test]
 fn each_fault_is_caught_by_exactly_its_rule() {
-    let cases: Vec<(&str, Sc, fn(&mut Bench), &str)> = vec![
+    let cases: Vec<Case> = vec![
         ("mem_wrong_port", sc_np, |b| b.sw.f.mem_wrong_port = true, "CXL-SW5"),
         ("mem_forward_miss", sc_np, |b| b.sw.f.mem_forward_miss = true, "CXL-SW6"),
         ("pf_wrong_port", sc_pf, |b| b.sw.f.pf_wrong_port = true, "CXL-SW7"),

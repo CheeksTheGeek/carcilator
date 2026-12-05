@@ -100,6 +100,8 @@ pub struct Link20 {
     rr_start: Option<Ps>,
     rr_scl_fall: Option<Ps>,
     timed_out_at: Option<Ps>,
+    /// HDMI2-Q3 has been reported for the request in progress (the sink still holds SDA after the 1 ms time-out)
+    rr_overrun: bool,
     new_flag_since_timeout: bool,
     test_rr: Option<(Ps, u8)>,
     raise_pending: Option<Ps>,
@@ -150,6 +152,7 @@ impl Link20 {
             rr_start: None,
             rr_scl_fall: None,
             timed_out_at: None,
+            rr_overrun: false,
             new_flag_since_timeout: false,
             test_rr: None,
             raise_pending: None,
@@ -453,7 +456,7 @@ impl Link20 {
             self.flag("HDMI2-R17", t, "TMDS_Scrambler_Status set while Scrambling_Enable is 0".into());
         } else if v & 1 != 0 && !scrambled_codes {
             self.flag("HDMI2-R14", t, "TMDS_Scrambler_Status set before scrambled control codes".into());
-        } else if v & 1 == 0 && self.scr_en && scrambled_codes && self.sscp_seen >= 2 && self.descr.sscps.get(1).is_some_and(|s| *s <= t) && self.active_recent(t) {
+        } else if v & 1 == 0 && self.scr_en && scrambled_codes && self.sscp_seen >= 2 && self.active_recent(t) {
             self.flag("HDMI2-R15", t, "TMDS_Scrambler_Status clear after two SSCPs".into());
         } else if v & 1 != 0
             && let (Some(la), Some(fp)) = (self.last_activity, self.field_ps())
@@ -563,9 +566,10 @@ impl Link20 {
             self.rr_start = None;
         }
         if let Some(t0) = self.rr_start
-            && self.last_sink_lo && self.rr_scl_fall.is_none() && t > t0 + lim("V20.rr_timeout_ps", MS as i64) as u64 {
+            && self.last_sink_lo && self.rr_scl_fall.is_none() && !self.rr_overrun && t > t0 + lim("V20.rr_timeout_ps", MS as i64) as u64 {
+                // the request stays open until the sink releases SDA, so that the hold-off of Q4 runs from the (late) release
                 self.flag("HDMI2-Q3", t, "SDA still held low after the 1 ms time-out".into());
-                self.rr_start = None;
+                self.rr_overrun = true;
             }
     }
 
@@ -594,15 +598,14 @@ impl Link20 {
             if let Some((tw, d)) = self.test_rr {
                 let delay = u64::from(d) * MS;
                 let early = (tw + delay).saturating_sub(lim("V20.rr_test_early_ps", 500 * US as i64) as u64);
-                let late = tw + delay + MS.max(delay / 5);
+                // too late (Q7) is judged by `tick`, which `bus` runs first: a request that starts after the window has already been reported there
                 if t < early {
                     self.flag("HDMI2-Q6", t, "test Read Request too early".into());
-                } else if t > late {
-                    self.flag("HDMI2-Q7", t, "test Read Request too late".into());
                 }
                 self.test_rr = None;
             }
             self.rr_start = Some(t);
+            self.rr_overrun = false;
             self.rr_scl_fall = None;
             self.raise_pending = None;
             self.new_flag_since_timeout = false;
@@ -616,13 +619,10 @@ impl Link20 {
                 self.rr_start = None;
             }
         if !sink_lo && self.last_sink_lo {
-            if let (Some(t0), None) = (self.rr_start, self.rr_scl_fall) {
-                if t <= t0 + lim("V20.rr_timeout_ps", MS as i64) as u64 {
-                    self.timed_out_at = Some(t);
-                } else {
-                    self.flag("HDMI2-Q3", t, "released SDA after the 1 ms time-out".into());
-                    self.timed_out_at = Some(t);
-                }
+            if let (Some(_), None) = (self.rr_start, self.rr_scl_fall) {
+                // the sink gave up on its own (no SCL fall): a time-out, the hold-off of Q4 starts now. A release later than 1 ms after the start was already reported as Q3 by
+                // `tick`, which `bus` runs first.
+                self.timed_out_at = Some(t);
             }
             self.rr_start = None;
         }

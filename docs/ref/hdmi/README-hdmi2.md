@@ -68,7 +68,13 @@ through the existing source / sink (`tests/ycc420.rs`). Rules `Y1` pixel clock a
   ratio 1/10, polling), `scr_hi` (344.8 Mcsc, scrambled, ratio 1/40, the clock pin at a quarter of the character rate and stopped around the ratio write), `scr_rr` (Read Request),
   `plain20` (unscrambled, SCDC polling), `nosc` (a sink without SCDC). `tools/hdmi2/run_all.sh` has the contract of `tools/hdmi/run_all.sh` (PASS needs an empty rule list and
   positive counters; a FAIL run needs the `HDMI RULES` line to be EXACTLY the injected defect's rule), plus `prlimit --as` and `+SEED`.
-* Not injectable end to end (covered by the unit negatives): `Y1..Y6` (the 1.4 `hdmi_src` has no 4:2:0 mode), `S2 S4 S5 S9 S10 S11 S12 S13` (they need register reads the source RTL
+* YCbCr 4:2:0 end to end (`y420_8`, `y420_pr`, `y420_10`, `y420_10nd`, `y420_lo`): `hdmi_src` has a 4:2:0 mode (`CSP=3`: the mapped 4:4:4 raster of 7.1, AVI Y1 Y0 = 11, channel 0 = CB on even / CR on odd
+  lines, channels 1 / 2 = the two luma samples; the picture is written out in SV from the formulas of `ycc420::luma / chroma`), the foreign link receiver compares every mapped pixel with `ycc420::mapped_pixel` (also
+  at 10 bit with the GCP CD = 5 packing) and `Link20` judges the stream: clean 8 bit (625 MHz pixel clock, ratio 1/10) and 10 bit (ratio 1/40) runs pass; **Y1** (200 Mcsc = 400 MHz pixel clock, `y420_lo`), **Y2**
+  (pixel repetition 1: really repeated, AVI PR = 1, `y420_pr`), **Y3** (`+SRC_FAULT=40`: 4:2:0 data, AVI says 4:4:4), **Y4** (the sink's HF-VSDB without DC_30bit_420, `y420_10nd`), **Y5** (`+SRC_FAULT=41`: GCP CD = 4
+  for 30 bit data) fire exactly their own rule. **Y6 is a plumbing run only**: the SV source has no interlaced raster, so `+INTERLACED=1` tells the checker what the testbench configured (`Cfg20.interlaced`, "what the
+  source was configured to send"); it shows that the rule is wired end to end, not that an interlaced stream is detected (nothing in an HDMI 2.x stream says "interlaced" except the video format, which the checker is told).
+* Not injectable end to end (covered by the unit negatives): `S2 S4 S5 S9 S10 S11 S12 S13` (they need register reads the source RTL
   does not make or HPD / +5 V events), `Q1 Q2 Q5 Q6 Q7 Q8`, `R14 .. R17` (status reads), `S7` (needs 250 ms of silence), `E1..E5`, `S15`.
 
 ## Version history and the compliance map

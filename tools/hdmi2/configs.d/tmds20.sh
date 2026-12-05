@@ -12,7 +12,7 @@ N20="frames>=40,pix_compared>=1000,sscps>=30,scrambled,scdc_reads>=8,scdc_writes
 RUNS+=(
   "scr_lo|PASS||$N20|"
   "scr_hi|PASS||$N20|"
-  "scr_rr|PASS||$N20,rr_serviced|"
+  "scr_rr|PASS||frames>=40,pix_compared>=1000,sscps>=30,scrambled,scdc_reads>=3,scdc_writes>=3,flags_cleared,rr_serviced|"
   "scr_slow|PASS||$N20|"
   "plain20|PASS||frames>=40,pix_compared>=1000,scdc_reads>=3,scdc_writes>=2|"
   "nosc|PASS||frames>=40,pix_compared>=1000|"
@@ -20,6 +20,8 @@ RUNS+=(
 
 # FAULT=15: the clock resumes 120 ms after the ratio write that also enabled scrambling. ONE defect: Link20 attributes it to R13 only (link20.rs ratio_resume_late: the video that cannot
 # start while the clock is off is a consequence, not a second R4 report). Test: link20_limits.rs r13_and_r4_one_clock_outage_is_one_defect.
+# scr_rr: NPOLL=1 and fewer reads than N20: the sink raises ONE 0 to 1 flag transition (status events at the start of the clock), so there is exactly one Read Request and one
+# Update Read (+ write-back + status read); more would need a flag set again, which this sink does not do.
 # fault runs: each is caught by exactly its rule (the HDMI RULES line lists that id and no other)
 RUNS+=(
   "scr_lo|FAIL:HDMI2-R5|+FAULT=4"

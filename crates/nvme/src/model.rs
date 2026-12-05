@@ -153,6 +153,52 @@ pub enum ModelFault {
     CrtoZero,
     /// Get Log Page for the Changed Attached Namespace List (04h), which a Namespace Attribute Changed event names, is rejected.
     ChangedNsRejected,
+    /// The Serial Number holds a control character (07h).
+    SerialNotAscii,
+    /// The Firmware Revision of Identify Controller differs from the one of the active slot in the Firmware Slot Information log page.
+    FirmwareRevisionMismatch,
+    /// VER of Identify Controller differs from the VS property.
+    IdentifyVersionDiffers,
+    /// The IEEE OUI Identifier is 0.
+    OuiZero,
+    /// CNTLID is FFFFh (a reserved controller identifier) and the Controller Lists name it.
+    CntlidReserved,
+    /// The Controller Lists (CNS 12h, 13h) name controller 0 instead of the CNTLID.
+    CntlidNotListed,
+    /// A normal shutdown takes 1000 clocks (4 us at 4000 ps per clock), longer than RTD3E, below the CAP.TO window.
+    Rtd3eExceeded,
+    /// CSTS.RDY rises 1000 clocks after CC.EN is set, longer than RTD3R, below the CAP.TO window.
+    Rtd3rExceeded,
+    /// OAES sets a reserved bit (28).
+    OaesReserved,
+    /// OAES.NSAN (bit 8) is clear although the controller sends the Namespace Attribute Changed notice.
+    OaesNsanClear,
+    /// The Namespace Attribute Changed notice is sent although Set Features Asynchronous Event Configuration did not set bit 8.
+    EventBeforeEnable,
+    /// CTRATT sets a reserved bit (31).
+    CtrattReserved,
+    /// RPMBBPWPS is 00b (not specified) in a controller of revision 2.1.
+    RpmbBpwpsUnspecified,
+    /// LPA does not set MLPS although the controller returns the Supported Log Pages log page.
+    LpaMlpsClear,
+    /// FRMW reports no firmware slot (NOFS = 0).
+    FrmwNoSlots,
+    /// CCTEMP is below WCTEMP.
+    CctempBelowWctemp,
+    /// AERL is 1 (two Asynchronous Event Requests), below the recommended four.
+    AerlLow,
+    /// The Power State 0 Descriptor has a relative read latency (1) that is not below the number of power states.
+    PsdRelativeOutOfRange,
+    /// SUBNQN is padded with spaces instead of NUL bytes (no terminator inside the field).
+    NqnNotTerminated,
+    /// VWC.FB is 10b (Flush with NSID FFFFFFFFh unsupported) although the controller accepts it.
+    VwcFlushBehaviorWrong,
+    /// FNA.FNVMBS is set (broadcast Format NVM unsupported) although the controller accepts it.
+    FnaBroadcastWrong,
+    /// AVSCC sets a reserved bit (7).
+    AvsccReserved,
+    /// OACS.FNVMS is clear although Format NVM works.
+    OacsFormatClear,
 }
 
 impl ModelFault {
@@ -203,6 +249,29 @@ impl ModelFault {
         ModelFault::CmdEffectsDirty,
         ModelFault::CrtoZero,
         ModelFault::ChangedNsRejected,
+        ModelFault::SerialNotAscii,
+        ModelFault::FirmwareRevisionMismatch,
+        ModelFault::IdentifyVersionDiffers,
+        ModelFault::OuiZero,
+        ModelFault::CntlidReserved,
+        ModelFault::CntlidNotListed,
+        ModelFault::Rtd3eExceeded,
+        ModelFault::Rtd3rExceeded,
+        ModelFault::OaesReserved,
+        ModelFault::OaesNsanClear,
+        ModelFault::EventBeforeEnable,
+        ModelFault::CtrattReserved,
+        ModelFault::RpmbBpwpsUnspecified,
+        ModelFault::LpaMlpsClear,
+        ModelFault::FrmwNoSlots,
+        ModelFault::CctempBelowWctemp,
+        ModelFault::AerlLow,
+        ModelFault::PsdRelativeOutOfRange,
+        ModelFault::NqnNotTerminated,
+        ModelFault::VwcFlushBehaviorWrong,
+        ModelFault::FnaBroadcastWrong,
+        ModelFault::AvsccReserved,
+        ModelFault::OacsFormatClear,
     ];
     pub fn parse(s: &str) -> Option<ModelFault> {
         if s == "None" {
@@ -273,6 +342,9 @@ struct Ns {
 }
 
 pub const LBAF_DS: [u8; 2] = [9, 12];
+
+/// Asynchronous Event Configuration dword 11 bit 8: Attached Namespace Attribute Notices (Base 2.4 Figure 474).
+const AEC_NAN: u32 = 1 << 8;
 
 impl Ns {
     fn block(&self, lba: u64) -> Vec<u8> {
@@ -602,6 +674,16 @@ impl Ctrl {
         }
     }
 
+    /// The VS property: version 2.1.0 (a defect reports an undefined version). Identify Controller VER carries the same value.
+    fn vs(&self) -> u32 {
+        if self.fault == ModelFault::BadVersion { 0x0003_0507 } else { 0x0002_0100 }
+    }
+
+    /// Identify Controller AERL (0's based): four outstanding Asynchronous Event Requests, two with the `AerlLow` defect.
+    fn aerl(&self) -> u8 {
+        if self.fault == ModelFault::AerlLow { 1 } else { 3 }
+    }
+
     pub fn cap(&self) -> Cap {
         Cap {
             mqes: self.cfg.mqes,
@@ -640,13 +722,7 @@ impl Ctrl {
         match off {
             0x00 => self.cap().encode() as u32,
             0x04 => (self.cap().encode() >> 32) as u32 | if self.fault == ModelFault::CapReserved { 1 << 30 } else { 0 },
-            VS => {
-                if self.fault == ModelFault::BadVersion {
-                    0x0003_0507
-                } else {
-                    0x0002_0100
-                }
-            }
+            VS => self.vs(),
             INTMS | INTMC => self.intms,
             CC => self.cc,
             CSTS => u32::from(self.rdy) | self.shst << 2,
@@ -769,8 +845,11 @@ impl Ctrl {
                     self.power_cycle();
                 }
                 if o == HOOK_BASE && v == 1 {
-                    // test hook: a Namespace Attribute Changed notice (event type 2, information 0, log page 4)
-                    self.aer_events.push_back(0x0004_0002);
+                    // test hook: a Namespace Attribute Changed notice (event type 2, information 0, log page 4); an optional event is not
+                    // sent before the host enabled it with Set Features Asynchronous Event Configuration bit 8 (Base 2.4 Figure 474, NAN)
+                    if self.feat.aec & AEC_NAN != 0 || self.fault == ModelFault::EventBeforeEnable {
+                        self.aer_events.push_back(0x0004_0002);
+                    }
                 }
             }
             _ => {}
@@ -794,7 +873,11 @@ impl Ctrl {
             self.cqs.clear();
             self.sqs.insert(0, Sq { pages: vec![self.asq], contig: true, size: sqs, cqid: 0, head: 0, tail: 0, aborted_deleted: false, in_cmb: false });
             self.cqs.insert(0, Cq { pages: vec![self.acq], contig: true, size: cqs, tail: 0, head: 0, phase: true, ien: true, iv: 0, agg: 0 });
-            let d = if self.fault == ModelFault::RdyLate { 16 * TO_UNIT_CLKS } else { self.cfg.rdy_clks as u64 };
+            let d = match self.fault {
+                ModelFault::RdyLate => 16 * TO_UNIT_CLKS,
+                ModelFault::Rtd3rExceeded => 1000,
+                _ => self.cfg.rdy_clks as u64,
+            };
             self.rdy_at = Some((self.now + d, true));
         } else if oe && !ne {
             // Controller Reset (Base 2.1 3.7.2): queues deleted, features back to their defaults, RDY falls once ready to be re-enabled
@@ -809,7 +892,12 @@ impl Ctrl {
         }
         if cc::shn(v) != 0 && ne && cc::shn(old) == 0 && self.shst == 0 {
             self.shst = 1;
-            self.shn_at = Some(self.now + if self.fault == ModelFault::ShutdownLate { 16 * TO_UNIT_CLKS } else { self.cfg.shutdown_clks as u64 });
+            let d = match self.fault {
+                ModelFault::ShutdownLate => 16 * TO_UNIT_CLKS,
+                ModelFault::Rtd3eExceeded => 1000,
+                _ => self.cfg.shutdown_clks as u64,
+            };
+            self.shn_at = Some(self.now + d);
         }
     }
 
@@ -1289,8 +1377,8 @@ impl Ctrl {
             }
             aop::ASYNC_EVENT => {
                 let c = rc.borrow();
-                // AERL = 3: at most four outstanding (Figure 312)
-                if c.aers.len() >= 4 {
+                // AERL + 1 outstanding at most (Identify Controller AERL: 3, or 1 with the AerlLow defect)
+                if c.aers.len() > c.aerl() as usize {
                     (Status::AER_LIMIT, 0, None)
                 } else {
                     (Status::SUCCESS, 0, Some(()))

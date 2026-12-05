@@ -3,6 +3,13 @@
 
 use super::*;
 
+/// The controller identifier (defined here; 1 is outside FFF0h to FFFFh), the firmware revision of slot 1, the IEEE OUI placeholder
+/// (defined here: not a registered identifier) and RTD3R / RTD3E in microseconds (defined here).
+const CNTLID: u16 = 1;
+const FW_REV: &str = "1.0";
+const IEEE_OUI: [u8; 3] = [0x5e, 0xa3, 0xc4];
+const RTD3_US: u32 = 2;
+
 fn put_str(b: &mut [u8], off: usize, len: usize, s: &str) {
     for i in 0..len {
         b[off + i] = *s.as_bytes().get(i).unwrap_or(&b' ');
@@ -10,28 +17,53 @@ fn put_str(b: &mut [u8], off: usize, len: usize, s: &str) {
 }
 
 impl Ctrl {
-    /// Identify Controller (Base 2.1 Figure 312) with the NVM command set fields.
+    /// The Controller Identifier (CNTLID) this controller reports (FFFFh, a reserved identifier, with the `CntlidReserved` defect).
+    fn cntlid(&self) -> u16 {
+        if self.fault == ModelFault::CntlidReserved { 0xffff } else { CNTLID }
+    }
+
+    /// Identify Controller (Base 2.4 Figure 338) with the NVM command set fields: every field of the I/O controller column marked
+    /// mandatory, with the values the SV reference controller copies (docs/ref/nvme/audit-2x.md has the table).
     pub(super) fn identify_controller(&self) -> Vec<u8> {
+        let f = |x: ModelFault| self.fault == x;
         let mut b = vec![0u8; 4096];
-        b[0..2].copy_from_slice(&0x1d1du16.to_le_bytes());
-        b[2..4].copy_from_slice(&0x1d1du16.to_le_bytes());
-        put_str(&mut b, 4, 20, "CARC0001");
-        put_str(&mut b, 24, 40, "Carcilator NVMe model");
-        put_str(&mut b, 64, 8, "1.0");
+        b[0..2].copy_from_slice(&0x1d1du16.to_le_bytes()); // VID
+        b[2..4].copy_from_slice(&0x1d1du16.to_le_bytes()); // SSVID
+        put_str(&mut b, 4, 20, "CARC0001"); // SN
+        if f(ModelFault::SerialNotAscii) {
+            b[4 + 10] = 0x07;
+        }
+        put_str(&mut b, 24, 40, "Carcilator NVMe model"); // MN
+        put_str(&mut b, 64, 8, if f(ModelFault::FirmwareRevisionMismatch) { "1.1" } else { FW_REV }); // FR
         b[72] = 6; // RAB
+        if !f(ModelFault::OuiZero) {
+            b[73..76].copy_from_slice(&IEEE_OUI); // IEEE OUI (an unregistered placeholder, defined here)
+        }
         b[77] = self.cfg.mdts;
-        b[80..84].copy_from_slice(&0x0002_0100u32.to_le_bytes()); // VER 2.1.0
-        b[256..258].copy_from_slice(&0x0002u16.to_le_bytes()); // OACS: Format NVM
-        b[111] = if self.fault == ModelFault::CntrlTypeNotReported { 0 } else { 1 }; // CNTRLTYPE: I/O controller
+        b[78..80].copy_from_slice(&self.cntlid().to_le_bytes());
+        let ver = if f(ModelFault::IdentifyVersionDiffers) { 0x0002_0000 } else { self.vs() };
+        b[80..84].copy_from_slice(&ver.to_le_bytes()); // VER = VS
+        b[84..88].copy_from_slice(&RTD3_US.to_le_bytes()); // RTD3R: 2 us
+        b[88..92].copy_from_slice(&RTD3_US.to_le_bytes()); // RTD3E: 2 us
+        let oaes: u32 = if f(ModelFault::OaesNsanClear) { 0 } else { 1 << 8 } | if f(ModelFault::OaesReserved) { 1 << 28 } else { 0 };
+        b[92..96].copy_from_slice(&oaes.to_le_bytes()); // OAES: Attached Namespace Attribute Notices
+        let ctratt = if f(ModelFault::CtrattReserved) { 1u32 << 31 } else { 0 };
+        b[96..100].copy_from_slice(&ctratt.to_le_bytes()); // CTRATT: none
+        b[102] = if f(ModelFault::RpmbBpwpsUnspecified) { 0 } else { 1 }; // RPMBBPWPS: RPMB Boot Partition Write Protection not supported
+        b[111] = if f(ModelFault::CntrlTypeNotReported) { 0 } else { 1 }; // CNTRLTYPE: I/O controller
+        let oacs: u16 = if f(ModelFault::OacsFormatClear) { 0 } else { 0x0002 }; // OACS: Format NVM
+        b[256..258].copy_from_slice(&oacs.to_le_bytes());
         b[258] = 3; // ACL (0's based: four Abort commands)
-        b[259] = 3; // AERL (0's based: four outstanding AERs)
-        b[260] = 0x02; // FRMW: one firmware slot
-        b[261] = 0x04; // LPA: Get Log Page offset and extended number of dwords
+        b[259] = self.aerl(); // AERL (0's based: four outstanding AERs)
+        b[260] = if f(ModelFault::FrmwNoSlots) { 0 } else { 0x02 }; // FRMW: one firmware slot
+        b[261] = if f(ModelFault::LpaMlpsClear) { 0x06 } else { 0x26 }; // LPA: MLPS, CSES, Get Log Page offset and extended number of dwords
         b[262] = 63; // ELPE (0's based: 64 error log entries)
         b[263] = 0; // NPSS: one power state
+        b[264] = if f(ModelFault::AvsccReserved) { 0x80 } else { 0 }; // AVSCC
         b[266..268].copy_from_slice(&0x0157u16.to_le_bytes()); // WCTEMP
-        b[268..270].copy_from_slice(&0x0166u16.to_le_bytes()); // CCTEMP
-        if self.fault == ModelFault::IdentifyBadEntrySize {
+        let cctemp: u16 = if f(ModelFault::CctempBelowWctemp) { 0x0150 } else { 0x0166 };
+        b[268..270].copy_from_slice(&cctemp.to_le_bytes()); // CCTEMP
+        if f(ModelFault::IdentifyBadEntrySize) {
             b[512] = 0x76;
             b[513] = 0x55;
         } else {
@@ -40,9 +72,33 @@ impl Ctrl {
         }
         b[516..520].copy_from_slice(&self.cfg.nn.to_le_bytes());
         b[520..522].copy_from_slice(&0x000du16.to_le_bytes()); // ONCS: Compare, Dataset Management, Write Zeroes
-        b[525] = 1; // VWC present
+        b[524] = if f(ModelFault::FnaBroadcastWrong) { 0x08 } else { 0 }; // FNA: FNVMBS clear (Format NVM accepts NSID FFFFFFFFh)
+        b[525] = if f(ModelFault::VwcFlushBehaviorWrong) { 0x05 } else { 0x07 }; // VWC: FB = 11b (Flush accepts NSID FFFFFFFFh), VWCP = 1
         b[536..540].copy_from_slice(&(0x0001_0000u32 | 0x0004_0000 | 0x2).to_le_bytes()); // SGLS: dword aligned, bit bucket, length larger than data
-        put_str(&mut b, 768, 256, "nqn.2026-12.io.carc:nvme-model");
+        // SUBNQN: a NUL terminated string, the rest of the field NUL (the `NqnNotTerminated` defect pads with spaces)
+        let nqn = "nqn.2026-12.io.carc:nvme-model";
+        b[768..768 + nqn.len()].copy_from_slice(nqn.as_bytes());
+        if f(ModelFault::NqnNotTerminated) {
+            put_str(&mut b, 768, 256, nqn);
+        }
+        // PSD0 (Figure 340): MP 9.00 W (MXPS = 0: 0.01 W units), ENLAT = EXLAT = 1 us, everything else 0
+        b[2048..2050].copy_from_slice(&900u16.to_le_bytes());
+        b[2048 + 4..2048 + 8].copy_from_slice(&1u32.to_le_bytes());
+        b[2048 + 8..2048 + 12].copy_from_slice(&1u32.to_le_bytes());
+        if f(ModelFault::PsdRelativeOutOfRange) {
+            b[2048 + 13] = 1; // RRL (bits 108:104) = 1, not below the one power state
+        }
+        b
+    }
+
+    /// A Controller List (Base 2.4 4.6.1) of the controllers at or above `cntid`: this one (the `CntlidNotListed` defect lists 0).
+    fn controller_list(&self, cntid: u16) -> Vec<u8> {
+        let mut b = vec![0u8; 4096];
+        let id = if self.fault == ModelFault::CntlidNotListed { 0 } else { self.cntlid() };
+        if id >= cntid {
+            b[0..2].copy_from_slice(&1u16.to_le_bytes());
+            b[2..4].copy_from_slice(&id.to_le_bytes());
+        }
         b
     }
 
@@ -131,11 +187,7 @@ impl Ctrl {
                     }
                     c.active_ns_list(nsid)
                 }
-                0x12 | 0x13 => {
-                    let mut b = vec![0u8; 4096];
-                    b[0..2].copy_from_slice(&1u16.to_le_bytes());
-                    b
-                }
+                0x12 | 0x13 => c.controller_list((sqe.cdw10 >> 16) as u16),
                 _ => return Status::INVALID_FIELD,
             }
         };
@@ -218,7 +270,7 @@ impl Ctrl {
                 lid::FW_SLOT => {
                     let mut v = vec![0u8; 512];
                     v[0] = 1; // AFI: slot 1 active
-                    put_str(&mut v, 8, 8, "1.0");
+                    put_str(&mut v, 8, 8, FW_REV);
                     v
                 }
                 _ => return Status::INVALID_LOG_PAGE,

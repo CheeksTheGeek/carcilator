@@ -105,3 +105,25 @@ citation" is the Source the rule carried in round 1, in the numbering of Base 2.
 | NVME-V12 | QueueAlloc | 1.0e | 2.4 | Base 5.1.25.2.1, 5.2.1, 5.2.2 |  |
 | NVME-V13 | AerEventType | 1.0e | 2.4 | Base Figure 147 (Asynchronous Event Type) |  |
 | NVME-V14 | SmartCounters | 1.0e | 2.4 | Base Figure 206 (Host Read Commands, Host Write Commands) |  |
+| NVME-V25 | IdentifyStrings | 1.0e | 2.4 |  | ASCII strings: 20h to 7Eh (1.4.2 of 2.4) |
+| NVME-V26 | FirmwareRevisionMatch | 1.0e | 2.4 |  |  |
+| NVME-V27 | IdentifyVersion | 1.0e | 2.4 |  | Figure 338 (2.4): nonzero VER from revision 1.2 |
+| NVME-V28 | IeeeOui | 1.0e | 2.4 |  |  |
+| NVME-V29 | ControllerIdRange | 2.4 | 2.4 |  | Figure 27 of 2.4 |
+| NVME-V30 | ControllerLists | 1.2a | 2.4 |  | CNS 12h and 13h |
+| NVME-V31 | Rtd3Entry | 1.2a | 2.4 |  |  |
+| NVME-V32 | Rtd3Resume | 1.2a | 2.4 |  | the enable-to-ready part is defined here |
+| NVME-V33 | OaesDefined | 1.2a | 2.4 |  |  |
+| NVME-V34 | OptionalEventEnabled | 1.2a | 2.4 |  | Figure 338 (2.4): optional events are not sent before the host enables them |
+| NVME-V35 | CtrattDefined | 1.3d | 2.4 |  |  |
+| NVME-V36 | RpmbBpWriteProtection | 2.4 | 2.4 |  | Figure 338 (2.4): 00b only up to revision 2.0 |
+| NVME-V37 | LogPageAttributes | 1.0e | 2.4 |  |  |
+| NVME-V38 | FirmwareSlots | 1.0e | 2.4 |  |  |
+| NVME-V39 | CompositeTemperature | 1.2a | 2.4 |  | Figure 338 (2.4): nonzero from revision 1.2; the order of the two is defined here |
+| NVME-V40 | RecommendedLimits | 1.0e | 2.4 |  | a recommendation of the specification |
+| NVME-V41 | PowerStateDescriptor | 1.0e | 2.4 |  |  |
+| NVME-V42 | SubsystemNqn | 1.3d | 2.4 |  | Figure 338 (2.4): SUBNQN mandatory from revision 1.2.1 |
+| NVME-V43 | VolatileWriteCache | 1.0e | 2.4 |  | Figure 338 (2.4): FB 00b only up to revision 1.3, 01b reserved |
+| NVME-V44 | FormatAttributes | 1.0e | 2.4 |  |  |
+| NVME-V45 | IdentifyReserved | 1.0e | 2.4 |  | the reserved bits and bytes of Figure 338 (2.4) |
+| NVME-V46 | OacsFormat | 1.0e | 2.4 |  |  |

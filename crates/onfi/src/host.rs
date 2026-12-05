@@ -80,6 +80,9 @@ impl Knobs {
     pub fn get(&self, r: Rule) -> i64 {
         self.0.get(&r).copied().unwrap_or(0)
     }
+    pub fn has(&self, r: Rule) -> bool {
+        self.0.contains_key(&r)
+    }
     pub fn any(&self) -> bool {
         !self.0.is_empty()
     }
@@ -116,21 +119,23 @@ pub struct Host {
     pub(crate) addr_rise: Option<Ps>,
     pub(crate) last_kind: Option<Cycle>,
     wp_chg: Option<Ps>,
-    ce_fall_t: Option<Ps>,
-    ce_long: bool,
-    cle_fall: Option<Ps>,
-    ale_fall: Option<Ps>,
-    itc: Option<Ps>,
+    pub(crate) ce_fall_t: Option<Ps>,
+    pub(crate) last_in_edge: Option<Ps>,
+    pub(crate) dqs_low: bool,
+    pub(crate) ce_long: bool,
+    pub(crate) cle_fall: Option<Ps>,
+    pub(crate) ale_fall: Option<Ps>,
+    pub(crate) itc: Option<Ps>,
     ce_rise: Option<Ps>,
     pub t: Ps,
-    last_op: u8,
+    pub(crate) last_op: u8,
     /// Time of the last time the host released DQ
     pub sampled: Vec<u8>,
     q: Vec<(Ps, u64, Box<dyn FnOnce(&mut PinsIn)>)>,
     qn: u64,
 }
 
-fn pick(c: &[(i128, Rule)], k: &Knobs, floor: i128) -> (i128, Vec<Rule>) {
+pub(crate) fn pick(c: &[(i128, Rule)], k: &Knobs, floor: i128) -> (i128, Vec<Rule>) {
     // all candidates with their knob applied; forced = negative knob
     let vals: Vec<(i128, Rule)> = c.iter().map(|&(v, r)| (v + k.get(r) as i128, r)).collect();
     // a negative knob only bites when its constraint is the binding one (not already in the past)
@@ -170,6 +175,8 @@ impl Host {
             last_kind: None,
             wp_chg: None,
             ce_fall_t: None,
+            last_in_edge: None,
+            dqs_low: false,
             ce_long: false,
             cle_fall: None,
             ale_fall: None,
@@ -184,7 +191,7 @@ impl Host {
     }
 
     /// Queue a pin change; applied in time order before any later direct `sim.set` / `advance`.
-    fn put(&mut self, t: Ps, f: Box<dyn FnOnce(&mut PinsIn)>) {
+    pub(crate) fn put(&mut self, t: Ps, f: Box<dyn FnOnce(&mut PinsIn)>) {
         self.qn += 1;
         self.q.push((t, self.qn, f));
     }
@@ -211,13 +218,13 @@ impl Host {
         self.sim.advance(t);
     }
 
-    fn sset(&mut self, t: Ps, f: impl FnOnce(&mut PinsIn) + 'static) {
+    pub(crate) fn sset(&mut self, t: Ps, f: impl FnOnce(&mut PinsIn) + 'static) {
         self.flush_to(t);
         let t = t.max(self.sim.now);
         self.sim.set(t, f);
     }
 
-    fn sadv(&mut self, t: Ps) {
+    pub(crate) fn sadv(&mut self, t: Ps) {
         self.flush_to(t);
         self.sim.advance(t);
     }
@@ -247,7 +254,7 @@ impl Host {
         self.tim.min(n) as i128
     }
 
-    fn conf(&mut self, c: &[(i128, Rule)]) -> Ps {
+    pub(crate) fn conf(&mut self, c: &[(i128, Rule)]) -> Ps {
         let (v, s) = pick(c, &self.k, self.t.max(self.sim.now) as i128);
         self.shadow.extend(s);
         v.max(self.t as i128).max(self.sim.now as i128) as Ps
@@ -302,6 +309,8 @@ impl Host {
         let m = |n: &str| tim.min(n) as i128;
         let p = self.we_rise.map(|x| x as i128);
         let first = self.ce_pending;
+        let ddr = self.iface != Iface::Sdr;
+        let (n_cls, n_clh, n_als, n_alh, n_ds, n_dh) = if ddr { ("tCALS", "tCALH", "tCALS", "tCALH", "tCAS", "tCAH") } else { ("tCLS", "tCLH", "tALS", "tALH", "tDS", "tDH") };
         // WE_n fall
         let mut fc: Vec<(i128, Rule)> = Vec::new();
         if let Some(p) = p {
@@ -322,12 +331,15 @@ impl Host {
         if let (Cycle::Din, Some(Cycle::Addr), Some(a)) = (kind, self.last_kind, self.addr_rise) {
             fc.push((a as i128 + m("tADL"), Rule::Tadl));
         }
+        if let (Cycle::Cmd, Some(e)) = (kind, self.last_in_edge) {
+            fc.push((e as i128 + m("tWPSTH"), Rule::Twpsth));
+        }
         // setup of the control levels before the rise, placed backwards: ensure the fall is late enough that CE_n fall (tCS) fits
         let ce_fall_floor = self.ce_rise.map(|c| c as i128 + m("tCEH") + self.k.get(Rule::Tceh) as i128).unwrap_or(0);
         let f0 = self.conf(&fc);
         // rise
         let long_ce = first && self.ce_rise.is_some_and(|c| self.t > c + 1_000_000);
-        let (tcs, kcs) = if long_ce && matches!(kind, Cycle::Din) { (m("tCS3"), self.k.get(Rule::Tcs3) as i128) } else { (m("tCS"), self.k.get(Rule::Tcs) as i128) };
+        let (tcs, kcs) = if long_ce && matches!(kind, Cycle::Din) && !ddr { (m("tCS3"), self.k.get(Rule::Tcs3) as i128) } else { (m("tCS"), self.k.get(Rule::Tcs) as i128) };
         let mut rc: Vec<(i128, Rule)> = vec![(f0 as i128 + m("tWP"), Rule::Twp)];
         if let Some(p) = p {
             rc.push((p + m("tWC"), Rule::Twc));
@@ -358,12 +370,22 @@ impl Host {
                 f = f.max(r - m("tWP"));
             }
         }
+        // the control / data setups are placed backwards from the rise: leave room for the longest one after the current time
+        let setup_max = m(n_cls).max(m(n_als)).max(m(n_ds));
+        let (mut r, mut f) = (r, f);
+        let floor_t = self.sim.now as i128;
+        if !self.k.any() || kcs == 0 {
+            if r - setup_max < floor_t {
+                r = floor_t + setup_max;
+                f = f.max(r - m("tWP"));
+            }
+        }
         let f = f.max(self.t as i128).max(self.sim.now as i128) as Ps;
         let r = r.max(f as i128 + 1) as Ps;
         // setup edges before the rise
-        let tcls = m("tCLS") + self.k.get(Rule::Tcls) as i128;
-        let tals = m("tALS") + self.k.get(Rule::Tals) as i128;
-        let tds = m("tDS") + self.k.get(Rule::Tds) as i128;
+        let tcls = m(n_cls) + self.k.get(Rule::Tcls) as i128;
+        let tals = m(n_als) + self.k.get(Rule::Tals) as i128;
+        let tds = m(n_ds) + self.k.get(Rule::Tds) as i128;
         let (cle, ale) = match kind {
             Cycle::Cmd => (true, false),
             Cycle::Addr => (false, true),
@@ -379,8 +401,15 @@ impl Host {
         }
         let ts = |x: i128| x.max(0) as Ps;
         // CLE / ALE: raised tCLS / tALS before the rise; (for data cycles they were already low since the previous hold ended)
+        let mut cle_rise_t = ts(r as i128 - tcls);
+        if let (true, Some(e)) = (cle, self.last_in_edge) {
+            // burst exit: CLE rises tWPST after the last DQS edge (a knob moves exactly this gap)
+            if self.k.has(Rule::Twpst) {
+                cle_rise_t = ts(e as i128 + m("tWPST") + self.k.get(Rule::Twpst) as i128);
+            }
+        }
         if cle {
-            ev.push((ts(r as i128 - tcls), Box::new(|p| p.cle = true)));
+            ev.push((cle_rise_t, Box::new(|p| p.cle = true)));
         }
         if ale {
             ev.push((ts(r as i128 - tals), Box::new(|p| p.ale = true)));
@@ -398,9 +427,9 @@ impl Host {
         })));
         ev.push((r, Box::new(|p| p.we_n = true)));
         // holds
-        let hcle = r as i128 + m("tCLH") + self.k.get(Rule::Tclh) as i128;
-        let hale = r as i128 + m("tALH") + self.k.get(Rule::Talh) as i128;
-        let hdq = r as i128 + m("tDH") + self.k.get(Rule::Tdh) as i128;
+        let hcle = r as i128 + m(n_clh) + self.k.get(Rule::Tclh) as i128;
+        let hale = r as i128 + m(n_alh) + self.k.get(Rule::Talh) as i128;
+        let hdq = r as i128 + m(n_dh) + self.k.get(Rule::Tdh) as i128;
         if cle {
             ev.push((ts(hcle), Box::new(|p| p.cle = false)));
             self.cle_fall = Some(ts(hcle));
@@ -410,6 +439,14 @@ impl Host {
             self.ale_fall = Some(ts(hale));
         }
         ev.push((ts(hdq), Box::new(|p| p.dq_x = 0xFF)));
+        if self.dqs_low {
+            // DQS returns high before the idle state: tDBS before the CLE / ALE fall
+            let hl = if cle { hcle } else { hale };
+            let td = m("tDBS") + self.k.get(Rule::Tdbs) as i128;
+            ev.push((ts(hl - td), Box::new(|p| p.dqs = true)));
+            self.dqs_low = false;
+            self.last_in_edge = None;
+        }
         // DQ stays driven (with the value) until the hold; then it floats until the next cycle drives it again
         ev.sort_by_key(|e| e.0);
         let end = ev.last().map(|e| e.0).unwrap_or(r);
@@ -448,11 +485,12 @@ impl Host {
     }
 
     /// Release DQ (before the target drives it) at the earliest legal moment.
-    fn release_dq(&mut self) {
+    pub(crate) fn release_dq(&mut self) {
         if self.no_release {
             return;
         }
-        let t = self.t.max(self.we_rise.unwrap_or(0) + self.tim.min("tDH")).max(self.sim.now);
+        let dh = if self.iface == Iface::Sdr { "tDH" } else { "tCAH" };
+        let t = self.t.max(self.we_rise.unwrap_or(0) + self.tim.min(dh)).max(self.sim.now);
         self.sset(t, |p| {
             p.host_dq_oe = false;
             p.dq_x = 0xFF;
@@ -473,6 +511,9 @@ impl Host {
 
     /// Read `n` bytes. The caller has issued the command / address cycles; this waits tWHR / tRR as needed.
     pub fn dout(&mut self, n: usize) -> Vec<u8> {
+        if self.iface != Iface::Sdr {
+            return self.dout_ddr2(n);
+        }
         self.release_dq();
         let tim = self.tim.clone();
         let m = |s: &str| tim.min(s) as i128;
@@ -595,6 +636,7 @@ impl Host {
         self.tim = Timing::new(iface, mode);
         self.itc = None;
         self.ce_low_now();
+        self.enter_ddr(iface);
     }
 
     /// Set Features without the busy wait (the next cycle is placed by the caller).
@@ -607,6 +649,18 @@ impl Host {
         if fa == 0x01 {
             self.itc = self.we_rise;
         }
+    }
+
+    /// Reset FFh issued with SDR timing mode 0 (Section 4.5.1): the host drops to the SDR interface first.
+    pub fn reset_to_sdr(&mut self) {
+        self.iface = Iface::Sdr;
+        self.mode = 0;
+        self.tim = Timing::new(Iface::Sdr, 0);
+        self.cmd(0xFF);
+        self.wait_ready();
+        self.ce_high();
+        self.idle(2_000_000);
+        self.ce_low_now();
     }
 
     pub fn get_features(&mut self, fa: u8) -> Vec<u8> {

@@ -55,6 +55,17 @@ rule_enum! {
         Tclr => ("ONFI-S14", "ONFI 5.2 Table 4-72/4-73 (tCLR)", "RE_n falls less than tCLR after CLE fell"),
         Tcr => ("ONFI-S15", "ONFI 5.2 Table 4-72/4-73 (tCR)", "RE_n falls less than tCR after CE_n fell"),
         Tcr2 => ("ONFI-S16", "ONFI 5.2 Table 4-72/4-73 (tCR2, Read ID: 150 ns)", "RE_n falls less than tCR2 after CE_n fell when CE_n had been high longer than 1 us"),
+        Tdsc => ("ONFI-D1", "ONFI 5.2 Table 4-77 (tDSC(abs))", "DQS rising-to-rising period below tDSC(abs) during a data input burst"),
+        Tdqsh => ("ONFI-D2", "ONFI 5.2 Table 4-77 (tDQSH(abs))", "DQS high pulse below tDQSH(abs) during a data input burst"),
+        Tdqsl => ("ONFI-D3", "ONFI 5.2 Table 4-77 (tDQSL(abs))", "DQS low pulse below tDQSL(abs) during a data input burst"),
+        TdsDq => ("ONFI-D4", "ONFI 5.2 Table 4-77 (tDS_relaxed / tDS)", "DQ setup before a DQS edge below tDS (data input burst)"),
+        TdhDq => ("ONFI-D5", "ONFI 5.2 Table 4-77 (tDH_relaxed / tDH)", "DQ hold after a DQS edge below tDH (data input burst)"),
+        Twpre => ("ONFI-D6", "ONFI 5.2 Section 4.18.4 (tWPRE); 15 ns from ONFI 4.2 Table 4-78 (absent from the 5.2 table print), defined here", "DQS write preamble (low before the first rising edge) below tWPRE"),
+        Twpst => ("ONFI-D7", "ONFI 5.2 Table 4-75 (tWPST)", "DQS held low less than tWPST after the last data edge before the burst ends"),
+        Twpsth => ("ONFI-D8", "ONFI 5.2 Table 4-75 (tWPSTH), Table 4-70 note 3", "a confirm command's WE_n falls less than tWPSTH after the last DQS edge of a data input burst"),
+        Tdbs => ("ONFI-D9", "ONFI 5.2 Table 4-70 (tDBS)", "DQS and RE_n not high tDBS before CLE, ALE and CE_n all low at the start of a data burst"),
+        Tdqsd => ("ONFI-V8", "ONFI 5.2 Table 4-79 (tDQSD)", "the target drives DQS outside tDQSD (min..max) after RE_n fell"),
+        Tdqsre => ("ONFI-V9", "ONFI 5.2 Table 4-79 (tDQSRE)", "a DQS edge of the target is outside tDQSRE (min..max) after its RE_n edge"),
     }
 }
 
@@ -83,6 +94,8 @@ pub(crate) enum Dl {
     Rea(Ps),
     Rhz,
     Chz,
+    Dqsd(Ps),
+    Dqsre(Ps),
 }
 
 #[derive(Default, Clone, Debug)]
@@ -133,6 +146,7 @@ pub struct Checker {
     pub(crate) ce_high_long: bool,
     pub(crate) ddr: crate::checker_ddr::DdrChk,
     off: Option<Rule>,
+    pub(crate) rst_tweak: i64,
 }
 
 impl Checker {
@@ -141,6 +155,7 @@ impl Checker {
         if let Some(p) = cfg.host_period {
             tim = tim.at_period(p);
         }
+        #[allow(unused_mut)]
         let mut c = Checker {
             cfg,
             tim,
@@ -160,6 +175,7 @@ impl Checker {
             ce_high_long: false,
             ddr: Default::default(),
             off: None,
+            rst_tweak: 0,
         };
         #[cfg(feature = "mutation")]
         c.apply_mutation();
@@ -173,6 +189,12 @@ impl Checker {
             let p: Vec<&str> = m.split(':').collect();
             if p.len() == 3 && p[0] == "off" {
                 self.off = Rule::ALL.iter().copied().find(|r| r.id() == p[1]);
+            } else if p.len() == 3 && p[0] == "tCCS" {
+                // the vendor tCCS of the checker configuration (a limit "defined here")
+                let d: i64 = p[2].parse().unwrap_or(0);
+                self.cfg.tccs = (self.cfg.tccs as i64 + d) as u64;
+            } else if p.len() == 3 && p[0] == "tRST" {
+                self.rst_tweak = p[2].parse().unwrap_or(0);
             } else if p.len() == 3 {
                 let name: &'static str = Box::leak(p[0].to_string().into_boxed_str());
                 self.tim.tweak = Some((name, p[1] == "max", p[2].parse().unwrap_or(0)));
@@ -378,6 +400,7 @@ impl Checker {
                     self.report(Rule::Trhz, t, "DQ still driven after tRHZ".into());
                 }
             }
+            Dl::Dqsd(_) | Dl::Dqsre(_) => self.ddr_deadline(t, d, o),
             Dl::Chz => {
                 if p.ce_n && o.dq_oe && self.s.ce_rise == Some(at - self.tim.max("tCHZ")) {
                     self.report(Rule::Tchz, t, "DQ still driven after tCHZ".into());
@@ -416,7 +439,7 @@ impl Checker {
                         // tRST by the operation that was running (measured from the latest legal R/B_n fall: defined here)
                         if let Some(c) = self.busy_class {
                             let m = crate::spec::trst_max(self.cfg.iface, self.cfg.mode)[c];
-                            self.arm(t + self.tim.max("tWB") + m, Dl::Rst(t));
+                            self.arm((t + self.tim.max("tWB") + m).saturating_add_signed(self.rst_tweak), Dl::Rst(t));
                         }
                         self.pending = if v == 0xFF && self.cfg.iface != Iface::NvDdr3 { Some((Iface::Sdr, 0)) } else { self.pending };
                         // the class of the interrupted operation stays in rst_class
@@ -469,15 +492,13 @@ impl Checker {
     }
 
     fn hold_checks(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, dq_changed: bool) {
-        if self.cfg.iface != Iface::Sdr {
-            return self.ddr_hold(t, q, p, dq_changed);
-        }
+        let ddr = self.cfg.iface != Iface::Sdr;
         let we = self.s.we_rise;
         if q.cle != p.cle {
-            self.chk_min(Rule::Tclh, "tCLH", t, we, "CLE hold");
+            self.chk_min(Rule::Tclh, if ddr { "tCALH" } else { "tCLH" }, t, we, "CLE hold");
         }
         if q.ale != p.ale {
-            self.chk_min(Rule::Talh, "tALH", t, we, "ALE hold");
+            self.chk_min(Rule::Talh, if ddr { "tCALH" } else { "tALH" }, t, we, "ALE hold");
         }
         if !q.ce_n && p.ce_n {
             self.chk_min(Rule::Tch, "tCH", t, we, "CE_n hold");
@@ -486,11 +507,17 @@ impl Checker {
             self.arm(t + d, Dl::Chz);
         }
         if dq_changed {
-            self.chk_min(Rule::Tdh, "tDH", t, we, "DQ hold");
+            self.chk_min(Rule::Tdh, if ddr { "tCAH" } else { "tDH" }, t, we, "DQ hold");
+        }
+        if ddr {
+            self.ddr_hold(t, q, p, dq_changed);
         }
     }
 
-    fn sdr_edges(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, _qo: &PinsOut, o: &PinsOut) {
+    pub(crate) fn we_edges(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, o: &PinsOut) {
+        let ddr = self.cfg.iface != Iface::Sdr;
+        let (n_cls, n_clh, n_als, n_alh, n_ds) = if ddr { ("tCALS", "tCALH", "tCALS", "tCALH", "tCAS") } else { ("tCLS", "tCLH", "tALS", "tALH", "tDS") };
+        let _ = (n_clh, n_alh);
         let sel = !p.ce_n;
         if q.we_n && !p.we_n {
             // WE_n falls: a cycle starts
@@ -514,7 +541,7 @@ impl Checker {
                 Some(Cyc::Cmd)
             } else if p.ale && !p.cle {
                 Some(Cyc::Addr)
-            } else if !p.ale && !p.cle {
+            } else if !p.ale && !p.cle && !ddr {
                 Some(Cyc::Din)
             } else {
                 None
@@ -522,23 +549,23 @@ impl Checker {
             self.chk_min(Rule::Twp, "tWP", t, self.s.we_fall, "WE_n low pulse");
             self.chk_min(Rule::Tcs, "tCS", t, self.s.ce_fall, "CE_n setup");
             self.chk_min(Rule::Twc, "tWC", t, self.s.we_rise.filter(|&r| self.s.ce_rise.is_none_or(|c| c < r)), "WE_n cycle");
-            self.chk_min(Rule::Tds, "tDS", t, self.s.dq_chg, "DQ setup");
+            self.chk_min(Rule::Tds, n_ds, t, self.s.dq_chg, "DQ setup");
             match kind {
                 Some(Cyc::Cmd) => {
-                    self.chk_min(Rule::Tcls, "tCLS", t, self.s.cle_rise, "CLE setup");
+                    self.chk_min(Rule::Tcls, n_cls, t, self.s.cle_rise, "CLE setup");
                     if p.dq_x != 0 {
                         self.report(Rule::DqX, t, "DQ unknown at a command latch".into());
                     }
                 }
                 Some(Cyc::Addr) => {
-                    self.chk_min(Rule::Tals, "tALS", t, self.s.ale_rise, "ALE setup");
+                    self.chk_min(Rule::Tals, n_als, t, self.s.ale_rise, "ALE setup");
                     if p.dq_x != 0 {
                         self.report(Rule::DqX, t, "DQ unknown at an address latch".into());
                     }
                 }
                 Some(Cyc::Din) => {
-                    self.chk_min(Rule::Tcls, "tCLS", t, self.s.cle_fall, "CLE low setup");
-                    self.chk_min(Rule::Tals, "tALS", t, self.s.ale_fall, "ALE low setup");
+                    self.chk_min(Rule::Tcls, n_cls, t, self.s.cle_fall, "CLE low setup");
+                    self.chk_min(Rule::Tals, n_als, t, self.s.ale_fall, "ALE low setup");
                     if self.ce_high_long {
                         self.chk_min(Rule::Tcs3, "tCS3", t, self.s.ce_fall, "CE_n setup (data input)");
                     }
@@ -560,10 +587,11 @@ impl Checker {
             }
             self.s.we_rise = Some(t);
         }
-        if q.re_n && !p.re_n && sel {
-            self.chk_min(Rule::Trc, "tRC", t, self.s.re_fall, "RE_n cycle");
-            self.chk_min(Rule::Treh, "tREH", t, self.s.re_rise, "RE_n high time");
-            self.chk_min(Rule::Tclr, "tCLR", t, self.s.cle_fall, "CLE to RE_n");
+    }
+
+    /// Checks of the first RE_n fall of a data output sequence (shared by every interface).
+    pub(crate) fn re_start_checks(&mut self, t: Ps) {
+        self.chk_min(Rule::Tclr, "tCLR", t, self.s.cle_fall, "CLE to RE_n");
             self.chk_min(Rule::Tar, "tAR", t, self.s.ale_fall, "ALE to RE_n");
             let rid = self.last_op == 0x90;
             if self.ce_high_long {
@@ -583,6 +611,15 @@ impl Checker {
                 }
                 _ => {}
             }
+    }
+
+    fn sdr_edges(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, _qo: &PinsOut, o: &PinsOut) {
+        let sel = !p.ce_n;
+        self.we_edges(t, q, p, o);
+        if q.re_n && !p.re_n && sel {
+            self.chk_min(Rule::Trc, "tRC", t, self.s.re_fall, "RE_n cycle");
+            self.chk_min(Rule::Treh, "tREH", t, self.s.re_rise, "RE_n high time");
+            self.re_start_checks(t);
             self.s.re_fall = Some(t);
             self.arm(t + self.tim.max("tREA"), Dl::Rea(t));
             self.dq_valid_since_fall = false;

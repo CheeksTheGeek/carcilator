@@ -7,14 +7,19 @@
 //!
 //! Scope and every "defined here" decision: `crates/onfi/README.md`. NV-LPDDR4 is not modelled.
 
+#![allow(clippy::collapsible_if, clippy::collapsible_match, clippy::type_complexity, clippy::unnecessary_to_owned, clippy::identity_op, clippy::if_same_then_else, clippy::double_comparisons, clippy::manual_is_multiple_of)]
+
 pub mod cfg;
 pub mod checker_ddr;
+pub mod checker_nvddr;
 pub mod ddr;
 pub mod nand;
+pub mod nvddr;
 pub mod checker;
 pub mod device;
 pub mod generated;
 pub mod host;
+pub mod host_ddr;
 pub mod pins;
 pub mod rules;
 pub mod spec;

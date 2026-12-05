@@ -18,6 +18,7 @@ pub(crate) enum Ev {
     Oe(bool, u32),
     Dqs(bool, bool),
     DqsOe(bool, u32),
+    Rel(u64),
 }
 
 pub struct Device {
@@ -89,6 +90,13 @@ impl Device {
                         self.out.dqs = v;
                         self.out.dqs_x = x;
                     }
+                    Ev::Rel(k) => {
+                        if k == self.dd.rel_token {
+                            self.out.dq_oe = false;
+                            self.out.dqs_oe = false;
+                            self.dd.dout = 0;
+                        }
+                    }
                     Ev::DqsOe(o, g) => {
                         if g == self.gen_ {
                             self.out.dqs_oe = o;
@@ -115,20 +123,12 @@ impl Device {
         self.out
     }
 
-    pub(crate) fn out_mut(&mut self) -> &mut PinsOut {
-        &mut self.out
-    }
-
     pub(crate) fn prev(&self) -> PinsIn {
         self.prev
     }
 
     pub(crate) fn bump(&mut self) -> u32 {
         self.gen_ += 1;
-        self.gen_
-    }
-
-    pub(crate) fn generation(&self) -> u32 {
         self.gen_
     }
 
@@ -143,6 +143,12 @@ impl Device {
 
     pub(crate) fn push_dqs(&mut self, t: Ps, v: bool, x: bool) {
         self.push(t, Ev::Dqs(v, x));
+    }
+
+    pub(crate) fn push_rel(&mut self, t: Ps) {
+        self.dd.rel_token += 1;
+        let k = self.dd.rel_token;
+        self.push(t, Ev::Rel(k));
     }
 
     pub(crate) fn push_dqs_oe(&mut self, t: Ps, o: bool) {

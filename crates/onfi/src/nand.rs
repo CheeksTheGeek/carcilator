@@ -587,6 +587,16 @@ impl Nand {
         matches!(self.st, St::ProgData | St::FeatData(_))
     }
 
+    /// Set Features data phase (each byte is sent twice in the DDR interfaces).
+    pub fn in_feat_data(&self) -> bool {
+        matches!(self.st, St::FeatData(_))
+    }
+
+    /// Does the current data output repeat every byte twice in the DDR interfaces (Read ID, Read Status, Get Features)?
+    pub fn out_dup(&self) -> bool {
+        matches!(self.out, Out::Id | Out::Status | Out::Feat)
+    }
+
     pub fn out_active(&self) -> bool {
         self.out != Out::None || matches!(self.st, St::ReadAddr(5))
     }

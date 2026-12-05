@@ -49,6 +49,8 @@ def parse(lines, iface, rows, rejects, modes):
             rejects.append((iface, 'NOVALUE ' + l.strip()))
             continue
         name = re.sub(r'\)\s*\d$', ')', ' '.join(t[:i]))
+        if name.startswith('tJIT'):
+            name = name.replace(' (', '(')
         vals = t[i:]
         unit = vals[-1] if vals[-1] in UNITS or vals[-1] in REL else None
         if unit is None:

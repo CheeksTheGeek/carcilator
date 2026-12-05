@@ -77,6 +77,10 @@ pub enum DevFault {
     TrstLate,
     /// DQ goes unknown before tRLOH(min) elapsed since RE_n fell (SDR) / the data changes tRHOH(min) - 1 ps after RE_n rises.
     TrlohEarly,
+    /// DQS driven tDQSD(max) + 1 ps after RE_n falls (NV-DDR2/3).
+    TdqsdLate,
+    /// DQS edge tDQSRE(max) + 1 ps after its RE_n edge (NV-DDR2/3).
+    TdqsreLate,
     /// The device drives a wrong status bit pattern (functional fault for scoreboards): SR[6] stays high during busy.
     RdyStuck,
 }

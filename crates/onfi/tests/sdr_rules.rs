@@ -272,6 +272,8 @@ pub fn cases() -> Vec<Case> {
         f(Rule::TwbDev, DevFault::TwbLate, twb, "tWB", 0),
         f(Rule::Tfeat, DevFault::TfeatLate, feat, "tFEAT", 0),
         f(Rule::Trst, DevFault::TrstLate, rst_prog, "tRST", 0),
+        f(Rule::Trst, DevFault::TrstLate, rst_read, "tRST", 0),
+        f(Rule::Trst, DevFault::TrstLate, rst_erase, "tRST", 0),
         f(Rule::Trea, DevFault::TreaLate, read_id, "tREA", 0),
         f(Rule::Trhz, DevFault::TrhzLate, rhz, "tRHZ", 0),
         f(Rule::Tchz, DevFault::TchzLate, read_id, "tCHZ", 0),

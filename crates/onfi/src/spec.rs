@@ -71,6 +71,8 @@ pub fn trst_max(iface: Iface, mode: u32) -> [Ps; 3] {
 
 /// Manual rows the table parser cannot read (`docs/ref/onfi/timing.toml` `rejects`).
 const MANUAL: &[(&str, &str, (i64, Unit), Option<(i64, Unit)>)] = &[
+    // tWPRE of NV-DDR2/3 without ODT: 15 ns in ONFI 4.2 Table 4-78 and earlier; the ONFI 5.2 table print has only tWPRE2 (defined here)
+    ("ddr2k", "tWPRE", (15_000, Unit::Ps), None),
     // NV-DDR Table 4-74 note 4: tDQSH / tDQSL 0.4 .. 0.6 tCK (the unit column prints "tCK or 4 tDSC")
     ("nvddr", "tDQSH", (400_000, Unit::Tck), Some((600_000, Unit::Tck))),
     ("nvddr", "tDQSL", (400_000, Unit::Tck), Some((600_000, Unit::Tck))),
@@ -107,9 +109,9 @@ impl Timing {
             crate::generated::ROWS.iter().find(|r| tabs.contains(&r.iface) && (r.mode == mode as i32 || r.mode == -1) && r.name == name)
         };
         let period: Ps = match iface {
-            Iface::Sdr => find("tRC").and_then(|r| r.min).map(|c| (c.0 / 1000) as Ps).expect("tRC"),
+            Iface::Sdr => find("tRC").and_then(|r| r.min).map(|c| c.0 as Ps).expect("tRC"),
             Iface::NvDdr => NVDDR_TCK_PS[mode as usize],
-            _ => find("tRC(avg) or tRC").and_then(|r| r.min).map(|c| (c.0 / 1000) as Ps).expect("tRC(avg)"),
+            _ => find("tRC(avg) or tRC").and_then(|r| r.min).map(|c| c.0 as Ps).expect("tRC(avg)"),
         };
         let mut map = BTreeMap::new();
         for r in crate::generated::ROWS.iter().filter(|r| tabs.contains(&r.iface) && (r.mode == mode as i32 || r.mode == -1)) {
@@ -150,6 +152,26 @@ impl Timing {
         self.map.get(name).and_then(|v| v.1).map(|c| to_fs(c, self.period) + self.tw(name, true) * 1000)
     }
 
+    /// tDSC(abs) minimum: tDSC(avg) min + tJITper(DQS) min (Table 4-77), fs.
+    pub fn tdsc_abs_min_fs(&self) -> Fs {
+        self.min_fs("tDSC(avg) or tDSC").unwrap_or(0) + self.min_fs("tJITper(DQS)").unwrap_or(0)
+    }
+
+    /// tRC(abs) minimum: tRC(avg) min + tJITper(RE_n) min (Table 4-79), fs.
+    pub fn trc_abs_min_fs(&self) -> Fs {
+        self.min_fs("tRC(avg) or tRC").unwrap_or(0) + self.min_fs("tJITper(RE_n)").unwrap_or(0)
+    }
+
+    /// Name of the DQ setup / hold limit of the data input burst for this mode: the relaxed value where the table gives two, the
+    /// single value otherwise; None where the table gives none (modes 13-22: only the training window).
+    pub fn ds_name(&self) -> Option<&'static str> {
+        ["tDS_relaxed (no training)", "tDS_relaxed", "tDS (no training)"].into_iter().find(|n| self.has_min(n))
+    }
+
+    pub fn dh_name(&self) -> Option<&'static str> {
+        ["tDH_relaxed (no training)", "tDH_relaxed", "tDH (no training)"].into_iter().find(|n| self.has_min(n))
+    }
+
     /// Minimum rounded UP to whole ps (the smallest legal gap in a ps simulation).
     pub fn min(&self, name: &str) -> Ps {
         let v = self.min_fs(name).unwrap_or_else(|| panic!("{:?} mode {}: no minimum for {name}", self.iface, self.mode));
@@ -184,4 +206,15 @@ impl Timing {
             None => false,
         }
     }
+}
+
+/// Does any (interface, mode) of the tables give `name` a minimum (`max` = false) or a maximum? (the mutation driver skips the
+/// sides a limit does not have: such a mutant changes nothing)
+pub fn limit_exists(name: &str, max: bool) -> bool {
+    [(Iface::Sdr, 6u32), (Iface::NvDdr, 6), (Iface::NvDdr2, 11), (Iface::NvDdr3, 23)].iter().any(|&(i, n)| {
+        (0..n).any(|m| {
+            let t = Timing::new(i, m);
+            if max { t.has_max(name) } else { t.has_min(name) }
+        })
+    })
 }

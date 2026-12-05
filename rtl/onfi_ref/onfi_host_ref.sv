@@ -253,7 +253,7 @@ module onfi_host #(
   // wait for R/B_n high; the target is allowed tWB to drop it, so look only after that
   task automatic wait_ready();
     longint t;
-    t = mx($time, t_confirm + lim(I_WB, m) + 1000);
+    t = mx($time, t_confirm + lim(I_WB, m) + 20000);
     run_to(t);
     if (rb_n !== 1'b1) @(posedge rb_n);
     t_rb_rise = $time;
@@ -358,6 +358,7 @@ module onfi_host #(
     addr(8'h01);
     din(nm[7:0]); din(8'h00); din(8'h00); din(8'h00);
     t_itc = t_we_rise;
+    if (fault == 22) cmd(8'h70);
     wait_ready();
     ce_high();
     idle(2000000);
@@ -438,7 +439,7 @@ module onfi_host #(
       select_mode(MODE);
     end
     if (fault == 21) begin
-      wp_n = 1'b0; t_wp = $time; idle(1000); wp_n = 1'b1; t_wp = $time; cmd(8'h70); dout(1);
+      idle(400000); wp_n = 1'b0; t_wp = $time; idle(1000); wp_n = 1'b1; t_wp = $time; cmd(8'h70); dout(1);
     end
     for (it = 0; it < N; it = it + 1) begin
       blk = rnd(0) % 16;
@@ -453,7 +454,7 @@ module onfi_host #(
       dout(len - 1 > 0 ? len - 1 : 1);
       for (k = 0; k < len - 1; k = k + 1) chk(rbuf[k], mirror[((blk * 8 + pg) * 528) + col + 1 + k], 400);
       if (it % 2 == 1) begin
-        ce_high(); idle(100000); ce_low();
+        ce_high(); if (fault != 11) idle(300000); ce_low();
       end
     end
     ce_high();

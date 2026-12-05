@@ -1224,3 +1224,58 @@ fn the_holder_skipped_by_a_missing_snoop_is_either_of_two() {
     assert!(informative >= 12, "{informative} seeds with a two-holder fault");
     assert!(low > 0 && high > 0, "victim was the lower-numbered holder {low} times and the higher one {high} times");
 }
+
+// =================================================================================================================================
+// shutdown in the middle of traffic; idle detection
+// =================================================================================================================================
+
+/// The link-return sequence at shutdown (E.b 14.2.2): every flit that is still in flight when the transmitters are told to deactivate is consumed, its
+/// credit is returned, and every credit goes back with a link flit, so the checker sees no credit leak (LNK-6) however busy the links were.
+#[test]
+fn a_shutdown_in_the_middle_of_traffic_still_returns_every_credit() {
+    for seed in 0..12u64 {
+        let mut c = ChiSysCfg::new(3, true, 3, 900 + seed);
+        c.issue_pct = 80;
+        let mut s = ChiSystem::new(c);
+        s.activate_internal();
+        for _ in 0..(150 + 17 * seed) {
+            s.step();
+        }
+        s.deactivate_internal();
+        s.ck.finish();
+        assert!(!s.ck.fired(Rule::CreditLeak), "seed {seed}: {:?}", s.ck.violations.iter().filter(|v| v.to_string().contains("LNK")).take(3).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert!(s.errors.is_empty(), "{:?}", s.errors);
+    }
+}
+
+/// `quiet()` (idle) means nothing more will happen on its own: once the system is quiesced and reports quiet it stays silent (no flit, no operation).
+#[test]
+fn a_quiet_system_stays_quiet() {
+    let mut quiet_seen = 0;
+    for seed in 0..40u64 {
+        let mut c = ChiSysCfg::new(2 + (seed % 3) as usize, seed % 2 == 0, 2 + (seed % 4) as usize, 3000 + seed);
+        c.issue_pct = 20 + (seed % 5) as u32 * 20;
+        c.retry_pct = (seed % 3) as u32 * 6;
+        let mut s = ChiSystem::new(c);
+        s.activate_internal();
+        for _ in 0..(100 + 29 * seed) {
+            s.step();
+        }
+        s.set_quiesce(true);
+        for _ in 0..4000 {
+            if s.quiet() {
+                break;
+            }
+            s.step();
+        }
+        assert!(s.quiet(), "seed {seed}: never went quiet");
+        quiet_seen += 1;
+        let (flits, ops) = (s.stats.flits, s.stats.ops);
+        for _ in 0..60 {
+            assert!(s.quiet());
+            s.step();
+        }
+        assert_eq!((s.stats.flits, s.stats.ops), (flits, ops), "seed {seed}: activity after quiet()");
+    }
+    assert_eq!(quiet_seen, 40);
+}

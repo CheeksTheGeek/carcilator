@@ -220,13 +220,13 @@ pub struct SwCfgFaults {
     pub mem_forward_miss: bool,
     /// Prefetchable window: the forwarded port is the next one (CXL-SW7).
     pub pf_wrong_port: bool,
-    /// Prefetchable window: the limit is exclusive (the last address of the window is not forwarded) (CXL-SW7).
+    /// Prefetchable window: Address[19:0] of the limit decode as 00000h, not F FFFFh (CXL-SW7).
     pub pf_limit_exclusive: bool,
     /// Prefetchable window: the upper 32 bits of the address are not decoded, so a request above 4 GB aliases onto a window below (CXL-SW6, a request forwarded that nothing claims).
     pub pf_ignore_upper: bool,
     /// I/O window: the next port (CXL-SW8).
     pub io_wrong_port: bool,
-    /// I/O window: the limit is exclusive (CXL-SW8).
+    /// I/O window: Address[11:0] of the limit decode as 000h, not FFFh (CXL-SW8).
     pub io_limit_exclusive: bool,
     /// An I/O request that no window claims goes to port 0 (CXL-SW9).
     pub io_forward_miss: bool,
@@ -303,8 +303,10 @@ impl SwCfg {
     }
 
     pub(crate) fn in_pf(&self, d: &Type1, addr: u64) -> bool {
-        let addr = if self.f.pf_ignore_upper { addr & 0xFFFF_FFFF } else { addr };
-        d.pf_window().is_some_and(|(b, l)| addr >= b && (addr < l || (addr == l && !self.f.pf_limit_exclusive)))
+        // the bug: a window whose upper 32 bits registers are both 0 is decoded on Address[31:0] only
+        let addr = if self.f.pf_ignore_upper && d.pf_base_up == 0 && d.pf_limit_up == 0 { addr & 0xFFFF_FFFF } else { addr };
+        // the bug: Address[19:0] of the limit taken as 00000h instead of F FFFFh
+        d.pf_window().is_some_and(|(b, l)| addr >= b && addr <= if self.f.pf_limit_exclusive { l & !0xF_FFFF } else { l })
     }
 
     pub(crate) fn in_mem(&self, d: &Type1, addr: u64) -> bool {
@@ -314,7 +316,8 @@ impl SwCfg {
     pub(crate) fn in_io(&self, d: &Type1, addr: u64) -> bool {
         let w = if self.f.io16_alias && !d.io32 { d.io_window().map(|(b, l)| (b & 0xFFFF, l & 0xFFFF)) } else { d.io_window() };
         let a = if self.f.io16_alias && !d.io32 { addr & 0xFFFF } else { addr };
-        w.is_some_and(|(b, l)| a >= b && (a < l || (a == l && !self.f.io_limit_exclusive)))
+        // the bug: Address[11:0] of the limit taken as 000h instead of FFFh
+        w.is_some_and(|(b, l)| a >= b && a <= if self.f.io_limit_exclusive { l & !0xFFF } else { l })
     }
 
     pub(crate) fn bar_hit(&self, addr: u64) -> bool {
@@ -442,6 +445,16 @@ pub enum SwCfgEv {
     UpCpl { ingress: usize, dest: u16, ro: bool, did: UpDid },
 }
 
+/// The reply an independent reference must give for an event: `Code` is `class | port << 8 | status << 16 | type0 << 24` (class 0 reject / Unsupported Request, 1 the Upstream
+/// Port, 2 forward / peer on port `port`, 3 Upstream, 4 ACS Violation, 5 the header of Downstream Port `port`; `status` the Completion status sent or 0xFF none) or, for a
+/// configuration read, the register value; `Undefined`: the specification leaves the handling undefined; `Skip`: not judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exp {
+    Code(u32),
+    Undefined,
+    Skip,
+}
+
 #[derive(Debug)]
 pub struct SwCfgChecker {
     pub r: Reporter,
@@ -463,6 +476,47 @@ impl SwCfgChecker {
         match port {
             None => &mut self.usp,
             Some(i) => &mut self.dsp[i],
+        }
+    }
+
+    /// What an independent reference (the SystemVerilog `cxl_swref`) must answer for this event, in the reply encoding of `Exp` (call it BEFORE `feed`: a Read expects the
+    /// register state before this event, a violation sets Signaled Target Abort after it).
+    pub fn want_code(&self, ev: &SwCfgEv) -> Exp {
+        let class = |c: u32, port: usize, status: Option<u8>, t0: bool| Exp::Code(c | (port as u32) << 8 | (status.unwrap_or(0xFF) as u32) << 16 | (t0 as u32) << 24);
+        let up = |d: UpDid| match d {
+            UpDid::Usp => class(1, 0, None, false),
+            UpDid::Peer(j) => class(2, j, None, false),
+            UpDid::Up => class(3, 0, None, false),
+            UpDid::Ur(s) => class(0, 0, s, false),
+            UpDid::Viol(s) => class(4, 0, s, false),
+        };
+        match *ev {
+            SwCfgEv::MemReqF { addr, wide, .. } => match swref::want_mem_down(&self.usp, &self.dsp, addr, wide) {
+                None => Exp::Undefined,
+                Some((MemRoute::Usp, _)) => class(1, 0, None, false),
+                Some((MemRoute::Down(i), _)) => class(2, i, None, false),
+                Some((MemRoute::Ur, _)) => class(0, 0, None, false),
+            },
+            SwCfgEv::IoReq { addr, .. } => match swref::want_io_down(&self.usp, &self.dsp, addr).0 {
+                IoRoute::Down(i) => class(2, i, None, false),
+                IoRoute::Ur => class(0, 0, None, false),
+            },
+            SwCfgEv::Req { type1, bus, dev, .. } => match swref::want_cfg(&self.usp, &self.dsp, type1, bus, dev) {
+                CfgRoute::Usp => class(1, 0, None, false),
+                CfgRoute::DspHdr(i) => class(5, i, None, false),
+                CfgRoute::Down(i, t0) => class(2, i, None, t0),
+                CfgRoute::Ur => class(0, 0, None, false),
+            },
+            SwCfgEv::UpReq { ingress, io, addr, at, rid, posted, .. } => swref::want_up_req(&self.usp, &self.dsp, ingress, io, addr, at, rid, posted).map_or(Exp::Undefined, |w| up(w.0)),
+            SwCfgEv::UpCpl { ingress, dest, ro, .. } => swref::want_up_cpl(&self.dsp, ingress, dest, ro).map_or(Exp::Undefined, |w| up(w.0)),
+            SwCfgEv::Rd { port, off, .. } => {
+                let p = match port {
+                    None => &self.usp,
+                    Some(i) => &self.dsp[i],
+                };
+                p.rd(off).filter(|_| off >= swref::acs::OFF || matches!(off, 0x1C | 0x20 | 0x24 | 0x28 | 0x2C | 0x30)).map_or(Exp::Skip, Exp::Code)
+            }
+            _ => Exp::Skip,
         }
     }
 
@@ -514,8 +568,8 @@ impl SwCfgChecker {
     /// that should have been rejected for Bus Master Enable but was answered with the wrong status is CXL-SW11.
     fn judge_up(&mut self, ingress: usize, io: bool, gov: Rule, want: UpDid, did: UpDid, what: impl FnOnce() -> String) {
         let same_kind = std::mem::discriminant(&want) == std::mem::discriminant(&did);
-        if let UpDid::Viol(_) = want {
-            // the detecting port sets Signaled Target Abort (6.12.5)
+        if let UpDid::Viol(_) = did {
+            // the port that declared the violation sets Signaled Target Abort (6.12.5): a switch that missed one sets nothing, and that is the missed rule's finding
             self.dsp[ingress].sta = true;
         }
         if same_kind && let (UpDid::Viol(a), UpDid::Viol(b)) = (want, did) {

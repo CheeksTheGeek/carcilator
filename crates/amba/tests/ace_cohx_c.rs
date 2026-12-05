@@ -927,13 +927,33 @@ fn a_lite_manager_writes_and_checks_exactly_its_own_lines() {
 /// log and the world's) with the `X-MASK MISMATCH` prefix.
 #[test]
 fn a_lite_manager_logs_what_it_reports() {
-    let mut b = AceBench::new(3, 2, 8, 5, 3, 3000, 40, Some(PinFault::XLost)).with_xdata();
-    b.run(3000 * 400 + 50_000);
-    let w = wl(&b);
-    let own: Vec<&String> = b.lites.iter().flat_map(|l| l.errors.iter()).collect();
-    assert!(!own.is_empty() && own.iter().all(|e| e.contains("X-MASK MISMATCH: lite mgr")), "{own:?}");
-    for e in own {
-        assert!(w.errors.iter().any(|x| x.ends_with(e.as_str())), "the manager's message is in the world's log too: {e}");
+    // the one-shot fault drops the unknown bits of the first line that has any (a read of a line without unknown bits does not spend it)
+    let mut own_total = 0;
+    for seed in 0..8u64 {
+        let mut b = AceBench::new(3, 2, 8, 5, seed, 3000, 40, Some(PinFault::XLost)).with_xdata();
+        b.run(3000 * 400 + 50_000);
+        let w = wl(&b);
+        assert!(w.errors.iter().any(|e| e.contains("X-MASK MISMATCH")), "seed {seed}: the dropped unknown bits are caught: {:?}", w.errors.iter().take(3).collect::<Vec<_>>());
+        let own: Vec<&String> = b.lites.iter().flat_map(|l| l.errors.iter()).collect();
+        assert!(own.iter().all(|e| e.contains("X-MASK MISMATCH: lite mgr")), "seed {seed}: {own:?}");
+        for e in &own {
+            assert!(w.errors.iter().any(|x| x.ends_with(e.as_str())), "the manager's message is in the world's log too: {e}");
+        }
+        own_total += own.len();
+    }
+    assert!(own_total > 0, "no ACE-Lite manager ever reported a mismatch");
+}
+
+/// The monitor's checker runs with the snoop filter of the interconnect (rule ST-6: a ReadShared that returned IsShared cannot end in UniqueClean): the
+/// IllegalState fault is caught, the same seed without the fault is clean.
+#[test]
+fn the_monitor_checks_end_states_with_the_snoop_filter() {
+    for seed in [5u64, 9, 13] {
+        let (mut bad, mut good) = (AceBench::new(2 + (seed % 2) as usize, 1, 6, 4, seed, 3000, 40, Some(PinFault::IllegalState)), AceBench::new(2 + (seed % 2) as usize, 1, 6, 4, seed, 3000, 40, None));
+        bad.run(3000 * 400 + 50_000);
+        good.run(3000 * 400 + 50_000);
+        assert_eq!(good.mon.violations(), 0, "{}", report(&good));
+        assert!(bad.mon.ck.fired(Rule::ReadEndState), "seed {seed}: {}", report(&bad));
     }
 }
 
@@ -978,6 +998,40 @@ fn a_store_replaces_the_unknown_bits_of_the_words_it_writes() {
         }
     }
     assert!(tokens > 1000, "{tokens}");
+}
+
+/// Unknown bits written by the ACE-Lite managers into lines that the caching managers also load and store travel with the data through snoops (also the data
+/// passed dirty), write-backs and memory: every data check of the scoreboard compares the unknown-bit masks too. The lines are shared between the two kinds of
+/// manager, so the ACE-Lite managers' read-back of their own lines (which cannot know about the caches' stores) is left out of the verdict.
+#[test]
+fn unknown_bits_survive_shared_lines_dirty_data_and_write_backs() {
+    let (mut xbeats, mut ops) = ([0u64; 3], 0u64);
+    for seed in 0..12u64 {
+        let mut b = build(3, 2, 3, 3, seed, 2000, 60, None, 2000, plain, |i, c| {
+            c.own_lo = 0;
+            c.own_stride = 2;
+            c.own_off = i;
+            c.xdata = true;
+        });
+        let mut rng = Rng::new(seed);
+        let mut bad = Vec::new();
+        let mut extra = 0;
+        while b.cycle < 2000 * 600 && extra < 100 {
+            if b.all_done() {
+                extra += 1;
+            }
+            step_with(&mut b, &mut rng, &Stalls::default());
+            let errs = std::mem::take(&mut wl(&b).errors);
+            bad.extend(errs.into_iter().filter(|e| !e.contains("lite mgr")));
+        }
+        assert!(b.all_done(), "{}", report(&b));
+        assert!(bad.is_empty() && b.mon.ck.violations.is_empty(), "seed {seed}: {:?} {:?}", bad.iter().take(3).collect::<Vec<_>>(), b.mon.ck.violations.iter().take(3).map(|v| v.to_string()).collect::<Vec<_>>());
+        for (acc, n) in xbeats.iter_mut().zip(b.mon.x_beats) {
+            *acc += n;
+        }
+        ops += wl(&b).ops.iter().sum::<u64>();
+    }
+    assert!(xbeats.iter().all(|n| *n > 100) && ops > 10_000, "{xbeats:?} {ops}");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

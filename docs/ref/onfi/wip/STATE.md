@@ -6,7 +6,7 @@
   cases (`tests/sdr_rules.rs`), four-state / level rules (`tests/sdr_extra.rs`), functional tests, rule catalogue gate, mutation, SV reference
   host (`rtl/onfi_ref`) end to end under Carcilator with `ONLY:<rule>` fault runs, 20-seed sweep, version history.
 * **Rust-only closing work (this lane, 2026-12)**: maximum side of tDQSH / tDQSL (abs) and tRP / tREH (abs) with training in NV-DDR3 modes 20..22 (checker_ddr.rs
-  `chk_max`, `Host::nv_clk_max` knob in host_ddr.rs, `ddr3_pulse_maximum_ps_exact`); mutation survivors 16 -> 8 (all equivalent); NV-DDR latency rules ps-exact; DDR2/3 history 3.2..5.0.
+  `chk_max`, `Host::nv_clk_max` knob in host_ddr.rs, `ddr3_pulse_maximum_ps_exact`); mutation 242 killed / 62 NA / 8 survived (all 8 equivalent, `mutation-report.md`); NV-DDR latency rules ps-exact; DDR2/3 history 3.2..5.0.
 * **NV-DDR2 / NV-DDR3** (`ddr.rs`, `checker_ddr.rs`, `host_ddr.rs`): functional tests (`tests/ddr2_func.rs`, 4 tests, none ignored), rule tests
   ONFI-D1..D9, V8, V9 and the RE_n pulse rules in NV-DDR2 modes 0..10 and NV-DDR3 modes 11..22, limit-1 / limit / limit+1 ps (`tests/ddr2_rules.rs`).
 * **NV-DDR** (`nvddr.rs`, `checker_nvddr.rs`, `host_nvddr.rs`): device, 16 new rules (ONFI-N1..N12, V10..V13), CLK-generating host, functional
@@ -21,7 +21,7 @@
 2. NV-DDR ps-exact coverage (`tests/nvddr_rules.rs`, `README.md` section "NV-DDR latency rules"): tWW, tITC, tRR, tCCS, tCS3 are now ps-exact in all six
    modes; tCAD(f) modes 0, 1, 3, 5, tCAD(s) mode 0 and tRHW mode 0 are provably not landable (cited arithmetic in the README), tCKWR is judged in whole clocks.
 3. NV-DDR3 modes 13..22 have tables but only the training windows for data input (no tDS / tDH): the rule tests run them for the rules that apply (period, pulse, preamble, RE_n rules), not for DQ setup / hold.
-4. Version history: `history-ddr.md` now covers NV-DDR2/3 in every revision 3.2 .. 5.2 (caption-delimited reader in `tools/onfi/history.py`; 5.1 / 5.2 keep the anchored reader; the two agree except 21 tDIVW / tDIPW cells split by a caption).
+4. Version history: `history-ddr.md` now covers NV-DDR2/3 in every revision 3.2 .. 5.2 (caption-delimited reader in `tools/onfi/history.py`, heading-derived modes, `ALIAS` / `MERGE` for renamed rows, mode -1 constants fallback; 0 cells printed twice with different values in 3.2..5.0; 5.1 / 5.2 keep the anchored reader; the two agree except 21 tDIVW / tDIPW cells split by a caption).
 5. `tools/onfi/test.sh` does not run the Carcilator clippy of `crates/onfi-carc` in CI form (run it by hand: it needs the generated Cargo.toml).
 
 ## Hazards learnt

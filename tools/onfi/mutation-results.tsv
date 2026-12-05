@@ -98,8 +98,8 @@ tDQSH:max:-1	KILLED
 tDQSH:max:1	KILLED
 tDQSH (abs):min:-1	KILLED
 tDQSH (abs):min:1	KILLED
-tDQSH (abs):max:-1	SURVIVED
-tDQSH (abs):max:1	SURVIVED
+tDQSH (abs):max:-1	KILLED
+tDQSH (abs):max:1	KILLED
 tDQSHZ:min:*	NA (the tables give no min for this limit)
 tDQSHZ:max:-1	KILLED
 tDQSHZ:max:1	KILLED
@@ -109,8 +109,8 @@ tDQSL:max:-1	KILLED
 tDQSL:max:1	KILLED
 tDQSL (abs):min:-1	KILLED
 tDQSL (abs):min:1	KILLED
-tDQSL (abs):max:-1	SURVIVED
-tDQSL (abs):max:1	SURVIVED
+tDQSL (abs):max:-1	KILLED
+tDQSL (abs):max:1	KILLED
 tDQSQ:min:-1	SURVIVED
 tDQSQ:min:1	SURVIVED
 tDQSQ:max:-1	KILLED
@@ -186,8 +186,8 @@ tREH:min:1	KILLED
 tREH:max:*	NA (the tables give no max for this limit)
 tREH(abs) (with training):min:-1	KILLED
 tREH(abs) (with training):min:1	KILLED
-tREH(abs) (with training):max:-1	SURVIVED
-tREH(abs) (with training):max:1	SURVIVED
+tREH(abs) (with training):max:-1	KILLED
+tREH(abs) (with training):max:1	KILLED
 tREH/tRP(abs) (no training):min:-1	KILLED
 tREH/tRP(abs) (no training):min:1	KILLED
 tREH/tRP(abs) (no training):max:*	NA (the tables give no max for this limit)
@@ -205,8 +205,8 @@ tRP:min:1	KILLED
 tRP:max:*	NA (the tables give no max for this limit)
 tRP(abs) (with training):min:-1	KILLED
 tRP(abs) (with training):min:1	KILLED
-tRP(abs) (with training):max:-1	SURVIVED
-tRP(abs) (with training):max:1	SURVIVED
+tRP(abs) (with training):max:-1	KILLED
+tRP(abs) (with training):max:1	KILLED
 tRR:min:-1	KILLED
 tRR:min:1	KILLED
 tRR:max:*	NA (the tables give no max for this limit)

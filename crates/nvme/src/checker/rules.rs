@@ -30,7 +30,7 @@ rule_enum! {
         ShutdownWithinTo => ("NVME-V3", "Base 3.6.1; Figure 42 (SHST)", "CSTS.SHST reaches 10b (shutdown complete) within CAP.TO after CC.SHN is written (window defined here)"),
         AdminQueuePersist => ("NVME-V4", "Base Figures 44, 45, 46 (not reset by Controller Reset)", "AQA, ASQ and ACQ read back the value written, also after a Controller Reset"),
         CapSanity => ("NVME-V5", "Base Figure 36 (MQES, MPSMIN, MPSMAX)", "CAP.MQES is at least 1 (two entries), CAP.MPSMIN is not greater than CAP.MPSMAX and the reserved bits of CAP (63:62, 23:19) read 0"),
-        VersionDefined => ("NVME-V6", "Base Figure 38 (Version)", "VS holds a version the specification defines (1.0 to 2.3)"),
+        VersionDefined => ("NVME-V6", "Base Figure 38 (Version)", "VS holds a version the specification defines (1.0 to 2.4)"),
         PmrAccessReady => ("NVME-R14", "Base 2.4 Figure 59 (PMRCTL.EN), Figure 60 (PMRSTS.NRDY)", "the Persistent Memory Region is read or written only while PMRCTL.EN is 1 and PMRSTS.NRDY is 0"),
         // ---- D: doorbells -----------------------------------------------------------------------------------------------------
         SqTailRange => ("NVME-D1", "Transport Figure 5; Base 3.3.1.2", "a Submission Queue Tail doorbell value is smaller than the queue size"),

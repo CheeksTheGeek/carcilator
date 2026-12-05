@@ -23,9 +23,14 @@ mkdir -p "$OUT_ROOT"
 SUMMARY="$OUT_ROOT/summary.txt"
 : > "$SUMMARY"
 
-# name | build arguments
+# name | build arguments (model: MSI, one vector; msix: the controller keeps an MSI-X table of 4 vectors; nc: CAP.CQR = 0 and MQES 511 for
+# non-contiguous queues; cmb: Controller Memory Buffer in BAR 0 and Persistent Memory Region in BAR 2; cmbnocq: a CMB without CQ support)
 CONFIGS=(
   "model|--user model"
+  "msix|--user model --msix"
+  "nc|--user model --param CQR=0 --param MQES=511"
+  "cmb|--user model --cmb"
+  "cmbnocq|--user model --cmb --param CMB_FLAGS=29"
   "ref|--user ref"
 )
 
@@ -38,21 +43,38 @@ for s in $(seq 1 "$SEEDS"); do
   RUNS+=("model|PASS|+NVME_SEED=$s|$CNT")
 done
 RUNS+=("model|PASS|+NVME_IRQ +NVME_SEED=3|$CNT,irqs")
+for s in $(seq 1 "$SEEDS"); do
+  RUNS+=("msix|PASS|+NVME_MSIX +NVME_SEED=$s|$CNT,msix_masks")
+  RUNS+=("nc|PASS|+NVME_NC +NVME_SEED=$s|$CNT,nc_queues")
+  RUNS+=("cmb|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
+done
+RUNS+=("msix|PASS|+NVME_MSIX +NVME_IRQ +NVME_SEED=3|$CNT,msix_masks,irqs")
+RUNS+=("nc|PASS|+NVME_NC +NVME_IRQ +NVME_SEED=3|$CNT,nc_queues,irqs")
+RUNS+=("cmb|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
 SIMONLY=$(grep -v '^#' "$HERE/tools/nvme/sim_only.tsv" | cut -f1 | tr '\n' ' ')
 n=0
 while IFS=$'\t' read -r kind name rule; do
   case "$kind" in '#'*|'') continue ;; esac
   case " $SIMONLY " in *" $name "*) continue ;; esac
   n=$((n + 1)); seed=$(( (n % SEEDS) + 1 ))
+  # the configuration a defect needs: MSI-X table, non-contiguous queues, CMB / PMR, or the plain MSI model
+  case "$name" in
+    Msix*|SpuriousIrq|IrqWhenDisabled|NoCoalesceTimer|IntmsInMsix) cfg=msix; extra=+NVME_MSIX ;;
+    QueueList*) cfg=nc; extra=+NVME_NC ;;
+    CmbCqUnsupported) cfg=cmbnocq; extra="+NVME_CMB +NVME_PMR" ;;
+    Cmb*|Cbai*|Pmr*) cfg=cmb; extra="+NVME_CMB +NVME_PMR" ;;
+    *) cfg=model; extra= ;;
+  esac
   if [ "$kind" = driver ]; then
-    RUNS+=("model|FAIL:$rule|+NVME_SEED=$seed +NVME_FAULT=$name|")
+    RUNS+=("$cfg|FAIL:$rule|$extra +NVME_SEED=$seed +NVME_FAULT=$name|")
   else
-    RUNS+=("model|FAIL:$rule|+NVME_SEED=$seed +NVME_MFAULT=$name|")
+    RUNS+=("$cfg|FAIL:$rule|$extra +NVME_SEED=$seed +NVME_MFAULT=$name|")
   fi
 done < "$HERE/tools/nvme/faults.tsv"
 # the SV reference controller (rtl/nvme_ref/nvme_ref.sv implements the subset: Admin queue, one I/O queue pair, PRP, Read / Write / Flush):
 # correct runs and the driver defects whose action happens within that subset
-REF_FAULTS="EnableBeforeAq AqaWhileEnabled AqaTooSmall AsqMisaligned AcqMisaligned EnableWhileReady DoorbellBeforeReady StrayDoorbell SqTailTooBig CqHeadTooBig DoorbellNoQueue UnknownFid LbaBeyond NsidInactive UnsupportedIoOpcode PsdtBad Prp2Offset IdentifyNsZero"
+# the driver defects the reference-subset session catches (tools/nvme/ref_faults.tsv, computed by crates/nvme/tests/rules.rs)
+REF_FAULTS=$(grep -v '^#' "$HERE/tools/nvme/ref_faults.tsv" | cut -f2 | tr '\n' ' ')
 for s in $(seq 1 "$SEEDS"); do RUNS+=("ref|PASS|+NVME_SCEN=min +NVME_SEED=$s|$REFCNT"); done
 RUNS+=("ref|PASS|+NVME_SCEN=min +NVME_IRQ +NVME_SEED=3|$REFCNT,irqs")
 n=0

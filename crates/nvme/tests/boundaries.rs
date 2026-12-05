@@ -99,6 +99,7 @@ impl H {
     fn identify_ctrl(&mut self, mdts: u8, aerl: u8, oncs: u16) {
         let mut d = vec![0u8; 4096];
         d[77] = mdts;
+        d[111] = 1;
         d[259] = aerl;
         d[512] = 0x66;
         d[513] = 0x44;
@@ -690,5 +691,89 @@ fn a_prp_list_in_the_cmb_is_not_for_a_host_queue() {
         s.prp2 = prp2;
         h.io(s);
         assert_eq!(h.rules().contains(&"NVME-P13"), bad, "PRP2 {prp2:#x}: {:?}", h.rules());
+    }
+}
+
+// ---- mandatory 2.x items (NVME-V21 .. V24) ---------------------------------------------------------------------------------
+
+#[test]
+fn the_controller_type_must_be_reported() {
+    for (t, bad) in [(1u8, false), (0, true)] {
+        let mut h = H::new();
+        let mut d = vec![0u8; 4096];
+        d[512] = 0x66;
+        d[513] = 0x44;
+        d[111] = t;
+        h.identify(1, 0, &d);
+        assert_eq!(h.rules().contains(&"NVME-V21"), bad, "CNTRLTYPE {t}");
+    }
+}
+
+#[test]
+fn the_independent_namespace_structure_has_no_reserved_bits_set() {
+    // NSFEAT bit 5 (VWCNP), 4 (RMEDIA), 3 (UIDREUSE) are defined; 7:6 and 2:0 are not. NMIC bits 1:0 are defined, 7:2 are not.
+    for (b0, b1, bad) in [(0x38u8, 0x03u8, false), (0x40, 0, true), (0x80, 0, true), (0x01, 0, true), (0x04, 0, true), (0, 0x04, true), (0, 0x80, true)] {
+        let mut h = H::new();
+        let mut d = vec![0u8; 4096];
+        d[0] = b0;
+        d[1] = b1;
+        h.identify(8, 1, &d);
+        assert_eq!(h.rules().contains(&"NVME-V22"), bad, "NSFEAT {b0:#x} NMIC {b1:#x}");
+    }
+}
+
+fn get_log(h: &mut H, lid: u8, d: &[u8]) {
+    let mut s = Sqe::new(aop::GET_LOG_PAGE, 0, 0xffff_ffff);
+    s.cdw10 = lid as u32 | 1023 << 16;
+    s.prp1 = BUF;
+    h.admin_ok(s, 0);
+    h.c.mem_rd(BUF, d);
+}
+
+fn lists(set: &[usize], n: usize) -> Vec<u8> {
+    let mut d = vec![0u8; 4096];
+    for &i in set.iter().filter(|&&i| i < n) {
+        d[4 * i] = 1;
+    }
+    d
+}
+
+#[test]
+fn the_supported_lists_name_every_mandatory_entry_and_keep_unsupported_entries_zero() {
+    let log00 = [0usize, 1, 2, 3, 5, 0x12];
+    let log05 = [0usize, 1, 2, 4, 5, 6, 8, 9, 0xa, 0xc, 256, 257, 258];
+    let log12 = [1usize, 2, 4, 7, 8, 9, 0xb];
+    for (lid, full) in [(lid::SUPPORTED, &log00[..]), (lid::CMD_EFFECTS, &log05[..]), (lid::FEAT_EFFECTS, &log12[..])] {
+        // every mandatory entry is legal; dropping any one of them is NVME-V23; so is a stray field on an unsupported entry
+        let mut h = H::new();
+        get_log(&mut h, lid, &lists(full, 512));
+        assert!(!h.rules().contains(&"NVME-V23"), "log {lid:#x} complete");
+        for k in 0..full.len() {
+            let mut part = full.to_vec();
+            part.remove(k);
+            let mut h = H::new();
+            get_log(&mut h, lid, &lists(&part, 512));
+            assert!(h.rules().contains(&"NVME-V23"), "log {lid:#x} without entry {:#x}", full[k]);
+        }
+        let mut h = H::new();
+        let mut d = lists(full, 512);
+        d[4 * 0x7c + 2] = 1;
+        get_log(&mut h, lid, &d);
+        assert!(h.rules().contains(&"NVME-V23"), "log {lid:#x} stray field on an unsupported entry");
+    }
+}
+
+#[test]
+fn crto_needs_a_nonzero_crwmt_and_a_zero_crimt_without_crims() {
+    // CAP.CRMS = 01b (CRWMS only): CRWMT = 1 legal, CRWMT = 0 and CRIMT = 1 are not
+    for (crto, bad) in [(1u32, false), (0xff, false), (0, true), (1 | 1 << 16, true)] {
+        let mut c = Checker::new();
+        let mut cp = cap(63, 0, 4);
+        cp.crms = 1;
+        let v = cp.encode();
+        c.rd(0, v as u32);
+        c.rd(4, (v >> 32) as u32);
+        c.rd(CRTO, crto);
+        assert_eq!(ids(&c).contains(&"NVME-V24"), bad, "CRTO {crto:#x}");
     }
 }

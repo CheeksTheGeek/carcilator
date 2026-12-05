@@ -146,10 +146,6 @@ impl<H: HostIf> NvmeDriver<H> {
                 reads.push(r);
             }
             self.io_batch(qi, &reads).await?;
-            if self.minimal {
-                self.io_batch(qi, &[IoReq::new(IoKind::Flush, 0, 0)]).await?;
-                continue;
-            }
             // Compare: equal data succeeds, different data fails with Compare Failure
             let (slba, nlb) = regs[0];
             let same: Vec<u8> = (0..nlb as u64).flat_map(|i| self.exp.blocks.get(&(slba + i)).cloned().unwrap_or_else(|| vec![0; lbs])).collect();
@@ -161,11 +157,19 @@ impl<H: HostIf> NvmeDriver<H> {
                 return Err(format!("Compare of different data completed with {:?}", e.status()));
             }
             self.stats.compare_fail += 1;
-            // Write Zeroes, Dataset Management (deallocate), Flush, then read back the zeroes
+            // Write Zeroes, Dataset Management (deallocate; not in the SV reference subset), Flush, then read back the zeroes
             let (z, zn) = regs[1];
             let (dm, dn) = regs[2];
-            self.io_batch(qi, &[IoReq::new(IoKind::Zeroes, z, zn), IoReq::new(IoKind::Dsm { ranges: vec![(dm, dn), (regs[3].0, regs[3].1)], deallocate: true }, 0, 0), IoReq::new(IoKind::Flush, 0, 0)]).await?;
-            self.io_batch(qi, &[IoReq::new(IoKind::Read, z, zn), IoReq::new(IoKind::Read, dm, dn), IoReq::new(IoKind::Read, regs[3].0, regs[3].1)]).await?;
+            let mut batch = vec![IoReq::new(IoKind::Zeroes, z, zn)];
+            let mut back = vec![IoReq::new(IoKind::Read, z, zn)];
+            if !self.minimal {
+                batch.push(IoReq::new(IoKind::Dsm { ranges: vec![(dm, dn), (regs[3].0, regs[3].1)], deallocate: true }, 0, 0));
+                back.push(IoReq::new(IoKind::Read, dm, dn));
+                back.push(IoReq::new(IoKind::Read, regs[3].0, regs[3].1));
+            }
+            batch.push(IoReq::new(IoKind::Flush, 0, 0));
+            self.io_batch(qi, &batch).await?;
+            self.io_batch(qi, &back).await?;
         }
         Ok(())
     }
@@ -464,7 +468,7 @@ impl<H: HostIf> NvmeDriver<H> {
         self.bring_up(entries).await?;
         self.identify_all().await?;
         // the other Identify structures (Base Figure 310)
-        let others: &[(u8, u32)] = if o.minimal { &[] } else { &[(3u8, 1u32), (5, 1), (6, 0), (7, 0), (8, 1), (0x10, 0), (0x11, 1), (0x12, 1), (0x13, 0)] };
+        let others: &[(u8, u32)] = if o.minimal { &[(3u8, 1u32), (5, 1), (6, 0), (7, 0), (8, 1)] } else { &[(3u8, 1u32), (5, 1), (6, 0), (7, 0), (8, 1), (0x10, 0), (0x11, 1), (0x12, 1), (0x13, 0)] };
         for &(cns, nsid) in others {
             let (e, _) = self.identify(cns, nsid).await?;
             if e.status() != Status::SUCCESS {
@@ -504,7 +508,7 @@ impl<H: HostIf> NvmeDriver<H> {
         }
         let nc = o.noncontig && !self.cap.cqr;
         let cmb = o.cmb && self.cap.cmbs;
-        self.set_num_queues(if o.minimal { 1 } else { 4 + u16::from(nc) + u16::from(cmb) }).await?;
+        self.set_num_queues(if o.minimal { 4 } else { 4 + u16::from(nc) + u16::from(cmb) }).await?;
         if o.msix_table && !(self.fault == F::MsixLateProgram) {
             self.program_msix().await?;
         }

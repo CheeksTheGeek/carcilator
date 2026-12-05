@@ -85,9 +85,14 @@ impl PcieIf<'_> {
 
     /// Send the CMB writes queued by `mwrite` (posted writes of at most 128 bytes, in order).
     async fn drain(&mut self) -> Result<(), String> {
+        // the register bus serves single-beat AXI transfers (axi_adapt.sv): split at the 16-byte beats of the 128-bit bus
         for (o, d) in std::mem::take(&mut self.out) {
-            for (i, c) in d.chunks(128).enumerate() {
-                self.h.mem_write(self.bar + o + 128 * i as u64, c).await?;
+            let mut at = 0usize;
+            while at < d.len() {
+                let a = self.bar + o + at as u64;
+                let n = ((16 - a % 16) as usize).min(d.len() - at);
+                self.h.mem_write(a, &d[at..at + n]).await?;
+                at += n;
             }
         }
         Ok(())
@@ -129,8 +134,9 @@ impl HostIf for PcieIf<'_> {
             let _ = self.drain().await;
             let mut done = 0usize;
             while done < len {
-                let n = (len - done).min(64);
-                if let Ok(d) = self.h.mem_read(self.bar + o + done as u64, n).await {
+                let a = self.bar + o + done as u64;
+                let n = ((16 - a % 16) as usize).min(len - done);
+                if let Ok(d) = self.h.mem_read(a, n).await {
                     for (i, b) in d.iter().enumerate() {
                         self.cache.insert(o + (done + i) as u64, *b);
                     }
@@ -200,7 +206,7 @@ pub async fn nvme_main(h: &mut Host) -> Result<(), String> {
         let mut d = NvmeDriver::new(t, 0x10_0000);
         d.fault = cfg.fault;
         d.poll_limit = 4_000_000;
-        let o = Opts { seed: cfg.seed, irq: cfg.irq, vectors: nvec, rounds: 2, hook: !cfg.minimal, coalescing: false, intms: !cfg.minimal && !cfg.msix, negatives: true, minimal: cfg.minimal, msix_table: cfg.msix, noncontig: cfg.nc, cmb: cfg.cmb, pmr: cfg.pmr };
+        let o = Opts { seed: cfg.seed, irq: cfg.irq, vectors: nvec, rounds: 2, hook: !cfg.minimal, coalescing: cfg.msix, intms: !cfg.minimal && !cfg.msix, negatives: true, minimal: cfg.minimal, msix_table: cfg.msix, noncontig: cfg.nc, cmb: cfg.cmb, pmr: cfg.pmr };
         nvme::scenario::session(&mut d, o).await
     };
     let c = chk.borrow();

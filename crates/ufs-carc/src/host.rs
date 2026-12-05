@@ -39,7 +39,6 @@ struct ThreadEnv {
     rx: Receiver<Rsp>,
     mem: Arc<Mutex<Mem>>,
     now: Arc<AtomicU64>,
-    irq: Arc<AtomicBool>,
 }
 
 impl ThreadEnv {
@@ -256,7 +255,7 @@ impl Foreign for UfsHost {
         let df = init.plusarg("UFS_DRVFAULT=").map(|n| ufs::find_fault(DrvFault::ALL, n).unwrap_or_else(|| panic!("ufs: unknown +UFS_DRVFAULT={n}"))).unwrap_or(DrvFault::None);
         let hf = init.plusarg("UFS_HCIFAULT=").map(|n| ufs::find_fault(HciFault::ALL, n).unwrap_or_else(|| panic!("ufs: unknown +UFS_HCIFAULT={n}"))).unwrap_or(HciFault::None);
         let fast = init.test_plusarg("UFS_FASTPOWER") && !matches!(df, DrvFault::VccSlow | DrvFault::Vccq2Slow | DrvFault::VccqSlow);
-        let env = ThreadEnv { tx: tx_req.clone(), rx: rx_rsp, mem: mem.clone(), now: now.clone(), irq: irq.clone() };
+        let env = ThreadEnv { tx: tx_req.clone(), rx: rx_rsp, mem: mem.clone(), now: now.clone() };
         std::thread::spawn(move || {
             let mut d = Drv::new(env, seed);
             d.fault = df;

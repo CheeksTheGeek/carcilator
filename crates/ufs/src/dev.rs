@@ -293,7 +293,6 @@ struct Task {
     buf: Vec<u8>,
     got: u32,
     mismatch: bool,
-    aborted: bool,
     rpmb: bool,
 }
 
@@ -1017,8 +1016,6 @@ impl Device {
         let mut ts = t;
         while off < xfer {
             let c = (xfer - off).min(max_in);
-            let max_in = max_in;
-            let _ = max_in;
             let mut bytes = Vec::with_capacity(c as usize);
             let mut p = off;
             while p < off + c {
@@ -1078,7 +1075,7 @@ impl Device {
             return;
         }
         let total = need.min(edtl);
-        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, aborted: false, rpmb: false };
+        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, rpmb: false };
         self.tasks.push(task);
         let k = self.tasks.len() - 1;
         self.issue_rtts(t, k);
@@ -1202,12 +1199,7 @@ impl Device {
             self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
             return;
         }
-        let ok = match (self.power_mode, pc) {
-            (pm::ACTIVE | pm::IDLE, 1..=3) => true,
-            (pm::SLEEP, 1 | 2 | 3) => true,
-            (pm::POWERDOWN, 1 | 3) => true,
-            _ => false,
-        };
+        let ok = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::SLEEP, 1..=3) | (pm::POWERDOWN, 1 | 3));
         let Some((pre, post)) = target.filter(|_| ok) else {
             self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
             return;
@@ -1257,7 +1249,7 @@ impl Device {
             self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
             return;
         }
-        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, aborted: false, rpmb: true };
+        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, rpmb: true };
         self.tasks.push(task);
         let k = self.tasks.len() - 1;
         self.issue_rtts(t, k);

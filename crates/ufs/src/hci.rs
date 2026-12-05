@@ -191,7 +191,6 @@ struct Active {
     code: u8,
     prdt: Vec<(u64, u32)>,
     edtl: u32,
-    write: bool,
     ucd: u64,
     ruo: u32,
     rul: u32,
@@ -464,8 +463,7 @@ impl Hci {
     // ---------------------------------------------------------------------------------------------------------------- engine
     /// Run every internal event that is due at or before `t`.
     pub fn step(&mut self, t: Ps, mem: &mut Mem) {
-        loop {
-            let Some(i) = self.events.iter().enumerate().filter(|(_, e)| e.0 <= t).min_by_key(|(_, e)| (e.0, e.1)).map(|(i, _)| i) else { break };
+        while let Some(i) = self.events.iter().enumerate().filter(|(_, e)| e.0 <= t).min_by_key(|(_, e)| (e.0, e.1)).map(|(i, _)| i) {
             let (et, _, e) = self.events.remove(i);
             match e {
                 Ev::HceUp => {
@@ -636,7 +634,7 @@ impl Hci {
         let rul = mem.r32(b + 24) & 0xffff;
         let prdto = mem.r32(b + 28) >> 16;
         let prdtl = mem.r32(b + 28) & 0xffff;
-        let mut a = Active { slot: s, tm: false, tag: 0, lun: 0, code: 0, prdt: Vec::new(), edtl: 0, write: dd == 1, ucd, ruo, rul, rx_bytes: 0, ocs: ocs::SUCCESS };
+        let mut a = Active { slot: s, tm: false, tag: 0, lun: 0, code: 0, prdt: Vec::new(), edtl: 0, ucd, ruo, rul, rx_bytes: 0, ocs: ocs::SUCCESS };
         if ct != 1 {
             self.complete(t, &a, mem, true, ocs::INVALID_COMMAND_TABLE);
             return;
@@ -667,7 +665,7 @@ impl Hci {
         let b = self.utmrlba + UTMRD_BYTES * u64::from(s);
         let bytes = mem.vec(b + 16, 32);
         let u = Upiu::parse(&bytes).unwrap();
-        self.active.push(Active { slot: s, tm: true, tag: u.tag, lun: u.lun, code: u.code(), prdt: Vec::new(), edtl: 0, write: false, ucd: b, ruo: 0, rul: 0, rx_bytes: 0, ocs: 0 });
+        self.active.push(Active { slot: s, tm: true, tag: u.tag, lun: u.lun, code: u.code(), prdt: Vec::new(), edtl: 0, ucd: b, ruo: 0, rul: 0, rx_bytes: 0, ocs: 0 });
         self.tx.push((t, bytes));
     }
 

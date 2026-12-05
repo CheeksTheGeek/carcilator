@@ -332,12 +332,12 @@ impl LinkChk {
             return;
         }
         let Some(t0) = self.rails.remove(&rail) else { return };
-        let (r, name, max) = match rail {
-            Rail::Vcc => (Rule::VccRamp, "vcc_ramp", VCC_MAX_PS),
-            Rail::Vccq2 => (Rule::Vccq2Ramp, "vccq2_ramp", VCCQ2_MAX_PS),
-            Rail::Vccq => (Rule::VccqRamp, "vccq_ramp", VCCQ_MAX_PS),
+        let (r, max) = match rail {
+            Rail::Vcc => (Rule::VccRamp, lim("vcc_ramp", VCC_MAX_PS)),
+            Rail::Vccq2 => (Rule::Vccq2Ramp, lim("vccq2_ramp", VCCQ2_MAX_PS)),
+            Rail::Vccq => (Rule::VccqRamp, lim("vccq_ramp", VCCQ_MAX_PS)),
         };
-        if ((t - t0) as i64) > lim(name, max) {
+        if ((t - t0) as i64) > max {
             self.rep.flag(t, r, format!("{rail:?} took {} ps to reach its minimum", t - t0));
         }
     }
@@ -724,7 +724,7 @@ impl LinkChk {
             let moved = if r.u.flag_r() { r.data_in.len() as u64 } else { r.sent.iter().map(|s| s.1.len() as u64).sum() };
             let edtl = u64::from(r.u.edtl());
             if status == upiu::ST_GOOD {
-                let ok = if u.flag_u() { moved + u64::from(u.residual()) == edtl } else if u.flag_o() { moved == edtl } else { moved == edtl };
+                let ok = if u.flag_u() { moved + u64::from(u.residual()) == edtl } else { moved == edtl };
                 if !ok {
                     self.rep.flag(t, Rule::ResidualMatch, format!("moved {moved} residual {} EDTL {edtl}", u.residual()));
                 }
@@ -872,10 +872,7 @@ impl LinkChk {
             op::START_STOP_UNIT if lun == WLUN_DEVICE => {
                 let pc = cdb[4] >> 4;
                 let immed = cdb[1] & 1 != 0;
-                let ok_pc = match (self.power_mode, pc) {
-                    (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::SLEEP, 1..=3) | (pm::POWERDOWN, 1 | 3) => true,
-                    _ => false,
-                };
+                let ok_pc = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::SLEEP, 1..=3) | (pm::POWERDOWN, 1 | 3));
                 if ok_pc {
                     if is_cc {
                         self.rep.flag(t, Rule::SsuInvalid, format!("START STOP UNIT PC {pc} failed in power mode {:02x}", self.power_mode));

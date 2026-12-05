@@ -42,15 +42,16 @@ attribute store behind DME_GET / DME_SET is a map ("defined here", UniPro MIB no
   Carcilator runs execute (power-up, HCE, link startup, NOP, queries, unit attention, data-checked reads and writes in several forms with
   scatter / gather and batches, deliberately invalid commands with their statuses, a DATA OUT mismatch, task management including an aborted write,
   power modes, hardware reset and a RST_n glitch, interrupt aggregation by threshold and timer).
-* `chk`, `hchk`, `rules`: 102 rules (`docs/ref/ufs/rules.md`), each with a clause citation; `LinkChk` watches the UPIUs and pins (host rules: framing,
+* `chk`, `hchk`, `rules`: 110 rules (`docs/ref/ufs/rules.md`), each with a clause citation; `LinkChk` watches the UPIUs and pins (host rules: framing,
   query use, write path, reset timing, supplies; device rules: what the target must answer), `HciChk` watches the registers, descriptors and memory
   (software rules `HCI-H*`, controller rules `HCI-X*`, with its own model of the interrupt aggregation logic compared with the controller to the picosecond).
-* `sha`: SHA-256 / HMAC-SHA-256 (RPMB), checked against Python `hashlib` vectors.
+* `rpmb`, `sha`: Normal RPMB (frames of 512 bytes, HMAC SHA-256 over bytes 228 - 511, write counter, key once, address / counter / authentication
+  failures) with SHA-256 / HMAC checked against Python `hashlib` vectors; the rules `UFS-R1` - `UFS-R8` check the response messages on the link.
 * `rev`, `desc::Rev`: UFS 3.1 and 4.0 differences that change behaviour (EHS, EXT_IID, bEXTIIDEn, wSpecVersion, interconnect versions, bRefClkFreq default).
 
 ## Defects and gates
 
-`DrvFault` (35), `DevFault` (59) and `HciFault` (15) break exactly one rule each (the exhaustive `match` in `tests/rules.rs` means a defect without a
+`DrvFault` (35), `DevFault` (67) and `HciFault` (15) break exactly one rule each (the exhaustive `match` in `tests/rules.rs` means a defect without a
 rule cannot exist and `every_rule_has_a_negative` means a rule without a defect cannot exist). `tools/ufs/faults.tsv` is generated from the same
 mapping and read by `run_all.sh`.
 
@@ -73,7 +74,10 @@ mapping and read by `run_all.sh`.
   modes, batches and the other SCSI commands are exercised against the Rust device only. Picosecond-exact limits are tested in-process
   (`tests/boundaries.rs`): the Carcilator runs use a 10 ns clock and 1 ms supply ramps (`+UFS_FASTPOWER`), except the three supply ramp defect runs.
 * The 4.0 text numbers its reference clock tables 6.4 / 6.5 / 6.8 inconsistently; the table of the body is cited.
-* RPMB (clause 12) is not modelled yet in this tree (see `docs/ref/ufs/wip/STATE.md`).
+* RPMB: Normal RPMB of region 0 only (key programming, write counter read, authenticated data write / read, result read, with the result codes
+  Table 12.11 names). Advanced RPMB (EHS), Secure Write Protect Configuration Block, RPMB Purge and regions 1 - 3 are not modelled. The region size
+  (16 blocks of 256 bytes) is "defined here". The text of 12.4.4.3 names SECURITY PROTOCOL IN / OUT the other way round than 12.4.7 and Figures 12.3 / 12.4;
+  the latter (OUT carries requests, IN delivers responses) is modelled.
 
 ## Running
 

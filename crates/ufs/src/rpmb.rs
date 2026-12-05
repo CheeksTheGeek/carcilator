@@ -121,7 +121,7 @@ impl Rpmb {
         let typ = get16(f0, OFF_TYPE);
         let mut out = frame();
         match typ {
-            req::RESULT => return,
+            req::RESULT => {}
             req::KEY => {
                 set16(&mut out, OFF_TYPE, 0x0100);
                 if self.key.is_none() || self.d.key_twice {
@@ -149,12 +149,8 @@ impl Rpmb {
                 let n = get16(f0, OFF_COUNT);
                 let addr = get16(f0, OFF_ADDR);
                 let mut r = res::OK;
-                if self.key.is_none() {
-                    r = res::NO_KEY;
-                } else if n == 0 || frames.len() != n as usize {
-                    r = res::GENERAL;
-                } else {
-                    let want = mac(&self.key.unwrap(), frames);
+                if let Some(key) = self.key.filter(|_| n != 0 && frames.len() == n as usize) {
+                    let want = mac(&key, frames);
                     let got = &frames[frames.len() - 1][OFF_MAC..OFF_MAC + 32];
                     if want[..] != *got && !self.d.accepts_bad_mac {
                         r = res::AUTH;
@@ -163,6 +159,10 @@ impl Rpmb {
                     } else if u32::from(addr) + u32::from(n) > u32::from(BLOCKS) && !self.d.no_address_check {
                         r = res::ADDRESS;
                     }
+                } else if self.key.is_none() {
+                    r = res::NO_KEY;
+                } else {
+                    r = res::GENERAL;
                 }
                 if r == res::OK {
                     for (i, f) in frames.iter().enumerate() {

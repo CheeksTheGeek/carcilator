@@ -9,7 +9,7 @@ use ufs::dev::{DevCfg, DevFault, Device, ResetKind};
 use ufs::drv::{Drv, DrvFault, HostEnv};
 use ufs::hci::{HciFault, reg};
 use ufs::rules::Rule;
-use ufs::scen::{session, Opts};
+use ufs::scen::session;
 use ufs::sys::Sys;
 use ufs::upiu::{qf, qop, Upiu};
 

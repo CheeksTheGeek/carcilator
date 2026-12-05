@@ -740,6 +740,106 @@ fn subordinate_data_for_a_missing_request_node_is_dropped() {
     s.fsn.send(Flit { ch: Ch::Dat, src: SN, tgt: 2, txn: 10, opcode: COMP_DATA, dbid: 9, data_id: 0, ..Default::default() });
     s.run(30);
     assert_eq!(s.home_to(1, |f| f.opcode == COMP_DATA && f.txn == 10).len(), 1);
+    // the DBIDResp of a Direct Write-data Transfer for a missing node is dropped too (nothing queued on a channel the Subordinate link does not transmit)
+    s.fsn.send(Flit { ch: Ch::Rsp, src: SN, tgt: 4, txn: 11, opcode: DBID_RESP, dbid: 3, ..Default::default() });
+    s.run(30);
+    assert!(s.home_to(3, |f| f.ch == Ch::Rsp).is_empty() && s.hn.idle());
+}
+
+/// Snoop data beats may arrive in either order (E.b 2.10.4: the DataIDs of a transfer are distinct and complete, not ordered): the Home waits for both halves
+/// and hands the Requester the complete line.
+#[test]
+fn snoop_data_beats_in_reverse_order_are_assembled() {
+    let mut s = Scr::new(2, 3, 0, false, |_| {});
+    up(&mut s);
+    s.read(0, READ_UNIQUE, 1, 1, false);
+    let f = s.rq(1, READ_UNIQUE, 2, 1, false);
+    s.snd(1, f);
+    s.until(100, "snoop", |s| s.nsnp(0) >= 1);
+    let snp = s.home_to(0, |f| f.ch == Ch::Snp)[0].clone();
+    s.snp_data(0, &snp, SNP_RESP_DATA, 0b100, 0, &line_a(), [2, 0]);
+    s.until(300, "RN-F 1 data", |s| s.inbox_of(1, |f| f.opcode == COMP_DATA && f.txn == 2).len() >= 2);
+    let mut got = [0u64; 8];
+    for f in s.inbox_of(1, |f| f.opcode == COMP_DATA && f.txn == 2) {
+        let h = usize::from(f.data_id >> 1) * 4;
+        got[h..h + 4].copy_from_slice(&f.data);
+    }
+    assert_eq!(got, line_a());
+}
+
+/// A percentage of one selects the direct transfers about once in a hundred eligible requests: over a long deterministic run each of DMT, DWT and DCT happens at
+/// least once (`HnFCfg` percentages, defined here).
+#[test]
+fn one_percent_selects_the_direct_transfers_sometimes() {
+    // DMT
+    let mut s = Scr::new(2, 3, 0, false, |c| c.dmt_pct = 1);
+    up(&mut s);
+    for k in 0..3000u16 {
+        s.read(0, READ_UNIQUE, 1 + k % 4000, 1 + usize::from(k % 5), true);
+        if s.w.stats.dmt > 0 {
+            break;
+        }
+    }
+    assert!(s.w.stats.dmt >= 1, "dmt_pct = 1 never selected a Direct Memory Transfer");
+    // DWT
+    let mut s = Scr::new(2, 3, 0, false, |c| c.dwt_pct = 1);
+    up(&mut s);
+    for k in 0..3000u16 {
+        let txn = 1 + k % 4000;
+        let f = s.rq(2, WRITE_NO_SNP_FULL, txn, 1 + usize::from(k % 5), false);
+        s.snd(2, f);
+        let is = move |f: &Flit| (f.opcode == DBID_RESP || f.opcode == COMP_DBID_RESP) && f.txn == txn;
+        s.until(400, "write DBID", |s| s.inbox_of(2, is).len() == 1);
+        let d = s.inbox_of(2, is)[0].clone();
+        for id in [0u8, 2] {
+            s.snd(2, Flit { ch: Ch::Dat, src: 3, tgt: d.src, txn: d.dbid, opcode: NON_COPY_BACK_WR_DATA, data_id: id, be: 0xFFFF_FFFF, ..Default::default() });
+        }
+        s.run(60);
+        if s.w.stats.dwt > 0 {
+            break;
+        }
+    }
+    assert!(s.w.stats.dwt >= 1, "dwt_pct = 1 never selected a Direct Write-data Transfer");
+    // DCT: two RN-Fs hand one line to each other with ReadShared + ExpCompAck; the previous requester answers every snoop with Invalid
+    let mut s = Scr::new(2, 3, 0, false, |c| c.dct_pct = 1);
+    up(&mut s);
+    let mut cursor = [0usize; 2];
+    for k in 0..4000u16 {
+        let r = usize::from(k % 2);
+        let txn = 1 + k % 4000;
+        let f = s.rq(r, READ_SHARED, txn, 1, true);
+        s.snd(r, f);
+        for _ in 0..400 {
+            s.step();
+            for o in 0..2 {
+                while cursor[o] < s.inbox[o].len() {
+                    let f = s.inbox[o][cursor[o]].clone();
+                    cursor[o] += 1;
+                    if f.ch != Ch::Snp {
+                        continue;
+                    }
+                    if f.opcode == SNP_SHARED_FWD {
+                        let mut fl = data_flits(1 + o as u16, f.fwd_nid, f.fwd_txn, COMP_DATA, 0b001, f.txn, &line_a(), &[0; 8], &[0, 2], 0);
+                        fl.iter_mut().for_each(|x| x.home_nid = HN);
+                        fl.into_iter().for_each(|x| s.snd(o, x));
+                        s.snp_resp(o, &f, SNP_RESP_FWDED, 0, 1);
+                    } else {
+                        s.snp_resp(o, &f, SNP_RESP, 0, 0);
+                    }
+                }
+            }
+            if s.inbox_of(r, |f| f.opcode == COMP_DATA && f.txn == txn).len() >= 2 {
+                break;
+            }
+        }
+        let d = s.inbox_of(r, |f| f.opcode == COMP_DATA && f.txn == txn)[0].clone();
+        s.ack(r, d.dbid);
+        s.run(20);
+        if s.w.stats.dct > 0 {
+            break;
+        }
+    }
+    assert!(s.w.stats.dct >= 1, "dct_pct = 1 never selected a Direct Cache Transfer");
 }
 
 /// E.b 2.3.2 (Direct Write-data Transfer): with two writes in flight, the DBID the Subordinate hands one Requester is remembered for that Requester's

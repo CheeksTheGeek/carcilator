@@ -1,0 +1,36 @@
+crates/tilelink/src/cache.rs:30:lit:0->1@17	crates/tilelink/src/cache.rs	30	lit	let mut l = [0u64; WORDS];	SURVIVED	
+crates/tilelink/src/cache.rs:32:lit:0->1@21	crates/tilelink/src/cache.rs	32	lit	let mut x = [0u8; 8];	SURVIVED	
+crates/tilelink/src/cache.rs:47:lit:8->9@47	crates/tilelink/src/cache.rs	47	lit	init_word(o / LINE_BYTES, o % LINE_BYTES / 8).to_le_bytes()[o % 8]	SURVIVED	
+crates/tilelink/src/cache.rs:51:lit:0->1@17	crates/tilelink/src/cache.rs	51	lit	let mut l = [0u64; WORDS];	SURVIVED	
+crates/tilelink/src/cache.rs:78:lit:0->1@118	crates/tilelink/src/cache.rs	78	lit	Golden(Arc::new(Mutex::new(GInner { lines: (0..n_lines).map(init_line).collect()	SURVIVED	
+crates/tilelink/src/cache.rs:109:lit:1->2@63	crates/tilelink/src/cache.rs	109	lit	if holders.iter().filter(|h| h.1 == Perm::T).count() > 1 || (holders.iter().any(	SURVIVED	
+crates/tilelink/src/cache.rs:137:lit:1->2@63	crates/tilelink/src/cache.rs	137	lit	if holders.iter().filter(|h| h.1 == Perm::T).count() > 1 || (holders.iter().any(	SURVIVED	
+crates/tilelink/src/cache.rs:366:cmp:==->!=@93	crates/tilelink/src/cache.rs	366	cmp	(lo..hi).find(|s| !self.lines.iter().any(|l| l.acq.as_ref().is_some_and(|a| a.so	SURVIVED	
+crates/tilelink/src/cache.rs:373:lit:8->9@47	crates/tilelink/src/cache.rs	373	lit	let Some(source) = self.free_source(0, 8) else { return false };	SURVIVED	
+crates/tilelink/src/cache.rs:373:lit:8->7@47	crates/tilelink/src/cache.rs	373	lit	let Some(source) = self.free_source(0, 8) else { return false };	SURVIVED	
+crates/tilelink/src/cache.rs:386:bool:true->false@8	crates/tilelink/src/cache.rs	386	bool	true	SURVIVED	
+crates/tilelink/src/cache.rs:373:bool:false->true@64	crates/tilelink/src/cache.rs	373	bool	let Some(source) = self.free_source(0, 8) else { return false };	SURVIVED	
+crates/tilelink/src/cache.rs:434:invert:if !(self.acquire(line, false, GROW_NTOB))	crates/tilelink/src/cache.rs	434	invert	} else if self.acquire(line, false, GROW_NTOB) {	SURVIVED	
+crates/tilelink/src/cache.rs:477:logic:||->&&@50	crates/tilelink/src/cache.rs	477	logic	if self.lines[line].acq.is_some() || self.lines[line].rel.is_some() {	SURVIVED	
+crates/tilelink/src/hub.rs:194:lit:32->33@35	crates/tilelink/src/hub.rs	194	lit	if self.cfg.agent_shift >= 32 { 0 } else { ((agent % self.cfg.agents_per_link) a	SURVIVED	
+crates/tilelink/src/hub.rs:194:cmp:>=->>@32	crates/tilelink/src/hub.rs	194	cmp	if self.cfg.agent_shift >= 32 { 0 } else { ((agent % self.cfg.agents_per_link) a	SURVIVED	
+crates/tilelink/src/hub.rs:353:delete:delete	crates/tilelink/src/hub.rs	353	delete	forwarded = Some(holders[0]);	SURVIVED	
+crates/tilelink/src/hub.rs:405:delete:delete	crates/tilelink/src/hub.rs	405	delete	waiting.insert(j);	SURVIVED	
+crates/tilelink/src/topo.rs:140:bool:true->false@25	crates/tilelink/src/topo.rs	140	bool	self.armed = true;	SURVIVED	
+crates/tilelink/src/topo.rs:81:delete:delete	crates/tilelink/src/topo.rs	81	delete	inner.source_bits = 4;	SURVIVED	
+crates/tilelink/src/topo.rs:250:lit:1->0@46	crates/tilelink/src/topo.rs	250	lit	inner.sink_bits = 3 + if cfg.n_hubs > 1 { usize::BITS - (cfg.n_hubs - 1).leading	SURVIVED	
+crates/tilelink/src/topo.rs:249:delete:delete	crates/tilelink/src/topo.rs	249	delete	inner.source_bits = 4;	SURVIVED	
+crates/tilelink/src/topo.rs:250:cmp:>->>=@43	crates/tilelink/src/topo.rs	250	cmp	inner.sink_bits = 3 + if cfg.n_hubs > 1 { usize::BITS - (cfg.n_hubs - 1).leading	SURVIVED	
+crates/tilelink/src/sys.rs:44:delete:delete	crates/tilelink/src/sys.rs	44	delete	cfg.source_bits = 4;	SURVIVED	
+crates/tilelink/src/topo.rs:140:delete:delete	crates/tilelink/src/topo.rs	140	delete	self.armed = true;	SURVIVED	
+crates/tilelink/src/sys.rs:45:delete:delete	crates/tilelink/src/sys.rs	45	delete	cfg.sink_bits = 3;	SURVIVED	
+crates/tilelink/src/topo.rs:341:bool:true->false@25	crates/tilelink/src/topo.rs	341	bool	self.armed = true;	SURVIVED	
+crates/tilelink/src/sys.rs:154:bool:true->false@25	crates/tilelink/src/sys.rs	154	bool	self.armed = true;	SURVIVED	
+crates/tilelink/src/topo.rs:372:lit:1->2@29	crates/tilelink/src/topo.rs	372	lit	if dirty.len() > 1 || (dirty.len() == 1 && self.caches[dirty[0]].line_data(line)	SURVIVED	
+crates/tilelink/src/sys.rs:213:lit:0->1@95	crates/tilelink/src/sys.rs	213	lit	let w = (0..WORDS).find(|&w| self.hub.mem_line(line)[w] != g[w]).unwrap_or(0);	SURVIVED	
+crates/tilelink/src/sys.rs:213:lit:0->1@29	crates/tilelink/src/sys.rs	213	lit	let w = (0..WORDS).find(|&w| self.hub.mem_line(line)[w] != g[w]).unwrap_or(0);	SURVIVED	
+crates/tilelink/src/sys.rs:154:delete:delete	crates/tilelink/src/sys.rs	154	delete	self.armed = true;	SURVIVED	
+crates/tilelink/src/topo.rs:341:delete:delete	crates/tilelink/src/topo.rs	341	delete	self.armed = true;	SURVIVED	
+crates/tilelink/src/sys.rs:216:lit:1->2@36	crates/tilelink/src/sys.rs	216	lit	} else if dirty.len() > 1 || self.caches[dirty[0]].line_data(line) != g {	SURVIVED	
+crates/tilelink/src/net.rs:261:bool:false->true@35	crates/tilelink/src/net.rs	261	bool	(None, None) => (None, false),	SURVIVED	
+crates/tilelink/src/net.rs:181:invert:if !(busmut::off(file!(), &rule, std::panic::)	crates/tilelink/src/net.rs	181	invert	if busmut::off(file!(), &rule, std::panic::Location::caller()) {	SURVIVED	

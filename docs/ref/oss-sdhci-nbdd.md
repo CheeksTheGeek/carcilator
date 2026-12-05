@@ -55,4 +55,13 @@ lowRISC `prim_flop`, `prim_flop_2sync` and `prim_ram_2p` are *generated* by `pri
 * the seed sweep (`NBDD_SEEDS`, default 20, `+SDX_SEED=1 .. n`: register pacing and driver pacing) classifies **every** seed: `clean` (`NBDD: PASS`, no rule id, no finding line), `F1` (the seed fails, prints at least one `NBDD FINDING F1` line, reports only the rule `SD-D3` and no other finding), or `UNEXPLAINED` (a failure without the finding, a pass with the finding, an undocumented rule id, a missing end time). **One UNEXPLAINED seed fails the gate**, and so does a sweep in which the finding never fired (a monitor that cannot fire proves nothing), and so does a set of failing seeds that differs from the set of seeds that print the finding;
 * the causal proof (`NBDD_FIXPROOF`, default on): the RTL with F1 removed (`tools/oss/nbdd_fix.py` on a copy under the out dir) is built, and its unseeded run and all 20 seeds must be clean, with no finding line.
 
-Last run on the final tree (`/mnt/bulk/carc-scratch-models/sd3/gate1`): original RTL: 20 seeds, **2 clean (seeds 2 and 7), 18 fail with exactly F1, 0 unexplained**, 2 distinct end times among the passing seeds; the line after is the repaired RTL (see the final report of the lane for the numbers of the last gate run).
+Last run (`tools/oss/sdhci_nbdd.sh`, default `NBDD_SEEDS=20`, from a snapshot of the lane tree at commit `ae0f9cda`, `/mnt/bulk/carc-scratch-models/sd3/gate1.log`), the output lines:
+
+    NBDD: PASS [tb.br] t=5284140000 ps, 6714 register accesses
+    checker rules of the unseeded run: []  undocumented: []  findings: []
+    negative control (+NBDD_FAST_ID): rules [SD-C6 SD-T6]  undocumented: [SD-C6 SD-T6]
+    seed sweep (original RTL): 20 seeds: 2 clean, 18 fail with exactly the documented finding F1 (seeds: 1 3 4 5 6 8 9 10 11 12 13 14 15 16 17 18 19 20), 0 unexplained; 2 distinct end times among the passing seeds
+    seed sweep (RTL with F1 removed): unseeded rc=0 NBDD: PASS ...; 20 seeds: 20 clean, 0 fail with F1, 0 unexplained
+    OSS sdhci_nbdd: PASS
+
+Of the 18 failing seeds 12 report `SD-D3` (and the driver's read-back / Transfer Complete errors) and 6 only the read-back mismatch; every one of them prints at least one `NBDD FINDING F1` line (1 to 2 lost increments per run: the finding appears in the CMD25 writes of three and of two blocks) and the clean seeds 2 and 7 print none.

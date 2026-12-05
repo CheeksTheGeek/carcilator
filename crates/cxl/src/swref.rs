@@ -541,7 +541,7 @@ impl RefPort {
         let lo = a & 0x3FF;
         let (v1, v2) = (th("CXL-SW18", 3, 0x3B0) as u64, th("CXL-SW18", 4, 0x3BB) as u64);
         let (v3, v4) = (th("CXL-SW18", 5, 0x3C0) as u64, th("CXL-SW18", 6, 0x3DF) as u64);
-        let vga_addr = a < 0x1_0000 && (!self.vga16() || a < th("CXL-SW18", 7, 0x400) as u64) && ((lo >= v1 && lo <= v2) || (lo >= v3 && lo <= v4));
+        let vga_addr = a < 0x1_0000 && (!self.vga16() || a & th("CXL-SW18", 7, 0xFC00) as u64 == 0) && ((lo >= v1 && lo <= v2) || (lo >= v3 && lo <= v4));
         if self.vga() && vga_addr && (self.iose() || skip("CXL-SW18", 8)) {
             return IoClaim::Vga;
         }

@@ -73,9 +73,11 @@ fn setup_alt(b: &mut Bench, ctl: u16) {
 fn alternate_windows_at_the_limits() {
     let mut b = Bench::standard();
     setup_alt(&mut b, EN);
-    let rows: [(u64, MemRoute); 12] = [
+    let rows: [(u64, MemRoute); 14] = [
         (0xBFFF_FFFC, MemRoute::Ur),
+        (0xBFFF_FFFF, MemRoute::Ur),
         (0xC000_0000, MemRoute::Down(0)),
+        (0xC00F_FFFF, MemRoute::Down(0)),
         (0xC00F_FFFC, MemRoute::Down(0)),
         (0xC010_0000, MemRoute::Down(1)),
         (0xC01F_FFFC, MemRoute::Down(1)),
@@ -95,6 +97,8 @@ fn alternate_windows_at_the_limits() {
     // the 64-bit alternate prefetchable window, above 4 GB
     for (a, want) in [
         (0x7F_FFFF_FFFC, MemRoute::Ur),
+        (0x7F_FFFF_FFFF, MemRoute::Ur),
+        (0x80_000F_FFFF, MemRoute::Down(0)),
         (0x80_0000_0000, MemRoute::Down(0)),
         (0x80_000F_FFFC, MemRoute::Down(0)),
         (0x80_0010_0000, MemRoute::Down(1)),
@@ -280,7 +284,7 @@ fn vga_enable_at_the_limits() {
     assert_eq!(b.mem(0xA_0000), MemRoute::Ur);
     assert_eq!(b.io_req(0x3B4), IoRoute::Ur);
     vga(&mut b, BC_VGA);
-    for (a, want) in [(0x9_FFFCu64, MemRoute::Ur), (0xA_0000, MemRoute::Down(0)), (0xB_FFFC, MemRoute::Down(0)), (0xC_0000, MemRoute::Ur)] {
+    for (a, want) in [(0x9_FFFCu64, MemRoute::Ur), (0x9_FFFF, MemRoute::Ur), (0xA_0000, MemRoute::Down(0)), (0xB_FFFC, MemRoute::Down(0)), (0xB_FFFF, MemRoute::Down(0)), (0xC_0000, MemRoute::Ur)] {
         assert_eq!(b.mem(a), want, "memory {a:#x}");
     }
     // 10-bit decode: Address[15:10] are ignored, in the first 64 KB only
@@ -301,7 +305,7 @@ fn vga_enable_at_the_limits() {
     }
     // 16-bit decode: Address[15:10] must be 0
     vga(&mut b, BC_VGA | BC_VGA16);
-    for (a, want) in [(0x3B4u32, IoRoute::Down(0)), (0x3DF, IoRoute::Down(0)), (0x7B4, IoRoute::Ur), (0x43B4, IoRoute::Ur)] {
+    for (a, want) in [(0x3B4u32, IoRoute::Down(0)), (0x3B5, IoRoute::Down(0)), (0x3C1, IoRoute::Down(0)), (0x3DF, IoRoute::Down(0)), (0x7B4, IoRoute::Ur), (0x7B5, IoRoute::Ur), (0x43B4, IoRoute::Ur)] {
         assert_eq!(b.io_req(a), want, "16-bit I/O {a:#x}");
     }
     // independent of ISA Enable

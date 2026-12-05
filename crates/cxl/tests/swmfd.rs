@@ -93,7 +93,7 @@ fn bar_edges_and_requests_that_leave_the_device() {
     }
     // without Request Redirect the same addresses reach their Function, the edges exactly
     b.acs(0, 0);
-    for (a, want) in [(FN_BASE - 4, MfdDid::Up), (fa(1, 0), MfdDid::Fn(1)), (fa(1, 0xFFC), MfdDid::Fn(1)), (fa(2, 0), MfdDid::Fn(2)), (fa(2, 0xFFC), MfdDid::Fn(2)), (fa(3, 0), MfdDid::Up)] {
+    for (a, want) in [(FN_BASE - 4, MfdDid::Up), (fa(1, 0), MfdDid::Fn(1)), (fa(1, 0xFFC), MfdDid::Fn(1)), (fa(1, 0xFFF), MfdDid::Fn(1)), (fa(2, 0), MfdDid::Fn(2)), (fa(2, 0xFFC), MfdDid::Fn(2)), (fa(3, 0), MfdDid::Up)] {
         assert_eq!(b.req(0, a, 0, true), want, "{a:#x}");
     }
     b.wr(1, 0x04, 4); // Memory Space Enable of the target clear

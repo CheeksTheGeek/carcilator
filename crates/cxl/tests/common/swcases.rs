@@ -199,6 +199,14 @@ pub fn cases() -> Vec<Case> {
         let d = b.up(0, 0xB000_0040, 0, RID0, true);
         b.exp("USP Memory Target Access: redirected", d, UpDid::Up);
     });
+    case!("usp_mta_ignored", Rule::AcsUspMta, |b| b.sw.fa.usp_mta_ignored = true, |b| {
+        b.enhance(0, true, true);
+        b.wr(None, 0x10, 0xB000_0000);
+        b.acs(0, 1 << 10);
+    }, |b| {
+        let d = b.up(0, 0xB000_0040, 0, RID0, true);
+        b.exp("USP Memory Target Access: blocked", d, UpDid::Viol(None));
+    });
     case!("urr_ignored", Rule::AcsUnclaimed, |b| b.sw.fa.urr_ignored = true, |b| {
         b.np(None, 0xA000_0000, 0xA02F_FFFF);
         b.enhance(0, true, true);

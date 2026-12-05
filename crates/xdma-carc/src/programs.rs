@@ -19,6 +19,9 @@ fn st_entry(h: &mut Host) -> Fut<'_> {
 fn irq_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(xdma_irq(h))
 }
+fn msix_entry(h: &mut Host) -> Fut<'_> {
+    Box::pin(xdma_msix(h))
+}
 fn regs_entry(h: &mut Host) -> Fut<'_> {
     Box::pin(xdma_regs(h))
 }
@@ -57,6 +60,7 @@ pub fn register_all() {
         ("xdma_mm", mm_entry as ExtraFn),
         ("xdma_st", st_entry),
         ("xdma_irq", irq_entry),
+        ("xdma_msix", msix_entry),
         ("xdma_regs", regs_entry),
         ("xdma_poll", poll_entry),
         ("xdma_dsc_mm", dsc_mm_entry),
@@ -72,7 +76,7 @@ pub fn register_all() {
     }
 }
 
-pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge", "xdma_multi", "xdma_perf", "xdma_mgmt", "xdma_noninc", "xdma_uart"];
+pub const NAMES: &[&str] = &["xdma_mm", "xdma_st", "xdma_irq", "xdma_msix", "xdma_regs", "xdma_poll", "xdma_dsc_mm", "xdma_dsc_st", "xdma_bridge", "xdma_multi", "xdma_perf", "xdma_mgmt", "xdma_noninc", "xdma_uart"];
 
 pub(crate) const H2C: u32 = 0x0000;
 pub(crate) const C2H: u32 = 0x1000;
@@ -366,6 +370,111 @@ async fn xdma_irq(h: &mut Host) -> Result<(), String> {
     h.wait_msi(0, 4_000_000).await?;
     h.mem_write(user + 4, &w(0)).await?;
     h.print("PCIE4: xdma_irq: AXI4-Lite BAR and user interrupt ok");
+    Ok(())
+}
+
+async fn rd32(h: &mut Host, a: u64) -> Result<u32, String> {
+    let b = h.mem_read(a, 4).await?;
+    Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// MSI-X delivery (configurations with `pf0_msix_enabled`; the enumeration enables MSI only): the table of the capability is
+/// programmed by the host (entry = address, upper address, data, vector control), MSI-X is enabled with MSI off, user interrupt 0 is
+/// routed to vector 5 through the IRQ block's user vector registers, and the message that arrives must carry the data of the table
+/// entry. A masked entry holds the message (PBA bit set, nothing sent) until it is unmasked; the Function Mask holds every message;
+/// an entry with address 0 never sends one.
+async fn xdma_msix(h: &mut Host) -> Result<(), String> {
+    use pcie4_carc::host::{MSI_ADDR, MSI_DATA};
+    let en = h.enumerate().await?;
+    let (ptr, n, bir, toff) = en.msix.ok_or("the endpoint has no MSI-X capability")?;
+    h.check(n == crate::cfg::MSIX_VECTORS, &format!("MSI-X table size {n}"));
+    let (base, size) = en.bars[bir];
+    h.check(toff == u64::from(crate::cfg::MSIX_TABLE_OFF), &format!("MSI-X table offset {toff:#x}"));
+    let pba = h.cfg_read(ptr + 8).await?;
+    h.check(pba & 7 == bir as u32 && u64::from(pba & !7) == u64::from(crate::cfg::MSIX_PBA_OFF), &format!("MSI-X PBA register {pba:#x}"));
+    h.check(size > toff + 16 * u64::from(n), "the table lies inside its BAR");
+    // the DMA BAR holds the MSI-X table (the identifiers of the configuration block are checked), any other memory BAR is the user BAR
+    let ids = (rd32(h, base + 0x2000).await?, rd32(h, base + 0x3000).await?);
+    h.check(ids.0 & 0xffff_0000 == 0x1fc2_0000 && ids.1 & 0xffff_0000 == 0x1fc3_0000, &format!("the table's BAR carries the IRQ and config identifiers {ids:x?}"));
+    let user = (0..6).find(|&k| k != bir && en.bars[k].1 != 0 && !en.bar_is_io[k]).map(|k| en.bars[k].0).ok_or("no user (AXI4-Lite) BAR")?;
+    let d = Dma { cfg: base, user: Some(user) };
+    let w = |v: u32| v.to_le_bytes();
+    let tbl = base + toff;
+    let pbar = base + u64::from(pba & !7);
+    // every entry starts masked (Transport 1.4 3.5.2: vector control bit 0 resets to 1)
+    for v in [0u64, 5, 6, 31] {
+        let c = rd32(h, tbl + 16 * v + 12).await?;
+        h.check(c & 1 == 1, &format!("table entry {v}: vector control {c:#x} at reset"));
+    }
+    // program vectors 5 (unmasked), 6 (left masked) and 7 (address 0, unmasked)
+    for (v, addr, data, ctl) in [(5u32, MSI_ADDR as u32, u32::from(MSI_DATA) | 5, 0u32), (6, MSI_ADDR as u32, u32::from(MSI_DATA) | 6, 1), (7, 0, u32::from(MSI_DATA) | 7, 0)] {
+        let mut e = Vec::new();
+        for dw in [addr, (MSI_ADDR >> 32) as u32, data, ctl] {
+            e.extend_from_slice(&w(dw));
+        }
+        h.mem_write(tbl + 16 * u64::from(v), &e).await?;
+        let back = h.mem_read(tbl + 16 * u64::from(v), 16).await?;
+        h.check(back == e, &format!("table entry {v} reads back {back:x?}"));
+    }
+    // MSI off, MSI-X on (Message Control bit 15)
+    if let Some(mc) = en.msi_cap {
+        let ctl = h.cfg_read(mc).await? >> 16;
+        h.cfg_write(mc, (ctl & !1) << 16, 0xc).await?;
+    }
+    let ctl = h.cfg_read(ptr).await? >> 16;
+    h.cfg_write(ptr, (ctl | 0x8000) << 16, 0xc).await?;
+    let ctl = h.cfg_read(ptr).await? >> 16;
+    h.check(ctl & 0x8000 != 0 && ctl & 0x4000 == 0, &format!("MSI-X Message Control {ctl:#x} after enable"));
+    // user interrupt 0 -> vector 5
+    d.wr(h, IRQ + 0x80, 5).await?;
+    d.wr(h, IRQ + 0x08, 1).await?; // user_int_enable w1s
+    h.mem_write(user + 4, &w(1)).await?;
+    h.wait_msi(5, 4_000_000).await?;
+    let p = rd32(h, pbar).await?;
+    h.check(p & (1 << 5) == 0, "PBA bit 5 clear after the message was sent");
+    d.wr(h, IRQ + 0x0c, 1).await?; // ISR: disable, clear the source, re-enable
+    h.mem_write(user + 4, &w(0)).await?;
+    h.idle(200).await;
+    // a masked entry: the message is held, the pending bit is set
+    d.wr(h, IRQ + 0x80, 6).await?;
+    d.wr(h, IRQ + 0x08, 1).await?;
+    h.mem_write(user + 4, &w(1)).await?;
+    h.idle(3000).await;
+    let extra = h.pending_msis();
+    h.check(extra.is_empty(), &format!("MSI-X message of a masked vector was sent: {extra:x?}"));
+    let p = rd32(h, pbar).await?;
+    h.check(p & (1 << 6) != 0, &format!("PBA {p:#x}: bit 6 set while vector 6 is masked"));
+    // unmasking sends it
+    h.mem_write(tbl + 16 * 6 + 12, &w(0)).await?;
+    h.wait_msi(6, 4_000_000).await?;
+    let p = rd32(h, pbar).await?;
+    h.check(p & (1 << 6) == 0, &format!("PBA {p:#x}: bit 6 clear after the held message was sent"));
+    d.wr(h, IRQ + 0x0c, 1).await?;
+    h.mem_write(user + 4, &w(0)).await?;
+    h.idle(200).await;
+    // the Function Mask (Message Control bit 14) holds every message, clearing it sends them
+    let ctl = h.cfg_read(ptr).await? >> 16;
+    h.cfg_write(ptr, (ctl | 0x4000) << 16, 0xc).await?;
+    d.wr(h, IRQ + 0x80, 5).await?;
+    d.wr(h, IRQ + 0x08, 1).await?;
+    h.mem_write(user + 4, &w(1)).await?;
+    h.idle(3000).await;
+    let extra = h.pending_msis();
+    h.check(extra.is_empty(), &format!("MSI-X message sent under the Function Mask: {extra:x?}"));
+    h.cfg_write(ptr, ((ctl | 0x8000) & !0x4000) << 16, 0xc).await?;
+    h.wait_msi(5, 4_000_000).await?;
+    d.wr(h, IRQ + 0x0c, 1).await?;
+    h.mem_write(user + 4, &w(0)).await?;
+    h.idle(200).await;
+    // an entry whose address is 0 never sends a message
+    d.wr(h, IRQ + 0x80, 7).await?;
+    d.wr(h, IRQ + 0x08, 1).await?;
+    h.mem_write(user + 4, &w(1)).await?;
+    h.idle(3000).await;
+    let extra = h.pending_msis();
+    h.check(extra.is_empty(), &format!("MSI-X message sent from an entry with address 0: {extra:x?}"));
+    h.mem_write(user + 4, &w(0)).await?;
+    h.print("PCIE4: xdma_msix: MSI-X table, mask, function mask and pending bits ok");
     Ok(())
 }
 

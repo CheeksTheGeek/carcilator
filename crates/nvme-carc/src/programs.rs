@@ -7,6 +7,7 @@ use carcilator_rt::foreign::Init;
 use nvme::checker::{Checker, Traced};
 use nvme::driver::{DrvFault, NvmeDriver};
 use nvme::mem::HostIf;
+use nvme::regs::MSIX_DATA;
 use nvme::scenario::Opts;
 use pcie4_carc::host::Host;
 use pcie4_carc::programs::{ExtraFn, register};
@@ -21,15 +22,17 @@ struct Cfg {
     seed: u64,
     irq: bool,
     minimal: bool,
+    msix: bool,
+    nc: bool,
 }
 
 thread_local! {
-    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, irq: false, minimal: false }) };
+    static CFG: RefCell<Cfg> = const { RefCell::new(Cfg { fault: DrvFault::None, seed: 1, irq: false, minimal: false, msix: false, nc: false }) };
 }
 
 /// Read the plusargs of the run (called when the shell is built).
 pub fn configure(init: &Init<'_>) {
-    let mut c = Cfg { fault: DrvFault::None, seed: 1, irq: init.test_plusarg("NVME_IRQ"), minimal: init.plusarg("NVME_SCEN=") == Some("min") };
+    let mut c = Cfg { fault: DrvFault::None, seed: 1, irq: init.test_plusarg("NVME_IRQ"), minimal: init.plusarg("NVME_SCEN=") == Some("min"), msix: init.test_plusarg("NVME_MSIX"), nc: init.test_plusarg("NVME_NC") };
     if let Some(n) = init.plusarg("NVME_FAULT=") {
         c.fault = DrvFault::parse(n).unwrap_or_else(|| panic!("nvme-carc: unknown +NVME_FAULT={n}"));
     }
@@ -56,6 +59,7 @@ struct PcieIf<'a> {
     bar: u64,
     taken: usize,
     waited: usize,
+    msix: bool,
 }
 
 impl HostIf for PcieIf<'_> {
@@ -93,10 +97,11 @@ impl HostIf for PcieIf<'_> {
         }
     }
     fn take_irqs(&mut self) -> Vec<u16> {
-        // every MSI the endpoint sent since the last call (all are vector 0: the bridge has one user interrupt)
-        let n = self.h.pending_msis().len();
-        let out = vec![0u16; n.saturating_sub(self.taken)];
-        self.taken = n;
+        // every MSI the endpoint sent since the last call: with the MSI-X table of the controller the data names the vector
+        // (`MSIX_DATA + vector`), with the bridge's single MSI it is always vector 0
+        let all = self.h.pending_msis();
+        let out = all.iter().skip(self.taken).map(|&(_, d)| if self.msix { d.wrapping_sub(MSIX_DATA) as u16 } else { 0 }).collect();
+        self.taken = all.len();
         out
     }
 }
@@ -105,22 +110,30 @@ pub async fn nvme_main(h: &mut Host) -> Result<(), String> {
     let cfg = CFG.with(|c| *c.borrow());
     let en = h.enumerate().await?;
     let (bar, size) = en.bars[0];
+    let mut nvec = 1u16;
+    if cfg.msix {
+        let (ptr, n, ..) = en.msix.ok_or("NVME_MSIX: the endpoint has no MSI-X capability")?;
+        nvec = n as u16;
+        let ctl = h.cfg_read(ptr).await? >> 16;
+        h.cfg_write(ptr, (ctl | 0x8000) << 16, 0xc).await?;
+    }
     h.check(size >= 0x2000, &format!("BAR 0 is {size:#x} bytes"));
     let name = h.name.clone();
     h.print(&format!("NVME: driver on BAR 0 {bar:#x} ({size:#x} bytes), fault {:?}, seed {}", cfg.fault, cfg.seed));
     let chk = Rc::new(RefCell::new(Checker::new()));
     {
         let mut c = chk.borrow_mut();
-        c.msix = false;
-        c.vectors = 1;
+        c.msix = cfg.msix;
+        c.msix_table = cfg.msix;
+        c.vectors = nvec;
     }
     let res = {
-        let mut t = Traced::new(PcieIf { h, bar, taken: 0, waited: 0 }, chk.clone());
+        let mut t = Traced::new(PcieIf { h, bar, taken: 0, waited: 0, msix: cfg.msix }, chk.clone());
         t.ps_per_clock = 4000;
         let mut d = NvmeDriver::new(t, 0x10_0000);
         d.fault = cfg.fault;
         d.poll_limit = 4_000_000;
-        let o = Opts { seed: cfg.seed, irq: cfg.irq, vectors: 1, rounds: 2, hook: !cfg.minimal, coalescing: false, intms: !cfg.minimal, negatives: true, minimal: cfg.minimal };
+        let o = Opts { seed: cfg.seed, irq: cfg.irq, vectors: nvec, rounds: 2, hook: !cfg.minimal, coalescing: false, intms: !cfg.minimal && !cfg.msix, negatives: true, minimal: cfg.minimal, msix_table: cfg.msix, noncontig: cfg.nc };
         nvme::scenario::session(&mut d, o).await
     };
     let c = chk.borrow();

@@ -21,6 +21,16 @@ pub const PMRCAP: u64 = 0xe00;
 pub const PMRCTL: u64 = 0xe04;
 pub const PMRSTS: u64 = 0xe08;
 pub const DOORBELLS: u64 = 0x1000;
+/// The MSI-X Pending Bit Array and Table inside BAR 0 when the controller keeps them there (defined here; the Transport leaves the
+/// BIR and offset to the implementation, Transport 1.4 Figures 45, 46).
+pub const MSIX_PBA: u64 = 0x3000;
+pub const MSIX_TABLE: u64 = 0x4000;
+/// The message every MSI-X vector gets from the driver: address (the host's interrupt window, defined here to match the pcie4 host
+/// model) and data `MSIX_DATA + vector`.
+pub const MSIX_ADDR: u64 = 0xfee0_0000;
+pub const MSIX_DATA: u32 = 0x5000;
+/// Clocks the driver waits after unmasking a vector before it looks for the held message (defined here, above the 2048 of NVME-I8).
+pub const MSIX_SETTLE_CLKS: u64 = 2560;
 /// The first byte of the model's test-hook window (defined here; the specification leaves 0xF00 - 0xFFF command set specific).
 pub const HOOK_BASE: u64 = 0xf00;
 

@@ -39,11 +39,14 @@ pub struct NvmeCfg {
     pub max_ioq: u16,
     pub intr: IntrMode,
     pub nn: u32,
+    /// The MSI-X Table and PBA live in BAR 0 at `MSIX_TABLE` / `MSIX_PBA` and the controller sends its own messages from them
+    /// (defined here: the xdma AXI Bridge has no MSI-X table, the user logic owns it).
+    pub msix_table: bool,
 }
 
 impl Default for NvmeCfg {
     fn default() -> NvmeCfg {
-        NvmeCfg { mqes: 63, dstrd: 1, to: 1, mpsmin: 0, mpsmax: 4, cqr: true, nvec: 4, nsze: 2048, rdy_clks: 40, shutdown_clks: 30, mdts: 3, max_ioq: 4, intr: IntrMode::Msix, nn: 2 }
+        NvmeCfg { mqes: 63, dstrd: 1, to: 1, mpsmin: 0, mpsmax: 4, cqr: true, nvec: 4, nsze: 2048, rdy_clks: 40, shutdown_clks: 30, mdts: 3, max_ioq: 4, intr: IntrMode::Msix, nn: 2, msix_table: false }
     }
 }
 
@@ -102,6 +105,15 @@ pub enum ModelFault {
     QidNotChecked,
     /// The Asynchronous Event Request completion has a reserved event type.
     AerBadType,
+    /// A message is sent for an MSI-X vector whose table mask bit is set.
+    MsixMaskIgnored,
+    /// The PBA bit of a vector whose message is held back by its mask bit stays 0.
+    MsixPbaNotSet,
+    /// A held message is lost when its vector is unmasked.
+    MsixUnmaskLost,
+    /// The controller fetches the entries of a non-contiguous Submission Queue as if the queue were contiguous (it ignores the PRP List
+    /// after the first page).
+    QueueListIgnored,
 }
 
 impl ModelFault {
@@ -131,6 +143,10 @@ impl ModelFault {
         ModelFault::SmartCounters,
         ModelFault::QidNotChecked,
         ModelFault::AerBadType,
+        ModelFault::MsixMaskIgnored,
+        ModelFault::MsixPbaNotSet,
+        ModelFault::MsixUnmaskLost,
+        ModelFault::QueueListIgnored,
     ];
     pub fn parse(s: &str) -> Option<ModelFault> {
         if s == "None" {
@@ -251,10 +267,16 @@ pub struct Ctrl {
     aborted: VecDeque<(Aer, u16)>,
     /// Test hook state: BAR offsets 0xf00 + 4 * code.
     hooks: [u32; 4],
+    /// MSI-X Table entries (address low, address high, data, vector control) and the Pending Bit Array (`cfg.msix_table`).
+    msix_tbl: Vec<[u32; 4]>,
+    msix_pba: u64,
+    /// Vectors whose message is held back by a mask bit (the PBA bit unless a defect hides it).
+    msix_held: u64,
 }
 
 impl Ctrl {
     pub fn new(cfg: NvmeCfg) -> Ctrl {
+        let nvec = if cfg.msix_table { cfg.nvec as usize } else { 0 };
         let ns1 = Ns { lbads: LBAF_DS[0], nsze: cfg.nsze, fmt: 0, blocks: BTreeMap::new() };
         let feat = Features::new(&cfg);
         Ctrl {
@@ -290,6 +312,36 @@ impl Ctrl {
             outstanding_aborts: 0,
             aborted: VecDeque::new(),
             hooks: [0; 4],
+            msix_tbl: vec![[0, 0, 0, 1]; nvec],
+            msix_pba: 0,
+            msix_held: 0,
+        }
+    }
+
+    /// The message of MSI-X vector `v` (address, data) as the host programmed it; `None` when the entry was never programmed.
+    pub fn msix_message(&self, v: u16) -> Option<(u64, u32)> {
+        let e = self.msix_tbl.get(v as usize)?;
+        let a = u64::from(e[1]) << 32 | u64::from(e[0]);
+        (a != 0).then_some((a, e[2]))
+    }
+
+    fn msix_slot(&self, off: u64) -> Option<(usize, usize)> {
+        if !self.cfg.msix_table || off < MSIX_TABLE || off >= MSIX_TABLE + 16 * self.msix_tbl.len() as u64 {
+            return None;
+        }
+        Some((((off - MSIX_TABLE) / 16) as usize, (((off - MSIX_TABLE) % 16) / 4) as usize))
+    }
+
+    /// An MSI-X message for `v` is due: sent, or held back while the vector is masked (Transport 1.4 3.5, MSI-X Based Behavior).
+    fn msix_send(&mut self, v: u16) {
+        let masked = self.msix_tbl.get(v as usize).is_none_or(|e| e[3] & 1 != 0);
+        if !masked || self.fault == ModelFault::MsixMaskIgnored {
+            self.irq.push_back(v);
+        } else {
+            self.msix_held |= 1 << (v % 64);
+            if self.fault != ModelFault::MsixPbaNotSet {
+                self.msix_pba |= 1 << (v % 64);
+            }
         }
     }
 
@@ -346,6 +398,13 @@ impl Ctrl {
             0x2c => (self.asq >> 32) as u32,
             ACQ => self.acq as u32,
             0x34 => (self.acq >> 32) as u32,
+            o if self.msix_slot(o).is_some() => {
+                let (e, d) = self.msix_slot(o).unwrap();
+                self.msix_tbl[e][d]
+            }
+            o if self.cfg.msix_table && (MSIX_PBA..MSIX_PBA + 8 * self.msix_tbl.len().div_ceil(64) as u64).contains(&o) => {
+                (self.msix_pba >> (8 * (o - MSIX_PBA))) as u32
+            }
             o if o >= DOORBELLS => 0,
             o if (HOOK_BASE..HOOK_BASE + 16).contains(&o) => self.hooks[((o - HOOK_BASE) / 4) as usize],
             _ => 0,
@@ -368,6 +427,24 @@ impl Ctrl {
             0x2c => self.asq = (self.asq & 0xffff_ffff) | (v as u64) << 32,
             ACQ => self.acq = (self.acq & !0xffff_ffff) | (v as u64 & !0xfff),
             0x34 => self.acq = (self.acq & 0xffff_ffff) | (v as u64) << 32,
+            o if self.msix_slot(o).is_some() => {
+                let (e, d) = self.msix_slot(o).unwrap();
+                if d == 3 {
+                    let was = self.msix_tbl[e][3] & 1 != 0;
+                    self.msix_tbl[e][3] = v & 1;
+                    let bit = 1u64 << (e % 64);
+                    if was && v & 1 == 0 && self.msix_held & bit != 0 {
+                        self.msix_held &= !bit;
+                        self.msix_pba &= !bit;
+                        if self.fault != ModelFault::MsixUnmaskLost {
+                            self.irq.push_back(e as u16);
+                        }
+                    }
+                } else {
+                    self.msix_tbl[e][d] = if d == 0 { v & !3 } else { v };
+                }
+            }
+            o if self.cfg.msix_table && (MSIX_PBA..MSIX_PBA + 8 * self.msix_tbl.len().div_ceil(64) as u64).contains(&o) => {}
             o if o >= DOORBELLS => self.doorbell(o, v),
             o if (HOOK_BASE..HOOK_BASE + 16).contains(&o) => {
                 self.hooks[((o - HOOK_BASE) / 4) as usize] = v;
@@ -557,6 +634,7 @@ impl Ctrl {
 
     fn deliver(&mut self, v: u16) {
         match self.cfg.intr {
+            IntrMode::Msix if self.cfg.msix_table => self.msix_send(v),
             IntrMode::Msix => self.irq.push_back(v),
             _ => {
                 // pin / MSI: the message is driven by the IS register (irq_recompute); a masked vector produces nothing
@@ -657,7 +735,7 @@ impl Ctrl {
             }
             let page = self.page();
             let q = self.sqs.get_mut(&id).unwrap();
-            let addr = Self::qaddr(&q.pages, q.contig, page, head as u64, 64);
+            let addr = Self::qaddr(&q.pages, q.contig || self.fault == ModelFault::QueueListIgnored, page, head as u64, 64);
             q.head = (head + 1) % q.size;
             self.rr = id;
             return Some((id, addr, q.head));
@@ -847,8 +925,20 @@ impl Ctrl {
     async fn admin<D: Dma>(rc: &Rc<RefCell<Ctrl>>, dma: &mut D, sqe: &Sqe) -> (Status, u32, Option<()>) {
         match sqe.opc {
             aop::IDENTIFY => (Ctrl::identify(rc, dma, sqe).await, 0, None),
-            aop::CREATE_IOCQ => (rc.borrow_mut().create_cq(sqe), 0, None),
-            aop::CREATE_IOSQ => (rc.borrow_mut().create_sq(sqe), 0, None),
+            aop::CREATE_IOCQ | aop::CREATE_IOSQ => {
+                let cq = sqe.opc == aop::CREATE_IOCQ;
+                // a non-contiguous queue (PC = 0, CAP.CQR = 0): PRP1 is a PRP List pointer, the list is read from host memory
+                let need = rc.borrow().queue_list_need(sqe, cq);
+                let list = match need {
+                    Some((ptr, n)) => match Ctrl::read_queue_list(rc, dma, ptr, n).await {
+                        Ok(l) => Some(l),
+                        Err(st) => return (st, 0, None),
+                    },
+                    None => None,
+                };
+                let mut c = rc.borrow_mut();
+                (if cq { c.create_cq(sqe, list) } else { c.create_sq(sqe, list) }, 0, None)
+            }
             aop::DELETE_IOCQ => (rc.borrow_mut().delete_cq(sqe), 0, None),
             aop::DELETE_IOSQ => (rc.borrow_mut().delete_sq(sqe), 0, None),
             aop::SET_FEATURES => {
@@ -878,7 +968,46 @@ impl Ctrl {
         }
     }
 
-    fn create_cq(&mut self, s: &Sqe) -> Status {
+    /// The PRP List a non-contiguous queue creation has to read: (list pointer, pages of the queue) when PC is cleared, CAP.CQR is
+    /// cleared and the fields that come first in the command are valid (Base 2.4 Figures 573, 576: PC; 4.3.1).
+    fn queue_list_need(&self, s: &Sqe, cq: bool) -> Option<(u64, u64)> {
+        let qsize = (s.cdw10 >> 16) as u64;
+        if s.cdw11 & 1 != 0 || self.cfg.cqr || qsize == 0 || qsize > self.cfg.mqes as u64 || s.prp1 % self.page() != 0 {
+            return None;
+        }
+        Some((s.prp1, ((qsize + 1) * if cq { 16 } else { 64 }).div_ceil(self.page())))
+    }
+
+    /// Read the `n` page addresses of a queue from the PRP List at `ptr`; the last entry of a full list page points at the next list
+    /// page when more pages follow (Base 4.3.1). An entry with a nonzero page offset is PRP Offset Invalid.
+    async fn read_queue_list<D: Dma>(rc: &Rc<RefCell<Ctrl>>, dma: &mut D, ptr: u64, n: u64) -> Result<Vec<u64>, Status> {
+        let page = rc.borrow().page();
+        let per = page / 8;
+        let (mut list, mut out) = (ptr, Vec::new());
+        while (out.len() as u64) < n {
+            let more = n - out.len() as u64 > per;
+            let take = if more { per - 1 } else { n - out.len() as u64 };
+            let mut raw = vec![0u8; 8 * (take + u64::from(more)) as usize];
+            dma.read(list, &mut raw).await;
+            let ent = |i: usize| u64::from_le_bytes(raw[8 * i..8 * i + 8].try_into().unwrap());
+            for i in 0..take as usize {
+                let e = ent(i);
+                if e % page != 0 {
+                    return Err(Status::PRP_OFFSET_INVALID);
+                }
+                out.push(e);
+            }
+            if (out.len() as u64) < n {
+                list = ent(take as usize);
+                if list % page != 0 {
+                    return Err(Status::PRP_OFFSET_INVALID);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn create_cq(&mut self, s: &Sqe, list: Option<Vec<u64>>) -> Status {
         let qid = s.cdw10 as u16;
         let qsize = (s.cdw10 >> 16) as u16;
         let pc = s.cdw11 & 1 != 0;
@@ -900,7 +1029,7 @@ impl Ctrl {
             return Status::INVALID_FIELD;
         }
         let size = qsize + 1;
-        let (pages, contig) = match self.queue_pages(s.prp1, pc, size as u64 * 16) {
+        let (pages, contig) = match self.queue_pages(s.prp1, pc, list) {
             Ok(p) => p,
             Err(e) => return e,
         };
@@ -911,8 +1040,8 @@ impl Ctrl {
         Status::SUCCESS
     }
 
-    /// The pages of a queue: PC = 1 is one contiguous region at `prp1`; PC = 0 `prp1` points at a PRP list (a single page, read from `hostmem`).
-    fn queue_pages(&self, prp1: u64, pc: bool, bytes: u64) -> Result<(Vec<u64>, bool), Status> {
+    /// The pages of a queue: PC = 1 is one contiguous region at `prp1`; PC = 0 the pages `read_queue_list` fetched from the PRP List.
+    fn queue_pages(&self, prp1: u64, pc: bool, list: Option<Vec<u64>>) -> Result<(Vec<u64>, bool), Status> {
         let page = self.page();
         if prp1 % page != 0 {
             return Err(Status::PRP_OFFSET_INVALID);
@@ -920,13 +1049,10 @@ impl Ctrl {
         if pc {
             return Ok((vec![prp1], true));
         }
-        // non-contiguous: the list is resolved through the engine's `queue_list` when created (kept simple: the host program
-        // only builds contiguous queues; a list of one page is accepted as the page itself)
-        let n = bytes.div_ceil(page);
-        Ok(((0..n).map(|i| prp1 + i * page).collect(), false))
+        list.map(|l| (l, false)).ok_or(Status::INVALID_FIELD)
     }
 
-    fn create_sq(&mut self, s: &Sqe) -> Status {
+    fn create_sq(&mut self, s: &Sqe, list: Option<Vec<u64>>) -> Status {
         let qid = s.cdw10 as u16;
         let qsize = (s.cdw10 >> 16) as u16;
         let pc = s.cdw11 & 1 != 0;
@@ -950,7 +1076,7 @@ impl Ctrl {
             return Status::INVALID_FIELD;
         }
         let size = qsize + 1;
-        let (pages, contig) = match self.queue_pages(s.prp1, pc, size as u64 * 64) {
+        let (pages, contig) = match self.queue_pages(s.prp1, pc, list) {
             Ok(p) => p,
             Err(e) => return e,
         };

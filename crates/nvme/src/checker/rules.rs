@@ -48,6 +48,8 @@ rule_enum! {
         NumQueuesOnce => ("NVME-Q8", "Base 5.1.25.2.1", "the Number of Queues feature is set only before any I/O queue is created"),
         QueueContiguous => ("NVME-Q9", "Base Figure 475, 479 (PC); Figure 36 (CQR)", "Physically Contiguous is 1 when CAP.CQR is 1"),
         InterruptVector => ("NVME-Q10", "Base Figure 475 (IV); Transport 3.5", "the Interrupt Vector of a Completion Queue is one of the vectors the host allocated"),
+        QueueListEntry => ("NVME-Q11", "Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List entries)", "every entry of the PRP List of a non-contiguous queue (CAP.CQR = 0, PC = 0) is memory page aligned"),
+        QueueListLength => ("NVME-Q12", "Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List)", "the PRP List of a non-contiguous queue names one memory page per page of the queue (queue size times entry size, rounded up); an entry of 0 is an empty entry (defined here)"),
         // ---- P: data pointers ----------------------------------------------------------------------------------------------------
         Prp1Dword => ("NVME-P1", "Base 4.3.1 (Figure 110)", "the offset of PRP1 is dword aligned (bits 1:0 are 0)"),
         Prp2Offset => ("NVME-P2", "Base 4.3.1", "a second PRP entry that points at a data page has an offset of 0 and is memory page aligned"),
@@ -88,6 +90,10 @@ rule_enum! {
         IrqDisabledQueue => ("NVME-I3", "Base Figure 475 (IEN); Transport 3.5.1", "no interrupt is signalled on a vector used only by Completion Queues created with interrupts disabled"),
         IrqAggTime => ("NVME-I4", "Base 5.1.25.2.2 (TIME); Transport 3.5", "an interrupt follows a posted completion within the Aggregation Time (100 us units; 16 clocks each, defined here) plus a settle margin (defined here)"),
         IntmsInMsix => ("NVME-I5", "Base Figures 39, 40 (INTMS, INTMC)", "the host does not access INTMS / INTMC when MSI-X is used"),
+        MsixMasked => ("NVME-I6", "Transport 1.4 3.5 (MSI-X Based Behavior)", "no MSI-X message is sent for a vector whose MSI-X Table Vector Control mask bit is 1"),
+        MsixPending => ("NVME-I7", "Transport 1.4 3.5 (MSI-X Based Behavior)", "the PBA bit of a vector whose message is held back by a mask bit reads 1"),
+        MsixUnmask => ("NVME-I8", "Transport 1.4 3.5 (MSI-X Based Behavior); window defined here", "a held MSI-X message is sent when its vector is unmasked, within 2048 clocks (defined here)"),
+        MsixProgrammed => ("NVME-I9", "Transport 1.4 3.5 (unique message data per vector); the ordering is defined here", "the MSI-X Table entry (address and data) of a vector is programmed before a Completion Queue that uses the vector is created"),
         // ---- V: command semantics ---------------------------------------------------------------------------------------------
         ReadData => ("NVME-V7", "NVM 3.3.4 (Read), 3.3.8 (Write Zeroes), 3.3.3 (deallocated blocks)", "a Read returns the data last written to the logical blocks (zeroes for blocks never written, written as zeroes or deallocated)"),
         CompareResult => ("NVME-V8", "NVM 3.3.1 (Compare)", "Compare completes successfully when the data equals the logical blocks and with Compare Failure otherwise"),

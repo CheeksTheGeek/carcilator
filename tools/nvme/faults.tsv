@@ -56,6 +56,7 @@ driver	NsidInactive	NVME-N2
 driver	DsmBeyond	NVME-N3
 driver	UnsupportedIoOpcode	NVME-N4
 driver	IntmsInMsix	NVME-I5
+driver	MsixLateProgram	NVME-I9
 model	RdyLate	NVME-V1
 model	RdyClearLate	NVME-V2
 model	ShutdownLate	NVME-V3
@@ -81,3 +82,6 @@ model	NumQueuesMore	NVME-V12
 model	SmartCounters	NVME-V14
 model	QidNotChecked	NVME-V10
 model	AerBadType	NVME-V13
+model	MsixMaskIgnored	NVME-I6
+model	MsixPbaNotSet	NVME-I7
+model	MsixUnmaskLost	NVME-I8

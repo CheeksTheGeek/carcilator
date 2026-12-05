@@ -421,3 +421,111 @@ fn an_interrupt_may_be_late_by_the_aggregation_time_plus_the_margin() {
         assert_eq!(h.rules().contains(&"NVME-I4"), bad, "late by {dt}");
     }
 }
+
+// ---- MSI-X table in BAR 0 (NVME-I6 .. I9) ----------------------------------------------------------------------------------
+
+fn mx_program(c: &mut Checker, v: u64) {
+    c.wr(MSIX_TABLE + 16 * v, MSIX_ADDR as u32);
+    c.wr(MSIX_TABLE + 16 * v + 4, 0);
+    c.wr(MSIX_TABLE + 16 * v + 8, MSIX_DATA + v as u32);
+    c.wr(MSIX_TABLE + 16 * v + 12, 0);
+}
+
+/// A checker with the I/O queue pair of vector 1 created, the table programmed and unmasked, then vector 1 masked.
+fn mx_with_io() -> H {
+    let mut h = H::new();
+    h.c.msix_table = true;
+    for v in 0..4 {
+        mx_program(&mut h.c, v);
+    }
+    h.identify_ctrl(3, 3, 0x0d);
+    h.identify_ns(2048, 9);
+    h.num_queues(4);
+    h.create_cq(1, 15, 1, true);
+    h.create_sq(1, 1, 15);
+    h.c.wr(MSIX_TABLE + 16 + 12, 1);
+    h.clear();
+    h
+}
+
+#[test]
+fn a_held_message_may_be_late_by_2048_clocks_after_the_unmask() {
+    // NVME-I8: window 2048 clocks (defined here); the report is stamped with the unmask time + the window + 1 clock exactly
+    for (dt, bad) in [(2048u64, false), (2049, true)] {
+        let mut h = mx_with_io();
+        at(&mut h.c, 100);
+        h.io(rw(nop::FLUSH, 0, 1));
+        let cid = h.cid - 1;
+        h.io_cqe(cid, h.io_tail);
+        at(&mut h.c, 1000);
+        h.c.wr(MSIX_TABLE + 16 + 12, 0);
+        at(&mut h.c, 1000 + dt);
+        h.c.tick();
+        assert_eq!(h.rules().contains(&"NVME-I8"), bad, "late by {dt}: {:?}", h.c.viol.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+        if bad {
+            assert_eq!(h.c.viol.iter().find(|v| v.rule == Rule::MsixUnmask).unwrap().t, (1000 + dt) * h.c.ps_per_clock);
+        }
+    }
+}
+
+#[test]
+fn a_message_that_arrives_inside_the_window_satisfies_the_unmask() {
+    let mut h = mx_with_io();
+    h.io(rw(nop::FLUSH, 0, 1));
+    let cid = h.cid - 1;
+    h.io_cqe(cid, h.io_tail);
+    at(&mut h.c, 1000);
+    h.c.wr(MSIX_TABLE + 16 + 12, 0);
+    at(&mut h.c, 1200);
+    h.c.irq(1);
+    at(&mut h.c, 5000);
+    h.c.tick();
+    assert_eq!(h.rules(), Vec::<&str>::new());
+}
+
+#[test]
+fn an_interrupt_is_legal_on_an_unmasked_vector_and_not_on_a_masked_one() {
+    let mut h = mx_with_io();
+    h.c.wr(MSIX_TABLE + 16 + 12, 0);
+    h.c.irq(1);
+    assert_eq!(h.rules(), Vec::<&str>::new());
+    h.c.wr(MSIX_TABLE + 16 + 12, 1);
+    h.c.irq(1);
+    assert_eq!(h.rules(), vec!["NVME-I6"]);
+}
+
+#[test]
+fn the_pba_bit_of_a_held_vector_must_read_one() {
+    for (pba, bad) in [(0u32, true), (1 << 1, false), (1 << 1 | 1 << 5, false)] {
+        let mut h = mx_with_io();
+        h.io(rw(nop::FLUSH, 0, 1));
+        let cid = h.cid - 1;
+        h.io_cqe(cid, h.io_tail);
+        h.c.rd(MSIX_PBA, pba);
+        assert_eq!(h.rules().contains(&"NVME-I7"), bad, "PBA {pba:#x}");
+    }
+}
+
+#[test]
+fn the_pba_of_a_vector_that_holds_nothing_may_read_zero() {
+    let mut h = mx_with_io();
+    h.c.rd(MSIX_PBA, 0);
+    assert_eq!(h.rules(), Vec::<&str>::new());
+}
+
+#[test]
+fn the_message_address_must_be_programmed_before_the_queue_is_created() {
+    // the last vector (3 of 4) programmed is legal; vector 2 left unprogrammed is NVME-I9; vector 4 is NVME-Q10, not I9
+    for (iv, prog, want) in [(3u16, true, None), (2, false, Some("NVME-I9")), (4, false, Some("NVME-Q10"))] {
+        let mut h = H::new();
+        h.c.msix_table = true;
+        h.identify_ctrl(3, 3, 0x0d);
+        h.identify_ns(2048, 9);
+        h.num_queues(4);
+        if prog {
+            mx_program(&mut h.c, iv as u64);
+        }
+        h.create_cq(1, 15, iv, true);
+        assert_eq!(h.rules(), want.into_iter().collect::<Vec<_>>(), "vector {iv}");
+    }
+}

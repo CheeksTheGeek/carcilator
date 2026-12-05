@@ -84,6 +84,9 @@ impl Rule {
             D::DsmBeyond => Rule::DsmRange,
             D::UnsupportedIoOpcode => Rule::UnsupportedOpcode,
             D::IntmsInMsix => Rule::IntmsInMsix,
+            D::MsixLateProgram => Rule::MsixProgrammed,
+            D::QueueListEntryOffset => Rule::QueueListEntry,
+            D::QueueListShort => Rule::QueueListLength,
         })
     }
 
@@ -116,6 +119,10 @@ impl Rule {
             M::NumQueuesMore => Rule::QueueAlloc,
             M::SmartCounters => Rule::SmartCounters,
             M::AerBadType => Rule::AerEventType,
+            M::MsixMaskIgnored => Rule::MsixMasked,
+            M::MsixPbaNotSet => Rule::MsixPending,
+            M::MsixUnmaskLost => Rule::MsixUnmask,
+            M::QueueListIgnored => Rule::CqeCid,
         })
     }
 }
@@ -165,6 +172,8 @@ fn rule_off(r: Rule) -> bool {
 
 struct SqS {
     base: u64,
+    /// The pages of a non-contiguous queue (empty: contiguous at `base`).
+    pages: Vec<u64>,
     size: u16,
     cqid: u16,
     /// Tail the host last rang, and the head the controller last reported (SQHD) as the driver read it.
@@ -176,6 +185,7 @@ struct SqS {
 
 struct CqS {
     base: u64,
+    pages: Vec<u64>,
     size: u16,
     ien: bool,
     iv: u16,
@@ -216,6 +226,13 @@ struct CtrlInfo {
     oncs: u16,
     aerl: u8,
     known: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MxE {
+    lo: u32,
+    hi: u32,
+    masked: bool,
 }
 
 pub struct Checker {
@@ -261,6 +278,15 @@ pub struct Checker {
     credit: HashMap<u16, u32>,
     burst: std::collections::HashSet<u16>,
     coal: u32,
+    /// MSI-X Table in BAR 0 (the controller keeps its own table): entries as the driver programmed them, the vectors whose
+    /// message is held back by a mask bit, the vectors that saw an interrupt since they were masked, the clock of each unmask that
+    /// owes a message and the vectors whose PBA bit was already reported.
+    pub msix_table: bool,
+    mx: HashMap<u16, MxE>,
+    mx_held: std::collections::HashSet<u16>,
+    mx_irq: std::collections::HashSet<u16>,
+    mx_unmask_at: HashMap<u16, u64>,
+    mx_reported: std::collections::HashSet<u16>,
     // negative mode
     neg: bool,
     pub expectations_checked: u64,
@@ -284,6 +310,22 @@ impl Default for Checker {
     fn default() -> Checker {
         Checker::new()
     }
+}
+
+/// Address of entry `idx` of a queue: contiguous at `base` or in the page of its PRP List.
+fn q_slot_addr(base: u64, pages: &[u64], page: u64, idx: u64, ent: u64) -> u64 {
+    if pages.is_empty() { base + idx * ent } else { pages[(idx * ent / page) as usize] + idx * ent % page }
+}
+
+/// The slot of a completion queue that `addr` is the address of (a 16-byte entry), if any.
+fn cq_slot(q: &CqS, page: u64, addr: u64) -> Option<u16> {
+    if q.pages.is_empty() {
+        return (addr >= q.base && addr < q.base + q.size as u64 * 16 && (addr - q.base) % 16 == 0).then(|| ((addr - q.base) / 16) as u16);
+    }
+    let i = q.pages.iter().position(|&p| addr >= p && addr < p + page)?;
+    let off = addr - q.pages[i];
+    let slot = i as u64 * (page / 16) + off / 16;
+    (off % 16 == 0 && slot < q.size as u64).then_some(slot as u16)
 }
 
 fn ranges_overlap(a: u64, al: u64, b: u64, bl: u64) -> bool {
@@ -328,6 +370,12 @@ impl Checker {
             cq_seen_at: HashMap::new(),
             credit: HashMap::new(),
             burst: std::collections::HashSet::new(),
+            msix_table: false,
+            mx: HashMap::new(),
+            mx_held: std::collections::HashSet::new(),
+            mx_irq: std::collections::HashSet::new(),
+            mx_unmask_at: HashMap::new(),
+            mx_reported: std::collections::HashSet::new(),
             coal: 0,
             neg: false,
             expectations_checked: 0,
@@ -396,6 +444,16 @@ impl Checker {
 
     pub fn rd(&mut self, off: u64, v: u32) {
         match off {
+            o if self.msix_table && (MSIX_PBA..MSIX_PBA + 8 * (self.vectors as u64).div_ceil(64)).contains(&o) => {
+                // the PBA bit of every vector held back by a mask bit is 1 (Transport 1.4 3.5)
+                let word = ((o - MSIX_PBA) / 4) as u16;
+                let held: Vec<u16> = self.mx_held.iter().copied().filter(|x| x / 32 == word).collect();
+                for x in held {
+                    if v >> (x % 32) & 1 == 0 && self.mx_reported.insert(x) {
+                        self.v(Rule::MsixPending, format!("PBA bit of vector {x} reads 0 while its message is held back by the mask bit"));
+                    }
+                }
+            }
             0x00 => {
                 self.cap_lo = Some(v);
                 if v >> 19 & 0x1f != 0 {
@@ -494,6 +552,7 @@ impl Checker {
                     self.intms &= !v;
                 }
             }
+            o if self.msix_table && (MSIX_TABLE..MSIX_TABLE + 16 * self.vectors as u64).contains(&o) => self.mx_write(o, v),
             o if o >= DOORBELLS => {
                 // a doorbell write starts a new burst of completions: interrupts seen so far belonged to earlier ones
                 self.wait_start();
@@ -549,8 +608,8 @@ impl Checker {
             let acq = (self.acq[0].unwrap_or(0) as u64 & !0xfff) | (self.acq[1].unwrap_or(0) as u64) << 32;
             self.sqs.clear();
             self.cqs.clear();
-            self.sqs.insert(0, SqS { base: asq, size: sqs, cqid: 0, tail: 0, head: 0, broken: false });
-            self.cqs.insert(0, CqS { base: acq, size: cqs, ien: true, iv: 0, seen: 0, phase: true, head: 0, prev: HashMap::new() });
+            self.sqs.insert(0, SqS { base: asq, pages: Vec::new(), size: sqs, cqid: 0, tail: 0, head: 0, broken: false });
+            self.cqs.insert(0, CqS { base: acq, pages: Vec::new(), size: cqs, ien: true, iv: 0, seen: 0, phase: true, head: 0, prev: HashMap::new() });
         }
         if oe && !ne {
             if !self.rdy {
@@ -635,12 +694,30 @@ impl Checker {
         }
         let (base, mut i) = (self.sqs[&qid].base, tail);
         while i != val {
-            let raw = self.shadow.vec(base + i as u64 * 64, 64);
+            let at = q_slot_addr(base, &self.sqs[&qid].pages, self.page(), i as u64, 64);
+            let raw = self.shadow.vec(at, 64);
             let sqe = Sqe::from_bytes(&raw);
             self.check_sqe(qid, sqe);
             i = (i + 1) % size;
         }
         self.sqs.get_mut(&qid).unwrap().tail = val;
+    }
+
+    /// The `n` page addresses of a PRP List at `ptr` as the driver wrote them (the last entry of a full list page chains to the next).
+    fn list_pages(&self, ptr: u64, n: u64) -> Vec<u64> {
+        let per = self.page() / 8;
+        let (mut list, mut out) = (ptr, Vec::new());
+        while (out.len() as u64) < n {
+            let more = n - out.len() as u64 > per;
+            let take = if more { per - 1 } else { n - out.len() as u64 };
+            let raw = self.shadow.vec(list, 8 * (take + u64::from(more)) as usize);
+            let ent = |i: usize| u64::from_le_bytes(raw[8 * i..8 * i + 8].try_into().unwrap());
+            out.extend((0..take as usize).map(ent));
+            if more {
+                list = ent(take as usize);
+            }
+        }
+        out
     }
 
     fn cq_doorbell(&mut self, qid: u16, val: u16) {
@@ -679,7 +756,8 @@ impl Checker {
     pub fn mem_rd(&mut self, addr: u64, data: &[u8]) {
         self.shadow.write(addr, data);
         // a completion queue slot?
-        let hit = self.cqs.iter().find(|(_, q)| addr >= q.base && addr < q.base + q.size as u64 * 16 && data.len() == 16 && (addr - q.base) % 16 == 0).map(|(&id, q)| (id, ((addr - q.base) / 16) as u16));
+        let page = self.page();
+        let hit = if data.len() == 16 { self.cqs.iter().find_map(|(&id, q)| cq_slot(q, page, addr).map(|s| (id, s))) } else { None };
         if let Some((cqid, slot)) = hit {
             self.cqe(cqid, slot, data);
             return;
@@ -872,6 +950,17 @@ impl Checker {
                 if !pc && cap.cqr {
                     self.drv(Some(key), Rule::QueueContiguous, &[Status::INVALID_FIELD], "PC cleared with CAP.CQR set".into());
                 }
+                if !pc && !cap.cqr && qsize > 0 && s.prp1 % self.page() == 0 {
+                    // a non-contiguous queue: PRP1 names a PRP List with one page address per page of the queue
+                    let n = ((qsize as u64 + 1) * if is_cq { 16 } else { 64 }).div_ceil(self.page());
+                    let pages = self.list_pages(s.prp1, n);
+                    if pages.iter().any(|e| e % self.page() != 0) {
+                        self.drv(Some(key), Rule::QueueListEntry, &[Status::PRP_OFFSET_INVALID], format!("a PRP List entry of queue {qid} is not page aligned: {pages:x?}"));
+                    }
+                    if pages.contains(&0) {
+                        self.drv(Some(key), Rule::QueueListLength, &[], format!("the PRP List of queue {qid} has fewer than {n} page entries"));
+                    }
+                }
                 if s.prp1 % self.page() != 0 {
                     self.drv(Some(key), Rule::QueueAlign, &[Status::PRP_OFFSET_INVALID], format!("queue PRP1 {:#x}", s.prp1));
                 }
@@ -879,6 +968,8 @@ impl Checker {
                     let iv = (s.cdw11 >> 16) as i64;
                     if iv >= lim("vectors", self.vectors as i64) {
                         self.drv(Some(key), Rule::InterruptVector, &[Status::INVALID_IV], format!("IV {iv} with {} vectors", self.vectors));
+                    } else if self.msix_table && self.mx.get(&(iv as u16)).is_none_or(|e| e.lo == 0 && e.hi == 0) {
+                        self.drv(Some(key), Rule::MsixProgrammed, &[], format!("vector {iv} has no MSI-X message address when its Completion Queue is created"));
                     }
                 } else {
                     let cqid = (s.cdw11 >> 16) as u16;
@@ -1050,6 +1141,9 @@ impl Checker {
             }
             if q.ien {
                 let iv = q.iv;
+                if self.msix_table && self.mx.get(&iv).is_none_or(|e| e.masked) && !self.mx_irq.contains(&iv) {
+                    self.mx_held.insert(iv);
+                }
                 // the first completion of a burst on a vector is covered by an interrupt that already arrived, or one is owed
                 if self.burst.insert(iv) {
                     if self.credit.get(&iv).copied().unwrap_or(0) > 0 {
@@ -1152,10 +1246,11 @@ impl Checker {
                 if ok {
                     self.io_created = true;
                     let size = (s.cdw10 >> 16) + 1;
+                    let pages = if s.cdw11 & 1 == 0 { self.list_pages(s.prp1, (size as u64 * if is_cq { 16 } else { 64 }).div_ceil(self.page())) } else { Vec::new() };
                     if is_cq {
-                        self.cqs.insert(qid, CqS { base: s.prp1, size: size as u16, ien: s.cdw11 >> 1 & 1 != 0, iv: (s.cdw11 >> 16) as u16, seen: 0, phase: true, head: 0, prev: HashMap::new() });
+                        self.cqs.insert(qid, CqS { base: pages.first().copied().unwrap_or(s.prp1), pages, size: size as u16, ien: s.cdw11 >> 1 & 1 != 0, iv: (s.cdw11 >> 16) as u16, seen: 0, phase: true, head: 0, prev: HashMap::new() });
                     } else {
-                        self.sqs.insert(qid, SqS { base: s.prp1, size: size as u16, cqid: (s.cdw11 >> 16) as u16, tail: 0, head: 0, broken: false });
+                        self.sqs.insert(qid, SqS { base: pages.first().copied().unwrap_or(s.prp1), pages, size: size as u16, cqid: (s.cdw11 >> 16) as u16, tail: 0, head: 0, broken: false });
                     }
                 } else if !cmd.invalid && !checked {
                     // a command the checker found valid: within the allocated queues it must succeed
@@ -1267,6 +1362,27 @@ impl Checker {
     // interrupts
     // ---------------------------------------------------------------------------------------------------------------------------
 
+    fn mx_write(&mut self, o: u64, v: u32) {
+        let (e, d) = (((o - MSIX_TABLE) / 16) as u16, ((o - MSIX_TABLE) % 16) / 4);
+        let ent = self.mx.entry(e).or_insert(MxE { lo: 0, hi: 0, masked: true });
+        match d {
+            0 => ent.lo = v,
+            1 => ent.hi = v,
+            3 => {
+                let (was, now) = (ent.masked, v & 1 != 0);
+                ent.masked = now;
+                if was && !now && self.mx_held.remove(&e) {
+                    self.mx_unmask_at.insert(e, self.now);
+                }
+                if now && !was {
+                    self.mx_irq.remove(&e);
+                    self.mx_reported.remove(&e);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn set_negative(&mut self, on: bool) {
         self.neg = on;
     }
@@ -1274,6 +1390,13 @@ impl Checker {
     /// An interrupt on `vector` reached the host.
     pub fn irq(&mut self, vector: u16) {
         self.irqs += 1;
+        if self.msix_table {
+            if self.mx.get(&vector).is_none_or(|e| e.masked) {
+                self.v(Rule::MsixMasked, format!("MSI-X message on vector {vector} whose mask bit is set"));
+            }
+            self.mx_irq.insert(vector);
+            self.mx_unmask_at.remove(&vector);
+        }
         let using: Vec<bool> = self.cqs.values().filter(|q| q.iv == vector).map(|q| q.ien).collect();
         if using.is_empty() {
             self.v(Rule::IrqUnusedVector, format!("interrupt on vector {vector}: no completion queue uses it"));
@@ -1296,6 +1419,12 @@ impl Checker {
 
     /// Time passes: an interrupt owed to a completion the host has seen posted must arrive within the aggregation time.
     pub fn tick(&mut self) {
+        let win = lim("msix_unmask", 2048);
+        let owed: Vec<u16> = self.mx_unmask_at.iter().filter(|(_, t)| self.now as i64 - **t as i64 > win).map(|(v, _)| *v).collect();
+        for x in owed {
+            self.mx_unmask_at.remove(&x);
+            self.v(Rule::MsixUnmask, format!("no MSI-X message on vector {x} within {win} clocks of unmasking it"));
+        }
         let thr_time = (self.coal >> 8 & 0xff) as i64;
         let limit = thr_time * AGG_UNIT_CLKS as i64 + lim("agg_slack", 96);
         let now = self.now as i64;

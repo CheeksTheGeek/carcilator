@@ -9,7 +9,13 @@ use nvme::model::{IntrMode, ModelFault, NvmeCfg};
 use nvme::scenario::Opts;
 
 /// The configuration a defect is exercised in (the aggregation test needs MSI-X vectors; the mask test needs MSI).
-pub fn setup(mf: ModelFault) -> (NvmeCfg, Opts) {
+pub fn setup(df: DrvFault, mf: ModelFault) -> (NvmeCfg, Opts) {
+    if matches!(mf, ModelFault::MsixMaskIgnored | ModelFault::MsixPbaNotSet | ModelFault::MsixUnmaskLost) || df == DrvFault::MsixLateProgram {
+        return (NvmeCfg { msix_table: true, ..NvmeCfg::default() }, Opts { msix_table: true, ..Opts::default() });
+    }
+    if matches!(df, DrvFault::QueueListEntryOffset | DrvFault::QueueListShort) || mf == ModelFault::QueueListIgnored {
+        return (NvmeCfg { cqr: false, mqes: 511, ..NvmeCfg::default() }, Opts { noncontig: true, ..Opts::default() });
+    }
     match mf {
         ModelFault::IgnoreMask => (NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, Opts { vectors: 1, intms: true, ..Opts::default() }),
         _ => (NvmeCfg::default(), Opts { coalescing: true, ..Opts::default() }),
@@ -17,7 +23,7 @@ pub fn setup(mf: ModelFault) -> (NvmeCfg, Opts) {
 }
 
 fn go(df: DrvFault, mf: ModelFault, seed: u64) -> Run {
-    let (cfg, o) = setup(mf);
+    let (cfg, o) = setup(df, mf);
     run_cfg(cfg, df, mf, Opts { seed, ..o })
 }
 
@@ -34,6 +40,28 @@ fn a_correct_session_raises_nothing_msi_single_vector() {
     let r = run_cfg(NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
     assert!(r.res.is_ok(), "{}", dump(&r));
     assert_eq!(r.rules, vec![]);
+}
+
+#[test]
+fn a_correct_session_raises_nothing_msix_table() {
+    for irq in [false, true] {
+        let o = Opts { irq, msix_table: true, ..opts(4) };
+        let r = run_cfg(NvmeCfg { msix_table: true, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{}", dump(&r));
+        assert_eq!(r.rules, vec![]);
+        assert_eq!(r.res.unwrap().msix_masks, 1);
+    }
+}
+
+#[test]
+fn a_correct_session_raises_nothing_with_non_contiguous_queues() {
+    for irq in [false, true] {
+        let o = Opts { irq, noncontig: true, ..opts(5) };
+        let r = run_cfg(NvmeCfg { cqr: false, mqes: 511, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{}", dump(&r));
+        assert_eq!(r.rules, vec![]);
+        assert_eq!(r.res.unwrap().nc_queues, 1);
+    }
 }
 
 #[test]
@@ -119,6 +147,12 @@ pub fn fault_for(r: Rule) -> (DrvFault, ModelFault) {
         Rule::IrqDisabledQueue => (D::None, M::IrqWhenDisabled),
         Rule::IrqAggTime => (D::None, M::NoCoalesceTimer),
         Rule::IntmsInMsix => (D::IntmsInMsix, M::None),
+        Rule::MsixMasked => (D::None, M::MsixMaskIgnored),
+        Rule::MsixPending => (D::None, M::MsixPbaNotSet),
+        Rule::MsixUnmask => (D::None, M::MsixUnmaskLost),
+        Rule::MsixProgrammed => (D::MsixLateProgram, M::None),
+        Rule::QueueListEntry => (D::QueueListEntryOffset, M::None),
+        Rule::QueueListLength => (D::QueueListShort, M::None),
         Rule::ReadData => (D::None, M::ReadWrongData),
         Rule::CompareResult => (D::None, M::CompareWrong),
         Rule::RangeAccept => (D::None, M::RangeOffByOne),

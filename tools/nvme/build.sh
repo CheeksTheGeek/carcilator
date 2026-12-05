@@ -3,16 +3,21 @@
 # Build one nvme testbench with Carcilator: the xdma AXI Bridge shell (tools/xdma/gen_shell.py, built from
 # tools/nvme/samples/nvme_bridge.json) with `nvme_carc::Shell` as its foreign module, the AXI adapters (rtl/nvme_ref/axi_adapt.sv) and
 # one NVMe user design: the Rust controller model (USER=model) or the SV reference controller (USER=ref, rtl/nvme_ref/nvme_ref.sv).
-# Usage: tools/nvme/build.sh <name> <out dir> [--user model|ref] [-- extra carcilator args]
-# Run:   <out dir>/obj/Vtb +PCIE4_HOST=nvme_drv +PCIE4_CHECK [+NVME_FAULT=.. +NVME_MFAULT=.. +NVME_SEED=n +NVME_IRQ +NVME_SCEN=min]
+# Usage: tools/nvme/build.sh <name> <out dir> [--user model|ref] [--msix] [--param NAME=VALUE ...] [-- extra carcilator args]
+#   --msix: the bridge advertises an MSI-X capability (table / PBA in BAR 0) and the model keeps the table and sends the messages itself
+# Run:   <out dir>/obj/Vtb +PCIE4_HOST=nvme_drv +PCIE4_CHECK [+NVME_FAULT=.. +NVME_MFAULT=.. +NVME_SEED=n +NVME_IRQ +NVME_SCEN=min +NVME_MSIX (with --msix)]
 # Env: NVME_TARGET_ROOT (parent of the Carcilator target dirs, default /mnt/bulk/carc-target; the dir is nvme-<name>), CARC, CARC_SRC, CPUS, TMPDIR.
 set -eu
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 NAME=$1; OUT=$2; shift 2
 USER=model
+SAMPLE=nvme_bridge.json
+TBX=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) USER=$2; shift 2 ;;
+    --param) TBX+=(--param "$2"); shift 2 ;;
+    --msix) SAMPLE=nvme_bridge_msix.json; TBX+=(--msix); shift ;;
     --) shift; break ;;
     *) echo "unknown option $1"; exit 2 ;;
   esac
@@ -26,9 +31,9 @@ for c in pcie4-carc xdma-carc nvme-carc; do
 done
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-python3 -I "$HERE/tools/xdma/gen_shell.py" "$HERE/tools/nvme/samples/nvme_bridge.json" "$OUT/shell.sv"
+python3 -I "$HERE/tools/xdma/gen_shell.py" "$HERE/tools/nvme/samples/$SAMPLE" "$OUT/shell.sv"
 sed -i 's|xdma_carc::XdmaCore|nvme_carc::Shell|' "$OUT/shell.sv"
-python3 -I "$HERE/tools/nvme/gen_tb.py" --shell "$OUT/shell.sv" --user "$USER" --out "$OUT/tb.sv" ${TB_ARGS:-}
+python3 -I "$HERE/tools/nvme/gen_tb.py" --shell "$OUT/shell.sv" --user "$USER" --out "$OUT/tb.sv" "${TBX[@]}" ${TB_ARGS:-}
 FILES=("$OUT/shell.sv" "$HERE/rtl/nvme_ref/axi_adapt.sv")
 [ "$USER" = ref ] && FILES+=("$HERE/rtl/nvme_ref/nvme_ref.sv")
 FILES+=("$OUT/tb.sv")

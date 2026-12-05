@@ -42,6 +42,8 @@ Groups: R = registers, enable, reset, shutdown (host); V = what the controller s
 | NVME-Q8 | NumQueuesOnce | Base 5.1.25.2.1 | the Number of Queues feature is set only before any I/O queue is created |
 | NVME-Q9 | QueueContiguous | Base Figure 475, 479 (PC); Figure 36 (CQR) | Physically Contiguous is 1 when CAP.CQR is 1 |
 | NVME-Q10 | InterruptVector | Base Figure 475 (IV); Transport 3.5 | the Interrupt Vector of a Completion Queue is one of the vectors the host allocated |
+| NVME-Q11 | QueueListEntry | Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List entries) | every entry of the PRP List of a non-contiguous queue (CAP.CQR = 0, PC = 0) is memory page aligned |
+| NVME-Q12 | QueueListLength | Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List) | the PRP List of a non-contiguous queue names one memory page per page of the queue (queue size times entry size, rounded up); an entry of 0 is an empty entry (defined here) |
 | NVME-P1 | Prp1Dword | Base 4.3.1 (Figure 110) | the offset of PRP1 is dword aligned (bits 1:0 are 0) |
 | NVME-P2 | Prp2Offset | Base 4.3.1 | a second PRP entry that points at a data page has an offset of 0 and is memory page aligned |
 | NVME-P3 | PrpListAlign | Base 4.3.1 | a PRP List pointer is qword aligned |
@@ -77,6 +79,10 @@ Groups: R = registers, enable, reset, shutdown (host); V = what the controller s
 | NVME-I3 | IrqDisabledQueue | Base Figure 475 (IEN); Transport 3.5.1 | no interrupt is signalled on a vector used only by Completion Queues created with interrupts disabled |
 | NVME-I4 | IrqAggTime | Base 5.1.25.2.2 (TIME); Transport 3.5 | an interrupt follows a posted completion within the Aggregation Time (100 us units; 16 clocks each, defined here) plus a settle margin (defined here) |
 | NVME-I5 | IntmsInMsix | Base Figures 39, 40 (INTMS, INTMC) | the host does not access INTMS / INTMC when MSI-X is used |
+| NVME-I6 | MsixMasked | Transport 1.4 3.5 (MSI-X Based Behavior) | no MSI-X message is sent for a vector whose MSI-X Table Vector Control mask bit is 1 |
+| NVME-I7 | MsixPending | Transport 1.4 3.5 (MSI-X Based Behavior) | the PBA bit of a vector whose message is held back by a mask bit reads 1 |
+| NVME-I8 | MsixUnmask | Transport 1.4 3.5 (MSI-X Based Behavior); window defined here | a held MSI-X message is sent when its vector is unmasked, within 2048 clocks (defined here) |
+| NVME-I9 | MsixProgrammed | Transport 1.4 3.5 (unique message data per vector); the ordering is defined here | the MSI-X Table entry (address and data) of a vector is programmed before a Completion Queue that uses the vector is created |
 | NVME-V7 | ReadData | NVM 3.3.4 (Read), 3.3.8 (Write Zeroes), 3.3.3 (deallocated blocks) | a Read returns the data last written to the logical blocks (zeroes for blocks never written, written as zeroes or deallocated) |
 | NVME-V8 | CompareResult | NVM 3.3.1 (Compare) | Compare completes successfully when the data equals the logical blocks and with Compare Failure otherwise |
 | NVME-V9 | RangeAccept | NVM 3.3.4, 3.3.6; Figure 17 (LBA Out of Range) | a command whose blocks lie inside the namespace is not rejected with LBA Out of Range |

@@ -132,6 +132,118 @@ impl<H: HostIf> NvmeDriver<H> {
         Ok(())
     }
 
+    /// Program the MSI-X Table of every vector (address, data) and unmask it (Transport 1.4 3.5).
+    pub async fn program_msix(&mut self) -> R<()> {
+        for v in 0..self.vectors as u64 {
+            let b = MSIX_TABLE + 16 * v;
+            self.w32(b, MSIX_ADDR as u32).await?;
+            self.w32(b + 4, (MSIX_ADDR >> 32) as u32).await?;
+            self.w32(b + 8, MSIX_DATA + v as u32).await?;
+            self.w32(b + 12, 0).await?;
+        }
+        Ok(())
+    }
+
+    /// A PRP List describing `pages` (chained over list pages when they do not fit one), returns the pointer of the first list page.
+    fn build_list(&mut self, pages: &[u64]) -> u64 {
+        let per = (self.page / 8) as usize;
+        let first = self.alloc(self.page, self.page);
+        let (mut cur, mut i) = (first, 0);
+        while i < pages.len() {
+            let more = pages.len() - i > per;
+            let take = if more { per - 1 } else { pages.len() - i };
+            let mut raw = Vec::new();
+            for e in &pages[i..i + take] {
+                raw.extend_from_slice(&e.to_le_bytes());
+            }
+            i += take;
+            if more {
+                let next = self.alloc(self.page, self.page);
+                raw.extend_from_slice(&next.to_le_bytes());
+                self.h.mwrite(cur, &raw);
+                cur = next;
+            } else {
+                self.h.mwrite(cur, &raw);
+            }
+        }
+        first
+    }
+
+    /// The pages of a non-contiguous queue of `bytes` bytes: separate pages with a spare page between neighbours, and the PRP List.
+    fn nc_queue(&mut self, bytes: u64) -> (Vec<u64>, u64) {
+        let n = bytes.div_ceil(self.page) as usize;
+        let mut pages: Vec<u64> = (0..n)
+            .map(|_| {
+                let a = self.alloc(self.page, self.page);
+                self.alloc(self.page, self.page);
+                a
+            })
+            .collect();
+        let mut listed = pages.clone();
+        if n > 1 && self.fault == DrvFault::QueueListEntryOffset {
+            listed[1] += 0x10;
+        }
+        if n > 1 && self.fault == DrvFault::QueueListShort {
+            *listed.last_mut().unwrap() = 0;
+            pages.pop();
+        }
+        (pages, self.build_list(&listed))
+    }
+
+    /// Create an I/O queue pair of non-contiguous queues (PC = 0, CAP.CQR = 0): the submission queue has `sq_entries`, the completion
+    /// queue `cq_entries` entries, each queue spread over separate pages named by a PRP List (Base 2.4 Figures 573, 576).
+    pub async fn create_nc_pair(&mut self, qid: u16, sq_entries: u16, cq_entries: u16, iv: u16, ien: bool) -> R<()> {
+        let (cq_pages, cq_list) = self.nc_queue(cq_entries as u64 * 16);
+        let (sq_pages, sq_list) = self.nc_queue(sq_entries as u64 * 64);
+        let mut s = Sqe::new(aop::CREATE_IOCQ, 0, 0);
+        s.prp1 = cq_list;
+        s.cdw10 = qid as u32 | (cq_entries as u32 - 1) << 16;
+        s.cdw11 = (ien as u32) << 1 | (iv as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create non-contiguous I/O Completion Queue {qid}: {:?}", e.status()));
+        }
+        let mut s = Sqe::new(aop::CREATE_IOSQ, 0, 0);
+        s.prp1 = sq_list;
+        s.cdw10 = qid as u32 | (sq_entries as u32 - 1) << 16;
+        s.cdw11 = (qid as u32) << 16;
+        let e = self.cmd(0, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Create non-contiguous I/O Submission Queue {qid}: {:?}", e.status()));
+        }
+        let (sq_base, cq_base) = (sq_pages[0], cq_pages[0]);
+        self.qs.push(Q { qid, sq_base, cq_base, sq_size: sq_entries, cq_size: cq_entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new(), iv, sq_pages, cq_pages });
+        self.stats.queues += 1;
+        self.stats.nc_queues += 1;
+        Ok(())
+    }
+
+    /// Run `n` single-block Reads through queue index `qi` in batches (the queue wraps over its pages), checking each completes.
+    pub async fn nc_traffic(&mut self, qi: usize, n: usize) -> R<()> {
+        let mut left = n;
+        while left > 0 {
+            let k = left.min(16);
+            let reqs: Vec<IoReq> = (0..k).map(|i| IoReq::new(IoKind::Read, ((n - left + i) % 64) as u64, 1)).collect();
+            self.io_batch(qi, &reqs).await?;
+            left -= k;
+        }
+        Ok(())
+    }
+
+    /// Mask the vector of queue index `qi`, complete one command on it, read the PBA, unmask the vector and let the message arrive.
+    pub async fn msix_mask_test(&mut self, qi: usize) -> R<()> {
+        let v = self.qs[qi].iv as u64;
+        let tbl = MSIX_TABLE + 16 * v + 12;
+        self.w32(tbl, 1).await?;
+        self.io_batch(qi, &[IoReq::new(IoKind::Read, 0, 1)]).await?;
+        self.h.wait(8).await;
+        let _pba = self.r32(MSIX_PBA + 4 * (v / 32)).await?;
+        self.w32(tbl, 0).await?;
+        self.h.wait(MSIX_SETTLE_CLKS).await;
+        self.stats.msix_masks += 1;
+        Ok(())
+    }
+
     /// Create an I/O Completion Queue and an I/O Submission Queue of `entries` entries with the same identifier.
     pub async fn create_io_pair(&mut self, qid: u16, entries: u16, iv: u16, ien: bool) -> R<()> {
         let cq_base = self.alloc(entries as u64 * 16, self.page);
@@ -152,7 +264,7 @@ impl<H: HostIf> NvmeDriver<H> {
         if e.status() != Status::SUCCESS {
             return Err(format!("Create I/O Submission Queue {qid}: {:?}", e.status()));
         }
-        self.qs.push(Q { qid, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new() });
+        self.qs.push(Q { qid, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new(), iv, sq_pages: Vec::new(), cq_pages: Vec::new() });
         self.stats.queues += 1;
         Ok(())
     }

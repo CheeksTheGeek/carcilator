@@ -27,11 +27,15 @@ pub struct Opts {
     pub negatives: bool,
     /// Only the Admin queue and one I/O queue pair (the SV reference controller subset).
     pub minimal: bool,
+    /// The controller keeps the MSI-X Table in BAR 0 (`NvmeCfg::msix_table`): the driver programs it and runs the mask test.
+    pub msix_table: bool,
+    /// One extra I/O queue pair of non-contiguous queues (PC = 0, needs CAP.CQR = 0 and MQES of 511) with traffic over its page boundaries.
+    pub noncontig: bool,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { seed: 1, irq: false, vectors: 4, rounds: 3, hook: true, coalescing: false, intms: false, negatives: true, minimal: false }
+        Opts { seed: 1, irq: false, vectors: 4, rounds: 3, hook: true, coalescing: false, intms: false, negatives: true, minimal: false, msix_table: false, noncontig: false }
     }
 }
 
@@ -360,6 +364,7 @@ impl<H: HostIf> NvmeDriver<H> {
         self.use_irq = o.irq;
         self.vectors = o.vectors;
         self.minimal = o.minimal;
+        self.msix_table = o.msix_table;
         let entries = 16u16;
         self.bring_up(entries).await?;
         self.identify_all().await?;
@@ -402,8 +407,12 @@ impl<H: HostIf> NvmeDriver<H> {
             s.cdw11 = 0xffff | 0xffff << 16;
             self.neg(F::NumQueues65535, 0, s).await?;
         }
-        self.set_num_queues(if o.minimal { 1 } else { 4 }).await?;
-        let pairs = self.nq_alloc.0.min(self.nq_alloc.1).min(6);
+        let nc = o.noncontig && !self.cap.cqr;
+        self.set_num_queues(if o.minimal { 1 } else if nc { 5 } else { 4 }).await?;
+        if o.msix_table && !(self.fault == F::MsixLateProgram) {
+            self.program_msix().await?;
+        }
+        let pairs = self.nq_alloc.0.min(self.nq_alloc.1).min(6) - u16::from(nc);
         let entries_io = (self.cap.mqes + 1).min(16);
         for qid in 1..=pairs {
             if qid == pairs && o.negatives {
@@ -411,6 +420,9 @@ impl<H: HostIf> NvmeDriver<H> {
             }
             let (iv, ien) = self.ioq_params(o, qid);
             self.create_io_pair(qid, entries_io, iv, ien).await?;
+        }
+        if o.msix_table && (self.fault == F::MsixLateProgram) {
+            self.program_msix().await?;
         }
         if self.fault == F::DoorbellNoQueue {
             // a tail doorbell of a submission queue that was never created
@@ -422,6 +434,16 @@ impl<H: HostIf> NvmeDriver<H> {
         }
         for qi in 1..self.queue_count() {
             self.workload(qi, o.rounds).await?;
+        }
+        if nc {
+            let qid = pairs + 1;
+            let (iv, ien) = self.ioq_params(o, qid);
+            let (sq, cq) = (128.min(self.cap.mqes + 1), 512.min(self.cap.mqes + 1));
+            self.create_nc_pair(qid, sq, cq, iv, ien).await?;
+            let qi = self.queue_count() - 1;
+            // traffic across the page boundaries of both queues (SQ: entry 64, CQ: entry 256); a list that is short or misaligned stays in page 0
+            let n = if matches!(self.fault, F::QueueListShort | F::QueueListEntryOffset) { 40 } else { 300 };
+            self.nc_traffic(qi, n).await?;
         }
         if o.negatives {
             self.negative_admin().await?;
@@ -471,6 +493,9 @@ impl<H: HostIf> NvmeDriver<H> {
         }
         if o.intms {
             self.intms_test().await?;
+        }
+        if o.msix_table {
+            self.msix_mask_test(1).await?;
         }
         if self.fault == F::IntmsInMsix {
             self.w32(INTMS, 1).await?;

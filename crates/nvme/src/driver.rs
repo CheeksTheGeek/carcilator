@@ -70,6 +70,9 @@ pub enum DrvFault {
     DsmBeyond,
     UnsupportedIoOpcode,
     IntmsInMsix,
+    MsixLateProgram,
+    QueueListEntryOffset,
+    QueueListShort,
 }
 
 impl DrvFault {
@@ -131,6 +134,9 @@ impl DrvFault {
         DrvFault::DsmBeyond,
         DrvFault::UnsupportedIoOpcode,
         DrvFault::IntmsInMsix,
+        DrvFault::MsixLateProgram,
+        DrvFault::QueueListEntryOffset,
+        DrvFault::QueueListShort,
     ];
     pub fn parse(s: &str) -> Option<DrvFault> {
         if s == "None" {
@@ -174,6 +180,8 @@ pub struct Stats {
     pub shutdowns: u64,
     pub logs: u64,
     pub features: u64,
+    pub msix_masks: u64,
+    pub nc_queues: u64,
 }
 
 struct Q {
@@ -187,6 +195,10 @@ struct Q {
     cq_head: u16,
     phase: bool,
     outstanding: Vec<u16>,
+    iv: u16,
+    /// The pages of a non-contiguous queue (empty: physically contiguous at `sq_base` / `cq_base`).
+    sq_pages: Vec<u64>,
+    cq_pages: Vec<u64>,
 }
 
 pub struct NvmeDriver<H: HostIf> {
@@ -220,12 +232,19 @@ pub struct NvmeDriver<H: HostIf> {
     pub minimal: bool,
     /// Interrupt vectors the host has allocated.
     pub vectors: u16,
+    /// The controller keeps the MSI-X Table in BAR 0: the driver programs it (message address / data per vector).
+    pub msix_table: bool,
     rng: u64,
     last_bucket: Option<(usize, usize)>,
     pub exp: ops::Expect,
 }
 
 pub type R<T> = Result<T, String>;
+
+/// The address of entry `idx` of a queue: contiguous at `base`, or the page of a non-contiguous queue's list.
+fn q_addr(base: u64, pages: &[u64], page: u64, idx: u64, ent: u64) -> u64 {
+    if pages.is_empty() { base + idx * ent } else { pages[(idx * ent / page) as usize] + idx * ent % page }
+}
 
 impl<H: HostIf> NvmeDriver<H> {
     pub fn new(h: H, arena: u64) -> NvmeDriver<H> {
@@ -255,6 +274,7 @@ impl<H: HostIf> NvmeDriver<H> {
             defer_cq_db: false,
             minimal: false,
             vectors: 4,
+            msix_table: false,
             rng: 1,
             last_bucket: None,
             exp: ops::Expect::default(),
@@ -373,7 +393,7 @@ impl<H: HostIf> NvmeDriver<H> {
             self.w32(ACQ + 4, (acq >> 32) as u32).await?;
         }
         self.qs.clear();
-        self.qs.push(Q { qid: 0, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new() });
+        self.qs.push(Q { qid: 0, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new(), iv: 0, sq_pages: Vec::new(), cq_pages: Vec::new() });
         self.done.clear();
         // 3. - 5. command set, arbitration, page size, enable
         let v = self.cc_value(true);
@@ -436,7 +456,7 @@ impl<H: HostIf> NvmeDriver<H> {
         self.stats.resets += 1;
         let (sq_base, cq_base, entries) = (self.qs[0].sq_base, self.qs[0].cq_base, self.qs[0].sq_size);
         self.qs.clear();
-        self.qs.push(Q { qid: 0, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new() });
+        self.qs.push(Q { qid: 0, sq_base, cq_base, sq_size: entries, cq_size: entries, sq_tail: 0, sq_head: 0, cq_head: 0, phase: true, outstanding: Vec::new(), iv: 0, sq_pages: Vec::new(), cq_pages: Vec::new() });
         self.done.clear();
         // the Completion Queue memory still holds the previous run's entries: clear it so the phase tags start again
         self.h.mwrite(cq_base, &vec![0u8; entries as usize * 16]);
@@ -489,7 +509,7 @@ impl<H: HostIf> NvmeDriver<H> {
 
     fn put_sqe(&mut self, qi: usize, s: Sqe) {
         let q = &self.qs[qi];
-        let addr = q.sq_base + q.sq_tail as u64 * 64;
+        let addr = q_addr(q.sq_base, &q.sq_pages, self.page, q.sq_tail as u64, 64);
         self.h.mwrite(addr, &s.to_bytes());
     }
 
@@ -499,7 +519,7 @@ impl<H: HostIf> NvmeDriver<H> {
         loop {
             let (addr, phase, size, head) = {
                 let q = &self.qs[qi];
-                (q.cq_base + q.cq_head as u64 * 16, q.phase, q.cq_size, q.cq_head)
+                (q_addr(q.cq_base, &q.cq_pages, self.page, q.cq_head as u64, 16), q.phase, q.cq_size, q.cq_head)
             };
             let raw = self.h.mread(addr, 16);
             let e = Cqe::from_bytes(&raw);

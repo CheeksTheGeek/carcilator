@@ -288,7 +288,19 @@ pub(crate) fn seed(
     user_rustflags: &str,
 ) -> Option<Prebuilt> {
     let rt = rt_path(ws, package)?;
-    let lock = std::fs::read(ws.join("Cargo.lock")).ok()?;
+    // The lock `prefetch` keyed the entry on: the repository's, which the generated workspace starts as a copy of. The workspace's
+    // own copy is rewritten by its first cargo run (the generated packages added, unused ones pruned, no version changed), so keying
+    // on it gave every later build of the design (the profile-use build after the instrumented one) a new key and a serial rebuild
+    // of the whole runtime (24 s of Servant's 56 s build). `CARC_RT_POOL_WS_LOCK=1` keys on the workspace's lock (the old way).
+    let repo_lock = rt
+        .parent()
+        .map(|c| c.join("../Cargo.lock"))
+        .filter(|_| std::env::var_os("CARC_RT_POOL_WS_LOCK").is_none())
+        .and_then(|p| std::fs::read(p).ok());
+    let lock = match repo_lock {
+        Some(l) => l,
+        None => std::fs::read(ws.join("Cargo.lock")).ok()?,
+    };
     let rt_flags = rt_rustflags();
     let entry = match ensure(&rt, &lock, user_rustflags, &rt_flags) {
         Ok(e) => e,

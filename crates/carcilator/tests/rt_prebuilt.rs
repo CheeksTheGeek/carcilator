@@ -115,6 +115,34 @@ fn concurrent_builds_share_one_prebuilt_runtime() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// A self-profiled build (the instrumented build, then the profile-use build) and the prefetch started before generation all
+/// use ONE pool entry: the key comes from the repository's lock, not the workspace's copy that the first cargo run rewrites
+/// (which gave the profile-use build a key of its own and a serial rebuild of the runtime). With the old keying
+/// (`CARC_RT_POOL_WS_LOCK=1`) the same build leaves two entries.
+#[test]
+fn a_self_profiled_build_builds_the_runtime_once() {
+    let one = |tag: &str, env: &[(&str, &str)]| {
+        let tmp = scratch(tag);
+        let pool = tmp.join("pool");
+        std::fs::create_dir_all(tmp.join("a")).unwrap();
+        let mut e = vec![("CARC_SELF_PROFILE_MIN_BYTES", "1")];
+        e.extend_from_slice(env);
+        let r = build_and_run(&tmp.join("a"), &pool, &e);
+        let n = entries(&pool).len();
+        let _ = std::fs::remove_dir_all(&tmp);
+        (r, n)
+    };
+    let (r, n) = one("sp", &[]);
+    assert_eq!(r, "n=3\n");
+    assert_eq!(n, 1, "the runtime was built for more than one pool key");
+    let (r, n) = one("spws", &[("CARC_RT_POOL_WS_LOCK", "1")]);
+    assert_eq!(r, "n=3\n");
+    assert_eq!(
+        n, 2,
+        "the old keying no longer differs: this test proves nothing"
+    );
+}
+
 #[test]
 fn the_switch_builds_the_runtime_in_the_design_target() {
     let tmp = scratch("off");

@@ -499,3 +499,672 @@ fn an_exclusive_sequence_that_loses_its_line_fails_once_and_continues() {
     }
     assert!(total_pokes > 10 && passes > 10, "{total_pokes} {passes}");
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// DVM: a Sync is the message of type 4 only (H D13.2, the DVM message type is ARADDR / ACADDR [14:12])
+
+fn lone_mgr(idx: usize, n_ops: u64, w: Shared) -> AceMgr {
+    AceMgr::new(PinMgrCfg { idx, n_lines: 1, store_lines: 1, seed: 3 + idx as u64, issue_pct: if n_ops > 0 { 100 } else { 0 }, n_ops, fault: None, fault_at: 0, excl_pct: 0, dvm_pct: 0 }, w)
+}
+
+/// A caching manager that receives the DVM message parts `parts` on AC (answered on CR) and owes a DVM Complete on AR afterwards if and only if one
+/// of them is a Sync (a first part, never a second one).
+fn complete_requested(parts: &[u64]) -> bool {
+    let w = World::new(1, 1);
+    let mut m = lone_mgr(0, 0, w);
+    let mut s = AceS { crready: true, ..Default::default() };
+    m.clock(true, &s);
+    let mut asked = false;
+    for payload in parts {
+        assert!(m.sig.acready, "the manager takes the next DVM message");
+        s.acvalid = true;
+        s.acsnoop = 0b1111;
+        s.acaddr = *payload;
+        m.clock(true, &s);
+        s.acvalid = false;
+        for _ in 0..4 {
+            m.clock(true, &s);
+            asked |= m.sig.arvalid && m.sig.arsnoop == 0b1110;
+        }
+    }
+    for _ in 0..8 {
+        m.clock(true, &s);
+        asked |= m.sig.arvalid && m.sig.arsnoop == 0b1110;
+    }
+    asked
+}
+
+#[test]
+fn only_a_dvm_message_of_type_four_is_a_sync_that_a_manager_completes() {
+    for ty in 0..8u64 {
+        let payload = 0x1230_0000 | ty << 12 | 0xA0;
+        assert_eq!(complete_requested(&[payload]), ty == 4, "single-part message of type {ty}");
+    }
+    // a two-part message: the type is that of its first part; the second part carries other payload and is never a Sync
+    assert!(!complete_requested(&[0x1230_0000 | 1 << 12 | 1, 0x2340_0000 | 4 << 12]), "two-part message of type 1, second part with bits [14:12] = 4");
+    assert!(complete_requested(&[0x1230_0000 | 4 << 12 | 1, 0x2340_0000 | 4 << 12]), "two-part Sync");
+}
+
+/// The interconnect registers a DVM message as a Sync (counted, a DVM Complete to its initiator once every recipient's Complete is in) only when the
+/// type is 4: port 0 sends a message of type `ty`, port 1 is a real manager.
+fn ic_dvm(ty: u64) -> (u64, u64) {
+    let w = World::new(2, 1);
+    let mut ic = AceIc::new(IcCfg { classes: vec![Class::Ace, Class::Ace], n_lines: 1, seed: 1, fault: None, fault_at: 0 }, w.clone());
+    let mut g = lone_mgr(1, 0, w.clone());
+    let mut m0 = AceM { rready: true, acready: true, ..Default::default() };
+    let (mut sent, mut rack_next, mut completes) = (false, false, 0u64);
+    for _ in 0..300 {
+        let m = [m0.clone(), g.sig.clone()];
+        let s = ic.sig.clone();
+        if s[0].acvalid && m0.acready && s[0].acsnoop == 0b1110 {
+            completes += 1;
+        }
+        let ar_taken = s[0].arready && m0.arvalid;
+        let r_last = s[0].rvalid && m0.rready && s[0].rlast;
+        g.clock(true, &s[1]);
+        ic.clock(true, &m);
+        if ar_taken {
+            m0.arvalid = false;
+        }
+        m0.rack = rack_next;
+        rack_next = r_last;
+        if !sent && s[0].arready {
+            sent = true;
+            m0.arvalid = true;
+            m0.arid = 3;
+            m0.araddr = 0x1230_0000 | ty << 12 | 0xA0;
+            m0.arlen = 0;
+            m0.arsize = 4;
+            m0.arburst = 1;
+            m0.arcache = 0b0010;
+            m0.ardomain = 2;
+            m0.arsnoop = 0b1111;
+        }
+    }
+    let syncs = w.lock().unwrap().dvm[1];
+    (syncs, completes)
+}
+
+#[test]
+fn the_interconnect_registers_only_type_four_messages_as_syncs() {
+    for ty in 0..8u64 {
+        let (syncs, completes) = ic_dvm(ty);
+        if ty == 4 {
+            assert_eq!((syncs, completes), (1, 1), "a Sync is counted and its initiator gets one DVM Complete");
+        } else {
+            assert_eq!((syncs, completes), (0, 0), "a DVM message of type {ty} is not a Sync");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// a read response that ends early: the beats that never came read as zero (defined here); a scripted slave
+
+#[derive(Default)]
+struct Slave {
+    rd: Option<(u32, bool)>,
+    wr: Option<u32>,
+    b: Option<u32>,
+}
+
+impl Slave {
+    /// Read data is 0xAA bytes, one beat with RLAST at once whatever the transaction.
+    fn drive(&self) -> AceS {
+        let mut s = AceS { arready: self.rd.is_none(), awready: self.wr.is_none() && self.b.is_none(), wready: self.wr.is_some(), ..Default::default() };
+        if let Some((id, _)) = self.rd {
+            s.rvalid = true;
+            s.rid = id;
+            s.rdata = [0xAA; DB];
+            s.rlast = true;
+        }
+        if let Some(id) = self.b {
+            s.bvalid = true;
+            s.bid = id;
+        }
+        s
+    }
+    fn update(&mut self, m: &AceM, s: &AceS) {
+        if s.rvalid && m.rready {
+            self.rd = None;
+        } else if s.arready && m.arvalid {
+            self.rd = Some((m.arid, false));
+        }
+        if s.bvalid && m.bready {
+            self.b = None;
+        }
+        if s.awready && m.awvalid {
+            self.wr = Some(m.awid);
+        }
+        if s.wready && m.wvalid && m.wlast {
+            self.b = self.wr.take();
+        }
+    }
+}
+
+#[test]
+fn unreceived_beats_of_a_short_read_response_read_as_zero() {
+    // a caching manager
+    let w = World::new(1, 1);
+    let mut m = lone_mgr(0, 20, w.clone());
+    let mut sl = Slave::default();
+    for _ in 0..300 {
+        let (s, p) = (sl.drive(), m.sig.clone());
+        m.clock(true, &s);
+        sl.update(&p, &s);
+    }
+    let errs = w.lock().unwrap().errors.clone();
+    let want = "received stale data [aaaaaaaaaaaaaaaa, aaaaaaaaaaaaaaaa, 0, 0, 0, 0, 0, 0] (unknown bits [0, 0, 0, 0, 0, 0, 0, 0])";
+    assert!(errs.iter().any(|e| e.contains(want)), "{errs:?}");
+    // an ACE-Lite manager that reads back the line it owns
+    let w = World::new(1, 1);
+    let mut l = AceLiteMgr::new(LiteCfg { idx: 0, n_lines: 1, own_lo: 0, own_stride: 1, own_off: 0, seed: 4, issue_pct: 100, n_ops: 20, xdata: false, barrier_pct: 0, bar_fault: 0 }, w);
+    let mut sl = Slave::default();
+    for _ in 0..300 {
+        let (s, p) = (sl.drive(), l.sig.clone());
+        l.clock(true, &s);
+        sl.update(&p, &s);
+    }
+    let want = "returned [aaaaaaaaaaaaaaaa, aaaaaaaaaaaaaaaa, 0, 0, 0, 0, 0, 0] (unknown bits [0, 0, 0, 0, 0, 0, 0, 0])";
+    assert!(l.errors.iter().any(|e| e.contains(want)), "{:?}", l.errors);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// configurations
+
+/// `AceBench::new` with the configuration open to change (every default of `AceBench::new` is repeated here).
+#[allow(clippy::too_many_arguments)]
+fn build(nc: usize, nl: usize, lines: usize, store_lines: usize, seed: u64, ops: u64, issue: u32, fault: Option<PinFault>, fault_at: u64, tune_mgr: impl Fn(usize, &mut PinMgrCfg), tune_lite: impl Fn(usize, &mut LiteCfg)) -> AceBench {
+    let w = World::new(nc + nl, lines);
+    let mut classes = vec![Class::Ace; nc];
+    classes.extend(vec![Class::Lite; nl]);
+    let mgr_fault = matches!(fault, Some(PinFault::IllegalState | PinFault::MissingRack | PinFault::DvmBadCache | PinFault::DvmSplitId));
+    let mgrs = (0..nc)
+        .map(|i| {
+            let mut c = PinMgrCfg { idx: i, n_lines: lines, store_lines, seed: seed * 31 + i as u64, issue_pct: issue, n_ops: ops, fault: if mgr_fault && i == 0 { fault } else { None }, fault_at, excl_pct: 0, dvm_pct: 0 };
+            tune_mgr(i, &mut c);
+            AceMgr::new(c, w.clone())
+        })
+        .collect();
+    let lites = (0..nl)
+        .map(|i| {
+            let mut c = LiteCfg { idx: nc + i, n_lines: lines, own_lo: store_lines, own_stride: nl, own_off: i, seed: seed * 77 + i as u64, issue_pct: issue, n_ops: ops, xdata: false, barrier_pct: 0, bar_fault: 0 };
+            tune_lite(i, &mut c);
+            AceLiteMgr::new(c, w.clone())
+        })
+        .collect();
+    let ic = AceIc::new(IcCfg { classes: classes.clone(), n_lines: lines, seed: seed * 13 + 5, fault: if mgr_fault { None } else { fault }, fault_at }, w.clone());
+    let mon = AceMon::new(classes, w.clone());
+    AceBench { w, mgrs, lites, ic, mon, cycle: 0, reverse: false }
+}
+
+fn plain(_: usize, _: &mut PinMgrCfg) {}
+fn plain_l(_: usize, _: &mut LiteCfg) {}
+
+fn state_digest(b: &AceBench) -> String {
+    let v = b.mon.violations();
+    let w = wl(b);
+    format!("{:?}|{:?}|{:?}|{}|{:?}|{:?}|{}", w.ops, w.errors, b.mon.ck.counts, b.mon.n_events, w.golden, w.excl, v)
+}
+
+/// `AceBench::new` arms its one-shot fault at cycle 2000 (defined here, the number the documentation of the benches and the fault tests rely on): the
+/// bench behaves exactly like the same system configured with `fault_at: 2000`, and a run with the fault one cycle earlier / later is another run for
+/// the seeds that were picked (the fault fires at the first event of its kind at or after the cycle).
+#[test]
+fn the_bench_arms_its_faults_at_cycle_two_thousand() {
+    // the managers' faults and the interconnect's faults take their cycle from two different places
+    for class in [[PinFault::MissingRack, PinFault::IllegalState], [PinFault::StaleData, PinFault::MissingSnoop]] {
+        let (mut early, mut late) = (0, 0);
+        for f in class {
+            for seed in 0..120u64 {
+                let (nc, nl, lines) = (2 + (seed % 2) as usize, 1 + (seed / 2 % 2) as usize, 4 + (seed / 4 % 4) as usize);
+                let issue = 20 + (seed % 3) as u32 * 20;
+                let run = |mut b: AceBench| {
+                    for _ in 0..2600 {
+                        b.step();
+                    }
+                    state_digest(&b)
+                };
+                let mk = |at: u64| build(nc, nl, lines, lines * 2 / 3, seed, 100_000, issue, Some(f), at, plain, plain_l);
+                let (d, lo, hi) = (run(mk(2000)), run(mk(1999)), run(mk(2001)));
+                let new = run(AceBench::new(nc, nl, lines, lines * 2 / 3, seed, 100_000, issue, Some(f)));
+                assert_eq!(new, d, "{f:?} seed {seed}: AceBench::new arms the fault at cycle 2000");
+                early += usize::from(lo != d);
+                late += usize::from(hi != d);
+            }
+        }
+        assert!(early > 0 && late > 0, "{class:?}: seeds that tell cycle 1999 / 2001 from 2000: {early} / {late}");
+    }
+}
+
+/// The interconnect that is told to hand a DVM Complete to a manager without a Sync in progress (DVM-5) picks the lowest-numbered ACE manager that is neither
+/// initiator nor busy with DVM (defined here): with only manager 1 initiating Syncs, manager 0 is the target.
+#[test]
+fn an_early_dvm_complete_goes_to_the_lowest_idle_manager() {
+    let mut to = [0u64; 4];
+    for seed in 0..12u64 {
+        let mut b = build(3, 1, 4, 3, seed, 100_000, 40, Some(PinFault::DvmEarlyComplete), 1000, |i, c| c.dvm_pct = if i == 1 { 30 } else { 0 }, plain_l);
+        let mut rng = Rng::new(seed);
+        for _ in 0..4000 {
+            let (m, s) = step_with(&mut b, &mut rng, &Stalls::default());
+            for p in 0..3 {
+                if p != 1 && s[p].acvalid && m[p].acready && s[p].acsnoop == 0b1110 {
+                    to[p] += 1;
+                }
+            }
+        }
+        assert!(b.mon.ck.fired(Rule::DvmSyncComplete), "seed {seed}: the early Complete is a DVM-5 violation");
+    }
+    // manager 0 is a candidate (it is busy while it owes its own Complete of the same Sync: then manager 2 is next); the initiator is never the target
+    assert!(to[0] > 0 && to[2] > 0 && to[1] == 0, "DVM Completes to managers that initiated no Sync: {to:?}");
+}
+
+/// A DVM message with no other ACE manager to distribute it to (H D13.2.1) is answered at once.
+#[test]
+fn a_dvm_message_without_a_recipient_is_answered() {
+    for seed in 0..4u64 {
+        let mut b = AceBench::new(1, 1, 4, 3, seed, 1500, 50, None).with_dvm(40);
+        b.run(1500 * 600 + 50_000);
+        // (the checker objects to the DVM Complete that the interconnect sends to a lone initiator at once: DVM-5, see the report of this group)
+        assert!(b.all_done() && wl(&b).errors.is_empty(), "{}", report(&b));
+        assert!(wl(&b).dvm[0] > 100, "DVM messages: {}", wl(&b).dvm[0]);
+    }
+}
+
+/// The PoS exclusive monitor (H D9.3.1, rule EXC-2): an Exclusive Load registers the Manager; an Exclusive CleanUnique passes with EXOKAY while the Manager
+/// is registered and fails with OKAY otherwise, and a failed attempt registers the Manager too (the next one passes).
+fn raw_responses(seq: &[(u8, bool)]) -> Vec<u8> {
+    let w = World::new(1, 2);
+    let mut ic = AceIc::new(IcCfg { classes: vec![Class::Ace], n_lines: 2, seed: 1, fault: None, fault_at: 0 }, w);
+    let mut m = AceM { rready: true, ..Default::default() };
+    let (mut idx, mut busy, mut first, mut rack_next) = (0, false, false, false);
+    let mut out = Vec::new();
+    for _ in 0..600 {
+        let s = ic.sig.clone();
+        let sent = m.arvalid && s[0].arready;
+        if s[0].rvalid && m.rready && first {
+            out.push(s[0].rresp);
+            first = false;
+        }
+        let r_last = s[0].rvalid && m.rready && s[0].rlast;
+        ic.clock(true, std::slice::from_ref(&m));
+        if sent {
+            m.arvalid = false;
+        }
+        m.rack = rack_next;
+        rack_next = r_last;
+        if r_last {
+            busy = false;
+        }
+        if !busy && !m.arvalid && !m.rack && idx < seq.len() && s[0].arready {
+            let (snoop, lock) = seq[idx];
+            m = AceM { arvalid: true, arid: idx as u32, araddr: line_addr(0), arlen: 3, arsize: 4, arburst: 1, arcache: 0b1111, ardomain: 2, arsnoop: snoop, arlock: lock, rready: true, ..Default::default() };
+            idx += 1;
+            busy = true;
+            first = true;
+        }
+    }
+    out
+}
+
+#[test]
+fn the_pos_monitor_registers_a_manager_whose_exclusive_store_failed() {
+    const CU: u8 = 0b1011;
+    const RS: u8 = 0b0001;
+    let ex = |v: Vec<u8>| v.into_iter().map(|r| r & 3).collect::<Vec<_>>();
+    assert_eq!(ex(raw_responses(&[(CU, true), (CU, true), (CU, true)])), [0, 1, 1], "the first Exclusive Store fails, the failed attempt registers the Manager");
+    assert_eq!(ex(raw_responses(&[(RS, true), (CU, true), (CU, false)])), [1, 1, 0], "an Exclusive Load registers the Manager; without ARLOCK there is no EXOKAY");
+    assert_eq!(ex(raw_responses(&[(CU, false), (CU, true)])), [0, 0], "a CleanUnique without ARLOCK registers nothing");
+}
+
+/// DVM transactions have no line (line 0): a one-line system and 1 percent of the operations are enough.
+#[test]
+fn dvm_exclusive_and_barrier_traffic_at_one_percent_and_with_one_line() {
+    for seed in 0..4u64 {
+        let mut b = AceBench::new(3, 0, 1, 1, seed, 2500, 40, None).with_dvm(30);
+        b.run(2500 * 600 + 50_000);
+        assert_clean(&b, "one line");
+        assert!(wl(&b).dvm[0] > 100, "DVM messages with one line: {}", wl(&b).dvm[0]);
+    }
+    let mut b = AceBench::new(3, 1, 8, 5, 1, 30_000, 60, None).with_dvm(1);
+    b.run(30_000 * 600);
+    assert!(wl(&b).dvm[0] > 20, "1 percent DVM: {}", wl(&b).dvm[0]);
+    let mut b = AceBench::new(3, 2, 8, 5, 2, 30_000, 60, None).with_excl(1);
+    b.run(30_000 * 600);
+    {
+        let w = wl(&b);
+        assert!(w.excl[0] + w.excl[1] > 10, "1 percent exclusive sequences: {:?}", w.excl);
+    }
+    let mut b = AceBench::new(2, 2, 8, 5, 3, 4000, 40, None).with_barriers(1, 0);
+    b.run(4000 * 600);
+    assert_clean(&b, "barriers at 1 percent");
+    assert!(wl(&b).bars > 20, "1 percent barrier pairs: {}", wl(&b).bars);
+}
+
+/// With barrier pairs enabled the IDs of the ordinary transactions stay below 0x80 (the pairs use 0x80 and up, H D8.4.1 needs the pair's ID to be free:
+/// defined here), also when the barrier probability is small.
+#[test]
+fn ordinary_ids_stay_below_the_barrier_ids() {
+    let mut b = AceBench::new(1, 2, 8, 5, 4, 3000, 60, None).with_barriers(1, 0);
+    let mut rng = Rng::new(1);
+    let (mut max, mut n) = (0u32, 0);
+    for _ in 0..40_000 {
+        let (m, s) = step_with(&mut b, &mut rng, &Stalls::default());
+        for p in 1..3 {
+            if s[p].arready && m[p].arvalid && m[p].arbar & 1 == 0 {
+                max = max.max(m[p].arid);
+                n += 1;
+            }
+            if s[p].awready && m[p].awvalid && m[p].awbar & 1 == 0 {
+                max = max.max(m[p].awid);
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 500 && max < 0x80 && max > 100, "ordinary requests {n}, highest ID {max:#x}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the ACE-Lite manager's own lines
+
+fn owns(line: usize, lo: usize, stride: usize, off: usize) -> bool {
+    line >= lo && (line - lo) % stride.max(1) == off
+}
+
+/// Lines `own_lo + k * own_stride + own_off` belong to one ACE-Lite manager: it writes only those, reads them back and compares (`checked`), and reads the
+/// others without a check. Three layouts (a zero stride counts as one).
+#[test]
+fn a_lite_manager_writes_and_checks_exactly_its_own_lines() {
+    // (lite managers, lines, own_lo, stride, offsets)
+    let layouts: [(usize, usize, usize, usize, [usize; 3]); 3] = [(1, 6, 0, 0, [0, 0, 0]), (3, 9, 0, 3, [0, 1, 2]), (2, 9, 1, 3, [0, 1, 0])];
+    for (li, (nl, lines, lo, stride, offs)) in layouts.into_iter().enumerate() {
+        for seed in 0..3u64 {
+            let mut b = build(2, nl, lines, 0, seed + 7 * li as u64, 500, 80, None, 2000, plain, |i, c| {
+                c.own_lo = lo;
+                c.own_stride = stride;
+                c.own_off = offs[i];
+            });
+            let mut rng = Rng::new(seed);
+            let mut last_ar: Vec<Option<usize>> = vec![None; nl];
+            let (mut want_checked, mut written) = (vec![0u64; nl], vec![vec![false; lines]; nl]);
+            for _ in 0..500 * 600 {
+                if b.all_done() {
+                    break;
+                }
+                let (m, s) = step_with(&mut b, &mut rng, &Stalls::default());
+                for i in 0..nl {
+                    let p = 2 + i;
+                    if s[p].awready && m[p].awvalid && m[p].awbar & 1 == 0 {
+                        let l = line_of(m[p].awaddr);
+                        assert!(owns(l, lo, stride, offs[i]), "layout {li} lite {i} wrote line {l}");
+                        written[i][l] = true;
+                    }
+                    if s[p].arready && m[p].arvalid && m[p].arbar & 1 == 0 {
+                        last_ar[i] = Some(line_of(m[p].araddr));
+                    }
+                    if s[p].rvalid && m[p].rready && s[p].rlast {
+                        if let Some(l) = last_ar[i].take() {
+                            want_checked[i] += u64::from(owns(l, lo, stride, offs[i]));
+                        }
+                    }
+                }
+            }
+            for _ in 0..200 {
+                b.step();
+            }
+            b.mon.finish();
+            assert_clean(&b, "lite lines");
+            for i in 0..nl {
+                assert_eq!(b.lites[i].checked, want_checked[i], "layout {li} lite {i}: reads of own lines compared");
+                for l in 0..lines {
+                    assert_eq!(written[i][l], owns(l, lo, stride, offs[i]), "layout {li} lite {i} line {l}: written iff owned");
+                }
+            }
+        }
+    }
+}
+
+/// A Lite write that carries unknown bits is read back unchanged; a read that returns the unknown bits dropped is reported by the manager itself (its own
+/// log and the world's) with the `X-MASK MISMATCH` prefix.
+#[test]
+fn a_lite_manager_logs_what_it_reports() {
+    let mut b = AceBench::new(3, 2, 8, 5, 3, 3000, 40, Some(PinFault::XLost)).with_xdata();
+    b.run(3000 * 400 + 50_000);
+    let w = wl(&b);
+    let own: Vec<&String> = b.lites.iter().flat_map(|l| l.errors.iter()).collect();
+    assert!(!own.is_empty() && own.iter().all(|e| e.contains("X-MASK MISMATCH: lite mgr")), "{own:?}");
+    for e in own {
+        assert!(w.errors.iter().any(|x| x.ends_with(e.as_str())), "the manager's message is in the world's log too: {e}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// a store replaces the unknown bits of the words it writes
+
+fn token(v: u64) -> bool {
+    v >> 40 == 0 && (v & 0xFFFF_FFFF) >= 0x2000_0000 && (v & 0xFFFF_FFFF) < 0x3000_0000
+}
+
+/// A lone manager holds lines whose words are all unknown: every word a store writes (a token of the manager) is known afterwards, in its copy and in the
+/// golden line (defined here: a store of known data replaces unknown bits).
+#[test]
+fn a_store_replaces_the_unknown_bits_of_the_words_it_writes() {
+    let mut tokens = 0u64;
+    for seed in 0..6u64 {
+        let lines = 3;
+        let mut b = AceBench::new(1, 0, lines, lines, seed, 1500, 80, None);
+        {
+            let mut w = wl(&b);
+            for l in 0..lines {
+                w.st[0][l] = St::UC;
+                w.data[0][l] = w.golden[l];
+                w.golden_x[l] = [!0; amba::ace_sys::WORDS];
+                w.xd[0][l] = [!0; amba::ace_sys::WORDS];
+            }
+        }
+        for _ in 0..30_000 {
+            b.step();
+            let w = wl(&b);
+            for l in 0..lines {
+                for i in 0..amba::ace_sys::WORDS {
+                    if token(w.golden[l][i]) {
+                        assert_eq!(w.golden_x[l][i], 0, "seed {seed}: golden word {i} of line {l} is a stored token but has unknown bits");
+                        tokens += 1;
+                    }
+                    if w.st[0][l].valid() && token(w.data[0][l][i]) {
+                        assert_eq!(w.xd[0][l][i], 0, "seed {seed}: cached word {i} of line {l} is a stored token but has unknown bits");
+                    }
+                }
+            }
+        }
+    }
+    assert!(tokens > 1000, "{tokens}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// the interconnect's snoop counter
+
+/// `AceIc::snoops` counts the snoop responses (CR handshakes) it received.
+#[test]
+fn the_interconnect_counts_its_snoop_responses() {
+    let mut total = 0;
+    for seed in 0..6u64 {
+        let mut b = AceBench::new(3, 1, 5, 4, seed, 800, 50, None);
+        let mut rng = Rng::new(seed);
+        let st = Stalls { cr: 40, ..Default::default() };
+        let mut n = 0u64;
+        for _ in 0..800 * 600 {
+            if b.all_done() {
+                break;
+            }
+            let (m, s) = step_with(&mut b, &mut rng, &st);
+            n += (0..3).filter(|&p| s[p].crready && m[p].crvalid).count() as u64;
+        }
+        assert_eq!(b.ic.snoops, n, "seed {seed}");
+        total += n;
+    }
+    assert!(total > 200, "{total}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// barrier pairs with a fault: BAR-2 (the write barrier in another domain) and BAR-3 (the pair takes the ID of a transaction in flight)
+
+#[derive(Default)]
+struct BarCur {
+    ar_sent: bool,
+    aw_sent: bool,
+    id_checked: bool,
+    dom_checked: bool,
+    exp_id: u32,
+    exp_dom: u8,
+}
+
+#[derive(Default)]
+struct BarTrack {
+    cur: Option<BarCur>,
+    started: u32,
+    done: bool,
+    wop: Option<u32>,
+}
+
+/// Runs barrier pairs with `fault` (0 none, 1 BAR-2, 2 BAR-3) and checks every pair against the documented rule (defined here): pair number k has the ID
+/// 0x80 + (k mod 64) and the domain 2 on both halves, except the first pair started after more than 20 operations of the manager (BAR-2: the write half in
+/// domain 1; BAR-3: the ID of the write in flight, if there is one: otherwise the next pair is the first). Returns the (operations done, write in flight)
+/// at every pair start of the faulty kind and the number of faults applied.
+fn bar_run(seed: u64, fault: u8, starts: &mut Vec<(u64, bool)>) -> u32 {
+    let mut b = AceBench::new(1, 2, 8, 5, seed, 150, 80, None).with_barriers(60, fault);
+    let mut rng = Rng::new(seed);
+    let mut trk: Vec<BarTrack> = (0..2).map(|_| BarTrack::default()).collect();
+    let mut applied = 0;
+    let mut extra = 0;
+    while b.cycle < 150 * 600 && extra < 100 {
+        if b.all_done() {
+            extra += 1;
+        }
+        let (m, s) = step_with(&mut b, &mut rng, &Stalls::default());
+        for i in 0..2 {
+            let p = 1 + i;
+            let tr = &mut trk[i];
+            if let Some(c) = tr.cur.as_mut() {
+                if s[p].arready && m[p].arvalid && m[p].arbar & 1 == 1 {
+                    c.ar_sent = true;
+                }
+                if s[p].awready && m[p].awvalid && m[p].awbar & 1 == 1 {
+                    c.aw_sent = true;
+                }
+            }
+            if s[p].bvalid && m[p].bready && tr.wop == Some(s[p].bid) {
+                tr.wop = None;
+            }
+            let (sg, ops) = (&b.lites[i].sig, b.lites[i].ops_done);
+            if sg.awvalid && sg.awbar & 1 == 0 {
+                tr.wop = Some(sg.awid);
+            }
+            let (pin_ar, pin_aw) = (sg.arvalid && sg.arbar & 1 == 1, sg.awvalid && sg.awbar & 1 == 1);
+            let new = (pin_ar && tr.cur.as_ref().is_none_or(|c| c.ar_sent)) || (pin_aw && tr.cur.as_ref().is_none_or(|c| c.aw_sent));
+            if new {
+                let ctr = tr.started;
+                tr.started += 1;
+                let (mut exp_id, mut exp_dom) = (0x80 + (ctr & 0x3F), 2u8);
+                if fault > 0 {
+                    starts.push((ops, tr.wop.is_some()));
+                }
+                if fault == 2 && !tr.done && ops > 20 && tr.wop.is_some() {
+                    tr.done = true;
+                    exp_id = tr.wop.unwrap();
+                    applied += 1;
+                }
+                if fault == 1 && !tr.done && ops > 20 {
+                    tr.done = true;
+                    exp_dom = 1;
+                    applied += 1;
+                }
+                tr.cur = Some(BarCur { exp_id, exp_dom, ..Default::default() });
+            }
+            if let Some(c) = tr.cur.as_mut() {
+                if !c.id_checked && (pin_ar || pin_aw) {
+                    let id = if pin_ar { sg.arid } else { sg.awid };
+                    assert_eq!(id, c.exp_id, "seed {seed} fault {fault} lite {i}: ID of barrier pair {} (after {ops} operations)", tr.started - 1);
+                    c.id_checked = true;
+                }
+                if !c.dom_checked && pin_aw {
+                    assert_eq!(sg.awdomain, c.exp_dom, "seed {seed} fault {fault} lite {i}: domain of the write barrier of pair {} (after {ops} operations)", tr.started - 1);
+                    c.dom_checked = true;
+                }
+            }
+        }
+    }
+    applied
+}
+
+#[test]
+fn barrier_faults_fire_once_at_the_first_pair_after_twenty_operations() {
+    for fault in 0..3u8 {
+        let mut starts = Vec::new();
+        let mut applied = 0;
+        for seed in 0..60u64 {
+            applied += bar_run(seed, fault, &mut starts);
+        }
+        if fault == 0 {
+            continue;
+        }
+        assert!(applied >= 30, "fault {fault}: faults applied {applied}");
+        for ops in [20u64, 21] {
+            let n = starts.iter().filter(|(o, w)| *o == ops && (fault == 1 || *w)).count();
+            assert!(n >= 1, "fault {fault}: no pair started with exactly {ops} operations done (and a write in flight)");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// an Exclusive Store whose monitor was reset by a snoop while the transaction was on its way fails without storing a thing
+
+/// The Manager exclusive monitor is reset when the line is snooped away (H D9.2.3); when the line is Unique again (here: put back by the test) by the time
+/// the Exclusive CleanUnique is answered, the store still fails (one failed exclusive store, no store, no pass).
+#[test]
+fn an_exclusive_store_after_a_reset_monitor_fails_without_storing() {
+    let mut events = 0;
+    for seed in 0..80u64 {
+        let mut b = AceBench::new(2, 0, 1, 1, seed, 600, 100, None).with_excl(100);
+        let mut rng = Rng::new(seed);
+        let mut cu_lock = [false; 2];
+        let mut reset = [false; 2];
+        let mut extra = 0;
+        while b.cycle < 600 * 600 && extra < 100 {
+            if b.all_done() {
+                extra += 1;
+            }
+            let (e0, st0) = {
+                let w = wl(&b);
+                (w.excl, [b.mgrs[0].stats[1], b.mgrs[1].stats[1]])
+            };
+            let (m, s) = step_with(&mut b, &mut rng, &Stalls::default());
+            let rlast: Vec<bool> = (0..2).map(|p| s[p].rvalid && m[p].rready && s[p].rlast).collect();
+            let mut put_back = Vec::new();
+            for p in 0..2 {
+                if s[p].crready && m[p].crvalid && m[p].crresp & 8 == 0 && cu_lock[p] && !rlast[p] {
+                    reset[p] = true;
+                    put_back.push(p);
+                }
+                if rlast[p] && cu_lock[p] {
+                    cu_lock[p] = false;
+                    if reset[p] && !rlast[1 - p] {
+                        let w = wl(&b);
+                        assert_eq!((w.excl[0] - e0[0], w.excl[1] - e0[1]), (0, 1), "seed {seed} mgr {p}: the Exclusive Store with a reset monitor fails once");
+                        assert_eq!(b.mgrs[p].stats[1], st0[p], "seed {seed} mgr {p}: and stores nothing");
+                        events += 1;
+                    }
+                    reset[p] = false;
+                }
+                if s[p].arready && m[p].arvalid && m[p].arlock && ar_kind(&m[p]) == Some(Kind::CleanUnique) {
+                    cu_lock[p] = true;
+                    reset[p] = false;
+                }
+            }
+            let mut w = wl(&b);
+            for p in put_back {
+                w.st[p][0] = St::SC;
+            }
+        }
+    }
+    assert!(events >= 3, "exclusive stores that met a reset monitor: {events}");
+}

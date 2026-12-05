@@ -83,6 +83,10 @@ pub enum DevFault {
     TdqsreLate,
     /// NV-DDR: DQS edge tDQSCK(max) + 1 ps after its CLK edge.
     TdqsckLate,
+    /// NV-DDR: DQS edge tDQSCK(min) - 1 ps after its CLK edge.
+    TdqsckEarly,
+    /// NV-DDR2/3: DQS edge tDQSRE(min) - 1 ps after its RE_n edge.
+    TdqsreEarly,
     /// NV-DDR: DQ valid tDQSQ(max) + 1 ps after the DQS edge.
     TdqsqLate,
     /// NV-DDR: DQ goes unknown tQH(min) - 1 ps after the DQS edge.

@@ -244,6 +244,7 @@ fn cases() -> Vec<Case> {
         f(Rule::Tdqsd, DevFault::TdqsdLate, read_id),
         f(Rule::Tdqsck, DevFault::TdqsckLate, read_id),
         f(Rule::Tdqsck, DevFault::TdqsckLate, read_page),
+        f(Rule::Tdqsck, DevFault::TdqsckEarly, read_id),
         f(Rule::Tdqsq, DevFault::TdqsqLate, read_id),
         f(Rule::Tqh, DevFault::TqhEarly, read_id),
         f(Rule::Tdqshz, DevFault::TdqshzLate, read_id),

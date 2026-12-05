@@ -113,6 +113,10 @@ fn cases() -> Vec<Case> {
         f(Rule::Tdqsd, DevFault::TdqsdLate, read_page, "tDQSD"),
         f(Rule::Tdqsre, DevFault::TdqsreLate, read_id, "tDQSRE"),
         f(Rule::Tdqsre, DevFault::TdqsreLate, read_page, "tDQSRE"),
+        f(Rule::Tdqsre, DevFault::TdqsreEarly, read_id, "tDQSRE"),
+        k(Rule::Trc, read_id, "tRC(avg) or tRC"),
+        k(Rule::Trp, read_id, "tRC(avg) or tRC"),
+        k(Rule::Treh, read_id, "tRC(avg) or tRC"),
     ]
 }
 
@@ -129,8 +133,7 @@ fn applies(c: &Case, iface: Iface, mode: u32) -> bool {
 
 fn combos() -> Vec<(Iface, u32)> {
     let mut v: Vec<(Iface, u32)> = (0..11).map(|m| (Iface::NvDdr2, m)).collect();
-    v.push((Iface::NvDdr3, 11));
-    v.push((Iface::NvDdr3, 12));
+    v.extend((11..23).map(|m| (Iface::NvDdr3, m)));
     v
 }
 

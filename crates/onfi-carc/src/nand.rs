@@ -23,6 +23,12 @@ fn fault_of(name: &str) -> DevFault {
         "trst" => DevFault::TrstLate,
         "trloh" => DevFault::TrlohEarly,
         "rdy" => DevFault::RdyStuck,
+        "tdqsd" => DevFault::TdqsdLate,
+        "tdqsre" => DevFault::TdqsreLate,
+        "tdqsck" => DevFault::TdqsckLate,
+        "tdqsq" => DevFault::TdqsqLate,
+        "tqh" => DevFault::TqhEarly,
+        "tdqshz" => DevFault::TdqshzLate,
         _ => DevFault::None,
     }
 }

@@ -105,6 +105,8 @@ pub fn eval_ddr(d: &mut Device, t: Ps, p: &PinsIn) {
         };
         let dqsre = if d.fault() == DevFault::TdqsreLate {
             (d.tim.max("tDQSRE") + d.nand.cfg.fault_ps).saturating_sub(d.nand.cfg.fault_sub)
+        } else if d.fault() == DevFault::TdqsreEarly {
+            (d.tim.min("tDQSRE") + d.nand.cfg.fault_sub).saturating_sub(d.nand.cfg.fault_ps)
         } else {
             d.tim.min("tDQSRE")
         };

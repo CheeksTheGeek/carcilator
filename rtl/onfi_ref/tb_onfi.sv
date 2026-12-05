@@ -12,13 +12,16 @@ module tb;
   parameter int MODE = 0;
   parameter int N = 6;
   parameter longint WATCH_US = 400000;
+  parameter int IFACE = 0;          // 0 SDR, 2 NV-DDR2, 3 NV-DDR3 (VccQ 1.2 V power-up)
+  parameter int WAKE_HALF = 500;    // half period of the wake clock, ps (modes with a DQS edge spacing below 1 ns need a faster one)
 
   logic wake = 1'b0;
-  always #500 wake = ~wake;     // 1 GHz wake clock: the target's output timers run at most 1 ns late
+  always #(WAKE_HALF) wake = ~wake;     // wake clock: the target's output timers run at most one wake period late
 
   wire ce_n, cle, ale, we_n, re_n, wp_n;
   wire [7:0] h_dq, d_dq;
   wire h_oe, d_oe, d_dqs, d_dqs_oe, rb_n;
+  wire h_dqs, h_dqs_oe;
   wire done, fail;
   wire [31:0] viol;
 
@@ -40,14 +43,16 @@ module tb;
     end
   endgenerate
   wire [7:0] dq = dq_n;
+  // the DQS line: the host's drive, else the target's, else floating (X)
+  wire dqs_bus = h_dqs_oe ? h_dqs : (d_dqs_oe ? d_dqs : 1'bx);
 
-  onfi_host #(.MODE(MODE), .N(N), .SEED(1), .START_PS(2000000))
+  onfi_host #(.MODE(MODE), .N(N), .SEED(1), .START_PS(2000000), .IFACE(IFACE))
     host (.ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq_o(h_dq), .dq_oe(h_oe),
-          .dq_i(dq), .rb_n(rb_n), .fault(fault), .seed_i(seed[31:0]), .done(done), .fail(fail));
+          .dq_i(dq), .dqs_o(h_dqs), .dqs_oe(h_dqs_oe), .dqs_i(dqs_bus), .rb_n(rb_n), .fault(fault), .seed_i(seed[31:0]), .done(done), .fail(fail));
 
-  onfi_nand #(.WAKE_PS(1000), .FAULT_PS(5000))
-    tgt (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(1'b1),
-          .h_dq_oe(h_oe), .h_dqs_oe(1'b0), .dq_o(d_dq), .dq_oe(d_oe), .dqs_o(d_dqs), .dqs_oe(d_dqs_oe), .rb_n(rb_n));
+  onfi_nand #(.WAKE_PS(2 * WAKE_HALF), .FAULT_PS(5000), .VCCQ_1V2(IFACE == 3 ? 1 : 0))
+    tgt (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
+          .h_dq_oe(h_oe), .h_dqs_oe(h_dqs_oe), .dq_o(d_dq), .dq_oe(d_oe), .dqs_o(d_dqs), .dqs_oe(d_dqs_oe), .rb_n(rb_n));
 
   // the monitor sees the target's X mask through the bus: bits of dq that are X while the target drives
   wire [7:0] xm;
@@ -57,9 +62,9 @@ module tb;
     end
   endgenerate
 
-  onfi_mon #(.WAKE_PS(1000))
-    mon (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(1'b1),
-         .h_dq_oe(h_oe), .h_dqs_oe(1'b0), .d_dq_oe(d_oe), .d_dq_x(xm), .d_dqs_oe(d_dqs_oe), .d_rb_n(rb_n), .viol(viol));
+  onfi_mon #(.WAKE_PS(2 * WAKE_HALF), .VCCQ_1V2(IFACE == 3 ? 1 : 0))
+    mon (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
+         .h_dq_oe(h_oe), .h_dqs_oe(h_dqs_oe), .d_dq_oe(d_oe), .d_dq_x(xm), .d_dqs_oe(d_dqs_oe), .d_rb_n(rb_n), .viol(viol));
 
   initial begin
     #(WATCH_US * 1000000);

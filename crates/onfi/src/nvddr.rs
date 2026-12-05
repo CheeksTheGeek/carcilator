@@ -31,7 +31,10 @@ fn item(d: &mut Device, t: Ps, level: bool) {
     }
     d.dd.out_toggle = !d.dd.out_toggle;
     let cur = d.dd.out_cur;
-    let e = t + adj(d, DevFault::TdqsckLate, d.tim.max("tDQSCK"));
+    let mut e = t + adj(d, DevFault::TdqsckLate, d.tim.max("tDQSCK"));
+    if d.fault() == DevFault::TdqsckEarly {
+        e = t + (d.tim.min("tDQSCK") + d.nand.cfg.fault_sub).saturating_sub(d.nand.cfg.fault_ps);
+    }
     d.push_dqs(e, level, false);
     let dqsq = adj(d, DevFault::TdqsqLate, d.tim.max("tDQSQ"));
     d.push_dq(e + dqsq, cur, 0);

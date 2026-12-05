@@ -162,12 +162,12 @@ module onfi_host #(
     if (t_itc != 0) f = mx(f, t_itc + lim(I_ITC, m));
     if (kind == 2 && last_kind == 1) f = mx(f, t_addr + lim(I_ADL, m));
     // faults on the fall side
-    if (fault == 2 && p != 0) f = p + lim(I_WH, m) - 1;          // tWH
-    if (fault == 18 && t_re_rise != 0) f = t_re_rise + lim(I_RHW, m) - 1;
-    if (fault == 19 && kind == 2 && last_kind == 1) f = t_addr + lim(I_ADL, m) - 1;
-    if (fault == 20 && t_confirm != 0) f = t_confirm + lim(I_WB, m) - 1;
-    if (fault == 21 && t_wp != 0) f = t_wp + lim(I_WW, m) - 1;
-    if (fault == 22 && t_itc != 0) f = t_itc + lim(I_ITC, m) - 1;
+    if (fault == 2 && p != 0 && p + lim(I_WH, m) - 1 >= $time) f = p + lim(I_WH, m) - 1;          // tWH (only where it is the binding gap)
+    if (fault == 18 && t_re_rise != 0 && t_re_rise + lim(I_RHW, m) - 1 >= $time) f = t_re_rise + lim(I_RHW, m) - 1;
+    if (fault == 19 && kind == 2 && last_kind == 1 && t_addr + lim(I_ADL, m) - 1 >= $time) f = t_addr + lim(I_ADL, m) - 1;
+    if (fault == 20 && t_confirm != 0 && t_confirm + lim(I_WB, m) - 1 >= $time) f = t_confirm + lim(I_WB, m) - 1;
+    if (fault == 21 && t_wp != 0 && t_wp + lim(I_WW, m) - 1 >= $time) f = t_wp + lim(I_WW, m) - 1;
+    if (fault == 22 && t_itc != 0 && t_itc + lim(I_ITC, m) - 1 >= $time) f = t_itc + lim(I_ITC, m) - 1;
     // rise
     r = f + lim(I_WP, m);
     if (p != 0) r = mx(r, p + lim(I_WC, m));
@@ -232,6 +232,13 @@ module onfi_host #(
 
   task automatic ce_low();
     ce_pend = 1'b1;
+    if (fault == 11 && t_ce_rise != 0) begin
+      // tCEH fault: CE_n falls one picosecond before CE_n has been high for tCEH
+      run_to(t_ce_rise + lim(I_CEH, m) - 1);
+      ce_n = 1'b0;
+      t_ce_fall = $time;
+      ce_pend = 1'b0;
+    end
   endtask
 
   task automatic ce_high();
@@ -398,6 +405,7 @@ module onfi_host #(
     cmd(8'h60);
     addr(blk[7:0] * 8); addr(8'h00); addr(8'h00);
     cmd(8'hD0);
+    if (fault == 11) begin ce_high(); ce_low(); end
     wait_ready();
     read_status();
     chk(status & 8'h61, 8'h60, 300);
@@ -454,7 +462,7 @@ module onfi_host #(
       dout(len - 1 > 0 ? len - 1 : 1);
       for (k = 0; k < len - 1; k = k + 1) chk(rbuf[k], mirror[((blk * 8 + pg) * 528) + col + 1 + k], 400);
       if (it % 2 == 1) begin
-        ce_high(); if (fault != 11) idle(300000); ce_low();
+        ce_high(); idle(300000); ce_low();
       end
     end
     ce_high();

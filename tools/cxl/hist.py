@@ -174,7 +174,7 @@ def render_rs(rows, prows=()):
 
 def render_pmd(prows):
     o = ['', '## PCIe-sourced rules', '',
-         'Rules whose citation is the PCI Express Base Specification (the Type 1 header windows, Bus Master Enable and ACS of the switch). The text searched is the PCIe Base',
+         'Rules whose citation is the PCI Express Base Specification (the Type 1 header windows, ISA / VGA Enable, Bus Master Enable, ACS, Multi-Function Device ACS and the AER logging of the switch). The text searched is the PCIe Base',
          'Specification 1.0, 2.0, 3.0, 4.0, 5.0 (`versions/`) and 6.0 (`tl/pcie6.txt`) extracts; `Intro` is the first revision containing the anchor phrase, the columns are the',
          'nearest numbered heading above the match (`-`: the anchor is not in that revision, or the wording was edited and the phrase differs). The Type 1 window rules show',
          '4.0 because the 2.0 / 3.0 texts define only the PCIe-specific deltas and refer to the PCI-to-PCI Bridge Architecture Specification for the I/O, Memory Base / Limit',

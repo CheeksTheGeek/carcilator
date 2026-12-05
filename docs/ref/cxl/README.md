@@ -6,7 +6,7 @@ Generated and maintained next to `crates/cxl`; the specification text itself is 
 | file | what | produced by |
 |------|------|-------------|
 | `rules.md` | the rule catalogue: ID, citation, text, introduction revision | `CXL_WRITE_CATALOGUE=1 tools/cxl/cargo.sh test -p cxl --test catalogue` |
-| `history.md` | per rule: the clause in each of the seven revisions (1.0, 1.1, 2.0, 3.0, 3.1, 3.2, 4.0) in which the anchor phrase is found; for the PCIe-sourced rules (citation `PCIe 6.0 ...`: Type 1 windows, Bus Master Enable, ACS, CXL-SW7..SW12 and CXL-AC1..AC9) a second table over the PCIe Base revisions 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 (`/mnt/ssd/carc-models-specs/pcie-base`) | `python3 -I tools/cxl/hist.py` |
+| `history.md` | per rule: the clause in each of the seven revisions (1.0, 1.1, 2.0, 3.0, 3.1, 3.2, 4.0) in which the anchor phrase is found; for the PCIe-sourced rules (citation `PCIe 6.0 ...`: Type 1 windows, ISA / VGA Enable, Bus Master Enable, ACS, AER: CXL-SW7..SW12, SW17, SW18 and CXL-AC1..AC21) a second table over the PCIe Base revisions 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 (`/mnt/ssd/carc-models-specs/pcie-base`) | `python3 -I tools/cxl/hist.py` |
 | `compliance.md`, `compliance.tsv` | every heading of chapter 14 (Compliance Testing) of the 4.0 text mapped to rules, evidence or a reason | `python3 -I tools/cxl/compliance.py --out-dir docs/ref/cxl --check` |
 | `mutation.md` | the mutation run of the rule checkers: 426 mutants, every survivor explained | `tools/cxl/mutate.sh` |
 

@@ -1,0 +1,391 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every UCIe end-to-end configuration under Carcilator and check the outcome lines.
+# Usage: tools/ucie/run_all.sh [config-name ...]        (default: all configs and all their runs)
+# Env: RUN_FILTER (only the runs whose line contains this text), OUT_ROOT (default /mnt/bulk/carc-scratch-models/ucie2/out), JOBS (parallel runs, default 6, never more), RUN_TIMEOUT (per run, default 900 s), SKIP_BUILD=1, CPUS.
+# One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
+#   PASS            the final "UCIE E2E PASS" line, no VIOLATION line, and every counter named in the run's last field positive in the PASS line (name>=N: at least N)
+#   FAIL:<IDS>      "UCIE E2E FAIL" and the line "UCIE RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
+#                   rule and by nothing else; a watchdog line is never a pass of a fault run
+# Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count and exits 1 when anything mismatched or when no run ran.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/ucie2/out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-900}
+JOBS=${JOBS:-6}
+[ "$JOBS" -le 6 ] || JOBS=6
+CPUS=${CPUS:-1-15,17-31}
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+# name | build-time parameters. quick = the scaled timers (MS = 20000 ticks per millisecond, "defined here"); spec = the specification values (MS = 8,000,000)
+CONFIGS=(
+  "quick|-G MS=20000"
+  "ctr|-G MS=20000 -G ADAPTER=0"
+  "cont|-G MS=20000 -G CONT=1"
+  "rev|-G MS=20000 -G BOARD_REV=1"
+  "g4|-G MS=20000 -G MAXRATE=0"
+  "spec|-G MS=8000000"
+  "advrep|-G MS=20000 -G SELF=1 -G ADV=1 -G BAD=5"
+  "advrev|-G MS=20000 -G SELF=1 -G ADV=1 -G BAD=7 -G BOARD_REV=1"
+  "mgmt|-G MS=20000 -G SELF=1"
+  "x8|-G MS=20000 -G LANES=8"
+)
+
+NEED_CTR="rust_blocks_rx>=100,sv_blocks_rx>=100,msgs>=200,frames>=1000,id_windows>=4,lfsr_windows>=6"
+NEED_AD="rust_reg_ok>=13,sv_reg_ok>=15,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1,shp_exits>=2,rust_shp_exits>=1"
+NEED_RETRY="$NEED_AD,rust_crc_err>=1,sv_crc_err>=1,rust_replays>=1,sv_replays>=1"
+NEED_F2="$NEED_AD,f2_flits>=300,pds_tokens>=4"
+NEED_RAW="rust_reg_ok>=13,sv_reg_ok>=15,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
+NEED_SELF="self_a_payload_rx>=200,self_b_payload_rx>=200,repaired_lanes>=1,flits>=400,id_windows>=5,lfsr_windows>=6"
+# config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
+RUNS=(
+  "quick|PASS||$NEED_AD"
+  "quick|PASS|+UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY"
+  "ctr|PASS||$NEED_CTR"
+  "cont|PASS||$NEED_AD"
+  "rev|PASS||$NEED_AD"
+  "g4|PASS||$NEED_AD"
+  "spec|PASS|+UCIE_WATCH=90000000|$NEED_AD"
+  "advrep|PASS||$NEED_SELF"
+  "quick|PASS|+UCIE_SEED=1|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=2|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=3|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=4|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=5|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=6|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=7|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=8|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=9|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=10|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=11|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=12|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=13|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=14|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=15|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=16|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=17|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=18|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=19|$NEED_AD"
+  "quick|PASS|+UCIE_SEED=20|$NEED_AD"
+  "advrev|PASS||$NEED_SELF"
+  "quick|FAIL:UC-SB5|+FAULT=1"
+  "quick|FAIL:UC-SB6|+FAULT=2"
+  "quick|FAIL:UC-SB8|+FAULT=3"
+  "quick|FAIL:UC-SB9|+FAULT=4"
+  "quick|FAIL:UC-SB10|+FAULT=5"
+  "quick|FAIL:UC-SB2|+FAULT=6"
+  "quick|FAIL:UC-SB1|+FAULT=7"
+  "quick|FAIL:UC-SB3|+FAULT=8"
+  "quick|FAIL:UC-SB4|+FAULT=9"
+  "quick|FAIL:UC-LT6|+FAULT=10"
+  "quick|FAIL:UC-LT9|+FAULT=11"
+  "quick|FAIL:UC-LT3|+FAULT=12"
+  "quick|FAIL:UC-PN1|+FAULT=20"
+  "quick|FAIL:UC-PN3|+FAULT=21"
+  "quick|FAIL:UC-PN4|+FAULT=22"
+  "quick|FAIL:UC-PN2|+FAULT=23"
+  "quick|FAIL:UC-MB1|+FAULT=30"
+  "quick|FAIL:UC-MB4|+FAULT=31"
+  "quick|FAIL:UC-MB2|+FAULT=32"
+  "quick|FAIL:UC-MB3|+FAULT=33"
+  "ctr|FAIL:UC-MB6|+FAULT=34"
+  "quick|FAIL:UC-MB7|+FAULT=35"
+  "quick|FAIL:UC-TR1|+FAULT=40"
+  "quick|FAIL:UC-TR2|+FAULT=41"
+  "quick|FAIL:UC-TR3|+FAULT=42"
+  "quick|FAIL:UC-TR4|+FAULT=43"
+  "quick|FAIL:UC-AD1|+FAULT=50"
+  "quick|FAIL:UC-AD2|+FAULT=51"
+  "quick|FAIL:UC-AD3|+FAULT=52"
+  "quick|FAIL:UC-AD4|+FAULT=53"
+  "quick|FAIL:UC-AD6|+FAULT=54"
+  "quick|FAIL:UC-AD7|+FAULT=55"
+  "quick|FAIL:UC-PR1|+FAULT=56"
+  "quick|FAIL:UC-PR2|+FAULT=57"
+  "quick|FAIL:UC-MT2|+FAULT=58"
+  "quick|FAIL:UC-AD5|+FAULT=59 +UCIE_FLIPSV=3000"
+  "quick|FAIL:UC-SB11|+FAULT=70"
+  "quick|FAIL:UC-SB12|+FAULT=71"
+  "quick|FAIL:UC-SB14|+FAULT=72"
+  "quick|FAIL:UC-SB12|+FAULT=73"
+  "quick|FAIL:UC-SB15|+FAULT=74"
+  "quick|FAIL:UC-RD2|+FAULT=60"
+  "quick|FAIL:UC-RD3|+FAULT=61"
+  "quick|FAIL:UC-RD4|+FAULT=62"
+  "quick|FAIL:UC-FD2|+FAULT=63"
+  "quick|FAIL:UC-FD3|+FAULT=64"
+  "quick|FAIL:UC-FD1|+FAULT=65"
+  "quick|PASS|+UCIE_FORMAT=2|$NEED_F2"
+  "quick|PASS|+UCIE_FORMAT=2 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,f2_flits>=300,pds_tokens>=4"
+  "quick|PASS|+UCIE_FORMAT=1|$NEED_RAW"
+  "quick|FAIL:UC-AD8|+UCIE_FORMAT=2 +FAULT=80"
+  "quick|FAIL:UC-AD9|+UCIE_FORMAT=2 +FAULT=81"
+  "quick|FAIL:UC-AD10|+UCIE_FORMAT=2 +FAULT=82"
+  "quick|FAIL:UC-AD11|+UCIE_FORMAT=2 +FAULT=83"
+  "quick|FAIL:UC-AD12|+UCIE_FORMAT=2 +FAULT=84"
+  "quick|FAIL:UC-AD13|+UCIE_FORMAT=2 +FAULT=85"
+  "quick|FAIL:UC-AD14|+UCIE_FORMAT=2 +FAULT=86 +UCIE_FLIPSV=3000"
+  "quick|FAIL:UC-AD15|+UCIE_FORMAT=2 +FAULT=87"
+  "quick|FAIL:UC-AD16|+UCIE_FORMAT=1 +FAULT=88"
+  "quick|FAIL:UC-RG2|+FAULT=110"
+  "quick|FAIL:UC-RG3|+FAULT=111"
+  "quick|FAIL:UC-RG1|+FAULT=112"
+  "quick|FAIL:UC-RG4|+FAULT=113"
+  "quick|PASS|+UCIE_PM=3|$NEED_AD,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_PM=3 +UCIE_FORMAT=2|$NEED_F2,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_PM=3 +UCIE_FORMAT=1|$NEED_RAW,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|FAIL:UC-PM1|+UCIE_PM=1 +FAULT=100"
+  "quick|FAIL:UC-PM2|+UCIE_PM=1 +FAULT=101"
+  "quick|FAIL:UC-PM3|+UCIE_PM=1 +FAULT=102"
+  "quick|FAIL:UC-PM4|+UCIE_PM=1 +FAULT=103"
+  "quick|FAIL:UC-SH1|+FAULT=120"
+  "quick|FAIL:UC-SH2|+FAULT=121"
+  "quick|FAIL:UC-SH3|+FAULT=122"
+  "quick|FAIL:UC-SH1|+FAULT=123"
+  "quick|FAIL:UC-SH1|+UCIE_PM=1 +FAULT=124"
+  "quick|PASS|+UCIE_FORMAT=2 +UCIE_PM=1|$NEED_F2,pm_l1_in>=1"
+  "quick|PASS|+UCIE_FORMAT=4|$NEED_AD"
+  "quick|PASS|+UCIE_FORMAT=4 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY"
+  "quick|PASS|+UCIE_FORMAT=4 +UCIE_PM=3|$NEED_AD,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_FORMAT=5|$NEED_AD"
+  "quick|PASS|+UCIE_FORMAT=5 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY"
+  "quick|PASS|+UCIE_FORMAT=5 +UCIE_PM=3|$NEED_AD,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_FORMAT=6|$NEED_AD"
+  "quick|PASS|+UCIE_FORMAT=6 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY"
+  "quick|PASS|+UCIE_FORMAT=6 +UCIE_PM=3|$NEED_AD,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_ADV_SV=B0000B0 +UCIE_ADV_RUST=30000B0|$NEED_AD"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_FORMAT=3|$NEED_AD,rust_stk1_rx>=100"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_FORMAT=2|$NEED_AD,rust_stk1_rx>=100"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_FORMAT=4|$NEED_AD,rust_stk1_rx>=100"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_FORMAT=5|$NEED_AD,rust_stk1_rx>=100"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_FORMAT=6|$NEED_AD,rust_stk1_rx>=100"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,rust_stk1_rx>=100"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_FORMAT=2 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,rust_stk1_rx>=100"
+  "quick|PASS|+UCIE_MUX=1 +UCIE_PM=3|$NEED_AD,rust_stk1_rx>=100,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|FAIL:UC-ST1|+UCIE_MUX=1 +FAULT=130"
+  "quick|FAIL:UC-ST3|+UCIE_MUX=1 +FAULT=131"
+  "quick|FAIL:UC-ST2|+FAULT=132"
+  "quick|PASS|+UCIE_CXL=1|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=2|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=3|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=4|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=1 +UCIE_ROLE=up|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=2 +UCIE_ROLE=up|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=4 +UCIE_ROLE=up|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=1 +UCIE_CXLTYPE=3|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=1 +UCIE_MUX=1|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=1 +UCIE_CXLTYPE=0|$NEED_AD,rust_io_rx>=100"
+  "quick|PASS|+UCIE_CXL=1 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=2 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=4 +UCIE_FLIPSV=3000 +UCIE_FLIPRUST=5000|$NEED_RETRY,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50"
+  "quick|PASS|+UCIE_CXL=1 +UCIE_PM=3|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_CXL=2 +UCIE_PM=1|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l1_in>=1,pm_l1_out>=1"
+  "quick|PASS|+UCIE_CXL=2 +UCIE_PM=3|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l1_in>=2,pm_l1_out>=2,pm_l2_in>=2,pm_l2_out>=2"
+  "quick|PASS|+UCIE_CXL=2 +UCIE_PM=2|$NEED_AD,rust_io_rx>=50,rust_cm_rx>=50,rust_arb_rx>=50,pm_l2_in>=1,pm_l2_out>=1"
+  "quick|PASS|+UCIE_SHPMUTE=1|$NEED_AD,retrains>=2,shp_exits>=2"
+  "quick|PASS|+UCIE_SHPMUTE=2|$NEED_AD,retrains>=2,shp_exits>=2"
+  "quick|FAIL:UC-LT10|+UCIE_SHPMUTE=1 +FAULT=150"
+  "quick|FAIL:UC-LT2|+UCIE_SHPMUTE=1 +FAULT=151"
+  "quick|FAIL:UC-SB13|+FAULT=152"
+  "quick|FAIL:UC-LT1|+UCIE_SHPMUTE=1 +FAULT=153"
+  "quick|PASS|+UCIE_MGMT=2|$NEED_AD,mg_sv_mb_rx>=24,mg_rust_mb_rx>=24"
+  "quick|PASS|+UCIE_MGMT=2 +UCIE_FORMAT=4|$NEED_AD,mg_sv_mb_rx>=24,mg_rust_mb_rx>=24"
+  "quick|PASS|+UCIE_MGMT=3 +UCIE_FORMAT=5|$NEED_AD,mg_sv_mb_rx>=36,mg_rust_mb_rx>=36"
+  "quick|PASS|+UCIE_MGMT=1 +UCIE_FORMAT=6|$NEED_AD,mg_sv_mb_rx>=12,mg_rust_mb_rx>=12"
+  "quick|PASS|+UCIE_SBFE=1 +UCIE_SBMGMT=2|$NEED_AD,sbfe_up>=1,mg_sv_sb_rx>=24,mg_rust_sb_rx>=24"
+  "quick|PASS|+UCIE_MGMT=2 +UCIE_SBFE=1 +UCIE_SBMGMT=3|$NEED_AD,sbfe_up>=1,mg_sv_sb_rx>=36,mg_rust_sb_rx>=36,mg_sv_mb_rx>=24,mg_rust_mb_rx>=24"
+  "quick|PASS|+UCIE_SBFE=1|$NEED_AD,sbfe_up>=1"
+  "quick|PASS|+UCIE_SBFE=1 +UCIE_NOMTP +UCIE_SBMGMT=2|$NEED_AD"
+  "quick|PASS|+UCIE_SBFE=1 +UCIE_NOSFES +UCIE_SBMGMT=2|$NEED_AD"
+  "quick|FAIL:UC-MG2|+UCIE_MGMT=2 +FAULT=160"
+  "quick|FAIL:UC-MG2|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +FAULT=160"
+  "quick|FAIL:UC-MG3|+UCIE_MGMT=2 +FAULT=161"
+  "quick|FAIL:UC-MG3|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +FAULT=161"
+  "quick|FAIL:UC-MG4|+UCIE_MGMT=2 +FAULT=162"
+  "quick|FAIL:UC-MG4|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +FAULT=162"
+  "quick|FAIL:UC-MG1|+UCIE_MGMT=2 +FAULT=163"
+  "quick|FAIL:UC-MG1|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +FAULT=163"
+  "quick|FAIL:UC-MG3|+UCIE_MGMT=2 +FAULT=164"
+  "quick|FAIL:UC-MG3|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +FAULT=164"
+  "quick|FAIL:UC-MT4|+UCIE_SBFE=1 +UCIE_NOMTP +FAULT=165"
+  "quick|FAIL:UC-MT3|+UCIE_SBFE=1 +UCIE_NOSFES +FAULT=166"
+  "quick|PASS|+UCIE_LATESV=3|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
+  "quick|PASS|+UCIE_LATERUST=12|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
+  "quick|PASS|+UCIE_LATESV=3 +UCIE_FORMAT=2|$NEED_F2,repairs>=2,degrades>=1,trainerrors<=0"
+  "quick|PASS|+UCIE_LATERUST=12 +UCIE_CXL=1|$NEED_AD,rust_io_rx>=50,repairs>=2,degrades>=1,trainerrors<=0"
+  "x8|PASS||$NEED_AD"
+  "x8|PASS|+UCIE_STUCKSV=1|$NEED_AD,degrades>=2"
+  "x8|PASS|+UCIE_STUCKRUST=6|$NEED_AD,degrades>=2"
+  "x8|PASS|+UCIE_STUCKSV=1 +UCIE_STUCKRUST=6|$NEED_AD,degrades>=2"
+  "x8|PASS|+UCIE_LATESV=2|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
+  "x8|PASS|+UCIE_LATERUST=5|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
+  "x8|PASS|+UCIE_MGMT=2|$NEED_AD,mg_sv_mb_rx>=24"
+  "x8|FAIL:UC-LN3|+UCIE_STUCKSV=1 +FAULT=140"
+  "quick|PASS|+UCIE_COMP=1|$NEED_AD,comp_ok>=4,trainerrors<=0"
+  "quick|PASS|+UCIE_COMP=2|$NEED_AD,comp_ok>=5,trainerrors<=0"
+  "quick|PASS|+UCIE_COMP=3|$NEED_AD,comp_ok>=3,rust_crc_err>=0,trainerrors<=0"
+  "quick|PASS|+UCIE_COMP=4|$NEED_AD,comp_ok>=2,trainerrors<=0"
+  "quick|FAIL:UC-CP1|+UCIE_COMP=1 +FAULT=170"
+  "quick|FAIL:UC-CP2|+UCIE_COMP=1 +FAULT=171"
+  "quick|FAIL:UC-CP3|+UCIE_COMP=2 +FAULT=172"
+  "quick|FAIL:UC-CP4|+UCIE_COMP=2 +FAULT=173"
+  "quick|FAIL:UC-CP4|+UCIE_COMP=2 +FAULT=174"
+  "quick|FAIL:UC-CP5|+UCIE_COMP=4 +FAULT=175"
+  "quick|PASS|+UCIE_SELFMBX=1|$NEED_AD,sv_mbx_ok>=5"
+  "quick|PASS|+UCIE_SELFMBX=1 +UCIE_CXL=1|$NEED_AD,rust_io_rx>=50,sv_mbx_ok>=5"
+  "quick|FAIL:UC-CX3|+UCIE_CXL=1 +FAULT=133"
+  "quick|FAIL:UC-CX4|+UCIE_CXL=1 +FAULT=134"
+  "quick|FAIL:UC-CX2|+UCIE_CXL=1 +FAULT=135"
+  "quick|FAIL:UC-CX1|+UCIE_CXL=1 +UCIE_ROLE=up +FAULT=136"
+  "quick|FAIL:UC-CX3|+UCIE_CXL=1 +FAULT=137"
+  "quick|PASS|+UCIE_STUCKSV=3|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKSV=11|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKRUST=5|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKRUST=12|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKSV=2 +UCIE_STUCKRUST=13|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKSV=6 +UCIE_FORMAT=2|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKRUST=9 +UCIE_FORMAT=6|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKSV=14 +UCIE_CXL=1|$NEED_AD,degrades>=1"
+  "quick|PASS|+UCIE_STUCKRUST=1 +UCIE_MUX=1|$NEED_AD,degrades>=1"
+  "quick|FAIL:UC-LN3|+UCIE_STUCKSV=3 +FAULT=140"
+  "quick|FAIL:UC-LN3|+UCIE_STUCKSV=12 +FAULT=140"
+  "quick|PASS|+UCIE_MBX=1|$NEED_AD,mbx_ok>=5"
+  "quick|PASS|+UCIE_MBX=1 +UCIE_FORMAT=2|$NEED_AD,mbx_ok>=5"
+  "quick|PASS|+UCIE_MBX=1 +UCIE_FORMAT=6|$NEED_AD,mbx_ok>=5"
+  "quick|FAIL:UC-RG1|+UCIE_MBX=1 +FAULT=141"
+  "quick|FAIL:UC-MX1|+UCIE_MBX=1 +FAULT=142"
+  "mgmt|PASS|+UCIE_MGMT=2|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_mtp_rx>=40,mg_flits>=20"
+  "mgmt|PASS|+UCIE_MGMT=2 +UCIE_FORMAT=4|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_mtp_rx>=40"
+  "mgmt|PASS|+UCIE_MGMT=2 +UCIE_FORMAT=5|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_mtp_rx>=40"
+  "mgmt|PASS|+UCIE_MGMT=2 +UCIE_FORMAT=6|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_mtp_rx>=40"
+  "mgmt|PASS|+UCIE_MGMT=1|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_mtp_rx>=20"
+  "mgmt|PASS|+UCIE_MGMT=3|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_mtp_rx>=60"
+  "mgmt|PASS|+UCIE_SBMGMT=2|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_sb_mtp_rx>=40,mg_sb_msgs>=50"
+  "mgmt|PASS|+UCIE_MGMT=2 +UCIE_SBMGMT=2|self_a_payload_rx>=100,self_b_payload_rx>=100,flits>=200,mg_mtp_rx>=40,mg_sb_mtp_rx>=40"
+  "mgmt|FAIL:UC-MG2|+UCIE_MGMT=2 +UCIE_MGFAULT=init"
+  "mgmt|FAIL:UC-MG3|+UCIE_MGMT=2 +UCIE_MGFAULT=overdraw"
+  "mgmt|FAIL:UC-MG4|+UCIE_MGMT=2 +UCIE_MGFAULT=badvc"
+  "mgmt|FAIL:UC-MG1|+UCIE_MGMT=2 +UCIE_MGFAULT=reserved"
+  "mgmt|FAIL:UC-MG3|+UCIE_MGMT=2 +UCIE_MGFAULT=infinite"
+  "mgmt|FAIL:UC-MG1|+UCIE_SBMGMT=2 +UCIE_SBFAULT=reserved"
+  "mgmt|FAIL:UC-MG2|+UCIE_SBMGMT=2 +UCIE_SBFAULT=init"
+  "mgmt|FAIL:UC-MG3|+UCIE_SBMGMT=2 +UCIE_SBFAULT=overdraw"
+  "mgmt|FAIL:UC-MG4|+UCIE_SBMGMT=2 +UCIE_SBFAULT=badvc"
+  "mgmt|FAIL:UC-MT1|+UCIE_SBMGMT=2 +UCIE_SBUNDECL"
+  "quick|PASS|+UCIE_ADV_SV=50000B0 +UCIE_ADV_RUST=18000B0|$NEED_AD"
+  "quick|FAIL:UC-AD1|+UCIE_FORMAT=4 +FAULT=50"
+  "quick|FAIL:UC-AD1|+UCIE_FORMAT=5 +FAULT=50"
+  "quick|FAIL:UC-AD1|+UCIE_FORMAT=6 +FAULT=50"
+  "quick|FAIL:UC-AD2|+UCIE_FORMAT=4 +FAULT=51"
+  "quick|FAIL:UC-AD2|+UCIE_FORMAT=5 +FAULT=51"
+  "quick|FAIL:UC-AD1|+UCIE_FORMAT=5 +FAULT=125"
+  "quick|FAIL:UC-AD1|+UCIE_FORMAT=6 +FAULT=125"
+  "quick|FAIL:UC-AD3|+UCIE_FORMAT=6 +FAULT=52"
+  "quick|FAIL:UC-AD6|+UCIE_FORMAT=4 +FAULT=54"
+)
+# SWEEP=1: the 20-seed sweep of the end-to-end scenarios of rounds 3 / 4 (seeds 1 .. 20: the module starts at a random time after the Rust die and the line flips bits at random
+# ticks, `+UCIE_SEED`): the compliance scenarios, the late lane faults and the width degrade; every run keeps the counters it needs. Run it with `RUN_FILTER=UCIE_SEED` to leave the
+# 20 plain seeds out, `SKIP_BUILD=1` and the same OUT_ROOT after a normal run.
+if [ "${SWEEP:-0}" = 1 ]; then
+  for seed in $(seq 1 20); do
+    RUNS+=("quick|PASS|+UCIE_COMP=1 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=4,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_COMP=2 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=5,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_COMP=3 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=3,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_COMP=4 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=2,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_LATESV=3 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_LATERUST=12 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
+    RUNS+=("x8|PASS|+UCIE_LATERUST=5 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
+  done
+fi
+EXTRA_FILE="$HERE/tools/ucie/runs_extra.txt"
+if [ -f "$EXTRA_FILE" ]; then
+  while IFS= read -r line; do
+    case "$line" in ''|'#'*) ;; *) RUNS+=("$line") ;; esac
+  done < "$EXTRA_FILE"
+  while IFS= read -r line; do
+    case "$line" in 'CONFIG '*) CONFIGS+=("${line#CONFIG }") ;; esac
+  done < "$EXTRA_FILE"
+fi
+
+WANT=("$@")
+selected() {
+  [ ${#WANT[@]} -eq 0 ] && return 0
+  local w
+  for w in "${WANT[@]}"; do [ "$w" = "$1" ] && return 0; done
+  return 1
+}
+
+# ---- builds (sequential: each already uses all cores) ----
+declare -A BUILT
+for c in "${CONFIGS[@]}"; do
+  name=${c%%|*}; params=${c#*|}
+  selected "$name" || continue
+  if [ "${SKIP_BUILD:-0}" != 1 ]; then
+    mkdir -p "$OUT_ROOT/$name"
+    # shellcheck disable=SC2086
+    CPUS=$CPUS "$HERE/tools/ucie/build.sh" "$name" "$OUT_ROOT/$name" $params > "$OUT_ROOT/$name/build.log" 2>&1 || { echo "BUILD FAILED: $name (see $OUT_ROOT/$name/build.log)"; echo "BUILD FAILED $name" >> "$SUMMARY"; continue; }
+  fi
+  [ -x "$OUT_ROOT/$name/obj/Vtb" ] && BUILT[$name]=1
+done
+
+# ---- one run ----
+run_one() {
+  local idx=$1 cfg=$2 expect=$3 plus=$4 need=$5
+  local out="$OUT_ROOT/$cfg/run$idx.log" core
+  # shellcheck disable=SC2086
+  (cd "$OUT_ROOT/$cfg" && prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" taskset -c "$CPUS" obj/Vtb $plus > "$out" 2>&1)
+  local rc=$? res="" got want
+  if [ "$expect" = PASS ]; then
+    if grep -q '^UCIE E2E PASS' "$out" && ! grep -q 'VIOLATION' "$out"; then
+      res=match
+      local pl; pl=$(grep '^UCIE E2E PASS' "$out" | tail -1)
+      local n
+      IFS=',' read -ra NS <<< "$need"
+      for n in "${NS[@]}"; do
+        [ -z "$n" ] && continue
+        if [[ "$n" == *"<="* ]]; then
+          # name<=N: a counter that must not exceed N (trainerrors<=0: the link trained without a TRAINERROR detour)
+          local nm=${n%%<=*} hi=${n#*<=}
+          local v; v=$(echo "$pl" | sed -n "s/.* $nm=\([0-9]*\).*/\1/p")
+          if [ -z "$v" ] || [ "$v" -gt "$hi" ]; then res="MISMATCH (counter $nm=${v:-none} > $hi)"; fi
+          continue
+        fi
+        local nm=${n%%>=*} lo=1
+        [[ "$n" == *">="* ]] && lo=${n#*>=}
+        local v; v=$(echo "$pl" | sed -n "s/.* $nm=\([0-9]*\).*/\1/p")
+        if [ -z "$v" ] || [ "$v" -lt "$lo" ]; then res="MISMATCH (counter $nm=${v:-none} < $lo)"; fi
+      done
+      got=PASS; want=PASS
+    else
+      res="MISMATCH"; got=$(grep -E '^UCIE (E2E|RULES)' "$out" | tr '\n' ' '); want=PASS
+    fi
+  else
+    want=$(echo "${expect#FAIL:}" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')
+    got=$(grep '^UCIE RULES' "$out" | tail -1 | sed 's/^UCIE RULES \[[^]]*\] *//' | tr -s ' ' | sed 's/ $//')
+    if grep -q '^UCIE E2E FAIL' "$out" && ! grep -q 'watchdog' "$out" && [ "$got" = "$want" ]; then res=match; else res="MISMATCH"; fi
+  fi
+  printf '%-6s run%-3s %-40s want=[%s] got=[%s] rc=%s :: %s\n' "$cfg" "$idx" "$plus" "$want" "$got" "$rc" "$res" >> "$SUMMARY"
+  echo "$cfg run$idx $plus :: $res"
+}
+
+idx=0
+nrun=0
+for r in "${RUNS[@]}"; do
+  IFS='|' read -r cfg expect plus need <<< "$r"
+  idx=$((idx + 1))
+  selected "$cfg" || continue
+  [ -z "${RUN_FILTER:-}" ] || [[ "$r" == *"$RUN_FILTER"* ]] || continue
+  [ -n "${BUILT[$cfg]:-}" ] || continue
+  run_one "$idx" "$cfg" "$expect" "$plus" "$need" &
+  nrun=$((nrun + 1))
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+done
+wait
+
+ok=$(grep -c ':: match' "$SUMMARY" || true)
+bad=$(grep -c 'MISMATCH\|BUILD FAILED' "$SUMMARY" || true)
+echo "ucie runs: $nrun, match: $ok, mismatch: $bad"
+[ "$nrun" -gt 0 ] || { echo "no run executed"; exit 1; }
+[ "$bad" -eq 0 ] && [ "$ok" -eq "$nrun" ] || exit 1

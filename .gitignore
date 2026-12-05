@@ -3,6 +3,9 @@ oracle/runs/*/trace_*.txt.zst
 .claude/
 oracle/runs/
 tools/__pycache__/
+crates/ucie-carc/Cargo.toml
+crates/ucie-carc/Cargo.lock
+tools/ucie/__pycache__/
 crates/gddr7-carc/Cargo.toml
 crates/gddr7-carc/Cargo.lock
 crates/pcievhost-carc/Cargo.toml

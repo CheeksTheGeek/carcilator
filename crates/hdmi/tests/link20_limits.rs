@@ -331,3 +331,23 @@ fn e1_e4_hf_vsdb_limits() {
     assert_eq!(ids(f(2, 119)), vec!["HDMI2-E4"]);
     let _ = tmds::CONTROL;
 }
+
+#[test]
+fn r13_and_r4_one_clock_outage_is_one_defect() {
+    // One write sets Scrambling_Enable and changes the ratio. The clock resumes `clock_at` after it and the first scrambled control code follows at `video_at`.
+    // Clock 120 ms, video 120 ms is ONE defect (the outage overruns 6.1.3.2 step 3: R13); the video that cannot start while the clock is off is its consequence, not a second
+    // report of 6.1.3.1. A clock back at 50 ms with scrambled video 100 ms + 1 ps after the write is R4 alone (the attribution does not hide a real 6.1.3.1 defect).
+    let canon = frames(4, Avi::default());
+    let raw = scramble(&canon, &[0, 1, 2, 3]);
+    let fr = first_run(&canon);
+    let mk = |clock_at: u64, video_at: u64| {
+        let mut tl = Tl::default();
+        tl.at(0, Ev::Write(0x20, 3)).at(0, Ev::Stop).at(clock_at, Ev::Clock);
+        let base = video_at - (fr as u64 + 8) * CLK;
+        tl.chars(base, CLK, &raw);
+        tl.poll(10 * MS, base + raw.len() as u64 * CLK, 100 * MS);
+        tl
+    };
+    assert_eq!(ids(&mk(120 * MS, 120 * MS), cfg()), vec!["HDMI2-R13".to_string()]);
+    assert_eq!(ids(&mk(50 * MS, 100 * MS + 1), cfg()), vec!["HDMI2-R4".to_string()]);
+}

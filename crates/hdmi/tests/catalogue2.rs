@@ -46,6 +46,14 @@ fn render() -> String {
             s.push_str(&format!("| {} | {} | {} | {} | {} | {} |\n", r.id, r.name, rev::since(r.id).name(), r.cite, r.text, rev::vers(r.id)));
         }
     }
+    s.push_str(
+        "\n## FRL rules excluded from any compliance claim\n\nThe verdict of these rules depends on a table that is in a companion spreadsheet of the specification (Table 4-1), not in the specification text, and was not available: the model's version of it is a documented construction (`README-frl.md` section 3), so nothing is claimed about a real device for these rules. They are tested against the construction only.\n\n| ID | Needed table |\n|----|--------------|\n",
+    );
+    for r in hdmi::frl::rules::Rule::ALL {
+        if let Some(why) = r.unverified_input() {
+            s.push_str(&format!("| {} | {} |\n", r.id(), why));
+        }
+    }
     s
 }
 

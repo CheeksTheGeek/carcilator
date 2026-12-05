@@ -171,6 +171,15 @@ impl Link20 {
         }
     }
 
+    /// R13 for the ratio write `w`, seen at `t`. Attribution (defined here, one defect one rule): when the same write also enabled scrambling, the clock outage is the
+    /// only defect; the scrambled video that cannot start while the clock is off is its consequence, so R4 is not reported for that write.
+    fn ratio_resume_late(&mut self, w: Ps, t: Ps, msg: String) {
+        self.flag("HDMI2-R13", t, msg);
+        if self.t_enable.is_some_and(|te| w >= te) {
+            self.start_reported = true;
+        }
+    }
+
     fn scdc_present(&self) -> bool {
         self.cfg.hf.as_ref().is_some_and(|h| h.scdc_present)
     }
@@ -284,7 +293,7 @@ impl Link20 {
             if gap < lim("V20.ratio_resume_min_ps", MS as i64) as u64 {
                 self.flag("HDMI2-R12", t, format!("clock resumed {gap} ps after the ratio write"));
             } else if gap > lim("V20.ratio_resume_max_ps", 100 * MS as i64) as u64 {
-                self.flag("HDMI2-R13", t, format!("clock resumed {gap} ps after the ratio write"));
+                self.ratio_resume_late(w, t, format!("clock resumed {gap} ps after the ratio write"));
             }
             self.pending_ratio_write = None;
             self.last_edge = Some(t);
@@ -516,15 +525,16 @@ impl Link20 {
 
     /// Advance time without an event: pending timers (start of scrambling, polling, request timers).
     pub fn tick(&mut self, t: Ps) {
+        // R13 is judged first: a clock outage that overruns its own limit is one defect, whose consequence (no video in the R4 window) is not a second one
+        if let Some(w) = self.pending_ratio_write
+            && t > w + lim("V20.ratio_resume_max_ps", 100 * MS as i64) as u64 {
+                self.pending_ratio_write = None;
+                self.ratio_resume_late(w, t, "clock not resumed within 100 ms of the ratio write".into());
+            }
         if let (Some(te), None) = (self.t_enable, self.descr.first_scrambled)
             && !self.start_reported && self.chars_seen > 0 && t > te + lim("V20.scr_start_ps", 100 * MS as i64) as u64 {
                 self.start_reported = true;
                 self.flag("HDMI2-R4", t, "no scrambled video within 100 ms of Scrambling_Enable".into());
-            }
-        if let Some(w) = self.pending_ratio_write
-            && t > w + lim("V20.ratio_resume_max_ps", 100 * MS as i64) as u64 {
-                self.pending_ratio_write = None;
-                self.flag("HDMI2-R13", t, "clock not resumed within 100 ms of the ratio write".into());
             }
         if !self.rr_en {
             let from = self.cfg.video_from.or(self.t0);

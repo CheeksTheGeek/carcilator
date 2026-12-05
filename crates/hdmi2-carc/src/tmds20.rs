@@ -39,6 +39,14 @@ pub struct Hub {
 
 static HUB: Mutex<Option<Arc<Mutex<Hub>>>> = Mutex::new(None);
 
+/// DC_30bit_420 / DC_36bit_420 of the sink's HF-VSDB: DC420 = 0 / 1 sets them, the default (2) declares them whenever the sink declares a character rate above 340 Mcsc.
+fn dc420(init: &Init<'_>) -> bool {
+    match param(init, "DC420", 2) {
+        2 => param(init, "MAXRATE", 0) != 0,
+        v => v != 0,
+    }
+}
+
 fn hf_of(init: &Init<'_>) -> HfVsdb {
     HfVsdb {
         version: 1,
@@ -46,8 +54,8 @@ fn hf_of(init: &Init<'_>) -> HfVsdb {
         rr_capable: param(init, "RRCAP", 0) != 0,
         lte_340_scramble: param(init, "LTE", 1) != 0,
         max_tmds_char_rate: param(init, "MAXRATE", 0) as u8,
-        dc_30_420: param(init, "MAXRATE", 0) != 0,
-        dc_36_420: param(init, "MAXRATE", 0) != 0,
+        dc_30_420: dc420(init),
+        dc_36_420: dc420(init),
         ..Default::default()
     }
 }
@@ -64,6 +72,8 @@ fn hub(init: &Init<'_>) -> Arc<Mutex<Hub>> {
     cfg.hf = if param(init, "HF", 1) != 0 { Some(hf_of(init)) } else { None };
     cfg.sends_420 = param(init, "Y420", 0) != 0;
     cfg.depth_bits = param(init, "DEPTH", 24) as u32;
+    // the source RTL has no interlaced raster: +INTERLACED=1 declares what the testbench configured the source to send (Cfg20.interlaced), it only exercises HDMI2-Y6 end to end
+    cfg.interlaced = init.plusarg("INTERLACED=").is_some_and(|v| v != "0");
     let scdc = Scdc::shared();
     if let Some(n) = init.plusarg("SINK_BUG=").and_then(|v| v.parse::<i64>().ok()) {
         scdc.lock().unwrap().bug = match n {
@@ -311,6 +321,7 @@ pub struct Hdmi2LinkSink {
     vact: usize,
     scr: bool,
     y420: bool,
+    depth_bits: u32,
     clocks: u64,
     clock_detected: bool,
     locked: bool,
@@ -338,6 +349,7 @@ impl Foreign for Hdmi2LinkSink {
             vact: param(init, "VACT", 8) as usize,
             scr: param(init, "SCR", 1) != 0 && !matches!(init.plusarg("FAULT=").and_then(|v| v.parse::<i64>().ok()), Some(1 | 3)),
             y420: param(init, "Y420", 0) != 0,
+            depth_bits: param(init, "DEPTH", 24) as u32,
             clocks: 0,
             clock_detected: false,
             locked: false,
@@ -425,8 +437,13 @@ impl Hdmi2LinkSink {
                 }
                 for (x, p) in line.iter().enumerate() {
                     cmp += 1;
-                    let e = default_pixel(x as u32, y as u32, k as u32);
-                    let want = [e[0] & 0xFF, e[1] & 0xFF, e[2] & 0xFF];
+                    let want = if self.y420 {
+                        // the 4:2:0 test picture: 4:2:0 pixels 2 x and 2 x + 1 of line y in one mapped 4:4:4 pixel (7.1), `depth / 3` bits per component
+                        hdmi::ycc420::mapped_pixel(x as u32, y as u32, k as u32, self.depth_bits / 3)
+                    } else {
+                        let e = default_pixel(x as u32, y as u32, k as u32);
+                        [e[0] & 0xFF, e[1] & 0xFF, e[2] & 0xFF]
+                    };
                     if *p != want {
                         bad += 1;
                         if first_bad.is_empty() {
@@ -466,7 +483,7 @@ impl Hdmi2LinkSink {
             self.clocks,
             self.rep.counts()
         );
-        let _ = (upd::ALL, self.y420);
+        let _ = upd::ALL;
         let name = self.rep.name.clone();
         let res = if why.is_empty() { Ok(counters) } else { Err(format!("{} ({counters})", why.join("; "))) };
         finish(io, "HDMI", &name, res);

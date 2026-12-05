@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Foreign modules of the HDMI 2.0 TMDS end-to-end (crates/hdmi2-carc/src/tmds20.rs).
-P = {'HF': 1, 'SCDC': 1, 'RRCAP': 0, 'MAXRATE': 0, 'LTE': 1, 'TMDS_PS': 40000, 'DEPTH': 24, 'Y420': 0}
+P = {'HF': 1, 'SCDC': 1, 'RRCAP': 0, 'MAXRATE': 0, 'LTE': 1, 'TMDS_PS': 40000, 'DEPTH': 24, 'Y420': 0, 'DC420': 2}
 MODULES = {
     'hdmi2_ddc_sink': ('Hdmi2DdcSink', None,
         dict(P, PHYS=4096, HPD_DELAY_PS=200000000),

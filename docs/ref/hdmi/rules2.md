@@ -251,3 +251,22 @@ Variable Refresh Rate, Fast Vactive and the Video Timing data set (2.1 only).
 | HDMI21-V17 | VrrBaseRate | 2.1 | 7.6 | VRR is used only with a base video timing of 50 Hz or more | all |
 | HDMI21-V18 | VtemMissing | 2.1 | 10.10.2.4 | while VRR or FVA is active (the frame timing differs from the base timing) a Video Timing EMP that enables it is transmitted every MTW | all |
 | HDMI21-V19 | VrrEdid | 2.1 | 10.3.2 (VRRMIN, VRRMAX, CNMVRR) | an HF-VSDB has VRRMIN at most 48, VRRMAX 0 or at least 100 (and 0 when VRRMIN is 0) and CNMVRR clear unless FVA is set and VRRMIN is non-zero | all |
+
+## FRL rules excluded from any compliance claim
+
+The verdict of these rules depends on a table that is in a companion spreadsheet of the specification (Table 4-1), not in the specification text, and was not available: the model's version of it is a documented construction (`README-frl.md` section 3), so nothing is claimed about a real device for these rules. They are tested against the construction only.
+
+| ID | Needed table |
+|----|--------------|
+| HDMI21-F4 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F5 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F6 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F7 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F8 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F9 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F10 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F11 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-F12 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |
+| HDMI21-R1 | RS symbol feed order and parity order: the vectors of HDMI_ReedSolomon_TestVectors_v1.xlsx (6.5.4.4, Table 4-1) |
+| HDMI21-R2 | RS symbol feed order and parity order: the vectors of HDMI_ReedSolomon_TestVectors_v1.xlsx (6.5.4.4, Table 4-1) |
+| HDMI21-T12 | 16b18b data code map: sheets 9b10b and 7b8b of HDMI_16b18b_Coding_v1.xlsx (6.5.8, Table 4-1) |

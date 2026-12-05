@@ -22,6 +22,11 @@ fn scenario(init: &Init<'_>) -> (String, String) {
     (sc, if f == "none" { String::new() } else { f })
 }
 
+/// `+SDX_SEED=<n>` (0 / absent: no perturbation), see `sdx::seed`.
+pub fn seed(init: &Init<'_>) -> u64 {
+    init.plusarg("SDX_SEED=").and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
 fn bus_in(io: &Io<'_>, clk: bool, cmd: usize, dat: usize) -> Bus {
     let d = if io.input_has_x(dat) { 0xf } else { (val(io, dat) & 0xf) as u8 };
     Bus { clk, cmd: bit(io, cmd, true), dat: d }
@@ -256,7 +261,7 @@ impl Foreign for SdxHost {
 // ---------------------------------------------------------------------------------------------------------------- card
 
 pub struct SdxCard {
-    card: CardEng<Box<dyn sdx::eng::Dev>>,
+    card: CardEng<sdx::seed::SeedDev<Box<dyn sdx::eng::Dev>>>,
     tb: TimeBase,
     wake: usize,
     clk: usize,
@@ -274,7 +279,7 @@ impl Foreign for SdxCard {
     fn new(init: &Init<'_>) -> Self {
         let (sc, fault) = scenario(init);
         SdxCard {
-            card: CardEng::new(sdx::reg::make_dev(&sc, &fault)),
+            card: CardEng::new(sdx::seed::SeedDev::new(sdx::reg::make_dev(&sc, &fault), seed(init))),
             tb: TimeBase::new(init),
             wake: idx_in(init, "wake"),
             clk: idx_in(init, "clk"),

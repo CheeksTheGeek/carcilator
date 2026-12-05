@@ -43,7 +43,7 @@ impl Foreign for UhsHostM {
     fn new(init: &Init<'_>) -> Self {
         let f = fault(init);
         UhsHostM {
-            h: Uhs2Host::new(if f.side() == "host" { f } else { UFault::None }),
+            h: Uhs2Host::seeded(if f.side() == "host" { f } else { UFault::None }, crate::bus::seed(init)),
             tb: TimeBase::new(init),
             rep: Reporter::new("SDX", init),
             reported: false,

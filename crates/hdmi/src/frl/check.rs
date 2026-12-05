@@ -30,11 +30,13 @@ pub struct CheckCfg {
     pub hc_bytes: Option<usize>,
     /// Start in the data phase (the framing tests); otherwise the data phase starts with a `FrlGaps` announcement.
     pub data: bool,
+    /// Time scale of a testbench that runs the SCDC timers faster: every time limit of the training rules is divided by it (1: the specification's times).
+    pub scale: u64,
 }
 
 impl CheckCfg {
     pub fn new(lanes: Lanes) -> CheckCfg {
-        CheckCfg { lanes, char_ps: 1500, hc_bytes: None, data: true }
+        CheckCfg { lanes, char_ps: 1500, hc_bytes: None, data: true, scale: 1 }
     }
 }
 
@@ -446,7 +448,7 @@ impl Checker {
                     self.t3 = Some(t);
                     self.timer_fired = false;
                     self.poll_since = Some(t);
-                    self.resp_deadline = Some(t + lim("V21.respond_ps", 10 * MS as i64) as Ps);
+                    self.resp_deadline = Some(t + lim("V21.respond_ps", (10 * MS / self.cfg.scale) as i64) as Ps);
                     self.cfg.lanes = Lanes::from_n(train::lanes_of(rate).max(3));
                     self.four_lane = rate >= 3;
                 } else {
@@ -493,7 +495,7 @@ impl Checker {
             self.all_zero_read = false;
             self.in_p = true;
             self.poll_since = Some(t);
-            self.start_deadline = Some(t + lim("V21.sink_start_ps", 200 * MS as i64) as Ps);
+            self.start_deadline = Some(t + lim("V21.sink_start_ps", (200 * MS / self.cfg.scale) as i64) as Ps);
         }
         self.req = [0; 4];
         self.req_seen = [false; 2];
@@ -587,7 +589,7 @@ impl Checker {
     fn read_ced(&mut self, a: Access) {
         // a new snapshot starts with the first byte of a transaction: an offset that does not follow the previous one, or a long pause
         let new_snap = match self.snap {
-            Some((_, st, last)) => a.off <= last || a.t > st + 5 * MS,
+            Some((_, st, last)) => a.off <= last || a.t > st + 5 * MS / self.cfg.scale,
             None => true,
         };
         if new_snap {
@@ -648,7 +650,9 @@ impl Checker {
                 self.frl_start_read = None;
                 self.in_p = true;
                 self.ref_locked = [false; 4];
-                self.cfg.char_ps = super::char_period_ps(rate).unwrap_or(self.cfg.char_ps);
+                if self.cfg.scale == 1 {
+                    self.cfg.char_ps = super::char_period_ps(rate).unwrap_or(self.cfg.char_ps);
+                }
             }
             TxAct::Stop | TxAct::Tmds => {
                 // the markers are gone: a lane that was locked must report it lost after 2 missed Super Block periods plus the latency (defined here)
@@ -694,17 +698,17 @@ impl Checker {
     pub fn tick(&mut self, t: Ps) {
         self.end_t = self.end_t.max(t);
         if let Some(t3) = self.t3
-            && !self.timer_fired && !self.no_timeout && t > t3 + lim("V21.flt_ps", train::TFLT_PS as i64) as Ps {
+            && !self.timer_fired && !self.no_timeout && t > t3 + lim("V21.flt_ps", (train::TFLT_PS / self.cfg.scale) as i64) as Ps {
                 self.timer_fired = true;
                 self.report(t, Rule::FltTimer, "the Source stayed in LTS:3 for more than tFLT".into());
             }
         if let Some(s) = self.poll_since
-            && (self.t3.is_some() || self.in_p && self.frl_start_read.is_none()) && t > s + lim("V21.poll_ps", train::POLL_PS as i64) as Ps {
+            && (self.t3.is_some() || self.in_p && self.frl_start_read.is_none()) && t > s + lim("V21.poll_ps", (train::POLL_PS / self.cfg.scale) as i64) as Ps {
                 self.poll_since = None;
                 self.report(t, Rule::FltPoll, "the update flags were not read within 2 ms".into());
             }
         if let Some(r) = self.pending_read
-            && t > r + lim("V21.clear_ps", train::CLEAR_PS as i64) as Ps {
+            && t > r + lim("V21.clear_ps", (train::CLEAR_PS / self.cfg.scale) as i64) as Ps {
                 self.pending_read = None;
                 self.report(t, Rule::FltClear, "FLT_update was not cleared within 10 ms".into());
             }
@@ -739,7 +743,6 @@ impl Checker {
     /// The end of the run at time `t`.
     pub fn finish(&mut self, t: Ps) {
         self.tick(t);
-        self.end_line(t);
     }
 
     /// The reference lock state of a lane (for the Sink under test to compare with).

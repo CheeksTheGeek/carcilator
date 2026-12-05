@@ -584,7 +584,11 @@ impl SinkFsm {
     }
 
     fn program(&mut self, t: Ps, port: &mut dyn ScdcPort, codes: [u8; 4]) {
-        let lanes = lanes_of(self.rate);
+        // a reserved FRL_Rate has no lane count: ask on all four
+        let lanes = match lanes_of(self.rate) {
+            0 => 4,
+            n => n,
+        };
         let mut r = [0u8; 2];
         for l in 0..lanes {
             r[l / 2] |= (codes[l] & 0xF) << (4 * (l % 2));
@@ -632,7 +636,7 @@ impl SinkFsm {
                         // ask for the LFSR pattern of the lane's own number (LTP5 .. LTP8)
                         self.patterns_next = false;
                         self.program(n, port, [5, 6, 7, 8]);
-                    } else if !self.cfg.passes[r.min(6)] || self.cfg.ffe_needed[r.min(6)] > self.ffe_levels {
+                    } else if r > 6 || !self.cfg.passes[r.min(6)] || self.cfg.ffe_needed[r.min(6)] > self.ffe_levels {
                         // the link does not train at this rate: ask for another one
                         self.failed = true;
                         self.program(n, port, [ltp::RATE_CHANGE; 4]);

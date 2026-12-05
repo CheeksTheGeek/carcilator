@@ -4,3 +4,7 @@
 //! Output lines are those of `hdmi-carc` (`HDMI VIOLATION ..`, `HDMI E2E PASS|FAIL ..`, `HDMI RULES [..] ids`).
 
 pub use hdmi_carc::common;
+
+pub mod frl;
+
+pub use frl::Hdmi2FrlSink;

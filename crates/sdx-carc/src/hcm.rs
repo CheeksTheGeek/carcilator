@@ -123,15 +123,16 @@ impl Foreign for SdhciSys {
             Some(n) if n != "none" => HFault::parse(n).unwrap_or_else(|| panic!("sdx: unknown +SDX_FAULT={n} for the SD Host Controller")),
             _ => HFault::None,
         };
+        let seed = crate::bus::seed(init);
         let (req_tx, req_rx) = channel::<Req>();
         let (rsp_tx, rsp_rx) = channel::<Rsp>();
         let mut regs = ThreadRegs { tx: req_tx.clone(), rx: rsp_rx };
         std::thread::spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Driver::new(&mut regs, f).run()));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Driver::new(&mut regs, f).with_seed(seed).run()));
             let _ = req_tx.send(Req::Fin(r.unwrap_or_else(|_| vec!["the driver panicked".into()])));
         });
         SdhciSys {
-            hc: Sdhci::new(f),
+            hc: Sdhci::new(f).with_seed(seed),
             rep: Reporter::new("SDX", init),
             tb: TimeBase::new(init),
             rx: req_rx,

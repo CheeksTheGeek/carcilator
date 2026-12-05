@@ -422,6 +422,9 @@ pub enum Dd {
     RdBg { len: usize },
     /// Write these blocks (each sent as a data block; `bad_crc`: the CRC16 of the listed block indices is inverted).
     Wr { blocks: Vec<Vec<u8>>, bad_crc: Vec<usize> },
+    /// Write `blocks` blocks that are supplied one at a time while the transaction runs ([`HostEng::feed_block`], a PIO write through the Buffer Data
+    /// Port): the response is reported at once ([`HostEng::resp_evt`]), the clock keeps running and the next block starts when it has been fed.
+    WrPio { blocks: u32 },
 }
 
 #[derive(Clone, Debug)]
@@ -475,11 +478,13 @@ pub struct HostCfg {
     /// When non-zero the host stops the clock for this many ps at a time while it waits for read data or for a busy period to end (a long
     /// wait costs a few clock edges instead of millions; the card's timers run on simulation time).
     pub ff_ps: Ps,
+    /// Edges after the command's end bit within which the response must start (the SD bus: 64, PD 4.7.4 NCR; SDHC 3.00 2.2.23 Auto CMD Timeout Error).
+    pub resp_timeout: u32,
 }
 
 impl HostCfg {
     pub fn new(half_ps: Ps) -> HostCfg {
-        HostCfg { half_ps, out_dly: 3 * NS, ncc: 8, nwr: 2, wide: false, rd_timeout: 5_000_000, busy_timeout: 5_000_000, ff_ps: 0 }
+        HostCfg { half_ps, out_dly: 3 * NS, ncc: 8, nwr: 2, wide: false, rd_timeout: 5_000_000, busy_timeout: 5_000_000, ff_ps: 0, resp_timeout: 64 }
     }
 }
 
@@ -523,6 +528,12 @@ pub struct HostEng {
     bg_blocks: Vec<Vec<u8>>,
     /// DAT1 was low at the last rising edge outside a data block (an SDIO interrupt, or any DAT1 level in 1-bit mode).
     pub dat1_low: bool,
+    /// The response of a [`Dd::WrPio`] transaction was received (the transaction itself is still running).
+    pub resp_evt: VecDeque<Done>,
+    /// Data blocks whose busy period ended (all write transactions).
+    pub wr_blocks_done: u64,
+    /// Every command frame put on the wire: (index, argument).
+    pub sent: Vec<(u8, u32)>,
 }
 
 impl HostEng {
@@ -551,7 +562,15 @@ impl HostEng {
             bg: None,
             bg_blocks: Vec::new(),
             dat1_low: false,
+            resp_evt: VecDeque::new(),
+            wr_blocks_done: 0,
+            sent: Vec::new(),
         }
+    }
+
+    /// Hand the next block of a [`Dd::WrPio`] transaction to the engine.
+    pub fn feed_block(&mut self, b: Vec<u8>) {
+        self.wr_blocks.push_back((b, false));
     }
 
     /// The blocks the background read has collected so far.
@@ -693,12 +712,14 @@ impl HostEng {
                     self.blocks_left = match &x.data {
                         Dd::Rd { blocks, .. } => *blocks,
                         Dd::Wr { blocks, .. } => blocks.len() as u32,
+                        Dd::WrPio { blocks } => *blocks,
                         Dd::None | Dd::RdBg { .. } => 0,
                     };
                     if let Dd::Wr { blocks, bad_crc } = &x.data {
                         self.wr_blocks = blocks.iter().enumerate().map(|(i, b)| (b.clone(), bad_crc.contains(&i))).collect();
                     }
                     let b0 = bits[0];
+                    self.sent.push((x.idx, x.arg));
                     self.cur_txn = Some(x);
                     self.set(t, |d| {
                         d.cmd = b0;
@@ -727,11 +748,13 @@ impl HostEng {
             }
             Hs::WaitResp { n } => {
                 let n = n + 1;
-                if !s.cmd {
-                    self.st = Hs::Resp { bits: vec![false] };
-                } else if n > 64 {
+                // the start bit sampled at edge n after the command's end bit: later than `resp_timeout` (64) edges is no response (the old order
+                // accepted a start bit at edge 65: found by the Auto CMD Timeout at-limit test)
+                if n > self.cfg.resp_timeout {
                     self.cur_done.timeout = Some("no response");
                     self.finish(t);
+                } else if !s.cmd {
+                    self.st = Hs::Resp { bits: vec![false] };
                 } else {
                     self.st = Hs::WaitResp { n };
                 }
@@ -806,7 +829,10 @@ impl HostEng {
             }
             Hs::WrGap { n } => {
                 // the start bit is driven after edge R + nwr - 1 and sampled at R + nwr
-                if n + 2 >= self.nwr_cur {
+                if n + 2 >= self.nwr_cur && self.wr_blocks.is_empty() {
+                    // a PIO write: the block has not been written to the Buffer Data Port yet, the clock keeps running
+                    self.st = Hs::WrGap { n };
+                } else if n + 2 >= self.nwr_cur {
                     let (blk, bad) = self.wr_blocks.pop_front().expect("block");
                     let mut c: VecDeque<u8> = if bad { block_cycles_bad_crc(&blk, wide) } else { block_cycles(&blk, wide) }.into();
                     let first = c.pop_front().expect("cycles");
@@ -863,6 +889,7 @@ impl HostEng {
                     }
                 } else {
                     self.blocks_left -= 1;
+                    self.wr_blocks_done += 1;
                     if self.blocks_left == 0 {
                         self.finish(t);
                     } else {
@@ -888,6 +915,10 @@ impl HostEng {
         match &x.data {
             Dd::Rd { .. } if !no_data && self.cur_done.got_resp => self.st = Hs::RdWait { n: 0 },
             Dd::Wr { .. } if !no_data && self.cur_done.got_resp => self.st = Hs::WrGap { n: 0 },
+            Dd::WrPio { .. } if !no_data && self.cur_done.got_resp => {
+                self.resp_evt.push_back(self.cur_done.clone());
+                self.st = Hs::WrGap { n: 0 };
+            }
             _ => self.finish(t),
         }
     }

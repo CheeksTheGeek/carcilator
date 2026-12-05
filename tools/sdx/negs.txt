@@ -65,6 +65,16 @@ hc|int_clears_on_zero|card|SDX-H5
 hc|reset_stuck|card|SDX-H6
 hc|clock_early|host|SDX-H7
 hc|inhibit_stuck|card|SDX-H8
+hc|pio_write_early|host|SDX-H9
+hc|bwr_after_last|card|SDX-H10
+hc|bufwr_stays|card|SDX-H11
+hc|auto23_sdma|host|SDX-H12
+hc|auto_cmd_11b|host|SDX-H13
+hc|auto23_arg_bit|card|SDX-H14
+hc|auto23_inhibit_early|card|SDX-H15
+hc|auto23_resp_lost|card|SDX-H16
+hc|auto23_err_issues|card|SDX-H17
+hc|auto23_err_unflagged|card|SDX-H18
 uhs2|hdr_typ_reserved|host|SDX-L1
 uhs2|broadcast_dcmd|host|SDX-L2
 uhs2|msg_ctg_reserved|card|SDX-L3

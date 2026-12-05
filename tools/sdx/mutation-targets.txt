@@ -11,6 +11,7 @@ eidl_pu|lim:eidl_pu
 ext_busy|lim:ext_busy
 ext_rd|lim:ext_rd
 flush|lim:flush
+hc_auto_to|lim:hc_auto_to
 ior|lim:ior
 irq_clear|lim:irq_clear
 page|lim:page
@@ -99,5 +100,15 @@ SDX-H5|off:SDX-H5
 SDX-H6|off:SDX-H6
 SDX-H7|off:SDX-H7
 SDX-H8|off:SDX-H8
+SDX-H9|off:SDX-H9
+SDX-H10|off:SDX-H10
+SDX-H11|off:SDX-H11
+SDX-H12|off:SDX-H12
+SDX-H13|off:SDX-H13
+SDX-H14|off:SDX-H14
+SDX-H15|off:SDX-H15
+SDX-H16|off:SDX-H16
+SDX-H17|off:SDX-H17
+SDX-H18|off:SDX-H18
 SDX-P1|off:SDX-P1
 SDX-P2|off:SDX-P2

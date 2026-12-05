@@ -143,6 +143,49 @@ impl Script {
         s
     }
 
+    /// The command subset of the SystemVerilog target reference (rtl/xspi_ref/xspi_target_ref.sv): 1S ID / SFDP / erase / program / reads,
+    /// the switch to 8D-8D-8D, random erase / program / Read Fast, Enter default protocol mode.
+    pub fn p1_core(seed: u64, n: u32, size: usize, sfdp_len: usize) -> Script {
+        let mut rng = Rng::new(seed);
+        let mut s = Script::new(ProtoCfg::new(Mode::S1), size);
+        s.x(Op::ReadId, 0, &[], 3, Expect::Bytes(vec![0xEF, 0x40, 0x14]), "id");
+        s.x(Op::ReadSfdp, 0, &[], sfdp_len, Expect::Sfdp(sfdp_len), "sfdp 1S");
+        s.erase(Op::Erase4, 0, 4096);
+        let d: Vec<u8> = (0..16).map(|_| rng.byte()).collect();
+        s.program(0x10, &d);
+        s.read(Op::ReadZero, 0, 64);
+        s.read(Op::ReadFast1s, 8, 32);
+        s.x(Op::Wren, 0, &[], 0, Expect::None, "wren");
+        s.x(Op::WriteCfg2, 0, &[2], 0, Expect::None, "enter 8D");
+        s.cfg = ProtoCfg::new(Mode::D8);
+        s.x(Op::ReadSfdp, 0, &[], sfdp_len, Expect::Sfdp(sfdp_len), "sfdp 8D");
+        s.read(Op::ReadFast, 0, 64);
+        for _ in 0..n {
+            match rng.below(4) {
+                0 => {
+                    let sector = (rng.below((size / 4096) as u64) as usize) * 4096;
+                    s.erase(Op::Erase4, sector + rng.below(4096) as usize, 4096);
+                    s.read(Op::ReadFast, sector, 32);
+                }
+                1 | 2 => {
+                    let len = 2 * (1 + rng.below(16) as usize);
+                    let a = pages(size, &mut rng, len);
+                    let data: Vec<u8> = (0..len).map(|_| rng.byte()).collect();
+                    s.program(a, &data);
+                    s.read(Op::ReadFast, a, len + 8);
+                }
+                _ => {
+                    let a = 2 * rng.below((size / 2 - 64) as u64) as usize;
+                    s.read(Op::ReadFast, a, 2 * (1 + rng.below(24) as usize));
+                }
+            }
+        }
+        s.x(Op::EnterDefault, 0, &[], 0, Expect::None, "enter default");
+        s.cfg = ProtoCfg::new(Mode::S1);
+        s.x(Op::ReadId, 0, &[], 3, Expect::Bytes(vec![0xEF, 0x40, 0x14]), "id after FFh");
+        s
+    }
+
     /// Profile 2.0: register ID, AMD-style sector erase / word program, linear and wrapped reads, SFDP, Enter Default Protocol Mode.
     pub fn p2(seed: u64, n: u32, size: usize, sfdp_len: usize, lat: u32) -> Script {
         let mut rng = Rng::new(seed);
@@ -233,7 +276,7 @@ pub fn run_on_rig(rig: &mut crate::bench::Rig, mut s: Script) -> Result<usize, S
                 match judge(&e, &rd, &sfdp) {
                     Ok(true) => {}
                     Ok(false) => {
-                        rig.idle_until(rig.t + 20 * US);
+                        rig.idle_until(rig.t + 200 * US);
                         for st in retry(Step::X(x, e, why)).into_iter().rev() {
                             s.steps.push_front(st);
                         }

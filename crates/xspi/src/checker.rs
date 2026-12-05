@@ -35,11 +35,13 @@ pub struct CheckerCfg {
     /// Mode the device boots in (Enter default protocol mode returns here).
     pub boot_mode: Mode,
     pub x4: bool,
+    /// Decode the command stream (protocol rules XSPI-P*); the timing tests switch it off.
+    pub decode: bool,
 }
 
 impl CheckerCfg {
     pub fn new(grade: Grade, mode: Mode) -> CheckerCfg {
-        CheckerCfg { grade, proto: ProtoCfg::new(mode), boot_mode: Mode::S1, x4: false }
+        CheckerCfg { grade, proto: ProtoCfg::new(mode), boot_mode: Mode::S1, x4: false, decode: true }
     }
 }
 
@@ -379,7 +381,9 @@ impl Checker {
             Mode::D8 => s.io as u16,
             Mode::Q4 => (s.io & 0xF) as u16,
         };
-        self.unit(t, v, mode.lanes());
+        if self.cfg.decode {
+            self.unit(t, v, mode.lanes());
+        }
     }
 
     // ------------------------------------------------------------ decode
@@ -481,6 +485,9 @@ impl Checker {
     }
 
     fn end_txn(&mut self, t: Ps) {
+        if !self.cfg.decode {
+            return;
+        }
         let mode = self.cfg.proto.mode;
         let started = self.edges > 0;
         let incomplete = started && !self.ignore && matches!(self.ph, Ph::Cmd | Ph::Ext | Ph::Mod) && !(self.p2.is_some() && self.ph == Ph::Done);

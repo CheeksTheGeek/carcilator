@@ -8,3 +8,6 @@ pub use hdmi_carc::common;
 pub mod tmds20;
 
 pub use tmds20::{Hdmi2DdcSink, Hdmi2LinkSink};
+pub mod frl;
+
+pub use frl::Hdmi2FrlSink;

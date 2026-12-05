@@ -16,16 +16,16 @@ fn initiator_id_nibbles_do_not_touch_their_neighbours() {
         for ext in 0..16u8 {
             for code in [0x01u8, 0x21] {
                 let mut u = Upiu::new(code, 0, 0);
-                u.b4 = 0x0a;
-                u.b5 = 0x0b;
-                u.b7 = 0x0c;
+                u.b4 = 0x0f;
+                u.b5 = 0x0f;
+                u.b7 = 0x0f;
                 u.set_iid(iid, ext);
                 assert_eq!((u.iid(), u.ext_iid()), (iid, ext), "code {code:02x}");
-                assert_eq!(u.b4 & 0x0f, 0x0a, "the Command Set Type nibble is kept");
+                assert_eq!(u.b4 & 0x0f, 0x0f, "the Command Set Type nibble is kept");
                 if code == 0x21 {
-                    assert_eq!((u.b5 & 0x0f, u.b7), (0x0b, 0x0c), "a UPIU from the target keeps byte 7");
+                    assert_eq!((u.b5 & 0x0f, u.b7), (0x0f, 0x0f), "a UPIU from the target keeps byte 7");
                 } else {
-                    assert_eq!((u.b5, u.b7 & 0x0f), (0x0b, 0x0c), "a UPIU from the initiator keeps byte 5");
+                    assert_eq!((u.b5, u.b7 & 0x0f), (0x0f, 0x0f), "a UPIU from the initiator keeps byte 5");
                 }
             }
         }
@@ -157,4 +157,27 @@ fn sha256_and_hmac_at_the_sizes_where_padding_and_key_handling_change() {
         let key: Vec<u8> = (0..n).map(|i| (i * 7 + 1) as u8).collect();
         assert_eq!(hex(&hmac_sha256(&key, &msg)), want, "HMAC SHA-256 with a key of {n} bytes (Python hmac)");
     }
+}
+
+#[test]
+fn padding_and_extra_header_segments_on_the_wire() {
+    // 10.6.1: the data segment is padded to a multiple of 4 bytes with zeros; Total EHS Length counts 32 byte units between the header and the data
+    let u = Upiu::data_out(3, 0, 0, &[1, 2, 3, 4, 5]);
+    let b = u.to_bytes();
+    assert_eq!(b.len(), 32 + 8);
+    assert_eq!(&b[32..], &[1, 2, 3, 4, 5, 0, 0, 0]);
+    let mut e = Upiu::command(1, 0, false, false, 0, &[0]);
+    e.ehs_len = 2;
+    e.ehs = (0..64u8).collect();
+    e.dsl = 3;
+    e.data = vec![9, 8, 7];
+    let b = e.to_bytes();
+    assert_eq!(b.len(), 32 + 64 + 4);
+    let p = Upiu::parse(&b).unwrap();
+    assert_eq!((p.ehs.clone(), p.data.clone()), ((0..64u8).collect::<Vec<_>>(), vec![9, 8, 7]));
+    assert!(p.len_ok(b.len()));
+    assert!(!p.len_ok(b.len() + 4) && !p.len_ok(b.len() - 4) && !p.len_ok(b.len() + 1));
+    // truncated input: what fits is returned
+    let t = Upiu::parse(&b[..32 + 40]).unwrap();
+    assert_eq!(t.ehs.len(), 40);
 }

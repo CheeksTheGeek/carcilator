@@ -218,6 +218,14 @@ struct Side {
     mbx_tag: Option<u8>,
     /// When the mailbox state of this module last changed (trigger, completion): its volatile registers are not compared across it.
     mbx_t: u64,
+    /// Adapter Compliance Mode in force (the Adapter Compliance Control seen at the last RDI Retrain entry), Link State requests sent per enable of each stack, matching requests
+    /// received and not answered yet per stack (Link State Injection, response type).
+    acm: u8,
+    /// The flit that was on the wire in pieces when the Link left ACTIVE is sent again from the retry buffer after the Retrain although the checker never saw it whole: one
+    /// payload flit with the next sequence number is not new then (UC-CP1).
+    acm_resend: u8,
+    lsi_sent: [bool; 2],
+    lsi_due: [u32; 2],
     /// The Management Port Message whose payload QWORDs are still arriving on the sideband: header, payload so far, QWORDs expected.
     mpm: Option<(u64, Vec<u64>, usize)>,
     /// {AdvCap.CXL} data of this module and whether it sent {FinCap.Adapter}.
@@ -322,6 +330,10 @@ impl Side {
             mbx: None,
             mbx_tag: None,
             mbx_t: 0,
+            acm: 0,
+            acm_resend: 0,
+            lsi_sent: [false; 2],
+            lsi_due: [0; 2],
             cxl_adv: None,
             fin_adapter_sent: false,
             adv_t: 0,
@@ -541,7 +553,7 @@ impl Checker {
             }
             if st == S_ACTIVE {
                 // every ACTIVE entry is an FDI Active entry: the Sequence Number Handshake Phase starts
-                s.hs = Hs { on: true, ..Hs::default() };
+                s.hs = Hs { on: s.acm == 0, ..Hs::default() };
             }
             if st == S_ACTIVE || st == S_RESET {
                 s.last_stack = None;
@@ -578,10 +590,14 @@ impl Checker {
             }
             if st == S_PHYRETRAIN {
                 s.rt_req = None;
+                // "Any write to this register takes effect after the next entry of RDI state status to Retrain" (9.5.4.4.1); 11b is reserved: normal
+                let m = (s.shadow.read(2, d2d::CI_ACM) & 3) as u8;
+                s.acm = if m == 3 { 0 } else { m };
             }
             if st == S_LINKINIT {
                 s.act_lfsr = (0..68).map(Lfsr::seeded).collect();
                 // a Retrain (L1 exit, PHYRETRAIN) keeps the retry state: sequence numbers go on; a partial flit is discarded (3.3.2.1)
+                s.acm_resend = u8::from(!s.chunks.is_empty() || s.r2.mid_stream());
                 s.chunks.clear();
                 s.r2.clear();
                 s.raw_buf.clear();
@@ -949,6 +965,9 @@ impl Checker {
         if blk != 9 && st == sb::ST_SC && matches!(rop, sb::OP_MEM_WR32 | sb::OP_CFG_WR32) {
             let before = self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1;
             self.s[i].shadow.write(blk, off, wdata, rbe);
+            if blk == 2 && (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && self.s[i].shadow.read(2, off) & 1 == 0 {
+                self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = false;
+            }
             // a write of 1 to the mailbox trigger (from 0): the access of the Index and Data registers is due
             if blk == 0 && off == d2d::MBX_CONTROL && before == 0 && self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1 != 0 {
                 let sh = &self.s[i].shadow;
@@ -1027,6 +1046,11 @@ impl Checker {
         self.msg(i, m, info, data, t);
     }
 
+    /// Test hook: module `i` is in Adapter Compliance Mode `m` (as after a Retrain entry with that Adapter Compliance Control).
+    pub fn assume_acm(&mut self, i: usize, m: u8) {
+        self.s[i].acm = m;
+    }
+
     /// Test hook: arm the Per Lane ID window of module `i`.
     pub fn arm_id(&mut self, i: usize) {
         self.s[i].lfsr_armed_id = true;
@@ -1036,6 +1060,7 @@ impl Checker {
     fn msg(&mut self, i: usize, m: &'static Msg, info: u16, data: u64, t: u64) {
         let j = 1 - i;
         self.pm_msg(i, m, t);
+        self.comp_msg(i, m);
         match m.name {
             "MBINIT.PARAM configuration req" => self.s[i].sfes_req = data >> 14 & 1 != 0,
             "MBINIT.PARAM configuration resp" => {
@@ -1083,6 +1108,8 @@ impl Checker {
                         Some(p) => {
                             self.s[j].abandoned.remove(p);
                         }
+                        // an injected response of a module in Adapter Compliance Mode may answer nothing the partner asked (CP4 judges it)
+                        None if self.s[i].acm == 2 && m.name.starts_with("LinkMgmt.Adapter") => {}
                         None => self.report(Rule::SbOrphan, format!("module {i}: `{}` without request", m.name)),
                     }
                 }
@@ -1640,6 +1667,9 @@ impl Checker {
         }
         if h.ftype == d2d::FT_TEST && self.test_ok(i) {
             self.test_flits += 1;
+            if self.s[i].acm == 1 {
+                self.report(Rule::CpMode, format!("module {i}: Test flit {} in PHY only Link Training mode", h.seq));
+            }
         }
         let pay = lay.payload(f);
         // a replayed Management flit repeats messages the checker has already seen: only the first transmission counts
@@ -1650,6 +1680,70 @@ impl Checker {
         self.stack_route(i, h, &pay);
         let zero = pay.iter().all(|b| *b == 0);
         self.flit_common(i, h, zero, None);
+    }
+
+    /// Test hook: a write of the harness to a register of the Test/Compliance Register Block of module `i` (nothing the checker could see on the sideband).
+    pub fn local_write(&mut self, i: usize, off: u32, val: u32) {
+        self.s[i].shadow.write(2, off, val, 0xf);
+        if (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && val & 1 == 0 {
+            self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = false;
+        }
+    }
+
+    /// The Link State Injection Control register of `stack` of module `i`: (enable, Injection Type, Link Request, Link Response).
+    fn lsi_reg(&self, i: usize, st: usize) -> (bool, bool, u16, u16) {
+        let r = self.s[i].shadow.read(2, if st == 0 { d2d::CI_LSI0 } else { d2d::CI_LSI1 });
+        (r & 1 != 0, r >> 1 & 1 != 0, (r >> 2 & 0xf) as u16, (r >> 6 & 0xf) as u16)
+    }
+
+    /// Adapter compliance (UC-CP2 .. CP5): messages of module `i` in a compliance mode, and the bookkeeping of the requests the partner's response injection has to answer.
+    fn comp_msg(&mut self, i: usize, m: &'static Msg) {
+        let n = m.name;
+        let stack = if n.starts_with("LinkMgmt.Adapter0.") {
+            Some(0)
+        } else if n.starts_with("LinkMgmt.Adapter1.") {
+            Some(1)
+        } else {
+            None
+        };
+        let j = 1 - i;
+        if let Some(st) = stack
+            && n.contains(".Req.")
+            && self.s[j].acm == 2
+        {
+            let (en, typ, rq, _) = self.lsi_reg(j, st);
+            if en && typ && u16::from(m.sub) == rq {
+                self.s[j].lsi_due[st] += 1;
+            }
+        }
+        let acm = self.s[i].acm;
+        if acm == 0 {
+            return;
+        }
+        if n.starts_with("AdvCap") || n.starts_with("FinCap") {
+            self.report(Rule::CpParam, format!("module {i}: `{n}` in Adapter Compliance Mode {acm}"));
+            return;
+        }
+        let Some(st) = stack else { return };
+        if acm == 1 {
+            self.report(Rule::CpMode, format!("module {i}: `{n}` in PHY only Link Training mode"));
+            return;
+        }
+        let (en, typ, rq, rs) = self.lsi_reg(i, st);
+        if n.contains(".Req.") {
+            let ok = en && !typ && u16::from(m.sub) == rq && !self.s[i].lsi_sent[st];
+            self.s[i].lsi_sent[st] = true;
+            if !ok {
+                self.report(Rule::CpReq, format!("module {i}: `{n}` (enable {en}, type {}, Link Request {rq:x}, one per enable: sent before {})", u8::from(typ), self.s[i].lsi_sent[st]));
+            }
+        } else {
+            let due = self.s[i].lsi_due[st];
+            let ok = en && typ && due > 0 && u16::from(m.sub) == rs;
+            self.s[i].lsi_due[st] = due.saturating_sub(1);
+            if !ok {
+                self.report(Rule::CpRsp, format!("module {i}: `{n}` (enable {en}, type {}, Link Response {rs:x}, {due} matching request(s) due)", u8::from(typ)));
+            }
+        }
     }
 
     /// Test flits are legal from a module whose Flit Tx Injection Control (9.5.4.4.2) the checker saw enabled with Flit Type 001b / 010b, or whose registers the harness sets itself.
@@ -1794,6 +1888,13 @@ impl Checker {
             return;
         }
         // payload flit
+        if self.s[i].acm != 0 && self.s[i].st == S_ACTIVE && h.ftype != d2d::FT_TEST && h.seq == (if self.s[i].last_new == 0 { 1 } else { d2d::next_seq(self.s[i].last_new) }) {
+            if self.s[i].acm_resend > 0 {
+                self.s[i].acm_resend -= 1;
+            } else {
+                self.report(Rule::CpPayload, format!("module {i}: new protocol flit {} in Adapter Compliance Mode {}", h.seq, self.s[i].acm));
+            }
+        }
         let pid_bad = if h.ftype == d2d::FT_MGMT { h.pid != 1 } else if self.is_cxl(i) { !self.cxl_pid_ok(h.pid) } else { h.pid != d2d::pid_of(fin) || h.pid == d2d::PID_NOP };
         if pid_bad {
             self.report(Rule::PrFormat, format!("module {i}: protocol identifier {} for FinCap {fin:08x}", h.pid));

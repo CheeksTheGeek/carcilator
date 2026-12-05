@@ -176,6 +176,16 @@ fn ad_case(early: impl FnOnce(&mut Adapter, &mut Adapter)) -> Vec<&'static str> 
     ad_case_2(early, |_| {})
 }
 
+/// Two Adapters in a compliance mode (`mode`), die A with the compliance defect `flt`; `go` programs the registers once the Link is back; what the checker reported after 30000 ticks.
+fn comp_case(mode: u32, flt: Option<d2d::CompFlt>, total: u64, go: impl FnOnce(&mut Link, &mut Checker)) -> Vec<&'static str> {
+    let (mut l, mut chk) = comp_start(total, 2_000);
+    l.ada.as_mut().unwrap().flt_comp = flt;
+    comp_enter(&mut l, &mut chk, mode, mode);
+    go(&mut l, &mut chk);
+    comp_steps(&mut l, &mut chk, 30_000);
+    chk.rule_ids()
+}
+
 fn ifc_run(kind: Kind, seq: &[Sample]) -> Vec<&'static str> {
     let mut c = IfcChecker::new(kind);
     for s in seq {
@@ -541,6 +551,19 @@ fn case(r: Rule) -> Vec<&'static str> {
             s.pkt(100, 0, r, rd);
             s.run(1500)
         }
+        Rule::CpPayload => comp_case(2, Some(d2d::CompFlt::PayloadInCompliance), 5000, |_, _| {}),
+        Rule::CpParam => comp_case(2, Some(d2d::CompFlt::CapInCompliance), 600, |_, _| {}),
+        Rule::CpReq => comp_case(2, Some(d2d::CompFlt::WrongRequest), 600, |l, c| {
+            creg(l, c, 0, LSI[0], lsi_val(true, 0, 1, 0));
+        }),
+        Rule::CpRsp => comp_case(2, None, 600, |l, c| {
+            l.adb.as_mut().unwrap().flt_comp = Some(d2d::CompFlt::WrongResponse);
+            creg(l, c, 1, LSI[0], lsi_val(true, 1, 1, 1));
+            creg(l, c, 0, LSI[0], lsi_val(true, 0, 1, 0));
+        }),
+        Rule::CpMode => comp_case(1, Some(d2d::CompFlt::InjectInPhyOnly), 3000, |l, c| {
+            creg(l, c, 0, d2d::CI_FLIT_TX, 1 | 1 << 1 | 1 << 4 | 10 << 6);
+        }),
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),

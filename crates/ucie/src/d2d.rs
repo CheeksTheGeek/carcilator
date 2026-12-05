@@ -210,6 +210,73 @@ pub const CI_FLIT_TX: u32 = 0x28;
 pub const CI_TEST_STATUS: u32 = 0x30;
 /// Retry Injection Control (UCIe 4.0 9.5.4.4.6, Table 9-82, offset 40h from D2DOFF).
 pub const CI_RETRY: u32 = 0x40;
+/// Adapter Compliance Control (UCIe 4.0 9.5.4.4.1, Table 9-77, offset 20h from D2DOFF).
+pub const CI_ACM: u32 = 0x20;
+/// Link State Injection Control Stack 0 (UCIe 4.0 9.5.4.4.4, Table 9-80, offset 34h from D2DOFF).
+pub const CI_LSI0: u32 = 0x34;
+/// Link State Injection Control Stack 1 (UCIe 4.0 9.5.4.4.5, Table 9-81, offset 38h from D2DOFF).
+pub const CI_LSI1: u32 = 0x38;
+
+/// The Adapter Link State Management sideband message of a state request / response encoding (the FDI `lp_state_req` encodings of Table 10-1 equal the message subcodes of
+/// Table 7-9: 0001b Active, 0100b L1, 1000b L2, 1001b LinkReset, 1100b Disabled; responses add 0010b PMNAK). NOP (0000b), Retrain (1011b: no Adapter message exists) and the reserved
+/// encodings name no message: nothing is injected (defined here).
+pub fn lm_name(stack: usize, req: bool, enc: u8) -> Option<&'static str> {
+    const REQ: [[&str; 5]; 2] = [
+        ["LinkMgmt.Adapter0.Req.Active", "LinkMgmt.Adapter0.Req.L1", "LinkMgmt.Adapter0.Req.L2", "LinkMgmt.Adapter0.Req.LinkReset", "LinkMgmt.Adapter0.Req.Disable"],
+        ["LinkMgmt.Adapter1.Req.Active", "LinkMgmt.Adapter1.Req.L1", "LinkMgmt.Adapter1.Req.L2", "LinkMgmt.Adapter1.Req.LinkReset", "LinkMgmt.Adapter1.Req.Disable"],
+    ];
+    const RSP: [[&str; 6]; 2] = [
+        ["LinkMgmt.Adapter0.Rsp.Active", "LinkMgmt.Adapter0.Rsp.PMNAK", "LinkMgmt.Adapter0.Rsp.L1", "LinkMgmt.Adapter0.Rsp.L2", "LinkMgmt.Adapter0.Rsp.LinkReset", "LinkMgmt.Adapter0.Rsp.Disable"],
+        ["LinkMgmt.Adapter1.Rsp.Active", "LinkMgmt.Adapter1.Rsp.PMNAK", "LinkMgmt.Adapter1.Rsp.L1", "LinkMgmt.Adapter1.Rsp.L2", "LinkMgmt.Adapter1.Rsp.LinkReset", "LinkMgmt.Adapter1.Rsp.Disable"],
+    ];
+    if req {
+        let k = match enc {
+            0x1 => 0,
+            0x4 => 1,
+            0x8 => 2,
+            0x9 => 3,
+            0xC => 4,
+            _ => return None,
+        };
+        Some(REQ[stack][k])
+    } else {
+        match enc {
+            0x1 => Some(RSP[stack][0]),
+            0x2 => Some(RSP[stack][1]),
+            0x4 => Some(RSP[stack][2]),
+            0x8 => Some(RSP[stack][3]),
+            0x9 => Some(RSP[stack][4]),
+            0xC => Some(RSP[stack][5]),
+            _ => None,
+        }
+    }
+}
+
+/// Link State Injection of one stack (9.5.4.4.4 / 9.5.4.4.5): enable edge, the response the injected request waits for (name, deadline tick), counters.
+#[derive(Clone, Debug, Default)]
+pub struct Lsi {
+    en: bool,
+    await_rsp: Option<(&'static str, u64)>,
+    pub inj_req: u64,
+    pub inj_rsp: u64,
+    /// Responses that arrived while injection was enabled and were not the expected one ("unexpected responses are discarded").
+    pub discarded: u64,
+    /// The expected response did not come within 8 ms.
+    pub timeouts: u64,
+}
+
+/// Defects of the compliance engines (negative tests and fault runs): a Link State request with another encoding than the register names, a response to a request that is not the
+/// registered one, a response nobody asked for, a payload flit in Adapter Compliance Mode, a parameter exchange message in Adapter Compliance Mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompFlt {
+    WrongRequest,
+    WrongResponse,
+    UnsolicitedResponse,
+    PayloadInCompliance,
+    CapInCompliance,
+    /// Flit Tx Injection runs in PHY only Link Training mode (01b).
+    InjectInPhyOnly,
+}
 
 /// State of the register-driven injection of the Test/Compliance Register Block: Flit Tx Injection Control (9.5.4.4.2), Retry Injection Control (9.5.4.4.6) and the bits of the Adapter
 /// Test Status (9.5.4.4.3) they drive. Defined here: the 32-bit LFSR is x^32 + x^22 + x^2 + x + 1 (Galois), "Flit Byte Offset" counts payload bytes, a Tx Retry Error Threshold of 0
@@ -535,10 +602,11 @@ pub fn reg_test_ops() -> Vec<RegOp> {
         op(false, false, 0x10, 0),
         op(false, false, 0x800, 0),
         op(false, false, 0x3000, 0),
-        // the Register Locator 1 Low (Link DVSEC), the Test/Compliance Register Block header (locator 1) and a read / write field of its Adapter Compliance Control
+        // the Register Locator 1 Low (Link DVSEC), the Test/Compliance Register Block header (locator 1) and a read / write field of its Adapter Compliance Control (the Compliance Mode field only: a
+        // write of the Force Link Reset bit would reset the Link, and 11b is reserved: the mode stays normal)
         op(false, true, 0x24, 0),
         op(false, false, 0x10_0000, 0),
-        op(true, false, 0x10_0020, 0xffff_ffff),
+        op(true, false, 0x10_0020, 0x0000_0003),
         op(false, false, 0x10_0020, 0),
     ]
 }
@@ -634,6 +702,14 @@ pub struct Adapter {
     /// accesses, block 1) of chapter 9 (`regs`); everything else is an Unsupported Request.
     pub regs: RegFile,
     pub ci: CompInj,
+    /// Adapter Compliance Mode in force (9.5.4.4.1: the register value at the last entry of RDI state status to Retrain; 0 normal, 1 PHY only, 2 Adapter Compliance), the Link State
+    /// Injection engines of the two stacks, the previous Force Link Reset bit, the format kept across a Force Link Reset in a compliance mode, the compliance defect.
+    pub acm: u8,
+    pub lsi: [Lsi; 2],
+    acm_flr: bool,
+    acm_fin: Option<u64>,
+    pub flt_comp: Option<CompFlt>,
+    flt_comp_done: bool,
     /// The harness sets the injection registers of this die itself (no sideband write the checker could see).
     pub ci_script: bool,
     pub flt_reg: Option<RegFlt>,
@@ -875,6 +951,12 @@ impl Adapter {
             shp_timeouts: 0,
             shp_retrain: false,
             prev_rdi: RDI_RESET,
+            acm: 0,
+            lsi: [Lsi::default(), Lsi::default()],
+            acm_flr: false,
+            acm_fin: None,
+            flt_comp: None,
+            flt_comp_done: false,
         }
     }
 
@@ -1049,6 +1131,7 @@ impl Adapter {
     pub fn msgs(&mut self, phy: &mut Phy) {
         self.tk += 1;
         self.comp_poll();
+        self.acm_poll(phy);
         if std::mem::take(&mut self.ci.retrain_req) {
             phy.want_retrain = Some(crate::phy::RT_TXSELFCAL);
         }
@@ -1077,7 +1160,7 @@ impl Adapter {
             m.step(self.tk);
         }
         // every return of the RDI to Active from Retrain is an FDI Active entry: the Sequence Number Handshake Phase runs again (the sequence numbers and the retry buffer go on)
-        if self.lsm == Lsm::Active && phy.rdi_sts == RDI_ACTIVE && self.prev_rdi == crate::phy::RDI_RETRAIN {
+        if self.lsm == Lsm::Active && phy.rdi_sts == RDI_ACTIVE && self.prev_rdi == crate::phy::RDI_RETRAIN && self.acm == 0 {
             self.shp_start();
         }
         if phy.rdi_sts != RDI_ACTIVE {
@@ -1088,6 +1171,9 @@ impl Adapter {
             phy.want_retrain = Some(crate::phy::RT_TXSELFCAL);
         }
         while let Some(r) = phy.adapter_in.pop_front() {
+            if self.acm_rx(phy, r.m.name) {
+                continue;
+            }
             match r.m.name {
                 "AdvCap.Adapter" => self.peer_adv = Some(r.data),
                 "FinCap.Adapter" => self.peer_fin = Some(r.data),
@@ -1127,7 +1213,15 @@ impl Adapter {
         match self.lsm {
             Lsm::Reset => {
                 if phy.rdi_sts == RDI_ACTIVE {
-                    self.lsm = Lsm::Param;
+                    if self.acm != 0
+                        && let Some(f) = self.acm_fin
+                    {
+                        // compliance mode: the format of the parameter exchange before the Link Reset is kept, FDI stays in Reset
+                        self.set_fin(f);
+                        self.lsm = Lsm::Active;
+                    } else {
+                        self.lsm = Lsm::Param;
+                    }
                 }
             }
             Lsm::Param if self.cxl.is_some() => {
@@ -1229,6 +1323,8 @@ impl Adapter {
         let (cxl, cxl_adv, flt_cxl) = (self.cxl, self.cxl_adv, self.flt_cxl);
         let (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started, mgx) = (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb.take(), self.sb_started, (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad));
         let reg_results = std::mem::take(&mut self.reg_results);
+        // in a compliance mode "any RDI transition to LINKERROR ... does not reset any registers" (9.5.4.4.1) and the Adapter does not repeat the parameter exchange
+        let comp = if self.acm != 0 { Some((self.acm, std::mem::take(&mut self.regs), self.acm_fin.unwrap_or(self.fin), std::mem::take(&mut self.lsi), self.flt_comp, self.flt_comp_done, self.acm_flr)) } else { None };
         *self = Adapter::with_format(keep.1, fmt_of(fmt_adv));
         self.adv = keep.0;
         self.cnt = keep.2;
@@ -1251,6 +1347,10 @@ impl Adapter {
         self.tk = tk;
         self.fdi_ov = fdi_ov;
         self.fdi_ov = None;
+        if let Some((acm, regs, fin, lsi, flt, done, flr)) = comp {
+            (self.acm, self.regs, self.acm_fin, self.lsi, self.flt_comp, self.flt_comp_done, self.acm_flr) = (acm, regs, Some(fin), lsi, flt, done, flr);
+            self.fdi_ov = Some(ifc::RESET);
+        }
     }
 
     /// Power management (UCIe 4.0 10.1.7): when the batch is through and the Link has been quiet, request the next PM state; hold; ask for Active; the next batch starts when the Link
@@ -1743,6 +1843,128 @@ impl Adapter {
         }
     }
 
+    /// Adapter Compliance Control (9.5.4.4.1) and Link State Injection (9.5.4.4.4, 9.5.4.4.5), once per tick. "Any write to this register takes effect after the next entry of RDI
+    /// state status to Retrain": the mode is the register value at that entry (11b is reserved and means normal here). In a compliance mode the Adapter keeps FDI in Reset (the status
+    /// goes Active -> LinkReset -> Reset), sends no parameter exchange, no Sequence Number Handshake Phase and no new protocol flits, "only performs actions based on the triggers
+    /// and setup according to the registers" of 9.5.4.4.2 .. 9.5.4.4.6 (mode 10b; mode 01b, PHY only Link Training, has no such actions: no injection either). The retry window of flits
+    /// already sent is still replayed (a Nak is answered). Force Link Reset (bit 2, on its 0 -> 1 edge) takes the Link through TRAINERROR (RDI LinkError); in a compliance mode the
+    /// registers and the negotiated format stay and the Adapter does not repeat the parameter exchange.
+    fn acm_poll(&mut self, phy: &mut Phy) {
+        let reg = self.regs.read(2, CI_ACM);
+        if phy.rdi_sts == crate::phy::RDI_RETRAIN && self.prev_rdi != crate::phy::RDI_RETRAIN {
+            let m = (reg & 3) as u8;
+            let m = if m == 3 { 0 } else { m };
+            if m != self.acm {
+                self.acm = m;
+                self.regs.hw_ro(2, CI_TEST_STATUS, 1, u32::from(m != 0));
+                if m != 0 {
+                    self.shp.on = false;
+                    self.fdi_ov = Some(ifc::LINKRESET);
+                }
+            }
+        }
+        if self.acm != 0 && self.fdi_ov == Some(ifc::LINKRESET) {
+            self.fdi_ov = Some(ifc::RESET);
+        }
+        let flr = reg >> 2 & 1 != 0;
+        if flr && !self.acm_flr {
+            self.acm_fin = Some(self.fin);
+            phy.force_link_error();
+        }
+        self.acm_flr = flr;
+        let now = self.tk;
+        for st in 0..2 {
+            let r = self.regs.read(2, if st == 0 { CI_LSI0 } else { CI_LSI1 });
+            let en = r & 1 != 0 && self.acm == 2 && (st == 0 || self.mux);
+            if en && !self.lsi[st].en {
+                // 0b -> 1b: the status bits of the stack are cleared; a request is injected at once, a response waits for the request
+                self.regs.hw_ro(2, CI_TEST_STATUS, 3 << (5 + 2 * st), 0);
+                if r >> 1 & 1 == 0 {
+                    let mut enc = (r >> 2 & 0xf) as u8;
+                    if self.flt_comp == Some(CompFlt::WrongRequest) && !self.flt_comp_done {
+                        self.flt_comp_done = true;
+                        enc = if enc == 1 { 4 } else { 1 };
+                    }
+                    if let Some(name) = lm_name(st, true, enc) {
+                        Self::send_msg(phy, name, 0, None);
+                        self.lsi[st].inj_req += 1;
+                        self.regs.hw_ro(2, CI_TEST_STATUS, 1 << (5 + 2 * st), 1 << (5 + 2 * st));
+                        let rsp = lm_name(st, false, enc).unwrap_or(name);
+                        self.lsi[st].await_rsp = Some((rsp, now + 8 * phy.cfg.ms));
+                    }
+                }
+            }
+            if !en {
+                self.lsi[st].await_rsp = None;
+            }
+            self.lsi[st].en = en;
+            if let Some((_, dl)) = self.lsi[st].await_rsp
+                && now >= dl
+            {
+                self.lsi[st].await_rsp = None;
+                self.lsi[st].timeouts += 1;
+            }
+        }
+        if self.flt_comp == Some(CompFlt::UnsolicitedResponse) && !self.flt_comp_done && self.acm == 2 && self.lsi[0].en {
+            self.flt_comp_done = true;
+            Self::send_msg(phy, "LinkMgmt.Adapter0.Rsp.Active", 0, None);
+        }
+        if self.flt_comp == Some(CompFlt::CapInCompliance) && !self.flt_comp_done && self.acm != 0 && phy.rdi_sts == RDI_ACTIVE {
+            self.flt_comp_done = true;
+            Self::send_msg(phy, "AdvCap.Adapter", 0, Some(self.adv));
+        }
+    }
+
+    /// A received Adapter message in a compliance mode: parameter exchange and link management messages do not reach the Adapter LSM. With Link State Injection of the stack enabled
+    /// a request that matches the "Link Request" field of a response injection is answered with the "Link Response" field (status bit set), an expected response of an injected request
+    /// ends the wait, unexpected responses are discarded ("could lead to timeouts if the expected response is not received within the 8-ms timeout window", 9.5.4.4.4).
+    fn acm_rx(&mut self, phy: &mut Phy, name: &'static str) -> bool {
+        if self.acm == 0 {
+            return false;
+        }
+        let st = if name.starts_with("LinkMgmt.Adapter1.") {
+            1
+        } else if name.starts_with("LinkMgmt.Adapter0.") {
+            0
+        } else {
+            return name.starts_with("AdvCap") || name.starts_with("FinCap");
+        };
+        if !self.lsi[st].en {
+            return true;
+        }
+        let r = self.regs.read(2, if st == 0 { CI_LSI0 } else { CI_LSI1 });
+        let is_req = name.contains(".Req.");
+        let sub = crate::msg::by_name(name).sub;
+        if is_req {
+            if r >> 1 & 1 != 0 && sub == (r >> 2 & 0xf) as u8 {
+                let mut enc = (r >> 6 & 0xf) as u8;
+                if self.flt_comp == Some(CompFlt::WrongResponse) && !self.flt_comp_done {
+                    self.flt_comp_done = true;
+                    enc = if enc == 1 { 0xC } else { 1 };
+                }
+                if let Some(rsp) = lm_name(st, false, enc) {
+                    Self::send_msg(phy, rsp, 0, None);
+                    self.lsi[st].inj_rsp += 1;
+                    self.regs.hw_ro(2, CI_TEST_STATUS, 1 << (6 + 2 * st), 1 << (6 + 2 * st));
+                }
+            }
+        } else if let Some((exp, _)) = self.lsi[st].await_rsp {
+            if exp == name {
+                self.lsi[st].await_rsp = None;
+            } else {
+                self.lsi[st].discarded += 1;
+            }
+        } else {
+            self.lsi[st].discarded += 1;
+        }
+        true
+    }
+
+    /// Test hook / compliance software: ask the Physical Layer for an RDI Retrain (the Link Control retrain trigger of 9.5.1, which is not parsed by `regs`).
+    pub fn request_retrain(&mut self) {
+        self.ci.retrain_req = true;
+    }
+
     fn ci_lfsr(&mut self) -> u32 {
         let l = self.ci.lfsr;
         self.ci.lfsr = (l >> 1) ^ if l & 1 != 0 { 0x8040_0003 } else { 0 };
@@ -1917,8 +2139,18 @@ impl Adapter {
             let (p, h) = self.ctl_flit(AN_ACK, s);
             return Some(Pick::Flit(p, h));
         }
-        if let Some(p) = self.inject_pick() {
+        if (self.acm != 1 || self.flt_comp == Some(CompFlt::InjectInPhyOnly))
+            && let Some(p) = self.inject_pick()
+        {
             return Some(p);
+        }
+        if self.acm != 0 {
+            // Adapter Compliance Mode: no protocol flits from the Protocol Layer stub (the defect sends one)
+            if self.flt_comp == Some(CompFlt::PayloadInCompliance) && !self.flt_comp_done {
+                self.flt_comp_done = true;
+                return self.new_payload();
+            }
+            return None;
         }
         if let Some(p) = self.mgmt_pick() {
             return Some(p);
@@ -2227,7 +2459,7 @@ impl Adapter {
 
     /// The FDI signals: the Protocol Layer stub asks for Active when the parameters are exchanged; the Rx_active handshake follows the partner's request.
     pub fn fdi_sample(&self) -> ifc::Sample {
-        let up = matches!(self.lsm, Lsm::Bringup | Lsm::Active);
+        let up = matches!(self.lsm, Lsm::Bringup | Lsm::Active) && self.acm == 0;
         ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: self.fdi_ov.unwrap_or(if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }), irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent , stallreq: false, stallack: false }
     }
 

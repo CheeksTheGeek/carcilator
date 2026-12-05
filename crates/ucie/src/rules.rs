@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! The UCIe rule catalogue. Prefixes: `SB` sideband link and packets (UCIe 4.0 4.1.5, 5.13, 7.1), `LT` link training state machine (4.5), `PN` pin states (4.5.3, 5.11, 5.12),
 //! `MB` mainband framing and clocking (4.1, 5.11), `TR` training patterns (4.4, 4.5.3.3), `LN` lane reversal / repair / degrade (4.2, 4.3, 4.5.3.3.5, 4.5.3.3.6), `AD` Die-to-Die
-//! adapter (chapter 3), `RD` RDI (10.1, 10.3), `FD` FDI (10.2, 10.3), `PR` protocol mappings (chapter 2, 3.3), `MT` management transport (3.0+, 8.2).
+//! adapter (chapter 3), `RD` RDI (10.1, 10.3), `FD` FDI (10.2, 10.3), `PR` protocol mappings (chapter 2, 3.3), `MT` management transport (3.0+, 8.2), `CP` Adapter compliance (11.2, 9.5.4.4).
 //! `docs/ref/ucie/rules.md` is generated from this enum by `tests/catalogue.rs` and gated against it. "UCIe 4.0 n" is the specification of November 12, 2026 (base rules are cited
 //! at 4.0 and 3.0 and the revision of the first appearance is the `since` column, found by the text search of `tools/ucie/gen_msgs.py` / the README table); "defined here" marks a
 //! number or a choice the specification leaves open (README section 2).
@@ -83,6 +83,12 @@ rule_enum! {
         MtFlit => ("UC-MT2", "UCIe 4.0 3.3.3, 8.2.2.2", "a Management flit (flit type 10b) is sent only when the Management Transport protocol was negotiated in the Adapter capabilities (bit 31) with a 256B flit format (Formats 3 .. 6)"),
         SfesNeg => ("UC-MT3", "UCIe 4.0 4.5.3.3.1.1", "SFES is set in the {MBINIT.PARAM configuration resp} exactly when both configuration requests had it, and {MBINIT.PARAM SBFE req / resp} follow only when SFES was negotiated"),
         MtpBit => ("UC-MT4", "UCIe 4.0 4.5.3.3.1.1", "the MTP bit of an {MBINIT.PARAM SBFE resp} is set only if the SBFE request it answers had it set"),
+        // ---- CP: Adapter compliance (Adapter Compliance Mode, Link State Injection) ------------------------------------------------------
+        CpPayload => ("UC-CP1", "UCIe 4.0 9.5.4.4.1, 11.2", "a module in a compliance mode (Adapter Compliance Control 01b / 10b, taken at the last entry of RDI to Retrain) sends no new protocol flit: the Adapter \"only performs actions based on the triggers and setup\" of the compliance registers (replays and Acks of earlier flits, injected Test / NOP flits are allowed)"),
+        CpParam => ("UC-CP2", "UCIe 4.0 9.5.4.4.1", "a module in a compliance mode sends no parameter exchange message ({AdvCap.*}, {FinCap.*}): the Adapter \"does not perform Parameter exchanges\""),
+        CpReq => ("UC-CP3", "UCIe 4.0 9.5.4.4.4, 9.5.4.4.5, 11.2", "a Link State request ({LinkMgmt.Adapter0 / 1.Req.*}) leaves a module in Adapter Compliance Mode (10b) only once per 0b -> 1b transition of the Link State Injection Control enable of its stack with Injection Type 0b, and is the request of the Link Request field"),
+        CpRsp => ("UC-CP4", "UCIe 4.0 9.5.4.4.4, 9.5.4.4.5, 11.2", "a Link State response ({LinkMgmt.Adapter0 / 1.Rsp.*}) leaves a module in Adapter Compliance Mode (10b) only with Injection Type 1b enabled, once for each received request that matches the Link Request field, and is the response of the Link Response field"),
+        CpMode => ("UC-CP5", "UCIe 4.0 9.5.4.4.1", "in PHY only Link Training or Retraining (Adapter Compliance Control 01b) the Adapter performs no injection: no Link State message and no Test flit leaves the module"),
         // ---- RD / FD: RDI and FDI -----------------------------------------------------------------------------------------
         RdState => ("UC-RD1", "UCIe 4.0 10.1.5, 10.3.3, Figure 10-6, Table 10-4", "the RDI state status changes only along the arcs of the RDI state machine (Reset, Active, Active.PMNAK, L1, L2, LinkReset, Retrain, Disabled, LinkError)"),
         RdEntry => ("UC-RD2", "UCIe 4.0 10.3.3.1", "RDI leaves Reset for Active only after lp_state_req showed NOP (Reset) for at least one clock and then Active"),

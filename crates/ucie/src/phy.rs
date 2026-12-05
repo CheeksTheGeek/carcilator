@@ -704,6 +704,11 @@ impl Phy {
     }
 
     /// The TRAINERROR handshake (4.5.3.8), or at once from RESET / SBINIT.
+    /// Force Link Reset of the Adapter Compliance Control (9.5.4.4.1): the Adapter takes the RDI to LinkError, the Link goes through TRAINERROR.
+    pub fn force_link_error(&mut self) {
+        self.trainerror();
+    }
+
     fn trainerror(&mut self) {
         if matches!(self.st, S_SBINIT | S_RESET) {
             self.enter_trainerror();

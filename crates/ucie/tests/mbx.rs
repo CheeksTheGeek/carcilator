@@ -52,7 +52,7 @@ fn locators_and_the_compliance_block_header_read_back() {
         a.reg_access(rd(false, addr));
     }
     // a write to the Adapter Compliance Control (RW bits) and a read back
-    a.reg_access(RegOp { write: true, cfg: false, addr: 0x10_0020, data: 0x7 });
+    a.reg_access(RegOp { write: true, cfg: false, addr: 0x10_0020, data: 0x3 });
     a.reg_access(rd(false, 0x10_0020));
     // locator 2 is not present: Unsupported Request
     a.reg_access(rd(false, 0x20_0000));

@@ -166,3 +166,65 @@ impl Syn {
 pub fn hi(l: Level) -> bool {
     l == Level::Hi
 }
+
+// ---- Adapter compliance: two Adapters brought up with traffic, then put into a compliance mode ----------------------------------------------------------------------------------
+
+use ucie::d2d::{Adapter, CI_ACM, CI_LSI0, CI_LSI1};
+
+/// Write a 32-bit register of the Test/Compliance Register Block of die `i` (0: A, 1: B): the die's register file and the checker's shadow of it.
+pub fn creg(l: &mut Link, chk: &mut Checker, i: usize, off: u32, v: u32) {
+    let a = if i == 0 { l.ada.as_mut() } else { l.adb.as_mut() }.unwrap();
+    a.regs.write(2, off, v, 0xf);
+    chk.local_write(i, off, v);
+}
+
+/// Two Adapters with `total` payload flits each, run `ticks` ticks of the link with the checker (the checker knows the harness writes registers itself).
+pub fn comp_start(total: u64, ticks: u64) -> (Link, Checker) {
+    let (ca, cb) = cfgs(Geometry::STD16);
+    let mut l = Link::new(ca, cb, false);
+    l.ada = Some(Adapter::new(total));
+    l.adb = Some(Adapter::new(total));
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    // up (both LTSMs ACTIVE, both Adapters through the Sequence Number Handshake Phase and sending payload flits), then `ticks` more
+    for _ in 0..3_000_000u64 {
+        comp_steps(&mut l, &mut chk, 1);
+        if l.ada.as_ref().unwrap().cnt.payload_tx >= 12 && l.adb.as_ref().unwrap().cnt.payload_tx >= 12 {
+            break;
+        }
+    }
+    comp_steps(&mut l, &mut chk, ticks);
+    (l, chk)
+}
+
+pub fn comp_steps(l: &mut Link, chk: &mut Checker, ticks: u64) {
+    for _ in 0..ticks {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+    }
+}
+
+/// Program Adapter Compliance Control `mode_a` / `mode_b` in the two dies, retrain the Link (die A asks for the RDI Retrain) and run until both Adapters hold the mode and the Link
+/// is Active again.
+pub fn comp_enter(l: &mut Link, chk: &mut Checker, mode_a: u32, mode_b: u32) {
+    creg(l, chk, 0, CI_ACM, mode_a);
+    creg(l, chk, 1, CI_ACM, mode_b);
+    l.ada.as_mut().unwrap().request_retrain();
+    for _ in 0..4_000_000u64 {
+        comp_steps(l, chk, 1);
+        let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+        if a.acm == mode_a as u8 && b.acm == mode_b as u8 && l.a.rdi_sts == RDI_ACTIVE && l.b.rdi_sts == RDI_ACTIVE && l.a.st == S_ACTIVE && l.b.st == S_ACTIVE {
+            comp_steps(l, chk, 2000);
+            return;
+        }
+    }
+    panic!("the compliance mode was not entered (acm {} / {})", l.ada.as_ref().unwrap().acm, l.adb.as_ref().unwrap().acm);
+}
+
+/// Link State Injection Control value: enable, Injection Type (0 request, 1 response), Link Request, Link Response.
+pub fn lsi_val(en: bool, typ: u32, req: u32, rsp: u32) -> u32 {
+    u32::from(en) | typ << 1 | req << 2 | rsp << 6
+}
+
+pub const LSI: [u32; 2] = [CI_LSI0, CI_LSI1];

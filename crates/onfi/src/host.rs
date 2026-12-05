@@ -131,6 +131,9 @@ pub struct Host {
     pub nv_per: Option<Ps>,
     pub nv_clk_max: bool,
     pub cad_slow: bool,
+    /// Land the next latency-targeted rising edge exactly on its target by stretching the preceding cycles by a few ps each.
+    pub nv_exact: bool,
+    pub(crate) nv_lens: std::collections::VecDeque<Ps>,
     pub(crate) nv_next: Ps,
     pub(crate) nv_cnt: u32,
     pub(crate) nv_run: bool,
@@ -199,6 +202,8 @@ impl Host {
             nv_per: None,
             nv_clk_max: false,
             cad_slow: false,
+            nv_exact: false,
+            nv_lens: Default::default(),
             nv_next: 0,
             nv_cnt: 0,
             nv_run: false,
@@ -312,7 +317,20 @@ impl Host {
 
     pub fn ce_high(&mut self) {
         let t = self.t.max(self.we_rise.unwrap_or(0) + self.m("tCH") as Ps).max(self.re_rise.unwrap_or(0));
-        let t = (t as i128 + self.k.get(Rule::Tch) as i128).max(self.we_rise.unwrap_or(0) as i128) as Ps;
+        let kk = self.k.get(Rule::Tch) as i128;
+        let mut t = (t as i128 + kk).max(self.we_rise.unwrap_or(0) as i128) as Ps;
+        if self.iface == Iface::NvDdr {
+            // CE_n holds tCH (+ knob) after the LATEST CLK rising edge (idle edges included)
+            let tch = self.m("tCH");
+            loop {
+                self.nv_clk_to(t);
+                let last = self.nv_rises.iter().copied().filter(|&r| r <= t).max();
+                match last {
+                    Some(r) if Some(r) > self.we_rise && ((t - r) as i128) < tch + kk => t = (r as i128 + tch + kk).max(0) as Ps,
+                    _ => break,
+                }
+            }
+        }
         let t = t.max(self.sim.now);
         self.sset(t, |p| {
             p.ce_n = true;

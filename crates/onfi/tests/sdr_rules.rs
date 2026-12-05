@@ -355,7 +355,9 @@ fn sdr_every_rule_every_mode_ps_exact() {
 /// Rules tested elsewhere (tests/sdr_extra.rs: levels and four-state conditions) and rules of the interfaces that are not through
 /// the bar (docs/ref/onfi/wip/STATE.md): everything else must have a `Case` above.
 const IN_EXTRA: &[Rule] = &[Rule::CtlX, Rule::DqX, Rule::Bus];
-const NOT_THROUGH_THE_BAR: &[Rule] = &[
+/// Rules of the DDR interfaces: tested in tests/ddr2_rules.rs (ONFI-D1..D9, V8, V9; NV-DDR2 modes 0..10, NV-DDR3 modes 11, 12) and
+/// tests/nvddr_rules.rs (ONFI-N1..N12, V10..V13 and the shared rules in NV-DDR); each of those files asserts its own coverage.
+const IN_DDR_FILES: &[Rule] = &[
     Rule::Tdsc,
     Rule::Tdqsh,
     Rule::Tdqsl,
@@ -389,10 +391,10 @@ const NOT_THROUGH_THE_BAR: &[Rule] = &[
 fn every_rule_has_a_case() {
     let covered: Vec<Rule> = cases().iter().map(|c| c.rule).collect();
     for r in Rule::ALL {
-        let ok = covered.contains(r) || IN_EXTRA.contains(r) || NOT_THROUGH_THE_BAR.contains(r);
+        let ok = covered.contains(r) || IN_EXTRA.contains(r) || IN_DDR_FILES.contains(r);
         assert!(ok, "rule {} ({:?}) has no negative / at-limit / ps-exact case", r.id(), r);
     }
-    for r in NOT_THROUGH_THE_BAR {
+    for r in IN_DDR_FILES {
         assert!(Rule::ALL.contains(r));
     }
 }

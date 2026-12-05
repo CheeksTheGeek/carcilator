@@ -97,9 +97,17 @@ pub fn eval_ddr(d: &mut Device, t: Ps, p: &PinsIn) {
     }
     // data output
     if q.re_n != p.re_n && d.nand.out_active() && !p.cle && !p.ale {
-        let dqsd = d.tim.min("tDQSD");
-        let late = if d.fault() == DevFault::TdqsdLate { d.nand.cfg.fault_ps } else { 0 };
-        let dqsre = d.tim.min("tDQSRE") + if d.fault() == DevFault::TdqsreLate { d.nand.cfg.fault_ps } else { 0 };
+        // a device under fault injection runs at the limit it breaks: tDQSD(max) / tDQSRE(max) + fault_ps - fault_sub
+        let (dqsd, late) = if d.fault() == DevFault::TdqsdLate {
+            (d.tim.max("tDQSD"), d.nand.cfg.fault_ps.saturating_sub(d.nand.cfg.fault_sub))
+        } else {
+            (d.tim.min("tDQSD"), 0)
+        };
+        let dqsre = if d.fault() == DevFault::TdqsreLate {
+            (d.tim.max("tDQSRE") + d.nand.cfg.fault_ps).saturating_sub(d.nand.cfg.fault_sub)
+        } else {
+            d.tim.min("tDQSRE")
+        };
         if d.dd.dout == 0 {
             if !p.re_n {
                 // preamble: the target starts driving DQS low

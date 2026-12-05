@@ -77,6 +77,11 @@ impl Checker {
 
     pub(crate) fn nvddr_edges(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, qo: &PinsOut, o: &PinsOut) {
         let sel = !p.ce_n;
+        if q.ce_n && !p.ce_n {
+            // a clock that ran while CE_n was high is not judged: pulses are measured inside one selection
+            self.ddr.nv.t_rise = None;
+            self.ddr.nv.t_fall = None;
+        }
         if !q.ce_n && p.ce_n {
             let keep = self.ddr.nv.t_dqs_out;
             self.ddr.nv = NvChk { t_dqs_out: keep, wr_out: self.ddr.nv.wr_out, wr_rise: self.ddr.nv.wr_rise, ..Default::default() };

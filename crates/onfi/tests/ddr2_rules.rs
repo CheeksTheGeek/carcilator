@@ -1,0 +1,175 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! NV-DDR2 / NV-DDR3 rule tests (ONFI-D1..D9, V8, V9): for every rule and every applicable timing mode (NV-DDR2 0..10, NV-DDR3 11, 12),
+//! one scenario in which exactly one gap is moved:
+//!   limit - 1 ps  -> the checker reports exactly that rule (plus the documented shadow rules)   [negative, ps-exact]
+//!   limit         -> no violation                                                               [at-limit, ps-exact]
+//!   limit + 1 ps  -> no violation
+//! A device-side rule uses an injected `DevFault` (one picosecond past the limit) instead of a host knob.
+
+use onfi::cfg::{Cfg, DevFault};
+use onfi::checker::{ChkCfg, Rule};
+use onfi::host::{Host, Knobs};
+use onfi::spec::{Iface, Timing};
+
+type Scn = fn(&mut Host);
+
+struct Case {
+    rule: Rule,
+    knob: Option<Rule>,
+    fault: DevFault,
+    run: Scn,
+    shadow: &'static [Rule],
+    /// Table limit that must be non-zero for the case to apply.
+    limit: &'static str,
+}
+
+fn setup(iface: Iface, mode: u32) -> Host {
+    let mut cfg = Cfg::new();
+    let mut chk = ChkCfg::default();
+    if iface == Iface::NvDdr3 {
+        cfg.power_up = Iface::NvDdr3;
+        chk.iface = Iface::NvDdr3;
+    }
+    let mut h = Host::new(cfg, chk, Knobs::default());
+    h.ce_low_now();
+    if iface == Iface::NvDdr3 {
+        h.dqs_idle();
+        h.cmd(0xFF);
+        h.wait_ready();
+        if mode != 0 {
+            h.select_mode(Iface::NvDdr3, mode);
+        }
+    } else {
+        h.reset(0xFF);
+        h.select_mode(Iface::NvDdr2, mode);
+    }
+    h.idle(1_000_000);
+    h.finish();
+    assert!(h.violations().is_empty(), "setup violated: {:?}", h.sim.chk.violations());
+    h
+}
+
+fn run_case(c: &Case, iface: Iface, mode: u32, delta: i64) -> Vec<Rule> {
+    let mut h = setup(iface, mode);
+    h.stretch = false;
+    if let Some(k) = c.knob {
+        h.k = Knobs::default().with(k, delta);
+    }
+    if c.fault != DevFault::None {
+        // device-side rule: the device runs at limit + 1 ps (negative), exactly at the limit, and 1 ps inside it
+        h.sim.dev.nand.cfg.fault = c.fault;
+        h.sim.dev.nand.cfg.fault_ps = 1;
+        h.sim.dev.nand.cfg.fault_sub = if delta < 0 { 0 } else { delta as u64 + 1 };
+    }
+    (c.run)(&mut h);
+    h.settle();
+    h.rules_seen()
+}
+
+fn prog(h: &mut Host) {
+    h.cmd(0x80);
+    for b in [0u8, 0, 0, 0, 0] {
+        h.addr(b);
+    }
+    h.din_burst(&[0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6, 0x17, 0x28]);
+    h.cmd(0xFF);
+    h.wait_ready();
+}
+
+fn read_id(h: &mut Host) {
+    h.cmd(0x90);
+    h.addr(0x20);
+    h.dout(4);
+    h.ce_high();
+}
+
+fn read_page(h: &mut Host) {
+    h.cmd(0x00);
+    for b in [0u8, 0, 0, 0, 0] {
+        h.addr(b);
+    }
+    h.cmd(0x30);
+    h.wait_ready();
+    h.dout(8);
+    h.ce_high();
+}
+
+const NONE: &[Rule] = &[];
+
+fn cases() -> Vec<Case> {
+    let k = |rule: Rule, run: Scn, limit: &'static str| Case { rule, knob: Some(rule), fault: DevFault::None, run, shadow: NONE, limit };
+    let f = |rule: Rule, fault: DevFault, run: Scn, limit: &'static str| Case { rule, knob: None, fault, run, shadow: NONE, limit };
+    vec![
+        k(Rule::Tdsc, prog, "tDSC(avg) or tDSC"),
+        k(Rule::Tdqsh, prog, "tDQSH (abs)"),
+        k(Rule::Tdqsl, prog, "tDQSL (abs)"),
+        k(Rule::TdsDq, prog, "tDS"),
+        k(Rule::TdhDq, prog, "tDH"),
+        k(Rule::Twpre, prog, "tWPRE"),
+        k(Rule::Twpst, prog, "tWPST"),
+        k(Rule::Twpsth, prog, "tWPSTH"),
+        k(Rule::Tdbs, prog, "tDBS"),
+        f(Rule::Tdqsd, DevFault::TdqsdLate, read_id, "tDQSD"),
+        f(Rule::Tdqsd, DevFault::TdqsdLate, read_page, "tDQSD"),
+        f(Rule::Tdqsre, DevFault::TdqsreLate, read_id, "tDQSRE"),
+        f(Rule::Tdqsre, DevFault::TdqsreLate, read_page, "tDQSRE"),
+    ]
+}
+
+fn applies(c: &Case, iface: Iface, mode: u32) -> bool {
+    let t = Timing::new(iface, mode);
+    match c.rule {
+        Rule::TdsDq => t.ds_name().is_some(),
+        Rule::TdhDq => t.dh_name().is_some(),
+        Rule::Tdsc => t.tdsc_abs_min_fs() > 0,
+        Rule::Tdqsd | Rule::Tdqsre => true,
+        _ => t.min_fs(c.limit).is_some_and(|v| v > 0) || (c.limit == "tDQSH (abs)" || c.limit == "tDQSL (abs)"),
+    }
+}
+
+fn combos() -> Vec<(Iface, u32)> {
+    let mut v: Vec<(Iface, u32)> = (0..11).map(|m| (Iface::NvDdr2, m)).collect();
+    v.push((Iface::NvDdr3, 11));
+    v.push((Iface::NvDdr3, 12));
+    v
+}
+
+#[test]
+fn ddr2_every_rule_every_mode_ps_exact() {
+    let mut n = 0;
+    let mut bad: Vec<String> = Vec::new();
+    for c in cases() {
+        for (iface, mode) in combos() {
+            if !applies(&c, iface, mode) {
+                continue;
+            }
+            let got = run_case(&c, iface, mode, -1);
+            let mut want = vec![c.rule];
+            want.extend_from_slice(c.shadow);
+            want.sort();
+            want.dedup();
+            if got != want {
+                bad.push(format!("{:?} {iface:?} mode {mode}: limit - 1 ps -> {got:?}, want {want:?}", c.rule));
+            }
+            for d in [0i64, 1] {
+                let ok = run_case(&c, iface, mode, d);
+                if !ok.is_empty() {
+                    bad.push(format!("{:?} {iface:?} mode {mode} delta {d}: {ok:?}", c.rule));
+                }
+            }
+            n += 1;
+        }
+    }
+    eprintln!("ddr2/3 rule cases: {n}");
+    assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
+    assert!(n > 80, "ran {n} (rule, mode) cases");
+}
+
+/// Every NV-DDR2/3 rule of the catalogue has a case above.
+#[test]
+fn ddr2_rules_all_covered() {
+    let covered: Vec<Rule> = cases().iter().map(|c| c.rule).collect();
+    for r in [Rule::Tdsc, Rule::Tdqsh, Rule::Tdqsl, Rule::TdsDq, Rule::TdhDq, Rule::Twpre, Rule::Twpst, Rule::Twpsth, Rule::Tdbs, Rule::Tdqsd, Rule::Tdqsre] {
+        assert!(covered.contains(&r), "{:?} has no case", r);
+    }
+}

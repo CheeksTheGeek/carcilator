@@ -105,6 +105,8 @@ pub struct Cfg {
     pub fault: DevFault,
     /// How far past its limit a faulty device output lands (1 ps in the unit tests; a few ns under Carcilator, whose wake clock is coarser).
     pub fault_ps: Ps,
+    /// Picoseconds taken back off a faulty output (a device exactly at / inside its limit in the at-limit tests): `fault_ps - fault_sub`.
+    pub fault_sub: Ps,
 }
 
 impl Cfg {
@@ -118,6 +120,7 @@ impl Cfg {
             supported_nvddr2: 0x7ff,
             fault: DevFault::None,
             fault_ps: 1,
+            fault_sub: 0,
         }
     }
 }

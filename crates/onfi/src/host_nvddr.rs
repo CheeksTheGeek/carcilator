@@ -34,11 +34,14 @@ impl Host {
         let r = self.nv_next;
         let mut hi = p / 2;
         let mut lo = p - hi;
-        if self.nv_cnt == 2 {
+        if let Some(len) = self.nv_lens.pop_front() {
+            hi = len as i128 / 2;
+            lo = len as i128 - hi;
+        } else if self.nv_cnt == 2 {
             let tim = self.tim.clone();
             let k = |x: Rule| self.k.get(x) as i128;
             let fs = |n: &str, mx: bool| -> i128 { (if mx { tim.max_fs(n) } else { tim.min_fs(n) }).unwrap_or(0) as i128 };
-            let ceil = |v: i128| (v + 999) / 1000;
+            let ceil = |v: i128| (v + 999).div_euclid(1000);
             let max = self.nv_clk_max;
             if self.k.has(Rule::Tckh) {
                 if max {
@@ -85,6 +88,28 @@ impl Host {
 
     /// The first clock rising edge at or after `x` (generated).
     pub(crate) fn nv_rise_at_or_after(&mut self, x: Ps) -> Ps {
+        if let Some(&r) = self.nv_rises.iter().find(|&&r| r >= x && r > self.sim.now) {
+            return r;
+        }
+        if self.nv_exact && self.nv_lens.is_empty() {
+            // re-plan the cycles after the last generated rise `a` so that a rising edge lands exactly on x (each cycle within
+            // 300 ps of the host period, 1 ps apart from its neighbours)
+            if let Some(&a) = self.nv_rises.last() {
+                let pp = self.nv_period();
+                if x > a + pp / 2 {
+                    let g = x - a;
+                    let k = ((g + pp / 2) / pp).max(1);
+                    let (per, rem) = (g / k, g % k);
+                    if per.abs_diff(pp) <= 300 {
+                        let len = |j: u64| per + if j < rem { 1 } else { 0 };
+                        self.nv_next = a + len(0);
+                        for j in 1..k {
+                            self.nv_lens.push_back(len(j));
+                        }
+                    }
+                }
+            }
+        }
         loop {
             let r = self.nv_gen_peek();
             if r >= x {
@@ -132,9 +157,6 @@ impl Host {
         let k = |r: Rule| kn.get(r) as i128;
         let first = self.ce_pending;
         let ce_floor = self.ce_rise.map(|c| c as i128 + m("tCEH") + k(Rule::Tceh)).unwrap_or(0).max(self.t as i128).max(self.sim.now as i128);
-        if first {
-            self.nv_start(ce_floor as Ps);
-        }
         let mut fc = self.nv_start_cands();
         if let (Cycle::Cmd, Some(e)) = (kind, self.last_in_edge) {
             let _ = e;
@@ -144,7 +166,12 @@ impl Host {
         let setup_max = m("tCALS").max(m("tCAS")) + 4;
         let mut x = f0.max(self.t as i128 + setup_max).max(self.sim.now as i128 + setup_max);
         if first {
-            x = x.max(ce_floor + m("tCS") + k(Rule::Tcs).max(0));
+            x = x.max(ce_floor + m("tCS") + k(Rule::Tcs));
+            // anchor the clock so that a rising edge lands exactly on x (CE_n then falls exactly tCEH after it rose)
+            let p = self.nv_period() as i128;
+            let base = (self.t as i128).max(self.sim.now as i128);
+            let j = ((x - base) / p).max(0);
+            self.nv_start((x - j * p).max(0) as Ps);
         }
         let r = self.nv_rise_at_or_after(x.max(0) as Ps) as i128;
         let ts = |x: i128| x.max(0) as Ps;
@@ -225,7 +252,7 @@ impl Host {
         let kn = self.k.clone();
         let k = |r: Rule| kn.get(r) as i128;
         let has = |r: Rule| kn.has(r);
-        let ceil = |v: i64| ((v + 999) / 1000) as i128;
+        let ceil = |v: i64| (v + 999).div_euclid(1000) as i128;
         let p = self.nv_period() as i128;
         let cycles = data.len() / 2;
         let mut fc = self.nv_start_cands();
@@ -289,7 +316,7 @@ impl Host {
         }
         if has(Rule::Tdss) {
             phi = (tim.max_fs("tDQSS").unwrap_or(0) / 1000) as i128;
-            hi = sub(3 * p / 4, ceil(tim.min_fs("tDSS").unwrap_or(0))) - k(Rule::Tdss);
+            hi = sub(2 * p - phi, ceil(tim.min_fs("tDSS").unwrap_or(0)) + k(Rule::Tdss));
         }
         let r0 = s0 + phi;
         let mut edges: Vec<(i128, bool)> = Vec::new();
@@ -398,13 +425,16 @@ impl Host {
             }
             x = rd + 1;
         }
-        let fw = fw.max(floor);
+        let fw = if knobbed { fw } else { fw.max(floor) };
         let ts = |x: i128| x.max(0) as Ps;
         self.put(ts(fw), Box::new(|p| {
             p.re_n = false;
+            p.host_dqs_oe = false;
+        }));
+        // DQ is released after its tCAH hold (the previous cycle's own events), never because of W/R_n alone
+        self.put(ts(fw.max(self.t as i128)), Box::new(|p| {
             p.host_dq_oe = false;
             p.dq_x = 0xFF;
-            p.host_dqs_oe = false;
         }));
         let mut s = vec![rd];
         for _ in 1..cycles {
@@ -417,6 +447,22 @@ impl Host {
         let hold = m("tCALH");
         self.put(ts(last_s + hold + k(Rule::Tclh)), Box::new(|p| p.cle = false));
         self.put(ts(last_s + hold + k(Rule::Talh)), Box::new(|p| p.ale = false));
+        // W/R_n high: sampled tCKWR clocks after the last data-output cycle (one clock early for a negative knob)
+        let nck = (tim.max("tDQSCK") as i128 + p + p - 1) / p;
+        let lag = if self.k.has(Rule::Tckwr) && k(Rule::Tckwr) < 0 { nck - 1 } else if self.k.has(Rule::Tckwr) && k(Rule::Tckwr) > 0 { nck + 1 } else { nck };
+        // 50 ps of margin: a landing re-plan of the clock may move the rising edge this hold is counted from by a few ps
+        let margin = if self.k.has(Rule::WrS) || self.k.has(Rule::WrH) || self.k.has(Rule::Tckwr) { 0 } else { 50 };
+        let mut fr = last_s + (lag - 1) * p + hold + margin;
+        if self.k.has(Rule::WrS) {
+            // W/R_n rises tCALS (+ knob) before the CLK rising edge that samples it
+            fr = last_s + lag * p - m("tCALS") - k(Rule::WrS);
+        }
+        self.put(ts(fr), Box::new(|p| p.re_n = true));
+        let hz = tim.max("tDQSHZ") as i128;
+        self.put(ts(fr + hz + 1), Box::new(|p| {
+            p.host_dqs_oe = true;
+            p.dqs = true;
+        }));
         // sample every item in the middle of its DQ valid window
         let dqsck = tim.max("tDQSCK") as i128;
         let dqsq = tim.max("tDQSQ") as i128;
@@ -432,20 +478,6 @@ impl Host {
                 out.push(v);
             }
         }
-        // W/R_n high: sampled tCKWR clocks after the last data-output cycle (one clock early for a negative knob)
-        let nck = (tim.max("tDQSCK") as i128 + p + p - 1) / p;
-        let lag = if self.k.has(Rule::Tckwr) && k(Rule::Tckwr) < 0 { nck - 1 } else if self.k.has(Rule::Tckwr) && k(Rule::Tckwr) > 0 { nck + 1 } else { nck };
-        let mut fr = last_s + (lag - 1) * p + hold;
-        if self.k.has(Rule::WrS) {
-            // W/R_n rises tCALS (+ knob) before the CLK rising edge that samples it
-            fr = last_s + lag * p - m("tCALS") - k(Rule::WrS);
-        }
-        self.put(ts(fr), Box::new(|p| p.re_n = true));
-        let hz = tim.max("tDQSHZ") as i128;
-        self.put(ts(fr + hz + 1), Box::new(|p| {
-            p.host_dqs_oe = true;
-            p.dqs = true;
-        }));
         self.nv_wr_low = false;
         self.we_rise = Some(ts(last_s));
         self.nv_prev = Some(ts(last_s));

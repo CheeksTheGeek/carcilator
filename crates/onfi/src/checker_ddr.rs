@@ -120,8 +120,8 @@ impl Checker {
         }
         // ---- data output burst (host drives RE_n, the target drives DQS) ----
         if self.ddr.dout {
-            // the burst is over tRC + tDQSRE(min) after its last edge (the target's release time); a later RE_n edge is idle traffic
-            let tail = self.tim.min("tRC(avg) or tRC") + self.tim.min("tDQSRE");
+            // the burst is over tRC + tDQSRE(max) after its last edge (the target's release time); a later RE_n edge is idle traffic
+            let tail = self.tim.min("tRC(avg) or tRC") + self.tim.max("tDQSRE");
             if self.ddr.re_data && self.s.last_re_cycle.is_some_and(|l| t > l + tail) {
                 self.ddr.dout = false;
                 self.ddr.re_data = false;
@@ -206,7 +206,9 @@ impl Checker {
                 }
             }
             Dl::Dqsre(e) => {
-                if self.ddr.dout && self.ddr.re_q.front() == Some(&e) {
+                // an edge arriving at this very instant is at the limit: the arrival check judges it
+                let arriving = o.dqs_oe && self.prev.is_some_and(|(_, po)| po.dqs != o.dqs);
+                if !arriving && self.ddr.dout && self.ddr.re_q.front() == Some(&e) {
                     self.report(Rule::Tdqsre, t, "no DQS edge within tDQSRE of the RE_n edge".into());
                     self.ddr.re_q.pop_front();
                 }

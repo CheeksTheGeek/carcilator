@@ -18,8 +18,9 @@ use crate::device::Device;
 use crate::pins::PinsIn;
 use crate::spec::Iface;
 
-fn f1(d: &Device, f: DevFault) -> Ps {
-    if d.fault() == f { d.nand.cfg.fault_ps } else { 0 }
+/// A device under fault injection runs at the limit it breaks: `base + fault_ps - fault_sub` (limit + 1 ps, the limit, limit - 1 ps).
+fn adj(d: &Device, f: DevFault, base: Ps) -> Ps {
+    if d.fault() == f { (base + d.nand.cfg.fault_ps).saturating_sub(d.nand.cfg.fault_sub) } else { base }
 }
 
 /// One output item (a DQS edge with a DQ byte) for the CLK edge at `t`.
@@ -30,14 +31,14 @@ fn item(d: &mut Device, t: Ps, level: bool) {
     }
     d.dd.out_toggle = !d.dd.out_toggle;
     let cur = d.dd.out_cur;
-    let e = t + d.tim.max("tDQSCK") + f1(d, DevFault::TdqsckLate);
+    let e = t + adj(d, DevFault::TdqsckLate, d.tim.max("tDQSCK"));
     d.push_dqs(e, level, false);
-    let dqsq = d.tim.max("tDQSQ") + f1(d, DevFault::TdqsqLate);
+    let dqsq = adj(d, DevFault::TdqsqLate, d.tim.max("tDQSQ"));
     d.push_dq(e + dqsq, cur, 0);
     let tqh_fs = d.tim.min_fs("tCKH(abs)").unwrap_or(0) - d.tim.max_fs("tQHS").unwrap_or(0);
     let mut tqh = ((tqh_fs.max(0) + 999) / 1000) as Ps;
     if d.fault() == DevFault::TqhEarly {
-        tqh = tqh.saturating_sub(d.nand.cfg.fault_ps);
+        tqh = (tqh + d.nand.cfg.fault_sub).saturating_sub(d.nand.cfg.fault_ps);
     }
     d.push_dq(e + tqh, cur, 0xFF);
 }
@@ -60,7 +61,7 @@ pub fn eval_nvddr(d: &mut Device, t: Ps, p: &PinsIn) {
     // W/R_n: bus ownership
     if q.re_n && !p.re_n {
         d.bump();
-        let dqsd = d.tim.max("tDQSD") + f1(d, DevFault::TdqsdLate);
+        let dqsd = adj(d, DevFault::TdqsdLate, d.tim.max("tDQSD"));
         d.dd.out_toggle = false;
         d.push_dqs(t + dqsd, false, false);
         d.push_dqs_oe(t + dqsd, true);
@@ -70,7 +71,7 @@ pub fn eval_nvddr(d: &mut Device, t: Ps, p: &PinsIn) {
     if !q.re_n && p.re_n {
         d.bump();
         d.dd.nv_fall = false;
-        let dz = d.tim.max("tDQSHZ") + f1(d, DevFault::TdqshzLate);
+        let dz = adj(d, DevFault::TdqshzLate, d.tim.max("tDQSHZ"));
         d.push_oe(t + dz, false);
         d.push_dqs_oe(t + dz, false);
     }

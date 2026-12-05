@@ -175,7 +175,7 @@ impl Host {
             lvl = !lvl;
             ev.push((t, lvl));
         }
-        let tail = (m("tRC(avg) or tRC") + m("tDQSRE")) * 2;
+        let tail = (m("tRC(avg) or tRC") + tim.max("tDQSRE") as i128) * 2;
         let last_level = ev.last().unwrap().1;
         let ts = |x: i128| x.max(0) as Ps;
         for &(at, l) in &ev {

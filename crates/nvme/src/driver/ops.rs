@@ -471,7 +471,7 @@ impl<H: HostIf> NvmeDriver<H> {
         let tbl = MSIX_TABLE + 16 * v + 12;
         self.w32(tbl, 1).await?;
         self.io_batch(qi, &[IoReq::new(IoKind::Read, 0, 1)]).await?;
-        self.h.wait(8).await;
+        self.h.wait(MSIX_SETTLE_CLKS).await; // a message still in flight over the link has arrived (or was never sent) before the PBA is read
         let _pba = self.r32(MSIX_PBA + 4 * (v / 32)).await?;
         self.w32(tbl, 0).await?;
         self.h.wait(MSIX_SETTLE_CLKS).await;

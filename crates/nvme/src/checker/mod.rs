@@ -1323,7 +1323,8 @@ impl Checker {
                 if self.burst.insert(iv) {
                     if self.credit.get(&iv).copied().unwrap_or(0) > 0 {
                         self.credit.insert(iv, 0);
-                    } else {
+                    } else if !(self.msix_table && self.mx.get(&iv).is_none_or(|e| e.masked)) {
+                        // (a masked MSI-X vector sends no message: nothing is owed until it is unmasked, NVME-I8)
                         self.cq_seen_at.entry(iv).or_insert(self.now);
                     }
                 }

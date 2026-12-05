@@ -225,6 +225,16 @@ RUNS=(
   "x8|PASS|+UCIE_MGMT=2|$NEED_AD,mg_sv_mb_rx>=24"
   "x8|FAIL:UC-LN3|+UCIE_STUCKSV=1 +FAULT=140"
   "x8|FAIL:UC-LN3|+UCIE_LATESV=2 +FAULT=140"
+  "quick|PASS|+UCIE_COMP=1|$NEED_AD,comp_ok>=4,trainerrors<=0"
+  "quick|PASS|+UCIE_COMP=2|$NEED_AD,comp_ok>=5,trainerrors<=0"
+  "quick|PASS|+UCIE_COMP=3|$NEED_AD,comp_ok>=3,rust_crc_err>=0,trainerrors<=0"
+  "quick|PASS|+UCIE_COMP=4|$NEED_AD,comp_ok>=2,trainerrors<=0"
+  "quick|FAIL:UC-CP1|+UCIE_COMP=1 +FAULT=170"
+  "quick|FAIL:UC-CP2|+UCIE_COMP=1 +FAULT=171"
+  "quick|FAIL:UC-CP3|+UCIE_COMP=2 +FAULT=172"
+  "quick|FAIL:UC-CP4|+UCIE_COMP=2 +FAULT=173"
+  "quick|FAIL:UC-CP4|+UCIE_COMP=2 +FAULT=174"
+  "quick|FAIL:UC-CP5|+UCIE_COMP=4 +FAULT=175"
   "quick|PASS|+UCIE_SELFMBX=1|$NEED_AD,sv_mbx_ok>=5"
   "quick|PASS|+UCIE_SELFMBX=1 +UCIE_CXL=1|$NEED_AD,rust_io_rx>=50,sv_mbx_ok>=5"
   "quick|FAIL:UC-CX3|+UCIE_CXL=1 +FAULT=133"
@@ -277,6 +287,20 @@ RUNS=(
   "quick|FAIL:UC-AD3|+UCIE_FORMAT=6 +FAULT=52"
   "quick|FAIL:UC-AD6|+UCIE_FORMAT=4 +FAULT=54"
 )
+# SWEEP=1: the 20-seed sweep of the end-to-end scenarios of rounds 3 / 4 (seeds 1 .. 20: the module starts at a random time after the Rust die and the line flips bits at random
+# ticks, `+UCIE_SEED`): the compliance scenarios, the late lane faults and the width degrade; every run keeps the counters it needs. Run it with `RUN_FILTER=UCIE_SEED` to leave the
+# 20 plain seeds out, `SKIP_BUILD=1` and the same OUT_ROOT after a normal run.
+if [ "${SWEEP:-0}" = 1 ]; then
+  for seed in $(seq 1 20); do
+    RUNS+=("quick|PASS|+UCIE_COMP=1 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=4,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_COMP=2 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=5,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_COMP=3 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=3,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_COMP=4 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=2,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_LATESV=3 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_LATERUST=12 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
+    RUNS+=("x8|PASS|+UCIE_LATERUST=5 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
+  done
+fi
 EXTRA_FILE="$HERE/tools/ucie/runs_extra.txt"
 if [ -f "$EXTRA_FILE" ]; then
   while IFS= read -r line; do

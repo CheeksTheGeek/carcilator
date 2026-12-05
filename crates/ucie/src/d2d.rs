@@ -265,6 +265,22 @@ pub struct Lsi {
     pub timeouts: u64,
 }
 
+/// The compliance script of the Rust die when it is the golden die against the reference module (`+UCIE_COMP=n`): once the traffic of the run is through it programs the Adapter
+/// Compliance Control of both dies over the sideband (the module's through register writes), retrains the Link, programs the injection registers of the scenario and reads the module's
+/// Adapter Test Status back. Scenario 1: Flit Tx Injection of Test flits both ways; 2: Link State Injection, each die injects a request and the other answers (stack 0); 3: Flit Tx and
+/// Retry Injection by the module (corrupted Test flits, Nak, replay); 4: PHY only Link Training mode (01b) with Flit Tx Injection enabled, which must inject nothing.
+#[derive(Clone, Debug, Default)]
+pub struct CompScript {
+    kind: u8,
+    stage: u8,
+    t0: u64,
+    mark: usize,
+    pub ok: u64,
+    pub bad: u64,
+    /// What the checks read (for the failure message).
+    pub note: String,
+}
+
 /// Defects of the compliance engines (negative tests and fault runs): a Link State request with another encoding than the register names, a response to a request that is not the
 /// registered one, a response nobody asked for, a payload flit in Adapter Compliance Mode, a parameter exchange message in Adapter Compliance Mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -710,6 +726,7 @@ pub struct Adapter {
     acm_fin: Option<u64>,
     pub flt_comp: Option<CompFlt>,
     flt_comp_done: bool,
+    pub comp: Option<CompScript>,
     /// The harness sets the injection registers of this die itself (no sideband write the checker could see).
     pub ci_script: bool,
     pub flt_reg: Option<RegFlt>,
@@ -957,6 +974,7 @@ impl Adapter {
             acm_fin: None,
             flt_comp: None,
             flt_comp_done: false,
+            comp: None,
         }
     }
 
@@ -1205,6 +1223,7 @@ impl Adapter {
                 self.mbx_issue(phy);
             }
             self.mbx_script_step();
+            self.comp_step(phy);
             if self.flt_orphan_cpl {
                 self.flt_orphan_cpl = false;
                 phy.push_sideband(sb::cpl_hdr(sb::OP_CPL, 17, 0xf, sb::ST_SC, None), None);
@@ -1850,6 +1869,10 @@ impl Adapter {
     /// already sent is still replayed (a Nak is answered). Force Link Reset (bit 2, on its 0 -> 1 edge) takes the Link through TRAINERROR (RDI LinkError); in a compliance mode the
     /// registers and the negotiated format stay and the Adapter does not repeat the parameter exchange.
     fn acm_poll(&mut self, phy: &mut Phy) {
+        // the status shows LinkReset for one tick, then Reset
+        if self.acm != 0 && self.fdi_ov == Some(ifc::LINKRESET) {
+            self.fdi_ov = Some(ifc::RESET);
+        }
         let reg = self.regs.read(2, CI_ACM);
         if phy.rdi_sts == crate::phy::RDI_RETRAIN && self.prev_rdi != crate::phy::RDI_RETRAIN {
             let m = (reg & 3) as u8;
@@ -1862,9 +1885,6 @@ impl Adapter {
                     self.fdi_ov = Some(ifc::LINKRESET);
                 }
             }
-        }
-        if self.acm != 0 && self.fdi_ov == Some(ifc::LINKRESET) {
-            self.fdi_ov = Some(ifc::RESET);
         }
         let flr = reg >> 2 & 1 != 0;
         if flr && !self.acm_flr {
@@ -1960,6 +1980,168 @@ impl Adapter {
         true
     }
 
+    /// Run the compliance script `kind` (1 .. 4, `CompScript`) once the traffic of the run is through.
+    pub fn with_comp_script(mut self, kind: u8) -> Adapter {
+        self.comp = Some(CompScript { kind, ..CompScript::default() });
+        self
+    }
+
+    pub fn comp_script_on(&self) -> bool {
+        self.comp.is_some()
+    }
+
+    /// No compliance script, or it has run to its end.
+    pub fn comp_done(&self) -> bool {
+        self.comp.as_ref().is_none_or(|c| c.stage >= 99)
+    }
+
+    fn wr_peer(&mut self, off: u32, v: u32) {
+        self.reg_q.push_back(RegOp { write: true, cfg: false, addr: 0x10_0000 | off, data: v });
+    }
+
+    fn rd_peer(&mut self, off: u32) {
+        self.reg_q.push_back(RegOp { write: false, cfg: false, addr: 0x10_0000 | off, data: 0 });
+    }
+
+    fn own_w64(&mut self, off: u32, v: u64) {
+        self.regs.write(2, off, v as u32, 0xf);
+        self.regs.write(2, off + 4, (v >> 32) as u32, 0xf);
+    }
+
+    fn peer_w64(&mut self, off: u32, v: u64) {
+        self.wr_peer(off, v as u32);
+        self.wr_peer(off + 4, (v >> 32) as u32);
+    }
+
+    /// One tick of the compliance script (see `CompScript`).
+    fn comp_step(&mut self, phy: &Phy) {
+        let Some(mut sc) = self.comp.take() else { return };
+        let mode: u32 = if sc.kind == 4 { 1 } else { 2 };
+        let n = |sc: &mut CompScript, ok: bool| {
+            if ok {
+                sc.ok += 1;
+            } else {
+                sc.bad += 1;
+            }
+        };
+        match sc.stage {
+            0 => {
+                if self.tk > 3000 && self.done() && self.reg_done() {
+                    sc.stage = 1;
+                }
+            }
+            1 => {
+                self.regs.write(2, CI_ACM, mode, 0xf);
+                self.wr_peer(CI_ACM, mode);
+                sc.stage = 2;
+            }
+            2 => {
+                if self.reg_done() {
+                    self.request_retrain();
+                    sc.stage = 3;
+                    sc.t0 = self.tk;
+                }
+            }
+            3 => {
+                if u32::from(self.acm) == mode && phy.rdi_sts == RDI_ACTIVE && phy.is_active() && self.tk - sc.t0 > 4000 {
+                    sc.stage = 4;
+                    sc.t0 = self.tk;
+                }
+            }
+            4 => {
+                // set up the module first (its registers are written over the sideband and take effect when the write arrives), start the injection when the writes are through
+                match sc.kind {
+                    2 => self.peer_w64(CI_LSI0, 1 | 1 << 1 | 4 << 2 | 4 << 6),
+                    3 => self.peer_w64(CI_RETRY, 1 | 1 << 1 | 40 << 4 | 4 << 12 | 3 << 20 | 3 << 28),
+                    _ => {}
+                }
+                sc.stage = 40;
+            }
+            40 if self.reg_done() => {
+                match sc.kind {
+                    1 => {
+                        let v = 1 | 1 << 1 | 1 << 4 | 10 << 6 | 0xA5A5_5A5Au64 << 32;
+                        self.own_w64(CI_FLIT_TX, v);
+                        self.peer_w64(CI_FLIT_TX, v | 2 << 14 | 5 << 18);
+                    }
+                    2 => {
+                        // the Rust die requests {Req.L1}, the module answers with {Rsp.L1}
+                        self.regs.write(2, CI_LSI0, 1 | 4 << 2, 0xf);
+                    }
+                    3 => {
+                        // the module sends 20 Test flits and corrupts every 4th one three times; the Rust die sends 10 Test flits
+                        self.peer_w64(CI_FLIT_TX, 1 | 1 << 1 | 1 << 4 | 20 << 6 | 0x1234_5678u64 << 32);
+                        self.own_w64(CI_FLIT_TX, 1 | 1 << 1 | 1 << 4 | 10 << 6);
+                    }
+                    _ => {
+                        self.peer_w64(CI_FLIT_TX, 1 | 1 << 1 | 1 << 4 | 10 << 6);
+                    }
+                }
+                sc.stage = 5;
+                sc.t0 = self.tk;
+            }
+            5 | 15 => {
+                if self.tk - sc.t0 > 60_000 {
+                    sc.mark = self.reg_results.len();
+                    self.rd_peer(CI_TEST_STATUS);
+                    sc.stage += 1;
+                }
+            }
+            6 => {
+                if self.reg_done() && self.reg_results.len() > sc.mark {
+                    let (st, ts) = (self.reg_results[sc.mark].1, self.reg_results[sc.mark].2.unwrap_or(0));
+                    let own = self.regs.read(2, CI_TEST_STATUS);
+                    n(&mut sc, st == 0);
+                    sc.note.push_str(&format!("[k{} stage {} module ts={ts:08x} own={own:08x} inj_test={} test_rx={} lsi={:?} timeouts={} discarded={} crc_err={} ci={:?}]", sc.kind, sc.stage, self.ci.inj_test, self.ci.test_rx, (self.lsi[0].inj_req, self.lsi[0].inj_rsp), self.lsi[0].timeouts, self.lsi[0].discarded, self.cnt.crc_err, self.ci));
+                    match sc.kind {
+                        1 => {
+                            n(&mut sc, ts & 1 == 1 && (ts >> 1 & 3) == 2 && (ts >> 3 & 3) == 1);
+                            n(&mut sc, own & 1 == 1 && (own >> 1 & 3) == 2 && (own >> 3 & 3) == 1);
+                            n(&mut sc, self.ci.inj_test == 10 && self.ci.test_rx == 10);
+                        }
+                        2 => {
+                            n(&mut sc, ts >> 6 & 1 == 1 && own >> 5 & 1 == 1);
+                            n(&mut sc, self.lsi[0].inj_req == 1 && self.lsi[0].timeouts == 0 && self.lsi[0].discarded == 0);
+                        }
+                        3 => {
+                            n(&mut sc, (ts >> 9 & 3) == 2 && (ts >> 1 & 3) == 2);
+                            n(&mut sc, own & 1 == 1 && (own >> 1 & 3) == 2 && self.ci.test_rx == 20 && self.cnt.crc_err >= 3);
+                        }
+                        _ => {
+                            n(&mut sc, ts & 1 == 1 && (ts >> 1 & 3) == 0);
+                        }
+                    }
+                    if sc.kind == 2 {
+                        // the other direction: the Rust die answers the module's request {Req.Active} with {Rsp.Active}; the module's enable is written 0 -> 1 again
+                        self.regs.write(2, CI_LSI0, 0, 0xf);
+                        self.wr_peer(CI_LSI0, 0);
+                        sc.stage = 7;
+                    } else {
+                        sc.stage = 99;
+                    }
+                }
+            }
+            7 => {
+                if self.reg_done() {
+                    self.regs.write(2, CI_LSI0, 1 | 1 << 1 | 1 << 2 | 1 << 6, 0xf);
+                    self.wr_peer(CI_LSI0, 1 | 1 << 2);
+                    sc.stage = 15;
+                    sc.t0 = self.tk;
+                }
+            }
+            16 if self.reg_done() && self.reg_results.len() > sc.mark => {
+                let ts = self.reg_results[sc.mark].2.unwrap_or(0);
+                let own = self.regs.read(2, CI_TEST_STATUS);
+                sc.note.push_str(&format!("[stage 16 module ts={ts:08x} own={own:08x} inj_rsp={}]", self.lsi[0].inj_rsp));
+                n(&mut sc, ts >> 5 & 1 == 1 && own >> 6 & 1 == 1);
+                n(&mut sc, self.lsi[0].inj_rsp == 1);
+                sc.stage = 99;
+            }
+            _ => {}
+        }
+        self.comp = Some(sc);
+    }
+
     /// Test hook / compliance software: ask the Physical Layer for an RDI Retrain (the Link Control retrain trigger of 9.5.1, which is not parsed by `regs`).
     pub fn request_retrain(&mut self) {
         self.ci.retrain_req = true;
@@ -2013,7 +2195,7 @@ impl Adapter {
     /// flits.
     fn inject_pick(&mut self) -> Option<Pick> {
         let (fti, _) = self.ci_regs();
-        if fti & 1 == 0 || self.ci.fti_done || self.fmt < 3 || self.lay.is_none() {
+        if fti & 1 == 0 || !self.ci.fti_en || self.ci.fti_done || self.fmt < 3 || self.lay.is_none() {
             return None;
         }
         let (ftype, mode, num) = ((fti >> 1 & 7) as u8, (fti >> 4 & 3) as u8, fti >> 6 & 0xff);
@@ -2061,7 +2243,7 @@ impl Adapter {
     /// times, on the flit types the register names.
     fn retry_inject(&mut self, f: &mut [u8; FLIT], h: &Hdr) {
         let (_, ri) = self.ci_regs();
-        if ri & 1 == 0 {
+        if ri & 1 == 0 || !self.ci.ri_en {
             return;
         }
         let (etype, boff, gap, count, ftype) = ((ri >> 1 & 7) as u32, (ri >> 4 & 0xff) as usize, ri >> 12 & 0xff, ri >> 20 & 0xff, (ri >> 28 & 7) as u8);

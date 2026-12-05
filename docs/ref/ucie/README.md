@@ -230,7 +230,7 @@ send five accesses to the Rust die's D2D/PHY Register Block (read of the block h
 Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the status; the run passes only when all five matched (`sv_mbx_ok=5`). The Rust die drives the module's mailbox with
 `+UCIE_MBX=1`. The checker cannot see the module's local register writes, so a mailbox access of module 1 without a trigger write is not UC-MX1 in this mode (`Checker::mbx_local`).
 
-## 7b. Test/Compliance Register Block with effect (round 4 item 5, partial)
+## 7b. Test/Compliance Register Block with effect (round 4 item 5)
 
 * **PHY compliance registers for every module instance**: Physical Layer Compliance Control 1 / 2 and Status 1 / 2 / 3 exist at +000h, +400h, +800h and +C00h from PHYOFF (`gen_regs.py`
   replicates the first instance; 74 registers, 403 fields); they hold values like the first instance, no PHY behaviour is driven by them (one module).
@@ -240,9 +240,31 @@ Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the st
   from a module whose enable it saw written (or `Checker::inj_local`).
 * **Retry Injection Control (9.5.4.4.6)** in the Rust Adapter: 1 / 2 / 3 bit errors in byte `Byte Offset` after the CRC, every N flits (0: LFSR 1 .. 31), a number of errors, the flit type
   filters 000b .. 100b, Retry Injection Status [10:9], and the Tx Retry Error Threshold (logs bit 11 and requests Retrain on the RDI; 0 = no threshold, "defined here"). `tests/compl.rs`.
-* **Not done**: the **SV module has none of these engines** (no Carcilator run exercises them: the tests are Rust-to-Rust); **Link State Injection Control (9.5.4.4.4 / 9.5.4.4.5)** and
-  Adapter Compliance Mode (9.5.4.4.1, which these registers need: "only takes effect when the Adapter is in Adapter Compliance Mode") are not modelled; the threshold-triggered Retrain in the
-  middle of a flit stream is not clean at the mainband framing level (UC-MB1 / UC-MB4 and replay rules fire in the model's checker, the register behaviour is asserted only).
+* **Adapter Compliance Mode (9.5.4.4.1)** (Rust Adapter, `d2d.rs acm_poll`; SV module `comp_latch`): the Compliance Mode field is taken at the entry of the RDI status into Retrain
+  ("any write to this register takes effect after the next entry of RDI state status to Retrain"), 11b is reserved and means normal. In 01b (PHY only) and 10b (Adapter Compliance) the
+  Adapter keeps FDI in Reset (the status goes Active -> LinkReset -> Reset, no request), exchanges no parameters, does not run the Sequence Number Handshake Phase and sends no new protocol
+  flit; it still answers a Nak (the retry window of flits sent earlier is replayed) and, in 10b only, performs what the compliance registers ask for (Flit Tx / Retry / Link State
+  Injection; 01b injects nothing, defined here). Adapter Test Status bit 0 (Compliance Status) is hardware-driven. **Force Link Reset** (bit 2, on its 0 -> 1 edge) takes the Link through TRAINERROR
+  (RDI LinkError) and, in a compliance mode, "does not reset any registers": the mode, the registers and the negotiated format are kept and the parameter exchange is not repeated (Rust
+  Adapter; the SV module has no Force Link Reset). Returning to normal mode needs a Link Reset of both dies (register 00b, then Force Link Reset): the Adapter does not repeat its
+  bring-up mid-link. Rules UC-CP1 (no new protocol flit; the one flit that was on the wire in pieces at the Retrain and is sent again from the retry buffer is allowed, limit
+  `acm_resend_flits`), UC-CP2 (no {AdvCap.*} / {FinCap.*}), UC-CP5 (no injection in 01b).
+* **Link State Injection (9.5.4.4.4 / 9.5.4.4.5)**, Stack 0 and Stack 1 (needs Multi_Protocol_Enable), only in 10b: on the 0b -> 1b transition of the enable the status bits of the stack
+  (Adapter Test Status 5 / 6 / 7 / 8) are cleared; Injection Type 0b sends one {LinkMgmt.AdapterN.Req.*} with the Link Request field and waits 8 ms for the same response; Type 1b answers
+  each received request that matches the Link Request field with the Link Response field; with injection enabled "unexpected responses are discarded" (counted) and a missing response is a
+  timeout (counted). The FDI state encodings equal the sideband subcodes (Active 0001b, L1 0100b, L2 1000b, LinkReset 1001b, Disabled 1100b; responses also PMNAK 0010b); NOP, Retrain
+  (1011b: there is no Adapter message) and the reserved encodings inject nothing and set no status ("defined here"). Rules UC-CP3 (a request only with Type 0b, once per enable
+  (`lsi_requests_per_enable`), equal to the Link Request field) and UC-CP4 (a response only with Type 1b, for each matching request, equal to the Link Response field). The checker sees a
+  register write at the module from the moment the request is on the sideband (the module's engines start at once; the completion follows ~700 ticks later).
+* **The SV module has the engines too** (round 4 item 5 closed): Flit Tx Injection (Test flits regenerated identically for a replay from the per-sequence capture of the register), Retry
+  Injection (same filters, threshold, status), Adapter Compliance Mode, Link State Injection, the Test flit receive path (Flit Rx Status, RW1C). The Rust die is the golden die of
+  `+UCIE_COMP=n` (`d2d::CompScript`): it programs both dies over the sideband (the module's registers, locator 1), retrains the Link and reads the module's Adapter Test Status back:
+  1 Test flits both ways, 2 Link State Injection both ways (request / response, stack 0), 3 corrupted Test flits from the module (Retry Injection, Nak, replay), 4 PHY only mode injects
+  nothing; fault runs 170 .. 175 (UC-CP1 .. UC-CP5). Not modelled: Force Link Reset in the module, the Flit Tx Injection / Link State Injection of Stack 1 in the module without
+  `+UCIE_MUX=1` runs, the PHY compliance registers' effects.
+* **A Retrain in the middle of a flit stream is clean** (it used to co-fire UC-MB1 / UC-MB4 and UC-AD3 / AD4 / AD5 in the model's checker): the checker keeps its frame tracking and its
+  flit decode across ACTIVE -> PHYRETRAIN (the Transmitter finishes the frame and the blocks it queued, the partner still in ACTIVE receives them whole), and an error during a replay is
+  judged by the Nak that arrives after the flits already in flight (`nak_inflight`). `tests/compl.rs a_defect_in_a_run_with_a_mid_stream_retrain_is_reported_by_exactly_its_own_rule`.
 
 ## 8. Scope: what is not modelled, and why
 
@@ -256,6 +278,14 @@ Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the st
 * **Standard Package degrade** (round 4 item 4): x16 -> x8 (codes 001b / 010b) and, with the module as a **UCIe-S x8** (`-G LANES=8`, bit 13 of {MBINIT.PARAM configuration req}), the **x4 codes 100b / 101b** of Table 4-9 (lanes 0..3 / 4..7), in MBINIT.REPAIRMB (`+UCIE_STUCKSV=n` / `+UCIE_STUCKRUST=n`) and in **MBTRAIN.REPAIR** (`+UCIE_LATESV=n` / `+UCIE_LATERUST=n`: the lane works at the MBINIT test and sticks once the Rust die is in an MBTRAIN state, so MBTRAIN.LINKSPEED fails, {LINKSPEED error} -> {exit to repair} -> {MBTRAIN.REPAIR apply degrade} -> TXSELFCAL, counter `repairs`). The module now has the LINKSPEED error exits (to repair on a Standard Package, to a lower speed when the failures are in both halves, TRAINERROR at 4 GT/s). The width of the two directions **meets** (the Transmitter takes the partner's width when its own code is all
   lanes): this is how the text of 4.5.3.3.6 step 3 and Table 4-9 was read, the earlier "Receiver follows the partner, Transmitter its own" reading left an x16 Transmitter in front of
   an x8 Receiver.
+* **Late lane faults: both modules enter MBTRAIN.REPAIR (the `repairs>=1` change of c3a475af was reverted)**. 4.5.3.4.12 step 3a: the module whose Receiver found the errors sends
+  {LINKSPEED exit to repair req}; "The UCIe Module Partner, if not initiating a speed degrade, enters MBTRAIN.REPAIR and sends the {... exit to repair resp}"; the requester "must exit to
+  MBTRAIN.REPAIR" when the response arrives. Both LTSMs therefore pass through REPAIR once per failed LINKSPEED, so `repairs` (entries of either module into MBTRAIN.REPAIR) is 2, as it was
+  for `+UCIE_LATESV`. For `+UCIE_LATERUST` the count had been lowered to 1 to get the runs green, which hid two defects of the **SV module**: its `respond()` did not take the
+  Partner's exit to REPAIR (or to a lower speed, step 3b), and where it did enter REPAIR as the requester it left its program counter at the end of the program, so it never ran its
+  own REPAIR handshakes. Both runs sat in REPAIR for the 8 ms timeout, went through TRAINERROR, RESET and a complete retraining, which passed because the stuck lane was still found by
+  MBINIT.REPAIRMB (`degrades` 2 instead of 1). Fixed in `ucie_die.sv` (`respond()` cases B517 / B518, `pc` kept when the state is not LINKINIT); the runs now require `repairs>=2,degrades>=1`
+  and `trainerrors<=0` (a new counter of the PASS line and a `name<=N` form of the run script's counter checks).
 * **Lane repair for Standard Package is not defined by the specification**: "In the case of x16 Standard Package modules where Lane repair is not supported, resilience against faulty
   Lanes is provided by configuring the Link to a x8 width" (4.3.7) and "For Standard Package, where no Lane repair is needed, substates are used to check functionality at lowest data
   rate and width degrade if needed" (4.5.3.3, MBINIT introduction). The model repairs only on Advanced Package and degrades only on Standard Package.
@@ -265,7 +295,7 @@ UCIe.mem (chapter 13), electrical layer (chapter 5: equalisation, Vref, deskew, 
 vocabulary but the models run only Tx-initiated point tests), sideband feature extensions (PMO, PSPT, L2SPD, MBTRAIN Stall: negotiated off), Advanced Package **clock / track / valid
 repair** (MBINIT.REPAIRCLK / REPAIRVAL run the single-round pattern check of the Standard Package flow on both packages; a failure goes to TRAINERROR, no `{REPAIRCLK apply repair}`),
 redundant sideband pair selection, runtime recalibration (4.6, TARR), the RDI stall and clock gating handshakes, Format 2 without Retry, Test flits (compliance mode only), the
-register-driven injection of the 9.5.4 compliance registers (they are storage only), hardware-set register status bits, rates other than 4 and 8 GT/s.
+hardware-set register status bits, rates other than 4 and 8 GT/s.
 
 ## 9. Gaps found while reading
 

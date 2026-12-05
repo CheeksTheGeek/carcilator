@@ -224,7 +224,7 @@ struct Side {
     /// The flit that was on the wire in pieces when the Link left ACTIVE is sent again from the retry buffer after the Retrain although the checker never saw it whole: one
     /// payload flit with the next sequence number is not new then (UC-CP1).
     acm_resend: u8,
-    lsi_sent: [bool; 2],
+    lsi_sent: [u32; 2],
     lsi_due: [u32; 2],
     /// The Management Port Message whose payload QWORDs are still arriving on the sideband: header, payload so far, QWORDs expected.
     mpm: Option<(u64, Vec<u64>, usize)>,
@@ -332,7 +332,7 @@ impl Side {
             mbx_t: 0,
             acm: 0,
             acm_resend: 0,
-            lsi_sent: [false; 2],
+            lsi_sent: [0; 2],
             lsi_due: [0; 2],
             cxl_adv: None,
             fin_adapter_sent: false,
@@ -527,6 +527,7 @@ impl Checker {
                 _ => {}
             }
             let g = self.g;
+            let acm_now = self.cview(i, d2d::CI_ACM);
             let s = &mut self.s[i];
             if matches!(old, S_L1 | S_L2) || st == S_ACTIVE {
                 s.pm_rsp_sent = false;
@@ -591,13 +592,13 @@ impl Checker {
             if st == S_PHYRETRAIN {
                 s.rt_req = None;
                 // "Any write to this register takes effect after the next entry of RDI state status to Retrain" (9.5.4.4.1); 11b is reserved: normal
-                let m = (s.shadow.read(2, d2d::CI_ACM) & 3) as u8;
+                let m = (acm_now & 3) as u8;
                 s.acm = if m == 3 { 0 } else { m };
             }
             if st == S_LINKINIT {
                 s.act_lfsr = (0..68).map(Lfsr::seeded).collect();
                 // a Retrain (L1 exit, PHYRETRAIN) keeps the retry state: sequence numbers go on; a partial flit is discarded (3.3.2.1)
-                s.acm_resend = u8::from(!s.chunks.is_empty() || s.r2.mid_stream());
+                s.acm_resend = if !s.chunks.is_empty() || s.r2.mid_stream() { limu("acm_resend_flits", 1) as u8 } else { 0 };
                 s.chunks.clear();
                 s.r2.clear();
                 s.raw_buf.clear();
@@ -966,7 +967,7 @@ impl Checker {
             let before = self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1;
             self.s[i].shadow.write(blk, off, wdata, rbe);
             if blk == 2 && (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && self.s[i].shadow.read(2, off) & 1 == 0 {
-                self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = false;
+                self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = 0;
             }
             // a write of 1 to the mailbox trigger (from 0): the access of the Index and Data registers is due
             if blk == 0 && off == d2d::MBX_CONTROL && before == 0 && self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1 != 0 {
@@ -1686,13 +1687,31 @@ impl Checker {
     pub fn local_write(&mut self, i: usize, off: u32, val: u32) {
         self.s[i].shadow.write(2, off, val, 0xf);
         if (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && val & 1 == 0 {
-            self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = false;
+            self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = 0;
         }
+    }
+
+    /// A register of the Test/Compliance Register Block of module `i` as the module sees it: the shadow of the completed writes, then the writes of the partner that are on their way (a
+    /// request is effective at the module before its completion is back at the requester, and the module's engines start at once).
+    fn cview(&self, i: usize, off: u32) -> u32 {
+        let mut v = self.s[i].shadow.read(2, off);
+        for (_, op, _, addr, data, be) in &self.s[1 - i].regs {
+            if matches!(*op, sb::OP_MEM_WR32) && d2d::reg_target(false, *addr) == Some((2, off)) {
+                let mut m = 0u32;
+                for b in 0..4 {
+                    if be >> b & 1 != 0 {
+                        m |= 0xff << (8 * b);
+                    }
+                }
+                v = (v & !m) | (data & m);
+            }
+        }
+        v
     }
 
     /// The Link State Injection Control register of `stack` of module `i`: (enable, Injection Type, Link Request, Link Response).
     fn lsi_reg(&self, i: usize, st: usize) -> (bool, bool, u16, u16) {
-        let r = self.s[i].shadow.read(2, if st == 0 { d2d::CI_LSI0 } else { d2d::CI_LSI1 });
+        let r = self.cview(i, if st == 0 { d2d::CI_LSI0 } else { d2d::CI_LSI1 });
         (r & 1 != 0, r >> 1 & 1 != 0, (r >> 2 & 0xf) as u16, (r >> 6 & 0xf) as u16)
     }
 
@@ -1731,10 +1750,10 @@ impl Checker {
         }
         let (en, typ, rq, rs) = self.lsi_reg(i, st);
         if n.contains(".Req.") {
-            let ok = en && !typ && u16::from(m.sub) == rq && !self.s[i].lsi_sent[st];
-            self.s[i].lsi_sent[st] = true;
+            let ok = en && !typ && u16::from(m.sub) == rq && self.s[i].lsi_sent[st] < limu("lsi_requests_per_enable", 1) as u32;
+            self.s[i].lsi_sent[st] += 1;
             if !ok {
-                self.report(Rule::CpReq, format!("module {i}: `{n}` (enable {en}, type {}, Link Request {rq:x}, one per enable: sent before {})", u8::from(typ), self.s[i].lsi_sent[st]));
+                self.report(Rule::CpReq, format!("module {i}: `{n}` (enable {en}, type {}, Link Request {rq:x}, requests of this enable so far {})", u8::from(typ), self.s[i].lsi_sent[st] - 1));
             }
         } else {
             let due = self.s[i].lsi_due[st];
@@ -1748,13 +1767,13 @@ impl Checker {
 
     /// Test flits are legal from a module whose Flit Tx Injection Control (9.5.4.4.2) the checker saw enabled with Flit Type 001b / 010b, or whose registers the harness sets itself.
     fn test_ok(&self, i: usize) -> bool {
-        let v = self.s[i].shadow.read(2, d2d::CI_FLIT_TX);
+        let v = self.cview(i, d2d::CI_FLIT_TX);
         self.inj_local[i] || (v & 1 != 0 && matches!(v >> 1 & 7, 1 | 2))
     }
 
     /// Flit CRC errors are legal from a module with Retry Injection (9.5.4.4.6) enabled (error type nonzero).
     fn ri_ok(&self, i: usize) -> bool {
-        let v = self.s[i].shadow.read(2, d2d::CI_RETRY);
+        let v = self.cview(i, d2d::CI_RETRY);
         self.inj_local[i] || (v & 1 != 0 && (v >> 1 & 7) != 0)
     }
 

@@ -99,6 +99,8 @@ pub struct UcieEnv {
     ifcs: [IfcChecker; 4],
     ifc_printed: usize,
     flip_sv: Option<u64>,
+    /// The compliance registers of the Rust die the checker has been told about (the harness writes them itself: no sideband write for the checker's shadow to see).
+    comp_sync: [u32; 7],
     flip_rust: Option<u64>,
     /// `+UCIE_SEED=n`: the Rust die starts up to 3 ms late and bit errors hit the line in both directions at seeded ticks after ACTIVE.
     start_at: Option<u64>,
@@ -258,10 +260,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok)
                 )
             }
         };
@@ -477,6 +479,10 @@ impl Foreign for UcieEnv {
                 if init.plusarg("UCIE_MBX=").is_some_and(|v| v != "0") {
                     a = a.with_mbx_script();
                 }
+                // `+UCIE_COMP=n`: the Rust die is the golden die of a compliance scenario against the module (`ucie::d2d::CompScript`)
+                if let Some(k) = init.plusarg("UCIE_COMP=").and_then(|v| v.parse::<u8>().ok()) {
+                    a = a.with_comp_script(k);
+                }
                 // `+UCIE_SHPMUTE=1`: the Rust die sends no flit in its first Sequence Number Handshake Phase (the module times out after 128 flits and requests Retrain, 3.8)
                 if init.plusarg("UCIE_SHPMUTE=").is_some_and(|v| v == "1") {
                     a.flt_shp = Some(ucie::d2d::ShpFlt::MuteOnce);
@@ -498,6 +504,7 @@ impl Foreign for UcieEnv {
             ifcs: [IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi), IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi)],
             ifc_printed: 0,
             flip_sv: init.plusarg("UCIE_FLIPSV=").and_then(|v| v.parse().ok()),
+            comp_sync: [0; 7],
             flip_rust: init.plusarg("UCIE_FLIPRUST=").and_then(|v| v.parse().ok()),
             done_t: None,
             trace: init.test_plusarg("UCIE_TRACE"),
@@ -581,6 +588,13 @@ impl Foreign for UcieEnv {
         if let Some(ad) = self.ad.as_mut() {
             ad.msgs(&mut self.phy);
             ad.data(&mut self.phy);
+            for (k, off) in [ucie::d2d::CI_ACM, ucie::d2d::CI_FLIT_TX, ucie::d2d::CI_FLIT_TX + 4, ucie::d2d::CI_LSI0, ucie::d2d::CI_LSI1, ucie::d2d::CI_RETRY, ucie::d2d::CI_RETRY + 4].into_iter().enumerate() {
+                let v = ad.regs.read(2, off);
+                if v != self.comp_sync[k] {
+                    self.comp_sync[k] = v;
+                    self.chk.local_write(0, off, v);
+                }
+            }
             if self.t > 8 {
                 self.ifcs[0].sample(ad.rdi_sample(&self.phy));
                 self.ifcs[1].sample(ad.fdi_sample());
@@ -653,16 +667,18 @@ impl Foreign for UcieEnv {
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
             let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| u64::from(m.enabled.unwrap_or(0)) * 12);
             let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
-            if ad.done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
+            if ad.done() && ad.comp_done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
                     let rr = &ad.reg_results;
                     let want = ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops());
-                    let reg_ok = (rr.len() == want.len() || (ad.mbx_script_on() && rr.len() > want.len())) && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));
+                    let reg_ok = (rr.len() == want.len() || ((ad.mbx_script_on() || ad.comp_script_on()) && rr.len() > want.len())) && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));
                     if !reg_ok {
                         self.finish(io, Some(format!("register accesses answered wrongly: {:?}", rr.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())));
                     } else if ad.mbx_script_on() && (ad.mbx_ok != 5 || ad.mbx_bad != 0) {
                         self.finish(io, Some(format!("Sideband Mailbox transactions answered wrongly (ok {} bad {})", ad.mbx_ok, ad.mbx_bad)));
+                    } else if ad.comp.as_ref().is_some_and(|c| c.bad != 0) {
+                        self.finish(io, Some(format!("compliance script: {} checks failed ({} passed) {}", ad.comp.as_ref().map_or(0, |c| c.bad), ad.comp.as_ref().map_or(0, |c| c.ok), ad.comp.as_ref().map_or(String::new(), |c| c.note.clone()))));
                     } else if ad.mismatch || ad.cnt.payload_bad > 0 || self.sv_blocks.2 > 0 {
                         self.finish(io, Some(format!("flit payload received wrongly (rust {} sv {} fincap mismatch {})", ad.cnt.payload_bad, self.sv_blocks.2, ad.mismatch)));
                     } else {

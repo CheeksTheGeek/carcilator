@@ -38,6 +38,8 @@
 // 150 UC-LT10  {PHYRETRAIN.retrain start resp} carries another encoding than the resolution of Tables 4-10 .. 4-12 (needs a retrain: +UCIE_SHPMUTE=1)
 // 151 UC-LT2   {PHYRETRAIN.retrain start req} sent in ACTIVE, before the Link is in PHYRETRAIN (+UCIE_SHPMUTE=1)   153 UC-LT1 PHYRETRAIN exits to MBTRAIN.RXCLKCAL (+UCIE_SHPMUTE=1)
 // 152 UC-SB13  a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
+// 170 UC-CP1   a new protocol flit in Adapter Compliance Mode        171 UC-CP2 {AdvCap.Adapter} in a compliance mode        172 UC-CP3 the injected Link State request is not the Link Request field
+// 173 UC-CP4   the injected response is not the Link Response field  174 UC-CP4 a response nobody asked for                  175 UC-CP5 a Test flit in PHY only Link Training mode (170 .. 175 need the compliance script of the Rust die: +UCIE_COMP=n)
 // 160 UC-MG2   Init Done before the Capabilities message             161 UC-MG3 an MTP without credits               162 UC-MG4 an MTP on a VC that was not negotiated
 // 163 UC-MG1   a reserved bit of an MPM header                       164 UC-MG3 infinite credits (3FFh) after Init Done   (160 .. 164 need +UCIE_MGMT=<vcs> or +UCIE_SBFE=1 +UCIE_SBMGMT=<vcs>)
 // 165 UC-MT4   the MTP bit of {MBINIT.PARAM SBFE resp} set although the request had it clear (+UCIE_SBFE=1 +UCIE_NOMTP)   166 UC-MT3 {MBINIT.PARAM SBFE req} although SFES was not negotiated (+UCIE_SBFE=1 +UCIE_NOSFES)
@@ -216,6 +218,15 @@ module ucie_die #(
   reg mbx_go; reg mbx_busy; reg [4:0] mbx_tag_w; reg [2:0] mbx_seq;
   // +UCIE_SELFMBX=1: a script on this side drives the module's own Sideband Mailbox: five accesses to the partner's D2D/PHY Register Block (the same five the Rust die runs on the module)
   integer SELFMBX; initial if (!$value$plusargs("UCIE_SELFMBX=%d", SELFMBX)) SELFMBX = 0;
+  // ---- Adapter compliance (UCIe 4.0 9.5.4.4, 11.2): Adapter Compliance Mode (Adapter Compliance Control, taken at the entry into PHYRETRAIN), Flit Tx Injection, Retry Injection and Link
+  // State Injection, written from the text of the register tables and 11.2, not from crates/ucie/src/d2d.rs. Hardware-driven bits of the Adapter Test Status (dword 30h of block 2) are in ts_hw.
+  reg [1:0] acm_sv; integer acm_fdi_ph; reg [31:0] ts_hw;
+  reg fti_en_q, fti_done, fti_last, fti_alt, inj_got, inj_used; integer fti_sent;
+  reg [63:0] tst_fti [0:255]; reg tst_of [0:255];
+  reg ri_en_q, ri_seq_v; integer ri_since, ri_next, ri_errs, retry_ev; reg [7:0] ri_seq; reg [31:0] ci_lf;
+  reg lsi_en_q [0:1]; reg lsi_aw [0:1]; reg [7:0] lsi_awsub [0:1]; integer lsi_awt [0:1];
+  integer inj_test_n, inj_nop_n, err_inj_n, lsi_req_n, lsi_rsp_n, lsi_disc_n, lsi_to_n, test_rx_n;
+  reg f170, f171, f172, f173, f174;
   reg [3:0] ms_ok, ms_bad; integer ms_t; reg ms_w; reg [31:0] ms_il, ms_dexp; reg [1:0] ms_sexp; reg ms_chk;
   integer reg_step; reg reg_dropped; reg [4:0] reg_tag_w; reg [63:0] reg_hdr; reg [31:0] reg_data32;
 
@@ -925,6 +936,211 @@ module ucie_die #(
     end
   endtask
 
+  // ---- Adapter compliance engines ----------------------------------------------------------------------------------------------------------------------------------------------------
+  task comp_reset;
+    integer i;
+    begin
+      acm_sv = 2'd0; acm_fdi_ph = 0; ts_hw = 32'd0; fti_en_q = 0; fti_done = 0; fti_last = 0; fti_alt = 0; inj_got = 0; inj_used = 0; fti_sent = 0;
+      ri_en_q = 0; ri_seq_v = 0; ri_since = 0; ri_next = 0; ri_errs = 0; retry_ev = 0; ri_seq = 8'd0; ci_lf = 32'hace1_2345;
+      for (i = 0; i < 2; i = i + 1) begin lsi_en_q[i] = 0; lsi_aw[i] = 0; lsi_awsub[i] = 8'd0; lsi_awt[i] = 0; end
+      for (i = 0; i < 256; i = i + 1) begin tst_of[i] = 0; tst_fti[i] = 64'd0; end
+      inj_test_n = 0; inj_nop_n = 0; err_inj_n = 0; lsi_req_n = 0; lsi_rsp_n = 0; lsi_disc_n = 0; lsi_to_n = 0; test_rx_n = 0;
+      f170 = 0; f171 = 0; f172 = 0; f173 = 0; f174 = 0;
+    end
+  endtask
+
+  // Link State message encodings that name an Adapter sideband message (10.1.3 / Table 7-9: Active 0001b, L1 0100b, L2 1000b, LinkReset 1001b, Disabled 1100b; responses also PMNAK 0010b)
+  function automatic lm_valid(input [7:0] enc, input is_req);
+    lm_valid = (enc == 8'h01) || (enc == 8'h04) || (enc == 8'h08) || (enc == 8'h09) || (enc == 8'h0C) || (!is_req && enc == 8'h02);
+  endfunction
+
+  // the Adapter Compliance Control takes effect at the entry into PHYRETRAIN (9.5.4.4.1: "after the next entry of RDI state status to Retrain"); 11b is reserved: normal
+  task comp_latch;
+    reg [31:0] r; reg [1:0] m;
+    begin
+      retry_ev = 0;
+      r = sv_rg_read(2'd2, 16'h0020); m = r[1:0]; if (m == 2'd3) m = 2'd0;
+      if (m != acm_sv) begin
+        acm_sv = m; ts_hw[0] = (m != 2'd0);
+        if (m != 2'd0) begin shp_on = 0; acm_fdi_ph = 1; end
+      end
+    end
+  endtask
+
+  function automatic [31:0] ci_next(input [31:0] l);
+    ci_next = (l >> 1) ^ (l[0] ? 32'h8040_0003 : 32'h0);
+  endfunction
+
+  // once per tick in the Adapter: injection enables (status cleared on 0b -> 1b), Link State request injection, the 8 ms wait for its response, the Tx Retry Error Threshold
+  task comp_tick;
+    reg [31:0] r; reg [63:0] f; integer st; reg en; reg [7:0] enc;
+    begin
+      if (acm_fdi_ph == 1) acm_fdi_ph = 2;
+      f = {sv_rg_read(2'd2, 16'h002c), sv_rg_read(2'd2, 16'h0028)};
+      if (f[0] && !fti_en_q) begin fti_sent = 0; fti_done = 0; ts_hw[2:1] = 2'd0; end
+      else if (!f[0] && fti_en_q && ts_hw[2:1] == 2'd1) ts_hw[2:1] = 2'd3;
+      fti_en_q = f[0];
+      f = {sv_rg_read(2'd2, 16'h0044), sv_rg_read(2'd2, 16'h0040)};
+      if (f[0] && !ri_en_q) begin ri_since = 0; ri_next = 0; ri_errs = 0; ts_hw[11:9] = 3'd0; end
+      ri_en_q = f[0];
+      if (f[0] && f[35:32] != 4'd0 && retry_ev > f[35:32] && !ts_hw[11]) begin
+        // more independent retry events than the threshold: logged, and Link Retrain is requested (the request goes out like the one of the handshake phase timeout)
+        ts_hw[11] = 1'b1; shp_to = 1;
+      end
+      for (st = 0; st < 2; st = st + 1) begin
+        r = sv_rg_read(2'd2, (st == 0) ? 16'h0034 : 16'h0038);
+        en = r[0] && (acm_sv == 2'd2) && (st == 0 || mux_on);
+        if (en && !lsi_en_q[st]) begin
+          if (st == 0) ts_hw[6:5] = 2'd0; else ts_hw[8:7] = 2'd0;
+          if (!r[1]) begin
+            enc = {4'd0, r[5:2]};
+            if (FAULT == 172 && !f172) begin f172 = 1; enc = (enc == 8'd1) ? 8'd4 : 8'd1; end
+            if (lm_valid(enc, 1'b1)) begin
+              ad_msg((st == 0) ? 8'h03 : 8'h05, enc, 16'h0, 1'b0, 64'd0);
+              lsi_req_n = lsi_req_n + 1;
+              if (st == 0) ts_hw[5] = 1'b1; else ts_hw[7] = 1'b1;
+              lsi_aw[st] = 1; lsi_awsub[st] = enc; lsi_awt[st] = t + 8 * MS;
+            end
+          end
+        end
+        if (!en) lsi_aw[st] = 0;
+        lsi_en_q[st] = en;
+        if (lsi_aw[st] && t >= lsi_awt[st]) begin lsi_aw[st] = 0; lsi_to_n = lsi_to_n + 1; end
+      end
+      if (FAULT == 174 && !f174 && acm_sv == 2'd2 && lsi_en_q[0]) begin f174 = 1; ad_msg(8'h04, 8'h01, 16'h0, 1'b0, 64'd0); end
+      if (FAULT == 171 && !f171 && acm_sv != 2'd0 && acm_fdi_ph == 2) begin f171 = 1; ad_msg(8'h01, 8'h00, 16'h0, 1'b1, adv_word(0)); end
+    end
+  endtask
+
+  // a message of the Adapter in a compliance mode: no parameter exchange, no Adapter state machine; with Link State Injection enabled the response injection answers the request that
+  // matches the Link Request field, the wait of a request injection ends with the response, other responses are discarded (9.5.4.4.4, 9.5.4.4.5)
+  task acm_rx(input [7:0] code, input [7:0] sub);
+    integer st; reg [31:0] r; reg [7:0] enc;
+    begin
+      if (code == 8'h01 || code == 8'h02) begin end
+      else begin
+        st = (code == 8'h05 || code == 8'h06) ? 1 : 0;
+        if (lsi_en_q[st]) begin
+          r = sv_rg_read(2'd2, (st == 0) ? 16'h0034 : 16'h0038);
+          if (code == 8'h03 || code == 8'h05) begin
+            if (r[1] && sub[3:0] == r[5:2]) begin
+              enc = {4'd0, r[9:6]};
+              if (FAULT == 173 && !f173) begin f173 = 1; enc = (enc == 8'd1) ? 8'd12 : 8'd1; end
+              if (lm_valid(enc, 1'b0)) begin
+                ad_msg(code + 8'd1, enc, 16'h0, 1'b0, 64'd0);
+                lsi_rsp_n = lsi_rsp_n + 1;
+                if (st == 0) ts_hw[6] = 1'b1; else ts_hw[8] = 1'b1;
+              end
+            end
+          end else begin
+            if (lsi_aw[st] && sub == lsi_awsub[st]) lsi_aw[st] = 0; else lsi_disc_n = lsi_disc_n + 1;
+          end
+        end
+      end
+    end
+  endtask
+
+  // a Test flit (9.5.4.4.2: flit type 01b, through the Tx Retry buffer): payload from the Flit Tx Injection Control captured for the sequence number, so that a replay is identical
+  task build_test(input [7:0] sq);
+    integer j, n, off, rep, at; reg [63:0] f; reg [3:0] ptype; reg [31:0] fixed, lf, w;
+    begin
+      build_flit(2'd1, 2'd1, 2'd0, sq, 1'b0);
+      f = tst_fti[sq]; ptype = f[17:14]; off = f[25:18]; rep = f[31:26]; fixed = f[63:32];
+      n = lay_plen(afmt, 1'b0);
+      lf = 32'hace1_2345 ^ {24'd0, sq};
+      if (ptype == 4'd0 || ptype == 4'd1) begin
+        w = (ptype == 4'd0) ? fixed : lf;
+        for (j = 0; j < n; j = j + 1) fl_tx[lay_pos(afmt, 1'b0, j)] = w[8 * (j % 4) +: 8];
+      end else if (ptype == 4'd2 || ptype == 4'd3) begin
+        w = (ptype == 4'd2) ? fixed : ci_next(lf);
+        for (j = 0; j < 4; j = j + 1) if (off + j < n) fl_tx[lay_pos(afmt, 1'b0, off + j)] = w[8 * j +: 8];
+      end else if (ptype == 4'd4 || ptype == 4'd5) begin
+        at = off;
+        while (at < n) begin
+          if (ptype == 4'd5) lf = ci_next(lf);
+          w = (ptype == 4'd4) ? fixed : lf;
+          for (j = 0; j < 4; j = j + 1) if (at + j < n) fl_tx[lay_pos(afmt, 1'b0, at + j)] = w[8 * j +: 8];
+          at = at + ((rep <= 1) ? n : rep);
+        end
+      end
+      seal_tx();
+    end
+  endtask
+
+  // a replayed flit of the retry window
+  task build_rp(input [7:0] sq);
+    begin
+      if (tst_of[sq]) build_test(sq);
+      else build_flit(pid_of_seq[sq], 2'd0, 2'd0, sq, 1'b1);
+    end
+  endtask
+
+  // Flit Tx Injection (9.5.4.4.2): the next Adapter NOP or Test flit, if the register asks for one now (sets inj_got and fl_tx)
+  task fti_pick;
+    reg [63:0] f; reg [2:0] ftype; reg [1:0] mode; reg [7:0] num; reg tst; reg [7:0] sq;
+    begin
+      inj_got = 0;
+      f = {sv_rg_read(2'd2, 16'h002c), sv_rg_read(2'd2, 16'h0028)};
+      ftype = f[3:1]; mode = f[5:4]; num = f[13:6];
+      tst = (ftype == 3'd1) || (ftype == 3'd2 && fti_alt);
+      if (!f[0] || fti_done || afmt < 3'd3) begin end
+      else if (ftype > 3'd2 || mode == 2'd3) begin end
+      else if (mode != 2'd0 && fti_sent >= num) begin fti_done = 1; ts_hw[2:1] = 2'd2; end
+      else if (mode == 2'd2 && fti_last && pay_ok(0)) begin end
+      else if (tst && sdist(acked, prv(tx_next)) >= 64) begin end
+      else begin
+        fti_alt = !fti_alt; fti_sent = fti_sent + 1; ts_hw[2:1] = 2'd1;
+        if (mode != 2'd0 && fti_sent >= num) begin fti_done = 1; ts_hw[2:1] = 2'd2; end
+        if (tst) begin
+          sq = tx_next; tx_next = nxt(tx_next); tst_of[sq] = 1; tst_fti[sq] = f; pid_of_seq[sq] = 2'd1; stk_of[sq] = 0; mg_is[sq] = 0;
+          build_test(sq); inj_test_n = inj_test_n + 1;
+        end else begin
+          build_flit(2'd0, 2'd0, 2'd1, prv(rx_exp), 1'b0); acks_tx = acks_tx + 1; inj_nop_n = inj_nop_n + 1;
+        end
+        cur_stk = 2'd0; inj_got = 1;
+      end
+    end
+  endtask
+
+  // Retry Injection (9.5.4.4.6): bit errors in byte `Byte Offset` of the flit that goes out (after its CRC), every N flits, a number of times, on the flit types of the register
+  task ri_apply;
+    reg [63:0] f; reg [2:0] et; integer bo, gap, cnt; reg [2:0] ft; reg kok, hit, isn, ist; integer fh; reg [7:0] sq;
+    begin
+      f = {sv_rg_read(2'd2, 16'h0044), sv_rg_read(2'd2, 16'h0040)};
+      if (f[0]) begin
+        et = f[3:1]; bo = f[11:4]; gap = f[19:12]; cnt = f[27:20]; ft = f[30:28];
+        fh = lay_fh(afmt);
+        sq = {fl_tx[fh][3:0], fl_tx[fh + 1][3:0]};
+        isn = (fl_tx[fh][7:6] == 2'd0) && (fl_tx[fh + 1][7:6] == 2'd0);
+        ist = (fl_tx[fh + 1][7:6] == 2'd1);
+        if (!(et == 3'd0 || et > 3'd3 || (cnt != 0 && ri_errs >= cnt))) begin
+          case (ft)
+            3'd0: kok = 1;
+            3'd1: kok = isn;
+            3'd2, 3'd4: kok = !isn;
+            3'd3: kok = !isn && ist;
+            default: kok = 0;
+          endcase
+          hit = 0;
+          if (kok) begin
+            if (ft == 3'd4) hit = !ri_seq_v || ri_seq == sq;
+            else begin
+              ri_since = ri_since + 1;
+              if (ri_next == 0) begin ci_lf = ci_next(ci_lf); ri_next = (gap != 0) ? gap : ((ci_lf % 31) + 1); end
+              hit = ri_since >= ri_next;
+            end
+          end
+          if (hit) begin
+            if (ft == 3'd4) begin ri_seq_v = 1; ri_seq = sq; end
+            ri_since = 0; ri_next = 0; ri_errs = ri_errs + 1; err_inj_n = err_inj_n + 1;
+            fl_tx[(bo > 255) ? 255 : bo] = fl_tx[(bo > 255) ? 255 : bo] ^ ((8'd1 << et) - 8'd1);
+            ts_hw[10:9] = (cnt != 0 && ri_errs >= cnt) ? 2'd2 : 2'd1;
+          end
+        end
+      end
+    end
+  endtask
+
   task build_flit(input [1:0] pid, input [1:0] ft, input [1:0] an, input [7:0] seq, input pl);
     integer j;
     begin
@@ -981,11 +1197,16 @@ module ucie_die #(
         if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
       end else if (hpid == 2'd0 && hft == 2'd0) begin
         if (han == 2'd1) ad_release(hseq);
-        else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); end end
+        else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); retry_ev = retry_ev + 1; end end
         else if (han == 2'd0 && hseq != 8'd0) shp_rx_expl = 1;
       end else if (han == 2'd0) begin
         if (hseq != 8'd0) shp_rx_expl = 1;
-        if (hseq == rx_exp && hpid == 2'd1 && hft == 2'd2) begin
+        if (hseq == rx_exp && hpid == 2'd1 && hft == 2'd1) begin
+          // a Test flit (flit type 01b): not forwarded to the Protocol Layer, accepted like a payload flit; the Flit Rx Status of the Adapter Test Status records it (RW1C)
+          test_rx_n = test_rx_n + 1; rgs2[12] = (rgs2[12] & ~32'h0000_0018) | 32'h0000_0008;
+          rx_last_good = hseq; rx_exp = nxt(hseq); nak_sched = 0; rx_since_ack = rx_since_ack + 1;
+          if (rx_since_ack >= 4) ack_pend = 1;
+        end else if (hseq == rx_exp && hpid == 2'd1 && hft == 2'd2) begin
           // a Management flit: accepted like a payload flit; its messages and credits reach the gateway
           if (mg_mb_on) mg_flit_rx(); else mg_rx_bad = mg_rx_bad + 1;
           rx_last_good = hseq; rx_exp = nxt(hseq); nak_sched = 0; rx_since_ack = rx_since_ack + 1;
@@ -1039,7 +1260,7 @@ module ucie_die #(
         if (w0 || w1) mux_nop_build();
       end else begin
         if (FAULT == 130 && !f130 && cs == stk_last && stk_last != 2) f130 = 1;
-        sv2 = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1; mg_is[sv2] = 0;
+        sv2 = tx_next; tx_next = nxt(tx_next); payload_tx = payload_tx + 1; mg_is[sv2] = 0; tst_of[sv2] = 0;
         if (cs == 0) ptx_s0 = ptx_s0 + 1; else ptx_s1 = ptx_s1 + 1;
         // the kind of flit: round robin over the enabled kinds of the stack that still have flits to send
         kk = -1;
@@ -1059,7 +1280,7 @@ module ucie_die #(
   task shp_start;
     begin
       shp_phase_no = shp_phase_no + 1;
-      shp_on = (afmt != 3'd1) && FAULT != 123 && !(FAULT == 124 && pm_round >= 1); shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
+      shp_on = (afmt != 3'd1) && FAULT != 123 && !(FAULT == 124 && pm_round >= 1) && acm_sv == 2'd0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
     end
   endtask
 
@@ -1071,7 +1292,8 @@ module ucie_die #(
   task ad_pick;
     reg [7:0] sv; integer fhv;
     begin
-      fl_act = 0; cur_stk = 2; mg_was = 0;
+      fl_act = 0; cur_stk = 2; mg_was = 0; inj_got = 0; inj_used = 0;
+      if (!shp_on && !nak_pend && !rep_on && !ack_pend && ad_st == 3 && (acm_sv != 2'd1 || FAULT == 175)) fti_pick();
       if (shp_on && SHPMUTE == 2 && shp_phase_no <= 1) begin end   // silent in the first phase: no flit at all (the partner times out)
       else if (shp_on) begin
         if (shp_sent >= 128 && FAULT != 122) shp_to = 1;      // 128 flits without leaving the phase: stop and request Retrain (S_ACTIVE)
@@ -1101,7 +1323,7 @@ module ucie_die #(
                 rep_seq = nxt(sv);
                 if (rep_seq == tx_next) rep_on = 0;
                 bf_hs = stk_of[sv][0]; bf_ps = stk_of[sv][0]; cur_stk = stk_of[sv][0];
-                build_flit(pid_of_seq[sv], 2'd0, 2'd0, sv, 1'b1); if (mg_is[sv]) mg_copy(sv); st_replays = st_replays + 1; fl_act = 1;
+                build_rp(sv); if (mg_is[sv]) mg_copy(sv); st_replays = st_replays + 1; fl_act = 1;
               end
             end else if (pay_ok(0) && shp_sent >= 4) begin
               ad_new_pay();
@@ -1129,12 +1351,17 @@ module ucie_die #(
           rep_seq = nxt(sv);
           if (rep_seq == tx_next) rep_on = 0;
           bf_hs = stk_of[sv][0]; bf_ps = stk_of[sv][0]; cur_stk = stk_of[sv][0];
-          build_flit(pid_of_seq[sv], 2'd0, 2'd0, sv, 1'b1); if (mg_is[sv]) mg_copy(sv); fl_act = 1; st_replays = st_replays + 1;
+          build_rp(sv); if (mg_is[sv]) mg_copy(sv); fl_act = 1; st_replays = st_replays + 1;
         end
       end else if (ack_pend) begin
         ack_pend = 0; rx_since_ack = 0; sv = rx_last_good;
         if (FAULT == 53 && !f53) begin f53 = 1; for (k = 0; k < 100; k = k + 1) sv = nxt(sv); end
         build_flit(2'd0, 2'd0, 2'd1, sv, 1'b0); fl_act = 1; acks_tx = acks_tx + 1;
+      end else if (inj_got) begin
+        fl_act = 1; inj_used = 1;
+      end else if (acm_sv != 2'd0) begin
+        // Adapter Compliance Mode: no protocol flits (fault 170 sends one)
+        if (FAULT == 170 && !f170) begin f170 = 1; ad_new_pay(); end
       end else if (mg_mb_ok(0)) begin
         mg_flit_build();
       end else if (pay_ok(0)) begin
@@ -1143,6 +1370,7 @@ module ucie_die #(
       if (fl_act) begin
         mg_last = mg_was;
         flits_tx = flits_tx + 1; stk_last = cur_stk;
+        fti_last = inj_used; ri_apply();
         if (FAULT == 51 && flits_tx == 60) begin fl_tx[245] = 8'h01; seal_tx(); end
         fhv = lay_fh(afmt);
         if (FAULT == 50 && flits_tx == 60) fl_tx[lay_c0(afmt)] = fl_tx[lay_c0(afmt)] ^ 8'h01;
@@ -1166,7 +1394,7 @@ module ucie_die #(
         if (rx_since_ack > 0 && idle_t > 20) ack_pend = 1;
         if (sdist(acked, prv(tx_next)) > 0) begin
           rep_timer = rep_timer + 1;
-          if (rep_timer > 2500 && !rep_on) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); rep_timer = 0; end
+          if (rep_timer > 2500 && !rep_on) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); rep_timer = 0; retry_ev = retry_ev + 1; end
         end
       end
     end
@@ -1183,6 +1411,8 @@ module ucie_die #(
         rw = rg_rw(b, o); w1c = rg_w1c(b, o); rst = rg_rst(b, o);
         st = (b == 2'd2) ? rgs2[o[12:2]] : (b == 2'd1) ? rgs1[o[12:2]] : rgs0[o[7:2]];
         sv_rg_read = (st & (rw | w1c)) | (rst & ~(rw | w1c));
+        // the Adapter Test Status: the bits the hardware drives (compliance status, injection status, retry status)
+        if (b == 2'd2 && o == 16'h0030) sv_rg_read = (sv_rg_read & ~32'h0000_0fe7) | (ts_hw & 32'h0000_0fe7);
       end
     end
   endfunction
@@ -1306,7 +1536,7 @@ module ucie_die #(
         if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
       end else if (hpid == 2'd0) begin
         if (han == 2'd1) ad_release(hseq);
-        else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); end end
+        else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); retry_ev = retry_ev + 1; end end
         else if (han == 2'd0 && hseq != 8'd0) shp_rx_expl = 1;
       end else if (han == 2'd0) begin
         if (hseq != 8'd0) shp_rx_expl = 1;
@@ -1601,6 +1831,7 @@ module ucie_die #(
   task rt_begin;
     begin
       rt_flow = 1; rt_req_out = 0; rt_sent = 0; rt_peer_v = 0; rt_resp_rx = 0; rt_resp_sent = 0; rt_enc = 3'b001; rt_mine = 3'b001;
+      comp_latch();
       out_valid = 0; def_valid = 0; next_valid = 0; pat_wait = 0;
       enter(S_PHYRETRAIN);
     end
@@ -1617,6 +1848,7 @@ module ucie_die #(
       else if ({code, sub} == 16'hEA00) begin
         if (te_out) begin te_out = 0; enter(S_TRAINERROR); out_valid = 0; te_resp_pending = 0; end
       end
+      else if (acm_sv != 2'd0 && ((code == 8'h01 && sub <= 8'h01 && has) || (code == 8'h02 && sub <= 8'h01 && has) || (code >= 8'h03 && code <= 8'h06 && !has))) acm_rx(code, sub);   // Adapter messages in a compliance mode
       else if ({code, sub} == 16'h0100 && has) begin peer_adv = data; peer_adv_v = 1; end            // {AdvCap.Adapter}
       else if ({code, sub} == 16'h0200 && has) begin peer_fin = data; peer_fin_v = 1; end            // {FinCap.Adapter}
       else if ({code, sub} == 16'h0101 && has) begin peer_cxl_adv = data; peer_cxl_adv_v = 1; end    // {AdvCap.CXL}
@@ -1754,6 +1986,7 @@ module ucie_die #(
       shp_phase_no = 0; rt_flow = 0; rt_req_out = 0; rt_req_t = 0; rt_sent = 0; rt_peer_v = 0; rt_resp_rx = 0; rt_resp_sent = 0; f150 = 0; f151 = 0; f152 = 0; f153 = 0; rt_mine = 0; rt_peer = 0; rt_enc = 0; rt_resolved = 0;
       shp_on = 0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0; shp_exits = 0; f120 = 0; f121 = 0; f122 = 0; f123 = 0;
       f52 = 0; f56 = 0; f57 = 0; f58 = 0; f53 = 0; f59 = 0; f54 = 0; flip_sv_done = 0; ifc_rdi_irdy = 0; ifc_fdi_l1 = 0;
+      comp_reset();
     end
   endtask
 
@@ -1991,6 +2224,7 @@ module ucie_die #(
             end
           end else begin
             ad_t = ad_t + 1;
+            comp_tick();
             if (rt_flow && ad_st == 3) begin rt_flow = 0; shp_start(); end   // every return of the RDI to Active from Retrain is an FDI Active entry: the handshake phase runs again
             if (FAULT == 152 && !f152 && ad_st == 3 && !rt_flow && shp_sent >= 5) begin f152 = 1; send(8'h02, 8'h0B, 16'h0, 1'b0, 64'd0); end   // the defect: a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
             if (shp_to && !rt_req_out && !rt_flow) begin
@@ -2175,6 +2409,8 @@ module ucie_die #(
       st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad + ms_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), ms_ok, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
       mon_ifc[18] = ad_peer_req;
       mon_ifc[19] = ad_rsp_sent || (FAULT == 63 && st == S_ACTIVE && ad_st == 1);
+      // Adapter Compliance Mode keeps FDI in Reset: Active -> LinkReset -> Reset, no request
+      if (acm_sv != 2'd0) begin mon_ifc[13:10] = 4'd0; mon_ifc[17:14] = (acm_fdi_ph == 1) ? 4'd9 : 4'd0; end
       ifc_rdi_irdy = 0;
 
       // ================= sideband transmit =================

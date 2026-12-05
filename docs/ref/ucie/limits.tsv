@@ -24,3 +24,5 @@ shp_flits	128	UCIe 4.0 3.8, 10.2.8: Sequence Number Handshake Phase timeout and 
 shp_consec	1	UCIe 4.0 3.8: "CONSECUTIVE_TX_EXPLICIT_SEQ_NUM_FLIT < 3" becomes "< 1": Explicit Sequence Number Flits and Ack/Nak Flits alternate
 shp_expl	9	UCIe 4.0 3.8 (PCIe Base 6.0 4.2.3.4.2.1.2): the phase is left after 9 or more Explicit Sequence Number Flits with a non-zero Flit Sequence Number were transmitted
 shp_acks	3	UCIe 4.0 3.8 (PCIe Base 6.0 4.2.3.4.2.1.2): and 3 or more Ack Flits with non-zero Flit Sequence Numbers after one or more Explicit Sequence Number Flits were received
+acm_resend_flits	1	defined here: the flit that was on the wire in pieces when the Link left ACTIVE is sent again from the Tx Retry buffer after the Retrain although the checker never saw it whole; at most one flit with the next sequence number is not a new protocol flit in Adapter Compliance Mode (UCIe 4.0 9.5.4.4.1, 3.3.2.1)
+lsi_requests_per_enable	1	UCIe 4.0 9.5.4.4.4: one request packet is injected per 0b -> 1b transition of the Link State Injection enable ("Inject a request packet with the request matching Link Request field")

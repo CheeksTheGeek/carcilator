@@ -175,6 +175,22 @@ pub enum DevFault {
     ResetKeepsFlags,
     /// T9: NOP IN after 60 us
     NopSlow,
+    /// R1: the MAC of RPMB responses is wrong
+    RpmbMacBad,
+    /// R2: the RPMB write counter does not increment
+    RpmbCounterStuck,
+    /// R3: the nonce is not copied into RPMB responses
+    RpmbNonceLost,
+    /// R4: a write with a wrong MAC is accepted
+    RpmbAcceptsBadMac,
+    /// R5: a write with a stale write counter is accepted
+    RpmbAcceptsStale,
+    /// R6: an RPMB address beyond the region is accepted
+    RpmbNoAddressCheck,
+    /// R7: the authentication key can be programmed twice
+    RpmbKeyTwice,
+    /// R8: an authenticated read returns zeroes
+    RpmbReadStale,
 }
 
 impl DevFault {
@@ -238,6 +254,14 @@ impl DevFault {
         DevFault::RstGlitch,
         DevFault::ResetKeepsFlags,
         DevFault::NopSlow,
+        DevFault::RpmbMacBad,
+        DevFault::RpmbCounterStuck,
+        DevFault::RpmbNonceLost,
+        DevFault::RpmbAcceptsBadMac,
+        DevFault::RpmbAcceptsStale,
+        DevFault::RpmbNoAddressCheck,
+        DevFault::RpmbKeyTwice,
+        DevFault::RpmbReadStale,
     ];
 }
 
@@ -270,6 +294,7 @@ struct Task {
     got: u32,
     mismatch: bool,
     aborted: bool,
+    rpmb: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -369,6 +394,7 @@ impl Device {
         }
         self.power_mode = pm::ACTIVE;
         self.attrs.insert(ATTR_CURRENT_POWER_MODE, u64::from(pm::ACTIVE));
+        self.rpmb.reset();
         self.pm_done_at = None;
         self.init_done_at = None;
         self.tasks.clear();
@@ -1052,7 +1078,7 @@ impl Device {
             return;
         }
         let total = need.min(edtl);
-        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, aborted: false };
+        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, aborted: false, rpmb: false };
         self.tasks.push(task);
         let k = self.tasks.len() - 1;
         self.issue_rtts(t, k);
@@ -1127,6 +1153,12 @@ impl Device {
             self.emit(t + self.cfg.lat.cmd, r);
             return;
         }
+        if tk.rpmb {
+            let frames: Vec<crate::rpmb::Frame> = tk.buf.chunks_exact(crate::rpmb::FRAME).map(|c| { let mut f = crate::rpmb::frame(); f.copy_from_slice(c); f }).collect();
+            self.rpmb.request(&frames);
+            self.respond(t + self.cfg.lat.write_block, &cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            return;
+        }
         let LunKind::Unit(i) = self.lun_kind(cmd.lun) else { return };
         let (lba, n) = {
             let cdb = cmd.cdb();
@@ -1194,8 +1226,41 @@ impl Device {
         self.respond(when, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
     }
 
+    /// SECURITY PROTOCOL OUT / IN on the RPMB well known logical unit (12.4.6, 12.4.7): requests go in with OUT, responses come out with IN.
     fn cmd_security(&mut self, t: Ps, u: &Upiu) {
-        self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+        let cdb = u.cdb();
+        let len = u32::from_be_bytes([cdb[6], cdb[7], cdb[8], cdb[9]]);
+        let f = self.fault;
+        self.rpmb.d = crate::rpmb::Defect {
+            mac_bad: f == DevFault::RpmbMacBad,
+            counter_stuck: f == DevFault::RpmbCounterStuck,
+            nonce_lost: f == DevFault::RpmbNonceLost,
+            accepts_bad_mac: f == DevFault::RpmbAcceptsBadMac,
+            accepts_stale_counter: f == DevFault::RpmbAcceptsStale,
+            no_address_check: f == DevFault::RpmbNoAddressCheck,
+            key_twice: f == DevFault::RpmbKeyTwice,
+            read_stale: f == DevFault::RpmbReadStale,
+        };
+        // the SECURITY PROTOCOL must be ECh (JEDEC UFS), the protocol specific field 0001h (RPMB region 0), the length a multiple of 512
+        if cdb[1] != 0xec || cdb[2] != 0 || cdb[3] != 1 || len % 512 != 0 {
+            self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+            return;
+        }
+        if cdb[0] == op::SECURITY_IN {
+            let mut d: Vec<u8> = self.rpmb.resp.iter().flat_map(|f| f.iter().copied()).collect();
+            d.truncate(len as usize);
+            self.data_in_resp(t, u, d);
+            return;
+        }
+        let total = len.min(u.edtl());
+        if !u.flag_w() || total == 0 {
+            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            return;
+        }
+        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, aborted: false, rpmb: true };
+        self.tasks.push(task);
+        let k = self.tasks.len() - 1;
+        self.issue_rtts(t, k);
     }
 
     // ---------------------------------------------------------------------------------------------------------------- task management (10.7.6, 10.9.8)

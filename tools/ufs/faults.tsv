@@ -93,6 +93,14 @@ dev	RstNoDetect	UFS-T1
 dev	RstGlitch	UFS-T2
 dev	ResetKeepsFlags	UFS-T8
 dev	NopSlow	UFS-T9
+dev	RpmbMacBad	UFS-R1
+dev	RpmbCounterStuck	UFS-R2
+dev	RpmbNonceLost	UFS-R3
+dev	RpmbAcceptsBadMac	UFS-R4
+dev	RpmbAcceptsStale	UFS-R5
+dev	RpmbNoAddressCheck	UFS-R6
+dev	RpmbKeyTwice	UFS-R7
+dev	RpmbReadStale	UFS-R8
 hci	HceSlow	HCI-X1
 hci	OcsWrong	HCI-X2
 hci	NoCnr	HCI-X3

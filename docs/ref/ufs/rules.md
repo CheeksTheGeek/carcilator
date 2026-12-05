@@ -75,6 +75,14 @@ Groups: U = UPIU framing; C = COMMAND UPIU; D = RESPONSE and DATA IN; W = write 
 | UFS-M2 | TmParams | UFS 10.7.6.1 e; Table 10.29 | UFS 3.1 | - | Input Parameter 1 holds the LUN and equals the LUN field, Input Parameter 3 holds the IID and equals the IID field |
 | UFS-M3 | TmService | UFS 10.7.6.1 d; Table 10.28; Table 10.32 | UFS 3.1 | - | QUERY TASK and QUERY TASK SET answer Function Succeeded when the task (task set) is present and Function Complete when not; a task management function on an unknown LUN answers Incorrect Logical Unit Number |
 | UFS-M4 | TmAbortWrite | UFS 10.7.7; 10.9.8.1 | UFS 3.1 | - | after ABORT TASK completes the aborted write sends no more READY TO TRANSFER UPIUs and no RESPONSE UPIU |
+| UFS-R1 | RpmbMac | UFS 12.4.3.2; 12.4.4.2 | UFS 3.1 | - | the MAC of an RPMB response is HMAC SHA-256 with the authentication key over bytes 228 - 511 of every frame of the message |
+| UFS-R2 | RpmbCounter | UFS 12.4.3.4 Table 12.7 (Write Counter); 12.4.3.7 | UFS 3.1 | - | the Write Counter of a response counts the successful authenticated data writes: it increments by one for each and by nothing else |
+| UFS-R3 | RpmbEcho | UFS 12.4.3.4 Table 12.7 (Nonce); 12.4.3.6 Table 12.9 | UFS 3.1 | - | a response carries the response message type of its request and copies the nonce of the request |
+| UFS-R4 | RpmbAuth | UFS 12.4.3.7 Table 12.11 (0002h) | UFS 3.1 | - | an authenticated write with a MAC that does not match fails with Authentication failure and changes nothing |
+| UFS-R5 | RpmbReplay | UFS 12.4.3.7 Table 12.11 (0003h) | UFS 3.1 | - | an authenticated write whose Write Counter differs from the device counter fails with Counter failure and changes nothing |
+| UFS-R6 | RpmbAddress | UFS 12.4.3.7 Table 12.11 (0004h) | UFS 3.1 | - | an RPMB request with an address (plus block count) beyond the region fails with Address failure |
+| UFS-R7 | RpmbKeyOnce | UFS 12.4.3.7 Table 12.11 (0007h, 0001h); 12.4.3.5 | UFS 3.1 | - | the authentication key can be programmed once: before it every result is 'key not yet programmed', a second programming request fails |
+| UFS-R8 | RpmbReadData | UFS 12.4.3.5 (authenticated data read) | UFS 3.1 | - | an authenticated data read returns the data last written to the addresses |
 | UFS-T1 | RstDetect | UFS 7.1.2 Table 7.1 (tRSTW) | UFS 3.1 | - | the device detects a RST_n pulse of 1 us or more and resets |
 | UFS-T2 | RstFilter | UFS 7.1.2 Table 7.1 (tRSTF) | UFS 3.1 | - | the device does not detect a RST_n pulse of 100 ns or less |
 | UFS-T3 | RstWidth | UFS 7.1.2 Table 7.1 (tRSTW) | UFS 3.1 | - | the host holds RST_n low at least 1 us when it intends a hardware reset |

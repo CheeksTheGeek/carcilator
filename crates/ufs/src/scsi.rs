@@ -182,6 +182,16 @@ pub fn report_luns(select: u8, alloc: u32) -> [u8; 12] {
     c[6..10].copy_from_slice(&alloc.to_be_bytes());
     c
 }
+/// SECURITY PROTOCOL IN / OUT for RPMB region 0 (Table 12.14, 12.15): protocol ECh, specific field 0001h.
+pub fn security(opcode: u8, len: u32) -> [u8; 12] {
+    let mut c = [0u8; 12];
+    c[0] = opcode;
+    c[1] = 0xec;
+    c[3] = 1;
+    c[6..10].copy_from_slice(&len.to_be_bytes());
+    c
+}
+
 pub fn sync_cache10() -> [u8; 10] {
     let mut c = [0u8; 10];
     c[0] = op::SYNC_CACHE10;

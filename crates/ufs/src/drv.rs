@@ -705,6 +705,39 @@ impl<E: HostEnv> Drv<E> {
     pub fn write_blocks(&mut self, lun: u8, lba: u32, data: &[u8]) -> Result<CmdResult, String> {
         self.scsi(lun, &scsi::write10(lba, (data.len() as u32 / BLOCK) as u16), Some(data), 0)
     }
+    /// SECURITY PROTOCOL OUT to the RPMB well known logical unit: one request message of `frames` data frames.
+    pub fn rpmb_out(&mut self, frames: &[crate::rpmb::Frame]) -> Result<CmdResult, String> {
+        let data: Vec<u8> = frames.iter().flat_map(|f| f.iter().copied()).collect();
+        self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_OUT, data.len() as u32), Some(&data), 0)
+    }
+
+    /// SECURITY PROTOCOL IN: the response message of `n` frames.
+    pub fn rpmb_in(&mut self, n: usize) -> Result<Vec<crate::rpmb::Frame>, String> {
+        let r = self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_IN, (n * crate::rpmb::FRAME) as u32), None, (n * crate::rpmb::FRAME) as u32)?;
+        if !r.good() {
+            return Err(format!("SECURITY PROTOCOL IN failed: status {:?}", r.status()));
+        }
+        Ok(r.data.chunks_exact(crate::rpmb::FRAME).map(|c| { let mut f = crate::rpmb::frame(); f.copy_from_slice(c); f }).collect())
+    }
+
+    /// A whole RPMB exchange: the request message, a result read request for the requests that need one, then the response message.
+    pub fn rpmb_call(&mut self, req: &[crate::rpmb::Frame], resp_frames: usize) -> Result<Vec<crate::rpmb::Frame>, String> {
+        let r = self.rpmb_out(req)?;
+        if !r.good() {
+            return Err(format!("SECURITY PROTOCOL OUT failed: status {:?}", r.status()));
+        }
+        let typ = crate::rpmb::get16(&req[0], crate::rpmb::OFF_TYPE);
+        if matches!(typ, crate::rpmb::req::KEY | crate::rpmb::req::WRITE) {
+            let mut f = crate::rpmb::frame();
+            crate::rpmb::set16(&mut f, crate::rpmb::OFF_TYPE, crate::rpmb::req::RESULT);
+            let r = self.rpmb_out(&[f])?;
+            if !r.good() {
+                return Err("result read request failed".into());
+            }
+        }
+        self.rpmb_in(resp_frames)
+    }
+
     pub fn tur(&mut self, lun: u8) -> Result<CmdResult, String> {
         self.scsi(lun, &scsi::tur(), None, 0)
     }

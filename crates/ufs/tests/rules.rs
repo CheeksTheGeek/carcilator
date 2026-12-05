@@ -112,6 +112,14 @@ pub fn rule_of_dev(f: M) -> Rule {
         M::RstGlitch => R::RstFilter,
         M::ResetKeepsFlags => R::ResetDefaults,
         M::NopSlow => R::NopResponse,
+        M::RpmbMacBad => R::RpmbMac,
+        M::RpmbCounterStuck => R::RpmbCounter,
+        M::RpmbNonceLost => R::RpmbEcho,
+        M::RpmbAcceptsBadMac => R::RpmbAuth,
+        M::RpmbAcceptsStale => R::RpmbReplay,
+        M::RpmbNoAddressCheck => R::RpmbAddress,
+        M::RpmbKeyTwice => R::RpmbKeyOnce,
+        M::RpmbReadStale => R::RpmbReadData,
     }
 }
 
@@ -147,6 +155,31 @@ fn a_correct_session_raises_nothing_for_20_seeds() {
         let r = go(D::None, M::None, H::None, seed);
         assert!(r.res.is_ok() && r.rules.is_empty(), "seed {seed}: {}", dump(&r));
     }
+}
+
+/// The same for one seed (the mutation run skips the `20_seeds` tests): every defect raises exactly its rule.
+#[test]
+fn every_defect_raises_exactly_its_rule() {
+    let mut bad = Vec::new();
+    for &f in D::ALL {
+        let run = go(f, M::None, H::None, 1);
+        if run.rules != vec![rule_of_drv(f)] {
+            bad.push(format!("{f:?}: {}", dump(&run)));
+        }
+    }
+    for &f in M::ALL {
+        let run = go(D::None, f, H::None, 1);
+        if run.rules != vec![rule_of_dev(f)] {
+            bad.push(format!("{f:?}: {}", dump(&run)));
+        }
+    }
+    for &f in H::ALL {
+        let run = go(D::None, M::None, f, 1);
+        if run.rules != vec![rule_of_hci(f)] {
+            bad.push(format!("{f:?}: {}", dump(&run)));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 #[test]

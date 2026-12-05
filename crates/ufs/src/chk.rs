@@ -8,6 +8,7 @@
 
 use crate::desc::*;
 use crate::dev::{WLUNS, WLUN_BOOT, WLUN_DEVICE, WLUN_REPORT, WLUN_RPMB};
+use crate::rpmb::{self, Frame};
 use crate::rules::Rule;
 use crate::scsi::{self, op, sk};
 use crate::upiu::{self, qf, qop, qr, tc, tmf, Upiu};
@@ -174,6 +175,17 @@ pub struct LinkChk {
     rails: BTreeMap<Rail, Ps>,
     pub power_mode: u8,
     aborted: BTreeSet<(u8, u8, u8)>,
+    rpmb: RpmbShadow,
+}
+
+/// What the monitor knows of the RPMB region from the messages that crossed the link.
+#[derive(Default)]
+struct RpmbShadow {
+    key: Option<[u8; 32]>,
+    counter: u32,
+    data: Vec<[u8; 256]>,
+    /// the request whose response the next SECURITY PROTOCOL IN must deliver: (request type, result, nonce, address, count)
+    want: Option<(u16, u16, [u8; 16], u16, u16)>,
 }
 
 fn key(u: &Upiu) -> (u8, u8, u8) {
@@ -206,6 +218,7 @@ impl LinkChk {
             rails: BTreeMap::new(),
             power_mode: pm::ACTIVE,
             aborted: BTreeSet::new(),
+            rpmb: RpmbShadow { data: vec![[0u8; 256]; rpmb::BLOCKS as usize], ..RpmbShadow::default() },
         };
         c.reset_shadow(true);
         c.arm_ua(Why::Power);
@@ -854,6 +867,8 @@ impl LinkChk {
                     self.rep.flag(t, Rule::ReportLuns, format!("REPORT LUNS data {} bytes, expected {}", d.len(), exp.len()));
                 }
             }
+            op::SECURITY_OUT if lun == WLUN_RPMB && status == upiu::ST_GOOD => self.rpmb_request(t, r),
+            op::SECURITY_IN if lun == WLUN_RPMB && status == upiu::ST_GOOD => self.rpmb_response(t, r),
             op::START_STOP_UNIT if lun == WLUN_DEVICE => {
                 let pc = cdb[4] >> 4;
                 let immed = cdb[1] & 1 != 0;
@@ -877,6 +892,126 @@ impl LinkChk {
             }
             _ => {}
         }
+    }
+
+    fn frames_of(buf: &[u8]) -> Vec<Frame> {
+        buf.chunks_exact(rpmb::FRAME).map(|c| { let mut f = rpmb::frame(); f.copy_from_slice(c); f }).collect()
+    }
+
+    /// A request message (SECURITY PROTOCOL OUT): work out the result the specification requires and update the shadow region.
+    fn rpmb_request(&mut self, _t: Ps, r: &Req) {
+        let mut buf = vec![0u8; r.u.edtl() as usize];
+        for (o, d) in &r.sent {
+            let o = *o as usize;
+            if o + d.len() <= buf.len() {
+                buf[o..o + d.len()].copy_from_slice(d);
+            }
+        }
+        let frames = Self::frames_of(&buf);
+        let Some(f0) = frames.first() else { return };
+        let typ = rpmb::get16(f0, rpmb::OFF_TYPE);
+        let mut nonce = [0u8; 16];
+        nonce.copy_from_slice(&f0[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16]);
+        let (addr, n) = (rpmb::get16(f0, rpmb::OFF_ADDR), rpmb::get16(f0, rpmb::OFF_COUNT));
+        let sh = &mut self.rpmb;
+        match typ {
+            rpmb::req::KEY => {
+                let res = if sh.key.is_none() {
+                    let mut k = [0u8; 32];
+                    k.copy_from_slice(&f0[rpmb::OFF_MAC..rpmb::OFF_MAC + 32]);
+                    sh.key = Some(k);
+                    rpmb::res::OK
+                } else {
+                    rpmb::res::GENERAL
+                };
+                sh.want = Some((typ, res, nonce, addr, n));
+            }
+            rpmb::req::COUNTER => sh.want = Some((typ, if sh.key.is_none() { rpmb::res::NO_KEY } else { rpmb::res::OK }, nonce, addr, n)),
+            rpmb::req::WRITE => {
+                let res = match sh.key {
+                    None => rpmb::res::NO_KEY,
+                    Some(k) => {
+                        if n == 0 || frames.len() != n as usize {
+                            rpmb::res::GENERAL
+                        } else if rpmb::mac(&k, &frames)[..] != frames[frames.len() - 1][rpmb::OFF_MAC..rpmb::OFF_MAC + 32] {
+                            rpmb::res::AUTH
+                        } else if rpmb::get32(f0, rpmb::OFF_COUNTER) != sh.counter {
+                            rpmb::res::COUNTER
+                        } else if u32::from(addr) + u32::from(n) > u32::from(rpmb::BLOCKS) {
+                            rpmb::res::ADDRESS
+                        } else {
+                            rpmb::res::OK
+                        }
+                    }
+                };
+                if res == rpmb::res::OK {
+                    for (i, f) in frames.iter().enumerate() {
+                        sh.data[addr as usize + i].copy_from_slice(&f[rpmb::OFF_DATA..rpmb::OFF_DATA + 256]);
+                    }
+                    sh.counter = sh.counter.wrapping_add(1);
+                }
+                sh.want = Some((typ, res, nonce, addr, n));
+            }
+            rpmb::req::READ => {
+                let n = n.max(1);
+                let res = if sh.key.is_none() { rpmb::res::NO_KEY } else if u32::from(addr) + u32::from(n) <= u32::from(rpmb::BLOCKS) { rpmb::res::OK } else { rpmb::res::ADDRESS };
+                sh.want = Some((typ, res, nonce, addr, n));
+            }
+            _ => {}
+        }
+    }
+
+    /// A response message (SECURITY PROTOCOL IN): compare it with what the last request requires.
+    fn rpmb_response(&mut self, t: Ps, r: &Req) {
+        let frames = Self::frames_of(&r.data_in);
+        let (Some((typ, res, nonce, addr, n)), Some(last)) = (self.rpmb.want, frames.last()) else { return };
+        let f0 = &frames[0];
+        let rtype = rpmb::get16(f0, rpmb::OFF_TYPE);
+        let want_type = match typ {
+            rpmb::req::KEY => 0x0100,
+            rpmb::req::COUNTER => 0x0200,
+            rpmb::req::WRITE => 0x0300,
+            _ => 0x0400,
+        };
+        let has_nonce = matches!(typ, rpmb::req::COUNTER | rpmb::req::READ);
+        if rtype != want_type || (has_nonce && f0[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16] != nonce) {
+            self.rep.flag(t, Rule::RpmbEcho, format!("response type {rtype:04x} (expected {want_type:04x}) or nonce differs"));
+        }
+        let got = rpmb::get16(f0, rpmb::OFF_RESULT) & 0x7f;
+        if got != res {
+            let rule = match res {
+                rpmb::res::AUTH => Rule::RpmbAuth,
+                rpmb::res::COUNTER => Rule::RpmbReplay,
+                rpmb::res::ADDRESS => Rule::RpmbAddress,
+                _ => Rule::RpmbKeyOnce,
+            };
+            self.rep.flag(t, rule, format!("RPMB result {got:04x}, expected {res:04x} for request {typ:04x}"));
+            // follow the device so that one defect is reported once: an accepted write is adopted
+            if got == rpmb::res::OK && typ == rpmb::req::WRITE {
+                self.rpmb.counter = self.rpmb.counter.wrapping_add(1);
+            }
+            return;
+        }
+        // Write Counter
+        if typ != rpmb::req::KEY && typ != 0 && rpmb::get32(f0, rpmb::OFF_COUNTER) != self.rpmb.counter {
+            self.rep.flag(t, Rule::RpmbCounter, format!("Write Counter {}, expected {}", rpmb::get32(f0, rpmb::OFF_COUNTER), self.rpmb.counter));
+        }
+        // MAC
+        if let Some(k) = self.rpmb.key {
+            if typ != rpmb::req::KEY && rpmb::mac(&k, &frames)[..] != last[rpmb::OFF_MAC..rpmb::OFF_MAC + 32] {
+                self.rep.flag(t, Rule::RpmbMac, "MAC of the response differs".into());
+            }
+        }
+        // data
+        if typ == rpmb::req::READ && res == rpmb::res::OK {
+            for (i, f) in frames.iter().enumerate() {
+                if f[rpmb::OFF_DATA..rpmb::OFF_DATA + 256] != self.rpmb.data[addr as usize + i][..] {
+                    self.rep.flag(t, Rule::RpmbReadData, format!("RPMB data of block {} differs from the last write", addr as usize + i));
+                    break;
+                }
+            }
+        }
+        let _ = n;
     }
 
     fn wlun_allowed(lun: u8) -> Option<&'static [u8]> {

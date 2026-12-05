@@ -78,7 +78,7 @@ selected() {
 # judge one run: prints "match" or "MISMATCH (...)"
 judge() {
   local log=$1 expect=$2 need=$3 rules pass fail wd res v k ids
-  rules=$(grep '^UFS VIOLATION' "$log" | awk '{print $4}' | sort -u | tr '\n' ' ' | sed 's/ $//')
+  rules=$(grep '^UFS VIOLATION \[' "$log" | awk '{print $4}' | sort -u | tr '\n' ' ' | sed 's/ $//')
   pass=$(grep -c '^UFS E2E PASS' "$log"); fail=$(grep -c '^UFS E2E FAIL' "$log"); wd=$(grep -c '^UFS E2E WATCHDOG' "$log")
   case "$expect" in
     PASS)

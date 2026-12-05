@@ -259,6 +259,67 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
             want(r.good(), "TUR on LU0 after the reset of LU1")?;
         }
     }
+    // ---- RPMB (clause 12.4): key programming, counter, authenticated write / read and the failure results
+    if !o.min {
+        use crate::rpmb::{self, req, res};
+        let r = d.scsi(crate::dev::WLUN_RPMB, &scsi::request_sense(18), None, 18)?;
+        want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN C4 with UAC")?;
+        let mut key = [0u8; 32];
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = (o.seed as u8).wrapping_mul(7).wrapping_add(i as u8 * 3 + 1);
+        }
+        let mk = |typ: u16, nonce: u8| {
+            let mut f = rpmb::frame();
+            rpmb::set16(&mut f, rpmb::OFF_TYPE, typ);
+            for (i, b) in f[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16].iter_mut().enumerate() {
+                *b = nonce.wrapping_add(i as u8);
+            }
+            f
+        };
+        let result = |f: &rpmb::Frame| rpmb::get16(f, rpmb::OFF_RESULT) & 0x7f;
+        // before the key is programmed every result is 0007h
+        let rsp = d.rpmb_call(&[mk(req::COUNTER, 1)], 1)?;
+        want(result(&rsp[0]) == res::NO_KEY, "RPMB counter read before the key is programmed")?;
+        let mut kf = mk(req::KEY, 2);
+        kf[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&key);
+        let rsp = d.rpmb_call(&[kf], 1)?;
+        want(rpmb::get16(&rsp[0], rpmb::OFF_TYPE) == 0x0100 && result(&rsp[0]) == res::OK, "RPMB key programming")?;
+        let rsp = d.rpmb_call(&[mk(req::COUNTER, 3)], 1)?;
+        want(result(&rsp[0]) == res::OK && rpmb::get32(&rsp[0], rpmb::OFF_COUNTER) == 0, "RPMB write counter read")?;
+        let write = |addr: u16, counter: u32, fill: u8, good_mac: bool| {
+            let mut f = mk(req::WRITE, 0);
+            rpmb::set16(&mut f, rpmb::OFF_ADDR, addr);
+            rpmb::set16(&mut f, rpmb::OFF_COUNT, 1);
+            rpmb::set32(&mut f, rpmb::OFF_COUNTER, counter);
+            f[rpmb::OFF_DATA..rpmb::OFF_DATA + 256].fill(fill);
+            let mut m = rpmb::mac(&key, &[f]);
+            if !good_mac {
+                m[5] ^= 0x10;
+            }
+            f[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&m);
+            f
+        };
+        let fill = (o.seed as u8) | 0x11;
+        let rsp = d.rpmb_call(&[write(3, 0, fill, true)], 1)?;
+        want(result(&rsp[0]) == res::OK && rpmb::get32(&rsp[0], rpmb::OFF_COUNTER) == 1, "RPMB authenticated write")?;
+        let mut rq = mk(req::READ, 9);
+        rpmb::set16(&mut rq, rpmb::OFF_ADDR, 3);
+        rpmb::set16(&mut rq, rpmb::OFF_COUNT, 1);
+        let rsp = d.rpmb_call(&[rq], 1)?;
+        want(result(&rsp[0]) == res::OK && rsp[0][rpmb::OFF_DATA..rpmb::OFF_DATA + 256].iter().all(|&b| b == fill), "RPMB authenticated read")?;
+        let rsp = d.rpmb_call(&[write(4, 1, 0x77, false)], 1)?;
+        want(result(&rsp[0]) == res::AUTH, "RPMB write with a wrong MAC")?;
+        let rsp = d.rpmb_call(&[write(4, 0, 0x77, true)], 1)?;
+        want(result(&rsp[0]) == res::COUNTER, "RPMB write with a stale write counter")?;
+        let rsp = d.rpmb_call(&[write(16, 1, 0x77, true)], 1)?;
+        want(result(&rsp[0]) == res::ADDRESS, "RPMB write beyond the region")?;
+        let mut kf = mk(req::KEY, 2);
+        kf[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&[9u8; 32]);
+        let rsp = d.rpmb_call(&[kf], 1)?;
+        want(result(&rsp[0]) == res::GENERAL, "second RPMB key programming")?;
+        let rsp = d.rpmb_call(&[mk(req::COUNTER, 5)], 1)?;
+        want(result(&rsp[0]) == res::OK && rpmb::get32(&rsp[0], rpmb::OFF_COUNTER) == 1, "RPMB write counter after the failed requests")?;
+    }
     // ---- power modes
     if o.power && !o.min {
         let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(2, false, false), None, 0)?;

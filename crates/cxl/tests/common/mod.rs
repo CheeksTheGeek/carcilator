@@ -26,6 +26,8 @@ pub mod tlneg;
 
 pub mod hdmneg;
 pub mod swneg;
+pub mod swcases;
+pub mod mfdcases;
 pub mod swbench;
 pub mod dllneg;
 pub mod retryneg;

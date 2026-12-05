@@ -916,11 +916,11 @@ impl SwCfgChecker {
             self.r.chk(Rule::AcsViolation, a == b, || format!("{}: ACS Violation answered with {b:?}, the Completer Abort rule prescribes {a:?}", what()));
             return;
         }
-        let (io, msg, rid) = t.map_or((false, false, 0), |t| (t.kind == ReqKind::Io, t.kind == ReqKind::Msg, t.rid));
+        let (io, msg) = t.map_or((false, false), |t| (t.kind == ReqKind::Io, t.kind == ReqKind::Msg));
         // a violation the prescription does not have: the control whose test fired is the one enabled (Source Validation, Translation Blocking, I/O Request Blocking, the Memory Target Access blocks, Egress Control)
         let mut gov = if matches!(did, UpDid::Viol(_)) && !matches!(want, UpDid::Viol(_)) && gov != Rule::AcsDirectTrans { swref::spurious_violation(&self.dsp[ingress], io, msg).unwrap_or(gov) } else { gov };
-        // a request the switch rejected although Alt BME lets it pass: the alternate gate is the rule that failed
-        if matches!(did, UpDid::Ur(_)) && !matches!(want, UpDid::Ur(_)) && t.is_some() && !msg && self.dsp[ingress].alt_gate(rid) {
+        // a request the switch rejected although the prescription lets it pass, with the alternate decoders enabled: Alt BME is the rule that failed (a plain Bus Master Enable fault never rejects)
+        if matches!(did, UpDid::Ur(_)) && !matches!(want, UpDid::Ur(_)) && t.is_some() && !msg && self.dsp[ingress].alt_enabled() {
             gov = Rule::SwAltBme;
         }
         self.r.chk(gov, want == did, || format!("{}: prescribed {want:?}, the switch did {did:?}", what()));

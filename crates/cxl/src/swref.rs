@@ -121,6 +121,9 @@ impl RefAer {
     pub fn log(&mut self, posted: bool, header: [u32; 4]) {
         let (acs, anf) = (1u32 << 21, 1u32 << 13);
         let nonfatal = self.sev & acs == 0;
+        // the logging decides these registers from now on, even when it leaves them unchanged (a mask that stops it, a pending error)
+        self.prov[0] = Prov::Log;
+        self.prov[6] = Prov::Log;
         if !posted && nonfatal {
             self.ces |= anf;
             self.prov[3] = Prov::Log;
@@ -131,11 +134,9 @@ impl RefAer {
         // the First Error Pointer is valid while the status bit it points to is set
         let pending = self.ues >> self.fep & 1 != 0;
         self.ues |= acs;
-        self.prov[0] = Prov::Log;
         if self.uem & acs == 0 && !pending {
             self.fep = 21;
             self.hdr = header;
-            self.prov[6] = Prov::Log;
         }
     }
 }
@@ -560,6 +561,11 @@ impl RefPort {
         if off == acs::OFF && self.acs_cap == 0 { !0x000F_0000 } else { u32::MAX }
     }
 
+    /// The alternate decoders of the port are enabled (Alt Memory and ID Space Enable).
+    pub fn alt_enabled(&self) -> bool {
+        self.alt_en()
+    }
+
     /// The Upstream direction of this port decodes `bus` as a requester inside the Alternate Bus range, so Alt BME decides Bus Master Enable (8.1.5.2).
     pub fn alt_gate(&self, rid: u16) -> bool {
         self.alt_bus_hit((rid >> 8) as u8)
@@ -624,7 +630,7 @@ pub fn want_io_down(usp: &RefPort, dsp: &[RefPort], addr: u32) -> (IoRoute, Rule
     let uc = usp.io_claim_f(a, skip("CXL-SW9", 0));
     let miss = || {
         let blocked = uc == IoClaim::IsaBlocked || dsp.iter().any(|d| d.io_claim(a) == IoClaim::IsaBlocked);
-        let vga_gated = dsp.iter().chain(std::iter::once(usp)).any(|d| d.vga() && swcfg::vga_io_addr(a, d.vga16()));
+        let vga_gated = dsp.iter().chain(std::iter::once(usp)).any(|d| d.vga() && swcfg::vga_io_addr(a, false));
         (IoRoute::Ur, if blocked { Rule::SwIsaRoute } else if vga_gated { Rule::SwVgaRoute } else { Rule::SwIoMiss })
     };
     if !uc.claims() {
@@ -634,7 +640,9 @@ pub fn want_io_down(usp: &RefPort, dsp: &[RefPort], addr: u32) -> (IoRoute, Rule
         let dc = d.io_claim_f(a, skip("CXL-SW9", 1));
         if dc.claims() {
             let vga = uc == IoClaim::Vga || dc == IoClaim::Vga;
-            return (IoRoute::Down(i), if vga { Rule::SwVgaRoute } else { Rule::SwIoRoute });
+            // with ISA Enable set on a port of the path the rule of the ISA decode decides which addresses of its window are forwarded
+            let isa = (uc == IoClaim::Window && usp.isa()) || (dc == IoClaim::Window && d.isa());
+            return (IoRoute::Down(i), if vga { Rule::SwVgaRoute } else if isa { Rule::SwIsaRoute } else { Rule::SwIoRoute });
         }
     }
     miss()

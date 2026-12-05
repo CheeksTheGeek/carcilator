@@ -122,6 +122,10 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 | CXL-SW4 | SwCfgRoute | 2.0 | - | - | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 |
 | CXL-SW5 | SwMemRoute | 2.0 | - | - | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 |
 | CXL-SW6 | SwMemMiss | 2.0 | - | - | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 |
+| CXL-SW13 | SwAltMem | 2.0 | - | - | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 | 8.1.5.2 |
+| CXL-SW14 | SwAltBus | 2.0 | - | - | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 | 8.1.5.3 |
+| CXL-SW15 | SwAltBme | 4.0 | - | - | - | - | - | - | 8.1.5.2 |
+| CXL-SW16 | SwAltRegs | 2.0 | - | - | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 | 8.1.5.5 |
 | CXL-GP1 | GpfFormat | 2.0 | - | - | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 | 3.1.2 |
 | CXL-GP2 | GpfBarrier | 2.0 | - | - | 9.8.1 | 9.8.1 | - | - | 9.8.1 |
 | CXL-GP3 | GpfResponds | 3.0 | - | - | - | 9.8.2 | 9.8.2 | 9.8.2 | 9.8.2 |
@@ -214,11 +218,11 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 
 * 1.0: 45 rules
 * 1.1: 1 rules (CXL-AM3)
-* 2.0: 55 rules
+* 2.0: 58 rules
 * 3.0: 75 rules
 * 3.1: 12 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-XF17, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)
-* 4.0: 11 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-XF14, CXL-XF15, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11, CXL-DV10)
+* 4.0: 12 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-XF14, CXL-XF15, CXL-SW15, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11, CXL-DV10)
 
 ## PCIe-sourced rules
 
@@ -237,7 +241,7 @@ semantics (7.5.3.x of 2.0); 4.0 is the first revision whose own text carries the
 | CXL-SW11 | SwBme | 2.0 | - | 7.5.1.1 | 7.5.1.1 | 7.5.1.1.3 | 7.5.1.1.3 | 7.5.1.1.3 |
 | CXL-SW12 | SwUpRoute | 4.0 | - | - | - | 7.5.1.3.8 | 7.5.1.3.8 | 7.5.1.3.8 |
 | CXL-AC1 | AcsSrcVal | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
-| CXL-AC2 | AcsTransBlock | 2.0 | - | 6.12 | 6.12 | 6.12 | 6.12 | 6.12 |
+| CXL-AC2 | AcsTransBlock | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
 | CXL-AC3 | AcsReqRedirect | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
 | CXL-AC4 | AcsCplRedirect | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
 | CXL-AC5 | AcsUpFwd | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
@@ -245,3 +249,22 @@ semantics (7.5.3.x of 2.0); 4.0 is the first revision whose own text carries the
 | CXL-AC7 | AcsDirectTrans | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
 | CXL-AC8 | AcsRegs | 2.0 | - | 7.16.2 | 7.16.2 | 7.7.7.2 | 7.7.8.2 | 7.7.11.2 |
 | CXL-AC9 | AcsViolation | 2.0 | - | 6.12.4 | 6.12.4 | 6.12.4 | 6.12.5 | 6.12.5 |
+| CXL-SW17 | SwIsaRoute | 4.0 | - | - | - | 7.5.1.3.13 | 7.5.1.3.13 | 7.5.1.3.13 |
+| CXL-SW18 | SwVgaRoute | 4.0 | - | - | - | 7.5.1.3.13 | 7.5.1.3.13 | 7.5.1.3.13 |
+| CXL-AC10 | AcsIoBlock | 5.0 | - | - | - | - | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC11 | AcsDspMta | 5.0 | - | - | - | - | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC12 | AcsUspMta | 5.0 | - | - | - | - | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC13 | AcsUnclaimed | 5.0 | - | - | - | - | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC14 | AcsMsgSrcVal | 4.0 | - | - | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC15 | AcsMfdReq | 2.0 | - | 6.12.1.2 | 6.12.1.2 | 6.12.1.2 | 6.12.1.2 | 6.12.1.2 |
+| CXL-AC16 | AcsMfdCpl | 4.0 | - | - | - | 6.12.1.2 | 6.12.1.2 | 6.12.1.2 |
+| CXL-AC17 | AcsMfdRegs | 2.0 | - | 6.12.1.2 | 6.12.1.2 | 6.12.1.2 | 6.12.1.2 | 6.12.1.2 |
+| CXL-AC18 | AcsSingleFn | 2.0 | - | 6.12.1.3 | 6.12.1.3 | 6.12.1.3 | 6.12.1.3 | 6.12.1.3 |
+| CXL-AC19 | AerStatus | 2.0 | - | 6.12.4 | 6.12.4 | 6.12.4 | 6.12.5 | 6.12.5 |
+| CXL-AC20 | AerHeader | 3.0 | - | - | 6.2.4.3 | 6.2.4.3 | 6.2.4.3 | 6.2.4.3 |
+| CXL-AC21 | AerRegs | 3.0 | - | - | 7.10.3 | 7.8.4.3 | 7.8.4.3 | 7.8.4.3 |
+
+Notes on the anchors of the Downstream Port ACS rules (each row above is the clause of the control's own paragraph, 6.12.1.1, in the revision that first has it):
+
+* CXL-AC2: anchor "ACS Translation Blocking: must be implemented" opens the control's own bullet of 6.12.1.1 (2.0 on); the sentence that gives the error precedence over Upstream Forwarding and the P2P controls ("This error must take precedence") first appears in 3.0 and the test of the Address Type field is worded that way from 5.0; the rule's precedence part therefore holds from 3.0.
+* CXL-AC7: anchor "When ACS Direct Translated P2P is enabled in a Downstream Port" is the first sentence of the control's own bullet (2.0 on, wording unchanged to 6.0); the phrase "must be routed normally" ends the Completion Redirect bullet as well and is not used.

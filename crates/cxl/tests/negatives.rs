@@ -275,6 +275,21 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::AcsDirectTrans
         | Rule::AcsRegs
         | Rule::AcsViolation => swneg::sw_neg(rule),
+        Rule::SwAltMem
+        | Rule::SwAltBus
+        | Rule::SwAltBme
+        | Rule::SwAltRegs
+        | Rule::SwIsaRoute
+        | Rule::SwVgaRoute
+        | Rule::AcsIoBlock
+        | Rule::AcsDspMta
+        | Rule::AcsUspMta
+        | Rule::AcsUnclaimed
+        | Rule::AcsMsgSrcVal
+        | Rule::AerStatus
+        | Rule::AerHeader
+        | Rule::AerRegs => swcases::sw_neg2(rule),
+        Rule::AcsMfdReq | Rule::AcsMfdCpl | Rule::AcsMfdRegs | Rule::AcsSingleFn => mfdcases::mfd_neg(rule),
         Rule::D2hReqOpcode
         | Rule::D2hRspOpcode
         | Rule::H2dReqOpcode

@@ -876,13 +876,21 @@ pub struct Driver<'a> {
     fired: bool,
     pub rca: u32,
     rng: Option<crate::seed::Rng>,
+    /// SDCLK Frequency Select of the identification phase (1: the same rate throughout; 32 gives 390 kHz from a 25 MHz base clock, below the 400 kHz limit).
+    id_n: u32,
 }
 
 const US: Ps = 1_000_000;
 
 impl<'a> Driver<'a> {
     pub fn new(r: &'a mut dyn RegIf, f: HFault) -> Driver<'a> {
-        Driver { r, errs: Vec::new(), f, fired: false, rca: 0, rng: None }
+        Driver { r, errs: Vec::new(), f, fired: false, rca: 0, rng: None, id_n: 1 }
+    }
+
+    /// Identify the card at SDCLK Frequency Select `n` (a real controller: the SD clock stays at or below 400 kHz until the card is identified, PD 4.2.1), then switch to the transfer rate.
+    pub fn with_id_clock(mut self, n: u32) -> Driver<'a> {
+        self.id_n = n.max(1);
+        self
     }
 
     /// Pace the driver from `seed` (0: the fixed polling).
@@ -973,17 +981,18 @@ impl<'a> Driver<'a> {
             self.check(ok, "software reset never completed");
         }
         self.r.wr(POWER, 1, 0x0f);
-        self.r.wr(CLOCK, 2, 0x0101);
+        self.r.wr(CLOCK, 2, self.id_n << 8 | 0x01);
         if self.fault(HFault::ClockEarly) {
-            self.r.wr(CLOCK, 2, 0x0105);
+            self.r.wr(CLOCK, 2, self.id_n << 8 | 0x05);
         } else {
             {
             let ok = self.poll(CLOCK, 2, 2, 2, 1000);
             self.check(ok, "internal clock never stable");
         }
-            self.r.wr(CLOCK, 2, 0x0105);
+            self.r.wr(CLOCK, 2, self.id_n << 8 | 0x05);
         }
-        self.r.wait(5 * US);
+        // at least 74 clocks before the first command (PD 4.2.1): 1 ms is 390 clocks at 400 kHz
+        self.r.wait(if self.id_n > 1 { 1000 * US } else { 5 * US });
         self.r.wr(NINT_EN, 4, 0xffff_ffff);
         self.r.wr(NINT_SIG, 4, 0);
         // initialisation of the card through the command path
@@ -1002,6 +1011,12 @@ impl<'a> Driver<'a> {
         self.cmd(2, 0, 1, 0);
         let r = self.cmd(3, 0, 2, 0);
         self.rca = r >> 16;
+        if self.id_n > 1 {
+            // the card is identified: stop the SD clock, change the divider to the transfer rate, start it again (SDHC 3.00 3.2.1)
+            self.r.wr(CLOCK, 2, 0x0101);
+            self.r.wr(CLOCK, 2, 0x0105);
+            self.r.wait(10 * US);
+        }
         self.cmd(7, self.rca << 16, 3, 0);
         self.wait_nint(N_XFER_DONE, 2000);
         self.cmd(16, 512, 2, 0);

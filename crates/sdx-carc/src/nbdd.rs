@@ -108,7 +108,7 @@ impl Foreign for NbddBridge {
         let program = init.plusarg("NBDD_PROGRAM=").map(str::to_string).unwrap_or_else(|| "pio".into());
         std::thread::spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut d = Driver::new(&mut regs, sdx::fault::HFault::None).with_seed(seed);
+                let mut d = Driver::new(&mut regs, sdx::fault::HFault::None).with_seed(seed).with_id_clock(32);
                 match program.as_str() {
                     "pio" => d.run_pio(),
                     p => vec![format!("unknown +NBDD_PROGRAM={p}")],

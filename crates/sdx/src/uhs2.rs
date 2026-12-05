@@ -470,6 +470,11 @@ pub struct Uhs2Host {
 
 impl Uhs2Host {
     pub fn new(fault: UFault) -> Uhs2Host {
+        Uhs2Host::seeded(fault, 0)
+    }
+
+    /// A host whose waits between packets (and the later EIDL) are drawn from `seed` (0: the fixed script); see `crate::seed`.
+    pub fn seeded(fault: UFault, seed: u64) -> Uhs2Host {
         let mut h = Uhs2Host {
             fault,
             acts: VecDeque::new(),
@@ -484,25 +489,27 @@ impl Uhs2Host {
             active: false,
             fcrdy_seen: false,
         };
-        h.script();
+        h.script(seed);
         h
     }
 
     /// The scenario: power-up EIDL, wakeup, ENUMERATE, CFG_REG read and write, a write burst, a read burst, GO_DORMANT_STATE, EIDL, wakeup again,
     /// a CFG_REG read after the wakeup.
-    fn script(&mut self) {
+    fn script(&mut self, seed: u64) {
         let f = self.fault;
+        let mut rng = crate::seed::Rng::new(seed);
+        let mut jit = move |n: u32| if seed == 0 { n } else { n + rng.below(30) as u32 };
         let a = &mut self.acts;
         a.push_back(Act::Eidl(100_000_000_000 + 200_000_000));
         a.push_back(Act::Wake);
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         // Device Initialization (Figure 3-11): DEVICE_INIT in the Config state, then Enumeration
         let mut init_cmd = ccmd(0, 0, true, 1, CMD_DEVICE_INIT, &[0, 0, 0, 0]);
         if f == UFault::PlenWrong {
             init_cmd = ccmd(0, 0, true, 0, CMD_DEVICE_INIT, &[]);
         }
         a.push_back(Act::Frame(init_cmd, false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         let mut enumerate = ccmd(0, 0, true, 1, CMD_ENUMERATE, &[1, 15, 0, 0]);
         if f == UFault::P2pEnumerate {
             enumerate = ccmd(1, 0, true, 1, CMD_ENUMERATE, &[1, 15, 0, 0]);
@@ -511,69 +518,69 @@ impl Uhs2Host {
             enumerate[0] = (enumerate[0] & !0x70) | 4 << 4;
         }
         a.push_back(Act::Frame(enumerate, false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         // CFG_REG capabilities read: 8 bytes
         let mut rd = ccmd(1, 0, false, 2, CFG_BASE, &[]);
         if f == UFault::Broadcast {
             rd = dcmd(0, 0, false, 0, 1);
         }
         a.push_back(Act::Frame(rd.clone(), false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         // a write to the Generic Capabilities register (RO): RES with NACK = 0, the value is unchanged (read again)
         a.push_back(Act::Frame(ccmd(1, 0, true, 2, CFG_BASE, &[0xff; 8]), false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         a.push_back(Act::Frame(rd, false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         // CFG_REG settings write: 8 bytes
         let mut wr = ccmd(1, 0, true, 2, 0x008, &[1, 2, 3, 4, 5, 6, 7, 8]);
         if f == UFault::CcmdLenMismatch {
             wr = ccmd(1, 0, true, 1, 0x008, &[1, 2, 3, 4, 5, 6, 7, 8]);
         }
         a.push_back(Act::Frame(wr, false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         // Config Completion = 1 (bit 63 of the Generic Settings register): Config -> Active; a DEVICE_INIT now is an illegal command (NACK)
         a.push_back(Act::Frame(ccmd(1, 0, true, 2, 0x008, &[0, 0, 0, 0, 0x80, 0, 0, 0]), false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         a.push_back(Act::Frame(ccmd(0, 0, true, 1, CMD_DEVICE_INIT, &[0, 0, 0, 0]), false));
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         if f == UFault::BadCrc {
             a.push_back(Act::Frame(ccmd(1, 0, false, 1, CFG_BASE, &[]), true));
-            a.push_back(Act::Wait(40));
+            a.push_back(Act::Wait(jit(40)));
         }
         if f == UFault::FramingInside {
             let mut v = frame(&ccmd(1, 0, false, 1, CFG_BASE, &[]), false);
             v.insert(3, Sym::LIDL);
             a.push_back(Act::Syms(v));
-            a.push_back(Act::Wait(40));
+            a.push_back(Act::Wait(jit(40)));
         }
         // write burst: DCMD, wait for the device's FCRDY, DATA x 2
         a.push_back(Act::Frame(dcmd(1, 0, true, 0x100, 2), false));
         if f == UFault::DataBeforeFcrdy {
             a.push_back(Act::Frame(data_pkt(1, 0, &[0x5a; BLOCK]), false));
         }
-        a.push_back(Act::Wait(60));
+        a.push_back(Act::Wait(jit(60)));
         a.push_back(Act::Frame(data_pkt(1, 0, &[0x11; BLOCK]), false));
         a.push_back(Act::Frame(data_pkt(1, 0, &[0x22; BLOCK]), false));
-        a.push_back(Act::Wait(60));
+        a.push_back(Act::Wait(jit(60)));
         // read burst: DCMD, the device's FCREQ, our FCRDY, the device's DATA and STAT
         a.push_back(Act::Frame(dcmd(1, 0, false, 0x200, 2), false));
-        a.push_back(Act::Wait(60));
+        a.push_back(Act::Wait(jit(60)));
         a.push_back(Act::Frame(msg(1, 0, 0, IDX_FCRDY, 0), false));
         a.push_back(Act::Frame(msg(1, 0, 0, IDX_FCRDY, 0), false));
-        a.push_back(Act::Wait(400));
+        a.push_back(Act::Wait(jit(400)));
         // a command the device does not know: RES (NACK = 1)
         a.push_back(Act::Frame(ccmd(1, 0, true, 1, 0x2F0, &[0, 0, 0, 0]), false));
-        a.push_back(Act::Wait(60));
+        a.push_back(Act::Wait(jit(60)));
         // dormant: GO_DORMANT_STATE (HBR = 0), EIDL, wakeup, CFG_REG read
         a.push_back(Act::Frame(ccmd(1, 0, true, 1, CMD_GO_DORMANT, &[0, 0, 0, 0]), false));
-        a.push_back(Act::Wait(60));
+        a.push_back(Act::Wait(jit(60)));
         a.push_back(Act::Syms(vec![Sym::STBH]));
         let eidl = if f == UFault::EidlShort { 150_000_000 } else { 200_000_000 };
         a.push_back(Act::Eidl(eidl));
         a.push_back(Act::Wake);
-        a.push_back(Act::Wait(40));
+        a.push_back(Act::Wait(jit(40)));
         a.push_back(Act::Frame(ccmd(1, 0, false, 2, CFG_BASE, &[]), false));
-        a.push_back(Act::Wait(80));
+        a.push_back(Act::Wait(jit(80)));
     }
 
     pub fn eval(&mut self, t: Ps, rx: Sym) -> Sym {
@@ -653,8 +660,13 @@ impl Uhs2Host {
 }
 
 /// The synchronous bench: host and device stepped one symbol slot at a time (time jumps skip the long idle times).
-pub fn bench(host_fault: UFault, dev_fault: UFault, mut on_slot: impl FnMut(Ps, Sym, Sym)) -> (Vec<String>, Ps) {
-    let mut h = Uhs2Host::new(host_fault);
+pub fn bench(host_fault: UFault, dev_fault: UFault, on_slot: impl FnMut(Ps, Sym, Sym)) -> (Vec<String>, Ps) {
+    bench_seeded(host_fault, dev_fault, 0, on_slot)
+}
+
+/// [`bench`] with a seeded host script.
+pub fn bench_seeded(host_fault: UFault, dev_fault: UFault, seed: u64, mut on_slot: impl FnMut(Ps, Sym, Sym)) -> (Vec<String>, Ps) {
+    let mut h = Uhs2Host::seeded(host_fault, seed);
     let mut d = Uhs2Dev::new(dev_fault);
     let (mut hs, mut ds) = (Sym::EIDL, Sym::EIDL);
     let mut t: Ps = 0;

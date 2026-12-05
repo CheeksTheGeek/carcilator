@@ -8,16 +8,19 @@ Spec text (greppable, blank lines removed): /mnt/bulk/carc-scratch-models/hdmi2/
 
 Baseline before this lane: `cargo test --release -p hdmi` = 76 tests pass, 81 link/EDID/DDC/CEC rules, 161 mutants (159 killed, 2 equivalent).
 
+Slices: lead (this tree): scrambling, ratio, SCDC, Read Request, 4:2:0, HF-VSDB, tmds20 E2E. Agents (own worktrees, merged by the lead): FRL (`crates/hdmi/src/frl/`), EXT (VRR / ALLM / EMP,
+`crates/hdmi/src/ext/`, and eARC `earc.rs`).
+
 | item | status |
 |------|--------|
-| a scrambling + clock ratio | scramble.rs / descr.rs exist (LFSR vs Table 6-10); checker wiring, ratio monitor: TODO |
-| b SCDC | TODO |
-| c 4:2:0 | TODO |
-| d FRL | TODO |
-| e VRR / ALLM / EMP / eARC | TODO |
-| f rules + negative / at-limit / ps-exact | TODO |
-| g fault isolation | TODO |
-| h SV reference + Carcilator E2E | TODO |
-| i mutation | TODO |
-| j 20-seed sweep | TODO |
-| k version history + compliance map | rev.rs exists; the extracts contain no CTS test list (only 6.1.2.4.1 "TMDS CTS Testing Considerations"): compliance map = that clause + spec-section map |
+| a scrambling + clock ratio | DONE (rules R1..R17, tests, E2E, SV scrambler, descr.rs island-guard bug fixed) |
+| b SCDC | DONE (register file, target, Read Request, rules S1..S16 Q1..Q8, sink-bug tests) |
+| c 4:2:0 | DONE (mapping, loopback, rules Y1..Y6; no 4:2:0 RTL source: E2E not injectable) |
+| d FRL | agent frl: merge pending |
+| e VRR / ALLM / EMP / eARC | agent ext: merge pending |
+| f rules + negative / at-limit / ps-exact | lead slice DONE (tests/link20_neg.rs, link20_limits.rs) |
+| g fault isolation | lead slice: Rust negatives exact; E2E fault runs in tools/hdmi2/configs.d/tmds20.sh |
+| h SV reference + Carcilator E2E | lead slice DONE (see README-hdmi2.md) |
+| i mutation | lead slice: 82 mutants, 80 killed, 2 equivalent (char_rate_limit_hz +-1 Hz); full run after the merge |
+| j 20-seed sweep | after the merge: tools/hdmi2/sweep.sh 20 |
+| k version history + compliance map | rev.rs HISTORY + rules2.md; no CTS test list in the extracts (README-hdmi2.md) |

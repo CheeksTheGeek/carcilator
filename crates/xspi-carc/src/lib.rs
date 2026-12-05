@@ -293,10 +293,12 @@ impl Foreign for XspiDevice {
         let tm = Timing::new(c.grade);
         match init.plusarg("XSPI_DEV_FAULT=") {
             Some("rq") => c.io_delay = tm.rq() + 125,
-            Some("rqh") => c.ds_delay_rise = c.ds_delay_rise.max(tm.rqh() + 125),
+            Some("rqh") => {
+                c.ds_delay_rise = tm.rqh() + 125;
+                c.ds_delay_fall = tm.rqh() + 125;
+            }
             Some("ds_hiz") => c.faults.ds_hiz_delay = tm.csh_dst() + 125,
             Some("ds_redrive") => c.faults.ds_redrive_after_cs = 1000,
-            Some("ds_dcd") => c.ds_delay_fall = c.ds_delay_rise + tm.ds_dcd() * 2 + 125,
             _ => {}
         }
         XspiDevice {

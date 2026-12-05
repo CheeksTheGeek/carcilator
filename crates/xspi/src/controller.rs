@@ -100,7 +100,7 @@ impl CtlCfg {
     pub fn new(grade: Grade) -> CtlCfg {
         let tm = Timing::new(grade);
         let p = tm.period_nominal();
-        CtlCfg { grade, period: p, high: p / 2, cs_ckh: tm.csl_ckh(), ck_csh: tm.ckl_csh(), hold: p / 4, sdr_hold: p / 2 }
+        CtlCfg { grade, period: p, high: p / 2, cs_ckh: tm.csl_ckh(), ck_csh: tm.ckl_csh() + 1000, hold: p / 4, sdr_hold: p / 2 }
     }
 }
 

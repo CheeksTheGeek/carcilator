@@ -33,6 +33,10 @@ module xspi_target_ref #(
   localparam int P_CMD = 0, P_EXT = 1, P_MOD = 2, P_LAT = 3, P_DIN = 4, P_DOUT = 5, P_END = 6, P_IGN = 7;
   localparam int O_NONE = 0, O_ID = 1, O_SR = 2, O_WREN = 3, O_WRDI = 4, O_READ = 5, O_SFDP = 6, O_PROG = 7, O_ERASE = 8, O_CFG2 = 9, O_FF = 10;
 
+  // +FAULT=n: 1 read data bit flipped, 2 one wait cycle too few in 8D reads, 3 status register WIP bit never set
+  integer fault;
+  initial begin fault = 0; void'($value$plusargs("FAULT=%d", fault)); end
+
   logic       mode8;                 // 0: 1S-1S-1S, 1: 8D-8D-8D
   logic [7:0] sr;                    // bit 0 WIP, bit 1 WEL
   logic [7:0] dummy_cfg;
@@ -69,7 +73,7 @@ module xspi_target_ref #(
     case (o)
       O_ID:    begin nmod = 0; lat = 0; end
       O_SR:    begin nmod = m8 ? 4 : 0; lat = m8 ? 8 : 0; end
-      O_READ:  begin nmod = m8 ? 4 : 3; lat = m8 ? dummy_cfg : (cmd == 8'h0B ? 8 : 0); end
+      O_READ:  begin nmod = m8 ? 4 : 3; lat = m8 ? (fault == 2 ? dummy_cfg - 1 : dummy_cfg) : (cmd == 8'h0B ? 8 : 0); end
       O_SFDP:  begin nmod = m8 ? 4 : 3; lat = 8; end
       O_PROG:  begin nmod = m8 ? 4 : 3; lat = 0; end
       O_ERASE: begin nmod = m8 ? 4 : 3; lat = 0; end
@@ -104,7 +108,7 @@ module xspi_target_ref #(
       end
       O_SR: rdbyte = sr;
       O_SFDP: begin a = (addr & 32'h00FFFFFF) + n; rdbyte = (a < 256) ? sfdp[a[7:0]] : 8'hFF; end
-      default: begin a = addr + n; rdbyte = mem[a & (SIZE - 1)]; end
+      default: begin a = addr + n; rdbyte = mem[a & (SIZE - 1)] ^ ((fault == 1 && n == 3) ? 8'h01 : 8'h00); end
     endcase
   endfunction
 
@@ -128,7 +132,7 @@ module xspi_target_ref #(
         O_PROG: if (sr[1] && !sr[0] && ndin >= 1) begin
                   job_kind = 1; job_addr = addr; job_n = mode8 ? (ndin & ~1) : ndin;
                   for (int i = 0; i < 256; i++) job_data[i] = dbuf[i];
-                  sr[0] = 1'b1; busy_ev = ~busy_ev;
+                  sr[0] = (fault == 3) ? 1'b0 : 1'b1; busy_ev = ~busy_ev;
                 end
         O_ERASE: if (sr[1] && !sr[0]) begin
                   job_kind = 2; job_addr = addr; sr[0] = 1'b1; busy_ev = ~busy_ev;

@@ -18,6 +18,7 @@ module tb;
   parameter int SIZE_LOG2 = 20;
   parameter int P2_DBL = 0;
   parameter int P2_WLAT = 0;
+  parameter int LAT = 6;               // Profile 2.0 read latency the script uses (twice the CR0 value with P2_DBL)
   parameter longint WATCH_US = 400000;
 
   logic fclk = 1'b0;
@@ -43,7 +44,7 @@ module tb;
     xspi_ctrl_ref #(.PERIOD_PS(GRADE == 0 ? 5000 : GRADE == 1 ? 6000 : GRADE == 2 ? 7500 : 10000)) ctrl
       (.io_i(io), .ds_i(ds), .cs_n(cs_n), .ck(ck), .io_o(c_o), .io_oe(c_oe), .ds_o(c_dso), .ds_oe(c_dsoe), .xfer(xfer), .done(done), .fail(fail));
   end else begin : g_cmodel
-    xspi_ctrl #(.GRADE(GRADE), .SCRIPT(SCRIPT), .N(N), .SIZE_LOG2(SIZE_LOG2), .START_PS(2000000))
+    xspi_ctrl #(.GRADE(GRADE), .SCRIPT(SCRIPT), .N(N), .SIZE_LOG2(SIZE_LOG2), .LAT(LAT), .START_PS(2000000))
       ctrl (.wake(wake), .io(io), .ds(ds), .cs_n(cs_n), .ck(ck), .io_o(c_o), .io_oe(c_oe), .ds_o(c_dso), .ds_oe(c_dsoe), .xfer(xfer), .done(done), .fail(fail));
   end
 

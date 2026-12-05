@@ -325,6 +325,7 @@ impl Device {
         self.schedule(t + self.cfg.io_delay, Ev::IoOe(0));
         if self.cfg.faults.ds_redrive_after_cs > 0 {
             self.schedule(t + self.cfg.faults.ds_redrive_after_cs, Ev::DsOe(true));
+            self.schedule(t + self.cfg.faults.ds_redrive_after_cs + 500, Ev::DsOe(false));
         }
         if self.cfg.profile == Profile::P2 && self.mode == Mode::D8 {
             self.end_p2(t);
@@ -560,7 +561,7 @@ impl Device {
                 let n = self.t.out_n;
                 let byte = self.read_byte(pl, n / 2);
                 self.t.out_n += 1;
-                let x = if n % 2 == 0 { byte >> 4 } else { byte & 0xF };
+                let x = if n.is_multiple_of(2) { byte >> 4 } else { byte & 0xF };
                 let d = if rising { self.cfg.ds_delay_rise } else { self.cfg.ds_delay_fall };
                 self.schedule(t + d, Ev::Ds(rising));
                 self.schedule(t + self.cfg.io_delay, Ev::Io(x));
@@ -817,7 +818,7 @@ impl Device {
     fn p2_read_byte(&mut self, c: P2Cmd, n: u64) -> u8 {
         let wi = n / 2;
         let word = if c.linear { self.t.addr + wi } else { let g = self.p2_wrap_words(); (self.t.addr & !(g - 1)) | ((self.t.addr + wi) & (g - 1)) };
-        let hi = n % 2 == 0;
+        let hi = n.is_multiple_of(2);
         let w: u16 = if self.t.cmd == 0xBF && self.sfdp_armed {
             let a = word as usize * 2;
             (self.sfdp.get(a).copied().unwrap_or(0xFF) as u16) << 8 | self.sfdp.get(a + 1).copied().unwrap_or(0xFF) as u16

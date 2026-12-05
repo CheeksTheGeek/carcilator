@@ -323,7 +323,7 @@ impl Checker {
             }
             if let Some(r) = self.last_rise {
                 let (h, l) = (f - r, t - f);
-                let d = if h > l { h - l } else { l - h };
+                let d = h.abs_diff(l);
                 if d > 2 * self.tm.ckdcd() {
                     self.flag(Rule::Dcd, t, format!("CK high {h} ps low {l} ps: distortion {} ps/2 (tCKDCD = {})", d, self.tm.ckdcd()));
                 }
@@ -562,7 +562,7 @@ impl Checker {
             if s.cs_n {
                 self.flag(Rule::DsDrvCsHigh, t, "target drives DS while CS# is HIGH".into());
             }
-            if s.cs_n == false {
+            if !s.cs_n {
                 self.ds_low_since = if s.ds { None } else { Some(t) };
             }
         }
@@ -629,7 +629,7 @@ impl Checker {
                 if let Some(r) = self.ds_rise {
                     let h = f.saturating_sub(r);
                     let l = t - f;
-                    let d = if h > l { h - l } else { l - h };
+                    let d = h.abs_diff(l);
                     if d > 2 * self.tm.ds_dcd() {
                         self.flag(Rule::DsDcd, t, format!("DS high {h} ps low {l} ps (limit {})", self.tm.ds_dcd()));
                     }

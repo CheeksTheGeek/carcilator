@@ -28,6 +28,10 @@ module xspi_ctrl_ref #(
   localparam int Q = PERIOD_PS / 4;
   localparam int CSG = PERIOD_PS * 4 / 5;
 
+  // +FAULT=n: 1 IO hold 400 ps (XSPI-D2), 2 wrong command extension (XSPI-P1), 3 CK 125 ps early after CS# (XSPI-S2), 4 CS# 125 ps early after CK (XSPI-S3)
+  integer fault;
+  initial begin fault = 0; void'($value$plusargs("FAULT=%d", fault)); end
+
   initial begin
     cs_n = 1'b1; ck = 1'b0; io_o = 8'h00; io_oe = 8'h00; ds_o = 1'b0; ds_oe = 1'b0; xfer = 1'b0; done = 1'b0; fail = 1'b0;
   end
@@ -57,10 +61,10 @@ module xspi_ctrl_ref #(
   // ---- transaction framing
   task automatic txn_begin();
     cs_n = 1'b0;
-    #(CSG - Q);            // now at (first rising edge - T/4)
+    #(CSG - Q - (fault == 3 ? 125 : 0));            // now at (first rising edge - T/4)
   endtask
   task automatic txn_end();
-    #(CSG - Q);            // last falling edge + CSG
+    #(CSG - Q - (fault == 4 ? 125 : 0));            // last falling edge + CSG
     cs_n = 1'b1;
     io_oe = 8'h00;
     #(CSG);
@@ -101,12 +105,13 @@ module xspi_ctrl_ref #(
     io_o = b0;
     io_oe = drv ? 8'hFF : 8'h00;
     #(Q); ck = 1'b1;
-    #(Q); if (drv) io_o = b1;
+    if (fault == 1) begin #(400); if (drv) io_o = b1; #(Q - 400); end
+    else begin #(Q); if (drv) io_o = b1; end
     #(Q); ck = 1'b0;
     #(Q);
   endtask
   task automatic cmd8(input logic [7:0] c);
-    cyc8(c, ~c, 1'b1);        // command and its inverted extension (SFDP DWORD 18 bits 30:29 = 01b)
+    cyc8(c, (fault == 2) ? (~c ^ 8'h01) : ~c, 1'b1);        // command and its inverted extension (SFDP DWORD 18 bits 30:29 = 01b)
   endtask
   task automatic addr8(input logic [31:0] a);
     cyc8(a[31:24], a[23:16], 1'b1);

@@ -11,6 +11,12 @@ use xspi::rules::Rule;
 use xspi::timing::Timing;
 use xspi::Ps;
 
+/// Rules covered by this file (checked against the catalogue by tests/catalogue.rs and against `cases()` below).
+pub const COVERED: &[&str] = &[
+    "Period", "CkHigh", "CkLow", "Dcd", "CsEdgeCkHigh", "CkLCsL", "CsLCkH", "CkLCsH", "CsHCkH", "DsLCsH", "CsHDsT", "DsDrvCsHigh", "DsTCsL", "Setup", "Hold", "IoContention",
+    "DsContention", "Rq", "Rqh", "DsHigh", "DsLow", "DsDcd",
+];
+
 /// A timeline builder: each `at` call moves time forward and records the changed state.
 struct Tl {
     t: Ps,
@@ -523,4 +529,14 @@ fn far_past_the_limit_is_a_negative_test() {
             assert!(v.contains(&c.rule), "{} {:?} far past the limit ({far}): {v:?}", g.name(), c.rule);
         }
     }
+}
+
+#[test]
+fn covered_list_is_the_case_list() {
+    let mut a: Vec<String> = cases().iter().map(|c| format!("{:?}", c.rule)).collect();
+    a.sort();
+    a.dedup();
+    let mut b: Vec<String> = COVERED.iter().map(|s| s.to_string()).collect();
+    b.sort();
+    assert_eq!(a, b);
 }

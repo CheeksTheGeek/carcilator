@@ -1,0 +1,223 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. Version history of every checker rule (which specification revision added or changed it).
+# Only JESD251D (2023), JESD251-1.01 (2021) and JESD216H (2025) are available as sources: "since" is the oldest revision the available annexes allow us to name
+# ("JESD251D" means: present in JESD251D, and Annex A lists no earlier technical change). Older revisions of JESD251 are not in /root/hw-specs.
+
+[[rule]]
+id = "XSPI-K1"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A (JESD251 to JESD251D)"
+
+[[rule]]
+id = "XSPI-K2"
+since = "JESD251D"
+history = "JESD251D Annex A 9.1: figure 33 symbol corrected from tCKMP to tCKMPW (editorial)"
+
+[[rule]]
+id = "XSPI-K3"
+since = "JESD251D"
+history = "JESD251D Annex A 9.1: figure 33 symbol corrected from tCKMP to tCKMPW (editorial)"
+
+[[rule]]
+id = "XSPI-K4"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-K5"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-S1"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-S2"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-S3"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-S4"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-S5"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-S6"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-S7"
+since = "JESD251D"
+history = "JESD251D Annex A 9.1: figure 37 symbol corrected from tCSLDS to tCSLDSL (editorial)"
+
+[[rule]]
+id = "XSPI-S8"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-D1"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A; JESD251-1.01 (x4) uses the same limits at the grade's clock (defined here)"
+
+[[rule]]
+id = "XSPI-D2"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A; JESD251-1.01 (x4) uses the same limits at the grade's clock (defined here)"
+
+[[rule]]
+id = "XSPI-B1"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-B2"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-O1"
+since = "JESD251D"
+history = "JESD251C (May 2022) removed the minimum output slew rates (Annex A 9.2); tRQ itself unchanged"
+
+[[rule]]
+id = "XSPI-O2"
+since = "JESD251D"
+history = "JESD251C (May 2022) removed the minimum output slew rates (Annex A 9.2); tRQH itself unchanged"
+
+[[rule]]
+id = "XSPI-O3"
+since = "JESD251D"
+history = "JESD251C (May 2022) removed the minimum output slew rates (Annex A 9.2); tDSMPW itself unchanged"
+
+[[rule]]
+id = "XSPI-O4"
+since = "JESD251D"
+history = "JESD251C (May 2022) removed the minimum output slew rates (Annex A 9.2); tDSMPW itself unchanged"
+
+[[rule]]
+id = "XSPI-O5"
+since = "JESD251D"
+history = "JESD251C (May 2022) removed the minimum output slew rates (Annex A 9.2); tDSDCD itself unchanged"
+
+[[rule]]
+id = "XSPI-P1"
+since = "JESD251D"
+history = "JESD251B (Sep 2021) renamed master/slave to controller/target (editorial); the repeat-or-invert choice is declared by JESD216H 6.4.21 DWORD 18"
+
+[[rule]]
+id = "XSPI-P2"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A; JESD251-1.01 Tables 2/3 repeat the data-bytes column for 4S-4D-4D"
+
+[[rule]]
+id = "XSPI-P3"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-P4"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A; JESD251-1.01 Figure (Category 2) for 4S-4D-4D"
+
+[[rule]]
+id = "XSPI-P5"
+since = "JESD251D"
+history = "Profile 2.0 command table: first revision not determinable from the available documents"
+
+[[rule]]
+id = "XSPI-P6"
+since = "JESD251D"
+history = "Profile 2.0 modifier table: first revision not determinable from the available documents"
+
+[[rule]]
+id = "XSPI-P7"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-P8"
+since = "JESD251D"
+history = "no technical change recorded in JESD251D Annex A"
+
+[[rule]]
+id = "XSPI-F1"
+since = "JESD216"
+history = "signature present since JESD216 (April 2011); text unchanged in JESD216H"
+
+[[rule]]
+id = "XSPI-F2"
+since = "JESD216"
+history = "major revision 01h unchanged through JESD216H (6.2.2)"
+
+[[rule]]
+id = "XSPI-F3"
+since = "JESD216C"
+history = "JESD216C (August 2018) defined the access protocol field's reserved bits in the 2nd DWORD (6.2); FAh / FCh-FEh values for xSPI added with JESD216D (6.2.3)"
+
+[[rule]]
+id = "XSPI-F4"
+since = "JESD216"
+history = "first parameter header is the basic table (6.3) since JESD216"
+
+[[rule]]
+id = "XSPI-F5"
+since = "JESD216A"
+history = "JESD216A (July 2013) expanded the parameter ID to two bytes; parity rule per 6.3.3"
+
+[[rule]]
+id = "XSPI-F6"
+since = "JESD216"
+history = "PTP alignment (6.3.2)"
+
+[[rule]]
+id = "XSPI-F7"
+since = "JESD216"
+history = "table bounds (6.3); minor revisions may overlap by starting at the same address (6.3)"
+
+[[rule]]
+id = "XSPI-F8"
+since = "JESD216F"
+history = "BFPT length 23 and minor revision 08h in JESD216F (June 2022 editorial F.02), 09h in JESD216H; xSPI Profile 1.0 length 6 stated in JESD216F (JESD216D and E did not specify a length, 6.8.1 note)"
+
+[[rule]]
+id = "XSPI-F9"
+since = "JESD216"
+history = "BFPT DWORD 1 fixed bits (6.4.4)"
+
+[[rule]]
+id = "XSPI-F10"
+since = "JESD216"
+history = "erase types (6.4.11, 6.4.12)"
+
+[[rule]]
+id = "XSPI-F11"
+since = "JESD216"
+history = "density encoding (6.4.5), bit 31 form since JESD216A"
+
+[[rule]]
+id = "XSPI-F12"
+since = "JESD216H"
+history = "SFDP CRC-32 table (6.19) introduced in JESD216H (August 2025) per Annex B.1; 6.2 states 'JESD216H defines CRC over SFDP'"
+
+[[rule]]
+id = "XSPI-F13"
+since = "JESD216D"
+history = "xSPI Profile 1.0 / 2.0 tables introduced with JESD216D; 6th DWORD of Profile 1.0 added in JESD216F (B.5)"
+
+[[rule]]
+id = "XSPI-F14"
+since = "JESD216D"
+history = "xSPI Profile 1.0 command support DWORD (6.8.5)"

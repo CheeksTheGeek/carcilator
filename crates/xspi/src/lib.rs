@@ -7,6 +7,8 @@
 //! on how often it is called; a repeated call with the same `(t, pins)` changes nothing. `wake()` is the earliest time at which the
 //! model wants to be evaluated without an input change (scheduled output edges, busy timers).
 
+#![allow(clippy::collapsible_if)]
+
 pub mod bench;
 pub mod checker;
 pub mod controller;

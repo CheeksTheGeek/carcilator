@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "ufs"
+description = "Simulator-independent UFS models: UPIU transport, device (SCSI, query, task management, power modes, RPMB), UFSHCI host controller, host driver and a rule checker"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+
+[features]
+# `lim("name", v)` hooks of the checker can be shifted by the UFS_MUTATE environment variable (tools/ufs/mutate.sh)
+mutation = []

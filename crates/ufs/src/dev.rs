@@ -1,0 +1,935 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The UFS device (target) model at the UniPro service boundary: UPIU in, UPIU out, picosecond timestamps. It implements the UTP transaction
+//! rules of JESD220 clause 10 (NOP, QUERY, COMMAND with DATA IN / READY TO TRANSFER / DATA OUT, TASK MANAGEMENT, REJECT), the SCSI subset of clause 11,
+//! the flags / attributes / descriptors of clause 14, logical units and well known logical units (10.8), unit attention (10.8.9), the power
+//! modes of clause 7.4 and the reset behaviour of clause 7.1. Every latency is "defined here" (the specification gives none): see [`Lat`].
+
+use crate::desc::*;
+use crate::rpmb::Rpmb;
+use crate::scsi::{self, asc, op, sk};
+use crate::upiu::{self, qf, qop, qr, tc, tmf, Upiu};
+use periph::Ps;
+use std::collections::{BTreeMap, HashMap};
+
+pub const PS_US: Ps = 1_000_000;
+pub const PS_MS: Ps = 1_000_000_000;
+
+/// Device latencies (defined here). Each response is made available this long after the request UPIU arrived.
+#[derive(Clone, Copy, Debug)]
+pub struct Lat {
+    pub nop: Ps,
+    pub query: Ps,
+    pub cmd: Ps,
+    pub read_block: Ps,
+    pub write_block: Ps,
+    pub ssu: Ps,
+    pub init: Ps,
+    pub tm: Ps,
+}
+
+impl Default for Lat {
+    fn default() -> Lat {
+        Lat { nop: 2 * PS_US, query: 10 * PS_US, cmd: 5 * PS_US, read_block: 2 * PS_US, write_block: 20 * PS_US, ssu: 100 * PS_US, init: PS_MS, tm: 5 * PS_US }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DevCfg {
+    pub rev: Rev,
+    pub lus: Vec<LuCfg>,
+    pub lat: Lat,
+    pub rpmb_key_programmed: bool,
+}
+
+impl Default for DevCfg {
+    fn default() -> DevCfg {
+        DevCfg {
+            rev: Rev::V40,
+            lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }],
+            lat: Lat::default(),
+            rpmb_key_programmed: false,
+        }
+    }
+}
+
+/// Defects of the device. Each one breaks exactly one rule of the catalogue (see `tests/rules.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DevFault {
+    #[default]
+    None,
+}
+
+impl DevFault {
+    pub const ALL: &'static [DevFault] = &[];
+}
+
+/// W-LUN encodings in the UPIU LUN field (Table 10.64).
+pub const WLUN_REPORT: u8 = 0x81;
+pub const WLUN_DEVICE: u8 = 0xd0;
+pub const WLUN_BOOT: u8 = 0xb0;
+pub const WLUN_RPMB: u8 = 0xc4;
+pub const WLUNS: [u8; 4] = [WLUN_REPORT, WLUN_DEVICE, WLUN_BOOT, WLUN_RPMB];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetKind {
+    /// Power-on reset (7.1.1)
+    PowerOn,
+    /// Hardware reset RST_n (7.1.2)
+    Hardware,
+    /// EndPointReset (7.1.3)
+    EndPoint,
+}
+
+#[derive(Clone, Debug)]
+struct Task {
+    cmd: Upiu,
+    lun: u8,
+    /// bytes still to request from the host with READY TO TRANSFER (write commands)
+    next_off: u32,
+    edtl: u32,
+    outstanding: Vec<(u32, u32)>,
+    buf: Vec<u8>,
+    got: u32,
+    mismatch: bool,
+    aborted: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Lu {
+    uac: bool,
+    store: HashMap<u64, Vec<u8>>,
+    last_sense: Option<[u8; 18]>,
+}
+
+pub struct Device {
+    pub cfg: DevCfg,
+    pub fault: DevFault,
+    pub now: Ps,
+    flags: BTreeMap<u8, bool>,
+    attrs: BTreeMap<u8, u64>,
+    /// write once / power on reset attributes and flags already written
+    written: BTreeMap<(u8, u8), bool>,
+    lus: Vec<Lu>,
+    wl_uac: BTreeMap<u8, bool>,
+    tasks: Vec<Task>,
+    out: Vec<(Ps, u64, Vec<u8>)>,
+    seq: u64,
+    busy_until: Ps,
+    init_done_at: Option<Ps>,
+    power_mode: u8,
+    pm_done_at: Option<(Ps, u8)>,
+    pub rpmb: Rpmb,
+    config_desc: Vec<Vec<u8>>,
+    pub stats: Stats,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub nops: u64,
+    pub queries: u64,
+    pub commands: u64,
+    pub reads: u64,
+    pub writes: u64,
+    pub rtts: u64,
+    pub tms: u64,
+    pub rejects: u64,
+    pub check_conditions: u64,
+    pub resets: u64,
+}
+
+impl Device {
+    pub fn new(cfg: DevCfg) -> Device {
+        let mut d = Device {
+            lus: vec![Lu::default(); MAX_LU],
+            flags: BTreeMap::new(),
+            attrs: BTreeMap::new(),
+            written: BTreeMap::new(),
+            wl_uac: BTreeMap::new(),
+            tasks: Vec::new(),
+            out: Vec::new(),
+            seq: 0,
+            busy_until: 0,
+            init_done_at: None,
+            power_mode: pm::ACTIVE,
+            pm_done_at: None,
+            rpmb: Rpmb::new(),
+            config_desc: vec![vec![0u8; 0xe6]; 4],
+            stats: Stats::default(),
+            fault: DevFault::None,
+            now: 0,
+            cfg,
+        };
+        d.reset(0, ResetKind::PowerOn);
+        d.stats.resets = 0;
+        d
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- reset (7.1)
+    /// Table 7.3: flags and attributes go back to their defaults, except those the persistent / write once properties keep. A power on reset
+    /// resets everything including the persistent values; UAC is established on every LU (Table 10.66).
+    pub fn reset(&mut self, t: Ps, kind: ResetKind) {
+        self.now = t;
+        self.stats.resets += 1;
+        let power = kind == ResetKind::PowerOn;
+        for f in FLAGS {
+            let keep = matches!(f.acc, FAcc::WriteOnce) && !power;
+            if !keep {
+                self.flags.insert(f.idn, f.default);
+                self.written.remove(&(0, f.idn));
+            }
+        }
+        // a hardware / EndPointReset also clears the Power on reset flags, same as power on
+        for a in ATTRS {
+            let keep = matches!(a.acc, AAcc::Persistent | AAcc::WriteOnce) && !power && self.attrs.contains_key(&a.idn);
+            if !keep {
+                let d = if a.idn == ATTR_REF_CLK && self.cfg.rev == Rev::V31 { 1 } else { a.default };
+                self.attrs.insert(a.idn, d);
+                self.written.remove(&(1, a.idn));
+            }
+        }
+        self.power_mode = pm::ACTIVE;
+        self.attrs.insert(ATTR_CURRENT_POWER_MODE, u64::from(pm::ACTIVE));
+        self.pm_done_at = None;
+        self.init_done_at = None;
+        self.tasks.clear();
+        self.out.clear();
+        self.busy_until = t;
+        for l in self.lus.iter_mut() {
+            l.uac = true;
+            l.last_sense = None;
+        }
+        for w in WLUNS {
+            self.wl_uac.insert(w, true);
+        }
+    }
+
+    /// Reset of one logical unit by the LOGICAL UNIT RESET task management function (10.7.6.1 d): UAC on the addressed LU only.
+    fn lu_reset(&mut self, lun: u8) {
+        self.tasks.retain(|t| t.lun != lun);
+        if let Some(l) = self.lus.get_mut(lun as usize) {
+            l.uac = true;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- output queue
+    fn emit(&mut self, t: Ps, u: Upiu) {
+        let t = t.max(self.now);
+        self.seq += 1;
+        let b = u.to_bytes();
+        self.out.push((t, self.seq, b));
+    }
+
+    /// The response UPIUs that are ready at time `t`, in order.
+    pub fn poll(&mut self, t: Ps) -> Vec<(Ps, Vec<u8>)> {
+        self.now = self.now.max(t);
+        self.tick(t);
+        let mut ready: Vec<(Ps, u64, Vec<u8>)> = Vec::new();
+        let mut keep = Vec::new();
+        for o in self.out.drain(..) {
+            if o.0 <= t { ready.push(o) } else { keep.push(o) }
+        }
+        self.out = keep;
+        ready.sort_by_key(|o| (o.0, o.1));
+        ready.into_iter().map(|o| (o.0, o.2)).collect()
+    }
+
+    pub fn next_event(&self) -> Option<Ps> {
+        let mut m = self.out.iter().map(|o| o.0).min();
+        for t in [self.init_done_at, self.pm_done_at.map(|p| p.0)].into_iter().flatten() {
+            m = Some(m.map_or(t, |x| x.min(t)));
+        }
+        m
+    }
+
+    fn tick(&mut self, t: Ps) {
+        if let Some(d) = self.init_done_at {
+            if t >= d {
+                self.flags.insert(0x01, false);
+                self.init_done_at = None;
+            }
+        }
+        if let Some((d, m)) = self.pm_done_at {
+            if t >= d {
+                self.power_mode = m;
+                self.attrs.insert(ATTR_CURRENT_POWER_MODE, u64::from(m));
+                self.pm_done_at = None;
+            }
+        }
+    }
+
+    pub fn power_mode(&self) -> u8 {
+        self.power_mode
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- UPIU in
+    pub fn rx(&mut self, t: Ps, bytes: &[u8]) {
+        self.now = self.now.max(t);
+        self.tick(t);
+        let Some(u) = Upiu::parse(bytes) else { return };
+        // 10.7.10: a UPIU with an invalid Transaction Type is answered with a REJECT UPIU
+        if u.hd() || u.dd() || !u.is_defined() || u.from_target() {
+            self.stats.rejects += 1;
+            let r = Upiu::reject(&u, 0x01);
+            self.emit(t + self.cfg.lat.nop, r);
+            return;
+        }
+        match u.code() {
+            tc::NOP_OUT => self.nop(t, &u),
+            tc::QUERY_REQ => self.query(t, &u),
+            tc::COMMAND => self.command(t, &u),
+            tc::DATA_OUT => self.data_out(t, &u),
+            tc::TM_REQ => self.tm(t, &u),
+            _ => {}
+        }
+    }
+
+    fn nop(&mut self, t: Ps, u: &Upiu) {
+        self.stats.nops += 1;
+        let r = Upiu::nop_in(u);
+        self.emit(t + self.cfg.lat.nop, r);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- query (10.7.8, 10.7.9, 14)
+    fn query(&mut self, t: Ps, u: &Upiu) {
+        self.stats.queries += 1;
+        let mut r = Upiu::query_resp(u, qr::SUCCESS);
+        let (func, opc, idn, idx, sel) = (u.q_func(), u.q_op(), u.q_idn(), u.q_index(), u.q_sel());
+        let is_read_op = matches!(opc, qop::READ_DESC | qop::READ_ATTR | qop::READ_FLAG);
+        let is_write_op = matches!(opc, qop::WRITE_DESC | qop::WRITE_ATTR | qop::SET_FLAG | qop::CLEAR_FLAG | qop::TOGGLE_FLAG);
+        // the power mode rule of 7.4.1.10.11: outside Active / Idle only bCurrentPowerMode has to be readable
+        let code = if func != qf::READ && func != qf::WRITE {
+            qr::GENERAL_FAILURE
+        } else if opc != qop::NOP && ((func == qf::READ && is_write_op) || (func == qf::WRITE && is_read_op) || !(is_read_op || is_write_op)) {
+            qr::INVALID_OPCODE
+        } else {
+            match opc {
+                qop::NOP => qr::SUCCESS,
+                qop::READ_FLAG | qop::SET_FLAG | qop::CLEAR_FLAG | qop::TOGGLE_FLAG => self.q_flag(opc, idn, idx, sel),
+                qop::READ_ATTR | qop::WRITE_ATTR => self.q_attr(opc, idn, idx, sel, u, &mut r),
+                qop::READ_DESC => self.q_read_desc(idn, idx, sel, u, &mut r),
+                _ => self.q_write_desc(idn, idx, sel, u),
+            }
+        };
+        r.b7 = code;
+        if code == qr::SUCCESS && opc == qop::READ_FLAG {
+            r.tsf[11] = u8::from(*self.flags.get(&idn).unwrap_or(&false));
+        }
+        let mut done = t + self.cfg.lat.query;
+        if code == qr::SUCCESS && opc == qop::SET_FLAG && idn == 0x01 {
+            // fDeviceInit: the device resets the flag when device initialization is completed (Table 14.26)
+            self.init_done_at = Some(done + self.cfg.lat.init);
+        }
+        done = done.max(self.busy_until);
+        self.emit(done, r);
+    }
+
+    fn q_flag(&mut self, opc: u8, idn: u8, idx: u8, sel: u8) -> u8 {
+        let Some(f) = flag_def(idn) else { return qr::INVALID_IDN };
+        if idx != 0 {
+            return qr::INVALID_INDEX;
+        }
+        if sel != 0 {
+            return qr::INVALID_SELECTOR;
+        }
+        if opc == qop::READ_FLAG {
+            return if f.acc == FAcc::WriteOnlyVolatile { qr::NOT_READABLE } else { qr::SUCCESS };
+        }
+        match f.acc {
+            FAcc::ReadOnly => return qr::NOT_WRITEABLE,
+            FAcc::SetOnly if opc != qop::SET_FLAG => return qr::NOT_WRITEABLE,
+            FAcc::WriteOnce | FAcc::PowerOnReset => {
+                if *self.written.get(&(0, idn)).unwrap_or(&false) {
+                    return qr::ALREADY_WRITTEN;
+                }
+                if f.acc == FAcc::PowerOnReset && idn == 0x03 && self.flags[&idn] && opc != qop::SET_FLAG {
+                    return qr::ALREADY_WRITTEN;
+                }
+            }
+            _ => {}
+        }
+        let cur = self.flags[&idn];
+        let new = match opc {
+            qop::SET_FLAG => true,
+            qop::CLEAR_FLAG => false,
+            _ => !cur,
+        };
+        self.flags.insert(idn, new);
+        if matches!(f.acc, FAcc::WriteOnce | FAcc::PowerOnReset) {
+            self.written.insert((0, idn), true);
+        }
+        qr::SUCCESS
+    }
+
+    fn q_attr(&mut self, opc: u8, idn: u8, idx: u8, sel: u8, u: &Upiu, r: &mut Upiu) -> u8 {
+        let Some(a) = attr_def(idn) else { return qr::INVALID_IDN };
+        if idx != 0 {
+            return qr::INVALID_INDEX;
+        }
+        if sel != 0 {
+            return qr::INVALID_SELECTOR;
+        }
+        if opc == qop::READ_ATTR {
+            if a.acc == AAcc::WriteOnly {
+                return qr::NOT_READABLE;
+            }
+            r.set_q_value(self.attrs[&idn]);
+            return qr::SUCCESS;
+        }
+        match a.acc {
+            AAcc::ReadOnly => return qr::NOT_WRITEABLE,
+            AAcc::WriteOnce if *self.written.get(&(1, idn)).unwrap_or(&false) => return qr::ALREADY_WRITTEN,
+            _ => {}
+        }
+        let v = u.q_value();
+        if v > a.max {
+            return qr::INVALID_VALUE;
+        }
+        if idn == ATTR_MAX_NUM_RTT && self.tasks.iter().any(|t| !t.outstanding.is_empty() || t.cmd.flag_w()) {
+            // 10.7.13 rule 2: may be set only when the command queues of all logical units are empty
+            return qr::GENERAL_FAILURE;
+        }
+        self.attrs.insert(idn, v);
+        if a.acc == AAcc::WriteOnce {
+            self.written.insert((1, idn), true);
+        }
+        r.set_q_value(v);
+        qr::SUCCESS
+    }
+
+    fn descriptor(&self, idn: u8, idx: u8) -> Result<Vec<u8>, u8> {
+        let nlu = self.cfg.lus.iter().filter(|l| l.enabled).count() as u8;
+        match idn {
+            didn::DEVICE if idx == 0 => Ok(device_desc(self.cfg.rev, nlu)),
+            didn::CONFIG if (idx as usize) < 4 => Ok(self.config_desc[idx as usize].clone()),
+            didn::CONFIG => Err(qr::INVALID_INDEX),
+            didn::UNIT => {
+                if (idx as usize) < self.cfg.lus.len() {
+                    Ok(unit_desc(idx, &self.cfg.lus[idx as usize]))
+                } else if idx == WLUN_RPMB {
+                    let mut d = unit_desc(idx, &LuCfg { enabled: true, blocks: 16 });
+                    d[1] = didn::UNIT;
+                    Ok(d)
+                } else {
+                    Err(qr::INVALID_INDEX)
+                }
+            }
+            didn::INTERCONNECT if idx == 0 => Ok(interconnect_desc(self.cfg.rev)),
+            didn::STRING => match idx {
+                1 => Ok(string_desc(NAME_MFR)),
+                2 => Ok(string_desc(NAME_PRODUCT)),
+                _ => Err(qr::INVALID_INDEX),
+            },
+            didn::GEOMETRY if idx == 0 => Ok(geometry_desc(self.cfg.lus.iter().map(|l| l.blocks).sum())),
+            didn::POWER if idx == 0 => Ok(power_desc()),
+            didn::HEALTH if idx == 0 => Ok(health_desc()),
+            didn::DEVICE | didn::INTERCONNECT | didn::GEOMETRY | didn::POWER | didn::HEALTH => Err(qr::INVALID_INDEX),
+            _ => Err(qr::INVALID_IDN),
+        }
+    }
+
+    fn q_read_desc(&mut self, idn: u8, idx: u8, sel: u8, u: &Upiu, r: &mut Upiu) -> u8 {
+        if sel != 0 {
+            return qr::INVALID_SELECTOR;
+        }
+        match self.descriptor(idn, idx) {
+            Ok(d) => {
+                let want = u.q_length() as usize;
+                if want == 0 {
+                    return qr::INVALID_LENGTH;
+                }
+                let n = want.min(d.len());
+                r.data = d[..n].to_vec();
+                r.dsl = n as u16;
+                r.set_q_length(n as u16);
+                qr::SUCCESS
+            }
+            Err(c) => c,
+        }
+    }
+
+    fn q_write_desc(&mut self, idn: u8, idx: u8, sel: u8, u: &Upiu) -> u8 {
+        if sel != 0 {
+            return qr::INVALID_SELECTOR;
+        }
+        if idn == didn::CONFIG {
+            if (idx as usize) >= 4 {
+                return qr::INVALID_INDEX;
+            }
+            if self.attrs[&ATTR_CONFIG_LOCK] == 1 {
+                return qr::NOT_WRITEABLE;
+            }
+            if u.q_length() as usize != self.config_desc[idx as usize].len() || u.dsl != u.q_length() {
+                return qr::INVALID_LENGTH;
+            }
+            self.config_desc[idx as usize] = u.data[..u.dsl as usize].to_vec();
+            return qr::SUCCESS;
+        }
+        match self.descriptor(idn, idx) {
+            Ok(_) => qr::NOT_WRITEABLE,
+            Err(c) => c,
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- command (10.7.1, clause 11)
+    fn lun_kind(&self, lun: u8) -> LunKind {
+        if WLUNS.contains(&lun) {
+            LunKind::Well(lun)
+        } else if (lun as usize) < self.cfg.lus.len() && self.cfg.lus[lun as usize].enabled {
+            LunKind::Unit(lun as usize)
+        } else {
+            LunKind::Bad
+        }
+    }
+
+    fn respond(&mut self, t: Ps, cmd: &Upiu, status: u8, key: u8, a: (u8, u8), o: bool, uf: bool, residual: u32) {
+        let sn = if status == upiu::ST_CHECK { Some(scsi::sense(key, a)) } else { None };
+        let mut r = Upiu::response(cmd, status, o, uf, residual, sn.as_ref());
+        r.dev_info = u8::from(false);
+        if status == upiu::ST_CHECK {
+            self.stats.check_conditions += 1;
+            if let LunKind::Unit(l) = self.lun_kind(cmd.lun) {
+                self.lus[l].last_sense = sn;
+            }
+        }
+        self.emit(t, r);
+    }
+
+    fn check(&mut self, t: Ps, cmd: &Upiu, key: u8, a: (u8, u8)) {
+        self.respond(t, cmd, upiu::ST_CHECK, key, a, false, false, 0);
+    }
+
+    fn command(&mut self, t: Ps, u: &Upiu) {
+        self.stats.commands += 1;
+        let l = self.cfg.lat;
+        let start = (t + l.cmd).max(self.busy_until);
+        // 10.7.10: an incorrect Command Set Type is answered with a RESPONSE UPIU whose Data Segment is empty
+        if u.cmd_set_type() != 0 {
+            let mut r = Upiu::response(u, upiu::ST_CHECK, false, false, 0, None);
+            r.b6 = upiu::RESP_FAILURE;
+            self.emit(start, r);
+            return;
+        }
+        let cdb = u.cdb();
+        let opc = cdb[0];
+        let kind = self.lun_kind(u.lun);
+        if kind == LunKind::Bad {
+            self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+            return;
+        }
+        // unit attention (10.8.9, Table 10.67)
+        let uac = match kind {
+            LunKind::Unit(i) => self.lus[i].uac,
+            LunKind::Well(w) => *self.wl_uac.get(&w).unwrap_or(&false),
+            LunKind::Bad => false,
+        };
+        if uac && !matches!(opc, op::INQUIRY | op::REPORT_LUNS | op::REQUEST_SENSE) {
+            self.clear_uac(kind);
+            self.check(start, u, sk::UNIT_ATTENTION, asc::POWER_ON_RESET);
+            return;
+        }
+        // power modes (Table 7.4, 7.6): in Sleep / PowerDown only the Device W-LUN takes START STOP UNIT and REQUEST SENSE
+        if matches!(self.power_mode, pm::SLEEP | pm::POWERDOWN) && opc != op::REQUEST_SENSE && !(u.lun == WLUN_DEVICE && opc == op::START_STOP_UNIT) {
+            self.check(start, u, sk::NOT_READY, asc::NONE);
+            return;
+        }
+        if let LunKind::Well(w) = kind {
+            let allowed: &[u8] = match w {
+                WLUN_REPORT => &[op::INQUIRY, op::REQUEST_SENSE, op::REPORT_LUNS],
+                WLUN_DEVICE => &[op::INQUIRY, op::REQUEST_SENSE, op::TEST_UNIT_READY, op::START_STOP_UNIT, op::FORMAT_UNIT, op::REPORT_LUNS],
+                WLUN_BOOT => &[op::INQUIRY, op::REQUEST_SENSE, op::TEST_UNIT_READY, op::READ6, op::READ10, op::READ16, op::READ_BUFFER],
+                _ => &[op::INQUIRY, op::REQUEST_SENSE, op::TEST_UNIT_READY, op::SECURITY_IN, op::SECURITY_OUT],
+            };
+            if !allowed.contains(&opc) {
+                self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
+                return;
+            }
+        }
+        if !scsi::is_known(opc) {
+            self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
+            return;
+        }
+        match opc {
+            op::READ6 | op::READ10 | op::READ16 => self.cmd_read(start, u, kind),
+            op::WRITE6 | op::WRITE10 | op::WRITE16 => self.cmd_write(start, u, kind),
+            op::INQUIRY => {
+                let alloc = u16::from(cdb[3]) << 8 | u16::from(cdb[4]);
+                let mut d = vec![0u8; 36];
+                d[0] = if matches!(kind, LunKind::Well(_)) { 0x1e } else { 0x00 };
+                d[2] = 0x06;
+                d[3] = 0x02;
+                d[4] = 31;
+                d[7] = 0x02;
+                d[8..16].copy_from_slice(NAME_MFR.as_bytes());
+                d[16..25].copy_from_slice(NAME_PRODUCT.as_bytes());
+                d[16 + 9..32].fill(b' ');
+                d[32..36].copy_from_slice(b"1.00");
+                d.truncate(36.min(alloc as usize));
+                self.data_in_resp(start, u, d);
+            }
+            op::TEST_UNIT_READY | op::SEND_DIAGNOSTIC | op::PREFETCH10 | op::PREFETCH16 | op::VERIFY10 | op::SYNC_CACHE10 | op::SYNC_CACHE16 | op::FORMAT_UNIT => {
+                self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            }
+            op::READ_CAPACITY10 | op::READ_CAPACITY16 => {
+                let LunKind::Unit(i) = kind else {
+                    self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
+                    return;
+                };
+                let last = self.cfg.lus[i].blocks - 1;
+                let d = if opc == op::READ_CAPACITY10 {
+                    let mut d = Vec::new();
+                    d.extend_from_slice(&(last.min(0xffff_ffff) as u32).to_be_bytes());
+                    d.extend_from_slice(&BLOCK.to_be_bytes());
+                    d
+                } else {
+                    let mut d = Vec::new();
+                    d.extend_from_slice(&last.to_be_bytes());
+                    d.extend_from_slice(&BLOCK.to_be_bytes());
+                    d.resize(32, 0);
+                    let alloc = u32::from_be_bytes([cdb[10], cdb[11], cdb[12], cdb[13]]) as usize;
+                    d.truncate(alloc);
+                    d
+                };
+                self.data_in_resp(start, u, d);
+            }
+            op::REPORT_LUNS => {
+                let mut ents = Vec::new();
+                for (i, lu) in self.cfg.lus.iter().enumerate() {
+                    if lu.enabled {
+                        ents.push([0u8, i as u8, 0, 0, 0, 0, 0, 0]);
+                    }
+                }
+                if matches!(cdb[2], 1 | 2) || true {
+                    for w in WLUNS {
+                        // Table 10.65: W-LUN addressing C1h followed by the W-LUN value
+                        ents.push([0xc1, w & 0x7f, 0, 0, 0, 0, 0, 0]);
+                    }
+                }
+                let mut d = ((ents.len() * 8) as u32).to_be_bytes().to_vec();
+                d.extend_from_slice(&[0; 4]);
+                for e in ents {
+                    d.extend_from_slice(&e);
+                }
+                let alloc = u32::from_be_bytes([cdb[6], cdb[7], cdb[8], cdb[9]]) as usize;
+                d.truncate(alloc);
+                self.data_in_resp(start, u, d);
+            }
+            op::REQUEST_SENSE => {
+                let s = match kind {
+                    LunKind::Unit(i) if self.lus[i].uac => {
+                        self.clear_uac(kind);
+                        scsi::sense(sk::UNIT_ATTENTION, asc::POWER_ON_RESET)
+                    }
+                    LunKind::Well(w) if *self.wl_uac.get(&w).unwrap_or(&false) => {
+                        self.clear_uac(kind);
+                        scsi::sense(sk::UNIT_ATTENTION, asc::POWER_ON_RESET)
+                    }
+                    LunKind::Unit(i) => self.lus[i].last_sense.take().unwrap_or_else(|| scsi::sense(sk::NO_SENSE, asc::NONE)),
+                    _ => scsi::sense(sk::NO_SENSE, asc::NONE),
+                };
+                let alloc = cdb[4] as usize;
+                let mut d = s.to_vec();
+                d.truncate(alloc);
+                self.data_in_resp(start, u, d);
+            }
+            op::START_STOP_UNIT => self.cmd_ssu(start, u, kind),
+            op::MODE_SENSE10 => {
+                let mut d = vec![0u8; 8];
+                d[1] = 6;
+                self.data_in_resp(start, u, d);
+            }
+            op::SECURITY_IN | op::SECURITY_OUT => self.cmd_security(start, u),
+            _ => self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0),
+        }
+    }
+
+    fn clear_uac(&mut self, kind: LunKind) {
+        match kind {
+            LunKind::Unit(i) => self.lus[i].uac = false,
+            LunKind::Well(w) => {
+                self.wl_uac.insert(w, false);
+            }
+            LunKind::Bad => {}
+        }
+    }
+
+    /// Reply with a short data buffer: one DATA IN UPIU (when there is data) and the RESPONSE (11.3.2.3).
+    fn data_in_resp(&mut self, t: Ps, cmd: &Upiu, data: Vec<u8>) {
+        let edtl = cmd.edtl() as usize;
+        let n = data.len().min(edtl);
+        let mut ts = t;
+        if n > 0 && cmd.flag_r() {
+            let d = Upiu::data_in(cmd, 0, &data[..n]);
+            self.emit(ts, d);
+            ts += 1;
+        }
+        let avail = data.len();
+        let (o, uf, res) = if cmd.flag_r() && avail > edtl {
+            (true, false, (avail - edtl) as u32)
+        } else if cmd.flag_r() && avail < edtl {
+            (false, true, (edtl - avail) as u32)
+        } else {
+            (false, false, 0)
+        };
+        self.respond(ts, cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+    }
+
+    fn rw_range(&mut self, t: Ps, u: &Upiu, i: usize) -> Option<(u64, u32)> {
+        let cdb = u.cdb();
+        let (lba, mut n) = scsi::rw_params(&cdb).unwrap_or((0, 0));
+        if matches!(cdb[0], op::READ6 | op::WRITE6) && n == 0 {
+            n = 256;
+        }
+        if matches!(cdb[0], op::READ6 | op::WRITE6) && cdb[4] == 0 {
+            n = 256;
+        }
+        // GROUP NUMBER (READ / WRITE (10)): reserved values 10000b..11111b fail with ILLEGAL REQUEST (11.3.6.1)
+        let group = if matches!(cdb[0], op::READ10 | op::WRITE10) { cdb[6] & 0x1f } else { 0 };
+        if group >= 0x10 {
+            self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+            return None;
+        }
+        if lba + u64::from(n) > self.cfg.lus[i].blocks {
+            self.check(t, u, sk::ILLEGAL_REQUEST, asc::LBA_RANGE);
+            return None;
+        }
+        Some((lba, n))
+    }
+
+    fn cmd_read(&mut self, t: Ps, u: &Upiu, kind: LunKind) {
+        let LunKind::Unit(i) = kind else {
+            // Boot W-LUN: not mapped, 10.8.5 note
+            self.check(t, u, sk::NOT_READY, asc::NONE);
+            return;
+        };
+        let Some((lba, n)) = self.rw_range(t, u, i) else { return };
+        self.stats.reads += 1;
+        let edtl = u.edtl();
+        let avail = n * BLOCK;
+        let xfer = if u.flag_r() { avail.min(edtl) } else { 0 };
+        let max_in = (self.attrs[&ATTR_MAX_DATA_IN] as u32) * 512;
+        let mut off = 0u32;
+        let mut ts = t;
+        while off < xfer {
+            let c = (xfer - off).min(max_in);
+            let mut bytes = Vec::with_capacity(c as usize);
+            let mut p = off;
+            while p < off + c {
+                let blk = lba + u64::from(p / BLOCK);
+                let d = self.lus[i].store.get(&blk).cloned().unwrap_or_else(|| vec![0; BLOCK as usize]);
+                let from = (p % BLOCK) as usize;
+                let take = ((off + c - p) as usize).min(BLOCK as usize - from);
+                bytes.extend_from_slice(&d[from..from + take]);
+                p += take as u32;
+            }
+            ts += self.cfg.lat.read_block * u64::from(c.div_ceil(BLOCK));
+            let d = Upiu::data_in(u, off, &bytes);
+            self.emit(ts, d);
+            off += c;
+        }
+        let (o, uf, res) = if u.flag_r() && avail > edtl {
+            (true, false, avail - edtl)
+        } else if u.flag_r() && avail < edtl {
+            (false, true, edtl - avail)
+        } else {
+            (false, false, 0)
+        };
+        self.busy_until = self.busy_until.max(ts);
+        self.respond(ts + 1, u, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+    }
+
+    fn cmd_write(&mut self, t: Ps, u: &Upiu, kind: LunKind) {
+        let LunKind::Unit(i) = kind else {
+            self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
+            return;
+        };
+        let Some((_lba, n)) = self.rw_range(t, u, i) else { return };
+        self.stats.writes += 1;
+        let edtl = u.edtl();
+        let need = n * BLOCK;
+        if n == 0 || !u.flag_w() {
+            let (o, uf, res) = (false, false, 0);
+            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+            return;
+        }
+        let total = need.min(edtl);
+        let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, aborted: false };
+        self.tasks.push(task);
+        let k = self.tasks.len() - 1;
+        self.issue_rtts(t, k);
+    }
+
+    fn issue_rtts(&mut self, t: Ps, k: usize) {
+        let max_rtt = self.attrs[&ATTR_MAX_NUM_RTT] as usize;
+        let max_out = (self.attrs[&ATTR_MAX_DATA_OUT] as u32) * 512;
+        loop {
+            let outstanding_all: usize = self.tasks.iter().map(|x| x.outstanding.len()).sum();
+            let tk = &mut self.tasks[k];
+            if tk.mismatch || tk.next_off >= tk.edtl || outstanding_all >= max_rtt {
+                break;
+            }
+            let count = (tk.edtl - tk.next_off).min(max_out);
+            let r = Upiu::rtt(&tk.cmd, tk.next_off, count);
+            tk.outstanding.push((tk.next_off, count));
+            tk.next_off += count;
+            self.stats.rtts += 1;
+            self.emit(t, r);
+        }
+    }
+
+    fn data_out(&mut self, t: Ps, u: &Upiu) {
+        let Some(k) = self.tasks.iter().position(|x| x.cmd.tag == u.tag && x.lun == u.lun) else { return };
+        let (off, cnt) = (u.buf_offset(), u.xfer_count());
+        let tk = &mut self.tasks[k];
+        let pos = tk.outstanding.iter().position(|&(o, c)| o == off && c == cnt && u.dsl as u32 == c);
+        match pos {
+            Some(p) if !tk.mismatch => {
+                tk.outstanding.remove(p);
+                tk.buf[off as usize..(off + cnt) as usize].copy_from_slice(&u.data[..cnt as usize]);
+                tk.got += cnt;
+            }
+            _ => {
+                tk.mismatch = true;
+                if !tk.outstanding.is_empty() {
+                    tk.outstanding.remove(0);
+                }
+            }
+        }
+        self.issue_rtts(t + self.cfg.lat.cmd, k);
+        let tk = &self.tasks[k];
+        if tk.outstanding.is_empty() && (tk.mismatch || tk.got >= tk.edtl) {
+            let tk = self.tasks.remove(k);
+            self.finish_write(t, tk);
+        }
+    }
+
+    fn finish_write(&mut self, t: Ps, tk: Task) {
+        let cmd = tk.cmd.clone();
+        if tk.mismatch {
+            let mut sn = scsi::sense(sk::ABORTED_COMMAND, asc::NONE);
+            sn[2] = sk::ABORTED_COMMAND;
+            let mut r = Upiu::response(&cmd, upiu::ST_CHECK, false, false, 0, Some(&sn));
+            r.flags |= 0x10; // Flags.D
+            self.stats.check_conditions += 1;
+            self.emit(t + self.cfg.lat.cmd, r);
+            return;
+        }
+        let LunKind::Unit(i) = self.lun_kind(cmd.lun) else { return };
+        let (lba, n) = {
+            let cdb = cmd.cdb();
+            let (l, mut n) = scsi::rw_params(&cdb).unwrap_or((0, 0));
+            if matches!(cdb[0], op::WRITE6) && cdb[4] == 0 {
+                n = 256;
+            }
+            (l, n)
+        };
+        for b in 0..n {
+            let from = (b * BLOCK) as usize;
+            if from + BLOCK as usize <= tk.buf.len() {
+                self.lus[i].store.insert(lba + u64::from(b), tk.buf[from..from + BLOCK as usize].to_vec());
+            }
+        }
+        let done = t + self.cfg.lat.write_block * u64::from(n);
+        let edtl = cmd.edtl();
+        let need = n * BLOCK;
+        let (o, uf, res) = if edtl > need { (false, true, edtl - need) } else if edtl < need { (true, false, need - edtl) } else { (false, false, 0) };
+        self.respond(done, &cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+    }
+
+    fn cmd_ssu(&mut self, t: Ps, u: &Upiu, kind: LunKind) {
+        let cdb = u.cdb();
+        let pc = cdb[4] >> 4;
+        let start = cdb[4] & 1 != 0;
+        let immed = cdb[1] & 1 != 0;
+        let LunKind::Well(WLUN_DEVICE) = kind else {
+            // other logical units: start / stop the LU, the power condition may be ignored (7.4.2)
+            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            return;
+        };
+        let target = match pc {
+            1 => Some((pm::PRE_ACTIVE, pm::ACTIVE)),
+            2 => Some((pm::PRE_SLEEP, pm::SLEEP)),
+            3 => Some((pm::PRE_POWERDOWN, pm::POWERDOWN)),
+            _ => None,
+        };
+        let _ = start;
+        let ok = match (self.power_mode, pc) {
+            (pm::ACTIVE | pm::IDLE, 1..=3) => true,
+            (pm::SLEEP, 1 | 2 | 3) => true,
+            (pm::POWERDOWN, 1 | 3) => true,
+            _ => false,
+        };
+        let Some((pre, post)) = target.filter(|_| ok) else {
+            self.check(t, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+            return;
+        };
+        // 7.4.1.10.11: IMMED = 0: the response is sent when the target power mode is reached
+        let done = t + self.cfg.lat.ssu;
+        self.power_mode = pre;
+        self.attrs.insert(ATTR_CURRENT_POWER_MODE, u64::from(pre));
+        self.pm_done_at = Some((done, post));
+        self.busy_until = self.busy_until.max(done);
+        let when = if immed { t } else { done };
+        self.respond(when, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+    }
+
+    fn cmd_security(&mut self, t: Ps, u: &Upiu) {
+        self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- task management (10.7.6, 10.9.8)
+    fn tm(&mut self, t: Ps, u: &Upiu) {
+        self.stats.tms += 1;
+        let func = u.tm_func();
+        let lun = (u.tm_p(0) & 0xff) as u8;
+        let tag = (u.tm_p(1) & 0xff) as u8;
+        let kind = self.lun_kind(lun);
+        let service = if !tmf::ALL.contains(&func) {
+            tmf::SR_FAILED
+        } else if kind == LunKind::Bad {
+            tmf::SR_INCORRECT_LUN
+        } else {
+            match func {
+                tmf::ABORT_TASK => {
+                    self.tasks.retain(|x| !(x.lun == lun && x.cmd.tag == tag));
+                    tmf::SR_COMPLETE
+                }
+                tmf::ABORT_TASK_SET | tmf::CLEAR_TASK_SET => {
+                    self.tasks.retain(|x| x.lun != lun);
+                    tmf::SR_COMPLETE
+                }
+                tmf::LU_RESET => {
+                    self.lu_reset(lun);
+                    tmf::SR_COMPLETE
+                }
+                tmf::QUERY_TASK => {
+                    if self.tasks.iter().any(|x| x.lun == lun && x.cmd.tag == tag) { tmf::SR_SUCCEEDED } else { tmf::SR_COMPLETE }
+                }
+                _ => {
+                    if self.tasks.iter().any(|x| x.lun == lun) { tmf::SR_SUCCEEDED } else { tmf::SR_COMPLETE }
+                }
+            }
+        };
+        let r = Upiu::tm_resp(u, service);
+        self.emit(t + self.cfg.lat.tm, r);
+    }
+
+    pub fn outstanding_tasks(&self) -> usize {
+        self.tasks.len()
+    }
+    pub fn flag(&self, idn: u8) -> bool {
+        self.flags.get(&idn).copied().unwrap_or(false)
+    }
+    pub fn attr(&self, idn: u8) -> u64 {
+        self.attrs.get(&idn).copied().unwrap_or(0)
+    }
+    pub fn block(&self, lu: usize, blk: u64) -> Vec<u8> {
+        self.lus[lu].store.get(&blk).cloned().unwrap_or_else(|| vec![0; BLOCK as usize])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LunKind {
+    Unit(usize),
+    Well(u8),
+    Bad,
+}

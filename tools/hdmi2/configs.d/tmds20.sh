@@ -4,7 +4,7 @@ CONFIGS+=(
   "scr_lo|tmds20|-G TMDS_PS=5000 -G SCR=1 -G RATIO40=0 -G FRAMES=40 -G NPOLL=6"
   "scr_slow|tmds20|-G TMDS_PS=40000 -G SCR=1 -G FRAMES=40"
   "scr_hi|tmds20|-G TMDS_PS=2900 -G SCR=1 -G RATIO40=1 -G MAXRATE=120 -G FRAMES=40 -G NPOLL=6"
-  "scr_rr|tmds20|-G TMDS_PS=5000 -G SCR=1 -G RR=1 -G RRCAP=1 -G FRAMES=40"
+  "scr_rr|tmds20|-G TMDS_PS=5000 -G SCR=1 -G RR=1 -G RRCAP=1 -G FRAMES=40 -G NPOLL=1"
   "plain20|tmds20|-G TMDS_PS=40000 -G SCR=0 -G FRAMES=40 -G NPOLL=2"
   "nosc|tmds20|-G TMDS_PS=40000 -G SCR=0 -G HF=1 -G SCDC=0 -G FRAMES=40 -G NPOLL=1"
 )
@@ -48,20 +48,22 @@ RUNS+=(
 #   y420_8    8 bit, 312.5 Mcsc = 625 MHz pixel clock, ratio 1/10, scrambled
 #   y420_10   10 bit (GCP CD = 5, HF-VSDB DC_30bit_420), 370 Mcsc, ratio 1/40
 #   y420_10nd the same sink without DC_30bit_420 (Y4)
+#   y420_pr   8 bit with pixel repetition 1 (every mapped pixel really sent twice, AVI PR = 1: Y2)
 #   y420_lo   8 bit at 200 Mcsc = 400 MHz pixel clock (Y1)
 CONFIGS+=(
   "y420_8|tmds20|-G TMDS_PS=3200 -G SCR=1 -G CSP=3 -G Y420=1 -G FRAMES=40 -G NPOLL=6"
   "y420_10|tmds20|-G TMDS_PS=2700 -G SCR=1 -G RATIO40=1 -G MAXRATE=120 -G CSP=3 -G DEPTH=30 -G Y420=1 -G FRAMES=40 -G NPOLL=6"
   "y420_10nd|tmds20|-G TMDS_PS=2700 -G SCR=1 -G RATIO40=1 -G MAXRATE=120 -G DC420=0 -G CSP=3 -G DEPTH=30 -G Y420=1 -G FRAMES=40 -G NPOLL=6"
+  "y420_pr|tmds20|-G TMDS_PS=3200 -G SCR=1 -G CSP=3 -G PR=1 -G Y420=1 -G FRAMES=40 -G NPOLL=6"
   "y420_lo|tmds20|-G TMDS_PS=5000 -G SCR=1 -G CSP=3 -G Y420=1 -G FRAMES=40 -G NPOLL=6"
 )
 RUNS+=(
   "y420_8|PASS||$N20|"
-  "y420_8|FAIL:HDMI2-Y2|+SRC_FAULT=15"
   "y420_8|FAIL:HDMI2-Y3|+SRC_FAULT=40"
   "y420_8|FAIL:HDMI2-Y6|+INTERLACED=1"
   "y420_10|PASS||$N20|"
-  "y420_10|FAIL:HDMI2-Y5|+SRC_FAULT=23"
+  "y420_10|FAIL:HDMI2-Y5|+SRC_FAULT=41"
   "y420_10nd|FAIL:HDMI2-Y4|"
+  "y420_pr|FAIL:HDMI2-Y2|"
   "y420_lo|FAIL:HDMI2-Y1|"
 )

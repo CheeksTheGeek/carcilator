@@ -254,7 +254,7 @@ module hdmi_src #(
         hb = 24'h000003;
         body = 224'h0;
         for (j = 0; j < 4; j++) begin
-          body[56*j+8+:8] = (fault == 8'd23) ? 8'h03 : (fault == 8'd24) ? {4'h2, CDV} : {4'h0, CDV};                     // CD (4: 24 bit, 5 / 6 / 7: 30 / 36 / 48 bit), PP = 0 (the last phase of the group: Table 6-2)
+          body[56*j+8+:8] = (fault == 8'd23) ? 8'h03 : (fault == 8'd41) ? 8'h04 : (fault == 8'd24) ? {4'h2, CDV} : {4'h0, CDV};                     // CD (4: 24 bit, 5 / 6 / 7: 30 / 36 / 48 bit; fault 41: CD 4 although the depth is not 24 bit), PP = 0 (the last phase of the group: Table 6-2)
           body[56*j+16+:8] = (DEPTH != 24) ? 8'h01 : 8'h00;    // Default_Phase
         end
         put(s, hb, body, 8'h0, 8'h0);

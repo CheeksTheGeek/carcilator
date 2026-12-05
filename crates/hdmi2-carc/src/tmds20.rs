@@ -322,6 +322,7 @@ pub struct Hdmi2LinkSink {
     scr: bool,
     y420: bool,
     depth_bits: u32,
+    pix_rep: u32,
     clocks: u64,
     clock_detected: bool,
     locked: bool,
@@ -350,6 +351,7 @@ impl Foreign for Hdmi2LinkSink {
             scr: param(init, "SCR", 1) != 0 && !matches!(init.plusarg("FAULT=").and_then(|v| v.parse::<i64>().ok()), Some(1 | 3)),
             y420: param(init, "Y420", 0) != 0,
             depth_bits: param(init, "DEPTH", 24) as u32,
+            pix_rep: param(init, "PR", 0) as u32 + 1,
             clocks: 0,
             clock_detected: false,
             locked: false,
@@ -439,9 +441,9 @@ impl Hdmi2LinkSink {
                     cmp += 1;
                     let want = if self.y420 {
                         // the 4:2:0 test picture: 4:2:0 pixels 2 x and 2 x + 1 of line y in one mapped 4:4:4 pixel (7.1), `depth / 3` bits per component
-                        hdmi::ycc420::mapped_pixel(x as u32, y as u32, k as u32, self.depth_bits / 3)
+                        hdmi::ycc420::mapped_pixel(x as u32 / self.pix_rep, y as u32, k as u32, self.depth_bits / 3)
                     } else {
-                        let e = default_pixel(x as u32, y as u32, k as u32);
+                        let e = default_pixel(x as u32 / self.pix_rep, y as u32, k as u32);
                         [e[0] & 0xFF, e[1] & 0xFF, e[2] & 0xFF]
                     };
                     if *p != want {

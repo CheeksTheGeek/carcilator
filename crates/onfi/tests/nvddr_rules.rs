@@ -320,7 +320,14 @@ fn cases() -> Vec<Case> {
 /// Host period for a latency `total` (ps) in `mode`: total / k inside the mode's window for some k.
 fn period_for(mode: u32, total: u64) -> Option<u64> {
     let (lo, hi) = window(mode);
-    (1..=400u64).map(|k| (total + k / 2) / k).find(|&p| p >= lo && p < hi)
+    let strict = (1..=400u64).map(|k| (total + k / 2) / k).find(|&p| p >= lo && p < hi);
+    // otherwise a period at the edge of the window whose k cycles the host can stretch (nv_exact: 250 ps per cycle, inside tJIT(per))
+    // to total / k: ONFI 5.2 Table 4-74 gives every cycle tCK(abs) = tCK(avg) + tJIT(per), so a cycle may be longer than the window.
+    strict.or_else(|| (1..=400u64).find_map(|k| {
+        let p = (total + k / 2) / k;
+        let c = p.clamp(lo, hi - 1);
+        (c.abs_diff(p) <= 250).then_some(c)
+    }))
 }
 
 /// Host period for the tWRCK case: the W/R_n fall 20 ns before the data output edge must clear every CLK rising edge by tCALS / tCALH.

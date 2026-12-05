@@ -768,3 +768,12 @@ fn every_link_training_pattern_is_checked_on_every_lane() {
         }
     }
 }
+
+#[test]
+fn the_map_length_field_cannot_exceed_1023() {
+    // the equivalence argument for the +1 mutant of V21.max_len (docs/ref/hdmi/mutation2-frl.md): a 10 bit field has no value above 1023
+    for w in [0u16, 0x03FF, 0xFFFF, 0x8000] {
+        assert!(packet::map_parts(w).1 <= 1023);
+    }
+    assert_eq!(packet::map_parts(0xFFFF).1, 1023);
+}

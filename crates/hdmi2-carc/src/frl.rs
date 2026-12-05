@@ -49,7 +49,7 @@ impl Expected {
         if !self.next_active {
             let vs0 = ln == 0;
             v.extend(std::iter::repeat_n(Tb::Ctl { hs: false, vs: vs0, ctl: 0 }, 12 + ln % 4));
-            if ln % 2 == 0 {
+            if ln.is_multiple_of(2) {
                 v.extend(std::iter::repeat_n(Tb::Ctl { hs: false, vs: vs0, ctl: 0b0101 }, 8));
                 v.extend(std::iter::repeat_n(Tb::IGuard { hs: false, vs: vs0 }, 2));
                 for _ in 0..1 + ln % 3 {

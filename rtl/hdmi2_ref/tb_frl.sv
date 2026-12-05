@@ -11,7 +11,7 @@
 //        9 F1 marker missing on one lane   10 F2 stray SSB                   11 R1 uncorrectable RS block
 //       12 T1 FRL_Rate before FLT_ready    13 T2 FRL_Rate 7                  14 T4 poll every 3 ms                   15 T5 FLT_update cleared after 12 ms
 //       16 T11 LTP requests ignored        17 T9 TxFFE requests ignored      18 T13 video before FRL_start           19 T8 same rate after a rate change request
-//       20 T3 the FLT timer ignored (with +SINK_ENDLESS)                     21 T12 a wrong LTP character
+//       20 T3 the FLT timer ignored (with +SINK_ENDLESS)                     21 T12 a wrong LTP character          22 F9 short first line     23 F10 padding too long
 //       40 correctable symbol errors (corrected, counted, no violation)      41 a character bit error per 5 Super Blocks (character error detection)
 //   +SINK_FAULT=n  a defect of the sink side (hdmi_frl_sink): 1 T6 answers late, 2 T7 FRL_start late, 3 L2 lock bits never set, 4 R2 corrections not counted, 5 R3 RS_C_Valid never set, 6 L4 errors not counted
 `timescale 1ps/1ps

@@ -254,6 +254,8 @@ module frl_src #(
       if (n % 2 == 1) begin by[n] = 8'h00; n = n + 1; end
       ilen = n / 2; ityp = 2;
       for (i = 0; i < ilen; i++) ibuf[i] = {by[2 * i + 1], by[2 * i]};
+      if (fault == 8'd22 && fa) ilen = ilen - 2;                                   // fault: the first line is short (a Video Blanking packet follows before the line is complete)
+      if (fault == 8'd23 && fa) begin ibuf[ilen] = 16'h0000; ilen = ilen + 1; end   // fault: one character more than the zero padding case allows
       fa = 1'b0; ioff = 0; item_ok = 1'b1;
     end
   endtask
@@ -438,7 +440,7 @@ module frl_src #(
 
   // ---------------------------------------------------------------------------------------------------- link training (Table 6-34, source side) over the register bus
   localparam int S_START = 0, S_RDY = 1, S_WRATE = 2, S_TWAIT = 3, S_TRD10 = 4, S_RD41 = 5, S_RD42 = 6, S_ACT = 7, S_CLR = 8, S_PCLR = 9, S_PWAIT = 10, S_PRD = 11,
-                 S_PCLRS = 12, S_FCLR = 13, S_LEG = 14, S_MON = 15, S_FIN = 16, S_STOPCLR = 17;
+                 S_PCLRS = 12, S_FCLR = 13, S_LEG = 14, S_MON = 15, S_FIN = 16, S_STOPCLR = 17, S_CLRRD = 18;
   integer st;
   logic busy;
   integer wait_cnt, t3_cnt, cyc, mon_i;
@@ -551,6 +553,10 @@ module frl_src #(
         S_CLR: begin
           if (wait_cnt == 0 && !busy && !ack_seen) begin issue(1'b1, 8'h10, 8'h20); end
           else if (ack_seen) st <= S_TWAIT;
+          else if (wait_cnt > 0 && cyc >= poll_at && !busy && !ack_seen) begin issue(1'b0, 8'h10, 8'd0); st <= S_CLRRD; poll_at <= cyc + poll_cyc - MARGIN; end   // keep polling while the clear is delayed
+        end
+        S_CLRRD: begin
+          if (ack_seen) st <= S_CLR;
         end
         S_PCLR: begin
           if (!busy && !ack_seen) issue(1'b1, 8'h10, 8'h20);

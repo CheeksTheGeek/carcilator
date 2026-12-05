@@ -6,14 +6,16 @@ Spec: /mnt/bulk/carc-scratch-models/hdmi2/spec/h21.txt (PDF copy for figures: /m
 
 Facts found (also for the lead):
 * The 16b18b 9b10b / 7b8b tables and the RS test vectors live in companion .xlsx files that are NOT in the text, the PDF (no attachments) or /root/hw-specs: the data code map is a documented construction (UNVERIFIED), RS parity order / feed order UNVERIFIED (printed g(x), p(x), the 16 "byte i -> RSx" lines, the parity cells of Figures 6-42..6-46, Table 6-59 and 6-33 ARE anchors).
-* RS(255,251) detects only ~51 % of random uncorrectable patterns: the other half is miscorrected. E2E uncorrectable injection must use a verified pattern (a cyclic shift of one verified 3-error pattern is uncorrectable at every position).
+* RS(255,251) detects only ~51 % of random uncorrectable patterns: the other half is miscorrected. E2E uncorrectable injection uses the fixed pattern proved in crates/hdmi/tests/frl_e2e_pattern.rs.
 
 | step | status |
 |------|--------|
-| 1 coding layer (scr, c16b18b, rs, superblock, lanes+lock, ced) | DONE, 27 unit tests |
-| 2 packetisation + FrlSource / FrlSink | TODO |
-| 3 link training (train.rs, ScdcPort) | TODO |
-| 4 rules + checker + frl_neg tests | TODO |
-| 5 SV reference + E2E | TODO |
-| 6 mutation | TODO |
-| 7 README-frl.md | TODO |
+| 1 coding layer | DONE (commit 01284b29) |
+| 2 packetisation + FrlSource / FrlSink | DONE (07e74bd2) |
+| 3 link training | DONE (b21ec7d7) |
+| 4 rules + checker + frl_neg | DONE (9f9c0c91), 32 rules |
+| 5 SV reference + Carcilator E2E | SV, TB, foreign module, configs written; run `tools/hdmi2/run_all.sh frl4 frl4fb frl4ffe frl4end frl3`, fix mismatches |
+| 6 mutation | first run: all V21 limits and all 32 rules killed except V21.max_len +1 (equivalent: the Map Length field is 10 bits); rerun at the end |
+| 7 README-frl.md | written; fill the final counts, write mutation2-frl.md |
+
+Resume: build each config once (5 min each), SKIP_BUILD=1 reruns need the same OUT_ROOT; a fault run that never ends is bounded by RUN_CYC (tb_frl.sv, 130000 cycles).

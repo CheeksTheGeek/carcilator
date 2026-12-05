@@ -375,7 +375,6 @@ impl LinkChk {
             } else {
                 self.rep.flag(t, Rule::UpiuSize, format!("{} bytes with EHS {} DSL {}", bytes.len(), u.ehs_len, u.dsl));
             }
-            return;
         }
         if u.ehs_len > 3 || (u.ehs_len > 0 && !matches!(u.code(), tc::COMMAND | tc::RESPONSE)) {
             if to_dev { self.host_flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) } else { self.rep.flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) }
@@ -488,13 +487,19 @@ impl LinkChk {
             self.host_flag(t, Rule::DataOutShape, format!("offset {off} count {cnt} DSL {}", u.dsl));
         }
         let r = &mut self.reqs[i];
-        if let Some(p) = r.rtts.iter().position(|x| !x.answered && x.off == off && x.cnt == cnt) {
+        if let Some(p) = r.rtts.iter().position(|x| !x.answered && x.off == off && x.cnt == cnt && cnt == u32::from(u.dsl)) {
             r.rtts[p].answered = true;
+        } else if r.rtts.iter().any(|x| x.answered && x.off == off && x.cnt == cnt) {
+            // a second DATA OUT UPIU for a READY TO TRANSFER UPIU that was answered already
+            if !self.neg {
+                self.rep.flag(t, Rule::RttBeforeData, "a second DATA OUT UPIU for one READY TO TRANSFER UPIU".into());
+            }
+            return;
         } else if let Some(p) = r.rtts.iter().position(|x| !x.answered) {
             r.rtts[p].answered = true;
             r.mismatch_sent = true;
             if !self.neg {
-                self.rep.flag(t, Rule::RttBeforeData, format!("DATA OUT offset {off} count {cnt} does not match the READY TO TRANSFER UPIU"));
+                self.rep.flag(t, Rule::DataOutShape, format!("DATA OUT offset {off} count {cnt} does not match the READY TO TRANSFER UPIU"));
             }
         } else {
             r.mismatch_sent = true;
@@ -537,8 +542,8 @@ impl LinkChk {
         match u.code() {
             tc::NOP_IN => {
                 let r = self.reqs.remove(i);
-                if u.dsl != 0 || u.b6 != 0 || ((t - r.t) as i64) > lim("nop_max", NOP_MAX_PS) {
-                    self.rep.flag(t, Rule::NopResponse, format!("NOP IN after {} ps, Response {:02x}, DSL {}", t - r.t, u.b6, u.dsl));
+                if u.dsl != 0 || ((t - r.t) as i64) > lim("nop_max", NOP_MAX_PS) {
+                    self.rep.flag(t, Rule::NopResponse, format!("NOP IN after {} ps, DSL {}", t - r.t, u.dsl));
                 }
             }
             tc::QUERY_RESP => {
@@ -660,6 +665,7 @@ impl LinkChk {
         }
         if ![upiu::ST_GOOD, upiu::ST_CHECK, upiu::ST_BUSY, upiu::ST_RESERVATION_CONFLICT, upiu::ST_TASK_SET_FULL].contains(&status) {
             self.rep.flag(t, Rule::StatusValue, format!("status {status:02x}"));
+            return;
         }
         if u.dev_info & 0xfe != 0 {
             self.rep.flag(t, Rule::DevInfoReserved, format!("Device Information {:02x}", u.dev_info));
@@ -683,6 +689,13 @@ impl LinkChk {
         // W rules
         if r.rtts.iter().any(|x| !x.answered) {
             self.rep.flag(t, Rule::RespAfterData, "RESPONSE with an unanswered READY TO TRANSFER".into());
+            // the write is incomplete: what the logical blocks hold is not known any more
+            if let Some((lba, n)) = scsi::rw_params(&r.u.cdb()) {
+                for b in 0..u64::from(n.max(1)) {
+                    self.store.remove(&(r.u.lun, lba + b));
+                }
+            }
+            return;
         }
         if u.flag_d() != r.mismatch_sent || (r.mismatch_sent && !(is_cc && key_ == Some(sk::ABORTED_COMMAND))) {
             self.rep.flag(t, Rule::DataOutMismatch, format!("Flags.D {} for mismatch {}, status {status:02x}", u.flag_d(), r.mismatch_sent));
@@ -732,7 +745,9 @@ impl LinkChk {
                 self.ua.remove(&lun);
                 return;
             } else {
-                if !(is_cc && key_ == Some(sk::UNIT_ATTENTION)) {
+                if is_cc && key_.is_none() {
+                    // CHECK CONDITION without sense data: reported as SenseFormat, the unit attention state is not known
+                } else if !(is_cc && key_ == Some(sk::UNIT_ATTENTION)) {
                     let why = if pending == Some(Why::Pulse) { Rule::RstDetect } else { Rule::UnitAttention };
                     self.rep.flag(t, why, format!("opcode {opc:02x} to LUN {lun:02x} answered status {status:02x} with a unit attention pending"));
                 } else {

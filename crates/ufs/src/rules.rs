@@ -39,8 +39,8 @@ rule_enum! {
         DevInfoReserved => ("UFS-D8", "UFS 10.7.2.1 h", "bits 7:1 of the Device Information field of a RESPONSE UPIU are 0"),
         ResidualMatch => ("UFS-D9", "UFS 10.7.2.1 j; Table 10.18", "the bytes transferred plus the residual count equal the Expected Data Transfer Length (underflow) or the bytes the command needs (overflow)"),
         // ---- W: write path -------------------------------------------------------------------------------------------------------
-        RttBeforeData => ("UFS-W1", "UFS 10.7.1.1 e; 10.7.13 rule 1", "the host sends DATA OUT UPIUs only in answer to a READY TO TRANSFER UPIU, one DATA OUT UPIU for each"),
-        DataOutShape => ("UFS-W2", "UFS 10.7.3 f, g", "a DATA OUT UPIU has Data Transfer Count equal to its Data Segment Length and offset + count within the Expected Data Transfer Length"),
+        RttBeforeData => ("UFS-W1", "UFS 10.7.1.1 e; 10.7.13 rule 1", "the host sends DATA OUT UPIUs only in answer to a READY TO TRANSFER UPIU, one DATA OUT UPIU for each (never an unsolicited or a second one)"),
+        DataOutShape => ("UFS-W2", "UFS 10.7.3 f, g; 10.7.13 rule 1", "a DATA OUT UPIU repeats the offset and count of its READY TO TRANSFER UPIU, has Data Transfer Count equal to its Data Segment Length and offset + count within the Expected Data Transfer Length"),
         RttShape => ("UFS-W3", "UFS 10.7.5.1 f, g", "a READY TO TRANSFER UPIU of a WRITE has an offset and a count that are multiples of the logical block size and a window inside the Expected Data Transfer Length"),
         RttMax => ("UFS-W4", "UFS 10.7.5.1 g; 14.3 Table 14.28 (bMaxDataOutSize)", "a READY TO TRANSFER UPIU requests at most bMaxDataOutSize x 512 bytes"),
         RttOutstanding => ("UFS-W5", "UFS 10.7.13 rule 2", "the device has at most bMaxNumOfRTT READY TO TRANSFER UPIUs outstanding"),
@@ -94,7 +94,7 @@ rule_enum! {
         Vccq2Ramp => ("UFS-T6", "UFS 6.3 Table 6.5 (tPRUL)", "the VCCQ2 supply reaches its minimum operating value within 25 ms of crossing 300 mV"),
         VccqRamp => ("UFS-T7", "UFS 6.3 Table 6.5 (tPRUV)", "the VCCQ supply reaches its minimum operating value within 20 ms of crossing 300 mV"),
         ResetDefaults => ("UFS-T8", "UFS 7.1.6 Table 7.3; 14.2, 14.3", "after a reset flags and attributes read their default values (fBackgroundOpsEn 1, bMaxDataInSize / bMaxDataOutSize / bActiveICCLevel their defaults) except the write once and persistent ones"),
-        NopResponse => ("UFS-T9", "UFS 10.7.11, 10.7.12; Table 10.9", "the device answers a NOP OUT UPIU with a NOP IN UPIU within the response time (defined here) and a NOP IN has Response 00h and no data segment"),
+        NopResponse => ("UFS-T9", "UFS 10.7.11, 10.7.12; Table 10.9", "the device answers a NOP OUT UPIU with a NOP IN UPIU within the response time (defined here: 50 us) and the NOP IN has no data segment"),
         // ---- H: host software use of the UFSHCI ----------------------------------------------------------------------------------------
         HceFirst => ("HCI-H1", "HCI 7.1.1 steps 2, 3", "the host writes no register but HCE before it has read HCE = 1"),
         UicReady => ("HCI-H2", "HCI 5.3.4 (UCRDY); 5.6.1", "the host writes UICCMD only while HCS.UCRDY is 1"),

@@ -98,6 +98,8 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         want(n < 80, "fDeviceInit never cleared")?;
         d.e.wait(100_000_000);
     }
+    want(d.q_flag_op(qop::SET_FLAG, 0x0b)? == 0, "set fPermanentlyDisableFwUpdate")?;
+    want(d.q_flag_op(qop::SET_FLAG, 0x0b)? == qr::ALREADY_WRITTEN, "second Set Flag of the write once fPermanentlyDisableFwUpdate")?;
     // ---- query negatives (the answers are checked against the access properties of 14.2 / 14.3)
     want(d.q_flag_op(qop::SET_FLAG, 0x09)? == qr::NOT_WRITEABLE, "set the read only fBusyRTC")?;
     want(d.q_read_flag(0x06)?.is_some_and(|x| x.0 == qr::NOT_READABLE), "read the write only fPurgeEnable")?;
@@ -107,6 +109,8 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     want(d.q_write_attr(ATTR_ICC_LEVEL, 0x10)? == qr::INVALID_VALUE, "bActiveICCLevel above 0Fh")?;
     let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_FLAG, 0x04, 1, 0))?;
     want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_INDEX), "flag INDEX 1")?;
+    let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_FLAG, 0x04, 0, 1))?;
+    want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_SELECTOR), "flag SELECTOR 1")?;
     let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_ATTR, 0x0c, 0, 1))?;
     want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_SELECTOR), "attribute SELECTOR 1")?;
     want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == 0, "write bEXTIIDEn")?;
@@ -119,6 +123,20 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::SET_FLAG, 0x05, 0, 0))?;
     d.e.negative(false);
     want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_OPCODE || x.q_resp() == qr::GENERAL_FAILURE), "opcode / function mismatch")?;
+    if !o.min {
+        // a UPIU with an invalid Transaction Type is answered with a REJECT UPIU (10.7.10)
+        d.e.negative(true);
+        let r = d.bad_upiu(0x07)?;
+        d.e.negative(false);
+        want(r.resp.as_ref().is_some_and(|x| x.code() == crate::upiu::tc::REJECT), "REJECT UPIU for an invalid Transaction Type")?;
+        // a COMMAND UPIU with an incorrect Command Set Type is answered with a RESPONSE UPIU without a data segment
+        d.cst = 2;
+        d.e.negative(true);
+        let r = d.tur(0)?;
+        d.e.negative(false);
+        d.cst = 0;
+        want(r.resp.as_ref().is_some_and(|x| x.code() == crate::upiu::tc::RESPONSE && x.dsl == 0), "RESPONSE UPIU for an incorrect Command Set Type")?;
+    }
     // ---- unit attention, SCSI basics
     first_command(d, 0)?;
     first_command(d, 1)?;
@@ -143,7 +161,7 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     // ---- data
     let mut rng = o.seed;
     let mut blocks_done = 0u32;
-    let sizes: &[u16] = if o.min { &[1, 2, 3] } else { &[1, 2, 3, 4, 5, 8, 1, 6] };
+    let sizes: &[u16] = if o.min { &[1, 2, 3] } else { &[1, 2, 3, 4, 5, 8, 1, 6, 16] };
     for (i, &n) in sizes.iter().enumerate() {
         rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let lun = (rng >> 33) as u8 & 1;
@@ -235,6 +253,9 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         want(r.good(), "START STOP UNIT to UFS-Sleep")?;
         let (c, v) = d.q_read_attr(ATTR_CURRENT_POWER_MODE)?;
         want(c == 0 && v == u64::from(pm::SLEEP), "bCurrentPowerMode in UFS-Sleep")?;
+        if d.fault == crate::drv::DrvFault::CmdInSleep {
+            let _ = d.read_blocks(0, 0, 1)?;
+        }
         let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(5, false, false), None, 0)?;
         want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "START STOP UNIT with power condition 5")?;
         let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(1, true, false), None, 0)?;
@@ -255,6 +276,12 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         let res = d.read_batch(0, &[1, 2, 3], 1)?;
         want(res.iter().all(|r| r.good()), "reads under interrupt aggregation (threshold)")?;
         d.ia_service(1_000_000_000)?;
+        d.set_ia(1, 0);
+        d.regular_nop = true;
+        let r = d.nop()?;
+        want(r.ocs == 0, "NOP OUT as a Regular Command")?;
+        d.e.wait(100_000_000);
+        want(!d.e.irq(), "a NOP IN does not count towards interrupt aggregation")?;
         d.set_ia(8, 2);
         let r = d.tur(0)?;
         want(r.good(), "TUR under interrupt aggregation (timer)")?;
@@ -273,13 +300,13 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         want(r.good(), "TUR after a RST_n glitch of 80 ns (no reset)")?;
         d.hw_reset(2_000_000);
         d.link_startup()?;
+        first_command(d, 0)?;
         let r = d.nop()?;
         want(r.ocs == 0, "NOP after the reset")?;
         let (c, f) = d.q_read_flag(0x04)?.ok_or("no response")?;
         want(c == 0 && f, "fBackgroundOpsEn after the reset")?;
         let (c, v) = d.q_read_attr(ATTR_MAX_NUM_RTT)?;
         want(c == 0 && v == 3, "bMaxNumOfRTT is kept over a hardware reset")?;
-        first_command(d, 0)?;
         let r = d.inquiry(1)?;
         want(r.good(), "INQUIRY with a pending unit attention")?;
         first_command(d, 1)?;

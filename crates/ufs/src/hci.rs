@@ -125,14 +125,61 @@ impl Default for HciLat {
     }
 }
 
+/// Defects of the host controller. Each one breaks exactly one rule of the catalogue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum HciFault {
     #[default]
     None,
+    /// X1: HCE reads 1 only 1 ms + 1 ps after it was written
+    HceSlow,
+    /// X2: a valid request completes with OCS ABORTED
+    OcsWrong,
+    /// X3: UTRLCNR not set at completion
+    NoCnr,
+    /// X4: the aggregation timer fires 1 ps late
+    IaTimerLate,
+    /// X5: IS.UTRCS one response before IACTH
+    IaCountEarly,
+    /// X6: UTRD.I ignored
+    InterruptCmdNoIs,
+    /// X7: requests of one doorbell write sent in reverse slot order
+    DispatchReverse,
+    /// X8: the stored Response UPIU lacks its last byte
+    ResponseNotStored,
+    /// X9: DATA IN stored 4 bytes off
+    DataInMisplaced,
+    /// X10: a DATA OUT payload bit flipped
+    DataOutCorrupt,
+    /// X11: no IS.UCCS at a UIC command completion
+    UicNoUccs,
+    /// X12: QUERY RESPONSE completions counted for aggregation
+    CountQuery,
+    /// X13: the TM response not stored in the descriptor
+    TmNoStore,
+    /// W1: a second DATA OUT UPIU for one READY TO TRANSFER UPIU
+    DataOutExtra,
+    /// W2: Data Transfer Count of a DATA OUT UPIU 4 bytes above its Data Segment Length
+    DataOutCount,
 }
 
 impl HciFault {
-    pub const ALL: &'static [HciFault] = &[];
+    pub const ALL: &'static [HciFault] = &[
+        HciFault::HceSlow,
+        HciFault::OcsWrong,
+        HciFault::NoCnr,
+        HciFault::IaTimerLate,
+        HciFault::IaCountEarly,
+        HciFault::InterruptCmdNoIs,
+        HciFault::DispatchReverse,
+        HciFault::ResponseNotStored,
+        HciFault::DataInMisplaced,
+        HciFault::DataOutCorrupt,
+        HciFault::UicNoUccs,
+        HciFault::CountQuery,
+        HciFault::TmNoStore,
+        HciFault::DataOutExtra,
+        HciFault::DataOutCount,
+    ];
 }
 
 #[derive(Clone, Debug)]
@@ -314,7 +361,8 @@ impl Hci {
             reg::HCE => {
                 let en = v & 1 != 0;
                 if en && !self.hce {
-                    self.ev(t + self.lat.hce, Ev::HceUp);
+                    let d = if self.fault == HciFault::HceSlow { 1_000_000_001 } else { self.lat.hce };
+                    self.ev(t + d, Ev::HceUp);
                 } else if !en && self.hce {
                     self.ev(t + self.lat.hce, Ev::HceDown);
                 }
@@ -355,7 +403,8 @@ impl Hci {
                 for s in 0..NUTRS {
                     if new >> s & 1 != 0 {
                         // the controller dispatches in slot order (5.4.3)
-                        self.ev(t + self.lat.fetch * u64::from(s + 1), Ev::Dispatch(s));
+                        let k = if self.fault == HciFault::DispatchReverse { 32 - s } else { s + 1 };
+                        self.ev(t + self.lat.fetch * u64::from(k), Ev::Dispatch(s));
                     }
                 }
             }
@@ -498,7 +547,9 @@ impl Hci {
         self.ucmdarg[1] = (self.ucmdarg[1] & !0xff) | code;
         self.hcs |= hcsb::UCRDY;
         self.stats.uic_done += 1;
-        self.set_is(isb::UCCS);
+        if self.fault != HciFault::UicNoUccs {
+            self.set_is(isb::UCCS);
+        }
     }
 
     fn read_prdt(&self, mem: &Mem, ucd: u64, prdto: u32, prdtl: u32) -> Vec<(u64, u32)> {
@@ -526,13 +577,17 @@ impl Hci {
             }
         } else {
             let b = self.utrlba + UTRD_BYTES * u64::from(a.slot);
+            let ocs_v = if self.fault == HciFault::OcsWrong && ocs_v == ocs::SUCCESS && self.stats.commands_done == 4 { ocs::ABORTED } else { ocs_v };
             let dw2 = mem.r32(b + 8) & !0xff | u32::from(ocs_v);
             mem.w32(b + 8, dw2);
             self.utrldbr &= !(1 << a.slot);
             self.dispatched &= !(1 << a.slot);
-            self.utrlcnr |= 1 << a.slot;
+            if self.fault != HciFault::NoCnr {
+                self.utrlcnr |= 1 << a.slot;
+            }
             self.stats.commands_done += 1;
-            let interrupt_cmd = mem.r32(b) >> 24 & 1 != 0;
+            let interrupt_cmd = mem.r32(b) >> 24 & 1 != 0 && self.fault != HciFault::InterruptCmdNoIs;
+            let regular = regular || (self.fault == HciFault::CountQuery && !regular);
             if interrupt_cmd {
                 self.stats.interrupt_cmds += 1;
             }
@@ -544,7 +599,8 @@ impl Hci {
                     if self.ia_counter < self.ia_thr {
                         self.ia_counter += 1;
                     }
-                    if self.ia_counter == self.ia_thr {
+                    let at = if self.fault == HciFault::IaCountEarly && self.ia_thr > 1 { self.ia_thr - 1 } else { self.ia_thr };
+                    if self.ia_counter == at {
                         self.stats.ia_count_fires += 1;
                         self.set_is(isb::UTRCS);
                     }
@@ -553,7 +609,7 @@ impl Hci {
                 }
                 if self.ia_counter == 1 && self.ia_val != 0 && self.ia_timer_at.is_none() {
                     // the timer starts with the first response after a reset, unit 40 us (5.3.11)
-                    let at = t + u64::from(self.ia_val) * 40_000_000;
+                    let at = t + u64::from(self.ia_val) * 40_000_000 + u64::from(self.fault == HciFault::IaTimerLate);
                     self.ia_timer_at = Some(at);
                     self.ev(at, Ev::IaTimer);
                 }
@@ -648,6 +704,11 @@ impl Hci {
                 let a = &mut self.active[p];
                 if Self::prdt_io(&a.prdt.clone(), mem, off, Some(&u.data[..cnt as usize]), cnt).is_none() {
                     a.ocs = ocs::MISMATCH_DATA_BUFFER;
+                } else if self.fault == HciFault::DataInMisplaced {
+                    if let Some(&(addr, _)) = a.prdt.first() {
+                        let b = mem.vec(addr, 1)[0];
+                        mem.write(addr, &[b ^ 1]);
+                    }
                 }
                 a.rx_bytes += cnt;
             }
@@ -663,9 +724,19 @@ impl Hci {
                     } else {
                         d
                     };
+                    let mut d = d;
+                    if self.fault == HciFault::DataOutCorrupt && !d.is_empty() {
+                        d[0] ^= 1;
+                    }
                     let mut o = Upiu::data_out(a.tag, a.lun, off, &d);
+                    if self.fault == HciFault::DataOutCount {
+                        o.tsf[4..8].copy_from_slice(&(cnt + 4).to_be_bytes());
+                    }
                     o.b4 = u.b4 & 0xf0;
                     o.b7 = u.b5 & 0xf0;
+                    if self.fault == HciFault::DataOutExtra && off + cnt == a.edtl {
+                        self.tx.push((t, o.to_bytes()));
+                    }
                     self.tx.push((t, o.to_bytes()));
                 } else {
                     self.active[p].ocs = ocs::MISMATCH_DATA_BUFFER;
@@ -675,13 +746,19 @@ impl Hci {
                 let a = self.active.remove(p);
                 let mut ocs_v = a.ocs;
                 if a.tm {
-                    mem.write(a.ucd + 48, &bytes[..bytes.len().min(32)]);
+                    if self.fault != HciFault::TmNoStore {
+                        mem.write(a.ucd + 48, &bytes[..bytes.len().min(32)]);
+                    }
                 } else {
                     if u64::from(bytes.len() as u32) > u64::from(a.rul) * 4 && a.rul != 0 {
                         ocs_v = ocs::MISMATCH_RESPONSE_SIZE;
                     }
                     let n = bytes.len().min(a.rul as usize * 4);
-                    mem.write(a.ucd + u64::from(a.ruo) * 4, &bytes[..n]);
+                    let mut stored = bytes[..n].to_vec();
+                    if self.fault == HciFault::ResponseNotStored {
+                        stored[1] ^= 1;
+                    }
+                    mem.write(a.ucd + u64::from(a.ruo) * 4, &stored);
                 }
                 let regular = !matches!(u.code(), tc::NOP_IN | tc::QUERY_RESP);
                 self.complete(t, &a, mem, regular, ocs_v);

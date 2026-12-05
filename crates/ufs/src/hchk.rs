@@ -169,6 +169,7 @@ impl HciChk {
                     self.rep.flag(t, Rule::UicReady, "UICCMD written while UCRDY = 0".into());
                 }
                 self.uic_cmd = Some((v & 0xff) as u8);
+                self.prev_ucrdy = false;
             }
             reg::UTRLRSR if v & 1 == 1 && hci.hcs & hcsb::UTRLRDY == 0 => self.rep.flag(t, Rule::RunStopReady, "UTRLRSR set while UTRLRDY = 0".into()),
             reg::UTMRLRSR if v & 1 == 1 && hci.hcs & hcsb::UTMRLRDY == 0 => self.rep.flag(t, Rule::RunStopReady, "UTMRLRSR set while UTMRLRDY = 0".into()),
@@ -176,11 +177,13 @@ impl HciChk {
             reg::UTRLDBR if v != 0 => {
                 if !hci.utrlrsr {
                     self.rep.flag(t, Rule::DoorbellRunning, "UTRLDBR written while UTRLRSR = 0".into());
+                    return;
                 }
                 if v & hci.utrldbr != 0 {
                     self.rep.flag(t, Rule::DoorbellSlot, format!("UTRLDBR {v:08x} rings busy slots {:08x}", hci.utrldbr));
                 }
                 let new = v & !hci.utrldbr;
+                self.prev_db |= new;
                 self.counts.batches += u64::from(new.count_ones() > 1);
                 self.batch.clear();
                 self.batch_pos = 0;
@@ -198,6 +201,7 @@ impl HciChk {
                 if !hci.utmrlrsr {
                     self.rep.flag(t, Rule::DoorbellRunning, "UTMRLDBR written while UTMRLRSR = 0".into());
                 }
+                self.prev_tm |= v & 0xff;
                 for s in 0..8 {
                     if v >> s & 1 != 0 && hci.utmrldbr >> s & 1 == 0 {
                         let b = hci.utmrlba + UTMRD_BYTES * u64::from(s);
@@ -208,7 +212,7 @@ impl HciChk {
             }
             reg::UTRLCLR => {
                 for s in 0..32 {
-                    if v >> s & 1 == 0 {
+                    if v >> s & 1 == 0 && hci.utrldbr >> s & 1 != 0 {
                         self.sw_cleared |= 1 << s;
                     }
                 }
@@ -288,6 +292,9 @@ impl HciChk {
         // HCE (X1)
         if let Some(w) = self.hce_w_at {
             if hci.hce {
+                if (t - w) as i64 > lim("hce_max", HCE_MAX_PS) {
+                    self.rep.flag(t, Rule::HceReady, format!("HCE read 1 {} ps after it was written", t - w));
+                }
                 self.hce_w_at = None;
             } else if (t - w) as i64 > lim("hce_max", HCE_MAX_PS) {
                 self.rep.flag(t, Rule::HceReady, format!("HCE still 0 {} ps after it was written", t - w));

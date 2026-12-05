@@ -128,6 +128,7 @@ impl Sys {
             }
         }
         self.t = target.max(self.t);
+        self.chk.tick(self.t);
     }
 
     pub fn idle(&mut self, ps: Ps) {
@@ -150,8 +151,11 @@ impl HostEnv for Sys {
         self.hci.mmio_write(self.t, off, v);
         self.advance(self.t + self.hci.lat.mmio);
     }
-    fn mem(&mut self) -> &mut Mem {
-        &mut self.mem
+    fn mw(&mut self, addr: u64, data: &[u8]) {
+        self.mem.write(addr, data);
+    }
+    fn mr(&mut self, addr: u64, len: usize) -> Vec<u8> {
+        self.mem.vec(addr, len)
     }
     fn wait(&mut self, ps: Ps) {
         self.advance(self.t + ps);

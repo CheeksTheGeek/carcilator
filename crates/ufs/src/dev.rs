@@ -426,8 +426,10 @@ impl Device {
 
     fn tick(&mut self, t: Ps) {
         if let Some(d) = self.init_done_at {
-            if t >= d && self.fault != DevFault::InitNeverClears {
-                self.flags.insert(0x01, false);
+            if t >= d {
+                if self.fault != DevFault::InitNeverClears {
+                    self.flags.insert(0x01, false);
+                }
                 self.init_done_at = None;
             }
         }
@@ -782,6 +784,7 @@ impl Device {
         }
         // unit attention (10.8.9, Table 10.67)
         let uac = match kind {
+            LunKind::Unit(1) if self.fault == DevFault::NoUaLu1 && self.stats.resets == 0 => false,
             LunKind::Unit(i) => self.lus[i].uac,
             LunKind::Well(w) => *self.wl_uac.get(&w).unwrap_or(&false),
             LunKind::Bad => false,
@@ -808,7 +811,7 @@ impl Device {
             };
             if !allowed.contains(&opc) {
                 if self.fault == DevFault::WlunAccepts && w == WLUN_REPORT && opc == op::READ10 {
-                    self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                    self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, u.flag_r(), u.edtl());
                     return;
                 }
                 self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
@@ -983,6 +986,7 @@ impl Device {
         let xfer = if u.flag_r() { avail.min(edtl) } else { 0 };
         let max_in = if self.fault == DevFault::DataInBig { 2 * (self.attrs[&ATTR_MAX_DATA_IN] as u32) * 512 } else { (self.attrs[&ATTR_MAX_DATA_IN] as u32) * 512 };
         let mut first = true;
+        let mut chunks: Vec<(Ps, Upiu)> = Vec::new();
         let mut off = 0u32;
         let mut ts = t;
         while off < xfer {
@@ -1008,13 +1012,19 @@ impl Device {
                 c = BLOCK / 2;
                 bytes.truncate(c as usize);
             }
-            let mut d = Upiu::data_in(u, off, &bytes);
-            if self.fault == DevFault::DataInOffset && first {
-                d.tsf[0..4].copy_from_slice(&(off + 4).to_be_bytes());
-            }
+            let d = Upiu::data_in(u, off, &bytes);
             first = false;
-            self.emit(ts, d);
+            chunks.push((ts, d));
             off += c;
+        }
+        if self.fault == DevFault::DataInOffset && chunks.len() >= 2 {
+            // the defect: the first two DATA IN UPIUs leave in the wrong order (the offsets do not follow each other)
+            let (a, b) = (chunks[0].1.clone(), chunks[1].1.clone());
+            chunks[0].1 = b;
+            chunks[1].1 = a;
+        }
+        for (ts, d) in chunks {
+            self.emit(ts, d);
         }
         let (o, uf, res) = if u.flag_r() && avail > edtl {
             (true, false, avail - edtl)
@@ -1228,6 +1238,13 @@ impl Device {
         };
         let r = Upiu::tm_resp(u, service);
         self.emit(t + self.cfg.lat.tm, r);
+        if self.fault == DevFault::TmAbortNoStop && func == tmf::ABORT_TASK {
+            // the defect: the task is not aborted and completes as if nothing had happened
+            if let Some(p) = self.tasks.iter().position(|x| x.lun == lun && x.cmd.tag == tag) {
+                let tk = self.tasks.remove(p);
+                self.respond(t + self.cfg.lat.tm + PS_US, &tk.cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            }
+        }
     }
 
     pub fn outstanding_tasks(&self) -> usize {

@@ -553,7 +553,7 @@ module ufs_ref_dev (
     end
     if (busy_cnt != 32'd0) busy_cnt <= busy_cnt - 32'd1;
     case (st)
-      S_IDLE: if (rx_pend && (busy_cnt == 32'd0 || w_type == 6'h00 || w_type == 6'h04)) begin
+      S_IDLE: if (rx_pend && !consume && (busy_cnt == 32'd0 || w_type == 6'h00 || w_type == 6'h04)) begin
         consume <= 1'b1; cur_slot <= rd_slot;
         n_kind <= 3'd0; n_words <= 16'd0; n_base <= 32'd0;
         if (w_type8[7:6] != 2'b00 || w_type[5] || !(w_type == 6'h00 || w_type == 6'h01 || w_type == 6'h02 || w_type == 6'h04 || w_type == 6'h16)) begin
@@ -785,7 +785,7 @@ module ufs_ref_dev (
           n_kind <= 3'd0; n_words <= 16'd0; n_base <= 32'd0; st_after <= S_WDATA; delay <= 16'd0; st <= S_LAUNCH; wr_open <= 1'b1;
         end
       end
-      S_WDATA: if (rx_pend && (w_type == 6'h02 || w_type == 6'h04)) begin
+      S_WDATA: if (rx_pend && !consume && (w_type == 6'h02 || w_type == 6'h04)) begin
         consume <= 1'b1; cur_slot <= rd_slot;
         if (w_type == 6'h02 && (w_tag != c_tag || w_lun != c_lun)) begin
           // a DATA OUT UPIU of another task (a duplicate of an earlier write): not an answer to this READY TO TRANSFER UPIU, ignored

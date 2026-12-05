@@ -4,3 +4,9 @@
 //! Output lines are those of `hdmi-carc` (`HDMI VIOLATION ..`, `HDMI E2E PASS|FAIL ..`, `HDMI RULES [..] ids`).
 
 pub use hdmi_carc::common;
+
+pub mod earc;
+pub mod ext;
+
+pub use earc::{Hdmi2DmacMon, Hdmi2EarcMon, Hdmi2EarcTx};
+pub use ext::Hdmi2ExtMon;

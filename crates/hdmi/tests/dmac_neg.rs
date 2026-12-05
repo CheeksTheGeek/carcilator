@@ -233,6 +233,24 @@ fn bit_rate_within_1000_ppm_over_a_subframe() {
 }
 
 #[test]
+fn bit_rate_error_is_judged_at_ps_resolution_around_1000_ppm() {
+    // 64 cells in 64 x 100 ns + 6400 ps (exactly 1000 ppm) pass, + 6401 ps fail, + 6406 ps fail (a limit of 1/999 would let these through)
+    for (extra, ok) in [(6400u64, true), (6401, false), (6406, false)] {
+        let mut c = DmacChecker::new(Rev::V21);
+        c.nominal = Some(T);
+        let cl = cells(&blocks(&[cs_lpcm2(false)]), false, None);
+        let end = play(&mut c, &cl, 1_000, |k| if k % 64 == 0 { T + extra - 63 * 100 } else { T + 100 }, nominal_fall);
+        flush(&mut c, end + T);
+        let got = c.rules();
+        if ok {
+            assert!(got.is_empty(), "{extra}: {got:?}");
+        } else {
+            assert_eq!(got, vec![DmacRule::DmAccuracy], "{extra}");
+        }
+    }
+}
+
+#[test]
 fn format_change_needs_100_ms_of_silence_and_two_muted_blocks() {
     let play_change = |mute: [bool; 2], gap: i64| {
         let mut c = DmacChecker::new(Rev::V21);

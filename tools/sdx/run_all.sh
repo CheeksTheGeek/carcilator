@@ -43,9 +43,12 @@ RUNS=(
   "sdx_uhs2|PASS|+SDX_FAULT=none"
   "sdx_hc|PASS|+SDX_SC=sdhci"
   "sdx_spi|PASS|+SDX_FAULT=none"
+  "sdx_hc|PASS|+SDX_SC=sdhci4 +SDX_HCVER=4.00"
+  "sdx_hc|PASS|+SDX_SC=sdhci4 +SDX_HCVER=4.10"
+  "sdx_hc|PASS|+SDX_SC=sdhci4 +SDX_HCVER=4.20"
 )
 # the fault runs: tools/sdx/negs.txt is generated from the fault enums by crates/sdx/tests/catalogue.rs (group | fault | side | rule)
-while IFS='|' read -r grp fname side rule; do
+while IFS='|' read -r grp fname side rule ver; do
   case "$grp" in '#'*|'') continue ;; esac
   case "$grp" in
     phys) RUNS+=("sdx_bus|ONLY:$rule|+SDX_SC=phys_sduc +SDX_FAULT=$fname") ;;
@@ -54,6 +57,7 @@ while IFS='|' read -r grp fname side rule; do
     uhs2) RUNS+=("sdx_uhs2|ONLY:$rule|+SDX_FAULT=$fname") ;;
     hc)   RUNS+=("sdx_hc|ONLY:$rule|+SDX_SC=sdhci +SDX_FAULT=$fname") ;;
     sdio_spi) RUNS+=("sdx_spi|ONLY:$rule|+SDX_FAULT=$fname") ;;
+    hc4)  RUNS+=("sdx_hc|ONLY:$rule|+SDX_SC=sdhci4 +SDX_HCVER=$ver +SDX_FAULT=$fname") ;;
   esac
 done < "$HERE/tools/sdx/negs.txt"
 [ -f "$HERE/tools/sdx/runs_extra.txt" ] && while IFS= read -r l; do

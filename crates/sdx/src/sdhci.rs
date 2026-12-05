@@ -584,17 +584,12 @@ impl Sdhci {
                     self.viol(Rule::AutoSelect, format!("Auto CMD Auto Select with CMD23 Enable = {} issued Auto CMD{}", self.hc2 >> 11 & 1, if auto == 2 { 23 } else { 12 }));
                 }
             } else {
-                if self.ver >= HcVer::V400 {
-                    // 4.00 defines no Auto CMD Auto Select: the field is reserved there as in 3.00
-                }
+                // 3.00 and 4.00 define no Auto CMD Auto Select: 11b is reserved
                 self.viol(Rule::AutoCmdRsvd, "Auto CMD Enable = 11b (reserved before Version 4.10)".into());
             }
         }
         if auto == 2 && (!matches!(idx, 18 | 25) || (dma && !adma && !self.v4_on())) {
             self.viol(Rule::Auto23Use, format!("Auto CMD23 Enable with CMD{idx}{}", if dma && !adma { " and SDMA" } else { "" }));
-        }
-        if self.ver >= HcVer::V400 && self.ver < HcVer::V410 && ((self.tmode >> 2) & 3 == 3 || (self.hc2 & (1 << 10)) != 0 && false) {
-            // a 4.10 field on a 4.00 controller is SDX-H21 (checked at the Host Control 2 write for the register bits)
         }
         self.adma_start = self.adma_addr;
         self.cc_at_issue = self.nint & N_CMD_DONE != 0;

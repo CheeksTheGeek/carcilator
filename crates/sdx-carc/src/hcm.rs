@@ -9,7 +9,7 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use periph::Ps;
 use periph::sd::Bus;
 use sdx::fault::HFault;
-use sdx::sdhci::{Driver, RegIf, Sdhci};
+use sdx::sdhci::{Driver, HcVer, RegIf, Sdhci};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 enum Req {
@@ -127,12 +127,18 @@ impl Foreign for SdhciSys {
         let (req_tx, req_rx) = channel::<Req>();
         let (rsp_tx, rsp_rx) = channel::<Rsp>();
         let mut regs = ThreadRegs { tx: req_tx.clone(), rx: rsp_rx };
+        // +SDX_SC=sdhci4 (+SDX_HCVER=4.00|4.10|4.20, default 4.20): the Version 4 mode / ADMA3 controller and its driver program
+        let v4 = init.plusarg("SDX_SC=") == Some("sdhci4");
+        let ver = HcVer::parse(init.plusarg("SDX_HCVER=").unwrap_or("4.20")).unwrap_or_else(|| panic!("sdx: unknown +SDX_HCVER"));
         std::thread::spawn(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Driver::new(&mut regs, f).with_seed(seed).run()));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut d = Driver::new(&mut regs, f).with_seed(seed);
+                if v4 { d.run_v4(ver) } else { d.run() }
+            }));
             let _ = req_tx.send(Req::Fin(r.unwrap_or_else(|_| vec!["the driver panicked".into()])));
         });
         SdhciSys {
-            hc: Sdhci::new(f).with_seed(seed),
+            hc: if v4 { Sdhci::new(f).with_version(ver).with_caps(f.cap_a64(), ver >= HcVer::V410).with_seed(seed) } else { Sdhci::new(f).with_seed(seed) },
             rep: Reporter::new("SDX", init),
             tb: TimeBase::new(init),
             rx: req_rx,

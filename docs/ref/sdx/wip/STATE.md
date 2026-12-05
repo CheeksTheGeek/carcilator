@@ -1,9 +1,12 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
-# sd2 lane state
+# sd3 lane state (round 3)
 
-Round 2 SD follow-ups (items a - d) are complete except the gaps listed here. Nothing is half done; this note lists what a next round would do.
+Done and committed (see git log of the lane): item 1 (nbdd F1 root cause, gate, doc), item 2 (SDIO SPI bit level: `spi_bit.rs`, `sdx-carc/src/spim.rs`, `rtl/sdx_ref/tb_spi.sv`, `tests/spi_bit.rs`),
+item 3 (SD Host Controller Version 4 mode + ADMA3: `sdhci4.rs`, rules SDX-H19 .. H44, 26 faults, `tests/sdhci_v4.rs`, `hc-versions.md`).
 
-* Item c (SDIO SPI): no Carcilator SystemVerilog testbench (a bit level SPI engine, `sdx-carc` modules and `rtl/sdx_ref/tb_spi.sv` would be the next step); the byte level bench, checker and 11 fault runs are in `tests/sdio_spi.rs`.
-* Item b (nbdd0121/sdhci): the 20-seed sweep of the RTL fails (2 of 20 pass); the root cause is not isolated (see `docs/ref/oss-sdhci-nbdd.md`: one candidate is the clk_i / SDCLK buffer handoff in the write path, another the SD clock stopped inside a block). A waveform of seed 1 (`+SDX_SEED=1 +NBDD_FAST_ID`) is the next step.
-* ADMA3 / SD Host Controller 4.20 / Version 4 mode: out of scope by the task; the 4.20 PDF is readable now (13,454 lines of text).
-* SD Express and the base-bus runs have no seed support in their host programs beyond the card timing (`sdx_sx` is excluded from the sweep).
+RESUME checklist if a later session continues (in this order):
+1. `tools/sdx/run_all.sh sdx_hc sdx_spi` with `SDX_REBUILD=1` (the last full run was made before the driver waits were shortened: a3_auto12 / a3_ignores_valid ran 30 ms of simulated time) -> every run ok.
+2. `tools/sdx/sweep.sh 20 sdx_hc sdx_spi` (same OUT_ROOT as run_all) and `SWEEP_FAULTS=1 tools/sdx/sweep.sh 3 sdx_hc sdx_spi`.
+3. `tools/sdx/mutate.sh <out.tsv>` on the frozen tree (STAGE1 now includes `sdhci_v4 spi_bit`), classify every survivor in `docs/ref/sdx/mutation-results/round3-run.tsv`.
+4. `tools/oss/sdhci_nbdd.sh` (default 20 seeds + repaired-RTL proof) from a snapshot of the tree (`/mnt/bulk/carc-scratch-models/sd3/nbsnap.sh`), then record the numbers in `docs/ref/oss-sdhci-nbdd.md`.
+5. README "Gate record" of round 3, `cargo test --workspace`, `tools/sdx/test.sh`, clippy.

@@ -12,6 +12,7 @@
 //! ADMA System Address register points at the error line.
 
 use super::*;
+use crate::mutation::lim;
 
 /// The Host Controller Specification Version the model implements (Host Controller Version register, Table 2-63: 02h = 3.00, 03h = 4.00, 04h = 4.10, 05h = 4.20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,11 +97,11 @@ pub fn line4_bytes(l: &Line4, a64: bool, len26: bool) -> Vec<u8> {
 }
 
 fn fetch4(mem: &Mem, a: u64, a64: bool, len26: bool) -> Line4 {
-    let b = mem.rd(a, if a64 { 16 } else { 8 });
+    let b = mem.rd(a, if a64 { lim("v4_desc128", 16) as usize } else { lim("v4_desc64", 8) as usize });
     let w0 = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-    let raw = if len26 { (w0 >> 6 & 0x3ff) << 16 | w0 >> 16 } else { w0 >> 16 };
+    let raw = if len26 { (w0 >> 6 & lim("v4_len26_hi", 0x3ff) as u32) << 16 | w0 >> 16 } else { w0 >> 16 };
     let addr = if a64 { u64::from_le_bytes([b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]]) } else { u64::from(u32::from_le_bytes([b[4], b[5], b[6], b[7]])) };
-    Line4 { valid: w0 & 1 != 0, end: w0 & 2 != 0, int: w0 & 4 != 0, act: (w0 >> 3 & 7) as u8, len: if raw == 0 { if len26 { 1 << 26 } else { 1 << 16 } } else { raw }, addr }
+    Line4 { valid: w0 & 1 != 0, end: w0 & 2 != 0, int: w0 & 4 != 0, act: (w0 >> 3 & 7) as u8, len: if raw == 0 { if len26 { lim("v4_len26_zero", 1 << 26) as u32 } else { lim("v4_len16_zero", 1 << 16) as u32 } } else { raw }, addr }
 }
 
 /// A Command Descriptor of SD mode (Figure 1-15 (1)): the four 32-bit register values for 003h-000h (32-bit Block Count), 007h-004h (16-bit Block Count << 16 |
@@ -291,7 +292,7 @@ impl Sdhci {
             }
             lens26 = false;
         }
-        let step: u64 = if a64 { 16 } else { 8 };
+        let step: u64 = if a64 { lim("v4_desc128", 16) } else { lim("v4_desc64", 8) };
         let mut a = self.adma_addr & !(step - 1).min(7);
         let mut lines = Vec::new();
         let mut total = 0u64;
@@ -398,7 +399,7 @@ impl Sdhci {
                 self.id_addr = self.id_addr & !(0xffu64 << bits) | u64::from((v >> (8 * i)) & 0xff) << bits;
             }
         }
-        let trig = if self.a64_on() { 0x7f } else { 0x7b };
+        let trig = if self.a64_on() { lim("a3_trigger64", 0x7f) as u32 } else { lim("a3_trigger32", 0x7b) as u32 };
         let first = off;
         let last = off + u32::from(size) - 1;
         let early = self.fault == HFault::A3TriggerEarly && first == 0x78 && !self.fired;
@@ -465,14 +466,14 @@ impl Sdhci {
         }
         // ST3_SREG: the four lines of the Command Descriptor at PNT
         let mut regs = [0u32; 4];
-        for (k, r) in regs.iter_mut().enumerate() {
+        for (k, r) in regs.iter_mut().enumerate().take(lim("a3_cd_lines", 4) as usize) {
             let at = pnt + 8 * k as u64;
             let b = self.mem.rd(at, 8);
             let attr = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
             let valid = attr & 1 != 0;
             let end = attr & 2 != 0;
             let act = (attr >> 3 & 7) as u8;
-            if (!valid && !ignore) || (valid && act != ACT_CMD_SD) || (end != (k == 3)) {
+            if (!valid && !ignore) || (valid && act != ACT_CMD_SD) || (end != (k as u64 == lim("a3_cd_end", 3))) {
                 self.a3_error(1, at);
                 return;
             }
@@ -629,9 +630,7 @@ impl<'a> Driver<'a> {
         if ver >= HcVer::V410 {
             hc2 |= 1 << 11 | 1 << 10;
         }
-        if self.f == HFault::A64NoCap {
-            // the host sets 64-bit Addressing although the capability is absent: the driver of this fault run is paired with a controller without the capability
-        }
+        // (SDX-H19: the fault run pairs this driver, which always sets 64-bit Addressing, with a controller without the capability)
         if self.f == HFault::V410OnV400 && ver < HcVer::V410 {
             hc2 |= 1 << 10;
         }
@@ -659,7 +658,7 @@ impl<'a> Driver<'a> {
         let auto_sel: u16 = if ver >= HcVer::V410 { 3 << 2 } else { 1 << 2 };
         self.r.wr(SDMA_ADDR, 4, 3);
         self.r.wr(BLK_SIZE, 4, 512);
-        self.r.wr(XFER_MODE, 2, u32::from(0x0023 | auto_sel & !(if ver >= HcVer::V410 { 0 } else { 0 })));
+        self.r.wr(XFER_MODE, 2, u32::from(0x0023 | auto_sel));
         self.cmd(25, 0x60, 2, 0x20);
         let ok = self.wait_nint(N_XFER_DONE, 8000) & N_XFER_DONE != 0;
         self.check(ok, "V4 ADMA2 write never completed");
@@ -802,7 +801,7 @@ impl<'a> Driver<'a> {
         if self.f == HFault::A3Unselected {
             return;
         }
-        let ok = self.wait_nint(N_XFER_DONE, 30000) & N_XFER_DONE != 0;
+        let ok = self.wait_nint(N_XFER_DONE, 3000) & N_XFER_DONE != 0;
         self.check(ok, "ADMA3 Transfer Complete never set");
         self.eint_clear("ADMA3");
         let cc = self.r.rd(NINT, 2) as u16 & N_CMD_DONE;
@@ -830,7 +829,7 @@ impl<'a> Driver<'a> {
         self.r.wr(EINT, 2, 0xffff);
         self.r.wr(ID_ADDR, 4, list as u32);
         self.r.wr(ID_ADDR + 4, 4, if a64 { (list >> 32) as u32 } else { 0 });
-        let s = self.wait_nint(N_XFER_DONE, 4000);
+        let s = self.wait_nint(N_XFER_DONE, 1000);
         self.check(s & N_ERR != 0 && s & N_XFER_DONE == 0, &format!("ADMA3 response error: Normal Interrupt Status {s:#06x} (Error Interrupt, no Transfer Complete expected)"));
         let e = self.r.rd(EINT, 2) as u16;
         self.check(e & E_RESP != 0, &format!("ADMA3 response error: Error Interrupt Status {e:#06x} has no Response Error (D11)"));
@@ -865,10 +864,11 @@ pub struct ErrDev<D: Dev> {
 impl<D: Dev> Dev for ErrDev<D> {
     fn command(&mut self, idx: u8, arg: u32, crc_ok: bool) -> Reply {
         let mut r = self.inner.command(idx, arg, crc_ok);
-        if idx == 13 && arg & 0xff == 0xe5 {
-            if let Rsp::F48 { arg: a, .. } = &mut r.rsp {
-                *a |= 1 << 31;
-            }
+        if idx == 13
+            && arg & 0xff == 0xe5
+            && let Rsp::F48 { arg: a, .. } = &mut r.rsp
+        {
+            *a |= 1 << 31;
         }
         r
     }

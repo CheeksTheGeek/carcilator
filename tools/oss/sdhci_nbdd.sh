@@ -9,7 +9,7 @@
 # Build files of the clone that were read (nothing executed): sdhci.core (FuseSoC lint target, file list), verilator/lint_waiver.vlt, util/check_tool_requirements.py,
 # tool_requirements.py, python-requirements.txt, vendor/lowrisc_ip/prim*/*.core, vendor/lowrisc_ip/prim/util/primgen.py (read, not run).
 # Usage: tools/oss/sdhci_nbdd.sh [out dir]      Prints `OSS sdhci_nbdd: PASS|FAIL`.
-# The gate (see docs/ref/oss-sdhci-nbdd.md, findings F1 .. F3):
+# The gate (see docs/ref/oss-sdhci-nbdd.md, finding F1):
 #   * the unseeded run prints `NBDD: PASS`, no checker rule id, no finding line;
 #   * the negative control (identification at the transfer rate) is rejected with SD-T6 / SD-C6;
 #   * the seed sweep (NBDD_SEEDS, default 20; +SDX_SEED=1 .. n: register pacing, driver pacing) classifies EVERY seed: `clean` (NBDD: PASS, no rule id, no finding

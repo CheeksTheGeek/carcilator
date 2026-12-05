@@ -58,6 +58,9 @@ fn seeds_move_the_end_time_and_stay_clean() {
 fn every_fault_is_caught_by_exactly_its_rule() {
     let mut bad = Vec::new();
     for &f in HFault::ALL {
+        if f.v4_version().is_some() {
+            continue; // the Version 4 faults run in tests/sdhci_v4.rs on the V4 program
+        }
         let (_, ids) = run(f);
         let want = vec![f.rule().unwrap().id()];
         if ids != want {

@@ -18,6 +18,7 @@ pub mod checker;
 pub mod ddc;
 pub mod deepcolor;
 pub mod edid;
+pub mod frl;
 pub mod hf_vsdb;
 pub mod infoframe;
 pub mod link;

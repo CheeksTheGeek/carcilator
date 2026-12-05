@@ -17,6 +17,7 @@ specification leaves open.
 | Gates | `tools/ucie/test.sh` (cargo test + clippy + generated-file checks), `tools/ucie/run_all.sh` (Carcilator runs and fault runs), `tools/ucie/mutate.sh` (mutation) |
 | Compliance chapter 11 | `cts-map.tsv` (checked by `tools/ucie/cts_check.py`) |
 | Mutation report | `mutation-report.md` |
+| Specification review (round 5): what is done, out of scope with the clause, and OPEN | `spec-review.md` |
 | Register tables (9.5.1, 9.5.3) | `tools/ucie/gen_regs.py` generates `crates/ucie/src/regs_table.rs` and `rtl/ucie_ref/ucie_regs.svh` (`--check` in `test.sh`); semantics in `regs.rs` |
 | Limits | `limits.tsv`: every checker limit cites the specification or says "defined here"; `crates/ucie/tests/limits.rs` fails on a limit or numeric model constant without its label |
 
@@ -246,7 +247,7 @@ Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the st
   flit; it still answers a Nak (the retry window of flits sent earlier is replayed) and, in 10b only, performs what the compliance registers ask for (Flit Tx / Retry / Link State
   Injection; 01b injects nothing, defined here). Adapter Test Status bit 0 (Compliance Status) is hardware-driven. **Force Link Reset** (bit 2, on its 0 -> 1 edge) takes the Link through TRAINERROR
   (RDI LinkError) and, in a compliance mode, "does not reset any registers": the mode, the registers and the negotiated format are kept and the parameter exchange is not repeated (Rust
-  Adapter; the SV module has no Force Link Reset). Returning to normal mode needs a Link Reset of both dies (register 00b, then Force Link Reset): the Adapter does not repeat its
+  Adapter and SV module; the decision is keyed on the Compliance Mode **field**, section 7c). Returning to normal mode needs a Link Reset of both dies (register 00b, then Force Link Reset): the Adapter does not repeat its
   bring-up mid-link. Rules UC-CP1 (no new protocol flit; the one flit that was on the wire in pieces at the Retrain and is sent again from the retry buffer is allowed, limit
   `acm_resend_flits`), UC-CP2 (no {AdvCap.*} / {FinCap.*}), UC-CP5 (no injection in 01b).
 * **Link State Injection (9.5.4.4.4 / 9.5.4.4.5)**, Stack 0 and Stack 1 (needs Multi_Protocol_Enable), only in 10b: on the 0b -> 1b transition of the enable the status bits of the stack
@@ -260,13 +261,38 @@ Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the st
   Injection (same filters, threshold, status), Adapter Compliance Mode, Link State Injection, the Test flit receive path (Flit Rx Status, RW1C). The Rust die is the golden die of
   `+UCIE_COMP=n` (`d2d::CompScript`): it programs both dies over the sideband (the module's registers, locator 1), retrains the Link and reads the module's Adapter Test Status back:
   1 Test flits both ways, 2 Link State Injection both ways (request / response, stack 0), 3 corrupted Test flits from the module (Retry Injection, Nak, replay), 4 PHY only mode injects
-  nothing; fault runs 170 .. 175 (UC-CP1 .. UC-CP5). Not modelled: Force Link Reset in the module, the Flit Tx Injection / Link State Injection of Stack 1 in the module without
+  nothing; fault runs 170 .. 175 (UC-CP1 .. UC-CP5). Not modelled: the Flit Tx Injection / Link State Injection of Stack 1 in the module without
   `+UCIE_MUX=1` runs, the PHY compliance registers' effects.
 * **A Retrain in the middle of a flit stream is clean** (it used to co-fire UC-MB1 / UC-MB4 and UC-AD3 / AD4 / AD5 in the model's checker): the checker keeps its frame tracking and its
   flit decode across ACTIVE -> PHYRETRAIN (the Transmitter finishes the frame and the blocks it queued, the partner still in ACTIVE receives them whole), and an error during a replay is
   judged by the Nak that arrives after the flits already in flight (`nak_inflight`). `tests/compl.rs a_defect_in_a_run_with_a_mid_stream_retrain_is_reported_by_exactly_its_own_rule`.
 
+## 7c. Link down: Force Link Reset, LinkReset and Disabled (round 5)
+
+* **Force Link Reset** (9.5.4.4.1 bit 2, on its 0 -> 1 edge) in the SV module as well as in the Rust Adapter. The Compliance Mode **field** (the value last written, not the mode taken at the last
+  Retrain) decides what the Link Reset resets: "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers", and with 00b the DUT "reinitializes to normal
+  mode at the end of link reset". 01b / 10b: every register (and the mode, the Compliance Status, the negotiated format when the mode was taken) is kept and, in a compliance mode, no parameter
+  exchange is repeated; 00b (or the reserved 11b): registers at their reset values, normal mode, a new parameter exchange and a second batch of flits. The checker follows with the shadow of the
+  module's registers (reset at RESET when the field is not 01b / 10b). Rule **UC-CP6**: the Link is in TRAINERROR within 8 ms (`flr_ms`, defined here: the handshake timeout of 4.5.3.8) of the
+  write. `tests/flr.rs` (8 tests), Carcilator `+UCIE_COMP=5` (normal mode), `6` (10b: kept), `7` (the field written 00b with the bit: reinitialised), faults 180 (the bit is ignored: UC-CP6),
+  181 ({AdvCap.Adapter} after the reset in a compliance mode: UC-CP2), 182 (normal mode keeps its registers: UC-RG1), 183 (a compliance mode loses its Compliance Control: UC-RG1).
+* **RDI and FDI go through LinkError** on TRAINERROR (10.3.3.7, Figure 10-6). The earlier PHY (Rust and module) took a Link that was up from Active straight to Reset, which UC-RD1 / UC-FD1
+  report; no earlier run reached TRAINERROR from ACTIVE, so it was never seen. **Model bug found by the Force Link Reset runs and fixed.**
+* **LinkReset / Disabled** (3.5, 10.3.3.5, 10.3.3.6, 10.3.3.8, 4.5.3.8): the Protocol Layer stub of one die asks for the state after its batch (`Adapter::with_link_down`, `+UCIE_LD=1` LinkReset /
+  `2` Disabled for the Rust die, `3` / `4` for the module); the Adapter LSMs negotiate it with {LinkMgmt.Adapter0.Req / Rsp.LinkReset | Disable}; each FDI shows the state once the response is sent
+  / received ("the transition ... must be once the corresponding response has been received", 10.3.3.6); the RDI handshake {LinkMgmt.RDI.Req / Rsp.LinkReset | Disable} follows ("LinkReset or
+  Disabled is propagated to RDI SM only if all the Adapter LSMs ... transition", 3.5; a request unanswered for 8 ms takes the RDI to LinkError); the Link goes down through TRAINERROR ("any
+  events that transition the Link from a Link Up to a Link Down condition", 4.5.3.8) to RESET with the RDI status LinkReset / Disabled, and "the Physical Layer must not begin training unless" the
+  Adapter asks for Active again (10.3.3.8: `ld_hold`, `LD_HOLD_TICKS` = 3000, defined here); the Adapters reinitialise (fresh parameter exchange) and a second batch runs. Rules **UC-LD1** (the
+  RDI request of a module follows the Adapter handshake of the same state) and **UC-LD2** (the Link is in RESET within 8 ms, `ld_ms`, of the completed RDI handshake); the pairing of requests
+  and responses is UC-SB13 / UC-SB14. `tests/linkdown.rs` (7 tests, both states, both initiators, the ps-exact limit), faults 190 (UC-LD1), 191 (UC-LD2), 192 (a response of the other state: UC-SB13).
+  Stack 1 and the multiplexed / CXL stacks are not covered (one Adapter LSM).
+* The TRAINERROR handshake timeout (8 ms) is counted by the checker from the decoded request word; the requester counts it from the start of the word. The checker now allows the 64 UI of the
+  word (it reported a legal timeout entry as UC-LT8: found by the LinkReset run of a die that ignores the partner's request).
+
 ## 8. Scope: what is not modelled, and why
+
+**Round 5 review of the whole specification: `spec-review.md`** (what is done, what is out of scope and why, and the mandatory behaviour that is still OPEN).
 
 **Known gaps after round 3 (stated plainly, not hidden):**
 
@@ -286,8 +312,11 @@ Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the st
   own REPAIR handshakes. Both runs sat in REPAIR for the 8 ms timeout, went through TRAINERROR, RESET and a complete retraining, which passed because the stuck lane was still found by
   MBINIT.REPAIRMB (`degrades` 2 instead of 1). Fixed in `ucie_die.sv` (`respond()` cases B517 / B518, `pc` kept when the state is not LINKINIT); the runs now require `repairs>=2,degrades>=1`
   and `trainerrors<=0` (a new counter of the PASS line and a `name<=N` form of the run script's counter checks).
-  Consequence: fault 140 (UC-LN3, lanes outside the functional set keep driving) bites only in MBINIT.REPAIRMB (the Per Lane ID pattern), so its two `+UCIE_LATESV` runs were dropped: after a
-  degrade in MBTRAIN.REPAIR no ID pattern follows, and the checker takes the lane map from ID windows only (a driven non-functional lane in a later LFSR test is not judged: known gap).
+  Consequence in round 4: fault 140 (UC-LN3, lanes outside the functional set keep driving) bit only in MBINIT.REPAIRMB (the Per Lane ID pattern) and its `+UCIE_LATESV` runs were dropped.
+  **Closed in round 5**: the checker judges UC-LN3 in every LFSR pattern test and in ACTIVE too (4.3.7: "Transmitters of the disabled Lanes are tri-stated"; the functional set is
+  recomputed at the start of each LFSR window from the Transmitter's lane map code, so a degrade of MBTRAIN.REPAIR that no Per Lane ID window follows is covered), fault 140 also drives the
+  LFSR pattern, and the runs `+UCIE_LATESV=3`, `+UCIE_LATERUST=12` (quick) and `+UCIE_LATESV=2` (x8) with `+FAULT=140` are back (`tests/lane_map.rs`: the report carries the picosecond of the
+  first driven UI).
 * **Lane repair for Standard Package is not defined by the specification**: "In the case of x16 Standard Package modules where Lane repair is not supported, resilience against faulty
   Lanes is provided by configuring the Link to a x8 width" (4.3.7) and "For Standard Package, where no Lane repair is needed, substates are used to check functionality at lowest data
   rate and width degrade if needed" (4.5.3.3, MBINIT introduction). The model repairs only on Advanced Package and degrades only on Standard Package.

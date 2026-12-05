@@ -2027,14 +2027,20 @@ module ucie_die #(
           if (ld_pv) begin
             // the partner's request: answer it and take the FDI to the state (the status follows the response, 10.3.3.6)
             ld_k = ld_pk; sub = (ld_pk == 4'd9) ? 8'h09 : 8'h0C;
-            ad_msg(8'h04, (FAULT == 192 && !f192) ? (sub == 8'h09 ? 8'h0C : 8'h09) : sub, 16'h0, 1'b0, 64'd0); if (FAULT == 192) f192 = 1;
-            ld_pv = 0; ld_ph = 2; ld_t0 = t; rl_sent = 0; rl_rsp_sent = 0; rl_got = 0;
+            if (FAULT == 192 && !f192) begin
+              // the defect: the response names the other state; the module goes no further
+              f192 = 1; ad_msg(8'h04, (sub == 8'h09) ? 8'h0C : 8'h09, 16'h0, 1'b0, 64'd0); ld_pv = 0;
+            end else begin
+              ad_msg(8'h04, sub, 16'h0, 1'b0, 64'd0);
+              ld_pv = 0; ld_ph = 2; ld_t0 = t; rl_sent = 0; rl_rsp_sent = 0; rl_got = 0;
+            end
           end else if ((LD == 3 || LD == 4) && !ld_done) begin
             ld_q = pm_idle ? ld_q + 1 : 0;
             if (ld_q >= 300) begin
               ld_k = (LD == 3) ? 4'd9 : 4'd12; sub = (LD == 3) ? 8'h09 : 8'h0C;
-              ad_msg(8'h03, sub, 16'h0, 1'b0, 64'd0);
+              // the defect (190): the RDI request goes out before the Adapter request, so before any Adapter response
               if (FAULT == 190 && !f190) begin f190 = 1; send(8'h01, sub, 16'h0, 1'b0, 64'd0); rl_sent = 1; rl_t0 = t; end
+              ad_msg(8'h03, sub, 16'h0, 1'b0, 64'd0);
               ld_rrx = 0; ld_ph = 1; ld_t0 = t; ld_q = 0; if (!rl_sent) begin rl_rsp_sent = 0; rl_got = 0; end
             end
           end

@@ -738,6 +738,8 @@ pub struct Adapter {
     ld_peer: Option<u8>,
     ld_rsp_rx: bool,
     pub ld_done: bool,
+    /// A defect: the response to a LinkReset / Disabled request names the other state and the Adapter goes no further (UC-SB13; the requester must not take it as its response).
+    pub flt_ld_wrong: bool,
     acm_fin: Option<u64>,
     pub flt_comp: Option<CompFlt>,
     flt_comp_done: bool,
@@ -994,6 +996,7 @@ impl Adapter {
             ld_peer: None,
             ld_rsp_rx: false,
             ld_done: false,
+            flt_ld_wrong: false,
             acm_fin: None,
             flt_comp: None,
             flt_comp_done: false,
@@ -1236,7 +1239,9 @@ impl Adapter {
                 "LinkMgmt.Adapter0.Rsp.Active" => self.rsp_rx = true,
                 "LinkMgmt.Adapter0.Req.LinkReset" => self.ld_peer = Some(RDI_LINKRESET),
                 "LinkMgmt.Adapter0.Req.Disable" => self.ld_peer = Some(RDI_DISABLED),
-                "LinkMgmt.Adapter0.Rsp.LinkReset" | "LinkMgmt.Adapter0.Rsp.Disable" => self.ld_rsp_rx = true,
+                // only the response of the state this die asked for completes its request
+                "LinkMgmt.Adapter0.Rsp.LinkReset" if self.ld_phase == 1 && self.ld_kind == RDI_LINKRESET => self.ld_rsp_rx = true,
+                "LinkMgmt.Adapter0.Rsp.Disable" if self.ld_phase == 1 && self.ld_kind == RDI_DISABLED => self.ld_rsp_rx = true,
                 "AdvCap.CXL" => self.peer_cxl_adv = Some(r.data),
                 "FinCap.CXL" => self.peer_cxl_fin = Some(r.data),
                 "LinkMgmt.Adapter1.Req.Active" => {
@@ -1508,6 +1513,12 @@ impl Adapter {
                     && phy.rdi_sts == RDI_ACTIVE
                 {
                     // the partner's request: answer it and take the FDI to the state ("must be once the corresponding response has been sent / received", 10.3.3.6)
+                    if self.flt_ld_wrong {
+                        Self::send_msg(phy, name(if k == RDI_LINKRESET { RDI_DISABLED } else { RDI_LINKRESET }, true), 0, None);
+                        self.ld_peer = None;
+                        self.flt_ld_wrong = false;
+                        return;
+                    }
                     Self::send_msg(phy, name(k, true), 0, None);
                     self.ld_peer = None;
                     self.ld_kind = k;
@@ -1542,11 +1553,9 @@ impl Adapter {
                     phy.force_link_error();
                 }
             }
-            2 => {
-                if phy.rdi_sts == self.ld_kind {
-                    self.ld_phase = 3;
-                    self.ld_t0 = self.tk;
-                }
+            2 if phy.rdi_sts == self.ld_kind => {
+                self.ld_phase = 3;
+                self.ld_t0 = self.tk;
             }
             _ => {}
         }

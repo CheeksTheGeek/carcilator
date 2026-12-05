@@ -170,3 +170,25 @@ fn the_trainerror_timeout_is_8_ms_from_the_start_of_the_request_word() {
     assert!(!te_timeout_at(8 * MS - 640 - 1).contains(&"UC-LT8"), "the entry tick is after_decode + 1 = 8 ms - 640");
     assert!(te_timeout_at(8 * MS - 640 - 2).contains(&"UC-LT8"), "one tick before the 8 ms from the word start");
 }
+
+/// A response of the other state ({Rsp.Disable} for {Req.LinkReset}) answers nothing: it is UC-SB13 and the requester does not move on (so no RDI request follows and UC-LD1 stays quiet).
+#[test]
+fn a_response_of_the_other_state_is_sb13_alone_and_the_requester_waits() {
+    for (kind, ) in [(RDI_LINKRESET,), (RDI_DISABLED,)] {
+        let (ca, cb) = cfgs(Geometry::STD16);
+        let mut l = Link::new(ca, cb, false);
+        l.ada = Some(Adapter::new(100).with_link_down(kind));
+        let mut b = Adapter::new(100);
+        b.flt_ld_wrong = true;
+        l.adb = Some(b);
+        l.a.rdi_req = RDI_ACTIVE;
+        l.b.rdi_req = RDI_ACTIVE;
+        let mut chk = Checker::new(l.g, l.a.cfg.ms);
+        for _ in 0..1_300_000u64 {
+            l.step();
+            chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        }
+        assert_eq!(chk.rule_ids(), vec!["UC-SB13"], "kind {kind}: {:?}", chk.v);
+        assert_eq!(l.a.rdi_sts, RDI_ACTIVE, "the requester is still waiting for its response");
+    }
+}

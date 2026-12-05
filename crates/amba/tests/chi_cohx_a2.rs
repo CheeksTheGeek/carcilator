@@ -946,6 +946,49 @@ fn the_subordinate_is_busy_from_its_request_until_its_data_is_gone() {
     assert!(s.sn.as_ref().unwrap().idle());
 }
 
+/// Cycles from the request flit on the pins to the CompData of an atomic when its operand arrives together with the request (an early operand is legal: the
+/// Requester knows the DBID it will be given only after the DBIDResp, but a Home that issues the operand with the request is a legal peer of the Subordinate too).
+fn sn_atomic_latency(seed: u64) -> u64 {
+    let mut sn = SnF::new(SnFCfg { n_lines: 8, seed, fault: 0 });
+    let mut hm = Ep::new(&[Ch::Req, Ch::Dat], &[Ch::Rsp, Ch::Dat], 2);
+    let mut w = CWorld::new(2, 8);
+    let step = |sn: &mut SnF, hm: &mut Ep, w: &mut CWorld| -> (LinkOut, LinkOut) {
+        let (a, b) = (hm.out.clone(), sn.out.clone());
+        hm.clock(&LinkIn::from_peer(&b), false);
+        sn.clock(w, true, &LinkIn::from_peer(&a));
+        (a, b)
+    };
+    for _ in 0..40 {
+        step(&mut sn, &mut hm, &mut w);
+    }
+    hm.send(Flit { ch: Ch::Req, src: HN, tgt: SN, txn: 3, opcode: 0x30, addr: addr_of(1), size: 3, ..Default::default() });
+    hm.send(Flit { ch: Ch::Dat, src: HN, tgt: SN, txn: 0, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [1, 0, 0, 0], ..Default::default() });
+    let (mut t_req, mut t_resp) = (0u64, 0u64);
+    for c in 1..200u64 {
+        let (a, b) = step(&mut sn, &mut hm, &mut w);
+        if t_req == 0 && a.tx[Ch::Req as usize].v {
+            t_req = c;
+        }
+        if t_resp == 0 && b.tx[Ch::Dat as usize].v && b.tx[Ch::Dat as usize].flit.opcode == COMP_DATA {
+            t_resp = c;
+        }
+    }
+    assert!(t_req > 0 && t_resp > t_req, "{t_req} {t_resp}");
+    t_resp - t_req
+}
+
+/// The Subordinate executes an atomic `1 + below(4)` clocks after it took the request (`SnTx::delay`, defined here) and not one clock later: with the operand
+/// present at once, the latency to the CompData is a constant plus that delay.
+#[test]
+fn a_subordinate_atomic_runs_at_its_delay_clock() {
+    for seed in 0..12u64 {
+        let b = amba::types::Rng::new(seed).below(4);
+        let lat = sn_atomic_latency(seed);
+        // 4 = the clock after the request is taken executes at `delay` (`b + 1` later), the link layer then picks the flit one clock before it drives it
+        assert_eq!(lat, 4 + b, "seed {seed}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // the monitor and run controller
 

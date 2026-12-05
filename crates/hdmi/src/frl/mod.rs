@@ -17,8 +17,10 @@
 pub mod c16b18b;
 pub mod ced;
 pub mod lanes;
+pub mod packet;
 pub mod rs;
 pub mod scr;
+pub mod stream;
 pub mod superblock;
 
 use crate::Ps;

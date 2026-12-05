@@ -77,6 +77,8 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     want(c == 0 && v == 5, "bActiveICCLevel readback")?;
     let (c, v) = d.q_read_attr(ATTR_CURRENT_POWER_MODE)?;
     want(c == 0 && v == u64::from(pm::ACTIVE), "bCurrentPowerMode")?;
+    let (c, _) = d.q_read_attr(ATTR_REF_CLK)?;
+    want(c == 0, "bRefClkFreq")?;
     let (c, f) = d.q_read_flag(0x04)?.ok_or("no response")?;
     want(c == 0 && f, "fBackgroundOpsEn default")?;
     want(d.q_flag_op(qop::SET_FLAG, 0x05)? == 0, "set fDeviceLifeSpanModeEn")?;

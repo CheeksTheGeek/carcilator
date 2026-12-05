@@ -240,6 +240,8 @@ pub struct Hci {
     pub hold_data_out: bool,
     pub mismatch_next: bool,
     held: Vec<(Ps, Vec<u8>)>,
+    /// time of the last request completion (for tests)
+    pub last_complete_at: Ps,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -305,6 +307,7 @@ impl Hci {
             hold_data_out: false,
             mismatch_next: false,
             held: Vec::new(),
+            last_complete_at: 0,
         }
     }
 
@@ -586,6 +589,7 @@ impl Hci {
                 self.utrlcnr |= 1 << a.slot;
             }
             self.stats.commands_done += 1;
+            self.last_complete_at = t;
             let interrupt_cmd = mem.r32(b) >> 24 & 1 != 0 && self.fault != HciFault::InterruptCmdNoIs;
             let regular = regular || (self.fault == HciFault::CountQuery && !regular);
             if interrupt_cmd {

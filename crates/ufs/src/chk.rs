@@ -1144,7 +1144,7 @@ impl LinkChk {
                     _ => None,
                 };
                 let want = full.map(|f| f.min(q.q_length() as usize));
-                let hdr_ok = d.len() >= 2 && d[1] == idn && full.is_none_or(|f| d[0] as usize == f);
+                let hdr_ok = !d.is_empty() && d.get(1).is_none_or(|&i| i == idn) && full.is_none_or(|f| d[0] as usize == f);
                 if !hdr_ok || want.is_some_and(|w| w != d.len()) || u.q_length() as usize != d.len() || u.dsl as usize != d.len() {
                     self.rep.flag(t, Rule::DescHeader, format!("descriptor {idn:02x} returned {} bytes, header {:02x?}", d.len(), &d[..d.len().min(2)]));
                 }

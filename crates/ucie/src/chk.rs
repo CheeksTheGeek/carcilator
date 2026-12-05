@@ -193,6 +193,8 @@ struct Side {
     acked: u8,
     replay_next: Option<u8>,
     nak_wait: Option<(u8, u32)>,
+    /// A replay was running when the Nak was sent: the next number of that replay, which the transmitter keeps sending until the Nak reaches it (error during a replay).
+    nak_inflight: Option<u8>,
     /// Format 2 deframer, Format 1 word reassembly.
     r2: Stream2Rx,
     raw_buf: Vec<u8>,
@@ -303,6 +305,7 @@ impl Side {
             acked: 255,
             replay_next: None,
             nak_wait: None,
+            nak_inflight: None,
             r2: Stream2Rx::new(true),
             raw_buf: Vec::new(),
             raw_n: 0,
@@ -356,6 +359,8 @@ pub struct Checker {
     pub retrains: u64,
     /// Entries of either module into MBTRAIN.REPAIR.
     pub repairs: u64,
+    /// Entries of either module into TRAINERROR.
+    pub trainerrors: u64,
     pub pm_l1_out: u64,
     pub pm_l2_in: u64,
     pub pm_l2_out: u64,
@@ -410,7 +415,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -468,6 +473,9 @@ impl Checker {
             if st == S_MBTRAIN_REPAIR {
                 self.repairs += 1;
             }
+            if st == S_TRAINERROR {
+                self.trainerrors += 1;
+            }
             if !arc_ok(old, st) {
                 self.report(Rule::LtGraph, format!("module {i}: {} -> {}", state_name(old), state_name(st)));
             }
@@ -519,6 +527,7 @@ impl Checker {
                 s.acked = 255;
                 s.replay_next = None;
                 s.nak_wait = None;
+                s.nak_inflight = None;
                 s.chunks.clear();
                 s.r2.clear();
                 s.raw_buf.clear();
@@ -549,9 +558,13 @@ impl Checker {
             s.park = None;
             s.pat_start = None;
             s.pat_prev_start = None;
-            s.frame = None;
-            s.edges_after_frame = 0;
-            s.seen_frame = false;
+            // ACTIVE -> PHYRETRAIN (RDI Retrain handshake): the Transmitter finishes the frame it is sending and the clock gates after its postamble, so the frame tracking and the
+            // postamble count go on across the state change (4.1.2: frames are 8 UI; a frame is not cut by an LTSM state change). Every other state change starts a new window.
+            if !(old == S_ACTIVE && st == S_PHYRETRAIN) {
+                s.frame = None;
+                s.edges_after_frame = 0;
+                s.seen_frame = false;
+            }
             s.clk_edges = 0;
             s.clk_bursts = 0;
             s.val_frames = 0;
@@ -1491,7 +1504,9 @@ impl Checker {
             }
             s.lf.uis += 1;
         }
-        if st == S_ACTIVE && self.flit_mode {
+        // the Transmitter of a module that entered PHYRETRAIN from ACTIVE finishes the blocks it has queued; the partner (still ACTIVE) receives them whole, so they are decoded here too
+        // (the partial flit is dropped at LINKINIT)
+        if (st == S_ACTIVE || st == S_PHYRETRAIN && s.prev_st == S_ACTIVE) && self.flit_mode {
             let kpos = if fpos_start { 0 } else { fpos };
             let func: Vec<usize> = match lane::std_map_lanes(tcode) {
                 Some((f, c)) if !g.adv() => (f..f + c).filter(|l| *l < g.n).collect(),
@@ -1812,7 +1827,11 @@ impl Checker {
                 errs.push((Rule::AdReplay, format!("replay sends {} instead of {r}", h.seq)));
             }
             s.replay_next = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
+        } else if s.nak_wait.is_some() && s.nak_inflight == Some(h.seq) {
+            // the Nak of a flit of the replay in progress was sent, the transmitter does not know yet and sends the next flit of that replay (the same latency as for new flits)
+            s.nak_inflight = if h.seq == s.last_new { None } else { Some(d2d::next_seq(h.seq)) };
         } else {
+            s.nak_inflight = None;
             // a replay flit: at or behind the Naked flit
             if let Some(o) = off
                 && o != 0
@@ -1910,6 +1929,7 @@ impl Checker {
         self.s[j].acked = h.seq;
         if h.an == d2d::AN_NAK {
             self.s[j].nak_wait = Some((d2d::next_seq(h.seq), 0));
+            self.s[j].nak_inflight = self.s[j].replay_next;
             self.s[j].replay_next = None;
         }
     }

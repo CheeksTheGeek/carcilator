@@ -211,17 +211,17 @@ RUNS=(
   "quick|FAIL:UC-MG3|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +FAULT=164"
   "quick|FAIL:UC-MT4|+UCIE_SBFE=1 +UCIE_NOMTP +FAULT=165"
   "quick|FAIL:UC-MT3|+UCIE_SBFE=1 +UCIE_NOSFES +FAULT=166"
-  "quick|PASS|+UCIE_LATESV=3|$NEED_AD,repairs>=2,degrades>=2"
-  "quick|PASS|+UCIE_LATERUST=12|$NEED_AD,repairs>=1,degrades>=2"
-  "quick|PASS|+UCIE_LATESV=3 +UCIE_FORMAT=2|$NEED_F2,repairs>=2,degrades>=2"
-  "quick|PASS|+UCIE_LATERUST=12 +UCIE_CXL=1|$NEED_AD,rust_io_rx>=50,repairs>=1,degrades>=2"
+  "quick|PASS|+UCIE_LATESV=3|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
+  "quick|PASS|+UCIE_LATERUST=12|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
+  "quick|PASS|+UCIE_LATESV=3 +UCIE_FORMAT=2|$NEED_F2,repairs>=2,degrades>=1,trainerrors<=0"
+  "quick|PASS|+UCIE_LATERUST=12 +UCIE_CXL=1|$NEED_AD,rust_io_rx>=50,repairs>=2,degrades>=1,trainerrors<=0"
   "quick|FAIL:UC-LN3|+UCIE_LATESV=3 +FAULT=140"
   "x8|PASS||$NEED_AD"
   "x8|PASS|+UCIE_STUCKSV=1|$NEED_AD,degrades>=2"
   "x8|PASS|+UCIE_STUCKRUST=6|$NEED_AD,degrades>=2"
   "x8|PASS|+UCIE_STUCKSV=1 +UCIE_STUCKRUST=6|$NEED_AD,degrades>=2"
-  "x8|PASS|+UCIE_LATESV=2|$NEED_AD,repairs>=2,degrades>=2"
-  "x8|PASS|+UCIE_LATERUST=5|$NEED_AD,repairs>=1,degrades>=2"
+  "x8|PASS|+UCIE_LATESV=2|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
+  "x8|PASS|+UCIE_LATERUST=5|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0"
   "x8|PASS|+UCIE_MGMT=2|$NEED_AD,mg_sv_mb_rx>=24"
   "x8|FAIL:UC-LN3|+UCIE_STUCKSV=1 +FAULT=140"
   "x8|FAIL:UC-LN3|+UCIE_LATESV=2 +FAULT=140"
@@ -323,6 +323,13 @@ run_one() {
       IFS=',' read -ra NS <<< "$need"
       for n in "${NS[@]}"; do
         [ -z "$n" ] && continue
+        if [[ "$n" == *"<="* ]]; then
+          # name<=N: a counter that must not exceed N (trainerrors<=0: the link trained without a TRAINERROR detour)
+          local nm=${n%%<=*} hi=${n#*<=}
+          local v; v=$(echo "$pl" | sed -n "s/.* $nm=\([0-9]*\).*/\1/p")
+          if [ -z "$v" ] || [ "$v" -gt "$hi" ]; then res="MISMATCH (counter $nm=${v:-none} > $hi)"; fi
+          continue
+        fi
         local nm=${n%%>=*} lo=1
         [[ "$n" == *">="* ]] && lo=${n#*>=}
         local v; v=$(echo "$pl" | sed -n "s/.* $nm=\([0-9]*\).*/\1/p")

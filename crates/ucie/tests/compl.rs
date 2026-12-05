@@ -67,7 +67,7 @@ fn retry_injection_forces_replays_and_the_threshold_triggers_retrain() {
     let (l, chk) = setup(|a, _| w64(a, CI_RETRY, 1 | 1 << 1 | 40 << 4 | 8 << 12 | 6 << 20 | 2 << 28 | 2 << 32));
     let a = l.ada.as_ref().unwrap();
     assert_eq!(a.regs.read(2, CI_TEST_STATUS) >> 11 & 1, 1);
-    // known gap (README): a Retrain in the middle of a flit stream is not clean at the mainband framing level (UC-MB1 / UC-MB4, replay rules) in the model; the register behaviour is asserted
+    // the Retrain in the middle of the flit stream (frame in flight, flits in flight, an error during the replay after it) is clean: no rule fires
     assert!(a.ci.thr_hit >= 1 && l.a.stats.retrains + l.b.stats.retrains >= 1);
-    let _ = chk;
+    assert!(chk.rule_ids().is_empty(), "{:?} {:?}", chk.rule_ids(), chk.v);
 }

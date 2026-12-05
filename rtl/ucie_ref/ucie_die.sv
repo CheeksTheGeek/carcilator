@@ -1544,9 +1544,9 @@ module ucie_die #(
   // answer a request; `code`/`sub` identify it
   task respond(input [7:0] code, input [7:0] sub, input [15:0] info, input has, input [63:0] data);
     reg [7:0] rcode; reg [15:0] rinfo; reg [63:0] rdata; reg rhas; reg [63:0] r;
-    integer p; integer okc;
+    integer p; integer okc; reg late_te;
     begin
-      rcode = code + 8'd5; rinfo = 16'h0; rdata = 64'd0; rhas = 1'b0;
+      late_te = 0; rcode = code + 8'd5; rinfo = 16'h0; rdata = 64'd0; rhas = 1'b0;
       case ({code, sub})
         16'hA501: begin  // MBINIT.PARAM SBFE: the MTP bit comes back when it was set and this module receives Management Port Messages
           rhas = 1'b1; sbrx_mtp = (SBFE != 0) && data[0]; rdata = {63'd0, sbrx_mtp || FAULT == 165};
@@ -1579,9 +1579,19 @@ module ucie_die #(
           rx_code = info[2:0]; deg_peer_seen = 1;
           if (deg_mine_done) begin deg_decide(); pc = deg_pc; end
         end
+        16'hB517: begin
+          // {MBTRAIN.LINKSPEED exit to repair req} (4.5.3.4.12 step 3a): the Partner enters MBTRAIN.REPAIR once it sent {exit to repair resp}
+          next_valid = 1; next_state = S_MBTRAIN_REPAIR; pc = L_REPAIR; final_pending = 1;
+        end
+        16'hB518: begin
+          // {MBTRAIN.LINKSPEED exit to speed degrade req} (step 3b): the Partner answers and exits to MBTRAIN.SPEEDIDLE for the next lower speed
+          if (neg_rate == 4'd0) late_te = 1;
+          else begin neg_rate = neg_rate - 4'd1; next_valid = 1; next_state = S_MBTRAIN_SPEEDIDLE; pc = L_SPEEDIDLE; final_pending = 1; end
+        end
         default: begin end
       endcase
       send(rcode, sub, rinfo, rhas, rdata);
+      if (late_te) to_trainerror();
       if (final_of(st) == {code, sub}) final_pending = 1;
     end
   endtask
@@ -2112,7 +2122,7 @@ module ucie_die #(
               // change of state: my last exchange completed and I answered the partner's final request
               if (next_valid) begin
                 if (final_answered || final_of(st) == 16'h0000) begin
-                  next_valid = 0; pc = (st == S_MBTRAIN_LINKSPEED) ? PROG_LEN : pc; enter(next_state);
+                  next_valid = 0; pc = (st == S_MBTRAIN_LINKSPEED && next_state == S_LINKINIT) ? PROG_LEN : pc; enter(next_state);
                   if (next_state == S_LINKINIT) begin
                     for (k = 0; k < N; k = k + 1) tlf[k] = seed_of(k);
                     rx_clear(); rx_blk_n = 0; req_active_sent = 0; rsp_active_rx = 0; rsp_active_sent = 0;

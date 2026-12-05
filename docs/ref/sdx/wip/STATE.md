@@ -1,9 +1,9 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
-# sd2 lane state
+# sdx lane state (after round 3, lane sd3)
 
-Round 2 SD follow-ups (items a - d) are complete except the gaps listed here. Nothing is half done; this note lists what a next round would do.
+Rounds 1 - 3 are complete; nothing is half done. What a next round could do (none of it is required by a bar):
 
-* Item c (SDIO SPI): no Carcilator SystemVerilog testbench (a bit level SPI engine, `sdx-carc` modules and `rtl/sdx_ref/tb_spi.sv` would be the next step); the byte level bench, checker and 11 fault runs are in `tests/sdio_spi.rs`.
-* Item b (nbdd0121/sdhci): the 20-seed sweep of the RTL fails (2 of 20 pass); the root cause is not isolated (see `docs/ref/oss-sdhci-nbdd.md`: one candidate is the clk_i / SDCLK buffer handoff in the write path, another the SD clock stopped inside a block). A waveform of seed 1 (`+SDX_SEED=1 +NBDD_FAST_ID`) is the next step.
-* ADMA3 / SD Host Controller 4.20 / Version 4 mode: out of scope by the task; the 4.20 PDF is readable now (13,454 lines of text).
+* Command issuing during a data transfer (SD Host Controller 4.20: any command without the DAT line, CMD52) needs two concurrent SD transactions in `HostEng`; the Sub Command Flag / Status and the Command Inhibit (CMD) hold that make it usable are modelled (SDX-H43, SDX-H44).
+* UHS-II Command Descriptors, the UHS-II register file (080h .. 1FFh) and PLL Enable / Host Regulator Voltage Stable / FX Event are audited as not modelled (`sdhc-audit.md`, `hc-versions.md`).
+* The ADMA2 `Int` attribute (DMA Interrupt per descriptor line) and Stop At Block Gap / Continue inside ADMA2 / ADMA3 are not modelled (as in rounds 1 and 2).
 * SD Express and the base-bus runs have no seed support in their host programs beyond the card timing (`sdx_sx` is excluded from the sweep).

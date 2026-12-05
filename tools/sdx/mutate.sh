@@ -12,7 +12,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$(realpath "${1:?out file}")
 TARGETS=${2:-$HERE/mutation-targets.txt}
 CORES=${3:-"1 2 3 4 5 6"}
-STAGE1=${STAGE1:-"phys_rules sx sdio_rules uhs2_rules sdhci_rules sdio_spi"}
+STAGE1=${STAGE1:-"phys_rules sx sdio_rules uhs2_rules sdhci_rules sdio_spi sdhci_v4 spi_bit"}
 STAGE2=${STAGE2:-"phys_bounds sdio_bounds uhs2_bounds sdhci_bounds sdhci_auto uhs2_tables sdx"}
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR outside the repository}"
 

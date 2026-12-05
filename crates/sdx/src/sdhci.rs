@@ -4,9 +4,14 @@
 //! Mode, Command), response registers (including the Auto CMD12 / Auto CMD23 response in REP[127:96]), PIO reads and **PIO writes** through the Buffer
 //! Data Port (Buffer Write Enable, Buffer Write Ready), SDMA, **ADMA2** (32-bit descriptor lines, Nop / Tran / Link, Valid / End / Int, ADMA Error),
 //! **Auto CMD12 and Auto CMD23** with the Auto CMD Error Status register, interrupt status / enable / signal, software reset, clock control and the
-//! Present State inhibits. It drives the SD bus through `crate::eng::HostEng` against any card model. **ADMA3 and the Version 4 registers are out of
-//! scope (they exist only in 4.00 / 4.20; the 4.20 PDF was a 0-byte file in round 1 and is readable now, but the task excludes it): see
-//! `docs/ref/sdx/README.md`.**
+//! Present State inhibits. It drives the SD bus through `crate::eng::HostEng` against any card model.
+//!
+//! **Round 3: Version 4 mode and ADMA3** (SD Host Controller Simplified Specification **4.20**, the PDF in `/root/hw-specs/sd-card`; the model is configured
+//! as a 3.00, 4.00, 4.10 or 4.20 controller with [`Sdhci::with_version`], the default stays 3.00 and its behaviour is unchanged): Host Control 2 (Host
+//! Version 4 Enable, 64-bit Addressing, CMD23 Enable, ADMA2 Length Mode), the 32-bit Block Count at offset 000h, SDMA through the 64-bit ADMA System
+//! Address register, 128-bit ADMA2 descriptors with 26-bit lengths, Auto CMD Auto Select, ADMA3 (Command / Integrated Descriptors, the ST3 state
+//! machine of Figure 1-14, the 4.20 CDEnd rule), the response error check and Sub Command Status. The V4 parts live in `sdhci4.rs`; the rules `SDX-H19 ..
+//! SDX-H44` and their version history are in `docs/ref/sdx/README.md` and `rules.md`.
 //!
 //! The rules `SDX-H*` are checked inside the model (the register interface and the descriptor tables are visible to it): host rules on what the
 //! driver wrote, controller rules on what the model itself did.
@@ -16,7 +21,11 @@ use crate::fault::HFault;
 use crate::rules::Rule;
 use crate::wire::*;
 use periph::Violation;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+
+#[path = "sdhci4.rs"]
+pub mod v4;
+pub use v4::{A3Line, HOST_CTRL2, HcVer, ID_ADDR, Line4, cmd_desc, integrated_desc, line4_bytes};
 
 pub const SDMA_ADDR: u32 = 0x00;
 pub const BLK_SIZE: u32 = 0x04;
@@ -64,20 +73,20 @@ const PS_WR_ACT: u32 = 1 << 8;
 const PS_BUF_WR: u32 = 1 << 10;
 const PS_BUF_RD: u32 = 1 << 11;
 
-/// Host memory of the model (a flat byte array).
+/// Host memory of the model: sparse 4 KiB pages over a 64-bit address space (the Version 4 mode addresses 64 bits); unwritten bytes read 0.
+#[derive(Default)]
 pub struct Mem {
-    pub d: Vec<u8>,
+    pages: HashMap<u64, Vec<u8>>,
 }
 
 impl Mem {
-    pub fn rd(&self, a: u32, n: usize) -> Vec<u8> {
-        (0..n).map(|i| self.d.get(a as usize + i).copied().unwrap_or(0)).collect()
+    pub fn rd(&self, a: u64, n: usize) -> Vec<u8> {
+        (0..n as u64).map(|i| self.pages.get(&((a.wrapping_add(i)) >> 12)).map_or(0, |p| p[(a.wrapping_add(i) & 0xfff) as usize])).collect()
     }
-    pub fn wr(&mut self, a: u32, b: &[u8]) {
+    pub fn wr(&mut self, a: u64, b: &[u8]) {
         for (i, &x) in b.iter().enumerate() {
-            if let Some(m) = self.d.get_mut(a as usize + i) {
-                *m = x;
-            }
+            let ad = a.wrapping_add(i as u64);
+            self.pages.entry(ad >> 12).or_insert_with(|| vec![0; 4096])[(ad & 0xfff) as usize] = x;
         }
     }
 }
@@ -127,7 +136,23 @@ pub struct Sdhci {
     nint_sig: u16,
     eint_sig: u16,
     adma_err: u8,
-    adma_addr: u32,
+    adma_addr: u64,
+    /// The ADMA System Address register when the last command started its ADMA2 transfer.
+    adma_start: u64,
+    /// The block count the selection rule of 1.15.1 gives for the command in progress.
+    bc_exp: u32,
+    /// Command Complete was already set when the command in progress was issued (a status bit the driver has not cleared).
+    cc_at_issue: bool,
+    ver: HcVer,
+    hc2: u16,
+    cap_a64: bool,
+    cap_adma3: bool,
+    id_addr: u64,
+    a3: Option<v4::A3>,
+    a3_pending_check: Option<(usize, u8, u32, u64)>,
+    /// 4.10: Command Inhibit (CMD) is held by a response error status or a command not issued by an error (1.17.1).
+    resp_hold: bool,
+    not_issued: bool,
     reset_at: Option<Ps>,
     clk_ready_at: Option<Ps>,
     inflight: Option<(u16, bool)>,
@@ -153,7 +178,7 @@ impl Sdhci {
     pub fn new(fault: HFault) -> Sdhci {
         Sdhci {
             fault,
-            mem: Mem { d: vec![0; 1 << 20] },
+            mem: Mem::default(),
             eng: None,
             t: 0,
             sdma: 0,
@@ -176,6 +201,18 @@ impl Sdhci {
             eint_sig: 0,
             adma_err: 0,
             adma_addr: 0,
+            adma_start: 0,
+            bc_exp: 0,
+            cc_at_issue: false,
+            ver: HcVer::V300,
+            hc2: 0,
+            cap_a64: false,
+            cap_adma3: false,
+            id_addr: 0,
+            a3: None,
+            a3_pending_check: None,
+            resp_hold: false,
+            not_issued: false,
             reset_at: None,
             clk_ready_at: None,
             inflight: None,
@@ -244,6 +281,8 @@ impl Sdhci {
     }
 
     fn set_eint(&mut self, b: u16) {
+        // any error status ends ADMA3 (Figure 1-14: Power On or Reset or Error)
+        self.a3 = None;
         if self.eint_en & b != 0 {
             self.eint |= b;
             self.nint |= N_ERR;
@@ -269,18 +308,22 @@ impl Sdhci {
                 NINT => u32::from(s.nint) | u32::from(s.eint) << 16,
                 NINT_EN => u32::from(s.nint_en) | u32::from(s.eint_en) << 16,
                 NINT_SIG => u32::from(s.nint_sig) | u32::from(s.eint_sig) << 16,
-                AUTO_ERR => u32::from(s.auto_err),
-                CAPS => 1 << 19 | 1 << 22 | 1 << 24 | 50 << 8,
+                AUTO_ERR => u32::from(s.auto_err) | u32::from(s.hc2) << 16,
+                CAPS => 1 << 19 | 1 << 22 | 1 << 24 | 50 << 8 | s.caps_v4(),
+                0x44 => u32::from(s.cap_adma3 && s.ver >= HcVer::V410) << 27,
                 ADMA_ERR => u32::from(s.adma_err),
-                ADMA_ADDR => s.adma_addr,
-                0xFC => 0x0002_0000,
+                ADMA_ADDR => s.adma_addr as u32,
+                0x5C => (s.adma_addr >> 32) as u32,
+                ID_ADDR => s.id_addr as u32,
+                0x7C => (s.id_addr >> 32) as u32,
+                0xFC => u32::from(s.ver.code()) << 16,
                 _ => 0,
             }
         };
         if off == BUF_PORT {
             return self.buf_port_read();
         }
-        let w = word(self, off & !3);
+        let w = if off & !3 == PRESENT { self.present_state() } else { word(self, off & !3) };
         let sh = (off & 3) * 8;
         match size {
             1 => (w >> sh) & 0xff,
@@ -354,15 +397,24 @@ impl Sdhci {
                 self.command(((v >> 16) & 0xffff) as u16);
             }
             (COMMAND, 2) => self.command(v as u16),
-            (HOST_CTRL1, 1) => self.hc1 = v as u8,
+            (HOST_CTRL1, 1) => {
+                self.hc1 = v as u8;
+                self.check_dma_select();
+            }
+            (HOST_CTRL2, 2) => self.write_hc2(v as u16),
+            (AUTO_ERR, 4) => self.write_hc2((v >> 16) as u16),
             (POWER, 1) => self.pwr = v as u8,
             (CLOCK, 2) => self.set_clock(v as u16),
             (TIMEOUT, 1) => self.tout = v as u8,
             (SW_RESET, 1) => {
                 if v & 1 != 0 {
-                    *self = Sdhci { mem: std::mem::replace(&mut self.mem, Mem { d: Vec::new() }), v: std::mem::take(&mut self.v), reset_at: Some(self.t), fault: self.fault, fired: self.fired, rng: self.rng.take(), ..Sdhci::new(self.fault) };
+                    *self = Sdhci { mem: std::mem::take(&mut self.mem), v: std::mem::take(&mut self.v), reset_at: Some(self.t), fault: self.fault, fired: self.fired, rng: self.rng.take(), ver: self.ver, cap_a64: self.cap_a64, cap_adma3: self.cap_adma3, ..Sdhci::new(self.fault) };
                 } else if v & 6 != 0 {
                     self.reset_at = Some(self.t);
+                    self.a3 = None;
+                    if v & 2 != 0 {
+                        self.reset_cmd_state();
+                    }
                     self.pio.clear();
                     self.pio_wr = None;
                     self.auto23 = None;
@@ -393,7 +445,15 @@ impl Sdhci {
             (EINT_EN, 2) => self.eint_en = v as u16,
             (NINT_SIG, 2) => self.nint_sig = v as u16,
             (EINT_SIG, 2) => self.eint_sig = v as u16,
-            (ADMA_ADDR, _) => self.adma_addr = v,
+            (o, sz) if (ADMA_ADDR..ADMA_ADDR + 8).contains(&o) => {
+                let sh = (o - ADMA_ADDR) * 8;
+                for i in 0..u32::from(sz) {
+                    if sh + 8 * i < 64 {
+                        self.adma_addr = self.adma_addr & !(0xffu64 << (sh + 8 * i)) | u64::from((v >> (8 * i)) & 0xff) << (sh + 8 * i);
+                    }
+                }
+            }
+            (o, sz) if (ID_ADDR..ID_ADDR + 8).contains(&o) => self.write_id_addr(o, sz, v),
             (NINT, _) => {
                 self.reg_write(NINT, 2, v & 0xffff);
                 self.reg_write(EINT, 2, v >> 16);
@@ -438,12 +498,12 @@ impl Sdhci {
 
     /// Walk a descriptor table; returns the lines (bounded) and the total Tran length. Checks SDX-H3 / SDX-H4 when `check` is set.
     fn walk(&mut self, check: bool) -> (Vec<Line>, u32, bool) {
-        let mut a = self.adma_addr;
+        let mut a = self.adma_addr as u32;
         let mut lines = Vec::new();
         let mut total = 0u32;
         let mut invalid = false;
         for _ in 0..256 {
-            let b = self.mem.rd(a, 8);
+            let b = self.mem.rd(u64::from(a), 8);
             let attr = u16::from_le_bytes([b[0], b[1]]);
             let len = u32::from(u16::from_le_bytes([b[2], b[3]]));
             let l = Line { valid: attr & 1 != 0, end: attr & 2 != 0, int: attr & 4 != 0, act: ((attr >> 4) & 3) as u8, len: if len == 0 { 65536 } else { len }, addr: u32::from_le_bytes([b[4], b[5], b[6], b[7]]) };
@@ -480,8 +540,15 @@ impl Sdhci {
     }
 
     fn command(&mut self, cmd: u16) {
-        if self.ps & PS_CMD_INH != 0 {
+        if self.ps & PS_CMD_INH != 0 || self.resp_hold {
             self.viol(Rule::CmdInhibit, "Command register written while Command Inhibit (CMD) is set".into());
+            return;
+        }
+        if self.ver >= HcVer::V410 && self.eint & (E_ADMA | E_DATA_CRC | 0x10 | 0x40) != 0 {
+            // 4.10 (1.17.1, 1.17.2): the command is not issued while a data transfer error is pending; Command Inhibit (CMD) is held until Software Reset For CMD Line
+            self.not_issued = true;
+            self.resp_hold = true;
+            self.cmd = cmd;
             return;
         }
         self.cmd = cmd;
@@ -498,21 +565,35 @@ impl Sdhci {
         let t0 = Txn::new(idx, self.arg1, kind);
         let mut t = self.jit(t0);
         let bs = usize::from(self.bsz & 0xfff);
+        // Block Size 0 is "no data transfer" (2.2.2 Table 2-5)
+        let data = data && bs > 0;
         let bce = self.tmode & 2 != 0;
         let read = self.tmode & 0x10 != 0;
         let dma = self.tmode & 1 != 0;
-        let adma = dma && (self.hc1 >> 3) & 3 >= 2;
-        let auto = (self.tmode >> 2) & 3;
+        let adma = dma && self.dma_sel() >= 2;
+        let mut auto = (self.tmode >> 2) & 3;
         if auto != 0 {
             self.auto_err = 0;
         }
         if auto == 3 {
-            self.viol(Rule::AutoCmdRsvd, "Auto CMD Enable = 11b (reserved in Version 3.00)".into());
+            if self.ver >= HcVer::V410 {
+                // Auto CMD Auto Select (2.2.5 Auto CMD Enable (3)): CMD23 Enable = 1 selects Auto CMD23, 0 Auto CMD12
+                let want = if self.hc2 & (1 << 11) != 0 { 2 } else { 1 };
+                auto = if self.hit(HFault::AutoSelectInverted) { 3 - want } else { want };
+                if auto != want {
+                    self.viol(Rule::AutoSelect, format!("Auto CMD Auto Select with CMD23 Enable = {} issued Auto CMD{}", self.hc2 >> 11 & 1, if auto == 2 { 23 } else { 12 }));
+                }
+            } else {
+                // 3.00 and 4.00 define no Auto CMD Auto Select: 11b is reserved
+                self.viol(Rule::AutoCmdRsvd, "Auto CMD Enable = 11b (reserved before Version 4.10)".into());
+            }
         }
-        if auto == 2 && (!matches!(idx, 18 | 25) || (dma && !adma)) {
+        if auto == 2 && (!matches!(idx, 18 | 25) || (dma && !adma && !self.v4_on())) {
             self.viol(Rule::Auto23Use, format!("Auto CMD23 Enable with CMD{idx}{}", if dma && !adma { " and SDMA" } else { "" }));
         }
-        let mut bc: u32 = if bce { u32::from(self.bcnt) } else { 1 };
+        self.adma_start = self.adma_addr;
+        self.cc_at_issue = self.nint & N_CMD_DONE != 0;
+        let mut bc: u32 = if bce { self.block_count() } else { 1 };
         self.ps |= PS_CMD_INH;
         if data || kind == RespKind::R1b {
             self.ps |= PS_DAT_INH;
@@ -521,13 +602,15 @@ impl Sdhci {
         self.pio_wr_resp = false;
         if data {
             if adma {
-                let (_, total, invalid) = self.walk(true);
-                if !invalid && bce && total != bs as u32 * bc {
-                    self.viol(Rule::AdmaLen, format!("descriptor table moves {total} bytes, block size x count is {}", bs as u32 * bc));
+                let (_, total, invalid, _) = self.walk_any(true);
+                // the count the host programmed (the register the selection rule of 1.15.1 names), not the one a faulty controller used
+                let want = u64::from(if bce { self.bc_exp } else { bc });
+                if !invalid && bce && total != bs as u64 * want {
+                    self.viol(Rule::AdmaLen, format!("descriptor table moves {total} bytes, block size x count is {}", bs as u64 * want));
                 }
                 // Table 1-14: without Block Count Enable the descriptor table gives the length
                 if !bce && !invalid && bs > 0 {
-                    bc = (total / bs as u32).max(1);
+                    bc = ((total / bs as u64) as u32).max(1);
                 }
             } else if !bce && auto == 2 {
                 // Auto CMD23 without ADMA: the block count is limited by the 16-bit Block Count register (SDHC 3.00 2.2.1 (2))
@@ -544,12 +627,16 @@ impl Sdhci {
                 // gather the write data: SDMA from the system address, ADMA2 through the table
                 let mut buf: Vec<u8> = Vec::new();
                 if adma {
-                    let (lines, _, _) = self.walk(false);
-                    for l in lines.iter().filter(|l| l.valid && l.act == 2) {
+                    let (lines, _, _, next) = self.walk_any(false);
+                    for l in lines.iter().filter(|l| l.valid && l.act == v4::ACT_TRAN) {
                         buf.extend(self.mem.rd(l.addr, l.len as usize));
                     }
+                    if self.v4_on() {
+                        self.adma_addr = next;
+                    }
                 } else {
-                    buf = self.mem.rd(self.sdma, bs * bc as usize);
+                    let sb = self.sdma_base();
+                    buf = self.mem.rd(sb, bs * bc as usize);
                 }
                 buf.resize(bs * bc as usize, 0);
                 t.data = Dd::Wr { blocks: buf.chunks(bs).map(<[u8]>::to_vec).collect(), bad_crc: vec![] };
@@ -557,6 +644,11 @@ impl Sdhci {
         }
         self.inflight = Some((cmd, data));
         self.auto12_pending = data && auto == 1 && bc > 1;
+        // SDX-H34: with Host Version 4 Enable = 1 Auto CMD12 follows the 16-bit or the 32-bit Block Count (the fault: the 16-bit register only)
+        if self.v4_on() && self.auto12_pending && u32::from(self.bcnt) <= 1 && self.hit(HFault::V4Auto12Count16) {
+            self.viol(Rule::V4Auto12, format!("Auto CMD12 not issued for a transfer of {bc} blocks (the 32-bit Block Count)"));
+            self.auto12_pending = false;
+        }
         self.auto23_resp = None;
         self.a23_main = None;
         let a23_arg = if auto == 2 && self.hit(HFault::Auto23ArgBit) { self.sdma | 0x8000_0000 } else { self.sdma };
@@ -588,8 +680,13 @@ impl Sdhci {
             return;
         }
         self.ps &= !PS_DAT_INH;
-        self.set_nint(N_XFER_DONE);
         self.inflight = None;
+        if self.a3.is_some() {
+            // ADMA3: one descriptor pair is done (Table 1-15: Transfer Complete only at ST3_STOP)
+            self.a3_pair_done();
+        } else {
+            self.set_nint(N_XFER_DONE);
+        }
     }
 
     /// Auto CMD Error Status bits (SDHC 3.00 2.2.23) of the response of an automatic command: timeout (D01), CRC (D02), index (D04).
@@ -641,7 +738,7 @@ impl Sdhci {
         if self.hit(HFault::Auto23InhibitEarly) {
             self.ps &= !PS_CMD_INH;
         }
-        if self.ps & PS_CMD_INH == 0 || self.nint & N_CMD_DONE != 0 {
+        if self.ps & PS_CMD_INH == 0 || (self.nint & N_CMD_DONE != 0 && !self.cc_at_issue) {
             self.viol(Rule::Auto23Inhibit, "the response of CMD23 cleared Command Inhibit (CMD) or set Command Complete".into());
             self.ps |= PS_CMD_INH;
         }
@@ -654,6 +751,23 @@ impl Sdhci {
     /// The response part of a command: errors, the response register, Command Inhibit (CMD) and Command Complete. `None`: the command failed.
     fn cmd_complete(&mut self, d: Option<Done>) -> Option<Done> {
         let (cmd, _) = self.inflight?;
+        if let Some(dd) = d.as_ref()
+            && dd.got_resp
+            && dd.timeout.is_some()
+            && cmd & 3 != 1
+            && self.ver >= HcVer::V400
+            && self.tmode & 0x80 != 0
+        {
+            // the response arrived and the data phase failed after it (a command refused by the card): the response error check sees the response first
+            self.resp[0] = dd.arg;
+            let arg = dd.arg;
+            if self.resp_check(arg) {
+                self.ps &= !(PS_CMD_INH | PS_DAT_INH);
+                self.inflight = None;
+                self.pio_wr = None;
+                return None;
+            }
+        }
         let Some(d) = d.filter(|d| d.timeout.is_none()) else {
             self.set_eint(E_CMD_TIMEOUT);
             self.ps &= !(PS_CMD_INH | PS_DAT_INH);
@@ -672,7 +786,22 @@ impl Sdhci {
         if self.fault != HFault::InhibitStuck {
             self.ps &= !PS_CMD_INH;
         }
-        self.set_nint(N_CMD_DONE);
+        if cmd & 3 != 1 && self.resp_check(d.arg) {
+            self.ps &= !PS_DAT_INH;
+            self.inflight = None;
+            self.pio_wr = None;
+            return None;
+        }
+        // 2.2.5 bit 8: Response Interrupt Disable = 1 disables Command Complete (a field of Version 4.00 and later)
+        let dis = self.ver >= HcVer::V400 && self.tmode & 0x100 != 0;
+        let was_set = self.nint & N_CMD_DONE != 0;
+        if !dis || self.hit(HFault::RespIntNotDisabled) {
+            self.set_nint(N_CMD_DONE);
+        }
+        if dis && !was_set && self.nint & N_CMD_DONE != 0 {
+            self.viol(Rule::RespIntDis, "Command Complete set although Response Interrupt Disable = 1".into());
+            self.nint &= !N_CMD_DONE;
+        }
         if self.ps & PS_CMD_INH != 0 {
             self.viol(Rule::InhibitClear, "Command Inhibit (CMD) still 1 at Command Complete".into());
             self.ps &= !PS_CMD_INH;
@@ -696,14 +825,16 @@ impl Sdhci {
         }
         if !data {
             self.ps &= !PS_DAT_INH;
-            if cmd & 3 == 3 {
+            self.inflight = None;
+            if self.a3.is_some() {
+                self.a3_pair_done();
+            } else if cmd & 3 == 3 {
                 self.set_nint(N_XFER_DONE);
             }
-            self.inflight = None;
             return;
         }
         let read = self.tmode & 0x10 != 0;
-        let adma = self.tmode & 1 != 0 && (self.hc1 >> 3) & 3 >= 2;
+        let adma = self.tmode & 1 != 0 && self.dma_sel() >= 2;
         if !read {
             if d.crc_status.iter().any(|&s| s != 2) {
                 // the CRC status token of a block was not "accepted" (010b)
@@ -729,14 +860,17 @@ impl Sdhci {
             self.ps |= PS_BUF_RD;
             self.set_nint(N_BUF_RD);
         } else if adma {
-            let (lines, _, invalid) = self.walk(false);
+            let (lines, _, invalid, next) = self.walk_any(false);
             let mut data: VecDeque<u8> = d.blocks.concat().into();
             let ignore = self.fault == HFault::AdmaIgnoresValid;
+            if self.v4_on() {
+                self.adma_addr = next;
+            }
             for l in &lines {
                 if !l.valid && !ignore {
                     break;
                 }
-                if l.act == 2 {
+                if l.act == v4::ACT_TRAN {
                     let n = (l.len as usize).min(data.len());
                     let chunk: Vec<u8> = data.drain(..n).collect();
                     self.mem.wr(l.addr, &chunk);
@@ -756,9 +890,13 @@ impl Sdhci {
             }
         } else {
             let all = d.blocks.concat();
-            let a = self.sdma;
+            let a = self.sdma_base();
             self.mem.wr(a, &all);
-            self.sdma = a + all.len() as u32;
+            if self.v4_on() {
+                self.adma_addr = a + all.len() as u64;
+            } else {
+                self.sdma = (a + all.len() as u64) as u32;
+            }
             self.xfer_done();
         }
     }
@@ -811,6 +949,10 @@ impl Sdhci {
         let done = e.done.pop_front();
         let wr_done = e.wr_blocks_done;
         let sent_len = e.sent.len();
+        self.a3_check_issue();
+        if self.a3.as_ref().is_some_and(|a| a.deferred) {
+            self.a3_advance();
+        }
         if let Some(n) = self.auto23_failed_at
             && sent_len > n
         {
@@ -842,7 +984,12 @@ impl Sdhci {
                     self.set_eint(E_AUTO_CMD);
                 } else {
                     self.resp[3] = d.arg;
-                    self.set_nint(N_XFER_DONE);
+                    if self.a3.is_some() {
+                        self.inflight = None;
+                        self.a3_pair_done();
+                    } else {
+                        self.set_nint(N_XFER_DONE);
+                    }
                 }
                 self.inflight = None;
             } else if self.auto23.is_some() && d.idx == 23 {
@@ -863,8 +1010,8 @@ impl Sdhci {
 pub trait RegIf {
     fn wr(&mut self, off: u32, size: u8, v: u32);
     fn rd(&mut self, off: u32, size: u8) -> u32;
-    fn mem_wr(&mut self, a: u32, b: &[u8]);
-    fn mem_rd(&mut self, a: u32, n: usize) -> Vec<u8>;
+    fn mem_wr(&mut self, a: u64, b: &[u8]);
+    fn mem_rd(&mut self, a: u64, n: usize) -> Vec<u8>;
     /// Wait (the SD clock keeps running) for `ps`.
     fn wait(&mut self, ps: Ps);
 }
@@ -880,13 +1027,15 @@ pub struct Driver<'a> {
     id_n: u32,
     /// Microseconds the driver waits between Buffer Write Ready and the first word of every block of a PIO write (a slow driver: the RTL bench shows what that does).
     wr_pause_us: u64,
+    /// The controller version the Version 4 program runs for.
+    ver_hint: HcVer,
 }
 
 const US: Ps = 1_000_000;
 
 impl<'a> Driver<'a> {
     pub fn new(r: &'a mut dyn RegIf, f: HFault) -> Driver<'a> {
-        Driver { r, errs: Vec::new(), f, fired: false, rca: 0, rng: None, id_n: 1, wr_pause_us: 0 }
+        Driver { r, errs: Vec::new(), f, fired: false, rca: 0, rng: None, id_n: 1, wr_pause_us: 0, ver_hint: HcVer::V300 }
     }
 
     /// Identify the card at SDCLK Frequency Select `n` (a real controller: the SD clock stays at or below 400 kHz until the card is identified, PD 4.2.1), then switch to the transfer rate.
@@ -977,7 +1126,7 @@ impl<'a> Driver<'a> {
         for l in lines {
             v.extend_from_slice(&line_bytes(l));
         }
-        self.r.mem_wr(base, &v);
+        self.r.mem_wr(u64::from(base), &v);
     }
 
     /// Reset, power, clock, and the card initialisation through the command path (CMD0, CMD8, ACMD41, CMD2, CMD3, CMD7, CMD16); returns the RCA.
@@ -1151,7 +1300,7 @@ impl<'a> Driver<'a> {
         // write 2 blocks by ADMA2 (a table of two Tran lines and a Link): CMD25 at block 0x20
         let src = 0x1000u32;
         let data: Vec<u8> = (0..1024u32).map(|i| (i * 13 + 7) as u8).collect();
-        self.r.mem_wr(src, &data);
+        self.r.mem_wr(u64::from(src), &data);
         let mut a1 = src;
         if self.fault(HFault::AdmaMisaligned) {
             a1 += 2;
@@ -1393,10 +1542,10 @@ impl<D: Dev> RegIf for SyncRegIf<D> {
     fn rd(&mut self, off: u32, size: u8) -> u32 {
         self.hc.reg_read(off, size)
     }
-    fn mem_wr(&mut self, a: u32, b: &[u8]) {
+    fn mem_wr(&mut self, a: u64, b: &[u8]) {
         self.hc.mem.wr(a, b);
     }
-    fn mem_rd(&mut self, a: u32, n: usize) -> Vec<u8> {
+    fn mem_rd(&mut self, a: u64, n: usize) -> Vec<u8> {
         self.hc.mem.rd(a, n)
     }
     fn wait(&mut self, ps: Ps) {

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 """Generate the SV declarations of the sdx foreign modules (crates/sdx-carc) from one table.
 
-Usage: gen_shell.py --out FILE [--proto bus|sx|uhs2|hc ...]      (default: all)
+Usage: gen_shell.py --out FILE [--proto bus|sx|uhs2|hc|spi ...]      (default: all)
 
 Every module is combinational (no carc_clock); `wake` is a free-running clock of the testbench (an evaluation at least every WAKE_PS).
 Parameters are `longint`; port names are exactly the ones the Rust side resolves by name.
@@ -33,6 +33,14 @@ MODULES = {
         'sdhci_nbdd_br': ('NbddBridge', {'START_PS': 5000000},
                           [('input', 'clk', 1), ('input', 'rddata', 32), ('output', 'en', 1), ('output', 'we', 4), ('output', 'addr', 8),
                            ('output', 'wrdata', 32), ('output', 'done', 1), ('output', 'fail', 1)]),
+    },
+    'spi': {
+        'sdx_spi_host': ('SpiHostM', {}, [('input', 'wake', 1), ('input', 'miso', 1), ('input', 'irq_n', 1), ('output', 'sclk', 1), ('output', 'mosi', 1),
+                                          ('output', 'cs_n', 1), ('output', 'done', 1), ('output', 'fail', 1)]),
+        'sdx_spi_card': ('SpiCardM', {}, [('input', 'wake', 1), ('input', 'sclk', 1), ('input', 'mosi', 1), ('input', 'cs_n', 1), ('output', 'miso', 1),
+                                          ('output', 'irq_n', 1)]),
+        'sdx_spi_mon': ('SpiMonM', {}, [('input', 'wake', 1), ('input', 'sclk', 1), ('input', 'mosi', 1), ('input', 'miso', 1), ('input', 'cs_n', 1),
+                                        ('input', 'irq_n', 1), ('output', 'viol', 32)]),
     },
     'uhs2': {
         'sdx_uhs_host': ('UhsHostM', {}, [('input', 'wake', 1), ('input', 'dk', 1), ('input', 'dd', 8), ('output', 'hk', 1), ('output', 'hd', 8),

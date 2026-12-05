@@ -79,11 +79,20 @@ mod imp {
         if seen.lock().expect("lock").insert((rule.to_string(), idx, kind == "th"))
             && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
         {
-            let _ = writeln!(f, "{rule} {kind} {idx}");
+            // ONE write(2) of the whole line: `writeln!` on a File issues one write per formatted piece, and two processes appending to the same list then interleave their pieces
+            // (round 5 saw `CXL-FB13CXL-XF7 th 0`); with O_APPEND a single write of a short line is atomic
+            let line = format!("{rule} {kind} {idx}\n");
+            let _ = f.write_all(line.as_bytes());
         }
     }
 
+    /// Tell the runner the mutated spot was reached. Written once per process: a hook inside a loop of a 600-step random program would otherwise write the file millions of
+    /// times (round 6: the random-program test then ran into the 300 s timeout under a mutant it never could have been killed by).
     pub fn mark() {
+        static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         if let Ok(p) = std::env::var("CXL_MUTATE_MARK") {
             let _ = std::fs::write(p, b"1");
         }

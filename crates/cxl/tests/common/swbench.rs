@@ -15,6 +15,8 @@ pub struct Bench {
     pub t: Ps,
     /// The scenario helpers assert the routes they expect only when strict (a fault run leaves the judgement to the checker).
     pub strict: bool,
+    /// Expectations (`exp`) a strict bench found wrong.
+    pub bad: Vec<String>,
 }
 
 fn route(port: Option<usize>) -> CfgRoute {
@@ -24,7 +26,7 @@ fn route(port: Option<usize>) -> CfgRoute {
 impl Bench {
     /// Unprogrammed: every register zero (windows [0, 1 MB) at reset: software must program them).
     pub fn bare() -> Bench {
-        Bench { sw: SwCfg::with_ports(vec![1, 2]), chk: SwCfgChecker::with_ports(vec![1, 2]), t: T0, strict: true }
+        Bench { sw: SwCfg::with_ports(vec![1, 2]), chk: SwCfgChecker::with_ports(vec![1, 2]), t: T0, strict: true, bad: vec![] }
     }
 
     /// Bus numbers 0 / 1..3 / 2 / 3, windows: non-prefetchable A000_0000.. (USP A000_0000..A01F_FFFF, port 0 first MB, port 1 second MB), prefetchable 40_0000_0000..
@@ -45,8 +47,73 @@ impl Bench {
         b.io(Some(1), 0x2000, 0x2FFF);
         for p in [None, Some(0), Some(1)] {
             b.wr(p, 0x04, 7);
+            // the alternate windows (CXL DVSEC for Ports) are programmed empty, as firmware does for a port without alternate ranges (the register default is the window 0 .. 1 MB)
+            b.wr(p, DVSEC_OFF + 0x10, 0x0000_FFF0);
+            b.wr(p, DVSEC_OFF + 0x14, 0x0000_FFF0);
+            b.wr(p, DVSEC_OFF + 0x18, 0x1);
         }
         b
+    }
+
+    /// An expectation about what the switch did: recorded when strict and wrong (a fault run leaves the judgement to the checker).
+    pub fn exp<T: std::fmt::Debug + PartialEq>(&mut self, label: &str, got: T, want: T) {
+        if self.strict && got != want {
+            self.bad.push(format!("{label}: got {got:?}, wanted {want:?}"));
+        }
+    }
+
+    /// A Request of any kind (Memory, I/O, Message) with its header fields received at Downstream Port `i`.
+    pub fn up_t(&mut self, i: usize, t: UpTlp) -> UpDid {
+        let did = self.sw.up_tlp(i, &t);
+        let tk = self.tick();
+        self.chk.feed_at(tk, SwCfgEv::UpTlpEv { ingress: i, t, did });
+        did
+    }
+
+    /// An Upstream Message with implicit routing to the Root Complex.
+    pub fn msg(&mut self, i: usize, rid: u16) -> UpDid {
+        let mut t = UpTlp::new(ReqKind::Msg, 0, 0, rid, true);
+        t.hdr.fbe = 0x41;
+        self.up_t(i, t)
+    }
+
+    /// A configuration request of the Upstream Port's link (`type1`, `bus`, `dev`) and the routing the switch applied.
+    pub fn cfg_req(&mut self, type1: bool, bus: u8, dev: u8) -> CfgRoute {
+        let did = self.sw.forward(type1, bus, dev);
+        let t = self.tick();
+        self.chk.feed_at(t, SwCfgEv::Req { type1, bus, dev, did });
+        did
+    }
+
+    /// Make Downstream Port `i` ACS Enhanced Capable in the switch and in the checker's reference (`dsp` / `usp`: the Memory Target Access fields exist).
+    pub fn enhance(&mut self, i: usize, dsp: bool, usp: bool) {
+        let n = self.sw.ports[i];
+        self.sw.acs[i] = cxl::swacs::AcsRegs::new(n).enhanced(dsp, usp);
+        let r = self.chk.port_mut(Some(i));
+        r.acs_cap |= acs::ENH;
+        r.mta_dsp = dsp;
+        r.mta_usp = usp;
+    }
+
+    /// Give Downstream Port `i` (or the Upstream Port) a BAR 0 at `base`.
+    pub fn bar(&mut self, port: Option<usize>, base: u32) {
+        match port {
+            None => {}
+            Some(i) => {
+                self.sw.dsp[i].has_bar = true;
+                self.chk.port_mut(port).has_bar = true;
+            }
+        }
+        self.wr(port, 0x10, base);
+    }
+
+    /// Program the CXL DVSEC for Ports of a port: Port Control Extensions `ctl`, Alternate Bus Base / Limit, Alternate Memory, Alternate Prefetchable windows.
+    pub fn alt(&mut self, port: Option<usize>, ctl: u16, bus: (u8, u8), mem: (u64, u64), pf: (u64, u64)) {
+        self.wr(port, DVSEC_OFF + 0xC, ctl as u32 | (bus.0 as u32) << 16 | (bus.1 as u32) << 24);
+        self.wr(port, DVSEC_OFF + 0x10, ((mem.0 >> 16) & 0xFFF0) as u32 | (((mem.1 >> 16) & 0xFFF0) as u32) << 16);
+        self.wr(port, DVSEC_OFF + 0x14, ((pf.0 >> 16) & 0xFFF0) as u32 | (((pf.1 >> 16) & 0xFFF0) as u32) << 16);
+        self.wr(port, DVSEC_OFF + 0x18, (pf.0 >> 32) as u32);
+        self.wr(port, DVSEC_OFF + 0x1C, (pf.1 >> 32) as u32);
     }
 
     pub fn tick(&mut self) -> Ps {

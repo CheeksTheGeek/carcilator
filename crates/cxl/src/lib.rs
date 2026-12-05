@@ -59,3 +59,4 @@ pub mod switch;
 pub mod swcfg;
 pub mod swacs;
 pub mod swref;
+pub mod mfd;

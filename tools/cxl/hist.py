@@ -38,6 +38,11 @@ PREVS = [
     ('5.0', 'versions/base-Revision50.txt'),
     ('6.0', 'tl/pcie6.txt'),
 ]
+# notes printed under the PCIe table: (rule, what the anchor is evidence of)
+PNOTES = [
+    ('CXL-AC2', 'anchor "ACS Translation Blocking: must be implemented" opens the control\'s own bullet of 6.12.1.1 (2.0 on); the sentence that gives the error precedence over Upstream Forwarding and the P2P controls ("This error must take precedence") first appears in 3.0 and the test of the Address Type field is worded that way from 5.0; the rule\'s precedence part therefore holds from 3.0.'),
+    ('CXL-AC7', 'anchor "When ACS Direct Translated P2P is enabled in a Downstream Port" is the first sentence of the control\'s own bullet (2.0 on, wording unchanged to 6.0); the phrase "must be routed normally" ends the Completion Redirect bullet as well and is not used.'),
+]
 PHEAD = re.compile(r'^\s*(?:\d+\s+)?(\d+(?:\.\d+){1,5})\.?\s+[A-Z][A-Za-z]')
 NOISE = re.compile(r'^(evaluation copy|compute express link|.*compute express link specification|revision \d|.*revision \d\.\d, version|\w+ \d+, 20\d\d|ibm|\d+)\s*$', re.I)
 # the page furniture of the PCIe Base texts
@@ -169,7 +174,7 @@ def render_rs(rows, prows=()):
 
 def render_pmd(prows):
     o = ['', '## PCIe-sourced rules', '',
-         'Rules whose citation is the PCI Express Base Specification (the Type 1 header windows, Bus Master Enable and ACS of the switch). The text searched is the PCIe Base',
+         'Rules whose citation is the PCI Express Base Specification (the Type 1 header windows, ISA / VGA Enable, Bus Master Enable, ACS, Multi-Function Device ACS and the AER logging of the switch). The text searched is the PCIe Base',
          'Specification 1.0, 2.0, 3.0, 4.0, 5.0 (`versions/`) and 6.0 (`tl/pcie6.txt`) extracts; `Intro` is the first revision containing the anchor phrase, the columns are the',
          'nearest numbered heading above the match (`-`: the anchor is not in that revision, or the wording was edited and the phrase differs). The Type 1 window rules show',
          '4.0 because the 2.0 / 3.0 texts define only the PCIe-specific deltas and refer to the PCI-to-PCI Bridge Architecture Specification for the I/O, Memory Base / Limit',
@@ -179,6 +184,9 @@ def render_pmd(prows):
          '|----|------|-------|-----|-----|-----|-----|-----|-----|']
     for r, intro, cl in prows:
         o.append('| %s | %s | %s | %s |' % (r['id'], r['variant'], PREVS[intro][0], ' | '.join(c or '-' for c in cl)))
+    o += ['', 'Notes on the anchors of the Downstream Port ACS rules (each row above is the clause of the control\'s own paragraph, 6.12.1.1, in the revision that first has it):', '']
+    for k, n in PNOTES:
+        o.append('* %s: %s' % (k, n))
     return o
 
 

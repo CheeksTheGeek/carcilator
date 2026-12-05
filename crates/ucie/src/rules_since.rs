@@ -76,6 +76,7 @@ impl Rule {
             Rule::CpReq => "1.1",
             Rule::CpRsp => "1.1",
             Rule::CpMode => "1.1",
+            Rule::CpFlr => "1.1",
             Rule::RdState => "1.0",
             Rule::RdEntry => "1.0",
             Rule::RdIrdy => "1.0",

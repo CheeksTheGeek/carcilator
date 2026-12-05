@@ -564,6 +564,10 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::CpMode => comp_case(1, Some(d2d::CompFlt::InjectInPhyOnly), 3000, |l, c| {
             creg(l, c, 0, d2d::CI_FLIT_TX, 1 | 1 << 1 | 1 << 4 | 10 << 6);
         }),
+        Rule::CpFlr => comp_case(2, Some(d2d::CompFlt::IgnoreFlr), 3000, |l, c| {
+            creg(l, c, 0, d2d::CI_ACM, 2 | 4);
+            comp_steps(l, c, 8 * MS + 100);
+        }),
         Rule::FdState => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::L1, ifc::L1)]),
         Rule::FdRxActive => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_sts: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::FdEntry => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),

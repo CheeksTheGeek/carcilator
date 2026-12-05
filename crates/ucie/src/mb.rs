@@ -375,7 +375,7 @@ impl MbTx {
                                 }
                             }
                         }
-                        if self.flt.lfsr_flip && pos == 100 {
+                        if self.flt.lfsr_flip && pos == 100 && data.bit(0) != Level::Z {
                             let b = data.bit(0);
                             data.set(0, if b == Level::Hi { Level::Lo } else { Level::Hi });
                         }

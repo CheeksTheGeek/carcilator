@@ -142,6 +142,8 @@ struct Side {
     got_final: bool,
     exit_hs: bool,
     te_req_t: Option<u64>,
+    /// Tick of the write of 1 to Force Link Reset that the module has not yet answered with TRAINERROR (UC-CP6).
+    flr_t: Option<u64>,
     /// The retrain encoding of the {PHYRETRAIN.retrain start req} this module sent in the current PHYRETRAIN visit.
     rt_req: Option<u8>,
     /// Sideband Feature Extensions: SFES / MTP bits of the requests this module sent, and whether its transmit direction negotiated Management Port Messages.
@@ -176,6 +178,8 @@ struct Side {
     lfsr_armed_lf: bool,
     orient: Option<bool>,
     map_logical: Vec<Option<usize>>,
+    /// Physical lanes of a Standard Package Transmitter that took a width degrade and must stay tri-stated (UC-LN3), set at the start of each LFSR window.
+    tri_exp: Vec<bool>,
     bad: Vec<usize>,
     code: u8,
     id_done_in_state: bool,
@@ -268,6 +272,7 @@ impl Side {
             got_final: false,
             exit_hs: false,
             te_req_t: None,
+            flr_t: None,
             rt_req: None,
             sfes_req: false,
             sfes_resp: false,
@@ -298,6 +303,7 @@ impl Side {
             lfsr_armed_lf: false,
             orient: None,
             map_logical: (0..g.lanes()).map(|p| if p < g.n { Some(p) } else { None }).collect(),
+            tri_exp: vec![false; g.lanes()],
             bad: Vec::new(),
             code: lane::LM_ALL16,
             id_done_in_state: false,
@@ -535,6 +541,16 @@ impl Checker {
                 s.pm_req = None;
             }
             if st == S_RESET {
+                // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): with the Compliance Mode field at 00b / 11b the
+                // Adapter reinitialises (registers at their reset values, normal mode), otherwise the registers, the mode and the negotiated format are kept
+                let keep = matches!(s.shadow.read(2, d2d::CI_ACM) & 3, 1 | 2);
+                if !keep {
+                    s.shadow = RegFile::new();
+                    s.acm = 0;
+                    s.lsi_sent = [0; 2];
+                }
+                s.flr_t = None;
+                let keep_fmt = keep && s.acm != 0;
                 // the Link goes through RESET (L2 exit, TRAINERROR): the Adapters start again with sequence number 1 and a new parameter exchange
                 s.last_new = 0;
                 s.acked = 255;
@@ -545,10 +561,12 @@ impl Checker {
                 s.r2.clear();
                 s.raw_buf.clear();
                 s.raw_n = 0;
-                s.adv = None;
-                s.fin = None;
-                s.cxl_adv = None;
-                s.fin_adapter_sent = false;
+                if !keep_fmt {
+                    s.adv = None;
+                    s.fin = None;
+                    s.cxl_adv = None;
+                    s.fin_adapter_sent = false;
+                }
                 self.mg[0].reset();
                 self.mg[1].reset();
             }
@@ -618,6 +636,7 @@ impl Checker {
                 s.code = lane::LM_ALL16;
                 s.rate = 0;
                 s.map_logical = (0..g.lanes()).map(|p| if p < g.n { Some(p) } else { None }).collect();
+                s.tri_exp = vec![false; g.lanes()];
             }
         }
     }
@@ -636,6 +655,14 @@ impl Checker {
             if self.s[i].regs.iter().any(|r| t - r.2 > limit) {
                 self.report(Rule::SbTimeout, format!("module {i}: register access unanswered for more than 12 ms"));
                 self.s[i].regs.retain(|r| t - r.2 <= limit);
+            }
+            if let Some(t0) = self.s[i].flr_t {
+                if st == S_TRAINERROR {
+                    self.s[i].flr_t = None;
+                } else if t - t0 > limu("flr_ms", 8) * ms {
+                    self.s[i].flr_t = None;
+                    self.report(Rule::CpFlr, format!("module {i}: Force Link Reset written {} ticks ago, the Link has not gone through TRAINERROR", t - t0));
+                }
             }
             if let Some((_, t0)) = self.s[i].pm_req
                 && t - t0 > limu("pm_rsp_us", 2) * PM_US_TICKS
@@ -965,7 +992,11 @@ impl Checker {
         let (blk, off) = d2d::reg_target(cfg_op, raddr).unwrap_or((9, 0));
         if blk != 9 && st == sb::ST_SC && matches!(rop, sb::OP_MEM_WR32 | sb::OP_CFG_WR32) {
             let before = self.s[i].shadow.read(0, d2d::MBX_CONTROL) & 1;
+            let flr_before = self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1;
             self.s[i].shadow.write(blk, off, wdata, rbe);
+            if blk == 2 && off == d2d::CI_ACM && flr_before == 0 && self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1 != 0 && self.s[i].st != S_TRAINERROR {
+                self.s[i].flr_t = Some(self.t);
+            }
             if blk == 2 && (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && self.s[i].shadow.read(2, off) & 1 == 0 {
                 self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = 0;
             }
@@ -1520,7 +1551,7 @@ impl Checker {
             }
             if s.lf.uis == 0 {
                 // the functional set at the start of the window: a Standard Package Transmitter that took a width degrade (in MBINIT.REPAIRMB or in MBTRAIN.REPAIR, so also one
-                // that no Per Lane ID window followed) keeps the lanes outside it tri-stated (UCIe 4.0 4.3.7, 4.5.3.3.6, Table 4-9); `lf.zlane[p]` = lane p must stay tri-stated
+                // that no Per Lane ID window followed) keeps the lanes outside it tri-stated (UCIe 4.0 4.3.7, 4.5.3.3.6, Table 4-9); `tri_exp[p]` = lane p must stay tri-stated
                 if !g.adv() && tcode != lane::LM_ALL16 {
                     let mut m = LaneMap::new(g);
                     m.reversed = s.orient.unwrap_or(false);
@@ -1528,19 +1559,21 @@ impl Checker {
                     let tl = m.tx_logical();
                     for p in 0..n {
                         let off = !tl[p].is_some_and(|l| func.contains(&l));
-                        s.lf.zlane[p] = off;
+                        s.tri_exp[p] = off;
                         if off {
                             s.map_logical[p] = None;
                         }
                     }
+                } else {
+                    s.tri_exp = vec![false; n];
                 }
             }
             let tl: Vec<Option<usize>> = s.map_logical.clone();
             for p in 0..n {
                 let b = d.data.bit(p);
-                if s.lf.zlane[p] && b != Level::Z {
+                if s.tri_exp[p] && b != Level::Z {
                     vs.push((Rule::LnDegrade, format!("module {i}: lane {p} outside the functional set (lane map code {:03b}) is driven in an LFSR pattern test", tcode)));
-                    s.lf.zlane[p] = false;
+                    s.tri_exp[p] = false;
                 }
                 let Some(l) = tl[p] else { continue };
                 if !b.known() {
@@ -1566,9 +1599,9 @@ impl Checker {
             }
             for p in 0..n {
                 let Some(l) = s.map_logical[p] else {
-                    if s.lf.zlane[p] && d.data.bit(p) != Level::Z {
+                    if s.tri_exp[p] && d.data.bit(p) != Level::Z {
                         vs.push((Rule::LnDegrade, format!("module {i}: lane {p} outside the functional set (lane map code {:03b}) is driven in ACTIVE", tcode)));
-                        s.lf.zlane[p] = false;
+                        s.tri_exp[p] = false;
                     }
                     continue;
                 };
@@ -1712,7 +1745,11 @@ impl Checker {
 
     /// Test hook: a write of the harness to a register of the Test/Compliance Register Block of module `i` (nothing the checker could see on the sideband).
     pub fn local_write(&mut self, i: usize, off: u32, val: u32) {
+        let flr_before = self.s[i].shadow.read(2, d2d::CI_ACM) >> 2 & 1;
         self.s[i].shadow.write(2, off, val, 0xf);
+        if off == d2d::CI_ACM && flr_before == 0 && val >> 2 & 1 != 0 && self.s[i].st != S_TRAINERROR {
+            self.s[i].flr_t = Some(self.t);
+        }
         if (off == d2d::CI_LSI0 || off == d2d::CI_LSI1) && val & 1 == 0 {
             self.s[i].lsi_sent[usize::from(off == d2d::CI_LSI1)] = 0;
         }

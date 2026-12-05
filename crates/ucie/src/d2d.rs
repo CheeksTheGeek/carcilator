@@ -292,6 +292,8 @@ pub enum CompFlt {
     CapInCompliance,
     /// Flit Tx Injection runs in PHY only Link Training mode (01b).
     InjectInPhyOnly,
+    /// A write of 1 to Force Link Reset is ignored: the Link does not go through TRAINERROR (UC-CP6).
+    IgnoreFlr,
 }
 
 /// State of the register-driven injection of the Test/Compliance Register Block: Flit Tx Injection Control (9.5.4.4.2), Retry Injection Control (9.5.4.4.6) and the bits of the Adapter
@@ -1342,8 +1344,13 @@ impl Adapter {
         let (cxl, cxl_adv, flt_cxl) = (self.cxl, self.cxl_adv, self.flt_cxl);
         let (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started, mgx) = (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb.take(), self.sb_started, (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad));
         let reg_results = std::mem::take(&mut self.reg_results);
-        // in a compliance mode "any RDI transition to LINKERROR ... does not reset any registers" (9.5.4.4.1) and the Adapter does not repeat the parameter exchange
-        let comp = if self.acm != 0 { Some((self.acm, std::mem::take(&mut self.regs), self.acm_fin.unwrap_or(self.fin), std::mem::take(&mut self.lsi), self.flt_comp, self.flt_comp_done, self.acm_flr)) } else { None };
+        // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): the registers are kept when the Compliance Mode FIELD (the
+        // value last written) is 01b or 10b, and a Force Link Reset with the field 00b "reinitializes to normal mode"; the Adapter does not repeat the parameter exchange when the
+        // mode it entered at its last Retrain is a compliance mode and the field still names one
+        let field = self.regs.read(2, CI_ACM) & 3;
+        let keep_regs = field == 1 || field == 2;
+        let script = self.comp.take();
+        let comp = if keep_regs { Some((self.acm, std::mem::take(&mut self.regs), self.acm_fin.unwrap_or(self.fin), std::mem::take(&mut self.lsi), self.flt_comp, self.flt_comp_done, self.acm_flr)) } else { None };
         *self = Adapter::with_format(keep.1, fmt_of(fmt_adv));
         self.adv = keep.0;
         self.cnt = keep.2;
@@ -1366,9 +1373,12 @@ impl Adapter {
         self.tk = tk;
         self.fdi_ov = fdi_ov;
         self.fdi_ov = None;
+        self.comp = script;
         if let Some((acm, regs, fin, lsi, flt, done, flr)) = comp {
-            (self.acm, self.regs, self.acm_fin, self.lsi, self.flt_comp, self.flt_comp_done, self.acm_flr) = (acm, regs, Some(fin), lsi, flt, done, flr);
-            self.fdi_ov = Some(ifc::RESET);
+            (self.acm, self.regs, self.acm_fin, self.lsi, self.flt_comp, self.flt_comp_done, self.acm_flr) = (acm, regs, (acm != 0).then_some(fin), lsi, flt, done, flr);
+            if acm != 0 {
+                self.fdi_ov = Some(ifc::RESET);
+            }
         }
     }
 
@@ -1887,7 +1897,7 @@ impl Adapter {
             }
         }
         let flr = reg >> 2 & 1 != 0;
-        if flr && !self.acm_flr {
+        if flr && !self.acm_flr && self.flt_comp != Some(CompFlt::IgnoreFlr) {
             self.acm_fin = Some(self.fin);
             phy.force_link_error();
         }
@@ -2027,7 +2037,7 @@ impl Adapter {
         match sc.stage {
             0 => {
                 if self.tk > 3000 && self.done() && self.reg_done() {
-                    sc.stage = 1;
+                    sc.stage = if sc.kind == 5 { 50 } else { 1 };
                 }
             }
             1 => {
@@ -2055,7 +2065,70 @@ impl Adapter {
                     3 => self.peer_w64(CI_RETRY, 1 | 1 << 1 | 40 << 4 | 4 << 12 | 3 << 20 | 3 << 28),
                     _ => {}
                 }
-                sc.stage = 40;
+                sc.stage = if sc.kind >= 6 { 50 } else { 40 };
+            }
+            // Force Link Reset (9.5.4.4.1, bit 2) of the module's Adapter Compliance Control. Scenario 5: normal mode, the module reinitialises (its registers reset) and the Link runs a
+            // second batch; 6: Adapter Compliance Mode 10b, the registers, the mode and the format are kept and nothing is exchanged again; 7: the Compliance Mode field is written 00b
+            // together with the bit on both dies, "reinitializes to normal mode" and a second batch flows.
+            50 => {
+                match sc.kind {
+                    6 => self.wr_peer(CI_ACM, 2 | 4),
+                    7 => {
+                        self.wr_peer(CI_ACM, 4);
+                        self.regs.write(2, CI_ACM, 0, 0xf);
+                    }
+                    _ => self.wr_peer(CI_ACM, 4),
+                }
+                sc.stage = 51;
+            }
+            51 => {
+                if self.reg_done() {
+                    sc.stage = 52;
+                    sc.t0 = self.tk;
+                }
+            }
+            52 => {
+                if matches!(phy.st, crate::seq_table::S_TRAINERROR | crate::seq_table::S_RESET) {
+                    if sc.kind != 6 {
+                        self.total += self.batch;
+                    }
+                    sc.stage = 53;
+                    sc.t0 = self.tk;
+                }
+            }
+            53 => {
+                if phy.rdi_sts == RDI_ACTIVE && phy.is_active() {
+                    sc.stage = 54;
+                    sc.t0 = self.tk;
+                }
+            }
+            54 => {
+                if self.tk - sc.t0 > 4000 && self.reg_done() {
+                    sc.mark = self.reg_results.len();
+                    self.rd_peer(CI_ACM);
+                    self.rd_peer(CI_TEST_STATUS);
+                    sc.stage = 55;
+                }
+            }
+            55 => {
+                if self.reg_done() && self.reg_results.len() >= sc.mark + 2 {
+                    let (s0, acm_reg) = (self.reg_results[sc.mark].1, self.reg_results[sc.mark].2.unwrap_or(u32::MAX));
+                    let (s1, ts) = (self.reg_results[sc.mark + 1].1, self.reg_results[sc.mark + 1].2.unwrap_or(u32::MAX));
+                    let own = self.regs.read(2, CI_ACM);
+                    sc.note.push_str(&format!("[k{} module acm_reg={acm_reg:08x} ts={ts:08x} own acm_reg={own:08x} acm={} lsm={:?}]", sc.kind, self.acm, self.lsm));
+                    n(&mut sc, s0 == 0 && s1 == 0);
+                    match sc.kind {
+                        6 => {
+                            n(&mut sc, acm_reg == 6 && ts & 1 == 1);
+                            n(&mut sc, own & 3 == 2 && self.acm == 2);
+                        }
+                        _ => {
+                            n(&mut sc, acm_reg == 0 && ts & 1 == 0);
+                            n(&mut sc, own == 0 && self.acm == 0);
+                        }
+                    }
+                    sc.stage = 99;
+                }
             }
             40 if self.reg_done() => {
                 match sc.kind {

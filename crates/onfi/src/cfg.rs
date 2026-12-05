@@ -91,6 +91,8 @@ pub struct Cfg {
     pub supported_nvddr: u8,
     pub supported_nvddr2: u16,
     pub fault: DevFault,
+    /// How far past its limit a faulty device output lands (1 ps in the unit tests; a few ns under Carcilator, whose wake clock is coarser).
+    pub fault_ps: Ps,
 }
 
 impl Cfg {
@@ -103,6 +105,7 @@ impl Cfg {
             supported_nvddr: 0x3f,
             supported_nvddr2: 0x7ff,
             fault: DevFault::None,
+            fault_ps: 1,
         }
     }
 }

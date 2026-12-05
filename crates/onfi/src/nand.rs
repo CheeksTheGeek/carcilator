@@ -438,13 +438,14 @@ impl Nand {
 
     fn do_reset(&mut self, t: Ps, wb: Ps, op: u8) {
         let ty = self.busy.filter(|b| t < b.arr).map(|b| b.kind);
+        let rst = crate::spec::trst_max(self.iface, self.mode);
+        let late = if self.cfg.fault == crate::cfg::DevFault::TrstLate { self.cfg.fault_ps } else { 0 };
         let dur = match ty {
-            Some(Kind::Read) => 15 * crate::US,
-            Some(Kind::Prog) => 30 * crate::US,
-            Some(Kind::Erase) => 500 * crate::US,
+            Some(Kind::Read) => rst[0] + late,
+            Some(Kind::Prog) => rst[1] + late,
+            Some(Kind::Erase) => rst[2] + late,
             _ => self.cfg.busy.t_rst_idle,
         };
-        let dur = if let Some(Kind::Erase | Kind::Prog) = ty { dur.min(self.cfg.busy.t_rst_idle * 4) } else { dur.min(self.cfg.busy.t_rst_idle * 2) };
         self.st = St::Idle;
         self.out = Out::None;
         self.mp_prog.clear();
@@ -458,7 +459,12 @@ impl Nand {
                 self.feat.remove(&0x01);
             }
         }
+        let was_low = if self.rb_n(t) { None } else { self.busy.map(|b| b.fall) };
         self.start_busy(t, dur, dur, Kind::Other, wb);
+        if let (Some(f), Some(b)) = (was_low, self.busy.as_mut()) {
+            // R/B_n is already low: it stays low through the reset (no glitch); tRST is counted from the latest legal fall
+            b.fall = f;
+        }
     }
 
     pub fn addr(&mut self, _t: Ps, b: u8) {
@@ -524,7 +530,7 @@ impl Nand {
                     self.out = Out::Feat;
                     self.outpos = 0;
                     self.feat_buf = *self.feat.get(&b).unwrap_or(&[0; 4]);
-                    let d = self.t_feat;
+                    let d = self.t_feat + if self.cfg.fault == crate::cfg::DevFault::TfeatLate { self.cfg.fault_ps } else { 0 };
                     self.start_busy(_t, d, d, Kind::Other, 100 * NS);
                 }
             }
@@ -566,7 +572,7 @@ impl Nand {
                         };
                         self.pending_iface = Some((iface, mode));
                     }
-                    let d = self.t_feat;
+                    let d = self.t_feat + if self.cfg.fault == crate::cfg::DevFault::TfeatLate { self.cfg.fault_ps } else { 0 };
                     self.start_busy(t, d, d, Kind::Other, wb);
                 } else {
                     self.st = St::FeatData(n + 1);

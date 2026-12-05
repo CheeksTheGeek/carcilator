@@ -129,14 +129,11 @@ pub struct Checker {
     pub(crate) feat_bytes: [u8; 4],
     pub(crate) pending: Option<(Iface, u32)>,
     pub(crate) busy_class: Option<usize>,
-    pub(crate) rst_class: Option<usize>,
     pub(crate) dq_valid_since_fall: bool,
     pub(crate) ce_high_long: bool,
     pub(crate) ddr: crate::checker_ddr::DdrChk,
     off: Option<Rule>,
 }
-
-pub(crate) const RST_NONE: usize = 3;
 
 impl Checker {
     pub fn new(cfg: ChkCfg) -> Checker {
@@ -159,7 +156,6 @@ impl Checker {
             feat_bytes: [0; 4],
             pending: None,
             busy_class: None,
-            rst_class: None,
             dq_valid_since_fall: false,
             ce_high_long: false,
             ddr: Default::default(),
@@ -297,9 +293,6 @@ impl Checker {
             if self.last_op == 0xEF || self.last_op == 0xEE {
                 self.arm_feat(t);
             }
-            if matches!(self.last_op, 0xFF | 0xFC | 0xFA) {
-                self.arm_rst(t);
-            }
         }
         if !qo.rb_n && o.rb_n {
             self.s.rb_rise = Some(t);
@@ -311,8 +304,13 @@ impl Checker {
         }
         // hold checks of level changes against the last latch edge
         self.hold_checks(t, &q, p, dq_changed);
-        if q.ce_n && !p.ce_n {
-            // done in ce_fall
+        if !q.ce_n && p.ce_n {
+            // cycle-to-cycle rules do not span a deselect (defined here)
+            self.s.we_rise = None;
+            self.s.we_fall = None;
+            self.s.re_fall = None;
+            self.s.re_rise = None;
+            self.s.last_re_cycle = None;
         }
         self.prev = Some((*p, *o));
     }
@@ -351,15 +349,6 @@ impl Checker {
     fn arm_feat(&mut self, t: Ps) {
         let d = self.tim.max("tFEAT");
         self.arm(t + d, Dl::Feat);
-    }
-
-    fn arm_rst(&mut self, t: Ps) {
-        if let Some(c) = self.rst_class
-            && c < 3
-        {
-            let m = crate::spec::trst_max(self.cfg.iface, self.cfg.mode)[c];
-            self.arm(t + m, Dl::Rst(t));
-        }
     }
 
     fn deadline(&mut self, t: Ps, at: Ps, d: Dl, p: &PinsIn, o: &PinsOut) {
@@ -409,26 +398,25 @@ impl Checker {
                     0x30 | 0x31 | 0x32 | 0x35 | 0x3F => {
                         self.s.confirm_rise = Some(t);
                         self.busy_class = Some(0);
-                        self.rst_class = Some(0);
                         self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
                     }
                     0x10 | 0x11 | 0x15 => {
                         self.s.confirm_rise = Some(t);
                         self.busy_class = Some(1);
-                        self.rst_class = Some(1);
                         self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
                     }
                     0xD0 | 0xD1 => {
                         self.s.confirm_rise = Some(t);
                         self.busy_class = Some(2);
-                        self.rst_class = Some(2);
                         self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
                     }
                     0xFF | 0xFC | 0xFA => {
                         self.s.confirm_rise = Some(t);
                         self.arm(t + self.tim.max("tWB"), Dl::Wb(t));
-                        if self.busy_class.is_none() {
-                            self.rst_class = Some(RST_NONE);
+                        // tRST by the operation that was running (measured from the latest legal R/B_n fall: defined here)
+                        if let Some(c) = self.busy_class {
+                            let m = crate::spec::trst_max(self.cfg.iface, self.cfg.mode)[c];
+                            self.arm(t + self.tim.max("tWB") + m, Dl::Rst(t));
                         }
                         self.pending = if v == 0xFF && self.cfg.iface != Iface::NvDdr3 { Some((Iface::Sdr, 0)) } else { self.pending };
                         // the class of the interrupted operation stays in rst_class
@@ -514,7 +502,8 @@ impl Checker {
                     self.chk_min_v(Rule::Twb, "tWB", self.tim.max_fs("tWB").unwrap_or(0) + 0, t, Some(c), "after confirm");
                 }
                 if let Some(i) = self.s.itc_start {
-                    self.chk_min(Rule::Titc, "tITC", t, Some(i), "after interface change");
+                    let l = self.tim.max_fs("tITC").unwrap_or(0);
+                    self.chk_min_v(Rule::Titc, "tITC", l, t, Some(i), "after interface change");
                 }
             }
             self.s.we_fall = Some(t);

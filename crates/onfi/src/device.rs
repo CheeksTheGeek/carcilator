@@ -37,7 +37,9 @@ pub struct Device {
 impl Device {
     pub fn new(cfg: Cfg) -> Device {
         let nand = Nand::new(cfg);
+        let mut nand = nand;
         let tim = Timing::new(nand.iface, nand.mode);
+        nand.t_feat = tim.max("tFEAT");
         Device { nand, tim, prev: PinsIn::default(), out: PinsOut::default(), ev: Vec::new(), gen_: 0, have_byte: false, cur: 0, dd: Default::default(), host_period: None }
     }
 
@@ -46,7 +48,7 @@ impl Device {
     }
 
     fn f1(&self, f: DevFault) -> Ps {
-        u64::from(self.fault() == f)
+        if self.fault() == f { self.nand.cfg.fault_ps } else { 0 }
     }
 
     pub fn wb_delay(&self) -> Ps {
@@ -154,6 +156,7 @@ impl Device {
             self.nand.iface = i;
             self.nand.mode = m;
             self.tim = Timing::new(i, m);
+            self.nand.t_feat = self.tim.max("tFEAT");
             if let Some(hp) = self.host_period {
                 self.tim = Timing::new(i, m).at_period(hp);
             }
@@ -175,7 +178,6 @@ impl Device {
             self.bump();
             let d = self.tim.max("tCHZ") + self.f1(DevFault::TchzLate);
             self.push_oe(t + d, false);
-            self.have_byte = false;
             return;
         }
         if p.ce_n {
@@ -196,9 +198,10 @@ impl Device {
             let byte = self.nand.dout(t);
             let trea = self.tim.max("tREA") + self.f1(DevFault::TreaLate);
             let rloh = if self.fault() == DevFault::TrlohEarly { 0 } else { self.tim.min("tRLOH") };
+            let hold = self.have_byte && self.out.dq_oe && rloh > 0;
             self.out.dq_oe = true;
-            self.out.dq_x = if self.have_byte && rloh > 0 { 0 } else { 0xFF };
-            if self.have_byte && rloh > 0 {
+            self.out.dq_x = if hold { 0 } else { 0xFF };
+            if hold {
                 let old = self.cur;
                 self.push_dq(t + rloh, old, 0xFF);
             }

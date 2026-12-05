@@ -17,7 +17,8 @@ fn host(mode: u32) -> Host {
     h
 }
 
-fn clean(h: &Host) {
+fn clean(h: &mut Host) {
+    h.settle();
     assert_eq!(h.violations(), vec![] as Vec<Rule>, "{:#?}", h.sim.chk.violations());
 }
 
@@ -28,7 +29,7 @@ fn reset_and_status() {
         h.reset(0xFF);
         let s = h.status();
         assert_eq!(s & 0x60, 0x60, "mode {mode} status {s:#x}");
-        clean(&h);
+        clean(&mut h);
     }
 }
 
@@ -43,7 +44,7 @@ fn read_id_and_param_page() {
     let p = h.dout(256);
     assert_eq!(&p[0..4], b"ONFI");
     assert_eq!(u16::from_le_bytes([p[254], p[255]]), crc16(&p[..254]));
-    clean(&h);
+    clean(&mut h);
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn program_read_erase_roundtrip() {
         h.cmd(0xE0);
         let got = h.dout(8);
         assert_eq!(got, data[4..12].to_vec());
-        clean(&h);
+        clean(&mut h);
     }
 }
 
@@ -96,5 +97,5 @@ fn features_roundtrip() {
     h.reset(0xFF);
     h.set_features(0x80, [1, 2, 3, 4]);
     assert_eq!(h.get_features(0x80), vec![1, 2, 3, 4]);
-    clean(&h);
+    clean(&mut h);
 }

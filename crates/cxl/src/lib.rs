@@ -57,3 +57,5 @@ pub mod hdm;
 pub mod faults;
 pub mod switch;
 pub mod swcfg;
+pub mod swacs;
+pub mod swref;

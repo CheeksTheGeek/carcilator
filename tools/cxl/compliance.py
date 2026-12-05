@@ -18,8 +18,9 @@ SPEC = '/mnt/ssd/carc-models-specs/cxl/CXL-Specification_rev4p0_ver1p0_2026Febru
 C, P, O = 'covered', 'partial', 'oos'
 RUN_LINK = 'tests/negatives.rs; run_all.sh rr68 rr256 rrl256'
 RUN_STACK = 'tests/negatives.rs; run_all.sh rr256 (program 2)'
+SWACS = ['CXL-SW%d' % i for i in range(1, 13)] + ['CXL-AC%d' % i for i in range(1, 10)]
 NO_SWITCH = 'no switch model: the library models a host port and a device (Single Host, Direct Attached)'
-SW_ROUTE = 'a single-level HBR switch model (vPPB binding, HDM Target List routing, CXL-SW1..SW6) with a two-device topology over three full ports, CXL.io enumeration through the switch by bus number: tests/switch.rs, run_all.sh sw'
+SW_ROUTE = 'a single-level HBR switch model (vPPB binding, HDM Target List routing, CXL-SW1..SW12, ACS CXL-AC1..AC9) with a two-device topology over three full ports, CXL.io enumeration through the switch by bus number, Type 1 memory / 64-bit prefetchable / I/O windows, device-originated peer-to-peer traffic under ACS: tests/switch.rs, tests/swwin.rs, tests/swacs.rs, run_all.sh sw (the SystemVerilog decode cxl_swdec.sv as shadow oracle and as DUT)'
 NO_SWITCH2 = 'the switch model covers HDM routing and port binding only (tests/switch.rs); this behaviour is not modelled'
 GPF_RUNS = 'run_all.sh io256 rr256 (FAIL:CXL-GP1..GP5)'
 VIRAL_RUNS = 'run_all.sh d68 rr68 (FAIL:CXL-VR1, FAIL:CXL-VR2)'
@@ -30,7 +31,7 @@ MAP = {
     '14.0': (C, [], 'README.md', 'chapter introduction; no behaviour of its own'),
     '14.1': (C, ['CXL-DV18', 'CXL-DV19'], 'tests/hdm.rs device_types_clean', 'the DUT kinds: host port, Type 1 / 2 / 3 devices (host-side and device-side models)'),
     '14.2': (P, [], 'run_all.sh', 'SHDA (single host, direct attached) is the topology of every run; one switch-attached topology (SHSW) runs in tests/switch.rs'),
-    '14.2.1.2': (P, ['CXL-SW1', 'CXL-SW2', 'CXL-SW3', 'CXL-SW4', 'CXL-SW5', 'CXL-SW6'], 'run_all.sh sw (FAIL:CXL-SW1..SW6)', 'Single Host, Switch Attached SLD EP: the host-side checkers of three full-port links around one single-level switch; CXL.io enumeration through the switch (bus numbers, IDs, the DVSEC) under Carcilator'),
+    '14.2.1.2': (P, SWACS, 'run_all.sh sw (FAIL:CXL-SW1..SW12, FAIL:CXL-AC1..AC9)', 'Single Host, Switch Attached SLD EP: the host-side checkers of three full-port links around one single-level switch; CXL.io enumeration through the switch (bus numbers, IDs, the DVSEC) under Carcilator'),
     '14.2.1.1': (C, [], 'run_all.sh rr68 rr256 rrl256, m68 s256 l256', 'Single Host, Direct Attached SLD EP is the topology of the runs'),
     '14.3': (P, ['CXL-CA1', 'CXL-CA2', 'CXL-CA3', 'CXL-CA4', 'CXL-CA5', 'CXL-CA6', 'CXL-CA7', 'CXL-CA8', 'CXL-CA9', 'CXL-CA10', 'CXL-CA11', 'CXL-CA12', 'CXL-CA13', 'CXL-CA14'],
             RUN_STACK + ' (cache flows: RdShared, ItoMWr, snoop)', 'the message rules the algorithms exercise are checked; the algorithms are traffic generators and are not reproduced: program 2 runs their directed subset'),
@@ -78,10 +79,10 @@ MAP = {
     '14.6.11': (C, ['CXL-FB17', 'CXL-FB10', 'CXL-XF1', 'CXL-XF2'], 'run_all.sh rr256 s256', 'link initialization in standard 256B flit mode'),
     '14.6.12': (C, ['CXL-FB10', 'CXL-FB17', 'CXL-XF11'], 'run_all.sh rrl256 l256', 'link initialization in latency-optimized 256B flit mode'),
     '14.6.13': (C, ['CXL-FB12', 'CXL-FB20'], 'tests/negatives.rs', 'Sync Header bypass'),
-    '14.7': (P, ['CXL-SW1', 'CXL-SW2', 'CXL-SW3', 'CXL-SW4', 'CXL-SW5', 'CXL-SW6'], 'tests/switch.rs, run_all.sh sw', SW_ROUTE),
+    '14.7': (P, SWACS, 'tests/switch.rs, run_all.sh sw', SW_ROUTE),
     '14.7.1': (O, [], '', NO_SWITCH2),
     '14.7.2': (O, [], '', NO_SWITCH2),
-    '14.7.3': (P, ['CXL-SW1', 'CXL-SW2', 'CXL-SW3', 'CXL-SW4', 'CXL-SW5', 'CXL-SW6'], 'tests/switch.rs, run_all.sh sw', 'unmanaged HBR switch: CXL.mem routing by the HDM decoder of the Upstream Port, port binding, configuration routing by bus number through the bridge headers (memory windows and the HDM programming by memory TLPs are not modelled)'),
+    '14.7.3': (P, SWACS, 'tests/switch.rs, tests/swwin.rs, tests/swacs.rs, run_all.sh sw', 'unmanaged HBR switch: CXL.mem routing by the HDM decoder of the Upstream Port, port binding, configuration routing by bus number through the bridge headers, the Type 1 non-prefetchable / 64-bit prefetchable / I/O windows, Bus Master Enable, ACS (the HDM programming by memory TLPs through the windows runs under Carcilator); not modelled: the CXL Alternate Memory / Bus ranges, the ACS Enhanced Capability controls, FM API'),
     '14.7.4': (O, [], '', NO_SWITCH2),
     '14.7.5': (O, [], '', NO_SWITCH2),
     '14.7.6': (O, [], '', NO_SWITCH2),

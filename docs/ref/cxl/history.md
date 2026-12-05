@@ -219,3 +219,29 @@ are not searched: a rule that an ECN introduced into an earlier revision shows t
 * 3.1: 12 rules (CXL-FL2, CXL-AM9, CXL-AM10, CXL-AM22, CXL-XF2, CXL-XF6, CXL-XF7, CXL-XF17, CXL-IO1, CXL-CM3, CXL-CM15, CXL-DV17)
 * 3.2: 2 rules (CXL-CM11, CXL-DV16)
 * 4.0: 11 rules (CXL-FB18, CXL-FB20, CXL-FL9, CXL-LL8, CXL-XF14, CXL-XF15, CXL-IO14, CXL-IO20, CXL-IO22, CXL-CA11, CXL-DV10)
+
+## PCIe-sourced rules
+
+Rules whose citation is the PCI Express Base Specification (the Type 1 header windows, Bus Master Enable and ACS of the switch). The text searched is the PCIe Base
+Specification 1.0, 2.0, 3.0, 4.0, 5.0 (`versions/`) and 6.0 (`tl/pcie6.txt`) extracts; `Intro` is the first revision containing the anchor phrase, the columns are the
+nearest numbered heading above the match (`-`: the anchor is not in that revision, or the wording was edited and the phrase differs). The Type 1 window rules show
+4.0 because the 2.0 / 3.0 texts define only the PCIe-specific deltas and refer to the PCI-to-PCI Bridge Architecture Specification for the I/O, Memory Base / Limit
+semantics (7.5.3.x of 2.0); 4.0 is the first revision whose own text carries them.
+
+| ID | Name | Intro | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 |
+|----|------|-------|-----|-----|-----|-----|-----|-----|
+| CXL-SW7 | SwPfRoute | 2.0 | - | 7.5.3.5 | 7.5.3.5 | 7.5.1.3.9 | 7.5.1.3.9 | 7.5.1.3.9 |
+| CXL-SW8 | SwIoRoute | 4.0 | - | - | - | 7.5.1.3.5 | 7.5.1.3.5 | 7.5.1.3.5 |
+| CXL-SW9 | SwIoMiss | 4.0 | - | - | - | 7.5.1.3.5 | 7.5.1.3.5 | 7.5.1.3.5 |
+| CXL-SW10 | SwWinRegs | 4.0 | - | - | - | 7.5.1.3.8 | 7.5.1.3.8 | 7.5.1.3.8 |
+| CXL-SW11 | SwBme | 2.0 | - | 7.5.1.1 | 7.5.1.1 | 7.5.1.1.3 | 7.5.1.1.3 | 7.5.1.1.3 |
+| CXL-SW12 | SwUpRoute | 4.0 | - | - | - | 7.5.1.3.8 | 7.5.1.3.8 | 7.5.1.3.8 |
+| CXL-AC1 | AcsSrcVal | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC2 | AcsTransBlock | 2.0 | - | 6.12 | 6.12 | 6.12 | 6.12 | 6.12 |
+| CXL-AC3 | AcsReqRedirect | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC4 | AcsCplRedirect | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC5 | AcsUpFwd | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC6 | AcsEgress | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC7 | AcsDirectTrans | 2.0 | - | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 | 6.12.1.1 |
+| CXL-AC8 | AcsRegs | 2.0 | - | 7.16.2 | 7.16.2 | 7.7.7.2 | 7.7.8.2 | 7.7.11.2 |
+| CXL-AC9 | AcsViolation | 2.0 | - | 6.12.4 | 6.12.4 | 6.12.4 | 6.12.5 | 6.12.5 |

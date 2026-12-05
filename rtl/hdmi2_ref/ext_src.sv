@@ -33,7 +33,7 @@ module ext_src #(
   localparam int LCMAX = H;
   logic [31:0] rnd;
   integer ln, col, total, nfront, fa, lc, frame, fno;
-  integer fmod, mval, mprev, pf, bnd, t_old, lc_old, last_ep;
+  integer fmod, mval, mprev, pf, bnd, t_old, lc_old, last_ep, vt_last, vt_cur;
   logic vrr_en, mconst, allm_mode, send_vtem, vend_new;
   integer epoch;
   logic [7:0] q [0:511];
@@ -144,11 +144,13 @@ module ext_src #(
       for (i = 0; i < 9; i = i + 1) setb(nn, 3 + i, (i + 40));
       nn = nn + 1;
       // Video Timing EMP
-      if (send_vtem && !(faulty && fault == 8'd25)) begin
+      if (send_vtem && !(faulty && fault == 8'd25 && pf < FAULT_FROM + 5)) begin
         fm1 = fa - 1;
-        if (faulty && fault == 8'd26) fm1 = 8'd0;
-        emp_first(nn, 1'b1, 1'b1, 1'b1, 1'b0, 2'd0, 1'b1, (faulty && fault == 8'd15), 8'h01, 16'h0001, 16'd4);
-        setb(nn, 10, {fm1[3:0], (faulty && fault == 8'd20) ? 2'b01 : 2'b00, mconst, vrr_en});
+        if (fault == 8'd26) fm1 = 8'd0;
+        vt_cur = {fm1[3:0], (faulty && fault == 8'd20) ? 2'b01 : 2'b00, mconst, vrr_en};
+        emp_first(nn, 1'b1, 1'b1, (vt_cur != vt_last), 1'b0, 2'd0, 1'b1, (faulty && fault == 8'd15), 8'h01, 16'h0001, 16'd4);
+        vt_last = vt_cur;
+        setb(nn, 10, vt_cur);
         if (faulty && fault == 8'd5) setb(nn, 1, 8'h80);
         nn = nn + 1;
       end
@@ -167,8 +169,7 @@ module ext_src #(
         nn = nn + 1;
         if (faulty && fault == 8'd11 && pf == FAULT_FROM) begin
           // the set stops after its first EMP; the Video Timing EMP follows it (a new data set starts)
-          emp_first(nn, 1'b1, 1'b1, 1'b1, 1'b0, 2'd0, 1'b1, 1'b0, 8'h01, 16'h0001, 16'd4);
-          setb(nn, 10, {4'h0, 2'b00, mconst, vrr_en});
+          emp_first(nn, 1'b1, 1'b1, 1'b1, 1'b1, 2'd2, 1'b0, 1'b0, 8'h02, 16'h0105, 16'd4);
           nn = nn + 1;
         end else if (faulty && fault == 8'd10 && pf == FAULT_FROM) begin
           emp_next(nn, 1'b0, 8'h01);
@@ -209,7 +210,7 @@ module ext_src #(
     rnd = 32'h1234_5678; ln = 0; col = 0; frame = 0; fno = 0; done = 1'b0; busy = 1'b0;
     qn = 0; qi = 0; sb = 0; gapc = 0; total = 1; lc = H; fa = 1; epoch = 0; mval = 0; mprev = 0; faulty = 1'b0;
     vact = 1'b0; vs = 1'b0; line_tick = 1'b0; l2a = 16'd0; pkt_vld = 1'b0; pkt_sop = 1'b0; pkt_byte = 8'h00;
-    allm_mode = 1'b0; vrr_en = 1'b0; mconst = 1'b0; send_vtem = 1'b0; vend_new = 1'b0; vend_missing_until = 0; pf = 0; bnd = 0; last_ep = -1;
+    allm_mode = 1'b0; vrr_en = 1'b0; mconst = 1'b0; send_vtem = 1'b0; vend_new = 1'b0; vend_missing_until = 0; pf = 0; bnd = 0; last_ep = -1; vt_last = -1; vt_cur = 0;
   end
 
   logic started;
@@ -308,6 +309,6 @@ endmodule
 // fault table (`fault`, active from frame FAULT_FROM):
 //  1 HF-VSIF version 2 (L2)      2 HF-VSIF checksum (L3)        3 EMP HB1 reserved bit (M1)    4 Sequence_Index (M2)        5 Last cleared on the Video Timing EMP (M3)
 //  6 PB1 reserved (M4)           7 DS_Type 2 with New = 0 (M5)  8 New set on an unchanged DS_Type 0 payload (M7)   9 vendor set twice in the MTW (M9)
-//  10 set not completed (M10)    11 set interrupted by another set (M11)   12 vendor set missing for 12 MTWs (M12)   14 unsupported set (M14)
+//  10 set not completed (M10)    11 set interrupted by a unique set (M11)   12 vendor set missing for 12 MTWs (M12)   14 unsupported set (M14)
 //  15 Video Timing EMP with Sync = 1 (M15)   20 VTEM reserved bit (V1)   21 M_CONST with VRR_EN = 0 (V2)   22 MVRR too large (V10)   23 MVRR negative (V12)
-//  24 M_CONST with values 100 / 102 (V14)    25 no Video Timing EMP (V18)   26 FVA_Factor_M1 wrong (V8)   27 FVA_Factor changes (V7)   28 MVRR jumps (V13)
+//  24 M_CONST with values 100 / 102 (V14)    25 no Video Timing EMP for 5 frames (V18)   26 FVA_Factor_M1 always 0 (V8)   27 FVA_Factor changes (V7)   28 MVRR jumps (V13)

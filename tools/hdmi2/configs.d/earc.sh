@@ -46,3 +46,14 @@ RUNS+=(
   "dmac|FAIL:HDMI21-A49|+SCEN=3 +DMAC_FAULT=49"
   "dmac|FAIL:HDMI21-A50|+SCEN=3 +DMAC_FAULT=50"
 )
+# EARC_SHARD=i/n: run only every n-th earc_cm run, starting at i (the runs are long; several run_all instances with SKIP_BUILD=1 share one build)
+if [ -n "${EARC_SHARD:-}" ]; then
+  _n=${EARC_SHARD#*/}; _i=${EARC_SHARD%/*}; _k=0; _new=()
+  for _r in "${RUNS[@]}"; do
+    case "$_r" in
+      earc_cm\|*) if [ $((_k % _n)) -eq "$_i" ]; then _new+=("$_r"); fi; _k=$((_k + 1)) ;;
+      *) _new+=("$_r") ;;
+    esac
+  done
+  RUNS=("${_new[@]}")
+fi

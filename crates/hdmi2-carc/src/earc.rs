@@ -75,6 +75,8 @@ pub struct Hdmi2DmacMon {
     done: bool,
     min_blocks: u32,
     min_sf: u32,
+    hash: u64,
+    last_dm: Option<bool>,
     i_dm: usize,
     i_done: usize,
     o_viol: usize,
@@ -98,6 +100,8 @@ impl Foreign for Hdmi2DmacMon {
             done: false,
             min_blocks: param(init, "MIN_BLOCKS", 1) as u32,
             min_sf: param(init, "MIN_SUBFRAMES", 100) as u32,
+            hash: 0xcbf2_9ce4_8422_2325,
+            last_dm: None,
             i_dm: idx_in(init, "dm"),
             i_done: idx_in(init, "done"),
             o_viol: idx_out(init, "viol"),
@@ -111,7 +115,13 @@ impl Foreign for Hdmi2DmacMon {
     fn eval(&mut self, io: &mut Io<'_>) {
         let t: Ps = self.tb.ps(io);
         if !self.done {
-            self.chk.eval(t, bit(io, self.i_dm, false));
+            let dm = bit(io, self.i_dm, false);
+            if self.last_dm != Some(dm) {
+                // every edge time goes into the hash: the falling edge position carries the audio data, so two seeds give two hashes
+                self.hash = (self.hash ^ t ^ u64::from(dm)).wrapping_mul(0x100_0000_01b3);
+                self.last_dm = Some(dm);
+            }
+            self.chk.eval(t, dm);
             while self.printed < self.chk.violations.len() {
                 let v = &self.chk.violations[self.printed];
                 let (id, line) = (v.rule.id(), format!("{v}"));
@@ -121,7 +131,7 @@ impl Foreign for Hdmi2DmacMon {
             let end = bit(io, self.i_done, false);
             if end && !self.prev_done {
                 self.done = true;
-                let counters = format!("subframes={} blocks={} umsgs={}", self.chk.subframes, self.chk.blocks, self.chk.umsgs);
+                let counters = format!("subframes={} blocks={} umsgs={} hash={:016x}", self.chk.subframes, self.chk.blocks, self.chk.umsgs, self.hash);
                 let mut why = Vec::new();
                 if self.chk.blocks < self.min_blocks {
                     why.push(format!("only {} blocks (need {})", self.chk.blocks, self.min_blocks));
@@ -146,6 +156,8 @@ pub struct Hdmi2EarcMon {
     printed: usize,
     prev_done: bool,
     done: bool,
+    hash: u64,
+    last_pins: u8,
     min_hb: u32,
     min_cds: u32,
     wake: usize,
@@ -171,6 +183,8 @@ impl Foreign for Hdmi2EarcMon {
             printed: 0,
             prev_done: false,
             done: false,
+            hash: 0xcbf2_9ce4_8422_2325,
+            last_pins: 0xFF,
             min_hb: arg(init, "MIN_HB", 3) as u32,
             min_cds: arg(init, "MIN_CDS", 0) as u32,
             wake: idx_in(init, "wake"),
@@ -196,7 +210,13 @@ impl Foreign for Hdmi2EarcMon {
             let drv = |en: bool, lvl: bool| en.then_some(lvl);
             let m = drv(bit(io, self.i_men, false), bit(io, self.i_mlvl, true));
             let s = drv(bit(io, self.i_sen, false), bit(io, self.i_slvl, true));
-            self.chk.eval(t, bit(io, self.i_hpd, false), m, s);
+            let hpd = bit(io, self.i_hpd, false);
+            let pins = u8::from(hpd) | u8::from(m.is_some()) << 1 | u8::from(m == Some(true)) << 2 | u8::from(s.is_some()) << 3 | u8::from(s == Some(true)) << 4;
+            if pins != self.last_pins {
+                self.hash = (self.hash ^ t ^ u64::from(pins)).wrapping_mul(0x100_0000_01b3);
+                self.last_pins = pins;
+            }
+            self.chk.eval(t, hpd, m, s);
             while self.printed < self.chk.violations.len() {
                 let v = &self.chk.violations[self.printed];
                 let (id, line) = (v.rule.id(), format!("{v}"));
@@ -206,7 +226,7 @@ impl Foreign for Hdmi2EarcMon {
             let end = bit(io, self.i_done, false);
             if end && !self.prev_done {
                 self.done = true;
-                let counters = format!("heartbeats={} commas={} packets={} cds_reads={}", self.chk.heartbeats, self.chk.commas, self.chk.packets, self.chk.cds_reads);
+                let counters = format!("heartbeats={} commas={} packets={} cds_reads={} hash={:016x}", self.chk.heartbeats, self.chk.commas, self.chk.packets, self.chk.cds_reads, self.hash);
                 let mut why = Vec::new();
                 if self.chk.heartbeats < self.min_hb {
                     why.push(format!("only {} heartbeats (need {})", self.chk.heartbeats, self.min_hb));

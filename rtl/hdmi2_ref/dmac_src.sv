@@ -22,6 +22,7 @@ module dmac_src #(parameter longint T = 100000) (
   reg cs [0:191];
   reg ub [0:511];
   integer nu;
+  reg duty_done;
   longint period_now;
 
   function automatic [31:0] nxt(input [31:0] x);
@@ -30,14 +31,15 @@ module dmac_src #(parameter longint T = 100000) (
   endfunction
 
   // one biphase-mark cell as a falling-edge-modulated pulse
-  task automatic cell(input c);
+  task automatic emit_cell(input c);
     longint p, f;
     begin
       p = T;
       if (fault == 8'd39) p = T + T / 500;                      // 0.2 % slow: more than 1000 ppm
       if (fault == 8'd38 && cellno == 300) p = 10000;            // shorter than 1 / 98.304 MHz
+      if (fault == 8'd38 && cellno == 301) p = T + 90000;        // the next cell makes up for it: the 64 cell average stays in range
       f = c ? (p * 60 / 100) : (p * 40 / 100);
-      if (fault == 8'd40 && cellno == 400 && !c) f = p * 34 / 100;
+      if (fault == 8'd40 && cellno >= 400 && !c && !duty_done) begin f = p * 34 / 100; duty_done = 1'b1; end
       dm = 1'b1; #(f); dm = 1'b0; #(p - f);
       cellno = cellno + 1;
       lv = c;
@@ -49,7 +51,7 @@ module dmac_src #(parameter longint T = 100000) (
     begin
       pat = (kind == 0) ? 8'b11101000 : (kind == 1) ? 8'b11100010 : 8'b11100100;
       if (lv) pat = ~pat;
-      for (i = 7; i >= 0; i = i - 1) cell(pat[i]);
+      for (i = 7; i >= 0; i = i - 1) emit_cell(pat[i]);
     end
   endtask
 
@@ -60,7 +62,7 @@ module dmac_src #(parameter longint T = 100000) (
       for (i = 0; i < 28; i = i + 1) begin
         first = (brk_slot == i) ? lv : ~lv;
         second = bits[i] ? ~first : first;
-        cell(first); cell(second);
+        emit_cell(first); emit_cell(second);
       end
     end
   endtask
@@ -173,7 +175,7 @@ module dmac_src #(parameter longint T = 100000) (
   endtask
 
   initial begin
-    rnd = {seed[31:1], 1'b1} ^ 32'h2468_ACE1; lv = 1'b0; dm = 1'b0; done = 1'b0; cellno = 0; sfno = 0; nu = 0;
+    rnd = {seed[31:1], 1'b1} ^ 32'h2468_ACE1; lv = 1'b0; dm = 1'b0; done = 1'b0; cellno = 0; sfno = 0; nu = 0; duty_done = 1'b0;
     #(2000000);
     case (scen)
       0: begin mkcs(0, 1'b0); block(0, -1); block(0, -1); end
@@ -188,7 +190,7 @@ module dmac_src #(parameter longint T = 100000) (
       3: begin mk_umsg; mkcs(0, 1'b0); block(0, 0); block(0, 192); end
       default: ;
     endcase
-    cell(1'b0);        // closes the last cell
+    emit_cell(1'b0);        // closes the last cell
     #(2000000);
     done = 1'b1;
   end

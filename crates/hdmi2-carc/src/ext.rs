@@ -56,6 +56,8 @@ pub struct Hdmi2ExtMon {
     ll_changes: u64,
     last_ll: bool,
     done: bool,
+    /// FNV-1a hash of every packet byte and of every frame's front porch: two seeds give two hashes.
+    hash: u64,
     edid_checked: bool,
     caps: HfVsdb,
     rev: Rev,
@@ -132,6 +134,7 @@ impl Foreign for Hdmi2ExtMon {
             ll_changes: 0,
             last_ll: false,
             done: false,
+            hash: 0xcbf2_9ce4_8422_2325,
             edid_checked: false,
             caps,
             rev,
@@ -171,6 +174,7 @@ impl Foreign for Hdmi2ExtMon {
                     if let Some(t0) = self.frame_t0 {
                         let fr = Frame { vfront: f, vsync: s as u32, vback: b as u32, period_ps: t - t0 };
                         let fo = if self.base.vsync > 0 && s as u32 % self.base.vsync == 0 { (s as u32 / self.base.vsync).max(1) } else { 1 };
+                        self.hash = (self.hash ^ f as u64).wrapping_mul(0x100_0000_01b3);
                         self.chk.end_mtw(t, &fr);
                         self.chk.emp.set_fapa(self.base.vblank(), fo);
                         self.frames += 1;
@@ -201,7 +205,9 @@ impl Foreign for Hdmi2ExtMon {
                 self.buf.clear();
                 self.pos = Pos { in_active: vact, lines_to_next_active: io.input_u64(self.i_l2a) as u32 };
             }
-            self.buf.push(io.input_u64(self.i_byte) as u8);
+            let by = io.input_u64(self.i_byte) as u8;
+            self.hash = (self.hash ^ u64::from(by)).wrapping_mul(0x100_0000_01b3);
+            self.buf.push(by);
             if self.buf.len() == 31 {
                 let p = Packet::from_body([self.buf[0], self.buf[1], self.buf[2]], &self.buf[3..]);
                 if p.hb[0] == hdmi::packet::ty::IF_VENDOR {
@@ -212,7 +218,7 @@ impl Foreign for Hdmi2ExtMon {
                         self.last_allm = Some(a);
                     }
                 }
-                if p.hb[0] == hdmi::ext::emp::EMP_TYPE && p.body()[3] == 0x01 && p.body()[2] == 1 && p.hb[1] & 0x80 != 0 {
+                if p.hb[0] == hdmi::ext::emp::EMP_TYPE && p.body()[4] == 0x01 && p.body()[3] == 0x00 && p.body()[2] == 1 && p.hb[1] & 0x80 != 0 {
                     self.vtems += 1;
                 }
                 self.chk.packet(t, self.pos, &p);
@@ -225,7 +231,7 @@ impl Foreign for Hdmi2ExtMon {
         let end = bit(io, self.i_done, false);
         if end && !self.prev_done {
             self.done = true;
-            let counters = format!("frames={} emps={} vsifs={} vtems={} allm_changes={} ll_changes={}", self.frames, self.chk.emps, self.chk.vsifs, self.vtems, self.allm_changes, self.ll_changes);
+            let counters = format!("frames={} emps={} vsifs={} vtems={} allm_changes={} ll_changes={} hash={:016x}", self.frames, self.chk.emps, self.chk.vsifs, self.vtems, self.allm_changes, self.ll_changes, self.hash);
             let mut why = Vec::new();
             if self.frames < self.frames_min {
                 why.push(format!("only {} frames measured (need {})", self.frames, self.frames_min));

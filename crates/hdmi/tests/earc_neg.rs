@@ -245,6 +245,8 @@ fn trip(r: EarcRule) -> Vec<EarcRule> {
             let mut bits = Pkt::cmd(OP_READ).bits();
             bits.push(true);
             s.m.push(Burst::bits(&bits, 1 * MS, BitTime::default()));
+            // the first 26 bits are a valid <eARC_READ>: the Slave answers it after the 26th bit
+            s.s.push(Burst::packet(&Pkt::cmd(OP_ACK), 1 * MS + 36 * US, BitTime::default()));
             s.probes.push(2 * MS);
             rules(&s.run(CmCfg::default()))
         }

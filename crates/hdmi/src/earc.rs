@@ -675,9 +675,11 @@ impl CmChecker {
         if !d.tgl_bad.is_empty() {
             self.flag(EarcRule::CmToggle, format!("{who} toggle time {:?}", d.tgl_bad));
         }
-        let framing_ok = d.bits.len() == max && !d.broken && d.used == e.len() && d.bits[..6].iter().all(|b| *b) && d.bits[6..10].iter().all(|b| !*b) && !d.bits[11];
+        let framing_ok = d.bits.len() == max && !d.broken && d.bits[..6].iter().all(|b| *b) && d.bits[6..10].iter().all(|b| !*b) && !d.bits[11];
+        if !framing_ok || d.used != e.len() {
+            self.flag(EarcRule::PktFraming, format!("{who} packet of {} bits ({} of {} edges used)", d.bits.len(), d.used, e.len()));
+        }
         if !framing_ok {
-            self.flag(EarcRule::PktFraming, format!("{who} packet of {} bits", d.bits.len()));
             self.expect = None;
             self.ph = Ph::Idle;
             return;

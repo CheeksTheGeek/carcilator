@@ -68,6 +68,11 @@ e(F, r"0x28\.\.=0x39 => \(SNP_UNIQUE, false\),", "EQUIV",
 e(F, r"READ_UNIQUE \| CLEAN_UNIQUE \| MAKE_UNIQUE \| WRITE_UNIQUE_PTL", "EQUIV",
   "the same for the monitor reset arm: 0x27 / 0x3A are not sent by any node of the model and have no defined Home behaviour", r"lit:0x28->39@164|lit:0x39->58@171")
 
+e(F, r"let mut g = \[0u8; 64\];", "EQUIV",
+  "`rn_atomic`: the loop copies the 8 words of `golden[line]` into `g[8*k..8*k+8]`, k < 8, so all 64 bytes are assigned; the 65th byte of `64->65` is never indexed (`g[off..off + n_in]` with off + n_in <= 64)", r"lit:0->1@25|lit:64->65@30")
+e(F, r"let mut p = vec!\[0u8; n_out\];", "EQUIV",
+  "`rn_atomic`: the two copies `p[pc..pc + n_in] = cmp` and `p[pc ^ n_in..(pc ^ n_in) + n_in] = swp` are the two disjoint halves of the n_out = 2 * n_in byte window (pc is a multiple of n_in), so every byte of `p` is overwritten", r"lit:0->1@29")
+
 # ---- the error funnel
 e(F, r"if busmut::off\(file!\(\), &format_args!\(\"error\"\)", "DEAD",
   "the statement is inside `#[cfg(feature = \"mutation\")]` (line 262): the feature is not enabled by the judging builds of logic.py (`cargo test --release -p amba ...` without `--features`), so the mutated condition is not compiled; with the feature it is the bus-mutation hook of tools/mutate/run.sh (`busmut::off` is false unless that driver selected this site)", r"invert:.*")

@@ -3,13 +3,12 @@
 //!
 //! Every test has an oracle that does not read the model's own bookkeeping: counts taken from the flits that cross the pins, the golden memory, the documented
 //! contracts of the public `CWorld` helpers, the atomic operation table of E.b 4.2.5, the L-credit / PCrd rules of E.b chapter 2 and 13.
-#![allow(clippy::too_many_arguments, dead_code)]
+#![allow(clippy::too_many_arguments, clippy::needless_range_loop, clippy::bool_assert_comparison, dead_code)]
 
 use amba::chi::op::*;
 use amba::chi::{Ch, Flit, St};
 use amba::chi_link::{Ep, LinkIn, LinkOut};
 use amba::chi_nodes::*;
-use amba::chi_pin::{pack, unpack};
 use amba::chi_sys::{BASE, HN, SN};
 
 // ------------------------------------------------------------------------------------------------------------------------------------

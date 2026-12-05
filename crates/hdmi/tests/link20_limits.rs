@@ -38,7 +38,7 @@ fn r4_scrambled_video_within_100_ms_of_scrambling_enable() {
     let mk = |gap: u64| {
         let mut tl = Tl::default();
         tl.at(0, Ev::Write(0x02, 1)).at(0, Ev::Write(0x20, 1)).at(0, Ev::Stop);
-        let first = gap + 0; // time of the first scrambled control code (index fr + 8)
+        let first = gap; // time of the first scrambled control code (index fr + 8)
         let base = first - (fr as u64 + 8) * CLK;
         tl.chars(base, CLK, &raw);
         tl.poll(10 * MS, base + raw.len() as u64 * CLK, 100 * MS);

@@ -218,14 +218,12 @@ impl Link20 {
             self.sscp_seen = self.descr.sscps.len();
             self.last_activity = Some(t);
         }
-        if let Some(ft) = self.descr.first_scrambled {
-            if let Some(te) = self.t_enable {
-                if !self.start_reported && ft > te + lim("V20.scr_start_ps", 100 * MS as i64) as u64 {
+        if let Some(ft) = self.descr.first_scrambled
+            && let Some(te) = self.t_enable
+                && !self.start_reported && ft > te + lim("V20.scr_start_ps", 100 * MS as i64) as u64 {
                     self.start_reported = true;
                     self.flag("HDMI2-R4", ft, format!("scrambled video {} ps after Scrambling_Enable", ft - te));
                 }
-            }
-        }
         if raw.iter().all(|c| crate::scramble::scv_of(*c).is_some()) {
             self.last_activity = Some(t);
         }
@@ -348,11 +346,10 @@ impl Link20 {
                 self.rr_en = v & 1 != 0;
             }
             off::CONFIG_1 => self.frl4 = v & 0xF >= 3,
-            off::TEST_READ_REQUEST => {
-                if v & 0x80 != 0 {
+            off::TEST_READ_REQUEST
+                if v & 0x80 != 0 => {
                     self.test_rr = Some((t, v & 0x7F));
                 }
-            }
             _ => {}
         }
     }
@@ -379,9 +376,11 @@ impl Link20 {
                     self.pending_wb = 0;
                 }
                 // a bit read set after a clear of it: the sink must have raised it since
+                let mut stuck = 0u8;
                 for (tc, m) in self.cleared.clone() {
                     let raised = self.sink_sets.iter().any(|(ts, sm)| *ts >= tc && sm & m & v != 0);
-                    if v & m & !self.pending_wb != 0 && !raised {
+                    if v & m != 0 && !raised {
+                        stuck |= v & m;
                         self.flag("HDMI2-S6", t, format!("flag {:#04x} still set after the write of {m:#04x} at {tc}", v & m));
                     }
                 }
@@ -396,7 +395,7 @@ impl Link20 {
                     }
                 }
                 self.expects.retain(|e| !done.contains(e));
-                self.pending_wb |= v;
+                self.pending_wb |= v & !stuck;
                 self.last_flags_read = Some(t);
                 self.raise_pending = None;
             }
@@ -442,13 +441,11 @@ impl Link20 {
             self.flag("HDMI2-R14", t, "TMDS_Scrambler_Status set before scrambled control codes".into());
         } else if v & 1 == 0 && self.scr_en && scrambled_codes && self.sscp_seen >= 2 && self.descr.sscps.get(1).is_some_and(|s| *s <= t) && self.active_recent(t) {
             self.flag("HDMI2-R15", t, "TMDS_Scrambler_Status clear after two SSCPs".into());
-        } else if v & 1 != 0 {
-            if let (Some(la), Some(fp)) = (self.last_activity, self.field_ps()) {
-                if t > la + 2 * fp {
+        } else if v & 1 != 0
+            && let (Some(la), Some(fp)) = (self.last_activity, self.field_ps())
+                && t > la + 2 * fp {
                     self.flag("HDMI2-R16", t, "TMDS_Scrambler_Status still set two fields after the last scrambled codes".into());
                 }
-            }
-        }
     }
 
     fn active_recent(&self, t: Ps) -> bool {
@@ -489,12 +486,11 @@ impl Link20 {
         if !level {
             self.hpd_low_since.get_or_insert(t);
         } else {
-            if let Some(s) = self.hpd_low_since {
-                if t >= s + lim("V20.hpd_reset_ps", 100 * MS as i64) as u64 {
+            if let Some(s) = self.hpd_low_since
+                && t >= s + lim("V20.hpd_reset_ps", 100 * MS as i64) as u64 {
                     self.reset_cause = Some("hpd");
                     self.dirty.clear();
                 }
-            }
             self.hpd_low_since = None;
         }
     }
@@ -515,18 +511,16 @@ impl Link20 {
 
     /// Advance time without an event: pending timers (start of scrambling, polling, request timers).
     pub fn tick(&mut self, t: Ps) {
-        if let (Some(te), None) = (self.t_enable, self.descr.first_scrambled) {
-            if !self.start_reported && self.chars_seen > 0 && t > te + lim("V20.scr_start_ps", 100 * MS as i64) as u64 {
+        if let (Some(te), None) = (self.t_enable, self.descr.first_scrambled)
+            && !self.start_reported && self.chars_seen > 0 && t > te + lim("V20.scr_start_ps", 100 * MS as i64) as u64 {
                 self.start_reported = true;
                 self.flag("HDMI2-R4", t, "no scrambled video within 100 ms of Scrambling_Enable".into());
             }
-        }
-        if let Some(w) = self.pending_ratio_write {
-            if t > w + lim("V20.ratio_resume_max_ps", 100 * MS as i64) as u64 {
+        if let Some(w) = self.pending_ratio_write
+            && t > w + lim("V20.ratio_resume_max_ps", 100 * MS as i64) as u64 {
                 self.pending_ratio_write = None;
                 self.flag("HDMI2-R13", t, "clock not resumed within 100 ms of the ratio write".into());
             }
-        }
         if !self.rr_en {
             let from = self.cfg.video_from.or(self.t0);
             if let Some(f) = from {
@@ -539,27 +533,25 @@ impl Link20 {
         }
         if let Some((tw, d)) = self.test_rr {
             let delay = u64::from(d) * MS;
-            let late = tw + delay + (MS).max(delay / 5) + 0;
+            let late = tw + delay + (MS).max(delay / 5);
             if t > late && self.rr_start.is_none() {
                 self.flag("HDMI2-Q7", t, "no test Read Request in the window".into());
                 self.test_rr = None;
             }
         }
-        if let Some(r) = self.raise_pending {
-            if t > r + lim("V20.rr_request_ps", 20 * MS as i64) as u64 && self.rr_start.is_none() && self.rr_en {
+        if let Some(r) = self.raise_pending
+            && t > r + lim("V20.rr_request_ps", 20 * MS as i64) as u64 && self.rr_start.is_none() && self.rr_en {
                 self.flag("HDMI2-Q8", t, "update flag raised but no Read Request".into());
                 self.raise_pending = None;
             }
-        }
         if self.rr_start.is_some() && !self.last_sink_lo {
             self.rr_start = None;
         }
-        if let Some(t0) = self.rr_start {
-            if self.last_sink_lo && self.rr_scl_fall.is_none() && t > t0 + lim("V20.rr_timeout_ps", MS as i64) as u64 {
+        if let Some(t0) = self.rr_start
+            && self.last_sink_lo && self.rr_scl_fall.is_none() && t > t0 + lim("V20.rr_timeout_ps", MS as i64) as u64 {
                 self.flag("HDMI2-Q3", t, "SDA still held low after the 1 ms time-out".into());
                 self.rr_start = None;
             }
-        }
     }
 
     /// The DDC bus at time `t`: resolved SCL / SDA and whether the sink pulls SDA low.
@@ -580,11 +572,10 @@ impl Link20 {
             if !self.rr_en || !self.p5v {
                 self.flag("HDMI2-Q5", t, "Read Request while disabled".into());
             }
-            if let Some(to) = self.timed_out_at {
-                if t < to + lim("V20.rr_holdoff_ps", 10 * MS as i64) as u64 && !self.new_flag_since_timeout {
+            if let Some(to) = self.timed_out_at
+                && t < to + lim("V20.rr_holdoff_ps", 10 * MS as i64) as u64 && !self.new_flag_since_timeout {
                     self.flag("HDMI2-Q4", t, "retry before the 10 ms hold-off".into());
                 }
-            }
             if let Some((tw, d)) = self.test_rr {
                 let delay = u64::from(d) * MS;
                 let early = (tw + delay).saturating_sub(lim("V20.rr_test_early_ps", 500 * US as i64) as u64);
@@ -604,12 +595,11 @@ impl Link20 {
         if !scl && self.last_scl && self.rr_start.is_some() && self.rr_scl_fall.is_none() {
             self.rr_scl_fall = Some(t);
         }
-        if let (Some(f), true) = (self.rr_scl_fall, sink_lo) {
-            if t > f + lim("V20.rr_tvd_ack_ps", 3_450_000) as u64 && self.rr_start.is_some() {
+        if let (Some(f), true) = (self.rr_scl_fall, sink_lo)
+            && t > f + lim("V20.rr_tvd_ack_ps", 3_450_000) as u64 && self.rr_start.is_some() {
                 self.flag("HDMI2-Q2", t, "sink holds SDA after SCL went low".into());
                 self.rr_start = None;
             }
-        }
         if !sink_lo && self.last_sink_lo {
             if let (Some(t0), None) = (self.rr_start, self.rr_scl_fall) {
                 if t <= t0 + lim("V20.rr_timeout_ps", MS as i64) as u64 {

@@ -100,9 +100,7 @@ impl HfVsdb {
         let need = f[..10].iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
         let n_fields = self.length.map_or(need.max(4), |l| l.saturating_sub(3));
         let mut p = self.oui.unwrap_or(OUI).to_vec();
-        for i in 0..n_fields {
-            p.push(if i < 10 { f[i] } else { 0 });
-        }
+        p.extend((0..n_fields).map(|i| f.get(i).copied().filter(|_| i < 10).unwrap_or(0)));
         p.extend(&self.tail);
         p
     }

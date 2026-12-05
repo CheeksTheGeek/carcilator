@@ -218,7 +218,7 @@ impl Scdc {
     /// Set the link training pattern requests of offsets 0x41 / 0x42 (each lane 4 bits) and raise FLT_update on a change.
     pub fn set_ltp_req(&mut self, lane: usize, code: u8) {
         let o = if lane < 2 { off::STATUS_1 } else { off::STATUS_2 } as usize;
-        let sh = if lane % 2 == 0 { 0 } else { 4 };
+        let sh = if lane.is_multiple_of(2) { 0 } else { 4 };
         let old = self.regs[o];
         let new = old & !(0xF << sh) | (code & 0xF) << sh;
         self.regs[o] = new;
@@ -305,19 +305,17 @@ impl Scdc {
     /// Advance time: applies the 100 ms HPD reset and a pending TestReadRequest.
     pub fn tick(&mut self, t: Ps) {
         self.now = t;
-        if let Some(s) = self.hpd_low_since {
-            if t >= s + lim("V20.hpd_reset_ps", 100 * MS as i64) as u64 {
+        if let Some(s) = self.hpd_low_since
+            && t >= s + lim("V20.hpd_reset_ps", 100 * MS as i64) as u64 {
                 self.reset_config(false);
                 self.hpd_low_since = Some(u64::MAX / 2);
             }
-        }
-        if let Some(at) = self.test_rr_at {
-            if t >= at {
+        if let Some(at) = self.test_rr_at
+            && t >= at {
                 self.test_rr_at = None;
                 self.regs[off::TEST_READ_REQUEST as usize] &= 0x7F;
                 self.set_update(upd::RR_TEST);
             }
-        }
     }
 
     fn reset_config(&mut self, p5v_loss: bool) {
@@ -375,8 +373,8 @@ impl Scdc {
 
     fn ced_checksum(&self, s: &[u8; 11]) -> u8 {
         let mut sum = 0u8;
-        for i in 0..6 {
-            sum = sum.wrapping_add(s[i]);
+        for b in &s[..6] {
+            sum = sum.wrapping_add(*b);
         }
         if self.four_lane() {
             sum = sum.wrapping_add(s[7]).wrapping_add(s[8]);

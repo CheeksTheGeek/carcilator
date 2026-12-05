@@ -34,5 +34,6 @@ pub mod sink;
 pub mod source;
 pub mod stream;
 pub mod tmds;
+pub mod ycc420;
 
 pub use periph::{MS, NS, Ps, Rng, US, Violation};

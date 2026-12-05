@@ -165,7 +165,7 @@ fn case_scr(r: ScrRule) -> Case {
 }
 
 fn case_scdc(r: ScdcRule) -> Case {
-    let rd = |tl: &mut Tl, t: u64, o: u8, v: u8| {
+    let _rd = |tl: &mut Tl, t: u64, o: u8, v: u8| {
         tl.at(t, Ev::Read(o, v)).at(t, Ev::Stop);
     };
     let mk1 = |f: &dyn Fn(&mut Tl, u8), bad: u8, good: u8| {

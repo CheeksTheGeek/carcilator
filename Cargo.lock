@@ -339,6 +339,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "usb4-int"
+version = "0.1.0"
+dependencies = [
+ "dp",
+ "pcie4-axis",
+ "periph",
+ "usb3",
+ "usb4",
+ "usb4-ll",
+]
+
+[[package]]
 name = "usb4-ll"
 version = "0.1.0"
 dependencies = [

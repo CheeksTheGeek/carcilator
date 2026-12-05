@@ -125,7 +125,7 @@ g4rtas1 +U4L_RTFAULT=30 -> expect FAIL:U4L-X6: match
 g4rtas1 +U4L_RTFAULT=31 -> expect FAIL:U4L-X7: match
 g4rtas1 +U4L_RTFAULT=33 +U4L_SETTLE_US=30 -> expect FAIL:U4L-X8: match
 g4rtas1 +U4L_RTFAULT=34 -> expect FAIL:U4L-X9: match
-g4rtas1 +U4L_RTFAULT=36 +U4L_SETTLE_US=30 -> expect FAIL:U4L-H5 U4L-X10: match
+g4rtas1 +U4L_RTFAULT=36 +U4L_SETTLE_US=30 -> expect FAIL:U4L-X10: (rerun at integration)
 == build g4rtas2 (-G PARTNER=1 -G GEN4=1 -G CABLE_GEN4=1 -G LANES=2 -G ASYM=1 -G ASYM_US=50 -G RTS=2 -G WATCH_US=80000)
 g4rtas2  -> expect PASS: match
 g4rtas2 +U4L_RTFAULT=3 -> expect FAIL:U4L-X5: match

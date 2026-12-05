@@ -340,7 +340,6 @@ def main():
             if a.cap_as and rc == 124: st, k = "KILLED", "cap-timeout"
             elif to: st, k = "TIMEOUT", ""
             elif rc == 0: st, k = "SURVIVED", ""
-            elif capk: st, k = "KILLED", "cap"
             elif "could not compile" in out and "test result" not in out and "FAILED" not in out and not re.search(r"^test .* FAILED", out, re.M): st, k = "CFAIL", ""
             else:
                 names = re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)

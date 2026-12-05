@@ -1,0 +1,227 @@
+port/clx4.rs:95#cmp1	port/clx4.rs	95	KILLED	stage1 a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	cmp <	if !self.all_lanes_cl0() || now < self.lane[0].t_enter + delay || now <= self.tl_busy_until || (self
+port/clx.rs:103#logic0	port/clx.rs	103	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	logic ||	2 => self.cfg.ll.object_cl2 && !self.cfg.ll.cl2_enable,
+port/clx4.rs:95#cmp2	port/clx4.rs	95	KILLED	stage1 a_gen_4_clx_entry_does_not_start_while_transport_data_is_queued_after_a_busy_period a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set	cmp !=	if !self.all_lanes_cl0() || now < self.lane[0].t_enter + delay || now < self.tl_busy_until || (self.
+port/clx4.rs:95#logic2	port/clx4.rs	95	KILLED	stage1 a_gen_4_clx_entry_does_not_start_while_transport_data_is_queued_after_a_busy_period a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	logic ||	if !self.all_lanes_cl0() || now < self.lane[0].t_enter + delay || now < self.tl_busy_until && (self.
+port/clx4.rs:95#logic3	port/clx4.rs	95	KILLED	stage1 a_gen_4_clx_entry_does_not_wait_for_queued_transport_data_when_the_busy_instant_was_never_set a_gen_4_clx_entry_waits_for_the_transport_layer_busy_instant_and_starts_at_it	logic &&	if !self.all_lanes_cl0() || now < self.lane[0].t_enter + delay || now < self.tl_busy_until || (self.
+port/clx.rs:104#logic0	port/clx.rs	104	KILLED	stage1 a_rejected_request_with_data_in_flight_loses_and_garbles_nothing	logic ||	1 => self.cfg.ll.object_cl1 && !self.cfg.ll.cl1_enable,
+port/clx4.rs:147#logic0	port/clx4.rs	147	KILLED	stage1 the_cl0s_rx_port_enters_cl1_exactly_one_delay_after_cl0s_and_exits_exactly_one_delay_after_cl1 the_link_enters_the_lower_clx_state_of_the_two_and_the_adapters_follow	logic &&	let own = matches!(self.cfg.clx_exit_delay, Some(d) if now >= since + d) || now >= self.c4_off_t + T
+port/clx.rs:110#logic0	port/clx.rs	110	KILLED	stage1 clx_exit_from_the_other_side_and_bonded	logic &&	self.gn != Gen::G4 || self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:110#logic1	port/clx.rs	110	KILLED	stage1 clx_exit_from_the_other_side_and_bonded	logic &&	self.gn != Gen::G4 && self.phase == Phase::Lanes || self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:110#logic2	port/clx.rs	110	KILLED	stage1 clx_exit_from_the_other_side_and_bonded	logic &&	self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 || (self.la
+port/clx.rs:110#cmp3	port/clx.rs	110	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit clx_exit_from_the_other_side_and_bonded	cmp ==	self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:110#cmp0	port/clx.rs	110	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp !=	self.gn == Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:110#logic5	port/clx.rs	110	KILLED	stage1 clx_exit_from_the_other_side_and_bonded	logic &&	self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:110#cmp1	port/clx.rs	110	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp ==	self.gn != Gen::G4 && self.phase != Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:110#cmp2	port/clx.rs	110	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp ==	self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st != AdapterState::Cl0 && (self.la
+port/clx.rs:119#inv	port/clx.rs	119	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit clx_exit_from_the_other_side_and_bonded	invert if	if !(!self.clx_possible()) {
+port/clx.rs:123#inv	port/clx.rs	123	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	invert if	if !(self.clx.t_cl0 < enter) {
+port/clx.rs:110#logic3	port/clx.rs	110	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	logic ||	self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:114#logic0	port/clx.rs	114	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	logic &&	self.was_bonding || !self.bonded
+port/clx.rs:127#cmp0	port/clx.rs	127	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp !=	if self.clx.st == ClxSt::None || self.t_now < self.tl_busy_until || (self.tl_busy_until != 0 && !sel
+port/clx.rs:127#logic0	port/clx.rs	127	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	logic ||	if self.clx.st != ClxSt::None && self.t_now < self.tl_busy_until || (self.tl_busy_until != 0 && !sel
+port/clx.rs:110#logic4	port/clx.rs	110	SURVIVED		logic &&	self.gn != Gen::G4 && self.phase == Phase::Lanes && self.lane[0].st == AdapterState::Cl0 && (self.la
+port/clx.rs:123#cmp0	port/clx.rs	123	SURVIVED		cmp <	if self.clx.t_cl0 <= enter {
+port/clx4.rs:147#cmp1	port/clx4.rs	147	SURVIVED		cmp >=	let own = matches!(self.cfg.clx_exit_delay, Some(d) if now >= since + d) && now > self.c4_off_t + T_
+port/clx.rs:127#cmp1	port/clx.rs	127	SURVIVED		cmp <	if self.clx.st != ClxSt::None || self.t_now <= self.tl_busy_until || (self.tl_busy_until != 0 && !se
+port/clx.rs:127#cmp2	port/clx.rs	127	SURVIVED		cmp !=	if self.clx.st != ClxSt::None || self.t_now < self.tl_busy_until || (self.tl_busy_until == 0 && !sel
+port/clx.rs:127#inv	port/clx.rs	127	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(self.clx.st != ClxSt::None || self.t_now < self.tl_busy_until || (self.tl_busy_until != 0 && !s
+port/clx.rs:133#cmp0	port/clx.rs	133	KILLED	stage1 a_rejected_request_with_data_in_flight_loses_and_garbles_nothing	cmp ==	let fast = self.cfg.fault != fault::RETRY_FAST && self.clx.nack_t != 0;
+port/clx.rs:130#inv	port/clx.rs	130	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(self.cfg.clx_at.is_some_and(|at| self.t_now < at)) {
+port/clx.rs:133#cmp1	port/clx.rs	133	KILLED	stage1 l7_retry_after_nack	cmp !=	let fast = self.cfg.fault == fault::RETRY_FAST && self.clx.nack_t == 0;
+port/clx.rs:133#logic0	port/clx.rs	133	KILLED	stage1 a_rejected_request_with_data_in_flight_loses_and_garbles_nothing	logic &&	let fast = self.cfg.fault == fault::RETRY_FAST || self.clx.nack_t != 0;
+port/clx.rs:127#logic1	port/clx.rs	127	SURVIVED		logic ||	if self.clx.st != ClxSt::None || self.t_now < self.tl_busy_until && (self.tl_busy_until != 0 && !sel
+port/clx.rs:134#logic1	port/clx.rs	134	KILLED	stage1 crossing_requests_of_different_states_cl1_wins crossing_requests_of_the_same_state_the_secondary_accepts the_primary_rejects_for_as_long_as_the_slow_secondary_requests	logic ||	if !fast && (self.t_now < self.clx.t_cl0 + delay && self.t_now < self.clx.nack_t + T_CLX_RETRY_MIN) 
+port/clx.rs:134#inv	port/clx.rs	134	KILLED	stage1 crossing_requests_of_different_states_cl1_wins crossing_requests_of_the_same_state_the_secondary_accepts the_primary_rejects_for_as_long_as_the_slow_secondary_requests	invert if	if !(!fast && (self.t_now < self.clx.t_cl0 + delay || self.t_now < self.clx.nack_t + T_CLX_RETRY_MIN
+port/clx.rs:134#logic0	port/clx.rs	134	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	logic &&	if !fast || (self.t_now < self.clx.t_cl0 + delay || self.t_now < self.clx.nack_t + T_CLX_RETRY_MIN) 
+port/clx.rs:137#logic0	port/clx.rs	137	KILLED	stage1 l7_retry_after_nack	logic &&	if fast || self.t_now < self.clx.nack_t + 300 * NS {
+port/clx.rs:127#logic2	port/clx.rs	127	SURVIVED		logic &&	if self.clx.st != ClxSt::None || self.t_now < self.tl_busy_until || (self.tl_busy_until != 0 || !sel
+port/clx.rs:130#cmp0	port/clx.rs	130	SURVIVED		cmp <	if self.cfg.clx_at.is_some_and(|at| self.t_now <= at) {
+port/clx.rs:137#inv	port/clx.rs	137	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(fast && self.t_now < self.clx.nack_t + 300 * NS) {
+port/clx.rs:142#logic0	port/clx.rs	142	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit	logic ||	} else if !self.objects(1) && self.cfg.ll.cl0s_enable {
+port/clx.rs:134#cmp1	port/clx.rs	134	SURVIVED		cmp <	if !fast && (self.t_now < self.clx.t_cl0 + delay || self.t_now <= self.clx.nack_t + T_CLX_RETRY_MIN)
+port/clx.rs:154#cmp0	port/clx.rs	154	KILLED	stage1 crossing_requests_of_different_states_cl1_wins crossing_requests_of_the_same_state_the_secondary_accepts the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp ==	if kind != 2 { Os::Cl2Req } else { Os::Cl1Req }
+port/clx.rs:142#inv	port/clx.rs	142	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit	invert if	} else if !(!self.objects(1) || self.cfg.ll.cl0s_enable) {
+port/clx.rs:134#cmp0	port/clx.rs	134	SURVIVED		cmp <	if !fast && (self.t_now <= self.clx.t_cl0 + delay || self.t_now < self.clx.nack_t + T_CLX_RETRY_MIN)
+port/clx.rs:164#cmp0	port/clx.rs	164	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	cmp ==	let last = pair || l + 1 != n;
+port/clx.rs:137#cmp0	port/clx.rs	137	SURVIVED		cmp <	if fast && self.t_now <= self.clx.nack_t + 300 * NS {
+port/clx.rs:167#inv	port/clx.rs	167	KILLED	stage1 l6_tx_off	invert if	if !(self.t_now < until) {
+port/clx.rs:137#lit0p	port/clx.rs	137	SURVIVED		lit 300+1	if fast && self.t_now < self.clx.nack_t + 301 * NS {
+port/clx.rs:185#cmp0	port/clx.rs	185	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp ==	if self.cfg.fault != fault::REQ_DATA && l == 0 {
+port/clx.rs:164#logic0	port/clx.rs	164	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	logic ||	let last = pair && l + 1 == n;
+port/clx.rs:185#logic0	port/clx.rs	185	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	logic &&	if self.cfg.fault == fault::REQ_DATA || l == 0 {
+port/clx.rs:185#inv	port/clx.rs	185	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(self.cfg.fault == fault::REQ_DATA && l == 0) {
+port/clx.rs:185#cmp1	port/clx.rs	185	KILLED	stage1 l1_request_back_to_back	cmp ==	if self.cfg.fault == fault::REQ_DATA && l != 0 {
+port/clx.rs:137#lit0m	port/clx.rs	137	SURVIVED		lit 300-1	if fast && self.t_now < self.clx.nack_t + 299 * NS {
+port/clx.rs:211#inv	port/clx.rs	211	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	invert if	if !(last) {
+port/clx.rs:213#cmp0	port/clx.rs	213	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp ==	if nl != 0 {
+port/clx.rs:213#inv	port/clx.rs	213	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(nl == 0) {
+port/clx.rs:214#inv	port/clx.rs	214	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(off) {
+port/clx.rs:216#cmp0	port/clx.rs	216	KILLED	stage1 cl0s_entry_and_exit	cmp ==	} else if ack != Os::ClNack {
+port/clx.rs:216#inv	port/clx.rs	216	KILLED	stage1 cl0s_entry_and_exit	invert if	} else if !(ack == Os::ClNack) {
+port/clx.rs:223#inv	port/clx.rs	223	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(self.clx_rx_off) {
+port/clx.rs:167#cmp0	port/clx.rs	167	SURVIVED		cmp <	if self.t_now <= until {
+port/clx.rs:238#cmp0	port/clx.rs	238	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp ==	if left != 1 {
+port/clx.rs:238#inv	port/clx.rs	238	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(left == 1) {
+port/clx.rs:239#cmp0	port/clx.rs	239	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp ==	if self.cfg.fault != fault::TXOFF_LATE {
+port/clx.rs:239#inv	port/clx.rs	239	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(self.cfg.fault == fault::TXOFF_LATE) {
+port/clx.rs:237#inv	port/clx.rs	237	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(last) {
+port/clx.rs:175#cmp0	port/clx.rs	175	SURVIVED		cmp ==	if l != 0 {
+port/clx.rs:260#inv	port/clx.rs	260	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(self.lane[l].tx23.fec_partial()) {
+port/clx.rs:175#inv	port/clx.rs	175	SURVIVED		invert if	if !(l == 0) {
+port/clx.rs:187#inv	port/clx.rs	187	SURVIVED		invert if	if !(self.clx_cnt % 2 == 1) {
+port/clx.rs:187#cmp0	port/clx.rs	187	SURVIVED		cmp ==	if self.clx_cnt % 2 != 1 {
+port/clx.rs:285#cmp0	port/clx.rs	285	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	cmp !=	if l == 0 {
+port/clx.rs:285#inv	port/clx.rs	285	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	invert if	if !(l != 0) {
+port/clx.rs:289#cmp0	port/clx.rs	289	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	cmp !=	if self.lane[0].st == AdapterState::Cl0 && !matches!(self.lane[0].st, AdapterState::Cl1 | AdapterSta
+port/clx.rs:289#logic0	port/clx.rs	289	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	logic &&	if self.lane[0].st != AdapterState::Cl0 || !matches!(self.lane[0].st, AdapterState::Cl1 | AdapterSta
+port/clx.rs:295#cmp0	port/clx.rs	295	KILLED	stage1 crossing_requests_of_different_states_cl1_wins crossing_requests_of_the_same_state_the_secondary_accepts the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp ==	let k = if o != Os::Cl2Req { 2 } else { 1 };
+port/clx.rs:303#logic0	port/clx.rs	303	CFAIL		logic &&	|| self.clx_cross_slow.is_none()
+port/clx.rs:305#cmp0	port/clx.rs	305	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp ==	let off_n = if self.cfg.fault != fault::OFF_SHORT { 300 } else { 375 };
+port/clx.rs:313#cmp0	port/clx.rs	313	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp ==	if self.cfg.fault != fault::SLOW_OFF {
+port/clx.rs:313#inv	port/clx.rs	313	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(self.cfg.fault == fault::SLOW_OFF) {
+port/clx.rs:314#inv	port/clx.rs	314	KILLED	stage1 l5_first_off_time	invert if	if !(self.clx_slow_off.is_none()) {
+port/clx.rs:289#inv	port/clx.rs	289	KILLED	stage1 cl0s_entry_and_exit cl2_entry_and_exit cl1_entry_and_exit	invert if	if !(self.lane[0].st != AdapterState::Cl0 && !matches!(self.lane[0].st, AdapterState::Cl1 | AdapterS
+port/clx.rs:240#lit0p	port/clx.rs	240	SURVIVED		lit 300+1	self.clx_hold = Some((self.t_now + 301 * NS, kind));
+port/clx.rs:320#cmp0	port/clx.rs	320	KILLED	stage1 cl0s_entry_and_exit	cmp !=	if k == 0 {
+port/clx.rs:320#inv	port/clx.rs	320	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(k != 0) {
+port/clx.rs:333#logic0	port/clx.rs	333	CFAIL		logic &&	|| self.clx_cross_slow.is_none()
+port/clx.rs:346#cmp0	port/clx.rs	346	KILLED	stage1 cl0s_entry_and_exit	cmp ==	if self.clx.st != ClxSt::None || matches!(self.clx.st, ClxSt::Ack { .. }) {
+port/clx.rs:240#lit0m	port/clx.rs	240	SURVIVED		lit 300-1	self.clx_hold = Some((self.t_now + 299 * NS, kind));
+port/clx.rs:346#logic0	port/clx.rs	346	KILLED	stage1 cl0s_entry_and_exit	logic ||	if self.clx.st == ClxSt::None && matches!(self.clx.st, ClxSt::Ack { .. }) {
+port/clx.rs:346#inv	port/clx.rs	346	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(self.clx.st == ClxSt::None || matches!(self.clx.st, ClxSt::Ack { .. })) {
+port/clx.rs:271#cmp0	port/clx.rs	271	SURVIVED		cmp !=	let rx_off = kind == 0;
+port/clx.rs:375#cmp0	port/clx.rs	375	KILLED	stage1 cl1_entry_and_exit cl2_entry_and_exit clx_exit_from_the_other_side_and_bonded	cmp ==	let ack_n = if self.cfg.fault != fault::ACK_SHORT { 300 } else { 375 };
+port/clx.rs:376#cmp0	port/clx.rs	376	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts	cmp ==	if kind != 2 && !self.objects(2) {
+port/clx.rs:352#cmp0	port/clx.rs	352	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp ==	if self.clx.st != ClxSt::None {
+port/clx.rs:352#inv	port/clx.rs	352	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(self.clx.st == ClxSt::None) {
+port/clx.rs:376#inv	port/clx.rs	376	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts	invert if	if !(kind == 2 && !self.objects(2)) {
+port/clx.rs:380#inv	port/clx.rs	380	KILLED	stage1 cl0s_entry_and_exit	invert if	} else if !(self.cfg.ll.cl0s_enable) {
+port/clx.rs:399#cmp0	port/clx.rs	399	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp ==	if mine != kind && !self.cfg.ll.pm_secondary && self.cfg.fault != fault::CROSS_PRIMARY_ACKS {
+port/clx.rs:399#cmp1	port/clx.rs	399	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp !=	if mine == kind && !self.cfg.ll.pm_secondary && self.cfg.fault == fault::CROSS_PRIMARY_ACKS {
+port/clx.rs:399#logic0	port/clx.rs	399	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	logic &&	if mine == kind || !self.cfg.ll.pm_secondary && self.cfg.fault != fault::CROSS_PRIMARY_ACKS {
+port/clx.rs:399#logic1	port/clx.rs	399	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	logic &&	if mine == kind && !self.cfg.ll.pm_secondary || self.cfg.fault != fault::CROSS_PRIMARY_ACKS {
+port/clx.rs:399#inv	port/clx.rs	399	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	invert if	if !(mine == kind && !self.cfg.ll.pm_secondary && self.cfg.fault != fault::CROSS_PRIMARY_ACKS) {
+port/clx.rs:401#cmp0	port/clx.rs	401	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp ==	self.clx.st = if self.cfg.fault != fault::CROSS_NACK_SHORT { nack16 } else { ClxSt::NackReq(mine) };
+port/clx.rs:378#inv	port/clx.rs	378	KILLED	stage1 cl1_entry_and_exit	invert if	} else if !(!self.objects(1)) {
+port/clx.rs:403#cmp0	port/clx.rs	403	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp ==	} else if mine != kind {
+port/clx.rs:403#inv	port/clx.rs	403	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	invert if	} else if !(mine == kind) {
+port/clx.rs:273#cmp0	port/clx.rs	273	SURVIVED		cmp ==	let lfps_ok = self.t_now + if kind != 0 { T_ENTER_LFPS4_MIN } else { T_ENTER_LFPS1_MAX_G23 };
+port/clx.rs:405#cmp0	port/clx.rs	405	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts the_primary_rejects_for_as_long_as_the_slow_secondary_requests	cmp ==	let st = if self.cfg.fault != fault::CROSS_SECONDARY_NACKS { nack16 } else { self.clx_response(kind)
+port/clx.rs:376#logic0	port/clx.rs	376	KILLED	stage1 a_rejected_request_with_data_in_flight_loses_and_garbles_nothing	logic &&	if kind == 2 || !self.objects(2) {
+port/clx.rs:417#cmp0	port/clx.rs	417	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	cmp ==	} else if mine != 2 && kind == 1 {
+port/clx.rs:417#cmp1	port/clx.rs	417	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	cmp ==	} else if mine == 2 && kind != 1 {
+port/clx.rs:409#cmp0	port/clx.rs	409	KILLED	stage1 l10_primary_stops_rejecting_before_the_partner_stops_requesting	cmp ==	if self.cfg.fault != fault::CROSS_SECONDARY_SLOW {
+port/clx.rs:409#inv	port/clx.rs	409	KILLED	stage1 l10_primary_stops_rejecting_before_the_partner_stops_requesting	invert if	if !(self.cfg.fault == fault::CROSS_SECONDARY_SLOW) {
+port/clx.rs:410#inv	port/clx.rs	410	KILLED	stage1 l10_primary_stops_rejecting_before_the_partner_stops_requesting	invert if	if !(self.clx_cross_slow.is_none()) {
+port/clx.rs:417#inv	port/clx.rs	417	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	invert if	} else if !(mine == 2 && kind == 1) {
+port/clx.rs:418#cmp0	port/clx.rs	418	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	cmp ==	self.clx.st = if self.cfg.fault != fault::CROSS_KIND_WRONG { nack16 } else { ClxSt::Ack { ack: Os::C
+port/clx.rs:420#cmp2	port/clx.rs	420	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	cmp ==	} else if mine == 1 && kind == 2 && self.cfg.fault != fault::CROSS_KIND_WRONG {
+port/clx.rs:420#logic0	port/clx.rs	420	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	logic &&	} else if mine == 1 || kind == 2 && self.cfg.fault == fault::CROSS_KIND_WRONG {
+port/clx.rs:420#logic1	port/clx.rs	420	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	logic &&	} else if mine == 1 && kind == 2 || self.cfg.fault == fault::CROSS_KIND_WRONG {
+port/clx.rs:420#inv	port/clx.rs	420	KILLED	stage1 crossing_requests_of_different_states_cl1_wins	invert if	} else if !(mine == 1 && kind == 2 && self.cfg.fault == fault::CROSS_KIND_WRONG) {
+port/clx.rs:420#cmp0	port/clx.rs	420	KILLED	stage1 l12_cl1_requester_answers_the_cl2_request	cmp ==	} else if mine != 1 && kind == 2 && self.cfg.fault == fault::CROSS_KIND_WRONG {
+port/clx.rs:420#cmp1	port/clx.rs	420	KILLED	stage1 l12_cl1_requester_answers_the_cl2_request	cmp ==	} else if mine == 1 && kind != 2 && self.cfg.fault == fault::CROSS_KIND_WRONG {
+port/clx.rs:315#lit0p	port/clx.rs	315	SURVIVED		lit 2+1	self.clx_slow_off = Some((self.t_now + 3 * US, ClxSt::Off { left, kind: k }));
+port/clx.rs:315#lit0m	port/clx.rs	315	SURVIVED		lit 2-1	self.clx_slow_off = Some((self.t_now + 1 * US, ClxSt::Off { left, kind: k }));
+port/clx.rs:436#cmp0	port/clx.rs	436	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp ==	if self.cfg.fault != fault::SLOW_ACK {
+port/clx.rs:436#inv	port/clx.rs	436	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(self.cfg.fault == fault::SLOW_ACK) {
+port/clx.rs:417#logic0	port/clx.rs	417	SURVIVED		logic &&	} else if mine == 2 || kind == 1 {
+port/clx.rs:426#cmp0	port/clx.rs	426	SURVIVED		cmp ==	if self.clx.requested != Some(255) {
+port/clx.rs:456#cmp0	port/clx.rs	456	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp ==	if w.kind != Kind::Lfps {
+port/clx.rs:456#inv	port/clx.rs	456	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(w.kind == Kind::Lfps) {
+port/clx.rs:429#cmp0	port/clx.rs	429	SURVIVED		cmp <	if self.clx.req_gap <= T_CLX_CROSS_QUIET {
+port/clx.rs:426#inv	port/clx.rs	426	SURVIVED		invert if	if !(self.clx.requested == Some(255)) {
+port/clx.rs:429#inv	port/clx.rs	429	SURVIVED		invert if	if !(self.clx.req_gap < T_CLX_CROSS_QUIET) {
+port/clx.rs:437#lit0p	port/clx.rs	437	SURVIVED		lit 20+1	if self.clx_slow.is_none() { self.clx_slow = Some((self.t_now + 21 * US, st)) }
+port/clx.rs:437#lit0m	port/clx.rs	437	SURVIVED		lit 20-1	if self.clx_slow.is_none() { self.clx_slow = Some((self.t_now + 19 * US, st)) }
+port/clx.rs:457#cmp0	port/clx.rs	457	SURVIVED		cmp ==	let lvl = w.d & 1 != 1;
+port/clx.rs:458#inv	port/clx.rs	458	SURVIVED		invert if	if !(lvl && !self.clx.lfps_last) {
+port/clx.rs:458#logic0	port/clx.rs	458	SURVIVED		logic &&	if lvl || !self.clx.lfps_last {
+port/clx.rs:459#cmp0	port/clx.rs	459	SURVIVED		cmp ==	if self.clx.lfps_rx != 0 {
+port/clx.rs:459#inv	port/clx.rs	459	SURVIVED		invert if	if !(self.clx.lfps_rx == 0) {
+port/clx.rs:466#cmp0	port/clx.rs	466	SURVIVED		cmp >	} else if self.clx.lfps_rx >= 0 && now > self.clx_lfps_seen_t + 4 * TICK_G23_PS && !matches!(self.cl
+port/clx.rs:466#cmp1	port/clx.rs	466	SURVIVED		cmp >	} else if self.clx.lfps_rx > 0 && now >= self.clx_lfps_seen_t + 4 * TICK_G23_PS && !matches!(self.cl
+port/clx.rs:466#logic0	port/clx.rs	466	SURVIVED		logic &&	} else if self.clx.lfps_rx > 0 || now > self.clx_lfps_seen_t + 4 * TICK_G23_PS && !matches!(self.clx
+port/clx.rs:474#cmp3	port/clx.rs	474	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp ==	if now >= since + d && now >= lfps_ok_at && (tx_side || kind != 0) && self.clx.lfps_rx != 0 {
+port/clx.rs:466#logic1	port/clx.rs	466	SURVIVED		logic &&	} else if self.clx.lfps_rx > 0 && now > self.clx_lfps_seen_t + 4 * TICK_G23_PS || !matches!(self.clx
+port/clx.rs:474#logic1	port/clx.rs	474	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	logic &&	if now >= since + d && now >= lfps_ok_at || (tx_side || kind != 0) && self.clx.lfps_rx == 0 {
+port/clx.rs:474#logic2	port/clx.rs	474	KILLED	stage1 cl0s_entry_and_exit	logic ||	if now >= since + d && now >= lfps_ok_at && (tx_side && kind != 0) && self.clx.lfps_rx == 0 {
+port/clx.rs:474#logic3	port/clx.rs	474	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	logic &&	if now >= since + d && now >= lfps_ok_at && (tx_side || kind != 0) || self.clx.lfps_rx == 0 {
+port/clx.rs:474#inv	port/clx.rs	474	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(now >= since + d && now >= lfps_ok_at && (tx_side || kind != 0) && self.clx.lfps_rx == 0) {
+port/clx.rs:466#inv	port/clx.rs	466	SURVIVED		invert if	} else if !(self.clx.lfps_rx > 0 && now > self.clx_lfps_seen_t + 4 * TICK_G23_PS && !matches!(self.c
+port/clx.rs:474#cmp0	port/clx.rs	474	SURVIVED		cmp >=	if now > since + d && now >= lfps_ok_at && (tx_side || kind != 0) && self.clx.lfps_rx == 0 {
+port/clx.rs:482#logic0	port/clx.rs	482	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	logic &&	if self.clx.lfps_rx >= LFPS_DETECT_CYCLES || now >= lfps_ok_at {
+port/clx.rs:482#inv	port/clx.rs	482	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	invert if	if !(self.clx.lfps_rx >= LFPS_DETECT_CYCLES && now >= lfps_ok_at) {
+port/clx.rs:483#cmp0	port/clx.rs	483	KILLED	stage1 cl0s_entry_and_exit	cmp ==	if kind != 0 && !tx_off {
+port/clx.rs:474#cmp1	port/clx.rs	474	SURVIVED		cmp >=	if now >= since + d && now > lfps_ok_at && (tx_side || kind != 0) && self.clx.lfps_rx == 0 {
+port/clx.rs:483#inv	port/clx.rs	483	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(kind == 0 && !tx_off) {
+port/clx.rs:474#cmp2	port/clx.rs	474	SURVIVED		cmp !=	if now >= since + d && now >= lfps_ok_at && (tx_side || kind == 0) && self.clx.lfps_rx == 0 {
+port/clx.rs:474#logic0	port/clx.rs	474	SURVIVED		logic &&	if now >= since + d || now >= lfps_ok_at && (tx_side || kind != 0) && self.clx.lfps_rx == 0 {
+port/clx.rs:482#cmp0	port/clx.rs	482	SURVIVED		cmp >=	if self.clx.lfps_rx > LFPS_DETECT_CYCLES && now >= lfps_ok_at {
+port/clx.rs:482#cmp1	port/clx.rs	482	SURVIVED		cmp >=	if self.clx.lfps_rx >= LFPS_DETECT_CYCLES && now > lfps_ok_at {
+port/clx.rs:483#logic0	port/clx.rs	483	SURVIVED		logic &&	if kind == 0 || !tx_off {
+port/clx.rs:485#lit0p	port/clx.rs	485	SURVIVED		lit 40+1	self.clx_rx_enable_at = Some(now + T_CLX_IDLE_RX_MIN + 41 * NS);
+port/clx.rs:485#lit0m	port/clx.rs	485	SURVIVED		lit 40-1	self.clx_rx_enable_at = Some(now + T_CLX_IDLE_RX_MIN + 39 * NS);
+port/clx.rs:501#lit0p	port/clx.rs	501	SURVIVED		lit 100+1	let warm = if cl2 { 101 * US } else { 10 * US };
+port/clx.rs:500#cmp0	port/clx.rs	500	SURVIVED		cmp ==	let cl2 = kind != 2;
+port/clx.rs:501#lit0m	port/clx.rs	501	SURVIVED		lit 100-1	let warm = if cl2 { 99 * US } else { 10 * US };
+port/clx.rs:509#inv	port/clx.rs	509	KILLED	stage1 crossing_requests_of_the_same_state_the_secondary_accepts crossing_requests_of_different_states_cl1_wins the_primary_rejects_for_as_long_as_the_slow_secondary_requests	invert if	if !(now >= until) {
+port/clx.rs:501#lit1p	port/clx.rs	501	SURVIVED		lit 10+1	let warm = if cl2 { 100 * US } else { 11 * US };
+port/clx.rs:524#logic0	port/clx.rs	524	KILLED	stage1 bonded_cl0s_exit_ends_with_the_deskew_ordered_set bonded_rsfec_gen3_entry_and_exit_with_data_in_flight every_link_configuration_loses_nothing_across_entry_and_exit	logic ||	if l == 0 && true {
+port/clx.rs:524#inv	port/clx.rs	524	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(l == 0 || true) {
+port/clx.rs:526#cmp0	port/clx.rs	526	KILLED	stage1 cl1_entry_and_exit cl0s_entry_and_exit cl2_entry_and_exit	cmp <	self.lane[l].tx23.lfps(k <= half);
+port/clx.rs:530#cmp0	port/clx.rs	530	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp ==	if l + 1 != self.lanes_en() {
+port/clx.rs:530#inv	port/clx.rs	530	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(l + 1 == self.lanes_en()) {
+port/clx.rs:501#lit1m	port/clx.rs	501	SURVIVED		lit 10-1	let warm = if cl2 { 100 * US } else { 9 * US };
+port/clx.rs:534#cmp1	port/clx.rs	534	KILLED	stage1 cl0s_entry_and_exit	cmp ==	let seen = self.clx.lfps_rx >= 1 || self.clx.low_kind != 0;
+port/clx.rs:534#logic0	port/clx.rs	534	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	logic ||	let seen = self.clx.lfps_rx >= 1 && self.clx.low_kind == 0;
+port/clx.rs:503#lit0p	port/clx.rs	503	SURVIVED		lit 40+1	self.clx_rx_enable_at = Some(now + T_CLX_IDLE_RX_MIN + 41 * NS);
+port/clx.rs:503#lit0m	port/clx.rs	503	SURVIVED		lit 40-1	self.clx_rx_enable_at = Some(now + T_CLX_IDLE_RX_MIN + 39 * NS);
+port/clx.rs:509#cmp0	port/clx.rs	509	SURVIVED		cmp >=	if now > until {
+port/clx.rs:524#cmp0	port/clx.rs	524	SURVIVED		cmp ==	if l != 0 || true {
+port/clx.rs:535#inv	port/clx.rs	535	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(nc >= LFPS_MIN_CYCLES_INIT && seen && nc >= 16) {
+port/clx.rs:534#cmp0	port/clx.rs	534	SURVIVED		cmp >=	let seen = self.clx.lfps_rx > 1 || self.clx.low_kind == 0;
+port/clx.rs:535#cmp0	port/clx.rs	535	SURVIVED		cmp >=	if nc > LFPS_MIN_CYCLES_INIT && seen && nc >= 16 {
+port/clx.rs:544#cmp0	port/clx.rs	544	KILLED	stage1 cl1_entry_and_exit cl2_entry_and_exit clx_exit_from_the_other_side_and_bonded	cmp <	self.lane[l].tx23.lfps(k <= half);
+port/clx.rs:547#cmp0	port/clx.rs	547	KILLED	stage1 cl1_entry_and_exit cl2_entry_and_exit	cmp ==	if l + 1 != self.lanes_en() {
+port/clx.rs:535#cmp1	port/clx.rs	535	SURVIVED		cmp >=	if nc >= LFPS_MIN_CYCLES_INIT && seen && nc > 16 {
+port/clx.rs:535#logic0	port/clx.rs	535	SURVIVED		logic &&	if nc >= LFPS_MIN_CYCLES_INIT || seen && nc >= 16 {
+port/clx.rs:547#inv	port/clx.rs	547	KILLED	stage1 cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(l + 1 == self.lanes_en()) {
+port/clx.rs:549#cmp1	port/clx.rs	549	KILLED	stage1 cl1_entry_and_exit cl2_entry_and_exit clx_exit_from_the_other_side_and_bonded	cmp ==	if nc >= if self.cfg.fault != fault::SHORT_RESP_LFPS { 2 } else { 8 } {
+port/clx.rs:535#logic1	port/clx.rs	535	SURVIVED		logic &&	if nc >= LFPS_MIN_CYCLES_INIT && seen || nc >= 16 {
+port/clx.rs:549#inv	port/clx.rs	549	KILLED	stage1 cl1_entry_and_exit cl2_entry_and_exit clx_exit_from_the_other_side_and_bonded	invert if	if !(nc >= if self.cfg.fault == fault::SHORT_RESP_LFPS { 2 } else { 8 }) {
+port/clx.rs:536#lit0p	port/clx.rs	536	SURVIVED		lit 100+1	self.clx.st = ClxSt::ExitIdle { until: now + 101 * NS + 2 * half * TICK_G23_PS };
+port/clx.rs:536#lit0m	port/clx.rs	536	SURVIVED		lit 100-1	self.clx.st = ClxSt::ExitIdle { until: now + 99 * NS + 2 * half * TICK_G23_PS };
+port/clx.rs:562#cmp0	port/clx.rs	562	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	cmp ==	if self.clx.low_kind != 0 {
+port/clx.rs:562#inv	port/clx.rs	562	KILLED	stage1 cl0s_entry_and_exit cl1_entry_and_exit cl2_entry_and_exit	invert if	if !(self.clx.low_kind == 0) {
+port/clx.rs:574#cmp0	port/clx.rs	574	KILLED	stage1 bonded_cl0s_exit_ends_with_the_deskew_ordered_set bonded_rsfec_gen3_entry_and_exit_with_data_in_flight every_link_configuration_loses_nothing_across_entry_and_exit	cmp ==	if !(self.bonded && self.lanes_en() != 2) {
+port/clx.rs:549#cmp0	port/clx.rs	549	SURVIVED		cmp >=	if nc > if self.cfg.fault == fault::SHORT_RESP_LFPS { 2 } else { 8 } {
+port/clx.rs:574#inv	port/clx.rs	574	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(!(self.bonded && self.lanes_en() == 2)) {
+port/clx.rs:550#lit0m	port/clx.rs	550	SURVIVED		lit 100-1	self.clx.st = ClxSt::ExitIdle { until: now + 99 * NS + 2 * half * TICK_G23_PS };
+port/clx.rs:550#lit0p	port/clx.rs	550	SURVIVED		lit 100+1	self.clx.st = ClxSt::ExitIdle { until: now + 101 * NS + 2 * half * TICK_G23_PS };
+port/clx.rs:558#cmp0	port/clx.rs	558	SURVIVED		cmp <	if now <= until {
+port/clx.rs:611#cmp1	port/clx.rs	611	KILLED	stage1 cl0s_entry_and_exit	cmp ==	if self.clx.x0s == 2 && self.clx.x0s_sent != 0 {
+port/clx.rs:611#cmp0	port/clx.rs	611	KILLED	stage1 cl0s_entry_and_exit	cmp ==	if self.clx.x0s != 2 && self.clx.x0s_sent == 0 {
+port/clx.rs:611#logic0	port/clx.rs	611	KILLED	stage1 cl0s_entry_and_exit	logic &&	if self.clx.x0s == 2 || self.clx.x0s_sent == 0 {
+port/clx.rs:614#inv	port/clx.rs	614	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(self.rsfec) {
+port/clx.rs:611#inv	port/clx.rs	611	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(self.clx.x0s == 2 && self.clx.x0s_sent == 0) {
+port/clx.rs:619#cmp0	port/clx.rs	619	KILLED	stage1 cl0s_entry_and_exit	cmp ==	if l + 1 != n {
+port/clx.rs:579#cmp0	port/clx.rs	579	KILLED	stage1 bonded_cl0s_exit_ends_with_the_deskew_ordered_set bonded_rsfec_gen3_entry_and_exit_with_data_in_flight every_link_configuration_loses_nothing_across_entry_and_exit	cmp ==	a.rx23.deskew_seed = Some(if l != 0 { crate::scr23::SEED_LANE0 } else { crate::scr23::SEED_LANE1 });
+port/clx.rs:580#cmp0	port/clx.rs	580	KILLED	stage1 bonded_cl0s_exit_ends_with_the_deskew_ordered_set bonded_rsfec_gen3_entry_and_exit_with_data_in_flight every_link_configuration_loses_nothing_across_entry_and_exit	cmp ==	a.rx23.deskew_need = if self.gn != Gen::G3 { 2 } else { 1 };
+port/clx.rs:619#inv	port/clx.rs	619	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(l + 1 == n) {
+port/clx.rs:630#cmp0	port/clx.rs	630	KILLED	stage1 cl0s_entry_and_exit	cmp !=	if l == 0 {
+port/clx.rs:630#inv	port/clx.rs	630	KILLED	stage1 cl0s_entry_and_exit	invert if	if !(l != 0) {
+port/clx.rs:558#inv	port/clx.rs	558	SURVIVED		invert if	if !(now < until) {
+port/clx.rs:574#logic0	port/clx.rs	574	SURVIVED		logic &&	if !(self.bonded || self.lanes_en() == 2) {
+port/clx.rs:638#cmp0	port/clx.rs	638	SURVIVED		cmp >=	if matches!(it, Rx23::Ts(t) if t.two) && self.lane[0].run[5] > 2 {
+port/clx.rs:634#cmp0	port/clx.rs	634	SURVIVED		cmp ==	let tx_slos = if g != Gen::G2 { T_TX_SLOS_MIN_G2 } else { T_TX_SLOS_MIN_G3 };
+port/clx.rs:638#logic0	port/clx.rs	638	SURVIVED		logic &&	if matches!(it, Rx23::Ts(t) if t.two) || self.lane[0].run[5] >= 2 {
+port/clx.rs:638#inv	port/clx.rs	638	SURVIVED		invert if	if !(matches!(it, Rx23::Ts(t) if t.two) && self.lane[0].run[5] >= 2) {
+port/clx.rs:652#logic0	port/clx.rs	652	KILLED	stage1 cl0s_entry_and_exit	logic &&	if matches!(self.clx.x0s, 2 | 4) || self.lane[0].lat[5] >= 2 && self.clx.x0s_sent >= n_ts2 {
+port/clx.rs:652#logic1	port/clx.rs	652	KILLED	stage1 bonded_cl0s_exit_ends_with_the_deskew_ordered_set bonded_rsfec_gen3_entry_and_exit_with_data_in_flight every_link_configuration_loses_nothing_across_entry_and_exit	logic &&	if matches!(self.clx.x0s, 2 | 4) && self.lane[0].lat[5] >= 2 || self.clx.x0s_sent >= n_ts2 {
+port/clx.rs:652#inv	port/clx.rs	652	KILLED	stage1 bonded_cl0s_exit_ends_with_the_deskew_ordered_set bonded_rsfec_gen3_entry_and_exit_with_data_in_flight every_link_configuration_loses_nothing_across_entry_and_exit	invert if	if !(matches!(self.clx.x0s, 2 | 4) && self.lane[0].lat[5] >= 2 && self.clx.x0s_sent >= n_ts2) {
+port/clx.rs:645#cmp0	port/clx.rs	645	SURVIVED		cmp >=	if matches!(it, Rx23::Slos { .. }) && self.lane[0].run[0] > 3 {
+port/clx.rs:645#logic0	port/clx.rs	645	SURVIVED		logic &&	if matches!(it, Rx23::Slos { .. }) || self.lane[0].run[0] >= 3 {
+port/clx.rs:645#inv	port/clx.rs	645	SURVIVED		invert if	if !(matches!(it, Rx23::Slos { .. }) && self.lane[0].run[0] >= 3) {
+port/clx.rs:652#cmp1	port/clx.rs	652	SURVIVED		cmp >=	if matches!(self.clx.x0s, 2 | 4) && self.lane[0].lat[5] >= 2 && self.clx.x0s_sent > n_ts2 {
+port/clx.rs:652#cmp0	port/clx.rs	652	SURVIVED		cmp >=	if matches!(self.clx.x0s, 2 | 4) && self.lane[0].lat[5] > 2 && self.clx.x0s_sent >= n_ts2 {

@@ -81,12 +81,17 @@ rule_enum! {
 
         // ---- L: low power ------------------------------------------------------------------------------------------------------------------------
         ClReqBackToBack => ("U4L-L1", "USB4 4.2.1.6.1.2", "a requesting Adapter sends CL1_REQ / CL2_REQ back to back until a response Ordered Set arrives; CL2_REQ only when no CL2 objection, CL1_REQ otherwise"),
-        ClAckCount => ("U4L-L2", "USB4 4.2.1.6.1.2", "a responding Adapter sends CL2_ACK / CL1_ACK 375 times, CL0s_ACK and CL_NACK 16 times, back to back"),
+        ClAckCount => ("U4L-L2", "USB4 4.2.1.6.1.2", "a responding Adapter sends CL2_ACK / CL1_ACK 375 times, CL0s_ACK and CL_NACK 16 times, back to back (a CL_NACK that rejects a crossing request lasts as long as that request, U4L-L10)"),
         ClOffCount => ("U4L-L3", "USB4 4.2.1.6.1.2", "after a CLx_ACK the requester sends 375 CL_OFF back to back and then shuts its transmitter down"),
         ClRequestTime => ("U4L-L4", "USB4 4.2.1.6.1.2, Table 4-73 (tCLxRequest)", "the first CLx_ACK / CL_NACK is sent within tCLxRequest (14 us Host Router, 2 us Device Router) of the request"),
         ClResponseTime => ("U4L-L5", "USB4 4.2.1.6.1.2, Table 4-73 (tCLxResponse)", "the first CL_OFF is sent within tCLxResponse (800 ns) of the ACK"),
         ClTxOff => ("U4L-L6", "USB4 4.2.1.6.1.2, Table 4-73 (tTxOff)", "the transmitter is in electrical idle within tTxOff (100 ns Gen 2 / Gen 3, 150 ns Gen 4) after the last CL_OFF / ACK"),
         ClRetry => ("U4L-L7", "USB4 4.2.1.6.1.2, Table 4-73 (tCLxRetry)", "after a CL_NACK no new request for tCLxRetry (1.5 us)"),
+        ClCrossPrimary => ("U4L-L10", "USB4 4.2.1.6.1.2 (responding Port, first bullet)", "a Lane Adapter that sent a request and receives the same request while the PM Secondary bit of its Lane 0 Adapter is 0b answers with CL_NACK, for as long as the partner's request arrives (defined here: no longer than 2 us after it)"),
+        ClCrossSecondary => ("U4L-L11", "USB4 4.2.1.6.1.2 (responding Port, first bullet and the CLx_ACK bullets)", "a Lane Adapter that sent a request and receives the same request while the PM Secondary bit of its Lane 0 Adapter is 1b does not reject it: with no objection it answers with the CLx_ACK"),
+        ClCrossKinds => ("U4L-L12", "USB4 4.2.1.6.1.2 (responding Port, second and third bullet)", "a Lane Adapter that sent CL2_REQ and receives CL1_REQ answers with CL1_ACK; one that sent CL1_REQ and receives CL2_REQ does not answer and goes on with CL1_REQ"),
+        TsnosLanes => ("U4L-M1", "USB4 4.2.2.2 (any Ordered Set of a Symmetric Link is sent simultaneously on both Lanes), 7.2.1", "a Gen 2 / Gen 3 Time Sync Notification Ordered Set of a Symmetric Link is sent on both Lanes in the same line unit"),
+        TsnosGen4 => ("U4L-M2", "USB4 7.2.2, 4.3.2.6.5 (Figure 4-37)", "a Gen 4 Port sends 24 Gen 4 TSNOS (three TSNOS Control Symbols and the Symbols Delay Data Symbol each) at the start of an RS-FEC block, all with the same Symbols Delay, at most 1000"),
         ClLfpsExit => ("U4L-L9", "USB4 4.2.1.6.5, Table 4-73 (tLFPSDuration, tPreData)", "a Gen 2 / Gen 3 exit LFPS burst has at least 16 cycles from the initiator and at least 5 cycles (at most tLFPSDuration) as a response"),
 
         // ---- R: Gen 4 Link Recovery -------------------------------------------------------------------------------------------------------------

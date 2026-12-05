@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The USB4 integration environment (Routers over Logical Layer Ports) as a Carcilator foreign module.
+# Cargo.toml is GENERATED from this template by tools/usb4-int/build.sh: @CARC_RT@ becomes the carcilator-rt directory of the Carcilator source tree the carcilator binary was
+# built from. Not a member of the carc-models workspace.
+[package]
+name = "usb4-int-carc"
+description = "USB4 transport / router layer over the Logical Layer as a Carcilator foreign module"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+usb4-int = { path = "../usb4-int" }
+
+[profile.release]
+debug = 1

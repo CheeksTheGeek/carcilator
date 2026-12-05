@@ -139,3 +139,53 @@ The 33 equivalent mutants, by reason (each row of the table has its constants):
    observer starts on a first LFPS that arrived).
 4. **4 values behind a guard** (`checker/lp4.rs:353, 354` three times; `lane_rt.rs:454`): `trig` of a phase >= 4 is read only behind `p < 4`, and the lane block needs `o_unbond`, which is set only when
    the Re-timer has three lanes.
+
+## Round 4: the Port files `clx.rs`, `clx4.rs`, `rec.rs` and `port.rs`, and the checker rules U4L-L10 .. L12 / M1 / M2 (`tools/usb4-ll/mutate_port.py`, `tools/mutate/mutate.py`)
+
+| run | mutants | killed | explained (equivalent) | not compiled | unexplained |
+|---|---|---|---|---|---|
+| 4a: `port/clx4.rs` and the other Port files, new lines (`usb4ll-port-round4a.tsv`) | 250 | 246 (the 4 survivors, `clx4.rs:95`, killed by the Gen 4 Transport Layer hold-off tests of `boundary_port.rs`) | 0 | 0 | **0** |
+| 4b: `port/clx.rs`, `clx4.rs`, `rec.rs` (`usb4ll-port-round4b.tsv`) | 227 | 144 | 0 (81 survivors, all rerun in 4c) | 2 (`clx.rs:303#logic0`, `:333#logic0`: `||` cannot join an `if let` chain) | **0** |
+| 4c: the 81 survivors of 4b (`usb4ll-port-round4c.tsv`) | 81 | 73 | 8 | 0 | **0** |
+| `port.rs` (`usb4ll-port-portrs-final.tsv`) | 711 | 706 | 5 | 0 | **0** |
+| checker rules U4L-L10 .. L12, M1, M2 (`checker.rs` lines 885 .. 899, 1503 .. 1513, 1658 .. 1709; `usb4ll-checker-new-rules.tsv`) | 83 | 83 | 0 | 0 | **0** |
+
+No mutant showed a bug of the model: every survivor was a decision of a timer or a count that no test put at its limit, or a defect magnitude no rule pins. The model files changed only by `#[doc(hidden)]`
+`test_*` wrappers and accessors (end of `port.rs`, `port/clx.rs`, `port/clx4.rs`, `checker.rs`); no model behaviour changed.
+
+### What the new tests pin
+
+* `tests/boundary_clx23.rs` (27 tests): the Gen 2 / Gen 3 low power machine of `port/clx.rs` driven at chosen instants through the hooks, because the 6600 ps line unit never lands on 500 ns, 1500 ns, 300 ns,
+  2 us ... (the entry delay and its retry / absolute / Transport Layer hold-offs, the TXOFF_LATE hold of 300 ns, the SLOW_OFF 2 us / SLOW_ACK 20 us / REQ_DATA defects, the answered-exchange mark and
+  the 700 ns quiet time, tEnterLFPS1 / 4 after the transmitter went off, the two-cycle LFPS detection and its earliest instant, the 10 us / 100 us warm-up, the 16 / 8 cycle bursts, tPreData, the
+  receiver enable, the CL0s exit counts 2 TS2 / 3 SLOS / 16 TS2 / tTxSLOS (ECN "Adding Minimum SLOS time on CLx Exit"), the Gen 4 exit LFPS at tEnterLFPS1).
+* `tests/boundary_core.rs`, `tests/boundary_core2.rs` (4 + 46 tests): Table 4-30 for every pair of Link Configurations (an independent reference, 2048 x 2048 x 8 inputs), the register
+  bits of Table 4-20, the time scale, the AT / RT Transaction handling and tATTimeout, Phase 3 / Phase 4 instants and conditions, the TxFFE polls, the Gen 2 / Gen 3 Training transitions of
+  Tables 4-32 .. 4-34 at every count, the resumed bonding, the TSNOS Time Stamp Point (also inside an RS-FEC block), the Gen 4 Training transitions for every combination of what both lanes received, the TS4
+  counter and SSC timing, the De-skew Buffer, the Gen 4 LFPS handshake, the first Gen 4 CL0, tBonding, the receive-enable instants.
+* `tests/boundary_train23.rs`: a Gen 2 lane sends exactly 16 TS2, a Gen 3 lane 8, before CL0 (also from Lane Bonding).
+* `tests/boundary_tsn3.rs`, `tests/boundary_cross.rs` (checker, synthetic streams): U4L-M1 at the tolerance and at 4 units + tolerance; U4L-L10 for the CL_NACK of a PM primary (2 us beyond the partner's request,
+  2 units before its end) and the 16 CL0s_ACK of a PM primary.
+* `tests/golden_port.rs`: one hash per scenario of everything a Port puts on the wire, its notes with their instants and its counters, for the six Link types (Gen 2, Gen 3, Gen 3 RS-FEC, Gen 2 and Gen 3 two-lane,
+  Gen 4 with CLx / TSNOS / asymmetric transition / Link Recovery), every defect of `port::fault` on three Link types, and eight perturbations of the line. It holds the exact counts and instants of Port
+  flows that no clause fixes (the specification says "at least 16 TS2", the Port sends 16) at the value of the reference Port (defined here); `GOLDEN_UPDATE=1` rewrites `tests/golden_port.txt` after a reviewed change.
+
+### How the run went
+
+`mutate_port.py` first ran every covering test binary of a mutant (about 25 minutes of CPU for a mutant of a line that every Port test runs). It now takes `--cov cov.json` (`tools/usb4-ll/cov_map.py`: one
+instrumented run per test, line coverage per test): a mutant of a line runs only the tests that execute the line, the cheapest first, and stops at the first failing one (a test that does not execute the line cannot see the mutant); a
+line no test executes is reported `UNCOVERED`. `--shard K/N`, `--max-sec`, `--min-sec`, `--only-bin`, `--exclude`, `--defects` split a run. The `port.rs` run went in passes (fast tests, clean golden traces, defect and perturbation traces, the heavier tests, then the new `boundary_core*` tests for what was left). The test that killed each mutant first: `golden_port` 180, `boundary_core2` 143, `boundary_core` 13, the first pass (`boundary_port`, `init`, `neg_*`, ...) about 160, `clx23` 64, `boundary_clx23` 63, `neg_train` 36, `neg_rxc` 31, the rest 15 other binaries; `2237#cmp0` and `2237#cmp1` only by the heavy `neg_asym` suite (`a4_the_new_transmitter_starts_before_tactivatenewtx`; an argument that `2237#cmp1` was equivalent was wrong, the run found it). The rows of the passes are in
+`usb4ll-port-portrs-passes.tar.gz`; `usb4ll-port-portrs-final.tsv` has one row per mutant. `tools/mutate/mutate.py` had an undefined name (`capk`) in the branch of a failing run under `--cap-as`, which killed a worker thread; the dead
+branch is removed.
+
+### The equivalent mutants of round 4
+
+`port/clx.rs` (8, `usb4ll-port-round4c.tsv`, status SURVIVED after every test that covers the line):
+
+1. `123#cmp0` (`t_cl0 < enter` to `<=`): at equality the assignment writes the value it already has.
+2. `417#logic0` (`mine == 2 && kind == 1` to `||`): the branch is reached only with `mine != kind` and both in {1, 2}, where the two are the same predicate.
+3. `466#cmp0`, `#cmp1`, `#logic0`, `#logic1`, `#inv` (the `else if` that notes "a burst ended"): the body is empty and the condition has no side effect.
+4. `524#cmp0` (`l == 0 || true`): a tautology for either comparison.
+
+`port.rs` (5): `983#inv`, `983#logic0` (the `if` of the UFP handshake has a comment as body); `1563#cmp0` (inside `if e0 != e1`); `1666#cmp0` (the production loop ends after at most 12 iterations with RS-FEC and a refill that queues
+nothing is a no-op, so the guard of 26 or 27 is never what ends it); `2315#cmp0` (`(x0s == 0 && false)`).

@@ -7,6 +7,8 @@ use usb4_ll::checker::{CheckCfg, Checker};
 use usb4_ll::port::*;
 use usb4_ll::skew::SkewLine;
 use usb4_ll::lane_rt::{LaneRt, LaneRtChk};
+pub mod traffic;
+pub mod cross;
 
 pub struct Pair {
     pub a: Port,
@@ -33,11 +35,12 @@ pub struct Pair {
 
 impl Pair {
     pub fn new(ca: Cfg, cb: Cfg) -> Pair {
+        let pms = Some([ca.ll.pm_secondary, cb.ll.pm_secondary]);
         let mut a = Port::new(ca);
         let mut b = Port::new(cb);
         a.start(0);
         b.start(0);
-        let cc = CheckCfg { tscale: a.cfg.tscale, a_is_dfp: a.cfg.dfp, cable_gen3: a.cfg.cable_gen3, cable_gen4: a.cfg.cable_gen4, cable_asym: a.cfg.cable_asym, tol: 2 * 1094, ..CheckCfg::default() };
+        let cc = CheckCfg { tscale: a.cfg.tscale, a_is_dfp: a.cfg.dfp, cable_gen3: a.cfg.cable_gen3, cable_gen4: a.cfg.cable_gen4, cable_asym: a.cfg.cable_asym, tol: 2 * 1094, pms, ..CheckCfg::default() };
         Pair { a, b, t: 0, pa: Pins::IDLE, pb: Pins::IDLE, tap: None, chk: Checker::new(cc), obs_tap: None, skew: [SkewLine::none(), SkewLine::none()], line_tap: None, line_unc: false, rts: Vec::new(), rtchk: Vec::new() }
     }
 

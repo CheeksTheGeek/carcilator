@@ -177,7 +177,39 @@ pub mod fault {
     pub const RXC_EARLY2: u32 = 70;
     /// A Gen 4 Port in RX Compliance mode still runs the LFPS handshake (U4L-K5).
     pub const RXC_LFPS: u32 = 71;
+    /// The PM primary answers a crossing request of its own state with a CLx_ACK instead of CL_NACK (U4L-L10).
+    pub const CROSS_PRIMARY_ACKS: u32 = 72;
+    /// The PM secondary answers a crossing request of its own state with CL_NACK instead of accepting it (U4L-L11).
+    pub const CROSS_SECONDARY_NACKS: u32 = 73;
+    /// The PM primary rejects a crossing request with 16 CL_NACK and not for as long as the partner's request arrives (U4L-L10).
+    pub const CROSS_NACK_SHORT: u32 = 74;
+    /// A Port that sent CL2_REQ answers the partner's CL1_REQ with CL_NACK, and one that sent CL1_REQ answers the partner's CL2_REQ with CL2_ACK (U4L-L12).
+    pub const CROSS_KIND_WRONG: u32 = 75;
+    /// The PM secondary answers a crossing request of its own state 1 us late, sends its request and hears nothing meanwhile (not a defect of its own: the stimulus of the U4L-L10 tests, a partner whose request outlasts a short CL_NACK).
+    pub const CROSS_SECONDARY_SLOW: u32 = 76;
+    /// A Symmetric Link sends its Gen 2 / Gen 3 Time Sync Notification Ordered Set on Lane 0 only (U4L-M1).
+    pub const TSNOS_LANE1_MISSING: u32 = 77;
+    /// A Gen 4 Port sends 23 Gen 4 TSNOS at the start of the block instead of 24 (U4L-M2).
+    pub const TSNOS_FEW: u32 = 78;
+    /// The Symbols Delay field of the Gen 4 TSNOS is 1001, above the 1000 the field may hold (U4L-M2).
+    pub const TSNOS_DELAY_BIG: u32 = 79;
+    /// The Symbols Delay field differs between the Gen 4 TSNOS of one block (U4L-M2).
+    pub const TSNOS_DELAY_VARIES: u32 = 80;
 }
+
+/// One Time Sync Notification Ordered Set sent or received (USB4 7.2): `first_bit_ps` is when its first bit (Gen 2 / Gen 3) or the first bit of its RS-FEC block (Gen 4) is on the
+/// line of the Port; `stamp_ps` the Time Stamp Point: for a Gen 2 / Gen 3 TSNOS the first bit, for a sent Gen 4 TSNOS the instant the Transport Layer asked, for a received Gen 4
+/// TSNOS the block start minus `delay` Symbol times (7.2.2); `delay` is the Symbols Delay field (0 at Gen 2 / Gen 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TsnEv {
+    pub tx: bool,
+    pub first_bit_ps: u64,
+    pub stamp_ps: u64,
+    pub delay: u16,
+}
+
+/// Symbol Time of a Gen 4 Link in ps, rounded down (a Set of four Symbols is 1094 ps on the line unit grid, so a Symbol is 273.5 ps).
+pub const SYMBOL_PS_G4: u64 = crate::t::TICK_G4_PS / 4;
 
 #[derive(Clone, Debug)]
 pub struct Cfg {
@@ -208,6 +240,13 @@ pub struct Cfg {
     pub clx_delay: Option<u64>,
     /// Time in a low power state after which this Port initiates the exit (None: only in answer to the partner).
     pub clx_exit_delay: Option<u64>,
+    /// Absolute time (ps) before which this Port requests no CLx state (None: no such time; defined here: two Ports with the same `clx_at` request in the same line unit, so their requests cross).
+    pub clx_at: Option<u64>,
+    /// This Port asks for a Time Sync Notification Ordered Set every so often (ps; None: never; defined here: stands for the Router's Time Sync Handshake timer).
+    pub tsnos_every: Option<u64>,
+    /// After a Disconnect (driven by this Port: SBTX low for tDisconnectTx, or seen on SBRX for tDisconnectRx) Lane Initialization starts again from Phase 2 (4.1.2; defined here, off: the
+    /// Port stays disconnected, as the negative tests of the training timeouts expect).
+    pub reconnect: bool,
     /// SET_TX_COMPLIANCE: the Pattern field (Table 8-66); every transmitter sends that pattern instead of training (a Port in TX Compliance mode, 8.3.2.2.1).
     pub comp: Option<u8>,
     /// tTrainingError of this Port (any value of 480 us .. 700 us, Table 4-73; defined here `T_TRAINING_ERROR_IMPL`).
@@ -242,6 +281,9 @@ impl Default for Cfg {
             fault: 0,
             clx_delay: None,
             clx_exit_delay: None,
+            clx_at: None,
+            tsnos_every: None,
+            reconnect: false,
             comp: None,
             t_training_error: T_TRAINING_ERROR_IMPL,
             deskew_buf_ps: LANE_TO_LANE_SKEW_RX_MAX,
@@ -484,6 +526,8 @@ pub struct Port {
     poll_due: [Option<u64>; 3],
     pub tl_tx: VecDeque<u8>,
     pub tl_rx: Vec<u8>,
+    /// The Transport Layer is busy until this time (ps): no CLx entry is requested before it (0: never busy; set by a Transport Layer that wants CLx only on an idle Link, `usb4-int`).
+    pub tl_busy_until: u64,
     g4_lfps: u8,
     g4_lfps_t: u64,
     g4_rx_lfps_end: Option<u64>,
@@ -510,6 +554,7 @@ pub struct Port {
     clx_slow: Option<(u64, ClxSt)>,
     clx_cnt: u32,
     clx_slow_off: Option<(u64, ClxSt)>,
+    clx_cross_slow: Option<(u64, ClxSt)>,
     pub rec: Option<Rec>,
     rec_restarted: bool,
     pub recoveries: u32,
@@ -544,6 +589,18 @@ pub struct Port {
     pub exit_to: u32,
     rec_err_at: Option<u64>,
     tl_pause_at: u64,
+    tsn_req: Option<u64>,
+    tsn_next: u64,
+    tsn_prev_rx: u64,
+    rx_sym_idx: usize,
+    rx_blk_units: u64,
+    /// Time Sync Notification Ordered Sets sent / received, oldest first (drained by the Transport Layer).
+    pub tsn_ev: Vec<TsnEv>,
+    pub tsn_tx: u32,
+    pub tsn_rx: u32,
+    /// A Symmetric Link went through Training from CL0 / CL1 / CL2 and is not bonded again yet: no Transport Layer byte is sent before it is (only Idle Packets), until `resume_bond_dl`.
+    resume_bond: bool,
+    resume_bond_dl: u64,
     train_t_enter: u64,
     train_from_cld: bool,
     train_t_slos1: u64,
@@ -552,6 +609,8 @@ pub struct Port {
     /// The largest lane-to-lane skew this Port's receivers measured at a De-skew Ordered Set / Block (ps).
     pub max_skew_ps: u64,
     pub disconnects: u32,
+    /// Lane Initializations started again after a Disconnect (`Cfg::reconnect`).
+    pub reconnects: u32,
     dsk_t: [u64; 3],
     /// The de-skew Ordered Sets of this lane were measured already: the copies that follow are ignored until another item arrives on the lane.
     dsk_skip: [bool; 3],
@@ -621,6 +680,7 @@ impl Port {
             poll_due: [None; 3],
             tl_tx: VecDeque::new(),
             tl_rx: Vec::new(),
+            tl_busy_until: 0,
             g4_lfps: 0,
             g4_lfps_t: 0,
             g4_rx_lfps_end: None,
@@ -645,6 +705,7 @@ impl Port {
             clx_slow: None,
             clx_cnt: 0,
             clx_slow_off: None,
+            clx_cross_slow: None,
             rec: None,
             rec_restarted: false,
             recoveries: 0,
@@ -676,12 +737,23 @@ impl Port {
             exit_to: 0,
             rec_err_at: None,
             tl_pause_at: 0,
+            tsn_req: None,
+            tsn_next: 0,
+            tsn_prev_rx: 0,
+            rx_sym_idx: 0,
+            rx_blk_units: 0,
+            tsn_ev: Vec::new(),
+            tsn_tx: 0,
+            tsn_rx: 0,
+            resume_bond: false,
+            resume_bond_dl: 0,
             train_t_enter: 0,
             train_from_cld: false,
             train_t_slos1: 0,
             te_count: 0,
             dbe_count: 0,
             max_skew_ps: 0,
+            reconnects: 0,
             disconnects: 0,
             dsk_t: [0; 3],
             dsk_skip: [false; 3],
@@ -703,6 +775,20 @@ impl Port {
             AdapterState::Cl0 => LinkState::Active,
             AdapterState::Cl0s | AdapterState::Cl1 | AdapterState::Cl2 => LinkState::LowPower,
             _ => LinkState::Inactive,
+        }
+    }
+
+    /// The Transport Layer asks for a Time Sync Notification Ordered Set (USB4 7.2): a Gen 2 / Gen 3 Port sends it at the next Symbol, a Gen 4 Port 24 of them at the start of the
+    /// next RS-FEC block, the Time Stamp Point being now.
+    pub fn request_tsnos(&mut self) {
+        self.request_tsnos_at(self.t_now);
+    }
+
+    /// The same for a Time Stamp Point that fell between two line units: `tsp_ps` is the instant the Local Time was sampled (at most one line unit before now; a Gen 2 / Gen 3 Port
+    /// stamps the first bit of the TSNOS and ignores it).
+    pub fn request_tsnos_at(&mut self, tsp_ps: u64) {
+        if self.tsn_req.is_none() {
+            self.tsn_req = Some(tsp_ps.min(self.t_now));
         }
     }
 
@@ -1114,9 +1200,14 @@ impl Port {
 impl Port {
     fn idle_bytes(&mut self, n: usize) -> Vec<u8> {
         let mut v = Vec::with_capacity(n);
+        if self.resume_bond && self.resume_bond_dl != 0 && self.t_now >= self.resume_bond_dl {
+            self.resume_bond = false;
+        }
+        // the test hook `tl_pause_at` swallows the bytes; the resumed-bonding hold leaves them queued
         let paused = self.tl_pause_at != 0 && self.t_now >= self.tl_pause_at;
+        let hold = self.resume_bond && !self.bonded;
         while v.len() < n {
-            if let Some(b) = self.tl_tx.pop_front().filter(|_| !paused) {
+            if let Some(b) = if hold { None } else { self.tl_tx.pop_front().filter(|_| !paused) } {
                 v.push(b);
             } else {
                 let k = (n - v.len()).min(4);
@@ -1145,6 +1236,12 @@ impl Port {
 a.lat = [0; 8];
         a.t_enter = self.t_now;
         a.t_first_slos = 0;
+        // 4.2.2.2: the Logical Layer resumes Symmetric Link operation after Training from CL0 / CL1 / CL2; this model re-bonds (Lane Bonding state) and sends no Transport Layer
+        // data meanwhile: the partner's receiver, in Lane Bonding, would not deliver it
+        if self.bonded && self.dec.bonding {
+            self.resume_bond = true;
+            self.resume_bond_dl = 0;
+        }
         self.bonded = false;
         self.was_bonding = false;
         self.bond_done = [false; 2];
@@ -1262,15 +1359,36 @@ self.lane[l].lat = [0; 8];
             self.bond_done[l] = true;
             if self.bond_done[0] && self.bond_done[1] {
                 self.bonded = true;
+                self.resume_bond = false;
                 self.note("link bonded");
             }
-        } else if self.cfg.dfp {
-            self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
+        } else {
+            if self.resume_bond && self.resume_bond_dl == 0 {
+                // the first lane of a resumed Symmetric Link is in CL0: tBonding (100 us) is the most the partner needs to bond
+                self.resume_bond_dl = self.t_now + T_BONDING_MAX;
+            }
+            if self.cfg.dfp {
+                self.events.push_back(LlEvent::HotPlug { lane: l as u8, upg: false });
+            }
         }
     }
 
     fn on_rx23(&mut self, l: usize, it: Rx23) {
         let it_copy = it.clone();
+        if l == 0 {
+            if matches!(it, Rx23::Os(Os::Tsnos)) {
+                // the Time Stamp Point of the first of back-to-back TSNOS (7.2.1): the start of its first bit; with RS-FEC the Symbol sits in a block of 25 units that arrived whole
+                if self.tsn_prev_rx + 2 * self.gn.tick_ps() < self.t_now || self.tsn_prev_rx == 0 {
+                    let tick = self.gn.tick_ps();
+                    let first = if self.lane[0].rx23.fec { self.t_now.saturating_sub(24 * tick) + 2 * self.rx_sym_idx as u64 * tick } else { self.t_now };
+                    self.tsn_ev.push(TsnEv { tx: false, first_bit_ps: first, stamp_ps: first, delay: 0 });
+                    self.tsn_rx += 1;
+                }
+                self.tsn_prev_rx = self.t_now;
+            } else if !matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec) {
+                self.tsn_prev_rx = 0;
+            }
+        }
         self.clx_on_item23(l, &it);
         if matches!(it, Rx23::Os(Os::Deskew)) {
             if self.lanes_en() == 2 && !self.dsk_skip[l] {
@@ -1300,7 +1418,12 @@ self.lane[l].lat = [0; 8];
         }
         match it {
             Rx23::Data(b) => {
-                if a.st == AdapterState::Cl0 {
+                // The partner reaches CL0 when it has received 2 TS2 and sent enough of its own (Table 4-46 transition 3), and sends Transport Layer data at once, while this
+                // end may still be sending its last TS2 Ordered Sets (Training.TS2, or the TS2 phase of a CL0s exit): a Data Symbol after 2 received TS2 is the partner's
+                // CL0, not noise, and this receiver delivers it (a Lane Adapter that has seen the partner's TS2 is in the partner's sequence already).
+                let partner_in_cl0 = a.lat[5] >= 2 && (matches!(a.st, AdapterState::Training | AdapterState::Bonding) && a.sub >= 2 || self.clx.x0s == 2 || self.clx.x0s == 4);
+                // A Lane Adapter in CL0s (TX) has its transmitter off and its receiver on: the partner's transmitter is on and goes on with Transport Layer traffic (4.2.1.6.1.2).
+                if matches!(a.st, AdapterState::Cl0 | AdapterState::Cl0s) || partner_in_cl0 {
                     self.rx_buf[l.min(1)].extend(b);
                 }
             }
@@ -1459,6 +1582,25 @@ a.lat = [0; 8];
                     }
                     return;
                 }
+                if self.tsn_req.is_some() && l == 0 && self.clx.st == ClxSt::None && self.clx.x0s == 0 && (!bonded || self.lane[0].deskew_sent) {
+                    // a Time Sync Notification Ordered Set instead of a Data Symbol, on both Lanes of a Symmetric Link at once (4.3.1.3.1, 7.2.1)
+                    self.tsn_req = None;
+                    let tick = self.gn.tick_ps();
+                    let (q, idx) = (self.lane[0].tx23.q.len() as u64, self.lane[0].tx23.fec_pending() as u64);
+                    let first = self.t_now + if self.rsfec && self.lane[0].tx23.fec { (q + 2 * idx) * tick } else { q * tick };
+                    self.lane[0].tx23.os(Os::Tsnos);
+                    if bonded {
+                        if self.cfg.fault == fault::TSNOS_LANE1_MISSING {
+                            let bytes = self.idle_bytes(sym);
+                            self.lane[1].tx23.data_sym(&bytes);
+                        } else {
+                            self.lane[1].tx23.os(Os::Tsnos);
+                        }
+                    }
+                    self.tsn_ev.push(TsnEv { tx: true, first_bit_ps: first, stamp_ps: first, delay: 0 });
+                    self.tsn_tx += 1;
+                    return;
+                }
                 if bonded {
                     if l == 0 {
                         let bytes = self.idle_bytes(2 * sym);
@@ -1480,6 +1622,16 @@ a.lat = [0; 8];
         }
     }
 
+    /// A bonded pair in CL0 whose Lanes are produced together by Lane 0: the Data Symbols, and the Ordered Sets of a CLx entry flow (`clx_refill23`).
+    pub(super) fn bonded_pair(&self) -> bool {
+        self.bonded
+            && self.lanes_en() == 2
+            && self.lane[0].st == AdapterState::Cl0
+            && self.lane[1].st == AdapterState::Cl0
+            && self.clx.x0s == 0
+            && matches!(self.clx.st, ClxSt::None | ClxSt::Req(_) | ClxSt::NackReq(_) | ClxSt::Ack { .. } | ClxSt::Off { .. })
+    }
+
     fn comp_word(&mut self, l: usize) -> Option<Word> {
         let g4 = self.gn == Gen::G4;
         let pg = self.lane[l].comp.as_mut()?;
@@ -1494,7 +1646,12 @@ a.lat = [0; 8];
         }
         if self.lane[l].rx_on && matches!(w.kind, Kind::Blk | Kind::Fec | Kind::Raw) {
             let items = self.lane[l].rx23.push(&w);
+            let mut s = 0usize;
             for it in items {
+                self.rx_sym_idx = s;
+                if !matches!(it, Rx23::FecCorrected(_) | Rx23::StartFec) {
+                    s += 1;
+                }
                 self.on_rx23(l, it);
             }
         }
@@ -1505,7 +1662,7 @@ a.lat = [0; 8];
         }
         // with RS-FEC a block is only released when its 12th Symbol is in: keep producing until a unit is ready
         let mut guard = 0;
-        let pair = self.bonded && self.lanes_en() == 2 && self.lane[0].st == AdapterState::Cl0 && self.lane[1].st == AdapterState::Cl0 && self.clx.st == ClxSt::None && self.clx.x0s == 0;
+        let pair = self.bonded_pair();
         while self.lane[l].tx23.q.is_empty() && guard < 2 * enc23::FEC_SYMS + 2 {
             // a bonded pair is produced together by lane 0 (the byte stream alternates between the lanes, 4.3.1.1)
             if pair && l == 1 && !self.lane[0].deskew_sent && !self.rsfec {
@@ -1582,6 +1739,7 @@ impl Port {
             }
             Rx4::Block { syms, .. } => {
                 self.lane[l].blocks_rx += 1;
+                self.rx_blk_units = (syms.len() / 4) as u64;
                 // the lanes the block was distributed over: the share holds 504 / n Symbols
                 let n = (gen4::BLOCK_SYMS / syms.len().max(1)).clamp(1, 3);
                 if n == 1 {
@@ -1645,6 +1803,7 @@ impl Port {
     }
 
     fn handle_block(&mut self, syms: &[(u16, bool)]) {
+        let mut tsn_skip = 0usize;
         if syms[0].1 {
             // a block that starts with Ordered Sets: DESKEW, CL0s_EXIT, ...
             if let Some(c) = Ctl::from_trits(gen4::sym_to_trits(syms[0].0, true)) {
@@ -1658,13 +1817,23 @@ impl Port {
                     }
                     Ctl::Cl0sExit(p) => self.x0s_on_phase(p),
                     Ctl::Unbond => self.asym_unbond_done(),
+                    Ctl::Tsnos => {
+                        // 24 Gen 4 TSNOS at the start of the block: the Time Stamp Point is the block's first Set (it arrived `units - 1` units before the block completed) less the
+                        // Symbols Delay of the first TSNOS (7.2.2); the Symbols Delay Symbols are not Transport Layer data
+                        let sets = syms.chunks(4).take_while(|g| g.len() == 4 && g[..3].iter().all(|s| s.1 && s.0 == syms[0].0) && !g[3].1).count();
+                        let delay = syms[3].0;
+                        let first = self.t_now.saturating_sub(self.rx_blk_units.saturating_sub(1) * crate::t::TICK_G4_PS);
+                        self.tsn_ev.push(TsnEv { tx: false, first_bit_ps: first, stamp_ps: first.saturating_sub(delay as u64 * crate::t::TICK_G4_PS / 4), delay });
+                        self.tsn_rx += 1;
+                        tsn_skip = sets * 4;
+                    }
                     _ => {}
                 }
             }
         }
         // Transport Layer bits: the 11-bit Data Symbols of the block in order, MSB first
         let mut bits: Vec<u8> = Vec::with_capacity(480 * 11);
-        for s in syms.iter().take(480).filter(|s| !s.1) {
+        for s in syms.iter().take(480).skip(tsn_skip).filter(|s| !s.1) {
             for b in (0..11).rev() {
                 bits.push(((s.0 >> b) & 1) as u8);
             }
@@ -1836,6 +2005,31 @@ impl Port {
                     }
                     p
                 }
+            } else if let Some(tsp) = self.tsn_req.filter(|_| self.lane[0].deskew_sent) {
+                // 24 Gen 4 TSNOS at the start of the block after the Time Stamp Point, each with the Symbols Delay from the Time Stamp Point to the block start (7.2.2, 4.3.2.6.5)
+                self.tsn_req = None;
+                let mut delay = (self.t_now.saturating_sub(tsp) * 4 / crate::t::TICK_G4_PS) as u16;
+                if self.cfg.fault == fault::TSNOS_DELAY_BIG {
+                    delay = 1001;
+                }
+                let cnt = if self.cfg.fault == fault::TSNOS_FEW { 23 } else { 24 };
+                let mut p: Vec<(u16, bool)> = Vec::with_capacity(480);
+                for i in 0..cnt {
+                    let d = if self.cfg.fault == fault::TSNOS_DELAY_VARIES { delay + (i % 2) as u16 } else { delay };
+                    p.extend([(gen4::Ctl::Tsnos.binary(), true), (gen4::Ctl::Tsnos.binary(), true), (gen4::Ctl::Tsnos.binary(), true), (d, false)]);
+                }
+                let nsyms = 480 - p.len();
+                let b = self.idle_bytes(nsyms * 11 / 8 + 1);
+                let mut bits = Vec::with_capacity(nsyms * 11 + 8);
+                for &x in &b {
+                    for k in (0..8).rev() {
+                        bits.push((x >> k) & 1);
+                    }
+                }
+                p.extend(bits.chunks_exact(11).take(nsyms).map(|c| (c.iter().fold(0u16, |a, &b| (a << 1) | b as u16), false)));
+                self.tsn_ev.push(TsnEv { tx: true, first_bit_ps: self.t_now, stamp_ps: tsp, delay });
+                self.tsn_tx += 1;
+                p
             } else {
                 let b = self.idle_bytes(660);
                 let mut bits = Vec::with_capacity(5280);
@@ -2012,13 +2206,21 @@ impl Port {
 
     pub fn step(&mut self, t: u64, rx: &Pins) -> Pins {
         self.t_now = t;
+        if self.phase == Phase::Disconnecting && self.cfg.reconnect && t >= self.sb.force_low_until {
+            self.reinit();
+        }
         let sbl = rx.sb.unwrap_or(false);
         let out_sb = self.sb.step(t, sbl);
         while let Some(e) = self.sb.pop_event() {
             match e {
                 SbEv::Txn(x) => self.on_txn(x),
                 SbEv::Connect => self.on_connect(),
-                SbEv::Disconnect => self.rx_comp_exit(),
+                SbEv::Disconnect => {
+                    self.rx_comp_exit();
+                    if self.cfg.reconnect && !self.rx_comp && matches!(self.phase, Phase::P3 | Phase::P4 | Phase::Lanes) {
+                        self.reinit();
+                    }
+                }
                 _ => {}
             }
         }
@@ -2035,6 +2237,16 @@ impl Port {
             let n = if self.gn == Gen::G4 { self.n_lanes().max(self.ntx_v()).max(self.nrx_v()).max(if self.asym_st != AsymSt::None { 3 } else { 0 }).min(self.lane.len()) } else { self.n_lanes() };
             for l in 0..n {
                 out.lane[l] = if self.gn == Gen::G4 { self.step_lane4(l, rx.lane[l]) } else { self.step_lane23(l, rx.lane[l]) };
+            }
+            if let Some(every) = self.cfg.tsnos_every {
+                if self.lane[0].st == AdapterState::Cl0 && self.clx.st == ClxSt::None && self.c4 == C4St::None {
+                    if self.tsn_next == 0 {
+                        self.tsn_next = self.t_now + every;
+                    } else if self.t_now >= self.tsn_next {
+                        self.request_tsnos();
+                        self.tsn_next = self.t_now + every;
+                    }
+                }
             }
             if self.gn != Gen::G4 {
                 self.merge_rx();
@@ -2081,6 +2293,22 @@ impl Port {
                 self.clx.st = st;
             }
         }
+        if let Some((t, st)) = self.clx_cross_slow {
+            if now >= t && matches!(self.clx.st, ClxSt::Req(_)) {
+                self.clx_cross_slow = None;
+                self.clx.requested = Some(255);
+                self.clx.st = st;
+            }
+        }
+        if let ClxSt::NackReq(k) = self.clx.st {
+            // the partner's request is no longer arriving: the rejection is over and this Port may request again (4.2.1.6.1.2)
+            if now > self.clx.req_rx_t + T_CLX_CROSS_QUIET {
+                self.clx.st = ClxSt::Req(k);
+                self.clx.req_produced = false;
+                self.clx.requested = Some(k);
+                self.clx_note(format!("partner request ended: CL{k}_REQ again"));
+            }
+        }
         if self.lane[0].st == AdapterState::Cl0 {
             self.clx_tick();
         }
@@ -2101,6 +2329,23 @@ impl Port {
         }
     }
 
+    /// A Disconnect is over: the Port forgets the Link and starts Lane Initialization again, keeping what a test or the Transport Layer reads (logs, counters, events).
+    fn reinit(&mut self) {
+        let now = self.t_now;
+        let cfg = self.cfg.clone();
+        let (log, events, err_log, tsn_ev) = (std::mem::take(&mut self.log), std::mem::take(&mut self.events), std::mem::take(&mut self.err_log), std::mem::take(&mut self.tsn_ev));
+        let (disc, tsn_tx, tsn_rx, entered, exited, reconn) = (self.disconnects, self.tsn_tx, self.tsn_rx, self.clx.entered, self.clx.exited, self.reconnects);
+        *self = Port::new(cfg);
+        self.log = log;
+        self.events = events;
+        self.err_log = err_log;
+        self.tsn_ev = tsn_ev;
+        (self.disconnects, self.tsn_tx, self.tsn_rx, self.clx.entered, self.clx.exited, self.reconnects) = (disc, tsn_tx, tsn_rx, entered, exited, reconn + 1);
+        self.t_now = now;
+        self.note("Disconnect over: Lane Initialization starts again");
+        self.start(now);
+    }
+
     pub fn disconnect(&mut self) {
         self.sb.drive_low(self.t_now, self.cfg.scaled(T_DISCONNECT_TX_MIN));
         for l in 0..self.lane.len() {
@@ -2111,5 +2356,272 @@ impl Port {
         self.phase = Phase::Disconnecting;
         self.train_t_enter = 0;
         self.disconnects += 1;
+    }
+}
+
+// ====================================================================================================================================================
+// Test hooks (`#[doc(hidden)]`): the boundary tests of `tests/boundary_core2.rs` put the Port in a state set from outside and read the state that no output shows.
+// ====================================================================================================================================================
+
+impl Port {
+    #[doc(hidden)]
+    pub fn test_get(&self, k: &str) -> u64 {
+        match k {
+            "bcast_tx" => self.bcast_tx as u64,
+            "bcast_rx" => self.bcast_rx as u64,
+            "last_bcast" => self.last_bcast,
+            "t_phase2_done" => self.t_phase2_done,
+            "lanes_started" => self.lanes_started as u64,
+            "at_cmds" => self.at_cmds_rx_while_waiting as u64,
+            "sb_hi_sent" => self.sb_hi_sent as u64,
+            "train_from_cld" => self.train_from_cld as u64,
+            "rec_restarted" => self.rec_restarted as u64,
+            "resume_bond" => self.resume_bond as u64,
+            "resume_bond_dl" => self.resume_bond_dl,
+            "tl_pause_at" => self.tl_pause_at,
+            "tsn_prev_rx" => self.tsn_prev_rx,
+            "at_pending" => self.at_pending.is_some() as u64,
+            "at_t0" => self.at_pending.as_ref().map(|p| p.2).unwrap_or(0),
+            "at_queue" => self.at_queue.len() as u64,
+            "p3_at" => self.p3_at.unwrap_or(0),
+            "peer_lc" => self.peer_lc.map(|v| v as u64 + 1).unwrap_or(0),
+            "poll_due0" => self.poll_due[0].unwrap_or(0),
+            "poll_due1" => self.poll_due[1].unwrap_or(0),
+            "t_p4_enter" => self.t_p4_enter,
+            "train_t_enter" => self.train_t_enter,
+            "tsn_next" => self.tsn_next,
+            "ssc_t" => self.ssc_t,
+            "ssc_on_t" => self.ssc_on_t,
+            "g4_out0" => self.g4_out[0] as u64,
+            "g4_out1" => self.g4_out[1] as u64,
+            "g4_out2" => self.g4_out[2] as u64,
+            "g4_out3" => self.g4_out[3] as u64,
+            "fl0_req" => self.g4_flow[0].req_sent as u64,
+            "fl0_done" => self.g4_flow[0].done_seen as u64,
+            "fl0_complete" => self.g4_flow[0].complete as u64,
+            "was_bonding" => self.was_bonding as u64,
+            "t_bond" => self.t_bond,
+            "rx_buf0" => self.rx_buf[0].len() as u64,
+            "ssc" => self.ssc as u64,
+            "tsn_req" => self.tsn_req.is_some() as u64,
+            "x0s_os" => self.x0s_os.map(|v| v as u64 + 1).unwrap_or(0),
+            "g4_lfps" => self.g4_lfps as u64,
+            "g4_lfps_t" => self.g4_lfps_t,
+            "g4_rx_on_at" => self.g4_rx_on_at.unwrap_or(0),
+            "g4_rx_lfps_end" => self.g4_rx_lfps_end.unwrap_or(0),
+            "ntx" => self.ntx as u64,
+            "nrx" => self.nrx as u64,
+            "clx_cross_slow" => self.clx_cross_slow.map(|c| c.0).unwrap_or(0),
+            "fl1_req" => self.g4_flow[1].req_sent as u64,
+            "fl1_done" => self.g4_flow[1].done_seen as u64,
+            "fl1_complete" => self.g4_flow[1].complete as u64,
+            "bond_done0" => self.bond_done[0] as u64,
+            "bond_done1" => self.bond_done[1] as u64,
+            _ => panic!("test_get: unknown key {k}"),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn test_set(&mut self, k: &str, v: u64) {
+        match k {
+            "bcast_tx" => self.bcast_tx = v as u32,
+            "bcast_rx" => self.bcast_rx = v as u32,
+            "last_bcast" => self.last_bcast = v,
+            "t_phase2_done" => self.t_phase2_done = v,
+            "lanes_started" => self.lanes_started = v != 0,
+            "at_cmds" => self.at_cmds_rx_while_waiting = v as u32,
+            "sb_hi_sent" => self.sb_hi_sent = v != 0,
+            "train_from_cld" => self.train_from_cld = v != 0,
+            "rec_restarted" => self.rec_restarted = v != 0,
+            "resume_bond" => self.resume_bond = v != 0,
+            "resume_bond_dl" => self.resume_bond_dl = v,
+            "tl_pause_at" => self.tl_pause_at = v,
+            "tsn_prev_rx" => self.tsn_prev_rx = v,
+            "p3_at" => self.p3_at = if v == 0 { None } else { Some(v) },
+            "poll_due0" => self.poll_due[0] = if v == 0 { None } else { Some(v) },
+            "poll_due1" => self.poll_due[1] = if v == 0 { None } else { Some(v) },
+            "tsn_next" => self.tsn_next = v,
+            "ssc_t" => self.ssc_t = v,
+            "ssc_on_t" => self.ssc_on_t = v,
+            "g4_out0" => self.g4_out[0] = v as u8,
+            "g4_out1" => self.g4_out[1] = v as u8,
+            "g4_out2" => self.g4_out[2] = v as u8,
+            "g4_out3" => self.g4_out[3] = v as u8,
+            "was_bonding" => self.was_bonding = v != 0,
+            "bonded" => self.bonded = v != 0,
+            "t_bond" => self.t_bond = v,
+            "ssc" => self.ssc = v != 0,
+            "g4_lfps" => self.g4_lfps = v as u8,
+            "x0s_os" => self.x0s_os = if v == 0 { None } else { Some(v as u8 - 1) },
+            "x0s_os_from" => self.x0s_os_from = v,
+            "g4_lfps_t" => self.g4_lfps_t = v,
+            "g4_lfps_hold" => self.g4_lfps_hold = v,
+            "g4_rx_on_at" => self.g4_rx_on_at = if v == 0 { None } else { Some(v) },
+            "ntx" => self.ntx = v as usize,
+            "nrx" => self.nrx = v as usize,
+            "fl0_req" => self.g4_flow[0].req_sent = v != 0,
+            "fl0_done" => self.g4_flow[0].done_seen = v != 0,
+            "fl0_complete" => self.g4_flow[0].complete = v != 0,
+            "fl1_req" => self.g4_flow[1].req_sent = v != 0,
+            "fl1_done" => self.g4_flow[1].done_seen = v != 0,
+            "fl1_complete" => self.g4_flow[1].complete = v != 0,
+            _ => panic!("test_set: unknown key {k}"),
+        }
+    }
+
+    /// Queue an AT command of purpose 0 = ReadLc, 1 = PollTxffe(l), 2 = Gen4Write.
+    #[doc(hidden)]
+    pub fn test_send_at(&mut self, d: Vec<u8>, why: u8, l: u8) {
+        let p = match why {
+            0 => Purpose::ReadLc,
+            1 => Purpose::PollTxffe(l),
+            _ => Purpose::Gen4Write(0),
+        };
+        self.send_at(d, p);
+    }
+
+    #[doc(hidden)]
+    pub fn test_pump_at(&mut self) {
+        self.pump_at();
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_txn(&mut self, t: Txn) {
+        self.on_txn(t);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_lt(&mut self, lse: u8) {
+        self.on_lt(lse);
+    }
+
+    #[doc(hidden)]
+    pub fn test_after_reg_write(&mut self, data: &[u8]) {
+        self.after_reg_write(data, None);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_at_resp(&mut self, why: u8, l: u8, data: &[u8]) {
+        let p = match why {
+            0 => Purpose::ReadLc,
+            1 => Purpose::PollTxffe(l),
+            _ => Purpose::Gen4Write(0),
+        };
+        self.on_at_resp(p, data);
+    }
+
+    #[doc(hidden)]
+    pub fn test_finish_phase3(&mut self, peer: u32) {
+        self.finish_phase3(peer);
+    }
+
+    #[doc(hidden)]
+    pub fn test_step_init(&mut self) {
+        self.step_init(false);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_connect(&mut self) {
+        self.on_connect();
+    }
+
+    #[doc(hidden)]
+    pub fn test_lanes_en(&self) -> usize {
+        self.lanes_en()
+    }
+
+    #[doc(hidden)]
+    pub fn test_start_lanes(&mut self) {
+        self.start_lanes();
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_txffe_poll(&mut self, l: usize, data: &[u8]) {
+        self.on_txffe_poll(l, data);
+    }
+
+    #[doc(hidden)]
+    pub fn test_pump_polls(&mut self) {
+        self.pump_polls();
+    }
+
+    #[doc(hidden)]
+    pub fn test_g4_react(&mut self) {
+        self.g4_react();
+    }
+
+    #[doc(hidden)]
+    pub fn test_idle_bytes(&mut self, n: usize) -> Vec<u8> {
+        self.idle_bytes(n)
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_rx23(&mut self, l: usize, it: Rx23) {
+        self.on_rx23(l, it);
+    }
+
+    #[doc(hidden)]
+    pub fn test_enter_cl0_23(&mut self, l: usize) {
+        self.enter_cl0_23(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_eval4(&mut self) {
+        self.eval4();
+    }
+
+    #[doc(hidden)]
+    pub fn test_sub4_ind(&self) -> u8 {
+        self.sub4_ind()
+    }
+
+    #[doc(hidden)]
+    pub fn test_refill4(&mut self, l: usize) {
+        self.refill4(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_on_rx4(&mut self, l: usize, it: Rx4) {
+        self.on_rx4(l, it);
+    }
+
+    #[doc(hidden)]
+    pub fn test_refill23(&mut self, l: usize) {
+        self.refill23(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_handle_block(&mut self, syms: &[(u16, bool)]) {
+        self.handle_block(syms);
+    }
+
+    #[doc(hidden)]
+    pub fn test_set_sub4(&mut self, sub: u8) {
+        self.set_sub4(sub);
+    }
+
+    #[doc(hidden)]
+    pub fn test_step_lane23(&mut self, l: usize, w: Word) -> Word {
+        self.step_lane23(l, w)
+    }
+
+    #[doc(hidden)]
+    pub fn test_g4_lfps_step(&mut self, w: Word) -> Word {
+        self.g4_lfps_step(w)
+    }
+
+    #[doc(hidden)]
+    pub fn test_g4_to_cl0(&mut self, l: usize) {
+        self.g4_to_cl0(l);
+    }
+
+    #[doc(hidden)]
+    pub fn test_step_lane4(&mut self, l: usize, w: Word) -> Word {
+        self.step_lane4(l, w)
+    }
+
+    #[doc(hidden)]
+    pub fn test_eval23(&mut self, l: usize) {
+        self.eval23(l);
     }
 }

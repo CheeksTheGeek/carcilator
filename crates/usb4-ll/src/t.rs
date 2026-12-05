@@ -64,6 +64,9 @@ pub const T_SYMBOL_LOCK_MAX: u64 = 1 * US;
 // ---- low power (Table 4-73) --------------------------------------------------------------------------------------------------------------------------------
 pub const T_CLX_IDLE_RX_MIN: u64 = 130 * NS;
 pub const T_CLX_RETRY_MIN: u64 = 1500 * NS;
+/// A Port that rejects a crossing request decides that the partner's request has ended after this long without one (defined here: more than four RS-FEC blocks; the specification says
+/// "for as long as it receives" the request).
+pub const T_CLX_CROSS_QUIET: u64 = 700 * NS;
 pub const T_CLX_REQUEST_MAX_HOST: u64 = 14 * US;
 pub const T_CLX_REQUEST_MAX_DEVICE: u64 = 2 * US;
 pub const T_CLX_RESPONSE_MAX: u64 = 800 * NS;

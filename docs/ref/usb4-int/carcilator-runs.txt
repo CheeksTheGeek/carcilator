@@ -1,0 +1,28 @@
+# usb4-int final gate runs (Carcilator, tools/usb4-int/run_all.sh): every line is a run and its outcome
+# (summaries copied from the run directories; the first long4 build of the full pass failed with "Text file busy", a leftover simulation of the previous sweep was still running its binary,
+#  and long4 was rebuilt and rerun alone, see the last block)
+
+long3  -> expect PASS: match
+long3 +U4I_TFAULT=1 -> expect FAIL:U4-X1: match
+long3 +U4I_TFAULT=5 -> expect FAIL:U4-U2: match
+long3 +U4I_TFAULT=6 -> expect FAIL:U4-U3: match
+long3 +U4I_TFAULT=9 -> expect FAIL:U4-G2: match
+BUILD FAILED long4 (see /mnt/bulk/carc-scratch-models/usb4int/out-int/long4.build.log)
+short3  -> expect PASS: match
+short3 +U4I_TFAULT=1 -> expect FAIL:U4-X1: match
+long4 +U4I_SEED=8 +U4I_QUIET -> expect PASS: match
+short4  -> expect PASS: match
+clx3  -> expect PASS: match
+long4 +U4I_SEED=9 +U4I_QUIET -> expect PASS: match
+clx4  -> expect PASS: match
+idom  -> expect PASS: match
+idom +U4I_RFAULT=2 -> expect FAIL:U4-S2: match
+hrr  -> expect PASS: match
+hrr +U4I_NFAULT=7 -> expect FAIL:U4-I10: match
+post  -> expect PASS: match
+long4 +U4I_SEED=10 +U4I_QUIET -> expect PASS: match
+post +U4I_RFAULT=1 -> expect FAIL:U4-T10: match
+runs matching their expectation: 19, not: 2
+# long4 rebuilt and rerun alone
+long4  -> expect PASS: match
+runs matching their expectation: 1, not: 0

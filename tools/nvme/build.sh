@@ -3,7 +3,7 @@
 # Build one nvme testbench with Carcilator: the xdma AXI Bridge shell (tools/xdma/gen_shell.py, built from
 # tools/nvme/samples/nvme_bridge.json) with `nvme_carc::Shell` as its foreign module, the AXI adapters (rtl/nvme_ref/axi_adapt.sv) and
 # one NVMe user design: the Rust controller model (USER=model) or the SV reference controller (USER=ref, rtl/nvme_ref/nvme_ref.sv).
-# Usage: tools/nvme/build.sh <name> <out dir> [--user model|ref] [--msix] [--param NAME=VALUE ...] [-- extra carcilator args]
+# Usage: tools/nvme/build.sh <name> <out dir> [--user model|ref] [--msix] [--cmb] [--param NAME=VALUE ...] [-- extra carcilator args]
 #   --msix: the bridge advertises an MSI-X capability (table / PBA in BAR 0) and the model keeps the table and sends the messages itself
 # Run:   <out dir>/obj/Vtb +PCIE4_HOST=nvme_drv +PCIE4_CHECK [+NVME_FAULT=.. +NVME_MFAULT=.. +NVME_SEED=n +NVME_IRQ +NVME_SCEN=min +NVME_MSIX (with --msix)]
 # Env: NVME_TARGET_ROOT (parent of the Carcilator target dirs, default /mnt/bulk/carc-target; the dir is nvme-<name>), CARC, CARC_SRC, CPUS, TMPDIR.
@@ -17,6 +17,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --user) USER=$2; shift 2 ;;
     --param) TBX+=(--param "$2"); shift 2 ;;
+    --cmb) SAMPLE=nvme_bridge_cmb.json; TBX+=(--param CMB_KIB=64 --param PMR_KIB=64); shift ;;
     --msix) SAMPLE=nvme_bridge_msix.json; TBX+=(--msix); shift ;;
     --) shift; break ;;
     *) echo "unknown option $1"; exit 2 ;;

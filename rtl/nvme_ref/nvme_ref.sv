@@ -12,12 +12,14 @@
 // Request, queues beyond one pair, non-contiguous queues, interrupt coalescing, MSI-X, memory pages other than 4 KiB.
 module nvme_ref (
   input  wire         clk, input wire rstn,
-  input  wire         rb_req, input wire rb_we, input wire [15:0] rb_addr, input wire [31:0] rb_wdata, input wire [3:0] rb_be,
+  input  wire         rb_req, input wire rb_we, input wire [23:0] rb_addr, input wire [31:0] rb_wdata, input wire [3:0] rb_be,
   output reg          rb_ack, output reg [31:0] rb_rdata,
   output reg          dm_req, output reg dm_we, output reg [31:0] dm_addr, output reg [127:0] dm_wdata, output reg [15:0] dm_be,
   input  wire         dm_ack, input wire [127:0] dm_rdata,
   output reg          irq, input wire irq_ack
 );
+  // the register bus is 24 bits (BAR 0 up to 1 MiB, BAR 2 at 0x10_0000); this subset decodes the first 64 KiB of BAR 0 only
+  wire [15:0] ra = (rb_addr[23:16] == 8'd0) ? rb_addr[15:0] : 16'hffff;
   // status as {SCT[2:0], SC[7:0]}
   localparam [10:0] ST_OK = 11'h000, ST_INV_OPC = 11'h001, ST_INV_FIELD = 11'h002, ST_SEQ_ERR = 11'h00c, ST_INV_NS = 11'h00b,
                     ST_PRP_OFF = 11'h013, ST_LBA_RANGE = 11'h080,
@@ -220,7 +222,7 @@ module nvme_ref (
       end else if (rb_req) begin
         rb_busy <= 1; rb_ack <= 1;
         if (!rb_we) begin
-          case ({rb_addr[15:2], 2'b00})
+          case ({ra[15:2], 2'b00})
             16'h0000: rb_rdata <= cap_lo;
             16'h0004: rb_rdata <= cap_hi;
             16'h0008: rb_rdata <= 32'h0002_0100;
@@ -235,7 +237,7 @@ module nvme_ref (
             default: rb_rdata <= 32'd0;
           endcase
         end else begin
-          case ({rb_addr[15:2], 2'b00})
+          case ({ra[15:2], 2'b00})
             16'h000c: intms <= intms | rb_wdata;
             16'h0010: intms <= intms & ~rb_wdata;
             16'h0014: begin
@@ -260,7 +262,7 @@ module nvme_ref (
             16'h0034: acq[63:32] <= rb_wdata;
             default: begin
               // doorbells at 1000h + n * 8: SQ0 tail 1000h, CQ0 head 1008h, SQ1 tail 1010h, CQ1 head 1018h
-              case (rb_addr)
+              case (ra)
                 16'h1000: if (sq_on[0] && rb_wdata[15:0] < sq_size[0]) sq_tail[0] <= rb_wdata[15:0];
                 16'h1008: if (cq_on[0] && rb_wdata[15:0] < cq_size[0]) cq_head[0] <= rb_wdata[15:0];
                 16'h1010: if (sq_on[1] && rb_wdata[15:0] < sq_size[1]) sq_tail[1] <= rb_wdata[15:0];

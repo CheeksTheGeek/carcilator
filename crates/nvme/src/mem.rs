@@ -95,6 +95,10 @@ pub trait HostIf {
     fn take_irqs(&mut self) -> Vec<u16> {
         Vec::new()
     }
+    /// Bring host-visible memory at `addr` up to date before `mread` (memory in the controller's CMB is read through its BAR).
+    async fn sync_in(&mut self, _addr: u64, _len: usize) {}
+    /// The driver enabled the CMB: controller address `cba` is BAR offset `bar_off` for `size` bytes (host accesses go through the BAR).
+    fn cmb_window(&mut self, _cba: u64, _bar_off: u64, _size: u64) {}
     /// The scenario marks the commands it submits next as deliberately invalid (on) or not (off): the checker then expects the status the
     /// specification names instead of reporting a driver rule violation.
     fn negative(&mut self, _on: bool) {}

@@ -18,8 +18,11 @@
  "pf0_bar0_size": "64",
  "pf0_bar0_scale": "Kilobytes",
  "pciebar2axibar_0": "0x0000000000000000",
- "axibar_num": "1",
+ "axibar_num": "2",
  "axibar_0": "0x0000000040000000",
  "axibar_highaddr_0": "0x000000004FFFFFFF",
- "axibar2pciebar_0": "0x0000000000000000"
+ "axibar2pciebar_0": "0x0000000000000000",
+ "axibar_1": "0x00000000FEE00000",
+ "axibar_highaddr_1": "0x00000000FEE0FFFF",
+ "axibar2pciebar_1": "0x00000000FEE00000"
 }

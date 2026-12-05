@@ -73,6 +73,9 @@ pub enum DrvFault {
     MsixLateProgram,
     QueueListEntryOffset,
     QueueListShort,
+    PmrAccessEarly,
+    CmbCqUnsupported,
+    CmbListInHostQueue,
 }
 
 impl DrvFault {
@@ -137,6 +140,9 @@ impl DrvFault {
         DrvFault::MsixLateProgram,
         DrvFault::QueueListEntryOffset,
         DrvFault::QueueListShort,
+        DrvFault::PmrAccessEarly,
+        DrvFault::CmbCqUnsupported,
+        DrvFault::CmbListInHostQueue,
     ];
     pub fn parse(s: &str) -> Option<DrvFault> {
         if s == "None" {
@@ -182,6 +188,8 @@ pub struct Stats {
     pub features: u64,
     pub msix_masks: u64,
     pub nc_queues: u64,
+    pub cmb_cmds: u64,
+    pub pmr_checks: u64,
 }
 
 struct Q {
@@ -234,6 +242,9 @@ pub struct NvmeDriver<H: HostIf> {
     pub vectors: u16,
     /// The controller keeps the MSI-X Table in BAR 0: the driver programs it (message address / data per vector).
     pub msix_table: bool,
+    /// The enabled CMB: (controller base address, size in bytes, next free offset) and CMBSZ.
+    pub cmb: Option<(u64, u64, u64)>,
+    pub cmbsz: u32,
     rng: u64,
     last_bucket: Option<(usize, usize)>,
     pub exp: ops::Expect,
@@ -275,6 +286,8 @@ impl<H: HostIf> NvmeDriver<H> {
             minimal: false,
             vectors: 4,
             msix_table: false,
+            cmb: None,
+            cmbsz: 0,
             rng: 1,
             last_bucket: None,
             exp: ops::Expect::default(),
@@ -521,6 +534,7 @@ impl<H: HostIf> NvmeDriver<H> {
                 let q = &self.qs[qi];
                 (q_addr(q.cq_base, &q.cq_pages, self.page, q.cq_head as u64, 16), q.phase, q.cq_size, q.cq_head)
             };
+            self.h.sync_in(addr, 16).await;
             let raw = self.h.mread(addr, 16);
             let e = Cqe::from_bytes(&raw);
             if e.phase != phase {

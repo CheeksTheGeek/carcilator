@@ -171,6 +171,9 @@ impl Foreign for NvmeUser {
             intr: if msix { IntrMode::Msix } else { IntrMode::Msi },
             nvec: if msix { init.param_int("NVEC").unwrap_or(4) as u16 } else { 1 },
             msix_table: msix,
+            cmb_kib: init.param_int("CMB_KIB").unwrap_or(0) as u32,
+            cmb_flags: init.param_int("CMB_FLAGS").unwrap_or(31) as u32,
+            pmr_kib: init.param_int("PMR_KIB").unwrap_or(0) as u32,
             ..d
         };
         let mut ctrl = Ctrl::new(cfg);

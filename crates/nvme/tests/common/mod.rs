@@ -20,11 +20,13 @@ pub fn run_cfg(cfg: NvmeCfg, df: DrvFault, mf: ModelFault, o: Opts) -> Run {
     let msix = cfg.intr == IntrMode::Msix;
     let vectors = cfg.nvec;
     let table = cfg.msix_table;
+    let pmr_bytes = cfg.pmr_kib as u64 * 1024;
     let sim = Sim::new(cfg);
     sim.fault(mf);
     let chk = Rc::new(RefCell::new(Checker::new()));
     chk.borrow_mut().msix = msix;
     chk.borrow_mut().msix_table = table;
+    chk.borrow_mut().pmr_bytes = pmr_bytes;
     chk.borrow_mut().vectors = vectors;
     let mut d = NvmeDriver::new(Traced::new(sim, chk.clone()), 0x10_0000);
     d.fault = df;

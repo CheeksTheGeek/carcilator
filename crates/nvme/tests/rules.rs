@@ -6,12 +6,29 @@ use common::*;
 use nvme::checker::Rule;
 use nvme::driver::DrvFault;
 use nvme::model::{IntrMode, ModelFault, NvmeCfg};
+use nvme::regs::CMB_ALL;
 use nvme::scenario::Opts;
 
 /// The configuration a defect is exercised in (the aggregation test needs MSI-X vectors; the mask test needs MSI).
 pub fn setup(df: DrvFault, mf: ModelFault) -> (NvmeCfg, Opts) {
     if matches!(mf, ModelFault::MsixMaskIgnored | ModelFault::MsixPbaNotSet | ModelFault::MsixUnmaskLost) || df == DrvFault::MsixLateProgram {
         return (NvmeCfg { msix_table: true, ..NvmeCfg::default() }, Opts { msix_table: true, ..Opts::default() });
+    }
+    if matches!(df, DrvFault::PmrAccessEarly | DrvFault::CmbCqUnsupported | DrvFault::CmbListInHostQueue)
+        || matches!(
+            mf,
+            ModelFault::CmbSzBeforeCre
+                | ModelFault::CmbBarShift
+                | ModelFault::CbaiNotSet
+                | ModelFault::CmbListAccepted
+                | ModelFault::CmbIgnoresCmse
+                | ModelFault::PmrLostOnReset
+                | ModelFault::PmrPowerLoss
+                | ModelFault::PmrReadyLate
+        )
+    {
+        let flags = if df == DrvFault::CmbCqUnsupported { CMB_ALL & !2 } else { CMB_ALL };
+        return (NvmeCfg { cmb_kib: 64, cmb_flags: flags, pmr_kib: 64, ..NvmeCfg::default() }, Opts { cmb: true, pmr: true, ..Opts::default() });
     }
     if matches!(df, DrvFault::QueueListEntryOffset | DrvFault::QueueListShort) || mf == ModelFault::QueueListIgnored {
         return (NvmeCfg { cqr: false, mqes: 511, ..NvmeCfg::default() }, Opts { noncontig: true, ..Opts::default() });
@@ -61,6 +78,18 @@ fn a_correct_session_raises_nothing_with_non_contiguous_queues() {
         assert!(r.res.is_ok(), "{}", dump(&r));
         assert_eq!(r.rules, vec![]);
         assert_eq!(r.res.unwrap().nc_queues, 1);
+    }
+}
+
+#[test]
+fn a_correct_session_raises_nothing_with_cmb_and_pmr() {
+    for irq in [false, true] {
+        let o = Opts { irq, cmb: true, pmr: true, ..opts(6) };
+        let r = run_cfg(NvmeCfg { cmb_kib: 64, pmr_kib: 64, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{}", dump(&r));
+        assert_eq!(r.rules, vec![]);
+        let st = r.res.unwrap();
+        assert!(st.cmb_cmds >= 6 && st.pmr_checks >= 5, "{st:?}");
     }
 }
 
@@ -153,6 +182,18 @@ pub fn fault_for(r: Rule) -> (DrvFault, ModelFault) {
         Rule::MsixProgrammed => (D::MsixLateProgram, M::None),
         Rule::QueueListEntry => (D::QueueListEntryOffset, M::None),
         Rule::QueueListLength => (D::QueueListShort, M::None),
+        Rule::PmrAccessReady => (D::PmrAccessEarly, M::None),
+        Rule::CmbQueueSupport => (D::CmbCqUnsupported, M::None),
+        Rule::CmbListLocation => (D::CmbListInHostQueue, M::None),
+        Rule::PmrReadback => (D::None, M::PmrLostOnReset),
+        Rule::PmrReady => (D::None, M::PmrReadyLate),
+        Rule::CmbRegisters => (D::None, M::CmbSzBeforeCre),
+        Rule::CmbReadback => (D::None, M::CmbBarShift),
+        Rule::CmbBaseInvalid => (D::None, M::CbaiNotSet),
+        Rule::CntrlType => (D::None, M::CntrlTypeNotReported),
+        Rule::IdentifyIndependent => (D::None, M::IndependentReserved),
+        Rule::SupportedLists => (D::None, M::LogSupportMissing),
+        Rule::CrtoDefined => (D::None, M::CrtoZero),
         Rule::ReadData => (D::None, M::ReadWrongData),
         Rule::CompareResult => (D::None, M::CompareWrong),
         Rule::RangeAccept => (D::None, M::RangeOffByOne),

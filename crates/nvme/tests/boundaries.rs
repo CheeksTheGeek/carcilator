@@ -529,3 +529,166 @@ fn the_message_address_must_be_programmed_before_the_queue_is_created() {
         assert_eq!(h.rules(), want.into_iter().collect::<Vec<_>>(), "vector {iv}");
     }
 }
+
+// ---- Controller Memory Buffer and Persistent Memory Region (NVME-R14, Q13, P13, V16 .. V20) ----------------------------------
+
+const CBA: u64 = 0x6000_0000;
+
+fn ids(c: &Checker) -> Vec<&'static str> {
+    c.rules().iter().map(|r| r.id()).collect()
+}
+
+/// A checker that read PMRCAP (PMRTO = 1) and CMBSZ (64 KiB, flags `flags`) and enabled the CMB at `CBA`.
+fn cmb_checker(flags: u32) -> Checker {
+    let mut c = Checker::new();
+    cmb_on(&mut c, flags);
+    c
+}
+
+fn cmb_on(c: &mut Checker, flags: u32) {
+    c.pmr_bytes = 64 * 1024;
+    c.wr(CMBMSC + 4, 0);
+    c.wr(CMBMSC, CBA as u32 | 1);
+    c.rd(CMBLOC, (CMB_OFST as u32 / 4096) << 12);
+    c.rd(CMBSZ, 16 << 12 | flags);
+    c.wr(CMBMSC, CBA as u32 | 3);
+}
+
+#[test]
+fn cmbloc_and_cmbsz_read_zero_until_cre_is_set() {
+    for (v, cre, bad) in [(0u32, false, false), (1, false, true), (16 << 12, true, false)] {
+        let mut c = Checker::new();
+        if cre {
+            c.wr(CMBMSC, 1);
+        }
+        c.rd(CMBSZ, v);
+        assert_eq!(ids(&c).contains(&"NVME-V18"), bad, "CMBSZ {v:#x} CRE {cre}");
+    }
+}
+
+#[test]
+fn the_base_address_is_invalid_only_when_the_ranges_overlap() {
+    // CMB 64 KiB at CBA; the PMR (64 KiB) directly above is valid, one 4 KiB unit lower overlaps
+    for (pmr, invalid) in [(CBA + 0x1_0000, false), (CBA + 0x1_0000 - 0x1000, true), (CBA - 0x1_0000, false), (CBA - 0x1_0000 + 0x1000, true)] {
+        let mut c = cmb_checker(0x1f);
+        c.wr(PMRMSCU, (pmr >> 32) as u32);
+        c.wr(PMRMSCL, pmr as u32 | 2);
+        c.rd(0x58, u32::from(invalid));
+        assert_eq!(ids(&c), Vec::<&str>::new(), "PMR at {pmr:#x}: CBAI {invalid}");
+        c.rd(0x58, u32::from(!invalid));
+        assert_eq!(ids(&c), vec!["NVME-V20"], "PMR at {pmr:#x}: CBAI {}", !invalid);
+    }
+}
+
+#[test]
+fn the_cmb_scratch_area_reads_back_what_was_written() {
+    for (v, bad) in [(0xc0de_0001u32, false), (0xc0de_0002, true)] {
+        let mut c = cmb_checker(0x1f);
+        c.wr(CMB_OFST + 8, 0xc0de_0001);
+        c.rd(CMB_OFST + 8, v);
+        assert_eq!(ids(&c).contains(&"NVME-V19"), bad);
+    }
+    // the last dword of the CMB is inside the window; the dword after it is not
+    let mut c = cmb_checker(0x1f);
+    c.wr(CMB_OFST + 0x1_0000 - 4, 7);
+    c.rd(CMB_OFST + 0x1_0000 - 4, 8);
+    assert_eq!(ids(&c), vec!["NVME-V19"]);
+    let mut c = cmb_checker(0x1f);
+    c.wr(CMB_OFST + 0x1_0000, 7);
+    c.rd(CMB_OFST + 0x1_0000, 8);
+    assert!(!ids(&c).contains(&"NVME-V19"));
+}
+
+/// A checker that enabled the PMR at clock `t_en` and read NRDY = 0 (ready) when `ready_at` is `Some`.
+fn pmr_checker(t_en: u64) -> Checker {
+    let mut c = Checker::new();
+    c.pmr_bytes = 64 * 1024;
+    c.rd(PMRCAP, 1 << 16);
+    at(&mut c, t_en);
+    c.wr(PMRCTL, 1);
+    c
+}
+
+#[test]
+fn nrdy_may_stay_set_for_pmrto_units_plus_the_slack() {
+    // PMRTO = 1 unit of 2048 clocks + 64 clocks of slack (defined here); the report is stamped with the clock of the read
+    for (dt, bad) in [(2048 + 64u64, false), (2048 + 65, true)] {
+        let mut c = pmr_checker(1000);
+        at(&mut c, 1000 + dt);
+        c.rd(PMRSTS, 1 << 8);
+        assert_eq!(ids(&c).contains(&"NVME-V17"), bad, "NRDY read {dt} clocks after EN");
+        if bad {
+            assert_eq!(c.viol[0].t, (1000 + dt) * c.ps_per_clock);
+        }
+    }
+}
+
+#[test]
+fn pmr_memory_is_accessed_only_when_enabled_and_ready() {
+    let mut c = Checker::new();
+    c.pmr_bytes = 64 * 1024;
+    c.wr(BAR2_BASE, 1);
+    assert_eq!(ids(&c), vec!["NVME-R14"]);
+    let mut c = pmr_checker(0);
+    c.wr(BAR2_BASE, 1);
+    assert_eq!(ids(&c), vec!["NVME-R14"], "NRDY not read yet");
+    let mut c = pmr_checker(0);
+    c.rd(PMRSTS, 0);
+    c.wr(BAR2_BASE + 64 * 1024 - 4, 1);
+    assert_eq!(ids(&c), Vec::<&str>::new(), "last dword of the PMR");
+    c.wr(BAR2_BASE + 64 * 1024, 1);
+    assert!(!ids(&c).contains(&"NVME-R14"), "the dword after the PMR is no PMR access");
+    c.wr(PMRCTL, 0);
+    c.wr(BAR2_BASE, 1);
+    assert!(ids(&c).contains(&"NVME-R14"), "after PMRCTL.EN is cleared");
+}
+
+#[test]
+fn a_pmr_read_returns_the_last_write() {
+    for (v, bad) in [(5u32, false), (6, true)] {
+        let mut c = pmr_checker(0);
+        c.rd(PMRSTS, 0);
+        c.wr(BAR2_BASE + 0x40, 5);
+        c.rd(BAR2_BASE + 0x40, v);
+        assert_eq!(ids(&c).contains(&"NVME-V16"), bad);
+    }
+}
+
+fn cmb_queue(flags: u32, prp1: u64) -> Vec<&'static str> {
+    // Create I/O Completion Queue 1 with its memory at `prp1`
+    let mut h = H::new();
+    cmb_on(&mut h.c, flags);
+    h.identify_ctrl(3, 3, 0x0d);
+    h.identify_ns(2048, 9);
+    h.num_queues(4);
+    let mut s = Sqe::new(aop::CREATE_IOCQ, 0, 0);
+    s.prp1 = prp1;
+    s.cdw10 = 1 | 15 << 16;
+    s.cdw11 = 1 | 1 << 1 | 1 << 16;
+    let cid = h.submit(s);
+    h.complete(cid, Status::SUCCESS, 0);
+    h.rules()
+}
+
+#[test]
+fn a_queue_in_the_cmb_needs_its_support_flag() {
+    // CQS is bit 1 of CMBSZ: the first byte of the CMB is inside, the byte after the CMB is not
+    for (flags, prp1, bad) in [(0x1fu32, CBA, false), (0x1d, CBA, true), (0x1d, CBA + 0x1_0000, false), (0x1d, CBA + 0x1_0000 - 0x1000, true)] {
+        let r = cmb_queue(flags, prp1);
+        assert_eq!(r.contains(&"NVME-Q13"), bad, "flags {flags:#x} PRP1 {prp1:#x}: {r:?}");
+    }
+}
+
+#[test]
+fn a_prp_list_in_the_cmb_is_not_for_a_host_queue() {
+    // a three-page Read of a host queue: PRP2 is the list pointer; inside the CMB it is NVME-P13, one byte outside it is not
+    for (prp2, bad) in [(CBA + 0x1_0000 - 8, true), (CBA, true), (CBA + 0x1_0000, false), (CBA - 8, false)] {
+        let mut h = H::with_io(3, 0x0d, 2048);
+        cmb_on(&mut h.c, 0x1f);
+        let mut s = rw(nop::READ, 0, 24);
+        s.prp1 = BUF;
+        s.prp2 = prp2;
+        h.io(s);
+        assert_eq!(h.rules().contains(&"NVME-P13"), bad, "PRP2 {prp2:#x}: {:?}", h.rules());
+    }
+}

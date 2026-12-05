@@ -22,6 +22,7 @@ impl Ctrl {
         b[77] = self.cfg.mdts;
         b[80..84].copy_from_slice(&0x0002_0100u32.to_le_bytes()); // VER 2.1.0
         b[256..258].copy_from_slice(&0x0002u16.to_le_bytes()); // OACS: Format NVM
+        b[111] = if self.fault == ModelFault::CntrlTypeNotReported { 0 } else { 1 }; // CNTRLTYPE: I/O controller
         b[258] = 3; // ACL (0's based: four Abort commands)
         b[259] = 3; // AERL (0's based: four outstanding AERs)
         b[260] = 0x02; // FRMW: one firmware slot
@@ -114,6 +115,16 @@ impl Ctrl {
                     if cns == 0x11 { c.identify_ns(nsid) } else { vec![0u8; 4096] }
                 }
                 0x06 if csi == 0 => vec![0u8; 4096],
+                0x08 => {
+                    if nsid == 0 || nsid > c.cfg.nn && nsid != 0xffff_ffff || c.fault == ModelFault::IndependentRejected {
+                        return Status::INVALID_NS_OR_FORMAT;
+                    }
+                    let mut b = vec![0u8; 4096];
+                    if c.fault == ModelFault::IndependentReserved {
+                        b[0] |= 0x04;
+                    }
+                    b
+                }
                 0x07 if csi == 0 => {
                     if nsid >= 0xffff_fffe {
                         return Status::INVALID_FIELD;
@@ -156,6 +167,52 @@ impl Ctrl {
                     v[80..88].copy_from_slice(&c.writes.to_le_bytes());
                     v[112..120].copy_from_slice(&1u64.to_le_bytes()); // power cycles
                     v[176..184].copy_from_slice(&c.err_count.to_le_bytes());
+                    v
+                }
+                lid::SUPPORTED => {
+                    // 1024 dwords, one per log page identifier: bit 0 = supported (Figure 211)
+                    let mut v = vec![0u8; 4096];
+                    for l in [lid::SUPPORTED, lid::ERROR, lid::SMART, lid::FW_SLOT, lid::CHANGED_NS, lid::CMD_EFFECTS, lid::FEAT_EFFECTS] {
+                        if !(c.fault == ModelFault::LogSupportMissing && l == lid::CMD_EFFECTS) {
+                            v[4 * l as usize] = 1;
+                        }
+                    }
+                    v
+                }
+                lid::CHANGED_NS if c.fault != ModelFault::ChangedNsRejected => {
+                    let mut v = vec![0u8; 4096];
+                    v[0..4].copy_from_slice(&1u32.to_le_bytes()); // namespace 1 changed
+                    v
+                }
+                lid::CMD_EFFECTS => {
+                    // 1024 dwords of Admin commands then 1024 of I/O commands (NVM command set): CSUPP bit 0, LBCC bit 1
+                    let mut v = vec![0u8; 4096];
+                    let mut set = |base: usize, opc: usize, effects: u32| v[4 * (base + opc)..4 * (base + opc) + 4].copy_from_slice(&(1 | effects).to_le_bytes());
+                    for opc in [0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0c] {
+                        set(0, opc, 0);
+                    }
+                    set(0, 0x80, 2);
+                    if c.fault != ModelFault::CmdEffectsMissing {
+                        set(256, 0x00, 0);
+                    }
+                    set(256, 0x01, 2);
+                    set(256, 0x02, 0);
+                    set(256, 0x05, 0);
+                    set(256, 0x08, 2);
+                    set(256, 0x09, 2);
+                    if c.fault == ModelFault::CmdEffectsDirty {
+                        // an unsupported command (Admin 0x7c, Doorbell Buffer Config) with a field set
+                        v[4 * 0x7c + 2] = 1;
+                    }
+                    v
+                }
+                lid::FEAT_EFFECTS => {
+                    let mut v = vec![0u8; 4096];
+                    for f in [1usize, 2, 4, 5, 6, 7, 8, 9, 0x0a, 0x0b] {
+                        if !(c.fault == ModelFault::FeatEffectsMissing && f == 7) {
+                            v[4 * f] = 1;
+                        }
+                    }
                     v
                 }
                 lid::FW_SLOT => {

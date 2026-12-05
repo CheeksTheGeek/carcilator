@@ -87,6 +87,9 @@ impl Rule {
             D::MsixLateProgram => Rule::MsixProgrammed,
             D::QueueListEntryOffset => Rule::QueueListEntry,
             D::QueueListShort => Rule::QueueListLength,
+            D::PmrAccessEarly => Rule::PmrAccessReady,
+            D::CmbCqUnsupported => Rule::CmbQueueSupport,
+            D::CmbListInHostQueue => Rule::CmbListLocation,
         })
     }
 
@@ -123,6 +126,18 @@ impl Rule {
             M::MsixPbaNotSet => Rule::MsixPending,
             M::MsixUnmaskLost => Rule::MsixUnmask,
             M::QueueListIgnored => Rule::CqeCid,
+            M::CmbSzBeforeCre => Rule::CmbRegisters,
+            M::CmbBarShift => Rule::CmbReadback,
+            M::CbaiNotSet => Rule::CmbBaseInvalid,
+            M::CmbListAccepted => Rule::StatusForInvalid,
+            M::CmbIgnoresCmse => Rule::ReadData,
+            M::PmrLostOnReset | M::PmrPowerLoss => Rule::PmrReadback,
+            M::PmrReadyLate => Rule::PmrReady,
+            M::CntrlTypeNotReported => Rule::CntrlType,
+            M::IndependentReserved => Rule::IdentifyIndependent,
+            M::IndependentRejected | M::ChangedNsRejected => Rule::StatusForInvalid,
+            M::LogSupportMissing | M::CmdEffectsMissing | M::FeatEffectsMissing | M::CmdEffectsDirty => Rule::SupportedLists,
+            M::CrtoZero => Rule::CrtoDefined,
         })
     }
 }
@@ -217,6 +232,8 @@ enum Pending {
     Identify { cns: u8 },
     ReadData { exp: Vec<u8>, segs: Vec<Seg>, done: u64 },
     Smart { hrc: u64, hwc: u64 },
+    /// A log page whose entries list what the controller supports (00h, 05h, 12h).
+    Lists { lid: u8 },
 }
 
 #[derive(Default, Clone, Debug)]
@@ -287,6 +304,20 @@ pub struct Checker {
     mx_irq: std::collections::HashSet<u16>,
     mx_unmask_at: HashMap<u16, u64>,
     mx_reported: std::collections::HashSet<u16>,
+    /// Controller Memory Buffer / Persistent Memory Region as the checker sees them: CMBMSC, PMRMSC, the CMBSZ / CMBLOC values read,
+    /// PMRCTL.EN and the last NRDY read, the clock PMRCTL.EN was set at, and the dwords the host wrote to the CMB scratch area / PMR.
+    /// `pmr_bytes` is the BAR 2 size (set by whoever builds the checker).
+    pub pmr_bytes: u64,
+    cmbmsc: u64,
+    pmrmsc: u64,
+    cmbsz: u32,
+    cmbloc: u32,
+    pmr_en: bool,
+    pmr_nrdy: Option<bool>,
+    pmr_en_at: Option<u64>,
+    pmrto: u8,
+    cmb_sh: BTreeMap<u64, u32>,
+    pmr_sh: BTreeMap<u64, u32>,
     // negative mode
     neg: bool,
     pub expectations_checked: u64,
@@ -376,6 +407,17 @@ impl Checker {
             mx_irq: std::collections::HashSet::new(),
             mx_unmask_at: HashMap::new(),
             mx_reported: std::collections::HashSet::new(),
+            pmr_bytes: 0,
+            cmbmsc: 0,
+            pmrmsc: 0,
+            cmbsz: 0,
+            cmbloc: 0,
+            pmr_en: false,
+            pmr_nrdy: None,
+            pmr_en_at: None,
+            pmrto: 0,
+            cmb_sh: BTreeMap::new(),
+            pmr_sh: BTreeMap::new(),
             coal: 0,
             neg: false,
             expectations_checked: 0,
@@ -444,6 +486,61 @@ impl Checker {
 
     pub fn rd(&mut self, off: u64, v: u32) {
         match off {
+            CMBLOC | CMBSZ => {
+                if off == CMBLOC {
+                    self.cmbloc = v;
+                } else {
+                    self.cmbsz = v;
+                }
+                if self.cmbmsc & 1 == 0 && v != 0 {
+                    self.v(Rule::CmbRegisters, format!("{} reads {v:#x} while CMBMSC.CRE is 0", if off == CMBLOC { "CMBLOC" } else { "CMBSZ" }));
+                }
+            }
+            0x58 => {
+                let want = self.cmbmsc & 3 == 3 && self.cmb_base_invalid();
+                if (v & 1 != 0) != want {
+                    self.v(Rule::CmbBaseInvalid, format!("CMBSTS.CBAI reads {} with CMBMSC {:#x}, PMRMSC {:#x}", v & 1, self.cmbmsc, self.pmrmsc));
+                }
+            }
+            CRTO => {
+                if let Some(c) = self.cap {
+                    if c.crms & 1 != 0 && v & 0xffff == 0 {
+                        self.v(Rule::CrtoDefined, format!("CRTO {v:#x}: CRWMT is 0 although CAP.CRMS.CRWMS is set"));
+                    }
+                    if c.crms & 2 == 0 && v >> 16 != 0 {
+                        self.v(Rule::CrtoDefined, format!("CRTO {v:#x}: CRIMT is nonzero although CAP.CRMS.CRIMS is clear"));
+                    }
+                }
+            }
+            PMRCAP => self.pmrto = (v >> 16) as u8,
+            PMRSTS => {
+                let nrdy = v >> 8 & 1 != 0;
+                self.pmr_nrdy = Some(nrdy);
+                if let Some(at) = self.pmr_en_at {
+                    let limit = self.pmrto as i64 * PMR_TO_UNIT_CLKS as i64 + lim("pmr_slack", 64);
+                    if !nrdy {
+                        self.pmr_en_at = None;
+                    } else if self.now as i64 - at as i64 > limit {
+                        self.pmr_en_at = None;
+                        self.v(Rule::PmrReady, format!("PMRSTS.NRDY still 1 {} clocks after PMRCTL.EN was set (limit {limit})", self.now - at));
+                    }
+                }
+            }
+            o if self.cmb_win(o) => {
+                if let Some(&w) = self.cmb_sh.get(&o) {
+                    if w != v {
+                        self.v(Rule::CmbReadback, format!("CMB offset {:#x} reads {v:#x}, the host wrote {w:#x}", o - CMB_OFST));
+                    }
+                }
+            }
+            o if self.pmr_win(o) => {
+                self.pmr_access(o);
+                if let Some(&w) = self.pmr_sh.get(&o) {
+                    if w != v && self.pmr_ready() {
+                        self.v(Rule::PmrReadback, format!("PMR offset {:#x} reads {v:#x}, the host wrote {w:#x}", o - BAR2_BASE));
+                    }
+                }
+            }
             o if self.msix_table && (MSIX_PBA..MSIX_PBA + 8 * (self.vectors as u64).div_ceil(64)).contains(&o) => {
                 // the PBA bit of every vector held back by a mask bit is 1 (Transport 1.4 3.5)
                 let word = ((o - MSIX_PBA) / 4) as u16;
@@ -471,7 +568,7 @@ impl Checker {
                 }
             }
             VS => {
-                let ok = [0x0001_0000u32, 0x0001_0100, 0x0001_0200, 0x0001_0201, 0x0001_0300, 0x0001_0400, 0x0002_0000, 0x0002_0100, 0x0002_0200, 0x0002_0300];
+                let ok = [0x0001_0000u32, 0x0001_0100, 0x0001_0200, 0x0001_0201, 0x0001_0300, 0x0001_0400, 0x0002_0000, 0x0002_0100, 0x0002_0200, 0x0002_0300, 0x0002_0400];
                 if !ok.contains(&v) {
                     self.v(Rule::VersionDefined, format!("VS {v:#x}"));
                 }
@@ -529,6 +626,30 @@ impl Checker {
 
     pub fn wr(&mut self, off: u64, v: u32) {
         match off {
+            CMBMSC => self.cmbmsc = self.cmbmsc & !0xffff_ffff | v as u64,
+            0x54 => self.cmbmsc = self.cmbmsc & 0xffff_ffff | (v as u64) << 32,
+            PMRMSCL => self.pmrmsc = self.pmrmsc & !0xffff_ffff | v as u64,
+            PMRMSCU => self.pmrmsc = self.pmrmsc & 0xffff_ffff | (v as u64) << 32,
+            PMRCTL => {
+                let en = v & 1 != 0;
+                if en && !self.pmr_en {
+                    self.pmr_en_at = Some(self.now);
+                    self.pmr_nrdy = None;
+                }
+                if !en {
+                    self.pmr_nrdy = None;
+                }
+                self.pmr_en = en;
+            }
+            o if self.cmb_win(o) => {
+                self.cmb_sh.insert(o, v);
+            }
+            o if self.pmr_win(o) => {
+                self.pmr_access(o);
+                if self.pmr_ready() {
+                    self.pmr_sh.insert(o, v);
+                }
+            }
             CC => self.write_cc(v),
             AQA | ASQ | 0x2c | ACQ | 0x34 => {
                 if self.enabled() {
@@ -765,6 +886,29 @@ impl Checker {
         self.read_pending(addr, data);
     }
 
+    /// The Supported Log Pages (00h), Commands Supported and Effects (05h) and Feature Identifiers Supported and Effects (12h) log pages:
+    /// every mandatory entry has bit 0 set, an entry with bit 0 clear is all zero (Figures 211, 217, 271).
+    fn parse_lists(&mut self, lid: u8, d: &[u8]) {
+        let dw = |i: usize| u32::from_le_bytes(d[4 * i..4 * i + 4].try_into().unwrap());
+        let mut missing: Vec<usize> = Vec::new();
+        let mandatory: &[usize] = match lid {
+            lid::SUPPORTED => &[0x00, 0x01, 0x02, 0x03, 0x05, 0x12],
+            // Admin: Delete / Create I/O SQ, Get Log Page, Delete / Create I/O CQ, Identify, Abort, Set / Get Features, AER;
+            // I/O (NVM command set): Flush, Write, Read (Figures 28, 30)
+            lid::CMD_EFFECTS => &[0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0c, 256, 257, 258],
+            _ => &[0x01, 0x02, 0x04, 0x07, 0x08, 0x09, 0x0b],
+        };
+        for &i in mandatory {
+            if dw(i) & 1 == 0 {
+                missing.push(i);
+            }
+        }
+        let dirty: Vec<usize> = (0..if lid == lid::CMD_EFFECTS { 512 } else { 256 }).filter(|&i| dw(i) & 1 == 0 && dw(i) != 0).collect();
+        if !missing.is_empty() || !dirty.is_empty() {
+            self.v(Rule::SupportedLists, format!("log page {lid:#x}: mandatory entries not marked supported {missing:x?}, unsupported entries with other fields set {dirty:x?}"));
+        }
+    }
+
     fn read_pending(&mut self, addr: u64, data: &[u8]) {
         let mut i = 0;
         while i < self.pending.len() {
@@ -774,6 +918,12 @@ impl Checker {
                 Pending::Identify { cns } => {
                     if addr == pa && data.len() >= 4096 {
                         self.parse_identify(cns, data);
+                        remove = true;
+                    }
+                }
+                Pending::Lists { lid } => {
+                    if addr == pa && data.len() >= 4096 {
+                        self.parse_lists(lid, data);
                         remove = true;
                     }
                 }
@@ -837,6 +987,15 @@ impl Checker {
                 if d[512] != 0x66 || d[513] != 0x44 {
                     self.v(Rule::IdentifyEntrySize, format!("SQES {:#x} CQES {:#x}", d[512], d[513]));
                 }
+                if d[111] == 0 {
+                    self.v(Rule::CntrlType, "CNTRLTYPE 0h: the controller type is not reported".into());
+                }
+            }
+            8 => {
+                // NSFEAT bits 7:6 and 2:0, NMIC bits 7:2 are reserved
+                if d[0] & 0xc7 != 0 || d[1] & 0xfc != 0 {
+                    self.v(Rule::IdentifyIndependent, format!("reserved bits set: NSFEAT {:#x} NMIC {:#x}", d[0], d[1]));
+                }
             }
             0 => {
                 let nsze = u64::from_le_bytes(d[0..8].try_into().unwrap());
@@ -882,6 +1041,14 @@ impl Checker {
                 }
             }
         } else {
+            let list = len as u64 > (page - s.prp1 % page) + page;
+            let host_sq = self.sqs.get(&key.0).is_some_and(|q| !self.cmb_range().is_some_and(|(cba, size)| q.base >= cba && q.base < cba + size));
+            if let Some((cba, size)) = self.cmb_range() {
+                if list && key.0 != 0 && host_sq && s.prp2 >= cba && s.prp2 < cba + size {
+                    self.drv(Some(key), Rule::CmbListLocation, &[Status::INVALID_CMB_USE], format!("PRP List at {:#x} in the CMB for a command of host queue {}", s.prp2, key.0));
+                }
+            }
+            let mut rd = ShadowRd(&self.shadow);
             match block_on(prp_segments(&mut rd, s.prp1, s.prp2, len, page)) {
                 Ok(v) => v,
                 Err(e) => {
@@ -950,6 +1117,14 @@ impl Checker {
                 if !pc && cap.cqr {
                     self.drv(Some(key), Rule::QueueContiguous, &[Status::INVALID_FIELD], "PC cleared with CAP.CQR set".into());
                 }
+                if let Some((cba, size)) = self.cmb_range() {
+                    if s.prp1 >= cba && s.prp1 < cba + size {
+                        let flag = if is_cq { 1 << 1 } else { 1 };
+                        if self.cmbsz & flag == 0 {
+                            self.drv(Some(key), Rule::CmbQueueSupport, &[], format!("queue placed in the CMB with CMBSZ {:#x}", self.cmbsz));
+                        }
+                    }
+                }
                 if !pc && !cap.cqr && qsize > 0 && s.prp1 % self.page() == 0 {
                     // a non-contiguous queue: PRP1 names a PRP List with one page address per page of the queue
                     let n = ((qsize as u64 + 1) * if is_cq { 16 } else { 64 }).div_ceil(self.page());
@@ -1009,7 +1184,7 @@ impl Checker {
             aop::GET_LOG_PAGE => {
                 let lid = s.cdw10 as u8;
                 let numd = ((s.cdw10 >> 16) as u64 | (s.cdw11 as u64 & 0xffff) << 16) + 1;
-                if !matches!(lid, lid::ERROR | lid::SMART | lid::FW_SLOT) {
+                if !matches!(lid, lid::ERROR | lid::SMART | lid::FW_SLOT | lid::SUPPORTED | lid::CHANGED_NS | lid::CMD_EFFECTS | lid::FEAT_EFFECTS) {
                     self.drv(Some(key), Rule::LogPageId, &[Status::INVALID_LOG_PAGE], format!("log page identifier {lid:#x}"));
                 }
                 if s.cdw12 & 3 != 0 {
@@ -1234,6 +1409,9 @@ impl Checker {
             aop::IDENTIFY if ok => {
                 self.pending.push((s.prp1, Pending::Identify { cns: s.cdw10 as u8 }));
             }
+            aop::GET_LOG_PAGE if ok && matches!(s.cdw10 as u8, lid::SUPPORTED | lid::CMD_EFFECTS | lid::FEAT_EFFECTS) && s.cdw10 >> 16 >= 1023 && s.cdw12 == 0 => {
+                self.pending.push((s.prp1, Pending::Lists { lid: s.cdw10 as u8 }));
+            }
             aop::GET_LOG_PAGE if ok && s.cdw10 as u8 == lid::SMART => {
                 self.pending.push((s.prp1, Pending::Smart { hrc: self.reads_ok, hwc: self.writes_ok }));
             }
@@ -1362,6 +1540,39 @@ impl Checker {
     // interrupts
     // ---------------------------------------------------------------------------------------------------------------------------
 
+    fn cmb_win(&self, o: u64) -> bool {
+        o >= CMB_OFST && o < CMB_OFST + (self.cmbsz >> 12) as u64 * 4096
+    }
+
+    fn pmr_win(&self, o: u64) -> bool {
+        o >= BAR2_BASE && o < BAR2_BASE + self.pmr_bytes
+    }
+
+    fn pmr_ready(&self) -> bool {
+        self.pmr_en && self.pmr_nrdy == Some(false)
+    }
+
+    fn pmr_access(&mut self, o: u64) {
+        if !self.pmr_ready() {
+            self.v(Rule::PmrAccessReady, format!("PMR offset {:#x} accessed while PMRCTL.EN is {} and NRDY {:?}", o - BAR2_BASE, u8::from(self.pmr_en), self.pmr_nrdy));
+        }
+    }
+
+    /// The CMB controller address range (CBA, size) the host enabled, if any (CRE and CMSE set).
+    fn cmb_range(&self) -> Option<(u64, u64)> {
+        (self.cmbmsc & 3 == 3 && self.cmbsz != 0).then(|| (self.cmbmsc & !0xfff, (self.cmbsz >> 12) as u64 * 4096))
+    }
+
+    /// Would the controller call the CMB base address invalid (range past 2^64 - 1 or overlapping the enabled PMR range)?
+    fn cmb_base_invalid(&self) -> bool {
+        let (cba, size) = (self.cmbmsc & !0xfff, (self.cmbsz >> 12) as u64 * 4096);
+        if cba.checked_add(size).is_none() {
+            return true;
+        }
+        let p = self.pmrmsc & !0xfff;
+        self.pmrmsc & 2 != 0 && self.pmr_bytes != 0 && cba < p.saturating_add(self.pmr_bytes) && p < cba + size
+    }
+
     fn mx_write(&mut self, o: u64, v: u32) {
         let (e, d) = (((o - MSIX_TABLE) / 16) as u16, ((o - MSIX_TABLE) % 16) / 4);
         let ent = self.mx.entry(e).or_insert(MxE { lo: 0, hi: 0, masked: true });
@@ -1485,6 +1696,12 @@ impl<H: HostIf> HostIf for Traced<H> {
             c.wr(off, v);
         }
         self.h.w32(off, v).await
+    }
+    async fn sync_in(&mut self, addr: u64, len: usize) {
+        self.h.sync_in(addr, len).await
+    }
+    fn cmb_window(&mut self, cba: u64, bar_off: u64, size: u64) {
+        self.h.cmb_window(cba, bar_off, size)
     }
     fn mread(&mut self, addr: u64, len: usize) -> Vec<u8> {
         self.deliver();

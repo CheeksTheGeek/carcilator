@@ -9,6 +9,10 @@ use crate::driver::{DrvFault as F, Dptr, NvmeDriver, R, Stats};
 use crate::mem::HostIf;
 use crate::regs::*;
 
+/// Controller addresses the driver gives the CMB and the PMR (defined here: outside the host memory arena and the BAR windows).
+const CMB_CBA: u64 = 0x6000_0000;
+const PMR_CBA: u64 = 0x7000_0000;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
     pub seed: u64,
@@ -31,11 +35,15 @@ pub struct Opts {
     pub msix_table: bool,
     /// One extra I/O queue pair of non-contiguous queues (PC = 0, needs CAP.CQR = 0 and MQES of 511) with traffic over its page boundaries.
     pub noncontig: bool,
+    /// The controller has a Controller Memory Buffer (`NvmeCfg::cmb_kib`): queues, PRP Lists and data in it, and a Persistent Memory
+    /// Region (`pmr_kib`): readiness, readback across reset and power cycle, data buffers in it.
+    pub cmb: bool,
+    pub pmr: bool,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { seed: 1, irq: false, vectors: 4, rounds: 3, hook: true, coalescing: false, intms: false, negatives: true, minimal: false, msix_table: false, noncontig: false }
+        Opts { seed: 1, irq: false, vectors: 4, rounds: 3, hook: true, coalescing: false, intms: false, negatives: true, minimal: false, msix_table: false, noncontig: false, cmb: false, pmr: false }
     }
 }
 
@@ -359,6 +367,93 @@ impl<H: HostIf> NvmeDriver<H> {
     // the session
     // ------------------------------------------------------------------------------------------------------------------------------
 
+    /// Controller Memory Buffer: enable, queue pair in the CMB, data and PRP Lists in the CMB, a PRP List in the CMB for a host queue.
+    async fn cmb_session(&mut self, o: &Opts, qid: u16) -> R<()> {
+        if !self.cmb_setup(CMB_CBA).await? {
+            return Err("the controller has no CMB".into());
+        }
+        if self.cap.pmrs {
+            // an invalid controller base address (the CMB range on top of the enabled PMR range): CMBSTS.CBAI reads 1 (Figure 53), then back
+            self.w32(PMRMSCU, (PMR_CBA >> 32) as u32).await?;
+            self.w32(PMRMSCL, PMR_CBA as u32 | 2).await?;
+            self.w32(CMBMSC, PMR_CBA as u32 | 3).await?;
+            // (the checker verifies the CBAI value against the rule: NVME-V20)
+            let _ = self.r32(CMBSTS).await?;
+            self.w32(CMBMSC, CMB_CBA as u32 | 3).await?;
+            self.w32(PMRMSCL, 0).await?;
+            let _ = self.r32(CMBSTS).await?;
+        }
+        let (iv, ien) = self.ioq_params(o, qid);
+        let entries = 16u16.min(self.cap.mqes + 1);
+        self.create_cmb_pair(qid, entries, iv, ien).await?;
+        let qi = self.queue_count() - 1;
+        if self.fault == F::CmbCqUnsupported {
+            return Ok(());
+        }
+        self.cmb_traffic(qi).await?;
+        if o.negatives && self.cmbsz & 4 != 0 {
+            self.cmb_list_negative(1).await?;
+        }
+        Ok(())
+    }
+
+    /// Persistent Memory Region: access before enable (a defect), enable, write + barrier + readback, disable / enable, a data buffer.
+    async fn pmr_session(&mut self) -> R<()> {
+        if self.fault == F::PmrAccessEarly {
+            self.w32(BAR2_BASE, 0x1234_5678).await?;
+        }
+        self.pmr_enable().await?;
+        self.pmr_write_and_check(0, 0x9a00_0000).await?;
+        self.pmr_write_and_check(0x100, 0x7700_0000).await?;
+        // disable / enable: the contents persist
+        self.pmr_disable().await?;
+        self.pmr_enable().await?;
+        self.pmr_check(0, 0x9a00_0000).await?;
+        // a data buffer in the PMR (PMRMSC: CBA, CMSE): Write host data to the namespace, Read it into the PMR, compare through BAR 2
+        self.w32(PMRMSCU, (PMR_CBA >> 32) as u32).await?;
+        self.w32(PMRMSCL, PMR_CBA as u32 | 2).await?;
+        let blocks = 2usize;
+        let lbs = 1usize << self.lbads;
+        let pattern: Vec<u8> = (0..blocks * lbs).map(|i| (i * 13 + 7) as u8).collect();
+        let host = self.alloc((blocks * lbs) as u64, self.page);
+        self.h.mwrite(host, &pattern);
+        let mut s = Sqe::new(nop::WRITE, 0, 1);
+        s.cdw10 = 200;
+        s.cdw12 = blocks as u32 - 1;
+        s.prp1 = host;
+        if (blocks * lbs) as u64 > self.page - host % self.page {
+            s.prp2 = host + self.page;
+        }
+        let e = self.cmd(1, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Write for the PMR test: {:?}", e.status()));
+        }
+        let mut s = Sqe::new(nop::READ, 0, 1);
+        s.cdw10 = 200;
+        s.cdw12 = blocks as u32 - 1;
+        s.prp1 = PMR_CBA + 0x1000;
+        if (blocks * lbs) as u64 > self.page {
+            s.prp2 = PMR_CBA + 0x1000 + self.page;
+        }
+        let e = self.cmd(1, s).await?;
+        if e.status() != Status::SUCCESS {
+            return Err(format!("Read into the PMR: {:?}", e.status()));
+        }
+        for (k, c) in pattern.chunks(4).enumerate() {
+            let v = self.r32(BAR2_BASE + 0x1000 + 4 * k as u64).await?;
+            if v != u32::from_le_bytes(c.try_into().unwrap()) {
+                return Err(format!("PMR data buffer dword {k} reads {v:#x}"));
+            }
+        }
+        self.stats.pmr_checks += 1;
+        // a power cycle after the barrier: the PMR keeps its contents, the host re-enables it
+        let _ = self.r32(PMRSTS).await?;
+        self.h.hook(1, 1).await?;
+        self.pmr_enable().await?;
+        self.pmr_check(0x100, 0x7700_0000).await?;
+        Ok(())
+    }
+
     pub async fn session(&mut self, o: &Opts) -> R<Stats> {
         self.seed_rng(o.seed);
         self.use_irq = o.irq;
@@ -369,7 +464,7 @@ impl<H: HostIf> NvmeDriver<H> {
         self.bring_up(entries).await?;
         self.identify_all().await?;
         // the other Identify structures (Base Figure 310)
-        let others: &[(u8, u32)] = if o.minimal { &[] } else { &[(3u8, 1u32), (5, 1), (6, 0), (7, 0), (0x10, 0), (0x11, 1), (0x12, 1), (0x13, 0)] };
+        let others: &[(u8, u32)] = if o.minimal { &[] } else { &[(3u8, 1u32), (5, 1), (6, 0), (7, 0), (8, 1), (0x10, 0), (0x11, 1), (0x12, 1), (0x13, 0)] };
         for &(cns, nsid) in others {
             let (e, _) = self.identify(cns, nsid).await?;
             if e.status() != Status::SUCCESS {
@@ -408,11 +503,12 @@ impl<H: HostIf> NvmeDriver<H> {
             self.neg(F::NumQueues65535, 0, s).await?;
         }
         let nc = o.noncontig && !self.cap.cqr;
-        self.set_num_queues(if o.minimal { 1 } else if nc { 5 } else { 4 }).await?;
+        let cmb = o.cmb && self.cap.cmbs;
+        self.set_num_queues(if o.minimal { 1 } else { 4 + u16::from(nc) + u16::from(cmb) }).await?;
         if o.msix_table && !(self.fault == F::MsixLateProgram) {
             self.program_msix().await?;
         }
-        let pairs = self.nq_alloc.0.min(self.nq_alloc.1).min(6) - u16::from(nc);
+        let pairs = self.nq_alloc.0.min(self.nq_alloc.1).min(8) - u16::from(nc) - u16::from(cmb);
         let entries_io = (self.cap.mqes + 1).min(16);
         for qid in 1..=pairs {
             if qid == pairs && o.negatives {
@@ -445,6 +541,12 @@ impl<H: HostIf> NvmeDriver<H> {
             let n = if matches!(self.fault, F::QueueListShort | F::QueueListEntryOffset) { 40 } else { 300 };
             self.nc_traffic(qi, n).await?;
         }
+        if cmb {
+            self.cmb_session(o, pairs + 1 + u16::from(nc)).await?;
+        }
+        if o.pmr && self.cap.pmrs {
+            self.pmr_session().await?;
+        }
         if o.negatives {
             self.negative_admin().await?;
             self.negative_io(1).await?;
@@ -460,6 +562,18 @@ impl<H: HostIf> NvmeDriver<H> {
         }
         // log pages
         if !o.minimal {
+        // the mandatory log pages of an I/O controller beyond error / SMART / firmware slot: the Supported Log Pages, Commands Supported
+        // and Effects and Feature Identifiers Supported and Effects log pages, and the Changed Attached Namespace List the event above names
+        for l in [lid::SUPPORTED, lid::CMD_EFFECTS, lid::FEAT_EFFECTS, lid::CHANGED_NS] {
+            let (e, d) = self.get_log(l, 4096, 0).await?;
+            if e.status() != Status::SUCCESS || d.len() < 4096 {
+                return Err(format!("Get Log Page {l:#x}: {:?}", e.status()));
+            }
+        }
+        let crto = self.r32(CRTO).await?;
+        if crto & 0xffff == 0 {
+            return Err(format!("CRTO {crto:#x}"));
+        }
         let (e, _) = self.get_log(lid::ERROR, 256, 0).await?;
         if e.status() != Status::SUCCESS {
             return Err(format!("Get Log Page error: {:?}", e.status()));
@@ -524,6 +638,10 @@ impl<H: HostIf> NvmeDriver<H> {
         // shutdown, reset, a second life, abrupt shutdown
         self.shutdown(false).await?;
         self.reset_and_enable().await?;
+        if o.pmr && self.cap.pmrs {
+            // the Persistent Memory Region is not reset by a Controller Reset (Figures 59, 60) and keeps its contents
+            self.pmr_check(0x100, 0x7700_0000).await?;
+        }
         self.identify_all().await?;
         self.shutdown(true).await?;
         self.disable().await?;

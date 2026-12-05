@@ -26,13 +26,13 @@ def ports_of(path):
 
 USER_PORTS = [
     ('input', 'clk', 1), ('input', 'rstn', 1),
-    ('input', 'rb_req', 1), ('input', 'rb_we', 1), ('input', 'rb_addr', 16), ('input', 'rb_wdata', 32), ('input', 'rb_be', 4),
+    ('input', 'rb_req', 1), ('input', 'rb_we', 1), ('input', 'rb_addr', 24), ('input', 'rb_wdata', 32), ('input', 'rb_be', 4),
     ('output', 'rb_ack', 1), ('output', 'rb_rdata', 32),
     ('output', 'dm_req', 1), ('output', 'dm_we', 1), ('output', 'dm_addr', 32), ('output', 'dm_wdata', 128), ('output', 'dm_be', 16),
     ('input', 'dm_ack', 1), ('input', 'dm_rdata', 128),
     ('output', 'irq', 1), ('input', 'irq_ack', 1),
 ]
-PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1, 'MSIX': 0, 'NVEC': 4}
+PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1, 'MSIX': 0, 'NVEC': 4, 'CMB_KIB': 0, 'PMR_KIB': 0, 'CMB_FLAGS': 31}
 
 
 def decl(d, w, n):
@@ -70,7 +70,7 @@ def main():
         L.append(f'  wire {"[" + str(w - 1) + ":0] " if w > 1 else ""}{n};')
     L += ["  reg sys_clk = 1'b0; always #5000 sys_clk = ~sys_clk;", '  wire sys_clk_gt = sys_clk;', "  reg sys_rst_n = 1'b0;", "  initial #100000 sys_rst_n = 1'b1;",
           f'  initial begin #({a.limit_ns}000); $display("NVME E2E FAIL [tb]: testbench time limit {a.limit_ns} ns"); $display("NVME RULES [tb] TIMEOUT"); $finish; end']
-    for n, w in [('rb_req', 1), ('rb_we', 1), ('rb_addr', 16), ('rb_wdata', 32), ('rb_be', 4), ('rb_ack', 1), ('rb_rdata', 32),
+    for n, w in [('rb_req', 1), ('rb_we', 1), ('rb_addr', 24), ('rb_wdata', 32), ('rb_be', 4), ('rb_ack', 1), ('rb_rdata', 32),
                  ('dm_req', 1), ('dm_we', 1), ('dm_addr', 32), ('dm_wdata', 128), ('dm_be', 16), ('dm_ack', 1), ('dm_rdata', 128), ('u_irq', 1)]:
         L.append(f'  wire {"[" + str(w - 1) + ":0] " if w > 1 else ""}{n};')
     used = {'sys_clk', 'sys_clk_gt', 'sys_rst_n', 'axi_aclk', 'axi_aresetn', 'usr_irq_req', 'usr_irq_ack', 'pci_exp_rxp', 'pci_exp_rxn'}

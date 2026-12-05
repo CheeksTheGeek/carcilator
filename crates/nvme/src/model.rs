@@ -42,11 +42,16 @@ pub struct NvmeCfg {
     /// The MSI-X Table and PBA live in BAR 0 at `MSIX_TABLE` / `MSIX_PBA` and the controller sends its own messages from them
     /// (defined here: the xdma AXI Bridge has no MSI-X table, the user logic owns it).
     pub msix_table: bool,
+    /// Controller Memory Buffer size in KiB (a multiple of 4; 0: none), its CMBSZ support flags (SQS CQS LISTS RDS WDS in bits 0..4)
+    /// and Persistent Memory Region size in KiB (0: none). The CMB is in BAR 0 at `CMB_OFST`, the PMR in BAR 2 (`BAR2_BASE`).
+    pub cmb_kib: u32,
+    pub cmb_flags: u32,
+    pub pmr_kib: u32,
 }
 
 impl Default for NvmeCfg {
     fn default() -> NvmeCfg {
-        NvmeCfg { mqes: 63, dstrd: 1, to: 1, mpsmin: 0, mpsmax: 4, cqr: true, nvec: 4, nsze: 2048, rdy_clks: 40, shutdown_clks: 30, mdts: 3, max_ioq: 4, intr: IntrMode::Msix, nn: 2, msix_table: false }
+        NvmeCfg { mqes: 63, dstrd: 1, to: 1, mpsmin: 0, mpsmax: 4, cqr: true, nvec: 4, nsze: 2048, rdy_clks: 40, shutdown_clks: 30, mdts: 3, max_ioq: 4, intr: IntrMode::Msix, nn: 2, msix_table: false, cmb_kib: 0, cmb_flags: CMB_ALL, pmr_kib: 0 }
     }
 }
 
@@ -114,6 +119,40 @@ pub enum ModelFault {
     /// The controller fetches the entries of a non-contiguous Submission Queue as if the queue were contiguous (it ignores the PRP List
     /// after the first page).
     QueueListIgnored,
+    /// CMBSZ / CMBLOC read nonzero while CMBMSC.CRE is 0.
+    CmbSzBeforeCre,
+    /// A BAR read of the Controller Memory Buffer returns the dword of the next offset.
+    CmbBarShift,
+    /// CMBSTS.CBAI stays 0 when the controller base address is invalid.
+    CbaiNotSet,
+    /// A PRP List in the CMB for a command of a host memory queue is accepted (it must be aborted with Invalid Use of CMB).
+    CmbListAccepted,
+    /// Host addresses in the CMB address range reference the CMB although CMBMSC.CMSE is 0.
+    CmbIgnoresCmse,
+    /// A Controller Reset clears the Persistent Memory Region.
+    PmrLostOnReset,
+    /// A power cycle after a write barrier loses the PMR writes.
+    PmrPowerLoss,
+    /// PMRSTS.NRDY clears later than PMRCAP.PMRTO after PMRCTL.EN is set.
+    PmrReadyLate,
+    /// Identify Controller reports controller type 0h (not reported).
+    CntrlTypeNotReported,
+    /// Identify CNS 08h sets a reserved bit of NSFEAT.
+    IndependentReserved,
+    /// Identify CNS 08h is rejected with Invalid Field in Command.
+    IndependentRejected,
+    /// The Supported Log Pages log page does not mark the Commands Supported and Effects log page as supported.
+    LogSupportMissing,
+    /// The Commands Supported and Effects log page does not mark Flush as supported.
+    CmdEffectsMissing,
+    /// The Feature Identifiers Supported and Effects log page does not mark the Number of Queues feature as supported.
+    FeatEffectsMissing,
+    /// An unsupported command of the Commands Supported and Effects log page has a nonzero field.
+    CmdEffectsDirty,
+    /// CRTO reads 0.
+    CrtoZero,
+    /// Get Log Page for the Changed Attached Namespace List (04h), which a Namespace Attribute Changed event names, is rejected.
+    ChangedNsRejected,
 }
 
 impl ModelFault {
@@ -147,6 +186,23 @@ impl ModelFault {
         ModelFault::MsixPbaNotSet,
         ModelFault::MsixUnmaskLost,
         ModelFault::QueueListIgnored,
+        ModelFault::CmbSzBeforeCre,
+        ModelFault::CmbBarShift,
+        ModelFault::CbaiNotSet,
+        ModelFault::CmbListAccepted,
+        ModelFault::CmbIgnoresCmse,
+        ModelFault::PmrLostOnReset,
+        ModelFault::PmrPowerLoss,
+        ModelFault::PmrReadyLate,
+        ModelFault::CntrlTypeNotReported,
+        ModelFault::IndependentReserved,
+        ModelFault::IndependentRejected,
+        ModelFault::LogSupportMissing,
+        ModelFault::CmdEffectsMissing,
+        ModelFault::FeatEffectsMissing,
+        ModelFault::CmdEffectsDirty,
+        ModelFault::CrtoZero,
+        ModelFault::ChangedNsRejected,
     ];
     pub fn parse(s: &str) -> Option<ModelFault> {
         if s == "None" {
@@ -165,6 +221,8 @@ struct Sq {
     head: u16,
     tail: u16,
     aborted_deleted: bool,
+    /// The queue memory is in the Controller Memory Buffer.
+    in_cmb: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -272,11 +330,44 @@ pub struct Ctrl {
     msix_pba: u64,
     /// Vectors whose message is held back by a mask bit (the PBA bit unless a defect hides it).
     msix_held: u64,
+    // Controller Memory Buffer and Persistent Memory Region
+    cmbmsc: u64,
+    cmb: Vec<u8>,
+    pmrctl: u32,
+    pmr_nrdy: bool,
+    pmr_at: Option<(u64, bool)>,
+    pmrmsc: u64,
+    pmr: Vec<u8>,
+    /// The PMR contents at the last write barrier (a PMRSTS read or a PMR memory read): what a power cycle keeps.
+    pmr_synced: Vec<u8>,
+}
+
+/// The DMA port the engine uses: addresses inside an enabled CMB / PMR controller address range are served from the controller's
+/// own memory (Base 2.4 8.2.1), everything else goes to the bus.
+struct Mapped<'a, D: Dma> {
+    rc: Rc<RefCell<Ctrl>>,
+    inner: &'a mut D,
+}
+
+impl<D: Dma> Dma for Mapped<'_, D> {
+    async fn read(&mut self, addr: u64, buf: &mut [u8]) {
+        if self.rc.borrow_mut().local_read(addr, buf) {
+            return;
+        }
+        self.inner.read(addr, buf).await
+    }
+    async fn write(&mut self, addr: u64, data: &[u8]) {
+        if self.rc.borrow_mut().local_write(addr, data) {
+            return;
+        }
+        self.inner.write(addr, data).await
+    }
 }
 
 impl Ctrl {
     pub fn new(cfg: NvmeCfg) -> Ctrl {
         let nvec = if cfg.msix_table { cfg.nvec as usize } else { 0 };
+        let (cmb_bytes, pmr_bytes) = (cfg.cmb_kib as usize * 1024, cfg.pmr_kib as usize * 1024);
         let ns1 = Ns { lbads: LBAF_DS[0], nsze: cfg.nsze, fmt: 0, blocks: BTreeMap::new() };
         let feat = Features::new(&cfg);
         Ctrl {
@@ -315,7 +406,173 @@ impl Ctrl {
             msix_tbl: vec![[0, 0, 0, 1]; nvec],
             msix_pba: 0,
             msix_held: 0,
+            cmbmsc: 0,
+            cmb: vec![0; cmb_bytes],
+            pmrctl: 0,
+            pmr_nrdy: false,
+            pmr_at: None,
+            pmrmsc: 0,
+            pmr: vec![0; pmr_bytes],
+            pmr_synced: vec![0; pmr_bytes],
         }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------------------------
+    // Controller Memory Buffer and Persistent Memory Region (Base 2.4 3.1.4.8 - 3.1.4.26, 8.2.1, 8.2.5)
+    // ------------------------------------------------------------------------------------------------------------------------------
+
+    /// The CMB controller address range (CBA, size) when the controller memory space is enabled and the base address valid.
+    fn cmb_range(&self) -> Option<(u64, u64)> {
+        let size = self.cmb.len() as u64;
+        if size == 0 || self.cmbmsc & 3 != 3 || self.cba_invalid_cmb() {
+            return None;
+        }
+        Some((self.cmbmsc & !0xfff, size))
+    }
+
+    fn pmr_range(&self) -> Option<(u64, u64)> {
+        let size = self.pmr.len() as u64;
+        if size == 0 || self.pmrmsc & 2 == 0 || self.cba_invalid_pmr() {
+            return None;
+        }
+        Some((self.pmrmsc & !0xfff, size))
+    }
+
+    /// CMBMSC.CBA is invalid: the range passes 2^64 - 1 or overlaps the PMR range when that is enabled (Figure 52).
+    fn cba_invalid_cmb(&self) -> bool {
+        let (cba, size) = (self.cmbmsc & !0xfff, self.cmb.len() as u64);
+        if cba.checked_add(size).is_none() {
+            return true;
+        }
+        let (p, ps) = (self.pmrmsc & !0xfff, self.pmr.len() as u64);
+        self.pmrmsc & 2 != 0 && ps != 0 && cba < p.saturating_add(ps) && p < cba + size
+    }
+
+    fn cba_invalid_pmr(&self) -> bool {
+        let (p, ps) = (self.pmrmsc & !0xfff, self.pmr.len() as u64);
+        if p.checked_add(ps).is_none() {
+            return true;
+        }
+        let (cba, size) = (self.cmbmsc & !0xfff, self.cmb.len() as u64);
+        self.cmbmsc & 3 == 3 && size != 0 && cba < p + ps && p < cba.saturating_add(size)
+    }
+
+    /// Is `[addr, addr + len)` inside the enabled CMB range (the offset in the CMB when it is)?
+    pub fn in_cmb(&self, addr: u64, len: usize) -> Option<usize> {
+        let (cba, size) = self.cmb_range().or(if self.fault == ModelFault::CmbIgnoresCmse && !self.cmb.is_empty() { Some((self.cmbmsc & !0xfff, self.cmb.len() as u64)) } else { None })?;
+        (addr >= cba && addr + len as u64 <= cba + size).then(|| (addr - cba) as usize)
+    }
+
+    fn in_pmr(&self, addr: u64, len: usize) -> Option<usize> {
+        let (cba, size) = self.pmr_range()?;
+        (self.pmr_ready() && addr >= cba && addr + len as u64 <= cba + size).then(|| (addr - cba) as usize)
+    }
+
+    fn pmr_ready(&self) -> bool {
+        self.pmrctl & 1 != 0 && !self.pmr_nrdy
+    }
+
+    /// The host's own access to the CMB (what a BAR read / write of the driver reaches), for the in-process simulation.
+    pub fn host_cmb_read(&mut self, addr: u64, buf: &mut [u8]) -> bool {
+        match self.cmb_range() {
+            Some((cba, size)) if addr >= cba && addr + buf.len() as u64 <= cba + size => {
+                let o = (addr - cba) as usize;
+                buf.copy_from_slice(&self.cmb[o..o + buf.len()]);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn host_cmb_write(&mut self, addr: u64, data: &[u8]) -> bool {
+        match self.cmb_range() {
+            Some((cba, size)) if addr >= cba && addr + data.len() as u64 <= cba + size => {
+                let o = (addr - cba) as usize;
+                self.cmb[o..o + data.len()].copy_from_slice(data);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn local_read(&mut self, addr: u64, buf: &mut [u8]) -> bool {
+        if let Some(o) = self.in_cmb(addr, buf.len()) {
+            buf.copy_from_slice(&self.cmb[o..o + buf.len()]);
+            return true;
+        }
+        if let Some(o) = self.in_pmr(addr, buf.len()) {
+            buf.copy_from_slice(&self.pmr[o..o + buf.len()]);
+            return true;
+        }
+        false
+    }
+
+    fn local_write(&mut self, addr: u64, data: &[u8]) -> bool {
+        if let Some(o) = self.in_cmb(addr, data.len()) {
+            self.cmb[o..o + data.len()].copy_from_slice(data);
+            return true;
+        }
+        if let Some(o) = self.in_pmr(addr, data.len()) {
+            self.pmr[o..o + data.len()].copy_from_slice(data);
+            return true;
+        }
+        false
+    }
+
+    /// A power cycle: the CMB and its space control are lost, the PMR keeps what a write barrier made persistent.
+    pub fn power_cycle(&mut self) {
+        self.cmb.iter_mut().for_each(|b| *b = 0);
+        self.cmbmsc = 0;
+        if self.fault == ModelFault::PmrPowerLoss {
+            self.pmr.iter_mut().for_each(|b| *b = 0);
+        } else {
+            self.pmr = self.pmr_synced.clone();
+        }
+        self.pmrctl = 0;
+        self.pmr_nrdy = false;
+        self.pmr_at = None;
+        self.pmrmsc = 0;
+    }
+
+    fn cmbsz(&self) -> u32 {
+        if self.cmbmsc & 1 == 0 && self.fault != ModelFault::CmbSzBeforeCre || self.cmb.is_empty() {
+            return 0;
+        }
+        // SZ in units of 4 KiB (SZU = 0), the support flags in bits 4:0
+        (self.cmb.len() as u32 / 4096) << 12 | self.cfg.cmb_flags & 0x1f
+    }
+
+    fn cmbloc(&self) -> u32 {
+        if self.cmbmsc & 1 == 0 && self.fault != ModelFault::CmbSzBeforeCre || self.cmb.is_empty() {
+            return 0;
+        }
+        // OFST in 4 KiB units, BIR 0, CQPDS / CDPCILS / CDPMLS cleared (the restrictions of 8.2.1 are enforced)
+        ((CMB_OFST / 4096) as u32) << 12
+    }
+
+    fn pmrcap(&self) -> u32 {
+        if self.pmr.is_empty() {
+            return 0;
+        }
+        // CMSS, PMRTO = 1, PMRWBM = CMR | CPMTSTSR, PMRTU = 500 ms, BIR = 2, WDS, RDS
+        1 << 24 | 1 << 16 | 3 << 10 | 2 << 5 | 1 << 4 | 1 << 3
+    }
+
+    fn pmrsts(&mut self) -> u32 {
+        // a read of PMRSTS is a write barrier (PMRCAP.PMRWBM bit 1)
+        self.pmr_synced = self.pmr.clone();
+        (u32::from(self.cba_invalid_pmr() && self.pmrmsc & 2 != 0) << 12) | u32::from(self.pmr_nrdy || self.pmrctl & 1 == 0) << 8
+    }
+
+    /// A host access to the BAR 0 window of the CMB or the BAR 2 window of the PMR: the byte offset in the memory and which one.
+    fn bar_mem(&self, off: u64) -> Option<(bool, usize)> {
+        if !self.cmb.is_empty() && (CMB_OFST..CMB_OFST + self.cmb.len() as u64).contains(&off) {
+            return Some((true, (off - CMB_OFST) as usize));
+        }
+        if !self.pmr.is_empty() && (BAR2_BASE..BAR2_BASE + self.pmr.len() as u64).contains(&off) {
+            return Some((false, (off - BAR2_BASE) as usize));
+        }
+        None
     }
 
     /// The message of MSI-X vector `v` (address, data) as the host programmed it; `None` when the entry was never programmed.
@@ -356,8 +613,8 @@ impl Ctrl {
             css: 1,
             mpsmin: self.cfg.mpsmin,
             mpsmax: self.cfg.mpsmax,
-            cmbs: false,
-            pmrs: false,
+            cmbs: self.cfg.cmb_kib != 0,
+            pmrs: self.cfg.pmr_kib != 0,
             crms: 1,
         }
     }
@@ -402,6 +659,37 @@ impl Ctrl {
                 let (e, d) = self.msix_slot(o).unwrap();
                 self.msix_tbl[e][d]
             }
+            CRTO => {
+                if self.fault == ModelFault::CrtoZero {
+                    0
+                } else {
+                    // CRIMT = 0 (CAP.CRMS.CRIMS = 0), CRWMT = CAP.TO (CAP.CRMS.CRWMS = 1)
+                    self.cfg.to as u32
+                }
+            }
+            CMBLOC => self.cmbloc(),
+            CMBSZ => self.cmbsz(),
+            CMBMSC if !self.cmb.is_empty() => self.cmbmsc as u32,
+            0x54 if !self.cmb.is_empty() => (self.cmbmsc >> 32) as u32,
+            0x58 if !self.cmb.is_empty() => u32::from(self.cmbmsc & 3 == 3 && self.cba_invalid_cmb() && self.fault != ModelFault::CbaiNotSet),
+            PMRCAP => self.pmrcap(),
+            PMRCTL => self.pmrctl,
+            PMRSTS if !self.pmr.is_empty() => self.pmrsts(),
+            PMRMSCL if !self.pmr.is_empty() => self.pmrmsc as u32,
+            PMRMSCU if !self.pmr.is_empty() => (self.pmrmsc >> 32) as u32,
+            o if self.bar_mem(o).is_some() => {
+                let (cmb, i) = self.bar_mem(o).unwrap();
+                if cmb {
+                    let i = if self.fault == ModelFault::CmbBarShift { (i + 4).min(self.cmb.len() - 4) } else { i };
+                    u32::from_le_bytes(self.cmb[i..i + 4].try_into().unwrap())
+                } else if self.pmr_ready() {
+                    // a PMR memory read is a write barrier too (PMRWBM bit 0)
+                    self.pmr_synced = self.pmr.clone();
+                    u32::from_le_bytes(self.pmr[i..i + 4].try_into().unwrap())
+                } else {
+                    u32::MAX
+                }
+            }
             o if self.cfg.msix_table && (MSIX_PBA..MSIX_PBA + 8 * self.msix_tbl.len().div_ceil(64) as u64).contains(&o) => {
                 (self.msix_pba >> (8 * (o - MSIX_PBA))) as u32
             }
@@ -422,6 +710,34 @@ impl Ctrl {
                 self.irq_recompute(None);
             }
             CC => self.write_cc(v),
+            CMBMSC if !self.cmb.is_empty() => {
+                self.cmbmsc = (self.cmbmsc & !0xffff_ffff) | (v as u64 & !0xffc);
+                if self.cmbmsc & 1 == 0 {
+                    self.cmbmsc &= !2;
+                }
+            }
+            0x54 if !self.cmb.is_empty() => self.cmbmsc = (self.cmbmsc & 0xffff_ffff) | (v as u64) << 32,
+            PMRCTL if !self.pmr.is_empty() => {
+                let was = self.pmrctl & 1 != 0;
+                self.pmrctl = v & 1;
+                if v & 1 != 0 && !was {
+                    self.pmr_nrdy = true;
+                    let d = if self.fault == ModelFault::PmrReadyLate { 16 * PMR_TO_UNIT_CLKS } else { 8 };
+                    self.pmr_at = Some((self.now + d, false));
+                } else if v & 1 == 0 && was {
+                    self.pmr_at = Some((self.now + 8, true));
+                }
+            }
+            PMRMSCL if !self.pmr.is_empty() => self.pmrmsc = (self.pmrmsc & !0xffff_ffff) | (v as u64 & !0xffc),
+            PMRMSCU if !self.pmr.is_empty() => self.pmrmsc = (self.pmrmsc & 0xffff_ffff) | (v as u64) << 32,
+            o if self.bar_mem(o).is_some() => {
+                let (cmb, i) = self.bar_mem(o).unwrap();
+                if cmb {
+                    self.cmb[i..i + 4].copy_from_slice(&v.to_le_bytes());
+                } else if self.pmr_ready() {
+                    self.pmr[i..i + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
             AQA => self.aqa = v & 0x0fff_0fff,
             ASQ => self.asq = (self.asq & !0xffff_ffff) | (v as u64 & !0xfff),
             0x2c => self.asq = (self.asq & 0xffff_ffff) | (v as u64) << 32,
@@ -448,6 +764,10 @@ impl Ctrl {
             o if o >= DOORBELLS => self.doorbell(o, v),
             o if (HOOK_BASE..HOOK_BASE + 16).contains(&o) => {
                 self.hooks[((o - HOOK_BASE) / 4) as usize] = v;
+                if o == HOOK_BASE + 4 && v == 1 {
+                    // test hook: a power cycle of the controller (the CMB is lost, the PMR keeps what a barrier made persistent)
+                    self.power_cycle();
+                }
                 if o == HOOK_BASE && v == 1 {
                     // test hook: a Namespace Attribute Changed notice (event type 2, information 0, log page 4)
                     self.aer_events.push_back(0x0004_0002);
@@ -472,7 +792,7 @@ impl Ctrl {
             let _ = page;
             self.sqs.clear();
             self.cqs.clear();
-            self.sqs.insert(0, Sq { pages: vec![self.asq], contig: true, size: sqs, cqid: 0, head: 0, tail: 0, aborted_deleted: false });
+            self.sqs.insert(0, Sq { pages: vec![self.asq], contig: true, size: sqs, cqid: 0, head: 0, tail: 0, aborted_deleted: false, in_cmb: false });
             self.cqs.insert(0, Cq { pages: vec![self.acq], contig: true, size: cqs, tail: 0, head: 0, phase: true, ien: true, iv: 0, agg: 0 });
             let d = if self.fault == ModelFault::RdyLate { 16 * TO_UNIT_CLKS } else { self.cfg.rdy_clks as u64 };
             self.rdy_at = Some((self.now + d, true));
@@ -494,6 +814,10 @@ impl Ctrl {
     }
 
     fn reset_state(&mut self) {
+        self.cmb.iter_mut().for_each(|b| *b = 0);
+        if self.fault == ModelFault::PmrLostOnReset {
+            self.pmr.iter_mut().for_each(|b| *b = 0);
+        }
         self.sqs.clear();
         self.cqs.clear();
         self.feat = Features::new(&self.cfg);
@@ -513,6 +837,12 @@ impl Ctrl {
             if self.now >= t {
                 self.rdy = to;
                 self.rdy_at = None;
+            }
+        }
+        if let Some((t, nrdy)) = self.pmr_at {
+            if self.now >= t {
+                self.pmr_nrdy = nrdy;
+                self.pmr_at = None;
             }
         }
         if let Some(t) = self.shn_at {
@@ -744,7 +1074,9 @@ impl Ctrl {
     }
 
     /// The engine: fetch commands, execute, post completions.
-    pub async fn run<D: Dma>(rc: &Rc<RefCell<Ctrl>>, dma: &mut D) {
+    pub async fn run<D: Dma>(rc: &Rc<RefCell<Ctrl>>, bus: &mut D) {
+        let mut mapped = Mapped { rc: rc.clone(), inner: bus };
+        let dma = &mut mapped;
         loop {
             yield_now().await;
             let job = rc.borrow_mut().next_job();
@@ -901,7 +1233,8 @@ impl Ctrl {
 
     async fn exec<D: Dma>(rc: &Rc<RefCell<Ctrl>>, dma: &mut D, sq: u16, sqe: &Sqe) -> (Status, u32, Option<Aer>) {
         rc.borrow_mut().cmds += 1;
-        let (st, dw0, hold) = if sq == 0 { Ctrl::admin(rc, dma, sqe).await } else { let (s, d) = Ctrl::io(rc, dma, sqe).await; (s, d, None) };
+        let cmb_bad = rc.borrow().cmb_list_misuse(sq, sqe);
+        let (st, dw0, hold) = if cmb_bad { (Status::INVALID_CMB_USE, 0, None) } else if sq == 0 { Ctrl::admin(rc, dma, sqe).await } else { let (s, d) = Ctrl::io(rc, dma, sqe).await; (s, d, None) };
         let mut st = st;
         if st != Status::SUCCESS {
             let mut c = rc.borrow_mut();
@@ -966,6 +1299,23 @@ impl Ctrl {
             aop::FORMAT_NVM => (rc.borrow_mut().format(sqe), 0, None),
             _ => (Status::INVALID_OPCODE, 0, None),
         }
+    }
+
+    /// A command of a Submission Queue in host memory whose PRP List is in the CMB (Base 2.4 8.2.1: CMBLOC.CDPCILS cleared): the
+    /// controller aborts it with Invalid Use of Controller Memory Buffer.
+    fn cmb_list_misuse(&self, sq: u16, sqe: &Sqe) -> bool {
+        if self.fault == ModelFault::CmbListAccepted || sqe.psdt != 0 || self.cmb_range().is_none() {
+            return false;
+        }
+        let host_sq = self.sqs.get(&sq).is_some_and(|q| !q.in_cmb);
+        let lbs = 1u64 << self.ns[0].lbads;
+        let len = match sqe.opc {
+            nop::READ | nop::WRITE | nop::COMPARE if sq != 0 => ((sqe.cdw12 & 0xffff) as u64 + 1) * lbs,
+            _ => return false,
+        };
+        let page = self.page();
+        let list = len > (page - sqe.prp1 % page) + page;
+        host_sq && list && self.in_cmb(sqe.prp2, 8).is_some()
     }
 
     /// The PRP List a non-contiguous queue creation has to read: (list pointer, pages of the queue) when PC is cleared, CAP.CQR is
@@ -1083,7 +1433,8 @@ impl Ctrl {
         if qid > self.cfg.max_ioq {
             return Status::INVALID_QID;
         }
-        self.sqs.insert(qid, Sq { pages, contig, size, cqid, head: 0, tail: 0, aborted_deleted: false });
+        let in_cmb = self.in_cmb(pages[0], 1).is_some();
+        self.sqs.insert(qid, Sq { pages, contig, size, cqid, head: 0, tail: 0, aborted_deleted: false, in_cmb });
         Status::SUCCESS
     }
 

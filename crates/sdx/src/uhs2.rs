@@ -4,9 +4,11 @@
 //! formats, PHY wakeup (EIDL, STB.L, SYN), device initialisation by CCMD (ENUMERATE, CFG_REG access), flow control MSGs (FCREQ / FCRDY / STAT),
 //! data bursts and GO_DORMANT_STATE.
 //!
-//! The addendum's symbol tables (Table 5-1, 5-2), the 8b/10b encoding and the framing figures are drawings that the text does not carry: the
-//! code points of the link symbols below, the CRC16 polynomial (CCITT, as the SD bus) and the base addresses of the I/O space registers are
-//! "defined here" (`docs/ref/sdx/README.md`); 8b/10b coding and the electrical layer (chapter 4) are not modelled.
+//! The addendum's symbol tables (Table 5-1, 5-2), the 8b/10b encoding and the framing figures are NOT in the Simplified Addendum (sections 5.2.2,
+//! 5.2.6, 5.2.7, 4.4 and 4.5 are "a blank in the Simplified Addendum", checked on the rendered pages: `docs/ref/sdx/uhs2-figures.md`): the code points
+//! of the link symbols below and the CRC16 polynomial (CCITT, as the SD bus) are "defined here" (`docs/ref/sdx/README.md`); 8b/10b coding and the
+//! electrical layer (chapter 4) are not modelled. The register address map, the CFG_REG map, the native command table and the DLSM arcs ARE tables /
+//! figures of the Addendum and live in [`crate::uhs2_tab`].
 
 use crate::fault::UFault;
 use periph::Ps;
@@ -62,9 +64,10 @@ pub fn hdr(np: bool, typ: u8, did: u8, sid: u8) -> [u8; 2] {
     [u8::from(np) << 7 | (typ & 7) << 4 | (did & 15), (sid & 15) << 4]
 }
 
-/// IOADR of the registers (the layout figure gives no numbers: defined here). CFG_REG is the 14-bit I/O space from 000h, CMD_REG at CMD_BASE.
-pub const CFG_BASE: u16 = 0x000;
-pub const CMD_BASE: u16 = 0x100;
+/// IOADR of the registers: Table 6-1 (I/O Address Space Map, PDF page 56): CFG_REG 000h .. 0FFh, CMD_REG 200h .. 2FFh (round 1 had CMD_BASE = 100h
+/// "defined here", which is INT_REG in Table 6-1: corrected). The CMD_REG offsets are Table 6-20.
+pub const CFG_BASE: u16 = crate::uhs2_tab::CFG_BASE;
+pub const CMD_BASE: u16 = crate::uhs2_tab::CMD_BASE;
 pub const CMD_FULL_RESET: u16 = CMD_BASE;
 pub const CMD_GO_DORMANT: u16 = CMD_BASE + 1;
 pub const CMD_DEVICE_INIT: u16 = CMD_BASE + 2;
@@ -213,6 +216,12 @@ pub struct Uhs2Dev {
     burst: Option<(u32, bool)>,
     fired: bool,
     pub sent_dormant_frame: bool,
+    /// The data link state machine (Figure 5-15).
+    pub dlsm: crate::uhs2_tab::Dlsm,
+    /// The Generic Capabilities register (read only: a write is acknowledged and ignored).
+    caps: [u8; 8],
+    /// Config Completion (Generic Settings register bit 63).
+    cc: bool,
 }
 
 impl Uhs2Dev {
@@ -232,6 +241,9 @@ impl Uhs2Dev {
             burst: None,
             fired: false,
             sent_dormant_frame: false,
+            dlsm: crate::uhs2_tab::Dlsm::Dormant,
+            caps: CAPS,
+            cc: false,
         }
     }
 
@@ -260,6 +272,12 @@ impl Uhs2Dev {
             // answer the wakeup: STB.L then SYN
             self.send(vec![Sym::STBL, Sym::SYN, Sym::SYN, Sym::SYN, Sym::SYN]);
             self.active = true;
+            // PHY initialisation: Dormant -> Wakeup; Wakeup -> Config when the device's SYN burst is out (Figure 5-15, 3.5.1); a device whose
+            // Config Completion is still 1 (Figure 6-15) goes straight to Active
+            self.dlsm = crate::uhs2_tab::Dlsm::Wakeup;
+        }
+        if self.dlsm == crate::uhs2_tab::Dlsm::Wakeup && self.tx.is_empty() {
+            self.dlsm = if self.cc { crate::uhs2_tab::Dlsm::Active } else { crate::uhs2_tab::Dlsm::Config };
         }
         if s == Sym::STBH {
             self.seen_stbl = false;
@@ -328,9 +346,23 @@ impl Uhs2Dev {
         let me = if bcast { 0 } else { sid };
         let pl = &b[4..];
         match (write, ioadr) {
-            (true, CMD_ENUMERATE) if bcast && pl.len() >= 4 => {
+            (true, CMD_ENUMERATE) if pl.len() >= 4 => {
                 self.node = pl[0] & 15;
                 let r = res(0, self.sid(), b, &[]);
+                self.send(frame(&r, false));
+            }
+            (true, CMD_DEVICE_INIT) => {
+                // DEVICE_INIT is accepted in the Config state only (6.2.6): any other state treats it as an illegal command
+                let ok = self.dlsm == crate::uhs2_tab::Dlsm::Config || self.hit(UFault::InitInActive);
+                let r = if ok { res(me, self.sid(), b, &[]) } else { nack(me, self.sid(), 3) };
+                self.send(frame(&r, false));
+            }
+            (true, a) if crate::uhs2_tab::cfg_reg(a).is_some_and(|c| !c.writable) && (a < 0x0e || (0x40..=0x41).contains(&a)) => {
+                // a P2P write to a register whose Attrib is RO / HwInit: RES with NACK = 0, the value is not changed (6.2.9.2)
+                if self.hit(UFault::RoWriteApplied) && pl.len() >= 8 {
+                    self.caps.copy_from_slice(&pl[..8]);
+                }
+                let r = if self.fault == UFault::RoWriteNack { nack(me, self.sid(), 2) } else { res(me, self.sid(), b, &[]) };
                 self.send(frame(&r, false));
             }
             (true, CMD_GO_DORMANT) => {
@@ -344,6 +376,7 @@ impl Uhs2Dev {
                 self.dormant = true;
                 self.active = false;
                 self.seen_stbl = false;
+                self.dlsm = crate::uhs2_tab::Dlsm::Dormant;
                 if self.fault == UFault::DormantTraffic {
                     self.send(frame(&res(me, self.sid(), b, &[]), false));
                 }
@@ -351,7 +384,7 @@ impl Uhs2Dev {
             (false, a) if a < 0x042 => {
                 let off = ((a - CFG_BASE) as usize * 4) % 8;
                 let n = [0usize, 4, 8, 16][plen as usize];
-                let mut p: Vec<u8> = (0..n).map(|i| CAPS[(off + i) % 8]).collect();
+                let mut p: Vec<u8> = (0..n).map(|i| self.caps[(off + i) % 8]).collect();
                 if plen == 0 {
                     p.clear();
                 }
@@ -359,6 +392,14 @@ impl Uhs2Dev {
                 self.send(frame(&r, false));
             }
             (true, a) if (0x008..0x00E).contains(&a) => {
+                // Generic Settings (008h / 009h): bit 63 is Config Completion, the first payload byte of the DWORD at IOADR 009h is bits 63:56 (Figure 6-6)
+                let first = if a == 0x008 && pl.len() >= 8 { Some(pl[4]) } else if a == 0x009 && !pl.is_empty() { Some(pl[0]) } else { None };
+                if let Some(f) = first {
+                    self.cc = f & 0x80 != 0;
+                    if self.cc && self.dlsm == crate::uhs2_tab::Dlsm::Config {
+                        self.dlsm = crate::uhs2_tab::Dlsm::Active;
+                    }
+                }
                 let r = res(me, self.sid(), b, &[]);
                 self.send(frame(&r, false));
             }
@@ -455,7 +496,17 @@ impl Uhs2Host {
         a.push_back(Act::Eidl(100_000_000_000 + 200_000_000));
         a.push_back(Act::Wake);
         a.push_back(Act::Wait(40));
+        // Device Initialization (Figure 3-11): DEVICE_INIT in the Config state, then Enumeration
+        let mut init_cmd = ccmd(0, 0, true, 1, CMD_DEVICE_INIT, &[0, 0, 0, 0]);
+        if f == UFault::PlenWrong {
+            init_cmd = ccmd(0, 0, true, 0, CMD_DEVICE_INIT, &[]);
+        }
+        a.push_back(Act::Frame(init_cmd, false));
+        a.push_back(Act::Wait(40));
         let mut enumerate = ccmd(0, 0, true, 1, CMD_ENUMERATE, &[1, 15, 0, 0]);
+        if f == UFault::P2pEnumerate {
+            enumerate = ccmd(1, 0, true, 1, CMD_ENUMERATE, &[1, 15, 0, 0]);
+        }
         if f == UFault::HdrTypReserved {
             enumerate[0] = (enumerate[0] & !0x70) | 4 << 4;
         }
@@ -466,6 +517,11 @@ impl Uhs2Host {
         if f == UFault::Broadcast {
             rd = dcmd(0, 0, false, 0, 1);
         }
+        a.push_back(Act::Frame(rd.clone(), false));
+        a.push_back(Act::Wait(40));
+        // a write to the Generic Capabilities register (RO): RES with NACK = 0, the value is unchanged (read again)
+        a.push_back(Act::Frame(ccmd(1, 0, true, 2, CFG_BASE, &[0xff; 8]), false));
+        a.push_back(Act::Wait(40));
         a.push_back(Act::Frame(rd, false));
         a.push_back(Act::Wait(40));
         // CFG_REG settings write: 8 bytes
@@ -474,6 +530,11 @@ impl Uhs2Host {
             wr = ccmd(1, 0, true, 1, 0x008, &[1, 2, 3, 4, 5, 6, 7, 8]);
         }
         a.push_back(Act::Frame(wr, false));
+        a.push_back(Act::Wait(40));
+        // Config Completion = 1 (bit 63 of the Generic Settings register): Config -> Active; a DEVICE_INIT now is an illegal command (NACK)
+        a.push_back(Act::Frame(ccmd(1, 0, true, 2, 0x008, &[0, 0, 0, 0, 0x80, 0, 0, 0]), false));
+        a.push_back(Act::Wait(40));
+        a.push_back(Act::Frame(ccmd(0, 0, true, 1, CMD_DEVICE_INIT, &[0, 0, 0, 0]), false));
         a.push_back(Act::Wait(40));
         if f == UFault::BadCrc {
             a.push_back(Act::Frame(ccmd(1, 0, false, 1, CFG_BASE, &[]), true));
@@ -570,9 +631,14 @@ impl Uhs2Host {
         let res_n = self.frames.iter().filter(|f| (f[0] >> 4) & 7 == TYP_RES).count();
         let datas = self.frames.iter().filter(|f| (f[0] >> 4) & 7 == TYP_DATA).count();
         if self.fault == UFault::None {
-            // ENUMERATE, CFG read, CFG write, DCMD write, DCMD read, unknown command (NACK), GO_DORMANT, CFG read after the wakeup
-            if res_n != 8 {
-                e.push(format!("expected 8 RES, got {res_n}"));
+            // DEVICE_INIT, ENUMERATE, CFG read, RO write, CFG read, CFG write, Config Completion write, DEVICE_INIT in Active (NACK), DCMD write, DCMD read,
+            // unknown command (NACK), GO_DORMANT, CFG read after the wakeup
+            if res_n != 13 {
+                e.push(format!("expected 13 RES, got {res_n}"));
+            }
+            let caps_reads: Vec<&Vec<u8>> = self.frames.iter().filter(|f| (f[0] >> 4) & 7 == TYP_RES && f.len() == 12).collect();
+            if caps_reads.len() < 2 || caps_reads[0][4..] != caps_reads[1][4..] {
+                e.push("Generic Capabilities changed by a write".into());
             }
             if datas != 2 {
                 e.push(format!("expected 2 DATA from the read burst, got {datas}"));

@@ -25,6 +25,7 @@ pub mod seed;
 pub mod sdhci;
 pub mod uhs2;
 pub mod uhs2_chk;
+pub mod uhs2_tab;
 pub mod sdio;
 pub mod sdio_chk;
 pub mod sdio_scen;

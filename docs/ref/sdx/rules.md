@@ -117,6 +117,10 @@ Generated from `sdx::Rule` by `crates/sdx/tests/catalogue.rs` (`SDX_WRITE_CATALO
 | SDX-L11 | DormantQuiet | UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL) | 4.10 | card | after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up |
 | SDX-L12 | EidlLength | UHS2 4.7 (Time A: EIDL Length 200 us min.) | 4.10 | host | a Lane stays in EIDL at least 200 us before the wakeup STB.L |
 | SDX-L13 | DataFlow | UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2 | 4.10 | host | a DATA packet is sent only after the receiver of the DATA has sent FCRDY |
+| SDX-L14 | CmdPlen | UHS2 6.2.12, Table 6-20 (PLEN column) | 4.10 | host | a native command CCMD (CMD_REG write) has the PLEN of its Table 6-20 row: 00b for FULL_RESET and TRANS_ABORT, 01b (4 bytes) for GO_DORMANT_STATE, DEVICE_INIT and ENUMERATE |
+| SDX-L15 | CmdCategory | UHS2 6.2.12, Table 6-20 (CMD category column) | 4.10 | host | DEVICE_INIT and ENUMERATE are broadcast CCMDs (DID = SID) and TRANS_ABORT is a P2P CCMD (DID != SID) |
+| SDX-L16 | RoRegWrite | UHS2 6.2.9.2 (P2P CCMD write to an RO / HwInit register: RES with NACK = 0, the bit value is not changed), Table 6-6 | 4.10 | card | a CCMD write to a Capabilities or Preset register is answered with RES (NACK = 0) and a later read returns the value read before |
+| SDX-L17 | InitState | UHS2 6.2.6 (DEVICE_INIT is accepted only in Config state), 5.2.9 Figure 5-15, 6.2.9.2.4 Config Completion (Config -> Active) | 4.10 | card | DEVICE_INIT is answered with RES (NACK = 0) in the Config state and with a NACK once Config Completion has moved the Device to Active |
 
 ## SD Host Controller
 

@@ -90,6 +90,10 @@ periph::rule_enum! {
         DormantQuiet => ("SDX-L11", "UHS2 6.2.4, 5.2.8.1 (the Lanes go through STB.H to EIDL)", "after a GO_DORMANT_STATE is accepted the Device sends STB.H and then no symbol until the link is woken up"),
         EidlLength => ("SDX-L12", "UHS2 4.7 (Time A: EIDL Length 200 us min.)", "a Lane stays in EIDL at least 200 us before the wakeup STB.L"),
         DataFlow => ("SDX-L13", "UHS2 5.2.4.1 (FCREQ / FCRDY), 5.2.4.2", "a DATA packet is sent only after the receiver of the DATA has sent FCRDY"),
+        CmdPlen => ("SDX-L14", "UHS2 6.2.12, Table 6-20 (PLEN column)", "a native command CCMD (CMD_REG write) has the PLEN of its Table 6-20 row: 00b for FULL_RESET and TRANS_ABORT, 01b (4 bytes) for GO_DORMANT_STATE, DEVICE_INIT and ENUMERATE"),
+        CmdCategory => ("SDX-L15", "UHS2 6.2.12, Table 6-20 (CMD category column)", "DEVICE_INIT and ENUMERATE are broadcast CCMDs (DID = SID) and TRANS_ABORT is a P2P CCMD (DID != SID)"),
+        RoRegWrite => ("SDX-L16", "UHS2 6.2.9.2 (P2P CCMD write to an RO / HwInit register: RES with NACK = 0, the bit value is not changed), Table 6-6", "a CCMD write to a Capabilities or Preset register is answered with RES (NACK = 0) and a later read returns the value read before"),
+        InitState => ("SDX-L17", "UHS2 6.2.6 (DEVICE_INIT is accepted only in Config state), 5.2.9 Figure 5-15, 6.2.9.2.4 Config Completion (Config -> Active)", "DEVICE_INIT is answered with RES (NACK = 0) in the Config state and with a NACK once Config Completion has moved the Device to Active"),
         // ---------------------------------------------------------------- SD Host Controller (register interface)
         CmdInhibit => ("SDX-H1", "SDHC 3.00 2.2.6 (the Host Driver shall check Command Inhibit (DAT) and Command Inhibit (CMD) before writing the Command register), 2.2.9", "the Command register is written only while Command Inhibit (CMD) in Present State is 0"),
         AdmaValid => ("SDX-H2", "SDHC 3.00 1.13.4 (Valid = 0 generates ADMA Error Interrupt and stops ADMA)", "a descriptor line with Valid = 0 raises the ADMA Error interrupt (Error Interrupt Status bit 9) and stops the transfer"),
@@ -135,6 +139,8 @@ impl Rule {
                 | Rule::Framing
                 | Rule::EidlLength
                 | Rule::DataFlow
+            | Rule::CmdPlen
+            | Rule::CmdCategory
                 | Rule::Cmd5Fields
                 | Rule::Cmd52Fields
                 | Rule::Cmd53Block

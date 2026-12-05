@@ -986,7 +986,6 @@ impl<'a> Driver<'a> {
         self.r.wait(5 * US);
         self.r.wr(NINT_EN, 4, 0xffff_ffff);
         self.r.wr(NINT_SIG, 4, 0);
-        self.r.wr(HOST_CTRL1, 1, 0x10); // ADMA2, 32-bit
         // initialisation of the card through the command path
         self.cmd(0, 0, 0, 0);
         let r = self.cmd(8, 0x1aa, 2, 0);
@@ -1009,8 +1008,81 @@ impl<'a> Driver<'a> {
         self.rca
     }
 
+    /// One PIO write of `data` (a whole number of 512-byte blocks): `idx` (CMD24 / CMD25) at block `blk`, Transfer Mode `mode` (no DMA).
+    fn pio_write(&mut self, idx: u8, blk: u32, mode: u16, data: &[u8]) {
+        let n = data.len() / 512;
+        self.r.wr(BLK_SIZE, 4, 512 | (n as u32) << 16);
+        self.r.wr(XFER_MODE, 2, u32::from(mode));
+        self.cmd(idx, blk, 2, 0x20);
+        for b in 0..n {
+            let s = self.wait_nint(N_BUF_WR, 8000);
+            self.check(s & N_BUF_WR != 0, &format!("CMD{idx} block {b}: Buffer Write Ready never set"));
+            self.pace();
+            for w in 0..128usize {
+                let o = b * 512 + w * 4;
+                self.r.wr(BUF_PORT, 4, u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]));
+            }
+        }
+        let ok = self.wait_nint(N_XFER_DONE, 20000) & N_XFER_DONE != 0;
+        self.check(ok, &format!("CMD{idx}: Transfer Complete never set after the PIO write"));
+        let e = self.r.rd(EINT, 2);
+        self.check(e == 0, &format!("CMD{idx}: Error Interrupt Status {e:#06x} after the PIO write"));
+        self.r.wr(EINT, 2, e);
+    }
+
+    /// One PIO read of `n` blocks: `idx` (CMD17 / CMD18) at block `blk`, Transfer Mode `mode`.
+    fn pio_read(&mut self, idx: u8, blk: u32, mode: u16, n: usize) -> Vec<u8> {
+        self.r.wr(BLK_SIZE, 4, 512 | (n as u32) << 16);
+        self.r.wr(XFER_MODE, 2, u32::from(mode));
+        self.cmd(idx, blk, 2, 0x20);
+        let mut out = Vec::new();
+        for b in 0..n {
+            let s = self.wait_nint(N_BUF_RD, 8000);
+            self.check(s & N_BUF_RD != 0, &format!("CMD{idx} block {b}: Buffer Read Ready never set"));
+            self.pace();
+            for _ in 0..128 {
+                out.extend_from_slice(&self.r.rd(BUF_PORT, 4).to_le_bytes());
+            }
+        }
+        let ok = self.wait_nint(N_XFER_DONE, 20000) & N_XFER_DONE != 0;
+        self.check(ok, &format!("CMD{idx}: Transfer Complete never set after the PIO read"));
+        let e = self.r.rd(EINT, 2);
+        self.check(e == 0, &format!("CMD{idx}: Error Interrupt Status {e:#06x} after the PIO read"));
+        self.r.wr(EINT, 2, e);
+        out
+    }
+
+    /// The PIO-only program of a controller without DMA (the open RTL of `tools/oss/sdhci_nbdd.sh`, and the model as its reference): card
+    /// initialisation, 4-bit bus, PIO writes of one block (CMD24), three blocks with Auto CMD12 (CMD25), two blocks with a CMD23 before (CMD25), each
+    /// read back by PIO (CMD17, CMD18 with Auto CMD12, CMD23 + CMD18) and compared.
+    pub fn run_pio(&mut self) -> Vec<String> {
+        self.init();
+        self.acmd(6, 2, 2, 0);
+        self.r.wr(HOST_CTRL1, 1, 0x02);
+        let pat = |k: u32, n: usize| -> Vec<u8> { (0..n as u32).map(|i| i.wrapping_mul(k).wrapping_add(i >> 3 ^ k) as u8).collect() };
+        let d1 = pat(13, 512);
+        let d3 = pat(29, 3 * 512);
+        let d2 = pat(53, 2 * 512);
+        self.pio_write(24, 0x30, 0x0000, &d1);
+        self.pio_write(25, 0x38, AUTO_CMD12 | 0x22, &d3);
+        self.cmd(23, 2, 2, 0);
+        self.pio_write(25, 0x48, 0x22, &d2);
+        let r1 = self.pio_read(17, 0x30, 0x0010, 1);
+        self.check(r1 == d1, "CMD24 / CMD17 read-back");
+        let r3 = self.pio_read(18, 0x38, AUTO_CMD12 | 0x32, 3);
+        self.check(r3 == d3, "CMD25 + Auto CMD12 / CMD18 + Auto CMD12 read-back");
+        self.cmd(23, 2, 2, 0);
+        let r2 = self.pio_read(18, 0x48, 0x32, 2);
+        self.check(r2 == d2, "CMD23 + CMD25 / CMD23 + CMD18 read-back");
+        // the status of the card after the transfers: CMD13 reports ready for data in the transfer state
+        let st = self.cmd(13, self.rca << 16, 2, 0);
+        self.check(st >> 9 & 0xf == 4, &format!("CMD13 card status {st:#x} is not the transfer state"));
+        std::mem::take(&mut self.errs)
+    }
+
     pub fn run(&mut self) -> Vec<String> {
         self.init();
+        self.r.wr(HOST_CTRL1, 1, 0x10); // ADMA2, 32-bit
         // write 2 blocks by ADMA2 (a table of two Tran lines and a Link): CMD25 at block 0x20
         let src = 0x1000u32;
         let data: Vec<u8> = (0..1024u32).map(|i| (i * 13 + 7) as u8).collect();

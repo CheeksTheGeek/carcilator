@@ -88,6 +88,11 @@ uhs2|enum_wrong_sid|card|SDX-L10
 uhs2|dormant_traffic|card|SDX-L11
 uhs2|eidl_short|host|SDX-L12
 uhs2|data_before_fcrdy|host|SDX-L13
+uhs2|plen_wrong|host|SDX-L14
+uhs2|p2p_enumerate|host|SDX-L15
+uhs2|ro_write_applied|card|SDX-L16
+uhs2|ro_write_nack|card|SDX-L16
+uhs2|init_in_active|card|SDX-L17
 sx|clkreq_late|card|SDX-X3
 sx|refclk_short|host|SDX-X4
 sx|sdclk_in_pcie|host|SDX-X5

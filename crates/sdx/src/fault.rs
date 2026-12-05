@@ -98,6 +98,11 @@ faults! { UFault;
     DormantTraffic => ("dormant_traffic", "card", DormantQuiet),
     EidlShort => ("eidl_short", "host", EidlLength),
     DataBeforeFcrdy => ("data_before_fcrdy", "host", DataFlow),
+    PlenWrong => ("plen_wrong", "host", CmdPlen),
+    P2pEnumerate => ("p2p_enumerate", "host", CmdCategory),
+    RoWriteApplied => ("ro_write_applied", "card", RoRegWrite),
+    RoWriteNack => ("ro_write_nack", "card", RoRegWrite),
+    InitInActive => ("init_in_active", "card", InitState),
 }
 
 faults! { HFault;

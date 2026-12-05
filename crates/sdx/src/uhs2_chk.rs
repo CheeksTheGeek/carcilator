@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
-//! The UHS-II link rule checker ([`UhsChecker`]): `SDX-L1 .. SDX-L13` over the two symbol streams (D0 host to device, D1 device to host).
+//! The UHS-II link rule checker ([`UhsChecker`]): `SDX-L1 .. SDX-L17` over the two symbol streams (D0 host to device, D1 device to host).
 
 use crate::mutation::{lim, rule_off};
 use crate::rules::Rule;
 use crate::uhs2::*;
+use crate::uhs2_tab::{self, Cat, Dlsm};
 use periph::{Ps, Violation};
 
 #[derive(Default)]
@@ -29,6 +30,12 @@ pub struct UhsChecker {
     fcrdy_host: bool,
     dormant_acc: bool,
     first_wake: bool,
+    /// The data link state machine as seen on the lanes (Figure 5-15).
+    pub dlsm: Dlsm,
+    cc: bool,
+    /// The Generic Capabilities / Preset reads seen: (IOADR, PLEN) -> payload.
+    reads: Vec<((u16, u8), Vec<u8>)>,
+    last_read: Option<(u16, u8)>,
 }
 
 impl Default for UhsChecker {
@@ -49,6 +56,10 @@ impl UhsChecker {
             fcrdy_host: false,
             dormant_acc: false,
             first_wake: true,
+            dlsm: Dlsm::Dormant,
+            cc: false,
+            reads: Vec::new(),
+            last_read: None,
         }
     }
 
@@ -88,6 +99,12 @@ impl UhsChecker {
                 }
             self.first_wake = false;
             self.d.quiet = false;
+            if self.dlsm == Dlsm::Dormant {
+                self.dlsm = Dlsm::Wakeup;
+            }
+        }
+        if !host && s == Sym::LIDL && self.dlsm == Dlsm::Wakeup {
+            self.dlsm = if self.cc { Dlsm::Active } else { Dlsm::Config };
         }
         if !host {
             if s == Sym::STBH {
@@ -155,6 +172,16 @@ impl UhsChecker {
                     self.viol(Rule::CcmdLen, t1, format!("CCMD with PLEN {plen}, write {write}, payload {} bytes", b.len() - 4));
                 }
                 let ioadr = (u16::from(b[2] & 15) << 8) | u16::from(b[3]);
+                if host && write && let Some(n) = uhs2_tab::native(ioadr) {
+                    if plen != n.plen {
+                        self.viol(Rule::CmdPlen, t1, format!("{} with PLEN {plen}b, Table 6-20 has {}b", n.name, n.plen));
+                    }
+                    let bcast = did == sid;
+                    if (n.cat == Cat::Broadcast && !bcast) || (n.cat == Cat::P2p && bcast) {
+                        self.viol(Rule::CmdCategory, t1, format!("{} sent as {}", n.name, if bcast { "broadcast" } else { "P2P" }));
+                    }
+                }
+                self.last_read = if host && !write { Some((ioadr, plen)) } else { None };
                 if write && ioadr == CMD_ENUMERATE && b.len() >= 5 {
                     self.expect_sid = b[4] & 15;
                 }
@@ -200,7 +227,46 @@ impl UhsChecker {
         }
     }
 
+    /// The command a RES answers, as (write, IOADR, PLEN).
+    fn cmd_of(&self) -> Option<(bool, u16, u8)> {
+        let c = self.cmd.as_ref()?;
+        ((c[0] >> 4) & 7 == TYP_CCMD && c.len() >= 4).then(|| (c[2] >> 7 != 0, (u16::from(c[2] & 15) << 8) | u16::from(c[3]), (c[2] >> 4) & 3))
+    }
+
     fn res(&mut self, b: &[u8], t1: Ps) {
+        let nack = b[2] >> 7 != 0;
+        if let Some((true, a, _)) = self.cmd_of() {
+            // DEVICE_INIT: RES in Config, NACK in any other state (6.2.6)
+            if a == CMD_DEVICE_INIT && nack == (self.dlsm == Dlsm::Config) {
+                self.viol(Rule::InitState, t1, format!("DEVICE_INIT in {:?} was answered with {}", self.dlsm, if nack { "a NACK" } else { "a RES" }));
+            }
+            // a write to a Capabilities / Preset register: RES (NACK = 0)
+            if nack && uhs2_tab::cfg_reg(a).is_some_and(|r| !r.writable) && uhs2_tab::cfg_reg(a).is_some_and(|r| r.name.contains("Capabilities") || r.name == "Preset") {
+                self.viol(Rule::RoRegWrite, t1, format!("a write to IOADR {a:03x} (RO) was answered with a NACK"));
+            }
+            // Config Completion (Generic Settings bit 63) acknowledged: Config -> Active
+            if !nack && (a == 0x008 || a == 0x009) {
+                let c = self.cmd.clone().unwrap_or_default();
+                let first = if a == 0x008 && c.len() >= 8 { Some(c[8]) } else if a == 0x009 && c.len() >= 5 { Some(c[4]) } else { None };
+                if let Some(f) = first {
+                    self.cc = f & 0x80 != 0;
+                    if self.cc && self.dlsm == Dlsm::Config {
+                        self.dlsm = Dlsm::Active;
+                    }
+                }
+            }
+        }
+        // a read of a Capabilities / Preset register returns what an earlier read returned (the RO writes in between changed nothing)
+        if !nack && let Some((a, plen)) = self.last_read.take()
+            && uhs2_tab::cfg_reg(a).is_some_and(|r| r.name.contains("Capabilities") || r.name == "Preset")
+        {
+            let pl = b[4..].to_vec();
+            match self.reads.iter().find(|(k, _)| *k == (a, plen)) {
+                Some((_, first)) if *first != pl => self.viol(Rule::RoRegWrite, t1, format!("IOADR {a:03x} read {pl:02x?} after {first:02x?}")),
+                Some(_) => {}
+                None => self.reads.push(((a, plen), pl)),
+            }
+        }
         if b[2] >> 7 != 0 {
             let ecode = (b[2] >> 4) & 7;
             if b.len() != 4 || !(1..=3).contains(&ecode) || b[2] & 0x0f != 0 || b[3] != 0 {
@@ -217,6 +283,9 @@ impl UhsChecker {
             let ioadr = (u16::from(c[2] & 15) << 8) | u16::from(c[3]);
             if c[2] >> 7 != 0 && ioadr == CMD_GO_DORMANT {
                 self.dormant_acc = true;
+                if uhs2_tab::arc_allowed(self.dlsm, Dlsm::Dormant) {
+                    self.dlsm = Dlsm::Dormant;
+                }
             }
         }
     }

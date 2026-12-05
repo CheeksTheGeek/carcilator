@@ -194,7 +194,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 5. Runs
 
-`tools/ucie/run_all.sh` builds 9 testbenches and runs 190 runs (100 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog):
+`tools/ucie/run_all.sh` builds 10 testbenches and runs 243 runs (about 130 fault runs, 20 seeded runs with a late-starting module and line errors); each fault run counts only when its own rule ID is the only one reported (never a timeout / watchdog): `SWEEP=1` adds the 20-seed sweep of the compliance, late lane fault and width degrade scenarios (140 more runs).
 
 * `quick`: the reference module trains with the Rust die (sideband init, MBINIT, MBTRAIN, LINKINIT, ACTIVE), parameter exchange and FDI bring-up, then 200 payload flits each way;
   a run with bit errors injected on the line in both directions (CRC errors, Naks, replays, no data lost); the fault runs of the module (section 6 table).
@@ -206,7 +206,7 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 
 ## 6. Rules and negatives
 
-`rules.md` is the catalogue (95 rules: SB 15, LT 9, PN 4, MB 8, TR 4, LN 3, AD 16, PR 2, MT 2, RD 5, FD 3, RG 4, PM 5, SH 3, ST 3, CX 4, MG 4, MX 1). `tests/negatives.rs` has one scenario per rule whose `match` over
+`rules.md` is the catalogue (103 rules: SB 15, LT 9, PN 4, MB 8, TR 4, LN 3, AD 16, PR 2, MT 2, RD 5, FD 3, RG 4, PM 5, SH 3, ST 3, CX 4, MG 4, MX 1, CP 5). `tests/negatives.rs` has one scenario per rule whose `match` over
 `Rule` is exhaustive; each must report exactly the rule's ID. Sideband / LTSM rules use a synthetic timeline, mainband rules a defect of the transmitter model (`mb::MbFlt`) in a run of two
 modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface rules synthetic samples. `tests/boundary.rs` pins the one-sided limits (gap 31 / 32 UI, 12 ms
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard
@@ -286,6 +286,8 @@ Low and the Write/Read status (11b success, 01b UR) and writes 1 to clear the st
   own REPAIR handshakes. Both runs sat in REPAIR for the 8 ms timeout, went through TRAINERROR, RESET and a complete retraining, which passed because the stuck lane was still found by
   MBINIT.REPAIRMB (`degrades` 2 instead of 1). Fixed in `ucie_die.sv` (`respond()` cases B517 / B518, `pc` kept when the state is not LINKINIT); the runs now require `repairs>=2,degrades>=1`
   and `trainerrors<=0` (a new counter of the PASS line and a `name<=N` form of the run script's counter checks).
+  Consequence: fault 140 (UC-LN3, lanes outside the functional set keep driving) bites only in MBINIT.REPAIRMB (the Per Lane ID pattern), so its two `+UCIE_LATESV` runs were dropped: after a
+  degrade in MBTRAIN.REPAIR no ID pattern follows, and the checker takes the lane map from ID windows only (a driven non-functional lane in a later LFSR test is not judged: known gap).
 * **Lane repair for Standard Package is not defined by the specification**: "In the case of x16 Standard Package modules where Lane repair is not supported, resilience against faulty
   Lanes is provided by configuring the Link to a x8 width" (4.3.7) and "For Standard Package, where no Lane repair is needed, substates are used to check functionality at lowest data
   rate and width degrade if needed" (4.5.3.3, MBINIT introduction). The model repairs only on Advanced Package and degrades only on Standard Package.

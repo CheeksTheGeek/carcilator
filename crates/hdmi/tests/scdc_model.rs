@@ -301,3 +301,18 @@ fn a_read_request_with_no_scl_times_out_at_1_ms() {
     }
     assert_eq!(rr.starts.len(), before);
 }
+
+#[test]
+fn an_update_read_after_a_combined_read_that_ended_without_a_stop_event_starts_at_0x10() {
+    // the periph target does not forward the STOP that follows a NACKed read: the pointer of the combined read (0x21) must not leak into the next Update Read
+    let sh = Arc::new(Mutex::new(Scdc::new()));
+    sh.lock().unwrap().set_update(upd::STATUS_UPDATE);
+    let mut t = ScdcTarget::new(sh.clone());
+    t.select(0, 0x54, false);
+    t.write(0, 0x21);
+    t.select(0, 0x54, true);
+    let _ = t.read(0);
+    // no stop() call: the next transaction is an Update Read
+    t.select(0, 0x54, true);
+    assert_eq!(t.read(0), 0x01, "flags at 0x10");
+}

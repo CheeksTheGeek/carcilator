@@ -493,8 +493,16 @@ impl ScdcTarget {
 impl Behavior for ScdcTarget {
     fn select(&mut self, _t: Ps, _a7: u8, read: bool) -> bool {
         self.expect_offset = !read;
+        if !read {
+            self.offset_written = false;
+        }
+        // a read that does not directly follow the write of an offset in this transaction is the "Update Read" (the STOP after a NACKed read is not seen by the
+        // `periph` target state machine, so the flag is consumed here rather than cleared by `stop`)
         if read && !self.offset_written {
             self.ptr = off::UPDATE_0;
+        }
+        if read {
+            self.offset_written = false;
         }
         true
     }

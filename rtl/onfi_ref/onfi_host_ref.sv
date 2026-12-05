@@ -580,7 +580,7 @@ module onfi_host #(
     m = nm;
     ifc = IFACE;
     t_itc = 0;
-    if (ifc >= 2) begin dqs_o = 1'b1; dqs_oe = 1'b1; end
+    if (ifc >= 2) begin dqs_o = 1'b1; dqs_oe = 1'b1; dqs_low = 1'b0; end
     ce_low();
   endtask
 

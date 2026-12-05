@@ -22,6 +22,9 @@ macro_rules! rows {
 fn sets() -> Vec<(&'static str, &'static str, Vec<Row>)> {
     vec![
         // (title, intro, rows!(Enum)),   one line per slice enum
+        ("ALLM / HF-VSIF (HDMI21-L)", "Auto Low-Latency Mode and the HDMI Forum Vendor Specific InfoFrame (2.1 only).", rows!(hdmi::ext::rules::AllmRule)),
+        ("Extended Metadata Packet transport (HDMI21-M)", "EMP framing, data set fields, MTW / FAPA transport (2.1 only).", rows!(hdmi::ext::rules::EmpRule)),
+        ("VRR / FVA / Video Timing EMP (HDMI21-V)", "Variable Refresh Rate, Fast Vactive and the Video Timing data set (2.1 only).", rows!(hdmi::ext::rules::VrrRule)),
     ]
 }
 

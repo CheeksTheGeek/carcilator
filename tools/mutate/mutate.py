@@ -66,6 +66,7 @@ class Mut:
 
 
 REGIONS = {}
+INVERT_REGIONS = False
 
 
 def gen_file(path, text):
@@ -134,6 +135,24 @@ def gen_file(path, text):
 
     for (r0, r1, name) in REGIONS.get(path, []):
         lit_cmp_logic(r0 - 1, r1 - 1, [name], None)
+        if INVERT_REGIONS:
+            # every `if <cond> {` / `else if <cond> {` header (not `if let`) and every match-arm guard in the region: the condition is negated
+            for gi in range(r0 - 1, min(r1, end)):
+                h = guard_header(gi)
+                if h:
+                    g0, g1 = h
+                    hdr = "\n".join(lines[g0:g1 + 1]); mh = mask_strings(hdr)
+                    mm = re.search(r"\bif\s+", mh)
+                    bs = mh.rstrip().rindex("{")
+                    cond = hdr[mm.end():bs].rstrip()
+                    if cond.lstrip().startswith("let ") or " let " in cond or not cond.strip(): continue
+                    nh = hdr[:mm.end()] + f"!({cond})" + hdr[mm.end() + len(cond):]
+                    add(g0, g1, nh.split("\n"), "invert", cond.strip()[:50], f"invert guard@{g0+1}", [name])
+                else:
+                    am = ARM.match(mask_strings(lines[gi]))
+                    if am and "let " not in am.group(2):
+                        raw = lines[gi]; cs, ce = am.start(2), am.end(2)
+                        add(gi, gi, [raw[:cs] + f"!({raw[cs:ce]})" + raw[ce:]], "invert", raw[cs:ce].strip()[:50], f"invert arm@{gi+1}", [name])
         for li in range(r0 - 1, r1):
             if re.match(r"^\s*(?:return )?Some\(", lines[li]) or re.match(r"^\s*(?:return )?Some\(format!", lines[li].lstrip()):
                 pass
@@ -253,6 +272,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--cargo-args", default="")
     ap.add_argument("--region", action="append", default=[], help="file:first-last[:name]: token mutants over a line range (checks not reached through an emit call)")
+    ap.add_argument("--invert-regions", action="store_true", help="with --region: also negate every if / else-if / match-arm guard condition in the region")
     ap.add_argument("--subdir", default="", help="run cargo in this directory of the tree (a crate outside the workspace, e.g. crates/pcie4-carc)")
     ap.add_argument("--filter", default="", help="regex on the mutant id")
     ap.add_argument("--stage1", default="", help="'file-substring=testbin,testbin;...': a mutant of such a file is first run through these test binaries only (cargo --test NAME); only when they all pass the whole suite runs")
@@ -261,6 +281,8 @@ def main():
     ap.add_argument("--cap-as", type=int, default=0, help="run every cargo test under `prlimit --as=N -- timeout --timeout`; a mutant that hits the memory cap or the timeout is KILLED (cap-timeout)")
     ap.add_argument("--cap", type=int, dest="cap_as", default=argparse.SUPPRESS, help="alias of --cap-as (kept for tools/usbclass/mutate.sh)")
     a = ap.parse_args()
+    global INVERT_REGIONS
+    INVERT_REGIONS = a.invert_regions
     allm = []
     for r in a.region:
         f, rng, *nm = r.split(":")
@@ -323,7 +345,10 @@ def main():
                 cmd1 = None
                 for ent in a.stage1.split(";"):
                     if "=" in ent and ent.split("=")[0] in m.file:
-                        cmd1 = cmd + sum([["--test", t] for t in ent.split("=")[1].split(",")], [])
+                        sel = sum([["--test", t] for t in ent.split("=")[1].split(",")], [])
+                        ci = cmd.index("cargo")
+                        di = cmd.index("--", ci) if "--" in cmd[ci:] else len(cmd)
+                        cmd1 = cmd[:di] + sel + cmd[di:]
                 if cmd1:
                     rc, out, to = run(cmd1, wd, env, tmo)
                     if rc == 0 and not to and a.stage1_only:

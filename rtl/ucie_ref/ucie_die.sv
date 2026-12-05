@@ -1361,7 +1361,10 @@ module ucie_die #(
         fl_act = 1; inj_used = 1;
       end else if (acm_sv != 2'd0) begin
         // Adapter Compliance Mode: no protocol flits (fault 170 sends one)
-        if (FAULT == 170 && !f170) begin f170 = 1; ad_new_pay(); end
+        if (FAULT == 170 && !f170 && ad_st == 3) begin
+          f170 = 1; sv = tx_next; tx_next = nxt(tx_next); pid_of_seq[sv] = 2'd1; stk_of[sv] = 0; mg_is[sv] = 0; tst_of[sv] = 0; bf_hs = 0; bf_ps = 0;
+          build_flit(2'd1, 2'd0, 2'd0, sv, 1'b1); fl_act = 1; cur_stk = 2'd0;
+        end
       end else if (mg_mb_ok(0)) begin
         mg_flit_build();
       end else if (pay_ok(0)) begin

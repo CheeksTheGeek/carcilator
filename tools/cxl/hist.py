@@ -39,7 +39,9 @@ PREVS = [
     ('6.0', 'tl/pcie6.txt'),
 ]
 PHEAD = re.compile(r'^\s*(?:\d+\s+)?(\d+(?:\.\d+){1,5})\.?\s+[A-Z][A-Za-z]')
-NOISE = re.compile(r'^(evaluation copy|compute express link|.*compute express link specification|revision \d|.*revision \d\.\d, version|\w+ \d+, 20\d\d|ibm|\d+|page \d+|.*pci express.{0,4} base specification.*|.*pci-sig.*|.*pci express base.*revision.*)\s*$', re.I)
+NOISE = re.compile(r'^(evaluation copy|compute express link|.*compute express link specification|revision \d|.*revision \d\.\d, version|\w+ \d+, 20\d\d|ibm|\d+)\s*$', re.I)
+# the page furniture of the PCIe Base texts
+NOISE_P = re.compile(r'^(page \d+|.*pci express.{0,4} base specification.*|\d+)\s*$', re.I)
 HEAD = re.compile(r'^\s*(\d+(?:\.\d+){1,5})\s{2,}[A-Za-z]')
 
 
@@ -64,10 +66,10 @@ class Doc:
                 # the older texts number every fifth line in the margin and break lines inside hyphenated words
                 ln = re.sub(r'^\s*\d{1,2}\s{3,}(?=\S)', '', ln)
             n = norm(ln)
-            if not n or NOISE.match(n):
+            if not n or (NOISE_P if pcie else NOISE).match(n):
                 continue
             m = head.match(ln)
-            if m and '....' not in ln:
+            if m and (not pcie or '....' not in ln):
                 self.heads.append((kept, m.group(1)))
             if pcie and parts and parts[-1].endswith('-') and n[:1].isalpha():
                 pos -= 1

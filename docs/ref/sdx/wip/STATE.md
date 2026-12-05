@@ -1,7 +1,7 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
 # sd3 lane state (round 3)
 
-Done and committed (see git log of the lane): item 1 (nbdd F1 root cause, gate, doc), item 2 (SDIO SPI bit level: `spi_bit.rs`, `sdx-carc/src/spim.rs`, `rtl/sdx_ref/tb_spi.sv`, `tests/spi_bit.rs`),
+
 item 3 (SD Host Controller Version 4 mode + ADMA3: `sdhci4.rs`, rules SDX-H19 .. H44, 26 faults, `tests/sdhci_v4.rs`, `hc-versions.md`).
 
 RESUME checklist if a later session continues (in this order):

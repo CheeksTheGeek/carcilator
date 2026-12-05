@@ -343,3 +343,44 @@ fn every_v4_run_is_bounded_in_simulated_time() {
         eprintln!("{:<26} t = {:>10} ps  driver problems {}", f.name(), b.t, errs.len());
     }
 }
+
+#[test]
+fn v4_32bit_addressing_walks_64bit_descriptor_lines() {
+    // Version 4 mode with 64-bit Addressing = 0: lines are 8 bytes. A two line table (one block per line) reads the same data as a one line table.
+    let mut b = SyncRegIf::new(Sdhci::new(HFault::None).with_version(HcVer::V420), sdx::phys::PhysDev::new(sdx::phys::PhysCfg::sdhc()));
+    let mut d = Driver::new(&mut b, HFault::None);
+    d.init();
+    let rca = d.rca << 16;
+    d.cmd(55, rca, 2, 0);
+    d.cmd(6, 2, 2, 0);
+    d.r.wr(HOST_CTRL2, 2, u32::from(V4));
+    d.r.wr(HOST_CTRL1, 1, 0x02 | 2 << 3);
+    let mut read = |d: &mut Driver<'_>, lines: &[Line4], at: u64| {
+        let mut t = Vec::new();
+        for l in lines {
+            t.extend(line4_bytes(l, false, false));
+        }
+        d.r.mem_wr(at, &t);
+        d.r.wr(ADMA_ADDR, 4, at as u32);
+        d.r.wr(ADMA_ADDR + 4, 4, 0);
+        d.r.wr(SDMA_ADDR, 4, 2);
+        d.r.wr(BLK_SIZE, 4, 512);
+        d.r.wr(XFER_MODE, 2, 0x0033 | 1 << 2);
+        d.cmd(18, 0x60, 2, 0x20);
+        let s = d.wait_nint(N_XFER_DONE, 4000);
+        assert!(s & N_XFER_DONE != 0, "Normal Interrupt Status {s:#06x}");
+        assert_eq!(d.r.rd(EINT, 2), 0);
+    };
+    let one = [Line4 { valid: true, end: true, int: false, act: sdx::sdhci::v4::ACT_TRAN, len: 1024, addr: 0x1_0000 }];
+    read(&mut d, &one, 0x4000);
+    let want = d.r.mem_rd(0x1_0000, 1024);
+    assert_ne!(want[..512], want[512..], "the card's pattern differs per block");
+    let two = [
+        Line4 { valid: true, end: false, int: false, act: sdx::sdhci::v4::ACT_TRAN, len: 512, addr: 0x2_0000 },
+        Line4 { valid: true, end: true, int: false, act: sdx::sdhci::v4::ACT_TRAN, len: 512, addr: 0x3_0000 },
+    ];
+    read(&mut d, &two, 0x5000);
+    assert_eq!(d.r.mem_rd(0x2_0000, 512), want[..512]);
+    assert_eq!(d.r.mem_rd(0x3_0000, 512), want[512..]);
+    assert!(b.hc.ids().is_empty(), "{:?}", b.hc.ids());
+}

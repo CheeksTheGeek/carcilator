@@ -327,16 +327,17 @@ e("tilelink/src/sys.rs", r"self\.armed = true;", "EQUIV",
   "`armed` only stops `arm_fault` from being called every cycle after the warm-up; `arm_fault` sets a flag to true, so calling it again every cycle is the same state")
 e("tilelink/src/sys.rs", r"let w = \(0\.\.WORDS\)\.find\(\|&w\| self\.hub\.mem_line\(line\)\[w\] != g\[w\]\)\.unwrap_or\(0\);", "EQUIV",
   "the branch is entered only when `mem_line(line) != g`, so `find` returns `Some`: the default of `unwrap_or` is never used")
-e("tilelink/src/sys.rs", r"\} else if dirty\.len\(\) > 1 \|\| self\.caches\[dirty\[0\]\]\.line_data\(line\) != g \{", "UNREACHABLE",
-  "differs from `> 2` only for exactly two dirty copies of a block whose first copy equals the golden: two dirty copies need two Trunk copies, which the hub never grants and `Golden::report` flags at once (single-writer); no clean run ends so, and the injected-fault runs (60 seeds x 4 faults tried) never ended with two dirty copies of one block")
 e("tilelink/src/topo.rs", r"inner\.source_bits = 4;", "EQUIV",
   "`TlCfg::new` already sets source_bits 4")
 e("tilelink/src/topo.rs", r"self\.armed = true;", "EQUIV",
   "`armed` only stops the `arm_fault` calls (idempotent flag sets) from being repeated every cycle")
 e("tilelink/src/topo.rs", r"inner\.sink_bits = 3 \+ if cfg\.n_hubs > 1", "EQUIV",
   "for `n_hubs` = 1 both branches of the `if` give 0 (`usize::BITS - 0.leading_zeros()` = 0), so `> 1` / `>= 1` / `> 0` select the same width for every `n_hubs`")
-e("tilelink/src/topo.rs", r"if dirty\.len\(\) > 1 \|\| \(dirty\.len\(\) == 1 && self\.caches\[dirty\[0\]\]\.line_data\(line\)", "UNREACHABLE",
-  "as in `sys.rs`: `> 2` differs from `> 1` only for exactly two dirty copies of one block whose first copy equals the golden, a state the single-writer invariant excludes")
+
+# per-file fragments (tools/mutate/explain_frag_<name>.py): plain `e(...)` calls, one fragment per source file of the coherent models
+import glob, os
+for _f in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "explain_frag_*.py"))):
+    exec(compile(open(_f).read(), _f, "exec"), {"e": e})
 
 if __name__ == "__main__":
     res = []

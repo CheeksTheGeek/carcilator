@@ -163,9 +163,9 @@ fn win_neg(rule: Rule) -> Vec<&'static str> {
             ev(&mut b, up(0, 0xA010_0040, 2, RID0, true, UpDid::Up));
         }
         Rule::AcsRegs => {
-            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: acs::OFF, val: 0x0001_000D });
+            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: acs::OFF, val: 0x1401_000D });
             assert!(b.clean(), "{:?}", b.ids());
-            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: acs::OFF, val: 0x0002_000D });
+            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: acs::OFF, val: 0x1402_000D });
         }
         Rule::AcsViolation => {
             b.acs(0, acs::SV);

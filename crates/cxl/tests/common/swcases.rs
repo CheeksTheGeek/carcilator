@@ -99,7 +99,7 @@ pub fn cases() -> Vec<Case> {
         b.exp("forwarded as a Type 1 request", d, CfgRoute::Down(0, false));
     });
     // ---- CXL-SW15: Alt BME
-    case!("alt_bme_ignored", Rule::SwAltBme, |b| b.sw.f.alt_bme_ignored = true, |b| alt_prog(b, [EN, EN | 0, EN]), |b| {
+    case!("alt_bme_ignored", Rule::SwAltBme, |b| b.sw.f.alt_bme_ignored = true, |b| alt_prog(b, [EN, EN, EN]), |b| {
         let d = b.up(0, 0x5000_0000, 0, R0, true);
         b.exp("Alt BME = 0 rejects the requester inside the alternate bus range", d, UpDid::Ur(None));
     });

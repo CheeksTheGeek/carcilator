@@ -116,7 +116,7 @@ fn alternate_windows_at_the_limits() {
     // disabled again: nothing of the alternate windows
     b.wr(None, 0x04, 7);
     b.wr(Some(0), 0x04, 7);
-    b.wr(Some(0), DVSEC_OFF + 0xC, 0x17 << 16 | 0x10 << 24 | 0);
+    b.wr(Some(0), DVSEC_OFF + 0xC, 0x10 << 16 | 0x17 << 24);
     assert_eq!(b.mem(0xC000_0100), MemRoute::Ur);
     assert!(b.clean(), "{:?}", b.ids());
 }
@@ -356,7 +356,7 @@ fn enhanced_capability_controls() {
         assert_eq!(b.up(0, 0xA002_FFFC, 0, RID0, true), if enc == 0 { UpDid::Dsp(0) } else { want_dsp }, "the ingress port's own BAR, last dword");
         assert_eq!(b.up(0, 0xB000_0040, 0, RID0, true), want_usp, "the Upstream Port's BAR with encoding {enc}");
         // just outside the BARs: the window of the port (own egress: undefined, not judged) or the peer's window
-        assert_eq!(b.up(0, 0xA013_0000, 0, RID0, true), if enc == 0 { UpDid::Peer(1) } else { UpDid::Peer(1) });
+        assert_eq!(b.up(0, 0xA013_0000, 0, RID0, true), UpDid::Peer(1));
         assert_eq!(b.up(0, 0xB001_0000, 0, RID0, true), UpDid::Up);
     }
     // 11b is reserved: the decision is not judged, whatever the switch did

@@ -52,9 +52,7 @@ fn setup(mode: u32, per: u64) -> Host {
 }
 
 fn setup_cad(mode: u32, per: u64, slow: bool) -> Host {
-    let mut chk = ChkCfg::default();
-    chk.host_period = Some(per);
-    chk.cad_slow = slow;
+    let chk = ChkCfg { host_period: Some(per), cad_slow: slow, ..Default::default() };
     let mut h = Host::new(Cfg::new(), chk, Knobs::default());
     h.nv_per = Some(per);
     h.cad_slow = slow;

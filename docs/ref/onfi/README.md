@@ -2,7 +2,7 @@
 # ONFI NAND reference notes
 
 Family `onfi`: crates `crates/onfi` (model, checker, host) and `crates/onfi-carc` (Carcilator foreign modules), tools `tools/onfi`, SV reference
-`rtl/onfi_ref`. Rule catalogue `rules.md` (generated and gated), per-parameter version history `history.md`, tables `timing.toml`, mutation
+`rtl/onfi_ref`. Rule catalogue `rules.md` (generated and gated), per-parameter version history `history.md` (SDR) and `history-ddr.md` (NV-DDR, NV-DDR2/3), tables `timing.toml`, mutation
 `mutation-report.md`, open work `wip/STATE.md`.
 
 ## Sources and revision choice
@@ -42,4 +42,7 @@ Family `onfi`: crates `crates/onfi` (model, checker, host) and `crates/onfi-carc
   commands (DCC, Read DQ, Write TX / RX), LUN-level commands D4h / D5h, Read Unique ID, ZQ calibration timing (accepted, busy only), EZ NAND.
 * tCEA, tCOH, tRHOH, tIR (SDR output hold / access from CE_n): not checked. tCLR / tAR / tCR / tCR2 are checked.
 * tCLS / tCH / tCS of the CE_n-don't-care data-in cases beyond the tCS3 rule.
-* NV-DDR2/3 and NV-DDR: see `wip/STATE.md` for what exists and what the bar still needs.
+* NV-DDR2/3 and NV-DDR: see `wip/STATE.md` for what is still open (SV host NV-DDR driver, max sides of the modes 20..22 pulse rules, some NV-DDR latency
+  rules not landed ps-exact).
+* NV-DDR decisions: tCAD is measured rising edge to rising edge from the previous non-idle cycle (Figure 4-31 note 1); tQH uses tHP >= 0.43 tCK; tAC is not
+  checked (DQ is judged against DQS by tDQSQ / tQH); CLK-stopped data input (tDPZ) is not supported; tCKWR is judged in whole clocks.

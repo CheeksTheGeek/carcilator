@@ -1169,6 +1169,10 @@ impl Adapter {
         }
         // the Adapter asks the Physical Layer for Active once it reports the Link trained (RDI bring-up: NOP, then Active)
         phy.rdi_req = if !phy.inband_pres { 0 } else { self.pm_req.unwrap_or(RDI_ACTIVE) };
+        // the RDI is in LinkError (TRAINERROR): the Adapter LSM follows (10.3.3.7: RDI before the Adapter LSM), the FDI status goes through LinkError to Reset
+        if phy.rdi_sts == crate::phy::RDI_LINKERROR && self.lsm != Lsm::Reset && self.acm == 0 {
+            self.fdi_ov = Some(ifc::LINKERROR);
+        }
         if self.lsm != Lsm::Reset && phy.rdi_sts == RDI_RESET && self.tk > 1 && phy.st == crate::seq_table::S_RESET {
             self.reinit();
         }

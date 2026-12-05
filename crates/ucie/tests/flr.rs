@@ -157,3 +157,34 @@ fn a_write_of_1_to_a_bit_that_is_already_1_is_no_new_force_link_reset() {
     }
     assert!(!c.rule_ids().contains(&"UC-CP6"), "{:?}", c.v);
 }
+
+/// The interfaces of both dies go Active -> LinkError -> Reset -> Active on a Force Link Reset (10.3.3.7, Figure 10-6: UC-RD1 / UC-FD1 see no other arc); a model that went from
+/// Active straight to Reset (the TRAINERROR of the PHY used to do that) is reported by those rules.
+#[test]
+fn the_interfaces_go_through_linkerror_on_a_force_link_reset() {
+    use ucie::ifc::{IfcChecker, Kind};
+    let (mut l, mut chk) = comp_start(300, 1_000);
+    quiet(&mut l, &mut chk);
+    let mut cs = [IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi), IfcChecker::new(Kind::Rdi), IfcChecker::new(Kind::Fdi)];
+    creg(&mut l, &mut chk, 0, CI_ACM, 4);
+    let n0 = chk.trainerrors;
+    let mut seen_le = [false; 2];
+    for _ in 0..3_000_000u64 {
+        comp_steps(&mut l, &mut chk, 1);
+        let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+        cs[0].sample(a.rdi_sample(&l.a));
+        cs[1].sample(a.fdi_sample());
+        cs[2].sample(b.rdi_sample(&l.b));
+        cs[3].sample(b.fdi_sample());
+        seen_le[0] |= l.a.rdi_sts == ucie::phy::RDI_LINKERROR;
+        seen_le[1] |= l.b.rdi_sts == ucie::phy::RDI_LINKERROR;
+        if chk.trainerrors > n0 && link_up(&l) && a.is_active() && b.is_active() {
+            break;
+        }
+    }
+    assert_eq!(seen_le, [true, true], "both RDIs passed LinkError");
+    for (k, c) in cs.iter().enumerate() {
+        // (the checkers join a Link that is already up, so the entry rules UC-RD2 / UC-FD2 / UC-FD3 have nothing to judge: only the state arcs are asserted)
+        assert!(!c.rule_ids().contains(&"UC-RD1") && !c.rule_ids().contains(&"UC-FD1"), "interface {k}: {:?}", c.rule_ids());
+    }
+}

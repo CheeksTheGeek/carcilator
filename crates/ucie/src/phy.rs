@@ -361,6 +361,9 @@ impl Phy {
         }
         self.mbtx.alt_park = s == S_ACTIVE;
         self.mbtx.grid = None;
+        if s == S_RESET && self.rdi_sts == RDI_LINKERROR {
+            self.rdi_sts = RDI_RESET;
+        }
     }
 
     fn st_age(&self) -> u64 {
@@ -698,7 +701,10 @@ impl Phy {
         self.out = None;
         self.trainerror_out = None;
         self.te_resp_pending = false;
-        self.rdi_sts = RDI_RESET;
+        // RDI state machine (10.3.3.7, Figure 10-6): a Link that was up goes through LinkError to Reset
+        if self.rdi_sts != RDI_RESET {
+            self.rdi_sts = RDI_LINKERROR;
+        }
         self.inband_pres = false;
         self.enter(S_TRAINERROR);
     }

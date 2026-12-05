@@ -355,7 +355,7 @@ fn v4_32bit_addressing_walks_64bit_descriptor_lines() {
     d.cmd(6, 2, 2, 0);
     d.r.wr(HOST_CTRL2, 2, u32::from(V4));
     d.r.wr(HOST_CTRL1, 1, 0x02 | 2 << 3);
-    let mut read = |d: &mut Driver<'_>, lines: &[Line4], at: u64| {
+    let read = |d: &mut Driver<'_>, lines: &[Line4], at: u64| {
         let mut t = Vec::new();
         for l in lines {
             t.extend(line4_bytes(l, false, false));

@@ -24,10 +24,15 @@ runs, 20-seed sweep, version history.
 2. **NV-DDR** (`nvddr.rs`, `checker_nvddr.rs` are empty stubs): CLK on the WE_n pin, W/R_n on RE_n, CE_n / CLE / ALE sampled on CLK rising edges, tCADf / tCADs,
    DQS data in (tDQSS, tDSS / tDSH, tDQSH / tDQSL), data out with tDQSCK / tAC / tDQSQ / tQH, tWRCK, tCKWR, tDQSHZ. Tables are already generated
    (`nvddr` rows, `NVDDR_TCK_PS`).
-3. Parameter page revision bits (5.2 ECN 003: bit 14 = 1): `Nand::param_page` still writes bit 12 only.
+3. (done) Parameter page revision bits 12..14 (5.2 ECN 003).
 4. `tools/onfi/test.sh` does not run the Carcilator clippy of `crates/onfi-carc` in CI form (run it by hand: it needs the generated Cargo.toml).
 
 ## Hazards learnt
 * Editing `crates/onfi` while `tools/onfi/run_all.sh` builds makes the shard builds compile half-edited sources (two builds failed that way).
 * A foreign module only runs at input changes and `wake` edges: device output timers run up to one wake period late. The SV host samples data
   `tREA + 2 ns` after RE_n falls; device faults use `FAULT_PS = 5000` so they exceed the wake granularity.
+
+## E2E record (Carcilator, `tools/onfi/run_all.sh`)
+Six SDR configurations (modes 0..5): 120 PASS runs (20 seeds each, `SEEDS="1 .. 20"`), 31 `ONLY:<rule>` fault runs ok on the main run; faults 2, 11, 20, 22
+needed SV host-scenario fixes (shadow with tADL on a data cycle, CE_n fall tCS, no cycle inside tWB, tITC needs a Set Features mode change) and were rerun
+(see the final report). The SV host has no NV-DDR2/3 or NV-DDR driver yet.

@@ -79,6 +79,7 @@ module onfi_host #(
   int m;           // current timing mode
   longint t_we_rise, t_re_rise, t_re_fall, t_confirm, t_addr, t_wp, t_ce_rise, t_ce_fall, t_rb_rise, t_itc, t_cle_fall, t_ale_fall, t_we_last;
   reg ce_pend;
+  int fcnt;
   int last_kind;   // 0 cmd 1 addr 2 din 3 none
   reg [7:0] last_op;
   integer errors;
@@ -162,7 +163,7 @@ module onfi_host #(
     if (t_itc != 0) f = mx(f, t_itc + lim(I_ITC, m));
     if (kind == 2 && last_kind == 1) f = mx(f, t_addr + lim(I_ADL, m));
     // faults on the fall side
-    if (fault == 2 && p != 0 && p + lim(I_WH, m) - 1 >= $time) f = p + lim(I_WH, m) - 1;          // tWH (only where it is the binding gap)
+    if (fault == 2 && p != 0 && kind != 2 && p + lim(I_WH, m) - 1 >= $time) f = p + lim(I_WH, m) - 1;          // tWH (only where it is the binding gap)
     if (fault == 18 && t_re_rise != 0 && t_re_rise + lim(I_RHW, m) - 1 >= $time) f = t_re_rise + lim(I_RHW, m) - 1;
     if (fault == 19 && kind == 2 && last_kind == 1 && t_addr + lim(I_ADL, m) - 1 >= $time) f = t_addr + lim(I_ADL, m) - 1;
     if (fault == 20 && t_confirm != 0 && t_confirm + lim(I_WB, m) - 1 >= $time) f = t_confirm + lim(I_WB, m) - 1;
@@ -218,12 +219,17 @@ module onfi_host #(
     if (kind == 1) t_addr = r;
     if (kind == 0) begin
       last_op = v;
+      fcnt = 0;
       case (v)
         8'h30, 8'h31, 8'h32, 8'h35, 8'h3F, 8'h10, 8'h11, 8'h15, 8'hD0, 8'hD1, 8'hFF, 8'hFC, 8'hFA: t_confirm = r;
         default: ;
       endcase
     end
     if (kind == 1 && (last_op == 8'hEC || last_op == 8'hEE)) t_confirm = r;
+    if (kind == 2 && last_op == 8'hEF) begin
+      fcnt = fcnt + 1;
+      if (fcnt == 4) t_confirm = r;
+    end
   endtask
 
   task automatic cmd(input reg [7:0] v);  latch(0, v); endtask
@@ -232,7 +238,7 @@ module onfi_host #(
 
   task automatic ce_low();
     ce_pend = 1'b1;
-    if (fault == 11 && t_ce_rise != 0) begin
+    if (fault == 11 && t_ce_rise != 0 && $time <= t_ce_rise + lim(I_CEH, m)) begin
       // tCEH fault: CE_n falls one picosecond before CE_n has been high for tCEH
       run_to(t_ce_rise + lim(I_CEH, m) - 1);
       ce_n = 1'b0;
@@ -349,6 +355,7 @@ module onfi_host #(
 
   task automatic do_reset();
     cmd(8'hFF);
+    if (fault == 20) cmd(8'h70);
     wait_ready();
     read_status();
   endtask

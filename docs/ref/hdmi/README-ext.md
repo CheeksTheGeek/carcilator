@@ -75,9 +75,12 @@ The sink capabilities are the lead's `hdmi::hf_vsdb::HfVsdb`; HF-VSDB framing an
 ## End-to-end (Carcilator) coverage
 
 `tools/hdmi2/run_all.sh ext earc_cm dmac` (one build per bench, scenarios and sink capabilities by plusarg; `EARC_SHARD=i/n` splits the long eARC runs over several instances sharing one
-build). Final runs: `ext` 37 of 37 runs match their expectation, `dmac` 17 of 17, `earc_cm` 23 of 23 (a fault run expects the `HDMI RULES` line to be exactly the injected rule; every PASS run
-has positive counters and an empty rule line). Every testbench takes `+SEED=n`; the PASS line carries a stream hash that differs between seeds (ext seeds 1 / 2: `7a55feccf0538beb` /
-`ff6ba1fb7bcd562e`; dmac `a9e26fa706698cce` / `f5d80760f784780e`; eARC `36ee278f331428df` / `33a79871e7dc7233`).
+build; an eARC run takes about 3 to 6 minutes of wall time on this loaded machine, far below `RUN_TIMEOUT=900`). Final tree, `OUT_ROOT=/mnt/bulk/carc-scratch-models/hdmi2x/out`:
+seed 0: `ext` 37 of 37 runs match their expectation, `dmac` 17 of 17, `earc_cm` 23 of 23; seed 3: 37, 17 and 23 of the same; seed 4: `ext` 37, `dmac` 17 (a fault run expects the `HDMI RULES`
+line to be exactly the injected rule; every PASS run has positive counters and an empty rule line). Every testbench takes `+SEED=n` (RTL: ALLM_Mode frames, MVRR values, audio samples,
+U-bit payload and, for the eARC RX, the first COMMA delay 100 .. 139 ms, COMMA ON / OFF 9.4 .. 10.6 ms and turnover 8 .. 13 us; Rust TX: HPD time, first heartbeat delay, heartbeat period
+46 .. 54 ms, latency request); the RTL LFSRs use all 32 seed bits. The PASS line carries a stream hash that differs between seeds, adjacent ones included (eARC PASS run: seed 0
+`3be5fd5eae982d2b`, 3 `749533dfdd124267`, 4 `b9e220d17faadfe5`; the ext VRR run and the dmac stereo run differ for seeds 0 / 3 / 4 the same way).
 
 * Rules with an RTL fault run: `L1 L2 L3 L4`, `M1 M2 M3 M4 M5 M7 M9 M10 M11 M12 M14 M15`, `V1 V2 V6 V7 V8 V9 V10 V12 V13 V14 V18 V19`, `A1 A2 A4 A5 A8 A13 A14 A15 A16 A17 A18 A19 A20 A22 A23 A24 A25
   A27 A35 A36 A37`, `A38 .. A50`.

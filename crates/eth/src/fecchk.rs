@@ -105,7 +105,14 @@ impl FecRxJudge {
         match o {
             Outcome::Good | Outcome::Corrected(_) => {
                 if delivered != sent {
-                    if delivered.iter().any(|b| b.hdr == 0b11) {
+                    // 74.7.4.5.1: the decoder corrects the block (ETH-F5); the sync-header 11 marking is the
+                    // error indication (ETH-F4). A block whose payloads all arrive corrected and whose only
+                    // difference is a header marked 11 is an indication defect. A wrong payload means the
+                    // correction failed, whatever the headers say: a decoder that cannot correct a burst also
+                    // marks the block uncorrectable, and that mark is a consequence, not a second defect.
+                    let payload_ok = delivered.len() == sent.len()
+                        && delivered.iter().zip(sent).all(|(d, s)| d.payload == s.payload && (d.hdr == s.hdr || d.hdr == 0b11));
+                    if payload_ok {
                         self.log.report(FecRule::ErrorIndication, t, "a block of a correctable FEC block is marked with sync header 11".into());
                     } else {
                         self.log.report(FecRule::Correction, t, "the delivered blocks differ from the blocks sent although the errors are within the correction capability".into());

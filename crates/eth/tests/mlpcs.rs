@@ -400,3 +400,42 @@ fn lane_block_lock_window_boundary() {
         assert_eq!(!b.rx_block_lock, unlocks, "65th invalid header at {at}");
     }
 }
+
+#[test]
+fn early_block_unlock_reports_l8_alone_not_l6() {
+    // E2E mlrx +BLI=64: a receiver that drops rx_block_lock after 64 invalid headers instead of 65
+    // (Figure 82-12). Its AM lock machine, whose input is that rx_block_lock (Figure 82-13), correctly
+    // resets with it: the judge must report ETH-L8 alone, not also ETH-L6.
+    let kind = Kind::G40;
+    let lane = 1;
+    let mut truth = RxJudge::new(kind); // the receiver's own diagrams, driven by what it reports
+    let mut j = RxJudge::new(kind);
+    let mut t = 0u64;
+    let mut step = |t: &mut u64, sh_valid: bool, am: Option<[u8; 3]>, dut_block_lock: bool, j: &mut RxJudge| {
+        truth.sample(*t, &RxSample { lane, sh_valid, am, block_lock: dut_block_lock, am_lock: false });
+        let am_lock = truth.am_locks()[lane];
+        j.sample(*t, &RxSample { lane, sh_valid, am, block_lock: dut_block_lock, am_lock });
+        *t += 1;
+        am_lock
+    };
+    // lock the lane (64 valid headers), then two markers AM_PERIOD + 1 blocks apart lock the AM
+    for i in 0..64u64 {
+        step(&mut t, true, None, i >= 63, &mut j);
+    }
+    let mut locked = false;
+    for i in 0..(2 * (AM_PERIOD + 1) + 1) {
+        locked = step(&mut t, true, (i % (AM_PERIOD + 1) == 0).then_some(AM40[lane]), true, &mut j);
+    }
+    assert!(locked, "the AM lock must be reached before the defect");
+    assert!(j.log.is_empty());
+    // 65 invalid headers: the defective receiver unlocks on the 64th, the diagram on the 65th. The
+    // receiver's AM lock is stated directly (not by a second RxJudge, which would share the judge's
+    // own view of rx_block_lock): no marker arrives, so it stays locked until its rx_block_lock
+    // drops, and resets with it (Figure 82-13).
+    for n in 1..=65u32 {
+        let dut_block_lock = n < 64;
+        j.sample(t, &RxSample { lane, sh_valid: false, am: None, block_lock: dut_block_lock, am_lock: dut_block_lock });
+        t += 1;
+    }
+    assert_eq!(j.log.ids(), vec![MlRule::LaneBlockLock.id()]);
+}

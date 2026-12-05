@@ -503,7 +503,10 @@ impl RxJudge {
         if self.bl[s.lane].rx_block_lock != s.block_lock {
             self.log.report(MlRule::LaneBlockLock, t, format!("lane {}: rx_block_lock {} reported, the diagram says {}", s.lane, s.block_lock, self.bl[s.lane].rx_block_lock));
         }
-        if self.bl[s.lane].rx_block_lock {
+        // Figure 82-13 takes the lane's rx_block_lock as its input: judge the AM lock diagram on the
+        // block lock the receiver reports, so a block lock defect is ETH-L8 alone and does not also
+        // surface as an AM lock difference (ETH-L6) the receiver's AM lock machine never caused.
+        if s.block_lock {
             self.am[s.lane].block(s.am);
         } else {
             self.am[s.lane] = AmLock::default();

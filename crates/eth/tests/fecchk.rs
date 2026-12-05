@@ -146,6 +146,17 @@ fn receive_judge_negatives() {
         wrong[5].payload ^= 1 << 20;
         j.block(2, &sent, &rx, &wrong);
         assert_eq!(j.log.ids(), vec![FecRule::Correction.id()]);
+        // F5 alone (E2E fecrx +FAULT=250): a decoder limited to 10-bit bursts leaves the 11-bit burst
+        // in the payload AND marks the block uncorrectable. The wrong payload is the defect; the
+        // sync-header 11 marks follow from it and must not also report ETH-F4.
+        let mut j = FecRxJudge::new(phy, true);
+        let mut uncorrected = sent.clone();
+        uncorrected[5].payload ^= 1 << 20;
+        for k in [0usize, 8, 16, 24, 31] {
+            uncorrected[k].hdr = 0b11;
+        }
+        j.block(2, &sent, &rx, &uncorrected);
+        assert_eq!(j.log.ids(), vec![FecRule::Correction.id()]);
         // F4: an uncorrectable block: marks as the model says; without indication on, or marking a correctable block, F4 / F5
         let mut rx = fec74::encode(g);
         for i in (100..2000).step_by(50) {

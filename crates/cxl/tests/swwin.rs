@@ -109,6 +109,9 @@ fn sc_regs16(b: &mut Bench) {
     b.chk.port_mut(Some(0)).io32 = false;
     b.wr(Some(0), 0x30, 0xFFFF_FFFF);
     assert_eq!(b.rd(Some(0), 0x30), 0, "I/O upper 16 bits registers are read-only 0 under 16-bit I/O addressing");
+    // the I/O Base / Limit of a 16-bit bridge: Address[15:12] writable, the low nibble reads 0
+    b.wr(Some(0), 0x1C, 0xFFFF_FFFF);
+    assert_eq!(b.rd(Some(0), 0x1C) & 0xFFFF, 0xF0F0);
     b.sw.dsp[1].pf_impl = false;
     b.sw.dsp[1].io_impl = false;
     b.chk.port_mut(Some(1)).pf_impl = false;
@@ -177,6 +180,18 @@ fn sc_bme(b: &mut Bench) {
     assert_eq!(b.up(1, 0xA000_0040, 0, RID1, true), UpDid::Peer(0));
 }
 
+/// The Upstream target of a TLP honours the Command gates and the bus numbers of the ports: a port with Memory Space Enable clear, I/O Space Enable clear or no bus
+/// numbers claims nothing.
+fn sc_up_gates(b: &mut Bench) {
+    b.wr(Some(1), 0x04, 5); // port 1: Memory Space Enable clear
+    assert_eq!(b.up(0, 0xA010_0040, 0, RID0, true), UpDid::Up);
+    b.wr(Some(1), 0x04, 6); // I/O Space Enable clear
+    assert_eq!(b.up_io(0, 0x2100, RID0, false), UpDid::Up);
+    assert_eq!(b.up(0, 0xA010_0040, 0, RID0, true), UpDid::Peer(1));
+    b.wr(Some(1), 0x18, 0); // no bus numbers: a Completion for bus 0 is nobody's
+    assert_eq!(b.cpl(0, 0x0000, false), UpDid::Up);
+}
+
 fn sc_up(b: &mut Bench) {
     assert_eq!(b.up(0, 0xA010_0040, 0, RID0, true), UpDid::Peer(1));
     assert_eq!(b.up(1, 0xA000_0040, 0, RID1, false), UpDid::Peer(0));
@@ -218,6 +233,7 @@ fn clean_windows_forward_and_reject_exactly() {
         ("bar", sc_bar),
         ("bme", sc_bme),
         ("up", sc_up),
+        ("up_gates", sc_up_gates),
     ] {
         assert_eq!(run(sc, clean, true), Vec::<&str>::new(), "scenario {n} with no fault must be clean");
     }

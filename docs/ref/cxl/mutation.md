@@ -1,7 +1,7 @@
 # Mutation run of the CXL rule checkers
 
 `tools/cxl/mutate.sh <out.tsv>` builds the `cxl` test binaries with the `mutation` feature and runs every mutant against the fast test suites (`catalogue negatives limits maxmsg
-cleanflows link68 link256 armux port io tl hdm`). The mutants (`src/mutation.rs`):
+cleanflows link68 link256 armux port io tl hdm switch swwin swacs`). The mutants (`src/mutation.rs`):
 
 | Mutant | Meaning |
 |---|---|
@@ -33,6 +33,7 @@ reached by it (checked by grep: none of the 44 has a `chk(Rule::<Name>, ...)` si
   data slots), so no 8-slot window (AB, BC, CD, DA) holds more than the limit: for M2S RwD (limit 2) the headers are five slots apart and a third one would be ten away.
   `tests/maxmsg.rs` asserts that exactly these four kinds cannot exceed their limit and that every other kind reports `CXL-XF7` at limit + 1 and is clean at the limit.
 
+* **`CXL-SW10:th:1:+1`** (Prefetchable Base / Limit write mask 0xFFF0 -> 0xFFF1). The register reads back `stored | 1` (the 64-bit capability nibble is always 1h, 7.5.1.3.9), so bit 0 of the stored value is never visible.
 * **`CXL-AC1:on`, `CXL-AC2:on`** (Source Validation, Translation Blocking). Both rules govern only decisions whose prescription is an ACS Violation (`swref::want_up_req` returns `AcsSrcVal` /
   `AcsTransBlock` only together with `UpDid::Viol`). `SwCfgChecker::judge_up` handles a matching violation (prescribed and done) in its own branch, which reports `CXL-AC9` when the handling
   (status, silence) is wrong, and returns before the generic `chk(gov, want == did)`. The generic check is therefore reached for these two rules only when the switch did NOT declare a violation

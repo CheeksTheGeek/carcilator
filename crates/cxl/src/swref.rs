@@ -28,6 +28,11 @@ pub mod acs {
     pub const ECV_SIZE: u8 = 8;
 }
 
+/// A boolean the mutation hook can invert (`+1` / `-1` of the hook value flip it).
+fn flip(rule: &str, idx: u32, b: bool) -> bool {
+    b != (th(rule, idx, 0) != 0)
+}
+
 /// A Type 1 port as the checker sees it: the registers a configuration write left (applied with the masks of the specification, here), not the model's state.
 #[derive(Clone, Debug, Default)]
 pub struct RefPort {
@@ -111,7 +116,7 @@ impl RefPort {
     /// A write of a register DWORD (7.5.1.3 attribute columns; the I/O Base / Limit low nibble, the Memory / Prefetchable low nibbles and the unimplemented registers are read-only).
     pub fn wr(&mut self, off: u16, v: u32) {
         match off {
-            0x04 => self.cmd = (v as u16) & 7,
+            0x04 => self.cmd = (v as u16) & th("CXL-SW10", 2, 7) as u16,
             0x10 if self.has_bar => self.bar0 = v & !0xFFFF,
             0x18 => {
                 self.pri = v as u8;
@@ -120,7 +125,7 @@ impl RefPort {
             }
             0x1C => {
                 if self.io_impl {
-                    self.io_base = v as u8 & 0xF0;
+                    self.io_base = v as u8 & th("CXL-SW10", 0, 0xF0) as u8;
                     self.io_limit = (v >> 8) as u8 & 0xF0;
                 }
                 // Secondary Status bit 11 (Signaled Target Abort) is RW1C
@@ -133,7 +138,7 @@ impl RefPort {
                 self.mem_limit = (v >> 16) as u16 & 0xFFF0;
             }
             0x24 if self.pf_impl => {
-                self.pf_base = v as u16 & 0xFFF0;
+                self.pf_base = v as u16 & th("CXL-SW10", 1, 0xFFF0) as u16;
                 self.pf_limit = (v >> 16) as u16 & 0xFFF0;
             }
             0x28 if self.pf_impl => self.pf_base_up = v,
@@ -142,14 +147,14 @@ impl RefPort {
                 self.io_base_up = v as u16;
                 self.io_limit_up = (v >> 16) as u16;
             }
-            o if o == acs::OFF + 4 && self.acs_cap != 0 => self.acs_ctl = (v >> 16) as u16 & (self.acs_cap & acs::ALL),
+            o if o == acs::OFF + 4 && self.acs_cap != 0 => self.acs_ctl = (v >> 16) as u16 & th("CXL-AC8", 0, (self.acs_cap & acs::ALL) as i64) as u16,
             o if o == acs::OFF + 8 && self.acs_cap & acs::EG != 0 => self.ecv = v & self.ecv_mask() & !self.own_bit(),
             _ => {}
         }
     }
 
     fn ecv_size(&self) -> u32 {
-        match (self.acs_cap >> 8) as u32 {
+        match th("CXL-AC8", 1, (self.acs_cap >> 8) as i64) as u32 {
             0 => 256,
             n => n,
         }
@@ -170,13 +175,13 @@ impl RefPort {
             0x04 => self.cmd as u32,
             0x18 => self.pri as u32 | (self.sec as u32) << 8 | (self.sub as u32) << 16,
             0x1C => {
-                let nib = self.io32 as u32;
+                let nib = th("CXL-SW10", 3, self.io32 as i64) as u32;
                 let io = if self.io_impl { (self.io_base as u32 | nib) | (self.io_limit as u32 | nib) << 8 } else { 0 };
                 io | (self.sta as u32) << 27
             }
             0x20 => self.mem_base as u32 | (self.mem_limit as u32) << 16,
             0x24 => {
-                if self.pf_impl { (self.pf_base as u32 | 1) | (self.pf_limit as u32 | 1) << 16 } else { 0 }
+                if self.pf_impl { (self.pf_base as u32 | th("CXL-SW10", 4, 1) as u32) | (self.pf_limit as u32 | 1) << 16 } else { 0 }
             }
             0x28 if self.pf_impl => self.pf_base_up,
             0x2C if self.pf_impl => self.pf_limit_up,
@@ -246,11 +251,11 @@ pub fn want_mem_down(usp: &RefPort, dsp: &[RefPort], addr: u64, wide: bool) -> O
     if usp.bar_hit(addr) {
         return Some((MemRoute::Usp, Rule::SwMemRoute));
     }
-    if !usp.mse() || usp.in_mem(addr).is_none() {
+    if (!usp.mse() && !skip("CXL-SW6", 0)) || usp.in_mem(addr).is_none() {
         return Some((MemRoute::Ur, Rule::SwMemMiss));
     }
     for (i, d) in dsp.iter().enumerate() {
-        if d.mse() {
+        if skip("CXL-SW5", 3) || d.mse() {
             match d.in_mem(addr) {
                 Some(false) => return Some((MemRoute::Down(i), Rule::SwMemRoute)),
                 Some(true) => return Some((MemRoute::Down(i), Rule::SwPfRoute)),
@@ -265,11 +270,11 @@ pub fn want_mem_down(usp: &RefPort, dsp: &[RefPort], addr: u64, wide: bool) -> O
 pub fn want_io_down(usp: &RefPort, dsp: &[RefPort], addr: u32) -> (IoRoute, Rule) {
     let a = addr as u64;
     let inside = |p: &RefPort| p.io().is_some_and(|(b, l)| a >= b && a <= l);
-    if !usp.iose() || !inside(usp) {
+    if (!usp.iose() && !skip("CXL-SW9", 0)) || !inside(usp) {
         return (IoRoute::Ur, Rule::SwIoMiss);
     }
     for (i, d) in dsp.iter().enumerate() {
-        if d.iose() && inside(d) {
+        if (skip("CXL-SW9", 1) || d.iose()) && inside(d) {
             return (IoRoute::Down(i), Rule::SwIoRoute);
         }
     }
@@ -303,11 +308,11 @@ fn target_mem(usp: &RefPort, dsp: &[RefPort], addr: u64) -> Tgt {
     if usp.bar_hit(addr) {
         return Tgt::Usp;
     }
-    dsp.iter().position(|d| d.mse() && d.in_mem(addr).is_some()).map_or(Tgt::Up, Tgt::Dsp)
+    dsp.iter().position(|d| (skip("CXL-SW12", 0) || d.mse()) && d.in_mem(addr).is_some()).map_or(Tgt::Up, Tgt::Dsp)
 }
 
 fn target_io(dsp: &[RefPort], addr: u64) -> Tgt {
-    dsp.iter().position(|d| d.iose() && d.io().is_some_and(|(b, l)| addr >= b && addr <= l)).map_or(Tgt::Up, Tgt::Dsp)
+    dsp.iter().position(|d| (skip("CXL-SW12", 1) || d.iose()) && d.io().is_some_and(|(b, l)| addr >= b && addr <= l)).map_or(Tgt::Up, Tgt::Dsp)
 }
 
 /// What a Downstream Port must do with an Upstream Request it received (6.12, 7.5.1.1.3), and the governing rule. `None`: undefined by the specification.
@@ -315,7 +320,7 @@ fn target_io(dsp: &[RefPort], addr: u64) -> Tgt {
 pub fn want_up_req(usp: &RefPort, dsp: &[RefPort], ingress: usize, io: bool, addr: u64, at: u8, rid: u16, posted: bool) -> Option<(UpDid, Rule)> {
     let p = &dsp[ingress];
     let ur = UpDid::Ur(if posted { None } else { Some(1) });
-    let viol = UpDid::Viol(if posted { None } else { Some(4) });
+    let viol = UpDid::Viol(if flip("CXL-AC9", 1, posted) { None } else { Some(th("CXL-AC9", 0, 4) as u8) });
     if !p.bme() && !skip("CXL-SW11", 0) {
         return Some((ur, Rule::SwBme));
     }
@@ -326,7 +331,7 @@ pub fn want_up_req(usp: &RefPort, dsp: &[RefPort], ingress: usize, io: bool, add
     if ctl & acs::SV != 0 && !(lo_ok && (bus as i64) <= hi) {
         return Some((viol, Rule::AcsSrcVal));
     }
-    if !io && ctl & acs::TB != 0 && at as i64 != th("CXL-AC2", 0, 0) {
+    if flip("CXL-AC2", 1, !io) && ctl & acs::TB != 0 && at as i64 != th("CXL-AC2", 0, 0) {
         return Some((viol, Rule::AcsTransBlock));
     }
     let tgt = if io { target_io(dsp, addr) } else { target_mem(usp, dsp, addr) };
@@ -335,13 +340,13 @@ pub fn want_up_req(usp: &RefPort, dsp: &[RefPort], ingress: usize, io: bool, add
         Tgt::Usp => Some((UpDid::Usp, Rule::SwUpRoute)),
         Tgt::Dsp(j) if j == ingress => (skip("CXL-AC5", 0) || ctl & acs::UF != 0).then_some((UpDid::Up, Rule::AcsUpFwd)),
         Tgt::Dsp(j) => {
-            if !io && ctl & acs::DT != 0 && at as i64 == th("CXL-AC7", 0, 2) {
+            if flip("CXL-AC7", 1, !io) && ctl & acs::DT != 0 && at as i64 == th("CXL-AC7", 0, 2) {
                 return Some((UpDid::Peer(j), Rule::AcsDirectTrans));
             }
-            let e = ctl & acs::EG != 0;
-            let r = ctl & acs::RR != 0;
+            let e = flip("CXL-AC6", 1, ctl & acs::EG != 0);
+            let r = flip("CXL-AC3", 0, ctl & acs::RR != 0);
             let n = th("CXL-AC6", 0, dsp[j].number as i64) as u32;
-            let v = n < 32 && p.ecv >> n & 1 != 0;
+            let v = flip("CXL-AC6", 2, n < 32 && p.ecv >> n & 1 != 0);
             Some(match (e, r, v) {
                 // Table 6-11: with Egress Control off Request Redirect alone decides (AC3); with it on the Egress Control Vector bit decides in all four rows (AC6)
                 (false, false, _) => (UpDid::Peer(j), Rule::SwUpRoute),
@@ -373,7 +378,7 @@ pub fn spurious_violation(ctl: u16, io: bool) -> Option<Rule> {
 pub fn want_up_cpl(dsp: &[RefPort], ingress: usize, dest: u16, ro: bool) -> Option<(UpDid, Rule)> {
     let bus = (dest >> 8) as u8;
     let ctl = dsp[ingress].acs_ctl;
-    match dsp.iter().position(|d| d.sec != 0 && bus >= d.sec && bus <= d.sub) {
+    match dsp.iter().position(|d| (skip("CXL-SW12", 2) || d.sec != 0) && bus >= d.sec && bus <= d.sub) {
         None => Some((UpDid::Up, Rule::SwUpRoute)),
         Some(j) if j == ingress => (skip("CXL-AC5", 1) || ctl & acs::UF != 0).then_some((UpDid::Up, Rule::AcsUpFwd)),
         Some(j) => {

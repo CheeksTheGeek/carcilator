@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The onfi models (crates/onfi) as Carcilator foreign modules.
+# Cargo.toml is GENERATED from this template by tools/onfi/build.sh or tools/onfi/test.sh: /mnt/bulk/carc-scratch-models/carc-e97c/crates/carcilator-rt becomes the carcilator-rt
+# directory of the Carcilator source tree the carcilator binary was built from (the generated model links that copy; both must be the
+# same package). Not a member of the carc-models workspace.
+[package]
+name = "onfi-carc"
+description = "ONFI NAND flash target and timing checker as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "/mnt/bulk/carc-scratch-models/carc-e97c/crates/carcilator-rt" }
+onfi = { path = "../onfi" }
+
+[profile.release]
+debug = 1

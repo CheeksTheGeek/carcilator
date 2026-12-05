@@ -1,0 +1,134 @@
+#!/bin/bash
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# Build and run every ONFI end-to-end testbench under Carcilator and check the outcome lines.
+# Usage: tools/onfi/run_all.sh [config-or-run-name ...]      (default: all)
+# Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/flash-onfi/out), CPUS (default 8-9), RUN_TIMEOUT (per run, default 600 s),
+#      SHARD_K / SHARD_N (run only every SHARD_N-th run; shards need their own OUT_ROOT and ONFI_TARGET_PFX), SKIP_BUILD=1 (reuse
+#      the binaries; give the SAME OUT_ROOT the build used), SEEDS="1 2 .." (adds +ONFI_SEED=<s> to every PASS run: the sweep)
+# One build per CONFIG (build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
+#   PASS            "ONFI E2E PASS" and no VIOLATION line
+#   ONLY:<RULE-ID>  "ONFI E2E FAIL", a "VIOLATION [..] <RULE-ID>" line, and NO other rule id (a timeout never counts as a catch)
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/flash-onfi/out}
+RUN_TIMEOUT=${RUN_TIMEOUT:-600}
+CPUS=${CPUS:-8-9}
+mkdir -p "$OUT_ROOT"
+SUMMARY="$OUT_ROOT/summary.txt"
+: > "$SUMMARY"
+
+# name | build-time parameters
+CONFIGS=(
+  "sdr_m0|-G MODE=0 -G N=4"
+  "sdr_m1|-G MODE=1 -G N=4"
+  "sdr_m2|-G MODE=2 -G N=4"
+  "sdr_m3|-G MODE=3 -G N=4"
+  "sdr_m4|-G MODE=4 -G N=4"
+  "sdr_m5|-G MODE=5 -G N=4"
+)
+
+# config | expect | plusargs
+RUNS=(
+  "sdr_m0|PASS|"
+  "sdr_m1|PASS|"
+  "sdr_m2|PASS|"
+  "sdr_m3|PASS|"
+  "sdr_m4|PASS|"
+  "sdr_m5|PASS|"
+  "sdr_m0|ONLY:ONFI-S5|+FAULT=1"
+  "sdr_m0|ONLY:ONFI-S6|+FAULT=2"
+  "sdr_m0|ONLY:ONFI-S7|+FAULT=3"
+  "sdr_m0|ONLY:ONFI-S1|+FAULT=4"
+  "sdr_m0|ONLY:ONFI-S3|+FAULT=5"
+  "sdr_m0|ONLY:ONFI-S2|+FAULT=6"
+  "sdr_m0|ONLY:ONFI-S4|+FAULT=7"
+  "sdr_m0|ONLY:ONFI-S8|+FAULT=8"
+  "sdr_m0|ONLY:ONFI-S9|+FAULT=9"
+  "sdr_m0|ONLY:ONFI-C6|+FAULT=10"
+  "sdr_m0|ONLY:ONFI-C4|+FAULT=11"
+  "sdr_m0|ONLY:ONFI-C5|+FAULT=12"
+  "sdr_m0|ONLY:ONFI-S10|+FAULT=13"
+  "sdr_m0|ONLY:ONFI-S11|+FAULT=14"
+  "sdr_m0|ONLY:ONFI-S12|+FAULT=15"
+  "sdr_m0|ONLY:ONFI-C8|+FAULT=16"
+  "sdr_m0|ONLY:ONFI-C10|+FAULT=17"
+  "sdr_m0|ONLY:ONFI-C11|+FAULT=18"
+  "sdr_m0|ONLY:ONFI-C7|+FAULT=19"
+  "sdr_m0|ONLY:ONFI-C2|+FAULT=20"
+  "sdr_m0|ONLY:ONFI-C3|+FAULT=21"
+  "sdr_m0|ONLY:ONFI-C13|+FAULT=22"
+  "sdr_m0|ONLY:ONFI-C1|+FAULT=23"
+  "sdr_m0|ONLY:ONFI-C9|+FAULT=24"
+  "sdr_m3|ONLY:ONFI-S5|+FAULT=1"
+  "sdr_m3|ONLY:ONFI-S8|+FAULT=8"
+  "sdr_m3|ONLY:ONFI-S11|+FAULT=14"
+  "sdr_m5|ONLY:ONFI-S5|+FAULT=1"
+  "sdr_m5|ONLY:ONFI-S12|+FAULT=15"
+  "sdr_m0|ONLY:ONFI-V1|+ONFI_DEV_FAULT=twb"
+  "sdr_m0|ONLY:ONFI-V2|+ONFI_DEV_FAULT=tfeat"
+  "sdr_m0|ONLY:ONFI-V4|+ONFI_DEV_FAULT=trea"
+  "sdr_m0|ONLY:ONFI-V5|+ONFI_DEV_FAULT=trhz"
+  "sdr_m0|ONLY:ONFI-V6|+ONFI_DEV_FAULT=tchz"
+  "sdr_m5|ONLY:ONFI-V7|+ONFI_DEV_FAULT=trloh"
+)
+
+declare -A BUILT
+rc=0
+FILTER=("$@")
+want() {
+  if [ "${#FILTER[@]}" -eq 0 ]; then return 0; fi
+  for f in "${FILTER[@]}"; do if [ "$f" = "$1" ] || [ "$f" = "$2" ]; then return 0; fi; done
+  return 1
+}
+
+build() {
+  local name=$1
+  [ -n "${BUILT[$name]:-}" ] && return "${BUILT[$name]}"
+  if [ -n "${SKIP_BUILD:-}" ] && [ -x "$OUT_ROOT/$name/obj/Vtb" ]; then BUILT[$name]=0; return 0; fi
+  local c opts
+  for c in "${CONFIGS[@]}"; do
+    IFS='|' read -r n o <<< "$c"
+    [ "$n" = "$name" ] && opts=$o
+  done
+  # shellcheck disable=SC2086
+  if "$HERE/tools/onfi/build.sh" "$name" "$OUT_ROOT/$name" $opts > "$OUT_ROOT/$name.build.log" 2>&1; then
+    BUILT[$name]=0
+  else
+    echo "BUILD FAILED  $name (see $OUT_ROOT/$name.build.log)" | tee -a "$SUMMARY"
+    BUILT[$name]=1
+  fi
+  return "${BUILT[$name]}"
+}
+
+ran=0
+i=0
+for r in "${RUNS[@]}"; do
+  IFS='|' read -r name expect args <<< "$r"
+  i=$((i + 1))
+  tag="$name.$i"
+  want "$name" "$tag" || continue
+  if [ -n "${SHARD_N:-}" ] && [ $((i % SHARD_N)) -ne "${SHARD_K:-0}" ]; then continue; fi
+  if ! build "$name"; then rc=1; continue; fi
+  seedlist=("")
+  if [ "$expect" = "PASS" ] && [ -n "${SEEDS:-}" ]; then seedlist=(); for s in $SEEDS; do seedlist+=("+ONFI_SEED=$s"); done; fi
+  for sd in "${seedlist[@]}"; do
+    log="$OUT_ROOT/$tag${sd:+.${sd#+ONFI_SEED=}}.run.log"
+    # shellcheck disable=SC2086
+    (cd "$OUT_ROOT/$name" && taskset -c "$CPUS" prlimit --as=$((16*1024*1024*1024)) -- timeout "$RUN_TIMEOUT" ./obj/Vtb $args $sd) > "$log" 2>&1
+    ran=$((ran + 1))
+    case "$expect" in
+      PASS)
+        if grep -q "ONFI E2E PASS$" "$log" && ! grep -q "VIOLATION \[\|E2E FAIL" "$log"; then
+          echo "ok   $tag [$args $sd]: PASS" | tee -a "$SUMMARY"
+        else echo "FAIL $tag [$args $sd]: expected PASS (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+      ONLY:*)
+        rule=${expect#ONLY:}
+        seen=$(grep -o "VIOLATION \[[^]]*\] [A-Z0-9-]*" "$log" | awk '{print $NF}' | sort -u | tr '\n' ' ')
+        if grep -q "E2E FAIL" "$log" && ! grep -q "E2E PASS$" "$log" && [ "$seen" = "$rule " ]; then
+          echo "ok   $tag [$args]: only $rule caught" | tee -a "$SUMMARY"
+        else echo "FAIL $tag [$args]: want only $rule, saw [$seen] (see $log)" | tee -a "$SUMMARY"; rc=1; fi ;;
+    esac
+  done
+done
+echo "runs executed: $ran" | tee -a "$SUMMARY"
+exit $rc

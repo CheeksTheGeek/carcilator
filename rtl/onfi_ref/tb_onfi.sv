@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//
+// E2E-ONFI testbench: SystemVerilog reference host (onfi_host_ref.sv) -> ONFI bus <- the Rust target model (onfi_nand) + the Rust
+// checker (onfi_mon).
+//   +FAULT=n            host-side fault (see onfi_host_ref.sv), the checker must report exactly the named rule
+//   +ONFI_DEV_FAULT=x   device-side fault (twb trea trhz tchz tfeat trst trloh), see crates/onfi-carc/src/lib.rs
+//   +ONFI_SEED=n +ONFI_N=n
+// Output: "ONFI E2E PASS" or "ONFI E2E FAIL ...".
+`timescale 1ps/1ps
+
+module tb;
+  parameter int MODE = 0;
+  parameter int N = 6;
+  parameter longint WATCH_US = 400000;
+
+  logic wake = 1'b0;
+  always #500 wake = ~wake;     // 1 GHz wake clock: the target's output timers run at most 1 ns late
+
+  wire ce_n, cle, ale, we_n, re_n, wp_n;
+  wire [7:0] h_dq, d_dq;
+  wire h_oe, d_oe, d_dqs, d_dqs_oe, rb_n;
+  wire done, fail;
+  wire [31:0] viol;
+
+  logic [7:0] fault;
+  integer fv, seed;
+  initial begin
+    fault = 8'd0;
+    if ($value$plusargs("FAULT=%d", fv)) fault = fv[7:0];
+    seed = 1;
+    if ($value$plusargs("ONFI_SEED=%d", fv)) seed = fv;
+  end
+
+  // the resolved bus: the host's drive, else the target's (with its unknown bits), else floating (X)
+  wire [7:0] dq_n;
+  genvar gi;
+  generate
+    for (gi = 0; gi < 8; gi = gi + 1) begin : g_dq
+      assign dq_n[gi] = h_oe ? h_dq[gi] : (d_oe ? d_dq[gi] : 1'bx);
+    end
+  endgenerate
+  wire [7:0] dq = dq_n;
+
+  onfi_host #(.MODE(MODE), .N(N), .SEED(1), .START_PS(2000000))
+    host (.ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq_o(h_dq), .dq_oe(h_oe),
+          .dq_i(dq), .rb_n(rb_n), .fault(fault), .seed_i(seed[31:0]), .done(done), .fail(fail));
+
+  onfi_nand #(.WAKE_PS(1000), .FAULT_PS(5000))
+    tgt (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(1'b1),
+          .h_dq_oe(h_oe), .h_dqs_oe(1'b0), .dq_o(d_dq), .dq_oe(d_oe), .dqs_o(d_dqs), .dqs_oe(d_dqs_oe), .rb_n(rb_n));
+
+  // the monitor sees the target's X mask through the bus: bits of dq that are X while the target drives
+  wire [7:0] xm;
+  generate
+    for (gi = 0; gi < 8; gi = gi + 1) begin : g_xm
+      assign xm[gi] = (dq[gi] === 1'bx) ? 1'b1 : 1'b0;
+    end
+  endgenerate
+
+  onfi_mon #(.WAKE_PS(1000))
+    mon (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(1'b1),
+         .h_dq_oe(h_oe), .h_dqs_oe(1'b0), .d_dq_oe(d_oe), .d_dq_x(xm), .d_dqs_oe(d_dqs_oe), .d_rb_n(rb_n), .viol(viol));
+
+  initial begin
+    #(WATCH_US * 1000000);
+    $display("ONFI E2E FAIL: watchdog (%0d us) done=%b viol=%0d", WATCH_US, done, viol);
+    $finish;
+  end
+
+  always @(posedge done) begin
+    #2000000;
+    if (!fail && viol == 0) $display("ONFI E2E PASS");
+    else $display("ONFI E2E FAIL: scoreboard fail=%b checker violations=%0d", fail, viol);
+    $finish;
+  end
+endmodule

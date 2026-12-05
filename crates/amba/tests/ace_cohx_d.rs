@@ -89,22 +89,20 @@ fn scoreboard_reports_swmr_two_dirty_and_stale_copies_in_the_cycle_they_arise() 
 
 #[test]
 fn the_error_list_keeps_the_first_fifty_errors() {
-    // defined here (`error`): at most 50 scoreboard errors are kept
-    let mut best = 0;
-    for seed in 1..=20u64 {
-        let mut cfg = AceSysCfg::new(3, 0, 1, seed);
+    // defined here (`error`): at most 50 scoreboard errors are kept (the 51st and later are dropped); with 6 caching managers on one line the injected
+    // fault makes the scoreboard report far more than 50 in some runs
+    let mut hit_cap = 0;
+    for seed in 1..=6u64 {
+        let mut cfg = AceSysCfg::new(6, 0, 1, seed);
         cfg.fault = Some(AceFault::MissingSnoop);
-        cfg.issue_pct = 60;
+        cfg.issue_pct = 90;
         let mut s = AceSystem::new(cfg);
         s.arm_fault();
-        s.run(3000, 30_000);
-        assert!(s.errors.len() <= 50, "{}", s.errors.len());
-        best = best.max(s.errors.len());
-        if s.errors.len() == 50 {
-            return;
-        }
+        s.run(4000, 400_000);
+        assert!(s.errors.len() <= 50, "seed {seed}: {}", s.errors.len());
+        hit_cap += usize::from(s.errors.len() == 50);
     }
-    panic!("no run produced 50 errors (best {best})");
+    assert!(hit_cap > 0, "no run reached the cap");
 }
 
 #[test]

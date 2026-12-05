@@ -134,6 +134,7 @@ struct Pins {
     txq: [VecDeque<Flit>; 4],
     drain: bool,
     auto: bool,
+    rec: bool,
     dumps: Vec<String>,
 }
 
@@ -144,7 +145,7 @@ impl Pins {
         let mut s = ChiSystem::new(cfg);
         s.activate_internal();
         s.ext_run();
-        Pins { s, cyc: 0, out: Vec::new(), pulses: [0; 4], credits: [0; 4], txq: Default::default(), drain: true, auto: true, dumps: Vec::new() }
+        Pins { s, cyc: 0, out: Vec::new(), pulses: [0; 4], credits: [0; 4], txq: Default::default(), drain: true, auto: true, rec: false, dumps: Vec::new() }
     }
     /// n_rnf RN-Fs (idle unless `issue_pct`), no Request Retry by chance.
     fn new(n_rnf: usize, n_lines: usize, seed: u64, issue_pct: u32) -> Pins {
@@ -167,6 +168,9 @@ impl Pins {
     fn cycle(&mut self) {
         self.s.step();
         self.cyc += 1;
+        if self.rec {
+            self.dumps.push(self.s.dump());
+        }
         if self.drain {
             for (c, f) in self.s.ext_flit_out().into_iter().enumerate() {
                 if let Some(f) = f {
@@ -680,4 +684,238 @@ fn acknowledges_and_data_for_trackers_that_do_not_wait_for_them_are_ignored() {
     p.send(rq(READ_ONCE, 0x201, 3));
     p.run(200);
     assert_eq!(comp_data(&p, 0x201), Some([0x9000, 0x9001, 0x9002, 0x9003, 0x9000, 0x9001, 0x9002, 0x9003]), "WriteUniqueFull of one data pattern in both beats");
+}
+
+// =================================================================================================================================
+// dump(): the description of everything in flight (defined here: the text format of `ChiSystem::dump`)
+// =================================================================================================================================
+
+fn link_lines(s: &ChiSystem) -> Vec<String> {
+    s.dump().lines().filter(|l| l.starts_with("link")).map(str::to_string).collect()
+}
+
+/// `dump` lists a channel when it holds a queued or received flit, has no credit, or still owes a credit return; an idle, activated system lists none.
+#[test]
+fn dump_lists_exactly_the_channels_that_are_down_busy_or_owe_a_credit() {
+    let mut cfg = ChiSysCfg::new(1, false, 2, 3);
+    cfg.issue_pct = 0;
+    let mut s = ChiSystem::new(cfg);
+    // not activated: every channel of every link holds no credit
+    let l = link_lines(&s);
+    assert_eq!(l.len(), 16, "2 links x 2 directions x 4 channels");
+    assert_eq!(l[0], "link0 dir0 ch0: q 0 rx 0 credits 0 new 0 to_issue 0");
+    assert_eq!(l[15], "link1 dir1 ch3: q 0 rx 0 credits 0 new 0 to_issue 0");
+    // activated: the receivers owe CAP credits each; they are issued one per cycle and arrive a cycle later
+    s.activate_internal();
+    let want = |credits: u32, new: u32, owe: u32| format!("link0 dir0 ch0: q 0 rx 0 credits {credits} new {new} to_issue {owe}");
+    assert_eq!(link_lines(&s)[0], want(0, 0, 4));
+    s.step();
+    assert_eq!(link_lines(&s)[0], want(0, 1, 3));
+    s.step();
+    assert_eq!(link_lines(&s)[0], want(1, 1, 2));
+    s.step();
+    assert_eq!(link_lines(&s).len(), 16);
+    assert_eq!(link_lines(&s)[0], want(2, 1, 1), "a credit still to issue is listed although the channel holds credits");
+    s.step();
+    assert!(link_lines(&s).is_empty(), "credits 3, nothing queued, nothing owed: {:?}", link_lines(&s));
+    s.step();
+    assert!(link_lines(&s).is_empty());
+    let d = s.dump();
+    assert!(d.contains("locks [None, None, None, None] wb [0, 0, 0, 0] waiters [] reserved 0 dir [0, 0, 0, 0]\n"), "{d}");
+    assert!(!d.contains("rn0:") && !d.contains("hn0:"));
+}
+
+#[test]
+fn dump_shows_the_transactions_in_flight_a_queued_flit_and_the_tracker_phases() {
+    let mut p = Pins::new(0, 4, 31, 0);
+    p.rec = true;
+    p.grant_rx();
+    // a read: the Home sends its two CompData beats in the same cycle, the second waits in the queue of the channel for the next cycle
+    p.send(rq(READ_ONCE, 0x300, 1));
+    p.run(100);
+    assert!(p.dumps.iter().any(|d| d.contains("link0 dir1 ch3: q 1 rx 0 credits 3 new 0 to_issue 0\n")), "a queued beat with credits left and nothing else to list");
+    assert!(p.dumps.iter().any(|d| d.contains("hn0: ReadOnce line 1 phase SnRd link 0 snp_out 0\n")), "a read waits for the Subordinate");
+    // two writes to one line: the first waits for its data, the second for the line lock
+    p.dumps.clear();
+    p.send(rq(WRITE_UNIQUE_FULL, 0x301, 2));
+    p.send(rq(WRITE_UNIQUE_FULL, 0x302, 2));
+    p.run(60);
+    let last = p.dumps.last().unwrap();
+    assert!(last.contains("hn0: WriteUniqueFull line 2 phase WaitData link 0 snp_out 0\n"), "{last}");
+    assert!(last.contains("hn1: WriteUniqueFull line 2 phase Queued link 0 snp_out 0\n"), "{last}");
+    assert!(last.contains("locks [None, None, Some(0), None, None, None]"), "{last}");
+    // the data of the first: the write goes to the Subordinate
+    p.dumps.clear();
+    let d = dbid_of(&p, 0x301).unwrap();
+    write_data(&mut p, d, 0x700);
+    p.run(100);
+    assert!(p.dumps.iter().any(|d| d.contains("hn0: WriteUniqueFull line 2 phase SnWr link 0 snp_out 0\n")), "the write to the Subordinate is in flight");
+    // a copy-back (WriteBackFull) waits for its data in phase CbData; the Home counts it as pending on its line
+    p.dumps.clear();
+    p.send(rq(WRITE_BACK_FULL, 0x303, 3));
+    p.run(40);
+    let last = p.dumps.last().unwrap();
+    assert!(last.contains("WriteBackFull line 3 phase CbData link 0 snp_out 0\n"), "{last}");
+    assert!(last.contains("wb [0, 0, 0, 1, 0, 0]"), "{last}");
+    assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
+}
+
+/// The phases a tracker passes through while the Home snoops the RN-Fs and waits for the Subordinate, as the dump names them.
+#[test]
+fn dump_names_the_snoop_and_acknowledge_phases_of_a_busy_system() {
+    let mut cfg = ChiSysCfg::new(3, true, 3, 41);
+    cfg.issue_pct = 60;
+    let mut s = ChiSystem::new(cfg);
+    s.activate_internal();
+    let mut phases = std::collections::BTreeSet::new();
+    let mut rn_lines = 0;
+    for _ in 0..3000 {
+        s.step();
+        let d = s.dump();
+        for l in d.lines() {
+            if let Some(i) = l.find(" phase ") {
+                phases.insert(l[i + 7..].split(' ').next().unwrap().to_string());
+            }
+            rn_lines += usize::from(l.starts_with("rn0: ") && l.contains(" stage Wait "));
+        }
+    }
+    for want in ["Queued", "Snoop", "SnRd", "SnWr", "WaitData", "WaitAck", "CbData"] {
+        assert!(phases.contains(want), "no tracker was ever seen in phase {want}: {phases:?}");
+    }
+    assert!(rn_lines > 0, "an RN-F request waiting for its completion is listed");
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+}
+
+// =================================================================================================================================
+// memory semantics of the writes the RN-I makes (CHI: a write puts its enabled bytes in memory, a read returns them)
+// =================================================================================================================================
+
+fn read_back(p: &mut Pins, txn: u16, line: usize) -> [u64; 8] {
+    p.send(rq(READ_ONCE, txn, line));
+    p.run(200);
+    comp_data(p, txn).expect("two CompData beats")
+}
+
+/// A partial write of the upper half (`WriteUniquePtl`, 32 bytes, addressed at line + 0x20, E.b 2.10.4) lands in its own line, whatever the line number.
+#[test]
+fn a_partial_write_of_the_upper_half_of_a_high_numbered_line_is_read_back_from_that_line() {
+    let mut p = Pins::new(0, 50, 51, 0);
+    p.grant_rx();
+    let mut w = rq(WRITE_UNIQUE_PTL, 0x500, 40);
+    w.addr += 0x20;
+    p.send(w);
+    p.run(80);
+    let d = dbid_of(&p, 0x500).expect("DBID");
+    p.send(wdata(d, 2, [0xA1, 0xA2, 0xA3, 0xA4], FULLBE));
+    p.run(200);
+    let got = read_back(&mut p, 0x501, 40);
+    let mut want = mem_line(40);
+    want[4..].copy_from_slice(&[0xA1, 0xA2, 0xA3, 0xA4]);
+    assert_eq!(got, want, "the upper half of line 40 was written");
+    // and the neighbours are untouched
+    assert_eq!(read_back(&mut p, 0x502, 41), mem_line(41));
+    assert_eq!(read_back(&mut p, 0x503, 39), mem_line(39));
+    assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
+}
+
+/// Byte enables: a beat whose only enabled byte is the lowest byte of a word writes that word (the model merges at 8-byte granularity: defined here);
+/// words with no enabled byte keep the memory contents.
+#[test]
+fn a_single_enabled_byte_writes_its_word_and_disabled_words_keep_memory() {
+    let mut p = Pins::new(0, 8, 52, 0);
+    p.grant_rx();
+    p.send(rq(WRITE_UNIQUE_PTL, 0x510, 5));
+    p.run(80);
+    let d = dbid_of(&p, 0x510).expect("DBID");
+    // byte 0 of word 0 changed (the other bytes of the word equal memory); words 1..3 are not enabled and carry junk
+    p.send(wdata(d, 0, [mem_word(5, 0) ^ 1, 0xDEAD, 0xBEEF, 0xF00D], 0x0000_0001));
+    p.run(200);
+    let got = read_back(&mut p, 0x511, 5);
+    let mut want = mem_line(5);
+    want[0] ^= 1;
+    assert_eq!(got, want);
+    // the top byte of the last word of the beat enables that word, and only that
+    p.send(rq(WRITE_UNIQUE_PTL, 0x512, 6));
+    p.run(80);
+    let d = dbid_of(&p, 0x512).expect("DBID");
+    p.send(wdata(d, 0, [1, 2, 3, mem_word(6, 3) ^ (0x80 << 56)], 0x8000_0000));
+    p.run(200);
+    let got = read_back(&mut p, 0x513, 6);
+    let mut want = mem_line(6);
+    want[3] ^= 0x80 << 56;
+    assert_eq!(got, want);
+}
+
+/// BUG CANDIDATE (reported, not fixed): `WriteNoSnpPtl` (E.b: only the enabled bytes are written) makes the Home write a whole line to the Subordinate
+/// whose unwritten words are zero (`hn_write_done`: the base of every write but `WriteUniquePtl` is `[0; WORDS]`, `chi_sys.rs:1740`), so memory loses
+/// the words that were not enabled. The test pins the current behaviour.
+#[test]
+fn write_no_snp_ptl_zero_fills_the_words_it_does_not_enable_current_behaviour_of_a_model_bug() {
+    let mut p = Pins::new(0, 4, 53, 0);
+    p.grant_rx();
+    p.send(rq(WRITE_NO_SNP_PTL, 0x520, 4));
+    p.run(80);
+    let d = dbid_of(&p, 0x520).expect("DBID");
+    p.send(wdata(d, 0, [9, 0x77, 11, 12], 0x0000_FF00));
+    p.run(200);
+    p.send(rq(READ_NO_SNP, 0x521, 4));
+    p.run(200);
+    assert_eq!(comp_data(&p, 0x521), Some([0, 0x77, 0, 0, 0, 0, 0, 0]), "word 1 written; memory holds zero (not {:#x}...) in the others", mem_word(4, 0));
+}
+
+/// Addresses past the modelled memory (n_lines + 2 lines) are rejected by the Home model: it indexes its tables with the line number.
+#[test]
+fn a_request_past_the_modelled_lines_is_not_accepted() {
+    let r = std::panic::catch_unwind(|| {
+        let mut p = Pins::new(0, 4, 54, 0);
+        p.grant_rx();
+        p.send(rq(READ_NO_SNP, 0x530, 6));
+        p.run(100);
+    });
+    assert!(r.is_err(), "line 6 of a 4 + 2 line memory does not exist");
+    // the last line that does exist (n_lines + 1) is served
+    let mut p = Pins::new(0, 4, 54, 0);
+    p.grant_rx();
+    p.send(rq(READ_NO_SNP, 0x531, 5));
+    p.run(100);
+    assert_eq!(comp_data(&p, 0x531), Some(mem_line(5)));
+}
+
+/// The directory tracks up to eight Request Nodes (one bit each): a system of eight RN-Fs, and of seven RN-Fs plus the RN-I, stays coherent.
+#[test]
+fn eight_request_nodes_stay_coherent() {
+    for (n_rnf, rni, seed) in [(8usize, false, 61u64), (7, true, 62), (8, false, 63)] {
+        let mut cfg = ChiSysCfg::new(n_rnf, rni, 3, seed);
+        cfg.issue_pct = 50;
+        let mut s = ChiSystem::new(cfg);
+        s.run(3000, 600_000);
+        assert!(s.errors.is_empty(), "{n_rnf} RN-F, rni {rni}: {:?}", s.errors.iter().take(3).collect::<Vec<_>>());
+        assert!(s.ck.violations.is_empty(), "{n_rnf} RN-F, rni {rni}: {:?}", s.ck.violations.iter().take(3).map(|v| v.to_string()).collect::<Vec<_>>());
+        assert!(s.stats.ops >= 3000);
+        assert!(s.stats.snoops > 100, "{n_rnf}: the directory found holders to snoop");
+    }
+}
+
+/// The RN-I holds no cache: whatever it reads, a lone RN-F that reads a line nobody else holds is granted a Unique copy (`Resp` UC = 0b010 or UD
+/// 0b110), never Shared Clean.
+#[test]
+fn a_read_of_the_rn_i_does_not_make_the_home_believe_the_line_is_shared() {
+    let mut cfg = ChiSysCfg::new(1, true, 1, 71);
+    cfg.retry_pct = 0;
+    cfg.issue_pct = 40;
+    let mut p = Pins::with(cfg);
+    p.s.trace = true;
+    p.grant_rx();
+    p.send(rq(READ_SHARED, 0x540, 0));
+    p.run(5000);
+    assert!(comp_data(&p, 0x540).is_some());
+    let mut reads = 0;
+    for l in &p.s.log {
+        if l.contains("State { node: 1,") && (l.contains("why: Req { opc: 1,") || l.contains("why: Req { opc: 2,") || l.contains("why: Req { opc: 38,")) {
+            reads += 1;
+            assert!(l.contains("to: UC,") || l.contains("to: UD,"), "a lone RN-F read must end Unique: {l}");
+        }
+    }
+    assert!(reads > 5, "the RN-F read the line {reads} times");
+    assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
 }

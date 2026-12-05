@@ -264,8 +264,35 @@ impl Host {
         let f0 = self.conf(&fc) as i128;
         let setup = m("tCALS");
         let x = f0.max(self.t as i128 + setup + 4).max(self.sim.now as i128 + setup + 4);
+        // the burst resumes after a deselect: CE_n falls tCS (tCS3 when it had been high longer than 1 us) before its first edge
+        let first = self.ce_pending;
+        let mut x = x;
+        let mut tcs_first = 0i128;
+        let mut ce_fall_at = 0i128;
+        if first {
+            let ce_floor = self.ce_rise.map(|c| c as i128 + m("tCEH") + k(Rule::Tceh)).unwrap_or(0);
+            let long_at = |fall: i128| self.ce_rise.is_some_and(|c| fall - c as i128 > 1_000_000);
+            let (tcs, kcs) = (m("tCS"), k(Rule::Tcs));
+            let (tcs3, kcs3) = (m("tCS3"), k(Rule::Tcs3));
+            // is the deselect long? decided at the earliest legal fall
+            let long = long_at(ce_floor.max(self.t as i128).max(self.sim.now as i128));
+            tcs_first = if long { tcs3 + kcs3 } else { tcs + kcs };
+            x = x.max(ce_floor + tcs_first).max((self.t as i128).max(self.sim.now as i128) + tcs_first);
+            let base = (self.t as i128).max(self.sim.now as i128);
+            let j = ((x - base) / p).max(0);
+            self.nv_start((x - j * p).max(0) as Ps);
+        }
         // clock rises of the data-input bus states
         let s0 = self.nv_rise_at_or_after(x.max(0) as Ps) as i128;
+        if first {
+            ce_fall_at = s0 - tcs_first;
+            let at = ce_fall_at.max(0) as Ps;
+            self.put(at, Box::new(|p| p.ce_n = false));
+            self.ce_pending = false;
+            self.ce_fall_t = Some(at);
+            self.ce_long = self.ce_rise.is_some_and(|c| at > c && at - c > 1_000_000);
+        }
+        let _ = ce_fall_at;
         let mut s = vec![s0];
         for _ in 1..cycles {
             let nxt = self.nv_rise_at_or_after(*s.last().unwrap() as Ps + 1) as i128;
@@ -394,6 +421,17 @@ impl Host {
         }
         if let Some(rb) = self.sim.chk.s_rb_rise() {
             fc.push((rb as i128 + m("tRR"), Rule::Trr));
+        }
+        if self.last_op == 0x30 {
+            // let the device see the confirm so that its busy time is known
+            self.finish();
+        }
+        if let Some(b) = self.sim.dev.nand.busy
+            && b.rise > self.sim.now
+        {
+            // the host did not wait for R/B_n (it polls the ready time): W/R_n falls tWRCK before the data edge, which is tRR after
+            // R/B_n rises. tRR and tWRCK are both 20 ns, so the W/R_n fall can sit exactly at (or, for tRR - 1 ps, just before) the rise.
+            fc.push((b.rise as i128 + m("tRR"), Rule::Trr));
         }
         let floor = self.t.max(self.sim.now) as i128;
         let (f0, sh) = crate::host::pick(&fc, &self.k, floor);

@@ -188,8 +188,6 @@ impl Host {
         if self.k.has(Rule::Treh) {
             lo = per - (l_hi + k(Rule::Treh));
         }
-        let mut per = per;
-        let mut lo = lo;
         if self.nv_clk_max && tim.has_max("tRP(abs) (with training)") {
             // maximum side (NV-DDR3 modes 20..22): one pulse at its maximum + knob, the other at its minimum, the period fits
             if self.k.has(Rule::Trp) {

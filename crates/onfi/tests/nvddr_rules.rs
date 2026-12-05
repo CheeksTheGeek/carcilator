@@ -26,6 +26,8 @@ enum Kind {
     Max,
     /// latency from a clock edge: host period chosen per delta, exact landing
     Latency(&'static str, bool),
+    /// latency from a clock edge to a limit "defined here" (tCCS, 500 ns): the limit in ps
+    Fixed(u64),
 }
 
 struct Case {
@@ -180,6 +182,63 @@ fn rhw(h: &mut Host) {
     h.cmd(0x70);
 }
 
+fn ce_long_din(h: &mut Host) {
+    // CE_n is a don't care during data input: the burst resumes after a deselect of more than 1 us (tCS3 applies)
+    reselect(h);
+    h.cmd(0x80);
+    for b in [0u8, 0, 0, 0, 0] {
+        h.addr(b);
+    }
+    h.din_burst(&[0x11, 0x22]);
+    h.ce_high();
+    h.idle(2_000_000);
+    h.ce_low();
+    h.din_burst(&[0x33, 0x44]);
+    h.cmd(0xFF);
+    h.wait_ready();
+}
+
+fn wp_cmd(h: &mut Host) {
+    reselect(h);
+    h.wp(false);
+    h.cmd(0x70);
+    h.wp(true);
+    h.cmd(0x70);
+    h.ce_high();
+}
+
+fn itc(h: &mut Host) {
+    reselect(h);
+    // Set Features of the interface the target already runs: the next cycle may start tITC after the burst
+    let m = h.mode as u8;
+    h.set_features_nowait(0x01, [(m & 0x0F) | 0x10 | (((m >> 4) & 1) << 7), 0, 0, 0]);
+    h.cmd(0x70);
+    h.wait_ready();
+    h.ce_high();
+}
+
+fn ccs(h: &mut Host) {
+    reselect(h);
+    h.cmd(0x05);
+    h.addr(0);
+    h.addr(0);
+    h.cmd(0xE0);
+    h.dout(1);
+    h.ce_high();
+}
+
+fn rr(h: &mut Host) {
+    reselect(h);
+    h.cmd(0x00);
+    for b in [0u8, 0, 0, 0, 0] {
+        h.addr(b);
+    }
+    h.cmd(0x30);
+    // no wait: the host knows when the target becomes ready and starts the data output tRR after that instant
+    h.dout(2);
+    h.ce_high();
+}
+
 fn busy_cmd(h: &mut Host) {
     reselect(h);
     h.cmd(0x00);
@@ -205,6 +264,7 @@ fn busy_cmd_ok(h: &mut Host) {
 
 const NONE: &[Rule] = &[];
 const MIN: &[Kind] = &[Kind::Min];
+const FIXED_CCS: &[Kind] = &[Kind::Fixed(500_000)];
 const BOTH: &[Kind] = &[Kind::Min, Kind::Max];
 
 fn cases() -> Vec<Case> {
@@ -228,6 +288,7 @@ fn cases() -> Vec<Case> {
         k(Rule::Tdh, read_id, MIN),
         k(Rule::Tch, latch_ce, MIN),
         k(Rule::Tcs, ce_cycle, MIN),
+        k(Rule::Tcs3, ce_long_din, MIN),
         k(Rule::Tceh, ce_cycle, MIN),
         k(Rule::Tdqss, prog, BOTH),
         k(Rule::Tdsh, prog, MIN),
@@ -252,6 +313,7 @@ fn cases() -> Vec<Case> {
         lat(Rule::Tadl, adl, "tADL", false),
         lat(Rule::Twhr, whr, "tWHR", false),
         lat(Rule::Trhw, rhw, "tRHW", false),
+        Case { rule: Rule::Tccs, knob: Some(Rule::Tccs), fault: DevFault::None, run: ccs, shadow: NONE, kinds: FIXED_CCS, min_mode: 0, slow: false },
     ]
 }
 
@@ -295,6 +357,13 @@ fn nvddr_every_rule_every_mode_ps_exact() {
                 let mut ok = true;
                 for (i, d) in [-1i64, 0, 1].iter().enumerate() {
                     pers[i] = match kind {
+                        Kind::Fixed(l) => match period_for(mode, (l as i64 + *d) as u64) {
+                            Some(p) => p,
+                            None => {
+                                ok = false;
+                                0
+                            }
+                        },
                         Kind::Latency(lim, mx) => {
                             let l = if mx { t.max(lim) } else { t.min(lim) } as i64;
                             match period_for(mode, (l + *d) as u64) {
@@ -312,7 +381,7 @@ fn nvddr_every_rule_every_mode_ps_exact() {
                     na.push(format!("{:?} mode {mode}", c.rule));
                     continue;
                 }
-                let exact = matches!(kind, Kind::Latency(..));
+                let exact = matches!(kind, Kind::Latency(..) | Kind::Fixed(_));
                 let got = run_with(&c, mode, pers[0], -1, max, exact);
                 let mut want = vec![c.rule];
                 want.extend_from_slice(c.shadow);
@@ -334,6 +403,43 @@ fn nvddr_every_rule_every_mode_ps_exact() {
     eprintln!("nvddr rule cases: {n}; not applicable (no clock period in the mode's window): {na:?}");
     assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
     assert!(n > 150, "ran {n} (rule, mode, side) cases");
+}
+
+/// Latencies anchored on an asynchronous event (tWW: WP_n change, tITC: the last DQS edge of Set Features, tRR: R/B_n rising) are
+/// measured to a clock edge whose phase the event does not know. The host re-plans the cycles before the target edge so that one lands
+/// exactly on the target (`nv_exact`, each cycle within 300 ps of the period), which works when the gap is close to a whole number of
+/// clock periods: the clock period is searched inside the mode's window until limit - 1 ps violates exactly its rule while limit and
+/// limit + 1 ps are clean. The three results of one period are all required.
+#[test]
+fn nvddr_async_anchored_latencies_ps_exact() {
+    let list: [(Rule, Scn); 3] = [(Rule::Tww, wp_cmd), (Rule::Titc, itc), (Rule::Trr, rr)];
+    let mut bad: Vec<String> = Vec::new();
+    let mut n = 0;
+    for (rule, run) in list {
+        for mode in 0..6u32 {
+            let c = Case { rule, knob: Some(rule), fault: DevFault::None, run, shadow: NONE, kinds: MIN, min_mode: 0, slow: false };
+            let (lo, hi) = window(mode);
+            let step = ((hi - lo) / 400).max(1);
+            let mut found = None;
+            let mut p = lo + 2;
+            while p < hi && found.is_none() {
+                let neg = run_with(&c, mode, p, -1, false, true);
+                if neg == vec![rule] && run_with(&c, mode, p, 0, false, true).is_empty() && run_with(&c, mode, p, 1, false, true).is_empty() {
+                    found = Some(p);
+                }
+                p += step;
+            }
+            match found {
+                Some(p) => {
+                    eprintln!("{rule:?} mode {mode}: ps-exact at clock period {p} ps");
+                    n += 1;
+                }
+                None => bad.push(format!("{rule:?} mode {mode}: no clock period in [{lo}, {hi}) lands an edge on the limit")),
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
+    assert_eq!(n, 18);
 }
 
 #[test]

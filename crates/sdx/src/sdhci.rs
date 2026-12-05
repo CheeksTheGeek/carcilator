@@ -878,18 +878,26 @@ pub struct Driver<'a> {
     rng: Option<crate::seed::Rng>,
     /// SDCLK Frequency Select of the identification phase (1: the same rate throughout; 32 gives 390 kHz from a 25 MHz base clock, below the 400 kHz limit).
     id_n: u32,
+    /// Microseconds the driver waits between Buffer Write Ready and the first word of every block of a PIO write (a slow driver: the RTL bench shows what that does).
+    wr_pause_us: u64,
 }
 
 const US: Ps = 1_000_000;
 
 impl<'a> Driver<'a> {
     pub fn new(r: &'a mut dyn RegIf, f: HFault) -> Driver<'a> {
-        Driver { r, errs: Vec::new(), f, fired: false, rca: 0, rng: None, id_n: 1 }
+        Driver { r, errs: Vec::new(), f, fired: false, rca: 0, rng: None, id_n: 1, wr_pause_us: 0 }
     }
 
     /// Identify the card at SDCLK Frequency Select `n` (a real controller: the SD clock stays at or below 400 kHz until the card is identified, PD 4.2.1), then switch to the transfer rate.
     pub fn with_id_clock(mut self, n: u32) -> Driver<'a> {
         self.id_n = n.max(1);
+        self
+    }
+
+    /// Wait `us` microseconds after Buffer Write Ready before the first word of a block of a PIO write.
+    pub fn with_write_pause(mut self, us: u64) -> Driver<'a> {
+        self.wr_pause_us = us;
         self
     }
 
@@ -991,8 +999,8 @@ impl<'a> Driver<'a> {
         }
             self.r.wr(CLOCK, 2, self.id_n << 8 | 0x05);
         }
-        // at least 74 clocks before the first command (PD 4.2.1): 1 ms is 390 clocks at 400 kHz
-        self.r.wait(if self.id_n > 1 { 1000 * US } else { 5 * US });
+        // at least 74 clocks before the first command (PD 4.2.1): 250 us is 97 clocks at 390 kHz
+        self.r.wait(if self.id_n > 1 { 250 * US } else { 5 * US });
         self.r.wr(NINT_EN, 4, 0xffff_ffff);
         self.r.wr(NINT_SIG, 4, 0);
         // initialisation of the card through the command path
@@ -1012,15 +1020,42 @@ impl<'a> Driver<'a> {
         let r = self.cmd(3, 0, 2, 0);
         self.rca = r >> 16;
         if self.id_n > 1 {
-            // the card is identified: stop the SD clock, change the divider to the transfer rate, start it again (SDHC 3.00 3.2.1)
+            // the host reads the CSD (card identification ends there: the base protocol checker holds the clock to 400 kHz until then, SD-T6)
+            let c = self.cmd(9, self.rca << 16, 1, 0);
+            let _ = c;
+        }
+        self.cmd(7, self.rca << 16, 3, 0);
+        self.wait_nint(N_XFER_DONE, 2000);
+        if self.id_n > 1 {
+            // the card is selected (transfer state): change the divider to the transfer rate (SDHC 3.00 3.2.1: SD Clock Enable off, SDCLK Frequency Select, on)
+            self.r.wr(CLOCK, 2, 0x0001 | self.id_n << 8);
+            self.r.wait(10 * US);
             self.r.wr(CLOCK, 2, 0x0101);
             self.r.wr(CLOCK, 2, 0x0105);
             self.r.wait(10 * US);
         }
-        self.cmd(7, self.rca << 16, 3, 0);
-        self.wait_nint(N_XFER_DONE, 2000);
         self.cmd(16, 512, 2, 0);
         self.rca
+    }
+
+    /// Wait for room for the next block: the Buffer Write Ready interrupt, or Buffer Write Enable in Present State (SDHC 3.00 2.2.9 bit 10, 1.7.1 (3)). A controller
+    /// with more than one block of buffer keeps Buffer Write Enable set between blocks and raises Buffer Write Ready once (nbdd0121/sdhci, docs/ref/oss-sdhci-nbdd.md).
+    fn wait_buf_wr(&mut self, max_us: u64) -> bool {
+        for _ in 0..max_us {
+            let s = self.r.rd(NINT, 2) as u16;
+            if s & N_BUF_WR != 0 {
+                self.r.wr(NINT, 2, u32::from(N_BUF_WR));
+                return true;
+            }
+            if s & N_ERR != 0 {
+                return false;
+            }
+            if self.r.rd(PRESENT, 4) & PS_BUF_WR != 0 {
+                return true;
+            }
+            self.r.wait(US);
+        }
+        false
     }
 
     /// One PIO write of `data` (a whole number of 512-byte blocks): `idx` (CMD24 / CMD25) at block `blk`, Transfer Mode `mode` (no DMA).
@@ -1030,9 +1065,12 @@ impl<'a> Driver<'a> {
         self.r.wr(XFER_MODE, 2, u32::from(mode));
         self.cmd(idx, blk, 2, 0x20);
         for b in 0..n {
-            let s = self.wait_nint(N_BUF_WR, 8000);
-            self.check(s & N_BUF_WR != 0, &format!("CMD{idx} block {b}: Buffer Write Ready never set"));
+            let ok = self.wait_buf_wr(8000);
+            self.check(ok, &format!("CMD{idx} block {b}: Buffer Write Ready never set"));
             self.pace();
+            if self.wr_pause_us > 0 {
+                self.r.wait(self.wr_pause_us * US);
+            }
             for w in 0..128usize {
                 let o = b * 512 + w * 4;
                 self.r.wr(BUF_PORT, 4, u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]));
@@ -1065,6 +1103,18 @@ impl<'a> Driver<'a> {
         self.check(e == 0, &format!("CMD{idx}: Error Interrupt Status {e:#06x} after the PIO read"));
         self.r.wr(EINT, 2, e);
         out
+    }
+
+    /// A short PIO program (one block written by CMD24 and read back by CMD17): a debugging aid of the RTL bench.
+    pub fn run_pio_single(&mut self) -> Vec<String> {
+        self.init();
+        self.acmd(6, 2, 2, 0);
+        self.r.wr(HOST_CTRL1, 1, 0x02);
+        let d1: Vec<u8> = (0..512u32).map(|i| (i * 13 + 5) as u8).collect();
+        self.pio_write(24, 0x30, 0x0000, &d1);
+        let r1 = self.pio_read(17, 0x30, 0x0010, 1);
+        self.check(r1 == d1, "CMD24 / CMD17 read-back");
+        std::mem::take(&mut self.errs)
     }
 
     /// The PIO-only program of a controller without DMA (the open RTL of `tools/oss/sdhci_nbdd.sh`, and the model as its reference): card

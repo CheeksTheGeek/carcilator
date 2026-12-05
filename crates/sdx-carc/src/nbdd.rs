@@ -95,6 +95,8 @@ pub struct NbddBridge {
     out: [u64; 6],
     accesses: u64,
     log: bool,
+    /// +NBDD_GAP=<n>: n idle clock cycles after every register access (a fixed pacing for experiments).
+    gap: u64,
 }
 
 impl Foreign for NbddBridge {
@@ -102,15 +104,23 @@ impl Foreign for NbddBridge {
 
     fn new(init: &Init<'_>) -> Self {
         let seed = crate::bus::seed(init);
+        // +NBDD_ONLY=drv|br: seed only the driver pacing or only the bridge's idle cycles (experiments)
+        let only = init.plusarg("NBDD_ONLY=").map(str::to_string).unwrap_or_default();
+        let (dseed, bseed) = (if only == "br" { 0 } else { seed }, if only == "drv" { 0 } else { seed });
         let (req_tx, req_rx) = channel::<Req>();
         let (rsp_tx, rsp_rx) = channel::<Rsp>();
         let mut regs = ThreadRegs { tx: req_tx.clone(), rx: rsp_rx };
         let program = init.plusarg("NBDD_PROGRAM=").map(str::to_string).unwrap_or_else(|| "pio".into());
+        // +NBDD_FAST_ID: identify the card at the transfer rate (a debugging shortcut: the gate uses the 400 kHz identification clock)
+        let id_n = if init.test_plusarg("NBDD_FAST_ID") { 1 } else { 32 };
+        // +NBDD_WR_PAUSE_US=<n>: the driver waits n us between Buffer Write Ready and the first word of each PIO write block (docs/ref/oss-sdhci-nbdd.md)
+        let wr_pause: u64 = init.plusarg("NBDD_WR_PAUSE_US=").and_then(|v| v.parse().ok()).unwrap_or(0);
         std::thread::spawn(move || {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut d = Driver::new(&mut regs, sdx::fault::HFault::None).with_seed(seed).with_id_clock(32);
+                let mut d = Driver::new(&mut regs, sdx::fault::HFault::None).with_seed(dseed).with_id_clock(id_n).with_write_pause(wr_pause);
                 match program.as_str() {
                     "pio" => d.run_pio(),
+                    "pio1" => d.run_pio_single(),
                     p => vec![format!("unknown +NBDD_PROGRAM={p}")],
                 }
             }));
@@ -125,7 +135,7 @@ impl Foreign for NbddBridge {
             wait_until: None,
             cur: None,
             idle: 0,
-            rng: (seed != 0).then(|| Rng::new(seed ^ 0xbd)),
+            rng: (bseed != 0).then(|| Rng::new(bseed ^ 0xbd)),
             mem: vec![0; 1 << 16],
             finished: None,
             reported: false,
@@ -136,6 +146,7 @@ impl Foreign for NbddBridge {
             out: [0; 6],
             accesses: 0,
             log: init.test_plusarg("NBDD_LOG"),
+            gap: init.plusarg("NBDD_GAP=").and_then(|v| v.parse().ok()).unwrap_or(0),
         }
     }
 
@@ -189,6 +200,7 @@ impl NbddBridge {
             if let Some(g) = self.rng.as_mut() {
                 self.idle = g.below(4);
             }
+            self.idle = self.idle.max(self.gap);
         }
         if self.idle > 0 {
             self.idle -= 1;

@@ -130,10 +130,16 @@ The newest SD Host Controller specification (4.20) is readable since round 2 but
   (exit 1 when a run fails or none ran); `tools/sdx/mutate.sh <out.tsv>` the mutation run.
 * Environment: `CARGO_TARGET_DIR=/mnt/bulk/carc-target/sdx`, Carcilator target dirs `/mnt/bulk/carc-target/sdx-*`, scratch `/mnt/bulk/carc-scratch-models/sdx`.
 
-## Gate record of the final tree
+## Gate record
 
-* `cargo test --workspace --release`: 4755 tests, 0 failed; `cargo clippy --workspace --release --all-targets -- -D warnings`: clean; `tools/sdx/test.sh` (sdx + sdx-carc clippy): clean.
-* `tools/periph/test.sh`: pass; existing `tools/periph/run_all.sh` (run in 3 shards): 195 ok in the shards plus `spi_flash_ext.62` / `.61` ok unsharded (phase 2 reads the image of phase 1, so the pair must share an output dir): expectations unchanged, `crates/periph`, `tools/periph`, `tools/oss`, `tools/sd` untouched.
-* `tools/oss/sdc.sh`: PASS (`[SD-T6 SD-X2]`); `tools/oss/sdspi.sh`: PASS.
-* `tools/sdx/run_all.sh`: 91/91 runs ok (PASS runs of every scenario, 2 revision negatives, one `ONLY:<rule>` fault run for each of the 102 faults of `tools/sdx/negs.txt`); exits 1 when no run was selected.
-* `tools/sdx/mutate.sh`: 122 mutants over every limit and rule of the sdx checkers: 89 killed by the negatives, 33 by the exact-limit tests, 0 survived, 0 not applied (`mutation-results/full-run.tsv`).
+**Round 1 (historic, before round 2):** `cargo test --workspace --release` 4755 tests; `tools/sdx/run_all.sh` 91/91; `tools/sdx/mutate.sh` 122 mutants, 0 survived; `tools/oss/sdc.sh`, `tools/oss/sdspi.sh` PASS.
+
+**Round 2 (final tree of lane sd2, commands run on it):**
+
+* `cargo test --release -p sdx`: 77 tests passed, 0 failed (lib 11, `catalogue` 6, `phys_bounds` 10, `phys_rules` 2, `sdhci_auto` 8, `sdhci_bounds` 5, `sdhci_rules` 5, `sdio_bounds` 8, `sdio_rules` 2, `sdio_spi` 4, `sx` 4, `uhs2_bounds` 4, `uhs2_rules` 3, `uhs2_tables` 5); `cargo clippy --release -p sdx --all-targets -- -D warnings`: clean; `tools/sdx/test.sh` (cargo test + clippy of `sdx` and `sdx-carc`): exit 0.
+* Rules: **106** (`rules.md`: U 13, E 6, Q 11, V 3, X 6, P 2, S 20, **I 10** (SDIO SPI), L 17 (+4), H 18 (+10)); faults: **109** in `tools/sdx/negs.txt` (hc 18, phys 37, sdio 21, **sdio_spi 11**, sx 4, uhs2 18).
+* `tools/sdx/run_all.sh` (rebuilt with `SDX_REBUILD=1`): **106/106 runs ok** (8 PASS / revision runs and 98 fault runs, each `ONLY:<rule>`: the injected fault is caught by exactly its rule, no watchdog); exit 1 when no run was selected. The 11 SPI faults run in `tests/sdio_spi.rs` (there is no SPI testbench, see above): all 11 caught by exactly their rule.
+* `tools/sdx/sweep.sh 20 sdx_hc sdx_uhs2 sdx_bus`: 5 PASS runs x 20 seeds, all PASS, 20 distinct end times for every hc and bus run and 19 for the UHS-II run (the seeds differ); `SWEEP_FAULTS=1 tools/sdx/sweep.sh 3 sdx_hc sdx_uhs2`: 38 runs (PASS + every fault run) x 3 seeds, every fault caught by exactly its rule under every seed. The SD Express testbench (`sdx_sx`) has no seed.
+* `tools/oss/sdhci_nbdd.sh` (`NBDD_SEEDS=20`): `OSS sdhci_nbdd: PASS` (unseeded: 6714 register accesses, 0 checker violations, all data compared; the negative control `+NBDD_FAST_ID` is rejected with SD-T6 / SD-C6). **The 20-seed sweep of the RTL FAILS: 2 of 20 seeds pass** (12 Data CRC errors with `SD-D3`, 6 read-back mismatches); not isolated beyond "timing of the host writes relative to the SD clock": `docs/ref/oss-sdhci-nbdd.md`. The sweep is reported by the script, not gated.
+* `tools/sdx/mutate.sh`: 150 mutants over every limit and rule of the sdx checkers (129 targets): 116 killed by the negatives, 34 by the exact-limit tests, **0 survived, 0 not applied** (`mutation-results/round2-run.tsv`; the run was made on the tree of commit 83c17978; the later commits changed the driver, the seeds and the bridge, no limit or rule). New targets: `hc_auto_to` (the 64 clock Auto CMD timeout), `spi_ncr` (8 bytes), `SDX-H9 .. H18`, `SDX-I1 .. I10`, `SDX-L14 .. L17`.
+  No equivalent mutant: every survivor of the old runs was killed; there is nothing to argue.

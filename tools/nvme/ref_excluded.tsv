@@ -1,2 +1,2 @@
-# driver defect	why the SV reference controller does not run it (the defect needs a controller capability the reference subset lacks)
-MpsAboveMax	the SV reference serves 4 KiB memory pages only: a CC.MPS above CAP.MPSMAX changes the page size the commands are built for
+# driver defect	why tools/nvme/run_all.sh does not run it against the SV reference controller (rtl/nvme_ref/nvme_ref.sv)
+# (none: every driver defect runs against the ref variant of its configuration)

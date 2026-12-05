@@ -108,6 +108,9 @@ module hdmi_scr #(
     for (int k = 0; k < 8; k++) m[k] = s[15 - k];
     return m;
   endfunction
+  function automatic logic [3:0] mask4(input logic [15:0] s);
+    return {s[12], s[13], s[14], s[15]};
+  endfunction
   function automatic logic [3:0] maskcv(input logic [15:0] s);  // SCV[k+1] = controlVector[k] ^ LQ[14-k] (Table 6-16)
     logic [3:0] m;
     for (int k = 0; k < 4; k++) m[k] = s[14 - k];
@@ -118,18 +121,18 @@ module hdmi_scr #(
   endfunction
 
   // Table 6-10 self check: the first 32 states of channel 0 / 1 / 2 as printed in the specification
-  localparam logic [15:0] T610_0 [0:31] = '{16'hFFFF,16'h77EB,16'h4B7C,16'hA445,16'hDDBD,16'hEDCE,16'hFEFA,16'h4AEA,16'h0A44,16'hCC0B,16'hABDC,16'h14B3,16'h9B17,16'hBF87,16'h67A4,16'hCC6F,
+  localparam logic [511:0] T610_0 = {16'hFFFF,16'h77EB,16'h4B7C,16'hA445,16'hDDBD,16'hEDCE,16'hFEFA,16'h4AEA,16'h0A44,16'hCC0B,16'hABDC,16'h14B3,16'h9B17,16'hBF87,16'h67A4,16'hCC6F,
                                              16'hCFDC,16'h34DF,16'h5F30,16'hC052,16'hEAD1,16'h49FD,16'h5547,16'h3F59,16'h693A,16'h3A60,16'h883F,16'h1797,16'hF714,16'h64E2,16'hC26C,16'hA4D3};
-  localparam logic [15:0] T610_1 [0:31] = '{16'hFFFE,16'h76EB,16'h737D,16'h3D78,16'h3838,16'hA03D,16'h45B9,16'h094A,16'h8A08,16'h5095,16'h355C,16'hE431,16'hC1F2,16'h72D0,16'hA879,16'hF9B0,
+  localparam logic [511:0] T610_1 = {16'hFFFE,16'h76EB,16'h737D,16'h3D78,16'h3838,16'hA03D,16'h45B9,16'h094A,16'h8A08,16'h5095,16'h355C,16'hE431,16'hC1F2,16'h72D0,16'hA879,16'hF9B0,
                                              16'hA8ED,16'h6DB0,16'h5064,16'hC45C,16'h04D5,16'h3504,16'hBC31,16'h99A7,16'h7F85,16'hDD75,16'h25CE,16'hBE22,16'hFAA5,16'hF5EE,16'hEEE0,16'h98F9};
-  localparam logic [15:0] T610_2 [0:31] = '{16'hFFFD,16'h75EB,16'h3B7E,16'hAE3E,16'h2EB6,16'h7628,16'hB07D,16'hCDAA,16'h32DD,16'hCD36,16'hAEDD,16'hCDB6,16'h2EDD,16'h1D28,16'hC01F,16'hA7D1,
+  localparam logic [511:0] T610_2 = {16'hFFFD,16'h75EB,16'h3B7E,16'hAE3E,16'h2EB6,16'h7628,16'hB07D,16'hCDAA,16'h32DD,16'hCD36,16'hAEDD,16'hCDB6,16'h2EDD,16'h1D28,16'hC01F,16'hA7D1,
                                              16'h01BE,16'h8601,16'h4198,16'hC84E,16'h0ED8,16'hB00F,16'hBFAA,16'h4AA4,16'h4444,16'hCC4B,16'hEBDC,16'h7CFC,16'hEC76,16'h7EFB,16'h9B74,16'hDC87};
   integer table_bad = 0;
   initial begin
     logic [15:0] a, b, c;
     a = seed(0); b = seed(1); c = seed(2);
     for (int i = 0; i < 32; i++) begin
-      if (a !== T610_0[i] || b !== T610_1[i] || c !== T610_2[i]) table_bad++;
+      if (a !== T610_0[(31-i)*16 +: 16] || b !== T610_1[(31-i)*16 +: 16] || c !== T610_2[(31-i)*16 +: 16]) table_bad++;
       a = lfsr8(a); b = lfsr8(b); c = lfsr8(c);
     end
     if (table_bad != 0) $display("HDMI SCR FAIL: the LFSR does not reproduce Table 6-10 (%0d rows differ)", table_bad);
@@ -155,7 +158,9 @@ module hdmi_scr #(
   int          vid_n;
 
   function automatic logic vs_act(input logic [9:0] c0);
-    return VPOL == 0 ? !ctl_dec(c0)[1] : ctl_dec(c0)[1];
+    logic [1:0] d;
+    d = ctl_dec(c0);
+    return VPOL == 0 ? !d[1] : d[1];
   endfunction
 
   logic [9:0] c0, c1, c2;           // the character being processed
@@ -261,7 +266,7 @@ module hdmi_scr #(
               dv = (ch == 1 ? 8'h55 : 8'hAB) ^ mask8(l[ch]);
               e = enc(dv, cnt[ch]); out[ch] = e[9:0]; cnt[ch] <= int'(e[41:10]);
             end else if (ch == 0) begin
-              nib = terc4_dec(cin[0]) ^ mask8(l[0])[3:0];
+              nib = terc4_dec(cin[0]) ^ mask4(l[0]);
               out[ch] = terc4(nib);
             end else begin
               dv = 8'h55 ^ mask8(l[ch]);                    // Table 6-14
@@ -276,10 +281,10 @@ module hdmi_scr #(
               if (e[9:0] != out[ch]) begin out[ch] = e[9:0]; done_fault <= 1'b1; end
             end
           end else if (kind_gbt) begin
-            if (ch == 0) begin nib = terc4_dec(cin[0]) ^ mask8(l[0])[3:0]; out[ch] = terc4(nib); end
+            if (ch == 0) begin nib = terc4_dec(cin[0]) ^ mask4(l[0]); out[ch] = terc4(nib); end
             else begin dv = 8'h55 ^ mask8(l[ch]); e = enc(dv, cnt[ch]); out[ch] = e[9:0]; cnt[ch] <= int'(e[41:10]); end
           end else begin
-            nib = terc4_dec(cin[ch]) ^ mask8(l[ch])[3:0];
+            nib = terc4_dec(cin[ch]) ^ mask4(l[ch]);
             out[ch] = terc4(nib);
           end
         end

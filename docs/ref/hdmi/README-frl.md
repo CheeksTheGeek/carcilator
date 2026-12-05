@@ -73,8 +73,11 @@ the checker is an FRL checker, used only on links that train FRL.
 ## 5. End to end under Carcilator
 
 `tools/hdmi2/configs.d/frl.sh`: configurations `frl4` (4 lanes), `frl4fb` (the link fails above FRL_Rate 5), `frl4ffe` (the sink needs TxFFE updates), `frl4end` (the sink never finishes), `frl3` (3 lanes); runs: clean runs, symbol errors
-(corrected, counted, no violation), 21 source faults and 6 sink faults, each expected to be caught by exactly its own rule. Everything that depends on a seed (start delay, gaps, packet cuts, video bytes, error positions) depends on `+SEED=n`.
-The SV source is written from the text (and from the construction rule for the data code), not transliterated from the Rust; the Tri-Byte stream both sides use is the description at the top of `frl_src.sv`.
+(corrected, counted, no violation), 23 source faults and 6 sink faults (29 FAIL runs), each expected to be caught by exactly its own rule: 29 of the 32 rules have an end-to-end fault run; **L1, L3 and T10 are covered by the
+Rust negatives only** (the SV source has no way to make the foreign sink set a lock bit early / keep it, and the sink never requests LTP3). Everything that depends on a seed (start delay, gaps and packet cuts, video bytes, the position
+of the character and symbol errors, the Super Block that +FAULT=11 damages) depends on `+SEED=n`. The SV source is written from the text (and from the construction rule for the data code), not transliterated from the Rust; the Tri-Byte
+stream both sides use is the description at the top of `frl_src.sv`. Retraining from LTS:P (the sink asks for it) is covered by the Rust Bench test `retraining_from_lts_p_goes_back_through_lts_3_and_returns_to_lts_p_without_a_violation`;
+no end-to-end run exercises it (the foreign sink never requests it).
 
 ## 6. Gaps (explicitly out of scope or not done)
 
@@ -83,5 +86,9 @@ The SV source is written from the text (and from the construction rule for the d
 * **HDCP over FRL (6.7)**: no cipher stage (see the keep-out item above).
 * **Electrical (6.4.1)**, TxFFE analog levels and FFE training beyond the SCDC handshake (6.4.2.4.3, the TxFFE_*_Only test modes of 0x35 are not modelled by the machines).
 * The SCDC read-request / update-flag polling rules of 10.4.1.3.1 (once per field, at least once per 250 ms) are not FRL rules here.
+* "Shall"s of 6.4.2 that nothing checks: the Sink does not reprogram Ln(x)_LTP_req before FLT_update is cleared; the Sink sets Ln(x)_LTP_req to 0xF on all active lanes simultaneously; SR characters are transmitted simultaneously on all
+  lanes of LTP5 .. LTP8; FFE_Levels is 0 when the Source does not support TxFFE selection (6.4.2.4.1); "Sinks shall program FLT_update within 10 ms" after anything but the FRL_Rate write.
+* The 4:2:2 / 4:2:0 statement of section 1 is tested as "the FRL layer moves any Tri-Byte stream bit-exactly" (`tri_byte_streams_of_other_pixel_encodings_cross_the_frl_layer_bit_exactly`: 4:2:2 packed pixels, even and odd Tri-Byte counts per line);
+  the 4:2:0 pixel packing and its half Tri-Byte rate belong to the 4:2:0 item.
 * Source side TxFFE levels do not change the characters (no analog model); the Source Test Configuration bits FRL_Max / DSC_FRL_Max are not driven.
 * No lane skew / deskew (the lanes are aligned in the model); no Hot Plug Detect / +5 V resets of the CED and RSCC registers (the lead's `Scdc` does them).

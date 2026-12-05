@@ -10,12 +10,14 @@ Facts found (also for the lead):
 
 | step | status |
 |------|--------|
-| 1 coding layer | DONE (commit 01284b29) |
-| 2 packetisation + FrlSource / FrlSink | DONE (07e74bd2) |
-| 3 link training | DONE (b21ec7d7) |
-| 4 rules + checker + frl_neg | DONE (9f9c0c91), 32 rules |
-| 5 SV reference + Carcilator E2E | SV, TB, foreign module, configs written; run `tools/hdmi2/run_all.sh frl4 frl4fb frl4ffe frl4end frl3`, fix mismatches |
-| 6 mutation | first run: all V21 limits and all 32 rules killed except V21.max_len +1 (equivalent: the Map Length field is 10 bits); rerun at the end |
-| 7 README-frl.md | written; fill the final counts, write mutation2-frl.md |
+| 1 coding layer | DONE |
+| 2 packetisation + FrlSource / FrlSink | DONE |
+| 3 link training (incl. retraining test) | DONE |
+| 4 rules (32) + checker + frl_neg | DONE |
+| 5 SV reference + Carcilator E2E | DONE: 5 configs, 29 FAIL runs + clean / error runs; see the final report for the run counts |
+| 6 mutation | DONE: 62 targets, 61 killed, 1 equivalent (V21.max_len +1), docs/ref/hdmi/mutation2-frl.md |
+| 7 README-frl.md | DONE |
 
-Resume: build each config once (5 min each), SKIP_BUILD=1 reruns need the same OUT_ROOT; a fault run that never ends is bounded by RUN_CYC (tb_frl.sv, 130000 cycles).
+Resume (if the E2E has to be rerun): build each config once (`tools/hdmi2/build.sh frl <name> $OUT_ROOT/<name> -G ...`, parameters in tools/hdmi2/configs.d/frl.sh, ~5 min each, they can run in parallel), then
+`SKIP_BUILD=1 OUT_ROOT=... tools/hdmi2/run_all.sh frl4 frl4fb frl4ffe frl4end frl3`; SKIP_BUILD reruns need the SAME OUT_ROOT. A fault run that never ends is bounded by RUN_CYC (tb_frl.sv, 130000 cycles).
+Not covered by a test: L1 / L3 / T10 have no end-to-end fault run (Rust negatives only); retraining from LTS:P has no end-to-end run (Rust Bench test only).

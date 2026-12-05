@@ -101,6 +101,8 @@ pub struct Checker {
     line_open: bool,
     guard_checked: bool,
     prev_blank: Option<(bool, bool, u8, u8)>,
+    /// A Super Block was lost (uncorrectable): the line / control run it belonged to is not judged until the next Video Blanking packet.
+    lost: bool,
     // counters / sink registers
     counters: Counters,
     rs_started_at: Option<Ps>,
@@ -151,6 +153,7 @@ impl Checker {
             line_open: false,
             guard_checked: false,
             prev_blank: None,
+            lost: false,
             counters: Counters::new(),
             rs_started_at: None,
             four_lane: four,
@@ -301,6 +304,10 @@ impl Checker {
         }
         if sb.rs.uncorrectable {
             self.report(sb.t, Rule::RsUncorrectable, "a Reed-Solomon block has more than 2 symbol errors".into());
+            // the content of this Super Block is lost: whatever line or control run it was part of is not judged; the next Video Blanking packet resynchronises
+            self.lost = true;
+            self.line_open = false;
+            self.prev_blank = None;
             return;
         }
         // packets (after RS correction)
@@ -344,6 +351,9 @@ impl Checker {
     }
 
     fn active(&mut self, t: Ps, data: &[u16]) {
+        if self.lost {
+            return;
+        }
         if !self.line_open {
             self.line_open = true;
             self.line.clear();
@@ -380,7 +390,13 @@ impl Checker {
     }
 
     fn blank(&mut self, t: Ps, data: &[u16]) {
-        self.end_line(t);
+        if self.lost {
+            self.lost = false;
+            self.line_open = false;
+            self.prev_blank = None;
+        } else {
+            self.end_line(t);
+        }
         let mut bad = false;
         for &w in data {
             match packet::parse_blank(w) {

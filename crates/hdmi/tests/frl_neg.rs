@@ -777,3 +777,112 @@ fn the_map_length_field_cannot_exceed_1023() {
     }
     assert_eq!(packet::map_parts(0xFFFF).1, 1023);
 }
+
+#[test]
+fn a_lost_super_block_in_the_middle_of_a_line_or_a_control_run_is_only_rule_r1() {
+    // an active line split over three Super Blocks, the middle one uncorrectable: the next Super Block's rest of the line (no guard band) and its blanking packet must not fire F8 / F9 / F10
+    let mut d = D::hc(Lanes::L3, 30);
+    d.auto_bits = true;
+    let l = packet::active_chars(&[0x40u8; 30]);
+    d.sb(&pad(vec![]));
+    d.sb(&pad(pkt(ty::ACTIVE, &l[..10])));
+    let lost = uncorrectable(Lanes::L3, &pad(vec![]));
+    let ps = d.tx.super_block(lanes::marker(d.k), &lost);
+    d.feed(ps);
+    d.k += 1;
+    let t = d.t;
+    d.chk.access(sk(t, off::STATUS_0, st::LOCKED[0] | st::LOCKED[1] | st::LOCKED[2])); // the lanes locked at the end of the third Super Block
+    d.sb(&pad(cat(&[pkt(ty::ACTIVE, &l[10..]), pkt(ty::BLANK, &[ctl(2)])])));
+    assert_eq!(d.rules(), vec!["HDMI21-R1"]);
+    // a control run (RC = 2) before the lost Super Block and the same control character after it: not a non-maximal repeat count
+    let mut d = D::new(Lanes::L3);
+    d.auto_bits = true;
+    d.sb(&pad(pkt(ty::BLANK, &[ctl(2)])));
+    d.sb(&pad(vec![]));
+    let lost = uncorrectable(Lanes::L3, &pad(vec![]));
+    let ps = d.tx.super_block(lanes::marker(d.k), &lost);
+    d.feed(ps);
+    d.k += 1;
+    let t = d.t;
+    d.chk.access(sk(t, off::STATUS_0, st::LOCKED[0] | st::LOCKED[1] | st::LOCKED[2]));
+    d.sb(&pad(pkt(ty::BLANK, &[ctl(5)])));
+    assert_eq!(d.rules(), vec!["HDMI21-R1"]);
+}
+
+/// Replay a bench run (SCDC log and transmitter announcements, accesses first at equal times) into a checker.
+fn replay(b: &Bench, end: Ps) -> Vec<&'static str> {
+    let mut c = Checker::new(CheckCfg { data: false, ..CheckCfg::new(Lanes::L4) });
+    let (mut ai, mut ti) = (0, 0);
+    while ai < b.scdc.log.len() || ti < b.acts.len() {
+        let take_access = match (b.scdc.log.get(ai), b.acts.get(ti)) {
+            (Some(a), Some((t, _))) => a.t <= *t,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if take_access {
+            c.access(b.scdc.log[ai]);
+            ai += 1;
+        } else {
+            let (t, a) = b.acts[ti];
+            c.tx(t, a);
+            ti += 1;
+        }
+    }
+    c.finish(end);
+    for v in &c.violations {
+        println!("replay: {v}");
+        for a in b.scdc.log.iter().filter(|a| a.t + 3 * MS >= v.t && a.t <= v.t) {
+            println!("   {a:?}");
+        }
+    }
+    c.rules()
+}
+
+#[test]
+fn retraining_from_lts_p_goes_back_through_lts_3_and_returns_to_lts_p_without_a_violation() {
+    let mut b = Bench::new(src_cfg(), SinkCfg::new());
+    b.run(60 * MS);
+    assert_eq!(b.src.state, hdmi::frl::train::SrcState::Passed);
+    let before = b.acts.len();
+    // the sink asks for retraining at the current rate
+    let t = b.t;
+    b.snk.request_retrain(t, &mut b.scdc);
+    b.resume(t + 200 * MS);
+    assert_eq!(b.src.state, hdmi::frl::train::SrcState::Passed, "back in LTS:P");
+    assert!(b.acts[before..].iter().any(|(_, a)| matches!(a, TxAct::FrlGaps { .. })), "FRL transmission restarted");
+    assert!(b.acts[before..].iter().any(|(_, a)| matches!(a, TxAct::Ltp { .. })), "the patterns were trained again");
+    assert!(b.acts[before..].iter().any(|(_, a)| *a == TxAct::Video), "FRL_start again: video again");
+    assert_eq!(replay(&b, t + 200 * MS), Vec::<&str>::new());
+}
+
+#[test]
+fn tri_byte_streams_of_other_pixel_encodings_cross_the_frl_layer_bit_exactly() {
+    use hdmi::frl::stream::{FrlSink, FrlSource, SrcCfg};
+    use hdmi::source::{Raster, Source, SourceCfg, default_pixel_422};
+    // YCbCr 4:2:2 packing (the video layer's), and an odd Tri-Byte count per line like 4:2:0 at half the Tri-Byte rate: the FRL layer only moves Tri-Bytes
+    for hact in [32u32, 17] {
+        let mut r = Raster::tiny();
+        r.hactive = hact;
+        let mut cfg = SourceCfg::new(r);
+        cfg.audio = None;
+        cfg.pixel = default_pixel_422;
+        let mut s = Source::new(cfg);
+        let tmds = s.next_frame();
+        let tb = packet::tmds_to_tb(&tmds).unwrap();
+        let mut src = FrlSource::new(SrcCfg::new(Lanes::L4));
+        src.push_tb(&tb);
+        let mut sink = FrlSink::new(Lanes::L4);
+        let mut t = 0;
+        while src.pending_items() > 0 || src.stats.super_blocks < 3 {
+            sink.step(t, &src.next_period());
+            t += CP;
+        }
+        for _ in 0..1100 {
+            sink.step(t, &src.next_period());
+            t += CP;
+        }
+        let n = sink.tb.len().min(tb.len());
+        assert_eq!(sink.tb[..n], tb[..n], "hact {hact}");
+        assert!(n + 200 >= tb.len(), "the frame arrives (hact {hact}): {} of {}", sink.tb.len(), tb.len());
+    }
+}

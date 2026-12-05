@@ -691,6 +691,11 @@ impl Bench {
         let mut acts = Vec::new();
         self.src.start(0, &mut self.scdc, &mut acts);
         self.acts.extend(acts);
+        self.resume(end);
+    }
+
+    /// Continue a run (the machines keep their state) until `end` ps or until nothing is due.
+    pub fn resume(&mut self, end: Ps) {
         loop {
             let next = [self.src.wake(), self.snk.wake(), self.detect_at].into_iter().flatten().min();
             let Some(n) = next else { break };

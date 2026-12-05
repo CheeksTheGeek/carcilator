@@ -3,7 +3,7 @@
 
 Driver: `tools/hdmi2/mutate.sh` (targets from `tools/hdmi2/gen_mutation_targets.py`, `crates/hdmi/src/mutation.rs`: every numeric limit through `lim("V21.<name>", v)`, every report through `enabled(rule id)`).
 A mutant is killed when any test binary of the `hdmi` crate fails (`cargo test --release -p hdmi --features mutation`, each mutant under `prlimit --as=8589934592` and `timeout 600`).
-Run of 2026-12-05 on the FRL tree, cores 17 .. 20: 74 targets (the 12 `V20.*` / `lim` rows and the 2.0 rules in the list belong to the SCDC slice and are reported by it), of which the 62 FRL targets are:
+Run of 2026-12-05 on the FRL tree, cores 17 .. 20: 74 targets: the 12 `V20.*` limit rows (6 limits of the lead's SCDC slice: 4 survivors, 8 `na`, reported by that slice) and the 62 FRL targets:
 
 | Target kind | Count | Killed | Survived | Not reached (`na`) |
 |-------------|-------|--------|----------|--------------------|

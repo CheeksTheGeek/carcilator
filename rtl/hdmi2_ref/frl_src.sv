@@ -264,6 +264,7 @@ module frl_src #(
   logic [15:0] pay [0:2007];
   logic [15:0] sbc [0:2039];
   integer sb_idx;
+  integer fault_sb;               // the Super Block (in the video phase, seeded) that +FAULT=11 damages
   integer fill_pos;
   logic video_on;
   logic [31:0] gx;                // a second PRNG for the gaps and packet cuts (they are not part of the checked stream)
@@ -367,7 +368,7 @@ module frl_src #(
         for (c = 0; c < 510; c++) sbc[cb * 510 + c] = {cbb[2 * c + 1], cbb[2 * c]};
       end
       // fault: three errors in one RS block (found by search in crates/hdmi/tests/frl_e2e_pattern.rs to be uncorrectable in this mode), not before Super Block 3
-      if (fault == 8'd11 && sb_idx == 3) begin
+      if (fault == 8'd11 && sb_idx == fault_sb) begin
         if (LANES == 4) begin sbc[0][7:0] = sbc[0][7:0] ^ 8'h01; sbc[2][7:0] = sbc[2][7:0] ^ 8'h02; sbc[8][7:0] = sbc[8][7:0] ^ 8'h03; end
         else begin sbc[0][7:0] = sbc[0][7:0] ^ 8'h01; sbc[2][7:0] = sbc[2][7:0] ^ 8'h02; sbc[4][7:0] = sbc[4][7:0] ^ 8'h03; end
       end
@@ -433,7 +434,7 @@ module frl_src #(
           end
         end
       end
-      if (fault == 8'd41 && phase >= 3'd2 && per == 100 && (sb_idx % 5) == 2 && l == 1) cc = cc ^ 18'h00004;   // a character bit error (+FAULT=41)
+      if (fault == 8'd41 && phase >= 3'd2 && per == 50 + (seed % 400) && (sb_idx % 5) == 2 && l == (seed % LANES)) cc = cc ^ 18'h00004;   // a character bit error (+FAULT=41), seeded place
       chars[18 * l +: 18] = cc;
     end
   endtask
@@ -469,7 +470,7 @@ module frl_src #(
       px = (seed == 0) ? 32'd1 : seed; gx = {seed[15:0], seed[31:16]} ^ 32'h5DEECE66; if (gx == 0) gx = 32'd7;
       for (li = 0; li < 4; li++) begin ltp[li] = 4'd0; ltp_i[li] = 0; pl[li] = 16'd0; ffe[li] = 2'd0; lf[li] = 16'hFFFF - li; end
       rfd[0] = 1; rfd[1] = -1; rfd[2] = 3; rfd[3] = -3;
-      wrote7 <= 1'b0; rate = RATE0; sb_video_count = 0; video_started = 1'b0; mon_i = 0; ack_seen = 1'b0;
+      fault_sb = 100000; wrote7 <= 1'b0; rate = RATE0; sb_video_count = 0; video_started = 1'b0; mon_i = 0; ack_seen = 1'b0;
       poll_cyc = (fault == 8'd14) ? 3 * CPM : 2 * CPM;
       clear_cyc = (fault == 8'd15) ? 12 * CPM : 20;
       poll_at = 0;
@@ -543,7 +544,8 @@ module frl_src #(
               if (req[li] == 4'hE) begin
                 if (fault != 8'd17 && ffe[li] < 3) ffe[li] = ffe[li] + 1;
               end else if (req[li] >= 4'd1 && req[li] <= 4'd8 && fault != 8'd16 && !(req[li] == 4'd3)) begin
-                ltp[li] = req[li]; ltp_i[li] = 0;
+                // a pattern that is already running is not restarted (the checker expects a restart only after a change)
+                if (ltp[li] != req[li]) begin ltp[li] = req[li]; ltp_i[li] = 0; end
               end
             end
             for (li = 0; li < 4; li++) begin ltp_o[4 * li +: 4] <= ltp[li]; ffe_o[2 * li +: 2] <= ffe[li]; end
@@ -584,14 +586,14 @@ module frl_src #(
             if (scdc_rdata[4] && !video_started) st <= S_PCLRS;
             else if (scdc_rdata[5]) begin
               // the sink asks for retraining: stop, clear FLT_update, LTS:3
-              phase = 3'd1; phase_o <= 3'd1; tx_valid <= 1'b0; video_on = 1'b0; st <= S_STOPCLR;
+              phase = 3'd1; phase_o <= 3'd1; tx_valid <= 1'b0; video_on = 1'b0; video_started <= 1'b0; st <= S_STOPCLR;
             end else st <= S_PWAIT;
           end
         end
         S_PCLRS: begin
           // FRL_start: active video may be sent; clear FRL_start by writing 1
           if (!busy && !ack_seen) issue(1'b1, 8'h10, 8'h10);
-          else if (ack_seen) begin video_on = 1'b1; video_started <= 1'b1; phase = 3'd3; phase_o <= 3'd3; st <= S_PWAIT; end
+          else if (ack_seen) begin video_on = 1'b1; fault_sb = sb_idx + 2 + (seed % 3); video_started <= 1'b1; phase = 3'd3; phase_o <= 3'd3; st <= S_PWAIT; end
         end
         S_STOPCLR: begin
           if (!busy && !ack_seen) issue(1'b1, 8'h10, 8'h20);

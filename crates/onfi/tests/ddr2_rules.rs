@@ -176,3 +176,42 @@ fn ddr2_rules_all_covered() {
         assert!(covered.contains(&r), "{:?} has no case", r);
     }
 }
+
+/// Maximum side of the absolute pulse widths (ONFI 5.2 Table 4-77 / 4-79, NV-DDR3 modes 20..22: tDQSH / tDQSL (abs) 0.455 .. 0.545
+/// tDSC(avg), tRP / tREH (abs) with training 0.455 .. 0.545 tRC(avg)). The legal maximum is the largest whole ps not above the limit:
+/// delta -1 and 0 are legal, delta +1 is the first violation, and exactly its own rule reports it.
+#[test]
+fn ddr3_pulse_maximum_ps_exact() {
+    let list: [(Rule, Scn, &str); 5] = [
+        (Rule::Tdqsh, prog, "tDQSH (abs)"),
+        (Rule::Tdqsl, prog, "tDQSL (abs)"),
+        (Rule::Trp, read_id, "tRP(abs) (with training)"),
+        (Rule::Trp, read_page, "tRP(abs) (with training)"),
+        (Rule::Treh, read_id, "tREH(abs) (with training)"),
+    ];
+    let mut n = 0;
+    let mut bad: Vec<String> = Vec::new();
+    for (rule, run, name) in list {
+        for mode in 20..23u32 {
+            let t = Timing::new(Iface::NvDdr3, mode);
+            assert!(t.has_max(name), "mode {mode} {name}: the table gives no maximum");
+            for (delta, want) in [(-1i64, false), (0, false), (1, true)] {
+                let mut h = setup(Iface::NvDdr3, mode);
+                h.stretch = false;
+                h.nv_clk_max = true;
+                h.k = Knobs::default().with(rule, delta);
+                run(&mut h);
+                h.settle();
+                let got = h.rules_seen();
+                let ok = if want { got == vec![rule] } else { got.is_empty() };
+                if !ok {
+                    bad.push(format!("{rule:?} mode {mode} max {} ps delta {delta}: {got:?}", t.max(name)));
+                }
+                n += 1;
+            }
+        }
+    }
+    eprintln!("ddr3 max-side pulse cases: {n}");
+    assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
+    assert_eq!(n, 45);
+}

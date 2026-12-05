@@ -56,8 +56,8 @@ rule_enum! {
         Tcr => ("ONFI-S15", "ONFI 5.2 Table 4-72/4-73 (tCR)", "RE_n falls less than tCR after CE_n fell"),
         Tcr2 => ("ONFI-S16", "ONFI 5.2 Table 4-72/4-73 (tCR2, Read ID: 150 ns)", "RE_n falls less than tCR2 after CE_n fell when CE_n had been high longer than 1 us"),
         Tdsc => ("ONFI-D1", "ONFI 5.2 Table 4-77 (tDSC(abs))", "DQS rising-to-rising period below tDSC(abs) during a data input burst"),
-        Tdqsh => ("ONFI-D2", "ONFI 5.2 Table 4-77 (tDQSH(abs))", "DQS high pulse below tDQSH(abs) during a data input burst"),
-        Tdqsl => ("ONFI-D3", "ONFI 5.2 Table 4-77 (tDQSL(abs))", "DQS low pulse below tDQSL(abs) during a data input burst"),
+        Tdqsh => ("ONFI-D2", "ONFI 5.2 Table 4-77 (tDQSH(abs))", "DQS high pulse outside tDQSH(abs) during a data input burst"),
+        Tdqsl => ("ONFI-D3", "ONFI 5.2 Table 4-77 (tDQSL(abs))", "DQS low pulse outside tDQSL(abs) during a data input burst"),
         TdsDq => ("ONFI-D4", "ONFI 5.2 Table 4-77 (tDS_relaxed / tDS)", "DQ setup before a DQS edge below tDS (data input burst)"),
         TdhDq => ("ONFI-D5", "ONFI 5.2 Table 4-77 (tDH_relaxed / tDH)", "DQ hold after a DQS edge below tDH (data input burst)"),
         Twpre => ("ONFI-D6", "ONFI 5.2 Section 4.18.4 (tWPRE); 15 ns from ONFI 4.2 Table 4-78 (absent from the 5.2 table print), defined here", "DQS write preamble (low before the first rising edge) below tWPRE"),
@@ -257,6 +257,17 @@ impl Checker {
         {
             let m = self.tim.min_fs(name).unwrap_or(0);
             self.report(rule, t, format!("{what}: {} ps < {name} min {} fs", t - s, m));
+        }
+    }
+
+    /// Maximum side of a pulse width (NV-DDR3 modes 20..22: tDQSH / tDQSL / tRP / tREH (abs) up to 0.545 of the average period).
+    pub(crate) fn chk_max(&mut self, rule: Rule, name: &str, t: Ps, since: Option<Ps>, what: &str) {
+        if let Some(s) = since
+            && t >= s
+            && self.tim.above_max(name, t - s)
+        {
+            let m = self.tim.max_fs(name).unwrap_or(0);
+            self.report(rule, t, format!("{what}: {} ps > {name} max {} fs", t - s, m));
         }
     }
 

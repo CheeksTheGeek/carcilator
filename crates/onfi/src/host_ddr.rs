@@ -41,6 +41,11 @@ impl Host {
                 per += 1;
             }
         }
+        if (has(Rule::Tdqsh) || has(Rule::Tdqsl)) && !self.nv_clk_max && tim.has_max("tDQSH (abs)") {
+            // the two abs limits of modes 20..22 add up to exactly tDSC(avg): the other pulse stays inside its maximum only when the
+            // period is the absolute minimum (tDSC(avg) + tJITper(DQS) min)
+            per = (tim.tdsc_abs_min_fs() as i128 + 999) / 1000;
+        }
         let l_h = tim.min("tDQSH (abs)") as i128;
         let l_l = tim.min("tDQSL (abs)") as i128;
         let mut hi = per / 2;
@@ -49,6 +54,21 @@ impl Host {
         }
         if has(Rule::Tdqsl) {
             hi = per - (l_l + k(Rule::Tdqsl));
+        }
+        if self.nv_clk_max && tim.has_max("tDQSH (abs)") {
+            // maximum side (NV-DDR3 modes 20..22): the knob moves one pulse around its maximum, the other stays at its minimum
+            // and the period grows to fit (tDSC has no maximum)
+            let m_h = tim.max("tDQSH (abs)") as i128;
+            let m_l = tim.max("tDQSL (abs)") as i128;
+            let c_h = (tim.min_fs("tDQSH (abs)").unwrap() as i128 + 999) / 1000;
+            let c_l = (tim.min_fs("tDQSL (abs)").unwrap() as i128 + 999) / 1000;
+            if has(Rule::Tdqsh) {
+                hi = m_h + k(Rule::Tdqsh);
+                per = per.max(hi + c_l);
+            } else if has(Rule::Tdqsl) {
+                per = per.max(c_h + m_l + k(Rule::Tdqsl));
+                hi = per - (m_l + k(Rule::Tdqsl));
+            }
         }
         // first data-latching rising edge R0: tADL after the last address cycle, tWPRE after the preamble fall
         let after_addr = self.addr_rise.map(|a| a as i128 + self.lim("tADL") + k(Rule::Tadl)).unwrap_or(0);
@@ -153,6 +173,10 @@ impl Host {
                 per += 1;
             }
         }
+        if (self.k.has(Rule::Trp) || self.k.has(Rule::Treh)) && !self.nv_clk_max && tim.has_max("tRP(abs) (with training)") {
+            // see din_burst: the period is the absolute minimum so the other pulse stays inside its maximum (modes 20..22)
+            per = (tim.trc_abs_min_fs() as i128 + 999) / 1000;
+        }
         let n_lo = ["tREH/tRP(abs) (no training)", "tRP(abs) (with training)"].into_iter().find(|s| tim.has_min(s));
         let n_hi = ["tREH/tRP(abs) (no training)", "tREH(abs) (with training)"].into_iter().find(|s| tim.has_min(s));
         let l_lo = n_lo.map(|s| tim.min(s) as i128).unwrap_or(per / 2);
@@ -163,6 +187,19 @@ impl Host {
         }
         if self.k.has(Rule::Treh) {
             lo = per - (l_hi + k(Rule::Treh));
+        }
+        let mut per = per;
+        let mut lo = lo;
+        if self.nv_clk_max && tim.has_max("tRP(abs) (with training)") {
+            // maximum side (NV-DDR3 modes 20..22): one pulse at its maximum + knob, the other at its minimum, the period fits
+            if self.k.has(Rule::Trp) {
+                lo = tim.max("tRP(abs) (with training)") as i128 + k(Rule::Trp);
+                per = per.max(lo + l_hi);
+            } else if self.k.has(Rule::Treh) {
+                let h = tim.max("tREH(abs) (with training)") as i128 + k(Rule::Treh);
+                per = per.max(h + l_lo);
+                lo = per - h;
+            }
         }
         let hi = per - lo;
         // RE_n edges: fall (preamble) at f0; data edges: rise after tRPRE (here: lo), then alternating

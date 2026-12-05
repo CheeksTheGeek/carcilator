@@ -84,6 +84,7 @@ impl Checker {
                         self.chk_min(Rule::TdsDq, n, t, self.s.dq_chg, "DQ setup before DQS fall");
                     }
                     self.chk_min(Rule::Tdqsh, "tDQSH (abs)", t, self.ddr.t_rise, "DQS high pulse");
+                    self.chk_max(Rule::Tdqsh, "tDQSH (abs)", t, self.ddr.t_rise, "DQS high pulse");
                     self.note_cycle(t, crate::checker::Cyc::Din, p.dq);
                 }
                 self.ddr.t_fall = Some(t);
@@ -99,6 +100,7 @@ impl Checker {
                     }
                     2 => {
                         self.chk_min(Rule::Tdqsl, "tDQSL (abs)", t, self.ddr.t_fall, "DQS low pulse");
+                        self.chk_max(Rule::Tdqsl, "tDQSL (abs)", t, self.ddr.t_fall, "DQS low pulse");
                         let lim = self.tim.tdsc_abs_min_fs();
                         self.chk_min_v(Rule::Tdsc, "tDSC(abs)", lim, t, self.ddr.t_rise, "DQS period");
                     }
@@ -145,15 +147,23 @@ impl Checker {
                 let lim = self.tim.trc_abs_min_fs();
                 let trp = ["tREH/tRP(abs) (no training)", "tRP(abs) (with training)"].into_iter().find(|n| self.tim.has_min(n));
                 let treh = ["tREH/tRP(abs) (no training)", "tREH(abs) (with training)"].into_iter().find(|n| self.tim.has_min(n));
+                // the first low pulse of a burst is the read preamble: only pulses between two data edges have a maximum
+                let between = self.ddr.re_data;
                 if p.re_n {
                     if let Some(n) = trp {
                         self.chk_min(Rule::Trp, n, t, self.s.re_fall, "RE_n low pulse");
+                        if between {
+                            self.chk_max(Rule::Trp, n, t, self.s.re_fall, "RE_n low pulse");
+                        }
                     }
                     self.chk_min_v(Rule::Trc, "tRC(abs)", lim, t, self.s.re_rise, "RE_n period (rise to rise)");
                     self.s.re_rise = Some(t);
                 } else {
                     if let Some(n) = treh {
                         self.chk_min(Rule::Treh, n, t, self.s.re_rise, "RE_n high pulse");
+                        if between {
+                            self.chk_max(Rule::Treh, n, t, self.s.re_rise, "RE_n high pulse");
+                        }
                     }
                     self.chk_min_v(Rule::Trc, "tRC(abs)", lim, t, self.s.re_fall, "RE_n period (fall to fall)");
                     self.s.re_fall = Some(t);

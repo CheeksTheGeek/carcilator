@@ -37,16 +37,16 @@ Link checker `hdmi::link20::Link20` (rules of `hdmi::rules20::ScrRule`): scrambl
 | HDMI2-S1 | AccessWithoutScdc | 2.0 | 10.4, 10.4.3 | a Source accesses the SCDC only when the sink's HF-VSDB has SCDC_Present set; a sink without SCDC does not acknowledge 0xA8 / 0xA9 | all |
 | HDMI2-S2 | SinkVersion | 2.0 | 10.4.1.2, Table 10-16 | Sink_Version (offset 0x01) reads 1 | all |
 | HDMI2-S3 | SourceVersionValue | 2.0 | 10.4.1.2 | a Source that writes Source_Version (offset 0x02) writes 1 | all |
-| HDMI2-S4 | ReservedRead | 2.0 | 10.4.1.1, Table 10-15 | every reserved offset reads 0x00 | all |
+| HDMI2-S4 | ReservedRead | 2.0 | 10.4.1.1, Table 10-15 | every reserved offset reads 0x00 | 2.0: offsets 0x01, 0x02, 0x10, 0x20, 0x21, 0x30, 0x40, 0x50 .. 0x56, 0xC0, 0xD0 .. 0xFF are defined; every other offset reads 0 (H20 Table 10-15); 2.1: also defined: 0x11, 0x31, 0x35, 0x41, 0x42 and 0x57 .. 0x5A (Table 10-15) |
 | HDMI2-S5 | VersionReset | 2.0 | 10.4.1.2 | Source_Version reads 0 after Hot Plug Detect was low for 100 ms or more | all |
-| HDMI2-S6 | FlagClear | 2.0 | 10.4.1.3 | writing 1 to a bit of the Update Flags clears it (unless the sink raised it again) | all |
-| HDMI2-S7 | PollingRate | 2.0 | 10.4.1.3.1 | without Read Request the Source reads the Update Flags at least once per 250 ms while video is active | all |
+| HDMI2-S6 | FlagClear | 2.0 | 10.4.1.3 | writing 1 to a bit of the Update Flags clears it (unless the sink raised it again) | 2.0: the Update Flags are Status_Update, CED_Update and RR_Test (offset 0x10); a 1 written to a flag clears it (H20 10.4.1.3); 2.1: adds Source_Test_Update, FRL_start, FLT_update and RSED_Update; all flags clear on a written 1 (10.4.1.3) |
+| HDMI2-S7 | PollingRate | 2.0 | 10.4.1.3.1 | without Read Request the Source reads the Update Flags at least once per 250 ms while video is active | 2.0: polling: at least once per 250 ms when video is active (H20 10.4.1.3.1); 2.1: or when the Source intends to start FRL |
 | HDMI2-S8 | FlagsWriteBack | 2.0 | 10.4.1.3 | a Source that read a set Update Flag clears it by writing back the value read before it reads the flags again | all |
 | HDMI2-S9 | ResetOnHpd | 2.0 | 10.4.1.2 .. 10.4.1.9 | TMDS_Configuration, Update Flags and the other registers of 10.4.1.3 .. 10.4.1.9 read 0 after Hot Plug Detect was low for 100 ms or more | all |
 | HDMI2-S10 | ResetOn5v | 2.0 | 10.4.1.3 .. 10.4.1.9, 10.4.4 | the same registers (and RR_Enable) read 0 after the +5 V power was lost | all |
-| HDMI2-S11 | CedChecksum | 2.0 | 10.4.1.8 | the one-byte sum of registers 0x50..0x56 (0x50..0x58 in 4-lane FRL) is zero | all |
+| HDMI2-S11 | CedChecksum | 2.0 | 10.4.1.8 | the one-byte sum of registers 0x50..0x56 (0x50..0x58 in 4-lane FRL) is zero | 2.0: the one-byte sum of the 7 CED registers 0x50..0x56 is zero (H20 10.4.1.8); 2.1: in 4-lane FRL mode the sum of the 9 registers 0x50..0x58 is zero (the Reed-Solomon counter registers follow) |
 | HDMI2-S12 | CedClearOnRead | 2.0 | 10.4.1.8 | the Character Error Detection counters are cleared by a read | all |
-| HDMI2-S13 | CedUpdate | 2.0 | 10.4.1.8 | CED_Update is set when a counter increments by more than 4 in one second or reaches its maximum | all |
+| HDMI2-S13 | CedUpdate | 2.0 | 10.4.1.8 | CED_Update is set when a counter increments by more than 4 in one second or reaches its maximum | 2.0: CED_Update is set when any channel error counter increments by more than 4 in one second or reaches its maximum (H20 10.4.1.8); 2.1: lanes (FRL) as well as channels; the Reed-Solomon corrections counter raises RSED_Update on the same rule |
 | HDMI2-S14 | StatusUpdate | 2.0 | 10.4.1.3 | Status_Update is set when offset 0x40 changes | all |
 | HDMI2-S15 | RrEnableWithoutCapable | 2.0 | 10.4.4, 10.4.1.6 | a Source sets RR_Enable only when the HF-VSDB has RR_Capable set | all |
 | HDMI2-S16 | TestOnlyBit | 2.0 | 10.4.1.6 | a Source that is not test equipment does not set FLT_no_retrain | all |
@@ -88,5 +88,5 @@ Link checker `hdmi::link20::Link20` (rules of `hdmi::rules20::ScrRule`): scrambl
 | HDMI2-E1 | Framing | 2.0 | 10.3.2, Table 10-6 | an HF-VSDB has tag 3, a length of 7..=31 and the IEEE OUI C4-5D-D8 (bytes D8 5D C4) | all |
 | HDMI2-E2 | Version | 2.0 | 10.3.2, Table 10-6 | the HF-VSDB Version byte is 1 | all |
 | HDMI2-E3 | ScdcDependent | 2.0 | 10.3.2 (RR_Capable, LTE_340Mcsc_scramble) | RR_Capable and LTE_340Mcsc_scramble are 0 when SCDC_Present is 0 | all |
-| HDMI2-E4 | RateConsistency | 2.0 | 10.3.2 (Max_TMDS_Character_Rate, Max_FRL_Rate), 6.1.1 | a non-zero Max_TMDS_Character_Rate needs SCDC_Present (scrambling control is SCDC, 6.1.3.1); Max_FRL_Rate 1 needs Max_TMDS_Character_Rate >= 60, 2 or more needs 120 | all |
+| HDMI2-E4 | RateConsistency | 2.0 | 10.3.2 (Max_TMDS_Character_Rate, Max_FRL_Rate), 6.1.1 | a non-zero Max_TMDS_Character_Rate needs SCDC_Present (scrambling control is SCDC, 6.1.3.1); Max_FRL_Rate 1 needs Max_TMDS_Character_Rate >= 60, 2 or more needs 120 | 2.0: a non-zero Max_TMDS_Character_Rate needs SCDC_Present (H20 10.3.2); 2.1: Max_FRL_Rate 1 needs Max_TMDS_Character_Rate >= 60, 2 or more needs 120 (10.3.2) |
 | HDMI2-E5 | Table105 | 2.0 | 7.1 (Deep Color 4:2:0 only above 590 MHz pixel clock, so above 340 Mcsc), 10.3.2; defined here | the Deep Color 4:2:0 bits (DC_30bit_420, DC_36bit_420, DC_48bit_420) need a non-zero Max_TMDS_Character_Rate or Max_FRL_Rate | all |

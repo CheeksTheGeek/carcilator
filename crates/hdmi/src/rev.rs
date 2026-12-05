@@ -77,6 +77,36 @@ pub const HISTORY: &[History] = &[
         base: "an E-DDC segment pointer write is followed by a repeated START to 0xA0 (8.4.2)",
         changes: &[(Rev::V20, "the DDC bus also carries SCDC at 0xA8 / 0xA9; a Read Request START by the sink may precede any transaction (H20 10.4.4)")],
     },
+    History {
+        id: "HDMI2-S6",
+        base: "the Update Flags are Status_Update, CED_Update and RR_Test (offset 0x10); a 1 written to a flag clears it (H20 10.4.1.3)",
+        changes: &[(Rev::V21, "adds Source_Test_Update, FRL_start, FLT_update and RSED_Update; all flags clear on a written 1 (10.4.1.3)")],
+    },
+    History {
+        id: "HDMI2-S4",
+        base: "offsets 0x01, 0x02, 0x10, 0x20, 0x21, 0x30, 0x40, 0x50 .. 0x56, 0xC0, 0xD0 .. 0xFF are defined; every other offset reads 0 (H20 Table 10-15)",
+        changes: &[(Rev::V21, "also defined: 0x11, 0x31, 0x35, 0x41, 0x42 and 0x57 .. 0x5A (Table 10-15)")],
+    },
+    History {
+        id: "HDMI2-S7",
+        base: "polling: at least once per 250 ms when video is active (H20 10.4.1.3.1)",
+        changes: &[(Rev::V21, "or when the Source intends to start FRL")],
+    },
+    History {
+        id: "HDMI2-S11",
+        base: "the one-byte sum of the 7 CED registers 0x50..0x56 is zero (H20 10.4.1.8)",
+        changes: &[(Rev::V21, "in 4-lane FRL mode the sum of the 9 registers 0x50..0x58 is zero (the Reed-Solomon counter registers follow)")],
+    },
+    History {
+        id: "HDMI2-S13",
+        base: "CED_Update is set when any channel error counter increments by more than 4 in one second or reaches its maximum (H20 10.4.1.8)",
+        changes: &[(Rev::V21, "lanes (FRL) as well as channels; the Reed-Solomon corrections counter raises RSED_Update on the same rule")],
+    },
+    History {
+        id: "HDMI2-E4",
+        base: "a non-zero Max_TMDS_Character_Rate needs SCDC_Present (H20 10.3.2)",
+        changes: &[(Rev::V21, "Max_FRL_Rate 1 needs Max_TMDS_Character_Rate >= 60, 2 or more needs 120 (10.3.2)")],
+    },
 ];
 
 /// The `vers` text of a rule: `all` when no revision changed it.
@@ -84,7 +114,7 @@ pub fn vers(id: &str) -> String {
     match HISTORY.iter().find(|h| h.id == id) {
         None => "all".to_string(),
         Some(h) => {
-            let mut s = format!("1.4: {}", h.base);
+            let mut s = format!("{}: {}", since(h.id).name(), h.base);
             for (r, c) in h.changes {
                 s.push_str(&format!("; {}: {c}", r.name()));
             }
@@ -120,7 +150,7 @@ mod tests {
                 assert!(*r > prev || prev == Rev::V14 && *r > Rev::V14, "{}: revisions out of order", h.id);
                 prev = *r;
             }
-            assert!(vers(h.id).starts_with("1.4: "));
+            assert!(vers(h.id).starts_with(&format!("{}: ", since(h.id).name())));
         }
         assert_eq!(vers("HDMI-C1"), "all");
     }

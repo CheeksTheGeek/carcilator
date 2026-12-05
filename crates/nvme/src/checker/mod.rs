@@ -10,6 +10,7 @@
 //!
 //! Numeric limits are written through [`lim`], which the mutation run (`NVME_MUTATE`, feature `mutation`) can shift.
 
+mod ident;
 pub mod rules;
 
 use crate::cmd::*;
@@ -138,6 +139,28 @@ impl Rule {
             M::IndependentRejected | M::ChangedNsRejected => Rule::StatusForInvalid,
             M::LogSupportMissing | M::CmdEffectsMissing | M::FeatEffectsMissing | M::CmdEffectsDirty => Rule::SupportedLists,
             M::CrtoZero => Rule::CrtoDefined,
+            M::SerialNotAscii => Rule::IdentifyStrings,
+            M::FirmwareRevisionMismatch => Rule::FirmwareRevisionMatch,
+            M::IdentifyVersionDiffers => Rule::IdentifyVersion,
+            M::OuiZero => Rule::IeeeOui,
+            M::CntlidReserved => Rule::ControllerIdRange,
+            M::CntlidNotListed => Rule::ControllerLists,
+            M::Rtd3eExceeded => Rule::Rtd3Entry,
+            M::Rtd3rExceeded => Rule::Rtd3Resume,
+            M::OaesReserved | M::OaesNsanClear => Rule::OaesDefined,
+            M::EventBeforeEnable => Rule::OptionalEventEnabled,
+            M::CtrattReserved => Rule::CtrattDefined,
+            M::RpmbBpwpsUnspecified => Rule::RpmbBpWriteProtection,
+            M::LpaMlpsClear => Rule::LogPageAttributes,
+            M::FrmwNoSlots => Rule::FirmwareSlots,
+            M::CctempBelowWctemp => Rule::CompositeTemperature,
+            M::AerlLow => Rule::RecommendedLimits,
+            M::PsdRelativeOutOfRange => Rule::PowerStateDescriptor,
+            M::NqnNotTerminated => Rule::SubsystemNqn,
+            M::VwcFlushBehaviorWrong => Rule::VolatileWriteCache,
+            M::FnaBroadcastWrong => Rule::FormatAttributes,
+            M::AvsccReserved => Rule::IdentifyReserved,
+            M::OacsFormatClear => Rule::OacsFormat,
         })
     }
 }
@@ -229,7 +252,10 @@ struct Cmd {
 
 #[derive(Clone, Debug)]
 enum Pending {
-    Identify { cns: u8 },
+    /// Identify of `cns`, with the CNTID of the command (Controller Lists).
+    Identify { cns: u8, cntid: u16 },
+    /// The Firmware Slot Information log page.
+    FwSlot,
     ReadData { exp: Vec<u8>, segs: Vec<Seg>, done: u64 },
     Smart { hrc: u64, hwc: u64 },
     /// A log page whose entries list what the controller supports (00h, 05h, 12h).
@@ -261,6 +287,8 @@ pub struct Checker {
     pub vectors: u16,
     pub msix: bool,
     shadow: Mem,
+    /// The Identify Controller fields and the behaviour they have to match (`ident.rs`).
+    idn: ident::Ident,
     // registers
     cap_lo: Option<u32>,
     cap: Option<Cap>,
@@ -373,6 +401,7 @@ impl Checker {
             vectors: 4,
             msix: true,
             shadow: Mem::new(),
+            idn: ident::Ident::default(),
             cap_lo: None,
             cap: None,
             cc: 0,
@@ -568,6 +597,7 @@ impl Checker {
                 }
             }
             VS => {
+                self.ident_vs(v);
                 let ok = [0x0001_0000u32, 0x0001_0100, 0x0001_0200, 0x0001_0201, 0x0001_0300, 0x0001_0400, 0x0002_0000, 0x0002_0100, 0x0002_0200, 0x0002_0300, 0x0002_0400];
                 if !ok.contains(&v) {
                     self.v(Rule::VersionDefined, format!("VS {v:#x}"));
@@ -576,6 +606,7 @@ impl Checker {
             CSTS => {
                 let rdy = v & csts::RDY != 0;
                 self.rdy = rdy;
+                self.ident_csts(v);
                 let w = self.window() as i64;
                 let slack = lim("rdy_slack", 64);
                 if let Some(t0) = self.en_wait {
@@ -583,6 +614,7 @@ impl Checker {
                         self.en_wait = None;
                     } else if self.now as i64 - t0 as i64 > w + slack {
                         self.en_wait = None;
+                        self.ident_rdy_window();
                         self.v(Rule::RdyWithinTo, format!("CSTS.RDY still 0 {} clocks after CC.EN was set (window {w})", self.now - t0));
                     }
                 }
@@ -599,6 +631,7 @@ impl Checker {
                         self.shn_wait = None;
                     } else if self.now as i64 - t0 as i64 > w + slack {
                         self.shn_wait = None;
+                        self.ident_shst_window();
                         self.v(Rule::ShutdownWithinTo, format!("CSTS.SHST {} {} clocks after CC.SHN was written (window {w})", csts::shst(v), self.now - t0));
                     }
                 }
@@ -719,6 +752,7 @@ impl Checker {
                 }
             }
             self.en_wait = Some(self.now);
+            self.ident_enable();
             self.dis_wait = None;
             self.shn_seen = false;
             self.shn_wait = None;
@@ -747,6 +781,7 @@ impl Checker {
             }
             self.shn_seen = true;
             self.shn_wait = Some(self.now);
+            self.ident_shn(cc::shn(v));
         }
         if cc::shn(v) == 0 {
             self.shn_seen = false;
@@ -763,6 +798,7 @@ impl Checker {
         self.aers = 0;
         self.coal = 0;
         self.cq_seen_at.clear();
+        self.ident_reset();
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------
@@ -915,9 +951,15 @@ impl Checker {
             let (pa, p) = self.pending[i].clone();
             let mut remove = false;
             match p {
-                Pending::Identify { cns } => {
+                Pending::Identify { cns, cntid } => {
                     if addr == pa && data.len() >= 4096 {
-                        self.parse_identify(cns, data);
+                        self.parse_identify(cns, cntid, data);
+                        remove = true;
+                    }
+                }
+                Pending::FwSlot => {
+                    if addr == pa && data.len() >= 512 {
+                        self.check_fw_slot(data);
                         remove = true;
                     }
                 }
@@ -972,8 +1014,9 @@ impl Checker {
         }
     }
 
-    fn parse_identify(&mut self, cns: u8, d: &[u8]) {
+    fn parse_identify(&mut self, cns: u8, cntid: u16, d: &[u8]) {
         match cns {
+            0x12 | 0x13 => self.check_controller_list(cns, cntid, d),
             1 => {
                 let mdts = d[77];
                 let min_page = 4096u64 << self.cap.map_or(0, |c| c.mpsmin);
@@ -990,6 +1033,7 @@ impl Checker {
                 if d[111] == 0 {
                     self.v(Rule::CntrlType, "CNTRLTYPE 0h: the controller type is not reported".into());
                 }
+                self.check_identify_controller(d);
             }
             8 => {
                 // NSFEAT bits 7:6 and 2:0, NMIC bits 7:2 are reserved
@@ -1396,11 +1440,15 @@ impl Checker {
         let st = e.status();
         let s = cmd.sqe;
         let ok = st == Status::SUCCESS;
+        self.ident_admin(&s, st, cmd.invalid || checked);
         match s.opc {
             aop::ASYNC_EVENT => {
                 self.aers = self.aers.saturating_sub(1);
                 if ok && (e.dw0 & 7) == 5 {
                     self.v(Rule::AerEventType, format!("Asynchronous Event Type {} in dword 0 {:#x}", e.dw0 & 7, e.dw0));
+                }
+                if ok {
+                    self.ident_event(e.dw0);
                 }
                 if st == Status::AER_LIMIT {
                     self.aers = self.aers.saturating_sub(0);
@@ -1408,10 +1456,14 @@ impl Checker {
                 return;
             }
             aop::IDENTIFY if ok => {
-                self.pending.push((s.prp1, Pending::Identify { cns: s.cdw10 as u8 }));
+                self.pending.push((s.prp1, Pending::Identify { cns: s.cdw10 as u8, cntid: (s.cdw10 >> 16) as u16 }));
             }
             aop::GET_LOG_PAGE if ok && matches!(s.cdw10 as u8, lid::SUPPORTED | lid::CMD_EFFECTS | lid::FEAT_EFFECTS) && s.cdw10 >> 16 >= 1023 && s.cdw12 == 0 => {
                 self.pending.push((s.prp1, Pending::Lists { lid: s.cdw10 as u8 }));
+                self.ident_log_served(s.cdw10 as u8);
+            }
+            aop::GET_LOG_PAGE if ok && s.cdw10 as u8 == lid::FW_SLOT && s.cdw10 >> 16 >= 127 && s.cdw12 == 0 => {
+                self.pending.push((s.prp1, Pending::FwSlot));
             }
             aop::GET_LOG_PAGE if ok && s.cdw10 as u8 == lid::SMART => {
                 self.pending.push((s.prp1, Pending::Smart { hrc: self.reads_ok, hwc: self.writes_ok }));
@@ -1448,7 +1500,7 @@ impl Checker {
             }
             _ => {}
         }
-        if !ok && !cmd.invalid && !checked && !matches!(s.opc, aop::CREATE_IOCQ | aop::CREATE_IOSQ) {
+        if !ok && !cmd.invalid && !checked && !matches!(s.opc, aop::CREATE_IOCQ | aop::CREATE_IOSQ) && !Checker::ident_admin_rejection(&s, st) {
             self.v(Rule::StatusForInvalid, format!("valid command {:#x} (opcode {:#x}) completed with {:?}", e.cid, s.opc, st));
         }
     }
@@ -1459,6 +1511,13 @@ impl Checker {
         let ok = st == Status::SUCCESS;
         let lbs = 1u64 << self.lbads;
         match s.opc {
+            nop::FLUSH => {
+                self.ident_flush(&s, st, cmd.invalid || checked);
+                if s.nsid == 0xffff_ffff && st == Status::INVALID_NS_OR_FORMAT && !cmd.invalid && !checked {
+                    // a controller that does not support Flush with NSID FFFFFFFFh may reject it (VWC.FB = 10b, NVME-V43)
+                    return;
+                }
+            }
             nop::READ => {
                 if ok {
                     self.reads_ok += 1;

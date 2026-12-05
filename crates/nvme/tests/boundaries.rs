@@ -26,6 +26,46 @@ struct H {
     dstrd: u8,
 }
 
+/// An Identify Controller data structure every rule accepts (the values of docs/ref/nvme/audit-2x.md, written down here independently
+/// of the model): the tests below change one field at a time.
+fn good_identify() -> Vec<u8> {
+    let mut d = vec![0u8; 4096];
+    d[0..4].copy_from_slice(&[0x1d, 0x1d, 0x1d, 0x1d]);
+    d[4..24].copy_from_slice(b"CARC0001            ");
+    d[24..64].copy_from_slice(b"Carcilator NVMe model                   ");
+    d[64..72].copy_from_slice(b"1.0     ");
+    d[72] = 6;
+    d[73..76].copy_from_slice(&[0x5e, 0xa3, 0xc4]);
+    d[77] = 3;
+    d[78..80].copy_from_slice(&1u16.to_le_bytes());
+    d[80..84].copy_from_slice(&0x0002_0100u32.to_le_bytes());
+    d[84..88].copy_from_slice(&2u32.to_le_bytes());
+    d[88..92].copy_from_slice(&2u32.to_le_bytes());
+    d[92..96].copy_from_slice(&0x100u32.to_le_bytes());
+    d[102] = 1;
+    d[111] = 1;
+    d[256] = 2;
+    d[258] = 3;
+    d[259] = 3;
+    d[260] = 2;
+    d[261] = 0x26;
+    d[262] = 63;
+    d[266..268].copy_from_slice(&0x0157u16.to_le_bytes());
+    d[268..270].copy_from_slice(&0x0166u16.to_le_bytes());
+    d[512] = 0x66;
+    d[513] = 0x44;
+    d[516] = 2;
+    d[520] = 0x0d;
+    d[525] = 0x07;
+    d[536..540].copy_from_slice(&0x0005_0002u32.to_le_bytes());
+    let nqn = b"nqn.2026-12.io.carc:nvme-model";
+    d[768..768 + nqn.len()].copy_from_slice(nqn);
+    d[2048..2050].copy_from_slice(&900u16.to_le_bytes());
+    d[2052] = 1;
+    d[2056] = 1;
+    d
+}
+
 fn cap(mqes: u16, mpsmin: u8, mpsmax: u8) -> Cap {
     Cap { mqes, cqr: true, ams: 0, to: 1, dstrd: 1, nssrs: false, css: 1, mpsmin, mpsmax, cmbs: false, pmrs: false, crms: 1 }
 }
@@ -97,13 +137,9 @@ impl H {
     }
 
     fn identify_ctrl(&mut self, mdts: u8, aerl: u8, oncs: u16) {
-        let mut d = vec![0u8; 4096];
+        let mut d = good_identify();
         d[77] = mdts;
-        d[111] = 1;
         d[259] = aerl;
-        d[512] = 0x66;
-        d[513] = 0x44;
-        d[516] = 2;
         d[520..522].copy_from_slice(&oncs.to_le_bytes());
         self.identify(1, 0, &d);
     }
@@ -794,4 +830,719 @@ fn a_message_that_arrives_masked_after_the_completion_was_seen_is_only_nvme_i6()
     h.c.tick();
     let got: Vec<&str> = h.rules().into_iter().filter(|r| r.starts_with("NVME-I6") || r.starts_with("NVME-I7") || r.starts_with("NVME-I8")).collect();
     assert_eq!(got, vec!["NVME-I6"]);
+}
+
+// ---- mandatory Identify Controller fields (NVME-V25 .. V46) ----------------------------------------------------------------
+
+/// The rules raised when Identify Controller returns `good_identify()` changed by `f`.
+fn ident_rules(f: impl FnOnce(&mut Vec<u8>)) -> Vec<&'static str> {
+    let mut h = H::new();
+    let mut d = good_identify();
+    f(&mut d);
+    h.identify(1, 0, &d);
+    h.rules()
+}
+
+/// The same for a controller that reports the version `vs` (VS and VER).
+fn ident_rules_vs(vs: u32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<&'static str> {
+    let mut h = H::new();
+    h.c.rd(VS, vs);
+    let mut d = good_identify();
+    d[80..84].copy_from_slice(&vs.to_le_bytes());
+    f(&mut d);
+    h.identify(1, 0, &d);
+    h.rules()
+}
+
+fn expect(bad: bool, id: &'static str) -> Vec<&'static str> {
+    if bad { vec![id] } else { vec![] }
+}
+
+fn set_bit(d: &mut [u8], base: usize, bit: usize) {
+    d[base + bit / 8] |= 1 << (bit % 8);
+}
+
+/// An Admin command completed with `st` (and the Completion Queue Head doorbell written).
+fn admin_st(h: &mut H, s: Sqe, st: Status) -> u16 {
+    let cid = h.submit(s);
+    h.complete(cid, st, 0);
+    h.c.wr(cq_head_db(0, h.dstrd), h.cq_seen as u32);
+    cid
+}
+
+/// An I/O command of queue 1 completed with `st`.
+fn io_st(h: &mut H, s: Sqe, st: Status) {
+    h.io(s);
+    let cid = h.cid - 1;
+    let e = Cqe { dw0: 0, dw1: 0, sqhd: h.io_tail, sqid: 1, cid, phase: h.io_phase, status: Some(st) };
+    h.c.mem_rd(IOCQ_B + h.io_seen as u64 * 16, &e.to_bytes());
+    h.io_seen = (h.io_seen + 1) % 16;
+    if h.io_seen == 0 {
+        h.io_phase = !h.io_phase;
+    }
+}
+
+/// A controller with the Identify data `d` read and one I/O queue pair; the Identify reports stay.
+fn io_h(d: &[u8]) -> H {
+    let mut h = H::new();
+    h.identify(1, 0, d);
+    h.identify_ns(2048, 9);
+    h.num_queues(4);
+    h.create_cq(1, 15, 1, true);
+    h.create_sq(1, 1, 15);
+    h
+}
+
+#[test]
+fn a_valid_identify_controller_raises_nothing() {
+    assert_eq!(ident_rules(|_| {}), Vec::<&str>::new());
+}
+
+#[test]
+fn identify_strings_hold_only_ascii_20h_to_7eh() {
+    // NVME-V25: the first and last byte of SN, MN and FR; 1Fh and 7Fh are one beyond the limits
+    for (b, bad) in [(0x1fu8, true), (0x20, false), (0x41, false), (0x7e, false), (0x7f, true), (0x00, true), (0xc3, true)] {
+        for at in [4usize, 23, 24, 63, 64, 71] {
+            assert_eq!(ident_rules(|d| d[at] = b), expect(bad, "NVME-V25"), "byte {at} = {b:#x}");
+        }
+    }
+    for (lo, hi) in [(4usize, 24usize), (24, 64), (64, 72)] {
+        assert_eq!(ident_rules(|d| d[lo..hi].fill(b' ')), vec!["NVME-V25"], "all spaces {lo}..{hi}");
+    }
+}
+
+#[test]
+fn identify_version_is_vs_and_nonzero() {
+    for (ver, bad) in [(0x0002_0100u32, false), (0x0002_0101, true), (0x0002_00ff, true), (0x0001_0400, true), (0, true)] {
+        assert_eq!(ident_rules(|d| d[80..84].copy_from_slice(&ver.to_le_bytes())), expect(bad, "NVME-V27"), "VER {ver:#x}");
+    }
+}
+
+#[test]
+fn the_ieee_oui_is_nonzero() {
+    assert_eq!(ident_rules(|d| d[73..76].fill(0)), vec!["NVME-V28"]);
+    for at in 73..76 {
+        assert_eq!(ident_rules(|d| {
+            d[73..76].fill(0);
+            d[at] = 1;
+        }), Vec::<&str>::new(), "only byte {at}");
+    }
+}
+
+#[test]
+fn the_controller_id_is_below_fff0h() {
+    for (id, bad) in [(0u16, false), (1, false), (0xffef, false), (0xfff0, true), (0xfffd, true), (0xffff, true)] {
+        let mut h = H::new();
+        let mut d = good_identify();
+        d[78..80].copy_from_slice(&id.to_le_bytes());
+        h.identify(1, 0, &d);
+        assert_eq!(h.rules(), expect(bad, "NVME-V29"), "CNTLID {id:#x}");
+    }
+}
+
+/// Identify with a CNTID in CDW10 and a Controller List of CNS `cns` as data.
+fn controller_list(cns: u8, cntid: u16, ids: &[u16], count: Option<u16>) -> Vec<&'static str> {
+    let mut h = H::new();
+    h.identify(1, 0, &good_identify());
+    let mut raw = vec![0u8; 4096];
+    raw[0..2].copy_from_slice(&count.unwrap_or(ids.len() as u16).to_le_bytes());
+    for (k, i) in ids.iter().enumerate() {
+        raw[2 + 2 * k..4 + 2 * k].copy_from_slice(&i.to_le_bytes());
+    }
+    let mut s = Sqe::new(aop::IDENTIFY, 0, 1);
+    s.cdw10 = cns as u32 | (cntid as u32) << 16;
+    s.prp1 = BUF;
+    h.admin_ok(s, 0);
+    h.c.mem_rd(BUF, &raw);
+    h.rules()
+}
+
+#[test]
+fn controller_lists_name_the_controller_at_or_above_the_cntid() {
+    for cns in [0x12u8, 0x13] {
+        // CNTLID is 1: listed for CNTID 0 and 1, absent for CNTID 2
+        assert_eq!(controller_list(cns, 0, &[1], None), Vec::<&str>::new(), "cns {cns:#x}");
+        assert_eq!(controller_list(cns, 1, &[1], None), Vec::<&str>::new());
+        assert_eq!(controller_list(cns, 2, &[], None), Vec::<&str>::new());
+        assert_eq!(controller_list(cns, 2, &[1], None), vec!["NVME-V30"], "named below the CNTID");
+        assert_eq!(controller_list(cns, 0, &[], None), vec!["NVME-V30"], "missing");
+        assert_eq!(controller_list(cns, 0, &[0], None), vec!["NVME-V30"], "another identifier");
+        assert_eq!(controller_list(cns, 0, &[1, 5], None), Vec::<&str>::new(), "ascending");
+        assert_eq!(controller_list(cns, 0, &[1, 5, 9], None), Vec::<&str>::new());
+        assert_eq!(controller_list(cns, 0, &[5, 1], None), vec!["NVME-V30"], "descending");
+        assert_eq!(controller_list(cns, 0, &[1, 1], None), vec!["NVME-V30"], "repeated");
+    }
+    // at most 2,047 identifiers: the longest list is legal, one more is not
+    let ids: Vec<u16> = (1..=2047).collect();
+    assert_eq!(controller_list(0x13, 0, &ids, None), Vec::<&str>::new());
+    assert_eq!(controller_list(0x13, 0, &ids, Some(2048)), vec!["NVME-V30"]);
+}
+
+#[test]
+fn oaes_reserved_bits_are_zero() {
+    // bits 30:28, 26:23, 18, 10 and 7:0 are reserved; every other bit is defined
+    let reserved = [28usize, 29, 30, 23, 24, 25, 26, 18, 10, 0, 1, 2, 3, 4, 5, 6, 7];
+    for bit in 0..32usize {
+        assert_eq!(ident_rules(|d| d[92..96].copy_from_slice(&(0x100u32 | 1 << bit).to_le_bytes())), expect(reserved.contains(&bit), "NVME-V33"), "OAES bit {bit}");
+    }
+}
+
+#[test]
+fn ctratt_has_no_reserved_bits_and_consistent_attributes() {
+    // (CTRATT, OACS, bad)
+    let cases: Vec<(u32, u16, bool)> = vec![
+        (0, 2, false),
+        (1 << 25, 2, true),
+        (1 << 31, 2, true),
+        (1 << 24, 2, false),
+        (1 << 23, 2, false),
+        (2 << 23, 2, false),
+        (3 << 23, 2, true),
+        (1 << 19, 2, false),
+        (1 << 11, 2, false),
+        (1 << 19 | 1 << 11, 2, true),
+        (1 << 7, 0x0a, false),
+        (1 << 7, 0x02, true),
+        (0x1ff, 0x0a, false),
+    ];
+    for (c, oacs, bad) in cases {
+        let r = ident_rules(|d| {
+            d[96..100].copy_from_slice(&c.to_le_bytes());
+            d[256..258].copy_from_slice(&oacs.to_le_bytes());
+        });
+        assert_eq!(r, expect(bad, "NVME-V35"), "CTRATT {c:#x} OACS {oacs:#x}");
+    }
+}
+
+#[test]
+fn rpmbbpwps_is_specified_from_revision_2_1() {
+    // VS 2.0.255 is below 2.1.0: 00b is legal; from 2.1.0 only 01b and 10b are; 11b is reserved
+    for (vs, rp, bad) in [(0x0002_00ffu32, 0u8, false), (0x0002_0100, 0, true), (0x0002_0100, 1, false), (0x0002_0100, 2, false), (0x0002_0100, 3, true), (0x0002_00ff, 3, true), (0x0001_0400, 0, false)] {
+        let r = ident_rules_vs(vs, |d| d[102] = rp);
+        assert_eq!(r.contains(&"NVME-V36"), bad, "VS {vs:#x} RPMBBPWPS {rp}");
+    }
+}
+
+fn full_list(lid: u8) -> Vec<u8> {
+    match lid {
+        0x00 => lists(&[0usize, 1, 2, 3, 5, 0x12], 512),
+        0x05 => lists(&[0usize, 1, 2, 4, 5, 6, 8, 9, 0xa, 0xc, 256, 257, 258], 512),
+        _ => lists(&[1usize, 2, 4, 7, 8, 9, 0xb], 512),
+    }
+}
+
+/// The rules after Identify with LPA `lpa` and the log pages `logs` returned.
+fn lpa_rules(lpa: u8, logs: &[u8]) -> Vec<&'static str> {
+    let mut h = H::new();
+    let mut d = good_identify();
+    d[261] = lpa;
+    h.identify(1, 0, &d);
+    for &l in logs {
+        get_log(&mut h, l, &full_list(l));
+    }
+    h.rules()
+}
+
+#[test]
+fn log_page_attributes() {
+    // bit 7 reserved; MLPS (5) needs CSES (1)
+    for (lpa, bad) in [(0x26u8, false), (0xa6, true), (0x20, true), (0x24, true), (0x06, false), (0x02, false), (0x04, false), (0x00, false), (0x62, false)] {
+        assert_eq!(lpa_rules(lpa, &[]), expect(bad, "NVME-V37"), "LPA {lpa:#x}");
+    }
+    // a controller that returned the three log pages reports MLPS and CSES; one that returned only 05h reports CSES
+    assert_eq!(lpa_rules(0x26, &[0x00, 0x05, 0x12]), Vec::<&str>::new());
+    assert_eq!(lpa_rules(0x06, &[0x00, 0x05, 0x12]), vec!["NVME-V37"], "no MLPS");
+    assert_eq!(lpa_rules(0x02, &[0x00, 0x05, 0x12]), vec!["NVME-V37"], "no MLPS (CSES only)");
+    assert_eq!(lpa_rules(0x04, &[0x00, 0x05, 0x12]), vec!["NVME-V37"], "neither");
+    assert_eq!(lpa_rules(0x02, &[0x05]), Vec::<&str>::new(), "05h needs CSES only");
+    assert_eq!(lpa_rules(0x04, &[0x05]), vec!["NVME-V37"], "05h without CSES");
+    assert_eq!(lpa_rules(0x02, &[0x00]), Vec::<&str>::new(), "00h alone does not need MLPS");
+    assert_eq!(lpa_rules(0x02, &[0x00, 0x12]), Vec::<&str>::new(), "two of the three do not need MLPS");
+    assert_eq!(lpa_rules(0x06, &[0x00, 0x05]), Vec::<&str>::new());
+}
+
+/// The rules after Identify with FRMW `frmw` and a Firmware Slot Information log page of `afi` (active firmware info) whose slots 1 to 7 hold `frs`.
+fn fw_rules(frmw: u8, afi: u8, frs: &[u8; 8]) -> Vec<&'static str> {
+    let mut h = H::new();
+    let mut d = good_identify();
+    d[260] = frmw;
+    h.identify(1, 0, &d);
+    let mut log = vec![0u8; 512];
+    log[0] = afi;
+    for s in 1..=7 {
+        log[8 * s..8 * s + 8].copy_from_slice(frs);
+    }
+    let mut s = Sqe::new(aop::GET_LOG_PAGE, 0, 0xffff_ffff);
+    s.cdw10 = lid::FW_SLOT as u32 | 127 << 16;
+    s.prp1 = BUF;
+    h.admin_ok(s, 0);
+    h.c.mem_rd(BUF, &log);
+    h.rules()
+}
+
+#[test]
+fn firmware_slots() {
+    // FRMW: bits 7:6 reserved, NOFS (3:1) 1 to 7
+    for (frmw, bad) in [(0x02u8, false), (0x00, true), (0x01, true), (0x0e, false), (0x0f, false), (0x42, true), (0x82, true), (0x12, false), (0x20 | 0x02, false)] {
+        assert_eq!(ident_rules(|d| d[260] = frmw), expect(bad, "NVME-V38"), "FRMW {frmw:#x}");
+    }
+    // the active slot (AFI bits 2:0) is one of the NOFS slots; the bits above are other fields
+    let fr = b"1.0     ";
+    for (frmw, afi, bad) in [(0x02u8, 1u8, false), (0x02, 2, true), (0x02, 0, true), (0x04, 2, false), (0x04, 3, true), (0x0e, 7, false), (0x0e, 0x10 | 7, false), (0x02, 0x10 | 2, true), (0x02, 0x10, true), (0x02, 0x80 | 1, false)] {
+        assert_eq!(fw_rules(frmw, afi, fr), expect(bad, "NVME-V38"), "FRMW {frmw:#x} AFI {afi:#x}");
+    }
+}
+
+#[test]
+fn the_firmware_revision_is_that_of_the_active_slot() {
+    assert_eq!(fw_rules(0x02, 1, b"1.0     "), Vec::<&str>::new());
+    assert_eq!(fw_rules(0x02, 1, b"1.1     "), vec!["NVME-V26"]);
+    assert_eq!(fw_rules(0x02, 1, b"1.0\0\0\0\0\0"), vec!["NVME-V26"], "padding is part of the revision");
+    // only the active slot counts: slot 2 differs, slot 1 (active) matches
+    let mut h = H::new();
+    let mut d = good_identify();
+    d[260] = 0x04;
+    h.identify(1, 0, &d);
+    for (afi, bad) in [(1u8, false), (2, true)] {
+        let mut log = vec![0u8; 512];
+        log[0] = afi;
+        log[8..16].copy_from_slice(b"1.0     ");
+        log[16..24].copy_from_slice(b"2.0     ");
+        let mut s = Sqe::new(aop::GET_LOG_PAGE, 0, 0xffff_ffff);
+        s.cdw10 = lid::FW_SLOT as u32 | 127 << 16;
+        s.prp1 = BUF;
+        h.admin_ok(s, 0);
+        h.c.mem_rd(BUF, &log);
+        assert_eq!(h.rules().contains(&"NVME-V26"), bad, "AFI {afi}");
+        h.clear();
+    }
+}
+
+#[test]
+fn composite_temperature_thresholds() {
+    // (WCTEMP, CCTEMP, bad): nonzero, WCTEMP not above CCTEMP
+    for (wc, cc, bad) in [(0x157u16, 0x166u16, false), (0x166, 0x166, false), (0x167, 0x166, true), (1, 1, false), (0, 0x166, true), (0x157, 0, true), (0, 0, true), (0xffff, 0xffff, false)] {
+        let r = ident_rules(|d| {
+            d[266..268].copy_from_slice(&wc.to_le_bytes());
+            d[268..270].copy_from_slice(&cc.to_le_bytes());
+        });
+        assert_eq!(r, expect(bad, "NVME-V39"), "WCTEMP {wc:#x} CCTEMP {cc:#x}");
+    }
+}
+
+#[test]
+fn abort_and_event_limits_allow_four_commands() {
+    for (acl, aerl, bad) in [(3u8, 3u8, false), (2, 3, true), (3, 2, true), (0, 0, true), (4, 4, false), (255, 255, false)] {
+        assert_eq!(ident_rules(|d| {
+            d[258] = acl;
+            d[259] = aerl;
+        }), expect(bad, "NVME-V40"), "ACL {acl} AERL {aerl}");
+    }
+}
+
+#[test]
+fn the_power_state_descriptor() {
+    let psd = |f: &dyn Fn(&mut Vec<u8>)| ident_rules(|d| f(d));
+    // reserved bits: the lowest and highest of every reserved range
+    for (hi, lo) in [(31usize, 26usize), (23, 16), (127, 125), (119, 117), (111, 109), (103, 101), (149, 144), (159, 152), (181, 179), (223, 220), (239, 235)] {
+        for bit in [lo, hi] {
+            assert_eq!(psd(&|d| set_bit(d, 2048, bit)), vec!["NVME-V41"], "reserved bit {bit}");
+        }
+    }
+    // the bit next to a reserved range belongs to a defined field (MXPS, NOPS, ENLAT, EXLAT, IDLP, IPS 01b / 10b, ACTP, APW, APS 01b / 10b, EPFRT): nothing is raised
+    for bit in [24usize, 25, 32, 95, 128, 143, 150, 151, 160, 175, 176, 178, 182, 183, 184] {
+        let r = psd(&|d| set_bit(d, 2048, bit));
+        assert!(!r.contains(&"NVME-V41"), "bit {bit}: {r:?}");
+    }
+    // IPS 11b and APS 11b are reserved, 01b and 10b are scales
+    assert_eq!(psd(&|d| {
+        set_bit(d, 2048, 150);
+        set_bit(d, 2048, 151);
+    }), vec!["NVME-V41"], "IPS 11b");
+    assert_eq!(psd(&|d| {
+        set_bit(d, 2048, 182);
+        set_bit(d, 2048, 183);
+    }), vec!["NVME-V41"], "APS 11b");
+    // MBWS 0 to 5 are scales, 6 and 7 are reserved
+    for (mbws, bad) in [(0u8, false), (5, false), (6, true), (7, true)] {
+        assert_eq!(psd(&|d| d[2048 + 29] = mbws), expect(bad, "NVME-V41"), "MBWS {mbws}");
+    }
+    // vault and recovery times 1 to 99, 100 to 255 reserved; time scales 0h to Ch
+    for (byte, name) in [(2048 + 25usize, "EPFVT"), (2048 + 24, "FQVT"), (2048 + 23, "EPFRT")] {
+        for (v, bad) in [(0u8, false), (99, false), (100, true), (255, true)] {
+            assert_eq!(psd(&|d| d[byte] = v), expect(bad, "NVME-V41"), "{name} {v}");
+        }
+    }
+    for (byte, shift, name) in [(2048 + 27usize, 0, "EPFVTS"), (2048 + 26, 4, "FQVTS"), (2048 + 26, 0, "EPFRTS")] {
+        for (v, bad) in [(0u8, false), (0xc, false), (0xd, true), (0xf, true)] {
+            assert_eq!(psd(&|d| d[byte] = v << shift), expect(bad, "NVME-V41"), "{name} {v:#x}");
+        }
+    }
+    // MIIELL needs the Idle I/O Exit Latency Limit capability (CTRATT.IIELLSS)
+    assert_eq!(psd(&|d| d[2048 + 30] = 1), vec!["NVME-V41"]);
+    assert_eq!(psd(&|d| {
+        d[2048 + 30] = 1;
+        d[96..100].copy_from_slice(&(2u32 << 23).to_le_bytes());
+    }), Vec::<&str>::new());
+}
+
+#[test]
+fn power_state_relative_values_are_below_the_number_of_power_states() {
+    // RRT (100:96) byte 12, RRL (108:104) byte 13, RWT (116:112) byte 14, RWL (124:120) byte 15; NPSS + 1 power states
+    for (npss, v, bad) in [(0u8, 0u8, false), (0, 1, true), (1, 1, false), (1, 2, true), (31, 31, false), (2, 2, false), (2, 3, true)] {
+        for (byte, name) in [(2048 + 12usize, "RRT"), (2048 + 13, "RRL"), (2048 + 14, "RWT"), (2048 + 15, "RWL")] {
+            assert_eq!(ident_rules(|d| {
+                d[263] = npss;
+                d[byte] = v;
+            }), expect(bad, "NVME-V41"), "NPSS {npss} {name} {v}");
+        }
+    }
+    // NPSS is at most 31
+    for (npss, bad) in [(0u8, false), (31, false), (32, true), (255, true)] {
+        assert_eq!(ident_rules(|d| d[263] = npss), expect(bad, "NVME-V41"), "NPSS {npss}");
+    }
+}
+
+/// An NQN field of 256 bytes: `s` then `pad`.
+fn nqn_field(s: &[u8], pad: u8) -> impl FnOnce(&mut Vec<u8>) {
+    let mut f = s.to_vec();
+    f.resize(256, pad);
+    move |d: &mut Vec<u8>| d[768..1024].copy_from_slice(&f)
+}
+
+#[test]
+fn the_subsystem_nqn() {
+    let ok: [&[u8]; 5] = [b"nqn.2026-12.io.carc:nvme-model", b"nqn.2014-08.org.nvmexpress:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6", b"nqn.2014-08.com.example", b"nqn.2026-01.a-b.c", b"nqn.2026-12.io.carc:a.b:c_d-e"];
+    for s in ok {
+        assert_eq!(ident_rules(nqn_field(s, 0)), Vec::<&str>::new(), "{}", String::from_utf8_lossy(s));
+    }
+    let bad: [&[u8]; 11] = [b"", b"xqn.2026-12.io.carc", b"nqn.2026-13.io.carc", b"nqn.2026-00.io.carc", b"nqn.2026-1.io.carc", b"nqn.2026-12", b"nqn.2026-12.", b"nqn.2026-12.io..carc", b"nqn.2026-12.io.carc:a b", b"nqn.2026-12.io.ca rc", b"nqn.2026-12.io.carc:\x01"];
+    for s in bad {
+        assert_eq!(ident_rules(nqn_field(s, 0)), vec!["NVME-V42"], "{}", String::from_utf8_lossy(s));
+    }
+    // space padding leaves no terminator; a byte after the NUL is not zero
+    assert_eq!(ident_rules(nqn_field(b"nqn.2026-12.io.carc", b' ')), vec!["NVME-V42"]);
+    assert_eq!(ident_rules(|d| {
+        nqn_field(b"nqn.2026-12.io.carc", 0)(d);
+        d[1000] = b'x';
+    }), vec!["NVME-V42"]);
+    // at most 223 bytes before the NUL (the field is 256 bytes)
+    for (n, bad) in [(223usize, false), (224, true), (255, true)] {
+        let mut s = b"nqn.2026-12.io.carc:".to_vec();
+        s.resize(n, b'a');
+        assert_eq!(ident_rules(nqn_field(&s, 0)), expect(bad, "NVME-V42"), "{n} bytes");
+    }
+    // 256 bytes without a NUL
+    assert_eq!(ident_rules(|d| d[768..1024].fill(b'a')), vec!["NVME-V42"]);
+}
+
+#[test]
+fn volatile_write_cache_attributes() {
+    // static: FB 10b or 11b from revision 1.4 (00b up to 1.3, 01b reserved)
+    for (vwc, bad) in [(0x07u8, false), (0x05, false), (0x03, true), (0x01, true), (0x00, true), (0x06, false)] {
+        assert_eq!(ident_rules(|d| d[525] = vwc), expect(bad, "NVME-V43"), "VWC {vwc:#x}");
+    }
+    assert_eq!(ident_rules_vs(0x0001_0300, |d| d[525] = 0x01), Vec::<&str>::new(), "FB 00b up to revision 1.3");
+    assert_eq!(ident_rules_vs(0x0001_0400, |d| d[525] = 0x01), vec!["NVME-V43"], "FB 00b from revision 1.4");
+    assert_eq!(ident_rules_vs(0x0001_0300, |d| d[525] = 0x03), vec!["NVME-V43"], "FB 01b is reserved in every revision");
+    // Flush with NSID FFFFFFFFh: FB 11b when it succeeds, 10b when it is rejected with Invalid Namespace or Format
+    for (vwc, st, bad) in [(0x07u8, Status::SUCCESS, false), (0x07, Status::INVALID_NS_OR_FORMAT, true), (0x05, Status::SUCCESS, true), (0x05, Status::INVALID_NS_OR_FORMAT, false)] {
+        let mut d = good_identify();
+        d[525] = vwc;
+        let mut h = io_h(&d);
+        io_st(&mut h, Sqe::new(nop::FLUSH, 0, 0xffff_ffff), st);
+        assert_eq!(h.rules(), expect(bad, "NVME-V43"), "VWC {vwc:#x} Flush {st:?}");
+    }
+    // a Flush of one namespace says nothing about FB
+    let mut d = good_identify();
+    d[525] = 0x05;
+    let mut h = io_h(&d);
+    io_st(&mut h, Sqe::new(nop::FLUSH, 0, 1), Status::SUCCESS);
+    assert_eq!(h.rules(), Vec::<&str>::new());
+    // VWCP: the Volatile Write Cache feature (06h) works exactly when the bit is set
+    for (vwc, st, bad) in [(0x07u8, Status::SUCCESS, false), (0x07, Status::INVALID_FIELD, true), (0x06, Status::SUCCESS, true), (0x06, Status::INVALID_FIELD, false)] {
+        let mut d = good_identify();
+        d[525] = vwc;
+        let mut h = io_h(&d);
+        let mut s = Sqe::new(aop::SET_FEATURES, 0, 0);
+        s.cdw10 = fid::VOLATILE_WC as u32;
+        s.cdw11 = 1;
+        admin_st(&mut h, s, st);
+        assert_eq!(h.rules(), expect(bad, "NVME-V43"), "VWC {vwc:#x} Set Features {st:?}");
+    }
+}
+
+#[test]
+fn format_nvm_attributes() {
+    // static: reserved bits 7:4; SENS (1) and FNS (0) are 0 when FNVMBS (3) is 1
+    for (fna, bad) in [(0x00u8, false), (0x10, true), (0x80, true), (0x0f ^ 0x08, false), (0x08, false), (0x09, true), (0x0a, true), (0x0b, true), (0x04, false)] {
+        // (the reserved bits are NVME-V45 as well)
+        assert_eq!(ident_rules(|d| d[524] = fna).contains(&"NVME-V44"), bad, "FNA {fna:#x}");
+    }
+    // Format NVM with NSID FFFFFFFFh: FNVMBS is 0 when it succeeds and 1 when it is rejected; a Format of NSID 1 says nothing
+    for (fna, nsid, st, bad) in [
+        (0x00u8, 0xffff_ffffu32, Status::SUCCESS, false),
+        (0x08, 0xffff_ffff, Status::SUCCESS, true),
+        (0x00, 0xffff_ffff, Status::INVALID_NS_OR_FORMAT, true),
+        (0x08, 0xffff_ffff, Status::INVALID_NS_OR_FORMAT, false),
+        (0x08, 1, Status::SUCCESS, false),
+        (0x00, 1, Status::SUCCESS, false),
+    ] {
+        let mut d = good_identify();
+        d[524] = fna;
+        let mut h = io_h(&d);
+        admin_st(&mut h, Sqe::new(aop::FORMAT_NVM, 0, nsid), st);
+        assert_eq!(h.rules(), expect(bad, "NVME-V44"), "FNA {fna:#x} Format NSID {nsid:#x} {st:?}");
+    }
+    // the rejection is not a valid command failing (NVME-V10)
+    let mut d = good_identify();
+    d[524] = 0x08;
+    let mut h = io_h(&d);
+    admin_st(&mut h, Sqe::new(aop::FORMAT_NVM, 0, 0xffff_ffff), Status::INVALID_NS_OR_FORMAT);
+    assert!(!h.rules().contains(&"NVME-V10"));
+}
+
+#[test]
+fn oacs_says_whether_format_nvm_works() {
+    for (oacs, st, bad) in [(0x0002u16, Status::SUCCESS, false), (0x0000, Status::SUCCESS, true), (0x0002, Status::INVALID_OPCODE, true), (0x0000, Status::INVALID_OPCODE, false), (0x000a, Status::SUCCESS, false)] {
+        let mut d = good_identify();
+        d[256..258].copy_from_slice(&oacs.to_le_bytes());
+        let mut h = io_h(&d);
+        admin_st(&mut h, Sqe::new(aop::FORMAT_NVM, 0, 1), st);
+        assert_eq!(h.rules(), expect(bad, "NVME-V46"), "OACS {oacs:#x} Format {st:?}");
+    }
+    // the order does not matter: a Format that succeeded before Identify Controller was read is judged when the data arrives
+    let mut h = H::new();
+    admin_st(&mut h, Sqe::new(aop::FORMAT_NVM, 0, 1), Status::SUCCESS);
+    let mut d = good_identify();
+    d[256] = 0;
+    h.identify(1, 0, &d);
+    assert_eq!(h.rules(), vec!["NVME-V46"]);
+}
+
+#[test]
+fn reserved_bits_and_bytes_of_identify_controller_are_zero() {
+    // (byte, mask of the reserved bits): setting any one of them is NVME-V45, every other bit of a defined field is left alone
+    let fields: [(usize, u8, &str); 15] = [
+        (522, 0xfe, "FUSES 7:1"),
+        (76, 0xf0, "CMIC"),
+        (102, 0xf8, "BPCAP"),
+        (253, 0xfc, "NVMSR"),
+        (255, 0xfc, "MEC"),
+        (256 + 1, 0xc0, "OACS 15:14"),
+        (264, 0xfe, "AVSCC"),
+        (521, 0xe0, "ONCS 15:13"),
+        (523, 0xff, "FUSES 15:8"),
+        (524, 0xf0, "FNA"),
+        (525, 0xf8, "VWC"),
+        (530, 0xfe, "ICSVSCC"),
+        (531, 0xf8, "NWPC"),
+        (534, 0xe0, "CDFS 7:5"),
+        (535, 0xff, "CDFS 15:8"),
+    ];
+    for (at, mask, name) in fields {
+        for bit in 0..8 {
+            let r = ident_rules(|d| d[at] |= 1 << bit);
+            assert_eq!(r.contains(&"NVME-V45"), mask >> bit & 1 != 0, "{name} bit {bit}: {r:?}");
+        }
+    }
+    // FUSES bit 0 (FCWS) and the bits below the reserved ones are defined; VWCR is 0 while VWCRV is clear
+    assert_eq!(ident_rules(|d| d[522] = 1), Vec::<&str>::new());
+    assert_eq!(ident_rules(|d| d[254] = 1), vec!["NVME-V45"]);
+    assert_eq!(ident_rules(|d| d[254] = 0x80 | 1), Vec::<&str>::new());
+    // SGLS: reserved bits 31:22 and 7:3
+    for (bit, bad) in [(21usize, false), (22, true), (31, true), (3, true), (7, true), (2, false), (8, false), (15, false)] {
+        let r = ident_rules(|d| {
+            let v = 0x0005_0002u32 | 1 << bit;
+            d[536..540].copy_from_slice(&v.to_le_bytes());
+        });
+        assert_eq!(r.contains(&"NVME-V45"), bad, "SGLS bit {bit}");
+    }
+    // the capabilities this controller does not offer: KAS, CQT, CCRL
+    for at in [320usize, 321, 386, 387, 1807] {
+        assert_eq!(ident_rules(|d| d[at] = 1), vec!["NVME-V45"], "byte {at}");
+    }
+    // reserved byte ranges: both ends are checked, the byte outside is a defined (optional) field
+    for (lo, hi) in [(108usize, 109usize), (144, 239), (359, 359), (363, 367), (424, 511), (1024, 1791), (1792, 1806), (1808, 2047)] {
+        for at in [lo, hi] {
+            assert_eq!(ident_rules(|d| d[at] = 1), vec!["NVME-V45"], "byte {at} of {hi}:{lo}");
+        }
+    }
+    for at in [107usize, 110, 143, 240, 252, 358, 360, 362, 368, 423, 2080] {
+        let r = ident_rules(|d| d[at] = 1);
+        assert!(!r.contains(&"NVME-V45"), "byte {at}: {r:?}");
+    }
+}
+
+// ---- timing: RTD3R and RTD3E (NVME-V31, V32) --------------------------------------------------------------------------------
+
+/// (rule id, clock in ps) of what is raised when the controller reports RTD3R of `us` and CC.EN is set at clock 200, followed by the reads `reads`
+/// of CSTS (clocks after the enable, CSTS value), at `ps` picoseconds per clock.
+fn rtd3r_run(ps: u64, us: u32, reads: &[(u64, u32)]) -> Vec<(&'static str, u64)> {
+    let mut h = H::new();
+    h.c.ps_per_clock = ps;
+    let mut d = good_identify();
+    d[84..88].copy_from_slice(&us.to_le_bytes());
+    h.identify(1, 0, &d);
+    h.clear();
+    at(&mut h.c, 100);
+    h.c.wr(CC, cc::build(false, 0, 0, 0, 0, 6, 4));
+    h.c.rd(CSTS, 0);
+    at(&mut h.c, 200);
+    h.c.wr(CC, cc::build(true, 0, 0, 0, 0, 6, 4));
+    for &(dt, v) in reads {
+        at(&mut h.c, 200 + dt);
+        h.c.rd(CSTS, v);
+    }
+    h.c.viol.iter().map(|v| (v.rule.id(), v.t)).collect()
+}
+
+fn rtd3e_run(ps: u64, us: u32, shn: u32, reads: &[(u64, u32)]) -> Vec<(&'static str, u64)> {
+    let mut h = H::new();
+    h.c.ps_per_clock = ps;
+    let mut d = good_identify();
+    d[88..92].copy_from_slice(&us.to_le_bytes());
+    h.identify(1, 0, &d);
+    h.clear();
+    at(&mut h.c, 200);
+    h.c.wr(CC, cc::build(true, 0, 0, 0, shn, 6, 4));
+    for &(dt, shst) in reads {
+        at(&mut h.c, 200 + dt);
+        h.c.rd(CSTS, 1 | shst << 2);
+    }
+    h.c.viol.iter().map(|v| (v.rule.id(), v.t)).collect()
+}
+
+#[test]
+fn ready_may_take_rtd3r_microseconds_to_the_picosecond() {
+    // RTD3R = 2 us = 2,000,000 ps: a read at exactly that is legal, one picosecond later is not
+    let none: Vec<(&str, u64)> = vec![];
+    assert_eq!(rtd3r_run(2_000_000, 2, &[(1, 0), (1, 1)]), none, "exactly 2,000,000 ps");
+    assert_eq!(rtd3r_run(2_000_001, 2, &[(1, 0), (2, 1)]), vec![("NVME-V32", 201 * 2_000_001)], "2,000,001 ps");
+    assert_eq!(rtd3r_run(1_000_000, 2, &[(2, 0), (3, 1)]), none, "two clocks of 1,000,000 ps");
+    assert_eq!(rtd3r_run(1_000_000, 2, &[(3, 0), (4, 1)]), vec![("NVME-V32", 203 * 1_000_000)], "three clocks of 1,000,000 ps");
+    assert_eq!(rtd3r_run(1_999_999, 2, &[(1, 0), (2, 1)]), none, "1,999,999 ps");
+    // the simulator clock (4000 ps): 500 clocks
+    assert_eq!(rtd3r_run(4000, 2, &[(500, 0), (501, 1)]), none);
+    assert_eq!(rtd3r_run(4000, 2, &[(501, 0), (502, 1)]), vec![("NVME-V32", 701 * 4000)]);
+}
+
+#[test]
+fn rtd3r_is_judged_on_the_reads_not_on_the_completion_read() {
+    let none: Vec<(&str, u64)> = vec![];
+    // the last read that still showed RDY = 0 was inside RTD3R; the read that showed RDY = 1 came late because the host polled slowly
+    assert_eq!(rtd3r_run(4000, 2, &[(499, 0), (2000, 1)]), none);
+    // the first read beyond RTD3R names the violation, not a later one
+    assert_eq!(rtd3r_run(4000, 2, &[(400, 0), (501, 0), (502, 0), (600, 1)]), vec![("NVME-V32", 701 * 4000)]);
+    // RTD3R = 0: not reported
+    assert_eq!(rtd3r_run(4000, 0, &[(2000, 0), (2001, 1)]), none);
+    // judged when the wait ends: no read of RDY = 1 yet
+    assert_eq!(rtd3r_run(4000, 2, &[(501, 0)]), none);
+    // a controller that exceeds the whole CAP.TO window is NVME-V1 and nothing more
+    assert_eq!(rtd3r_run(4000, 2, &[(501, 0), (2113, 0), (2114, 1)]).iter().map(|x| x.0).collect::<Vec<_>>(), vec!["NVME-V1"]);
+}
+
+#[test]
+fn rtd3r_is_judged_when_identify_arrives_after_the_enable() {
+    // the first enable of a session is before Identify Controller is read: the read that showed RDY = 0 late is judged then
+    for (dt, bad) in [(500u64, false), (501, true)] {
+        let mut c = Checker::new();
+        let v = cap(63, 0, 4).encode();
+        c.rd(0, v as u32);
+        c.rd(4, (v >> 32) as u32);
+        c.rd(VS, 0x0002_0100);
+        c.wr(AQA, 0x000f_000f);
+        c.wr(ASQ, ASQ_B as u32);
+        c.wr(ACQ, ACQ_B as u32);
+        at(&mut c, 100);
+        c.wr(CC, cc::build(true, 0, 0, 0, 0, 6, 4));
+        at(&mut c, 100 + dt);
+        c.rd(CSTS, 0);
+        at(&mut c, 100 + dt + 1);
+        c.rd(CSTS, 1);
+        assert!(c.viol.is_empty());
+        let mut h = H { c, tail: 0, cq_seen: 0, phase: true, cid: 1, io_tail: 0, io_seen: 0, io_phase: true, dstrd: 1 };
+        h.identify(1, 0, &good_identify());
+        assert_eq!(h.rules(), expect(bad, "NVME-V32"), "late by {dt} clocks");
+        if bad {
+            assert_eq!(h.c.viol[0].t, (100 + dt) * 4000);
+        }
+    }
+}
+
+#[test]
+fn shutdown_may_take_rtd3e_microseconds_to_the_picosecond() {
+    let none: Vec<(&str, u64)> = vec![];
+    assert_eq!(rtd3e_run(2_000_000, 2, 1, &[(1, 1), (1, 2)]), none, "exactly 2,000,000 ps");
+    assert_eq!(rtd3e_run(2_000_001, 2, 1, &[(1, 1), (2, 2)]), vec![("NVME-V31", 201 * 2_000_001)], "2,000,001 ps");
+    assert_eq!(rtd3e_run(1_000_000, 2, 1, &[(2, 1), (3, 2)]), none);
+    assert_eq!(rtd3e_run(1_000_000, 2, 1, &[(3, 1), (4, 2)]), vec![("NVME-V31", 203 * 1_000_000)]);
+    assert_eq!(rtd3e_run(1_999_999, 2, 1, &[(1, 1), (2, 2)]), none, "1,999,999 ps");
+    assert_eq!(rtd3e_run(4000, 2, 1, &[(500, 1), (501, 2)]), none);
+    assert_eq!(rtd3e_run(4000, 2, 1, &[(501, 1), (502, 2)]), vec![("NVME-V31", 701 * 4000)]);
+    // judged on the reads, not on the completion read; RTD3E = 0 is not reported; an abrupt shutdown (10b) has no entry latency
+    assert_eq!(rtd3e_run(4000, 2, 1, &[(499, 1), (2000, 2)]), none);
+    assert_eq!(rtd3e_run(4000, 0, 1, &[(2000, 1), (2001, 2)]), none);
+    assert_eq!(rtd3e_run(4000, 2, 2, &[(501, 1), (2000, 2)]), none);
+    // the whole CAP.TO window exceeded is NVME-V3 and nothing more
+    assert_eq!(rtd3e_run(4000, 2, 1, &[(501, 1), (2113, 1), (2114, 2)]).iter().map(|x| x.0).collect::<Vec<_>>(), vec!["NVME-V3"]);
+}
+
+// ---- events (NVME-V33, V34) --------------------------------------------------------------------------------------------------
+
+/// The rules after a Namespace Attribute Changed style event `dw0` completes the Asynchronous Event Request of a controller with OAES `oaes`
+/// whose host set Asynchronous Event Configuration to `aec`.
+fn notice_rules(oaes: u32, aec: Option<u32>, dw0: u32) -> Vec<&'static str> {
+    let mut h = H::new();
+    let mut d = good_identify();
+    d[92..96].copy_from_slice(&oaes.to_le_bytes());
+    h.identify(1, 0, &d);
+    if let Some(a) = aec {
+        let mut s = Sqe::new(aop::SET_FEATURES, 0, 0);
+        s.cdw10 = fid::ASYNC_EVENT_CFG as u32;
+        s.cdw11 = a;
+        h.admin_ok(s, 0);
+    }
+    let cid = h.submit(Sqe::new(aop::ASYNC_EVENT, 0, 0));
+    h.complete(cid, Status::SUCCESS, dw0);
+    h.rules()
+}
+
+#[test]
+fn the_namespace_notice_needs_oaes_and_the_event_configuration() {
+    const NOTICE: u32 = 0x0004_0002;
+    assert_eq!(notice_rules(0x100, Some(0x100), NOTICE), Vec::<&str>::new());
+    assert_eq!(notice_rules(0, Some(0x100), NOTICE), vec!["NVME-V33"], "OAES.NSAN clear");
+    assert_eq!(notice_rules(0x100, None, NOTICE), vec!["NVME-V34"], "never enabled");
+    assert_eq!(notice_rules(0x100, Some(0xfeff), NOTICE), vec!["NVME-V34"], "bit 8 clear in the configuration");
+    assert_eq!(notice_rules(0x100, Some(0x100 | 0xff), NOTICE), Vec::<&str>::new());
+    assert_eq!(notice_rules(0, None, NOTICE), vec!["NVME-V33", "NVME-V34"]);
+    // other events: information 1 of the notice type, another type
+    assert_eq!(notice_rules(0, None, 0x0004_0102), Vec::<&str>::new());
+    assert_eq!(notice_rules(0, None, 0x0001_0000), Vec::<&str>::new());
+    assert_eq!(notice_rules(0, None, 0x0004_0001), Vec::<&str>::new());
+}
+
+#[test]
+fn a_controller_reset_clears_the_event_configuration() {
+    let mut h = H::new();
+    h.identify(1, 0, &good_identify());
+    let mut s = Sqe::new(aop::SET_FEATURES, 0, 0);
+    s.cdw10 = fid::ASYNC_EVENT_CFG as u32;
+    s.cdw11 = 0x100;
+    h.admin_ok(s, 0);
+    // reset and enable again
+    at(&mut h.c, 100);
+    h.c.wr(CC, cc::build(false, 0, 0, 0, 0, 6, 4));
+    h.c.rd(CSTS, 0);
+    at(&mut h.c, 101);
+    h.c.wr(CC, cc::build(true, 0, 0, 0, 0, 6, 4));
+    h.c.rd(CSTS, 1);
+    h.tail = 0;
+    h.cq_seen = 0;
+    h.phase = true;
+    h.clear();
+    let cid = h.submit(Sqe::new(aop::ASYNC_EVENT, 0, 0));
+    h.complete(cid, Status::SUCCESS, 0x0004_0002);
+    assert_eq!(h.rules(), vec!["NVME-V34"]);
 }

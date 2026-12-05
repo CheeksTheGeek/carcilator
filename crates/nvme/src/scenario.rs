@@ -12,6 +12,8 @@ use crate::regs::*;
 /// Controller addresses the driver gives the CMB and the PMR (defined here: outside the host memory arena, inside the 256 MiB AXI window of the bridge so that a transfer with CMSE = 0 reaches host memory).
 const CMB_CBA: u64 = 0x0800_0000;
 const PMR_CBA: u64 = 0x0900_0000;
+/// Clocks the host waits for a notice the controller must not send yet (defined here: well above the 3 clocks the model needs).
+const NOTICE_SETTLE_CLKS: u64 = 256;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
@@ -536,6 +538,8 @@ impl<H: HostIf> NvmeDriver<H> {
         for qi in 1..self.queue_count() {
             self.workload(qi, o.rounds).await?;
         }
+        // Flush with NSID FFFFFFFFh: VWC.FB says whether the controller accepts it (NVME-V43)
+        self.io_batch(1, &[IoReq::new(IoKind::FlushAll, 0, 0)]).await?;
         if nc {
             let qid = pairs + 1;
             let (iv, ien) = self.ioq_params(o, qid);
@@ -559,6 +563,14 @@ impl<H: HostIf> NvmeDriver<H> {
         // asynchronous events: a Namespace Attribute Changed notice from the model's test hook, then an aborted request
         if o.hook {
             let c = self.aer().await?;
+            // Asynchronous Event Configuration bit 8 is clear (the feature loop set 0): the controller does not send the optional notice
+            // (NVME-V34); the host enables it and the notice arrives
+            self.h.hook(0, 1).await?;
+            self.h.wait(NOTICE_SETTLE_CLKS).await;
+            let e = self.set_features(fid::ASYNC_EVENT_CFG, 1 << 8).await?;
+            if e.status() != Status::SUCCESS {
+                return Err(format!("Set Features Asynchronous Event Configuration: {:?}", e.status()));
+            }
             self.h.hook(0, 1).await?;
             let e = self.wait_admin(c).await?;
             if e.status() != Status::SUCCESS || e.dw0 & 7 != 2 {
@@ -632,7 +644,8 @@ impl<H: HostIf> NvmeDriver<H> {
                 return Err(format!("namespace block size after Format NVM: 2^{}", self.lbads));
             }
             self.workload(1, 1).await?;
-            let e = self.format(0).await?;
+            // back to the 512 byte format with NSID FFFFFFFFh (every namespace; FNA.FNVMBS says whether that is supported, NVME-V44)
+            let e = self.format_nsid(0xffff_ffff, 0).await?;
             if e.status() != Status::SUCCESS {
                 return Err(format!("Format NVM: {:?}", e.status()));
             }

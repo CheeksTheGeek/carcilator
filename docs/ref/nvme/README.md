@@ -28,10 +28,10 @@ nothing but a few words.
   Format NVM (512 B / 4 KiB LBA formats). NVM: Read, Write, Flush, Compare, Write Zeroes, Dataset Management (deallocate), with LBA range,
   MDTS and namespace checks and their status codes. One namespace (NSID 1; NSID 2 is valid but inactive), no metadata, no protection information.
 * `driver`: a driver written the way system software follows Base chapter 3 (init, queues, PRP lists, SGLs with Bit Bucket, I/O, shutdown).
-  `DrvFault` (57 variants) breaks exactly one rule.
-* `checker`: 95 rules (`NVME-R/V/D/Q/P/C/A/N/I`), cited by figure or section (`rules.md`). A scenario can flag a deliberately invalid command
+  `DrvFault` (63 variants) breaks exactly one rule.
+* `checker`: 117 rules (`NVME-R/V/D/Q/P/C/A/N/I`), cited by figure or section (`rules.md`). A scenario can flag a deliberately invalid command
   (`HostIf::negative`); the checker then expects the status code the specification names (`NVME-V10`) instead of reporting the host rule.
-  `ModelFault` (26 variants) breaks the controller rules.
+  `ModelFault` (69 variants) breaks the controller rules.
 * `scenario`: the session both the tests and the Carcilator run execute (init, identify, features, queue creation, data-checked workload
   with PRP lists / SGLs / Bit Bucket / Compare / Write Zeroes / Dataset Management / Flush, ~35 deliberately invalid commands with their statuses,
   asynchronous event and abort, log pages, interrupt tests, Format NVM, shutdown, reset, second life).
@@ -51,6 +51,18 @@ New rules cite Base 2.4, PCIe Transport 1.4 and NVM Command Set 1.3 (the round-1
 * Mandatory 2.x behaviour the round-1 model left out (`audit-2x.md`; NVME-V21 .. V24): CNTRLTYPE, Identify CNS 08h, log pages 00h, 04h, 05h, 12h, CRTO.
 * The SV reference controller grows to four I/O queue pairs, Compare, Write Zeroes and the identify structures of CNS 03h, 05h .. 08h; the faults it runs come from
   `tools/nvme/ref_faults.tsv` (computed by `crates/nvme/tests/rules.rs`).
+
+## Round 3, item 2: every mandatory Identify Controller field (lane nvme3, NVME-V25 .. V46)
+
+* `audit-2x.md` lists every `M` field of the I/O controller column of Base 2.4 Figure 338, the value both controllers report and the rule that judges it
+  (22 new rules, 23 `ModelFault` variants, all `V` group; `checker/ident.rs`). Fields the host can only compare with something else it sees are judged when both
+  sides are known, whichever arrives last: VER and VS, FR and the Firmware Slot Information log page, the CNTLID in the Controller Lists (CNS 12h, 13h, with the
+  CDW10.CNTID filter), VWC.FB and the outcome of Flush with NSID FFFFFFFFh, VWC.VWCP and Set / Get Features 06h, FNA.FNVMBS and Format NVM with NSID FFFFFFFFh,
+  OACS.FNVMS and Format NVM, LPA and the log pages 00h, 05h, 12h, OAES / Set Features 0Bh and the Namespace Attribute Changed notice.
+* RTD3R / RTD3E (2 us each, defined here) are judged on the reads of CSTS and reported when the wait ends; a wait that also exceeds the CAP.TO window is NVME-V1 / V3 only.
+* The session now sends one Flush and, in the full session, one Format NVM with NSID FFFFFFFFh, and enables Asynchronous Event Configuration bit 8 only after the
+  controller was shown not to send the Namespace Attribute Changed notice before (the model drops the hook event while the bit is clear).
+* The SV reference controller has to report the same values (audit-2x.md) and accept Flush with NSID FFFFFFFFh (VWC.FB = 11b); it is edited by another lane.
 
 ## Limits (defined here)
 

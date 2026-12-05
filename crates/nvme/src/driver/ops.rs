@@ -12,6 +12,8 @@ pub enum IoKind {
     Compare(Vec<u8>),
     Zeroes,
     Flush,
+    /// Flush with NSID FFFFFFFFh (all namespaces; the controller says whether it supports it in VWC.FB).
+    FlushAll,
     Dsm { ranges: Vec<(u64, u32)>, deallocate: bool },
 }
 
@@ -564,7 +566,12 @@ impl<H: HostIf> NvmeDriver<H> {
     }
 
     pub async fn format(&mut self, lbaf: u8) -> R<Cqe> {
-        let mut s = Sqe::new(aop::FORMAT_NVM, 0, 1);
+        self.format_nsid(1, lbaf).await
+    }
+
+    /// Format NVM of namespace `nsid` (FFFFFFFFh: every namespace).
+    pub async fn format_nsid(&mut self, nsid: u32, lbaf: u8) -> R<Cqe> {
+        let mut s = Sqe::new(aop::FORMAT_NVM, 0, nsid);
         s.cdw10 = lbaf as u32;
         self.stats.formats += 1;
         self.cmd(0, s).await
@@ -612,6 +619,10 @@ impl<H: HostIf> NvmeDriver<H> {
             }
             IoKind::Zeroes => s.opc = nop::WRITE_ZEROES,
             IoKind::Flush => s.opc = nop::FLUSH,
+            IoKind::FlushAll => {
+                s.opc = nop::FLUSH;
+                s.nsid = 0xffff_ffff;
+            }
             IoKind::Dsm { ranges, deallocate } => {
                 s.opc = nop::DATASET_MGMT;
                 s.cdw10 = ranges.len() as u32 - 1;
@@ -629,10 +640,10 @@ impl<H: HostIf> NvmeDriver<H> {
                 return (s, b, n);
             }
         }
-        if !matches!(r.kind, IoKind::Flush | IoKind::Zeroes | IoKind::Dsm { .. }) {
+        if !matches!(r.kind, IoKind::Flush | IoKind::FlushAll | IoKind::Zeroes | IoKind::Dsm { .. }) {
             self.set_dptr(&mut s, buf, len, r.how);
         }
-        if !matches!(r.kind, IoKind::Flush | IoKind::Dsm { .. }) {
+        if !matches!(r.kind, IoKind::Flush | IoKind::FlushAll | IoKind::Dsm { .. }) {
             s.cdw10 = r.slba as u32;
             s.cdw11 = (r.slba >> 32) as u32;
             s.cdw12 = r.nlb.wrapping_sub(1) & 0xffff;
@@ -686,7 +697,7 @@ impl<H: HostIf> NvmeDriver<H> {
                         self.exp.blocks.remove(&(r.slba + i));
                     }
                 }
-                IoKind::Flush => self.stats.flushes += 1,
+                IoKind::Flush | IoKind::FlushAll => self.stats.flushes += 1,
                 IoKind::Dsm { ranges, deallocate } => {
                     self.stats.dsm += 1;
                     if *deallocate {

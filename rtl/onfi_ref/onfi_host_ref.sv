@@ -443,6 +443,10 @@ module onfi_host #(
       wait_ready();
       do_reset();
     end
+    // Set / Get Features of a vendor address: busy tFEAT, the bytes come back
+    cmd(8'hEF); addr(8'h80); din(8'h11); din(8'h22); din(8'h33); din(8'h44); wait_ready();
+    cmd(8'hEE); addr(8'h80); wait_ready(); dout(4);
+    chk(rbuf[0], 8'h11, 5); chk(rbuf[1], 8'h22, 5); chk(rbuf[2], 8'h33, 5); chk(rbuf[3], 8'h44, 5);
     if (MODE != 0) begin
       select_mode(MODE);
     end
@@ -462,6 +466,7 @@ module onfi_host #(
       dout(len - 1 > 0 ? len - 1 : 1);
       for (k = 0; k < len - 1; k = k + 1) chk(rbuf[k], mirror[((blk * 8 + pg) * 528) + col + 1 + k], 400);
       if (it % 2 == 1) begin
+        if (fault == 12) cmd(8'h70);
         ce_high(); idle(300000); ce_low();
       end
     end

@@ -152,7 +152,7 @@ impl Nand {
         let mut p = vec![0u8; 256];
         p[0..4].copy_from_slice(b"ONFI");
         p[4] = 0x00;
-        p[5] = 0x10; // revision: bit 12 = ONFI 5.0 ... (defined here: claims 5.x support)
+        p[5] = 0x70; // revision bits 12..14 = ONFI 5.0, 5.1, 5.2 (5.2 ECN 003: bit 14 = 1 for 5.2 devices)
         p[8] = 0x1F; // optional commands: program cache, read cache, read cache commands, get/set features, status enhanced
         p[9] = 0x07;
         let pad = |dst: &mut [u8], s: &str| {

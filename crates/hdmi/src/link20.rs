@@ -191,7 +191,8 @@ impl Link20 {
     // ---- TMDS characters -------------------------------------------------------------------------------------------------------------------------------------
 
     /// One character triple at time `t` (the character clock).
-    pub fn chars(&mut self, t: Ps, raw: Triple) {
+    pub fn chars(&mut self, t: Ps, raw: Triple) -> Vec<Triple> {
+        let mut canon = Vec::new();
         self.t0.get_or_insert(t);
         self.chars_seen += 1;
         let outs = self.descr.step(t, raw);
@@ -228,6 +229,9 @@ impl Link20 {
             self.last_activity = Some(t);
         }
         for o in outs {
+            if o.valid {
+                canon.push(o.tri);
+            }
             if o.restart {
                 self.gate = 1;
             }
@@ -259,6 +263,7 @@ impl Link20 {
                 self.inner.step(o.t, o.tri);
             }
         }
+        canon
     }
 
     fn field_boundary(&mut self, t: Ps) {

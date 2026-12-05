@@ -106,6 +106,9 @@ pub struct Scdc {
     pub last_write_done: Ps,
     /// Time stamped log of every register access made through the I2C target: `(t, write, offset, value)`.
     pub log: Vec<(Ps, bool, u8, u8)>,
+    /// `(t, mask)` of every update flag raise and `t` of every change of the status flags (read by the checker wrappers through `drain_events`).
+    pub set_log: Vec<(Ps, u8)>,
+    pub status_log: Vec<Ps>,
     /// The sink's view of the scrambled stream (set by the link receiver): see `set_scrambler_status`.
     scrambler_status: bool,
 }
@@ -142,6 +145,8 @@ impl Scdc {
             last_write_done: 0,
             log: Vec::new(),
             scrambler_status: false,
+            set_log: Vec::new(),
+            status_log: Vec::new(),
         };
         s.regs[off::SINK_VERSION as usize] = 1;
         s
@@ -188,6 +193,9 @@ impl Scdc {
     pub fn set_update(&mut self, mask: u8) {
         let before = self.regs[off::UPDATE_0 as usize];
         let new = mask & upd::ALL & !before;
+        if mask & upd::ALL != 0 {
+            self.set_log.push((self.now, mask & upd::ALL));
+        }
         self.regs[off::UPDATE_0 as usize] = before | (mask & upd::ALL);
         if new != 0 && self.rr_enable() {
             self.rr_events += 1;
@@ -210,6 +218,9 @@ impl Scdc {
         let old = self.regs[off::STATUS_0 as usize];
         let new = if on { old | mask } else { old & !mask };
         self.regs[off::STATUS_0 as usize] = new;
+        if new != old {
+            self.status_log.push(self.now);
+        }
         if new != old && self.bug != SinkBug::NoStatusUpdate {
             self.set_update(upd::STATUS_UPDATE);
         }

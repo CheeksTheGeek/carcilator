@@ -39,7 +39,7 @@ fn roundtrip(depth: Depth, bpc: u32, pixel: fn(u32, u32, u32) -> [u16; 3]) {
     });
     for (i, t) in chars.iter().enumerate() {
         sink.step(*t);
-        l.chars(i as u64 * 40_000, *t);
+        let _ = l.chars(i as u64 * 40_000, *t);
     }
     l.finish(chars.len() as u64 * 40_000);
     assert_eq!(l.ids(), Vec::<String>::new(), "{:?}", l.reports);

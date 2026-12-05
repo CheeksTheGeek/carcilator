@@ -80,7 +80,9 @@ impl Tl {
         ev.sort_by_key(|e| (e.0, e.1));
         for (t, _, e) in ev {
             match e {
-                Ev::Chars(c) => l.chars(t, c),
+                Ev::Chars(c) => {
+                    l.chars(t, c);
+                }
                 Ev::Clock => l.clock_edge(t),
                 Ev::Write(o, v) => l.scdc_write(t, o, v),
                 Ev::Read(o, v) => l.scdc_read(t, o, v),

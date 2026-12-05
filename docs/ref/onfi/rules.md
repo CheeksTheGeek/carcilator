@@ -55,6 +55,22 @@ The version history is read from the SDR tables of ONFI 3.2 .. 5.2 (history.md);
 | ONFI-D8 | Twpsth | a confirm command's WE_n falls less than tWPSTH after the last DQS edge of a data input burst | ONFI 5.2 Table 4-75 (tWPSTH), Table 4-70 note 3 | - | not a table parameter: defined here or ONFI 5.2 only |
 | ONFI-D9 | Tdbs | DQS and RE_n not high tDBS before CLE, ALE and CE_n all low at the start of a data burst | ONFI 5.2 Table 4-70 (tDBS) | - | not a table parameter: defined here or ONFI 5.2 only |
 | ONFI-V8 | Tdqsd | the target drives DQS outside tDQSD (min..max) after RE_n fell | ONFI 5.2 Table 4-79 (tDQSD) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N1 | Tck | CLK rising-to-rising period outside tCK(abs) (NV-DDR) | ONFI 5.2 Table 4-74 (tCK(abs) = tCK(avg) + tJIT(per)) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N2 | Tckh | CLK high pulse outside tCKH(abs) (NV-DDR) | ONFI 5.2 Table 4-74 (tCKH(abs)) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N3 | Tckl | CLK low pulse outside tCKL(abs) (NV-DDR) | ONFI 5.2 Table 4-74 (tCKL(abs)) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N4 | WrS | W/R_n changes less than tCALS before a CLK rising edge (NV-DDR) | ONFI 5.2 Table 4-74 (tCALS), Section 4.20.2 | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N5 | WrH | W/R_n changes less than tCALH after a CLK rising edge (NV-DDR) | ONFI 5.2 Table 4-74 (tCALH), Section 4.20.2 | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N6 | Tcad | a command, address or first data cycle starts less than tCAD after the previous non-idle cycle (NV-DDR) | ONFI 5.2 Table 4-74 (tCADf / tCADs), Figure 4-31 note 1; measured rising edge to rising edge, defined here | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N7 | Tdqss | the first DQS rising edge of a data input burst is outside tDQSS (0.75..1.25 tCK) of the CLK rising edge that starts it (NV-DDR) | ONFI 5.2 Table 4-74 (tDQSS) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N8 | Tdss | a DQS falling edge less than tDSS before the next CLK rising edge (NV-DDR) | ONFI 5.2 Table 4-74 (tDSS) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N9 | Tdsh | a DQS falling edge less than tDSH after the previous CLK rising edge (NV-DDR) | ONFI 5.2 Table 4-74 (tDSH) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N10 | Twrck | the first data output cycle starts less than tWRCK after W/R_n fell (NV-DDR) | ONFI 5.2 Table 4-74 (tWRCK) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N11 | Tckwr | W/R_n is sampled high less than tCKWR clocks after the last data output cycle (NV-DDR) | ONFI 5.2 Table 4-74 (tCKWR = RoundUp{(tDQSCK(max) + tCK) / tCK} clocks), Section 4.20.2.5 | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-N12 | NvRes | a CLK rising edge samples a reserved bus state: exactly one of CLE / ALE high with W/R_n low (NV-DDR) | ONFI 5.2 Table 4-5 (reserved bus states) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-V10 | Tdqsck | a DQS edge of the target is outside tDQSCK (min..max) after its CLK edge (NV-DDR) | ONFI 5.2 Table 4-74 (tDQSCK) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-V11 | Tdqsq | DQ not valid tDQSQ after a DQS edge of the target (NV-DDR) | ONFI 5.2 Table 4-74 (tDQSQ) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-V12 | Tqh | DQ goes unknown less than tQH after a DQS edge of the target (NV-DDR) | ONFI 5.2 Table 4-74 (tQH = tHP - tQHS; tHP lower bound 0.43 tCK from tCKH(abs), defined here) | - | not a table parameter: defined here or ONFI 5.2 only |
+| ONFI-V13 | Tdqshz | DQ or DQS still driven tDQSHZ after W/R_n rose (NV-DDR) | ONFI 5.2 Table 4-74 (tDQSHZ) | - | not a table parameter: defined here or ONFI 5.2 only |
 | ONFI-V9 | Tdqsre | a DQS edge of the target is outside tDQSRE (min..max) after its RE_n edge | ONFI 5.2 Table 4-79 (tDQSRE) | - | not a table parameter: defined here or ONFI 5.2 only |
 
-Rules: 50.
+Rules: 66.

@@ -81,6 +81,14 @@ pub enum DevFault {
     TdqsdLate,
     /// DQS edge tDQSRE(max) + 1 ps after its RE_n edge (NV-DDR2/3).
     TdqsreLate,
+    /// NV-DDR: DQS edge tDQSCK(max) + 1 ps after its CLK edge.
+    TdqsckLate,
+    /// NV-DDR: DQ valid tDQSQ(max) + 1 ps after the DQS edge.
+    TdqsqLate,
+    /// NV-DDR: DQ goes unknown tQH(min) - 1 ps after the DQS edge.
+    TqhEarly,
+    /// NV-DDR: DQ / DQS released tDQSHZ(max) + 1 ps after W/R_n rose.
+    TdqshzLate,
     /// The device drives a wrong status bit pattern (functional fault for scoreboards): SR[6] stays high during busy.
     RdyStuck,
 }

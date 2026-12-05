@@ -29,6 +29,9 @@ pub struct DdrState {
     pub out_toggle: bool,
     pub rel_token: u64,
     pub t_last: Ps,
+    /// NV-DDR: data-input latches granted, and a CLK fall owed to a data-output cycle
+    pub nvq: u32,
+    pub nv_fall: bool,
 }
 
 pub fn eval_ddr(d: &mut Device, t: Ps, p: &PinsIn) {
@@ -133,7 +136,7 @@ pub fn eval_ddr(d: &mut Device, t: Ps, p: &PinsIn) {
     }
 }
 
-fn latch_din(d: &mut Device, t: Ps, b: u8) {
+pub(crate) fn latch_din(d: &mut Device, t: Ps, b: u8) {
     let wb = d.wb_delay();
     if d.nand.in_feat_data() {
         // Set Features: every byte is sent twice, the target latches one copy

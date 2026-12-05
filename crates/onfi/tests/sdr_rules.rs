@@ -367,6 +367,22 @@ const NOT_THROUGH_THE_BAR: &[Rule] = &[
     Rule::Tdbs,
     Rule::Tdqsd,
     Rule::Tdqsre,
+    Rule::Tck,
+    Rule::Tckh,
+    Rule::Tckl,
+    Rule::WrS,
+    Rule::WrH,
+    Rule::Tcad,
+    Rule::Tdqss,
+    Rule::Tdss,
+    Rule::Tdsh,
+    Rule::Twrck,
+    Rule::Tckwr,
+    Rule::NvRes,
+    Rule::Tdqsck,
+    Rule::Tdqsq,
+    Rule::Tqh,
+    Rule::Tdqshz,
 ];
 
 #[test]

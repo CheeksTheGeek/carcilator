@@ -111,14 +111,14 @@ pub struct Host {
     pub inj_ctl_x: u8,
     pub shadow: Vec<Rule>,
     /// Pending CE_n fall: placed relative to the first latch edge by that cycle.
-    ce_pending: bool,
+    pub(crate) ce_pending: bool,
     pub(crate) we_rise: Option<Ps>,
     pub(crate) re_rise: Option<Ps>,
     pub(crate) re_fall: Option<Ps>,
     pub(crate) last_confirm: Option<Ps>,
     pub(crate) addr_rise: Option<Ps>,
     pub(crate) last_kind: Option<Cycle>,
-    wp_chg: Option<Ps>,
+    pub(crate) wp_chg: Option<Ps>,
     pub(crate) ce_fall_t: Option<Ps>,
     pub(crate) last_in_edge: Option<Ps>,
     pub(crate) dqs_low: bool,
@@ -126,7 +126,18 @@ pub struct Host {
     pub(crate) cle_fall: Option<Ps>,
     pub(crate) ale_fall: Option<Ps>,
     pub(crate) itc: Option<Ps>,
-    ce_rise: Option<Ps>,
+    pub(crate) ce_rise: Option<Ps>,
+    /// NV-DDR clock generator and cycle bookkeeping (host_nvddr.rs)
+    pub nv_per: Option<Ps>,
+    pub nv_clk_max: bool,
+    pub cad_slow: bool,
+    pub(crate) nv_next: Ps,
+    pub(crate) nv_cnt: u32,
+    pub(crate) nv_run: bool,
+    pub(crate) nv_rises: Vec<Ps>,
+    pub(crate) nv_prev: Option<Ps>,
+    pub(crate) nv_ca: Option<Ps>,
+    pub(crate) nv_wr_low: bool,
     pub t: Ps,
     pub(crate) last_op: u8,
     /// The target's tCCS as configured (a copy: the checker's own value may be mutated under the mutation driver)
@@ -185,6 +196,16 @@ impl Host {
             ale_fall: None,
             itc: None,
             ce_rise: None,
+            nv_per: None,
+            nv_clk_max: false,
+            cad_slow: false,
+            nv_next: 0,
+            nv_cnt: 0,
+            nv_run: false,
+            nv_rises: Vec::new(),
+            nv_prev: None,
+            nv_ca: None,
+            nv_wr_low: false,
             t: 1_000_000,
             last_op: 0,
             tccs,
@@ -212,6 +233,9 @@ impl Host {
 
     /// Flush everything still queued (call before reading violations).
     pub fn finish(&mut self) {
+        if let Some(mx) = self.q.iter().map(|e| e.0).max() {
+            self.nv_clk_to(mx);
+        }
         self.flush_to(Ps::MAX);
     }
 
@@ -219,16 +243,20 @@ impl Host {
     pub fn settle(&mut self) {
         self.finish();
         let t = self.sim.now + 10_000_000;
+        self.nv_clk_to(t);
+        self.finish();
         self.sim.advance(t);
     }
 
     pub(crate) fn sset(&mut self, t: Ps, f: impl FnOnce(&mut PinsIn) + 'static) {
+        self.nv_clk_to(t);
         self.flush_to(t);
         let t = t.max(self.sim.now);
         self.sim.set(t, f);
     }
 
     pub(crate) fn sadv(&mut self, t: Ps) {
+        self.nv_clk_to(t);
         self.flush_to(t);
         self.sim.advance(t);
     }
@@ -272,6 +300,9 @@ impl Host {
     /// Select the target now (CE_n falls at the earliest legal time; the next cycle waits tCS).
     pub fn ce_low_now(&mut self) {
         let need = self.ce_rise.map(|c| c + self.tim.min("tCEH")).unwrap_or(0).max(self.t).max(self.sim.now);
+        if self.iface == Iface::NvDdr {
+            self.nv_start(need);
+        }
         self.sset(need, |p| p.ce_n = false);
         self.ce_fall_t = Some(need);
         self.ce_long = self.ce_rise.is_some_and(|c| need - c > 1_000_000);
@@ -289,6 +320,9 @@ impl Host {
         self.ce_rise = Some(t);
         self.t = t;
         self.ce_pending = false;
+        self.nv_run = false;
+        self.nv_prev = None;
+        self.nv_ca = None;
         self.we_rise = None;
         self.re_rise = None;
         self.re_fall = None;
@@ -309,6 +343,9 @@ impl Host {
 
     /// One SDR latch cycle.
     pub fn cycle(&mut self, kind: Cycle, v: u8) {
+        if self.iface == Iface::NvDdr {
+            return self.cycle_nvddr(kind, v);
+        }
         let tim = self.tim.clone();
         let m = |n: &str| tim.min(n) as i128;
         let p = self.we_rise.map(|x| x as i128);
@@ -508,6 +545,8 @@ impl Host {
         if let Some(b) = self.sim.dev.nand.busy
             && b.rise > self.sim.now
         {
+            self.nv_clk_to(b.rise);
+            self.finish();
             self.sim.advance(b.rise);
         }
         self.t = self.t.max(self.sim.now);
@@ -633,6 +672,9 @@ impl Host {
         self.iface = iface;
         self.mode = mode;
         self.tim = Timing::new(iface, mode);
+        if let Some(p) = self.nv_per {
+            self.tim = self.tim.clone().at_period(p);
+        }
         self.itc = None;
         self.ce_low_now();
     }

@@ -20,6 +20,7 @@ pub mod device;
 pub mod generated;
 pub mod host;
 pub mod host_ddr;
+pub mod host_nvddr;
 pub mod pins;
 pub mod rules;
 pub mod spec;

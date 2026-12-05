@@ -65,6 +65,22 @@ rule_enum! {
         Twpsth => ("ONFI-D8", "ONFI 5.2 Table 4-75 (tWPSTH), Table 4-70 note 3", "a confirm command's WE_n falls less than tWPSTH after the last DQS edge of a data input burst"),
         Tdbs => ("ONFI-D9", "ONFI 5.2 Table 4-70 (tDBS)", "DQS and RE_n not high tDBS before CLE, ALE and CE_n all low at the start of a data burst"),
         Tdqsd => ("ONFI-V8", "ONFI 5.2 Table 4-79 (tDQSD)", "the target drives DQS outside tDQSD (min..max) after RE_n fell"),
+        Tck => ("ONFI-N1", "ONFI 5.2 Table 4-74 (tCK(abs) = tCK(avg) + tJIT(per))", "CLK rising-to-rising period outside tCK(abs) (NV-DDR)"),
+        Tckh => ("ONFI-N2", "ONFI 5.2 Table 4-74 (tCKH(abs))", "CLK high pulse outside tCKH(abs) (NV-DDR)"),
+        Tckl => ("ONFI-N3", "ONFI 5.2 Table 4-74 (tCKL(abs))", "CLK low pulse outside tCKL(abs) (NV-DDR)"),
+        WrS => ("ONFI-N4", "ONFI 5.2 Table 4-74 (tCALS), Section 4.20.2", "W/R_n changes less than tCALS before a CLK rising edge (NV-DDR)"),
+        WrH => ("ONFI-N5", "ONFI 5.2 Table 4-74 (tCALH), Section 4.20.2", "W/R_n changes less than tCALH after a CLK rising edge (NV-DDR)"),
+        Tcad => ("ONFI-N6", "ONFI 5.2 Table 4-74 (tCADf / tCADs), Figure 4-31 note 1; measured rising edge to rising edge, defined here", "a command, address or first data cycle starts less than tCAD after the previous non-idle cycle (NV-DDR)"),
+        Tdqss => ("ONFI-N7", "ONFI 5.2 Table 4-74 (tDQSS)", "the first DQS rising edge of a data input burst is outside tDQSS (0.75..1.25 tCK) of the CLK rising edge that starts it (NV-DDR)"),
+        Tdss => ("ONFI-N8", "ONFI 5.2 Table 4-74 (tDSS)", "a DQS falling edge less than tDSS before the next CLK rising edge (NV-DDR)"),
+        Tdsh => ("ONFI-N9", "ONFI 5.2 Table 4-74 (tDSH)", "a DQS falling edge less than tDSH after the previous CLK rising edge (NV-DDR)"),
+        Twrck => ("ONFI-N10", "ONFI 5.2 Table 4-74 (tWRCK)", "the first data output cycle starts less than tWRCK after W/R_n fell (NV-DDR)"),
+        Tckwr => ("ONFI-N11", "ONFI 5.2 Table 4-74 (tCKWR = RoundUp{(tDQSCK(max) + tCK) / tCK} clocks), Section 4.20.2.5", "W/R_n is sampled high less than tCKWR clocks after the last data output cycle (NV-DDR)"),
+        NvRes => ("ONFI-N12", "ONFI 5.2 Table 4-5 (reserved bus states)", "a CLK rising edge samples a reserved bus state: exactly one of CLE / ALE high with W/R_n low (NV-DDR)"),
+        Tdqsck => ("ONFI-V10", "ONFI 5.2 Table 4-74 (tDQSCK)", "a DQS edge of the target is outside tDQSCK (min..max) after its CLK edge (NV-DDR)"),
+        Tdqsq => ("ONFI-V11", "ONFI 5.2 Table 4-74 (tDQSQ)", "DQ not valid tDQSQ after a DQS edge of the target (NV-DDR)"),
+        Tqh => ("ONFI-V12", "ONFI 5.2 Table 4-74 (tQH = tHP - tQHS; tHP lower bound 0.43 tCK from tCKH(abs), defined here)", "DQ goes unknown less than tQH after a DQS edge of the target (NV-DDR)"),
+        Tdqshz => ("ONFI-V13", "ONFI 5.2 Table 4-74 (tDQSHZ)", "DQ or DQS still driven tDQSHZ after W/R_n rose (NV-DDR)"),
         Tdqsre => ("ONFI-V9", "ONFI 5.2 Table 4-79 (tDQSRE)", "a DQS edge of the target is outside tDQSRE (min..max) after its RE_n edge"),
     }
 }
@@ -78,11 +94,13 @@ pub struct ChkCfg {
     pub host_period: Option<Ps>,
     /// tCCS of the target (vendor value, defined here).
     pub tccs: Ps,
+    /// NV-DDR: the target's parameter page (byte 143 bit 0) asks for tCADs (slow) instead of tCADf (fast).
+    pub cad_slow: bool,
 }
 
 impl Default for ChkCfg {
     fn default() -> Self {
-        ChkCfg { iface: Iface::Sdr, mode: 0, host_period: None, tccs: 500_000 }
+        ChkCfg { iface: Iface::Sdr, mode: 0, host_period: None, tccs: 500_000, cad_slow: false }
     }
 }
 
@@ -96,6 +114,8 @@ pub(crate) enum Dl {
     Chz,
     Dqsd(Ps),
     Dqsre(Ps),
+    Dqsq(Ps),
+    Dqshz(Ps),
 }
 
 #[derive(Default, Clone, Debug)]
@@ -400,7 +420,7 @@ impl Checker {
                     self.report(Rule::Trhz, t, "DQ still driven after tRHZ".into());
                 }
             }
-            Dl::Dqsd(_) | Dl::Dqsre(_) => self.ddr_deadline(t, d, o),
+            Dl::Dqsd(_) | Dl::Dqsre(_) | Dl::Dqsq(_) | Dl::Dqshz(_) => self.ddr_deadline(t, d, o),
             Dl::Chz => {
                 if p.ce_n && o.dq_oe && self.s.ce_rise == Some(at - self.tim.max("tCHZ")) {
                     self.report(Rule::Tchz, t, "DQ still driven after tCHZ".into());
@@ -492,6 +512,12 @@ impl Checker {
     }
 
     fn hold_checks(&mut self, t: Ps, q: &PinsIn, p: &PinsIn, dq_changed: bool) {
+        if self.cfg.iface == Iface::NvDdr {
+            if !q.ce_n && p.ce_n {
+                self.chk_min(Rule::Tch, "tCH", t, self.s.we_rise, "CE_n hold");
+            }
+            return self.nvddr_hold(t, q, p, dq_changed);
+        }
         let ddr = self.cfg.iface != Iface::Sdr;
         let we = self.s.we_rise;
         if q.cle != p.cle {

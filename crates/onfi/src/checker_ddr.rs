@@ -196,6 +196,9 @@ impl Checker {
 
     /// Deadlines of the DDR rules (called from `Checker::deadline`).
     pub(crate) fn ddr_deadline(&mut self, t: Ps, d: Dl, o: &PinsOut) {
+        if self.cfg.iface == Iface::NvDdr {
+            return self.nv_deadline(t, d, o);
+        }
         match d {
             Dl::Dqsd(f) => {
                 if self.ddr.dout && self.ddr.t_re_first == Some(f) && !self.ddr.dqs_oe_seen && !o.dqs_oe {

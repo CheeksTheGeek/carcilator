@@ -165,11 +165,11 @@ impl Timing {
     /// Name of the DQ setup / hold limit of the data input burst for this mode: the relaxed value where the table gives two, the
     /// single value otherwise; None where the table gives none (modes 13-22: only the training window).
     pub fn ds_name(&self) -> Option<&'static str> {
-        ["tDS_relaxed (no training)", "tDS_relaxed", "tDS (no training)"].into_iter().find(|n| self.has_min(n))
+        ["tDS_relaxed (no training)", "tDS_relaxed", "tDS (no training)", "tDS"].into_iter().find(|n| self.has_min(n))
     }
 
     pub fn dh_name(&self) -> Option<&'static str> {
-        ["tDH_relaxed (no training)", "tDH_relaxed", "tDH (no training)"].into_iter().find(|n| self.has_min(n))
+        ["tDH_relaxed (no training)", "tDH_relaxed", "tDH (no training)", "tDH"].into_iter().find(|n| self.has_min(n))
     }
 
     /// Minimum rounded UP to whole ps (the smallest legal gap in a ps simulation).

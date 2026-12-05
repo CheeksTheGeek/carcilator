@@ -26,6 +26,9 @@ impl Host {
     /// Data input burst of `data` (even length): preamble, DQS edges with the DQ data between, no confirm.
     pub fn din_burst(&mut self, data: &[u8]) {
         assert!(data.len() % 2 == 0, "even bursts only");
+        if self.iface == Iface::NvDdr {
+            return self.din_burst_nvddr(data);
+        }
         let tim = self.tim.clone();
         let period = tim.min("tDSC(avg) or tDSC") as i128;
         let has = |r: Rule| self.k.has(r);
@@ -105,6 +108,9 @@ impl Host {
     /// Data output burst of `n` bytes: RE_n preamble fall, then one RE_n edge per byte (two for Read ID / Status / Get Features,
     /// which repeat each byte; the returned vector has the bytes once).
     pub fn dout_ddr2(&mut self, n: usize) -> Vec<u8> {
+        if self.iface == Iface::NvDdr {
+            return self.dout_nvddr(n);
+        }
         self.release_dq();
         let tim = self.tim.clone();
         let m = |s: &str| tim.min(s) as i128;

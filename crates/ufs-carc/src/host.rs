@@ -135,12 +135,12 @@ impl UfsHost {
         self.hci.step(te, &mut mem);
         self.hchk.sync(te, &self.hci, &mem);
         for (ready, b) in self.hci.tx.drain(..).collect::<Vec<_>>() {
-            self.hchk.link(ready, true, &b, &mem);
+            self.hchk.link(ready, true, &b, &mem, &self.hci);
             self.out_q.push_back((ready, b));
         }
         while self.rx_q.front().is_some_and(|x| x.0 <= te) {
             let (at, b) = self.rx_q.pop_front().unwrap();
-            self.hchk.link(at, false, &b, &mem);
+            self.hchk.link(at, false, &b, &mem, &self.hci);
             self.hci.rx(at, &b, &mut mem);
         }
         self.hchk.sync(te, &self.hci, &mem);
@@ -239,7 +239,8 @@ impl UfsHost {
 fn opts(init: &Init<'_>) -> (Opts, u64) {
     let seed = init.plusarg("UFS_SEED=").and_then(|v| v.parse().ok()).unwrap_or(1);
     let min = init.test_plusarg("UFS_MIN");
-    let o = Opts { seed, min, ..Opts::default() };
+    let sv = init.test_plusarg("UFS_SV");
+    let o = Opts { seed, min, sv, rpmb_adv: init.test_plusarg("UFS_RPMB_ADV"), rpmb_ext: !sv, ..Opts::default() };
     (o, seed)
 }
 

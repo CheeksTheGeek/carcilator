@@ -27,11 +27,13 @@ pub struct Opts {
     pub ah8: bool,
     /// the multi-circular queue steps (UFSHCI 4.4, 5.9)
     pub mcq: bool,
+    /// the session of the SystemVerilog reference device (`+UFS_SV`): the steps its implementation covers
+    pub sv: bool,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true, rpmb_adv: false, rpmb_ext: true, ah8: true, mcq: true }
+        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true, rpmb_adv: false, rpmb_ext: true, ah8: true, mcq: true, sv: false }
     }
 }
 

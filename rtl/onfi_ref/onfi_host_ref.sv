@@ -408,15 +408,19 @@ module onfi_host #(
   reg cap_en, cap_started;
   // every DQS edge of the target after its first rising edge is one data item (the first transition is the target taking the line low)
   always @(posedge dqs_i) if (cap_en) begin
-    cap_started = 1'b1;
     #1;
-    cbuf[cap_n] = dq_i;
-    cap_n = cap_n + 1;
+    if (dqs_i === 1'b1) begin    // 0 -> X (the target releasing the line) is not an edge
+      cap_started = 1'b1;
+      cbuf[cap_n] = dq_i;
+      cap_n = cap_n + 1;
+    end
   end
   always @(negedge dqs_i) if (cap_en && cap_started) begin
     #1;
-    cbuf[cap_n] = dq_i;
-    cap_n = cap_n + 1;
+    if (dqs_i === 1'b0) begin
+      cbuf[cap_n] = dq_i;
+      cap_n = cap_n + 1;
+    end
   end
 
   // data input burst of nb bytes (even): DQS low tWPRE before the first rising edge, one byte per DQS edge (tDQSH = tDQSL = tDSC / 2,
@@ -488,7 +492,7 @@ module onfi_host #(
     cap_en = 1'b1;
     re_n = 1'b0;
     t_re_fall = $time;
-    pre = mx(lo, 18000);                                 // the first rise comes tDQSD(max) after the fall
+    pre = mx(lo, 25000);                                 // the first rise comes after tDQSD(max) = 18 ns (and a faulty target's 23 ns)
     t = f;
     lvl = 1'b0;
     for (i = 0; i < items; i = i + 1) begin

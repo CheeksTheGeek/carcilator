@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+# The HDMI 2.0 / 2.1 models (crates/hdmi) as Carcilator foreign modules. Cargo.toml is GENERATED from this template by tools/hdmi2/build.sh (or test.sh): @CARC_RT@ becomes
+# the carcilator-rt directory of the Carcilator source tree the carcilator binary was built from. Not a member of the carc-models workspace.
+[package]
+name = "hdmi2-carc"
+description = "HDMI 2.0 / 2.1 link sinks, SCDC sink, FRL sink, eARC, rule checkers as Carcilator foreign modules"
+license = "LicenseRef-Proprietary"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+carcilator-rt = { path = "@CARC_RT@" }
+hdmi = { path = "../hdmi" }
+hdmi-carc = { path = "../hdmi-carc" }
+periph = { path = "../periph" }
+
+[profile.release]
+debug = 1

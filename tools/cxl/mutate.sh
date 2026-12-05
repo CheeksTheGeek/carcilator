@@ -16,7 +16,7 @@ CORES=${2:-"2 3 4 5"}
 export PATH=/root/.cargo/bin:$PATH
 cd "$(dirname "$0")/../.."
 HERE=$(pwd)
-SUITES="catalogue negatives limits maxmsg cleanflows link68 link256 armux port io tl hdm switch swwin swacs"
+SUITES="catalogue negatives limits maxmsg cleanflows link68 link256 armux port io tl hdm switch swwin swacs swnew swmfd"
 declare -A BIN
 while read -r path; do
   n=$(basename "$path"); n=${n%%-*}; BIN[$n]=$path

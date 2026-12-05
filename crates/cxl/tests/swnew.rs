@@ -504,3 +504,157 @@ fn single_function_upstream_port_has_no_acs() {
     b.rd(None, OFF);
     assert_eq!(b.ids(), vec!["CXL-AC18"]);
 }
+
+/// A deterministic generator for the randomised programs.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn pick<T: Copy>(&mut self, v: &[T]) -> T {
+        v[self.below(v.len() as u64) as usize]
+    }
+}
+
+/// 20 seeds of random programs (window, BAR, ISA / VGA, alternate range, ACS control, AER mask / severity writes interleaved with requests of every kind): the intact switch
+/// model and the independent reference of the checker must agree on every decision and every register read (`faults_do_not_leak` and the cases test one thing at a time; this
+/// finds interactions).
+#[test]
+fn random_programs_are_clean_for_20_seeds() {
+    for seed in 1..=20u64 {
+        let ids = random_run(seed, None);
+        assert!(ids.is_empty(), "seed {seed}: {ids:?}");
+    }
+}
+
+/// The same programs with one fault armed: the random programs alone find most of the faults (the exact rule of each is the job of the cases).
+#[test]
+fn random_programs_find_most_faults() {
+    let cs = cases();
+    let mut found = 0;
+    for c in &cs {
+        let mut ids: Vec<&str> = vec![];
+        for seed in 1..=20u64 {
+            ids.extend(random_run(seed, Some(c.arm)));
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        // a decode fault also changes the Upstream routing of the same random program, so the rules reported need not be only its own (the cases do that); it must be found
+        if ids.is_empty() {
+            eprintln!("not found by the random programs: {}", c.fault);
+        }
+        found += (!ids.is_empty()) as usize;
+    }
+    eprintln!("random programs found {found} of {} faults", cs.len());
+    assert!(found * 10 >= cs.len() * 6, "only {found} of {} faults found", cs.len());
+}
+
+/// One random program of seed `seed` (with the fault `arm` when given); the rules reported.
+fn random_run(seed: u64, arm: Option<fn(&mut Bench)>) -> Vec<&'static str> {
+    {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut b = Bench::standard();
+        b.strict = arm.is_none();
+        b.enhance(0, true, true);
+        b.enhance(1, r.below(2) == 0, r.below(2) == 0);
+        b.bar(Some(0), 0xA002_0000);
+        b.bar(Some(1), 0xA012_0000);
+        b.wr(None, 0x10, 0xA020_0000);
+        if let Some(a) = arm {
+            a(&mut b);
+        }
+        let mem_pool = [0xA000_0000u64, 0xA002_0040, 0xA00F_FFFC, 0xA010_0000, 0xA012_FFFC, 0xA01F_FFFC, 0xA020_0040, 0xA02F_FFFC, 0xA030_0000, 0xC000_0100, 0xC010_0000, 0xC02F_FFFC, 0xA_0000, 0xB_FFFC, 0x5000_0000, 0x40_0000_0040, 0x80_0000_0100];
+        let io_pool = [0x1000u64, 0x10FF, 0x1100, 0x13FC, 0x1500, 0x1FFC, 0x2000, 0x2500, 0x2FFC, 0x3B4, 0x3C0, 0x7B4, 0x3E0, 0x5000];
+        let rids = [RID0, RID1, 0x1200, 0x1800, 0x0100, 0x0000, 0x0F00];
+        for _ in 0..600 {
+            let port = r.pick(&[None, Some(0), Some(1)]);
+            match r.below(24) {
+                0 => b.wr(port, 0x04, r.below(8) as u32),
+                1 => {
+                    let lo = r.pick(&[0x1000u32, 0x2000, 0, 0x1100]);
+                    b.io(port, lo, lo + 0xFFF + 0x1000 * r.below(2) as u32);
+                }
+                2 => {
+                    let lo = r.pick(&[0xA000_0000u64, 0xA010_0000, 0xA020_0000, 0xC000_0000]);
+                    b.np(port, lo, lo + 0xF_FFFF + 0x10_0000 * r.below(4));
+                }
+                3 => b.wr(port, 0x3C, (r.below(32) as u32) << 16),
+                4 => {
+                    let lo = r.pick(&[0xC000_0000u64, 0xC010_0000, 0x8000_0000, 0xA000_0000]);
+                    b.alt(port, (r.below(16) as u16) & 0xF | 0x4000 * r.below(2) as u16, (0x10 + r.below(8) as u8, 0x14 + r.below(12) as u8), (lo, lo + 0x1F_FFFF), (0x80_0000_0000, 0x80_001F_FFFF));
+                }
+                5 => {
+                    if let Some(i) = port {
+                        b.wr(Some(i), OFF + 4, (r.next() as u32) << 16);
+                    }
+                }
+                6 => {
+                    if let Some(i) = port {
+                        b.wr(Some(i), OFF + 8, r.next() as u32);
+                    }
+                }
+                7 => {
+                    if let Some(i) = port {
+                        let off = r.pick(&[4u16, 8, 0xC, 0x10, 0x14]);
+                        b.wr(Some(i), AER_OFF + off, r.pick(&[0u32, UE_ACS, CE_ANF, 0xFFFF_FFFF]));
+                    }
+                }
+                8..=10 => {
+                    let a = r.pick(&mem_pool);
+                    b.mem_f(a, a > u32::MAX as u64 || r.below(8) == 0);
+                }
+                11 | 12 => {
+                    let a = r.pick(&io_pool) as u32;
+                    b.io_req(a);
+                }
+                13 => {
+                    let bus = r.pick(&[0u8, 1, 2, 3, 4, 0x0F, 0x10, 0x12, 0x17, 0x18, 0x1F, 0x20]);
+                    b.cfg_req(r.below(4) != 0, bus, r.below(3) as u8);
+                }
+                14..=17 => {
+                    let i = r.below(2) as usize;
+                    let rid = r.pick(&rids);
+                    let a = r.pick(&mem_pool);
+                    let at = r.below(4) as u8;
+                    let posted = r.below(2) == 0;
+                    let mut t = UpTlp::new(ReqKind::Mem, a, at, rid, posted);
+                    t.hdr.tag = r.below(256) as u8;
+                    t.hdr.len = 1 + r.below(8) as u16;
+                    b.up_t(i, t);
+                }
+                18 | 19 => {
+                    let i = r.below(2) as usize;
+                    let mut t = UpTlp::new(ReqKind::Io, r.pick(&io_pool), 0, r.pick(&rids), false);
+                    t.hdr.write = r.below(2) == 0;
+                    b.up_t(i, t);
+                }
+                20 => {
+                    let i = r.below(2) as usize;
+                    b.msg(i, r.pick(&rids));
+                }
+                21 => {
+                    let i = r.below(2) as usize;
+                    b.cpl(i, r.pick(&rids), r.below(2) == 0);
+                }
+                _ => {
+                    let off = r.pick(&[0x04u16, 0x1C, 0x20, 0x24, 0x28, 0x2C, 0x30, 0x3C, 0x100, 0x104, 0x108, 0x140, 0x144, 0x148, 0x14C, 0x150, 0x154, 0x158, 0x15C, 0x160, 0x164, 0x168, 0x200, 0x204, 0x208, 0x20C, 0x210, 0x214, 0x218, 0x21C]);
+                    let p = if port.is_none() && off >= 0x140 && off < 0x200 { Some(0) } else { port };
+                    b.rd(p, off);
+                }
+            }
+            if !b.clean() && arm.is_none() {
+                panic!("seed {seed}: {:?}: {}", b.ids(), b.chk.r.v.first().map_or(String::new(), |v| format!("{} {}", v.rule.id(), v.msg)));
+            }
+        }
+        b.ids()
+    }
+}

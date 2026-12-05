@@ -1,0 +1,409 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The session both the in-process tests and the Carcilator runs execute: power up, controller bring-up, NOP, queries, unit attention,
+//! data-checked reads and writes (scatter / gather, several READ / WRITE forms, batches), deliberately invalid commands with their
+//! statuses, task management, power modes, hardware reset and a RST_n glitch, interrupt aggregation. The driver checks the results it can
+//! see (data read back, status, sense key); everything else is the checkers' job.
+
+use crate::desc::*;
+use crate::drv::{Drv, HostEnv, Inject};
+use crate::scsi::{self, sk};
+use crate::upiu::{qf, qop, qr, tmf, Upiu};
+
+#[derive(Clone, Debug)]
+pub struct Opts {
+    pub seed: u64,
+    pub irq: bool,
+    /// the reduced scenario for the SV reference device (NOP, queries, TUR / INQUIRY / READ CAPACITY / READ / WRITE)
+    pub min: bool,
+    pub ia: bool,
+    pub resets: bool,
+    pub tm: bool,
+    pub power: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Opts {
+        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true }
+    }
+}
+
+fn pattern(seed: u64, n: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+fn want(c: bool, m: &str) -> Result<(), String> {
+    if c { Ok(()) } else { Err(m.to_string()) }
+}
+
+fn first_command<E: HostEnv>(d: &mut Drv<E>, lun: u8) -> Result<(), String> {
+    let r = d.tur(lun)?;
+    want(r.status() == Some(2) && r.sense_key() == Some(sk::UNIT_ATTENTION), &format!("TUR LUN {lun:02x}: first command should fail with UNIT ATTENTION"))?;
+    let r = d.tur(lun)?;
+    want(r.good(), &format!("TUR LUN {lun:02x} after the unit attention: {:?}", r.status()))
+}
+
+pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
+    d.power_up();
+    d.full_init()?;
+    d.irq_mode = o.irq;
+    // ---- NOP, queries
+    let r = d.nop()?;
+    want(r.ocs == 0 && r.resp.as_ref().is_some_and(|x| x.code() == crate::upiu::tc::NOP_IN), "NOP OUT / NOP IN")?;
+    let (c, dd) = d.q_read_desc(didn::DEVICE, 0, 0x59)?;
+    want(c == qr::SUCCESS && dd.len() == 0x59 && dd[1] == 0, "Device Descriptor")?;
+    let v40 = u16::from_be_bytes([dd[0x10], dd[0x11]]) >= 0x0400;
+    if !o.min {
+        let (c, ic) = d.q_read_desc(didn::INTERCONNECT, 0, 6)?;
+        want(c == qr::SUCCESS && ic.len() == 6, "Interconnect Descriptor")?;
+        let (c, _) = d.q_read_desc(didn::GEOMETRY, 0, 0x57)?;
+        want(c == qr::SUCCESS, "Geometry Descriptor")?;
+    }
+    let (c, ud) = d.q_read_desc(didn::UNIT, 0, 0x2d)?;
+    want(c == qr::SUCCESS && ud.len() == 0x2d, "Unit Descriptor")?;
+    let (c, _) = d.q_read_desc(didn::DEVICE, 0, 0xff)?;
+    want(c == qr::SUCCESS, "Device Descriptor with LENGTH above its size")?;
+    let (c, v) = d.q_read_attr(ATTR_MAX_NUM_RTT)?;
+    want(c == 0 && v == 2, "bMaxNumOfRTT default")?;
+    want(d.q_write_attr(ATTR_MAX_NUM_RTT, 3)? == 0, "write bMaxNumOfRTT")?;
+    let (c, v) = d.q_read_attr(ATTR_MAX_NUM_RTT)?;
+    want(c == 0 && v == 3, "bMaxNumOfRTT readback")?;
+    want(d.q_write_attr(ATTR_ICC_LEVEL, 5)? == 0, "write bActiveICCLevel")?;
+    let (c, v) = d.q_read_attr(ATTR_ICC_LEVEL)?;
+    want(c == 0 && v == 5, "bActiveICCLevel readback")?;
+    let (c, v) = d.q_read_attr(ATTR_CURRENT_POWER_MODE)?;
+    want(c == 0 && v == u64::from(pm::ACTIVE), "bCurrentPowerMode")?;
+    let (c, _) = d.q_read_attr(ATTR_REF_CLK)?;
+    want(c == 0, "bRefClkFreq")?;
+    let (c, f) = d.q_read_flag(0x04)?.ok_or("no response")?;
+    want(c == 0 && f, "fBackgroundOpsEn default")?;
+    want(d.q_flag_op(qop::SET_FLAG, 0x05)? == 0, "set fDeviceLifeSpanModeEn")?;
+    let (c, f) = d.q_read_flag(0x05)?.ok_or("no response")?;
+    want(c == 0 && f, "fDeviceLifeSpanModeEn after Set Flag")?;
+    want(d.q_flag_op(qop::TOGGLE_FLAG, 0x05)? == 0, "toggle fDeviceLifeSpanModeEn")?;
+    let (c, f) = d.q_read_flag(0x05)?.ok_or("no response")?;
+    want(c == 0 && !f, "fDeviceLifeSpanModeEn after Toggle Flag")?;
+    // device initialization
+    want(d.q_flag_op(qop::SET_FLAG, 0x01)? == 0, "set fDeviceInit")?;
+    let mut n = 0;
+    loop {
+        let (c, f) = d.q_read_flag(0x01)?.ok_or("no response")?;
+        want(c == 0, "read fDeviceInit")?;
+        if !f {
+            break;
+        }
+        n += 1;
+        want(n < 80, "fDeviceInit never cleared")?;
+        d.e.wait(100_000_000);
+    }
+    want(d.q_flag_op(qop::SET_FLAG, 0x0b)? == 0, "set fPermanentlyDisableFwUpdate")?;
+    want(d.q_flag_op(qop::SET_FLAG, 0x0b)? == qr::ALREADY_WRITTEN, "second Set Flag of the write once fPermanentlyDisableFwUpdate")?;
+    // ---- query negatives (the answers are checked against the access properties of 14.2 / 14.3)
+    want(d.q_flag_op(qop::SET_FLAG, 0x09)? == qr::NOT_WRITEABLE, "set the read only fBusyRTC")?;
+    want(d.q_read_flag(0x06)?.is_some_and(|x| x.0 == qr::NOT_READABLE), "read the write only fPurgeEnable")?;
+    want(d.q_read_flag(0x00)?.is_some_and(|x| x.0 == qr::INVALID_IDN), "reserved flag IDN 00h")?;
+    want(d.q_read_flag(0x0a)?.is_some_and(|x| x.0 == qr::INVALID_IDN), "reserved flag IDN 0Ah")?;
+    want(d.q_write_attr(0x02, 0x22)? == qr::NOT_WRITEABLE, "write the read only bCurrentPowerMode")?;
+    want(d.q_write_attr(ATTR_MAX_NUM_RTT, 5)? == qr::INVALID_VALUE, "bMaxNumOfRTT above bDeviceRTTCap")?;
+    want(d.q_write_attr(ATTR_ICC_LEVEL, 0x10)? == qr::INVALID_VALUE, "bActiveICCLevel above 0Fh")?;
+    let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_FLAG, 0x04, 1, 0))?;
+    want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_INDEX), "flag INDEX 1")?;
+    let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_FLAG, 0x04, 0, 1))?;
+    want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_SELECTOR), "flag SELECTOR 1")?;
+    let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_ATTR, 0x0c, 0, 1))?;
+    want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_SELECTOR), "attribute SELECTOR 1")?;
+    if v40 {
+        want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == 0, "write bEXTIIDEn")?;
+        want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == qr::ALREADY_WRITTEN, "second write of the write once bEXTIIDEn")?;
+    } else {
+        // UFS 3.1 has no bEXTIIDEn
+        want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == qr::INVALID_IDN, "bEXTIIDEn does not exist in UFS 3.1")?;
+    }
+    let (c, _) = d.q_read_desc(0x3c, 0, 8)?;
+    want(c == qr::INVALID_IDN, "undefined descriptor IDN")?;
+    let (c, _) = d.q_read_desc(didn::UNIT, 77, 0x2d)?;
+    want(c == qr::INVALID_INDEX, "Unit Descriptor of an undefined index")?;
+    d.e.negative(true);
+    let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::SET_FLAG, 0x05, 0, 0))?;
+    d.e.negative(false);
+    want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_OPCODE || x.q_resp() == qr::GENERAL_FAILURE), "opcode / function mismatch")?;
+    if !o.min {
+        // a UPIU with an invalid Transaction Type is answered with a REJECT UPIU (10.7.10)
+        d.e.negative(true);
+        let r = d.bad_upiu(0x07)?;
+        d.e.negative(false);
+        want(r.resp.as_ref().is_some_and(|x| x.code() == crate::upiu::tc::REJECT), "REJECT UPIU for an invalid Transaction Type")?;
+        // a COMMAND UPIU with an incorrect Command Set Type is answered with a RESPONSE UPIU without a data segment
+        d.cst = 2;
+        d.e.negative(true);
+        let r = d.tur(0)?;
+        d.e.negative(false);
+        d.cst = 0;
+        want(r.resp.as_ref().is_some_and(|x| x.code() == crate::upiu::tc::RESPONSE && x.dsl == 0), "RESPONSE UPIU for an incorrect Command Set Type")?;
+    }
+    // ---- unit attention, SCSI basics
+    first_command(d, 0)?;
+    first_command(d, 1)?;
+    let r = d.inquiry(0)?;
+    want(r.good() && r.data.len() == 36 && r.data[0] == 0, "INQUIRY LU0")?;
+    let r = d.scsi(0, &scsi::inquiry(255), None, 255)?;
+    want(r.good() && r.data.len() == 36, "INQUIRY with a larger allocation (underflow)")?;
+    let r = d.scsi(0, &scsi::read_capacity10(), None, 8)?;
+    want(r.good() && r.data.len() == 8, "READ CAPACITY (10)")?;
+    let cap = u32::from_be_bytes([r.data[0], r.data[1], r.data[2], r.data[3]]) + 1;
+    if !o.min {
+        let mut rl = [0u8; 12];
+        rl.copy_from_slice(&scsi::report_luns(2, 256));
+        let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
+        want(r.good() && r.data.len() == 8 + 8 * 6, "REPORT LUNS, SELECT REPORT 02h")?;
+        rl.copy_from_slice(&scsi::report_luns(0, 256));
+        let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
+        want(r.good() && r.data.len() == 8 + 8 * 2, "REPORT LUNS, SELECT REPORT 00h")?;
+        rl.copy_from_slice(&scsi::report_luns(1, 256));
+        let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
+        want(r.good() && r.data.len() == 8 + 8 * 4, "REPORT LUNS, SELECT REPORT 01h")?;
+        let r = d.scsi(crate::dev::WLUN_REPORT, &scsi::request_sense(18), None, 18)?;
+        want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN 81 with UAC")?;
+        // UAC on a well known logical unit (REQUEST SENSE returns it and clears it)
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::request_sense(18), None, 18)?;
+        want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN D0 with UAC")?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::tur(), None, 0)?;
+        want(r.good(), "TUR on the Device W-LUN")?;
+    }
+    // ---- data
+    let mut rng = o.seed;
+    let mut blocks_done = 0u32;
+    let sizes: &[u16] = if o.min { &[1, 2, 3] } else { &[1, 2, 3, 4, 5, 8, 1, 6, 16] };
+    for (i, &n) in sizes.iter().enumerate() {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let lun = (rng >> 33) as u8 & 1;
+        let max = if lun == 0 { 256 } else { 64 } - u32::from(n);
+        let lba = ((rng >> 20) as u32) % max;
+        let data = pattern(rng ^ i as u64, n as usize * BLOCK as usize);
+        let r = d.write_blocks(lun, lba, &data)?;
+        want(r.good(), &format!("WRITE LUN {lun} LBA {lba} x{n}: status {:?} ocs {}", r.status(), r.ocs))?;
+        let r = d.read_blocks(lun, lba, n)?;
+        want(r.good() && r.data == data, &format!("READ LUN {lun} LBA {lba} x{n} returned other data"))?;
+        blocks_done += u32::from(n);
+    }
+    if !o.min {
+        // READ / WRITE (6) and (16)
+        let data = pattern(o.seed ^ 77, 2 * BLOCK as usize);
+        let mut cdb = [0u8; 6];
+        cdb[0] = scsi::op::WRITE6;
+        cdb[3] = 10;
+        cdb[4] = 2;
+        let r = d.scsi(0, &cdb, Some(&data), 0)?;
+        want(r.good(), "WRITE (6)")?;
+        cdb[0] = scsi::op::READ6;
+        let r = d.scsi(0, &cdb, None, 2 * BLOCK)?;
+        want(r.good() && r.data == data, "READ (6)")?;
+        let r = d.scsi(1, &scsi::write16(5, 2), Some(&data), 0)?;
+        want(r.good(), "WRITE (16)")?;
+        let r = d.scsi(1, &scsi::read16(5, 2), None, 2 * BLOCK)?;
+        want(r.good() && r.data == data, "READ (16)")?;
+        let r = d.scsi(0, &scsi::sync_cache10(), None, 0)?;
+        want(r.good(), "SYNCHRONIZE CACHE")?;
+        // a batch of reads rung with one doorbell
+        let res = d.read_batch(0, &[10, 12, 14, 16], 1)?;
+        want(res.iter().all(|r| r.good()), "batch of reads")?;
+        // ---- deliberately invalid commands
+        let r = d.read_blocks(0, cap - 1, 2)?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "READ beyond the capacity")?;
+        let r = d.write_blocks(1, 63, &pattern(3, 2 * BLOCK as usize))?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "WRITE beyond the capacity")?;
+        let mut c10 = scsi::read10(3, 1);
+        c10[6] = 0x10;
+        let r = d.scsi(0, &c10, None, BLOCK)?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "reserved GROUP NUMBER")?;
+        let r = d.scsi(0, &[0xe0, 0, 0, 0, 0, 0], None, 0)?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "unsupported opcode")?;
+        let r = d.scsi(crate::dev::WLUN_REPORT, &scsi::read10(0, 1), None, BLOCK)?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "READ (10) on the REPORT LUNS W-LUN")?;
+        // a DATA OUT that does not match its READY TO TRANSFER UPIU: Flags.D (10.7.13 rule 1)
+        d.e.negative(true);
+        d.e.inject(Inject::DataOutMismatch);
+        let r = d.write_blocks(0, 40, &pattern(9, BLOCK as usize))?;
+        d.e.negative(false);
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ABORTED_COMMAND) && r.resp.as_ref().is_some_and(|x| x.flag_d()), "DATA OUT mismatch")?;
+        // ---- task management
+        if o.tm {
+            let (oc, r) = d.tm(0, tmf::QUERY_TASK, 99)?;
+            want(oc == 0 && r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_COMPLETE), "QUERY TASK of an unknown task")?;
+            let (oc, r) = d.tm(0, tmf::QUERY_TASK_SET, 0)?;
+            want(oc == 0 && r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_COMPLETE), "QUERY TASK SET of an idle LU")?;
+            let (oc, r) = d.tm(0x33, tmf::QUERY_TASK_SET, 0)?;
+            want(oc == 0 && r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_INCORRECT_LUN), "task management on an unknown LUN")?;
+            d.e.negative(true);
+            let (oc, r) = d.tm(0, 0x03, 0)?;
+            d.e.negative(false);
+            want(oc == 0 && r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_FAILED), "undefined task management function")?;
+            // a write held at its DATA OUT stage: QUERY TASK, ABORT TASK, QUERY TASK
+            d.e.inject(Inject::HoldDataOut(true));
+            let (slot, tag) = d.write_start(0, 50, &pattern(5, BLOCK as usize))?;
+            d.e.wait(60_000_000);
+            let (_, r) = d.tm(0, tmf::QUERY_TASK, tag)?;
+            want(r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_SUCCEEDED), "QUERY TASK of a pending write")?;
+            let (_, r) = d.tm(0, tmf::ABORT_TASK, tag)?;
+            want(r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_COMPLETE), "ABORT TASK")?;
+            d.clear_slot(slot);
+            d.e.inject(Inject::HoldDataOut(false));
+            d.e.wait(60_000_000);
+            let (_, r) = d.tm(0, tmf::QUERY_TASK, tag)?;
+            want(r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_COMPLETE), "QUERY TASK after ABORT TASK")?;
+            // LU reset: unit attention on that LU only
+            let (_, r) = d.tm(1, tmf::LU_RESET, 0)?;
+            want(r.as_ref().is_some_and(|x| x.tm_service() == tmf::SR_COMPLETE), "LOGICAL UNIT RESET")?;
+            first_command(d, 1)?;
+            let r = d.tur(0)?;
+            want(r.good(), "TUR on LU0 after the reset of LU1")?;
+        }
+    }
+    // ---- RPMB (clause 12.4): key programming, counter, authenticated write / read and the failure results
+    if !o.min {
+        use crate::rpmb::{self, req, res};
+        let r = d.scsi(crate::dev::WLUN_RPMB, &scsi::request_sense(18), None, 18)?;
+        want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN C4 with UAC")?;
+        let mut key = [0u8; 32];
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = (o.seed as u8).wrapping_mul(7).wrapping_add(i as u8 * 3 + 1);
+        }
+        let mk = |typ: u16, nonce: u8| {
+            let mut f = rpmb::frame();
+            rpmb::set16(&mut f, rpmb::OFF_TYPE, typ);
+            for (i, b) in f[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16].iter_mut().enumerate() {
+                *b = nonce.wrapping_add(i as u8);
+            }
+            f
+        };
+        let result = |f: &rpmb::Frame| rpmb::get16(f, rpmb::OFF_RESULT) & 0x7f;
+        // before the key is programmed every result is 0007h
+        let rsp = d.rpmb_call(&[mk(req::COUNTER, 1)], 1)?;
+        want(result(&rsp[0]) == res::NO_KEY, "RPMB counter read before the key is programmed")?;
+        let mut kf = mk(req::KEY, 2);
+        kf[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&key);
+        let rsp = d.rpmb_call(&[kf], 1)?;
+        want(rpmb::get16(&rsp[0], rpmb::OFF_TYPE) == 0x0100 && result(&rsp[0]) == res::OK, "RPMB key programming")?;
+        let rsp = d.rpmb_call(&[mk(req::COUNTER, 3)], 1)?;
+        want(result(&rsp[0]) == res::OK && rpmb::get32(&rsp[0], rpmb::OFF_COUNTER) == 0, "RPMB write counter read")?;
+        let write = |addr: u16, counter: u32, fill: u8, good_mac: bool| {
+            let mut f = mk(req::WRITE, 0);
+            rpmb::set16(&mut f, rpmb::OFF_ADDR, addr);
+            rpmb::set16(&mut f, rpmb::OFF_COUNT, 1);
+            rpmb::set32(&mut f, rpmb::OFF_COUNTER, counter);
+            f[rpmb::OFF_DATA..rpmb::OFF_DATA + 256].fill(fill);
+            let mut m = rpmb::mac(&key, &[f]);
+            if !good_mac {
+                m[5] ^= 0x10;
+            }
+            f[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&m);
+            f
+        };
+        let fill = (o.seed as u8) | 0x11;
+        let rsp = d.rpmb_call(&[write(3, 0, fill, true)], 1)?;
+        want(result(&rsp[0]) == res::OK && rpmb::get32(&rsp[0], rpmb::OFF_COUNTER) == 1, "RPMB authenticated write")?;
+        let mut rq = mk(req::READ, 9);
+        rpmb::set16(&mut rq, rpmb::OFF_ADDR, 3);
+        rpmb::set16(&mut rq, rpmb::OFF_COUNT, 1);
+        let rsp = d.rpmb_call(&[rq], 1)?;
+        want(result(&rsp[0]) == res::OK && rsp[0][rpmb::OFF_DATA..rpmb::OFF_DATA + 256].iter().all(|&b| b == fill), "RPMB authenticated read")?;
+        let rsp = d.rpmb_call(&[write(4, 1, 0x77, false)], 1)?;
+        want(result(&rsp[0]) == res::AUTH, "RPMB write with a wrong MAC")?;
+        let rsp = d.rpmb_call(&[write(4, 0, 0x77, true)], 1)?;
+        want(result(&rsp[0]) == res::COUNTER, "RPMB write with a stale write counter")?;
+        let rsp = d.rpmb_call(&[write(16, 1, 0x77, true)], 1)?;
+        want(result(&rsp[0]) == res::ADDRESS, "RPMB write beyond the region")?;
+        let mut kf = mk(req::KEY, 2);
+        kf[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&[9u8; 32]);
+        let rsp = d.rpmb_call(&[kf], 1)?;
+        want(result(&rsp[0]) == res::GENERAL, "second RPMB key programming")?;
+        let rsp = d.rpmb_call(&[mk(req::COUNTER, 5)], 1)?;
+        want(result(&rsp[0]) == res::OK && rpmb::get32(&rsp[0], rpmb::OFF_COUNTER) == 1, "RPMB write counter after the failed requests")?;
+    }
+    // ---- power modes
+    if o.power && !o.min {
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(2, false, false), None, 0)?;
+        want(r.good(), "START STOP UNIT to UFS-Sleep")?;
+        let (c, v) = d.q_read_attr(ATTR_CURRENT_POWER_MODE)?;
+        want(c == 0 && v == u64::from(pm::SLEEP), "bCurrentPowerMode in UFS-Sleep")?;
+        if d.fault == crate::drv::DrvFault::CmdInSleep {
+            let _ = d.read_blocks(0, 0, 1)?;
+        }
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(5, false, false), None, 0)?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "START STOP UNIT with power condition 5")?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(1, true, false), None, 0)?;
+        want(r.good(), "START STOP UNIT to Active")?;
+        let (c, v) = d.q_read_attr(ATTR_CURRENT_POWER_MODE)?;
+        want(c == 0 && v == u64::from(pm::ACTIVE), "bCurrentPowerMode in Active")?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(3, false, false), None, 0)?;
+        want(r.good(), "START STOP UNIT to UFS-PowerDown")?;
+        let (_, v) = d.q_read_attr(ATTR_CURRENT_POWER_MODE)?;
+        want(v == u64::from(pm::POWERDOWN), "bCurrentPowerMode in UFS-PowerDown")?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(1, true, false), None, 0)?;
+        want(r.good(), "START STOP UNIT back to Active")?;
+    }
+    // ---- interrupt aggregation: a threshold, then a timer
+    if o.ia && o.irq {
+        d.regular = true;
+        d.set_ia(3, 0);
+        for _ in 0..3 {
+            let r = d.tur(0)?;
+            want(r.good(), "TUR under interrupt aggregation (threshold)")?;
+        }
+        d.ia_service(1_000_000_000)?;
+        d.set_ia(1, 0);
+        d.regular_nop = true;
+        let r = d.nop()?;
+        want(r.ocs == 0, "NOP OUT as a Regular Command")?;
+        d.e.wait(100_000_000);
+        want(!d.e.irq(), "a NOP IN does not count towards interrupt aggregation")?;
+        d.set_ia(8, 2);
+        let r = d.tur(0)?;
+        want(r.good(), "TUR under interrupt aggregation (timer)")?;
+        d.ia_service(1_000_000_000)?;
+        let r = d.tur(1)?;
+        want(r.good(), "TUR under interrupt aggregation (timer 2)")?;
+        d.ia_service(1_000_000_000)?;
+        d.regular = false;
+        d.w(crate::hci::reg::UTRIACR, 1 << 24);
+    }
+    // ---- resets
+    if o.resets && !o.min {
+        want(d.q_flag_op(qop::CLEAR_FLAG, 0x04)? == 0, "clear fBackgroundOpsEn")?;
+        d.hw_reset(80_000);
+        let r = d.tur(0)?;
+        want(r.good(), "TUR after a RST_n glitch of 80 ns (no reset)")?;
+        d.hw_reset(2_000_000);
+        d.link_startup()?;
+        first_command(d, 0)?;
+        let r = d.nop()?;
+        want(r.ocs == 0, "NOP after the reset")?;
+        let (c, f) = d.q_read_flag(0x04)?.ok_or("no response")?;
+        want(c == 0 && f, "fBackgroundOpsEn after the reset")?;
+        let (c, v) = d.q_read_attr(ATTR_MAX_NUM_RTT)?;
+        want(c == 0 && v == 3, "bMaxNumOfRTT is kept over a hardware reset")?;
+        let r = d.inquiry(1)?;
+        want(r.good(), "INQUIRY with a pending unit attention")?;
+        first_command(d, 1)?;
+        // the last step: UFS-DeepSleep, left by a hardware reset (the Device W-LUN has a unit attention after the reset)
+        first_command(d, crate::dev::WLUN_DEVICE)?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(4, false, true), None, 0)?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "START STOP UNIT to UFS-DeepSleep with IMMED = 1")?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(4, false, false), None, 0)?;
+        want(r.good(), "START STOP UNIT to UFS-DeepSleep")?;
+        d.hw_reset(2_000_000);
+        d.link_startup()?;
+        first_command(d, 0)?;
+        let r = d.nop()?;
+        want(r.ocs == 0, "NOP after leaving UFS-DeepSleep")?;
+    }
+    let _ = blocks_done;
+    Ok(())
+}

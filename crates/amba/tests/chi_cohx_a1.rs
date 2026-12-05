@@ -464,6 +464,8 @@ struct Mini {
     seen: Vec<(usize, bool, Flit)>,
     /// the Home's registered outputs of the previous cycle (FLITPEND of the cycle before a FLITV)
     prev_hn: Vec<LinkOut>,
+    /// (cycle, link, channel) of every Home flit driven without FLITPEND in the cycle before
+    nopend: Vec<(u64, usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -495,7 +497,7 @@ fn mini(c: &MiniCfg) -> Mini {
     let hn = HnF::new(HnFCfg { n_rn: c.n_rnf, n_rnf: c.n_rnf, n_lines: c.n_lines, retry_pct: c.retry, dmt_pct: c.direct.0, dct_pct: c.direct.1, dwt_pct: c.direct.2, fwd_mask: (1 << c.n_rnf) - 1, seed: c.seed * 7919 + 13, fault: c.fault });
     let sn = SnF::new(SnFCfg { n_lines: c.n_lines, seed: c.seed + 5, fault: c.fault });
     let mon = c.mon.then(|| ChiMon::new(MonCfg { n_links: c.n_rnf + 1, ops_target: c.ops, quiet: 100, max_cycles: c.ops * 3000 + 300_000, fault: c.fault, dvm_links: (1 << c.n_rnf) - 1 }));
-    Mini { w, rnfs, hn, sn, mon, cycle: 0, seen: Vec::new(), prev_hn: Vec::new() }
+    Mini { w, rnfs, hn, sn, mon, cycle: 0, seen: Vec::new(), prev_hn: Vec::new(), nopend: Vec::new() }
 }
 
 fn through_pins(o: &LinkOut) -> LinkOut {
@@ -517,6 +519,15 @@ impl Mini {
         let rn_out: Vec<LinkOut> = self.rnfs.iter().map(|r| through_pins(&r.out)).collect();
         let hn_out: Vec<LinkOut> = self.hn.out.iter().map(through_pins).collect();
         let sn_out = through_pins(&self.sn.out);
+        if !self.prev_hn.is_empty() {
+            for (l, o) in hn_out.iter().enumerate() {
+                for (c, t) in o.tx.iter().enumerate() {
+                    if t.v && !self.prev_hn[l].tx[c].pend {
+                        self.nopend.push((self.cycle, l, c));
+                    }
+                }
+            }
+        }
         self.seen.clear();
         for (l, o) in rn_out.iter().enumerate() {
             for c in o.tx.iter().filter(|c| c.v) {
@@ -1488,6 +1499,109 @@ fn rnf_partial_store_masks_are_never_empty_or_full() {
         if first == 254 {
             assert_eq!(changed, 0xFE);
         }
+    }
+}
+
+
+#[test]
+fn rnf_transaction_ids_wrap_at_1024_and_a_response_with_txnid_1023_is_an_ordinary_one() {
+    // RN-F TxnIDs of ordinary requests run 0..=0x3FF (DVMOps use 0x400 and up): a Comp / CompDBIDResp with TxnID 0x3FF completes its request
+    let mut c = MiniCfg::new(5);
+    c.issue = 100;
+    c.n_lines = 6;
+    c.retry = 4;
+    let mut m = mini(&c);
+    let mut hit = 0;
+    m.run_drain(80_000, 95_000, |m| {
+        for (l, from_rn, f) in &m.seen {
+            if !*from_rn && *l < 2 && f.ch == Ch::Rsp && f.txn == 1023 && matches!(f.opcode, COMP | COMP_DBID_RESP) {
+                hit += 1;
+            }
+        }
+    });
+    assert!(hit > 0, "the run never answered a request of TxnID 0x3FF with a response on RSP");
+    assert!(m.idle(), "an RN-F still waits for a response");
+    assert!(m.w.errors.is_empty(), "{:?}", m.w.errors);
+}
+
+#[test]
+fn eight_request_nodes_fill_the_home_and_stay_coherent() {
+    // eight RN-Fs saturate the eight trackers of the Home: Request Retry and PCrdGrant under load, and every RN-F (bit 7 of the directory) is snooped
+    let mut c = MiniCfg::new(7);
+    c.n_rnf = 8;
+    c.n_lines = 4;
+    c.store_lines = 4;
+    c.issue = 100;
+    c.retry = 0;
+    c.mon = true;
+    c.ops = 1200;
+    let mut m = mini(&c);
+    let cap = c.ops * 4000 + 400_000;
+    let mut per_rn = [0u64; 8];
+    while !m.mon.as_ref().unwrap().done() && m.cycle < cap {
+        m.step();
+        for (l, from_rn, f) in &m.seen {
+            if *from_rn && *l < 8 && f.ch == Ch::Rsp && matches!(f.opcode, SNP_RESP | SNP_RESP_FWDED) || *from_rn && *l < 8 && f.ch == Ch::Dat && f.opcode == SNP_RESP_DATA {
+                per_rn[*l] += 1;
+            }
+        }
+    }
+    let mon = m.mon.as_ref().unwrap();
+    assert!(mon.done() && mon.stalled.is_none(), "{:?}", mon.stalled);
+    assert_eq!(mon.violations(&m.w), 0, "{:?} {:?}", m.w.errors.iter().take(3).collect::<Vec<_>>(), mon.ck.violations.iter().take(3).map(|v| v.to_string()).collect::<Vec<_>>());
+    assert!(m.w.stats.retries > 20, "the Home is full: {:?}", m.w.stats);
+    assert!(per_rn.iter().all(|&n| n > 10), "every RN-F is snooped: {per_rn:?}");
+}
+
+#[test]
+fn flitpend_fault_reaches_a_system_with_one_request_node() {
+    // the fault drives one DAT flit to RN-F 0 without FLITPEND in the cycle before (rule LNK-8); it is injected whenever there is an RN-F link
+    for n_rnf in [1usize, 2] {
+        let mut c = MiniCfg::new(4);
+        c.n_rnf = n_rnf;
+        c.fault = fault::NO_FLITPEND;
+        c.issue = 60;
+        let mut m = mini(&c);
+        for _ in 0..8000 {
+            m.step();
+        }
+        let dat = Ch::Dat as usize;
+        let bad: Vec<_> = m.nopend.iter().filter(|x| x.2 == dat).collect();
+        assert_eq!(bad.len(), 1, "{n_rnf} RN-Fs: {:?}", m.nopend);
+        assert!(bad[0].0 > FAULT_AT && bad[0].1 == 0);
+        assert!(m.nopend.iter().all(|x| x.2 == dat), "{:?}", m.nopend);
+        // without the fault every flit follows a FLITPEND
+        let mut c = MiniCfg::new(4);
+        c.n_rnf = n_rnf;
+        c.issue = 60;
+        let mut m = mini(&c);
+        for _ in 0..8000 {
+            m.step();
+        }
+        assert!(m.nopend.is_empty(), "{:?}", m.nopend);
+    }
+}
+
+#[test]
+fn dvm_sync_completion_fault_is_code_26() {
+    // fault 26: the Home (MN) completes a DVMOp(Sync) before its snoop responses are in (rule DVM-5); 27 is no fault
+    for (code, expect) in [(0u32, false), (fault::DVM_COMP_EARLY, true), (27, false)] {
+        let mut c = MiniCfg::new(6);
+        c.n_rnf = 3;
+        c.work = (0, 0, 40);
+        c.fault = code;
+        c.issue = 60;
+        c.mon = true;
+        c.ops = 2500;
+        let mut m = mini(&c);
+        for _ in 0..60_000 {
+            m.step();
+            if m.mon.as_ref().unwrap().done() {
+                break;
+            }
+        }
+        let v: Vec<String> = m.mon.as_ref().unwrap().ck.violations.iter().map(|v| v.to_string()).collect();
+        assert_eq!(v.iter().any(|s| s.contains("DVM-5")), expect, "fault {code}: {v:?}");
     }
 }
 

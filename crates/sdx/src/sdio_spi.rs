@@ -521,10 +521,7 @@ impl SpiChecker {
             52 | 53 => 1,
             _ => 0,
         };
-        if left == 0 {
-            self.st = Stage::Idle;
-            self.p = None;
-        } else if r1 & 0x50 != 0 {
+        if left == 0 || r1 & 0x50 != 0 {
             self.st = Stage::Idle;
             self.p = None;
         } else {

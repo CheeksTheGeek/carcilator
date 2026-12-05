@@ -41,9 +41,6 @@ impl Bench {
         self.host(&[Sym::STBL]);
         self.dev(&[Sym::LIDL]);
     }
-    fn ids(&self) -> Vec<&'static str> {
-        self.ck.ids()
-    }
     fn has(&self, id: &str) -> bool {
         self.ck.ids().contains(&id)
     }

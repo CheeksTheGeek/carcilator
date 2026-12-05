@@ -179,7 +179,7 @@ impl NbddBridge {
                     2 => (w >> sh) & 0xffff,
                     _ => w,
                 };
-                if self.log && self.accesses < 600 {
+                if self.log && self.accesses < 4000 {
                     io.print(&format!("NBDD log t={t} rd {:#x}/{} = {v:#x}\n", a.off, a.size));
                 }
                 self.tx.send(Rsp::Val(v)).expect("driver gone");
@@ -208,7 +208,7 @@ impl NbddBridge {
             }
             match self.rx.recv() {
                 Ok(Req::Wr(off, size, v)) => {
-                    if self.log && self.accesses < 600 {
+                    if self.log && self.accesses < 4000 {
                         io.print(&format!("NBDD log t={t} wr {off:#x}/{size} = {v:#x}\n"));
                     }
                     let we = ((1u32 << size) - 1) << (off & 3);

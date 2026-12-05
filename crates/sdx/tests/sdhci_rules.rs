@@ -32,6 +32,15 @@ fn pio_only_program_runs_clean_on_the_model() {
 }
 
 #[test]
+fn identification_clock_program_runs_clean_on_the_model() {
+    // the program of the RTL bench: identification at SDCLK Frequency Select 32, then the transfer rate (the model's SD clock is fixed: the divider is accepted)
+    let mut b = SyncRegIf::new(Sdhci::new(HFault::None), PhysDev::new(PhysCfg::sdhc()));
+    let errs = Driver::new(&mut b, HFault::None).with_id_clock(32).run_pio();
+    assert!(errs.is_empty(), "driver: {errs:?}");
+    assert!(b.hc.ids().is_empty(), "rules: {:?}", b.hc.ids());
+}
+
+#[test]
 fn seeds_move_the_end_time_and_stay_clean() {
     use sdx::seed::SeedDev;
     let mut ends = std::collections::BTreeSet::new();

@@ -1,12 +1,9 @@
 <!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->
-# sd3 lane state (round 3)
+# sdx lane state (after round 3, lane sd3)
 
+Rounds 1 - 3 are complete; nothing is half done. What a next round could do (none of it is required by a bar):
 
-item 3 (SD Host Controller Version 4 mode + ADMA3: `sdhci4.rs`, rules SDX-H19 .. H44, 26 faults, `tests/sdhci_v4.rs`, `hc-versions.md`).
-
-RESUME checklist if a later session continues (in this order):
-1. `tools/sdx/run_all.sh sdx_hc sdx_spi` with `SDX_REBUILD=1` (the last full run was made before the driver waits were shortened: a3_auto12 / a3_ignores_valid ran 30 ms of simulated time) -> every run ok.
-2. `tools/sdx/sweep.sh 20 sdx_hc sdx_spi` (same OUT_ROOT as run_all) and `SWEEP_FAULTS=1 tools/sdx/sweep.sh 3 sdx_hc sdx_spi`.
-3. `tools/sdx/mutate.sh <out.tsv>` on the frozen tree (STAGE1 now includes `sdhci_v4 spi_bit`), classify every survivor in `docs/ref/sdx/mutation-results/round3-run.tsv`.
-4. `tools/oss/sdhci_nbdd.sh` (default 20 seeds + repaired-RTL proof) from a snapshot of the tree (`/mnt/bulk/carc-scratch-models/sd3/nbsnap.sh`), then record the numbers in `docs/ref/oss-sdhci-nbdd.md`.
-5. README "Gate record" of round 3, `cargo test --workspace`, `tools/sdx/test.sh`, clippy.
+* Command issuing during a data transfer (SD Host Controller 4.20: any command without the DAT line, CMD52) needs two concurrent SD transactions in `HostEng`; the Sub Command Flag / Status and the Command Inhibit (CMD) hold that make it usable are modelled (SDX-H43, SDX-H44).
+* UHS-II Command Descriptors, the UHS-II register file (080h .. 1FFh) and PLL Enable / Host Regulator Voltage Stable / FX Event are audited as not modelled (`sdhc-audit.md`, `hc-versions.md`).
+* The ADMA2 `Int` attribute (DMA Interrupt per descriptor line) and Stop At Block Gap / Continue inside ADMA2 / ADMA3 are not modelled (as in rounds 1 and 2).
+* SD Express and the base-bus runs have no seed support in their host programs beyond the card timing (`sdx_sx` is excluded from the sweep).

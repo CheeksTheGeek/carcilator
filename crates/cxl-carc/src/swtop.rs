@@ -27,11 +27,14 @@ use carcilator_rt::foreign::{Foreign, Init, Io};
 use cxl::cfg::*;
 use cxl::flex::*;
 use cxl::hdm::{C_COMMIT, C_COMMITTED, C_IW_SHIFT, C_LOC, CompRegs, Decode, HDM_BASE, HdmFaults};
+use cxl::mfd::{Mfd, MfdChecker, MfdDid, MfdEv};
 use cxl::msg::*;
 use cxl::port::*;
+use cxl::swacs::AcsRegs;
 use cxl::swcfg::*;
 use cxl::swref::acs;
 use cxl::switch::*;
+use pcie_flit::ohc::OhcA;
 use pcie_flit::tlp::{Base, FmTlp};
 use pcie_flit::typetab::ty;
 use std::collections::{HashMap, VecDeque};
@@ -45,6 +48,8 @@ const DEV_BAR: [u64; 2] = [0xA000_0000, 0xA010_0000];
 const USP_BAR: u64 = 0xA020_0000;
 /// Tags of the devices' own requests start here (the host's wrap at 0x3FF).
 const DMA_TAG: u16 = 0x2000;
+/// The Message Code of the Upstream Messages the devices send (Vendor_Defined Type 0, routed to the Root Complex).
+const MSG_CODE: u8 = 0x7E;
 
 fn line(addr: u64, salt: u8) -> [u8; 64] {
     let mut d = [0u8; 64];
@@ -94,6 +99,15 @@ struct Plan {
     noise: u32,
     rot: usize,
     dst: u64,
+    /// Alternate Bus Base of the Upstream Port (its range is 16 buses; Downstream Port 0 the lower 8, port 1 the upper 8)
+    alt_bus: u8,
+    /// 16 MB aligned base of the Alternate Memory windows (3 MB: port 0, port 1 and a megabyte only the Upstream Port claims), Alternate Prefetchable window base (above 512 GB)
+    alt_np: u64,
+    alt_pf: u64,
+    /// BAR 0 of Downstream Port 0 / 1 (64 KB aligned, inside the Downstream Port's own memory window)
+    dbar: [u64; 2],
+    /// the Functions' BAR 0 base of the Multi-Function Device (Functions 1 and 2 at +1000h, +2000h)
+    fn_base: u64,
 }
 
 impl Plan {
@@ -110,6 +124,11 @@ impl Plan {
             noise: (r.next() as u32) & 0xF9,
             rot: r.below(10) as usize,
             dst: 0x5000_0000 + (r.below(0x1000) << 12),
+            alt_bus: (0x10 + r.below(0x60)) as u8,
+            alt_np: 0xC000_0000 + (r.below(0x20) << 24),
+            alt_pf: (0x80 + r.below(0x40)) << 32,
+            dbar: [0xA000_0000 | (1 + r.below(15)) << 16, 0xA010_0000 | (1 + r.below(15)) << 16],
+            fn_base: 0xE000_0000 + (r.below(0x80) << 20),
         }
     }
 }
@@ -127,7 +146,12 @@ struct Dev {
     /// the TLPs this device received: tags of Memory / I/O requests, (tag, status) of Completions, I/O requests seen
     rx_req: Vec<u16>,
     rx_cpl: Vec<(u16, u8)>,
+    /// the first data DWORD of each Completion with data, by tag
+    rx_data: HashMap<u16, u32>,
     io_seen: u32,
+    /// Type 1 configuration requests received (the switch forwards them only by the bus-number rules), and every request (memory, I/O, configuration) received
+    t1_seen: u32,
+    seen: u32,
 }
 
 impl Dev {
@@ -135,7 +159,7 @@ impl Dev {
         let cfg = CxlCfg::new(CxlCfgParams::new(DevType::Type3), CfgFaults::default());
         // the decoders are programmed by the host's memory writes through the switch
         let regs = CompRegs::new(4, HdmFaults::default());
-        Dev { cfg, regs, mem: HashMap::new(), reads: 0, writes: 0, inited: false, id: dev_id(i), cpl_ro: false, rx_req: vec![], rx_cpl: vec![], io_seen: 0 }
+        Dev { cfg, regs, mem: HashMap::new(), reads: 0, writes: 0, inited: false, id: dev_id(i), cpl_ro: false, rx_req: vec![], rx_cpl: vec![], rx_data: HashMap::new(), io_seen: 0, t1_seen: 0, seen: 0 }
     }
 
     fn cpl(&self, rid: u16, tag: u16, status: u8, data: &[u8]) -> FmTlp {
@@ -162,14 +186,19 @@ impl Dev {
                 Base::Cpl { tag, .. } => {
                     let status = t.ohc_a.map_or(0, |o| if let pcie_flit::ohc::OhcA::A5(a) = o { a.status } else { 0 });
                     self.rx_cpl.push((tag, status));
+                    if t.payload.len() >= 4 {
+                        self.rx_data.insert(tag, u32::from_le_bytes([t.payload[0], t.payload[1], t.payload[2], t.payload[3]]));
+                    }
                 }
                 Base::Io { rid, tag, .. } => {
+                    self.seen += 1;
                     self.io_seen += 1;
                     self.rx_req.push(tag);
                     // no I/O space: Unsupported Request
                     p.send_tlp(&self.cpl(rid, tag, 1, &[]));
                 }
                 Base::Mem { rid, tag, addr, .. } => {
+                    self.seen += 1;
                     self.rx_req.push(tag);
                     let bar = self.cfg.bar0_base();
                     let off = addr.wrapping_sub(bar);
@@ -188,15 +217,21 @@ impl Dev {
                 }
                 Base::Cfg { tag, reg, .. } => match t.typ {
                     ty::CFGRD0 => {
+                        self.seen += 1;
                         let v = self.cfg.read32(reg << 2);
                         p.send_tlp(&self.cpl(RID, tag, 0, &v.to_le_bytes()));
                     }
                     ty::CFGWR0 => {
+                        self.seen += 1;
                         let v = u32::from_le_bytes([t.payload[0], t.payload[1], t.payload[2], t.payload[3]]);
                         self.cfg.write32(reg << 2, v, 0xF);
                         p.send_tlp(&self.cpl(RID, tag, 0, &[]));
                     }
-                    _ => p.send_tlp(&self.cpl(RID, tag, 1, &[])),
+                    _ => {
+                        self.seen += 1;
+                        self.t1_seen += 1;
+                        p.send_tlp(&self.cpl(RID, tag, 1, &[]))
+                    }
                 },
                 _ => {}
             }
@@ -244,7 +279,66 @@ enum Op {
     MRdAny(u64),
     /// An I/O read: nobody has an I/O register, so a Completion with Unsupported Request status comes back (from the switch or from the device it reached).
     IoRd(u32),
+    /// A request of the host whose outcome is judged on the host side (what came back, which device saw it) and counted in a feature counter.
+    X(Xk, Want, Ctr),
+    /// A configuration read of Function `g` (Type 0, the Upstream Port's bus, Device 0) or of any Type 1 / Type 0 target: (type1, bus, dev, function, offset, expected data, counter).
+    Rc(bool, u8, u8, u8, u16, Option<u32>, Ctr),
+    /// The same for a write: Successful Completion is the expectation.
+    Wc(bool, u8, u8, u8, u16, u32, Ctr),
 }
+
+/// The request kind of an `Op::X`.
+#[derive(Clone, Copy, Debug)]
+enum Xk {
+    /// a memory read (3 DW header below 4 GB, 4 DW above)
+    Mem(u64),
+    /// a memory read with the 64-bit header format whatever the address
+    Mem64(u64),
+    Io(u32),
+    /// a Type 1 / Type 0 configuration read of (bus, device) at offset 0
+    Cfg(bool, u8, u8),
+}
+
+/// What the host expects of an `Op::X`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    /// the switch answers Unsupported Request itself: no device saw the request
+    Ur,
+    /// the request reached device `j` and only it (whatever the device answered)
+    Fwd(usize),
+    /// Successful Completion with this data, no device saw the request (the switch served it)
+    Data(u32),
+    /// the request completes, no verdict on how
+    Any,
+}
+
+/// The feature counters of the new phases (the PASS line prints each; the program plans how many operations of each kind it contains and every one must succeed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ctr {
+    None = 0,
+    AltReg,
+    AltMem,
+    AltBus,
+    AltBme,
+    BrCtl,
+    Isa,
+    Vga,
+    DspBar,
+    Iob,
+    DspMta,
+    UspMta,
+    Urr,
+    Msg,
+    Aer,
+    UspSrv,
+    UfCpl,
+    Undef,
+    Mfd,
+    NullCap,
+}
+
+const NCTR: usize = 20;
+const CTR_NAMES: [&str; NCTR] = ["none", "alt_reg", "alt_mem", "alt_bus", "alt_bme", "brctl", "isa", "vga", "dsp_bar", "iob", "dsp_mta", "usp_mta", "urr", "msg", "aer", "usp_srv", "uf_cpl", "undef", "mfd", "null_cap"];
 
 /// Where a device's request must arrive / where the Completion for it must arrive.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -252,6 +346,8 @@ enum Rq {
     Dev(usize),
     Host,
     Nowhere,
+    /// the specification leaves the handling undefined: not judged
+    Any,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -260,6 +356,8 @@ enum Cp {
     At(usize, u8),
     Host,
     Nowhere,
+    /// not judged
+    Any,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -267,6 +365,10 @@ enum Dk {
     Wr,
     Rd,
     Io,
+    /// an Upstream Message with implicit routing to the Root Complex (code 7Eh, the tag in DW2)
+    Msg,
+    /// an unsolicited Completion for the Requester ID `rid`
+    Cpl,
 }
 
 /// The kind of outcome, for the counters.
@@ -276,6 +378,10 @@ enum Cls {
     Redirect,
     Violation,
     Ur,
+    /// the switch itself served the request (a BAR 0 of the switch)
+    Served,
+    /// no verdict
+    Undef,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -288,12 +394,53 @@ struct Dma {
     req: Rq,
     cpl: Cp,
     cls: Cls,
+    /// the data of a write (default: the plan's data xor the tag) and the data the Completion at the device must carry
+    data: Option<u32>,
+    want: Option<u32>,
+    ctr: Ctr,
+}
+
+impl Dma {
+    fn new(src: usize, kind: Dk, addr: u64, at: u8, rid: u16, req: Rq, cpl: Cp, cls: Cls) -> Dma {
+        Dma { src, kind, addr, at, rid, req, cpl, cls, data: None, want: None, ctr: Ctr::None }
+    }
+    fn ctr(mut self, c: Ctr) -> Dma {
+        self.ctr = c;
+        self
+    }
+    fn data(mut self, d: u32) -> Dma {
+        self.data = Some(d);
+        self
+    }
+    fn want(mut self, d: u32) -> Dma {
+        self.want = Some(d);
+        self
+    }
+}
+
+/// A Function of the Multi-Function Device of the Upstream Port sends a Request or a Completion to its peers (injected into the switch node; the result is checked by the program).
+#[derive(Clone, Copy, Debug)]
+struct MfdX {
+    src: usize,
+    /// `Ok(addr, at, posted)`: a Memory Request; `Err(dest, ro)`: a Completion for Function `dest`
+    what: Result<(u64, u8, bool), (usize, bool)>,
+    exp: Mx,
+}
+
+/// What an operation of a Function must do: delivered to Function `g`, left the device Upstream, ACS Violation (Completer Abort Completion for a Non-Posted Request), no verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mx {
+    Fn(usize),
+    Up,
+    Viol,
+    Undef,
 }
 
 #[derive(Clone, Copy)]
 enum Step {
     Cfg(Op),
     Dma(Dma),
+    Mfd(MfdX),
     Wait(u64),
     /// The Relaxed Ordering bit of the Completions device 1 sends.
     Ro(bool),
@@ -302,11 +449,15 @@ enum Step {
 
 /// What a TLP of the switch waits for: its query to the SystemVerilog decode.
 enum Pend {
-    Cfg { tlp: FmTlp, type1: bool, bus: u8, dev: u8, write: bool, off: u16, val: u32 },
+    Cfg { tlp: FmTlp, type1: bool, bus: u8, dev: u8, func: u8, write: bool, off: u16, val: u32 },
     Mem { tlp: FmTlp, addr: u64, wide: bool },
     Io { tlp: FmTlp, addr: u32 },
-    UpReq { i: usize, tlp: FmTlp, addr: u64, at: u8, rid: u16, posted: bool, io: bool },
+    /// A Request (memory, I/O or Message) received on the secondary side of Downstream Port `i`, with the header fields the Header Log records.
+    UpReq { i: usize, tlp: FmTlp, ut: UpTlp },
     UpCpl { i: usize, tlp: FmTlp, dest: u16, ro: bool },
+    /// Function `src` of the Multi-Function Device sends a Request / Completion to its peers.
+    MfdReq { src: usize, addr: u64, at: u8, posted: bool, tag: u16 },
+    MfdCpl { src: usize, dest: usize, ro: bool, tag: u16 },
 }
 
 /// The decision of the switch, from the Rust model or from the reply of the SystemVerilog one.
@@ -316,6 +467,13 @@ enum Dec {
     Mem(MemRoute),
     Io(IoRoute),
     Up(UpDid),
+    Mfd(MfdDid),
+}
+
+/// What the checkers see for a decided TLP.
+enum Ev {
+    Sw(SwCfgEv),
+    Mfd(MfdEv),
 }
 
 /// A query on its way to the SystemVerilog decode and what its reply is compared with (shadow mode) or does (DUT mode).
@@ -350,6 +508,17 @@ pub struct CxlSwitch {
     usp_regs: CompRegs,
     usp_synced: bool,
     usp_bar: u64,
+    /// BAR 0 of the Downstream Ports as the DUT's header writes assigned it (the model's own in shadow mode), and the registers the switch serves there
+    dsp_bar: [u64; 2],
+    dsp_regs: [HashMap<u16, u32>; 2],
+    /// the Functions of the Upstream Port's device (NFN of them) and their checker
+    nfn: usize,
+    mfd: Mfd,
+    mchk: MfdChecker,
+    mfd_sent: Vec<(u16, MfdX)>,
+    mfd_did: HashMap<u16, MfdDid>,
+    mfd_checked: usize,
+    n_served: u32,
     dut: bool,
     to_ref: VecDeque<Q>,
     awaiting: VecDeque<Slot>,
@@ -363,6 +532,8 @@ pub struct CxlSwitch {
     dev: [Dev; 2],
     got: Vec<(u16, Msg, Option<[u8; 64]>)>,
     cycles: u64,
+    /// simulation time (ps, `io.time()`) of the evaluation in progress: the stamp of every checker event
+    ts: u64,
     watch: u64,
     settle: u64,
     first_violation_at: Option<u64>,
@@ -401,11 +572,18 @@ pub struct CxlSwitch {
     any_ok: u32,
     io_ur: u32,
     n_steps: usize,
+    // the feature counters of the new phases: done / planned, and the host's view of the operation in flight
+    ctr: [u32; NCTR],
+    plan_ctr: [u32; NCTR],
+    plan_io: [u32; 2],
+    plan_t1: [u32; 2],
+    x_snap: [u32; 2],
+    cfg_x_bad: u32,
 }
 
 fn io_ids(c: &CxlSwitch) -> Vec<&'static str> {
     let mut v: Vec<&'static str> = vec![];
-    for r in [&c.chk.r, &c.cfgchk.r] {
+    for r in [&c.chk.r, &c.cfgchk.r, &c.mchk.r] {
         v.extend(r.ids());
     }
     for p in [&c.host, &c.links[0], &c.links[1]] {
@@ -417,6 +595,26 @@ fn io_ids(c: &CxlSwitch) -> Vec<&'static str> {
     v.sort_unstable();
     v.dedup();
     v
+}
+
+/// The unwritten DWORD at `off` of the scratch BAR 0 of Downstream Port `i` reads this.
+fn dsp_fill(i: usize, off: u16) -> u32 {
+    0xD5B0_0000 | (i as u32) << 16 | (off & !3) as u32
+}
+
+/// One clock of a link at simulation time `ts` (ps): the monitors' time is the simulation's.
+fn step_pair(p: &mut PortPair, ts: u64) {
+    p.t = ts.saturating_sub(p.period);
+    p.step();
+}
+
+/// First DW Byte Enables of a request (OHC-A1 / A2; absent: 1111b, 2.2.5.2).
+fn first_be(t: &FmTlp) -> u8 {
+    match t.ohc_a {
+        Some(OhcA::A1(a)) => a.first_be,
+        Some(OhcA::A2(a)) => a.first_be,
+        _ => 0xF,
+    }
 }
 
 fn win_regs(lo: u64, hi: u64) -> u32 {
@@ -436,6 +634,7 @@ impl Foreign for CxlSwitch {
         let mut sf = SwFaults::default();
         let mut cf = SwCfgFaults::default();
         let mut af = cxl::swacs::AcsFaults::default();
+        let mut mf = cxl::mfd::MfdFaults::default();
         if let Some(names) = init.plusarg("CXL_SW_FAULT=") {
             for n in names.split(',') {
                 match n {
@@ -472,6 +671,51 @@ impl Foreign for CxlSwitch {
                     "viol_no_cpl" => af.viol_no_cpl = true,
                     "viol_ur_status" => af.viol_ur_status = true,
                     "viol_no_sta" => af.viol_no_sta = true,
+                    "alt_ignore_enable" => cf.alt_ignore_enable = true,
+                    "alt_needs_mse" => cf.alt_needs_mse = true,
+                    "alt_wrong_port" => cf.alt_wrong_port = true,
+                    "alt_limit_exclusive" => cf.alt_limit_exclusive = true,
+                    "alt_bus_ignore_enable" => cf.alt_bus_ignore_enable = true,
+                    "alt_bus_exclusive" => cf.alt_bus_exclusive = true,
+                    "alt_bus_as_type0" => cf.alt_bus_as_type0 = true,
+                    "alt_bme_ignored" => cf.alt_bme_ignored = true,
+                    "alt_bme_everywhere" => cf.alt_bme_everywhere = true,
+                    "alt_ctl_stuck" => cf.alt_ctl_stuck = true,
+                    "alt_nibble_rw" => cf.alt_nibble_rw = true,
+                    "isa_ignored" => cf.isa_ignored = true,
+                    "isa_blocks_low" => cf.isa_blocks_low = true,
+                    "isa_up_ignored" => cf.isa_up_ignored = true,
+                    "vga_ignored" => cf.vga_ignored = true,
+                    "vga_ignores_mse" => cf.vga_ignores_mse = true,
+                    "vga16_ignored" => cf.vga16_ignored = true,
+                    "bridge_ctl_stuck" => cf.bridge_ctl_stuck = true,
+                    "dsp_bar_forwards" => cf.dsp_bar_forwards = true,
+                    "usp_acs_present" => cf.usp_acs_present = true,
+                    "iob_ignored" => af.iob_ignored = true,
+                    "dsp_mta_ignored" => af.dsp_mta_ignored = true,
+                    "dsp_mta_block_redirects" => af.dsp_mta_block_redirects = true,
+                    "usp_mta_ignored" => af.usp_mta_ignored = true,
+                    "urr_ignored" => af.urr_ignored = true,
+                    "urr_always_ur" => af.urr_always_ur = true,
+                    "msg_sv_ignored" => af.msg_sv_ignored = true,
+                    "aer_no_ues" => af.aer_no_ues = true,
+                    "aer_np_no_ces" => af.aer_np_no_ces = true,
+                    "aer_ignores_cem" => af.aer_ignores_cem = true,
+                    "aer_logs_masked" => af.aer_logs_masked = true,
+                    "aer_hdr_overwrite" => af.aer_hdr_overwrite = true,
+                    "aer_hdr_wrong" => af.aer_hdr_wrong = true,
+                    "aer_w1c_ignored" => af.aer_w1c_ignored = true,
+                    "aer_mask_stuck" => af.aer_mask_stuck = true,
+                    "mfd_rr_ignored" => mf.rr_ignored = true,
+                    "mfd_eg_ignored" => mf.eg_ignored = true,
+                    "mfd_dt_ignored" => mf.dt_ignored = true,
+                    "mfd_miss_to_fn0" => mf.miss_to_fn0 = true,
+                    "mfd_cr_ignored" => mf.cr_ignored = true,
+                    "mfd_cr_ignores_ro" => mf.cr_ignores_ro = true,
+                    "mfd_sv_implemented" => mf.sv_implemented = true,
+                    "mfd_ecv_own_bit_rw" => mf.ecv_own_bit_rw = true,
+                    "mfd_viol_no_cpl" => mf.viol_no_cpl = true,
+                    "mfd_viol_no_sta" => mf.viol_no_sta = true,
                     "" => {}
                     _ => panic!("unknown switch fault {n}"),
                 }
@@ -492,6 +736,25 @@ impl Foreign for CxlSwitch {
         cfgsw.dsp[1].io32 = false;
         let mut cfgchk = SwCfgChecker::new(2);
         cfgchk.port_mut(Some(1)).io32 = false;
+        // the build-time configuration: the ACS Enhanced Capability, the Memory Target Access fields, BAR 0 of the Downstream Ports, the Functions of the Upstream Port's device
+        let prm = |n: &str, d: i64| init.param_int(n).map_or(d, |v| v as i64);
+        let (enh, mta_dsp, mta_usp, dspbar, nfn) = (prm("ENH", 3), prm("MTA_DSP", 3), prm("MTA_USP", 3), prm("DSPBAR", 3), prm("NFN", 3) as usize);
+        for i in 0..2 {
+            let bit = |m: i64| m >> i & 1 != 0;
+            if bit(enh) {
+                cfgsw.acs[i] = AcsRegs::new(cfgsw.ports[i]).enhanced(bit(mta_dsp), bit(mta_usp));
+                let r = cfgchk.port_mut(Some(i));
+                r.acs_cap |= acs::ENH;
+                r.mta_dsp = bit(mta_dsp);
+                r.mta_usp = bit(mta_usp);
+            }
+            if bit(dspbar) {
+                cfgsw.dsp[i].has_bar = true;
+                cfgchk.port_mut(Some(i)).has_bar = true;
+            }
+        }
+        let mut mfd = Mfd::new(nfn);
+        mfd.f = mf;
         let seed = init.plusarg("SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(init.param_int("SEED").unwrap_or(0) as u64);
         let plan = Plan::new(seed);
         let mut q = VecDeque::new();
@@ -544,8 +807,32 @@ impl Foreign for CxlSwitch {
         // a request to bus 5: in no range, the switch must not forward it (Unsupported Request); a memory read in no window likewise
         q.push_back(Op::Rd(true, 5, 0, 0x00, None));
         q.push_back(Op::MUr(0xB000_0000));
-        let steps = program(&plan);
+        let steps = program(&plan, nfn, enh & 3 == 3);
         let n_steps = steps.len();
+        let mut plan_ctr = [0u32; NCTR];
+        // the requests each device must have seen: the host's forwarded I/O reads of the old program (2 each), the device-originated I/O requests routed to a peer, the host
+        // operations judged as forwarded
+        let (mut plan_io, mut plan_t1) = ([2u32; 2], [0u32; 2]);
+        for st in &steps {
+            match st {
+                Step::Dma(Dma { kind: Dk::Io, req: Rq::Dev(j), .. }) => plan_io[*j] += 1,
+                Step::Cfg(Op::X(Xk::Io(_), Want::Fwd(j), _)) => plan_io[*j] += 1,
+                Step::Cfg(Op::X(Xk::Cfg(true, ..), Want::Fwd(j), _)) => plan_t1[*j] += 1,
+                _ => {}
+            }
+            let c = match st {
+                Step::Cfg(Op::X(_, _, c) | Op::Rc(.., c) | Op::Wc(.., c)) => *c,
+                Step::Dma(d) => d.ctr,
+                Step::Mfd(m) => {
+                    if m.exp == Mx::Undef {
+                        plan_ctr[Ctr::Undef as usize] += 1;
+                    }
+                    Ctr::Mfd
+                }
+                _ => Ctr::None,
+            };
+            plan_ctr[c as usize] += 1;
+        }
         let mut s = CxlSwitch {
             rst: init.input_index("rst_n").unwrap_or(0),
             done_out: init.output_index("done").unwrap_or(0),
@@ -560,6 +847,15 @@ impl Foreign for CxlSwitch {
             usp_regs: CompRegs::new(2, HdmFaults::default()),
             usp_synced: false,
             usp_bar: 0,
+            dsp_bar: [0; 2],
+            dsp_regs: [HashMap::new(), HashMap::new()],
+            nfn,
+            mchk: MfdChecker::new(nfn),
+            mfd,
+            mfd_sent: vec![],
+            mfd_did: HashMap::new(),
+            mfd_checked: 0,
+            n_served: 0,
             dut: init.test_plusarg("CXL_SW_DUT"),
             to_ref: VecDeque::new(),
             awaiting: VecDeque::new(),
@@ -573,6 +869,7 @@ impl Foreign for CxlSwitch {
             dev: [Dev::new(0), Dev::new(1)],
             got: vec![],
             cycles: 0,
+            ts: 0,
             watch: init.param_int("WATCH").unwrap_or(1_500_000) as u64,
             settle: init.param_int("SETTLE").unwrap_or(4000) as u64,
             first_violation_at: None,
@@ -609,6 +906,12 @@ impl Foreign for CxlSwitch {
             any_ok: 0,
             io_ur: 0,
             n_steps,
+            ctr: [0; NCTR],
+            plan_ctr,
+            plan_io,
+            plan_t1,
+            x_snap: [0; 2],
+            cfg_x_bad: 0,
         };
         s.chk_mon_init();
         s
@@ -627,6 +930,7 @@ impl Foreign for CxlSwitch {
             return;
         }
         self.cycles += 1;
+        self.ts = io.time();
         // the reply of the SystemVerilog decode to the query of two clocks ago
         if !io.input_has_x(self.r_in[0]) && io.input_u64(self.r_in[0]) & 1 != 0 {
             let r = io.input_u64(self.r_in[1]);
@@ -650,7 +954,7 @@ impl Foreign for CxlSwitch {
         }
         if !self.quiet {
             let mut v: Vec<(cxl::Rule, u64, String)> = vec![];
-            for r in [&self.chk.r, &self.cfgchk.r] {
+            for r in [&self.chk.r, &self.cfgchk.r, &self.mchk.r] {
                 v.extend(r.v.iter().map(|x| (x.rule, x.t, x.msg.clone())));
             }
             for p in [&self.host, &self.links[0], &self.links[1]] {
@@ -671,16 +975,20 @@ impl Foreign for CxlSwitch {
 }
 
 /// The ACS phases, the 64-bit prefetchable window, the I/O windows and the register read-backs, as a program of steps.
-fn program(p: &Plan) -> VecDeque<Step> {
+fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     let mut v: Vec<Vec<Step>> = vec![];
     let ctl = |port: u8, c: u16| Step::Cfg(Op::Wr(true, 1, port, acs::OFF + 4, (c as u32) << 16));
     let ecv = |port: u8, e: u32| Step::Cfg(Op::Wr(true, 1, port, acs::OFF + 8, e));
     let cmd = |port: u8, c: u32| Step::Cfg(Op::Wr(true, 1, port, 0x04, c));
-    let d = |kind, addr, at, rid, req, cpl, cls| Step::Dma(Dma { src: 0, kind, addr, at, rid, req, cpl, cls });
+    let d = |kind, addr, at, rid, req, cpl, cls| Step::Dma(Dma::new(0, kind, addr, at, rid, req, cpl, cls));
     let peer = DEV_BAR[1] + 0x40;
     let own = DEV_BAR[0] + 0x40;
     let nobody = p.dst;
     let r0 = dev_id(0);
+    // the ACS Capability register of a Downstream Port, and the Control bits that are read-write (with the Enhanced Capability: I/O Request Blocking, Unclaimed Request Redirect and
+    // the Memory Target Access fields, here set to 01b / 10b)
+    let cap = 0x087Fu32 | if enh { 0x80 } else { 0 };
+    let ctl_all: u16 = if enh { 0x7F | 0x80 | 0x1000 | 0x100 | 0x800 } else { 0x7F };
     let sta_read = |sta: bool| Step::Cfg(Op::Rd(true, 1, 0, 0x1C, Some(reg1c(true, 0, 0, sta))));
     let sta_clear = Step::Cfg(Op::Wr(true, 1, 0, 0x1C, 1 << 27));
     let ph = |steps: Vec<Step>| -> Vec<Step> {
@@ -770,10 +1078,11 @@ fn program(p: &Plan) -> VecDeque<Step> {
     v.push(vec![
         ctl(0, 0),
         ecv(0, 0),
-        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF, Some(0x0001_000D))),
-        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 4, Some(0x0000_087F))),
-        Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 4, 0xFFFF_FFFF)),
-        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 4, Some(0x007F_087F))),
+        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF, Some(0x0001_000D | (acs::NEXT_DSP as u32) << 20))),
+        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 4, Some(cap))),
+        // every control bit but the reserved Memory Target Access encodings (11b) and the bits above the implemented ones
+        Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 4, ((ctl_all | 0xE000) as u32) << 16)),
+        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 4, Some(cap | (ctl_all as u32) << 16))),
         ctl(0, 0),
         Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 8, 0xFFFF_FFFF)),
         Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 8, Some(0xFD))),
@@ -850,13 +1159,376 @@ fn program(p: &Plan) -> VecDeque<Step> {
     out.push_back(Step::Cfg(Op::IoRd(io0 + 4)));
     out.push_back(Step::Cfg(Op::Wr(true, 1, 0, 0x04, 7)));
     // a peer-to-peer I/O request (device 0 to port 1's window) is routed directly, or redirected
-    out.push_back(Step::Dma(Dma { src: 0, kind: Dk::Io, addr: io1 as u64 + 8, at: 0, rid: r0, req: Rq::Dev(1), cpl: Cp::At(0, 1), cls: Cls::Direct }));
+    out.push_back(Step::Dma(Dma::new(0, Dk::Io, io1 as u64 + 8, 0, r0, Rq::Dev(1), Cp::At(0, 1), Cls::Direct)));
     out.push_back(Step::Wait(500));
     out.push_back(Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 4, (acs::RR as u32) << 16)));
-    out.push_back(Step::Dma(Dma { src: 0, kind: Dk::Io, addr: io1 as u64 + 8, at: 0, rid: r0, req: Rq::Host, cpl: Cp::Nowhere, cls: Cls::Redirect }));
+    out.push_back(Step::Dma(Dma::new(0, Dk::Io, io1 as u64 + 8, 0, r0, Rq::Host, Cp::Nowhere, Cls::Redirect)));
     out.push_back(Step::Wait(500));
     out.push_back(Step::Check);
     out.push_back(Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 4, 0)));
+    // ================================================================ the phases of round 6, all always on (the state they find: every ACS control clear, Command 7 on all three ports,
+    // the windows and I/O windows of the program above; each phase leaves the switch as it found it, apart from the Downstream Ports' BAR 0 and the alternate windows)
+    let ports = [None, Some(0usize), Some(1usize)];
+    let pt = |k: Option<usize>| match k {
+        None => (false, 0u8, 0u8),
+        Some(i) => (true, 1u8, i as u8),
+    };
+    // a counted write / read of a port's configuration space (Type 0 for the Upstream Port, Type 1 for a Downstream Port)
+    let w = |k: Option<usize>, off: u16, v: u32, c: Ctr| {
+        let (t, b, dv) = pt(k);
+        Step::Cfg(Op::Wc(t, b, dv, 0, off, v, c))
+    };
+    let r = |k: Option<usize>, off: u16, e: u32, c: Ctr| {
+        let (t, b, dv) = pt(k);
+        Step::Cfg(Op::Rc(t, b, dv, 0, off, Some(e), c))
+    };
+    let x = |k: Xk, want: Want, c: Ctr| Step::Cfg(Op::X(k, want, c));
+    let xm = |a: u64, want: Want, c: Ctr| x(Xk::Mem(a), want, c);
+    let xi = |a: u32, want: Want, c: Ctr| x(Xk::Io(a), want, c);
+    let dma = |dm: Dma| [Step::Dma(dm), Step::Wait(260)];
+    let seg_end = |v: &mut Vec<Step>| {
+        v.push(Step::Wait(700));
+        v.push(Step::Check);
+    };
+    let nd = |v: &VecDeque<Step>, extra: &Vec<Step>| (v.iter().chain(extra.iter()).filter(|s| matches!(s, Step::Dma(_) | Step::Mfd(_))).count()) as u16;
+    let reg_ctl = |c: u16| (c as u32) << 16;
+    // DSP 0's I/O window registers with Secondary Status: reading / clearing it (a write of 1 to bit 27 rewrites the I/O Base / Limit, so it carries the window)
+    let win0 = ((io0 >> 8) & 0xF0) | (((io0 + 0xFFF) >> 8) & 0xF0) << 8;
+    let sta_rd = |sta: bool| r(Some(0), 0x1C, reg1c(true, io0, io0 + 0xFFF, sta), Ctr::None);
+    let sta_clr = w(Some(0), 0x1C, win0 | 1 << 27, Ctr::None);
+    let nobody = p.dst;
+
+    // ---- (a) the alternate ranges of the CXL DVSEC for Ports (offset 200h): nothing decoded while Alt Memory and ID Space Enable = 0, then memory windows regardless of Memory Space
+    // Enable, the Type 1 forwarding of the Alternate Bus range, Alt BME for a requester inside it
+    let (b0, np, pfw) = (p.alt_bus, p.alt_np, p.alt_pf);
+    let abus = [(b0, b0 + 15), (b0, b0 + 7), (b0 + 8, b0 + 15)];
+    let anp = [(np, np + 0x2F_FFFF), (np, np + 0xF_FFFF), (np + 0x10_0000, np + 0x1F_FFFF)];
+    let apf = [(pfw, pfw + 0x2F_FFFF), (pfw, pfw + 0xF_FFFF), (pfw + 0x10_0000, pfw + 0x1F_FFFF)];
+    let busreg = |k: usize, ctl: u16| ctl as u32 | (abus[k].0 as u32) << 16 | (abus[k].1 as u32) << 24;
+    let mut v: Vec<Step> = vec![];
+    for k in 0..3 {
+        // the low nibble of the Alternate Memory Base is reserved: write it set, read it back clear
+        v.push(w(ports[k], 0x20C, busreg(k, 0), Ctr::None));
+        v.push(w(ports[k], 0x210, win_regs(anp[k].0, anp[k].1) | 0xF, Ctr::None));
+        v.push(w(ports[k], 0x214, win_regs(apf[k].0, apf[k].1), Ctr::None));
+        v.push(w(ports[k], 0x218, (apf[k].0 >> 32) as u32, Ctr::None));
+        v.push(w(ports[k], 0x21C, (apf[k].1 >> 32) as u32, Ctr::None));
+        v.push(r(ports[k], 0x20C, busreg(k, 0), Ctr::AltReg));
+        v.push(r(ports[k], 0x210, win_regs(anp[k].0, anp[k].1), Ctr::AltReg));
+        v.push(r(ports[k], 0x214, win_regs(apf[k].0, apf[k].1), Ctr::AltReg));
+        v.push(r(ports[k], 0x218, (apf[k].0 >> 32) as u32, Ctr::AltReg));
+        v.push(r(ports[k], 0x21C, (apf[k].1 >> 32) as u32, Ctr::AltReg));
+    }
+    // Port Control Extensions: bits 0 .. 3 and 14 are read-write, the rest reads 0
+    v.push(w(Some(1), 0x20C, busreg(2, 0xFFFF), Ctr::None));
+    v.push(r(Some(1), 0x20C, busreg(2, 0x400F), Ctr::AltReg));
+    v.push(w(Some(1), 0x20C, busreg(2, 0), Ctr::None));
+    // the DVSEC header words
+    v.push(r(Some(0), 0x200, 0x0001_0023, Ctr::AltReg));
+    v.push(r(None, 0x208, 0x0000_0003, Ctr::AltReg));
+    // disabled: the windows and the bus range decode nothing
+    v.push(xm(np + 0x100, Want::Ur, Ctr::AltMem));
+    v.push(xm(np + 0x10_0100, Want::Ur, Ctr::AltMem));
+    v.push(xm(pfw + 0x100, Want::Ur, Ctr::AltMem));
+    v.push(x(Xk::Cfg(true, b0 + 2, 0), Want::Ur, Ctr::AltBus));
+    v.push(x(Xk::Cfg(true, b0 + 10, 0), Want::Ur, Ctr::AltBus));
+    // enabled: Memory Space Enable clear on all three ports, the alternate windows still forward
+    for k in 0..3 {
+        v.push(w(ports[k], 0x20C, busreg(k, EXT_ALT_EN), Ctr::AltReg));
+    }
+    for k in 0..3 {
+        v.push(r(ports[k], 0x20C, busreg(k, EXT_ALT_EN), Ctr::AltReg));
+        v.push(w(ports[k], 0x04, 5, Ctr::None));
+    }
+    v.push(xm(np + 0x100, Want::Fwd(0), Ctr::AltMem));
+    v.push(xm(np + 0xF_FFFC, Want::Fwd(0), Ctr::AltMem));
+    v.push(xm(np + 0x10_0100, Want::Fwd(1), Ctr::AltMem));
+    v.push(xm(np + 0x1F_FFFC, Want::Fwd(1), Ctr::AltMem));
+    v.push(xm(pfw + 0x100, Want::Fwd(0), Ctr::AltMem));
+    v.push(xm(pfw + 0x10_0100, Want::Fwd(1), Ctr::AltMem));
+    // the Upstream Port's window holds a megabyte no Downstream Port claims, and ends at its limit
+    v.push(xm(np + 0x20_0100, Want::Ur, Ctr::AltMem));
+    v.push(xm(np + 0x30_0000, Want::Ur, Ctr::AltMem));
+    // Memory Space Enable gates the normal windows: the BAR / window address of the enumeration is rejected
+    v.push(xm(0xA000_0040, Want::Ur, Ctr::AltMem));
+    for k in 0..3 {
+        v.push(w(ports[k], 0x04, 7, Ctr::None));
+    }
+    // the Type 1 forwarding of the Alternate Bus range (inclusive limits, port 0 the lower half, port 1 the upper half), nothing outside
+    for (bus, want) in [(b0 + 2, Want::Fwd(0)), (b0 + 7, Want::Fwd(0)), (b0 + 8, Want::Fwd(1)), (b0 + 10, Want::Fwd(1)), (b0 + 15, Want::Fwd(1)), (b0 + 16, Want::Ur), (b0 - 1, Want::Ur)] {
+        v.push(x(Xk::Cfg(true, bus, 0), want, Ctr::AltBus));
+    }
+    seg_end(&mut v);
+    // Alt BME: a requester whose bus number is inside Downstream Port 0's alternate range follows Alt BME (clear: rejected although Bus Master Enable is set), anyone else Bus Master Enable
+    let rid_in = (b0 as u16 + 2) << 8;
+    v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, rid_in, Rq::Nowhere, Cp::Nowhere, Cls::Ur).ctr(Ctr::AltBme)));
+    v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, rid_in, Rq::Nowhere, Cp::At(0, 1), Cls::Ur).ctr(Ctr::AltBme)));
+    v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::AltBme)));
+    // Alt BME set and Bus Master Enable clear: the requester inside the range is forwarded, the other one rejected
+    v.push(w(Some(0), 0x20C, busreg(1, EXT_ALT_EN | EXT_ALT_BME), Ctr::AltReg));
+    v.push(w(Some(0), 0x04, 3, Ctr::None));
+    v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, rid_in, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::AltBme)));
+    v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, rid_in, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::AltBme)));
+    v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, r0, Rq::Nowhere, Cp::Nowhere, Cls::Ur).ctr(Ctr::AltBme)));
+    v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, r0, Rq::Nowhere, Cp::At(0, 1), Cls::Ur).ctr(Ctr::AltBme)));
+    // restore: Bus Master Enable, the alternate decoders off
+    v.push(w(Some(0), 0x04, 7, Ctr::None));
+    for k in 0..3 {
+        v.push(w(ports[k], 0x20C, busreg(k, 0), Ctr::AltReg));
+    }
+    v.push(xm(np + 0x100, Want::Ur, Ctr::AltMem));
+    seg_end(&mut v);
+    out.extend(v);
+
+    // ---- (b) Bridge Control: ISA Enable, VGA Enable, VGA 16-bit Decode
+    let (isa_a, plain) = (io1 + 0x104, io1 + 4);
+    let mut v: Vec<Step> = vec![];
+    // the register: bits 0 .. 4 read-write
+    v.push(w(Some(0), 0x3C, 0xFFFF_0000, Ctr::None));
+    v.push(r(Some(0), 0x3C, 0x001F_0000, Ctr::BrCtl));
+    for k in ports {
+        v.push(w(k, 0x3C, reg_ctl(4), Ctr::None));
+        v.push(r(k, 0x3C, reg_ctl(4), Ctr::BrCtl));
+    }
+    // ISA Enable: the last 768 bytes of each 1 KB block of the first 64 KB are not forwarded downstream (the first 256 are), and forwarded Upstream from the secondary side
+    v.push(xi(isa_a, Want::Ur, Ctr::Isa));
+    v.push(xi(isa_a + 0x2F8, Want::Ur, Ctr::Isa));
+    v.push(xi(plain, Want::Fwd(1), Ctr::Isa));
+    v.push(xi(io1 + 0x400, Want::Fwd(1), Ctr::Isa));
+    v.extend(dma(Dma::new(0, Dk::Io, isa_a as u64, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Isa)));
+    v.extend(dma(Dma::new(0, Dk::Io, plain as u64, 0, r0, Rq::Dev(1), Cp::At(0, 1), Cls::Direct).ctr(Ctr::Isa)));
+    for k in ports {
+        v.push(w(k, 0x3C, 0, Ctr::None));
+    }
+    v.push(xi(isa_a, Want::Fwd(1), Ctr::Isa));
+    v.extend(dma(Dma::new(0, Dk::Io, isa_a as u64, 0, r0, Rq::Dev(1), Cp::At(0, 1), Cls::Direct).ctr(Ctr::Isa)));
+    seg_end(&mut v);
+    // VGA Enable on the Upstream Port and Downstream Port 0: legacy video memory and the VGA I/O addresses go to device 0 whatever the windows say (10-bit decode: the 1 KB aliases too)
+    for k in [None, Some(0)] {
+        v.push(w(k, 0x3C, reg_ctl(8), Ctr::None));
+        v.push(r(k, 0x3C, reg_ctl(8), Ctr::BrCtl));
+    }
+    v.push(xm(0xA_0040, Want::Fwd(0), Ctr::Vga));
+    v.push(xm(0xB_FFFC, Want::Fwd(0), Ctr::Vga));
+    v.push(xm(0xC_0000, Want::Ur, Ctr::Vga));
+    v.push(xi(0x3B4, Want::Fwd(0), Ctr::Vga));
+    v.push(xi(0x3C4, Want::Fwd(0), Ctr::Vga));
+    v.push(xi(0x7B4, Want::Fwd(0), Ctr::Vga));
+    v.push(xi(0x3BC, Want::Ur, Ctr::Vga));
+    v.push(xi(0x3AF, Want::Ur, Ctr::Vga));
+    v.push(xi(0x3E0, Want::Ur, Ctr::Vga));
+    // a VGA address received at the secondary side of the port: the handling is undefined (no verdict)
+    v.extend(dma(Dma::new(0, Dk::Rd, 0xA_0040, 0, r0, Rq::Any, Cp::Any, Cls::Undef).ctr(Ctr::Undef)));
+    // VGA 16-bit Decode: Address[15:10] must be 0
+    for k in [None, Some(0)] {
+        v.push(w(k, 0x3C, reg_ctl(24), Ctr::None));
+        v.push(r(k, 0x3C, reg_ctl(24), Ctr::BrCtl));
+    }
+    v.push(xi(0x7B4, Want::Ur, Ctr::Vga));
+    v.push(xi(0x3B4, Want::Fwd(0), Ctr::Vga));
+    // VGA Enable clear: nothing is forwarded
+    for k in [None, Some(0)] {
+        v.push(w(k, 0x3C, 0, Ctr::None));
+    }
+    v.push(xm(0xA_0040, Want::Ur, Ctr::Vga));
+    v.push(xi(0x3B4, Want::Ur, Ctr::Vga));
+    v.extend(dma(Dma::new(0, Dk::Wr, 0xA_0040, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Vga)));
+    seg_end(&mut v);
+    out.extend(v);
+
+    // ---- (c) the ACS Enhanced Capability: BAR 0 of the Downstream Ports (served by the switch), I/O Request Blocking, DSP / USP Memory Target Access, Unclaimed Request Redirect
+    let [d0, d1] = p.dbar;
+    let hdm1 = USP_BAR + HDM_BASE as u64 + 0x30;
+    let usp_d0 = (HPA0 as u32, USP_BAR + HDM_BASE as u64 + 0x10);
+    let wv = (p.data | 0x1000_0000) & 0xF000_0000;
+    let mut v: Vec<Step> = vec![];
+    for (i, dbar) in [d0, d1].into_iter().enumerate() {
+        v.push(w(Some(i), 0x10, 0xFFFF_FFFF, Ctr::None));
+        v.push(r(Some(i), 0x10, 0xFFFF_0000, Ctr::DspBar));
+        v.push(w(Some(i), 0x10, dbar as u32, Ctr::None));
+        v.push(r(Some(i), 0x10, dbar as u32, Ctr::DspBar));
+    }
+    // the host reads its registers, writes one and reads it back (the switch serves BAR 0 of a Downstream Port; nothing reaches the devices)
+    v.push(xm(d0 + 0x40, Want::Data(dsp_fill(0, 0x40)), Ctr::DspBar));
+    v.push(xm(d1 + 0x80, Want::Data(dsp_fill(1, 0x80)), Ctr::DspBar));
+    v.push(Step::Cfg(Op::MWr(d1 + 0x80, p.data)));
+    v.push(xm(d1 + 0x80, Want::Data(p.data), Ctr::DspBar));
+    // I/O Request Blocking: an I/O request of device 0 is an ACS Violation (Completer Abort), a memory request is not blocked
+    v.push(ctl(0, acs::IOB));
+    v.extend(dma(Dma::new(0, Dk::Io, io1 as u64 + 8, 0, r0, Rq::Nowhere, Cp::At(0, 4), Cls::Violation).ctr(Ctr::Iob)));
+    v.extend(dma(Dma::new(0, Dk::Wr, DEV_BAR[1] + 0x40, 0, r0, Rq::Dev(1), Cp::Nowhere, Cls::Direct).ctr(Ctr::Iob)));
+    v.extend([sta_rd(true), sta_clr, sta_rd(false)]);
+    // DSP Memory Target Access: a request of device 0 for the BAR 0 of port 1 is served (00b), an ACS Violation (01b), sent Upstream (10b)
+    let dsp_rd = d1 + 0x40;
+    v.push(ctl(0, 0));
+    v.extend(dma(Dma::new(0, Dk::Rd, dsp_rd, 0, r0, Rq::Nowhere, Cp::At(0, 0), Cls::Served).want(dsp_fill(1, 0x40)).ctr(Ctr::DspMta)));
+    v.extend(dma(Dma::new(0, Dk::Wr, d1 + 0x44, 0, r0, Rq::Nowhere, Cp::Nowhere, Cls::Served).data(p.data ^ 0x55).ctr(Ctr::DspMta)));
+    v.push(xm(d1 + 0x44, Want::Data(p.data ^ 0x55), Ctr::DspMta));
+    v.push(ctl(0, 1 << 8));
+    v.extend(dma(Dma::new(0, Dk::Rd, dsp_rd, 0, r0, Rq::Nowhere, Cp::At(0, 4), Cls::Violation).ctr(Ctr::DspMta)));
+    v.extend(dma(Dma::new(0, Dk::Wr, dsp_rd, 0, r0, Rq::Nowhere, Cp::Nowhere, Cls::Violation).ctr(Ctr::DspMta)));
+    v.extend([sta_rd(true), sta_clr, sta_rd(false)]);
+    v.push(ctl(0, 2 << 8));
+    v.extend(dma(Dma::new(0, Dk::Rd, dsp_rd, 0, r0, Rq::Host, Cp::Nowhere, Cls::Redirect).ctr(Ctr::DspMta)));
+    // USP Memory Target Access likewise on the Upstream Port's BAR 0 (its component registers: an HDM decoder's base)
+    v.push(ctl(0, 0));
+    v.extend(dma(Dma::new(0, Dk::Rd, usp_d0.1, 0, r0, Rq::Nowhere, Cp::At(0, 0), Cls::Served).want(usp_d0.0).ctr(Ctr::UspMta)));
+    v.extend(dma(Dma::new(0, Dk::Wr, hdm1, 0, r0, Rq::Nowhere, Cp::Nowhere, Cls::Served).data(wv).ctr(Ctr::UspSrv)));
+    v.push(xm(hdm1, Want::Data(wv), Ctr::UspSrv));
+    v.push(ctl(0, 1 << 10));
+    v.extend(dma(Dma::new(0, Dk::Rd, usp_d0.1, 0, r0, Rq::Nowhere, Cp::At(0, 4), Cls::Violation).ctr(Ctr::UspMta)));
+    v.extend([sta_rd(true), sta_clr, sta_rd(false)]);
+    v.push(ctl(0, 2 << 10));
+    v.extend(dma(Dma::new(0, Dk::Rd, usp_d0.1, 0, r0, Rq::Host, Cp::Nowhere, Cls::Redirect).ctr(Ctr::UspMta)));
+    // Unclaimed Request Redirect: a read inside the Upstream Port's window that no Downstream Port claims is answered Unsupported Request, or sent Upstream with the control set
+    let hole = 0xA024_0040;
+    v.push(Step::Cfg(Op::Wr(false, 0, 0, 0x20, win_regs(DEV_BAR[0], 0xA02F_0000))));
+    v.push(ctl(0, 0));
+    v.extend(dma(Dma::new(0, Dk::Rd, hole, 0, r0, Rq::Nowhere, Cp::At(0, 1), Cls::Ur).ctr(Ctr::Urr)));
+    v.extend(dma(Dma::new(0, Dk::Wr, hole, 0, r0, Rq::Nowhere, Cp::Nowhere, Cls::Ur).ctr(Ctr::Urr)));
+    v.push(ctl(0, acs::URR));
+    v.extend(dma(Dma::new(0, Dk::Rd, hole, 0, r0, Rq::Host, Cp::Nowhere, Cls::Redirect).ctr(Ctr::Urr)));
+    v.push(ctl(0, 0));
+    v.push(Step::Cfg(Op::Wr(false, 0, 0, 0x20, win_regs(DEV_BAR[0], DEV_BAR[1]))));
+    seg_end(&mut v);
+    out.extend(v);
+
+    // ---- (d) Messages: Source Validation covers an Upstream Message, Bus Master Enable does not stop one
+    let mut v: Vec<Step> = vec![];
+    v.extend(dma(Dma::new(0, Dk::Msg, 0, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Msg)));
+    v.extend(dma(Dma::new(0, Dk::Msg, 0, 0, p.spoof, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Msg)));
+    v.push(ctl(0, acs::SV));
+    v.extend(dma(Dma::new(0, Dk::Msg, 0, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Msg)));
+    v.extend(dma(Dma::new(0, Dk::Msg, 0, 0, p.spoof, Rq::Nowhere, Cp::Nowhere, Cls::Violation).ctr(Ctr::Msg)));
+    v.extend([sta_rd(true), sta_clr, sta_rd(false)]);
+    v.push(ctl(0, 0));
+    v.push(cmd(0, 3));
+    v.extend(dma(Dma::new(0, Dk::Msg, 0, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Msg)));
+    v.push(cmd(0, 7));
+    seg_end(&mut v);
+    out.extend(v);
+
+    // ---- (e) AER of Downstream Port 0: the logging of ACS Violations (6.12.5, 6.2.4), expected values computed from what was sent
+    const A: u16 = AER_OFF;
+    let aer = |off: u16, e: u32| r(Some(0), A + off, e, Ctr::Aer);
+    let hdr_rd = |tag: u16, posted: bool| {
+        [(if posted { 0x4000_0001 } else { 0x0000_0001 }), (p.spoof as u32) << 16 | ((tag as u8) as u32) << 8 | 0xF, p.dst as u32 & !3, 0]
+    };
+    let (ue, ce) = (1u32 << 21, 1u32 << 13);
+    let mut v: Vec<Step> = vec![ctl(0, acs::SV)];
+    // a clean start: status cleared (write 1), masks / severity as reset
+    v.extend([w(Some(0), A + 4, ue, Ctr::None), w(Some(0), A + 0x10, ce, Ctr::None), w(Some(0), A + 8, 0, Ctr::None), w(Some(0), A + 0xC, 0, Ctr::None), w(Some(0), A + 0x14, ce, Ctr::None)]);
+    v.extend([aer(0, 0x2002_0001), aer(4, 0), aer(8, 0), aer(0xC, 0), aer(0x10, 0), aer(0x14, ce)]);
+    let tg = |v: &Vec<Step>, o: &VecDeque<Step>| DMA_TAG + nd(o, v);
+    // a Non-Posted violation: Advisory Non-Fatal Error Status is set and, the mask being set, nothing more
+    v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, p.spoof, Rq::Nowhere, Cp::At(0, 4), Cls::Violation)));
+    v.extend([aer(0x10, ce), aer(4, 0)]);
+    // unmasked: it is logged (UES, First Error Pointer, Header Log)
+    v.extend([w(Some(0), A + 0x10, ce, Ctr::None), w(Some(0), A + 0x14, 0, Ctr::None)]);
+    let t2 = tg(&v, &out);
+    v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, p.spoof, Rq::Nowhere, Cp::At(0, 4), Cls::Violation)));
+    let h2 = hdr_rd(t2, false);
+    v.extend([aer(0x10, ce), aer(4, ue), aer(0x18, 21), aer(0x1C, h2[0]), aer(0x20, h2[1]), aer(0x24, h2[2]), aer(0x28, h2[3])]);
+    // a second one while the First Error Pointer is valid: the first header stays
+    v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, p.spoof, Rq::Nowhere, Cp::Nowhere, Cls::Violation)));
+    v.extend([aer(4, ue), aer(0x20, h2[1]), aer(0x1C, h2[0])]);
+    // write 1 clears the status (RW1CS); the next violation is logged
+    v.extend([w(Some(0), A + 4, ue, Ctr::None), aer(4, 0), w(Some(0), A + 0x10, ce, Ctr::None), aer(0x10, 0)]);
+    let t4 = tg(&v, &out);
+    v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, p.spoof, Rq::Nowhere, Cp::Nowhere, Cls::Violation)));
+    let h4 = hdr_rd(t4, true);
+    v.extend([aer(4, ue), aer(0x10, 0), aer(0x18, 21), aer(0x1C, h4[0]), aer(0x20, h4[1]), aer(0x24, h4[2]), aer(0x28, h4[3])]);
+    // masked: the status bit is set, the header is not recorded
+    v.extend([w(Some(0), A + 4, ue, Ctr::None), w(Some(0), A + 8, 0xFFFF_FFFF, Ctr::None), aer(8, ue)]);
+    v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, p.spoof, Rq::Nowhere, Cp::Nowhere, Cls::Violation)));
+    v.extend([aer(4, ue), aer(0x20, h4[1])]);
+    // severity: only the ACS Violation bit exists
+    v.extend([w(Some(0), A + 0xC, 0xFFFF_FFFF, Ctr::None), aer(0xC, ue), w(Some(0), A + 0xC, 0, Ctr::None), w(Some(0), A + 8, 0, Ctr::None), w(Some(0), A + 4, ue, Ctr::None), aer(4, 0)]);
+    v.extend([sta_rd(true), sta_clr, sta_rd(false), ctl(0, 0)]);
+    seg_end(&mut v);
+    out.extend(v);
+
+    // ---- (f) what the unit tests showed only on the model: Upstream Forwarding of a Completion, a 64-bit-format read below 4 GB and the other cases without a verdict
+    let mut v: Vec<Step> = vec![ctl(0, acs::UF)];
+    // an unsolicited Completion for a Requester on the port's own bus range reaches the host with Upstream Forwarding
+    v.extend(dma(Dma::new(0, Dk::Cpl, 0, 0, r0, Rq::Nowhere, Cp::Host, Cls::Redirect).ctr(Ctr::UfCpl)));
+    v.push(ctl(0, 0));
+    // without it the handling is undefined, and so is a request that targets the port's own egress
+    v.extend(dma(Dma::new(0, Dk::Cpl, 0, 0, r0, Rq::Any, Cp::Any, Cls::Undef).ctr(Ctr::Undef)));
+    v.extend(dma(Dma::new(0, Dk::Wr, DEV_BAR[0] + 0x40, 0, r0, Rq::Any, Cp::Any, Cls::Undef).ctr(Ctr::Undef)));
+    // the host reads with the 64-bit header format an address below 4 GB inside a window: the specification does not say what the receiver does, the program only completes it
+    v.push(x(Xk::Mem64(0xA00F_0100), Want::Any, Ctr::Undef));
+    seg_end(&mut v);
+    out.extend(v);
+
+    // ---- (g) the Upstream Port's device: a single function has no ACS capability (a Null Extended Capability heads its list), a Multi-Function Device has the Functions' ACS
+    let mut v: Vec<Step> = vec![];
+    if nfn == 1 {
+        v.push(Step::Cfg(Op::Rc(false, 0, 0, 0, acs::OFF, Some(0x2000_0000), Ctr::NullCap)));
+        v.push(Step::Cfg(Op::Wc(false, 0, 0, 0, acs::OFF + 4, 0xFFFF_FFFF, Ctr::NullCap)));
+        v.push(Step::Cfg(Op::Rc(false, 0, 0, 0, acs::OFF + 4, Some(0), Ctr::NullCap)));
+        v.push(Step::Cfg(Op::Rc(false, 0, 0, 0, acs::OFF + 8, Some(0), Ctr::NullCap)));
+        v.push(Step::Cfg(Op::Rc(false, 0, 0, 0, DVSEC_OFF, Some(0x0001_0023), Ctr::NullCap)));
+    } else {
+        let (b1, b2) = (p.fn_base + 0x1000, p.fn_base + 0x2000);
+        let fb = [USP_BAR, b1, b2];
+        let fr = |g: usize, off: u16, e: u32| Step::Cfg(Op::Rc(false, 0, 0, g as u8, off, Some(e), Ctr::Mfd));
+        let fw = |g: usize, off: u16, val: u32| Step::Cfg(Op::Wc(false, 0, 0, g as u8, off, val, Ctr::Mfd));
+        let mx = |src: usize, addr: u64, at: u8, posted: bool, exp: Mx| [Step::Mfd(MfdX { src, what: Ok((addr, at, posted)), exp }), Step::Wait(120)];
+        let mc = |src: usize, dest: usize, ro: bool, exp: Mx| [Step::Mfd(MfdX { src, what: Err((dest, ro)), exp }), Step::Wait(120)];
+        // Functions 1 and 2: Memory Space Enable, Bus Master Enable and a 4 KB BAR 0 (Function 0's are the Upstream Port's)
+        for g in 1..3 {
+            v.extend([fw(g, 0x10, fb[g] as u32), fw(g, 0x04, 6), fr(g, 0x10, fb[g] as u32), fr(g, 0x04, 6)]);
+        }
+        // the ACS capability of each Function: header, Capability (Request Redirect, Completion Redirect, Egress Control, Direct Translated P2P; vector size 8), Control, vector
+        for g in 0..3 {
+            v.extend([fr(g, 0x100, 0x0001_000D), fr(g, 0x104, 0x086C), fr(g, 0x108, 0)]);
+            // Source Validation, Translation Blocking and Upstream Forwarding are not implemented; the Function's own vector bit is hardwired 0
+            v.extend([fw(g, 0x104, 0xFFFF_0000), fr(g, 0x104, 0x006C_086C), fw(g, 0x108, 0xFFFF_FFFF), fr(g, 0x108, 0xFF & !(1u32 << g))]);
+            v.extend([fw(g, 0x104, 0), fw(g, 0x108, 0)]);
+        }
+        let a2 = b2 + 0x40;
+        // Function 1 sends Requests for Function 2's BAR: directly (all controls clear), redirected Upstream (Request Redirect), blocked by Egress Control (Completer Abort and
+        // Signaled Target Abort in the Status register of the sender), directly again when the vector bit is clear, redirected when both are set
+        v.extend(mx(1, a2, 0, false, Mx::Fn(2)));
+        v.push(fw(1, 0x104, reg_ctl(acs::RR)));
+        v.extend(mx(1, a2, 0, false, Mx::Up));
+        v.extend(mx(1, a2, 0, true, Mx::Up));
+        v.extend([fw(1, 0x104, reg_ctl(acs::EG)), fw(1, 0x108, 1 << 2)]);
+        v.extend(mx(1, a2, 0, false, Mx::Viol));
+        v.extend([fr(1, 0x04, 0x0800_0006), fw(1, 0x04, 0x0800_0006), fr(1, 0x04, 6)]);
+        v.extend(mx(1, a2, 0, true, Mx::Viol));
+        v.extend([fr(1, 0x04, 0x0800_0006), fw(1, 0x04, 0x0800_0006), fr(1, 0x04, 6)]);
+        v.push(fw(1, 0x108, 1));
+        v.extend(mx(1, a2, 0, false, Mx::Fn(2)));
+        v.extend([fw(1, 0x104, reg_ctl(acs::EG | acs::RR)), fw(1, 0x108, 1 << 2)]);
+        v.extend(mx(1, a2, 0, false, Mx::Up));
+        v.push(fw(1, 0x108, 1));
+        v.extend(mx(1, a2, 0, false, Mx::Fn(2)));
+        // Direct Translated P2P: only AT = 10b is exempt from the redirect
+        v.extend([fw(1, 0x104, reg_ctl(acs::RR | acs::DT)), fw(1, 0x108, 0)]);
+        v.extend(mx(1, a2, 2, false, Mx::Fn(2)));
+        v.extend(mx(1, a2, 0, false, Mx::Up));
+        v.extend(mx(1, a2, 3, false, Mx::Up));
+        v.push(fw(1, 0x104, 0));
+        // a Request no Function's BAR claims leaves the device; one for the sender's own BAR is not judged; Functions 0 and 2 send as well
+        v.extend(mx(1, nobody, 0, false, Mx::Up));
+        v.extend(mx(1, b1 + 0x10, 0, false, Mx::Undef));
+        v.extend(mx(2, fb[0] + 0x40, 0, false, Mx::Fn(0)));
+        v.push(fw(0, 0x104, reg_ctl(acs::RR)));
+        v.extend(mx(0, b1 + 0x20, 0, false, Mx::Up));
+        v.push(fw(0, 0x104, 0));
+        v.extend(mx(0, b1 + 0x20, 0, false, Mx::Fn(1)));
+        // Completions: Completion Redirect sends the non-Relaxed-Ordering one Upstream
+        v.extend(mc(1, 2, false, Mx::Fn(2)));
+        v.push(fw(1, 0x104, reg_ctl(acs::CR)));
+        v.extend(mc(1, 2, false, Mx::Up));
+        v.extend(mc(1, 2, true, Mx::Fn(2)));
+        v.extend(mc(1, 6, false, Mx::Up));
+        v.push(fw(1, 0x104, 0));
+    }
+    seg_end(&mut v);
+    out.extend(v);
     out
 }
 
@@ -872,7 +1544,34 @@ impl CxlSwitch {
     }
 
     fn feed(&mut self, ev: SwCfgEv) {
-        self.cfgchk.feed_at(self.cycles * 1000, ev);
+        self.cfgchk.feed_at(self.ts, ev);
+    }
+
+    /// Function 0 of the Upstream Port's device takes its Command register and BAR 0 from the Upstream Port's header: tell the Multi-Function Device checker what the checker's
+    /// own reference of that header holds.
+    fn mirror_fn0(&mut self) {
+        let (cmd, bar) = {
+            let p = self.cfgchk.port(None);
+            (p.cmd, p.bar0)
+        };
+        self.mchk.set_fn(0, cmd, bar);
+    }
+
+    fn feed_mfd(&mut self, ev: MfdEv) {
+        self.mirror_fn0();
+        self.mchk.feed_at(self.ts, ev);
+    }
+
+    /// The configuration access of Function `func` at `off` belongs to the Multi-Function Device model / checker (Functions 1 and up, and Function 0's Command / Status DWORD and ACS
+    /// capability when the device has several Functions); the rest is the Upstream Port's Type 1 header.
+    fn is_fn_reg(&self, func: u8, off: u16) -> bool {
+        self.nfn > 1 && (func != 0 || matches!(off, 0x04 | 0x100 | 0x104 | 0x108))
+    }
+
+    /// The model of the Multi-Function Device accesses a Function's registers (Function 0's Command and BAR 0 are the Upstream Port's header).
+    fn mfd_sync(&mut self) {
+        self.mfd.fns[0].cmd = self.cfgsw.usp.cmd;
+        self.mfd.fns[0].bar0 = self.cfgsw.usp.bar0;
     }
 
     // ---- the decisions: the Rust model, or the reply of the SystemVerilog decode --------------------------------------------------------------------------------
@@ -898,6 +1597,7 @@ impl CxlSwitch {
             Pend::Mem { .. } => Dec::Mem(match cls {
                 1 => MemRoute::Usp,
                 2 => MemRoute::Down(port),
+                6 => MemRoute::Dsp(port),
                 _ => MemRoute::Ur,
             }),
             Pend::Io { .. } => Dec::Io(if cls == 2 { IoRoute::Down(port) } else { IoRoute::Ur }),
@@ -906,20 +1606,41 @@ impl CxlSwitch {
                 2 => UpDid::Peer(port),
                 3 => UpDid::Up,
                 4 => UpDid::Viol(st),
+                6 => UpDid::Dsp(port),
                 _ => UpDid::Ur(st),
             }),
+            Pend::MfdReq { src, .. } => Dec::Mfd(match cls {
+                2 => MfdDid::Fn(port),
+                4 => MfdDid::Viol(st),
+                254 => MfdDid::Fn(*src),
+                _ => MfdDid::Up,
+            }),
+            Pend::MfdCpl { .. } => Dec::Mfd(if cls == 2 { MfdDid::Fn(port) } else { MfdDid::Up }),
         }
     }
 
     /// The model's decision (it also performs a header write / read on its registers).
     fn model_dec(&mut self, p: &Pend) -> Dec {
         match p {
-            Pend::Cfg { type1, bus, dev, write, off, val, .. } => {
-                let route = self.cfgsw.forward(*type1, *bus, *dev);
+            Pend::Cfg { type1, bus, dev, func, write, off, val, .. } => {
+                let mut route = self.cfgsw.forward(*type1, *bus, *dev);
+                if route == CfgRoute::Usp && *func as usize >= self.nfn {
+                    route = CfgRoute::Ur;
+                }
                 let mut data = 0;
                 if matches!(route, CfgRoute::Usp | CfgRoute::DspHdr(_)) {
+                    let fnreg = route == CfgRoute::Usp && self.is_fn_reg(*func, *off);
                     if *write {
-                        self.cfgsw.write_hdr(route, *off, *val);
+                        if route != CfgRoute::Usp || *func == 0 {
+                            self.cfgsw.write_hdr(route, *off, *val);
+                        }
+                        if fnreg {
+                            self.mfd_sync();
+                            self.mfd.write32(*func as usize, *off, *val);
+                        }
+                    } else if fnreg {
+                        self.mfd_sync();
+                        data = self.mfd.read32(*func as usize, *off);
                     } else {
                         data = self.cfgsw.read_hdr(route, *off);
                     }
@@ -928,40 +1649,70 @@ impl CxlSwitch {
             }
             Pend::Mem { addr, .. } => Dec::Mem(self.cfgsw.forward_mem(*addr)),
             Pend::Io { addr, .. } => Dec::Io(self.cfgsw.forward_io(*addr)),
-            Pend::UpReq { i, addr, at, rid, posted, io, .. } => Dec::Up(self.cfgsw.up_request(*i, *io, *addr, *at, *rid, *posted)),
+            Pend::UpReq { i, ut, .. } => Dec::Up(self.cfgsw.up_tlp(*i, ut)),
             Pend::UpCpl { i, dest, ro, .. } => Dec::Up(self.cfgsw.up_completion(*i, *dest, *ro)),
+            Pend::MfdReq { src, addr, at, posted, .. } => {
+                self.mfd_sync();
+                Dec::Mfd(self.mfd.request(*src, *addr, *at, *posted))
+            }
+            Pend::MfdCpl { src, dest, ro, .. } => {
+                self.mfd_sync();
+                Dec::Mfd(self.mfd.completion(*src, *dest, *ro))
+            }
         }
     }
 
     fn query_of(p: &Pend) -> Q {
         match p {
-            Pend::Cfg { type1, bus, dev, write, off, val, .. } => Q { kind: 1, port: 0, addr: (*bus as u64) | (*dev as u64) << 8 | (*type1 as u64) << 16 | (*write as u64) << 17 | (*off as u64) << 32, val: *val, aux: 0 },
+            Pend::Cfg { type1, bus, dev, func, write, off, val, .. } => {
+                Q { kind: 1, port: 0, addr: (*bus as u64) | (*dev as u64) << 8 | (*func as u64) << 13 | (*type1 as u64) << 16 | (*write as u64) << 17 | (*off as u64) << 32, val: *val, aux: 0 }
+            }
             Pend::Mem { addr, wide, .. } => Q { kind: 2, port: 0, addr: *addr, val: 0, aux: *wide as u16 },
             Pend::Io { addr, .. } => Q { kind: 3, port: 0, addr: *addr as u64, val: 0, aux: 0 },
-            Pend::UpReq { i, addr, at, rid, posted, io, .. } => Q { kind: 4, port: *i as u8, addr: *addr, val: *rid as u32, aux: (*at as u16) | (*io as u16) << 2 | (*posted as u16) << 3 },
+            Pend::UpReq { i, ut, .. } => {
+                let msg = ut.kind == ReqKind::Msg;
+                let io = ut.kind == ReqKind::Io;
+                let lenc = if msg { ut.hdr.fbe as u32 } else { ut.hdr.len as u32 & 0x3FF };
+                let val = ut.rid as u32 | (if msg { 0 } else { ut.hdr.fbe as u32 & 0xF }) << 16 | lenc << 20;
+                let aux = (ut.at as u16) | (io as u16) << 2 | (ut.posted as u16) << 3 | (msg as u16) << 4 | (ut.wide as u16) << 5 | (ut.hdr.write as u16) << 6 | (ut.hdr.tag as u16) << 7;
+                Q { kind: 4, port: *i as u8, addr: ut.addr, val, aux }
+            }
             Pend::UpCpl { i, dest, ro, .. } => Q { kind: 5, port: *i as u8, addr: 0, val: *dest as u32, aux: *ro as u16 },
+            Pend::MfdReq { src, addr, at, posted, .. } => Q { kind: 6, port: *src as u8, addr: *addr, val: 0, aux: (*at as u16) | (*posted as u16) << 3 },
+            Pend::MfdCpl { src, dest, ro, .. } => Q { kind: 7, port: *src as u8, addr: 0, val: *dest as u32, aux: *ro as u16 },
         }
     }
 
-    /// The events the checker sees for a decided TLP (a configuration request also gives the header write / read).
-    fn events(p: &Pend, d: Dec) -> Vec<SwCfgEv> {
+    /// The events the checkers see for a decided TLP (a configuration request also gives the header write / read).
+    fn events(&self, p: &Pend, d: Dec) -> Vec<Ev> {
         match (p, d) {
-            (Pend::Cfg { type1, bus, dev, write, off, val, .. }, Dec::Cfg(route, data)) => {
-                let mut v = vec![SwCfgEv::Req { type1: *type1, bus: *bus, dev: *dev, did: route }];
+            (Pend::Cfg { type1, bus, dev, func, write, off, val, .. }, Dec::Cfg(route, data)) => {
+                let mut v = vec![Ev::Sw(SwCfgEv::Req { type1: *type1, bus: *bus, dev: *dev, did: route })];
+                let fnreg = route == CfgRoute::Usp && self.is_fn_reg(*func, *off);
                 let port = match route {
                     CfgRoute::Usp => Some(None),
                     CfgRoute::DspHdr(i) => Some(Some(i)),
                     _ => None,
                 };
                 if let Some(port) = port {
-                    v.push(if *write { SwCfgEv::Wr { port, off: *off, val: *val } } else { SwCfgEv::Rd { port, off: *off, val: data } });
+                    // the Type 1 header of the port: not for a Function other than 0, not for the registers the Multi-Function Device owns
+                    let own = route != CfgRoute::Usp || (*func == 0 && !(self.nfn > 1 && matches!(*off, 0x100 | 0x104 | 0x108)));
+                    if own && (*write || !fnreg) {
+                        v.push(Ev::Sw(if *write { SwCfgEv::Wr { port, off: *off, val: *val } } else { SwCfgEv::Rd { port, off: *off, val: data } }));
+                    }
+                    if fnreg {
+                        let g = *func as usize;
+                        v.push(Ev::Mfd(if *write { MfdEv::Wr { g, off: *off, val: *val } } else { MfdEv::Rd { g, off: *off, val: data } }));
+                    }
                 }
                 v
             }
-            (Pend::Mem { addr, wide, .. }, Dec::Mem(r)) => vec![SwCfgEv::MemReqF { addr: *addr, wide: *wide, did: r }],
-            (Pend::Io { addr, .. }, Dec::Io(r)) => vec![SwCfgEv::IoReq { addr: *addr, did: r }],
-            (Pend::UpReq { i, addr, at, rid, posted, io, .. }, Dec::Up(u)) => vec![SwCfgEv::UpReq { ingress: *i, io: *io, addr: *addr, at: *at, rid: *rid, posted: *posted, did: u }],
-            (Pend::UpCpl { i, dest, ro, .. }, Dec::Up(u)) => vec![SwCfgEv::UpCpl { ingress: *i, dest: *dest, ro: *ro, did: u }],
+            (Pend::Mem { addr, wide, .. }, Dec::Mem(r)) => vec![Ev::Sw(SwCfgEv::MemReqF { addr: *addr, wide: *wide, did: r })],
+            (Pend::Io { addr, .. }, Dec::Io(r)) => vec![Ev::Sw(SwCfgEv::IoReq { addr: *addr, did: r })],
+            (Pend::UpReq { i, ut, .. }, Dec::Up(u)) => vec![Ev::Sw(SwCfgEv::UpTlpEv { ingress: *i, t: *ut, did: u })],
+            (Pend::UpCpl { i, dest, ro, .. }, Dec::Up(u)) => vec![Ev::Sw(SwCfgEv::UpCpl { ingress: *i, dest: *dest, ro: *ro, did: u })],
+            (Pend::MfdReq { src, addr, at, posted, .. }, Dec::Mfd(m)) => vec![Ev::Mfd(MfdEv::Req { src: *src, addr: *addr, at: *at, posted: *posted, did: m })],
+            (Pend::MfdCpl { src, dest, ro, .. }, Dec::Mfd(m)) => vec![Ev::Mfd(MfdEv::Cpl { src: *src, dest: *dest, ro: *ro, did: m })],
             _ => vec![],
         }
     }
@@ -969,9 +1720,13 @@ impl CxlSwitch {
     /// A TLP of the switch needs a decision: ask the SystemVerilog decode; the model decides at once (shadow) or the reply does (DUT).
     fn submit(&mut self, p: Pend) {
         let q = Self::query_of(&p);
+        self.mirror_fn0();
         // what the checker prescribes for it (before any of its events is fed)
         let (exp, exp_data) = self.prescribe(&p);
-        let mask = if matches!(p, Pend::Cfg { off: 0x1C, .. }) { !(1u32 << 27) } else { u32::MAX };
+        let mask = match p {
+            Pend::Cfg { off: 0x1C, .. } => !(1u32 << 27),
+            _ => u32::MAX,
+        };
         self.to_ref.push_back(q);
         if self.dut {
             self.awaiting.push_back(Slot { exp, exp_data, mask, pend: Some(p) });
@@ -982,20 +1737,42 @@ impl CxlSwitch {
         }
     }
 
+    /// The reply code of a decision of a Function of the Multi-Function Device.
+    fn mfd_code(d: MfdDid) -> Exp {
+        let (c, port, st) = match d {
+            MfdDid::Fn(g) => (2u32, g as u32, 0xFFu32),
+            MfdDid::Up => (3, 0, 0xFF),
+            MfdDid::Viol(s) => (4, 0, s.map_or(0xFF, |x| x as u32)),
+        };
+        Exp::Code(c | port << 8 | st << 16)
+    }
+
     /// The reply the checker prescribes for a query (route code, and for a header read the register value).
     fn prescribe(&self, p: &Pend) -> (Exp, Exp) {
         match p {
-            Pend::Cfg { type1, bus, dev, write, off, .. } => {
-                let exp = self.cfgchk.want_code(&SwCfgEv::Req { type1: *type1, bus: *bus, dev: *dev, did: CfgRoute::Ur });
+            Pend::Cfg { type1, bus, dev, func, write, off, .. } => {
+                let mut exp = self.cfgchk.want_code(&SwCfgEv::Req { type1: *type1, bus: *bus, dev: *dev, did: CfgRoute::Ur });
+                // the Function Number of a Type 0 request to the Upstream Port's device: Functions that exist answer, the others reject
+                if let Exp::Code(c) = exp {
+                    if c as u8 == 1 {
+                        exp = if (*func as usize) < self.nfn { Exp::Code(c | (*func as u32) << 8) } else { Exp::Code(0xFF << 16) };
+                    }
+                }
                 let data = match exp {
                     Exp::Code(c) if !*write && matches!(c as u8, 1 | 5) => {
-                        let port = if c as u8 == 1 { None } else { Some((c >> 8) as u8 as usize) };
-                        self.cfgchk.want_code(&SwCfgEv::Rd { port, off: *off, val: 0 })
+                        if c as u8 == 1 && self.is_fn_reg(*func, *off) {
+                            self.mchk.rd(*func as usize, *off).map_or(Exp::Skip, Exp::Code)
+                        } else {
+                            let port = if c as u8 == 1 { None } else { Some((c >> 8) as u8 as usize) };
+                            self.cfgchk.want_code(&SwCfgEv::Rd { port, off: *off, val: 0 })
+                        }
                     }
                     _ => Exp::Skip,
                 };
                 (exp, data)
             }
+            Pend::MfdReq { src, addr, at, posted, .. } => (self.mchk.want_req(*src, *addr, *at, *posted).map_or(Exp::Undefined, |w| Self::mfd_code(w.0)), Exp::Skip),
+            Pend::MfdCpl { src, dest, ro, .. } => (Self::mfd_code(self.mchk.want_cpl(*src, *dest, *ro)), Exp::Skip),
             _ => (self.want_of_pend(p), Exp::Skip),
         }
     }
@@ -1004,9 +1781,9 @@ impl CxlSwitch {
         let dummy = match p {
             Pend::Mem { addr, wide, .. } => SwCfgEv::MemReqF { addr: *addr, wide: *wide, did: MemRoute::Ur },
             Pend::Io { addr, .. } => SwCfgEv::IoReq { addr: *addr, did: IoRoute::Ur },
-            Pend::UpReq { i, addr, at, rid, posted, io, .. } => SwCfgEv::UpReq { ingress: *i, io: *io, addr: *addr, at: *at, rid: *rid, posted: *posted, did: UpDid::Up },
+            Pend::UpReq { i, ut, .. } => SwCfgEv::UpTlpEv { ingress: *i, t: *ut, did: UpDid::Up },
             Pend::UpCpl { i, dest, ro, .. } => SwCfgEv::UpCpl { ingress: *i, dest: *dest, ro: *ro, did: UpDid::Up },
-            Pend::Cfg { .. } => return Exp::Skip,
+            _ => return Exp::Skip,
         };
         self.cfgchk.want_code(&dummy)
     }
@@ -1043,19 +1820,40 @@ impl CxlSwitch {
         }
     }
 
+    /// The data a switch-served BAR 0 returns for a read at `off`: a Downstream Port's BAR is a scratch register block whose unwritten DWORDs read `DSP_BAR_FILL`.
+    fn dsp_read(&self, i: usize, off: u16) -> u32 {
+        self.dsp_regs[i].get(&(off & !3)).copied().unwrap_or_else(|| dsp_fill(i, off))
+    }
+
+    /// BAR 0 of Downstream Port `i` as the switch in use has it (the model's header, or what the DUT's header writes assigned).
+    fn dsp_bar_base(&self, i: usize) -> u64 {
+        if self.dut { self.dsp_bar[i] } else { self.cfgsw.dsp[i].bar0 as u64 }
+    }
+
+    fn usp_bar_base(&self) -> u64 {
+        if self.dut { self.usp_bar } else { self.cfgsw.usp.bar0 as u64 }
+    }
+
     /// Carry out a decision: feed the checker, forward or answer the TLP.
     fn apply(&mut self, p: Pend, d: Dec) {
-        for e in Self::events(&p, d) {
-            self.feed(e);
+        for e in self.events(&p, d) {
+            match e {
+                Ev::Sw(e) => self.feed(e),
+                Ev::Mfd(e) => self.feed_mfd(e),
+            }
         }
         match (p, d) {
-            (Pend::Cfg { tlp, write, off, val, .. }, Dec::Cfg(route, data)) => {
+            (Pend::Cfg { tlp, func, write, off, val, .. }, Dec::Cfg(route, data)) => {
                 let Base::Cfg { tag, dest, reg, .. } = tlp.base else { return };
                 match route {
                     CfgRoute::Usp | CfgRoute::DspHdr(_) => {
                         if write {
-                            if route == CfgRoute::Usp && off == 0x10 {
-                                self.usp_bar = (val & !0xFFFF) as u64;
+                            if off == 0x10 {
+                                match route {
+                                    CfgRoute::Usp if func == 0 => self.usp_bar = (val & !0xFFFF) as u64,
+                                    CfgRoute::DspHdr(i) => self.dsp_bar[i] = (val & !0xFFFF) as u64,
+                                    _ => {}
+                                }
                             }
                             self.host.up.send_tlp(&FmTlp::completion(0x0000, RID, tag, 0, 0, 4, &[]));
                         } else {
@@ -1075,13 +1873,23 @@ impl CxlSwitch {
                 let read = matches!(tlp.typ, ty::MRD32 | ty::MRD64);
                 match route {
                     MemRoute::Usp => {
-                        let off = addr.wrapping_sub(if self.dut { self.usp_bar } else { self.cfgsw.usp.bar0 as u64 });
+                        let off = addr.wrapping_sub(self.usp_bar_base());
                         if read {
                             let v = self.usp_regs.read32(off as u16);
                             self.host.up.send_tlp(&FmTlp::completion(0x0000, RID, tag, 0, 0, 4, &v.to_le_bytes()));
                         } else if tlp.payload.len() >= 4 {
                             let v = u32::from_le_bytes([tlp.payload[0], tlp.payload[1], tlp.payload[2], tlp.payload[3]]);
                             self.usp_regs.write32(off as u16, v);
+                        }
+                    }
+                    MemRoute::Dsp(i) => {
+                        let off = addr.wrapping_sub(self.dsp_bar_base(i)) as u16;
+                        if read {
+                            let v = self.dsp_read(i, off);
+                            self.host.up.send_tlp(&FmTlp::completion(dsp_id(i), RID, tag, 0, 0, 4, &v.to_le_bytes()));
+                        } else if tlp.payload.len() >= 4 {
+                            let v = u32::from_le_bytes([tlp.payload[0], tlp.payload[1], tlp.payload[2], tlp.payload[3]]);
+                            self.dsp_regs[i].insert(off & !3, v);
                         }
                     }
                     MemRoute::Down(i) => self.links[i].dn.send_tlp(&tlp),
@@ -1099,15 +1907,37 @@ impl CxlSwitch {
                     IoRoute::Ur => self.host.up.send_tlp(&FmTlp::completion(0x0000, RID, tag, 1, 0, 0, &[])),
                 }
             }
-            (Pend::UpReq { i, tlp, rid, .. }, Dec::Up(u)) => {
+            (Pend::UpReq { i, tlp, ut }, Dec::Up(u)) => {
                 let tag = match tlp.base {
                     Base::Mem { tag, .. } | Base::Io { tag, .. } => tag,
                     _ => 0,
                 };
+                let rid = ut.rid;
+                let read = !ut.posted;
                 match u {
                     UpDid::Peer(j) => self.links[j].dn.send_tlp(&tlp),
                     UpDid::Up => self.host.up.send_tlp(&tlp),
-                    UpDid::Usp => {}
+                    // a BAR 0 of the switch is served by the switch: a read is answered with the register's data on the requester's link, a write lands in the register
+                    UpDid::Usp => {
+                        let off = ut.addr.wrapping_sub(self.usp_bar_base());
+                        if read {
+                            let v = self.usp_regs.read32(off as u16);
+                            self.links[i].dn.send_tlp(&FmTlp::completion(0x0000, rid, tag, 0, 0, 4, &v.to_le_bytes()));
+                        } else if tlp.payload.len() >= 4 {
+                            let v = u32::from_le_bytes([tlp.payload[0], tlp.payload[1], tlp.payload[2], tlp.payload[3]]);
+                            self.usp_regs.write32(off as u16, v);
+                        }
+                    }
+                    UpDid::Dsp(j) => {
+                        let off = ut.addr.wrapping_sub(self.dsp_bar_base(j)) as u16;
+                        if read {
+                            let v = self.dsp_read(j, off);
+                            self.links[i].dn.send_tlp(&FmTlp::completion(dsp_id(j), rid, tag, 0, 0, 4, &v.to_le_bytes()));
+                        } else if tlp.payload.len() >= 4 {
+                            let v = u32::from_le_bytes([tlp.payload[0], tlp.payload[1], tlp.payload[2], tlp.payload[3]]);
+                            self.dsp_regs[j].insert(off & !3, v);
+                        }
+                    }
                     UpDid::Ur(s) | UpDid::Viol(s) => {
                         if let Some(st) = s {
                             self.links[i].dn.send_tlp(&FmTlp::completion(dsp_id(i), rid, tag, st, 0, 0, &[]));
@@ -1120,14 +1950,29 @@ impl CxlSwitch {
                 UpDid::Up => self.host.up.send_tlp(&tlp),
                 _ => {}
             },
+            (Pend::MfdReq { src, addr, posted, tag, .. }, Dec::Mfd(m)) => {
+                self.mfd_did.insert(tag, m);
+                if m == MfdDid::Up {
+                    let t = if posted { FmTlp::mem_write(src as u16, tag, addr, &(self.plan.data ^ tag as u32).to_le_bytes(), 0xF, 0) } else { FmTlp::mem_read(src as u16, tag, addr, 1, 0xF, 0) };
+                    self.host.up.send_tlp(&t);
+                }
+            }
+            (Pend::MfdCpl { src, dest, tag, .. }, Dec::Mfd(m)) => {
+                self.mfd_did.insert(tag, m);
+                if m == MfdDid::Up {
+                    self.host.up.send_tlp(&FmTlp::completion(src as u16, dest as u16, tag, 0, 0, 4, &(self.plan.data ^ tag as u32).to_le_bytes()));
+                }
+            }
             _ => {}
         }
     }
 
     fn step(&mut self) {
-        self.host.step();
-        self.links[0].step();
-        self.links[1].step();
+        // the link monitors count time in their own `t` (one `period` per step): align it with the simulation time
+        step_pair(&mut self.host, self.ts);
+        step_pair(&mut self.links[0], self.ts);
+        step_pair(&mut self.links[1], self.ts);
+        self.chk.r.now = self.ts;
         let now = self.cycles * 1000;
         // ---- the switch, CXL.io: requests from the Upstream Port
         self.usp_regs.now = now;
@@ -1141,7 +1986,7 @@ impl CxlSwitch {
                     let type1 = matches!(t.typ, ty::CFGRD1 | ty::CFGWR1);
                     let write = matches!(t.typ, ty::CFGWR0 | ty::CFGWR1);
                     let val = if write && t.payload.len() >= 4 { u32::from_le_bytes([t.payload[0], t.payload[1], t.payload[2], t.payload[3]]) } else { 0 };
-                    self.submit(Pend::Cfg { tlp: t.clone(), type1, bus: (dest >> 8) as u8, dev: ((dest >> 3) & 31) as u8, write, off: reg << 2, val });
+                    self.submit(Pend::Cfg { tlp: t.clone(), type1, bus: (dest >> 8) as u8, dev: ((dest >> 3) & 31) as u8, func: (dest & 7) as u8, write, off: reg << 2, val });
                 }
                 _ => {}
             }
@@ -1151,11 +1996,20 @@ impl CxlSwitch {
             while let Some(c) = self.links[i].dn.recv_tlp() {
                 match c.base {
                     Base::Cpl { dest, .. } => self.submit(Pend::UpCpl { i, tlp: c.clone(), dest, ro: c.attr & 2 != 0 }),
-                    Base::Mem { addr, rid, at, .. } => {
+                    Base::Mem { addr, rid, at, tag, wide, .. } => {
                         let posted = matches!(c.typ, ty::MWR32 | ty::MWR64);
-                        self.submit(Pend::UpReq { i, tlp: c.clone(), addr, at, rid, posted, io: false });
+                        let hdr = ReqHdr { tag: tag as u8, len: c.length_dw() as u16, fbe: first_be(&c), write: false };
+                        self.submit(Pend::UpReq { i, tlp: c.clone(), ut: UpTlp { kind: ReqKind::Mem, addr, at, rid, posted, wide, hdr } });
                     }
-                    Base::Io { addr, rid, .. } => self.submit(Pend::UpReq { i, tlp: c.clone(), addr: addr as u64, at: 0, rid, posted: false, io: true }),
+                    Base::Io { addr, rid, tag, .. } => {
+                        let hdr = ReqHdr { tag: tag as u8, len: 1, fbe: first_be(&c), write: c.typ == ty::IOWR };
+                        self.submit(Pend::UpReq { i, tlp: c.clone(), ut: UpTlp { kind: ReqKind::Io, addr: addr as u64, at: 0, rid, posted: false, wide: false, hdr } });
+                    }
+                    // an Upstream Message with implicit routing to the Root Complex: its Message Code stands in the First DW BE field of the header
+                    Base::Msg { rid, code, .. } => {
+                        let hdr = ReqHdr { tag: 0, len: 0, fbe: code, write: false };
+                        self.submit(Pend::UpReq { i, tlp: c.clone(), ut: UpTlp { kind: ReqKind::Msg, addr: 0, at: 0, rid, posted: true, wide: false, hdr } });
+                    }
                     _ => self.host.up.send_tlp(&c),
                 }
             }
@@ -1226,6 +2080,11 @@ impl CxlSwitch {
                     self.host_req.push(tag);
                     continue;
                 }
+                // an Upstream Message that reached the host: its identity is in DW2
+                Base::Msg { dw2, .. } => {
+                    self.host_req.push(dw2 as u16);
+                    continue;
+                }
                 Base::Cpl { tag, .. } if tag >= DMA_TAG => {
                     self.host_cpl.push(tag);
                     continue;
@@ -1276,6 +2135,27 @@ impl CxlSwitch {
                         }
                         continue;
                     }
+                    // a request whose outcome the host judges: what came back and which device saw it
+                    Op::X(_, w, c) => {
+                        let d = [self.dev[0].seen - self.x_snap[0], self.dev[1].seen - self.x_snap[1]];
+                        let ok = match w {
+                            Want::Ur => status == 1 && d == [0, 0],
+                            Want::Fwd(j) => status <= 1 && d[j] == 1 && d[1 - j] == 0,
+                            Want::Data(e) => status == 0 && v == e && d == [0, 0],
+                            Want::Any => true,
+                        };
+                        self.op_done(op, ok, c, &format!("status {status} data {v:#010x} devices saw {d:?}"));
+                        continue;
+                    }
+                    Op::Rc(_, _, _, _, _, e, c) => {
+                        let ok = status == 0 && e.is_none_or(|e| v == e);
+                        self.op_done(op, ok, c, &format!("status {status} data {v:#010x}"));
+                        continue;
+                    }
+                    Op::Wc(.., c) => {
+                        self.op_done(op, status == 0, c, &format!("status {status}"));
+                        continue;
+                    }
                     _ => {}
                 }
             }
@@ -1296,9 +2176,37 @@ impl CxlSwitch {
         }
         let Some(op) = self.q.pop_front() else { return };
         self.tag = (self.tag + 1) & 0x3FF;
-        let (type1, bus, dev, off, wr, expect) = match op {
-            Op::Rd(t1, b, d, o, e) => (t1, b, d, o, None, e),
-            Op::Wr(t1, b, d, o, v) => (t1, b, d, o, Some(v), None),
+        let (type1, bus, dev, func, off, wr, expect) = match op {
+            Op::Rd(t1, b, d, o, e) => (t1, b, d, 0, o, None, e),
+            Op::Wr(t1, b, d, o, v) => (t1, b, d, 0, o, Some(v), None),
+            Op::Rc(t1, b, d, f, o, e, _) => {
+                self.last_op = Some(op);
+                (t1, b, d, f, o, None, e)
+            }
+            Op::Wc(t1, b, d, f, o, v, _) => {
+                self.last_op = Some(op);
+                (t1, b, d, f, o, Some(v), None)
+            }
+            Op::X(k, _, _) => {
+                let t = match k {
+                    Xk::Mem(a) => FmTlp::mem_read(RID, self.tag, a, 1, 0xF, 0),
+                    Xk::Mem64(a) => {
+                        let mut t = FmTlp::mem_read(RID, self.tag, a, 1, 0xF, 0);
+                        t.typ = ty::MRD64;
+                        if let Base::Mem { wide, .. } = &mut t.base {
+                            *wide = true;
+                        }
+                        t
+                    }
+                    Xk::Io(a) => FmTlp::io_request(RID, self.tag, a, None, 0xF),
+                    Xk::Cfg(t1, b, d) => FmTlp::cfg_request(RID, self.tag, (b as u16) << 8 | (d as u16) << 3, 0, t1, None, 0xF, None),
+                };
+                self.x_snap = [self.dev[0].seen, self.dev[1].seen];
+                self.host.dn.send_tlp(&t);
+                self.last_op = Some(op);
+                self.inflight = Some((self.tag, None));
+                return;
+            }
             Op::MWr(a, v) => {
                 self.host.dn.send_tlp(&FmTlp::mem_write(RID, self.tag, a, &v.to_le_bytes(), 0xF, 0));
                 self.pause_until = self.cycles + 60;
@@ -1317,7 +2225,7 @@ impl CxlSwitch {
                 return;
             }
         };
-        let dest = (bus as u16) << 8 | (dev as u16) << 3;
+        let dest = (bus as u16) << 8 | (dev as u16) << 3 | func as u16;
         let mut f = FmTlp::cfg_request(RID, self.tag, dest, off >> 2, type1, wr.map(|_| 0), 0xF, None);
         if let Some(v) = wr {
             f.payload = v.to_le_bytes().to_vec();
@@ -1325,6 +2233,18 @@ impl CxlSwitch {
         self.host.dn.send_tlp(&f);
         // a write is acknowledged by a completion without data: the expectation is "any"
         self.inflight = Some((self.tag, if wr.is_some() { None } else { expect }));
+    }
+
+    /// A host operation judged by the host finished: count it in its feature counter or report it.
+    fn op_done(&mut self, _op: Op, ok: bool, c: Ctr, what: &str) {
+        if ok {
+            self.ctr[c as usize] += 1;
+        } else {
+            self.cfg_x_bad += 1;
+            if self.cfg_x_bad <= 16 {
+                eprintln!("CXL host operation failed ({}): {what}", CTR_NAMES[c as usize]);
+            }
+        }
     }
 
     /// The steps after the memory stage: configuration through the host's queue, DMA from the devices, waits, checks.
@@ -1343,17 +2263,30 @@ impl CxlSwitch {
             Step::Dma(d) => {
                 let tag = DMA_TAG + self.dma_n;
                 self.dma_n += 1;
-                let data = (self.plan.data ^ tag as u32).to_le_bytes();
+                let word = d.data.unwrap_or(self.plan.data ^ tag as u32).to_le_bytes();
                 let mut t = match d.kind {
-                    Dk::Wr => FmTlp::mem_write(d.rid, tag, d.addr, &data, 0xF, 0),
+                    Dk::Wr => FmTlp::mem_write(d.rid, tag, d.addr, &word, 0xF, 0),
                     Dk::Rd => FmTlp::mem_read(d.rid, tag, d.addr, 1, 0xF, 0),
                     Dk::Io => FmTlp::io_request(d.rid, tag, d.addr as u32, None, 0xF),
+                    Dk::Msg => FmTlp::message(d.rid, MSG_CODE, 0, &[], tag as u32, 0),
+                    Dk::Cpl => FmTlp::completion(dev_id(d.src), d.rid, tag, 0, 0, 4, &word),
                 };
                 if let Base::Mem { at, .. } = &mut t.base {
                     *at = d.at;
                 }
                 self.links[d.src].up.send_tlp(&t);
                 self.sent.push((tag, d));
+                self.wait_until = self.cycles + 20;
+            }
+            Step::Mfd(m) => {
+                let tag = DMA_TAG + self.dma_n;
+                self.dma_n += 1;
+                let pend = match m.what {
+                    Ok((addr, at, posted)) => Pend::MfdReq { src: m.src, addr, at, posted, tag },
+                    Err((dest, ro)) => Pend::MfdCpl { src: m.src, dest, ro, tag },
+                };
+                self.mfd_sent.push((tag, m));
+                self.submit(pend);
                 self.wait_until = self.cycles + 20;
             }
             Step::Check => {
@@ -1365,23 +2298,29 @@ impl CxlSwitch {
                         Rq::Dev(j) => at_dev(j) && !at_dev(1 - j) && !at_host,
                         Rq::Host => at_host && !at_dev(0) && !at_dev(1),
                         Rq::Nowhere => !at_host && !at_dev(0) && !at_dev(1),
+                        Rq::Any => true,
                     };
                     let cpl_at = |j: usize, s: u8| self.dev[j].rx_cpl.contains(&(tag, s));
                     let any_dev_cpl = self.dev.iter().any(|v| v.rx_cpl.iter().any(|c| c.0 == tag));
                     let host_cpl = self.host_cpl.contains(&tag);
                     let cpl_ok = match d.cpl {
-                        Cp::At(j, s) => cpl_at(j, s) && !host_cpl && self.dev.iter().map(|v| v.rx_cpl.iter().filter(|c| c.0 == tag).count()).sum::<usize>() == 1,
+                        Cp::At(j, s) => {
+                            cpl_at(j, s) && !host_cpl && self.dev.iter().map(|v| v.rx_cpl.iter().filter(|c| c.0 == tag).count()).sum::<usize>() == 1 && d.want.is_none_or(|w| self.dev[j].rx_data.get(&tag) == Some(&w))
+                        }
                         Cp::Host => host_cpl && !any_dev_cpl,
                         Cp::Nowhere => !host_cpl && !any_dev_cpl,
+                        Cp::Any => true,
                     };
                     if req_ok && cpl_ok {
                         self.acs_ok += 1;
+                        self.ctr[d.ctr as usize] += 1;
                         match d.cls {
                             Cls::Direct if matches!(d.req, Rq::Dev(_)) => self.n_direct += 1,
                             Cls::Redirect => self.n_redirect += 1,
                             Cls::Violation => self.n_viol += 1,
                             Cls::Ur => self.n_ur += 1,
-                            Cls::Direct => {}
+                            Cls::Served => self.n_served += 1,
+                            Cls::Direct | Cls::Undef => {}
                         }
                     } else {
                         self.acs_bad += 1;
@@ -1391,6 +2330,31 @@ impl CxlSwitch {
                     }
                 }
                 self.checked = self.sent.len();
+                // the operations of the Functions of the Multi-Function Device
+                for k in self.mfd_checked..self.mfd_sent.len() {
+                    let (tag, m) = self.mfd_sent[k];
+                    let did = self.mfd_did.get(&tag).copied();
+                    let at_host = self.host_req.contains(&tag) || self.host_cpl.contains(&tag);
+                    let ok = match m.exp {
+                        Mx::Fn(g) => did == Some(MfdDid::Fn(g)) && !at_host,
+                        Mx::Up => did == Some(MfdDid::Up) && at_host,
+                        Mx::Viol => matches!(did, Some(MfdDid::Viol(_))) && !at_host,
+                        Mx::Undef => did.is_some(),
+                    };
+                    if ok {
+                        self.acs_ok += 1;
+                        self.ctr[Ctr::Mfd as usize] += 1;
+                        if m.exp == Mx::Undef {
+                            self.ctr[Ctr::Undef as usize] += 1;
+                        }
+                    } else {
+                        self.acs_bad += 1;
+                        if self.acs_bad <= 16 {
+                            eprintln!("CXL MFD op {tag:#x} {m:?}: decision {did:?} at host {at_host}");
+                        }
+                    }
+                }
+                self.mfd_checked = self.mfd_sent.len();
             }
         }
     }
@@ -1481,15 +2445,29 @@ impl CxlSwitch {
         let base = self.enum_bad == 0 && self.enum_ok >= 7 && self.cfg_ur == 1 && self.usp_synced && self.mem_bad == 0 && self.mem_ok == 16 && self.miss_ok == 1 && self.dev[0].writes == 8 && self.dev[1].writes == 8;
         // 4 polls (3 commits and one read through the 64-bit window), UR: the old miss, 3 around the 64-bit window, 2 around the low one; 5 reads claimed by a window; I/O: 4 forwarded
         // (2 to each device, the 5th I/O Space Enable probe and the 2 peer-to-peer ones counted by the devices), 4 + 1 rejected by the switch, and every ACS operation as the table says
-        base && self.prog_ok == 4 && self.mem_ur == 6 && self.any_ok == 5 && self.io_ur == 9 && self.dev[0].io_seen == 2 && self.dev[1].io_seen == 3 && self.acs_bad == 0 && self.acs_ok as usize == self.sent.len() && !self.sent.is_empty() && self.refdiv == 0 && self.refev > 0
+        let old = base && self.prog_ok == 4 && self.mem_ur == 6 && self.any_ok == 5 && self.io_ur == 9 && self.acs_bad == 0 && self.acs_ok as usize == self.sent.len() + self.mfd_sent.len() && !self.sent.is_empty() && self.refdiv == 0 && self.refev > 0;
+        // the new phases: every operation of each feature counter succeeded as planned, the devices saw exactly the requests the switch had to forward
+        let new = self.cfg_x_bad == 0
+            && self.ctr[1..] == self.plan_ctr[1..]
+            && [self.dev[0].io_seen, self.dev[1].io_seen] == self.plan_io
+            && [self.dev[0].t1_seen, self.dev[1].t1_seen] == self.plan_t1
+            && self.steps.is_empty();
+        old && new
     }
 
     fn finish(&mut self, io: &mut Io<'_>, finished: bool) {
         self.done = true;
         let ids = io_ids(self);
         let ok = ids.is_empty() && finished && self.ok();
+        let mut feat = String::new();
+        for (k, n) in CTR_NAMES.iter().enumerate().skip(1) {
+            feat += &format!(" {}={}/{}", n, self.ctr[k], self.plan_ctr[k]);
+        }
         let counters = format!(
-            "enum_ok={} cfg_ur={} mem_wr={} mem_rd={} miss={} dev0_wr={} dev1_wr={} prog={} mem_ur={} acs_ok={} acs_ops={} direct={} redirect={} viol={} ur={} any={} io_ur={} io_dev={} refev={} seed={} pf={:#x} io0={:#x} io1={:#x}",
+            "{feat} served={} nfn={} t1_dev={} enum_ok={} cfg_ur={} mem_wr={} mem_rd={} miss={} dev0_wr={} dev1_wr={} prog={} mem_ur={} acs_ok={} acs_ops={} direct={} redirect={} viol={} ur={} any={} io_ur={} io_dev={} refev={} seed={} pf={:#x} io0={:#x} io1={:#x}",
+            self.n_served,
+            self.nfn,
+            self.dev[0].t1_seen + self.dev[1].t1_seen,
             self.enum_ok,
             self.cfg_ur,
             self.dev[0].writes + self.dev[1].writes,

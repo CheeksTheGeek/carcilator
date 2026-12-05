@@ -646,3 +646,25 @@ fn the_last_read_io_change_after_the_final_ds_edge_is_judged_against_trq() {
         }
     }
 }
+
+#[test]
+fn releasing_the_bus_counts_as_the_end_of_the_hold_window() {
+    // the controller tri-states IO after its last sampling edge: that is an IO change for tIH (D2) as well
+    for g in G {
+        let tm = Timing::new(g);
+        for (m, bad) in [(tm.ih(), false), (tm.ih() - 1, true), (tm.ih() + 1, false)] {
+            let mut tl = Tl::new();
+            start(&mut tl, BIG);
+            tl.at(BIG, |s| {
+                s.io = 0x5A;
+                s.c_oe = 0xFF;
+            });
+            tl.at(tm.period_nominal() / 4, |s| s.ck = true);
+            tl.at(m, |s| s.c_oe = 0);
+            tl.at(tm.period_nominal() / 2 - m, |s| s.ck = false);
+            finish(&mut tl);
+            let v = check(g, Mode::D8, &tl);
+            assert_eq!(v.contains(&Rule::Hold), bad, "{} release after {m}: {v:?}", g.name());
+        }
+    }
+}

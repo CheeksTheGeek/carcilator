@@ -159,7 +159,10 @@ impl Checker {
         };
         let t = s.t;
         // pending deadlines first
-        self.deadlines(t, s);
+        // (a sample that is itself the CS# rising edge belongs to the new interval: the previous rise time is stale)
+        if p.cs_n {
+            self.deadlines(t, s);
+        }
         if p.cs_n != s.cs_n {
             if p.ck {
                 self.flag(Rule::CsEdgeCkHigh, t, format!("CS# {} while CK is HIGH", if s.cs_n { "rises" } else { "falls" }));

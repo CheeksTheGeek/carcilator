@@ -16,7 +16,7 @@ OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/flash-xspi/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 CPUS=${CPUS:-1-7,17-23}
 mkdir -p "$OUT_ROOT"
-SUMMARY="$OUT_ROOT/summary.txt"
+SUMMARY="$OUT_ROOT/summary${TAG:+.$TAG}.txt"
 : > "$SUMMARY"
 
 # name | build-time parameters

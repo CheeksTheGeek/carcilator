@@ -247,3 +247,45 @@ fn read_sfdp_in_1s_returns_the_image_and_ends() {
     let b = r.run(&Xfer::op(&ProtoCfg::new(Mode::S1), Op::ReadSfdp, 8, &[], 8));
     assert_eq!(b, r.dev.sfdp_bytes()[8..16]);
 }
+
+fn read_violations(cfg: DeviceCfg) -> Vec<xspi::rules::Rule> {
+    let mut r = Rig::new(cfg);
+    let s1 = ProtoCfg::new(Mode::S1);
+    r.run(&Xfer::op(&s1, Op::Wren, 0, &[], 0));
+    r.run(&Xfer::op(&s1, Op::WriteCfg2, 0, &[2], 0));
+    r.run(&Xfer::op(&d8(), Op::ReadFast, 0, &[], 8));
+    r.run(&Xfer::op(&d8(), Op::ReadFast, 0x40, &[], 8));
+    let mut v: Vec<_> = r.chk.violations().iter().map(|x| x.rule).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+#[test]
+fn device_output_skews_are_exact_to_the_picosecond() {
+    use xspi::rules::Rule;
+    let tm = xspi::timing::Timing::new(xspi::generated::Grade::X400);
+    // IO valid exactly tRQ after the DS edge passes, one picosecond later is XSPI-O1
+    let mut c = DeviceCfg::new(Profile::P1);
+    c.io_delay = tm.rq();
+    assert_eq!(read_violations(c), vec![]);
+    let mut c = DeviceCfg::new(Profile::P1);
+    c.io_delay = tm.rq() + 1;
+    assert_eq!(read_violations(c), vec![Rule::Rq]);
+    // DS delayed by tRQH after the (undelayed) IO: the IO changes tRQH before the DS edge: passes; one more picosecond is XSPI-O2
+    let mut c = DeviceCfg::new(Profile::P1);
+    c.ds_delay_rise = tm.rqh();
+    c.ds_delay_fall = tm.rqh();
+    assert_eq!(read_violations(c), vec![]);
+    let mut c = DeviceCfg::new(Profile::P1);
+    c.ds_delay_rise = tm.rqh() + 1;
+    c.ds_delay_fall = tm.rqh() + 1;
+    assert_eq!(read_violations(c), vec![Rule::Rqh]);
+    // DS released exactly tCSHDST after CS# HIGH passes, one picosecond later is XSPI-S6
+    let mut c = DeviceCfg::new(Profile::P1);
+    c.faults.ds_hiz_delay = tm.csh_dst();
+    assert_eq!(read_violations(c), vec![]);
+    let mut c = DeviceCfg::new(Profile::P1);
+    c.faults.ds_hiz_delay = tm.csh_dst() + 1;
+    assert_eq!(read_violations(c), vec![Rule::CsHDsT]);
+}

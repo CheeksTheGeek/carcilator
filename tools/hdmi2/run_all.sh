@@ -15,7 +15,7 @@ OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/hdmi2/out}
 RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 CPUS=${CPUS:-2}
 mkdir -p "$OUT_ROOT"
-SUMMARY="$OUT_ROOT/summary.txt"
+SUMMARY=${SUMMARY:-$OUT_ROOT/summary.txt}
 : > "$SUMMARY"
 CONFIGS=()
 RUNS=()

@@ -1,2 +1,6 @@
-# driver defect	why the SV reference controller does not run it (the defect needs a controller capability the reference subset lacks)
-MpsAboveMax	the SV reference serves 4 KiB memory pages only: a CC.MPS above CAP.MPSMAX changes the page size the commands are built for
+# driver defect	why tools/nvme/run_all.sh does not run it against the SV reference controller (rtl/nvme_ref/nvme_ref.sv)
+QueueListEntryOffset	needs the refnc variant (CAP.CQR = 0, non-contiguous queues), which nvme_ref.sv does not implement yet (brief increment 3)
+QueueListShort	needs the refnc variant (CAP.CQR = 0, non-contiguous queues), which nvme_ref.sv does not implement yet (brief increment 3)
+PmrAccessEarly	needs the refcmb variant (Persistent Memory Region in BAR 2), which nvme_ref.sv does not implement yet (brief increment 4)
+CmbCqUnsupported	needs the refcmbnocq variant (Controller Memory Buffer without CQS), which nvme_ref.sv does not implement yet (brief increment 4)
+CmbListInHostQueue	needs the refcmb variant (Controller Memory Buffer in BAR 0), which nvme_ref.sv does not implement yet (brief increment 4)

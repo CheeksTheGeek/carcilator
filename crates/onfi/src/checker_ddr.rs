@@ -21,6 +21,8 @@ pub struct DdrChk {
     pub t_last_in: Option<Ps>,
     pub dqs_hi_since: Option<Ps>,
     pub dout: bool,
+    /// at least one data RE_n edge after the preamble fall (the burst-end timeout applies only then)
+    pub re_data: bool,
     pub re_q: VecDeque<Ps>,
     pub t_re_first: Option<Ps>,
     pub dqs_oe_seen: bool,
@@ -82,6 +84,7 @@ impl Checker {
                         self.chk_min(Rule::TdsDq, n, t, self.s.dq_chg, "DQ setup before DQS fall");
                     }
                     self.chk_min(Rule::Tdqsh, "tDQSH (abs)", t, self.ddr.t_rise, "DQS high pulse");
+                    self.note_cycle(t, crate::checker::Cyc::Din, p.dq);
                 }
                 self.ddr.t_fall = Some(t);
             } else {
@@ -106,6 +109,10 @@ impl Checker {
                 {
                     self.chk_min(Rule::TdsDq, n, t, self.s.dq_chg, "DQ setup before DQS rise");
                 }
+                if self.ddr.din == 2 {
+                    // every data-latching DQS edge is a data cycle (Set Features parameters select the next interface)
+                    self.note_cycle(t, crate::checker::Cyc::Din, p.dq);
+                }
                 self.ddr.t_rise = Some(t);
             }
             self.ddr.t_last_in = Some(t);
@@ -115,8 +122,9 @@ impl Checker {
         if self.ddr.dout {
             // the burst is over tRC + tDQSRE(min) after its last edge (the target's release time); a later RE_n edge is idle traffic
             let tail = self.tim.min("tRC(avg) or tRC") + self.tim.min("tDQSRE");
-            if self.s.last_re_cycle.is_some_and(|l| t > l + tail) {
+            if self.ddr.re_data && self.s.last_re_cycle.is_some_and(|l| t > l + tail) {
                 self.ddr.dout = false;
+                self.ddr.re_data = false;
                 self.ddr.re_q.clear();
             }
         }
@@ -125,6 +133,7 @@ impl Checker {
                 // preamble: the first RE_n fall of a burst
                 self.re_start_checks(t);
                 self.ddr.dout = true;
+                self.ddr.re_data = false;
                 self.ddr.re_q.clear();
                 self.ddr.t_re_first = Some(t);
                 self.ddr.dqs_oe_seen = false;
@@ -150,6 +159,7 @@ impl Checker {
                     self.s.re_fall = Some(t);
                 }
                 self.ddr.re_q.push_back(t);
+                self.ddr.re_data = true;
                 let d = self.tim.max("tDQSRE");
                 self.arm_dqsre(t + d, t);
             }

@@ -627,13 +627,14 @@ impl Host {
         };
         self.set_features(0x01, [(mode as u8 & 0x0F) | (ib << 4) | (((mode >> 4) as u8 & 1) << 7), 0, 0, 0]);
         self.ce_high();
+        // DDR idle: DQS is driven high before CE_n falls (tDBS)
+        self.enter_ddr(iface);
         self.idle(2_000_000);
         self.iface = iface;
         self.mode = mode;
         self.tim = Timing::new(iface, mode);
         self.itc = None;
         self.ce_low_now();
-        self.enter_ddr(iface);
     }
 
     /// Set Features without the busy wait (the next cycle is placed by the caller).

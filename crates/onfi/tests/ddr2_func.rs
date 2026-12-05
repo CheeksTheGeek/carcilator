@@ -28,13 +28,12 @@ pub fn host(iface: Iface, mode: u32) -> Host {
     h
 }
 
-fn clean(h: &mut Host) {
+fn clean(h: &mut Host, what: &str) {
     h.settle();
-    assert_eq!(h.violations(), vec![] as Vec<Rule>, "{:#?}", h.sim.chk.violations());
+    assert_eq!(h.violations(), vec![] as Vec<Rule>, "{what}: {:#?}", h.sim.chk.violations());
 }
 
 #[test]
-#[ignore = "WIP: checker Tdqsre / Tdqsd false reports on a correct data path (docs/ref/onfi/wip/STATE.md)"]
 fn ddr2_status_id_param() {
     for mode in [0u32, 3, 7, 10] {
         let mut h = host(Iface::NvDdr2, mode);
@@ -50,12 +49,11 @@ fn ddr2_status_id_param() {
         let p = h.dout(256);
         assert_eq!(&p[0..4], b"ONFI");
         assert_eq!(u16::from_le_bytes([p[254], p[255]]), crc16(&p[..254]), "mode {mode}");
-        clean(&mut h);
+        clean(&mut h, &format!("mode {mode}"));
     }
 }
 
 #[test]
-#[ignore = "WIP: checker Tdqsre / Tdqsd false reports on a correct data path (docs/ref/onfi/wip/STATE.md)"]
 fn ddr2_program_read_roundtrip() {
     for mode in [0u32, 5, 10] {
         let mut h = host(Iface::NvDdr2, mode);
@@ -81,12 +79,11 @@ fn ddr2_program_read_roundtrip() {
         h.wait_ready();
         let got = h.dout(32);
         assert_eq!(got, data, "mode {mode}");
-        clean(&mut h);
+        clean(&mut h, &format!("mode {mode}"));
     }
 }
 
 #[test]
-#[ignore = "WIP: checker Tdqsre / Tdqsd false reports on a correct data path (docs/ref/onfi/wip/STATE.md)"]
 fn ddr3_power_up_and_modes() {
     for mode in [0u32, 11, 12] {
         let mut h = host(Iface::NvDdr3, 0);
@@ -96,7 +93,7 @@ fn ddr3_power_up_and_modes() {
         h.cmd(0x70);
         let s = h.dout(1)[0];
         assert_eq!(s & 0x60, 0x60, "mode {mode}");
-        clean(&mut h);
+        clean(&mut h, &format!("mode {mode}"));
     }
 }
 
@@ -106,5 +103,5 @@ fn ddr2_set_features_doubled_bytes() {
     let mut h = host(Iface::NvDdr2, 2);
     h.set_features(0x80, [9, 8, 7, 6]);
     assert_eq!(h.get_features(0x80), vec![9, 8, 7, 6]);
-    clean(&mut h);
+    clean(&mut h, "");
 }

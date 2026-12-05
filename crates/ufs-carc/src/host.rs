@@ -263,8 +263,8 @@ impl Foreign for UfsHost {
             let res = session(&mut d, &o);
             let st = d.st.clone();
             let note = format!(
-                "nops={} queries={} commands={} reads={} writes={} tms={} resets={} irqs={} negatives={} ia_irqs={} sg_entries={} uic={}",
-                st.nops, st.queries, st.commands, st.reads, st.writes, st.tms, st.resets, st.irqs, st.negatives, st.ia_irqs, st.sg_entries, st.uic
+                "nops={} queries={} commands={} reads={} writes={} tms={} resets={} irqs={} ia_irqs={} sg_entries={} uic={}",
+                st.nops, st.queries, st.commands, st.reads, st.writes, st.tms, st.resets, st.irqs, st.ia_irqs, st.sg_entries, st.uic
             );
             let _ = tx_req.send(Req::Fin(res, note));
         });

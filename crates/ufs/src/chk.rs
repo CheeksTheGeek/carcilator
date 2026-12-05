@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const PS_US: Ps = 1_000_000;
 pub const PS_MS: Ps = 1_000_000_000;
+/// The monitor's mark for UFS-DeepSleep (no attribute reports it, Table 7.10): the device answers nothing until a reset.
+const DEEP: u8 = 0xfe;
 
 /// A numeric limit of a rule; `name` identifies it for the mutation run, which can shift it by +1 / -1.
 pub fn lim(name: &'static str, v: i64) -> i64 {
@@ -39,8 +41,11 @@ pub fn lim(name: &'static str, v: i64) -> i64 {
 
 #[cfg(feature = "mutation")]
 fn mark() {
-    if let Ok(p) = std::env::var("UFS_MUTATE_MARK") {
-        let _ = std::fs::write(p, b"1");
+    static MARKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !MARKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if let Ok(p) = std::env::var("UFS_MUTATE_MARK") {
+            let _ = std::fs::write(p, b"1");
+        }
     }
 }
 
@@ -231,6 +236,9 @@ impl LinkChk {
 
     /// Deadlines of answers a device must give (defined here: 50 us): a REJECT UPIU for an invalid UPIU, a TASK MANAGEMENT RESPONSE.
     pub fn tick(&mut self, t: Ps) {
+        if self.expect_reject.is_empty() && self.tm_pending.is_empty() {
+            return;
+        }
         let lim_ps = lim("answer_max", NOP_MAX_PS) as u64;
         if let Some((t0, _)) = self.expect_reject.first().cloned() {
             if t > t0 + lim_ps {
@@ -270,7 +278,7 @@ impl LinkChk {
 
     fn reset_shadow(&mut self, power: bool) {
         for f in FLAGS {
-            let keep = matches!(f.acc, FAcc::WriteOnce) && !power;
+            let keep = matches!(f.acc, FAcc::WriteOnce | FAcc::SetOnlyPersistent) && !power;
             if !keep {
                 self.flags.insert(f.idn, f.default);
                 self.written.remove(&(0, f.idn));
@@ -390,8 +398,8 @@ impl LinkChk {
             }
         }
         // UFS 4.0 allows Extra Header Segments (0 to 3, COMMAND and RESPONSE only); the UFS 3.1 text sets Total EHS Length to 0 everywhere
-        let ehs_max = if self.cfg.rev == Rev::V31 { 0 } else { 3 };
-        if u.ehs_len > ehs_max || (u.ehs_len > 0 && !matches!(u.code(), tc::COMMAND | tc::RESPONSE)) {
+        let ehs_max = if self.cfg.rev == Rev::V31 { 0 } else { lim("ehs_max", 3) };
+        if i64::from(u.ehs_len) > ehs_max || (u.ehs_len > 0 && !matches!(u.code(), tc::COMMAND | tc::RESPONSE)) {
             if to_dev { self.host_flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) } else { self.rep.flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) }
         }
         if !Self::reserved_ok(&u, !to_dev) || (self.cfg.rev == Rev::V31 && ((to_dev && u.code() == tc::COMMAND && u.b7 != 0) || (!to_dev && u.code() == tc::RESPONSE && u.b5 & 0xf0 != 0))) {
@@ -687,7 +695,7 @@ impl LinkChk {
         }
         let sense = u.sense();
         let sense_ok = match (status, sense) {
-            (upiu::ST_CHECK, Some((18, s))) => u.dsl == 20 && s.len() == 18 && s[0] == 0x70,
+            (upiu::ST_CHECK, Some((l, s))) if i64::from(l) == lim("sense_len", 18) => i64::from(u.dsl) == lim("sense_len", 18) + 2 && s.len() == 18 && s[0] == 0x70,
             (upiu::ST_CHECK, _) => false,
             (upiu::ST_GOOD, None) => true,
             (upiu::ST_GOOD, Some(_)) => false,
@@ -833,7 +841,7 @@ impl LinkChk {
             }
             op::INQUIRY if status == upiu::ST_GOOD => {
                 let d = &r.data_in;
-                let want = (36usize).min(u16::from(cdb[3]) as usize * 256 + usize::from(cdb[4]));
+                let want = (lim("inq_len", 36) as usize).min(u16::from(cdb[3]) as usize * 256 + usize::from(cdb[4]));
                 let wl = WLUNS.contains(&lun);
                 let ok = d.len() == want && (want < 8 || (d[0] == if wl { 0x1e } else { 0x00 } && d[2] == 0x06 && d[3] & 0x0f == 2 && d[4] == 31 && d[7] & 2 != 0)) && cdb[1] & 1 == 0;
                 if cdb[1] & 1 == 0 && !ok {
@@ -854,8 +862,17 @@ impl LinkChk {
             }
             op::REPORT_LUNS if status == upiu::ST_GOOD => {
                 let d = &r.data_in;
-                let mut want: Vec<[u8; 8]> = self.cfg.lus.iter().enumerate().filter(|(_, l)| l.enabled).map(|(i, _)| [0, i as u8, 0, 0, 0, 0, 0, 0]).collect();
-                want.extend(WLUNS.iter().map(|w| [0xc1, w & 0x7f, 0, 0, 0, 0, 0, 0]));
+                let sel = cdb[2];
+                if sel > 2 {
+                    if !is_cc_ir(is_cc, key_) {
+                        self.rep.flag(t, Rule::ReportLuns, format!("REPORT LUNS with the reserved SELECT REPORT {sel:02x} accepted"));
+                    }
+                    return;
+                }
+                let mut want: Vec<[u8; 8]> = if sel == 1 { Vec::new() } else { self.cfg.lus.iter().enumerate().filter(|(_, l)| l.enabled).map(|(i, _)| [0, i as u8, 0, 0, 0, 0, 0, 0]).collect() };
+                if sel != 0 {
+                    want.extend(WLUNS.iter().map(|w| [0xc1, w & 0x7f, 0, 0, 0, 0, 0, 0]));
+                }
                 let alloc = u32::from_be_bytes([cdb[6], cdb[7], cdb[8], cdb[9]]) as usize;
                 let mut exp = ((want.len() * 8) as u32).to_be_bytes().to_vec();
                 exp.extend_from_slice(&[0; 4]);
@@ -872,7 +889,8 @@ impl LinkChk {
             op::START_STOP_UNIT if lun == WLUN_DEVICE => {
                 let pc = cdb[4] >> 4;
                 let immed = cdb[1] & 1 != 0;
-                let ok_pc = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::SLEEP, 1..=3) | (pm::POWERDOWN, 1 | 3));
+                let ok_pc = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::SLEEP, 1..=3) | (pm::POWERDOWN, 1 | 3))
+                    || (pc == 4 && !immed && matches!(self.power_mode, pm::ACTIVE | pm::IDLE | pm::SLEEP));
                 if ok_pc {
                     if is_cc {
                         self.rep.flag(t, Rule::SsuInvalid, format!("START STOP UNIT PC {pc} failed in power mode {:02x}", self.power_mode));
@@ -880,7 +898,8 @@ impl LinkChk {
                         self.power_mode = match pc {
                             1 => pm::ACTIVE,
                             2 => pm::SLEEP,
-                            _ => pm::POWERDOWN,
+                            3 => pm::POWERDOWN,
+                            _ => DEEP,
                         };
                     }
                 } else if !is_cc_ir(is_cc, key_) {
@@ -1102,7 +1121,8 @@ impl LinkChk {
         let mut value_bad = false;
         match kind {
             0 => match flag_def(idn) {
-                None => errs.push((qr::INVALID_IDN, Rule::QueryIdn)),
+                None if flag_reserved(idn) => errs.push((qr::INVALID_IDN, Rule::QueryIdn)),
+                None => return,
                 Some(f) => {
                     if idx != 0 {
                         errs.push((qr::INVALID_INDEX, Rule::QueryIndex));
@@ -1114,7 +1134,7 @@ impl LinkChk {
                         errs.push((qr::NOT_READABLE, Rule::QueryNotReadable));
                     }
                     if opc != qop::READ_FLAG {
-                        if f.acc == FAcc::ReadOnly || (f.acc == FAcc::SetOnly && opc != qop::SET_FLAG) {
+                        if f.acc == FAcc::ReadOnly || (matches!(f.acc, FAcc::SetOnly | FAcc::SetOnlyPersistent) && opc != qop::SET_FLAG) {
                             errs.push((qr::NOT_WRITEABLE, Rule::QueryReadOnly));
                         }
                         if matches!(f.acc, FAcc::WriteOnce | FAcc::PowerOnReset) && self.written.contains(&(0, idn)) {
@@ -1124,7 +1144,8 @@ impl LinkChk {
                 }
             },
             1 => match attr_def_rev(self.cfg.rev, idn) {
-                None => errs.push((qr::INVALID_IDN, Rule::QueryIdn)),
+                None if attr_reserved(self.cfg.rev, idn) => errs.push((qr::INVALID_IDN, Rule::QueryIdn)),
+                None => return,
                 Some(a) => {
                     if idx != 0 {
                         errs.push((qr::INVALID_INDEX, Rule::QueryIndex));
@@ -1151,8 +1172,10 @@ impl LinkChk {
             },
             _ => {
                 let known = [didn::DEVICE, didn::CONFIG, didn::UNIT, didn::INTERCONNECT, didn::STRING, didn::GEOMETRY, didn::POWER, didn::HEALTH].contains(&idn);
-                if !known {
+                if !known && desc_reserved(idn) {
                     errs.push((qr::INVALID_IDN, Rule::QueryIdn));
+                } else if !known {
+                    return;
                 } else {
                     let idx_ok = match idn {
                         didn::UNIT => (idx as usize) < self.cfg.lus.len() || idx == WLUN_RPMB,

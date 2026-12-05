@@ -27,9 +27,14 @@ one() {
   local core=$1 spec=$2 mark=$3 b killed=""
   rm -f "$mark"
   for b in "${BINS[@]}"; do
-    if ! UFS_MUTATE="$spec" UFS_MUTATE_MARK="$mark" prlimit --as=8589934592 -- timeout 900 taskset -c "$core" "$b" --test-threads=1 --skip 20_seeds > "$mark.out" 2>&1; then
+    UFS_MUTATE="$spec" UFS_MUTATE_MARK="$mark" prlimit --as=8589934592 -- timeout 900 taskset -c "$core" "$b" --test-threads=1 --skip 20_seeds > "$mark.out" 2>&1
+    rc=$?
+    if [ $rc -ne 0 ]; then
       killed="$(basename "$b" | sed 's/-[0-9a-f]*$//')"
-      killed="$killed:$(grep -m1 -o 'test [^ ]* \.\.\. FAILED' "$mark.out" | sed 's/test \(.*\) \.\.\. FAILED/\1/')"
+      name="$(grep -m1 -o 'test [^ ]* \.\.\. FAILED' "$mark.out" | sed 's/test \(.*\) \.\.\. FAILED/\1/')"
+      # a test binary that ended by the timeout, the memory cap or a signal is not a kill by a test
+      if [ $rc -eq 124 ] || [ $rc -ge 128 ] || [ -z "$name" ]; then printf 'timeout\t%s rc=%s\n' "$killed" "$rc"; return; fi
+      killed="$killed:$name"
       break
     fi
   done

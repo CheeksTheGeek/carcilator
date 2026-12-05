@@ -171,7 +171,7 @@ module ufs_ref_dev (
   reg [7:0]  c_tag, c_lun, c_b4, c_b7, c_status, c_key;
   reg [31:0] c_edtl, c_lba, c_total, c_off, c_resid, c_cnt;
   reg [15:0] c_dlen;
-  reg        c_o, c_u, c_lu1, c_sense, c_small;
+  reg        c_o, c_u, c_d, c_lu1, c_sense, c_small;
   reg [15:0] cp_i;
   reg [31:0] cp_base;
   reg [31:0] cap;
@@ -228,7 +228,7 @@ module ufs_ref_dev (
   // RESPONSE UPIU (Table 10.15) from the c_* registers
   task resp_hdr;
     begin
-      txh[0] <= {c_tag, c_lun, 1'b0, c_o, c_u, 5'b0, 8'h21};
+      txh[0] <= {c_tag, c_lun, 1'b0, c_o, c_u, c_d, 4'b0, 8'h21};
       txh[1] <= {c_status, 8'h00, c_b7[7:4], 4'h0, c_b4};
       txh[2] <= c_sense ? {8'h14, 8'h00, 8'h00, 8'h00} : 32'd0;
       txh[3] <= be32(c_resid);
@@ -288,7 +288,7 @@ module ufs_ref_dev (
           end
           6'h01: begin                                                             // COMMAND
             c_tag <= w_tag; c_lun <= w_lun; c_b4 <= w_b4; c_b7 <= w_b7; c_edtl <= w_edtl; c_lba <= w_lba; c_off <= 32'd0;
-            c_o <= 1'b0; c_u <= 1'b0; c_resid <= 32'd0; c_status <= 8'h00; c_sense <= 1'b0; c_small <= 1'b0; c_lu1 <= (w_lun == 8'd1);
+            c_o <= 1'b0; c_u <= 1'b0; c_d <= 1'b0; c_resid <= 32'd0; c_status <= 8'h00; c_sense <= 1'b0; c_small <= 1'b0; c_lu1 <= (w_lun == 8'd1);
             cap <= (w_lun == 8'd0) ? 32'd256 : 32'd64;
             c_total <= {16'd0, w_nblk} << 12;
             if (w_b4[3:0] != 4'h0 || w_lun > 8'd1) begin
@@ -391,7 +391,15 @@ module ufs_ref_dev (
       end
       S_WDATA: if (rx_pend) begin
         consume <= 1'b1;
-        if (w_type == 6'h02) begin cp_i <= 16'd0; cp_base <= (c_lba << 10) + (be32(rxb[3]) >> 2); st <= S_WCOPY; end
+        if (w_type == 6'h02) begin
+          // 10.7.13 rule 1: a DATA OUT UPIU must repeat the Data Buffer Offset and Data Transfer Count of its READY TO TRANSFER UPIU and carry that many bytes;
+          // otherwise the command ends with CHECK CONDITION, ABORTED COMMAND and Flags.D = 1
+          if (be32(rxb[3]) == c_off && be32(rxb[4]) == c_cnt && {rxb[2][23:16], rxb[2][31:24]} == c_cnt[15:0]) begin
+            cp_i <= 16'd0; cp_base <= (c_lba << 10) + (be32(rxb[3]) >> 2); st <= S_WCOPY;
+          end else begin
+            c_status <= 8'h02; c_sense <= 1'b1; c_d <= 1'b1; c_o <= 1'b0; c_u <= 1'b0; c_resid <= 32'd0; fill_sense(8'h0b, 8'h00); st <= S_RESP; delay <= 16'd20;
+          end
+        end
       end
       S_WCOPY: begin
         if (cp_i < c_cnt[17:2]) begin

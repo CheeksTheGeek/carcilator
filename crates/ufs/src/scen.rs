@@ -108,7 +108,8 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     // ---- query negatives (the answers are checked against the access properties of 14.2 / 14.3)
     want(d.q_flag_op(qop::SET_FLAG, 0x09)? == qr::NOT_WRITEABLE, "set the read only fBusyRTC")?;
     want(d.q_read_flag(0x06)?.is_some_and(|x| x.0 == qr::NOT_READABLE), "read the write only fPurgeEnable")?;
-    want(d.q_read_flag(0x7f)?.is_some_and(|x| x.0 == qr::INVALID_IDN), "undefined flag IDN")?;
+    want(d.q_read_flag(0x00)?.is_some_and(|x| x.0 == qr::INVALID_IDN), "reserved flag IDN 00h")?;
+    want(d.q_read_flag(0x0a)?.is_some_and(|x| x.0 == qr::INVALID_IDN), "reserved flag IDN 0Ah")?;
     want(d.q_write_attr(0x02, 0x22)? == qr::NOT_WRITEABLE, "write the read only bCurrentPowerMode")?;
     want(d.q_write_attr(ATTR_MAX_NUM_RTT, 5)? == qr::INVALID_VALUE, "bMaxNumOfRTT above bDeviceRTTCap")?;
     want(d.q_write_attr(ATTR_ICC_LEVEL, 0x10)? == qr::INVALID_VALUE, "bActiveICCLevel above 0Fh")?;
@@ -159,9 +160,15 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     let cap = u32::from_be_bytes([r.data[0], r.data[1], r.data[2], r.data[3]]) + 1;
     if !o.min {
         let mut rl = [0u8; 12];
+        rl.copy_from_slice(&scsi::report_luns(2, 256));
+        let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
+        want(r.good() && r.data.len() == 8 + 8 * 6, "REPORT LUNS, SELECT REPORT 02h")?;
         rl.copy_from_slice(&scsi::report_luns(0, 256));
         let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
-        want(r.good() && r.data.len() == 8 + 8 * 6, "REPORT LUNS")?;
+        want(r.good() && r.data.len() == 8 + 8 * 2, "REPORT LUNS, SELECT REPORT 00h")?;
+        rl.copy_from_slice(&scsi::report_luns(1, 256));
+        let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
+        want(r.good() && r.data.len() == 8 + 8 * 4, "REPORT LUNS, SELECT REPORT 01h")?;
         let r = d.scsi(crate::dev::WLUN_REPORT, &scsi::request_sense(18), None, 18)?;
         want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN 81 with UAC")?;
         // UAC on a well known logical unit (REQUEST SENSE returns it and clears it)
@@ -385,6 +392,17 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         let r = d.inquiry(1)?;
         want(r.good(), "INQUIRY with a pending unit attention")?;
         first_command(d, 1)?;
+        // the last step: UFS-DeepSleep, left by a hardware reset (the Device W-LUN has a unit attention after the reset)
+        first_command(d, crate::dev::WLUN_DEVICE)?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(4, false, true), None, 0)?;
+        want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "START STOP UNIT to UFS-DeepSleep with IMMED = 1")?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::start_stop(4, false, false), None, 0)?;
+        want(r.good(), "START STOP UNIT to UFS-DeepSleep")?;
+        d.hw_reset(2_000_000);
+        d.link_startup()?;
+        first_command(d, 0)?;
+        let r = d.nop()?;
+        want(r.ocs == 0, "NOP after leaving UFS-DeepSleep")?;
     }
     let _ = blocks_done;
     Ok(())

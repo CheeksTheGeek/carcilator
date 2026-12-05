@@ -54,8 +54,7 @@ done < "$HERE/tools/ufs/faults.tsv"
 # the SystemVerilog reference device (rtl/ufs_ref/ufs_ref_dev.sv implements the "min" subset: NOP, queries, TUR / INQUIRY / READ CAPACITY /
 # READ / WRITE on LU 0 and 1): correct runs and the host defects that act inside that subset
 REF_DRV="BadQueryFunc QueryOpMismatch BadCmdSetType ReservedSet RwBoth CmdDsl EdtlWrong AttrAca WriteBeforeHce UicWhileBusy RunStopEarly DoorbellStopped ListBaseMisaligned UcdbaMisaligned CtZero OcsNotInit DirectionMismatch PrdtOdd RuoOdd IaWhileBusy DoorbellBusySlot"
-# DataOutCount is not run against the SV reference: it has no DATA OUT mismatch handling (Flags.D, 10.7.13 rule 1), so the checker reports UFS-W7 for it too
-REF_HCI="HceSlow OcsWrong NoCnr IaTimerLate IaCountEarly InterruptCmdNoIs ResponseNotStored DataInMisplaced DataOutCorrupt DataOutExtra UicNoUccs CountQuery"
+REF_HCI="HceSlow OcsWrong NoCnr IaTimerLate IaCountEarly InterruptCmdNoIs ResponseNotStored DataInMisplaced DataOutCorrupt DataOutExtra DataOutCount UicNoUccs CountQuery"
 for s in $(seq 1 "$SEEDS"); do RUNS+=("ref|PASS|+UFS_MIN +UFS_FASTPOWER +UFS_SEED=$s|$REFCNT"); done
 n=0
 for f in $REF_DRV; do

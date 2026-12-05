@@ -319,6 +319,9 @@ pub struct Device {
     busy_until: Ps,
     init_done_at: Option<Ps>,
     rst_fall: Option<Ps>,
+    pending_deep: Option<Ps>,
+    /// UFS-DeepSleep: the device answers nothing until it is reset (Table 7.4)
+    deep: bool,
     power_mode: u8,
     pm_done_at: Option<(Ps, u8)>,
     pub rpmb: Rpmb,
@@ -354,6 +357,8 @@ impl Device {
             busy_until: 0,
             init_done_at: None,
             rst_fall: None,
+            pending_deep: None,
+            deep: false,
             power_mode: pm::ACTIVE,
             pm_done_at: None,
             rpmb: Rpmb::new(),
@@ -373,10 +378,11 @@ impl Device {
     /// resets everything including the persistent values; UAC is established on every LU (Table 10.66).
     pub fn reset(&mut self, t: Ps, kind: ResetKind) {
         self.now = t;
+        self.deep = false;
         self.stats.resets += 1;
         let power = kind == ResetKind::PowerOn;
         for f in FLAGS {
-            let keep = (matches!(f.acc, FAcc::WriteOnce) && !power) || (self.fault == DevFault::ResetKeepsFlags && self.flags.contains_key(&f.idn));
+            let keep = (matches!(f.acc, FAcc::WriteOnce | FAcc::SetOnlyPersistent) && !power) || (self.fault == DevFault::ResetKeepsFlags && self.flags.contains_key(&f.idn));
             if !keep {
                 self.flags.insert(f.idn, f.default);
                 self.written.remove(&(0, f.idn));
@@ -458,6 +464,12 @@ impl Device {
                 self.init_done_at = None;
             }
         }
+        if let Some(d) = self.pending_deep {
+            if t >= d {
+                self.deep = true;
+                self.pending_deep = None;
+            }
+        }
         if let Some((d, m)) = self.pm_done_at {
             if t >= d {
                 self.power_mode = m;
@@ -491,6 +503,9 @@ impl Device {
     pub fn rx(&mut self, t: Ps, bytes: &[u8]) {
         self.now = self.now.max(t);
         self.tick(t);
+        if self.deep {
+            return;
+        }
         let Some(u) = Upiu::parse(bytes) else { return };
         // 10.7.10: a UPIU with an invalid Transaction Type is answered with a REJECT UPIU
         if u.hd() || u.dd() || !u.is_defined() || u.from_target() {
@@ -584,7 +599,13 @@ impl Device {
 
     fn q_flag(&mut self, opc: u8, idn: u8, idx: u8, sel: u8) -> u8 {
         let Some(f) = flag_def(idn) else {
-            return if self.fault == DevFault::NoIdnCheck { qr::SUCCESS } else { qr::INVALID_IDN };
+            return if self.fault == DevFault::NoIdnCheck {
+                qr::SUCCESS
+            } else if flag_reserved(idn) {
+                qr::INVALID_IDN
+            } else {
+                qr::GENERAL_FAILURE
+            };
         };
         if idx != 0 && self.fault != DevFault::NoIndexCheck {
             return qr::INVALID_INDEX;
@@ -601,7 +622,7 @@ impl Device {
         match f.acc {
             FAcc::ReadOnly if self.fault == DevFault::WriteRoFlag => {}
             FAcc::ReadOnly => return qr::NOT_WRITEABLE,
-            FAcc::SetOnly if opc != qop::SET_FLAG => return qr::NOT_WRITEABLE,
+            FAcc::SetOnly | FAcc::SetOnlyPersistent if opc != qop::SET_FLAG => return qr::NOT_WRITEABLE,
             FAcc::WriteOnce | FAcc::PowerOnReset => {
                 if *self.written.get(&(0, idn)).unwrap_or(&false) && self.fault != DevFault::WriteOnceTwice {
                     return qr::ALREADY_WRITTEN;
@@ -626,7 +647,9 @@ impl Device {
     }
 
     fn q_attr(&mut self, opc: u8, idn: u8, idx: u8, sel: u8, u: &Upiu, r: &mut Upiu) -> u8 {
-        let Some(a) = attr_def_rev(self.cfg.rev, idn) else { return qr::INVALID_IDN };
+        let Some(a) = attr_def_rev(self.cfg.rev, idn) else {
+            return if attr_reserved(self.cfg.rev, idn) { qr::INVALID_IDN } else { qr::GENERAL_FAILURE };
+        };
         if idx != 0 {
             return qr::INVALID_INDEX;
         }
@@ -694,7 +717,8 @@ impl Device {
             didn::POWER if idx == 0 => Ok(power_desc()),
             didn::HEALTH if idx == 0 => Ok(health_desc()),
             didn::DEVICE | didn::INTERCONNECT | didn::GEOMETRY | didn::POWER | didn::HEALTH => Err(qr::INVALID_INDEX),
-            _ => Err(qr::INVALID_IDN),
+            i if desc_reserved(i) => Err(qr::INVALID_IDN),
+            _ => Err(qr::GENERAL_FAILURE),
         }
     }
 
@@ -896,12 +920,17 @@ impl Device {
             }
             op::REPORT_LUNS => {
                 let mut ents = Vec::new();
+                // Table 11.21: 00h the logical units, 01h the well known logical units, 02h all of them; 03h - FFh are reserved
+                if cdb[2] > 2 {
+                    self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_FIELD_CDB);
+                    return;
+                }
                 for (i, lu) in self.cfg.lus.iter().enumerate() {
-                    if lu.enabled {
+                    if lu.enabled && cdb[2] != 1 {
                         ents.push([0u8, i as u8, 0, 0, 0, 0, 0, 0]);
                     }
                 }
-                if matches!(cdb[2], 1 | 2) || true {
+                if matches!(cdb[2], 1 | 2) {
                     for w in WLUNS.iter().copied().take(if self.fault == DevFault::ReportLunsShort { 3 } else { 4 }) {
                         // Table 10.65: W-LUN addressing C1h followed by the W-LUN value
                         ents.push([0xc1, w & 0x7f, 0, 0, 0, 0, 0, 0]);
@@ -1195,6 +1224,13 @@ impl Device {
             _ => None,
         };
         let _ = start;
+        // Table 7.5: power condition 4h (UFS-DeepSleep) is accepted in Active and UFS-Sleep, with IMMED = 0 only (7.4.1.10.11)
+        if pc == 4 && !immed && matches!(self.power_mode, pm::ACTIVE | pm::IDLE | pm::SLEEP) {
+            let done = t + self.cfg.lat.ssu;
+            self.respond(done, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.pending_deep = Some(done);
+            return;
+        }
         if self.fault == DevFault::SsuAcceptsAll && pc > 3 {
             self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
             return;

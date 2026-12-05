@@ -193,7 +193,6 @@ pub struct Stats {
     pub tms: u64,
     pub resets: u64,
     pub irqs: u64,
-    pub negatives: u64,
     pub ia_irqs: u64,
     pub sg_entries: u64,
     pub uic: u64,

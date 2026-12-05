@@ -29,8 +29,10 @@ impl Rev {
 // ---- flags (Table 14.25 access properties, Table 14.26)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FAcc {
-    /// Read / Set only (fDeviceInit): host can set, only the device clears.
+    /// Read / Set only (fDeviceInit): host can set, only the device clears; cleared by a reset.
     SetOnly,
+    /// Read / Persistent, host can set but not reset (fPhyResourceRemoval, Table 14.26): kept over a reset.
+    SetOnlyPersistent,
     /// Read / Write once
     WriteOnce,
     /// Read / Power on reset
@@ -61,8 +63,24 @@ pub const FLAGS: [FlagDef; 10] = [
     FlagDef { idn: 0x07, name: "fRefreshEnable", acc: FAcc::WriteOnlyVolatile, default: false },
     FlagDef { idn: 0x09, name: "fBusyRTC", acc: FAcc::ReadOnly, default: false },
     FlagDef { idn: 0x0b, name: "fPermanentlyDisableFwUpdate", acc: FAcc::WriteOnce, default: false },
-    FlagDef { idn: 0x08, name: "fPhyResourceRemoval", acc: FAcc::Volatile, default: false },
+    FlagDef { idn: 0x08, name: "fPhyResourceRemoval", acc: FAcc::SetOnlyPersistent, default: false },
 ];
+
+/// Flag IDNs Table 14.26 lists as Reserved (00h, 0Ah, 0Ch, 0Dh, 11h, 12h): a query for one fails with Invalid IDN. Defined flags the model does
+/// not implement (the WriteBooster flags 0Eh - 10h) and vendor specific ones (FFh) are not constrained.
+pub fn flag_reserved(idn: u8) -> bool {
+    matches!(idn, 0x00 | 0x0a | 0x0c | 0x0d | 0x11 | 0x12)
+}
+
+/// Attribute IDNs Table 14.28 lists as Reserved or Obsolete (01h, 11h, 12h, 13h); bEXTIIDEn (2Ah) is undefined in UFS 3.1.
+pub fn attr_reserved(rev: Rev, idn: u8) -> bool {
+    matches!(idn, 0x01 | 0x11 | 0x12 | 0x13) || (rev == Rev::V31 && idn == ATTR_EXT_IID_EN)
+}
+
+/// Descriptor IDNs Table 14.1 lists as Reserved (03h, 06h, 0Bh - EFh); 0Ah (FBO) and F0h - FFh (vendor specific) are not constrained.
+pub fn desc_reserved(idn: u8) -> bool {
+    matches!(idn, 0x03 | 0x06 | 0x0b..=0xef)
+}
 
 pub fn flag_def(idn: u8) -> Option<FlagDef> {
     FLAGS.iter().copied().find(|f| f.idn == idn)

@@ -594,7 +594,7 @@ fn random_run(seed: u64, arm: Option<fn(&mut Bench)>) -> Vec<&'static str> {
                 3 => b.wr(port, 0x3C, (r.below(32) as u32) << 16),
                 4 => {
                     let lo = r.pick(&[0xC000_0000u64, 0xC010_0000, 0x8000_0000, 0xA000_0000]);
-                    b.alt(port, (r.below(16) as u16) & 0xF | 0x4000 * r.below(2) as u16, (0x10 + r.below(8) as u8, 0x14 + r.below(12) as u8), (lo, lo + 0x1F_FFFF), (0x80_0000_0000, 0x80_001F_FFFF));
+                    b.alt(port, (r.below(16) as u16) & 0xF | (0x4000 * r.below(2) as u16), (0x10 + r.below(8) as u8, 0x14 + r.below(12) as u8), (lo, lo + 0x1F_FFFF), (0x80_0000_0000, 0x80_001F_FFFF));
                 }
                 5 => {
                     if let Some(i) = port {
@@ -651,7 +651,7 @@ fn random_run(seed: u64, arm: Option<fn(&mut Bench)>) -> Vec<&'static str> {
                 }
                 _ => {
                     let off = r.pick(&[0x04u16, 0x1C, 0x20, 0x24, 0x28, 0x2C, 0x30, 0x3C, 0x100, 0x104, 0x108, 0x140, 0x144, 0x148, 0x14C, 0x150, 0x154, 0x158, 0x15C, 0x160, 0x164, 0x168, 0x200, 0x204, 0x208, 0x20C, 0x210, 0x214, 0x218, 0x21C]);
-                    let p = if port.is_none() && off >= 0x140 && off < 0x200 { Some(0) } else { port };
+                    let p = if port.is_none() && (0x140..0x200).contains(&off) { Some(0) } else { port };
                     b.rd(p, off);
                 }
             }

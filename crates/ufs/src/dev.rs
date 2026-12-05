@@ -601,7 +601,7 @@ impl Device {
     }
 
     fn q_attr(&mut self, opc: u8, idn: u8, idx: u8, sel: u8, u: &Upiu, r: &mut Upiu) -> u8 {
-        let Some(a) = attr_def(idn) else { return qr::INVALID_IDN };
+        let Some(a) = attr_def_rev(self.cfg.rev, idn) else { return qr::INVALID_IDN };
         if idx != 0 {
             return qr::INVALID_INDEX;
         }

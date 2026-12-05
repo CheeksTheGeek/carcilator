@@ -129,6 +129,12 @@ pub fn attr_def(idn: u8) -> Option<AttrDef> {
     ATTRS.iter().copied().find(|a| a.idn == idn)
 }
 
+/// The attributes a revision defines: bEXTIIDEn (2Ah) was added by UFS 4.0 (Annex E.1.1: "EXT_IID added to extend Initiator ID"; the
+/// UFS 3.1 text has no such attribute).
+pub fn attr_def_rev(rev: Rev, idn: u8) -> Option<AttrDef> {
+    attr_def(idn).filter(|a| !(a.idn == ATTR_EXT_IID_EN && rev == Rev::V31))
+}
+
 /// Power modes of bCurrentPowerMode (Table 7.10).
 pub mod pm {
     pub const IDLE: u8 = 0x00;

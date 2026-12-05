@@ -125,13 +125,3 @@ rule_enum! {
         TmComplete => ("HCI-X13", "HCI 6.3.1; 7.3", "a task management request completes with OCS = 0h, the response UPIU stored in the descriptor and UTMRLDBR cleared"),
     }
 }
-
-/// The revision of the specification that introduced a rule (JESD220 / JESD223 Annex E / Annex A, see docs/ref/ufs/versions.md).
-pub fn since(r: Rule) -> &'static str {
-    match r {
-        Rule::EhsRules | Rule::TaskTagUnique => "3.1 (EHS use for Advanced RPMB: 4.0)",
-        Rule::VccRamp => "3.1 (VCC 3.3 V option dropped: 4.0)",
-        Rule::SpecVersion => "3.1 (values differ per revision)",
-        _ => "3.1",
-    }
-}

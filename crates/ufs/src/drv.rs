@@ -233,11 +233,13 @@ pub struct Drv<E: HostEnv> {
     pub regular_nop: bool,
     /// Command Set Type to put into the next COMMAND UPIUs (a deliberately invalid value, see `LinkChk::negative`)
     pub cst: u8,
+    /// 1 ms supply ramps (the Carcilator runs; the ramp rules use the specification times)
+    pub fast_power: bool,
 }
 
 impl<E: HostEnv> Drv<E> {
     pub fn new(e: E, seed: u64) -> Drv<E> {
-        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0 }
+        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0, fast_power: false }
     }
 
     pub fn rnd(&mut self) -> u64 {
@@ -271,13 +273,14 @@ impl<E: HostEnv> Drv<E> {
     /// Power-up: the three rails ramp within their limits (6.3 Table 6.5), then RST_n is released (7.1.2).
     pub fn power_up(&mut self) {
         let ms = 1_000_000_000;
-        let vcc = if self.fault == DrvFault::VccSlow { 36 * ms } else { 10 * ms };
-        let vccq2 = if self.fault == DrvFault::Vccq2Slow { 26 * ms } else { 10 * ms };
-        let vccq = if self.fault == DrvFault::VccqSlow { 21 * ms } else { 10 * ms };
+        let base = if self.fast_power { ms } else { 10 * ms };
+        let vcc = if self.fault == DrvFault::VccSlow { 36 * ms } else { base };
+        let vccq2 = if self.fault == DrvFault::Vccq2Slow { 26 * ms } else { base };
+        let vccq = if self.fault == DrvFault::VccqSlow { 21 * ms } else { base };
         self.e.rail(Rail::Vcc, vcc);
         self.e.rail(Rail::Vccq2, vccq2);
         self.e.rail(Rail::Vccq, vccq);
-        self.e.wait(40 * ms);
+        self.e.wait(if self.fast_power { 2 * ms } else { 40 * ms });
     }
 
     /// Hardware reset: RST_n low for `low_ps`, then high (7.1.2, Table 7.1).

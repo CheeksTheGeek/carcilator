@@ -376,10 +376,12 @@ impl LinkChk {
                 self.rep.flag(t, Rule::UpiuSize, format!("{} bytes with EHS {} DSL {}", bytes.len(), u.ehs_len, u.dsl));
             }
         }
-        if u.ehs_len > 3 || (u.ehs_len > 0 && !matches!(u.code(), tc::COMMAND | tc::RESPONSE)) {
+        // UFS 4.0 allows Extra Header Segments (0 to 3, COMMAND and RESPONSE only); the UFS 3.1 text sets Total EHS Length to 0 everywhere
+        let ehs_max = if self.cfg.rev == Rev::V31 { 0 } else { 3 };
+        if u.ehs_len > ehs_max || (u.ehs_len > 0 && !matches!(u.code(), tc::COMMAND | tc::RESPONSE)) {
             if to_dev { self.host_flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) } else { self.rep.flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) }
         }
-        if !Self::reserved_ok(&u, !to_dev) {
+        if !Self::reserved_ok(&u, !to_dev) || (self.cfg.rev == Rev::V31 && ((to_dev && u.code() == tc::COMMAND && u.b7 != 0) || (!to_dev && u.code() == tc::RESPONSE && u.b5 & 0xf0 != 0))) {
             if to_dev { self.host_flag(t, Rule::ReservedZero, "reserved field set".into()) } else { self.rep.flag(t, Rule::ReservedZero, "reserved field set".into()) }
         }
         if to_dev { self.host_upiu(t, u) } else { self.dev_upiu(t, u) }
@@ -989,7 +991,7 @@ impl LinkChk {
                     }
                 }
             },
-            1 => match attr_def(idn) {
+            1 => match attr_def_rev(self.cfg.rev, idn) {
                 None => errs.push((qr::INVALID_IDN, Rule::QueryIdn)),
                 Some(a) => {
                     if idx != 0 {

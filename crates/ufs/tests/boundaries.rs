@@ -272,3 +272,36 @@ fn a_device_of_the_other_revision_is_reported() {
     assert!(rules.contains(&Rule::SpecVersion), "{rules:?}");
     assert!(rules.contains(&Rule::ResetDefaults), "{rules:?}");
 }
+
+#[test]
+fn extra_header_segments_exist_in_4_0_only() {
+    for (rev, n, want) in [(Rev::V31, 0u8, vec![]), (Rev::V31, 1, vec![Rule::EhsRules]), (Rev::V40, 1, vec![]), (Rev::V40, 3, vec![]), (Rev::V40, 4, vec![Rule::EhsRules])] {
+        let mut c = LinkChk::new(ChkCfg { rev, ..ChkCfg::default() });
+        let mut u = Upiu::command(1, 0, false, false, 0, &[0, 0, 0, 0, 0, 0]);
+        u.ehs_len = n;
+        u.ehs = vec![0; 32 * n as usize];
+        c.upiu(1_000_000, true, &u.to_bytes());
+        assert_eq!(c.rules(), want, "{rev:?}: Total EHS Length {n}");
+    }
+}
+
+#[test]
+fn ext_iid_is_reserved_in_3_1_and_defined_in_4_0() {
+    for (rev, want) in [(Rev::V31, vec![Rule::ReservedZero]), (Rev::V40, vec![])] {
+        let mut c = LinkChk::new(ChkCfg { rev, ..ChkCfg::default() });
+        let mut u = Upiu::command(1, 0, false, false, 0, &[0, 0, 0, 0, 0, 0]);
+        u.set_iid(0, 3);
+        c.upiu(1_000_000, true, &u.to_bytes());
+        assert_eq!(c.rules(), want, "{rev:?}: EXT_IID in byte 7");
+    }
+}
+
+#[test]
+fn bextiiden_exists_in_4_0_only() {
+    for (rev, want) in [(Rev::V31, 0xfdu8), (Rev::V40, 0x00)] {
+        let mut d = Drv::new(Sys::new(rev_cfg(rev)), 1);
+        d.full_init().unwrap();
+        assert_eq!(d.q_write_attr(ATTR_EXT_IID_EN, 0).unwrap(), want, "{rev:?}");
+        assert_eq!(d.e.chk.rules(), vec![], "{rev:?}");
+    }
+}

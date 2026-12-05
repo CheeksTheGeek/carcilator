@@ -59,10 +59,13 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     want(r.ocs == 0 && r.resp.as_ref().is_some_and(|x| x.code() == crate::upiu::tc::NOP_IN), "NOP OUT / NOP IN")?;
     let (c, dd) = d.q_read_desc(didn::DEVICE, 0, 0x59)?;
     want(c == qr::SUCCESS && dd.len() == 0x59 && dd[1] == 0, "Device Descriptor")?;
-    let (c, ic) = d.q_read_desc(didn::INTERCONNECT, 0, 6)?;
-    want(c == qr::SUCCESS && ic.len() == 6, "Interconnect Descriptor")?;
-    let (c, _) = d.q_read_desc(didn::GEOMETRY, 0, 0x57)?;
-    want(c == qr::SUCCESS, "Geometry Descriptor")?;
+    let v40 = u16::from_be_bytes([dd[0x10], dd[0x11]]) >= 0x0400;
+    if !o.min {
+        let (c, ic) = d.q_read_desc(didn::INTERCONNECT, 0, 6)?;
+        want(c == qr::SUCCESS && ic.len() == 6, "Interconnect Descriptor")?;
+        let (c, _) = d.q_read_desc(didn::GEOMETRY, 0, 0x57)?;
+        want(c == qr::SUCCESS, "Geometry Descriptor")?;
+    }
     let (c, ud) = d.q_read_desc(didn::UNIT, 0, 0x2d)?;
     want(c == qr::SUCCESS && ud.len() == 0x2d, "Unit Descriptor")?;
     let (c, _) = d.q_read_desc(didn::DEVICE, 0, 0xff)?;
@@ -115,8 +118,13 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_SELECTOR), "flag SELECTOR 1")?;
     let r = d.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_ATTR, 0x0c, 0, 1))?;
     want(r.resp.is_some_and(|x| x.q_resp() == qr::INVALID_SELECTOR), "attribute SELECTOR 1")?;
-    want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == 0, "write bEXTIIDEn")?;
-    want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == qr::ALREADY_WRITTEN, "second write of the write once bEXTIIDEn")?;
+    if v40 {
+        want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == 0, "write bEXTIIDEn")?;
+        want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == qr::ALREADY_WRITTEN, "second write of the write once bEXTIIDEn")?;
+    } else {
+        // UFS 3.1 has no bEXTIIDEn
+        want(d.q_write_attr(ATTR_EXT_IID_EN, 0)? == qr::INVALID_IDN, "bEXTIIDEn does not exist in UFS 3.1")?;
+    }
     let (c, _) = d.q_read_desc(0x3c, 0, 8)?;
     want(c == qr::INVALID_IDN, "undefined descriptor IDN")?;
     let (c, _) = d.q_read_desc(didn::UNIT, 77, 0x2d)?;
@@ -149,17 +157,19 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     let r = d.scsi(0, &scsi::read_capacity10(), None, 8)?;
     want(r.good() && r.data.len() == 8, "READ CAPACITY (10)")?;
     let cap = u32::from_be_bytes([r.data[0], r.data[1], r.data[2], r.data[3]]) + 1;
-    let mut rl = [0u8; 12];
-    rl.copy_from_slice(&scsi::report_luns(0, 256));
-    let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
-    want(r.good() && r.data.len() == 8 + 8 * 6, "REPORT LUNS")?;
-    let r = d.scsi(crate::dev::WLUN_REPORT, &scsi::request_sense(18), None, 18)?;
-    want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN 81 with UAC")?;
-    // UAC on a well known logical unit (REQUEST SENSE returns it and clears it)
-    let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::request_sense(18), None, 18)?;
-    want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN D0 with UAC")?;
-    let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::tur(), None, 0)?;
-    want(r.good(), "TUR on the Device W-LUN")?;
+    if !o.min {
+        let mut rl = [0u8; 12];
+        rl.copy_from_slice(&scsi::report_luns(0, 256));
+        let r = d.scsi(crate::dev::WLUN_REPORT, &rl, None, 256)?;
+        want(r.good() && r.data.len() == 8 + 8 * 6, "REPORT LUNS")?;
+        let r = d.scsi(crate::dev::WLUN_REPORT, &scsi::request_sense(18), None, 18)?;
+        want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN 81 with UAC")?;
+        // UAC on a well known logical unit (REQUEST SENSE returns it and clears it)
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::request_sense(18), None, 18)?;
+        want(r.good() && r.data.len() == 18 && r.data[2] & 0xf == sk::UNIT_ATTENTION, "REQUEST SENSE W-LUN D0 with UAC")?;
+        let r = d.scsi(crate::dev::WLUN_DEVICE, &scsi::tur(), None, 0)?;
+        want(r.good(), "TUR on the Device W-LUN")?;
+    }
     // ---- data
     let mut rng = o.seed;
     let mut blocks_done = 0u32;
@@ -275,8 +285,10 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
     if o.ia && o.irq {
         d.regular = true;
         d.set_ia(3, 0);
-        let res = d.read_batch(0, &[1, 2, 3], 1)?;
-        want(res.iter().all(|r| r.good()), "reads under interrupt aggregation (threshold)")?;
+        for _ in 0..3 {
+            let r = d.tur(0)?;
+            want(r.good(), "TUR under interrupt aggregation (threshold)")?;
+        }
         d.ia_service(1_000_000_000)?;
         d.set_ia(1, 0);
         d.regular_nop = true;

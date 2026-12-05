@@ -29,6 +29,7 @@ pub mod drv;
 pub mod hchk;
 pub mod hci;
 pub mod mem;
+pub mod rev;
 pub mod rpmb;
 pub mod rules;
 pub mod scen;
@@ -38,3 +39,8 @@ pub mod sys;
 pub mod upiu;
 
 pub use periph::{Ps, Violation};
+
+/// The defect of `all` whose `Debug` name is `name` (the Carcilator plusargs name defects).
+pub fn find_fault<T: Copy + std::fmt::Debug>(all: &[T], name: &str) -> Option<T> {
+    all.iter().copied().find(|f| format!("{f:?}") == name)
+}

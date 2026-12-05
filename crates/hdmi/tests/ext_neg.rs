@@ -161,8 +161,7 @@ fn hf_vsif_length_limit_27() {
 #[test]
 fn hf_vsif_other_format_faults_are_the_format_rule() {
     for f in [
-        (|v: &mut HfVsif| v.oui = [0xD8, 0x5D, 0xC5]) as fn(&mut HfVsif),
-        |v| v.reserved = 1,
+        (|v: &mut HfVsif| v.reserved = 1) as fn(&mut HfVsif),
         |v| v.rest = vec![0, 0, 1],
     ] {
         assert_eq!(allm_stream(|c| c.packet(0, &vsif_pkt(f))), vec![AllmRule::HfVsifFormat]);
@@ -173,7 +172,8 @@ fn hf_vsif_other_format_faults_are_the_format_rule() {
         v.rest = vec![0x80, 1, 2]
     })))
     .is_empty());
-    // a 1.4 vendor InfoFrame (IEEE 000C03) is not an HF-VSIF
+    // another vendor's InfoFrame (a 1.4 VSIF, or the Forum OUI with one bit wrong) is not an HF-VSIF and is not judged
+    assert!(allm_stream(|c| c.packet(0, &vsif_pkt(|v| v.oui = [0xD8, 0x5D, 0xC5]))).is_empty());
     let v14 = Packet::infoframe(0x81, 1, &[0x03, 0x0C, 0x00, 0x00, 0x00]);
     assert!(allm_stream(|c| c.packet(0, &v14)).is_empty());
     assert!(is_hf_vsif(&HfVsif::new(true).to_packet()) && !is_hf_vsif(&v14));
@@ -199,12 +199,34 @@ fn hf_vsif_round_trips_and_sink_state_machine() {
 }
 
 #[test]
+fn the_hf_vsif_rules_are_2_0_rules_with_a_changed_pb5() {
+    // 2.0 reserves PB5 bits 7:1: ALLM_Mode and CCBPC are format errors there, legal in 2.1; the capability rule is 2.1 only
+    let c = HfVsdb { allm: false, ..caps() };
+    let mut k = AllmChecker::new(Rev::V20, &c);
+    k.packet(0, &HfVsif::new(true).to_packet());
+    assert_eq!(k.rules(), vec![AllmRule::HfVsifFormat]);
+    let mut k = AllmChecker::new(Rev::V20, &c);
+    k.packet(0, &HfVsif::new(false).to_packet());
+    assert!(k.rules().is_empty());
+    let mut bad = HfVsif::new(false).to_packet();
+    bad.sb[0][0] = bad.sb[0][0].wrapping_add(1);
+    let mut k = AllmChecker::new(Rev::V20, &c);
+    k.packet(0, &bad);
+    assert_eq!(k.rules(), vec![AllmRule::HfVsifChecksum]);
+    assert_eq!(hdmi::rev::since(AllmRule::HfVsifFormat.id()), Rev::V20);
+    assert_eq!(hdmi::rev::since(AllmRule::AllmCapability.id()), Rev::V21);
+    let mut k = AllmChecker::new(Rev::V14, &c);
+    k.packet(0, &bad);
+    assert!(k.rules().is_empty(), "1.4 has no HF-VSIF");
+}
+
+#[test]
 fn a_21_checker_is_silent_for_older_revisions() {
     for rev in [Rev::V14, Rev::V20] {
         let c = HfVsdb { allm: false, ..caps() };
         let mut k = AllmChecker::new(rev, &c);
         k.packet(0, &HfVsif::new(true).to_packet());
-        assert!(k.rules().is_empty());
+        assert!(!k.rules().contains(&AllmRule::AllmCapability) && (rev > Rev::V14 || k.rules().is_empty()));
         let mut e = EmpChecker::new(rev, &c);
         e.packet(0, blank(), &single(1, 1, 0, |_| {}));
         assert!(e.rules().is_empty());

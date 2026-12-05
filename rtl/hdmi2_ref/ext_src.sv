@@ -217,7 +217,7 @@ module ext_src #(
   integer rem;
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      ln <= 0; col <= 0; fno <= 0; started <= 1'b0; rnd = {seed[31:1], 1'b1} ^ 32'h1234_5678; done <= 1'b0;
+      ln <= 0; col <= 0; fno <= 0; started <= 1'b0; rnd = (seed ^ 32'h1234_5678) | ((seed == 32'h1234_5678) ? 32'd1 : 32'd0); done <= 1'b0;
       vact <= 1'b0; vs <= 1'b0; line_tick <= 1'b0; pkt_vld <= 1'b0; pkt_sop <= 1'b0; busy <= 1'b0;
     end else begin
       line_tick <= 1'b0; pkt_vld <= 1'b0; pkt_sop <= 1'b0;

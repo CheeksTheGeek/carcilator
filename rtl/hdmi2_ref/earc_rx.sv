@@ -21,6 +21,7 @@ module earc_rx #(
   input  logic       hpd,
   input  logic       line,
   input  logic [7:0] fault,
+  input  logic [31:0] seed,
   output logic       s_en,
   output logic       s_lvl,
   output logic [31:0] hb_cnt
@@ -47,6 +48,11 @@ module earc_rx #(
   integer resp_n;
   integer pairs_target;
   logic f12_done;
+  // legal jitter from +SEED: first COMMA 100 .. 139 ms after HPD, COMMA ON / OFF 9.4 .. 10.6 ms, turnover 8 .. 13 us
+  integer j_conn, j_on, j_off, j_turn;
+  initial begin
+    j_conn = 0; j_on = 0; j_off = 0; j_turn = 0;
+  end
 
   function automatic [4:0] ecc5(input logic cd, input logic rsvd, input logic [7:0] p);
     logic [14:0] r; integer i;
@@ -132,7 +138,7 @@ module earc_rx #(
   task automatic respond(input logic cd, input [7:0] payload, input integer parity_end);
     begin
       pend = 1'b1; pend_cd = cd; pend_cd_payload = payload;
-      pend_at = parity_end + ((fault == 8'd15) ? 60 : (fault == 8'd16) ? 280 : TURN);
+      pend_at = parity_end + ((fault == 8'd15) ? 60 : (fault == 8'd16) ? 280 : j_turn);
     end
   endtask
 
@@ -189,6 +195,7 @@ module earc_rx #(
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      j_conn = (seed != 0) ? (seed % 40) * 10000 : 0; j_on = (seed != 0) ? ((seed / 40) % 13) * 100 - 600 : 0; j_off = (seed != 0) ? ((seed / 520) % 13) * 100 - 600 : 0; j_turn = (seed != 0) ? 80 + (seed / 6760) % 51 : TURN;
       st = IDLE1; clkc = 0; last_edge = 0; ne = 0; lp = 1'b1; hp = 1'b0; own1 = 1'b0; own2 = 1'b0; s_en <= 1'b0; s_lvl <= 1'b1;
       rx_stat = 8'h00; tx_stat = 8'h00; lat = 8'd40; lat_req = 8'h00; ph = 0; dev = 0; off = 0; idx = 0; rd = 1'b0;
       tact = 1'b0; pend = 1'b0; resp_n = 0; f12_done = 1'b0; comma_on = 1'b0; pair_c = 0; conn_c = 0; on_c = 0; off_c = 0; disc_c = 0; lost_c = 0; tn = 0; tcnt = 0; hb_cnt <= 32'd0;
@@ -221,7 +228,7 @@ module earc_rx #(
       case (st)
         WAITS: begin
           conn_c = conn_c + 1;
-          if (conn_c >= ((fault == 8'd5) ? 2010000 : CONN_START)) begin
+          if (conn_c >= ((fault == 8'd5) ? 2010000 : CONN_START + j_conn)) begin
             st = DISC; pair_c = 0; on_c = 0; off_c = 0; disc_c = 0; comma_on = 1'b1; tcnt = 0; pairs_target = (fault == 8'd3) ? 12 : PAIRS;
           end
         end
@@ -230,10 +237,10 @@ module earc_rx #(
           if (disc_c >= DISC_TO) begin st = IDLE2; comma_on = 1'b0; s_en <= 1'b0; end
           else if (comma_on) begin
             on_c = on_c + 1;
-            if (on_c >= ((fault == 8'd1) ? ON_CLKS + 20000 : ON_CLKS)) begin comma_on = 1'b0; s_en <= 1'b0; on_c = 0; off_c = 0; pair_c = pair_c + 1; end
+            if (on_c >= ((fault == 8'd1) ? ON_CLKS + 20000 : ON_CLKS + j_on)) begin comma_on = 1'b0; s_en <= 1'b0; on_c = 0; off_c = 0; pair_c = pair_c + 1; end
           end else if (pair_c < pairs_target) begin
             off_c = off_c + 1;
-            if (off_c >= ((fault == 8'd2) ? OFF_CLKS + 20000 : OFF_CLKS)) begin comma_on = 1'b1; tcnt = 0; on_c = 0; end
+            if (off_c >= ((fault == 8'd2) ? OFF_CLKS + 20000 : OFF_CLKS + j_off)) begin comma_on = 1'b1; tcnt = 0; on_c = 0; end
           end
         end
         EARC: begin

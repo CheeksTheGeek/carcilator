@@ -2,13 +2,14 @@
 # HDMI 2.1 ALLM / EMP / VRR / FVA and eARC (slice e)
 
 Models, rules, tests and end-to-end benches of four HDMI 2.1 features, written from the HDMI 2.1 text in `/mnt/bulk/carc-scratch-models/hdmi2/spec/h21.txt` (section numbers below
-are those of that document). Everything here is new in 2.1: the 2.0 document has no ALLM, EMP, VRR, FVA or eARC text (grep of `h20.txt`), so every rule is `Since 2.1`
-(`HDMI21-*`, the revision comes from the ID prefix, `hdmi::rev::since`) and has no 2.0 history row; the checkers report nothing for a `Rev` below 2.1
-(`a_21_checker_is_silent_for_older_revisions`).
+are those of that document). The 2.0 document has no ALLM, EMP, VRR, FVA or eARC text (grep of `h20.txt`), so those rules are `Since 2.1` (`HDMI21-*`, the revision comes from the ID prefix, `hdmi::rev::since`)
+and a checker held to a lower `Rev` reports nothing for them (`a_21_checker_is_silent_for_older_revisions`: ALLM / EMP / VRR / `check_edid` / `CmChecker` / `DmacChecker`). The exception is the HF-VSIF:
+it exists in 2.0 (H20 10.2, PB5 = reserved bits 7:1 + `3D_Valid`) and 2.1 only redefines PB5 (CCBPC, ALLM_Mode), so its format and checksum rules are `HDMI2-L2` / `HDMI2-L3` (Since 2.0, applied by
+a 2.0 checker with the 2.0 reading of PB5) and have a `rev::HISTORY` row; `HDMI21-L1` (ALLM_Mode needs the HF-VSDB ALLM bit) and `L4` are 2.1-new.
 
 | part | files | rules |
 |------|-------|-------|
-| ALLM + HF-VSIF (10.11, 10.2) | `crates/hdmi/src/ext/allm.rs` | `HDMI21-L1..L4` |
+| ALLM + HF-VSIF (10.11, 10.2) | `crates/hdmi/src/ext/allm.rs` | `HDMI2-L2`, `HDMI2-L3`, `HDMI21-L1`, `HDMI21-L4` |
 | EMP transport (8.8, 10.10) | `ext/emp.rs` | `HDMI21-M1..M15` |
 | VRR / FVA, Video Timing EMP (7.6, 10.10.2.4) | `ext/vrr.rs`, `ext/checker.rs` | `HDMI21-V1..V19` |
 | eARC Common Mode Data Channel (9.5.3) | `crates/hdmi/src/earc.rs`, `earc/nodes.rs`, `earc/cds.rs` | `HDMI21-A1..A37` (`A6` unused) |
@@ -39,7 +40,7 @@ The sink capabilities are the lead's `hdmi::hf_vsdb::HfVsdb`; HF-VSDB framing an
 ## "Defined here" (the text leaves it open) and why
 
 * **MTW** is only a pointer to CTA-861-G 6.10.1 (not in the text): defined as the interval from the end of an active video region (or, with FAPA_start_location, from its first active
-  pixel) to the start of the next active region. The EMP checker is fed `begin / packet / end_mtw` by the caller.
+  pixel) to the start of the next active region. The EMP checker is fed `packet` and `end_mtw` by the caller (an MTW begins where the previous one ended).
 * **Packet level** for EMP / HF-VSIF: the checkers take a packet with the time and a position (`in_active`, `lines_to_next_active`); the TMDS / FRL data island carrier, packet BCH
   parity and island timing belong to the link slices. Packet-level position is the abstraction the E2E bench uses (byte-serial packets plus raster signals).
 * **New flag**: an identical DS_Type 0 payload must clear New for both Sync values (the text says "shall" for Sync = 1, "should" for Sync = 0 plus a 100 ms rule that is not modelled).
@@ -81,5 +82,5 @@ has positive counters and an empty rule line). Every testbench takes `+SEED=n`; 
 * Rules with an RTL fault run: `L1 L2 L3 L4`, `M1 M2 M3 M4 M5 M7 M9 M10 M11 M12 M14 M15`, `V1 V2 V6 V7 V8 V9 V10 V12 V13 V14 V18 V19`, `A1 A2 A4 A5 A8 A13 A14 A15 A16 A17 A18 A19 A20 A22 A23 A24 A25
   A27 A35 A36 A37`, `A38 .. A50`.
 * Unit negatives, at-limit and picosecond tests only (the reference RTL has no such defect): `M6 M8 M13`, `V3 V4 V5 V11 V15 V16 V17`, `A3 A7 A9 A10 A11 A12 A21 A26 A28 A29 A30 A31 A32
-  A33 A34` (A3 and A7 are ps-exact in `earc_neg.rs`; the 12-interval run needs a TX that never answers, which the Rust TX model does only through `HEARTBEATS=0` in the unit bench).
+  A33 A34` (A3 and A7 are ps-exact in `earc_neg.rs`; the 12-interval run needs a TX that never answers, which the unit bench does with `TxCfg::heartbeats = Some(0)`; the `+HEARTBEATS=n` plusarg of the Rust TX needs n >= 1).
 * The eARC reference RTL is the RX; the TX in the end-to-end bench is the Rust node (`EarcTx`), the audio source in the DMAC bench is `dmac_src.sv`. There is no reference RTL for the eARC TX.

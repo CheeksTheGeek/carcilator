@@ -131,3 +131,4 @@ crates/ddr5mod-carc/Cargo.lock
 crates/ddr5mod-carc/target/
 crates/cxl-carc/Cargo.toml
 crates/cxl-carc/Cargo.lock
+crates/hdmi2-carc/Cargo.toml

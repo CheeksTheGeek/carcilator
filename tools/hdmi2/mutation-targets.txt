@@ -67,8 +67,8 @@ lim|V21.vrr_base_hz.min
 lim|V21.vrrmax.min
 lim|V21.vrrmin.max
 off|HDMI21-L1
-off|HDMI21-L2
-off|HDMI21-L3
+off|HDMI2-L2
+off|HDMI2-L3
 off|HDMI21-L4
 off|HDMI21-M1
 off|HDMI21-M2

@@ -153,7 +153,7 @@ impl AllmChecker {
     }
 
     fn flag(&mut self, rule: AllmRule, msg: String) {
-        if self.rev.applies(Rev::V21) && enabled(rule.id()) {
+        if self.rev.applies(crate::rev::since(rule.id())) && enabled(rule.id()) {
             self.violations.push(Violation { rule, t: self.t, msg });
         }
     }
@@ -163,10 +163,10 @@ impl AllmChecker {
         self.user = on;
     }
 
-    /// A vendor InfoFrame packet (any OUI) at `t`. Non-HF vendor InfoFrames (the 1.4 VSIF) are ignored.
+    /// A vendor InfoFrame packet (any OUI) at `t`. Only HF-VSIFs (OUI C4-5D-D8) are judged: the 1.4 VSIF and other vendors' InfoFrames are ignored.
     pub fn packet(&mut self, t: Ps, p: &Packet) {
         self.t = t;
-        if !self.looks_hf(p) {
+        if !is_hf_vsif(p) {
             return;
         }
         let (version, len, bytes) = p.infoframe_bytes();
@@ -182,16 +182,14 @@ impl AllmChecker {
         if version != 1 {
             bad.push(format!("HB1 {version}"));
         }
-        if v.oui != OUI {
-            bad.push(format!("OUI {:02X?}", v.oui));
-        }
         if v.version != 1 {
             bad.push(format!("PB4 {}", v.version));
         }
         if len as i64 > lim("V21.hfvsif_len.max", 27) {
             bad.push(format!("Length {len}"));
         }
-        if v.reserved != 0 {
+        // PB5: 2.0 reserves bits 7:1 (3D_Valid is the only field), 2.1 defines CCBPC (7:4) and ALLM_Mode (1) and reserves bits 3:2
+        if v.reserved != 0 || self.rev < Rev::V21 && (v.ccbpc != 0 || v.allm_mode) {
             bad.push("reserved PB5 bits".into());
         }
         if !v.three_d_valid && v.rest.iter().any(|b| *b != 0) {
@@ -207,13 +205,6 @@ impl AllmChecker {
             self.mode = v.allm_mode;
             self.change = Some((t, self.mode || self.user));
         }
-    }
-
-    /// A vendor InfoFrame is an HF-VSIF candidate when its OUI is the Forum's, or when the OUI bytes cannot be told from corruption of it (the first byte differs from the 1.4 OUI
-    /// 03 0C 00): a corrupted Forum OUI is judged as an HF-VSIF format error, the 1.4 VSIF is not this checker's.
-    fn looks_hf(&self, p: &Packet) -> bool {
-        let b = p.body();
-        p.hb[0] == ty::IF_VENDOR && (b[1..4] == OUI || b[1..4] != [0x03, 0x0C, 0x00] && b[1] != 0x03)
     }
 
     /// The sink's observed low-latency state at `t` (L4).

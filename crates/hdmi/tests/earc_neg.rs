@@ -655,6 +655,38 @@ fn replay(s: &Sc, c: &mut CmChecker) {
 }
 
 #[test]
+fn the_eart_checkers_are_silent_below_2_1() {
+    use hdmi::rev::Rev;
+    for rev in [Rev::V14, Rev::V20] {
+        let mut s = Sc::new(MS);
+        s.x(Pkt::cmd(OP_READ).bad_ecc(), Some(Pkt::cmd(OP_ACK)));
+        s.x(Pkt::cmd(OP_READ).bad_parity(), None);
+        s.end_probe();
+        let mut c = CmChecker::new(rev);
+        replay(&s, &mut c);
+        c.note_cap_update(0);
+        c.eval(10 * S, true, None, None);
+        assert!(c.rules().is_empty(), "{rev:?}: {:?}", c.violations);
+        // and the V21 checker reports the same stream
+        let mut c = CmChecker::new(Rev::V21);
+        replay(&s, &mut c);
+        c.note_cap_update(0);
+        c.eval(10 * S, true, None, None);
+        assert!(c.rules().contains(&EarcRule::PktEcc) && c.rules().contains(&EarcRule::StatUpdate), "{:?}", c.rules());
+        // DMAC: a stream with a wrong parity bit
+        let mut d = hdmi::earc::dmac::DmacChecker::new(rev);
+        let mut sfs = hdmi::earc::dmac::block(&hdmi::earc::dmac::cs_lpcm2(false), |f, ch| (f * 3 + ch) as u32, &[]);
+        sfs[7].parity = Some(!sfs[7].slots()[27]);
+        let cl = hdmi::earc::dmac::cells(&sfs, false, None);
+        for (r, f) in hdmi::earc::dmac::edges(&cl, 1_000, |_| 100_000, hdmi::earc::dmac::nominal_fall) {
+            d.eval(r, true);
+            d.eval(f, false);
+        }
+        assert!(d.rules().is_empty());
+    }
+}
+
+#[test]
 fn capabilities_structure_limits() {
     use hdmi::earc::cds::{Block, build, check};
     let asl = |ob: u8, mc: u8| Block::audio_stream_layout(false, ob, mc);

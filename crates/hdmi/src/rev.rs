@@ -53,6 +53,14 @@ pub struct History {
 
 pub const HISTORY: &[History] = &[
     History {
+        id: "HDMI2-L2",
+        base: "(1.4 has no HF-VSIF; the H14b-VSIF is HDMI-K7)",
+        changes: &[
+            (Rev::V20, "HF-VSIF PB5 = Rsvd(0) in bits 7:1 and 3D_Valid in bit 0 (H20 10.2 Table 10-4)"),
+            (Rev::V21, "PB5 = CCBPC (7:4), Rsvd (3:2), ALLM_Mode (1), 3D_Valid (0): only bits 3:2 stay reserved (10.2 Table 10-4)"),
+        ],
+    },
+    History {
         id: "HDMI-K5",
         base: "AVI InfoFrame version 2, length 13, Y1 Y0 = RGB / 4:2:2 / 4:4:4 (8.2.1)",
         changes: &[(Rev::V20, "Y2 Y1 Y0 = 0 1 1 is YCbCr 4:2:0 with pixel repetition 0 and the VIC field is 8 bits (H20 7.1.2, 10.1); a version 3 AVI InfoFrame is never sent")],

@@ -175,7 +175,7 @@ module dmac_src #(parameter longint T = 100000) (
   endtask
 
   initial begin
-    rnd = {seed[31:1], 1'b1} ^ 32'h2468_ACE1; lv = 1'b0; dm = 1'b0; done = 1'b0; cellno = 0; sfno = 0; nu = 0; duty_done = 1'b0;
+    rnd = (seed ^ 32'h2468_ACE1) | ((seed == 32'h2468_ACE1) ? 32'd1 : 32'd0); lv = 1'b0; dm = 1'b0; done = 1'b0; cellno = 0; sfno = 0; nu = 0; duty_done = 1'b0;
     #(2000000);
     case (scen)
       0: begin mkcs(0, 1'b0); block(0, -1); block(0, -1); end

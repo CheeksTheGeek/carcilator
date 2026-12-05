@@ -31,7 +31,7 @@ module tb;
   wire [31:0] hb_cnt;
   wire line = m_en ? m_lvl : (s_en ? s_lvl : 1'b1);
 
-  earc_rx rx (.clk(clk), .rst_n(rst_n), .hpd(hpd), .line(line), .fault(fault), .s_en(s_en), .s_lvl(s_lvl), .hb_cnt(hb_cnt));
+  earc_rx rx (.clk(clk), .rst_n(rst_n), .hpd(hpd), .line(line), .fault(fault), .seed(seed), .s_en(s_en), .s_lvl(s_lvl), .hb_cnt(hb_cnt));
 
   hdmi2_earc_tx #(.WAKE_PS(100000)) tx (.wake(clk), .line(line), .hpd(hpd), .m_en(m_en), .m_lvl(m_lvl));
 

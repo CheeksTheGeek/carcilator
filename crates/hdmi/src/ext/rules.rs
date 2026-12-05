@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //! Rules of the HDMI 2.1 ALLM (`HDMI21-L*`), Extended Metadata Packet transport (`HDMI21-M*`) and VRR / FVA (`HDMI21-V*`) checkers. Sections are those of the HDMI
-//! Specification 2.1 (h21). All of them are new in 2.1 (the 2.0 document has no ALLM, EMP, VRR or FVA text). Sink-internal "shall"s that no signal shows
+//! Specification 2.1 (h21). They are new in 2.1 (the 2.0 document has no ALLM, EMP, VRR or FVA text) except the HF-VSIF format and checksum rules `HDMI2-L2` / `HDMI2-L3`: the
+//! HF-VSIF exists in 2.0 (H20 10.2) and 2.1 only redefines PB5 (ALLM_Mode, CCBPC), see `rev::HISTORY`. Sink-internal "shall"s that no signal shows
 //! (no interruption of presentation, mode change within 1 s except as modelled by [`crate::ext::allm::AllmSink`]) are listed as gaps in docs/ref/hdmi/README-ext.md.
 
 use periph::rule_enum;
@@ -9,8 +10,8 @@ rule_enum! {
     /// ALLM and HF-VSIF rules.
     pub enum AllmRule {
         AllmCapability => ("HDMI21-L1", "10.11, 10.3.2", "a Source does not set ALLM_Mode in the HF-VSIF unless the sink's HF-VSDB has the ALLM bit set"),
-        HfVsifFormat => ("HDMI21-L2", "10.2 Tables 10-3, 10-4", "an HF-VSIF has packet type 0x81, version 1, OUI C4-5D-D8, version 1 in PB4, Length at most 27, reserved bits of PB5 clear and, with 3D_Valid clear, PB6..PB(Length) zero"),
-        HfVsifChecksum => ("HDMI21-L3", "10.2 Table 10-4", "the byte-wide sum of the header and the HF-VSIF contents (determined by Length) plus the checksum is zero"),
+        HfVsifFormat => ("HDMI2-L2", "10.2 Tables 10-3, 10-4 (H20 10.2, PB5 changed in 2.1)", "an HF-VSIF (vendor InfoFrame with the OUI C4-5D-D8) has version 1, version 1 in PB4, Length at most 27, the reserved bits of PB5 clear (2.0: bits 7:1, 2.1: bits 3:2) and, with 3D_Valid clear, PB6..PB(Length) zero"),
+        HfVsifChecksum => ("HDMI2-L3", "10.2 Table 10-4 (H20 10.2)", "the byte-wide sum of the header and the HF-VSIF contents (determined by Length) plus the checksum is zero"),
         AllmSinkResponse => ("HDMI21-L4", "10.11 (should)", "a sink enables its low-latency mode within 1 s of an HF-VSIF with ALLM_Mode set and reverts within 1 s of one with ALLM_Mode cleared (when the user does not request it)"),
     }
 }

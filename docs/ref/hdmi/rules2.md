@@ -11,8 +11,8 @@ Auto Low-Latency Mode and the HDMI Forum Vendor Specific InfoFrame (2.1 only).
 | ID | Name | Since | Source | Rule | History |
 |----|------|-------|--------|------|---------|
 | HDMI21-L1 | AllmCapability | 2.1 | 10.11, 10.3.2 | a Source does not set ALLM_Mode in the HF-VSIF unless the sink's HF-VSDB has the ALLM bit set | all |
-| HDMI21-L2 | HfVsifFormat | 2.1 | 10.2 Tables 10-3, 10-4 | an HF-VSIF has packet type 0x81, version 1, OUI C4-5D-D8, version 1 in PB4, Length at most 27, reserved bits of PB5 clear and, with 3D_Valid clear, PB6..PB(Length) zero | all |
-| HDMI21-L3 | HfVsifChecksum | 2.1 | 10.2 Table 10-4 | the byte-wide sum of the header and the HF-VSIF contents (determined by Length) plus the checksum is zero | all |
+| HDMI2-L2 | HfVsifFormat | 2.0 | 10.2 Tables 10-3, 10-4 (H20 10.2, PB5 changed in 2.1) | an HF-VSIF (vendor InfoFrame with the OUI C4-5D-D8) has version 1, version 1 in PB4, Length at most 27, the reserved bits of PB5 clear (2.0: bits 7:1, 2.1: bits 3:2) and, with 3D_Valid clear, PB6..PB(Length) zero | 1.4: (1.4 has no HF-VSIF; the H14b-VSIF is HDMI-K7); 2.0: HF-VSIF PB5 = Rsvd(0) in bits 7:1 and 3D_Valid in bit 0 (H20 10.2 Table 10-4); 2.1: PB5 = CCBPC (7:4), Rsvd (3:2), ALLM_Mode (1), 3D_Valid (0): only bits 3:2 stay reserved (10.2 Table 10-4) |
+| HDMI2-L3 | HfVsifChecksum | 2.0 | 10.2 Table 10-4 (H20 10.2) | the byte-wide sum of the header and the HF-VSIF contents (determined by Length) plus the checksum is zero | all |
 | HDMI21-L4 | AllmSinkResponse | 2.1 | 10.11 (should) | a sink enables its low-latency mode within 1 s of an HF-VSIF with ALLM_Mode set and reverts within 1 s of one with ALLM_Mode cleared (when the user does not request it) | all |
 
 ## Extended Metadata Packet transport (HDMI21-M)

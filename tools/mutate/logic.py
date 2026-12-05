@@ -22,7 +22,7 @@ docs/ref/bridges/mutation-report.md.
   tools/mutate/logic.py --out out.tsv [--only prev.tsv] [--list] [--workers 4] [--filter REGEX]
 Environment: CARGO_TARGET_DIR (prefix, one dir per worker is appended), TMPDIR, MUT_CORES (cores of the workers, one each).
 """
-import argparse, os, re, shutil, subprocess, sys, threading, time
+import argparse, glob, os, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mutate import mask_strings, run, INT, CMP, LOGIC, GUARD, ARM, indent  # noqa: E402
 
@@ -54,8 +54,8 @@ FILE_FAST = {
     # coherent models: pass 1 = the binaries that link the module (tl_net is the slow one: only where the module is part of that network)
     "crates/tilelink/src/cache.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
     "crates/tilelink/src/hub.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/sys.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
-    "crates/tilelink/src/topo.rs": "--lib --test tl_xbar_logic --test tl_coh_logic --test tl_net --test tl_coherent --test tl_uncached",
+    "crates/tilelink/src/sys.rs": "--lib --test tl_flush_dirty --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/topo.rs": "--lib --test tl_flush_dirty --test tl_xbar_logic --test tl_coh_logic --test tl_net --test tl_coherent --test tl_uncached",
     "crates/tilelink/src/net.rs": "--lib --test tl_net_logic --test tl_xbar_logic --test tl_net",
     "crates/amba/src/ace.rs": "--lib --test ace_chk_logic --test ace_replay_logic --test ace_coh_logic --test ace_system --test ace_pins --test ace_rules",
     "crates/amba/src/ace_sys.rs": "--lib --test ace_quick_logic --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
@@ -80,6 +80,7 @@ PASS1 = {
     "crates/amba/src/chi_pin.rs": "--test chi_pin_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic",
     "chi": "--test chi_quick_logic --test chi_coh_logic --test chi_replay_logic",
 }
+COHERENT = {f for f in list(PASS1) if f.startswith('crates/')} | {'crates/amba/src/ace_sys.rs', 'crates/amba/src/ace_pin.rs', 'crates/amba/src/chi_sys.rs', 'crates/amba/src/chi_nodes.rs', 'crates/tilelink/src/cache.rs', 'crates/tilelink/src/hub.rs', 'crates/tilelink/src/sys.rs'}
 FILES = {
     "crates/amba/src/bridge.rs": "amba",
     "crates/amba/src/ahb/ic.rs": "amba",
@@ -287,7 +288,9 @@ def main():
                 return ["-p", FILES[f]] + p1(f).split()
             if a.full:  # every binary of the package of the file and of the packages that use it
                 return sum([["-p", q] for q in [FILES[f]] + EXTRA_PKGS.get(f, [])], [])
-            return ["-p", FILES[f]] + (FILE_FAST.get(f) or PKG[FILES[f]]).split()
+            # the test binaries `*_cohx_*.rs` of the package (written for the survivors of the coherent models) join the judging set of its coherent files
+            extra = sorted(os.path.basename(x)[:-3] for x in glob.glob(os.path.join(d, "crates", f.split("/")[1], "tests", "*_cohx_*.rs"))) if f in COHERENT else []
+            return ["-p", FILES[f]] + (FILE_FAST.get(f) or PKG[FILES[f]]).split() + sum([["--test", x] for x in extra], [])
         for sl in sorted({tuple(sel(f)) for f in a.files}):  # baseline of every distinct judging set
             rc, out, _ = run(base + list(sl), d, env, 3600)
             if rc != 0:

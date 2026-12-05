@@ -74,9 +74,16 @@ impl HostIf for Sim {
         Ok(())
     }
     fn mread(&mut self, addr: u64, len: usize) -> Vec<u8> {
+        let mut v = vec![0u8; len];
+        if self.c.borrow_mut().host_cmb_read(addr, &mut v) {
+            return v;
+        }
         self.mem.borrow().vec(addr, len)
     }
     fn mwrite(&mut self, addr: u64, data: &[u8]) {
+        if self.c.borrow_mut().host_cmb_write(addr, data) {
+            return;
+        }
         self.mem.borrow_mut().write(addr, data)
     }
     async fn wait(&mut self, n: u64) {

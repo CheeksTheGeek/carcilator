@@ -26,13 +26,13 @@ def ports_of(path):
 
 USER_PORTS = [
     ('input', 'clk', 1), ('input', 'rstn', 1),
-    ('input', 'rb_req', 1), ('input', 'rb_we', 1), ('input', 'rb_addr', 16), ('input', 'rb_wdata', 32), ('input', 'rb_be', 4),
+    ('input', 'rb_req', 1), ('input', 'rb_we', 1), ('input', 'rb_addr', 24), ('input', 'rb_wdata', 32), ('input', 'rb_be', 4),
     ('output', 'rb_ack', 1), ('output', 'rb_rdata', 32),
     ('output', 'dm_req', 1), ('output', 'dm_we', 1), ('output', 'dm_addr', 32), ('output', 'dm_wdata', 128), ('output', 'dm_be', 16),
     ('input', 'dm_ack', 1), ('input', 'dm_rdata', 128),
     ('output', 'irq', 1), ('input', 'irq_ack', 1),
 ]
-PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1}
+PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1, 'MSIX': 0, 'NVEC': 4, 'CMB_KIB': 0, 'PMR_KIB': 0, 'CMB_FLAGS': 31}
 
 
 def decl(d, w, n):
@@ -53,6 +53,8 @@ def main():
     ap.add_argument('--shell', required=True)
     ap.add_argument('--user', choices=['model', 'ref'], required=True)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--msix', action='store_true', help='the model keeps its own MSI-X table (parameter MSIX=1)')
+    ap.add_argument('--param', action='append', default=[], help='NAME=VALUE: override a parameter of the model (DSTRD MQES MAX_IOQ MDTS CQR MSIX NVEC ...)')
     ap.add_argument('--limit-ns', type=int, default=400_000_000)
     a = ap.parse_args()
     name, ports = ports_of(a.shell)
@@ -68,7 +70,7 @@ def main():
         L.append(f'  wire {"[" + str(w - 1) + ":0] " if w > 1 else ""}{n};')
     L += ["  reg sys_clk = 1'b0; always #5000 sys_clk = ~sys_clk;", '  wire sys_clk_gt = sys_clk;', "  reg sys_rst_n = 1'b0;", "  initial #100000 sys_rst_n = 1'b1;",
           f'  initial begin #({a.limit_ns}000); $display("NVME E2E FAIL [tb]: testbench time limit {a.limit_ns} ns"); $display("NVME RULES [tb] TIMEOUT"); $finish; end']
-    for n, w in [('rb_req', 1), ('rb_we', 1), ('rb_addr', 16), ('rb_wdata', 32), ('rb_be', 4), ('rb_ack', 1), ('rb_rdata', 32),
+    for n, w in [('rb_req', 1), ('rb_we', 1), ('rb_addr', 24), ('rb_wdata', 32), ('rb_be', 4), ('rb_ack', 1), ('rb_rdata', 32),
                  ('dm_req', 1), ('dm_we', 1), ('dm_addr', 32), ('dm_wdata', 128), ('dm_be', 16), ('dm_ack', 1), ('dm_rdata', 128), ('u_irq', 1)]:
         L.append(f'  wire {"[" + str(w - 1) + ":0] " if w > 1 else ""}{n};')
     used = {'sys_clk', 'sys_clk_gt', 'sys_rst_n', 'axi_aclk', 'axi_aresetn', 'usr_irq_req', 'usr_irq_ack', 'pci_exp_rxp', 'pci_exp_rxn'}
@@ -88,7 +90,9 @@ def main():
              f'.dm_be(dm_be), .dm_ack(dm_ack), .dm_rdata(dm_rdata), {conn});')
     used |= {f's_axib_{p}' for p in ms} | {'s_axib_bid', 's_axib_rid', 's_axib_rlast'}
     # the user
-    ps = ', '.join(f'.{k}({v})' for k, v in PARAMS.items()) if a.user == 'model' else ''
+    pv = dict(PARAMS, MSIX=int(a.msix))
+    pv.update({k: int(v, 0) for k, v in (x.split('=') for x in a.param)})
+    ps = ', '.join(f'.{k}({v})' for k, v in pv.items()) if a.user == 'model' else ''
     mod = 'nvme_user' if a.user == 'model' else 'nvme_ref'
     L.append(f'  {mod} {"#(" + ps + ") " if ps else ""}user (.clk(axi_aclk), .rstn(axi_aresetn), .rb_req(rb_req), .rb_we(rb_we), .rb_addr(rb_addr), .rb_wdata(rb_wdata), '
              '.rb_be(rb_be), .rb_ack(rb_ack), .rb_rdata(rb_rdata), .dm_req(dm_req), .dm_we(dm_we), .dm_addr(dm_addr), .dm_wdata(dm_wdata), .dm_be(dm_be), '

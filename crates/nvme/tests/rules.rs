@@ -6,10 +6,33 @@ use common::*;
 use nvme::checker::Rule;
 use nvme::driver::DrvFault;
 use nvme::model::{IntrMode, ModelFault, NvmeCfg};
+use nvme::regs::CMB_ALL;
 use nvme::scenario::Opts;
 
 /// The configuration a defect is exercised in (the aggregation test needs MSI-X vectors; the mask test needs MSI).
-pub fn setup(mf: ModelFault) -> (NvmeCfg, Opts) {
+pub fn setup(df: DrvFault, mf: ModelFault) -> (NvmeCfg, Opts) {
+    if matches!(mf, ModelFault::MsixMaskIgnored | ModelFault::MsixPbaNotSet | ModelFault::MsixUnmaskLost) || df == DrvFault::MsixLateProgram {
+        return (NvmeCfg { msix_table: true, ..NvmeCfg::default() }, Opts { msix_table: true, ..Opts::default() });
+    }
+    if matches!(df, DrvFault::PmrAccessEarly | DrvFault::CmbCqUnsupported | DrvFault::CmbListInHostQueue)
+        || matches!(
+            mf,
+            ModelFault::CmbSzBeforeCre
+                | ModelFault::CmbBarShift
+                | ModelFault::CbaiNotSet
+                | ModelFault::CmbListAccepted
+                | ModelFault::CmbIgnoresCmse
+                | ModelFault::PmrLostOnReset
+                | ModelFault::PmrPowerLoss
+                | ModelFault::PmrReadyLate
+        )
+    {
+        let flags = if df == DrvFault::CmbCqUnsupported { CMB_ALL & !2 } else { CMB_ALL };
+        return (NvmeCfg { cmb_kib: 64, cmb_flags: flags, pmr_kib: 64, ..NvmeCfg::default() }, Opts { cmb: true, pmr: true, ..Opts::default() });
+    }
+    if matches!(df, DrvFault::QueueListEntryOffset | DrvFault::QueueListShort) || mf == ModelFault::QueueListIgnored {
+        return (NvmeCfg { cqr: false, mqes: 511, ..NvmeCfg::default() }, Opts { noncontig: true, ..Opts::default() });
+    }
     match mf {
         ModelFault::IgnoreMask => (NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, Opts { vectors: 1, intms: true, ..Opts::default() }),
         _ => (NvmeCfg::default(), Opts { coalescing: true, ..Opts::default() }),
@@ -17,7 +40,7 @@ pub fn setup(mf: ModelFault) -> (NvmeCfg, Opts) {
 }
 
 fn go(df: DrvFault, mf: ModelFault, seed: u64) -> Run {
-    let (cfg, o) = setup(mf);
+    let (cfg, o) = setup(df, mf);
     run_cfg(cfg, df, mf, Opts { seed, ..o })
 }
 
@@ -34,6 +57,53 @@ fn a_correct_session_raises_nothing_msi_single_vector() {
     let r = run_cfg(NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
     assert!(r.res.is_ok(), "{}", dump(&r));
     assert_eq!(r.rules, vec![]);
+}
+
+#[test]
+fn a_correct_session_raises_nothing_msix_table() {
+    for irq in [false, true] {
+        let o = Opts { irq, msix_table: true, ..opts(4) };
+        let r = run_cfg(NvmeCfg { msix_table: true, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{}", dump(&r));
+        assert_eq!(r.rules, vec![]);
+        assert_eq!(r.res.unwrap().msix_masks, 1);
+    }
+}
+
+#[test]
+fn a_correct_session_raises_nothing_with_non_contiguous_queues() {
+    for irq in [false, true] {
+        let o = Opts { irq, noncontig: true, ..opts(5) };
+        let r = run_cfg(NvmeCfg { cqr: false, mqes: 511, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{}", dump(&r));
+        assert_eq!(r.rules, vec![]);
+        assert_eq!(r.res.unwrap().nc_queues, 1);
+    }
+}
+
+#[test]
+fn a_correct_session_raises_nothing_with_cmb_and_pmr() {
+    for irq in [false, true] {
+        let o = Opts { irq, cmb: true, pmr: true, ..opts(6) };
+        let r = run_cfg(NvmeCfg { cmb_kib: 64, pmr_kib: 64, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{}", dump(&r));
+        assert_eq!(r.rules, vec![]);
+        let st = r.res.unwrap();
+        assert!(st.cmb_cmds >= 6 && st.pmr_checks >= 5, "{st:?}");
+    }
+}
+
+/// The session the SV reference controller runs (+NVME_SCEN=min): four I/O queue pairs, PRP, Read / Write / Flush / Compare / Write Zeroes.
+#[test]
+fn a_correct_reference_subset_session_raises_nothing() {
+    for seed in [1u64, 2, 3] {
+        let o = Opts { seed, vectors: 1, intms: true, hook: false, minimal: true, ..Opts::default() };
+        let r = run_cfg(NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{}", dump(&r));
+        assert_eq!(r.rules, vec![]);
+        let st = r.res.unwrap();
+        assert!(st.compares > 0 && st.zeroes > 0 && st.queues >= 4 && st.dsm == 0 && st.sgls == 0, "{st:?}");
+    }
 }
 
 #[test]
@@ -119,6 +189,24 @@ pub fn fault_for(r: Rule) -> (DrvFault, ModelFault) {
         Rule::IrqDisabledQueue => (D::None, M::IrqWhenDisabled),
         Rule::IrqAggTime => (D::None, M::NoCoalesceTimer),
         Rule::IntmsInMsix => (D::IntmsInMsix, M::None),
+        Rule::MsixMasked => (D::None, M::MsixMaskIgnored),
+        Rule::MsixPending => (D::None, M::MsixPbaNotSet),
+        Rule::MsixUnmask => (D::None, M::MsixUnmaskLost),
+        Rule::MsixProgrammed => (D::MsixLateProgram, M::None),
+        Rule::QueueListEntry => (D::QueueListEntryOffset, M::None),
+        Rule::QueueListLength => (D::QueueListShort, M::None),
+        Rule::PmrAccessReady => (D::PmrAccessEarly, M::None),
+        Rule::CmbQueueSupport => (D::CmbCqUnsupported, M::None),
+        Rule::CmbListLocation => (D::CmbListInHostQueue, M::None),
+        Rule::PmrReadback => (D::None, M::PmrLostOnReset),
+        Rule::PmrReady => (D::None, M::PmrReadyLate),
+        Rule::CmbRegisters => (D::None, M::CmbSzBeforeCre),
+        Rule::CmbReadback => (D::None, M::CmbBarShift),
+        Rule::CmbBaseInvalid => (D::None, M::CbaiNotSet),
+        Rule::CntrlType => (D::None, M::CntrlTypeNotReported),
+        Rule::IdentifyIndependent => (D::None, M::IndependentReserved),
+        Rule::SupportedLists => (D::None, M::LogSupportMissing),
+        Rule::CrtoDefined => (D::None, M::CrtoZero),
         Rule::ReadData => (D::None, M::ReadWrongData),
         Rule::CompareResult => (D::None, M::CompareWrong),
         Rule::RangeAccept => (D::None, M::RangeOffByOne),
@@ -186,4 +274,29 @@ fn a_correct_session_raises_nothing_for_20_seeds() {
         let r = run(DrvFault::None, ModelFault::None, seed);
         assert!(r.res.is_ok() && r.rules.is_empty(), "seed {seed}: {}", dump(&r));
     }
+}
+
+/// The driver defects whose rule the reference-subset session (`+NVME_SCEN=min`, the SV reference controller) reports: computed here,
+/// written to `tools/nvme/ref_faults.tsv` (`NVME_WRITE_FAULTS=1`), read by `tools/nvme/run_all.sh` for the `ref` configuration.
+#[test]
+fn the_driver_defects_the_reference_subset_session_catches() {
+    let mut tsv = String::from("# kind\tname\trule (the driver defects that raise exactly their rule in the +NVME_SCEN=min session; generated by crates/nvme/tests/rules.rs, NVME_WRITE_FAULTS=1 regenerates)\n");
+    for &f in DrvFault::ALL {
+        let want = Rule::of_driver_fault(f).unwrap();
+        let mut all = true;
+        for seed in 1..=3u64 {
+            let o = Opts { seed, vectors: 1, intms: true, hook: false, minimal: true, ..Opts::default() };
+            let r = run_cfg(NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, f, ModelFault::None, o);
+            all &= r.rules == vec![want];
+        }
+        if all {
+            tsv.push_str(&format!("driver\t{f:?}\t{}\n", want.id()));
+        }
+    }
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/nvme/ref_faults.tsv");
+    if std::env::var_os("NVME_WRITE_FAULTS").is_some() {
+        std::fs::write(path, &tsv).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).expect("tools/nvme/ref_faults.tsv (NVME_WRITE_FAULTS=1 regenerates it)"), tsv);
+    assert!(tsv.lines().count() > 20, "{tsv}");
 }

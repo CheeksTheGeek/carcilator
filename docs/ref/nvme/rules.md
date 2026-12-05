@@ -26,7 +26,8 @@ Groups: R = registers, enable, reset, shutdown (host); V = what the controller s
 | NVME-V3 | ShutdownWithinTo | Base 3.6.1; Figure 42 (SHST) | CSTS.SHST reaches 10b (shutdown complete) within CAP.TO after CC.SHN is written (window defined here) |
 | NVME-V4 | AdminQueuePersist | Base Figures 44, 45, 46 (not reset by Controller Reset) | AQA, ASQ and ACQ read back the value written, also after a Controller Reset |
 | NVME-V5 | CapSanity | Base Figure 36 (MQES, MPSMIN, MPSMAX) | CAP.MQES is at least 1 (two entries), CAP.MPSMIN is not greater than CAP.MPSMAX and the reserved bits of CAP (63:62, 23:19) read 0 |
-| NVME-V6 | VersionDefined | Base Figure 38 (Version) | VS holds a version the specification defines (1.0 to 2.3) |
+| NVME-V6 | VersionDefined | Base Figure 38 (Version) | VS holds a version the specification defines (1.0 to 2.4) |
+| NVME-R14 | PmrAccessReady | Base 2.4 Figure 59 (PMRCTL.EN), Figure 60 (PMRSTS.NRDY) | the Persistent Memory Region is read or written only while PMRCTL.EN is 1 and PMRSTS.NRDY is 0 |
 | NVME-D1 | SqTailRange | Transport Figure 5; Base 3.3.1.2 | a Submission Queue Tail doorbell value is smaller than the queue size |
 | NVME-D2 | SqFull | Base 3.3.1.5 (Full Queue); 3.3.1.2 | no entry is added to a full Submission Queue (the tail never reaches the head the controller reported) |
 | NVME-D3 | CqHeadRange | Transport Figure 6; Base 3.3.1.2 | a Completion Queue Head doorbell value is smaller than the queue size |
@@ -42,6 +43,9 @@ Groups: R = registers, enable, reset, shutdown (host); V = what the controller s
 | NVME-Q8 | NumQueuesOnce | Base 5.1.25.2.1 | the Number of Queues feature is set only before any I/O queue is created |
 | NVME-Q9 | QueueContiguous | Base Figure 475, 479 (PC); Figure 36 (CQR) | Physically Contiguous is 1 when CAP.CQR is 1 |
 | NVME-Q10 | InterruptVector | Base Figure 475 (IV); Transport 3.5 | the Interrupt Vector of a Completion Queue is one of the vectors the host allocated |
+| NVME-Q11 | QueueListEntry | Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List entries) | every entry of the PRP List of a non-contiguous queue (CAP.CQR = 0, PC = 0) is memory page aligned |
+| NVME-Q12 | QueueListLength | Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List) | the PRP List of a non-contiguous queue names one memory page per page of the queue (queue size times entry size, rounded up); an entry of 0 is an empty entry (defined here) |
+| NVME-Q13 | CmbQueueSupport | Base 2.4 Figure 48 (CMBSZ.SQS, CQS); 8.2.1 | an I/O Submission (Completion) Queue is placed in the Controller Memory Buffer only if CMBSZ.SQS (CQS) is set |
 | NVME-P1 | Prp1Dword | Base 4.3.1 (Figure 110) | the offset of PRP1 is dword aligned (bits 1:0 are 0) |
 | NVME-P2 | Prp2Offset | Base 4.3.1 | a second PRP entry that points at a data page has an offset of 0 and is memory page aligned |
 | NVME-P3 | PrpListAlign | Base 4.3.1 | a PRP List pointer is qword aligned |
@@ -54,6 +58,7 @@ Groups: R = registers, enable, reset, shutdown (host); V = what the controller s
 | NVME-P10 | SglCoversTransfer | Base 4.3.2 | the Data Block and Bit Bucket lengths of an SGL together cover the amount of data to transfer |
 | NVME-P11 | SglDwordAligned | Base 4.3.2 (Figure 117); Figure 312 (SGLS 10b) | Data Block descriptors have dword aligned address and length when the controller requires dword alignment |
 | NVME-P12 | PrpPresent | Base 4.3.1 | PRP2 holds a data page or a list pointer whenever the transfer extends beyond the page of PRP1 |
+| NVME-P13 | CmbListLocation | Base 2.4 8.2.1 (CMBLOC.CDPCILS); Figure 47 | a command of a Submission Queue in host memory has no PRP List in the Controller Memory Buffer (the controller aborts it with Invalid Use of Controller Memory Buffer, 12h) |
 | NVME-C1 | CqePhase | Base 4.2.4 (Phase Tag); Figure 98 (P) | the Phase Tag of an entry written over a previous entry of a Completion Queue slot is inverted |
 | NVME-C2 | CqeSqId | Base Figure 97 (SQID) | the SQ Identifier of a completion names the Submission Queue the command was submitted to |
 | NVME-C3 | CqeCid | Base Figure 98 (CID) | the Command Identifier of a completion names an outstanding command of that Submission Queue |
@@ -77,6 +82,19 @@ Groups: R = registers, enable, reset, shutdown (host); V = what the controller s
 | NVME-I3 | IrqDisabledQueue | Base Figure 475 (IEN); Transport 3.5.1 | no interrupt is signalled on a vector used only by Completion Queues created with interrupts disabled |
 | NVME-I4 | IrqAggTime | Base 5.1.25.2.2 (TIME); Transport 3.5 | an interrupt follows a posted completion within the Aggregation Time (100 us units; 16 clocks each, defined here) plus a settle margin (defined here) |
 | NVME-I5 | IntmsInMsix | Base Figures 39, 40 (INTMS, INTMC) | the host does not access INTMS / INTMC when MSI-X is used |
+| NVME-I6 | MsixMasked | Transport 1.4 3.5 (MSI-X Based Behavior) | no MSI-X message is sent for a vector whose MSI-X Table Vector Control mask bit is 1 |
+| NVME-I7 | MsixPending | Transport 1.4 3.5 (MSI-X Based Behavior) | the PBA bit of a vector whose message is held back by a mask bit reads 1 |
+| NVME-I8 | MsixUnmask | Transport 1.4 3.5 (MSI-X Based Behavior); window defined here | a held MSI-X message is sent when its vector is unmasked, within 2048 clocks (defined here) |
+| NVME-I9 | MsixProgrammed | Transport 1.4 3.5 (unique message data per vector); the ordering is defined here | the MSI-X Table entry (address and data) of a vector is programmed before a Completion Queue that uses the vector is created |
+| NVME-V16 | PmrReadback | Base 2.4 Figure 58 (PMRWBM), 8.2.5; Figures 59, 60 | a read of a Persistent Memory Region location returns the data last written, also after a write barrier and a Controller Reset, a PMR disable and enable, or a power cycle |
+| NVME-V17 | PmrReady | Base 2.4 Figure 58 (PMRTO, PMRTU), Figure 60 (NRDY) | PMRSTS.NRDY clears within PMRCAP.PMRTO (500 ms units; 2048 clocks each, defined here) after PMRCTL.EN is set |
+| NVME-V18 | CmbRegisters | Base 2.4 Figure 52 (CMBMSC.CRE), 3.1.4.9, 3.1.4.10 | CMBLOC and CMBSZ read 0 while CMBMSC.CRE is 0 |
+| NVME-V19 | CmbReadback | Base 2.4 8.2.1 | a read of the Controller Memory Buffer through its BAR returns the data the host last wrote there (the first 4 KiB scratch area, defined here) |
+| NVME-V20 | CmbBaseInvalid | Base 2.4 Figure 53 (CMBSTS.CBAI) | CMBSTS.CBAI reads 1 when CMBMSC.CRE and CMSE are set and the controller base address is invalid, and 0 otherwise |
+| NVME-V21 | CntrlType | Base 2.4 Figure 338 (CNTRLTYPE, byte 111) | Identify Controller reports a controller type (1h: I/O controller); 0h is reserved for implementations of revision 1.4 and later |
+| NVME-V22 | IdentifyIndependent | Base 2.4 Figure 336 (CNS 08h), Figure 346 (NSFEAT, NMIC, FPI, reserved bits) | Identify CNS 08h returns the I/O Command Set Independent Identify Namespace data structure with its reserved fields cleared |
+| NVME-V23 | SupportedLists | Base 2.4 Figures 210, 211 (LSUPP), 216, 217 (CSUPP), 270, 271 (FSUPP); Figures 28, 30, 31, 32 | the Supported Log Pages, Commands Supported and Effects and Feature Identifiers Supported and Effects log pages mark the mandatory log pages, commands and features of an I/O controller as supported (bit 0 = 1) and keep every other field of an unsupported entry 0 |
+| NVME-V24 | CrtoDefined | Base 2.4 Figure 57 (CRTO), Figure 36 (CAP.CRMS) | CRTO (mandatory from revision 2.0) holds CRIMT = 0 when CAP.CRMS.CRIMS is 0 and a nonzero CRWMT when CAP.CRMS.CRWMS is 1 |
 | NVME-V7 | ReadData | NVM 3.3.4 (Read), 3.3.8 (Write Zeroes), 3.3.3 (deallocated blocks) | a Read returns the data last written to the logical blocks (zeroes for blocks never written, written as zeroes or deallocated) |
 | NVME-V8 | CompareResult | NVM 3.3.1 (Compare) | Compare completes successfully when the data equals the logical blocks and with Compare Failure otherwise |
 | NVME-V9 | RangeAccept | NVM 3.3.4, 3.3.6; Figure 17 (LBA Out of Range) | a command whose blocks lie inside the namespace is not rejected with LBA Out of Range |

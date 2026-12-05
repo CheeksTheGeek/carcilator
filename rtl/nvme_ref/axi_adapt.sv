@@ -3,7 +3,7 @@
 // (the Rust model foreign module and the SV reference controller):
 //   register bus  rb_*: one 32-bit register access at a time. rb_req stays high with rb_we / rb_addr / rb_wdata / rb_be until the
 //                       user answers with a one-cycle rb_ack (rb_rdata valid in that cycle); rb_req drops for at least one cycle after.
-//   DMA bus       dm_*: one 16-byte aligned beat at a time (dm_addr is a PCIe address; the AXI window maps AXI 0x4000_0000 + a to a).
+//   DMA bus       dm_*: one 16-byte aligned beat at a time (dm_addr is a PCIe address; the AXI window maps AXI 0x4000_0000 + a to a; a second window maps 0xFEE0_0000 - 0xFEE0_FFFF to itself: the interrupt messages).
 //                       dm_req stays high until the one-cycle dm_ack (dm_rdata valid for a read); dm_req then drops for >= 1 cycle.
 // Only single-beat AXI transfers (AxLEN = 0) are served: the register accesses of a driver are 32-bit (defined here).
 
@@ -14,7 +14,7 @@ module nvme_axi_slave (
   output reg  [3:0]   bid, output reg [1:0] bresp, output reg bvalid, input wire bready,
   input  wire [3:0]   arid, input wire [31:0] araddr, input wire [7:0] arlen, input wire [2:0] arsize, input wire arvalid, output reg arready,
   output reg  [3:0]   rid, output reg [127:0] rdata, output reg [1:0] rresp, output reg rlast, output reg rvalid, input wire rready,
-  output reg          rb_req, output reg rb_we, output reg [15:0] rb_addr, output reg [31:0] rb_wdata, output reg [3:0] rb_be,
+  output reg          rb_req, output reg rb_we, output reg [23:0] rb_addr, output reg [31:0] rb_wdata, output reg [3:0] rb_be,
   input  wire         rb_ack, input wire [31:0] rb_rdata
 );
   localparam IDLE = 0, W_LANE = 1, W_WAIT = 2, W_GAP = 3, W_RESP = 4, R_LANE = 5, R_WAIT = 6, R_GAP = 7, R_RESP = 8;
@@ -55,7 +55,7 @@ module nvme_axi_slave (
           if (lane == 4) begin
             have_aw <= 0; have_w <= 0; bid <= id; bresp <= err ? 2'b10 : 2'b00; bvalid <= 1; st <= W_RESP;
           end else if (ws[lane*4 +: 4] != 0 && !err) begin
-            rb_req <= 1; rb_we <= 1; rb_addr <= {a[15:4], lane[1:0], 2'b00}; rb_wdata <= wd[lane*32 +: 32]; rb_be <= ws[lane*4 +: 4];
+            rb_req <= 1; rb_we <= 1; rb_addr <= {a[23:4], lane[1:0], 2'b00}; rb_wdata <= wd[lane*32 +: 32]; rb_be <= ws[lane*4 +: 4];
             st <= W_WAIT;
           end else lane <= lane + 1;
         end
@@ -67,7 +67,7 @@ module nvme_axi_slave (
           if (lanes_left == 0 || err) begin
             rid <= id; rdata <= rd; rresp <= err ? 2'b10 : 2'b00; rlast <= 1; rvalid <= 1; st <= R_RESP;
           end else begin
-            rb_req <= 1; rb_we <= 0; rb_addr <= {a[15:4], lane[1:0], 2'b00}; rb_wdata <= 0; rb_be <= 4'hf;
+            rb_req <= 1; rb_we <= 0; rb_addr <= {a[23:4], lane[1:0], 2'b00}; rb_wdata <= 0; rb_be <= 4'hf;
             st <= R_WAIT;
           end
         end
@@ -105,9 +105,9 @@ module nvme_axi_master (
       case (st)
         IDLE: if (dm_req) begin
           if (dm_we) begin
-            awaddr <= WINDOW + dm_addr; awvalid <= 1; wdata <= dm_wdata; wstrb <= dm_be; wvalid <= 1; bready <= 1; aw_done <= 0; w_done <= 0; st <= WR;
+            awaddr <= (dm_addr[31:20] == 12'hfee) ? dm_addr : WINDOW + dm_addr; awvalid <= 1; wdata <= dm_wdata; wstrb <= dm_be; wvalid <= 1; bready <= 1; aw_done <= 0; w_done <= 0; st <= WR;
           end else begin
-            araddr <= WINDOW + dm_addr; arvalid <= 1; rready <= 1; st <= RD;
+            araddr <= (dm_addr[31:20] == 12'hfee) ? dm_addr : WINDOW + dm_addr; arvalid <= 1; rready <= 1; st <= RD;
           end
         end
         WR: begin

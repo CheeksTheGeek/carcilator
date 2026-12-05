@@ -15,12 +15,36 @@ pub const ACQ: u64 = 0x30;
 pub const CMBLOC: u64 = 0x38;
 pub const CMBSZ: u64 = 0x3c;
 pub const CMBMSC: u64 = 0x50;
+pub const CMBEBS: u64 = 0x5c;
+pub const CMBSWTP: u64 = 0x60;
 pub const CMBSTS: u64 = 0x58;
 pub const CRTO: u64 = 0x68;
 pub const PMRCAP: u64 = 0xe00;
 pub const PMRCTL: u64 = 0xe04;
 pub const PMRSTS: u64 = 0xe08;
+pub const PMREBS: u64 = 0xe0c;
+pub const PMRSWTP: u64 = 0xe10;
+pub const PMRMSCL: u64 = 0xe14;
+pub const PMRMSCU: u64 = 0xe18;
+/// BAR 0 offset of the Controller Memory Buffer (CMBLOC.OFST = 0x80 in 4 KiB units) and the flat offset BAR 2 starts at in the
+/// register-bus address space the foreign module sees (defined here: the AXI Bridge maps BAR 2 at PCIEBAR2AXIBAR_2 = 0x10_0000).
+pub const CMB_OFST: u64 = 0x8_0000;
+pub const BAR2_BASE: u64 = 0x10_0000;
+/// Controller Memory Buffer of the model with CMBSZ flags SQS | CQS | LISTS | RDS | WDS.
+pub const CMB_ALL: u32 = 0x1f;
+/// PRP / SGL Time units: one PMRCAP.PMRTO unit (500 ms in the specification) as clocks (defined here, as CAP.TO).
+pub const PMR_TO_UNIT_CLKS: u64 = 2048;
 pub const DOORBELLS: u64 = 0x1000;
+/// The MSI-X Pending Bit Array and Table inside BAR 0 when the controller keeps them there (defined here; the Transport leaves the
+/// BIR and offset to the implementation, Transport 1.4 Figures 45, 46).
+pub const MSIX_PBA: u64 = 0x3000;
+pub const MSIX_TABLE: u64 = 0x4000;
+/// The message every MSI-X vector gets from the driver: address (the host's interrupt window, defined here to match the pcie4 host
+/// model) and data `MSIX_DATA + vector`.
+pub const MSIX_ADDR: u64 = 0xfee0_0000;
+pub const MSIX_DATA: u32 = 0x5000;
+/// Clocks the driver waits after unmasking a vector before it looks for the held message (defined here, above the 2048 of NVME-I8).
+pub const MSIX_SETTLE_CLKS: u64 = 2560;
 /// The first byte of the model's test-hook window (defined here; the specification leaves 0xF00 - 0xFFF command set specific).
 pub const HOOK_BASE: u64 = 0xf00;
 
@@ -171,6 +195,10 @@ pub mod lid {
     pub const ERROR: u8 = 0x01;
     pub const SMART: u8 = 0x02;
     pub const FW_SLOT: u8 = 0x03;
+    pub const SUPPORTED: u8 = 0x00;
+    pub const CHANGED_NS: u8 = 0x04;
+    pub const CMD_EFFECTS: u8 = 0x05;
+    pub const FEAT_EFFECTS: u8 = 0x12;
 }
 
 /// Status code type (CQE DW3 bits 27:25, Base 2.1 4.2.3).
@@ -204,6 +232,7 @@ impl Status {
     pub const INVALID_SGL_COUNT: Status = Status::new(0, 0x0e);
     pub const DATA_SGL_LEN: Status = Status::new(0, 0x0f);
     pub const SGL_TYPE_INVALID: Status = Status::new(0, 0x11);
+    pub const INVALID_CMB_USE: Status = Status::new(0, 0x12);
     pub const PRP_OFFSET_INVALID: Status = Status::new(0, 0x13);
     pub const SGL_OFFSET_INVALID: Status = Status::new(0, 0x16);
     pub const LBA_RANGE: Status = Status::new(0, 0x80);

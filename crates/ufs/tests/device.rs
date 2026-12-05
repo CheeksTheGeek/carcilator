@@ -278,3 +278,95 @@ fn check(name: &str, s: &str) {
         panic!("{name}: first difference at line {}:\nwant {:?}\ngot  {:?}", at + 1, a.get(at), b.get(at));
     }
 }
+
+// ---- bit flip fuzz of the link monitor: every UPIU of a correct transcript, every bit of its first 64 bytes flipped in turn; the monitor must report
+// something unless the bit is a field the specification leaves free (a Task Tag can be any value, data is data). The bits that are not reported are
+// pinned per command in `tests/golden/device-flips.txt`.
+use ufs::chk::{ChkCfg, LinkChk};
+use ufs::dev::Device;
+
+/// The UPIUs of one command on a device whose unit attentions are consumed (`ua`): (to device, time, bytes).
+fn transcript(lun: u8, cdb: &[u8], alloc: u32, ua: bool, write: bool) -> Vec<(bool, u64, Vec<u8>)> {
+    let mut dev = Device::new(DevCfg::default());
+    let mut tr: Vec<(bool, u64, Vec<u8>)> = Vec::new();
+    let mut t = 10_000_000_000u64;
+    let mut tag = 1u8;
+    let mut send = |dev: &mut Device, tr: &mut Vec<(bool, u64, Vec<u8>)>, t: &mut u64, u: Upiu, keep: bool| {
+        let b = u.to_bytes();
+        if keep {
+            tr.push((true, *t, b.clone()));
+        }
+        dev.rx(*t, &b);
+        let mut got = Vec::new();
+        for _ in 0..2000 {
+            *t += 1_000_000;
+            for (rt, ob) in dev.poll(*t) {
+                if keep {
+                    tr.push((false, rt, ob.clone()));
+                }
+                got.push(ob);
+            }
+            if got.iter().any(|b| matches!(b[0] & 0x3f, 0x21 | 0x36 | 0x24 | 0x3f)) {
+                break;
+            }
+        }
+        got
+    };
+    if ua {
+        for l in [0u8, 1, WLUN_REPORT, WLUN_DEVICE, WLUN_BOOT, WLUN_RPMB] {
+            let _ = send(&mut dev, &mut tr, &mut t, Upiu::command(tag, l, false, false, 0, &scsi::tur()), false);
+            tag += 1;
+        }
+    }
+    let wr = write && (cdb[0] == op::WRITE10 || cdb[0] == op::WRITE16 || cdb[0] == op::WRITE6);
+    let cmd = Upiu::command(tag, lun, !wr && alloc > 0, wr, alloc, cdb);
+    let got = send(&mut dev, &mut tr, &mut t, cmd.clone(), true);
+    if wr {
+        if let Some(rtt) = got.iter().find(|b| b[0] & 0x3f == 0x31) {
+            let r = Upiu::parse(rtt).unwrap();
+            let d = Upiu::data_out(tag, lun, r.buf_offset(), &vec![0x5a; r.xfer_count() as usize]);
+            let _ = send(&mut dev, &mut tr, &mut t, d, true);
+        }
+    }
+    tr
+}
+
+#[test]
+fn bit_flips_of_a_correct_transcript() {
+    let mut s = String::new();
+    let mut undetected_total = 0usize;
+    for (name, lun, cdb, alloc) in cmds() {
+        for ua in [true, false] {
+            let tr = transcript(lun, &cdb, alloc, ua, false);
+            if tr.is_empty() {
+                continue;
+            }
+            for (k, (to_dev, t, b)) in tr.iter().enumerate() {
+                let mut mask = vec![0u8; b.len().min(64)];
+                for byte in 0..mask.len() {
+                    for bit in 0..8 {
+                        let mut c = LinkChk::new(ChkCfg::default());
+                        for (j, (td, tt, bb)) in tr.iter().enumerate() {
+                            if j == k {
+                                let mut f = bb.clone();
+                                f[byte] ^= 1 << bit;
+                                c.upiu(*tt, *td, &f);
+                            } else {
+                                c.upiu(*tt, *td, bb);
+                            }
+                        }
+                        c.tick(tr.last().unwrap().1 + 200_000_000);
+                        if c.rules().is_empty() {
+                            mask[byte] |= 1 << bit;
+                            undetected_total += 1;
+                        }
+                    }
+                }
+                let _ = (t, to_dev);
+                s.push_str(&format!("{name} [{}] upiu {k} {}: {}\n", if ua { "ua consumed" } else { "ua pending" }, if *to_dev { "to device" } else { "to host" }, hex(&mask)));
+            }
+        }
+    }
+    let _ = undetected_total;
+    check("flips", &s);
+}

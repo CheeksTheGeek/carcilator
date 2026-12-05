@@ -64,7 +64,118 @@ pub fn sw_neg(rule: Rule) -> Vec<&'static str> {
             }
             return k.r.ids();
         }
-        _ => unreachable!("not a switch rule: {rule:?}"),
+        _ => return win_neg(rule),
     }
     c.r.ids()
+}
+
+/// The window, Upstream routing and ACS rules: a clean preamble on a programmed switch, then one hand-made event whose action contradicts the prescription.
+fn win_neg(rule: Rule) -> Vec<&'static str> {
+    use super::swbench::*;
+    use cxl::swcfg::{IoRoute, MemRoute, SwCfgEv, UpDid};
+    use cxl::swref::acs;
+    let mut b = Bench::standard();
+    let ev = |b: &mut Bench, e: SwCfgEv| {
+        let t = b.tick();
+        b.chk.feed_at(t, e);
+    };
+    let up = |ingress, addr, at, rid, posted, did| SwCfgEv::UpReq { ingress, io: false, addr, at, rid, posted, did };
+    match rule {
+        Rule::SwPfRoute => {
+            ev(&mut b, SwCfgEv::MemReqF { addr: 0x40_0000_0100, wide: true, did: MemRoute::Down(0) });
+            ev(&mut b, SwCfgEv::MemReqF { addr: 0x40_0010_0000, wide: true, did: MemRoute::Down(1) });
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, SwCfgEv::MemReqF { addr: 0x40_0000_0100, wide: true, did: MemRoute::Down(1) });
+        }
+        Rule::SwIoRoute => {
+            ev(&mut b, SwCfgEv::IoReq { addr: 0x1010, did: IoRoute::Down(0) });
+            ev(&mut b, SwCfgEv::IoReq { addr: 0x2000, did: IoRoute::Down(1) });
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, SwCfgEv::IoReq { addr: 0x1010, did: IoRoute::Down(1) });
+        }
+        Rule::SwIoMiss => {
+            ev(&mut b, SwCfgEv::IoReq { addr: 0x3000, did: IoRoute::Ur });
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, SwCfgEv::IoReq { addr: 0x3000, did: IoRoute::Down(0) });
+        }
+        Rule::SwWinRegs => {
+            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: 0x24, val: 0x0001_0001 });
+            assert!(b.clean(), "{:?}", b.ids());
+            // the low nibble of the Prefetchable Base / Limit reads 0
+            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: 0x24, val: 0 });
+        }
+        Rule::SwBme => {
+            ev(&mut b, up(0, 0x5000_0000, 0, RID0, false, UpDid::Up));
+            assert!(b.clean(), "{:?}", b.ids());
+            b.wr(Some(0), 0x04, 3);
+            ev(&mut b, up(0, 0x5000_0000, 0, RID0, false, UpDid::Up));
+        }
+        Rule::SwUpRoute => {
+            ev(&mut b, up(0, 0x5000_0000, 0, RID0, true, UpDid::Up));
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Peer(1)));
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Up));
+        }
+        Rule::AcsSrcVal => {
+            b.acs(0, acs::SV);
+            ev(&mut b, up(0, 0x5000_0000, 0, RID0, false, UpDid::Up));
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, up(0, 0x5000_0000, 0, RID1, false, UpDid::Up));
+        }
+        Rule::AcsTransBlock => {
+            b.acs(0, acs::TB);
+            ev(&mut b, up(0, 0x5000_0000, 0, RID0, false, UpDid::Up));
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, up(0, 0x5000_0000, 2, RID0, false, UpDid::Up));
+        }
+        Rule::AcsReqRedirect => {
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Peer(1)));
+            b.acs(0, acs::RR);
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Up));
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Peer(1)));
+        }
+        Rule::AcsCplRedirect => {
+            b.acs(0, acs::CR);
+            ev(&mut b, SwCfgEv::UpCpl { ingress: 0, dest: RID1, ro: false, did: UpDid::Up });
+            ev(&mut b, SwCfgEv::UpCpl { ingress: 0, dest: RID1, ro: true, did: UpDid::Peer(1) });
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, SwCfgEv::UpCpl { ingress: 0, dest: RID1, ro: false, did: UpDid::Peer(1) });
+        }
+        Rule::AcsUpFwd => {
+            b.acs(0, acs::UF);
+            ev(&mut b, up(0, 0xA000_0040, 0, RID0, true, UpDid::Up));
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, up(0, 0xA000_0040, 0, RID0, true, UpDid::Ur(None)));
+        }
+        Rule::AcsEgress => {
+            b.acs(0, acs::EG);
+            b.ecv(0, 1 << 2);
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Viol(None)));
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Peer(1)));
+        }
+        Rule::AcsDirectTrans => {
+            b.acs(0, acs::RR | acs::DT);
+            ev(&mut b, up(0, 0xA010_0040, 2, RID0, true, UpDid::Peer(1)));
+            ev(&mut b, up(0, 0xA010_0040, 0, RID0, true, UpDid::Up));
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, up(0, 0xA010_0040, 2, RID0, true, UpDid::Up));
+        }
+        Rule::AcsRegs => {
+            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: acs::OFF, val: 0x0001_000D });
+            assert!(b.clean(), "{:?}", b.ids());
+            ev(&mut b, SwCfgEv::Rd { port: Some(0), off: acs::OFF, val: 0x0002_000D });
+        }
+        Rule::AcsViolation => {
+            b.acs(0, acs::SV);
+            ev(&mut b, up(0, 0x5000_0000, 0, RID1, true, UpDid::Viol(None)));
+            ev(&mut b, up(0, 0x5000_0000, 0, RID1, false, UpDid::Viol(Some(4))));
+            assert!(b.clean(), "{:?}", b.ids());
+            // a Non-Posted request answered Unsupported Request instead of Completer Abort
+            ev(&mut b, up(0, 0x5000_0000, 0, RID1, false, UpDid::Viol(Some(1))));
+        }
+        _ => unreachable!("not a switch rule: {rule:?}"),
+    }
+    b.ids()
 }

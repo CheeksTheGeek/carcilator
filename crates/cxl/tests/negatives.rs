@@ -254,7 +254,27 @@ fn negative(rule: Rule) -> Vec<&'static str> {
         | Rule::GpfBarrier
         | Rule::GpfResponds
         | Rule::GpfNoCredit => ioneg::io_neg(rule),
-        Rule::SwForwardRoute | Rule::SwResponseTag | Rule::SwNoForwardMiss | Rule::SwCfgRoute | Rule::SwMemRoute | Rule::SwMemMiss => swneg::sw_neg(rule),
+        Rule::SwForwardRoute
+        | Rule::SwResponseTag
+        | Rule::SwNoForwardMiss
+        | Rule::SwCfgRoute
+        | Rule::SwMemRoute
+        | Rule::SwMemMiss
+        | Rule::SwPfRoute
+        | Rule::SwIoRoute
+        | Rule::SwIoMiss
+        | Rule::SwWinRegs
+        | Rule::SwBme
+        | Rule::SwUpRoute
+        | Rule::AcsSrcVal
+        | Rule::AcsTransBlock
+        | Rule::AcsReqRedirect
+        | Rule::AcsCplRedirect
+        | Rule::AcsUpFwd
+        | Rule::AcsEgress
+        | Rule::AcsDirectTrans
+        | Rule::AcsRegs
+        | Rule::AcsViolation => swneg::sw_neg(rule),
         Rule::D2hReqOpcode
         | Rule::D2hRspOpcode
         | Rule::H2dReqOpcode

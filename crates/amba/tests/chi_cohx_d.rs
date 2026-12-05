@@ -198,20 +198,20 @@ fn ncb_wr_data_comp_ack_acknowledges_the_write() {
 
 #[test]
 fn snp_dvm_op_part_1_ignores_the_low_four_address_bits() {
-    // defined here (`on_dvm_snoop`): Addr[3:0] of the flit address are not part of the payload comparison (bit 3 is the part selector)
-    for low in [0u64, 1, 2, 4, 7] {
+    // DVM-2 (E.b 8.1.3 Table 8-8), defined here (`on_dvm_snoop`): part 1 carries the address bits above Addr[3:0] of the DVMOp, the low four bits of either flit address are not compared (bit 3 of the snoop is the part selector)
+    for (rlow, low) in [(0u64, 0u64), (0, 1), (0, 2), (0, 4), (0, 7), (1, 0), (2, 0), (7, 0), (1, 7), (5, 2)] {
         let mut t = Tb::up(32);
         t.ck.set_dvm_links(0b100);
         let payload: u64 = 0x1234_5678_9AB0;
         let addr: u64 = 0x4_0000_0000 | (4 << 11) | (0x15 << 4);
-        t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 0x400, opcode: DVM_OP, addr, size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
+        t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 0x400, opcode: DVM_OP, addr: addr | rlow, size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
         t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
         t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [payload, 0, 0, 0], ..Default::default() });
         let p1 = Flit { ch: Ch::Snp, src: HN, txn: 40, opcode: SNP_DVM_OP, addr: (addr & !0xF) | low, ..Default::default() };
         let p2 = Flit { addr: (payload & 0xFFFF_FFFF_FFF0) | 8 | (low & 7), ..p1.clone() };
         t.on_link(2, Dir::BtoA, p1);
         t.on_link(2, Dir::BtoA, p2);
-        assert_eq!(t.count(Rule::DvmSnoop), 0, "low bits {low}: {:?}", t.msgs(Rule::DvmSnoop));
+        assert_eq!(t.count(Rule::DvmSnoop), 0, "request low bits {rlow}, snoop low bits {low}: {:?}", t.msgs(Rule::DvmSnoop));
     }
     let _ = RN2;
 }

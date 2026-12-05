@@ -10,11 +10,13 @@
 //! Output lines: `XSPI VIOLATION [<instance>] <rule id> <Name> t=<ps> ps: <message>` per violation, `XSPI VIOLATIONS: <n>` at the end,
 //! `XSPI E2E PASS ...` / `XSPI E2E FAIL ...` from the controller.
 
+#![allow(clippy::collapsible_if)]
+
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use xspi::checker::{Checker, CheckerCfg, Sample};
-use xspi::controller::{Controller, CtlCfg, Phase, Xfer};
+use xspi::controller::{Controller, CtlCfg, Phase};
 use xspi::device::{Device, DeviceCfg};
 use xspi::generated::Grade;
 use xspi::proto::*;

@@ -44,10 +44,8 @@ fn every_table_row_decodes_or_is_a_listed_gap() {
         let mut found = false;
         // the model's codes are the first / chosen ones; the row must be reachable by one of its listed codes or a configured code
         for &c in row.codes.iter().chain([0xEE, 0x20, 0x52, 0xD8, 0x02, 0xB0, 0x30, 0x81, 0x85].iter()) {
-            if let Some(p) = plan(&cfg, c) {
-                if row_id(p.op, mode) == Some(row.id) {
-                    found = true;
-                }
+            if plan(&cfg, c).is_some_and(|p| row_id(p.op, mode) == Some(row.id)) {
+                found = true;
             }
         }
         assert!(found, "table row {} ({}) has no decode in {mode:?}", row.id, row.name);
@@ -107,9 +105,9 @@ fn busy_ends_exactly_at_the_sfdp_typical_time() {
     let mut t: Ps = 1_000_000;
     let clock_byte = |dev: &mut xspi::device::Device, t: &mut Ps, b: u8| {
         for i in (0..8).rev() {
-            dev.eval(*t, &PinsIn { cs_n: false, ck: false, io: ((b >> i) & 1) as u8, ds: false });
+            dev.eval(*t, &PinsIn { cs_n: false, ck: false, io: (b >> i) & 1, ds: false });
             *t += 2500;
-            dev.eval(*t, &PinsIn { cs_n: false, ck: true, io: ((b >> i) & 1) as u8, ds: false });
+            dev.eval(*t, &PinsIn { cs_n: false, ck: true, io: (b >> i) & 1, ds: false });
             *t += 2500;
         }
         dev.eval(*t, &PinsIn { cs_n: false, ck: false, io: 0, ds: false });

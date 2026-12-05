@@ -8,7 +8,5 @@ Spec extracts: /mnt/ssd/carc-models-specs/{flash,modules}/{JESD251D,JESD251-1-01
 * crates/xspi-carc + tools/xspi/{gen_shell,build,run_all,sweep,test,mutate}.sh + gen_sfdp.py; rtl/xspi_ref/{tb_xspi,xspi_ctrl_ref,xspi_target_ref}.sv.
 * OSS: tools/oss/xspi_flash.sh + tools/oss/rtl/tb_spixpress.sv + docs/ref/oss-xspi-flash.md (ZipCPU qspiflash spixpress, PASS; finding XSPI-S4; checker bug K4 fixed).
 
-## Left (if this file is the only thing read)
-1. `tools/xspi/run_all.sh` on the final tree with a fresh OUT_ROOT (4 parallel groups by config name, see the commands in the lane report), then `tools/xspi/sweep.sh 1 20` with the SAME OUT_ROOT.
-2. Mutation: `tools/xspi/mutate.sh source <out.tsv> 8` (needs MUT_CORES, CARGO_TARGET_DIR) and `tools/xspi/mutate.sh limits <out.tsv>`; write docs/ref/xspi/mutation-report.md (survivors must be killed by a new cited test or explained).
-3. `tools/xspi/test.sh` (cargo test + clippy -D warnings for both crates) and quote the counts.
+## Status: COMPLETE
+Final tree: cargo test 56 pass, clippy clean (both crates), run_all 32/32 ok, 20-seed sweep 180/180 ok, mutation 154/160 killed + 6 equivalent, limits 32/34 killed + 2 equivalent (docs/ref/xspi/mutation-report.md).

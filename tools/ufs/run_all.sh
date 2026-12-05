@@ -43,7 +43,7 @@ for s in $(seq 1 "$SEEDS"); do
 done
 RUNS+=("model|PASS|+UFS_SEED=3|$CNT")
 RUNS+=("model|PASS|+UFS_FASTPOWER +UFS_REV=3.1 +UFS_SEED=4|$CNT")
-for s in 1 2 3 4 5; do RUNS+=("model|PASS|+UFS_FASTPOWER +UFS_RPMB_ADV +UFS_SEED=$s|$CNT") done
+for s in 1 2 3 4 5; do RUNS+=("model|PASS|+UFS_FASTPOWER +UFS_RPMB_ADV +UFS_SEED=$s|$CNT"); done
 n=0
 while IFS=$'\t' read -r kind name rule; do
   case "$kind" in '#'*|'') continue ;; esac

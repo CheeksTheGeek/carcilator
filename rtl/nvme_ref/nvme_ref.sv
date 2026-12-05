@@ -34,7 +34,8 @@ module nvme_ref #(
   parameter integer CQR = 1, parameter integer MSIX = 0, parameter integer NVEC = 4, parameter integer CMB_KIB = 0,
   parameter integer PMR_KIB = 0, parameter integer CMB_FLAGS = 31,
   // PMRCAP.PMRTO / PMRTU and PMREBS.PMRWBZ / PMRSZU (Base 2.4 Figures 58, 61)
-  parameter integer PMR_TO = 1, parameter integer PMR_TU = 0, parameter integer PMR_EBS_BASE = 0, parameter integer PMR_EBS_UNIT = 0
+  parameter integer PMR_TO = 1, parameter integer PMR_TU = 0, parameter integer PMR_READY_CLKS = 8,
+  parameter integer PMR_EBS_BASE = 0, parameter integer PMR_EBS_UNIT = 0
 ) (
   input  wire         clk, input wire rstn,
   input  wire         rb_req, input wire rb_we, input wire [23:0] rb_addr, input wire [31:0] rb_wdata, input wire [3:0] rb_be,
@@ -165,7 +166,8 @@ module nvme_ref #(
   localparam [64:0] PMR_BYTES = PMR_KIB * 1024;
   localparam integer CMB_W = (CMB_KIB > 0) ? CMB_KIB * 64 : 1;   // 16-byte words
   localparam integer PMR_W = (PMR_KIB > 0) ? PMR_KIB * 64 : 1;
-  localparam [23:0] CMB_OFST = 24'h08_0000, BAR2_BASE = 24'h10_0000;
+  // BAR 2 starts at 10_0000h, or at the size of the PMR when that is larger (PG194: the BAR's AXI address is aligned to its size; defined here)
+  localparam [23:0] CMB_OFST = 24'h08_0000, BAR2_BASE = (PMR_KIB > 1024) ? 24'(PMR_KIB * 1024) : 24'h10_0000;
   reg [127:0] cmb_mem [0:CMB_W-1];
   reg [127:0] pmr_mem [0:PMR_W-1];
   reg [127:0] pmr_syn [0:PMR_W-1];   // the persistent value of a word written since the last write barrier
@@ -599,7 +601,7 @@ module nvme_ref #(
         shn_cnt <= shn_cnt - 1;
         if (shn_cnt == 1) shst <= 2;
       end
-      // PMRSTS.NRDY follows PMRCTL.EN after 8 clocks (defined here; within any PMRCAP.PMRTO)
+      // PMRSTS.NRDY follows PMRCTL.EN after PMR_READY_CLKS clocks (defined here; within any PMRCAP.PMRTO)
       if (pmr_cnt != 0) begin
         pmr_cnt <= pmr_cnt - 1;
         if (pmr_cnt == 1) pmr_nrdy <= pmr_nrdy_to;
@@ -1231,10 +1233,10 @@ module nvme_ref #(
             24'h0e04: if (PMR_KIB != 0) begin
               // PMRCTL.EN: NRDY is set at once and clears when the region is ready; disabling sets NRDY when it is ready again
               pmrctl <= wv[0];
-              if (wv[0] && !pmrctl) begin pmr_nrdy <= 1; pmr_nrdy_to <= 0; pmr_cnt <= 8'd8; end
-              else if (!wv[0] && pmrctl) begin pmr_nrdy_to <= 1; pmr_cnt <= 8'd8; end
+              if (wv[0] && !pmrctl) begin pmr_nrdy <= 1; pmr_nrdy_to <= 0; pmr_cnt <= PMR_READY_CLKS[7:0]; end
+              else if (!wv[0] && pmrctl) begin pmr_nrdy_to <= 1; pmr_cnt <= PMR_READY_CLKS[7:0]; end
             end
-            24'h0e14: if (PMR_KIB != 0) pmrmsc[31:0] <= {wv[31:12], 10'd0, wv[1:0]};
+            24'h0e14: if (PMR_KIB != 0) pmrmsc[31:0] <= {wv[31:12], 10'd0, wv[1], 1'b0};   // bit 0 is reserved (Figure 63)
             24'h0e18: if (PMR_KIB != 0) pmrmsc[63:32] <= wv;
             24'h0024: aqa <= wv & 32'h0fff_0fff;
             24'h0028: asq[31:0] <= {wv[31:12], 12'd0};

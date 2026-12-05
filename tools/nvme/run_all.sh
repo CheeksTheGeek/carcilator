@@ -11,7 +11,7 @@
 # the counters of the model configuration they mirror, and every `driver` defect of faults.tsv is routed to the ref variant of its
 # configuration; defects whose variant does not exist yet are listed with their reason in tools/nvme/ref_excluded.tsv, and the table
 # build fails unless (ref fault runs) = (driver defects) - (excluded). Model defects (`model` rows) stay with the Rust model configurations.
-# (tools/nvme/ref_faults.tsv, the +NVME_SCEN=min subset list asserted by crates/nvme/tests/rules.rs, is no longer used here.)
+
 # Usage: tools/nvme/run_all.sh [config-name ...]      (default: all configs)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/nvme/out), SEEDS (default 20), CPUS (default 1-15,17-31), RUN_TIMEOUT (s, default 900),
 #      JOBS (parallel runs, default 6, at most 6), SKIP_BUILD=1 (use the built models in OUT_ROOT), MEM_BYTES (address space cap per run).
@@ -44,10 +44,12 @@ CONFIGS=(
   "refnc|--user ref --param CQR=0 --param MQES=511"
   "refcmb|--user ref --cmb"
   "refcmbnocq|--user ref --cmb --param CMB_FLAGS=29"
+  "refpmr4k|--user ref --pmr-kib 4"
+  "refpmr8m|--user ref --pmr-kib 8192 --pmr-to 255"
 )
 # the SV reference controller variants that exist (rtl/nvme_ref/nvme_ref.sv); a driver defect whose configuration is another ref variant
 # (refnc, refcmb, refcmbnocq) must be listed in tools/nvme/ref_excluded.tsv with its reason
-REF_CONFIGS=" ref refmsix refnc refcmb refcmbnocq "
+REF_CONFIGS=" ref refmsix refnc refcmb refcmbnocq refpmr4k refpmr8m "
 
 CNT="admin,io,reads,writes,compares,compare_fail,zeroes,dsm,flushes,prp_lists,sgls,buckets,negatives,queues,aers,aborts,formats,resets,shutdowns,logs,features,events,commands"
 
@@ -76,7 +78,11 @@ for s in $(seq 1 "$SEEDS"); do
   RUNS+=("refmsix|PASS|+NVME_MSIX +NVME_SEED=$s|$CNT,msix_masks")
   RUNS+=("refnc|PASS|+NVME_NC +NVME_SEED=$s|$CNT,nc_queues")
   RUNS+=("refcmb|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
+  RUNS+=("refpmr4k|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
+  RUNS+=("refpmr8m|PASS|+NVME_CMB +NVME_PMR +NVME_SEED=$s|$CNT,cmb_cmds,pmr_checks")
 done
+RUNS+=("refpmr4k|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
+RUNS+=("refpmr8m|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
 RUNS+=("refcmb|PASS|+NVME_CMB +NVME_PMR +NVME_IRQ +NVME_SEED=3|$CNT,cmb_cmds,pmr_checks,irqs")
 RUNS+=("ref|PASS|+NVME_IRQ +NVME_SEED=3|$CNT,irqs")
 RUNS+=("refmsix|PASS|+NVME_MSIX +NVME_IRQ +NVME_SEED=3|$CNT,msix_masks,irqs")

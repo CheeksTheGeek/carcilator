@@ -49,8 +49,8 @@ New rules cite Base 2.4, PCIe Transport 1.4 and NVM Command Set 1.3 (the round-1
   (4 KiB to 8 MiB, 64 KiB by default), submission and completion queues, PRP Lists and data in the CMB, data buffers in the PMR, Invalid Use of Controller Memory Buffer (12h), PMR readiness,
   write barriers (PMRSTS read, PMR read) and persistence across Controller Reset, PMR disable and a power cycle (test hook BAR 0 + 0xF04).
 * Mandatory 2.x behaviour the round-1 model left out (`audit-2x.md`; NVME-V21 .. V24): CNTRLTYPE, Identify CNS 08h, log pages 00h, 04h, 05h, 12h, CRTO.
-* The SV reference controller grows to four I/O queue pairs, Compare, Write Zeroes and the identify structures of CNS 03h, 05h .. 08h; the faults it runs come from
-  `tools/nvme/ref_faults.tsv` (computed by `crates/nvme/tests/rules.rs`).
+* The SV reference controller grew to four I/O queue pairs, Compare, Write Zeroes and the identify structures of CNS 03h, 05h .. 08h (round 3: the full controller,
+  every driver defect of `tools/nvme/faults.tsv` is routed to it by `tools/nvme/run_all.sh`; the old `ref_faults.tsv` subset list is gone).
 
 ## Round 3, item 2: every mandatory Identify Controller field (lane nvme3, NVME-V25 .. V46)
 

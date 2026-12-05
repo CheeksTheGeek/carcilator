@@ -47,6 +47,9 @@ pub fn rule_of_drv(f: D) -> Rule {
         D::PrdtOdd => R::PrdtEntry,
         D::RuoOdd => R::RespOffset,
         D::Ah8Reserved => R::Ah8Write,
+        D::McqEnableOrder => R::McqEnable,
+        D::McqTailMisaligned => R::McqTail,
+        D::McqQtBusy => R::McqMode,
         D::IaWhileBusy => R::IaWrite,
         D::DoorbellBusySlot => R::DoorbellSlot,
     }
@@ -154,6 +157,13 @@ pub fn rule_of_hci(f: H) -> Rule {
         H::Ah8Early => R::Ah8Enter,
         H::Ah8Never => R::Ah8Late,
         H::Ah8NoExit => R::Ah8Exit,
+        H::McqCqField => R::McqCqEntry,
+        H::McqNoTeps => R::McqIrq,
+        H::McqCqNoWrap => R::McqPointers,
+        H::McqHeadSkip => R::McqPointers,
+        H::McqStrictIgnored => R::McqArb,
+        H::McqRrStuck => R::McqArb,
+        H::McqMacIgnored => R::McqMac,
     }
 }
 

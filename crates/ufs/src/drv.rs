@@ -118,6 +118,12 @@ pub enum DrvFault {
     IaWhileBusy,
     /// H14: AHIT written with the reserved timer scale 110b
     Ah8Reserved,
+    /// H15: a submission queue is enabled before its completion queue
+    McqEnableOrder,
+    /// H16: a submission queue tail pointer that is not a multiple of an entry
+    McqTailMisaligned,
+    /// H17: Config.QT written with a request outstanding
+    McqQtBusy,
     /// H13: the doorbell of a busy slot rung again
     DoorbellBusySlot,
 }
@@ -159,6 +165,9 @@ impl DrvFault {
         DrvFault::RuoOdd,
         DrvFault::IaWhileBusy,
         DrvFault::Ah8Reserved,
+        DrvFault::McqEnableOrder,
+        DrvFault::McqTailMisaligned,
+        DrvFault::McqQtBusy,
         DrvFault::DoorbellBusySlot,
     ];
 }
@@ -175,6 +184,11 @@ impl MemBuf {
         self.0.push((a, v.to_le_bytes().to_vec()));
     }
 }
+
+/// Multi-circular queue memory: submission queue y at SQ_BASE + 0x1000 y, completion queue y at CQ_BASE + 0x1000 y, 8 entries each.
+pub const SQ_BASE: u64 = 0x30_0000;
+pub const CQ_BASE: u64 = 0x31_0000;
+pub const MQ_SIZE: u32 = 63;
 
 pub const UTRL: u64 = 0x1_0000;
 pub const UTMRL: u64 = 0x1_1000;
@@ -239,11 +253,16 @@ pub struct Drv<E: HostEnv> {
     pub fast_power: bool,
     /// EHS to put into the next COMMAND UPIU (an Advanced RPMB request, JESD220 12.4.5)
     pub ehs: Option<Vec<u8>>,
+    /// multi-circular queue mode: the tail written per submission queue, the head read per completion queue, the next command slot, the CQ of each SQ
+    pub mq_tail: [u32; 2],
+    pub mq_head: [u32; 2],
+    pub mq_slot: u32,
+    pub mq_cq: [usize; 2],
 }
 
 impl<E: HostEnv> Drv<E> {
     pub fn new(e: E, seed: u64) -> Drv<E> {
-        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0, fast_power: false, ehs: None }
+        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0, fast_power: false, ehs: None, mq_tail: [0; 2], mq_head: [0; 2], mq_slot: 0, mq_cq: [0, 1] }
     }
 
     pub fn rnd(&mut self) -> u64 {
@@ -826,6 +845,118 @@ impl<E: HostEnv> Drv<E> {
         if adv { self.rpmb_adv(key, m) } else { self.rpmb_normal(key, m) }
     }
 
+    // ---------------------------------------------------------------------------------------------------------------- multi-circular queues (JESD223 4.4.5)
+    /// Switch to multi-circular queue mode and configure two queue pairs: MCQConfig (MaxActiveCommand `mac`, arbitration `arb`), the completion
+    /// queues first, then the submission queues (priority `pl[y]`, completion queue `cqid[y]`).
+    pub fn mcq_setup(&mut self, mac: u32, arb: u32, pl: [u32; 2], cqid: [usize; 2]) -> Result<(), String> {
+        use crate::mcq::{q, MCQCFG, QCFG};
+        self.w(reg::CONFIG, 1);
+        want_reg(self.r(reg::CONFIG) & 1 == 1, "Config.QT did not stick")?;
+        self.w(MCQCFG, mac << 8 | arb);
+        for y in 0..2u32 {
+            let (sq, cq) = (SQ_BASE + 0x1000 * u64::from(y), CQ_BASE + 0x1000 * u64::from(y));
+            self.e.mw(sq, &[0u8; 256]);
+            self.e.mw(cq, &[0u8; 256]);
+            let b = QCFG + 0x40 * y;
+            self.w(b + q::SQLBA, sq as u32);
+            self.w(b + q::SQUBA, (sq >> 32) as u32);
+            self.w(b + q::CQLBA, cq as u32);
+            self.w(b + q::CQUBA, (cq >> 32) as u32);
+        }
+        self.mq_tail = [0; 2];
+        self.mq_head = [0; 2];
+        self.mq_cq = cqid;
+        let en_cq = |d: &mut Self| {
+            for y in 0..2u32 {
+                d.w(QCFG + 0x40 * y + q::CQATTR, 1 << 31 | MQ_SIZE);
+            }
+        };
+        let en_sq = |d: &mut Self| {
+            for y in 0..2u32 {
+                d.w(QCFG + 0x40 * y + q::SQATTR, 1 << 31 | pl[y as usize] << 28 | (cqid[y as usize] as u32) << 16 | MQ_SIZE);
+            }
+        };
+        if self.fault == DrvFault::McqEnableOrder {
+            en_sq(self);
+            en_cq(self);
+        } else {
+            en_cq(self);
+            en_sq(self);
+        }
+        Ok(())
+    }
+
+    /// Leave multi-circular queue mode: disable the queues, back to the legacy single doorbell mode.
+    pub fn mcq_teardown(&mut self) -> Result<(), String> {
+        use crate::mcq::{q, QCFG};
+        for y in 0..2u32 {
+            self.w(QCFG + 0x40 * y + q::SQATTR, 0);
+        }
+        for y in 0..2u32 {
+            self.w(QCFG + 0x40 * y + q::CQATTR, 0);
+        }
+        self.w(reg::CONFIG, 0);
+        want_reg(self.r(reg::CONFIG) & 1 == 0, "Config.QT did not clear")
+    }
+
+    /// Build a command in the next slot and put its UTRD into submission queue `sq` (the tail is written by [`Drv::mcq_ring`]); the slot.
+    pub fn mcq_enqueue(&mut self, sq: usize, req: &Upiu, dd: u32, buf_len: u32, data_out: Option<&[u8]>) -> u32 {
+        let slot = self.mq_slot % 8;
+        self.mq_slot += 1;
+        self.build(slot, req, dd, buf_len, true);
+        if let Some(d) = data_out {
+            self.fill(slot, d);
+        }
+        let utrd = self.e.mr(UTRL + 32 * u64::from(slot), 32);
+        self.e.mw(SQ_BASE + 0x1000 * sq as u64 + u64::from(self.mq_tail[sq]), &utrd);
+        self.mq_tail[sq] = (self.mq_tail[sq] + 32) % ((MQ_SIZE + 1) * 4);
+        slot
+    }
+
+    /// Write the tail pointer of submission queue `sq` (rings the doorbell of the queue).
+    pub fn mcq_ring(&mut self, sq: usize) {
+        let off = crate::mcq::sqdao(sq) + 4;
+        let v = if self.fault == DrvFault::McqTailMisaligned { self.mq_tail[sq] + 4 } else { self.mq_tail[sq] };
+        self.w(off, v);
+    }
+
+    /// Wait for `n` completion queue entries of completion queue `cq` and release them (CQHP, CQIS).
+    pub fn mcq_reap(&mut self, cq: usize, n: usize) -> Result<Vec<[u32; 8]>, String> {
+        let mut out = Vec::new();
+        let t0 = self.e.now();
+        while out.len() < n {
+            let tp = self.r(crate::mcq::cqdao(cq) + 4);
+            if tp != self.mq_head[cq] {
+                let b = CQ_BASE + 0x1000 * cq as u64 + u64::from(self.mq_head[cq]);
+                let mut e = [0u32; 8];
+                for (k, w) in e.iter_mut().enumerate() {
+                    *w = self.e.mr32(b + 4 * k as u64);
+                }
+                out.push(e);
+                self.mq_head[cq] = (self.mq_head[cq] + 32) % ((MQ_SIZE + 1) * 4);
+                self.w(crate::mcq::cqdao(cq), self.mq_head[cq]);
+                self.w(crate::mcq::cqisao(cq), 1);
+            } else if self.e.now() - t0 > 2_000_000_000 {
+                return Err(format!("completion queue {cq}: {} of {n} entries", out.len()));
+            } else {
+                self.e.wait(1_000_000);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The Response UPIU of the command in `slot` and its read data.
+    pub fn mcq_result(&mut self, slot: u32, data_len: usize) -> (Option<Upiu>, Vec<u8>) {
+        let ucd = UCD + UCD_SZ * u64::from(slot);
+        let hdr = self.e.mr(ucd + u64::from(RUO) * 4, upiu::HDR);
+        let resp = Upiu::parse(&hdr).and_then(|h| {
+            let total = upiu::HDR + h.ehs_len as usize * 32 + upiu::pad4(h.dsl as usize);
+            Upiu::parse(&self.e.mr(ucd + u64::from(RUO) * 4, total.min(RUL as usize * 4)))
+        });
+        let data = if data_len > 0 { self.gather(slot, data_len) } else { Vec::new() };
+        (resp, data)
+    }
+
     pub fn tur(&mut self, lun: u8) -> Result<CmdResult, String> {
         self.scsi(lun, &scsi::tur(), None, 0)
     }
@@ -912,4 +1043,8 @@ pub fn op_name(o: u8) -> &'static str {
         op::WRITE10 => "WRITE(10)",
         _ => "SCSI",
     }
+}
+
+fn want_reg(c: bool, m: &str) -> Result<(), String> {
+    if c { Ok(()) } else { Err(m.to_string()) }
 }

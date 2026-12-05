@@ -87,7 +87,7 @@ impl Sys {
             let start = ready.max(self.free_h2d);
             let arrive = start + Self::words(&b) * WORD_PS;
             self.free_h2d = arrive;
-            self.hchk.link(ready, true, &b, &self.mem);
+            self.hchk.link(ready, true, &b, &self.mem, &self.hci);
             self.to_dev.push_back((arrive, b));
         }
         while self.to_dev.front().is_some_and(|x| x.0 <= te) {
@@ -104,7 +104,7 @@ impl Sys {
         while self.to_host.front().is_some_and(|x| x.0 <= te) {
             let (at, b) = self.to_host.pop_front().unwrap();
             self.chk.upiu(at, false, &b);
-            self.hchk.link(at, false, &b, &self.mem);
+            self.hchk.link(at, false, &b, &self.mem, &self.hci);
             self.hci.rx(at, &b, &mut self.mem);
         }
         while let Some(i) = self.rails.iter().position(|r| r.0 <= te) {

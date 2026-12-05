@@ -28,6 +28,7 @@ pub mod dev;
 pub mod drv;
 pub mod hchk;
 pub mod hci;
+pub mod mcq;
 pub mod mem;
 pub mod rev;
 pub mod rpmb;

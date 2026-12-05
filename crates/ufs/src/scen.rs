@@ -25,11 +25,13 @@ pub struct Opts {
     pub rpmb_ext: bool,
     /// the auto-hibernate steps (UFSHCI 5.2.7)
     pub ah8: bool,
+    /// the multi-circular queue steps (UFSHCI 4.4, 5.9)
+    pub mcq: bool,
 }
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true, rpmb_adv: false, rpmb_ext: true, ah8: true }
+        Opts { seed: 1, irq: true, min: false, ia: true, resets: true, tm: true, power: true, rpmb_adv: false, rpmb_ext: true, ah8: true, mcq: true }
     }
 }
 
@@ -407,6 +409,10 @@ pub fn session<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
         let r = d.tur(0)?;
         want(r.good(), "TUR with auto-hibernate disabled")?;
     }
+    // ---- multi-circular queue mode (UFSHCI 4.4, 5.9): two queue pairs, strict priority then round robin, MaxActiveCommand, a nullified UTRD, data
+    if o.mcq && !o.min {
+        mcq_steps(d, o)?;
+    }
     // ---- resets
     if o.resets && !o.min {
         want(d.q_flag_op(qop::CLEAR_FLAG, 0x04)? == 0, "clear fBackgroundOpsEn")?;
@@ -577,11 +583,11 @@ fn rpmb_ext<E: HostEnv>(d: &mut Drv<E>, o: &Opts, v40: bool) -> Result<(), Strin
         Ok(true)
     };
     want(protect(d, 0, 9)?, "WRITE inside a write protected area (NV, WPF 1)")?;
-    want(protect(d, 0, 6)? == false && protect(d, 0, 12)? == false, "WRITE next to a write protected area")?;
-    want(protect(d, 0, 7)? == false, "WRITE just below a write protected area")?;
+    want(!protect(d, 0, 6)? && !protect(d, 0, 12)?, "WRITE next to a write protected area")?;
+    want(!protect(d, 0, 7)?, "WRITE just below a write protected area")?;
     want(protect(d, 0, 17)?, "WRITE inside a write protected area (P-type, WPF 1)")?;
-    want(protect(d, 0, 33)? == false, "WRITE inside an area with WPF 0 (NV-AWP)")?;
-    want(protect(d, 1, 9)? == false, "WRITE to another logical unit")?;
+    want(!protect(d, 0, 33)?, "WRITE inside an area with WPF 0 (NV-AWP)")?;
+    want(!protect(d, 1, 9)?, "WRITE to another logical unit")?;
     let r = d.write_blocks(0, 6, &pattern(1, 3 * BLOCK as usize))?;
     want(r.status() == Some(2) && r.sense_key() == Some(sk::DATA_PROTECT), "WRITE of three blocks that reach into a protected area")?;
     let r = d.read_blocks(0, 9, 1)?;
@@ -598,13 +604,13 @@ fn rpmb_ext<E: HostEnv>(d: &mut Drv<E>, o: &Opts, v40: bool) -> Result<(), Strin
     let after = [e(wpt::NV, true, 8, 4), e(wpt::P, false, 16, 4), e(wpt::NV_AWP, true, 32, 4)];
     want(r7(&rsp) == res::OK && rsp.data == rpmb::swp_block(0, &after, bs), "Secure Write Protect Configuration Block after the hardware reset")?;
     want(protect(d, 0, 9)?, "NV entry keeps WPF over the reset")?;
-    want(protect(d, 0, 17)? == false, "P-type entry has WPF 0 after the reset")?;
+    want(!protect(d, 0, 17)?, "P-type entry has WPF 0 after the reset")?;
     want(protect(d, 0, 33)?, "NV-AWP entry has WPF 1 after the reset")?;
     // remove the entries again (DATA LENGTH 0), then the unit is writable
     let rsp = d.rpmb_msg(adv, &key, &swp_w(0, &[], counter, None))?;
     want(r7(&rsp) == res::OK && rsp.counter == counter + 1, "Secure Write Protect Configuration Block write without entries")?;
     counter += 1;
-    want(protect(d, 0, 9)? == false && protect(d, 0, 33)? == false, "WRITE after the entries were removed")?;
+    want(!protect(d, 0, 9)? && !protect(d, 0, 33)?, "WRITE after the entries were removed")?;
     // an entry covering a whole unit (NUMBER OF LOGICAL BLOCKS 0)
     let rsp = d.rpmb_msg(adv, &key, &swp_w(1, &[e(wpt::NV, true, 0, 0)], counter, None))?;
     want(r7(&rsp) == res::OK, "Secure Write Protect Configuration Block write of a whole unit")?;
@@ -657,5 +663,104 @@ fn rpmb_ext<E: HostEnv>(d: &mut Drv<E>, o: &Opts, v40: bool) -> Result<(), Strin
         d.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_IN, 0), None, 0)?
     };
     want(r.status() == Some(2) && r.sense_key() == Some(sk::ILLEGAL_REQUEST), "RPMB request of the other mode")?;
+    Ok(())
+}
+
+fn mcq_steps<E: HostEnv>(d: &mut Drv<E>, o: &Opts) -> Result<(), String> {
+    use crate::drv::SQ_BASE;
+    let _ = o;
+    let tur = |d: &mut Drv<E>, lun: u8| {
+        let tag = d.next_tag();
+        Upiu::command(tag, lun, false, false, 0, &scsi::tur())
+    };
+    let tag_of = |e: &[u32; 8]| (e[5] & 0xff) as u8;
+    // strict priority: SQ 0 has priority 3, SQ 1 priority 0: SQ 1 is served first; each queue has its own completion queue
+    d.w(crate::hci::reg::UTRLRSR, 0);
+    d.mcq_setup(7, 1, [3, 0], [0, 1])?;
+    let mut tags = [[0u8; 2]; 2];
+    for (sq, lun) in [(0usize, 0u8), (1, 1)] {
+        for k in 0..2 {
+            let u = tur(d, lun);
+            tags[sq][k] = u.tag;
+            d.mcq_enqueue(sq, &u, 0, 0, None);
+        }
+    }
+    d.mcq_ring(0);
+    d.mcq_ring(1);
+    let c0 = d.mcq_reap(0, 2)?;
+    let c1 = d.mcq_reap(1, 2)?;
+    for (k, e) in c0.iter().enumerate() {
+        want(e[0] & 0x1f == 0 && e[4] & 0xff == 0 && tag_of(e) == tags[0][k], "completion queue entry of submission queue 0")?;
+    }
+    for (k, e) in c1.iter().enumerate() {
+        want(e[0] & 0x1f == 1 && e[4] & 0xff == 0 && tag_of(e) == tags[1][k] && e[5] >> 8 & 0xff == 1, "completion queue entry of submission queue 1")?;
+    }
+    // round robin, both submission queues mapped onto completion queue 0 (N:1)
+    d.mcq_teardown()?;
+    d.mcq_setup(7, 0, [0, 0], [0, 0])?;
+    let mut order = Vec::new();
+    for (sq, lun) in [(0usize, 0u8), (1, 1)] {
+        for _ in 0..2 {
+            let u = tur(d, lun);
+            order.push((sq, u.tag));
+            d.mcq_enqueue(sq, &u, 0, 0, None);
+        }
+    }
+    d.mcq_ring(0);
+    d.mcq_ring(1);
+    let all = d.mcq_reap(0, 4)?;
+    want(all.iter().all(|e| e[4] & 0xff == 0), "round robin: every command completed with OCS 0")?;
+    let mut got: Vec<u32> = all.iter().map(|e| e[0] & 0x1f).collect();
+    got.sort_unstable();
+    want(got == [0, 0, 1, 1], "round robin: two entries from each submission queue in the shared completion queue")?;
+    // MaxActiveCommand 0 (one command at a time), a nullified UTRD, and a write / read with data through the queues
+    d.mcq_teardown()?;
+    d.mcq_setup(0, 0, [0, 0], [0, 1])?;
+    let n = 7usize;
+    for k in 0..n {
+        let u = tur(d, (k % 2) as u8);
+        d.mcq_enqueue(0, &u, 0, 0, None);
+    }
+    d.mcq_ring(0);
+    let e = d.mcq_reap(0, n)?;
+    want(e.iter().all(|x| x[4] & 0xff == 0), "seven commands through a queue of eight slots with MaxActiveCommand 0")?;
+    let u = tur(d, 0);
+    let slot = d.mcq_enqueue(1, &u, 0, 0, None);
+    let w0 = d.e.mr32(SQ_BASE + 0x1000 + u64::from(d.mq_tail[1]).wrapping_sub(32) % 256);
+    d.e.mw(SQ_BASE + 0x1000 + (u64::from(d.mq_tail[1]) + 256 - 32) % 256, &(w0 & 0x0fff_ffff | 0xf000_0000).to_le_bytes());
+    let _ = slot;
+    d.mcq_ring(1);
+    let e = d.mcq_reap(1, 1)?;
+    want(e[0][4] & 0xff == u32::from(crate::hci::ocs::ABORTED) && e[0][0] & 0x1f == 1, "a nullified UTRD completes with OCS ABORTED")?;
+    let data = pattern(o.seed ^ 91, 2 * BLOCK as usize);
+    let tag = d.next_tag();
+    let wr = Upiu::command(tag, 0, false, true, 2 * BLOCK, &scsi::write10(3, 2));
+    let wslot = d.mcq_enqueue(0, &wr, 1, 2 * BLOCK, Some(&data));
+    d.mcq_ring(0);
+    let e = d.mcq_reap(0, 1)?;
+    let (resp, _) = d.mcq_result(wslot, 0);
+    want(e[0][4] & 0xff == 0 && resp.as_ref().is_some_and(|r| r.status() == 0), "WRITE (10) through a submission queue")?;
+    let tag = d.next_tag();
+    let rd = Upiu::command(tag, 0, true, false, 2 * BLOCK, &scsi::read10(3, 2));
+    let rslot = d.mcq_enqueue(0, &rd, 2, 2 * BLOCK, None);
+    d.mcq_ring(0);
+    let e = d.mcq_reap(0, 1)?;
+    let (resp, got) = d.mcq_result(rslot, 2 * BLOCK as usize);
+    want(e[0][4] & 0xff == 0 && resp.as_ref().is_some_and(|r| r.status() == 0) && got == data, "READ (10) through a submission queue returns the data written")?;
+    d.mcq_teardown()?;
+    // back to the legacy mode
+    d.setup_lists();
+    let r = d.tur(0)?;
+    want(r.good(), "TUR in legacy single doorbell mode after the queues")?;
+    if d.fault == crate::drv::DrvFault::McqQtBusy {
+        d.regular = false;
+        let slot = d.free_slot().ok_or("no free slot")?;
+        let tag = d.next_tag();
+        d.build(slot, &Upiu::nop_out(tag), 0, 0, true);
+        d.w(crate::hci::reg::UTRLDBR, 1 << slot);
+        d.w(crate::hci::reg::CONFIG, 1);
+        d.e.wait(1_000_000_000);
+        d.w(crate::hci::reg::CONFIG, 0);
+    }
     Ok(())
 }

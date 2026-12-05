@@ -11,6 +11,7 @@ use crate::rules::Rule;
 pub fn since(r: Rule) -> &'static str {
     use Rule::*;
     match r {
+        McqEnable | McqTail | McqMode | McqCqEntry | McqPointers | McqArb | McqMac | McqIrq => "UFSHCI 4.0",
         HceFirst | Ah8Write | Ah8Enter | Ah8Late | Ah8Exit | UicReady | RunStopReady | DoorbellRunning | ListBaseAlign | UcdbaAlign | UtrdCt | UtrdOcsInit | PrdtDirection | PrdtEntry | RespOffset | IaWrite | DoorbellSlot
         | HceReady | OcsReport | CompletionBits | IaTimer | IaCount | InterruptCmd | DispatchOrder | ResponseStored | DataInPlaced | DataOutBuilt | UicComplete | NoCountQuery
         | TmComplete => "UFSHCI 2.1",

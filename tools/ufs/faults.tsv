@@ -33,6 +33,10 @@ drv	DirectionMismatch	HCI-H9
 drv	PrdtOdd	HCI-H10
 drv	RuoOdd	HCI-H11
 drv	IaWhileBusy	HCI-H12
+drv	Ah8Reserved	HCI-H14
+drv	McqEnableOrder	HCI-H15
+drv	McqTailMisaligned	HCI-H16
+drv	McqQtBusy	HCI-H17
 drv	DoorbellBusySlot	HCI-H13
 dev	RejectNone	UFS-U10
 dev	RejectSpurious	UFS-U10
@@ -124,3 +128,12 @@ hci	CountQuery	HCI-X12
 hci	TmNoStore	HCI-X13
 hci	DataOutExtra	UFS-W1
 hci	DataOutCount	UFS-W2
+hci	Ah8Early	HCI-X14
+hci	Ah8Never	HCI-X15
+hci	Ah8NoExit	HCI-X16
+hci	McqCqField	HCI-X17
+hci	McqNoTeps	HCI-X21
+hci	McqHeadSkip	HCI-X18
+hci	McqStrictIgnored	HCI-X19
+hci	McqRrStuck	HCI-X19
+hci	McqMacIgnored	HCI-X20

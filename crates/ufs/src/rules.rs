@@ -126,6 +126,9 @@ rule_enum! {
         RespOffset => ("HCI-H11", "HCI 6.1.1 (RUO, RUL, PRDTO)", "the Response UPIU offset and the PRDT offset are even Dword offsets and the Response UPIU does not overlap the Command UPIU or the PRDT"),
         IaWrite => ("HCI-H12", "HCI 5.3.11 (IAPWEN, IACTH, IATOVAL); 7.1.1 note", "IACTH and IATOVAL are written only with IAPWEN = 1 and only while no transfer request is outstanding"),
         DoorbellSlot => ("HCI-H13", "HCI 7.2.1 steps 1, 13; 5.4.3", "the host rings the doorbell only for slots whose bit is 0 and writes 1 only to the bit of the new slot"),
+        McqEnable => ("HCI-H15", "HCI 4.4.5 (Queues Configuration); 5.9.4.1 (SQEN, CQID, SIZE); 5.9.5.1 (CQEN, SIZE); 5.9.4.2 (SQLBA)", "a queue is configured before it is enabled: bases 1 KB aligned, SIZE at least 15, the completion queue of a submission queue enabled first"),
+        McqTail => ("HCI-H16", "HCI 4.4.1; 5.9.6.2 (SQTP)", "a submission queue tail pointer written is a multiple of an entry (32 bytes) inside the queue, the queue is enabled and the new entries fit in front of the head"),
+        McqMode => ("HCI-H17", "HCI 5.9.1 (QT); 5.4.3 (UTRLDBR); 5.3.1 (UTRLDBR in QT = 1)", "Config.QT is written only with no request outstanding and the legacy doorbell UTRLDBR is not rung in multi-circular queue mode"),
         Ah8Write => ("HCI-H14", "HCI 5.2.7 (AHIT)", "AHIT is written with a defined timer scale (000b - 101b) and zero reserved bits"),
         // ---- X: host controller behaviour ----------------------------------------------------------------------------------------------
         HceReady => ("HCI-X1", "HCI 5.3.5 (HCE); 7.1.1 step 2, 3", "HCE reads 1 within the enable time (defined here) after the host wrote 1 and reads 0 before"),
@@ -143,6 +146,11 @@ rule_enum! {
         Ah8Enter => ("HCI-X14", "HCI 5.2.7 (AH8ITV, TS)", "the controller puts the link into Hibernate on its own only when the idle conditions (no task management request, no UIC command, no transfer request) have held and no register was accessed for AH8ITV x the timer scale, and AH8ITV is not 0"),
         Ah8Late => ("HCI-X15", "HCI 5.2.7 (AH8ITV)", "when the idle timer ran out the link is in Hibernate within 1 us (defined here)"),
         Ah8Exit => ("HCI-X16", "HCI 5.2.7 (AH8ITV)", "a request or UIC command while the link is in auto-hibernate brings the link out of Hibernate within 100 us (defined here)"),
+        McqCqEntry => ("HCI-X17", "HCI 6.2.2.1; 4.4.5 steps 6, 7", "the completion queue entry of a command holds the SQ entry's UCDBA with the SQID, RUO / RUL, PRDTO / PRDTL, the OCS and the IID, LUN and Task Tag of the command"),
+        McqPointers => ("HCI-X18", "HCI 4.4.1; 5.9.6.1; 5.9.6.9", "a fetch moves the submission queue head by one entry, a push moves the completion queue tail by one entry, both wrap at the end of their queue, and the commands sent are the head entries"),
+        McqArb => ("HCI-X19", "HCI 5.9.2 (AS); 5.2.2 (RRP, SP); 5.9.4.1 (SQPL); 4.4.5", "with strict priority the queue with the lowest SQPL (then the lowest ID) that has an entry is served first, with round robin the queues with entries are served in turn"),
+        McqMac => ("HCI-X20", "HCI 5.9.2 (MAC)", "the controller has at most MaxActiveCommand + 1 commands outstanding at the device"),
+        McqIrq => ("HCI-X21", "HCI 5.9.6.10 (TEPS); 4.4.5 step 7", "pushing a completion queue entry sets CQISy.TEPS"),
         TmComplete => ("HCI-X13", "HCI 6.3.1; 7.3", "a task management request completes with OCS = 0h, the response UPIU stored in the descriptor and UTMRLDBR cleared"),
     }
 }

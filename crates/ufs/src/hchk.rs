@@ -12,6 +12,9 @@ use crate::upiu::{tc, Upiu};
 use periph::Ps;
 use std::collections::BTreeMap;
 
+#[path = "hchk_mcq.rs"]
+mod hchk_mcq;
+
 pub const HCE_MAX_PS: i64 = 1_000_000_000;
 pub const IA_UNIT_PS: i64 = 40_000_000;
 /// Auto-hibernate (defined here): the link is in Hibernate within `AH8_LATE_PS` after the idle timer ran out and out of it within `AH8_WAKE_PS` of a request.
@@ -61,6 +64,9 @@ pub struct HciChk {
     ah_seen: usize,
     ah_late: bool,
     ah_wake: Option<Ps>,
+    ah_wake_t: Option<Ps>,
+    ah_seen_x: usize,
+    mq: hchk_mcq::MqShadow,
     pub counts: HciCounts,
 }
 
@@ -106,6 +112,9 @@ impl HciChk {
             ah_seen: 0,
             ah_late: false,
             ah_wake: None,
+            ah_wake_t: None,
+            ah_seen_x: 0,
+            mq: hchk_mcq::MqShadow::default(),
             counts: HciCounts::default(),
         }
     }
@@ -168,8 +177,12 @@ impl HciChk {
         // 5.2.7: every register access of software stops the idle timer
         self.ah_last = t;
         self.ah_late = false;
-        if write && hci.ah8_in && (matches!(off, reg::UTRLDBR | reg::UTMRLDBR) && v != 0 || off == reg::UICCMD) {
+        if write && hci.hce {
+            self.mq_mmio(t, off, v, hci, mem);
+        }
+        if write && hci.ah8_in && (matches!(off, reg::UTRLDBR | reg::UTMRLDBR) && v != 0 || off == reg::UICCMD || (0..crate::mcq::MAXQ).any(|y| off == crate::mcq::sqdao(y) + 4)) {
             self.ah_wake = Some(t);
+            self.ah_wake_t = Some(t);
         }
         if !write {
             if off == reg::HCE && v & 1 == 1 {
@@ -266,8 +279,11 @@ impl HciChk {
     }
 
     /// The UPIUs the controller exchanges with the device (`mem`: host memory at that moment).
-    pub fn link(&mut self, t: Ps, to_dev: bool, b: &[u8], mem: &Mem) {
+    pub fn link(&mut self, t: Ps, to_dev: bool, b: &[u8], mem: &Mem, hci: &Hci) {
         let Some(u) = Upiu::parse(b) else { return };
+        if to_dev {
+            self.mq_tx(t, &u, hci);
+        }
         if !to_dev {
             match u.code() {
                 tc::NOP_IN | tc::RESPONSE | tc::QUERY_RESP | tc::REJECT => {
@@ -334,7 +350,11 @@ impl HciChk {
         let timer = self.ah8_timer();
         for &e in &hci.ah8_enters[self.ah_seen.min(hci.ah8_enters.len())..] {
             match timer {
-                Some(d) if e >= self.ah_last + d => {}
+                Some(d) if e >= self.ah_last + d => {
+                    if e > self.ah_last + d + lim("ah8_late", AH8_LATE_PS as i64) as Ps {
+                        self.rep.flag(e, Rule::Ah8Late, format!("auto-hibernate entered {} ps after the idle timer ran out", e - self.ah_last - d));
+                    }
+                }
                 _ => self.rep.flag(e, Rule::Ah8Enter, format!("auto-hibernate entered {} ps after the idle period started, timer {timer:?}", e as i64 - self.ah_last as i64)),
             }
         }
@@ -345,6 +365,14 @@ impl HciChk {
                 self.rep.flag(t, Rule::Ah8Late, format!("idle for {} ps, timer {d} ps, the link is still up", t - self.ah_last));
             }
         }
+        for &e in &hci.ah8_exits[self.ah_seen_x.min(hci.ah8_exits.len())..] {
+            if let Some(w) = self.ah_wake_t.take() {
+                if e > w + lim("ah8_wake", AH8_WAKE_PS as i64) as Ps {
+                    self.rep.flag(t, Rule::Ah8Exit, format!("the link came up {} ps after a request", e - w));
+                }
+            }
+        }
+        self.ah_seen_x = hci.ah8_exits.len();
         if let Some(w) = self.ah_wake {
             if !hci.ah8_in {
                 self.ah_wake = None;
@@ -358,6 +386,7 @@ impl HciChk {
     /// Called after every controller step with the state at time `t`.
     pub fn sync(&mut self, t: Ps, hci: &Hci, mem: &Mem) {
         self.ah8_check(t, hci);
+        self.mq_sync(t, hci, mem);
         // HCE (X1)
         if let Some(w) = self.hce_w_at {
             if hci.hce {

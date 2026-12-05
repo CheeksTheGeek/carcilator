@@ -15,8 +15,8 @@ module tb;
   // the switch's build-time configuration (bit i of a mask: Downstream Port i): the ACS Enhanced Capability, the DSP / USP Memory Target Access Control fields, a 64 KB BAR 0, and the
   // number of Functions of the Upstream Port's device (1: single function, no ACS capability; > 1: Multi-Function Device)
   parameter integer ENH     = 3;
-  parameter integer MTA_DSP = 3;
-  parameter integer MTA_USP = 3;
+  parameter integer MTA_DSP = 1;
+  parameter integer MTA_USP = 1;
   parameter integer DSPBAR  = 3;
   parameter integer NFN     = 3;
   logic clk = 1'b0;

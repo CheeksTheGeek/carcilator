@@ -21,7 +21,7 @@ def decl(d, w, n):
     return f'{d} [{w - 1}:0] {n}' if w > 1 else f'{d} {n}'
 
 
-SW_PARAMS = {'WATCH': 1500000, 'SETTLE': 4000, 'ENH': 3, 'MTA_DSP': 3, 'MTA_USP': 3, 'DSPBAR': 3, 'NFN': 3}
+SW_PARAMS = {'WATCH': 1500000, 'SETTLE': 4000, 'ENH': 3, 'MTA_DSP': 1, 'MTA_USP': 1, 'DSPBAR': 3, 'NFN': 3}
 
 
 def emit_switch():

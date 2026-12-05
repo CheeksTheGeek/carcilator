@@ -13,15 +13,35 @@
 //!     Bus Master Enable), every outcome checked against the specification's table by the program (delivered to the peer, redirected to the host, Completer Abort / UR
 //!     Completion, dropped), the violation status read back through Secondary Status,
 //!   * a 64-bit prefetchable window above 4 GB (the device's BAR 0 moved into it, an access at both ends, probes just outside), a prefetchable window below 4 GB with an
-//!     address that aliases it above 4 GB, 32-bit and 16-bit I/O windows with probes at their edges, the window registers read back.
+//!     address that aliases it above 4 GB, 32-bit and 16-bit I/O windows with probes at their edges, the window registers read back,
+//!   * the phases of round 6 (always on; each leaves the switch as it found it, apart from the Downstream Ports' BAR 0 and the alternate windows): (a) the alternate ranges of the CXL
+//!     DVSEC for Ports at 200h of the Upstream Port and both Downstream Ports (nothing decoded while Alt Memory and ID Space Enable = 0, then the Alternate Memory / Prefetchable
+//!     windows regardless of Memory Space Enable, the Type 1 forwarding of the Alternate Bus range counted by the devices, Alt BME for a requester inside the range), (b) ISA Enable,
+//!     VGA Enable and VGA 16-bit Decode of the Bridge Control register (host I/O and memory reads, requests of a device at the secondary side), (c) the ACS Enhanced Capability
+//!     (BAR 0 of the Downstream Ports served by the switch, I/O Request Blocking, DSP / USP Memory Target Access, Unclaimed Request Redirect), (d) Upstream Messages (Source
+//!     Validation covers them, Bus Master Enable does not stop them), (e) the AER logging of the ACS Violations of Downstream Port 0 read back (status, mask, severity, First Error
+//!     Pointer, Header Log, write-1-to-clear), (f) a request of a device for BAR 0 of the Upstream Port (served: the data comes back on its link, a posted write lands in the
+//!     registers), an unsolicited Completion forwarded Upstream by Upstream Forwarding, the 64-bit-format read below 4 GB and the other cases the specification leaves undefined,
+//!     (g) the Upstream Port's device: NFN = 3 Functions (build parameter `NFN`) with the ACS capability of a Multi-Function Device read / written through Type 0 requests with the
+//!     Function Number, Function-originated Requests and Completions injected into the switch node (`Step::Mfd`) and judged by `cxl::mfd`; NFN = 1 (config `sw1`): a Null Extended
+//!     Capability at 100h and no ACS registers.
+//!
+//! Time: every event the checkers see (`SwCfgEv`, `SwEv`, `MfdEv`, the link monitors' `t`) is stamped with `io.time()` (ps) of the evaluation in progress; the clock of `tb_sw.sv` has its
+//! posedges at 500 + k * 1000 ps, so a stamp is 500 mod 1000 (`run_all.sh` checks every violation line of a FAIL run). The only remaining `cycles * 1000` is `now` of the HDM register
+//! blocks (commit delays / timers of `CompRegs`: a model-internal clock, not an observation), the cycle counters of the program (`cycles`, pauses, waits) and the watchdog.
 //!
 //! Every switch decision is also sent as a query to the SystemVerilog switch decode reference `cxl_swdec.sv` (ports q_*, reply r_*): by default the Rust model decides and the
 //! reply is compared with what the checker prescribes (a difference is reported as `REF-DIV`, not as a rule); with `+CXL_SW_DUT=1` the SystemVerilog decode IS the switch
 //! (its registers, its decisions; the Rust model is not consulted) and the checker judges it.
 //!
 //! Plusarg `+CXL_SW_FAULT=<names>` arms faults of the Rust model: `wrong_way` (CXL-SW1), `tag_changed` (SW2), `forward_miss` (SW3), `cfg_out_of_range` (SW4), `mem_wrong_port`
-//! (SW5), `mem_forward_miss` (SW6), and the field names of `SwCfgFaults` / `AcsFaults` (SW7 .. SW12, AC1 .. AC9). `+SEED=n` moves the windows, the I/O windows, requester IDs,
-//! data and the order of the ACS phases. Output lines as `CxlHost`.
+//! (SW5), `mem_forward_miss` (SW6), and the field names of `SwCfgFaults` / `AcsFaults` (SW7 .. SW18, AC1 .. AC14, AC18 .. AC21); the faults of the Multi-Function Device model
+//! `MfdFaults` are named `mfd_<field>` (CXL-AC15 .. AC17, AC9). `+SEED=n` moves the windows, the I/O windows, the alternate ranges, the Downstream Ports' BARs, the Functions' BARs,
+//! requester IDs, data and the order of the ACS phases. Output lines as `CxlHost`; the PASS line prints each feature counter as `name=done/planned`.
+//!
+//! No verdict (the specification leaves the handling undefined; the checkers give none, the SV reference answers class 254, the program completes without asserting what the
+//! switch did and counts them in `undef`): a memory read of the host with the 64-bit header format at an address below 4 GB (2.2.4.1), a VGA address received at the secondary side
+//! of a port with VGA Enable, a request or Completion that targets the ingress port's own egress without Upstream Forwarding, a Function's request for its own BAR.
 
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use cxl::cfg::*;
@@ -50,6 +70,9 @@ const USP_BAR: u64 = 0xA020_0000;
 const DMA_TAG: u16 = 0x2000;
 /// The Message Code of the Upstream Messages the devices send (Vendor_Defined Type 0, routed to the Root Complex).
 const MSG_CODE: u8 = 0x7E;
+/// A wait longer than the settle time (4000 clocks) of a run that found a violation: a defect whose first finding is followed by findings of other rules (the state it left behind)
+/// is reported with its own rule only, because the run ends before the later phase starts.
+const GAP: u64 = 4500;
 
 fn line(addr: u64, salt: u8) -> [u8; 64] {
     let mut d = [0u8; 64];
@@ -401,6 +424,7 @@ struct Dma {
 }
 
 impl Dma {
+    #[allow(clippy::too_many_arguments)]
     fn new(src: usize, kind: Dk, addr: u64, at: u8, rid: u16, req: Rq, cpl: Cp, cls: Cls) -> Dma {
         Dma { src, kind, addr, at, rid, req, cpl, cls, data: None, want: None, ctr: Ctr::None }
     }
@@ -737,8 +761,8 @@ impl Foreign for CxlSwitch {
         let mut cfgchk = SwCfgChecker::new(2);
         cfgchk.port_mut(Some(1)).io32 = false;
         // the build-time configuration: the ACS Enhanced Capability, the Memory Target Access fields, BAR 0 of the Downstream Ports, the Functions of the Upstream Port's device
-        let prm = |n: &str, d: i64| init.param_int(n).map_or(d, |v| v as i64);
-        let (enh, mta_dsp, mta_usp, dspbar, nfn) = (prm("ENH", 3), prm("MTA_DSP", 3), prm("MTA_USP", 3), prm("DSPBAR", 3), prm("NFN", 3) as usize);
+        let prm = |n: &str, d: i64| init.param_int(n).unwrap_or(d);
+        let (enh, mta_dsp, mta_usp, dspbar, nfn) = (prm("ENH", 3), prm("MTA_DSP", 1), prm("MTA_USP", 1), prm("DSPBAR", 3), prm("NFN", 3) as usize);
         for i in 0..2 {
             let bit = |m: i64| m >> i & 1 != 0;
             if bit(enh) {
@@ -807,7 +831,8 @@ impl Foreign for CxlSwitch {
         // a request to bus 5: in no range, the switch must not forward it (Unsupported Request); a memory read in no window likewise
         q.push_back(Op::Rd(true, 5, 0, 0x00, None));
         q.push_back(Op::MUr(0xB000_0000));
-        let steps = program(&plan, nfn, enh & 3 == 3);
+        let acs_cfg: [(bool, bool, bool); 2] = std::array::from_fn(|i| (enh >> i & 1 != 0, mta_dsp >> i & 1 != 0, mta_usp >> i & 1 != 0));
+        let steps = program(&plan, nfn, acs_cfg);
         let n_steps = steps.len();
         let mut plan_ctr = [0u32; NCTR];
         // the requests each device must have seen: the host's forwarded I/O reads of the old program (2 each), the device-originated I/O requests routed to a peer, the host
@@ -975,7 +1000,8 @@ impl Foreign for CxlSwitch {
 }
 
 /// The ACS phases, the 64-bit prefetchable window, the I/O windows and the register read-backs, as a program of steps.
-fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
+#[allow(clippy::needless_range_loop)]
+fn program(p: &Plan, nfn: usize, acs_cfg: [(bool, bool, bool); 2]) -> VecDeque<Step> {
     let mut v: Vec<Vec<Step>> = vec![];
     let ctl = |port: u8, c: u16| Step::Cfg(Op::Wr(true, 1, port, acs::OFF + 4, (c as u32) << 16));
     let ecv = |port: u8, e: u32| Step::Cfg(Op::Wr(true, 1, port, acs::OFF + 8, e));
@@ -987,8 +1013,24 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     let r0 = dev_id(0);
     // the ACS Capability register of a Downstream Port, and the Control bits that are read-write (with the Enhanced Capability: I/O Request Blocking, Unclaimed Request Redirect and
     // the Memory Target Access fields, here set to 01b / 10b)
-    let cap = 0x087Fu32 | if enh { 0x80 } else { 0 };
-    let ctl_all: u16 = if enh { 0x7F | 0x80 | 0x1000 | 0x100 | 0x800 } else { 0x7F };
+    // (Capability register, read-write Control bits) of Downstream Port `i`: controls 0 .. 6; with the Enhanced Capability I/O Request Blocking, Unclaimed Request Redirect and the
+    // Memory Target Access fields that exist; the other bits are reserved
+    let acs_rw = |i: usize| -> (u32, u16) {
+        let (e, md, mu) = acs_cfg[i];
+        (0x087F | if e { 0x80 } else { 0 }, 0x7F | if e { 0x1080 | if md { 0x300 } else { 0 } | if mu { 0xC00 } else { 0 } } else { 0 })
+    };
+    // read the Capability, write every Control bit but the reserved 11b encodings of the fields that exist (the bits of the fields that do not exist and 15:13 included), read back
+    let acs_probe = |i: usize| -> Vec<Step> {
+        let (cap, rw) = acs_rw(i);
+        let (_, md, mu) = acs_cfg[i];
+        let w = rw & !0x600 | 0xE000 | if md { 0 } else { 0x300 } | if mu { 0 } else { 0xC00 };
+        vec![
+            Step::Cfg(Op::Rd(true, 1, i as u8, acs::OFF + 4, Some(cap))),
+            Step::Cfg(Op::Wr(true, 1, i as u8, acs::OFF + 4, (w as u32) << 16)),
+            Step::Cfg(Op::Rd(true, 1, i as u8, acs::OFF + 4, Some(cap | ((rw & !0x600) as u32) << 16))),
+            ctl(i as u8, 0),
+        ]
+    };
     let sta_read = |sta: bool| Step::Cfg(Op::Rd(true, 1, 0, 0x1C, Some(reg1c(true, 0, 0, sta))));
     let sta_clear = Step::Cfg(Op::Wr(true, 1, 0, 0x1C, 1 << 27));
     let ph = |steps: Vec<Step>| -> Vec<Step> {
@@ -1075,15 +1117,10 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
         vec![Step::Ro(false), ctl(1, 0)],
     ].concat()));
     // the ACS Extended Capability registers
-    v.push(vec![
-        ctl(0, 0),
-        ecv(0, 0),
-        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF, Some(0x0001_000D | (acs::NEXT_DSP as u32) << 20))),
-        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 4, Some(cap))),
-        // every control bit but the reserved Memory Target Access encodings (11b) and the bits above the implemented ones
-        Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 4, ((ctl_all | 0xE000) as u32) << 16)),
-        Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 4, Some(cap | (ctl_all as u32) << 16))),
-        ctl(0, 0),
+    let mut regs = vec![ctl(0, 0), ecv(0, 0), Step::Cfg(Op::Rd(true, 1, 0, acs::OFF, Some(0x0001_000D | (acs::NEXT_DSP as u32) << 20)))];
+    regs.extend(acs_probe(0));
+    regs.extend(acs_probe(1));
+    regs.extend([
         Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 8, 0xFFFF_FFFF)),
         Step::Cfg(Op::Rd(true, 1, 0, acs::OFF + 8, Some(0xFD))),
         Step::Cfg(Op::Wr(true, 1, 1, acs::OFF + 8, 0xFFFF_FFFF)),
@@ -1091,6 +1128,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
         ecv(0, 0),
         ecv(1, 0),
     ]);
+    v.push(regs);
     // order of the ACS phases: the seed rotates them (each programs its own controls)
     let n = v.len();
     let mut out: VecDeque<Step> = VecDeque::new();
@@ -1159,6 +1197,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     out.push_back(Step::Cfg(Op::IoRd(io0 + 4)));
     out.push_back(Step::Cfg(Op::Wr(true, 1, 0, 0x04, 7)));
     // a peer-to-peer I/O request (device 0 to port 1's window) is routed directly, or redirected
+    out.push_back(Step::Wait(GAP));
     out.push_back(Step::Dma(Dma::new(0, Dk::Io, io1 as u64 + 8, 0, r0, Rq::Dev(1), Cp::At(0, 1), Cls::Direct)));
     out.push_back(Step::Wait(500));
     out.push_back(Step::Cfg(Op::Wr(true, 1, 0, acs::OFF + 4, (acs::RR as u32) << 16)));
@@ -1205,7 +1244,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     let anp = [(np, np + 0x2F_FFFF), (np, np + 0xF_FFFF), (np + 0x10_0000, np + 0x1F_FFFF)];
     let apf = [(pfw, pfw + 0x2F_FFFF), (pfw, pfw + 0xF_FFFF), (pfw + 0x10_0000, pfw + 0x1F_FFFF)];
     let busreg = |k: usize, ctl: u16| ctl as u32 | (abus[k].0 as u32) << 16 | (abus[k].1 as u32) << 24;
-    let mut v: Vec<Step> = vec![];
+    let mut v: Vec<Step> = vec![Step::Wait(GAP)];
     for k in 0..3 {
         // the low nibble of the Alternate Memory Base is reserved: write it set, read it back clear
         v.push(w(ports[k], 0x20C, busreg(k, 0), Ctr::None));
@@ -1238,6 +1277,9 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     }
     for k in 0..3 {
         v.push(r(ports[k], 0x20C, busreg(k, EXT_ALT_EN), Ctr::AltReg));
+    }
+    v.push(Step::Wait(GAP));
+    for k in 0..3 {
         v.push(w(ports[k], 0x04, 5, Ctr::None));
     }
     v.push(xm(np + 0x100, Want::Fwd(0), Ctr::AltMem));
@@ -1264,6 +1306,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, rid_in, Rq::Nowhere, Cp::Nowhere, Cls::Ur).ctr(Ctr::AltBme)));
     v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, rid_in, Rq::Nowhere, Cp::At(0, 1), Cls::Ur).ctr(Ctr::AltBme)));
     v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::AltBme)));
+    v.push(Step::Wait(GAP));
     // Alt BME set and Bus Master Enable clear: the requester inside the range is forwarded, the other one rejected
     v.push(w(Some(0), 0x20C, busreg(1, EXT_ALT_EN | EXT_ALT_BME), Ctr::AltReg));
     v.push(w(Some(0), 0x04, 3, Ctr::None));
@@ -1282,22 +1325,25 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
 
     // ---- (b) Bridge Control: ISA Enable, VGA Enable, VGA 16-bit Decode
     let (isa_a, plain) = (io1 + 0x104, io1 + 4);
-    let mut v: Vec<Step> = vec![];
+    let mut v: Vec<Step> = vec![Step::Wait(GAP)];
     // the register: bits 0 .. 4 read-write
     v.push(w(Some(0), 0x3C, 0xFFFF_0000, Ctr::None));
     v.push(r(Some(0), 0x3C, 0x001F_0000, Ctr::BrCtl));
-    for k in ports {
+    for k in [None, Some(0)] {
         v.push(w(k, 0x3C, reg_ctl(4), Ctr::None));
         v.push(r(k, 0x3C, reg_ctl(4), Ctr::BrCtl));
     }
+    v.push(w(Some(1), 0x3C, 0, Ctr::None));
     // ISA Enable: the last 768 bytes of each 1 KB block of the first 64 KB are not forwarded downstream (the first 256 are), and forwarded Upstream from the secondary side
     v.push(xi(isa_a, Want::Ur, Ctr::Isa));
     v.push(xi(isa_a + 0x2F8, Want::Ur, Ctr::Isa));
     v.push(xi(plain, Want::Fwd(1), Ctr::Isa));
     v.push(xi(io1 + 0x400, Want::Fwd(1), Ctr::Isa));
+    v.push(Step::Wait(GAP));
     v.extend(dma(Dma::new(0, Dk::Io, isa_a as u64, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Isa)));
     v.extend(dma(Dma::new(0, Dk::Io, plain as u64, 0, r0, Rq::Dev(1), Cp::At(0, 1), Cls::Direct).ctr(Ctr::Isa)));
-    for k in ports {
+    v.push(Step::Wait(GAP));
+    for k in [None, Some(0)] {
         v.push(w(k, 0x3C, 0, Ctr::None));
     }
     v.push(xi(isa_a, Want::Fwd(1), Ctr::Isa));
@@ -1317,6 +1363,14 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     v.push(xi(0x3BC, Want::Ur, Ctr::Vga));
     v.push(xi(0x3AF, Want::Ur, Ctr::Vga));
     v.push(xi(0x3E0, Want::Ur, Ctr::Vga));
+    // the forwarding is qualified by Memory Space Enable (memory) and I/O Space Enable (I/O) of the ports
+    v.push(Step::Wait(GAP));
+    v.push(w(Some(0), 0x04, 5, Ctr::None));
+    v.push(xm(0xA_0040, Want::Ur, Ctr::Vga));
+    v.push(w(Some(0), 0x04, 6, Ctr::None));
+    v.push(xi(0x3B4, Want::Ur, Ctr::Vga));
+    v.push(w(Some(0), 0x04, 7, Ctr::None));
+    v.push(xm(0xA_0040, Want::Fwd(0), Ctr::Vga));
     // a VGA address received at the secondary side of the port: the handling is undefined (no verdict)
     v.extend(dma(Dma::new(0, Dk::Rd, 0xA_0040, 0, r0, Rq::Any, Cp::Any, Cls::Undef).ctr(Ctr::Undef)));
     // VGA 16-bit Decode: Address[15:10] must be 0
@@ -1341,7 +1395,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     let hdm1 = USP_BAR + HDM_BASE as u64 + 0x30;
     let usp_d0 = (HPA0 as u32, USP_BAR + HDM_BASE as u64 + 0x10);
     let wv = (p.data | 0x1000_0000) & 0xF000_0000;
-    let mut v: Vec<Step> = vec![];
+    let mut v: Vec<Step> = vec![Step::Wait(GAP)];
     for (i, dbar) in [d0, d1].into_iter().enumerate() {
         v.push(w(Some(i), 0x10, 0xFFFF_FFFF, Ctr::None));
         v.push(r(Some(i), 0x10, 0xFFFF_0000, Ctr::DspBar));
@@ -1394,7 +1448,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     out.extend(v);
 
     // ---- (d) Messages: Source Validation covers an Upstream Message, Bus Master Enable does not stop one
-    let mut v: Vec<Step> = vec![];
+    let mut v: Vec<Step> = vec![Step::Wait(GAP)];
     v.extend(dma(Dma::new(0, Dk::Msg, 0, 0, r0, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Msg)));
     v.extend(dma(Dma::new(0, Dk::Msg, 0, 0, p.spoof, Rq::Host, Cp::Nowhere, Cls::Direct).ctr(Ctr::Msg)));
     v.push(ctl(0, acs::SV));
@@ -1415,31 +1469,37 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
         [(if posted { 0x4000_0001 } else { 0x0000_0001 }), (p.spoof as u32) << 16 | ((tag as u8) as u32) << 8 | 0xF, p.dst as u32 & !3, 0]
     };
     let (ue, ce) = (1u32 << 21, 1u32 << 13);
-    let mut v: Vec<Step> = vec![ctl(0, acs::SV)];
+    let mut v: Vec<Step> = vec![Step::Wait(GAP), ctl(0, acs::SV)];
     // a clean start: status cleared (write 1), masks / severity as reset
     v.extend([w(Some(0), A + 4, ue, Ctr::None), w(Some(0), A + 0x10, ce, Ctr::None), w(Some(0), A + 8, 0, Ctr::None), w(Some(0), A + 0xC, 0, Ctr::None), w(Some(0), A + 0x14, ce, Ctr::None)]);
     v.extend([aer(0, 0x2002_0001), aer(4, 0), aer(8, 0), aer(0xC, 0), aer(0x10, 0), aer(0x14, ce)]);
+    v.push(Step::Wait(GAP));
     let tg = |v: &Vec<Step>, o: &VecDeque<Step>| DMA_TAG + nd(o, v);
     // a Non-Posted violation: Advisory Non-Fatal Error Status is set and, the mask being set, nothing more
     v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, p.spoof, Rq::Nowhere, Cp::At(0, 4), Cls::Violation)));
     v.extend([aer(0x10, ce), aer(4, 0)]);
+    v.push(Step::Wait(GAP));
     // unmasked: it is logged (UES, First Error Pointer, Header Log)
     v.extend([w(Some(0), A + 0x10, ce, Ctr::None), w(Some(0), A + 0x14, 0, Ctr::None)]);
     let t2 = tg(&v, &out);
     v.extend(dma(Dma::new(0, Dk::Rd, nobody, 0, p.spoof, Rq::Nowhere, Cp::At(0, 4), Cls::Violation)));
     let h2 = hdr_rd(t2, false);
     v.extend([aer(0x10, ce), aer(4, ue), aer(0x18, 21), aer(0x1C, h2[0]), aer(0x20, h2[1]), aer(0x24, h2[2]), aer(0x28, h2[3])]);
+    v.push(Step::Wait(GAP));
     // a second one while the First Error Pointer is valid: the first header stays
     v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, p.spoof, Rq::Nowhere, Cp::Nowhere, Cls::Violation)));
     v.extend([aer(4, ue), aer(0x20, h2[1]), aer(0x1C, h2[0])]);
+    v.push(Step::Wait(GAP));
     // write 1 clears the status (RW1CS); the next violation is logged
     v.extend([w(Some(0), A + 4, ue, Ctr::None), aer(4, 0), w(Some(0), A + 0x10, ce, Ctr::None), aer(0x10, 0)]);
     let t4 = tg(&v, &out);
     v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, p.spoof, Rq::Nowhere, Cp::Nowhere, Cls::Violation)));
     let h4 = hdr_rd(t4, true);
     v.extend([aer(4, ue), aer(0x10, 0), aer(0x18, 21), aer(0x1C, h4[0]), aer(0x20, h4[1]), aer(0x24, h4[2]), aer(0x28, h4[3])]);
+    v.push(Step::Wait(GAP));
     // masked: the status bit is set, the header is not recorded
     v.extend([w(Some(0), A + 4, ue, Ctr::None), w(Some(0), A + 8, 0xFFFF_FFFF, Ctr::None), aer(8, ue)]);
+    v.push(Step::Wait(GAP));
     v.extend(dma(Dma::new(0, Dk::Wr, nobody, 0, p.spoof, Rq::Nowhere, Cp::Nowhere, Cls::Violation)));
     v.extend([aer(4, ue), aer(0x20, h4[1])]);
     // severity: only the ACS Violation bit exists
@@ -1449,7 +1509,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     out.extend(v);
 
     // ---- (f) what the unit tests showed only on the model: Upstream Forwarding of a Completion, a 64-bit-format read below 4 GB and the other cases without a verdict
-    let mut v: Vec<Step> = vec![ctl(0, acs::UF)];
+    let mut v: Vec<Step> = vec![Step::Wait(GAP), ctl(0, acs::UF)];
     // an unsolicited Completion for a Requester on the port's own bus range reaches the host with Upstream Forwarding
     v.extend(dma(Dma::new(0, Dk::Cpl, 0, 0, r0, Rq::Nowhere, Cp::Host, Cls::Redirect).ctr(Ctr::UfCpl)));
     v.push(ctl(0, 0));
@@ -1462,7 +1522,7 @@ fn program(p: &Plan, nfn: usize, enh: bool) -> VecDeque<Step> {
     out.extend(v);
 
     // ---- (g) the Upstream Port's device: a single function has no ACS capability (a Null Extended Capability heads its list), a Multi-Function Device has the Functions' ACS
-    let mut v: Vec<Step> = vec![];
+    let mut v: Vec<Step> = vec![Step::Wait(GAP)];
     if nfn == 1 {
         v.push(Step::Cfg(Op::Rc(false, 0, 0, 0, acs::OFF, Some(0x2000_0000), Ctr::NullCap)));
         v.push(Step::Cfg(Op::Wc(false, 0, 0, 0, acs::OFF + 4, 0xFFFF_FFFF, Ctr::NullCap)));
@@ -1724,7 +1784,7 @@ impl CxlSwitch {
         // what the checker prescribes for it (before any of its events is fed)
         let (exp, exp_data) = self.prescribe(&p);
         let mask = match p {
-            Pend::Cfg { off: 0x1C, .. } => !(1u32 << 27),
+            Pend::Cfg { off: 0x1C, .. } | Pend::Cfg { off: 0x04, .. } => !(1u32 << 27),
             _ => u32::MAX,
         };
         self.to_ref.push_back(q);
@@ -1753,10 +1813,10 @@ impl CxlSwitch {
             Pend::Cfg { type1, bus, dev, func, write, off, .. } => {
                 let mut exp = self.cfgchk.want_code(&SwCfgEv::Req { type1: *type1, bus: *bus, dev: *dev, did: CfgRoute::Ur });
                 // the Function Number of a Type 0 request to the Upstream Port's device: Functions that exist answer, the others reject
-                if let Exp::Code(c) = exp {
-                    if c as u8 == 1 {
-                        exp = if (*func as usize) < self.nfn { Exp::Code(c | (*func as u32) << 8) } else { Exp::Code(0xFF << 16) };
-                    }
+                if let Exp::Code(c) = exp
+                    && c as u8 == 1
+                {
+                    exp = if (*func as usize) < self.nfn { Exp::Code(c | (*func as u32) << 8) } else { Exp::Code(0xFF << 16) };
                 }
                 let data = match exp {
                     Exp::Code(c) if !*write && matches!(c as u8, 1 | 5) => {

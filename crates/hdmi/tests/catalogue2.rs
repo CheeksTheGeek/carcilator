@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! The rule catalogue gate of the HDMI 2.0 / 2.1 rules: `docs/ref/hdmi/rules2.md` lists exactly the rules of the enums in `sets()` (ID, name, since, source, text, version history).
+//! Rule IDs are `HDMI2-*` (2.0) and `HDMI21-*` (2.1); `hdmi::rev::since` derives the revision from the prefix and `hdmi::rev::vers` gives the per-revision history.
+//! `HDMI_WRITE_CATALOGUE=1 cargo test -p hdmi --test catalogue2` regenerates the file from the enums (review the diff). Add a slice's enum with ONE line in `sets()`.
+
+use hdmi::rev;
+
+struct Row {
+    id: &'static str,
+    name: String,
+    cite: &'static str,
+    text: &'static str,
+}
+
+#[allow(unused_macros)]
+macro_rules! rows {
+    ($t:ty) => {
+        <$t>::ALL.iter().map(|r| Row { id: r.id(), name: format!("{r:?}"), cite: r.cite(), text: r.text() }).collect::<Vec<Row>>()
+    };
+}
+
+fn sets() -> Vec<(&'static str, &'static str, Vec<Row>)> {
+    vec![
+        // (title, intro, rows!(Enum)),   one line per slice enum
+    ]
+}
+
+fn render() -> String {
+    let mut s = String::from(
+        "<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->\n# HDMI 2.0 / 2.1 rule catalogue\n\nGenerated from the rule enums by `tests/catalogue2.rs` (`HDMI_WRITE_CATALOGUE=1`); the test fails if this file and the enums disagree.\n`ID` is stable; `Since` is the specification revision that introduced the rule (`HDMI2-*`: 2.0, `HDMI21-*`: 2.1); `Source` is a section of the HDMI Specification Version 2.1 (which contains the 2.0 text; the 2.0 document is cited as `H20`) or `defined here`; `History` is how the rule's text or limit differs between revisions (`all`: identical).\n",
+    );
+    for (p, intro, rows) in sets() {
+        s.push_str(&format!("\n## {p}\n\n{intro}\n\n| ID | Name | Since | Source | Rule | History |\n|----|------|-------|--------|------|---------|\n"));
+        for r in rows {
+            s.push_str(&format!("| {} | {} | {} | {} | {} | {} |\n", r.id, r.name, rev::since(r.id).name(), r.cite, r.text, rev::vers(r.id)));
+        }
+    }
+    s
+}
+
+#[test]
+fn catalogue_matches_the_rule_enums() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/hdmi/rules2.md");
+    let want = render();
+    if std::env::var_os("HDMI_WRITE_CATALOGUE").is_some() {
+        std::fs::write(path, &want).expect("write docs/ref/hdmi/rules2.md");
+    }
+    let have = std::fs::read_to_string(path).expect("docs/ref/hdmi/rules2.md (run with HDMI_WRITE_CATALOGUE=1)");
+    assert_eq!(have, want, "docs/ref/hdmi/rules2.md is out of date with the rule enums");
+    let mut ids: Vec<&str> = Vec::new();
+    for (_, _, rows) in sets() {
+        for r in &rows {
+            assert!(!r.cite.is_empty() && !r.text.is_empty());
+            assert!(r.id.starts_with("HDMI2-") || r.id.starts_with("HDMI21-"), "{}: not a 2.x id", r.id);
+            ids.push(r.id);
+        }
+    }
+    let n = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), n, "duplicate rule ids");
+    println!("catalogue2: {n} rules");
+}
+
+#[test]
+fn every_citation_is_a_section_or_defined_here() {
+    for (_, _, rows) in sets() {
+        for r in rows {
+            let ok = r.cite.contains("defined here") || r.cite.chars().any(|c| c.is_ascii_digit()) || r.cite.contains("Appendix");
+            assert!(ok, "{}: {}", r.id, r.cite);
+        }
+    }
+}

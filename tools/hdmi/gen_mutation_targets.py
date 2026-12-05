@@ -17,12 +17,13 @@ OUT = ROOT / 'tools/hdmi/mutation-targets.txt'
 
 def targets():
     lims = set()
-    for f in sorted(SRC.glob('*.rs')):
+    for f in sorted(SRC.rglob('*.rs')):
         if f.name == 'mutation.rs':
             continue
         text = f.read_text()
         for m in re.finditer(r'\blim\(\s*"([A-Za-z0-9_.]+)"', text):
-            lims.add(m.group(1))
+            if not m.group(1).startswith(('V20.', 'V21.')):  # V20.* / V21.* limits belong to tools/hdmi2
+                lims.add(m.group(1))
         for m in re.finditer(r'\.within\([^,]+,\s*"([A-Z0-9]+)"', text):
             lims.add(m.group(1) + '.min')
             lims.add(m.group(1) + '.max')

@@ -31,8 +31,8 @@ tCLS:max:*	NA (the tables give no max for this limit)
 tCR:min:-1	KILLED
 tCR:min:1	KILLED
 tCR:max:*	NA (the tables give no max for this limit)
-tCR2:min:-1	SURVIVED
-tCR2:min:1	SURVIVED
+tCR2:min:-1	KILLED
+tCR2:min:1	KILLED
 tCR2:max:*	NA (the tables give no max for this limit)
 tCR2 (Read ID):min:-1	KILLED
 tCR2 (Read ID):min:1	KILLED
@@ -70,7 +70,7 @@ tRHW:max:*	NA (the tables give no max for this limit)
 tRHZ:min:*	NA (the tables give no min for this limit)
 tRHZ:max:-1	KILLED
 tRHZ:max:1	KILLED
-tRLOH:min:-1	SURVIVED
+tRLOH:min:-1	KILLED
 tRLOH:min:1	KILLED
 tRLOH:max:*	NA (the tables give no max for this limit)
 tRP:min:-1	KILLED
@@ -99,9 +99,9 @@ tWP:max:*	NA (the tables give no max for this limit)
 tWW:min:-1	KILLED
 tWW:min:1	KILLED
 tWW:max:*	NA (the tables give no max for this limit)
-tCCS:min:-1	SURVIVED
+tCCS:min:-1	KILLED
 tRST:max:-1	KILLED
-tCCS:min:1	SURVIVED
+tCCS:min:1	KILLED
 tRST:max:1	KILLED
 off:ONFI-C1:0	KILLED
 off:ONFI-C10:0	KILLED

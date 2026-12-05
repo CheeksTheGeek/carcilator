@@ -351,3 +351,32 @@ fn sdr_every_rule_every_mode_ps_exact() {
     assert!(n > 150, "ran {n} (rule, mode) cases");
     eprintln!("sdr rule cases: {n}");
 }
+
+/// Rules tested elsewhere (tests/sdr_extra.rs: levels and four-state conditions) and rules of the interfaces that are not through
+/// the bar (docs/ref/onfi/wip/STATE.md): everything else must have a `Case` above.
+const IN_EXTRA: &[Rule] = &[Rule::CtlX, Rule::DqX, Rule::Bus];
+const NOT_THROUGH_THE_BAR: &[Rule] = &[
+    Rule::Tdsc,
+    Rule::Tdqsh,
+    Rule::Tdqsl,
+    Rule::TdsDq,
+    Rule::TdhDq,
+    Rule::Twpre,
+    Rule::Twpst,
+    Rule::Twpsth,
+    Rule::Tdbs,
+    Rule::Tdqsd,
+    Rule::Tdqsre,
+];
+
+#[test]
+fn every_rule_has_a_case() {
+    let covered: Vec<Rule> = cases().iter().map(|c| c.rule).collect();
+    for r in Rule::ALL {
+        let ok = covered.contains(r) || IN_EXTRA.contains(r) || NOT_THROUGH_THE_BAR.contains(r);
+        assert!(ok, "rule {} ({:?}) has no negative / at-limit / ps-exact case", r.id(), r);
+    }
+    for r in NOT_THROUGH_THE_BAR {
+        assert!(Rule::ALL.contains(r));
+    }
+}

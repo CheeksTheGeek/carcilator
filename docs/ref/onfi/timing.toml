@@ -3838,7 +3838,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 0
-name = "tJITper (DQS)"
+name = "tJITper(DQS)"
 min = "-2.4"
 max = "2.4"
 unit = "ns"
@@ -3846,7 +3846,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 1
-name = "tJITper (DQS)"
+name = "tJITper(DQS)"
 min = "-2.0"
 max = "2.0"
 unit = "ns"
@@ -3854,7 +3854,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 2
-name = "tJITper (DQS)"
+name = "tJITper(DQS)"
 min = "-1.2"
 max = "1.2"
 unit = "ns"
@@ -3862,7 +3862,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 3
-name = "tJITper (DQS)"
+name = "tJITper(DQS)"
 min = "-1.0"
 max = "1.0"
 unit = "ns"
@@ -3870,7 +3870,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 0
-name = "tJITper (RE_n)"
+name = "tJITper(RE_n)"
 min = "-1.8"
 max = "1.8"
 unit = "ns"
@@ -3878,7 +3878,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 1
-name = "tJITper (RE_n)"
+name = "tJITper(RE_n)"
 min = "-1.5"
 max = "1.5"
 unit = "ns"
@@ -3886,7 +3886,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 2
-name = "tJITper (RE_n)"
+name = "tJITper(RE_n)"
 min = "-0.9"
 max = "0.9"
 unit = "ns"
@@ -3894,7 +3894,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 3
-name = "tJITper (RE_n)"
+name = "tJITper(RE_n)"
 min = "-0.75"
 max = "0.75"
 unit = "ns"
@@ -3902,7 +3902,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 0
-name = "tJITcc (DQS)"
+name = "tJITcc(DQS)"
 min = "—"
 max = "4.8"
 unit = "ns"
@@ -3910,7 +3910,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 1
-name = "tJITcc (DQS)"
+name = "tJITcc(DQS)"
 min = "—"
 max = "4.0"
 unit = "ns"
@@ -3918,7 +3918,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 2
-name = "tJITcc (DQS)"
+name = "tJITcc(DQS)"
 min = "—"
 max = "2.4"
 unit = "ns"
@@ -3926,7 +3926,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 3
-name = "tJITcc (DQS)"
+name = "tJITcc(DQS)"
 min = "—"
 max = "2.0"
 unit = "ns"
@@ -3934,7 +3934,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 0
-name = "tJITcc (RE_n)"
+name = "tJITcc(RE_n)"
 min = "—"
 max = "3.6"
 unit = "ns"
@@ -3942,7 +3942,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 1
-name = "tJITcc (RE_n)"
+name = "tJITcc(RE_n)"
 min = "—"
 max = "3.0"
 unit = "ns"
@@ -3950,7 +3950,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 2
-name = "tJITcc (RE_n)"
+name = "tJITcc(RE_n)"
 min = "—"
 max = "1.8"
 unit = "ns"
@@ -3958,7 +3958,7 @@ unit = "ns"
 [[param]]
 iface = "ddr2j"
 mode = 3
-name = "tJITcc (RE_n)"
+name = "tJITcc(RE_n)"
 min = "—"
 max = "1.5"
 unit = "ns"

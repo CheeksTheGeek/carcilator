@@ -31,6 +31,50 @@ impl CxlRev {
     }
 }
 
+/// A PCI Express Base Specification revision (the history of the rules whose citation is PCIe Base: the switch's Type 1 windows, Bus Master Enable and ACS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PcieRev {
+    V1_0,
+    V2_0,
+    V3_0,
+    V4_0,
+    V5_0,
+    V6_0,
+}
+
+impl PcieRev {
+    pub const ALL: [PcieRev; 6] = [PcieRev::V1_0, PcieRev::V2_0, PcieRev::V3_0, PcieRev::V4_0, PcieRev::V5_0, PcieRev::V6_0];
+
+    pub fn label(self) -> &'static str {
+        ["1.0", "2.0", "3.0", "4.0", "5.0", "6.0"][self as usize]
+    }
+}
+
+/// Is the rule taken from the PCIe Base Specification (its history is in `PHIST`, not `HIST`)?
+pub fn is_pcie(r: Rule) -> bool {
+    r.cite().starts_with("PCIe")
+}
+
+fn pentry(r: Rule) -> &'static (&'static str, u8, [&'static str; 6]) {
+    crate::hist_data::PHIST.iter().find(|h| h.0 == r.id()).unwrap_or_else(|| panic!("no PCIe history entry for {}", r.id()))
+}
+
+/// The first PCIe Base revision whose text contains a PCIe-sourced rule.
+pub fn pcie_intro(r: Rule) -> PcieRev {
+    PcieRev::ALL[pentry(r).1 as usize]
+}
+
+/// The clause of a PCIe-sourced rule in a PCIe Base revision (`None`: the anchor phrase is not in that revision).
+pub fn pcie_clause(r: Rule, rev: PcieRev) -> Option<&'static str> {
+    let c = pentry(r).2[rev as usize];
+    if c.is_empty() { None } else { Some(c) }
+}
+
+/// The introduction revision of any rule as a label ("3.2" for a CXL revision, "PCIe 2.0" for a PCIe-sourced rule).
+pub fn intro_label(r: Rule) -> String {
+    if is_pcie(r) { format!("PCIe {}", pcie_intro(r).label()) } else { intro(r).label().to_string() }
+}
+
 fn entry(r: Rule) -> &'static (&'static str, u8, [&'static str; 7]) {
     HIST.iter().find(|h| h.0 == r.id()).unwrap_or_else(|| panic!("no history entry for {}", r.id()))
 }

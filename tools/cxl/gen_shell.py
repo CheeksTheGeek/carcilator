@@ -30,7 +30,10 @@ def emit_switch():
         'module cxl_switch #(',
         ',\n'.join(f'  parameter longint {k} = {v}' for k, v in SW_PARAMS.items()),
         ') (',
-        '  input clk,', '  input rst_n,', '  output done', ');', 'endmodule', ''])
+        '  input clk,', '  input rst_n,', '  output done,',
+        # the query port to the SystemVerilog switch decode reference (rtl/cxl_ref/cxl_swdec.sv) and its reply
+        '  output q_v,', '  output [3:0] q_kind,', '  output [3:0] q_port,', '  output [63:0] q_addr,', '  output [31:0] q_val,', '  output [15:0] q_aux,',
+        '  input r_v,', '  input [63:0] r_val', ');', 'endmodule', ''])
 
 
 def emit():

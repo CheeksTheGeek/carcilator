@@ -8,7 +8,7 @@
 # n/a = the marker file shows the mutated spot was never reached.
 #
 #   tools/cxl/mutate.sh <out.tsv> [worker core list, default "2 3 4 5"]
-#   CARGO_TARGET_DIR must point outside the repository. Output: label, status, killed-by (also <out.tsv>.targets).
+#   CARGO_TARGET_DIR must point outside the repository. Output: label, status, killed-by (also <out.tsv>.targets). Env: MUT_FILTER (see below).
 set -u
 OUT=${1:?out file}
 CORES=${2:-"2 3 4 5"}
@@ -16,7 +16,7 @@ CORES=${2:-"2 3 4 5"}
 export PATH=/root/.cargo/bin:$PATH
 cd "$(dirname "$0")/../.."
 HERE=$(pwd)
-SUITES="catalogue negatives limits maxmsg cleanflows link68 link256 armux port io tl hdm switch"
+SUITES="catalogue negatives limits maxmsg cleanflows link68 link256 armux port io tl hdm switch swwin swacs"
 declare -A BIN
 while read -r path; do
   n=$(basename "$path"); n=${n%%-*}; BIN[$n]=$path
@@ -32,6 +32,8 @@ TARGETS=$OUT.targets
   grep -o '"CXL-[A-Z]*[0-9]*"' "$HERE/crates/cxl/src/rules.rs" | tr -d '"' | sort -u | awk '{print $1":off"; print $1":on"}'
   sort -u "$LIST" | awk '$2=="th"{print $1":th:"$3":+1"; print $1":th:"$3":-1"} $2=="skip"{print $1":skip:"$3}'
 } > "$TARGETS"
+# MUT_FILTER (an extended regular expression on the mutant label, e.g. 'CXL-(SW[4-9]|SW1[0-2]|AC)'): run only the mutants of the rules a change touched
+if [ -n "${MUT_FILTER:-}" ]; then grep -E "$MUT_FILTER" "$TARGETS" > "$TARGETS.f" && mv "$TARGETS.f" "$TARGETS"; fi
 
 MARK=$OUT.mark
 # run <core> <spec>: prints the failing tests (suite::test) and sets APPLIED=1 when the marker fired

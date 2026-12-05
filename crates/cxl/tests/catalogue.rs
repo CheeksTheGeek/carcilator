@@ -4,14 +4,14 @@
 //! history (`tools/cxl/hist.py --check` is the gate against the specification texts).
 
 use cxl::Rule;
-use cxl::rev::{CxlRev, applies, clause, intro};
+use cxl::rev::{CxlRev, PcieRev, applies, clause, intro, intro_label, is_pcie, pcie_clause, pcie_intro};
 
 fn render() -> String {
     let mut s = String::from(
         "<!-- Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential. -->\n# CXL rule catalogue\n\nGenerated from the `cxl::Rule` enum by `crates/cxl/tests/catalogue.rs` (`CXL_WRITE_CATALOGUE=1`); the test fails if this file and the enum disagree.\n`ID` is stable. `Source` is the clause of CXL 4.0 (\"defined here\" marks a number or choice the specification leaves open). The revision each rule first appeared in and its clause in every revision are in `history.md`.\nEvery row has a negative test (`crates/cxl/tests/negatives.rs`) that must report exactly that ID.\n\n| ID | Name | Intro | Source | Rule |\n|----|------|-------|--------|------|\n",
     );
     for r in Rule::ALL {
-        s.push_str(&format!("| {} | {:?} | {} | {} | {} |\n", r.id(), r, intro(*r).label(), r.cite(), r.text()));
+        s.push_str(&format!("| {} | {:?} | {} | {} | {} |\n", r.id(), r, intro_label(*r), r.cite(), r.text()));
     }
     s
 }
@@ -41,6 +41,17 @@ fn catalogue_matches_the_rule_enum() {
 fn history_covers_every_rule_and_is_consistent() {
     let md = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ref/cxl/history.md")).expect("history.md (run tools/cxl/hist.py)");
     for r in Rule::ALL {
+        if is_pcie(*r) {
+            // a PCIe-sourced rule: its history is over the PCIe Base revisions
+            let i = pcie_intro(*r);
+            assert!(pcie_clause(*r, i).is_some(), "{} has no clause in its introduction revision PCIe {}", r.id(), i.label());
+            assert!(pcie_clause(*r, PcieRev::V6_0).is_some(), "{} has no clause in PCIe 6.0", r.id());
+            if i > PcieRev::V1_0 {
+                assert!(pcie_clause(*r, PcieRev::ALL[i as usize - 1]).is_none(), "{} present before its introduction", r.id());
+            }
+            assert!(md.contains(&format!("| {} |", r.id())), "history.md has no row for {}", r.id());
+            continue;
+        }
         let i = intro(*r);
         // the rule is present (has a clause) in its introduction revision and in 4.0
         assert!(clause(*r, i).is_some(), "{} has no clause in its introduction revision {}", r.id(), i.label());

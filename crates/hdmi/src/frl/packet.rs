@@ -143,7 +143,7 @@ pub fn expand_blank(words: &[u16]) -> Option<Vec<Tb>> {
 pub fn active_chars(data: &[u8]) -> Vec<u16> {
     let mut bytes: Vec<u8> = GUARD_BYTES.to_vec();
     bytes.extend_from_slice(data);
-    while (bytes.len() - 6) % 3 != 0 {
+    while !(bytes.len() - 6).is_multiple_of(3) {
         bytes.push(0);
     }
     if bytes.len() % 2 == 1 {
@@ -429,7 +429,7 @@ mod tests {
         let w = blank_word(&Blank::Ctl { hs: true, vs: false, ctl: 0b1010, rc: 5 });
         assert_eq!(w, 1 | 5 << 2 | 1 << 6 | 1 << 11);
         // island guard band: bits 2, 3, 9, 14, 15 set
-        assert_eq!(blank_word(&Blank::IGuard { hs: false, vs: true }), 0b1100_0010_0000_1110 | 0);
+        assert_eq!(blank_word(&Blank::IGuard { hs: false, vs: true }), 0b1100_0010_0000_1110);
         // island data: HSYNC, VSYNC, T0_D2, T0_D3 in bits 0..3, T1_D0..3 in 5..8, T2_D0..3 in 10..13, bit 15 set, bits 4, 9, 14 clear
         let w = blank_word(&Blank::Island { hs: true, vs: true, n: [0b1100, 0b1001, 0b0110] });
         assert_eq!(w, 0b1 | 0b10 | 0b1100 | 0b1001 << 5 | 0b0110 << 10 | 1 << 15);

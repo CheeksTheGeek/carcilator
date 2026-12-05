@@ -75,8 +75,8 @@ mod tests {
 
     #[test]
     fn lfsr_matches_table_6_59_on_all_lanes() {
-        for lane in 0..4 {
-            for (n, want) in T659[lane].iter().enumerate() {
+        for (lane, row) in T659.iter().enumerate() {
+            for (n, want) in row.iter().enumerate() {
                 assert_eq!(output(lane, n), *want, "lane {lane} output {n}");
             }
         }

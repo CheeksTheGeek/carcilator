@@ -59,7 +59,7 @@ impl LaneCed {
             if self.hyp >> i & 1 == 0 {
                 continue;
             }
-            let h = 2 * i as i32 - 3;
+            let h = 2 * i - 3;
             let (rmd, e1) = clamp(h + d10);
             let (red, e2) = clamp(rmd + d8);
             let bit = 1u8 << ((red + 3) / 2);

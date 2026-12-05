@@ -199,6 +199,31 @@ pub enum SrcState {
     Legacy,
 }
 
+/// Injected source defects for the negative tests (never set by a model that is meant to be compliant).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SrcBug {
+    #[default]
+    None,
+    /// After a request to change the rate (all 0xF) the Source writes the same rate again.
+    SameRate,
+    /// A TxFFE update request steps the TxFFE by two levels.
+    FfeJump,
+    /// A TxFFE update request is ignored.
+    FfeNoStep,
+    /// TxFFE steps past FFE_Levels.
+    FfeBeyond,
+    /// A pattern request steps the TxFFE too.
+    FfeSpurious,
+    /// LTP3 is honoured although FLT_no_timeout is clear.
+    Ltp3,
+    /// Pattern requests are never carried out.
+    IgnoreRequest,
+    /// FRL_Rate is written without waiting for FLT_ready.
+    NoReady,
+    /// FRL_Rate is written with the reserved value 7.
+    RateSeven,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SourceCfg {
     /// Max_FRL_Rate of the Sink's HF-VSDB (Table 10-6): 0 = no FRL.
@@ -217,11 +242,12 @@ pub struct SourceCfg {
     pub t_flt_ps: Ps,
     /// The Source selects legacy TMDS.
     pub legacy: bool,
+    pub bug: SrcBug,
 }
 
 impl SourceCfg {
     pub fn new(max_frl_rate: u8) -> SourceCfg {
-        SourceCfg { max_frl_rate, scdc_present: true, sink_version: 1, src_max_rate: 6, ffe_levels: 3, poll_ps: POLL_PS, clear_ps: 1 * MS, t_flt_ps: TFLT_PS, legacy: false }
+        SourceCfg { max_frl_rate, scdc_present: true, sink_version: 1, src_max_rate: 6, ffe_levels: 3, poll_ps: POLL_PS, clear_ps: MS, t_flt_ps: TFLT_PS, legacy: false, bug: SrcBug::None }
     }
 }
 
@@ -264,6 +290,9 @@ impl SourceFsm {
             self.rate = self.cfg.max_frl_rate.min(self.cfg.src_max_rate);
             self.state = SrcState::Prepare;
             self.next = Some(t);
+            if self.cfg.bug == SrcBug::NoReady {
+                self.enter_training(t, port, acts);
+            }
         } else {
             self.legacy(t, port, acts);
         }
@@ -300,7 +329,8 @@ impl SourceFsm {
             self.ffe[l] = 0;
             self.pat[l] = 0;
         }
-        port.write(t, off::CONFIG_1, self.cfg.ffe_levels << 4 | self.rate);
+        let rate = if self.cfg.bug == SrcBug::RateSeven { 7 } else { self.rate };
+        port.write(t, off::CONFIG_1, self.cfg.ffe_levels << 4 | rate);
         self.state = SrcState::Training;
         self.t3 = t;
         self.pending_clear = None;
@@ -389,7 +419,9 @@ impl SourceFsm {
             // LTS:4: stop the pattern, TxFFE0, a lower rate; "no lower FRL_Rate setting exists": legacy
             acts.push((n, TxAct::Stop));
             port.write(n, off::UPDATE_0, upd::FLT_UPDATE);
-            if self.rate > 1 {
+            if self.cfg.bug == SrcBug::SameRate {
+                self.enter_training(n, port, acts);
+            } else if self.rate > 1 {
                 self.rate -= 1;
                 self.enter_training(n, port, acts);
             } else {
@@ -400,17 +432,27 @@ impl SourceFsm {
         for (l, &r) in req.iter().enumerate() {
             match r {
                 ltp::FFE_UPDATE => {
-                    if self.ffe[l] < self.cfg.ffe_levels {
-                        self.ffe[l] += 1;
+                    if self.cfg.bug == SrcBug::FfeNoStep {
+                    } else if self.ffe[l] < self.cfg.ffe_levels || self.cfg.bug == SrcBug::FfeBeyond {
+                        self.ffe[l] += if self.cfg.bug == SrcBug::FfeJump { 2 } else { 1 };
                         acts.push((n, TxAct::Ffe { lane: l, level: self.ffe[l] }));
                     }
+                }
+                ltp::NYQUIST if self.cfg.bug == SrcBug::Ltp3 => {
+                    self.pat[l] = r;
+                    acts.push((n, TxAct::Ltp { lane: l, pat: r }));
                 }
                 ltp::NYQUIST if port.read(n, off::SOURCE_TEST) & FLT_NO_TIMEOUT == 0 => {
                     // LTP3 is ignored unless FLT_no_timeout is set: keep the previous pattern
                 }
+                1..=8 if self.cfg.bug == SrcBug::IgnoreRequest => {}
                 1..=8 => {
                     self.pat[l] = r;
                     acts.push((n, TxAct::Ltp { lane: l, pat: r }));
+                    if self.cfg.bug == SrcBug::FfeSpurious && self.ffe[l] < self.cfg.ffe_levels {
+                        self.ffe[l] += 1;
+                        acts.push((n, TxAct::Ffe { lane: l, level: self.ffe[l] }));
+                    }
                 }
                 _ => {}
             }
@@ -433,11 +475,13 @@ pub struct SinkCfg {
     pub ffe_needed: [u8; 7],
     /// Delay from "FRL detected" to FRL_start.
     pub start_ps: Ps,
+    /// Never satisfied: keeps asking for the patterns (a sink that cannot finish training).
+    pub endless: bool,
 }
 
 impl SinkCfg {
     pub fn new() -> SinkCfg {
-        SinkCfg { ready_ps: 1 * MS, respond_ps: 500 * crate::US, passes: [true; 7], ffe_needed: [0; 7], start_ps: 100 * crate::US }
+        SinkCfg { ready_ps: MS, respond_ps: 500 * crate::US, passes: [true; 7], ffe_needed: [0; 7], start_ps: 100 * crate::US, endless: false }
     }
 }
 
@@ -596,18 +640,19 @@ impl SinkFsm {
                         self.steps += 1;
                         self.patterns_next = true;
                         self.program(n, port, [ltp::FFE_UPDATE; 4]);
+                    } else if self.cfg.endless {
+                        self.program(n, port, [5, 6, 7, 8]);
                     } else {
                         self.program(n, port, [0; 4]);
                         self.state = SnkState::WaitClearForPass;
                     }
                 }
-                SnkState::Passed => {
+                SnkState::Passed
                     // FRL_start
-                    if self.frl_detected && self.shadow10 & upd::FRL_START == 0 {
+                    if self.frl_detected && self.shadow10 & upd::FRL_START == 0 => {
                         self.shadow10 |= upd::FRL_START;
                         port.sink_set(n, off::UPDATE_0, self.shadow10);
                     }
-                }
                 _ => {}
             }
         }

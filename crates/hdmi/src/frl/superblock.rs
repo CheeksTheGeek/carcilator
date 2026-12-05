@@ -234,8 +234,8 @@ mod tests {
             assert_eq!(d.corrected, 4);
             // a burst of characters beyond t in one block is uncorrectable (the RS blocks involved are reported)
             let mut bad3 = sb.clone();
-            for c in 100..110 {
-                bad3[c] ^= 0xFFFF;
+            for w in &mut bad3[100..110] {
+                *w ^= 0xFFFF;
             }
             let d = extract(lanes, &bad3);
             assert!(d.uncorrectable || d.payload != payload, "ten corrupted characters cannot be silently right");

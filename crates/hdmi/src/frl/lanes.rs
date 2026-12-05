@@ -68,7 +68,7 @@ pub fn from_lanes(lanes: Lanes, lane_syms: &[Vec<Sym>]) -> Option<Vec<u16>> {
 
 /// 32 SSB then 1 SR, repeating (Figure 6-59): the marker that precedes Super Block number `idx` (the first Super Block of an FRL transmission carries SR).
 pub fn marker(idx: u64) -> Sym {
-    if idx % 33 == 0 { Sym::Sr } else { Sym::Ssb }
+    if idx.is_multiple_of(33) { Sym::Sr } else { Sym::Ssb }
 }
 
 /// Per lane lock detection (6.5.9): locked after the repeating pattern "SSB or SR, then P character periods" has been seen 3 times (P = 680 on 3 lanes, 510 on 4),
@@ -152,7 +152,7 @@ mod tests {
         let mut v = Vec::new();
         for _ in 0..n {
             v.push(true);
-            v.extend(std::iter::repeat(false).take(p));
+            v.extend(std::iter::repeat_n(false, p));
         }
         v
     }

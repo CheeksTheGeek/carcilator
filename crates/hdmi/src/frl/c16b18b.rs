@@ -127,9 +127,7 @@ fn tables() -> &'static (Code, Code) {
 /// Code words (9 bit value -> 10 bit word, 7 bit value -> 8 bit word) for a running disparity `rd` (> 0 or < 0) of the front of the sub-character.
 fn pick(code: &Code, v: usize, rd: i32, n: u32) -> u16 {
     let (w, bal) = code.enc[v];
-    if bal {
-        w
-    } else if rd < 0 {
+    if bal || rd < 0 {
         w
     } else {
         !w & ((1 << n) - 1)
@@ -230,9 +228,9 @@ mod tests {
             assert_eq!(Encoder::new(rfd).encode(Sym::Sr), (sr.0 as u32) << 8 | sr.1 as u32, "SR rfd {rfd}");
             assert_eq!(Encoder::new(rfd).encode(Sym::Ssb), (ssb.0 as u32) << 8 | ssb.1 as u32, "SSB rfd {rfd}");
         }
-        assert_eq!(decode(0b1100000001_00011110), Dec::Sr);
-        assert_eq!(decode(0b0011111110_11101000), Dec::Ssb);
-        assert_eq!(decode(0b1100000001_11101000), Dec::Invalid);
+        assert_eq!(decode(0b11_0000_0001_0001_1110), Dec::Sr);
+        assert_eq!(decode(0b00_1111_1110_1110_1000), Dec::Ssb);
+        assert_eq!(decode(0b11_0000_0001_1110_1000), Dec::Invalid);
     }
 
     #[test]

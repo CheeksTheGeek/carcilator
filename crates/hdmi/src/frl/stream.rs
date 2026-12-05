@@ -223,6 +223,7 @@ enum Phase {
     Data(usize),
 }
 
+#[derive(Debug)]
 pub struct FrlRx {
     pub lanes: Lanes,
     lfsr: Vec<Lfsr>,
@@ -259,6 +260,7 @@ impl FrlRx {
     }
 
     /// One character period (`encs[lane]`) at time `t`.
+    #[allow(clippy::needless_range_loop)]
     pub fn step(&mut self, t: Ps, encs: &[Enc]) -> Vec<Ev> {
         let n = self.lanes.n();
         let mut ev = Vec::new();

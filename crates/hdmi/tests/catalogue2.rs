@@ -22,6 +22,7 @@ macro_rules! rows {
 fn sets() -> Vec<(&'static str, &'static str, Vec<Row>)> {
     vec![
         // (title, intro, rows!(Enum)),   one line per slice enum
+        ("FRL link (HDMI 2.1 section 6.4.2, 6.5, 6.6)", "Fixed Rate Link: `F` framing / packets / coding, `R` Reed-Solomon, `L` lane lock and character errors, `T` link training. `docs/ref/hdmi/README-frl.md`.", rows!(hdmi::frl::rules::Rule)),
     ]
 }
 

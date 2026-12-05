@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 # Build and run every cxl end-to-end configuration under Carcilator and check the outcome lines.
-# Usage: tools/cxl/run_all.sh [config-name ...]        (default: all configs and all their runs)
+# Usage: tools/cxl/run_all.sh [config-name ...]        (default: all configs and all their runs; `sw sw1` = the switch configurations only)
 # Env: OUT_ROOT (default /mnt/bulk/carc-scratch-models/cxl4/out), JOBS (parallel simulation jobs, default 4, at most 6), RUN_TIMEOUT (per run, default 600 s), SKIP_BUILD=1,
 #      SEEDS (a list of seeds; every PASS run of the matrix is repeated for each, default empty), CPUS (default 1-15,17-31).
 # One build per CONFIG (a testbench with its build-time parameters); the RUNS of a config differ only by plusargs. Outcomes:
@@ -9,6 +9,10 @@
 #   FAIL:<IDS>      "CXL E2E FAIL" and the line "CXL RULES [..] <ids>" lists EXACTLY the rule IDs given (space separated, sorted): the injected defect was caught by its own
 #                   rule and by nothing else; a watchdog line is never a pass of a fault run
 # Every run prints "match" or "MISMATCH" with both sets, and the script ends with a count; it exits 1 when nothing ran or anything mismatched.
+# The switch configurations (`sw`: the Upstream Port's device has 3 Functions, `sw1`: a single function) print their VIOLATION lines and every FAIL run is also judged on them: each must
+# carry the simulation time of the clock edge (500 mod 1000 ps), and a rule failure must print one. PASS rows list the feature counters of the new phases (`name>=planned`); the
+# PASS line prints `name=done/planned` and the run only passes when every planned operation succeeded. Rows: the Rust model's fault knobs (`+CXL_SW_FAULT=<field>`), the SV
+# decode's faults in shadow mode (REF-DIV: the reply differs from what the checker prescribes) and in DUT mode (`+CXL_SW_DUT=1 +FAULT=n`: the checker judges the SV switch).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 OUT_ROOT=${OUT_ROOT:-/mnt/bulk/carc-scratch-models/cxl4/out}
@@ -37,6 +41,7 @@ CONFIGS=(
   "d68s|-G CAPS=30 -G LL68=1 -G IDE=2 -G WATCH=3000000"
   "io68c|-G CAPS=30 -G LL68=1 -G IDE=1 -G PROGRAMMABLE=1 -G DEVTYPE=3 -G WATCH=4000000"
   "sw|-G WATCH=2500000"
+  "sw1|-G WATCH=2500000 -G NFN=1"
   "io68|-G CAPS=30 -G LL68=1 -G PROGRAMMABLE=1 -G DEVTYPE=3 -G WATCH=4000000"
   "rr256|-G CAPS=30 -G PCIE_FLIT=1 -G WATCH=3000000"
   "rrl256|-G CAPS=2078 -G PCIE_FLIT=1 -G WATCH=3000000"
@@ -248,8 +253,10 @@ RUNS=(
   "d68s|FAIL:CXL-ID1|+CXL_PROG=3 +CXL_IDE=skid +FAULT=85"
   "io68c|PASS|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_IDE=contain|cfg>=30,mem_wr>=13,mem_rd>=18,mailbox>=1"
   "io68c|PASS|+CXL_PROG=2 +CXL_DEVTYPE=3 +CXL_IDE=contain +CXL_CORRUPT_UP=70,71,72 +CXL_CORRUPT_DN=70,71,72|cfg>=30,mem_wr>=13,mem_rd>=18,mailbox>=1"
-"sw|PASS||enum_ok>=7,cfg_ur>=1,prog>=4,mem_ur>=6,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8,acs_ops>=29,acs_ok>=29,direct>=7,redirect>=9,viol>=6,ur>=2,any>=5,io_ur>=9,io_dev>=5,refev>=200"
-  "sw|PASS|+CXL_SW_DUT=1|enum_ok>=7,cfg_ur>=1,prog>=4,mem_ur>=6,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8,acs_ops>=29,acs_ok>=29,direct>=7,redirect>=9,viol>=6,ur>=2,any>=5,io_ur>=9,io_dev>=5,refev>=200"
+  "sw|PASS||enum_ok>=7,cfg_ur>=1,prog>=4,mem_ur>=6,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8,acs_ops>=29,acs_ok>=29,direct>=7,redirect>=9,viol>=6,ur>=2,any>=5,io_ur>=9,io_dev>=5,refev>=200,alt_reg>=28,alt_mem>=13,alt_bus>=9,alt_bme>=7,brctl>=8,isa>=8,vga>=14,dsp_bar>=7,iob>=2,dsp_mta>=6,usp_mta>=3,urr>=3,msg>=5,aer>=32,usp_srv>=2,uf_cpl>=1,undef>=5,mfd>=75,served>=4,t1_dev>=5"
+  "sw|PASS|+CXL_SW_DUT=1|enum_ok>=7,cfg_ur>=1,prog>=4,mem_ur>=6,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8,acs_ops>=29,acs_ok>=29,direct>=7,redirect>=9,viol>=6,ur>=2,any>=5,io_ur>=9,io_dev>=5,refev>=200,alt_reg>=28,alt_mem>=13,alt_bus>=9,alt_bme>=7,brctl>=8,isa>=8,vga>=14,dsp_bar>=7,iob>=2,dsp_mta>=6,usp_mta>=3,urr>=3,msg>=5,aer>=32,usp_srv>=2,uf_cpl>=1,undef>=5,mfd>=75,served>=4,t1_dev>=5"
+  "sw1|PASS||enum_ok>=7,cfg_ur>=1,prog>=4,mem_ur>=6,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8,acs_ops>=29,acs_ok>=29,direct>=7,redirect>=9,viol>=6,ur>=2,any>=5,io_ur>=9,io_dev>=5,refev>=200,alt_reg>=28,alt_mem>=13,alt_bus>=9,alt_bme>=7,brctl>=8,isa>=8,vga>=14,dsp_bar>=7,iob>=2,dsp_mta>=6,usp_mta>=3,urr>=3,msg>=5,aer>=32,usp_srv>=2,uf_cpl>=1,undef>=5,null_cap>=5,served>=4,t1_dev>=5"
+  "sw1|PASS|+CXL_SW_DUT=1|enum_ok>=7,cfg_ur>=1,prog>=4,mem_ur>=6,mem_wr>=16,miss>=1,dev0_wr>=8,dev1_wr>=8,acs_ops>=29,acs_ok>=29,direct>=7,redirect>=9,viol>=6,ur>=2,any>=5,io_ur>=9,io_dev>=5,refev>=200,alt_reg>=28,alt_mem>=13,alt_bus>=9,alt_bme>=7,brctl>=8,isa>=8,vga>=14,dsp_bar>=7,iob>=2,dsp_mta>=6,usp_mta>=3,urr>=3,msg>=5,aer>=32,usp_srv>=2,uf_cpl>=1,undef>=5,null_cap>=5,served>=4,t1_dev>=5"
   "sw|FAIL:CXL-SW1|+CXL_SW_FAULT=wrong_way"
   "sw|FAIL:CXL-SW2|+CXL_SW_FAULT=tag_changed"
   "sw|FAIL:CXL-SW3|+CXL_SW_FAULT=forward_miss"
@@ -283,9 +290,66 @@ RUNS=(
   "sw|FAIL:CXL-AC9|+CXL_SW_FAULT=viol_no_cpl"
   "sw|FAIL:CXL-AC9|+CXL_SW_FAULT=viol_ur_status"
   "sw|FAIL:CXL-AC9|+CXL_SW_FAULT=viol_no_sta"
+  "sw|FAIL:CXL-SW13|+CXL_SW_FAULT=alt_ignore_enable"
+  "sw|FAIL:CXL-SW13|+CXL_SW_FAULT=alt_needs_mse"
+  "sw|FAIL:CXL-SW13|+CXL_SW_FAULT=alt_wrong_port"
+  "sw|FAIL:CXL-SW13|+CXL_SW_FAULT=alt_limit_exclusive"
+  "sw|FAIL:CXL-SW14|+CXL_SW_FAULT=alt_bus_ignore_enable"
+  "sw|FAIL:CXL-SW14|+CXL_SW_FAULT=alt_bus_exclusive"
+  "sw|FAIL:CXL-SW14|+CXL_SW_FAULT=alt_bus_as_type0"
+  "sw|FAIL:CXL-SW15|+CXL_SW_FAULT=alt_bme_ignored"
+  "sw|FAIL:CXL-SW15|+CXL_SW_FAULT=alt_bme_everywhere"
+  "sw|FAIL:CXL-SW16|+CXL_SW_FAULT=alt_ctl_stuck"
+  "sw|FAIL:CXL-SW16|+CXL_SW_FAULT=alt_nibble_rw"
+  "sw|FAIL:CXL-SW10|+CXL_SW_FAULT=bridge_ctl_stuck"
+  "sw|FAIL:CXL-SW5|+CXL_SW_FAULT=dsp_bar_forwards"
+  "sw|FAIL:CXL-SW17|+CXL_SW_FAULT=isa_ignored"
+  "sw|FAIL:CXL-SW17|+CXL_SW_FAULT=isa_blocks_low"
+  "sw|FAIL:CXL-SW17|+CXL_SW_FAULT=isa_up_ignored"
+  "sw|FAIL:CXL-SW18|+CXL_SW_FAULT=vga_ignored"
+  "sw|FAIL:CXL-SW18|+CXL_SW_FAULT=vga_ignores_mse"
+  "sw|FAIL:CXL-SW18|+CXL_SW_FAULT=vga16_ignored"
+  "sw|FAIL:CXL-AC10|+CXL_SW_FAULT=iob_ignored"
+  "sw|FAIL:CXL-AC11|+CXL_SW_FAULT=dsp_mta_ignored"
+  "sw|FAIL:CXL-AC11|+CXL_SW_FAULT=dsp_mta_block_redirects"
+  "sw|FAIL:CXL-AC12|+CXL_SW_FAULT=usp_mta_ignored"
+  "sw|FAIL:CXL-AC13|+CXL_SW_FAULT=urr_ignored"
+  "sw|FAIL:CXL-AC13|+CXL_SW_FAULT=urr_always_ur"
+  "sw|FAIL:CXL-AC14|+CXL_SW_FAULT=msg_sv_ignored"
+  "sw|FAIL:CXL-AC19|+CXL_SW_FAULT=aer_no_ues"
+  "sw|FAIL:CXL-AC19|+CXL_SW_FAULT=aer_np_no_ces"
+  "sw|FAIL:CXL-AC19|+CXL_SW_FAULT=aer_ignores_cem"
+  "sw|FAIL:CXL-AC20|+CXL_SW_FAULT=aer_logs_masked"
+  "sw|FAIL:CXL-AC20|+CXL_SW_FAULT=aer_hdr_overwrite"
+  "sw|FAIL:CXL-AC20|+CXL_SW_FAULT=aer_hdr_wrong"
+  "sw|FAIL:CXL-AC21|+CXL_SW_FAULT=aer_w1c_ignored"
+  "sw|FAIL:CXL-AC21|+CXL_SW_FAULT=aer_mask_stuck"
+  "sw|FAIL:CXL-AC15|+CXL_SW_FAULT=mfd_rr_ignored"
+  "sw|FAIL:CXL-AC15|+CXL_SW_FAULT=mfd_eg_ignored"
+  "sw|FAIL:CXL-AC15|+CXL_SW_FAULT=mfd_dt_ignored"
+  "sw|FAIL:CXL-AC15|+CXL_SW_FAULT=mfd_miss_to_fn0"
+  "sw|FAIL:CXL-AC16|+CXL_SW_FAULT=mfd_cr_ignored"
+  "sw|FAIL:CXL-AC16|+CXL_SW_FAULT=mfd_cr_ignores_ro"
+  "sw|FAIL:CXL-AC17|+CXL_SW_FAULT=mfd_sv_implemented"
+  "sw|FAIL:CXL-AC17|+CXL_SW_FAULT=mfd_ecv_own_bit_rw"
+  "sw|FAIL:CXL-AC9|+CXL_SW_FAULT=mfd_viol_no_cpl"
+  "sw|FAIL:CXL-AC9|+CXL_SW_FAULT=mfd_viol_no_sta"
+  "sw1|FAIL:CXL-AC18|+CXL_SW_FAULT=usp_acs_present"
   "sw|FAIL:REF-DIV|+FAULT=101"
   "sw|FAIL:REF-DIV|+FAULT=127"
   "sw|FAIL:REF-DIV|+FAULT=109"
+  "sw|FAIL:REF-DIV|+FAULT=140"
+  "sw|FAIL:REF-DIV|+FAULT=142"
+  "sw|FAIL:REF-DIV|+FAULT=150"
+  "sw|FAIL:REF-DIV|+FAULT=152"
+  "sw|FAIL:REF-DIV|+FAULT=155"
+  "sw|FAIL:REF-DIV|+FAULT=161"
+  "sw|FAIL:REF-DIV|+FAULT=165"
+  "sw|FAIL:REF-DIV|+FAULT=169"
+  "sw|FAIL:REF-DIV|+FAULT=172"
+  "sw|FAIL:REF-DIV|+FAULT=175"
+  "sw|FAIL:REF-DIV|+FAULT=181"
+  "sw1|FAIL:REF-DIV|+FAULT=185"
   "sw|FAIL:CXL-SW6|+CXL_SW_DUT=1 +FAULT=99"
   "sw|FAIL:CXL-SW5|+CXL_SW_DUT=1 +FAULT=100"
   "sw|FAIL:CXL-SW7|+CXL_SW_DUT=1 +FAULT=101"
@@ -315,6 +379,51 @@ RUNS=(
   "sw|FAIL:CXL-AC9|+CXL_SW_DUT=1 +FAULT=132"
   "sw|FAIL:CXL-AC9|+CXL_SW_DUT=1 +FAULT=133"
   "sw|FAIL:CXL-AC9|+CXL_SW_DUT=1 +FAULT=134"
+  "sw|FAIL:CXL-SW13|+CXL_SW_DUT=1 +FAULT=140"
+  "sw|FAIL:CXL-SW13|+CXL_SW_DUT=1 +FAULT=141"
+  "sw|FAIL:CXL-SW13|+CXL_SW_DUT=1 +FAULT=142"
+  "sw|FAIL:CXL-SW13|+CXL_SW_DUT=1 +FAULT=143"
+  "sw|FAIL:CXL-SW14|+CXL_SW_DUT=1 +FAULT=144"
+  "sw|FAIL:CXL-SW14|+CXL_SW_DUT=1 +FAULT=145"
+  "sw|FAIL:CXL-SW14|+CXL_SW_DUT=1 +FAULT=146"
+  "sw|FAIL:CXL-SW15|+CXL_SW_DUT=1 +FAULT=147"
+  "sw|FAIL:CXL-SW15|+CXL_SW_DUT=1 +FAULT=148"
+  "sw|FAIL:CXL-SW16|+CXL_SW_DUT=1 +FAULT=149"
+  "sw|FAIL:CXL-SW16|+CXL_SW_DUT=1 +FAULT=150"
+  "sw|FAIL:CXL-SW17|+CXL_SW_DUT=1 +FAULT=151"
+  "sw|FAIL:CXL-SW17|+CXL_SW_DUT=1 +FAULT=152"
+  "sw|FAIL:CXL-SW17|+CXL_SW_DUT=1 +FAULT=153"
+  "sw|FAIL:CXL-SW18|+CXL_SW_DUT=1 +FAULT=154"
+  "sw|FAIL:CXL-SW18|+CXL_SW_DUT=1 +FAULT=155"
+  "sw|FAIL:CXL-SW18|+CXL_SW_DUT=1 +FAULT=156"
+  "sw|FAIL:CXL-SW10|+CXL_SW_DUT=1 +FAULT=157"
+  "sw|FAIL:CXL-SW5|+CXL_SW_DUT=1 +FAULT=158"
+  "sw|FAIL:CXL-AC10|+CXL_SW_DUT=1 +FAULT=160"
+  "sw|FAIL:CXL-AC11|+CXL_SW_DUT=1 +FAULT=161"
+  "sw|FAIL:CXL-AC11|+CXL_SW_DUT=1 +FAULT=162"
+  "sw|FAIL:CXL-AC12|+CXL_SW_DUT=1 +FAULT=163"
+  "sw|FAIL:CXL-AC13|+CXL_SW_DUT=1 +FAULT=164"
+  "sw|FAIL:CXL-AC13|+CXL_SW_DUT=1 +FAULT=165"
+  "sw|FAIL:CXL-AC14|+CXL_SW_DUT=1 +FAULT=166"
+  "sw|FAIL:CXL-AC19|+CXL_SW_DUT=1 +FAULT=167"
+  "sw|FAIL:CXL-AC19|+CXL_SW_DUT=1 +FAULT=168"
+  "sw|FAIL:CXL-AC19|+CXL_SW_DUT=1 +FAULT=169"
+  "sw|FAIL:CXL-AC20|+CXL_SW_DUT=1 +FAULT=170"
+  "sw|FAIL:CXL-AC20|+CXL_SW_DUT=1 +FAULT=171"
+  "sw|FAIL:CXL-AC20|+CXL_SW_DUT=1 +FAULT=172"
+  "sw|FAIL:CXL-AC21|+CXL_SW_DUT=1 +FAULT=173"
+  "sw|FAIL:CXL-AC21|+CXL_SW_DUT=1 +FAULT=174"
+  "sw|FAIL:CXL-AC15|+CXL_SW_DUT=1 +FAULT=175"
+  "sw|FAIL:CXL-AC15|+CXL_SW_DUT=1 +FAULT=176"
+  "sw|FAIL:CXL-AC15|+CXL_SW_DUT=1 +FAULT=177"
+  "sw|FAIL:CXL-AC15|+CXL_SW_DUT=1 +FAULT=178"
+  "sw|FAIL:CXL-AC16|+CXL_SW_DUT=1 +FAULT=179"
+  "sw|FAIL:CXL-AC16|+CXL_SW_DUT=1 +FAULT=180"
+  "sw|FAIL:CXL-AC17|+CXL_SW_DUT=1 +FAULT=181"
+  "sw|FAIL:CXL-AC17|+CXL_SW_DUT=1 +FAULT=182"
+  "sw|FAIL:CXL-AC9|+CXL_SW_DUT=1 +FAULT=183"
+  "sw|FAIL:CXL-AC9|+CXL_SW_DUT=1 +FAULT=184"
+  "sw1|FAIL:CXL-AC18|+CXL_SW_DUT=1 +FAULT=185"
 )
 
 SEL=("$@")
@@ -340,8 +449,11 @@ done
 run_one() {
   local idx=$1 name=$2 expect=$3 plus=$4 need=$5 seed=${6:-}
   local log="$OUT_ROOT/$name/run$idx${seed:+.s$seed}.log" res="MISMATCH" detail=""
+  # the switch runs print their VIOLATION lines (at most 40): every one of a FAIL run is checked for its time stamp below
+  local quiet=+CXL_QUIET
+  case $name in sw*) quiet="" ;; esac
   # shellcheck disable=SC2086
-  taskset -c "$CPUS" prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" +CXL_QUIET $plus ${seed:++SEED=$seed} > "$log" 2>&1
+  taskset -c "$CPUS" prlimit --as=8589934592 -- timeout "$RUN_TIMEOUT" "$OUT_ROOT/$name/obj/Vtb" $quiet $plus ${seed:++SEED=$seed} > "$log" 2>&1
   local ids pass
   ids=$(sed -n 's/^CXL RULES \[[^]]*\] *//p' "$log" | tail -1)
   pass=$(grep -c '^CXL E2E PASS' "$log")
@@ -360,6 +472,18 @@ run_one() {
     local want_ids=${expect#FAIL:}
     want_ids=$(tr ' ' '\n' <<<"$want_ids" | sort | tr '\n' ' ' | sed 's/ $//')
     if grep -q '^CXL E2E FAIL' "$log" && ! grep -q watchdog "$log" && [ "$ids" = "$want_ids" ]; then res=match; else detail="wanted [$want_ids] got [$ids] $(grep -m1 '^CXL E2E' "$log")"; fi
+  fi
+  if [ "$res" = match ] && [ "$expect" != PASS ]; then
+    case $name in
+      sw*)
+        # the time stamp of every violation is the simulation time of the clock edge the foreign module was evaluated at (posedges of tb_sw.sv: 500 + k * 1000 ps), not a clock count
+        # times 1000 (that is 0 mod 1000): a violation line with any other time fails the run; a rule violation must have printed at least one line
+        local nv bad_t
+        nv=$(grep -c '^CXL VIOLATION' "$log")
+        bad_t=$(sed -n 's/^CXL VIOLATION .* t=\([0-9]*\) ps.*/\1/p' "$log" | awk '$1 % 1000 != 500 { print $1; exit }')
+        if [ -n "$bad_t" ]; then res=MISMATCH; detail="t=$bad_t not io.time() (clock edges are at 500 mod 1000 ps)"
+        elif [ "$nv" -eq 0 ] && [ "$expect" != FAIL:REF-DIV ]; then res=MISMATCH; detail="no VIOLATION line printed for a rule failure"; fi ;;
+    esac
   fi
   echo "$res $name run$idx${seed:+ seed=$seed} expect=$expect plus='$plus' $detail" >> "$SUMMARY"
   echo "$res $name run$idx${seed:+ seed=$seed} expect=$expect plus='$plus' $detail"

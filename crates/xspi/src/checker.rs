@@ -324,7 +324,8 @@ impl Checker {
             if let Some(r) = self.last_rise {
                 let (h, l) = (f - r, t - f);
                 let d = h.abs_diff(l);
-                if d > 2 * self.tm.ckdcd() {
+                // a LOW pulse longer than twice the minimum period is a stopped clock (JESD251D 5.3: CK may stop LOW), not a distorted cycle
+                if d > 2 * self.tm.ckdcd() && l <= 2 * self.tm.period_nominal() {
                     self.flag(Rule::Dcd, t, format!("CK high {h} ps low {l} ps: distortion {} ps/2 (tCKDCD = {})", d, self.tm.ckdcd()));
                 }
             }

@@ -540,3 +540,25 @@ fn covered_list_is_the_case_list() {
     b.sort();
     assert_eq!(a, b);
 }
+
+#[test]
+fn a_stopped_clock_is_not_a_distorted_cycle() {
+    // JESD251D 5.3: CK may stop LOW; a LOW pulse longer than twice the minimum period (defined here) is not measured for the distortion rule
+    for g in G {
+        let p = Timing::new(g).period_nominal();
+        for (l, dcd) in [(2 * p, true), (2 * p + 1, false), (10 * p, false), (p / 2, false)] {
+            let mut tl = Tl::new();
+            start(&mut tl, BIG);
+            tl.at(BIG, |s| s.ck = true);
+            tl.at(p / 2, |s| s.ck = false);
+            tl.at(l, |s| s.ck = true);
+            tl.at(p / 2, |s| s.ck = false);
+            finish(&mut tl);
+            let v = check(g, Mode::D8, &tl);
+            assert_eq!(v.contains(&Rule::Dcd), dcd, "{} low {l}: {v:?}", g.name());
+            if l >= p {
+                assert!(!v.iter().any(|r| *r != Rule::Dcd), "{} low {l}: {v:?}", g.name());
+            }
+        }
+    }
+}

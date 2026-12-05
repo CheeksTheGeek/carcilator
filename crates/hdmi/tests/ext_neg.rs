@@ -671,7 +671,7 @@ fn clean_vrr_streams() {
     let mut m = 1690;
     for i in 0..400u64 {
         let mut f = Frame::of(&b, 1, m);
-        f.period_ps = ((f.period_ps as i128 * 0 + (m as i128 + 1125) * 2200 * 1_000_000_000_000 / 148_500_000) as u64).max(1);
+        f.period_ps = (((m as i128 + 1125) * 2200 * 1_000_000_000_000 / 148_500_000) as u64).max(1);
         c.frame(i, &VtemSeen::Vtem(v), &f, 16);
         cum += f.period_ps as i128 - tt;
         m = if cum > 0 { 1690 } else { 1691 };

@@ -98,7 +98,7 @@ impl Sc {
         ts.sort_unstable();
         ts.dedup();
         for t in ts {
-            let hpd = self.hpd.iter().filter(|h| h.0 <= t).next_back().map_or(true, |h| h.1);
+            let hpd = self.hpd.iter().rfind(|h| h.0 <= t).is_none_or(|h| h.1);
             c.eval(t, hpd, lvl(&self.m, t), lvl(&self.s, t));
         }
         c
@@ -231,108 +231,108 @@ fn trip(r: EarcRule) -> Vec<EarcRule> {
         EarcRule::Heartbeat => rules(&bench(TxCfg { hb_period: 56 * MS, ..TxCfg::default() }, RxCfg::default(), 500).chk),
         EarcRule::LostHeartbeat => rules(&bench(TxCfg { heartbeats: Some(2), ..TxCfg::default() }, RxCfg { lost_hb: 115 * MS, ..RxCfg::default() }, 600).chk),
         EarcRule::CmBitTime => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.xb(Pkt::cmd(OP_READ), Some(Pkt::cmd(OP_ACK)), BitTime { bit: 1_060_000, ..BitTime::default() }, 10 * US);
             run_default(&mut s)
         }
         EarcRule::CmToggle => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.xb(Pkt::cmd(OP_READ), Some(Pkt::cmd(OP_ACK)), BitTime { tgl: 400_000, ..BitTime::default() }, 10 * US);
             run_default(&mut s)
         }
         EarcRule::PktFraming => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             let mut bits = Pkt::cmd(OP_READ).bits();
             bits.push(true);
-            s.m.push(Burst::bits(&bits, 1 * MS, BitTime::default()));
+            s.m.push(Burst::bits(&bits, MS, BitTime::default()));
             // the first 26 bits are a valid <eARC_READ>: the Slave answers it after the 26th bit
-            s.s.push(Burst::packet(&Pkt::cmd(OP_ACK), 1 * MS + 36 * US, BitTime::default()));
+            s.s.push(Burst::packet(&Pkt::cmd(OP_ACK), MS + 36 * US, BitTime::default()));
             s.probes.push(2 * MS);
             rules(&s.run(CmCfg::default()))
         }
         EarcRule::PktEcc => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.x(Pkt::cmd(OP_READ).bad_ecc(), Some(Pkt::cmd(OP_ACK)));
             run_default(&mut s)
         }
         EarcRule::PktParity => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.x(Pkt::cmd(OP_READ).bad_parity(), Some(Pkt::cmd(OP_ACK)));
             run_default(&mut s)
         }
         EarcRule::CmdOpcode => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.x(Pkt::cmd(0x03), None);
             run_default(&mut s)
         }
         EarcRule::CmdIssuer => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.x(Pkt::cmd(OP_ACK), None);
             run_default(&mut s)
         }
         EarcRule::Sequence => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.x(Pkt::data(DEV_STATUS), None);
             run_default(&mut s)
         }
         EarcRule::NackUnsupported => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.x(Pkt::cmd(OP_READ), Some(Pkt::cmd(OP_ACK)));
             s.x(Pkt::data(0x55), Some(Pkt::cmd(OP_ACK)));
             run_default(&mut s)
         }
         EarcRule::Turnover => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.xb(Pkt::cmd(OP_READ), Some(Pkt::cmd(OP_ACK)), BitTime::default(), 6 * US);
             run_default(&mut s)
         }
         EarcRule::Response => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.xb(Pkt::cmd(OP_READ), None, BitTime::default(), 0);
-            s.probes.push(1 * MS + 26 * US + 28 * US);
+            s.probes.push(MS + 26 * US + 28 * US);
             run_default(&mut s)
         }
         EarcRule::DriveStop => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.xb(Pkt::cmd(OP_READ), Some(Pkt::cmd(OP_ACK)), BitTime { drive_stop: 2 * US + 1, ..BitTime::default() }, 10 * US);
             run_default(&mut s)
         }
         EarcRule::MasterQuiet => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.x(Pkt::cmd(OP_READ), None);
             s.t += 9 * US; // the next master packet starts 15 us after the first one ended
             s.x(Pkt::data(DEV_STATUS), None);
             run_default(&mut s)
         }
         EarcRule::StatReserved => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.heartbeat(OK_RX | 0x20, OK_TX);
             run_default(&mut s)
         }
         EarcRule::EarcValid => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.heartbeat(OK_RX, stat::HDMI_HPD);
             run_default(&mut s)
         }
         EarcRule::EarcHpdLow => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             for (i, v) in [OK_RX, 0, OK_RX].into_iter().enumerate() {
-                s.t = 1 * MS + i as Ps * 50 * MS;
+                s.t = MS + i as Ps * 50 * MS;
                 s.heartbeat(v, OK_TX);
             }
             run_default(&mut s)
         }
         EarcRule::HdmiHpdLow => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             for (i, v) in [OK_TX, OK_TX & !stat::HDMI_HPD, OK_TX].into_iter().enumerate() {
-                s.t = 1 * MS + i as Ps * 50 * MS;
+                s.t = MS + i as Ps * 50 * MS;
                 s.heartbeat(OK_RX, v);
             }
             run_default(&mut s)
         }
         EarcRule::ConfCopy => rules(&bench(TxCfg { no_conf_copy: true, read_cds: false, ..TxCfg::default() }, RxCfg::default(), 500).chk),
         EarcRule::StatUpdate => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.heartbeat(OK_RX, OK_TX);
             let mut c = s.run(CmCfg::default());
             c.note_cap_update(2 * MS);
@@ -340,7 +340,7 @@ fn trip(r: EarcRule) -> Vec<EarcRule> {
             rules(&c)
         }
         EarcRule::CdsRead => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.write(DEV_STATUS, REG_TX_STAT, &[OK_TX | stat::CAP_CHNG_CONF]);
             s.write(DEV_STATUS, REG_TX_STAT, &[OK_TX]);
             s.t += 2 * S + 10 * MS;
@@ -348,7 +348,7 @@ fn trip(r: EarcRule) -> Vec<EarcRule> {
             rules(&s.run(CmCfg { tx_reads_cds: true }))
         }
         EarcRule::LatencyReq => {
-            let mut s = Sc::new(1 * MS);
+            let mut s = Sc::new(MS);
             s.write(DEV_STATUS, REG_LATENCY_REQ, &[251]);
             run_default(&mut s)
         }
@@ -461,9 +461,9 @@ fn hpd_low_100_ms_and_disconnect_50_ms() {
 #[test]
 fn heartbeat_every_55_ms_at_most() {
     for (gap, ok) in [(55 * MS, true), (55 * MS + 1, false)] {
-        let mut s = Sc::new(1 * MS);
+        let mut s = Sc::new(MS);
         s.heartbeat(OK_RX, OK_TX);
-        s.t = 1 * MS + gap;
+        s.t = MS + gap;
         s.heartbeat(OK_RX, OK_TX);
         ok_at(ok, run_default(&mut s), EarcRule::Heartbeat, &format!("gap {gap}"));
     }
@@ -472,7 +472,7 @@ fn heartbeat_every_55_ms_at_most() {
 #[test]
 fn lost_heartbeat_120_to_130_ms() {
     let base = || {
-        let mut s = Sc::new(1 * MS);
+        let mut s = Sc::new(MS);
         s.heartbeat(OK_RX, OK_TX);
         let last = s_end(&s, s.s.len() - 1);
         (s, last)
@@ -542,7 +542,7 @@ fn turnover_7_us_response_27_us_drive_stop_2_us() {
 fn hpd_bit_low_times_100_and_155_ms() {
     for (d, ok) in [(100 * MS, true), (100 * MS - 1, false)] {
         let mut s = Sc::new(0);
-        let t0 = 1 * MS;
+        let t0 = MS;
         for (i, (at, v)) in [(0, OK_RX), (50 * MS, 0), (50 * MS + d - 50 * MS, 0), (50 * MS + d, OK_RX)].into_iter().enumerate() {
             let _ = i;
             s.t = t0 + at;
@@ -555,7 +555,7 @@ fn hpd_bit_low_times_100_and_155_ms() {
     }
     for (d, ok) in [(155 * MS, true), (155 * MS - 1, false)] {
         let mut s = Sc::new(0);
-        let t0 = 1 * MS;
+        let t0 = MS;
         s.t = t0;
         s.write(DEV_STATUS, REG_TX_STAT, &[OK_TX]);
         s.t = t0 + 10 * MS;
@@ -729,7 +729,7 @@ const VERSION_OK: u8 = 1;
 fn packet_layer_bit_exact_vectors() {
     // BCH(15,10) G = x5 + x4 + x2 + 1: the ECC of a few packets computed by hand-checked polynomial division
     assert_eq!(ecc5(false, false, 0), 0);
-    assert_eq!(ecc5(true, false, 0x00), 0b01000 ^ 0b01000 ^ ecc5(true, false, 0));
+    assert_eq!(ecc5(true, false, 0x00), ecc5(true, false, 0));
     // linearity
     for a in [0u8, 1, 0x74, 0xD0, 0xFF] {
         for b in [0u8, 2, 0x55] {

@@ -51,7 +51,34 @@ FILE_FAST = {
     "crates/tilelink/src/check.rs": "--lib --test tl_rules --test tl_logic_chk --test tl_models",
     "crates/wishbone/src/check.rs": "--lib --test wb_rules --test wb_models --test wb_logic_chk --test wb_logic_w2a --test wb_logic_a2w --test wb_logic_x --test wb_intercon",
     "crates/tilelink/src/bridge.rs": "--lib --test tl_bridges --test tl_logic_a --test tl_models --test tl_rules",
+    # coherent models: pass 1 = the binaries that link the module (tl_net is the slow one: only where the module is part of that network)
+    "crates/tilelink/src/cache.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/hub.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/sys.rs": "--lib --test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_xbar_logic --test tl_coh_logic --test tl_coherent --test tl_uncached --test tl_models --test tl_rules",
+    "crates/tilelink/src/topo.rs": "--lib --test tl_xbar_logic --test tl_coh_logic --test tl_net --test tl_coherent --test tl_uncached",
+    "crates/tilelink/src/net.rs": "--lib --test tl_net_logic --test tl_xbar_logic --test tl_net",
+    "crates/amba/src/ace.rs": "--lib --test ace_chk_logic --test ace_replay_logic --test ace_coh_logic --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/ace_sys.rs": "--lib --test ace_quick_logic --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/ace_pin.rs": "--lib --test ace_quick_logic --test ace_coh_logic --test ace_replay_logic --test ace_system --test ace_pins --test ace_rules",
+    "crates/amba/src/chi.rs": "--lib --test chi_chk_logic --test chi_replay_logic --test chi_coh_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_sys.rs": "--lib --test chi_ext_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_nodes.rs": "--lib --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_link.rs": "--lib --test chi_link_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
+    "crates/amba/src/chi_pin.rs": "--lib --test chi_pin_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic --test chi_system --test chi_pins --test chi_rules",
     "crates/tilelink/src/xbar.rs": "--lib --test tl_net --test tl_logic_b --test tl_models --test tl_rules --test tl_coherent --test tl_uncached",
+}
+# pass 1 of the coherent models: only the pinned logic binary of the family (a mutant that changes a seeded run is judged by the first digest that differs, COH_FAILFAST=1 ends the
+# process there); the survivors are re-run with the binaries of FILE_FAST (and --full) in the later passes
+PASS1 = {
+    "tilelink": "--test tl_cache_logic --test tl_hub_logic --test tl_golden_logic --test tl_coh_logic",
+    "crates/tilelink/src/topo.rs": "--test tl_xbar_logic --test tl_coh_logic",
+    "crates/tilelink/src/net.rs": "--test tl_net_logic --test tl_xbar_logic",
+    "crates/amba/src/ace.rs": "--test ace_chk_logic --test ace_replay_logic",
+    "ace": "--test ace_quick_logic --test ace_coh_logic --test ace_replay_logic",
+    "crates/amba/src/chi.rs": "--test chi_chk_logic --test chi_replay_logic",
+    "crates/amba/src/chi_link.rs": "--test chi_link_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic",
+    "crates/amba/src/chi_pin.rs": "--test chi_pin_logic --test chi_quick_logic --test chi_coh_logic --test chi_replay_logic",
+    "chi": "--test chi_quick_logic --test chi_coh_logic --test chi_replay_logic",
 }
 FILES = {
     "crates/amba/src/bridge.rs": "amba",
@@ -76,6 +103,20 @@ FILES = {
     "crates/amba/src/stream.rs": "amba",
     "crates/tilelink/src/check.rs": "tilelink",
     "crates/wishbone/src/check.rs": "wishbone",
+    # the coherent models (TileLink TL-C, AMBA ACE / CHI): see docs/ref/bridges/mutation-report.md
+    "crates/tilelink/src/cache.rs": "tilelink",
+    "crates/tilelink/src/hub.rs": "tilelink",
+    "crates/tilelink/src/topo.rs": "tilelink",
+    "crates/tilelink/src/sys.rs": "tilelink",
+    "crates/tilelink/src/net.rs": "tilelink",
+    "crates/amba/src/ace.rs": "amba",
+    "crates/amba/src/ace_sys.rs": "amba",
+    "crates/amba/src/ace_pin.rs": "amba",
+    "crates/amba/src/chi.rs": "amba",
+    "crates/amba/src/chi_sys.rs": "amba",
+    "crates/amba/src/chi_nodes.rs": "amba",
+    "crates/amba/src/chi_link.rs": "amba",
+    "crates/amba/src/chi_pin.rs": "amba",
 }
 # files that hold a monitor next to models: only the 1-based line range of the monitor is mutated
 RANGES = {
@@ -200,6 +241,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--filter", default="")
     ap.add_argument("--files", nargs="*", default=list(FILES))
+    ap.add_argument("--pass1", action="store_true", help="coherent models: only the pinned logic binary of the family")
     ap.add_argument("--full", action="store_true", help="run every test binary of the package (the second pass over the survivors of the fast pass)")
     a = ap.parse_args()
     allm = []
@@ -234,12 +276,15 @@ def main():
         subprocess.run(["rsync", "-a", "--delete", "--exclude=.git", "--exclude=target", ROOT + "/", d + "/"], check=True)
         # a copy left mutated by an interrupted run is restored by rsync with the old mtime: touch every source so that cargo rebuilds it
         subprocess.run(["find", d, "-name", "*.rs", "-path", "*/crates/*", "-exec", "touch", "{}", "+"], check=True)
-        env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1")
+        env = dict(os.environ, CARGO_TARGET_DIR=f"{tbase}-{w}", TMPDIR=os.path.join(scratch, f"t{tag}{w}"), CARGO_INCREMENTAL="1", CARGO_PROFILE_RELEASE_DEBUG="0")
         os.makedirs(env["TMPDIR"], exist_ok=True)
         core = cores[w % len(cores)]
         pk = {FILES[f] for f in a.files}  # baseline of the packages whose files are being mutated
         base = ["taskset", "-c", core, "prlimit", "--as=8589934592", "cargo", "test", "-j4", "--release"]  # every mutant process under an 8 GB address-space cap
+        p1 = lambda f: PASS1.get(f) or PASS1["tilelink" if FILES[f] == "tilelink" else ("ace" if "/ace" in f else "chi")]
         def sel(f):
+            if a.pass1:
+                return ["-p", FILES[f]] + p1(f).split()
             if a.full:  # every binary of the package of the file and of the packages that use it
                 return sum([["-p", q] for q in [FILES[f]] + EXTRA_PKGS.get(f, [])], [])
             return ["-p", FILES[f]] + (FILE_FAST.get(f) or PKG[FILES[f]]).split()
@@ -256,7 +301,19 @@ def main():
             lines[m.ln] = m.newline
             open(fp, "w").write("\n".join(lines))
             try:
-                rc, out, to = run(base + sel(m.file), d, env, a.timeout)
+                # one cargo invocation per test binary, in order, stopping at the first that fails: a mutant killed by the first binary links only that one
+                targs = sel(m.file)
+                pre, rest = targs[:2], targs[2:]
+                groups, cur = [], []
+                for tok in rest:
+                    if tok in ("--lib", "--test") and cur and not (cur == ["--test"]):
+                        groups.append(cur); cur = []
+                    cur.append(tok)
+                if cur: groups.append(cur)
+                if not groups: groups = [[]]
+                for g in groups:
+                    rc, out, to = run(base + pre + g, d, env, a.timeout)
+                    if rc != 0 or to: break
             finally:
                 open(fp, "w").write(orig)
             if to: st, k = "KILLED", "resource limit: timeout (a mutant that does not end in the time limit is killed, never left running)"

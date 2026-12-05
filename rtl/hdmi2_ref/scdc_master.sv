@@ -5,7 +5,7 @@
 //   1. writes Source_Version = 1 (10.4.1.2),
 //   2. with RR = 1 sets RR_Enable (10.4.1.6, the Read Request feature, 10.4.4),
 //   3. configures the TMDS link: with a change of the TMDS_Bit_Clock_Ratio it first stops the TMDS clock (`tmds_run` = 0, 6.1.3.2 step 1), writes TMDS_Configuration (Scrambling_Enable
-//      bit 0, TMDS_Bit_Clock_Ratio bit 1), waits GAP_US and restarts the clock; `scr_en` rises when the write completes (6.1.3.1: scrambled video only after the write),
+//      bit 0, TMDS_Bit_Clock_Ratio bit 1), waits gap_us and restarts the clock; `scr_en` rises when the write completes (6.1.3.1: scrambled video only after the write),
 //   4. then either polls the Update Flags (Update Read, Figure 10-1, every POLL_US) or, with RR = 1, waits for a sink-initiated START (Read Request, 10.4.4: SDA pulled low by the
 //      sink while the bus is idle) and answers it with an Update Read; every flag read set is written back (10.4.1.3) before the flags are read again,
 //   5. reads TMDS_Scrambler_Status (offset 0x21, combined format read, Figure 10-2) until it is 1 (at most 200 ms after the start of scrambled video, 6.1.3.1) and sets `done`.
@@ -16,6 +16,7 @@
 //   12 HDMI2-S15 RR_Enable written although the sink's RR_Capable is 0     13 HDMI2-S16 FLT_no_retrain written (CONFIG_0 = 3)
 //   14 HDMI2-R12 the clock resumes 0.5 ms after the ratio write            15 HDMI2-R13 the clock resumes 120 ms after the ratio write
 //   16 HDMI2-S7  the Update Flags are read once only (no polling)          17 HDMI2-S8  flags read set are not written back
+//   19 (with the sink's RR_FAULT) the source never answers a Read Request
 //   18 HDMI2-S1  the SCDC is accessed although the sink has no SCDC (HF-VSDB without SCDC_Present)
 `timescale 1ps/1ps
 
@@ -24,13 +25,15 @@ module scdc_master #(
   parameter int SCR = 1,         // 1: enable scrambling
   parameter int RATIO40 = 0,     // 1: TMDS_Bit_Clock_Ratio 1/40 (character rate above 340 Mcsc)
   parameter int RR = 0,          // 1: use the Read Request instead of polling
-  parameter int POLL_US = 1000,
-  parameter int GAP_US = 2000,   // clock off time around the ratio write: between 1 ms and 100 ms (6.1.3.2)
-  parameter int NPOLL = 3        // polls of the flags after the status became 1
+  parameter int NPOLL = 3,       // polls of the flags after the status became 1
+  parameter int SCDC = 1         // the sink's HF-VSDB has SCDC_Present (0: no SCDC access, except with fault 18)
 ) (
   input  logic       clk,
   input  logic       rst_n,
   input  logic       go,
+  input  logic [15:0] poll_us,   // polling interval
+  input  logic [15:0] gap_us,    // clock off time around the ratio write: between 1 ms and 100 ms (6.1.3.2)
+  input  logic [15:0] start_us,  // delay before the first transaction
   input  logic [7:0] fault,
   input  logic       scl_i,
   input  logic       sda_i,
@@ -39,6 +42,7 @@ module scdc_master #(
   output logic       tmds_run,
   output logic       scr_en,
   output logic       done,
+  output logic       cfg_done,   // TMDS_Configuration written
   output logic [31:0] n_tx,
   output logic [31:0] n_rr
 );
@@ -161,12 +165,12 @@ module scdc_master #(
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
-      sq <= S_IDLE; step <= 0; wait_c <= 0; tmds_run <= 1'b1; scr_en <= 1'b0; done <= 1'b0; flags0 <= 8'd0; flags1 <= 8'd0; status <= 8'd0; polls <= 0; status_ok <= 1'b0;
+      sq <= S_IDLE; step <= 0; wait_c <= 0; tmds_run <= 1'b0; cfg_done <= 1'b0; scr_en <= 1'b0; done <= 1'b0; flags0 <= 8'd0; flags1 <= 8'd0; status <= 8'd0; polls <= 0; status_ok <= 1'b0;
       cmd_byte <= 1'b0; cmd_start <= 1'b0; cmd_rstart <= 1'b0; cmd_stop <= 1'b0; cmd_skipstart <= 1'b0; tx_byte <= 8'd0; tx_read <= 1'b0; tx_ack_send <= 1'b0;
       ntx <= 0; nrr <= 0; scr_started <= 1'b0; since_cfg <= 0; w_off <= 8'd0; w_val <= 8'd0; sink_start_seen <= 1'b0; idle_c <= 0;
     end else begin
       cmd_start <= 1'b0; cmd_rstart <= 1'b0; cmd_stop <= 1'b0; cmd_byte <= 1'b0; cmd_skipstart <= 1'b0;
-      if (sq == S_IDLE && go) sq <= S_VER;
+      if (sq == S_IDLE && go) begin wait_c <= wait_c + 1; if (wait_c >= start_us * CYC_PER_US) begin sq <= (SCDC == 0 && fault != 8'd18) ? S_FIN : S_VER; wait_c <= 0; tmds_run <= (SCDC == 0 && fault != 8'd18); done <= (SCDC == 0 && fault != 8'd18); end end
       case (sq)
         S_IDLE: ;
         S_VER, S_RRE, S_CFG, S_WB: begin
@@ -191,7 +195,7 @@ module scdc_master #(
             case (sq)
               S_VER: sq <= (RR != 0 || fault == 8'd12) ? S_RRE : S_CLKOFF;
               S_RRE: sq <= S_CLKOFF;
-              S_CFG: begin sq <= S_GAP; scr_en <= (SCR != 0 && fault != 8'd3 && fault != 8'd1); wait_c <= 0; end
+              S_CFG: begin sq <= S_GAP; cfg_done <= 1'b1; scr_en <= (SCR != 0 && fault != 8'd3 && fault != 8'd1); wait_c <= 0; end
               S_WB: sq <= S_POLL_WAIT;
               default: ;
             endcase
@@ -199,13 +203,13 @@ module scdc_master #(
         end
         S_CLKOFF: begin
           // 6.1.3.2 step 1: suspend the TMDS clock and data before the write when the ratio changes (RATIO40 = 1); with ratio 1/10 nothing changes
-          if (RATIO40 != 0) tmds_run <= 1'b0;
+          tmds_run <= 1'b0;
           sq <= S_CFG; step <= 0;
         end
         S_GAP: begin
-          // the clock resumes GAP_US after the write (1 ms .. 100 ms); with an unchanged ratio there is nothing to wait for
+          // the clock resumes gap_us after the write (1 ms .. 100 ms); with an unchanged ratio there is nothing to wait for
           wait_c <= wait_c + 1;
-          if (RATIO40 == 0 || wait_c >= ((fault == 8'd14) ? 500 : (fault == 8'd15) ? 120000 : GAP_US) * CYC_PER_US) begin tmds_run <= 1'b1; sq <= S_WAITSCR; wait_c <= 0; end
+          if (RATIO40 == 0 || wait_c >= ((fault == 8'd14) ? 500 : (fault == 8'd15) ? 120000 : gap_us) * CYC_PER_US) begin tmds_run <= 1'b1; sq <= S_WAITSCR; wait_c <= 0; end
         end
         S_WAITSCR: begin
           wait_c <= wait_c + 1;
@@ -216,8 +220,8 @@ module scdc_master #(
           wait_c <= wait_c + 1;
           if (RR != 0) begin
             if (scl_i && !sda_i && eng == E_IDLE) idle_c <= idle_c + 1; else idle_c <= 0;
-            if (idle_c == 3) begin cmd_skipstart <= 1'b1; sq <= S_UPD; step <= 1; nrr <= nrr + 1; idle_c <= 0; end
-          end else if (wait_c >= POLL_US * CYC_PER_US && !(fault == 8'd16 && polls >= 1)) begin
+            if (idle_c == 3 && fault != 8'd19) begin cmd_skipstart <= 1'b1; sq <= S_UPD; step <= 1; nrr <= nrr + 1; idle_c <= 0; end
+          end else if (wait_c >= poll_us * CYC_PER_US && !(fault == 8'd16 && polls >= 1)) begin
             sq <= S_UPD; step <= 0; wait_c <= 0;
           end
         end

@@ -70,8 +70,8 @@ module tb_scdc_unit;
   wire tmds_run, scr_en, done;
   wire [31:0] n_tx, n_rr;
   logic [7:0] status_in = 8'd0;
-  scdc_master #(.SCR(1), .RATIO40(1), .RR(0), .POLL_US(300), .GAP_US(1500), .NPOLL(2)) m (
-    .clk(clk), .rst_n(rst_n), .go(go), .fault(8'd0), .scl_i(scl), .sda_i(sda), .scl_lo(m_scl_lo), .sda_lo(m_sda_lo), .tmds_run(tmds_run), .scr_en(scr_en), .done(done), .n_tx(n_tx), .n_rr(n_rr));
+  scdc_master #(.SCR(1), .RATIO40(1), .RR(0), .NPOLL(2)) m (
+    .clk(clk), .rst_n(rst_n), .go(go), .poll_us(16'd300), .gap_us(16'd1500), .start_us(16'd0), .fault(8'd0), .scl_i(scl), .sda_i(sda), .scl_lo(m_scl_lo), .sda_lo(m_sda_lo), .tmds_run(tmds_run), .scr_en(scr_en), .done(done), .cfg_done(), .n_tx(n_tx), .n_rr(n_rr));
   scdc_slave_model s (.scl(scl), .sda_i(sda), .sda_lo(s_sda_lo), .status_in(status_in));
   initial begin
     #2000000 go = 1;

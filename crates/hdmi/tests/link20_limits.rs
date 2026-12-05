@@ -247,6 +247,26 @@ fn r7_one_sscp_per_field_is_enough_and_none_is_not() {
 }
 
 #[test]
+fn cts_sscp_on_every_control_period_is_accepted() {
+    // 6.1.2.4.1: a Sink supports more frequent SSCPs than one per field (CTS test equipment sends one every one or more lines)
+    let canon = frames(4, Avi::default());
+    let ctl = |t: &hdmi::stream::Triple| t.iter().all(|c| tmds::decode_control(*c).is_some());
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 1;
+    while i + 8 <= canon.len() {
+        if ctl(&canon[i]) && !ctl(&canon[i - 1]) && canon[i..i + 8].iter().all(ctl) {
+            runs.push((i, 8));
+            i += 8;
+        } else {
+            i += 1;
+        }
+    }
+    runs.insert(0, (first_run(&canon), 8));
+    assert!(runs.len() > 20, "{}", runs.len());
+    pass(&base(&scramble_runs(&canon, &runs), true, 1));
+}
+
+#[test]
 fn r16_the_status_clears_two_field_periods_after_the_last_scrambled_codes() {
     let (tl0, _) = clean();
     let l = tl0.run(cfg());

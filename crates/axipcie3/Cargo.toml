@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "axipcie3"
+description = "AXI Bridge for PCI Express Gen3 (PG194): rule catalogue, register file, address translation, abnormal-condition responses, interrupt handshakes and the port monitor"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only fault injection into the bridge model (src/fault.rs); never enable in a normal build.
+fault = []
+
+[dev-dependencies]
+axipcie3 = { path = ".", features = ["fault"] }

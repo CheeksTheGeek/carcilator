@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "tsn"
+description = "Simulator-independent IEEE 802.1 Time-Sensitive Networking models: gPTP (802.1AS), credit-based shaper, scheduled traffic gate control lists, frame preemption, per-stream filtering and policing, VLAN priority mapping, transmission selection, bridge-port and end-station models"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+periph = { path = "../periph" }
+eth = { path = "../eth" }
+
+[features]
+# Test-only mutation hook (src/mutation.rs, tools/tsn/mutate.sh). Never a default feature (guarded by tests/catalogue.rs).
+mutation = []

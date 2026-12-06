@@ -1158,6 +1158,11 @@ impl Checker {
         std::mem::take(&mut self.line_err[i])
     }
 
+    /// Test hook: the Finalized Configuration of module `i` (as after its parameter exchange).
+    pub fn assume_fin(&mut self, i: usize, fin: u64) {
+        self.s[i].fin = Some(fin);
+    }
+
     /// The UCIe Link Control register of module `i` was written with `lc` before the Link trained.
     pub fn set_link_control(&mut self, i: usize, lc: u32) {
         self.s[i].lc = Some(lc);
@@ -1298,8 +1303,6 @@ impl Checker {
             (1, 0x2c) => {
                 if s.st == S_ACTIVE && fmt != 0 { (1 << 13 | 0xf << 14, 1 << 13 | fmt << 14, 0) } else { (0, 0, 1 << 13 | 0xf << 14) }
             }
-            // Internal Error: set by the LinkError events the checker saw (the shadow), cleared by a write of 1
-            (1, 0x10) => (1 << 2, s.shadow.read(1, 0x10) & (1 << 2), 0),
             // CRC Error Detected / Adapter LSM transition to Retrain depend on bit errors the checker does not see: not judged
             (1, 0x1c) => (0, 0, 0x3),
             _ => (0, 0, 0),
@@ -1372,6 +1375,11 @@ impl Checker {
             let expect = (self.s[i].shadow.read(blk, off) & !hw_mask) | (hw_val & hw_mask);
             let got = d.unwrap_or(0) as u32;
             let mut diff = (got ^ expect) & !ignore;
+            // Internal Error (a LinkError of the RDI sets it, a write of 1 clears it): the shadow has the events; a bit the hardware should have set that reads 0 is the hardware's (UC-RG5)
+            if blk == 1 && off == 0x10 && expect & !got & (1 << 2) != 0 {
+                self.report(Rule::RgHw, format!("module {i}: Internal Error of {off:#x} reads {got:08x}, a LinkError of the RDI was seen"));
+                diff &= !(1 << 2);
+            }
             if diff & hw_mask != 0 {
                 self.report(Rule::RgHw, format!("module {i}: hardware-driven bits of {off:#x} read {got:08x}, expected {expect:08x}"));
                 diff &= !hw_mask;

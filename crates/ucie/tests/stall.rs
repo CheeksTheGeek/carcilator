@@ -190,12 +190,19 @@ fn a_retrain_runs_behind_a_stall_handshake_and_the_flits_go_on() {
 
 #[test]
 fn link_reset_and_disabled_run_behind_a_stall_handshake() {
+    // either die may be the one whose Protocol Layer asks: the partner's TRAINERROR request can arrive before this die's handshake is through and is then answered after it
     for kind in [ucie::phy::RDI_LINKRESET, ucie::phy::RDI_DISABLED] {
-        let mut l = pair(40, &[]);
-        l.ada = Some(Adapter::new(40).with_link_down(kind));
-        let o = run_link_until(&mut l, 30_000_000, |_| {}, |l| l.ada.as_ref().unwrap().ld_done && l.ada.as_ref().unwrap().done() && l.adb.as_ref().unwrap().done());
-        assert!(o.done && o.ids.is_empty(), "kind {kind}: {:?}\n{}", o.ids, o.text);
-        assert!(o.stalls[0] >= 1 && o.stalls[2] >= 1, "kind {kind}: {:?}", o.stalls);
+        for from_a in [true, false] {
+            let mut l = pair(40, &[]);
+            if from_a {
+                l.ada = Some(Adapter::new(40).with_link_down(kind));
+            } else {
+                l.adb = Some(Adapter::new(40).with_link_down(kind));
+            }
+            let o = run_link_until(&mut l, 30_000_000, |_| {}, |l| (l.ada.as_ref().unwrap().ld_done || l.adb.as_ref().unwrap().ld_done) && l.ada.as_ref().unwrap().done() && l.adb.as_ref().unwrap().done());
+            assert!(o.done && o.ids.is_empty(), "kind {kind} from_a {from_a}: {:?}\n{}", o.ids, o.text);
+            assert!(o.stalls[0] >= 1 && o.stalls[2] >= 1, "kind {kind} from_a {from_a}: {:?}", o.stalls);
+        }
     }
 }
 

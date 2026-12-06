@@ -226,6 +226,8 @@ pub struct Phy {
     stall_req_q: bool,
     /// A defect for the negative tests: the exits from Active run without the stall handshake (UC-RD7).
     pub flt_no_stall: bool,
+    stall_ld_done: bool,
+    te_req_deferred: bool,
     /// A defect: `pl_stallreq` falls before `lp_stallack` rose (UC-RD6).
     pub flt_stall_drop: bool,
     pub inband_pres: bool,
@@ -339,6 +341,8 @@ impl Phy {
             stall: None,
             stall_req_q: false,
             flt_no_stall: false,
+            stall_ld_done: false,
+            te_req_deferred: false,
             flt_stall_drop: false,
             inband_pres: false,
             req_active_sent: false,
@@ -754,7 +758,12 @@ impl Phy {
             }
             "TRAINERROR Entry req" => {
                 // (the defect `flt_ld_stay`: a die whose RDI is in LinkReset / Disabled but whose Link does not go down ignores the partner's request too)
-                if !matches!(self.st, S_RESET | S_TRAINERROR) && !(self.flt_ld_stay && matches!(self.rdi_sts, RDI_LINKRESET | RDI_DISABLED)) {
+                let ld_through = self.ld_sent.is_some() && self.ld_got_rsp && self.ld_rsp_sent;
+                if ld_through && !self.stall_ld_done && !self.flt_no_stall && self.rdi_sts == RDI_ACTIVE && self.st == S_ACTIVE {
+                    // the RDI is about to leave Active for LinkReset / Disabled: the stall handshake (10.3.2) comes first, the answer after it
+                    self.te_req_deferred = true;
+                    self.stall_then(StallExit::Ld);
+                } else if !matches!(self.st, S_RESET | S_TRAINERROR) && !(self.flt_ld_stay && matches!(self.rdi_sts, RDI_LINKRESET | RDI_DISABLED)) {
                     self.send("TRAINERROR Entry resp", 0, None);
                     self.te_resp_pending = true;
                 }
@@ -848,8 +857,15 @@ impl Phy {
                 self.enter(if k == RDI_L1 { S_L1 } else { S_L2 });
             }
             StallExit::Ld => {
+                self.stall_ld_done = true;
                 self.attempts_left = self.cfg.attempts;
-                self.trainerror();
+                if std::mem::take(&mut self.te_req_deferred) {
+                    // the partner asked first: answer it (that completes the handshake, the Link goes down)
+                    self.send("TRAINERROR Entry resp", 0, None);
+                    self.te_resp_pending = true;
+                } else {
+                    self.trainerror();
+                }
             }
         }
     }
@@ -904,6 +920,8 @@ impl Phy {
 
     fn enter_trainerror(&mut self) {
         self.stats.trainerrors += 1;
+        self.stall_ld_done = false;
+        self.te_req_deferred = false;
         self.out = None;
         self.trainerror_out = None;
         self.te_resp_pending = false;

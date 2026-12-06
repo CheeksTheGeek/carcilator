@@ -99,11 +99,12 @@ pub struct Syn {
     tweak: Option<Tweak>,
     line_errs: Vec<usize>,
     pm_ad: Vec<(usize, u8)>,
+    fins: Vec<(usize, u64)>,
 }
 
 impl Syn {
     pub fn new() -> Syn {
-        Syn { g: Geometry::STD16, words: Vec::new(), states: Vec::new(), tweak: None, line_errs: Vec::new(), pm_ad: Vec::new() }
+        Syn { g: Geometry::STD16, words: Vec::new(), states: Vec::new(), tweak: None, line_errs: Vec::new(), pm_ad: Vec::new(), fins: Vec::new() }
     }
 
     /// Queue a serial word (and `gap` UI of idle after it) at tick `t` on module `i`.
@@ -139,6 +140,12 @@ impl Syn {
         self
     }
 
+    /// The Finalized Configuration of module `i` is `fin` (the checker's `assume_fin`).
+    pub fn fin(&mut self, i: usize, fin: u64) -> &mut Syn {
+        self.fins.push((i, fin));
+        self
+    }
+
     pub fn tweak(&mut self, f: impl Fn(u64, usize, &mut Dir) + 'static) -> &mut Syn {
         self.tweak = Some(Box::new(f));
         self
@@ -151,6 +158,9 @@ impl Syn {
         }
         for &(i, k) in &self.pm_ad {
             chk.assume_pm_adapter(i, k);
+        }
+        for &(i, f) in &self.fins {
+            chk.assume_fin(i, f);
         }
         let mut tx = [SbTx::new(), SbTx::new()];
         let mut st = [S_RESET, S_RESET];

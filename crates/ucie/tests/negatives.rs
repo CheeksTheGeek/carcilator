@@ -557,7 +557,15 @@ fn case(r: Rule) -> Vec<&'static str> {
         ),
         Rule::MpgHeartbeat | Rule::MpgDown | Rule::MpgInitTimeout => mg_timing_case(r),
         // a read of the Uncorrectable Error Status returns the Internal Error bit although no LinkError was seen
-        Rule::RgHw => reg_read_case(false, 0x10, 0x4),
+        Rule::RgHw => {
+            // module 1 is in ACTIVE with Format 3 and answers a read of its Link Status with 0 (not up)
+            let (r, rd) = reg_req(sb::OP_CFG_RD32, 1, 0x14, None);
+            let c = sb::cpl_hdr(sb::OP_CPL32, 1, 0xf, sb::ST_SC, Some(0));
+            let mut s = reg_syn();
+            s.fin(1, d2d::ADV_STREAM | d2d::ADV_RETRY | d2d::FIN_STD_END);
+            s.pkt(100, 0, r, rd).pkt(1000, 1, c, Some(0));
+            s.run(3000)
+        }
         Rule::RgLink => {
             let mut c = Checker::new(Geometry::STD16, MS);
             c.set_link_control(0, 0x0000_2000);

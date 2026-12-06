@@ -2540,7 +2540,7 @@ module ucie_die #(
           end else begin
             ad_t = ad_t + 1;
             comp_tick();
-            if (rt_flow && ad_st == 3) begin rt_flow = 0; shp_start(); end   // every return of the RDI to Active from Retrain is an FDI Active entry: the handshake phase runs again
+            if (rt_flow && ad_st == 3 && !rs_busy) begin rt_flow = 0; shp_start(); end   // every return of the RDI to Active from Retrain is an FDI Active entry: the handshake phase runs again
             if (FAULT == 152 && !f152 && ad_st == 3 && !rt_flow && shp_sent >= 5) begin f152 = 1; send(8'h02, 8'h0B, 16'h0, 1'b0, 64'd0); end   // the defect: a {LinkMgmt.RDI.Rsp.Retrain} nobody asked for
             if (shp_to && !rt_req_out && !rt_flow) begin
               // 3.8: after 128 flits the Adapter stops and requests Link Retrain (4.5.3.7.1: {LinkMgmt.RDI.Req.Retrain})

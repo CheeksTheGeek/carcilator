@@ -720,7 +720,7 @@ impl Foreign for UcieEnv {
             let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 63 && (self.sv_reg >> 8) == 0;
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
             let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| if m.down.is_some() || m.flt_is_noinit() { 0 } else { u64::from(m.enabled.unwrap_or(0)) * 12 });
-            let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
+            let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && u64::from((self.sv_mg >> 8) & 0xff) >= mg_want(ad.mpg_sb.as_ref()) && u64::from((self.sv_mg >> 16) & 0xff) >= mg_want(ad.mpg.as_ref()) && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
             if ad.done() && ad.comp_done() && (!self.ld_wait || ad.ld_done) && self.recal_done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.sbmgpar && !self.sbmgpar_sent && self.t - t0 >= 100 {

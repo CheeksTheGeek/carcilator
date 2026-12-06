@@ -46,3 +46,9 @@ Verilator's CPU-s barely move under load (Servant rebuilt at load 58: 16.6 CPU-s
    flow for long runs. Collides with "one default flow for both columns".
 
 Without one of these, the compile column stays lost; the work inside today's rules is worth ~20-35 % (fewer copies per unit, flat crate split for wall).
+
+## 5. User decision (2026-12-05)
+
+None of 1-3: "I cannot sacrifice any amount of runtime speed for compile time speed". Compile-time work is limited to changes that leave the
+final binary's run speed unchanged (paired cycles/instructions, identical output): the runtime pool fix of this lane, front-end reuse for the profile-use
+build, faster generation, source rustc never needed. PGO stays.

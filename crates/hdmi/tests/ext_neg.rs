@@ -824,3 +824,82 @@ fn combined_checker_end_to_end_at_packet_level() {
     assert_eq!(x.drain().len(), 1);
     assert!(x.drain().is_empty());
 }
+
+// ---------------------------------------------------------------- source mutation survivors (docs/ref/hdmi/mutation2.md)
+
+#[test]
+fn a_hf_vsif_shorter_than_pb5_is_a_format_fault_alone() {
+    // Table 10-3: PB4 is the version and PB5 carries CCBPC / ALLM_Mode / 3D_Valid, so an HF-VSIF has Length 5 at least; the OUI alone (Length 3) already makes it an HF-VSIF
+    for len in [3usize, 4] {
+        let mut data = vec![OUI[0], OUI[1], OUI[2], 1];
+        data.truncate(len);
+        let p = Packet::infoframe(0x81, 1, &data);
+        assert!(is_hf_vsif(&p), "Length {len}");
+        assert_eq!(allm_stream(|c| c.packet(0, &p)), vec![AllmRule::HfVsifFormat], "Length {len}");
+    }
+    let p = Packet::infoframe(0x81, 1, &[OUI[0], OUI[1], OUI[2], 1, 0]);
+    assert!(allm_stream(|c| c.packet(0, &p)).is_empty());
+}
+
+#[test]
+fn emp_first_packet_sequence_reserved_bits_and_ds_type_3() {
+    // Table 8-17: Sequence_Index 0 in the first EMP of a data set; PB0 bit 0 and PB1 are reserved (0); DS_Type 3 is reserved
+    let mut c = emp_checker();
+    let mut p = single(2, 5, 1, |_| {});
+    p.hb[2] = 1;
+    feed(&mut c, &[p]);
+    c.end_mtw(1);
+    assert_eq!(c.rules(), vec![EmpRule::Sequence]);
+    let mut c = emp_checker();
+    let p = single(2, 5, 1, |_| {});
+    let mut b = p.body();
+    b[0] |= 1;
+    feed(&mut c, &[Packet::from_body(p.hb, &b)]);
+    c.end_mtw(1);
+    assert_eq!(c.rules(), vec![EmpRule::Fields], "PB0 bit 0");
+    let mut c = emp_checker();
+    c.supported.push((2, 6));
+    feed(&mut c, &[single(2, 6, 3, |_| {})]);
+    c.end_mtw(1);
+    assert!(c.rules().contains(&EmpRule::Fields), "DS_Type 3: {:?}", c.rules());
+    let mut c = emp_checker();
+    c.supported.push((2, 6));
+    feed(&mut c, &[single(2, 6, 0, |_| {})]);
+    c.end_mtw(1);
+    assert!(!c.rules().contains(&EmpRule::Fields));
+}
+
+#[test]
+fn vendor_data_sets_with_oui_0_are_flagged_from_exactly_3_bytes() {
+    // 10.10.1.2: Organization_ID 0 data sets start with the OUI; 0 is not an OUI. Exactly 3 bytes (the minimum), 4 bytes and more are judged, 2 bytes are too short for an OUI
+    for n in [3usize, 4, 25] {
+        let mut c = emp_checker();
+        c.vendor_ouis.push([0, 0, 0]);
+        let mut d = vec![0u8; n];
+        if n > 3 {
+            d[3] = 7;
+        }
+        let mut ds = DataSet::new(0, 4, 1, &d);
+        if n == 3 {
+            // the shape that is a clean minimum length data set
+            ds.end = true;
+            ds.new = false;
+        }
+        feed(&mut c, &ds.to_packets());
+        c.end_mtw(1);
+        assert_eq!(c.rules(), vec![EmpRule::Fields], "{n} bytes");
+    }
+    // two bytes are below the minimum even with End = 1, New = 0 (the shape that is clean for exactly 3 bytes)
+    let mut c = emp_checker();
+    let mut ds = DataSet::new(0, 4, 1, &[1, 2]);
+    ds.end = true;
+    ds.new = false;
+    feed(&mut c, &ds.to_packets());
+    assert!(c.rules().contains(&EmpRule::Mlds), "{:?}", c.rules());
+    let mut c = emp_checker();
+    let mut ds = DataSet::new(0, 4, 1, &[1, 2, 3]);
+    ds.end = true;
+    ds.new = false;
+    feed(&mut c, &ds.to_packets());
+    assert!(!c.rules().contains(&EmpRule::Mlds), "{:?}", c.rules());
+}

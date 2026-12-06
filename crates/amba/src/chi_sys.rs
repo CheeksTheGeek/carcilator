@@ -36,6 +36,8 @@ pub enum ChiFault {
     CreditLeak,
     /// An RN-F never sends one `CompAck`: rule RSP-6.
     MissingCompAck,
+    /// The Home merges a partial non-snooped write into a zero line instead of the line read before (the old `WriteNoSnpPtl` bug, E.b 2.10.3): data scoreboard.
+    PtlZeroFill,
 }
 
 #[derive(Clone, Debug)]
@@ -181,7 +183,8 @@ struct HTx {
     mem_beats: u8,
     pending_pd_write: bool,
     wdata: Line,
-    wmask: u8,
+    /// Byte enables of the write data received so far, one byte per 8-byte word of the line (E.b 2.10.3).
+    wbe: [u8; WORDS],
     wbeats: u8,
     combined: bool,
     sent_dbid: bool,
@@ -1315,6 +1318,10 @@ impl ChiSystem {
             self.reserved = self.reserved.saturating_sub(1);
             return;
         }
+        // PrefetchTgt goes to a Subordinate and has no response, no Retry and no tracker (E.b 2.3.6, 2.11); one that reaches the Home is discarded (E.b 9.4.5)
+        if f.opcode == PREFETCH_TGT {
+            return;
+        }
         let rid = self.rns[l].id;
         let full = self.hn_used() + (self.reserved as usize) >= TRACKERS;
         if f.allow_retry {
@@ -1350,7 +1357,7 @@ impl ChiSystem {
             mem_beats: 0,
             pending_pd_write: false,
             wdata: [0; WORDS],
-            wmask: 0,
+            wbe: [0; WORDS],
             wbeats: 0,
             combined: false,
             sent_dbid: false,
@@ -1385,7 +1392,8 @@ impl ChiSystem {
             READ_UNIQUE => (if alt { SNP_CLEAN_INVALID } else { SNP_UNIQUE }, false),
             CLEAN_UNIQUE => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
             MAKE_UNIQUE | MAKE_INVALID => (if alt { pick(&mut self.rng, &[SNP_UNIQUE, SNP_CLEAN_INVALID]) } else { SNP_MAKE_INVALID }, false),
-            CLEAN_SHARED => (SNP_CLEAN_SHARED, false),
+            // CleanSharedPersist is answered with Comp like CleanShared (E.b 2.3.5: the Home returns Comp), its snoop is the same
+            CLEAN_SHARED | CLEAN_SHARED_PERSIST => (SNP_CLEAN_SHARED, false),
             CLEAN_INVALID => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
             WRITE_UNIQUE_FULL => (if alt { pick(&mut self.rng, &[SNP_UNIQUE, SNP_CLEAN_INVALID]) } else { SNP_MAKE_INVALID }, false),
             WRITE_UNIQUE_PTL => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
@@ -1478,7 +1486,7 @@ impl ChiSystem {
         let have = t.pd.or(t.any);
         let needs_sn_read = match op {
             READ_NO_SNP => true,
-            READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | WRITE_UNIQUE_PTL => have.is_none(),
+            READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL => have.is_none(),
             _ => false,
         };
         if needs_sn_read {
@@ -1535,7 +1543,7 @@ impl ChiSystem {
                 }
                 self.hn_reply(id, pass);
             }
-            CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID => {
+            CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_SHARED_PERSIST | CLEAN_INVALID => {
                 if let Some(d) = pd {
                     let t = self.htx[id].as_mut().unwrap();
                     t.pending_pd_write = true;
@@ -1665,7 +1673,7 @@ impl ChiSystem {
                     let (_, data) = t.snp_partial.remove(&key).unwrap();
                     // Dirty data of a request that never hands the line on goes to memory at once: the snoopee may keep a Unique copy and
                     // write newer data back before this request finishes, which must reach memory after this older data
-                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID);
+                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_SHARED_PERSIST | CLEAN_INVALID);
                     let line = t.line;
                     if f.resp & 4 != 0 && !write_now {
                         t.pd = Some(data);
@@ -1687,7 +1695,9 @@ impl ChiSystem {
                 let h = usize::from(f.data_id >> 1) * 4;
                 t.wdata[h..h + 4].copy_from_slice(&f.data);
                 t.wbeats |= 1 << (f.data_id >> 1);
-                t.wmask |= (0..4).fold(0u8, |m, w| if f.be >> (w * 8) & 0xFF != 0 { m | 1 << (w + h) } else { m });
+                for w in 0..4 {
+                    t.wbe[h + w] = (f.be >> (w * 8)) as u8;
+                }
                 let need = if t.op == WRITE_UNIQUE_PTL || t.op == WRITE_NO_SNP_PTL { 1 } else { 2 };
                 if t.wbeats.count_ones() == need {
                     if f.opcode == COPY_BACK_WR_DATA {
@@ -1734,16 +1744,19 @@ impl ChiSystem {
             (t.op, t.line, t.link, t.txn, t.mem.or(t.pd).or(t.any))
         };
         let _ = txn;
+        let zero_fill = op == WRITE_NO_SNP_PTL && self.fault(ChiFault::PtlZeroFill);
         let t = self.htx[id].as_ref().unwrap();
+        // E.b 2.10.3: a deasserted byte enable "must not be updated in memory", so a partial write merges into the line read before
         let mut merged = match op {
-            WRITE_UNIQUE_PTL => base_snap.unwrap_or(self.golden[line]),
+            WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL if !zero_fill => base_snap.unwrap_or(self.golden[line]),
             _ => [0; WORDS],
         };
         for w in 0..WORDS {
-            if t.wmask >> w & 1 != 0 || matches!(op, WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) {
-                merged[w] = t.wdata[w];
-                self.golden[line][w] = t.wdata[w];
-            }
+            // only the bytes whose enable is asserted are written (E.b 2.10.3); a Full write has them all
+            let be = if matches!(op, WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) { 0xFF } else { t.wbe[w] };
+            let m = (0..8).fold(0u64, |m, b| if be >> b & 1 != 0 { m | 0xFF << (b * 8) } else { m });
+            merged[w] = merged[w] & !m | t.wdata[w] & m;
+            self.golden[line][w] = self.golden[line][w] & !m | t.wdata[w] & m;
         }
         let combined = t.combined;
         let (rid, ttxn) = (self.rns[link].id, t.txn);

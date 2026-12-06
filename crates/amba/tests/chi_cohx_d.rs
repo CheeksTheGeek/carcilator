@@ -5,6 +5,8 @@
 use amba::chi::op::*;
 use amba::chi::*;
 
+mod dvm_ref;
+
 const RN: u16 = 1;
 const HN: u16 = 10;
 const RN2: u16 = 2;
@@ -194,24 +196,267 @@ fn ncb_wr_data_comp_ack_acknowledges_the_write() {
     assert_eq!(t.count(Rule::TxnIdBusy), 1);
 }
 
-// ---- SnpDVMOp part 1 carries Addr[43:4] of the DVMOp (E.b 8.1.3, Table 8-8)
+
+// ---- E.b 2.10.4 Table 2-15 and 2.10.3 on every data width: 128 bit (16 bytes), 256 bit (32), 512 bit (64)
+
+/// DataIDs of the packets of one 64-byte line on a channel of `db` bytes (E.b Table 2-15): 128 bit 0..=3, 256 bit 0 and 2, 512 bit 0.
+fn line_ids(db: usize) -> Vec<u8> {
+    (0..4u8).step_by(db / 16).collect()
+}
+
+fn comp_data(id: u8) -> Flit {
+    Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0, dbid: 3, home_nid: HN, data_id: id, be: 0xFFFF_FFFF, ..Default::default() }
+}
+
+/// Every violation of the trace is one of `rule` (the fault is caught by its own rule and by no other).
+fn only(t: &Tb, rule: Rule) -> bool {
+    t.ck.violations.iter().all(|v| v.rule == rule)
+}
+
+fn all_msgs(t: &Tb) -> Vec<String> {
+    t.ck.violations.iter().map(|v| v.to_string()).collect()
+}
 
 #[test]
-fn snp_dvm_op_part_1_ignores_the_low_four_address_bits() {
-    // DVM-2 (E.b 8.1.3 Table 8-8), defined here (`on_dvm_snoop`): part 1 carries the address bits above Addr[3:0] of the DVMOp, the low four bits of either flit address are not compared (bit 3 of the snoop is the part selector)
-    for (rlow, low) in [(0u64, 0u64), (0, 1), (0, 2), (0, 4), (0, 7), (1, 0), (2, 0), (7, 0), (1, 7), (5, 2)] {
-        let mut t = Tb::up(32);
-        t.ck.set_dvm_links(0b100);
-        let payload: u64 = 0x1234_5678_9AB0;
-        let addr: u64 = 0x4_0000_0000 | (4 << 11) | (0x15 << 4);
-        t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 0x400, opcode: DVM_OP, addr: addr | rlow, size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
-        t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
-        t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [payload, 0, 0, 0], ..Default::default() });
-        let p1 = Flit { ch: Ch::Snp, src: HN, txn: 40, opcode: SNP_DVM_OP, addr: (addr & !0xF) | low, ..Default::default() };
-        let p2 = Flit { addr: (payload & 0xFFFF_FFFF_FFF0) | 8 | (low & 7), ..p1.clone() };
-        t.on_link(2, Dir::BtoA, p1);
-        t.on_link(2, Dir::BtoA, p2);
-        assert_eq!(t.count(Rule::DvmSnoop), 0, "request low bits {rlow}, snoop low bits {low}: {:?}", t.msgs(Rule::DvmSnoop));
+fn a_line_read_is_complete_after_the_packets_of_its_channel_width_in_any_order() {
+    for db in [16usize, 32, 64] {
+        let ids = line_ids(db);
+        for order in [ids.clone(), ids.iter().rev().copied().collect::<Vec<u8>>()] {
+            let mut t = Tb::up(db);
+            t.put_hn(req(READ_NO_SNP, 5, A, 6));
+            for &id in &order {
+                t.put_rn(comp_data(id));
+            }
+            assert!(t.ck.violations.is_empty(), "db {db} order {order:?}: {:?}", all_msgs(&t));
+            // complete: the TxnID is free again
+            t.put_hn(req(READ_NO_SNP, 5, A + 0x40, 6));
+            assert_eq!(t.count(Rule::TxnIdBusy), 0, "db {db}: the read of {} packets was complete", ids.len());
+        }
+        if ids.len() > 1 {
+            // at the limit: one packet missing and the read is not complete (its TxnID is still busy)
+            let mut t = Tb::up(db);
+            t.put_hn(req(READ_NO_SNP, 5, A, 6));
+            for &id in &ids[..ids.len() - 1] {
+                t.put_rn(comp_data(id));
+            }
+            t.put_hn(req(READ_NO_SNP, 5, A + 0x40, 6));
+            assert_eq!(t.count(Rule::TxnIdBusy), 1, "db {db}: {} of {} packets", ids.len() - 1, ids.len());
+        }
     }
-    let _ = RN2;
+}
+
+#[test]
+fn a_dataid_the_channel_width_does_not_have_fires_exactly_the_data_beat_rule() {
+    // Table 2-15: DataID 1 and 3 are reserved at 256 bit, 1..=3 at 512 bit; no width has a DataID above 3
+    for (db, reserved) in [(16usize, vec![4u8, 5, 7, 8]), (32, vec![1, 3, 4, 5]), (64, vec![1, 2, 3, 4])] {
+        for id in reserved {
+            let mut t = Tb::up(db);
+            t.put_hn(req(READ_NO_SNP, 5, A, 6));
+            t.put_rn(comp_data(id));
+            assert_eq!(t.count(Rule::DataBeats), 1, "db {db} DataID {id}");
+            assert!(only(&t, Rule::DataBeats), "db {db} DataID {id}: {:?}", all_msgs(&t));
+        }
+        // a legal DataID twice: the second packet is the violation (a one-packet line is complete after the first)
+        if db == 64 {
+            continue;
+        }
+        let mut t = Tb::up(db);
+        t.put_hn(req(READ_NO_SNP, 5, A, 6));
+        let id = *line_ids(db).last().unwrap();
+        t.put_rn(comp_data(id));
+        t.put_rn(comp_data(id));
+        assert_eq!(t.count(Rule::DataBeats), 1, "db {db}: DataID {id} twice");
+    }
+}
+
+#[test]
+fn a_half_line_transfer_uses_the_dataids_of_its_half_on_every_width() {
+    // a 32-byte read: its container is the half line holding Addr (E.b 2.10.4: DataID is Addr[5:4] of the packet's lowest byte)
+    for (db, addr_off, legal) in [(16usize, 0x00u64, vec![0u8, 1]), (16, 0x20, vec![2, 3]), (32, 0x00, vec![0]), (32, 0x20, vec![2]), (64, 0x00, vec![0]), (64, 0x20, vec![0])] {
+        let mut t = Tb::up(db);
+        t.put_hn(req(READ_NO_SNP, 5, A + addr_off, 5));
+        for &id in &legal {
+            t.put_rn(comp_data(id));
+        }
+        assert!(t.ck.violations.is_empty(), "db {db} +{addr_off:#x}: {:?}", all_msgs(&t));
+        for id in line_ids(db).into_iter().filter(|i| !legal.contains(i)) {
+            let mut t = Tb::up(db);
+            t.put_hn(req(READ_NO_SNP, 5, A + addr_off, 5));
+            t.put_rn(comp_data(id));
+            assert_eq!(t.count(Rule::DataBeats), 1, "db {db} +{addr_off:#x}: DataID {id} is the other half");
+            assert!(only(&t, Rule::DataBeats));
+        }
+    }
+}
+
+/// A write beat of `data_id` with byte enables `be` to a 32-byte WriteNoSnpPtl at line offset 0x20 (window: bytes 0x20..=0x3F).
+fn window_beat(db: usize, data_id: u8, be: u64) -> Tb {
+    let mut t = Tb::up(db);
+    t.put_hn(req(WRITE_NO_SNP_PTL, 5, A + 0x20, 5));
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: DBID_RESP, dbid: 7, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 7, opcode: NON_COPY_BACK_WR_DATA, data_id, be, ..Default::default() });
+    t
+}
+
+#[test]
+fn the_byte_enable_window_follows_the_packet_position_of_every_channel_width() {
+    // the packet of DataID `id` holds bytes 16 * id .. 16 * id + db; only its bytes in 0x20..=0x3F may be enabled (E.b 2.10.3)
+    for db in [16usize, 32, 64] {
+        for id in line_ids(db) {
+            let start = 16 * usize::from(id);
+            let all = if db == 64 { u64::MAX } else { (1u64 << db) - 1 };
+            let inside = (0..db).fold(0u64, |m, k| if (0x20..0x40).contains(&(start + k)) { m | 1 << k } else { m });
+            let t = window_beat(db, id, inside);
+            assert_eq!(window_msgs(&t), 0, "db {db} DataID {id}: the enables are exactly the window bytes {inside:#x}");
+            let t = window_beat(db, id, all);
+            assert_eq!(window_msgs(&t), usize::from(inside != all), "db {db} DataID {id}: all {db} enables");
+            // negative: one lane just outside the window on top of the legal ones
+            if inside != all {
+                let outside = (0..db).find(|k| !(0x20..0x40).contains(&(start + k))).unwrap();
+                let t = window_beat(db, id, inside | 1 << outside);
+                assert_eq!(window_msgs(&t), 1, "db {db} DataID {id}: lane {outside} is outside");
+            }
+        }
+    }
+}
+
+/// An AtomicLoad (ADD, 8 bytes at line offset `off`) whose operand and CompData carry `(id, be)`.
+fn atomic_at(db: usize, off: u64, wr: (u8, u64), rd: (u8, u64)) -> Tb {
+    let mut t = Tb::up(db);
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 5, opcode: 0x30, addr: A + off, size: 3, allow_retry: true, mem_attr: 0b0101, snp_attr: true, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 5, opcode: DBID_RESP, dbid: 3, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 3, opcode: NON_COPY_BACK_WR_DATA, data_id: wr.0, be: wr.1, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Dat, src: HN, tgt: RN, txn: 5, opcode: COMP_DATA, resp: 0, dbid: 3, home_nid: HN, data_id: rd.0, be: rd.1, ..Default::default() });
+    t
+}
+
+#[test]
+fn atomic_data_sits_at_its_packet_and_lane_on_every_channel_width() {
+    // E.b 2.10.4 / 2.10.5: the 8-byte operand is in the packet that holds its bytes, at its natural lane
+    for db in [16usize, 32, 64] {
+        for off in [0x00u64, 0x08, 0x18, 0x28, 0x38] {
+            let id = ((off as usize / db) * (db / 16)) as u8;
+            let be = 0xFFu64 << (off as usize % db);
+            let t = atomic_at(db, off, (id, be), (id, be));
+            assert!(t.ck.violations.is_empty(), "db {db} +{off:#x}: {:?}", all_msgs(&t));
+            // negative: the enables one byte off, in the operand and in the data
+            let t = atomic_at(db, off, (id, be << 1), (id, be));
+            assert_eq!((t.count(Rule::AtomicData), t.count(Rule::AtomicResp)), (1, 0), "db {db} +{off:#x}");
+            let t = atomic_at(db, off, (id, be), (id, be >> 1 | 1 << 40));
+            assert_eq!((t.count(Rule::AtomicData), t.count(Rule::AtomicResp)), (0, 1), "db {db} +{off:#x}");
+            // negative: another packet of the line with the same lanes
+            if let Some(other) = line_ids(db).into_iter().find(|&o| o != id) {
+                let t = atomic_at(db, off, (other, be), (id, be));
+                assert_eq!((t.count(Rule::AtomicData), t.count(Rule::AtomicResp)), (1, 0), "db {db} +{off:#x}: operand in packet {other}");
+                let t = atomic_at(db, off, (id, be), (other, be));
+                assert_eq!((t.count(Rule::AtomicData), t.count(Rule::AtomicResp)), (0, 1), "db {db} +{off:#x}: data in packet {other}");
+                assert!(only(&t, Rule::AtomicResp));
+            }
+        }
+    }
+}
+
+// ---- SnpDVMOp payload packing: E.b 8.2.2 Table 8-8, Table 8-9, 13.10.43
+
+#[test]
+fn snp_dvm_parts_equal_the_golden_vectors_of_table_8_8() {
+    for &(r, d, want) in dvm_ref::GOLDEN {
+        assert_eq!(snp_dvm_parts(r, d, 48), want, "req {r:#x} data {d:#x}");
+        assert_eq!(dvm_ref::parts(r, d, 48), want, "the in-tree reference disagrees with the golden vector for {r:#x} / {d:#x}");
+    }
+}
+
+#[test]
+fn every_bit_of_a_dvmop_reaches_its_snoop_bits_and_only_those() {
+    // one bit at a time of Req.Addr[42:4] and Dat.Data[50:0], Dat.Data[63:56]: the SnpDVMOp parts equal the reference at 48 and at 52 address bits
+    for bits in [48u32, 52] {
+        for b in 4..43 {
+            assert_eq!(snp_dvm_parts(1 << b, 0, bits), dvm_ref::parts(1 << b, 0, bits), "Req.Addr[{b}], {bits} address bits");
+        }
+        for b in (0..51).chain(56..64) {
+            assert_eq!(snp_dvm_parts(0, 1 << b, bits), dvm_ref::parts(0, 1 << b, bits), "Data[{b}], {bits} address bits");
+        }
+    }
+    // unused fields are dropped: Req.Addr[3:0] and [47:43], Data[55:51] reach no snoop bit
+    for b in (0..4).chain(43..48) {
+        assert_eq!(snp_dvm_parts(1 << b, 0, 52), snp_dvm_parts(0, 0, 52), "Req.Addr[{b}] is unused");
+    }
+    for b in 51..56 {
+        assert_eq!(snp_dvm_parts(0, 1 << b, 52), snp_dvm_parts(0, 0, 52), "Data[{b}] is unused");
+    }
+    // the part number is Snp.Addr[0] = flit bit 3 (0 in part 1, 1 in part 2) whatever the payload
+    let p = snp_dvm_parts(0x7FF_FFFF_FFF0, u64::MAX, 48);
+    assert_eq!((p[0].0 >> 3 & 1, p[1].0 >> 3 & 1), (0, 1));
+    // random payloads against the reference
+    let mut rng = 0x1234_5678_9ABC_DEF1u64;
+    for _ in 0..4000 {
+        let mut next = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let (r, d) = (next() & 0x7FF_FFFF_FFF0, next() & 0xFF07_FFFF_FFFF_FFFF);
+        for bits in [48u32, 52] {
+            assert_eq!(snp_dvm_parts(r, d, bits), dvm_ref::parts(r, d, bits), "req {r:#x} data {d:#x}");
+        }
+    }
+}
+
+/// A DVMOp (request address `r`, write data `d`) of RN and its two SnpDVMOp parts to RN2 (link 2), the parts as `f(part flits)` makes them.
+fn dvm_round(r: u64, d: u64, f: impl Fn(&mut [Flit; 2])) -> Tb {
+    let mut t = Tb::up(32);
+    t.ck.set_dvm_links(0b100);
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 0x400, opcode: DVM_OP, addr: r, size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [d, 0, 0, 0], ..Default::default() });
+    let p = dvm_ref::parts(r, d, 48);
+    let mk = |k: usize| Flit { ch: Ch::Snp, src: HN, txn: 40, opcode: SNP_DVM_OP, addr: p[k].0, fwd_nid: p[k].1, fwd_txn: p[k].2.into(), ..Default::default() };
+    let mut parts = [mk(0), mk(1)];
+    f(&mut parts);
+    let [p1, p2] = parts;
+    t.on_link(2, Dir::BtoA, p1);
+    t.on_link(2, Dir::BtoA, p2);
+    t
+}
+
+#[test]
+fn the_monitor_accepts_the_table_8_8_parts_in_either_order_and_rejects_any_other_payload() {
+    let reqs = [(0x4_0000_0000u64 | (4 << 11) | (0x15 << 4), 0x1234_5678_9AB0u64), ((0x7FF_FFFF_FFF0 & !(7 << 11)) | (3 << 11), 0xFF07_FFFF_FFFF_FFFF), (0x200_0000_0000 | (2 << 11), 0xAA00_0000_0000_0007), (0x1F0, 0)];
+    for (r, d) in reqs {
+        let t = dvm_round(r, d, |_| {});
+        assert_eq!(t.count(Rule::DvmSnoop), 0, "req {r:#x} data {d:#x}: {:?}", t.msgs(Rule::DvmSnoop));
+        let t = dvm_round(r, d, |p| p.swap(0, 1));
+        assert_eq!(t.count(Rule::DvmSnoop), 0, "parts in the other order: {:?}", t.msgs(Rule::DvmSnoop));
+        // negative: every bit of the Snoop Addr field the model carries, flipped in either part
+        for part in 0..2 {
+            for b in 4..48u32 {
+                let t = dvm_round(r, d, |p| p[part].addr ^= 1 << b);
+                assert!(t.count(Rule::DvmSnoop) >= 1, "req {r:#x}: part {} bit {b} flipped went unnoticed", part + 1);
+                assert!(only(&t, Rule::DvmSnoop), "part {} bit {b}: {:?}", part + 1, all_msgs(&t));
+            }
+            // FwdNID (Range in part 1, Num[4:0] in part 2, Table 8-9): every bit, including the ones that must be zero
+            for b in 0..7u32 {
+                let t = dvm_round(r, d, |p| p[part].fwd_nid ^= 1 << b);
+                assert!(t.count(Rule::DvmSnoop) >= 1, "part {} FwdNID bit {b}", part + 1);
+            }
+            // VMIDExt is FwdTxnID[7:0] (E.b 13.10.43); FwdTxnID[11:8] must be zero
+            for b in 0..12u32 {
+                let t = dvm_round(r, d, |p| p[part].fwd_txn ^= 1 << b);
+                assert!(t.count(Rule::DvmSnoop) >= 1, "part {} FwdTxnID bit {b}", part + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_pre_fix_packing_is_a_dvm_2_violation_and_no_other() {
+    // the old model: part 1 = the request address with the low four bits cleared, part 2 = Data[47:4] with Addr[0] set, FwdNID / VMIDExt zero
+    let (r, d) = (0x4_0000_0000u64 | (4 << 11) | (0x15 << 4), 0x1234_5678_9AB0u64);
+    let t = dvm_round(r, d, |p| {
+        p[0] = Flit { addr: r & !0xF, fwd_nid: 0, fwd_txn: 0, ..p[0].clone() };
+        p[1] = Flit { addr: (d & 0xFFFF_FFFF_FFF0) | 8, fwd_nid: 0, fwd_txn: 0, ..p[1].clone() };
+    });
+    assert!(t.count(Rule::DvmSnoop) >= 1);
+    assert!(only(&t, Rule::DvmSnoop));
 }

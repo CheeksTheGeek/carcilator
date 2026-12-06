@@ -932,6 +932,11 @@ impl Checker {
                 self.dvm_seq += 1;
                 let sync = !second && (r.addr >> 12) & 7 == 4;
                 self.dvm.push(DvmRec { seq: self.dvm_seq, origin: mgr, id: r.id, addr: r.addr, sync, targets, acs: 0, crs: 0, done: false });
+                if sync && targets == 0 {
+                    // a Sync with no participating component (H D13.2.2 step 7, E C12.3.2 step 7: "when it has received a DVM Complete from each participating
+                    // component" holds for the empty set): no AC handshake will record it, yet the interconnect owes the initiator its DVM Complete at once
+                    self.dvm_syncs.push(SyncRec { origin: mgr, recips: 0, acs: 0, completes: 0 });
+                }
             }
             _ => {
                 // DVM-5: the DVM Complete of a recipient follows the Sync's AC handshake at that Manager

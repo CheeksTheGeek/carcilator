@@ -76,6 +76,11 @@ fn atomic_exec(op: u8, old: &[u8], operand: &[u8]) -> Vec<u8> {
 }
 const TRACKERS: usize = 8;
 const FULLBE: u64 = 0xFFFF_FFFF;
+
+/// The bits of an 8-byte word that byte enables `be` select.
+fn byte_mask(be: u8) -> u64 {
+    (0..8).fold(0u64, |m, b| if be >> b & 1 != 0 { m | 0xFF << (b * 8) } else { m })
+}
 /// Cycle (after reset) at which an injected fault is armed.
 pub const FAULT_AT: u64 = 2000;
 
@@ -133,6 +138,12 @@ pub mod fault {
     pub const DVM_SYNC_EARLY: u32 = 25;
     /// Home (MN): completes a DVMOp(Sync) before its snoop responses are in (rule DVM-5).
     pub const DVM_COMP_EARLY: u32 = 26;
+    /// Home: a `WriteNoSnpPtl` is merged into a zero line instead of the line read before (the old bug, E.b 2.10.3): data scoreboard (a read-back).
+    pub const PTL_ZERO_FILL: u32 = 27;
+    /// Home (MN): the SnpDVMOp parts carry the pre-fix packing (the DVMOp's own bits, not E.b Table 8-8): rule DVM-2.
+    pub const DVM_OLD_PACK: u32 = 28;
+    /// Home: a PrefetchTgt that reaches it allocates a tracker that is never freed (the old bug, E.b 2.3.6 / 9.4.5): the tracker census.
+    pub const PREFETCH_LEAK: u32 = 29;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -692,11 +703,17 @@ impl RnF {
             return false;
         }
         let ty = if sync { 4 } else { self.rng.below(4) };
-        let mut addr = (self.rng.next_u64() & 0xFFFF_FFFF_C000) | (ty << 11) | (self.rng.below(0x80) << 4);
+        // E.b Table 8-8: Req.Addr[42:4] and Data[50:0], Data[63:56] are used (Req.Addr[3] is zero, the rest unused and zero)
+        let mut addr = (self.rng.next_u64() & 0x7FF_FFFF_C000) | (ty << 11) | (self.rng.below(0x80) << 4);
+        let mut payload = self.rng.next_u64() & 0xFF07_FFFF_FFFF_FFFF;
+        if ty != 0 {
+            // E.b 8.2.4: Range, Num, Scale, TG and TTL are inapplicable and zero in every DVM operation but a TLBI
+            addr &= !(3 << 41);
+            payload &= !0x3FF;
+        }
         if self.fault(fault::DVM_REQ) {
             addr |= 8;
         }
-        let payload = self.rng.next_u64() & 0xFFFF_FFFF_FFF0;
         let txn = 0x400 + (self.dvm_ctr & 0xFF);
         self.dvm_ctr = self.dvm_ctr.wrapping_add(1);
         self.dvm.push(DvmTx { txn, payload });
@@ -1261,7 +1278,8 @@ struct HTx {
     wdata: Line,
     wdata_x: Line,
     mem_x: Line,
-    wmask: u8,
+    /// Byte enables of the write data received so far, one byte per 8-byte word of the line (E.b 2.10.3).
+    wbe: [u8; WORDS],
     wbeats: u8,
     combined: bool,
     sent_dbid: bool,
@@ -1499,6 +1517,10 @@ impl HnF {
             self.reserved = self.reserved.saturating_sub(1);
             return;
         }
+        // PrefetchTgt goes to a Subordinate and has no response, no Retry and no tracker (E.b 2.3.6, 2.11); one that reaches the Home is discarded (E.b 9.4.5)
+        if f.opcode == PREFETCH_TGT && !self.fault(fault::PREFETCH_LEAK) {
+            return;
+        }
         if f.opcode == DVM_OP {
             return self.hn_dvm_req(l, f);
         }
@@ -1539,7 +1561,7 @@ impl HnF {
             wdata: [0; WORDS],
             wdata_x: [0; WORDS],
             mem_x: [0; WORDS],
-            wmask: 0,
+            wbe: [0; WORDS],
             wbeats: 0,
             combined: false,
             sent_dbid: false,
@@ -1589,7 +1611,8 @@ impl HnF {
             READ_UNIQUE => (if alt { SNP_CLEAN_INVALID } else { SNP_UNIQUE }, false),
             CLEAN_UNIQUE => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
             MAKE_UNIQUE | MAKE_INVALID => (if alt { pick(&mut self.rng, &[SNP_UNIQUE, SNP_CLEAN_INVALID]) } else { SNP_MAKE_INVALID }, false),
-            CLEAN_SHARED => (SNP_CLEAN_SHARED, false),
+            // CleanSharedPersist is answered with Comp like CleanShared (E.b 2.3.5: the Home returns Comp), its snoop is the same
+            CLEAN_SHARED | CLEAN_SHARED_PERSIST => (SNP_CLEAN_SHARED, false),
             CLEAN_INVALID => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
             WRITE_UNIQUE_FULL => (if alt { pick(&mut self.rng, &[SNP_UNIQUE, SNP_CLEAN_INVALID]) } else { SNP_MAKE_INVALID }, false),
             WRITE_UNIQUE_PTL => (if alt { SNP_UNIQUE } else { SNP_CLEAN_INVALID }, false),
@@ -1739,7 +1762,7 @@ impl HnF {
         let have = t.pd.or(t.any);
         let needs_sn_read = match op {
             READ_NO_SNP => true,
-            READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | WRITE_UNIQUE_PTL => have.is_none(),
+            READ_ONCE | READ_CLEAN | READ_NOT_SHARED_DIRTY | READ_SHARED | READ_UNIQUE | WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL => have.is_none(),
             0x28..=0x39 => !t.far && have.is_none(),
             _ => false,
         };
@@ -1872,7 +1895,7 @@ impl HnF {
                 }
                 self.hn_reply(w, id, pass);
             }
-            CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID => {
+            CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_SHARED_PERSIST | CLEAN_INVALID => {
                 if let Some(d) = pd {
                     let t = self.htx[id].as_mut().unwrap();
                     t.pending_pd_write = true;
@@ -2155,19 +2178,23 @@ impl HnF {
             let txn = self.snp_ctr[r];
             self.snp_ctr[r] = (txn + 1) & 0xFFF;
             let rid = self.rid(r);
-            let p1 = addr & !0xF;
-            let mut p2 = (payload & 0xFFFF_FFFF_FFF0) | 8;
-            if self.fault(fault::DVM_PAYLOAD) {
-                p2 ^= 1 << 20;
+            // E.b Table 8-8: the two parts carry the DVMOp's request address and data, the Range / Num in FwdNID (Table 8-9) and VMID[15:8] in VMIDExt
+            let mut parts = snp_dvm_parts(addr, payload, crate::chi_pin::ADDR_BITS);
+            if self.fault(fault::DVM_OLD_PACK) {
+                // the pre-fix packing: part 1 = the request's address with the low four bits cleared, part 2 = the payload's bits 47:4 with Addr[0] set
+                parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];
             }
-            let mut parts = [p1, p2];
+            if self.fault(fault::DVM_PAYLOAD) {
+                parts[1].0 ^= 1 << 20;
+            }
             if self.rng.pct(50) {
                 parts.swap(0, 1);
             }
             // the second part follows after a few cycles (the two parts of a SnpDVMOp are independent flits, E.b 8.1.3)
             let late = self.cyc + 1 + self.rng.below(10);
-            self.send_rn(r, Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: SNP_DVM_OP, addr: parts[0], ..Default::default() });
-            self.dvm_late.push((late, r, Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: SNP_DVM_OP, addr: parts[1], ..Default::default() }));
+            let part = |(a, n, v): (u64, u16, u8)| Flit { ch: Ch::Snp, src: HN, tgt: rid, txn, opcode: SNP_DVM_OP, addr: a, fwd_nid: n, fwd_txn: v.into(), ..Default::default() };
+            self.send_rn(r, part(parts[0]));
+            self.dvm_late.push((late, r, part(parts[1])));
             self.dvm_snp.insert((r, txn), dbid);
             self.dvm.get_mut(&dbid).unwrap().pending |= 1 << r;
         }
@@ -2245,7 +2272,7 @@ impl HnF {
                     }
                     // Dirty data of a request that never hands the line on goes to memory at once: the snoopee may keep a Unique copy and
                     // write newer data back before this request finishes, which must reach memory after this older data
-                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID | 0x28..=0x39);
+                    let write_now = f.resp & 4 != 0 && matches!(t.op, READ_ONCE | READ_CLEAN | CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_SHARED_PERSIST | CLEAN_INVALID | 0x28..=0x39);
                     let line = t.line;
                     if f.resp & 4 != 0 && !write_now {
                         t.pd = Some(data);
@@ -2268,7 +2295,9 @@ impl HnF {
                 t.wdata[h..h + 4].copy_from_slice(&f.data);
                 t.wdata_x[h..h + 4].copy_from_slice(&f.xd);
                 t.wbeats |= 1 << (f.data_id >> 1);
-                t.wmask |= (0..4).fold(0u8, |m, k| if f.be >> (k * 8) & 0xFF != 0 { m | 1 << (k + h) } else { m });
+                for k in 0..4 {
+                    t.wbe[h + k] = (f.be >> (k * 8)) as u8;
+                }
                 let need = if t.op == WRITE_UNIQUE_PTL || t.op == WRITE_NO_SNP_PTL { 1 } else { 2 };
                 if t.wbeats.count_ones() == need {
                     if f.opcode == COPY_BACK_WR_DATA {
@@ -2312,19 +2341,20 @@ impl HnF {
             let t = self.htx[id].as_ref().unwrap();
             (t.op, t.line, t.link, t.mem.or(t.pd).or(t.any))
         };
+        let zero_fill = op == WRITE_NO_SNP_PTL && self.fault(fault::PTL_ZERO_FILL);
         let t = self.htx[id].as_ref().unwrap();
-        let mut merged = match op {
-            WRITE_UNIQUE_PTL => base.unwrap_or([0; WORDS]),
-            _ => [0; WORDS],
-        };
-        let mut merged_x = if op == WRITE_UNIQUE_PTL { t.mem_x } else { [0; WORDS] };
+        // E.b 2.10.3: a deasserted byte enable "must not be updated in memory", so a partial write merges into the line read before
+        let ptl = matches!(op, WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL) && !zero_fill;
+        let mut merged = if ptl { base.unwrap_or([0; WORDS]) } else { [0; WORDS] };
+        let mut merged_x = if ptl { t.mem_x } else { [0; WORDS] };
         for k in 0..WORDS {
-            if t.wmask >> k & 1 != 0 || matches!(op, WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) {
-                merged[k] = t.wdata[k];
-                merged_x[k] = t.wdata_x[k];
-                // the scoreboard sees the write when the Home accepts its data
-                w.golden[line][k] = t.wdata[k];
-            }
+            // only the bytes whose enable is asserted are written (E.b 2.10.3); a Full write has them all
+            let be = if matches!(op, WRITE_UNIQUE_FULL | WRITE_NO_SNP_FULL) { 0xFF } else { t.wbe[k] };
+            let m = byte_mask(be);
+            merged[k] = merged[k] & !m | t.wdata[k] & m;
+            merged_x[k] = merged_x[k] & !m | t.wdata_x[k] & m;
+            // the scoreboard sees the write when the Home accepts its data
+            w.golden[line][k] = w.golden[line][k] & !m | t.wdata[k] & m;
         }
         let (combined, ttxn) = (t.combined, t.txn);
         let rid = self.rid(link);

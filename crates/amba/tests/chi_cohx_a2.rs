@@ -7,6 +7,8 @@
 
 use amba::chi::op::*;
 use amba::chi::{Ch, Flit};
+
+mod dvm_ref;
 use amba::chi_link::*;
 use amba::chi_nodes::*;
 use amba::chi_sys::{BASE, HN, SN};
@@ -192,19 +194,75 @@ fn cd(l: usize, txn: u16) -> impl Fn(&Flit) -> bool {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // opcodes outside the Home's subset
 
-/// IHI0050 E.b Table 13-12: 0x27 (CleanSharedPersistSep) and 0x3A (PrefetchTgt) are not atomics (0x28..=0x39) and are not in the subset the Home
-/// serves (defined here: `hn_data_ready` / `snoop_for` act on the listed opcodes only): the Home neither reads the Subordinate, nor snoops, nor answers.
+/// E.b 2.3.6 / 2.11 / 9.4.5: PrefetchTgt (0x3A) goes to a Subordinate, has no response and no Retry, and one that reaches a Home is discarded: the Home neither
+/// answers, nor reads, nor holds a tracker. The Home has TRACKERS = 8: nine of them in a row, then a read, must all be served (a leaked tracker is lost for good).
 #[test]
-fn opcodes_next_to_the_atomic_range_are_not_served() {
-    for opc in [0x27u8, 0x3A] {
+fn a_prefetch_target_that_reaches_the_home_is_discarded_and_frees_its_tracker() {
+    let mut s = Scr::new(2, 3, 0, false, |_| {});
+    up(&mut s);
+    for t in 0..9u16 {
+        let f = s.rq(0, PREFETCH_TGT, 100 + t, 1, false);
+        s.snd(0, f);
+        s.run(30);
+    }
+    assert_eq!(s.log.iter().filter(|e| e.2).count(), 0, "the Home drives no flit at all: {:?}", s.log.iter().filter(|e| e.2).map(|e| (e.1, e.3.opcode)).collect::<Vec<_>>());
+    assert!(s.hn.idle(), "no tracker is held");
+    s.read(1, READ_ONCE, 3, 1, false);
+    assert_eq!(s.inbox_of(1, |f| f.opcode == COMP_DATA && f.txn == 3).len(), 2, "a read is served after nine prefetches");
+    assert!(s.hn.idle());
+}
+
+/// Fault isolation: the old bug (`fault::PREFETCH_LEAK`: a tracker for the PrefetchTgt that nothing frees) is seen by the tracker census (the Home never goes
+/// idle) and by nothing else: the Home still sends no flit for it, and the next request is served.
+#[test]
+fn the_old_prefetch_leak_is_seen_by_the_tracker_census_only() {
+    let mut s = Scr::new(2, 3, fault::PREFETCH_LEAK, false, |_| {});
+    s.run_to(2100);
+    let f = s.rq(0, PREFETCH_TGT, 100, 1, false);
+    s.snd(0, f);
+    s.run(60);
+    assert_eq!(s.log.iter().filter(|e| e.2).count(), 0, "no flit");
+    assert!(!s.hn.idle(), "the leaked tracker keeps the Home busy for ever");
+    // a line the leaked tracker does not hold is served; the line it holds never is (the request stays queued behind the tracker)
+    s.read(1, READ_ONCE, 3, 2, false);
+    assert_eq!(s.inbox_of(1, |f| f.opcode == COMP_DATA && f.txn == 3).len(), 2);
+    let f = s.rq(1, READ_ONCE, 4, 1, false);
+    s.snd(1, f);
+    s.run(400);
+    assert!(s.inbox_of(1, |f| f.opcode == COMP_DATA && f.txn == 4).is_empty(), "line 1 is locked by the leaked tracker");
+    assert!(!s.hn.idle(), "and the Home is still busy after the traffic ended");
+}
+
+/// E.b 2.3.5, Table 13-12: CleanSharedPersist (0x27) is a Dataless request answered with Comp after the snoops, as CleanShared (0x08) is: the holder gets
+/// SnpCleanShared, the Requester a Comp with Resp I and no CompAck, and the tracker is freed (it was never freed).
+#[test]
+fn clean_shared_persist_is_answered_with_comp_after_snooping_the_holder() {
+    for opc in [CLEAN_SHARED, CLEAN_SHARED_PERSIST] {
         let mut s = Scr::new(2, 3, 0, false, |_| {});
         up(&mut s);
-        let f = s.rq(0, opc, 5, 1, false);
-        s.snd(0, f);
-        s.run(120);
-        let any = s.log.iter().filter(|e| e.2).count();
-        assert_eq!(any, 0, "opcode {opc:#x}: the Home must stay silent, saw {:?}", s.log.iter().filter(|e| e.2).map(|e| (e.1, e.3.opcode)).collect::<Vec<_>>());
+        s.read(0, READ_UNIQUE, 1, 1, true);
+        let f = s.rq(1, opc, 7, 1, false);
+        s.snd(1, f);
+        s.until(200, "the snoop", |s| s.nsnp(0) >= 1);
+        let snp = s.home_to(0, |f| f.ch == Ch::Snp)[0].clone();
+        assert_eq!(snp.opcode, SNP_CLEAN_SHARED, "opcode {opc:#x}");
+        assert_eq!(s.nsnp(1), 0, "the Requester is not snooped");
+        assert!(s.inbox_of(1, |f| f.opcode == COMP && f.txn == 7).is_empty(), "no Comp before the snoop response");
+        s.snp_resp(0, &snp, SNP_RESP, 0b001, 0);
+        s.until(200, "Comp", |s| s.inbox_of(1, |f| f.opcode == COMP && f.txn == 7).len() == 1);
+        s.run(30);
+        assert_eq!(s.inbox_of(1, |f| f.opcode == COMP && f.txn == 7).len(), 1, "opcode {opc:#x}: exactly one Comp");
+        assert!(s.hn.idle(), "opcode {opc:#x}: the tracker is free again");
     }
+    // nobody holds the line: the Comp follows at once
+    let mut s = Scr::new(2, 3, 0, false, |_| {});
+    up(&mut s);
+    let f = s.rq(1, CLEAN_SHARED_PERSIST, 7, 2, false);
+    s.snd(1, f);
+    s.until(200, "Comp", |s| s.inbox_of(1, |f| f.opcode == COMP && f.txn == 7).len() == 1);
+    s.run(30);
+    assert_eq!(s.nsnp(0), 0);
+    assert!(s.hn.idle());
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -466,7 +524,7 @@ fn stray_data_flits_are_ignored() {
 // DVM (E.b chapter 8)
 
 fn dvm_op(s: &mut Scr, l: usize, txn: u16, ty: u64, payload: u64) -> u16 {
-    let addr = BASE | (ty << 11) | 0xF;
+    let addr = BASE | (ty << 11) | 0x1F0;
     let f = Flit { ch: Ch::Req, src: 1 + l as u16, tgt: HN, txn, opcode: DVM_OP, addr, size: 3, ..Default::default() };
     s.snd(l, f);
     s.until(100, "DBIDResp", |s| s.inbox_of(l, |f| f.opcode == DBID_RESP && f.txn == txn).len() == 1);
@@ -499,11 +557,13 @@ fn dvm_sync_is_type_four_in_addr_13_11_and_the_round_ends_with_the_last_snoop_re
             let sn = dvm_snoops(&s, l);
             assert_eq!(sn.len(), 2, "two parts to RN-F {l}");
             assert_eq!(sn[0].txn, sn[1].txn);
-            let mut parts = vec![sn[0].addr, sn[1].addr];
-            parts.sort_unstable();
-            let mut want = vec![(BASE | (ty << 11) | 0xF) & !0xF, (0x0123_4567_89AFu64 & 0xFFFF_FFFF_FFF0) | 8];
-            want.sort_unstable();
-            assert_eq!(parts, want, "type {ty}: the two parts carry the request address and the payload (defined here: part 1 = Addr & !0xF, part 2 = payload & !0xF | 8)");
+            // E.b 8.2.2 Table 8-8 / 8-9: the two parts are what the request address and the payload make of them, Addr[0] (flit bit 3) tells them apart
+            let want = dvm_ref::parts(BASE | (ty << 11) | 0x1F0, 0x0123_4567_89AF, 48);
+            for f in &sn {
+                let k = usize::from(f.addr >> 3 & 1 == 1);
+                assert_eq!((f.addr, f.fwd_nid, f.fwd_txn), (want[k].0, want[k].1, u16::from(want[k].2)), "type {ty}: part {}", k + 1);
+            }
+            assert_ne!(sn[0].addr >> 3 & 1, sn[1].addr >> 3 & 1, "one part 1 and one part 2");
             let r = Flit { ch: Ch::Rsp, src: 1 + l as u16, tgt: HN, txn: sn[0].txn, opcode: SNP_RESP, ..Default::default() };
             s.snd(l, r);
             s.run(3);
@@ -902,7 +962,8 @@ fn a_partial_write_changes_exactly_the_words_with_an_enabled_byte() {
     write_ptl(&mut s, 2, WRITE_UNIQUE_PTL, 1, 3, 0, 0x01, [0x7777, 0, 0, 0]);
     let (v, _) = read_line(&mut s, 2, 2, 3);
     let mut want = init_line(3).to_vec();
-    want[0] = 0x7777;
+    // E.b 2.10.3: only the enabled byte (byte 0 of word 0) is written
+    want[0] = (want[0] & !0xFF) | 0x77;
     assert_eq!(v, want);
     write_ptl(&mut s, 2, WRITE_UNIQUE_PTL, 3, 3, 2, 0xFF00, [0, 0x5555, 0, 0]);
     let (v, _) = read_line(&mut s, 2, 4, 3);
@@ -910,15 +971,72 @@ fn a_partial_write_changes_exactly_the_words_with_an_enabled_byte() {
     assert_eq!(v, want);
 }
 
-/// A WriteNoSnpPtl is merged without a read of the line (defined here: the unwritten words of the line are written as zero, known).
+/// E.b 2.10.3: "a deasserted byte enable ... must not be updated in memory", and WriteNoSnpPtl to Normal memory may enable any combination of bytes, "including
+/// asserting all and asserting none". The Home reads the line first and merges (it was merged into a zero line: the model bug of the mutation report).
 #[test]
-fn a_partial_non_snooped_write_zero_fills_the_line() {
+fn a_partial_non_snooped_write_changes_only_the_enabled_bytes() {
+    let mem = init_line(4);
+    let run = |txn_beat: u8, be: u64, data: [u64; 4]| -> (Vec<u64>, Vec<u64>) {
+        let mut s = Scr::new(2, 3, 0, false, |_| {});
+        up(&mut s);
+        write_ptl(&mut s, 2, WRITE_NO_SNP_PTL, 1, 4, txn_beat, be, data);
+        read_line(&mut s, 2, 2, 4)
+    };
+    // one enabled word, beat 0
+    let (v, x) = run(0, 0x01, [0x99, 0, 0, 0]);
+    let mut want = mem.to_vec();
+    want[0] = (mem[0] & !0xFF) | 0x99;
+    assert_eq!(v, want, "BE = 0x01: byte 0 only");
+    assert_eq!(x, vec![0; 8]);
+    // byte granularity inside a word, and the top byte of the beat
+    let (v, _) = run(0, 0x8000_0F00, [0, 0xAAAA_BBBB_CCCC_DDDD, 0, u64::MAX]);
+    let mut want = mem.to_vec();
+    want[1] = (mem[1] & !0xFFFF_FFFF) | 0xCCCC_DDDD;
+    want[3] = (mem[3] & !(0xFF << 56)) | (0xFF << 56);
+    assert_eq!(v, want);
+    // the upper beat (DataID 2) merges into words 4..8
+    let (v, _) = run(2, 0xFF00, [0, 0x5555, 0, 0]);
+    let mut want = mem.to_vec();
+    want[5] = 0x5555;
+    assert_eq!(v, want);
+    // limits: no byte enabled (E.b 2.10.3 allows it) leaves memory as it was; every byte of the beat replaces its four words
+    let (v, _) = run(0, 0, [1, 2, 3, 4]);
+    assert_eq!(v, mem.to_vec(), "no byte enable: nothing is written, nothing is zeroed");
+    let (v, _) = run(0, 0xFFFF_FFFF, [1, 2, 3, 4]);
+    let mut want = mem.to_vec();
+    want[..4].copy_from_slice(&[1, 2, 3, 4]);
+    assert_eq!(v, want);
+    // negative: another line is not touched
     let mut s = Scr::new(2, 3, 0, false, |_| {});
     up(&mut s);
     write_ptl(&mut s, 2, WRITE_NO_SNP_PTL, 1, 4, 0, 0x01, [0x99, 0, 0, 0]);
-    let (v, x) = read_line(&mut s, 2, 2, 4);
-    assert_eq!(v, vec![0x99, 0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!(x, vec![0; 8]);
+    let (v, _) = read_line(&mut s, 2, 2, 5);
+    assert_eq!(v, init_line(5).to_vec());
+    assert!(s.w.errors.is_empty(), "{:?}", s.w.errors);
+}
+
+/// The old behaviour (`fault::PTL_ZERO_FILL`) changes the data of the write to the Subordinate and nothing else: the Home's flits (opcodes and order) equal the
+/// clean run's and no protocol flit is wrong; only a read of the line shows it (memory differs from the golden line of the scoreboard).
+#[test]
+fn the_old_ptl_zero_fill_changes_only_the_data_of_the_write() {
+    let run = |fault: u32| {
+        let mut s = Scr::new(2, 3, fault, false, |_| {});
+        s.run_to(2100);
+        write_ptl(&mut s, 2, WRITE_NO_SNP_PTL, 1, 4, 0, 0x01, [0x99, 0, 0, 0]);
+        let (v, _) = read_line(&mut s, 2, 2, 4);
+        let ops: Vec<(usize, u8)> = s.log.iter().filter(|e| e.2).map(|e| (e.1, e.3.opcode)).collect();
+        (v, s.w.golden[4], ops)
+    };
+    let (good, golden, good_ops) = run(0);
+    let (bad, bad_golden, bad_ops) = run(fault::PTL_ZERO_FILL);
+    let mut want = init_line(4).to_vec();
+    want[0] = (want[0] & !0xFF) | 0x99;
+    assert_eq!(good, want);
+    assert_eq!(good, golden.to_vec(), "clean: the memory the read returns is the scoreboard's line");
+    assert_eq!(bad_golden, golden, "the scoreboard line is the same in both runs");
+    assert_eq!(bad, vec![0x99, 0, 0, 0, 0, 0, 0, 0], "the bug: the words the write does not enable are zero");
+    assert_ne!(bad, bad_golden.to_vec(), "and the scoreboard sees it");
+    assert_eq!(good_ops, bad_ops, "no flit of the protocol differs");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

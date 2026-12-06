@@ -2074,7 +2074,7 @@ fn smart_counters_are_compared_for_a_read_of_96_bytes_or_more() {
         assert_eq!(h.rules().contains(&"NVME-V14"), bad, "read of {len} bytes");
     }
     let mut h = H::new();
-    get_log(&mut h, lid::SMART, &vec![0u8; 96]);
+    get_log(&mut h, lid::SMART, &[0u8; 96]);
     assert!(!h.rules().contains(&"NVME-V14"));
 }
 

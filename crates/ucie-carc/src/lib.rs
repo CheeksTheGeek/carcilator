@@ -490,6 +490,8 @@ impl Foreign for UcieEnv {
                 match init.plusarg("UCIE_LD=").and_then(|v| v.parse::<u8>().ok()) {
                     Some(1) => a = a.with_link_down(ucie::phy::RDI_LINKRESET),
                     Some(2) => a = a.with_link_down(ucie::phy::RDI_DISABLED),
+                    Some(5) => a = a.with_link_down(ucie::d2d::LD_SB_CP),
+                    Some(6) => a = a.with_link_down(ucie::d2d::LD_SB_DP),
                     _ => {}
                 }
                 // `+UCIE_SHPMUTE=1`: the Rust die sends no flit in its first Sequence Number Handshake Phase (the module times out after 128 flits and requests Retrain, 3.8)
@@ -597,6 +599,9 @@ impl Foreign for UcieEnv {
         if let Some(ad) = self.ad.as_mut() {
             ad.msgs(&mut self.phy);
             ad.data(&mut self.phy);
+            if std::mem::take(&mut ad.line_err_pending) {
+                self.chk.declare_line_error(0);
+            }
             for (k, off) in [ucie::d2d::CI_ACM, ucie::d2d::CI_FLIT_TX, ucie::d2d::CI_FLIT_TX + 4, ucie::d2d::CI_LSI0, ucie::d2d::CI_LSI1, ucie::d2d::CI_RETRY, ucie::d2d::CI_RETRY + 4].into_iter().enumerate() {
                 let v = ad.regs.read(2, off);
                 if v != self.comp_sync[k] {

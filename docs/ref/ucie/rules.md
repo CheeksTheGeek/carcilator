@@ -21,6 +21,7 @@ Generated from the `ucie::rules::Rule` enum by `crates/ucie/tests/catalogue.rs` 
 | UC-SB13 | SbOrphan | 1.0 | UCIe 4.0 7.1, 4.5.3 | a response message answers an outstanding request of the other die (no response without a request) |
 | UC-SB14 | SbTimeout | 1.0 | UCIe 4.0 7.1, 4.5 (Timeout) | a request that expects a response gets it within 8 ms (-0 % / +50 %, so within 12 ms) |
 | UC-SB15 | SbPriority | 3.0 | UCIe 4.0 4.1.5.2, 7.1.2.6 | priority sideband packets (opcodes 11110b, 11111b) are sent only when PSPT was negotiated (never here: the SBFE bit is 0) |
+| UC-SB16 | SbUie | 1.0 | UCIe 4.0 7.1.3.1, 7.1.3.2 | a Receiver of sideband packets checks the Control and Data Parity: a packet with a wrong parity is a fatal Uncorrectable Internal Error that takes the RDI to LinkError, so the Link goes to TRAINERROR (within 8 ms, defined here: the handshake timeout of 4.5.3.8) |
 | UC-LT1 | LtGraph | 1.0 | UCIe 4.0 4.5.3, Figures 4-33, 4-34, 4-41 | the LTSM changes state only along the arcs of Figures 4-33 / 4-34 / 4-41 (any state to TRAINERROR, TRAINERROR to RESET) |
 | UC-LT2 | LtOwner | 1.0 | UCIe 4.0 4.5.3.2 .. 4.5.3.7, Tables 7-9, 7-11 | a training message is sent only in the state it belongs to (MBINIT.x / MBTRAIN.x messages in that substate; Data-to-Clock test messages in REPAIRMB or an MBTRAIN substate) |
 | UC-LT3 | LtOrder | 1.0 | UCIe 4.0 4.5.3.3 .. 4.5.3.4 | within a state the requests follow the order of the handshakes and a new request is sent only after the previous one was answered |

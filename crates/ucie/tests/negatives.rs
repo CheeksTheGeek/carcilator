@@ -265,6 +265,13 @@ fn case(r: Rule) -> Vec<&'static str> {
         }
         Rule::SbCp => one_packet(oor() ^ (1 << 62)),
         Rule::SbDp => one_packet(oor() | 1 << 63),
+        Rule::SbUie => {
+            // a packet with a wrong Control Parity arrives (a line error) at module 1, which is in SBINIT and never goes to TRAINERROR
+            let mut s = Syn::new();
+            s.state(5, 0, S_SBINIT, true).state(5, 1, S_SBINIT, true).line_error(0);
+            s.pkt(100, 0, oor() ^ (1 << 62), None);
+            s.run(8 * MS + 2000)
+        }
         Rule::SbOpcode => one_packet(sb::seal((oor() & !0x1f) | 0b01110, None)),
         Rule::SbReserved => one_packet(sb::seal(oor() | 1 << 27, None)),
         Rule::SbIds => one_packet(sb::seal((oor() & !(7 << 56)) | 1 << 56, None)),

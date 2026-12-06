@@ -21,6 +21,7 @@ impl Rule {
             Rule::SbOrphan => "1.0",
             Rule::SbTimeout => "1.0",
             Rule::SbPriority => "3.0",
+            Rule::SbUie => "1.0",
             Rule::LtGraph => "1.0",
             Rule::LtOwner => "1.0",
             Rule::LtOrder => "1.0",

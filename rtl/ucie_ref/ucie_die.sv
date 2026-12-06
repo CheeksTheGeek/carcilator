@@ -42,6 +42,7 @@
 // 182 UC-RG1   a Force Link Reset in normal mode leaves the registers unreset (+UCIE_COMP=5)    183 UC-RG1 a Force Link Reset in Adapter Compliance Mode resets the Compliance Control (+UCIE_COMP=6)
 // 190 UC-LD1   the module sends {LinkMgmt.RDI.Req.LinkReset / Disable} together with its Adapter request (+UCIE_LD=3|4)    191 UC-LD2 the Link stays in ACTIVE after the RDI handshake (+UCIE_LD=1..4)
 // 192 UC-SB13  the Adapter response is of the other state ({Rsp.Disable} for {Req.LinkReset}) (+UCIE_LD=1)
+// 194 UC-SB16  a received parity error is ignored (no UIE) (+UCIE_LD=5|6: the Rust die sends a packet with a wrong Control / Data Parity)
 // 170 UC-CP1   a new protocol flit in Adapter Compliance Mode        171 UC-CP2 {AdvCap.Adapter} in a compliance mode        172 UC-CP3 the injected Link State request is not the Link Request field
 // 173 UC-CP4   the injected response is not the Link Response field  174 UC-CP4 a response nobody asked for                  175 UC-CP5 a Test flit in PHY only Link Training mode (170 .. 175 need the compliance script of the Rust die: +UCIE_COMP=n)
 // 160 UC-MG2   Init Done before the Capabilities message             161 UC-MG3 an MTP without credits               162 UC-MG4 an MTP on a VC that was not negotiated
@@ -188,6 +189,7 @@ module ucie_die #(
   reg sfes_neg, sbtx_mtp, sbrx_mtp;
   wire sb_mgmt_up = sfes_neg && sbtx_mtp && sbrx_mtp;
   integer SHPMUTE, shp_phase_no, rt_req_t;
+  reg f_uie;                    // a received sideband parity error was seen (UIE, UC-SB16)
   initial if (!$value$plusargs("UCIE_SHPMUTE=%d", SHPMUTE)) SHPMUTE = 0;
   reg rt_flow, rt_req_out, rt_sent, rt_peer_v, rt_resp_rx, rt_resp_sent, f150, f151, f152, f153; reg [2:0] rt_mine, rt_peer, rt_enc, rt_resolved;
   // stack multiplexing (UCIe 4.0 3.1): +UCIE_MUX=1 advertises Multi_Protocol_Enable; two identical Streaming stacks, round robin per flit, never two consecutive flits of one stack
@@ -1995,7 +1997,7 @@ module ucie_die #(
         flr_q = 0; f181 = 0; f183 = 0; flr_c = 0;
       end
       rdi_up_q = 0; fdi_up_q = 0;
-      ld_k = 0; ld_pk = 0; rl_pk = 0; ld_ph = 0; ld_t0 = 0; ld_q = 0; rl_t0 = 0; ld_ht = 0; ld_pv = 0; ld_rrx = 0; ld_done = 0; ld_hold = 0; rl_sent = 0; rl_pv = 0; rl_rsp_sent = 0; rl_got = 0; f190 = 0; f191 = 0; f192 = 0;
+      ld_k = 0; ld_pk = 0; rl_pk = 0; ld_ph = 0; ld_t0 = 0; ld_q = 0; rl_t0 = 0; ld_ht = 0; ld_pv = 0; ld_rrx = 0; ld_done = 0; ld_hold = 0; rl_sent = 0; rl_pv = 0; rl_rsp_sent = 0; rl_got = 0; f190 = 0; f191 = 0; f192 = 0; f_uie = 0;
       mbx_go = 0; mbx_busy = 0; mbx_tag_w = 0; mbx_seq = 0; ms_ok = 0; ms_bad = 0; ms_t = 0; ms_w = 0; ms_il = 0; ms_dexp = 0; ms_sexp = 0; ms_chk = 0;
       reg_step = 0; reg_dropped = 0; reg_tag_w = 0; reg_hdr = 0; reg_data32 = 0; st_reg = 0;
       afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; pds_tx = 0; pds_rx = 0; pds_err = 0; pds_seen = 0; nopds_until = 0; raw_tx = 0; raw_rxn = 0;
@@ -2138,14 +2140,14 @@ module ucie_die #(
               if ((^{hh[61:0]}) == hh[62] && (^w) == hh[63]) begin
                 if (hh[4:0] == 5'b11011) msg_arrive(hh[21:14], hh[39:32], hh[55:40], 1'b1, w);
                 else reg_arrive(hh, w);
-              end
+              end else if (FAULT != 194) begin f_uie = 1; to_trainerror(); end   // 7.1.3.1 / 7.1.3.2: a parity error is a fatal UIE, RDI goes to LinkError
             end else begin
               hdr_pend = 0;
               if (w[4:0] == 5'b11011 || w[4:0] == 5'b00001 || w[4:0] == 5'b00101 || w[4:0] == 5'b10001 || w[4:0] == 5'b11001) begin hdr_pend = 1; hdr_w = w; hdr_t = t; end
               else if ((^{w[61:0]}) == w[62] && !w[63]) begin
                 if (w[4:0] == 5'b10010) msg_arrive(w[21:14], w[39:32], w[55:40], 1'b0, 64'd0);
                 else if (w[4:0] == 5'b00000 || w[4:0] == 5'b00100 || w[4:0] == 5'b10000) reg_arrive(w, 64'd0);
-              end
+              end else if (FAULT != 194) begin f_uie = 1; to_trainerror(); end
             end
           end
         end

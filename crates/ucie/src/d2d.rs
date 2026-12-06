@@ -489,6 +489,10 @@ pub const SHP_STUB_DELAY: u32 = 4;
 pub const PM_QUIET_TICKS: u64 = 300;
 /// Ticks the Adapter stays in L1 / L2 before it asks for Active again (defined here).
 pub const PM_HOLD_TICKS: u64 = 12_000;
+/// `with_link_down` scenario (defined here: a harness code above the RDI state encodings): a sideband packet with a wrong Control Parity (a line error) is sent after the batch.
+pub const LD_SB_CP: u8 = 0x15;
+/// `with_link_down` scenario (defined here, as `LD_SB_CP`): a sideband packet with a wrong Data Parity.
+pub const LD_SB_DP: u8 = 0x16;
 /// Ticks the stub Protocol Layer holds the FDI in LinkReset / Disabled before it asks for Active again (defined here).
 pub const LD_HOLD_TICKS: u64 = 3_000;
 
@@ -738,6 +742,8 @@ pub struct Adapter {
     ld_peer: Option<u8>,
     ld_rsp_rx: bool,
     pub ld_done: bool,
+    /// Set when this die sent a packet with a wrong parity as a line error (the scenario `with_link_down(LD_SB_CP / LD_SB_DP)`); the harness tells its checker (`declare_line_error`).
+    pub line_err_pending: bool,
     /// A defect: the response to a LinkReset / Disabled request names the other state and the Adapter goes no further (UC-SB13; the requester must not take it as its response).
     pub flt_ld_wrong: bool,
     acm_fin: Option<u64>,
@@ -996,6 +1002,7 @@ impl Adapter {
             ld_peer: None,
             ld_rsp_rx: false,
             ld_done: false,
+            line_err_pending: false,
             flt_ld_wrong: false,
             acm_fin: None,
             flt_comp: None,
@@ -1532,7 +1539,15 @@ impl Adapter {
                 }
                 let idle = self.reg_done() && self.txq.is_empty() && !self.s_live && self.tx.window.is_empty() && !self.ack_pending && self.nak_pending.is_none() && self.tx.replay.is_none() && self.rx_since_ack == 0;
                 self.ld_quiet = if self.batch_done() && idle && phy.rdi_sts == RDI_ACTIVE && self.pm_phase == 0 && self.pm_stage >= self.pm_plan.len() { self.ld_quiet + 1 } else { 0 };
-                if self.ld_quiet >= PM_QUIET_TICKS {
+                if self.ld_quiet >= PM_QUIET_TICKS && self.ld_plan >= LD_SB_CP {
+                    // the Link takes a bit error in a sideband packet: the partner's Receiver must map the parity error to a UIE and take the Link to TRAINERROR (UC-SB16)
+                    let h = sb::reg_req_hdr(sb::OP_CFG_WR32, sb::SRC_ADAPTER, 30, 0xf, 0, Some(0x1234));
+                    let (h, d) = if self.ld_plan == LD_SB_CP { (h ^ (1 << 62), Some(0x1234)) } else { (h ^ (1 << 63), Some(0x1234)) };
+                    phy.push_sideband(h, d);
+                    self.line_err_pending = true;
+                    self.ld_phase = 5;
+                    self.ld_t0 = self.tk;
+                } else if self.ld_quiet >= PM_QUIET_TICKS {
                     self.ld_kind = self.ld_plan;
                     Self::send_msg(phy, name(self.ld_kind, false), 0, None);
                     self.ld_rsp_rx = false;

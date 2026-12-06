@@ -93,6 +93,8 @@ pub struct Stats {
     pub msgs_tx: u64,
     pub msgs_rx: u64,
     pub bad_packets: u64,
+    /// Sideband packets received with a wrong Control or Data Parity: each is a fatal Uncorrectable Internal Error that takes the RDI to LinkError (UCIe 4.0 7.1.3.1, 7.1.3.2; UC-SB16).
+    pub sb_uie: u64,
 }
 
 /// Retrain encodings (Table 4-11).
@@ -213,6 +215,8 @@ pub struct Phy {
     pub flt_ld_early: bool,
     /// A defect: the RDI handshake completes but the Link stays in ACTIVE (UC-LD2).
     pub flt_ld_stay: bool,
+    /// A defect for the negative tests: a received parity error is dropped without the UIE (UC-SB16).
+    pub flt_no_uie: bool,
     pm_req_sent: Option<u8>,
     pm_got_rsp: bool,
     pm_peer: Option<(u8, u64)>,
@@ -302,6 +306,7 @@ impl Phy {
             ld_hold: false,
             flt_ld_early: false,
             flt_ld_stay: false,
+            flt_no_uie: false,
             pm_req_sent: None,
             pm_got_rsp: false,
             pm_peer: None,
@@ -470,8 +475,14 @@ impl Phy {
     }
 
     fn on_packet(&mut self, h: u64, d: Option<u64>) {
-        if !sb::faults(h, d).is_empty() {
+        let faults = sb::faults(h, d);
+        if !faults.is_empty() {
             self.stats.bad_packets += 1;
+            if faults.iter().any(|f| matches!(f, sb::Fault::ControlParity | sb::Fault::DataParity)) && !self.flt_no_uie {
+                // 7.1.3.1: "these errors must be mapped to Uncorrectable Internal Errors (UIE) and transition RDI to LinkError state"; 7.1.3.2: a fatal UIE
+                self.stats.sb_uie += 1;
+                self.trainerror();
+            }
             return;
         }
         let op = sb::opcode(h);

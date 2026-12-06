@@ -97,11 +97,12 @@ pub struct Syn {
     words: Vec<(u64, usize, u64, u32)>,
     states: Vec<(u64, usize, u8, bool)>,
     tweak: Option<Tweak>,
+    line_errs: Vec<usize>,
 }
 
 impl Syn {
     pub fn new() -> Syn {
-        Syn { g: Geometry::STD16, words: Vec::new(), states: Vec::new(), tweak: None }
+        Syn { g: Geometry::STD16, words: Vec::new(), states: Vec::new(), tweak: None, line_errs: Vec::new() }
     }
 
     /// Queue a serial word (and `gap` UI of idle after it) at tick `t` on module `i`.
@@ -125,6 +126,12 @@ impl Syn {
         self
     }
 
+    /// The next packet with a wrong parity of module `i` is an error of the line (the checker's `declare_line_error`).
+    pub fn line_error(&mut self, i: usize) -> &mut Syn {
+        self.line_errs.push(i);
+        self
+    }
+
     pub fn tweak(&mut self, f: impl Fn(u64, usize, &mut Dir) + 'static) -> &mut Syn {
         self.tweak = Some(Box::new(f));
         self
@@ -132,6 +139,9 @@ impl Syn {
 
     pub fn run(&self, ticks: u64) -> Vec<&'static str> {
         let mut chk = Checker::new(self.g, MS);
+        for &i in &self.line_errs {
+            chk.declare_line_error(i);
+        }
         let mut tx = [SbTx::new(), SbTx::new()];
         let mut st = [S_RESET, S_RESET];
         for t in 0..ticks {

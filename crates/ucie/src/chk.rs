@@ -144,6 +144,8 @@ struct Side {
     te_req_t: Option<u64>,
     /// Tick of the write of 1 to Force Link Reset that the module has not yet answered with TRAINERROR (UC-CP6).
     flr_t: Option<u64>,
+    /// Tick of a sideband packet with a wrong parity that this module received and has not yet answered with TRAINERROR (UC-SB16).
+    uie_t: Option<u64>,
     /// LinkReset / Disabled (UC-LD1, UC-LD2): the state (RDI encoding) of the Adapter LSM handshake that is through, this module's {LinkMgmt.RDI.Rsp.*} sent / received, and the tick
     /// at which the RDI handshake was complete.
     ld_adapter: Option<u8>,
@@ -279,6 +281,7 @@ impl Side {
             exit_hs: false,
             te_req_t: None,
             flr_t: None,
+            uie_t: None,
             ld_adapter: None,
             ld_rsp_sent: false,
             ld_rsp_got: false,
@@ -363,6 +366,8 @@ pub struct Checker {
     /// Ticks in one millisecond of the timers (the scaled value shared with the modules, or 8,000,000).
     pub ms: u64,
     t: u64,
+    /// Declared line errors (`declare_line_error`).
+    line_err: [bool; 2],
     s: [Side; 2],
     pub v: Vec<V>,
     neg_rate: u8,
@@ -443,7 +448,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, line_err: [false; 2], s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -562,6 +567,7 @@ impl Checker {
                     s.lsi_sent = [0; 2];
                 }
                 s.flr_t = None;
+                s.uie_t = None;
                 s.ld_adapter = None;
                 s.ld_rsp_sent = false;
                 s.ld_rsp_got = false;
@@ -678,6 +684,14 @@ impl Checker {
                 } else if t - t0 > limu("ld_ms", 8) * ms {
                     self.s[i].ld_down_t = None;
                     self.report(Rule::LdDown, format!("module {i}: the RDI LinkReset / Disabled handshake is through {} ticks ago and the Link is still in {}", t - t0, state_name(st)));
+                }
+            }
+            if let Some(t0) = self.s[i].uie_t {
+                if st == S_TRAINERROR || self.s[i].te_req_t.is_some() {
+                    self.s[i].uie_t = None;
+                } else if t - t0 > limu("sb_uie_ms", 8) * ms {
+                    self.s[i].uie_t = None;
+                    self.report(Rule::SbUie, format!("module {i}: a sideband packet with a wrong parity was received {} ticks ago, the Link has not gone to TRAINERROR", t - t0));
                 }
             }
             if let Some(t0) = self.s[i].flr_t {
@@ -944,7 +958,11 @@ impl Checker {
             self.report(Rule::SbPriority, format!("module {i}: priority packet opcode {op:05b} (word {h:016x})"));
             return;
         }
-        for f in sb::faults(h, d) {
+        let fl = sb::faults(h, d);
+        if self.parity_error(i, &fl) {
+            return;
+        }
+        for f in fl {
             let (r, m) = match f {
                 sb::Fault::ControlParity => (Rule::SbCp, "control parity"),
                 sb::Fault::DataParity => (Rule::SbDp, "data parity"),
@@ -990,13 +1008,42 @@ impl Checker {
         self.msg(i, m, sb::msginfo(h), d.unwrap_or(0), t);
     }
 
+    /// A packet of module `i` with a wrong Control or Data Parity: its receiver must take the Link to TRAINERROR (UC-SB16, 7.1.3.1 / 7.1.3.2). Returns true when the packet was a declared
+    /// line error (`declare_line_error`): the transmitter is not at fault (no UC-SB5 / UC-SB6) and the receiver discards the packet, so nothing else is judged about it.
+    fn parity_error(&mut self, i: usize, faults: &[sb::Fault]) -> bool {
+        if !faults.iter().any(|f| matches!(f, sb::Fault::ControlParity | sb::Fault::DataParity)) {
+            return false;
+        }
+        let j = 1 - i;
+        if !matches!(self.s[j].st, S_RESET | S_TRAINERROR) && self.s[j].uie_t.is_none() {
+            self.s[j].uie_t = Some(self.t);
+        }
+        std::mem::take(&mut self.line_err[i])
+    }
+
+    /// Test hook: module `i` has sent a packet with a wrong Control Parity (a line error when `declare_line_error` came first).
+    pub fn inject_parity_error(&mut self, i: usize) {
+        self.parity_error(i, &[sb::Fault::ControlParity]);
+    }
+
+    /// The next packet of module `i` with a wrong parity is an error of the line, not of the transmitter (a harness flipped a bit): no UC-SB5 / UC-SB6 for it.
+    pub fn declare_line_error(&mut self, i: usize) {
+        self.line_err[i] = true;
+    }
+
     /// A Management Port Message of module `i` on the sideband (header and payload QWORDs): the packet format (Parity, Ids, reserved bits), UC-MT1 when the path was not negotiated, else
     /// UC-MG1 for the message format and the Management Transport rules of `MgPath`.
     fn mpm_packet(&mut self, i: usize, h: u64, payload: &[u64]) {
         self.msgs += 1;
         self.mg_sb_msgs += 1;
         let d = if payload.is_empty() { None } else { Some(payload.iter().fold(0, |a, w| a ^ w)) };
-        for f in sb::faults(h, d) {
+        let fl = sb::faults(h, d);
+        // a wrong Control Parity of an MPM is the Management Port Gateway's (Heartbeat timeout flow, 8.2.5.1.3), a wrong Data Parity is the UIE of 7.1.3.2
+        let dp_only: Vec<sb::Fault> = fl.iter().copied().filter(|f| *f == sb::Fault::DataParity).collect();
+        if self.parity_error(i, &dp_only) {
+            return;
+        }
+        for f in fl {
             let (r, m) = match f {
                 sb::Fault::ControlParity => (Rule::SbCp, "control parity"),
                 sb::Fault::DataParity => (Rule::SbDp, "data parity"),

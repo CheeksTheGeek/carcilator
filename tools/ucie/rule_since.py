@@ -34,6 +34,7 @@ P = {
     'SbOrphan': ['8ms timeout'],
     'SbTimeout': ['8ms timeout'],
     'SbPriority': ['Priority Sideband Packet'],
+    'SbUie': ['Receivers of sideband packets must check for Data or Control parity errors'],
     'CpPayload': ['Adapter Compliance', 'Compliance Mode'],
     'CpParam': ['Adapter Compliance', 'Parameter exchange'],
     'CpReq': ['Link State Injection Control'],

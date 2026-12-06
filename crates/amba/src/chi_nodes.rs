@@ -184,6 +184,8 @@ pub struct CWorld {
     pub deact_at: u64,
     /// Edge at which the fault run's epilogue read completed.
     pub epilogue_done_at: u64,
+    /// Trackers the Home holds (set by the Home every clock): the run controller's census of a quiet system.
+    pub hn_live: usize,
 }
 
 impl CWorld {
@@ -211,6 +213,7 @@ impl CWorld {
             epilogue_at: u64::MAX,
             deact_at: u64::MAX,
             epilogue_done_at: u64::MAX,
+            hn_live: 0,
         }
     }
 
@@ -707,9 +710,9 @@ impl RnF {
         let mut addr = (self.rng.next_u64() & 0x7FF_FFFF_C000) | (ty << 11) | (self.rng.below(0x80) << 4);
         let mut payload = self.rng.next_u64() & 0xFF07_FFFF_FFFF_FFFF;
         if ty != 0 {
-            // E.b 8.2.4: Range, Num, Scale, TG and TTL are inapplicable and zero in every DVM operation but a TLBI
+            // E.b 8.2.2: Range and Num are inapplicable and zero in every DVM operation but a TLBI (Scale / TG / TTL share their bits with address bits)
             addr &= !(3 << 41);
-            payload &= !0x3FF;
+            payload &= !0xF;
         }
         if self.fault(fault::DVM_REQ) {
             addr |= 8;
@@ -1429,6 +1432,7 @@ impl HnF {
             return;
         }
         self.cyc += 1;
+        w.hn_live = self.htx.iter().flatten().count();
         if self.cyc == FAULT_AT {
             self.armed = true;
             for e in &mut self.eps {
@@ -2356,6 +2360,11 @@ impl HnF {
             // the scoreboard sees the write when the Home accepts its data
             w.golden[line][k] = w.golden[line][k] & !m | t.wdata[k] & m;
         }
+        // the memory image the partial write leaves (the line read before with the enabled bytes replaced) is the golden line: nothing else wrote the line since
+        // the read (the line is locked), so a merge that loses bytes is seen here, whatever the later reads show
+        if matches!(op, WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL) && merged != w.golden[line] {
+            w.error(self.cyc, format!("partial write {op:#x} of line {line} leaves {merged:x?} in memory, golden {:x?}", w.golden[line]));
+        }
         let (combined, ttxn) = (t.combined, t.txn);
         let rid = self.rid(link);
         if !combined {
@@ -2819,6 +2828,14 @@ impl ChiMon {
         self.ck.violations.len() + w.errors.len()
     }
 
+    /// A quiet system holds no Home tracker: one that is still held when the link went quiet is leaked (it is never freed, and its line stays locked). The
+    /// fault `MISSING_COMPACK` leaves a tracker waiting for its CompAck on purpose (rule RSP-6 reports it).
+    fn census(&self, w: &mut CWorld, c: u64) {
+        if w.hn_live != 0 && self.cfg.fault != fault::MISSING_COMPACK {
+            w.error(c, format!("tracker leak: {} Home tracker(s) still held when the link went quiet", w.hn_live));
+        }
+    }
+
     /// One clock edge. `ends[l]` = (end A, end B) pins of link `l`; `x`: unknown-value events found by the pin adapter; `rtl_done`: every RTL
     /// requester finished its operations.
     pub fn clock(&mut self, w: &mut CWorld, reset_n: bool, ends: &[(LinkOut, LinkOut)], x: Vec<Ev>, rtl_done: bool) {
@@ -2905,6 +2922,7 @@ impl ChiMon {
                         self.phase = Phase::Epilogue;
                         self.last_flit = c;
                     } else {
+                        self.census(w, c);
                         w.deact_at = c + 1;
                         self.phase = Phase::Deact;
                     }
@@ -2912,6 +2930,7 @@ impl ChiMon {
             }
             Phase::Epilogue => {
                 if (w.epilogue_done_at < c && quiet_for >= self.cfg.quiet) || quiet_for >= 4 * self.cfg.quiet {
+                    self.census(w, c);
                     w.deact_at = c + 1;
                     self.phase = Phase::Deact;
                 }

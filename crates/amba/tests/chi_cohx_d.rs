@@ -372,8 +372,11 @@ fn every_bit_of_a_dvmop_reaches_its_snoop_bits_and_only_those() {
         for b in 4..43 {
             assert_eq!(snp_dvm_parts(1 << b, 0, bits), dvm_ref::parts(1 << b, 0, bits), "Req.Addr[{b}], {bits} address bits");
         }
-        for b in (0..51).chain(56..64) {
-            assert_eq!(snp_dvm_parts(0, 1 << b, bits), dvm_ref::parts(0, 1 << b, bits), "Data[{b}], {bits} address bits");
+        // the type of the request picks the PA / VA alternatives of Snp.Addr[41] / [42] of part 2 (Table 8-8, 8-26): every type, every Data bit
+        for ty in 0..=7u64 {
+            for b in (0..51).chain(56..64) {
+                assert_eq!(snp_dvm_parts(ty << 11, 1 << b, bits), dvm_ref::parts(ty << 11, 1 << b, bits), "type {ty} Data[{b}], {bits} address bits");
+            }
         }
     }
     // unused fields are dropped: Req.Addr[3:0] and [47:43], Data[55:51] reach no snoop bit
@@ -383,6 +386,18 @@ fn every_bit_of_a_dvmop_reaches_its_snoop_bits_and_only_those() {
     for b in 51..56 {
         assert_eq!(snp_dvm_parts(0, 1 << b, 52), snp_dvm_parts(0, 0, 52), "Data[{b}] is unused");
     }
+    // a Physical Instruction Cache Invalidate (type 2) carries PA[46], PA[47] (Data[44], Data[45]) in Snp.Addr[41], [42] of part 2, the others VA[49], VA[51]
+    // (Data[47], Data[49]); part 1 does not depend on the type
+    let part2 = |ty: u64, b: u32| snp_dvm_parts(ty << 11, 1 << b, 52)[1].0 >> 3;
+    for (b, at) in [(44u32, 41u32), (45, 42)] {
+        assert_eq!(part2(2, b) >> at & 1, 1, "PICI: Data[{b}] is in Snp.Addr[{at}]");
+        assert_eq!(part2(3, b) >> at & 1, 0, "VICI: Data[{b}] is not");
+    }
+    for (b, at) in [(47u32, 41u32), (49, 42)] {
+        assert_eq!(part2(0, b) >> at & 1, 1, "TLBI: Data[{b}] is in Snp.Addr[{at}]");
+        assert_eq!(part2(2, b) >> at & 1, 0, "PICI: Data[{b}] is not");
+    }
+    assert_eq!(snp_dvm_parts(2 << 11, 1 << 44, 52)[0].0 & !(7 << 11), snp_dvm_parts(0, 1 << 44, 52)[0].0 & !(7 << 11), "part 1 is type independent (the type itself is Snp.Addr[10:8])");
     // the part number is Snp.Addr[0] = flit bit 3 (0 in part 1, 1 in part 2) whatever the payload
     let p = snp_dvm_parts(0x7FF_FFFF_FFF0, u64::MAX, 48);
     assert_eq!((p[0].0 >> 3 & 1, p[1].0 >> 3 & 1), (0, 1));
@@ -472,11 +487,11 @@ fn dvm_payload(ty: u64, req_extra: u64, data: u64) -> Tb {
 }
 
 #[test]
-fn range_num_scale_tg_and_ttl_are_zero_unless_the_dvmop_is_a_tlbi() {
+fn range_and_num_are_zero_unless_the_dvmop_is_a_tlbi() {
     for ty in 0..=4u64 {
         let tlbi = ty == 0;
         // every field that the type uses may be set, in the request and in the payload
-        let ok = dvm_payload(ty, 0, 0xFF07_FFFF_FFFF_FC00 | if tlbi { 0x3FF } else { 0 });
+        let ok = dvm_payload(ty, 0, 0xFF07_FFFF_FFFF_FFF0 | if tlbi { 0xF } else { 0 });
         assert_eq!(ok.count(Rule::DvmReq), 0, "type {ty}: {:?}", ok.msgs(Rule::DvmReq));
         let ok = dvm_payload(ty, if tlbi { 3 << 41 } else { 0 }, 0);
         assert_eq!(ok.count(Rule::DvmReq), 0, "type {ty}: Range / Num[4] of a TLBI: {:?}", ok.msgs(Rule::DvmReq));
@@ -485,10 +500,14 @@ fn range_num_scale_tg_and_ttl_are_zero_unless_the_dvmop_is_a_tlbi() {
             let t = dvm_payload(ty, 1 << b, 0);
             assert_eq!(t.count(Rule::DvmReq), usize::from(!tlbi), "type {ty} Addr[{b}]");
         }
-        // Data[3:0] = Num, Data[5:4] = Scale, Data[7:6] = TTL, Data[9:8] = TG
-        for b in 0..10u32 {
+        // Data[3:0] = Num: nothing else uses these bits; Data[9:4] = Scale / TTL / TG of a range TLBI and address bits VA[6..11] / PA[6..11] of the other types
+        for b in 0..4u32 {
             let t = dvm_payload(ty, 0, 1 << b);
             assert_eq!(t.count(Rule::DvmReq), usize::from(!tlbi), "type {ty} Data[{b}]");
+        }
+        for b in 4..10u32 {
+            let t = dvm_payload(ty, 0, 1 << b);
+            assert_eq!(t.count(Rule::DvmReq), 0, "type {ty} Data[{b}] can be an address bit: {:?}", t.msgs(Rule::DvmReq));
         }
         assert!(only(&dvm_payload(ty, 1 << 41, 1 << 3), Rule::DvmReq));
     }

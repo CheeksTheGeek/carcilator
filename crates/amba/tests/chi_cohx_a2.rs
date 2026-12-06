@@ -207,6 +207,7 @@ fn a_prefetch_target_that_reaches_the_home_is_discarded_and_frees_its_tracker() 
     }
     assert_eq!(s.log.iter().filter(|e| e.2).count(), 0, "the Home drives no flit at all: {:?}", s.log.iter().filter(|e| e.2).map(|e| (e.1, e.3.opcode)).collect::<Vec<_>>());
     assert!(s.hn.idle(), "no tracker is held");
+    assert_eq!(s.w.hn_live, 0);
     s.read(1, READ_ONCE, 3, 1, false);
     assert_eq!(s.inbox_of(1, |f| f.opcode == COMP_DATA && f.txn == 3).len(), 2, "a read is served after nine prefetches");
     assert!(s.hn.idle());
@@ -223,6 +224,7 @@ fn the_old_prefetch_leak_is_seen_by_the_tracker_census_only() {
     s.run(60);
     assert_eq!(s.log.iter().filter(|e| e.2).count(), 0, "no flit");
     assert!(!s.hn.idle(), "the leaked tracker keeps the Home busy for ever");
+    assert_eq!(s.w.hn_live, 1, "the census the run controller reads");
     // a line the leaked tracker does not hold is served; the line it holds never is (the request stays queued behind the tracker)
     s.read(1, READ_ONCE, 3, 2, false);
     assert_eq!(s.inbox_of(1, |f| f.opcode == COMP_DATA && f.txn == 3).len(), 2);
@@ -1025,10 +1027,10 @@ fn the_old_ptl_zero_fill_changes_only_the_data_of_the_write() {
         write_ptl(&mut s, 2, WRITE_NO_SNP_PTL, 1, 4, 0, 0x01, [0x99, 0, 0, 0]);
         let (v, _) = read_line(&mut s, 2, 2, 4);
         let ops: Vec<(usize, u8)> = s.log.iter().filter(|e| e.2).map(|e| (e.1, e.3.opcode)).collect();
-        (v, s.w.golden[4], ops)
+        (v, s.w.golden[4], ops, s.w.errors.clone())
     };
-    let (good, golden, good_ops) = run(0);
-    let (bad, bad_golden, bad_ops) = run(fault::PTL_ZERO_FILL);
+    let (good, golden, good_ops, good_err) = run(0);
+    let (bad, bad_golden, bad_ops, bad_err) = run(fault::PTL_ZERO_FILL);
     let mut want = init_line(4).to_vec();
     want[0] = (want[0] & !0xFF) | 0x99;
     assert_eq!(good, want);
@@ -1037,6 +1039,9 @@ fn the_old_ptl_zero_fill_changes_only_the_data_of_the_write() {
     assert_eq!(bad, vec![0x99, 0, 0, 0, 0, 0, 0, 0], "the bug: the words the write does not enable are zero");
     assert_ne!(bad, bad_golden.to_vec(), "and the scoreboard sees it");
     assert_eq!(good_ops, bad_ops, "no flit of the protocol differs");
+    assert!(good_err.is_empty(), "{good_err:?}");
+    assert_eq!(bad_err.len(), 1, "the Home's check of the merged line against the golden line: {bad_err:?}");
+    assert!(bad_err[0].contains("partial write 0x1c of line 4 leaves"), "{bad_err:?}");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1267,6 +1272,39 @@ fn the_run_controller_counts_edges_exactly() {
     assert_eq!(m.phase, Phase::Quiet);
     tick(&mut m, &mut w, &ends(3));
     assert_eq!((m.phase, w.deact_at), (Phase::Deact, 101));
+}
+
+/// A quiet system holds no Home tracker (defined here: the run controller's census at the end of the quiet time): a tracker still held then is a leak and is
+/// reported as a scoreboard error, not left to a timeout.
+#[test]
+fn the_run_controller_reports_a_tracker_that_is_still_held_when_the_link_went_quiet() {
+    for (live, fault, leak) in [(0usize, 0u32, false), (1, 0, true), (3, 0, true), (1, fault::MISSING_COMPACK, false)] {
+        let (mut m, mut w) = mon(|c| c.fault = fault);
+        w.hn_live = live;
+        for _ in 0..99 {
+            tick(&mut m, &mut w, &ends(3));
+        }
+        assert!(w.errors.is_empty(), "99 quiet cycles are not yet the quiet time: {:?}", w.errors);
+        tick(&mut m, &mut w, &ends(3));
+        assert_eq!(w.errors.len(), usize::from(leak), "live {live}, fault {fault}: {:?}", w.errors);
+        if leak {
+            assert!(w.errors[0].contains(&format!("tracker leak: {live} Home tracker(s)")), "{:?}", w.errors);
+        }
+        assert_eq!(m.phase, if fault == 0 { Phase::Deact } else { Phase::Epilogue }, "the run still ends: the leak is reported, not waited for");
+    }
+    // the fault run with the epilogue: the census is taken when the epilogue ends, and the deliberate leak of the fault is not one
+    let (mut m, mut w) = mon(|c| c.fault = fault::MISSING_COMPACK);
+    w.hn_live = 2;
+    for _ in 0..100 {
+        tick(&mut m, &mut w, &ends(3));
+    }
+    assert_eq!(m.phase, Phase::Epilogue);
+    w.epilogue_done_at = 50;
+    for _ in 0..200 {
+        tick(&mut m, &mut w, &ends(3));
+    }
+    assert_eq!(m.phase, Phase::Deact);
+    assert!(w.errors.is_empty(), "{:?}", w.errors);
 }
 
 /// The fault run's epilogue (`MISSING_COMPACK`): after the quiet time the controller announces the epilogue read at the next edge and waits for it; it ends when

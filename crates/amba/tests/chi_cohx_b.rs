@@ -923,8 +923,9 @@ fn write_no_snp_ptl_changes_only_the_bytes_it_enables() {
     assert_eq!(comp_data(&p, 0x522), Some(mem_line(5)));
 }
 
-/// Fault isolation: the old behaviour (`ChiFault::PtlZeroFill`) leaves the words the write did not enable at zero. It is caught by the data scoreboard (the
-/// read of the line returns data that differs from the golden snapshot) and by no protocol rule: the pins carry only legal flits.
+/// Fault isolation: the old behaviour (`ChiFault::PtlZeroFill`) leaves the words the write did not enable at zero. It is caught by the data scoreboard (the Home's
+/// check of the merged line against the golden line, and the read of the line, which returns data that differs from the golden snapshot) and by no protocol rule:
+/// the pins carry only legal flits.
 #[test]
 fn the_old_ptl_zero_fill_is_caught_by_the_data_scoreboard_alone() {
     let (good, got_good) = ptl_write_then_read(None, 53, 4, false, 0x0000_FF00, [9, 0x77, 11, 12]);
@@ -933,6 +934,8 @@ fn the_old_ptl_zero_fill_is_caught_by_the_data_scoreboard_alone() {
     assert!(bad.s.fault_consumed() || got_bad != got_good, "the fault must have been applied");
     assert_eq!(got_bad, [0, 0x77, 0, 0, 0, 0, 0, 0]);
     assert!(bad.s.errors.iter().any(|e| e.contains("received stale data")), "{:?}", bad.s.errors);
+    assert!(bad.s.errors.iter().any(|e| e.contains("partial write 0x1c of line 4 leaves")), "the Home's own check of the merged line: {:?}", bad.s.errors);
+    assert!(good.s.errors.is_empty());
     assert!(bad.s.ck.violations.is_empty(), "no protocol rule fires for a wrong memory image: {:?}", bad.s.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
 }
 

@@ -296,8 +296,12 @@ pub fn snp_dvm_parts(req_addr: u64, data: u64, addr_bits: u32) -> [(u64, u16, u8
     let common_p1 = (r(10, 4) << 1) | (r(40, 11) << 8);
     // part 1: Snp.Addr[0] = 0; VA[46], VA[47], VA[48], VA[50], VA[52] = Data[44], [45], [46], [48], [50] in Snp.Addr[38..=42]
     let p1 = common_p1 | (d(44, 44) << 38) | (d(45, 45) << 39) | (d(46, 46) << 40) | (d(48, 48) << 41) | (d(50, 50) << 42);
-    // part 2: Snp.Addr[0] = 1; Data[10:4] -> [7:1]; Data[40:11] -> [37:8]; Data[41..=43] -> [38..=40]; VA[49], VA[51] = Data[47], [49] -> [41], [42]; PA[50:48] = Data[48:46] -> [45:43]; PA[51] = Data[49] -> [46]
-    let p2 = 1 | (d(10, 4) << 1) | (d(40, 11) << 8) | (d(43, 41) << 38) | (d(47, 47) << 41) | (d(49, 49) << 42) | (d(48, 46) << 43) | (d(49, 49) << 46);
+    // part 2: Snp.Addr[0] = 1; Data[10:4] -> [7:1]; Data[40:11] -> [37:8]; Data[41..=43] -> [38..=40]; PA[50:48] = Data[48:46] -> [45:43]; PA[51] = Data[49] -> [46];
+    // Snp.Addr[41] / [42] are VA[49] / VA[51] (Data[47] / Data[49]) of a virtual-address operation and PA[46] / PA[47] (Data[44] / Data[45]) of a Physical Instruction
+    // Cache Invalidate (DVMOp type 0b010, Tables 8-8 and 8-26)
+    let pici = r(13, 11) == 2;
+    let (b41, b42) = if pici { (d(44, 44), d(45, 45)) } else { (d(47, 47), d(49, 49)) };
+    let p2 = 1 | (d(10, 4) << 1) | (d(40, 11) << 8) | (d(43, 41) << 38) | (b41 << 41) | (b42 << 42) | (d(48, 46) << 43) | (d(49, 49) << 46);
     let keep = |s: u64| (s << 3) & ((1u64 << addr_bits) - 1);
     let range = r(41, 41) as u16;
     let num = (d(3, 0) | (r(42, 42) << 4)) as u16;
@@ -1119,7 +1123,7 @@ impl Checker {
         if ty > crate::lim("chi_dvm_type_max", 4) {
             bad.push(format!("DVMOp type {ty} is reserved"));
         }
-        // Table 8-8: Addr[41] is Range and Addr[42] Num[4], inapplicable and zero in every DVMOp that is not a TLBI (E.b 8.2.2, Level Hint in TLBI Operations)
+        // Table 8-7 / 8-8: Addr[41] is Range (zero in a non-TLBI) and Addr[42] Num[4], inapplicable and zero in every DVMOp that is not a TLBI (E.b 8.2.2)
         if ty != 0 && f.addr >> 41 & 3 != 0 {
             bad.push("Range / Num[4] set in a non-TLBI DVMOp".to_string());
         }
@@ -1555,11 +1559,11 @@ impl Checker {
             if f.be != 0xFF || f.data_id != 0 {
                 self.viol(Rule::DvmReq, Some(link), format!("{name}: payload DataID {} BE {:#x}, expected DataID 0 BE 0xff", f.data_id, f.be));
             }
-            // Table 8-2 / 8-8: Data[55:51] is unused and "unused bits must be zero"; Num[3:0], Scale, TTL and TG (Data[9:0]) are inapplicable and zero in every
-            // DVMOp that is not a TLBI (E.b 8.2.2, Level Hint in TLBI Operations)
+            // Table 8-2 / 8-8: Data[55:51] is unused and "unused bits must be zero"; Num[3:0] (Data[3:0], no address bit shares them) is inapplicable and zero in
+            // every DVMOp that is not a TLBI (E.b 8.2.2, Level Hint in TLBI Operations; Scale, TTL and TG share Data[9:4] with address bits and are not checked)
             let (tlbi, d) = ((tx.flit.addr >> 11) & 7 == 0, f.data[0]);
-            if d >> 51 & 0x1F != 0 || (!tlbi && d & 0x3FF != 0) {
-                self.viol(Rule::DvmReq, Some(link), format!("{name}: payload {d:#x} has unused bits (Data[55:51]) or the Num / Scale / TTL / TG bits of a non-TLBI DVMOp set"));
+            if d >> 51 & 0x1F != 0 || (!tlbi && d & 0xF != 0) {
+                self.viol(Rule::DvmReq, Some(link), format!("{name}: payload {d:#x} has unused bits (Data[55:51]) or Num[3:0] of a non-TLBI DVMOp set"));
             }
             tx.dvm_payload = Some(d);
         }

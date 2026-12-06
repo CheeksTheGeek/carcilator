@@ -1760,6 +1760,12 @@ impl ChiSystem {
         }
         let combined = t.combined;
         let (rid, ttxn) = (self.rns[link].id, t.txn);
+        // the memory image the partial write leaves (the line read before with the enabled bytes replaced) is the golden line: nothing else wrote the line since the
+        // read (the line is locked), so a merge that loses bytes is seen here, whatever the later reads show
+        if matches!(op, WRITE_UNIQUE_PTL | WRITE_NO_SNP_PTL) && merged != self.golden[line] {
+            let g = self.golden[line];
+            self.error(format!("partial write {op:#x} of line {line} leaves {merged:x?} in memory, golden {g:x?}"));
+        }
         if !combined {
             self.send_rn(link, Flit { ch: Ch::Rsp, src: HN, tgt: rid, txn: ttxn, opcode: COMP, dbid: id as u16, ..Default::default() });
         }

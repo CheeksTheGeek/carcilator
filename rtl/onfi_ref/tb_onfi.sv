@@ -16,8 +16,17 @@ module tb;
   parameter longint NV_PER = 0;     // NV-DDR host clock period, ps (0: the mode's tCK(avg)); the checker is told the same period
   parameter int WAKE_HALF = 500;    // half period of the wake clock, ps (modes with a DQS edge spacing below 1 ns need a faster one)
 
+  parameter int WAKE_FAST = 0;      // half period of the wake clock during a NV-DDR2/3 data output burst, ps (0: WAKE_HALF)
+
   logic wake = 1'b0;
-  always #(WAKE_HALF) wake = ~wake;     // wake clock: the target's output timers run at most one wake period late
+  wire burst;
+  // wake clock: the target's output timers run at most one wake period late. The DQ valid window of a fast NV-DDR3 mode (modes 18..22:
+  // half a period minus tDQSQ = 0.25 ns, as little as 27 ps) is shorter than a slow wake period, then the target's "valid" and "unknown
+  // again" updates would land in one evaluation and the valid data would never be seen on the bus: the clock is fast during a burst only.
+  always begin
+    if (burst === 1'b1 && WAKE_FAST > 0) #(WAKE_FAST) wake = ~wake;
+    else #(WAKE_HALF) wake = ~wake;
+  end
 
   wire ce_n, cle, ale, we_n, re_n, wp_n;
   wire [7:0] h_dq, d_dq;
@@ -49,7 +58,7 @@ module tb;
 
   onfi_host #(.MODE(MODE), .N(N), .SEED(1), .START_PS(2000000), .IFACE(IFACE), .NV_PER(NV_PER))
     host (.ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq_o(h_dq), .dq_oe(h_oe),
-          .dq_i(dq), .dqs_o(h_dqs), .dqs_oe(h_dqs_oe), .dqs_i(dqs_bus), .rb_n(rb_n), .fault(fault), .seed_i(seed[31:0]), .done(done), .fail(fail));
+          .dq_i(dq), .dqs_o(h_dqs), .dqs_oe(h_dqs_oe), .dqs_i(dqs_bus), .rb_n(rb_n), .fault(fault), .seed_i(seed[31:0]), .done(done), .fail(fail), .burst(burst));
 
   onfi_nand #(.WAKE_PS(2 * WAKE_HALF), .FAULT_PS(5000), .VCCQ_1V2(IFACE == 3 ? 1 : 0), .HOST_PERIOD_PS(NV_PER))
     tgt (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),

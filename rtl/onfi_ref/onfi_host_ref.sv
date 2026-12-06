@@ -42,7 +42,8 @@ module onfi_host #(
   input wire [7:0] fault,
   input wire [31:0] seed_i,
   output reg done,
-  output reg fail
+  output reg fail,
+  output reg burst                 // a NV-DDR2/3 data output burst is running: the testbench speeds its wake clock up (see tb_onfi.sv)
 );
   // ------------------------------------------------------------------------------------------------------ SDR timing, ps
   // ONFI 5.2 Tables 4-72, 4-73 (mode 0..5). Order of the arguments: id, mode.
@@ -577,6 +578,7 @@ module onfi_host #(
     cap_n = 0;
     cap_started = 1'b0;
     cap_en = 1'b1;
+    burst = 1'b1;
     re_n = 1'b0;
     t_re_fall = $time;
     pre = mx(lo, 25000);                                 // the first rise comes after tDQSD(max) = 18 ns (and a faulty target's 23 ns)
@@ -591,6 +593,7 @@ module onfi_host #(
     t_re_rise = t;
     run_to(t + 30000);                                   // tDQSRE(max) = 25 ns plus the target's wake granularity
     cap_en = 1'b0;
+    burst = 1'b0;
     for (i = 0; i < n; i = i + 1) rbuf[i] = dup ? cbuf[2 * i] : cbuf[i];
     if (cap_n != items) begin
       errors = errors + 1;
@@ -978,7 +981,7 @@ module onfi_host #(
   reg [7:0] pp [0:255];
   initial begin
     ce_n = 1'b1; cle = 1'b0; ale = 1'b0; we_n = 1'b1; re_n = 1'b1; wp_n = 1'b1; dq_o = 8'h00; dq_oe = 1'b0;
-    done = 1'b0; fail = 1'b0; errors = 0; en = 0; m = 0; rs = 32'h1234567;
+    done = 1'b0; fail = 1'b0; burst = 1'b0; errors = 0; en = 0; m = 0; rs = 32'h1234567;
     ifc = (IFACE == 3) ? 3 : 0; dqs_o = 1'b1; dqs_oe = (IFACE == 3); dqs_low = 1'b0; t_last_dqs = 0; cap_en = 1'b0; cap_n = 0; cap_started = 1'b0;
     t_we_rise = 0; t_re_rise = 0; t_re_fall = 0; t_confirm = 0; t_addr = 0; t_wp = 0; t_ce_rise = 0; t_ce_fall = 0; t_rb_rise = 0; t_itc = 0;
     t_cle_fall = 0; t_ale_fall = 0; t_we_last = 0; last_kind = 3; last_op = 0; ce_pend = 1'b0;

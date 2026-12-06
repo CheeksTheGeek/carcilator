@@ -52,7 +52,8 @@ fn hf_of(init: &Init<'_>) -> HfVsdb {
         version: 1,
         scdc_present: param(init, "SCDC", 1) != 0,
         rr_capable: param(init, "RRCAP", 0) != 0,
-        lte_340_scramble: param(init, "LTE", 1) != 0,
+        // 10.3.2: LTE_340Mcsc_scramble is 0 without SCDC_Present (rule E3 caught the sink EDID of the `nosc` config declaring it)
+        lte_340_scramble: param(init, "SCDC", 1) != 0 && param(init, "LTE", 1) != 0,
         max_tmds_char_rate: param(init, "MAXRATE", 0) as u8,
         dc_30_420: dc420(init),
         dc_36_420: dc420(init),

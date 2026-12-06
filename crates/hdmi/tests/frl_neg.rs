@@ -925,6 +925,35 @@ fn every_ced_register_byte_is_checked_on_its_own_and_the_fourth_lane_only_with_f
 }
 
 #[test]
+fn both_rscc_bytes_are_checked_bit_for_bit_below_the_valid_flag() {
+    // 6.5.4.3: RSCC is a 15 bit counter in 0x59 (low) and 0x5A bits 6:0 (high); bit 7 of 0x5A is RS_C_Valid (its own rule, RsccValid). One bit wrong in either byte is RsccCount alone.
+    for (name, byte, xor) in [("clean", 0usize, 0u8), ("low bit 0", 9, 1), ("low bit 7", 9, 0x80), ("high bit 0", 10, 1), ("high bit 1", 10, 2), ("high bit 6", 10, 0x40)] {
+        let mut d = D::new(Lanes::L3);
+        d.auto_bits = true;
+        for _ in 0..3 {
+            d.sb(&pad(vec![]));
+        }
+        let mut c = Counters::new();
+        for l in 0..3 {
+            c.start_lane(l);
+        }
+        c.start_rs();
+        let mut regs = c.registers(false);
+        if byte != 0 {
+            regs[byte] ^= xor;
+        }
+        let t = d.t + 10;
+        for (i, v) in regs.iter().enumerate() {
+            d.chk.access(rd(t, 0x50 + i as u8, *v));
+        }
+        d.chk.finish(t + 1);
+        let got: Vec<_> = d.chk.violations.iter().map(|v| v.rule.id()).collect();
+        let want: Vec<&str> = if byte == 0 { vec![] } else { vec![Rule::RsccCount.id()] };
+        assert_eq!(got, want, "{name}");
+    }
+}
+
+#[test]
 fn the_guard_band_of_a_line_is_judged_once_and_as_soon_as_its_6_bytes_are_there() {
     // 6.5.1.4: every active line starts with the guard band (AB 55 AB AB 55 AB). One bad line is one report, whether the line comes in one packet or word by word, and a
     // line that is nothing but its 6 guard bytes is judged too.

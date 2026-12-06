@@ -1,0 +1,12 @@
+ok   bram64: AMBA E2E PASS: axi4 64-bit manager model -> RTL axi4_bram (BUG=0), checker + scoreboard
+ok   bram32: AMBA E2E PASS: axi4 32-bit manager model -> RTL axi4_bram (BUG=0), checker + scoreboard
+ok   bram128: AMBA E2E PASS: axi4 128-bit manager model -> RTL axi4_bram (BUG=0), checker + scoreboard
+ok   pt_axi4: AMBA E2E PASS: axi4 64-bit manager model -> RTL pass-through (slice=1, BUG=0) -> subordinate model, checker on both sides
+ok   pt_axi5: AMBA E2E PASS: axi5 32-bit manager model -> RTL pass-through (slice=1, BUG=0) -> subordinate model, checker on both sides
+ok   pt_axi3: AMBA E2E PASS: axi3 64-bit manager model -> RTL pass-through (slice=1, BUG=0) -> subordinate model, checker on both sides
+ok   lite_rtl: AMBA E2E PASS: axil4 32-bit Lite driver -> RTL axil_regs, checker + read-back scoreboard
+ok   lite_model: AMBA E2E PASS: axil5 64-bit Lite driver -> Rust register block, checker + read-back scoreboard
+ok   stream_sparse: AMBA E2E PASS: stream 64-bit source -> RTL slice -> sink, monitors on both sides
+ok   stream_cont: AMBA E2E PASS: stream 32-bit source -> RTL slice -> sink, monitors on both sides
+ok   bug_strobe: fault caught (SCOREBOARD read id .* expected): AMBA-MGR tb.u_mgr: SCOREBOARD read id 1 beat 1: data Some([00, 86, b2, 72]) expected [ec, 86, b2, 72] (lanes 0..=3)
+ok   bug_rlast: fault caught (VIOLATION AXI R-2 RLastMismatch): AMBA-MON tb.u_mon_u: VIOLATION AXI R-2 RLastMismatch (H A3.2.2, A3.4.1) at cycle 38 on R: read beat 8 of 8: RLAST false

@@ -1,0 +1,2 @@
+crates/amba/src/chi_sys.rs:726:lit:1->0@20	crates/amba/src/chi_sys.rs	726	lit	self.now += 1;	KILLED	ext_check_read_compares_with_the_snapshot_of_the_homes_transaction a_scripted_rn_i_reads_through_the_pins_and_the_link_shuts_down_with_every_credit_returned
+crates/amba/src/chi_sys.rs:726:delete:delete	crates/amba/src/chi_sys.rs	726	delete	self.now += 1;	KILLED	ext_check_read_compares_with_the_snapshot_of_the_homes_transaction a_scripted_rn_i_reads_through_the_pins_and_the_link_shuts_down_with_every_credit_returned

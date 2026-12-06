@@ -1,0 +1,8 @@
+SWEEP ace_barrier: 20/20
+SWEEP ace_dvm: 20/20
+SWEEP ace_excl: 20/20
+SWEEP ace_model_lite: 20/20
+SWEEP ace_rtl_dma: 20/20
+SWEEP ace_rtl_dma_hot: 20/20
+SWEEP ace_xdata: 20/20
+SWEEP total: 140/140

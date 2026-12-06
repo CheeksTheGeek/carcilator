@@ -526,8 +526,7 @@ fn stray_data_flits_are_ignored() {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // DVM (E.b chapter 8)
 
-fn dvm_op(s: &mut Scr, l: usize, txn: u16, ty: u64, payload: u64) -> u16 {
-    let addr = BASE | (ty << 11) | 0x1F0;
+fn dvm_op_at(s: &mut Scr, l: usize, txn: u16, addr: u64, payload: u64) -> u16 {
     let f = Flit { ch: Ch::Req, src: 1 + l as u16, tgt: HN, txn, opcode: DVM_OP, addr, size: 3, ..Default::default() };
     s.snd(l, f);
     s.until(100, "DBIDResp", |s| s.inbox_of(l, |f| f.opcode == DBID_RESP && f.txn == txn).len() == 1);
@@ -536,6 +535,10 @@ fn dvm_op(s: &mut Scr, l: usize, txn: u16, ty: u64, payload: u64) -> u16 {
     d.data[0] = payload;
     s.snd(l, d);
     dbid
+}
+
+fn dvm_op(s: &mut Scr, l: usize, txn: u16, ty: u64, payload: u64) -> u16 {
+    dvm_op_at(s, l, txn, BASE | (ty << 11) | 0x1F0, payload)
 }
 
 fn dvm_snoops(s: &Scr, l: usize) -> Vec<Flit> {
@@ -604,9 +607,10 @@ fn the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once() {
     let mut s = Scr::new(3, 4, fault::DVM_OLD_PACK, false, |_| {});
     s.run_to(2100);
     let (ty, payload) = (3u64, 0x0123_4567_89AFu64);
-    dvm_op(&mut s, 0, 7, ty, payload);
+    // Addr[2:0] of the request are unused and may be anything but Addr[3]: the pre-fix part 1 cleared the low four bits
+    let req = BASE | (ty << 11) | 0x1F7;
+    dvm_op_at(&mut s, 0, 7, req, payload);
     s.run(80);
-    let req = BASE | (ty << 11) | 0x1F0;
     let old: Vec<(u64, u16, u16)> = vec![(req & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];
     let new = dvm_ref::parts(req, payload, 48);
     let got = |l: usize| {
@@ -627,7 +631,7 @@ fn the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once() {
         s.snd(l, r);
     }
     s.run(60);
-    dvm_op(&mut s, 0, 8, ty, payload);
+    dvm_op_at(&mut s, 0, 8, req, payload);
     s.run(80);
     assert_eq!(dvm_snoops(&s, 1).len(), 4);
     let mut second: Vec<_> = dvm_snoops(&s, 1).into_iter().skip(2).map(|f| (f.addr, f.fwd_nid, f.fwd_txn)).collect();

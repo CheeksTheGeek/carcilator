@@ -1279,7 +1279,7 @@ fn syncs_of_two_initiators_in_flight_are_clean_over_many_seeds() {
 /// of its recipients did, which the checker reports as DVM-5 and nothing else, on the seeds where Syncs of two initiators overlap.
 #[test]
 fn the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone() {
-    let mut caught = 0;
+    let mut caught = Vec::new();
     // three caching managers that issue DVM messages 90 percent of the time keep several Syncs in flight (seeds 43, 79, 89 of this range overlap them in the bad order)
     for seed in 0..120u64 {
         let mut bad = AceBench::new(3, 0, 8, 5, seed, 1500, 80, Some(PinFault::DvmSyncAttribution)).with_dvm(90);
@@ -1289,7 +1289,38 @@ fn the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone() {
         let mut good = AceBench::new(3, 0, 8, 5, seed, 1500, 80, None).with_dvm(90);
         good.run(1500 * 600 + 50_000);
         assert_clean(&good, &format!("seed {seed}, no fault"));
-        caught += usize::from(!v.is_empty());
+        if !v.is_empty() {
+            caught.push(seed);
+        }
     }
-    assert!(caught >= 3, "seeds with overlapping Syncs that the fault reaches: {caught}");
+    assert_eq!(caught, vec![43, 79, 89], "the seeds of this range in which the pre-fix attribution completes a Sync early (defined here: the pre-fix behaviour is deterministic)");
+}
+
+/// `DvmEarlyComplete` is injected once, and the Manager it picks as the wrong recipient of a DVM Complete must have no Sync in progress (the interconnect model skips a
+/// Manager that waits for the DVM Complete of its own Sync or has a DVM message in flight): then the checker can tell, and the one injection is one DVM-5 report. With
+/// the Syncs of all three managers in flight a target with a Sync of its own makes the injection invisible or a second violation follow (H D13.2.2 step 7).
+#[test]
+fn the_early_complete_fault_is_exactly_one_violation_while_every_manager_has_syncs_in_flight() {
+    for seed in 0..100u64 {
+        let mut b = AceBench::new(3, 0, 8, 5, seed, 1500, 80, Some(PinFault::DvmEarlyComplete)).with_dvm(90);
+        b.run(1500 * 600 + 50_000);
+        let v = &b.mon.ck.violations;
+        assert_eq!(v.len(), 1, "seed {seed}: one injection, one report: {}", report(&b));
+        assert_eq!(v[0].rule, Rule::DvmSyncComplete, "seed {seed}");
+    }
+}
+
+/// The mask of a partial store (a store that is not a whole line) has at least one word and not all eight (defined here: a whole-line store takes the MakeUnique /
+/// WriteLineUnique path, not the partial one): the draw skips 0 and 0xFF and nothing else, so every other mask from 1 to 254 is drawn (the rarest, 0xFE and the
+/// other seven-word masks, once in about 22000 draws).
+#[test]
+fn a_random_store_mask_is_every_value_but_none_and_all() {
+    let w = World::new(1, 4);
+    let mut m = AceMgr::new(PinMgrCfg { idx: 0, n_lines: 4, store_lines: 4, seed: 7, issue_pct: 0, n_ops: 0, fault: None, fault_at: 2000, excl_pct: 0, dvm_pct: 0 }, w);
+    let mut seen = [0u32; 256];
+    for _ in 0..1_000_000 {
+        seen[usize::from(m.rand_mask())] += 1;
+    }
+    assert_eq!((seen[0], seen[255]), (0, 0), "no empty store and no whole line");
+    assert!(seen[1..255].iter().all(|&n| n > 0), "every mask 1..=254 is drawn: {:?}", seen.iter().enumerate().filter(|(_, n)| **n == 0).map(|(i, _)| i).collect::<Vec<_>>());
 }

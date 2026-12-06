@@ -114,20 +114,20 @@ in the section at the end of this file.
 
 ## Source mutation of the coherent models (TileLink TL-C, AMBA ACE, AMBA CHI)
 
-Same tool (`tools/mutate/logic.py`), 13 files: `tilelink/src/{cache,hub,topo,sys,net}.rs`, `amba/src/{ace,ace_sys,ace_pin,chi,chi_sys,chi_nodes,chi_link,chi_pin}.rs`. Every mutable token is mutated once: **10764 mutants, 10073 killed, 309 do not compile (CFAIL), 382 survive; every survivor
-has a written proof (263 EQUIV, 24 DEAD rows in `tools/mutate/logic-explained-coherent.tsv`, generated from `tools/mutate/explain_gen.py` and the per-file fragments `tools/mutate/explain_frag_{A1,A2,B,C,D,E}.py`); `tools/mutate/logic_check.py`: 0 unexplained, 0 stale.**
+Same tool (`tools/mutate/logic.py`), 13 files: `tilelink/src/{cache,hub,topo,sys,net}.rs`, `amba/src/{ace,ace_sys,ace_pin,chi,chi_sys,chi_nodes,chi_link,chi_pin}.rs`. Every mutable token is mutated once: **11045 mutants, 10330 killed, 314 do not compile (CFAIL), 401 survive; every survivor
+has a written proof (274 EQUIV, 24 DEAD rows in `tools/mutate/logic-explained-coherent.tsv`, generated from `tools/mutate/explain_gen.py` and the per-file fragments `tools/mutate/explain_frag_{A1,A2,B,C,D,E,F}.py`); `tools/mutate/logic_check.py`: 0 unexplained, 0 stale.**
 The consolidated result file is `docs/ref/bridges/logic-mutation-results-coherent.tsv` (one row per mutant id; the id set equals `logic.py --list` of the 13 files: 0 missing, 0 extra).
 
 | file | mutants | killed | do not compile | survive (each proven) |
 |---|---|---|---|---|
-| `amba/src/ace.rs` | 1120 | 1066 | 33 | 21 |
-| `amba/src/ace_pin.rs` | 1830 | 1711 | 33 | 86 |
+| `amba/src/ace.rs` | 1125 | 1073 | 33 | 19 |
+| `amba/src/ace_pin.rs` | 1870 | 1750 | 32 | 88 |
 | `amba/src/ace_sys.rs` | 675 | 596 | 31 | 48 |
-| `amba/src/chi.rs` | 1665 | 1556 | 77 | 32 |
+| `amba/src/chi.rs` | 1836 | 1707 | 78 | 51 |
 | `amba/src/chi_link.rs` | 190 | 182 | 7 | 1 |
-| `amba/src/chi_nodes.rs` | 2237 | 2073 | 61 | 103 |
+| `amba/src/chi_nodes.rs` | 2288 | 2119 | 65 | 104 |
 | `amba/src/chi_pin.rs` | 382 | 367 | 11 | 4 |
-| `amba/src/chi_sys.rs` | 1264 | 1167 | 43 | 54 |
+| `amba/src/chi_sys.rs` | 1278 | 1181 | 44 | 53 |
 | `tilelink/src/cache.rs` | 504 | 482 | 8 | 14 |
 | `tilelink/src/hub.rs` | 351 | 345 | 2 | 4 |
 | `tilelink/src/net.rs` | 89 | 86 | 1 | 2 |
@@ -137,7 +137,18 @@ The consolidated result file is `docs/ref/bridges/logic-mutation-results-coheren
 **How the run went.** Pass 1 (`--pass1`: only the pinned logic binary of the family, `COH_FAILFAST=1`) over all files; the stale survivors were re-run against the newer tests (`docs/ref/bridges/wip/pass1/`: 893 survivors left of 10764), then pass 2 (the full `FILE_FAST` binaries) over
 all survivors: the first rows of pass 2 showed that it kills almost nothing the pass-1 binaries did not (`ace.rs`/`chi.rs`: 62 of 63 survivors survive; `chi_link`/`chi_pin`/`ace_sys`: the first 22 rows, 22 of 22), so the survivors were triaged per file group, each group's final `logic.py --only` run (FILE_FAST plus every
 `*_cohx_*` test binary) is in `docs/ref/bridges/wip/{A1,A2,B,C,D,E}-result.tsv`. Honest limits of that evidence: the machine was at load 75-90 for most of the work, so some groups judged their new kills with a reduced judging set (the new `*_cohx_*` binary, or it plus `chi_ext_logic`, via a private copy of `logic.py`); a kill by a subset of the binaries is a kill
-under the full set, and the survivors were all re-run under the full official set. 25 mutants are recorded as killed by the resource limit (they do not end within the timeout); a timeout is never counted as a catch of a fault run, but for a source mutant `logic.py` kills a non-terminating mutant.
+under the full set, and the survivors were all re-run under the full official set. The consolidated file of the first campaign recorded 14 mutants as killed by the resource limit (13 timeouts of 600 s and one memory cap; the "25" counted the same mutants again in the group files); the re-run of all of them is below.
+
+**Re-run after the model fixes (2026-12-06, lane `cohfix`).** The four model bugs below and the two the seed sweeps found shifted the lines of `ace.rs`, `ace_pin.rs`, `chi.rs`, `chi_nodes.rs` and `chi_sys.rs`, so each of the five files was mutated again as a whole (8397 mutants; the other eight files were not touched and keep their
+rows). Pass 1 (pinned logic binaries, `COH_FAILFAST=1`): `ace.rs` + `ace_pin.rs` 2995 mutants, 2685 killed, 65 CFAIL, 245 survive; `chi.rs` + `chi_nodes.rs` + `chi_sys.rs` 5402 mutants, 4491 killed, 187 CFAIL, 724 survive. Pass 2 (`FILE_FAST` plus every `*_cohx_*` binary, 900 s per mutant): ACE 245 survivors, 135 killed, 110 survive;
+CHI 724 survivors, `chi.rs` 53 / `chi_nodes.rs` 124 / `chi_sys.rs` 53 survive. 25 of the survivors were new code or a code that the pinned digests no longer reached (the fixes moved the seeded runs, so the old digest kills were gone); each was killed by a new test (re-judged with `--only`: 3 in `ace_pin.rs`, 2 in `chi.rs`, 20 in `chi_nodes.rs`) or got a proof in
+`tools/mutate/explain_frag_F.py` (overlapping field ranges that OR the same bit twice, `min(64)` / `/ 15` forms that agree for the CHI data widths 16, 32 and 64 bytes, shifts masked in the release profile, the unreachable `0x27` case of an atomics arm). The explanation keys of the other files that carry a line number were re-keyed by `difflib` over the old and the new source (the `line=` / 6th
+positional argument / `for ln in (...)` forms of the fragments). Result files: `docs/ref/bridges/wip/cohfix/` (pass 1, pass 2, the re-judgements, the timeout re-runs) and the consolidated `logic-mutation-results-coherent.tsv`: `logic_check.py`: 0 unexplained, 0 stale; the id set equals `logic.py --list` of the 13 files (11045, 0 missing, 0 extra).
+
+**The 14 resource-limit kills, re-run with 2400 s (the mutants of the unchanged files on the unchanged files, the others on the final tree).** 7 are real kills by a test: `hub.rs:555` x 2 (`a_release_crossing_a_forwarded_access_falls_back_to_the_memory`), `cache.rs:457` (`a_whole_line_store_granted_only_branch_does_not_store`), `chi_sys.rs:726` x 2 (`ext_check_read_compares_with_the_snapshot_of_the_homes_transaction`: `now += 1` is
+killed by the first binary of the full set; the pass-1 binary had hung on it), `chi.rs` `lit:0x05->4` (the memory cap of the first run is a normal kill now), and `ace_pin.rs:2409` (`while self.cycle < max && !all_done()` -> `||`), a real kill by `bench_run_steps_exactly_max_then_two_hundred` (`ace_cohx_c.rs`, run by hand: the mutant makes `AceBench::run` execute its whole cycle budget, up to 1.8 M cycles instead of ~20 k, so the binaries before it in
+the judging set need more than 2400 s). 7 are hangs, documented here and recorded as `resource limit: hang`: `ace_sys.rs:262` x 2 (`self.now += 1` weakened or deleted: both loops of `run` are bounded by `now`, which never advances); `ace.rs:1443` (the `while` of `maybe_pop_snoop` inverted: with an empty snoop queue it pops nothing for ever) and `ace.rs:1444` (the `pop_front` deleted: the `while` condition never changes);
+`ace_pin.rs:2236` (the `pop_front` of the report drain deleted: same); `topo.rs:93` x 2 (`+` -> `-` in the window of a master: `k * SLAVE_SPAN - i * MASTER_SPAN` wraps in the release build, the window is about 2^64 bytes wide and `XbarSystem::run` scans it byte by byte at `topo.rs:182`; the stack of the mutant's `tl_xbar_logic` binary, sampled with gdb after 45 s, is in `Memory::read_byte` called from that loop, for both operators).
 
 **New test binaries (every one passes on the unmutated tree, clippy `-D warnings` clean):** `amba/tests/chi_cohx_a1.rs` (35 tests: `CWorld` units, atomic operators against an independent reference (E.b 4.2.5), the RN-F alone against a scripted link end, the Home against scripted nodes), `chi_cohx_a2.rs` (34: scripted Home / Subordinate: forwarding, DVM Sync type, atomics operand placement E.b 2.10.5,
 byte enables, routing, run controller), `chi_cohx_b.rs` (35: credits, pin link, tracker table, fault timing, scoreboard replay), `chi_cohx_d.rs` (8) and `ace_cohx_d.rs` (8) (monitor limits and `ace_sys` scoreboard and fault arming), `ace_cohx_c.rs` (27: handshake blocking, DVM, exclusive access, fault arming), `tilelink/tests/tl_cohx_e.rs` (2),
@@ -147,11 +158,26 @@ byte enables, routing, run controller), `chi_cohx_b.rs` (35: credits, pin link, 
 369 with the first copy equal to the golden line; hierarchical: 1455 / 196), and `flush_check` called at that moment must report the block: `tl_flush_dirty.rs` asserts it, which kills both mutants. The fault-free counterpart is also tested (`tl_flush_dirty.rs`: at most one dirty copy per block in every cycle, a copy dirty only under Trunk). The remaining survivors
 are EQUIV / DEAD only, each with the guarding condition cited; five proofs hold only in the release profile (`debug_assert` off, shifts masked, no overflow checks) and say so.
 
-**Model findings (reported, not fixed: each is a behaviour a test now pins as "current behaviour", and fixing shifts the mutant ids):**
-1. `WriteNoSnpPtl` (CHI, `chi_nodes.rs` `hn_write_done` and `chi_sys.rs` `hn_write_done`) merges into a zero base, so the words it does not enable are zeroed in memory (WriteUniquePtl merges into the existing data); the spec leaves the other bytes unchanged. The RN-I never issues the opcode. Pinned by `write_no_snp_ptl_zero_fills_..._model_bug` (`chi_cohx_b.rs`) and `a_partial_non_snooped_write_zero_fills_the_line` (`chi_cohx_a2.rs`).
-2. ACE interconnect (`ace_pin.rs`) with one manager and a DVM Sync sends a DVM Complete at once (empty recipient set) and the ACE checker (`ace.rs`) then reports DVM-5 "DVM Complete on AC for no DVM Sync" (97 violations, `AceBench::new(1,1,4,3,seed,..).with_dvm(40)`).
-3. CHI monitor (`chi.rs` ~1380-1384, ~1541-1543): the multi-beat DataID check and the byte-enable window assume a 256-bit channel (read from the code; not shown by a failing test).
-4. CHI Home: `SnpDVMOp` payload packing is the model's own, not E.b Table 8-8 (part flag in `Snp.Addr[0]`); opcodes 0x27 / 0x3A allocate a tracker that is never freed.
+**Model bugs found and fixed (2026-12-06, lane `cohfix`; each was pinned as "current behaviour" by a test of the first campaign, replaced by a cited correct-behaviour test, negative and at-limit tests and an injected fault that fires exactly its own detector):**
+1. `WriteNoSnpPtl` zero fill (`chi_nodes.rs`, `chi_sys.rs` `hn_write_done`). E.b 2.10.3: a deasserted byte enable "must not be updated in memory" and a WriteNoSnpPtl to Normal memory may enable any combination of bytes, "including asserting all and asserting none". The Home now reads the line first (`needs_sn_read` lists WriteNoSnpPtl) and merges byte by byte; the merge itself was word-granular
+   (a word with one enabled byte replaced eight bytes), also for `WriteUniquePtl`, and is byte-exact now (`wbe` per word). The Home checks the merged line against the golden line (a scoreboard line `partial write 0x1c of line N leaves ...`). Tests: `chi_cohx_b::write_no_snp_ptl_changes_only_the_bytes_it_enables`, `chi_cohx_a2::a_partial_non_snooped_write_changes_only_the_enabled_bytes` (byte, word, upper beat, BE = 0, BE = all,
+   another line). Faults: `ChiFault::PtlZeroFill` and `fault::PTL_ZERO_FILL` (27) reproduce the old merge; both are seen by the data scoreboard (the Home's check and the read of the line) and by no protocol rule (`the_old_ptl_zero_fill_*`).
+2. False DVM-5 on ACE with one manager. H D13.2.2 step 7 / E C12.3.2 step 7: the interconnect sends the DVM Complete to the initiator "when it has received a DVM Complete from each participating component"; with no participating component that is at once, so the interconnect was right and the checker wrong (it recorded a Sync only at an AC handshake at a recipient). Fixed in `ace.rs` (a Sync without recipients
+   is recorded from its request). Tests: `ace_cohx_c::a_dvm_message_without_a_recipient_is_answered_and_its_sync_completed` (97 violations at seed 0 before, none now, every Sync completed on the AC wires), `ace_rules::{a_sync_with_no_recipient_is_completed_to_its_initiator_at_once, a_dvm_complete_on_ac_without_the_sync_it_completes_is_dvm_5}`; fault `DvmEarlyComplete` with a lone ACE manager sends a second Complete (exactly one DVM-5,
+   `a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5`). The end-to-end seed sweep then found two more bugs of the same family, both present before this lane: with Syncs of two initiators in flight the checker matched a Manager's DVM Complete to the Sync that was created first, not to the first Sync that reached that Manager (a false "before the Sync's AC handshake", Rust bench seed 21), and the
+   interconnect model did the same and completed a Sync before one of its recipients had (seed 126). A DVM Complete names no Sync (E C12.2: a component counts the Completes it owes), so both attribute a Manager's Completes to its Syncs in the order they reached it (`ace.rs` `sync_q`, `ace_pin.rs` `sync_fifo` / `sync_done`: a recipient may also complete before the initiator got its R). Tests:
+   `ace_rules::overlapping_syncs_are_completed_in_the_order_they_reached_each_manager`, `ace_cohx_c::syncs_of_two_initiators_in_flight_are_clean_over_many_seeds` (124 runs of 3 or 4 caching managers with exclusives and DVM, and 60 runs at 90 percent DVM), fault `PinFault::DvmSyncAttribution` (the old attribution: DVM-5 alone, seeds 43, 79, 89 of the range).
+3. CHI monitor and the channel width (`chi.rs`). E.b Table 2-15: the legal DataIDs are 0..=3 (128 bit), 0 and 2 (256 bit), 0 (512 bit), the packet of DataID d holds bytes 16 d ..; the multi-packet DataID check, the byte-enable window (2.10.3) and the DataID / byte enables of an atomic's data (ATM-2, ATM-3, 2.10.5) now follow `data_bytes`. The monitor also checks what Table 8-7 / 8-8 make
+   inapplicable in a DVMOp (DVM-1: Range, Num[4], Num[3:0] of a non-TLBI, the unused Data[55:51]; Scale / TTL / TG share Data[9:4] with address bits and are not checked). Tests at 16, 32 and 64 bytes: `chi_cohx_d::{a_line_read_is_complete_*, a_dataid_the_channel_width_does_not_have_*, a_half_line_transfer_*, the_byte_enable_window_follows_*, atomic_data_sits_at_its_packet_and_lane_*, atomic_data_in_a_reserved_dataid_*, range_and_num_are_zero_*,
+   the_unused_payload_bits_*}` (a reserved DataID fires DataBeats alone; the window and lane of every packet; the line complete only after every packet, in any order).
+4. SnpDVMOp packing and the tracker leak (`chi_nodes.rs`, `chi_sys.rs`, `chi.rs`). Packing: `chi::snp_dvm_parts` is E.b Table 8-8 / 8-9 (Snp.Addr[x] per row, Snp.Addr[0] the part number, Range in FwdNID of part 1, Num[4:0] in FwdNID of part 2, VMID[15:8] in VMIDExt = FwdTxnID[7:0] of part 1, truncated to the address bits of the link) and the monitor compares each part with it; a Physical Instruction Cache Invalidate (type 0b010)
+   carries PA[46] / PA[47] where the others carry VA[49] / VA[51] (Snp.Addr[41] / [42] of part 2, Table 8-26). The independent reference is `tests/dvm_ref/mod.rs`, written field by field, and its golden vectors come from a second transcription in Python; `snp_dvm_parts_equal_the_golden_vectors_of_table_8_8`, `every_bit_of_a_dvmop_reaches_its_snoop_bits_and_only_those` (every Req.Addr / Data bit, 8 types, 48 and 52 bits),
+   `the_monitor_accepts_the_table_8_8_parts_in_either_order_and_rejects_any_other_payload` (every bit of both parts, FwdNID and VMIDExt). Fault `fault::DVM_OLD_PACK` (28) sends the old packing once (exact values in `the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once`): DVM-2 alone, also in the end-to-end run `bug_chi_dvm_oldpack`. Leak: opcode 0x3A (PrefetchTgt) has no response and no Retry and
+   one that reaches a Home is discarded (E.b 2.3.6, 2.11, 9.4.5); 0x27 (CleanSharedPersist) is a Dataless request answered with Comp like CleanShared (2.3.5, Table 13-12), in both Homes. Neither allocates a tracker that stays. Tests: `a_prefetch_target_that_reaches_the_home_*` (nine in a row, then a read: TRACKERS is 8), `clean_shared_persist_is_answered_with_comp_after_snooping_the_holder` and the `chi_sys` twins. The run controller reads the Home's tracker census when the link
+   went quiet and reports `tracker leak: N Home tracker(s) still held ...` (a scoreboard line, not a stall); `fault::PREFETCH_LEAK` (29) is the old bug (`the_old_prefetch_leak_*`, `the_run_controller_reports_a_tracker_that_is_still_held_*`).
+5. The 20-seed sweep of the end-to-end configurations (`tools/amba/sweep_coh.sh`) showed that `+AMBA_SEED=n` gave every instance the same seed: three caching managers then issued the same operations at the same time (false DVM-4 / DVM-5 on `ace_dvm`, 15 of 20 seeds). The glue (`amba-carc` `ace.rs`, `chi.rs`) now adds 977 n to each instance's own `SEED` parameter.
+
+Digests: the pinned digests of `chi_chk_logic`, `chi_coh_logic`, `chi_quick_logic`, `ace_chk_logic`, `ace_coh_logic`, `ace_quick_logic`, `ace_replay_logic` were re-pinned (`COH_PINS_PRINT`) after each model change; the runs that changed are the ones with DVM operations (the pin-level systems without DVM kept their digests), and the checker sweeps whose streams contain DVM parts, atomics or Syncs. A digest is never the argument of a kill of a new survivor.
 
 **Source simplifications the survivors prove possible** (not made, to keep the ids stable): write-only fields `CWorld.seq`, `RTx.txn`, `HTx.targets`, `Job::locked`, `Job::cr_dt`, `DvmOp::data`, `GInner.state` data component; redundant statements listed per group in the agents' dead-code lists (`docs/ref/bridges/wip/STATE.md`).
 
@@ -200,3 +226,19 @@ Gate run for this report: all 24 clean topologies and all 20 fault runs matched 
 | `tools/mutate/logic_check.py` on the three result files / `logic-explained.tsv` | 5287 killed, 146 survive (all proven equivalent), 92 CFAIL; 0 unexplained, 0 stale |
 
 The Carcilator scripts were run in shares (the configurations of one script split over several processes with their own output directories, each fault run with its clean twin), because one process per script would not finish on the shared machine; a share that exited 0 counts every configuration of its share.
+
+## Gates after the 2026-12-06 model fixes (lane `cohfix`, final tree)
+
+| gate | result |
+|---|---|
+| `cargo test --release -p amba` | 44 test binaries, 538 tests, all pass (29 tests added, 5 pin tests of "current behaviour" replaced; `chi_cohx_a2` 40, `chi_cohx_b` 38, `chi_cohx_d` 19, `ace_cohx_c` 32, `ace_rules` 21, `chi_rules` 31) |
+| `cargo clippy --release -p amba --all-targets -- -D warnings`, `amba-carc` and `tilelink-carc` clippy | clean |
+| `tools/tilelink/test.sh` | 190 tests in 19 binaries pass, clippy clean (the TileLink crate is unchanged) |
+| `tools/amba/run_coh.sh` (3 shares, own twins) | 75 / 75 `ok` (23 clean systems, 52 fault runs; `bug_chi_dvm_oldpack` is new) |
+| `tools/amba/sweep_coh.sh 20` (`+AMBA_SEED` 1..20, per-instance seeds) | ACE 7 clean configurations 140 / 140, CHI 9 configurations with the RTL RN-I 180 / 180, CHI 7 configurations with RTL RN-Fs 140 / 140: 460 / 460 |
+| `tools/amba/run_all.sh` | 12 / 12 `ok` |
+| `tools/bridges/run_all.sh` | 44 / 44 `ok` |
+| `tools/tilelink/run_all.sh` | 57 / 57 `ok` |
+| `tools/mutate/logic_check.py` on `logic-mutation-results-coherent.tsv` / `logic-explained-coherent.tsv` | 10330 killed, 401 survive (274 EQUIV + 24 DEAD rows), 314 CFAIL; 0 unexplained, 0 stale |
+
+The logs of the end-to-end gates are in `docs/ref/bridges/wip/cohfix/gates/`. `tools/wishbone`, `tools/avalon` and the other crates were not touched.

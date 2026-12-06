@@ -1,0 +1,10 @@
+SWEEP chi_atomic: 20/20
+SWEEP chi_dct: 20/20
+SWEEP chi_dmt: 20/20
+SWEEP chi_dvm: 20/20
+SWEEP chi_dwt: 20/20
+SWEEP chi_excl: 20/20
+SWEEP chi_rni_rtl: 20/20
+SWEEP chi_rni_rtl_2rnf: 20/20
+SWEEP chi_xdata: 20/20
+SWEEP total: 180/180

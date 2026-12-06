@@ -1,0 +1,245 @@
+crates/amba/src/ace.rs:834:lit:0->1@30	crates/amba/src/ace.rs	834	lit	Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), 	SURVIVED	
+crates/amba/src/ace.rs:972:lit:0->1@142	crates/amba/src/ace.rs	972	lit	if let Some(s) = self.dvm_syncs.iter_mut().find(|s| s.origin == origin && s.reci	KILLED	pin_level_faults_pin_every_cycle
+crates/amba/src/ace.rs:834:lit:0->1@120	crates/amba/src/ace.rs	834	lit	Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), 	SURVIVED	
+crates/amba/src/ace.rs:848:invert:if !(busmut::off(file!(), &rule, std::panic::)	crates/amba/src/ace.rs	848	invert	if busmut::off(file!(), &rule, std::panic::Location::caller()) {	SURVIVED	
+crates/amba/src/ace.rs:972:cmp:>->>=@139	crates/amba/src/ace.rs	972	cmp	if let Some(s) = self.dvm_syncs.iter_mut().find(|s| s.origin == origin && s.reci	SURVIVED	
+crates/amba/src/ace.rs:1097:lit:3->4@31	crates/amba/src/ace.rs	1097	lit	&& r.domain != 3	SURVIVED	
+crates/amba/src/ace.rs:1078:lit:2->3@136	crates/amba/src/ace.rs	1078	lit	let dom_ok = if matches!(kind, Kind::CleanShared | Kind::CleanInvalid | Kind::Ma	SURVIVED	
+crates/amba/src/ace.rs:899:lit:1->0@29	crates/amba/src/ace.rs	899	lit	if r.lock || r.bar & 1 != 0 {	SURVIVED	
+crates/amba/src/ace.rs:1217:lit:0->1@96	crates/amba/src/ace.rs	1217	lit	let ack = Ack { line, coherent: kind.coherent_or_cmo(), done_cycle: None, done_s	SURVIVED	
+crates/amba/src/ace.rs:1233:delete:delete	crates/amba/src/ace.rs	1233	delete	a.done_seq = seq;	SURVIVED	
+crates/amba/src/ace.rs:1227:lit:1->2@20	crates/amba/src/ace.rs	1227	lit	self.seq += 1;	SURVIVED	
+crates/amba/src/ace.rs:1227:lit:1->0@20	crates/amba/src/ace.rs	1227	lit	self.seq += 1;	SURVIVED	
+crates/amba/src/ace.rs:1278:bool:true->false@39	crates/amba/src/ace.rs	1278	bool	self.m[mgr].rd[pos].done = true;	SURVIVED	
+crates/amba/src/ace.rs:1227:delete:delete	crates/amba/src/ace.rs	1227	delete	self.seq += 1;	SURVIVED	
+crates/amba/src/ace.rs:1278:delete:delete	crates/amba/src/ace.rs	1278	delete	self.m[mgr].rd[pos].done = true;	SURVIVED	
+crates/amba/src/ace.rs:1347:lit:0->1@59	crates/amba/src/ace.rs	1347	lit	let done = list.remove(i).done_cycle.unwrap_or(0);	SURVIVED	
+crates/amba/src/ace.rs:1437:delete:delete	crates/amba/src/ace.rs	1437	delete	s.cd_done = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:42:lit:0->1@17	crates/amba/src/ace_pin.rs	42	lit	let mut l = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace.rs:1443:arith:&->|@111	crates/amba/src/ace.rs	1443	arith	while self.m[mgr].snoops.front().is_some_and(|s| s.cr.is_some() && (s.cd_done ||	SURVIVED	
+crates/amba/src/ace.rs:1450:arith:&->|@98	crates/amba/src/ace.rs	1450	arith	let Some(pos) = self.m[mgr].snoops.iter().position(|s| !s.cd_done && s.cr.is_non	SURVIVED	
+crates/amba/src/ace_pin.rs:34:lit:0->1@17	crates/amba/src/ace_pin.rs	34	lit	let mut b = [0u8; LINE_BYTES];	SURVIVED	
+crates/amba/src/ace_pin.rs:51:lit:0->1@17	crates/amba/src/ace_pin.rs	51	lit	let mut v = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:223:invert:if !(busmut::off(file!(), &format_args!("erro)	crates/amba/src/ace_pin.rs	223	invert	if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) 	SURVIVED	
+crates/amba/src/ace.rs:1437:bool:true->false@24	crates/amba/src/ace.rs	1437	bool	s.cd_done = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:226:lit:50->51@31	crates/amba/src/ace_pin.rs	226	lit	if self.errors.len() < 50 {	KILLED	world_error_log_is_capped_at_fifty_and_prefixed_with_the_cycle
+crates/amba/src/ace_pin.rs:258:lit:1->2@23	crates/amba/src/ace_pin.rs	258	lit	if dirty > 1 {	KILLED	a_missing_snoop_can_end_in_two_dirty_owners
+crates/amba/src/ace_pin.rs:252:delete:delete	crates/amba/src/ace_pin.rs	252	delete	dirty += usize::from(s.dirty());	KILLED	a_missing_snoop_can_end_in_two_dirty_owners
+crates/amba/src/ace_pin.rs:226:lit:50->49@31	crates/amba/src/ace_pin.rs	226	lit	if self.errors.len() < 50 {	KILLED	world_error_log_is_capped_at_fifty_and_prefixed_with_the_cycle
+crates/amba/src/ace_pin.rs:389:lit:0->1@25	crates/amba/src/ace_pin.rs	389	lit	self.start(kind, 0, None);	KILLED	dvm_exclusive_and_barrier_traffic_at_one_percent_and_with_one_line only_a_dvm_message_of_type_four_is_a_sync_that_a_manager_completes the_interconnect_registers_only_type_four_messages_as_syncs
+crates/amba/src/ace_pin.rs:259:lit:0->1@34	crates/amba/src/ace_pin.rs	259	lit	let v: Vec<St> = (0..self.n_ports).map(|m| self.st[m][line]).collect();	KILLED	single_writer_and_two_dirty_owner_scoreboard
+crates/amba/src/ace_pin.rs:254:lit:1->2@22	crates/amba/src/ace_pin.rs	254	lit	if uniq > 1 || (uniq == 1 && valid > 1) {	KILLED	single_writer_and_two_dirty_owner_scoreboard
+crates/amba/src/ace_pin.rs:226:cmp:<-><=@28	crates/amba/src/ace_pin.rs	226	cmp	if self.errors.len() < 50 {	KILLED	world_error_log_is_capped_at_fifty_and_prefixed_with_the_cycle
+crates/amba/src/ace_pin.rs:379:lit:0->1@148	crates/amba/src/ace_pin.rs	379	lit	AceMgr { cfg, w, rng, cyc: 0, sig: AceM::default(), op: None, snp: None, retry: 	KILLED	a_clean_unique_for_a_line_lost_meanwhile_is_retried_once counters_of_a_lone_caching_manager_follow_the_pins fresh_models_start_from_zero
+crates/amba/src/ace_pin.rs:531:logic:&&->||@67	crates/amba/src/ace_pin.rs	531	logic	if (!write && prev.arvalid && s.arready) || (write && prev.awvalid && s.awready)	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels
+crates/amba/src/ace_pin.rs:468:delete:delete	crates/amba/src/ace_pin.rs	468	delete	m.arbar = u8::from(bar0);	SURVIVED	
+crates/amba/src/ace_pin.rs:537:logic:&&->||@31	crates/amba/src/ace_pin.rs	537	logic	if prev.wvalid && s.wready {	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels
+crates/amba/src/ace_pin.rs:533:delete:delete	crates/amba/src/ace_pin.rs	533	delete	op.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:475:delete:delete	crates/amba/src/ace_pin.rs	475	delete	m.arid = op.id;	SURVIVED	
+crates/amba/src/ace_pin.rs:546:lit:1->2@55	crates/amba/src/ace_pin.rs	546	lit	let n = if op.kind.single_beat() { 1 } else { BEATS };	KILLED	reads_end_by_count_when_rlast_is_missing
+crates/amba/src/ace_pin.rs:488:delete:delete	crates/amba/src/ace_pin.rs	488	delete	m.awbar = u8::from(bar0);	SURVIVED	
+crates/amba/src/ace_pin.rs:547:cmp:<-><=@30	crates/amba/src/ace_pin.rs	547	cmp	if op.beat < BEATS {	SURVIVED	
+crates/amba/src/ace_pin.rs:552:cmp:>=->>@42	crates/amba/src/ace_pin.rs	552	cmp	if s.rlast || op.beat >= n {	KILLED	reads_end_by_count_when_rlast_is_missing
+crates/amba/src/ace_pin.rs:552:logic:||->&&@31	crates/amba/src/ace_pin.rs	552	logic	if s.rlast || op.beat >= n {	KILLED	reads_end_by_count_when_rlast_is_missing unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:602:delete:delete	crates/amba/src/ace_pin.rs	602	delete	w.xd[m][line][i] = 0;	KILLED	a_store_replaces_the_unknown_bits_of_the_words_it_writes unknown_bits_survive_shared_lines_dirty_data_and_write_backs
+crates/amba/src/ace_pin.rs:576:logic:&&->||@27	crates/amba/src/ace_pin.rs	576	logic	if (!write && prev.rack) || (write && prev.wack) {	SURVIVED	
+crates/amba/src/ace_pin.rs:576:logic:&&->||@51	crates/amba/src/ace_pin.rs	576	logic	if (!write && prev.rack) || (write && prev.wack) {	SURVIVED	
+crates/amba/src/ace_pin.rs:586:delete:delete	crates/amba/src/ace_pin.rs	586	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:603:delete:delete	crates/amba/src/ace_pin.rs	603	delete	w.golden_x[line][i] = 0;	KILLED	a_store_replaces_the_unknown_bits_of_the_words_it_writes unknown_bits_survive_shared_lines_dirty_data_and_write_backs
+crates/amba/src/ace_pin.rs:546:lit:1->0@55	crates/amba/src/ace_pin.rs	546	lit	let n = if op.kind.single_beat() { 1 } else { BEATS };	SURVIVED	
+crates/amba/src/ace_pin.rs:611:lit:1->2@25	crates/amba/src/ace_pin.rs	611	lit	self.stats[1] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:611:lit:1->0@25	crates/amba/src/ace_pin.rs	611	lit	self.stats[1] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:611:delete:delete	crates/amba/src/ace_pin.rs	611	delete	self.stats[1] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:652:lit:0->1@80	crates/amba/src/ace_pin.rs	652	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	KILLED	unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:615:lit:0->1@21	crates/amba/src/ace_pin.rs	615	lit	let mut v = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:627:lit:0xFF->254@30	crates/amba/src/ace_pin.rs	627	lit	if m != 0 && m != 0xFF {	SURVIVED	
+crates/amba/src/ace_pin.rs:652:lit:0->1@71	crates/amba/src/ace_pin.rs	652	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:681:delete:delete	crates/amba/src/ace_pin.rs	681	delete	self.lmon = None;	KILLED	an_exclusive_sequence_that_loses_its_line_fails_once_and_continues
+crates/amba/src/ace_pin.rs:652:lit:0->1@104	crates/amba/src/ace_pin.rs	652	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	KILLED	unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:652:bool:false->true@124	crates/amba/src/ace_pin.rs	652	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:652:bool:false->true@198	crates/amba/src/ace_pin.rs	652	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:652:bool:false->true@135	crates/amba/src/ace_pin.rs	652	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:682:lit:1->2@40	crates/amba/src/ace_pin.rs	682	lit	lock(&w).excl[1] += 1;	KILLED	an_exclusive_sequence_that_loses_its_line_fails_once_and_continues
+crates/amba/src/ace_pin.rs:682:lit:1->0@40	crates/amba/src/ace_pin.rs	682	lit	lock(&w).excl[1] += 1;	KILLED	an_exclusive_sequence_that_loses_its_line_fails_once_and_continues
+crates/amba/src/ace_pin.rs:682:delete:delete	crates/amba/src/ace_pin.rs	682	delete	lock(&w).excl[1] += 1;	KILLED	an_exclusive_sequence_that_loses_its_line_fails_once_and_continues
+crates/amba/src/ace_pin.rs:683:bool:false->true@27	crates/amba/src/ace_pin.rs	683	bool	return false;	KILLED	an_exclusive_sequence_that_loses_its_line_fails_once_and_continues
+crates/amba/src/ace_pin.rs:705:lit:0->1@31	crates/amba/src/ace_pin.rs	705	lit	if self.cfg.excl_pct > 0 && self.rng.pct(self.cfg.excl_pct) && self.excl_step() 	KILLED	dvm_exclusive_and_barrier_traffic_at_one_percent_and_with_one_line
+crates/amba/src/ace_pin.rs:782:lit:1->0@29	crates/amba/src/ace_pin.rs	782	lit	self.stats[0] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:782:lit:1->2@29	crates/amba/src/ace_pin.rs	782	lit	self.stats[0] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:765:lit:92->91@13	crates/amba/src/ace_pin.rs	765	lit	(92..=96, St::I | St::UC | St::SC) => self.start(Kind::CleanShared, line, None),	SURVIVED	
+crates/amba/src/ace_pin.rs:702:lit:0->1@30	crates/amba/src/ace_pin.rs	702	lit	if self.cfg.dvm_pct > 0 && self.rng.pct(self.cfg.dvm_pct) {	KILLED	dvm_exclusive_and_barrier_traffic_at_one_percent_and_with_one_line
+crates/amba/src/ace_pin.rs:863:lit:1->0@33	crates/amba/src/ace_pin.rs	863	lit	self.stats[1] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:782:delete:delete	crates/amba/src/ace_pin.rs	782	delete	self.stats[0] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:863:lit:1->2@33	crates/amba/src/ace_pin.rs	863	lit	self.stats[1] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:878:lit:1->2@37	crates/amba/src/ace_pin.rs	878	lit	g.excl[1] += 1;	KILLED	an_exclusive_store_after_a_reset_monitor_fails_without_storing
+crates/amba/src/ace_pin.rs:863:delete:delete	crates/amba/src/ace_pin.rs	863	delete	self.stats[1] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:878:delete:delete	crates/amba/src/ace_pin.rs	878	delete	g.excl[1] += 1;	KILLED	an_exclusive_store_after_a_reset_monitor_fails_without_storing
+crates/amba/src/ace_pin.rs:878:lit:1->0@37	crates/amba/src/ace_pin.rs	878	lit	g.excl[1] += 1;	KILLED	an_exclusive_store_after_a_reset_monitor_fails_without_storing
+crates/amba/src/ace_pin.rs:890:lit:1->0@37	crates/amba/src/ace_pin.rs	890	lit	self.stats[2] += 1;	KILLED	a_clean_unique_for_a_line_lost_meanwhile_is_retried_once
+crates/amba/src/ace_pin.rs:890:delete:delete	crates/amba/src/ace_pin.rs	890	delete	self.stats[2] += 1;	KILLED	a_clean_unique_for_a_line_lost_meanwhile_is_retried_once
+crates/amba/src/ace_pin.rs:929:lit:1->2@25	crates/amba/src/ace_pin.rs	929	lit	self.stats[3] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:929:lit:1->0@25	crates/amba/src/ace_pin.rs	929	lit	self.stats[3] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:945:lit:7->6@53	crates/amba/src/ace_pin.rs	945	lit	if !second && (s.acaddr >> 12) & 7 == 4 {	KILLED	only_a_dvm_message_of_type_four_is_a_sync_that_a_manager_completes
+crates/amba/src/ace_pin.rs:929:delete:delete	crates/amba/src/ace_pin.rs	929	delete	self.stats[3] += 1;	KILLED	counters_of_a_lone_caching_manager_follow_the_pins
+crates/amba/src/ace_pin.rs:890:lit:1->2@37	crates/amba/src/ace_pin.rs	890	lit	self.stats[2] += 1;	KILLED	a_clean_unique_for_a_line_lost_meanwhile_is_retried_once
+crates/amba/src/ace_pin.rs:950:lit:0->1@107	crates/amba/src/ace_pin.rs	950	lit	self.snp = Some(Snp { line, kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: Non	SURVIVED	
+crates/amba/src/ace_pin.rs:949:lit:0->1@36	crates/amba/src/ace_pin.rs	949	lit	let line = if dvm { 0 } else { addr_line(s.acaddr) };	SURVIVED	
+crates/amba/src/ace_pin.rs:950:lit:0->1@124	crates/amba/src/ace_pin.rs	950	lit	self.snp = Some(Snp { line, kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: Non	SURVIVED	
+crates/amba/src/ace_pin.rs:978:lit:0->1@33	crates/amba/src/ace_pin.rs	978	lit	self.stats[2] += 0;	KILLED	a_clean_unique_for_a_line_lost_meanwhile_is_retried_once
+crates/amba/src/ace_pin.rs:983:logic:&&->||@39	crates/amba/src/ace_pin.rs	983	logic	} else if prev.crvalid && s.crready {	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels the_interconnect_counts_its_snoop_responses
+crates/amba/src/ace_pin.rs:978:delete:delete	crates/amba/src/ace_pin.rs	978	delete	self.stats[2] += 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1047:delete:delete	crates/amba/src/ace_pin.rs	1047	delete	pd = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1001:delete:delete	crates/amba/src/ace_pin.rs	1001	delete	sp.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1129:bool:false->true@154	crates/amba/src/ace_pin.rs	1129	bool	AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 	KILLED	barrier_id_of_a_transaction_in_flight_is_caught_by_bar3 barrier_pair_with_two_domains_is_caught_by_bar2
+crates/amba/src/ace_pin.rs:1129:lit:0->1@88	crates/amba/src/ace_pin.rs	1129	lit	AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 	KILLED	a_lite_manager_writes_and_checks_exactly_its_own_lines fresh_models_start_from_zero
+crates/amba/src/ace_pin.rs:1052:delete:delete	crates/amba/src/ace_pin.rs	1052	delete	pd = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1008:logic:&&->||@32	crates/amba/src/ace_pin.rs	1008	logic	if prev.cdvalid && s.cdready {	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels
+crates/amba/src/ace_pin.rs:1137:lit:1->0@86	crates/amba/src/ace_pin.rs	1137	lit	line >= self.cfg.own_lo && (line - self.cfg.own_lo) % self.cfg.own_stride.max(1)	KILLED	a_lite_manager_writes_and_checks_exactly_its_own_lines
+crates/amba/src/ace_pin.rs:1137:arith:-->+@40	crates/amba/src/ace_pin.rs	1137	arith	line >= self.cfg.own_lo && (line - self.cfg.own_lo) % self.cfg.own_stride.max(1)	KILLED	a_lite_manager_writes_and_checks_exactly_its_own_lines
+crates/amba/src/ace_pin.rs:1169:lit:1->2@66	crates/amba/src/ace_pin.rs	1169	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1169:lit:1->0@66	crates/amba/src/ace_pin.rs	1169	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1169:lit:1->2@132	crates/amba/src/ace_pin.rs	1169	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1169:lit:1->0@132	crates/amba/src/ace_pin.rs	1169	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1187:logic:||->&&@35	crates/amba/src/ace_pin.rs	1187	logic	if s.rlast || op.beat == BEATS {	KILLED	reads_end_by_count_when_rlast_is_missing unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:1171:delete:delete	crates/amba/src/ace_pin.rs	1171	delete	op.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1197:delete:delete	crates/amba/src/ace_pin.rs	1197	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:1189:delete:delete	crates/amba/src/ace_pin.rs	1189	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:1175:logic:&&->||@35	crates/amba/src/ace_pin.rs	1175	logic	if prev.wvalid && s.wready {	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels
+crates/amba/src/ace_pin.rs:1220:lit:2->1@33	crates/amba/src/ace_pin.rs	1220	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	barrier_id_of_a_transaction_in_flight_is_caught_by_bar3
+crates/amba/src/ace_pin.rs:1220:lit:2->3@33	crates/amba/src/ace_pin.rs	1220	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	barrier_id_of_a_transaction_in_flight_is_caught_by_bar3
+crates/amba/src/ace_pin.rs:1209:lit:0->1@56	crates/amba/src/ace_pin.rs	1209	lit	if self.bar.is_none() && self.cfg.barrier_pct > 0 && self.ops_done < self.cfg.n_	KILLED	dvm_exclusive_and_barrier_traffic_at_one_percent_and_with_one_line
+crates/amba/src/ace_pin.rs:1220:cmp:>->>=@75	crates/amba/src/ace_pin.rs	1220	cmp	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1220:lit:20->19@78	crates/amba/src/ace_pin.rs	1220	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1220:lit:20->21@78	crates/amba/src/ace_pin.rs	1220	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1222:bool:true->false@34	crates/amba/src/ace_pin.rs	1222	bool	self.bar_fault_done = true;	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1223:delete:delete	crates/amba/src/ace_pin.rs	1223	delete	id = self.op.as_ref().unwrap().id;	KILLED	barrier_id_of_a_transaction_in_flight_is_caught_by_bar3
+crates/amba/src/ace_pin.rs:1225:lit:1->2@33	crates/amba/src/ace_pin.rs	1225	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	barrier_pair_with_two_domains_is_caught_by_bar2
+crates/amba/src/ace_pin.rs:1225:lit:20->21@78	crates/amba/src/ace_pin.rs	1225	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1225:lit:20->19@78	crates/amba/src/ace_pin.rs	1225	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1225:cmp:>->>=@75	crates/amba/src/ace_pin.rs	1225	cmp	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1226:bool:true->false@34	crates/amba/src/ace_pin.rs	1226	bool	self.bar_fault_done = true;	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1226:delete:delete	crates/amba/src/ace_pin.rs	1226	delete	self.bar_fault_done = true;	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1222:delete:delete	crates/amba/src/ace_pin.rs	1222	delete	self.bar_fault_done = true;	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1227:lit:1->2@21	crates/amba/src/ace_pin.rs	1227	lit	dom_aw = 1;	KILLED	barrier_pair_with_two_domains_is_caught_by_bar2
+crates/amba/src/ace_pin.rs:1227:delete:delete	crates/amba/src/ace_pin.rs	1227	delete	dom_aw = 1;	KILLED	barrier_pair_with_two_domains_is_caught_by_bar2
+crates/amba/src/ace_pin.rs:1227:lit:1->0@21	crates/amba/src/ace_pin.rs	1227	lit	dom_aw = 1;	KILLED	barrier_faults_fire_once_at_the_first_pair_after_twenty_operations
+crates/amba/src/ace_pin.rs:1247:delete:delete	crates/amba/src/ace_pin.rs	1247	delete	m.arsnoop = sn;	SURVIVED	
+crates/amba/src/ace_pin.rs:1277:delete:delete	crates/amba/src/ace_pin.rs	1277	delete	m.arlen = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1282:delete:delete	crates/amba/src/ace_pin.rs	1282	delete	m.arsnoop = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1276:delete:delete	crates/amba/src/ace_pin.rs	1276	delete	m.araddr = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1306:lit:0->1@32	crates/amba/src/ace_pin.rs	1306	lit	let mine: Vec<usize> = (0..self.cfg.n_lines).filter(|&l| self.owns(l)).collect()	KILLED	a_lite_manager_writes_and_checks_exactly_its_own_lines unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:1289:delete:delete	crates/amba/src/ace_pin.rs	1289	delete	m.awlen = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1294:delete:delete	crates/amba/src/ace_pin.rs	1294	delete	m.awsnoop = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1305:lit:0->1@60	crates/amba/src/ace_pin.rs	1305	lit	self.next_id = (id + 1) & if self.cfg.barrier_pct > 0 { 0x7F } else { 0xFF };	KILLED	ordinary_ids_stay_below_the_barrier_ids dvm_exclusive_and_barrier_traffic_at_one_percent_and_with_one_line
+crates/amba/src/ace_pin.rs:1288:delete:delete	crates/amba/src/ace_pin.rs	1288	delete	m.awaddr = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1319:lit:0->1@70	crates/amba/src/ace_pin.rs	1319	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:1319:lit:0->1@141	crates/amba/src/ace_pin.rs	1319	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	KILLED	unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:1330:delete:delete	crates/amba/src/ace_pin.rs	1330	delete	ex[i] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1319:lit:0->1@165	crates/amba/src/ace_pin.rs	1319	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	KILLED	unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:1333:lit:0->1@44	crates/amba/src/ace_pin.rs	1333	lit	if op.strb.iter().all(|s| *s == 0) {	SURVIVED	
+crates/amba/src/ace_pin.rs:1334:lit:1->2@29	crates/amba/src/ace_pin.rs	1334	lit	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1334:lit:1->0@29	crates/amba/src/ace_pin.rs	1334	lit	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1335:delete:delete	crates/amba/src/ace_pin.rs	1335	delete	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1335:lit:0x5a->89@29	crates/amba/src/ace_pin.rs	1335	lit	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1335:lit:0x5a->91@29	crates/amba/src/ace_pin.rs	1335	lit	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1336:lit:0x5a->91@23	crates/amba/src/ace_pin.rs	1336	lit	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1336:delete:delete	crates/amba/src/ace_pin.rs	1336	delete	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1336:lit:0x5a->89@23	crates/amba/src/ace_pin.rs	1336	lit	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1355:lit:1->0@28	crates/amba/src/ace_pin.rs	1355	lit	self.checked += 1;	KILLED	many_seeds_clean unknown_data_bits_are_carried
+crates/amba/src/ace_pin.rs:1334:delete:delete	crates/amba/src/ace_pin.rs	1334	delete	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1337:lit:0->1@24	crates/amba/src/ace_pin.rs	1337	lit	ex[0] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1355:delete:delete	crates/amba/src/ace_pin.rs	1355	delete	self.checked += 1;	KILLED	many_seeds_clean unknown_data_bits_are_carried
+crates/amba/src/ace_pin.rs:1337:delete:delete	crates/amba/src/ace_pin.rs	1337	delete	ex[0] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1355:lit:1->2@28	crates/amba/src/ace_pin.rs	1355	lit	self.checked += 1;	KILLED	a_lite_manager_writes_and_checks_exactly_its_own_lines
+crates/amba/src/ace_pin.rs:1360:delete:delete	crates/amba/src/ace_pin.rs	1360	delete	self.errors.push(msg.clone());	KILLED	a_lite_manager_logs_what_it_reports unreceived_beats_of_a_short_read_response_read_as_zero
+crates/amba/src/ace_pin.rs:1500:lit:0->1@22	crates/amba/src/ace_pin.rs	1500	lit	next_job: 0,	SURVIVED	
+crates/amba/src/ace_pin.rs:1578:cmp:==->!=@77	crates/amba/src/ace_pin.rs	1578	cmp	let busy = |t: usize, me: &Self| me.syncs.iter().any(|s| s.0 == t) || me.jobs.va	SURVIVED	
+crates/amba/src/ace_pin.rs:1505:lit:0->1@20	crates/amba/src/ace_pin.rs	1505	lit	snoops: 0,	KILLED	fresh_models_start_from_zero the_interconnect_counts_its_snoop_responses
+crates/amba/src/ace_pin.rs:1580:lit:0->1@34	crates/amba/src/ace_pin.rs	1580	lit	if let Some(w) = (0..n).find(|&t| t != origin && self.cfg.classes[t] == Class::A	KILLED	an_early_dvm_complete_goes_to_the_lowest_idle_manager
+crates/amba/src/ace_pin.rs:1567:lit:1->2@29	crates/amba/src/ace_pin.rs	1567	lit	self.next_job += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1573:delete:delete	crates/amba/src/ace_pin.rs	1573	delete	j.port = origin;	SURVIVED	
+crates/amba/src/ace_pin.rs:1584:lit:1->2@91	crates/amba/src/ace_pin.rs	1584	lit	} else if (0..n).filter(|&t| self.cfg.classes[t] == Class::Ace).count() == 1 {	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1583:delete:delete	crates/amba/src/ace_pin.rs	1583	delete	j.port = w;	SURVIVED	
+crates/amba/src/ace_pin.rs:1584:lit:0->1@27	crates/amba/src/ace_pin.rs	1584	lit	} else if (0..n).filter(|&t| self.cfg.classes[t] == Class::Ace).count() == 1 {	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1548:cmp:<-><=@20	crates/amba/src/ace_pin.rs	1548	cmp	if b < BEATS {	SURVIVED	
+crates/amba/src/ace_pin.rs:1584:lit:1->0@91	crates/amba/src/ace_pin.rs	1584	lit	} else if (0..n).filter(|&t| self.cfg.classes[t] == Class::Ace).count() == 1 {	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1586:bool:false->true@33	crates/amba/src/ace_pin.rs	1586	bool	self.armed = false;	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1587:bool:true->false@31	crates/amba/src/ace_pin.rs	1587	bool	spurious = true;	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1586:delete:delete	crates/amba/src/ace_pin.rs	1586	delete	self.armed = false;	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1587:delete:delete	crates/amba/src/ace_pin.rs	1587	delete	spurious = true;	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1593:lit:1->0@32	crates/amba/src/ace_pin.rs	1593	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1593:arith:+->-@29	crates/amba/src/ace_pin.rs	1593	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1594:bool:false->true@23	crates/amba/src/ace_pin.rs	1594	bool	j.locked = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1597:delete:delete	crates/amba/src/ace_pin.rs	1597	delete	self.next_job += 1;	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1594:delete:delete	crates/amba/src/ace_pin.rs	1594	delete	j.locked = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1597:lit:1->0@33	crates/amba/src/ace_pin.rs	1597	lit	self.next_job += 1;	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1597:lit:1->2@33	crates/amba/src/ace_pin.rs	1597	lit	self.next_job += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1598:delete:delete	crates/amba/src/ace_pin.rs	1598	delete	self.jobs.insert(again, j.clone());	KILLED	a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1593:delete:delete	crates/amba/src/ace_pin.rs	1593	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1614:lit:0->1@60	crates/amba/src/ace_pin.rs	1614	lit	let line = if barrier || kind == Kind::DvmMessage { 0 } else { addr_line(addr) }	KILLED	dvm_exclusive_and_barrier_traffic_at_one_percent_and_with_one_line the_interconnect_registers_only_type_four_messages_as_syncs
+crates/amba/src/ace_pin.rs:1676:cmp:!=->==@57	crates/amba/src/ace_pin.rs	1676	cmp	self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet);	KILLED	the_pos_monitor_registers_a_manager_whose_exclusive_store_failed
+crates/amba/src/ace_pin.rs:1639:lit:0->1@21	crates/amba/src/ace_pin.rs	1639	lit	n_beats: 0,	SURVIVED	
+crates/amba/src/ace_pin.rs:1616:lit:1->2@25	crates/amba/src/ace_pin.rs	1616	lit	self.next_job += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1697:delete:delete	crates/amba/src/ace_pin.rs	1697	delete	job.stage = Stage::Respond;	KILLED	a_dvm_message_without_a_recipient_is_answered_and_its_sync_completed a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5
+crates/amba/src/ace_pin.rs:1676:delete:delete	crates/amba/src/ace_pin.rs	1676	delete	self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet);	KILLED	the_pos_monitor_registers_a_manager_whose_exclusive_store_failed
+crates/amba/src/ace_pin.rs:1744:logic:&&->||@35	crates/amba/src/ace_pin.rs	1744	logic	if prev[t].acvalid && m[t].acready {	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels
+crates/amba/src/ace_pin.rs:1767:lit:1->0@62	crates/amba/src/ace_pin.rs	1767	lit	j.ti = j.targets.len().saturating_sub(1);	SURVIVED	
+crates/amba/src/ace_pin.rs:1764:lit:1->0@105	crates/amba/src/ace_pin.rs	1764	lit	if self.jobs[&id].dvm && !self.jobs[&id].synthetic && self.jobs[&id].targets.len	SURVIVED	
+crates/amba/src/ace_pin.rs:1764:cmp:>->>=@102	crates/amba/src/ace_pin.rs	1764	cmp	if self.jobs[&id].dvm && !self.jobs[&id].synthetic && self.jobs[&id].targets.len	SURVIVED	
+crates/amba/src/ace_pin.rs:1769:lit:1->2@35	crates/amba/src/ace_pin.rs	1769	lit	self.snoops += 1;	KILLED	the_interconnect_counts_its_snoop_responses
+crates/amba/src/ace_pin.rs:1769:lit:1->0@35	crates/amba/src/ace_pin.rs	1769	lit	self.snoops += 1;	KILLED	the_interconnect_counts_its_snoop_responses
+crates/amba/src/ace_pin.rs:1769:delete:delete	crates/amba/src/ace_pin.rs	1769	delete	self.snoops += 1;	KILLED	the_interconnect_counts_its_snoop_responses
+crates/amba/src/ace_pin.rs:1776:delete:delete	crates/amba/src/ace_pin.rs	1776	delete	j.snap_x = gold_x;	KILLED	unknown_bits_survive_shared_lines_dirty_data_and_write_backs
+crates/amba/src/ace_pin.rs:1777:delete:delete	crates/amba/src/ace_pin.rs	1777	delete	j.retained |= is;	SURVIVED	
+crates/amba/src/ace_pin.rs:1746:lit:7->6@91	crates/amba/src/ace_pin.rs	1746	lit	if j.kind == Kind::DvmMessage && !j.dvm_second && (j.dvm_addr >> 12) & 7 == 4 {	SURVIVED	
+crates/amba/src/ace_pin.rs:1796:logic:&&->||@35	crates/amba/src/ace_pin.rs	1796	logic	if prev[t].cdready && m[t].cdvalid {	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels
+crates/amba/src/ace_pin.rs:1868:delete:delete	crates/amba/src/ace_pin.rs	1868	delete	self.mem_x[line] = bytes_to_line(&self.jobs[&id].wxbuf);	KILLED	unknown_bits_survive_shared_lines_dirty_data_and_write_backs
+crates/amba/src/ace_pin.rs:1806:delete:delete	crates/amba/src/ace_pin.rs	1806	delete	j.pd_xd = dx;	KILLED	unknown_bits_survive_shared_lines_dirty_data_and_write_backs
+crates/amba/src/ace_pin.rs:1779:delete:delete	crates/amba/src/ace_pin.rs	1779	delete	j.cr_dt = dt;	SURVIVED	
+crates/amba/src/ace_pin.rs:1903:lit:1->0@32	crates/amba/src/ace_pin.rs	1903	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1903:delete:delete	crates/amba/src/ace_pin.rs	1903	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1903:arith:+->-@29	crates/amba/src/ace_pin.rs	1903	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1937:delete:delete	crates/amba/src/ace_pin.rs	1937	delete	j.locked = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1942:lit:1->0@28	crates/amba/src/ace_pin.rs	1942	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1942:arith:+->-@25	crates/amba/src/ace_pin.rs	1942	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:2056:lit:0->1@95	crates/amba/src/ace_pin.rs	2056	lit	if matches!(kind, ReadOnce | ReadShared | ReadClean | ReadNotSharedDirty) && out	KILLED	a_lite_manager_logs_what_it_reports
+crates/amba/src/ace_pin.rs:1942:delete:delete	crates/amba/src/ace_pin.rs	1942	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:2040:delete:delete	crates/amba/src/ace_pin.rs	2040	delete	self.mem_x[line] = self.jobs[&id].pd_xd;	KILLED	unknown_bits_survive_shared_lines_dirty_data_and_write_backs
+crates/amba/src/ace_pin.rs:1937:bool:true->false@19	crates/amba/src/ace_pin.rs	1937	bool	j.locked = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:2063:cmp:==->!=@32	crates/amba/src/ace_pin.rs	2063	cmp	Some(d) if kind == WriteUnique => (line_to_bytes(&d), line_to_bytes(&self.jobs[&	SURVIVED	
+crates/amba/src/ace_pin.rs:2096:lit:0->1@70	crates/amba/src/ace_pin.rs	2096	lit	let n = if kind.single_beat() { 1 } else if kind.is_write() { 0 } else { BEATS }	SURVIVED	
+crates/amba/src/ace_pin.rs:2063:invert:arm !(kind == WriteUnique)	crates/amba/src/ace_pin.rs	2063	invert	Some(d) if kind == WriteUnique => (line_to_bytes(&d), line_to_bytes(&self.jobs[&	SURVIVED	
+crates/amba/src/ace_pin.rs:2125:lit:7->6@103	crates/amba/src/ace_pin.rs	2125	lit	if kind == Kind::DvmMessage && !self.jobs[&id].dvm_second && (self.jobs[&id].dvm	KILLED	the_interconnect_registers_only_type_four_messages_as_syncs
+crates/amba/src/ace_pin.rs:2087:delete:delete	crates/amba/src/ace_pin.rs	2087	delete	out_x = self.mem_x[line];	SURVIVED	
+crates/amba/src/ace_pin.rs:2086:delete:delete	crates/amba/src/ace_pin.rs	2086	delete	out = self.mem[line];	SURVIVED	
+crates/amba/src/ace_pin.rs:2136:lit:1->2@78	crates/amba/src/ace_pin.rs	2136	lit	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:lit:0->1@83	crates/amba/src/ace_pin.rs	2136	lit	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:lit:1->0@102	crates/amba/src/ace_pin.rs	2136	lit	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:lit:1->2@102	crates/amba/src/ace_pin.rs	2136	lit	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	SURVIVED	
+crates/amba/src/ace_pin.rs:2136:cmp:!=->==@80	crates/amba/src/ace_pin.rs	2136	cmp	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:lit:0->1@107	crates/amba/src/ace_pin.rs	2136	lit	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:logic:&&->||@85	crates/amba/src/ace_pin.rs	2136	logic	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:lit:1->0@78	crates/amba/src/ace_pin.rs	2136	lit	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:cmp:==->!=@104	crates/amba/src/ace_pin.rs	2136	cmp	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:arith:>>-><<@67	crates/amba/src/ace_pin.rs	2136	arith	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:arith:>>-><<@91	crates/amba/src/ace_pin.rs	2136	arith	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:arith:&->|@75	crates/amba/src/ace_pin.rs	2136	arith	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2136:arith:&->|@99	crates/amba/src/ace_pin.rs	2136	arith	if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> p	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2137:lit:1->0@27	crates/amba/src/ace_pin.rs	2137	lit	s.2 |= 1 << port;	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2137:lit:1->2@27	crates/amba/src/ace_pin.rs	2137	lit	s.2 |= 1 << port;	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2137:delete:delete	crates/amba/src/ace_pin.rs	2137	delete	s.2 |= 1 << port;	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2267:logic:&&->||@25	crates/amba/src/ace_pin.rs	2267	logic	if m.cdvalid && s.cdready {	KILLED	stalled_handshakes_lose_and_invent_no_beat stalled_single_channels
+crates/amba/src/ace_pin.rs:2297:lit:1->2@26	crates/amba/src/ace_pin.rs	2297	lit	self.n_unknown += 1;	KILLED	monitor_counts_unknown_values_and_sums_violations
+crates/amba/src/ace_pin.rs:2297:lit:1->0@26	crates/amba/src/ace_pin.rs	2297	lit	self.n_unknown += 1;	KILLED	monitor_counts_unknown_values_and_sums_violations
+crates/amba/src/ace_pin.rs:2220:delete:delete	crates/amba/src/ace_pin.rs	2220	delete	c.snoop_filter = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:2297:delete:delete	crates/amba/src/ace_pin.rs	2297	delete	self.n_unknown += 1;	KILLED	monitor_counts_unknown_values_and_sums_violations
+crates/amba/src/ace_pin.rs:2137:arith:<<->>>@28	crates/amba/src/ace_pin.rs	2137	arith	s.2 |= 1 << port;	KILLED	the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone
+crates/amba/src/ace_pin.rs:2382:delete:delete	crates/amba/src/ace_pin.rs	2382	delete	l.cfg.bar_fault = fault;	KILLED	barrier_id_of_a_transaction_in_flight_is_caught_by_bar3 barrier_pair_with_two_domains_is_caught_by_bar2
+crates/amba/src/ace_pin.rs:2306:arith:+->-@32	crates/amba/src/ace_pin.rs	2306	arith	self.ck.violations.len() + lock(&self.w).errors.len()	KILLED	monitor_counts_unknown_values_and_sums_violations
+crates/amba/src/ace_pin.rs:2331:lit:2000->2001@186	crates/amba/src/ace_pin.rs	2331	lit	.map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 +	KILLED	the_bench_arms_its_faults_at_cycle_two_thousand
+crates/amba/src/ace_pin.rs:2331:lit:2000->1999@186	crates/amba/src/ace_pin.rs	2331	lit	.map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 +	KILLED	the_bench_arms_its_faults_at_cycle_two_thousand
+crates/amba/src/ace_pin.rs:2334:lit:0->1@215	crates/amba/src/ace_pin.rs	2334	lit	.map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lin	SURVIVED	
+crates/amba/src/ace_pin.rs:2412:lit:0->1@17	crates/amba/src/ace_pin.rs	2412	lit	for _ in 0..200 {	KILLED	bench_run_steps_exactly_max_then_two_hundred
+crates/amba/src/ace_pin.rs:2409:cmp:<-><=@24	crates/amba/src/ace_pin.rs	2409	cmp	while self.cycle < max && !self.all_done() {	KILLED	bench_run_steps_exactly_max_then_two_hundred
+crates/amba/src/ace_pin.rs:2412:lit:200->199@20	crates/amba/src/ace_pin.rs	2412	lit	for _ in 0..200 {	KILLED	bench_run_steps_exactly_max_then_two_hundred
+crates/amba/src/ace_pin.rs:2412:lit:200->201@20	crates/amba/src/ace_pin.rs	2412	lit	for _ in 0..200 {	KILLED	bench_run_steps_exactly_max_then_two_hundred

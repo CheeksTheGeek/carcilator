@@ -1,0 +1,2 @@
+crates/amba/src/chi.rs:1404:lit:16->17@47	crates/amba/src/chi.rs	1404	lit	(be, id < 4 && usize::from(id) % (db / 16).max(1) == 0 && be != 0)	KILLED	atomic_data_in_a_reserved_dataid_is_a_violation_even_with_matching_byte_enables
+crates/amba/src/chi.rs:1404:minmax:max->min@51	crates/amba/src/chi.rs	1404	minmax	(be, id < 4 && usize::from(id) % (db / 16).max(1) == 0 && be != 0)	KILLED	atomic_data_in_a_reserved_dataid_is_a_violation_even_with_matching_byte_enables

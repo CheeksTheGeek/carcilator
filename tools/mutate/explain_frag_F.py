@@ -54,3 +54,7 @@ e(F, r"let mut merged = if ptl \{ base\.unwrap_or\(\[0; WORDS\]\) \} else \{ \[0
   "so the default of `unwrap_or` is never used; a Full write enables every byte of every word (`be` = 0xFF in the loop below), so the zero base of the `else` arm is replaced entirely", r"lit:0->1@50", 2352)
 e(F, r"let mut merged_x = if ptl \{ t\.mem_x \} else \{ \[0; WORDS\] \};", "EQUIV",
   "the `else` arm is the base of a Full write, which enables every byte of every word (`be` = 0xFF in the loop below): the unknown plane of the base is replaced entirely", r"lit:0->1@54", 2353)
+F = "amba/src/ace_pin.rs"
+e(F, r"if j\.kind == Kind::DvmMessage && !j\.dvm_second && \(j\.dvm_addr >> 12\) & 7 == 4 \{", "EQUIV",
+  "`(dvm_addr >> 12) & 6 == 4` also holds for the DVMOp type 5, a Reserved type (E.b / H Table D13-2: types 0 .. 4 are defined) that no manager model issues (`issue_dvm`: `ty = below(5)`, 0 .. 4) and that the "
+  "interconnect model never creates (`dvm_addr` is the manager's payload, changed by `DvmBadPayload` in bit 5 only): for every DVM message of the system `& 7 == 4` and `& 6 == 4` agree", r"lit:7->6@91", 1746)

@@ -621,7 +621,7 @@ impl AceMgr {
         v
     }
 
-    fn rand_mask(&mut self) -> u8 {
+    pub fn rand_mask(&mut self) -> u8 {
         loop {
             let m = self.rng.below(256) as u8 & self.rng.below(256) as u8;
             if m != 0 && m != 0xFF {

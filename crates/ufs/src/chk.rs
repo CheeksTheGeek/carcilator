@@ -121,6 +121,8 @@ struct Req {
     rtts: Vec<Rtt>,
     sent: Vec<(u32, Vec<u8>)>,
     mismatch_sent: bool,
+    /// a NOP OUT whose response time ran out before its NOP IN came (reported by `tick`, not again when the NOP IN arrives)
+    late: bool,
 }
 
 #[derive(Default)]
@@ -262,10 +264,18 @@ impl LinkChk {
 
     /// Deadlines of answers a device must give (defined here: 50 us): a REJECT UPIU for an invalid UPIU, a TASK MANAGEMENT RESPONSE.
     pub fn tick(&mut self, t: Ps) {
-        if self.expect_reject.is_empty() && self.tm_pending.is_empty() {
+        if self.expect_reject.is_empty() && self.tm_pending.is_empty() && !self.reqs.iter().any(|r| r.u.code() == tc::NOP_OUT) {
             return;
         }
         let lim_ps = lim("answer_max", NOP_MAX_PS) as u64;
+        // a NOP OUT that no NOP IN answered within the response time (UFS-T9; the late NOP IN is not reported a second time)
+        let nop_max = lim("nop_max", NOP_MAX_PS) as u64;
+        for r in self.reqs.iter_mut().filter(|r| r.u.code() == tc::NOP_OUT && !r.late) {
+            if t > r.t + nop_max {
+                r.late = true;
+                self.rep.flag(t, Rule::NopResponse, format!("no NOP IN {} ps after the NOP OUT", t - r.t));
+            }
+        }
         if let Some((t0, _)) = self.expect_reject.first().cloned() {
             if t > t0 + lim_ps {
                 self.expect_reject.remove(0);
@@ -445,7 +455,7 @@ impl LinkChk {
         self.done.remove(&key(&u));
         // a new request may reuse the tag of an aborted task (the task tag space is 8 bits wide per initiator and logical unit)
         self.aborted.remove(&key(&u));
-        self.reqs.push(Req { u, t, in_next: 0, data_in: Vec::new(), rtts: Vec::new(), sent: Vec::new(), mismatch_sent: false });
+        self.reqs.push(Req { u, t, in_next: 0, data_in: Vec::new(), rtts: Vec::new(), sent: Vec::new(), mismatch_sent: false, late: false });
     }
 
     fn host_upiu(&mut self, t: Ps, u: Upiu) {
@@ -528,7 +538,7 @@ impl LinkChk {
     }
 
     fn host_data_out(&mut self, t: Ps, u: &Upiu) {
-        let Some(i) = self.reqs.iter().position(|r| r.u.code() == tc::COMMAND && r.u.tag == u.tag && r.u.lun == u.lun) else {
+        let Some(i) = self.reqs.iter().position(|r| r.u.code() == tc::COMMAND && r.u.tag == u.tag && r.u.lun == u.lun && r.u.iid() == u.iid()) else {
             if !self.done.contains(&(0, u.lun, u.tag)) {
                 self.host_flag(t, Rule::RttBeforeData, "DATA OUT for no command".into());
             }
@@ -588,13 +598,13 @@ impl LinkChk {
             self.rep.flag(t, Rule::RespMatchesReq, format!("UPIU {:02x} tag {} lun {:02x} matches no request", u.code(), u.tag, u.lun));
             return;
         };
-        if matches!(u.code(), tc::DATA_IN | tc::RTT | tc::RESPONSE) && u.iid() != self.reqs[i].u.iid() {
+        if matches!(u.code(), tc::DATA_IN | tc::RTT | tc::RESPONSE | tc::TM_RESP) && u.iid() != self.reqs[i].u.iid() {
             self.rep.flag(t, Rule::RespMatchesReq, "IID differs from the request".into());
         }
         match u.code() {
             tc::NOP_IN => {
                 let r = self.reqs.remove(i);
-                if u.dsl != 0 || ((t - r.t) as i64) > lim("nop_max", NOP_MAX_PS) {
+                if u.dsl != 0 || (((t - r.t) as i64) > lim("nop_max", NOP_MAX_PS) && !r.late) {
                     self.rep.flag(t, Rule::NopResponse, format!("NOP IN after {} ps, DSL {}", t - r.t, u.dsl));
                 }
             }

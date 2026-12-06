@@ -154,3 +154,35 @@ fn checker_default_configuration_is_the_default_device() {
     }
     assert_eq!((c.rev, c.rpmb_adv), (d.rev, d.rpmb_adv));
 }
+
+/// UFS-T9: a NOP OUT that no NOP IN answers within the response time (defined here: 50 us) is reported when the time runs out, exact to the picosecond, and
+/// the NOP IN that comes later is not reported a second time.
+#[test]
+fn missing_nop_in_is_reported_at_the_deadline() {
+    for (late, want) in [(0u64, false), (1, true)] {
+        let mut c = LinkChk::new(ChkCfg::default());
+        let nop = Upiu::nop_out(3);
+        c.upiu(1_000_000, true, &nop.to_bytes());
+        c.tick(1_000_000 + NOP_MAX_PS as u64 + late);
+        assert_eq!(c.rules().contains(&Rule::NopResponse), want, "{late} ps past the limit");
+    }
+    let mut c = LinkChk::new(ChkCfg::default());
+    let nop = Upiu::nop_out(3);
+    c.upiu(1_000_000, true, &nop.to_bytes());
+    c.tick(1_000_000 + NOP_MAX_PS as u64 + 1);
+    c.upiu(1_000_000 + NOP_MAX_PS as u64 + 5, false, &Upiu::nop_in(&nop).to_bytes());
+    assert_eq!(c.rules(), vec![Rule::NopResponse]);
+    assert_eq!(c.rep.viol.len(), 1, "reported once");
+}
+
+/// Table 10.9: every UPIU of a task carries the Initiator ID of its request (a TASK MANAGEMENT RESPONSE of another Initiator ID is not part of it).
+#[test]
+fn tm_response_keeps_the_initiator_id() {
+    let mut c = LinkChk::new(ChkCfg::default());
+    let tm = Upiu::tm_req(9, 0, tmf::LU_RESET, 0, 0, 0);
+    c.upiu(1_000_000, true, &tm.to_bytes());
+    let mut r = Upiu::tm_resp(&tm, tmf::SR_COMPLETE);
+    r.set_iid(1, 0);
+    c.upiu(2_000_000, false, &r.to_bytes());
+    assert!(c.rules().contains(&Rule::RespMatchesReq), "{:?}", c.rules());
+}

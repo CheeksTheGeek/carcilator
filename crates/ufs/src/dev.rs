@@ -1210,12 +1210,22 @@ impl Device {
             let tk = self.tasks.remove(k);
             let cmd = tk.cmd.clone();
             self.respond_good(t + self.cfg.lat.cmd, &cmd, false, false, 0);
+            self.issue_waiting_rtts(t + self.cfg.lat.cmd);
             return;
         }
         let tk = &self.tasks[k];
         if tk.outstanding.is_empty() && (tk.mismatch || tk.got >= tk.edtl) {
             let tk = self.tasks.remove(k);
             self.finish_write(t, tk);
+        }
+        self.issue_waiting_rtts(t + self.cfg.lat.cmd);
+    }
+
+    /// A READY TO TRANSFER slot is free again (a DATA OUT UPIU answered one, or its task ended): the writes that waited for one, oldest first, get theirs
+    /// (10.7.13 rule 2 bounds the number outstanding, it does not let a write wait for ever).
+    fn issue_waiting_rtts(&mut self, t: Ps) {
+        for k in 0..self.tasks.len() {
+            self.issue_rtts(t, k);
         }
     }
 

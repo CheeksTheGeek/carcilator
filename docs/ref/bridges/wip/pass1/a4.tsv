@@ -1,0 +1,63 @@
+crates/amba/src/ace.rs:830:lit:0->1@30	crates/amba/src/ace.rs	830	lit	Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), 	SURVIVED	
+crates/amba/src/ace.rs:830:lit:0->1@120	crates/amba/src/ace.rs	830	lit	Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), 	SURVIVED	
+crates/amba/src/ace.rs:830:lit:0->1@223	crates/amba/src/ace.rs	830	lit	Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), 	SURVIVED	
+crates/amba/src/ace.rs:958:lit:0->1@142	crates/amba/src/ace.rs	958	lit	if let Some(s) = self.dvm_syncs.iter_mut().find(|s| s.origin == origin && s.reci	KILLED	exit101:tests/ace_coh_logic.rs
+crates/amba/src/ace.rs:844:invert:if !(busmut::off(file!(), &rule, std::panic::)	crates/amba/src/ace.rs	844	invert	if busmut::off(file!(), &rule, std::panic::Location::caller()) {	SURVIVED	
+crates/amba/src/ace.rs:932:lit:1->2@32	crates/amba/src/ace.rs	932	lit	self.dvm_seq += 1;	SURVIVED	
+crates/amba/src/ace.rs:895:lit:1->0@29	crates/amba/src/ace.rs	895	lit	if r.lock || r.bar & 1 != 0 {	SURVIVED	
+crates/amba/src/ace.rs:958:cmp:>->>=@139	crates/amba/src/ace.rs	958	cmp	if let Some(s) = self.dvm_syncs.iter_mut().find(|s| s.origin == origin && s.reci	SURVIVED	
+crates/amba/src/ace.rs:1063:lit:2->3@136	crates/amba/src/ace.rs	1063	lit	let dom_ok = if matches!(kind, Kind::CleanShared | Kind::CleanInvalid | Kind::Ma	SURVIVED	
+crates/amba/src/ace.rs:1202:lit:0->1@96	crates/amba/src/ace.rs	1202	lit	let ack = Ack { line, coherent: kind.coherent_or_cmo(), done_cycle: None, done_s	SURVIVED	
+crates/amba/src/ace.rs:1082:lit:3->4@31	crates/amba/src/ace.rs	1082	lit	&& r.domain != 3	SURVIVED	
+crates/amba/src/ace.rs:1212:lit:1->2@20	crates/amba/src/ace.rs	1212	lit	self.seq += 1;	SURVIVED	
+crates/amba/src/ace.rs:1212:delete:delete	crates/amba/src/ace.rs	1212	delete	self.seq += 1;	SURVIVED	
+crates/amba/src/ace.rs:1212:lit:1->0@20	crates/amba/src/ace.rs	1212	lit	self.seq += 1;	SURVIVED	
+crates/amba/src/ace.rs:1263:bool:true->false@39	crates/amba/src/ace.rs	1263	bool	self.m[mgr].rd[pos].done = true;	SURVIVED	
+crates/amba/src/ace.rs:1422:bool:true->false@24	crates/amba/src/ace.rs	1422	bool	s.cd_done = true;	SURVIVED	
+crates/amba/src/ace.rs:1263:delete:delete	crates/amba/src/ace.rs	1263	delete	self.m[mgr].rd[pos].done = true;	SURVIVED	
+crates/amba/src/ace.rs:1428:arith:&->|@111	crates/amba/src/ace.rs	1428	arith	while self.m[mgr].snoops.front().is_some_and(|s| s.cr.is_some() && (s.cd_done ||	SURVIVED	
+crates/amba/src/ace.rs:1422:delete:delete	crates/amba/src/ace.rs	1422	delete	s.cd_done = true;	SURVIVED	
+crates/amba/src/ace.rs:1332:lit:0->1@59	crates/amba/src/ace.rs	1332	lit	let done = list.remove(i).done_cycle.unwrap_or(0);	SURVIVED	
+crates/amba/src/ace.rs:1218:delete:delete	crates/amba/src/ace.rs	1218	delete	a.done_seq = seq;	SURVIVED	
+crates/amba/src/ace.rs:1435:arith:&->|@98	crates/amba/src/ace.rs	1435	arith	let Some(pos) = self.m[mgr].snoops.iter().position(|s| !s.cd_done && s.cr.is_non	SURVIVED	
+crates/amba/src/chi.rs:259:lit:0x28->39@8	crates/amba/src/chi.rs	259	lit	0x28..=0x39 => Atomic,	SURVIVED	
+crates/amba/src/chi.rs:257:lit:0x08->7@8	crates/amba/src/chi.rs	257	lit	0x08..=0x0D | 0x13 | 0x27 => Dataless,	SURVIVED	
+crates/amba/src/chi.rs:261:lit:0x23->36@15	crates/amba/src/chi.rs	261	lit	0x20..=0x23 => Ext,	SURVIVED	
+crates/amba/src/chi.rs:321:lit:0xE->15@24	crates/amba/src/chi.rs	321	lit	matches!(opc, 0x0..=0xE | 0x10 | 0x11 | 0x14) && opc != 0xF	SURVIVED	
+crates/amba/src/chi.rs:292:lit:0x30->47@8	crates/amba/src/chi.rs	292	lit	0x30..=0x37 => "AtomicLoad",	SURVIVED	
+crates/amba/src/chi.rs:324:lit:0x00->1@18	crates/amba/src/chi.rs	324	lit	matches!(opc, 0x00..=0x0D | 0x10..=0x17)	SURVIVED	
+crates/amba/src/chi.rs:437:lit:5->6@13	crates/amba/src/chi.rs	437	lit	_ => 5, // stash, SnpQuery, DVM	SURVIVED	
+crates/amba/src/chi.rs:321:lit:0x0->1@18	crates/amba/src/chi.rs	321	lit	matches!(opc, 0x0..=0xE | 0x10 | 0x11 | 0x14) && opc != 0xF	SURVIVED	
+crates/amba/src/chi.rs:327:lit:0x0->1@18	crates/amba/src/chi.rs	327	lit	matches!(opc, 0x0..=0x7 | 0xB | 0xC)	SURVIVED	
+crates/amba/src/chi.rs:454:lit:1->2@9	crates/amba/src/chi.rs	454	lit	(1, UCE) | (1, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:454:lit:1->2@20	crates/amba/src/chi.rs	454	lit	(1, UCE) | (1, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:454:lit:1->0@9	crates/amba/src/chi.rs	454	lit	(1, UCE) | (1, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:454:lit:1->0@20	crates/amba/src/chi.rs	454	lit	(1, UCE) | (1, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:458:lit:3->4@20	crates/amba/src/chi.rs	458	lit	(3, UCE) | (3, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:458:lit:3->2@9	crates/amba/src/chi.rs	458	lit	(3, UCE) | (3, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:458:lit:3->2@20	crates/amba/src/chi.rs	458	lit	(3, UCE) | (3, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:458:lit:3->4@9	crates/amba/src/chi.rs	458	lit	(3, UCE) | (3, UDP) => to == I,	SURVIVED	
+crates/amba/src/chi.rs:822:invert:if !(busmut::off(file!(), &rule, std::panic::)	crates/amba/src/chi.rs	822	invert	if busmut::off(file!(), &rule, std::panic::Location::caller()) {	SURVIVED	
+crates/amba/src/chi.rs:788:lit:0->1@19	crates/amba/src/chi.rs	788	lit	cycle: 0,	SURVIVED	
+crates/amba/src/chi.rs:1378:lit:16->15@103	crates/amba/src/chi.rs	1378	lit	Some(a) => usize::from(f.data_id) == ((a as usize >> 4) & 3) & !(self.cfg.data_b	SURVIVED	
+crates/amba/src/chi.rs:479:bool:false->true@15	crates/amba/src/chi.rs	479	bool	return false;	SURVIVED	
+crates/amba/src/chi.rs:1378:lit:3->2@74	crates/amba/src/chi.rs	1378	lit	Some(a) => usize::from(f.data_id) == ((a as usize >> 4) & 3) & !(self.cfg.data_b	SURVIVED	
+crates/amba/src/chi.rs:1383:lit:7->6@46	crates/amba/src/chi.rs	1383	lit	let bit = 1u8 << (f.data_id >> 1).min(7);	SURVIVED	
+crates/amba/src/chi.rs:1500:bool:true->false@23	crates/amba/src/chi.rs	1500	bool	tx.acked = true;	SURVIVED	
+crates/amba/src/chi.rs:1500:delete:delete	crates/amba/src/chi.rs	1500	delete	tx.acked = true;	SURVIVED	
+crates/amba/src/chi.rs:1383:lit:7->8@46	crates/amba/src/chi.rs	1383	lit	let bit = 1u8 << (f.data_id >> 1).min(7);	SURVIVED	
+crates/amba/src/chi.rs:1528:cmp:>=->>@47	crates/amba/src/chi.rs	1528	cmp	let beat_mask = if self.cfg.data_bytes >= 64 { u64::MAX } else { (1u64 << self.c	SURVIVED	
+crates/amba/src/chi.rs:1544:lit:64->65@33	crates/amba/src/chi.rs	1544	lit	let bad = (0..db.min(64)).any(|k| f.be >> k & 1 != 0 && !(lo..lo + sz).contains(	SURVIVED	
+crates/amba/src/chi.rs:1528:lit:64->65@50	crates/amba/src/chi.rs	1528	lit	let beat_mask = if self.cfg.data_bytes >= 64 { u64::MAX } else { (1u64 << self.c	SURVIVED	
+crates/amba/src/chi.rs:1531:lit:0->1@20	crates/amba/src/chi.rs	1531	lit	f.be == 0	SURVIVED	
+crates/amba/src/chi.rs:1528:lit:64->63@50	crates/amba/src/chi.rs	1528	lit	let beat_mask = if self.cfg.data_bytes >= 64 { u64::MAX } else { (1u64 << self.c	SURVIVED	
+crates/amba/src/chi.rs:1544:minmax:min->max@29	crates/amba/src/chi.rs	1544	minmax	let bad = (0..db.min(64)).any(|k| f.be >> k & 1 != 0 && !(lo..lo + sz).contains(	SURVIVED	
+crates/amba/src/chi.rs:1575:bool:false->true@17	crates/amba/src/chi.rs	1575	bool	_ => false,	SURVIVED	
+crates/amba/src/chi.rs:1601:lit:0->1@163	crates/amba/src/chi.rs	1601	lit	let mut s = self.snoops.remove(&(link, f.txn)).unwrap_or(Snp { opc: f.opcode, da	SURVIVED	
+crates/amba/src/chi.rs:1544:lit:64->63@33	crates/amba/src/chi.rs	1544	lit	let bad = (0..db.min(64)).any(|k| f.be >> k & 1 != 0 && !(lo..lo + sz).contains(	SURVIVED	
+crates/amba/src/chi.rs:1601:lit:0->1@97	crates/amba/src/chi.rs	1601	lit	let mut s = self.snoops.remove(&(link, f.txn)).unwrap_or(Snp { opc: f.opcode, da	SURVIVED	
+crates/amba/src/chi.rs:1601:bool:false->true@214	crates/amba/src/chi.rs	1601	bool	let mut s = self.snoops.remove(&(link, f.txn)).unwrap_or(Snp { opc: f.opcode, da	SURVIVED	
+crates/amba/src/chi.rs:1612:lit:0xF->14@114	crates/amba/src/chi.rs	1612	lit	t.class == RClass::Dvm && k.0 != link && t.dvm_payload.is_some() && if part == 0	SURVIVED	
+crates/amba/src/chi.rs:1601:bool:false->true@196	crates/amba/src/chi.rs	1601	bool	let mut s = self.snoops.remove(&(link, f.txn)).unwrap_or(Snp { opc: f.opcode, da	SURVIVED	
+crates/amba/src/chi.rs:1709:lit:6->7@75	crates/amba/src/chi.rs	1709	lit	if let Some(done) = self.data_beat(link, &mut mask, &mut resp, &f, 6, None) {	SURVIVED	
+crates/amba/src/chi.rs:1765:lit:6->7@70	crates/amba/src/chi.rs	1765	lit	let done = self.data_beat(link, &mut mask, &mut resp, &f, 6, None);	SURVIVED	

@@ -227,6 +227,27 @@ RUNS=(
   "quick|PASS|+UCIE_COMP=2|$NEED_AD,comp_ok>=5,trainerrors<=0"
   "quick|PASS|+UCIE_COMP=3|$NEED_AD,comp_ok>=3,rust_crc_err>=0,trainerrors<=0"
   "quick|PASS|+UCIE_COMP=4|$NEED_AD,comp_ok>=2,trainerrors<=0"
+  "quick|PASS|+UCIE_COMP=5|$NEED_AD,comp_ok>=3,trainerrors>=1"
+  "quick|PASS|+UCIE_COMP=6|$NEED_AD,comp_ok>=3,trainerrors>=1"
+  "quick|PASS|+UCIE_COMP=7|$NEED_AD,comp_ok>=3,trainerrors>=1"
+  "quick|PASS|+UCIE_COMP=5 +UCIE_FORMAT=2|$NEED_F2,comp_ok>=3,trainerrors>=1"
+  "quick|PASS|+UCIE_COMP=6 +UCIE_FORMAT=6|$NEED_AD,comp_ok>=3,trainerrors>=1"
+  "quick|PASS|+UCIE_COMP=7 +UCIE_FORMAT=4|$NEED_AD,comp_ok>=3,trainerrors>=1"
+  "quick|FAIL:UC-CP6|+UCIE_COMP=5 +FAULT=180"
+  "quick|FAIL:UC-CP6|+UCIE_COMP=6 +FAULT=180"
+  "quick|FAIL:UC-CP2|+UCIE_COMP=6 +FAULT=181"
+  "quick|FAIL:UC-RG1|+UCIE_COMP=5 +FAULT=182"
+  "quick|FAIL:UC-RG1|+UCIE_COMP=6 +FAULT=183"
+  "quick|PASS|+UCIE_LD=1|$NEED_AD,trainerrors>=1,rdi_changes>=1"
+  "quick|PASS|+UCIE_LD=2|$NEED_AD,trainerrors>=1"
+  "quick|PASS|+UCIE_LD=3|$NEED_AD,trainerrors>=1"
+  "quick|PASS|+UCIE_LD=4|$NEED_AD,trainerrors>=1"
+  "quick|PASS|+UCIE_LD=1 +UCIE_FORMAT=6|$NEED_AD,trainerrors>=1"
+  "quick|PASS|+UCIE_LD=4 +UCIE_FORMAT=2|$NEED_F2,trainerrors>=1"
+  "quick|FAIL:UC-LD1|+UCIE_LD=3 +FAULT=190"
+  "quick|FAIL:UC-LD2|+UCIE_LD=1 +FAULT=191"
+  "quick|FAIL:UC-LD2|+UCIE_LD=4 +FAULT=191"
+  "quick|FAIL:UC-SB13|+UCIE_LD=1 +FAULT=192"
   "quick|FAIL:UC-CP1|+UCIE_COMP=1 +FAULT=170"
   "quick|FAIL:UC-CP2|+UCIE_COMP=1 +FAULT=171"
   "quick|FAIL:UC-CP3|+UCIE_COMP=2 +FAULT=172"
@@ -251,6 +272,9 @@ RUNS=(
   "quick|PASS|+UCIE_STUCKRUST=1 +UCIE_MUX=1|$NEED_AD,degrades>=1"
   "quick|FAIL:UC-LN3|+UCIE_STUCKSV=3 +FAULT=140"
   "quick|FAIL:UC-LN3|+UCIE_STUCKSV=12 +FAULT=140"
+  "quick|FAIL:UC-LN3|+UCIE_LATESV=3 +FAULT=140"
+  "quick|FAIL:UC-LN3|+UCIE_LATERUST=12 +FAULT=140"
+  "x8|FAIL:UC-LN3|+UCIE_LATESV=2 +FAULT=140"
   "quick|PASS|+UCIE_MBX=1|$NEED_AD,mbx_ok>=5"
   "quick|PASS|+UCIE_MBX=1 +UCIE_FORMAT=2|$NEED_AD,mbx_ok>=5"
   "quick|PASS|+UCIE_MBX=1 +UCIE_FORMAT=6|$NEED_AD,mbx_ok>=5"
@@ -294,6 +318,9 @@ if [ "${SWEEP:-0}" = 1 ]; then
     RUNS+=("quick|PASS|+UCIE_COMP=2 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=5,trainerrors<=0")
     RUNS+=("quick|PASS|+UCIE_COMP=3 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=3,trainerrors<=0")
     RUNS+=("quick|PASS|+UCIE_COMP=4 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=2,trainerrors<=0")
+    RUNS+=("quick|PASS|+UCIE_COMP=5 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=3,trainerrors>=1")
+    RUNS+=("quick|PASS|+UCIE_COMP=6 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=3,trainerrors>=1")
+    RUNS+=("quick|PASS|+UCIE_COMP=7 +UCIE_SEED=$seed|$NEED_AD,comp_ok>=3,trainerrors>=1")
     RUNS+=("quick|PASS|+UCIE_LATESV=3 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
     RUNS+=("quick|PASS|+UCIE_LATERUST=12 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")
     RUNS+=("x8|PASS|+UCIE_LATERUST=5 +UCIE_SEED=$seed|$NEED_AD,repairs>=2,degrades>=1,trainerrors<=0")

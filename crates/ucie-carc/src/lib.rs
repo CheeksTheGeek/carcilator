@@ -91,6 +91,8 @@ pub struct UcieEnv {
     sv_reg: u32,
     sv_mg: u32,
     selfmbx: bool,
+    /// `+UCIE_LD=n`: the run ends only after the Link went down and came back (the Rust Adapter's `ld_done`).
+    ld_wait: bool,
     last_ifc: u32,
     /// SELF mode: two Rust modules (Standard or Advanced Package, a failed lane) instead of the module under test.
     link: Option<Link>,
@@ -394,6 +396,7 @@ impl Foreign for UcieEnv {
             sv_reg: 0,
             sv_mg: 0,
             selfmbx: init.plusarg("UCIE_SELFMBX=").is_some_and(|v| v != "0"),
+            ld_wait: init.plusarg("UCIE_LD=").is_some_and(|v| v != "0"),
             last_ifc: 0,
             link: if init.param_int("SELF").unwrap_or(0) != 0 {
                 let mut ca = PhyCfg::new(g, ms);
@@ -482,6 +485,12 @@ impl Foreign for UcieEnv {
                 // `+UCIE_COMP=n`: the Rust die is the golden die of a compliance scenario against the module (`ucie::d2d::CompScript`)
                 if let Some(k) = init.plusarg("UCIE_COMP=").and_then(|v| v.parse::<u8>().ok()) {
                     a = a.with_comp_script(k);
+                }
+                // `+UCIE_LD=1|2`: the Rust die asks for LinkReset / Disabled after its batch (3 / 4: the module does, `ucie_die.sv`); the Link goes down and comes back with a second batch
+                match init.plusarg("UCIE_LD=").and_then(|v| v.parse::<u8>().ok()) {
+                    Some(1) => a = a.with_link_down(ucie::phy::RDI_LINKRESET),
+                    Some(2) => a = a.with_link_down(ucie::phy::RDI_DISABLED),
+                    _ => {}
                 }
                 // `+UCIE_SHPMUTE=1`: the Rust die sends no flit in its first Sequence Number Handshake Phase (the module times out after 128 flits and requests Retrain, 3.8)
                 if init.plusarg("UCIE_SHPMUTE=").is_some_and(|v| v == "1") {
@@ -667,7 +676,7 @@ impl Foreign for UcieEnv {
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
             let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| u64::from(m.enabled.unwrap_or(0)) * 12);
             let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
-            if ad.done() && ad.comp_done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
+            if ad.done() && ad.comp_done() && (!self.ld_wait || ad.ld_done) && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
                     let rr = &ad.reg_results;

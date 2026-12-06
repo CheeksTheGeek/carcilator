@@ -202,6 +202,17 @@ pub struct Phy {
     rsp_active_sent: bool,
     retrain_out: Option<u64>,
     // RDI power management (10.1.7)
+    /// RDI LinkReset / Disabled handshake (10.3.3.5, 10.3.3.6, 10.3.3.8): the request this die sent (kind, tick), the partner's request, the response sent / received, and the hold
+    /// in RESET after the transition ("the Physical Layer must not begin training" until the Adapter asks for Active again).
+    ld_sent: Option<(u8, u64)>,
+    ld_peer: Option<u8>,
+    ld_rsp_sent: bool,
+    ld_got_rsp: bool,
+    ld_hold: bool,
+    /// A defect for the negative tests: the {LinkMgmt.RDI.Req.LinkReset / Disable} goes out although the Adapter did not request it (UC-LD1).
+    pub flt_ld_early: bool,
+    /// A defect: the RDI handshake completes but the Link stays in ACTIVE (UC-LD2).
+    pub flt_ld_stay: bool,
     pm_req_sent: Option<u8>,
     pm_got_rsp: bool,
     pm_peer: Option<(u8, u64)>,
@@ -284,6 +295,13 @@ impl Phy {
             peer_req_active: false,
             rsp_active_sent: false,
             retrain_out: None,
+            ld_sent: None,
+            ld_peer: None,
+            ld_rsp_sent: false,
+            ld_got_rsp: false,
+            ld_hold: false,
+            flt_ld_early: false,
+            flt_ld_stay: false,
             pm_req_sent: None,
             pm_got_rsp: false,
             pm_peer: None,
@@ -361,6 +379,9 @@ impl Phy {
         }
         self.mbtx.alt_park = s == S_ACTIVE;
         self.mbtx.grid = None;
+        if s == S_RESET && self.rdi_sts == RDI_LINKERROR {
+            self.rdi_sts = RDI_RESET;
+        }
     }
 
     fn st_age(&self) -> u64 {
@@ -618,7 +639,8 @@ impl Phy {
         match r.m.name {
             "SBINIT out of Reset" => self.sbi.oor_rx = true,
             "TRAINERROR Entry req" => {
-                if !matches!(self.st, S_RESET | S_TRAINERROR) {
+                // (the defect `flt_ld_stay`: a die whose RDI is in LinkReset / Disabled but whose Link does not go down ignores the partner's request too)
+                if !matches!(self.st, S_RESET | S_TRAINERROR) && !(self.flt_ld_stay && matches!(self.rdi_sts, RDI_LINKRESET | RDI_DISABLED)) {
                     self.send("TRAINERROR Entry resp", 0, None);
                     self.te_resp_pending = true;
                 }
@@ -630,6 +652,13 @@ impl Phy {
             }
             "LinkMgmt.RDI.Req.Active" => self.peer_req_active = true,
             "LinkMgmt.RDI.Rsp.Active" => self.rsp_active_rx = true,
+            "LinkMgmt.RDI.Req.LinkReset" => self.ld_peer = Some(RDI_LINKRESET),
+            "LinkMgmt.RDI.Req.Disable" => self.ld_peer = Some(RDI_DISABLED),
+            "LinkMgmt.RDI.Rsp.LinkReset" | "LinkMgmt.RDI.Rsp.Disable" => {
+                if self.ld_sent.is_some() {
+                    self.ld_got_rsp = true;
+                }
+            }
             "LinkMgmt.RDI.Req.L1" => self.pm_peer = Some((RDI_L1, self.t)),
             "LinkMgmt.RDI.Req.L2" => self.pm_peer = Some((RDI_L2, self.t)),
             "LinkMgmt.RDI.Rsp.L1" | "LinkMgmt.RDI.Rsp.L2" => {
@@ -698,7 +727,22 @@ impl Phy {
         self.out = None;
         self.trainerror_out = None;
         self.te_resp_pending = false;
-        self.rdi_sts = RDI_RESET;
+        if let Some((k, _)) = self.ld_sent
+            && self.ld_got_rsp
+            && self.ld_rsp_sent
+        {
+            // the Link goes down after the RDI LinkReset / Disabled handshake (4.5.3.8: TRAINERROR also serves "any events that transition the Link from a Link Up to a Link
+            // Down condition"): the RDI status is that state, not LinkError, and training waits for the Adapter's request for Active (10.3.3.8)
+            self.rdi_sts = k;
+            self.ld_hold = true;
+            self.ld_sent = None;
+            self.ld_peer = None;
+            self.ld_rsp_sent = false;
+            self.ld_got_rsp = false;
+        } else if self.rdi_sts != RDI_RESET {
+            // RDI state machine (10.3.3.7, Figure 10-6): a Link that was up goes through LinkError to Reset
+            self.rdi_sts = RDI_LINKERROR;
+        }
         self.inband_pres = false;
         self.enter(S_TRAINERROR);
     }
@@ -1015,6 +1059,14 @@ impl Phy {
         }
         match self.st {
             S_RESET => {
+                // after a LinkReset / Disabled transition the Physical Layer does not begin training until the Adapter asks for Active (10.3.3.8)
+                if self.ld_hold {
+                    if self.rdi_req != RDI_ACTIVE {
+                        return;
+                    }
+                    self.ld_hold = false;
+                    self.rdi_sts = RDI_RESET;
+                }
                 let trig = self.start && self.attempts_left > 0 && (self.cfg.auto_start || self.sbi.detected);
                 if self.st_age() >= 4 * ms && (trig || (self.start && self.sbi.detected)) {
                     self.attempts_left = self.attempts_left.saturating_sub(1);
@@ -1207,7 +1259,56 @@ impl Phy {
         }
     }
 
+    /// RDI LinkReset / Disabled (10.3.3.5, 10.3.3.6, 10.3.3.8): the Adapter asks for the state once its Adapter LSMs are in it; the Physical Layer sends the request, answers the
+    /// partner's request when its own Adapter asks for the same state, and enters the state once both responses are through (the Link then goes down to RESET); no response within
+    /// 8 ms takes the RDI to LinkError.
+    fn ld_active(&mut self) {
+        let want = matches!(self.rdi_req, RDI_LINKRESET | RDI_DISABLED).then_some(self.rdi_req);
+        let name = |k: u8, rsp: bool| match (k == RDI_LINKRESET, rsp) {
+            (true, false) => "LinkMgmt.RDI.Req.LinkReset",
+            (true, true) => "LinkMgmt.RDI.Rsp.LinkReset",
+            (false, false) => "LinkMgmt.RDI.Req.Disable",
+            (false, true) => "LinkMgmt.RDI.Rsp.Disable",
+        };
+        if self.flt_ld_early && self.ld_sent.is_none() && want.is_none() && self.ld_peer.is_none() && self.rdi_sts == RDI_ACTIVE && self.t > 200_000 {
+            self.send(name(RDI_LINKRESET, false), 0, None);
+            self.ld_sent = Some((RDI_LINKRESET, self.t));
+            self.flt_ld_early = false;
+        }
+        if let Some(k) = want
+            && self.ld_sent.is_none()
+        {
+            self.send(name(k, false), 0, None);
+            self.ld_sent = Some((k, self.t));
+        }
+        if let Some(k) = self.ld_peer
+            && want == Some(k)
+            && !self.ld_rsp_sent
+        {
+            self.send(name(k, true), 0, None);
+            self.ld_rsp_sent = true;
+        }
+        if let Some((k, t0)) = self.ld_sent {
+            if self.ld_got_rsp && self.ld_rsp_sent && self.sbtx.is_idle() {
+                // both responses are through: the RDI is in the state; the Link goes down through TRAINERROR (its sideband handshake) to RESET (see `enter_trainerror`)
+                if self.flt_ld_stay {
+                    self.rdi_sts = k;
+                    return;
+                }
+                self.attempts_left = self.cfg.attempts;
+                self.trainerror();
+            } else if self.t - t0 >= 8 * self.cfg.ms && !self.ld_got_rsp && !self.flt_ld_stay {
+                self.ld_sent = None;
+                self.trainerror();
+            }
+        }
+    }
+
     fn active(&mut self) {
+        self.ld_active();
+        if matches!(self.rdi_sts, RDI_LINKRESET | RDI_DISABLED) {
+            return;
+        }
         self.pm();
         if matches!(self.rdi_sts, RDI_L1 | RDI_L2) {
             return;

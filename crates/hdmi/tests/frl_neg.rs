@@ -954,6 +954,41 @@ fn both_rscc_bytes_are_checked_bit_for_bit_below_the_valid_flag() {
 }
 
 #[test]
+fn a_clean_read_of_an_rscc_of_256_is_not_a_violation() {
+    // 6.5.4.3: 128 Super Blocks with one replaced character each = 256 corrected symbols: 0x59 reads 0x00 and 0x5A reads RS_C_Valid | 1 (bit 8 of the count); a checker that
+    // masked the high byte wrongly would flag the correct read
+    let mut d = D::new(Lanes::L3);
+    d.auto_bits = true;
+    for _ in 0..3 {
+        d.sb(&pad(vec![]));
+    }
+    for _ in 0..128 {
+        d.sb_enc(&pad(vec![]), |ps| {
+            ps[10][0] = 0x3FF << 8 | 0xFF;
+        });
+    }
+    let t = d.t + 10;
+    d.chk.access(rd(t, 0x59, 0x00));
+    d.chk.access(rd(t, 0x5A, 0x81));
+    let r = d.rules();
+    assert!(r.is_empty(), "{r:?}");
+    let mut d2 = D::new(Lanes::L3);
+    d2.auto_bits = true;
+    for _ in 0..3 {
+        d2.sb(&pad(vec![]));
+    }
+    for _ in 0..128 {
+        d2.sb_enc(&pad(vec![]), |ps| {
+            ps[10][0] = 0x3FF << 8 | 0xFF;
+        });
+    }
+    let t = d2.t + 10;
+    d2.chk.access(rd(t, 0x59, 0x00));
+    d2.chk.access(rd(t, 0x5A, 0x80));
+    assert_eq!(d2.rules(), vec![Rule::RsccCount.id()], "the high byte must be 1");
+}
+
+#[test]
 fn the_guard_band_of_a_line_is_judged_once_and_as_soon_as_its_6_bytes_are_there() {
     // 6.5.1.4: every active line starts with the guard band (AB 55 AB AB 55 AB). One bad line is one report, whether the line comes in one packet or word by word, and a
     // line that is nothing but its 6 guard bytes is judged too.

@@ -12,12 +12,17 @@
 * **NV-DDR** (`nvddr.rs`, `checker_nvddr.rs`, `host_nvddr.rs`): device, 16 new rules (ONFI-N1..N12, V10..V13), CLK-generating host, functional
   tests in modes 0..5 (`tests/nvddr_func.rs`), rule tests in modes 0..5 (`tests/nvddr_rules.rs`).
 
+## SV host and E2E (this lane, 2026-12-05): DONE, see README "SV reference host and end-to-end runs"
+`rtl/onfi_ref/onfi_host_ref.sv` drives SDR, NV-DDR (`IFACE=1`, free-running CLK, W/R_n), NV-DDR2 and NV-DDR3 modes 0..22; `tools/onfi/run_all.sh` has
+configurations for every mode and `ONLY:<rule>` runs for ONFI-N1..N12, V10..V13, D1..D9, V8, V9. Final pass: 8 shards (`SHARD_K / SHARD_N`, own OUT_ROOT each,
+`/mnt/bulk/carc-scratch-models/flash-onfi/out-final-s0..7`, driver `final-shards.sh`), 20 seeds per PASS configuration. Counts: see the lane report /
+README (numbers are in `summary.txt` of each shard). `crates/onfi` is unchanged in this lane (no mutation rerun needed); `crates/onfi-carc` passes
+`HOST_PERIOD_PS` to the target too.
+Known and kept: ONFI-N11 in NV-DDR modes 0..2 also reports ONFI-V10 (target loses the last DQS edge when W/R_n rises before the last CLK fall; the model reacts to the
+physical W/R_n edge, a documented shadow in `nvddr_tckwr_clock_count`): the E2E run uses modes 3..5. Fault runs for NV-DDR3 modes 20..22 are not made (see README).
+
 ## NOT through the bar (resume here)
-1. **SV host NV-DDR driver (task step 5, NV-DDR only)**: `rtl/onfi_ref/onfi_host_ref.sv` now drives SDR, NV-DDR2 (`-G IFACE=2`) and NV-DDR3
-   (`-G IFACE=3`, VccQ 1.2 V power-up); `tools/onfi/run_all.sh` has `ddr2_m0..10`, `ddr3_m0 / m11 / m12` configurations with PASS runs and
-   `ONLY:<rule>` fault runs (host faults 30..37 = ONFI-D2..D9, device faults tdqsd / tdqsre). Not done: an NV-DDR (CLK, W/R_n) driver in the SV host
-   (needs a CLK generator, CLE / ALE / W/R_n sampled on CLK edges, DQS bursts: the Rust host `host_nvddr.rs` is the template), NV-DDR3 modes 1..10
-   and 13..22 end to end, an ONFI-D1 (tDSC) host fault, device faults for ONFI-V10..V13 in the SV runs (`fault_of` knows them already).
+1. (done, see above)
 2. NV-DDR ps-exact coverage (`tests/nvddr_rules.rs`, `README.md` section "NV-DDR latency rules"): tWW, tITC, tRR, tCCS, tCS3 are now ps-exact in all six
    modes; tCAD(f) modes 0, 1, 3, 5, tCAD(s) mode 0 and tRHW mode 0 are provably not landable (cited arithmetic in the README), tCKWR is judged in whole clocks.
 3. NV-DDR3 modes 13..22 have tables but only the training windows for data input (no tDS / tDH): the rule tests run them for the rules that apply (period, pulse, preamble, RE_n rules), not for DQ setup / hold.
@@ -41,7 +46,7 @@
   15 `ONLY:<rule>` fault runs ok: ONFI-D2, D3, D4, D5, D6, D7, D8, D9, V8, V9 on `ddr2_m3`, D2 / V8 on `ddr2_m0`, D4 on `ddr2_m5`, D6 / V9 on `ddr3_m0`.
   The sweep ran as separate shards (shard logs under `/mnt/bulk/carc-scratch-models/flash-onfi/{s1..s8,t11,t12,u8,v}`), not as the single pass the
   task asked for. Earlier shard runs on SV hosts that still had the capture / DQS-idle bugs (fixed in the final host) were discarded and rerun.
-* Not run end to end: NV-DDR (no SV driver), NV-DDR3 modes 1..10 / 13..22, ONFI-D1, V10..V13 fault runs.
+* (Superseded by the 2026-12-05 pass in the README: NV-DDR, NV-DDR3 modes 1..10 / 13..22, ONFI-D1 and V10..V13 are now run end to end.)
 
 ## For the SV / E2E agent (what the Rust changes mean for rtl/onfi_ref)
 * ONFI-D2 / ONFI-D3 (tDQSH / tDQSL abs) and ONFI-S10 / ONFI-S11-style RE_n pulse rules in NV-DDR3 modes 20..22 now also reject pulses LONGER than 0.545 of the
@@ -49,4 +54,4 @@
   pulse) is excluded from the maximum.
 * NV-DDR host (`host_nvddr.rs`) changes a Carcilator-side NV-DDR driver would mirror: a data-input burst after a deselect lowers CE_n tCS3 (> 1 us deselect) / tCS before its first
   CLK edge; a read data output may start before R/B_n rises (W/R_n falls tWRCK before the data edge, which is >= tRR after R/B_n rises).
-* Still not run end to end (unchanged): NV-DDR (no SV driver), NV-DDR3 modes 1..10 and 13..22, ONFI-D1, V10..V13 fault runs. `tools/onfi/run_all.sh` and `rtl/` were not touched.
+* (The SV host now drives NV-DDR, see the README; the notes above on what the Rust changes mean for `rtl/onfi_ref` are applied there.)

@@ -87,3 +87,54 @@ two data edges (the read preamble, the first low pulse of a RE_n burst, is not t
 with `Host::nv_clk_max`, the other pulse at its minimum and the period grown to fit (tDSC has no maximum). Because the two absolute limits add up to
 exactly 1.0 of the average period, the minimum-side tests of these modes use the absolute minimum period (tDSC(avg) + tJITper min), or the other pulse
 would exceed its maximum and report a second rule.
+
+## SV reference host and end-to-end runs
+
+`rtl/onfi_ref/onfi_host_ref.sv` (independent of the Rust host; its timing constants are typed in from the spec tables) runs under Carcilator against the
+Rust target and checker (`crates/onfi-carc`), driven by `tools/onfi/run_all.sh` (one build per configuration, the runs of a configuration differ by plusargs).
+
+| interface | configurations | PASS configurations | fault runs (`ONLY:<rule>`) |
+|---|---|---|---|
+| SDR | `sdr_m0..5` | 6 | S1..S12, C1..C13, V1..V7 |
+| NV-DDR (`-G IFACE=1`: CLK on WE_n, W/R_n on RE_n) | `nv_m0..5`, `nv_m2p` (host period 24000 ps) | 7 | N1..N12, V10..V13 |
+| NV-DDR2 (`IFACE=2`) | `ddr2_m0..10` | 11 | D1..D9, V8, V9 |
+| NV-DDR3 (`IFACE=3`, VccQ 1.2 V power-up) | `ddr3_m0`, `ddr3_m1..10`, `ddr3_m11`, `ddr3_m12`, `ddr3_m13..22` | 23 | D6, V9 |
+
+Every PASS configuration runs 20 seeds (`SEEDS="1 .. 20"` adds `+ONFI_SEED`). A fault run must report exactly its own rule (`ONLY:`: a `VIOLATION` line for
+that rule and no other rule id; a timeout or the watchdog never counts).
+
+NV-DDR driver (`IFACE=1`): a free-running clock on WE_n from the interface change (period of the mode: 50 / 30 / 20 / 15 / 12 / 10 ns, 50 % duty, both edges
+on the 500 ps wake grid); every command / address / data cycle sits on a rising edge (CLE / ALE tCALS before it, DQ tCAS before, holds tCALH / tCAH after,
+CE_n tCS before the first cycle of a selection and tCH after the last edge). A latency is met to the first rising edge at or after it (tCAD from the
+previous non-idle edge, tWB, tADL, tWW, tITC, tRHW, tWHR, tCCS, tRR). A data input burst puts its DQS preamble tWPRE = 1.5 tCK before the first DQS rising
+edge, which follows the CLK edge that starts the burst by 1.125 tCK (tDQSS 0.75 .. 1.25 tCK), and returns DQS high tWPST after the last falling edge. A data
+output burst lowers W/R_n tWRCK before the first data-output edge, clear of every CLK edge (tCALS / tCALH), samples DQ in the middle of the valid window of
+every DQS edge, and raises W/R_n so that it is sampled high tCKWR clocks after the last data-output cycle.
+
+Stimulus deviations. The target and checker foreign modules run only on input changes and wake edges, so an output due at a limit appears on the next wake
+edge and an arrival check can see it up to one wake period late; host edges therefore sit on the 500 ps wake grid, and:
+
+* ONFI-N10 (tWRCK) is injected 500 ps short, not 1 ps (a W/R_n edge off the grid moves the target's DQS drive off its tDQSD limit: ONFI-V8 as well).
+* ONFI-N6 (tCAD) is injected with the clock period of mode 2 set to 24000 ps (`nv_m2p`, `-G NV_PER=24000`, passed to the target and the checker as the host
+  period): consecutive command cycles are one clock apart, 1 ns below tCADf (25 ns). A period of 24999 ps (1 ps short) puts clock edges off the grid and the
+  target's DQS edges then arrive after tDQSCK(max) (ONFI-V10 / V12); tWPRE / tWPST of an odd period are 1.5 tCK rounded up.
+* ONFI-N11 (tCKWR) runs in modes 3..5 only: in modes 0..2 the early W/R_n also precedes the last CLK falling edge, the target then loses that DQS edge and the
+  checker reports ONFI-V10 as well (the documented shadow of `nvddr_tckwr_clock_count`, kept as it is: the target reacts to the physical W/R_n edge).
+* ONFI-N1..N3 inject one clock cycle of their own geometry inside a selection and then two cycles that give the time back, so that the grid is the original one
+  afterwards (a shifted grid made the target's DQS edges late, ONFI-V10).
+* ONFI-N12 raises ALE after the first data-output edge of a burst of two or more cycles: that edge samples CLE = 1, ALE = 0, W/R_n = 0 (reserved).
+* ONFI-D1 injects one DQS cycle (the first of a burst) of tDSC(avg) + tJITper(DQS) min - 1 ps, both half periods above the tDQSH / tDQSL (abs) minimum.
+* After a data output burst the host re-drives DQS only 10 ns past tDQSHZ(max): a late-releasing target (ONFI-V13 fault) would otherwise fight the host, and
+  the monitor would take the host's DQS edge for a target edge (ONFI-V11).
+* `crates/onfi-carc` hands `HOST_PERIOD_PS` to the target as well as to the checker (integration wiring: the target's NV-DDR tQH window follows the host clock).
+
+NV-DDR3 modes 1..10 and 13..22: configurations `ddr3_m<n>` (`-G IFACE=3 -G MODE=<n>`, `-G WAKE_HALF=250` from mode 6 on, where the half period is below
+1 ns). Modes 13..22 have no tDS / tDH in Table 4-77 (only the training windows, which the checker does not judge), so the host changes DQ in the middle of each
+data eye (a quarter period before the DQS edge). In modes 18..22 the DQ valid window of a data output item (half a tRC period minus tDQSQ 0.25 ns: 204 ps in
+mode 18, 27 ps in mode 22) is shorter than the 250 ps wake period, so the target's "valid" and "unknown again" updates would land in one evaluation and the
+valid data would never appear on the bus: the testbench runs its wake clock at a 10 ps half period during a data output burst only (`-G WAKE_FAST=10`, the
+`burst` output of the host). Modes 20..22 run with 50 % duty on DQS and RE_n, inside the maximum side of tDQSH / tDQSL / tRP / tREH (0.455 .. 0.545), so their
+PASS runs exercise those checks. There are no fault runs in modes 20..22: the ONFI-D2 / D3 injection (a pulse of 0.45 tDSC - 1 ps) would also break the maximum
+side of the other pulse there (the Rust tests inject those pulses ps-exact: `ddr3_pulse_maximum_ps_exact`).
+
+Not driven end to end (no SV stimulus; see "Gaps" for what the model does not cover): CLK-stopped NV-DDR data input (tDPZ), ODT, VREFQ, ZQ and the training commands.

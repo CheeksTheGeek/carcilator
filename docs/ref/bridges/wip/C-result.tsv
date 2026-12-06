@@ -1,0 +1,195 @@
+crates/amba/src/ace_pin.rs:34:lit:0->1@17	crates/amba/src/ace_pin.rs	34	lit	let mut b = [0u8; LINE_BYTES];	SURVIVED	
+crates/amba/src/ace_pin.rs:42:lit:0->1@17	crates/amba/src/ace_pin.rs	42	lit	let mut l = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:51:lit:0->1@17	crates/amba/src/ace_pin.rs	51	lit	let mut v = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:219:invert:if !(busmut::off(file!(), &format_args!("erro)	crates/amba/src/ace_pin.rs	219	invert	if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) 	SURVIVED	
+crates/amba/src/ace_pin.rs:222:cmp:<-><=@28	crates/amba/src/ace_pin.rs	222	cmp	if self.errors.len() < 50 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:222:lit:50->49@31	crates/amba/src/ace_pin.rs	222	lit	if self.errors.len() < 50 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:222:lit:50->51@31	crates/amba/src/ace_pin.rs	222	lit	if self.errors.len() < 50 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:248:delete:delete	crates/amba/src/ace_pin.rs	248	delete	dirty += usize::from(s.dirty());	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:250:lit:1->2@22	crates/amba/src/ace_pin.rs	250	lit	if uniq > 1 || (uniq == 1 && valid > 1) {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:254:lit:1->2@23	crates/amba/src/ace_pin.rs	254	lit	if dirty > 1 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:255:lit:0->1@34	crates/amba/src/ace_pin.rs	255	lit	let v: Vec<St> = (0..self.n_ports).map(|m| self.st[m][line]).collect();	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:375:lit:0->1@148	crates/amba/src/ace_pin.rs	375	lit	AceMgr { cfg, w, rng, cyc: 0, sig: AceM::default(), op: None, snp: None, retry: 	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:385:lit:0->1@25	crates/amba/src/ace_pin.rs	385	lit	self.start(kind, 0, None);	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:464:delete:delete	crates/amba/src/ace_pin.rs	464	delete	m.arbar = u8::from(bar0);	SURVIVED	
+crates/amba/src/ace_pin.rs:471:delete:delete	crates/amba/src/ace_pin.rs	471	delete	m.arid = op.id;	SURVIVED	
+crates/amba/src/ace_pin.rs:484:delete:delete	crates/amba/src/ace_pin.rs	484	delete	m.awbar = u8::from(bar0);	SURVIVED	
+crates/amba/src/ace_pin.rs:527:logic:&&->||@67	crates/amba/src/ace_pin.rs	527	logic	if (!write && prev.arvalid && s.arready) || (write && prev.awvalid && s.awready)	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:529:delete:delete	crates/amba/src/ace_pin.rs	529	delete	op.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:533:logic:&&->||@31	crates/amba/src/ace_pin.rs	533	logic	if prev.wvalid && s.wready {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:542:lit:1->0@55	crates/amba/src/ace_pin.rs	542	lit	let n = if op.kind.single_beat() { 1 } else { BEATS };	SURVIVED	
+crates/amba/src/ace_pin.rs:542:lit:1->2@55	crates/amba/src/ace_pin.rs	542	lit	let n = if op.kind.single_beat() { 1 } else { BEATS };	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:543:cmp:<-><=@30	crates/amba/src/ace_pin.rs	543	cmp	if op.beat < BEATS {	SURVIVED	
+crates/amba/src/ace_pin.rs:548:cmp:>=->>@42	crates/amba/src/ace_pin.rs	548	cmp	if s.rlast || op.beat >= n {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:548:logic:||->&&@31	crates/amba/src/ace_pin.rs	548	logic	if s.rlast || op.beat >= n {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:572:logic:&&->||@27	crates/amba/src/ace_pin.rs	572	logic	if (!write && prev.rack) || (write && prev.wack) {	SURVIVED	
+crates/amba/src/ace_pin.rs:572:logic:&&->||@51	crates/amba/src/ace_pin.rs	572	logic	if (!write && prev.rack) || (write && prev.wack) {	SURVIVED	
+crates/amba/src/ace_pin.rs:582:delete:delete	crates/amba/src/ace_pin.rs	582	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:598:delete:delete	crates/amba/src/ace_pin.rs	598	delete	w.xd[m][line][i] = 0;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:599:delete:delete	crates/amba/src/ace_pin.rs	599	delete	w.golden_x[line][i] = 0;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:607:delete:delete	crates/amba/src/ace_pin.rs	607	delete	self.stats[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:607:lit:1->0@25	crates/amba/src/ace_pin.rs	607	lit	self.stats[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:607:lit:1->2@25	crates/amba/src/ace_pin.rs	607	lit	self.stats[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:611:lit:0->1@21	crates/amba/src/ace_pin.rs	611	lit	let mut v = [0u64; WORDS];	SURVIVED	
+crates/amba/src/ace_pin.rs:648:bool:false->true@124	crates/amba/src/ace_pin.rs	648	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:648:bool:false->true@135	crates/amba/src/ace_pin.rs	648	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:648:bool:false->true@198	crates/amba/src/ace_pin.rs	648	bool	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:648:lit:0->1@104	crates/amba/src/ace_pin.rs	648	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:648:lit:0->1@71	crates/amba/src/ace_pin.rs	648	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:648:lit:0->1@80	crates/amba/src/ace_pin.rs	648	lit	self.op = Some(Op { kind, line, id, store, ph: Ph::Addr, beat: 0, buf: [0; LINE_	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:677:delete:delete	crates/amba/src/ace_pin.rs	677	delete	self.lmon = None;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:678:delete:delete	crates/amba/src/ace_pin.rs	678	delete	lock(&w).excl[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:678:lit:1->0@40	crates/amba/src/ace_pin.rs	678	lit	lock(&w).excl[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:678:lit:1->2@40	crates/amba/src/ace_pin.rs	678	lit	lock(&w).excl[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:679:bool:false->true@27	crates/amba/src/ace_pin.rs	679	bool	return false;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:698:lit:0->1@30	crates/amba/src/ace_pin.rs	698	lit	if self.cfg.dvm_pct > 0 && self.rng.pct(self.cfg.dvm_pct) {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:701:lit:0->1@31	crates/amba/src/ace_pin.rs	701	lit	if self.cfg.excl_pct > 0 && self.rng.pct(self.cfg.excl_pct) && self.excl_step() 	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:761:lit:92->91@13	crates/amba/src/ace_pin.rs	761	lit	(92..=96, St::I | St::UC | St::SC) => self.start(Kind::CleanShared, line, None),	SURVIVED	
+crates/amba/src/ace_pin.rs:778:delete:delete	crates/amba/src/ace_pin.rs	778	delete	self.stats[0] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:778:lit:1->0@29	crates/amba/src/ace_pin.rs	778	lit	self.stats[0] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:778:lit:1->2@29	crates/amba/src/ace_pin.rs	778	lit	self.stats[0] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:859:delete:delete	crates/amba/src/ace_pin.rs	859	delete	self.stats[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:859:lit:1->0@33	crates/amba/src/ace_pin.rs	859	lit	self.stats[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:859:lit:1->2@33	crates/amba/src/ace_pin.rs	859	lit	self.stats[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:874:delete:delete	crates/amba/src/ace_pin.rs	874	delete	g.excl[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:874:lit:1->0@37	crates/amba/src/ace_pin.rs	874	lit	g.excl[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:874:lit:1->2@37	crates/amba/src/ace_pin.rs	874	lit	g.excl[1] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:886:delete:delete	crates/amba/src/ace_pin.rs	886	delete	self.stats[2] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:886:lit:1->0@37	crates/amba/src/ace_pin.rs	886	lit	self.stats[2] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:886:lit:1->2@37	crates/amba/src/ace_pin.rs	886	lit	self.stats[2] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:925:delete:delete	crates/amba/src/ace_pin.rs	925	delete	self.stats[3] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:925:lit:1->0@25	crates/amba/src/ace_pin.rs	925	lit	self.stats[3] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:925:lit:1->2@25	crates/amba/src/ace_pin.rs	925	lit	self.stats[3] += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:941:lit:7->6@53	crates/amba/src/ace_pin.rs	941	lit	if !second && (s.acaddr >> 12) & 7 == 4 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:945:lit:0->1@36	crates/amba/src/ace_pin.rs	945	lit	let line = if dvm { 0 } else { addr_line(s.acaddr) };	SURVIVED	
+crates/amba/src/ace_pin.rs:946:lit:0->1@107	crates/amba/src/ace_pin.rs	946	lit	self.snp = Some(Snp { line, kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: Non	SURVIVED	
+crates/amba/src/ace_pin.rs:946:lit:0->1@124	crates/amba/src/ace_pin.rs	946	lit	self.snp = Some(Snp { line, kind, ph: SnpPh::Hold, to: St::I, resp: 0, data: Non	SURVIVED	
+crates/amba/src/ace_pin.rs:974:delete:delete	crates/amba/src/ace_pin.rs	974	delete	self.stats[2] += 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:974:lit:0->1@33	crates/amba/src/ace_pin.rs	974	lit	self.stats[2] += 0;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:979:logic:&&->||@39	crates/amba/src/ace_pin.rs	979	logic	} else if prev.crvalid && s.crready {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:997:delete:delete	crates/amba/src/ace_pin.rs	997	delete	sp.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1004:logic:&&->||@32	crates/amba/src/ace_pin.rs	1004	logic	if prev.cdvalid && s.cdready {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1043:delete:delete	crates/amba/src/ace_pin.rs	1043	delete	pd = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1048:delete:delete	crates/amba/src/ace_pin.rs	1048	delete	pd = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1125:bool:false->true@154	crates/amba/src/ace_pin.rs	1125	bool	AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1125:lit:0->1@88	crates/amba/src/ace_pin.rs	1125	lit	AceLiteMgr { cfg, w, rng, sig: AceM::default(), op: None, ops_done: 0, checked: 	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1133:arith:-->+@40	crates/amba/src/ace_pin.rs	1133	arith	line >= self.cfg.own_lo && (line - self.cfg.own_lo) % self.cfg.own_stride.max(1)	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1133:lit:1->0@86	crates/amba/src/ace_pin.rs	1133	lit	line >= self.cfg.own_lo && (line - self.cfg.own_lo) % self.cfg.own_stride.max(1)	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1165:lit:1->0@132	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1165:lit:1->0@66	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1165:lit:1->2@132	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1165:lit:1->2@66	crates/amba/src/ace_pin.rs	1165	lit	if (!op.write && prev.arvalid && prev.arbar & 1 == 0 && s.arready) || (op.write 	SURVIVED	
+crates/amba/src/ace_pin.rs:1167:delete:delete	crates/amba/src/ace_pin.rs	1167	delete	op.beat = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1171:logic:&&->||@35	crates/amba/src/ace_pin.rs	1171	logic	if prev.wvalid && s.wready {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1183:logic:||->&&@35	crates/amba/src/ace_pin.rs	1183	logic	if s.rlast || op.beat == BEATS {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1185:delete:delete	crates/amba/src/ace_pin.rs	1185	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:1193:delete:delete	crates/amba/src/ace_pin.rs	1193	delete	self.op = None;	SURVIVED	
+crates/amba/src/ace_pin.rs:1205:lit:0->1@56	crates/amba/src/ace_pin.rs	1205	lit	if self.bar.is_none() && self.cfg.barrier_pct > 0 && self.ops_done < self.cfg.n_	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1216:cmp:>->>=@75	crates/amba/src/ace_pin.rs	1216	cmp	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1216:lit:2->1@33	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1216:lit:2->3@33	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1216:lit:20->19@78	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1216:lit:20->21@78	crates/amba/src/ace_pin.rs	1216	lit	if self.cfg.bar_fault == 2 && !self.bar_fault_done && self.ops_done > 20 && self	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1218:bool:true->false@34	crates/amba/src/ace_pin.rs	1218	bool	self.bar_fault_done = true;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1218:delete:delete	crates/amba/src/ace_pin.rs	1218	delete	self.bar_fault_done = true;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1219:delete:delete	crates/amba/src/ace_pin.rs	1219	delete	id = self.op.as_ref().unwrap().id;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1221:cmp:>->>=@75	crates/amba/src/ace_pin.rs	1221	cmp	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1221:lit:1->2@33	crates/amba/src/ace_pin.rs	1221	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1221:lit:20->19@78	crates/amba/src/ace_pin.rs	1221	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1221:lit:20->21@78	crates/amba/src/ace_pin.rs	1221	lit	if self.cfg.bar_fault == 1 && !self.bar_fault_done && self.ops_done > 20 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1222:bool:true->false@34	crates/amba/src/ace_pin.rs	1222	bool	self.bar_fault_done = true;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1222:delete:delete	crates/amba/src/ace_pin.rs	1222	delete	self.bar_fault_done = true;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1223:delete:delete	crates/amba/src/ace_pin.rs	1223	delete	dom_aw = 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1223:lit:1->0@21	crates/amba/src/ace_pin.rs	1223	lit	dom_aw = 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1223:lit:1->2@21	crates/amba/src/ace_pin.rs	1223	lit	dom_aw = 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1243:delete:delete	crates/amba/src/ace_pin.rs	1243	delete	m.arsnoop = sn;	SURVIVED	
+crates/amba/src/ace_pin.rs:1272:delete:delete	crates/amba/src/ace_pin.rs	1272	delete	m.araddr = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1273:delete:delete	crates/amba/src/ace_pin.rs	1273	delete	m.arlen = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1278:delete:delete	crates/amba/src/ace_pin.rs	1278	delete	m.arsnoop = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1284:delete:delete	crates/amba/src/ace_pin.rs	1284	delete	m.awaddr = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1285:delete:delete	crates/amba/src/ace_pin.rs	1285	delete	m.awlen = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1290:delete:delete	crates/amba/src/ace_pin.rs	1290	delete	m.awsnoop = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1301:lit:0->1@60	crates/amba/src/ace_pin.rs	1301	lit	self.next_id = (id + 1) & if self.cfg.barrier_pct > 0 { 0x7F } else { 0xFF };	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1302:lit:0->1@32	crates/amba/src/ace_pin.rs	1302	lit	let mine: Vec<usize> = (0..self.cfg.n_lines).filter(|&l| self.owns(l)).collect()	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1315:lit:0->1@141	crates/amba/src/ace_pin.rs	1315	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1315:lit:0->1@165	crates/amba/src/ace_pin.rs	1315	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1315:lit:0->1@70	crates/amba/src/ace_pin.rs	1315	lit	let mut op = LOp { write, kind, line, id, ph: Ph::Addr, beat: 0, data: [0; LINE_	SURVIVED	
+crates/amba/src/ace_pin.rs:1326:delete:delete	crates/amba/src/ace_pin.rs	1326	delete	ex[i] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1329:lit:0->1@44	crates/amba/src/ace_pin.rs	1329	lit	if op.strb.iter().all(|s| *s == 0) {	SURVIVED	
+crates/amba/src/ace_pin.rs:1330:delete:delete	crates/amba/src/ace_pin.rs	1330	delete	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1330:lit:1->0@29	crates/amba/src/ace_pin.rs	1330	lit	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1330:lit:1->2@29	crates/amba/src/ace_pin.rs	1330	lit	op.strb[0] = 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1331:delete:delete	crates/amba/src/ace_pin.rs	1331	delete	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1331:lit:0x5a->89@29	crates/amba/src/ace_pin.rs	1331	lit	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1331:lit:0x5a->91@29	crates/amba/src/ace_pin.rs	1331	lit	op.data[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1332:delete:delete	crates/amba/src/ace_pin.rs	1332	delete	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1332:lit:0x5a->89@23	crates/amba/src/ace_pin.rs	1332	lit	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1332:lit:0x5a->91@23	crates/amba/src/ace_pin.rs	1332	lit	e[0] = 0x5a;	SURVIVED	
+crates/amba/src/ace_pin.rs:1333:delete:delete	crates/amba/src/ace_pin.rs	1333	delete	ex[0] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1333:lit:0->1@24	crates/amba/src/ace_pin.rs	1333	lit	ex[0] = 0;	SURVIVED	
+crates/amba/src/ace_pin.rs:1351:delete:delete	crates/amba/src/ace_pin.rs	1351	delete	self.checked += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1351:lit:1->0@28	crates/amba/src/ace_pin.rs	1351	lit	self.checked += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1351:lit:1->2@28	crates/amba/src/ace_pin.rs	1351	lit	self.checked += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1356:delete:delete	crates/amba/src/ace_pin.rs	1356	delete	self.errors.push(msg.clone());	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1488:lit:0->1@22	crates/amba/src/ace_pin.rs	1488	lit	next_job: 0,	SURVIVED	
+crates/amba/src/ace_pin.rs:1493:lit:0->1@20	crates/amba/src/ace_pin.rs	1493	lit	snoops: 0,	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1536:cmp:<-><=@20	crates/amba/src/ace_pin.rs	1536	cmp	if b < BEATS {	SURVIVED	
+crates/amba/src/ace_pin.rs:1555:lit:1->2@29	crates/amba/src/ace_pin.rs	1555	lit	self.next_job += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1561:delete:delete	crates/amba/src/ace_pin.rs	1561	delete	j.port = origin;	SURVIVED	
+crates/amba/src/ace_pin.rs:1567:lit:0->1@34	crates/amba/src/ace_pin.rs	1567	lit	if let Some(w) = (0..n).find(|&t| t != origin && self.cfg.classes[t] == Class::A	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1570:delete:delete	crates/amba/src/ace_pin.rs	1570	delete	j.port = w;	SURVIVED	
+crates/amba/src/ace_pin.rs:1576:arith:+->-@29	crates/amba/src/ace_pin.rs	1576	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1576:delete:delete	crates/amba/src/ace_pin.rs	1576	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1576:lit:1->0@32	crates/amba/src/ace_pin.rs	1576	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1577:bool:false->true@23	crates/amba/src/ace_pin.rs	1577	bool	j.locked = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1577:delete:delete	crates/amba/src/ace_pin.rs	1577	delete	j.locked = false;	SURVIVED	
+crates/amba/src/ace_pin.rs:1592:lit:0->1@60	crates/amba/src/ace_pin.rs	1592	lit	let line = if barrier || kind == Kind::DvmMessage { 0 } else { addr_line(addr) }	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1594:lit:1->2@25	crates/amba/src/ace_pin.rs	1594	lit	self.next_job += 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1617:lit:0->1@21	crates/amba/src/ace_pin.rs	1617	lit	n_beats: 0,	SURVIVED	
+crates/amba/src/ace_pin.rs:1654:cmp:!=->==@57	crates/amba/src/ace_pin.rs	1654	cmp	self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet);	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1654:delete:delete	crates/amba/src/ace_pin.rs	1654	delete	self.pos_reg[p] = self.cfg.fault != Some(PinFault::ExclNoSet);	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1675:delete:delete	crates/amba/src/ace_pin.rs	1675	delete	job.stage = Stage::Respond;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1722:logic:&&->||@35	crates/amba/src/ace_pin.rs	1722	logic	if prev[t].acvalid && m[t].acready {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1738:cmp:>->>=@102	crates/amba/src/ace_pin.rs	1738	cmp	if self.jobs[&id].dvm && !self.jobs[&id].synthetic && self.jobs[&id].targets.len	SURVIVED	
+crates/amba/src/ace_pin.rs:1738:lit:1->0@105	crates/amba/src/ace_pin.rs	1738	lit	if self.jobs[&id].dvm && !self.jobs[&id].synthetic && self.jobs[&id].targets.len	SURVIVED	
+crates/amba/src/ace_pin.rs:1741:lit:1->0@62	crates/amba/src/ace_pin.rs	1741	lit	j.ti = j.targets.len().saturating_sub(1);	SURVIVED	
+crates/amba/src/ace_pin.rs:1743:delete:delete	crates/amba/src/ace_pin.rs	1743	delete	self.snoops += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1743:lit:1->0@35	crates/amba/src/ace_pin.rs	1743	lit	self.snoops += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1743:lit:1->2@35	crates/amba/src/ace_pin.rs	1743	lit	self.snoops += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1750:delete:delete	crates/amba/src/ace_pin.rs	1750	delete	j.snap_x = gold_x;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1751:delete:delete	crates/amba/src/ace_pin.rs	1751	delete	j.retained |= is;	SURVIVED	
+crates/amba/src/ace_pin.rs:1753:delete:delete	crates/amba/src/ace_pin.rs	1753	delete	j.cr_dt = dt;	SURVIVED	
+crates/amba/src/ace_pin.rs:1770:logic:&&->||@35	crates/amba/src/ace_pin.rs	1770	logic	if prev[t].cdready && m[t].cdvalid {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1780:delete:delete	crates/amba/src/ace_pin.rs	1780	delete	j.pd_xd = dx;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1842:delete:delete	crates/amba/src/ace_pin.rs	1842	delete	self.mem_x[line] = bytes_to_line(&self.jobs[&id].wxbuf);	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:1877:arith:+->-@29	crates/amba/src/ace_pin.rs	1877	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1877:delete:delete	crates/amba/src/ace_pin.rs	1877	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1877:lit:1->0@32	crates/amba/src/ace_pin.rs	1877	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1911:bool:true->false@19	crates/amba/src/ace_pin.rs	1911	bool	j.locked = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1911:delete:delete	crates/amba/src/ace_pin.rs	1911	delete	j.locked = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:1916:arith:+->-@25	crates/amba/src/ace_pin.rs	1916	arith	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1916:delete:delete	crates/amba/src/ace_pin.rs	1916	delete	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:1916:lit:1->0@28	crates/amba/src/ace_pin.rs	1916	lit	j.wake = self.cyc + 1;	SURVIVED	
+crates/amba/src/ace_pin.rs:2014:delete:delete	crates/amba/src/ace_pin.rs	2014	delete	self.mem_x[line] = self.jobs[&id].pd_xd;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2030:lit:0->1@95	crates/amba/src/ace_pin.rs	2030	lit	if matches!(kind, ReadOnce | ReadShared | ReadClean | ReadNotSharedDirty) && out	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2037:cmp:==->!=@32	crates/amba/src/ace_pin.rs	2037	cmp	Some(d) if kind == WriteUnique => (line_to_bytes(&d), line_to_bytes(&self.jobs[&	SURVIVED	
+crates/amba/src/ace_pin.rs:2037:invert:arm !(kind == WriteUnique)	crates/amba/src/ace_pin.rs	2037	invert	Some(d) if kind == WriteUnique => (line_to_bytes(&d), line_to_bytes(&self.jobs[&	SURVIVED	
+crates/amba/src/ace_pin.rs:2060:delete:delete	crates/amba/src/ace_pin.rs	2060	delete	out = self.mem[line];	SURVIVED	
+crates/amba/src/ace_pin.rs:2061:delete:delete	crates/amba/src/ace_pin.rs	2061	delete	out_x = self.mem_x[line];	SURVIVED	
+crates/amba/src/ace_pin.rs:2070:lit:0->1@70	crates/amba/src/ace_pin.rs	2070	lit	let n = if kind.single_beat() { 1 } else if kind.is_write() { 0 } else { BEATS }	SURVIVED	
+crates/amba/src/ace_pin.rs:2099:lit:7->6@103	crates/amba/src/ace_pin.rs	2099	lit	if kind == Kind::DvmMessage && !self.jobs[&id].dvm_second && (self.jobs[&id].dvm	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2185:delete:delete	crates/amba/src/ace_pin.rs	2185	delete	c.snoop_filter = true;	SURVIVED	
+crates/amba/src/ace_pin.rs:2232:logic:&&->||@25	crates/amba/src/ace_pin.rs	2232	logic	if m.cdvalid && s.cdready {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2262:delete:delete	crates/amba/src/ace_pin.rs	2262	delete	self.n_unknown += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2262:lit:1->0@26	crates/amba/src/ace_pin.rs	2262	lit	self.n_unknown += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2262:lit:1->2@26	crates/amba/src/ace_pin.rs	2262	lit	self.n_unknown += 1;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2271:arith:+->-@32	crates/amba/src/ace_pin.rs	2271	arith	self.ck.violations.len() + lock(&self.w).errors.len()	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2296:lit:2000->1999@186	crates/amba/src/ace_pin.rs	2296	lit	.map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 +	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2296:lit:2000->2001@186	crates/amba/src/ace_pin.rs	2296	lit	.map(|i| AceMgr::new(PinMgrCfg { idx: i, n_lines, store_lines, seed: seed * 31 +	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2299:lit:0->1@215	crates/amba/src/ace_pin.rs	2299	lit	.map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lin	SURVIVED	
+crates/amba/src/ace_pin.rs:2301:lit:2000->2001@147	crates/amba/src/ace_pin.rs	2301	lit	let ic = AceIc::new(IcCfg { classes: classes.clone(), n_lines, seed: seed * 13 +	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2347:delete:delete	crates/amba/src/ace_pin.rs	2347	delete	l.cfg.bar_fault = fault;	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2374:cmp:<-><=@24	crates/amba/src/ace_pin.rs	2374	cmp	while self.cycle < max && !self.all_done() {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2377:lit:0->1@17	crates/amba/src/ace_pin.rs	2377	lit	for _ in 0..200 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2377:lit:200->199@20	crates/amba/src/ace_pin.rs	2377	lit	for _ in 0..200 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)
+crates/amba/src/ace_pin.rs:2377:lit:200->201@20	crates/amba/src/ace_pin.rs	2377	lit	for _ in 0..200 {	KILLED	ace_cohx_c (quick run of that binary alone, tools/qm.py of the group)

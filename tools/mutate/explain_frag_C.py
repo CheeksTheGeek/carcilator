@@ -116,7 +116,7 @@ e(F, q("out_x = self.mem_x[line];"), "EQUIV",
   "`j.out_x` is read only in the RBeat arm of `drive` (2148): a write job never enters it (see 2060)", r"delete:delete", 2061)
 e(F, q("let n = if kind.single_beat() { 1 } else if kind.is_write() { 0 } else { BEATS };"), "EQUIV",
   "`n_beats` of a write job is never read: it is read in the RBeat arm (1809) and `drive` (2143), and a write job goes to BDrive (2085)", r"lit:0->1@70", 2070)
-e(F, q("bar_fault: 0 }, w.clone()))"), "EQUIV",
+e(F, q(".map(|i| AceLiteMgr::new(LiteCfg { idx: n_cached + i, n_lines, own_lo: store_lines"), "EQUIV",
   "`LiteCfg::bar_fault` is read only in `start_barrier` (1216, 1221), which runs only if `barrier_pct > 0` (1205); `AceBench::new` builds `barrier_pct: 0` and the only function that changes `barrier_pct` of a built bench, `with_barriers`, assigns `bar_fault` together with it (2346-2347); the lite `cfg` is private", r"lit:0->1@215", 2299)
 
 e(F, q("c.snoop_filter = true;"), "EQUIV",

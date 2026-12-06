@@ -11,7 +11,7 @@ use ufs::upiu::Upiu;
 fn reserved(code: u8) -> Vec<u8> {
     // [flags, lun, b4, b5, b6, b7, dev_info, tsf 0..20]
     let mut out = vec![0u8; 27];
-    for field in 0..27 {
+    for (field, slot) in out.iter_mut().enumerate() {
         for bit in 0..8 {
             let mut u = Upiu::new(code, 0, 5);
             match field {
@@ -27,7 +27,7 @@ fn reserved(code: u8) -> Vec<u8> {
             let mut c = LinkChk::new(ChkCfg::default());
             c.upiu(1_000_000, code & 0x20 == 0, &u.to_bytes());
             if c.rules().contains(&Rule::ReservedZero) {
-                out[field] |= 1 << bit;
+                *slot |= 1 << bit;
             }
         }
     }

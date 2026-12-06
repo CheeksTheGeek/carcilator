@@ -9,7 +9,7 @@ use ufs::dev::{DevCfg, WLUN_BOOT, WLUN_DEVICE, WLUN_REPORT, WLUN_RPMB};
 use ufs::drv::{CmdResult, Drv, HostEnv};
 use ufs::scsi::{self, op};
 use ufs::sys::Sys;
-use ufs::upiu::{qf, qop, tmf, Upiu};
+use ufs::upiu::{qf, qop, Upiu};
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -291,7 +291,7 @@ fn transcript(lun: u8, cdb: &[u8], alloc: u32, ua: bool, write: bool) -> Vec<(bo
     let mut tr: Vec<(bool, u64, Vec<u8>)> = Vec::new();
     let mut t = 10_000_000_000u64;
     let mut tag = 1u8;
-    let mut send = |dev: &mut Device, tr: &mut Vec<(bool, u64, Vec<u8>)>, t: &mut u64, u: Upiu, keep: bool| {
+    let send = |dev: &mut Device, tr: &mut Vec<(bool, u64, Vec<u8>)>, t: &mut u64, u: Upiu, keep: bool| {
         let b = u.to_bytes();
         if keep {
             tr.push((true, *t, b.clone()));
@@ -321,12 +321,10 @@ fn transcript(lun: u8, cdb: &[u8], alloc: u32, ua: bool, write: bool) -> Vec<(bo
     let wr = write && (cdb[0] == op::WRITE10 || cdb[0] == op::WRITE16 || cdb[0] == op::WRITE6);
     let cmd = Upiu::command(tag, lun, !wr && alloc > 0, wr, alloc, cdb);
     let got = send(&mut dev, &mut tr, &mut t, cmd.clone(), true);
-    if wr {
-        if let Some(rtt) = got.iter().find(|b| b[0] & 0x3f == 0x31) {
-            let r = Upiu::parse(rtt).unwrap();
-            let d = Upiu::data_out(tag, lun, r.buf_offset(), &vec![0x5a; r.xfer_count() as usize]);
-            let _ = send(&mut dev, &mut tr, &mut t, d, true);
-        }
+    if let (true, Some(rtt)) = (wr, got.iter().find(|b| b[0] & 0x3f == 0x31)) {
+        let r = Upiu::parse(rtt).unwrap();
+        let d = Upiu::data_out(tag, lun, r.buf_offset(), &vec![0x5a; r.xfer_count() as usize]);
+        let _ = send(&mut dev, &mut tr, &mut t, d, true);
     }
     tr
 }

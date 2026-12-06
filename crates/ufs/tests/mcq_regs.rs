@@ -5,7 +5,7 @@
 //! (5.9.4: "Other addresses will remain reserved and will return value DEADBEEFh when read"), MCQConfig (MAC 16:8, ARB 1:0) and the run-time registers (head and
 //! tail doorbells, run time command, status, interrupt status / enable; their addresses are implementation specific: "defined here").
 use ufs::dev::DevCfg;
-use ufs::drv::{Drv, HostEnv};
+use ufs::drv::Drv;
 use ufs::hci::reg;
 use ufs::mcq::{cqdao, cqisao, q, sqdao, sqisao, MCQCFG, QCFG};
 use ufs::sys::Sys;

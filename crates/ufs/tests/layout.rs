@@ -68,7 +68,7 @@ fn reserved_fields_of_nop_data_in_and_ready_to_transfer() {
             let mut u = Upiu::new(code, 0, 5);
             u.tsf[8] = 1 << bit;
             assert_eq!(flagged(v40, false, &u), bit != 0, "{code:02x}: byte 20 bit {bit} in UFS 4.0");
-            assert_eq!(flagged(Rev::V31, false, &u), true, "{code:02x}: byte 20 bit {bit} in UFS 3.1 (bytes 20 - 31 Reserved)");
+            assert!(flagged(Rev::V31, false, &u), "{code:02x}: byte 20 bit {bit} in UFS 3.1 (bytes 20 - 31 Reserved)");
         }
         let mut u = Upiu::new(code, 0, 5);
         u.tsf[11] = 1;

@@ -362,3 +362,24 @@ fn coding_layer_vectors() {
     assert_eq!(ubit_crc(&body), crc);
     assert_ne!(ubit_crc(&body[1..]), crc);
 }
+
+#[test]
+fn a_sub_frame_without_a_preamble_and_a_format_change_in_channel_status_bit_0() {
+    // 9.5.2.2: every sub-frame starts with the preamble B, M or W (a biphase violation of the three patterns); an all-0 cell pattern is none of them
+    let mut c = DmacChecker::new(Rev::V21);
+    let sfs = blocks(&[cs_lpcm2(false), cs_lpcm2(false)]);
+    let mut cl = cells(&sfs, false, None);
+    for k in 5 * 64..5 * 64 + 8 {
+        cl[k] = false;
+    }
+    let end = play(&mut c, &cl, 1_000, |_| T, nominal_fall);
+    flush(&mut c, end + T);
+    assert!(c.rules().contains(&DmacRule::DmPreamble), "{:?}", c.rules());
+    // channel status bit 0 (consumer / professional) is part of the audio format: changing it in a continuous stream is a format change like any other
+    let mut c = DmacChecker::new(Rev::V21);
+    let mut pro = cs_lpcm2(false);
+    pro[0] = true;
+    let end = feed(&mut c, &blocks(&[cs_lpcm2(false), pro]), 1_000, T);
+    flush(&mut c, end);
+    assert!(c.rules().contains(&DmacRule::MuteLead), "{:?}", c.rules());
+}

@@ -822,3 +822,37 @@ fn a_master_that_starts_while_the_slave_still_drives_is_master_quiet() {
     let got = rules(&s.run(CmCfg::default()));
     assert!(got.contains(&EarcRule::MasterQuiet), "{got:?}");
 }
+
+#[test]
+fn slave_packets_that_issue_commands_use_unknown_op_codes_or_come_out_of_phase() {
+    // 9.5.2: only the Master issues <eARC_READ> / <eARC_WRITE> / <eARC_CONT> / <eARC_STOP> / <eARC_RETRY>; the Slave answers with <ACK>, <NACK> or data, in the phase the
+    // Master's packet opened
+    for op in [OP_READ, OP_WRITE, OP_CONT, OP_STOP, OP_RETRY] {
+        let mut s = Sc::new(MS);
+        s.x(Pkt::cmd(OP_READ), Some(Pkt::cmd(op)));
+        assert!(run_default(&mut s).contains(&EarcRule::CmdIssuer), "Slave sends {op:#04x}");
+    }
+    let mut s = Sc::new(MS);
+    s.x(Pkt::cmd(OP_READ), Some(Pkt::cmd(0x77)));
+    assert!(run_default(&mut s).contains(&EarcRule::CmdOpcode));
+    let mut s = Sc::new(MS);
+    s.x(Pkt::cmd(OP_READ), Some(Pkt::data(5)));
+    assert!(run_default(&mut s).contains(&EarcRule::Sequence), "a data byte where the ACK of <eARC_READ> belongs");
+}
+
+#[test]
+fn tx_stat_reserved_bits_and_status_reads_that_are_not_capabilities_reads() {
+    // the reserved bits of ERX_STAT (existing negative) and of EARC_TX_STAT are separate registers
+    let mut s = Sc::new(MS);
+    s.heartbeat(OK_RX, OK_TX | stat::TX_RESERVED);
+    assert!(run_default(&mut s).contains(&EarcRule::StatReserved));
+    // a read of the status registers is not a read of the Capabilities Data Structure: CAP_CHNG_CONF cleared, then only status reads for 3 s -> CdsRead
+    let mut s = Sc::new(MS);
+    s.write(DEV_STATUS, REG_TX_STAT, &[OK_TX | stat::CAP_CHNG_CONF]);
+    s.write(DEV_STATUS, REG_TX_STAT, &[OK_TX]);
+    s.t += S;
+    s.read(DEV_STATUS, REG_RX_STAT, &[OK_RX]);
+    s.t += 2 * S;
+    s.end_probe();
+    assert!(rules(&s.run(CmCfg { tx_reads_cds: true })).contains(&EarcRule::CdsRead));
+}

@@ -870,6 +870,95 @@ fn emp_first_packet_sequence_reserved_bits_and_ds_type_3() {
 }
 
 #[test]
+fn emp_continuation_packets_are_judged_on_their_own() {
+    // Table 8-17 / 10.10.1: a packet that is not the first of a data set needs an open set, the Last flag marks the packet that completes it, and Sync = 1 data sets stay in the
+    // FAPA in every packet (Sync = 0 sets may go anywhere)
+    let p = set_pkts(2, 5, 1, 60, |_| {});
+    assert_eq!(p.len(), 3);
+    let mut c = emp_checker();
+    c.packet(0, blank(), &p[1]);
+    c.end_mtw(1);
+    assert_eq!(c.rules(), vec![EmpRule::Sequence], "a continuation with no first packet");
+    let mut q = p.clone();
+    q[2].hb[1] &= !0x40;
+    let mut c = emp_checker();
+    feed(&mut c, &q);
+    c.end_mtw(1);
+    assert_eq!(c.rules(), vec![EmpRule::LastFlag], "the final packet without Last");
+    let mut c = emp_checker();
+    feed(&mut c, &p);
+    c.end_mtw(1);
+    assert!(c.rules().is_empty(), "a Sync = 0 data set outside the FAPA: {:?}", c.violations);
+    let p = set_pkts(2, 5, 1, 60, |d| d.sync = true);
+    let mut c = emp_checker();
+    c.packet(0, blank(), &p[0]);
+    c.packet(0, Pos { in_active: false, lines_to_next_active: 21 }, &p[1]);
+    c.packet(0, blank(), &p[2]);
+    c.end_mtw(1);
+    assert_eq!(c.rules(), vec![EmpRule::Fapa], "only the continuation is outside the FAPA");
+    // a DS_Type 2 (unique) data set of the shortest length is no minimum length data set violation
+    let mut c = emp_checker();
+    feed(&mut c, &DataSet::new(2, 5, 2, &[]).to_packets());
+    c.end_mtw(1);
+    assert!(!c.rules().contains(&EmpRule::Mlds), "{:?}", c.violations);
+}
+
+#[test]
+fn vtem_fields_with_vrr_off_are_each_a_vtem_disabled_fault() {
+    // 10.10.2.4 Table 10-31: with VRR_EN = 0, M_CONST, Base_Vfront, Base_Refresh_Rate and RB are 0
+    let b = Base::p1080_60();
+    for f in [(|v: &mut Vtem| v.m_const = true) as fn(&mut Vtem), |v| v.base_vfront = 4, |v| v.base_rate = 60, |v| v.rb = true] {
+        let mut v = Vtem::default();
+        f(&mut v);
+        assert_eq!(vrr_frames(&vcaps(), b, 16, &[(v, 1, 0)], |_| {}), vec![VrrRule::VtemDisabled], "{v:?}");
+    }
+}
+
+#[test]
+fn vtem_base_timing_fields_are_each_judged_and_the_rate_is_rounded_to_the_nearest_hz() {
+    let b = Base::p1080_60();
+    let ok = Vtem { vrr_en: true, base_vfront: 4, base_rate: 60, ..Default::default() };
+    assert!(vrr_frames(&vcaps(), b, 0, &[(ok, 1, 0)], |_| {}).is_empty());
+    for bad in [Vtem { base_vfront: 5, ..ok }, Vtem { rb: true, ..ok }, Vtem { base_rate: 61, ..ok }] {
+        assert_eq!(vrr_frames(&vcaps(), b, 0, &[(bad, 1, 0)], |_| {}), vec![VrrRule::VtemAccurate], "{bad:?}");
+    }
+    // 59.500 Hz is 60 and 59.499 Hz is 59: rounding to the nearest Hz, half up
+    for (pclk, hz, other) in [(147_262_500u64, 60u16, 59u16), (147_260_025, 59, 60)] {
+        let bb = Base { pclk_hz: pclk, ..b };
+        assert_eq!(bb.rate_mhz(), if hz == 60 { 59_500 } else { 59_499 });
+        let v = |r: u16| Vtem { base_rate: r, ..ok };
+        assert!(vrr_frames(&vcaps(), bb, 0, &[(v(hz), 1, 0)], |_| {}).is_empty(), "{pclk}");
+        assert_eq!(vrr_frames(&vcaps(), bb, 0, &[(v(other), 1, 0)], |_| {}), vec![VrrRule::VtemAccurate], "{pclk}");
+    }
+}
+
+#[test]
+fn fva_capability_irregular_timing_mmax_for_every_vrrmin_and_negative_mvrr() {
+    let b = Base::p1080_60();
+    // FVA_Factor 2 needs the sink's FVA bit; factor 1 is no FVA
+    let nofva = HfVsdb { fva: false, ..vcaps() };
+    assert_eq!(vrr_frames(&nofva, b, 16, &[(Vtem { fva_m1: 1, ..Default::default() }, 2, 0)], |_| {}), vec![VrrRule::VrrCapability]);
+    assert!(vrr_frames(&nofva, b, 16, &[(Vtem::default(), 1, 0)], |_| {}).is_empty());
+    // a frame whose Vsync / Vback are no common multiple of the base timing has no observed factor: FVA_Factor_M1 = 0 is accurate
+    let mut f = Frame::of(&b, 1, 0);
+    f.vsync += 1;
+    let mut c = VrrChecker::new(Rev::V21, &vcaps(), b);
+    c.frame(0, &VtemSeen::Vtem(Vtem::default()), &f, 16);
+    assert!(c.rules().is_empty(), "{:?}", c.violations);
+    // MMAX is judged for VRRMIN = 1 as for any other non-zero VRRMIN
+    let c1 = HfVsdb { vrrmin: 1, ..vcaps() };
+    let m = mmax(&b, 1, 1);
+    assert!(vrr_frames(&c1, b, 16, &[(on(|_| {}), 1, m)], |_| {}).is_empty());
+    assert_eq!(vrr_frames(&c1, b, 16, &[(on(|_| {}), 1, m + 1)], |_| {}), vec![VrrRule::MvrrMax]);
+    // a negative MVRR needs CNMVRR and an FVA factor above 1 together
+    let cn = HfVsdb { cnmvrr: true, vrrmax: 100, ..vcaps() };
+    assert_eq!(vrr_frames(&cn, b, 16, &[(on(|_| {}), 1, -1)], |_| {}), vec![VrrRule::MvrrNegative], "CNMVRR alone");
+    assert_eq!(vrr_frames(&vcaps(), b, 16, &[(on(|v| v.fva_m1 = 1), 2, -1)], |_| {}), vec![VrrRule::MvrrNegative], "FVA alone");
+    let r = vrr_frames(&cn, b, 16, &[(on(|v| v.fva_m1 = 1), 2, -900)], |_| {});
+    assert!(r.is_empty(), "both: {r:?}");
+}
+
+#[test]
 fn vendor_data_sets_with_oui_0_are_flagged_from_exactly_3_bytes() {
     // 10.10.1.2: Organization_ID 0 data sets start with the OUI; 0 is not an OUI. Exactly 3 bytes (the minimum), 4 bytes and more are judged, 2 bytes are too short for an OUI
     for n in [3usize, 4, 25] {

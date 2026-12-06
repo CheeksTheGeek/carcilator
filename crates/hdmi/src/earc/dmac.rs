@@ -569,6 +569,13 @@ impl DmacChecker {
 
     fn block_done(&mut self) {
         self.blocks += 1;
+        if self.block_cs.len() != FRAMES_PER_BLOCK {
+            // a sub-frame was lost inside the block (no preamble, DmPreamble has been reported, the sub-frame count is out of step): the channel status of this block is incomplete and
+            // is not judged; the block before it is no reference for the next one. (This used to panic in `copy_from_slice`: found by the source mutation of `DmPreamble`.)
+            self.block_cs.clear();
+            self.prev_cs = None;
+            return;
+        }
         let mut cs = [false; FRAMES_PER_BLOCK];
         cs.copy_from_slice(&self.block_cs);
         self.block_cs.clear();

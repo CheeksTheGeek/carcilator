@@ -47,6 +47,9 @@
 // 195 UC-RD7   the module leaves ACTIVE (PM, Retrain, LinkReset) without the stall handshake (+UCIE_PM=1)    196 UC-RD6 pl_stallreq withdrawn before lp_stallack rose (+UCIE_PM=1)
 // 197 UC-PM6   the RDI PM request without the Adapter LSM handshake (+UCIE_PM=1)    198 UC-FD5 the FDI goes to L1 without its stall handshake (+UCIE_PM=1)    199 UC-FD4 the FDI pl_stallreq withdrawn early (+UCIE_PM=1)
 // 200 UC-RC1   the Track pattern is not sent during a Runtime Recalibration iteration (+UCIE_RECAL=1)    201 UC-RC2 the idle Track level does not alternate between iterations (+UCIE_RECAL=1)
+// 202 UC-MG5   no heartbeat: the sideband gateway sends nothing when it has nothing else to send (+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_HB=14)
+// 203 UC-MG6   the sideband gateway keeps sending after a control parity error on a received MPM (+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBMGPAR=1 +UCIE_HB=14)
+// 204 UC-MG7   the sideband gateway keeps sending after its 'Init Done' timeout (+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBFAULT=noidone +UCIE_HB=14)
 // 170 UC-CP1   a new protocol flit in Adapter Compliance Mode        171 UC-CP2 {AdvCap.Adapter} in a compliance mode        172 UC-CP3 the injected Link State request is not the Link Request field
 // 173 UC-CP4   the injected response is not the Link Response field  174 UC-CP4 a response nobody asked for                  175 UC-CP5 a Test flit in PHY only Link Training mode (170 .. 175 need the compliance script of the Rust die: +UCIE_COMP=n)
 // 160 UC-MG2   Init Done before the Capabilities message             161 UC-MG3 an MTP without credits               162 UC-MG4 an MTP on a VC that was not negotiated
@@ -184,13 +187,15 @@ module ucie_die #(
   integer pm_round, pm_quiet, pm_hold, pm_peer_t, pm_retry_t, tot_now;
   reg pm_peer_req, pm_peer_kind8, pm_rsp_sent_sv, pm_rsp_rx_sv, pm_nak_rx, pm_wake_sent, f100, f101, f102, f103, pm_idle;
   // Adapter LSM power management (3.5, 3.6): pm_ph 5 = FDI stall handshake, 6 = {LinkMgmt.Adapter0.Req / Rsp.L1 / L2} negotiation, 7 = PM exit handshake ({Req.Active} / {Rsp.Active}).
+  // Management Port Gateway of the sideband path: Heartbeat (8.2.5.1.3) and 'Init Done' timeout (8.2.4.4) flows
+  reg mg_up_cleared, mg_down0, mg_down_init; integer mg_down_t, mg_last_tx0, mg_last_rx0, mg_init0; reg mpm_cp_bad;
   reg adp_peer, adp_peer_k8, adp_rsp_rx, adp_nak_rx, pm_ad_in, pmx_peer, pmx_rsp_rx, pmx_rsp_sent, pmx_req_sent, f193;
   // stall handshakes (10.3.2): RDI pl_stallreq / lp_stallack (this module is the Physical Layer and the Adapter), FDI pl_stallreq / lp_stallack (this module is the Adapter, the Protocol
   // Layer stub acknowledges one clock later); the exit from ACTIVE (`enter`) is deferred until the RDI handshake has its acknowledgement
   reg rs_req, rs_ack, rs_q, rs_busy; integer rs_ph; reg [7:0] rs_tgt;
   reg fs_req, fs_ack, fs_q, fs_seen;
   // Runtime Recalibration (4.6): the Track pattern while an iteration runs (`trk_pat`), the idle Track level that alternates between iterations, the requester's phase
-  reg trk_pat, trk_idle_hi, rc_start, rc_resp, rc_done; integer rc_ph, rc_t0, rc_n;
+  reg trk_pat, trk_idle_hi, rc_start, rc_resp, rc_done; integer rc_ph, rc_t0, rc_n, rc_cnt;
   // Sequence Number Handshake Phase (UCIe 4.0 3.8, PCIe Base 6.0 4.2.3.4.2.1.2): Explicit Sequence Number Flits and Ack / Nak Flits alternate until 9 Explicit and 3 Ack flits
   // (non-zero numbers, after an Explicit flit was received) went out; 128 flits without leaving the phase would be a timeout to Retrain (this module has no PHYRETRAIN: it stops)
   reg shp_on, shp_last_e, shp_rx_expl, shp_to, f120, f121, f122, f123; integer shp_expl, shp_acks, shp_sent, shp_exits;
@@ -201,7 +206,7 @@ module ucie_die #(
   // Sideband Feature Extensions (4.5.3.3.1.1): +UCIE_SBFE=1 advertises SFES and the MTP bit; SB_MGMT_UP is the negotiation of both directions
   integer SBFE; initial if (!$value$plusargs("UCIE_SBFE=%d", SBFE)) SBFE = 0;
   reg sfes_neg, sbtx_mtp, sbrx_mtp;
-  wire sb_mgmt_up = sfes_neg && sbtx_mtp && sbrx_mtp;
+  wire sb_mgmt_up = sfes_neg && sbtx_mtp && sbrx_mtp && !mg_up_cleared;
   integer SHPMUTE, shp_phase_no, rt_req_t;
   reg f_uie;                    // a received sideband parity error was seen (UIE, UC-SB16)
   initial if (!$value$plusargs("UCIE_SHPMUTE=%d", SHPMUTE)) SHPMUTE = 0;
@@ -727,7 +732,18 @@ module ucie_die #(
   task mg_step(input integer p, input integer now);
     integer vc, rs, ix, n, cnt, ca, cb, found, v2, len, k, fx, ox; reg stop, odr;
     begin
-      if (mg_started[p]) begin
+      if (p == 0 && mg_started[0]) begin
+        // 8.2.4.4: no Init Done within 16 ms of the start of initialization; 8.2.5.1.3: no message for 8 ms once the path is initialized; 16 ms later mp_mgmt_up falls
+        if (mg_init0 == 0) mg_init0 = now + 1;
+        if (!mg_down0) begin
+          if (!mg_idone_rx[0] && (now - mg_init0) >= 16 * MS) begin mg_down0 = 1; mg_down_t = now; mg_down_init = 1; mg_on[0] = 0; end
+          else if (mg_idone_rx[0] && mg_idone_sent[0] && (now - mg_last_rx0) >= 8 * MS) begin mg_down0 = 1; mg_down_t = now; mg_down_init = 0; mg_on[0] = 0; end
+        end
+        if (mg_down0 && (now - mg_down_t) >= 16 * MS) mg_up_cleared = 1;
+      end
+      if (mg_started[p] && !(p == 0 && mg_down0 && FAULT != 203 && FAULT != 204)) begin
+        // heartbeat: "an MPM transmission of no more than 4 ms apart": a credit return of VC0, response 0, cr_ret 0 when nothing else is scheduled
+        if (p == 0 && mg_idone_sent[0] && mg_on[0] == 0 && FAULT != 202 && (now - mg_last_tx0) >= 3 * MS) begin mg_enq(0, 1, 0, 0, 0, 0); mg_last_tx0 = now; end
         if (!mg_cap_sent[p]) begin
           mg_cap_sent[p] = 1;
           if (FAULT == 160 && !f160 && mg_fpath(p)) begin f160 = 1; mg_enq(p, 2, 0, 0, 0, 0); mg_idone_sent[p] = 1; end
@@ -839,7 +855,7 @@ module ucie_die #(
     begin
       z = 1;
       for (i = 0; i < 16; i = i + 1) if (mg_pend[p * 16 + i] != 0) z = 0;
-      mg_idle = mg_started[p] && mg_idone_sent[p] && mg_idone_rx[p] && mg_mtp_tx[p] >= mg_en[p] * 12 && mg_fn[p] == 0 && z && mg_on[p] == 0;
+      mg_idle = (p == 0 && mg_down0) || (mg_started[p] && mg_idone_sent[p] && mg_idone_rx[p] && mg_mtp_tx[p] >= mg_en[p] * 12 && mg_fn[p] == 0 && z && mg_on[p] == 0);
     end
   endfunction
 
@@ -847,7 +863,7 @@ module ucie_die #(
   task mg_sb_send;
     integer ix, j, len, vc, rs; reg [63:0] h; reg [63:0] x;
     begin
-      ix = mg_oh[0];
+      ix = mg_oh[0]; mg_last_tx0 = t;
       h = (64'd3 << 29) | (64'd7 << 56);
       mg_ta = mg_oa[ix]; mg_tb = mg_ob[ix];
       case (mg_otyp[ix])
@@ -876,6 +892,9 @@ module ucie_die #(
   // sideband: a complete MPM arrived (header h, payload mg_pl[0 .. n-1])
   task mg_sb_rx(input [63:0] h, input integer n);
     begin
+      if (mg_down0 && FAULT != 203 && FAULT != 204) begin end   // "silently discards any MPMs received"
+      else begin
+      mg_last_rx0 = t;
       case (h[21:14])
         8'h01: if (h[4:0] == 5'b10111) mg_rx_cap(0, h[13:11]); else mg_rx_mtp(0, h[24:22], h[25], n, t);
         8'h02: begin
@@ -885,6 +904,24 @@ module ucie_die #(
         8'h03: mg_idone_rx[0] = 1;
         default: mg_rx_bad = mg_rx_bad + 1;
       endcase
+      end
+    end
+  endtask
+
+  // the Data Parity of an MPM with data covers the XOR of its payload words
+  function automatic mpm_dp_bad(input integer n);
+    integer jj; reg [63:0] x;
+    begin
+      x = 64'd0;
+      for (jj = 0; jj < n; jj = jj + 1) x = x ^ mg_pl[jj];
+      mpm_dp_bad = ((^x) != mpm_h[63]);
+    end
+  endfunction
+
+  // a control parity error on a received MPM invokes the Heartbeat timeout flow
+  task mg_cp_err;
+    begin
+      if (!mg_down0) begin mg_down0 = 1; mg_down_t = t; mg_down_init = 0; mg_on[0] = 0; end
     end
   endtask
 
@@ -2009,11 +2046,11 @@ module ucie_die #(
       end
       else if ({code, sub} == 16'hC501 && !has) begin rt_peer = info[2:0]; rt_peer_v = 1; end    // {PHYRETRAIN.retrain start req}
       else if ({code, sub} == 16'hCA01 && !has) begin rt_enc = info[2:0]; rt_resp_rx = 1; end    // {PHYRETRAIN.retrain start resp}
-      else if ({code, sub} == 16'hD500 && !has) begin if (st == S_ACTIVE) begin send(8'hDA, 8'h00, 16'h0, 1'b0, 64'd0); rc_start = 1; end end            // {RECAL.track pattern init req}
+      else if ({code, sub} == 16'hD500 && !has) begin if (st == S_ACTIVE) begin send(8'hDA, 8'h00, 16'h0, 1'b0, 64'd0); rc_start = 1; rc_cnt = txq_n + ((tx_act && tx_ui < 64) ? 1 : 0); end end            // {RECAL.track pattern init req}
       else if ({code, sub} == 16'hD501 && !has) begin                                                                                                  // {RECAL.track pattern done req}
         if (st == S_ACTIVE) begin
           send(8'hDA, 8'h01, 16'h0, 1'b0, 64'd0);
-          if (trk_pat && FAULT != 201) trk_idle_hi = ~trk_idle_hi;
+          if (FAULT != 201) trk_idle_hi = ~trk_idle_hi;
           trk_pat = 0; rc_start = 0;
         end
       end
@@ -2127,8 +2164,9 @@ module ucie_die #(
       s_live = 0; rep_first = 0; need_pds = 0; f80 = 0; f81 = 0; f82 = 0; f83 = 0; f84 = 0; f85 = 0; f87 = 0; f88 = 0;
       pm_ph = 0; pm_kind = 4; pm_round = 0; pm_quiet = 0; pm_hold = 0; pm_peer_t = 0; pm_retry_t = 0; tot_now = TOTAL; pm_peer_req = 0; pm_peer_kind8 = 0; pm_rsp_sent_sv = 0; pm_rsp_rx_sv = 0; pm_nak_rx = 0; pm_wake_sent = 0; f100 = 0; f101 = 0; f102 = 0; f103 = 0;
       adp_peer = 0; adp_peer_k8 = 0; adp_rsp_rx = 0; adp_nak_rx = 0; pm_ad_in = 0; pmx_peer = 0; pmx_rsp_rx = 0; pmx_rsp_sent = 0; pmx_req_sent = 0; f193 = 0;
+      mg_up_cleared = 0; mg_down0 = 0; mg_down_init = 0; mg_down_t = 0; mg_last_tx0 = 0; mg_last_rx0 = 0; mg_init0 = 0; mpm_cp_bad = 0;
       rs_req = 0; rs_ack = 0; rs_q = 0; rs_busy = 0; rs_ph = 0; rs_tgt = 0; fs_req = 0; fs_ack = 0; fs_q = 0; fs_seen = 0;
-      trk_pat = 0; trk_idle_hi = 0; rc_start = 0; rc_resp = 0; rc_done = 0; rc_ph = 0; rc_t0 = 0; rc_n = 0;
+      trk_pat = 0; trk_idle_hi = 0; rc_start = 0; rc_resp = 0; rc_done = 0; rc_ph = 0; rc_t0 = 0; rc_n = 0; rc_cnt = 0;
       tx_func = {N{1'b1}}; rx_func = {N{1'b1}}; fphys = {N{1'b1}}; my_code = 3'd3; rx_code = 3'd3; prev_pair = {3'd3, 3'd3}; deg_mine_done = 0; deg_peer_seen = 0; deg_pc = 0;
       nf = N; nr = N; oe_s = 0; f140 = 0;
       cxl_on = (CXL != 0); kio = 1; kcm = 0; karb = 0; peer_cxl_adv_v = 0; peer_cxl_fin_v = 0; peer_cxl_adv = 0; peer_cxl_fin = 0; cxl_adv_sent_sv = 0; cxl_fin_done = 0;
@@ -2258,9 +2296,16 @@ module ucie_die #(
             pat_rx = 0;
             if (mpm_n > 0) begin
               mg_pl[mpm_got] = w; mpm_got = mpm_got + 1;
-              if (mpm_got == mpm_n) begin mg_sb_rx(mpm_h, mpm_n); mpm_n = 0; end
-            end else if (!hdr_pend && w[4:0] == 5'b10111) begin mg_sb_rx(w, 0); end
-            else if (!hdr_pend && w[4:0] == 5'b11000) begin mpm_h = w; mpm_n = w[13:6] + 1; mpm_got = 0; end
+              if (mpm_got == mpm_n) begin
+                if (mpm_cp_bad) mg_cp_err();
+                else if (mpm_dp_bad(mpm_n)) begin f_uie = 1; to_trainerror(); end
+                else mg_sb_rx(mpm_h, mpm_n);
+                mpm_n = 0;
+              end
+            end else if (!hdr_pend && w[4:0] == 5'b10111) begin
+              if ((^{w[61:0]}) != w[62]) mg_cp_err(); else mg_sb_rx(w, 0);
+            end
+            else if (!hdr_pend && w[4:0] == 5'b11000) begin mpm_h = w; mpm_n = w[13:6] + 1; mpm_got = 0; mpm_cp_bad = ((^{w[61:0]}) != w[62]); end
             else if (hdr_pend && (t - hdr_t) < 4000) begin
               hdr_pend = 0;
               hh = hdr_w;
@@ -2683,6 +2728,8 @@ module ucie_die #(
         tx_tk = tx_tk + 1;
         if (tx_tk == 10) begin
           tx_tk = 0; tx_ui = tx_ui + 1;
+          // the Track pattern starts once the response word is out (4.6 step 2): the last UI of the word is through
+          if (tx_ui == 64 && rc_start) begin rc_cnt = rc_cnt - 1; if (rc_cnt <= 0) begin rc_start = 0; trk_pat = (FAULT != 200); end end
           if (tx_ui == 64 + tx_gap) begin
             if (txq_n > 0) begin
               tx_cur = txw[0]; tx_gap = txg[0]; tx_fl = txf[0];
@@ -2694,8 +2741,6 @@ module ucie_die #(
       end
       tx_sb_d = sbd_n; tx_sb_ck = sbck_n;
 
-      // the Track pattern starts once the response word is out (4.6 step 2)
-      if (rc_start && !tx_act && txq_n == 0) begin rc_start = 0; trk_pat = (FAULT != 200); end
       // ================= mainband transmit =================
       ut = (FAULT == 33) ? 3 : ui_ticks;
       if (ui_tk == 0) tx_ui_step();

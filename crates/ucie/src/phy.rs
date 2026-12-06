@@ -111,6 +111,8 @@ pub struct Stats {
     /// Runtime Recalibration iterations this module answered (as the Track pattern Transmitter) and iterations it requested that completed.
     pub recals_served: u64,
     pub recals_done: u64,
+    /// Management Port Messages received with a wrong Control Parity (they invoke the gateway's Heartbeat timeout flow, 8.2.5.1.3).
+    pub mpm_cp_errors: u64,
 }
 
 /// Retrain encodings (Table 4-11).
@@ -246,12 +248,15 @@ pub struct Phy {
     pub flt_ld_stay: bool,
     /// A defect for the negative tests: a received parity error is dropped without the UIE (UC-SB16).
     pub flt_no_uie: bool,
+    /// The gateway's `mp_mgmt_up` fell (Heartbeat timeout + 16 ms): the PHY clears SB_MGMT_UP (8.2.3.1.2); a Management Port Message with a wrong Control Parity is pending for the gateway.
+    pub sb_mgmt_cleared: bool,
+    mpm_cp_pending: bool,
     /// Runtime Recalibration (4.6): iterations this module requests in ACTIVE (it is the Receiver that wants the Track pattern), the phase (0 idle, 1 {init req} sent, 2 pattern, 3 {done req}
     /// sent) and its tick. Which Receiver asks, and when, is not specified: after `RECAL_START_TICKS` in ACTIVE, the pattern runs `RECAL_CAL_TICKS` (defined here).
     pub recal_plan: u8,
     recal_ph: u8,
     recal_t0: u64,
-    recal_start: bool,
+    recal_start: Option<u64>,
     pm_req_sent: Option<u8>,
     pm_got_rsp: bool,
     pm_peer: Option<(u8, u64)>,
@@ -349,10 +354,12 @@ impl Phy {
             flt_ld_early: false,
             flt_ld_stay: false,
             flt_no_uie: false,
+            sb_mgmt_cleared: false,
+            mpm_cp_pending: false,
             recal_plan: 0,
             recal_ph: 0,
             recal_t0: 0,
-            recal_start: false,
+            recal_start: None,
             pm_req_sent: None,
             pm_got_rsp: false,
             pm_peer: None,
@@ -432,7 +439,7 @@ impl Phy {
         self.mbtx.trk_pat = false;
         self.mbtx.trk_idle_hi = false;
         self.recal_ph = 0;
-        self.recal_start = false;
+        self.recal_start = None;
         self.mbtx.grid = None;
         if s == S_RESET && self.rdi_sts == RDI_LINKERROR {
             self.rdi_sts = RDI_RESET;
@@ -494,7 +501,7 @@ impl Phy {
         if let Some((h, mut v, n)) = self.mpm_rx.take() {
             v.push(w);
             if v.len() == n {
-                self.mpm_in.push_back((h, v));
+                self.mpm_delivered(h, v);
             } else {
                 self.mpm_rx = Some((h, v, n));
             }
@@ -509,7 +516,7 @@ impl Phy {
         }
         match sb::opcode(w) {
             sb::OP_MPM => {
-                self.mpm_in.push_back((w, Vec::new()));
+                self.mpm_delivered(w, Vec::new());
                 return;
             }
             sb::OP_MPM_DATA => {
@@ -522,6 +529,27 @@ impl Phy {
             Some(true) => self.hdr = Some((w, self.t)),
             _ => self.on_packet(w, None),
         }
+    }
+
+    /// A Management Port Message arrived whole: a wrong Control Parity invokes the gateway's Heartbeat timeout flow (8.2.5.1.3) and the message is dropped, a wrong Data Parity is a
+    /// UIE like any sideband parity error (7.1.3.2); else it goes to the gateway.
+    fn mpm_delivered(&mut self, h: u64, v: Vec<u64>) {
+        let d = if v.is_empty() { None } else { Some(v.iter().fold(0, |a, w| a ^ w)) };
+        let f = sb::faults(h, d);
+        if f.contains(&sb::Fault::ControlParity) {
+            self.stats.mpm_cp_errors += 1;
+            self.mpm_cp_pending = true;
+        } else if f.contains(&sb::Fault::DataParity) && !self.flt_no_uie {
+            self.stats.sb_uie += 1;
+            self.trainerror();
+        } else {
+            self.mpm_in.push_back((h, v));
+        }
+    }
+
+    /// A control parity error was seen on a received Management Port Message since the last call.
+    pub fn take_mpm_cp_error(&mut self) -> bool {
+        std::mem::take(&mut self.mpm_cp_pending)
     }
 
     fn on_packet(&mut self, h: u64, d: Option<u64>) {
@@ -702,8 +730,8 @@ impl Phy {
             // Runtime Recalibration (4.6): the Module Partner answers {init req} with {init resp} and starts the Track pattern (the clock runs for it); {done req} stops it
             "RECAL.track pattern init req" if self.st == S_ACTIVE => {
                 self.send("RECAL.track pattern init resp", 0, None);
-                // the Track Transmitter is enabled with the response: the pattern starts once the sideband transmitter is idle again (the response word and its gap are out)
-                self.recal_start = true;
+                // the Track Transmitter is enabled with the response: the pattern starts once the response word is out (its last UI; the gap that follows is not waited for)
+                self.recal_start = Some(self.sbtx.popped() + self.sbtx.backlog() as u64 - u64::from(sb::MIN_GAP_UI));
             }
             "RECAL.track pattern done req" if self.st == S_ACTIVE => {
                 self.send("RECAL.track pattern done resp", 0, None);
@@ -714,7 +742,7 @@ impl Phy {
                     }
                 }
                 self.mbtx.trk_pat = false;
-                self.recal_start = false;
+                self.recal_start = None;
             }
             "RECAL.track pattern init resp" if self.recal_ph == 1 => {
                 self.recal_ph = 2;
@@ -924,7 +952,7 @@ impl Phy {
 
     /// Management Transport on the sideband is negotiated in both directions (SB_MGMT_UP, 4.5.3.3.1.1).
     pub fn sb_mgmt_up(&self) -> bool {
-        self.sfes_neg && self.sb_tx_mtp && self.sb_rx_mtp
+        !self.sb_mgmt_cleared && self.sfes_neg && self.sb_tx_mtp && self.sb_rx_mtp
     }
 
     fn failed_lanes(&self) -> Vec<usize> {
@@ -1468,8 +1496,8 @@ impl Phy {
     }
 
     fn active(&mut self) {
-        if self.recal_start && self.sbtx.is_idle() {
-            self.recal_start = false;
+        if self.recal_start.is_some_and(|m| self.sbtx.popped() >= m) {
+            self.recal_start = None;
             self.mbtx.trk_pat = true;
         }
         self.recal_request();

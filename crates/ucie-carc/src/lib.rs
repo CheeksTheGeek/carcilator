@@ -93,6 +93,11 @@ pub struct UcieEnv {
     selfmbx: bool,
     /// `+UCIE_LD=n`: the run ends only after the Link went down and came back (the Rust Adapter's `ld_done`).
     ld_wait: bool,
+    /// `+UCIE_HB=<ms>`: the run goes on this many ms after its work is done (the Management Transport heartbeats are observed); `+UCIE_SBMGPAR=1`: the Rust die sends one Management Port
+    /// Message with a wrong Control Parity as a line error (the module's gateway must go down).
+    hb_hold: u64,
+    sbmgpar: bool,
+    sbmgpar_sent: bool,
     /// `+UCIE_RECAL=n`: 1 the Rust die requests two Runtime Recalibration iterations, 2 the module does, 3 both; the run ends after them.
     recal: u8,
     last_ifc: u32,
@@ -269,10 +274,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.mg_hb, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls
                 )
             }
         };
@@ -407,6 +412,9 @@ impl Foreign for UcieEnv {
             sv_mg: 0,
             selfmbx: init.plusarg("UCIE_SELFMBX=").is_some_and(|v| v != "0"),
             ld_wait: init.plusarg("UCIE_LD=").is_some_and(|v| v != "0"),
+            hb_hold: init.plusarg("UCIE_HB=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * ms,
+            sbmgpar: init.plusarg("UCIE_SBMGPAR=").is_some_and(|v| v != "0"),
+            sbmgpar_sent: false,
             recal: init.plusarg("UCIE_RECAL=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
             last_ifc: 0,
             link: if init.param_int("SELF").unwrap_or(0) != 0 {
@@ -440,6 +448,9 @@ impl Foreign for UcieEnv {
                         "badvc" => Some(MpgFlt::BadVc),
                         "reserved" => Some(MpgFlt::Reserved),
                         "infinite" => Some(MpgFlt::InfiniteLate),
+                        "nohb" => Some(MpgFlt::NoHeartbeat),
+                        "keep" => Some(MpgFlt::KeepSending),
+                        "noidone" => Some(MpgFlt::NoInitDone),
                         _ => None,
                     })
                 };
@@ -488,6 +499,13 @@ impl Foreign for UcieEnv {
                 }
                 if let Some(v) = init.plusarg("UCIE_SBMGMT=").and_then(|v| v.parse::<u8>().ok()) {
                     a = a.with_sb_mgmt(MpgCfg::new(v.clamp(1, 8)));
+                    // `+UCIE_SBFAULT=noidone|nohb|keep`: the Rust die's gateway never sends Init Done / sends no heartbeat / keeps sending after its timeout
+                    a.flt_mpg_sb = init.plusarg("UCIE_SBFAULT=").and_then(|v| match v {
+                        "noidone" => Some(MpgFlt::NoInitDone),
+                        "nohb" => Some(MpgFlt::NoHeartbeat),
+                        "keep" => Some(MpgFlt::KeepSending),
+                        _ => None,
+                    });
                 }
                 // `+UCIE_MBX=1`: the Rust die drives the module's Sideband Mailbox (five transactions on the Rust die's own registers)
                 if init.plusarg("UCIE_MBX=").is_some_and(|v| v != "0") {
@@ -691,11 +709,18 @@ impl Foreign for UcieEnv {
             // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
             let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 15 && (self.sv_reg >> 8) == 0;
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
-            let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| u64::from(m.enabled.unwrap_or(0)) * 12);
+            let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| if m.down.is_some() || m.flt_is_noinit() { 0 } else { u64::from(m.enabled.unwrap_or(0)) * 12 });
             let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
             if ad.done() && ad.comp_done() && (!self.ld_wait || ad.ld_done) && self.recal_done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
-                if self.t - t0 >= 3000 {
+                if self.sbmgpar && !self.sbmgpar_sent && self.t - t0 >= 100 {
+                    // a Management Port Message whose Control Parity is wrong on the line: the module's gateway invokes the Heartbeat timeout flow
+                    self.sbmgpar_sent = true;
+                    let (h, _) = ucie::mpg::sb_encode(&ucie::mpg::Mpm::Credit { rxq: 0, a: None, b: None });
+                    self.phy.push_sideband_mpm(ucie::sb::seal(h, None) ^ (1 << 62), &[]);
+                    self.chk.declare_line_error(0);
+                }
+                if self.t - t0 >= 3000 + self.hb_hold {
                     let rr = &ad.reg_results;
                     let want = ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops());
                     let reg_ok = (rr.len() == want.len() || ((ad.mbx_script_on() || ad.comp_script_on()) && rr.len() > want.len())) && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));

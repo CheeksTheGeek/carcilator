@@ -221,6 +221,58 @@ fn s(req: u8, sts: u8) -> Sample {
     Sample { req, sts, ..Sample::default() }
 }
 
+/// The sideband Management Port Gateway timing rules on injected messages; both modules sit in L1 (tri-stated mainband, the sideband stays up, 4.5.3.9) so no state rule interferes.
+fn mg_timing_case(r: Rule) -> Vec<&'static str> {
+    use ucie::mpg::{Mpm, Ret};
+    let g = Geometry::STD16;
+    let idle = Dir::reset(g);
+    let mut c = Checker::new(g, MS);
+    c.sb_mgmt = true;
+    c.assume_state(0, S_L1);
+    c.assume_state(1, S_L1);
+    let rets = Mpm::Credit { rxq: 0, a: Some(Ret { vc: 0, resp: false, cr: 12 }), b: Some(Ret { vc: 0, resp: true, cr: 12 }) };
+    let run = |c: &mut Checker, n: u64| {
+        for _ in 0..n {
+            c.tick(&idle, &idle, S_L1, S_L1);
+        }
+    };
+    for i in 0..2 {
+        c.inject_mpm(i, &Mpm::Cap { num_vc: 0, port_id: 1 });
+    }
+    match r {
+        Rule::MpgHeartbeat => {
+            for i in 0..2 {
+                c.inject_mpm(i, &rets);
+                c.inject_mpm(i, &Mpm::InitDone { rxq: 0 });
+            }
+            run(&mut c, 4 * MS + 2);
+        }
+        Rule::MpgDown => {
+            for i in 0..2 {
+                c.inject_mpm(i, &rets);
+                c.inject_mpm(i, &Mpm::InitDone { rxq: 0 });
+            }
+            c.declare_line_error(1);
+            c.inject_mpm_cp_error(1);
+            run(&mut c, 3500);
+            c.inject_mpm(0, &Mpm::Credit { rxq: 0, a: None, b: None });
+        }
+        _ => {
+            c.inject_mpm(0, &rets);
+            c.inject_mpm(0, &Mpm::InitDone { rxq: 0 });
+            c.inject_mpm(1, &rets);
+            // module 0 keeps its heartbeat while it waits for the partner's Init Done (it is not down before the 16 ms are over)
+            for _ in 0..5 {
+                run(&mut c, 3 * MS);
+                c.inject_mpm(0, &Mpm::Credit { rxq: 0, a: None, b: None });
+            }
+            run(&mut c, MS + 4000);
+            c.inject_mpm(0, &Mpm::Credit { rxq: 0, a: None, b: None });
+        }
+    }
+    c.rule_ids()
+}
+
 fn case(r: Rule) -> Vec<&'static str> {
     match r {
         Rule::SbWordLen => {
@@ -503,6 +555,7 @@ fn case(r: Rule) -> Vec<&'static str> {
             },
             false,
         ),
+        Rule::MpgHeartbeat | Rule::MpgDown | Rule::MpgInitTimeout => mg_timing_case(r),
         Rule::PmAdapter => {
             // the RDI PM request without the Adapter LSM handshake
             let mut c = Checker::new(Geometry::STD16, MS);

@@ -122,6 +122,20 @@ struct Win {
     bad_iter: bool,
 }
 
+/// Management Port Gateway timing of the sideband path (UC-MG5 .. MG7), per module: the tick of its Capabilities message and of its Init Done, of its last message, and the tick at which
+/// the module's own gateway went down (Heartbeat or 'Init Done' timeout, or a control parity error received) with the cause (true: 'Init Done' timeout).
+#[derive(Clone, Copy, Debug, Default)]
+struct MgTime {
+    cap_t: Option<u64>,
+    idone_t: Option<u64>,
+    last_tx: Option<u64>,
+    down: Option<(u64, bool)>,
+    hb_flag: bool,
+}
+
+/// Ticks after the tick a gateway went down in which a message it handed to the sideband transmitter earlier may still appear (defined here: two serial words with their gaps).
+const MG_FLIGHT_TICKS: u64 = 3000;
+
 /// What the checker keeps per module (per transmit direction).
 struct Side {
     // sideband framing
@@ -380,6 +394,10 @@ pub struct Checker {
     t: u64,
     /// Declared line errors (`declare_line_error`).
     line_err: [bool; 2],
+    /// Management Port Gateway timing of the sideband path.
+    mgt: [MgTime; 2],
+    /// Heartbeat messages seen (credit returns without credits).
+    pub mg_hb: u64,
     s: [Side; 2],
     pub v: Vec<V>,
     neg_rate: u8,
@@ -460,9 +478,9 @@ fn is_training_clock_state(s: u8) -> bool {
     (S_MBINIT_REPAIRVAL..=S_MBTRAIN_REPAIR).contains(&s) && s != S_MBINIT_REPAIRCLK && !(0x26..0x30).contains(&s) || s == S_LINKINIT || s == S_PHYRETRAIN
 }
 
-/// Ticks between the decode of {RECAL.track pattern init resp} and the first tick the Track pattern is judged (defined here: the Transmitter starts the pattern when its sideband
-/// transmitter is idle again, one 32 UI gap (320 ticks) after the response word, plus a margin of 16 ticks).
-const RC_GRACE_TICKS: u64 = 336;
+/// Ticks between the decode of {RECAL.track pattern init resp} and the first tick the Track pattern is judged (defined here: the Transmitter starts the pattern when the response word
+/// is out, 5 ticks after the checker decodes it at the last falling clock edge, plus a margin).
+const RC_GRACE_TICKS: u64 = 16;
 
 fn track_low_state(s: u8) -> bool {
     (S_MBINIT_REVERSALMB..=S_MBTRAIN_REPAIR).contains(&s) && !(0x26..0x30).contains(&s) || matches!(s, S_LINKINIT | S_ACTIVE | S_PHYRETRAIN)
@@ -470,7 +488,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, line_err: [false; 2], s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, recals: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, line_err: [false; 2], mgt: [MgTime::default(); 2], mg_hb: 0, s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, recals: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -622,6 +640,7 @@ impl Checker {
                 }
                 self.mg[0].reset();
                 self.mg[1].reset();
+                self.mgt = [MgTime::default(); 2];
             }
             if st == S_ACTIVE {
                 // every ACTIVE entry is an FDI Active entry: the Sequence Number Handshake Phase starts
@@ -715,6 +734,31 @@ impl Checker {
                 } else if t - t0 > limu("ld_ms", 8) * ms {
                     self.s[i].ld_down_t = None;
                     self.report(Rule::LdDown, format!("module {i}: the RDI LinkReset / Disabled handshake is through {} ticks ago and the Link is still in {}", t - t0, state_name(st)));
+                }
+            }
+            // Management Port Gateway timing of the sideband path (8.2.4.4, 8.2.5.1.3)
+            {
+                let j = 1 - i;
+                let (m, o) = (self.mgt[i], self.mgt[j]);
+                if m.down.is_none() {
+                    if let (Some(c), None) = (m.cap_t, o.idone_t)
+                        && t > c + limu("mg_init_ms", 16) * ms
+                    {
+                        self.mgt[i].down = Some((c + limu("mg_init_ms", 16) * ms, true));
+                    } else if let (Some(_), Some(b)) = (m.idone_t, o.idone_t) {
+                        let last = o.last_tx.unwrap_or(0).max(b);
+                        if t > last + limu("mg_rx_ms", 8) * ms {
+                            self.mgt[i].down = Some((last + limu("mg_rx_ms", 8) * ms, false));
+                        }
+                    }
+                }
+                if let (Some(_), Some(last)) = (m.idone_t, m.last_tx)
+                    && m.down.is_none()
+                    && !m.hb_flag
+                    && t > last + limu("mg_hb_ms", 4) * ms
+                {
+                    self.mgt[i].hb_flag = true;
+                    self.report(Rule::MpgHeartbeat, format!("module {i}: no Management Port Message for {} ticks after its Init Done", t - last));
                 }
             }
             if let Some(t0) = self.s[i].uie_t {
@@ -1112,6 +1156,49 @@ impl Checker {
         self.line_err[i] = true;
     }
 
+    /// The timing rules of the sideband Management Port Gateway for a message of module `i` (UC-MG6, UC-MG7) and the bookkeeping of the others.
+    fn mg_time_tx(&mut self, i: usize, m: &Mpm) -> Vec<Finding> {
+        let t = self.t;
+        let mut out = Vec::new();
+        if let Some((td, init)) = self.mgt[i].down
+            && t > td + MG_FLIGHT_TICKS
+        {
+            let (r, why) = if init { (Rule::MpgInitTimeout, "'Init Done' timeout") } else { (Rule::MpgDown, "Heartbeat timeout") };
+            out.push((r, format!("module {i}: a Management Port Message {} ticks after its {why}", t - td)));
+        }
+        if matches!(m, Mpm::Credit { a: None, b: None, .. }) {
+            self.mg_hb += 1;
+        }
+        let s = &mut self.mgt[i];
+        match m {
+            Mpm::Cap { .. } => {
+                s.cap_t.get_or_insert(t);
+            }
+            Mpm::InitDone { .. } => {
+                s.idone_t.get_or_insert(t);
+            }
+            _ => {}
+        }
+        s.last_tx = Some(t);
+        s.hb_flag = false;
+        out
+    }
+
+    /// Test hook: module `i` sent the Management Port Message `m` on the sideband (encoded and sealed like a gateway would).
+    pub fn inject_mpm(&mut self, i: usize, m: &Mpm) {
+        let (h, pl) = mpg::sb_encode(m);
+        let d = if pl.is_empty() { None } else { Some(pl.iter().fold(0, |a, w| a ^ w)) };
+        let h = sb::seal(h, d);
+        self.mpm_packet(i, h, &pl);
+    }
+
+    /// Test hook: module `i` sent a Management Port Message without credits whose Control Parity is wrong (the gateway of the receiver invokes the Heartbeat timeout flow).
+    pub fn inject_mpm_cp_error(&mut self, i: usize) {
+        let (h, pl) = mpg::sb_encode(&Mpm::Credit { rxq: 0, a: None, b: None });
+        let h = sb::seal(h, None) ^ (1 << 62);
+        self.mpm_packet(i, h, &pl);
+    }
+
     /// A Management Port Message of module `i` on the sideband (header and payload QWORDs): the packet format (Parity, Ids, reserved bits), UC-MT1 when the path was not negotiated, else
     /// UC-MG1 for the message format and the Management Transport rules of `MgPath`.
     fn mpm_packet(&mut self, i: usize, h: u64, payload: &[u64]) {
@@ -1123,6 +1210,16 @@ impl Checker {
         let dp_only: Vec<sb::Fault> = fl.iter().copied().filter(|f| *f == sb::Fault::DataParity).collect();
         if self.parity_error(i, &dp_only) {
             return;
+        }
+        if fl.contains(&sb::Fault::ControlParity) {
+            // the receiver's gateway invokes the Heartbeat timeout flow
+            let j = 1 - i;
+            if self.mgt[j].down.is_none() {
+                self.mgt[j].down = Some((self.t, false));
+            }
+            if std::mem::take(&mut self.line_err[i]) {
+                return;
+            }
         }
         for f in fl {
             let (r, m) = match f {
@@ -1139,7 +1236,11 @@ impl Checker {
             return;
         }
         let found: Vec<Finding> = match mpg::sb_decode(h, payload) {
-            Ok(m) => self.mg[0].mpm(i, &m),
+            Ok(m) => {
+                let mut v = self.mg[0].mpm(i, &m);
+                v.extend(self.mg_time_tx(i, &m));
+                v
+            }
             Err(b) => vec![(Rule::MpmFormat, format!("module {i}: Management Port Message {h:016x}: {b:?}"))],
         };
         for (r, m) in found {

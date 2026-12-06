@@ -1111,6 +1111,13 @@ impl Adapter {
             self.mpg_sb = None;
         }
         let Some(m) = self.mpg_sb.as_mut() else { return };
+        // the Heartbeat mechanism runs on the sideband path (8.2.5.1.3)
+        m.hb = true;
+        m.ms = phy.cfg.ms;
+        if phy.take_mpm_cp_error() {
+            m.parity_error(self.tk);
+        }
+        phy.sb_mgmt_cleared = !m.mgmt_up(self.tk);
         if !self.sb_started && phy.rdi_sts == RDI_ACTIVE {
             self.sb_started = true;
             m.flt = self.flt_mpg_sb;

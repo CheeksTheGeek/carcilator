@@ -30,6 +30,10 @@ fn run(plan_a: u8, plan_b: u8, tune: impl FnOnce(&mut Link), ticks: u64) -> Out 
     l.b.rdi_req = RDI_ACTIVE;
     l.a.recal_plan = plan_a;
     l.b.recal_plan = plan_b;
+    if std::env::var_os("RECAL_TRAFFIC").is_some() {
+        l.ada = Some(ucie::d2d::Adapter::new(300));
+        l.adb = Some(ucie::d2d::Adapter::new(300));
+    }
     tune(&mut l);
     let mut chk = Checker::new(l.g, MS);
     let mut toggles = [0u64; 2];
@@ -139,10 +143,10 @@ fn pattern_from(start: u64) -> Vec<&'static str> {
 #[test]
 fn the_pattern_is_judged_from_a_fixed_number_of_ticks_after_the_response() {
     // the decode tick of the response word is calibrated by scanning: the pattern may start up to RC_GRACE_TICKS after it, one tick later is UC-RC1
-    let first_bad = (700..1600).find(|t| pattern_from(*t).contains(&"UC-RC1"));
+    let first_bad = (700..1100).find(|t| pattern_from(*t).contains(&"UC-RC1"));
     let b = first_bad.expect("a pattern that starts late is reported");
     assert!(!pattern_from(b - 1).contains(&"UC-RC1"), "one tick earlier is in time");
-    assert!((1050..=1120).contains(&b), "the boundary is the decode tick of the word plus the grace: {b}");
+    assert!((730..=800).contains(&b), "the boundary is the decode tick of the word plus the grace: {b}");
 }
 
 #[test]

@@ -7,8 +7,8 @@
 Usage: gen_tb.py --shell shell.sv --user model|ref --out tb.sv [--limit-ns N]
 
 The shell's port list is read back from the generated shell. `nvme_user` (the foreign module) is declared here; `nvme_ref` is the
-module of rtl/nvme_ref/nvme_ref.sv with the same ports. Parameters DSTRD (doorbell stride), MQES, MAX_IOQ, MDTS and CQR are the
-model's CAP / Identify values (defined here; the SV reference controller has them fixed).
+module of rtl/nvme_ref/nvme_ref.sv with the same ports. Both get the same parameters (PARAMS, overridden by --msix / --param): DSTRD
+(doorbell stride), MQES, MAX_IOQ, MDTS, CQR (CAP / Identify values), MSIX, NVEC, CMB_KIB, PMR_KIB, CMB_FLAGS (defined here).
 """
 import argparse
 import re
@@ -32,7 +32,8 @@ USER_PORTS = [
     ('input', 'dm_ack', 1), ('input', 'dm_rdata', 128),
     ('output', 'irq', 1), ('input', 'irq_ack', 1),
 ]
-PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1, 'MSIX': 0, 'NVEC': 4, 'CMB_KIB': 0, 'PMR_KIB': 0, 'CMB_FLAGS': 31}
+PARAMS = {'DSTRD': 1, 'MQES': 63, 'MAX_IOQ': 4, 'MDTS': 3, 'CQR': 1, 'MSIX': 0, 'NVEC': 4, 'CMB_KIB': 0, 'PMR_KIB': 0, 'CMB_FLAGS': 31,
+          'PMR_TO': 1, 'PMR_TU': 0, 'PMR_READY_CLKS': 8, 'PMR_EBS_BASE': 4, 'PMR_EBS_UNIT': 1}
 
 
 def decl(d, w, n):
@@ -92,9 +93,9 @@ def main():
     # the user
     pv = dict(PARAMS, MSIX=int(a.msix))
     pv.update({k: int(v, 0) for k, v in (x.split('=') for x in a.param)})
-    ps = ', '.join(f'.{k}({v})' for k, v in pv.items()) if a.user == 'model' else ''
+    ps = ', '.join(f'.{k}({v})' for k, v in pv.items())
     mod = 'nvme_user' if a.user == 'model' else 'nvme_ref'
-    L.append(f'  {mod} {"#(" + ps + ") " if ps else ""}user (.clk(axi_aclk), .rstn(axi_aresetn), .rb_req(rb_req), .rb_we(rb_we), .rb_addr(rb_addr), .rb_wdata(rb_wdata), '
+    L.append(f'  {mod} #({ps}) user (.clk(axi_aclk), .rstn(axi_aresetn), .rb_req(rb_req), .rb_we(rb_we), .rb_addr(rb_addr), .rb_wdata(rb_wdata), '
              '.rb_be(rb_be), .rb_ack(rb_ack), .rb_rdata(rb_rdata), .dm_req(dm_req), .dm_we(dm_we), .dm_addr(dm_addr), .dm_wdata(dm_wdata), .dm_be(dm_be), '
              '.dm_ack(dm_ack), .dm_rdata(dm_rdata), .irq(u_irq), .irq_ack(usr_irq_ack));')
     nirq = d['usr_irq_req'][1]

@@ -1,0 +1,14 @@
+crates/nvme/src/checker/mod.rs:1560:logic:&&->||@1560:32	crates/nvme/src/checker/mod.rs	1560	logic	CompareResult	if !cmd.invalid && !cmd.data.is_empty() {	&&->||@1560:32	KILLED	a_compare_whose_data_was_never_seen_is_not_judged
+crates/nvme/src/checker/ident.rs:359:cmp:>=->>@359:30	crates/nvme/src/checker/ident.rs	359	cmp	VolatileWriteCache	if (fb != 0 || vs >= VS_1_4) && fb != if f { 3 } else { 2 } {	>=->>@359:30	SURVIVED	
+crates/nvme/src/checker/mod.rs:582:lit:8->9@582:58	crates/nvme/src/checker/mod.rs	582	lit	MsixPending	o if self.msix_table && (MSIX_PBA..MSIX_PBA + 8 * (self.vectors as u64).div_ceil	8->9@582:58	SURVIVED	
+crates/nvme/src/checker/mod.rs:758:lit:0xfff->4096@758:52	crates/nvme/src/checker/mod.rs	758	lit	AdminQueueAlign	if w as u64 % page != 0 && (w & 0xfff != 0 || (w as u64) % page != 0) {	0xfff->4096@758:52	SURVIVED	
+crates/nvme/src/checker/mod.rs:582:lit:64->63@582:93	crates/nvme/src/checker/mod.rs	582	lit	MsixPending	o if self.msix_table && (MSIX_PBA..MSIX_PBA + 8 * (self.vectors as u64).div_ceil	64->63@582:93	SURVIVED	
+crates/nvme/src/checker/mod.rs:1658:lit:0xf->14@1658:25	crates/nvme/src/checker/mod.rs	1658	lit	PmrElasticityDefined	if i64::from(v & 0xf) > lim("pmrszu_max", 3) {	0xf->14@1658:25	SURVIVED	
+crates/nvme/src/checker/mod.rs:758:lit:0->1@758:87	crates/nvme/src/checker/mod.rs	758	lit	AdminQueueAlign	if w as u64 % page != 0 && (w & 0xfff != 0 || (w as u64) % page != 0) {	0->1@758:87	SURVIVED	
+crates/nvme/src/checker/mod.rs:758:lit:0xfff->4094@758:52	crates/nvme/src/checker/mod.rs	758	lit	AdminQueueAlign	if w as u64 % page != 0 && (w & 0xfff != 0 || (w as u64) % page != 0) {	0xfff->4094@758:52	SURVIVED	
+crates/nvme/src/checker/mod.rs:731:lit:0->1@731:49	crates/nvme/src/checker/mod.rs	731	lit	CcWhileEnabled	let cap = self.cap.unwrap_or(Cap::decode(0));	0->1@731:49	SURVIVED	
+crates/nvme/src/checker/mod.rs:758:cmp:!=->==@758:58	crates/nvme/src/checker/mod.rs	758	cmp	AdminQueueAlign	if w as u64 % page != 0 && (w & 0xfff != 0 || (w as u64) % page != 0) {	!=->==@758:58	SURVIVED	
+crates/nvme/src/checker/mod.rs:758:logic:&&->||@758:44	crates/nvme/src/checker/mod.rs	758	logic	AdminQueueAlign	if w as u64 % page != 0 && (w & 0xfff != 0 || (w as u64) % page != 0) {	&&->||@758:44	SURVIVED	
+crates/nvme/src/checker/mod.rs:1389:lit:2->3@1389:56	crates/nvme/src/checker/mod.rs	1389	lit	StatusDefined	if !e.status().is_defined() || e.status().sct > 2 {	2->3@1389:56	SURVIVED	
+crates/nvme/src/checker/mod.rs:582:lit:8->7@582:58	crates/nvme/src/checker/mod.rs	582	lit	MsixPending	o if self.msix_table && (MSIX_PBA..MSIX_PBA + 8 * (self.vectors as u64).div_ceil	8->7@582:58	SURVIVED	
+crates/nvme/src/checker/mod.rs:758:lit:0->1@758:61	crates/nvme/src/checker/mod.rs	758	lit	AdminQueueAlign	if w as u64 % page != 0 && (w & 0xfff != 0 || (w as u64) % page != 0) {	0->1@758:61	SURVIVED	

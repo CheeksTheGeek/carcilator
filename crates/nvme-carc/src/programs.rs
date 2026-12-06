@@ -7,7 +7,7 @@ use carcilator_rt::foreign::Init;
 use nvme::checker::{Checker, Traced};
 use nvme::driver::{DrvFault, NvmeDriver};
 use nvme::mem::HostIf;
-use nvme::regs::{BAR2_BASE, MSIX_DATA};
+use nvme::regs::{MSIX_DATA, bar2_base};
 use nvme::scenario::Opts;
 use pcie4_carc::host::Host;
 use pcie4_carc::programs::{ExtraFn, register};
@@ -59,8 +59,9 @@ pub fn register_all() {
 struct PcieIf<'a> {
     h: &'a mut Host,
     bar: u64,
-    /// BAR 2 (the Persistent Memory Region): the register bus offsets from `BAR2_BASE` on go there.
+    /// BAR 2 (the Persistent Memory Region) and its size: the register bus offsets from `bar2_base(bar2_size)` on go there.
     bar2: u64,
+    bar2_size: u64,
     /// The enabled CMB: controller address, BAR 0 offset, size. Host accesses to it are BAR accesses: writes are queued (`out`) and
     /// sent before the next register access, reads come from `cache`, which `sync_in` fills from the device.
     cmb: Option<(u64, u64, u64)>,
@@ -78,9 +79,10 @@ impl PcieIf<'_> {
         (addr >= cba && addr + len as u64 <= cba + size).then(|| off + (addr - cba))
     }
 
-    /// The PCIe address of register-bus offset `off`: BAR 0, or BAR 2 from `BAR2_BASE`.
+    /// The PCIe address of register-bus offset `off`: BAR 0, or BAR 2 from `bar2_base(bar2_size)`.
     fn addr(&self, off: u64) -> u64 {
-        if off >= BAR2_BASE { self.bar2 + (off - BAR2_BASE) } else { self.bar + off }
+        let base = bar2_base(self.bar2_size);
+        if self.bar2_size != 0 && off >= base { self.bar2 + (off - base) } else { self.bar + off }
     }
 
     /// Send the CMB writes queued by `mwrite` (posted writes of at most 128 bytes, in order).
@@ -201,11 +203,14 @@ pub async fn nvme_main(h: &mut Host) -> Result<(), String> {
         c.pmr_bytes = bar2_size;
     }
     let res = {
-        let mut t = Traced::new(PcieIf { h, bar, bar2, cmb: None, out: Vec::new(), cache: Default::default(), taken: 0, waited: 0, msix: cfg.msix }, chk.clone());
+        let mut t = Traced::new(PcieIf { h, bar, bar2, bar2_size, cmb: None, out: Vec::new(), cache: Default::default(), taken: 0, waited: 0, msix: cfg.msix }, chk.clone());
         t.ps_per_clock = 4000;
         let mut d = NvmeDriver::new(t, 0x10_0000);
         d.fault = cfg.fault;
         d.poll_limit = 4_000_000;
+        if bar2_size != 0 {
+            d.pmr_bytes = bar2_size;
+        }
         let o = Opts { seed: cfg.seed, irq: cfg.irq, vectors: nvec, rounds: 2, hook: !cfg.minimal, coalescing: cfg.msix, intms: !cfg.minimal && !cfg.msix, negatives: true, minimal: cfg.minimal, msix_table: cfg.msix, noncontig: cfg.nc, cmb: cfg.cmb, pmr: cfg.pmr };
         nvme::scenario::session(&mut d, o).await
     };

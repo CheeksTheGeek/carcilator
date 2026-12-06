@@ -30,6 +30,9 @@ pub fn run_cfg(cfg: NvmeCfg, df: DrvFault, mf: ModelFault, o: Opts) -> Run {
     chk.borrow_mut().vectors = vectors;
     let mut d = NvmeDriver::new(Traced::new(sim, chk.clone()), 0x10_0000);
     d.fault = df;
+    if pmr_bytes != 0 {
+        d.pmr_bytes = pmr_bytes;
+    }
     let res = block_on(nvme::scenario::session(&mut d, o));
     let rules = chk.borrow().rules();
     Run { rules, res, chk }

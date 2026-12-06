@@ -12,6 +12,8 @@ pub enum IoKind {
     Compare(Vec<u8>),
     Zeroes,
     Flush,
+    /// Flush with NSID FFFFFFFFh (all namespaces; the controller says whether it supports it in VWC.FB).
+    FlushAll,
     Dsm { ranges: Vec<(u64, u32)>, deallocate: bool },
 }
 
@@ -416,10 +418,12 @@ impl<H: HostIf> NvmeDriver<H> {
         Ok(())
     }
 
-    /// Enable the PMR and wait for PMRSTS.NRDY to clear (a poll limit of twenty PMRCAP.PMRTO windows).
+    /// Enable the PMR and wait for PMRSTS.NRDY to clear (a poll limit of twenty PMRCAP windows, PMRTO times PMRTU; a poll every 16
+    /// clocks, or every 1/256 of the window when that is longer).
     pub async fn pmr_enable(&mut self) -> R<()> {
         let cap = self.r32(PMRCAP).await?;
-        let window = ((cap >> 16 & 0xff) as u64).max(1) * PMR_TO_UNIT_CLKS;
+        let window = pmr_window_clks(cap).max(PMR_TO_UNIT_CLKS);
+        let step = (window / 256).max(16);
         self.w32(PMRCTL, 1).await?;
         let mut waited = 0;
         loop {
@@ -430,8 +434,8 @@ impl<H: HostIf> NvmeDriver<H> {
             if waited > 20 * window {
                 return Err(format!("PMRSTS.NRDY stayed set for {waited} clocks"));
             }
-            self.h.wait(16).await;
-            waited += 16;
+            self.h.wait(step).await;
+            waited += step;
         }
     }
 
@@ -448,7 +452,7 @@ impl<H: HostIf> NvmeDriver<H> {
     /// Write 16 dwords of pattern `tag` into the PMR (offset `base`), read PMRSTS (a write barrier), read the dwords back.
     pub async fn pmr_write_and_check(&mut self, base: u64, tag: u32) -> R<()> {
         for k in 0..16u64 {
-            self.w32(BAR2_BASE + base + 4 * k, tag ^ k as u32).await?;
+            self.w32(self.pmr_base() + base + 4 * k, tag ^ k as u32).await?;
         }
         let _ = self.r32(PMRSTS).await?;
         self.pmr_check(base, tag).await
@@ -456,10 +460,27 @@ impl<H: HostIf> NvmeDriver<H> {
 
     pub async fn pmr_check(&mut self, base: u64, tag: u32) -> R<()> {
         for k in 0..16u64 {
-            let v = self.r32(BAR2_BASE + base + 4 * k).await?;
+            let v = self.r32(self.pmr_base() + base + 4 * k).await?;
             if v != tag ^ k as u32 {
                 return Err(format!("PMR offset {:#x} reads {v:#x}, expected {:#x}", base + 4 * k, tag ^ k as u32));
             }
+        }
+        self.stats.pmr_checks += 1;
+        Ok(())
+    }
+
+    /// Write the dword at PMR offset `off`, read PMRSTS (a write barrier) and read it back.
+    pub async fn pmr_dword_check(&mut self, off: u64, v: u32) -> R<()> {
+        self.w32(self.pmr_base() + off, v).await?;
+        let _ = self.r32(PMRSTS).await?;
+        self.pmr_dword_read(off, v).await
+    }
+
+    /// Read the dword at PMR offset `off`: it must be `v`.
+    pub async fn pmr_dword_read(&mut self, off: u64, v: u32) -> R<()> {
+        let got = self.r32(self.pmr_base() + off).await?;
+        if got != v {
+            return Err(format!("PMR offset {off:#x} reads {got:#x}, expected {v:#x}"));
         }
         self.stats.pmr_checks += 1;
         Ok(())
@@ -564,7 +585,12 @@ impl<H: HostIf> NvmeDriver<H> {
     }
 
     pub async fn format(&mut self, lbaf: u8) -> R<Cqe> {
-        let mut s = Sqe::new(aop::FORMAT_NVM, 0, 1);
+        self.format_nsid(1, lbaf).await
+    }
+
+    /// Format NVM of namespace `nsid` (FFFFFFFFh: every namespace).
+    pub async fn format_nsid(&mut self, nsid: u32, lbaf: u8) -> R<Cqe> {
+        let mut s = Sqe::new(aop::FORMAT_NVM, 0, nsid);
         s.cdw10 = lbaf as u32;
         self.stats.formats += 1;
         self.cmd(0, s).await
@@ -612,6 +638,10 @@ impl<H: HostIf> NvmeDriver<H> {
             }
             IoKind::Zeroes => s.opc = nop::WRITE_ZEROES,
             IoKind::Flush => s.opc = nop::FLUSH,
+            IoKind::FlushAll => {
+                s.opc = nop::FLUSH;
+                s.nsid = 0xffff_ffff;
+            }
             IoKind::Dsm { ranges, deallocate } => {
                 s.opc = nop::DATASET_MGMT;
                 s.cdw10 = ranges.len() as u32 - 1;
@@ -629,10 +659,10 @@ impl<H: HostIf> NvmeDriver<H> {
                 return (s, b, n);
             }
         }
-        if !matches!(r.kind, IoKind::Flush | IoKind::Zeroes | IoKind::Dsm { .. }) {
+        if !matches!(r.kind, IoKind::Flush | IoKind::FlushAll | IoKind::Zeroes | IoKind::Dsm { .. }) {
             self.set_dptr(&mut s, buf, len, r.how);
         }
-        if !matches!(r.kind, IoKind::Flush | IoKind::Dsm { .. }) {
+        if !matches!(r.kind, IoKind::Flush | IoKind::FlushAll | IoKind::Dsm { .. }) {
             s.cdw10 = r.slba as u32;
             s.cdw11 = (r.slba >> 32) as u32;
             s.cdw12 = r.nlb.wrapping_sub(1) & 0xffff;
@@ -686,7 +716,7 @@ impl<H: HostIf> NvmeDriver<H> {
                         self.exp.blocks.remove(&(r.slba + i));
                     }
                 }
-                IoKind::Flush => self.stats.flushes += 1,
+                IoKind::Flush | IoKind::FlushAll => self.stats.flushes += 1,
                 IoKind::Dsm { ranges, deallocate } => {
                     self.stats.dsm += 1;
                     if *deallocate {

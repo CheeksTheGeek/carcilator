@@ -3,7 +3,7 @@
 # xdma under Carcilator: build each configuration (shell + rtl/xdma_ref user design) and run the host programs on it, printing the
 # PCIE4 result lines and exiting non-zero unless every run passed.
 # Usage: tools/xdma/run_all.sh <scratch dir> [configs...]   (default: mm64 mm128 mm256 mm512 st64 st128 st256 st512)
-# A config name is tools/xdma/samples/xdma_<name>.json. Programs: mm* -> xdma_regs xdma_mm xdma_irq xdma_perf xdma_mgmt xdma_noninc; st* -> xdma_st xdma_irq; *_4ch -> xdma_multi; *_dsc -> xdma_dsc_mm / xdma_dsc_st; bridge* -> xdma_bridge.
+# A config name is tools/xdma/samples/xdma_<name>.json. Programs: mm* -> xdma_regs xdma_mm xdma_irq xdma_perf xdma_mgmt xdma_noninc; st* -> xdma_st xdma_irq; *_4ch -> xdma_multi; *_dsc -> xdma_dsc_mm / xdma_dsc_st; bridge* -> xdma_bridge; *_msix also xdma_msix.
 # Env: CPUS (default 1-2), PCIE4_PATH=fast|composed, EXTRA_RUN (more plusargs), BUILD_ARGS (extra build.sh / carcilator args).
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -24,6 +24,8 @@ for c in $CFGS; do
     st*) progs="xdma_st xdma_irq" ;;
     *) progs="xdma_regs xdma_mm xdma_irq xdma_perf xdma_mgmt xdma_noninc" ;;
   esac
+  # MSI-X configurations: the program that enables MSI-X and checks the delivery
+  case $c in *_msix) progs="$progs xdma_msix" ;; esac
   for p in $progs; do
     (cd "$d" && timeout 1800 taskset -c "${CPUS:-1-2}" ./obj/Vtb +PCIE4_HOST=$p +PCIE4_CHECK +PCIE4_PATH=${PCIE4_PATH:-composed} ${EXTRA_RUN:-} > run_$p.log 2>&1)
     rc=$?

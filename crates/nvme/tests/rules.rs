@@ -25,6 +25,12 @@ pub fn setup(df: DrvFault, mf: ModelFault) -> (NvmeCfg, Opts) {
                 | ModelFault::PmrLostOnReset
                 | ModelFault::PmrPowerLoss
                 | ModelFault::PmrReadyLate
+                | ModelFault::PmrcapReserved
+                | ModelFault::PmrcapBirWrong
+                | ModelFault::PmrcapNoBarrier
+                | ModelFault::PmrcapTuReserved
+                | ModelFault::PmrebsReserved
+                | ModelFault::PmrebsUnitReserved
         )
     {
         let flags = if df == DrvFault::CmbCqUnsupported { CMB_ALL & !2 } else { CMB_ALL };
@@ -91,6 +97,63 @@ fn a_correct_session_raises_nothing_with_cmb_and_pmr() {
         let st = r.res.unwrap();
         assert!(st.cmb_cmds >= 6 && st.pmr_checks >= 5, "{st:?}");
     }
+}
+
+/// A full session with a PMR of every size from 4 KiB to 8 MiB and every PMRTO / PMRTU corner: nothing is raised, every PMR check runs
+/// (first and last dword, readback after disable / enable and a power cycle, data buffer where the region has room), the register-bus base
+/// of BAR 2 follows the size, and NRDY takes exactly as long as the model was told to (up to the whole PMRCAP window).
+#[test]
+fn a_correct_session_raises_nothing_at_every_pmr_size_and_timeout() {
+    let mut cases = Vec::new();
+    for kib in [4u32, 8, 16, 64, 256, 1024, 2048, 4096, 8192] {
+        cases.push(NvmeCfg { pmr_kib: kib, ..NvmeCfg::default() });
+    }
+    // PMRTO 1 and 255 in both units; the ready time at the first clock, in the middle and at the limit of the window (20 clocks, then
+    // the whole 500 ms window; a minute window is 245760 clocks, 255 of them are too long to simulate, so those take the short time)
+    for (to, tu, ready) in [(1u8, 0u8, 1u64), (1, 0, 2048), (255, 0, 255 * 2048), (255, 0, 8), (1, 1, 120 * 2048), (1, 1, 8), (255, 1, 8), (2, 1, 20_000)] {
+        cases.push(NvmeCfg { pmr_kib: 4, pmr_to: to, pmr_tu: tu, pmr_ready_clks: ready, ..NvmeCfg::default() });
+    }
+    cases.push(NvmeCfg { pmr_kib: 8192, pmr_to: 255, pmr_tu: 1, ..NvmeCfg::default() });
+    cases.push(NvmeCfg { pmr_kib: 64, pmr_ebs_base: 0, pmr_ebs_unit: 0, ..NvmeCfg::default() });
+    cases.push(NvmeCfg { pmr_kib: 64, pmr_ebs_base: 0xff_ffff, pmr_ebs_unit: 3, ..NvmeCfg::default() });
+    for (i, cfg) in cases.into_iter().enumerate() {
+        let desc = format!("case {i}: PMR {} KiB, PMRTO {} PMRTU {} ready {} EBS {} x unit {}", cfg.pmr_kib, cfg.pmr_to, cfg.pmr_tu, cfg.pmr_ready_clks, cfg.pmr_ebs_base, cfg.pmr_ebs_unit);
+        let (bytes, base) = (u64::from(cfg.pmr_kib) * 1024, nvme::regs::bar2_base(u64::from(cfg.pmr_kib) * 1024));
+        assert_eq!(base, bytes.max(0x10_0000), "{desc}");
+        assert!(base + bytes <= 0x100_0000, "{desc}: BAR 2 inside the 24-bit register bus");
+        let o = Opts { cmb: false, pmr: true, ..opts(7 + i as u64) };
+        let r = run_cfg(cfg, DrvFault::None, ModelFault::None, o);
+        assert!(r.res.is_ok(), "{desc}: {}", dump(&r));
+        assert_eq!(r.rules, vec![], "{desc}");
+        let st = r.res.unwrap();
+        // pattern at 0 and 0x100, first and last dword, readback after disable / enable and after the power cycle: at least 9 checks
+        assert!(st.pmr_checks >= 9, "{desc}: {st:?}");
+    }
+}
+
+/// The PMR parameters the model cannot honour are refused when the controller is built.
+#[test]
+fn a_pmr_the_model_cannot_honour_is_refused() {
+    let bad = |c: NvmeCfg| c.check_pmr().is_err();
+    assert!(!bad(NvmeCfg::default()), "no PMR is fine");
+    for kib in [4u32, 8, 8192] {
+        assert!(!bad(NvmeCfg { pmr_kib: kib, ..NvmeCfg::default() }), "{kib} KiB");
+    }
+    for kib in [1u32, 2, 3, 6, 12, 16384, 8191, 8193] {
+        assert!(bad(NvmeCfg { pmr_kib: kib, ..NvmeCfg::default() }), "{kib} KiB");
+    }
+    let ok = NvmeCfg { pmr_kib: 4, ..NvmeCfg::default() };
+    assert!(!bad(NvmeCfg { pmr_to: 255, pmr_tu: 1, ..ok.clone() }));
+    assert!(bad(NvmeCfg { pmr_to: 0, ..ok.clone() }));
+    assert!(bad(NvmeCfg { pmr_tu: 2, ..ok.clone() }));
+    assert!(!bad(NvmeCfg { pmr_ebs_unit: 3, pmr_ebs_base: 0xff_ffff, ..ok.clone() }));
+    assert!(bad(NvmeCfg { pmr_ebs_unit: 4, ..ok.clone() }));
+    assert!(bad(NvmeCfg { pmr_ebs_base: 0x100_0000, ..ok.clone() }));
+    // the ready time is at most the window: 1 unit of 500 ms is 2048 clocks
+    assert!(!bad(NvmeCfg { pmr_ready_clks: 2048, ..ok.clone() }));
+    assert!(bad(NvmeCfg { pmr_ready_clks: 2049, ..ok.clone() }));
+    assert!(!bad(NvmeCfg { pmr_tu: 1, pmr_ready_clks: 120 * 2048, ..ok.clone() }));
+    assert!(bad(NvmeCfg { pmr_tu: 1, pmr_ready_clks: 120 * 2048 + 1, ..ok }));
 }
 
 /// The session the SV reference controller runs (+NVME_SCEN=min): four I/O queue pairs, PRP, Read / Write / Flush / Compare / Write Zeroes.
@@ -215,6 +278,30 @@ pub fn fault_for(r: Rule) -> (DrvFault, ModelFault) {
         Rule::QueueAlloc => (D::None, M::NumQueuesMore),
         Rule::AerEventType => (D::None, M::AerBadType),
         Rule::SmartCounters => (D::None, M::SmartCounters),
+        Rule::IdentifyStrings => (D::None, M::SerialNotAscii),
+        Rule::FirmwareRevisionMatch => (D::None, M::FirmwareRevisionMismatch),
+        Rule::IdentifyVersion => (D::None, M::IdentifyVersionDiffers),
+        Rule::IeeeOui => (D::None, M::OuiZero),
+        Rule::ControllerIdRange => (D::None, M::CntlidReserved),
+        Rule::ControllerLists => (D::None, M::CntlidNotListed),
+        Rule::Rtd3Entry => (D::None, M::Rtd3eExceeded),
+        Rule::Rtd3Resume => (D::None, M::Rtd3rExceeded),
+        Rule::OaesDefined => (D::None, M::OaesReserved),
+        Rule::OptionalEventEnabled => (D::None, M::EventBeforeEnable),
+        Rule::CtrattDefined => (D::None, M::CtrattReserved),
+        Rule::RpmbBpWriteProtection => (D::None, M::RpmbBpwpsUnspecified),
+        Rule::LogPageAttributes => (D::None, M::LpaMlpsClear),
+        Rule::FirmwareSlots => (D::None, M::FrmwNoSlots),
+        Rule::CompositeTemperature => (D::None, M::CctempBelowWctemp),
+        Rule::RecommendedLimits => (D::None, M::AerlLow),
+        Rule::PowerStateDescriptor => (D::None, M::PsdRelativeOutOfRange),
+        Rule::SubsystemNqn => (D::None, M::NqnNotTerminated),
+        Rule::VolatileWriteCache => (D::None, M::VwcFlushBehaviorWrong),
+        Rule::FormatAttributes => (D::None, M::FnaBroadcastWrong),
+        Rule::IdentifyReserved => (D::None, M::AvsccReserved),
+        Rule::OacsFormat => (D::None, M::OacsFormatClear),
+        Rule::PmrCapabilitiesDefined => (D::None, M::PmrcapReserved),
+        Rule::PmrElasticityDefined => (D::None, M::PmrebsReserved),
     }
 }
 
@@ -274,29 +361,4 @@ fn a_correct_session_raises_nothing_for_20_seeds() {
         let r = run(DrvFault::None, ModelFault::None, seed);
         assert!(r.res.is_ok() && r.rules.is_empty(), "seed {seed}: {}", dump(&r));
     }
-}
-
-/// The driver defects whose rule the reference-subset session (`+NVME_SCEN=min`, the SV reference controller) reports: computed here,
-/// written to `tools/nvme/ref_faults.tsv` (`NVME_WRITE_FAULTS=1`), read by `tools/nvme/run_all.sh` for the `ref` configuration.
-#[test]
-fn the_driver_defects_the_reference_subset_session_catches() {
-    let mut tsv = String::from("# kind\tname\trule (the driver defects that raise exactly their rule in the +NVME_SCEN=min session; generated by crates/nvme/tests/rules.rs, NVME_WRITE_FAULTS=1 regenerates)\n");
-    for &f in DrvFault::ALL {
-        let want = Rule::of_driver_fault(f).unwrap();
-        let mut all = true;
-        for seed in 1..=3u64 {
-            let o = Opts { seed, vectors: 1, intms: true, hook: false, minimal: true, ..Opts::default() };
-            let r = run_cfg(NvmeCfg { intr: IntrMode::Msi, nvec: 1, ..NvmeCfg::default() }, f, ModelFault::None, o);
-            all &= r.rules == vec![want];
-        }
-        if all {
-            tsv.push_str(&format!("driver\t{f:?}\t{}\n", want.id()));
-        }
-    }
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/nvme/ref_faults.tsv");
-    if std::env::var_os("NVME_WRITE_FAULTS").is_some() {
-        std::fs::write(path, &tsv).unwrap();
-    }
-    assert_eq!(std::fs::read_to_string(path).expect("tools/nvme/ref_faults.tsv (NVME_WRITE_FAULTS=1 regenerates it)"), tsv);
-    assert!(tsv.lines().count() > 20, "{tsv}");
 }

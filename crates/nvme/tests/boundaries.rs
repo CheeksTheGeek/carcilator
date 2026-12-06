@@ -1897,3 +1897,236 @@ fn the_pba_of_a_held_vector_is_checked_at_its_own_bit_in_its_own_dword() {
     h.c.rd(MSIX_PBA + 8, 1);
     assert!(!h.rules().contains(&"NVME-I7"), "vector 64 set");
 }
+
+// ---- closers of the source-mutation survivors of the controller register and command checks (round 3) -----------------------
+
+/// A checker for a controller with CAP `cp`, AQA 16 / 16 entries, ASQ / ACQ at `asq` / `acq`, enabled with CC.MPS `mps` at time 0.
+fn enabled(cp: Cap, asq: u32, acq: u32, mps: u32) -> Checker {
+    let mut c = Checker::new();
+    let v = cp.encode();
+    c.rd(0, v as u32);
+    c.rd(4, (v >> 32) as u32);
+    c.wr(AQA, 0x000f_000f);
+    c.wr(ASQ, asq);
+    c.wr(ACQ, acq);
+    c.wr(CC, cc::build(true, 0, mps, 0, 0, 6, 4));
+    c
+}
+
+#[test]
+fn rdy_may_stay_set_for_the_whole_window_plus_the_margin_after_en_is_cleared() {
+    // NVME-V2: CAP.TO = 1 unit = 2048 clocks, margin 64 clocks (defined here): the end of the window is legal
+    for (dt, bad) in [(2048 + 64, false), (2048 + 65, true)] {
+        let mut c = enabled(cap(63, 0, 4), ASQ_B as u32, ACQ_B as u32, 0);
+        c.rd(CSTS, 1);
+        at(&mut c, 100);
+        c.wr(CC, cc::build(false, 0, 0, 0, 0, 6, 4));
+        at(&mut c, 100 + dt);
+        c.rd(CSTS, 1);
+        assert_eq!(c.rules().contains(&Rule::RdyClearWithinTo), bad, "delay {dt}");
+    }
+}
+
+#[test]
+fn shutdown_may_take_the_whole_window_plus_the_margin() {
+    // NVME-V3: the window is CAP.TO plus the margin, the same as for RDY
+    for (dt, bad) in [(2048 + 64, false), (2048 + 65, true)] {
+        let mut c = enabled(cap(63, 0, 4), ASQ_B as u32, ACQ_B as u32, 0);
+        c.rd(CSTS, 1);
+        at(&mut c, 100);
+        c.wr(CC, cc::build(true, 0, 0, 0, 1, 6, 4));
+        at(&mut c, 100 + dt);
+        c.rd(CSTS, 1 | 1 << 2);
+        assert_eq!(c.rules().contains(&Rule::ShutdownWithinTo), bad, "delay {dt}");
+    }
+}
+
+#[test]
+fn aqa_asq_and_acq_read_back_what_was_written() {
+    // NVME-V4: AQA reserved bits read 0; ASQ[11:0] and ACQ[11:0] read 0; the upper dwords read back exactly
+    let run = |wr: u64, w: u32, rd: u64, v: u32| {
+        let mut c = Checker::new();
+        c.wr(wr, w);
+        c.rd(rd, v);
+        c.rules().contains(&Rule::AdminQueuePersist)
+    };
+    assert!(!run(AQA, 0xffff_ffff, AQA, 0x0fff_0fff));
+    assert!(run(AQA, 0xffff_ffff, AQA, 0x0fff_0ffe));
+    assert!(run(AQA, 0x000f_000f, AQA, 0x000f_000e));
+    for base in [ASQ, ACQ] {
+        assert!(!run(base, 0x1234_5001, base, 0x1234_5000));
+        assert!(run(base, 0x1234_5001, base, 0x1234_5001));
+        assert!(run(base, 0x1234_5001, base, 0x1234_6000));
+        assert!(run(base, 0x1234_5001, base, 0x1234_4000));
+        assert!(!run(base + 4, 1, base + 4, 1));
+        assert!(run(base + 4, 1, base + 4, 0));
+        assert!(run(base + 4, 0xffff_ffff, base + 4, 0xffff_fffe));
+        assert!(!run(base + 4, 0xffff_ffff, base + 4, 0xffff_ffff));
+    }
+}
+
+#[test]
+fn cc_mps_css_and_ams_are_each_frozen_while_enabled() {
+    // NVME-R6: a change of any one of the three fields is the rule, a change of the entry sizes is not
+    for (css, mps, ams, iosqes, bad) in [(0u32, 0u32, 0u32, 6u32, false), (1, 0, 0, 6, true), (0, 1, 0, 6, true), (0, 0, 1, 6, true), (0, 0, 0, 5, false)] {
+        let mut c = enabled(cap(63, 0, 4), ASQ_B as u32, ACQ_B as u32, 0);
+        c.wr(CC, cc::build(true, css, mps, ams, 0, iosqes, 4));
+        assert_eq!(c.rules().contains(&Rule::CcWhileEnabled), bad, "CSS {css} MPS {mps} AMS {ams} IOSQES {iosqes}");
+    }
+}
+
+#[test]
+fn the_two_admin_queue_sizes_are_each_at_least_two() {
+    // NVME-R3: ASQS is bits 11:0, ACQS bits 27:16 (0's based); bit 15 is reserved
+    for (aqa, bad) in [(0x0001_0001u32, false), (0x000f_0000, true), (0x0000_000f, true), (0x0000_800f, true), (0x8001_0001, false), (0x0001_0000, true), (0x0000_0001, true), (0x0fff_0fff, false)] {
+        let mut c = Checker::new();
+        c.wr(AQA, aqa);
+        c.wr(ASQ, ASQ_B as u32);
+        c.wr(ACQ, ACQ_B as u32);
+        c.wr(CC, cc::build(true, 0, 0, 0, 0, 6, 4));
+        assert_eq!(c.rules().contains(&Rule::AdminQueueSize), bad, "AQA {aqa:#x}");
+    }
+}
+
+#[test]
+fn mps_may_be_the_only_page_size_when_min_equals_max() {
+    // NVME-R5: MPSMIN = MPSMAX = 2
+    for (mps, bad) in [(1u32, true), (2, false), (3, true)] {
+        let h = H::with(cap(63, 2, 2), N, mps);
+        assert_eq!(h.c.rules().contains(&Rule::MpsRange), bad, "MPS {mps}");
+    }
+}
+
+#[test]
+fn admin_queue_base_addresses_are_aligned_to_the_selected_page() {
+    // NVME-R4: a 4 KiB aligned base is not enough for an 8 KiB page; the low bits are checked bit by bit
+    for (asq, acq, mps, bad) in [
+        (0x10_0000u32, 0x12_0000u32, 0u32, false),
+        (0x10_1000, 0x12_0000, 0, false),
+        (0x10_1000, 0x12_0000, 1, true),
+        (0x10_0000, 0x12_1000, 1, true),
+        (0x10_2000, 0x12_2000, 1, false),
+        (0x10_2000, 0x12_2000, 2, true),
+        (0x10_4000, 0x12_4000, 2, false),
+        (0x10_0001, 0x12_0000, 0, true),
+        (0x10_0000, 0x12_0001, 0, true),
+        (0x10_0800, 0x12_0000, 0, true),
+        (0x10_0fff, 0x12_0000, 0, true),
+    ] {
+        let c = enabled(cap(63, 0, 4), asq, acq, mps);
+        assert_eq!(c.rules().contains(&Rule::AdminQueueAlign), bad, "ASQ {asq:#x} ACQ {acq:#x} MPS {mps}");
+    }
+}
+
+#[test]
+fn clearing_en_while_rdy_is_still_0_is_the_enable_toggle_rule() {
+    // NVME-R8, second half
+    let mut c = enabled(cap(63, 0, 4), ASQ_B as u32, ACQ_B as u32, 0);
+    c.wr(CC, cc::build(false, 0, 0, 0, 0, 6, 4));
+    assert!(c.rules().contains(&Rule::EnableToggle));
+    let mut c = enabled(cap(63, 0, 4), ASQ_B as u32, ACQ_B as u32, 0);
+    c.rd(CSTS, 1);
+    c.wr(CC, cc::build(false, 0, 0, 0, 0, 6, 4));
+    assert!(!c.rules().contains(&Rule::EnableToggle));
+}
+
+#[test]
+fn a_doorbell_of_a_queue_that_does_not_exist_is_nvme_d5_for_both_kinds() {
+    let mut h = H::new();
+    h.c.wr(cq_head_db(3, h.dstrd), 0);
+    assert!(h.rules().contains(&"NVME-D5"), "completion queue 3");
+    let mut h = H::new();
+    h.c.wr(sq_tail_db(3, h.dstrd), 0);
+    assert!(h.rules().contains(&"NVME-D5"), "submission queue 3");
+    let mut h = H::new();
+    h.c.wr(cq_head_db(0, h.dstrd), 0);
+    h.c.wr(sq_tail_db(0, h.dstrd), 0);
+    assert!(!h.rules().contains(&"NVME-D5"), "the Admin queues exist");
+}
+
+#[test]
+fn the_supported_lists_hold_zero_or_bit_0_in_every_dword_of_their_own_length() {
+    // NVME-V23: LSUPP and FSUPP have 256 dwords, CSUPP 512; dword 0 of FSUPP is not a mandatory entry
+    for (lid, full, n) in [(lid::SUPPORTED, vec![0usize, 1, 2, 3, 5, 0x12], 256usize), (lid::CMD_EFFECTS, vec![0, 1, 2, 4, 5, 6, 8, 9, 0xa, 0xc, 256, 257, 258], 512), (lid::FEAT_EFFECTS, vec![1, 2, 4, 7, 8, 9, 0xb], 256)] {
+        for (at, bad) in [(n - 1, true), (n, false), (n + 1, false)] {
+            let mut h = H::new();
+            let mut d = lists(&full, 512);
+            d[4 * at + 2] = 1;
+            get_log(&mut h, lid, &d);
+            assert_eq!(h.rules().contains(&"NVME-V23"), bad, "log {lid:#x} stray field at dword {at}");
+        }
+    }
+    let mut h = H::new();
+    let mut d = lists(&[1usize, 2, 4, 7, 8, 9, 0xb], 512);
+    d[0] = 2;
+    get_log(&mut h, lid::FEAT_EFFECTS, &d);
+    assert!(h.rules().contains(&"NVME-V23"), "dword 0 of FSUPP with a field but not bit 0");
+}
+
+#[test]
+fn smart_counters_are_compared_for_a_read_of_96_bytes_or_more() {
+    // NVME-V14: a 96 byte read holds the counters (bytes 64..72 and 80..88); 95 bytes do not
+    for (len, bad) in [(95usize, false), (96, true), (97, true), (512, true)] {
+        let mut h = H::new();
+        let mut d = vec![0u8; len];
+        d[64] = 1;
+        get_log(&mut h, lid::SMART, &d);
+        assert_eq!(h.rules().contains(&"NVME-V14"), bad, "read of {len} bytes");
+    }
+    let mut h = H::new();
+    get_log(&mut h, lid::SMART, &vec![0u8; 96]);
+    assert!(!h.rules().contains(&"NVME-V14"));
+}
+
+#[test]
+fn either_entry_size_alone_is_nvme_v11() {
+    assert_eq!(ident_rules(|d| d[512] = 0x65), vec!["NVME-V11"]);
+    assert_eq!(ident_rules(|d| d[513] = 0x43), vec!["NVME-V11"]);
+    assert_eq!(ident_rules(|d| d[512] = 0x67), vec!["NVME-V11"]);
+    assert_eq!(ident_rules(|d| d[513] = 0x45), vec!["NVME-V11"]);
+}
+
+#[test]
+fn a_valid_admin_or_io_command_that_fails_is_nvme_v10() {
+    // an Identify of CNS 1 is valid: Invalid Field is wrong
+    let mut h = H::new();
+    let mut s = Sqe::new(aop::IDENTIFY, 0, 0);
+    s.cdw10 = 1;
+    s.prp1 = BUF;
+    admin_st(&mut h, s, Status::INVALID_FIELD);
+    assert!(h.rules().contains(&"NVME-V10"), "admin");
+    let mut h = io_h(&good_identify());
+    io_st(&mut h, rw(nop::WRITE, 0, 1), Status::INVALID_FIELD);
+    assert!(h.rules().contains(&"NVME-V10"), "io");
+    // LBA Out of Range inside the namespace is NVME-V9 instead, not V10
+    let mut h = io_h(&good_identify());
+    io_st(&mut h, rw(nop::WRITE, 0, 1), Status::LBA_RANGE);
+    assert!(!h.rules().contains(&"NVME-V10"));
+}
+
+#[test]
+fn a_compare_whose_data_was_never_seen_is_not_judged() {
+    // NVME-V8: no data in the checker's view means no verdict
+    let mut h = io_h(&good_identify());
+    io_st(&mut h, rw(nop::COMPARE, 0, 1), Status::SUCCESS);
+    assert!(!h.rules().contains(&"NVME-V8"));
+}
+
+#[test]
+fn pin_and_msi_interrupt_masking_covers_vectors_0_to_31_only() {
+    // NVME-I2
+    for (vec, bad) in [(0u16, true), (1, true), (31, true), (32, false), (33, false)] {
+        let mut c = Checker::new();
+        c.msix = false;
+        c.wr(INTMS, 0xffff_ffff);
+        c.irq(vec);
+        assert_eq!(c.rules().contains(&Rule::IrqMasked), bad, "vector {vec}");
+    }
+    let mut c = Checker::new();
+    c.msix = false;
+    c.wr(INTMS, 1 << 31);
+    c.irq(30);
+    assert!(!c.rules().contains(&Rule::IrqMasked));
+    c.irq(31);
+    assert!(c.rules().contains(&Rule::IrqMasked));
+}

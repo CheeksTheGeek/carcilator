@@ -84,6 +84,14 @@ struct Sbi {
     done_sent: bool,
 }
 
+/// The exits from Active that run behind a stall handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StallExit {
+    Retrain,
+    Pm(u8),
+    Ld,
+}
+
 /// Counters the harnesses print.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
@@ -197,6 +205,19 @@ pub struct Phy {
     // RDI
     pub rdi_req: u8,
     pub rdi_sts: u8,
+    /// RDI stall handshake (UCIe 4.0 10.3.2): `pl_stallreq` (this Physical Layer) and `lp_stallack` (the Adapter, or the stub of `stall_auto`). "On RDI, the Stallreq/Ack mechanism
+    /// must be used when exiting Active state to Retrain, PM, LinkReset or Disabled states": the exit runs while the handshake is between the rising edge of lp_stallack and the
+    /// falling edge of pl_stallreq (the first implementation of the Implementation Note).
+    pub stall_req: bool,
+    pub stall_ack: bool,
+    /// No Adapter is attached (the counter traffic harness): the upper layer stub acknowledges `pl_stallreq` one clock later.
+    pub stall_auto: bool,
+    stall: Option<(StallExit, u8)>,
+    stall_req_q: bool,
+    /// A defect for the negative tests: the exits from Active run without the stall handshake (UC-RD7).
+    pub flt_no_stall: bool,
+    /// A defect: `pl_stallreq` falls before `lp_stallack` rose (UC-RD6).
+    pub flt_stall_drop: bool,
     pub inband_pres: bool,
     req_active_sent: bool,
     rsp_active_rx: bool,
@@ -293,6 +314,13 @@ impl Phy {
             te_resp_pending: false,
             rdi_req: RDI_RESET,
             rdi_sts: RDI_RESET,
+            stall_req: false,
+            stall_ack: false,
+            stall_auto: false,
+            stall: None,
+            stall_req_q: false,
+            flt_no_stall: false,
+            flt_stall_drop: false,
             inband_pres: false,
             req_active_sent: false,
             rsp_active_rx: false,
@@ -722,6 +750,72 @@ impl Phy {
     }
 
     fn begin_retrain(&mut self) {
+        self.stall_then(StallExit::Retrain);
+    }
+
+    /// Run the exit from Active behind the stall handshake of 10.3.2 (at once with the defect `flt_no_stall`); a second request while one is pending is the same exit.
+    fn stall_then(&mut self, e: StallExit) {
+        if self.flt_no_stall {
+            self.stall_exit(e);
+        } else if self.stall.is_none() {
+            self.stall = Some((e, 0));
+        }
+    }
+
+    fn stall_exit(&mut self, e: StallExit) {
+        match e {
+            StallExit::Retrain => self.do_retrain(),
+            StallExit::Pm(k) => {
+                self.pm_clear();
+                self.peer_req_active = false;
+                self.req_active_sent = false;
+                self.rdi_sts = k;
+                self.enter(if k == RDI_L1 { S_L1 } else { S_L2 });
+            }
+            StallExit::Ld => {
+                self.attempts_left = self.cfg.attempts;
+                self.trainerror();
+            }
+        }
+    }
+
+    /// One clock of the stall handshake: pl_stallreq rises, lp_stallack rises (the Adapter has stalled at a flit boundary), the exit runs, pl_stallreq falls, lp_stallack falls.
+    fn stall_tick(&mut self) {
+        let req_q = std::mem::replace(&mut self.stall_req_q, self.stall_req);
+        if self.stall_auto {
+            self.stall_ack = req_q;
+        }
+        let Some((e, ph)) = self.stall else { return };
+        match ph {
+            0 if self.st != S_ACTIVE => self.stall = None,
+            0 => {
+                self.stall_req = true;
+                self.stall = Some((e, 1));
+            }
+            1 if self.flt_stall_drop => {
+                // the defect: the request is withdrawn before the acknowledgement came
+                self.stall_req = false;
+                self.stall = Some((e, 3));
+            }
+            1 if self.stall_ack => {
+                // (a Link that left ACTIVE meanwhile, e.g. into TRAINERROR, only completes the handshake)
+                if self.st == S_ACTIVE {
+                    self.stall_exit(e);
+                }
+                self.stall = Some((e, 2));
+            }
+            2 => {
+                self.stall_req = false;
+                self.stall = Some((e, 3));
+            }
+            3 if !self.stall_ack && !self.stall_req => {
+                self.stall = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn do_retrain(&mut self) {
         self.stats.retrains += 1;
         self.rdi_sts = RDI_RETRAIN;
         self.rt_sent = false;
@@ -1238,11 +1332,7 @@ impl Phy {
             && self.pm_rsp_sent
             && self.sbtx.is_idle()
         {
-            self.pm_clear();
-            self.peer_req_active = false;
-            self.req_active_sent = false;
-            self.rdi_sts = k;
-            self.enter(if k == RDI_L1 { S_L1 } else { S_L2 });
+            self.stall_then(StallExit::Pm(k));
         }
     }
 
@@ -1306,8 +1396,7 @@ impl Phy {
                     self.rdi_sts = k;
                     return;
                 }
-                self.attempts_left = self.cfg.attempts;
-                self.trainerror();
+                self.stall_then(StallExit::Ld);
             } else if self.t - t0 >= 8 * self.cfg.ms && !self.ld_got_rsp && !self.flt_ld_stay {
                 self.ld_sent = None;
                 self.trainerror();
@@ -1381,6 +1470,7 @@ impl Phy {
             self.on_word(w);
         }
         self.mbrx.tick(rx);
+        self.stall_tick();
         self.ltsm();
         let (d, ck) = self.sbtx.tick();
         let mut o = self.mbtx.tick();

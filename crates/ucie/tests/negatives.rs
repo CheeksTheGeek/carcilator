@@ -487,10 +487,46 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::RdEntry => ifc_run(Kind::Rdi, &[s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),
         Rule::RdIrdy => ifc_run(Kind::Rdi, &[Sample { irdy: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::RdTrdy => ifc_run(Kind::Rdi, &[Sample { trdy: true, ..s(ifc::RESET, ifc::RESET) }]),
-        Rule::RdPm => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE), s(ifc::ACTIVE, ifc::L1)]),
+        Rule::PmAdapter => {
+            // the RDI PM request without the Adapter LSM handshake
+            let mut c = Checker::new(Geometry::STD16, MS);
+            c.assume_state(0, S_ACTIVE);
+            c.assume_state(1, S_ACTIVE);
+            c.inject(0, "LinkMgmt.RDI.Req.L1", 0, 0);
+            c.rule_ids()
+        }
+        Rule::PmAdapterUp => {
+            let (h, d) = req_hdr("LinkMgmt.Adapter0.Req.Active", None);
+            let mut s = assumed(0, S_MBTRAIN_SPEEDIDLE);
+            s.state(5, 1, S_MBTRAIN_SPEEDIDLE, true);
+            s.tweak(|_, _, d| d.trk = Level::Lo);
+            s.pkt(100, 0, h, d);
+            s.run(3000)
+        }
+        Rule::RdStall => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), Sample { stallack: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::RdStallUse => ifc_run(Kind::Rdi, &[s(ifc::RESET, ifc::RESET), s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE), s(ifc::ACTIVE, ifc::RETRAIN)]),
+        Rule::FdStall => ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { stallack: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::FdStallUse => {
+            let rx = |q: u8, st: u8| Sample { rx_req: true, rx_sts: true, ..s(q, st) };
+            ifc_run(Kind::Fdi, &[s(ifc::RESET, ifc::RESET), Sample { rx_req: true, ..s(ifc::RESET, ifc::RESET) }, rx(ifc::RESET, ifc::RESET), rx(ifc::ACTIVE, ifc::ACTIVE), rx(ifc::L1, ifc::L1)])
+        }
+        Rule::RdPm => ifc_run(
+            Kind::Rdi,
+            &[
+                s(ifc::RESET, ifc::RESET),
+                s(ifc::ACTIVE, ifc::RESET),
+                s(ifc::ACTIVE, ifc::ACTIVE),
+                Sample { stallreq: true, ..s(ifc::ACTIVE, ifc::ACTIVE) },
+                Sample { stallreq: true, stallack: true, ..s(ifc::ACTIVE, ifc::ACTIVE) },
+                Sample { stallreq: true, stallack: true, ..s(ifc::ACTIVE, ifc::L1) },
+                Sample { stallack: true, ..s(ifc::ACTIVE, ifc::L1) },
+                s(ifc::ACTIVE, ifc::L1),
+            ],
+        ),
         Rule::PmRequest => {
             let (h, d) = req_hdr("LinkMgmt.RDI.Req.L1", None);
             let mut s = assumed(0, S_LINKINIT);
+            s.pm_adapter(0, ucie::phy::RDI_L1);
             s.tweak(|_, i, d| {
                 if i == 0 {
                     d.trk = Level::Lo;
@@ -502,6 +538,7 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::PmResponse => {
             let (h, d) = req_hdr("LinkMgmt.RDI.Req.L1", None);
             let mut s = assumed(0, S_ACTIVE);
+            s.pm_adapter(0, ucie::phy::RDI_L1);
             s.state(5, 1, S_ACTIVE, true);
             s.tweak(|_, _, d| d.trk = Level::Lo);
             s.pkt(100, 0, h, d);
@@ -531,6 +568,7 @@ fn case(r: Rule) -> Vec<&'static str> {
             let (rq, rd) = req_hdr("LinkMgmt.RDI.Req.L1", None);
             let (nk, nd) = req_hdr("LinkMgmt.RDI.Rsp.PMNAK", None);
             let mut s = assumed(0, S_ACTIVE);
+            s.pm_adapter(0, ucie::phy::RDI_L1);
             s.state(5, 1, S_ACTIVE, true);
             s.tweak(|_, _, d| d.trk = Level::Lo);
             s.pkt(100, 0, rq, rd);

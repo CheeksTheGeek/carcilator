@@ -802,6 +802,26 @@ pub struct Adapter {
     /// The FDI state status the Adapter LSM shows (ifc encodings): Active, L1 / L2 during PM, Retrain after an L1 exit, Reset after an L2 exit.
     fdi_ov: Option<u8>,
     pub pm_rounds: u64,
+    /// Adapter LSM power management negotiation (UCIe 4.0 3.5, 3.6): the partner's {LinkMgmt.Adapter0.Req.L1 / L2} (RDI encoding) not yet answered, the answer to this die's request
+    /// (`Some(true)` {Rsp.L1 / L2}, `Some(false)` {Rsp.PMNAK}), this Adapter LSM is in PM, and the PM exit handshake ({Req.Active} / {Rsp.Active}) of an L1 exit: the partner's request, this
+    /// die's response sent, the partner's response received.
+    pm_ad_peer: Option<u8>,
+    pm_ad_rsp: Option<bool>,
+    pm_ad_in: bool,
+    pm_exit_peer: bool,
+    pm_exit_rsp_sent: bool,
+    pm_exit_rsp_rx: bool,
+    /// FDI stall handshake (10.3.2) of the PM entry: `pl_stallreq` of the Adapter, `lp_stallack` of the Protocol Layer stub (one clock after the request), the registered request.
+    pub fdi_stall_req: bool,
+    pub fdi_stall_ack: bool,
+    fdi_stall_q: bool,
+    fdi_ack_seen: bool,
+    /// RDI stall handshake: the registered `pl_stallreq` of the Physical Layer.
+    rdi_stall_q: bool,
+    /// Defects for the negative tests: the PM entry skips the Adapter LSM handshake (UC-PM6); the FDI goes to L1 / L2 without the stall handshake (UC-FD5); the Adapter never
+    /// acknowledges `pl_stallreq` of the Physical Layer (the Link never leaves Active: the handshake must not be skipped by the Physical Layer, see `phy.flt_no_stall`).
+    pub flt_pm_no_ad: bool,
+    pub flt_fdi_no_stall: bool,
     /// Bursty Protocol Layer stub (ticks on / ticks off, 0: always has data); 700 for Format 2 so that PDS tokens occur mid-run.
     pub stub_gap: u64,
     /// 68B flits and PDS tokens sent / received, bad PDS tokens received, Raw words received wrongly.
@@ -948,6 +968,19 @@ impl Adapter {
             quiet: 0,
             fdi_ov: None,
             pm_rounds: 0,
+            pm_ad_peer: None,
+            pm_ad_rsp: None,
+            pm_ad_in: false,
+            pm_exit_peer: false,
+            pm_exit_rsp_sent: false,
+            pm_exit_rsp_rx: false,
+            fdi_stall_req: false,
+            fdi_stall_ack: false,
+            fdi_stall_q: false,
+            fdi_ack_seen: false,
+            rdi_stall_q: false,
+            flt_pm_no_ad: false,
+            flt_fdi_no_stall: false,
             stub_gap: if fmt == 2 { 700 } else { 0 },
             f2_tx: 0,
             pds_tx: 0,
@@ -1178,9 +1211,21 @@ impl Adapter {
         phy.push_sideband(h, d);
     }
 
+    /// The stall handshakes of 10.3.2 (rule 8: the path between `pl_stallreq` and `lp_stallack` has a flip-flop, so every acknowledgement is one clock behind its request).
+    /// RDI: this Adapter acknowledges `pl_stallreq` of the Physical Layer once it is at a clean data boundary (68B: the PDS token and its padding went out, rule 4; 256B: a flit
+    /// boundary); it holds the acknowledgement until the request falls. FDI: the Protocol Layer stub acknowledges the Adapter's `pl_stallreq` one clock later.
+    fn stall_acks(&mut self, phy: &mut Phy) {
+        let req_q = std::mem::replace(&mut self.rdi_stall_q, phy.stall_req);
+        let clean = self.txq.is_empty() && !(self.fmt == 2 && self.s_live);
+        phy.stall_ack = req_q && (phy.stall_ack || clean);
+        let f_q = std::mem::replace(&mut self.fdi_stall_q, self.fdi_stall_req);
+        self.fdi_stall_ack = f_q;
+    }
+
     /// Process adapter messages and the Adapter LSM. Called every tick.
     pub fn msgs(&mut self, phy: &mut Phy) {
         self.tk += 1;
+        self.stall_acks(phy);
         self.comp_poll();
         self.acm_poll(phy);
         if std::mem::take(&mut self.ci.retrain_req) {
@@ -1242,8 +1287,20 @@ impl Adapter {
                 "LinkMgmt.Adapter0.Req.Active" => {
                     self.peer_req = true;
                     self.peer_req_tk = self.tk;
+                    if self.lsm == Lsm::Active && self.pm_phase >= 2 {
+                        self.pm_exit_peer = true;
+                    }
                 }
-                "LinkMgmt.Adapter0.Rsp.Active" => self.rsp_rx = true,
+                "LinkMgmt.Adapter0.Rsp.Active" => {
+                    self.rsp_rx = true;
+                    if self.lsm == Lsm::Active && self.pm_phase == 7 {
+                        self.pm_exit_rsp_rx = true;
+                    }
+                }
+                "LinkMgmt.Adapter0.Req.L1" => self.pm_ad_peer = Some(RDI_L1),
+                "LinkMgmt.Adapter0.Req.L2" => self.pm_ad_peer = Some(crate::phy::RDI_L2),
+                "LinkMgmt.Adapter0.Rsp.L1" | "LinkMgmt.Adapter0.Rsp.L2" => self.pm_ad_rsp = Some(true),
+                "LinkMgmt.Adapter0.Rsp.PMNAK" => self.pm_ad_rsp = Some(false),
                 "LinkMgmt.Adapter0.Req.LinkReset" => self.ld_peer = Some(RDI_LINKRESET),
                 "LinkMgmt.Adapter0.Req.Disable" => self.ld_peer = Some(RDI_DISABLED),
                 // only the response of the state this die asked for completes its request
@@ -1438,17 +1495,78 @@ impl Adapter {
 
     /// Power management (UCIe 4.0 10.1.7): when the batch is through and the Link has been quiet, request the next PM state; hold; ask for Active; the next batch starts when the Link
     /// is Active again.
-    fn pm(&mut self, phy: &Phy) {
+    fn pm(&mut self, phy: &mut Phy) {
+        // the partner's Adapter LSM request for a state this die does not want now is answered with PMNAK ("Other Protocols are permitted to disable PM flows by always sending a
+        // PMNAK", 3.6; here: when the plan has no such state next or the Adapter is already past the negotiation)
+        if let Some(k) = self.pm_ad_peer
+            && (self.pm_plan.get(self.pm_stage).copied() != Some(k) || !matches!(self.pm_phase, 0 | 5 | 6))
+        {
+            Self::send_msg(phy, "LinkMgmt.Adapter0.Rsp.PMNAK", 0, None);
+            self.pm_ad_peer = None;
+        }
         if self.pm_stage >= self.pm_plan.len() && self.pm_phase == 0 {
             return;
         }
         let kind = self.pm_plan.get(self.pm_stage).copied().unwrap_or(0);
         let fdi_pm = if kind == RDI_L1 { ifc::L1 } else { ifc::L2 };
+        let (req_name, rsp_name) = if kind == RDI_L1 { ("LinkMgmt.Adapter0.Req.L1", "LinkMgmt.Adapter0.Rsp.L1") } else { ("LinkMgmt.Adapter0.Req.L2", "LinkMgmt.Adapter0.Rsp.L2") };
         match self.pm_phase {
             0 => {
                 let idle = self.reg_done() && self.txq.is_empty() && !self.s_live && self.tx.window.is_empty() && !self.ack_pending && self.nak_pending.is_none() && self.tx.replay.is_none() && self.rx_since_ack == 0;
                 self.quiet = if self.batch_done() && idle && phy.rdi_sts == RDI_ACTIVE { self.quiet + 1 } else { 0 };
                 if self.quiet >= PM_QUIET_TICKS {
+                    if self.flt_pm_no_ad {
+                        // the defect: the RDI request without the Adapter LSM handshake
+                        self.pm_req = Some(kind);
+                        self.fdi_ov = Some(fdi_pm);
+                        self.pm_phase = 1;
+                    } else if self.flt_fdi_no_stall {
+                        // the defect: the FDI status follows without the stall handshake
+                        self.fdi_stall_ack = false;
+                        self.pm_phase = 6;
+                        Self::send_msg(phy, req_name, 0, None);
+                        self.pm_ad_rsp = None;
+                    } else {
+                        // the Protocol Layer requests PM: the Adapter stalls it at a flit boundary (FDI pl_stallreq / lp_stallack, 10.3.2), then negotiates with the partner's Adapter
+                        self.fdi_stall_req = true;
+                        self.pm_phase = 5;
+                    }
+                }
+            }
+            5 => {
+                // lp_stallack is up for a clock before pl_stallreq falls (the handshake is four-phase)
+                let seen = std::mem::replace(&mut self.fdi_ack_seen, self.fdi_stall_ack);
+                if self.fdi_stall_ack && seen {
+                    self.fdi_stall_req = false;
+                    if self.pm_ad_peer == Some(kind) {
+                        Self::send_msg(phy, rsp_name, 0, None);
+                        self.pm_ad_peer = None;
+                        self.pm_ad_in = true;
+                    } else {
+                        Self::send_msg(phy, req_name, 0, None);
+                        self.pm_ad_rsp = None;
+                    }
+                    self.pm_phase = 6;
+                }
+            }
+            6 => {
+                if self.pm_ad_peer == Some(kind) {
+                    // crossed requests: both are answered
+                    Self::send_msg(phy, rsp_name, 0, None);
+                    self.pm_ad_peer = None;
+                    self.pm_ad_in = true;
+                }
+                match self.pm_ad_rsp.take() {
+                    Some(true) => self.pm_ad_in = true,
+                    Some(false) => {
+                        // {Rsp.PMNAK}: the Adapter stays Active and asks again later
+                        self.pm_phase = 4;
+                        self.pm_t0 = self.tk;
+                    }
+                    None => {}
+                }
+                if self.pm_ad_in {
+                    self.pm_ad_in = false;
                     self.pm_req = Some(kind);
                     self.fdi_ov = Some(fdi_pm);
                     self.pm_phase = 1;
@@ -1475,17 +1593,28 @@ impl Adapter {
             }
             3 => {
                 if phy.rdi_sts == RDI_ACTIVE && phy.is_active() && (kind == RDI_L1 || self.lsm == Lsm::Active) {
-                    self.fdi_ov = None;
-                    self.pm_stage += 1;
-                    self.pm_rounds += 1;
-                    self.total += self.batch;
-                    self.pm_phase = 0;
-                    self.quiet = 0;
-                    // 3.3.2.1: partial 68B flits are discarded at the Retrain of an L1 exit, once, as the Link comes up. After an L2 exit the Adapter was reinitialised at RESET (fresh
-                    // deframer) and this step runs only once the FDI is Active again, by which time the partner's stream has been arriving for a while: clearing then cuts a flit in two.
                     if kind == RDI_L1 {
+                        // 3.6 (PM exit step 3): "the Adapter LSM PM exit is triggered from both sides (coordinated via sideband messages between Adapters)": {Req.Active} / {Rsp.Active}
+                        // once the RDI is Active again; after an L2 exit the whole parameter exchange and FDI bring-up ran again at RESET
+                        Self::send_msg(phy, "LinkMgmt.Adapter0.Req.Active", 0, None);
+                        self.pm_exit_rsp_rx = false;
+                        self.pm_exit_rsp_sent = false;
+                        self.pm_phase = 7;
+                        // 3.3.2.1: partial 68B flits are discarded at the Retrain of an L1 exit, once, as the Link comes up
                         self.rx2.clear();
+                    } else {
+                        self.pm_finish();
                     }
+                }
+            }
+            7 => {
+                if self.pm_exit_peer && !self.pm_exit_rsp_sent {
+                    Self::send_msg(phy, "LinkMgmt.Adapter0.Rsp.Active", 0, None);
+                    self.pm_exit_rsp_sent = true;
+                    self.pm_exit_peer = false;
+                }
+                if self.pm_exit_rsp_sent && self.pm_exit_rsp_rx {
+                    self.pm_finish();
                 }
             }
             _ => {
@@ -1494,6 +1623,16 @@ impl Adapter {
                 }
             }
         }
+    }
+
+    /// The PM round is through: the FDI is Active again, the next batch starts.
+    fn pm_finish(&mut self) {
+        self.fdi_ov = None;
+        self.pm_stage += 1;
+        self.pm_rounds += 1;
+        self.total += self.batch;
+        self.pm_phase = 0;
+        self.quiet = 0;
     }
 
     /// Ask the Link to go through LinkReset (`kind` = `RDI_LINKRESET`) or Disabled (`RDI_DISABLED`) once the batch is through: the Protocol Layer stub of this die requests the state
@@ -2843,13 +2982,13 @@ impl Adapter {
     /// One tick of the adapter data path: feed chunks to the Physical Layer and gather the received chunks.
     /// The RDI signals of this die in this tick (the interface checker's view).
     pub fn rdi_sample(&self, phy: &Phy) -> ifc::Sample {
-        ifc::Sample { req: phy.rdi_req, sts: phy.rdi_sts, irdy: self.pushed, trdy: phy.tx_ready(), rx_req: false, rx_sts: false, stallreq: false, stallack: false }
+        ifc::Sample { req: phy.rdi_req, sts: phy.rdi_sts, irdy: self.pushed, trdy: phy.tx_ready(), rx_req: false, rx_sts: false, stallreq: phy.stall_req, stallack: phy.stall_ack }
     }
 
     /// The FDI signals: the Protocol Layer stub asks for Active when the parameters are exchanged; the Rx_active handshake follows the partner's request.
     pub fn fdi_sample(&self) -> ifc::Sample {
         let up = matches!(self.lsm, Lsm::Bringup | Lsm::Active) && self.acm == 0;
-        ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: self.fdi_ov.unwrap_or(if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }), irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent , stallreq: false, stallack: false }
+        ifc::Sample { req: if up { ifc::ACTIVE } else { ifc::RESET }, sts: self.fdi_ov.unwrap_or(if self.lsm == Lsm::Active { ifc::ACTIVE } else { ifc::RESET }), irdy: false, trdy: false, rx_req: self.peer_req, rx_sts: self.rsp_sent, stallreq: self.fdi_stall_req, stallack: self.fdi_stall_ack }
     }
 
     /// Append a 68B flit to the stream.
@@ -3089,9 +3228,16 @@ impl Adapter {
         if self.lsm != Lsm::Active {
             return;
         }
-        // transmit
+        // transmit: while the Physical Layer asks for a stall no new flit starts, a 68B stream is closed with its PDS token, and nothing is presented once `lp_stallack` is up (10.3.2
+        // rules 4 and 6)
+        if phy.stall_ack {
+            return;
+        }
+        if phy.stall_req && self.fmt == 2 && self.s_live && self.txq.len() < cb {
+            self.put_pds();
+        }
         let need = if self.fmt == 2 { self.txq.len() < cb } else { self.txq.is_empty() };
-        if need && phy.tx_ready() {
+        if need && phy.tx_ready() && !phy.stall_req {
             match self.fmt {
                 1 => self.gen_raw(),
                 2 => self.gen_f2(cb),

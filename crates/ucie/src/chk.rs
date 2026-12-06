@@ -149,6 +149,8 @@ struct Side {
     /// LinkReset / Disabled (UC-LD1, UC-LD2): the state (RDI encoding) of the Adapter LSM handshake that is through, this module's {LinkMgmt.RDI.Rsp.*} sent / received, and the tick
     /// at which the RDI handshake was complete.
     ld_adapter: Option<u8>,
+    /// The Adapter LSM PM handshake that is through ({LinkMgmt.Adapter0.Rsp.L1 / L2} seen), RDI encoding (UC-PM6).
+    pm_adapter: Option<u8>,
     ld_rsp_sent: bool,
     ld_rsp_got: bool,
     ld_down_t: Option<u64>,
@@ -283,6 +285,7 @@ impl Side {
             flr_t: None,
             uie_t: None,
             ld_adapter: None,
+            pm_adapter: None,
             ld_rsp_sent: false,
             ld_rsp_got: false,
             ld_down_t: None,
@@ -388,6 +391,10 @@ pub struct Checker {
     pub raw_words: u64,
     /// L1 / L2 entries and exits seen on the pins (LTSM states).
     pub pm_l1_in: u64,
+    /// Adapter LSM PM handshakes seen: {Rsp.L1 / L2} (both Adapters in PM), {Rsp.PMNAK}, and PM exits ({Rsp.Active} of an L1 exit).
+    pub pm_ad_rsp: u64,
+    pub pm_ad_nak: u64,
+    pub pm_ad_exit: u64,
     /// Entries of either module into PHYRETRAIN.
     pub retrains: u64,
     /// Entries of either module into MBTRAIN.REPAIR.
@@ -448,7 +455,7 @@ fn track_low_state(s: u8) -> bool {
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, line_err: [false; 2], s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, line_err: [false; 2], s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -552,6 +559,9 @@ impl Checker {
             let g = self.g;
             let acm_now = self.cview(i, d2d::CI_ACM);
             let s = &mut self.s[i];
+            if matches!(st, S_L1 | S_L2) {
+                s.pm_adapter = None;
+            }
             if matches!(old, S_L1 | S_L2) || st == S_ACTIVE {
                 s.pm_rsp_sent = false;
                 s.pm_rsp_rx = false;
@@ -750,7 +760,23 @@ impl Checker {
     fn pm_msg(&mut self, i: usize, m: &'static Msg, t: u64) {
         let j = 1 - i;
         match m.name {
+            "LinkMgmt.Adapter0.Rsp.L1" | "LinkMgmt.Adapter0.Rsp.L2" => {
+                let k = if m.name.ends_with("L1") { crate::phy::RDI_L1 } else { crate::phy::RDI_L2 };
+                self.s[0].pm_adapter = Some(k);
+                self.s[1].pm_adapter = Some(k);
+                self.pm_ad_rsp += 1;
+            }
+            "LinkMgmt.Adapter0.Rsp.PMNAK" => self.pm_ad_nak += 1,
+            "LinkMgmt.Adapter0.Rsp.Active" if self.s[i].st == S_ACTIVE && self.pm_l1_out > self.pm_ad_exit => self.pm_ad_exit += 1,
+            "LinkMgmt.Adapter0.Req.Active" if self.s[i].st != S_ACTIVE => {
+                let st = self.s[i].st;
+                self.report(Rule::PmAdapterUp, format!("module {i}: {{LinkMgmt.Adapter0.Req.Active}} in {} (the RDI is not Active)", state_name(st)));
+            }
             "LinkMgmt.RDI.Req.L1" | "LinkMgmt.RDI.Req.L2" => {
+                let k = if m.name.ends_with("L1") { crate::phy::RDI_L1 } else { crate::phy::RDI_L2 };
+                if self.s[i].pm_adapter != Some(k) {
+                    self.report(Rule::PmAdapter, format!("module {i}: {} before the Adapter LSM handshake of that state", m.name));
+                }
                 let (a, b) = (&self.s[i], &self.s[j]);
                 let quiet = (a.last_new == 0 || a.acked == a.last_new) && (b.last_new == 0 || b.acked == b.last_new);
                 if a.st != S_ACTIVE || !quiet {
@@ -1021,6 +1047,11 @@ impl Checker {
         std::mem::take(&mut self.line_err[i])
     }
 
+    /// Test hook: the Adapter LSM PM handshake of state `k` (RDI encoding) is through for module `i` (UC-PM6).
+    pub fn assume_pm_adapter(&mut self, i: usize, k: u8) {
+        self.s[i].pm_adapter = Some(k);
+    }
+
     /// Test hook: module `i` has sent a packet with a wrong Control Parity (a line error when `declare_line_error` came first).
     pub fn inject_parity_error(&mut self, i: usize) {
         self.parity_error(i, &[sb::Fault::ControlParity]);
@@ -1226,7 +1257,7 @@ impl Checker {
             }
         }
         if m.is_resp() {
-            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")));
+            let pos = self.s[j].out.iter().position(|o| o.m.resp_of_req().map(|r| r.name) == Some(m.name) || (m.name == "LinkMgmt.RDI.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.RDI.Req.L")) || (m.name == "LinkMgmt.Adapter0.Rsp.PMNAK" && o.m.name.starts_with("LinkMgmt.Adapter0.Req.L")));
             match pos {
                 Some(p) => {
                     let o = self.s[j].out.remove(p);

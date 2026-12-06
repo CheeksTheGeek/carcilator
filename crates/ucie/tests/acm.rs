@@ -136,6 +136,8 @@ use ucie::pins::Geometry;
 
 fn bare(mode_a: u8, mode_b: u8) -> Checker {
     let mut c = Checker::new(Geometry::STD16, MS);
+    c.assume_state(0, ucie::seq_table::S_ACTIVE);
+    c.assume_state(1, ucie::seq_table::S_ACTIVE);
     c.assume_acm(0, mode_a);
     c.assume_acm(1, mode_b);
     c

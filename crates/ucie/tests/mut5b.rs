@@ -56,6 +56,7 @@ fn a_pm_request_is_quiet_only_when_both_modules_flits_are_acknowledged() {
             // module `m` sent flit 1 that nobody acknowledged
             c.feed_flit(m, &ucie::d2d::build(&[1, 2, 3], ucie::d2d::Hdr { pid: 1, stack: false, dlp_kind: false, ftype: 0, an: ucie::d2d::AN_EXPLICIT, seq: 1 }));
         }
+        c.assume_pm_adapter(0, ucie::phy::RDI_L1);
         c.inject(0, "LinkMgmt.RDI.Req.L1", 0, 0);
         c.rule_ids()
     };

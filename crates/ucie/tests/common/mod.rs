@@ -98,11 +98,12 @@ pub struct Syn {
     states: Vec<(u64, usize, u8, bool)>,
     tweak: Option<Tweak>,
     line_errs: Vec<usize>,
+    pm_ad: Vec<(usize, u8)>,
 }
 
 impl Syn {
     pub fn new() -> Syn {
-        Syn { g: Geometry::STD16, words: Vec::new(), states: Vec::new(), tweak: None, line_errs: Vec::new() }
+        Syn { g: Geometry::STD16, words: Vec::new(), states: Vec::new(), tweak: None, line_errs: Vec::new(), pm_ad: Vec::new() }
     }
 
     /// Queue a serial word (and `gap` UI of idle after it) at tick `t` on module `i`.
@@ -132,6 +133,12 @@ impl Syn {
         self
     }
 
+    /// The Adapter LSM PM handshake of state `k` (RDI encoding) is through for module `i` (the checker's `assume_pm_adapter`).
+    pub fn pm_adapter(&mut self, i: usize, k: u8) -> &mut Syn {
+        self.pm_ad.push((i, k));
+        self
+    }
+
     pub fn tweak(&mut self, f: impl Fn(u64, usize, &mut Dir) + 'static) -> &mut Syn {
         self.tweak = Some(Box::new(f));
         self
@@ -141,6 +148,9 @@ impl Syn {
         let mut chk = Checker::new(self.g, MS);
         for &i in &self.line_errs {
             chk.declare_line_error(i);
+        }
+        for &(i, k) in &self.pm_ad {
+            chk.assume_pm_adapter(i, k);
         }
         let mut tx = [SbTx::new(), SbTx::new()];
         let mut st = [S_RESET, S_RESET];

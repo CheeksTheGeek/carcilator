@@ -80,6 +80,8 @@ impl Link {
                 ra.data.v ^= 1 << lane;
             }
         }
+        self.a.stall_auto = self.ada.is_none();
+        self.b.stall_auto = self.adb.is_none();
         self.ta = self.a.step(&ra);
         self.tb = self.b.step(&rb);
         self.t += 1;

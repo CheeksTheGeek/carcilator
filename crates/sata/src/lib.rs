@@ -21,6 +21,9 @@
 )]
 
 pub mod code;
+pub mod oob;
+pub mod phy;
+pub mod sim;
 pub mod tables;
 
 pub use periph::{Ps, Violation};

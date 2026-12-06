@@ -161,6 +161,9 @@ pub enum PinFault {
     /// The interconnect sends the DVM Complete of a Sync to a Manager that initiated no Sync (DVM-5); with a lone ACE Manager a second Complete follows the
     /// genuine one (the interconnect's answer to a Sync with no recipient, H D13.2.2 step 7, is legal and must not be reported).
     DvmEarlyComplete,
+    /// The interconnect attributes a recipient's DVM Complete to the first Sync it answered that lists the recipient, not to the oldest Sync that reached the recipient
+    /// (the pre-fix behaviour): with Syncs of two initiators in flight it completes one of them before a recipient did (DVM-5).
+    DvmSyncAttribution,
     /// The interconnect returns a line with unknown bits as known (the unknown mask is dropped once).
     XLost,
 }
@@ -1448,8 +1451,14 @@ pub struct AceIc {
     sf: Vec<u32>,
     /// The minimum PoS exclusive monitor (H D9.3.1): per port, a registered Exclusive sequence.
     pos_reg: Vec<bool>,
-    /// DVM Syncs answered: (initiating port, recipients, Completes received, a copy of the Sync job to build the DVM Complete from).
-    syncs: Vec<(usize, u32, u32, Box<Job>)>,
+    /// DVM Syncs answered: (initiating port, recipients, Completes received, a copy of the Sync job to build the DVM Complete from, the id of the Sync job).
+    syncs: Vec<(usize, u32, u32, Box<Job>, usize)>,
+    /// Per port: the Syncs (job ids) that reached it on AC and that it has not completed yet, in the order of their AC handshakes at it. A DVM Complete names no Sync
+    /// (E C12.2: a component only counts the Completes it owes), so the Completes of a port are the Completes of its Syncs in that order, whichever Syncs of other
+    /// initiators overlap.
+    sync_fifo: Vec<VecDeque<usize>>,
+    /// The Completes already received for a Sync that has not been answered yet (its job id -> ports): a recipient may complete before the initiator got its R.
+    sync_done: BTreeMap<usize, u32>,
     /// Per port: the next DVM message is the second part of a two-part message.
     dvm_second: Vec<bool>,
     /// The port in the middle of a two-part DVM message: no other DVM message goes out on AC until its second part was answered.
@@ -1481,6 +1490,8 @@ impl AceIc {
             sf: vec![0; cfg.n_lines],
             pos_reg: vec![false; n],
             syncs: Vec::new(),
+            sync_fifo: vec![VecDeque::new(); n],
+            sync_done: BTreeMap::new(),
             dvm_second: vec![false; n],
             dvm_owner: None,
             lock: vec![None; cfg.n_lines],
@@ -1551,7 +1562,7 @@ impl AceIc {
         // the DVM Complete to the initiator of a Sync once every recipient's Complete is in (H D13.2.2 step 7)
         let (ready, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.syncs).into_iter().partition(|s| s.1 == s.2);
         self.syncs = rest;
-        for (origin, _, _, tmpl) in ready {
+        for (origin, _, _, tmpl, _) in ready {
             let jid = self.next_job;
             self.next_job += 1;
             let mut j = *tmpl;
@@ -1731,6 +1742,10 @@ impl AceIc {
                     return;
                 }
                 if prev[t].acvalid && m[t].acready {
+                    let j = &self.jobs[&id];
+                    if j.kind == Kind::DvmMessage && !j.dvm_second && (j.dvm_addr >> 12) & 7 == 4 {
+                        self.sync_fifo[t].push_back(id);
+                    }
                     self.jobs.get_mut(&id).unwrap().stage = Stage::SnCr;
                 }
             }
@@ -2111,13 +2126,22 @@ impl AceIc {
             // a Sync was answered: its recipients owe a DVM Complete each; the initiator gets one when all arrived
             let j = self.jobs[&id].clone();
             let recips = j.targets.iter().fold(0u32, |m, t| m | 1 << t);
-            self.syncs.push((port, recips, 0, Box::new(j)));
+            let early = self.sync_done.remove(&id).unwrap_or(0);
+            self.syncs.push((port, recips, early, Box::new(j), id));
             lock(&self.w).dvm[1] += 1;
         }
-        if kind == Kind::DvmComplete
-            && let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> port & 1 == 0)
-        {
-            s.2 |= 1 << port;
+        if kind == Kind::DvmComplete {
+            let sid = self.sync_fifo[port].pop_front();
+            if self.cfg.fault == Some(PinFault::DvmSyncAttribution) {
+                if let Some(s) = self.syncs.iter_mut().find(|s| s.1 >> port & 1 != 0 && s.2 >> port & 1 == 0) {
+                    s.2 |= 1 << port;
+                }
+            } else if let Some(sid) = sid {
+                match self.syncs.iter_mut().find(|s| s.4 == sid) {
+                    Some(s) => s.2 |= 1 << port,
+                    None => *self.sync_done.entry(sid).or_insert(0) |= 1 << port,
+                }
+            }
         }
         if self.cfg.classes[port] == Class::Ace && !self.jobs[&id].xfail && matches!(kind, Kind::ReadClean | Kind::ReadNotSharedDirty | Kind::ReadShared | Kind::ReadUnique | Kind::CleanUnique | Kind::MakeUnique) {
             self.sf[line] |= bit(port);

@@ -1248,3 +1248,48 @@ fn an_exclusive_store_after_a_reset_monitor_fails_without_storing() {
     }
     assert!(events >= 3, "exclusive stores that met a reset monitor: {events}");
 }
+
+/// Syncs of two initiators in flight (E C12.2: a component counts the Completes it owes): the interconnect gives a recipient's DVM Complete to the oldest Sync that
+/// reached that recipient, and the checker attributes the Completes of a Manager the same way. Seeds 21 (the checker reported DVM-5 "Complete before the Sync's AC
+/// handshake" for a legal Complete of a Manager that had two Syncs in flight) and 126 (the interconnect completed a Sync before a recipient had: DVM-5 "to the
+/// initiator with Completes ...") were found by the end-to-end seed sweep; the others are the sweep of the Rust bench.
+#[test]
+fn syncs_of_two_initiators_in_flight_are_clean_over_many_seeds() {
+    let mut syncs = 0;
+    for seed in [21u64, 126].into_iter().chain(0..60) {
+        for (nc, nl, dvm) in [(3usize, 2usize, 20u32), (4, 1, 40)] {
+            let mut b = AceBench::new(nc, nl, 8, 5, seed, 3000, 30, None).with_dvm(dvm).with_excl(15);
+            b.run(3000 * 600 + 50_000);
+            assert_clean(&b, &format!("seed {seed}, {nc} caching managers"));
+            assert!(wl(&b).errors.is_empty(), "{}", report(&b));
+            syncs += wl(&b).dvm[1];
+        }
+    }
+    // the heavy-DVM configuration in which Syncs of all three managers overlap most
+    for seed in 0..60u64 {
+        let mut b = AceBench::new(3, 0, 8, 5, seed, 1500, 80, None).with_dvm(90);
+        b.run(1500 * 600 + 50_000);
+        assert_clean(&b, &format!("seed {seed}, 90 percent DVM"));
+        syncs += wl(&b).dvm[1];
+    }
+    assert!(syncs > 1000, "Syncs answered: {syncs}");
+}
+
+/// Fault isolation: `DvmSyncAttribution` is the pre-fix attribution (the first Sync answered, not the oldest that reached the recipient). It completes a Sync before one
+/// of its recipients did, which the checker reports as DVM-5 and nothing else, on the seeds where Syncs of two initiators overlap.
+#[test]
+fn the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone() {
+    let mut caught = 0;
+    // three caching managers that issue DVM messages 90 percent of the time keep several Syncs in flight (seeds 43, 79, 89 of this range overlap them in the bad order)
+    for seed in 0..120u64 {
+        let mut bad = AceBench::new(3, 0, 8, 5, seed, 1500, 80, Some(PinFault::DvmSyncAttribution)).with_dvm(90);
+        bad.run(1500 * 600 + 50_000);
+        let v = &bad.mon.ck.violations;
+        assert!(v.iter().all(|x| x.rule == Rule::DvmSyncComplete), "seed {seed}: DVM-5 alone: {}", report(&bad));
+        let mut good = AceBench::new(3, 0, 8, 5, seed, 1500, 80, None).with_dvm(90);
+        good.run(1500 * 600 + 50_000);
+        assert_clean(&good, &format!("seed {seed}, no fault"));
+        caught += usize::from(!v.is_empty());
+    }
+    assert!(caught >= 3, "seeds with overlapping Syncs that the fault reaches: {caught}");
+}

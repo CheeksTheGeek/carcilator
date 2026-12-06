@@ -255,6 +255,7 @@ fn clean_shared_persist_is_answered_with_comp_after_snooping_the_holder() {
         s.run(30);
         assert_eq!(s.inbox_of(1, |f| f.opcode == COMP && f.txn == 7).len(), 1, "opcode {opc:#x}: exactly one Comp");
         assert!(s.hn.idle(), "opcode {opc:#x}: the tracker is free again");
+        assert_eq!(s.home_to(s.n_rn, |f| f.ch == Ch::Req && f.txn != 0 && f.opcode == READ_NO_SNP).len(), 1, "opcode {opc:#x}: only the read of RN-F 0 reaches the Subordinate (a dataless request reads nothing)");
     }
     // nobody holds the line: the Comp follows at once
     let mut s = Scr::new(2, 3, 0, false, |_| {});
@@ -594,6 +595,44 @@ fn dvm_goes_to_the_masked_request_nodes_only() {
     assert_eq!(s.inbox_of(0, |f| f.opcode == COMP && f.txn == 3).len(), 1);
     assert_eq!(s.w.stats.dvm, 1);
     assert!(s.hn.idle());
+}
+
+/// The fault `DVM_OLD_PACK` makes the first SnpDVMOp round carry the pre-fix packing exactly: part 1 = the request address with the low four bits cleared, part 2 =
+/// the payload bits 47:4 with Snp.Addr[0] set, FwdNID and VMIDExt zero; the other recipient of the round and every later round carry Table 8-8.
+#[test]
+fn the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once() {
+    let mut s = Scr::new(3, 4, fault::DVM_OLD_PACK, false, |_| {});
+    s.run_to(2100);
+    let (ty, payload) = (3u64, 0x0123_4567_89AFu64);
+    dvm_op(&mut s, 0, 7, ty, payload);
+    s.run(80);
+    let req = BASE | (ty << 11) | 0x1F0;
+    let old: Vec<(u64, u16, u16)> = vec![(req & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];
+    let new = dvm_ref::parts(req, payload, 48);
+    let got = |l: usize| {
+        let mut v: Vec<(u64, u16, u16)> = dvm_snoops(&s, l).iter().map(|f| (f.addr, f.fwd_nid, f.fwd_txn)).collect();
+        v.sort();
+        v
+    };
+    let mut want_old = old.clone();
+    want_old.sort();
+    let mut want_new: Vec<(u64, u16, u16)> = new.iter().map(|p| (p.0, p.1, u16::from(p.2))).collect();
+    want_new.sort();
+    assert_eq!(got(1), want_old, "the first recipient of the faulty round");
+    assert_eq!(got(2), want_new, "the second recipient gets Table 8-8 (the fault is injected once)");
+    // the next round is clean
+    for l in [1usize, 2] {
+        let sn = dvm_snoops(&s, l);
+        let r = Flit { ch: Ch::Rsp, src: 1 + l as u16, tgt: HN, txn: sn[0].txn, opcode: SNP_RESP, ..Default::default() };
+        s.snd(l, r);
+    }
+    s.run(60);
+    dvm_op(&mut s, 0, 8, ty, payload);
+    s.run(80);
+    assert_eq!(dvm_snoops(&s, 1).len(), 4);
+    let mut second: Vec<_> = dvm_snoops(&s, 1).into_iter().skip(2).map(|f| (f.addr, f.fwd_nid, f.fwd_txn)).collect();
+    second.sort();
+    assert_eq!(second, want_new, "the second round of the first recipient");
 }
 
 /// With the early-Comp fault the operation outlives the Comp until the last SnpResp (no second Comp).
@@ -1292,6 +1331,13 @@ fn the_run_controller_reports_a_tracker_that_is_still_held_when_the_link_went_qu
         }
         assert_eq!(m.phase, if fault == 0 { Phase::Deact } else { Phase::Epilogue }, "the run still ends: the leak is reported, not waited for");
     }
+    // a world that no Home has clocked holds no tracker (the census starts at 0)
+    let (mut m, mut w) = mon(|_| {});
+    assert_eq!(w.hn_live, 0);
+    for _ in 0..100 {
+        tick(&mut m, &mut w, &ends(3));
+    }
+    assert!(w.errors.is_empty() && m.phase == Phase::Deact, "{:?}", w.errors);
     // the fault run with the epilogue: the census is taken when the epilogue ends, and the deliberate leak of the fault is not one
     let (mut m, mut w) = mon(|c| c.fault = fault::MISSING_COMPACK);
     w.hn_live = 2;
@@ -1305,6 +1351,22 @@ fn the_run_controller_reports_a_tracker_that_is_still_held_when_the_link_went_qu
     }
     assert_eq!(m.phase, Phase::Deact);
     assert!(w.errors.is_empty(), "{:?}", w.errors);
+}
+
+/// The fault codes are the numbers of `+AMBA_FAULT=n` (tools/amba/run_coh.sh names them: 22 .. 28 for the DVM runs) and of `HnFCfg::fault`: a renumbered constant
+/// would run another fault.
+#[test]
+fn the_fault_codes_are_the_numbers_of_the_plusarg() {
+    let codes = [
+        (fault::STALE_DATA, 1), (fault::ILLEGAL_STATE, 2), (fault::MISSING_SNOOP, 3), (fault::CREDIT_LEAK, 4), (fault::MISSING_COMPACK, 5), (fault::NO_FLITPEND, 6), (fault::RET_ON_REQ, 7),
+        (fault::DIRECT_SRC, 8), (fault::ACK_TO_SRC, 9), (fault::DCT_FWD_IDS, 10), (fault::DCT_RESP_STATE, 11), (fault::DCT_DATA_IDS, 12), (fault::DWT_COMP_DBID, 13), (fault::EXCL_OKAY, 14),
+        (fault::EXCL_DMT, 15), (fault::EXCL_NO_SET, 16), (fault::ATM_ALIGN, 17), (fault::ATM_RESP, 18), (fault::ATM_BE, 19), (fault::ATM_WRONG, 20), (fault::ATM_BAD_RETURN, 21),
+        (fault::DVM_REQ, 22), (fault::DVM_PAYLOAD, 23), (fault::DVM_RESP_EARLY, 24), (fault::DVM_SYNC_EARLY, 25), (fault::DVM_COMP_EARLY, 26), (fault::PTL_ZERO_FILL, 27), (fault::DVM_OLD_PACK, 28),
+        (fault::PREFETCH_LEAK, 29),
+    ];
+    for (code, want) in codes {
+        assert_eq!(code, want);
+    }
 }
 
 /// The fault run's epilogue (`MISSING_COMPACK`): after the quiet time the controller announces the epilogue read at the next edge and waits for it; it ends when

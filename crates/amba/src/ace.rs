@@ -764,6 +764,8 @@ struct DvmRec {
 /// A DVM Sync that was answered: the recipients, the ones that saw it on AC, the ones that issued their DVM Complete.
 #[derive(Clone, Debug)]
 struct SyncRec {
+    /// The `seq` of the DVM request of the Sync (the key of the per-Manager queues of Syncs waiting for their DVM Complete).
+    seq: u64,
     origin: usize,
     recips: u32,
     acs: u32,
@@ -816,6 +818,8 @@ pub struct Checker {
     dvm_part2: Vec<Option<u32>>,
     dvm: Vec<DvmRec>,
     dvm_syncs: Vec<SyncRec>,
+    /// Per Manager: the Syncs that reached it on AC and that it has not completed yet, in the order of their AC handshakes at it.
+    sync_q: Vec<std::collections::VecDeque<u64>>,
     dvm_seq: u64,
     /// Every event with its cycle, in order, when a test or a replay driver switches it on (`Some`).
     pub tap: Option<Vec<(u64, Ev)>>,
@@ -827,7 +831,7 @@ pub struct Checker {
 impl Checker {
     pub fn new(cfg: AceCfg) -> Self {
         let n = cfg.classes.len();
-        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), reported: BTreeMap::new(), seq: 0, pos_reg: vec![false; n], dvm_part2: vec![None; n], dvm: Vec::new(), dvm_syncs: Vec::new(), dvm_seq: 0, violations: Vec::new(), tap: None, counts: BTreeMap::new() }
+        Checker { cfg, cycle: 0, m: vec![Mgr::default(); n], possible: BTreeMap::new(), reported: BTreeMap::new(), seq: 0, pos_reg: vec![false; n], dvm_part2: vec![None; n], dvm: Vec::new(), dvm_syncs: Vec::new(), sync_q: vec![Default::default(); n], dvm_seq: 0, violations: Vec::new(), tap: None, counts: BTreeMap::new() }
     }
     pub fn cfg(&self) -> &AceCfg {
         &self.cfg
@@ -935,15 +939,20 @@ impl Checker {
                 if sync && targets == 0 {
                     // a Sync with no participating component (H D13.2.2 step 7, E C12.3.2 step 7: "when it has received a DVM Complete from each participating
                     // component" holds for the empty set): no AC handshake will record it, yet the interconnect owes the initiator its DVM Complete at once
-                    self.dvm_syncs.push(SyncRec { origin: mgr, recips: 0, acs: 0, completes: 0 });
+                    self.dvm_syncs.push(SyncRec { seq: self.dvm_seq, origin: mgr, recips: 0, acs: 0, completes: 0 });
                 }
             }
             _ => {
-                // DVM-5: the DVM Complete of a recipient follows the Sync's AC handshake at that Manager
-                let hit = self.dvm_syncs.iter_mut().find(|s| s.recips >> mgr & 1 != 0 && s.completes >> mgr & 1 == 0);
-                match hit {
-                    Some(s) if s.acs >> mgr & 1 != 0 => s.completes |= 1 << mgr,
-                    Some(_) => {
+                // DVM-5: the DVM Complete of a recipient follows the Sync's AC handshake at that Manager. A Complete names no Sync (E C12.2: a component only counts the
+                // Completes it owes), so the Syncs of one Manager are completed in the order they reached it, whichever Syncs of other initiators overlap
+                let waiting = self.dvm_syncs.iter().any(|s| s.recips >> mgr & 1 != 0 && s.completes >> mgr & 1 == 0);
+                match self.sync_q[mgr].pop_front() {
+                    Some(seq) => {
+                        if let Some(s) = self.dvm_syncs.iter_mut().find(|s| s.seq == seq) {
+                            s.completes |= 1 << mgr;
+                        }
+                    }
+                    None if waiting => {
                         self.viol(Rule::DvmSyncComplete, Some(mgr), "DVM Complete before the Sync's AC handshake at this Manager".to_string());
                     }
                     None => self.viol(Rule::DvmSyncComplete, Some(mgr), format!("DVM Complete with no DVM Sync to complete {:?}", self.dvm_syncs)),
@@ -963,8 +972,9 @@ impl Checker {
                 if let Some(s) = self.dvm_syncs.iter_mut().find(|s| s.origin == origin && s.recips == recips && s.acs >> mgr & 1 == 0 && id > 0) {
                     s.acs |= 1 << mgr;
                 } else {
-                    self.dvm_syncs.push(SyncRec { origin, recips, acs: 1 << mgr, completes: 0 });
+                    self.dvm_syncs.push(SyncRec { seq: id, origin, recips, acs: 1 << mgr, completes: 0 });
                 }
+                self.sync_q[mgr].push_back(id);
             }
             return Some(self.dvm[i].seq);
         }

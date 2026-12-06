@@ -19,31 +19,31 @@ e(F, r"if fs & 3 != 0 && link < self\.cfg\.n_rnf \{", "EQUIV",
 
 # ---- Direct Write-data Transfer: sent_dbid is redundant with the phase
 e(F, r"t\.sent_dbid = true;", "EQUIV",
-  "`sent_dbid` is read only by `hn_data_ready` (lines 1889 `!t.sent_dbid`, 1895 `if !t.sent_dbid`, 1906 `if sent_dbid { return }`). This assignment is followed on the next line by an assignment of `phase` away from `WaitWb` (1837 SnWr, 1900 WaitData, 1917 WaitData, 1935 SnWr), and a tracker not in `WaitWb` is never sent through `hn_after_snoops` / `hn_data_ready` again (the only re-entry is the loop of step() at line 1464, `phase == WaitWb`; the other caller of `hn_data_ready`, `hn_sn_dat`, runs once per tracker because `sn_map.remove(&f.txn)` precedes it and `needs_sn_read` issues one Subordinate read per tracker): so the flag is never looked at after it is set, and removing / inverting it changes nothing", "bool:true->false@\\d+|delete:delete", 1835)
+  "`sent_dbid` is read only by `hn_data_ready` (lines 1889 `!t.sent_dbid`, 1895 `if !t.sent_dbid`, 1906 `if sent_dbid { return }`). This assignment is followed on the next line by an assignment of `phase` away from `WaitWb` (1837 SnWr, 1900 WaitData, 1917 WaitData, 1935 SnWr), and a tracker not in `WaitWb` is never sent through `hn_after_snoops` / `hn_data_ready` again (the only re-entry is the loop of step() at line 1464, `phase == WaitWb`; the other caller of `hn_data_ready`, `hn_sn_dat`, runs once per tracker because `sn_map.remove(&f.txn)` precedes it and `needs_sn_read` issues one Subordinate read per tracker): so the flag is never looked at after it is set, and removing / inverting it changes nothing", "bool:true->false@\\d+|delete:delete", 1862)
 e(F, r"t\.sent_dbid = true;", "EQUIV",
-  "same proof as line 1835: the following `t.phase = Ph::WaitData;` (line 1900) takes the tracker out of `WaitWb`, `hn_data_ready` is not re-entered, `sent_dbid` is never read again", "bool:true->false@\\d+|delete:delete", 1896)
+  "same proof as line 1835: the following `t.phase = Ph::WaitData;` (line 1900) takes the tracker out of `WaitWb`, `hn_data_ready` is not re-entered, `sent_dbid` is never read again", "bool:true->false@\\d+|delete:delete", 1923)
 e(F, r"t\.sent_dbid = true;", "EQUIV",
-  "the two guards of the near-atomic branch are redundant with each other and the mutant removes one: this line (flag, read at 1906) and `t.phase = Ph::WaitData;` (1917, which stops the step() loop re-entering the tracker); with the flag unset the phase guard still holds, and nothing re-enters `hn_data_ready` otherwise", "bool:true->false@\\d+|delete:delete", 1915)
+  "the two guards of the near-atomic branch are redundant with each other and the mutant removes one: this line (flag, read at 1906) and `t.phase = Ph::WaitData;` (1917, which stops the step() loop re-entering the tracker); with the flag unset the phase guard still holds, and nothing re-enters `hn_data_ready` otherwise", "bool:true->false@\\d+|delete:delete", 1942)
 e(F, r"t\.sent_dbid = true;", "EQUIV",
-  "same as 1915 for the far atomic: this flag (read at 1906) and `t.phase = Ph::SnWr;` (1935) both end the re-entry; the mutant removes the flag, the phase guard remains", "bool:true->false@\\d+|delete:delete", 1934)
+  "same as 1915 for the far atomic: this flag (read at 1906) and `t.phase = Ph::SnWr;` (1935) both end the re-entry; the mutant removes the flag, the phase guard remains", "bool:true->false@\\d+|delete:delete", 1961)
 e(F, r"t\.phase = Ph::WaitData;", "EQUIV",
-  "the phase write is redundant with `t.sent_dbid = true;` (line 1915) for this atomic branch: if the tracker stays in `WaitWb` (snoop data present, `have` is `Some`) the loop at line 1464 calls `hn_after_snoops` again, which for an atomic (`needs_sn_read` false: `!t.far && have.is_none()` is false with `have` Some) runs `t.mem = have`, `t.mem_x = t.snp_x` with unchanged values and reaches `hn_data_ready`, which returns at line 1906 (`sent_dbid`) before any rng draw or send; when `have` is `None` the tracker left `WaitWb` for `SnRd` (line 1747) before this call. `hn_atomic_data` (1996) takes it out of `WaitWb` when the operand arrives", "delete:delete", 1917)
+  "the phase write is redundant with `t.sent_dbid = true;` (line 1915) for this atomic branch: if the tracker stays in `WaitWb` (snoop data present, `have` is `Some`) the loop at line 1464 calls `hn_after_snoops` again, which for an atomic (`needs_sn_read` false: `!t.far && have.is_none()` is false with `have` Some) runs `t.mem = have`, `t.mem_x = t.snp_x` with unchanged values and reaches `hn_data_ready`, which returns at line 1906 (`sent_dbid`) before any rng draw or send; when `have` is `None` the tracker left `WaitWb` for `SnRd` (line 1747) before this call. `hn_atomic_data` (1996) takes it out of `WaitWb` when the operand arrives", "delete:delete", 1944)
 e(F, r"t\.phase = Ph::SnWr;", "EQUIV",
-  "far-atomic branch: redundant with `t.sent_dbid = true;` (line 1934) exactly as line 1917: a re-entry through the step() loop reaches `hn_data_ready` and returns at `sent_dbid` (line 1906) before any draw or send, and `hn_sn_rsp` (2351) / `hn_atomic_data` move the phase on", "delete:delete", 1935)
+  "far-atomic branch: redundant with `t.sent_dbid = true;` (line 1934) exactly as line 1917: a re-entry through the step() loop reaches `hn_data_ready` and returns at `sent_dbid` (line 1906) before any draw or send, and `hn_sn_rsp` (2351) / `hn_atomic_data` move the phase on", "delete:delete", 1962)
 e(F, r"tm\.phase = Ph::SnWr;", "EQUIV",
-  "the previous phase here is `WaitData` (set at 1917 / 2351 before the operand can arrive: `hn_atomic_data` is entered by the operand flit of the DBID the Home handed out after that assignment), neither `WaitWb` nor `WaitAck`, and the only readers of `phase` test those two values", "delete:delete", 1996)
+  "the previous phase here is `WaitData` (set at 1917 / 2351 before the operand can arrive: `hn_atomic_data` is entered by the operand flit of the DBID the Home handed out after that assignment), neither `WaitWb` nor `WaitAck`, and the only readers of `phase` test those two values", "delete:delete", 2023)
 e(F, r"tm\.phase = Ph::SnWr;", "EQUIV",
-  "the previous phase is `WaitData` (line 1900, set when the DBIDResp / CompDBIDResp is sent, before the write data can arrive), neither `WaitWb` nor `WaitAck`; `phase` is read only by `== WaitWb` (1464) and `== WaitAck` (2124)", "delete:delete", 2335)
+  "the previous phase is `WaitData` (line 1900, set when the DBIDResp / CompDBIDResp is sent, before the write data can arrive), neither `WaitWb` nor `WaitAck`; `phase` is read only by `== WaitWb` (1464) and `== WaitAck` (2124)", "delete:delete", 2374)
 e(F, r"t\.phase = Ph::WaitData;", "EQUIV",
-  "the previous phase is `SnWr` (1935, set before the request reaches the Subordinate that answers with the DBIDResp), neither `WaitWb` nor `WaitAck`; `phase` is read only by `== WaitWb` (1464) and `== WaitAck` (2124)", "delete:delete", 2351)
+  "the previous phase is `SnWr` (1935, set before the request reaches the Subordinate that answers with the DBIDResp), neither `WaitWb` nor `WaitAck`; `phase` is read only by `== WaitWb` (1464) and `== WaitAck` (2124)", "delete:delete", 2390)
 
 # ---- CleanUnique / CleanShared / CleanInvalid with dirty snoop data: unreachable branch
 e(F, r"t\.pending_pd_write = true;", "DEAD",
-  "the `if let Some(d) = pd` block of the CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID arm (lines 1876-1883) is dead: `HTx::pd` is assigned only at line 2251 under `f.resp & 4 != 0 && !write_now`, and `write_now` (line 2248) is true for exactly these three opcodes whenever `f.resp & 4 != 0`, so a tracker of one of them never holds `pd`", "bool:true->false@\\d+|delete:delete", 1878)
-e(F, r"t\.phase = Ph::SnWr;", "DEAD", "same dead block as line 1878 (`pd` is `None` for CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID)", "delete:delete", 1879)
+  "the `if let Some(d) = pd` block of the CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID arm (lines 1876-1883) is dead: `HTx::pd` is assigned only at line 2251 under `f.resp & 4 != 0 && !write_now`, and `write_now` (line 2248) is true for exactly these three opcodes whenever `f.resp & 4 != 0`, so a tracker of one of them never holds `pd`", "bool:true->false@\\d+|delete:delete", 1905)
+e(F, r"t\.phase = Ph::SnWr;", "DEAD", "same dead block as line 1878 (`pd` is `None` for CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID)", "delete:delete", 1906)
 e(F, r"self\.hn_reply\(w, id, false\);", "EQUIV",
   "`pass` is read by `hn_reply` only in the READ_NOT_SHARED_DIRTY / READ_SHARED / READ_UNIQUE arms of the `resp` match; this call is the CLEAN_UNIQUE | CLEAN_SHARED | CLEAN_INVALID arm, whose `resp` is `0b010` / `0b000` whatever `pass` is, and `pass` is used nowhere else",
-  "bool:false->true@\\d+", 1884)
+  "bool:false->true@\\d+", 1911)
 e(F, r"MAKE_UNIQUE \| MAKE_INVALID => self\.hn_reply\(w, id, false\),", "EQUIV",
   "`pass` is read by `hn_reply` only in the READ_NOT_SHARED_DIRTY / READ_SHARED / READ_UNIQUE arms; MAKE_UNIQUE gets `0b110` and MAKE_INVALID `0b000` whatever `pass` is", "bool:false->true@\\d+")
 
@@ -52,8 +52,8 @@ e(F, r"\(t\.mem\.unwrap_or\(\[0; WORDS\]\), t\.mem_x\)", "EQUIV",
   "the fallback is never taken where the value is used: at 1968 the tracker is a near atomic whose `mem` is `have` or the Subordinate's data (`needs_sn_read` = `!t.far && have.is_none()`) before the operand arrives; at 2035 `data` is used only for the read opcodes, whose `mem` is likewise `Some` (`needs_sn_read` for READ_ONCE .. READ_UNIQUE is `have.is_none()`, READ_NO_SNP always), and a dataless response ignores `data`",
   r"lit:0->1@\d+")
 e(F, r"tm\.pending_pd_write = false;", "EQUIV",
-  "`pending_pd_write` is set only at 1867 (READ_ONCE .. READ_NO_SNP arm) and in the dead block at 1878, so it is already false for an atomic tracker (1997) and for a write tracker (2336); both are false-to-false", "delete:delete", 1997)
-e(F, r"tm\.pending_pd_write = false;", "EQUIV", "see line 1997 (a WriteUnique / WriteNoSnp tracker never has `pending_pd_write`)", "delete:delete", 2336)
+  "`pending_pd_write` is set only at 1867 (READ_ONCE .. READ_NO_SNP arm) and in the dead block at 1878, so it is already false for an atomic tracker (1997) and for a write tracker (2336); both are false-to-false", "delete:delete", 2024)
+e(F, r"tm\.pending_pd_write = false;", "EQUIV", "see line 1997 (a WriteUnique / WriteNoSnp tracker never has `pending_pd_write`)", "delete:delete", 2375)
 e(F, r"self\.htx\[id\]\.as_mut\(\)\.unwrap\(\)\.pending_pd_write = false;", "EQUIV",
   "the flag is read once per tracker, at the line above (2401), by the CompDBIDResp of the tracker's only Subordinate write; afterwards the tracker only runs `hn_reply`, which ends it (`hn_done`) or waits for the CompAck, and no later code reads `pending_pd_write`", "bool:false->true@\\d+|delete:delete")
 e(F, r"self\.htx\[id\]\.as_mut\(\)\.unwrap\(\)\.pd = None;", "EQUIV",
@@ -85,7 +85,7 @@ e(F, r"t\.wmask \|= \(0\.\.4\)\.fold\(0u8", "EQUIV",
   "`m | 1 << (k - h)` instead of `(k + h)`: `h` is 0 or 4 (`(data_id >> 1) * 4`, DataID 0 / 2 on a 256-bit channel); for h = 0 the two are equal, and for h = 4 the shift amount of a u8 shift is taken modulo 8 in the release profile the mutation runs in (no overflow checks): `k - 4` wraps to 2^64 - 4 + k, which is k + 4 modulo 8, the same bit; a debug build panics on the subtraction (`k < h`), so the mutant is a release-profile equivalent only", r"arith:\+->-@\d+")
 e(F, r"if l < self\.cfg\.n_rn \{", "EQUIV",
   "with `l == n_rn` (the DBIDResp / CompDBIDResp of the Subordinate addressed to the id after the last RN) no tracker has `link == n_rn`, and `send_rn(n_rn, f)` queues a RSP flit on the Subordinate-link end, which transmits REQ and DAT only: `Ep::send` queues it (its `debug_assert!` on the transmit channel is compiled out of a release build, the profile mutation runs in) and the transmit loop skips a channel it does not transmit, so nothing is ever driven and `quiet` / `idle` ignore it; a debug build panics there (`the_subordinate_data_for_a_missing...` also sends this DBIDResp)",
-  r"cmp:<-><=@\d+", 2362)
+  r"cmp:<-><=@\d+", 2401)
 e(F, r"mem\.copy_from_slice|let mem = t\.mem\.get_or_insert\(\[0; WORDS\]\);", "EQUIV",
   "both halves are written by `mem[h..h + 4].copy_from_slice` before `mem_beats == 0b11` lets `t.mem` be used (h = 0 and 4 cover all 8 words)", r"lit:0->1@\d+")
 e(F, r"t\.mem_beats = 0;", "EQUIV",

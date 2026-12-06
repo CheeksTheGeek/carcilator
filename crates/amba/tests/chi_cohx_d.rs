@@ -527,3 +527,24 @@ fn the_unused_payload_bits_are_zero_for_every_dvmop() {
         }
     }
 }
+
+/// E.b Table 2-15: DataID 1 and 3 are Reserved on a 256-bit channel and DataID 1, 2 and 3 on a 512-bit channel. The data of an atomic in such a packet is a violation
+/// even when its byte enables are exactly the ones the packet would need to hold the window (the DataID, not the enables, is what is wrong).
+#[test]
+fn atomic_data_in_a_reserved_dataid_is_a_violation_even_with_matching_byte_enables() {
+    for (db, reserved) in [(32usize, vec![1u8, 3]), (64, vec![1, 2, 3])] {
+        for id in reserved {
+            // the window 8 bytes into the packet that DataID `id` would name: the packet's own enables are 0xFF00
+            let off = 16 * u64::from(id) + 8;
+            let be = 0xFFu64 << 8;
+            let right = ((off as usize / db) * (db / 16)) as u8;
+            let right_be = 0xFFu64 << (off as usize % db);
+            assert_ne!(right, id, "db {db}: the window belongs to another packet than the reserved one");
+            let t = atomic_at(db, off, (id, be), (right, right_be));
+            // the operand's packet is also a data-beat violation (RSP-14): the DataID is Reserved and the atomic's data is not in its packet
+            assert_eq!((t.count(Rule::AtomicData), t.count(Rule::AtomicResp), t.count(Rule::DataBeats)), (1, 0, 1), "db {db} DataID {id}: operand");
+            let t = atomic_at(db, off, (right, right_be), (id, be));
+            assert_eq!((t.count(Rule::AtomicData), t.count(Rule::AtomicResp), t.count(Rule::DataBeats)), (0, 1, 0), "db {db} DataID {id}: data (the CompData of an atomic is checked by ATM-2 alone)");
+        }
+    }
+}

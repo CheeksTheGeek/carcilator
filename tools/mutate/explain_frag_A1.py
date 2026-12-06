@@ -38,7 +38,7 @@ e(F, r"atomic_addr: 0,", "EQUIV",
 e(F, r"self\.tx = Some\(RTx \{ op, line, txn, flit: flit\.clone\(\)", "EQUIV",
   "`data`, `xdat`, `resp`, `resp_err` of a new RTx are read only by `rn_read_done`, which `rn_dat` calls once `beats == 0b11`, i.e. after both halves of `data` / `xdat` were copied (939, 940) and `resp` / `resp_err` were assigned from the same flit (942, 946); `t.resp` has no other reader (line 903 only writes it)", r"lit:0->1@130|lit:0->1@147|lit:0->1@157|lit:0->1@198")
 e(F, r"t\.dbid = Some\(f\.dbid\);", "EQUIV",
-  "`rn_atomic_data` is called (907) only when `f.opcode != COMP`, and `rn_rsp` has just stored `t.dbid = Some(f.dbid)` from the same flit under the same condition (898-900); the assignment in `rn_atomic_data` repeats it", r"delete:delete", line=678)
+  "`rn_atomic_data` is called (907) only when `f.opcode != COMP`, and `rn_rsp` has just stored `t.dbid = Some(f.dbid)` from the same flit under the same condition (898-900); the assignment in `rn_atomic_data` repeats it", r"delete:delete", line=692)
 e(F, r"self\.dvm_parts\.insert\(f\.txn, if early \{ 0xFF \} else \{ 3 \}\);", "EQUIV",
   "the value 3 (`else` arm) is removed by `self.dvm_parts.remove(&f.txn)` on the next lines (`if !early`) before anything reads it; the `early` arm keeps 0xFF", r"lit:3->2@66|lit:3->4@66")
 e(F, r"\(92\.\.=96, St::I \| St::UC \| St::SC\) => self\.rn_start\(CLEAN_SHARED", "EQUIV",

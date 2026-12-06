@@ -172,6 +172,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "onfi"
+version = "0.1.0"
+
+[[package]]
 name = "pcie-flit"
 version = "0.1.0"
 dependencies = [
@@ -407,3 +411,7 @@ dependencies = [
  "amba",
  "busmut",
 ]
+
+[[package]]
+name = "xspi"
+version = "0.1.0"

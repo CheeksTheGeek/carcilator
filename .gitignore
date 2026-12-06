@@ -138,3 +138,5 @@ crates/ddr5mod-carc/target/
 crates/cxl-carc/Cargo.toml
 crates/cxl-carc/Cargo.lock
 *.profraw
+crates/onfi-carc/Cargo.toml
+crates/onfi-carc/Cargo.lock

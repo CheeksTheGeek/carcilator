@@ -1,0 +1,22 @@
+crates/amba/src/chi_link.rs:184:logic:&&->||@31	crates/amba/src/chi_link.rs	184	logic	if inp.rxlinkactivereq && !self.rx_run {	SURVIVED	
+crates/amba/src/chi_link.rs:206:logic:&&->||@68	crates/amba/src/chi_link.rs	206	logic	if (0..N_CH).all(|c| !self.tx_en[c] || (self.cr[c] == 0 && self.q[c].is_empty() 	SURVIVED	
+crates/amba/src/chi_link.rs:271:cmp:==->!=@48	crates/amba/src/chi_link.rs	271	cmp	self.ever_up[d as usize] |= now == (true, true);	SURVIVED	
+crates/amba/src/chi_link.rs:271:bool:true->false@52	crates/amba/src/chi_link.rs	271	bool	self.ever_up[d as usize] |= now == (true, true);	SURVIVED	
+crates/amba/src/chi_link.rs:271:bool:true->false@58	crates/amba/src/chi_link.rs	271	bool	self.ever_up[d as usize] |= now == (true, true);	SURVIVED	
+crates/amba/src/chi_pin.rs:96:lit:1->2@49	crates/amba/src/chi_pin.rs	96	lit	b.put(ADDR_BITS as usize, f.addr & ((1 << ADDR_BITS) - 1));	SURVIVED	
+crates/amba/src/ace_sys.rs:149:lit:1->2@4	crates/amba/src/ace_sys.rs	149	lit	1 << m	SURVIVED	
+crates/amba/src/chi_pin.rs:129:lit:1->2@34	crates/amba/src/chi_pin.rs	129	lit	b.put(45, (f.addr & ((1 << ADDR_BITS) - 1)) >> 3);	SURVIVED	
+crates/amba/src/chi_pin.rs:40:lit:64->63@41	crates/amba/src/chi_pin.rs	40	lit	Bits { w: vec![0; width.div_ceil(64)], pos: 0 }	SURVIVED	
+crates/amba/src/ace_sys.rs:159:lit:0->1@28	crates/amba/src/ace_sys.rs	159	lit	let mut mem = vec![[0u64; WORDS]; cfg.n_lines];	SURVIVED	
+crates/amba/src/ace_sys.rs:158:delete:delete	crates/amba/src/ace_sys.rs	158	delete	ack.snoop_filter = true;	SURVIVED	
+crates/amba/src/chi_pin.rs:129:lit:1->2@52	crates/amba/src/chi_pin.rs	129	lit	b.put(45, (f.addr & ((1 << ADDR_BITS) - 1)) >> 3);	SURVIVED	
+crates/amba/src/ace_sys.rs:162:lit:0x1000_0000->268435457@21	crates/amba/src/ace_sys.rs	162	lit	*x = 0x1000_0000 + (l * WORDS + w) as u64;	SURVIVED	
+crates/amba/src/ace_sys.rs:162:lit:0x1000_0000->268435455@21	crates/amba/src/ace_sys.rs	162	lit	*x = 0x1000_0000 + (l * WORDS + w) as u64;	SURVIVED	
+crates/amba/src/ace_sys.rs:162:arith:*->+@37	crates/amba/src/ace_sys.rs	162	arith	*x = 0x1000_0000 + (l * WORDS + w) as u64;	SURVIVED	
+crates/amba/src/ace_sys.rs:162:arith:+->-@45	crates/amba/src/ace_sys.rs	162	arith	*x = 0x1000_0000 + (l * WORDS + w) as u64;	SURVIVED	
+crates/amba/src/ace_sys.rs:162:arith:+->-@32	crates/amba/src/ace_sys.rs	162	arith	*x = 0x1000_0000 + (l * WORDS + w) as u64;	SURVIVED	
+crates/amba/src/ace_sys.rs:177:lit:0->1@22	crates/amba/src/ace_sys.rs	177	lit	next_job: 0,	SURVIVED	
+crates/amba/src/ace_sys.rs:166:lit:0->1@95	crates/amba/src/ace_sys.rs	166	lit	.map(|m| Mgr { cached: m < cfg.n_cached, st: vec![St::I; cfg.n_lines], data: vec	SURVIVED	
+crates/amba/src/ace_sys.rs:208:lit:50->51@31	crates/amba/src/ace_sys.rs	208	lit	if self.errors.len() < 50 {	SURVIVED	
+crates/amba/src/ace_sys.rs:237:lit:2000->2001@55	crates/amba/src/ace_sys.rs	237	lit	if self.cfg.fault.is_some() && self.now == 2000 {	SURVIVED	
+crates/amba/src/ace_sys.rs:205:invert:if !(busmut::off(file!(), &format_args!("erro)	crates/amba/src/ace_sys.rs	205	invert	if busmut::off(file!(), &format_args!("error"), std::panic::Location::caller()) 	SURVIVED	

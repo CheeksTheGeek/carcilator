@@ -1,0 +1,2 @@
+drv nops=5 queries=51 commands=200 reads=69 writes=88 tms=8 resets=4 irqs=253 ia_irqs=25 sg_entries=194 uic=5
+dev commands=217 nops=5 queries=51 reads=17 writes=28 rtts=88 tms=8 rejects=1 check_conditions=25 resets=3 | chk upius=811 reads=17 writes=20 queries=51 nops=5 tms=8 rtts=88 rejects=1 uas=14 resets=3 blocks_checked=53 check_conditions=25 | hchk doorbells=257 completions=256 uic=5 tm=8 data_out=87 | hci commands_done=256 tm_done=8 uic_done=5 | drv nops=5 queries=51 commands=200 reads=69 writes=88 tms=8 resets=4 irqs=253 ia_irqs=25 sg_entries=194 uic=5

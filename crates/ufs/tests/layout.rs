@@ -128,3 +128,29 @@ fn reserved_matrix_equals_the_masks_of_the_tables() {
     let got = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/reserved.txt")).unwrap();
     assert_eq!(got, want);
 }
+
+use ufs::chk::NOP_MAX_PS;
+use ufs::dev::DevCfg;
+
+/// The answer deadline of a TASK MANAGEMENT REQUEST (defined here: the 50 us of the NOP OUT limit) is exact to the picosecond.
+#[test]
+fn task_management_answer_deadline_is_exact() {
+    for (late, want) in [(0u64, false), (1, true)] {
+        let mut c = LinkChk::new(ChkCfg::default());
+        let req = Upiu::tm_req(7, 0, tmf::LU_RESET, 0, 0, 0);
+        c.upiu(1_000_000, true, &req.to_bytes());
+        c.tick(1_000_000 + NOP_MAX_PS as u64 + late);
+        assert_eq!(c.rules().contains(&Rule::TmFunction), want, "{late} ps past the limit");
+    }
+}
+
+/// The checker's default configuration is the default device's (the two literals must agree).
+#[test]
+fn checker_default_configuration_is_the_default_device() {
+    let (c, d) = (ChkCfg::default(), DevCfg::default());
+    assert_eq!(c.lus.len(), d.lus.len());
+    for (a, b) in c.lus.iter().zip(&d.lus) {
+        assert_eq!((a.enabled, a.blocks), (b.enabled, b.blocks));
+    }
+    assert_eq!((c.rev, c.rpmb_adv), (d.rev, d.rpmb_adv));
+}

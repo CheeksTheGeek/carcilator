@@ -195,39 +195,51 @@ fn a_correct_session_raises_nothing_for_20_seeds() {
 /// The same for one seed (the mutation run skips the `20_seeds` tests): every defect raises exactly its rule.
 #[test]
 fn every_defect_raises_exactly_its_rule() {
+    defects_raise_their_rule(1);
+}
+
+/// The same for three more seeds (the mutation run skips the `20_seeds` tests, a different seed changes the data, the tags and the interleaving).
+#[test]
+fn every_defect_raises_exactly_its_rule_on_other_seeds() {
+    for seed in [2, 5, 11] {
+        defects_raise_their_rule(seed);
+    }
+}
+
+fn defects_raise_their_rule(seed: u64) {
     let mut bad = Vec::new();
     for &f in D::ALL {
-        let run = go(f, M::None, H::None, 1);
+        let run = go(f, M::None, H::None, seed);
         if run.rules != vec![rule_of_drv(f)] {
-            bad.push(format!("{f:?}: {}", dump(&run)));
+            bad.push(format!("{f:?} seed {seed}: {}", dump(&run)));
         }
     }
     for &f in M::ALL.iter().filter(|&&f| f != M::RpmbAdvEhsBad) {
-        let run = go(D::None, f, H::None, 1);
+        let run = go(D::None, f, H::None, seed);
         if run.rules != vec![rule_of_dev(f)] {
-            bad.push(format!("{f:?}: {}", dump(&run)));
+            bad.push(format!("{f:?} seed {seed}: {}", dump(&run)));
         }
     }
     for &f in H::ALL {
-        let run = go(D::None, M::None, f, 1);
+        let run = go(D::None, M::None, f, seed);
         if run.rules != vec![rule_of_hci(f)] {
-            bad.push(format!("{f:?}: {}", dump(&run)));
+            bad.push(format!("{f:?} seed {seed}: {}", dump(&run)));
         }
     }
     // Advanced RPMB mode: the same session in the other mode, the RPMB defects
-    let run = go_adv(M::None, 1);
+    let run = go_adv(M::None, seed);
     if !(run.res.is_ok() && run.rules.is_empty()) {
         bad.push(format!("Advanced RPMB, no defect: {}", dump(&run)));
     }
     for &f in M::ALL.iter().filter(|&&f| is_rpmb(f)) {
-        let run = go_adv(f, 1);
+        let run = go_adv(f, seed);
         if run.rules != vec![rule_of_dev(f)] {
             bad.push(format!("Advanced RPMB {f:?}: {}", dump(&run)));
         }
     }
     // Normal mode: the Advanced EHS defect has nothing to break
     for &f in M::ALL.iter().filter(|&&f| is_rpmb(f) && f != M::RpmbAdvEhsBad) {
-        let run = go(D::None, f, H::None, 1);
+        let run = go(D::None, f, H::None, seed);
         if run.rules != vec![rule_of_dev(f)] {
             bad.push(format!("Normal RPMB {f:?}: {}", dump(&run)));
         }

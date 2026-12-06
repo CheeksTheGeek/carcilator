@@ -186,15 +186,18 @@ impl MemBuf {
 }
 
 /// Multi-circular queue memory: submission queue y at SQ_BASE + 0x1000 y, completion queue y at CQ_BASE + 0x1000 y, 8 entries each.
-pub const SQ_BASE: u64 = 0x30_0000;
-pub const CQ_BASE: u64 = 0x31_0000;
+pub const SQ_BASE: u64 = HI + 0x30_0000;
+pub const CQ_BASE: u64 = HI + 0x31_0000;
 pub const MQ_SIZE: u32 = 63;
 
-pub const UTRL: u64 = 0x1_0000;
-pub const UTMRL: u64 = 0x1_1000;
-pub const UCD: u64 = 0x2_0000;
+/// Every host memory structure lives above 4 GiB so that the upper address registers (UTRLBAU, UTMRLBAU, the UCDBA / PRDT / queue upper words, UFSHCI
+/// 5.4.2, 6.1, 6.4, 5.9.4) are exercised: a zero upper word would hide a wrong shift or a dropped half.
+pub const HI: u64 = 0x5_0000_0000;
+pub const UTRL: u64 = HI + 0x1_0000;
+pub const UTMRL: u64 = HI + 0x1_1000;
+pub const UCD: u64 = HI + 0x2_0000;
 pub const UCD_SZ: u64 = 0x1000;
-pub const DBUF: u64 = 0x100_0000;
+pub const DBUF: u64 = HI + 0x100_0000;
 pub const DBUF_SZ: u64 = 0x4_0000;
 pub const RUO: u32 = 0x80;
 pub const RUL: u32 = 0x80;

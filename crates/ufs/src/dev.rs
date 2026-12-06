@@ -845,6 +845,12 @@ impl Device {
         self.emit(t, r);
     }
 
+    /// A RESPONSE UPIU with SCSI status GOOD: `respond` builds sense data for CHECK CONDITION only, so the sense key and ASC of a GOOD status are not
+    /// arguments (they would be dead parameters).
+    fn respond_good(&mut self, t: Ps, cmd: &Upiu, o: bool, uf: bool, residual: u32) {
+        self.respond(t, cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, residual);
+    }
+
     fn check(&mut self, t: Ps, cmd: &Upiu, key: u8, a: (u8, u8)) {
         self.respond(t, cmd, upiu::ST_CHECK, key, a, false, false, 0);
     }
@@ -902,7 +908,7 @@ impl Device {
             };
             if !allowed.contains(&opc) {
                 if self.fault == DevFault::WlunAccepts && w == WLUN_REPORT && opc == op::READ10 {
-                    self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, u.flag_r(), u.edtl());
+                    self.respond_good(start, u, false, u.flag_r(), u.edtl());
                     return;
                 }
                 self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
@@ -911,7 +917,7 @@ impl Device {
         }
         if !scsi::is_known(opc) {
             if self.fault == DevFault::UnsupportedOk {
-                self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                self.respond_good(start, u, false, false, 0);
                 return;
             }
             self.check(start, u, sk::ILLEGAL_REQUEST, asc::INVALID_OPCODE);
@@ -936,7 +942,7 @@ impl Device {
                 self.data_in_resp(start, u, d);
             }
             op::TEST_UNIT_READY | op::SEND_DIAGNOSTIC | op::PREFETCH10 | op::PREFETCH16 | op::VERIFY10 | op::SYNC_CACHE10 | op::SYNC_CACHE16 | op::FORMAT_UNIT => {
-                self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                self.respond_good(start, u, false, false, 0);
             }
             op::READ_CAPACITY10 | op::READ_CAPACITY16 => {
                 let LunKind::Unit(i) = kind else {
@@ -1012,7 +1018,7 @@ impl Device {
                 self.data_in_resp(start, u, d);
             }
             op::SECURITY_IN | op::SECURITY_OUT => self.cmd_security(start, u),
-            _ => self.respond(start, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0),
+            _ => self.respond_good(start, u, false, false, 0),
         }
     }
 
@@ -1044,7 +1050,7 @@ impl Device {
         } else {
             (false, false, 0)
         };
-        self.respond(ts, cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+        self.respond_good(ts, cmd, o, uf, res);
     }
 
     fn rw_range(&mut self, t: Ps, u: &Upiu, i: usize) -> Option<(u64, u32)> {
@@ -1128,7 +1134,7 @@ impl Device {
             (false, false, 0)
         };
         self.busy_until = self.busy_until.max(ts);
-        self.respond(ts + 1, u, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+        self.respond_good(ts + 1, u, o, uf, res);
     }
 
     fn cmd_write(&mut self, t: Ps, u: &Upiu, kind: LunKind) {
@@ -1147,7 +1153,7 @@ impl Device {
         let need = n * BLOCK;
         if n == 0 || !u.flag_w() {
             let (o, uf, res) = (false, false, 0);
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+            self.respond_good(t, u, o, uf, res);
             return;
         }
         let total = need.min(edtl);
@@ -1203,7 +1209,7 @@ impl Device {
         if self.fault == DevFault::ResponseEarly && self.tasks[k].got > 0 && !self.tasks[k].outstanding.is_empty() && !self.tasks[k].mismatch {
             let tk = self.tasks.remove(k);
             let cmd = tk.cmd.clone();
-            self.respond(t + self.cfg.lat.cmd, &cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t + self.cfg.lat.cmd, &cmd, false, false, 0);
             return;
         }
         let tk = &self.tasks[k];
@@ -1236,7 +1242,7 @@ impl Device {
         if tk.rpmb {
             let frames: Vec<crate::rpmb::Frame> = tk.buf.chunks_exact(crate::rpmb::FRAME).map(|c| { let mut f = crate::rpmb::frame(); f.copy_from_slice(c); f }).collect();
             self.rpmb.request(&frames);
-            self.respond(t + self.cfg.lat.write_block, &cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t + self.cfg.lat.write_block, &cmd, false, false, 0);
             return;
         }
         let LunKind::Unit(i) = self.lun_kind(cmd.lun) else { return };
@@ -1258,7 +1264,7 @@ impl Device {
         let edtl = cmd.edtl();
         let need = n * BLOCK;
         let (o, uf, res) = if edtl > need { (false, true, edtl - need) } else if edtl < need { (true, false, need - edtl) } else { (false, false, 0) };
-        self.respond(done, &cmd, upiu::ST_GOOD, 0, asc::NONE, o, uf, res);
+        self.respond_good(done, &cmd, o, uf, res);
     }
 
     fn cmd_ssu(&mut self, t: Ps, u: &Upiu, kind: LunKind) {
@@ -1268,7 +1274,7 @@ impl Device {
         let immed = cdb[1] & 1 != 0;
         let LunKind::Well(WLUN_DEVICE) = kind else {
             // other logical units: start / stop the LU, the power condition may be ignored (7.4.2)
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         };
         let target = match pc {
@@ -1281,12 +1287,12 @@ impl Device {
         // Table 7.5: power condition 4h (UFS-DeepSleep) is accepted in Active and UFS-Sleep, with IMMED = 0 only (7.4.1.10.11)
         if pc == 4 && !immed && matches!(self.power_mode, pm::ACTIVE | pm::IDLE | pm::SLEEP) {
             let done = t + self.cfg.lat.ssu;
-            self.respond(done, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(done, u, false, false, 0);
             self.pending_deep = Some(done);
             return;
         }
         if self.fault == DevFault::SsuAcceptsAll && pc > 3 {
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         }
         let ok = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::SLEEP, 1..=3) | (pm::POWERDOWN, 1 | 3));
@@ -1295,7 +1301,7 @@ impl Device {
             return;
         };
         if self.fault == DevFault::SsuNoEffect {
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         }
         // 7.4.1.10.11: IMMED = 0: the response is sent when the target power mode is reached
@@ -1305,7 +1311,7 @@ impl Device {
         self.pm_done_at = Some((done, post));
         self.busy_until = self.busy_until.max(done);
         let when = if immed { t } else { done };
-        self.respond(when, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+        self.respond_good(when, u, false, false, 0);
     }
 
     fn rpmb_defect(&self) -> crate::rpmb::Defect {
@@ -1357,7 +1363,7 @@ impl Device {
         }
         let total = len.min(u.edtl());
         if !u.flag_w() || total == 0 {
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
             return;
         }
         let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstanding: Vec::new(), buf: vec![0; total as usize], got: 0, mismatch: false, rpmb: true };
@@ -1402,7 +1408,7 @@ impl Device {
         if data_in && !o.data.is_empty() {
             self.data_in_resp(t, u, o.data);
         } else {
-            self.respond(t, u, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+            self.respond_good(t, u, false, false, 0);
         }
     }
 
@@ -1450,7 +1456,7 @@ impl Device {
             // the defect: the task is not aborted and completes as if nothing had happened
             if let Some(p) = self.tasks.iter().position(|x| x.lun == lun && x.cmd.tag == tag) {
                 let tk = self.tasks.remove(p);
-                self.respond(t + self.cfg.lat.tm + PS_US, &tk.cmd, upiu::ST_GOOD, 0, asc::NONE, false, false, 0);
+                self.respond_good(t + self.cfg.lat.tm + PS_US, &tk.cmd, false, false, 0);
             }
         }
     }

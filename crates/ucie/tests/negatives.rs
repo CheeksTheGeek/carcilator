@@ -556,6 +556,14 @@ fn case(r: Rule) -> Vec<&'static str> {
             false,
         ),
         Rule::MpgHeartbeat | Rule::MpgDown | Rule::MpgInitTimeout => mg_timing_case(r),
+        // a read of the Uncorrectable Error Status returns the Internal Error bit although no LinkError was seen
+        Rule::RgHw => reg_read_case(false, 0x10, 0x4),
+        Rule::RgLink => {
+            let mut c = Checker::new(Geometry::STD16, MS);
+            c.set_link_control(0, 0x0000_2000);
+            c.inject(0, "AdvCap.Adapter", 0, 0x0100_00b0);
+            c.rule_ids()
+        }
         Rule::PmAdapter => {
             // the RDI PM request without the Adapter LSM handshake
             let mut c = Checker::new(Geometry::STD16, MS);

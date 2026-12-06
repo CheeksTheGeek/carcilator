@@ -632,6 +632,9 @@ pub fn reg_test_ops() -> Vec<RegOp> {
         op(false, false, 0x10_0000, 0),
         op(true, false, 0x10_0020, 0x0000_0003),
         op(false, false, 0x10_0020, 0),
+        // the hardware-driven registers (UCIe Link Status, Header Log 2): their value is the checker's to judge (UC-RG5)
+        op(false, true, 0x14, 0),
+        op(false, false, 0x2c, 0),
     ]
 }
 
@@ -661,6 +664,8 @@ pub fn reg_expect(ops: &[RegOp]) -> Vec<(u8, Option<u32>)> {
                 (1, None)
             } else if op.write {
                 f.write(blk, off, op.data, 0xf);
+                (0, None)
+            } else if matches!((blk, off), (0, 0x14) | (1, 0x2c)) {
                 (0, None)
             } else {
                 (0, Some(f.read(blk, off)))
@@ -821,6 +826,14 @@ pub struct Adapter {
     /// Defects for the negative tests: the PM entry skips the Adapter LSM handshake (UC-PM6); the FDI goes to L1 / L2 without the stall handshake (UC-FD5); the Adapter never
     /// acknowledges `pl_stallreq` of the Physical Layer (the Link never leaves Active: the handshake must not be skipped by the Physical Layer, see `phy.flt_no_stall`).
     pub flt_pm_no_ad: bool,
+    /// Hardware-driven register state (UCIe 4.0 9.5.1.6, 9.5.3.2, 9.5.3.5): the last RDI status was LinkError / Retrain, the CRC errors counted so far.
+    hw_le: bool,
+    hw_rt: bool,
+    hw_crc: u64,
+    /// The register reads of the hardware-driven registers of the partner that follow a Link coming back from a LinkError (`+UCIE_LD=5 / 6`): see `reinit`.
+    pub extra_reads: bool,
+    /// A defect: the hardware-driven Link Status bits do not follow the Link (UC-RG5).
+    pub flt_hw_regs: bool,
     pub flt_fdi_no_stall: bool,
     /// Bursty Protocol Layer stub (ticks on / ticks off, 0: always has data); 700 for Format 2 so that PDS tokens occur mid-run.
     pub stub_gap: u64,
@@ -980,6 +993,11 @@ impl Adapter {
             fdi_ack_seen: false,
             rdi_stall_q: false,
             flt_pm_no_ad: false,
+            hw_le: false,
+            hw_rt: false,
+            hw_crc: 0,
+            extra_reads: false,
+            flt_hw_regs: false,
             flt_fdi_no_stall: false,
             stub_gap: if fmt == 2 { 700 } else { 0 },
             f2_tx: 0,
@@ -1058,6 +1076,15 @@ impl Adapter {
         a.cxl_adv = (if cfg.io { CXL_IO } else { 0 }) | (if cfg.cache { CXL_CACHE } else { 0 }) | (if cfg.mem { CXL_MEM } else { 0 }) | CXL_68B_VH;
         a.cxl = Some(cfg);
         a
+    }
+
+    /// The UCIe Link Control register (9.5.1.5) was written before the Link trained (the harness stands for software): a flit format is advertised only if its enable bit is set
+    /// (68B Flit Format 13, Standard 256B End Header 14, Standard 256B Start Header 15, Latency-Optimized 256B without / with Optional Bytes 16 / 17 = {AdvCap.Adapter} bits 23 .. 27).
+    pub fn with_link_control(mut self, lc: u32) -> Adapter {
+        self.regs.write(0, 0x10, lc, 0xf);
+        let enabled = u64::from(lc >> 13 & 0x1f) << 23;
+        self.adv = (self.adv & !(0x1f << 23)) | (self.adv & enabled);
+        self
     }
 
     /// This Adapter advertises the Management Transport protocol (bit 31 of the capabilities); with a 256B flit format both ends then run the mainband management path with `cfg`.
@@ -1218,6 +1245,47 @@ impl Adapter {
         phy.push_sideband(h, d);
     }
 
+    /// The register bits the hardware drives: UCIe Link Status (9.5.1.6: Raw Format Enabled, Link Width enabled, Link Speed enabled, Link Status, Link Training/Retraining, Flit Format
+    /// Status), Header Log 2 (9.5.3.8: Parameter Exchange Successful, Flit Format), and the event bits of the error status registers (9.5.3.2 Internal Error "if LinkError state was
+    /// detected on the RDI", Invalid Parameter Exchange; 9.5.3.5 CRC Error Detected when Retry was negotiated, Adapter LSM transition to Retrain).
+    fn hw_regs(&mut self, phy: &Phy) {
+        use crate::seq_table::{S_ACTIVE, S_L1, S_L2, S_RESET, S_TRAINERROR};
+        let up = matches!(phy.rdi_sts, RDI_ACTIVE | crate::phy::RDI_RETRAIN | RDI_PMNAK | RDI_L1 | crate::phy::RDI_L2) && self.lsm == Lsm::Active && !self.flt_hw_regs;
+        let training = !matches!(phy.st, S_RESET | S_ACTIVE | S_L1 | S_L2 | S_TRAINERROR);
+        let width = match phy.mbtx.map.functional.len() {
+            8 => 1u32,
+            16 => 2,
+            32 => 3,
+            64 => 4,
+            _ => 0,
+        };
+        let fmt = u32::from(self.fmt);
+        let speed = u32::from(phy.neg_rate);
+        let ls_mask = 1 | 0xf << 7 | 0xf << 11 | 1 << 15 | 1 << 16 | 0xf << 22;
+        let ls_val = if up { u32::from(fmt == 1) | width << 7 | speed << 11 | 1 << 15 | u32::from(training) << 16 | fmt << 22 } else { u32::from(training) << 16 };
+        self.regs.hw_ro(0, 0x14, ls_mask, ls_val);
+        let param = matches!(self.lsm, Lsm::Bringup | Lsm::Active) && !self.flt_hw_regs;
+        self.regs.hw_ro(1, 0x2c, 1 << 13 | 0xf << 14, if param { 1 << 13 | fmt << 14 } else { 0 });
+        // events: a LinkError of the RDI is an Internal Error; sticky across the Link going down (see `reinit`)
+        let le = phy.rdi_sts == crate::phy::RDI_LINKERROR;
+        if le && !self.hw_le {
+            self.regs.hw_write(1, 0x10, 1 << 2, 1 << 2);
+        }
+        self.hw_le = le;
+        if self.mismatch {
+            self.regs.hw_write(1, 0x10, 1 << 5, 1 << 5);
+        }
+        if self.fin & ADV_RETRY != 0 && self.cnt.crc_err > self.hw_crc {
+            self.regs.hw_write(1, 0x1c, 1, 1);
+        }
+        self.hw_crc = self.cnt.crc_err;
+        let rt = phy.rdi_sts == crate::phy::RDI_RETRAIN && self.lsm == Lsm::Active;
+        if rt && !self.hw_rt {
+            self.regs.hw_write(1, 0x1c, 2, 2);
+        }
+        self.hw_rt = rt;
+    }
+
     /// The stall handshakes of 10.3.2 (rule 8: the path between `pl_stallreq` and `lp_stallack` has a flip-flop, so every acknowledgement is one clock behind its request).
     /// RDI: this Adapter acknowledges `pl_stallreq` of the Physical Layer once it is at a clean data boundary (68B: the PDS token and its padding went out, rule 4; 256B: a flit
     /// boundary); it holds the acknowledgement until the request falls. FDI: the Protocol Layer stub acknowledges the Adapter's `pl_stallreq` one clock later.
@@ -1268,6 +1336,7 @@ impl Adapter {
         self.pm(phy);
         self.ld_step(phy);
         self.sb_mgmt_step(phy);
+        self.hw_regs(phy);
         if self.lsm == Lsm::Active
             && let Some(m) = self.mpg.as_mut()
         {
@@ -1455,6 +1524,7 @@ impl Adapter {
         let (cxl, cxl_adv, flt_cxl) = (self.cxl, self.cxl_adv, self.flt_cxl);
         let (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started, mgx) = (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb.take(), self.sb_started, (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad));
         let reg_results = std::mem::take(&mut self.reg_results);
+        let sticky = (self.regs.read(1, 0x10), self.regs.read(1, 0x1c));
         let (ld_plan, ld_was_down, ld_done) = (self.ld_plan, self.ld_phase >= 2, self.ld_done);
         // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): the registers are kept when the Compliance Mode FIELD (the
         // value last written) is 01b or 10b, and a Force Link Reset with the field 00b "reinitializes to normal mode"; the Adapter does not repeat the parameter exchange when the
@@ -1482,6 +1552,9 @@ impl Adapter {
         (self.shp_exits, self.shp_timeouts) = shp_x;
         self.stub_gap = stub_gap;
         self.reg_results = reg_results;
+        // the error status bits are sticky (RW1CS): a Link coming back from a LinkError still shows what happened
+        self.regs.hw_write(1, 0x10, u32::MAX, sticky.0);
+        self.regs.hw_write(1, 0x1c, u32::MAX, sticky.1);
         self.tk = tk;
         self.fdi_ov = fdi_ov;
         self.fdi_ov = None;

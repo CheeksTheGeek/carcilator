@@ -111,6 +111,8 @@ P = {
     'FdStallUse': ['Stallreq/Ack mechanism must only be used'],
     'RecalTrack': ['RECAL.track pattern init req'],
     'RecalIdle': ['Track recalibration iterations'],
+    'RgHw': ['Parameter Exchange Successful'],
+    'RgLink': ['Raw Format Enable'],
     'RdState': ['RDI State Machine'],
     'RdEntry': ['Reset State rules'],
     'RdIrdy': ['lp_irdy'],

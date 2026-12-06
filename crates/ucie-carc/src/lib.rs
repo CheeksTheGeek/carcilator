@@ -386,6 +386,12 @@ impl Foreign for UcieEnv {
                 c.flit_mode = init.param_int("ADAPTER").unwrap_or(1) != 0 || init.param_int("SELF").unwrap_or(0) != 0;
                 // `+UCIE_SBMGMT=<vcs>`: the sideband Management Transport path is declared negotiated (SELF runs)
                 c.sb_mgmt = init.plusarg("UCIE_SBMGMT=").is_some() && !init.test_plusarg("UCIE_SBUNDECL") && !init.plusarg("UCIE_SBFE=").is_some_and(|v| v != "0");
+                // the Link Control registers as software wrote them before the Link trained (module 0 is the Rust die, module 1 the SV module)
+                for (k, n) in [(0, "UCIE_LC_RUST="), (1, "UCIE_LC_SV=")] {
+                    if let Some(v) = init.plusarg(n).and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+                        c.set_link_control(k, v);
+                    }
+                }
                 c
             },
             ch,
@@ -514,6 +520,10 @@ impl Foreign for UcieEnv {
                 // `+UCIE_COMP=n`: the Rust die is the golden die of a compliance scenario against the module (`ucie::d2d::CompScript`)
                 if let Some(k) = init.plusarg("UCIE_COMP=").and_then(|v| v.parse::<u8>().ok()) {
                     a = a.with_comp_script(k);
+                }
+                // `+UCIE_LC_RUST=<hex>` / `+UCIE_LC_SV=<hex>`: the UCIe Link Control register of a die as software wrote it before the Link trained (the flit format enables, 9.5.1.5)
+                if let Some(v) = init.plusarg("UCIE_LC_RUST=").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
+                    a = a.with_link_control(v);
                 }
                 // `+UCIE_LD=1|2`: the Rust die asks for LinkReset / Disabled after its batch (3 / 4: the module does, `ucie_die.sv`); the Link goes down and comes back with a second batch
                 match init.plusarg("UCIE_LD=").and_then(|v| v.parse::<u8>().ok()) {
@@ -707,7 +717,7 @@ impl Foreign for UcieEnv {
         }
         if let Some(ad) = self.ad.as_ref() {
             // done: the Rust adapter has sent and received everything and the module has received all of the Rust die's payload flits
-            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 15 && (self.sv_reg >> 8) == 0;
+            let regs_ok = ad.reg_done() && (self.sv_reg & 0xff) == 63 && (self.sv_reg >> 8) == 0;
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
             let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| if m.down.is_some() || m.flt_is_noinit() { 0 } else { u64::from(m.enabled.unwrap_or(0)) * 12 });
             let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);

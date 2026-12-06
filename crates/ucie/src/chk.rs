@@ -165,6 +165,10 @@ struct Side {
     ld_adapter: Option<u8>,
     /// The Adapter LSM PM handshake that is through ({LinkMgmt.Adapter0.Rsp.L1 / L2} seen), RDI encoding (UC-PM6).
     pm_adapter: Option<u8>,
+    /// The UCIe Link Control register of this module as the harness wrote it before the Link trained (UC-RG6).
+    lc: Option<u32>,
+    /// The Link went up (RDI Active) since the last RESET: a TRAINERROR then is a LinkError of the RDI that sets Internal Error (UC-RG5).
+    rdi_up: bool,
     /// Runtime Recalibration (UC-RC1, UC-RC2): the Track pattern of this module runs (init resp sent), the tick of the last change, the done req of the partner that ends it, iterations served.
     rc: bool,
     rc_t: u64,
@@ -305,6 +309,8 @@ impl Side {
             uie_t: None,
             ld_adapter: None,
             pm_adapter: None,
+            lc: None,
+            rdi_up: false,
             rc: false,
             rc_t: 0,
             rc_stop: None,
@@ -548,6 +554,10 @@ impl Checker {
             }
             if st == S_TRAINERROR {
                 self.trainerrors += 1;
+                // 9.5.3.2: "Internal Error: ... if LinkError state was detected on the RDI" (not when the Link goes down through the RDI LinkReset / Disabled handshake)
+                if self.s[i].rdi_up && self.s[i].ld_down_t.is_none() {
+                    self.s[i].shadow.hw_write(1, 0x10, 1 << 2, 1 << 2);
+                }
             }
             if !arc_ok(old, st) {
                 self.report(Rule::LtGraph, format!("module {i}: {} -> {}", state_name(old), state_name(st)));
@@ -595,6 +605,9 @@ impl Checker {
             if matches!(st, S_L1 | S_L2) {
                 s.pm_adapter = None;
             }
+            if st == S_ACTIVE {
+                s.rdi_up = true;
+            }
             if st == S_ACTIVE || old == S_ACTIVE {
                 s.rc = false;
                 s.rc_stop = None;
@@ -610,8 +623,12 @@ impl Checker {
                 // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): with the Compliance Mode field at 00b / 11b the
                 // Adapter reinitialises (registers at their reset values, normal mode), otherwise the registers, the mode and the negotiated format are kept
                 let keep = matches!(s.shadow.read(2, d2d::CI_ACM) & 3, 1 | 2);
+                s.rdi_up = false;
                 if !keep {
+                    // (the error status bits are sticky: they survive the Link going down)
+                    let ue = s.shadow.read(1, 0x10);
                     s.shadow = RegFile::new();
+                    s.shadow.hw_write(1, 0x10, u32::MAX, ue);
                     s.acm = 0;
                     s.lsi_sent = [0; 2];
                 }
@@ -1141,6 +1158,11 @@ impl Checker {
         std::mem::take(&mut self.line_err[i])
     }
 
+    /// The UCIe Link Control register of module `i` was written with `lc` before the Link trained.
+    pub fn set_link_control(&mut self, i: usize, lc: u32) {
+        self.s[i].lc = Some(lc);
+    }
+
     /// Test hook: the Adapter LSM PM handshake of state `k` (RDI encoding) is through for module `i` (UC-PM6).
     pub fn assume_pm_adapter(&mut self, i: usize, k: u8) {
         self.s[i].pm_adapter = Some(k);
@@ -1248,6 +1270,42 @@ impl Checker {
         }
     }
 
+    /// The bits of a register of module `i` that the hardware drives and the checker predicts from what it saw on the pins: (mask, value, bits to leave unjudged). Only while the module is
+    /// in ACTIVE (a Link in training or in PM has no single answer here).
+    fn hw_bits(&self, i: usize, blk: u8, off: u32) -> (u32, u32, u32) {
+        let s = &self.s[i];
+        let fmt = s.fin.map_or(0, |f| u32::from(d2d::fmt_of(f)));
+        let lanes = match self.tx_code(i) {
+            lane::LM_ALL16 => self.g.n,
+            c => lane::std_map_lanes(c).map_or(self.g.n, |(_, n)| n),
+        };
+        let width = match lanes {
+            8 => 1u32,
+            16 => 2,
+            32 => 3,
+            64 => 4,
+            _ => 0,
+        };
+        match (blk, off) {
+            (0, 0x14) => {
+                let mask = 1 | 0xf << 7 | 0xf << 11 | 1 << 15 | 1 << 16 | 0xf << 22;
+                if s.st == S_ACTIVE && fmt != 0 {
+                    (mask, u32::from(fmt == 1) | width << 7 | u32::from(s.rate) << 11 | 1 << 15 | fmt << 22, 0)
+                } else {
+                    (0, 0, mask)
+                }
+            }
+            (1, 0x2c) => {
+                if s.st == S_ACTIVE && fmt != 0 { (1 << 13 | 0xf << 14, 1 << 13 | fmt << 14, 0) } else { (0, 0, 1 << 13 | 0xf << 14) }
+            }
+            // Internal Error: set by the LinkError events the checker saw (the shadow), cleared by a write of 1
+            (1, 0x10) => (1 << 2, s.shadow.read(1, 0x10) & (1 << 2), 0),
+            // CRC Error Detected / Adapter LSM transition to Retrain depend on bit errors the checker does not see: not judged
+            (1, 0x1c) => (0, 0, 0x3),
+            _ => (0, 0, 0),
+        }
+    }
+
     /// A completion from module `i` answers a register access request of the other module.
     fn cpl(&mut self, i: usize, h: u64, op: u8, d: Option<u64>) {
         let j = 1 - i;
@@ -1310,9 +1368,14 @@ impl Checker {
         }
         let volatile = blk == 0 && (d2d::MBX_DATA_LOW..=d2d::MBX_STATUS).contains(&off) && (self.s[i].mbx_t >= rt || self.s[i].mbx.is_some() || self.s[i].mbx_tag.is_some()) || (blk == 2 && off == d2d::CI_TEST_STATUS);   // the Adapter Test Status is driven by the hardware
         if blk != 9 && !volatile && st == sb::ST_SC && matches!(rop, sb::OP_MEM_RD32 | sb::OP_CFG_RD32) && op == sb::OP_CPL32 {
-            let expect = self.s[i].shadow.read(blk, off);
+            let (hw_mask, hw_val, ignore) = self.hw_bits(i, blk, off);
+            let expect = (self.s[i].shadow.read(blk, off) & !hw_mask) | (hw_val & hw_mask);
             let got = d.unwrap_or(0) as u32;
-            let diff = got ^ expect;
+            let mut diff = (got ^ expect) & !ignore;
+            if diff & hw_mask != 0 {
+                self.report(Rule::RgHw, format!("module {i}: hardware-driven bits of {off:#x} read {got:08x}, expected {expect:08x}"));
+                diff &= !hw_mask;
+            }
             if diff != 0 {
                 match regs::dword(blk, off) {
                     None => self.report(Rule::RgUndef, format!("module {i}: read of the undefined dword {off:#x} returned {got:08x}")),
@@ -1459,6 +1522,11 @@ impl Checker {
                 self.cxl_fin = Some(data);
             }
             "AdvCap.Adapter" => {
+                if let Some(lc) = self.s[i].lc
+                    && data & (0x1f << 23) & !(u64::from(lc >> 13 & 0x1f) << 23) != 0
+                {
+                    self.report(Rule::RgLink, format!("module {i}: {{AdvCap.Adapter}} {data:x} advertises a flit format whose enable bit of the Link Control register ({lc:08x}) is clear"));
+                }
                 self.s[i].adv = Some(data);
                 self.s[i].adv_t = t;
                 let cxl_caps = data & (d2d::ADV_CXL256 | d2d::ADV_68B) != 0 && data & (d2d::ADV_STREAM | d2d::ADV_PCIE) == 0;

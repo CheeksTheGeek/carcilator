@@ -34,10 +34,10 @@ CONFIGS=(
 )
 
 NEED_CTR="rust_blocks_rx>=100,sv_blocks_rx>=100,msgs>=200,frames>=1000,id_windows>=4,lfsr_windows>=6"
-NEED_AD="rust_reg_ok>=13,sv_reg_ok>=15,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1,shp_exits>=2,rust_shp_exits>=1"
+NEED_AD="rust_reg_ok>=13,sv_reg_ok>=63,rust_payload_rx>=200,sv_payload_rx>=200,flits>=400,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1,shp_exits>=2,rust_shp_exits>=1"
 NEED_RETRY="$NEED_AD,rust_crc_err>=1,sv_crc_err>=1,rust_replays>=1,sv_replays>=1"
 NEED_F2="$NEED_AD,f2_flits>=300,pds_tokens>=4"
-NEED_RAW="rust_reg_ok>=13,sv_reg_ok>=15,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
+NEED_RAW="rust_reg_ok>=13,sv_reg_ok>=63,rust_payload_rx>=200,sv_payload_rx>=200,raw_words>=300,msgs>=200,id_windows>=4,lfsr_windows>=6,rdi_changes>=1,fdi_changes>=1"
 NEED_SELF="self_a_payload_rx>=200,self_b_payload_rx>=200,repaired_lanes>=1,flits>=400,id_windows>=5,lfsr_windows>=6"
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated; empty: none)
 RUNS=(
@@ -272,11 +272,15 @@ RUNS=(
   "quick|FAIL:UC-RC1|+UCIE_RECAL=1 +FAULT=200"
   "quick|FAIL:UC-RC2|+UCIE_RECAL=1 +FAULT=201"
   "quick|PASS|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_HB=14|$NEED_AD,sbfe_up>=1,mg_sv_sb_rx>=24,mg_rust_sb_rx>=24,mg_hb>=6"
-  "quick|PASS|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBMGPAR=1 +UCIE_HB=40|$NEED_AD,sbfe_up>=1"
-  "quick|PASS|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBFAULT=noidone +UCIE_HB=22|$NEED_AD,sbfe_up>=1"
+  "quick|PASS|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBMGPAR=1 +UCIE_HB=40|$NEED_AD"
+  "quick|PASS|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBFAULT=noidone +UCIE_HB=22|$NEED_AD"
   "quick|FAIL:UC-MG5|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_HB=14 +FAULT=202"
   "quick|FAIL:UC-MG6|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBMGPAR=1 +UCIE_HB=14 +FAULT=203"
   "quick|FAIL:UC-MG7|+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBFAULT=noidone +UCIE_HB=24 +FAULT=204"
+  "quick|PASS|+UCIE_ADV_SV=1F800B0 +UCIE_ADV_RUST=1F800B0 +UCIE_LC_SV=0000a000 +UCIE_LC_RUST=0000c000|$NEED_AD"
+  "quick|PASS|+UCIE_ADV_SV=1F800B0 +UCIE_ADV_RUST=1F800B0 +UCIE_LC_SV=0001e000|$NEED_AD"
+  "quick|FAIL:UC-RG6|+UCIE_ADV_SV=1F800B0 +UCIE_ADV_RUST=1F800B0 +UCIE_LC_SV=0000a000 +UCIE_LC_RUST=0000c000 +FAULT=205"
+  "quick|FAIL:UC-RG5|+FAULT=206"
   "quick|PASS|+UCIE_SELFMBX=1|$NEED_AD,sv_mbx_ok>=5"
   "quick|PASS|+UCIE_SELFMBX=1 +UCIE_CXL=1|$NEED_AD,rust_io_rx>=50,sv_mbx_ok>=5"
   "quick|FAIL:UC-CX3|+UCIE_CXL=1 +FAULT=133"

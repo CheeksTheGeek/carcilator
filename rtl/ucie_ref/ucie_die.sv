@@ -50,6 +50,7 @@
 // 202 UC-MG5   no heartbeat: the sideband gateway sends nothing when it has nothing else to send (+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_HB=14)
 // 203 UC-MG6   the sideband gateway keeps sending after a control parity error on a received MPM (+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBMGPAR=1 +UCIE_HB=14)
 // 204 UC-MG7   the sideband gateway keeps sending after its 'Init Done' timeout (+UCIE_SBFE=1 +UCIE_SBMGMT=2 +UCIE_SBFAULT=noidone +UCIE_HB=14)
+// 205 UC-RG6   the module advertises a flit format although its enable bit of the Link Control register is clear (+UCIE_LC_SV=<hex> +UCIE_ADV_SV=<hex>)   206 UC-RG5 the Link Status bits do not follow the Link
 // 170 UC-CP1   a new protocol flit in Adapter Compliance Mode        171 UC-CP2 {AdvCap.Adapter} in a compliance mode        172 UC-CP3 the injected Link State request is not the Link Request field
 // 173 UC-CP4   the injected response is not the Link Response field  174 UC-CP4 a response nobody asked for                  175 UC-CP5 a Test flit in PHY only Link Training mode (170 .. 175 need the compliance script of the Rust die: +UCIE_COMP=n)
 // 160 UC-MG2   Init Done before the Capabilities message             161 UC-MG3 an MTP without credits               162 UC-MG4 an MTP on a VC that was not negotiated
@@ -109,6 +110,7 @@ module ucie_die #(
 
   integer FAULT;
   integer PM;                   // power management plan: 1 L1, 2 L2, 3 L1 then L2 (+UCIE_PM=n; each round after the traffic so far is through, then more traffic)
+  reg lc_set; reg [31:0] lc_v;     // the UCIe Link Control register as software wrote it before the Link trained (+UCIE_LC_SV=<hex>)
   integer RECAL;                // Runtime Recalibration: 1 the Rust die requests two iterations, 2 this module does, 3 both (+UCIE_RECAL=n)
   integer FMT;                  // flit format advertised: 1 Raw, 2 68B, 3 Standard 256B End Header (+UCIE_FORMAT=n, default 3)
   initial begin
@@ -116,6 +118,7 @@ module ucie_die #(
     if (!$value$plusargs("UCIE_FORMAT=%d", FMT)) FMT = 3;
     if (!$value$plusargs("UCIE_PM=%d", PM)) PM = 0;
     if (!$value$plusargs("UCIE_RECAL=%d", RECAL)) RECAL = 0;
+    lc_set = $value$plusargs("UCIE_LC_SV=%h", lc_v);
   end
 
   // ---- state ---------------------------------------------------------------------------------------------------------------------
@@ -408,6 +411,7 @@ module ucie_die #(
 
   task do_enter(input [7:0] s);
     begin
+      if (s == S_TRAINERROR && rdi_up_q && ld_ph < 2) rgs1[4] = rgs1[4] | 32'd4;
       st = s; st_t0 = t; trk_pat = 0; trk_idle_hi = 0; rc_start = 0; final_answered = 0; final_pending = 0;
       case (s)
         S_RESET, S_SBINIT, S_MBINIT_PARAM, S_MBINIT_CAL, S_TRAINERROR, S_L1, S_L2: tidle = 0;
@@ -577,6 +581,8 @@ module ucie_die #(
       end
       if (!adv_set && MGMT != 0) adv_word = adv_word | 64'h80000000;   // bit 31: Management Transport Protocol
       if (!adv_set && MUX != 0) adv_word = adv_word | 64'h140;       // Multi_Protocol_Enable (bit 6) and Stack1_Enable (bit 8)
+      // 9.5.1.5: a flit format is advertised only if its enable bit (13 .. 17) is set (fault 205 ignores them)
+      if (lc_set && FAULT != 205) adv_word = (adv_word & ~(64'h1F << 23)) | (adv_word & ({59'd0, lc_v[17:13]} << 23));
     end
   endfunction
 
@@ -1503,6 +1509,26 @@ module ucie_die #(
   endtask
 
 
+  // the hardware-driven bits of the Link Status (sel 0) and of Header Log 2 (sel 1) from the state of the module
+  function automatic [31:0] lnk_hw(input integer sel);
+    reg up, trn, par; reg [3:0] wd; reg [31:0] v; reg [3:0] fm;
+    begin
+      up = rdi_up_q && st != S_TRAINERROR && st != S_RESET && (ad_st == 3) && (FAULT != 206);
+      trn = (st != S_RESET && st != S_ACTIVE && st != S_L1 && st != S_L2 && st != S_TRAINERROR);
+      par = (ad_st >= 2) && (FAULT != 206);
+      fm = afmt;
+      wd = (nf == 8) ? 4'd1 : (nf == 16) ? 4'd2 : (nf == 32) ? 4'd3 : (nf == 64) ? 4'd4 : 4'd0;
+      v = 32'd0;
+      if (sel == 0) begin
+        if (up) v = (afmt == 3'd1 ? 32'd1 : 32'd0) | (wd << 7) | (rate << 11) | (32'd1 << 15) | ({28'd0, fm} << 22);
+        v = v | (trn ? 32'h0001_0000 : 32'd0);
+      end else begin
+        if (par) v = (32'd1 << 13) | ({28'd0, fm} << 14);
+      end
+      lnk_hw = v;
+    end
+  endfunction
+
   // register file access (UCIe 4.0 9.5): read / write bits store, write-1-to-clear bits clear on a write of 1, everything else reads its reset value, undefined dwords read 0
   function automatic [31:0] sv_rg_read(input [1:0] b, input [15:0] o);
     reg [31:0] rw, w1c, rst, st;
@@ -1515,6 +1541,12 @@ module ucie_die #(
         sv_rg_read = (st & (rw | w1c)) | (rst & ~(rw | w1c));
         // the Adapter Test Status: the bits the hardware drives (compliance status, injection status, retry status)
         if (b == 2'd2 && o == 16'h0030) sv_rg_read = (sv_rg_read & ~32'h0000_0fe7) | (ts_hw & 32'h0000_0fe7);
+        // UCIe Link Status (9.5.1.6): Raw Format Enabled, Link Width, Link Speed, Link Status, Link Training / Retraining, Flit Format Status
+        if (b == 2'd0 && o == 16'h0014) begin
+          sv_rg_read = (sv_rg_read & ~32'h03C1_FF81) | lnk_hw(0);
+        end
+        // Header Log 2 (9.5.3.8): Parameter Exchange Successful, Flit Format
+        if (b == 2'd1 && o == 16'h002c) sv_rg_read = (sv_rg_read & ~32'h0003_E000) | lnk_hw(1);
       end
     end
   endfunction
@@ -1865,6 +1897,9 @@ module ucie_die #(
           if (d[31:0] == 32'h0001_d2de) st_reg[7:0] = st_reg[7:0] + 8; else st_reg[15:8] = st_reg[15:8] + 1;
           reg_step = 12;
         end
+        // the hardware-driven registers of the partner: the checker judges their value (UC-RG5), the module counts the successful completions
+        else if (reg_step == 13 && tag == reg_tag_w && op == 5'b10001 && h[34:32] == 3'd0) begin reg_step = 14; st_reg[7:0] = st_reg[7:0] + 16; end
+        else if (reg_step == 15 && tag == reg_tag_w && op == 5'b10001 && h[34:32] == 3'd0) begin reg_step = 16; st_reg[7:0] = st_reg[7:0] + 32; end
       end
     end
   endtask
@@ -2153,6 +2188,7 @@ module ucie_die #(
       rx_since_ack = 0; idle_t = 0; rep_timer = 0; payload_tx = 0; payload_rx_ok = 0; payload_bad = 0; flits_tx = 0; acks_tx = 0;
       if (keep_regs !== 1'b1) begin
         for (i = 0; i < 64; i = i + 1) rgs0[i] = rg_rst(2'd0, 4 * i);
+        if (lc_set) rgs0[4] = lc_v;
         for (i = 0; i < 2048; i = i + 1) begin rgs1[i] = rg_rst(2'd1, 4 * i); rgs2[i] = rg_rst(2'd2, 4 * i); rgo1[i] = 32'h0; rgf1[i] = 1'b0; end
         flr_q = 0; f181 = 0; f183 = 0; flr_c = 0;
       end
@@ -2257,11 +2293,13 @@ module ucie_die #(
 
   // L2 exit: the Link goes through RESET like after rst_n, the counters, the register accesses, the defect flags and the PM progress of the run are kept
   reg [31:0] sv_p0, sv_p1; reg [31:0] sv_pk [0:5];
+  reg [31:0] sv_ue;
   reg [31:0] sv_ptx, sv_prx, sv_pbad, sv_ftx, sv_ack, sv_crc, sv_rep, sv_pr, sv_rd, sv_rs, sv_pmr, sv_tot, sv_pdt, sv_pdr, sv_pde, sv_reg_step;
   reg [15:0] sv_streg; reg [31:0] sv_regs [0:15]; reg [15:0] sv_fl; reg [1:0] sv_pmk;
   task soft_l2_reset;
     integer q;
     begin
+      sv_ue = rgs1[4];
       sv_p0 = ptx_s0; sv_p1 = ptx_s1;
       for (q = 0; q < 6; q = q + 1) sv_pk[q] = ptx_k[q];
       sv_ptx = payload_tx; sv_prx = payload_rx_ok; sv_pbad = payload_bad; sv_ftx = flits_tx; sv_ack = acks_tx; sv_crc = st_crc_err; sv_rep = st_replays; sv_pmr = pm_round; sv_tot = tot_now;
@@ -2276,6 +2314,7 @@ module ucie_die #(
       {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88} = sv_fl[15:1];
       {f100, f101, f102, f103} = sv_pr[3:0];
       pm_ph = 4'd3; pm_kind = 4'd8; t = 0; pm_retry_t = 0;
+      rgs1[4] = rgs1[4] | (sv_ue & 32'd4);   // (the error status bits are sticky)
     end
   endtask
 
@@ -2626,6 +2665,8 @@ module ucie_die #(
                   else if (reg_step == 6) begin reg_tag_w = 5'd10; reg_send(5'b00000, reg_tag_w, 24'h000030, 32'd0, 1'b0); reg_step = 7; end
                   else if (reg_step == 8) begin reg_tag_w = 5'd7; reg_send(5'b00000, reg_tag_w, 24'h003000, 32'd0, 1'b0); reg_step = 9; end
                   else if (reg_step == 10) begin reg_tag_w = 5'd11; reg_send(5'b00000, reg_tag_w, 24'h100000, 32'd0, 1'b0); reg_step = 11; end
+                  else if (reg_step == 12) begin reg_tag_w = 5'd12; reg_send(5'b00100, reg_tag_w, 24'h000014, 32'd0, 1'b0); reg_step = 13; end
+                  else if (reg_step == 14) begin reg_tag_w = 5'd13; reg_send(5'b00000, reg_tag_w, 24'h00002C, 32'd0, 1'b0); reg_step = 15; end
                   if (mbx_go && !mbx_busy) mbx_send;
                   if (SELFMBX != 0 && reg_step >= 12) ms_step();
                 end

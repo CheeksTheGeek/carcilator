@@ -101,6 +101,8 @@ impl Rule {
             Rule::RgRo => "1.0",
             Rule::RgW1c => "1.0",
             Rule::RgUndef => "1.0",
+            Rule::RgHw => "1.0",
+            Rule::RgLink => "1.1",
             Rule::FdState => "1.0",
             Rule::FdStall => "1.0",
             Rule::FdStallUse => "1.0",

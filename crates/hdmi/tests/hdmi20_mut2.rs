@@ -154,6 +154,27 @@ fn a_damaged_leading_island_guard_band_is_desync_and_gates_the_item() {
     assert!(got[g0 + 1].tri[1] == tmds::ISLAND_GUARD && got[g0 + 1].tri[2] == tmds::ISLAND_GUARD);
 }
 
+#[test]
+fn a_trailing_island_guard_band_with_a_damaged_channel_0_is_relabelled_as_nibble_0xc() {
+    // the trailing guard band is only known when the control period after the island starts: both of its items are rewritten then, a ch0 that is no TERC4 character reads as 0xC
+    let junk = not_terc4();
+    let canon = island_stream();
+    let g0 = canon.iter().position(|t| t[1] == tmds::ISLAND_GUARD).unwrap();
+    let trail = g0 + 2 + 12; // the first island has 12 data triples
+    assert_eq!(canon[trail][1], tmds::ISLAND_GUARD);
+    for hit in [trail, trail + 1] {
+        let mut tx = ScrTx::new();
+        let mut scr = scramble_stream(&mut tx, &canon, |i| i < 8);
+        scr[hit][0] = junk;
+        let mut d = Descr::new();
+        d.set_enabled(true);
+        let got = run(&mut d, &scr);
+        assert_eq!(got[hit].tri[0], tmds::island_guard_ch0(false, false), "item {hit}");
+        // and the data triple just before the trailing guard band is not touched
+        assert_eq!(got[trail - 1].tri, canon[trail - 1]);
+    }
+}
+
 // ---- SSCP counting ------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 #[test]

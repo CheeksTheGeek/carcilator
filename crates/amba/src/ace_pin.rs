@@ -158,7 +158,8 @@ pub enum PinFault {
     DvmBadPayload,
     /// The interconnect answers a DVM message after the first recipient only (DVM-4).
     DvmShortRound,
-    /// The interconnect sends the DVM Complete of a Sync to a Manager that initiated no Sync (DVM-5).
+    /// The interconnect sends the DVM Complete of a Sync to a Manager that initiated no Sync (DVM-5); with a lone ACE Manager a second Complete follows the
+    /// genuine one (the interconnect's answer to a Sync with no recipient, H D13.2.2 step 7, is legal and must not be reported).
     DvmEarlyComplete,
     /// The interconnect returns a line with unknown bits as known (the unknown mask is dropped once).
     XLost,
@@ -1560,6 +1561,7 @@ impl AceIc {
             j.dvm_addr = 0;
             j.port = origin;
             let mut origin = origin;
+            let mut spurious = false;
             if self.cfg.fault == Some(PinFault::DvmEarlyComplete) && self.armed {
                 // the fault: the DVM Complete goes to a Manager that has no Sync in progress (the checker can tell then)
                 let busy = |t: usize, me: &Self| me.syncs.iter().any(|s| s.0 == t) || me.jobs.values().any(|x| x.port == t && matches!(x.kind, Kind::DvmMessage | Kind::DvmComplete));
@@ -1568,6 +1570,10 @@ impl AceIc {
                     self.armed = false;
                     origin = w;
                     j.port = w;
+                } else if (0..n).filter(|&t| self.cfg.classes[t] == Class::Ace).count() == 1 {
+                    // a lone ACE Manager has nobody else to be completed wrongly: a second DVM Complete follows the genuine one, when no Sync is left to complete
+                    self.armed = false;
+                    spurious = true;
                 }
             }
             j.targets = vec![origin];
@@ -1575,6 +1581,11 @@ impl AceIc {
             j.stage = Stage::SnAc;
             j.wake = self.cyc + 1;
             j.locked = false;
+            if spurious {
+                let again = self.next_job;
+                self.next_job += 1;
+                self.jobs.insert(again, j.clone());
+            }
             self.jobs.insert(jid, j);
         }
         self.drive();

@@ -9,7 +9,6 @@ mod dvm_ref;
 
 const RN: u16 = 1;
 const HN: u16 = 10;
-const RN2: u16 = 2;
 const A: u64 = 0x1000;
 
 struct Tb {

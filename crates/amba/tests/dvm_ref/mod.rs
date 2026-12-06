@@ -4,6 +4,9 @@
 //! shifted ranges of `amba::chi::snp_dvm_parts`, and the golden vectors of `GOLDEN` were produced by a second transcription in another language.
 #![allow(dead_code)]
 
+/// One SnpDVMOp part: `(Snp.Addr as a byte address, FwdNID, VMIDExt)`.
+pub type Part = (u64, u16, u8);
+
 /// `Req.Addr[x]` of the DVMOp request: (field, lowest bit, highest bit).
 pub const REQ: &[(&str, u32, u32)] = &[
     ("VAValid", 4, 4),
@@ -104,16 +107,17 @@ fn find(t: &[(&str, u32, u32)], name: &str) -> Option<(u32, u32)> {
 }
 
 /// The two SnpDVMOp parts of a DVMOp: `(Snp.Addr as a byte address (Snp.Addr[x] at bit x + 3), FwdNID, VMIDExt)`, truncated to `addr_bits` of address.
-pub fn parts(req_addr: u64, data: u64, addr_bits: u32) -> [(u64, u16, u8); 2] {
+pub fn parts(req_addr: u64, data: u64, addr_bits: u32) -> [Part; 2] {
     let mut p1 = 0u64;
     for &(name, lo, hi) in SNP1 {
-        let v = match find(REQ, name) {
-            Some((l, h)) => bits(req_addr, l, h),
+        let (v, w) = match find(REQ, name) {
+            Some((l, h)) => (bits(req_addr, l, h), h - l),
             None => {
                 let (l, h) = find(DATA, name).unwrap_or_else(|| panic!("{name} is in neither column"));
-                bits(data, l, h)
+                (bits(data, l, h), h - l)
             }
         };
+        assert_eq!(w, hi - lo, "{name}");
         p1 |= v << lo;
     }
     let mut p2 = 1u64; // Snp.Addr[0] = 1 marks part 2
@@ -132,7 +136,7 @@ pub fn parts(req_addr: u64, data: u64, addr_bits: u32) -> [(u64, u16, u8); 2] {
 }
 
 /// Golden vectors `(Req.Addr, Data[63:0], parts)` produced by an independent transcription of Table 8-8 (Python, `addr_bits` = 48).
-pub const GOLDEN: &[(u64, u64, [(u64, u16, u8); 2])] = &[
+pub const GOLDEN: &[(u64, u64, [Part; 2])] = &[
     (0x0, 0x0, [(0x0, 0x0, 0x0), (0x8, 0x0, 0x0)]),
     (0x7fffffffff0, 0xff07ffffffffffff, [(0x3ffffffffff0, 0x1, 0xff), (0xfffffffffff8, 0x1f, 0x0)]),
     (0x400002150, 0x123456789ab0, [(0x20400002150, 0x0, 0x0), (0x23456789ab8, 0x0, 0x0)]),

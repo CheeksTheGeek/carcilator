@@ -1657,10 +1657,10 @@ impl Checker {
                 Some(k) => self.dvm_snoops.entry(k).or_default().push((link, f.txn, false)),
                 None => bad.push("its payload matches no DVMOp whose data the Miscellaneous Node holds".to_string()),
             }
-        } else if let Some(k) = s.dvm_key {
-            if !self.active.get(&k).is_some_and(is_part) {
-                bad.push(format!("part {} does not carry the payload of its DVMOp", part + 1));
-            }
+        } else if let Some(k) = s.dvm_key
+            && !self.active.get(&k).is_some_and(is_part)
+        {
+            bad.push(format!("part {} does not carry the payload of its DVMOp", part + 1));
         }
         if !bad.is_empty() {
             self.viol(Rule::DvmSnoop, Some(link), format!("SnpDVMOp part {}: {}", part + 1, bad.join("; ")));

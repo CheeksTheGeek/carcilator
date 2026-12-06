@@ -2,6 +2,8 @@
 //! The CHI protocol checker's legality tables (`chi.rs`) swept exhaustively over every opcode / state / response combination: spot rows restated from
 //! IHI0050 E.b (Tables 4-4, 4-5, 4-10, 4-11, 4-16, 4-25, 4-26, 4-41 .. 4-44, 4-53, 4-54, 13-12) as independent predicates, and the whole sweep pinned.
 
+mod dvm_ref;
+
 use amba::chi::*;
 
 fn pins() -> std::collections::BTreeMap<&'static str, u64> {
@@ -678,8 +680,9 @@ fn flow2(seed: u64) -> Flow {
             let other = if node == 1 { 2 } else { 1 };
             let parts = f.pick(&[1u32, 2, 2]);
             for p in 0..parts {
-                let a = if f.rng.pct(85) { req.addr >> 3 << 3 } else { req.addr ^ 0x40 };
-                f.flit(Dir::BtoA, Flit { ch: Ch::Snp, src: home, tgt: other, txn: 0x60 + p as u16, opcode: op::SNP_DVM_OP, addr: a | if p == 0 { 0 } else { 8 }, ..Default::default() });
+                let good = dvm_ref::parts(req.addr, req.addr, 48)[p as usize];
+                let a = if f.rng.pct(85) { good.0 } else { good.0 ^ 0x40 };
+                f.flit(Dir::BtoA, Flit { ch: Ch::Snp, src: home, tgt: other, txn: 0x60 + p as u16, opcode: op::SNP_DVM_OP, addr: a, fwd_nid: good.1, fwd_txn: good.2.into(), ..Default::default() });
                 if f.rng.pct(85) {
                     f.flit(Dir::AtoB, Flit { ch: Ch::Rsp, src: other, tgt: home, txn: 0x60 + p as u16, opcode: op::SNP_RESP, ..Default::default() });
                 }

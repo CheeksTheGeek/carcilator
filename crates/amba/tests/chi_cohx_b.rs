@@ -1436,3 +1436,38 @@ fn two_data_beats_naming_the_same_half_do_not_complete_a_full_line_write() {
     assert_eq!(read_back(&mut p, 0x551, 1), [5, 6, 7, 8, 9, 10, 11, 12], "the later beat of the lower half replaced the earlier one");
     assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
 }
+
+/// E.b 2.3.6 / 2.11 / 9.4.5: a PrefetchTgt that reaches the Home is discarded (no response, no Retry, no tracker); the Home has `TRACKERS` = 8 of them, so nine in
+/// a row followed by a read prove that none is held. (The model allocated a tracker for the opcode and never freed it.)
+#[test]
+fn a_prefetch_target_at_the_home_is_discarded_without_holding_a_tracker() {
+    let mut p = Pins::new(0, 4, 54, 0);
+    p.grant_rx();
+    for t in 0..9u16 {
+        p.send(rq(PREFETCH_TGT, 0x600 + t, 1));
+        p.run(30);
+    }
+    assert_eq!((p.count(Ch::Rsp), p.count(Ch::Dat), p.count(Ch::Snp)), (0, 0, 0), "no response of any kind");
+    assert!(p.s.quiet(), "no tracker is held");
+    p.send(rq(READ_ONCE, 0x610, 1));
+    p.run(200);
+    assert!(comp_data(&p, 0x610).is_some(), "the read after nine prefetches is served");
+    assert!(p.s.errors.is_empty() && p.s.ck.violations.is_empty(), "{:?}", p.s.errors);
+    assert!(p.s.quiet());
+}
+
+/// E.b 2.3.5: CleanSharedPersist (0x27) is a Dataless request completed by `Comp` from the Home (as CleanShared is); the tracker ends with the Comp.
+#[test]
+fn clean_shared_persist_is_completed_with_comp_by_the_home() {
+    for opc in [CLEAN_SHARED, CLEAN_SHARED_PERSIST] {
+        let mut p = Pins::new(0, 4, 55, 0);
+        p.grant_rx();
+        p.send(rq(opc, 0x620, 1));
+        p.run(120);
+        let comps: Vec<&Flit> = p.of(Ch::Rsp, COMP).into_iter().filter(|f| f.txn == 0x620).collect();
+        assert_eq!(comps.len(), 1, "opcode {opc:#x}: exactly one Comp");
+        assert_eq!(comps[0].resp & 7, 0, "Resp I: the Requester keeps no copy");
+        assert!(p.s.quiet(), "opcode {opc:#x}: the tracker is free");
+        assert!(p.s.errors.is_empty() && p.s.ck.violations.is_empty(), "{:?} {:?}", p.s.errors, p.s.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    }
+}

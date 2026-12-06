@@ -377,6 +377,20 @@ fn dvm_faults_are_caught_each_by_its_rule() {
     }
 }
 
+/// The pre-fix SnpDVMOp packing (`DVM_OLD_PACK`) is caught by DVM-2 and by no other rule, and the clean runs (the new packing, E.b Table 8-8) raise none: the
+/// DVM rounds of every seed are accepted by the monitor, which compares each part with what Table 8-8 makes of the request.
+#[test]
+fn the_pre_fix_snp_dvm_op_packing_is_caught_by_dvm_2_alone() {
+    for seed in 0..6u64 {
+        let (bad, good) = (bench_w(seed, fault::DVM_OLD_PACK, 3000, (0, 0, 40)), bench_w(seed, 0, 3000, (0, 0, 40)));
+        assert!(good.clean(), "{}", good.report());
+        assert!(good.w.stats.dvm > 50, "seed {seed}: {} DVM operations", good.w.stats.dvm);
+        assert!(bad.fired(Rule::DvmSnoop), "seed {seed}: {}", bad.report());
+        assert!(bad.mon.ck.violations.iter().all(|v| v.rule == Rule::DvmSnoop), "seed {seed}: DVM-2 alone: {}", bad.report());
+        assert!(bad.mon.stalled.is_none(), "{}", bad.report());
+    }
+}
+
 #[test]
 fn misaligned_atomic_is_caught_by_atm1() {
     let (bad, good) = (bench_w(3, fault::ATM_ALIGN, 3000, (0, 30, 0)), bench_w(3, 0, 3000, (0, 30, 0)));

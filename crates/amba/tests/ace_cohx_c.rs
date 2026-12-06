@@ -759,15 +759,48 @@ fn an_early_dvm_complete_goes_to_the_lowest_idle_manager() {
     assert!(to[0] > 0 && to[2] > 0 && to[1] == 0, "DVM Completes to managers that initiated no Sync: {to:?}");
 }
 
-/// A DVM message with no other ACE manager to distribute it to (H D13.2.1) is answered at once.
+/// A DVM message with no other ACE manager to distribute it to (H D13.2.1) is answered at once, and a Sync with no recipient is completed at once (H D13.2.2
+/// step 7, E C12.3.2 step 7: "when it has received a DVM Complete from each participating component" holds for the empty set): the interconnect sends the DVM
+/// Complete on the initiator's AC channel and the checker accepts it (it raised DVM-5 "DVM Complete on AC for no DVM Sync": 97 times at seed 0).
 #[test]
-fn a_dvm_message_without_a_recipient_is_answered() {
+fn a_dvm_message_without_a_recipient_is_answered_and_its_sync_completed() {
+    let (mut completes, mut syncs) = (0u64, 0u64);
     for seed in 0..4u64 {
         let mut b = AceBench::new(1, 1, 4, 3, seed, 1500, 50, None).with_dvm(40);
-        b.run(1500 * 600 + 50_000);
-        // (the checker objects to the DVM Complete that the interconnect sends to a lone initiator at once: DVM-5, see the report of this group)
-        assert!(b.all_done() && wl(&b).errors.is_empty(), "{}", report(&b));
+        let mut rng = Rng::new(seed);
+        // the Completes on the lone manager's AC channel, counted from the wires
+        for _ in 0..(1500 * 600 + 50_000) {
+            if b.all_done() {
+                break;
+            }
+            let (_, s) = step_with(&mut b, &mut rng, &Stalls::default());
+            completes += u64::from(s[0].acvalid && s[0].acsnoop == 0b1110);
+        }
+        assert_clean(&b, &format!("seed {seed}"));
+        assert!(wl(&b).errors.is_empty(), "{}", report(&b));
         assert!(wl(&b).dvm[0] > 100, "DVM messages: {}", wl(&b).dvm[0]);
+        syncs += wl(&b).dvm[1];
+    }
+    assert!(syncs > 20, "Syncs: {syncs}");
+    assert!(completes >= syncs, "every Sync of a lone manager is completed on its AC channel: {completes} Completes for {syncs} Syncs");
+}
+
+/// Fault isolation: the situation the old checker mistook for a bug (a DVM Complete on AC and no Sync) is a real violation when the interconnect sends a second
+/// Complete: the fault `DvmEarlyComplete` with a lone ACE manager does that, and DVM-5 is the only rule that fires.
+#[test]
+fn a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5() {
+    for seed in 0..6u64 {
+        let mut b = AceBench::new(1, 1, 4, 3, seed, 100_000, 40, Some(PinFault::DvmEarlyComplete)).with_dvm(30);
+        let mut rng = Rng::new(seed);
+        let mut n = 0u64;
+        for _ in 0..40_000 {
+            let (_, s) = step_with(&mut b, &mut rng, &Stalls::default());
+            n += u64::from(s[0].acvalid && s[0].acsnoop == 0b1110);
+        }
+        assert!(b.mon.ck.fired(Rule::DvmSyncComplete), "seed {seed}: {}", report(&b));
+        assert!(b.mon.ck.violations.iter().all(|v| v.rule == Rule::DvmSyncComplete), "seed {seed}: only DVM-5: {}", report(&b));
+        assert_eq!(b.mon.ck.violations.len(), 1, "seed {seed}: one injection, one violation");
+        assert!(n >= 2);
     }
 }
 

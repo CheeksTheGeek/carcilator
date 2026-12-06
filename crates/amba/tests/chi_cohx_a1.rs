@@ -1583,8 +1583,8 @@ fn flitpend_fault_reaches_a_system_with_one_request_node() {
 
 #[test]
 fn dvm_sync_completion_fault_is_code_26() {
-    // fault 26: the Home (MN) completes a DVMOp(Sync) before its snoop responses are in (rule DVM-5); 27 is no fault
-    for (code, expect) in [(0u32, false), (fault::DVM_COMP_EARLY, true), (27, false)] {
+    // fault 26: the Home (MN) completes a DVMOp(Sync) before its snoop responses are in (rule DVM-5); 99 is no fault
+    for (code, expect) in [(0u32, false), (fault::DVM_COMP_EARLY, true), (99, false)] {
         let mut c = MiniCfg::new(6);
         c.n_rnf = 3;
         c.work = (0, 0, 40);

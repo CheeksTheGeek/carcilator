@@ -15,8 +15,8 @@
 ## SV host and E2E (this lane, 2026-12-05): DONE, see README "SV reference host and end-to-end runs"
 `rtl/onfi_ref/onfi_host_ref.sv` drives SDR, NV-DDR (`IFACE=1`, free-running CLK, W/R_n), NV-DDR2 and NV-DDR3 modes 0..22; `tools/onfi/run_all.sh` has
 configurations for every mode and `ONLY:<rule>` runs for ONFI-N1..N12, V10..V13, D1..D9, V8, V9. Final pass: 8 shards (`SHARD_K / SHARD_N`, own OUT_ROOT each,
-`/mnt/bulk/carc-scratch-models/flash-onfi/out-final-s0..7`, driver `final-shards.sh`), 20 seeds per PASS configuration. Counts: see the lane report /
-README (numbers are in `summary.txt` of each shard). `crates/onfi` is unchanged in this lane (no mutation rerun needed); `crates/onfi-carc` passes
+`/mnt/bulk/carc-scratch-models/flash-onfi/out-final-s0..7`, driver `final-shards.sh`), 20 seeds per PASS configuration. Counts (tree f3e4cac7): 47 configurations, 1011 runs executed
+(shards 109 / 129 / 148 / 129 / 129 / 129 / 129 / 109), 1011 ok, 0 FAIL, 940 PASS (47 x 20 seeds) + 71 `ONLY:<rule>` runs; test.sh / cargo test -p onfi (36 tests) / clippy clean. `crates/onfi` is unchanged in this lane (no mutation rerun needed); `crates/onfi-carc` passes
 `HOST_PERIOD_PS` to the target too.
 Known and kept: ONFI-N11 in NV-DDR modes 0..2 also reports ONFI-V10 (target loses the last DQS edge when W/R_n rises before the last CLK fall; the model reacts to the
 physical W/R_n edge, a documented shadow in `nvddr_tckwr_clock_count`): the E2E run uses modes 3..5. Fault runs for NV-DDR3 modes 20..22 are not made (see README).

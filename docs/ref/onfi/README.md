@@ -103,6 +103,10 @@ Rust target and checker (`crates/onfi-carc`), driven by `tools/onfi/run_all.sh` 
 Every PASS configuration runs 20 seeds (`SEEDS="1 .. 20"` adds `+ONFI_SEED`). A fault run must report exactly its own rule (`ONLY:`: a `VIOLATION` line for
 that rule and no other rule id; a timeout or the watchdog never counts).
 
+Final pass (2026-12-05, tree `f3e4cac7`): one `tools/onfi/run_all.sh` with `SEEDS="1 .. 20"` split into 8 shards (`SHARD_K` 0..7 of `SHARD_N` 8, each with its own
+`OUT_ROOT` and `ONFI_TARGET_PFX`, fresh builds): 47 configurations built, 1011 runs executed (shards 109 + 129 + 148 + 129 + 129 + 129 + 129 + 109), 1011 `ok`, 0 FAIL, 0 BUILD FAILED, no duplicate result line. 940 PASS runs (47 configurations x exactly 20 seeds) and 71 `ONLY:<rule>` fault
+runs (57 distinct rules). The 8 shard logs are the evidence; none ran zero tests (every shard executed 109 .. 129 runs).
+
 NV-DDR driver (`IFACE=1`): a free-running clock on WE_n from the interface change (period of the mode: 50 / 30 / 20 / 15 / 12 / 10 ns, 50 % duty, both edges
 on the 500 ps wake grid); every command / address / data cycle sits on a rising edge (CLE / ALE tCALS before it, DQ tCAS before, holds tCALH / tCAH after,
 CE_n tCS before the first cycle of a selection and tCH after the last edge). A latency is met to the first rising edge at or after it (tCAD from the

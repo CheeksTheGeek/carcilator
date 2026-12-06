@@ -421,7 +421,7 @@ fn dvm_round(r: u64, d: u64, f: impl Fn(&mut [Flit; 2])) -> Tb {
 
 #[test]
 fn the_monitor_accepts_the_table_8_8_parts_in_either_order_and_rejects_any_other_payload() {
-    let reqs = [(0x4_0000_0000u64 | (4 << 11) | (0x15 << 4), 0x1234_5678_9AB0u64), ((0x7FF_FFFF_FFF0 & !(7 << 11)) | (3 << 11), 0xFF07_FFFF_FFFF_FFFF), (0x200_0000_0000 | (2 << 11), 0xAA00_0000_0000_0007), (0x1F0, 0)];
+    let reqs = [(0x4_0000_0000u64 | (4 << 11) | (0x15 << 4), 0x1234_5678_9800u64), ((0x7FF_FFFF_FFF0 & !(7 << 11) & !(3 << 41)) | (3 << 11), 0xFF07_FFFF_FFFF_FC00), (0x100_0000_0000 | (2 << 11), 0xAA00_0000_0000_0400), (0x1F0, 0x3FF)];
     for (r, d) in reqs {
         let t = dvm_round(r, d, |_| {});
         assert_eq!(t.count(Rule::DvmSnoop), 0, "req {r:#x} data {d:#x}: {:?}", t.msgs(Rule::DvmSnoop));
@@ -451,11 +451,60 @@ fn the_monitor_accepts_the_table_8_8_parts_in_either_order_and_rejects_any_other
 #[test]
 fn the_pre_fix_packing_is_a_dvm_2_violation_and_no_other() {
     // the old model: part 1 = the request address with the low four bits cleared, part 2 = Data[47:4] with Addr[0] set, FwdNID / VMIDExt zero
-    let (r, d) = (0x4_0000_0000u64 | (4 << 11) | (0x15 << 4), 0x1234_5678_9AB0u64);
+    let (r, d) = (0x4_0000_0000u64 | (4 << 11) | (0x15 << 4), 0x1234_5678_9800u64);
     let t = dvm_round(r, d, |p| {
         p[0] = Flit { addr: r & !0xF, fwd_nid: 0, fwd_txn: 0, ..p[0].clone() };
         p[1] = Flit { addr: (d & 0xFFFF_FFFF_FFF0) | 8, fwd_nid: 0, fwd_txn: 0, ..p[1].clone() };
     });
     assert!(t.count(Rule::DvmSnoop) >= 1);
     assert!(only(&t, Rule::DvmSnoop));
+}
+
+// ---- DVM-1: the fields of a DVMOp that its type does not use are zero (E.b 8.2.2 Table 8-8, Level Hint in TLBI Operations; Table 8-2: unused bits are zero)
+
+/// A DVMOp of type `ty` with `req_extra` or-ed into its address and `data` as its 8-byte payload, up to the data packet.
+fn dvm_payload(ty: u64, req_extra: u64, data: u64) -> Tb {
+    let mut t = Tb::up(32);
+    t.put_hn(Flit { ch: Ch::Req, src: RN, tgt: HN, txn: 0x400, opcode: DVM_OP, addr: 0x4_0000_0000 | (ty << 11) | 0x150 | req_extra, size: 3, allow_retry: true, snp_attr: true, ..Default::default() });
+    t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
+    t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [data, 0, 0, 0], ..Default::default() });
+    t
+}
+
+#[test]
+fn range_num_scale_tg_and_ttl_are_zero_unless_the_dvmop_is_a_tlbi() {
+    for ty in 0..=4u64 {
+        let tlbi = ty == 0;
+        // every field that the type uses may be set, in the request and in the payload
+        let ok = dvm_payload(ty, 0, 0xFF07_FFFF_FFFF_FC00 | if tlbi { 0x3FF } else { 0 });
+        assert_eq!(ok.count(Rule::DvmReq), 0, "type {ty}: {:?}", ok.msgs(Rule::DvmReq));
+        let ok = dvm_payload(ty, if tlbi { 3 << 41 } else { 0 }, 0);
+        assert_eq!(ok.count(Rule::DvmReq), 0, "type {ty}: Range / Num[4] of a TLBI: {:?}", ok.msgs(Rule::DvmReq));
+        // Addr[41] = Range, Addr[42] = Num[4]
+        for b in [41u32, 42] {
+            let t = dvm_payload(ty, 1 << b, 0);
+            assert_eq!(t.count(Rule::DvmReq), usize::from(!tlbi), "type {ty} Addr[{b}]");
+        }
+        // Data[3:0] = Num, Data[5:4] = Scale, Data[7:6] = TTL, Data[9:8] = TG
+        for b in 0..10u32 {
+            let t = dvm_payload(ty, 0, 1 << b);
+            assert_eq!(t.count(Rule::DvmReq), usize::from(!tlbi), "type {ty} Data[{b}]");
+        }
+        assert!(only(&dvm_payload(ty, 1 << 41, 1 << 3), Rule::DvmReq));
+    }
+}
+
+#[test]
+fn the_unused_payload_bits_are_zero_for_every_dvmop() {
+    // Table 8-8: Data[55:51] carries nothing; Data[10:50] and Data[63:56] (VMID[15:8]) are fields
+    for ty in 0..=4u64 {
+        for b in 51..56u32 {
+            let t = dvm_payload(ty, 0, 1 << b);
+            assert_eq!(t.count(Rule::DvmReq), 1, "type {ty} Data[{b}]");
+        }
+        for b in (10..51).chain(56..64) {
+            let t = dvm_payload(ty, 0, 1 << b);
+            assert_eq!(t.count(Rule::DvmReq), 0, "type {ty} Data[{b}] is a field: {:?}", t.msgs(Rule::DvmReq));
+        }
+    }
 }

@@ -245,7 +245,7 @@ const ATOMIC_LOAD_ADD: u8 = 0x30;
 fn dvm_flow(bad: u8) -> Checker {
     let mut t = Tb::up();
     t.ck.set_dvm_links(0b100);
-    let payload: u64 = 0x1234_5678_9AB0;
+    let payload: u64 = 0x1234_5678_9800;
     let mut addr: u64 = 0x4_0000_0000 | (4 << 11) | (0x15 << 4);
     if bad == 1 {
         addr |= 8;

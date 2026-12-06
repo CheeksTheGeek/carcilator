@@ -1119,6 +1119,10 @@ impl Checker {
         if ty > crate::lim("chi_dvm_type_max", 4) {
             bad.push(format!("DVMOp type {ty} is reserved"));
         }
+        // Table 8-8: Addr[41] is Range and Addr[42] Num[4], inapplicable and zero in every DVMOp that is not a TLBI (E.b 8.2.2, Level Hint in TLBI Operations)
+        if ty != 0 && f.addr >> 41 & 3 != 0 {
+            bad.push("Range / Num[4] set in a non-TLBI DVMOp".to_string());
+        }
         if f.exp_ack || f.excl || f.mem_attr != 0 {
             bad.push("ExpCompAck / Excl / MemAttr not zero".to_string());
         }
@@ -1551,7 +1555,13 @@ impl Checker {
             if f.be != 0xFF || f.data_id != 0 {
                 self.viol(Rule::DvmReq, Some(link), format!("{name}: payload DataID {} BE {:#x}, expected DataID 0 BE 0xff", f.data_id, f.be));
             }
-            tx.dvm_payload = Some(f.data[0]);
+            // Table 8-2 / 8-8: Data[55:51] is unused and "unused bits must be zero"; Num[3:0], Scale, TTL and TG (Data[9:0]) are inapplicable and zero in every
+            // DVMOp that is not a TLBI (E.b 8.2.2, Level Hint in TLBI Operations)
+            let (tlbi, d) = ((tx.flit.addr >> 11) & 7 == 0, f.data[0]);
+            if d >> 51 & 0x1F != 0 || (!tlbi && d & 0x3FF != 0) {
+                self.viol(Rule::DvmReq, Some(link), format!("{name}: payload {d:#x} has unused bits (Data[55:51]) or the Num / Scale / TTL / TG bits of a non-TLBI DVMOp set"));
+            }
+            tx.dvm_payload = Some(d);
         }
         // ATM-3: the byte enables of an atomic's data are exactly its outbound window (all valid data, E.b 2.10.5, 4.2.5)
         if tx.class == RClass::Atomic {

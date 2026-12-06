@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
 //
 // ONFI reference host: an independent behavioural NAND controller in SystemVerilog. It bit-bangs the SDR data interface of ONFI 5.2
-// and, with IFACE = 2 / 3, the NV-DDR2 / NV-DDR3 data interfaces (Section 4.20.3: WE_n latched command / address cycles, DQS data input bursts,
-// RE_n / DQS data output; the timing constants of those modes are typed in below, again independently of the Rust tables)
+// and, with IFACE = 1 / 2 / 3, the NV-DDR (Section 4.20.2: a free-running CLK on WE_n, W/R_n on RE_n, bus states sampled on CLK rising
+// edges, DQS data input / output bursts), NV-DDR2 and NV-DDR3 data interfaces (Section 4.20.3: WE_n latched command / address cycles,
+// DQS data input bursts, RE_n / DQS data output; the timing constants of those modes are typed in below, again independently of the Rust tables)
 // (Section 4.18.2 / 4.20.1, timing modes of Tables 4-72 / 4-73, typed in below independently of the Rust tables), resets and
 // identifies the target, reads and CRC-checks the parameter page, selects an SDR timing mode with Set Features, then erases,
 // programs and reads back pages against a mirror memory and polls status. Every gap is exactly at its table limit; `fault` offsets
@@ -12,10 +13,12 @@
 //   15 ONFI-S12 tRC   16 ONFI-C8 tWHR   17 ONFI-C10 tRR  18 ONFI-C11 tRHW  19 ONFI-C7 tADL  20 ONFI-C2 tWB   21 ONFI-C3 tWW
 //   22 ONFI-C13 tITC  23 ONFI-C1 (a command while R/B_n is low)   24 ONFI-C9 tCCS
 // NV-DDR2 / NV-DDR3 only: 30 ONFI-D2 tDQSH  31 ONFI-D3 tDQSL  32 ONFI-D4 tDS  33 ONFI-D5 tDH  34 ONFI-D6 tWPRE  35 ONFI-D7 tWPST
-//   36 ONFI-D8 tWPSTH  37 ONFI-D9 tDBS
+//   36 ONFI-D8 tWPSTH  37 ONFI-D9 tDBS  52 ONFI-D1 tDSC(abs) (the first DQS cycle of a data input burst one ps below tDSC(avg) + tJITper(DQS) min)
 // NV-DDR only (IFACE = 1): 40 ONFI-N1 tCK  41 ONFI-N2 tCKH  42 ONFI-N3 tCKL  43 ONFI-N4 W/R_n setup  44 ONFI-N5 W/R_n hold
-//   45 ONFI-N6 tCAD (needs -G NV_PER=24000 in mode 2: both clock edges stay on the 500 ps wake grid)  46 ONFI-N7 tDQSS  47 ONFI-N8 tDSS  48 ONFI-N9 tDSH  49 ONFI-N10 tWRCK
-//   50 ONFI-N11 tCKWR  51 ONFI-N12 (a reserved bus state)
+//   45 ONFI-N6 tCAD (needs -G NV_PER=24000 in mode 2: 1 ns short, both clock edges stay on the 500 ps wake grid)  46 ONFI-N7 tDQSS  47 ONFI-N8 tDSS
+//   48 ONFI-N9 tDSH  49 ONFI-N10 tWRCK (500 ps short: the target's DQS drive follows W/R_n by tDQSD exactly only on the wake grid)
+//   50 ONFI-N11 tCKWR (modes 3..5 only: in the slow modes the target also loses the last DQS edge, a documented ONFI-V10 shadow)
+//   51 ONFI-N12 (a reserved bus state: ALE rises after the first data output edge)
 `timescale 1ps/1ps
 
 module onfi_host #(

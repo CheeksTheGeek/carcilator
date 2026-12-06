@@ -3,7 +3,7 @@
 // E2E-ONFI testbench: SystemVerilog reference host (onfi_host_ref.sv) -> ONFI bus <- the Rust target model (onfi_nand) + the Rust
 // checker (onfi_mon).
 //   +FAULT=n            host-side fault (see onfi_host_ref.sv), the checker must report exactly the named rule
-//   +ONFI_DEV_FAULT=x   device-side fault (twb trea trhz tchz tfeat trst trloh), see crates/onfi-carc/src/lib.rs
+//   +ONFI_DEV_FAULT=x   device-side fault (twb trea trhz tchz tfeat trst trloh tdqsd tdqsre tdqsck tdqsq tqh tdqshz), see crates/onfi-carc/src/nand.rs
 //   +ONFI_SEED=n +ONFI_N=n
 // Output: "ONFI E2E PASS" or "ONFI E2E FAIL ...".
 `timescale 1ps/1ps

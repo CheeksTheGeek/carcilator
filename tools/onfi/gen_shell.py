@@ -9,7 +9,7 @@ COMMON = {'TIME_UNIT_FS': 1000, 'WAKE_PS': 0}
 BUS = [('input', 'wake', 1), ('input', 'ce_n', 1), ('input', 'cle', 1), ('input', 'ale', 1), ('input', 'we_n', 1), ('input', 're_n', 1),
        ('input', 'wp_n', 1), ('input', 'dq', 8), ('input', 'dqs', 1), ('input', 'h_dq_oe', 1), ('input', 'h_dqs_oe', 1)]
 MODULES = {
-    'onfi_nand': ('OnfiNand', {'FAULT_PS': 5000, 'VCCQ_1V2': 0},
+    'onfi_nand': ('OnfiNand', {'FAULT_PS': 5000, 'VCCQ_1V2': 0, 'HOST_PERIOD_PS': 0},
                   BUS + [('output', 'dq_o', 8), ('output', 'dq_oe', 1), ('output', 'dqs_o', 1), ('output', 'dqs_oe', 1), ('output', 'rb_n', 1)]),
     'onfi_mon': ('OnfiMon', {'HOST_PERIOD_PS': 0, 'TCCS_PS': 500000, 'VCCQ_1V2': 0},
                  BUS + [('input', 'd_dq_oe', 1), ('input', 'd_dq_x', 8), ('input', 'd_dqs_oe', 1), ('input', 'd_rb_n', 1), ('output', 'viol', 32)]),

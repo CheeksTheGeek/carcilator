@@ -12,7 +12,8 @@ module tb;
   parameter int MODE = 0;
   parameter int N = 6;
   parameter longint WATCH_US = 400000;
-  parameter int IFACE = 0;          // 0 SDR, 2 NV-DDR2, 3 NV-DDR3 (VccQ 1.2 V power-up)
+  parameter int IFACE = 0;          // 0 SDR, 1 NV-DDR, 2 NV-DDR2, 3 NV-DDR3 (VccQ 1.2 V power-up)
+  parameter longint NV_PER = 0;     // NV-DDR host clock period, ps (0: the mode's tCK(avg)); the checker is told the same period
   parameter int WAKE_HALF = 500;    // half period of the wake clock, ps (modes with a DQS edge spacing below 1 ns need a faster one)
 
   logic wake = 1'b0;
@@ -46,11 +47,11 @@ module tb;
   // the DQS line: the host's drive, else the target's, else floating (X)
   wire dqs_bus = h_dqs_oe ? h_dqs : (d_dqs_oe ? d_dqs : 1'bx);
 
-  onfi_host #(.MODE(MODE), .N(N), .SEED(1), .START_PS(2000000), .IFACE(IFACE))
+  onfi_host #(.MODE(MODE), .N(N), .SEED(1), .START_PS(2000000), .IFACE(IFACE), .NV_PER(NV_PER))
     host (.ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq_o(h_dq), .dq_oe(h_oe),
           .dq_i(dq), .dqs_o(h_dqs), .dqs_oe(h_dqs_oe), .dqs_i(dqs_bus), .rb_n(rb_n), .fault(fault), .seed_i(seed[31:0]), .done(done), .fail(fail));
 
-  onfi_nand #(.WAKE_PS(2 * WAKE_HALF), .FAULT_PS(5000), .VCCQ_1V2(IFACE == 3 ? 1 : 0))
+  onfi_nand #(.WAKE_PS(2 * WAKE_HALF), .FAULT_PS(5000), .VCCQ_1V2(IFACE == 3 ? 1 : 0), .HOST_PERIOD_PS(NV_PER))
     tgt (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
           .h_dq_oe(h_oe), .h_dqs_oe(h_dqs_oe), .dq_o(d_dq), .dq_oe(d_oe), .dqs_o(d_dqs), .dqs_oe(d_dqs_oe), .rb_n(rb_n));
 
@@ -62,7 +63,7 @@ module tb;
     end
   endgenerate
 
-  onfi_mon #(.WAKE_PS(2 * WAKE_HALF), .VCCQ_1V2(IFACE == 3 ? 1 : 0))
+  onfi_mon #(.WAKE_PS(2 * WAKE_HALF), .VCCQ_1V2(IFACE == 3 ? 1 : 0), .HOST_PERIOD_PS(NV_PER))
     mon (.wake(wake), .ce_n(ce_n), .cle(cle), .ale(ale), .we_n(we_n), .re_n(re_n), .wp_n(wp_n), .dq(dq), .dqs(dqs_bus),
          .h_dq_oe(h_oe), .h_dqs_oe(h_dqs_oe), .d_dq_oe(d_oe), .d_dq_x(xm), .d_dqs_oe(d_dqs_oe), .d_rb_n(rb_n), .viol(viol));
 

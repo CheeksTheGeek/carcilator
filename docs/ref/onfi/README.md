@@ -42,7 +42,7 @@ Family `onfi`: crates `crates/onfi` (model, checker, host) and `crates/onfi-carc
   commands (DCC, Read DQ, Write TX / RX), LUN-level commands D4h / D5h, Read Unique ID, ZQ calibration timing (accepted, busy only), EZ NAND.
 * tCEA, tCOH, tRHOH, tIR (SDR output hold / access from CE_n): not checked. tCLR / tAR / tCR / tCR2 are checked.
 * tCLS / tCH / tCS of the CE_n-don't-care data-in cases beyond the tCS3 rule.
-* NV-DDR2/3 and NV-DDR: see `wip/STATE.md` for what is still open (the SV host NV-DDR driver and the modes the SV runs do not cover).
+* NV-DDR2/3 and NV-DDR: see "SV reference host and end-to-end runs" below.
 * NV-DDR decisions: tCAD is measured rising edge to rising edge from the previous non-idle cycle (Figure 4-31 note 1); tQH uses tHP >= 0.43 tCK; tAC is not
   checked (DQ is judged against DQS by tDQSQ / tQH); CLK-stopped data input (tDPZ) is not supported; tCKWR is judged in whole clocks.
 

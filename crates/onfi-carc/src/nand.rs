@@ -116,8 +116,14 @@ impl Foreign for OnfiNand {
         if param(init, "VCCQ_1V2", 0) != 0 {
             cfg.power_up = Iface::NvDdr3;
         }
+        let mut dev = Device::new(cfg);
+        // the host clock period of the run (NV-DDR output windows are relative to it, like the checker's)
+        let hp = param(init, "HOST_PERIOD_PS", 0);
+        if hp > 0 {
+            dev.host_period = Some(hp as u64);
+        }
         OnfiNand {
-            dev: Device::new(cfg),
+            dev,
             tb: TimeBase::new(init),
             bus: BusIn::new(init),
             o_dq: idx_out(init, "dq_o"),

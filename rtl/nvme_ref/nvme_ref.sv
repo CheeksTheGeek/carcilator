@@ -1171,7 +1171,7 @@ module nvme_ref #(
           // word between them would hand the host a mix of the old and new entry. The word is captured at the first dword and the
           // following dwords of the same request come from the capture (defined here).
           if (CMB_KIB != 0 && ra >= CMB_OFST && {41'd0, ra} < {41'd0, CMB_OFST} + CMB_BYTES) begin
-            if (rs_valid && ra[23:4] == rs_last[23:4] && ra[3:2] == rs_last[3:2] + 2'd1) begin
+            if (rs_valid && ra[3:2] != 2'd0 && ra[23:4] == rs_last[23:4] && ra[3:2] == rs_last[3:2] + 2'd1) begin
               rb_rdata <= rs_data[32*ra[3:2] +: 32];
               if (rs_data[32*ra[3:2] +: 32] != rd_val) $display("NVMEREF: CMB read of %h served from the 16-byte capture (the word changed)", ra);
             end else begin

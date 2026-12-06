@@ -888,6 +888,94 @@ fn tri_byte_streams_of_other_pixel_encodings_cross_the_frl_layer_bit_exactly() {
 }
 
 #[test]
+fn every_ced_register_byte_is_checked_on_its_own_and_the_fourth_lane_only_with_four_lanes() {
+    // 6.5.4.3 / 10.4.1.8: a Source's read of 0x50 .. 0x56 (and 0x57 / 0x58 with four lanes) must match the counters the link has; one wrong byte is one CedCount report, and
+    // a wrong lane 3 byte is no report on a three lane link (those registers are not defined there)
+    for lanes in [Lanes::L3, Lanes::L4] {
+        let four = lanes == Lanes::L4;
+        for target in std::iter::once(None).chain((0..9usize).map(Some)) {
+            let mut d = D::new(lanes);
+            d.auto_bits = true;
+            for _ in 0..3 {
+                d.sb(&pad(vec![]));
+            }
+            let mut c = Counters::new();
+            for l in 0..lanes.n() {
+                c.start_lane(l);
+            }
+            let mut regs = c.registers(four);
+            if let Some(i) = target {
+                regs[i] = regs[i].wrapping_add(1);
+            }
+            let t = d.t + 10;
+            for (i, v) in regs[..9].iter().enumerate() {
+                d.chk.access(rd(t, 0x50 + i as u8, *v));
+            }
+            d.chk.finish(t + 1);
+            let want = match target {
+                None => 0,
+                Some(i) if i <= 6 || four => 1,
+                Some(_) => 0,
+            };
+            let got: Vec<_> = d.chk.violations.iter().map(|v| v.rule.id()).collect();
+            assert_eq!(got.len(), want, "{lanes:?}, wrong byte {target:?}: {got:?}");
+            assert!(got.iter().all(|id| *id == Rule::CedCount.id()), "{got:?}");
+        }
+    }
+}
+
+#[test]
+fn the_guard_band_of_a_line_is_judged_once_and_as_soon_as_its_6_bytes_are_there() {
+    // 6.5.1.4: every active line starts with the guard band (AB 55 AB AB 55 AB). One bad line is one report, whether the line comes in one packet or word by word, and a
+    // line that is nothing but its 6 guard bytes is judged too.
+    let bad_words = |w: &mut Vec<u16>| w[0] = 0xAB55;
+    for (name, split) in [("one packet", false), ("word by word", true)] {
+        for body in [0usize, 24] {
+            let mut w = packet::active_chars(&vec![0x40u8; body]);
+            if body == 0 {
+                w.truncate(3);
+            }
+            let clean = w.clone();
+            bad_words(&mut w);
+            for (bad, words) in [(false, clean), (true, w)] {
+                let mut d = D::new(Lanes::L4);
+                let mut p = Vec::new();
+                if split {
+                    for x in &words {
+                        p.extend(pkt(ty::ACTIVE, &[*x]));
+                    }
+                } else {
+                    p.extend(pkt(ty::ACTIVE, &words));
+                }
+                p.extend(pkt(ty::BLANK, &[ctl(0)]));
+                d.sb(&pad(p));
+                d.chk.finish(d.t);
+                let n = d.chk.violations.iter().filter(|v| v.rule == Rule::GuardBand).count();
+                assert_eq!(n, usize::from(bad), "{name}, {body} data bytes, bad {bad}: {:?}", d.chk.violations.iter().map(|v| v.rule.id()).collect::<Vec<_>>());
+            }
+        }
+    }
+}
+
+#[test]
+fn writing_a_rate_before_flt_ready_is_flagged_for_every_rate_but_0() {
+    // 6.4.2.3: FRL_Rate may be written non-zero only after FLT_ready was read as 1; writing 0 (back to TMDS) is not a training start
+    let run = |rate: u8, ready: bool| {
+        let mut c = Checker::new(CheckCfg { data: false, ..CheckCfg::new(Lanes::L4) });
+        if ready {
+            c.access(rd(500_000, off::STATUS_0, st::FLT_READY));
+        }
+        c.access(wr(MS, off::CONFIG_1, rate));
+        c.rules().contains(&Rule::ReadyFirst.id())
+    };
+    for rate in 1..=6u8 {
+        assert!(run(rate, false), "rate {rate} before FLT_ready");
+        assert!(!run(rate, true), "rate {rate} after FLT_ready");
+    }
+    assert!(!run(0, false), "rate 0 is not a link training start");
+}
+
+#[test]
 fn a_super_block_with_no_marker_on_any_lane_is_marker_spacing_alone() {
     // 6.5.1.1 / 6.5.2: a Super Block starts with an SSB / SR character on every lane. All lanes without one is the "no marker" branch of the spacing rule (the existing negative of
     // MarkerSpacing is the other branch: a marker in the middle of a Super Block); one lane without is MarkerLanes, not this rule.

@@ -758,3 +758,67 @@ fn packet_layer_bit_exact_vectors() {
     assert_eq!(bits[10..26].iter().filter(|b| **b).count() % 2, 0);
     assert!(Pkt::data(0x7F).bits()[10..26].iter().filter(|b| **b).count() % 2 == 0);
 }
+
+// ---------------------------------------------------------------- source mutation survivors (docs/ref/hdmi/mutation2.md)
+
+#[test]
+fn a_packet_with_one_wrong_bit_in_its_6_bit_preamble_gap_or_reserved_position_is_a_framing_fault() {
+    // 9.4.3 / Figure 9-26: six 1 bits, four 0 bits, then C/D, Rsvd (0), the payload, the ECC and the parity. A flipped bit 0 .. 9 breaks the framing; so does Rsvd = 1 (the ECC and
+    // parity are then also wrong, which are other rules: only the framing rule is asked for).
+    for bit in (0..10).chain([11]) {
+        let mut bits = Pkt::cmd(OP_READ).bits();
+        bits[bit] = !bits[bit];
+        let mut s = Sc::new(MS);
+        s.m.push(Burst::bits(&bits, MS, BitTime::default()));
+        s.probes.push(2 * MS);
+        assert!(rules(&s.run(CmCfg::default())).contains(&EarcRule::PktFraming), "bit {bit} flipped");
+    }
+    let mut s = Sc::new(MS);
+    s.m.push(Burst::packet(&Pkt::cmd(OP_READ), MS, BitTime::default()));
+    s.probes.push(2 * MS);
+    assert!(!rules(&s.run(CmCfg::default())).contains(&EarcRule::PktFraming));
+}
+
+#[test]
+fn comma_on_bit_and_toggle_times_are_judged_like_packet_bits() {
+    // 9.4.1 / Table 9-30: the 1 0 1 0 pattern of COMMA ON is biphase-mark coded with the same bit time (1 us +- 5 %) and toggle (0.5 us +- 5 %) as a packet
+    for bt in [BitTime { bit: 1_050_001, ..BitTime::default() }, BitTime { tgl: 525_001, ..BitTime::default() }, BitTime { bit: 1_060_000, tgl: 530_000, ..BitTime::default() }] {
+        let mut s = Sc::new(0);
+        s.s.push(Burst::comma_on(10 * MS, 10 * MS, bt));
+        let got = rules(&s.run(CmCfg::default()));
+        assert!(got.contains(&EarcRule::CmBitTime), "{:?}: {got:?}", bt.bit);
+    }
+    for bt in [BitTime::default(), BitTime { bit: 1_050_000, tgl: 525_000, ..BitTime::default() }, BitTime { bit: 950_000, tgl: 475_000, ..BitTime::default() }] {
+        let mut s = Sc::new(0);
+        s.s.push(Burst::comma_on(10 * MS, 10 * MS, bt));
+        let got = rules(&s.run(CmCfg::default()));
+        assert!(!got.contains(&EarcRule::CmBitTime), "{:?}: {got:?}", bt.bit);
+    }
+}
+
+#[test]
+fn a_discovery_attempt_ends_50_ms_after_its_last_comma_on_to_the_picosecond() {
+    // the attempt with a single COMMA ON interval (9 are required) is judged when the line has been quiet for 50 ms (9.4.1: the disconnect / retry window, defined here)
+    for (dt, flagged) in [(50 * MS, false), (50 * MS + 1, true), (49 * MS, false), (51 * MS, true)] {
+        let mut s = Sc::new(0);
+        s.s.push(comma(10 * MS, 10 * MS));
+        let end = s.s[0].release;
+        s.probes.push(end + dt);
+        let got = rules(&s.run(CmCfg::default()));
+        assert_eq!(got.contains(&EarcRule::CommaCount), flagged, "quiet for {dt} ps: {got:?}");
+    }
+}
+
+#[test]
+fn a_master_that_starts_while_the_slave_still_drives_is_master_quiet() {
+    // 9.4.2: the Master does not start a packet before the Slave has released the line
+    let mut s = Sc::new(MS);
+    s.x(Pkt::cmd(OP_READ), Some(Pkt::cmd(OP_ACK)));
+    let slave = s.s[0].clone();
+    let mid = slave.edges[0] + 10 * US;
+    assert!(slave.release > mid);
+    s.m.push(Burst::packet(&Pkt::data(DEV_STATUS), mid, BitTime::default()));
+    s.probes.push(mid + 100 * US);
+    let got = rules(&s.run(CmCfg::default()));
+    assert!(got.contains(&EarcRule::MasterQuiet), "{got:?}");
+}

@@ -73,8 +73,8 @@ fn the_link_comes_up_and_issues_the_initial_credits() {
     // the credit pulses: at most one per channel per cycle
     let mut a_to_b = [0u32; 4];
     for (ao, _) in &p.log {
-        for c in 0..4 {
-            a_to_b[c] += u32::from(ao.rx_lcrdv[c]);
+        for (c, x) in a_to_b.iter_mut().enumerate() {
+            *x += u32::from(ao.rx_lcrdv[c]);
         }
     }
     assert_eq!(a_to_b, [0, CAP, 0, CAP], "A gave credits for RSP (index 1) and DAT (index 3) only");

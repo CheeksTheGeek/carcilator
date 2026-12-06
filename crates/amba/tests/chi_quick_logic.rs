@@ -188,6 +188,7 @@ fn run_full(mut b: Bench, ops: u64) -> Bench {
 #[test]
 fn short_pin_level_runs_pin_every_cycle() {
     let mut h = Fnv::new();
+    #[allow(clippy::type_complexity)]
     let combos: &[((u32, u32, u32), (u32, u32, u32))] = &[((0, 0, 0), (0, 0, 0)), ((60, 0, 0), (0, 0, 0)), ((0, 60, 0), (0, 0, 0)), ((0, 0, 60), (0, 0, 0)), ((0, 0, 0), (30, 0, 0)), ((0, 0, 0), (0, 30, 0)), ((0, 0, 0), (0, 0, 30)), ((40, 40, 40), (15, 15, 20))];
     for (i, &(direct, work)) in combos.iter().enumerate() {
         let b = run_full(build_w(1 + i as u64, 0, 100, 0, i % 2 == 1, 0, i == 3, direct, work), 100);

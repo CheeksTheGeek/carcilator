@@ -381,7 +381,7 @@ fn one_flow(seed: u64) -> Flow {
         again.allow_retry = false;
         again.pcrd = if f.rng.pct(85) { pcrd } else { f.rng.below(4) as u8 };
         if f.rng.pct(10) {
-            again.size = again.size ^ 1;
+            again.size ^= 1;
         }
         f.flit(Dir::AtoB, again);
     }
@@ -390,11 +390,10 @@ fn one_flow(seed: u64) -> Flow {
     let be_full = 0xffff_ffffu64;
     match class {
         Some(RClass::Read) | Some(RClass::Atomic) => {
-            if class == Some(RClass::Atomic) && !is_atomic_store(op) || class == Some(RClass::Read) {
-                if f.rng.pct(20) {
+            if (class == Some(RClass::Atomic) && !is_atomic_store(op) || class == Some(RClass::Read))
+                && f.rng.pct(20) {
                     f.flit(Dir::BtoA, key_resp(op::READ_RECEIPT, 0, 0));
                 }
-            }
             if class == Some(RClass::Atomic) {
                 let dop = if f.rng.pct(50) { op::DBID_RESP } else { op::COMP_DBID_RESP };
                 f.flit(Dir::BtoA, key_resp(dop, 0, 0x40));
@@ -541,10 +540,10 @@ fn flow2(seed: u64) -> Flow {
     let txn = f.pick(&[0x10u16, 0x400, 0xfff]);
     let kind = f.rng.below(7);
     let be_full = 0xffff_ffffu64;
-    let mut be = |f: &mut Flow| f.pick(&[be_full, be_full, be_full, 0, 0xffff, 0xffff_0000, 0xff, 0xff00, 0x1, 0x8000_0000, 0xf0f0_f0f0]);
+    let be = |f: &mut Flow| f.pick(&[be_full, be_full, be_full, 0, 0xffff, 0xffff_0000, 0xff, 0xff00, 0x1, 0x8000_0000, 0xf0f0_f0f0]);
     let addr = f.pick(&[0x8000_0000u64, 0x8000_0020, 0x8000_0040, 0x8000_0008, 0x8000_0010, 0x8000_0028, 0x8000_0030, 0x8000_0007]);
     let mut req = Flit { ch: Ch::Req, src: node, tgt: home, txn, addr, size: 6, allow_retry: true, snp_attr: true, mem_attr: 0b0101, ..Default::default() };
-    let mut dids = |f: &mut Flow| -> Vec<u8> {
+    let dids = |f: &mut Flow| -> Vec<u8> {
         match f.rng.below(6) {
             0 => vec![0, 2],
             1 => vec![2, 0],

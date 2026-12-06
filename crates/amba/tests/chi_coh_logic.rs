@@ -207,6 +207,7 @@ fn pin_level_system_pins_every_cycle() {
 #[test]
 fn pin_level_features_pin_every_cycle() {
     let mut h = Fnv::new();
+    #[allow(clippy::type_complexity)]
     let combos: &[((u32, u32, u32), (u32, u32, u32))] = &[
         ((60, 0, 0), (0, 0, 0)),
         ((0, 60, 0), (0, 0, 0)),
@@ -219,7 +220,8 @@ fn pin_level_features_pin_every_cycle() {
         ((40, 40, 40), (15, 15, 20)),
     ];
     for (i, &(direct, work)) in combos.iter().enumerate() {
-        for seed in [3u64 + i as u64] {
+        {
+            let seed = 3u64 + i as u64;
             let b = run_full(build_w(seed, 0, 150, 0, false, 0, false, direct, work), 150);
             assert!(b.clean(), "combo {i} seed {seed}: {}", b.report());
             h.feed(&(b.h.0, b.cycle, b.w.stats.ops, b.rni.ops_done));

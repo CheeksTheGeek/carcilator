@@ -54,7 +54,7 @@ impl Rni {
                 self.credit_pulses[c] += 1;
             }
         }
-        if issue && self.pending.is_none() && self.credits[Ch::Req as usize] > 0 && cyc % 3 == 0 {
+        if issue && self.pending.is_none() && self.credits[Ch::Req as usize] > 0 && cyc.is_multiple_of(3) {
             let txn = self.next_txn;
             self.next_txn = self.next_txn % 0x3f + 0x21;
             let line = (txn as usize) % n_lines;

@@ -208,6 +208,7 @@ fn streams() -> Vec<(String, Stream)> {
         cfg.fault = Some(f);
         v.push((format!("sysfault{i}"), from_sys(cfg, 3000)));
     }
+    #[allow(clippy::type_complexity)]
     let combos: &[((u32, u32, u32), (u32, u32, u32))] = &[((0, 0, 0), (0, 0, 0)), ((60, 0, 0), (0, 0, 0)), ((0, 60, 0), (0, 0, 0)), ((0, 0, 60), (0, 0, 0)), ((0, 0, 0), (30, 0, 0)), ((0, 0, 0), (0, 30, 0)), ((0, 0, 0), (0, 0, 30)), ((40, 40, 40), (15, 15, 20))];
     for (i, &(direct, work)) in combos.iter().enumerate() {
         v.push((format!("bench{i}"), from_bench(build_w(3 + i as u64, 0, 400, 0, i % 2 == 1, 0, i == 3, direct, work), 400)));

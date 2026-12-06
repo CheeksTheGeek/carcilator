@@ -4,6 +4,7 @@
 //! answers with another opcode / parameter / size / source / sink / data, probes the wrong agent, forgets a Release or keeps a block busy after the
 //! GrantAck fails here.
 
+#![allow(clippy::needless_range_loop)]
 use std::collections::VecDeque;
 use tilelink::cache::{init_line, line_bytes, Golden, LINE_BYTES};
 use tilelink::hub::*;

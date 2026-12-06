@@ -3,6 +3,7 @@
 //! copy equals the golden line") and the single-writer / multiple-reader invariant (TL 8.2: at most one Trunk copy, and no Branch copy next to it),
 //! the learning of write-backs of agents that report nothing, and the end-of-run check against the hub's memory and directory.
 
+#![allow(clippy::needless_range_loop)]
 use tilelink::Perm;
 use tilelink::cache::*;
 
@@ -91,7 +92,7 @@ fn a_report_checks_the_copy_against_the_golden_and_the_single_writer_invariant()
     assert_eq!(e.len(), 1);
     assert!(e[0].starts_with("single-writer / multiple-reader violated on line 0: holders ["), "{e:?}");
     assert!(e[0].contains("(2, T)") && e[0].contains("(0, B)"), "{e:?}");
-    assert!(g.report(0, 0, Perm::N, &[0; WORDS], false).is_empty() == false, "client 1 still holds Branch next to the Trunk of client 2");
+    assert!(!g.report(0, 0, Perm::N, &[0; WORDS], false).is_empty(), "client 1 still holds Branch next to the Trunk of client 2");
     assert!(g.report(1, 0, Perm::N, &[0; WORDS], false).is_empty(), "now client 2 is the only holder");
     assert_eq!(g.perms(0), vec![Perm::N, Perm::N, Perm::T]);
     // two Trunk copies (no Branch involved)
@@ -179,8 +180,7 @@ fn flush_check_compares_memory_and_directory_with_the_golden_and_the_clients_rep
     g0.store(0, 0, 0x55);
     assert_eq!(g0.flush_check(1, &mem, &dir_n), vec![format!("line 0: memory word 0 = {:#x}, golden 0x55 with no dirty copy", init_word(0, 0))]);
     // a dirty copy reported by a client: the memory may differ
-    let mut l = g.line(1);
-    l[0] = l[0];
+    let l = g.line(1);
     assert!(g.report(0, 1, Perm::T, &l, true).is_empty());
     let e = g.flush_check(3, &mem, &|l, c| if l == 1 && c == 0 { Perm::T } else { Perm::N });
     assert!(e.is_empty(), "{e:?}");

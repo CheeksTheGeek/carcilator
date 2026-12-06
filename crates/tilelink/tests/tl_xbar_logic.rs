@@ -57,7 +57,7 @@ fn clean_crossbar_systems_are_matched_end_to_end_and_pin_the_trace() {
         assert_eq!(s.net.stats.matched[3] + s.net.stats.decode, ops, "responses = matched + decode errors");
         assert_eq!(s.net.stats.decode, s.xbar.stats.decode_errors);
         assert_eq!(u64::from(unmapped), u64::from(s.xbar.stats.decode_errors > 0));
-        assert_eq!(s.slaves.iter().map(|x| x.accepted).sum::<u64>() as u64 >= routed, true, "every forwarded request was accepted by a slave");
+        assert!(s.slaves.iter().map(|x| x.accepted).sum::<u64>() >= routed, "every forwarded request was accepted by a slave");
         assert_eq!(s.xbar.stats.unmapped, 0);
         note_x(&s, &r);
         cp("xbar_clean");

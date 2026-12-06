@@ -82,7 +82,7 @@ fn conservation(s: &TlSystem, what: &str) {
     let fwd = hub.forwards;
     assert_eq!(probes_b, hub.probes + fwd, "{what}: channel B messages == probes + forwards");
     assert_eq!(pr, hub.probes, "{what}: probes handled == probes sent");
-    assert_eq!(pad, hub.probe_ack_data - 0, "{what}: ProbeAckData count");
+    assert_eq!(pad, hub.probe_ack_data, "{what}: ProbeAckData count");
     let c_msgs: u64 = s.checkers.iter().map(|c| c.stats.messages[2]).sum();
     let upd: u64 = s.caches.iter().map(|c| c.stats.updates + c.stats.updates_not_performed).sum();
     let _ = (upd, c_msgs, btot);

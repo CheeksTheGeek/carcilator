@@ -3,6 +3,7 @@
 //! permission, what it does with a Grant, the answer to every Probe (ProbeAck / ProbeAckData with the right transition), Release / ReleaseData on an
 //! eviction, a Probe that crosses a Release, and the stores it performs against the golden memory.
 
+#![allow(clippy::needless_range_loop)]
 use std::collections::VecDeque;
 use tilelink::cache::*;
 use tilelink::*;

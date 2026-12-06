@@ -412,7 +412,9 @@ module ucie_die #(
   task do_enter(input [7:0] s);
     begin
       if (s == S_TRAINERROR && rdi_up_q && ld_ph < 2) rgs1[4] = rgs1[4] | 32'd4;
-      st = s; st_t0 = t; trk_pat = 0; trk_idle_hi = 0; rc_start = 0; final_answered = 0; final_pending = 0;
+      st = s; st_t0 = t; trk_pat = 0; trk_idle_hi = 0; rc_start = 0;
+      // the Adapter Compliance Mode is taken at the entry of RDI Retrain (9.5.4.4.1: the register value at the last entry), which now follows the stall handshake of the exit from Active
+      if (s == S_PHYRETRAIN) comp_latch(); final_answered = 0; final_pending = 0;
       case (s)
         S_RESET, S_SBINIT, S_MBINIT_PARAM, S_MBINIT_CAL, S_TRAINERROR, S_L1, S_L2: tidle = 0;
         S_MBINIT_REPAIRCLK: tidle = 1;
@@ -2032,7 +2034,6 @@ module ucie_die #(
   task rt_begin;
     begin
       rt_flow = 1; rt_req_out = 0; rt_sent = 0; rt_peer_v = 0; rt_resp_rx = 0; rt_resp_sent = 0; rt_enc = 3'b001; rt_mine = 3'b001;
-      comp_latch();
       out_valid = 0; def_valid = 0; next_valid = 0; pat_wait = 0;
       enter(S_PHYRETRAIN);
     end

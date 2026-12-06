@@ -12,7 +12,8 @@ and figures and quote nothing but a few words.
 | Carcilator foreign modules (host, device, link monitor) | `crates/ufs-carc` |
 | Rule catalogue (generated, gated) with revision column | `docs/ref/ufs/rules.md`, `docs/ref/ufs/versions.md` |
 | Build / run / gates | `tools/ufs/{build,run_all,test,mutate}.sh`, `tools/ufs/gen_tb.py`, `tools/ufs/faults.tsv` |
-| Independent SV reference device | `rtl/ufs_ref/ufs_ref_dev.sv` |
+| Independent SV reference device (the whole session, Normal RPMB with its own HMAC SHA-256) | `rtl/ufs_ref/ufs_ref_dev.sv` |
+| Source mutation (round 2) and its report | `tools/ufs/mutate_src.sh`, `tools/ufs/mutate_rev.py`, `tools/ufs/mutation_check.py`, `docs/ref/ufs/mutation-report.md` |
 
 ## The link: UniPro and M-PHY are "defined here"
 
@@ -45,13 +46,23 @@ attribute store behind DME_GET / DME_SET is a map ("defined here", UniPro MIB no
 * `chk`, `hchk`, `rules`: 110 rules (`docs/ref/ufs/rules.md`), each with a clause citation; `LinkChk` watches the UPIUs and pins (host rules: framing,
   query use, write path, reset timing, supplies; device rules: what the target must answer), `HciChk` watches the registers, descriptors and memory
   (software rules `HCI-H*`, controller rules `HCI-X*`, with its own model of the interrupt aggregation logic compared with the controller to the picosecond).
-* `rpmb`, `sha`: Normal RPMB (frames of 512 bytes, HMAC SHA-256 over bytes 228 - 511, write counter, key once, address / counter / authentication
-  failures) with SHA-256 / HMAC checked against Python `hashlib` vectors; the rules `UFS-R1` - `UFS-R8` check the response messages on the link.
+* `rpmb`, `rpmb_adv`, `sha`: Normal RPMB (frames of 512 bytes, HMAC SHA-256 over bytes 228 - 511, write counter, key once, address / counter / authentication
+  failures) with SHA-256 / HMAC checked against Python `hashlib` vectors; round 2 adds the Secure Write Protect Configuration Block (12.4.3.1, read / write,
+  the three write protect types, enforcement on WRITE, the reset behaviour of Table 12.4), RPMB Purge (enable, status read, rejection of authenticated
+  reads / writes with 000Ch) and Advanced RPMB mode (the message in the 64 byte EHS of the COMMAND and RESPONSE UPIU, 4 KB blocks, MAC over data +
+  meta information + four zero bytes, 12.4.3.3) for every request type, with the mode check (a request of the other mode fails with ILLEGAL REQUEST).
+  The rules `UFS-R1` - `UFS-R16` check the response messages on the link: `chk_rpmb.rs` keeps an ideal RPMB engine and compares every response with it.
+* auto-hibernate (`AHIT`, JESD223 5.2.7, in UFSHCI 2.1 already): the idle timer (AH8ITV x 1 us ... 100 ms, restarted by every register access, running only
+  while no request / UIC command / task management request is outstanding), the link goes down at the exact instant, a request or UIC command brings it
+  up (exit latency defined here); rules `HCI-H14`, `HCI-X14` - `X16`.
+* multi-circular queue mode (`mcq.rs`, `hchk_mcq.rs`; JESD223G 4.4, 5.9, 6.2): `Config.QT`, MCQConfig (MaxActiveCommand, round robin / strict priority),
+  two queue pairs with 1:1 and N:1 mapping, SQ tail / head and CQ head / tail pointers, 32 byte SQ and CQ entries, nullified UTRDs (CT = Fh), CQISy / CQIEy and
+  IS.CQES; rules `HCI-H15` - `H17`, `HCI-X17` - `X21`. The text of UFSHCI 4.0 / 4.1 (JESD223E / F) is not on disk; the 5.0 text is followed.
 * `rev`, `desc::Rev`: UFS 3.1 and 4.0 differences that change behaviour (EHS, EXT_IID, bEXTIIDEn, wSpecVersion, interconnect versions, bRefClkFreq default).
 
 ## Defects and gates
 
-`DrvFault` (35), `DevFault` (67) and `HciFault` (15) break exactly one rule each (the exhaustive `match` in `tests/rules.rs` means a defect without a
+`DrvFault` (39), `DevFault` (75) and `HciFault` (24, and one more, `McqCqNoWrap`, that derails the host and is checked for its rule in `tests/hci2.rs`) break exactly one rule each (the exhaustive `match` in `tests/rules.rs` means a defect without a
 rule cannot exist and `every_rule_has_a_negative` means a rule without a defect cannot exist). `tools/ufs/faults.tsv` is generated from the same
 mapping and read by `run_all.sh`.
 
@@ -60,24 +71,27 @@ mapping and read by `run_all.sh`.
 | `cargo test -p ufs --test rules` | a correct session raises nothing for 20 seeds; every defect raises exactly its rule for 20 seeds |
 | `--test boundaries` | every limit: value on the limit passes, one ps / unit beyond is reported (tRSTW / tRSTH / tRSTF, supply ramps, NOP / reject / init times, HCE time, IATOVAL x 40 us), revision tests |
 | `--test catalogue` | `docs/ref/ufs/rules.md` equals the rule enum |
-| `tools/ufs/run_all.sh` | E2E under Carcilator: Rust device and SV reference device, 20 seeds each, every defect run as `FAIL:<its rule>` and nothing else |
+| `tools/ufs/run_all.sh` | E2E under Carcilator: Rust device (also in Advanced RPMB mode) and the SV reference device, 20 seeds each, every defect run as `FAIL:<its rule>` and nothing else; every host defect (driver and controller) also runs against the SV device |
+| `--test limits`, `--test table`, `--test stats`, `--test hci2` | the at-limit tests of the literals, the specification tables as literals with golden byte images, the exact counters, auto-hibernate / MCQ |
 | `tools/ufs/mutate.sh` | mutation of the checkers: every limit +/- 1 and every rule switched off; zero unexplained survivors |
+| `tools/ufs/mutate_src.sh`, `mutation_check.py` | source mutation of every non-test line of the model, both checkers, the controller, the driver and the session: comparison, logic, literal +/- 1 and inverted guards; `mutation_check.py` fails on an unexplained survivor |
 
 ## Limits (defined here)
 
-* Multi-circular queue mode (UFSHCI 4.0 added it) is not modelled: legacy single doorbell mode only; the 2DW PRDT format, crypto, auto-hibernate,
-  out of order data transfer hints, Extended UFS Features (EXT_IID use by a device with bEXTIIDEn = 1), HPB, WriteBooster, FBO, UME and Zoned
-  extensions (JESD220-1A / -4 / -5 and the zoned text) are not modelled.
-* The UFSHCI 3.0 / 4.0 / 4.1 texts are not on disk (only 2.1 and 5.0): revision tags of HCI rules rest on JESD223G Annex A and a search of the 2.1 text.
-* The SV reference device is the "min" subset (`+UFS_MIN`): NOP, query (descriptors DEVICE / UNIT, six flags, seven attributes), TEST UNIT READY,
-  INQUIRY, READ CAPACITY (10), READ / WRITE (10) on two logical units with unit attention; one request at a time. Resets, task management, power
-  modes, batches and the other SCSI commands are exercised against the Rust device only. Picosecond-exact limits are tested in-process
-  (`tests/boundaries.rs`): the Carcilator runs use a 10 ns clock and 1 ms supply ramps (`+UFS_FASTPOWER`), except the three supply ramp defect runs.
+* Not modelled: the 2DW PRDT format, crypto, out of order data transfer hints, Extended UFS Features (EXT_IID use by a device with bEXTIIDEn = 1), HPB,
+  WriteBooster, FBO, UME and Zoned extensions (JESD220-1A / -4 / -5 and the zoned text), the expired write counter of RPMB (result bit 7), RPMB regions 1 - 3,
+  multi-frame Normal RPMB messages in the SV reference, interrupt aggregation groups, ESI, the SQ cleanup task (ICU) and queues above MAXQ = 1 of MCQ.
+* The UFSHCI 3.0 / 4.0 / 4.1 texts are not on disk (only 2.1 and 5.0): revision tags of HCI rules rest on JESD223G Annex A and a search of the 2.1 text;
+  MCQ follows the 5.0 text (the 4.1 change to the CQ entry is not separated from it); AHIT is in the 2.1 text.
+* The SV reference device implements the whole session except the Secure Write Protect Configuration Block, RPMB Purge and Advanced RPMB steps (`+UFS_SV`
+  runs the session with `rpmb_ext = false`; the Rust device runs those, also with `+UFS_RPMB_ADV`). Commands are processed one at a time (one READY TO
+  TRANSFER outstanding); the Rust device interleaves tasks. The device defects are faults of the Rust model, they do not apply to the (correct) SV device;
+  all 39 driver and 24 controller defects run against it. Picosecond-exact limits are tested in-process (`tests/boundaries.rs`): the Carcilator runs use a
+  10 ns clock and 1 ms supply ramps (`+UFS_FASTPOWER`), except the three supply ramp defect runs.
 * The 4.0 text numbers its reference clock tables 6.4 / 6.5 / 6.8 inconsistently; the table of the body is cited.
-* RPMB: Normal RPMB of region 0 only (key programming, write counter read, authenticated data write / read, result read, with the result codes
-  Table 12.11 names). Advanced RPMB (EHS), Secure Write Protect Configuration Block, RPMB Purge and regions 1 - 3 are not modelled. The region size
-  (16 blocks of 256 bytes) is "defined here". The text of 12.4.4.3 names SECURITY PROTOCOL IN / OUT the other way round than 12.4.7 and Figures 12.3 / 12.4;
-  the latter (OUT carries requests, IN delivers responses) is modelled.
+* The text of 12.4.4.3 names SECURITY PROTOCOL IN / OUT the other way round than 12.4.7 and Figures 12.3 / 12.4; the latter (OUT carries requests, IN delivers
+  responses) is modelled. The size of the RPMB regions (16 blocks of 256 bytes, 8 blocks of 4 KB), bRPMB_ReadWriteSize in Advanced mode (2), bNumSecureWPArea (4),
+  the purge time (2 ms) and its guard band (100 us) are "defined here".
 
 ## Running
 

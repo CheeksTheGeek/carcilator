@@ -1,0 +1,101 @@
+mode 11 pc 0 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 0 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 1 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 1 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 10)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 2 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 11 pc 2 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 20)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 11 pc 3 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 11 pc 3 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 30)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 11 pc 4 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during None after None
+   then TUR lu0 no answer | REQUEST SENSE lu0 no answer | TUR d0 no answer
+mode 11 pc 4 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 5 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 5 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 6 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 6 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 7 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 11 pc 7 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 22 pc 0 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 0 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 1 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 22 pc 1 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 10)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 22 pc 2 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 2 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 20)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 3 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 3 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 30)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 4 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during None after None
+   then TUR lu0 no answer | REQUEST SENSE lu0 no answer | TUR d0 no answer
+mode 22 pc 4 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 5 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 5 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 6 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 6 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 7 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 22 pc 7 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 22)) after Some((0, 22))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 0 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 0 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 1 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 11)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 33 pc 1 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 10)) after Some((0, 11))
+   then TUR lu0 ocs 0 status 00 sense - O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000 | TUR d0 ocs 0 status 00 sense - O0 U0 resid 0 data 
+mode 33 pc 2 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 2 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 3 immed 0: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 3 immed 1: ocs 0 status 00 sense - O0 U0 resid 0 data  during Some((0, 30)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 4 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 4 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 5 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 5 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 6 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 6 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 7 immed 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+mode 33 pc 7 immed 1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data  during Some((0, 33)) after Some((0, 33))
+   then TUR lu0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data  | REQUEST SENSE lu0 ocs 0 status 00 sense - O0 U0 resid 0 data 700002000000000a00000000000000000000 | TUR d0 ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 
+SSU pc 3 lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+SSU pc 3 lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+SSU pc 3 lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+SSU pc 3 lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+SSU pc 3 lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 

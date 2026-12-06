@@ -46,6 +46,10 @@ pub fn rule_of_drv(f: D) -> Rule {
         D::DirectionMismatch => R::PrdtDirection,
         D::PrdtOdd => R::PrdtEntry,
         D::RuoOdd => R::RespOffset,
+        D::Ah8Reserved => R::Ah8Write,
+        D::McqEnableOrder => R::McqEnable,
+        D::McqTailMisaligned => R::McqTail,
+        D::McqQtBusy => R::McqMode,
         D::IaWhileBusy => R::IaWrite,
         D::DoorbellBusySlot => R::DoorbellSlot,
     }
@@ -120,6 +124,14 @@ pub fn rule_of_dev(f: M) -> Rule {
         M::RpmbNoAddressCheck => R::RpmbAddress,
         M::RpmbKeyTwice => R::RpmbKeyOnce,
         M::RpmbReadStale => R::RpmbReadData,
+        M::RpmbSwpAcceptsInvalid => R::RpmbSwpParam,
+        M::RpmbSwpReadWrong => R::RpmbSwpRead,
+        M::RpmbSwpNotEnforced => R::RpmbSwpEnforce,
+        M::RpmbSwpPtypeKept => R::RpmbSwpReset,
+        M::RpmbPurgeInstant => R::RpmbPurgeStatus,
+        M::RpmbPurgeAuthAllowed => R::RpmbPurgeBusy,
+        M::RpmbModeAccepted => R::RpmbMode,
+        M::RpmbAdvEhsBad => R::RpmbAdvEhs,
     }
 }
 
@@ -142,6 +154,16 @@ pub fn rule_of_hci(f: H) -> Rule {
         H::TmNoStore => R::TmComplete,
         H::DataOutExtra => R::RttBeforeData,
         H::DataOutCount => R::DataOutShape,
+        H::Ah8Early => R::Ah8Enter,
+        H::Ah8Never => R::Ah8Late,
+        H::Ah8NoExit => R::Ah8Exit,
+        H::McqCqField => R::McqCqEntry,
+        H::McqNoTeps => R::McqIrq,
+        H::McqCqNoWrap => R::McqPointers,
+        H::McqHeadSkip => R::McqPointers,
+        H::McqStrictIgnored => R::McqArb,
+        H::McqRrStuck => R::McqArb,
+        H::McqMacIgnored => R::McqMac,
     }
 }
 
@@ -149,11 +171,24 @@ fn go(df: D, mf: M, hf: H, seed: u64) -> Run {
     run(df, mf, hf, seed)
 }
 
+/// The same session on a device in Advanced RPMB mode.
+fn go_adv(mf: M, seed: u64) -> Run {
+    let cfg = ufs::dev::DevCfg { rpmb_adv: true, ..ufs::dev::DevCfg::default() };
+    run_cfg(cfg, D::None, mf, H::None, &ufs::scen::Opts { seed, rpmb_adv: true, ..ufs::scen::Opts::default() })
+}
+
+/// The RPMB defects that apply to the Advanced mode device (every one but those of the Normal mode path of the old checks).
+fn is_rpmb(f: M) -> bool {
+    rule_of_dev(f).id().starts_with("UFS-R")
+}
+
 #[test]
 fn a_correct_session_raises_nothing_for_20_seeds() {
     for seed in 1..=20u64 {
         let r = go(D::None, M::None, H::None, seed);
         assert!(r.res.is_ok() && r.rules.is_empty(), "seed {seed}: {}", dump(&r));
+        let r = go_adv(M::None, seed);
+        assert!(r.res.is_ok() && r.rules.is_empty(), "Advanced RPMB seed {seed}: {}", dump(&r));
     }
 }
 
@@ -167,7 +202,7 @@ fn every_defect_raises_exactly_its_rule() {
             bad.push(format!("{f:?}: {}", dump(&run)));
         }
     }
-    for &f in M::ALL {
+    for &f in M::ALL.iter().filter(|&&f| f != M::RpmbAdvEhsBad) {
         let run = go(D::None, f, H::None, 1);
         if run.rules != vec![rule_of_dev(f)] {
             bad.push(format!("{f:?}: {}", dump(&run)));
@@ -177,6 +212,24 @@ fn every_defect_raises_exactly_its_rule() {
         let run = go(D::None, M::None, f, 1);
         if run.rules != vec![rule_of_hci(f)] {
             bad.push(format!("{f:?}: {}", dump(&run)));
+        }
+    }
+    // Advanced RPMB mode: the same session in the other mode, the RPMB defects
+    let run = go_adv(M::None, 1);
+    if !(run.res.is_ok() && run.rules.is_empty()) {
+        bad.push(format!("Advanced RPMB, no defect: {}", dump(&run)));
+    }
+    for &f in M::ALL.iter().filter(|&&f| is_rpmb(f)) {
+        let run = go_adv(f, 1);
+        if run.rules != vec![rule_of_dev(f)] {
+            bad.push(format!("Advanced RPMB {f:?}: {}", dump(&run)));
+        }
+    }
+    // Normal mode: the Advanced EHS defect has nothing to break
+    for &f in M::ALL.iter().filter(|&&f| is_rpmb(f) && f != M::RpmbAdvEhsBad) {
+        let run = go(D::None, f, H::None, 1);
+        if run.rules != vec![rule_of_dev(f)] {
+            bad.push(format!("Normal RPMB {f:?}: {}", dump(&run)));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
@@ -211,9 +264,19 @@ fn every_fault_variant_raises_exactly_its_rule_for_20_seeds() {
         let want = rule_of_dev(f);
         tsv.push_str(&format!("dev\t{f:?}\t{}\n", want.id()));
         for seed in 1..=20u64 {
-            let run = go(D::None, f, H::None, seed);
+            let run = if f == M::RpmbAdvEhsBad { go_adv(f, seed) } else { go(D::None, f, H::None, seed) };
             if run.rules != vec![want] {
                 bad.push(format!("{f:?} seed {seed}: {}", dump(&run)));
+                break;
+            }
+        }
+    }
+    for &f in M::ALL.iter().filter(|&&f| is_rpmb(f)) {
+        let want = rule_of_dev(f);
+        for seed in 1..=20u64 {
+            let run = go_adv(f, seed);
+            if run.rules != vec![want] {
+                bad.push(format!("Advanced RPMB {f:?} seed {seed}: {}", dump(&run)));
                 break;
             }
         }

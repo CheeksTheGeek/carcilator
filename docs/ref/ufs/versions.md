@@ -25,8 +25,10 @@ bMaxNumOfRTT 8 / 8; bDeviceRTTCap 6 / 6; tRSTW / tRSTH / tRSTF identical (1 us, 
 
 ## New in 4.0 and not modelled (Annex E.1.1)
 
-LSS signal, ESD characteristics, M-PHY HS reference clock requirements, REF_CLK detection in HS-LS, optional RZQ, AC noise, BARRIER command, RPMB Purge,
-Advanced RPMB (EHS), qTimestamp in error log entries, Vendor Specific Descriptor / Flags / Attributes, wHostHintCacheSize.
+LSS signal, ESD characteristics, M-PHY HS reference clock requirements, REF_CLK detection in HS-LS, optional RZQ, AC noise, BARRIER command,
+qTimestamp in error log entries, Vendor Specific Descriptor / Flags / Attributes, wHostHintCacheSize.
+RPMB Purge and Advanced RPMB (EHS) are modelled since round 2 (UFS-R13 - UFS-R16; absent from the 3.1 text: 0 mentions of "RPMB Purge" and "Advanced RPMB" there);
+the Secure Write Protect Configuration Block is in both texts (53 mentions in 3.1; UFS-R9 - UFS-R12).
 
 ## UFSHCI (JESD223 Annex A of the 5.0 text)
 
@@ -38,4 +40,6 @@ Advanced RPMB (EHS), qTimestamp in error log entries, Vendor Specific Descriptor
 | 223F (4.1) | CQ entry with I_T_L_Q information, crypto capability index range, interrupt wording for MCQ, queue size clarification, EHS length restriction |
 | 223G (5.0) | UniPro 3.0, M-PHY 6.0, HS-G6, TX equalization training, ESIVB, SHA-256 / SHA-512 inline hashing |
 
-Rules with a revision note are in `rules.md` (column "Revision differences").
+Modelled from the 5.0 text (the 2.1 text has `AHIT` / `CAP.AUTOH8`: 7 mentions; no MCQ): auto-hibernate (`HCI-H14`, `HCI-X14` - `X16`, since 2.1) and multi-circular queue
+mode (`HCI-H15` - `H17`, `HCI-X17` - `X21`, since 4.0). Rules with a revision note are in `rules.md` (column "Revision differences"); `tests/golden/versions.txt` pins the
+first revision of every rule.

@@ -1,0 +1,446 @@
+[ua consumed] INQUIRY lun 00 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun 00 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f
+[ua consumed] INQUIRY lun 00 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua consumed] INQUIRY lun 00 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua consumed] TEST UNIT READY lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] REQUEST SENSE lun 00 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua consumed] REQUEST SENSE lun 00 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua consumed] REPORT LUNS lun 00 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua consumed] REPORT LUNS lun 00 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua consumed] REPORT LUNS lun 00 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua consumed] REPORT LUNS lun 00 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun 00 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua consumed] READ CAPACITY (10) lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 000000ff00001000
+[ua consumed] READ CAPACITY (16) lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 00000000000000ff00001000000000000000000000000000.. len 32 sha 5a0e5596
+[ua consumed] READ CAPACITY (16) lun 00 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 00000000000000ff00001000
+[ua consumed] MODE SENSE (10) lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 0006000000000000
+[ua consumed] opcode 1d lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 2f lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 34 lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 35 lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 04 lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 3b lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 42 lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 55 lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] READ BUFFER lun 00: ocs 0 status 00 sense - O0 U0 resid 0 data 00000000
+[ua consumed] READ (10) lun 00 lba 0 x1: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] unsupported opcode e0 lun 00: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun 01 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun 01 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f
+[ua consumed] INQUIRY lun 01 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua consumed] INQUIRY lun 01 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua consumed] TEST UNIT READY lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] REQUEST SENSE lun 01 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua consumed] REQUEST SENSE lun 01 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua consumed] REPORT LUNS lun 01 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua consumed] REPORT LUNS lun 01 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua consumed] REPORT LUNS lun 01 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua consumed] REPORT LUNS lun 01 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun 01 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua consumed] READ CAPACITY (10) lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 0000003f00001000
+[ua consumed] READ CAPACITY (16) lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000003f00001000000000000000000000000000.. len 32 sha d1ff0445
+[ua consumed] READ CAPACITY (16) lun 01 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000003f00001000
+[ua consumed] MODE SENSE (10) lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 0006000000000000
+[ua consumed] opcode 1d lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 2f lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 34 lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 35 lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 04 lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 3b lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 42 lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 55 lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] READ BUFFER lun 01: ocs 0 status 00 sense - O0 U0 resid 0 data 00000000
+[ua consumed] READ (10) lun 01 lba 0 x1: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] unsupported opcode e0 lun 01: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun 81 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun 81 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua consumed] INQUIRY lun 81 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] INQUIRY lun 81 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] TEST UNIT READY lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] REQUEST SENSE lun 81 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+[ua consumed] REQUEST SENSE lun 81 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a
+[ua consumed] REPORT LUNS lun 81 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua consumed] REPORT LUNS lun 81 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua consumed] REPORT LUNS lun 81 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua consumed] REPORT LUNS lun 81 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun 81 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua consumed] READ CAPACITY (10) lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] READ CAPACITY (16) lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua consumed] READ CAPACITY (16) lun 81 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] MODE SENSE (10) lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] opcode 1d lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 2f lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 34 lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 35 lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 04 lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 3b lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 42 lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 55 lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] READ BUFFER lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 00000000
+[ua consumed] READ (10) lun 81 lba 0 x1: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] unsupported opcode e0 lun 81: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun d0 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun d0 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua consumed] INQUIRY lun d0 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] INQUIRY lun d0 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] TEST UNIT READY lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] REQUEST SENSE lun d0 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+[ua consumed] REQUEST SENSE lun d0 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a
+[ua consumed] REPORT LUNS lun d0 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua consumed] REPORT LUNS lun d0 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua consumed] REPORT LUNS lun d0 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua consumed] REPORT LUNS lun d0 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun d0 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua consumed] READ CAPACITY (10) lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] READ CAPACITY (16) lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua consumed] READ CAPACITY (16) lun d0 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] MODE SENSE (10) lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] opcode 1d lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 2f lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 34 lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 35 lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 04 lun d0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] opcode 3b lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 42 lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 55 lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] READ BUFFER lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 00000000
+[ua consumed] READ (10) lun d0 lba 0 x1: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] unsupported opcode e0 lun d0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun b0 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun b0 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua consumed] INQUIRY lun b0 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] INQUIRY lun b0 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] TEST UNIT READY lun b0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] REQUEST SENSE lun b0 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+[ua consumed] REQUEST SENSE lun b0 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a
+[ua consumed] REPORT LUNS lun b0 select 0 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun b0 select 1 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun b0 select 2 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun b0 select 3 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun b0 select 2 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] READ CAPACITY (10) lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] READ CAPACITY (16) lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua consumed] READ CAPACITY (16) lun b0 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] MODE SENSE (10) lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] opcode 1d lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 2f lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 34 lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 35 lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 04 lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 3b lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 42 lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 55 lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] READ BUFFER lun b0: ocs 0 status 00 sense - O0 U0 resid 0 data 00000000
+[ua consumed] READ (10) lun b0 lba 0 x1: ocs 0 status 02 sense 2/0000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] unsupported opcode e0 lun b0: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun c4 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun c4 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua consumed] INQUIRY lun c4 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] INQUIRY lun c4 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua consumed] TEST UNIT READY lun c4: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] REQUEST SENSE lun c4 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a00000000000000000000
+[ua consumed] REQUEST SENSE lun c4 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700000000000000a
+[ua consumed] REPORT LUNS lun c4 select 0 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun c4 select 1 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun c4 select 2 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun c4 select 3 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun c4 select 2 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] READ CAPACITY (10) lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] READ CAPACITY (16) lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua consumed] READ CAPACITY (16) lun c4 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] MODE SENSE (10) lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 0000000000000000
+[ua consumed] opcode 1d lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 2f lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 34 lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 35 lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 04 lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 3b lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 42 lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] opcode 55 lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] READ BUFFER lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 00000000
+[ua consumed] READ (10) lun c4 lba 0 x1: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] unsupported opcode e0 lun c4: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun 33 alloc 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] INQUIRY lun 33 alloc 5: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000
+[ua consumed] INQUIRY lun 33 alloc 36: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 36 sha 6db65fd5
+[ua consumed] INQUIRY lun 33 alloc 255: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 255 sha 80bd5cb5
+[ua consumed] TEST UNIT READY lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] REQUEST SENSE lun 33 alloc 18: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000
+[ua consumed] REQUEST SENSE lun 33 alloc 8: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000000000
+[ua consumed] REPORT LUNS lun 33 select 0 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun 33 select 1 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun 33 select 2 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun 33 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua consumed] REPORT LUNS lun 33 select 2 alloc 12: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] READ CAPACITY (10) lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000000000
+[ua consumed] READ CAPACITY (16) lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua consumed] READ CAPACITY (16) lun 33 alloc 12: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000
+[ua consumed] MODE SENSE (10) lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000000000
+[ua consumed] opcode 1d lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] opcode 2f lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] opcode 34 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] opcode 35 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] opcode 04 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] opcode 3b lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] opcode 42 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] opcode 55 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] READ BUFFER lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 00000000
+[ua consumed] READ (10) lun 33 lba 0 x1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] unsupported opcode e0 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua consumed] READ (10) lun 0 start: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 last: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 end+1: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 across: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua consumed] READ (10) lun 0 zero: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] READ (10) lun 0 group 00: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 group 0f: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 group 10: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 group 1f: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 group 20: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (16) lun 0 last: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (16) lun 0 end+1: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (16) lun 0 huge: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (6) lun 0 lba 3 x2: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua consumed] READ (6) lun 0 lba 0 x0 (256): ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 edtl 8192 for 1 block: ocs 0 status 00 sense - O0 U1 resid 4096 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 0 edtl 4096 for 2 blocks: ocs 0 status 00 sense - O1 U0 resid 4096 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 start: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 last: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 end+1: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 across: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua consumed] READ (10) lun 1 zero: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua consumed] READ (10) lun 1 group 00: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 group 0f: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 group 10: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 group 1f: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 group 20: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (16) lun 1 last: ocs 0 status 00 sense - O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (16) lun 1 end+1: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (16) lun 1 huge: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (6) lun 1 lba 3 x2: ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua consumed] READ (6) lun 1 lba 0 x0 (256): ocs 0 status 02 sense 5/2100 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 edtl 8192 for 1 block: ocs 0 status 00 sense - O0 U1 resid 4096 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua consumed] READ (10) lun 1 edtl 4096 for 2 blocks: ocs 0 status 00 sense - O1 U0 resid 4096 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] INQUIRY lun 00 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua pending] INQUIRY lun 00 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f
+[ua pending] INQUIRY lun 00 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua pending] INQUIRY lun 00 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua pending] TEST UNIT READY lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] REQUEST SENSE lun 00 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua pending] REQUEST SENSE lun 00 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua pending] REPORT LUNS lun 00 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua pending] REPORT LUNS lun 00 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua pending] REPORT LUNS lun 00 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua pending] REPORT LUNS lun 00 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun 00 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua pending] READ CAPACITY (10) lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] READ CAPACITY (16) lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua pending] READ CAPACITY (16) lun 00 alloc 12: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] MODE SENSE (10) lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] opcode 1d lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 2f lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 34 lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 35 lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 04 lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 3b lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 42 lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 55 lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ BUFFER lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 00000000
+[ua pending] READ (10) lun 00 lba 0 x1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] unsupported opcode e0 lun 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] INQUIRY lun 01 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua pending] INQUIRY lun 01 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f
+[ua pending] INQUIRY lun 01 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua pending] INQUIRY lun 01 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 000006021f000002434152434d444c53554653204d4f4445.. len 36 sha b0619cc4
+[ua pending] TEST UNIT READY lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] REQUEST SENSE lun 01 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua pending] REQUEST SENSE lun 01 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua pending] REPORT LUNS lun 01 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua pending] REPORT LUNS lun 01 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua pending] REPORT LUNS lun 01 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua pending] REPORT LUNS lun 01 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun 01 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua pending] READ CAPACITY (10) lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] READ CAPACITY (16) lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua pending] READ CAPACITY (16) lun 01 alloc 12: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] MODE SENSE (10) lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] opcode 1d lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 2f lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 34 lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 35 lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 04 lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 3b lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 42 lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 55 lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ BUFFER lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 00000000
+[ua pending] READ (10) lun 01 lba 0 x1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] unsupported opcode e0 lun 01: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] INQUIRY lun 81 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua pending] INQUIRY lun 81 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua pending] INQUIRY lun 81 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] INQUIRY lun 81 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] TEST UNIT READY lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] REQUEST SENSE lun 81 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua pending] REQUEST SENSE lun 81 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua pending] REPORT LUNS lun 81 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua pending] REPORT LUNS lun 81 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua pending] REPORT LUNS lun 81 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua pending] REPORT LUNS lun 81 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun 81 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua pending] READ CAPACITY (10) lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] READ CAPACITY (16) lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua pending] READ CAPACITY (16) lun 81 alloc 12: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] MODE SENSE (10) lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] opcode 1d lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 2f lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 34 lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 35 lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 04 lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 3b lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 42 lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 55 lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ BUFFER lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 00000000
+[ua pending] READ (10) lun 81 lba 0 x1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] unsupported opcode e0 lun 81: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] INQUIRY lun d0 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua pending] INQUIRY lun d0 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua pending] INQUIRY lun d0 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] INQUIRY lun d0 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] TEST UNIT READY lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] REQUEST SENSE lun d0 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua pending] REQUEST SENSE lun d0 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua pending] REPORT LUNS lun d0 select 0 alloc 256: ocs 0 status 00 sense - O0 U1 resid 232 data 000000100000000000000000000000000001000000000000
+[ua pending] REPORT LUNS lun d0 select 1 alloc 256: ocs 0 status 00 sense - O0 U1 resid 216 data 0000002000000000c101000000000000c150000000000000.. len 40 sha 69844de0
+[ua pending] REPORT LUNS lun d0 select 2 alloc 256: ocs 0 status 00 sense - O0 U1 resid 200 data 000000300000000000000000000000000001000000000000.. len 56 sha 162604fa
+[ua pending] REPORT LUNS lun d0 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun d0 select 2 alloc 12: ocs 0 status 00 sense - O0 U0 resid 0 data 000000300000000000000000
+[ua pending] READ CAPACITY (10) lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] READ CAPACITY (16) lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua pending] READ CAPACITY (16) lun d0 alloc 12: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] MODE SENSE (10) lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] opcode 1d lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 2f lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 34 lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 35 lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 04 lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 3b lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 42 lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 55 lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ BUFFER lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 00000000
+[ua pending] READ (10) lun d0 lba 0 x1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] unsupported opcode e0 lun d0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] INQUIRY lun b0 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua pending] INQUIRY lun b0 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua pending] INQUIRY lun b0 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] INQUIRY lun b0 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] TEST UNIT READY lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] REQUEST SENSE lun b0 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua pending] REQUEST SENSE lun b0 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua pending] REPORT LUNS lun b0 select 0 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun b0 select 1 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun b0 select 2 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun b0 select 3 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun b0 select 2 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] READ CAPACITY (10) lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] READ CAPACITY (16) lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua pending] READ CAPACITY (16) lun b0 alloc 12: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] MODE SENSE (10) lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] opcode 1d lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 2f lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 34 lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 35 lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 04 lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 3b lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 42 lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 55 lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ BUFFER lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 00000000
+[ua pending] READ (10) lun b0 lba 0 x1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] unsupported opcode e0 lun b0: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] INQUIRY lun c4 alloc 0: ocs 0 status 00 sense - O0 U0 resid 0 data 
+[ua pending] INQUIRY lun c4 alloc 5: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f
+[ua pending] INQUIRY lun c4 alloc 36: ocs 0 status 00 sense - O0 U0 resid 0 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] INQUIRY lun c4 alloc 255: ocs 0 status 00 sense - O0 U1 resid 219 data 1e0006021f000002434152434d444c53554653204d4f4445.. len 36 sha 0ea0a994
+[ua pending] TEST UNIT READY lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] REQUEST SENSE lun c4 alloc 18: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a00000000290000000000
+[ua pending] REQUEST SENSE lun c4 alloc 8: ocs 0 status 00 sense - O0 U0 resid 0 data 700006000000000a
+[ua pending] REPORT LUNS lun c4 select 0 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun c4 select 1 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun c4 select 2 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun c4 select 3 alloc 256: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun c4 select 2 alloc 12: ocs 0 status 02 sense 5/2000 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] READ CAPACITY (10) lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] READ CAPACITY (16) lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua pending] READ CAPACITY (16) lun c4 alloc 12: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] MODE SENSE (10) lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 0000000000000000
+[ua pending] opcode 1d lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 2f lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 34 lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 35 lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 04 lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 3b lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 42 lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] opcode 55 lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ BUFFER lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 00000000
+[ua pending] READ (10) lun c4 lba 0 x1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] unsupported opcode e0 lun c4: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] INQUIRY lun 33 alloc 0: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] INQUIRY lun 33 alloc 5: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000
+[ua pending] INQUIRY lun 33 alloc 36: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 36 sha 6db65fd5
+[ua pending] INQUIRY lun 33 alloc 255: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 255 sha 80bd5cb5
+[ua pending] TEST UNIT READY lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] REQUEST SENSE lun 33 alloc 18: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000
+[ua pending] REQUEST SENSE lun 33 alloc 8: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000000000
+[ua pending] REPORT LUNS lun 33 select 0 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun 33 select 1 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun 33 select 2 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun 33 select 3 alloc 256: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 256 sha 5341e6b2
+[ua pending] REPORT LUNS lun 33 select 2 alloc 12: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] READ CAPACITY (10) lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000000000
+[ua pending] READ CAPACITY (16) lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 32 sha 66687aad
+[ua pending] READ CAPACITY (16) lun 33 alloc 12: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000
+[ua pending] MODE SENSE (10) lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 0000000000000000
+[ua pending] opcode 1d lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] opcode 2f lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] opcode 34 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] opcode 35 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] opcode 04 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] opcode 3b lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] opcode 42 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] opcode 55 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] READ BUFFER lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 00000000
+[ua pending] READ (10) lun 33 lba 0 x1: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] unsupported opcode e0 lun 33: ocs 0 status 02 sense 5/2400 O0 U0 resid 0 data 
+[ua pending] READ (10) lun 0 start: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 last: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 end+1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 across: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua pending] READ (10) lun 0 zero: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ (10) lun 0 group 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 group 0f: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 group 10: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 group 1f: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 group 20: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (16) lun 0 last: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (16) lun 0 end+1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (16) lun 0 huge: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (6) lun 0 lba 3 x2: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua pending] READ (6) lun 0 lba 0 x0 (256): ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 0 edtl 8192 for 1 block: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua pending] READ (10) lun 0 edtl 4096 for 2 blocks: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 start: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 last: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 end+1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 across: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua pending] READ (10) lun 1 zero: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 
+[ua pending] READ (10) lun 1 group 00: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 group 0f: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 group 10: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 group 1f: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 group 20: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (16) lun 1 last: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (16) lun 1 end+1: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (16) lun 1 huge: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (6) lun 1 lba 3 x2: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua pending] READ (6) lun 1 lba 0 x0 (256): ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2
+[ua pending] READ (10) lun 1 edtl 8192 for 1 block: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 8192 sha 9f1dcbc3
+[ua pending] READ (10) lun 1 edtl 4096 for 2 blocks: ocs 0 status 02 sense 6/2900 O0 U0 resid 0 data 000000000000000000000000000000000000000000000000.. len 4096 sha ad7facb2

@@ -1,0 +1,384 @@
+UTRD dw0 bit  0:  | doorbell 0
+UTRD dw0 bit  1:  | doorbell 0
+UTRD dw0 bit  2:  | doorbell 0
+UTRD dw0 bit  3:  | doorbell 0
+UTRD dw0 bit  4:  | doorbell 0
+UTRD dw0 bit  5:  | doorbell 0
+UTRD dw0 bit  6:  | doorbell 0
+UTRD dw0 bit  7:  | doorbell 0
+UTRD dw0 bit  8:  | doorbell 0
+UTRD dw0 bit  9:  | doorbell 0
+UTRD dw0 bit 10:  | doorbell 0
+UTRD dw0 bit 11:  | doorbell 0
+UTRD dw0 bit 12:  | doorbell 0
+UTRD dw0 bit 13:  | doorbell 0
+UTRD dw0 bit 14:  | doorbell 0
+UTRD dw0 bit 15:  | doorbell 0
+UTRD dw0 bit 16:  | doorbell 0
+UTRD dw0 bit 17:  | doorbell 0
+UTRD dw0 bit 18:  | doorbell 0
+UTRD dw0 bit 19:  | doorbell 0
+UTRD dw0 bit 20:  | doorbell 0
+UTRD dw0 bit 21:  | doorbell 0
+UTRD dw0 bit 22:  | doorbell 0
+UTRD dw0 bit 23:  | doorbell 0
+UTRD dw0 bit 24:  | doorbell 0
+UTRD dw0 bit 25: HCI-H9 | doorbell 0
+UTRD dw0 bit 26: HCI-H9 | doorbell 0
+UTRD dw0 bit 27:  | doorbell 0
+UTRD dw0 bit 28: HCI-H7 | doorbell 0
+UTRD dw0 bit 29: HCI-H7 | doorbell 0
+UTRD dw0 bit 30: HCI-H7 | doorbell 0
+UTRD dw0 bit 31: HCI-H7 | doorbell 0
+UTRD dw1 bit  0:  | doorbell 0
+UTRD dw1 bit  1:  | doorbell 0
+UTRD dw1 bit  2:  | doorbell 0
+UTRD dw1 bit  3:  | doorbell 0
+UTRD dw1 bit  4:  | doorbell 0
+UTRD dw1 bit  5:  | doorbell 0
+UTRD dw1 bit  6:  | doorbell 0
+UTRD dw1 bit  7:  | doorbell 0
+UTRD dw1 bit  8:  | doorbell 0
+UTRD dw1 bit  9:  | doorbell 0
+UTRD dw1 bit 10:  | doorbell 0
+UTRD dw1 bit 11:  | doorbell 0
+UTRD dw1 bit 12:  | doorbell 0
+UTRD dw1 bit 13:  | doorbell 0
+UTRD dw1 bit 14:  | doorbell 0
+UTRD dw1 bit 15:  | doorbell 0
+UTRD dw1 bit 16:  | doorbell 0
+UTRD dw1 bit 17:  | doorbell 0
+UTRD dw1 bit 18:  | doorbell 0
+UTRD dw1 bit 19:  | doorbell 0
+UTRD dw1 bit 20:  | doorbell 0
+UTRD dw1 bit 21:  | doorbell 0
+UTRD dw1 bit 22:  | doorbell 0
+UTRD dw1 bit 23:  | doorbell 0
+UTRD dw1 bit 24:  | doorbell 0
+UTRD dw1 bit 25:  | doorbell 0
+UTRD dw1 bit 26:  | doorbell 0
+UTRD dw1 bit 27:  | doorbell 0
+UTRD dw1 bit 28:  | doorbell 0
+UTRD dw1 bit 29:  | doorbell 0
+UTRD dw1 bit 30:  | doorbell 0
+UTRD dw1 bit 31:  | doorbell 0
+UTRD dw2 bit  0: HCI-H8 | doorbell 0
+UTRD dw2 bit  1: HCI-H8 | doorbell 0
+UTRD dw2 bit  2: HCI-H8 | doorbell 0
+UTRD dw2 bit  3: HCI-H8 | doorbell 0
+UTRD dw2 bit  4: HCI-H8 | doorbell 0
+UTRD dw2 bit  5: HCI-H8 | doorbell 0
+UTRD dw2 bit  6: HCI-H8 | doorbell 0
+UTRD dw2 bit  7: HCI-H8 | doorbell 0
+UTRD dw2 bit  8:  | doorbell 0
+UTRD dw2 bit  9:  | doorbell 0
+UTRD dw2 bit 10:  | doorbell 0
+UTRD dw2 bit 11:  | doorbell 0
+UTRD dw2 bit 12:  | doorbell 0
+UTRD dw2 bit 13:  | doorbell 0
+UTRD dw2 bit 14:  | doorbell 0
+UTRD dw2 bit 15:  | doorbell 0
+UTRD dw2 bit 16:  | doorbell 0
+UTRD dw2 bit 17:  | doorbell 0
+UTRD dw2 bit 18:  | doorbell 0
+UTRD dw2 bit 19:  | doorbell 0
+UTRD dw2 bit 20:  | doorbell 0
+UTRD dw2 bit 21:  | doorbell 0
+UTRD dw2 bit 22:  | doorbell 0
+UTRD dw2 bit 23:  | doorbell 0
+UTRD dw2 bit 24:  | doorbell 0
+UTRD dw2 bit 25:  | doorbell 0
+UTRD dw2 bit 26:  | doorbell 0
+UTRD dw2 bit 27:  | doorbell 0
+UTRD dw2 bit 28:  | doorbell 0
+UTRD dw2 bit 29:  | doorbell 0
+UTRD dw2 bit 30:  | doorbell 0
+UTRD dw2 bit 31:  | doorbell 0
+UTRD dw3 bit  0:  | doorbell 0
+UTRD dw3 bit  1:  | doorbell 0
+UTRD dw3 bit  2:  | doorbell 0
+UTRD dw3 bit  3:  | doorbell 0
+UTRD dw3 bit  4:  | doorbell 0
+UTRD dw3 bit  5:  | doorbell 0
+UTRD dw3 bit  6:  | doorbell 0
+UTRD dw3 bit  7:  | doorbell 0
+UTRD dw3 bit  8:  | doorbell 0
+UTRD dw3 bit  9:  | doorbell 0
+UTRD dw3 bit 10:  | doorbell 0
+UTRD dw3 bit 11:  | doorbell 0
+UTRD dw3 bit 12:  | doorbell 0
+UTRD dw3 bit 13:  | doorbell 0
+UTRD dw3 bit 14:  | doorbell 0
+UTRD dw3 bit 15:  | doorbell 0
+UTRD dw3 bit 16:  | doorbell 0
+UTRD dw3 bit 17:  | doorbell 0
+UTRD dw3 bit 18:  | doorbell 0
+UTRD dw3 bit 19:  | doorbell 0
+UTRD dw3 bit 20:  | doorbell 0
+UTRD dw3 bit 21:  | doorbell 0
+UTRD dw3 bit 22:  | doorbell 0
+UTRD dw3 bit 23:  | doorbell 0
+UTRD dw3 bit 24:  | doorbell 0
+UTRD dw3 bit 25:  | doorbell 0
+UTRD dw3 bit 26:  | doorbell 0
+UTRD dw3 bit 27:  | doorbell 0
+UTRD dw3 bit 28:  | doorbell 0
+UTRD dw3 bit 29:  | doorbell 0
+UTRD dw3 bit 30:  | doorbell 0
+UTRD dw3 bit 31:  | doorbell 0
+UTRD dw4 bit  0: HCI-H6 | doorbell 0
+UTRD dw4 bit  1: HCI-H6 | doorbell 0
+UTRD dw4 bit  2: HCI-H6 | doorbell 0
+UTRD dw4 bit  3: HCI-H6 | doorbell 0
+UTRD dw4 bit  4: HCI-H6 | doorbell 0
+UTRD dw4 bit  5: HCI-H6 | doorbell 0
+UTRD dw4 bit  6: HCI-H6 | doorbell 0
+UTRD dw4 bit  7: HCI-H10 | doorbell 0
+UTRD dw4 bit  8: HCI-H10 | doorbell 0
+UTRD dw4 bit  9: HCI-H10 | doorbell 0
+UTRD dw4 bit 10: HCI-H10 UFS-U5 | doorbell 0
+UTRD dw4 bit 11: HCI-H10 | doorbell 0
+UTRD dw4 bit 12: HCI-H10 | doorbell 0
+UTRD dw4 bit 13: HCI-H10 | doorbell 0
+UTRD dw4 bit 14: HCI-H10 | doorbell 0
+UTRD dw4 bit 15: HCI-H10 | doorbell 0
+UTRD dw4 bit 16: HCI-H10 | doorbell 0
+UTRD dw4 bit 17: HCI-H10 | doorbell 0
+UTRD dw4 bit 18: HCI-H10 | doorbell 0
+UTRD dw4 bit 19: HCI-H10 | doorbell 0
+UTRD dw4 bit 20: HCI-H10 | doorbell 0
+UTRD dw4 bit 21: HCI-H10 | doorbell 0
+UTRD dw4 bit 22: HCI-H10 | doorbell 0
+UTRD dw4 bit 23: HCI-H10 | doorbell 0
+UTRD dw4 bit 24: HCI-H10 | doorbell 0
+UTRD dw4 bit 25: HCI-H10 | doorbell 0
+UTRD dw4 bit 26: HCI-H10 | doorbell 0
+UTRD dw4 bit 27: HCI-H10 | doorbell 0
+UTRD dw4 bit 28: HCI-H10 | doorbell 0
+UTRD dw4 bit 29: HCI-H10 | doorbell 0
+UTRD dw4 bit 30: HCI-H10 | doorbell 0
+UTRD dw4 bit 31: HCI-H10 | doorbell 0
+UTRD dw5 bit  0: HCI-H10 | doorbell 0
+UTRD dw5 bit  1: HCI-H10 | doorbell 0
+UTRD dw5 bit  2: HCI-H10 | doorbell 0
+UTRD dw5 bit  3: HCI-H10 | doorbell 0
+UTRD dw5 bit  4: HCI-H10 | doorbell 0
+UTRD dw5 bit  5: HCI-H10 | doorbell 0
+UTRD dw5 bit  6: HCI-H10 | doorbell 0
+UTRD dw5 bit  7: HCI-H10 | doorbell 0
+UTRD dw5 bit  8: HCI-H10 | doorbell 0
+UTRD dw5 bit  9: HCI-H10 | doorbell 0
+UTRD dw5 bit 10: HCI-H10 | doorbell 0
+UTRD dw5 bit 11: HCI-H10 | doorbell 0
+UTRD dw5 bit 12: HCI-H10 | doorbell 0
+UTRD dw5 bit 13: HCI-H10 | doorbell 0
+UTRD dw5 bit 14: HCI-H10 | doorbell 0
+UTRD dw5 bit 15: HCI-H10 | doorbell 0
+UTRD dw5 bit 16: HCI-H10 | doorbell 0
+UTRD dw5 bit 17: HCI-H10 | doorbell 0
+UTRD dw5 bit 18: HCI-H10 | doorbell 0
+UTRD dw5 bit 19: HCI-H10 | doorbell 0
+UTRD dw5 bit 20: HCI-H10 | doorbell 0
+UTRD dw5 bit 21: HCI-H10 | doorbell 0
+UTRD dw5 bit 22: HCI-H10 | doorbell 0
+UTRD dw5 bit 23: HCI-H10 | doorbell 0
+UTRD dw5 bit 24: HCI-H10 | doorbell 0
+UTRD dw5 bit 25: HCI-H10 | doorbell 0
+UTRD dw5 bit 26: HCI-H10 | doorbell 0
+UTRD dw5 bit 27: HCI-H10 | doorbell 0
+UTRD dw5 bit 28: HCI-H10 | doorbell 0
+UTRD dw5 bit 29: HCI-H10 | doorbell 0
+UTRD dw5 bit 30: HCI-H10 | doorbell 0
+UTRD dw5 bit 31: HCI-H10 | doorbell 0
+UTRD dw6 bit  0: HCI-H11 | doorbell 0
+UTRD dw6 bit  1: HCI-H11 | doorbell 0
+UTRD dw6 bit  2: HCI-H11 | doorbell 0
+UTRD dw6 bit  3: HCI-H11 | doorbell 0
+UTRD dw6 bit  4: HCI-H11 | doorbell 0
+UTRD dw6 bit  5: HCI-H11 | doorbell 0
+UTRD dw6 bit  6: HCI-H11 | doorbell 0
+UTRD dw6 bit  7: HCI-X8 | doorbell 0
+UTRD dw6 bit  8: HCI-H11 | doorbell 0
+UTRD dw6 bit  9: HCI-H11 | doorbell 0
+UTRD dw6 bit 10: HCI-H11 | doorbell 0
+UTRD dw6 bit 11: HCI-H11 | doorbell 0
+UTRD dw6 bit 12: HCI-H11 | doorbell 0
+UTRD dw6 bit 13: HCI-H11 | doorbell 0
+UTRD dw6 bit 14: HCI-H11 | doorbell 0
+UTRD dw6 bit 15: HCI-H11 | doorbell 0
+UTRD dw6 bit 16: HCI-H11 | doorbell 0
+UTRD dw6 bit 17: HCI-H11 | doorbell 0
+UTRD dw6 bit 18: HCI-H11 | doorbell 0
+UTRD dw6 bit 19: HCI-H11 | doorbell 0
+UTRD dw6 bit 20: HCI-H11 | doorbell 0
+UTRD dw6 bit 21: HCI-H11 | doorbell 0
+UTRD dw6 bit 22: HCI-H11 | doorbell 0
+UTRD dw6 bit 23: HCI-H11 | doorbell 0
+UTRD dw6 bit 24: HCI-H11 | doorbell 0
+UTRD dw6 bit 25: HCI-H11 | doorbell 0
+UTRD dw6 bit 26: HCI-H11 | doorbell 0
+UTRD dw6 bit 27: HCI-H11 | doorbell 0
+UTRD dw6 bit 28: HCI-H11 | doorbell 0
+UTRD dw6 bit 29: HCI-H11 | doorbell 0
+UTRD dw6 bit 30: HCI-H11 | doorbell 0
+UTRD dw6 bit 31: HCI-H11 | doorbell 0
+UTRD dw7 bit  0: HCI-H9 | doorbell 0
+UTRD dw7 bit  1: HCI-H10 | doorbell 0
+UTRD dw7 bit  2: HCI-H10 | doorbell 0
+UTRD dw7 bit  3: HCI-H10 | doorbell 0
+UTRD dw7 bit  4: HCI-H10 | doorbell 0
+UTRD dw7 bit  5: HCI-H10 | doorbell 0
+UTRD dw7 bit  6: HCI-H10 | doorbell 0
+UTRD dw7 bit  7: HCI-H10 | doorbell 0
+UTRD dw7 bit  8: HCI-H10 | doorbell 0
+UTRD dw7 bit  9: HCI-H10 | doorbell 0
+UTRD dw7 bit 10: HCI-H10 | doorbell 0
+UTRD dw7 bit 11: HCI-H10 | doorbell 0
+UTRD dw7 bit 12: HCI-H10 | doorbell 0
+UTRD dw7 bit 13: HCI-H10 | doorbell 0
+UTRD dw7 bit 14: HCI-H10 | doorbell 0
+UTRD dw7 bit 15: HCI-H10 | doorbell 0
+UTRD dw7 bit 16: HCI-H10 HCI-H11 | doorbell 0
+UTRD dw7 bit 17: HCI-H10 | doorbell 0
+UTRD dw7 bit 18: HCI-H10 | doorbell 0
+UTRD dw7 bit 19: HCI-H10 | doorbell 0
+UTRD dw7 bit 20: HCI-H10 | doorbell 0
+UTRD dw7 bit 21: HCI-H10 | doorbell 0
+UTRD dw7 bit 22: HCI-H10 | doorbell 0
+UTRD dw7 bit 23: HCI-H10 | doorbell 0
+UTRD dw7 bit 24: HCI-H10 HCI-H11 | doorbell 0
+UTRD dw7 bit 25: HCI-H10 | doorbell 0
+UTRD dw7 bit 26: HCI-H10 | doorbell 0
+UTRD dw7 bit 27: HCI-H10 | doorbell 0
+UTRD dw7 bit 28: HCI-H10 | doorbell 0
+UTRD dw7 bit 29: HCI-H10 | doorbell 0
+UTRD dw7 bit 30: HCI-H10 | doorbell 0
+UTRD dw7 bit 31: HCI-H10 | doorbell 0
+PRDT dw0 bit  0: HCI-H10 | doorbell 0
+PRDT dw0 bit  1: HCI-H10 | doorbell 0
+PRDT dw0 bit  2:  | doorbell 0
+PRDT dw0 bit  3:  | doorbell 0
+PRDT dw0 bit  4:  | doorbell 0
+PRDT dw0 bit  5:  | doorbell 0
+PRDT dw0 bit  6:  | doorbell 0
+PRDT dw0 bit  7:  | doorbell 0
+PRDT dw0 bit  8:  | doorbell 0
+PRDT dw0 bit  9:  | doorbell 0
+PRDT dw0 bit 10:  | doorbell 0
+PRDT dw0 bit 11:  | doorbell 0
+PRDT dw0 bit 12:  | doorbell 0
+PRDT dw0 bit 13:  | doorbell 0
+PRDT dw0 bit 14:  | doorbell 0
+PRDT dw0 bit 15:  | doorbell 0
+PRDT dw0 bit 16:  | doorbell 0
+PRDT dw0 bit 17:  | doorbell 0
+PRDT dw0 bit 18:  | doorbell 0
+PRDT dw0 bit 19:  | doorbell 0
+PRDT dw0 bit 20:  | doorbell 0
+PRDT dw0 bit 21:  | doorbell 0
+PRDT dw0 bit 22:  | doorbell 0
+PRDT dw0 bit 23:  | doorbell 0
+PRDT dw0 bit 24:  | doorbell 0
+PRDT dw0 bit 25:  | doorbell 0
+PRDT dw0 bit 26:  | doorbell 0
+PRDT dw0 bit 27:  | doorbell 0
+PRDT dw0 bit 28:  | doorbell 0
+PRDT dw0 bit 29:  | doorbell 0
+PRDT dw0 bit 30:  | doorbell 0
+PRDT dw0 bit 31:  | doorbell 0
+PRDT dw1 bit  0:  | doorbell 0
+PRDT dw1 bit  1:  | doorbell 0
+PRDT dw1 bit  2:  | doorbell 0
+PRDT dw1 bit  3:  | doorbell 0
+PRDT dw1 bit  4:  | doorbell 0
+PRDT dw1 bit  5:  | doorbell 0
+PRDT dw1 bit  6:  | doorbell 0
+PRDT dw1 bit  7:  | doorbell 0
+PRDT dw1 bit  8:  | doorbell 0
+PRDT dw1 bit  9:  | doorbell 0
+PRDT dw1 bit 10:  | doorbell 0
+PRDT dw1 bit 11:  | doorbell 0
+PRDT dw1 bit 12:  | doorbell 0
+PRDT dw1 bit 13:  | doorbell 0
+PRDT dw1 bit 14:  | doorbell 0
+PRDT dw1 bit 15:  | doorbell 0
+PRDT dw1 bit 16:  | doorbell 0
+PRDT dw1 bit 17:  | doorbell 0
+PRDT dw1 bit 18:  | doorbell 0
+PRDT dw1 bit 19:  | doorbell 0
+PRDT dw1 bit 20:  | doorbell 0
+PRDT dw1 bit 21:  | doorbell 0
+PRDT dw1 bit 22:  | doorbell 0
+PRDT dw1 bit 23:  | doorbell 0
+PRDT dw1 bit 24:  | doorbell 0
+PRDT dw1 bit 25:  | doorbell 0
+PRDT dw1 bit 26:  | doorbell 0
+PRDT dw1 bit 27:  | doorbell 0
+PRDT dw1 bit 28:  | doorbell 0
+PRDT dw1 bit 29:  | doorbell 0
+PRDT dw1 bit 30:  | doorbell 0
+PRDT dw1 bit 31:  | doorbell 0
+PRDT dw2 bit  0:  | doorbell 0
+PRDT dw2 bit  1:  | doorbell 0
+PRDT dw2 bit  2:  | doorbell 0
+PRDT dw2 bit  3:  | doorbell 0
+PRDT dw2 bit  4:  | doorbell 0
+PRDT dw2 bit  5:  | doorbell 0
+PRDT dw2 bit  6:  | doorbell 0
+PRDT dw2 bit  7:  | doorbell 0
+PRDT dw2 bit  8:  | doorbell 0
+PRDT dw2 bit  9:  | doorbell 0
+PRDT dw2 bit 10:  | doorbell 0
+PRDT dw2 bit 11:  | doorbell 0
+PRDT dw2 bit 12:  | doorbell 0
+PRDT dw2 bit 13:  | doorbell 0
+PRDT dw2 bit 14:  | doorbell 0
+PRDT dw2 bit 15:  | doorbell 0
+PRDT dw2 bit 16:  | doorbell 0
+PRDT dw2 bit 17:  | doorbell 0
+PRDT dw2 bit 18:  | doorbell 0
+PRDT dw2 bit 19:  | doorbell 0
+PRDT dw2 bit 20:  | doorbell 0
+PRDT dw2 bit 21:  | doorbell 0
+PRDT dw2 bit 22:  | doorbell 0
+PRDT dw2 bit 23:  | doorbell 0
+PRDT dw2 bit 24:  | doorbell 0
+PRDT dw2 bit 25:  | doorbell 0
+PRDT dw2 bit 26:  | doorbell 0
+PRDT dw2 bit 27:  | doorbell 0
+PRDT dw2 bit 28:  | doorbell 0
+PRDT dw2 bit 29:  | doorbell 0
+PRDT dw2 bit 30:  | doorbell 0
+PRDT dw2 bit 31:  | doorbell 0
+PRDT dw3 bit  0: HCI-H10 | doorbell 0
+PRDT dw3 bit  1: HCI-H10 | doorbell 0
+PRDT dw3 bit  2: HCI-X2 | doorbell 0
+PRDT dw3 bit  3: HCI-X2 | doorbell 0
+PRDT dw3 bit  4: HCI-X2 | doorbell 0
+PRDT dw3 bit  5: HCI-X2 | doorbell 0
+PRDT dw3 bit  6: HCI-X2 | doorbell 0
+PRDT dw3 bit  7: HCI-X2 | doorbell 0
+PRDT dw3 bit  8: HCI-X2 | doorbell 0
+PRDT dw3 bit  9: HCI-X2 | doorbell 0
+PRDT dw3 bit 10: HCI-X2 | doorbell 0
+PRDT dw3 bit 11: HCI-X2 | doorbell 0
+PRDT dw3 bit 12:  | doorbell 0
+PRDT dw3 bit 13:  | doorbell 0
+PRDT dw3 bit 14:  | doorbell 0
+PRDT dw3 bit 15:  | doorbell 0
+PRDT dw3 bit 16:  | doorbell 0
+PRDT dw3 bit 17:  | doorbell 0
+PRDT dw3 bit 18: HCI-H10 | doorbell 0
+PRDT dw3 bit 19: HCI-H10 | doorbell 0
+PRDT dw3 bit 20: HCI-H10 | doorbell 0
+PRDT dw3 bit 21: HCI-H10 | doorbell 0
+PRDT dw3 bit 22: HCI-H10 | doorbell 0
+PRDT dw3 bit 23: HCI-H10 | doorbell 0
+PRDT dw3 bit 24: HCI-H10 | doorbell 0
+PRDT dw3 bit 25: HCI-H10 | doorbell 0
+PRDT dw3 bit 26: HCI-H10 | doorbell 0
+PRDT dw3 bit 27: HCI-H10 | doorbell 0
+PRDT dw3 bit 28: HCI-H10 | doorbell 0
+PRDT dw3 bit 29: HCI-H10 | doorbell 0
+PRDT dw3 bit 30: HCI-H10 | doorbell 0
+PRDT dw3 bit 31: HCI-H10 | doorbell 0

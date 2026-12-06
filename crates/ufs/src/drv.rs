@@ -116,6 +116,14 @@ pub enum DrvFault {
     RuoOdd,
     /// H12: UTRIACR parameters written with a request outstanding
     IaWhileBusy,
+    /// H14: AHIT written with the reserved timer scale 110b
+    Ah8Reserved,
+    /// H15: a submission queue is enabled before its completion queue
+    McqEnableOrder,
+    /// H16: a submission queue tail pointer that is not a multiple of an entry
+    McqTailMisaligned,
+    /// H17: Config.QT written with a request outstanding
+    McqQtBusy,
     /// H13: the doorbell of a busy slot rung again
     DoorbellBusySlot,
 }
@@ -156,6 +164,10 @@ impl DrvFault {
         DrvFault::PrdtOdd,
         DrvFault::RuoOdd,
         DrvFault::IaWhileBusy,
+        DrvFault::Ah8Reserved,
+        DrvFault::McqEnableOrder,
+        DrvFault::McqTailMisaligned,
+        DrvFault::McqQtBusy,
         DrvFault::DoorbellBusySlot,
     ];
 }
@@ -172,6 +184,11 @@ impl MemBuf {
         self.0.push((a, v.to_le_bytes().to_vec()));
     }
 }
+
+/// Multi-circular queue memory: submission queue y at SQ_BASE + 0x1000 y, completion queue y at CQ_BASE + 0x1000 y, 8 entries each.
+pub const SQ_BASE: u64 = 0x30_0000;
+pub const CQ_BASE: u64 = 0x31_0000;
+pub const MQ_SIZE: u32 = 63;
 
 pub const UTRL: u64 = 0x1_0000;
 pub const UTMRL: u64 = 0x1_1000;
@@ -234,11 +251,18 @@ pub struct Drv<E: HostEnv> {
     pub cst: u8,
     /// 1 ms supply ramps (the Carcilator runs; the ramp rules use the specification times)
     pub fast_power: bool,
+    /// EHS to put into the next COMMAND UPIU (an Advanced RPMB request, JESD220 12.4.5)
+    pub ehs: Option<Vec<u8>>,
+    /// multi-circular queue mode: the tail written per submission queue, the head read per completion queue, the next command slot, the CQ of each SQ
+    pub mq_tail: [u32; 2],
+    pub mq_head: [u32; 2],
+    pub mq_slot: u32,
+    pub mq_cq: [usize; 2],
 }
 
 impl<E: HostEnv> Drv<E> {
     pub fn new(e: E, seed: u64) -> Drv<E> {
-        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0, fast_power: false }
+        Drv { e, fault: DrvFault::None, st: Stats::default(), rng: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1, irq_mode: false, tag: 0, scatter: true, ia: false, block_lat: 0, regular: false, regular_nop: false, cst: 0, fast_power: false, ehs: None, mq_tail: [0; 2], mq_head: [0; 2], mq_slot: 0, mq_cq: [0, 1] }
     }
 
     pub fn rnd(&mut self) -> u64 {
@@ -353,6 +377,12 @@ impl<E: HostEnv> Drv<E> {
     }
 
     /// Interrupt aggregation: enable with a counter threshold and a timeout (5.3.11).
+    /// Auto-hibernate idle timer (5.2.7): AH8ITV `itv` x the scale `ts` (0 = 1 us .. 5 = 100 ms); `itv` 0 disables.
+    pub fn set_ah8(&mut self, itv: u32, ts: u32) {
+        let ts = if self.fault == DrvFault::Ah8Reserved { 6 } else { ts };
+        self.w(reg::AHIT, ts << 10 | itv);
+    }
+
     pub fn set_ia(&mut self, thr: u32, val: u32) {
         if self.fault == DrvFault::IaWhileBusy {
             if let Some(slot) = self.free_slot() {
@@ -380,18 +410,18 @@ impl<E: HostEnv> Drv<E> {
     }
 
     // ---------------------------------------------------------------------------------------------------------------- transfer requests (7.2.1)
-    fn next_tag(&mut self) -> u8 {
+    pub fn next_tag(&mut self) -> u8 {
         self.tag = (self.tag + 1) & 0x1f;
         self.tag
     }
 
-    fn free_slot(&mut self) -> Option<u32> {
+    pub fn free_slot(&mut self) -> Option<u32> {
         let db = self.r(reg::UTRLDBR);
         (0..NUTRS).find(|s| db >> s & 1 == 0)
     }
 
     /// Build the UTRD and UCD of one request in `slot`: `cmd_upiu` is the request, `dd` the data direction, `buf_len` the data bytes (PRDT).
-    fn build(&mut self, slot: u32, req: &Upiu, dd: u32, buf_len: u32, interrupt: bool) {
+    pub fn build(&mut self, slot: u32, req: &Upiu, dd: u32, buf_len: u32, interrupt: bool) {
         let ucd = UCD + UCD_SZ * u64::from(slot);
         let fault = self.fault;
         let mut prdt: Vec<(u64, u32)> = Vec::new();
@@ -630,6 +660,10 @@ impl<E: HostEnv> Drv<E> {
             _ => {}
         }
         u.b4 |= self.cst;
+        if let Some(e) = self.ehs.take() {
+            u.ehs_len = (e.len() / 32) as u8;
+            u.ehs = e;
+        }
         if self.fault == DrvFault::TagReuse && cdb[0] == scsi::op::INQUIRY {
             self.fault = DrvFault::None;
             let s2 = self.free_slot_after(&[slot]).ok_or("no free slot")?;
@@ -726,7 +760,7 @@ impl<E: HostEnv> Drv<E> {
             return Err(format!("SECURITY PROTOCOL OUT failed: status {:?}", r.status()));
         }
         let typ = crate::rpmb::get16(&req[0], crate::rpmb::OFF_TYPE);
-        if matches!(typ, crate::rpmb::req::KEY | crate::rpmb::req::WRITE) {
+        if matches!(typ, crate::rpmb::req::KEY | crate::rpmb::req::WRITE | crate::rpmb::req::SWP_WRITE) {
             let mut f = crate::rpmb::frame();
             crate::rpmb::set16(&mut f, crate::rpmb::OFF_TYPE, crate::rpmb::req::RESULT);
             let r = self.rpmb_out(&[f])?;
@@ -735,6 +769,192 @@ impl<E: HostEnv> Drv<E> {
             }
         }
         self.rpmb_in(resp_frames)
+    }
+
+    /// One RPMB exchange of Normal mode as a message: a single frame (a write of several blocks is not used here), signed with `key` when the request
+    /// is an authenticated write type. The response frames are returned as a message.
+    pub fn rpmb_normal(&mut self, key: &[u8; 32], m: &crate::rpmb::Msg) -> Result<crate::rpmb::Msg, String> {
+        use crate::rpmb::{self, req};
+        let mut f = rpmb::frame();
+        rpmb::set16(&mut f, rpmb::OFF_TYPE, m.typ);
+        f[rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16].copy_from_slice(&m.nonce);
+        rpmb::set32(&mut f, rpmb::OFF_COUNTER, m.counter);
+        rpmb::set16(&mut f, rpmb::OFF_ADDR, m.addr);
+        rpmb::set16(&mut f, rpmb::OFF_COUNT, m.count);
+        let n = m.data.len().min(256);
+        f[rpmb::OFF_DATA..rpmb::OFF_DATA + n].copy_from_slice(&m.data[..n]);
+        if m.typ == req::KEY {
+            f[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&m.mac);
+        } else if matches!(m.typ, req::WRITE | req::SWP_WRITE | req::PURGE) {
+            let mut mc = rpmb::mac(key, &[f]);
+            if m.mac[0] != 0 {
+                mc[5] ^= 0x10;
+            }
+            f[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&mc);
+        }
+        let want = if m.typ == req::READ { usize::from(m.count.max(1)) } else { 1 };
+        let rsp = self.rpmb_call(&[f], want)?;
+        let l = &rsp[rsp.len() - 1];
+        Ok(rpmb::Msg {
+            typ: rpmb::get16(&rsp[0], rpmb::OFF_TYPE),
+            nonce: rsp[0][rpmb::OFF_NONCE..rpmb::OFF_NONCE + 16].try_into().unwrap(),
+            counter: rpmb::get32(&rsp[0], rpmb::OFF_COUNTER),
+            addr: rpmb::get16(&rsp[0], rpmb::OFF_ADDR),
+            count: rpmb::get16(&rsp[0], rpmb::OFF_COUNT),
+            result: rpmb::get16(&rsp[0], rpmb::OFF_RESULT),
+            mac: l[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].try_into().unwrap(),
+            data: rsp.iter().flat_map(|x| x[rpmb::OFF_DATA..rpmb::OFF_DATA + 256].iter().copied()).collect(),
+        })
+    }
+
+    /// One Advanced RPMB exchange (12.4.5, 12.4.7.4): the request in the EHS of a SECURITY PROTOCOL OUT / IN, data in the DATA OUT / DATA IN
+    /// UPIUs, the response in the EHS of the RESPONSE UPIU. `key` signs the request types that carry a MAC (`m.mac[0] != 0` spoils it).
+    pub fn rpmb_adv(&mut self, key: &[u8; 32], m: &crate::rpmb::Msg) -> Result<crate::rpmb::Msg, String> {
+        use crate::rpmb::{self, req};
+        let mut q = m.clone();
+        if matches!(q.typ, req::WRITE | req::SWP_WRITE | req::PURGE) {
+            let spoil = q.mac[0] != 0;
+            q.mac = rpmb::adv_mac(key, &q.data, &q.meta());
+            if spoil {
+                q.mac[5] ^= 0x10;
+            }
+        }
+        let out = matches!(q.typ, req::KEY | req::WRITE | req::SWP_WRITE | req::PURGE);
+        let blocks = if q.typ == req::READ { usize::from(q.count.max(1)) } else { 1 };
+        let alloc = match q.typ {
+            req::COUNTER => 0,
+            req::READ => blocks * rpmb::ADV_BLOCK,
+            _ => rpmb::ADV_BLOCK,
+        };
+        self.ehs = Some(rpmb::adv_ehs(&q));
+        let r = if out {
+            let n = q.data.len();
+            self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_OUT, n as u32), if n > 0 { Some(&q.data) } else { None }, 0)?
+        } else {
+            self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_IN, alloc as u32), None, alloc as u32)?
+        };
+        if !r.good() {
+            return Err(format!("Advanced RPMB command failed: status {:?}", r.status()));
+        }
+        let resp = r.resp.ok_or("no RESPONSE UPIU")?;
+        rpmb::adv_from_ehs(&resp.ehs, r.data).ok_or_else(|| "the RESPONSE UPIU carries no Advanced RPMB EHS".to_string())
+    }
+
+    /// An RPMB message in the mode of the device.
+    pub fn rpmb_msg(&mut self, adv: bool, key: &[u8; 32], m: &crate::rpmb::Msg) -> Result<crate::rpmb::Msg, String> {
+        if adv { self.rpmb_adv(key, m) } else { self.rpmb_normal(key, m) }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- multi-circular queues (JESD223 4.4.5)
+    /// Switch to multi-circular queue mode and configure two queue pairs: MCQConfig (MaxActiveCommand `mac`, arbitration `arb`), the completion
+    /// queues first, then the submission queues (priority `pl[y]`, completion queue `cqid[y]`).
+    pub fn mcq_setup(&mut self, mac: u32, arb: u32, pl: [u32; 2], cqid: [usize; 2]) -> Result<(), String> {
+        use crate::mcq::{q, MCQCFG, QCFG};
+        self.w(reg::CONFIG, 1);
+        want_reg(self.r(reg::CONFIG) & 1 == 1, "Config.QT did not stick")?;
+        self.w(MCQCFG, mac << 8 | arb);
+        for y in 0..2u32 {
+            let (sq, cq) = (SQ_BASE + 0x1000 * u64::from(y), CQ_BASE + 0x1000 * u64::from(y));
+            self.e.mw(sq, &[0u8; 256]);
+            self.e.mw(cq, &[0u8; 256]);
+            let b = QCFG + 0x40 * y;
+            self.w(b + q::SQLBA, sq as u32);
+            self.w(b + q::SQUBA, (sq >> 32) as u32);
+            self.w(b + q::CQLBA, cq as u32);
+            self.w(b + q::CQUBA, (cq >> 32) as u32);
+        }
+        self.mq_tail = [0; 2];
+        self.mq_head = [0; 2];
+        self.mq_cq = cqid;
+        let en_cq = |d: &mut Self| {
+            for y in 0..2u32 {
+                d.w(QCFG + 0x40 * y + q::CQATTR, 1 << 31 | MQ_SIZE);
+            }
+        };
+        let en_sq = |d: &mut Self| {
+            for y in 0..2u32 {
+                d.w(QCFG + 0x40 * y + q::SQATTR, 1 << 31 | pl[y as usize] << 28 | (cqid[y as usize] as u32) << 16 | MQ_SIZE);
+            }
+        };
+        if self.fault == DrvFault::McqEnableOrder {
+            en_sq(self);
+            en_cq(self);
+        } else {
+            en_cq(self);
+            en_sq(self);
+        }
+        Ok(())
+    }
+
+    /// Leave multi-circular queue mode: disable the queues, back to the legacy single doorbell mode.
+    pub fn mcq_teardown(&mut self) -> Result<(), String> {
+        use crate::mcq::{q, QCFG};
+        for y in 0..2u32 {
+            self.w(QCFG + 0x40 * y + q::SQATTR, 0);
+        }
+        for y in 0..2u32 {
+            self.w(QCFG + 0x40 * y + q::CQATTR, 0);
+        }
+        self.w(reg::CONFIG, 0);
+        want_reg(self.r(reg::CONFIG) & 1 == 0, "Config.QT did not clear")
+    }
+
+    /// Build a command in the next slot and put its UTRD into submission queue `sq` (the tail is written by [`Drv::mcq_ring`]); the slot.
+    pub fn mcq_enqueue(&mut self, sq: usize, req: &Upiu, dd: u32, buf_len: u32, data_out: Option<&[u8]>) -> u32 {
+        let slot = self.mq_slot % 8;
+        self.mq_slot += 1;
+        self.build(slot, req, dd, buf_len, true);
+        if let Some(d) = data_out {
+            self.fill(slot, d);
+        }
+        let utrd = self.e.mr(UTRL + 32 * u64::from(slot), 32);
+        self.e.mw(SQ_BASE + 0x1000 * sq as u64 + u64::from(self.mq_tail[sq]), &utrd);
+        self.mq_tail[sq] = (self.mq_tail[sq] + 32) % ((MQ_SIZE + 1) * 4);
+        slot
+    }
+
+    /// Write the tail pointer of submission queue `sq` (rings the doorbell of the queue).
+    pub fn mcq_ring(&mut self, sq: usize) {
+        let off = crate::mcq::sqdao(sq) + 4;
+        let v = if self.fault == DrvFault::McqTailMisaligned { self.mq_tail[sq] + 4 } else { self.mq_tail[sq] };
+        self.w(off, v);
+    }
+
+    /// Wait for `n` completion queue entries of completion queue `cq` and release them (CQHP, CQIS).
+    pub fn mcq_reap(&mut self, cq: usize, n: usize) -> Result<Vec<[u32; 8]>, String> {
+        let mut out = Vec::new();
+        let t0 = self.e.now();
+        while out.len() < n {
+            let tp = self.r(crate::mcq::cqdao(cq) + 4);
+            if tp != self.mq_head[cq] {
+                let b = CQ_BASE + 0x1000 * cq as u64 + u64::from(self.mq_head[cq]);
+                let mut e = [0u32; 8];
+                for (k, w) in e.iter_mut().enumerate() {
+                    *w = self.e.mr32(b + 4 * k as u64);
+                }
+                out.push(e);
+                self.mq_head[cq] = (self.mq_head[cq] + 32) % ((MQ_SIZE + 1) * 4);
+                self.w(crate::mcq::cqdao(cq), self.mq_head[cq]);
+                self.w(crate::mcq::cqisao(cq), 1);
+            } else if self.e.now() - t0 > 2_000_000_000 {
+                return Err(format!("completion queue {cq}: {} of {n} entries", out.len()));
+            } else {
+                self.e.wait(1_000_000);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The Response UPIU of the command in `slot` and its read data.
+    pub fn mcq_result(&mut self, slot: u32, data_len: usize) -> (Option<Upiu>, Vec<u8>) {
+        let ucd = UCD + UCD_SZ * u64::from(slot);
+        let hdr = self.e.mr(ucd + u64::from(RUO) * 4, upiu::HDR);
+        let resp = Upiu::parse(&hdr).and_then(|h| {
+            let total = upiu::HDR + h.ehs_len as usize * 32 + upiu::pad4(h.dsl as usize);
+            Upiu::parse(&self.e.mr(ucd + u64::from(RUO) * 4, total.min(RUL as usize * 4)))
+        });
+        let data = if data_len > 0 { self.gather(slot, data_len) } else { Vec::new() };
+        (resp, data)
     }
 
     pub fn tur(&mut self, lun: u8) -> Result<CmdResult, String> {
@@ -823,4 +1043,8 @@ pub fn op_name(o: u8) -> &'static str {
         op::WRITE10 => "WRITE(10)",
         _ => "SCSI",
     }
+}
+
+fn want_reg(c: bool, m: &str) -> Result<(), String> {
+    if c { Ok(()) } else { Err(m.to_string()) }
 }

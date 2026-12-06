@@ -31,7 +31,7 @@ impl Foreign for UfsMon {
     const CLOCKED: bool = true;
     fn new(init: &Init<'_>) -> Self {
         LIVE.fetch_add(1, Ordering::SeqCst);
-        let cfg = ChkCfg { rev: rev_of(init), lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }] };
+        let cfg = ChkCfg { rev: rev_of(init), lus: vec![LuCfg { enabled: true, blocks: 256 }, LuCfg { enabled: true, blocks: 64 }], rpmb_adv: init.test_plusarg("UFS_RPMB_ADV") };
         UfsMon {
             chk: LinkChk::new(cfg),
             rep: Reporter::new(init),

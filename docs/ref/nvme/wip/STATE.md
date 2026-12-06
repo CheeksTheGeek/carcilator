@@ -52,3 +52,9 @@ Worktree branch worktree-agent-a1d0fc30e62aa66f6. Merges done: a70f1cd1 (re-cite
 4. On ONE final SHA: rebuild all configs (model msix nc cmb cmbnocq pmr4k pmr8m ref refmsix refnc refcmb refcmbnocq refpmr4k refpmr8m) with full `tools/nvme/run_all.sh` (SEEDS=20, same OUT_ROOT), `tools/nvme/test.sh`, cargo test --release -p nvme, clippy; quote counts.
 5. `tools/xdma/run_all.sh <dir> mm128_msix st128_msix` (xdma_msix on the Carcilator shell; not run yet; check "MSI-X" in the program output) and the other xdma configs.
 6. Final report per LANE-RULES (SHAs, rule counts 117 -> V47/V48 added, tests, E2E counts, mutation, sweeps, model bugs: PMRMSCL bit 0 reserved in Rust model fixed in the WIP, SV PMRMSCL bit 0 fixed, torn CMB read in nvme-carc fixed).
+
+
+## Lane nvme5 (2026-12-06): steps 1 to 5 done
+* Step 1/2: test.sh (86 tests, clippy clean) and the model pmr4k / pmr8m runs passed; refnc / refcmb / refcmbnocq / refpmr4k / refpmr8m failed at first because of an SV bug (the CMB 16-byte capture wrapped dword 3 to dword 0, so a polled completion queue entry was served stale forever); fixed in rtl/nvme_ref (38d0981d), all 13 runs then passed.
+* Step 3: mutation closed, see docs/ref/nvme/mutation-report.md (0 unexplained).
+* Step 4/5: final-SHA runs are listed in the lane report; nothing is left in this file.

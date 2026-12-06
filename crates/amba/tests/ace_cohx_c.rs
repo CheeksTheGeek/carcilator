@@ -759,15 +759,48 @@ fn an_early_dvm_complete_goes_to_the_lowest_idle_manager() {
     assert!(to[0] > 0 && to[2] > 0 && to[1] == 0, "DVM Completes to managers that initiated no Sync: {to:?}");
 }
 
-/// A DVM message with no other ACE manager to distribute it to (H D13.2.1) is answered at once.
+/// A DVM message with no other ACE manager to distribute it to (H D13.2.1) is answered at once, and a Sync with no recipient is completed at once (H D13.2.2
+/// step 7, E C12.3.2 step 7: "when it has received a DVM Complete from each participating component" holds for the empty set): the interconnect sends the DVM
+/// Complete on the initiator's AC channel and the checker accepts it (it raised DVM-5 "DVM Complete on AC for no DVM Sync": 97 times at seed 0).
 #[test]
-fn a_dvm_message_without_a_recipient_is_answered() {
+fn a_dvm_message_without_a_recipient_is_answered_and_its_sync_completed() {
+    let (mut completes, mut syncs) = (0u64, 0u64);
     for seed in 0..4u64 {
         let mut b = AceBench::new(1, 1, 4, 3, seed, 1500, 50, None).with_dvm(40);
-        b.run(1500 * 600 + 50_000);
-        // (the checker objects to the DVM Complete that the interconnect sends to a lone initiator at once: DVM-5, see the report of this group)
-        assert!(b.all_done() && wl(&b).errors.is_empty(), "{}", report(&b));
+        let mut rng = Rng::new(seed);
+        // the Completes on the lone manager's AC channel, counted from the wires
+        for _ in 0..(1500 * 600 + 50_000) {
+            if b.all_done() {
+                break;
+            }
+            let (_, s) = step_with(&mut b, &mut rng, &Stalls::default());
+            completes += u64::from(s[0].acvalid && s[0].acsnoop == 0b1110);
+        }
+        assert_clean(&b, &format!("seed {seed}"));
+        assert!(wl(&b).errors.is_empty(), "{}", report(&b));
         assert!(wl(&b).dvm[0] > 100, "DVM messages: {}", wl(&b).dvm[0]);
+        syncs += wl(&b).dvm[1];
+    }
+    assert!(syncs > 20, "Syncs: {syncs}");
+    assert!(completes >= syncs, "every Sync of a lone manager is completed on its AC channel: {completes} Completes for {syncs} Syncs");
+}
+
+/// Fault isolation: the situation the old checker mistook for a bug (a DVM Complete on AC and no Sync) is a real violation when the interconnect sends a second
+/// Complete: the fault `DvmEarlyComplete` with a lone ACE manager does that, and DVM-5 is the only rule that fires.
+#[test]
+fn a_second_complete_to_a_lone_manager_fires_dvm_5_and_only_dvm_5() {
+    for seed in 0..6u64 {
+        let mut b = AceBench::new(1, 1, 4, 3, seed, 100_000, 40, Some(PinFault::DvmEarlyComplete)).with_dvm(30);
+        let mut rng = Rng::new(seed);
+        let mut n = 0u64;
+        for _ in 0..40_000 {
+            let (_, s) = step_with(&mut b, &mut rng, &Stalls::default());
+            n += u64::from(s[0].acvalid && s[0].acsnoop == 0b1110);
+        }
+        assert!(b.mon.ck.fired(Rule::DvmSyncComplete), "seed {seed}: {}", report(&b));
+        assert!(b.mon.ck.violations.iter().all(|v| v.rule == Rule::DvmSyncComplete), "seed {seed}: only DVM-5: {}", report(&b));
+        assert_eq!(b.mon.ck.violations.len(), 1, "seed {seed}: one injection, one violation");
+        assert!(n >= 2);
     }
 }
 
@@ -1214,4 +1247,80 @@ fn an_exclusive_store_after_a_reset_monitor_fails_without_storing() {
         }
     }
     assert!(events >= 3, "exclusive stores that met a reset monitor: {events}");
+}
+
+/// Syncs of two initiators in flight (E C12.2: a component counts the Completes it owes): the interconnect gives a recipient's DVM Complete to the oldest Sync that
+/// reached that recipient, and the checker attributes the Completes of a Manager the same way. Seeds 21 (the checker reported DVM-5 "Complete before the Sync's AC
+/// handshake" for a legal Complete of a Manager that had two Syncs in flight) and 126 (the interconnect completed a Sync before a recipient had: DVM-5 "to the
+/// initiator with Completes ...") were found by the end-to-end seed sweep; the others are the sweep of the Rust bench.
+#[test]
+fn syncs_of_two_initiators_in_flight_are_clean_over_many_seeds() {
+    let mut syncs = 0;
+    for seed in [21u64, 126].into_iter().chain(0..60) {
+        for (nc, nl, dvm) in [(3usize, 2usize, 20u32), (4, 1, 40)] {
+            let mut b = AceBench::new(nc, nl, 8, 5, seed, 3000, 30, None).with_dvm(dvm).with_excl(15);
+            b.run(3000 * 600 + 50_000);
+            assert_clean(&b, &format!("seed {seed}, {nc} caching managers"));
+            assert!(wl(&b).errors.is_empty(), "{}", report(&b));
+            syncs += wl(&b).dvm[1];
+        }
+    }
+    // the heavy-DVM configuration in which Syncs of all three managers overlap most
+    for seed in 0..60u64 {
+        let mut b = AceBench::new(3, 0, 8, 5, seed, 1500, 80, None).with_dvm(90);
+        b.run(1500 * 600 + 50_000);
+        assert_clean(&b, &format!("seed {seed}, 90 percent DVM"));
+        syncs += wl(&b).dvm[1];
+    }
+    assert!(syncs > 1000, "Syncs answered: {syncs}");
+}
+
+/// Fault isolation: `DvmSyncAttribution` is the pre-fix attribution (the first Sync answered, not the oldest that reached the recipient). It completes a Sync before one
+/// of its recipients did, which the checker reports as DVM-5 and nothing else, on the seeds where Syncs of two initiators overlap.
+#[test]
+fn the_pre_fix_sync_attribution_is_caught_by_dvm_5_alone() {
+    let mut caught = Vec::new();
+    // three caching managers that issue DVM messages 90 percent of the time keep several Syncs in flight (seeds 43, 79, 89 of this range overlap them in the bad order)
+    for seed in 0..120u64 {
+        let mut bad = AceBench::new(3, 0, 8, 5, seed, 1500, 80, Some(PinFault::DvmSyncAttribution)).with_dvm(90);
+        bad.run(1500 * 600 + 50_000);
+        let v = &bad.mon.ck.violations;
+        assert!(v.iter().all(|x| x.rule == Rule::DvmSyncComplete), "seed {seed}: DVM-5 alone: {}", report(&bad));
+        let mut good = AceBench::new(3, 0, 8, 5, seed, 1500, 80, None).with_dvm(90);
+        good.run(1500 * 600 + 50_000);
+        assert_clean(&good, &format!("seed {seed}, no fault"));
+        if !v.is_empty() {
+            caught.push(seed);
+        }
+    }
+    assert_eq!(caught, vec![43, 79, 89], "the seeds of this range in which the pre-fix attribution completes a Sync early (defined here: the pre-fix behaviour is deterministic)");
+}
+
+/// `DvmEarlyComplete` is injected once, and the Manager it picks as the wrong recipient of a DVM Complete must have no Sync in progress (the interconnect model skips a
+/// Manager that waits for the DVM Complete of its own Sync or has a DVM message in flight): then the checker can tell, and the one injection is one DVM-5 report. With
+/// the Syncs of all three managers in flight a target with a Sync of its own makes the injection invisible or a second violation follow (H D13.2.2 step 7).
+#[test]
+fn the_early_complete_fault_is_exactly_one_violation_while_every_manager_has_syncs_in_flight() {
+    for seed in 0..100u64 {
+        let mut b = AceBench::new(3, 0, 8, 5, seed, 1500, 80, Some(PinFault::DvmEarlyComplete)).with_dvm(90);
+        b.run(1500 * 600 + 50_000);
+        let v = &b.mon.ck.violations;
+        assert_eq!(v.len(), 1, "seed {seed}: one injection, one report: {}", report(&b));
+        assert_eq!(v[0].rule, Rule::DvmSyncComplete, "seed {seed}");
+    }
+}
+
+/// The mask of a partial store (a store that is not a whole line) has at least one word and not all eight (defined here: a whole-line store takes the MakeUnique /
+/// WriteLineUnique path, not the partial one): the draw skips 0 and 0xFF and nothing else, so every other mask from 1 to 254 is drawn (the rarest, 0xFE and the
+/// other seven-word masks, once in about 22000 draws).
+#[test]
+fn a_random_store_mask_is_every_value_but_none_and_all() {
+    let w = World::new(1, 4);
+    let mut m = AceMgr::new(PinMgrCfg { idx: 0, n_lines: 4, store_lines: 4, seed: 7, issue_pct: 0, n_ops: 0, fault: None, fault_at: 2000, excl_pct: 0, dvm_pct: 0 }, w);
+    let mut seen = [0u32; 256];
+    for _ in 0..1_000_000 {
+        seen[usize::from(m.rand_mask())] += 1;
+    }
+    assert_eq!((seen[0], seen[255]), (0, 0), "no empty store and no whole line");
+    assert!(seen[1..255].iter().all(|&n| n > 0), "every mask 1..=254 is drawn: {:?}", seen.iter().enumerate().filter(|(_, n)| **n == 0).map(|(i, _)| i).collect::<Vec<_>>());
 }

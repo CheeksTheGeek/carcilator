@@ -1,0 +1,14 @@
+ok   chi_rnf_rtl: PASS; cycles=64253 rnf_ops=7648 snoops=5527 retries=225 dmt=0 dct=0 dwt=0 rtl_ops=[2500, 2500] rtl_checked=[656, 1676] flits=78160 excl=0/0 atm=0 dvm=0 rtl_
+ok   chi_rnf_rtl_2: PASS; cycles=64464 rnf_ops=4655 snoops=2540 retries=120 dmt=0 dct=0 dwt=0 rtl_ops=[2500, 2500, 2500] rtl_checked=[608, 1640, 1683] flits=72214 excl=0/0 atm=
+ok   bug_chi_rnf_state: fault caught (VIOLATION CHI ST-3): AMBA-CHI tb.u_mon: VIOLATION CHI ST-3 ReqEndState (E.b 4.2 Tables 4-5, 4-11) at cycle 540: ReadShared ended I -> UC with Resp 0b1
+ok   bug_chi_rnf_snpdata: fault caught (VIOLATION CHI SNP-3): AMBA-CHI tb.u_mon: VIOLATION CHI SNP-3 SnpTransition (E.b 4.8 Tables 4-41 .. 4-44) at cycle 550: SnpCleanInvalid UD -> I (data false, Resp 0b0)
+ok   bug_chi_rnf_dataid: fault caught (VIOLATION CHI RSP-14): AMBA-CHI tb.u_mon: VIOLATION CHI RSP-14 DataBeats (E.b 2.10.4 Table 2-15) at cycle 4433 link 2: data beat DataID 1 (mask 0b1)
+ok   bug_chi_rnf_dupack: fault caught (VIOLATION CHI RSP-1): AMBA-CHI tb.u_mon: VIOLATION CHI RSP-1 UnexpectedResp (E.b 2.5, 4.5) at cycle 500 link 2: Rsp opcode 0x2 with TxnID 0x2 matching no DBID of node 3
+ok   chi_dmt_rtl_rnf: PASS; cycles=64340 rnf_ops=7785 snoops=5574 retries=207 dmt=1179 dct=0 dwt=0 rtl_ops=[2500, 2500] rtl_checked=[656, 1660] flits=78556 excl=0/0 atm=0 dvm=0 r
+ok   chi_dct_rtl_rnf: PASS; cycles=64233 rnf_ops=7775 snoops=5623 retries=217 dmt=0 dct=904 dwt=0 rtl_ops=[2500, 2500] rtl_checked=[656, 1665] flits=78997 excl=0/0 atm=0 dvm=0 rt
+ok   chi_dvm_rtl_rnf: PASS; cycles=64747 rnf_ops=9385 snoops=5325 retries=225 dmt=0 dct=0 dwt=0 rtl_ops=[2500, 2500] rtl_checked=[656, 1662] flits=91654 excl=0/0 atm=0 dvm=2275 r
+ok   chi_dct_rtl_fwd: PASS; cycles=63832 rnf_ops=7869 snoops=5639 retries=239 dmt=364 dct=1185 dwt=0 rtl_ops=[2500, 2500] rtl_checked=[656, 1672] flits=79231 excl=0/0 atm=0 dvm=0
+ok   chi_dvm_rtl_fwd: PASS; cycles=64131 rnf_ops=9461 snoops=5405 retries=205 dmt=0 dct=709 dwt=0 rtl_ops=[2500, 2500] rtl_checked=[656, 1651] flits=99273 excl=0/0 atm=0 dvm=2306
+ok   bug_chi_rnf_dct_homenid: fault caught (VIOLATION CHI DCT-2): AMBA-CHI tb.u_mon: VIOLATION CHI DCT-2 FwdDataIds (E.b 2.6.1 Figure 2-25, Table 3-1) at cycle 712 link 2: SnpUniqueFwd: HomeNID 11 is not the snoop's SrcID 10
+ok   bug_chi_rnf_dct_resp: fault caught (VIOLATION CHI DCT-3): AMBA-CHI tb.u_mon: VIOLATION CHI DCT-3 FwdRespRow (E.b 4.5.3 Tables 4-29, 4-31, 4.8.3 Tables 4-53, 4-54, 13.10.45) at cycle 714 link 2: SnpUniqueFwd: Resp 0b0 / FwdState 
+ok   bug_chi_rnf_dvm_early: fault caught (VIOLATION CHI DVM-3): AMBA-CHI tb.u_mon: VIOLATION CHI DVM-3 DvmSnoopResp (E.b 8.1.1, 8.1.3, Table 8-5) at cycle 586 link 2: answered after part mask 0b1: both parts must arrive first

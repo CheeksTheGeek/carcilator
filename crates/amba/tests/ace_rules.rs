@@ -864,6 +864,119 @@ fn site_rack_before_the_response_completed() {
     assert!(said(&t.ck, Rule::RackTiming, "RACK before the response completed"), "{:?}", t.ck.violations);
 }
 
+/// H D13.2.2 step 7 / E C12.3.2 step 7: the interconnect sends the DVM Complete to the initiator "when it has received a DVM Complete from each participating
+/// component"; with no participating component (one ACE manager, the others ACE-Lite: they take no snoops) that is at once, and no AC handshake of a recipient records
+/// the Sync: the checker must still know it from its request.
+fn lone_sync(bad: u8) -> Checker {
+    let mut c = AceCfg::new(vec![Class::Ace, Class::Lite, Class::Ace5Lite], 16, 64);
+    c.barriers = true;
+    let mut t = Tb::with(c);
+    // bad 3: a non-Sync message (type 3) is no Sync to complete
+    let msg = if bad == 3 { 3 << 12 } else { SYNC };
+    t.req(dvm_req(0, Kind::DvmMessage, msg, 5, 0b0010));
+    t.ev(Ev::R { mgr: 0, id: 5, last: true, resp: 0 });
+    t.ev(Ev::Rack { mgr: 0 });
+    // bad 2: the Complete goes to the ACE-Lite manager that initiated nothing, bad 4: a second Complete follows
+    let to = if bad == 2 { 1 } else { 0 };
+    if bad != 1 {
+        t.ev(Ev::Ac { mgr: to, addr: 0, snoop: 0b1110 });
+        t.ev(Ev::Cr { mgr: to, resp: 0 });
+    }
+    if bad == 4 {
+        t.ev(Ev::Ac { mgr: 0, addr: 0, snoop: 0b1110 });
+        t.ev(Ev::Cr { mgr: 0, resp: 0 });
+    }
+    t.done()
+}
+
+#[test]
+fn a_sync_with_no_recipient_is_completed_to_its_initiator_at_once() {
+    let ck = lone_sync(0);
+    assert!(ck.violations.is_empty(), "{:?}", ck.violations);
+    // two Syncs one after the other, each with its own Complete
+    let mut c = AceCfg::new(vec![Class::Ace, Class::Lite], 16, 64);
+    c.barriers = true;
+    let mut t = Tb::with(c);
+    for id in [5u32, 6] {
+        t.req(dvm_req(0, Kind::DvmMessage, SYNC, id, 0b0010));
+        t.ev(Ev::R { mgr: 0, id, last: true, resp: 0 });
+        t.ev(Ev::Rack { mgr: 0 });
+        t.ev(Ev::Ac { mgr: 0, addr: 0, snoop: 0b1110 });
+        t.ev(Ev::Cr { mgr: 0, resp: 0 });
+    }
+    assert!(t.done().violations.is_empty());
+}
+
+#[test]
+fn a_dvm_complete_on_ac_without_the_sync_it_completes_is_dvm_5() {
+    // the Sync's Complete never sent is no violation of DVM-5 here (the run just ends); the three that are:
+    // a Complete to a manager that initiated no Sync, a second Complete, a Complete for a message that is no Sync
+    for bad in [2u8, 3, 4] {
+        let ck = lone_sync(bad);
+        assert!(said(&ck, Rule::DvmSyncComplete, "DVM Complete on AC for no DVM Sync"), "bad {bad}: {:?}", ck.violations);
+        assert!(ck.violations.iter().all(|v| v.rule == Rule::DvmSyncComplete), "bad {bad}: DVM-5 alone: {:?}", ck.violations);
+    }
+    // no Sync at all
+    let mut t = Tb::new();
+    t.ev(Ev::Ac { mgr: 0, addr: 0, snoop: 0b1110 });
+    assert!(said(&t.ck, Rule::DvmSyncComplete, "DVM Complete on AC for no DVM Sync"), "{:?}", t.ck.violations);
+    // with recipients the old rule stands: the Complete to the initiator needs the recipients' Completes
+    let ck = dvm_flow(5);
+    assert!(said(&ck, Rule::DvmSyncComplete, "DVM Complete to the initiator with Completes"), "{:?}", ck.violations);
+}
+
+/// Two Syncs in flight (E C12.2: a component counts the Completes it owes and the Completes name no Sync): S_A of manager 2 (recipients 0, 1) and S_B of manager 1
+/// (recipients 0, 2) reach manager 0 in the order S_A, S_B and the others as listed. The Completes of a manager are the Completes of its Syncs in the order they reached
+/// it: manager 0's first Complete is S_A's, so S_B (initiator 1) is complete only after manager 0's second. `bad`: 0 the legal order, 1 the Complete of S_B's initiator
+/// goes out after manager 0's first Complete only (the pre-fix interconnect: the Complete was attributed to the Sync answered first).
+fn overlapping_syncs(bad: u8) -> Checker {
+    let mut c = AceCfg::new(vec![Class::Ace, Class::Ace, Class::Ace], 16, 64);
+    c.barriers = true;
+    let mut t = Tb::with(c);
+    let (sa, sb) = (SYNC | 0x40, SYNC | 0x80);
+    t.req(dvm_req(2, Kind::DvmMessage, sa, 25, 0b0010));
+    t.req(dvm_req(1, Kind::DvmMessage, sb, 10, 0b0010));
+    for (m, a) in [(0usize, sa), (0, sb), (2, sb), (1, sa)] {
+        t.ev(Ev::Ac { mgr: m, addr: a, snoop: 0b1111 });
+        t.ev(Ev::Cr { mgr: m, resp: 0 });
+    }
+    for (m, id) in [(2usize, 25u32), (1, 10)] {
+        t.ev(Ev::R { mgr: m, id, last: true, resp: 0 });
+        t.ev(Ev::Rack { mgr: m });
+    }
+    let complete = |t: &mut Tb, m: usize, id: u32| {
+        t.req(dvm_req(m, Kind::DvmComplete, 0, id, 0b0010));
+        t.ev(Ev::R { mgr: m, id, last: true, resp: 0 });
+        t.ev(Ev::Rack { mgr: m });
+    };
+    let to_initiator = |t: &mut Tb, m: usize| {
+        t.ev(Ev::Ac { mgr: m, addr: 0, snoop: 0b1110 });
+        t.ev(Ev::Cr { mgr: m, resp: 0 });
+    };
+    complete(&mut t, 1, 31); // S_A at manager 1 (the only Sync that reached it)
+    complete(&mut t, 2, 32); // S_B at manager 2
+    complete(&mut t, 0, 33); // the first Sync that reached manager 0: S_A
+    to_initiator(&mut t, 2); // S_A: managers 0 and 1 have completed it
+    if bad == 0 {
+        complete(&mut t, 0, 34); // S_B at manager 0
+    }
+    to_initiator(&mut t, 1); // S_B
+    if bad == 1 {
+        complete(&mut t, 0, 34);
+    }
+    t.done()
+}
+
+#[test]
+fn overlapping_syncs_are_completed_in_the_order_they_reached_each_manager() {
+    let ck = overlapping_syncs(0);
+    assert!(ck.violations.is_empty(), "{:?}", ck.violations);
+    let ck = overlapping_syncs(1);
+    assert!(said(&ck, Rule::DvmSyncComplete, "DVM Complete to the initiator with Completes 0b100 of recipients 0b101"), "{:?}", ck.violations);
+    assert_eq!(ck.violations.iter().filter(|v| v.rule == Rule::DvmSyncComplete).count(), 1, "{:?}", ck.violations);
+    assert!(ck.violations.iter().all(|v| v.rule == Rule::DvmSyncComplete), "DVM-5 alone: {:?}", ck.violations);
+}
+
 #[test]
 fn site_dvm_complete_without_a_sync_before_its_ac_and_incomplete() {
     // no Sync at all

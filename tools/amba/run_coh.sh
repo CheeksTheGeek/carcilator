@@ -111,6 +111,7 @@ CONFIGS=(
   "chi_dvm_rtl_rnf;PASS;$CHI_NEED_DVM;twin:chi_rnf_rtl;+CHI_DVM=30"
   "bug_chi_dvm_req;FAIL:VIOLATION CHI DVM-1;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=22"
   "bug_chi_dvm_payload;FAIL:VIOLATION CHI DVM-2;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=23"
+  "bug_chi_dvm_oldpack;FAIL:VIOLATION CHI DVM-2;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=28"
   "bug_chi_dvm_resp;FAIL:VIOLATION CHI DVM-3;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=24"
   "bug_chi_dvm_sync;FAIL:VIOLATION CHI DVM-4;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=25"
   "bug_chi_dvm_comp;FAIL:VIOLATION CHI DVM-5;;twin:chi_rni_rtl;+CHI_DVM=40 +AMBA_FAULT=26"

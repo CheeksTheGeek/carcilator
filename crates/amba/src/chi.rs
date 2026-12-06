@@ -166,6 +166,7 @@ pub mod op {
     pub const PCRD_RETURN: u8 = 0x05;
     pub const READ_UNIQUE: u8 = 0x07;
     pub const CLEAN_SHARED: u8 = 0x08;
+    pub const CLEAN_SHARED_PERSIST: u8 = 0x27;
     pub const CLEAN_INVALID: u8 = 0x09;
     pub const MAKE_INVALID: u8 = 0x0A;
     pub const CLEAN_UNIQUE: u8 = 0x0B;
@@ -282,6 +283,29 @@ pub fn atomic_geom(opc: u8, addr: u64, size: u8) -> (usize, usize, (usize, usize
     let n_in = if opc == 0x39 { (n_out / 2).max(1) } else { n_out };
     let (wo, wi) = ((addr as usize & 63) & !(n_out - 1), (addr as usize & 63) & !(n_in - 1));
     (n_in, n_out, (wi / 32, wi % 32), (wo / 32, wo % 32))
+}
+
+/// The two SnpDVMOp parts of a DVMOp (E.b 8.2.2 Table 8-8): `req_addr` is `REQ.Addr` and `data` is `Data[63:0]` of the DVMOp's write data. Each part is
+/// `(addr, fwd_nid, vmid_ext)`: `addr` holds `Snp.Addr[x]` at bit `x + 3` (the flit's `addr` is a byte address, `Snp.Addr[0]` is bit 3), `fwd_nid` the Range (part 1,
+/// bit 0) or Num[4:0] (part 2) that Table 8-9 puts in `FwdNID`, `vmid_ext` the `VMIDExt` (VMID[15:8] in part 1, zero in part 2; the same packet bits as
+/// `FwdTxnID`, E.b 13.10.43). Only the bits of the Snoop `Addr` field (`addr_bits` of the request address, less 3) are carried: higher fields of the table are dropped.
+pub fn snp_dvm_parts(req_addr: u64, data: u64, addr_bits: u32) -> [(u64, u16, u8); 2] {
+    let r = |hi: u32, lo: u32| (req_addr >> lo) & ((1u64 << (hi - lo + 1)) - 1);
+    let d = |hi: u32, lo: u32| (data >> lo) & ((1u64 << (hi - lo + 1)) - 1);
+    // fields common to both parts, taken from Req.Addr: Addr[10:4] -> Snp.Addr[7:1] (valid bits, Security, EL), Addr[40:11] -> Snp.Addr[37:8] (type, VMID[7:0], ASID, Staged, Leaf)
+    let common_p1 = (r(10, 4) << 1) | (r(40, 11) << 8);
+    // part 1: Snp.Addr[0] = 0; VA[46], VA[47], VA[48], VA[50], VA[52] = Data[44], [45], [46], [48], [50] in Snp.Addr[38..=42]
+    let p1 = common_p1 | (d(44, 44) << 38) | (d(45, 45) << 39) | (d(46, 46) << 40) | (d(48, 48) << 41) | (d(50, 50) << 42);
+    // part 2: Snp.Addr[0] = 1; Data[10:4] -> [7:1]; Data[40:11] -> [37:8]; Data[41..=43] -> [38..=40]; PA[50:48] = Data[48:46] -> [45:43]; PA[51] = Data[49] -> [46];
+    // Snp.Addr[41] / [42] are VA[49] / VA[51] (Data[47] / Data[49]) of a virtual-address operation and PA[46] / PA[47] (Data[44] / Data[45]) of a Physical Instruction
+    // Cache Invalidate (DVMOp type 0b010, Tables 8-8 and 8-26)
+    let pici = r(13, 11) == 2;
+    let (b41, b42) = if pici { (d(44, 44), d(45, 45)) } else { (d(47, 47), d(49, 49)) };
+    let p2 = 1 | (d(10, 4) << 1) | (d(40, 11) << 8) | (d(43, 41) << 38) | (b41 << 41) | (b42 << 42) | (d(48, 46) << 43) | (d(49, 49) << 46);
+    let keep = |s: u64| (s << 3) & ((1u64 << addr_bits) - 1);
+    let range = r(41, 41) as u16;
+    let num = (d(3, 0) | (r(42, 42) << 4)) as u16;
+    [(keep(p1), range, d(63, 56) as u8), (keep(p2), num, 0)]
 }
 
 /// Name of a REQ opcode (coverage reports).
@@ -1099,6 +1123,10 @@ impl Checker {
         if ty > crate::lim("chi_dvm_type_max", 4) {
             bad.push(format!("DVMOp type {ty} is reserved"));
         }
+        // Table 8-7 / 8-8: Addr[41] is Range (zero in a non-TLBI) and Addr[42] Num[4], inapplicable and zero in every DVMOp that is not a TLBI (E.b 8.2.2)
+        if ty != 0 && f.addr >> 41 & 3 != 0 {
+            bad.push("Range / Num[4] set in a non-TLBI DVMOp".to_string());
+        }
         if f.exp_ack || f.excl || f.mem_attr != 0 {
             bad.push("ExpCompAck / Excl / MemAttr not zero".to_string());
         }
@@ -1260,9 +1288,9 @@ impl Checker {
             bad.push(format!("CompData with Resp {:#b}, the atomic's data is not cached (I)", f.resp & 7));
         }
         let (n_in, _, (beat, lane), _) = atomic_geom(o, tx.flit.addr, tx.flit.size);
-        let want = ((1u64 << n_in) - 1) << lane;
-        if f.be != want || usize::from(f.data_id) != 2 * beat {
-            bad.push(format!("DataID {} BE {:#x}, expected DataID {} BE {want:#x} for the {n_in}-byte value", f.data_id, f.be, 2 * beat));
+        let (want, id_ok) = self.atomic_packet_be(f.data_id, beat * 32 + lane, n_in);
+        if f.be != want || !id_ok {
+            bad.push(format!("DataID {} BE {:#x}, expected BE {want:#x} (a packet holding the {n_in}-byte value) for the {}-byte channel", f.data_id, f.be, self.cfg.data_bytes));
         }
         if tx.comp {
             bad.push("second CompData".to_string());
@@ -1368,19 +1396,35 @@ impl Checker {
         }
     }
 
+    /// The byte enables a packet of `DataID` id must carry for the byte window `[lo, lo + n)` of the line, and whether the packet is a legal one of this channel that
+    /// holds a byte of the window (E.b 2.10.4 Table 2-15: a packet starts at byte `16 * DataID` and is `data_bytes` wide; 2.10.5: the window is all valid data).
+    fn atomic_packet_be(&self, id: u8, lo: usize, n: usize) -> (u64, bool) {
+        let (db, start) = (self.cfg.data_bytes, usize::from(id) * 16);
+        let be = (0..db.min(64)).fold(0u64, |m, k| if (lo..lo + n).contains(&(start + k)) { m | 1 << k } else { m });
+        (be, id < 4 && usize::from(id) % (db / 16).max(1) == 0 && be != 0)
+    }
+
     /// Track one data beat; returns `Some(complete)` or `None` on a beat error.
     fn data_beat(&mut self, link: usize, mask: &mut u8, resp: &mut Option<u8>, f: &Flit, size: u8, addr: Option<u64>) -> Option<bool> {
         let bytes = 1usize << size.min(6);
-        let nbeats = (bytes / self.cfg.data_bytes).max(1);
-        let id_ok = match nbeats {
-            // a transfer of one packet: DataID is Addr[5:4] of the packet's lowest byte (E.b 2.10.4, Table 2-15)
-            1 => match addr {
-                Some(a) => usize::from(f.data_id) == ((a as usize >> 4) & 3) & !(self.cfg.data_bytes / 16 - 1),
-                None => f.data_id == 0 || f.data_id == 2,
-            },
-            _ => f.data_id & 1 == 0 && usize::from(f.data_id >> 1) < nbeats,
-        };
-        let bit = 1u8 << (f.data_id >> 1).min(7);
+        let db = self.cfg.data_bytes;
+        let nbeats = (bytes / db).max(1);
+        // DataID is Addr[5:4] of the packet's lowest byte (E.b 2.10.4, Table 2-15): a packet of `db` bytes spans `step` 16-byte chunks, so the legal DataIDs of
+        // a channel are the multiples of `step` below 4 (128 bit: 0..=3, 256 bit: 0 and 2, 512 bit: 0)
+        let step = (db / 16).max(1);
+        let id = usize::from(f.data_id);
+        let id_ok = id < 4
+            && id % step == 0
+            && match addr {
+                // the packets of the transfer lie in its container: the Size-aligned (at least one packet wide) part of the line that holds Addr
+                Some(a) => {
+                    let span = bytes.max(db);
+                    let lo = ((a as usize & 63) & !(span - 1)) >> 4;
+                    (lo..lo + span / 16).contains(&id)
+                }
+                None => true,
+            };
+        let bit = 1u8 << (id / step).min(7);
         if !id_ok || *mask & bit != 0 {
             self.viol(Rule::DataBeats, Some(link), format!("data beat DataID {} (mask {:#b})", f.data_id, *mask));
             return None;
@@ -1515,14 +1559,20 @@ impl Checker {
             if f.be != 0xFF || f.data_id != 0 {
                 self.viol(Rule::DvmReq, Some(link), format!("{name}: payload DataID {} BE {:#x}, expected DataID 0 BE 0xff", f.data_id, f.be));
             }
-            tx.dvm_payload = Some(f.data[0]);
+            // Table 8-2 / 8-8: Data[55:51] is unused and "unused bits must be zero"; Num[3:0] (Data[3:0], no address bit shares them) is inapplicable and zero in
+            // every DVMOp that is not a TLBI (E.b 8.2.2, Level Hint in TLBI Operations; Scale, TTL and TG share Data[9:4] with address bits and are not checked)
+            let (tlbi, d) = ((tx.flit.addr >> 11) & 7 == 0, f.data[0]);
+            if d >> 51 & 0x1F != 0 || (!tlbi && d & 0xF != 0) {
+                self.viol(Rule::DvmReq, Some(link), format!("{name}: payload {d:#x} has unused bits (Data[55:51]) or Num[3:0] of a non-TLBI DVMOp set"));
+            }
+            tx.dvm_payload = Some(d);
         }
         // ATM-3: the byte enables of an atomic's data are exactly its outbound window (all valid data, E.b 2.10.5, 4.2.5)
         if tx.class == RClass::Atomic {
             let (_, n_out, _, (beat, lane)) = atomic_geom(o, tx.flit.addr, tx.flit.size);
-            let want = ((1u64 << n_out) - 1) << lane;
-            if f.be != want || usize::from(f.data_id) != 2 * beat {
-                self.viol(Rule::AtomicData, Some(link), format!("{name}: DataID {} BE {:#x}, expected DataID {} BE {want:#x} for the {n_out}-byte window", f.data_id, f.be, 2 * beat));
+            let (want, id_ok) = self.atomic_packet_be(f.data_id, beat * 32 + lane, n_out);
+            if f.be != want || !id_ok {
+                self.viol(Rule::AtomicData, Some(link), format!("{name}: DataID {} BE {:#x}, expected BE {want:#x} (a packet holding the {n_out}-byte window) for the {}-byte channel", f.data_id, f.be, self.cfg.data_bytes));
             }
         }
         let beat_mask = if self.cfg.data_bytes >= 64 { u64::MAX } else { (1u64 << self.cfg.data_bytes) - 1 };
@@ -1540,7 +1590,7 @@ impl Checker {
         // E.b 2.10.3: byte enables outside the data window of Addr and Size (the Size-aligned container of Addr) must be deasserted
         if f.opcode != COPY_BACK_WR_DATA && tx.flit.size < 6 && tx.class != RClass::Dvm {
             let (sz, db) = (1u64 << tx.flit.size, self.cfg.data_bytes as u64);
-            let (lo, beat) = (tx.flit.addr & !(sz - 1), (tx.flit.addr & !63) + u64::from(f.data_id >> 1) * db);
+            let (lo, beat) = (tx.flit.addr & !(sz - 1), (tx.flit.addr & !63) + u64::from(f.data_id) * 16);
             let bad = (0..db.min(64)).any(|k| f.be >> k & 1 != 0 && !(lo..lo + sz).contains(&(beat + k)));
             if bad {
                 self.viol(Rule::ByteEnables, Some(link), format!("{name}: byte enables {:#x} outside the window of Addr {:#x} Size {}", f.be, tx.flit.addr, tx.flit.size));
@@ -1591,7 +1641,7 @@ impl Checker {
     // ----- snoops ---------------------------------------------------------------------------------------------------------------
 
     /// One part of a SnpDVMOp (E.b 8.1.1, 8.1.3, Table 8-8): both parts carry the same TxnID, Addr[0] (flit bit 3) tells them apart, the payload of both is the
-    /// request's (part 1: its Addr, part 2: its data), RetToSrc / DoNotGoToSD are zero (DVM-2).
+    /// request's packed as Table 8-8 gives ([`snp_dvm_parts`]), RetToSrc / DoNotGoToSD are zero (DVM-2).
     fn on_dvm_snoop(&mut self, link: usize, f: Flit) {
         let part = ((f.addr >> 3) & 1) as u8;
         let mut bad = Vec::new();
@@ -1606,21 +1656,25 @@ impl Checker {
             bad.push(format!("part {} sent twice", part + 1));
         }
         s.dvm_mask |= 1 << part;
-        // the request this part belongs to
+        // the request this part belongs to: the part is exactly what E.b Tables 8-8 / 8-9 make of that request's address and data (Addr, FwdNID = Range / Num, VMIDExt)
+        let is_part = |t: &Tx| {
+            t.class == RClass::Dvm
+                && t.dvm_payload.is_some_and(|p| {
+                    let (a, n, v) = snp_dvm_parts(t.flit.addr, p, crate::chi_pin::ADDR_BITS)[usize::from(part)];
+                    (f.addr, f.fwd_nid, f.fwd_txn) == (a, n, u16::from(v))
+                })
+        };
         if s.dvm_key.is_none() {
-            let hit = self.active.iter().find(|(k, t)| {
-                t.class == RClass::Dvm && k.0 != link && t.dvm_payload.is_some() && if part == 0 { t.flit.addr & !0xF == f.addr & !0xF } else { (t.dvm_payload.unwrap() >> 4) == (f.addr >> 4) & 0x0FFF_FFFF_FFFF }
-            });
+            let hit = self.active.iter().find(|(k, t)| k.0 != link && is_part(t));
             s.dvm_key = hit.map(|(k, _)| *k);
             match s.dvm_key {
                 Some(k) => self.dvm_snoops.entry(k).or_default().push((link, f.txn, false)),
                 None => bad.push("its payload matches no DVMOp whose data the Miscellaneous Node holds".to_string()),
             }
-        } else if let Some(k) = s.dvm_key {
-            let ok = self.active.get(&k).is_some_and(|t| if part == 0 { t.flit.addr & !0xF == f.addr & !0xF } else { t.dvm_payload.is_some_and(|p| (p >> 4) == (f.addr >> 4) & 0x0FFF_FFFF_FFFF) });
-            if !ok {
-                bad.push(format!("part {} does not carry the payload of its DVMOp", part + 1));
-            }
+        } else if let Some(k) = s.dvm_key
+            && !self.active.get(&k).is_some_and(is_part)
+        {
+            bad.push(format!("part {} does not carry the payload of its DVMOp", part + 1));
         }
         if !bad.is_empty() {
             self.viol(Rule::DvmSnoop, Some(link), format!("SnpDVMOp part {}: {}", part + 1, bad.join("; ")));

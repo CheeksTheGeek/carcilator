@@ -5,6 +5,8 @@
 
 #![allow(clippy::type_complexity)]
 
+mod dvm_ref;
+
 use amba::chi::op::*;
 use amba::chi::*;
 
@@ -243,7 +245,7 @@ const ATOMIC_LOAD_ADD: u8 = 0x30;
 fn dvm_flow(bad: u8) -> Checker {
     let mut t = Tb::up();
     t.ck.set_dvm_links(0b100);
-    let payload: u64 = 0x1234_5678_9AB0;
+    let payload: u64 = 0x1234_5678_9800;
     let mut addr: u64 = 0x4_0000_0000 | (4 << 11) | (0x15 << 4);
     if bad == 1 {
         addr |= 8;
@@ -255,9 +257,11 @@ fn dvm_flow(bad: u8) -> Checker {
     t.put_hn(dvm(0x400, addr));
     t.put_rn(Flit { ch: Ch::Rsp, src: HN, tgt: RN, txn: 0x400, opcode: DBID_RESP, dbid: 0x800, ..Default::default() });
     t.put_hn(Flit { ch: Ch::Dat, src: RN, tgt: HN, txn: 0x800, opcode: NON_COPY_BACK_WR_DATA, data_id: 0, be: 0xFF, data: [payload, 0, 0, 0], ..Default::default() });
-    let p1 = Flit { ch: Ch::Snp, src: HN, txn: 40, opcode: SNP_DVM_OP, addr: addr & !0xF, ..Default::default() };
-    let p2a = (payload & 0xFFFF_FFFF_FFF0) | 8;
-    let p2 = Flit { addr: if bad == 2 { p2a ^ (1 << 20) } else { p2a }, ..p1.clone() };
+    // E.b 8.2.2 Table 8-8: the two parts are what the request address and the payload make of them
+    let want = dvm_ref::parts(addr, payload, 48);
+    let part = |k: usize| Flit { ch: Ch::Snp, src: HN, txn: 40, opcode: SNP_DVM_OP, addr: want[k].0, fwd_nid: want[k].1, fwd_txn: want[k].2.into(), ..Default::default() };
+    let p1 = part(0);
+    let p2 = Flit { addr: if bad == 2 { want[1].0 ^ (1 << 20) } else { want[1].0 }, ..part(1) };
     let resp = Flit { ch: Ch::Rsp, src: RN2, tgt: HN, txn: 40, opcode: SNP_RESP, ..Default::default() };
     t.on_link(2, Dir::BtoA, p1);
     if bad == 3 {

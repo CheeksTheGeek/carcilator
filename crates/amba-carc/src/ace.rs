@@ -230,6 +230,7 @@ fn fault_of(code: i64) -> Option<PinFault> {
         10 => Some(PinFault::DvmBadPayload),
         11 => Some(PinFault::DvmShortRound),
         12 => Some(PinFault::DvmEarlyComplete),
+        13 => Some(PinFault::DvmSyncAttribution),
         _ => None,
     }
 }
@@ -240,7 +241,10 @@ fn fault_code(init: &Init<'_>) -> i64 {
 }
 
 fn seed_of(init: &Init<'_>) -> u64 {
-    init.plusarg("AMBA_SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(param(init, "SEED", 1) as u64)
+    // `+AMBA_SEED=n` moves the seed of every instance by 977 * n and keeps the instances apart: each has its own `SEED` parameter (the generator gives the managers
+    // 11 + 7 i), and one seed for all of them would make the managers issue the same operations at the same time
+    let base = param(init, "SEED", 1) as u64;
+    init.plusarg("AMBA_SEED=").and_then(|v| v.parse::<u64>().ok()).map_or(base, |n| base + 977 * n)
 }
 
 // ---- caching manager
@@ -349,7 +353,7 @@ impl Foreign for AceInterconnect {
     fn new(init: &Init<'_>) -> Self {
         let cl = classes(init);
         let ports = (0..cl.len()).map(|i| Ports::resolve(init, &format!("p{i}_"), Side::Ic)).collect();
-        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop | PinFault::XLost | PinFault::ExclNoSet | PinFault::ExclOkayNoLock | PinFault::DvmBadPayload | PinFault::DvmShortRound | PinFault::DvmEarlyComplete)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
+        let cfg = IcCfg { classes: cl, n_lines: param(init, "N_LINES", 8) as usize, seed: seed_of(init), fault: fault_of(fault_code(init)).filter(|f| matches!(f, PinFault::StaleData | PinFault::MissingSnoop | PinFault::XLost | PinFault::ExclNoSet | PinFault::ExclOkayNoLock | PinFault::DvmBadPayload | PinFault::DvmShortRound | PinFault::DvmEarlyComplete | PinFault::DvmSyncAttribution)), fault_at: param(init, "FAULT_AT", 2000) as u64 };
         AceInterconnect { ports, ic: AceIc::new(cfg, world(init)), aresetn: port_in(init, "aresetn") }
     }
 

@@ -846,21 +846,97 @@ fn a_single_enabled_byte_writes_its_word_and_disabled_words_keep_memory() {
     assert_eq!(got, want);
 }
 
-/// BUG CANDIDATE (reported, not fixed): `WriteNoSnpPtl` (E.b: only the enabled bytes are written) makes the Home write a whole line to the Subordinate
-/// whose unwritten words are zero (`hn_write_done`: the base of every write but `WriteUniquePtl` is `[0; WORDS]`, `chi_sys.rs:1740`), so memory loses
-/// the words that were not enabled. The test pins the current behaviour.
+/// One `WriteNoSnpPtl` (32 bytes, line `line` of the non-snooped region; `upper`: the upper half, addressed at +0x20 with DataID 2, E.b 2.10.4) with the
+/// given byte enables and data words of its beat, then a `ReadNoSnp` of the line: what memory holds afterwards. `fault` arms the injected bug.
+fn ptl_write_then_read(fault: Option<ChiFault>, seed: u64, line: usize, upper: bool, be: u64, data: [u64; 4]) -> (Pins, [u64; 8]) {
+    let mut cfg = ChiSysCfg::new(0, true, 4, seed);
+    cfg.retry_pct = 0;
+    cfg.issue_pct = 0;
+    cfg.fault = fault;
+    let mut p = Pins::with(cfg);
+    p.s.arm_faults();
+    p.grant_rx();
+    let mut r = rq(WRITE_NO_SNP_PTL, 0x520, line);
+    if upper {
+        r.addr += 0x20;
+    }
+    p.send(r);
+    p.run(80);
+    let d = dbid_of(&p, 0x520).expect("DBID");
+    p.send(wdata(d, if upper { 2 } else { 0 }, data, be));
+    p.run(200);
+    p.send(rq(READ_NO_SNP, 0x521, line));
+    p.run(200);
+    let got = comp_data(&p, 0x521).expect("two CompData beats");
+    p.s.ext_check_read(0x521, &got);
+    (p, got)
+}
+
+/// E.b 2.10.3: "a deasserted byte enable indicates that the associated data byte ... must not be updated in memory", and for WriteNoSnpPtl to Normal memory
+/// "any combination of byte enables can be asserted ... including asserting all and asserting none". The Home merges into the line it read first (as for
+/// WriteUniquePtl): the words of the beat that carry no enabled byte keep the memory contents (this was a zero fill: the model bug of the mutation report).
 #[test]
-fn write_no_snp_ptl_zero_fills_the_words_it_does_not_enable_current_behaviour_of_a_model_bug() {
-    let mut p = Pins::new(0, 4, 53, 0);
+fn write_no_snp_ptl_changes_only_the_bytes_it_enables() {
+    let mem = mem_line(4);
+    // one enabled word (bytes 8..15), the rest of the line keeps memory
+    let (p, got) = ptl_write_then_read(None, 53, 4, false, 0x0000_FF00, [9, 0x77, 11, 12]);
+    let mut want = mem;
+    want[1] = 0x77;
+    assert_eq!(got, want);
+    assert!(p.s.errors.is_empty() && p.s.ck.violations.is_empty(), "{:?} {:?}", p.s.errors, p.s.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    // byte granularity: the low four bytes of word 0 only, the four above keep memory
+    let (_, got) = ptl_write_then_read(None, 53, 4, false, 0x0000_000F, [0xAAAA_BBBB_CCCC_DDDD, 0, 0, 0]);
+    let mut want = mem;
+    want[0] = (mem[0] & 0xFFFF_FFFF_0000_0000) | 0xCCCC_DDDD;
+    assert_eq!(got, want, "bytes without an enable are not written, whatever the word holds");
+    // a single byte in the middle of the last word of the beat
+    let (_, got) = ptl_write_then_read(None, 53, 4, false, 1 << 27, [0, 0, 0, u64::MAX]);
+    let mut want = mem;
+    want[3] = (mem[3] & !(0xFF << 24)) | (0xFF << 24);
+    assert_eq!(got, want);
+    // the upper half (DataID 2) merges into words 4..8 only
+    let (_, got) = ptl_write_then_read(None, 53, 4, true, 0x0000_0F00, [0, 0x55, 0, 0]);
+    let mut want = mem;
+    want[5] = (mem[5] & !0xFFFF_FFFF) | 0x55;
+    assert_eq!(got, want, "the upper-half beat touches words 4..7 only: BE bits 8..11 are the low four bytes of word 5");
+    // limit: no byte enabled (E.b 2.10.3 permits it): memory is unchanged, nothing is zeroed
+    let (p, got) = ptl_write_then_read(None, 53, 4, false, 0, [1, 2, 3, 4]);
+    assert_eq!(got, mem);
+    assert!(p.s.errors.is_empty() && p.s.ck.violations.is_empty());
+    // limit: every byte of the 32-byte beat enabled: the four words are replaced, the other half of the line is not
+    let (_, got) = ptl_write_then_read(None, 53, 4, false, FULLBE, [1, 2, 3, 4]);
+    let mut want = mem;
+    want[..4].copy_from_slice(&[1, 2, 3, 4]);
+    assert_eq!(got, want);
+    // negative: another line of the memory is not touched by any of them
+    let mut cfg = ChiSysCfg::new(0, true, 4, 53);
+    cfg.retry_pct = 0;
+    let mut p = Pins::with(cfg);
     p.grant_rx();
     p.send(rq(WRITE_NO_SNP_PTL, 0x520, 4));
     p.run(80);
     let d = dbid_of(&p, 0x520).expect("DBID");
     p.send(wdata(d, 0, [9, 0x77, 11, 12], 0x0000_FF00));
     p.run(200);
-    p.send(rq(READ_NO_SNP, 0x521, 4));
+    p.send(rq(READ_NO_SNP, 0x522, 5));
     p.run(200);
-    assert_eq!(comp_data(&p, 0x521), Some([0, 0x77, 0, 0, 0, 0, 0, 0]), "word 1 written; memory holds zero (not {:#x}...) in the others", mem_word(4, 0));
+    assert_eq!(comp_data(&p, 0x522), Some(mem_line(5)));
+}
+
+/// Fault isolation: the old behaviour (`ChiFault::PtlZeroFill`) leaves the words the write did not enable at zero. It is caught by the data scoreboard (the Home's
+/// check of the merged line against the golden line, and the read of the line, which returns data that differs from the golden snapshot) and by no protocol rule:
+/// the pins carry only legal flits.
+#[test]
+fn the_old_ptl_zero_fill_is_caught_by_the_data_scoreboard_alone() {
+    let (good, got_good) = ptl_write_then_read(None, 53, 4, false, 0x0000_FF00, [9, 0x77, 11, 12]);
+    let (bad, got_bad) = ptl_write_then_read(Some(ChiFault::PtlZeroFill), 53, 4, false, 0x0000_FF00, [9, 0x77, 11, 12]);
+    assert!(good.s.errors.is_empty() && good.s.ck.violations.is_empty());
+    assert!(bad.s.fault_consumed() || got_bad != got_good, "the fault must have been applied");
+    assert_eq!(got_bad, [0, 0x77, 0, 0, 0, 0, 0, 0]);
+    assert!(bad.s.errors.iter().any(|e| e.contains("received stale data")), "{:?}", bad.s.errors);
+    assert!(bad.s.errors.iter().any(|e| e.contains("partial write 0x1c of line 4 leaves")), "the Home's own check of the merged line: {:?}", bad.s.errors);
+    assert!(good.s.errors.is_empty());
+    assert!(bad.s.ck.violations.is_empty(), "no protocol rule fires for a wrong memory image: {:?}", bad.s.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
 }
 
 /// Addresses past the modelled memory (n_lines + 2 lines) are rejected by the Home model: it indexes its tables with the line number.
@@ -991,7 +1067,8 @@ fn every_applied_fault_is_detected_over_many_seeds() {
                 ChiFault::IllegalState => s.ck.fired(Rule::ReqEndState),
                 ChiFault::CreditLeak => s.ck.fired(Rule::CreditLeak),
                 ChiFault::MissingCompAck => s.ck.fired(Rule::CompAckMissing),
-                ChiFault::MissingSnoop => unreachable!(),
+                // the random RN-I never issues a WriteNoSnpPtl: this fault is driven from the pins (`the_old_ptl_zero_fill_is_caught_by_the_data_scoreboard_alone`)
+                ChiFault::MissingSnoop | ChiFault::PtlZeroFill => unreachable!(),
             };
             assert!(ok, "seed {seed}: {f:?} went unnoticed: errors {:?}, violations {:?}", s.errors.iter().take(2).collect::<Vec<_>>(), s.ck.violations.iter().take(2).map(|v| v.to_string()).collect::<Vec<_>>());
         }
@@ -1361,4 +1438,39 @@ fn two_data_beats_naming_the_same_half_do_not_complete_a_full_line_write() {
     assert!(p.s.quiet(), "{}", p.s.dump());
     assert_eq!(read_back(&mut p, 0x551, 1), [5, 6, 7, 8, 9, 10, 11, 12], "the later beat of the lower half replaced the earlier one");
     assert!(p.s.errors.is_empty(), "{:?}", p.s.errors);
+}
+
+/// E.b 2.3.6 / 2.11 / 9.4.5: a PrefetchTgt that reaches the Home is discarded (no response, no Retry, no tracker); the Home has `TRACKERS` = 8 of them, so nine in
+/// a row followed by a read prove that none is held. (The model allocated a tracker for the opcode and never freed it.)
+#[test]
+fn a_prefetch_target_at_the_home_is_discarded_without_holding_a_tracker() {
+    let mut p = Pins::new(0, 4, 54, 0);
+    p.grant_rx();
+    for t in 0..9u16 {
+        p.send(rq(PREFETCH_TGT, 0x600 + t, 1));
+        p.run(30);
+    }
+    assert_eq!((p.count(Ch::Rsp), p.count(Ch::Dat), p.count(Ch::Snp)), (0, 0, 0), "no response of any kind");
+    assert!(p.s.quiet(), "no tracker is held");
+    p.send(rq(READ_ONCE, 0x610, 1));
+    p.run(200);
+    assert!(comp_data(&p, 0x610).is_some(), "the read after nine prefetches is served");
+    assert!(p.s.errors.is_empty() && p.s.ck.violations.is_empty(), "{:?}", p.s.errors);
+    assert!(p.s.quiet());
+}
+
+/// E.b 2.3.5: CleanSharedPersist (0x27) is a Dataless request completed by `Comp` from the Home (as CleanShared is); the tracker ends with the Comp.
+#[test]
+fn clean_shared_persist_is_completed_with_comp_by_the_home() {
+    for opc in [CLEAN_SHARED, CLEAN_SHARED_PERSIST] {
+        let mut p = Pins::new(0, 4, 55, 0);
+        p.grant_rx();
+        p.send(rq(opc, 0x620, 1));
+        p.run(120);
+        let comps: Vec<&Flit> = p.of(Ch::Rsp, COMP).into_iter().filter(|f| f.txn == 0x620).collect();
+        assert_eq!(comps.len(), 1, "opcode {opc:#x}: exactly one Comp");
+        assert_eq!(comps[0].resp & 7, 0, "Resp I: the Requester keeps no copy");
+        assert!(p.s.quiet(), "opcode {opc:#x}: the tracker is free");
+        assert!(p.s.errors.is_empty() && p.s.ck.violations.is_empty(), "{:?} {:?}", p.s.errors, p.s.ck.violations.iter().map(|v| v.to_string()).collect::<Vec<_>>());
+    }
 }

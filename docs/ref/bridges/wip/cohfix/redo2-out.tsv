@@ -1,0 +1,20 @@
+crates/amba/src/chi_nodes.rs:140:lit:26->27@36	crates/amba/src/chi_nodes.rs	140	lit	pub const DVM_COMP_EARLY: u32 = 26;	KILLED	the_fault_codes_are_the_numbers_of_the_plusarg
+crates/amba/src/chi_nodes.rs:142:lit:27->28@35	crates/amba/src/chi_nodes.rs	142	lit	pub const PTL_ZERO_FILL: u32 = 27;	KILLED	the_fault_codes_are_the_numbers_of_the_plusarg
+crates/amba/src/chi_nodes.rs:142:lit:27->26@35	crates/amba/src/chi_nodes.rs	142	lit	pub const PTL_ZERO_FILL: u32 = 27;	KILLED	the_fault_codes_are_the_numbers_of_the_plusarg
+crates/amba/src/chi_nodes.rs:144:lit:28->29@34	crates/amba/src/chi_nodes.rs	144	lit	pub const DVM_OLD_PACK: u32 = 28;	KILLED	the_fault_codes_are_the_numbers_of_the_plusarg
+crates/amba/src/chi_nodes.rs:144:lit:28->27@34	crates/amba/src/chi_nodes.rs	144	lit	pub const DVM_OLD_PACK: u32 = 28;	KILLED	the_fault_codes_are_the_numbers_of_the_plusarg
+crates/amba/src/chi_nodes.rs:146:lit:29->30@35	crates/amba/src/chi_nodes.rs	146	lit	pub const PREFETCH_LEAK: u32 = 29;	KILLED	the_fault_codes_are_the_numbers_of_the_plusarg
+crates/amba/src/chi_nodes.rs:216:lit:0->1@21	crates/amba/src/chi_nodes.rs	216	lit	hn_live: 0,	KILLED	the_run_controller_reports_a_tracker_that_is_still_held_when_the_link_went_quiet
+crates/amba/src/chi_nodes.rs:1770:lit:0x28->39@12	crates/amba/src/chi_nodes.rs	1770	lit	0x28..=0x39 => !t.far && have.is_none(),	KILLED	clean_shared_persist_is_answered_with_comp_after_snooping_the_holder
+crates/amba/src/chi_nodes.rs:2189:lit:0xF->16@34	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:146:lit:29->28@35	crates/amba/src/chi_nodes.rs	146	lit	pub const PREFETCH_LEAK: u32 = 29;	KILLED	the_fault_codes_are_the_numbers_of_the_plusarg
+crates/amba/src/chi_nodes.rs:2189:lit:0->1@39	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:lit:0->1@42	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:lit:0xF->14@34	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	SURVIVED	
+crates/amba/src/chi_nodes.rs:2189:lit:0xFFFF_FFFF_FFF0->281474976710641@58	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:lit:0xFFFF_FFFF_FFF0->281474976710639@58	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:lit:0->1@81	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:lit:0->1@84	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:lit:8->9@78	crates/amba/src/chi_nodes.rs	2189	lit	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:arith:&->|@55	crates/amba/src/chi_nodes.rs	2189	arith	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once
+crates/amba/src/chi_nodes.rs:2189:arith:&->|@30	crates/amba/src/chi_nodes.rs	2189	arith	parts = [(addr & !0xF, 0, 0), ((payload & 0xFFFF_FFFF_FFF0) | 8, 0, 0)];	KILLED	the_old_dvm_packing_fault_sends_exactly_the_pre_fix_parts_once

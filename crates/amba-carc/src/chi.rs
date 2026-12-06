@@ -59,7 +59,10 @@ fn fault_code(init: &Init<'_>) -> u32 {
 }
 
 fn seed_of(init: &Init<'_>) -> u64 {
-    init.plusarg("AMBA_SEED=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(param(init, "SEED", 1) as u64)
+    // `+AMBA_SEED=n` moves the seed of every instance by 977 * n and keeps the instances apart: each has its own `SEED` parameter (the generator gives the managers
+    // 11 + 7 i), and one seed for all of them would make the managers issue the same operations at the same time
+    let base = param(init, "SEED", 1) as u64;
+    init.plusarg("AMBA_SEED=").and_then(|v| v.parse::<u64>().ok()).map_or(base, |n| base + 977 * n)
 }
 
 /// A single-bit input; an unknown bit reads 0 (the monitor reports it).

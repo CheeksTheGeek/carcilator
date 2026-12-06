@@ -123,7 +123,7 @@ module ufs_ref_dev (
   wire [7:0]  w_lun  = r0[23:16];
   wire [7:0]  w_b4   = r1[7:0];
   wire [7:0]  w_b7   = r1[31:24];
-  wire [7:0]  q_func = r1[23:16];
+  wire [7:0]  q_func = r1[15:8];
   wire [7:0]  q_op   = r3[7:0];
   wire [7:0]  q_idn  = r3[15:8];
   wire [7:0]  q_idx  = r3[23:16];
@@ -570,7 +570,7 @@ module ufs_ref_dev (
           end
           6'h16: begin                                                             // QUERY REQUEST -> QUERY RESPONSE
             txh[0] <= {w_tag, 8'h00, 8'h00, 8'h36};
-            txh[1] <= {qc_code, q_func, 16'h0000};
+            txh[1] <= {8'h00, qc_code, q_func, 8'h00};
             txh[2] <= {qc_n[7:0], qc_n[15:8], 8'h00, 8'h00};
             txh[3] <= r3;
             txh[4] <= (q_op == 8'h01 && qc_code == 8'h00) ? {qc_n[7:0], qc_n[15:8], 16'h0000} : 32'd0;
@@ -595,12 +595,12 @@ module ufs_ref_dev (
             job((q_op == 8'h01 && qc_code == 8'h00) ? 3'd1 : 3'd0, (q_op == 8'h01 && qc_code == 8'h00) ? ((qc_n + 16'd3) >> 2) : 16'd0, 32'd0, S_IDLE, 16'd100);
           end
           6'h04: begin                                                             // TASK MANAGEMENT REQUEST -> TASK MANAGEMENT RESPONSE (10.7.6)
-            tm_func = r1[23:16]; tm_lun = r3[31:24]; tm_tag = r4[31:24];
-            if (!(r1[23:16] == 8'h01 || r1[23:16] == 8'h02 || r1[23:16] == 8'h04 || r1[23:16] == 8'h08 || r1[23:16] == 8'h80 || r1[23:16] == 8'h81)) tm_service = 8'h05;
+            tm_func = r1[15:8]; tm_lun = r3[31:24]; tm_tag = r4[31:24];
+            if (!(r1[15:8] == 8'h01 || r1[15:8] == 8'h02 || r1[15:8] == 8'h04 || r1[15:8] == 8'h08 || r1[15:8] == 8'h80 || r1[15:8] == 8'h81)) tm_service = 8'h05;
             else if (!(r3[31:24] == 8'h00 || r3[31:24] == 8'h01 || r3[31:24] == 8'h81 || r3[31:24] == 8'hd0 || r3[31:24] == 8'hb0 || r3[31:24] == 8'hc4)) tm_service = 8'h09;
             else tm_service = 8'h00;
-            if (r3[31:24] == 8'h01 && r1[23:16] == 8'h08 && tm_service == 8'h00) ua[1] <= 1'b1;      // LOGICAL UNIT RESET: unit attention on that unit only
-            if (r3[31:24] == 8'h00 && r1[23:16] == 8'h08 && tm_service == 8'h00) ua[0] <= 1'b1;
+            if (r3[31:24] == 8'h01 && r1[15:8] == 8'h08 && tm_service == 8'h00) ua[1] <= 1'b1;      // LOGICAL UNIT RESET: unit attention on that unit only
+            if (r3[31:24] == 8'h00 && r1[15:8] == 8'h08 && tm_service == 8'h00) ua[0] <= 1'b1;
             txh[0] <= {w_tag, w_lun, 8'h00, 8'h24};
             txh[1] <= {8'h00, 8'h00, w_b7[7:4], 4'h0, w_b4[7:4], 4'h0};
             txh[2] <= 32'd0; txh[3] <= {tm_service, 24'd0}; txh[4] <= 32'd0; txh[5] <= 32'd0; txh[6] <= 32'd0; txh[7] <= 32'd0;
@@ -800,20 +800,20 @@ module ufs_ref_dev (
           end
         end else if (w_type == 6'h04) begin
           // a task management function while the write waits for its data (the task is the open write)
-          tm_func = r1[23:16];
-          if (!(r1[23:16] == 8'h01 || r1[23:16] == 8'h02 || r1[23:16] == 8'h04 || r1[23:16] == 8'h08 || r1[23:16] == 8'h80 || r1[23:16] == 8'h81)) tm_service = 8'h05;
+          tm_func = r1[15:8];
+          if (!(r1[15:8] == 8'h01 || r1[15:8] == 8'h02 || r1[15:8] == 8'h04 || r1[15:8] == 8'h08 || r1[15:8] == 8'h80 || r1[15:8] == 8'h81)) tm_service = 8'h05;
           else if (!(r3[31:24] == 8'h00 || r3[31:24] == 8'h01 || r3[31:24] == 8'h81 || r3[31:24] == 8'hd0 || r3[31:24] == 8'hb0 || r3[31:24] == 8'hc4)) tm_service = 8'h09;
-          else if (r1[23:16] == 8'h80) tm_service = (r3[31:24] == c_lun && r4[31:24] == c_tag) ? 8'h08 : 8'h00;
-          else if (r1[23:16] == 8'h81) tm_service = (r3[31:24] == c_lun) ? 8'h08 : 8'h00;
+          else if (r1[15:8] == 8'h80) tm_service = (r3[31:24] == c_lun && r4[31:24] == c_tag) ? 8'h08 : 8'h00;
+          else if (r1[15:8] == 8'h81) tm_service = (r3[31:24] == c_lun) ? 8'h08 : 8'h00;
           else tm_service = 8'h00;
           txh[0] <= {w_tag, w_lun, 8'h00, 8'h24};
           txh[1] <= {8'h00, 8'h00, w_b7[7:4], 4'h0, w_b4[7:4], 4'h0};
           txh[2] <= 32'd0; txh[3] <= {tm_service, 24'd0}; txh[4] <= 32'd0; txh[5] <= 32'd0; txh[6] <= 32'd0; txh[7] <= 32'd0;
           // the abort functions end the write: no more READY TO TRANSFER and no RESPONSE for it (10.7.7)
-          if ((r1[23:16] == 8'h01 && r3[31:24] == c_lun && r4[31:24] == c_tag) || ((r1[23:16] == 8'h02 || r1[23:16] == 8'h04 || r1[23:16] == 8'h08) && r3[31:24] == c_lun)) begin
+          if ((r1[15:8] == 8'h01 && r3[31:24] == c_lun && r4[31:24] == c_tag) || ((r1[15:8] == 8'h02 || r1[15:8] == 8'h04 || r1[15:8] == 8'h08) && r3[31:24] == c_lun)) begin
             wr_open <= 1'b0; job(3'd0, 16'd0, 32'd0, S_IDLE, 16'd20);
-            if (r1[23:16] == 8'h08 && r3[31:24] == 8'h01) ua[1] <= 1'b1;
-            if (r1[23:16] == 8'h08 && r3[31:24] == 8'h00) ua[0] <= 1'b1;
+            if (r1[15:8] == 8'h08 && r3[31:24] == 8'h01) ua[1] <= 1'b1;
+            if (r1[15:8] == 8'h08 && r3[31:24] == 8'h00) ua[0] <= 1'b1;
           end else job(3'd0, 16'd0, 32'd0, S_WDATA, 16'd20);
         end
       end

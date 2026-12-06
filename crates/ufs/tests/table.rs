@@ -24,7 +24,7 @@ fn upiu_code_tables() {
         assert!(tc::ALL.contains(&c), "{c:02x}");
     }
     assert_eq!([tmf::ABORT_TASK, tmf::ABORT_TASK_SET, tmf::CLEAR_TASK_SET, tmf::LU_RESET, tmf::QUERY_TASK, tmf::QUERY_TASK_SET], [0x01, 0x02, 0x04, 0x08, 0x80, 0x81], "Table 10.28");
-    assert_eq!([tmf::SR_COMPLETE, tmf::SR_FAILED, tmf::SR_SUCCEEDED, tmf::SR_INCORRECT_LUN], [0x00, 0x05, 0x08, 0x09], "Table 10.32");
+    assert_eq!([tmf::SR_COMPLETE, tmf::SR_NOT_SUPPORTED, tmf::SR_FAILED, tmf::SR_SUCCEEDED, tmf::SR_INCORRECT_LUN], [0x00, 0x04, 0x05, 0x08, 0x09], "Table 10.32");
     assert_eq!([qf::READ, qf::WRITE], [0x01, 0x81], "Table 10.34 Query Function");
     assert_eq!([qop::NOP, qop::READ_DESC, qop::WRITE_DESC, qop::READ_ATTR, qop::WRITE_ATTR, qop::READ_FLAG, qop::SET_FLAG, qop::CLEAR_FLAG, qop::TOGGLE_FLAG], [0, 1, 2, 3, 4, 5, 6, 7, 8], "Table 10.34 opcodes");
     assert_eq!(

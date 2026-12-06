@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! Byte positions of the UPIU header fields, taken from the tables and not from the model's own encoder (the golden byte images of
+//! `tests/golden/table.txt` were once generated from an encoder that put the Query Function and the Task Management Function in byte 6): JESD220 Table 10.3
+//! (byte 5 = EXT_IID / Query Function / Task Management Function, byte 6 = Response, byte 7 = EXT_IID / Status), Table 10.27 (TASK MANAGEMENT REQUEST),
+//! Table 10.30 (TASK MANAGEMENT RESPONSE), Table 10.33 (QUERY REQUEST), Table 10.46 (QUERY RESPONSE), Table 10.61 / 10.62 (NOP), Tables 10.23 / 10.25
+//! (DATA IN / READY TO TRANSFER: Device Information reserved, HintControl in byte 20).
+use ufs::chk::{ChkCfg, LinkChk};
+use ufs::desc::Rev;
+use ufs::rules::Rule;
+use ufs::upiu::{qf, qop, qr, tmf, Upiu};
+
+#[test]
+fn query_function_is_byte_5_and_the_query_response_code_byte_6() {
+    // Table 10.33: byte 4 Reserved, byte 5 Query Function, byte 6 Reserved, byte 7 Reserved
+    let q = Upiu::query_req(9, qf::WRITE, qop::SET_FLAG, 0x04, 0, 0).to_bytes();
+    assert_eq!(&q[0..8], &[0x16, 0, 0, 9, 0, 0x81, 0, 0], "Table 10.33 / Table 10.34 (81h = STANDARD WRITE REQUEST)");
+    assert_eq!(&q[12..16], &[0x06, 0x04, 0, 0], "Table 10.42: OPCODE, FLAG IDN, INDEX, SELECTOR in bytes 12 - 15");
+    // Table 10.46: byte 4 Reserved, byte 5 Query Function (echo), byte 6 Query Response, byte 7 Reserved
+    let req = Upiu::query_req(9, qf::READ, qop::READ_FLAG, 0x04, 0, 0);
+    let r = Upiu::query_resp(&req, qr::INVALID_INDEX).to_bytes();
+    assert_eq!(&r[0..8], &[0x36, 0, 0, 9, 0, 0x01, 0xfc, 0], "Table 10.46 / Table 10.47 (FCh = Invalid INDEX)");
+}
+
+#[test]
+fn task_management_function_is_byte_5_and_the_response_byte_6() {
+    // Table 10.27: byte 4 IID / Reserved, byte 5 Task Management Function, byte 6 Reserved, byte 7 EXT_IID / Reserved; Input Parameters 1 - 3 in bytes 12 - 23
+    let t = Upiu::tm_req(3, 1, tmf::QUERY_TASK, 1, 0x23, 0).to_bytes();
+    assert_eq!(&t[0..8], &[0x04, 0, 1, 3, 0, 0x80, 0, 0], "Table 10.27 / Table 10.28 (80h = Query Task)");
+    assert_eq!(&t[12..24], &[0, 0, 0, 1, 0, 0, 0, 0x23, 0, 0, 0, 0], "Table 10.29: LSB of Input Parameter 1 = LUN, of Input Parameter 2 = Task Tag");
+    // Table 10.30: byte 6 Response (00h), Output Parameter 1 LSB (byte 15) = Task Management Service Response (Table 10.31)
+    let req = Upiu::tm_req(3, 1, tmf::LU_RESET, 1, 0, 0);
+    let r = Upiu::tm_resp(&req, tmf::SR_SUCCEEDED).to_bytes();
+    assert_eq!(&r[0..8], &[0x24, 0, 1, 3, 0, 0, 0, 0], "Table 10.30");
+    assert_eq!(r[15], 0x08, "Table 10.31 / Table 10.32: Function Succeeded");
+}
+
+fn flagged(rev: Rev, to_dev: bool, u: &Upiu) -> bool {
+    let mut c = LinkChk::new(ChkCfg { rev, ..ChkCfg::default() });
+    c.upiu(1_000_000, to_dev, &u.to_bytes());
+    c.rules().contains(&Rule::ReservedZero)
+}
+
+#[test]
+fn reserved_fields_of_nop_data_in_and_ready_to_transfer() {
+    let v40 = Rev::V40;
+    // Tables 10.61 / 10.62: the LUN, byte 4, byte 5 and byte 7 are Reserved in both NOPs, the NOP IN carries Response 00h in byte 6 and Device Information 00h
+    for (code, to_dev) in [(0x00u8, true), (0x20, false)] {
+        assert!(!flagged(v40, to_dev, &Upiu::new(code, 0, 5)), "clean NOP {code:02x}");
+        for (field, name) in [(0usize, "LUN"), (1, "byte 4"), (2, "byte 5"), (3, "byte 7"), (4, "Device Information")] {
+            let mut u = Upiu::new(code, 0, 5);
+            match field {
+                0 => u.lun = 1,
+                1 => u.b4 = 0x10,
+                2 => u.b5 = 0x10,
+                3 => u.b7 = 0x10,
+                _ => u.dev_info = 1,
+            }
+            assert!(flagged(v40, to_dev, &u), "NOP {code:02x}: {name}");
+        }
+    }
+    // Tables 10.23 / 10.25: byte 9 (Device Information) is Reserved; byte 20 holds HintControl in bit 0 and is Reserved in bits 7:1 (10.7.4.1 i)
+    for code in [0x22u8, 0x31] {
+        let mut u = Upiu::new(code, 0, 5);
+        assert!(!flagged(v40, false, &u), "clean {code:02x}");
+        u.dev_info = 1;
+        assert!(flagged(v40, false, &u), "{code:02x}: byte 9");
+        for bit in 0..8 {
+            let mut u = Upiu::new(code, 0, 5);
+            u.tsf[8] = 1 << bit;
+            assert_eq!(flagged(v40, false, &u), bit != 0, "{code:02x}: byte 20 bit {bit} in UFS 4.0");
+            assert_eq!(flagged(Rev::V31, false, &u), true, "{code:02x}: byte 20 bit {bit} in UFS 3.1 (bytes 20 - 31 Reserved)");
+        }
+        let mut u = Upiu::new(code, 0, 5);
+        u.tsf[11] = 1;
+        assert!(!flagged(v40, false, &u), "{code:02x}: HintTaskTag byte 23 in 4.0");
+        assert!(flagged(Rev::V31, false, &u), "{code:02x}: byte 23 in 3.1");
+    }
+    // Table 10.32: TASK MANAGEMENT RESPONSE byte 9 is Reserved
+    let mut u = Upiu::new(0x24, 0, 5);
+    u.dev_info = 1;
+    assert!(flagged(v40, false, &u));
+}
+
+#[test]
+fn an_undefined_task_management_function_is_answered_not_supported_or_failed() {
+    // Table 10.32 lists Function Not Supported (04h) and Function Failed (05h); Table 10.28 defines no function 03h
+    let mut results = Vec::new();
+    for svc in [0x00u8, 0x04, 0x05, 0x08, 0x09] {
+        let mut c = LinkChk::new(ChkCfg::default());
+        let req = Upiu::tm_req(7, 0, 0x03, 0, 0, 0);
+        c.upiu(1_000_000, true, &req.to_bytes());
+        c.upiu(2_000_000, false, &Upiu::tm_resp(&req, svc).to_bytes());
+        results.push((svc, c.rules().contains(&Rule::TmService)));
+    }
+    assert_eq!(results, [(0x00, true), (0x04, false), (0x05, false), (0x08, true), (0x09, true)]);
+}

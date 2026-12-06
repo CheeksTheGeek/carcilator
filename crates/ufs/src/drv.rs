@@ -588,8 +588,8 @@ impl<E: HostEnv> Drv<E> {
                 u.ehs_len = 1;
                 u.ehs = vec![0; 32];
             }
-            DrvFault::BadQueryFunc => u.b6 = 0x02,
-            DrvFault::QueryOpMismatch if u.q_op() == qop::SET_FLAG && u.q_func() == qf::WRITE => u.b6 = qf::READ,
+            DrvFault::BadQueryFunc => u.b5 = 0x02,
+            DrvFault::QueryOpMismatch if u.q_op() == qop::SET_FLAG && u.q_func() == qf::WRITE => u.b5 = qf::READ,
             _ => {}
         }
         if self.fault == DrvFault::ConcurrentQuery && u.q_op() == qop::READ_ATTR {

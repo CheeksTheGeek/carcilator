@@ -614,11 +614,11 @@ impl Device {
                 _ => self.q_write_desc(idn, idx, sel, u),
             }
         };
-        r.b7 = code;
+        r.b6 = code;
         match self.fault {
             DevFault::QueryEcho => r.tsf[1] ^= 1,
-            DevFault::QueryCode => r.b7 = 0x10,
-            DevFault::QueryFails if opc == qop::READ_FLAG && idn == 0x04 => r.b7 = qr::GENERAL_FAILURE,
+            DevFault::QueryCode => r.b6 = 0x10,
+            DevFault::QueryFails if opc == qop::READ_FLAG && idn == 0x04 => r.b6 = qr::GENERAL_FAILURE,
             _ => {}
         }
         if code == qr::SUCCESS && opc == qop::READ_FLAG {

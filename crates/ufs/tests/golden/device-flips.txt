@@ -3,66 +3,66 @@ INQUIRY lun 00 alloc 0 [ua consumed] upiu 1 to host: 006000000ff0810800010000000
 INQUIRY lun 00 alloc 0 [ua pending] upiu 0 to device: 00670000080000f000000000ffffffff00ffff0000ffffffffffffffffffffff
 INQUIRY lun 00 alloc 0 [ua pending] upiu 1 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 00 alloc 5 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun 00 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 00 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 00 alloc 5 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 00 alloc 5 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun 00 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 00 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 00 alloc 5 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 00 alloc 36 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun 00 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 00 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 00 alloc 36 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 00 alloc 36 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun 00 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 00 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 00 alloc 36 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 00 alloc 255 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun 00 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 00 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 00 alloc 255 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 00 alloc 255 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun 00 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 00 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 00 alloc 255 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 TEST UNIT READY lun 00 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun 00 [ua consumed] upiu 1 to host: 0000000000000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun 00 [ua pending] upiu 0 to device: 00670000000000f000000000fffffffff7ffffffffffffffffffffffffffffff
 TEST UNIT READY lun 00 [ua pending] upiu 1 to host: 006000000ff08100000100000000000000000000000000000000000000000000000000fff0ffffffffffffffffffffffffffffff
 REQUEST SENSE lun 00 alloc 18 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 00 alloc 18 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun 00 alloc 18 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun 00 alloc 18 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun 00 alloc 18 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 00 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun 00 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun 00 alloc 18 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun 00 alloc 8 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 00 alloc 8 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun 00 alloc 8 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun 00 alloc 8 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun 00 alloc 8 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 00 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun 00 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun 00 alloc 8 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 0 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 00 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun 00 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 0 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 0 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 00 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun 00 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 0 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 1 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 00 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 00 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 1 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 1 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 00 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 00 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 1 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 00 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 00 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 00 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 00 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 3 alloc 256 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 3 alloc 256 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 3 alloc 256 [ua pending] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 3 alloc 256 [ua pending] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 12 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun 00 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun 00 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 12 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 12 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun 00 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun 00 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun 00 select 2 alloc 12 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 READ CAPACITY (10) lun 00 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 READ CAPACITY (10) lun 00 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -134,66 +134,66 @@ INQUIRY lun 01 alloc 0 [ua consumed] upiu 1 to host: 006000000ff0810800010000000
 INQUIRY lun 01 alloc 0 [ua pending] upiu 0 to device: 00670000080000f000000000ffffffff00ffff0000ffffffffffffffffffffff
 INQUIRY lun 01 alloc 0 [ua pending] upiu 1 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 01 alloc 5 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun 01 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 01 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 01 alloc 5 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 01 alloc 5 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun 01 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 01 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 01 alloc 5 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 01 alloc 36 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun 01 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 01 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 01 alloc 36 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 01 alloc 36 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun 01 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 01 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 01 alloc 36 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 01 alloc 255 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun 01 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 01 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 01 alloc 255 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 01 alloc 255 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun 01 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 01 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 01 alloc 255 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 TEST UNIT READY lun 01 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun 01 [ua consumed] upiu 1 to host: 0000000000000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun 01 [ua pending] upiu 0 to device: 00670000000000f000000000fffffffff7ffffffffffffffffffffffffffffff
 TEST UNIT READY lun 01 [ua pending] upiu 1 to host: 006000000ff08100000100000000000000000000000000000000000000000000000000fff0ffffffffffffffffffffffffffffff
 REQUEST SENSE lun 01 alloc 18 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 01 alloc 18 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun 01 alloc 18 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun 01 alloc 18 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun 01 alloc 18 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 01 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun 01 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun 01 alloc 18 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun 01 alloc 8 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 01 alloc 8 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun 01 alloc 8 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun 01 alloc 8 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun 01 alloc 8 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 01 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun 01 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun 01 alloc 8 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 0 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 01 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun 01 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 0 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 0 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 01 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun 01 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 0 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 1 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 01 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 01 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 1 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 1 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 01 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 01 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 1 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 01 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 01 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 01 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 01 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 3 alloc 256 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 3 alloc 256 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 3 alloc 256 [ua pending] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 3 alloc 256 [ua pending] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 12 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun 01 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun 01 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 12 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 12 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun 01 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun 01 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun 01 select 2 alloc 12 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 READ CAPACITY (10) lun 01 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 READ CAPACITY (10) lun 01 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -265,22 +265,22 @@ INQUIRY lun 81 alloc 0 [ua consumed] upiu 1 to host: 006000000ff0810800010000000
 INQUIRY lun 81 alloc 0 [ua pending] upiu 0 to device: 00670000080000f000000000ffffffff00ffff0000ffffffffffffffffffffff
 INQUIRY lun 81 alloc 0 [ua pending] upiu 1 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 81 alloc 5 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun 81 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 81 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 81 alloc 5 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 81 alloc 5 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun 81 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 81 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 81 alloc 5 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 81 alloc 36 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun 81 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 81 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 81 alloc 36 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 81 alloc 36 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun 81 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 81 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 81 alloc 36 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 81 alloc 255 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun 81 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 81 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 81 alloc 255 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun 81 alloc 255 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun 81 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun 81 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun 81 alloc 255 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 TEST UNIT READY lun 81 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun 81 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -290,41 +290,41 @@ REQUEST SENSE lun 81 alloc 18 [ua consumed] upiu 0 to device: 000000000800000000
 REQUEST SENSE lun 81 alloc 18 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun 81 alloc 18 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun 81 alloc 18 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 81 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun 81 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun 81 alloc 18 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun 81 alloc 8 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun 81 alloc 8 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun 81 alloc 8 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun 81 alloc 8 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun 81 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun 81 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun 81 alloc 8 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 0 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 81 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun 81 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 0 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 0 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 81 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun 81 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 0 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 1 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 81 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 81 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 1 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 1 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 81 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 81 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 1 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 81 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 81 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun 81 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun 81 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 3 alloc 256 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 3 alloc 256 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 3 alloc 256 [ua pending] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 3 alloc 256 [ua pending] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 12 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun 81 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun 81 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 12 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 12 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun 81 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun 81 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun 81 select 2 alloc 12 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 READ CAPACITY (10) lun 81 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 READ CAPACITY (10) lun 81 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -391,22 +391,22 @@ INQUIRY lun d0 alloc 0 [ua consumed] upiu 1 to host: 006000000ff0810800010000000
 INQUIRY lun d0 alloc 0 [ua pending] upiu 0 to device: 00670000080000f000000000ffffffff00ffff0000ffffffffffffffffffffff
 INQUIRY lun d0 alloc 0 [ua pending] upiu 1 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun d0 alloc 5 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun d0 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun d0 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun d0 alloc 5 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun d0 alloc 5 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun d0 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun d0 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun d0 alloc 5 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun d0 alloc 36 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun d0 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun d0 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun d0 alloc 36 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun d0 alloc 36 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun d0 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun d0 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun d0 alloc 36 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun d0 alloc 255 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun d0 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun d0 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun d0 alloc 255 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun d0 alloc 255 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun d0 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun d0 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun d0 alloc 255 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 TEST UNIT READY lun d0 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun d0 [ua consumed] upiu 1 to host: 0000000000000000000000000000000000000000000000000000000000000000
@@ -416,41 +416,41 @@ REQUEST SENSE lun d0 alloc 18 [ua consumed] upiu 0 to device: 000000000800000000
 REQUEST SENSE lun d0 alloc 18 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun d0 alloc 18 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun d0 alloc 18 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun d0 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun d0 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun d0 alloc 18 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun d0 alloc 8 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun d0 alloc 8 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun d0 alloc 8 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun d0 alloc 8 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun d0 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun d0 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun d0 alloc 8 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 0 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun d0 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun d0 select 0 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 0 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 0 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun d0 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000000000000000000000000000
+REPORT LUNS lun d0 select 0 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 0 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 1 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun d0 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun d0 select 1 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 1 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 1 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun d0 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun d0 select 1 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 1 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 256 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun d0 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun d0 select 2 alloc 256 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 256 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 256 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00fffffffffffeffffffffffffff
-REPORT LUNS lun d0 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
+REPORT LUNS lun d0 select 2 alloc 256 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 256 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 3 alloc 256 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 3 alloc 256 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 3 alloc 256 [ua pending] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 3 alloc 256 [ua pending] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 12 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun d0 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun d0 select 2 alloc 12 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 12 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 12 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ff00ffffff00000000ffffffffffff
-REPORT LUNS lun d0 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff000000000000000000000000
+REPORT LUNS lun d0 select 2 alloc 12 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff000000000000000000000000
 REPORT LUNS lun d0 select 2 alloc 12 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 READ CAPACITY (10) lun d0 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 READ CAPACITY (10) lun d0 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -517,22 +517,22 @@ INQUIRY lun b0 alloc 0 [ua consumed] upiu 1 to host: 006000000ff0810800010000000
 INQUIRY lun b0 alloc 0 [ua pending] upiu 0 to device: 00670000080000f000000000ffffffff00ffff0000ffffffffffffffffffffff
 INQUIRY lun b0 alloc 0 [ua pending] upiu 1 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun b0 alloc 5 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun b0 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun b0 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun b0 alloc 5 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun b0 alloc 5 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun b0 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun b0 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun b0 alloc 5 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun b0 alloc 36 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun b0 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun b0 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun b0 alloc 36 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun b0 alloc 36 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun b0 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun b0 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun b0 alloc 36 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun b0 alloc 255 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun b0 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun b0 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun b0 alloc 255 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun b0 alloc 255 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun b0 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun b0 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun b0 alloc 255 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 TEST UNIT READY lun b0 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun b0 [ua consumed] upiu 1 to host: 0000000000000000000000000000000000000000000000000000000000000000
@@ -542,13 +542,13 @@ REQUEST SENSE lun b0 alloc 18 [ua consumed] upiu 0 to device: 000000000800000000
 REQUEST SENSE lun b0 alloc 18 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun b0 alloc 18 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun b0 alloc 18 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun b0 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun b0 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun b0 alloc 18 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun b0 alloc 8 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun b0 alloc 8 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun b0 alloc 8 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun b0 alloc 8 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun b0 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun b0 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun b0 alloc 8 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun b0 select 0 alloc 256 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun b0 select 0 alloc 256 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
@@ -635,22 +635,22 @@ INQUIRY lun c4 alloc 0 [ua consumed] upiu 1 to host: 006000000ff0810800010000000
 INQUIRY lun c4 alloc 0 [ua pending] upiu 0 to device: 00670000080000f000000000ffffffff00ffff0000ffffffffffffffffffffff
 INQUIRY lun c4 alloc 0 [ua pending] upiu 1 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun c4 alloc 5 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun c4 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun c4 alloc 5 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun c4 alloc 5 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun c4 alloc 5 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffff0000ffffffffffffffffffffff
-INQUIRY lun c4 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun c4 alloc 5 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffffffffffffffffffff
 INQUIRY lun c4 alloc 5 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun c4 alloc 36 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun c4 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun c4 alloc 36 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun c4 alloc 36 [ua consumed] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun c4 alloc 36 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffdbffffffffffffffffffffff
-INQUIRY lun c4 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun c4 alloc 36 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun c4 alloc 36 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun c4 alloc 255 [ua consumed] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun c4 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun c4 alloc 255 [ua consumed] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun c4 alloc 255 [ua consumed] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 INQUIRY lun c4 alloc 255 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-INQUIRY lun c4 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000ffffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
+INQUIRY lun c4 alloc 255 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001ffffffffffffffffffffff00ff00f000fffffdffffffffffffffffffffffffffffffffffffffffffffffff
 INQUIRY lun c4 alloc 255 [ua pending] upiu 2 to host: 000000000ff08108000100000000000000000000000000000000000000000000
 TEST UNIT READY lun c4 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 TEST UNIT READY lun c4 [ua consumed] upiu 1 to host: 0000000000000000000000000000000000000000000000000000000000000000
@@ -660,13 +660,13 @@ REQUEST SENSE lun c4 alloc 18 [ua consumed] upiu 0 to device: 000000000800000000
 REQUEST SENSE lun c4 alloc 18 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun c4 alloc 18 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun c4 alloc 18 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun c4 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
+REQUEST SENSE lun c4 alloc 18 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffffffffffffffffffffffffffff
 REQUEST SENSE lun c4 alloc 18 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REQUEST SENSE lun c4 alloc 8 [ua consumed] upiu 0 to device: 0000000008000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun c4 alloc 8 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun c4 alloc 8 [ua consumed] upiu 2 to host: 0000000000000000000000000000000000000000000000000000000000000000
 REQUEST SENSE lun c4 alloc 8 [ua pending] upiu 0 to device: 00070000080000f0000000000000000000ffffffffffffffffffffffffffffff
-REQUEST SENSE lun c4 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000ff00000000000000000000fffffffffffffffffffffffffffff0ffffffffff
+REQUEST SENSE lun c4 alloc 8 [ua pending] upiu 1 to host: 0008000000f0000000000000000000000000000001fffffffffffffffffffffffffff0ffffffffff
 REQUEST SENSE lun c4 alloc 8 [ua pending] upiu 2 to host: 006000000ff08108000100000000000000000000000000000000000000000000
 REPORT LUNS lun c4 select 0 alloc 256 [ua consumed] upiu 0 to device: 0000000000000000000000000000000000000000000000000000000000000000
 REPORT LUNS lun c4 select 0 alloc 256 [ua consumed] upiu 1 to host: 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000

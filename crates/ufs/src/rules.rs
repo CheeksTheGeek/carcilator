@@ -83,7 +83,7 @@ rule_enum! {
         // ---- M: task management -------------------------------------------------------------------------------------------------------
         TmFunction => ("UFS-M1", "UFS 10.7.6.1 d; Table 10.28; 10.7.10", "the Task Management Function is one of 01h, 02h, 04h, 08h, 80h, 81h; the device answers any value with a TASK MANAGEMENT RESPONSE UPIU"),
         TmParams => ("UFS-M2", "UFS 10.7.6.1 e; Table 10.29", "Input Parameter 1 holds the LUN and equals the LUN field, Input Parameter 3 holds the IID and equals the IID field"),
-        TmService => ("UFS-M3", "UFS 10.7.6.1 d; Table 10.28; Table 10.32", "QUERY TASK and QUERY TASK SET answer Function Succeeded when the task (task set) is present and Function Complete when not; a task management function on an unknown LUN answers Incorrect Logical Unit Number"),
+        TmService => ("UFS-M3", "UFS 10.7.6.1 d; Table 10.28; Table 10.32", "QUERY TASK and QUERY TASK SET answer Function Succeeded when the task (task set) is present and Function Complete when not; a task management function on an unknown LUN answers Incorrect Logical Unit Number; a function Table 10.28 does not define answers Function Not Supported (04h) or Function Failed (05h)"),
         TmAbortWrite => ("UFS-M4", "UFS 10.7.7; 10.9.8.1", "after ABORT TASK completes the aborted write sends no more READY TO TRANSFER UPIUs and no RESPONSE UPIU"),
         // ---- R: RPMB (Normal RPMB, region 0) ------------------------------------------------------------------------------------------
         RpmbMac => ("UFS-R1", "UFS 12.4.3.2; 12.4.4.2", "the MAC of an RPMB response is HMAC SHA-256 with the authentication key over bytes 228 - 511 of every frame of the message"),

@@ -381,16 +381,16 @@ impl LinkChk {
     fn reserved_ok(u: &Upiu, from_target: bool) -> bool {
         let tsf_zero = |from: usize| u.tsf[from..].iter().all(|&b| b == 0);
         match (u.code(), from_target) {
-            (tc::NOP_OUT, false) => u.flags == 0 && u.b4 == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(0),
-            (tc::NOP_IN, true) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && tsf_zero(0),
+            (tc::NOP_OUT, false) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(0),
+            (tc::NOP_IN, true) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(0),
             (tc::COMMAND, false) => u.flags & 0x98 == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0,
             (tc::RESPONSE, true) => u.flags & 0x8f == 0 && u.b5 & 0x0f == 0 && tsf_zero(4),
             (tc::DATA_OUT, false) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && tsf_zero(8),
-            (tc::DATA_IN, true) | (tc::RTT, true) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b6 == 0 && u.b7 == 0,
-            (tc::TM_REQ, false) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && tsf_zero(12),
-            (tc::TM_RESP, true) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && tsf_zero(8),
-            (tc::QUERY_REQ, false) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(12),
-            (tc::QUERY_RESP, true) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b5 == 0 && tsf_zero(12),
+            (tc::DATA_IN, true) | (tc::RTT, true) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && u.tsf[8] & 0xfe == 0,
+            (tc::TM_REQ, false) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && tsf_zero(12),
+            (tc::TM_RESP, true) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(8),
+            (tc::QUERY_REQ, false) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(12),
+            (tc::QUERY_RESP, true) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b7 == 0 && tsf_zero(12),
             _ => true,
         }
     }
@@ -429,7 +429,7 @@ impl LinkChk {
         if i64::from(u.ehs_len) > ehs_max || (u.ehs_len > 0 && !matches!(u.code(), tc::COMMAND | tc::RESPONSE)) {
             if to_dev { self.host_flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) } else { self.rep.flag(t, Rule::EhsRules, format!("Total EHS Length {}", u.ehs_len)) }
         }
-        if !Self::reserved_ok(&u, !to_dev) || (self.cfg.rev == Rev::V31 && ((to_dev && u.code() == tc::COMMAND && u.b7 != 0) || (!to_dev && u.code() == tc::RESPONSE && u.b5 & 0xf0 != 0))) {
+        if !Self::reserved_ok(&u, !to_dev) || (self.cfg.rev == Rev::V31 && ((to_dev && u.code() == tc::COMMAND && u.b7 != 0) || (!to_dev && u.code() == tc::RESPONSE && u.b5 & 0xf0 != 0) || (!to_dev && matches!(u.code(), tc::DATA_IN | tc::RTT) && u.tsf[8..].iter().any(|&b| b != 0)))) {
             if to_dev { self.host_flag(t, Rule::ReservedZero, "reserved field set".into()) } else { self.rep.flag(t, Rule::ReservedZero, "reserved field set".into()) }
         }
         if to_dev { self.host_upiu(t, u) } else { self.dev_upiu(t, u) }
@@ -1104,7 +1104,8 @@ impl LinkChk {
         let lun = (r.u.tm_p(0) & 0xff) as u8;
         let tag = (r.u.tm_p(1) & 0xff) as u8;
         let ok = if !tmf::ALL.contains(&f) {
-            svc == tmf::SR_FAILED
+            // Table 10.28 defines no other function; Table 10.32 offers Not Supported (04h) and Failed (05h) and the text pins neither
+            svc == tmf::SR_FAILED || svc == tmf::SR_NOT_SUPPORTED
         } else if !self.lun_known(lun) {
             svc == tmf::SR_INCORRECT_LUN
         } else {

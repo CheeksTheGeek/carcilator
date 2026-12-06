@@ -18,7 +18,7 @@ mkdir -p "$OUT"
 S=crates/hdmi/src
 # the line number where the unit tests of a file start (token mutants of test code mean nothing)
 nontest_end() { local n; n=$(grep -n '^#\[cfg(test)\]' "$S/$1.rs" | head -1 | cut -d: -f1); if [ -n "$n" ]; then echo $((n - 1)); else wc -l < "$S/$1.rs"; fi; }
-STAGE1='link20=link20_neg,link20_limits;scdc=scdc_model,link20_limits,link20_neg;descr=link20_neg,loopback,link20_limits;scramble=link20_neg,loopback;ycc420=ycc420,link20_limits;hf_vsdb=edid_ddc,link20_limits;frl=frl_neg,frl_scdc;ext=ext_neg;earc=earc_neg,dmac_neg'
+STAGE1='link20=link20_neg,link20_limits;scdc=scdc_model,scdc_mut,link20_limits,link20_neg;descr=hdmi20_mut2,link20_neg,loopback,link20_limits;scramble=hdmi20_mut2,link20_neg,loopback;ycc420=hdmi20_mut2,ycc420,link20_limits;hf_vsdb=hdmi20_mut2,edid_ddc,link20_limits;frl=frl_neg,frl_scdc;ext=ext_neg;earc=earc_neg,dmac_neg'
 run() {  # name files... -- regions...
   local name=$1; shift
   local files=() regions=()

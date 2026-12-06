@@ -886,3 +886,19 @@ fn tri_byte_streams_of_other_pixel_encodings_cross_the_frl_layer_bit_exactly() {
         assert!(n + 200 >= tb.len(), "the frame arrives (hact {hact}): {} of {}", sink.tb.len(), tb.len());
     }
 }
+
+#[test]
+fn a_super_block_with_no_marker_on_any_lane_is_marker_spacing_alone() {
+    // 6.5.1.1 / 6.5.2: a Super Block starts with an SSB / SR character on every lane. All lanes without one is the "no marker" branch of the spacing rule (the existing negative of
+    // MarkerSpacing is the other branch: a marker in the middle of a Super Block); one lane without is MarkerLanes, not this rule.
+    for l in [Lanes::L3, Lanes::L4] {
+        let mut d = D::new(l);
+        d.sb(&pad(vec![]));
+        d.sb_lanes(&pad(vec![]), |ls| {
+            for lane in ls.iter_mut() {
+                lane[0] = Sym::Data(0);
+            }
+        });
+        assert_eq!(d.rules(), vec![Rule::MarkerSpacing.id()], "{l:?}");
+    }
+}

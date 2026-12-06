@@ -30,10 +30,31 @@ pub const PMRMSCU: u64 = 0xe18;
 /// register-bus address space the foreign module sees (defined here: the AXI Bridge maps BAR 2 at PCIEBAR2AXIBAR_2 = 0x10_0000).
 pub const CMB_OFST: u64 = 0x8_0000;
 pub const BAR2_BASE: u64 = 0x10_0000;
+/// The offset BAR 2 starts at in the register-bus address space for a PMR of `pmr_bytes`: `BAR2_BASE`, or the size of the PMR when that is
+/// larger (defined here: the bridge needs PCIEBAR2AXIBAR_2 aligned to the size of BAR 2, PG194; the register bus is 24 bits wide, so a PMR
+/// of at most 8 MiB ends at 0x100_0000 at the latest).
+pub fn bar2_base(pmr_bytes: u64) -> u64 {
+    BAR2_BASE.max(pmr_bytes)
+}
+/// The smallest and the largest PMR the model offers (defined here): the smallest is the 4 KiB unit PMRMSC.CBA is in (and the smallest BAR
+/// the AXI windows of the bridge allow), the largest keeps BAR 2 inside the 24-bit register bus.
+pub const PMR_MIN_BYTES: u64 = 4 * 1024;
+pub const PMR_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Controller Memory Buffer of the model with CMBSZ flags SQS | CQS | LISTS | RDS | WDS.
 pub const CMB_ALL: u32 = 0x1f;
 /// PRP / SGL Time units: one PMRCAP.PMRTO unit (500 ms in the specification) as clocks (defined here, as CAP.TO).
 pub const PMR_TO_UNIT_CLKS: u64 = 2048;
+/// PMRCAP.PMRTU = 01b counts minutes; one minute is 120 units of 500 ms (Figure 58: the unit is named, the conversion is arithmetic) and
+/// so 120 * 2048 clocks here.
+pub const PMR_MINUTE_UNITS: u64 = 120;
+
+/// The window PMRCAP promises for NRDY to change after PMRCTL.EN is modified, in clocks: PMRTO (bits 23:16) times the unit PMRTU (bits 9:8;
+/// 00b = 500 ms, 01b = minutes; the reserved values count as 500 ms).
+pub fn pmr_window_clks(pmrcap: u32) -> u64 {
+    let to = u64::from(pmrcap >> 16 & 0xff);
+    let unit = if pmrcap >> 8 & 3 == 1 { crate::checker::lim("pmr_minute_units", PMR_MINUTE_UNITS as i64) as u64 } else { 1 };
+    to * unit * PMR_TO_UNIT_CLKS
+}
 pub const DOORBELLS: u64 = 0x1000;
 /// The MSI-X Pending Bit Array and Table inside BAR 0 when the controller keeps them there (defined here; the Transport leaves the
 /// BIR and offset to the implementation, Transport 1.4 Figures 45, 46).

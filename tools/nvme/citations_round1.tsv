@@ -1,0 +1,96 @@
+id	name	round1_source
+NVME-R1	EnBeforeAdminQueue	Base 3.5.1 steps 2, 5; Figure 44 - 46
+NVME-R2	AdminQueueWhileEnabled	Base Figures 44, 45, 46 (AQA, ASQ, ACQ), Figure 41 (EN)
+NVME-R3	AdminQueueSize	Base Figure 44 (ACQS, ASQS)
+NVME-R4	AdminQueueAlign	Base Figures 45, 46
+NVME-R5	MpsRange	Base Figure 36 (MPSMIN, MPSMAX), Figure 41 (MPS)
+NVME-R6	CcWhileEnabled	Base Figure 41 (MPS, CSS, AMS)
+NVME-R7	QueueEntrySize	Base 3.3.1.1 step 2; Figure 41 (IOSQES, IOCQES); 5.2.1, 5.2.2 (Invalid Queue Size)
+NVME-R8	EnableToggle	Base Figure 41 (EN)
+NVME-R9	SubmitBeforeReady	Base Figure 42 (RDY)
+NVME-R10	DoorbellStride	Transport 3.1.2.1, 3.1.2.2 (offsets 1000h + n * (4 << CAP.DSTRD))
+NVME-R11	ShutdownQueues	Base 3.6.1 step 1b, 1c
+NVME-R12	SubmitAfterShutdown	Base 3.6.1 step 1a
+NVME-R13	DoorbellRead	Transport 3.1.2.1, 3.1.2.2
+NVME-V1	RdyWithinTo	Base Figure 36 (TO), 3.5.3
+NVME-V2	RdyClearWithinTo	Base Figure 36 (TO), Figure 42 (RDY)
+NVME-V3	ShutdownWithinTo	Base 3.6.1; Figure 42 (SHST)
+NVME-V4	AdminQueuePersist	Base Figures 44, 45, 46 (not reset by Controller Reset)
+NVME-V5	CapSanity	Base Figure 36 (MQES, MPSMIN, MPSMAX)
+NVME-V6	VersionDefined	Base Figure 38 (Version)
+NVME-R14	PmrAccessReady	Base 2.4 Figure 59 (PMRCTL.EN), Figure 60 (PMRSTS.NRDY)
+NVME-D1	SqTailRange	Transport Figure 5; Base 3.3.1.2
+NVME-D2	SqFull	Base 3.3.1.5 (Full Queue); 3.3.1.2
+NVME-D3	CqHeadRange	Transport Figure 6; Base 3.3.1.2
+NVME-D4	CqHeadPast	Base 3.3.1.2, 3.3.1.4 (Empty Queue)
+NVME-D5	DoorbellNoQueue	Transport 3.1.2.1, 3.1.2.2
+NVME-Q1	CidUnique	Base Figure 91 (CID)
+NVME-Q2	PsdtReserved	Base Figure 91 (PSDT)
+NVME-Q3	SqBeforeCq	Base 3.3.1.1; Figure 479 (CQID); Figure 481 (Completion Queue Invalid)
+NVME-Q4	CqDeleteOrder	Base 3.3.1.1; 5.2.3 (Invalid Queue Deletion)
+NVME-Q5	QueueSize	Base Figures 474, 478 (QSIZE); Figure 36 (MQES)
+NVME-Q6	QueueId	Base Figures 474, 478 (QID); 5.1.25.2.1
+NVME-Q7	QueueAlign	Base Figures 473, 477 (PRP1)
+NVME-Q8	NumQueuesOnce	Base 5.1.25.2.1
+NVME-Q9	QueueContiguous	Base Figure 475, 479 (PC); Figure 36 (CQR)
+NVME-Q10	InterruptVector	Base Figure 475 (IV); Transport 3.5
+NVME-Q11	QueueListEntry	Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List entries)
+NVME-Q12	QueueListLength	Base 2.4 Figures 573, 576 (PC); 4.3.1 (PRP List)
+NVME-Q13	CmbQueueSupport	Base 2.4 Figure 48 (CMBSZ.SQS, CQS); 8.2.1
+NVME-P1	Prp1Dword	Base 4.3.1 (Figure 110)
+NVME-P2	Prp2Offset	Base 4.3.1
+NVME-P3	PrpListAlign	Base 4.3.1
+NVME-P4	PrpListEntry	Base 4.3.1
+NVME-P5	TransferSize	Base Figure 312 (MDTS)
+NVME-P6	SglSegmentLast	Base 4.3.2 (SGL segment)
+NVME-P7	SglLastSegment	Base 4.3.2 (Figure 120)
+NVME-P8	SglSegmentLength	Base 4.3.2 (Figures 119, 120)
+NVME-P9	SglType	Base 4.3.2 (Figures 115, 116; Figure 312 SGLS)
+NVME-P10	SglCoversTransfer	Base 4.3.2
+NVME-P11	SglDwordAligned	Base 4.3.2 (Figure 117); Figure 312 (SGLS 10b)
+NVME-P12	PrpPresent	Base 4.3.1
+NVME-P13	CmbListLocation	Base 2.4 8.2.1 (CMBLOC.CDPCILS); Figure 47
+NVME-C1	CqePhase	Base 4.2.4 (Phase Tag); Figure 98 (P)
+NVME-C2	CqeSqId	Base Figure 97 (SQID)
+NVME-C3	CqeCid	Base Figure 98 (CID)
+NVME-C4	CqeSqHead	Base Figure 97 (SQHD); 3.3.1.2
+NVME-C5	StatusDefined	Base Figures 102, 103, 104; NVM Figures 17, 18, 19
+NVME-C6	CqeReserved	Base Figure 96 (DW1 reserved)
+NVME-A1	NumQueuesMax	Base Figure 443
+NVME-A2	LogPageOffset	Base Figure 199 (LPOL)
+NVME-A3	AerLimit	Base Figure 312 (AERL); 5.1.2
+NVME-A4	FormatLbaf	Base Figure 189 (LBAF); Figure 190 (Invalid Format)
+NVME-A5	IdentifyNsid	Base 5.1.13.1 (Identify, NSID)
+NVME-A6	FeatureSave	Base Figure 428 (Feature Identifier Not Saveable)
+NVME-A7	FeatureId	Base Figure 194 (Feature Identifiers)
+NVME-A8	LogPageId	Base Figure 202 (Log Page Identifiers); Figure 305 (Invalid Log Page)
+NVME-N1	LbaRange	NVM 3.3.4 (Read), 3.3.6 (Write), 3.3.1 (Compare), 3.3.8 (Write Zeroes); Figure 17 (LBA Out of Range)
+NVME-N2	NamespaceId	NVM Figure 21 (NSID note 2); Base Figure 102 (Invalid Namespace or Format)
+NVME-N3	DsmRange	NVM 3.3.3 (Dataset Management, Context Attributes)
+NVME-N4	UnsupportedOpcode	NVM Figure 21; Base Figure 312 (ONCS)
+NVME-I1	IrqUnusedVector	Transport 3.5.1, 3.5.2 (IS register)
+NVME-I2	IrqMasked	Base Figure 39 (INTMS); Transport 3.5.1
+NVME-I3	IrqDisabledQueue	Base Figure 475 (IEN); Transport 3.5.1
+NVME-I4	IrqAggTime	Base 5.1.25.2.2 (TIME); Transport 3.5
+NVME-I5	IntmsInMsix	Base Figures 39, 40 (INTMS, INTMC)
+NVME-I6	MsixMasked	Transport 1.4 3.5 (MSI-X Based Behavior)
+NVME-I7	MsixPending	Transport 1.4 3.5 (MSI-X Based Behavior)
+NVME-I8	MsixUnmask	Transport 1.4 3.5 (MSI-X Based Behavior); window defined here
+NVME-I9	MsixProgrammed	Transport 1.4 3.5 (unique message data per vector); the ordering is defined here
+NVME-V16	PmrReadback	Base 2.4 Figure 58 (PMRWBM), 8.2.5; Figures 59, 60
+NVME-V17	PmrReady	Base 2.4 Figure 58 (PMRTO, PMRTU), Figure 60 (NRDY)
+NVME-V18	CmbRegisters	Base 2.4 Figure 52 (CMBMSC.CRE), 3.1.4.9, 3.1.4.10
+NVME-V19	CmbReadback	Base 2.4 8.2.1
+NVME-V20	CmbBaseInvalid	Base 2.4 Figure 53 (CMBSTS.CBAI)
+NVME-V21	CntrlType	Base 2.4 Figure 338 (CNTRLTYPE, byte 111)
+NVME-V22	IdentifyIndependent	Base 2.4 Figure 336 (CNS 08h), Figure 346 (NSFEAT, NMIC, FPI, reserved bits)
+NVME-V23	SupportedLists	Base 2.4 Figures 210, 211 (LSUPP), 216, 217 (CSUPP), 270, 271 (FSUPP); Figures 28, 30, 31, 32
+NVME-V24	CrtoDefined	Base 2.4 Figure 57 (CRTO), Figure 36 (CAP.CRMS)
+NVME-V7	ReadData	NVM 3.3.4 (Read), 3.3.8 (Write Zeroes), 3.3.3 (deallocated blocks)
+NVME-V8	CompareResult	NVM 3.3.1 (Compare)
+NVME-V9	RangeAccept	NVM 3.3.4, 3.3.6; Figure 17 (LBA Out of Range)
+NVME-V10	StatusForInvalid	Base Figures 102, 103; NVM Figure 17 (status of each invalid command)
+NVME-V11	IdentifyEntrySize	Base Figure 312 (SQES, CQES)
+NVME-V12	QueueAlloc	Base 5.1.25.2.1, 5.2.1, 5.2.2
+NVME-V13	AerEventType	Base Figure 147 (Asynchronous Event Type)
+NVME-V14	SmartCounters	Base Figure 206 (Host Read Commands, Host Write Commands)

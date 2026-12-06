@@ -245,6 +245,8 @@ pub struct NvmeDriver<H: HostIf> {
     /// The enabled CMB: (controller base address, size in bytes, next free offset) and CMBSZ.
     pub cmb: Option<(u64, u64, u64)>,
     pub cmbsz: u32,
+    /// The size of BAR 2, the Persistent Memory Region (the host knows it from the BAR; 64 KiB unless the caller sets it).
+    pub pmr_bytes: u64,
     rng: u64,
     last_bucket: Option<(usize, usize)>,
     pub exp: ops::Expect,
@@ -288,10 +290,16 @@ impl<H: HostIf> NvmeDriver<H> {
             msix_table: false,
             cmb: None,
             cmbsz: 0,
+            pmr_bytes: 64 * 1024,
             rng: 1,
             last_bucket: None,
             exp: ops::Expect::default(),
         }
+    }
+
+    /// The register-bus offset of the first byte of the Persistent Memory Region.
+    pub fn pmr_base(&self) -> u64 {
+        bar2_base(self.pmr_bytes)
     }
 
     pub fn alloc(&mut self, len: u64, align: u64) -> u64 {

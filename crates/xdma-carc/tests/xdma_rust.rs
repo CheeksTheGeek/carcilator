@@ -171,3 +171,12 @@ fn dsc_bypass_st_64_jitter() {
 fn dsc_bypass_st_256() {
     check_cfg(dsc(mk_cfg(256, true, 1, 1, 1)), "xdma_dsc_st", false, 40_000_000);
 }
+
+/// MSI-X delivery: the host enables MSI-X (not MSI), programs the table and checks messages, masks, the Function Mask and the PBA.
+#[test]
+fn msix_delivery_128_jitter() {
+    let mut c = mk_cfg(128, false, 1, 1, 4);
+    c.core.msix_enabled = true;
+    c.normalise();
+    check_cfg(c, "xdma_msix", true, 20_000_000);
+}

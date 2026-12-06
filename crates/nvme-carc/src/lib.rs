@@ -17,6 +17,7 @@
 use carcilator_rt::foreign::{Foreign, Init, Io};
 use nvme::mem::{Dma, yield_now};
 use nvme::model::{Ctrl, IntrMode, ModelFault, NvmeCfg};
+use nvme::regs::CMB_OFST;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -123,6 +124,9 @@ pub struct NvmeUser {
     msgs: VecDeque<(u64, u32)>,
     dm_is_msg: bool,
     msg_cur: Option<DmaReq>,
+    /// Size of the CMB window in BAR 0 (0: none) and the 16-byte capture of a CMB read (see `eval`).
+    cmb_bytes: u64,
+    cap: Option<(u64, [u32; 4])>, // (offset of the last dword served, the 16-byte word),
 }
 
 // SAFETY: a simulation instance is created and evaluated by one thread at a time (the generated model owns it; evaluation is
@@ -174,8 +178,14 @@ impl Foreign for NvmeUser {
             cmb_kib: init.param_int("CMB_KIB").unwrap_or(0) as u32,
             cmb_flags: init.param_int("CMB_FLAGS").unwrap_or(31) as u32,
             pmr_kib: init.param_int("PMR_KIB").unwrap_or(0) as u32,
+            pmr_to: init.param_int("PMR_TO").unwrap_or(d.pmr_to as i64) as u8,
+            pmr_tu: init.param_int("PMR_TU").unwrap_or(d.pmr_tu as i64) as u8,
+            pmr_ready_clks: init.param_int("PMR_READY_CLKS").unwrap_or(d.pmr_ready_clks as i64) as u64,
+            pmr_ebs_base: init.param_int("PMR_EBS_BASE").unwrap_or(d.pmr_ebs_base as i64) as u32,
+            pmr_ebs_unit: init.param_int("PMR_EBS_UNIT").unwrap_or(d.pmr_ebs_unit as i64) as u8,
             ..d
         };
+        let cmb_bytes = u64::from(cfg.cmb_kib) * 1024;
         let mut ctrl = Ctrl::new(cfg);
         if let Some(name) = init.plusarg("NVME_MFAULT=") {
             ctrl.fault = ModelFault::parse(name).unwrap_or_else(|| panic!("nvme-carc: unknown +NVME_MFAULT={name}"));
@@ -187,7 +197,7 @@ impl Foreign for NvmeUser {
             let mut dm = CarcDma(d2);
             Ctrl::run(&c2, &mut dm).await;
         });
-        NvmeUser { p, ctrl, dma, fut, ack_last: false, dm_active: false, dm_gap: 0, irq_active: false, irq_gap: 0, msix, msgs: VecDeque::new(), dm_is_msg: false, msg_cur: None }
+        NvmeUser { p, ctrl, dma, fut, ack_last: false, dm_active: false, dm_gap: 0, irq_active: false, irq_gap: 0, msix, msgs: VecDeque::new(), dm_is_msg: false, msg_cur: None, cmb_bytes, cap: None }
     }
 
     fn reset(&mut self, io: &mut Io<'_>) {
@@ -219,7 +229,23 @@ impl Foreign for NvmeUser {
                 }
                 c.mmio_write(off, v);
             } else {
-                rdata = c.mmio_read(off);
+                // A host read of a 16-byte CMB word (a completion queue entry) arrives as four consecutive dword reads (the bridge
+                // adapter splits one PCIe read). An engine write between them would hand the host half of the old entry and half of
+                // the new one. The word is captured at its first dword and the following dwords of the same request come from the
+                // capture (defined here; the SV reference does the same).
+                let in_cmb = self.cmb_bytes != 0 && (CMB_OFST..CMB_OFST + self.cmb_bytes).contains(&off);
+                rdata = match self.cap {
+                    Some((last, w)) if in_cmb && off & 12 != 0 && off == last + 4 => w[((off >> 2) & 3) as usize],
+                    _ => c.mmio_read(off),
+                };
+                self.cap = match self.cap {
+                    _ if !in_cmb => None,
+                    Some((last, w)) if off & 12 != 0 && off == last + 4 => Some((off, w)),
+                    _ if off & 12 == 0 && off + 16 <= CMB_OFST + self.cmb_bytes => {
+                        Some((off, [rdata, c.mmio_read(off + 4), c.mmio_read(off + 8), c.mmio_read(off + 12)]))
+                    }
+                    _ => None,
+                };
             }
             ack = true;
             self.ack_last = true;

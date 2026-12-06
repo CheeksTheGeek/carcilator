@@ -12,6 +12,8 @@ use crate::regs::*;
 /// Controller addresses the driver gives the CMB and the PMR (defined here: outside the host memory arena, inside the 256 MiB AXI window of the bridge so that a transfer with CMSE = 0 reaches host memory).
 const CMB_CBA: u64 = 0x0800_0000;
 const PMR_CBA: u64 = 0x0900_0000;
+/// Clocks the host waits for a notice the controller must not send yet (defined here: well above the 3 clocks the model needs).
+const NOTICE_SETTLE_CLKS: u64 = 256;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
@@ -405,20 +407,34 @@ impl<H: HostIf> NvmeDriver<H> {
     /// Persistent Memory Region: access before enable (a defect), enable, write + barrier + readback, disable / enable, a data buffer.
     async fn pmr_session(&mut self) -> R<()> {
         if self.fault == F::PmrAccessEarly {
-            self.w32(BAR2_BASE, 0x1234_5678).await?;
+            self.w32(self.pmr_base(), 0x1234_5678).await?;
         }
+        // the size of the PMR is the size of BAR 2: every offset below lies inside it, down to a 4 KiB region
+        let size = self.pmr_bytes;
+        // the elasticity buffer size (PMREBS, checked by NVME-V48); the sustained write throughput is 0 (no information)
+        let _ = self.r32(PMREBS).await?;
         self.pmr_enable().await?;
         self.pmr_write_and_check(0, 0x9a00_0000).await?;
         self.pmr_write_and_check(0x100, 0x7700_0000).await?;
+        // the first and the last dword of the region
+        self.pmr_dword_check(0, 0x5a5a_0001).await?;
+        self.pmr_dword_check(size - 4, 0xa5a5_0002).await?;
         // disable / enable: the contents persist
         self.pmr_disable().await?;
         self.pmr_enable().await?;
-        self.pmr_check(0, 0x9a00_0000).await?;
-        // a data buffer in the PMR (PMRMSC: CBA, CMSE): Write host data to the namespace, Read it into the PMR, compare through BAR 2
+        self.pmr_check(0x100, 0x7700_0000).await?;
+        self.pmr_dword_read(0, 0x5a5a_0001).await?;
+        self.pmr_dword_read(size - 4, 0xa5a5_0002).await?;
+        self.pmr_write_and_check(0, 0x9a00_0000).await?;
+        // a data buffer in the PMR (PMRMSC: CBA, CMSE): Write host data to the namespace, Read it into the PMR, compare through BAR 2;
+        // two blocks at 4 KiB, or one block at 2 KiB in a small region, or none when the region is too small (the first 4 KiB and the last dword stay clear)
         self.w32(PMRMSCU, (PMR_CBA >> 32) as u32).await?;
         self.w32(PMRMSCL, PMR_CBA as u32 | 2).await?;
-        let blocks = 2usize;
         let lbs = 1usize << self.lbads;
+        let Some((blocks, boff)) = [(2usize, 0x1000u64), (1, 0x800)].into_iter().find(|&(b, o)| o + (b * lbs) as u64 <= size - 4) else {
+            // no data buffer fits: the power cycle part below still runs
+            return self.pmr_power_cycle_check().await;
+        };
         let pattern: Vec<u8> = (0..blocks * lbs).map(|i| (i * 13 + 7) as u8).collect();
         let host = self.alloc((blocks * lbs) as u64, self.page);
         self.h.mwrite(host, &pattern);
@@ -436,26 +452,32 @@ impl<H: HostIf> NvmeDriver<H> {
         let mut s = Sqe::new(nop::READ, 0, 1);
         s.cdw10 = 200;
         s.cdw12 = blocks as u32 - 1;
-        s.prp1 = PMR_CBA + 0x1000;
-        if (blocks * lbs) as u64 > self.page {
-            s.prp2 = PMR_CBA + 0x1000 + self.page;
+        s.prp1 = PMR_CBA + boff;
+        if boff % self.page + (blocks * lbs) as u64 > self.page {
+            s.prp2 = (PMR_CBA + boff) / self.page * self.page + self.page;
         }
         let e = self.cmd(1, s).await?;
         if e.status() != Status::SUCCESS {
             return Err(format!("Read into the PMR: {:?}", e.status()));
         }
         for (k, c) in pattern.chunks(4).enumerate() {
-            let v = self.r32(BAR2_BASE + 0x1000 + 4 * k as u64).await?;
+            let v = self.r32(self.pmr_base() + boff + 4 * k as u64).await?;
             if v != u32::from_le_bytes(c.try_into().unwrap()) {
                 return Err(format!("PMR data buffer dword {k} reads {v:#x}"));
             }
         }
         self.stats.pmr_checks += 1;
-        // a power cycle after the barrier: the PMR keeps its contents, the host re-enables it
+        self.pmr_power_cycle_check().await
+    }
+
+    /// A power cycle after a write barrier: the PMR keeps its contents, the host re-enables it.
+    async fn pmr_power_cycle_check(&mut self) -> R<()> {
+        let size = self.pmr_bytes;
         let _ = self.r32(PMRSTS).await?;
         self.h.hook(1, 1).await?;
         self.pmr_enable().await?;
         self.pmr_check(0x100, 0x7700_0000).await?;
+        self.pmr_dword_read(size - 4, 0xa5a5_0002).await?;
         Ok(())
     }
 
@@ -536,6 +558,8 @@ impl<H: HostIf> NvmeDriver<H> {
         for qi in 1..self.queue_count() {
             self.workload(qi, o.rounds).await?;
         }
+        // Flush with NSID FFFFFFFFh: VWC.FB says whether the controller accepts it (NVME-V43)
+        self.io_batch(1, &[IoReq::new(IoKind::FlushAll, 0, 0)]).await?;
         if nc {
             let qid = pairs + 1;
             let (iv, ien) = self.ioq_params(o, qid);
@@ -559,6 +583,14 @@ impl<H: HostIf> NvmeDriver<H> {
         // asynchronous events: a Namespace Attribute Changed notice from the model's test hook, then an aborted request
         if o.hook {
             let c = self.aer().await?;
+            // Asynchronous Event Configuration bit 8 is clear (the feature loop set 0): the controller does not send the optional notice
+            // (NVME-V34); the host enables it and the notice arrives
+            self.h.hook(0, 1).await?;
+            self.h.wait(NOTICE_SETTLE_CLKS).await;
+            let e = self.set_features(fid::ASYNC_EVENT_CFG, 1 << 8).await?;
+            if e.status() != Status::SUCCESS {
+                return Err(format!("Set Features Asynchronous Event Configuration: {:?}", e.status()));
+            }
             self.h.hook(0, 1).await?;
             let e = self.wait_admin(c).await?;
             if e.status() != Status::SUCCESS || e.dw0 & 7 != 2 {
@@ -632,7 +664,8 @@ impl<H: HostIf> NvmeDriver<H> {
                 return Err(format!("namespace block size after Format NVM: 2^{}", self.lbads));
             }
             self.workload(1, 1).await?;
-            let e = self.format(0).await?;
+            // back to the 512 byte format with NSID FFFFFFFFh (every namespace; FNA.FNVMBS says whether that is supported, NVME-V44)
+            let e = self.format_nsid(0xffff_ffff, 0).await?;
             if e.status() != Status::SUCCESS {
                 return Err(format!("Format NVM: {:?}", e.status()));
             }

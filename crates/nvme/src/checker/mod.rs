@@ -10,6 +10,7 @@
 //!
 //! Numeric limits are written through [`lim`], which the mutation run (`NVME_MUTATE`, feature `mutation`) can shift.
 
+mod ident;
 pub mod rules;
 
 use crate::cmd::*;
@@ -133,11 +134,35 @@ impl Rule {
             M::CmbIgnoresCmse => Rule::ReadData,
             M::PmrLostOnReset | M::PmrPowerLoss => Rule::PmrReadback,
             M::PmrReadyLate => Rule::PmrReady,
+            M::PmrcapReserved | M::PmrcapBirWrong | M::PmrcapNoBarrier | M::PmrcapTuReserved => Rule::PmrCapabilitiesDefined,
+            M::PmrebsReserved | M::PmrebsUnitReserved => Rule::PmrElasticityDefined,
             M::CntrlTypeNotReported => Rule::CntrlType,
             M::IndependentReserved => Rule::IdentifyIndependent,
             M::IndependentRejected | M::ChangedNsRejected => Rule::StatusForInvalid,
             M::LogSupportMissing | M::CmdEffectsMissing | M::FeatEffectsMissing | M::CmdEffectsDirty => Rule::SupportedLists,
             M::CrtoZero => Rule::CrtoDefined,
+            M::SerialNotAscii => Rule::IdentifyStrings,
+            M::FirmwareRevisionMismatch => Rule::FirmwareRevisionMatch,
+            M::IdentifyVersionDiffers => Rule::IdentifyVersion,
+            M::OuiZero => Rule::IeeeOui,
+            M::CntlidReserved => Rule::ControllerIdRange,
+            M::CntlidNotListed => Rule::ControllerLists,
+            M::Rtd3eExceeded => Rule::Rtd3Entry,
+            M::Rtd3rExceeded => Rule::Rtd3Resume,
+            M::OaesReserved | M::OaesNsanClear => Rule::OaesDefined,
+            M::EventBeforeEnable => Rule::OptionalEventEnabled,
+            M::CtrattReserved => Rule::CtrattDefined,
+            M::RpmbBpwpsUnspecified => Rule::RpmbBpWriteProtection,
+            M::LpaMlpsClear => Rule::LogPageAttributes,
+            M::FrmwNoSlots => Rule::FirmwareSlots,
+            M::CctempBelowWctemp => Rule::CompositeTemperature,
+            M::AerlLow => Rule::RecommendedLimits,
+            M::PsdRelativeOutOfRange => Rule::PowerStateDescriptor,
+            M::NqnNotTerminated => Rule::SubsystemNqn,
+            M::VwcFlushBehaviorWrong => Rule::VolatileWriteCache,
+            M::FnaBroadcastWrong => Rule::FormatAttributes,
+            M::AvsccReserved => Rule::IdentifyReserved,
+            M::OacsFormatClear => Rule::OacsFormat,
         })
     }
 }
@@ -229,7 +254,10 @@ struct Cmd {
 
 #[derive(Clone, Debug)]
 enum Pending {
-    Identify { cns: u8 },
+    /// Identify of `cns`, with the CNTID of the command (Controller Lists).
+    Identify { cns: u8, cntid: u16 },
+    /// The Firmware Slot Information log page.
+    FwSlot,
     ReadData { exp: Vec<u8>, segs: Vec<Seg>, done: u64 },
     Smart { hrc: u64, hwc: u64 },
     /// A log page whose entries list what the controller supports (00h, 05h, 12h).
@@ -261,6 +289,8 @@ pub struct Checker {
     pub vectors: u16,
     pub msix: bool,
     shadow: Mem,
+    /// The Identify Controller fields and the behaviour they have to match (`ident.rs`).
+    idn: ident::Ident,
     // registers
     cap_lo: Option<u32>,
     cap: Option<Cap>,
@@ -306,8 +336,9 @@ pub struct Checker {
     mx_reported: std::collections::HashSet<u16>,
     /// Controller Memory Buffer / Persistent Memory Region as the checker sees them: CMBMSC, PMRMSC, the CMBSZ / CMBLOC values read,
     /// PMRCTL.EN and the last NRDY read, the clock PMRCTL.EN was set at, and the dwords the host wrote to the CMB scratch area / PMR.
-    /// `pmr_bytes` is the BAR 2 size (set by whoever builds the checker).
+    /// `pmr_bytes` is the BAR 2 size and `pmr_bar` the BAR the host reached the PMR through (set by whoever builds the checker).
     pub pmr_bytes: u64,
+    pub pmr_bar: u8,
     cmbmsc: u64,
     pmrmsc: u64,
     cmbsz: u32,
@@ -315,7 +346,8 @@ pub struct Checker {
     pmr_en: bool,
     pmr_nrdy: Option<bool>,
     pmr_en_at: Option<u64>,
-    pmrto: u8,
+    /// The clocks PMRCAP promises for NRDY to change (`pmr_window_clks` of the last PMRCAP read).
+    pmr_window: u64,
     cmb_sh: BTreeMap<u64, u32>,
     pmr_sh: BTreeMap<u64, u32>,
     // negative mode
@@ -373,6 +405,7 @@ impl Checker {
             vectors: 4,
             msix: true,
             shadow: Mem::new(),
+            idn: ident::Ident::default(),
             cap_lo: None,
             cap: None,
             cc: 0,
@@ -408,6 +441,7 @@ impl Checker {
             mx_unmask_at: HashMap::new(),
             mx_reported: std::collections::HashSet::new(),
             pmr_bytes: 0,
+            pmr_bar: 2,
             cmbmsc: 0,
             pmrmsc: 0,
             cmbsz: 0,
@@ -415,7 +449,7 @@ impl Checker {
             pmr_en: false,
             pmr_nrdy: None,
             pmr_en_at: None,
-            pmrto: 0,
+            pmr_window: 0,
             cmb_sh: BTreeMap::new(),
             pmr_sh: BTreeMap::new(),
             coal: 0,
@@ -512,12 +546,16 @@ impl Checker {
                     }
                 }
             }
-            PMRCAP => self.pmrto = (v >> 16) as u8,
+            PMRCAP => {
+                self.pmr_window = pmr_window_clks(v);
+                self.check_pmrcap(v);
+            }
+            PMREBS => self.check_pmrebs(v),
             PMRSTS => {
                 let nrdy = v >> 8 & 1 != 0;
                 self.pmr_nrdy = Some(nrdy);
                 if let Some(at) = self.pmr_en_at {
-                    let limit = self.pmrto as i64 * PMR_TO_UNIT_CLKS as i64 + lim("pmr_slack", 64);
+                    let limit = self.pmr_window as i64 + lim("pmr_slack", 64);
                     if !nrdy {
                         self.pmr_en_at = None;
                     } else if self.now as i64 - at as i64 > limit {
@@ -537,7 +575,7 @@ impl Checker {
                 self.pmr_access(o);
                 if let Some(&w) = self.pmr_sh.get(&o) {
                     if w != v && self.pmr_ready() {
-                        self.v(Rule::PmrReadback, format!("PMR offset {:#x} reads {v:#x}, the host wrote {w:#x}", o - BAR2_BASE));
+                        self.v(Rule::PmrReadback, format!("PMR offset {:#x} reads {v:#x}, the host wrote {w:#x}", o - bar2_base(self.pmr_bytes)));
                     }
                 }
             }
@@ -568,6 +606,7 @@ impl Checker {
                 }
             }
             VS => {
+                self.ident_vs(v);
                 let ok = [0x0001_0000u32, 0x0001_0100, 0x0001_0200, 0x0001_0201, 0x0001_0300, 0x0001_0400, 0x0002_0000, 0x0002_0100, 0x0002_0200, 0x0002_0300, 0x0002_0400];
                 if !ok.contains(&v) {
                     self.v(Rule::VersionDefined, format!("VS {v:#x}"));
@@ -576,6 +615,7 @@ impl Checker {
             CSTS => {
                 let rdy = v & csts::RDY != 0;
                 self.rdy = rdy;
+                self.ident_csts(v);
                 let w = self.window() as i64;
                 let slack = lim("rdy_slack", 64);
                 if let Some(t0) = self.en_wait {
@@ -583,6 +623,7 @@ impl Checker {
                         self.en_wait = None;
                     } else if self.now as i64 - t0 as i64 > w + slack {
                         self.en_wait = None;
+                        self.ident_rdy_window();
                         self.v(Rule::RdyWithinTo, format!("CSTS.RDY still 0 {} clocks after CC.EN was set (window {w})", self.now - t0));
                     }
                 }
@@ -599,6 +640,7 @@ impl Checker {
                         self.shn_wait = None;
                     } else if self.now as i64 - t0 as i64 > w + slack {
                         self.shn_wait = None;
+                        self.ident_shst_window();
                         self.v(Rule::ShutdownWithinTo, format!("CSTS.SHST {} {} clocks after CC.SHN was written (window {w})", csts::shst(v), self.now - t0));
                     }
                 }
@@ -719,6 +761,7 @@ impl Checker {
                 }
             }
             self.en_wait = Some(self.now);
+            self.ident_enable();
             self.dis_wait = None;
             self.shn_seen = false;
             self.shn_wait = None;
@@ -747,6 +790,7 @@ impl Checker {
             }
             self.shn_seen = true;
             self.shn_wait = Some(self.now);
+            self.ident_shn(cc::shn(v));
         }
         if cc::shn(v) == 0 {
             self.shn_seen = false;
@@ -763,6 +807,7 @@ impl Checker {
         self.aers = 0;
         self.coal = 0;
         self.cq_seen_at.clear();
+        self.ident_reset();
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------
@@ -915,9 +960,15 @@ impl Checker {
             let (pa, p) = self.pending[i].clone();
             let mut remove = false;
             match p {
-                Pending::Identify { cns } => {
+                Pending::Identify { cns, cntid } => {
                     if addr == pa && data.len() >= 4096 {
-                        self.parse_identify(cns, data);
+                        self.parse_identify(cns, cntid, data);
+                        remove = true;
+                    }
+                }
+                Pending::FwSlot => {
+                    if addr == pa && data.len() >= 512 {
+                        self.check_fw_slot(data);
                         remove = true;
                     }
                 }
@@ -972,8 +1023,9 @@ impl Checker {
         }
     }
 
-    fn parse_identify(&mut self, cns: u8, d: &[u8]) {
+    fn parse_identify(&mut self, cns: u8, cntid: u16, d: &[u8]) {
         match cns {
+            0x12 | 0x13 => self.check_controller_list(cns, cntid, d),
             1 => {
                 let mdts = d[77];
                 let min_page = 4096u64 << self.cap.map_or(0, |c| c.mpsmin);
@@ -990,6 +1042,7 @@ impl Checker {
                 if d[111] == 0 {
                     self.v(Rule::CntrlType, "CNTRLTYPE 0h: the controller type is not reported".into());
                 }
+                self.check_identify_controller(d);
             }
             8 => {
                 // NSFEAT bits 7:6 and 2:0, NMIC bits 7:2 are reserved
@@ -1396,11 +1449,15 @@ impl Checker {
         let st = e.status();
         let s = cmd.sqe;
         let ok = st == Status::SUCCESS;
+        self.ident_admin(&s, st, cmd.invalid || checked);
         match s.opc {
             aop::ASYNC_EVENT => {
                 self.aers = self.aers.saturating_sub(1);
                 if ok && (e.dw0 & 7) == 5 {
                     self.v(Rule::AerEventType, format!("Asynchronous Event Type {} in dword 0 {:#x}", e.dw0 & 7, e.dw0));
+                }
+                if ok {
+                    self.ident_event(e.dw0);
                 }
                 if st == Status::AER_LIMIT {
                     self.aers = self.aers.saturating_sub(0);
@@ -1408,10 +1465,14 @@ impl Checker {
                 return;
             }
             aop::IDENTIFY if ok => {
-                self.pending.push((s.prp1, Pending::Identify { cns: s.cdw10 as u8 }));
+                self.pending.push((s.prp1, Pending::Identify { cns: s.cdw10 as u8, cntid: (s.cdw10 >> 16) as u16 }));
             }
             aop::GET_LOG_PAGE if ok && matches!(s.cdw10 as u8, lid::SUPPORTED | lid::CMD_EFFECTS | lid::FEAT_EFFECTS) && s.cdw10 >> 16 >= 1023 && s.cdw12 == 0 => {
                 self.pending.push((s.prp1, Pending::Lists { lid: s.cdw10 as u8 }));
+                self.ident_log_served(s.cdw10 as u8);
+            }
+            aop::GET_LOG_PAGE if ok && s.cdw10 as u8 == lid::FW_SLOT && s.cdw10 >> 16 >= 127 && s.cdw12 == 0 => {
+                self.pending.push((s.prp1, Pending::FwSlot));
             }
             aop::GET_LOG_PAGE if ok && s.cdw10 as u8 == lid::SMART => {
                 self.pending.push((s.prp1, Pending::Smart { hrc: self.reads_ok, hwc: self.writes_ok }));
@@ -1448,7 +1509,7 @@ impl Checker {
             }
             _ => {}
         }
-        if !ok && !cmd.invalid && !checked && !matches!(s.opc, aop::CREATE_IOCQ | aop::CREATE_IOSQ) {
+        if !ok && !cmd.invalid && !checked && !matches!(s.opc, aop::CREATE_IOCQ | aop::CREATE_IOSQ) && !Checker::ident_admin_rejection(&s, st) {
             self.v(Rule::StatusForInvalid, format!("valid command {:#x} (opcode {:#x}) completed with {:?}", e.cid, s.opc, st));
         }
     }
@@ -1459,6 +1520,13 @@ impl Checker {
         let ok = st == Status::SUCCESS;
         let lbs = 1u64 << self.lbads;
         match s.opc {
+            nop::FLUSH => {
+                self.ident_flush(&s, st, cmd.invalid || checked);
+                if s.nsid == 0xffff_ffff && st == Status::INVALID_NS_OR_FORMAT && !cmd.invalid && !checked {
+                    // a controller that does not support Flush with NSID FFFFFFFFh may reject it (VWC.FB = 10b, NVME-V43)
+                    return;
+                }
+            }
             nop::READ => {
                 if ok {
                     self.reads_ok += 1;
@@ -1546,7 +1614,50 @@ impl Checker {
     }
 
     fn pmr_win(&self, o: u64) -> bool {
-        o >= BAR2_BASE && o < BAR2_BASE + self.pmr_bytes
+        let base = bar2_base(self.pmr_bytes);
+        o >= base && o < base + self.pmr_bytes
+    }
+
+    /// NVME-V47: PMRCAP (Figure 58) as read.
+    fn check_pmrcap(&mut self, v: u32) {
+        let mut bad: Vec<String> = Vec::new();
+        for (lo, hi) in [(25, 31), (14, 15), (0, 2)] {
+            if v >> lo & ((1 << (hi - lo + 1)) - 1) != 0 {
+                bad.push(format!("reserved bits {hi}:{lo} are not 0"));
+            }
+        }
+        let tu = i64::from(v >> 8 & 3);
+        if tu > lim("pmrtu_max", 1) {
+            bad.push(format!("PMRTU {tu} is reserved"));
+        }
+        let bir = i64::from(v >> 5 & 7);
+        if bir < lim("pmr_bir_min", 2) || bir > lim("pmr_bir_max", 5) {
+            bad.push(format!("BIR {bir} is not 010b .. 101b"));
+        } else if bir != i64::from(self.pmr_bar) {
+            bad.push(format!("BIR {bir} is not the BAR {} the host used", self.pmr_bar));
+        }
+        let wbm = v >> 10 & 0xf;
+        if wbm == 0 {
+            bad.push("PMRWBM is 0 (at least one write barrier mechanism is required)".into());
+        } else if wbm & 0xc != 0 {
+            bad.push(format!("PMRWBM {wbm:#x} sets reserved bits 3:2"));
+        }
+        if v >> 24 & 1 == 0 && v & 0x18 != 0 {
+            bad.push("RDS / WDS are set while CMSS is clear".into());
+        }
+        for b in bad {
+            self.v(Rule::PmrCapabilitiesDefined, format!("PMRCAP {v:#x}: {b}"));
+        }
+    }
+
+    /// NVME-V48: PMREBS (Figure 61) as read.
+    fn check_pmrebs(&mut self, v: u32) {
+        if v >> 5 & 7 != 0 {
+            self.v(Rule::PmrElasticityDefined, format!("PMREBS {v:#x}: reserved bits 7:5 are not 0"));
+        }
+        if i64::from(v & 0xf) > lim("pmrszu_max", 3) {
+            self.v(Rule::PmrElasticityDefined, format!("PMREBS {v:#x}: PMRSZU {} is reserved", v & 0xf));
+        }
     }
 
     fn pmr_ready(&self) -> bool {
@@ -1555,7 +1666,7 @@ impl Checker {
 
     fn pmr_access(&mut self, o: u64) {
         if !self.pmr_ready() {
-            self.v(Rule::PmrAccessReady, format!("PMR offset {:#x} accessed while PMRCTL.EN is {} and NRDY {:?}", o - BAR2_BASE, u8::from(self.pmr_en), self.pmr_nrdy));
+            self.v(Rule::PmrAccessReady, format!("PMR offset {:#x} accessed while PMRCTL.EN is {} and NRDY {:?}", o - bar2_base(self.pmr_bytes), u8::from(self.pmr_en), self.pmr_nrdy));
         }
     }
 

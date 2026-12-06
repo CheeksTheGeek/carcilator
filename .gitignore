@@ -140,3 +140,4 @@ crates/cxl-carc/Cargo.lock
 *.profraw
 crates/onfi-carc/Cargo.toml
 crates/onfi-carc/Cargo.lock
+crates/hdmi2-carc/Cargo.toml

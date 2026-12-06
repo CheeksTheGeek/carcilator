@@ -25,7 +25,8 @@ module hdmi_src #(
   parameter int NOM_N = 6144,            // ACR N (7.2.1: 128 fs / 1500 <= N <= 128 fs / 300)
   parameter int GCP = 0,                 // 1: a General Control packet (CD = 4, 24 bit colour) in every frame
   parameter int DEPTH = 24,              // colour depth: 24, 30, 36, 48 bits per pixel (6.5). HACT / HFP / HSW / HBP are in pixels (multiples of the pixel group: 1, 4, 2, 1)
-  parameter int CSP = 0,                 // 0 RGB, 1 YCbCr 4:4:4 (AVI Y = 2, channels Cb Y Cr), 2 YCbCr 4:2:2 (AVI Y = 1, 24 bit packing, Figure 6-2)
+  parameter int CSP = 0,                 // 0 RGB, 1 YCbCr 4:4:4 (AVI Y = 2, channels Cb Y Cr), 2 YCbCr 4:2:2 (AVI Y = 1, 24 bit packing, Figure 6-2),
+                                       // 3 YCbCr 4:2:0 (HDMI 2.x section 7.1: AVI Y1 Y0 = 11; every mapped 4:4:4 pixel carries channel 0 = CB (even lines) / CR (odd lines), channel 1 = Y of the even, channel 2 = Y of the odd 4:2:0 pixel; HACT counts MAPPED pixels)
   parameter int VSI = 0,                 // Vendor Specific InfoFrame (8.2.3): 0 none, 1 HDMI_VIC = VSI_ARG, 2 3D_Structure = VSI_ARG (3D_Ext_Data = VSI_EXT from structure 8), 3 HDMI_Video_Format 0
   parameter int VSI_ARG = 0,
   parameter int VSI_EXT = 0,
@@ -253,14 +254,14 @@ module hdmi_src #(
         hb = 24'h000003;
         body = 224'h0;
         for (j = 0; j < 4; j++) begin
-          body[56*j+8+:8] = (fault == 8'd23) ? 8'h03 : (fault == 8'd24) ? {4'h2, CDV} : {4'h0, CDV};                     // CD (4: 24 bit, 5 / 6 / 7: 30 / 36 / 48 bit), PP = 0 (the last phase of the group: Table 6-2)
+          body[56*j+8+:8] = (fault == 8'd23) ? 8'h03 : (fault == 8'd41) ? 8'h04 : (fault == 8'd24) ? {4'h2, CDV} : {4'h0, CDV};                     // CD (4: 24 bit, 5 / 6 / 7: 30 / 36 / 48 bit; fault 41: CD 4 although the depth is not 24 bit), PP = 0 (the last phase of the group: Table 6-2)
           body[56*j+16+:8] = (DEPTH != 24) ? 8'h01 : 8'h00;    // Default_Phase
         end
         put(s, hb, body, 8'h0, 8'h0);
       end else if (is_vsl && f_avi) begin
         f_avi = 1'b0;
         dd = 216'h0;
-        dd[0+:8] = (CSP == 1) ? 8'h40 : (CSP == 2) ? 8'h20 : 8'h00;   // Y1 Y0 = 10 (YCbCr 4:4:4) / 01 (YCbCr 4:2:2)
+        dd[0+:8] = (CSP == 3) ? ((fault == 8'd40) ? 8'h40 : 8'h60) : (CSP == 1) ? 8'h40 : (CSP == 2) ? 8'h20 : 8'h00;   // Y1 Y0 = 11 (YCbCr 4:2:0; fault 40: says 4:4:4, HDMI2-Y3) / 10 (YCbCr 4:4:4) / 01 (YCbCr 4:2:2)
         dd[24+:8] = VIC[7:0];
         dd[32+:8] = (fault == 8'd15) ? 8'h01 : PR[7:0];
         build_if(8'h82, 8'h02, (fault == 8'd4) ? 12 : 13, dd, hb, body);
@@ -462,6 +463,12 @@ module hdmi_src #(
             vb = 32'((xr * 7) ^ (y * 13) ^ int'(frame));
             vg = 32'(xr + y * 5 + int'(frame) * 3);
             vr = 32'(xr ^ (y << 3) ^ (int'(frame) << 5));
+            if (CSP == 3) begin
+              // 4:2:0 test picture (defined here; the same formulas as crates/hdmi/src/ycc420.rs luma / chroma, written out independently): pair index xr, luma of pixels 2 xr and 2 xr + 1
+              vb = (32'(xr) * 32'd3 + 32'(y) * 32'd17) ^ (32'(frame) << 2) ^ ((y % 2 == 0) ? 32'h0 : 32'h55);
+              vg = (32'(2 * xr) * 32'd11) ^ (32'(y) * 32'd29) ^ (32'(frame) * 32'd5);
+              vr = (32'(2 * xr + 1) * 32'd11) ^ (32'(y) * 32'd29) ^ (32'(frame) * 32'd5);
+            end
             if (CSP == 2) begin
               ac0 = 64'((vg & 32'hf) | ((vr & 32'hf) << 4));
               ac1 = 64'((vg & 32'hfff) >> 4);

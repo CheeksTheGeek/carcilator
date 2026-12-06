@@ -968,7 +968,7 @@ fn the_supported_lists_name_every_mandatory_entry_and_keep_unsupported_entries_z
 #[test]
 fn crto_needs_a_nonzero_crwmt_and_a_zero_crimt_without_crims() {
     // CAP.CRMS = 01b (CRWMS only): CRWMT = 1 legal, CRWMT = 0 and CRIMT = 1 are not
-    for (crto, bad) in [(1u32, false), (0xff, false), (0, true), (1 | 1 << 16, true)] {
+    for (crto, bad) in [(1u32, false), (0xff, false), (0x8000, false), (0xffff, false), (0, true), (1 | 1 << 16, true), (1 | 1 << 31, true)] {
         let mut c = Checker::new();
         let mut cp = cap(63, 0, 4);
         cp.crms = 1;
@@ -1711,4 +1711,87 @@ fn a_controller_reset_clears_the_event_configuration() {
     let cid = h.submit(Sqe::new(aop::ASYNC_EVENT, 0, 0));
     h.complete(cid, Status::SUCCESS, 0x0004_0002);
     assert_eq!(h.rules(), vec!["NVME-V34"]);
+}
+
+// ---- closers of the source-mutation survivors of the Identify Controller checks (round 3) -----------------------------------
+
+#[test]
+fn the_last_identifier_of_a_full_controller_list_is_checked_for_order() {
+    // NVME-V30: the 2,047th identifier is part of the ascending-order check
+    let mut ids: Vec<u16> = (1..=2047).collect();
+    assert_eq!(controller_list(0x13, 0, &ids, None), Vec::<&str>::new());
+    ids[2046] = 5;
+    assert_eq!(controller_list(0x13, 0, &ids, None), vec!["NVME-V30"]);
+}
+
+#[test]
+fn identify_version_zero_is_wrong_even_when_vs_reads_zero() {
+    // NVME-V27: VER = VS = 0 agree with each other, and 0 is not a version
+    assert!(ident_rules_vs(0, |_| {}).contains(&"NVME-V27"));
+    assert!(!ident_rules_vs(0x0001_0000, |_| {}).contains(&"NVME-V27"));
+}
+
+#[test]
+fn lpa_bit_7_is_the_only_reserved_bit_checked_statically() {
+    // NVME-V37: bit 0 (SMART per namespace) is defined, bit 7 reserved
+    assert_eq!(lpa_rules(0x27, &[]), Vec::<&str>::new());
+    assert_eq!(lpa_rules(0x01, &[]), Vec::<&str>::new());
+    assert_eq!(lpa_rules(0x80, &[]), vec!["NVME-V37"]);
+    assert_eq!(lpa_rules(0x81, &[]), vec!["NVME-V37"]);
+}
+
+#[test]
+fn lpa_with_mlps_and_cses_but_no_other_bits_is_accepted_after_the_three_log_pages() {
+    // NVME-V37: 0x22 = MLPS + CSES; bit 2 is not needed
+    assert_eq!(lpa_rules(0x22, &[0x00, 0x05, 0x12]), Vec::<&str>::new());
+    assert_eq!(lpa_rules(0x23, &[0x00, 0x05, 0x12]), Vec::<&str>::new());
+    // log page 00h alone does not need CSES
+    assert_eq!(lpa_rules(0x04, &[0x00]), Vec::<&str>::new());
+    assert_eq!(lpa_rules(0x00, &[0x00]), Vec::<&str>::new());
+    assert_eq!(lpa_rules(0x00, &[0x12]), Vec::<&str>::new());
+}
+
+#[test]
+fn wctemp_and_cctemp_must_be_reported_from_revision_1_2_exactly() {
+    // NVME-V39: 1.1.255 is below 1.2.0
+    for (vs, bad) in [(0x0001_0100u32, false), (0x0001_01ff, false), (0x0001_0200, true), (0x0001_0300, true)] {
+        let r = ident_rules_vs(vs, |d| {
+            d[266..270].fill(0);
+        });
+        assert_eq!(r.contains(&"NVME-V39"), bad, "VS {vs:#x}");
+    }
+}
+
+/// A controller of revision `vs` with the Identify data `d` read and one I/O queue pair.
+fn io_h_vs(vs: u32, d: &mut [u8]) -> H {
+    let mut h = H::new();
+    h.c.rd(VS, vs);
+    d[80..84].copy_from_slice(&vs.to_le_bytes());
+    h.identify(1, 0, d);
+    h.identify_ns(2048, 9);
+    h.num_queues(4);
+    h.create_cq(1, 15, 1, true);
+    h.create_sq(1, 1, 15);
+    h
+}
+
+#[test]
+fn flush_of_all_namespaces_is_checked_against_fb_in_every_revision() {
+    // NVME-V43: before revision 1.4 FB 00b says nothing, but FB 10b / 11b still have to match the Flush outcome
+    for (vs, vwc, st, bad) in [
+        (0x0001_0300u32, 0x01u8, Status::SUCCESS, false),
+        (0x0001_0300, 0x01, Status::INVALID_NS_OR_FORMAT, false),
+        (0x0001_0300, 0x05, Status::SUCCESS, true),
+        (0x0001_0300, 0x05, Status::INVALID_NS_OR_FORMAT, false),
+        (0x0001_0300, 0x07, Status::SUCCESS, false),
+        (0x0001_0300, 0x07, Status::INVALID_NS_OR_FORMAT, true),
+        (0x0001_0400, 0x05, Status::SUCCESS, true),
+        (0x0001_0400, 0x07, Status::INVALID_NS_OR_FORMAT, true),
+    ] {
+        let mut d = good_identify();
+        d[525] = vwc;
+        let mut h = io_h_vs(vs, &mut d);
+        io_st(&mut h, Sqe::new(nop::FLUSH, 0, 0xffff_ffff), st);
+        assert_eq!(h.rules(), expect(bad, "NVME-V43"), "VS {vs:#x} VWC {vwc:#x} Flush {st:?}");
+    }
 }

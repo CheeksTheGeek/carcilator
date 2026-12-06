@@ -6,6 +6,17 @@ extraction stay outside git in `/mnt/ssd/carc-models-specs/hdmi/`). Section numb
 (Consumer Electronics Control, bound into the same PDF). Everything is paraphrased; only short quotes are cited. The rule catalogue is
 [rules.md](rules.md) (generated from the `Rule` enums by `crates/hdmi/tests/catalogue.rs`).
 
+**HDMI 2.0 and 2.1** (the other two specifications, written from `HDMI_Specification_Version_2_0` and `HDMI_Specification_2_1`, extracts in `/mnt/ssd/carc-models-specs/hdmi2/`) are in three slice READMEs, with the rule
+catalogue [rules2.md](rules2.md) (generated from the `Rule` enums by `crates/hdmi/tests/catalogue2.rs`, `HDMI_WRITE_CATALOGUE=1`; every rule with the revision it appears in and its history) and the mutation report
+[mutation2.md](mutation2.md):
+
+* [README-hdmi2.md](README-hdmi2.md): the TMDS slice of 2.0 (scrambling 6.1.2, the TMDS bit clock ratio 6.1.3, SCDC and the Read Request 10.4, YCbCr 4:2:0 7.1, the HF-VSDB 10.3), its end-to-end runs and the
+  version history / compliance map.
+* [README-frl.md](README-frl.md): the Fixed Rate Link of 2.1 (6.4 link training, 6.5 packets and Super Blocks, 6.5.4 Reed-Solomon, 6.5.8 16b/18b). **The 16b/18b 9b10b / 7b8b tables and the Reed-Solomon test vectors are UNVERIFIED**:
+  they exist only in the companion spreadsheets `HDMI_16b18b_Coding_v1.xlsx` and `HDMI_ReedSolomon_TestVectors_v1.xlsx`, which are not among the licensed documents, and nothing is invented in their place (rules F4 .. F12, R1, R2, T12
+  are listed in the last section of `rules2.md` as excluded from any compliance claim).
+* [README-ext.md](README-ext.md): ALLM, EMP, VRR / FVA (2.1 10.x) and eARC (CMDC / DMAC).
+
 Not in this specification, so not taken from it: CEA-861-D (video timings, VIC table, SVD/SAD layout, InfoFrame bit definitions beyond what
 HDMI repeats), VESA E-EDID (base block layout), IEC 60958 (sub-frame and channel-status layout), the DVI 1.0 specification, I2C. Where a model
 needs such a fact it is marked **defined here** or cites the standard by name without its text. **HDCP is out of scope** (see "Where HDCP

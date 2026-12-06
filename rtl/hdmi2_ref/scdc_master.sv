@@ -183,7 +183,7 @@ module scdc_master #(
                      flags0;
             cmd_start <= 1'b1; step <= 1;
           end else if (step == 1 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'hA8, 1'b0, 1'b0); cmd_byte <= 1'b1; step <= 2; end
-          else if (step == 2 && byte_done) begin step <= 3; end
+          else if (step == 2 && byte_done) begin step <= ack_n ? 7 : 3; end      // address not acknowledged (no SCDC at 0x54): STOP, no further clock pulse (UM10204 3.1.6)
           else if (step == 3 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(w_off, 1'b0, 1'b0); cmd_byte <= 1'b1; step <= 4; end
           else if (step == 4 && byte_done) begin step <= 5; end
           else if (step == 5 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(w_val, 1'b0, 1'b0); cmd_byte <= 1'b1; step <= 6; end
@@ -229,7 +229,7 @@ module scdc_master #(
           // Update Read: START, A9, byte (0x10), byte (0x11, NACK), STOP
           if (step == 0) begin cmd_start <= 1'b1; step <= 1; end
           else if (step == 1 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'hA9, 1'b0, 1'b0); cmd_byte <= 1'b1; step <= 2; end
-          else if (step == 2 && byte_done) step <= 3;
+          else if (step == 2 && byte_done) step <= ack_n ? 7 : 3;
           else if (step == 3 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'h00, 1'b1, 1'b0); cmd_byte <= 1'b1; step <= 4; end
           else if (step == 4 && byte_done) begin flags0 <= rbyte; step <= 5; end
           else if (step == 5 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'h00, 1'b1, 1'b1); cmd_byte <= 1'b1; step <= 6; end
@@ -246,13 +246,13 @@ module scdc_master #(
           // combined read of offset 0x21: START, A8, 0x21, Sr, A9, byte (NACK), STOP
           if (step == 0) begin cmd_start <= 1'b1; step <= 1; end
           else if (step == 1 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'hA8, 1'b0, 1'b0); cmd_byte <= 1'b1; step <= 2; end
-          else if (step == 2 && byte_done) step <= 3;
+          else if (step == 2 && byte_done) step <= ack_n ? 10 : 3;
           else if (step == 3 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'h21, 1'b0, 1'b0); cmd_byte <= 1'b1; step <= 4; end
           else if (step == 4 && byte_done) step <= 5;
           else if (step == 5 && eng == E_BITS && nbit == 0 && cc == 0) begin cmd_rstart <= 1'b1; step <= 20; end
           else if (step == 20 && eng == E_RSTART) step <= 6;
           else if (step == 6 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'hA9, 1'b0, 1'b0); cmd_byte <= 1'b1; step <= 7; end
-          else if (step == 7 && byte_done) step <= 8;
+          else if (step == 7 && byte_done) step <= ack_n ? 10 : 8;
           else if (step == 8 && eng == E_BITS && nbit == 0 && cc == 0) begin issue(8'h00, 1'b1, 1'b1); cmd_byte <= 1'b1; step <= 9; end
           else if (step == 9 && byte_done) begin status <= rbyte; step <= 10; end
           else if (step == 10 && eng == E_BITS && nbit == 0 && cc == 0) begin cmd_stop <= 1'b1; step <= 11; end

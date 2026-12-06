@@ -733,7 +733,7 @@ impl Foreign for UcieEnv {
                 if self.t - t0 >= 3000 + self.hb_hold {
                     let rr = &ad.reg_results;
                     let want = ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops());
-                    let reg_ok = (rr.len() == want.len() || ((ad.mbx_script_on() || ad.comp_script_on()) && rr.len() > want.len())) && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1));
+                    let reg_ok = (rr.len() == want.len() || ((ad.mbx_script_on() || ad.comp_script_on() || ad.extra_reads) && rr.len() > want.len())) && rr.iter().zip(&want).all(|(r, w)| r.1 == w.0 && (r.1 != 0 || r.2 == w.1 || (w.1.is_none() && r.2.is_some())));
                     if !reg_ok {
                         self.finish(io, Some(format!("register accesses answered wrongly: {:?}", rr.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>())));
                     } else if ad.mbx_script_on() && (ad.mbx_ok != 5 || ad.mbx_bad != 0) {

@@ -1564,6 +1564,12 @@ impl Adapter {
         if ld_was_down {
             // the Link came back from LinkReset / Disabled: another batch runs over it
             self.total += self.batch;
+            if ld_plan >= LD_SB_CP {
+                // after a UIE the partner's Uncorrectable Error Status (Internal Error) and Link Status are read again: the checker judges them (UC-RG5)
+                self.reg_q.push_back(RegOp { write: false, cfg: false, addr: 0x10, data: 0 });
+                self.reg_q.push_back(RegOp { write: false, cfg: true, addr: 0x14, data: 0 });
+                self.extra_reads = true;
+            }
         }
         if let Some((acm, regs, fin, lsi, flt, done, flr)) = comp {
             (self.acm, self.regs, self.acm_fin, self.lsi, self.flt_comp, self.flt_comp_done, self.acm_flr) = (acm, regs, (acm != 0).then_some(fin), lsi, flt, done, flr);

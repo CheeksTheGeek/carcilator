@@ -94,3 +94,37 @@ fn an_undefined_task_management_function_is_answered_not_supported_or_failed() {
     }
     assert_eq!(results, [(0x00, true), (0x04, false), (0x05, false), (0x08, true), (0x09, true)]);
 }
+
+/// The reserved bit matrix of `tests/golden/reserved.txt` against masks written from the tables, not read back from the checker. Columns: Flags, LUN,
+/// bytes 4, 5, 6, 7, 9 and bytes 12 - 31 (a set bit = reserved). Flags: Table 10.6; the other bytes: Table 10.13 (COMMAND), 10.15 (RESPONSE), 10.21
+/// (DATA OUT), 10.23 (DATA IN), 10.25 (READY TO TRANSFER), 10.27 (TASK MANAGEMENT REQUEST), 10.30 (TASK MANAGEMENT RESPONSE), 10.33 (QUERY REQUEST),
+/// 10.46 (QUERY RESPONSE), 10.61 (NOP OUT), 10.62 (NOP IN). Transaction specific bytes 24 - 31 of the QUERY UPIUs: Reserved in Tables 10.37 - 10.45 for
+/// every defined opcode (defined here for the vendor specific opcodes F0h - FFh).
+#[test]
+fn reserved_matrix_equals_the_masks_of_the_tables() {
+    fn line(name: &str, head: [u8; 7], used_then_reserved: &[(usize, u8)]) -> String {
+        // `used_then_reserved`: runs of (length, mask) over the 20 transaction specific bytes
+        let mut v = head.to_vec();
+        for &(n, m) in used_then_reserved {
+            v.extend(std::iter::repeat_n(m, n));
+        }
+        assert_eq!(v.len(), 27, "{name}");
+        format!("{name}: {}\n", v.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" "))
+    }
+    let want = [
+        line("NOP OUT (00)", [0xff; 7], &[(20, 0xff)]),
+        line("COMMAND (01)", [0x98, 0, 0, 0xff, 0xff, 0x0f, 0xff], &[(20, 0)]),
+        line("DATA OUT (02)", [0xf7, 0, 0x0f, 0xff, 0xff, 0x0f, 0xff], &[(8, 0), (12, 0xff)]),
+        line("TASK MANAGEMENT REQUEST (04)", [0xff, 0, 0x0f, 0, 0xff, 0x0f, 0xff], &[(12, 0), (8, 0xff)]),
+        line("QUERY REQUEST (16)", [0xff, 0xff, 0xff, 0, 0xff, 0xff, 0xff], &[(12, 0), (8, 0xff)]),
+        line("NOP IN (20)", [0xff, 0xff, 0xff, 0xff, 0, 0xff, 0xff], &[(20, 0xff)]),
+        line("RESPONSE (21)", [0x8f, 0, 0, 0x0f, 0, 0, 0], &[(4, 0), (16, 0xff)]),
+        line("DATA IN (22)", [0xf7, 0, 0x0f, 0x0f, 0xff, 0xff, 0xff], &[(8, 0), (1, 0xfe), (11, 0)]),
+        line("TASK MANAGEMENT RESPONSE (24)", [0xff, 0, 0x0f, 0x0f, 0, 0xff, 0xff], &[(8, 0), (12, 0xff)]),
+        line("READY TO TRANSFER (31)", [0xf7, 0, 0x0f, 0x0f, 0xff, 0xff, 0xff], &[(8, 0), (1, 0xfe), (11, 0)]),
+        line("QUERY RESPONSE (36)", [0xff, 0xff, 0xff, 0, 0, 0xff, 0], &[(12, 0), (8, 0xff)]),
+    ]
+    .concat();
+    let got = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/reserved.txt")).unwrap();
+    assert_eq!(got, want);
+}

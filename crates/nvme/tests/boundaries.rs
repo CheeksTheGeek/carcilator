@@ -2110,6 +2110,17 @@ fn a_compare_whose_data_was_never_seen_is_not_judged() {
     let mut h = io_h(&good_identify());
     io_st(&mut h, rw(nop::COMPARE, 0, 1), Status::SUCCESS);
     assert!(!h.rules().contains(&"NVME-V8"));
+    // a null PRP1 yields no data pointer at all (the pointer is the host's mistake, a different rule): nothing to compare
+    let mut h = io_h(&good_identify());
+    let mut s = rw(nop::COMPARE, 0, 1);
+    s.prp1 = 0;
+    io_st(&mut h, s, Status::SUCCESS);
+    assert!(!h.rules().contains(&"NVME-V8"));
+    // a deliberately invalid Compare (negative mode, LBA beyond the namespace) with its data in place is not judged by the data either
+    let mut h = io_h(&good_identify());
+    h.c.set_negative(true);
+    io_st(&mut h, rw(nop::COMPARE, 5000, 1), Status::LBA_RANGE);
+    assert!(!h.rules().contains(&"NVME-V8"));
 }
 
 #[test]

@@ -107,6 +107,13 @@ pub struct MbTx {
     pub cont: bool,
     /// Alternate the parking level of the gated clock (ACTIVE, 5.11).
     pub alt_park: bool,
+    /// Runtime Recalibration (UCIe 4.0 4.6, 5.5.1): the Track Transmitter sends the pattern of the forwarded clock (`trk_pat`, with the clock running whatever the clock mode); when it
+    /// does not, an unterminated Link holds Track at `trk_idle_hi`, which alternates between consecutive iterations.
+    pub trk_pat: bool,
+    pub trk_idle_hi: bool,
+    /// Defects: the pattern is not sent (UC-RC1); the idle level does not alternate (UC-RC2).
+    pub flt_recal_no_pattern: bool,
+    pub flt_recal_no_flip: bool,
     pub lfsr: Vec<Lfsr>,
     clk: Clk,
     park_next: bool,
@@ -138,6 +145,10 @@ impl MbTx {
             idle: Idle::Tri,
             cont: false,
             alt_park: false,
+            trk_pat: false,
+            trk_idle_hi: false,
+            flt_recal_no_pattern: false,
+            flt_recal_no_flip: false,
             lfsr: (0..68).map(Lfsr::seeded).collect(),
             clk: Clk::Parked(false),
             park_next: true,
@@ -199,6 +210,17 @@ impl MbTx {
         self.map.test_id(p).filter(|x| *x >= n || self.map.functional.contains(x))
     }
 
+    /// The level of Track when the Transmitter drives it in ACTIVE: the forwarded clock's level while the Runtime Recalibration pattern runs, else the idle level.
+    fn trk_level(&self, ckp: bool) -> Level {
+        if self.trk_pat && !self.flt_recal_no_pattern {
+            Level::from_bool(ckp)
+        } else if self.flt.trk_high || self.trk_idle_hi {
+            Level::Hi
+        } else {
+            Level::Lo
+        }
+    }
+
     fn idle_dir(&self, o: &mut Dir) {
         let g = self.g;
         match self.idle {
@@ -233,7 +255,7 @@ impl MbTx {
                 }
                 o.vld = Level::Lo;
                 o.rdvld = if g.adv() { Level::Lo } else { Level::Z };
-                o.trk = if self.flt.trk_high { Level::Hi } else { Level::Lo };
+                o.trk = self.trk_level(self.ckp);
                 o.rdck = if g.adv() { Level::Lo } else { Level::Z };
                 if self.flt.x_lane {
                     o.data.set(1, Level::X);
@@ -266,7 +288,7 @@ impl MbTx {
     fn set_clock(&self, o: &mut Dir, p: bool, g: Geometry) {
         o.ckp = Level::from_bool(p);
         o.ckn = Level::from_bool(p == self.flt.ckn_same);
-        o.trk = if self.flt.trk_high { Level::Hi } else { Level::Lo };
+        o.trk = self.trk_level(p);
         o.rdck = if g.adv() { Level::Lo } else { Level::Z };
     }
 
@@ -288,7 +310,7 @@ impl MbTx {
         let aligned = self.grid.is_none_or(|g0| (self.ui_count - g0) % 8 == 0);
         let flit_active = self.blk.is_some() || (!self.pending.is_empty() && aligned);
         // a gated clock restarts so that its first UI is on the 8 UI grid of the first block of ACTIVE
-        let want_start = self.cont || self.job.is_some() || (!self.pending.is_empty() && self.grid.is_none_or(|g0| (self.ui_count + u64::from(PREAMBLE_UI) - g0) % 8 == 0));
+        let want_start = self.cont || self.trk_pat || self.job.is_some() || (!self.pending.is_empty() && self.grid.is_none_or(|g0| (self.ui_count + u64::from(PREAMBLE_UI) - g0) % 8 == 0));
         // the Clk job drives the clock and track pins by itself
         if let Some((Job::Clk, ref mut left, ref mut pos)) = self.job {
             let on = *pos % self.flt.clk_iter < self.flt.clk_edges;
@@ -434,8 +456,8 @@ impl MbTx {
                 o.vld = Level::from_bool(vld);
                 o.rdvld = if g.adv() { Level::Lo } else { Level::Z };
                 self.last_bits = Lv { v: data.v & !data.u, u: 0 };
-            } else if self.cont {
-                // free-running: keep toggling, valid low
+            } else if self.cont || self.trk_pat {
+                // free-running (also while the Track pattern of a Runtime Recalibration runs: the clock is enabled for it, 4.6): keep toggling, valid low
             } else if self.post > 0 {
                 self.post -= 1;
             } else {

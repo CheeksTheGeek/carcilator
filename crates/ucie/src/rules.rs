@@ -44,6 +44,8 @@ rule_enum! {
         PnX => ("UC-PN2", "UCIe 4.0 chapter 5 (signalling)", "no sideband pin and no mainband pin that is driven is unknown (X)"),
         PnTrack => ("UC-PN3", "UCIe 4.0 4.5.3.3.5 .. 4.5.3.7", "the Track Transmitter is held low from MBINIT.REVERSALMB to PHYRETRAIN (outside MBINIT.REPAIRCLK and Runtime Recalibration)"),
         PnClock => ("UC-PN4", "UCIe 4.0 4.5.3.3.4 .. 4.5.3.7", "when the forwarded clock does not toggle in the training states it is held differential low (CKP low, CKN high) or free running"),
+        RecalTrack => ("UC-RC1", "UCIe 4.0 4.6, 5.5.1", "between its {RECAL.track pattern init resp} and the {RECAL.track pattern done req} of the partner a module sends the Track pattern: Track follows the forwarded clock (1010 ..., phase aligned with it) and the clock runs"),
+        RecalIdle => ("UC-RC2", "UCIe 4.0 4.6", "\"For unterminated Link, when not sending the required pattern the Track signal must continue alternating between being held low and held high (for anti aging) across consecutive Track recalibration iterations\": a module in ACTIVE holds Track low until it has served an iteration and then at the level the iterations alternate to (high after an odd number, low after an even one)"),
         // ---- MB: mainband framing and clock -----------------------------------------------------------------------------
         MbValid => ("UC-MB1", "UCIe 4.0 4.1.2, 5.11", "Valid frames 8 UI of data: asserted for the first 4 UI and de-asserted for the next 4 UI; in ACTIVE every frame starts a multiple of 8 UI after the first one"),
         MbClkDiff => ("UC-MB2", "UCIe 4.0 4.1.3, 5.11", "the forwarded clock is differential: CKP and CKN are complementary whenever the clock toggles"),
@@ -102,7 +104,7 @@ rule_enum! {
         RdStall => ("UC-RD6", "UCIe 4.0 10.3.2 (rules 2 .. 6)", "the pl_stallreq / lp_stallack handshake is four-phase: pl_stallreq rises only while lp_stallack is low and falls only while lp_stallack is high, lp_stallack rises only while pl_stallreq is high and falls only after pl_stallreq fell, and lp_irdy is low while lp_stallack is high"),
         RdStallUse => ("UC-RD7", "UCIe 4.0 10.3.2", "\"On RDI, the Stallreq/Ack mechanism must be used when exiting Active state to Retrain, PM, LinkReset or Disabled states\": pl_state_sts leaves Active for one of them only after lp_stallack rose in a handshake since the Active entry"),
         RdPm => ("UC-RD5", "UCIe 4.0 10.1.7, 10.3.3.2", "RDI enters L1 / L2 only while lp_state_req asks for it"),
-        PmRequest => ("UC-PM1", "UCIe 4.0 10.1.7", "a PM request ({LinkMgmt.RDI.Req.L1 / L2}) is sent only from ACTIVE with no traffic: every flit either module sent is acknowledged (empty retry buffer, nothing pending)"),
+        PmRequest => ("UC-PM1", "UCIe 4.0 10.1.7", "a PM request ({LinkMgmt.Adapter0.Req.L1 / L2} of the Adapter LSM, {LinkMgmt.RDI.Req.L1 / L2} of the RDI) is sent only from ACTIVE with no traffic: every flit either module sent is acknowledged (empty retry buffer, nothing pending)"),
         PmResponse => ("UC-PM2", "UCIe 4.0 10.1.7", "a Physical Layer responds to a PM request (PM response or PMNAK) within 2 us"),
         PmEntry => ("UC-PM3", "UCIe 4.0 10.1.7", "PM (L1 / L2) is entered only once both Physical Layers have sent and received a valid PM response"),
         PmExit => ("UC-PM4", "UCIe 4.0 10.1.7, 10.3.3.3", "{LinkMgmt.RDI.Rsp.Active} (PM exit and Active entry) is sent only after the Link retraining has finished (LTSM in LINKINIT)"),

@@ -151,6 +151,11 @@ struct Side {
     ld_adapter: Option<u8>,
     /// The Adapter LSM PM handshake that is through ({LinkMgmt.Adapter0.Rsp.L1 / L2} seen), RDI encoding (UC-PM6).
     pm_adapter: Option<u8>,
+    /// Runtime Recalibration (UC-RC1, UC-RC2): the Track pattern of this module runs (init resp sent), the tick of the last change, the done req of the partner that ends it, iterations served.
+    rc: bool,
+    rc_t: u64,
+    rc_stop: Option<u64>,
+    rc_served: u32,
     ld_rsp_sent: bool,
     ld_rsp_got: bool,
     ld_down_t: Option<u64>,
@@ -286,6 +291,10 @@ impl Side {
             uie_t: None,
             ld_adapter: None,
             pm_adapter: None,
+            rc: false,
+            rc_t: 0,
+            rc_stop: None,
+            rc_served: 0,
             ld_rsp_sent: false,
             ld_rsp_got: false,
             ld_down_t: None,
@@ -391,6 +400,8 @@ pub struct Checker {
     pub raw_words: u64,
     /// L1 / L2 entries and exits seen on the pins (LTSM states).
     pub pm_l1_in: u64,
+    /// Runtime Recalibration iterations completed (the {RECAL.track pattern done resp} seen).
+    pub recals: u64,
     /// Adapter LSM PM handshakes seen: {Rsp.L1 / L2} (both Adapters in PM), {Rsp.PMNAK}, and PM exits ({Rsp.Active} of an L1 exit).
     pub pm_ad_rsp: u64,
     pub pm_ad_nak: u64,
@@ -449,13 +460,17 @@ fn is_training_clock_state(s: u8) -> bool {
     (S_MBINIT_REPAIRVAL..=S_MBTRAIN_REPAIR).contains(&s) && s != S_MBINIT_REPAIRCLK && !(0x26..0x30).contains(&s) || s == S_LINKINIT || s == S_PHYRETRAIN
 }
 
+/// Ticks between the decode of {RECAL.track pattern init resp} and the first tick the Track pattern is judged (defined here: the Transmitter starts the pattern when its sideband
+/// transmitter is idle again, one 32 UI gap (320 ticks) after the response word, plus a margin of 16 ticks).
+const RC_GRACE_TICKS: u64 = 336;
+
 fn track_low_state(s: u8) -> bool {
     (S_MBINIT_REVERSALMB..=S_MBTRAIN_REPAIR).contains(&s) && !(0x26..0x30).contains(&s) || matches!(s, S_LINKINIT | S_ACTIVE | S_PHYRETRAIN)
 }
 
 impl Checker {
     pub fn new(g: Geometry, ms: u64) -> Checker {
-        Checker { g, ms, t: 0, line_err: [false; 2], s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
+        Checker { g, ms, t: 0, line_err: [false; 2], s: [Side::new(g), Side::new(g)], v: Vec::new(), neg_rate: 0, cont: false, strict_initial_reset: false, flit_mode: true, msgs: 0, frames: 0, id_windows: 0, lfsr_windows: 0, flits: 0, f2_flits: 0, pds_tokens: 0, raw_words: 0, pm_l1_in: 0, recals: 0, pm_ad_rsp: 0, pm_ad_nak: 0, pm_ad_exit: 0, retrains: 0, repairs: 0, trainerrors: 0, pm_l1_out: 0, pm_l2_in: 0, pm_l2_out: 0, shp_exits: 0, sb_mgmt: false, mbx_local: [false; 2], inj_local: [false; 2], test_flits: 0, degrades: 0, mg: [MgPath::default(), MgPath::default()], mg_flits: 0, mg_sb_msgs: 0, cxl_fin: None, cxl_flits: [0; 3] }
     }
 
     fn ps(&self) -> u64 {
@@ -561,6 +576,12 @@ impl Checker {
             let s = &mut self.s[i];
             if matches!(st, S_L1 | S_L2) {
                 s.pm_adapter = None;
+            }
+            if st == S_ACTIVE || old == S_ACTIVE {
+                s.rc = false;
+                s.rc_stop = None;
+                s.rc_served = 0;
+                s.rc_t = self.t;
             }
             if matches!(old, S_L1 | S_L2) || st == S_ACTIVE {
                 s.pm_rsp_sent = false;
@@ -767,10 +788,39 @@ impl Checker {
                 self.pm_ad_rsp += 1;
             }
             "LinkMgmt.Adapter0.Rsp.PMNAK" => self.pm_ad_nak += 1,
+            "RECAL.track pattern init resp" => {
+                self.s[i].rc = true;
+                self.s[i].rc_t = t;
+                self.s[i].rc_stop = None;
+            }
+            "RECAL.track pattern done req" => {
+                if self.s[j].rc {
+                    self.s[j].rc_stop = Some(t);
+                }
+            }
+            "RECAL.track pattern done resp" => {
+                let s = &mut self.s[i];
+                if s.rc {
+                    s.rc = false;
+                    s.rc_t = t;
+                    s.rc_stop = None;
+                    s.rc_served += 1;
+                    self.recals += 1;
+                }
+            }
             "LinkMgmt.Adapter0.Rsp.Active" if self.s[i].st == S_ACTIVE && self.pm_l1_out > self.pm_ad_exit => self.pm_ad_exit += 1,
             "LinkMgmt.Adapter0.Req.Active" if self.s[i].st != S_ACTIVE => {
                 let st = self.s[i].st;
                 self.report(Rule::PmAdapterUp, format!("module {i}: {{LinkMgmt.Adapter0.Req.Active}} in {} (the RDI is not Active)", state_name(st)));
+            }
+            "LinkMgmt.Adapter0.Req.L1" | "LinkMgmt.Adapter0.Req.L2" => {
+                // Figure 3-28: "Once both vLSMs are in PM, Retry buffer empty, then do Adapter LSM handshake"
+                let (a, b) = (&self.s[i], &self.s[j]);
+                let quiet = (a.last_new == 0 || a.acked == a.last_new) && (b.last_new == 0 || b.acked == b.last_new);
+                if a.st != S_ACTIVE || !quiet {
+                    let (st, ai, bi) = (a.st, a.acked, b.acked);
+                    self.report(Rule::PmRequest, format!("module {i}: {} in {} with unacknowledged flits (acked {ai} / {bi})", m.name, state_name(st)));
+                }
             }
             "LinkMgmt.RDI.Req.L1" | "LinkMgmt.RDI.Req.L2" => {
                 let k = if m.name.ends_with("L1") { crate::phy::RDI_L1 } else { crate::phy::RDI_L2 };
@@ -1479,8 +1529,23 @@ impl Checker {
                 vs.push((Rule::PnTri, format!("module {i}: mainband Transmitter driven in {}", state_name(st))));
             }
         }
-        if track_low_state(st) && age > 8 && d.trk != Level::Lo {
+        if track_low_state(st) && st != S_ACTIVE && age > 8 && d.trk != Level::Lo {
             vs.push((Rule::PnTrack, format!("module {i}: track {:?} in {}", d.trk, state_name(st))));
+        }
+        if st == S_ACTIVE && age > 8 {
+            // Runtime Recalibration (4.6): the pattern while an iteration runs, else the level the iterations alternate to (low until the first one)
+            let s = &self.s[i];
+            if s.rc {
+                if s.rc_stop.is_none_or(|ts| t + 4 < ts) && t > s.rc_t + RC_GRACE_TICKS && d.trk.known() && d.ckp.known() && d.trk != d.ckp {
+                    vs.push((Rule::RecalTrack, format!("module {i}: Track {:?} while the forwarded clock is {:?} during a Runtime Recalibration iteration", d.trk, d.ckp)));
+                }
+            } else if t > s.rc_t + 8 {
+                let want = if s.rc_served % 2 == 1 { Level::Hi } else { Level::Lo };
+                if d.trk != want {
+                    let r = if s.rc_served == 0 { Rule::PnTrack } else { Rule::RecalIdle };
+                    vs.push((r, format!("module {i}: Track {:?} in ACTIVE after {} iterations, expected {:?}", d.trk, s.rc_served, want)));
+                }
+            }
         }
         let raw_edge = d.ckp.known() && self.s[i].ckp_prev.known() && d.ckp != self.s[i].ckp_prev;
         // the falling edge of a restart from a clock parked high is the start of the differential-low preamble, not a sampling edge
@@ -1601,7 +1666,7 @@ impl Checker {
                     fpos_start = true;
                 } else {
                     s.edges_after_frame += 1;
-                    if !cont && s.seen_frame && s.edges_after_frame == lim_ui("postamble_ui", 16) + 9 && st != S_MBINIT_REPAIRCLK {
+                    if !cont && !s.rc && s.seen_frame && s.edges_after_frame == lim_ui("postamble_ui", 16) + 9 && st != S_MBINIT_REPAIRCLK {
                         vs.push((Rule::MbStrobe, format!("module {i}: clock keeps toggling {} UI after the last frame in strobe mode", s.edges_after_frame)));
                     }
                 }

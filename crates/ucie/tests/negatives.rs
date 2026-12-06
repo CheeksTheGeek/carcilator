@@ -487,6 +487,22 @@ fn case(r: Rule) -> Vec<&'static str> {
         Rule::RdEntry => ifc_run(Kind::Rdi, &[s(ifc::ACTIVE, ifc::RESET), s(ifc::ACTIVE, ifc::ACTIVE)]),
         Rule::RdIrdy => ifc_run(Kind::Rdi, &[Sample { irdy: true, ..s(ifc::RESET, ifc::RESET) }]),
         Rule::RdTrdy => ifc_run(Kind::Rdi, &[Sample { trdy: true, ..s(ifc::RESET, ifc::RESET) }]),
+        Rule::RecalTrack => link_with(
+            Geometry::STD16,
+            |l| {
+                l.a.recal_plan = 1;
+                l.b.mbtx.flt_recal_no_pattern = true;
+            },
+            false,
+        ),
+        Rule::RecalIdle => link_with(
+            Geometry::STD16,
+            |l| {
+                l.a.recal_plan = 1;
+                l.b.mbtx.flt_recal_no_flip = true;
+            },
+            false,
+        ),
         Rule::PmAdapter => {
             // the RDI PM request without the Adapter LSM handshake
             let mut c = Checker::new(Geometry::STD16, MS);

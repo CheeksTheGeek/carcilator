@@ -93,6 +93,8 @@ pub struct UcieEnv {
     selfmbx: bool,
     /// `+UCIE_LD=n`: the run ends only after the Link went down and came back (the Rust Adapter's `ld_done`).
     ld_wait: bool,
+    /// `+UCIE_RECAL=n`: 1 the Rust die requests two Runtime Recalibration iterations, 2 the module does, 3 both; the run ends after them.
+    recal: u8,
     last_ifc: u32,
     /// SELF mode: two Rust modules (Standard or Advanced Package, a failed lane) instead of the module under test.
     link: Option<Link>,
@@ -231,6 +233,11 @@ impl UcieEnv {
         set_lvl(io, self.p.rx_trk, d.trk);
     }
 
+    /// The Runtime Recalibration iterations the run asked for (`+UCIE_RECAL`) are through: the Rust die's requests completed, the module's requests were served.
+    fn recal_done(&self) -> bool {
+        (self.recal & 1 == 0 || self.phy.stats.recals_done >= 2) && (self.recal & 2 == 0 || self.phy.stats.recals_served >= 2)
+    }
+
     fn finish(&mut self, io: &mut Io<'_>, fail: Option<String>) {
         if self.done {
             return;
@@ -262,10 +269,10 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls
                 )
             }
         };
@@ -328,6 +335,9 @@ impl Foreign for UcieEnv {
         cfg.sbfe_neg = sbfe;
         let mut phy = Phy::new(cfg);
         phy.rdi_req = RDI_ACTIVE;
+        if init.plusarg("UCIE_RECAL=").and_then(|v| v.parse::<u8>().ok()).is_some_and(|v| v & 1 != 0) {
+            phy.recal_plan = 2;
+        }
         let mut ch = Channel { reversed: init.param_int("BOARD_REV").unwrap_or(0) != 0, ..Channel::default() };
         let mut ch2 = ch.clone();
         if let Some(l) = init.plusarg("UCIE_STUCKSV=").and_then(|v| v.parse::<usize>().ok()) {
@@ -397,6 +407,7 @@ impl Foreign for UcieEnv {
             sv_mg: 0,
             selfmbx: init.plusarg("UCIE_SELFMBX=").is_some_and(|v| v != "0"),
             ld_wait: init.plusarg("UCIE_LD=").is_some_and(|v| v != "0"),
+            recal: init.plusarg("UCIE_RECAL=").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0),
             last_ifc: 0,
             link: if init.param_int("SELF").unwrap_or(0) != 0 {
                 let mut ca = PhyCfg::new(g, ms);
@@ -622,8 +633,8 @@ impl Foreign for UcieEnv {
         if self.t > 8 {
             let v = self.sv_ifc;
             let f = |lo: u32, w: u32| ((v >> lo) & ((1 << w) - 1)) as u8;
-            self.ifcs[2].sample(ifc::Sample { req: f(0, 4), sts: f(4, 4), irdy: v >> 8 & 1 != 0, trdy: v >> 9 & 1 != 0, rx_req: false, rx_sts: false, stallreq: false, stallack: false });
-            self.ifcs[3].sample(ifc::Sample { req: f(10, 4), sts: f(14, 4), irdy: false, trdy: false, rx_req: v >> 18 & 1 != 0, rx_sts: v >> 19 & 1 != 0, stallreq: false, stallack: false });
+            self.ifcs[2].sample(ifc::Sample { req: f(0, 4), sts: f(4, 4), irdy: v >> 8 & 1 != 0, trdy: v >> 9 & 1 != 0, rx_req: false, rx_sts: false, stallreq: v >> 20 & 1 != 0, stallack: v >> 21 & 1 != 0 });
+            self.ifcs[3].sample(ifc::Sample { req: f(10, 4), sts: f(14, 4), irdy: false, trdy: false, rx_req: v >> 18 & 1 != 0, rx_sts: v >> 19 & 1 != 0, stallreq: v >> 22 & 1 != 0, stallack: v >> 23 & 1 != 0 });
         }
         // counter traffic and its check in ACTIVE (without the adapter)
         if self.phy.is_active() {
@@ -682,7 +693,7 @@ impl Foreign for UcieEnv {
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
             let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| u64::from(m.enabled.unwrap_or(0)) * 12);
             let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
-            if ad.done() && ad.comp_done() && (!self.ld_wait || ad.ld_done) && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
+            if ad.done() && ad.comp_done() && (!self.ld_wait || ad.ld_done) && self.recal_done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.t - t0 >= 3000 {
                     let rr = &ad.reg_results;

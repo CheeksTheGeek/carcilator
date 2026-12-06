@@ -92,6 +92,11 @@ enum StallExit {
     Ld,
 }
 
+/// Ticks a module stays in ACTIVE before it requests a Runtime Recalibration iteration (defined here: UCIe 4.0 4.6 leaves the periodicity to the Receiver).
+pub const RECAL_START_TICKS: u64 = 6000;
+/// Ticks the Receiver calibrates on the Track pattern before it sends {RECAL.track pattern done req} (defined here: "an implementation-specific number of samples", 5.5.1).
+pub const RECAL_CAL_TICKS: u64 = 3000;
+
 /// Counters the harnesses print.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
@@ -103,6 +108,9 @@ pub struct Stats {
     pub bad_packets: u64,
     /// Sideband packets received with a wrong Control or Data Parity: each is a fatal Uncorrectable Internal Error that takes the RDI to LinkError (UCIe 4.0 7.1.3.1, 7.1.3.2; UC-SB16).
     pub sb_uie: u64,
+    /// Runtime Recalibration iterations this module answered (as the Track pattern Transmitter) and iterations it requested that completed.
+    pub recals_served: u64,
+    pub recals_done: u64,
 }
 
 /// Retrain encodings (Table 4-11).
@@ -238,6 +246,12 @@ pub struct Phy {
     pub flt_ld_stay: bool,
     /// A defect for the negative tests: a received parity error is dropped without the UIE (UC-SB16).
     pub flt_no_uie: bool,
+    /// Runtime Recalibration (4.6): iterations this module requests in ACTIVE (it is the Receiver that wants the Track pattern), the phase (0 idle, 1 {init req} sent, 2 pattern, 3 {done req}
+    /// sent) and its tick. Which Receiver asks, and when, is not specified: after `RECAL_START_TICKS` in ACTIVE, the pattern runs `RECAL_CAL_TICKS` (defined here).
+    pub recal_plan: u8,
+    recal_ph: u8,
+    recal_t0: u64,
+    recal_start: bool,
     pm_req_sent: Option<u8>,
     pm_got_rsp: bool,
     pm_peer: Option<(u8, u64)>,
@@ -335,6 +349,10 @@ impl Phy {
             flt_ld_early: false,
             flt_ld_stay: false,
             flt_no_uie: false,
+            recal_plan: 0,
+            recal_ph: 0,
+            recal_t0: 0,
+            recal_start: false,
             pm_req_sent: None,
             pm_got_rsp: false,
             pm_peer: None,
@@ -411,6 +429,10 @@ impl Phy {
             self.mbtx.cont = (self.cont_neg && !self.cfg.no_cont) || self.cfg.force_cont;
         }
         self.mbtx.alt_park = s == S_ACTIVE;
+        self.mbtx.trk_pat = false;
+        self.mbtx.trk_idle_hi = false;
+        self.recal_ph = 0;
+        self.recal_start = false;
         self.mbtx.grid = None;
         if s == S_RESET && self.rdi_sts == RDI_LINKERROR {
             self.rdi_sts = RDI_RESET;
@@ -677,6 +699,31 @@ impl Phy {
     fn handle_special(&mut self, r: &RxMsg) -> bool {
         match r.m.name {
             "SBINIT out of Reset" => self.sbi.oor_rx = true,
+            // Runtime Recalibration (4.6): the Module Partner answers {init req} with {init resp} and starts the Track pattern (the clock runs for it); {done req} stops it
+            "RECAL.track pattern init req" if self.st == S_ACTIVE => {
+                self.send("RECAL.track pattern init resp", 0, None);
+                // the Track Transmitter is enabled with the response: the pattern starts once the sideband transmitter is idle again (the response word and its gap are out)
+                self.recal_start = true;
+            }
+            "RECAL.track pattern done req" if self.st == S_ACTIVE => {
+                self.send("RECAL.track pattern done resp", 0, None);
+                if self.mbtx.trk_pat {
+                    self.stats.recals_served += 1;
+                    if !self.mbtx.flt_recal_no_flip {
+                        self.mbtx.trk_idle_hi = !self.mbtx.trk_idle_hi;
+                    }
+                }
+                self.mbtx.trk_pat = false;
+                self.recal_start = false;
+            }
+            "RECAL.track pattern init resp" if self.recal_ph == 1 => {
+                self.recal_ph = 2;
+                self.recal_t0 = self.t;
+            }
+            "RECAL.track pattern done resp" if self.recal_ph == 3 => {
+                self.recal_ph = 0;
+                self.stats.recals_done += 1;
+            }
             "TRAINERROR Entry req" => {
                 // (the defect `flt_ld_stay`: a die whose RDI is in LinkReset / Disabled but whose Link does not go down ignores the partner's request too)
                 if !matches!(self.st, S_RESET | S_TRAINERROR) && !(self.flt_ld_stay && matches!(self.rdi_sts, RDI_LINKRESET | RDI_DISABLED)) {
@@ -1404,7 +1451,28 @@ impl Phy {
         }
     }
 
+    /// The Receiver side of a Runtime Recalibration iteration (4.6 steps 1, 3, 7): request the Track pattern, calibrate on it, tell the partner it can stop.
+    fn recal_request(&mut self) {
+        match self.recal_ph {
+            0 if self.recal_plan > 0 && self.st_age() >= RECAL_START_TICKS && self.rdi_sts == RDI_ACTIVE && self.sbtx.is_idle() => {
+                self.send("RECAL.track pattern init req", 0, None);
+                self.recal_ph = 1;
+            }
+            2 if self.t - self.recal_t0 >= RECAL_CAL_TICKS && self.sbtx.is_idle() => {
+                self.send("RECAL.track pattern done req", 0, None);
+                self.recal_ph = 3;
+                self.recal_plan -= 1;
+            }
+            _ => {}
+        }
+    }
+
     fn active(&mut self) {
+        if self.recal_start && self.sbtx.is_idle() {
+            self.recal_start = false;
+            self.mbtx.trk_pat = true;
+        }
+        self.recal_request();
         self.ld_active();
         if matches!(self.rdi_sts, RDI_LINKRESET | RDI_DISABLED) {
             return;

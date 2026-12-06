@@ -36,6 +36,8 @@ impl Rule {
             Rule::PnX => "1.0",
             Rule::PnTrack => "1.1",
             Rule::PnClock => "1.1",
+            Rule::RecalTrack => "1.0",
+            Rule::RecalIdle => "1.1",
             Rule::MbValid => "1.0",
             Rule::MbClkDiff => "1.0",
             Rule::MbUi => "1.0",

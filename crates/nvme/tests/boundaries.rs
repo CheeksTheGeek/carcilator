@@ -1795,3 +1795,105 @@ fn flush_of_all_namespaces_is_checked_against_fb_in_every_revision() {
         assert_eq!(h.rules(), expect(bad, "NVME-V43"), "VS {vs:#x} VWC {vwc:#x} Flush {st:?}");
     }
 }
+
+// ---- closers of the source-mutation survivors of the register checks (round 3) ----------------------------------------------
+
+#[test]
+fn cap_reserved_bits_each_raise_nvme_v5_and_their_neighbours_do_not() {
+    let base = cap(63, 0, 4).encode();
+    // CAP[23:19] reserved: every bit; CAP[18:17] (AMS), CAP[24] and CAP[63:62] / CAP[61] (NSSES)
+    for bit in 0..64u32 {
+        let v = base | 1u64 << bit;
+        if bit < 16 || (24..32).contains(&bit) || (32..62).contains(&bit) && bit != 61 {
+            continue; // MQES, TO and the other defined fields change other things; only the reserved ranges and their edges are probed
+        }
+        let mut c = Checker::new();
+        c.rd(0, v as u32);
+        c.rd(4, (v >> 32) as u32);
+        let reserved = (19..=23).contains(&bit) || bit >= 62;
+        assert_eq!(c.rules().contains(&Rule::CapSanity), reserved, "CAP bit {bit}");
+    }
+}
+
+#[test]
+fn mpsmin_equal_to_mpsmax_is_legal_above_it_is_not() {
+    for (mn, mx, bad) in [(2u8, 2u8, false), (2, 3, false), (3, 2, true), (0, 0, false), (15, 15, false)] {
+        let mut c = Checker::new();
+        let v = cap(63, mn, mx).encode();
+        c.rd(0, v as u32);
+        c.rd(4, (v >> 32) as u32);
+        assert_eq!(c.rules().contains(&Rule::CapSanity), bad, "MPSMIN {mn} MPSMAX {mx}");
+    }
+}
+
+#[test]
+fn vs_must_be_one_of_the_eleven_defined_versions() {
+    let defined = [0x0001_0000u32, 0x0001_0100, 0x0001_0200, 0x0001_0201, 0x0001_0300, 0x0001_0400, 0x0002_0000, 0x0002_0100, 0x0002_0200, 0x0002_0300, 0x0002_0400];
+    for v in defined {
+        let mut c = Checker::new();
+        c.rd(VS, v);
+        assert!(!c.rules().contains(&Rule::VersionDefined), "VS {v:#x} is defined");
+    }
+    // every defined version, one below and one above it
+    for v in defined {
+        for bad in [v.wrapping_sub(1), v + 1] {
+            if defined.contains(&bad) {
+                continue;
+            }
+            let mut c = Checker::new();
+            c.rd(VS, bad);
+            assert!(c.rules().contains(&Rule::VersionDefined), "VS {bad:#x} is not defined");
+        }
+    }
+    for bad in [0u32, 0x0000_ffff, 0x0001_00ff, 0x0001_0101, 0x0003_0000] {
+        let mut c = Checker::new();
+        c.rd(VS, bad);
+        assert!(c.rules().contains(&Rule::VersionDefined), "VS {bad:#x} is not defined");
+    }
+}
+
+/// A checker with 65 MSI-X vectors programmed and a completion queue on vector `iv` that is masked: one completion is held back.
+fn mx_big(iv: u16) -> H {
+    let mut h = H::new();
+    h.c.msix_table = true;
+    h.c.vectors = 65;
+    for v in 0..65 {
+        mx_program(&mut h.c, v);
+    }
+    h.identify_ctrl(3, 3, 0x0d);
+    h.identify_ns(2048, 9);
+    h.num_queues(4);
+    h.create_cq(1, 15, iv, true);
+    h.create_sq(1, 1, 15);
+    h.c.wr(MSIX_TABLE + 16 * iv as u64 + 12, 1);
+    h.clear();
+    h.io(rw(nop::FLUSH, 0, 1));
+    let cid = h.cid - 1;
+    h.io_cqe(cid, h.io_tail);
+    h
+}
+
+#[test]
+fn the_pba_of_a_held_vector_is_checked_at_its_own_bit_in_its_own_dword() {
+    // vector 33 is bit 1 of PBA dword 1: bits 0 and 2 set around it must not satisfy it
+    let mut h = mx_big(33);
+    h.c.rd(MSIX_PBA + 4, 0b101);
+    assert!(h.rules().contains(&"NVME-I7"), "bit 1 of dword 1 clear");
+    let mut h = mx_big(33);
+    h.c.rd(MSIX_PBA + 4, 0b010);
+    assert!(!h.rules().contains(&"NVME-I7"), "bit 1 of dword 1 set");
+    // vector 31 is bit 31 of dword 0, vector 32 bit 0 of dword 1
+    let mut h = mx_big(31);
+    h.c.rd(MSIX_PBA, 1);
+    assert!(h.rules().contains(&"NVME-I7"), "vector 31");
+    let mut h = mx_big(31);
+    h.c.rd(MSIX_PBA, 1 << 31);
+    assert!(!h.rules().contains(&"NVME-I7"), "vector 31 set");
+    // vector 64 lives in the second quadword of the PBA, which a 65-vector table has
+    let mut h = mx_big(64);
+    h.c.rd(MSIX_PBA + 8, 0);
+    assert!(h.rules().contains(&"NVME-I7"), "vector 64");
+    let mut h = mx_big(64);
+    h.c.rd(MSIX_PBA + 8, 1);
+    assert!(!h.rules().contains(&"NVME-I7"), "vector 64 set");
+}

@@ -335,6 +335,20 @@ fn p5v_loss_resets_everything_the_text_lists_and_nothing_on_a_repeat() {
 }
 
 #[test]
+fn p5v_loss_clears_exactly_the_ced_register_bytes_0x50_to_0x5a() {
+    // 10.4.1.8: the CED fields (0x50 .. 0x5A) are reset by the loss of +5 V; the neighbours 0x4F and 0x5B (reserved) are not touched
+    let mut s = Scdc::new();
+    for o in 0x4Eu8..=0x5C {
+        s.sink_set(o, 0xA5);
+    }
+    s.set_p5v(10, false);
+    for o in 0x4Eu8..=0x5C {
+        let want = if (0x50..=0x5A).contains(&o) { 0 } else { 0xA5 };
+        assert_eq!(s.raw(o), want, "offset {o:#x}");
+    }
+}
+
+#[test]
 fn sink_defect_rr_enable_survives_only_rr_enable() {
     let mut s = Scdc::new();
     s.bug = SinkBug::RrEnableSurvives5v;

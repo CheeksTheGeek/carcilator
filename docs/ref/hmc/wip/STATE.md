@@ -38,3 +38,12 @@ Mismatches to fix next:
 - All +FLIPH/+FLIPC runs: flips=0, the flip never fires (flip cycle 3000 is before traffic starts or host idle at that clock; use a later cycle / trigger on the Nth packet). This explains every LK*/HQ* mismatch (no corruption injected).
 - PW4 (+LRP_NS=50): also IN4 and PW1 and a watchdog; the short pulse leaves cube/host retrain out of step.
 - g8 (8 GB, 128 B block): TX3 TX4 TX6 TX7 reported on a clean run: SV cube vs Rust golden disagree for DENS=1/BLOCK=2 (find which side is wrong against the spec address map before touching either).
+
+## Log (hmc3 lane, 2026-12-07): run_all 20/32 -> 32/32 (see counts in the lane report)
+Root causes (all found by trace, none by widening a rule):
+- Flips: +FLIPH/+FLIPC were clock triggers (3000), but the whole run's traffic is over by ~clock 3000. Now `+FLIPH=n` / `+FLIPC=n` corrupt the n-th non-NULL FLIT of that direction (n=40 in run_all); PASS flip runs assert flips>=1 (+ retries/replayed/irtry).
+- g8: the Rust golden `Cube::new` ignored cfg.block / cfg.density (Regs::new always came up 64 B / 4 GB), so the checker decoded 64 B while the SV cube (correct) decoded 128 B. HMC 2.1 Table 11 (8 GB, 128 B): Vault[0]=ADRS[7], Bank[0]=ADRS[12]..Bank[3]=ADRS[15]; addr.rs already matched it. Fixed in cube.rs (+ unit test configured_block_and_density_select_the_map).
+- PW4 (+LRP_NS=50 is below tLRP min 100 ns, a valid PW4 stimulus): two reference bugs. (1) SV cube's LxTXPS delay timer restarted on every LxRXPS edge, swallowing a pulse shorter than tPST: now an edge queue reproduces every transition (PW1 gone). (2) Host monitor took the cube's stale NULL FLITs (cube still active until its TXPS falls) as retrain progress and deadlocked training (IN4 + watchdog): it now ignores cube NULL/TS1 until LxTXPS has fallen and risen after a pulse/sleep.
+- LK7 (+HQ=4): a packet before the replay derails the link by itself (rules_lk.rs lk7 already judges "first report + 8 clocks"); the E2E monitor now does the same (stops 8 clocks after the first violation, no late-deadline check) instead of running the cascade.
+Remaining (unchanged list above): 20-seed sweep (tools/hmc/sweep.sh does not exist yet: SEED=n tools/hmc/run_all.sh works), mutation (mutate.sh), PHY layer, item 4/7/8.
+Env for this lane: HMC_TARGET_PREFIX=hmc3 OUT_ROOT=/mnt/bulk/carc-scratch-models/hmc3/out TMPDIR=/mnt/bulk/carc-scratch-models/hmc3/tmp.

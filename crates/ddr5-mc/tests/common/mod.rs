@@ -21,6 +21,11 @@ pub struct Rig {
     pub reads_bad: u64,
     expect: HashMap<u32, [u16; 16]>,
     pub write_acks: u64,
+    /// Every command word the controller put on the DFI: (memory clock, first CA word of the command), in order.
+    pub cmd_log: Vec<(i64, u16)>,
+    /// DFI clock (step index) at which the controller first saw `dfi_init_complete`, and at which its initialization sequence finished.
+    pub init_seen: Option<u64>,
+    pub init_done_at: Option<u64>,
 }
 
 pub struct Spec {
@@ -52,12 +57,23 @@ impl Rig {
         mcfg.rfm = s.rfm;
         let mc = Ddr5Mc::new(mcfg, &link);
         let chk = Checker::new(link, Box::new(classify)).unwrap();
-        Rig { phy, mc, chk, last: DfiOut::default(), steps: 0, reads_ok: 0, reads_bad: 0, expect: HashMap::new(), write_acks: 0 }
+        Rig { phy, mc, chk, last: DfiOut::default(), steps: 0, reads_ok: 0, reads_bad: 0, expect: HashMap::new(), write_acks: 0, cmd_log: Vec::new(), init_seen: None, init_done_at: None }
     }
 
     /// One DFI clock of the closed loop.
     pub fn step(&mut self) {
+        if self.init_seen.is_none() && self.last.phy.init_complete {
+            self.init_seen = Some(self.steps);
+        }
         let d = self.mc.step(&self.last);
+        if self.init_done_at.is_none() && self.mc.init_done {
+            self.init_done_at = Some(self.steps);
+        }
+        for (p, c) in d.mc.cmd.iter().enumerate().take(2) {
+            if c.cs & 1 != 0 {
+                self.cmd_log.push((2 * self.steps as i64 + p as i64, c.cmdaddr as u16));
+            }
+        }
         let o = self.phy.step(&d);
         self.chk.step(&d.mc, &o.phy);
         self.last = o;

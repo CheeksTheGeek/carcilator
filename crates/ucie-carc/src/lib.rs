@@ -34,6 +34,8 @@ fn idx_out(init: &Init<'_>, n: &str) -> usize {
 struct Ports {
     sv_sb_d: usize,
     sv_sb_ck: usize,
+    sv_sb_drd: usize,
+    sv_sb_ckrd: usize,
     sv_data: usize,
     sv_vld: usize,
     sv_ckp: usize,
@@ -62,6 +64,8 @@ struct Ports {
     y: usize,
     rx_sb_d: usize,
     rx_sb_ck: usize,
+    rx_sb_drd: usize,
+    rx_sb_ckrd: usize,
     rx_data: usize,
     rx_vld: usize,
     rx_ckp: usize,
@@ -232,8 +236,8 @@ impl UcieEnv {
         Dir {
             sb_d: lvl(io, self.p.sv_sb_d),
             sb_ck: lvl(io, self.p.sv_sb_ck),
-            sb_drd: Level::Z,
-            sb_ckrd: Level::Z,
+            sb_drd: if self.g.adv() { lvl(io, self.p.sv_sb_drd) } else { Level::Z },
+            sb_ckrd: if self.g.adv() { lvl(io, self.p.sv_sb_ckrd) } else { Level::Z },
             data,
             vld: gate(lvl(io, self.p.sv_vld), ov),
             rdvld: if self.g.adv() { gate(lvl(io, self.p.sv_rdvld), oe(self.p.oe_rdvld)) } else { Level::Z },
@@ -247,6 +251,8 @@ impl UcieEnv {
     fn drive(&self, io: &mut Io<'_>, d: &Dir) {
         set_lvl(io, self.p.rx_sb_d, d.sb_d);
         set_lvl(io, self.p.rx_sb_ck, d.sb_ck);
+        set_lvl(io, self.p.rx_sb_drd, d.sb_drd);
+        set_lvl(io, self.p.rx_sb_ckrd, d.sb_ckrd);
         io.set_output_planes(self.p.rx_data, &[d.data.v as u64, (d.data.v >> 64) as u64], &[d.data.u as u64, (d.data.u >> 64) as u64]);
         set_lvl(io, self.p.rx_vld, d.vld);
         set_lvl(io, self.p.rx_ckp, d.ckp);
@@ -292,7 +298,7 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={} inv_pe_rust={} inv_pe_sv={} nofmt_down={} nr_rust={} nr_sv={} rlt_ins_rust={} rlt_chk_rust={} rlt_err_rust={} rlt_ins_sv={} rlt_chk_sv={} rlt_err_sv={} rlt_nak_rust={} rlt_nak_sv={} rlt_req_rust={} rlt_req_sv={} ato_rust={} ato_sv={} ckrep_tx={} ckrep_rx={} valrep_tx={} valrep_rx={} reg_extra={} dlrep_rust_tx={} dlrep_rust_rx={} dlrep_sv_tx={} dlrep_sv_rx={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={} inv_pe_rust={} inv_pe_sv={} nofmt_down={} nr_rust={} nr_sv={} rlt_ins_rust={} rlt_chk_rust={} rlt_err_rust={} rlt_ins_sv={} rlt_chk_sv={} rlt_err_sv={} rlt_nak_rust={} rlt_nak_sv={} rlt_req_rust={} rlt_req_sv={} ato_rust={} ato_sv={} ckrep_tx={} ckrep_rx={} valrep_tx={} valrep_rx={} reg_extra={} dlrep_rust_tx={} dlrep_rust_rx={} dlrep_sv_tx={} dlrep_sv_rx={} sbres_rust={} sbres_sv={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
                     self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.mg_hb, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls,
@@ -301,7 +307,8 @@ impl UcieEnv {
                     self.ad.as_ref().map_or(0, |a| a.regs.read(1, 0x2c) & 0xf), (self.sv_x >> 12) & 0xf,
                     u8::from(self.phy.mbtx.ck_remap != ucie::ckrepair::Remap::NORMAL), u8::from(self.phy.mbrx.rx_remap != ucie::ckrepair::Remap::NORMAL), u8::from(self.phy.mbtx.val_repaired), u8::from(self.phy.mbrx.val_repaired),
                     self.ad.as_ref().map_or(0, |a| a.reg_results.len().saturating_sub(ucie::d2d::reg_test_ops().len())),
-                    self.phy.lane_repairs().0, self.phy.lane_repairs().1, (self.sv_x >> 20) & 0xf, (self.sv_x >> 24) & 0xf
+                    self.phy.lane_repairs().0, self.phy.lane_repairs().1, (self.sv_x >> 20) & 0xf, (self.sv_x >> 24) & 0xf,
+                    self.phy.sb_res.unwrap_or(0), self.phy.sb_peer_res.unwrap_or(0)
                 )
             }
         };
@@ -318,6 +325,8 @@ impl Foreign for UcieEnv {
         let p = Ports {
             sv_sb_d: idx_in(init, "sv_sb_d"),
             sv_sb_ck: idx_in(init, "sv_sb_ck"),
+            sv_sb_drd: idx_in(init, "sv_sb_drd"),
+            sv_sb_ckrd: idx_in(init, "sv_sb_ckrd"),
             sv_data: idx_in(init, "sv_data"),
             sv_vld: idx_in(init, "sv_vld"),
             sv_ckp: idx_in(init, "sv_ckp"),
@@ -346,6 +355,8 @@ impl Foreign for UcieEnv {
             y: idx_in(init, "sv_y"),
             rx_sb_d: idx_out(init, "rx_sb_d"),
             rx_sb_ck: idx_out(init, "rx_sb_ck"),
+            rx_sb_drd: idx_out(init, "rx_sb_drd"),
+            rx_sb_ckrd: idx_out(init, "rx_sb_ckrd"),
             rx_data: idx_out(init, "rx_data"),
             rx_vld: idx_out(init, "rx_vld"),
             rx_ckp: idx_out(init, "rx_ckp"),

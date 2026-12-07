@@ -18,7 +18,6 @@ fn stuck(p: &[(PinId, Level)]) -> PinDefects {
 struct Out {
     ids: Vec<&'static str>,
     text: String,
-    first: Vec<(String, u64)>,
     link: Link,
     reached: bool,
 }
@@ -43,7 +42,7 @@ fn run(ab: PinDefects, ba: PinDefects, tune: impl FnOnce(&mut Link)) -> Out {
         }
     }
     let reached = l.a.st == ucie::seq_table::S_ACTIVE && l.b.st == ucie::seq_table::S_ACTIVE;
-    Out { ids: chk.rule_ids(), text: chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"), first: chk.v.iter().map(|v| (v.rule.id().to_string(), v.t)).collect(), link: l, reached }
+    Out { ids: chk.rule_ids(), text: chk.v.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n"), link: l, reached }
 }
 
 // ---- the decisions ---------------------------------------------------------------------------------------------------------------

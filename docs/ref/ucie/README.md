@@ -207,11 +207,17 @@ lines; `tools/ucie/gen_msgs.py` lists the names it could not find verbatim (they
 * `adv` (round 7c, `-G LANES=64 -G ADV=1`): the Rust Advanced Package x64 die against the **SystemVerilog x64 module** (`N = 64` data lanes + 4 redundant lanes, redundant clock / Valid pins). Channel defects on the clock, track and
   Valid pins are injected with `+UCIE_PINDEF_SV=` / `+UCIE_PINDEF_RUST=` (module -> Rust die / Rust die -> module; in self mode `_AB` / `_BA`), e.g. `ckp:lo,trk:hi,vld:lo,short=ckp+ckn`; the checker is told the same defects and judges
   UC-CR1 .. UC-CR7 from the pins and the sideband messages (`ckchk.rs`). The PASS line has `ckrep_tx / ckrep_rx / valrep_tx / valrep_rx` (the Rust die's own repairs) and `reg_extra` (the read of 9.5.3.39). Faults 214 .. 220 = CR1 .. CR7.
-  Not modelled by the x64 module: data lane repair (a failed data lane goes to TRAINERROR) and sideband repair (4.5.3.2).
+  Round 8 (lane ucie7d): **data lane repair** and **sideband repair** of the x64 module. Data lanes: `+UCIE_STUCKSV=5,20` / `+UCIE_STUCKRUST=7,40` (lists; `LATESV` / `LATERUST` for MBTRAIN.REPAIR) fail
+  lanes of the module's / the Rust die's Transmitter; the module repairs onto TRD_P (MBINIT.REPAIRMB steps 4 .. 6 and MBTRAIN.REPAIR, 4.3.3 pseudo code, up to two lanes per group of 32, the repairs add up), follows the Rust die's
+  {Apply repair} with its Receiver map, and the PASS line has `dlrep_rust_tx / dlrep_rust_rx / dlrep_sv_tx / dlrep_sv_rx`; UC-LN5 (the announced repair names exactly the failed lanes of the partner's results) and UC-LN6 (the repair is
+  checked by a repeated test); faults 222 (LN2: announced, not remapped), 223 (LN5), 224 (LN6); config `advr` = `adv` on a reversed board. Sideband: both dies send the clock pattern and {SBINIT Out of Reset} on both pairs, four
+  Receiver combinations (Result[3:0], step 6 priority), `Result` in MsgInfo[3:0], the functional pair applied at step 8 (the other pins held low, defined here), register 9.5.3.39 bits 19:16 (the partner's Result: what the Transmitter
+  drives) and 23:20 (this Receiver's Result), `sbrepair.rs`; `+UCIE_PINDEF_SV/RUST=sbd:lo,sbckrd:hi` (stuck levels of DATASB / CKSB / DATASBRD / CKSBRD only), the PASS line has `sbres_rust / sbres_sv` (Result values: 15 = all
+  combinations); UC-SR1 (redundant pair mirrors until the apply), UC-SR2 (Result = what the Receiver saw, against the declared defects), UC-SR3 (functional pair only); faults 225 .. 227 = SR1 .. SR3, 228 = RG5 (fields read 0).
 
 ## 6. Rules and negatives
 
-`rules.md` is the catalogue (126 rules: SB 16, LT 10, PN 4, MB 8, TR 4, LN 3, AD 19, PR 2, MT 4, RD 7, FD 5, RG 6, PM 7, SH 3, ST 3, CX 4, MG 7, MX 1, CP 6, LD 2, RC 2, RL 3). `tests/negatives.rs` has one scenario per rule whose `match` over
+`rules.md` is the catalogue (138 rules: SB 16, LT 10, PN 4, MB 8, TR 4, LN 5, CR 7, SR 3, AD 19, PR 2, MT 4, RD 7, FD 5, RG 6, PM 7, SH 3, ST 3, CX 4, MG 7, MX 1, CP 6, LD 2, RC 2, RL 3). `tests/negatives.rs` has one scenario per rule whose `match` over
 `Rule` is exhaustive; each must report exactly the rule's ID. Sideband / LTSM rules use a synthetic timeline, mainband rules a defect of the transmitter model (`mb::MbFlt`) in a run of two
 modules, flit rules a defect of the adapter (`d2d::Adapter::flt_*`), interface rules synthetic samples. `tests/boundary.rs` pins the one-sided limits (gap 31 / 32 UI, 12 ms
 residency, 4 ms RESET, 2 ms pattern period, 16 UI postamble, 16 UI of quiet clock) and `tests/clean.rs` requires zero violations of a legal link in nine configurations (Standard

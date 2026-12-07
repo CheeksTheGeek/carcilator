@@ -31,6 +31,7 @@ module tb;
     if (SELF == 0) rst_n = 1'b1;
   end
 
+  wire        d_sb_drd, d_sb_ckrd, e_sb_drd, e_sb_ckrd;
   wire        d_sb_d, d_sb_ck, d_vld, d_ckp, d_ckn, d_trk, d_vld_oe, d_ck_oe, d_ckn_oe, d_trk_oe, d_rdck, d_rdvld, d_rdck_oe, d_rdvld_oe;
   localparam integer NT = LANES + ((LANES >= 32) ? 4 : 0);
   wire [67:0] d_data, d_data_oe;
@@ -48,18 +49,18 @@ module tb;
   assign d_data_oe = d_data_oe_w;
   ucie_die #(.N(LANES), .MS(MS), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL)) dut (
     .clk(clk), .rst_n(rst_n),
-    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data[NT-1:0]), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk), .rx_rdck(e_rdck), .rx_rdvld(e_rdvld),
-    .tx_sb_d(d_sb_d), .tx_sb_ck(d_sb_ck), .tx_data(dn_data), .tx_vld(d_vld), .tx_ckp(d_ckp), .tx_ckn(d_ckn), .tx_trk(d_trk), .tx_rdck(d_rdck), .tx_rdvld(d_rdvld),
+    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_sb_drd(e_sb_drd), .rx_sb_ckrd(e_sb_ckrd), .rx_data(e_data[NT-1:0]), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk), .rx_rdck(e_rdck), .rx_rdvld(e_rdvld),
+    .tx_sb_d(d_sb_d), .tx_sb_ck(d_sb_ck), .tx_sb_drd(d_sb_drd), .tx_sb_ckrd(d_sb_ckrd), .tx_data(dn_data), .tx_vld(d_vld), .tx_ckp(d_ckp), .tx_ckn(d_ckn), .tx_trk(d_trk), .tx_rdck(d_rdck), .tx_rdvld(d_rdvld),
     .tx_data_oe(dn_data_oe), .tx_vld_oe(d_vld_oe), .tx_ck_oe(d_ck_oe), .tx_ckn_oe(d_ckn_oe), .tx_trk_oe(d_trk_oe), .tx_rdck_oe(d_rdck_oe), .tx_rdvld_oe(d_rdvld_oe),
     .mon_state(d_state), .st_blocks_tx(d_btx), .st_blocks_rx(d_brx), .st_blocks_bad(d_bbad), .st_crc_err(d_crc), .st_replays(d_rep), .st_flits_tx(d_ftx), .mon_ifc(d_ifc), .st_reg(d_reg), .st_mg(d_mg), .st_x(d_x), .st_y(d_y)
   );
 
   ucie_env #(.MS(MS), .BOARD_REV(BOARD_REV), .MAXRATE(MAXRATE), .CONT(CONT), .TRAFFIC(TRAFFIC), .ADAPTER(ADAPTER), .TOTAL(TOTAL), .SELF(SELF), .ADV(ADV), .BAD(BAD), .LANES(LANES)) env (
     .clk(clk),
-    .sv_sb_d(d_sb_d), .sv_sb_ck(d_sb_ck), .sv_data(d_data), .sv_vld(d_vld), .sv_ckp(d_ckp), .sv_ckn(d_ckn), .sv_trk(d_trk), .sv_rdck(d_rdck), .sv_rdvld(d_rdvld),
+    .sv_sb_d(d_sb_d), .sv_sb_ck(d_sb_ck), .sv_sb_drd(d_sb_drd), .sv_sb_ckrd(d_sb_ckrd), .sv_data(d_data), .sv_vld(d_vld), .sv_ckp(d_ckp), .sv_ckn(d_ckn), .sv_trk(d_trk), .sv_rdck(d_rdck), .sv_rdvld(d_rdvld),
     .sv_data_oe(d_data_oe), .sv_vld_oe(d_vld_oe), .sv_ck_oe(d_ck_oe), .sv_ckn_oe(d_ckn_oe), .sv_trk_oe(d_trk_oe), .sv_rdck_oe(d_rdck_oe), .sv_rdvld_oe(d_rdvld_oe),
     .sv_state(d_state), .sv_blocks_tx(d_btx), .sv_blocks_rx(d_brx), .sv_blocks_bad(d_bbad), .sv_crc_err(d_crc), .sv_replays(d_rep), .sv_flits_tx(d_ftx), .sv_ifc(d_ifc), .sv_reg(d_reg), .sv_mg(d_mg), .sv_x(d_x), .sv_y(d_y),
-    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_data(e_data), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk), .rx_rdck(e_rdck), .rx_rdvld(e_rdvld)
+    .rx_sb_d(e_sb_d), .rx_sb_ck(e_sb_ck), .rx_sb_drd(e_sb_drd), .rx_sb_ckrd(e_sb_ckrd), .rx_data(e_data), .rx_vld(e_vld), .rx_ckp(e_ckp), .rx_ckn(e_ckn), .rx_trk(e_trk), .rx_rdck(e_rdck), .rx_rdvld(e_rdvld)
   );
 
   // watchdog: the foreign module has its own (UCIE_WATCH); this one is last

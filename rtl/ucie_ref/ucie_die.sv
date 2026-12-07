@@ -77,6 +77,8 @@ module ucie_die #(
   input  wire         rst_n,
   input  wire         rx_sb_d,
   input  wire         rx_sb_ck,
+  input  wire         rx_sb_drd,   // Advanced Package: redundant sideband data and clock receivers (UCIe 4.0 4.5.3.2)
+  input  wire         rx_sb_ckrd,
   input  wire [NT-1:0] rx_data,
   input  wire         rx_vld,
   input  wire         rx_ckp,
@@ -86,6 +88,8 @@ module ucie_die #(
   input  wire         rx_rdvld,
   output reg          tx_sb_d,
   output reg          tx_sb_ck,
+  output reg          tx_sb_drd,   // redundant sideband data and clock transmitters
+  output reg          tx_sb_ckrd,
   output reg  [NT-1:0] tx_data,
   output reg          tx_vld,
   output reg          tx_ckp,
@@ -167,6 +171,20 @@ module ucie_die #(
 
   // sideband receive
   reg rx_ck_q; integer rx_bits; reg [63:0] rx_word; integer rx_low;
+  // ---- Advanced Package sideband repair (UCIe 4.0 4.5.3.2 steps 1 .. 9), written from the text ---------------------------------------------------------------------------
+  // Four Receivers sample the incoming data patterns: combination k = (data pin k[1] ? DATASBRD : DATASB, clock pin k[0] ? CKSBRD : CKSB) (the pseudo code of step 6). `sc_*` is the
+  // serial receiver of each combination, `sc_det` the combinations that showed the clock pattern (two words = 128 UI), `sb_res` Result[3:0] (frozen at the end of the pattern
+  // exchange) with the combination `sb_sel` this Receiver listens to from then on, `sb_peer_res` the Result of the partner (MsgInfo[3:0] of {SBINIT Out of Reset}); `sb_tx_ap` / `sb_tx_rd` /
+  // `sb_tx_rk`: the Transmitter drives its words on the pair of the partner's Result (data redundant, clock redundant) from step 8 on, the other pins low.
+  reg [3:0] sc_ckq, sc_det; integer sc_bits [0:3]; reg [63:0] sc_word [0:3]; integer sc_low [0:3]; integer sc_pat [0:3];
+  reg [3:0] sb_res, sb_peer_res; reg sb_sel_v, sb_res_v, sb_peer_v, sb_tx_ap, sb_tx_rd, sb_tx_rk, sb_dlv; integer sb_sel, sbk; reg sbd_in, sbc_in;
+  task sb_reset;
+    integer q;
+    begin
+      sc_ckq = 4'd0; sc_det = 4'd0; sb_res = 4'd0; sb_peer_res = 4'd0; sb_sel_v = 0; sb_res_v = 0; sb_peer_v = 0; sb_tx_ap = 0; sb_tx_rd = 0; sb_tx_rk = 0; sb_dlv = 0; sb_sel = 0;
+      for (q = 0; q < 4; q = q + 1) begin sc_bits[q] = 0; sc_word[q] = 64'd0; sc_low[q] = 1000; sc_pat[q] = 0; end
+    end
+  endtask
   reg hdr_pend; reg [63:0] hdr_w; integer hdr_t;
   reg dbg_dummy;
 
@@ -1838,7 +1856,7 @@ module ucie_die #(
         // Header Log 2 (9.5.3.8): Parameter Exchange Successful, Flit Format
         if (b == 2'd1 && o == 16'h002c) sv_rg_read = (sv_rg_read & ~32'h0003_E00F) | lnk_hw(1);
         // Clock, Track, Valid and Sideband Repair (9.5.3.39, Advanced Package): TRDCK_P, RRDCK_P, TRDVLD_P, RRDVLD_P; the sideband repair fields stay 0
-        if (ADVP && b == 2'd1 && o == 16'h1134) sv_rg_read = (FAULT == 221) ? 32'h0000_0fff & {20'd0, 2'b11, 2'b11, 4'hf, 4'hf} : {20'd0, r_rxv, r_txv, r_rxck, r_txck};   // fault 221: always "No Repair" (UC-RG5)
+        if (ADVP && b == 2'd1 && o == 16'h1134) sv_rg_read = (FAULT == 221) ? 32'h0000_0fff & {20'd0, 2'b11, 2'b11, 4'hf, 4'hf} : ({20'd0, r_rxv, r_txv, r_rxck, r_txck} | ((sb_tx_ap && sb_res_v && sb_peer_v && FAULT != 228) ? {8'd0, sb_res, sb_peer_res, 16'd0} : 32'd0));   // fault 221: always "No Repair", 228: the sideband fields read 0 (UC-RG5); bits 23:20 = this Receiver's Result, 19:16 = the partner's (the combination this Transmitter drives)
       end
     end
   endfunction
@@ -2361,7 +2379,7 @@ module ucie_die #(
     reg [7:0] ow; reg isreq;
     begin
       isreq = (code[3:0] == 4'h5);
-      if (code == 8'h91) begin sbi_oor_rx = 1; end
+      if (code == 8'h91) begin sbi_oor_rx = 1; if (ADVP) begin sb_peer_res = info[3:0]; sb_peer_v = 1; end end
       else if ({code, sub} == 16'hE500) begin
         if (st != S_RESET && st != S_TRAINERROR && !(FAULT == 191 && ld_ph == 3)) begin send(8'hEA, 8'h00, 16'h0, 1'b0, 64'd0); te_resp_pending = 1; end
       end
@@ -2554,9 +2572,9 @@ module ucie_die #(
       rx_ckp_q = 0; rx_known_q = 0; v_hist = 0; v_n = 0; v2_hist = 0; v2_n = 0; adv_reset(); cmp_lfsr = 0; rx_framing_err = 0; rx_blk_n = 0; rblk_k = 0; rblk_on = 0;
       for (i = 0; i < 4; i = i + 1) begin c_edges[i] = 0; c_quiet[i] = 0; c_prev[i] = 0; end
       for (i = 0; i < N; i = i + 1) begin tlf[i] = seed_of(i); end
-      lr_reset(); txd_core = 0;
+      lr_reset(); txd_core = 0; sb_reset();
       rx_clear();
-      tx_sb_d = 0; tx_sb_ck = 0; tx_data = 0; tx_vld = 0; tx_ckp = 0; tx_ckn = 0; tx_trk = 0; tx_data_oe = 0; tx_vld_oe = 0; tx_ck_oe = 0; tx_trk_oe = 0; tx_rdck = 0; tx_rdvld = 0; tx_rdck_oe = 0; tx_rdvld_oe = 0; tx_ckn_oe = 0;
+      tx_sb_d = 0; tx_sb_ck = 0; tx_sb_drd = 0; tx_sb_ckrd = 0; tx_data = 0; tx_vld = 0; tx_ckp = 0; tx_ckn = 0; tx_trk = 0; tx_data_oe = 0; tx_vld_oe = 0; tx_ck_oe = 0; tx_trk_oe = 0; tx_rdck = 0; tx_rdvld = 0; tx_rdck_oe = 0; tx_rdvld_oe = 0; tx_ckn_oe = 0;
       st_x = 0; st_y = 0; mon_state = S_RESET; st_blocks_tx = 0; st_blocks_rx = 0; st_blocks_bad = 0; st_crc_err = 0; st_replays = 0; st_flits_tx = 0; mon_ifc = 0;
       ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0; ad_t = 0; nrt = 0; nf_seen = 0; nf_down = 0; f208 = 0; f209 = 0;
       fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
@@ -2703,14 +2721,23 @@ module ucie_die #(
       rs_tick();
       if (ADAPTER != 0 && ad_st == 3) rlt_step();
       // ================= sideband receive =================
-      if (rx_ck_q === 1'b1 && rx_sb_ck === 1'b0) begin
-        rx_word[rx_bits] = (rx_sb_d === 1'b1);
-        rx_bits = rx_bits + 1;
-        if (rx_bits == 64) begin
-          w = rx_word; rx_bits = 0; rx_word = 0;
-          if (w == PATTERN) begin pat_rx = pat_rx + 1; if (pat_rx >= 2) sbi_det = 1; end
+      // (Advanced Package: four combinations of data and clock pin; a message word is taken from the first detected combination until the functional one is applied, then from that
+      // one only: a dead combination with a live clock reads constant words that must not become packets)
+      sb_dlv = 0;
+      for (sbk = 0; sbk < (ADVP ? 4 : 1); sbk = sbk + 1) begin
+      sbd_in = (sbk >= 2) ? rx_sb_drd : rx_sb_d; sbc_in = (sbk % 2 == 1) ? rx_sb_ckrd : rx_sb_ck;
+      if (sc_ckq[sbk] === 1'b1 && sbc_in === 1'b0) begin
+        sc_word[sbk][sc_bits[sbk]] = (sbd_in === 1'b1);
+        sc_bits[sbk] = sc_bits[sbk] + 1;
+        if (sc_bits[sbk] == 64) begin
+          w = sc_word[sbk]; sc_bits[sbk] = 0; sc_word[sbk] = 64'd0;
+          if (w == PATTERN) begin
+            if (!ADVP) begin pat_rx = pat_rx + 1; if (pat_rx >= 2) sbi_det = 1; end
+            else if (!sb_sel_v) begin sc_pat[sbk] = sc_pat[sbk] + 1; if (sc_pat[sbk] >= 2) begin sc_det[sbk] = 1'b1; sbi_det = 1; end end
+          end
+          else if (ADVP && !(sb_sel_v ? (sbk == sb_sel) : (sc_det[sbk] && !sb_dlv))) begin sc_pat[sbk] = 0; end
           else begin
-            pat_rx = 0;
+            pat_rx = 0; sc_pat[sbk] = 0; sb_dlv = 1;
             if (mpm_n > 0) begin
               mg_pl[mpm_got] = w; mpm_got = mpm_got + 1;
               if (mpm_got == mpm_n) begin
@@ -2741,8 +2768,9 @@ module ucie_die #(
           end
         end
       end
-      if (rx_sb_ck === 1'b1) rx_low = 0; else begin rx_low = rx_low + 1; if (rx_low >= 200) begin rx_bits = 0; rx_word = 0; end end
-      rx_ck_q = (rx_sb_ck === 1'b1);
+      if (sbc_in === 1'b1) sc_low[sbk] = 0; else begin sc_low[sbk] = sc_low[sbk] + 1; if (sc_low[sbk] >= 200) begin sc_bits[sbk] = 0; sc_word[sbk] = 64'd0; end end
+      sc_ckq[sbk] = (sbc_in === 1'b1);
+      end
 
       // ================= mainband receive =================
       // the pins as the logical lanes of the repaired Receiver (4.3.4, 4.3.7)
@@ -2831,13 +2859,23 @@ module ucie_die #(
             1: begin
               if (!tx_act && txq_n == 0) begin
                 if (sbi_extra > 0) begin push(PATTERN, 32, 8'd0); sbi_extra = sbi_extra - 1; end
-                else sbi_phase = 2;
+                else begin
+                  sbi_phase = 2;
+                  if (ADVP) begin
+                    // step 6: Result[3:0] is frozen (defined here); the lowest detected combination is the one this Receiver listens to from then on (fault 226: bit 0 flipped, UC-SR2)
+                    sb_res = sc_det ^ ((FAULT == 226) ? 4'b0001 : 4'b0000); sb_res_v = 1;
+                    if (sb_res == 4'd0) to_trainerror();
+                    else begin
+                      sb_sel = sb_res[0] ? 0 : sb_res[1] ? 1 : sb_res[2] ? 2 : 3; sb_sel_v = 1;
+                    end
+                  end
+                end
               end
             end
             2: begin
               if (!tx_act && txq_n == 0) begin
                 if (!sbi_oor_rx || !sbi_oor_sent) begin
-                  send(8'h91, 8'h00, 16'h0, 1'b0, 64'd0); sbi_oor_sent = 1;
+                  send(8'h91, 8'h00, ADVP ? {12'd0, sb_res} : 16'h0, 1'b0, 64'd0); sbi_oor_sent = 1;
                   // defects: an extra packet after the out-of-reset message
                   case (FAULT)
                     1: push(mk_hdr(8'h91, 8'h00, 16'h0, 1'b0) ^ (64'd1 << 62), 32, 8'd0);
@@ -2852,6 +2890,13 @@ module ucie_die #(
                     default: begin end
                   endcase
                 end else if (!sbi_done_sent) begin
+                  if (ADVP) begin
+                    // step 8: the functional sideband of the Transmitter is the combination of the partner's Result (lowest detected first); the other data and clock pins stay low
+                    if (sb_peer_res == 4'd0) to_trainerror();
+                    else begin
+                      sb_tx_rd = !(sb_peer_res[0] || sb_peer_res[1]); sb_tx_rk = sb_peer_res[0] ? 1'b0 : sb_peer_res[1] ? 1'b1 : sb_peer_res[2] ? 1'b0 : 1'b1; sb_tx_ap = 1;
+                    end
+                  end
                   send(8'h95, 8'h01, 16'h0, 1'b0, 64'd0); sbi_done_sent = 1; out_valid = 1; out_pc = -1; out_code = 8'h95; out_sub = 8'h01; sbi_phase = 3;
                 end
               end
@@ -2865,6 +2910,7 @@ module ucie_die #(
           // (the age of the state itself: `ph_age` was taken before a TRAINERROR entry of this very tick, when it still was the age of the state left)
           if (!tx_act && txq_n == 0 && (t - st_t0) > 16) begin
             rev_tried = 0; tx_rev = 0; rate = 0; ui_ticks = 2; out_valid = 0; def_valid = 0; pc = 0; next_valid = 0; pat_wait = 0; lr_reset();
+            if (ADVP) begin sb_reset(); sbi_det = 0; end
             tx_func = {N{1'b1}}; rx_func = {N{1'b1}}; my_code = 3'd3; rx_code = 3'd3; prev_pair = {3'd3, 3'd3}; deg_mine_done = 0; deg_peer_seen = 0; nf = N; nr = N;
             for (i = 0; i < 1; i = i + 1) begin end
             enter(S_RESET);
@@ -3181,7 +3227,20 @@ module ucie_die #(
           end
         end
       end
-      tx_sb_d = sbd_n; tx_sb_ck = sbck_n;
+      if (!ADVP) begin
+        tx_sb_d = sbd_n; tx_sb_ck = sbck_n; tx_sb_drd = 1'b0; tx_sb_ckrd = 1'b0;
+      end else if (!sb_tx_ap) begin
+        // steps 1, 7: both pairs carry the same pattern / message (fault 225, UC-SR1: the redundant pair stays low for the message words)
+        tx_sb_d = sbd_n; tx_sb_ck = sbck_n;
+        tx_sb_drd = (FAULT == 225 && st == S_SBINIT && sbi_phase >= 2) ? 1'b0 : sbd_n;
+        tx_sb_ckrd = (FAULT == 225 && st == S_SBINIT && sbi_phase >= 2) ? 1'b0 : sbck_n;
+      end else begin
+        // step 9: the functional pair only (fault 227, UC-SR3: the data also goes out on the other data pin)
+        tx_sb_d = (!sb_tx_rd || FAULT == 227) ? sbd_n : 1'b0;
+        tx_sb_drd = (sb_tx_rd || FAULT == 227) ? sbd_n : 1'b0;
+        tx_sb_ck = sb_tx_rk ? 1'b0 : sbck_n;
+        tx_sb_ckrd = sb_tx_rk ? sbck_n : 1'b0;
+      end
 
       // ================= mainband transmit =================
       ut = (FAULT == 33) ? 3 : ui_ticks;

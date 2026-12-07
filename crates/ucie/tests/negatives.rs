@@ -809,6 +809,33 @@ fn case(r: Rule) -> Vec<&'static str> {
             },
             |tx| tx.map.bad = vec![5],
         ),
+        Rule::SbMirror => {
+            let g = Geometry::ADV64;
+            let mut c = Checker::new(g, MS);
+            let mut a = Dir::reset(g);
+            a.sb_drd = Level::Hi;
+            c.tick(&a, &Dir::reset(g), S_SBINIT, S_SBINIT);
+            c.rule_ids()
+        }
+        Rule::SbResult => {
+            let mut c = Checker::new(Geometry::ADV64, MS);
+            c.inject(0, "SBINIT out of Reset", 0b0001, 0);
+            c.rule_ids()
+        }
+        Rule::SbFunctional => {
+            let g = Geometry::ADV64;
+            let mut c = Checker::new(g, MS);
+            c.tick(&Dir::reset(g), &Dir::reset(g), S_SBINIT, S_SBINIT);
+            c.inject(0, "SBINIT out of Reset", 0b1111, 0);
+            c.inject(1, "SBINIT out of Reset", 0b1111, 0);
+            for _ in 0..30 {
+                c.tick(&Dir::reset(g), &Dir::reset(g), S_SBINIT, S_SBINIT);
+            }
+            let mut a = Dir::reset(g);
+            a.sb_drd = Level::Hi;
+            c.tick(&a, &Dir::reset(g), S_SBINIT, S_SBINIT);
+            c.rule_ids()
+        }
         Rule::LnRetest => {
             let mut c = Checker::new(Geometry::ADV32, MS);
             c.assume_state(0, S_MBINIT_REPAIRMB);

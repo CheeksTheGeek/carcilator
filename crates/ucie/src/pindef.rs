@@ -13,6 +13,11 @@ pub enum PinId {
     Trk,
     Vld,
     Rdvld,
+    /// Sideband pins of the Advanced Package (4.5.3.2): DATASB, CKSB, DATASBRD, CKSBRD (stuck levels only).
+    Sbd,
+    Sbck,
+    Sbdrd,
+    Sbckrd,
 }
 
 impl PinId {
@@ -24,6 +29,10 @@ impl PinId {
             "trk" => PinId::Trk,
             "vld" => PinId::Vld,
             "rdvld" => PinId::Rdvld,
+            "sbd" => PinId::Sbd,
+            "sbck" => PinId::Sbck,
+            "sbdrd" => PinId::Sbdrd,
+            "sbckrd" => PinId::Sbckrd,
             _ => return None,
         })
     }
@@ -36,6 +45,10 @@ impl PinId {
             PinId::Trk => d.trk,
             PinId::Vld => d.vld,
             PinId::Rdvld => d.rdvld,
+            PinId::Sbd => d.sb_d,
+            PinId::Sbck => d.sb_ck,
+            PinId::Sbdrd => d.sb_drd,
+            PinId::Sbckrd => d.sb_ckrd,
         }
     }
 
@@ -47,6 +60,10 @@ impl PinId {
             PinId::Trk => d.trk = l,
             PinId::Vld => d.vld = l,
             PinId::Rdvld => d.rdvld = l,
+            PinId::Sbd => d.sb_d = l,
+            PinId::Sbck => d.sb_ck = l,
+            PinId::Sbdrd => d.sb_drd = l,
+            PinId::Sbckrd => d.sb_ckrd = l,
         }
     }
 }
@@ -82,7 +99,8 @@ impl PinDefects {
         let mut o = PinDefects::default();
         for item in s.split(',').filter(|x| !x.is_empty()) {
             if let Some(g) = item.strip_prefix("short=") {
-                o.short = g.split('+').filter_map(PinId::parse).collect();
+                // (the sideband pins take stuck defects only: they carry words of two kinds, a short between them has no defined outcome)
+                o.short = g.split('+').filter_map(PinId::parse).filter(|p| !matches!(p, PinId::Sbd | PinId::Sbck | PinId::Sbdrd | PinId::Sbckrd)).collect();
             } else if let Some((p, l)) = item.split_once(':')
                 && let Some(p) = PinId::parse(p)
             {

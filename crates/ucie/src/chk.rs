@@ -14,8 +14,9 @@ use crate::msg::{self, Msg};
 use crate::mutation::{limu, off};
 use crate::phy::state_final;
 use crate::rlt;
-use crate::pins::{Dir, Geometry, Level, Lv, TICK_PS};
+use crate::pins::{Dir, Geometry, Level, Lv, SB_UI_TICKS, TICK_PS};
 use crate::regs::{self, RegFile};
+use crate::sbrepair;
 use crate::rules::Rule;
 use crate::sb::{self, PATTERN};
 use crate::seq_table::*;
@@ -246,6 +247,12 @@ struct Side {
     /// Per Lane ID windows this module completed in MBINIT.REPAIRMB, and the count when its {Apply repair req} went out (UC-LN6).
     rmb_ids: u32,
     rmb_apply: Option<u32>,
+    /// Advanced Package sideband repair (4.5.3.2): the Result[3:0] this module sent in {SBINIT Out of Reset}, the pair (data redundant, clock redundant) it drives its words on once
+    /// both Out of Reset messages are through (step 8), and which of UC-SR1 / UC-SR3 were reported for this die in this training (once each).
+    oor_res: Option<u8>,
+    sb_pair: Option<(bool, bool)>,
+    sb_pend: Option<((bool, bool), u64)>,
+    sb_rep: u8,
     code: u8,
     id_done_in_state: bool,
     regs: Vec<(u8, u8, u64, u32, u32, u8)>,
@@ -401,6 +408,10 @@ impl Side {
             res_fail: None,
             rmb_ids: 0,
             rmb_apply: None,
+            oor_res: None,
+            sb_pair: None,
+            sb_pend: None,
+            sb_rep: 0,
             code: lane::LM_ALL16,
             id_done_in_state: false,
             regs: Vec::new(),
@@ -574,6 +585,8 @@ fn is_training_clock_state(s: u8) -> bool {
 /// Ticks between the decode of {RECAL.track pattern init resp} and the first tick the Track pattern is judged (defined here: the Transmitter starts the pattern when the response word
 /// is out, 5 ticks after the checker decodes it at the last falling clock edge, plus a margin).
 const RC_GRACE_TICKS: u64 = 16;
+/// Ticks between the arrival of the later {SBINIT Out of Reset} and the earliest apply of the functional sideband (defined here: the line delay plus the Receiver detecting the message).
+const SB_APPLY_TICKS: u64 = 2;
 
 fn track_low_state(s: u8) -> bool {
     (S_MBINIT_REVERSALMB..=S_MBTRAIN_REPAIR).contains(&s) && !(0x26..0x30).contains(&s) || matches!(s, S_LINKINIT | S_ACTIVE | S_PHYRETRAIN)
@@ -826,6 +839,13 @@ impl Checker {
             if st == S_TRAINERROR {
                 // keep te_hs for the check above; cleared on RESET
             }
+            if matches!(st, S_RESET | S_SBINIT) {
+                // the sideband repair of the training that ends (4.5.3.2) does not carry into the next one
+                s.oor_res = None;
+                s.sb_pair = None;
+                s.sb_pend = None;
+                s.sb_rep = 0;
+            }
             if st == S_RESET {
                 s.sfes_req = false;
                 s.sfes_resp = false;
@@ -837,6 +857,10 @@ impl Checker {
                 s.res_fail = None;
                 s.rmb_ids = 0;
                 s.rmb_apply = None;
+                s.oor_res = None;
+                s.sb_pair = None;
+                s.sb_pend = None;
+                s.sb_rep = 0;
                 s.bad.clear();
                 s.code = lane::LM_ALL16;
                 s.rate = 0;
@@ -1097,14 +1121,71 @@ impl Checker {
 
     // ---- sideband -------------------------------------------------------------------------------------------------------------------
 
+    /// Module `i` sent {SBINIT Out of Reset} with `Result[3:0]` in MsgInfo (Advanced Package, 4.5.3.2 step 6): the Result is what its Receivers saw of the partner's pattern on the
+    /// channel with the declared defects (UC-SR2); once both Results are out the Transmitters apply the functional sideband (step 8).
+    fn oor_seen(&mut self, i: usize, info: u16) {
+        let j = 1 - i;
+        if std::env::var_os("UCIE_SB_DEBUG").is_some() {
+            eprintln!("oor_seen t={} i={} st={:?}/{:?} res={:?}/{:?}", self.t, i, self.s[i].st, self.s[j].st, self.s[i].oor_res, self.s[j].oor_res);
+        }
+        let want = sbrepair::expected_result(&self.pin_def[j]);
+        if (info & 0xf) as u8 != want {
+            self.report(Rule::SbResult, format!("module {i}: {{SBINIT Out of Reset}} Result[3:0] = {:04b}, its Receivers saw {:04b}", info & 0xf, want));
+        }
+        self.s[i].oor_res = Some((info & 0xf) as u8);
+        if let (Some(a), Some(b)) = (self.s[i].oor_res, self.s[j].oor_res)
+            && self.s[j].st == S_SBINIT
+        {
+            // the functional sideband takes hold at the first gap between words after the later message arrived (a repeat of the message that was already on its way is still sent on
+            // both pairs: a module repeats {SBINIT Out of Reset} until it has received the partner's, step 7)
+            let ta = self.t + SB_APPLY_TICKS;
+            self.s[i].sb_pend = sbrepair::tx_pair(b).map(|p| (p, ta));
+            self.s[j].sb_pend = sbrepair::tx_pair(a).map(|p| (p, ta));
+        }
+    }
+
+    /// Sideband register 9.5.3.39 bits 23:16 as module `i` must read them: its Transmitter field is the partner's Result, its Receiver field its own.
+    fn sb_reg(&self, i: usize) -> u32 {
+        match (self.s[1 - i].oor_res, self.s[i].oor_res, self.s[i].sb_pair) {
+            (Some(p), Some(r), Some(_)) => sbrepair::reg_bits(p, r),
+            _ => 0,
+        }
+    }
+
     fn sideband(&mut self, i: usize, d: &Dir) {
         let t = self.t;
-        if matches!(d.sb_d, Level::X | Level::Z) || matches!(d.sb_ck, Level::X | Level::Z) {
-            self.report(Rule::PnX, format!("module {i}: sideband pin {:?} / {:?}", d.sb_d, d.sb_ck));
+        let adv = self.g.adv();
+        let known = |l: Level| !matches!(l, Level::X | Level::Z);
+        if !known(d.sb_d) || !known(d.sb_ck) || (adv && (!known(d.sb_drd) || !known(d.sb_ckrd))) {
+            self.report(Rule::PnX, format!("module {i}: sideband pin {:?} / {:?} / {:?} / {:?}", d.sb_d, d.sb_ck, d.sb_drd, d.sb_ckrd));
             return;
         }
-        let ck = d.sb_ck.is_hi();
-        let dat = d.sb_d.is_hi();
+        if let Some((p, ta)) = self.s[i].sb_pend
+            && self.t >= ta
+            && self.s[i].low_run >= 2 * SB_UI_TICKS
+            && !d.sb_ck.is_hi()
+        {
+            self.s[i].sb_pair = Some(p);
+            self.s[i].sb_pend = None;
+        }
+        // the redundant pair: a copy of the main pair until the functional sideband is applied (steps 1, 7), then low unless it is the functional one (step 9)
+        let pair = self.s[i].sb_pair.filter(|_| adv);
+        if adv {
+            let (flag, bad, why) = match pair {
+                None => (1u8, d.sb_drd != d.sb_d || d.sb_ckrd != d.sb_ck, "differs from the main pair before the functional sideband is applied"),
+                Some((rd, rk)) => (2u8, (rd && d.sb_d != Level::Lo) || (!rd && d.sb_drd != Level::Lo) || (rk && d.sb_ck != Level::Lo) || (!rk && d.sb_ckrd != Level::Lo), "is not held low after the apply"),
+            };
+            if bad && self.s[i].sb_rep & flag == 0 {
+                self.s[i].sb_rep |= flag;
+                self.report(
+                    if flag == 1 { Rule::SbMirror } else { Rule::SbFunctional },
+                    format!("module {i}: the sideband pin pair that carries no message {why} (pins {:?} {:?} {:?} {:?}, state {}, own Result {:?}, partner's {:?})", d.sb_d, d.sb_ck, d.sb_drd, d.sb_ckrd, state_name(self.s[i].st), self.s[i].oor_res, self.s[1 - i].oor_res),
+                );
+            }
+        }
+        let (rd, rk) = pair.unwrap_or((false, false));
+        let ck = (if rk { d.sb_ckrd } else { d.sb_ck }).is_hi();
+        let dat = (if rd { d.sb_drd } else { d.sb_d }).is_hi();
         let ui = 10u64;
         let mut vs: Vec<(Rule, String)> = Vec::new();
         let mut done: Option<u64> = None;
@@ -1534,7 +1615,7 @@ impl Checker {
             (1, 0x38) => if s.st == S_ACTIVE { (u32::MAX, (s.rlt_log >> 32) as u32, 0) } else { (0, 0, u32::MAX) },
             (1, 0x30) => if s.st == S_ACTIVE { (1 << 9, u32::from(s.rlt_nak) << 9, 0) } else { (0, 0, 1 << 9) },
             // 9.5.3.39 Clock, Track, Valid and Sideband Repair (Advanced Package): the result of the repair flow the checker followed (the sideband fields are not driven)
-            (1, 0x1134) if self.g.adv() => if s.st == S_ACTIVE && s.ck.run { (0xfff, s.ck.reg(), 0) } else { (0, 0, 0xfff) },
+            (1, 0x1134) if self.g.adv() => if s.st == S_ACTIVE && s.ck.run { (0xff_0fff, s.ck.reg() | self.sb_reg(i), 0) } else { (0, 0, 0xff_0fff) },
             _ => (0, 0, 0),
         }
     }
@@ -1720,6 +1801,7 @@ impl Checker {
             self.ck_msg(i, m, info);
         }
         match m.name {
+            "SBINIT out of Reset" if self.g.adv() => self.oor_seen(i, info),
             "MBINIT.PARAM configuration req" => self.s[i].sfes_req = data >> 14 & 1 != 0,
             "MBINIT.PARAM configuration resp" => {
                 // 4.5.3.3.1.1: SFES is set in the response when the request had it and this module advertised it in its own request

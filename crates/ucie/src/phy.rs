@@ -13,6 +13,7 @@ use crate::mb::{Idle, Job, MbRx, MbTx};
 use crate::msg::{self, Msg};
 use crate::pins::{Dir, Geometry, Level};
 use crate::sb::{self, PATTERN, SbRx, SbTx};
+use crate::sbrepair;
 use crate::seq_table::*;
 use std::collections::VecDeque;
 
@@ -211,6 +212,17 @@ pub struct CkFlt {
     pub fail_check: bool,
 }
 
+/// Defects of the Advanced Package sideband repair for the negative tests of the checker (every default is the legal behaviour).
+#[derive(Clone, Debug, Default)]
+pub struct SbFlt {
+    /// The redundant sideband pair does not mirror the main pair for the message words before the apply of step 8 (UC-SR1).
+    pub no_mirror: bool,
+    /// Bits of `Result[3:0]` flipped in the Out of Reset message (and in the combination this die listens to afterwards): a Result that is not what the Receiver saw (UC-SR2).
+    pub result_xor: u8,
+    /// After the apply the words also go out on the data pin that is not part of the functional sideband (UC-SR3).
+    pub extra_pin: bool,
+}
+
 /// MsgInfo of {MBINIT.REPAIRCLK apply repair req}: 0h RCKP_L, 1h RCKN_L, 2h RTRK_L.
 fn repair_enc(p: Pin) -> u16 {
     match p {
@@ -228,6 +240,16 @@ pub struct Phy {
     st_t0: u64,
     sbtx: SbTx,
     sbrx: SbRx,
+    /// Advanced Package sideband repair (4.5.3.2): Receivers of combinations 1 .. 3 (`sbrx` is combination 0), their pattern runs and detections, the Result of this Receiver
+    /// (frozen at the end of the pattern exchange) and the partner's, the combination this Receiver listens to, the pair the Transmitter drives after step 8.
+    sbrxs: [SbRx; 3],
+    sbpat: [u32; 4],
+    sbdet: [bool; 4],
+    pub sb_res: Option<u8>,
+    pub sb_peer_res: Option<u8>,
+    sb_rx_sel: Option<usize>,
+    sb_tx_pair: Option<(bool, bool)>,
+    pub flt_sb: SbFlt,
     hdr: Option<(u64, u64)>,
     inbox: VecDeque<RxMsg>,
     /// Messages for the Die-to-Die Adapter (dstid 01b), handed to `d2d::Adapter`.
@@ -355,6 +377,14 @@ impl Phy {
             st_t0: 0,
             sbtx: SbTx::new(),
             sbrx: SbRx::new(),
+            sbrxs: [SbRx::new(), SbRx::new(), SbRx::new()],
+            sbpat: [0; 4],
+            sbdet: [false; 4],
+            sb_res: None,
+            sb_peer_res: None,
+            sb_rx_sel: None,
+            sb_tx_pair: None,
+            flt_sb: SbFlt::default(),
             hdr: None,
             inbox: VecDeque::new(),
             adapter_in: VecDeque::new(),
@@ -561,6 +591,39 @@ impl Phy {
     }
 
     // ---- sideband receive ------------------------------------------------------------------------------------------------------
+
+    /// A serial word of the Receiver combination `k` of an Advanced Package module (4.5.3.2 steps 2 .. 6, 9): clock pattern words count per combination until the Result is frozen;
+    /// any other word is a message and is taken from the first detected combination (the same message arrives on every working one) until the functional one is applied, then
+    /// from that one only (a dead combination with a live clock reads constant words, which must not become packets).
+    fn on_sb_word_adv(&mut self, k: usize, w: u64, delivered: &mut bool) {
+        if w == PATTERN {
+            if self.sb_rx_sel.is_none() {
+                self.sbpat[k] += 1;
+                if self.sbpat[k] >= 2 {
+                    self.sbdet[k] = true;
+                    self.sbi.detected = true;
+                }
+            }
+            return;
+        }
+        self.sbpat[k] = 0;
+        let ok = match self.sb_rx_sel {
+            Some(s) => k == s,
+            None => self.sbdet[k] && !*delivered,
+        };
+        if ok {
+            *delivered = true;
+            self.on_word(w);
+        }
+    }
+
+    /// Register 9.5.3.39 bits 19:16 (Sideband Transmitter: the partner's Result) and 23:20 (Sideband Receiver: this die's Result); 0 until the apply of step 8.
+    pub fn sb_fields(&self) -> u32 {
+        match (self.sb_peer_res, self.sb_res, self.sb_tx_pair) {
+            (Some(p), Some(r), Some(_)) if self.cfg.g.adv() => sbrepair::reg_bits(p, r),
+            _ => 0,
+        }
+    }
 
     fn on_word(&mut self, w: u64) {
         if w == PATTERN {
@@ -834,7 +897,12 @@ impl Phy {
     /// Messages handled whatever the state: SBINIT out of Reset, TRAINERROR entry, RDI link management, PHYRETRAIN.
     fn handle_special(&mut self, r: &RxMsg) -> bool {
         match r.m.name {
-            "SBINIT out of Reset" => self.sbi.oor_rx = true,
+            "SBINIT out of Reset" => {
+                self.sbi.oor_rx = true;
+                if self.cfg.g.adv() {
+                    self.sb_peer_res = Some((r.info & 0xf) as u8);
+                }
+            }
             // Runtime Recalibration (4.6): the Module Partner answers {init req} with {init resp} and starts the Track pattern (the clock runs for it); {done req} stops it
             "RECAL.track pattern init req" if self.st == S_ACTIVE => {
                 self.send("RECAL.track pattern init resp", 0, None);
@@ -1530,6 +1598,12 @@ impl Phy {
         self.bad.clear();
         self.peer_bad.clear();
         self.sbi = Sbi::default();
+        self.sbpat = [0; 4];
+        self.sbdet = [false; 4];
+        self.sb_res = None;
+        self.sb_peer_res = None;
+        self.sb_rx_sel = None;
+        self.sb_tx_pair = None;
         self.next_state = None;
         self.pc = 0;
         self.peer_hint = None;
@@ -1562,15 +1636,31 @@ impl Phy {
                         self.sbi.extra -= 1;
                     } else {
                         self.sbi.phase = 2;
+                        if self.cfg.g.adv() {
+                            // step 6: the Result of the four combinations is frozen (defined here); the combination the Receiver listens to follows from it
+                            let det = (0..4).fold(0u8, |a, k| a | u8::from(self.sbdet[k]) << k) ^ self.flt_sb.result_xor;
+                            self.sb_res = Some(det);
+                            self.sb_rx_sel = sbrepair::select(det);
+                        }
                     }
                 }
             }
             2 => {
                 if self.sbtx.is_idle() {
                     if !self.sbi.oor_rx || !self.sbi.oor_sent {
-                        self.send("SBINIT out of Reset", 0, None);
+                        self.send("SBINIT out of Reset", u16::from(self.sb_res.unwrap_or(0)), None);
                         self.sbi.oor_sent = true;
                     } else if !self.sbi.done_sent {
+                        if self.cfg.g.adv() {
+                            // step 8: the functional sideband of the Transmitter is the combination the partner's Result names (steps 6, 9)
+                            match self.sb_peer_res.and_then(sbrepair::tx_pair) {
+                                Some(p) => self.sb_tx_pair = Some(p),
+                                None => {
+                                    self.trainerror();
+                                    return;
+                                }
+                            }
+                        }
                         let m = msg::by_name("SBINIT done req");
                         self.send_m(m, 0, None);
                         self.out = Some(Out { step: None, req: m });
@@ -1800,7 +1890,16 @@ impl Phy {
     /// One tick of the module: the pins of the partner in, the pins this module drives out.
     pub fn step(&mut self, rx: &Dir) -> Dir {
         self.t += 1;
-        if let Some(w) = self.sbrx.tick(rx.sb_d, rx.sb_ck) {
+        if self.cfg.g.adv() {
+            let pins = [(rx.sb_d, rx.sb_ck), (rx.sb_d, rx.sb_ckrd), (rx.sb_drd, rx.sb_ck), (rx.sb_drd, rx.sb_ckrd)];
+            let mut delivered = false;
+            for k in 0..4 {
+                let w = if k == 0 { self.sbrx.tick(pins[0].0, pins[0].1) } else { self.sbrxs[k - 1].tick(pins[k].0, pins[k].1) };
+                if let Some(w) = w {
+                    self.on_sb_word_adv(k, w, &mut delivered);
+                }
+            }
+        } else if let Some(w) = self.sbrx.tick(rx.sb_d, rx.sb_ck) {
             self.on_word(w);
         }
         self.mbrx.tick(rx);
@@ -1811,8 +1910,22 @@ impl Phy {
         o.sb_d = d;
         o.sb_ck = ck;
         if self.cfg.g.adv() {
-            o.sb_drd = d;
-            o.sb_ckrd = ck;
+            match self.sb_tx_pair {
+                // before the apply (steps 1, 7): both pairs carry the same pattern / message
+                None => {
+                    // (the defect `no_mirror` leaves the pair low for the message words only: the pattern words, which decide what the partner's Receivers detect, are mirrored)
+                    let off = self.flt_sb.no_mirror && self.st == S_SBINIT && self.sbi.phase >= 2;
+                    o.sb_drd = if off { Level::Lo } else { d };
+                    o.sb_ckrd = if off { Level::Lo } else { ck };
+                }
+                // after the apply (step 9): the functional pair only, the other pins held low
+                Some((rd, rk)) => {
+                    o.sb_d = if !rd || self.flt_sb.extra_pin { d } else { Level::Lo };
+                    o.sb_drd = if rd || self.flt_sb.extra_pin { d } else { Level::Lo };
+                    o.sb_ck = if rk { Level::Lo } else { ck };
+                    o.sb_ckrd = if rk { ck } else { Level::Lo };
+                }
+            }
         } else {
             o.sb_drd = Level::Z;
             o.sb_ckrd = Level::Z;

@@ -4,6 +4,7 @@
 
 use crate::d2d::Adapter;
 use crate::phy::{Phy, PhyCfg};
+use crate::pindef::PinDefects;
 use crate::pins::{Dir, Geometry, Level, Lv};
 
 /// What the channel does to the pins of one direction.
@@ -16,8 +17,17 @@ pub struct Channel {
     /// Lanes that become stuck once `late_on` is set (a lane that works at the MBINIT test and fails in MBTRAIN: the width degrade of MBTRAIN.REPAIR).
     pub stuck_late: Vec<(usize, Level)>,
     pub late_on: bool,
+    /// Lanes that become stuck once `retest_on` is set (a lane that works at the first MBINIT.REPAIRMB test and fails in the test repeated after the repair, 4.5.3.3.6 step 6).
+    pub stuck_retest: Vec<(usize, Level)>,
+    pub retest_on: bool,
+    /// The lanes of `stuck` heal once `heal_on` is set (a defect that is gone after the first TRAINERROR).
+    pub heal_on: bool,
+    /// `heal_on` is set at the first TRAINERROR (the harness does it).
+    pub heal_arm: bool,
     /// Bit errors of the channel: (tick, physical transmitter lane) whose data bit is inverted once.
     pub flips: Vec<(u64, usize)>,
+    /// Defects of the clock, track and Valid pins (Advanced Package repair, 4.5.3.3.3 / 4.5.3.3.4).
+    pub pins: PinDefects,
 }
 
 /// Move the pins of `tx` over the channel to the receiver's pins.
@@ -32,10 +42,13 @@ pub fn wire(g: Geometry, tx: &Dir, ch: &Channel) -> Dir {
         o.data = d;
     }
     let late: &[(usize, Level)] = if ch.late_on { &ch.stuck_late } else { &[] };
-    for &(p, l) in ch.stuck.iter().chain(late) {
+    let retest: &[(usize, Level)] = if ch.retest_on { &ch.stuck_retest } else { &[] };
+    let hard: &[(usize, Level)] = if ch.heal_on { &[] } else { &ch.stuck };
+    for &(p, l) in hard.iter().chain(late).chain(retest) {
         let q = if ch.reversed && p < g.n { g.n - 1 - p } else { p };
         o.data.set(q, l);
     }
+    ch.pins.apply(&mut o);
     o
 }
 
@@ -80,6 +93,8 @@ impl Link {
                 ra.data.v ^= 1 << lane;
             }
         }
+        self.a.stall_auto = self.ada.is_none();
+        self.b.stall_auto = self.adb.is_none();
         self.ta = self.a.step(&ra);
         self.tb = self.b.step(&rb);
         self.t += 1;

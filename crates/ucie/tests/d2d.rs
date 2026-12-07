@@ -94,7 +94,9 @@ fn register_accesses_over_the_sideband_complete_and_are_clean() {
     l.run_until(400_000, |l| l.ada.as_ref().unwrap().reg_done());
     let a = l.ada.as_ref().unwrap();
     assert!(a.reg_done(), "{:?}", a.reg_results);
-    let res: Vec<_> = a.reg_results.iter().map(|(_, st, d)| (*st, if *st == 0 { *d } else { None })).collect();
+    let n_ops = a.reg_results.len();
+    // (the last two reads are of hardware-driven registers: their value is the checker's to judge, UC-RG5, `tests/hwregs.rs`)
+    let res: Vec<_> = a.reg_results.iter().enumerate().map(|(k, (_, st, d))| (*st, if *st == 0 && k + 2 < n_ops { *d } else { None })).collect();
     assert_eq!(res, ucie::d2d::reg_expect(&ucie::d2d::reg_test_ops()));
     // spot checks against the text: the Register Block Header, a read / write field, a write-1-to-clear field, an Unsupported Request
     assert_eq!(res[4], (0, Some(0xd2de)), "Vendor ID D2DEh, Vendor ID Register Block 0 (Table 9-26)");

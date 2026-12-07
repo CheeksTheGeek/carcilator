@@ -196,3 +196,58 @@ fn tx_header_bit_127() {
         assert_eq!(fired(&run(&s, cfg), "FT-FR-11"), bad, "DW0 bit {bit}");
     }
 }
+
+// ---- TLP Bypass (written after the mutation run: sites the negatives of rules_gate.rs leave free)
+
+fn bp_arr(t: &Tlp) -> pcie4_axis::bypass::Arrival {
+    pcie4_axis::bypass::Arrival { hdr: t.hdr.clone(), body: t.data.clone(), mism: pcie4_axis::bypass::Corr::None, en: 0x000f_ff01 }
+}
+
+/// An Upstream Bypass port whose baseline RX TLPs (cycle 80..) arrived from the link one cycle before they appear.
+fn bp_up_baseline() -> (Vec<ftile_axis::check::Sample>, ftile_axis::check::CheckCfg) {
+    let (mut s, mut cfg) = baseline(M);
+    cfg.bp = true;
+    cfg.rp = true;
+    cfg.bp_role = Some(pcie4_axis::bypass::Role::Up);
+    cfg.bp_windows = (60, 120);
+    cfg.wb_limit = 50;
+    for t in [cpld(5, 16), mwr(0xA000, 3), mwr(0xB000, 4)] {
+        s[79].bp_arrivals.push(bp_arr(&t));
+    }
+    (s, cfg)
+}
+
+/// FT-BP-09 (Tbl 4-29, "Configuration TLP"): the Power State of PMCSR (0x44 [1:0]: D1, D2, D3hot) written back through the User Avalon-MM interface before the Completion of the
+/// Configuration write that set it has been sent is a violation; D0, the bits above [1:0], another byte, and a write-back after the Completion are not.
+#[test]
+fn power_state_write_back_before_the_completion() {
+    let cfg_wr = Tlp { hdr: vec![dw0(2, 0b00100, 1), 0x0200_0000 | 0x07 << 8 | 0x3, 1 << 24 | 0x44], data: vec![0x0000_0003], ..Default::default() };
+    let cpl = Tlp { hdr: vec![dw0(0, 0b01010, 0), 4, 0x0200 << 16 | 0x07 << 8], ..Default::default() };
+    // (address, data written back, the Completion was sent first, a violation expected)
+    for (addr, d, completed, bad) in [(0x44u32, 1u32, false, true), (0x44, 2, false, true), (0x44, 3, false, true), (0x44, 0, false, false), (0x44, 4, false, false), (0x44, 8, false, false), (0x45, 3, false, false), (0x48, 3, false, false), (0x44, 3, true, false)] {
+        let (mut s, cfg) = bp_up_baseline();
+        s[250].bp_arrivals.push(bp_arr(&cfg_wr));
+        place(&mut s, 252, true, &[cfg_wr.clone()], M);
+        if completed {
+            place(&mut s, 270, false, &[cpl.clone()], M);
+        }
+        s[300].rc_wr = Some((addr, d as u8));
+        assert_eq!(fired(&run(&s, cfg), "FT-BP-09"), bad, "write-back {addr:#x} = {d:#x}, completion first {completed}");
+    }
+}
+
+/// FT-FR-10: an undefined Fmt / Type on the TX interface is a violation in TLP Bypass mode too (the interface does not carry it), while on the RX interface of a Bypass port it is the
+/// receive filter's business (FT-BP-02), not FT-FR-10's.
+#[test]
+fn undefined_type_in_bypass_mode() {
+    let mut t = mwr(0x4000, 1);
+    t.hdr[0] = dw0(0, 0b11111, 1);
+    let (mut s, cfg) = bp_up_baseline();
+    place(&mut s, 200, false, &[t.clone()], M);
+    assert!(fired(&run(&s, cfg), "FT-FR-10"), "TX");
+    let (mut s, cfg) = bp_up_baseline();
+    s[199].bp_arrivals.push(bp_arr(&t));
+    t.bar = 0;
+    place(&mut s, 200, true, &[t], M);
+    assert!(!fired(&run(&s, cfg), "FT-FR-10"), "RX of a Bypass port");
+}

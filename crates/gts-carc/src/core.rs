@@ -409,20 +409,19 @@ impl GtsCore {
             csr.bvalid = true;
             csr.bresp = l.csr.bresp;
         }
-        // ---- control shadow: the monitored fields of PF 0 (Tbl 74 [39:20]) as the configuration space has them now; a pulse when they changed since the last look (the first look after link-up is the baseline)
+        // ---- control shadow: the monitored fields of PF 0 (Tbl 74 [39:20]) as the configuration space has them now; the reset values are the baseline, a pulse (while the link is reported up) when
+        // they differ from the last report: a change made before the link-up report is told at the first edge after it
         let (mut shadow_valid, mut shadow_data) = (false, 0u64);
-        if o.lnk_up {
-            let w = |b: u32| u64::from(self.br.core().cfg_word(b));
-            let (cmd, dc, dc2, msi, msix) = (w(0x04), w(0x68), w(0x88), w(0x48), w(0xa0));
-            let fields = (cmd >> 2 & 1) << 20 | (msix >> 30 & 1) << 21 | (msix >> 31 & 1) << 22 | (cmd >> 1 & 1) << 23 | (msi >> 16 & 1) << 27 | (msi >> 24 & 1) << 28 | (dc >> 8 & 1) << 29
-                | (dc2 >> 12 & 1) << 30 | (dc >> 5 & 7) << 32 | (dc >> 12 & 7) << 35;
-            if let Some(last) = self.shadow_last && last != fields {
-                shadow_valid = true;
-                shadow_data = fields;
-            }
+        let w = |b: u32| u64::from(self.br.core().cfg_word(b));
+        let (cmd, dc, dc2, msi, msix) = (w(0x04), w(0x68), w(0x88), w(0x48), w(0xa0));
+        let fields = (cmd >> 2 & 1) << 20 | (msix >> 30 & 1) << 21 | (msix >> 31 & 1) << 22 | (cmd >> 1 & 1) << 23 | (msi >> 16 & 1) << 27 | (msi >> 24 & 1) << 28 | (dc >> 8 & 1) << 29
+            | (dc2 >> 12 & 1) << 30 | (dc >> 5 & 7) << 32 | (dc >> 12 & 7) << 35;
+        if self.shadow_last.is_none() {
             self.shadow_last = Some(fields);
-        } else {
-            self.shadow_last = None;
+        } else if o.lnk_up && self.shadow_last != Some(fields) {
+            shadow_valid = true;
+            shadow_data = fields;
+            self.shadow_last = Some(fields);
         }
         // ---- resets: the acknowledgements (active low) follow the resets
         self.cold_low = if i.cold_rst_n { 0 } else { self.cold_low + 1 };

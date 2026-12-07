@@ -70,7 +70,7 @@ pub struct HmcHostMon {
     seed: u64,
     flip: [Option<(u64, u128)>; 2],
     nflit: [u64; 2],
-    /// HQ=4 (a packet before the retransmission ends) derails the link by itself: judge the first report and the 8 clocks after it, as rules_lk.rs lk7 does
+    /// HQ=4 (a packet before the retransmission ends) derails the link by itself: judge the first report only (rules_lk.rs lk7 allows 8 clocks after it; the cascade after that depends on where the early packet lands)
     derail: bool,
     stop_at: Option<u64>,
     early_stop: bool,
@@ -270,7 +270,6 @@ impl Foreign for HmcHostMon {
         if ck == 3 && cf != 0 {
             self.last_act = self.cyc;
         }
-        self.chk.beat(tc, C2H, ck, cf);
         // the receiver sees the wire (possibly corrupted); the checker the transmitter's FLIT
         let mut rx: Flit = if ck == 3 { cf } else { 0 };
         if let Some((at, m)) = self.flip[C2H] {
@@ -284,6 +283,8 @@ impl Foreign for HmcHostMon {
                 self.chk.wire_hit(tc, C2H);
             }
         }
+        // the wire hit is announced BEFORE the beat (as for H2C), so a hit on a single-FLIT packet belongs to that packet and not to the next one
+        self.chk.beat(tc, C2H, ck, cf);
         // ---- host side
         let (mut hk, mut hf) = (0u8, 0u128);
         let mut rxps = self.rxps;
@@ -407,7 +408,7 @@ impl Foreign for HmcHostMon {
             return;
         }
         if self.derail && self.stop_at.is_none() && !self.chk.violations.is_empty() {
-            self.stop_at = Some(self.cyc + 8);
+            self.stop_at = Some(self.cyc);
         }
         if self.stop_at.is_some_and(|c| self.cyc >= c) {
             // judged at once: requests still open are not late yet, the derailed link is not asked to finish the run

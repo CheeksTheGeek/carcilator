@@ -117,6 +117,43 @@ pub fn cases() -> Cases {
         b.wr(bank(0, 1), 0, false, false, false, &d16(), None);
         finish(b)
     });
+    // x4 (and a partial write on x8) uses tCCD_L_WR, not tCCD_L_WR2, for the same non-adjacent pair
+    case!(v, "tCCD_L_WR (x4, same bank group, another group between)", [Rule::tCCD_L_WR], |bad| {
+        let mut b = ready(cfg(Width::X4, 4800, 'B'));
+        b.act(bank(0, 0), 5);
+        b.idle(n(&b, "tRRD_S(1K)"));
+        b.act(bank(1, 0), 5);
+        b.idle(n(&b, "tRRD_L(1K)"));
+        b.act(bank(0, 1), 5);
+        b.idle(n(&b, "tRCD") + 2);
+        let c0 = b.cyc;
+        let (s, k) = (n(&b, "tCCD_S"), n(&b, "tCCD_L_WR"));
+        assert!(k > 2 * s, "the case needs tCCD_L_WR > 2 x tCCD_S");
+        let d: Vec<u16> = d16().iter().map(|x| x & 0xf).collect();
+        b.wr(bank(0, 0), 0, false, false, false, &d, None);
+        gap(&mut b, c0, s);
+        b.wr(bank(1, 0), 0, false, false, false, &d, None);
+        gap(&mut b, c0, k - bad);
+        b.wr(bank(0, 1), 0, false, false, false, &d, None);
+        finish(b)
+    });
+    case!(v, "tCCD_L_WR (x8 partial write, same bank group, another group between)", [Rule::tCCD_L_WR], |bad| {
+        let mut b = ready(x8());
+        b.act(bank(0, 0), 5);
+        b.idle(n(&b, "tRRD_S(1K)"));
+        b.act(bank(1, 0), 5);
+        b.idle(n(&b, "tRRD_L(1K)"));
+        b.act(bank(0, 1), 5);
+        b.idle(n(&b, "tRCD") + 2);
+        let c0 = b.cyc;
+        let (s, k) = (n(&b, "tCCD_S"), n(&b, "tCCD_L_WR"));
+        b.wr(bank(0, 0), 0, false, false, true, &d16(), None);
+        gap(&mut b, c0, s);
+        b.wr(bank(1, 0), 0, false, false, true, &d16(), None);
+        gap(&mut b, c0, k - bad);
+        b.wr(bank(0, 1), 0, false, false, true, &d16(), None);
+        finish(b)
+    });
     // the same for WR to RD: the read of bank group 0 is inside tWTR_L of the first write although it is outside tWTR_S of the last one
     case!(v, "tWTR_L (same bank group, another group's write between)", [Rule::tWTR_L], |bad| {
         let mut b = ready(x8());

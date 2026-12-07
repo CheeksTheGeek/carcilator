@@ -52,8 +52,8 @@ fn initialization_commands_order_values_and_waits_are_exact() {
         // the first command comes four DFI clocks after the controller saw dfi_init_complete
         let seen = rig.init_seen.unwrap() as i64;
         assert_eq!(rig.cmd_log[0].0, 2 * (seen + 4), "{refresh:?}: first command");
-        for k in 0..want.len() - 1 {
-            assert_eq!(rig.cmd_log[k + 1].0 - rig.cmd_log[k].0, want[k].1, "{refresh:?}: wait after command {k}");
+        for (k, w) in want.iter().enumerate().take(want.len() - 1) {
+            assert_eq!(rig.cmd_log[k + 1].0 - rig.cmd_log[k].0, w.1, "{refresh:?}: wait after command {k}");
         }
         // initialization finishes when the wait after the last command has elapsed (checked at the first memory clock of a DFI clock)
         let end = rig.cmd_log.last().unwrap().0 + want.last().unwrap().1;
@@ -480,7 +480,7 @@ fn the_open_time_guard_closes_a_busy_row_at_the_first_legal_clock() {
     }
     let act = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::Act { .. })).unwrap().0;
     let (pre, _) = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::PrePb { .. })).map(|&(m, w)| (m, w)).unwrap();
-    let last_wr = rig.cmd_log.iter().filter(|&&(m, w)| m < pre && matches!(decode_first(w), First::Wr { .. })).last().unwrap().0;
+    let last_wr = rig.cmd_log.iter().rfind(|&&(m, w)| m < pre && matches!(decode_first(w), First::Wr { .. })).unwrap().0;
     assert!(pre - act >= 2 * p.trefi1);
     assert_eq!(pre, (act + 2 * p.trefi1).max(last_wr + p.wl + 8 + p.nwr), "the guard waits for the write recovery of the last write, no longer");
     assert!(rig.device_rules().is_empty() && rig.dfi_rules().is_empty());
@@ -506,7 +506,7 @@ fn the_open_time_guard_waits_for_the_write_recovery_of_a_late_write_with_nothing
         rig.step();
     }
     let pre = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::PrePb { .. })).unwrap().0;
-    let last_wr = rig.cmd_log.iter().filter(|&&(m, w)| m < pre && matches!(decode_first(w), First::Wr { .. })).last().unwrap().0;
+    let last_wr = rig.cmd_log.iter().rfind(|&&(m, w)| m < pre && matches!(decode_first(w), First::Wr { .. })).unwrap().0;
     assert!(last_wr > act + 2 * p.trefi1 - 100 && last_wr < act + 2 * p.trefi1, "the late write goes out before the limit: {last_wr}");
     assert_eq!(pre, last_wr + p.wl + 8 + p.nwr);
 }

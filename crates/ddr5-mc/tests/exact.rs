@@ -88,7 +88,8 @@ fn gaps(ev: &[Ev], p: &Params, mins: &mut Mins) {
     let (mut t_act, mut t_close, mut t_rd, mut t_wrend) = (vec![i64::MIN / 4; nb], vec![i64::MIN / 4; nb], vec![i64::MIN / 4; nb], vec![i64::MIN / 4; nb]);
     let mut open = vec![false; nb];
     let mut after_act = vec![false; nb];
-    let (mut acts, mut cols): (Vec<(i64, usize)>, Vec<(i64, K, usize)>) = (Vec::new(), Vec::new());
+    let mut acts: Vec<(i64, usize)> = Vec::new();
+    let mut cols: Vec<(i64, K, usize)> = Vec::new();
     let (mut t_refab, mut t_refsb_any) = (i64::MIN / 4, i64::MIN / 4);
     let mut t_refsb = vec![i64::MIN / 4; bpg];
     let mut t_anyclose = i64::MIN / 4;
@@ -220,9 +221,9 @@ fn expect(mins: &Mins, name: &str, limit: i64) {
 fn every_all_bank_limit_is_met_exactly_and_never_exceeded_by_the_trace_minimum() {
     let spec = Spec::default();
     let mut mins = Mins::new();
-    let mut p = collect(&spec, (0..24).map(|s| 0x5eed ^ s), 3000, mixed, &mut mins);
+    collect(&spec, (0..24).map(|s| 0x5eed ^ s), 3000, mixed, &mut mins);
     // the same-bank-group write-to-read window only binds when a read follows a write of its own bank group
-    p = collect(&spec, (0..6).map(|s| 0x77 + s), 3000, |t| { mixed(t); t.only_bg = Some(0); }, &mut mins);
+    let p = collect(&spec, (0..6).map(|s| 0x77 + s), 3000, |t| { mixed(t); t.only_bg = Some(0); }, &mut mins);
     expect(&mins, "tRCD", p.trcd);
     expect(&mins, "tRAS", p.tras);
     expect(&mins, "tRP", p.trp);

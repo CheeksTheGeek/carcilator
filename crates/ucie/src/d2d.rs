@@ -10,6 +10,7 @@ use crate::fmt2::{self, Ev2, F2_FLIT, F2_PAYLOAD, Hdr2, PdsBody, Stream2Rx};
 use crate::ifc;
 use crate::mpg::{self, Mpg, MpgCfg, MpgFlt, Mpm};
 use crate::regs::{self, RegFile};
+use crate::rlt;
 use crate::phy::{Phy, RDI_ACTIVE, RDI_DISABLED, RDI_L1, RDI_LINKRESET, RDI_PMNAK, RDI_RESET};
 use crate::sb;
 use std::collections::VecDeque;
@@ -485,6 +486,8 @@ pub const SHP_TIMEOUT_FLITS: u32 = 128;
 /// Flits of the phase the Protocol Layer stub needs before it supplies the first payload (defined here, so that the phase also sends NOP Explicit Sequence Number Flits).
 pub const SHP_STUB_DELAY: u32 = 4;
 
+/// Parity bytes per unit of N (UCIe 4.0 3.9).
+const PARITY_BYTES: usize = rlt::PARITY_PER_N;
 /// Ticks the Adapter stays quiet (nothing to send, nothing unacknowledged) before it asks for PM (defined here: UCIe 4.0 10.1.7 requires an empty retry buffer and no pending flits).
 pub const PM_QUIET_TICKS: u64 = 300;
 /// Ticks the Adapter stays in L1 / L2 before it asks for Active again (defined here).
@@ -493,6 +496,8 @@ pub const PM_HOLD_TICKS: u64 = 12_000;
 pub const LD_SB_CP: u8 = 0x15;
 /// `with_link_down` scenario (defined here, as `LD_SB_CP`): a sideband packet with a wrong Data Parity.
 pub const LD_SB_DP: u8 = 0x16;
+/// `with_link_down` scenario (defined here): after the batch a NOP flit with a wrong CRC goes to the partner (a line error of a Link without Retry: UC-AD18); the partner must take the Link to TRAINERROR.
+pub const LD_NR_CRC: u8 = 0x17;
 /// Ticks the stub Protocol Layer holds the FDI in LinkReset / Disabled before it asks for Active again (defined here).
 pub const LD_HOLD_TICKS: u64 = 3_000;
 
@@ -514,6 +519,16 @@ pub struct Counters {
     /// Parameter exchanges that found no common protocol / flit format (Invalid Parameter Exchange, 9.5.3.2 bit 5; UC-AD19) and the Links they took to LinkError.
     pub inv_pe: u64,
     pub inv_pe_down: u64,
+    /// Runtime Link Testing (3.9): {ParityFeature.Req} sent, Ack / Nak sent (as the responder) and received (as the requester), parity inserts sent, inserts checked, parity bytes that were wrong.
+    pub rlt_req: u64,
+    pub rlt_ack_tx: u64,
+    pub rlt_nak_tx: u64,
+    pub rlt_ack_rx: u64,
+    pub rlt_nak_rx: u64,
+    pub rlt_ins: u64,
+    pub rlt_chk: u64,
+    pub rlt_err: u64,
+    pub rlt_timeouts: u64,
     /// NOP flits inserted by the stack multiplexer, payload flits sent / received per stack.
     pub nop_ins: u64,
     pub stack_tx: [u64; 2],
@@ -684,6 +699,17 @@ enum Pick {
     NeedPds,
 }
 
+/// Defects of the Runtime Link Testing rules (UC-RL1 .. UC-RL3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RltFlt {
+    /// A parity byte is wrong and nobody says it is a test (UC-RL1).
+    BadByte,
+    /// The Adapter that sent {ParityFeature.Req} asks the RDI to leave Retrain / L1 before the response is in (UC-RL2).
+    EarlyExit,
+    /// A receiver that finds a parity error logs nothing (UC-RL3).
+    NoLog,
+}
+
 /// The Adapter of one die with its protocol layer stub: sends `total` payload flits and checks what it receives.
 pub struct Adapter {
     pub adv: u64,
@@ -752,6 +778,8 @@ pub struct Adapter {
     pub ld_done: bool,
     /// Set when this die sent a packet with a wrong parity as a line error (the scenario `with_link_down(LD_SB_CP / LD_SB_DP)`); the harness tells its checker (`declare_line_error`).
     pub line_err_pending: bool,
+    /// Set when this die queued a flit with a wrong CRC as a line error (`with_link_down(LD_NR_CRC)`); the harness tells its checker (`declare_flit_error_at_tx`).
+    pub flit_err_pending: bool,
     /// A defect: the response to a LinkReset / Disabled request names the other state and the Adapter goes no further (UC-SB13; the requester must not take it as its response).
     pub flt_ld_wrong: bool,
     acm_fin: Option<u64>,
@@ -840,6 +868,25 @@ pub struct Adapter {
     /// Defects of the no-Retry rules: a reserved header bit set in one flit (UC-AD17), a CRC error that is not a UIE (UC-AD18), a parameter exchange without a common format that never times out (UC-AD19).
     /// (XOR mask of header byte 0, of header byte 1) applied to one no-Retry flit: reserved bits that must stay zero.
     pub flt_nr_hdr: Option<(u8, u8)>,
+    /// Runtime Link Testing (3.9): the Transmitter / Receiver of the current Active period, what the Retrain / L1 negotiation armed for the next one, the negotiation state.
+    pub rlt_tx: Option<rlt::Tx>,
+    pub rlt_rx: Option<rlt::Rx>,
+    rlt_arm: (bool, bool),
+    rlt_neg: bool,
+    rlt_req_t: Option<u64>,
+    rlt_peer_req: bool,
+    rlt_rsp: Option<bool>,
+    rlt_hold: bool,
+    rlt_seen: (u64, u64),
+    /// `+UCIE_RLT=n`: after the batch this die requests a Retrain (the Link Control retrain trigger) and `n` more flits run over the Link that comes back.
+    pub rlt_plan: Option<u64>,
+    rlt_ph: u8,
+    rlt_t0: u64,
+    /// Test feature: this die corrupts one parity byte on purpose (a Link bit error for the partner's Runtime Link Testing checker): the harness tells its checker (`declare_parity_error_at_tx`).
+    pub rlt_inject_bad: bool,
+    pub rlt_err_pending: bool,
+    pub flt_rlt: Option<RltFlt>,
+    flt_rlt_done: bool,
     pub flt_nr_crc: bool,
     pub flt_nofmt: bool,
     pub flt_fdi_no_stall: bool,
@@ -897,6 +944,8 @@ pub struct Adapter {
     pub nr: bool,
     /// A CRC error of a flit without Retry was seen: the Adapter takes the RDI to LinkError (3.3.2: "strongly recommended to treat a CRC error as an Uncorrectable Internal Error").
     nr_uie: bool,
+    /// This Adapter took the Link down for a CRC error without Retry: another batch runs over the retrained Link (like the module's `soft_l2_reset`).
+    uie_taken: bool,
     /// The tick at which this Adapter began its parameter exchange (the timeout of 8 ms of 3.2.1.2 counts from the RDI going Active), while it has found no valid format.
     pe_t0: Option<u64>,
     prev_rdi: u8,
@@ -1013,6 +1062,22 @@ impl Adapter {
             extra_reads: false,
             flt_hw_regs: false,
             flt_nr_hdr: None,
+            rlt_tx: None,
+            rlt_rx: None,
+            rlt_arm: (false, false),
+            rlt_neg: false,
+            rlt_req_t: None,
+            rlt_peer_req: false,
+            rlt_rsp: None,
+            rlt_hold: false,
+            rlt_seen: (0, 0),
+            rlt_plan: None,
+            rlt_ph: 0,
+            rlt_t0: 0,
+            rlt_inject_bad: false,
+            rlt_err_pending: false,
+            flt_rlt: None,
+            flt_rlt_done: false,
             flt_nr_crc: false,
             flt_nofmt: false,
             flt_fdi_no_stall: false,
@@ -1060,6 +1125,7 @@ impl Adapter {
             shp_retrain: false,
             nr: false,
             nr_uie: false,
+            uie_taken: false,
             pe_t0: None,
             prev_rdi: RDI_RESET,
             acm: 0,
@@ -1074,6 +1140,7 @@ impl Adapter {
             ld_rsp_rx: false,
             ld_done: false,
             line_err_pending: false,
+            flit_err_pending: false,
             flt_ld_wrong: false,
             acm_fin: None,
             flt_comp: None,
@@ -1307,12 +1374,117 @@ impl Adapter {
         self.hw_rt = rt;
     }
 
+    /// Runtime Link Testing (3.9): the {ParityFeature.*} negotiation while the RDI is in Retrain or L1, the Transmitter / Receiver of the Active period that follows, the Retrain the
+    /// plan of `+UCIE_RLT` asks for. "The Adapter that initiates the {ParityFeature.Req} must not request Retrain exit (L1 exit) to local RDI until a response ... has been received";
+    /// "If an Adapter is only responding ... the Adapter must not delay the L1 exit or Retrain exit transitions on the RDI."
+    fn rlt_step(&mut self, phy: &mut Phy) {
+        let ctl = self.regs.read(1, 0x30);
+        let (tx_en, rx_en, n) = (ctl >> 4 & 1 != 0, ctl >> 5 & 1 != 0, rlt::n_of(ctl));
+        let sts = phy.rdi_sts;
+        let cb = phy.chunk_bytes();
+        let neg = matches!(sts, crate::phy::RDI_RETRAIN | RDI_L1) && self.lsm == Lsm::Active;
+        if neg && !self.rlt_neg {
+            // the Adapter LSMs are in Retrain / L1: a new negotiation (the counts of an earlier Active period are gone)
+            self.rlt_neg = true;
+            self.rlt_arm = (false, false);
+            self.rlt_rsp = None;
+            if tx_en && n.is_some() && self.flt_rlt != Some(RltFlt::EarlyExit) {
+                Self::send_msg(phy, "ParityFeature.Req", 0, None);
+                self.cnt.rlt_req += 1;
+                self.rlt_req_t = Some(self.tk);
+                self.rlt_hold = true;
+            }
+        }
+        if neg && self.flt_rlt == Some(RltFlt::EarlyExit) && self.rlt_req_t.is_none() && tx_en && n.is_some() && phy.st == crate::seq_table::S_LINKINIT {
+            // the defect: the request goes out together with the request to leave Retrain
+            Self::send_msg(phy, "ParityFeature.Req", 0, None);
+            self.cnt.rlt_req += 1;
+            self.rlt_req_t = Some(self.tk);
+        }
+        if neg {
+            if self.rlt_peer_req {
+                self.rlt_peer_req = false;
+                // the Receiver is ready before the response is sent; a Nak when it is not enabled or the inserts do not fit the RDI width ("the Adapter as a receiver of parity bytes is
+                // permitted to issue a {ParityFeature.Nak} if software sets up a number of parity byte insertions that does not amount to 256B or a multiple of the RDI width")
+                if rx_en && n.is_some_and(|n| (PARITY_BYTES * n as usize).is_multiple_of(cb)) {
+                    self.rlt_arm.1 = true;
+                    Self::send_msg(phy, "ParityFeature.Ack", 0, None);
+                    self.cnt.rlt_ack_tx += 1;
+                } else {
+                    Self::send_msg(phy, "ParityFeature.Nak", 0, None);
+                    self.cnt.rlt_nak_tx += 1;
+                }
+            }
+            if let Some(ok) = self.rlt_rsp.take()
+                && self.rlt_req_t.is_some()
+            {
+                self.rlt_req_t = None;
+                self.rlt_hold = false;
+                if ok {
+                    self.rlt_arm.0 = true;
+                    self.cnt.rlt_ack_rx += 1;
+                } else {
+                    // "The requesting Adapter must log the Nak in a status register": Parity Feature Nak received (9.5.3.9 bit 9)
+                    self.regs.hw_write(1, 0x30, 1 << 9, 1 << 9);
+                    self.cnt.rlt_nak_rx += 1;
+                }
+            }
+            if let Some(t0) = self.rlt_req_t
+                && self.tk - t0 >= 8 * phy.cfg.ms
+            {
+                // no response within the 8 ms of the explicit handshake: a UIE
+                self.rlt_req_t = None;
+                self.rlt_hold = false;
+                self.cnt.rlt_timeouts += 1;
+                phy.force_link_error();
+            }
+        } else {
+            self.rlt_neg = false;
+            self.rlt_hold = false;
+            self.rlt_req_t = None;
+            self.rlt_peer_req = false;
+        }
+        if self.rlt_hold {
+            phy.rdi_req = if sts == RDI_L1 { RDI_L1 } else { crate::phy::RDI_RETRAIN };
+        }
+        // the counts begin at 0 at every RDI Active entry and are gone when the RDI leaves Active; the Link is renegotiated before the next entry
+        if sts == RDI_ACTIVE && self.prev_rdi != RDI_ACTIVE {
+            self.rlt_tx = self.rlt_arm.0.then(|| n.map(rlt::Tx::new)).flatten();
+            self.rlt_rx = self.rlt_arm.1.then(|| n.map(rlt::Rx::new)).flatten();
+            self.rlt_arm = (false, false);
+            self.rlt_seen = (0, 0);
+        } else if sts != RDI_ACTIVE {
+            self.rlt_tx = None;
+            self.rlt_rx = None;
+        }
+        // the plan: once the batch is through and the Link is quiet the die asks for the Retrain, and `n` more flits run over the Link that comes back
+        if let Some(more) = self.rlt_plan {
+            match self.rlt_ph {
+                0 if self.done() && self.reg_done() && self.txq.is_empty() && sts == RDI_ACTIVE && self.tk > 2_000 => {
+                    self.rlt_ph = 1;
+                    self.rlt_t0 = self.tk;
+                }
+                1 if self.tk - self.rlt_t0 > 2_000 => {
+                    self.request_retrain();
+                    self.rlt_ph = 2;
+                }
+                2 if sts == crate::phy::RDI_RETRAIN => self.rlt_ph = 3,
+                3 if sts == RDI_ACTIVE && self.lsm == Lsm::Active => {
+                    self.total += more;
+                    self.batch = more;
+                    self.rlt_ph = 4;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The stall handshakes of 10.3.2 (rule 8: the path between `pl_stallreq` and `lp_stallack` has a flip-flop, so every acknowledgement is one clock behind its request).
     /// RDI: this Adapter acknowledges `pl_stallreq` of the Physical Layer once it is at a clean data boundary (68B: the PDS token and its padding went out, rule 4; 256B: a flit
     /// boundary); it holds the acknowledgement until the request falls. FDI: the Protocol Layer stub acknowledges the Adapter's `pl_stallreq` one clock later.
     fn stall_acks(&mut self, phy: &mut Phy) {
         let req_q = std::mem::replace(&mut self.rdi_stall_q, phy.stall_req);
-        let clean = self.txq.is_empty() && !(self.fmt == 2 && self.s_live);
+        let clean = self.txq.is_empty() && !(self.fmt == 2 && self.s_live) && !self.rlt_tx.as_ref().is_some_and(|t| t.due());
         phy.stall_ack = req_q && (phy.stall_ack || clean);
         let f_q = std::mem::replace(&mut self.fdi_stall_q, self.fdi_stall_req);
         self.fdi_stall_ack = f_q;
@@ -1323,6 +1495,7 @@ impl Adapter {
         self.tk += 1;
         self.stall_acks(phy);
         if std::mem::take(&mut self.nr_uie) {
+            self.uie_taken = true;
             phy.force_link_error();
         }
         self.comp_poll();
@@ -1373,6 +1546,7 @@ impl Adapter {
         if phy.rdi_sts != RDI_ACTIVE {
             self.shp.rx_expl = false;
         }
+        self.rlt_step(phy);
         self.prev_rdi = phy.rdi_sts;
         if std::mem::take(&mut self.shp_retrain) {
             phy.want_retrain = Some(crate::phy::RT_TXSELFCAL);
@@ -1413,6 +1587,9 @@ impl Adapter {
                     self.s1.peer_req_tk = self.tk;
                 }
                 "LinkMgmt.Adapter1.Rsp.Active" => self.s1.rsp_rx = true,
+                "ParityFeature.Req" => self.rlt_peer_req = true,
+                "ParityFeature.Ack" => self.rlt_rsp = Some(true),
+                "ParityFeature.Nak" => self.rlt_rsp = Some(false),
                 _ => {}
             }
         }
@@ -1564,7 +1741,7 @@ impl Adapter {
         let (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started, mgx) = (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb.take(), self.sb_started, (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad));
         let reg_results = std::mem::take(&mut self.reg_results);
         let sticky = (self.regs.read(1, 0x10), self.regs.read(1, 0x1c));
-        let (ld_plan, ld_was_down, ld_done) = (self.ld_plan, self.ld_phase >= 2, self.ld_done);
+        let (ld_plan, ld_was_down, ld_done) = (self.ld_plan, self.ld_phase >= 2 || self.uie_taken, self.ld_done);
         // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): the registers are kept when the Compliance Mode FIELD (the
         // value last written) is 01b or 10b, and a Force Link Reset with the field 00b "reinitializes to normal mode"; the Adapter does not repeat the parameter exchange when the
         // mode it entered at its last Retrain is a compliance mode and the field still names one
@@ -1803,7 +1980,26 @@ impl Adapter {
                 }
                 let idle = self.reg_done() && self.txq.is_empty() && !self.s_live && self.tx.window.is_empty() && !self.ack_pending && self.nak_pending.is_none() && self.tx.replay.is_none() && self.rx_since_ack == 0;
                 self.ld_quiet = if self.batch_done() && idle && phy.rdi_sts == RDI_ACTIVE && self.pm_phase == 0 && self.pm_stage >= self.pm_plan.len() { self.ld_quiet + 1 } else { 0 };
-                if self.ld_quiet >= PM_QUIET_TICKS && self.ld_plan >= LD_SB_CP {
+                if self.ld_quiet >= PM_QUIET_TICKS && self.ld_plan == LD_NR_CRC && self.nr {
+                    // the Link takes a bit error in a flit (a NOP flit with a wrong CRC): the partner has no Retry and must map it to a UIE and take the Link to TRAINERROR (UC-AD18)
+                    if self.fmt == 2 {
+                        let mut f = fmt2::build2(&[], Hdr2 { pid: 0, stack: false, pds: false, an: 0, seq: 0 });
+                        f[66] ^= 1;
+                        self.txq.extend(f);
+                        self.s_off = (self.s_off + F2_FLIT) % 256;
+                        self.s_live = true;
+                    } else {
+                        let lay = self.lay.unwrap_or_else(|| flit256::layout(3, Class::Stream).expect("Format 3"));
+                        let mut f = lay.put_payload(&[]);
+                        lay.set_header(&mut f, 0, 0);
+                        lay.seal(&mut f);
+                        f[lay.c0_at] ^= 1;
+                        self.txq.extend(f);
+                    }
+                    self.flit_err_pending = true;
+                    self.ld_phase = 5;
+                    self.ld_t0 = self.tk;
+                } else if self.ld_quiet >= PM_QUIET_TICKS && self.ld_plan >= LD_SB_CP && self.ld_plan != LD_NR_CRC {
                     // the Link takes a bit error in a sideband packet: the partner's Receiver must map the parity error to a UIE and take the Link to TRAINERROR (UC-SB16)
                     let h = sb::reg_req_hdr(sb::OP_CFG_WR32, sb::SRC_ADAPTER, 30, 0xf, 0, Some(0x1234));
                     let (h, d) = if self.ld_plan == LD_SB_CP { (h ^ (1 << 62), Some(0x1234)) } else { (h ^ (1 << 63), Some(0x1234)) };
@@ -3056,7 +3252,9 @@ impl Adapter {
             self.rx_last_good = h.seq;
             self.rx_exp = next_seq(h.seq);
             self.nak_sched = false;
-            self.rx_since_ack += 1;
+            if !self.nr {
+                self.rx_since_ack += 1;
+            }
             if self.rx_since_ack >= ACK_EVERY && !self.nr {
                 self.ack_pending = true;
             }
@@ -3386,6 +3584,25 @@ impl Adapter {
         let cb = phy.chunk_bytes();
         // receive
         while let Some(c) = phy.rx_chunk() {
+            if let Some(rx) = self.rlt_rx.as_mut()
+                && !rx.chunk(&c, cb)
+            {
+                // a chunk of parity bytes (3.9): checked here, the data path never sees it
+                let (ins, errs, log) = (rx.inserts, rx.errors, rx.log);
+                if (ins, errs) != self.rlt_seen {
+                    self.cnt.rlt_chk += ins - self.rlt_seen.0;
+                    self.cnt.rlt_err += errs - self.rlt_seen.1;
+                    if errs > self.rlt_seen.1 && self.flt_rlt != Some(RltFlt::NoLog) {
+                        // Runtime Link Testing Parity Log (9.5.3.10), Correctable Error Status bit 4 ('Runtime Link Testing Parity' Error)
+                        let (lo, hi) = (self.regs.read(1, 0x34) | log as u32, self.regs.read(1, 0x38) | (log >> 32) as u32);
+                        self.regs.hw_write(1, 0x34, u32::MAX, lo);
+                        self.regs.hw_write(1, 0x38, u32::MAX, hi);
+                        self.regs.hw_write(1, 0x1c, 1 << 4, 1 << 4);
+                    }
+                    self.rlt_seen = (ins, errs);
+                }
+                continue;
+            }
             self.rx_bytes(&c);
         }
         if self.lsm != Lsm::Active {
@@ -3394,6 +3611,26 @@ impl Adapter {
         // transmit: while the Physical Layer asks for a stall no new flit starts, a 68B stream is closed with its PDS token, and nothing is presented once `lp_stallack` is up (10.3.2
         // rules 4 and 6)
         if phy.stall_ack {
+            return;
+        }
+        // Runtime Link Testing: the parity bytes follow the data that fills the interval at once, without a gap (3.9, 3.3.2.1)
+        if self.rlt_tx.as_ref().is_some_and(|t| t.due()) {
+            if phy.tx_ready() {
+                let tx = self.rlt_tx.as_mut().expect("due");
+                let before = tx.inserts;
+                let mut p = tx.parity(cb).unwrap_or_default();
+                self.cnt.rlt_ins += tx.inserts - before;
+                if (self.flt_rlt == Some(RltFlt::BadByte) && !self.flt_rlt_done) || (self.rlt_inject_bad && !self.flt_rlt_done) {
+                    // the first chunk of the first insert goes out with a wrong parity byte
+                    self.flt_rlt_done = true;
+                    p[0] ^= 1;
+                    if self.rlt_inject_bad {
+                        self.rlt_err_pending = true;
+                    }
+                }
+                phy.tx_chunk(p);
+                self.pushed = true;
+            }
             return;
         }
         if phy.stall_req && self.fmt == 2 && self.s_live && self.txq.len() < cb {
@@ -3409,6 +3646,9 @@ impl Adapter {
         }
         if self.txq.len() >= cb && phy.tx_ready() {
             let chunk: Vec<u8> = self.txq.drain(..cb).collect();
+            if let Some(tx) = self.rlt_tx.as_mut() {
+                tx.data(&chunk);
+            }
             phy.tx_chunk(chunk);
             self.pushed = true;
         }

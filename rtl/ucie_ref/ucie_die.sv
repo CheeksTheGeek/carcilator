@@ -100,7 +100,9 @@ module ucie_die #(
   output reg  [31:0]  st_flits_tx,
   output reg  [23:0]  mon_ifc,
   output reg  [15:0]  st_reg,
-  output reg  [31:0]  st_mg      // Management Transport status: [3:2] paths in use, [1:0] paths idle, [15:8] sideband MTPs received, [23:16] mainband MTPs received, [31:24] bad MTPs + queue overflows
+  output reg  [31:0]  st_mg,     // Management Transport status: [3:2] paths in use, [1:0] paths idle, [15:8] sideband MTPs received, [23:16] mainband MTPs received, [31:24] bad MTPs + queue overflows
+  output reg  [31:0]  st_x,      // round 7 status: [3:0] parameter exchanges without a common format (Invalid Parameter Exchange), [7:4] of them that took the Link down, [8] no-Retry flit headers in use
+  output reg  [31:0]  st_y       // round 7 status: Runtime Link Testing and repair counters (see ucie_die.sv headers of the rules UC-RL / UC-LN4 ..)
 );
   `include "ucie_seq.svh"
   `include "ucie_regs.svh"
@@ -174,6 +176,9 @@ module ucie_die #(
   integer payload_tx, payload_rx_ok, payload_bad, flits_tx, acks_tx;
   reg f52, f56, f57, f58, f53, f59, f54;
   reg [7:0] hseq; reg [1:0] han, hft, hpid; reg hstack;
+  // flit formats without Retry (3.3.2, 3.3.3, Tables 3-2 / 3-4): the Retry bit was not in both {AdvCap.Adapter}; and the parameter exchange that finds no common format (UC-AD19)
+  reg nrt; reg nf_seen, nf_down, f208, f209; integer nf_n, nf_dn;
+  initial begin nf_n = 0; nf_dn = 0; end
   reg flip_sv_done;
   reg [15:0] c16; reg [63:0] fin_val;
   reg ifc_rdi_irdy, ifc_fdi_l1;
@@ -1255,16 +1260,16 @@ module ucie_die #(
         // Format 2: header (Table 3-3), 64 payload bytes, CRC over bytes 0..65
         for (j = 0; j < 68; j = j + 1) fl_tx[j] = 8'h00;
         if (pl) for (j = 0; j < 64; j = j + 1) fl_tx[2 + j] = ((bf_ps ? (seq ^ 8'h5a) : seq) ^ kmask(pid)) + j;
-        fl_tx[0] = {pid, bf_hs, 1'b0, seq[7:4]};
-        fl_tx[1] = {2'b00, an, seq[3:0]};
+        fl_tx[0] = nrt ? {pid, bf_hs, 5'd0} : {pid, bf_hs, 1'b0, seq[7:4]};       // Table 3-2 (no Retry): bits 3:0 of byte 0 and bits 6:0 of byte 1 are reserved
+        fl_tx[1] = nrt ? 8'h00 : {2'b00, an, seq[3:0]};
         c16 = crc_tx(0, 66);
         fl_tx[66] = c16[7:0]; fl_tx[67] = c16[15:8];
       end else begin
         for (j = 0; j < 256; j = j + 1) fl_tx[j] = 8'h00;
         if (pl) for (j = 0; j < lay_plen(afmt, cxl_on && pid == 2'd1); j = j + 1) fl_tx[lay_pos(afmt, cxl_on && pid == 2'd1, j)] = ((bf_ps ? (seq ^ 8'h5a) : seq) ^ kmask(pid)) + j;
         if (pl && cxl_on && pid == 2'd1) for (j = 0; j < 4; j = j + 1) fl_tx[dlp_pos(afmt, j)] = seq + 8'h80 + j;
-        fl_tx[lay_fh(afmt)] = {pid, bf_hs, 1'b0, seq[7:4]};
-        fl_tx[lay_fh(afmt) + 1] = {ft, an, seq[3:0]};
+        fl_tx[lay_fh(afmt)] = nrt ? {pid, bf_hs, 5'd0} : {pid, bf_hs, 1'b0, seq[7:4]};       // Table 3-4 (no Retry): no Ack / Nak and sequence number fields
+        fl_tx[lay_fh(afmt) + 1] = nrt ? {ft, 6'd0} : {ft, an, seq[3:0]};
         seal_tx();
       end
       bf_hs = 0; bf_ps = 0;
@@ -1299,9 +1304,11 @@ module ucie_die #(
     begin
       c0 = crc_rx(0, lay_c0len(afmt)); c1 = crc_rx(128, lay_c1len(afmt));
       hpid = fl_rx[lay_fh(afmt)][7:6]; hstack = fl_rx[lay_fh(afmt)][5]; hseq = {fl_rx[lay_fh(afmt)][3:0], fl_rx[lay_fh(afmt) + 1][3:0]}; hft = fl_rx[lay_fh(afmt) + 1][7:6]; han = fl_rx[lay_fh(afmt) + 1][5:4];
+      if (nrt) begin han = 2'd0; hseq = (hpid == 2'd0 && hft == 2'd0) ? 8'd0 : rx_exp; end      // no Ack / Nak and sequence number fields: the sequence number is implicit
       if (!(fl_rx[lay_c0(afmt)] == c0[7:0] && fl_rx[lay_c0(afmt) + 1] == c0[15:8] && fl_rx[254] == c1[7:0] && fl_rx[255] == c1[15:8])) begin
         st_crc_err = st_crc_err + 1;
-        if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
+        if (nrt) begin if (FAULT != 208) to_trainerror(); end      // no Retry: a CRC error is an Uncorrectable Internal Error (UC-AD18)
+        else if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
       end else if (hpid == 2'd0 && hft == 2'd0) begin
         if (han == 2'd1) ad_release(hseq);
         else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); retry_ev = retry_ev + 1; end end
@@ -1387,7 +1394,7 @@ module ucie_die #(
   task shp_start;
     begin
       shp_phase_no = shp_phase_no + 1;
-      shp_on = (afmt != 3'd1) && FAULT != 123 && !(FAULT == 124 && pm_ph == 4'd3) && acm_sv == 2'd0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
+      shp_on = (afmt != 3'd1) && !nrt && FAULT != 123 && !(FAULT == 124 && pm_ph == 4'd3) && acm_sv == 2'd0; shp_last_e = 0; shp_rx_expl = 0; shp_to = 0; shp_expl = 0; shp_acks = 0; shp_sent = 0;
     end
   endtask
 
@@ -1400,6 +1407,8 @@ module ucie_die #(
     reg [7:0] sv; integer fhv;
     begin
       fl_act = 0; cur_stk = 2; mg_was = 0; inj_got = 0; inj_used = 0;
+      // no Retry: the retry buffer is always empty (nothing to acknowledge, nothing to replay)
+      if (nrt) begin acked = prv(tx_next); ack_pend = 0; nak_pend = 0; rep_on = 0; rx_since_ack = 0; end
       if (!shp_on && !nak_pend && !rep_on && !ack_pend && ad_st == 3 && (acm_sv != 2'd1 || FAULT == 175)) fti_pick();
       if (shp_on && SHPMUTE == 2 && shp_phase_no <= 1) begin end   // silent in the first phase: no flit at all (the partner times out)
       else if (shp_on) begin
@@ -1496,6 +1505,11 @@ module ucie_die #(
         if (FAULT == 54 && !f54 && flits_tx > 40 && fl_tx[fhv][7:6] == 2'd0) begin f54 = 1; fl_tx[10] = 8'h55; seal_tx(); end
         if (FAULT == 56 && !f56 && flits_tx >= 60 && fl_tx[fhv][7:6] != 2'd0) begin f56 = 1; fl_tx[fhv][7:6] = 2'd2; seal_tx(); end
         if (FAULT == 57 && !f57 && flits_tx >= 60 && fl_tx[fhv][7:6] != 2'd0) begin f57 = 1; fl_tx[fhv][5] = 1'b1; seal_tx(); end
+        if (FAULT == 209 && !f209 && nrt && flits_tx >= 40 && fl_tx[fhv][7:6] != 2'd0) begin      // UC-AD17: a reserved bit of the no-Retry header is set
+          f209 = 1;
+          if (afmt == 3'd2) begin fl_tx[0][0] = 1'b1; c16 = crc_tx(0, 66); fl_tx[66] = c16[7:0]; fl_tx[67] = c16[15:8]; end
+          else begin fl_tx[fhv + 1][0] = 1'b1; seal_tx(); end
+        end
         fl_k = 0; idle_t = 0;
       end else if (FAULT == 58 && !f58 && flits_tx >= 60) begin
         f58 = 1; flits_tx = flits_tx + 1; build_flit(2'd1, 2'd2, 2'd1, 8'd0, 1'b0); fl_act = 1; fl_k = 0;
@@ -1606,6 +1620,7 @@ module ucie_die #(
       for (j = 0; j < ln; j = j + 1) tkn[j] = 8'h00;
       tkn[0] = 8'h10 | {4'b0000, sf[7:4]};
       tkn[1] = 8'hC0 | {4'b0000, sf[3:0]};
+      if (nrt) begin tkn[0] = 8'h10; tkn[1] = 8'h80; end      // Table 3-2: byte 0 bit 4 and byte 1 bit 7; the rest is reserved
       if (FAULT == 82 && !f82 && pds_tx >= 3) begin f82 = 1; tkn[0] = tkn[0] & 8'hEF; end
       if (FAULT == 83 && !f83 && pds_tx >= 3) begin f83 = 1; tkn[1] = tkn[1] ^ 8'h05; end
       if (FAULT == 84 && !f84 && pds_tx >= 3) begin f84 = 1; ln = pe + 64; end
@@ -1673,9 +1688,11 @@ module ucie_die #(
     begin
       c = crc_rx(0, 66);
       hpid = fl_rx[0][7:6]; hstack = fl_rx[0][5]; hseq = {fl_rx[0][3:0], fl_rx[1][3:0]}; hft = 2'd0; han = fl_rx[1][5:4];
+      if (nrt) begin han = 2'd0; hseq = (hpid == 2'd0) ? 8'd0 : rx_exp; end
       if (!(fl_rx[66] == c[7:0] && fl_rx[67] == c[15:8])) begin
         st_crc_err = st_crc_err + 1;
-        if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
+        if (nrt) begin if (FAULT != 208) to_trainerror(); end
+        else if (!nak_sched) begin nak_pend = 1; nak_n = rx_exp; nak_sched = 1; end
       end else if (hpid == 2'd0) begin
         if (han == 2'd1) ad_release(hseq);
         else if (han == 2'd2) begin ad_release(hseq); if (nxt(acked) != tx_next) begin rep_on = 1; rep_first = 1; rep_seq = nxt(acked); retry_ev = retry_ev + 1; end end
@@ -1704,7 +1721,7 @@ module ucie_die #(
         if (avail < 2) stop = 1;
         else begin
           b0 = rxs[rxs_h % 1024]; b1 = rxs[(rxs_h + 1) % 1024]; ex = ~prv(rx_exp);
-          cnt = b0[4] + b1[7] + b1[6] + ((b1[5:4] == 2'd0 && {b0[3:0], b1[3:0]} == ex) ? 1 : 0);
+          cnt = nrt ? ((b0[4] && b1[7]) ? 2 : 0) : (b0[4] + b1[7] + b1[6] + ((b1[5:4] == 2'd0 && {b0[3:0], b1[3:0]} == ex) ? 1 : 0));      // without Retry conditions (1) and (2) (3.3.2.1)
           if (cnt >= 2) begin
             plen = pds_len(rx_off);
             if (avail < plen) stop = 1;
@@ -1739,7 +1756,7 @@ module ucie_die #(
   // the Adapter starts again after an L2 exit (the Link went through RESET): parameter exchange, FDI bring-up, retry state from sequence number 1
   task ad_reinit;
     begin
-      ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0;
+      ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0; nrt = 0; nf_seen = 0; nf_down = 0;
       fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
       rx_since_ack = 0; idle_t = 0; rep_timer = 0; afmt = 3'd3; txs_h = 0; txs_t = 0; rxs_h = 0; rxs_t = 0; s_off = 0; rx_off = 0; s_live = 0; rep_first = 0; raw_tx = 0; raw_rxn = 0;
     end
@@ -2183,8 +2200,8 @@ module ucie_die #(
       for (i = 0; i < N; i = i + 1) begin tlf[i] = seed_of(i); end
       rx_clear();
       tx_sb_d = 0; tx_sb_ck = 0; tx_data = 0; tx_vld = 0; tx_ckp = 0; tx_ckn = 0; tx_trk = 0; tx_data_oe = 0; tx_vld_oe = 0; tx_ck_oe = 0; tx_trk_oe = 0;
-      mon_state = S_RESET; st_blocks_tx = 0; st_blocks_rx = 0; st_blocks_bad = 0; st_crc_err = 0; st_replays = 0; st_flits_tx = 0; mon_ifc = 0;
-      ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0; ad_t = 0;
+      st_x = 0; st_y = 0; mon_state = S_RESET; st_blocks_tx = 0; st_blocks_rx = 0; st_blocks_bad = 0; st_crc_err = 0; st_replays = 0; st_flits_tx = 0; mon_ifc = 0;
+      ad_st = 0; adv_sent = 0; fin_sent = 0; ad_req_sent = 0; ad_rsp_rx = 0; ad_peer_req = 0; ad_rsp_sent = 0; peer_adv_v = 0; peer_fin_v = 0; peer_adv = 0; peer_fin = 0; ad_peer_req_t = 0; ad_t = 0; nrt = 0; nf_seen = 0; nf_down = 0; f208 = 0; f209 = 0;
       fl_k = 0; fl_rxn = 0; fl_act = 0; tx_next = 1; acked = 255; rx_exp = 1; rx_last_good = 0; nak_n = 1; rep_on = 0; rep_seq = 1; nak_pend = 0; nak_sched = 0; ack_pend = 0;
       rx_since_ack = 0; idle_t = 0; rep_timer = 0; payload_tx = 0; payload_rx_ok = 0; payload_bad = 0; flits_tx = 0; acks_tx = 0;
       if (keep_regs !== 1'b1) begin
@@ -2604,10 +2621,18 @@ module ucie_die #(
                 if (peer_adv_v && !fin_sent) begin
                   // Table 3-10: Raw Format first, then Standard 256B End Header, then 68B (the AND of the two AdvCaps)
                   adv_c = adv_word(0) & peer_adv;
+                  if (!adv_c[0] && !(|adv_c[27:23])) begin
+                    // 3.2.1.2 / 9.5.3.2: no common protocol / Flit Format: Invalid Parameter Exchange (Uncorrectable Error Status bit 5) is set, the exchange does not complete and its timeout of 8 ms
+                    // (counted while the RDI is Active) is a UIE: the RDI goes to LinkError (UC-AD19; fault 207 never gives up)
+                    if (!nf_seen) begin nf_seen = 1; nf_n = nf_n + 1; rgs1[4] = rgs1[4] | 32'h0000_0020; end
+                    if (ad_t >= 8 * MS && !nf_down && FAULT != 207) begin nf_down = 1; nf_dn = nf_dn + 1; to_trainerror(); end
+                  end else begin
                   mux_on = adv_c[6] && adv_c[7] && adv_c[8] && !adv_c[0];
                   afmt = adv_c[0] ? 3'd1 : adv_c[27] ? 3'd6 : adv_c[25] ? 3'd4 : adv_c[24] ? 3'd3 : adv_c[23] ? 3'd2 : adv_c[26] ? 3'd5 : 3'd3;
+                  nrt = (afmt >= 3'd2) && !adv_c[5];     // no Retry advertised by both: the flit headers of Tables 3-2 / 3-4
                   if (FAULT == 55) ad_msg(8'h02, 8'h00, 16'h0, 1'b1, 64'h0100_0010);
                   fin_sent = 1;
+                  end
                 end
                 if (fin_sent && (!cxl_on || cxl_fin_done)) begin
                   ad_msg(8'h03, 8'h01, 16'h0, 1'b0, 64'd0); ad_req_sent = 1; ad_st = 2;
@@ -2743,6 +2768,8 @@ module ucie_die #(
       if (ld_ph >= 2 && st == S_ACTIVE) mon_ifc[17:14] = ld_k;
       if ((ld_ph == 3 && st != S_ACTIVE) || ld_hold) begin mon_ifc[7:4] = ld_k; mon_ifc[17:14] = ld_k; end
       st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad + ms_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), ms_ok, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
+      st_x = {23'd0, nrt, nf_dn[3:0], nf_n[3:0]};
+      st_y = 32'd0;
       if (pm_ph == 4'd7) begin mon_ifc[3:0] = 4'd1; mon_ifc[13:10] = 4'd1; mon_ifc[17:14] = 4'd11; end   // the Adapter LSM leaves L1 once {Req.Active} / {Rsp.Active} are through
       mon_ifc[20] = rs_req; mon_ifc[21] = rs_ack; mon_ifc[22] = fs_req; mon_ifc[23] = fs_ack;
       mon_ifc[18] = ad_peer_req;

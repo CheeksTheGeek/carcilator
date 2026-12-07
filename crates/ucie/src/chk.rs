@@ -163,6 +163,8 @@ struct Side {
     /// Tick at which this module's Adapter must have taken the Link to TRAINERROR: a flit CRC error without Retry (UC-AD18, declared by `declare_flit_error`) or a parameter exchange
     /// without a common format (UC-AD19).
     crc_uie_t: Option<u64>,
+    /// The next flit of this module with a wrong CRC is a declared line error (the transmitter is not at fault, `declare_flit_error_at_tx`).
+    line_flit: bool,
     nf_t: Option<u64>,
     /// Tick at which the Adapter has to answer a line error: the two CRC / format deadlines are judged in `tick`.
     /// LinkReset / Disabled (UC-LD1, UC-LD2): the state (RDI encoding) of the Adapter LSM handshake that is through, this module's {LinkMgmt.RDI.Rsp.*} sent / received, and the tick
@@ -313,6 +315,7 @@ impl Side {
             flr_t: None,
             uie_t: None,
             crc_uie_t: None,
+            line_flit: false,
             nf_t: None,
             ld_adapter: None,
             pm_adapter: None,
@@ -1203,6 +1206,13 @@ impl Checker {
         if !matches!(self.s[rx].st, S_RESET | S_TRAINERROR) && self.s[rx].crc_uie_t.is_none() {
             self.s[rx].crc_uie_t = Some(self.t);
         }
+    }
+
+    /// Module `tx` sends a flit with a wrong CRC as a line error (a bit error of the Link): the transmitter is not at fault (no UC-AD1 / UC-AD8), its partner's Adapter has to take the Link
+    /// to TRAINERROR (UC-AD18).
+    pub fn declare_flit_error_at_tx(&mut self, tx: usize) {
+        self.s[tx].line_flit = true;
+        self.declare_flit_error(1 - tx);
     }
 
     /// Test hook: the two {AdvCap.Adapter} have no common format as of now (UC-AD19).
@@ -2153,7 +2163,7 @@ impl Checker {
         let lay = if cxl && h.pid == 1 { flit256::layout(lay.fmt, Class::Io).unwrap_or(lay) } else { lay };
         // Management flits (flit type 10b) have their own layout with the CRD bytes
         let lay = if mg_on && h.ftype == d2d::FT_MGMT { flit256::layout(lay.fmt, Class::Mgmt).unwrap_or(lay) } else { lay };
-        if !lay.crc_ok(f) && !self.ri_ok(i) {
+        if !lay.crc_ok(f) && !self.ri_ok(i) && !std::mem::take(&mut self.s[i].line_flit) {
             self.report(Rule::AdCrc, format!("module {i}: Format {} flit CRC", lay.fmt));
         }
         if cxl && !h.is_nop() && h.an == d2d::AN_EXPLICIT && h.ftype == d2d::FT_PAYLOAD {
@@ -2368,7 +2378,7 @@ impl Checker {
 
     /// A 68B flit of module `i`; `off` is the stream offset (bytes since the last 256B boundary) at which it started.
     fn flit2(&mut self, i: usize, f: &[u8; F2_FLIT], off: usize) {
-        if !fmt2::crc_ok2(f) {
+        if !fmt2::crc_ok2(f) && !std::mem::take(&mut self.s[i].line_flit) {
             self.report(Rule::AdCrc2, format!("module {i}: 68B flit CRC"));
         }
         let (b0, b1) = (f[0], f[1]);

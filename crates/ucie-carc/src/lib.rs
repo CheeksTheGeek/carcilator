@@ -52,6 +52,8 @@ struct Ports {
     ifc: usize,
     reg: usize,
     mg: usize,
+    x: usize,
+    y: usize,
     rx_sb_d: usize,
     rx_sb_ck: usize,
     rx_data: usize,
@@ -90,6 +92,11 @@ pub struct UcieEnv {
     sv_ifc: u32,
     sv_reg: u32,
     sv_mg: u32,
+    /// Round 7 status words of the module (`st_x`, `st_y`: no-Retry / no-format status, Runtime Link Testing and repair counters).
+    sv_x: u32,
+    sv_y: u32,
+    /// `+UCIE_NOFMT=1`: the two dies have no common flit format; the run passes when both gave up and the Link went to TRAINERROR (UC-AD19).
+    nofmt: bool,
     selfmbx: bool,
     /// `+UCIE_LD=n`: the run ends only after the Link went down and came back (the Rust Adapter's `ld_done`).
     ld_wait: bool,
@@ -274,10 +281,11 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={} inv_pe_rust={} inv_pe_sv={} nofmt_down={} nr_rust={} nr_sv={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
-                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.mg_hb, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls
+                    self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.mg_hb, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls,
+                    c.inv_pe, self.sv_x & 0xf, c.inv_pe_down + u64::from((self.sv_x >> 4) & 0xf), u8::from(self.ad.as_ref().is_some_and(|a| a.nr)), (self.sv_x >> 8) & 1
                 )
             }
         };
@@ -313,6 +321,8 @@ impl Foreign for UcieEnv {
             ifc: idx_in(init, "sv_ifc"),
             reg: idx_in(init, "sv_reg"),
             mg: idx_in(init, "sv_mg"),
+            x: idx_in(init, "sv_x"),
+            y: idx_in(init, "sv_y"),
             rx_sb_d: idx_out(init, "rx_sb_d"),
             rx_sb_ck: idx_out(init, "rx_sb_ck"),
             rx_data: idx_out(init, "rx_data"),
@@ -416,6 +426,9 @@ impl Foreign for UcieEnv {
             sv_ifc: 0,
             sv_reg: 0,
             sv_mg: 0,
+            sv_x: 0,
+            sv_y: 0,
+            nofmt: init.test_plusarg("UCIE_NOFMT"),
             selfmbx: init.plusarg("UCIE_SELFMBX=").is_some_and(|v| v != "0"),
             ld_wait: init.plusarg("UCIE_LD=").is_some_and(|v| v != "0"),
             hb_hold: init.plusarg("UCIE_HB=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * ms,
@@ -531,6 +544,7 @@ impl Foreign for UcieEnv {
                     Some(2) => a = a.with_link_down(ucie::phy::RDI_DISABLED),
                     Some(5) => a = a.with_link_down(ucie::d2d::LD_SB_CP),
                     Some(6) => a = a.with_link_down(ucie::d2d::LD_SB_DP),
+                    Some(7) => a = a.with_link_down(ucie::d2d::LD_NR_CRC),
                     _ => {}
                 }
                 // `+UCIE_SHPMUTE=1`: the Rust die sends no flit in its first Sequence Number Handshake Phase (the module times out after 128 flits and requests Retrain, 3.8)
@@ -595,6 +609,8 @@ impl Foreign for UcieEnv {
         self.sv_ifc = if io.input_has_x(self.p.ifc) { 0 } else { io.input_u64(self.p.ifc) as u32 };
         self.sv_reg = if io.input_has_x(self.p.reg) { 0 } else { io.input_u64(self.p.reg) as u32 };
         self.sv_mg = if io.input_has_x(self.p.mg) { 0 } else { io.input_u64(self.p.mg) as u32 };
+        self.sv_x = if io.input_has_x(self.p.x) { 0 } else { io.input_u64(self.p.x) as u32 };
+        self.sv_y = if io.input_has_x(self.p.y) { 0 } else { io.input_u64(self.p.y) as u32 };
         // bit errors of the line (a legal channel defect, not a rule violation): the lane 3 bit towards the Rust die / towards the module
         if let (Some(a), Some(n)) = (self.active_since, self.flip_sv)
             && self.t - a >= n
@@ -641,6 +657,9 @@ impl Foreign for UcieEnv {
             ad.data(&mut self.phy);
             if std::mem::take(&mut ad.line_err_pending) {
                 self.chk.declare_line_error(0);
+            }
+            if std::mem::take(&mut ad.flit_err_pending) {
+                self.chk.declare_flit_error_at_tx(0);
             }
             for (k, off) in [ucie::d2d::CI_ACM, ucie::d2d::CI_FLIT_TX, ucie::d2d::CI_FLIT_TX + 4, ucie::d2d::CI_LSI0, ucie::d2d::CI_LSI1, ucie::d2d::CI_RETRY, ucie::d2d::CI_RETRY + 4].into_iter().enumerate() {
                 let v = ad.regs.read(2, off);
@@ -740,6 +759,14 @@ impl Foreign for UcieEnv {
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
             let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| if m.down.is_some() || m.flt_is_noinit() { 0 } else { u64::from(m.enabled.unwrap_or(0)) * 12 });
             let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && u64::from((self.sv_mg >> 8) & 0xff) >= mg_want(ad.mpg_sb.as_ref()) && u64::from((self.sv_mg >> 16) & 0xff) >= mg_want(ad.mpg.as_ref()) && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
+            if self.nofmt {
+                // no common format: both Adapters flagged Invalid Parameter Exchange and the Link went down (one of them timed out, the other followed)
+                let gave_up = ad.cnt.inv_pe >= 1 && (self.sv_x & 0xf) >= 1 && ad.cnt.inv_pe_down + u64::from((self.sv_x >> 4) & 0xf) >= 1 && self.chk.trainerrors >= 1;
+                if gave_up && self.t - *self.done_t.get_or_insert(self.t) >= 3000 {
+                    self.finish(io, None);
+                }
+                return;
+            }
             if ad.done() && ad.comp_done() && (!self.ld_wait || ad.ld_done) && self.recal_done() && mg_ok && regs_ok && self.sv_blocks.1 as u64 >= ad.total && self.sv_blocks.0 as u64 >= ad.total {
                 let t0 = *self.done_t.get_or_insert(self.t);
                 if self.sbmgpar && !self.sbmgpar_sent && self.t - t0 >= 100 {

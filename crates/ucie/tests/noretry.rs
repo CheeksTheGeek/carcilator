@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 use ucie::chk::Checker;
-use ucie::d2d::Adapter;
+use ucie::d2d::{self, Adapter};
 use ucie::link::Link;
 use ucie::phy::RDI_ACTIVE;
 use ucie::pins::{Dir, Geometry};
@@ -260,4 +260,38 @@ fn a_common_format_is_no_invalid_parameter_exchange() {
     // the same format on both sides runs
     let (ids, a, _, flits, ..) = nofmt_run(3, 3, false, 400_000);
     assert!(ids.is_empty() && a[0] == 0 && flits > 0, "{ids:?} {a:?} {flits}");
+}
+
+// ---- a flit with a wrong CRC after the batch (the Link of `+UCIE_LD=7`) ---------------------------------------------------------------
+
+#[test]
+fn a_bad_flit_after_the_batch_takes_the_link_down_and_a_second_batch_runs_over_it() {
+    for fmt in [2u8, 3, 6] {
+        let a = nr_adapter(60, fmt, false).with_link_down(d2d::LD_NR_CRC);
+        let mut l = link(a, nr_adapter(60, fmt, false));
+        let mut chk = Checker::new(l.g, MS);
+        let mut declared = false;
+        for _ in 0..12_000_000u64 {
+            l.step();
+            if std::mem::take(&mut l.ada.as_mut().unwrap().flit_err_pending) {
+                chk.declare_flit_error_at_tx(0);
+                declared = true;
+            }
+            chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+            let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+            if declared && a.ld_done && a.done() && b.done() && a.reg_done() {
+                break;
+            }
+        }
+        let (a, b) = (l.ada.as_ref().unwrap(), l.adb.as_ref().unwrap());
+        if std::env::var_os("UCIE_NEG_DEBUG").is_some() {
+            eprintln!("fmt {fmt} t={} a: lsm {:?} tot {} cnt {:?} ld_done {} st {:x}; b: lsm {:?} cnt {:?} st {:x}", l.t, a.lsm, a.total, a.cnt, a.ld_done, l.a.st, b.lsm, b.cnt, l.b.st);
+        }
+        assert!(declared, "format {fmt}: the bad flit was sent");
+        assert!(chk.rule_ids().is_empty(), "format {fmt}: {:?}\n{}", chk.rule_ids(), text(&chk));
+        assert!(l.b.stats.trainerrors >= 1, "format {fmt}: the receiver took the Link to TRAINERROR");
+        assert_eq!((b.cnt.crc_err, a.cnt.crc_err), (1, 0), "format {fmt}");
+        assert!(a.nr && b.nr);
+        assert_eq!((a.cnt.payload_rx_ok, b.cnt.payload_rx_ok), (120, 120), "format {fmt}: two batches of 60 over the retrained Link");
+    }
 }

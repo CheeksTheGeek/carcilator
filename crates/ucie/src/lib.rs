@@ -19,6 +19,7 @@ pub mod msg_table;
 pub mod mutation;
 pub mod phy;
 pub mod regs;
+pub mod rlt;
 pub mod regs_table;
 pub mod pins;
 pub mod chk;

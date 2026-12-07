@@ -52,6 +52,8 @@ pub enum PhyFault {
     TxBlockMixCtl,
     /// 10 GT/s: one bit of an unencoded compliance pattern (the first bit of the 5001st symbol time of the pattern run) is inverted (rule U3-Q1).
     TxPatBit,
+    /// SerDes architecture: one original-PIPE RxStatus code (SKP removed) while receiving (rule P71-SDS-02).
+    SerdesRxStatus,
 }
 
 pub struct Phy {
@@ -305,6 +307,12 @@ impl Phy {
         let tx_item = match self.pd {
             // the transmitter is off while the signalling rate changes (PIPE 8.2): nothing goes on the line
             pd::P0 if self.rate_pending.is_some() && !m.tx_elec_idle => LineItem::Idle,
+            pd::P0 if m.serdes_arch && !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 0 => {
+                // SerDes architecture (PIPE 4.2): the PHY only serialises; the MAC has encoded (TxOnesZeros and TxData / TxDataK are "not used in the SerDes architecture", Tables 6-19, 7-13)
+                LineItem::Code(m.tx_data10 & 0x3ff)
+            }
+            // defined here: SerDes at 10 GT/s (USB 128b/132b on 10-bit slices, Table 3-3) is not modelled; nothing is transmitted
+            pd::P0 if m.serdes_arch && !m.tx_elec_idle && !m.tx_detect_rx => LineItem::Idle,
             pd::P0 if m.tx_ones_zeros && !m.tx_elec_idle && !m.tx_detect_rx && self.rate == 1 => {
                 // 10 GT/s unencoded compliance patterns CP10..CP16 (USB3 Table 6-14, "not 128b132b encoded"); PIPE 7.1 has no register for them: defined here, TxOnesZeros at 10 GT/s
                 // selects the pattern whose number is on TxData[4:0] (usb3::comp)
@@ -347,10 +355,6 @@ impl Phy {
                 }
                 self.oz_n += 1;
                 LineItem::Code(if self.oz_ones { usb3::comp::GROUP_ONES } else { usb3::comp::GROUP_ZEROS })
-            }
-            pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx && m.serdes_arch => {
-                // SerDes architecture (PIPE 4.2): the PHY only serialises; the MAC has encoded
-                LineItem::Code(m.tx_data10 & 0x3ff)
             }
             pd::P0 if !m.tx_elec_idle && !m.tx_detect_rx => {
                 let (g, rd) = encode(m.tx_data, m.tx_data_k, self.rd_tx).unwrap_or((0, self.rd_tx));
@@ -414,7 +418,11 @@ impl Phy {
                     r.rx_elec_idle = false;
                     self.serdes_rx_run = (self.serdes_rx_run + 1).min(64);
                     r.rx_valid = self.serdes_rx_run >= 8;
-                    r.rx_data10 = g & 0x3ff;
+                    // a swapped pair is a physical fact: the groups arrive inverted and only the MAC (RxPolarity is not a PHY function here) can undo it
+                    r.rx_data10 = if self.pair_swapped { !g & 0x3ff } else { g & 0x3ff };
+                    if self.fault == PhyFault::SerdesRxStatus && self.serdes_rx_run == 20 {
+                        r.rx_status = rxs::SKP_REMOVED; // an original-PIPE status code on the SerDes architecture (rule P71-SDS-02)
+                    }
                 }
                 LineItem::Code(g) => {
                     self.lfps_rx_n = 0;

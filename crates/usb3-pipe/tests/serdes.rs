@@ -106,3 +106,56 @@ fn rx_valid_falls_with_the_line_and_the_only_rx_status_is_the_detect_result() {
     }
     assert_eq!(result, Some(rxs::DETECTED));
 }
+
+#[test]
+fn a_swapped_pair_inverts_the_groups_and_rx_polarity_is_not_the_phys_to_do() {
+    let (mut p, mut m) = up();
+    p.pair_swapped = true;
+    m.rx_polarity = true; // would undo the swap on the original architecture
+    let mut rd = Rd::Minus;
+    let mut pairs = vec![];
+    for i in 0..30u32 {
+        let (g, r) = encode((i * 3) as u8, false, rd).unwrap();
+        rd = r;
+        let (o, _) = p.tick(&m, LineItem::Code(g), true);
+        if o.rx_valid {
+            pairs.push((g, o.rx_data10));
+        }
+    }
+    assert!(pairs.len() >= 10);
+    let lag = (0..pairs.len()).find(|l| pairs[*l..].iter().zip(pairs.iter()).all(|(a, b)| a.1 == !b.0 & 0x3ff)).expect("the received groups are the complements of the ones sent");
+    assert!(lag < pairs.len());
+}
+
+#[test]
+fn txonesones_and_txdata_are_not_used_and_rate_1_is_not_modelled() {
+    let (mut p, mut m) = up();
+    m.tx_elec_idle = false;
+    m.tx_ones_zeros = true;
+    m.tx_data10 = 0x2b5;
+    let mut seen = vec![];
+    for _ in 0..40 {
+        let (_, line) = p.tick(&m, LineItem::Idle, true);
+        if let LineItem::Code(c) = line {
+            seen.push(c);
+        }
+    }
+    assert!(!seen.is_empty() && seen.iter().all(|c| *c == 0x2b5), "TxOnesZeros must not generate a pattern on the SerDes architecture: {seen:x?}");
+}
+
+#[test]
+fn the_rx_status_fault_shows_an_original_pipe_code_on_the_serdes_pins() {
+    let (mut p, m) = up();
+    p.fault = usb3_pipe::phy::PhyFault::SerdesRxStatus;
+    let mut rd = Rd::Minus;
+    let mut codes = vec![];
+    for i in 0..60u32 {
+        let (g, r) = encode((i * 3) as u8, false, rd).unwrap();
+        rd = r;
+        let (o, _) = p.tick(&m, LineItem::Code(g), true);
+        if o.rx_status != rxs::OK {
+            codes.push(o.rx_status);
+        }
+    }
+    assert_eq!(codes, vec![rxs::SKP_REMOVED]);
+}

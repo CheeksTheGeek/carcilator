@@ -18,29 +18,41 @@ mkdir -p "$OUT_ROOT" "$TMPDIR"
 WHAT=${1:-all}
 fail=0
 runs=0
+gaps=0
 
 # usb3 builds: name | build parameters
 USB3_BUILDS=(
   "quick|-G TSEQ_SETS=64 -G QUIET=100"
   "g2|-G TSEQ_SETS=64 -G QUIET=100 -G NEG=1"
 )
-# usb3 runs: build | plusargs | expected P71 rule set (sorted, space separated; empty = none) | counters that must be present in the PASS line
+# usb3 runs: build | plusargs | expected P71 rule set (sorted, space separated; empty = none) | expected USB3 E2E verdict | class | seeds (all = every seed of SEEDS, one = the first)
+#   class `pass`: counted as a pass when the P71 set and the verdict are exactly as written.
+#   class `gap`: the run is expected to show a KNOWN GAP of the model against PIPE 7.1 (the checker is right, the model is not yet 7.1); it is counted apart and never as a pass.
 USB3_RUNS=(
-  "quick||"
-  "quick|+SERDES|"
-  "g2||P71-DV-01 P71-DV-02"
+  "quick|||PASS|pass|all"
+  "quick|+SERDES||PASS|pass|all"
+  "quick|+SERDES +USB3_PHYFAULT=9|P71-SDS-02|PASS|pass|one"
+  "g2|||PASS|gap|one"
+  "g2|+FAULT=28 +USB3_SIZES=64|P71-RATE-03|FAIL|gap|one"
 )
+# the known gap of the g2 runs (README findings 2): 10 GT/s PCLK = byte time with every byte valid, PIPE 8.28 wants gaps; added to every g2 expectation
+G2_GAP="P71-DV-01 P71-DV-02"
 
 rules_of() { # output -> sorted unique rule ids of all "P71 RULES" lines
   printf '%s\n' "$1" | grep -E '^P71 RULES' | sed 's/^P71 RULES[^]]*\] *//' | tr ' ' '\n' | grep -E '^P71-' | sort -u | tr '\n' ' ' | sed 's/ *$//'
 }
 
-check() { # label, expected, output
-  local label=$1 want=$2 out=$3 got verdict
+check() { # label, expected rules, expected verdict, class, output
+  local label=$1 want=$2 wverdict=$3 class=$4 out=$5 got verdict has
   got=$(rules_of "$out")
-  verdict=$(printf '%s\n' "$out" | grep -E '^USB3 E2E (PASS|FAIL)|PIPE E2E PASS' | head -1 | cut -c1-40)
-  runs=$((runs + 1))
-  if [ "$got" = "$want" ] && [ -n "$verdict" ]; then echo "match    $label: [$got] ($verdict)"; else echo "MISMATCH $label: got [$got] want [$want] verdict [$verdict]"; fail=$((fail + 1)); fi
+  has=$(printf '%s\n' "$out" | grep -c -E '^P71 RULES')
+  verdict=$(printf '%s\n' "$out" | grep -E '^USB3 E2E (PASS|FAIL)' | head -1 | awk '{print $3}')
+  if [ "$class" = gap ]; then want=$(printf '%s %s\n' "$G2_GAP" "$want" | tr ' ' '\n' | grep -E '^P71-' | sort -u | tr '\n' ' ' | sed 's/ *$//'); fi
+  if [ "$has" -ge 1 ] && [ "$got" = "$want" ] && [ "$verdict" = "$wverdict" ]; then
+    if [ "$class" = gap ]; then gaps=$((gaps + 1)); echo "KNOWN-GAP $label: [$got] verdict $verdict"; else runs=$((runs + 1)); echo "match     $label: [$got] verdict $verdict"; fi
+  else
+    fail=$((fail + 1)); echo "MISMATCH  $label: got [$got] want [$want] verdict [$verdict] want [$wverdict] P71 lines $has"
+  fi
 }
 
 if [ "$WHAT" = usb3 ] || [ "$WHAT" = all ]; then
@@ -53,15 +65,16 @@ if [ "$WHAT" = usb3 ] || [ "$WHAT" = all ]; then
     fi
   done
   for r in "${USB3_RUNS[@]}"; do
-    IFS='|' read -r name plus want <<< "$r"
+    IFS='|' read -r name plus want wverdict class seeds <<< "$r"
     d="$OUT_ROOT/usb3-$name"
     [ -x "$d/obj/Vtb" ] || { echo "MISMATCH usb3-$name: no $d/obj/Vtb"; fail=$((fail + 1)); continue; }
-    for seed in $SEEDS; do
+    list=$SEEDS; [ "$seeds" = one ] && list=${SEEDS%% *}
+    for seed in $list; do
       out=$(cd "$d" && prlimit --as=$((16 * 1024 * 1024 * 1024)) -- taskset -c "$CPUS" timeout "$RUN_TIMEOUT" "$d/obj/Vtb" $plus +USB3_SEED="$seed" 2>&1)
       [ "$seed" = "${SEEDS%% *}" ] && printf '%s\n' "$out" | grep -E '^(USB3 RULES|P71)' | head -6
-      check "usb3-$name $plus seed $seed" "$want" "$out"
+      check "usb3-$name $plus seed $seed" "$want" "$wverdict" "$class" "$out"
     done
   done
 fi
-echo "p71 e2e: $runs run(s), $fail mismatch(es)"
+echo "p71 e2e: $runs pass run(s), $gaps known-gap run(s) (not passes), $fail mismatch(es)"
 exit $((fail > 0))

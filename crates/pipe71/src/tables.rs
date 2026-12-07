@@ -135,7 +135,7 @@ pub fn capacity_milli(mode: Mode, ten_bit: bool, rate_kbps: u64, pclk: u64, widt
 /// integer (the combination cannot match the serial bandwidth with an integer strobe).
 pub fn strobe_n(mode: Mode, rate_kbps: u64, pclk: u64, width_bits: u16) -> Option<u32> {
     let m = capacity_milli(mode, false, rate_kbps, pclk, width_bits);
-    if m < 970 {
+    if m < 1000 {
         return None;
     }
     let n = (m + 500) / 1000;
@@ -161,10 +161,11 @@ pub fn bandwidth_ok(mode: Mode, arch: Arch, rate_kbps: u64, pclk: u64, width_bit
         Arch::SerDes => {
             let m = capacity_milli(mode, true, rate_kbps, pclk, width_bits);
             if block_coded(mode, rate_kbps) {
-                m >= 1000 && m < 1000 * 2 + 30
+                (1000..=1035).contains(&m)
             } else {
-                // 8b/10b: the 10-bit word is the code group; exactly the line rate (allow the integer rounding of the table's MHz values)
-                (990..=1010).contains(&m)
+                // 8b/10b: the 10-bit word is the code group: exactly the line rate
+                let (num, den) = payload_fraction(mode, rate_kbps);
+                pclk as u128 * payload_bits(true, width_bits) as u128 * den as u128 == rate_kbps as u128 * 1000 * num as u128
             }
         }
     }
@@ -231,6 +232,25 @@ mod tests {
         assert_eq!(strobe_n(Mode::Pcie, 5_000_000, 250_000_000, 8), None);
         assert!(!bandwidth_ok(Mode::Dp, Arch::SerDes, 1_620_000, 100_000_000, 10));
         assert!(!bandwidth_ok(Mode::Sata, Arch::SerDes, 3_000_000, 150_000_000, 10));
+    }
+
+    /// The tolerances are the only numbers in this file that are not the specification's: capacity below 1.000 never carries the rate; 1.035 (the 128b/132b header overhead is 3.125%)
+    /// is the largest surplus a block-coded word may have, a little more is not an integer strobe.
+    #[test]
+    fn the_capacity_tolerances_are_exact() {
+        // SATA 1.5 GT/s, 8-bit words: 150 MHz is exactly one in one
+        assert_eq!(strobe_n(Mode::Sata, 1_500_000, 150_000_000, 8), Some(1));
+        assert_eq!(strobe_n(Mode::Sata, 1_500_000, 149_999_999, 8), None);
+        assert_eq!(strobe_n(Mode::Sata, 1_500_000, 155_250_000, 8), Some(1));
+        assert_eq!(strobe_n(Mode::Sata, 1_500_000, 155_400_000, 8), None);
+        // SerDes 8b/10b: exactly the line rate; one hertz off is not
+        assert!(bandwidth_ok(Mode::Sata, Arch::SerDes, 1_500_000, 150_000_000, 10));
+        assert!(!bandwidth_ok(Mode::Sata, Arch::SerDes, 1_500_000, 150_000_001, 10));
+        assert!(!bandwidth_ok(Mode::Sata, Arch::SerDes, 1_500_000, 149_999_999, 10));
+        // SerDes block-coded (DisplayPort 10 Gbps, 128b/132b): 312.5 MHz x 40 bits is 1.03125; more than 1.035 is over, less than 1.0 is short
+        assert!(bandwidth_ok(Mode::Dp, Arch::SerDes, 10_000_000, 312_500_000, 40));
+        assert!(!bandwidth_ok(Mode::Dp, Arch::SerDes, 10_000_000, 323_000_000, 40));
+        assert!(!bandwidth_ok(Mode::Dp, Arch::SerDes, 10_000_000, 300_000_000, 40));
     }
 
     #[test]

@@ -1082,6 +1082,7 @@ impl Foreign for Usb3PipeHost {
                     Some(3) => PhyFault::TxBlockMix,
                     Some(4) => PhyFault::TxBlockMixCtl,
                     Some(5) => PhyFault::TxPatBit,
+                    Some(9) => PhyFault::SerdesRxStatus,
                     _ => PhyFault::None,
                 };
                 p

@@ -1428,3 +1428,34 @@ fn a_clock_pattern_of_the_wrong_length_is_reported_at_the_result_request() {
     assert_eq!(t.len(), 1, "{:?}", c.rule_ids());
     assert!(t[0].contains("0 clock repair iterations"), "{}", t[0]);
 }
+
+/// A trained x32 pair on a straight or a reversed board: (rule ids, Per Lane ID windows the checker closed, LFSR windows).
+fn id_window_run(reversed: bool) -> (Vec<&'static str>, u64, u64) {
+    let (ca, cb) = cfgs(Geometry::ADV32);
+    let mut l = Link::new(ca, cb, reversed);
+    l.a.rdi_req = RDI_ACTIVE;
+    l.b.rdi_req = RDI_ACTIVE;
+    let mut chk = Checker::new(l.g, MS);
+    for _ in 0..3_000_000u64 {
+        l.step();
+        chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
+        if l.a.st == S_ACTIVE && l.b.st == S_ACTIVE {
+            break;
+        }
+    }
+    assert!(l.a.st == S_ACTIVE && l.b.st == S_ACTIVE);
+    (chk.rule_ids(), chk.id_windows, chk.lfsr_windows)
+}
+
+/// 4.2 / 4.5.3.3.5 (UC-LN1, UC-TR3): the Per Lane ID pattern of MBINIT.REVERSALMB and MBINIT.REPAIRMB are windows the checker closes at the {result req}: two modules each run
+/// them (REVERSALMB twice on a link that needs the second try: once per Receiver, REPAIRMB once per module), counted by the harness (`chk.rs:2937`).
+#[test]
+fn the_per_lane_id_windows_of_reversalmb_and_repairmb_are_closed_and_counted() {
+    for rev in [false, true] {
+        let (ids, idw, lfw) = id_window_run(rev);
+        assert!(ids.is_empty(), "reversed {rev}: {ids:?}");
+        // straight: 2 modules x (REVERSALMB, REPAIRMB); reversed: REVERSALMB is repeated once per module after the lanes were found flipped; the six LFSR pattern windows are those of the
+        // MBTRAIN data-to-clock tests of the two modules
+        assert_eq!((idw, lfw), (if rev { 6 } else { 4 }, 6), "reversed {rev}");
+    }
+}

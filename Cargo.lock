@@ -408,6 +408,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "versal-ddr4-ecc"
+version = "0.1.0"
+dependencies = [
+ "versal-ddr4-ecc",
+]
+
+[[package]]
 name = "vfio-user"
 version = "0.1.0"
 

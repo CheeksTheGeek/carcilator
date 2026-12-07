@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+[package]
+name = "versal-ddr4-ecc"
+description = "Versal Soft DDR4 Memory Controller (PG353) ECC control / status register file (AXI4-Lite, Tables 35-50): rules, model, faults"
+license = "LicenseRef-Proprietary"
+publish = false
+edition.workspace = true
+version.workspace = true
+
+[features]
+# Test-only fault injection (src/lib.rs `Fault`); never enable in a normal build.
+fault = []
+
+[dev-dependencies]
+versal-ddr4-ecc = { path = ".", features = ["fault"] }

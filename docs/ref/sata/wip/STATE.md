@@ -1,4 +1,13 @@
-# SATA lane state (updated 2026-12-07 by lane sata3)
+# SATA lane state (updated 2026-12-07 by lane sata4)
+
+## Done in sata4 (items 1 and 2 of the previous list)
+* DEVSLP at the pins (SATA 3.2 8.5): `Session::set_devslp` (sideband, edges go to `chk.devslp`), `Endpoint.devslp` on both ends; Carcilator: host partner drives output `devslp`, device partner reads input `devslp` (gen_shell.py, tb_sata.sv; the SV reference device has no DevSleep and ignores it). Host Phy: Ready -> DevSleep (powered down, silent, ignores the device) -> on negation AwaitCominit, the device's unsolicited COMINIT is answered with a COMRESET (asr, 8.2) and the host layers are reset. Device Phy: DMDT (10 us) debounce on entry, ignores COMRESET in DevSleep (8.5.1.2 d), exit time (DETO, 15 ms default) runs from the NEGATION.
+* Model bugs fixed: (1) DevSleep exit time was counted from the entry, not from the negation (a long assertion woke the device at the instant of the negation); (2) the device Phy answered a COMRESET (and the Endpoint a COMWAKE) in DevSleep; (3) the host sent the 12-byte CDB whatever Transfer Count the PACKET PIO Setup announced (now sends Transfer Count bytes, so C13 is isolated from T12).
+* Golden: tests/session.rs `golden_devslp_cycle_is_clean` (G3/G3 and G2/G3: enter, 20 ms, exit within 15..20 ms, renegotiate, commands complete, clean checker); tests/phy.rs `devsleep_entry_debounce_exit_time_and_ignored_comreset` (ps-exact); tests/faults.rs `the_defect_free_twins_of_the_new_faults_are_clean_and_complete`.
+* 6 new system faults (75 in the table), each exactly its own rule in the Session (tests/faults.rs f_*) and in the Carcilator run: DevslpTooShort P6 (5 ms assertion), HostWakeInDevslp P7 (host Phy sends COMWAKE 2 ms into DevSleep), ContAfterPmnak E8 (CONTP after PMNAKP; the PMACKP variant also fires P1, so PMNAKP is used), PioOutFirstIrq C3 (device, I on the first block), SignatureBeforeClear C11 (device, signature while SRST is asserted), PacketCountWrong C13 (ATAPI device, PIO Setup Transfer Count 8). `FAULT_ONLY="names" tools/sata/run_all.sh model` runs only those faults (add FAULT_SWEEP=1 for 20 seeds).
+* Not modelled (open): the Device Sleep feature enable (SET FEATURES, IDENTIFY words 78 / 79 bit 8: the model enters DevSleep on any DEVSLP); DevSleep_to_ReducedPwrState; no rule checks DETO (device COMINIT within 20 ms of the negation) or that the device entered DevSleep. The checker reports P7 only for a NEW host transmission (OOB signal or a Tx change), as before.
+* Checker code unchanged in sata4 (checker.rs untouched), so no mutation round; the changed model files (phy.rs, endpoint.rs, device.rs, host.rs, faults.rs) are covered by the golden cycles and fault runs.
+* sata4 gates: `tools/sata/test.sh` rc 0, "tests passed: 179", clippy clean; default `tools/sata/run_all.sh`: 140 runs, 140 matching, 0 not; new 6 faults at all 20 seeds (`FAULT_SWEEP=1 FAULT_ONLY="DevslpTooShort HostWakeInDevslp ContAfterPmnak PioOutFirstIrq SignatureBeforeClear PacketCountWrong" tools/sata/run_all.sh model`): 120 runs, 120 matching, 0 not. Not re-run in sata4: the full `FAULT_SWEEP=1` (1730 runs in sata3, now 1850 expected).
 
 ## Built and passing (commands run on the final tree)
 * `cargo test --release -p sata`: 170 passed, 0 failed; `cargo clippy --release -p sata --all-targets -- -D warnings`: clean.
@@ -13,8 +22,8 @@
 Nothing in the gates above.
 
 ## Missing against the LANE-RULES bar (in order)
-1. DEVSLP at the pins: Session has no DEVSLP sideband (Tap does not forward `chk.devslp`, Endpoint.devslp is never set), so P6 / P7 have only trace tests; needs `Session::set_devslp`, a DevSleep exit (device resets and sends COMINIT, host must handle the unsolicited COMINIT), a golden DEVSLP cycle and P6 / P7 faults.
-2. System level faults still missing for E8 ContPrimitive, C3 (device side), C11 SoftResetFlow, C13 PacketSequence (needs an ATAPI device in the session).
+1. (closed in sata4) DEVSLP at the pins and the P6 / P7 faults (see above).
+2. (closed in sata4) System faults for E8, C3 (device side), C11, C13 (see above).
 3. (closed in sata3, NOT a defect) Host Phy and COMWAKE on a device-initiated wake: SATA 3.2 Figure 259 HP9 (HR_Partial) transition 2 and HP10 (HR_Slumber) transition 2 go straight to HR_AwaitNoCOMWAKE (HP5B) when COMWAKE was detected from the device (footnote a: the Phy remembers whether the wake originated from the host or the Phy); only transition 1 (no COMWAKE detected) goes to HR_COMWAKE (HP4). The model already did exactly that, so the earlier "HP4 transmits COMWAKE on every resume" reading was wrong. Pinned by tests/session.rs `only_the_end_that_requests_the_wake_transmits_comwake`. There is no rule or fault for it: the specification does not forbid or require a host COMWAKE there, so no rule can catch its absence.
 4. SV reference has no NCQ / PIO-out / ATAPI / PM, and there is no SV host (bar 5).
 5. Four-state (X/Z) pin rules absent (bar 1).

@@ -111,6 +111,7 @@ struct Side {
     rrp_idx: Option<usize>,
     first_req_seen: bool,
     first_pkt_seen: bool,
+    tret_seen: bool,
 }
 
 pub struct Checker {
@@ -447,8 +448,11 @@ impl Checker {
             if self.s[d].phase != 4 {
                 self.v(Rule::InOrder, t, "packet before the training finished".into());
             }
-            if d == C2H && p.cmd() != cmd::TRET {
+            if d == C2H && !self.s[C2H].tret_seen && p.cmd() != cmd::TRET {
                 self.v(Rule::InFirstTret, t, format!("first packet is command {:#x}, not a TRET", p.cmd()));
+            }
+            if d == C2H {
+                self.s[C2H].tret_seen = true;
             }
         }
         // ---- packet integrity ----
@@ -682,7 +686,10 @@ impl Checker {
         let exp = self.golden.execute_golden(p.clone());
         let map: Map = self.golden.map();
         let _ = map;
-        self.obs_q.push_back((self.golden.last_vault, self.golden.last_bank));
+        // a response or flow command in a request packet is answered with an invalid command ERRSTAT before the address is decoded
+        if !p.is_response() && !p.is_flow() {
+            self.obs_q.push_back((self.golden.last_vault, self.golden.last_bank));
+        }
         let expects_response = exp.is_some() && (!posted || exp.as_ref().is_some_and(|e| e.cmd() == cmd::ERROR));
         if expects_response && exp.as_ref().is_some_and(|e| e.cmd() != cmd::ERROR) {
             self.outstanding.entry(p.tag()).or_default().push_back((t, p, exp));

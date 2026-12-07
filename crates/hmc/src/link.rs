@@ -166,6 +166,13 @@ impl LinkEnd {
         self.out_q.push_back(p);
     }
 
+    /// A (re)training finished: the NULL FLITs of the hold period follow and a packet in the middle of reception or transmission is gone (the link was quiesced).
+    pub fn restart(&mut self) {
+        self.null_left = self.cfg.null_hold;
+        self.asm.clear();
+        self.cur.clear();
+    }
+
     pub fn queued(&self) -> usize {
         self.out_q.len()
     }

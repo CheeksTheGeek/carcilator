@@ -397,8 +397,14 @@ impl LinkChk {
             (tc::RESPONSE, true) => u.flags & 0x8f == 0 && u.b5 & 0x0f == 0 && tsf_zero(4),
             (tc::DATA_OUT, false) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && tsf_zero(8),
             (tc::DATA_IN, true) | (tc::RTT, true) => u.flags & 0xf7 == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && u.tsf[8] & 0xfe == 0,
-            (tc::TM_REQ, false) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && tsf_zero(12),
-            (tc::TM_RESP, true) => u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(8),
+            (tc::TM_REQ, false) => {
+                // Table 10.29: of each Input Parameter only the LSB is defined (bytes 12 - 14, 16 - 18, 20 - 22 and 24 - 31 are Reserved)
+                u.flags == 0 && u.b4 & 0x0f == 0 && u.b6 == 0 && u.b7 & 0x0f == 0 && u.dev_info == 0 && u.tsf[0..3].iter().chain(&u.tsf[4..7]).chain(&u.tsf[8..11]).all(|&b| b == 0) && tsf_zero(12)
+            }
+            (tc::TM_RESP, true) => {
+                // Table 10.31: Output Parameter 1 = the service response in its LSB (bytes 12 - 14 Reserved), Output Parameter 2 Reserved
+                u.flags == 0 && u.b4 & 0x0f == 0 && u.b5 & 0x0f == 0 && u.b7 == 0 && u.dev_info == 0 && u.tsf[0..3].iter().all(|&b| b == 0) && tsf_zero(4)
+            }
             (tc::QUERY_REQ, false) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b6 == 0 && u.b7 == 0 && u.dev_info == 0 && tsf_zero(12),
             (tc::QUERY_RESP, true) => u.flags == 0 && u.lun == 0 && u.b4 == 0 && u.b7 == 0 && tsf_zero(12),
             _ => true,
@@ -494,7 +500,7 @@ impl LinkChk {
                 if !tmf::ALL.contains(&u.tm_func()) {
                     self.host_flag(t, Rule::TmFunction, format!("task management function {:02x}", u.tm_func()));
                 }
-                if u.tm_p(0) & 0xff != u32::from(u.lun) || u.tm_p(2) & 0xff != u32::from(u.iid() | u.ext_iid() << 4) || u.tm_p(0) >> 8 != 0 {
+                if u.tm_p(0) & 0xff != u32::from(u.lun) || u.tm_p(2) & 0xff != u32::from(u.iid() | u.ext_iid() << 4) {
                     self.host_flag(t, Rule::TmParams, "Input Parameter 1 / 3 differ from the LUN / IID".into());
                 }
                 self.unique(t, &u);

@@ -102,6 +102,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ftile-axis"
+version = "0.1.0"
+dependencies = [
+ "pcie-rev",
+ "pcie4-axis",
+ "ptile-axis",
+]
+
+[[package]]
 name = "gddr4"
 version = "0.1.0"
 
@@ -202,6 +211,7 @@ dependencies = [
 name = "pcie-rev"
 version = "0.1.0"
 dependencies = [
+ "ftile-axis",
  "pcie-flit",
  "pcie-pipe",
  "pcie4-axis",

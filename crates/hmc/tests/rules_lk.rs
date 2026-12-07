@@ -167,9 +167,11 @@ fn lk7_negative_a_new_packet_before_the_retransmission_ends() {
     s.train();
     s.flip[H2C] = Some((s.c + 300, 1 << 90));
     s.host.link.quirks.new_before_replay = true;
-    // the packet sent too early derails the link (the receiver aborts again): judge the first report and the 8 clocks after it
-    s.run_to_violation(RUN, 8);
+    // normal judging, to the end of the traffic: the receiver aborts again on the early packet and the host retransmits the early packet too (it is in the retry buffer),
+    // which the checker expects as the tail of the same retransmission. Exactly one rule, no cascade (LK1 LK2 LK6 TX5 TX8 are not reported).
+    s.run_until_done(RUN);
     assert_eq!(s.ids(), ["HMC-LK7"], "{}", s.dump());
+    assert!(s.chk.stats.retries >= 1 && s.chk.stats.replayed >= 1);
 }
 
 #[test]

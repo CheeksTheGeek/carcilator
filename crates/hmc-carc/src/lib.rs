@@ -70,10 +70,8 @@ pub struct HmcHostMon {
     seed: u64,
     flip: [Option<(u64, u128)>; 2],
     nflit: [u64; 2],
-    /// HQ=4 (a packet before the retransmission ends) derails the link by itself: judge the first report only (rules_lk.rs lk7 allows 8 clocks after it; the cascade after that depends on where the early packet lands)
-    derail: bool,
-    stop_at: Option<u64>,
-    early_stop: bool,
+    /// HQ=4 (a packet before the retransmission ends): the host quirk needs a retry with room in the retry buffer, so the H2C flip re-arms until the early packet has been sent
+    hq4: bool,
     /// after a retraining pulse or sleep the cube's NULL / TS1 are stale until its LxTXPS has fallen and risen again (HMC 2.1 Table 113: LxTXPS follows LxRXPS)
     txps_wait: Option<bool>,
     hits: u64,
@@ -177,9 +175,7 @@ impl Foreign for HmcHostMon {
             seed,
             flip,
             nflit: [0; 2],
-            derail: plus(init, "HQ=") == Some(4),
-            stop_at: None,
-            early_stop: false,
+            hq4: plus(init, "HQ=") == Some(4),
             txps_wait: None,
             hits: 0,
             seen_cube_null: false,
@@ -390,7 +386,7 @@ impl Foreign for HmcHostMon {
             if self.nflit[H2C] >= at && wire != 0 {
                 wire ^= m;
                 // HQ=4: the early packet needs a retry with room in the retry buffer (link.rs); corrupt another packet until it has been sent
-                self.flip[H2C] = if self.derail && self.host.link.quirks.new_before_replay { Some((self.nflit[H2C] + 40, m)) } else { None };
+                self.flip[H2C] = if self.hq4 && self.host.link.quirks.new_before_replay { Some((self.nflit[H2C] + 40, m)) } else { None };
                 self.hits += 1;
                 self.chk.wire_hit(t, H2C);
             }
@@ -405,15 +401,6 @@ impl Foreign for HmcHostMon {
         self.chk.beat(t, H2C, hk, hf);
         // a link that stopped carrying packets with requests still open (a dropped response, a lost packet) ends the run: the checker's own deadlines judge it
         if matches!(self.ph, Ph::Run) && !self.host.done() && self.cyc - self.last_act > 20_000 {
-            self.finish(io, t, None);
-            return;
-        }
-        if self.derail && self.stop_at.is_none() && !self.chk.violations.is_empty() {
-            self.stop_at = Some(self.cyc);
-        }
-        if self.stop_at.is_some_and(|c| self.cyc >= c) {
-            // judged at once: requests still open are not late yet, the derailed link is not asked to finish the run
-            self.early_stop = true;
             self.finish(io, t, None);
             return;
         }
@@ -467,8 +454,7 @@ impl HmcHostMon {
         self.done = true;
         let watchdog = why.is_some();
         if !watchdog {
-            let wd = if self.early_stop { 0 } else { 10 * self.chk.cfg.watchdog_ps };
-            self.chk.finish(t + wd);
+            self.chk.finish(t + 10 * self.chk.cfg.watchdog_ps);
         }
         self.print_new(io);
         let mut why: Vec<String> = why.into_iter().collect();
@@ -484,7 +470,7 @@ impl HmcHostMon {
             "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={}",
             self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc
         );
-        if why.is_empty() && !self.host.done() && !self.early_stop {
+        if why.is_empty() && !self.host.done() {
             why.push(format!("stalled: {} of {} requests completed", self.host.completed + self.host.errors, self.host.issued));
         }
         if why.is_empty() && !ids.is_empty() {

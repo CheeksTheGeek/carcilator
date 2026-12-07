@@ -582,7 +582,10 @@ impl Checker {
             let newer = p.seq() == (self.s[d].seq_prev + 1) & 7 && p.seq() != want.seq();
             if newer {
                 self.v(Rule::LkReplayFirst, t, "new packet before the retransmission finished".into());
-                // the packet is a new transmission: judge it as one
+                // the packet is a new transmission: judge it as one. It enters the retry buffer behind the packets being retransmitted, so the transmitter's pointer
+                // (HMC 2.1 Link Layer, retry buffer) carries it as the last packet of this same retransmission: it is expected there, not a second new packet
+                let mut list = list;
+                list.push(p.clone());
                 self.s[d].replay = Some((list, idx));
                 return false;
             }

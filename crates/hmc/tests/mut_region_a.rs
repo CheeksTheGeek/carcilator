@@ -210,3 +210,187 @@ fn unit_interval_is_the_reciprocal_of_each_table_108_bit_rate() {
         assert_eq!(ui, exact.round() as u64, "rate {r}");
     }
 }
+
+// ---- host.rs: the seeded request stream. The stream is stimulus, so every test states what the host itself promises (HMC 2.1 tag rule, window book-keeping,
+// the rev 1.1 command subset, the address width of the density) and what a coverage-minded stream must include.
+
+mod common;
+use common::*;
+use hmc::addr::Density;
+use hmc::host::{HostCfg, Rng};
+use hmc::pkt::{Packet, Rev};
+use std::collections::HashSet;
+
+#[test]
+fn host_rng_is_xorshift64_star_known_answers() {
+    // xorshift64* (Vigna 2014: shifts 12, 25, 27; multiplier 0x2545F4914F6CDD1D), values computed by an independent script. Defined here: the host's stimulus generator.
+    let mut r = Rng(1);
+    assert_eq!([r.next(), r.next(), r.next(), r.next()], [0x47e4ce4b896cdd1d, 0xabcfa6a8e079651d, 0xb9d10d8feb731f57, 0x4db418a0bb1b019d]);
+    assert_eq!(r.0, 0x200340a005480e81);
+    let mut r = Rng(0x0123_4567_89AB_CDEF);
+    assert_eq!([r.next(), r.next(), r.next(), r.next()], [0x7c9482472cb6708c, 0xd5705692bf1f28de, 0x88b71e3ba5e005c0, 0x5e5d8a88f0c0cbe6]);
+    // below(n) = (next >> 11) mod n; n = 0 behaves as 1 (never divides by zero)
+    let mut r = Rng(1);
+    assert_eq!([r.below(7), r.below(7), r.below(7), r.below(7)], [3, 2, 2, 6]);
+    assert_eq!(Rng(1).below(0), 0);
+    assert_eq!(Rng(1).below(1), 0);
+}
+
+#[test]
+fn host_default_configuration_is_the_documented_one() {
+    let c = HostCfg::new(Rev::V2_1);
+    assert_eq!((c.cub, c.seed, c.total, c.window, c.pool, c.slid), (1, 1, 200, 16, 48, 0));
+    assert_eq!(c.sizes, vec![16, 32, 48, 64, 80, 96, 112, 128]);
+    assert!(c.atomics && c.mode && c.posted);
+}
+
+#[derive(Default)]
+struct Stats {
+    reqs: Vec<Packet>,
+    max_out: usize,
+    max_queued: usize,
+    max_md_out: usize,
+}
+
+fn is_mode(p: &Packet) -> bool {
+    p.cmd() == 0x10 || p.cmd() == 0x28
+}
+
+fn run_stream(rev: Rev, seed: u64, total: usize, f: impl FnOnce(&mut HostCfg, &mut hmc::cube::CubeCfg)) -> (Sim, Stats) {
+    let mut s = Sim::with_cfg(rev, seed, total, f);
+    s.train();
+    let mut st = Stats::default();
+    let mut n = 0;
+    while !(s.host.done() && s.host.link.idle() && s.cube.link.idle()) && n < 400_000 {
+        s.step();
+        n += 1;
+        st.max_out = st.max_out.max(s.host.outstanding.len());
+        st.max_queued = st.max_queued.max(s.host.link.queued());
+        let md = s.host.outstanding.values().filter(|p| is_mode(p)).count();
+        st.max_md_out = st.max_md_out.max(md);
+    }
+    s.run(300);
+    st.reqs = s.packets(0).into_iter().map(|x| x.2).filter(|p| p.kind() == Some(hmc::cmd::Kind::Request)).collect();
+    (s, st)
+}
+
+fn info(p: &Packet) -> &'static hmc::cmd::CmdInfo {
+    hmc::cmd::by_code(p.cmd()).unwrap()
+}
+
+#[test]
+fn host_stream_rev2_obeys_window_tags_and_mix_of_the_configuration() {
+    let total = 2600;
+    let (s, st) = run_stream(Rev::V2_1, 5, total, |h, _| h.sizes.push(256));
+    assert_eq!(s.host.issued, total);
+    assert!(s.host.done());
+    let bad_mode = st.reqs.iter().filter(|p| is_mode(p) && p.adrs() & 0x3F_FFFF == 0x777).count();
+    assert!(bad_mode > 0 && s.host.errors <= bad_mode, "accesses to the unmapped MODE register 0x777 may be answered by an ERROR response");
+    let posted = st.reqs.iter().filter(|p| info(p).posted).count();
+    assert_eq!(st.reqs.len(), total, "every issued request reached the wire");
+    assert_eq!(s.host.completed, total - posted, "every non-posted request completed through its tag");
+    // window and queue book-keeping: the window is reached and never exceeded, at most 3 packets wait in the link queue
+    assert_eq!(st.max_out, s.host.cfg.window);
+    assert!(st.max_queued <= 3 && st.max_queued >= 1, "queued {}", st.max_queued);
+    // HMC 2.1 tag rule: a non-posted tag is not reused until its response returned; tags are 11 bits and the allocator starts at 0 and wraps at 2048
+    let mut max_tag = 0;
+    for p in &st.reqs {
+        assert!(p.tag() < 2048);
+        assert_eq!(p.cub(), 1);
+        assert_eq!(p.req_slid(), 0);
+        if !info(p).posted {
+            max_tag = max_tag.max(p.tag());
+        }
+    }
+    assert_eq!(max_tag, 2047, "the tag space wraps at 2048 (11-bit TAG)");
+    assert_eq!(st.reqs.iter().find(|p| !info(p).posted).unwrap().tag(), 0);
+    // the stream contains every class of the configuration: 256 B transfers (rev 2.x), atomics of both revisions, MODE reads and writes, posted writes, poisoned writes
+    let names: HashSet<&str> = st.reqs.iter().map(|p| info(p).name).collect();
+    for n in ["RD16", "RD128", "RD256", "WR16", "WR128", "WR256", "P_WR16", "P_WR256", "MD_RD", "MD_WR", "2ADD8", "SWAP16", "CASZERO16", "P_BWR", "BWR8R", "INC8", "P_INC8"] {
+        assert!(names.contains(n), "{n} never issued");
+    }
+    assert!(st.reqs.iter().any(|p| p.pb()), "Pb (poisoned) writes of revision 2.x");
+    assert!(st.max_md_out <= 1, "a MODE access is issued only when none is outstanding");
+    assert!(st.reqs.iter().filter(|p| !is_mode(p)).all(|p| p.adrs() < (1 << 32)), "4 GB cube: 32-bit addresses");
+    assert!(st.reqs.iter().any(|p| !is_mode(p) && p.adrs() >= (1 << 31)));
+}
+
+#[test]
+fn host_stream_rev1_uses_only_rev1_commands_and_9_bit_tags() {
+    let total = 900;
+    let (s, st) = run_stream(Rev::V1_1, 9, total, |h, _| h.sizes.push(256));
+    assert_eq!((s.host.issued, s.host.errors), (total, 0));
+    let mut max_tag = 0;
+    for p in &st.reqs {
+        assert!(hmc::cmd::valid_in(p.cmd(), 1), "{} is not a revision 1.x command", info(p).name);
+        assert!(!info(p).name.ends_with("256"));
+        assert!(p.tag() < 512);
+        if !info(p).posted {
+            max_tag = max_tag.max(p.tag());
+        }
+    }
+    assert_eq!(max_tag, 511, "rev 1.1 tags are 9 bits");
+    assert!(st.reqs.iter().any(|p| info(p).atomic && !info(p).posted) && st.reqs.iter().any(|p| info(p).atomic && info(p).posted));
+    assert!(st.max_md_out <= 1);
+}
+
+#[test]
+fn host_stream_respects_the_atomics_mode_and_posted_switches() {
+    let (s, st) = run_stream(Rev::V2_1, 11, 500, |h, _| {
+        h.atomics = false;
+        h.mode = false;
+        h.posted = false;
+    });
+    assert_eq!((s.host.issued, s.host.completed, s.host.errors), (500, 500, 0));
+    assert!(st.reqs.iter().all(|p| !info(p).atomic && !info(p).posted && !is_mode(p)));
+    assert!(st.reqs.iter().any(|p| info(p).name.starts_with("RD")) && st.reqs.iter().any(|p| info(p).name.starts_with("WR")));
+    let (_, st) = run_stream(Rev::V2_1, 12, 500, |h, _| h.posted = false);
+    assert!(st.reqs.iter().all(|p| !info(p).posted), "no posted command when posted is off, atomics included");
+    assert!(st.reqs.iter().any(|p| info(p).atomic));
+    let (_, st) = run_stream(Rev::V2_1, 13, 500, |h, _| h.atomics = false);
+    assert!(st.reqs.iter().all(|p| !info(p).atomic));
+    assert!(st.reqs.iter().any(|p| info(p).posted));
+    let (_, st) = run_stream(Rev::V2_1, 14, 500, |h, _| h.mode = false);
+    assert!(st.reqs.iter().all(|p| !is_mode(p)));
+}
+
+#[test]
+fn host_stream_g8_addresses_use_33_bits_and_mode_accesses_are_well_formed() {
+    let (s, st) = run_stream(Rev::V2_1, 21, 3000, |h, c| {
+        h.density = Density::G8;
+        c.density = Density::G8;
+    });
+    let mem: Vec<&Packet> = st.reqs.iter().filter(|p| !is_mode(p)).collect();
+    assert!(mem.iter().all(|p| p.adrs() < (1 << 33)));
+    assert!(mem.iter().any(|p| p.adrs() >= (1 << 32)), "8 GB cube: the 33rd address bit is used");
+    assert!(mem.iter().all(|p| p.adrs() & 0xF == 0), "16-byte aligned starts");
+    let (mut scratch, mut other, mut wr, mut rd) = (0, 0, 0, 0);
+    for p in st.reqs.iter().filter(|p| is_mode(p)) {
+        let a = p.adrs();
+        let (reg, size, start) = (a & 0x3F_FFFF, (a >> 22) & 31, (a >> 27) & 31);
+        assert!(size >= 1 && start < 24 && start + size <= 32, "start {start} size {size}");
+        if reg == 2 {
+            scratch += 1;
+        } else {
+            assert_eq!(reg, 0x777);
+            other += 1;
+        }
+        if p.cmd() == 0x10 {
+            wr += 1;
+        } else {
+            rd += 1;
+        }
+    }
+    assert!(scratch > other && wr > 0 && rd > 0, "MODE mix {scratch} {other} {wr} {rd}");
+}
+
+#[test]
+fn host_atomic_operands_are_16_bytes_and_bit_writes_sometimes_have_a_zero_mask() {
+    let (_, st) = run_stream(Rev::V2_1, 31, 2000, |_, _| {});
+    let bw: Vec<&Packet> = st.reqs.iter().filter(|p| info(p).name.contains("BWR")).collect();
+    assert!(bw.len() > 20);
+    assert!(bw.iter().any(|p| p.data[8..16] == [0u8; 8]) && bw.iter().any(|p| p.data[8..16] != [0u8; 8]));
+    let wr: Vec<&Packet> = st.reqs.iter().filter(|p| info(p).name.starts_with("WR") || info(p).name.starts_with("P_WR")).collect();
+    assert!(wr.iter().all(|p| p.data.len() == info(p).data as usize));
+    assert!(wr.iter().any(|p| p.pb()) && wr.iter().any(|p| !p.pb()));
+}

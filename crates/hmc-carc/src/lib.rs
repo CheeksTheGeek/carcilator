@@ -4,6 +4,9 @@
 //! [`HmcHostMon`]: CLOCKED on the link clock. It is the HOST of the link: it drives the pins of the SV reference cube (`rtl/hmc_ref/hmc_cube.sv`), trains the link
 //! (Power-On and Initialization steps 4 and 5), runs the seeded traffic of `hmc::host::Host` through its link end, optionally corrupts FLITs on the wire, performs
 //! a link retraining pulse and a sleep (LxRXPS) and judges BOTH directions with `hmc::chk::Checker`. It ends the run with `$finish`.
+//! The lane level: the host's beats go through `hmc::phy::Tx` and reach the cube as 128 line bits (`rx_lo` / `rx_hi`) that the SV PHY receiver (`rtl/hmc_ref/hmc_phy.sv`)
+//! descrambles; the cube's beats are serialized and scrambled by the SV PHY transmitter, whose line bits arrive on `txl_lo` / `txl_hi` and are judged by `hmc::phy::LineChk`
+//! (PH1 .. PH5 of the cube direction are therefore judged against an implementation that shares no code with `phy.rs`).
 //!
 //! Time frame: the host's own outputs are attributed to the edge they are set at; the cube's outputs sampled at the edge T were launched at T - CLK_PS.
 //! Every output is set on EVERY evaluation. An unknown (X / Z) input is counted and fails the run (never indexed or trusted).
@@ -13,10 +16,10 @@
 //!
 //! Parameters (longint): CLK_PS, DENS, BLOCK, CUBE_ID, TOTAL (requests), WINDOW, PWR (0 none, 1 retraining pulse, 2 sleep, 3 both), LRP_NS, SLEEP_NS, OP_NS (high time before the
 //! sleep), MAXC (watchdog in clocks), RXTOK. Plusargs: +SEED=n, +FLIPH=n / +FLIPC=n (corrupt the n-th non-NULL FLIT of that direction, counted from the link start; n=1 is the first), +HQ=n (host link
-//! quirk: 1 no StartRetry, 2 no ClearErrorAbort, 3 altered replay, 4 new packet before replay), +PHYF=n (physical-layer defect of the line model: 1/2 PH1,
-//! 3/4 PH2, 5/6 PH3, 7/8 PH4, 9/10 PH5; odd = host transmitter, even = cube transmitter), +PHYO=1 (legal board: lane reversal and polarity inversion), +TS1HOLD=n (cube TS1 sequence
-//! increments every n characters, 1 / 2 / 4), +HMC_QUIET. Both directions are judged at line level (`Checker::beat_line`): the host's bits by `hmc::phy::Tx` in the host model, the cube's
-//! (the SV reference is FLIT level) by the wire model `cphy`.
+//! quirk: 1 no StartRetry, 2 no ClearErrorAbort, 3 altered replay, 4 new packet before replay), +PHYF=n (physical-layer defect: 1/2 PH1,
+//! 3/4 PH2, 5/6 PH3, 7/8 PH4, 9/10 PH5; odd = host transmitter (`hmc::phy`), even = cube transmitter (`hmc_phy.sv`, which also has 12 = PH5 and 14 = PH4)), +PHYO=1 (legal board: lane
+//! reversal and polarity inversion in both directions), +TS1HOLD=n (cube TS1 sequence increments every n characters, 1 / 2 / 4), +HMC_QUIET. Both directions are judged at line
+//! level (`Checker::beat_line`). Without a PHYF the SV receiver's findings (`rxd_rev`, `rxd_inv`) must equal the host wire's reversal and inversion.
 
 #![allow(clippy::too_many_arguments, clippy::collapsible_if)]
 
@@ -75,8 +78,8 @@ pub struct HmcHostMon {
     nflit: [u64; 2],
     /// HQ=4 (a packet before the retransmission ends): the host quirk needs a retry with room in the retry buffer, so the H2C flip re-arms until the early packet has been sent
     hq4: bool,
-    /// the transmitting logical sub-block of the cube's direction (the reference cube is FLIT level: the wire model scrambles its beats, `hmc::phy`); the host's is `host.phy`
-    cphy: hmc::phy::Tx,
+    /// a PHYF defect is active: the SV receiver's orientation findings are not cross-checked
+    phyf: bool,
     /// after a retraining pulse or sleep the cube's NULL / TS1 are stale until its LxTXPS has fallen and risen again (HMC 2.1 Table 113: LxTXPS follows LxRXPS)
     txps_wait: Option<bool>,
     hits: u64,
@@ -88,7 +91,7 @@ pub struct HmcHostMon {
     rst_seen_low: bool,
     printed: usize,
     xs: u64,
-    i: [usize; 9],
+    i: [usize; 13],
     o: [usize; 6],
     trains: u32,
     done: bool,
@@ -153,26 +156,18 @@ impl Foreign for HmcHostMon {
             4 => host.link.quirks.new_before_replay = true,
             _ => {}
         }
-        let mut cphy = hmc::phy::Tx::new(rev);
         let hold = plus(init, "TS1HOLD=").unwrap_or(1) as u32;
-        cphy.hold = hold;
         k.ts1_hold[C2H] = hold;
         // +PHYO=1: a legal board (host lanes reversed, some lanes inverted); +PHYF=n: a physical-layer defect, one rule each (1/2 PH1, 3/4 PH2, 5/6 PH3, 7/8 PH4, 9/10 PH5; odd = host, even = cube)
         if plus(init, "PHYO=") == Some(1) {
             host.phy.orient = hmc::phy::Orient { reversed: true, invert: 0x8421 };
-            cphy.orient = hmc::phy::Orient { reversed: false, invert: 0x0F00 };
         }
         match plus(init, "PHYF=").unwrap_or(0) {
             1 => host.phy.quirks.poly_tap = Some(27),
-            2 => cphy.quirks.poly_tap = Some(27),
             3 => host.phy.quirks.same_seed = true,
-            4 => cphy.quirks.same_seed = true,
             5 => host.phy.quirks.zero_lane = Some(7),
-            6 => cphy.quirks.zero_lane = Some(2),
             7 => host.phy.quirks.ts1_bad_field = true,
-            8 => cphy.quirks.ts1_seq_skip = true,
             9 => host.phy.quirks.flip_reversal_on_retrain = true,
-            10 => cphy.quirks.flip_polarity_on_retrain = true,
             _ => {}
         }
         let clocks = |ns: i64| ((ns as u64 * 1000) / clk) as u32;
@@ -203,7 +198,7 @@ impl Foreign for HmcHostMon {
             flip,
             nflit: [0; 2],
             hq4: plus(init, "HQ=") == Some(4),
-            cphy,
+            phyf: plus(init, "PHYF=").unwrap_or(0) != 0,
             txps_wait: None,
             hits: 0,
             seen_cube_null: false,
@@ -214,7 +209,7 @@ impl Foreign for HmcHostMon {
             rst_seen_low: false,
             printed: 0,
             xs: 0,
-            i: ["rst_n", "tx_k", "tx_lo", "tx_hi", "txps", "obs_v", "obs_vault", "obs_bank", "link_failed"].map(|n| idx_in(init, n)),
+            i: ["rst_n", "tx_k", "tx_lo", "tx_hi", "txps", "obs_v", "obs_vault", "obs_bank", "link_failed", "txl_lo", "txl_hi", "rxd_rev", "rxd_inv"].map(|n| idx_in(init, n)),
             o: ["rx_k", "rx_lo", "rx_hi", "rxps", "done", "viol"].map(|n| idx_out(init, n)),
             trains: 0,
             done: false,
@@ -257,13 +252,15 @@ impl Foreign for HmcHostMon {
         let xk = [1usize, 4, 5, 8].iter().any(|&j| io.input_has_x(self.i[j]));
         let xd = !xk && io.input_u64(self.i[1]) & 3 == 3 && (io.input_has_x(self.i[2]) || io.input_has_x(self.i[3]));
         let xo = !xk && io.input_u64(self.i[5]) & 1 == 1 && (io.input_has_x(self.i[6]) || io.input_has_x(self.i[7]));
-        let x = xk || xd || xo;
-        let (mut ck, mut cf) = (0u8, 0u128);
+        let xl = !xk && io.input_u64(self.i[1]) & 3 != 0 && (io.input_has_x(self.i[9]) || io.input_has_x(self.i[10]));
+        let x = xk || xd || xo || xl;
+        let (mut ck, mut cf, mut cl) = (0u8, 0u128, 0u128);
         if x {
             self.xs += 1;
         } else {
             ck = (io.input_u64(self.i[1]) & 3) as u8;
             cf = io.input_u64(self.i[2]) as u128 | (io.input_u64(self.i[3]) as u128) << 64;
+            cl = io.input_u64(self.i[9]) as u128 | (io.input_u64(self.i[10]) as u128) << 64;
             if io.input_u64(self.i[8]) & 1 == 1 {
                 self.link_failed_seen = true;
             }
@@ -308,7 +305,6 @@ impl Foreign for HmcHostMon {
             }
         }
         // the wire hit is announced BEFORE the beat (as for H2C), so a hit on a single-FLIT packet belongs to that packet and not to the next one
-        let cl = self.cphy.beat(ck, cf);
         self.chk.beat_line(tc, C2H, ck, cl);
         // ---- host side
         let (mut hk, mut hf) = (0u8, 0u128);
@@ -406,14 +402,15 @@ impl Foreign for HmcHostMon {
             self.rxps = rxps;
             self.chk.pin(t, Pin::Rxps, rxps);
         }
-        // host to wire
-        let mut wire = hf;
+        // host to wire: the lane bits of the host's transmitter; a corrupted FLIT is a flipped line bit (the receiver's descrambler is free running: one wire bit, one data bit)
+        let hl = self.host.phy.beat(hk, hf);
+        let mut wl = hl;
         if let Some((at, m)) = self.flip[H2C] {
-            if wire != 0 {
+            if hf != 0 {
                 self.nflit[H2C] += 1;
             }
-            if self.nflit[H2C] >= at && wire != 0 {
-                wire ^= m;
+            if self.nflit[H2C] >= at && hf != 0 {
+                wl ^= m;
                 // HQ=4: the early packet needs a retry with room in the retry buffer (link.rs); corrupt another packet until it has been sent
                 self.flip[H2C] = if self.hq4 && self.host.link.quirks.new_before_replay { Some((self.nflit[H2C] + 40, m)) } else { None };
                 self.hits += 1;
@@ -427,14 +424,13 @@ impl Foreign for HmcHostMon {
         if hk == 3 && hf != 0 {
             self.last_act = self.cyc;
         }
-        let hl = self.host.phy.beat(hk, hf);
         self.chk.beat_line(t, H2C, hk, hl);
         // a link that stopped carrying packets with requests still open (a dropped response, a lost packet) ends the run: the checker's own deadlines judge it
         if matches!(self.ph, Ph::Run) && !self.host.done() && self.cyc - self.last_act > 20_000 {
             self.finish(io, t, None);
             return;
         }
-        self.drive(io, hk, wire);
+        self.drive(io, hk, wl);
         if self.cyc >= self.maxc && !self.done {
             let why = format!("watchdog: {} clocks without the run finishing (phase {:?}, {} of {} requests completed)", self.cyc, self.ph, self.host.completed, self.host.cfg.total);
             self.finish(io, t, Some(why));
@@ -494,12 +490,19 @@ impl HmcHostMon {
         if self.link_failed_seen {
             why.push("the cube's link layer reported link failure".into());
         }
+        // the SV PHY receiver found the orientation of the host's wire (it is not told): it must be the wire's own
+        let sv_rev = io.input_u64(self.i[11]) & 1;
+        let sv_inv = io.input_u64(self.i[12]) & 0xFFFF;
+        let want = &self.host.phy.orient;
+        if !watchdog && self.trains > 0 && !self.phyf && ((sv_rev == 1) != want.reversed || sv_inv != u64::from(want.invert)) {
+            why.push(format!("the SV PHY receiver found reversal={sv_rev} inversion={sv_inv:#06x}, the wire has reversal={} inversion={:#06x}", want.reversed, want.invert));
+        }
         let ids = self.chk.ids();
         let st = &self.chk.stats;
         let counters = format!(
-            "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={} phy_trainings={} ts1_chars={} inverted_lanes={}",
+            "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={} phy_trainings={} ts1_chars={} inverted_lanes={} sv_rx_rev={} sv_rx_inv={}",
             self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc,
-            self.chk.phy[H2C].trainings, self.chk.phy[H2C].ts1_chars + self.chk.phy[C2H].ts1_chars, self.chk.phy[H2C].inverted_lanes + self.chk.phy[C2H].inverted_lanes
+            self.chk.phy[H2C].trainings, self.chk.phy[H2C].ts1_chars + self.chk.phy[C2H].ts1_chars, self.chk.phy[H2C].inverted_lanes + self.chk.phy[C2H].inverted_lanes, sv_rev, sv_inv.count_ones()
         );
         if why.is_empty() && !self.host.done() {
             why.push(format!("stalled: {} of {} requests completed", self.host.completed + self.host.errors, self.host.issued));

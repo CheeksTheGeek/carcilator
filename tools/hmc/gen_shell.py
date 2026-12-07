@@ -11,7 +11,7 @@ from pathlib import Path
 PARAMS = {'CLK_PS': 640, 'DENS': 0, 'BLOCK': 1, 'CUBE_ID': 1, 'RXTOK': 128, 'PWR': 3, 'TOTAL': 300, 'WINDOW': 16, 'LRP_NS': 160, 'SLEEP_NS': 1100000, 'OP_NS': 1100000,
           'MAXC': 8000000, 'TIME_UNIT_FS': 1000}
 PORTS = [('input', 'clk', 1), ('input', 'rst_n', 1), ('input', 'tx_k', 2), ('input', 'tx_lo', 64), ('input', 'tx_hi', 64), ('input', 'txps', 1), ('input', 'obs_v', 1),
-         ('input', 'obs_vault', 5), ('input', 'obs_bank', 4), ('input', 'link_failed', 1),
+         ('input', 'obs_vault', 5), ('input', 'obs_bank', 4), ('input', 'link_failed', 1), ('input', 'txl_lo', 64), ('input', 'txl_hi', 64), ('input', 'rxd_rev', 1), ('input', 'rxd_inv', 16),
          ('output', 'rx_k', 2), ('output', 'rx_lo', 64), ('output', 'rx_hi', 64), ('output', 'rxps', 1), ('output', 'done', 1), ('output', 'viol', 32)]
 
 

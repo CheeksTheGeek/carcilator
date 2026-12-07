@@ -45,17 +45,39 @@ module tb;
   end
 
   wire [1:0] rx_k, tx_k;
-  wire [63:0] rx_lo, rx_hi, tx_lo, tx_hi;
+  wire [63:0] rx_lo, rx_hi, tx_lo, tx_hi, txl_lo, txl_hi;
+  wire [127:0] rx_d, txl;
+  wire rxd_rev;
+  wire [15:0] rxd_inv;
   wire rxps, txps, obs_v, link_failed, done;
   wire [4:0] obs_vault;
   wire [3:0] obs_bank;
   wire [31:0] viol;
 
+  // physical layer knobs (plusargs): +PHYF=n fault of the cube's transmitter (even n / 12 / 14, see hmc_phy.sv), +PHYO=1 a legal board (reversed, some lanes inverted), +TS1HOLD=n
+  logic [7:0] phyf;
+  logic [2:0] ts1hold;
+  logic       phyo;
+  integer     pv;
+  initial begin
+    phyf = 8'd0; ts1hold = 3'd1; phyo = 1'b0;
+    if ($value$plusargs("PHYF=%d", pv)) phyf = pv[7:0];
+    if ($value$plusargs("TS1HOLD=%d", pv)) ts1hold = pv[2:0];
+    if ($value$plusargs("PHYO=%d", pv)) phyo = (pv == 1);
+  end
+
   hmc_cube #(.CUBE_ID(CUBE_ID), .DENS(DENS), .BLOCK(BLOCK), .RXTOK(RXTOK), .LAG_NULL(LAG_NULL), .LAG_TS1(LAG_TS1), .LAG_NULL2(LAG_NULL2), .CLK_PS(CLK_PS), .LFAULT(LFAULT)) cube (
-    .clk(clk), .rst_n(rst_n), .fault(fault), .rx_k(rx_k), .rx_d({rx_hi, rx_lo}), .tx_k(tx_k), .tx_d({tx_hi, tx_lo}), .rxps(rxps), .txps(txps),
+    .clk(clk), .rst_n(rst_n), .fault(fault), .rx_k(rx_k), .rx_d(rx_d), .tx_k(tx_k), .tx_d({tx_hi, tx_lo}), .rxps(rxps), .txps(txps),
     .obs_v(obs_v), .obs_vault(obs_vault), .obs_bank(obs_bank), .link_failed(link_failed));
 
+  // cube -> host lanes: the cube's FLIT-level beats are serialized, scrambled and put on the (possibly reversed / inverted) wire by the lane-level PHY;
+  // host -> cube lanes: the PHY receiver learns the scramblers, descrambles and finds reversal / polarity before the cube sees a FLIT
+  hmc_phy_tx ptx (.clk(clk), .rst_n(rst_n), .k(tx_k), .d({tx_hi, tx_lo}), .fault(phyf), .hold(ts1hold), .rev_i(phyo), .inv_i(phyo ? 16'h0F00 : 16'h0000), .line(txl));
+  hmc_phy_rx prx (.clk(clk), .rst_n(rst_n), .k(rx_k), .line({rx_hi, rx_lo}), .d(rx_d), .det_rev(rxd_rev), .det_inv(rxd_inv));
+  assign txl_lo = txl[63:0];
+  assign txl_hi = txl[127:64];
+
   hmc_host_mon #(.CLK_PS(CLK_PS), .DENS(DENS), .BLOCK(BLOCK), .CUBE_ID(CUBE_ID), .RXTOK(RXTOK), .PWR(PWR), .TOTAL(TOTAL), .WINDOW(WINDOW), .LRP_NS(LRP_NS), .SLEEP_NS(SLEEP_NS), .OP_NS(OP_NS)) mon (
-    .clk(clk), .rst_n(rst_n), .tx_k(tx_k), .tx_lo(tx_lo), .tx_hi(tx_hi), .txps(txps), .obs_v(obs_v), .obs_vault(obs_vault), .obs_bank(obs_bank), .link_failed(link_failed),
+    .clk(clk), .rst_n(rst_n), .tx_k(tx_k), .tx_lo(tx_lo), .tx_hi(tx_hi), .txps(txps), .obs_v(obs_v), .obs_vault(obs_vault), .obs_bank(obs_bank), .link_failed(link_failed), .txl_lo(txl_lo), .txl_hi(txl_hi), .rxd_rev(rxd_rev), .rxd_inv(rxd_inv),
     .rx_k(rx_k), .rx_lo(rx_lo), .rx_hi(rx_hi), .rxps(rxps), .done(done), .viol(viol));
 endmodule

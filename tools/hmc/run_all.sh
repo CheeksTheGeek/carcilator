@@ -65,7 +65,7 @@ RUNS=(
   "base|FAIL:HMC-LK8|+HQ=2 +FLIPH=40"
   "base|FAIL:HMC-LK6|+HQ=3 +FLIPH=40"
   "base|FAIL:HMC-LK7|+HQ=4 +FLIPH=40"
-  "base|PASS|+PHYO=1|phy_trainings>=3,ts1_chars>=100,inverted_lanes>=8"
+  "base|PASS|+PHYO=1|phy_trainings>=3,ts1_chars>=100,inverted_lanes>=8,sv_rx_rev>=1,sv_rx_inv>=4"
   "base|PASS|+TS1HOLD=2|ts1_chars>=100"
   "base|PASS|+TS1HOLD=4|ts1_chars>=100"
   "base|FAIL:HMC-PH1|+PHYF=1"
@@ -78,6 +78,8 @@ RUNS=(
   "base|FAIL:HMC-PH4|+PHYF=8"
   "base|FAIL:HMC-PH5|+PHYF=9"
   "base|FAIL:HMC-PH5|+PHYF=10"
+  "base|FAIL:HMC-PH5|+PHYF=12"
+  "base|FAIL:HMC-PH4|+PHYF=14"
   "lag|FAIL:HMC-IN4|"
 )
 

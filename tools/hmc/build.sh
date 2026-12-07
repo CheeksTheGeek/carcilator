@@ -34,5 +34,5 @@ export TMPDIR=${TMPDIR:-/mnt/bulk/carc-scratch-models/hmc2/tmp}
 mkdir -p "$TMPDIR"
 cd "$OUT"
 taskset -c "$CPUS" "$CARC" --binary --build --no-self-profile -Mdir obj --top-module tb -Wno-fatal -I"$OUT" -I"$RTL" "${GARGS[@]}" "$@" \
-  "$OUT/shell.sv" "$RTL/hmc_link.sv" "$RTL/hmc_cube.sv" "$TB" \
+  "$OUT/shell.sv" "$RTL/hmc_phy.sv" "$RTL/hmc_link.sv" "$RTL/hmc_cube.sv" "$TB" \
   --rust-dep hmc-carc="$HERE/crates/hmc-carc"

@@ -21,6 +21,7 @@
 )]
 
 pub mod bench;
+pub mod checker;
 pub mod code;
 pub mod device;
 pub mod fis;
@@ -28,6 +29,7 @@ pub mod host;
 pub mod link;
 pub mod oob;
 pub mod phy;
+pub mod rules;
 pub mod sim;
 pub mod tables;
 

@@ -221,6 +221,11 @@ impl Device {
         d
     }
 
+    /// A one-line state summary for failure messages.
+    pub fn debug_state(&self) -> String {
+        format!("phase {:?} queue {:?} active {:08x} done {:08x} out {} inflight {} link {:?}", self.phase, self.queue, self.active, self.done, self.out.len(), self.inflight, self.link.st)
+    }
+
     fn rand(&mut self) -> u32 {
         let mut x = self.rng;
         x ^= x << 13;

@@ -122,3 +122,37 @@ fn atapi_packet_inquiry_and_read() {
     let r = b.host.done.pop_front().unwrap();
     assert_eq!(&r.data[8..16], b"CARCMODL");
 }
+
+#[test]
+fn golden_runs_are_clean_for_the_checker() {
+    use sata::checker::CheckCfg;
+    use sata::oob::Speed;
+    for stall in [false, true] {
+        let mut b = bench(stall);
+        b.dev.speed = Speed::G3;
+        assert!(b.run_idle(5000));
+        b.host.issue(Cmd::Identify);
+        b.host.issue(Cmd::SetFeatures { feat: 0x10, code: 2 });
+        let data: Vec<u8> = (0..3 * 512u32).map(|i| (i * 7 + 3) as u8).collect();
+        b.host.issue(Cmd::WritePio { lba: 100, data: data.clone() });
+        b.host.issue(Cmd::ReadPio { lba: 100, n: 3 });
+        b.host.mem[0x20000..0x20000 + 20480].copy_from_slice(&vec![0x5A; 20480]);
+        b.host.issue(Cmd::WriteDma { lba: 1000, n: 40, addr: 0x20000 });
+        b.host.issue(Cmd::ReadDma { lba: 1000, n: 40, addr: 0x40000 });
+        b.host.issue(Cmd::Flush);
+        assert!(b.run_idle(600_000), "stall {stall}");
+        for t in 0..6u8 {
+            b.host.issue(Cmd::WriteNcq { tag: t, lba: 500 + 20 * u64::from(t), n: u32::from(t) + 1, addr: 0x60000 });
+        }
+        for t in 0..6u8 {
+            b.host.issue(Cmd::ReadNcq { tag: t + 8, lba: 500 + 20 * u64::from(t), n: u32::from(t) + 1, addr: 0x80000 });
+        }
+        assert!(b.run_idle(900_000), "stall {stall}");
+        b.host.issue(Cmd::SoftReset);
+        b.host.issue(Cmd::ExecDiag);
+        assert!(b.run_idle(100_000), "stall {stall}");
+        let c = b.replay(CheckCfg::default(), Speed::G3);
+        assert!(c.violations.is_empty(), "stall {stall}: {:#?}", &c.violations[..c.violations.len().min(8)]);
+        assert!(c.frames > 50, "{} frames", c.frames);
+    }
+}

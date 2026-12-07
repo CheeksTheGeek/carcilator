@@ -5,7 +5,10 @@ use crate::code::{Dword, Prim};
 use crate::device::{DevCfg, Device};
 use crate::fis::Dir;
 use crate::host::Host;
+use crate::checker::{CheckCfg, Checker};
 use crate::link::{LinkCfg, L};
+use crate::oob::Speed;
+use crate::phy::Tx;
 use std::collections::VecDeque;
 
 /// A host and a device on a wire of `lat` Dwords each way.
@@ -52,5 +55,18 @@ impl LinkBench {
             }
         }
         false
+    }
+
+    /// Replay the recorded Dwords through a checker at `speed` (one Dword time per slot).
+    pub fn replay(&self, cfg: CheckCfg, speed: Speed) -> Checker {
+        let mut c = Checker::new(cfg);
+        let dw = speed.dword_ps();
+        c.tx(Dir::H2D, 0, Tx::Link(speed));
+        c.tx(Dir::D2H, 0, Tx::Link(speed));
+        for (n, dir, w) in &self.tap {
+            c.dword(*dir, (n + 1) * dw, *w);
+        }
+        c.finish((self.n + 2) * dw);
+        c
     }
 }

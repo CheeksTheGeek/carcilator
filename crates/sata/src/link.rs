@@ -211,6 +211,20 @@ impl Link {
         true
     }
 
+    /// Take back a frame whose transmission has not started (the Transport layer gives way to a frame it receives: HT_CmdFIS 3).
+    pub fn retract(&mut self) -> Option<Vec<u32>> {
+        match self.st {
+            L::SendSof | L::SendData | L::RcvrHold | L::SendHold | L::SendCrc | L::SendEof | L::Wait | L::SyncEscape => None,
+            st => {
+                let f = self.tx_req.take()?;
+                if matches!(st, L::HlSendChkRdy | L::DlSendChkRdy) {
+                    self.st = L::Idle;
+                }
+                Some(f)
+            }
+        }
+    }
+
     /// True when the Link layer has a frame to send or is sending one.
     pub fn tx_busy(&self) -> bool {
         self.tx_req.is_some() || !matches!(self.st, L::Idle)
@@ -710,6 +724,11 @@ impl Link {
         }
         if let Some(w) = self.stash.take() {
             // the Dword that waited behind the primitive that ended a CONTP run
+            self.since_align += 1;
+            if self.since_align >= self.cfg.align_interval {
+                self.since_align = 0;
+                self.align_pending = 2;
+            }
             return self.sent(w);
         }
         let rx_eff = match self.rxq.pop_front() {
@@ -734,7 +753,7 @@ impl Link {
                     self.tx_repeat += 1;
                     if self.tx_in_cont {
                         w = Dword::data(self.cont_scr.next_dword());
-                    } else if self.tx_repeat >= 2 && self.nonalign_sent >= self.no_cont_until {
+                    } else if self.tx_repeat >= 3 && self.nonalign_sent >= self.no_cont_until {
                         w = Prim::Cont.dword();
                         self.tx_in_cont = true;
                     }

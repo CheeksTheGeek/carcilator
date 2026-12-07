@@ -183,6 +183,11 @@ impl Host {
         self.sig_seen
     }
 
+    /// A one-line state summary for failure messages.
+    pub fn debug_state(&self) -> String {
+        format!("pending {} out {} inflight {} cur {} sactive {:08x} fpdma {:?} left {} ncq_err {} link {:?} status {:02x}", self.pending.len(), self.out.len(), self.inflight, self.cur.is_some(), self.sactive, self.fpdma_phase, self.fpdma_left, self.ncq_error, self.link.st, self.shadow.status)
+    }
+
     pub fn idle(&self) -> bool {
         self.pending.is_empty() && self.cur.is_none() && self.sactive == 0 && self.out.is_empty() && !self.inflight
     }
@@ -248,11 +253,15 @@ impl Host {
                     return;
                 }
             }
-            if let Some(w) = self.out.pop_front() {
-                if self.link.send_frame(w) {
-                    self.inflight = true;
+            // a first-party DMA data phase is not interrupted by anything but data (10.5.9.5)
+            let hold = self.fpdma_phase.is_some() && self.out.front().map(|w| w[0] as u8 != T_DATA).unwrap_or(false);
+            if !hold {
+                if let Some(w) = self.out.pop_front() {
+                    if self.link.send_frame(w) {
+                        self.inflight = true;
+                    }
+                    return;
                 }
-                return;
             }
             self.start_next();
         }
@@ -382,6 +391,11 @@ impl Host {
         self.cur = None;
         self.ctx = Ctx::None;
         self.log_pending = false;
+        self.dma_read = None;
+        self.dma_write = None;
+        self.pio_out.clear();
+        self.pio_ctl.clear();
+        self.pio_expect_estatus = None;
         let data = self.pio_in.take().map(|x| x.1).unwrap_or_default();
         self.done.push_back(Done { tag: None, status, error, data, signature: None });
     }
@@ -410,7 +424,9 @@ impl Host {
         if self.faults.pio_wrong_len {
             dw.pop();
         }
-        self.send(Fis::Data { pm: 0, data: dw }.dwords());
+        // a data frame goes before any command FIS that waits (10.5.9.5)
+        let w = Fis::Data { pm: 0, data: dw }.dwords();
+        self.out.push_front(w);
     }
 
     fn on_frame(&mut self, fis: Vec<u32>, crc_ok: bool) {
@@ -538,6 +554,11 @@ impl Host {
                 }
             }
             Fis::DmaSetup(d) => {
+                // the frame being received wins over a command FIS that has not started: it is sent after the data phase
+                if let Some(w) = self.link.retract() {
+                    self.out.push_front(w);
+                    self.inflight = false;
+                }
                 let tag = (d.buf_id & 31) as u8;
                 if self.ncq[tag as usize].is_some() {
                     self.fpdma_off = u64::from(d.offset);

@@ -1470,3 +1470,12 @@ fn the_per_lane_id_windows_of_reversalmb_and_repairmb_are_closed_and_counted() {
         assert_eq!((idw, lfw), (if rev { 6 } else { 4 }, 6), "reversed {rev}");
     }
 }
+
+/// 9.5.4: the Adapter Test Status of the Test/Compliance block is driven by the hardware: its value is not the checker's to judge, whatever it reads (`chk.rs:1686`).
+#[test]
+fn the_adapter_test_status_register_is_not_judged() {
+    for v in [0u32, 0xdead_beef, u32::MAX] {
+        let mut r = rig_in(Geometry::STD16, S_ACTIVE, None);
+        assert!(r.read(0, false, 0x10_0000 + d2d::CI_TEST_STATUS, v).is_empty(), "value {v:08x}");
+    }
+}

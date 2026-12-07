@@ -468,6 +468,7 @@ gts|GT-CS-02||A
 gts|GT-CS-03||M
 gts|GT-ST-01||M
 gts|GT-ST-02||M
+gts|GT-SH-01||M
 gts|GT-RS-01||A
 gts|GT-RS-02||M
 gts|GT-RS-03||A

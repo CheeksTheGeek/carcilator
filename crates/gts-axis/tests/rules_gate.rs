@@ -125,6 +125,12 @@ fn negatives() -> Vec<(&'static str, Neg)> {
                 x.dl_up = false;
             }
         }),
+        ("GT-SH-01", |s, _| {
+            s[60].shadow_valid = true;
+            s[60].shadow_data = 1 << 20; // Bus Master Enable
+            s[70].shadow_valid = true;
+            s[70].shadow_data = 1 << 20 | 1; // the same fields again (only the PF number differs)
+        }),
         ("GT-ST-02", |s, _| {
             s[5].perst_n = false;
         }),

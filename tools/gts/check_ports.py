@@ -32,7 +32,8 @@ def parse_ports(body):
 def check(path, mode):
     text = open(path).read()
     errs = []
-    want = [(n, d, w) for n, d, w, _ in P.ports(mode)]
+    shadow = 'p0_ss_app_st_ctrlshadow_tvalid' in text.split('`timescale')[1]
+    want = [(n, d, w) for n, d, w, _ in P.ports(mode, False, shadow)]
     mods = [m for m in re.findall(r'^module\s+(\w+)\s*(?:#\(.*?\)\s*)?\((.*?)\);', text, re.S | re.M) if not m[0].endswith('_core')]
     if len(mods) != 1:
         return [f'expected one shell module, found {[m[0] for m in mods]}']

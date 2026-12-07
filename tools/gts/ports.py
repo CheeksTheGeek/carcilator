@@ -73,6 +73,9 @@ row('p0_app_ss_st_tx_tuser_hvalid', 'input', 1, 'tx', S, 'sideband', 'sideband h
 S = f'{G} Tbl 75'
 row('p0_ss_app_st_txcrdt_tvalid', 'output', 1, 'credit', S, '', 'the credit limit of tdata has increased')
 row('p0_ss_app_st_txcrdt_tdata', 'output', 19, 'credit', S, '', '[15:0] credit limit, [18:16] type: 000 PH 001 NPH 010 CPLH 100 PD 101 NPD 110 CPLD (011, 111 reserved)')
+S = f'{G} Tbl 74'
+row('p0_ss_app_st_ctrlshadow_tvalid', 'output', 1, 'shadow', S, 'shadow', 'Control Shadow Interface (`gts_control_shadow`, Tbl 33 default False): one cycle when a monitored configuration field changed')
+row('p0_ss_app_st_ctrlshadow_tdata', 'output', 40, 'shadow', S, 'shadow', '[2:0] PF, [13:3] VF, [14] VF, [19:15] slot, [20] BME, [21] MSI-X mask, [22] MSI-X enable, [23] MemSpace, [24] ExpRom, [25] TPH, [26] ATS, [27] MSI enable, [28] MSI mask, [29] Extended Tag, [30] 10bit Tag, [31] PTM, [34:32] MPS, [37:35] MRRS, [38] VF Enable, [39] Page Request')
 S = f'{G} Tbl 77'
 for n, d, w, note in (('awvalid', 'input', 1, ''), ('awready', 'output', 1, ''), ('awaddr', 'input', 20, ''), ('wvalid', 'input', 1, ''), ('wready', 'output', 1, ''), ('wdata', 'input', 32, ''),
                       ('wstrb', 'input', 4, ''), ('bvalid', 'output', 1, ''), ('bready', 'input', 1, ''), ('bresp', 'output', 2, ''), ('arvalid', 'input', 1, ''), ('arready', 'output', 1, ''),
@@ -100,7 +103,6 @@ row('rx_p_in', 'input', 'b', 'serial', S)
 row('rx_n_in', 'input', 'b', 'serial', S)
 # optional interfaces (Tbl 33: all default False): documented only
 OPT = (
-    ('Control Shadow Interface (Tbl 74)', (('p0_ss_app_st_ctrlshadow_tvalid', 'output', 1), ('p0_ss_app_st_ctrlshadow_tdata', 'output', 40))),
     ('Completion Timeout Interface (Tbl 76)', (('p0_ss_app_st_cplto_tvalid', 'output', 1), ('p0_ss_app_st_cplto_tdata', 'output', 49))),
     ('Configuration Extension Bus (Tbl 71 / 72)', (('p0_ss_app_st_cebreq_tvalid', 'output', 1), ('p0_app_ss_st_cebreq_tready', 'input', 1), ('p0_ss_app_st_cebreq_tdata', 'output', 66),
                                                   ('p0_app_ss_st_cebresp_tvalid', 'input', 1), ('p0_app_ss_st_cebresp_tdata', 'input', 32))),
@@ -117,10 +119,12 @@ def width(w, mode):
     return {'a': a, 'a/8': a // 8, 'b': b}.get(w, w)
 
 
-def ports(mode, sideband=False):
+def ports(mode, sideband=False, shadow=False):
     out = []
     for r in R:
         if r['flag'] == 'sideband' and not sideband:
+            continue
+        if r['flag'] == 'shadow' and not shadow:
             continue
         out.append((r['name'], r['dir'], width(r['w'], mode), r))
     return out
@@ -128,7 +132,7 @@ def ports(mode, sideband=False):
 
 def ports_json():
     return {'doc': '813754', 'version': '2026.08.14', 'modes': {m: [{'name': n, 'dir': d, 'width': w, 'group': r['group'], 'src': r['src'], 'flag': r['flag']}
-                                                                   for n, d, w, r in ports(m, True)] for m in MODES}}
+                                                                   for n, d, w, r in ports(m, True, True)] for m in MODES}}
 
 
 def gen_ports_md():
@@ -146,7 +150,7 @@ def gen_ports_md():
     L += ['', 'Port 0 only: the guide has a second port in D-Series devices (`p1_`), not generated. `n` of the guide\'s `p<n>_` is 0.', '',
           '| port | dir | width | group | source | note |', '|---|---|---|---|---|---|']
     for r in R:
-        if r['flag'] == 'sideband':
+        if r['flag'] in ('sideband', 'shadow'):
             continue
         w = r['w'] if isinstance(r['w'], int) else {'a': '`a`', 'a/8': '`a/8`', 'b': '`b`'}[r['w']]
         L.append(f"| `{r['name']}` | {r['dir']} | {w} | {r['group']} | {r['src']} | {('**I** ' if r['flag'] == 'I' else '') + r['note']} |")
@@ -155,6 +159,12 @@ def gen_ports_md():
           '| port | dir | width | source | note |', '|---|---|---|---|---|']
     for r in R:
         if r['flag'] == 'sideband':
+            L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {r['note']} |")
+    L += ['', '## Control Shadow Interface (`gts_control_shadow`: "Enable PCIe0/PCIe1 Control Shadow Interface", Tbl 33, default False; guide 6.6, Tbl 73 / 74)', '',
+          'An update of the monitored configuration fields (Bus Master Enable, MSI / MSI-X enable and mask, Memory Space, Extended Tag, 10-bit Tag, MPS, MRRS, ...) is reported as one `tvalid` cycle with the function number and the new field values; the application keeps its shadow copy from it. The shell drives it for PF 0 (rule GT-SH-01).', '',
+          '| port | dir | width | source | note |', '|---|---|---|---|---|']
+    for r in R:
+        if r['flag'] == 'shadow':
             L.append(f"| `{r['name']}` | {r['dir']} | {r['w']} | {r['src']} | {r['note']} |")
     L += ['', '## Optional interfaces (Tbl 33: every one defaults to False; documented, not generated)', '', '| interface | ports |', '|---|---|']
     for t, ps in OPT:

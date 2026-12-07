@@ -39,6 +39,9 @@ module gts_ref #(
   input  wire        csr_bvalid,  output reg csr_bready,  input wire [1:0] csr_bresp,
   output reg         csr_arvalid, input wire csr_arready, output reg [19:0] csr_araddr,
   input  wire        csr_rvalid,  output reg csr_rready,  input wire [31:0] csr_rdata, input wire [1:0] csr_rresp,
+  // control shadow (guide 6.6): the Command / Device Control / MSI / MSI-X enable fields, as they change
+  input  wire         shadow_tvalid,
+  input  wire [39:0]  shadow_tdata,
   // function level reset
   input  wire         flrrcvd_tvalid,
   input  wire [21:0]  flrrcvd_tdata,
@@ -93,7 +96,7 @@ module gts_ref #(
           ones = 0;
           for (k = 0; k < ABYTES; k = k + 1) if (rx_tkeep[k]) begin rxb[rxn + k] = rx_tdata[8*k +: 8]; ones = ones + 1; end
           rxn = rxn + ones;
-          if (rx_tlast) begin rpay = rxn - 32; rpos = 0; rx_state = 1; rx_tready <= 1'b0; need = (rxb[3][6] && !rxb[3][7] && rxb[3][4:0] == 5'd0) ? sweeps + 2 : 0; end
+          if (rx_tlast) begin rpay = rxn - 32; rpos = 0; rx_state = 1; rx_tready <= 1'b0; need = 0; end
         end
       end else begin
         rx_tready <= 1'b0;
@@ -206,7 +209,7 @@ module gts_ref #(
     csr_awvalid <= 1'b0; csr_wvalid <= 1'b0; csr_awaddr <= 20'h0; csr_wdata <= 32'h0; csr_wstrb <= 4'h0; csr_bready <= 1'b1;
     if (rst) begin
       cstate <= 2'd0; cidx <= 3'd0; csr_arvalid <= 1'b0; csr_araddr <= 20'h0; csr_rready <= 1'b0;
-      c0 <= 16'h0; c2 <= 16'h0; c6 <= 16'h0; c7 <= 16'h0; c8 <= 16'h0; c9 <= 16'h0; c12 <= 16'h0; c13 <= 16'h0; cmdreg <= 32'h0;
+      c2 <= 16'h0; c6 <= 16'h0; c7 <= 16'h0; c8 <= 16'h0; c9 <= 16'h0; c13 <= 16'h0; cmdreg <= 32'h0;
     end else begin
       case (cstate)
         2'd0: begin csr_arvalid <= 1'b1; csr_araddr <= caddr(cidx); csr_rready <= 1'b0; cstate <= 2'd1; end
@@ -217,14 +220,13 @@ module gts_ref #(
         2'd2: if (csr_rvalid && csr_rready) begin
           csr_rready <= 1'b0;
           case (cidx)
-            3'd0: cmdreg <= csr_rdata;
-            3'd1: c0 <= {8'h0, cmdreg[2], csr_rdata[8], csr_rdata[14:12], csr_rdata[7:5]};
+            3'd0, 3'd1: cmdreg <= csr_rdata;   // (Command and Device Control come from the control shadow)
             3'd2: c2 <= {1'b0, csr_rdata[3], 14'h0};
-            3'd3: c12[4:0] <= {csr_rdata[22:20], 1'b0, csr_rdata[16]};
+            3'd3: c12[4:2] <= csr_rdata[22:20];   // Multiple Message Enable (the enable bit comes from the control shadow)
             3'd4: begin c6 <= csr_rdata[15:0]; c7 <= csr_rdata[31:16]; end
             3'd5: begin c8 <= csr_rdata[15:0]; c9 <= csr_rdata[31:16]; end
             3'd6: c13 <= csr_rdata[15:0];
-            default: begin c12[5] <= csr_rdata[31]; c12[6] <= csr_rdata[30]; end
+            default: cmdreg <= csr_rdata;
           endcase
           cidx <= cidx + 3'd1;
           if (cidx == 3'd7) sweeps = sweeps + 1;
@@ -232,6 +234,14 @@ module gts_ref #(
         end
         default: cstate <= 2'd0;
       endcase
+    end
+  end
+  // the control shadow: Bus Master Enable [20], MSI-X mask [21] / enable [22], MSI enable [27], Extended Tag [29], MPS [34:32], MRRS [37:35]
+  always @(posedge clk) begin
+    if (rst) begin c0 <= 16'h0; c12 <= 16'h0; end
+    else if (shadow_tvalid) begin
+      c0 <= {8'h0, shadow_tdata[20], shadow_tdata[29], shadow_tdata[37:35], shadow_tdata[34:32]};
+      c12[0] <= shadow_tdata[27]; c12[5] <= shadow_tdata[22]; c12[6] <= shadow_tdata[21];
     end
   end
   // tl_cfg stream for the device: the values of the registers it uses, cycling through their addresses

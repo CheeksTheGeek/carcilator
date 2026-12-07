@@ -16,7 +16,7 @@ pub const RULES: &[(&str, &str)] = &[
     ("GT-ID-01", "A"), ("GT-ID-02", "A"), ("GT-ID-03", "A"),
     ("GT-FL-01", "M"), ("GT-FL-02", "A"), ("GT-FL-03", "A"), ("GT-FL-04", "A"), ("GT-FL-05", "M"),
     ("GT-CS-01", "M"), ("GT-CS-02", "A"), ("GT-CS-03", "M"),
-    ("GT-ST-01", "M"), ("GT-ST-02", "M"),
+    ("GT-ST-01", "M"), ("GT-ST-02", "M"), ("GT-SH-01", "M"),
     ("GT-RS-01", "A"), ("GT-RS-02", "M"), ("GT-RS-03", "A"),
     ("GT-TL-01", "AM"), ("GT-TL-02", "AM"), ("GT-TL-03", "AM"), ("GT-TL-04", "AM"), ("GT-TL-05", "AM"), ("GT-TL-06", "AM"), ("GT-TL-07", "AM"), ("GT-TL-08", "AM"),
 ];
@@ -123,6 +123,9 @@ pub struct Sample {
     /// The configuration the shell holds (Device Control: Max Payload Size, Max Read Request Size in bytes), as the application can read it through the CSR interface.
     pub mps: Option<usize>,
     pub mrrs: Option<usize>,
+    /// The control shadow interface (guide 6.6, only with the interface enabled): `tvalid` and `tdata[39:0]`.
+    pub shadow_valid: bool,
+    pub shadow_data: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -175,6 +178,8 @@ pub struct Checker {
     /// Categories whose first limit was the "infinite" encoding (all ones of the counter width: Completion credits the IP advertises as infinite): not credit-checked.
     crdt_inf: [bool; 6],
     flr_pending: Vec<((u8, u16, bool), u64, bool)>,
+    shadow_last: Option<u64>,
+    shadow_prev: bool,
     flr_prev: bool,
     cmpl_prev: bool,
     prev: Option<Sample>,
@@ -207,6 +212,8 @@ impl Checker {
             crdt_last: [None; 6],
             crdt_inf: [false; 6],
             flr_pending: Vec::new(),
+            shadow_last: None,
+            shadow_prev: false,
             flr_prev: false,
             cmpl_prev: false,
             prev: None,
@@ -253,6 +260,7 @@ impl Checker {
         self.flr(s);
         self.csr(s);
         self.status(s);
+        self.shadow(s);
         self.resets(s);
         self.prev = Some(s.clone());
         self.cycle += 1;
@@ -533,6 +541,18 @@ impl Checker {
         if s.tx.ready && !s.link_up {
             self.v("GT-RD-01", "tx_tready high while the link is down (the LTSSM is not ready)".into());
         }
+    }
+
+    /// GT-SH-01: a control shadow update is one cycle and reports a change of the monitored fields (Tbl 74 [39:20]) since the last update.
+    fn shadow(&mut self, s: &Sample) {
+        if s.shadow_valid {
+            let fields = s.shadow_data >> 20;
+            if self.shadow_prev || self.shadow_last == Some(fields) {
+                self.v("GT-SH-01", format!("ctrlshadow update {:#012x}: {} (one cycle, only when a monitored field changed)", s.shadow_data, if self.shadow_prev { "held for a second cycle" } else { "nothing changed since the last update" }));
+            }
+            self.shadow_last = Some(fields);
+        }
+        self.shadow_prev = s.shadow_valid;
     }
 
     fn resets(&mut self, s: &Sample) {

@@ -316,6 +316,22 @@
     "flag": ""
    },
    {
+    "name": "p0_ss_app_st_ctrlshadow_tvalid",
+    "dir": "output",
+    "width": 1,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
+   },
+   {
+    "name": "p0_ss_app_st_ctrlshadow_tdata",
+    "dir": "output",
+    "width": 40,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
+   },
+   {
     "name": "p0_app_ss_lite_csr_awvalid",
     "dir": "input",
     "width": 1,
@@ -884,6 +900,22 @@
     "group": "credit",
     "src": "813754 2026.08.14 Tbl 75",
     "flag": ""
+   },
+   {
+    "name": "p0_ss_app_st_ctrlshadow_tvalid",
+    "dir": "output",
+    "width": 1,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
+   },
+   {
+    "name": "p0_ss_app_st_ctrlshadow_tdata",
+    "dir": "output",
+    "width": 40,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
    },
    {
     "name": "p0_app_ss_lite_csr_awvalid",
@@ -1456,6 +1488,22 @@
     "flag": ""
    },
    {
+    "name": "p0_ss_app_st_ctrlshadow_tvalid",
+    "dir": "output",
+    "width": 1,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
+   },
+   {
+    "name": "p0_ss_app_st_ctrlshadow_tdata",
+    "dir": "output",
+    "width": 40,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
+   },
+   {
     "name": "p0_app_ss_lite_csr_awvalid",
     "dir": "input",
     "width": 1,
@@ -2024,6 +2072,22 @@
     "group": "credit",
     "src": "813754 2026.08.14 Tbl 75",
     "flag": ""
+   },
+   {
+    "name": "p0_ss_app_st_ctrlshadow_tvalid",
+    "dir": "output",
+    "width": 1,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
+   },
+   {
+    "name": "p0_ss_app_st_ctrlshadow_tdata",
+    "dir": "output",
+    "width": 40,
+    "group": "shadow",
+    "src": "813754 2026.08.14 Tbl 74",
+    "flag": "shadow"
    },
    {
     "name": "p0_app_ss_lite_csr_awvalid",

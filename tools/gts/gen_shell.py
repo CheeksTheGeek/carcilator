@@ -78,6 +78,7 @@ def params(c):
     for i in range(6):
         p[f'BAR{i}_SIZE'] = num(c.get(f'pf0_bar{i}_size'), 65536 if i == 0 else 0)
         p[f'BAR{i}_FLAGS'] = num(c.get(f'pf0_bar{i}_flags'), 0)
+    p['CTRL_SHADOW'] = 1 if truthy(c.get('gts_control_shadow', 'false')) else 0
     return c.get('Component_Name', 'gts_pcie_0'), mode, int(round(half)), mhz, p
 
 
@@ -90,14 +91,16 @@ def generate(cfg_path, out_path):
     name, mode, half, mhz, p = params(c)
     if not re.fullmatch(r'[A-Za-z_]\w*', name):
         raise SystemExit(f'gen_shell: Component_Name {name!r} is not a module name')
-    rows = [(n, d, w) for n, d, w, _ in P.ports(mode)]
+    shadow = truthy(c.get('gts_control_shadow', 'false'))
+    rows = [(n, d, w) for n, d, w, _ in P.ports(mode, False, shadow)]
+    core_out_all = CORE_OUT + (['p0_ss_app_st_ctrlshadow_tvalid', 'p0_ss_app_st_ctrlshadow_tdata'] if shadow else [])
     dirs = {n: d for n, d, _ in rows}
     width = {n: w for n, _, w in rows}
     for n, d, _ in rows:
-        sets = [n in CORE_OUT, n in SV_OUT, n in TIED] if d == 'output' else [n in CORE_IN, n in UNREAD, n == 'p0_axi_st_clk']   # (p0_axi_st_clk: the core's clock)
+        sets = [n in core_out_all, n in SV_OUT, n in TIED] if d == 'output' else [n in CORE_IN, n in UNREAD, n == 'p0_axi_st_clk']   # (p0_axi_st_clk: the core's clock)
         if sum(sets) != 1:
             raise SystemExit(f'gen_shell: port {n} ({d}) is {"unaccounted for" if sum(sets) == 0 else "claimed twice"}')
-    for n in CORE_IN + CORE_OUT + list(TIED) + list(UNREAD) + list(SV_OUT):
+    for n in CORE_IN + core_out_all + list(TIED) + list(UNREAD) + list(SV_OUT):
         if n not in dirs:
             raise SystemExit(f'gen_shell: {n} is not a port of the table')
     a, b, gen = P.MODE[mode]
@@ -112,7 +115,7 @@ def generate(cfg_path, out_path):
     for n in [r[0] for r in rows if r[0] in UNREAD]:
         L.append(f'//   {n:<46} {UNREAD[n]}')
     L += ['', '`timescale 1ps/1ps', '']
-    core_ports = ([('input', 'p0_axi_st_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in CORE_IN] + [('output', n, width[n]) for n in CORE_OUT])
+    core_ports = ([('input', 'p0_axi_st_clk', 1), ('input', 'sys_reset_n', 1)] + [('input', n, width[n]) for n in CORE_IN] + [('output', n, width[n]) for n in core_out_all])
     cname = f'{name}_core'
     L.append('(* carc_foreign = "gts_carc::GtsCore", carc_clock = "p0_axi_st_clk" *)')
     L.append(f'module {cname}')

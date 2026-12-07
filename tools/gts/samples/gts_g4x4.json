@@ -1,5 +1,6 @@
 {
   "Component_Name": "gts_g4x4",
+  "gts_control_shadow": "true",
   "gts_mode": "g4x4",
   "coreclkout_mhz": 250,
   "PF0_VENDOR_ID": "0x1172",

@@ -76,6 +76,9 @@ pub struct GtsOut {
     pub flr_rcvd_data: u32,
     pub flr_cmpl_ready: bool,
     pub csr: Csr,
+    /// The control shadow interface (guide 6.6): one cycle with the new field values when a monitored configuration field of PF 0 changed.
+    pub shadow_valid: bool,
+    pub shadow_data: u64,
     pub link_up: bool,
     pub dl_up: bool,
     pub ltssm: u8,
@@ -110,6 +113,7 @@ pub struct GtsCore {
     cold_hold: u32,
     warm_hold: u32,
     flr_prev: u8,
+    shadow_last: Option<u64>,
     tx_tlps: u64,
     rx_tlps: u64,
     violations: u64,
@@ -152,6 +156,7 @@ impl GtsCore {
             cold_hold: 0,
             warm_hold: 0,
             flr_prev: 0,
+            shadow_last: None,
             tx_tlps: 0,
             rx_tlps: 0,
             violations: 0,
@@ -270,6 +275,8 @@ impl GtsCore {
                 csr,
                 mps: Some(mps),
                 mrrs: Some(mrrs),
+                shadow_valid: l.shadow_valid,
+                shadow_data: l.shadow_data,
             };
             let ck = self.check.as_mut().expect("checker");
             ck.edge(&s);
@@ -402,6 +409,21 @@ impl GtsCore {
             csr.bvalid = true;
             csr.bresp = l.csr.bresp;
         }
+        // ---- control shadow: the monitored fields of PF 0 (Tbl 74 [39:20]) as the configuration space has them now; a pulse when they changed since the last look (the first look after link-up is the baseline)
+        let (mut shadow_valid, mut shadow_data) = (false, 0u64);
+        if o.lnk_up {
+            let w = |b: u32| u64::from(self.br.core().cfg_word(b));
+            let (cmd, dc, dc2, msi, msix) = (w(0x04), w(0x68), w(0x88), w(0x48), w(0xa0));
+            let fields = (cmd >> 2 & 1) << 20 | (msix >> 30 & 1) << 21 | (msix >> 31 & 1) << 22 | (cmd >> 1 & 1) << 23 | (msi >> 16 & 1) << 27 | (msi >> 24 & 1) << 28 | (dc >> 8 & 1) << 29
+                | (dc2 >> 12 & 1) << 30 | (dc >> 5 & 7) << 32 | (dc >> 12 & 7) << 35;
+            if let Some(last) = self.shadow_last && last != fields {
+                shadow_valid = true;
+                shadow_data = fields;
+            }
+            self.shadow_last = Some(fields);
+        } else {
+            self.shadow_last = None;
+        }
         // ---- resets: the acknowledgements (active low) follow the resets
         self.cold_low = if i.cold_rst_n { 0 } else { self.cold_low + 1 };
         self.warm_low = if i.warm_rst_n { 0 } else { self.warm_low + 1 };
@@ -433,6 +455,8 @@ impl GtsCore {
             flr_rcvd_data,
             flr_cmpl_ready: true,
             csr,
+            shadow_valid,
+            shadow_data,
             link_up: o.lnk_up,
             dl_up: o.lnk_up,
             ltssm: Self::ltssm_map(&o),

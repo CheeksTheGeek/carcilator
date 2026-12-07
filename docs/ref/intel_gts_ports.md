@@ -99,11 +99,19 @@ The header leaves the data stream: `tuser_hdr` / `tuser_hvalid` carry it (RX: ou
 | `p0_app_ss_st_tx_tuser_hdr` | input | 256 | 813754 2026.08.14 Tbl 68 | sideband header mode only |
 | `p0_app_ss_st_tx_tuser_hvalid` | input | 1 | 813754 2026.08.14 Tbl 68 | sideband header mode only |
 
+## Control Shadow Interface (`gts_control_shadow`: "Enable PCIe0/PCIe1 Control Shadow Interface", Tbl 33, default False; guide 6.6, Tbl 73 / 74)
+
+An update of the monitored configuration fields (Bus Master Enable, MSI / MSI-X enable and mask, Memory Space, Extended Tag, 10-bit Tag, MPS, MRRS, ...) is reported as one `tvalid` cycle with the function number and the new field values; the application keeps its shadow copy from it. The shell drives it for PF 0 (rule GT-SH-01).
+
+| port | dir | width | source | note |
+|---|---|---|---|---|
+| `p0_ss_app_st_ctrlshadow_tvalid` | output | 1 | 813754 2026.08.14 Tbl 74 | Control Shadow Interface (`gts_control_shadow`, Tbl 33 default False): one cycle when a monitored configuration field changed |
+| `p0_ss_app_st_ctrlshadow_tdata` | output | 40 | 813754 2026.08.14 Tbl 74 | [2:0] PF, [13:3] VF, [14] VF, [19:15] slot, [20] BME, [21] MSI-X mask, [22] MSI-X enable, [23] MemSpace, [24] ExpRom, [25] TPH, [26] ATS, [27] MSI enable, [28] MSI mask, [29] Extended Tag, [30] 10bit Tag, [31] PTM, [34:32] MPS, [37:35] MRRS, [38] VF Enable, [39] Page Request |
+
 ## Optional interfaces (Tbl 33: every one defaults to False; documented, not generated)
 
 | interface | ports |
 |---|---|
-| Control Shadow Interface (Tbl 74) | `p0_ss_app_st_ctrlshadow_tvalid` [1], `p0_ss_app_st_ctrlshadow_tdata` [40] |
 | Completion Timeout Interface (Tbl 76) | `p0_ss_app_st_cplto_tvalid` [1], `p0_ss_app_st_cplto_tdata` [49] |
 | Configuration Extension Bus (Tbl 71 / 72) | `p0_ss_app_st_cebreq_tvalid` [1], `p0_app_ss_st_cebreq_tready` [1], `p0_ss_app_st_cebreq_tdata` [66], `p0_app_ss_st_cebresp_tvalid` [1], `p0_app_ss_st_cebresp_tdata` [32] |
 | Configuration Intercept Interface (Tbl 69 / 70) | `p0_ss_app_st_ciireq_tvalid` [1], `p0_app_ss_st_ciireq_tready` [1], `p0_ss_app_st_ciireq_tdata`, `p0_app_ss_st_ciiresp_tvalid` [1], `p0_app_ss_st_ciiresp_tdata` |

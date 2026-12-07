@@ -54,6 +54,7 @@ struct Ports {
     cold_ack_n: usize,
     warm_ack_n: usize,
     rst_rdy: usize,
+    shadow: Option<(usize, usize)>,
 }
 
 pub struct GtsCore {
@@ -106,6 +107,10 @@ impl GtsCore {
         io.set_output(p.cold_ack_n, u64::from(o.cold_ack_n));
         io.set_output(p.warm_ack_n, u64::from(o.warm_ack_n));
         io.set_output(p.rst_rdy, u64::from(o.rst_rdy));
+        if let Some((v, d)) = p.shadow {
+            io.set_output(v, u64::from(o.shadow_valid));
+            io.set_output(d, o.shadow_data);
+        }
     }
 }
 
@@ -192,6 +197,7 @@ impl Foreign for GtsCore {
             cold_ack_n: o("p0_subsystem_cold_rst_ack_n"),
             warm_ack_n: o("p0_subsystem_warm_rst_ack_n"),
             rst_rdy: o("p0_subsystem_rst_rdy"),
+            shadow: init.output_index("p0_ss_app_st_ctrlshadow_tvalid").map(|v| (v, o("p0_ss_app_st_ctrlshadow_tdata"))),
         };
         GtsCore { shell, p, abytes, instance: init.instance.to_string(), stopped: false }
     }

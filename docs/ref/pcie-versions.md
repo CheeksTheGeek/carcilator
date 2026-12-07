@@ -16,14 +16,14 @@ Notation: `-` = the rule does not exist in that revision. `kind`: **base** = a r
 
 | revision | rules introduced (all kinds) | of which Base rules |
 |---|---|---|
-| 1.0 | 402 | 96 |
+| 1.0 | 403 | 96 |
 | 2.0 | 27 | 27 |
 | 3.0 | 55 | 40 |
 | 4.0 | 82 | 77 |
 | 5.0 | 6 | 6 |
 | 6.0 | 107 | 107 |
 
-679 rules in total; 43 carry at least one change entry.
+680 rules in total; 43 carry at least one change entry.
 
 ## Limits that differ between revisions (`SpecRev::limits`)
 
@@ -720,7 +720,7 @@ Source: `crates/ftile-axis/src/check.rs`, `docs/ref/intel_ftile_rules.md`. 90 ru
 
 ## GTS AXI Streaming checker
 
-Source: `crates/gts-axis/src/check.rs`, `docs/ref/intel_gts_rules.md`. 37 rules.
+Source: `crates/gts-axis/src/check.rs`, `docs/ref/intel_gts_rules.md`. 38 rules.
 
 | id | kind | from | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | quote of the introducing text | changes |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -751,6 +751,7 @@ Source: `crates/gts-axis/src/check.rs`, `docs/ref/intel_gts_rules.md`. 37 rules.
 | GT-RS-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it |
 | GT-RS-03 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it |
 | GT-RX-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it |
+| GT-SH-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it |
 | GT-ST-01 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it |
 | GT-ST-02 | vendor | 1.0 | n/a | n/a | n/a | n/a | n/a | n/a |  | note: Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it |
 | GT-TL-01 | base | 1.0 | 2.7.4.2 | 2.2.5 | 2.2.5 | 2.2.5 | 2.2.5 | 2.2.5 | "o If the Length field for a Request indicates a length of greater than 1DW, this field must not be inactive (must not equal 0000b)" | 2.0: the contiguous Byte Enables rule is added to the byte enable class (non-QW-aligned Memory Requests of 2 DW and Requests of 3 DW or more) (" All non-QW aligned Memory Requests with length of 2 DW (1 QW) and Memory Requests with length of 3 DW or more must enable only bytes that are contig"); shares its sentence with CHK-TL:BeZeroOnMultiDw, FT-TL-01, PT-TL-01, RT-TL-01, TL-08 |

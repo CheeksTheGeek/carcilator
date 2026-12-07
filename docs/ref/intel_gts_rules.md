@@ -62,12 +62,13 @@ Header credit = one maximum-size header plus the optional digest, data credit = 
 | GT-CS-02 | A | `arvalid` / `araddr` and `awvalid` / `awaddr` are held until `arready` / `awready` | 6.9 Tbl 77 (AXI4-Lite) |
 | GT-CS-03 | M | `rvalid` only for an accepted read, `bvalid` only for an accepted write | 6.9 Tbl 77 |
 
-## Status, reset
+## Status, control shadow, reset
 
 | ID | who | rule | source |
 |---|---|---|---|
 | GT-ST-01 | M | `linkup` implies `dlup` and an L0 or recovery LTSSM state (0x0d..0x12, 0x20..0x23) `[I: the set of states]` | 6.17 Tbl 87 |
 | GT-ST-02 | M | `reset_status_n` is low until PERST# is released and the device is configured (`ninit_done` low) | 6.2.2 Tbl 64 |
+| GT-SH-01 | M | the control shadow update (`ctrlshadow_tvalid`) is one cycle and reports a change of the monitored fields (`tdata[39:20]`) since the last update | 6.6 Tbl 74 ("asserts this output for one clock cycle when there is an update to the register fields being monitored") |
 | GT-RS-01 | A | a subsystem reset is asserted only while the System PLL is locked (`i_ss_vccl_syspll_locked`) | 6.2.1 Tbl 63 ("needs to achieve lock before cold or warm reset take place") |
 | GT-RS-02 | M | `[I]` `cold_rst_ack_n` / `warm_rst_ack_n` are asserted (low) only for a reset that is asserted | 6.2.2 Tbl 64 (acknowledgement of a reset action) |
 | GT-RS-03 | A | the application holds `cold_rst_n` / `warm_rst_n` asserted until its acknowledgement asserts | 6.2.2 Tbl 64 ("should remain asserted until the p<n>_subsystem_cold_rst_ack_n assertion") |
@@ -90,6 +91,6 @@ completion is matched to its request by 10-bit tag (completions the application 
 
 ## Not modelled (gaps, recorded so nothing is claimed)
 
-* Port 1 (D-Series), Root Port and TLP Bypass modes, the optional interfaces of Tbl 33 (control shadow, completion timeout, configuration extension bus, configuration intercept, VirtIO PCI CFG, error interface), the PTM and VF error flag interfaces, `tuser_halt` of the RX interface.
+* Port 1 (D-Series), Root Port and TLP Bypass modes, the optional interfaces of Tbl 33 other than the control shadow (completion timeout, configuration extension bus, configuration intercept, VirtIO PCI CFG, error interface), the PTM and VF error flag interfaces, `tuser_halt` of the RX interface.
 * Asynchronous `p0_axi_lite_clk` (the AXI4-Lite and FLR interfaces are sampled on `p0_axi_st_clk`); the full reset entry / exit handshake of 6.2.2 (the acknowledgements follow the reset requests, `[I]`).
 * Sideband header mode in the checker (the shell generates the ports; the rules above are for the inline header).

@@ -271,7 +271,7 @@ rule(r"(?:PT|FT)-(FR-(0[1-6]|09|1[0-2])|RD-.*|RX-0[1-3]|CR-.*|ID-0[14]|TE-.*|IN-
 # RT-CR-10 (credit gating, restarted at every initialisation) and RT-HP-02 (Command Completed), RT-PT-02 / 04 (PTM), RT-BP-06 / 07 (ECRC) have Base text
 rule(r"RT-(FR-(0[1-4789]|1[01])|RD-.*|RX-.*|CR-0[1-9]|ID-01|IN-.*|RC-.*|FL-0[2-5]|FL-0[78]|MP-01|CI-.*|RP-01|HP-01|AE-.*|PA-.*|PM-.*|RS-.*|PT-03|BP-(0[1-5]|0[89]))", "avst", "1.0", **AV)
 GV = dict(kind="vendor", note="Intel GTS AXI Streaming interface rule, no Base text; the Base revision does not change it")
-rule(r"GT-(AX-0[1-3567]|RX-.*|RD-.*|CR-.*|ID-01|FL-0[1245]|CS-.*|ST-.*|RS-.*)", "avst", "1.0", **GV)
+rule(r"GT-(AX-0[1-3567]|RX-.*|RD-.*|CR-.*|ID-01|FL-0[1245]|CS-.*|ST-.*|SH-.*|RS-.*)", "avst", "1.0", **GV)
 rule(r"(?:PT|FT)-FR-07|RT-FR-06|GT-AX-04", "tl_cmn", "1.0", r"Length", note="the data DW count equals the Length field (Length 0 = 1024 DW) in every revision")
 rule(r"(?:PT|FT)-FR-08|RT-FR-05", "tl_pfx", "3.0", r"TLP Prefix", note="TLP Prefixes are an ECN to 2.1 contained in Base 3.0")
 rule(r"(?:PT|FT)-RX-04|(?:PT|FT|GT)-ID-03|RT-ID-03|(?:PT|FT)-CF-02", "tl_cmn", "1.0", r"Max_Payload_Size")

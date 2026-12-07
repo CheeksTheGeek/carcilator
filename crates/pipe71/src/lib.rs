@@ -5,8 +5,10 @@
 #![allow(clippy::too_many_arguments, clippy::needless_range_loop, clippy::collapsible_if, clippy::collapsible_match, clippy::type_complexity, clippy::manual_range_contains)]
 
 pub mod checker;
+pub mod mac;
 pub mod mbus;
 pub mod mode;
+pub mod phy;
 pub mod pins;
 pub mod rules;
 pub mod tables;

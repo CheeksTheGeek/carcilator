@@ -403,6 +403,10 @@ impl Foreign for UcieEnv {
         ch.stuck_late.extend(lanes("UCIE_LATESV=").into_iter().map(|l| (l, Level::Hi)));
         ch2.stuck.extend(lanes("UCIE_STUCKRUST=").into_iter().map(|l| (l, Level::Hi)));
         ch2.stuck_late.extend(lanes("UCIE_LATERUST=").into_iter().map(|l| (l, Level::Hi)));
+        ch.stuck_retest.extend(lanes("UCIE_RETESTSV=").into_iter().map(|l| (l, Level::Hi)));
+        ch2.stuck_retest.extend(lanes("UCIE_RETESTRUST=").into_iter().map(|l| (l, Level::Hi)));
+        ch.heal_arm = init.plusarg("UCIE_HEALSV=").is_some();
+        ch2.heal_arm = init.plusarg("UCIE_HEALRUST=").is_some();
         let num = |n: &str, d: u64| init.plusarg(n).and_then(|s| s.parse().ok()).unwrap_or(d);
         let (mut start_at, mut seed_flips_sv, mut seed_flips_rust) = (None, Vec::new(), Vec::new());
         if let Some(seed) = init.plusarg("UCIE_SEED=").and_then(|v| v.parse::<u64>().ok()) {
@@ -676,6 +680,18 @@ impl Foreign for UcieEnv {
         if matches!(self.phy.st, 0x30..=0x3c) {
             self.ch.late_on = true;
             self.ch2.late_on = true;
+        }
+        // `+UCIE_RETESTSV=n` / `+UCIE_RETESTRUST=n`: lane n of the module's / the Rust die's Transmitter sticks high once the Transmitter repair of its direction has been applied in
+        // MBINIT.REPAIRMB (the Rust die is in state 0x25 and holds the module's {Apply repair req} / has applied its own), so only the test repeated after the repair fails
+        if self.phy.st == 0x25 {
+            let (own, peer) = self.phy.lane_repairs();
+            self.ch.retest_on |= peer > 0;
+            self.ch2.retest_on |= own > 0;
+        }
+        // `+UCIE_HEALSV=1` / `+UCIE_HEALRUST=1`: the stuck lanes of `+UCIE_STUCKSV` / `+UCIE_STUCKRUST` heal at the first TRAINERROR
+        if self.chk.trainerrors >= 1 {
+            self.ch.heal_on |= self.ch.heal_arm;
+            self.ch2.heal_on |= self.ch2.heal_arm;
         }
         let mut sv_seen = wire(self.g, &sv, &self.ch);
         let st_in = io.input_u64(self.p.sv_state) as u8;

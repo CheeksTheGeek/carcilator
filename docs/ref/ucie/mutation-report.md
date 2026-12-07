@@ -32,15 +32,15 @@ Each mutant was built and run against the adv / advr data lane repair runs (`RUN
 | # | Mutant | Result |
 |---|---|---|
 | H1 | the Transmitter reversal undone is dropped (`fp[q]` for `fp[tx_rev ? N-1-q : q]`) | killed: advr runs `UCIE_STUCKSV=5`, `UCIE_STUCKSV=3,4 +UCIE_STUCKRUST=33,60`, `UCIE_LATESV=3` |
-| H2 | a second repair in MBINIT.REPAIRMB is accepted (`if (1'b0) lr_res = 2`) | **SURVIVES** |
-| H3 | `c > 2` becomes `c > 3` (three failed lanes in a group announced as a repair of two) | **SURVIVES** |
+| H2 | a second repair in MBINIT.REPAIRMB is accepted (`if (1'b0) lr_res = 2`) | killed: adv / advr `UCIE_STUCKSV=5 +UCIE_RETESTSV=40` (round 10) |
+| H3 | `c > 2` becomes `c > 3` (three failed lanes in a group announced as a repair of two) | killed: adv / advr `UCIE_STUCKSV=3,4,5 +UCIE_HEALSV=1` (`id_windows` 9 > 8, 13 > 12; round 10) |
 | H4 | `c > 2` becomes `c > 1` | killed: adv `UCIE_STUCKSV=5,20`, `3,4,33,62`, `5 +LATESV=20` |
 | H5 | repairs are not cumulative (`nm = fp`) | killed: adv `UCIE_STUCKSV=5 +UCIE_LATESV=20` |
 | H6 | the second repaired lane is the third failed one (`c == 3`) | killed: adv `UCIE_STUCKSV=5,20`, `3,4,33,62` |
 | H7 | empty marker 0x00 instead of 0xFF | killed: adv `UCIE_STUCKSV=32`, `63`, ... |
-| H8 | `lr_applied` never set | **SURVIVES** |
+| H8 | `lr_applied` never set | killed: adv / advr `UCIE_STUCKSV=5 +UCIE_RETESTSV=40` (round 10) |
 | H9 | only the first group of 32 is decided | killed: adv `UCIE_STUCKSV=63`, `32` |
 
-Open (to be killed or argued; not yet done):
-* H2 / H8: both only matter when a lane fails in the re-test AFTER the MBINIT repair (4.5.3.3.6 step 6, which must go to TRAINERROR). No existing plusarg makes a lane fail only in that re-test (`UCIE_LATESV/_LATERUST` start at MBTRAIN). Plan: a plusarg `+UCIE_RETESTSV=n` (and `_RUST`) that sets `late_on` once the Rust die is in state 0x25 and has received an `Apply repair req` (needs a `Phy` accessor for `peer_bad`), then the run `adv|PASS|+UCIE_STUCKSV=5 +UCIE_RETESTSV=40|$NEED_ADV,trainerrors>=1,dlrep_sv_tx>=2`.
-* H3: three failed lanes in one group go to TRAINERROR at once (correct) or after a failed re-test (mutant); both end in TRAINERROR and, with a lane stuck for good, retrain forever, so only `dlrep_sv_tx` differs. Plan: a plusarg that heals the stuck lanes at the first TRAINERROR (`+UCIE_HEALSV=1`) so the run ends with `trainerrors>=1,dlrep_sv_tx<=0` (the mutant announces a repair first).
+Round 10 (lane uciehm) killed the three survivors; all nine mutants re-run on the final tree (`hm.py`, `RUN_FILTER=UCIE_STUCK` 30 runs and `UCIE_LATE` 6 runs of adv / advr, unmutated tree 30 / 30 and 6 / 6 match):
+* H2 / H8: `+UCIE_RETESTSV=n` (`+UCIE_RETESTRUST=n`): lane n of the module's (Rust die's) Transmitter sticks once the Rust die is in MBINIT.REPAIRMB (state 0x25) and the repair of that direction has been applied (`Phy::lane_repairs`), so only the test repeated after the repair fails. UCIe 4.0 4.5.3.3.6 step 6: "If post repair Lane errors are logged in Step 5, the UCIe Module must exit to TRAINERROR after performing the TRAINERROR handshake." Runs `adv|advr +UCIE_STUCKSV=5 +UCIE_RETESTSV=40`: `trainerrors>=1,dlrep_sv_tx>=2`. A second repair accepted (H2) or `lr_applied` unset (H8) means no TRAINERROR, `trainerrors<=0`: mismatch.
+* H3: `+UCIE_HEALSV=1` (`+UCIE_HEALRUST=1`): the `+UCIE_STUCKSV` lanes heal at the first TRAINERROR. Three failed lanes in a group of 32 (4.5.3.3.6 step 4: more failures than the repair capability) go to TRAINERROR at once; the mutant announces a repair of two lanes first and goes to TRAINERROR only after the repeated test, so `dlrep_sv_tx` (a snapshot at the end of the run, after the retry) is 0 in both. The observable that differs is the number of Per Lane ID windows: adv 8 / advr 12 on the correct decision, one more with the mutant; runs `adv|advr +UCIE_STUCKSV=3,4,5 +UCIE_HEALSV=1` with `trainerrors>=1,trainerrors<=2,dlrep_sv_tx<=0,id_windows<=8` (advr `<=12`). The window counts are measured values of the correct tree.

@@ -425,6 +425,15 @@ RUNS=(
   "adv|PASS|+UCIE_STUCKRUST=5 +UCIE_LATERUST=20|$NEED_ADV,dlrep_rust_tx>=2,dlrep_sv_rx>=2,trainerrors<=0"
   "advr|PASS|+UCIE_LATESV=3|$NEED_ADV,dlrep_sv_tx>=1,dlrep_rust_rx>=1,trainerrors<=0"
   "advr|PASS|+UCIE_LATERUST=40|$NEED_ADV,dlrep_rust_tx>=1,dlrep_sv_rx>=1,trainerrors<=0"
+  # post-repair test (UCIe 4.0 4.5.3.3.6 MBINIT.REPAIRMB step 6: "If post repair Lane errors are logged in Step 5, the UCIe Module must exit to TRAINERROR"): lane 5 is repaired, then lane 40 fails
+  # only in the repeated test (+UCIE_RETESTSV) -> TRAINERROR (trainerrors>=1) and, the defects staying, the retry repairs both lanes
+  "adv|PASS|+UCIE_STUCKSV=5 +UCIE_RETESTSV=40|$NEED_ADV,trainerrors>=1,dlrep_sv_tx>=2"
+  "advr|PASS|+UCIE_STUCKSV=5 +UCIE_RETESTSV=40|$NEED_ADV,trainerrors>=1,dlrep_sv_tx>=2"
+  # 4.5.3.3.6 step 4: more failures than the repair resources cover (three lanes in one group of 32) -> TRAINERROR at once, no repair is announced; the defect heals at the first TRAINERROR
+  # (+UCIE_HEALSV), so the retry passes without any repair. The observable is the number of Per Lane ID windows
+  # (adv 8, advr 12 on the correct decision: both attempts' first test only; a decision that announced a repair of two lanes first would add the repeated test, one more window, then fail it)
+  "adv|PASS|+UCIE_STUCKSV=3,4,5 +UCIE_HEALSV=1|$NEED_ADV,trainerrors>=1,trainerrors<=2,dlrep_sv_tx<=0,id_windows<=8"
+  "advr|PASS|+UCIE_STUCKSV=3,4,5 +UCIE_HEALSV=1|$NEED_ADV,trainerrors>=1,trainerrors<=2,dlrep_sv_tx<=0,id_windows<=12"
   # sideband repair (4.5.3.2): PINDEF_SV = defects the Rust die's Receivers see on the module's sideband pins (the Rust die's Result is `sbres_rust`, the module's `sbres_sv`, as
   # Result[3:0] values: 15 = all four combinations, 12 = DATASB dead, 10 = CKSB dead, 3 = DATASBRD dead, 5 = CKSBRD dead)
   "adv|PASS||$NEED_ADV,sbres_rust>=15,sbres_rust<=15,sbres_sv>=15,sbres_sv<=15"

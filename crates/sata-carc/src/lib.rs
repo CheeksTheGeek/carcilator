@@ -60,6 +60,8 @@ struct Common {
     done: bool,
     fault: Option<String>,
     prog: i64,
+    /// Ask the device for Partial at this time (the fault of the power state runs).
+    pm_at: Option<Ps>,
 }
 
 fn read_pins(io: &Io<'_>, p: &PinIdx) -> Pins {
@@ -136,7 +138,8 @@ impl Common {
         let mut cc: CheckCfg = scn.check;
         cc.device_present = true;
         let run_us = init.plusarg("SATA_RUN_US=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(g("RUN_US", 2500) as u64);
-        let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 };
+        let pm_at = if scn.pm && host_side { Some(scn.run_ps) } else { None };
+        let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 } + if scn.pm { 200_000_000 } else { 0 };
         let pin = |p: &str, out: bool| {
             let f = |n: &str| format!("{p}_{n}");
             if out {
@@ -160,11 +163,20 @@ impl Common {
             done: false,
             fault,
             prog,
+            pm_at,
         }
     }
 
     fn eval(&mut self, io: &mut Io<'_>) {
         let now = io.time();
+        if let Some(t) = self.pm_at {
+            if now >= t {
+                self.pm_at = None;
+                if let Some(h) = self.ep.host_mut() {
+                    h.request_pm(false);
+                }
+            }
+        }
         let mut rx = read_pins(io, &self.rx);
         if let Some(w) = self.wire {
             // the wire defect acts on the device direction before anybody sees it

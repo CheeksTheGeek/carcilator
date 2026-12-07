@@ -324,7 +324,7 @@ fn pm_enter(speed: Speed, n: usize, slumber: bool) -> (Tr, Ps) {
     (t, e)
 }
 
-use sata::code::{Dword, Prim};
+use sata::code::Prim;
 
 #[test]
 fn o13_wake_speed() {

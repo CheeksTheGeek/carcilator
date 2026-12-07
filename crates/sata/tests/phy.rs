@@ -114,7 +114,7 @@ fn the_bursts_of_the_sequence_are_in_table_59() {
         }
         for b in sig {
             let l = b.1 - b.0;
-            assert!(l >= BURST_MIN && l <= BURST_MAX, "burst {l}");
+            assert!((BURST_MIN..=BURST_MAX).contains(&l), "burst {l}");
         }
     }
 }

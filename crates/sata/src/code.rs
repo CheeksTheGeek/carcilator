@@ -173,15 +173,9 @@ fn rd_after(code: u16, rd: bool) -> bool {
 }
 
 /// 8b/10b encoder with running disparity (9.2.3.3). `rd` true is positive.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Enc {
     pub rd: bool,
-}
-
-impl Default for Enc {
-    fn default() -> Self {
-        Enc { rd: false }
-    }
 }
 
 impl Enc {
@@ -291,7 +285,7 @@ impl Scrambler {
     pub fn next_dword(&mut self) -> u32 {
         let mut o = 0u32;
         for (b, m) in SCR_MASKS.iter().enumerate() {
-            o |= u32::from((self.ctx & m).count_ones() & 1) << b;
+            o |= ((self.ctx & m).count_ones() & 1) << b;
         }
         self.ctx = (o >> 16) as u16;
         o

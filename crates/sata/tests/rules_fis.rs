@@ -142,7 +142,6 @@ fn t6_data_fis_size() {
         let mut c = Cv::new();
         c.h(Fis::RegH2D(cmd(0x25)));
         let w = if n == 0 { vec![0x46u32] } else { data(n).dwords() };
-        let w = w;
         let at = c.raw(Dir::D2H, &w, &Fo::default());
         c.t.pad(4);
         c.d(regd2h(0x50, 0, true));
@@ -441,7 +440,8 @@ fn c3_pio_out_sequence() {
     };
     let (r, _) = run(&|_, _| {}, true);
     clean(r);
-    let cases: Vec<(&str, Box<dyn Fn(usize, &mut PioSetup)>, bool, usize)> = vec![
+    type Case = (&'static str, Box<dyn Fn(usize, &mut PioSetup)>, bool, usize);
+    let cases: Vec<Case> = vec![
         ("first block with I", Box::new(|b, p| if b == 0 { p.i = true }), true, 0),
         ("later block without I", Box::new(|b, p| if b == 1 { p.i = false }), true, 1),
         ("no DRQ", Box::new(|b, p| if b == 0 { p.status = 0x50 }), true, 0),
@@ -663,7 +663,7 @@ fn c12_signature() {
     clean(r);
     let (r, _) = sig(1, 0xEB_1401, 1, 0x00);
     clean(r);
-    for (count, lba, error, status) in [(2u16, 1u64, 1u8, 0u8), (0, 1, 1, 0), (1, 0, 1, 0), (1, 2, 1, 0), (1, 0x0100_01, 1, 0), (1, 0xEB_1400, 1, 0), (1, 1, 0, 0), (1, 1, 2, 0), (1, 1, 1, 0x80), (1, 1, 1, 0x08), (1, 1, 1, 0x01)] {
+    for (count, lba, error, status) in [(2u16, 1u64, 1u8, 0u8), (0, 1, 1, 0), (1, 0, 1, 0), (1, 2, 1, 0), (1, 0x0001_0001, 1, 0), (1, 0xEB_1400, 1, 0), (1, 1, 0, 0), (1, 1, 2, 0), (1, 1, 1, 0x80), (1, 1, 1, 0x08), (1, 1, 1, 0x01)] {
         let (r, at) = sig(count, lba, error, status);
         expect(r, &["SATA-C12"], Some(at));
     }

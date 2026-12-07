@@ -82,8 +82,6 @@ enum Ctx {
 #[derive(Clone, Debug)]
 struct NcqSlot {
     addr: u64,
-    n: u32,
-    read: bool,
 }
 
 /// A host.
@@ -365,7 +363,7 @@ impl Host {
                 if self.faults.ncq_tag_over {
                     tag = self.depth.min(31);
                 }
-                self.ncq[tag as usize & 31] = Some(NcqSlot { addr, n, read });
+                self.ncq[tag as usize & 31] = Some(NcqSlot { addr });
                 self.sactive |= 1 << tag;
                 let mut r = self.cmd_fis(if read { op::READ_FPDMA } else { op::WRITE_FPDMA });
                 r.features = n as u16;

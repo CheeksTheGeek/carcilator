@@ -34,52 +34,16 @@ fn invalid_neutral_code() -> u16 {
 
 #[test]
 fn e1_code_valid() {
-    // an invalid code in byte 1 of a SYNCP in slot 5 (a neutral code keeps the running disparity of the following Dwords right)
-    let mut t = Tr::new();
-    t.pad(5);
-    t.flush();
-    let start = t.t;
-    let mut e = Enc { rd: false };
-    // an encoder that has seen the preceding SYNCP Dwords: SYNCP is D21.5 D21.5 D21.4 K28.3, neutral overall except K28.3
-    let mut first = [0u16; 4];
-    for _ in 0..16 + 5 {
-        first = e.dword(Prim::Sync.dword());
-    }
-    let _ = first;
-    // the Dwords of the trace so far were encoded by the checker's own encoder, so corrupt through `sym` on the next Dword
-    let mut enc = Enc { rd: false };
-    for _ in 0..(2 + 16 + 5) {
-        enc.dword(Prim::Sync.dword());
-    }
-    let _ = enc;
-    t.pad(1);
-    t.flush();
-    // a clean run first: nothing yet
-    assert!(t.c.violations.is_empty());
-    // now one bad character
-    let mut ch = [0u16; 4];
-    let mut en2 = Enc { rd: false };
-    for _ in 0..23 {
-        en2.dword(Prim::Sync.dword());
-    }
-    let _ = en2;
-    let tt = t.t;
-    // take the encoding of the checker's own encoder for the next SYNCP and replace character 1
-    // (the checker's encoder state is private, so the next Dword goes through `dword` for the good case and `sym` for the bad one)
-    ch = [0, 0, 0, 0];
-    let _ = ch;
+    // an invalid code in byte 1 of a SYNCP, on a fresh link (the first Dword takes the running disparity from the data)
     let code = invalid_neutral_code();
-    // SYNCP is built from K28.3 D21.4 D21.5 D21.5: all neutral except the K, which flips the disparity
     let mut e = Enc { rd: false };
     let mut chars = e.dword(Prim::Sync.dword());
     chars[1] = code;
-    // feed with the same disparity phase the checker has: it decodes the first Dword of a link freshly, so use a fresh checker
-    let mut c2 = Checker::new(CheckCfg::default());
-    c2.tx(Dir::H2D, 0, Tx::Link(Speed::G3));
-    c2.sym(Dir::H2D, 100, chars);
-    assert_eq!(c2.ids(), vec!["SATA-E1"], "{:#?}", c2.violations);
-    assert_eq!(c2.violations[0].t, 100);
-    let _ = (start, tt);
+    let mut c = Checker::new(CheckCfg::default());
+    c.tx(Dir::H2D, 0, Tx::Link(Speed::G3));
+    c.sym(Dir::H2D, 100, chars);
+    assert_eq!(c.ids(), vec!["SATA-E1"], "{:#?}", c.violations);
+    assert_eq!(c.violations[0].t, 100);
 }
 
 #[test]
@@ -121,7 +85,7 @@ fn e2_control_placement() {
         (Dword { v: 0x0000_7C7C, k: 0b0011 }, true),
         (Dword { v: 0x7C00_007C, k: 0b1001 }, true),
         (Dword { v: 0x7C7C_7C7C, k: 0b1111 }, true),
-        (Dword { v: 0x0000_0000 | 0x7C, k: 1 }, true),
+        (Dword { v: 0x7C, k: 1 }, true),
         (Dword { v: 0x1234_567C, k: 1 }, true),
         (Prim::Sync.dword(), false),
         (Dword { v: 0x1234_5678, k: 0 }, false),

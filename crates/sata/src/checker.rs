@@ -1208,7 +1208,7 @@ impl Checker {
                 self.cx.cmd = Some(cmd);
             } else if pio_in_command(cmd.command) || cmd.command == op::PACKET {
                 let last = cmd.blocks_left <= 1;
-                let e_ok = if cmd.command == op::PACKET { p.e_status & (st::BSY | st::DRQ) == 0 } else if last { p.e_status & (st::BSY | st::DRQ) == 0 } else { p.e_status & st::BSY != 0 && p.e_status & st::DRQ == 0 };
+                let e_ok = if cmd.command == op::PACKET || last { p.e_status & (st::BSY | st::DRQ) == 0 } else { p.e_status & st::BSY != 0 && p.e_status & st::DRQ == 0 };
                 if !p.i || p.status & st::DRQ == 0 || p.status & st::BSY != 0 || !e_ok {
                     viol!(self, Rule::PioInSequence, t, "status {:02X} e_status {:02X} I {}", p.status, p.e_status, p.i);
                 }

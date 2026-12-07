@@ -194,8 +194,6 @@ fn wire_e1(t: Ps, i: usize, p: &mut Pins) {
     }
 }
 
-const CLK: Ps = crate::endpoint::CLK_PS;
-
 /// K28.3 in byte 1 and 2 of the Dword (valid codes, an even number of control characters so the disparity stays right).
 fn wire_e2(t: Ps, i: usize, p: &mut Pins) {
     if first_primitive_after(t, i, p) {

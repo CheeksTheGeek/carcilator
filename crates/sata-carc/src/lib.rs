@@ -219,8 +219,11 @@ impl Common {
                 }
             }
         }
-        if self.check && self.fault.is_none() && !ids.is_empty() {
+        if self.check && !ids.is_empty() {
             why.push(format!("rules {}", ids.join(",")));
+        }
+        if self.check && self.fault.is_some() && ids.is_empty() {
+            why.push("the defect was not caught".into());
         }
         if why.is_empty() {
             io.print(&format!("SATA E2E PASS [{}] {}\n", self.name, counters));

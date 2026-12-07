@@ -179,6 +179,11 @@ module ucie_die #(
   // flit formats without Retry (3.3.2, 3.3.3, Tables 3-2 / 3-4): the Retry bit was not in both {AdvCap.Adapter}; and the parameter exchange that finds no common format (UC-AD19)
   reg nrt; reg nf_seen, nf_down, f208, f209; integer nf_n, nf_dn;
   initial begin nf_n = 0; nf_dn = 0; end
+  // Adapter Timeout (9.5.3.2 bit 0) and its reason, the first one, in Header Log 2 [3:0]: 0001b the Parameter Exchange flow (or, 3.9, the {ParityFeature.Req} handshake) timed out
+  reg [3:0] at_enc; initial at_enc = 4'd0;
+  task at_log(input [3:0] e);
+    begin rgs1[4] = rgs1[4] | 32'h1; if (at_enc == 4'd0) at_enc = e; end
+  endtask
   // Runtime Link Testing using Parity (3.9, UC-RL1 .. UC-RL3): the Error and Link Testing Control register is rgs1[12] (offset 30h), the Parity Log rgs1[13] / rgs1[14], the Correctable
   // Error Status rgs1[7]. +UCIE_RLT_SV=<hex> writes the control register before the Link trains, +UCIE_RLT=<n> makes n more flits run after the Retrain of the run (the Rust die requests it).
   reg rlt_set; reg [31:0] rlt_v; integer RLTN;
@@ -1392,7 +1397,7 @@ module ucie_die #(
           if (rlt_rsp_ok) rlt_arm_tx = 1;
           else begin rlt_nakrx_n = rlt_nakrx_n + 1; if (FAULT != 213) rgs1[12] = rgs1[12] | 32'h0000_0200; end
         end
-        if (rlt_req_out && (t - rlt_req_t) >= 8 * MS) begin rlt_req_out = 0; rlt_hold = 0; to_trainerror(); end
+        if (rlt_req_out && (t - rlt_req_t) >= 8 * MS) begin rlt_req_out = 0; at_log(4'd1); to_trainerror(); end      // (the exit stays held until the Link is out of Retrain / L1)
       end else begin
         rlt_neg_q = 0; rlt_hold = 0; rlt_req_out = 0; rlt_rsp_v = 0;
         // a request that arrives when this Adapter is not in Retrain / L1: not ready (a Nak after a short wait for this die to catch up with the partner)
@@ -1671,11 +1676,12 @@ module ucie_die #(
       fm = afmt;
       wd = (nf == 8) ? 4'd1 : (nf == 16) ? 4'd2 : (nf == 32) ? 4'd3 : (nf == 64) ? 4'd4 : 4'd0;
       v = 32'd0;
+      if (sel == 1) v = {28'd0, at_enc};
       if (sel == 0) begin
         if (up) v = (afmt == 3'd1 ? 32'd1 : 32'd0) | (wd << 7) | (rate << 11) | (32'd1 << 15) | ({28'd0, fm} << 22);
         v = v | (trn ? 32'h0001_0000 : 32'd0);
       end else begin
-        if (par) v = (32'd1 << 13) | ({28'd0, fm} << 14);
+        if (par) v = v | (32'd1 << 13) | ({28'd0, fm} << 14);
       end
       lnk_hw = v;
     end
@@ -1698,7 +1704,7 @@ module ucie_die #(
           sv_rg_read = (sv_rg_read & ~32'h03C1_FF81) | lnk_hw(0);
         end
         // Header Log 2 (9.5.3.8): Parameter Exchange Successful, Flit Format
-        if (b == 2'd1 && o == 16'h002c) sv_rg_read = (sv_rg_read & ~32'h0003_E000) | lnk_hw(1);
+        if (b == 2'd1 && o == 16'h002c) sv_rg_read = (sv_rg_read & ~32'h0003_E00F) | lnk_hw(1);
       end
     end
   endfunction
@@ -1976,7 +1982,7 @@ module ucie_die #(
         end
         4'd7: begin
           if (pmx_peer && !pmx_rsp_sent) begin ad_msg(8'h04, 8'h01, 16'h0, 1'b0, 64'd0); pmx_rsp_sent = 1; pmx_peer = 0; end
-          if (pmx_rsp_sent && pmx_rsp_rx) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; end
+          if (pmx_rsp_sent && pmx_rsp_rx) begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL + RLTN; pm_quiet = 0; end
         end
         default: begin end
       endcase
@@ -2473,7 +2479,7 @@ module ucie_die #(
       {f52, f56, f57, f58, f53, f59, f54, f80, f81, f82, f83, f84, f85, f87, f88} = sv_fl[15:1];
       {f100, f101, f102, f103} = sv_pr[3:0];
       pm_ph = 4'd3; pm_kind = 4'd8; t = 0; pm_retry_t = 0;
-      rgs1[4] = rgs1[4] | (sv_ue & 32'h24);   // (the error status bits are sticky)
+      rgs1[4] = rgs1[4] | (sv_ue & 32'h25);   // (the error status bits are sticky)
     end
   endtask
 
@@ -2714,7 +2720,7 @@ module ucie_die #(
                 // 3.6 (PM exit step 3): the Adapter LSM PM exit is coordinated over the sideband once the RDI is Active again: {Req.Active} / {Rsp.Active}
                 pm_ph = 4'd7; pmx_rsp_sent = 0; pmx_rsp_rx = pmx_rsp_rx;
                 if (!pmx_req_sent) begin ad_msg(8'h03, 8'h01, 16'h0, 1'b0, 64'd0); pmx_req_sent = 1; end
-              end else begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL; pm_quiet = 0; end
+              end else begin pm_ph = 0; pm_round = pm_round + 1; tot_now = tot_now + TOTAL + RLTN; pm_quiet = 0; end
             end
             if (ad_st == 3) pm_step();
             if (ad_st == 3 && (RECAL == 2 || RECAL == 3)) rc_step();
@@ -2767,7 +2773,7 @@ module ucie_die #(
                     // 3.2.1.2 / 9.5.3.2: no common protocol / Flit Format: Invalid Parameter Exchange (Uncorrectable Error Status bit 5) is set, the exchange does not complete and its timeout of 8 ms
                     // (counted while the RDI is Active) is a UIE: the RDI goes to LinkError (UC-AD19; fault 207 never gives up)
                     if (!nf_seen) begin nf_seen = 1; nf_n = nf_n + 1; rgs1[4] = rgs1[4] | 32'h0000_0020; end
-                    if (ad_t >= 8 * MS && !nf_down && FAULT != 207) begin nf_down = 1; nf_dn = nf_dn + 1; to_trainerror(); end
+                    if (ad_t >= 8 * MS && !nf_down && FAULT != 207) begin nf_down = 1; nf_dn = nf_dn + 1; at_log(4'd1); to_trainerror(); end
                   end else begin
                   mux_on = adv_c[6] && adv_c[7] && adv_c[8] && !adv_c[0];
                   afmt = adv_c[0] ? 3'd1 : adv_c[27] ? 3'd6 : adv_c[25] ? 3'd4 : adv_c[24] ? 3'd3 : adv_c[23] ? 3'd2 : adv_c[26] ? 3'd5 : 3'd3;
@@ -2913,7 +2919,7 @@ module ucie_die #(
       if (ld_ph >= 2 && st == S_ACTIVE) mon_ifc[17:14] = ld_k;
       if ((ld_ph == 3 && st != S_ACTIVE) || ld_hold) begin mon_ifc[7:4] = ld_k; mon_ifc[17:14] = ld_k; end
       st_mg = {mg_b8(mg_bad[0] + mg_bad[1] + mg_ovf[0] + mg_ovf[1] + mg_rx_bad + ms_bad), mg_b8(mg_mtp_rx[1]), mg_b8(mg_mtp_rx[0]), ms_ok, (SBMGMT != 0 && sb_mgmt_up) || mg_started[0], mg_mb_on, mg_idle(0) || (SBMGMT == 0) || !sb_mgmt_up, mg_idle(1) || !mg_mb_on};
-      st_x = {23'd0, nrt, nf_dn[3:0], nf_n[3:0]};
+      st_x = {15'd0, rgs1[4][0], at_enc, 3'd0, nrt, nf_dn[3:0], nf_n[3:0]};
       st_y = {rlt_nakrx_n[3:0], rlt_req_n[3:0], rlt_err_n[7:0], rlt_chk_n[7:0], rlt_ins_n[7:0]};
       if (pm_ph == 4'd7) begin mon_ifc[3:0] = 4'd1; mon_ifc[13:10] = 4'd1; mon_ifc[17:14] = 4'd11; end   // the Adapter LSM leaves L1 once {Req.Active} / {Rsp.Active} are through
       mon_ifc[20] = rs_req; mon_ifc[21] = rs_ack; mon_ifc[22] = fs_req; mon_ifc[23] = fs_ack;

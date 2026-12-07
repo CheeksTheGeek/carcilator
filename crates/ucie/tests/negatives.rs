@@ -519,8 +519,9 @@ fn case(r: Rule) -> Vec<&'static str> {
             run_with(a, b, (0x30, 0x30), false).ids
         }
         Rule::RlOrder => {
-            let (mut a, b) = pair(0x30, 0x30, 300);
+            let (mut a, mut b) = pair(0x30, 0x30, 300);
             a.flt_rlt = Some(d2d::RltFlt::EarlyExit);
+            b.flt_rlt = Some(d2d::RltFlt::Mute);
             run_with(a, b, (0x30, 0x30), false).ids
         }
         Rule::RlLog => {

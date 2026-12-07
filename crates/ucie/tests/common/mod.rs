@@ -311,7 +311,7 @@ pub fn nr_crc_run(fmt: u8, fault: bool, max: u64) -> (Vec<&'static str>, u32, u6
 /// Two Adapters with no common flit format (A advertises Format `fa`, B Format `fb`), run `max` ticks; with `fault` neither times out (UC-AD19).
 /// Returns (rule IDs, [Invalid Parameter Exchanges, Links taken down] of A, of B, flits sent, tick of A's Param entry, tick of A's LinkError request, Uncorrectable Error Status of A).
 #[allow(clippy::type_complexity)]
-pub fn nofmt_run(fa: u8, fb: u8, fault: bool, max: u64) -> (Vec<&'static str>, [u64; 2], [u64; 2], u64, Option<u64>, Option<u64>, u32) {
+pub fn nofmt_run(fa: u8, fb: u8, fault: bool, max: u64) -> (Vec<&'static str>, [u64; 2], [u64; 2], u64, Option<u64>, Option<u64>, u64) {
     let (ca, cb) = cfgs(Geometry::STD16);
     let mut l = Link::new(ca, cb, false);
     let (mut a, mut b) = (Adapter::with_format(60, fa), Adapter::with_format(60, fb));
@@ -322,7 +322,7 @@ pub fn nofmt_run(fa: u8, fb: u8, fault: bool, max: u64) -> (Vec<&'static str>, [
     l.a.rdi_req = RDI_ACTIVE;
     l.b.rdi_req = RDI_ACTIVE;
     let mut chk = Checker::new(l.g, MS);
-    let (mut param_at, mut down_at, mut ue) = (None, None, 0);
+    let (mut param_at, mut down_at, mut ue) = (None, None, 0u64);
     for _ in 0..max {
         l.step();
         chk.tick(&l.ta, &l.tb, l.a.st, l.b.st);
@@ -332,7 +332,7 @@ pub fn nofmt_run(fa: u8, fb: u8, fault: bool, max: u64) -> (Vec<&'static str>, [
         }
         if down_at.is_none() && ad.cnt.inv_pe_down >= 1 {
             down_at = Some(l.t);
-            ue = ad.regs.read(1, 0x10);
+            ue = u64::from(ad.regs.read(1, 0x10)) | u64::from(ad.regs.read(1, 0x2c)) << 32;
         }
         // judged until the Link is down for good and has retrained once more
         if l.b.stats.trainerrors >= 1 && l.a.stats.trainerrors >= 1 && l.t > down_at.unwrap_or(u64::MAX) + 12 * MS && !fault {

@@ -704,10 +704,12 @@ enum Pick {
 pub enum RltFlt {
     /// A parity byte is wrong and nobody says it is a test (UC-RL1).
     BadByte,
-    /// The Adapter that sent {ParityFeature.Req} asks the RDI to leave Retrain / L1 before the response is in (UC-RL2).
+    /// The Adapter that sent {ParityFeature.Req} asks the RDI to leave Retrain / L1 without waiting for the response (UC-RL2; shows when the partner answers late or never, see `Mute`).
     EarlyExit,
     /// A receiver that finds a parity error logs nothing (UC-RL3).
     NoLog,
+    /// A responder that never answers {ParityFeature.Req} (the requester's 8 ms handshake timeout runs out).
+    Mute,
     /// A requester that was told Nak does not show it in bit 9 of the Error and Link Testing Control register (UC-RL3).
     NoNakBit,
 }
@@ -887,6 +889,9 @@ pub struct Adapter {
     rlt_t0: u64,
     /// After the batch over the Link that came back from the Retrain this die reads the partner's Runtime Link Testing registers (the Parity Log, Correctable Error Status, the Control register).
     pub rlt_reads: bool,
+    /// The harness programs the enables as soon as the register test of the run is through (it wrote all ones to them), and the Retrain is replaced by the L1 round of the PM plan (`rlt_l1`).
+    pub rlt_early: bool,
+    pub rlt_l1: bool,
     /// Software (the harness) writes the Error and Link Testing Control registers of both dies before it triggers the Retrain: this die's value (`with_rlt`) and the partner's (`with_rlt_peer`, a
     /// register write over the sideband). The register test of every run writes all ones to the register first, so the enables have to be programmed again after it.
     rlt_ctl_own: Option<u32>,
@@ -1087,6 +1092,8 @@ impl Adapter {
             rlt_ph: 0,
             rlt_t0: 0,
             rlt_reads: false,
+            rlt_early: false,
+            rlt_l1: false,
             rlt_ctl_own: None,
             rlt_ctl_peer: None,
             rlt_local_write: None,
@@ -1419,6 +1426,16 @@ impl Adapter {
     /// Runtime Link Testing (3.9): the {ParityFeature.*} negotiation while the RDI is in Retrain or L1, the Transmitter / Receiver of the Active period that follows, the Retrain the
     /// plan of `+UCIE_RLT` asks for. "The Adapter that initiates the {ParityFeature.Req} must not request Retrain exit (L1 exit) to local RDI until a response ... has been received";
     /// "If an Adapter is only responding ... the Adapter must not delay the L1 exit or Retrain exit transitions on the RDI."
+    /// An Adapter handshake took longer than 8 ms (9.5.3.2 bit 0 Adapter Timeout; Header Log 2 [3:0] "captures the reason for the first Adapter Timeout": 0001b the Parameter Exchange flow
+    /// timed out; 3.9 gives the same encoding to the {ParityFeature.Req} handshake: "A timeout for this explicit Ack/Nak handshake must be reported in the Header Log 2 register as Adapter
+    /// Timeout encoding 0001b").
+    fn log_adapter_timeout(&mut self, enc: u32) {
+        self.regs.hw_write(1, 0x10, 1, 1);
+        if self.regs.read(1, 0x2c) & 0xf == 0 {
+            self.regs.hw_ro(1, 0x2c, 0xf, enc);
+        }
+    }
+
     pub fn rlt_phase(&self) -> u8 {
         if self.rlt_plan.is_some() { self.rlt_ph } else { 4 }
     }
@@ -1434,20 +1451,17 @@ impl Adapter {
             self.rlt_neg = true;
             self.rlt_arm = (false, false);
             self.rlt_rsp = None;
-            if tx_en && n.is_some() && self.flt_rlt != Some(RltFlt::EarlyExit) {
+            if tx_en && n.is_some() {
                 Self::send_msg(phy, "ParityFeature.Req", 0, None);
                 self.cnt.rlt_req += 1;
                 self.rlt_req_t = Some(self.tk);
-                self.rlt_hold = true;
+                self.rlt_hold = self.flt_rlt != Some(RltFlt::EarlyExit);
             }
         }
-        if neg && self.flt_rlt == Some(RltFlt::EarlyExit) && self.rlt_req_t.is_none() && tx_en && n.is_some() && phy.st == crate::seq_table::S_LINKINIT {
-            // the defect: the request goes out together with the request to leave Retrain
-            Self::send_msg(phy, "ParityFeature.Req", 0, None);
-            self.cnt.rlt_req += 1;
-            self.rlt_req_t = Some(self.tk);
-        }
         if neg {
+            if self.rlt_peer_req && self.flt_rlt == Some(RltFlt::Mute) {
+                self.rlt_peer_req = false;
+            }
             if self.rlt_peer_req {
                 self.rlt_peer_req = false;
                 // the Receiver is ready before the response is sent; a Nak when it is not enabled or the inserts do not fit the RDI width ("the Adapter as a receiver of parity bytes is
@@ -1482,8 +1496,9 @@ impl Adapter {
             {
                 // no response within the 8 ms of the explicit handshake: a UIE
                 self.rlt_req_t = None;
-                self.rlt_hold = false;
+                // (the exit stays held: the Link is on its way to TRAINERROR, no request to leave Retrain / L1 goes out meanwhile)
                 self.cnt.rlt_timeouts += 1;
+                self.log_adapter_timeout(1);
                 phy.force_link_error();
             }
         } else {
@@ -1521,7 +1536,14 @@ impl Adapter {
         if let Some((more, lead)) = self.rlt_plan {
             match self.rlt_ph {
                 0 if !lead && sts == crate::phy::RDI_RETRAIN => self.rlt_ph = 3,
-                0 if lead && self.done() && self.reg_done() && self.txq.is_empty() && sts == RDI_ACTIVE && self.tk > 2_000 => {
+                0 if lead
+                    && sts == RDI_ACTIVE
+                    && if self.rlt_early {
+                        self.reg_done() && self.reg_results.len() >= reg_test_ops().len() && self.cnt.flits_tx > 40
+                    } else {
+                        self.done() && self.reg_done() && self.txq.is_empty() && self.tk > 2_000
+                    } =>
+                {
                     // software programs the enables of both dies (the register test wrote all ones to them), then triggers the Retrain
                     if let Some(c) = self.rlt_ctl_own {
                         self.regs.write(1, 0x30, c, 0xf);
@@ -1531,17 +1553,16 @@ impl Adapter {
                         self.reg_q.push_back(RegOp { write: true, cfg: false, addr: 0x30, data: c });
                         self.extra_reads = true;
                     }
-                    self.rlt_ph = 1;
+                    self.rlt_ph = if self.rlt_l1 { 2 } else { 1 };
                     self.rlt_t0 = self.tk;
                 }
-                1 if self.tk - self.rlt_t0 > 2_000 && self.reg_done() => {
+                1 if self.tk - self.rlt_t0 > 2_000 && self.reg_done() && self.done() && self.txq.is_empty() && sts == RDI_ACTIVE => {
                     self.request_retrain();
                     self.rlt_ph = 2;
                 }
                 2 if sts == crate::phy::RDI_RETRAIN => self.rlt_ph = 3,
                 3 if sts == RDI_ACTIVE && self.lsm == Lsm::Active => {
                     self.total += more;
-                    self.batch = more;
                     self.rlt_ph = 4;
                 }
                 4 if self.rlt_reads && self.done() && self.reg_done() => {
@@ -1764,6 +1785,7 @@ impl Adapter {
                     }
                     if self.tk - t0 >= 8 * phy.cfg.ms && self.cnt.inv_pe_down < self.cnt.inv_pe && !self.flt_nofmt {
                         self.cnt.inv_pe_down += 1;
+                        self.log_adapter_timeout(1);
                         phy.force_link_error();
                     }
                 } else if let Some(pa) = self.peer_adv
@@ -1818,6 +1840,7 @@ impl Adapter {
         let (mg_cfg, sb_cfg, flt_mpg, flt_mpg_sb, mpg_sb, sb_started, mgx) = (self.mg_cfg, self.sb_cfg, self.flt_mpg, self.flt_mpg_sb, self.mpg_sb.take(), self.sb_started, (self.mg_flits_tx, self.mg_flits_rx, self.mg_rx_bad));
         let reg_results = std::mem::take(&mut self.reg_results);
         let sticky = (self.regs.read(1, 0x10), self.regs.read(1, 0x1c));
+        let timeout_enc = self.regs.read(1, 0x2c) & 0xf;
         let (ld_plan, ld_was_down, ld_done) = (self.ld_plan, self.ld_phase >= 2 || self.uie_taken, self.ld_done);
         // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): the registers are kept when the Compliance Mode FIELD (the
         // value last written) is 01b or 10b, and a Force Link Reset with the field 00b "reinitializes to normal mode"; the Adapter does not repeat the parameter exchange when the
@@ -1848,6 +1871,7 @@ impl Adapter {
         // the error status bits are sticky (RW1CS): a Link coming back from a LinkError still shows what happened
         self.regs.hw_write(1, 0x10, u32::MAX, sticky.0);
         self.regs.hw_write(1, 0x1c, u32::MAX, sticky.1);
+        self.regs.hw_ro(1, 0x2c, 0xf, timeout_enc);
         self.tk = tk;
         self.fdi_ov = fdi_ov;
         self.fdi_ov = None;

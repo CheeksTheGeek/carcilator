@@ -97,6 +97,7 @@ pub struct UcieEnv {
     sv_y: u32,
     /// `+UCIE_NOFMT=1`: the two dies have no common flit format; the run passes when both gave up and the Link went to TRAINERROR (UC-AD19).
     nofmt: bool,
+    rltmute: bool,
     selfmbx: bool,
     /// `+UCIE_LD=n`: the run ends only after the Link went down and came back (the Rust Adapter's `ld_done`).
     ld_wait: bool,
@@ -281,12 +282,13 @@ impl UcieEnv {
                     return;
                 }
                 format!(
-                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={} inv_pe_rust={} inv_pe_sv={} nofmt_down={} nr_rust={} nr_sv={} rlt_ins_rust={} rlt_chk_rust={} rlt_err_rust={} rlt_ins_sv={} rlt_chk_sv={} rlt_err_sv={} rlt_nak_rust={} rlt_nak_sv={} rlt_req_rust={} rlt_req_sv={}\n",
+                    "UCIE E2E PASS [{inst}] active=1 rust_blocks_tx={} rust_blocks_rx={} sv_blocks_tx={} sv_blocks_rx={} msgs={} frames={} id_windows={} lfsr_windows={} rust_msgs_rx={} flits={} rust_payload_tx={} rust_payload_rx={} rust_crc_err={} rust_replays={} sv_payload_tx={} sv_payload_rx={} sv_crc_err={} sv_replays={} rdi_changes={} fdi_changes={} rust_reg_ok={} sv_reg_ok={} f2_flits={} pds_tokens={} raw_words={} pm_l1_in={} pm_l1_out={} pm_l2_in={} pm_l2_out={} shp_exits={} rust_shp_exits={} rust_stk1_rx={} rust_nop_ins={} rust_io_rx={} rust_cm_rx={} rust_arb_rx={} rust_dlp_bad={} degrades={} mbx_ok={} retrains={} mg_sv_sb_rx={} mg_sv_mb_rx={} mg_rust_sb_rx={} mg_rust_mb_rx={} sbfe_up={} repairs={} sv_mbx_ok={} trainerrors={} comp_ok={} recals={} mg_hb={} pm_ad_rsp={} pm_ad_nak={} pm_ad_exit={} rdi_stalls={} fdi_stalls={} inv_pe_rust={} inv_pe_sv={} nofmt_down={} nr_rust={} nr_sv={} rlt_ins_rust={} rlt_chk_rust={} rlt_err_rust={} rlt_ins_sv={} rlt_chk_sv={} rlt_err_sv={} rlt_nak_rust={} rlt_nak_sv={} rlt_req_rust={} rlt_req_sv={} ato_rust={} ato_sv={}\n",
                     self.tx_n, self.rx_n, self.sv_blocks.0, self.sv_blocks.1, self.chk.msgs, self.chk.frames, self.chk.id_windows, self.chk.lfsr_windows, self.phy.stats.msgs_rx, self.chk.flits,
                     c.payload_tx, c.payload_rx_ok, c.crc_err, c.replays, self.sv_blocks.0, self.sv_blocks.1, self.sv_ad.0, self.sv_ad.1, self.ifcs[0].changes + self.ifcs[2].changes, self.ifcs[1].changes + self.ifcs[3].changes,
                     self.ad.as_ref().map_or(0, |a| a.reg_results.len()), self.sv_reg & 0xff, self.chk.f2_flits, self.chk.pds_tokens, self.chk.raw_words, self.chk.pm_l1_in, self.chk.pm_l1_out, self.chk.pm_l2_in, self.chk.pm_l2_out, self.chk.shp_exits, self.ad.as_ref().map_or(0, |a| a.shp_exits), c.stack_rx[1], c.nop_ins, c.kind_rx[0], c.kind_rx[1], c.kind_rx[2], c.dlp_bad, self.chk.degrades, self.ad.as_ref().map_or(0, |a| a.mbx_ok), self.chk.retrains, (self.sv_mg >> 8) & 0xff, (self.sv_mg >> 16) & 0xff, self.ad.as_ref().and_then(|a| a.mpg_sb.as_ref()).map_or(0, |m| m.mtp_rx), self.ad.as_ref().and_then(|a| a.mpg.as_ref()).map_or(0, |m| m.mtp_rx), u8::from(self.phy.sb_mgmt_up()), self.chk.repairs, (self.sv_mg >> 4) & 0xf, self.chk.trainerrors, self.ad.as_ref().and_then(|a| a.comp.as_ref()).map_or(0, |c| c.ok), self.chk.recals, self.chk.mg_hb, self.chk.pm_ad_rsp, self.chk.pm_ad_nak, self.chk.pm_ad_exit, self.ifcs[0].stalls + self.ifcs[2].stalls, self.ifcs[1].stalls + self.ifcs[3].stalls,
                     c.inv_pe, self.sv_x & 0xf, c.inv_pe_down + u64::from((self.sv_x >> 4) & 0xf), u8::from(self.ad.as_ref().is_some_and(|a| a.nr)), (self.sv_x >> 8) & 1,
-                    c.rlt_ins, c.rlt_chk, c.rlt_err, self.sv_y & 0xff, (self.sv_y >> 8) & 0xff, (self.sv_y >> 16) & 0xff, c.rlt_nak_rx, (self.sv_y >> 28) & 0xf, c.rlt_req, (self.sv_y >> 24) & 0xf
+                    c.rlt_ins, c.rlt_chk, c.rlt_err, self.sv_y & 0xff, (self.sv_y >> 8) & 0xff, (self.sv_y >> 16) & 0xff, c.rlt_nak_rx, (self.sv_y >> 28) & 0xf, c.rlt_req, (self.sv_y >> 24) & 0xf,
+                    self.ad.as_ref().map_or(0, |a| a.regs.read(1, 0x2c) & 0xf), (self.sv_x >> 12) & 0xf
                 )
             }
         };
@@ -436,6 +438,7 @@ impl Foreign for UcieEnv {
             sv_x: 0,
             sv_y: 0,
             nofmt: init.test_plusarg("UCIE_NOFMT"),
+            rltmute: init.test_plusarg("UCIE_RLTMUTE"),
             selfmbx: init.plusarg("UCIE_SELFMBX=").is_some_and(|v| v != "0"),
             ld_wait: init.plusarg("UCIE_LD=").is_some_and(|v| v != "0"),
             hb_hold: init.plusarg("UCIE_HB=").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * ms,
@@ -557,11 +560,18 @@ impl Foreign for UcieEnv {
                 if let Some(n) = init.plusarg("UCIE_RLT=").and_then(|v| v.parse::<u64>().ok()) {
                     a = a.with_rlt_plan(n);
                     a.rlt_reads = true;
+                    a.rlt_early = true;
+                    // with a PM plan the Link goes through L1 (and back through a Retrain) instead of the Retrain of the plan
+                    a.rlt_l1 = init.plusarg("UCIE_PM=").is_some_and(|v| v != "0");
                     if let Some(v) = init.plusarg("UCIE_RLT_SV=").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()) {
                         a = a.with_rlt_peer(v);
                     }
                 }
                 a.rlt_inject_bad = init.test_plusarg("UCIE_RLT_BAD");
+                // `+UCIE_RLTMUTE=1`: the Rust die never answers a {ParityFeature.Req} (the module's requester times out after 8 ms, logs it and takes the Link down)
+                if init.test_plusarg("UCIE_RLTMUTE") {
+                    a.flt_rlt = Some(ucie::d2d::RltFlt::Mute);
+                }
                 // `+UCIE_LD=1|2`: the Rust die asks for LinkReset / Disabled after its batch (3 / 4: the module does, `ucie_die.sv`); the Link goes down and comes back with a second batch
                 match init.plusarg("UCIE_LD=").and_then(|v| v.parse::<u8>().ok()) {
                     Some(1) => a = a.with_link_down(ucie::phy::RDI_LINKRESET),
@@ -789,6 +799,13 @@ impl Foreign for UcieEnv {
             // Management Transport: the module's gateways are idle (or not in use) and the Rust die received every MTP of the enabled paths
             let mg_want = |m: Option<&ucie::mpg::Mpg>| m.map_or(0, |m| if m.down.is_some() || m.flt_is_noinit() { 0 } else { u64::from(m.enabled.unwrap_or(0)) * 12 });
             let mg_ok = (self.sv_mg & 3) == 3 && ad.mpg.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && ad.mpg_sb.as_ref().is_none_or(|m| m.mtp_rx >= mg_want(Some(m))) && (self.sv_mg >> 24) == 0 && u64::from((self.sv_mg >> 8) & 0xff) >= mg_want(ad.mpg_sb.as_ref()) && u64::from((self.sv_mg >> 16) & 0xff) >= mg_want(ad.mpg.as_ref()) && (!self.selfmbx || (self.sv_mg >> 4) & 0xf == 5);
+            if self.rltmute {
+                // the module's {ParityFeature.Req} was never answered: its 8 ms handshake timeout was logged (Adapter Timeout 0001b) and the Link went to TRAINERROR (UC-RL2 judges that it waited)
+                if ((self.sv_x >> 12) & 0xf) >= 1 && self.chk.trainerrors >= 1 && self.t - *self.done_t.get_or_insert(self.t) >= 3000 {
+                    self.finish(io, None);
+                }
+                return;
+            }
             if self.nofmt {
                 // no common format: both Adapters flagged Invalid Parameter Exchange and the Link went down (one of them timed out, the other followed)
                 let gave_up = ad.cnt.inv_pe >= 1 && (self.sv_x & 0xf) >= 1 && ad.cnt.inv_pe_down + u64::from((self.sv_x >> 4) & 0xf) >= 1 && self.chk.trainerrors >= 1;

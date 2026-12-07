@@ -169,6 +169,7 @@ struct Side {
     pf_ok: bool,
     rlt_tx: Option<rlt::Tx>,
     rlt_decl: bool,
+    rlt_late: bool,
     rlt_log: u64,
     rlt_log_pending: u64,
     rlt_ce: bool,
@@ -332,6 +333,7 @@ impl Side {
             pf_ok: false,
             rlt_tx: None,
             rlt_decl: false,
+            rlt_late: false,
             rlt_log: 0,
             rlt_log_pending: 0,
             rlt_ce: false,
@@ -501,6 +503,40 @@ fn msg_resp(name: &str) -> Option<&'static str> {
     msg::all().iter().find(|m| m.name == name).and_then(|m| m.resp_of_req()).map(|m| m.name)
 }
 
+/// Runtime Link Testing at the pins (UC-RL1): the chunk `chunk` (one byte per functional Lane) of module `i` is either data (counted into the running parity, left in `chunk`) or, when
+/// the interval of 256 * 256 * N data bytes is full, a chunk of the 64 * N parity bytes (compared with the parity the checker computed, taken out of `chunk`). A chunk that cannot be
+/// parity (a byte with bits 7:1 set) where the insert is due is data: the insert is late or missing, reported once per insert (the bytes that went out meanwhile count into the parity).
+/// An insert that is early looks like data (its bytes are 0 and 1): "defined here", the framing rules see it.
+fn rlt_filter(s: &mut Side, i: usize, chunk: &mut Vec<u8>, vs: &mut Vec<(Rule, String)>) {
+    let Some(tx) = s.rlt_tx.as_mut() else { return };
+    if !tx.due() {
+        tx.data(chunk);
+        return;
+    }
+    if chunk.iter().any(|b| *b > 1) {
+        if !s.rlt_late {
+            s.rlt_late = true;
+            vs.push((Rule::RlParity, format!("module {i}: data where the parity insert is due after {} bytes", tx.count())));
+        }
+        tx.data(chunk);
+        return;
+    }
+    s.rlt_late = false;
+    let x0 = tx.next_x();
+    let want = tx.parity(chunk.len()).unwrap_or_default();
+    let bad_bytes: Vec<usize> = chunk.iter().enumerate().filter(|(k, b)| **b != want[*k]).map(|(k, _)| x0 + k).collect();
+    if !bad_bytes.is_empty() {
+        // the receiver sees a parity error whatever the cause and logs it (UC-RL3); only an undeclared one is the transmitter's fault
+        for x in &bad_bytes {
+            s.rlt_log_pending |= 1 << (x % chunk.len());
+        }
+        if !std::mem::take(&mut s.rlt_decl) {
+            vs.push((Rule::RlParity, format!("module {i}: parity bytes {bad_bytes:?} of the insert differ from the data of the interval")));
+        }
+    }
+    chunk.clear();
+}
+
 fn clock_pattern_state_of(st: u8) -> bool {
     st == S_MBINIT_REPAIRCLK
 }
@@ -656,6 +692,11 @@ impl Checker {
                 s.pm_rsp_sent = false;
                 s.pm_rsp_rx = false;
                 s.pm_req = None;
+            }
+            if matches!(st, S_RESET | S_TRAINERROR) {
+                // a Runtime Link Testing handshake does not survive the Link going down
+                s.pf_req = false;
+                s.pf_ok = false;
             }
             if st == S_RESET {
                 // "Any RDI transition to LINKERROR when this field is either 01b or 10b does not reset any registers" (9.5.4.4.1): with the Compliance Mode field at 00b / 11b the
@@ -1269,6 +1310,27 @@ impl Checker {
         self.s[tx].rlt_decl = true;
     }
 
+    /// Test hook: the Runtime Link Testing Transmitter of module `i` is on for N (the negotiation and the Active entry as the checker would have seen them).
+    pub fn assume_rlt(&mut self, i: usize, n: u32) {
+        self.s[i].rlt_tx = Some(rlt::Tx::new(n));
+    }
+
+    /// Test hook: one chunk (a byte per functional Lane) of module `i` in ACTIVE goes through the Runtime Link Testing filter; returns the chunk that is data (empty for parity).
+    pub fn feed_rlt_chunk(&mut self, i: usize, chunk: &[u8]) -> Vec<u8> {
+        let mut c = chunk.to_vec();
+        let mut vs: Vec<(Rule, String)> = Vec::new();
+        rlt_filter(&mut self.s[i], i, &mut c, &mut vs);
+        for (r, m) in vs {
+            self.report(r, m);
+        }
+        let add = std::mem::take(&mut self.s[i].rlt_log_pending);
+        if add != 0 {
+            self.s[1 - i].rlt_log |= add;
+            self.s[1 - i].rlt_ce = true;
+        }
+        c
+    }
+
     /// Test hook / harness: a flit with a CRC error (a line error) arrives at module `rx`, which has no Retry: its Adapter has to take the Link to TRAINERROR (UC-AD18).
     pub fn declare_flit_error(&mut self, rx: usize) {
         if !matches!(self.s[rx].st, S_RESET | S_TRAINERROR) && self.s[rx].crc_uie_t.is_none() {
@@ -1416,9 +1478,12 @@ impl Checker {
                     (0, 0, mask)
                 }
             }
+            // (the Adapter Timeout encoding in bits 3:0 is the hardware's, not judged here)
             (1, 0x2c) => {
-                if s.st == S_ACTIVE && fmt != 0 { (1 << 13 | 0xf << 14, 1 << 13 | fmt << 14, 0) } else { (0, 0, 1 << 13 | 0xf << 14) }
+                if s.st == S_ACTIVE && fmt != 0 { (1 << 13 | 0xf << 14, 1 << 13 | fmt << 14, 0xf) } else { (0, 0, 1 << 13 | 0xf << 14 | 0xf) }
             }
+            // Adapter Timeout (bit 0 of the Uncorrectable Error Status) is set by the hardware after a handshake that ran out of time: not judged
+            (1, 0x10) => (0, 0, 0x1),
             // CRC Error Detected / Adapter LSM transition to Retrain depend on bit errors the checker does not see: not judged
             (1, 0x1c) => {
                 if s.st == S_ACTIVE { (1 << 4, u32::from(s.rlt_ce) << 4, 0x3) } else { (0, 0, 0x13) }
@@ -2127,34 +2192,7 @@ impl Checker {
             if kpos == 7 {
                 let mut chunk: Vec<u8> = s.act_byte.iter().take(func.len()).copied().collect();
                 // Runtime Link Testing (3.9): when the Transmitter inserts parity the checker takes the parity chunks out of the stream and judges them (UC-RL1)
-                let mut parity_chunk = false;
-                if let Some(tx) = s.rlt_tx.as_mut() {
-                    if tx.due() {
-                        parity_chunk = true;
-                        let x0 = tx.next_x();
-                        let want = tx.parity(chunk.len()).unwrap_or_default();
-                        let mut bad_bytes: Vec<usize> = Vec::new();
-                        for (k, b) in chunk.iter().enumerate() {
-                            if *b != want[k] {
-                                bad_bytes.push(x0 + k);
-                            }
-                        }
-                        if !bad_bytes.is_empty() {
-                            // the receiver sees a parity error whatever the cause and logs it (UC-RL3); only an undeclared one is the transmitter's fault
-                            for x in &bad_bytes {
-                                s.rlt_log_pending |= 1 << (x % chunk.len());
-                            }
-                            if !std::mem::take(&mut s.rlt_decl) {
-                                vs.push((Rule::RlParity, format!("module {i}: parity bytes {bad_bytes:?} of the insert differ from the data of the interval")));
-                            }
-                        }
-                    } else {
-                        tx.data(&chunk);
-                    }
-                }
-                if parity_chunk {
-                    chunk.clear();
-                }
+                rlt_filter(s, i, &mut chunk, vs);
                 let fmt = d2d::fmt_of(s.fin.unwrap_or(d2d::FIN_STD_END));
                 match fmt {
                     1 => {

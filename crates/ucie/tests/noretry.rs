@@ -215,6 +215,8 @@ fn no_common_flit_format_is_invalid_parameter_exchange_and_a_linkerror_after_8_m
     assert!(a[0] >= 1 && a[1] >= 1 && b[0] >= 1, "Invalid Parameter Exchanges A {a:?} B {b:?}");
     assert_eq!(flits, 0, "no flit is sent without a format");
     assert_eq!(ue >> 5 & 1, 1, "Invalid Parameter Exchange (9.5.3.2 bit 5) set: {ue:08x}");
+    // the exchange that never completed is an Adapter Timeout (9.5.3.2 bit 0) whose reason, Header Log 2 [3:0], is 0001b "Parameter Exchange flow timed out"
+    assert_eq!((ue & 1, ue >> 32 & 0xf), (1, 1), "Adapter Timeout and its encoding: {ue:016x}");
     // the timer is the 8 ms of 3.2.1.2 from the start of the parameter exchange (it runs while the RDI is Active)
     let (p, d) = (param_at.unwrap(), down_at.unwrap());
     assert!(d - p >= 8 * MS && d - p <= 8 * MS + 2, "the Adapter gives up {} ticks after it began ({} ticks are 8 ms)", d - p, 8 * MS);

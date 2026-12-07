@@ -1,0 +1,569 @@
+mutants: 6295 {'KILLED': 4687, 'SURVIVED': 1398, 'CFAIL': 210} explained: 265 unexplained: 1145
+chk.rs: let caps: Vec<u64> = cfg.lus.iter().map(|l| if l.enabled { l.blocks } else { 0 }  <- 1: 0->1@217:85
+chk.rs: self.reqs.retain(|r| !(r.u.code() == tc::TM_REQ && r.u.tag == tag));  <- 3: ==->!=@288:50, ==->!=@288:75, &&->||@288:64
+chk.rs: !self.neg  <- 1: invert guard@568
+chk.rs: self.written.remove(&(0, f.idn));  <- 1: 0->1@320:38
+chk.rs: let keep = matches!(a.acc, AAcc::Persistent | AAcc::WriteOnce) && !power && self  <- 1: &&->||@325:85
+chk.rs: self.written.remove(&(1, a.idn));  <- 2: 1->2@329:38, 1->0@329:38
+chk.rs: if !level && !self.rst_low {  <- 1: &&->||@349:18
+chk.rs: } else if level && self.rst_low {  <- 1: &&->||@357:24
+chk.rs: to_dev  <- 1: invert guard@431
+chk.rs: if !Self::reserved_ok(&u, !to_dev) || (self.cfg.rev == Rev::V31 && ((to_dev && u  <- 2: 0xf0->241@442:175, 0xf0->239@442:175
+chk.rs: if !(f == qf::READ || f == qf::WRITE || (0x40..=0x7f).contains(&f) || f >= 0xc0)  <- 8: 0x40->65@474:57, 0x40->63@474:57, 0x7f->128@474:64, 0x7f->126@474:64
+chk.rs: if (o > qop::TOGGLE_FLAG && o < 0xf0) || (f == qf::READ && is_write) || (f == qf  <- 3: 0xf0->241@480:48, 0xf0->239@480:48, <-><=@480:45
+chk.rs: if u.tm_p(0) & 0xff != u32::from(u.lun) || u.tm_p(2) & 0xff != u32::from(u.iid()  <- 9: 2->3@497:66, 0xff->256@497:71, 0xff->254@497:71, 4->5@497:114
+chk.rs: if u.cmd_set_type() != 0 && !(8..=15).contains(&u.cmd_set_type()) {  <- 3: 8->7@519:38, 15->16@519:42, 15->14@519:42
+chk.rs: if matches!(opc, op::READ6 | op::WRITE6) && cdb[4] == 0 {  <- 1: 0->1@848:70
+chk.rs: n = 256;  <- 3: 256->255@524:20, 256->257@849:24, 256->255@849:24
+chk.rs: if matches!(self.power_mode, pm::SLEEP | pm::POWERDOWN) && !(u.lun == WLUN_DEVIC  <- 1: &&->||@533:90
+chk.rs: if cnt != u32::from(u.dsl) || u64::from(off) + u64::from(cnt) > u64::from(self.r  <- 1: ||->&&@548:35
+chk.rs: } else if r.rtts.iter().any(|x| x.answered && x.off == off && x.cnt == cnt) {  <- 2: &&->||@554:51, &&->||@554:67
+chk.rs: if !(r == 0 || r == 1 || r >= 0x80) {  <- 1: 0x80->127@580:42
+chk.rs: let ok_fmt = u.flags == 0 && u.b6 == upiu::RESP_FAILURE && u.dsl == 0 && u.tsf[0  <- 1: 1->2@633:107
+chk.rs: let echo = bad.as_ref().is_none_or(|b| b.lun == u.lun && b.tag == u.tag && b.iid  <- 2: &&->||@634:62, &&->||@634:80
+chk.rs: let (lba, _) = scsi::rw_params(&cdb).unwrap_or((0, 0));  <- 2: 0->1@667:60, 0->1@667:63
+chk.rs: while b + BLOCK as usize <= n && off % BLOCK == 0 {  <- 1: &&->||@671:42
+chk.rs: let blocks_ok = !scsi::is_write(cdb[0]) || (off % BLOCK == 0 && cnt % BLOCK == 0  <- 1: &&->||@696:69
+chk.rs: if !blocks_ok || cnt == 0 || off % 4 != 0 || u64::from(off) + u64::from(cnt) > u  <- 3: 0->1@697:32, ||->&&@697:34, ||->&&@697:50
+chk.rs: let max_rtt = self.attrs.get(&ATTR_MAX_NUM_RTT).copied().unwrap_or(2) as i64;  <- 2: 2->3@706:75, 2->1@706:75
+chk.rs: for b in 0..u64::from(n.max(1)) {  <- 3: 0->1@756:25, 1->2@756:44, 1->0@756:44
+chk.rs: if u.flag_d() != r.mismatch_sent || (r.mismatch_sent && !(is_cc && key_ == Some(  <- 1: &&->||@762:72
+chk.rs: if self.ua_unknown && is_cc && key_ == Some(sk::UNIT_ATTENTION) {  <- 3: ==->!=@827:44, &&->||@827:27, &&->||@827:36
+chk.rs: if !(is_cc && key_ == Some(sk::ILLEGAL_REQUEST)) {  <- 1: &&->||@835:27
+chk.rs: let group = if matches!(opc, op::READ10 | op::WRITE10) { cdb[6] & 0x1f } else {   <- 2: 0x1f->30@852:82, 0->1@852:96
+chk.rs: if group >= 0x10 {  <- 1: 0x10->15@853:28
+chk.rs: let outside = lba + u64::from(n) > cap;  <- 1: >->>=@858:52
+chk.rs: if scsi::is_write(opc) && !outside && n > 0 {  <- 1: >->>=@862:59
+chk.rs: if want != (is_cc && key_ == Some(sk::DATA_PROTECT)) {  <- 1: &&->||@864:42
+chk.rs: if (b + 1) * BLOCK as usize <= buf.len() {  <- 1: 1->0@879:32
+chk.rs: let want = (lim("inq_len", 36) as usize).min(u16::from(cdb[3]) as usize * 256 +   <- 2: 256->257@889:90, 256->255@889:90
+chk.rs: let ok = d.len() == want && (want < 8 || (d[0] == if wl { 0x1e } else { 0x00 } &  <- 5: 8->9@891:52, 8->7@891:52, 2->3@891:155, 1->0@891:176
+chk.rs: let cap = self.cfg.lus.get(lun as usize).map(|l| l.blocks).unwrap_or(0);  <- 1: 0->1@898:85
+chk.rs: u64::from(last) + 1 == cap && bl >= 4096 && bl.is_power_of_two() && bl == BLOCK  <- 1: 4096->4095@902:56
+chk.rs: if self.rpmb_mode(t, r, is_cc, key_) && status == upiu::ST_GOOD {  <- 1: &&->||@933:53
+chk.rs: let ok_pc = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm  <- 7: 1->2@946:84, 1->0@946:84, 1->0@946:105, 3->4@946:109
+chk.rs: if n == 0 || frames.len() != n as usize {  <- 1: ||->&&@1012:34
+chk.rs: } else if u32::from(addr) + u32::from(n) > u32::from(rpmb::BLOCKS) {  <- 1: >->>=@1018:64
+chk.rs: let n = n.max(1);  <- 2: 1->2@1034:30, 1->0@1034:30
+chk.rs: let res = if sh.key.is_none() { rpmb::res::NO_KEY } else if phase_busy { rpmb::r  <- 1: <=-><@1035:149
+chk.rs: if got == rpmb::res::OK && typ == rpmb::req::WRITE {  <- 3: ==->!=@1073:19, ==->!=@1073:43, &&->||@1073:36
+chk.rs: got == rpmb::res::OK && typ == rpmb::req::WRITE  <- 1: invert guard@1073
+chk.rs: self.rpmb.counter = self.rpmb.counter.wrapping_add(1);  <- 2: 1->2@1074:67, 1->0@1074:67
+chk.rs: if typ != rpmb::req::KEY && typ != 0 && rpmb::get32(f0, rpmb::OFF_COUNTER) != se  <- 1: 0->1@1079:43
+chk.rs: let present = self.reqs.iter().any(|q| q.u.code() == tc::COMMAND && q.u.lun == l  <- 3: &&->||@1128:85, ==->!=@1128:96, ==->!=@1128:70
+chk.rs: if svc == tmf::SR_COMPLETE && matches!(f, tmf::ABORT_TASK) {  <- 1: &&->||@1137:35
+chk.rs: if let Some(p) = self.reqs.iter().position(|q| q.u.code() == tc::COMMAND && q.u.  <- 2: &&->||@1138:85, &&->||@1138:103
+chk.rs: if svc == tmf::SR_COMPLETE && matches!(f, tmf::ABORT_TASK_SET | tmf::CLEAR_TASK_  <- 1: ==->!=@1143:15
+chk.rs: svc == tmf::SR_COMPLETE && matches!(f, tmf::ABORT_  <- 1: invert guard@1137
+chk.rs: let gone: Vec<Req> = self.reqs.iter().filter(|q| q.u.code() == tc::COMMAND && q.  <- 3: ==->!=@1144:72, ==->!=@1144:98, &&->||@1144:87
+chk.rs: self.reqs.retain(|q| !(q.u.code() == tc::COMMAND && q.u.lun == lun));  <- 3: ==->!=@1145:46, ==->!=@1145:72, &&->||@1145:61
+chk.rs: if opc == qop::NOP || (!is_read && !is_write) {  <- 1: ||->&&@1175:27
+chk.rs: if opc == qop::NOP && code != qr::SUCCESS {  <- 3: ==->!=@1176:19, !=->==@1176:39, &&->||@1176:31
+chk.rs: opc == qop::NOP && code != qr::SUCCESS  <- 1: invert guard@1176
+chk.rs: attr_reserved(self.cfg.rev, idn)  <- 1: invert arm@1215
+chk.rs: if opc == qop::READ_ATTR && a.acc == AAcc::WriteOnly {  <- 1: ==->!=@1224:27
+chk.rs: if !known && desc_reserved(idn) {  <- 1: &&->||@1243:26
+chk.rs: didn::UNIT => (idx as usize) < self.cfg.lus.len() || idx == WLUN_RPMB,  <- 1: <-><=@1249:52
+chk.rs: didn::STRING => idx == 1 || idx == 2,  <- 7: 1->2@1250:47, 1->0@1250:47, 2->3@1250:59, 2->1@1250:59
+chk.rs: didn::CONFIG => idx < 4,  <- 3: 4->5@1251:46, 4->3@1251:46, <-><=@1251:43
+chk.rs: if opc == qop::WRITE_DESC && idn != didn::CONFIG {  <- 1: !=->==@1263:53
+chk.rs: let busy = idn == ATTR_MAX_NUM_RTT && opc == qop::WRITE_ATTR && self.reqs.iter()  <- 5: ==->!=@1272:31, ==->!=@1272:58, ==->!=@1272:116, &&->||@1272:51
+chk.rs: if !(busy && code == qr::GENERAL_FAILURE) && !(opc == qop::WRITE_DESC && kind ==  <- 7: 2->3@1273:97, 2->1@1273:97, ==->!=@1273:34, ==->!=@1273:67
+chk.rs: } else if errs.len() == 1 {  <- 3: 1->2@1278:32, 1->0@1278:32, ==->!=@1278:29
+chk.rs: errs.len() == 1  <- 1: invert guard@1278
+chk.rs: if code == qr::SUCCESS {  <- 1: ==->!=@1286:20
+chk.rs: code == qr::SUCCESS  <- 1: invert guard@1286
+chk.rs: let rule = if self.reset_derived.contains(&(0, idn)) { Rule::ResetDefaults } els  <- 1: 0->1@1317:68
+chk.rs: didn::STRING => Some(d.first().map_or(0, |&b| b as usize)),  <- 1: 0->1@1368:58
+chk.rs: if !hdr_ok || want.is_some_and(|w| w != d.len()) || u.q_length() as usize != d.l  <- 2: ||->&&@1373:65, ||->&&@1373:101
+chk.rs: self.rep.flag(t, Rule::DescHeader, format!("descriptor {idn:02x} returned {} byt  <- 2: 2->3@1374:147, 2->1@1374:147
+chk.rs: if idn == didn::DEVICE && d.len() >= 0x12 && u16::from_be_bytes([d[0x10], d[0x11  <- 3: 0x12->19@1376:53, 0x12->17@1376:53, >=->>@1376:50
+chk.rs: if idn == didn::INTERCONNECT && d.len() >= 6 {  <- 3: 6->7@1379:59, 6->5@1379:59, >=->>@1379:56
+chk.rs: self.rep.flag(t, Rule::SpecVersion, format!("interconnect versions {:02x?}", &d[  <- 3: 2->3@1382:104, 2->1@1382:104, 6->5@1382:107
+chk_rpmb.rs: pub const PURGE_GUARD: Ps = 100 * PS_US;  <- 2: 100->101@12:28, 100->99@12:28
+chk_rpmb.rs: if t + PURGE_GUARD < t0 + PURGE_PS {  <- 1: <-><=@38:34
+chk_rpmb.rs: } else if t > t0 + PURGE_PS + PURGE_GUARD {  <- 1: >->>=@40:27
+chk_rpmb.rs: t > t0 + PURGE_PS + PURGE_GUARD  <- 1: invert guard@40
+chk_rpmb.rs: if before != self.ideal.swp || self.ideal.swp.iter().flatten().any(|e| e.wpt !=   <- 3: !=->==@53:18, !=->==@53:85, ||->&&@53:36
+chk_rpmb.rs: if !(is_cc && key_ == Some(sk::ILLEGAL_REQUEST)) {  <- 1: &&->||@65:19
+chk_rpmb.rs: if typ == req::PURGE {  <- 1: ==->!=@95:15
+chk_rpmb.rs: addr: 0,  <- 1: 0->1@119:18
+chk_rpmb.rs: count: 0,  <- 1: 0->1@120:19
+chk_rpmb.rs: if gr == wr && wr == res::OK {  <- 1: &&->||@147:20
+chk_rpmb.rs: *slot = (0..(got.data[1] as usize / 16).min(4)).map(|i| rpmb::SwpEntry::from_byt  <- 9: 0->1@158:33, 16->17@158:60, 16->15@158:60, 4->5@158:68
+chk_rpmb.rs: if typ == req::SWP_READ || typ == req::SWP_WRITE {  <- 3: ==->!=@164:19, ==->!=@164:43, ||->&&@164:36
+chk_rpmb.rs: typ == req::SWP_READ || typ == req::SWP_WRITE  <- 1: invert guard@164
+chk_rpmb.rs: typ == req::PURGE  <- 1: invert guard@95
+chk_rpmb.rs: if gr == wr {  <- 1: ==->!=@172:14
+chk_rpmb.rs: gr == wr  <- 1: invert guard@172
+chk_rpmb.rs: Phase::Unsure => status == 1 || status == 2,  <- 7: 1->2@182:39, 1->0@182:39, 2->3@182:54, 2->1@182:54
+chk_rpmb.rs: self.rep.flag(t, Rule::RpmbAdvEhs, format!("RESPONSE EHS of {} bytes, bLength {:  <- 1: 0->1@205:145
+chk_rpmb.rs: let busy = self.rpmb.key.is_some() && rw && (phase == Phase::InProgress || (phas  <- 5: 0x7f->128@211:123, 0x7f->126@211:123, ==->!=@211:90, ==->!=@211:128
+dev.rs: seq: 0,  <- 1: 0->1@385:17
+dev.rs: busy_until: 0,  <- 1: 0->1@386:24
+dev.rs: now: 0,  <- 1: 0->1@398:17
+dev.rs: let caps: Vec<u64> = d.cfg.lus.iter().map(|l| if l.enabled { l.blocks } else { 0  <- 1: 0->1@401:87
+dev.rs: d.reset(0, ResetKind::PowerOn);  <- 1: 0->1@403:16
+dev.rs: self.seq += 1;  <- 4: 1->2@467:20, 1->0@467:20, 1->2@584:28, 1->0@584:28
+dev.rs: if o.0 <= t { ready.push(o) } else { keep.push(o) }  <- 1: <=-><@479:19
+dev.rs: if t >= d {  <- 1: >=->>@504:17
+dev.rs: r.flags = 1;  <- 1: 1->2@554:26
+dev.rs: self.stats.nops += 1;  <- 2: 1->2@560:31, 1->0@560:31
+dev.rs: let mismatch = opc != qop::NOP && ((func == qf::READ && is_write_op) || (func ==  <- 1: ||->&&@603:114
+dev.rs: opc == qop::READ_FLAG && idn == 0x04  <- 1: invert arm@621
+dev.rs: if f.acc == FAcc::PowerOnReset && idn == 0x03 && self.flags[&idn] && opc != qop:  <- 5: 0x03->4@666:57, 0x03->2@666:57, ==->!=@666:25, ==->!=@666:54
+dev.rs: v = 0x23;  <- 1: 0x23->36@701:20
+dev.rs: if idn == ATTR_MAX_NUM_RTT && self.tasks.iter().any(|t| !t.outstanding.is_empty(  <- 2: ==->!=@715:15, ||->&&@715:90
+dev.rs: d[0] = 0x58;  <- 1: 0x58->87@768:27
+dev.rs: r.ehs_len = (e.len() / 32) as u8;  <- 1: 32->31@830:35
+dev.rs: self.stats.commands == 3  <- 1: invert arm@836
+dev.rs: r.dsl = 4;  <- 1: 4->3@869:24
+dev.rs: let exempt = matches!(opc, op::INQUIRY | op::REPORT_LUNS | op::REQUEST_SENSE) &&  <- 1: ==->!=@889:134
+dev.rs: let alloc = u16::from(cdb[3]) << 8 | u16::from(cdb[4]);  <- 2: 8->9@930:49, 8->7@930:49
+dev.rs: d[16 + 9..32].fill(b' ');  <- 1: 32->33@939:26
+dev.rs: d.truncate(36.min(alloc as usize));  <- 1: 36->37@941:27
+dev.rs: d.extend_from_slice(&(last.min(0xffff_ffff) as u32).to_be_bytes());  <- 2: 0xffff_ffff->4294967296@955:51, 0xffff_ffff->4294967294@955:51
+dev.rs: d.resize(32, 0);  <- 1: 32->33@962:29
+dev.rs: if n > 0 && cmd.flag_r() {  <- 3: 0->1@1040:15, >->>=@1040:12, &&->||@1040:17
+dev.rs: ts += 1;  <- 2: 1->2@1043:18, 1->0@1043:18
+dev.rs: let (lba, mut n) = scsi::rw_params(&cdb).unwrap_or((0, 0));  <- 2: 0->1@1058:60, 0->1@1058:63
+dev.rs: if matches!(cdb[0], op::READ6 | op::WRITE6) && n == 0 {  <- 1: 0->1@1059:60
+dev.rs: n = 256;  <- 6: 256->257@1060:16, 256->255@1060:16, 256->257@1063:16, 256->255@1063:16
+dev.rs: if matches!(cdb[0], op::READ6 | op::WRITE6) && cdb[4] == 0 {  <- 1: 0->1@1062:65
+dev.rs: let group = if matches!(cdb[0], op::READ10 | op::WRITE10) { cdb[6] & 0x1f } else  <- 2: 0x1f->30@1066:77, 0->1@1066:91
+dev.rs: while p < off + c {  <- 1: <-><=@1098:19
+dev.rs: bytes[0] ^= 0x01;  <- 1: 0x01->2@1108:28
+dev.rs: c = BLOCK / 2;  <- 1: 2->3@1112:28
+dev.rs: if n > 0 && self.rpmb.write_protected(i, lba, u64::from(n)) {  <- 1: >->>=@1147:12
+dev.rs: if n == 0 || !u.flag_w() {  <- 1: ||->&&@1154:18
+dev.rs: let (o, uf, res) = (false, false, 0);  <- 1: 0->1@1155:46
+dev.rs: let task = Task { cmd: u.clone(), lun: u.lun, next_off: 0, edtl: total, outstand  <- 6: 0->1@1160:115, 0->1@1160:140, 0->1@1379:115, 0->1@1379:140
+dev.rs: count = BLOCK / 2;  <- 1: 2->3@1177:32
+dev.rs: count = (tk.edtl - tk.next_off).min(2 * max_out);  <- 1: 2->3@1180:52
+dev.rs: let Some(k) = self.tasks.iter().position(|x| x.cmd.tag == u.tag && x.lun == u.lu  <- 1: &&->||@1191:72
+dev.rs: if tk.outstanding.is_empty() && (tk.mismatch || tk.got >= tk.edtl) {  <- 1: &&->||@1217:37
+dev.rs: let (l, mut n) = scsi::rw_params(&cdb).unwrap_or((0, 0));  <- 2: 0->1@1261:62, 0->1@1261:65
+dev.rs: if matches!(cdb[0], op::WRITE6) && cdb[4] == 0 {  <- 1: 0->1@1262:57
+dev.rs: let (o, uf, res) = if edtl > need { (false, true, edtl - need) } else if edtl <   <- 2: >->>=@1276:34, <-><=@1276:85
+dev.rs: let start = cdb[4] & 1 != 0;  <- 4: 1->2@1283:29, 1->0@1283:29, 0->1@1283:34, !=->==@1283:31
+dev.rs: let ok = matches!((self.power_mode, pc), (pm::ACTIVE | pm::IDLE, 1..=3) | (pm::S  <- 4: 1->0@1308:73, 3->4@1308:77, 1->0@1308:94, 3->4@1308:98
+dev.rs: if cdb[1] != 0xec || cdb[2] != 0 || cdb[3] != 1 || len % unit != 0 {  <- 3: ||->&&@1356:26, ||->&&@1356:41, ||->&&@1356:56
+dev.rs: if !u.flag_w() || total == 0 {  <- 2: 0->1@1375:35, ||->&&@1375:23
+dev.rs: if total == 0 || !u.flag_w() {  <- 2: 0->1@1399:20, ||->&&@1399:22
+dev.rs: e[0] = 3;  <- 1: 3->4@1415:19
+dev.rs: if data_in && !o.data.is_empty() {  <- 1: &&->||@1418:19
+dev.rs: if let Some(p) = self.tasks.iter().position(|x| x.lun == lun && x.cmd.tag == tag  <- 1: &&->||@1467:73
+dev.rs: self.attrs.get(&idn).copied().unwrap_or(0)  <- 1: 0->1@1481:48
+drv.rs: let b = self.mr(addr, 4);  <- 1: 4->5@24:30
+drv.rs: self.st.resets += 1;  <- 2: 1->2@314:26, 1->0@314:26
+drv.rs: self.w(reg::IE, 0);  <- 1: 0->1@331:28
+drv.rs: self.st.uic += 1;  <- 2: 1->2@341:23, 1->0@341:23
+drv.rs: let (a2, _) = self.uic_cmd(uic::DME_LINKSTARTUP, 0, 0, 0)?;  <- 3: 0->1@360:57, 0->1@360:60, 0->1@360:63
+drv.rs: if a2 & 0xff != 0 || self.r(reg::HCS) & hcsb::DP == 0 {  <- 3: 0xff->256@361:16, 0xff->254@361:16, ||->&&@361:26
+drv.rs: self.w(reg::UTMRLBAU, (UTMRL >> 32) as u32);  <- 2: 32->33@371:40, 32->31@371:40
+drv.rs: self.w(reg::UTRLBAU, (UTRL >> 32) as u32);  <- 2: 32->33@374:38, 32->31@374:38
+drv.rs: self.w(reg::UTRLDBR, 1);  <- 1: 1->2@377:33
+drv.rs: self.build(slot, &Upiu::nop_out(tag), 0, 0, true);  <- 1: 0->1@393:57
+drv.rs: self.w(reg::UTRIACR, 1 << 31 | 1 << 24 | 1 << 16 | thr << 8 | val);  <- 13: 1->2@395:37, 1->0@395:37, 31->30@395:42, 1->2@395:57
+drv.rs: self.tag = (self.tag + 1) & 0x1f;  <- 1: 1->2@417:31
+drv.rs: (0..NUTRS).find(|s| db >> s & 1 == 0)  <- 2: 1->2@423:38, 1->0@423:38
+drv.rs: while left > 0 {  <- 1: 0->1@435:25
+drv.rs: let chunk = if self.scatter { (4096 * (1 + (self.rnd() % 3) as u32)).min(left) }  <- 3: 1->2@436:55, 3->4@436:73, 3->2@436:73
+drv.rs: prdt.push((base + off * if self.scatter { 2 } else { 1 }, chunk.div_ceil(4) * 4)  <- 4: 2->3@438:58, 2->1@438:58, 1->2@438:69, 1->0@438:69
+drv.rs: m.w32(b + 4, (*a >> 32) as u32);  <- 3: 4->5@450:22, 32->33@450:32, 32->31@450:32
+drv.rs: m.w32(b + 8, 0);  <- 2: 8->9@451:22, 8->7@451:22
+drv.rs: m.w32(d + 4, 0);  <- 2: 4->5@458:18, 0->1@458:21
+drv.rs: m.w32(d + 12, 0);  <- 3: 12->13@460:18, 12->11@460:18, 0->1@460:22
+drv.rs: m.w32(d + 20, (ucd >> 32) as u32);  <- 4: 20->21@462:18, 20->19@462:18, 32->33@462:30, 32->31@462:30
+drv.rs: let n = self.e.mr32(UTRL + 32 * u64::from(slot) + 28) & 0xffff;  <- 2: 32->31@473:35, 28->27@473:58
+drv.rs: (u64::from(self.e.mr32(b + 4)) << 32 | u64::from(self.e.mr32(b)), self.e.mr32(b   <- 3: 4->5@478:43, 32->33@478:50, 32->31@478:50
+drv.rs: self.st.irqs += 1;  <- 4: 1->2@517:36, 1->0@517:36, 1->2@1027:24, 1->0@1027:24
+drv.rs: self.ia  <- 1: invert guard@521
+drv.rs: self.w(reg::UTRIACR, 1 << 31 | 1 << 16);  <- 7: 1->2@522:49, 1->0@522:49, 31->30@522:54, 1->2@522:59
+drv.rs: self.st.ia_irqs += 1;  <- 4: 1->2@523:47, 1->0@523:47, 1->2@1034:27, 1->0@1034:27
+drv.rs: let ocs_v = (self.e.mr32(d + 8) & 0xff) as u8;  <- 4: 8->9@545:37, 8->7@545:37, 0xff->256@545:42, 0xff->254@545:42
+drv.rs: let total = upiu::HDR + h.ehs_len as usize * 32 + upiu::pad4(h.dsl as usize);  <- 2: 32->33@549:57, 32->33@956:57
+drv.rs: Upiu::parse(&self.e.mr(ucd + u64::from(RUO) * 4, total.min(RUL as usize * 4)))  <- 4: 4->5@550:86, 4->3@550:86, 4->5@957:86, 4->3@957:86
+drv.rs: Ok((ocs_v, resp.filter(|r| r.b0 != 0 || r.tag != 0 || r.code() != 0 || ocs_v !=   <- 10: 0->1@552:43, 0->1@552:57, 0->1@552:74, !=->==@552:40
+drv.rs: self.build(slot, &u, 0, 0, true);  <- 3: 0->1@561:32, 0->1@603:36, 0->1@611:32
+drv.rs: self.st.nops += 1;  <- 2: 1->2@567:24, 1->0@567:24
+drv.rs: self.build(slot, &u, 0, 0, !self.regular_nop);  <- 1: 0->1@576:32
+drv.rs: r  <- 2: invert guard@577, invert guard@686
+drv.rs: self.st.queries += 1;  <- 2: 1->2@585:27, 1->0@585:27
+drv.rs: u.ehs_len = 1;  <- 1: 1->2@591:28
+drv.rs: u.q_op() == qop::SET_FLAG && u.q_func() == qf::WRI  <- 1: invert arm@595
+drv.rs: self.build(s2, &u2, 0, 0, true);  <- 1: 0->1@604:35
+drv.rs: let r = self.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_FLAG, idn, 0, 0))  <- 1: 0->1@617:48
+drv.rs: let r = self.query_upiu(Upiu::query_req(0, qf::WRITE, op_, idn, 0, 0))?;  <- 1: 0->1@621:48
+drv.rs: Ok(r.resp.map_or(0xee, |x| x.q_resp()))  <- 4: 0xee->239@622:25, 0xee->237@622:25, 0xee->239@632:25, 0xee->237@632:25
+drv.rs: let r = self.query_upiu(Upiu::query_req(0, qf::READ, qop::READ_ATTR, idn, 0, 0))  <- 1: 0->1@625:48
+drv.rs: Ok(r.resp.map_or((0xee, 0), |x| (x.q_resp(), x.q_value())))  <- 3: 0xee->239@626:26, 0xee->237@626:26, 0->1@626:32
+drv.rs: let mut u = Upiu::query_req(0, qf::WRITE, qop::WRITE_ATTR, idn, 0, 0);  <- 1: 0->1@629:36
+drv.rs: let mut u = Upiu::query_req(0, qf::READ, qop::READ_DESC, idn, idx, 0);  <- 1: 0->1@635:36
+drv.rs: Ok(r.resp.map_or((0xee, vec![]), |x| (x.q_resp(), x.data.clone())))  <- 2: 0xee->239@638:26, 0xee->237@638:26
+drv.rs: self.st.commands += 1;  <- 6: 1->2@643:28, 1->0@643:28, 1->2@699:28, 1->0@699:28
+drv.rs: None => (data_in_len > 0, false, data_in_len),  <- 1: 0->1@648:35
+drv.rs: u.dsl = 4;  <- 2: 4->5@657:24, 4->3@657:24
+drv.rs: u.ehs_len = (e.len() / 32) as u8;  <- 1: 32->31@667:35
+drv.rs: self.build(slot, &u, 2, len, true);  <- 1: 2->1@673:33
+drv.rs: self.build(s2, &u, 2, len, true);  <- 1: 2->1@674:31
+drv.rs: let dd = if w { 1 } else if r { 2 } else { 0 };  <- 2: 1->2@681:24, 2->1@681:40
+drv.rs: self.st.writes += 1;  <- 4: 1->2@685:30, 1->0@685:30, 1->2@700:26, 1->0@700:26
+drv.rs: self.st.reads += 1;  <- 4: 1->2@687:29, 1->0@687:29, 1->2@715:29, 1->0@715:29
+drv.rs: let data = if r && o == ocs::SUCCESS { self.gather(slot, len as usize) } else {   <- 1: &&->||@690:24
+drv.rs: self.build(slot, &u, 1, data.len() as u32, true);  <- 2: 1->2@704:29, 1->0@704:29
+drv.rs: self.build(slot, &u, 2, u32::from(n) * BLOCK, !self.regular);  <- 1: 2->1@719:33
+drv.rs: let mask = slots.iter().fold(0u32, |m, s| m | 1 << s);  <- 1: 0->1@722:37
+drv.rs: let data = if o == ocs::SUCCESS { self.gather(s, u32::from(n) as usize * BLOCK a  <- 1: ==->!=@727:28
+drv.rs: (0..NUTRS).find(|s| db >> s & 1 == 0 && !used.contains(s))  <- 3: 0->1@735:9, 1->2@735:38, 1->0@735:38
+drv.rs: self.scsi(lun, &scsi::write10(lba, (data.len() as u32 / BLOCK) as u16), Some(dat  <- 1: 0->1@742:92
+drv.rs: self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_OUT, data.le  <- 1: 0->1@747:114
+drv.rs: matches!(typ, crate::rpmb::req::KEY | crate::rpmb:  <- 1: invert guard@766
+drv.rs: let n = m.data.len().min(256);  <- 2: 256->257@787:33, 256->255@787:33
+drv.rs: f[rpmb::OFF_MAC..rpmb::OFF_MAC + 32].copy_from_slice(&m.mac);  <- 2: 32->33@790:45, 32->31@790:45
+drv.rs: mc[5] ^= 0x10;  <- 2: 0x10->17@794:25, 0x10->15@794:25
+drv.rs: let want = if m.typ == req::READ { usize::from(m.count.max(1)) } else { 1 };  <- 4: 1->2@798:67, 1->0@798:67, 1->2@798:80, ==->!=@798:28
+drv.rs: q.mac[5] ^= 0x10;  <- 2: 0x10->17@822:28, 0x10->15@822:28
+drv.rs: let blocks = if q.typ == req::READ { usize::from(q.count.max(1)) } else { 1 };  <- 4: 1->2@826:69, 1->0@826:69, 1->2@826:82, 1->0@826:82
+drv.rs: self.scsi(crate::dev::WLUN_RPMB, &scsi::security(scsi::op::SECURITY_OUT, n as u3  <- 1: 0->1@835:103
+drv.rs: self.w(MCQCFG, mac << 8 | arb);  <- 2: 8->9@858:30, 8->7@858:30
+drv.rs: for y in 0..2u32 {  <- 3: 2->3@859:20, 2->3@895:20, 2->3@898:20
+drv.rs: self.w(b + q::SQUBA, (sq >> 32) as u32);  <- 2: 32->33@865:40, 32->31@865:40
+drv.rs: self.w(b + q::CQUBA, (cq >> 32) as u32);  <- 2: 32->33@867:40, 32->31@867:40
+drv.rs: d.w(QCFG + 0x40 * y + q::SQATTR, 1 << 31 | pl[y as usize] << 28 | (cqid[y as usi  <- 2: 28->29@879:77, 28->27@879:77
+drv.rs: self.w(QCFG + 0x40 * y + q::SQATTR, 0);  <- 1: 0->1@896:48
+drv.rs: self.w(QCFG + 0x40 * y + q::CQATTR, 0);  <- 1: 0->1@899:48
+drv.rs: want_reg(self.r(reg::CONFIG) & 1 == 0, "Config.QT did not clear")  <- 2: 1->2@902:39, 1->0@902:39
+drv.rs: let slot = self.mq_slot % 8;  <- 2: 8->9@907:34, 8->7@907:34
+drv.rs: let utrd = self.e.mr(UTRL + 32 * u64::from(slot), 32);  <- 1: 32->33@913:58
+drv.rs: } else if self.e.now() - t0 > 2_000_000_000 {  <- 3: 2_000_000_000->2000000001@942:42, 2_000_000_000->1999999999@942:42, >->>=@942:39
+drv.rs: let data = if data_len > 0 { self.gather(slot, data_len) } else { Vec::new() };  <- 2: 0->1@959:33, >->>=@959:30
+drv.rs: self.scsi(lun, &scsi::inquiry(36), None, 36)  <- 2: 36->37@967:38, 36->37@967:49
+drv.rs: let slot = (0..8u32).find(|s| db >> s & 1 == 0).ok_or("no free TM slot")?;  <- 5: 0->1@974:20, 8->9@974:23, 8->7@974:23, 1->2@974:48
+drv.rs: self.st.tms == 1  <- 2: invert arm@976, invert arm@977
+drv.rs: let u = Upiu::tm_req(0x40 + slot as u8, lun, func, p1, u32::from(tag), 0);  <- 2: 0x40->65@980:29, 0x40->63@980:29
+drv.rs: let b = UTMRL + 80 * u64::from(slot);  <- 2: 80->81@981:24, 80->79@981:24
+drv.rs: self.e.mw32(b + 8, u32::from(ocs::INVALID));  <- 2: 8->9@984:24, 8->7@984:24
+drv.rs: if self.e.now() - t0 > 1_000_000_000 {  <- 3: 1_000_000_000->1000000001@992:35, 1_000_000_000->999999999@992:35, >->>=@992:32
+drv.rs: if is & isb::UTMRCS != 0 {  <- 1: 0->1@998:31
+drv.rs: let o = (self.e.mr32(b + 8) & 0xff) as u8;  <- 4: 8->9@1001:33, 8->7@1001:33, 0xff->256@1001:38, 0xff->254@1001:38
+drv.rs: let resp = Upiu::parse(&self.e.mr(b + 48, 32));  <- 1: 32->33@1002:50
+drv.rs: self.scsi(lun, &scsi::start_stop(pc, start, false), None, 0)  <- 1: 0->1@1007:66
+drv.rs: while self.e.now() - t0 < limit {  <- 1: <-><=@1013:31
+hchk.rs: prev_is: 0,  <- 1: 0->1@94:21
+hchk.rs: ia_thr: 0,  <- 1: 0->1@103:20
+hchk.rs: ia_val: 0,  <- 1: 0->1@104:20
+hchk.rs: ia_counter: 0,  <- 1: 0->1@105:24
+hchk.rs: batch_pos: 0,  <- 1: 0->1@108:23
+hchk.rs: ah_last: 0,  <- 1: 0->1@110:21
+hchk.rs: ah_seen: 0,  <- 1: 0->1@112:21
+hchk.rs: ah_seen_x: 0,  <- 1: 0->1@116:23
+hchk.rs: let ucd = u64::from(mem.r32(b + 20)) << 32 | u64::from(dw4 & !0x7f);  <- 2: 32->31@132:48, 0x7f->126@132:70
+hchk.rs: fl(&mut self.rep, Rule::UtrdOcsInit, format!("OCS {:02x} at doorbell", mem.r32(b  <- 4: 8->9@149:95, 8->7@149:95, 0xff->256@149:100, 0xff->254@149:100
+hchk.rs: let hdr = mem.vec(ucd, 32);  <- 1: 32->33@154:31
+hchk.rs: Some(u) => (u.code(), u.tag, 32 + u.ehs_len as usize * 32 + crate::upiu::pad4(u.  <- 4: 32->33@156:41, 32->31@156:41, 32->33@156:67, 32->31@156:67
+hchk.rs: None => (0, 0, 32),  <- 4: 0->1@157:21, 0->1@157:24, 32->33@157:27, 32->31@157:27
+hchk.rs: if ruo % 2 != 0 || prdto % 2 != 0 || (ruo as usize) * 4 < usz || (prdtl > 0 && (  <- 4: 4->5@159:62, 4->3@159:62, <-><=@159:63, >->>=@159:79
+hchk.rs: fl(&mut self.rep, Rule::PrdtEntry, format!("PRDT entry {i}: DBA {lo:08x} DBC {:0  <- 2: 12->13@168:114, 12->11@168:114
+hchk.rs: prdt.push((u64::from(mem.r32(e + 4)) << 32 | u64::from(lo & !3), dbc + 1));  <- 5: 4->5@170:45, 32->33@170:52, 32->31@170:52, 3->4@170:73
+hchk.rs: Slot { tag, code, interrupt: dw0 >> 24 & 1 != 0, valid, prdt, ucd, ruo, data_in:  <- 1: 0->1@172:108
+hchk.rs: if write && hci.ah8_in && (matches!(off, reg::UTRLDBR | reg::UTMRLDBR) && v != 0  <- 6: 0->1@183:115, 4->5@183:174, 4->3@183:174, ==->!=@183:96
+hchk.rs: if off == reg::HCE && v & 1 == 1 {  <- 3: 1->0@188:43, ==->!=@188:40, &&->||@188:31
+hchk.rs: off == reg::HCE && v & 1 == 1  <- 1: invert guard@188
+hchk.rs: self.uic_cmd = Some((v & 0xff) as u8);  <- 2: 0xff->256@208:41, 0xff->254@208:41
+hchk.rs: if v >> 10 & 7 > 5 || v >> 13 != 0 {  <- 1: 7->6@214:29
+hchk.rs: self.counts.batches += u64::from(new.count_ones() > 1);  <- 3: 1->2@230:68, 1->0@230:68, >->>=@230:65
+hchk.rs: self.prev_tm |= v & 0xff;  <- 2: 0xff->256@247:36, 0xff->254@247:36
+hchk.rs: for s in 0..8 {  <- 2: 8->9@248:28, 8->7@248:28
+hchk.rs: if v >> s & 1 != 0 && hci.utmrldbr >> s & 1 == 0 {  <- 3: 1->2@249:62, 1->0@249:62, &&->||@249:39
+hchk.rs: let u = Upiu::parse(&mem.vec(b + 16, 32));  <- 1: 32->33@251:61
+hchk.rs: self.tm_slots.insert(s, u.map_or(0, |u| u.tag));  <- 1: 0->1@252:57
+hchk.rs: if v >> s & 1 == 0 && hci.utrldbr >> s & 1 != 0 {  <- 1: 1->0@258:32
+hchk.rs: self.ia_en = v >> 31 != 0;  <- 1: 31->30@267:34
+hchk.rs: if v & (1 << 16) != 0 {  <- 1: 0->1@272:36
+hchk.rs: if matches!(u.code(), tc::COMMAND | tc::NOP_OUT | tc::QUERY_REQ) && self.batch.l  <- 4: 1->2@304:95, 1->0@304:95, >->>=@304:92, &&->||@304:73
+hchk.rs: if p >= base && p < base + l {  <- 1: <-><=@323:41
+hchk.rs: exp[k as usize] = mem.vec(a + u64::from(p - base), 1)[0];  <- 1: 1->2@324:79
+hchk.rs: if idle && !hci.ah8_in && !self.ah_late && t > self.ah_last + d + lim("ah8_late"  <- 1: >->>=@363:56
+hchk.rs: } else if t > w + lim("ah8_wake", AH8_WAKE_PS as i64) as Ps {  <- 1: >->>=@379:23
+hchk.rs: } else if (t - w) as i64 > lim("hce_max", HCE_MAX_PS) {  <- 1: >->>=@397:36
+hchk.rs: if is_now & isb::UCCS == 0 || (op == uic::DME_LINKSTARTUP && hci.hcs & hcsb::DP   <- 5: 0xff->256@409:117, 0xff->254@409:117, 0->1@409:125, ==->!=@409:46
+hchk.rs: for s in 0..32u32 {  <- 1: 32->31@418:20
+hchk.rs: let ocs_v = (mem.r32(b + 8) & 0xff) as u8;  <- 1: 0xff->254@433:42
+hchk.rs: if !sl.data_in.is_empty() && sl.valid {  <- 1: &&->||@443:38
+hchk.rs: if p >= base && p < base + l && mem.vec(a + u64::from(p - base), 1)[0] != *byte   <- 1: 1->2@450:93
+hchk.rs: self.counts.interrupt_cmds += 1;  <- 2: 1->2@467:46, 1->0@467:46
+hchk.rs: if self.ia_thr != 0 && self.ia_counter < self.ia_thr {  <- 3: 0->1@472:34, <-><=@472:54, &&->||@472:36
+hchk.rs: self.counts.ia_count_checks += 1;  <- 2: 1->2@475:55, 1->0@475:55
+hchk.rs: } else if self.ia_thr == 0 {  <- 2: 0->1@478:41, ==->!=@478:38
+hchk.rs: self.ia_thr == 0  <- 1: invert guard@478
+hchk.rs: let timer_due = self.timer_at.is_some_and(|x| x == t as i64);  <- 1: ==->!=@488:56
+hchk.rs: self.counts.ia_timer_checks += 1;  <- 2: 1->2@492:51, 1->0@492:51
+hchk.rs: } else if expect_rise.is_none() && (t as i64) < e {  <- 2: <-><=@494:61, &&->||@494:48
+hchk.rs: if (t as i64) > e && !timer_due {  <- 1: >->>=@511:25
+hchk.rs: if is_now & isb::UTRCS == 0 {  <- 2: 0->1@512:42, ==->!=@512:39
+hchk.rs: is_now & isb::UTRCS == 0  <- 1: invert guard@512
+hchk.rs: for s in 0..8u32 {  <- 2: 8->9@520:20, 8->7@520:20
+hchk.rs: let tag = self.tm_slots.remove(&s).unwrap_or(0);  <- 1: 0->1@526:57
+hchk.rs: let o = mem.r32(b + 8) & 0xff;  <- 4: 8->9@527:32, 8->7@527:32, 0xff->256@527:37, 0xff->254@527:37
+hchk.rs: let ok = o == 0 && self.last_tm_resp.get(&tag).is_none_or(|r| stored == r[..32.m  <- 2: 32->33@529:88, 0->1@529:134
+hchk_mcq.rs: if off == reg::CONFIG && (hci.utrldbr != 0 || hci.mcq.active != 0 || hci.mcq.sq.  <- 3: !=->==@44:116, ||->&&@44:74, &&->||@44:108
+hchk_mcq.rs: if off == reg::UTRLDBR && hci.mcq.qt && v != 0 {  <- 2: 0->1@47:53, !=->==@47:50
+hchk_mcq.rs: self.mq.mac = v >> 8 & 0x1ff;  <- 1: 8->7@51:31
+hchk_mcq.rs: if (mcq::QCFG..mcq::QCFG + 0x40 * MAXQ as u32).contains(&off) {  <- 2: 0x40->65@54:35, 0x40->63@54:35
+hchk_mcq.rs: let (y, o) = (((off - mcq::QCFG) / 0x40) as usize, (off - mcq::QCFG) % 0x40);  <- 1: 0x40->63@55:47
+hchk_mcq.rs: let (en, size, cqid) = (v >> 31 != 0, v & 0xffff, (v >> 16 & 0xff) as usize);  <- 5: 31->30@58:49, 0xffff->65534@58:62, 16->17@58:76, 0xff->256@58:81
+hchk_mcq.rs: self.mq.pl[y] = v >> 28 & 7;  <- 3: 28->29@59:41, 28->27@59:41, 7->6@59:46
+hchk_mcq.rs: if en && (size < 15 || !hci.mcq.cq.get(cqid).is_some_and(|c| c.en)) {  <- 3: 15->16@60:37, 15->14@60:37, <-><=@60:34
+hchk_mcq.rs: if en && !hci.mcq.sq[y].en {  <- 1: &&->||@63:26
+hchk_mcq.rs: en && !hci.mcq.sq[y].en  <- 1: invert guard@63
+hchk_mcq.rs: let (en, size) = (v >> 31 != 0, v & 0xffff);  <- 2: 31->30@70:43, 0xffff->65534@70:56
+hchk_mcq.rs: if en && size < 15 {  <- 3: 15->16@71:36, 15->14@71:36, <-><=@71:33
+hchk_mcq.rs: if en && !hci.mcq.cq[y].en {  <- 1: &&->||@74:26
+hchk_mcq.rs: en && !hci.mcq.cq[y].en  <- 1: invert guard@74
+hchk_mcq.rs: mcq::q::SQLBA | mcq::q::CQLBA if v & 0x3ff != 0 => self.rep.flag(t, Rule::McqEna  <- 2: 0x3ff->1024@78:53, 0x3ff->1022@78:53
+hchk_mcq.rs: let raw = v & 0x3ffff;  <- 1: 0x3ffff->262142@88:26
+hchk_mcq.rs: let tail = raw & !(ENTRY - 1);  <- 1: 1->2@89:39
+hchk_mcq.rs: if raw % ENTRY != 0 || tail >= sz || !s.en || added > free {  <- 2: >=->>@93:40, ||->&&@93:46
+hchk_mcq.rs: let mut guard = 0;  <- 1: 0->1@98:28
+hchk_mcq.rs: while p != tail && tail % ENTRY == 0 && tail < sz && guard < 64 {  <- 4: 64->65@99:73, 64->63@99:73, <-><=@99:56, <-><=@99:70
+hchk_mcq.rs: let ucd = u64::from(w[5]) << 32 | u64::from(w[4] & !0x7f);  <- 3: 32->33@101:45, 32->31@101:45, 0x7f->126@101:68
+hchk_mcq.rs: let tag = Upiu::parse(&mem.vec(ucd, 32)).map_or(0, |u| u.tag);  <- 2: 32->33@102:52, 0->1@102:64
+hchk_mcq.rs: guard += 1;  <- 2: 1->2@105:25, 1->0@105:25
+hchk_mcq.rs: let cand: Vec<usize> = (0..MAXQ).filter(|&k| self.mq.sq[k].first().is_some_and(|  <- 1: <-><=@122:95
+hchk_mcq.rs: self.rep.flag(t, Rule::McqArb, format!("command of SQ {y} sent, arbitration {} w  <- 3: 1->2@129:148, 1->0@129:148, ==->!=@129:145
+hchk_mcq.rs: self.mq.inflight.insert(u.tag, (y, e.words, u.ext_iid() << 4 | u.iid(), u.lun));  <- 2: 4->5@135:67, 4->3@135:67
+hchk_mcq.rs: if out > lim("mcq_mac", i64::from(self.mq.mac + 1)) as u32 {  <- 1: 1->2@137:56
+hchk_mcq.rs: let hp = hci.mcq_read(mcq::sqdao(y)).unwrap_or(0);  <- 1: 0->1@150:59
+hchk_mcq.rs: if hp != (self.mq.hp[y] + ENTRY) % sz && !self.mq.sq[y].is_empty() || hp >= sz {  <- 1: >=->>@153:89
+hchk_mcq.rs: let e: [u32; 8] = std::array::from_fn(|k| mem.r32(c.base + u64::from(old) + 4 *   <- 2: 8->9@171:29, 8->7@171:29
+hchk_mcq.rs: let ok = e[0] == ((w[4] & !0x7f) | sq as u32) && e[1] == w[5] && e[2] == w[6] &&  <- 11: 0x7f->126@175:51, 0xffff->65536@175:128, 0xffff->65534@175:128, 16->17@175:151
+hchk_mcq.rs: None if e[4] & 0xff == u32::from(ocs::ABORTED) => {}  <- 1: 0xff->254@180:35
+hci.rs: let cap = (NUTMRS - 1) << 16 | (NUTRS - 1) | 1 << 24 | 1 << 23 | 1 << 30; // MCQ  <- 10: 1->2@326:28, 1->0@326:28, 16->17@326:34, 16->15@326:34
+hci.rs: nortt: 4,  <- 2: 4->5@331:19, 4->3@331:19
+hci.rs: cap: cap | (4 << 8),  <- 4: 4->5@333:24, 4->3@333:24, 8->9@333:29, 8->7@333:29
+hci.rs: hcs: 0,  <- 1: 0->1@335:17
+hci.rs: ie: 0,  <- 1: 0->1@337:16
+hci.rs: utriacr: 0,  <- 1: 0->1@338:21
+hci.rs: ia_counter: 0,  <- 1: 0->1@339:24
+hci.rs: ia_thr: 0,  <- 1: 0->1@340:20
+hci.rs: ia_val: 0,  <- 1: 0->1@341:20
+hci.rs: utrlba: 0,  <- 1: 0->1@343:20
+hci.rs: utmrlba: 0,  <- 1: 0->1@344:21
+hci.rs: utrlcnr: 0,  <- 1: 0->1@346:21
+hci.rs: uiccmd: 0,  <- 1: 0->1@350:20
+hci.rs: dispatched: 0,  <- 1: 0->1@353:24
+hci.rs: tm_dispatched: 0,  <- 1: 0->1@354:27
+hci.rs: seq: 0,  <- 1: 0->1@357:17
+hci.rs: ahit: 0,  <- 1: 0->1@362:18
+hci.rs: mcq_seq: 0,  <- 1: 0->1@368:21
+hci.rs: utpec: 0,  <- 1: 0->1@370:19
+hci.rs: last_complete_at: 0,  <- 1: 0->1@374:30
+hci.rs: self.mcq_seq += 1;  <- 2: 1->2@388:24, 1->0@388:24
+hci.rs: self.dispatch_at(t, 0x100 + self.mcq_seq, b, Some((y, b)), mem);  <- 2: 0x100->257@389:28, 0x100->255@389:28
+hci.rs: self.mcq.active = self.mcq.active.saturating_sub(1);  <- 1: 1->2@395:57
+hci.rs: (mem.r32(eb + 16) & !0x7f) | sq as u32,  <- 1: 0x7f->126@398:33
+hci.rs: mem.r32(eb + 20),  <- 1: 20->19@399:25
+hci.rs: u32::from(a.iid) << 16 | u32::from(a.lun) << 8 | u32::from(tag),  <- 2: 16->17@403:32, 16->15@403:32
+hci.rs: 0,  <- 2: 0->1@404:12, 0->1@405:12
+hci.rs: if self.mcq.sq.iter().any(|s| s.en && !s.stop && s.hp != s.tp) {  <- 3: !=->==@410:62, &&->||@410:43, &&->||@410:54
+hci.rs: self.seq += 1;  <- 2: 1->2@416:20, 1->0@416:20
+hci.rs: reg::EXT_CAP => 0,  <- 1: 0->1@437:28
+hci.rs: reg::HCPID => 0x5546_0001,  <- 2: 0x5546_0001->1430650882@438:26, 0x5546_0001->1430650880@438:26
+hci.rs: reg::HCMID => 0x0000_0c4c,  <- 2: 0x0000_0c4c->3149@439:26, 0x0000_0c4c->3147@439:26
+hci.rs: reg::HCS => self.hcs | (self.utpec << 12),  <- 2: 12->13@443:50, 12->11@443:50
+hci.rs: reg::UECPA..=reg::UECDME => self.uec[((off - reg::UECPA) / 4) as usize],  <- 2: 4->5@445:71, 4->3@445:71
+hci.rs: reg::UTRIACR => self.utriacr | (u32::from(self.ia_counter > 0) << 20),  <- 4: 0->1@446:72, 20->21@446:78, 20->19@446:78, >->>=@446:69
+hci.rs: reg::UTRLBAU => (self.utrlba >> 32) as u32,  <- 2: 32->33@448:44, 32->31@448:44
+hci.rs: reg::UTMRLBAU => (self.utmrlba >> 32) as u32,  <- 2: 32->33@453:46, 32->31@453:46
+hci.rs: _ => self.mcq_read(off).unwrap_or(0),  <- 1: 0->1@461:46
+hci.rs: let tail = (0..MAXQ).any(|y| off == mcq::sqdao(y) + 4);  <- 3: 0->1@467:20, 4->5@467:60, 4->3@467:60
+hci.rs: let extra = if wake { self.ah8_wake(t) } else { 0 };  <- 1: 0->1@469:56
+hci.rs: self.utriacr = (v & 0x8000_0000) | (self.ia_thr << 8) | self.ia_val;  <- 1: 0x8000_0000->2147483649@488:36
+hci.rs: if v & (1 << 16) != 0 {  <- 1: 0->1@489:36
+hci.rs: self.ia_counter = 0;  <- 1: 0->1@664:26
+hci.rs: reg::UTRLBA if ready => self.utrlba = (self.utrlba & !0xffff_ffff) | u64::from(v  <- 2: 0xffff_ffff->4294967296@495:66, 0xffff_ffff->4294967294@495:66
+hci.rs: reg::UTRLBAU if ready => self.utrlba = (self.utrlba & 0xffff_ffff) | u64::from(v  <- 3: 0xffff_ffff->4294967294@496:66, 32->33@496:97, 32->31@496:97
+hci.rs: reg::UTMRLBA if ready => self.utmrlba = (self.utmrlba & !0xffff_ffff) | u64::fro  <- 2: 0xffff_ffff->4294967296@497:69, 0xffff_ffff->4294967294@497:69
+hci.rs: reg::UTMRLBAU if ready => self.utmrlba = (self.utmrlba & 0xffff_ffff) | u64::fro  <- 3: 0xffff_ffff->4294967294@498:69, 32->33@498:100, 32->31@498:100
+hci.rs: if run && !self.utrlrsr {  <- 1: &&->||@501:23
+hci.rs: run && !self.utrlrsr  <- 1: invert guard@501
+hci.rs: self.utrlcnr = 0;  <- 2: 0->1@502:35, 0->1@671:23
+hci.rs: if !run && self.utrlrsr {  <- 1: &&->||@504:24
+hci.rs: !run && self.utrlrsr  <- 1: invert guard@504
+hci.rs: self.utrlrsr = run && self.hcs & hcsb::UTRLRDY != 0;  <- 1: 0->1@508:66
+hci.rs: reg::UTMRLRSR if ready => self.utmrlrsr = v & 1 != 0 && self.hcs & hcsb::UTMRLRD  <- 2: 0->1@510:97, &&->||@510:65
+hci.rs: reg::UTMRLDBR if ready && self.utmrlrsr => {  <- 1: &&->||@528:35
+hci.rs: self.ev(t + extra + self.lat.fetch * u64::from(s + 1), Ev::DispatchTm(s));  <- 2: 1->2@533:75, 1->0@533:75
+hci.rs: if v >> s & 1 == 0 && self.utrldbr >> s & 1 != 0 {  <- 2: 1->0@540:32, &&->||@540:39
+hci.rs: self.dispatched &= !(1 << s);  <- 2: 1->2@542:45, 1->0@542:45
+hci.rs: self.active.retain(|a| a.tm || a.slot != s);  <- 1: ||->&&@543:52
+hci.rs: self.events.retain(|e| !matches!(e.2, Ev::Dispatch(x) if x == s));  <- 1: ==->!=@544:83
+hci.rs: if v >> s & 1 == 0 && self.utmrldbr >> s & 1 != 0 {  <- 9: 1->2@550:32, 1->0@550:32, 0->1@550:37, 1->2@550:63
+hci.rs: v >> s & 1 == 0 && self.utmrldbr >> s & 1 != 0  <- 1: invert guard@550
+hci.rs: self.utmrldbr &= !(1 << s);  <- 2: 1->2@551:43, 1->0@551:43
+hci.rs: self.tm_dispatched &= !(1 << s);  <- 2: 1->2@552:48, 1->0@552:48
+hci.rs: self.active.retain(|a| !a.tm || a.slot != s);  <- 2: !=->==@553:63, ||->&&@553:53
+hci.rs: reg::UICCMD if ready && self.hcs & hcsb::UCRDY != 0 => {  <- 2: 0->1@558:62, &&->||@558:33
+hci.rs: self.uiccmd = v & 0xff;  <- 1: 0xff->254@559:34
+hci.rs: let d = match (v & 0xff) as u8 {  <- 2: 0xff->256@561:35, 0xff->254@561:35
+hci.rs: if self.ah8_in || self.hibernated || !self.link_up || !self.ah8_idle() || self.f  <- 3: ||->&&@591:23, ||->&&@591:42, ||->&&@591:59
+hci.rs: return 1 << 60;  <- 4: 1->2@603:19, 1->0@603:19, 60->61@603:24, 60->59@603:24
+hci.rs: while let Some(i) = self.events.iter().enumerate().filter(|(_, e)| e.0 <= t).min  <- 1: <=-><@621:79
+hci.rs: if self.ah8_idle() && self.ah8_timer().is_some() {  <- 1: &&->||@645:39
+hci.rs: self.stats.ia_timer_fires += 1;  <- 2: 1->2@652:49, 1->0@652:49
+hci.rs: self.hcs = 0;  <- 1: 0->1@660:19
+hci.rs: self.ie = 0;  <- 1: 0->1@662:18
+hci.rs: self.utriacr = 0;  <- 1: 0->1@663:23
+hci.rs: self.ia_thr = 0;  <- 1: 0->1@665:22
+hci.rs: self.ia_val = 0;  <- 1: 0->1@666:22
+hci.rs: self.utrlba = 0;  <- 1: 0->1@668:22
+hci.rs: self.utmrlba = 0;  <- 1: 0->1@669:23
+hci.rs: self.uiccmd = 0;  <- 1: 0->1@675:22
+hci.rs: self.dispatched = 0;  <- 1: 0->1@678:26
+hci.rs: self.tm_dispatched = 0;  <- 1: 0->1@679:29
+hci.rs: self.utpec = 0;  <- 1: 0->1@681:21
+hci.rs: let op = (self.uiccmd & 0xff) as u8;  <- 1: 0xff->254@690:32
+hci.rs: let id = a1 >> 16;  <- 2: 16->17@695:31, 16->15@695:31
+hci.rs: None if id == 0x1500 => self.ucmdarg[2] = 1,  <- 5: 0x1500->5377@698:34, 0x1500->5375@698:34, 1->2@698:62, 1->0@698:62
+hci.rs: id == 0x1500  <- 1: invert arm@698
+hci.rs: None => code = 1,  <- 2: 1->2@699:35, 1->0@699:35
+hci.rs: self.mib.insert(a1 >> 16, self.ucmdarg[2]);  <- 2: 16->17@703:38, 16->15@703:38
+hci.rs: _ => code = 1,  <- 2: 1->2@717:24, 1->0@717:24
+hci.rs: self.ucmdarg[1] = (self.ucmdarg[1] & !0xff) | code;  <- 2: 0xff->256@720:46, 0xff->254@720:46
+hci.rs: let lo = mem.r32(b) as u64 & !3;  <- 2: 3->4@733:42, 3->2@733:42
+hci.rs: let hi = mem.r32(b + 4) as u64;  <- 1: 4->5@734:33
+hci.rs: v.push((hi << 32 | lo, dbc + 1));  <- 2: 32->33@736:26, 32->31@736:26
+hci.rs: let dw2 = mem.r32(b + 8) & !0xff | u32::from(ocs_v);  <- 4: 8->9@753:34, 8->7@753:34, 8->9@764:34, 8->7@764:34
+hci.rs: self.tm_dispatched &= !(1 << a.slot);  <- 2: 1->2@756:36, 1->0@756:36
+hci.rs: self.dispatched &= !(1 << a.slot);  <- 2: 1->2@767:33, 1->0@767:33
+hci.rs: interrupt_cmd  <- 1: invert guard@775
+hci.rs: self.stats.interrupt_cmds += 1;  <- 2: 1->2@776:45, 1->0@776:45
+hci.rs: } else if regular && self.utriacr >> 31 != 0 {  <- 1: 31->30@781:49
+hci.rs: if self.ia_counter < self.ia_thr {  <- 1: <-><=@783:38
+hci.rs: self.ia_counter += 1;  <- 2: 1->2@792:39, 1->0@792:39
+hci.rs: self.stats.ia_count_fires += 1;  <- 2: 1->2@788:53, 1->0@788:53
+hci.rs: self.dispatched |= 1 << s;  <- 2: 1->2@809:27, 1->0@809:27
+hci.rs: let ucd = u64::from(mem.r32(b + 20)) << 32 | u64::from(mem.r32(b + 16) & !0x7f);  <- 4: 20->19@819:40, 32->33@819:48, 32->31@819:48, 0x7f->126@819:82
+hci.rs: let rul = mem.r32(b + 24) & 0xffff;  <- 3: 24->25@821:30, 24->23@821:30, 0xffff->65534@821:36
+hci.rs: let prdtl = mem.r32(b + 28) & 0xffff;  <- 1: 28->27@823:32
+hci.rs: let mut a = Active { slot: s, tm: false, tag: 0, lun: 0, code: 0, prdt: Vec::new  <- 6: 0->1@824:54, 0->1@824:62, 0->1@824:71, 0->1@824:98
+hci.rs: if (dd == 0) != (prdtl == 0) || dd == 3 {  <- 2: 3->4@834:46, ||->&&@834:37
+hci.rs: a.iid = u.ext_iid() << 4 | u.iid();  <- 2: 4->5@845:31, 4->3@845:31
+hci.rs: a.edtl = if u.code() == tc::COMMAND { u.edtl() } else { 0 };  <- 1: 0->1@847:64
+hci.rs: self.tm_dispatched |= 1 << s;  <- 2: 1->2@857:30, 1->0@857:30
+hci.rs: self.active.push(Active { slot: s, tm: true, tag: u.tag, lun: u.lun, code: u.cod  <- 5: 0->1@861:117, 0->1@861:133, 0->1@861:141, 0->1@861:154
+hci.rs: while done < n && off + done >= base && off + done < end {  <- 4: <-><=@872:22, <-><=@872:62, &&->||@872:27, &&->||@872:49
+hci.rs: let pos = self.active.iter().position(|a| a.tm == is_tm && a.tag == u.tag && (a.  <- 5: ==->!=@890:103, ==->!=@890:129, ==->!=@890:177, ||->&&@890:91
+hci.rs: self.utpec = 2;  <- 2: 2->3@892:25, 2->1@892:25
+hci.rs: let b = mem.vec(addr, 1)[0];  <- 1: 1->2@904:46
+hci.rs: mem.write(addr, &[b ^ 1]);  <- 1: 1->2@905:46
+hci.rs: let d = if self.mismatch_next && d.len() > 4 {  <- 3: 4->5@915:63, 4->3@915:63, >->>=@915:60
+hci.rs: d[..d.len() - 4].to_vec()  <- 2: 4->5@918:38, 4->3@918:38
+hci.rs: d[0] ^= 1;  <- 1: 1->2@924:32
+hci.rs: o.tsf[4..8].copy_from_slice(&(cnt + 4).to_be_bytes());  <- 2: 4->5@928:60, 4->3@928:60
+hci.rs: o.b4 = u.b4 & 0xf0;  <- 2: 0xf0->241@930:34, 0xf0->239@930:34
+hci.rs: o.b7 = u.b5 & 0xf0;  <- 2: 0xf0->241@931:34, 0xf0->239@931:34
+hci.rs: mem.write(a.ucd + 48, &bytes[..bytes.len().min(32)]);  <- 2: 32->33@945:71, 32->31@945:71
+hci.rs: if u64::from(bytes.len() as u32) > u64::from(a.rul) * 4 && a.rul != 0 {  <- 5: 4->5@948:74, 4->3@948:74, 0->1@948:88, >->>=@948:52
+hci.rs: let n = bytes.len().min(a.rul as usize * 4);  <- 2: 4->5@951:61, 4->3@951:61
+hci.rs: stored[1] ^= 1;  <- 1: 1->2@954:37
+hci.rs: self.utpec = 1;  <- 2: 1->2@962:29, 1->0@962:29
+hci.rs: if self.active.iter().any(|a| !a.tm && a.tag == tag) {  <- 2: ==->!=@973:57, &&->||@973:48
+mcq.rs: 0x2000 + 0x80 * y as u32 + 0x40  <- 2: 0x40->65@23:31, 0x40->63@23:31
+mcq.rs: 0x3000 + 0x80 * y as u32 + 0x40  <- 2: 0x40->65@29:31, 0x40->63@29:31
+mcq.rs: pub const SQATTR: u32 = 0x00;  <- 1: 0x00->1@39:28
+mcq.rs: pub const SQLBA: u32 = 0x04;  <- 2: 0x04->5@40:27, 0x04->3@40:27
+mcq.rs: pub const SQUBA: u32 = 0x08;  <- 2: 0x08->9@41:27, 0x08->7@41:27
+mcq.rs: pub const SQDAO: u32 = 0x0c;  <- 2: 0x0c->13@42:27, 0x0c->11@42:27
+mcq.rs: pub const SQISAO: u32 = 0x10;  <- 2: 0x10->17@43:28, 0x10->15@43:28
+mcq.rs: pub const CQATTR: u32 = 0x20;  <- 2: 0x20->33@44:28, 0x20->31@44:28
+mcq.rs: pub const CQLBA: u32 = 0x24;  <- 2: 0x24->37@45:27, 0x24->35@45:27
+mcq.rs: pub const CQUBA: u32 = 0x28;  <- 2: 0x28->41@46:27, 0x28->39@46:27
+mcq.rs: pub const CQDAO: u32 = 0x2c;  <- 2: 0x2c->45@47:27, 0x2c->43@47:27
+mcq.rs: pub const CQISAO: u32 = 0x30;  <- 2: 0x30->49@48:28, 0x30->47@48:28
+mcq.rs: (s.tp + ENTRY) % bytes(s.size) == s.hp  <- 1: ==->!=@106:39
+mcq.rs: !self.mcq.qt || (self.mcq.active == 0 && self.mcq.wait.is_empty() && self.mcq.sq  <- 7: 0->1@113:44, ==->!=@113:41, ==->!=@113:118, ||->&&@113:21
+mcq.rs: if (QCFG..QCFG + 0x40 * 32).contains(&off) {  <- 8: 0x40->65@121:25, 0x40->63@121:25, 32->33@121:32, 32->31@121:32
+mcq.rs: let (y, o) = (((off - QCFG) / 0x40) as usize, (off - QCFG) % 0x40);  <- 2: 0x40->63@122:42, 0x40->63@180:42
+mcq.rs: q::CQUBA => (c.base >> 32) as u32,  <- 2: 32->33@135:39, 32->31@135:39
+mcq.rs: _ => 0,  <- 1: 0->1@138:21
+mcq.rs: o if o == sqdao(y) + 4 => s.tp,  <- 2: 4->5@146:37, 4->3@146:37
+mcq.rs: o if o == sqdao(y) + 8 => u32::from(s.stop),  <- 2: 8->9@147:37, 8->7@147:37
+mcq.rs: o if o == sqdao(y) + 0x10 => u32::from(s.stop),  <- 2: 0x10->17@148:37, 0x10->15@148:37
+mcq.rs: o if o == sqisao(y) + 4 => s.ie,  <- 2: 4->5@150:38, 4->3@150:38
+mcq.rs: o if o == cqisao(y) + 4 => c.ie,  <- 2: 4->5@154:38, 4->3@154:38
+mcq.rs: let sq = self.mcq.sq.iter().any(|s| s.is & s.ie != 0);  <- 2: 0->1@168:59, !=->==@168:56
+mcq.rs: let en = v >> 31 != 0;  <- 2: 31->30@187:34, 31->30@201:34
+mcq.rs: if en && !s.en {  <- 1: &&->||@188:26
+mcq.rs: en && !s.en  <- 1: invert guard@188
+mcq.rs: s.pl = v >> 28 & 7;  <- 1: 28->29@193:32
+mcq.rs: s.cqid = ((v >> 16 & 0xff) as usize).min(MAXQ - 1);  <- 2: 16->15@194:36, 1->0@194:68
+mcq.rs: q::SQLBA => self.mcq.sq[y].base = self.mcq.sq[y].base & !0xffff_ffff | u64::from  <- 2: 0xffff_ffff->4294967296@197:73, 0xffff_ffff->4294967294@197:73
+mcq.rs: q::SQUBA => self.mcq.sq[y].base = self.mcq.sq[y].base & 0xffff_ffff | u64::from(  <- 1: 0xffff_ffff->4294967294@198:72
+mcq.rs: if en && !c.en {  <- 1: &&->||@202:26
+mcq.rs: en && !c.en  <- 1: invert guard@202
+mcq.rs: c.hp = 0;  <- 1: 0->1@203:31
+mcq.rs: q::CQLBA => self.mcq.cq[y].base = self.mcq.cq[y].base & !0xffff_ffff | u64::from  <- 4: 0xffff_ffff->4294967296@209:73, 0xffff_ffff->4294967294@209:73, 0x3ff->1024@209:102, 0x3ff->1022@209:102
+mcq.rs: q::CQUBA => self.mcq.cq[y].base = self.mcq.cq[y].base & 0xffff_ffff | u64::from(  <- 3: 0xffff_ffff->4294967294@210:72, 32->33@210:102, 32->31@210:102
+mcq.rs: self.mcq.sq[y].tp = v & 0x3ffff & !(ENTRY - 1);  <- 2: 0x3ffff->262142@220:48, 1->2@220:68
+mcq.rs: o if o == sqdao(y) + 8 => self.mcq.sq[y].stop = v & 1 != 0,  <- 6: 8->9@224:37, 8->7@224:37, 1->2@224:68, 1->0@224:68
+mcq.rs: o if o == sqisao(y) + 4 => self.mcq.sq[y].ie = v & 0xf,  <- 4: 4->5@226:38, 4->3@226:38, 0xf->16@226:67, 0xf->14@226:67
+mcq.rs: self.mcq.cq[y].hp = v & 0x3ffff;  <- 1: 0x3ffff->262142@228:44
+mcq.rs: s.is |= 1;  <- 2: 1->2@279:16, 1->0@279:16
+mcq.rs: if self.mcq.sq.iter().any(|s| s.en && !s.stop && s.hp != s.tp) {  <- 3: !=->==@282:62, &&->||@282:43, &&->||@282:54
+mcq.rs: if !c.en || next == c.hp {  <- 1: ||->&&@295:21
+mcq.rs: i += 1;  <- 2: 1->2@296:21, 1->0@296:21
+mem.rs: const PAGE: u64 = 4096;  <- 2: 4096->4097@6:18, 4096->4095@6:18
+rpmb.rs: pub const ADV_BLOCKS: u16 = 8;  <- 1: 8->9@42:28
+rpmb.rs: pub const ADV_RW: u16 = 2;  <- 1: 2->3@43:24
+rpmb.rs: pub const SWP_MAX_AREAS: usize = 4;  <- 1: 4->3@46:33
+rpmb.rs: if self.n == 0 { (0, cap) } else { (self.lba, self.lba + u64::from(self.n)) }  <- 1: 0->1@76:26
+rpmb.rs: (e.len() == 64 && e[0] == 2 && e[1] == 1).then(|| Msg::from_meta(&e[4..32], &e[3  <- 1: 32->33@146:75
+rpmb.rs: u32::from_be_bytes([f[at], f[at + 1], f[at + 2], f[at + 3]])  <- 3: 1->2@169:38, 1->0@169:38, 2->1@169:49
+rpmb.rs: m[0] ^= 1;  <- 1: 1->2@245:24
+rpmb.rs: } else if let Some(key) = self.key.filter(|_| n != 0 && frames.len() == n as usi  <- 1: &&->||@296:69
+rpmb.rs: } else if u32::from(addr) + u32::from(n) > u32::from(BLOCKS) && !self.d.no_addre  <- 1: >->>=@303:60
+rpmb.rs: self.key.is_none()  <- 1: invert guard@306
+rpmb.rs: let n = get16(f0, OFF_COUNT).max(1);  <- 1: 1->0@327:49
+rpmb.rs: let ok = self.key.is_some() && !purging && u32::from(addr) + u32::from(n) <= u32  <- 3: <=-><@330:90, &&->||@330:44, &&->||@330:56
+rpmb.rs: set16(&mut out, OFF_TYPE, 0x0000);  <- 1: 0x0000->1@352:42
+rpmb.rs: set16(&mut out, OFF_RESULT, 0x000b);  <- 2: 0x000b->12@353:44, 0x000b->10@353:44
+rpmb_adv.rs: if self.purge_end.is_some_and(|e| e <= self.now) {  <- 1: <=-><@16:44
+rpmb_adv.rs: self.purge_report = Some(2);  <- 1: 2->3@206:49
+rpmb_adv.rs: let cap = self.caps.get(lu).copied().unwrap_or(0);  <- 1: 0->1@33:55
+rpmb_adv.rs: let cap = self.caps.get(lun).copied().filter(|&c| c > 0)?;  <- 2: 0->1@58:62, >->>=@58:59
+rpmb_adv.rs: if ![0, 16, 32, 48, 64].contains(&len) {  <- 4: 32->33@59:20, 32->31@59:20, 64->65@59:28, 64->63@59:28
+rpmb_adv.rs: let ents: Vec<SwpEntry> = (0..len / 16).map(|i| SwpEntry::from_bytes(&d[16 + 16   <- 3: 16->15@62:44, 32->33@62:93, 16->17@62:98
+rpmb_adv.rs: if ents.iter().any(|e| e.wpt == 3 || e.lba >= cap || e.lba + u64::from(e.n) > ca  <- 2: >=->>@63:51, >->>=@63:83
+rpmb_adv.rs: for i in 0..ents.len() {  <- 1: 0->1@66:17
+rpmb_adv.rs: for j in i + 1..ents.len() {  <- 1: 1->2@67:25
+rpmb_adv.rs: if a0 < b1 && b0 < a1 {  <- 2: <-><=@69:21, <-><=@69:32
+rpmb_adv.rs: (others + ents.len() <= SWP_MAX_AREAS).then_some((lun, ents))  <- 1: <=-><@75:29
+rpmb_adv.rs: let mut o = Msg::new(r.typ << 8);  <- 2: 8->9@260:42, 8->7@260:42
+rpmb_adv.rs: if !self.d.nonce_lost && r.typ != req::KEY {  <- 1: &&->||@89:30
+rpmb_adv.rs: } else if (addr >= u32::from(nblk) || addr + n > u32::from(nblk)) && !self.d.no_  <- 2: >=->>@114:32, >->>=@114:62
+rpmb_adv.rs: } else if n == 0 || n > u32::from(ADV_RW) || r.data.len() != n as usize * ADV_BL  <- 3: >->>=@116:37, ||->&&@116:33, ||->&&@116:58
+rpmb_adv.rs: if at + r.data.len() <= self.adv_data.len() {  <- 1: <=-><@124:41
+rpmb_adv.rs: let (addr, n) = (u32::from(r.addr), u32::from(r.count).max(1));  <- 1: 1->0@132:75
+rpmb_adv.rs: if !self.d.read_stale && at + len <= self.adv_data.len() {  <- 1: <=-><@147:54
+rpmb_adv.rs: o.count = 1;  <- 4: 1->2@154:26, 1->0@154:26, 1->2@183:26, 1->0@183:26
+rpmb_adv.rs: } else if r.data.len() < 80 {  <- 3: 80->81@161:41, 80->79@161:41, <-><=@161:38
+rpmb_adv.rs: let lun = (r.data[0] as usize).min(self.caps.len().saturating_sub(1));  <- 2: 1->2@167:90, 1->0@167:90
+rpmb_adv.rs: parsed = Some((lun, (0..(r.data[1] as usize / 16).min(4)).map(|i| SwpEntry::from  <- 11: 0->1@168:45, 16->17@168:70, 16->15@168:70, 4->5@168:78
+rpmb_adv.rs: let lun = if adv { r.addr as usize } else { r.data.first().copied().unwrap_or(0)  <- 1: 0->1@184:94
+rpmb_adv.rs: o.data[1] = 1;  <- 2: 1->2@221:32, 1->0@221:32
+rpmb_adv.rs: o.typ = 0;  <- 1: 0->1@226:24
+rpmb_adv.rs: o.mac[0] ^= 1;  <- 1: 1->2@241:28
+rpmb_adv.rs: r.data = f0[OFF_DATA..OFF_DATA + 256].to_vec();  <- 2: 256->257@255:41, 256->255@255:41
+scsi.rs: _ => 6,  <- 2: 6->7@107:13, 6->5@107:13
+sys.rs: t: 0,  <- 1: 0->1@37:15
+sys.rs: free_h2d: 0,  <- 1: 0->1@45:22
+sys.rs: free_d2h: 0,  <- 1: 0->1@46:22
+sys.rs: !self.hci.tx.is_empty()  <- 1: invert guard@72
+sys.rs: while self.to_dev.front().is_some_and(|x| x.0 <= te) {  <- 1: <=-><@93:54
+sys.rs: while self.to_host.front().is_some_and(|x| x.0 <= te) {  <- 1: <=-><@104:55
+sys.rs: while let Some(i) = self.rails.iter().position(|r| r.0 <= te) {  <- 1: <=-><@110:63
+sys.rs: if irq && !self.irq_prev {  <- 1: &&->||@117:15
+sys.rs: Some(t) if t <= target => self.process(t.max(self.t)),  <- 1: <=-><@126:29
+sys.rs: self.dev.rst_pin(self.t, level)  <- 1: invert guard@169

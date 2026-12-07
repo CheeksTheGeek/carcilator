@@ -15,3 +15,6 @@ Resume: when r4 ends, `python3 tools/ufs/mutation_triage.py r4-keep.tsv r4.tsv` 
 
 ## Gates still to run on the final SHA
 `cargo test --release -p ufs`, clippy ufs and ufs-carc (`tools/ufs/test.sh`), `tools/ufs/run_all.sh` with SKIP_BUILD unset (the last full run 263/263 was before the layout fix: rerun), the 20 seeds (`rules` 20 seed tests inside cargo test and 20 seeds per config in run_all).
+
+## Update at the end of the lane
+r4 was stopped at 283 / 1549 (coordinator cap: 8 workers, delete target dirs). Rows: r4-keep.tsv + r4.tsv in scratch; triage output `docs/ref/ufs/mutation/unexplained.txt` (1145 unexplained, mostly rows not rerun with the new tests). Resume with `bash mk3.sh r5 keep2.tsv r2.tsv r3.tsv r4.tsv` (scratch `/mnt/bulk/carc-scratch-models/ufs3`), WORKERS=8, then triage; delete `/mnt/bulk/carc-target/ufs3-mut*` after each round.

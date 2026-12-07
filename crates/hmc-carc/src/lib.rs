@@ -12,7 +12,7 @@
 //! `HMC E2E FAIL [<instance>]: <reason>`, then `HMC RULES [<instance>] <sorted ids>`, then `$finish`.
 //!
 //! Parameters (longint): CLK_PS, DENS, BLOCK, CUBE_ID, TOTAL (requests), WINDOW, PWR (0 none, 1 retraining pulse, 2 sleep, 3 both), LRP_NS, SLEEP_NS, OP_NS (high time before the
-//! sleep), MAXC (watchdog in clocks), RXTOK. Plusargs: +SEED=n, +FLIPH=c / +FLIPC=c (corrupt the first non-NULL FLIT of that direction from clock c on), +HQ=n (host link
+//! sleep), MAXC (watchdog in clocks), RXTOK. Plusargs: +SEED=n, +FLIPH=n / +FLIPC=n (corrupt the n-th non-NULL FLIT of that direction, counted from the link start; n=1 is the first), +HQ=n (host link
 //! quirk: 1 no StartRetry, 2 no ClearErrorAbort, 3 altered replay, 4 new packet before replay), +HMC_QUIET.
 
 #![allow(clippy::too_many_arguments, clippy::collapsible_if)]
@@ -69,6 +69,11 @@ pub struct HmcHostMon {
     cyc: u64,
     seed: u64,
     flip: [Option<(u64, u128)>; 2],
+    nflit: [u64; 2],
+    /// HQ=4 (a packet before the retransmission ends) derails the link by itself: judge the first report and the 8 clocks after it, as rules_lk.rs lk7 does
+    derail: bool,
+    stop_at: Option<u64>,
+    early_stop: bool,
     hits: u64,
     seen_cube_null: bool,
     seen_cube_ts1: bool,
@@ -169,6 +174,10 @@ impl Foreign for HmcHostMon {
             cyc: 0,
             seed,
             flip,
+            nflit: [0; 2],
+            derail: plus(init, "HQ=") == Some(4),
+            stop_at: None,
+            early_stop: false,
             hits: 0,
             seen_cube_null: false,
             seen_cube_ts1: false,
@@ -257,7 +266,10 @@ impl Foreign for HmcHostMon {
         // the receiver sees the wire (possibly corrupted); the checker the transmitter's FLIT
         let mut rx: Flit = if ck == 3 { cf } else { 0 };
         if let Some((at, m)) = self.flip[C2H] {
-            if self.cyc >= at && rx != 0 && matches!(self.ph, Ph::Run | Ph::Quiet(_) | Ph::High(_)) {
+            if rx != 0 && matches!(self.ph, Ph::Run | Ph::Quiet(_) | Ph::High(_)) {
+                self.nflit[C2H] += 1;
+            }
+            if self.nflit[C2H] >= at && rx != 0 && matches!(self.ph, Ph::Run | Ph::Quiet(_) | Ph::High(_)) {
                 rx ^= m;
                 self.flip[C2H] = None;
                 self.hits += 1;
@@ -357,7 +369,10 @@ impl Foreign for HmcHostMon {
         // host to wire
         let mut wire = hf;
         if let Some((at, m)) = self.flip[H2C] {
-            if self.cyc >= at && wire != 0 {
+            if wire != 0 {
+                self.nflit[H2C] += 1;
+            }
+            if self.nflit[H2C] >= at && wire != 0 {
                 wire ^= m;
                 self.flip[H2C] = None;
                 self.hits += 1;
@@ -374,6 +389,15 @@ impl Foreign for HmcHostMon {
         self.chk.beat(t, H2C, hk, hf);
         // a link that stopped carrying packets with requests still open (a dropped response, a lost packet) ends the run: the checker's own deadlines judge it
         if matches!(self.ph, Ph::Run) && !self.host.done() && self.cyc - self.last_act > 20_000 {
+            self.finish(io, t, None);
+            return;
+        }
+        if self.derail && self.stop_at.is_none() && !self.chk.violations.is_empty() {
+            self.stop_at = Some(self.cyc + 8);
+        }
+        if self.stop_at.is_some_and(|c| self.cyc >= c) {
+            // judged at once: requests still open are not late yet, the derailed link is not asked to finish the run
+            self.early_stop = true;
             self.finish(io, t, None);
             return;
         }
@@ -427,8 +451,8 @@ impl HmcHostMon {
         self.done = true;
         let watchdog = why.is_some();
         if !watchdog {
-            let wd = self.chk.cfg.watchdog_ps;
-            self.chk.finish(t + 10 * wd);
+            let wd = if self.early_stop { 0 } else { 10 * self.chk.cfg.watchdog_ps };
+            self.chk.finish(t + wd);
         }
         self.print_new(io);
         let mut why: Vec<String> = why.into_iter().collect();
@@ -444,7 +468,7 @@ impl HmcHostMon {
             "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={}",
             self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc
         );
-        if why.is_empty() && !self.host.done() {
+        if why.is_empty() && !self.host.done() && !self.early_stop {
             why.push(format!("stalled: {} of {} requests completed", self.host.completed + self.host.errors, self.host.issued));
         }
         if why.is_empty() && !ids.is_empty() {

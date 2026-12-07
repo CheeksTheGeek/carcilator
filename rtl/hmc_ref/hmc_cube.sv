@@ -74,21 +74,26 @@ module hmc_cube #(
   logic [127:0] o_d;
   logic        late_prbs;
   integer      txps_dly, stop_cnt;
+  integer      pclk, pq_w, pq_r;
+  integer      pq_t [0:7];
+  reg          pq_v [0:7];
   always @(posedge clk) begin
     restart <= 1'b0;
     if (!rst_n) begin
-      st <= 0; cnt <= 0; seen_null <= 1'b0; seen_ts1 <= 1'b0; active <= 1'b0; o_k <= 2'd0; txps_r <= 1'b1; rxps_q <= 1'b1; txps_dly <= 0; stop_cnt <= 0; late_prbs <= 1'b0;
+      st <= 0; cnt <= 0; seen_null <= 1'b0; seen_ts1 <= 1'b0; active <= 1'b0; o_k <= 2'd0; txps_r <= 1'b1; rxps_q <= 1'b1; txps_dly <= 0; pclk <= 0; pq_w <= 0; pq_r <= 0; stop_cnt <= 0; late_prbs <= 1'b0;
     end else begin
       rxps_q <= rxps;
-      // LxTXPS follows LxRXPS after TPST (fault 13: 4 us late)
-      if (rxps != rxps_q) txps_dly <= (fault == 8'd13) ? TPST_CLK + 6300 : TPST_CLK;
-      else if (txps_dly > 0) begin
-        txps_dly <= txps_dly - 1;
-        if (txps_dly == 1) begin
-          txps_r <= rxps;
-          if (!rxps) begin st <= 8; active <= 1'b0; stop_cnt <= (fault == 8'd14) ? 1200 : 0; cnt <= 0; end
-          else begin st <= 0; cnt <= (fault == 8'd15) ? 156250 : 0; end
-        end
+      // LxTXPS reproduces EVERY transition of LxRXPS after TPST (fault 13: 4 us late); a queue of (due clock, value) so that a pulse shorter than TPST
+      // (an invalid retraining pulse, PW4 stimulus) is still followed edge by edge instead of being swallowed
+      pclk <= pclk + 1;
+      if (rxps != rxps_q) begin
+        pq_t[pq_w] <= pclk + ((fault == 8'd13) ? TPST_CLK + 6300 : TPST_CLK); pq_v[pq_w] <= rxps; pq_w <= (pq_w + 1) % 8;
+      end
+      if (pq_r != pq_w && pq_t[pq_r] == pclk) begin
+        pq_r <= (pq_r + 1) % 8;
+        txps_r <= pq_v[pq_r];
+        if (!pq_v[pq_r]) begin st <= 8; active <= 1'b0; stop_cnt <= (fault == 8'd14) ? 1200 : 0; cnt <= 0; end
+        else begin st <= 0; cnt <= (fault == 8'd15) ? 156250 : 0; end
       end
       case (st)
         0: begin o_k <= 2'd0; if (cnt > 0) cnt <= cnt - 1; else if (rxps && txps_r && rx_k != 2'd0) begin st <= 1; cnt <= PRBSN; end end

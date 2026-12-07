@@ -48,7 +48,14 @@ pub struct Cube {
 
 impl Cube {
     pub fn new(cfg: CubeCfg) -> Cube {
-        let regs = Regs::new(cfg.cube_id);
+        let mut regs = Regs::new(cfg.cube_id);
+        // the Address Configuration register comes up with the configured maximum block size and density (the model's `cfg` must not be ignored by `map()`)
+        regs.addr_cfg = (match cfg.block {
+            MaxBlock::B32 => 0,
+            MaxBlock::B64 => 1,
+            MaxBlock::B128 => 2,
+            MaxBlock::B256 => 3,
+        }) | if cfg.density == Density::G8 { 4 } else { 0 };
         let link = LinkEnd::new(cfg.link.clone());
         Cube { cfg, link, mem: Mem::default(), regs, pending: VecDeque::new(), cycle: 0, mode_busy: false, executed: 0, last_vault: 0, last_bank: 0, fault_drop: None, queued: 0 }
     }
@@ -420,5 +427,17 @@ mod tests {
         let a3 = (3u64) << m.block.vault_lsb();
         let g = run(&mut c, &mut h, vec![rq("RD16", 1, a3, vec![]), rq("RD16", 2, 0, vec![])], 300);
         assert_eq!(g.iter().map(|p| p.tag()).collect::<Vec<_>>(), vec![2, 1]);
+    }
+
+    #[test]
+    fn configured_block_and_density_select_the_map() {
+        // HMC 2.1 Table 11 (8 GB, 128-byte maximum block): Vault[0] = ADRS[7], Bank[0] = ADRS[12], Bank[3] = ADRS[15]
+        let mut cfg = CubeCfg::new(Rev::V2_1);
+        cfg.density = Density::G8;
+        cfg.block = MaxBlock::B128;
+        let m = Cube::new(cfg).map();
+        assert_eq!((m.density, m.block), (Density::G8, MaxBlock::B128));
+        let d = m.decode((5u64 << 7) | (9u64 << 12));
+        assert_eq!((d.vault, d.bank), (5, 9));
     }
 }

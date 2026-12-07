@@ -35,8 +35,8 @@ CONFIGS=(
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated)
 RUNS=(
   "base|PASS||requests>=300,completed>=200,reqpk>=300,rsppk>=300,atomics>=20,reads_checked>=100,trains>=3"
-  "base|PASS|+FLIPH=3000|retries>=1,replayed>=1,irtry>=1,flips>=1"
-  "base|PASS|+FLIPC=3000|retries>=1,replayed>=1,irtry>=1,flips>=1"
+  "base|PASS|+FLIPH=40|retries>=1,replayed>=1,irtry>=1,flips>=1"
+  "base|PASS|+FLIPC=40|retries>=1,replayed>=1,irtry>=1,flips>=1"
   "base|PASS|+PWR=1|trains>=2"
   "base|PASS|+PWR=2|trains>=2"
   "base|PASS|+PWR=0 +TOTAL=1000|requests>=1000,trains>=1"
@@ -57,14 +57,14 @@ RUNS=(
   "base|FAIL:HMC-PW4|+PWR=1 +LRP_NS=50"
   "base|FAIL:HMC-PW5|+PWR=2 +SLEEP_NS=500000"
   "base|FAIL:HMC-PW7|+PWR=3 +OP_NS=300000"
-  "lf1|FAIL:HMC-LK5|+FLIPH=3000"
-  "lf2|FAIL:HMC-LK8|+FLIPC=3000"
-  "lf3|FAIL:HMC-LK6|+FLIPC=3000"
-  "lf4|FAIL:HMC-LK4|+FLIPC=3000"
-  "base|FAIL:HMC-LK5|+HQ=1 +FLIPC=3000"
-  "base|FAIL:HMC-LK8|+HQ=2 +FLIPH=3000"
-  "base|FAIL:HMC-LK6|+HQ=3 +FLIPH=3000"
-  "base|FAIL:HMC-LK7|+HQ=4 +FLIPH=3000"
+  "lf1|FAIL:HMC-LK5|+FLIPH=40"
+  "lf2|FAIL:HMC-LK8|+FLIPC=40"
+  "lf3|FAIL:HMC-LK6|+FLIPC=40"
+  "lf4|FAIL:HMC-LK4|+FLIPC=40"
+  "base|FAIL:HMC-LK5|+HQ=1 +FLIPC=40"
+  "base|FAIL:HMC-LK8|+HQ=2 +FLIPH=40"
+  "base|FAIL:HMC-LK6|+HQ=3 +FLIPH=40"
+  "base|FAIL:HMC-LK7|+HQ=4 +FLIPH=40"
   "lag|FAIL:HMC-IN4|"
 )
 

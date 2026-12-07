@@ -820,12 +820,16 @@ fn cxl_pair() -> (Checker, u64, u64, u64) {
 }
 
 fn idle_to(c: &mut Checker, t: u64) {
+    idle_in(c, t, S_RESET);
+}
+
+fn idle_in(c: &mut Checker, t: u64, st: u8) {
     let g = Geometry::STD16;
     while c.now() < t {
         let mut d = [Dir::reset(g), Dir::reset(g)];
         d[0].trk = Level::Lo;
         d[1].trk = Level::Lo;
-        c.tick(&d[0], &d[1], S_RESET, S_RESET);
+        c.tick(&d[0], &d[1], st, st);
     }
 }
 
@@ -1012,4 +1016,61 @@ fn cxl_flits_are_counted_per_protocol_and_their_dlp_rules_hold() {
     let mut c = cxl_flit_chk();
     c.feed_flit(0, &cxl_flit(1, 1, 1, 1, d2d::AN_EXPLICIT));
     assert!(!cx3(&c), "the DLP bit is legal in a CXL.io flit");
+}
+
+// ---- a flit error declared at the transmitter (chk.rs 1464) ------------------------------------------------------------------------------------------
+
+/// 3.7 / UC-AD18: module `tx` sends a flit with a wrong CRC on purpose; it is the PARTNER's Adapter that has to take the Link to TRAINERROR. With nobody doing it, the report names the
+/// partner, never the transmitter.
+#[test]
+fn a_flit_error_declared_at_a_transmitter_is_the_partners_to_handle() {
+    for tx in 0..2usize {
+        let mut c = Checker::new(Geometry::STD16, MS);
+        c.assume_state(0, S_ACTIVE);
+        c.assume_state(1, S_ACTIVE);
+        c.declare_flit_error_at_tx(tx);
+        idle_in(&mut c, 400_000, S_ACTIVE);
+        let t: Vec<String> = c.v.iter().filter(|v| v.rule.id() == "UC-AD18").map(|v| v.to_string()).collect();
+        assert_eq!(t.len(), 1, "transmitter {tx}: {:?}", c.rule_ids());
+        assert!(t[0].contains(&format!("module {}", 1 - tx)), "transmitter {tx}: {}", t[0]);
+    }
+}
+
+// ---- a request begun before the response to the previous one arrived (chk.rs 1954) --------------------------------------------------------------------
+
+/// Module 0 sends {MBINIT.PARAM configuration req} at tick 5; module 1 answers it, the answer pushed at tick 1600; module 0 sends {MBINIT.PARAM SBFE req} `d` ticks after that. The ids
+/// of rule UC-LT3 that the checker reports.
+fn two_requests(d: u64) -> Vec<&'static str> {
+    let mut r = Rig::new(Geometry::STD16);
+    r.ticks(5);
+    r.state(0, ucie::seq_table::S_MBINIT_PARAM);
+    r.state(1, ucie::seq_table::S_MBINIT_PARAM);
+    let m = |n: &str, data: u64| {
+        let m = msg::by_name(n);
+        (sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, m.code, m.sub, 0, if m.data { Some(data) } else { None }), if m.data { Some(data) } else { None })
+    };
+    let (h, dt) = m("MBINIT.PARAM configuration req", 0);
+    r.tx[0].push(h, dt);
+    r.ticks(1595);
+    let (h, dt) = m("MBINIT.PARAM configuration resp", 0);
+    r.tx[1].push(h, dt);
+    r.ticks(d);
+    let (h, dt) = m("MBINIT.PARAM SBFE req", 0);
+    r.tx[0].push(h, dt);
+    r.ticks(4000);
+    r.chk.rule_ids().into_iter().filter(|x| *x == "UC-LT3").collect()
+}
+
+/// 4.5.3.3 (UC-LT3, "a new request is sent only after the previous one was answered"): the checker compares the START of a request (the arrival of its last bit minus its 64 UI) with the
+/// arrival of the response to the previous one, with 30 ticks of margin for the decode; found by bisection on the push delay, the boundary of this scripted run is `d = 605` ticks (a golden value of this scripted run: one UI of 10 ticks, 64 UI of header word and the 30 ticks of margin are in it).
+#[test]
+fn a_request_begun_30_ticks_before_the_previous_response_arrived_is_the_limit() {
+    assert!(!two_requests(3000).contains(&"UC-LT3"), "a request long after the response");
+    assert!(two_requests(0).contains(&"UC-LT3"), "a request pushed together with the response");
+    let (mut lo, mut hi) = (0u64, 3000u64);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if two_requests(mid).is_empty() { hi = mid } else { lo = mid }
+    }
+    assert_eq!(hi, 605, "the first push delay that is not UC-LT3");
 }

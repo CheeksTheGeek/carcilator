@@ -20,23 +20,31 @@ pub struct Sim {
     /// flip `mask` in the next non-NULL FLIT of the direction once cycle `at` passed
     pub flip: [Option<(u64, u128)>; 2],
     pub hits: u64,
+    /// fault injection: xor this into the vault the cube reports for its first request
+    pub obs_xor: u8,
+    seen: u64,
     /// every beat the transmitters put out: (time, direction, FLIT)
     pub log: Vec<(u64, usize, Flit)>,
 }
 
 impl Sim {
     pub fn new(rev: Rev, seed: u64, total: usize) -> Sim {
+        Sim::with_cfg(rev, seed, total, |_, _| {})
+    }
+
+    pub fn with_cfg(rev: Rev, seed: u64, total: usize, f: impl FnOnce(&mut HostCfg, &mut CubeCfg)) -> Sim {
         let mut hc = HostCfg::new(rev);
         hc.seed = seed;
         hc.total = total;
-        let cc = CubeCfg::new(rev);
+        let mut cc = CubeCfg::new(rev);
+        f(&mut hc, &mut cc);
         let mut k = ChkCfg::new(rev);
         k.cube = cc.clone();
         k.irtry_tx = [hc.link.irtry_tx, cc.link.irtry_tx];
         k.rx_cap = [cc.link.rx_tokens, hc.link.rx_tokens];
         k.clk_ps = CLK;
         k.max_resp_flits = 9;
-        Sim { host: Host::new(hc), cube: Cube::new(cc), chk: Checker::new(k), c: 0, w_h: 0, w_c: 0, flip: [None, None], hits: 0, log: vec![] }
+        Sim { host: Host::new(hc), cube: Cube::new(cc), chk: Checker::new(k), c: 0, w_h: 0, w_c: 0, flip: [None, None], hits: 0, obs_xor: 0, seen: 0, log: vec![] }
     }
 
     pub fn t(&self) -> u64 {
@@ -75,6 +83,12 @@ impl Sim {
                     self.chk.wire_hit(t, d);
                 }
             }
+        }
+        while self.seen < self.cube.executed {
+            let x = if self.seen == 0 { self.obs_xor } else { 0 };
+            self.seen += 1;
+            // the cube reports the vault and bank of the request it executed (only the last one is kept: one request per clock at most)
+            self.chk.obs(t, self.cube.last_vault ^ x, self.cube.last_bank);
         }
         self.log.push((t, H2C, h));
         self.log.push((t, C2H, c));
@@ -128,6 +142,18 @@ impl Sim {
         out
     }
 
+    /// Run until the checker reported something, then `settle` more clocks (the fault runs of the bench do the same): a persistent fault kills the link in the end, which is
+    /// not what a rule test judges.
+    pub fn run_to_violation(&mut self, max: u64, settle: u64) {
+        for _ in 0..max {
+            self.step();
+            if !self.chk.violations.is_empty() {
+                self.run(settle);
+                break;
+            }
+        }
+    }
+
     pub fn ids(&self) -> Vec<&'static str> {
         self.chk.ids()
     }
@@ -155,8 +181,6 @@ pub fn run_with(rev: Rev, total: usize, cycles: u64, setup: impl FnOnce(&mut Sim
     let mut s = Sim::new(rev, 3, total);
     s.train();
     setup(&mut s);
-    s.run(cycles);
-    let t = s.t() + 10 * s.chk.cfg.watchdog_ps;
-    s.chk.finish(t);
+    s.run_to_violation(cycles, 100);
     s
 }

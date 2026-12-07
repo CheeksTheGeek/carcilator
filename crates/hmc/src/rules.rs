@@ -33,7 +33,7 @@ rule_enum! {
         FcInit => ("HMC-FC3", "HMC 2.1 Transaction Layer Initialization", "the host grants at least the FLITs of its largest response packet plus 6 tokens before its first request and the credit outstanding never exceeds 1023 tokens"),
         // ---- IN: initialization -----------------------------------------------------------------------------------------------
         InNullHold => ("HMC-IN1", "HMC 2.1 Power-On and Initialization 5e, 5f", "at least 32 NULL FLITs are sent after the training sequence before the first non-NULL packet"),
-        InFirstTret => ("HMC-IN2", "HMC 2.1 Power-On and Initialization 5g", "the first packet of the cube after the link layer became active is a TRET with FRP = 1 and RRP = 0"),
+        InFirstTret => ("HMC-IN2", "HMC 2.1 Power-On and Initialization 5g", "the first packet of the cube after the link layer became active is a TRET (with FRP 1 and RRP 0, which LK2 and LK3 judge)"),
         InOrder => ("HMC-IN3", "HMC 2.1 Power-On and Initialization 4a, 5a .. 5f, Figure 9", "training order: the cube sends PRBS, then NULL FLITs, then TS1, then NULL FLITs; the host sends NULL FLITs, then TS1, then NULL FLITs; packets only after the training"),
         InTiming => ("HMC-IN4", "HMC 2.1 Table 112, Figure 10", "the cube starts NULL FLITs within tRESP1 (1 ms) of the host's, TS1 within tRESP2 (4 us) of the host's TS1, and the NULL FLITs after TS1 between tRESP3 min (10 ns) and max (200 ns) after the host's"),
         // ---- PW: power states -------------------------------------------------------------------------------------------------

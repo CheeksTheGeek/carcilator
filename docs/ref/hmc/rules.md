@@ -26,7 +26,7 @@ Generated from the `hmc::rules::Rule` enum by `crates/hmc/tests/catalogue.rs` (`
 | HMC-FC2 | FcOverReturn | 1.x | HMC 2.1 Packet Flow Control | the tokens a receiver returns do not exceed its input buffer plus the FLITs it received |
 | HMC-FC3 | FcInit | 1.x | HMC 2.1 Transaction Layer Initialization | the host grants at least the FLITs of its largest response packet plus 6 tokens before its first request and the credit outstanding never exceeds 1023 tokens |
 | HMC-IN1 | InNullHold | 1.x | HMC 2.1 Power-On and Initialization 5e, 5f | at least 32 NULL FLITs are sent after the training sequence before the first non-NULL packet |
-| HMC-IN2 | InFirstTret | 1.x | HMC 2.1 Power-On and Initialization 5g | the first packet of the cube after the link layer became active is a TRET with FRP = 1 and RRP = 0 |
+| HMC-IN2 | InFirstTret | 1.x | HMC 2.1 Power-On and Initialization 5g | the first packet of the cube after the link layer became active is a TRET (with FRP 1 and RRP 0, which LK2 and LK3 judge) |
 | HMC-IN3 | InOrder | 1.x | HMC 2.1 Power-On and Initialization 4a, 5a .. 5f, Figure 9 | training order: the cube sends PRBS, then NULL FLITs, then TS1, then NULL FLITs; the host sends NULL FLITs, then TS1, then NULL FLITs; packets only after the training |
 | HMC-IN4 | InTiming | 1.x | HMC 2.1 Table 112, Figure 10 | the cube starts NULL FLITs within tRESP1 (1 ms) of the host's, TS1 within tRESP2 (4 us) of the host's TS1, and the NULL FLITs after TS1 between tRESP3 min (10 ns) and max (200 ns) after the host's |
 | HMC-PW1 | PwTpst | 1.x | HMC 2.1 Power State Management, Table 113 (tPST) | LxTXPS follows every transition of LxRXPS within tPST max (1.5 us) |

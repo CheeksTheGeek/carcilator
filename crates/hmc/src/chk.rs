@@ -119,7 +119,7 @@ pub struct Checker {
     pub violations: Vec<Violation<Rule>>,
     pend: Vec<Pend>,
     golden: Cube,
-    outstanding: HashMap<u16, (u64, Packet, Option<Packet>)>,
+    outstanding: HashMap<u16, VecDeque<(u64, Packet, Option<Packet>)>>,
     mode_out: bool,
     obs_q: VecDeque<(u8, u8)>,
     // training times
@@ -268,6 +268,14 @@ impl Checker {
                 Rev::V2_1 => ((f as u64 >> 7) & 0x1F) as usize,
                 Rev::V1_1 => ((f as u64 >> 7) & 0xF) as usize,
             };
+            // a header that is not an IRTRY ends an IRTRY stream
+            let code = match self.cfg.rev {
+                Rev::V2_1 => (f as u64 & 0x7F) as u8,
+                Rev::V1_1 => (f as u64 & 0x3F) as u8,
+            };
+            if code != cmd::IRTRY {
+                self.end_irtry(t, d);
+            }
             self.s[d].asm_t = t;
             if self.s[d].hit_next {
                 self.s[d].hit_next = false;
@@ -439,8 +447,8 @@ impl Checker {
             if self.s[d].phase != 4 {
                 self.v(Rule::InOrder, t, "packet before the training finished".into());
             }
-            if d == C2H && (p.cmd() != cmd::TRET || p.frp() != 1 || p.rrp() != 0) {
-                self.v(Rule::InFirstTret, t, format!("first packet cmd {:#x} frp {} rrp {}", p.cmd(), p.frp(), p.rrp()));
+            if d == C2H && p.cmd() != cmd::TRET {
+                self.v(Rule::InFirstTret, t, format!("first packet is command {:#x}, not a TRET", p.cmd()));
             }
         }
         // ---- packet integrity ----
@@ -662,12 +670,12 @@ impl Checker {
             }
             self.mode_out = true;
         }
-        if !posted && self.outstanding.contains_key(&p.tag()) {
+        if !posted && self.outstanding.get(&p.tag()).is_some_and(|q| !q.is_empty()) {
             self.v(Rule::TxTagReuse, t, format!("tag {} reused", p.tag()));
         }
         if !self.cfg.functional {
             if !posted && !self.cfg.stress_invalid {
-                self.outstanding.insert(p.tag(), (t, p, None));
+                self.outstanding.entry(p.tag()).or_default().push_back((t, p, None));
             }
             return;
         }
@@ -677,7 +685,7 @@ impl Checker {
         self.obs_q.push_back((self.golden.last_vault, self.golden.last_bank));
         let expects_response = exp.is_some() && (!posted || exp.as_ref().is_some_and(|e| e.cmd() == cmd::ERROR));
         if expects_response && exp.as_ref().is_some_and(|e| e.cmd() != cmd::ERROR) {
-            self.outstanding.insert(p.tag(), (t, p, exp));
+            self.outstanding.entry(p.tag()).or_default().push_back((t, p, exp));
         }
     }
 
@@ -698,7 +706,7 @@ impl Checker {
         if r.cub() != self.cfg.cube_id {
             self.v(Rule::PkResponseMatch, t, format!("CUB {} of cube {}", r.cub(), self.cfg.cube_id));
         }
-        let Some((_, req, exp)) = self.outstanding.remove(&r.tag()) else {
+        let Some((_, req, exp)) = self.outstanding.get_mut(&r.tag()).and_then(|q| q.pop_front()) else {
             self.v(Rule::PkResponseMatch, t, format!("response with tag {} that is not outstanding", r.tag()));
             return;
         };
@@ -831,13 +839,13 @@ impl Checker {
     pub fn finish(&mut self, t: u64) {
         self.pending_check(t, None);
         let wd = limu("watchdog", self.cfg.watchdog_ps);
-        let late: Vec<(u16, u64)> = self.outstanding.iter().filter(|(_, (t0, _, _))| t > *t0 + wd).map(|(k, (t0, _, _))| (*k, *t0)).collect();
+        let late: Vec<(u16, u64)> = self.outstanding.iter().flat_map(|(k, q)| q.iter().map(move |(t0, _, _)| (*k, *t0))).filter(|(_, t0)| t > *t0 + wd).collect();
         for (tag, t0) in late {
             self.v(Rule::TxOnce, t, format!("request tag {tag} of t={t0} has no response"));
         }
     }
 
     pub fn outstanding(&self) -> usize {
-        self.outstanding.len()
+        self.outstanding.values().map(|q| q.len()).sum()
     }
 }

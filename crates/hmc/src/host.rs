@@ -81,6 +81,7 @@ pub struct Host {
     pub mode_out: bool,
     pool: Vec<u64>,
     gap: u32,
+    started: bool,
 }
 
 const ATOMICS: &[&str] = &[
@@ -97,7 +98,7 @@ impl Host {
         };
         let pool = (0..cfg.pool).map(|_| (rng.next() & ((1u64 << bits) - 1)) & !15).collect();
         let link = LinkEnd::new(cfg.link.clone());
-        Host { cfg, link, rng, outstanding: HashMap::new(), next_tag: 0, issued: 0, completed: 0, errors: 0, mode_out: false, pool, gap: 0 }
+        Host { cfg, link, rng, outstanding: HashMap::new(), next_tag: 0, issued: 0, completed: 0, errors: 0, mode_out: false, pool, gap: 0, started: false }
     }
 
     fn tag(&mut self) -> u16 {
@@ -198,7 +199,12 @@ impl Host {
                 _ => {}
             }
         }
-        if self.gap > 0 {
+        // transaction layer initialization: the initial TRETs go out first ("After the TRET packets are transmitted ... the requester can now start sending")
+        if !self.started && self.link.pending_tokens() == 0 && self.link.tokens > 0 {
+            self.started = true;
+        }
+        if !self.started {
+        } else if self.gap > 0 {
             self.gap -= 1;
         } else if self.issued < self.cfg.total && self.outstanding.len() < self.cfg.window && self.link.queued() < 3 && self.link.tokens > 0 {
             let p = self.make_request();

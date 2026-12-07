@@ -41,13 +41,16 @@ pub struct Cube {
     /// the vault / bank of the last executed request (observation for the address check)
     pub last_vault: u8,
     pub last_bank: u8,
+    /// fault injection: drop the response with this index (0-based, counting every response the cube queues)
+    pub fault_drop: Option<usize>,
+    queued: usize,
 }
 
 impl Cube {
     pub fn new(cfg: CubeCfg) -> Cube {
         let regs = Regs::new(cfg.cube_id);
         let link = LinkEnd::new(cfg.link.clone());
-        Cube { cfg, link, mem: Mem::default(), regs, pending: VecDeque::new(), cycle: 0, mode_busy: false, executed: 0, last_vault: 0, last_bank: 0 }
+        Cube { cfg, link, mem: Mem::default(), regs, pending: VecDeque::new(), cycle: 0, mode_busy: false, executed: 0, last_vault: 0, last_bank: 0, fault_drop: None, queued: 0 }
     }
 
     /// The address map selected by the Address Configuration register.
@@ -83,6 +86,10 @@ impl Cube {
     }
 
     fn queue(&mut self, vault: u8, r: Packet) {
+        self.queued += 1;
+        if self.fault_drop == Some(self.queued - 1) {
+            return;
+        }
         self.pending.push_back((self.cycle + self.cfg.latency + (vault % 4) as u64, r));
     }
 

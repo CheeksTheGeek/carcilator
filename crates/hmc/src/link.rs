@@ -46,7 +46,7 @@ pub struct Quirks {
     pub no_start_retry: bool,
     /// do not run the LinkRetry sequence after the next StartRetry threshold
     pub no_clear_error: bool,
-    /// change one data bit of the first retransmitted packet (the CRC is recomputed)
+    /// change a reserved header bit of the first retransmitted packet (the CRC is recomputed)
     pub replay_alter: bool,
     /// send a new packet before the saved packets are retransmitted
     pub new_before_replay: bool,
@@ -326,9 +326,10 @@ impl LinkEnd {
                 self.rrp_pending = false;
                 p.seal();
                 self.saved[i] = p.clone();
-                if self.quirks.replay_alter && !p.data.is_empty() {
+                if self.quirks.replay_alter {
+                    // a reserved header bit (RES[23]) changes: the packet differs from the original, nothing a receiver acts on
                     self.quirks.replay_alter = false;
-                    p.data[0] ^= 1;
+                    p.hdr ^= 1 << 23;
                     p.seal();
                 }
                 self.cur.extend(p.to_flits());

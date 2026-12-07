@@ -275,10 +275,10 @@ impl Checker {
             }
             self.s[d].asm_len = lng;
             if lng == 0 || lng > 17 {
-                self.s[d].asm_len = 1;
-                if !self.s[d].hit_asm {
-                    self.v(Rule::PkLength, t, format!("LNG = {lng}"));
-                }
+                // a header that cannot start a packet: reported, nothing else can be judged
+                self.s[d].hit_asm = false;
+                self.v(Rule::PkLength, t, format!("LNG = {lng}"));
+                return;
             }
         }
         self.s[d].asm.push(f);
@@ -505,10 +505,13 @@ impl Checker {
         self.s[d].frps_seen.push(p.frp());
         self.rrp_check(t, d, &p);
         self.tokens(t, d, &p);
-        match kind {
-            Some(Kind::Request) => self.request(t, p),
-            Some(Kind::Response) => self.response(t, p),
-            _ => {}
+        if kind == Some(Kind::Flow) {
+            return;
+        }
+        if d == H2C {
+            self.request(t, p);
+        } else {
+            self.response(t, p);
         }
     }
 
@@ -711,15 +714,16 @@ impl Checker {
             self.v(Rule::TxErrstat, t, format!("ERRSTAT {:#x}, expected {:#x}", r.errstat(), exp.errstat()));
             return;
         }
-        let info = cmd::by_code(req.cmd()).unwrap();
-        let rule = if info.atomic {
+        let info = cmd::by_code(req.cmd());
+        let atomic = info.is_some_and(|i| i.atomic);
+        let rule = if atomic {
             Rule::TxAtomic
-        } else if info.name.starts_with("MD_") {
+        } else if info.is_some_and(|i| i.name.starts_with("MD_")) {
             Rule::TxMode
         } else {
             Rule::TxReadData
         };
-        if info.atomic {
+        if atomic {
             self.stats.atomics += 1;
         } else {
             self.stats.reads_checked += 1;

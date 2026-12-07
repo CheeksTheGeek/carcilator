@@ -5,7 +5,8 @@
 use hmc::chk::{C2H, ChkCfg, Checker, H2C, Pin};
 use hmc::cube::{Cube, CubeCfg};
 use hmc::host::{Host, HostCfg};
-use hmc::pkt::{Flit, Rev};
+use hmc::link::Stage;
+use hmc::pkt::{Flit, Packet, Rev};
 
 pub const CLK: u64 = 640;
 
@@ -19,6 +20,8 @@ pub struct Sim {
     /// flip `mask` in the next non-NULL FLIT of the direction once cycle `at` passed
     pub flip: [Option<(u64, u128)>; 2],
     pub hits: u64,
+    /// every beat the transmitters put out: (time, direction, FLIT)
+    pub log: Vec<(u64, usize, Flit)>,
 }
 
 impl Sim {
@@ -33,7 +36,7 @@ impl Sim {
         k.rx_cap = [cc.link.rx_tokens, hc.link.rx_tokens];
         k.clk_ps = CLK;
         k.max_resp_flits = 9;
-        Sim { host: Host::new(hc), cube: Cube::new(cc), chk: Checker::new(k), c: 0, w_h: 0, w_c: 0, flip: [None, None], hits: 0 }
+        Sim { host: Host::new(hc), cube: Cube::new(cc), chk: Checker::new(k), c: 0, w_h: 0, w_c: 0, flip: [None, None], hits: 0, log: vec![] }
     }
 
     pub fn t(&self) -> u64 {
@@ -73,6 +76,8 @@ impl Sim {
                 }
             }
         }
+        self.log.push((t, H2C, h));
+        self.log.push((t, C2H, c));
         self.chk.beat(t, H2C, 3, h);
         self.chk.beat(t, C2H, 3, c);
         self.w_h = wire[H2C];
@@ -96,4 +101,62 @@ impl Sim {
         let t = self.t() + 10 * self.chk.cfg.watchdog_ps;
         self.chk.finish(t);
     }
+
+    /// The packets of one direction in the order of the log: (time of the first FLIT, time of the tail FLIT, packet).
+    pub fn packets(&self, d: usize) -> Vec<(u64, u64, Packet)> {
+        let mut out = vec![];
+        let mut cur: Vec<Flit> = vec![];
+        let mut t0 = 0;
+        let mut want = 0usize;
+        for (t, dd, f) in &self.log {
+            if *dd != d {
+                continue;
+            }
+            if cur.is_empty() {
+                if *f == 0 {
+                    continue;
+                }
+                t0 = *t;
+                want = ((*f as u64 >> 7) & 0x1F) as usize;
+            }
+            cur.push(*f);
+            if cur.len() == want.max(1) {
+                out.push((t0, *t, Packet::from_flits(self.chk.cfg.rev, &cur)));
+                cur.clear();
+            }
+        }
+        out
+    }
+
+    pub fn ids(&self) -> Vec<&'static str> {
+        self.chk.ids()
+    }
+
+    pub fn dump(&self) -> String {
+        self.chk.violations.iter().take(6).map(|v| v.to_string()).collect::<Vec<_>>().join(" | ")
+    }
+}
+
+/// A hook that applies `f` to the `k`-th packet (0-based, counting the packets of the given stage) the link sends.
+pub fn nth(k: usize, stage: Stage, mut f: impl FnMut(&mut Packet) + Send + 'static) -> hmc::link::PacketHook {
+    let mut n = 0usize;
+    Box::new(move |p, st| {
+        if st == stage {
+            if n == k {
+                f(p);
+            }
+            n += 1;
+        }
+    })
+}
+
+/// Build a trained simulation with `total` requests, let `setup` install faults, run `cycles` and finish.
+pub fn run_with(rev: Rev, total: usize, cycles: u64, setup: impl FnOnce(&mut Sim)) -> Sim {
+    let mut s = Sim::new(rev, 3, total);
+    s.train();
+    setup(&mut s);
+    s.run(cycles);
+    let t = s.t() + 10 * s.chk.cfg.watchdog_ps;
+    s.chk.finish(t);
+    s
 }

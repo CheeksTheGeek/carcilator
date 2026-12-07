@@ -587,3 +587,190 @@ fn parity_feature_req_in_active_is_rl2_and_in_retrain_is_not() {
     c.inject(0, "ParityFeature.Req", 0, 0);
     assert!(c.rule_ids().is_empty(), "{:?}", c.rule_ids());
 }
+
+// ---- UC-LN5: the announced data lane repair names the failed Receiver lanes (chk.rs 1982 .. 2043) --------------------------------------------------
+
+use ucie::seq_table::S_MBINIT_REPAIRMB;
+
+/// Module 0 asks for the results of the data test in MBINIT.REPAIRMB, module 1 reports the lanes `failed` of module 0's Transmitter as failed (a result bit is 1 for a lane that
+/// passed), module 0 announces {Apply repair req} with TRD_P bytes `apply`; the rule ids of that announcement.
+fn lane_apply(g: Geometry, failed: &[usize], apply: u64, results_in: u8) -> Vec<&'static str> {
+    let mut c = Checker::new(g, MS);
+    c.assume_state(0, results_in);
+    c.assume_state(1, results_in);
+    c.inject(0, "Tx Init D to C results req", 0, 0);
+    let lanes = if g.n >= 64 { u64::MAX } else { (1u64 << g.n) - 1 };
+    let pass = failed.iter().fold(lanes, |a, q| a & !(1 << q));
+    c.inject(1, "Tx Init D to C results resp", 0, pass);
+    c.assume_state(0, S_MBINIT_REPAIRMB);
+    c.assume_state(1, S_MBINIT_REPAIRMB);
+    c.inject(0, "MBINIT.REPAIRMB Apply repair req", 0, apply);
+    c.rule_ids().into_iter().filter(|r| *r == "UC-LN5").collect()
+}
+
+/// TRD_P bytes: the lower failed lane of group 0 (byte 0), the upper (byte 1), then group 1 (bytes 2, 3); 0xff = none.
+fn trd(b: [u8; 4]) -> u64 {
+    b.iter().enumerate().fold(0, |a, (k, x)| a | u64::from(*x) << (8 * k))
+}
+
+#[test]
+fn the_announced_repair_names_exactly_the_failed_lanes_of_each_group_of_32() {
+    let g = Geometry::ADV64;
+    let mr = S_MBINIT_REPAIRMB;
+    // one failed lane, two in a group, one in each group, two in the upper group (lane 63 included: the 64-bit result word)
+    for (failed, good) in [
+        (vec![5usize], trd([5, 0xff, 0xff, 0xff])),
+        (vec![5, 20], trd([5, 20, 0xff, 0xff])),
+        (vec![5, 40], trd([5, 0xff, 40, 0xff])),
+        (vec![40, 63], trd([0xff, 0xff, 40, 63])),
+        (vec![0, 31], trd([0, 31, 0xff, 0xff])),
+        (vec![32, 63], trd([0xff, 0xff, 32, 63])),
+    ] {
+        assert!(lane_apply(g, &failed, good, mr).is_empty(), "{failed:?}: the right announcement");
+        assert_eq!(lane_apply(g, &failed, trd([0xff; 4]), mr), vec!["UC-LN5"], "{failed:?}: no announcement");
+        assert_eq!(lane_apply(g, &failed, good ^ 1 << 24 | 1 << 8, mr).len(), 1, "{failed:?}: a wrong lane");
+    }
+    // more than two failed lanes in a group of 32 is not repairable: the announcement is not judged (no repair can be named), however many groups there are
+    assert!(lane_apply(g, &[33, 40, 50], trd([0xff; 4]), mr).is_empty(), "three failed lanes of the upper group");
+    assert!(lane_apply(g, &[0, 1, 2], trd([0xff; 4]), mr).is_empty(), "three failed lanes of the lower group");
+    assert!(lane_apply(g, &[62, 63, 45], trd([0xff; 4]), mr).is_empty(), "three failed lanes at the top of the upper group");
+    // two in each group are repairable: a wrong announcement is reported; two + one split over the groups at the 32 boundary is too
+    assert_eq!(lane_apply(g, &[0, 1, 32], trd([0xff; 4]), mr), vec!["UC-LN5"]);
+    assert_eq!(lane_apply(g, &[30, 31, 32, 33], trd([0xff; 4]), mr), vec!["UC-LN5"]);
+    // the x32 module: its result word has 32 lanes, bit 31 is the last
+    let g = Geometry::ADV32;
+    assert!(lane_apply(g, &[31, 3], trd([3, 31, 0xff, 0xff]), mr).is_empty());
+    assert_eq!(lane_apply(g, &[31], trd([0xff; 4]), mr), vec!["UC-LN5"]);
+    // the results of the data test of another state do not count as those of MBINIT.REPAIRMB: with none, an announcement is not judged
+    assert!(lane_apply(Geometry::ADV64, &[5], trd([0xff; 4]), 0x30).is_empty(), "results taken in another state");
+}
+
+// ---- the sideband pins of the checker: unknown levels and the tick where the functional sideband takes hold (chk.rs 1155 .. 1175) --------------------
+
+/// UC-PN1: an X or Z level on any one sideband pin (the main pair in both packages, the redundant pair in an Advanced Package) is reported, whichever pin it is (`chk.rs:1156`).
+#[test]
+fn an_unknown_level_on_any_one_sideband_pin_is_pn1() {
+    for (g, pins) in [(Geometry::STD16, 2usize), (Geometry::ADV64, 4)] {
+        for pin in 0..pins {
+            for lv in [Level::X, Level::Z] {
+                let mut r = Rig::new(g);
+                r.tweak = Some(Box::new(move |t, i, d| {
+                    if g.adv() {
+                        d.sb_drd = d.sb_d;
+                        d.sb_ckrd = d.sb_ck;
+                    }
+                    if t > 50 && i == 0 {
+                        match pin {
+                            0 => d.sb_d = lv,
+                            1 => d.sb_ck = lv,
+                            2 => d.sb_drd = lv,
+                            _ => d.sb_ckrd = lv,
+                        }
+                    }
+                }));
+                r.ticks(100);
+                assert!(r.chk.v.iter().any(|v| v.to_string().contains("sideband pin")), "{g:?}: pin {pin} {lv:?}: {:?}", r.chk.rule_ids());
+            }
+        }
+    }
+    // control: no unknown level, no report of that rule
+    let mut r = Rig::new(Geometry::ADV64);
+    r.tweak = Some(Box::new(|_, _, d| {
+        d.sb_drd = d.sb_d;
+        d.sb_ckrd = d.sb_ck;
+    }));
+    r.ticks(100);
+    assert!(!r.chk.v.iter().any(|v| v.to_string().contains("sideband pin")));
+}
+
+/// Two x64 modules exchange {SBINIT Out of Reset} (module 0 first, module 1 later), module 0 seeing the Result of channel defects `d1`'s combination and module 1 `d0`'s. From tick `from`
+/// the pin `pin` (0 sb_d, 1 sb_ck, 2 sb_drd, 3 sb_ckrd) of module `m` is driven high on top of the mirror of the main pair that a module drives before the functional sideband applies.
+fn sb_pin_high(m: usize, pin: usize, from: u64, d0: &ucie::pindef::PinDefects, d1: &ucie::pindef::PinDefects) -> Vec<&'static str> {
+    let mut r = Rig::new(Geometry::ADV64);
+    r.chk.declare_pin_defects(0, d0.clone());
+    r.chk.declare_pin_defects(1, d1.clone());
+    let code = msg::by_name("SBINIT out of Reset");
+    r.tweak = Some(Box::new(move |t, i, d| {
+        d.sb_drd = d.sb_d;
+        d.sb_ckrd = d.sb_ck;
+        if i == m && t >= from {
+            match pin {
+                0 => d.sb_d = Level::Hi,
+                1 => d.sb_ck = Level::Hi,
+                2 => d.sb_drd = Level::Hi,
+                _ => d.sb_ckrd = Level::Hi,
+            }
+        }
+    }));
+    r.ticks(5);
+    r.state(0, ucie::seq_table::S_SBINIT);
+    r.state(1, ucie::seq_table::S_SBINIT);
+    let res0 = ucie::sbrepair::expected_result(d1);
+    let res1 = ucie::sbrepair::expected_result(d0);
+    r.tx[0].push(sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, code.code, code.sub, u16::from(res0), None), None);
+    r.ticks(1500);
+    r.tx[1].push(sb::msg_hdr(sb::SRC_PHY, sb::DST_REMOTE | 2, code.code, code.sub, u16::from(res1), None), None);
+    r.ticks(3000);
+    r.chk.rule_ids()
+}
+
+/// 4.5.3.2 steps 7 .. 9, UC-SR1 / UC-SR3 (defined here, spec-review round 8): until the functional sideband is applied the redundant pair mirrors the main pair (a pin that differs is
+/// UC-SR1); from the apply on the pins that carry no message are low (a pin that is not is UC-SR3). The apply is at the first tick, 2 ticks or more after the later {SBINIT Out of
+/// Reset} was decoded, at which the sideband clock has been low for 2 UI (20 ticks); the first tick from which an unused pin is judged as SR3 instead of SR1 is found by bisection and
+/// is the same for the data and the clock pin, for every combination, and exactly the 2 UI after the last clock pulse of the later message.
+#[test]
+fn the_functional_sideband_takes_hold_two_ui_after_the_later_out_of_reset_message() {
+    use ucie::pindef::{PinDefects, PinId};
+    let st = |p: &[(PinId, Level)]| PinDefects { stuck: p.to_vec(), short: vec![] };
+    let cases = [
+        (PinDefects::default(), PinDefects::default()),
+        (st(&[(PinId::Sbd, Level::Lo)]), PinDefects::default()),
+        (PinDefects::default(), st(&[(PinId::Sbck, Level::Hi)])),
+        (st(&[(PinId::Sbd, Level::Lo), (PinId::Sbckrd, Level::Hi)]), PinDefects::default()),
+        (st(&[(PinId::Sbdrd, Level::Lo), (PinId::Sbck, Level::Lo)]), st(&[(PinId::Sbd, Level::Hi), (PinId::Sbckrd, Level::Lo)])),
+    ];
+    for (d0, d1) in &cases {
+        for m in 0..2 {
+            // which of the four pins carry no message after the apply (they are judged SR3 once it has taken hold)
+            let mut applied_at = vec![];
+            for pin in 0..4 {
+                // SR1: the pin differs from the mirror before the apply; SR3: it is not low after it. Driven high from `from` on it is SR1 + SR3 when `from` is before the apply tick
+                // and SR3 alone from the apply tick on
+                let ids = |from: u64| sb_pin_high(m, pin, from, d0, d1);
+                let sr3_alone = |from: u64| {
+                    let v = ids(from);
+                    v.contains(&"UC-SR3") && !v.contains(&"UC-SR1")
+                };
+                if !ids(4400).contains(&"UC-SR3") {
+                    continue;
+                }
+                let (mut lo, mut hi) = (1000u64, 4400u64);
+                assert!(!sr3_alone(lo), "an unused pin driven from tick {lo} on is SR1 and SR3");
+                while hi - lo > 1 {
+                    let mid = (lo + hi) / 2;
+                    if sr3_alone(mid) { hi = mid } else { lo = mid }
+                }
+                applied_at.push((pin, hi));
+            }
+            assert_eq!(applied_at.len(), 2, "module {m}, defects {d0:?} / {d1:?}: one unused data pin and one unused clock pin: {applied_at:?}");
+            // the apply tick of this scripted run: the later message (module 1's, pushed at tick 1505) ends and the module's own sideband clock has then been low for 2 UI = 20 ticks;
+            // module 0's clock was last high 18 ticks earlier than module 1's (its own message went out first). A main clock pin that is itself the unused one (pin 1) is held high
+            // by the test from `from` on, which keeps the apply back by that one tick.
+            for &(pin, at) in &applied_at {
+                assert_eq!(at, if m == 0 { 2142 } else { 2160 } + u64::from(pin == 1), "module {m} pin {pin}, defects {d0:?} / {d1:?}");
+            }
+            assert!(applied_at[0].0 % 2 != applied_at[1].0 % 2, "one data pin (0, 2) and one clock pin (1, 3): {applied_at:?}");
+        }
+    }
+}
+
+/// The message of UC-SR2 names the Result that was sent (MsgInfo[3:0], whatever the higher bits) and the one the Receivers saw (`chk.rs:1130`, the printed value).
+#[test]
+fn the_sr2_message_names_both_results() {
+    let mut c = Checker::new(Geometry::ADV64, MS);
+    c.assume_state(0, ucie::seq_table::S_SBINIT);
+    c.inject(0, "SBINIT out of Reset", 0xabc5, 0);
+    let t: Vec<String> = c.v.iter().map(|v| v.to_string()).collect();
+    assert_eq!(t.len(), 1, "{t:?}");
+    assert!(t[0].contains("Result[3:0] = 0101, its Receivers saw 1111"), "{}", t[0]);
+}

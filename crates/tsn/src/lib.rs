@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Chaitanya Sharma. All rights reserved. Proprietary and confidential.
+//! IEEE 802.1 Time-Sensitive Networking models, written from IEEE Std 802.1Q-2022 (with the amendments Qcw-2023, Qdx-2024), IEEE Std 802.1AS-2025 and IEEE Std 802.3-2022 Clause 99
+//! (see `docs/ref/tsn/README.md` for the sources, every interpretation and every "defined here" choice; the rule catalogue is `docs/ref/tsn/rules.md`). Pure Rust, simulator
+//! independent, built on the Ethernet family (`eth`).
+//!
+//! * [`gcl`]: the gate control list and its three state machines (8.6.9), gate-close events.
+//! * [`cbs`]: the credit-based shaper (8.6.8.2, 34, Annex L) in exact integer arithmetic.
+//! * [`port`]: the transmitting Bridge Port: queues, Traffic Class Table, transmission selection, gates, guard band, and the judge [`port::PortChecker`].
+//!
+//! Time is picoseconds ([`Ps`]).
+
+pub mod cbs;
+pub mod gcl;
+pub mod mutation;
+pub mod port;
+pub mod rules;
+pub mod rules2;
+
+pub use periph::Ps;

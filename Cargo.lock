@@ -311,6 +311,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tsn"
+version = "0.1.0"
+dependencies = [
+ "eth",
+ "periph",
+]
+
+[[package]]
 name = "ucie"
 version = "0.1.0"
 dependencies = [

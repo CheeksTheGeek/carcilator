@@ -9,7 +9,7 @@
 #          tables and phy.rs, which no emission site reaches. Results are `tools/hmc/mutation-*.tsv`.
 # A survivor must be listed in tools/hmc/mutation-explained.tsv (label <TAB> reason, an equivalent mutant) or a new test kills it; the run fails on any unexplained one.
 # Usage: tools/hmc/mutate.sh [hooks|emit|region|all]        (default all)
-# Env: WORKERS (default 8, at most 8), CPUS (core list for the hook driver, default 1-15,17-31), MUT_CAP_AS (default 8589934592), OUT_DIR (default tools/hmc),
+# Env: MUT_EXTRA (extra mutate.py args, e.g. --stage1-only: survivors of stage 1 are reported SURVIVED1 without the slow full suite), WORKERS (default 8, at most 8), CPUS (core list for the hook driver, default 1-15,17-31), MUT_CAP_AS (default 8589934592), OUT_DIR (default tools/hmc),
 #      CARGO_TARGET_DIR (prefix, default /mnt/bulk/carc-target/hmc5-mut), TMPDIR (scratch, default /mnt/bulk/carc-scratch-models/hmc5/tmp), ONLY (files of the region driver, default all)
 set -u
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
@@ -89,7 +89,7 @@ srcmut() { # <out> <files...> -- <extra mutate.py args>
   local files=() extra=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do files+=("$1"); shift; done
   [ "${1:-}" = -- ] && shift
-  extra=("$@")
+  extra=("$@" ${MUT_EXTRA:-})
   MUT_CORES=${MUT_CORES:-$CPUS} python3 -I tools/mutate/mutate.py --pkg hmc --files "${files[@]}" --out "$out" --workers "$WORKERS" --cap-as "$CAP" --no-baseline "${extra[@]}" > "$out.log" 2>&1
   local total killed surv cf to
   total=$(grep -c . "$out"); killed=$(awk -F'\t' '$8 ~ /^KILLED/' "$out" | wc -l); surv=$(awk -F'\t' '$8=="SURVIVED"' "$out" | wc -l)
@@ -115,7 +115,7 @@ region() {
     files+=("crates/hmc/src/$f.rs")
     regs+=(--region "crates/hmc/src/$f.rs:1-$n:$f")
   done
-  srcmut "$OUT_DIR/mutation-source-region.tsv" "${files[@]}" -- "${regs[@]}" --invert-regions --stage1 "chk.rs=rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy;phy.rs=rules_phy,clean;link.rs=rules_lk,rules_lk2,clean"
+  srcmut "$OUT_DIR/mutation-source-region.tsv" "${files[@]}" -- "${regs[@]}" --invert-regions --stage1 "chk.rs=rules_pk,rules_lk,rules_lk2,rules_tx,rules_misc,rules_phy;phy.rs=rules_phy,clean;link.rs=rules_lk,rules_lk2,clean;host.rs=mut_region_a;cmd.rs=mut_region_a;timing_gen.rs=mut_region_a"
 }
 
 case "$WHAT" in

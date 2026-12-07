@@ -260,8 +260,8 @@ fn run_stream(rev: Rev, seed: u64, total: usize, f: impl FnOnce(&mut HostCfg, &m
     let mut s = Sim::with_cfg(rev, seed, total, f);
     s.train();
     let mut st = Stats::default();
-    let mut n = 0;
-    while !(s.host.done() && s.host.link.idle() && s.cube.link.idle()) && n < 400_000 {
+    let mut n = 0u64;
+    while !(s.host.done() && s.host.link.idle() && s.cube.link.idle()) && n < 40 * total as u64 + 20_000 {
         s.step();
         n += 1;
         st.max_out = st.max_out.max(s.host.outstanding.len());
@@ -270,8 +270,29 @@ fn run_stream(rev: Rev, seed: u64, total: usize, f: impl FnOnce(&mut HostCfg, &m
         st.max_md_out = st.max_md_out.max(md);
     }
     s.run(300);
-    st.reqs = s.packets(0).into_iter().map(|x| x.2).filter(|p| p.kind() == Some(hmc::cmd::Kind::Request)).collect();
+    st.reqs = wire_packets(&s, 0).into_iter().filter(|p| p.kind() == Some(hmc::cmd::Kind::Request)).collect();
     (s, st)
+}
+
+/// The packets of one direction in log order. `Sim::packets` reads LNG as 5 bits, which misparses revision 1.1 (4-bit LNG), so the length mask follows the revision here.
+fn wire_packets(s: &Sim, d: usize) -> Vec<Packet> {
+    let rev = s.chk.cfg.rev;
+    let mask = if rev == Rev::V2_1 { 0x1F } else { 0xF };
+    let (mut out, mut cur, mut want) = (vec![], vec![], 0usize);
+    for (_, dd, f) in &s.log {
+        if *dd != d || (cur.is_empty() && *f == 0) {
+            continue;
+        }
+        if cur.is_empty() {
+            want = ((*f as u64 >> 7) & mask) as usize;
+        }
+        cur.push(*f);
+        if cur.len() == want.max(1) {
+            out.push(Packet::from_flits(rev, &cur));
+            cur.clear();
+        }
+    }
+    out
 }
 
 fn info(p: &Packet) -> &'static hmc::cmd::CmdInfo {
@@ -311,13 +332,18 @@ fn host_stream_rev2_obeys_window_tags_and_mix_of_the_configuration() {
     }
     assert!(st.reqs.iter().any(|p| p.pb()), "Pb (poisoned) writes of revision 2.x");
     assert!(st.max_md_out <= 1, "a MODE access is issued only when none is outstanding");
+    let errs = wire_packets(&s, 1).iter().filter(|p| p.cmd() == hmc::cmd::ERROR).count();
+    assert_eq!(s.host.errors, errs, "every ERROR response the cube sent was counted once");
+    // posted requests carry arbitrary 11-bit tags (the TAG of a posted request is not returned)
+    let ptags: Vec<u16> = st.reqs.iter().filter(|p| info(p).posted).map(|p| p.tag()).collect();
+    assert!(ptags.iter().any(|t| t & 1 == 1) && ptags.iter().any(|t| *t >= 1536) && ptags.iter().collect::<HashSet<_>>().len() > 100);
     assert!(st.reqs.iter().filter(|p| !is_mode(p)).all(|p| p.adrs() < (1 << 32)), "4 GB cube: 32-bit addresses");
     assert!(st.reqs.iter().any(|p| !is_mode(p) && p.adrs() >= (1 << 31)));
 }
 
 #[test]
 fn host_stream_rev1_uses_only_rev1_commands_and_9_bit_tags() {
-    let total = 900;
+    let total = 1500;
     let (s, st) = run_stream(Rev::V1_1, 9, total, |h, _| h.sizes.push(256));
     assert_eq!((s.host.issued, s.host.errors), (total, 0));
     let mut max_tag = 0;
@@ -330,6 +356,10 @@ fn host_stream_rev1_uses_only_rev1_commands_and_9_bit_tags() {
         }
     }
     assert_eq!(max_tag, 511, "rev 1.1 tags are 9 bits");
+    let names: HashSet<&str> = st.reqs.iter().map(|p| info(p).name).collect();
+    assert!(["RD16", "RD128", "WR128", "P_WR128"].iter().all(|n| names.contains(n)), "rev 1.1 reaches its largest transfer, 128 bytes");
+    let ptags: Vec<u16> = st.reqs.iter().filter(|p| info(p).posted).map(|p| p.tag()).collect();
+    assert!(ptags.iter().any(|t| t & 1 == 1) && ptags.iter().any(|t| *t >= 384) && ptags.iter().collect::<HashSet<_>>().len() > 30);
     assert!(st.reqs.iter().any(|p| info(p).atomic && !info(p).posted) && st.reqs.iter().any(|p| info(p).atomic && info(p).posted));
     assert!(st.max_md_out <= 1);
 }
@@ -356,7 +386,7 @@ fn host_stream_respects_the_atomics_mode_and_posted_switches() {
 
 #[test]
 fn host_stream_g8_addresses_use_33_bits_and_mode_accesses_are_well_formed() {
-    let (s, st) = run_stream(Rev::V2_1, 21, 3000, |h, c| {
+    let (_s, st) = run_stream(Rev::V2_1, 21, 3000, |h, c| {
         h.density = Density::G8;
         c.density = Density::G8;
     });
@@ -365,10 +395,13 @@ fn host_stream_g8_addresses_use_33_bits_and_mode_accesses_are_well_formed() {
     assert!(mem.iter().any(|p| p.adrs() >= (1 << 32)), "8 GB cube: the 33rd address bit is used");
     assert!(mem.iter().all(|p| p.adrs() & 0xF == 0), "16-byte aligned starts");
     let (mut scratch, mut other, mut wr, mut rd) = (0, 0, 0, 0);
+    let (mut max_start, mut max_end) = (0, 0);
     for p in st.reqs.iter().filter(|p| is_mode(p)) {
         let a = p.adrs();
         let (reg, size, start) = (a & 0x3F_FFFF, (a >> 22) & 31, (a >> 27) & 31);
         assert!(size >= 1 && start < 24 && start + size <= 32, "start {start} size {size}");
+        max_start = max_start.max(start);
+        max_end = max_end.max(start + size);
         if reg == 2 {
             scratch += 1;
         } else {
@@ -381,6 +414,7 @@ fn host_stream_g8_addresses_use_33_bits_and_mode_accesses_are_well_formed() {
             rd += 1;
         }
     }
+    assert_eq!((max_start, max_end), (23, 32), "MODE accesses reach the last start bit and the end of the 32-bit register");
     assert!(scratch > other && wr > 0 && rd > 0, "MODE mix {scratch} {other} {wr} {rd}");
 }
 
@@ -390,7 +424,88 @@ fn host_atomic_operands_are_16_bytes_and_bit_writes_sometimes_have_a_zero_mask()
     let bw: Vec<&Packet> = st.reqs.iter().filter(|p| info(p).name.contains("BWR")).collect();
     assert!(bw.len() > 20);
     assert!(bw.iter().any(|p| p.data[8..16] == [0u8; 8]) && bw.iter().any(|p| p.data[8..16] != [0u8; 8]));
+    assert!(st.reqs.iter().filter(|p| info(p).atomic && !info(p).name.contains("BWR") && p.data.len() >= 16).all(|p| p.data[8..16] != [0u8; 8]), "only bit writes get the zero mask");
     let wr: Vec<&Packet> = st.reqs.iter().filter(|p| info(p).name.starts_with("WR") || info(p).name.starts_with("P_WR")).collect();
     assert!(wr.iter().all(|p| p.data.len() == info(p).data as usize));
     assert!(wr.iter().any(|p| p.pb()) && wr.iter().any(|p| !p.pb()));
+}
+
+#[test]
+fn host_seed_zero_still_gives_a_varied_stream() {
+    // the seed is mixed with an odd constant and forced odd, so seed 0 is not the all-zero xorshift state
+    let (_, st) = run_stream(Rev::V2_1, 0, 600, |_, _| {});
+    let names: HashSet<&str> = st.reqs.iter().map(|p| info(p).name).collect();
+    assert!(names.len() >= 12, "{} distinct commands", names.len());
+}
+
+#[test]
+fn host_puts_its_source_link_id_in_every_rev2_request() {
+    let (_, st) = run_stream(Rev::V2_1, 41, 300, |h, _| h.slid = 5);
+    assert!(st.reqs.iter().all(|p| p.req_slid() == 5));
+    let (_, st) = run_stream(Rev::V2_1, 42, 300, |h, _| h.slid = 2);
+    assert!(st.reqs.iter().all(|p| p.req_slid() == 2));
+}
+
+/// A host against a bare link peer that answers everything except the first request with TAG 0: the tag allocator must never hand TAG 0 out again while it is
+/// outstanding ("must not be used in another request packet until a response tag with the same tag number is returned"), also when it wraps.
+fn tag_reuse_while_tag0_is_outstanding(rev: Rev, total: usize) -> (usize, usize) {
+    use hmc::cube::{Cube, CubeCfg};
+    use hmc::link::{Ev, LinkCfg, LinkEnd};
+    let mut hc = HostCfg::new(rev);
+    hc.total = total;
+    hc.atomics = false;
+    hc.mode = false;
+    hc.posted = false;
+    hc.sizes = vec![16];
+    let mut host = hmc::host::Host::new(hc);
+    let mut peer = LinkEnd::new(LinkCfg::new(rev));
+    let mut cube = Cube::new(CubeCfg::new(rev));
+    let (mut w_h, mut w_c) = (0, 0);
+    let (mut held, mut seen, mut dup) = (false, 0, 0);
+    for _ in 0..200_000 {
+        let h = host.step(w_c);
+        let c = peer.tx();
+        for e in peer.rx(w_h) {
+            if let Ev::Rx(p) = e {
+                peer.release(p.flits() as u32);
+                seen += 1;
+                if p.tag() == 0 {
+                    if held {
+                        dup += 1;
+                    }
+                    held = true;
+                } else if let Some(r) = cube.execute_golden(p) {
+                    peer.send(r);
+                }
+            }
+        }
+        w_h = h;
+        w_c = c;
+        if seen >= total {
+            break;
+        }
+    }
+    (seen, dup)
+}
+
+#[test]
+fn host_tag_allocator_never_reuses_an_outstanding_tag_across_the_wrap() {
+    let (seen, dup) = tag_reuse_while_tag0_is_outstanding(Rev::V2_1, 2200);
+    assert_eq!((seen >= 2200, dup), (true, 0), "rev 2.1: 11-bit tags wrap at 2048");
+    let (seen, dup) = tag_reuse_while_tag0_is_outstanding(Rev::V1_1, 700);
+    assert_eq!((seen >= 700, dup), (true, 0), "rev 1.1: 9-bit tags wrap at 512");
+}
+
+#[test]
+fn host_sends_its_initial_tokens_before_the_first_request() {
+    // HMC 2.1 transaction-layer initialization: "After the TRET packets are transmitted ... the requester can now start sending": every FLIT of the host's input buffer is
+    // announced before the first request leaves, in either revision.
+    for rev in [Rev::V2_1, Rev::V1_1] {
+        let (s, st) = run_stream(rev, 7, 50, |_, _| {});
+        let all = wire_packets(&s, 0);
+        let first = all.iter().position(|p| p.kind() == Some(hmc::cmd::Kind::Request)).expect("a request");
+        let announced: u32 = all[..first].iter().filter(|p| p.cmd() == hmc::cmd::TRET).map(|p| if rev == Rev::V2_1 { hmc::pkt::rtc_tokens(p.rtc()) as u32 } else { p.rtc() as u32 }).sum();
+        assert_eq!(announced, s.host.cfg.link.rx_tokens, "{rev:?}");
+        assert_eq!(st.reqs.len(), 50);
+    }
 }

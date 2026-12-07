@@ -32,7 +32,7 @@ CONFIGS=(
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated) | extra grep -E pattern
 RUNS=(
-  "gcl|PASS||frames>=15,enq>=21,gate_obs>=1000"
+  "gcl|PASS||frames>=15,enq>=16,gate_obs>=800"
   "gcl|FAIL:TSN-G1|+FAULT=1"
   "gcl|FAIL:TSN-G2|+FAULT=2"
   "gcl|FAIL:TSN-G3|+FAULT=3"

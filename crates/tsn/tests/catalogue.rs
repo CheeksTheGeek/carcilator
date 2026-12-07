@@ -24,6 +24,7 @@ fn all() -> Vec<(&'static str, &'static str, Vec<Row>)> {
         ("Credit-based shaper", "Credit-based shaper algorithm and its bandwidth parameters (`tsn::rules::CbsRule`, `tsn::cbs`).", rows!(CbsRule)),
         ("VLAN priority", "Priority Code Point encoding / decoding, priority regeneration, Traffic Class Table (`tsn::rules::VlanRule`, `tsn::vlan`).", rows!(VlanRule)),
         ("Per-stream filtering and policing", "Stream filters, maximum SDU, stream gates, flow meters, counters (`tsn::rules::PsfpRule`, `tsn::psfp`).", rows!(PsfpRule)),
+        ("Frame preemption", "Frame preemption status table, hold and release, express latency (`tsn::rules::PreRule`, `tsn::preempt`).", rows!(PreRule)),
         ("gPTP", "IEEE 802.1AS-2025 messages, intervals, peer delay, neighborRateRatio, asCapable, time accuracy (`tsn::rules::GptpRule`, `tsn::gptp`).", rows!(GptpRule)),
         ("Best timeTransmitter clock algorithm", "IEEE 802.1AS-2025 10.3 (`tsn::rules::BmcaRule`, `tsn::bmca`).", rows!(BmcaRule)),
         ("Pins", "Four-state pin check shared by every monitor (`tsn::rules::PinRule`).", rows!(PinRule)),

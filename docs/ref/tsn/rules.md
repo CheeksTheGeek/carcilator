@@ -73,6 +73,18 @@ Stream filters, maximum SDU, stream gates, flow meters, counters (`tsn::rules::P
 | TSN-F7 | Pass | 8.6.5.2 a), 8.6.5.2 | a frame that no stream filter, stream gate or flow meter discards, and a frame that matches no stream filter, is queued |
 | TSN-F8 | Counters | 8.6.5.3 h) .. m) | the counters of a stream filter (matching, passing SDU, not passing SDU, passing frame, not passing frame, red frames) count exactly the frames of those outcomes |
 
+## Frame preemption
+
+Frame preemption status table, hold and release, express latency (`tsn::rules::PreRule`, `tsn::preempt`).
+
+| ID | Name | Source | Rule |
+|----|------|--------|------|
+| TSN-P1 | StatusTable | 6.7.2, 12.30.1.1.1, 8.6.8 | a frame of a priority whose frame preemption status is express is sent as an express packet and never fragmented; a frame of a preemptable priority is sent as a preemptable packet |
+| TSN-P2 | Hold | 8.6.8, Table 8-7 (Set-And-Hold-MAC), 12.30.1.2 | no preemptable frame is in progress or starts from the start of a Set-And-Hold-MAC operation until the next Set-And-Release-MAC: the hold has taken effect by then |
+| TSN-P3 | Release | Table 8-7 (Set-And-Release-MAC), 12.30.1.3, 8.6.8 | a preemptable frame that is available once the MAC is released starts within the selection latency (defined here) of the release or of its availability |
+| TSN-P4 | ExpressDelay | 99.3.5 (minimum mData), 8.6.8, defined here (bound) | an express frame is delayed behind a preemptable frame only until the next preemption point: at most the time of a minimum fragment, its mCRC and the interpacket gap |
+| TSN-P5 | Advance | Table 8-7, 12.30.1.2, 12.30.1.3, 12.30.1.5 | holdRequest hold is issued at least holdAdvance, and release at least releaseAdvance, before the gate operation it belongs to |
+
 ## gPTP
 
 IEEE 802.1AS-2025 messages, intervals, peer delay, neighborRateRatio, asCapable, time accuracy (`tsn::rules::GptpRule`, `tsn::gptp`).

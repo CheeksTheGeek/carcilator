@@ -26,7 +26,7 @@ fn catalogue_matches_the_rule_enum() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), n, "rule IDs are unique");
-    assert_eq!(n, 75, "the catalogue holds 75 rules");
+    assert_eq!(n, 81, "the catalogue holds 81 rules");
 }
 
 #[test]

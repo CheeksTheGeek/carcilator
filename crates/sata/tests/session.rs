@@ -162,6 +162,7 @@ fn golden_devslp_cycle_is_clean() {
     for (h, d) in [(Speed::G3, Speed::G3), (Speed::G2, Speed::G3)] {
         let mut s = session(h, d, false);
         s.run_until(6_000_000_000);
+        s.host.host_mut().unwrap().issue(Cmd::SetFeatures { feat: 0x10, code: 9 });
         run_commands(&mut s);
         let done = s.host.host_mut().unwrap().stats.completed;
         assert!(s.host.phyrdy() && s.dev.phyrdy());
@@ -190,5 +191,48 @@ fn golden_devslp_cycle_is_clean() {
         s.finish();
         assert_eq!(s.host.host_mut().unwrap().stats.completed, done + 2, "commands after DevSleep");
         assert!(s.tap.chk.violations.is_empty(), "{h:?} {d:?}: {:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
+    }
+}
+
+/// DEVSLP asserted while the pair idles in Partial / Slumber (8.5.1.1, 8.5.1.2 b): without DevSleep_to_ReducedPwrState the device resumes in DR_Reset (it
+/// sends COMINIT within DETO, the host answers with a COMRESET); with it both ends are back in Partial / Slumber and only a COMWAKE brings the link up.
+#[test]
+fn golden_devslp_from_partial_and_slumber() {
+    use sata::phy::St;
+    for slumber in [false, true] {
+        for reduced in [false, true] {
+            let mut s = session(Speed::G3, Speed::G3, false);
+            s.host.set_devsleep_reduced(reduced);
+            s.dev.set_devsleep_reduced(reduced);
+            s.run_until(6_000_000_000);
+            s.host.host_mut().unwrap().issue(Cmd::SetFeatures { feat: 0x10, code: 9 });
+            run_commands(&mut s);
+            let done = s.host.host_mut().unwrap().stats.completed;
+            s.host.host_mut().unwrap().request_pm(slumber);
+            let t = s.now + 300_000_000;
+            s.run_until(t);
+            let low = if slumber { St::Slumber } else { St::Partial };
+            assert_eq!((s.host.phy_state(), s.dev.phy_state()), (low, low), "slumber {slumber}");
+            s.set_devslp(true);
+            let t = s.now + 20_000_000_000;
+            s.run_until(t);
+            assert_eq!((s.host.phy_state(), s.dev.phy_state()), (St::DevSleep, St::DevSleep));
+            s.set_devslp(false);
+            let t = s.now + 60_000_000_000;
+            s.run_until(t);
+            if reduced {
+                assert_eq!((s.host.phy_state(), s.dev.phy_state()), (low, low), "slumber {slumber}: back in the reduced power state");
+                s.host.wake();
+                let t = s.now + 60_000_000_000;
+                s.run_until(t);
+            }
+            assert!(s.host.phyrdy() && s.dev.phyrdy(), "slumber {slumber} reduced {reduced}: host {:?} dev {:?}", s.host.phy_state(), s.dev.phy_state());
+            s.host.host_mut().unwrap().issue(Cmd::Flush);
+            let t = s.now + 1_000_000_000;
+            s.run_until(t);
+            s.finish();
+            assert_eq!(s.host.host_mut().unwrap().stats.completed, done + 1, "slumber {slumber} reduced {reduced}");
+            assert!(s.tap.chk.violations.is_empty(), "slumber {slumber} reduced {reduced}: {:#?}", &s.tap.chk.violations[..s.tap.chk.violations.len().min(6)]);
+        }
     }
 }

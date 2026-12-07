@@ -23,6 +23,8 @@ H = {  # rule id -> text of clause 1 naming the area
     'P1': '3.1: TPR022 Required Link Power Management', 'P2': '3.1: TPR022 Required Link Power Management', 'P3': '2.6: robust reception of the Signature FIS; 3.1: TPR022',
     'P4': '3.0: ECN010 Power State Resume Speed; TP007 Automatic Partial to Slumber Transitions', 'P5': '3.0: ECN010 Power State Resume Speed; TP007 Automatic Partial to Slumber Transitions',
     'P6': '3.2: TPR038 Device Sleep, ECN068, ECN071', 'P7': '3.2: TPR038 Device Sleep, TPR039 DEVSLP Assignment, ECN071 DEVSLP Bit Interlock',
+    'P8': '3.2: TPR038 Device Sleep, ECN068, ECN071', 'P9': '3.2: TPR038 Device Sleep, ECN068, ECN071', 'P10': '3.2: TPR038 Device Sleep (clause 1 does not name DevSleep_to_ReducedPwrState separately)',
+    'D9': '3.2: TPR038 Device Sleep (09h)', 'D10': '3.2: TPR038 Device Sleep (09h)', 'D11': '3.2: TPR038 Device Sleep (word 77 bit 7)',
     'T3': '3.1: ECN055 Consistency of Register FIS nomenclature', 'T5': '3.2: ECN067 (PM Port, Set Device Bits I field)', 'T8': '2.6: Enhancements to the BIST Activate FIS',
     'T9': '2.5 (SATA II extensions); 13.3.3 feature value 02h', 'T10': '2.5 (SATA II extensions); 13.3.2 feature value 01h',
     'T15': '3.0: ECN011 Data validity clarifications',

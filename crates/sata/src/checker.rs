@@ -229,6 +229,23 @@ struct CmdCx {
     packet_setup: bool,
 }
 
+/// One DEVSLP episode (assertion to the end of the exit window).
+#[derive(Clone, Copy, Default)]
+struct Ds {
+    /// The Partial (false) / Slumber (true) state the pair was in when DEVSLP was asserted.
+    low: Option<bool>,
+    /// The device went quiet while DEVSLP was asserted (it entered DevSleep from DR_Ready).
+    entered: bool,
+    /// The device was enabled at the assertion.
+    enabled: bool,
+    /// The host kept transmitting through the debounce time: reported once.
+    host_reported: bool,
+    /// Set at the negation: the time COMINIT is due by (P8) / the window in which a reduced-power return sends none (P10).
+    due: Option<Ps>,
+    expect_cominit: bool,
+    reduced: bool,
+}
+
 /// The checker.
 pub struct Checker {
     pub cfg: CheckCfg,
@@ -236,6 +253,13 @@ pub struct Checker {
     d: [D; 2],
     cx: Cx,
     devslp: Option<Ps>,
+    /// Device Sleep bookkeeping (8.5.1, 13.3.10): the feature as enabled by SET FEATURES (power on: disabled), the IDENTIFY words 78 bit 8 / 77 bit 7,
+    /// the SET FEATURES (09h) in flight, and the DEVSLP episode in progress.
+    ds_enabled: bool,
+    ds_pending: Option<bool>,
+    ds_sup: Option<bool>,
+    ds_red: Option<bool>,
+    ds: Ds,
     host_reset_end: Option<Ps>,
     align_ended: Option<(Ps, Ps, Speed)>,
     d102_after: Option<Ps>,
@@ -256,6 +280,11 @@ impl Checker {
             d: [D::new(), D::new()],
             cx: Cx { depth: 32, h2d_ok: vec![], ..Default::default() },
             devslp: None,
+            ds_enabled: false,
+            ds_pending: None,
+            ds_sup: None,
+            ds_red: None,
+            ds: Ds::default(),
             host_reset_end: None,
             align_ended: None,
             d102_after: None,
@@ -395,6 +424,15 @@ impl Checker {
                 self.d[1].align_seen_speed = None;
             }
             (Dir::D2H, Oob::ResetInit) => {
+                if let Some(due) = self.ds.due.take() {
+                    if self.ds.reduced {
+                        if s.first <= due {
+                            self.report(Rule::DevslpReducedReturn, s.first, "COMINIT after DEVSLP was asserted in Partial / Slumber, DevSleep_to_ReducedPwrState is supported".to_string());
+                        }
+                    } else if s.first > due {
+                        self.report(Rule::DevslpExit, s.first, format!("COMINIT {} ps after DEVSLP was negated", s.first - (due - lim("deto", DETO as i64) as Ps)));
+                    }
+                }
                 if let Some(dl) = self.cominit_deadline.take() {
                     if s.first > dl {
                         self.report(Rule::ComInitResponse, s.first, format!("COMINIT {} ps after the COMRESET", s.first - dl));
@@ -416,6 +454,7 @@ impl Checker {
     fn reset_conversation(&mut self) {
         let (auto, nz) = (false, false);
         let depth = self.cx.depth;
+        self.ds_pending = None;
         self.cx = Cx { depth, feat_auto: auto, feat_nz: nz, sig_expected: true, h2d_ok: vec![], ..Default::default() };
         for d in &mut self.d {
             d.ph = Ph::Idle;
@@ -517,6 +556,7 @@ impl Checker {
             self.d[i].ph = Ph::Idle;
             self.d[i].frame.clear();
         }
+        let prev_since = self.d[i].tx_since;
         if prev != sig {
             self.d[i].tx = sig;
             self.d[i].tx_since = t;
@@ -525,8 +565,22 @@ impl Checker {
         if dir == Dir::H2D && !matches!(sig, Tx::Idle | Tx::Burst) && prev != sig {
             if let Some(a) = self.devslp {
                 if t > a + lim("dmdt", DMDT as i64) as Ps {
+                    self.ds.host_reported = true;
                     self.report(Rule::DevslpHostQuiet, t, "host transmits while DEVSLP is asserted".to_string());
                 }
+            }
+        }
+        // host that keeps its Link up through the debounce time (8.5.1.1 b): it stops (or changes) after the limit
+        if dir == Dir::H2D && prev != sig {
+            if let Some(a) = self.devslp {
+                self.devslp_host_link(a, t, prev, prev_since);
+            }
+        }
+        // the device goes quiet while DEVSLP is asserted: it entered DevSleep from DR_Ready (8.5.1.2)
+        if dir == Dir::D2H && prev != sig && matches!(prev, Tx::Link(_)) && matches!(sig, Tx::Idle | Tx::Burst) && self.devslp.is_some() && self.ds.low.is_none() {
+            self.ds.entered = true;
+            if !self.ds_enabled {
+                self.report(Rule::DevslpEnableGate, t, "the device entered DevSleep, the Device Sleep feature is not enabled".to_string());
             }
         }
         // the link is back: the wake from Partial / Slumber is over
@@ -556,14 +610,59 @@ impl Checker {
         self.d[1].last_align_start = Some((t, s));
     }
 
+    /// The host's Link is still up after the debounce time of an assertion (P7); `prev` is what the host transmitted until `t`.
+    fn devslp_host_link(&mut self, a: Ps, t: Ps, prev: Tx, since: Ps) {
+        {
+            let limit = a + lim("dmdt", DMDT as i64) as Ps;
+            if !self.ds.host_reported && t > limit && !matches!(prev, Tx::Idle | Tx::Burst) && since <= limit {
+                self.ds.host_reported = true;
+                self.report(Rule::DevslpHostQuiet, limit + 1, "host keeps transmitting through DEVSLP".to_string());
+            }
+        }
+    }
+
     /// DEVSLP changes level at `t`.
     pub fn devslp(&mut self, t: Ps, level: bool) {
         self.max_t = self.max_t.max(t);
         if level {
             self.devslp = Some(t);
+            let low = self.cx.pm_state.map(|(sl, _)| sl);
+            self.ds = Ds { low, enabled: self.ds_enabled, ..Ds::default() };
+            if low.is_some() {
+                // DevSleep takes the place of the Partial / Slumber wake bookkeeping
+                self.cx.pm_state = None;
+                self.cx.wake_t0 = None;
+            }
         } else if let Some(a) = self.devslp.take() {
             if t - a < lim("mdat", MDAT as i64) as Ps {
                 self.report(Rule::DevslpMinAssert, t, format!("DEVSLP asserted {} ps", t - a));
+            }
+            // a host Link that was up all through the assertion
+            let prev = self.d[0].tx;
+            let since = self.d[0].tx_since;
+            self.devslp_host_link(a, t, prev, since);
+            let dmdt = lim("dmdt", DMDT as i64) as Ps;
+            // the device is idle: no command outstanding (8.5.1.2 d)
+            let idle = self.cx.cmd.is_none() && self.cx.ncq == 0;
+            let reduced = self.ds_red == Some(true);
+            if self.ds.low.is_none() && self.ds.enabled && idle && !self.ds.entered && matches!(self.d[1].tx, Tx::Link(_)) && self.d[1].tx_since <= a + dmdt {
+                self.report(Rule::DevslpEnableGate, t, "the device is enabled and idle, DEVSLP was asserted and it stayed up".to_string());
+            }
+            // the exit: COMINIT within DETO of the negation (P8), or none when the device returns to Partial / Slumber (P10)
+            let from_low = self.ds.low;
+            let expect = self.ds.entered || (from_low.is_some() && self.ds.enabled && idle);
+            if expect {
+                self.ds.reduced = reduced && from_low.is_some();
+                self.ds.expect_cominit = !self.ds.reduced;
+                self.ds.due = Some(t + lim("deto", DETO as i64) as Ps);
+                if self.ds.reduced {
+                    if let Some(sl) = from_low {
+                        // back in Partial / Slumber: the wake bookkeeping resumes
+                        self.cx.pm_state = Some((sl, t));
+                    }
+                }
+            } else {
+                self.ds.due = None;
             }
         }
     }
@@ -958,6 +1057,11 @@ impl Checker {
                 self.report(Rule::ComInitResponse, dl, "no COMINIT within 10 ms of the COMRESET".to_string());
             }
         }
+        if let (Some(due), true, true) = (self.ds.due, self.ds.expect_cominit, self.cfg.device_present) {
+            if t > due {
+                self.report(Rule::DevslpExit, due, "no COMINIT within DETO of the DEVSLP negation".to_string());
+            }
+        }
         self.deadlines(t + 1_000_000_000);
     }
 }
@@ -1077,6 +1181,9 @@ impl Checker {
                     if (f == 0x10 || f == 0x90) && !(1..=0x0A).contains(&(code as i64 + lim("setfeat_zero", 0))) {
                         self.report(Rule::SetFeaturesCode, t, format!("SET FEATURES {f:02X} Count {code:02X}"));
                     }
+                    if (f == 0x10 || f == 0x90) && code == 9 {
+                        self.ds_pending = Some(f == 0x10);
+                    }
                     if f == 0x10 || f == 0x90 {
                         match code {
                             2 => self.cx.feat_auto = f == 0x10,
@@ -1155,6 +1262,16 @@ impl Checker {
                 }
                 if c == op::EXEC_DIAG {
                     self.check_signature(t, &r);
+                }
+                if c == op::SET_FEATURES {
+                    if let Some(on) = self.ds_pending.take() {
+                        if r.status & st::ERR == 0 {
+                            if self.ds_sup == Some(false) {
+                                self.report(Rule::DevsleepUnsupportedAbort, t, "SET FEATURES (Device Sleep) completed, word 78 bit 8 is clear".to_string());
+                            }
+                            self.ds_enabled = on;
+                        }
+                    }
                 }
             }
             op::READ_DMA_EXT => {
@@ -1348,6 +1465,14 @@ impl Checker {
             }
             if w(79) & 0x0FFE & !w(78) != 0 {
                 self.report(Rule::IdEnabledSubset, t, format!("word 79 {:04X} word 78 {:04X}", w(79), w(78)));
+            }
+            self.ds_sup = Some(w(78) >> 8 & 1 != 0);
+            self.ds_red = Some(w(77) >> 7 & 1 != 0);
+            if w(79) >> 8 & 1 != u16::from(self.ds_enabled) {
+                self.report(Rule::DevsleepEnabledWord, t, format!("word 79 {:04X}, Device Sleep enabled by SET FEATURES: {}", w(79), self.ds_enabled));
+            }
+            if w(77) >> 7 & 1 != 0 && w(78) >> 8 & 1 == 0 {
+                self.report(Rule::DevsleepReducedNeedsSupport, t, format!("word 77 {:04X} word 78 {:04X}", w(77), w(78)));
             }
             if let Some(s) = self.cx.neg_speed {
                 if (w(77) >> 1) & 7 != s as u16 {

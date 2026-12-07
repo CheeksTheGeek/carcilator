@@ -161,6 +161,15 @@ impl Scn {
             s.host.host_mut().unwrap().request_pm(self.pm_slumber);
             let end = s.now + PM_SETTLE;
             s.run_until(end);
+            if let Some(hold) = self.devslp {
+                // DEVSLP asserted in Partial / Slumber
+                s.set_devslp(true);
+                let end = s.now + hold;
+                s.run_until(end);
+                s.set_devslp(false);
+                let end = s.now + self.devslp_tail;
+                s.run_until(end);
+            }
             match self.wake {
                 1 => s.host.wake(),
                 2 => s.dev.wake(),
@@ -202,6 +211,11 @@ pub struct Fault {
 
 /// Hold time of DEVSLP in the runs that need it asserted for longer than MDAT (10 ms): 20 ms.
 const MDAT_HOLD: Ps = 20_000_000_000;
+
+/// IDENTIFY, enable Device Sleep (SET FEATURES 10h Count 09h), a command: the program of the Device Sleep runs.
+fn ds_cmds() -> Vec<Cmd> {
+    vec![Cmd::Identify, Cmd::SetFeatures { feat: 0x10, code: 9 }, Cmd::Flush]
+}
 
 /// INQUIRY (12h) of an ATAPI device: 36 bytes back.
 fn packet_inquiry() -> Cmd {
@@ -376,15 +390,65 @@ pub const FAULTS: &[Fault] = &[
     Fault { name: "DevslpTooShort", rule: "SATA-P6", side: "host", apply: |s| {
         s.devslp = Some(5_000_000_000);
         s.devslp_tail = 40_000_000_000;
-        s.cmds = Some(vec![Cmd::Flush]);
+        s.cmds = Some(ds_cmds());
         s.run_ps = 6_000_000_000;
     } },
     Fault { name: "HostWakeInDevslp", rule: "SATA-P7", side: "phy", apply: |s| {
         s.hphy.wake_in_devslp = true;
         s.devslp = Some(MDAT_HOLD);
         s.devslp_tail = 30_000_000_000;
-        s.cmds = Some(vec![Cmd::Flush]);
+        s.cmds = Some(ds_cmds());
         s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "HostLinkInDevslp", rule: "SATA-P7", side: "phy", apply: |s| {
+        s.hphy.keep_link_in_devslp = true;
+        s.devslp = Some(MDAT_HOLD);
+        s.devslp_tail = 40_000_000_000;
+        s.cmds = Some(ds_cmds());
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "DevslpExitLate", rule: "SATA-P8", side: "phy", apply: |s| {
+        s.dphy.exit_devsleep = 25_000_000_000;
+        s.devslp = Some(MDAT_HOLD);
+        s.devslp_tail = 60_000_000_000;
+        s.cmds = Some(ds_cmds());
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "DevslpNotEnabled", rule: "SATA-P9", side: "phy", apply: |s| {
+        s.dphy.devslp_ignores_enable = true;
+        s.devslp = Some(MDAT_HOLD);
+        s.devslp_tail = 40_000_000_000;
+        s.cmds = Some(vec![Cmd::Identify, Cmd::Flush]);
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "DevslpDeaf", rule: "SATA-P9", side: "phy", apply: |s| {
+        s.dphy.devslp_deaf = true;
+        s.devslp = Some(MDAT_HOLD);
+        s.devslp_tail = 40_000_000_000;
+        s.cmds = Some(ds_cmds());
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "DevslpReducedReturn", rule: "SATA-P10", side: "phy", apply: |s| {
+        s.dev.devsleep_reduced = true;
+        s.pm = true;
+        s.devslp = Some(MDAT_HOLD);
+        s.devslp_tail = 60_000_000_000;
+        s.cmds = Some(ds_cmds());
+        s.run_ps = 6_000_000_000;
+    } },
+    Fault { name: "DevsleepWordClear", rule: "SATA-D9", side: "device", apply: |s| {
+        s.df.id_ds_word79_clear = true;
+        s.cmds = Some(vec![Cmd::Identify, Cmd::SetFeatures { feat: 0x10, code: 9 }, Cmd::Identify]);
+    } },
+    Fault { name: "DevsleepEnableUnsupported", rule: "SATA-D10", side: "device", apply: |s| {
+        s.dev.devsleep = false;
+        s.df.ds_enable_unsupported_ok = true;
+        s.cmds = Some(vec![Cmd::Identify, Cmd::SetFeatures { feat: 0x10, code: 9 }, Cmd::Flush]);
+    } },
+    Fault { name: "DevsleepReducedNoSupport", rule: "SATA-D11", side: "device", apply: |s| {
+        s.dev.devsleep = false;
+        s.dev.devsleep_reduced = true;
+        s.cmds = Some(vec![Cmd::Identify]);
     } },
     Fault { name: "WakeAtWrongSpeed", rule: "SATA-O13", side: "phy", apply: |s| {
         s.hphy = PhyCfg::new(Speed::G2);

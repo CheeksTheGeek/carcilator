@@ -52,6 +52,9 @@ fault_tests! {
     f_id_major_revision => "IdMajorRevision", f_id_udma_modes => "IdUdmaModes", f_id_hardware_config => "IdHardwareConfig",
     f_devslp_too_short => "DevslpTooShort", f_host_wake_in_devslp => "HostWakeInDevslp", f_cont_after_pmnak => "ContAfterPmnak",
     f_pio_out_first_irq => "PioOutFirstIrq", f_signature_before_clear => "SignatureBeforeClear", f_packet_count_wrong => "PacketCountWrong",
+    f_host_link_in_devslp => "HostLinkInDevslp", f_devslp_exit_late => "DevslpExitLate", f_devslp_not_enabled => "DevslpNotEnabled", f_devslp_deaf => "DevslpDeaf",
+    f_devslp_reduced_return => "DevslpReducedReturn", f_devsleep_word_clear => "DevsleepWordClear", f_devsleep_enable_unsupported => "DevsleepEnableUnsupported",
+    f_devsleep_reduced_no_support => "DevsleepReducedNoSupport",
     f_id_enabled_not_supported => "IdEnabledNotSupported", f_set_features_bad_count => "SetFeaturesBadCount", f_id_speed_wrong => "IdSpeedWrong",
 }
 
@@ -117,9 +120,17 @@ fn the_defect_free_twins_of_the_new_faults_are_clean_and_complete() {
     let mut cdb = [0u8; 12];
     cdb[0] = 0x12;
     cdb[4] = 36;
+    let ds_cmds = || vec![Cmd::Identify, Cmd::SetFeatures { feat: 0x10, code: 9 }, Cmd::Flush];
     let twins: Vec<(&str, Scn, u64)> = vec![
-        ("DevslpTooShort", { let mut s = Scn::new(); s.devslp = Some(10_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
-        ("HostWakeInDevslp", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 30_000_000_000; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
+        ("DevslpTooShort", { let mut s = Scn::new(); s.devslp = Some(10_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(ds_cmds()); s.run_ps = 6_000_000_000; s }, 3),
+        ("HostWakeInDevslp", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 30_000_000_000; s.cmds = Some(ds_cmds()); s.run_ps = 6_000_000_000; s }, 3),
+        ("HostLinkInDevslp", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(ds_cmds()); s.run_ps = 6_000_000_000; s }, 3),
+        ("DevslpExitLate", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 60_000_000_000; s.cmds = Some(ds_cmds()); s.run_ps = 6_000_000_000; s }, 3),
+        ("DevslpNotEnabled", { let mut s = Scn::new(); s.devslp = Some(20_000_000_000); s.devslp_tail = 40_000_000_000; s.cmds = Some(vec![Cmd::Identify, Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 2),
+        ("DevslpReducedReturn", { let mut s = Scn::new(); s.dev.devsleep_reduced = true; s.dphy.devsleep_reduced = true; s.hphy.devsleep_reduced = true; s.pm = true; s.devslp = Some(20_000_000_000); s.devslp_tail = 60_000_000_000; s.cmds = Some(ds_cmds()); s.run_ps = 6_000_000_000; s }, 3),
+        ("DevsleepWordClear", { let mut s = Scn::new(); s.cmds = Some(vec![Cmd::Identify, Cmd::SetFeatures { feat: 0x10, code: 9 }, Cmd::Identify]); s }, 3),
+        ("DevsleepEnableUnsupported", { let mut s = Scn::new(); s.dev.devsleep = false; s.cmds = Some(vec![Cmd::Identify, Cmd::SetFeatures { feat: 0x10, code: 9 }, Cmd::Flush]); s }, 3),
+        ("DevsleepReducedNoSupport", { let mut s = Scn::new(); s.dev.devsleep = false; s.cmds = Some(vec![Cmd::Identify]); s }, 1),
         ("ContAfterPmnak", { let mut s = Scn::new(); s.dev.link.pm_enabled = false; s.dev.link.cont = true; s.pm = true; s.cmds = Some(vec![Cmd::Flush]); s.run_ps = 6_000_000_000; s }, 1),
         ("PioOutFirstIrq", { let mut s = Scn::new(); s.cmds = Some(vec![Cmd::WritePio { lba: 0, data: vec![0x5A; 1024] }]); s }, 1),
         ("SignatureBeforeClear", { let mut s = Scn::new(); s.cmds = Some(vec![Cmd::Flush, Cmd::SoftReset, Cmd::Flush]); s }, 2),

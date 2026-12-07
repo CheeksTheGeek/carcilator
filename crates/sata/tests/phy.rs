@@ -166,7 +166,7 @@ fn ready_dev() -> (DevPhy, u64) {
 fn devsleep_entry_debounce_exit_time_and_ignored_comreset() {
     let (mut p, mut t) = ready_dev();
     let cfg = p.cfg;
-    let mut i = PhyIn { devslp: true, ..Default::default() };
+    let mut i = PhyIn { devslp: true, devsleep_enabled: true, ..Default::default() };
     let a = t + 1_000;
     // asserted for DMDT - 1 ps: nothing happens
     p.poll(a, &i);
@@ -185,7 +185,7 @@ fn devsleep_entry_debounce_exit_time_and_ignored_comreset() {
     assert_eq!(p.st, St::DevSleep);
     // a COMRESET is ignored, and so is a long assertion before the negation
     let in_sleep = t + cfg.dmdt;
-    let ri = PhyIn { devslp: true, rx_reset_init: true, ..Default::default() };
+    let ri = PhyIn { devslp: true, devsleep_enabled: true, rx_reset_init: true, ..Default::default() };
     let o = p.poll(in_sleep + 1_000_000, &ri);
     assert_eq!((p.st, o.tx), (St::DevSleep, Tx::Idle));
     i.devslp = true;
@@ -199,4 +199,60 @@ fn devsleep_entry_debounce_exit_time_and_ignored_comreset() {
     assert_eq!(p.st, St::DevSleep);
     p.poll(neg + cfg.exit_devsleep, &i);
     assert_eq!(p.st, St::Reset);
+}
+
+/// SATA 3.2 8.5.1.2: the device ignores DEVSLP until the Device Sleep feature is enabled (SET FEATURES); the enable is read at the DMDT instant.
+#[test]
+fn devsleep_is_ignored_until_enabled() {
+    let (mut p, t) = ready_dev();
+    let cfg = p.cfg;
+    let off = PhyIn { devslp: true, devsleep_enabled: false, ..Default::default() };
+    p.poll(t + 1_000, &off);
+    p.poll(t + 1_000 + 100 * cfg.dmdt, &off);
+    assert_eq!(p.st, St::Ready, "DEVSLP with the feature disabled");
+    // enabled while DEVSLP is asserted: the debounce starts when the device can act on it
+    let on = PhyIn { devslp: true, devsleep_enabled: true, ..Default::default() };
+    let a = t + 1_000 + 200 * cfg.dmdt;
+    p.poll(a, &on);
+    p.poll(a + cfg.dmdt - 1, &on);
+    assert_eq!(p.st, St::Ready);
+    p.poll(a + cfg.dmdt, &on);
+    assert_eq!(p.st, St::DevSleep);
+}
+
+/// SATA 3.2 8.5.1.2 c: with DevSleep_to_ReducedPwrState the device returns to Partial / Slumber when DEVSLP was asserted there (A, B); without it, or from
+/// DR_Ready, it resumes in DR_Reset (b, C).
+#[test]
+fn devsleep_returns_to_the_reduced_power_state_when_supported() {
+    for (slumber, reduced) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut cfg = PhyCfg::new(Speed::G3);
+        cfg.devsleep_reduced = reduced;
+        let mut p = DevPhy::new(cfg);
+        let mut t = 0;
+        let mut i = PhyIn::default();
+        let mut woke = false;
+        while p.st != St::Ready {
+            t += 1_000_000;
+            i.rx_wake = p.st == St::AwaitComwake && !woke && t > 20_000_000;
+            woke |= i.rx_wake;
+            i.rx_align = if p.st == St::SendAlign { Some(Speed::G3) } else { None };
+            p.poll(t, &i);
+        }
+        let mut i = PhyIn { devsleep_enabled: true, partial: !slumber, slumber, ..Default::default() };
+        p.poll(t + 1_000, &i);
+        let low = if slumber { St::Slumber } else { St::Partial };
+        assert_eq!(p.st, low);
+        i.devslp = true;
+        let a = t + 10_000_000;
+        p.poll(a, &i);
+        p.poll(a + cfg.dmdt, &i);
+        assert_eq!(p.st, St::DevSleep);
+        i.devslp = false;
+        let neg = a + 50_000_000;
+        p.poll(neg, &i);
+        p.poll(neg + cfg.exit_devsleep - 1, &i);
+        assert_eq!(p.st, St::DevSleep);
+        p.poll(neg + cfg.exit_devsleep, &i);
+        assert_eq!(p.st, if reduced { low } else { St::Reset }, "slumber {slumber} reduced {reduced}");
+    }
 }

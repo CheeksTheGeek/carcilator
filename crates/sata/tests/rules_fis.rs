@@ -697,6 +697,11 @@ fn c13_packet_sequence() {
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 fn identify(f: impl Fn(&mut [u16; 256])) -> (Vec<&'static str>, Vec<(&'static str, u64)>, u64) {
+    identify_after(&[], f)
+}
+
+/// IDENTIFY after SET FEATURES enable (10h) / disable (90h) Device Sleep, each completed with the given Register FIS status (50h ok, 51h aborted).
+fn identify_after(pre: &[(u8, u8)], f: impl Fn(&mut [u16; 256])) -> (Vec<&'static str>, Vec<(&'static str, u64)>, u64) {
     let mut w = [0u16; 256];
     let base = ident_words(31, 3);
     for i in 0..128 {
@@ -706,6 +711,10 @@ fn identify(f: impl Fn(&mut [u16; 256])) -> (Vec<&'static str>, Vec<(&'static st
     f(&mut w);
     let words: Vec<u32> = (0..128).map(|i| u32::from(w[2 * i]) | u32::from(w[2 * i + 1]) << 16).collect();
     let mut c = Cv::new();
+    for (feat, status) in pre {
+        c.h(setfeat(*feat, 9));
+        c.d(regd2h(*status, if *status & 1 != 0 { 4 } else { 0 }, true));
+    }
     c.h(Fis::RegH2D(cmd(0xEC)));
     c.d(pio_setup(true, true, 0x58, 0x50, 512));
     let at = c.d(Fis::Data { pm: 0, data: words });
@@ -753,7 +762,7 @@ fn d_identify_words() {
     // at the limits: word 75 = 31 is fine; word 79 equal to word 78
     let (ids, v, _) = identify(|w| {
         w[75] = 31;
-        w[79] = w[78] & !1;
+        w[79] = w[78] & !1 & !(1 << 8);
     });
     assert!(ids.is_empty(), "{v:?}");
 }
@@ -806,6 +815,83 @@ fn t3_every_bit_of_every_layout() {
                 let r = check(&w, dir).contains(&Issue::ReservedNonZero);
                 assert_eq!(r, mask >> bit & 1 == 1, "type {ty:02X} Dword {dw} bit {bit}");
             }
+        }
+    }
+}
+
+#[test]
+fn d9_devsleep_enabled_word() {
+    const ON: u16 = 1 << 8;
+    // (SET FEATURES before the IDENTIFY, word 79 bit 8 set, violation)
+    type Case = (&'static [(u8, u8)], bool, bool);
+    let cases: [Case; 10] = [
+        (&[], false, false),
+        (&[], true, true),
+        (&[(0x10, 0x50)], true, false),
+        (&[(0x10, 0x50)], false, true),
+        (&[(0x10, 0x50), (0x90, 0x50)], false, false),
+        (&[(0x10, 0x50), (0x90, 0x50)], true, true),
+        (&[(0x10, 0x51)], true, true),
+        (&[(0x10, 0x51)], false, false),
+        (&[(0x10, 0x50), (0x90, 0x51)], true, false),
+        (&[(0x90, 0x50)], true, true),
+    ];
+    for (pre, bit, bad) in cases {
+        let (ids, v, at) = identify_after(pre, |w| w[79] = (w[79] & !ON) | if bit { ON } else { 0 });
+        if bad {
+            assert_eq!(ids, vec!["SATA-D9"], "{pre:?} {bit}: {v:?}");
+            assert_eq!(v[0].1, at, "{pre:?} {bit}");
+        } else {
+            assert!(ids.is_empty(), "{pre:?} {bit}: {v:?}");
+        }
+    }
+}
+
+#[test]
+fn d10_unsupported_device_sleep_is_aborted() {
+    // (word 78 bit 8, status of the SET FEATURES, violation)
+    for (sup, status, bad) in [(false, 0x50u8, true), (false, 0x51, false), (true, 0x50, false), (true, 0x51, false)] {
+        for feat in [0x10u8, 0x90] {
+            let mut w = ident_words(31, 3);
+            if !sup {
+                w[39] &= !(1 << 8); // word 78 is the low half of Dword 39
+                w[39] &= !(1 << 8);
+            }
+            let mut c = Cv::new();
+            c.h(Fis::RegH2D(cmd(0xEC)));
+            c.d(pio_setup(true, true, 0x58, 0x50, 512));
+            c.d(Fis::Data { pm: 0, data: w });
+            c.h(setfeat(feat, 9));
+            let at = c.d(regd2h(status, if status & 1 != 0 { 4 } else { 0 }, true));
+            let (ids, v) = c.out();
+            if bad {
+                assert_eq!(ids, vec!["SATA-D10"], "{feat:02X}: {v:?}");
+                assert_eq!(v[0].1, at);
+            } else {
+                assert!(ids.is_empty(), "{sup} {status:02X} {feat:02X}: {v:?}");
+            }
+        }
+    }
+    // a SET FEATURES before any IDENTIFY: the support is unknown, nothing to compare
+    let mut c = Cv::new();
+    c.h(setfeat(0x10, 9));
+    c.d(regd2h(0x50, 0, true));
+    clean(c.out());
+}
+
+#[test]
+fn d11_reduced_power_state_needs_device_sleep() {
+    // (word 77 bit 7, word 78 bit 8, violation)
+    for (red, sup, bad) in [(false, false, false), (false, true, false), (true, true, false), (true, false, true)] {
+        let (ids, v, at) = identify(|w| {
+            w[77] = (w[77] & !(1 << 7)) | u16::from(red) << 7;
+            w[78] = (w[78] & !(1 << 8)) | u16::from(sup) << 8;
+        });
+        if bad {
+            assert_eq!(ids, vec!["SATA-D11"], "{v:?}");
+            assert_eq!(v[0].1, at);
+        } else {
+            assert!(ids.is_empty(), "{red} {sup}: {v:?}");
         }
     }
 }

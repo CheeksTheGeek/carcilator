@@ -155,7 +155,9 @@ impl Common {
         // the wake request of the end that asks for it (the host side partner or the device partner), 200 us after the power management request
         let wake_at = if scn.pm && ((scn.wake == 1 && host_side) || (scn.wake == 2 && !host_side)) { Some(scn.run_ps + sata::faults::PM_SETTLE) } else { None };
         let pm_slumber = scn.pm_slumber;
-        let devslp_at = scn.devslp.map(|hold| (scn.run_ps, scn.run_ps + hold));
+        // asserted at the end of the program, or PM_SETTLE after the power management request when the pair idles in Partial / Slumber (8.5.1.2 b)
+        let devslp_start = scn.run_ps + if scn.pm { sata::faults::PM_SETTLE } else { 0 };
+        let devslp_at = scn.devslp.map(|hold| (devslp_start, devslp_start + hold));
         let devslp_extra = scn.devslp.map_or(0, |hold| hold + scn.devslp_tail);
         let run_ps = if fault.is_some() { run_us.max(scn.run_ps / 1_000_000) * 1_000_000 } else { run_us * 1_000_000 } + if scn.pm { sata::faults::PM_SETTLE + scn.wake_tail } else { 0 } + devslp_extra;
         let pin = |p: &str, out: bool| {

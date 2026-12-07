@@ -138,6 +138,19 @@ impl Endpoint {
     }
 
     /// The Phy state name (for traces and assertions).
+    /// DevSleep_to_ReducedPwrState is supported by this end (8.5.1.2 c); the device also advertises it in IDENTIFY word 77 bit 7.
+    pub fn set_devsleep_reduced(&mut self, on: bool) {
+        match (&mut self.phy, &mut self.node) {
+            (PhyK::H(p), _) => p.cfg.devsleep_reduced = on,
+            (PhyK::D(p), Node::Dev(d)) => {
+                p.cfg.devsleep_reduced = on;
+                d.cfg.devsleep_reduced = on;
+                d.build_identify();
+            }
+            _ => {}
+        }
+    }
+
     pub fn phy_state(&self) -> St {
         match &self.phy {
             PhyK::H(p) => p.st,
@@ -227,6 +240,10 @@ impl Endpoint {
                 Node::Dev(d) => d.link.slumber,
             },
             devslp: self.devslp,
+            devsleep_enabled: match &self.node {
+                Node::Host(_) => false,
+                Node::Dev(d) => d.devsleep_enabled(),
+            },
         };
         let before = match &self.phy {
             PhyK::H(p) => p.st,
@@ -241,7 +258,7 @@ impl Endpoint {
             PhyK::D(p) => p.st,
         };
         // a host Phy that was powered down in DevSleep comes back with the layers above it reset
-        if before == St::DevSleep && after != St::DevSleep {
+        if before == St::DevSleep && !matches!(after, St::DevSleep | St::Partial | St::Slumber) {
             if let Node::Host(h) = &mut self.node {
                 h.comreset();
             }

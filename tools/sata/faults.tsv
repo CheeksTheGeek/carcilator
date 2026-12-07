@@ -38,6 +38,14 @@ SlowPartialExit	SATA-P4	phy
 SlowSlumberExit	SATA-P5	phy
 DevslpTooShort	SATA-P6	host
 HostWakeInDevslp	SATA-P7	phy
+HostLinkInDevslp	SATA-P7	phy
+DevslpExitLate	SATA-P8	phy
+DevslpNotEnabled	SATA-P9	phy
+DevslpDeaf	SATA-P9	phy
+DevslpReducedReturn	SATA-P10	phy
+DevsleepWordClear	SATA-D9	device
+DevsleepEnableUnsupported	SATA-D10	device
+DevsleepReducedNoSupport	SATA-D11	device
 WakeAtWrongSpeed	SATA-O13	phy
 UnknownFis	SATA-T1	device
 ShortRegisterFis	SATA-T2	device

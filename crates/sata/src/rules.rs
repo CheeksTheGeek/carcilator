@@ -51,6 +51,9 @@ rule_enum! {
         SlumberExit => ("SATA-P5", "SATA 3.2 Table 78 (Slumber); 8.4.4.3", "the far end answers a COMWAKE from Slumber within 10 ms"),
         DevslpMinAssert => ("SATA-P6", "SATA 3.2 8.5.1.1; Table 79 (MDAT)", "DEVSLP stays asserted at least 10 ms once asserted"),
         DevslpHostQuiet => ("SATA-P7", "SATA 3.2 8.5.1.1 b", "the host initiates no communication while DEVSLP is asserted (10 us debounce, defined here)"),
+        DevslpExit => ("SATA-P8", "SATA 3.2 8.5.1.2 a, b; Table 79 (DETO); a device in DR_Reset sends COMINIT (8.4.3 DP2), defined here as the readiness to detect OOB", "the device sends COMINIT within 20 ms (DETO) of the negation of DEVSLP"),
+        DevslpEnableGate => ("SATA-P9", "SATA 3.2 8.5.1.2 (enable, DMDT, idle conditions); 13.3.10", "the device enters DevSleep (goes quiet on DEVSLP) only when the Device Sleep feature is enabled, and does so when it is enabled and idle"),
+        DevslpReducedReturn => ("SATA-P10", "SATA 3.2 8.5.1.2 c A, B; 13.7.9.2.23", "a device that supports DevSleep_to_ReducedPwrState and saw DEVSLP asserted in Partial / Slumber returns there: it sends no COMINIT after the negation"),
         // ---- T: transport, FIS layouts (10.5) -----------------------------------------------------------------------------------------------
         FisTypeDefined => ("SATA-T1", "SATA 3.2 10.5.2.1 (Figure 274)", "the FIS type is one the specification defines"),
         FisLength => ("SATA-T2", "SATA 3.2 10.5.5 - 10.5.12 (FIS layouts)", "the length of a FIS fits its type (27h 5, 34h 5, 39h 1, 41h 7, 58h 3, 5Fh 5, A1h 2 Dwords)"),
@@ -89,6 +92,9 @@ rule_enum! {
         IdHwConfig => ("SATA-D5", "SATA 3.2 13.2.2.24", "IDENTIFY word 93 is 0000h"),
         IdEnabledSubset => ("SATA-D6", "SATA 3.2 13.2.2.20", "a feature enabled in word 79 is supported in word 78"),
         SetFeaturesCode => ("SATA-D7", "SATA 3.2 13.3.1 (Tables 102, 103)", "SET FEATURES 10h / 90h names a feature value 01h to 0Ah in Count"),
+        DevsleepEnabledWord => ("SATA-D9", "SATA 3.2 13.3.10; 13.2.2.20 (word 79 bit 8)", "IDENTIFY word 79 bit 8 is the Device Sleep setting of the last successful SET FEATURES 10h / 90h Count 09h (disabled at power on)"),
+        DevsleepUnsupportedAbort => ("SATA-D10", "SATA 3.2 13.3.10", "SET FEATURES enable / disable Device Sleep is aborted when IDENTIFY word 78 bit 8 is clear"),
+        DevsleepReducedNeedsSupport => ("SATA-D11", "SATA 3.2 13.7.9.2.23 b; 13.2.2.18, 13.2.2.19", "IDENTIFY word 77 bit 7 (DevSleep_to_ReducedPwrState) is set only with word 78 bit 8 (Device Sleep supported)"),
         IdSpeed => ("SATA-D8", "SATA 3.2 13.2.2.18", "IDENTIFY word 77 bits 3:1 hold the negotiated signaling speed"),
     }
 }

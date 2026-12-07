@@ -73,6 +73,8 @@ pub struct DevCfg {
     /// The device supports receipt of power management requests (word 76 bit 9) and Device Sleep (word 78 bit 8).
     pub pm: bool,
     pub devsleep: bool,
+    /// DevSleep_to_ReducedPwrState is supported (IDENTIFY word 77 bit 7, 13.7.9.2.23).
+    pub devsleep_reduced: bool,
     /// Complete queued commands in a random order and batch status returns.
     pub reorder: bool,
     /// Dwords the device needs before it answers a command and before it starts the data phase of a queued one (a slow device).
@@ -82,7 +84,7 @@ pub struct DevCfg {
 
 impl DevCfg {
     pub fn new() -> DevCfg {
-        DevCfg { sectors: 8192, packet: false, depth: 32, max_speed: Speed::G3, seed: 1, pm: true, devsleep: true, reorder: true, latency: 0, link: LinkCfg::new(false) }
+        DevCfg { sectors: 8192, packet: false, depth: 32, max_speed: Speed::G3, seed: 1, pm: true, devsleep: true, devsleep_reduced: false, reorder: true, latency: 0, link: LinkCfg::new(false) }
     }
 }
 
@@ -113,6 +115,10 @@ pub struct DevFaults {
     pub id_bad_word88: bool,
     pub id_bad_word93: bool,
     pub id_word79_extra: bool,
+    /// IDENTIFY word 79 bit 8 stays clear although Device Sleep was enabled (D9).
+    pub id_ds_word79_clear: bool,
+    /// SET FEATURES (Device Sleep) completes without error although the feature is not supported (D10).
+    pub ds_enable_unsupported_ok: bool,
     pub id_bad_speed: bool,
     pub unknown_fis: bool,
     pub wrong_dir_fis: bool,
@@ -280,13 +286,16 @@ impl Device {
         if f.id_bad_word76 {
             w[76] |= 1;
         }
-        w[77] = (self.speed as u16) << 1;
+        w[77] = (self.speed as u16) << 1 | if self.cfg.devsleep_reduced { 1 << 7 } else { 0 };
         if f.id_bad_speed {
             w[77] = ((self.speed as u16) % 3 + 1) << 1;
         }
         w[78] = 1 << 1 | 1 << 2 | if self.cfg.pm { 1 << 3 } else { 0 } | 1 << 4 | if self.cfg.devsleep { 1 << 8 } else { 0 };
         let e = &self.feat;
         w[79] = u16::from(e.nz_offset) << 1 | u16::from(e.auto_activate) << 2 | u16::from(e.dipm) << 3 | u16::from(e.in_order) << 4 | u16::from(e.devsleep) << 8;
+        if f.id_ds_word79_clear {
+            w[79] &= !(1 << 8);
+        }
         if f.id_word79_extra {
             w[79] |= 1 << 6;
         }
@@ -302,6 +311,11 @@ impl Device {
     }
 
     /// Hardware reset (COMRESET) or SRST: back to the power-on state, signature to be sent.
+    /// The Device Sleep feature is enabled (SET FEATURES 10h Count 09h; IDENTIFY word 79 bit 8).
+    pub fn devsleep_enabled(&self) -> bool {
+        self.feat.devsleep
+    }
+
     pub fn reset(&mut self) {
         self.phase = Phase::Idle;
         self.out.clear();
@@ -309,7 +323,10 @@ impl Device {
         self.done = 0;
         self.active = 0;
         self.ncq_err_tag = None;
+        // the Device Sleep setting is a software setting that is preserved across COMRESET (13.5.1, SSP enabled by default); only a power on reset disables it (13.3.10)
+        let ds = self.feat.devsleep;
         self.feat = Features::default();
+        self.feat.devsleep = ds;
         self.sig_pending = true;
         self.stats.resets += 1;
         self.build_identify();
@@ -650,7 +667,13 @@ impl Device {
             0x06 => self.feat.ssp = on,
             0x07 => self.feat.daps = on,
             0x08 => self.feat.hw_feature_ctl = on,
-            0x09 => self.feat.devsleep = on && self.cfg.devsleep,
+            0x09 => {
+                // 13.3.10: command aborted when Device Sleep is not supported
+                if !self.cfg.devsleep && !self.faults.ds_enable_unsupported_ok {
+                    return false;
+                }
+                self.feat.devsleep = on && self.cfg.devsleep;
+            }
             _ => return false,
         }
         true

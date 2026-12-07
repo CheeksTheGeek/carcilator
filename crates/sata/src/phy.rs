@@ -39,6 +39,8 @@ pub struct PhyIn {
     pub slumber: bool,
     /// DEVSLP asserted (device) / the host asserts DEVSLP (host side, with its phy powered down).
     pub devslp: bool,
+    /// Device: the Device Sleep feature is enabled (SET FEATURES 10h, Count 09h; IDENTIFY word 79 bit 8): the device ignores DEVSLP otherwise (8.5.1.2).
+    pub devsleep_enabled: bool,
 }
 
 /// Outputs of a Phy poll.
@@ -117,6 +119,14 @@ pub struct PhyCfg {
     pub dmdt: Ps,
     /// Defect: the host Phy sends a COMWAKE 2 ms after DEVSLP was asserted instead of staying powered down (8.5.1.1 b).
     pub wake_in_devslp: bool,
+    /// Defect: the host Phy keeps its Link up while DEVSLP is asserted (8.5.1.1 b: no host to device communication).
+    pub keep_link_in_devslp: bool,
+    /// Defect: the device enters DevSleep although the feature is not enabled (8.5.1.2: it ignores DEVSLP until enabled).
+    pub devslp_ignores_enable: bool,
+    /// Defect: the device never enters DevSleep although it is enabled and idle (8.5.1.2).
+    pub devslp_deaf: bool,
+    /// DevSleep_to_ReducedPwrState is supported (IDENTIFY word 77 bit 7, 13.7.9.2.23): after DEVSLP was asserted in Partial / Slumber the end returns there (8.5.1.2 c).
+    pub devsleep_reduced: bool,
     /// Reset speed negotiation (RSN, 8.4.2 HP6 f): the host resets at once when it sees a lower speed than it expects.
     pub rsn: bool,
     /// Asynchronous signal recovery (8.2): the host answers an unsolicited COMINIT with a COMRESET.
@@ -147,6 +157,10 @@ impl PhyCfg {
             exit_devsleep: 15_000_000_000,
             dmdt: 10_000_000,
             wake_in_devslp: false,
+            keep_link_in_devslp: false,
+            devslp_ignores_enable: false,
+            devslp_deaf: false,
+            devsleep_reduced: false,
             rsn: false,
             asr: true,
             junk_after_reset: false,
@@ -176,11 +190,13 @@ pub struct HostPhy {
     wake_idle_until: Ps,
     /// Left DevSleep: the next COMINIT of the device is answered with a COMRESET (the device resumed in DR_Reset, 8.5.1.2 b).
     devslp_exit: bool,
+    /// The state DEVSLP was asserted in (Ready, Partial or Slumber): DevSleep_to_ReducedPwrState returns there (8.5.1.2 c).
+    ds_from: St,
 }
 
 impl HostPhy {
     pub fn new(cfg: PhyCfg) -> HostPhy {
-        HostPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: Speed::G1, resume_pending: false, wake_seen: false, waking: false, negotiated: None, solicited: true, wake_idle_until: 0, devslp_exit: false }
+        HostPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: Speed::G1, resume_pending: false, wake_seen: false, waking: false, negotiated: None, solicited: true, wake_idle_until: 0, devslp_exit: false, ds_from: St::Ready }
     }
 
     fn enter(&mut self, st: St, now: Ps) {
@@ -294,19 +310,32 @@ impl HostPhy {
                     self.enter(St::Partial, now);
                 } else if i.slumber {
                     self.enter(St::Slumber, now);
-                } else if i.devslp {
+                } else if i.devslp && !self.cfg.keep_link_in_devslp {
                     // 8.5.1.1: the host asserted DEVSLP; its Phy powers down (no signal on the line) and ignores the device
+                    self.ds_from = St::Ready;
                     self.enter(St::DevSleep, now);
                 }
             }
             St::DevSleep => {
                 if !i.devslp {
-                    // DEVSLP negated: the Phy powers up and waits for the COMINIT of the device that resumes in DR_Reset (8.5.1.2 b)
-                    self.devslp_exit = true;
-                    self.enter(St::AwaitCominit, now);
+                    if self.cfg.devsleep_reduced && matches!(self.ds_from, St::Partial | St::Slumber) {
+                        // DevSleep_to_ReducedPwrState: the device went back to Partial / Slumber (8.5.1.2 c A, B); so does the host
+                        let back = self.ds_from;
+                        self.enter(back, now);
+                        self.resume_pending = true;
+                    } else {
+                        // DEVSLP negated: the Phy powers up and waits for the COMINIT of the device that resumes in DR_Reset (8.5.1.2 b, c C)
+                        self.devslp_exit = true;
+                        self.enter(St::AwaitCominit, now);
+                    }
                 } else if self.cfg.wake_in_devslp && now - self.t_enter >= 2_000_000_000 {
                     self.enter(St::Comwake, now);
                 }
+            }
+            St::Partial | St::Slumber if i.devslp && !self.waking && !i.rx_wake && !self.cfg.keep_link_in_devslp => {
+                // the host asserts DEVSLP in Partial / Slumber (8.5.1.1: the Link layer is idle); the Phy powers down
+                self.ds_from = self.st;
+                self.enter(St::DevSleep, now);
             }
             St::Partial | St::Slumber => {
                 self.resume_pending = true;
@@ -379,11 +408,13 @@ pub struct DevPhy {
     /// DEVSLP asserted since (debounce, Table 79 DMDT) / negated since (DevSleep exit time runs from the negation, 8.5.1.2 a).
     devslp_since: Option<Ps>,
     devslp_neg: Option<Ps>,
+    /// The state DEVSLP was detected in (Ready, Partial or Slumber).
+    ds_from: St,
 }
 
 impl DevPhy {
     pub fn new(cfg: PhyCfg) -> DevPhy {
-        DevPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: cfg.max, por: true, wake_seen: false, waking: false, negotiated: None, t_idle_from: 0, started: false, in_reset: true, resume: false, devslp_since: None, devslp_neg: None }
+        DevPhy { cfg, st: St::Reset, t_enter: 0, oob: OobTx::default(), speed: cfg.max, por: true, wake_seen: false, waking: false, negotiated: None, t_idle_from: 0, started: false, in_reset: true, resume: false, devslp_since: None, devslp_neg: None, ds_from: St::Ready }
     }
 
     fn enter(&mut self, st: St, now: Ps) {
@@ -499,9 +530,10 @@ impl DevPhy {
                 }
                 // DEVSLP asserted for at least DMDT (8.5.1.2 b); the device is idle (no command, DI0) whenever the host asserts it (8.5.1.1)
                 if self.st == St::Ready {
-                    if i.devslp {
+                    if i.devslp && !self.cfg.devslp_deaf && (i.devsleep_enabled || self.cfg.devslp_ignores_enable) {
                         let a = *self.devslp_since.get_or_insert(now);
                         if now - a >= self.cfg.dmdt {
+                            self.ds_from = St::Ready;
                             self.enter(St::DevSleep, now);
                         }
                     } else {
@@ -509,7 +541,18 @@ impl DevPhy {
                     }
                 }
             }
+            St::Partial | St::Slumber if i.devslp && !self.waking && !i.rx_wake && (i.devsleep_enabled || self.cfg.devslp_ignores_enable) && {
+                let a = *self.devslp_since.get_or_insert(now);
+                now - a >= self.cfg.dmdt
+            } => {
+                // DEVSLP asserted for DMDT while the device idles in Partial / Slumber (8.5.1.2 b, d)
+                self.ds_from = self.st;
+                self.enter(St::DevSleep, now);
+            }
             St::Partial | St::Slumber => {
+                if !i.devslp {
+                    self.devslp_since = None;
+                }
                 self.resume = true;
                 if i.rx_wake {
                     self.wake_seen = true;
@@ -541,9 +584,15 @@ impl DevPhy {
                 } else {
                     let n = *self.devslp_neg.get_or_insert(now);
                     if now - n >= self.cfg.exit_devsleep {
-                        // DevSleep_to_ReducedPwrState is not supported here: the device resumes in DR_Reset (8.5.1.2 b)
-                        self.enter(St::Reset, now);
-                        self.in_reset = false;
+                        if self.cfg.devsleep_reduced && matches!(self.ds_from, St::Partial | St::Slumber) {
+                            // DevSleep_to_ReducedPwrState: back to DR_Partial / DR_Slumber (8.5.1.2 c A, B)
+                            let back = self.ds_from;
+                            self.enter(back, now);
+                        } else {
+                            // not supported, or DEVSLP was asserted in DR_Ready: the device resumes in DR_Reset (8.5.1.2 b, c C)
+                            self.enter(St::Reset, now);
+                            self.in_reset = false;
+                        }
                     }
                 }
             }

@@ -295,7 +295,7 @@ fn reserved_mask(t: u8) -> &'static [u32] {
         // byte 1 bits 7, 5, 4; Dword 2 byte 3; Dword 3 bytes 3, 2; Dword 4
         T_REG_D2H => &[0x0000_B000, 0, 0xFF00_0000, 0xFFFF_0000, 0xFFFF_FFFF],
         T_DMA_ACT => &[0xFFFF_F000],
-        T_DMA_SETUP => &[0xFFFF_1000, 0, 0, 0xFFFF_FFFF, 0x0000_0003, 0x0000_0001, 0xFFFF_FFFF],
+        T_DMA_SETUP => &[0xFFFF_1000, 0, 0, 0xFFFF_FFFF, 0, 0, 0xFFFF_FFFF],
         T_BIST => &[0xFF02_F000, 0, 0],
         T_PIO_SETUP => &[0x0000_9000, 0, 0xFF00_0000, 0x00FF_0000, 0xFFFF_0000],
         // Status byte bits 7 and 3, byte 1 bits 5:4

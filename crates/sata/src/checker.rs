@@ -216,7 +216,6 @@ struct Cx {
     post_wake: bool,
     pm_state: Option<(bool, Ps)>,
     ident_pending: bool,
-    id_word78: u16,
     neg_speed: Option<Speed>,
 }
 
@@ -998,9 +997,9 @@ impl Checker {
         }
         let Some(fis) = Fis::parse(f) else { return };
         // 10.5.9.5: nothing but data between a DMA Setup and the end of its transfer count
+        // a frame the host had started before the DMA Setup ended is in flight and not held against it
         let sof = self.d[di(dir)].t_sof;
-        let win = u64::from(lim("grace", i64::from(self.cfg.grace)) as u32) * self.dword_ps(di(dir));
-        if dir == Dir::H2D && self.cx.fpdma_left > 0 && !self.cx.ncq_err && !matches!(fis, Fis::Data { .. }) && sof > self.cx.fpdma_t + win {
+        if dir == Dir::H2D && self.cx.fpdma_left > 0 && !self.cx.ncq_err && !matches!(fis, Fis::Data { .. }) && sof > self.cx.fpdma_t {
             viol!(self, Rule::FpdmaAtomic, t, "host FIS {:02X} (SOFP at {sof} ps) during a first-party DMA data phase ({} bytes left of the setup at {} ps)", f[0] as u8, self.cx.fpdma_left, self.cx.fpdma_t);
         }
         match (dir, fis) {
@@ -1186,9 +1185,18 @@ impl Checker {
     }
 
     fn on_pio_setup(&mut self, t: Ps, p: PioSetup) {
+        if p.d {
+            // the PIO Setup itself is the context of the Data FIS that follows
+            self.cx.pio_in_expect = Some(u32::from(p.transfer_count));
+        }
         let Some(mut cmd) = self.cx.cmd else { return };
         if p.d {
-            if pio_in_command(cmd.command) || cmd.command == op::PACKET {
+            if cmd.command == op::PACKET && cmd.packet_setup {
+                // the first PIO Setup of PACKET carries the command packet to the device (11.12)
+                viol!(self, Rule::PacketSequence, t, "first PIO Setup of PACKET has D = 1");
+                cmd.packet_setup = false;
+                self.cx.cmd = Some(cmd);
+            } else if pio_in_command(cmd.command) || cmd.command == op::PACKET {
                 let last = cmd.blocks_left <= 1;
                 let e_ok = if cmd.command == op::PACKET { p.e_status & (st::BSY | st::DRQ) == 0 } else if last { p.e_status & (st::BSY | st::DRQ) == 0 } else { p.e_status & st::BSY != 0 && p.e_status & st::DRQ == 0 };
                 if !p.i || p.status & st::DRQ == 0 || p.status & st::BSY != 0 || !e_ok {
@@ -1196,9 +1204,9 @@ impl Checker {
                 }
                 cmd.blocks_left = cmd.blocks_left.saturating_sub(1);
                 self.cx.cmd = Some(cmd);
+                // the command is over at the last block
+                self.cx.pio_final = p.e_status & (st::BSY | st::DRQ) == 0 && cmd.blocks_left == 0;
             }
-            self.cx.pio_in_expect = Some(u32::from(p.transfer_count));
-            self.cx.pio_final = p.e_status & (st::BSY | st::DRQ) == 0;
         } else {
             if cmd.command == op::PACKET && cmd.packet_setup {
                 if p.transfer_count != 12 && p.transfer_count != 16 {

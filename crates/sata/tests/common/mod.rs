@@ -272,3 +272,89 @@ pub fn oob(c: &mut Checker, dir: Dir, t0: Ps, n: usize, burst: Ps, gap: Ps) -> P
     }
     t - gap
 }
+
+/// A conversation: frames in sequence with the time of each frame's EOFP.
+pub struct Cv {
+    pub t: Tr,
+}
+
+impl Cv {
+    pub fn new() -> Cv {
+        Cv { t: Tr::new() }
+    }
+    pub fn with(cfg: CheckCfg) -> Cv {
+        Cv { t: Tr::with(cfg) }
+    }
+    /// Send a frame; returns the time of its EOFP.
+    pub fn raw(&mut self, dir: Dir, w: &[u32], o: &Fo) -> Ps {
+        self.t.level();
+        let base = self.t.h.len();
+        let (s, _) = frame(w, o);
+        let eof = s.iter().position(|d| classify(*d) == Rx::Prim(Prim::Eof)).unwrap();
+        send(&mut self.t, dir, w, o);
+        self.t.time_of(base + eof)
+    }
+    pub fn h(&mut self, f: Fis) -> Ps {
+        let w = f.dwords();
+        let r = self.raw(Dir::H2D, &w, &Fo::default());
+        self.t.pad(2);
+        r
+    }
+    pub fn d(&mut self, f: Fis) -> Ps {
+        let w = f.dwords();
+        let r = self.raw(Dir::D2H, &w, &Fo::default());
+        self.t.pad(2);
+        r
+    }
+    pub fn gap(&mut self, n: usize) {
+        self.t.pad(n);
+    }
+    /// The signature after a reset.
+    pub fn sig(&mut self) {
+        let w = signature_fis();
+        self.raw(Dir::D2H, &w, &Fo::default());
+        self.t.pad(2);
+    }
+    /// (ids, [(id, t)])
+    pub fn out(mut self) -> (Vec<&'static str>, Vec<(&'static str, Ps)>) {
+        let v = self.t.finish();
+        let mut ids: Vec<&str> = v.iter().map(|x| x.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        (ids, v)
+    }
+}
+
+pub fn pio_setup(d: bool, i: bool, status: u8, e_status: u8, count: u16) -> Fis {
+    Fis::PioSetup(PioSetup { pm: 0, i, d, status, error: 0, lba: 0, device: 0x40, count: 1, e_status, transfer_count: count })
+}
+
+pub fn data(n: usize) -> Fis {
+    Fis::Data { pm: 0, data: (0..n as u32).map(|i| i.wrapping_mul(0x0101_0101)).collect() }
+}
+
+pub fn ncq_cmd(read: bool, tag: u8, sectors: u16) -> Fis {
+    let mut r = cmd(if read { 0x60 } else { 0x61 });
+    r.features = sectors;
+    r.count = u16::from(tag) << 3;
+    Fis::RegH2D(r)
+}
+
+pub fn ack() -> Fis {
+    regd2h(0x50, 0, false)
+}
+
+pub fn dma_setup(tag: u64, d: bool, a: bool, offset: u32, count: u32) -> Fis {
+    Fis::DmaSetup(DmaSetup { pm: 0, a, i: false, d, buf_id: tag, offset, count })
+}
+
+pub fn sdb(act: u32, i: bool, err: bool) -> Fis {
+    Fis::Sdb(Sdb { pm: 0, n: false, i, status_hi: 0, status_lo: u8::from(err), error: if err { 4 } else { 0 }, act })
+}
+
+pub fn setfeat(f: u8, code: u8) -> Fis {
+    let mut r = cmd(0xEF);
+    r.features = u16::from(f);
+    r.count = u16::from(code);
+    Fis::RegH2D(r)
+}

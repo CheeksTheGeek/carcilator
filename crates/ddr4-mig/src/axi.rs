@@ -146,7 +146,7 @@ pub struct AxiAdapter {
     ar: VecDeque<Burst>,
     b: VecDeque<u32>,
     r_tags: VecDeque<(u32, bool)>,
-    r_out: VecDeque<([u8; WORD], [u8; WORD], u32, bool)>,
+    r_out: VecDeque<([u8; WORD], [u8; WORD], u32, bool, u8)>,
     // the native command / data being presented
     cmd: Option<(bool, u64)>,
     data: Option<([u8; WORD], [u8; WORD], u64)>,
@@ -156,12 +156,17 @@ pub struct AxiAdapter {
     last_out: AxiOut,
     outstanding_reads: usize,
     pub stats: (u64, u64),
+    /// `app_correct_en` of the commands (ECC decode enabled; the MIG always decodes).
+    pub correct_en: bool,
+    /// Answer a read beat whose word had an uncorrectable error with SLVERR (PG353 Chapter 5, ECC: "SLVERR response is seen on the read response bus").
+    pub ue_slverr: bool,
 }
 
 impl AxiAdapter {
     pub fn new(ecc: bool) -> AxiAdapter {
         AxiAdapter {
             ecc,
+            correct_en: true,
             ..AxiAdapter::default()
         }
     }
@@ -210,7 +215,8 @@ impl AxiAdapter {
         }
         if nat.rd_valid {
             if let Some((id, last)) = self.r_tags.pop_front() {
-                self.r_out.push_back((nat.rd_data, nat.rd_x, id, last));
+                let resp = if self.ue_slverr && nat.ecc_multiple != 0 { 2 } else { 0 };
+                self.r_out.push_back((nat.rd_data, nat.rd_x, id, last, resp));
             }
             self.outstanding_reads -= 1;
         }
@@ -246,7 +252,7 @@ impl AxiAdapter {
                 }
             }
         }
-        let mut app = AppIn { correct_en: true, ..AppIn::default() };
+        let mut app = AppIn { correct_en: self.correct_en, ..AppIn::default() };
         if let Some((write, a)) = self.cmd {
             app.en = true;
             app.cmd = if !write {
@@ -278,12 +284,13 @@ impl AxiAdapter {
             out.bvalid = true;
             out.bid = id;
         }
-        if let Some(&(d, dx, id, last)) = self.r_out.front() {
+        if let Some(&(d, dx, id, last, resp)) = self.r_out.front() {
             out.rvalid = true;
             out.rdata = d;
             out.rdata_x = dx;
             out.rid = id;
             out.rlast = last;
+            out.rresp = resp;
         }
         self.last_out = out;
         (out, app)

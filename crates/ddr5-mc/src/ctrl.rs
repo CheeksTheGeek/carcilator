@@ -550,7 +550,9 @@ impl Ddr5Mc {
             let head = self.queues[bi].front();
             let cand: Option<((u8, u8, u8, u64), Cmd)> = match (b.open, head) {
                 (Some(_), _) if m - b.t_act >= max_open && self.e_pre(bi) <= m => Some(((0, 0, 0, 0), Cmd::Pre(bi))),
-                (Some(row), Some(h)) if h.req.row == row => {
+                // a row open for the limit takes no more hits: a stream of them would otherwise keep the last write's recovery in the future for ever and the
+                // guard above could never fire
+                (Some(row), Some(h)) if h.req.row == row && m - b.t_act < max_open => {
                     (self.e_col(bi, h.req.write) <= m).then(|| ((1, (self.last_col_write != Some(h.req.write)) as u8, (self.last_col_bg == Some(bg)) as u8, h.seq), Cmd::Col(bi)))
                 }
                 (Some(_), Some(h)) => (self.e_pre(bi) <= m).then_some(((3, 0, 0, h.seq), Cmd::Pre(bi))),

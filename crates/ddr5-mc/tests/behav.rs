@@ -410,3 +410,78 @@ fn a_phy_initiated_update_at_any_moment_of_busy_traffic_is_handled_cleanly() {
     assert!(worst + 2 < p.tphyupd_resp, "worst drain {worst} DFI clocks, deadline {}", p.tphyupd_resp);
     assert!(worst > 0, "some update waited for a window to drain");
 }
+
+/// Measures of the scheduler's preferences over a saturated mixed run: (column commands, direction switches, columns on the same bank group as the one before,
+/// ACTs, ACTs on the same bank group as the one before).
+fn preferences(refresh: RefreshMode, rows: u64, seed: u64) -> (u64, u64, u64, u64, u64) {
+    let spec = Spec { refresh, ..Spec::default() };
+    let cfg = Config::new(spec.width, spec.density, spec.grade, spec.bin).unwrap();
+    let mut rig = Rig::new(&spec);
+    rig.mc.trace = Some(Vec::new());
+    let mut tr = Traffic::new(seed, spec.width, &cfg);
+    tr.rows = rows;
+    run_traffic(&mut rig, &mut tr, 6000, 6_000_000);
+    let bpg = rig.mc.p.banks_per_group as usize;
+    let t = rig.mc.trace.take().unwrap();
+    let (mut cols, mut sw, mut same_bg, mut acts, mut act_same) = (0, 0, 0, 0, 0);
+    let (mut lastdir, mut lastbg, mut lastactbg) = (None, None, None);
+    for (_, s) in &t {
+        let num = |s: &str| s.trim_start_matches(|c: char| !c.is_ascii_digit()).split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<usize>().unwrap();
+        if s.starts_with("Col(") {
+            let wr = s.ends_with("WR");
+            let bg = num(s) / bpg;
+            cols += 1;
+            if lastdir.is_some_and(|d| d != wr) {
+                sw += 1;
+            }
+            if lastbg == Some(bg) {
+                same_bg += 1;
+            }
+            lastdir = Some(wr);
+            lastbg = Some(bg);
+        } else if s.starts_with("Act(") {
+            let bg = num(s) / bpg;
+            acts += 1;
+            if lastactbg == Some(bg) {
+                act_same += 1;
+            }
+            lastactbg = Some(bg);
+        }
+    }
+    (cols, sw, same_bg, acts, act_same)
+}
+
+#[test]
+fn the_scheduler_batches_directions_and_alternates_bank_groups() {
+    // preferences, not rules (every order is legal; the limits are enforced by the earliest-legal-clock functions): same direction as the last column command first,
+    // a different bank group from the last column command (tCCD_S instead of tCCD_L) first, a different bank group for the next ACT (tRRD_S) first
+    for (rows, seed) in [(3u64, 5u64), (40, 6)] {
+        let (cols, sw, same_bg, acts, act_same) = preferences(RefreshMode::AllBank, rows, seed);
+        assert!(sw * 100 < cols * 8, "rows {rows}: {sw} direction switches in {cols} column commands");
+        assert!(same_bg * 100 < cols * 5, "rows {rows}: {same_bg} same-bank-group successions in {cols} column commands");
+        assert!(act_same * 100 < acts * 10, "rows {rows}: {act_same} same-bank-group successions in {acts} activations");
+    }
+}
+
+#[test]
+fn the_open_time_guard_closes_a_busy_row_at_the_first_legal_clock() {
+    // a stream of row hits keeps one row busy past the open-time limit: the precharge then goes out as soon as the last write's recovery allows
+    let spec = Spec { fault: Fault::RefSkip { after: 0 }, ..Spec::default() };
+    let mut rig = init_rig(&spec);
+    let p = params(&spec, &rig);
+    let mut i = 0u32;
+    let stop = rig.steps + (5 * p.trefi1 / 4) as u64;
+    while rig.steps < stop {
+        let r = Request { id: i + 1, write: true, bg: 0, ba: 0, row: 9, col: 16 * (i % 8), data: [3; 16] };
+        if rig.mc.submit(r).is_ok() {
+            i += 1;
+        }
+        rig.step();
+    }
+    let act = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::Act { .. })).unwrap().0;
+    let (pre, _) = rig.cmd_log.iter().find(|&&(_, w)| matches!(decode_first(w), First::PrePb { .. })).map(|&(m, w)| (m, w)).unwrap();
+    let last_wr = rig.cmd_log.iter().filter(|&&(m, w)| m < pre && matches!(decode_first(w), First::Wr { .. })).last().unwrap().0;
+    assert!(pre - act >= 2 * p.trefi1);
+    assert_eq!(pre, (act + 2 * p.trefi1).max(last_wr + p.wl + 8 + p.nwr), "the guard waits for the write recovery of the last write, no longer");
+    assert!(rig.device_rules().is_empty() && rig.dfi_rules().is_empty());
+}

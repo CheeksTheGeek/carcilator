@@ -74,6 +74,17 @@ tRST >= 20 ns, tINIT <= 40 ms, tRESP1 <= 1 ms, tRESP2 <= 4 us, tRESP3 10 .. 200 
 tSREF >= 1 ms, tOP >= 1 ms, tRXD / tTXD / tSigDet <= 50 us, tLRP 100 .. 250 ns, tLRT <= 1.5 us, tLRE <= 400 ns, tLRTPRBS 25 .. 50 ms, tHW >= 200 ms (Warm Reset).
 tPSC and tQUIESCE are TBD / unnamed in the text: "defined here".
 
+## 7b. Physical layer, logical sub-block (`crates/hmc/src/phy.rs`, rules PH1 .. PH5; full-width links only)
+Link Serialization (Table 3): a 128-bit FLIT is 8 UI on 16 lanes, lane l carries FLIT bit 16u + l in UI u, least significant portion first (half / quarter width, Tables 4, 5: not modelled).
+Scrambling (Table 6): PRBS31 `1 + x-28 + x-31` (protocol 2.x, default), PRBS15 `1 + x-14 + x-15` (1.x); "XOR the LSB of the LFSR with the data. Seeding values vary per lane."
+TS1 (Table 7): 16-bit character `1111 0000 LLLL SSSS`, bit 0 sent first, L = 0xC on the highest numbered active lane, 0x3 on the lowest, 0x5 on any other, S a 4-bit counter incrementing per
+TS1 sent on a lane (HMC-30G-VSR: the HMC transmitter may increment every 1, 2 or 4 characters); the TS1 -> NULL transition may fall on any byte boundary (note 5), so no odd-beat rule.
+Run length: at most 100 consecutive identical digits on any lane ("a run of 101 or more ... must not be generated"), downstream and (by the HMC's own design) upstream.
+Lane reversal (external lane 0 is internal lane 15) and per-lane polarity are detected by the receiver from the training sequence and "remain unchanged thereafter".
+Defined here: the seed values (`phy::seed`, nonzero, different per lane); PRBS beats are all-zero data through the scrambler; the register is seeded when a transmitter starts after idle
+and advances every UI of every non-idle beat; a TS1 phase starts at a character boundary; polarity of a lane is recovered from the 32nd digit of the zero-data training stream (the
+recurrence holds up to a constant inversion), reversal from the lane fields of the first TS1 character; PH1 is judged on zero-data beats only (PRBS and the NULL FLITs before the first packet).
+
 ## 8. "Defined here" choices
 Per-lane scrambler seeds; retry buffer depth (512 FLITs = pointer space); IRTRY transmit / receive counts (Register Addendum, absent); retry timeout and attempt limit; link
 input buffer size; vault latency; poison code; tQUIESCE; tPSC.

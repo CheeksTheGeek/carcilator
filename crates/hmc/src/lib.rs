@@ -4,7 +4,7 @@
 //! * `crc`, `cmd`, `pkt`: the Koopman CRC, the command tables and the packet codec (revision 2.1 and, for interoperability with openHMC, revision 1.1).
 //! * `addr`, `atomic`, `mem`: the vault / bank address map, the atomic operations and the cube memory.
 //! * `link`: one end of a link: link master and link slave with sequence numbers, retry pointers, the retry buffer, IRTRY sequences and token flow control.
-//! * `phy`: lane serialization, scramblers, TS1 training, run length limit and the initialization / power state machine with the specification's timing (`timing_gen`).
+//! * `phy`: lane serialization, scrambler (PRBS31 / PRBS15), TS1 training character, run length limit, lane reversal and polarity (`Tx`, `LineChk`; the PH rules). The initialization / power timing is judged at pin level by `chk` (`timing_gen`).
 //! * `cube`, `host`: a cube (link slave + vault execution + link master) and a host (tags, tokens, traffic).
 //! * `chk`: the rule checker; `rules`: the cited rule catalogue; `rules_since`: the revision history of each rule.
 
@@ -20,6 +20,7 @@ pub mod host;
 pub mod link;
 pub mod mem;
 pub mod mutation;
+pub mod phy;
 pub mod pkt;
 pub mod rules;
 mod rules_since;

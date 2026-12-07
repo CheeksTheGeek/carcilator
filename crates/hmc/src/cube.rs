@@ -32,6 +32,8 @@ impl CubeCfg {
 pub struct Cube {
     pub cfg: CubeCfg,
     pub link: LinkEnd,
+    /// the transmitting logical sub-block of the cube (upstream lanes)
+    pub phy: crate::phy::Tx,
     pub mem: Mem,
     pub regs: Regs,
     pending: VecDeque<(u64, Packet)>,
@@ -47,6 +49,11 @@ pub struct Cube {
 }
 
 impl Cube {
+    /// The line bits of one beat the cube sends (`k`: 0 idle, 1 PRBS, 2 TS1, 3 FLIT).
+    pub fn line(&mut self, k: u8, f: Flit) -> Flit {
+        self.phy.beat(k, f)
+    }
+
     pub fn new(cfg: CubeCfg) -> Cube {
         let mut regs = Regs::new(cfg.cube_id);
         // the Address Configuration register comes up with the configured maximum block size and density (the model's `cfg` must not be ignored by `map()`)
@@ -57,7 +64,7 @@ impl Cube {
             MaxBlock::B256 => 3,
         }) | if cfg.density == Density::G8 { 4 } else { 0 };
         let link = LinkEnd::new(cfg.link.clone());
-        Cube { cfg, link, mem: Mem::default(), regs, pending: VecDeque::new(), cycle: 0, mode_busy: false, executed: 0, last_vault: 0, last_bank: 0, fault_drop: None, queued: 0 }
+        Cube { phy: crate::phy::Tx::new(cfg.rev), cfg, link, mem: Mem::default(), regs, pending: VecDeque::new(), cycle: 0, mode_busy: false, executed: 0, last_vault: 0, last_bank: 0, fault_drop: None, queued: 0 }
     }
 
     /// The address map selected by the Address Configuration register.

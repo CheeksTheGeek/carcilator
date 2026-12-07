@@ -13,7 +13,10 @@
 //!
 //! Parameters (longint): CLK_PS, DENS, BLOCK, CUBE_ID, TOTAL (requests), WINDOW, PWR (0 none, 1 retraining pulse, 2 sleep, 3 both), LRP_NS, SLEEP_NS, OP_NS (high time before the
 //! sleep), MAXC (watchdog in clocks), RXTOK. Plusargs: +SEED=n, +FLIPH=n / +FLIPC=n (corrupt the n-th non-NULL FLIT of that direction, counted from the link start; n=1 is the first), +HQ=n (host link
-//! quirk: 1 no StartRetry, 2 no ClearErrorAbort, 3 altered replay, 4 new packet before replay), +HMC_QUIET.
+//! quirk: 1 no StartRetry, 2 no ClearErrorAbort, 3 altered replay, 4 new packet before replay), +PHYF=n (physical-layer defect of the line model: 1/2 PH1,
+//! 3/4 PH2, 5/6 PH3, 7/8 PH4, 9/10 PH5; odd = host transmitter, even = cube transmitter), +PHYO=1 (legal board: lane reversal and polarity inversion), +TS1HOLD=n (cube TS1 sequence
+//! increments every n characters, 1 / 2 / 4), +HMC_QUIET. Both directions are judged at line level (`Checker::beat_line`): the host's bits by `hmc::phy::Tx` in the host model, the cube's
+//! (the SV reference is FLIT level) by the wire model `cphy`.
 
 #![allow(clippy::too_many_arguments, clippy::collapsible_if)]
 
@@ -72,6 +75,8 @@ pub struct HmcHostMon {
     nflit: [u64; 2],
     /// HQ=4 (a packet before the retransmission ends): the host quirk needs a retry with room in the retry buffer, so the H2C flip re-arms until the early packet has been sent
     hq4: bool,
+    /// the transmitting logical sub-block of the cube's direction (the reference cube is FLIT level: the wire model scrambles its beats, `hmc::phy`); the host's is `host.phy`
+    cphy: hmc::phy::Tx,
     /// after a retraining pulse or sleep the cube's NULL / TS1 are stale until its LxTXPS has fallen and risen again (HMC 2.1 Table 113: LxTXPS follows LxRXPS)
     txps_wait: Option<bool>,
     hits: u64,
@@ -148,6 +153,28 @@ impl Foreign for HmcHostMon {
             4 => host.link.quirks.new_before_replay = true,
             _ => {}
         }
+        let mut cphy = hmc::phy::Tx::new(rev);
+        let hold = plus(init, "TS1HOLD=").unwrap_or(1) as u32;
+        cphy.hold = hold;
+        k.ts1_hold[C2H] = hold;
+        // +PHYO=1: a legal board (host lanes reversed, some lanes inverted); +PHYF=n: a physical-layer defect, one rule each (1/2 PH1, 3/4 PH2, 5/6 PH3, 7/8 PH4, 9/10 PH5; odd = host, even = cube)
+        if plus(init, "PHYO=") == Some(1) {
+            host.phy.orient = hmc::phy::Orient { reversed: true, invert: 0x8421 };
+            cphy.orient = hmc::phy::Orient { reversed: false, invert: 0x0F00 };
+        }
+        match plus(init, "PHYF=").unwrap_or(0) {
+            1 => host.phy.quirks.poly_tap = Some(27),
+            2 => cphy.quirks.poly_tap = Some(27),
+            3 => host.phy.quirks.same_seed = true,
+            4 => cphy.quirks.same_seed = true,
+            5 => host.phy.quirks.zero_lane = Some(7),
+            6 => cphy.quirks.zero_lane = Some(2),
+            7 => host.phy.quirks.ts1_bad_field = true,
+            8 => cphy.quirks.ts1_seq_skip = true,
+            9 => host.phy.quirks.flip_reversal_on_retrain = true,
+            10 => cphy.quirks.flip_polarity_on_retrain = true,
+            _ => {}
+        }
         let clocks = |ns: i64| ((ns as u64 * 1000) / clk) as u32;
         let mut flip = [None, None];
         if let Some(c) = plus(init, "FLIPH=") {
@@ -176,6 +203,7 @@ impl Foreign for HmcHostMon {
             flip,
             nflit: [0; 2],
             hq4: plus(init, "HQ=") == Some(4),
+            cphy,
             txps_wait: None,
             hits: 0,
             seen_cube_null: false,
@@ -280,7 +308,8 @@ impl Foreign for HmcHostMon {
             }
         }
         // the wire hit is announced BEFORE the beat (as for H2C), so a hit on a single-FLIT packet belongs to that packet and not to the next one
-        self.chk.beat(tc, C2H, ck, cf);
+        let cl = self.cphy.beat(ck, cf);
+        self.chk.beat_line(tc, C2H, ck, cl);
         // ---- host side
         let (mut hk, mut hf) = (0u8, 0u128);
         let mut rxps = self.rxps;
@@ -398,7 +427,8 @@ impl Foreign for HmcHostMon {
         if hk == 3 && hf != 0 {
             self.last_act = self.cyc;
         }
-        self.chk.beat(t, H2C, hk, hf);
+        let hl = self.host.phy.beat(hk, hf);
+        self.chk.beat_line(t, H2C, hk, hl);
         // a link that stopped carrying packets with requests still open (a dropped response, a lost packet) ends the run: the checker's own deadlines judge it
         if matches!(self.ph, Ph::Run) && !self.host.done() && self.cyc - self.last_act > 20_000 {
             self.finish(io, t, None);
@@ -467,8 +497,9 @@ impl HmcHostMon {
         let ids = self.chk.ids();
         let st = &self.chk.stats;
         let counters = format!(
-            "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={}",
-            self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc
+            "seed={} requests={} completed={} errors={} reqpk={} rsppk={} retries={} replayed={} irtry={} atomics={} reads_checked={} trains={} flips={} cycles={} phy_trainings={} ts1_chars={} inverted_lanes={}",
+            self.seed, self.host.issued, self.host.completed, self.host.errors, st.packets[H2C], st.packets[C2H], st.retries, st.replayed, st.irtry_streams, st.atomics, st.reads_checked, self.trains, self.hits, self.cyc,
+            self.chk.phy[H2C].trainings, self.chk.phy[H2C].ts1_chars + self.chk.phy[C2H].ts1_chars, self.chk.phy[H2C].inverted_lanes + self.chk.phy[C2H].inverted_lanes
         );
         if why.is_empty() && !self.host.done() {
             why.push(format!("stalled: {} of {} requests completed", self.host.completed + self.host.errors, self.host.issued));

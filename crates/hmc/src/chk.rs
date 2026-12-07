@@ -9,6 +9,7 @@ use crate::addr::Map;
 use crate::cmd::{self, Kind};
 use crate::cube::{Cube, CubeCfg};
 use crate::mutation::{lim, limu, off};
+use crate::phy::LineChk;
 use crate::pkt::{CrcState, Flit, Packet, Rev, rtc_tokens};
 use crate::rules::Rule;
 use crate::timing_gen as tm;
@@ -39,6 +40,8 @@ pub struct ChkCfg {
     /// the cube memory model of the golden reference
     pub cube: CubeCfg,
     pub functional: bool,
+    /// TS1 sequence field increments every this many characters, per direction (1, 2 or 4: the programmable option of the HMC transmitter, HMC 2.1 Training Sequence)
+    pub ts1_hold: [u32; 2],
 }
 
 impl ChkCfg {
@@ -57,6 +60,7 @@ impl ChkCfg {
             open_loop: false,
             cube,
             functional: true,
+            ts1_hold: [1, 1],
         }
     }
 }
@@ -140,6 +144,8 @@ pub struct Checker {
     txps_fall: Option<u64>,
     txps: bool,
     pub stats: Stats,
+    /// the line-level judges of the two directions (`beat_line`)
+    pub phy: [LineChk; 2],
 }
 
 #[derive(Default, Clone, Debug)]
@@ -164,7 +170,12 @@ impl Checker {
         let golden = Cube::new(cfg.cube.clone());
         let mut s: [Side; 2] = Default::default();
         s[H2C].phase = 0;
+        let mut phy = [LineChk::new(cfg.rev, cfg.clk_ps), LineChk::new(cfg.rev, cfg.clk_ps)];
+        for d in 0..2 {
+            phy[d].set_hold(cfg.ts1_hold[d]);
+        }
         Checker {
+            phy,
             cfg,
             s,
             violations: vec![],
@@ -236,6 +247,18 @@ impl Checker {
         } else {
             self.s[d].hit_asm = true;
         }
+    }
+
+    /// One beat as line bits at the receiver pins (HMC 2.1 Link Serialization, Table 3): the PH rules judge the lanes, the descrambled beat goes through `beat`. PRBS beats
+    /// and the NULL FLITs of the training (before the first packet, and the first 32 NULL FLITs after TS1) carry zero data by definition.
+    pub fn beat_line(&mut self, t: u64, d: usize, k: u8, line: Flit) {
+        let known_zero = k == 1 || (k == 3 && (self.s[d].phase != 4 || (self.s[d].nulls < limu("null_hold", 32) as u32 && !self.s[d].first_pkt_seen)));
+        let data = self.phy[d].beat(t, k, line, known_zero);
+        let fs = std::mem::take(&mut self.phy[d].findings);
+        for f in fs {
+            self.v(f.rule, f.t, f.msg);
+        }
+        self.beat(t, d, k, data);
     }
 
     pub fn beat(&mut self, t: u64, d: usize, k: u8, f: Flit) {
@@ -780,6 +803,8 @@ impl Checker {
                         }
                     }
                     self.rst = true;
+                    self.phy[H2C].reset();
+                    self.phy[C2H].reset();
                     self.reset_link();
                 }
             }

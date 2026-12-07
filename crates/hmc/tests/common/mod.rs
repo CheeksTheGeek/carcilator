@@ -57,13 +57,32 @@ impl Sim {
         self.chk.pin(0, Pin::Rst, false);
         self.chk.pin(100_000, Pin::Rst, true);
         self.c = 200;
+        self.train_beats();
+    }
+
+    /// A retraining after `idle` idle clocks (the link layer state is not touched: the tests that use it look at the physical layer only).
+    pub fn retrain(&mut self, idle: u64) {
+        for _ in 0..idle {
+            let t = self.t();
+            self.host.line(0, 0);
+            self.cube.line(0, 0);
+            self.chk.beat_line(t, H2C, 0, 0);
+            self.chk.beat_line(t, C2H, 0, 0);
+            self.c += 1;
+        }
+        self.train_beats();
+    }
+
+    fn train_beats(&mut self) {
         let base = self.c;
         for i in 0..240u64 {
             let t = (base + i) * CLK;
             let hk = if i < 100 { 3 } else if i < 200 { 2 } else { 3 };
             let ck = if i < 50 { 1 } else if i < 110 { 3 } else if i < 220 { 2 } else { 3 };
-            self.chk.beat(t, H2C, hk, 0);
-            self.chk.beat(t, C2H, ck, 0);
+            let hl = self.host.line(hk, 0);
+            let cl = self.cube.line(ck, 0);
+            self.chk.beat_line(t, H2C, hk, hl);
+            self.chk.beat_line(t, C2H, ck, cl);
         }
         self.c = base + 240;
     }
@@ -92,8 +111,10 @@ impl Sim {
         }
         self.log.push((t, H2C, h));
         self.log.push((t, C2H, c));
-        self.chk.beat(t, H2C, 3, h);
-        self.chk.beat(t, C2H, 3, c);
+        let hl = self.host.line(3, h);
+        let cl = self.cube.line(3, c);
+        self.chk.beat_line(t, H2C, 3, hl);
+        self.chk.beat_line(t, C2H, 3, cl);
         self.w_h = wire[H2C];
         self.w_c = wire[C2H];
         self.c += 1;

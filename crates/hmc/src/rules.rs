@@ -53,6 +53,12 @@ rule_enum! {
         TxMode => ("HMC-TX5", "HMC 2.1 MODE READ and WRITE Request Commands", "a MODE request is issued only after the previous one was answered, and a MODE READ returns the register bits selected by start and size right-justified (zero for a non-existent register)"),
         TxErrstat => ("HMC-TX6", "HMC 2.1 Tables 17 .. 22, Valid Field Command Summary", "ERRSTAT of a response is zero except for the defined cases: invalid command 0x30, invalid length 0x31, non-existent cube 0x32, poisoned data 0x03"),
         TxTagReuse => ("HMC-TX8", "HMC 2.1 Tagging", "a tag is not used in another non-posted request while a request with that tag is outstanding"),
+        // ---- PH: physical layer, logical sub-block (full-width link) ------------------------------------------------------------
+        PhyScramble => ("HMC-PH1", "HMC 2.1 Scrambling and Descrambling, Table 6", "the scrambled stream of zero data (PRBS beats, NULL FLITs of the training) on every lane obeys the scrambler polynomial: PRBS31 1 + x-28 + x-31 for protocol 2.x, PRBS15 1 + x-14 + x-15 for 1.x, up to a constant inversion of the lane (polarity)"),
+        PhySeeds => ("HMC-PH2", "HMC 2.1 Scrambling and Descrambling", "the scrambler seeding values vary per lane: no two lanes carry the same scrambler sequence"),
+        PhyRunLength => ("HMC-PH3", "HMC 2.1 Lane Run Length Limitation", "no lane carries a run of 101 or more consecutive identical digits (limit 100 UI), in either direction, at any time"),
+        PhyTs1 => ("HMC-PH4", "HMC 2.1 Training Sequence, Table 7", "a TS1 character is 1111 0000 LLLL SSSS (bit 0 sent first): lane field 0xC on the highest numbered lane, 0x3 on the lowest, 0x5 on the others (lanes counted as the transmitter numbers them), sequence incrementing by 1 modulo 16 per character (every 1, 2 or 4 characters for the programmed HMC option)"),
+        PhyOrient => ("HMC-PH5", "HMC 2.1 Lane Reversal, Lane Polarity", "the lane reversal and the per-lane polarity found at the first training stay unchanged at every later training until the next power-on reset"),
         TxAddr => ("HMC-TX7", "HMC 2.1 Memory Addressing, Tables 9 .. 11", "the vault and bank a cube selects for a request are the ones the address map of the programmed maximum block size and density gives"),
     }
 }

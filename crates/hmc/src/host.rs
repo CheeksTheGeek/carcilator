@@ -72,6 +72,8 @@ impl Rng {
 pub struct Host {
     pub cfg: HostCfg,
     pub link: LinkEnd,
+    /// the transmitting logical sub-block of the host (downstream lanes)
+    pub phy: crate::phy::Tx,
     rng: Rng,
     pub outstanding: HashMap<u16, Packet>,
     next_tag: u16,
@@ -90,6 +92,11 @@ const ATOMICS: &[&str] = &[
 ];
 
 impl Host {
+    /// The line bits of one beat the host sends (`k`: 0 idle, 1 PRBS, 2 TS1, 3 FLIT).
+    pub fn line(&mut self, k: u8, f: Flit) -> Flit {
+        self.phy.beat(k, f)
+    }
+
     pub fn new(cfg: HostCfg) -> Host {
         let mut rng = Rng(cfg.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let bits = match cfg.density {
@@ -98,7 +105,7 @@ impl Host {
         };
         let pool = (0..cfg.pool).map(|_| (rng.next() & ((1u64 << bits) - 1)) & !15).collect();
         let link = LinkEnd::new(cfg.link.clone());
-        Host { cfg, link, rng, outstanding: HashMap::new(), next_tag: 0, issued: 0, completed: 0, errors: 0, mode_out: false, pool, gap: 0, started: false }
+        Host { phy: crate::phy::Tx::new(cfg.rev), cfg, link, rng, outstanding: HashMap::new(), next_tag: 0, issued: 0, completed: 0, errors: 0, mode_out: false, pool, gap: 0, started: false }
     }
 
     fn tag(&mut self) -> u16 {

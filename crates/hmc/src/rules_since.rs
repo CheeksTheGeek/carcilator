@@ -31,6 +31,8 @@ impl Rule {
             Rule::PwTrst | Rule::InTiming => "2.1: Initialization Timing Parameters table updated",
             Rule::PwTlrp => "2.1: link retraining timing parameters added; Link Retraining section rewritten for HMC-30G-VSR",
             Rule::InOrder => "2.0: PRBS31 scrambler (Table 6); 1.x: PRBS15",
+            Rule::PhyScramble => "2.0: PRBS31 (1 + x-28 + x-31) default for protocol 2.x; 1.x: PRBS15 (1 + x-14 + x-15), Table 6",
+            Rule::PhyTs1 => "2.x (HMC-30G-VSR): programmable sequence increment every 1, 2 or 4 TS1 characters of the HMC transmitter",
             _ => "",
         }
     }

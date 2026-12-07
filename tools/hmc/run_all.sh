@@ -34,7 +34,7 @@ CONFIGS=(
 
 # config | expect | plusargs | counters that must be positive in the PASS line (comma separated)
 RUNS=(
-  "base|PASS||requests>=300,completed>=200,reqpk>=300,rsppk>=300,atomics>=20,reads_checked>=100,trains>=3"
+  "base|PASS||requests>=300,completed>=200,reqpk>=300,rsppk>=300,atomics>=20,reads_checked>=100,trains>=3,phy_trainings>=3,ts1_chars>=100"
   "base|PASS|+FLIPH=40|retries>=1,replayed>=1,irtry>=1,flips>=1"
   "base|PASS|+FLIPC=40|retries>=1,replayed>=1,irtry>=1,flips>=1"
   "base|PASS|+PWR=1|trains>=2"
@@ -65,6 +65,19 @@ RUNS=(
   "base|FAIL:HMC-LK8|+HQ=2 +FLIPH=40"
   "base|FAIL:HMC-LK6|+HQ=3 +FLIPH=40"
   "base|FAIL:HMC-LK7|+HQ=4 +FLIPH=40"
+  "base|PASS|+PHYO=1|phy_trainings>=3,ts1_chars>=100,inverted_lanes>=8"
+  "base|PASS|+TS1HOLD=2|ts1_chars>=100"
+  "base|PASS|+TS1HOLD=4|ts1_chars>=100"
+  "base|FAIL:HMC-PH1|+PHYF=1"
+  "base|FAIL:HMC-PH1|+PHYF=2"
+  "base|FAIL:HMC-PH2|+PHYF=3"
+  "base|FAIL:HMC-PH2|+PHYF=4"
+  "base|FAIL:HMC-PH3|+PHYF=5"
+  "base|FAIL:HMC-PH3|+PHYF=6"
+  "base|FAIL:HMC-PH4|+PHYF=7"
+  "base|FAIL:HMC-PH4|+PHYF=8"
+  "base|FAIL:HMC-PH5|+PHYF=9"
+  "base|FAIL:HMC-PH5|+PHYF=10"
   "lag|FAIL:HMC-IN4|"
 )
 
